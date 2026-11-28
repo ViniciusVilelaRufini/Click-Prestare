@@ -29,6 +29,7 @@ function ariFalso() {
     async adicionarNaPonte(p, canais) { ops.push(['adicionarNaPonte', p, canais]); },
     async destruirPonte(p) { ops.push(['destruirPonte', p]); },
     async midiaExterna(o) { ops.push(['midiaExterna', o]); },
+    async definirVideo(p, c) { ops.push(['definirVideo', p, c]); },
     iniciar: (canal, args) => ini({ canal, args }),
     fim: (canal) => fim({ canal }),
     de: (nome) => ops.filter((o) => o[0] === nome),
@@ -183,6 +184,8 @@ test('conta e número da lista: atende, externalMedia slin16, ponte com os dois,
   assert.deepEqual(t.ari.de('answer'), [['answer', 'fac1']]);
   assert.deepEqual(t.ari.de('midiaExterna'), [['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'slin16' }]]);
   assert.deepEqual(t.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'prestare-ia-prova-abc']]]);
+  // Facial fixado como fonte de vídeo, senão o Asterisk renegocia a mídia e o áudio não chega ao facial.
+  assert.deepEqual(t.ari.de('definirVideo'), [['definirVideo', 'p1', 'fac1']]);
   assert.equal(t.motores.length, 1);
   const m = t.motores[0];
   assert.equal(m.modelo, 'amazon.nova-2-sonic-v1:0');

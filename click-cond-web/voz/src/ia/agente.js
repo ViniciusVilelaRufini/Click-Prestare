@@ -11,6 +11,7 @@ import { randomUUID } from 'node:crypto';
 import { montarPrompt, abertura } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
+import { fixarVideoDoFacial } from './video.js';
 
 const LIMITE_MS = 180_000; // corte duro, independente do motor
 const AVISO_FIM_MS = 150_000;
@@ -458,6 +459,7 @@ export function criarAgente({
         s.criouPonte = true;
         await ari.adicionarNaPonte(s.ponte, [canalOrigem, s.canalIa]);
       }
+      await fixarVideoDoFacial(ari, s.ponte, canalOrigem, log);
       if (await cancelada()) return { ok: false };
     } catch (e) {
       if (!s.motivoFim) log.warn(`${tag} portaria virtual não abriu: ${e.message}`);
