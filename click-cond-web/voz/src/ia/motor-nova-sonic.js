@@ -12,6 +12,7 @@ import { NodeHttp2Handler } from '@smithy/node-http-handler';
 
 const TAXA_HZ = 16000;
 const TETO_ENCERRAR_MS = 2000;
+const TETO_FERRAMENTA_MS = 8000; // ferramenta que não responde vira { erro: 'tempo_esgotado' }
 const INTERROMPIDO = /"interrupted"\s*:\s*true/;
 
 function criarClientePadrao(regiao) {
@@ -73,6 +74,7 @@ export function criarMotorNovaSonic({
   fabricaCliente = criarClientePadrao, // sem `cliente`: cria um próprio, destruído no fim
   uuid = randomUUID,
   log = console,
+  tetoFerramentaMs = TETO_FERRAMENTA_MS,
 }) {
   let estado = 'novo'; // novo | aberto | fechando | fim
   let abrindo = null; // promessa do send enquanto a abertura está pendente
@@ -87,7 +89,8 @@ export function criarMotorNovaSonic({
   const estagioPorConteudo = new Map(); // contentId -> generationStage
   const ultimoEstagio = {}; // papel -> generationStage do último contentStart de texto
   // toolUse ainda sem o contentEnd TOOL: o resultado só vai depois dele (como nos exemplos da AWS).
-  const ferramentasSemFim = [];
+  // Pareados pelo contentId; sem contentId, pela ordem de chegada.
+  const ferramentasSemFim = []; // { contentId, toolUseId, resultado }
 
   const enviar = (evento) => entrada?.empurrar(evento);
 
@@ -117,7 +120,7 @@ export function criarMotorNovaSonic({
     }
   }
 
-  // Roda a ferramenta já no toolUse; a promessa nunca rejeita (falha vira { erro }).
+  // Roda a ferramenta já no toolUse, com teto de tempo; a promessa nunca rejeita (falha vira { erro }).
   async function executarFerramenta({ toolUseId, toolName, content }) {
     let args = {};
     try {
@@ -125,18 +128,31 @@ export function criarMotorNovaSonic({
     } catch {
       args = {};
     }
+    let h;
+    const teto = new Promise((r) => {
+      h = setTimeout(() => {
+        log.warn(`[ia-motor] ferramenta ${toolName} sem resposta em ${tetoFerramentaMs} ms`);
+        r({ erro: 'tempo_esgotado' });
+      }, tetoFerramentaMs);
+      h.unref?.();
+    });
     try {
-      return await op.aoFerramenta({ nome: toolName, id: toolUseId, args });
+      return await Promise.race([Promise.resolve().then(() => op.aoFerramenta({ nome: toolName, id: toolUseId, args })), teto]);
     } catch (e) {
       log.warn(`[ia-motor] ferramenta ${toolName} falhou: ${e.message}`);
       return { erro: 'a ferramenta falhou' };
+    } finally {
+      clearTimeout(h);
     }
   }
 
-  // contentEnd TOOL: libera o toolUse mais antigo; o resultado sai assim que existir.
-  function liberarFerramenta() {
-    const f = ferramentasSemFim.shift();
-    if (!f) return;
+  // contentEnd TOOL: libera o toolUse do mesmo contentId (ou o mais antigo, se não vier
+  // contentId ou não casar); o resultado sai assim que existir.
+  function liberarFerramenta(contentId) {
+    if (!ferramentasSemFim.length) return;
+    let i = contentId ? ferramentasSemFim.findIndex((f) => f.contentId === contentId) : -1;
+    if (i < 0) i = 0;
+    const [f] = ferramentasSemFim.splice(i, 1);
     f.resultado.then((r) => enviarResultado(f.toolUseId, r));
   }
 
@@ -175,9 +191,13 @@ export function criarMotorNovaSonic({
     } else if (ev.contentEnd) {
       if (ev.contentEnd.contentId) estagioPorConteudo.delete(ev.contentEnd.contentId);
       if (ev.contentEnd.stopReason === 'INTERRUPTED') chamar('aoInterrompido');
-      if (ev.contentEnd.type === 'TOOL') liberarFerramenta();
+      if (ev.contentEnd.type === 'TOOL') liberarFerramenta(ev.contentEnd.contentId);
     } else if (ev.toolUse) {
-      ferramentasSemFim.push({ toolUseId: ev.toolUse.toolUseId, resultado: executarFerramenta(ev.toolUse) });
+      ferramentasSemFim.push({
+        contentId: ev.toolUse.contentId ?? null,
+        toolUseId: ev.toolUse.toolUseId,
+        resultado: executarFerramenta(ev.toolUse),
+      });
     } else if (ev.usageEvent) {
       const d = ev.usageEvent.details?.delta ?? {};
       chamar('aoUso', {

@@ -315,3 +315,55 @@ test('falha ao abrir o stream rejeita iniciar', async () => {
   const { op } = opcoes();
   await assert.rejects(motor.iniciar(op), /AccessDenied/);
 });
+
+test('ferramenta que não responde no teto devolve { erro: tempo_esgotado } ao modelo', async () => {
+  const cliente = clienteFalso();
+  const motor = criarMotorNovaSonic({
+    regiao: 'us-east-1', modelo: 'm', cliente, uuid, log: silencio, tetoFerramentaMs: 30,
+  });
+  const { ev, op } = opcoes({ aoFerramenta: () => new Promise(() => {}) }); // nunca resolve
+  await motor.iniciar(op);
+  cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-5', content: '{}' } });
+  cliente.emitir({ contentEnd: { type: 'TOOL', stopReason: 'TOOL_USE' } });
+  await tick();
+  assert.equal(blocosTool(cliente).length, 0, 'antes do teto nada sai');
+  await new Promise((r) => setTimeout(r, 60));
+  await tick();
+  const tr = cliente.entradas.find((e) => e.toolResult)?.toolResult;
+  assert.ok(tr, 'resultado enviado depois do teto');
+  assert.deepEqual(JSON.parse(tr.content), { erro: 'tempo_esgotado' });
+  assert.equal(ev.fim.length, 0, 'a sessão segue');
+  await motor.encerrar();
+});
+
+test('teto padrão da ferramenta é 8 s', async () => {
+  const atrasos = [];
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...r) => { atrasos.push(ms); return real(fn, 0, ...r); };
+  try {
+    const { cliente } = await iniciado({ aoFerramenta: () => new Promise(() => {}) });
+    cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-6', content: '{}' } });
+    await tick();
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  assert.ok(atrasos.includes(8000), `teto de 8000 ms agendado (agendados: ${atrasos.join(',')})`);
+});
+
+test('contentEnd TOOL libera o toolUse do mesmo contentId, não o mais antigo', async () => {
+  const { cliente } = await iniciado({
+    aoFerramenta: ({ id }) => Promise.resolve({ de: id }),
+  });
+  cliente.emitir({ contentStart: { type: 'TOOL', contentId: 'ct-a' } });
+  cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-a', content: '{}', contentId: 'ct-a' } });
+  cliente.emitir({ contentStart: { type: 'TOOL', contentId: 'ct-b' } });
+  cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-b', content: '{}', contentId: 'ct-b' } });
+  cliente.emitir({ contentEnd: { type: 'TOOL', stopReason: 'TOOL_USE', contentId: 'ct-b' } });
+  for (let i = 0; i < 4; i += 1) await tick();
+  let ids = blocosTool(cliente).map((e) => e.contentStart.toolResultInputConfiguration.toolUseId);
+  assert.deepEqual(ids, ['tu-b'], 'só o tu-b foi liberado');
+  cliente.emitir({ contentEnd: { type: 'TOOL', stopReason: 'TOOL_USE', contentId: 'ct-a' } });
+  for (let i = 0; i < 4; i += 1) await tick();
+  ids = blocosTool(cliente).map((e) => e.contentStart.toolResultInputConfiguration.toolUseId);
+  assert.deepEqual(ids, ['tu-b', 'tu-a']);
+});
