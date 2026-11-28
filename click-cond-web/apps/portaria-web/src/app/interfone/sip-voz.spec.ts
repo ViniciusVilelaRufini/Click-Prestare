@@ -7,6 +7,8 @@ const uaConfig: any[] = [];
 const chamadas: { uri: string; opcoes: any }[] = [];
 let sessaoFalsa: any;
 let conectarSocket = true;
+let callLanca: Error | null = null;
+const uas: any[] = [];
 
 jest.mock('jssip', () => {
   class WebSocketInterface {
@@ -16,6 +18,7 @@ jest.mock('jssip', () => {
     private handlers: Record<string, (() => void)[]> = {};
     constructor(cfg: any) {
       uaConfig.push(cfg);
+      uas.push(this);
     }
     on(ev: string, cb: () => void) {
       (this.handlers[ev] ??= []).push(cb);
@@ -25,6 +28,7 @@ jest.mock('jssip', () => {
     }
     stop = jest.fn();
     call(uri: string, opcoes: any) {
+      if (callLanca) throw callLanca;
       chamadas.push({ uri, opcoes });
       return sessaoFalsa;
     }
@@ -39,6 +43,8 @@ describe('SipVoz (JsSIP)', () => {
     uaConfig.length = 0;
     chamadas.length = 0;
     conectarSocket = true;
+    callLanca = null;
+    uas.length = 0;
     sessaoFalsa = {
       connection: null,
       isEnded: jest.fn(() => false),
@@ -106,6 +112,37 @@ describe('SipVoz (JsSIP)', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('call() que lança na hora (ICE malformado) para o UA: não fica reconectando o WSS', async () => {
+    callLanca = new Error('Invalid target');
+    await expect(new SipVoz().entrar(DADOS_ENTRADA, null, null)).rejects.toThrow('Invalid target');
+    expect(uas[0].stop).toHaveBeenCalled();
+  });
+
+  it('JsSIP que não baixa (deploy novo) vira VersaoNova', async () => {
+    const sip = new SipVoz();
+    jest.spyOn(sip, 'preparar').mockRejectedValueOnce(new Error('Failed to fetch dynamically imported module'));
+    await expect(sip.entrar(DADOS_ENTRADA, null, null)).rejects.toMatchObject({ name: 'VersaoNova' });
+  });
+
+  it('sessão antiga encerrando não apaga o áudio da chamada nova (o elemento é do painel)', async () => {
+    const audio = { srcObject: null as unknown, play: jest.fn(() => Promise.resolve()) } as any;
+    const ouvinte = (pc: { addEventListener: jest.Mock }) => pc.addEventListener.mock.calls[0][1];
+    const pc1 = { addEventListener: jest.fn() };
+    sessaoFalsa.connection = pc1;
+    const s1 = await new SipVoz().entrar(DADOS_ENTRADA, null, audio);
+    const st1 = {};
+    ouvinte(pc1)({ track: { kind: 'audio' }, streams: [st1] });
+    const pc2 = { addEventListener: jest.fn() };
+    sessaoFalsa = { ...sessaoFalsa, connection: pc2 };
+    const s2 = await new SipVoz().entrar(DADOS_ENTRADA, null, audio);
+    const st2 = {};
+    ouvinte(pc2)({ track: { kind: 'audio' }, streams: [st2] });
+    s1.encerrar();
+    expect(audio.srcObject).toBe(st2);
+    s2.encerrar();
+    expect(audio.srcObject).toBeNull();
   });
 
   it('um só ouvinte de track por conexão (o JsSIP 3.13.9 emite peerconnection dentro do call)', async () => {

@@ -1,6 +1,6 @@
 import { Component, computed, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, catchError, debounceTime, distinctUntilChanged, of, switchMap } from 'rxjs';
+import { Subject, catchError, debounceTime, of, switchMap } from 'rxjs';
 import { Apartamento, ApartamentosApi } from '../apartamentos/apartamentos.service';
 import { rotuloUnidade } from '../shared/bloco-label.util';
 import { InterfoneStore } from './interfone.store';
@@ -47,13 +47,14 @@ const MAX_RESULTADOS = 5;
               type="button"
               class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40"
               [disabled]="ocupado()"
+              [attr.aria-label]="'Ligar para ' + rotulo(a)"
               (click)="ligar(a)"
             >Ligar</button>
           </div>
         }
         </div>
-        } @else if (busca().trim()) {
-          <p class="ps-cap py-1">{{ buscando() ? 'Buscando…' : 'Nenhuma unidade encontrada.' }}</p>
+        } @else if (busca().trim() && !erro()) {
+          <p class="ps-cap py-1" data-teste="estado-busca">{{ buscando() ? 'Buscando…' : 'Nenhuma unidade encontrada.' }}</p>
         }
       </div>
       @if (!busca().trim()) {
@@ -94,11 +95,10 @@ export class LigarUnidadeComponent {
   constructor() {
     this.termos
       .pipe(
+        // Sem distinctUntilChanged: depois de um erro, a mesma busca precisa poder ir de novo.
         debounceTime(300),
-        distinctUntilChanged(),
         switchMap((t) => {
           if (!t) return of([] as Apartamento[]);
-          this.buscando.set(true);
           return this.aptos.list(t).pipe(
             catchError(() => {
               this.erro.set('Não foi possível buscar as unidades.');
@@ -118,6 +118,8 @@ export class LigarUnidadeComponent {
     this.busca.set(valor);
     this.erro.set(null);
     const t = valor.trim();
+    // "Buscando…" já durante a espera da digitação: antes piscava "Nenhuma unidade encontrada."
+    this.buscando.set(!!t);
     if (!t) this.resultados.set([]);
     this.termos.next(t);
   }

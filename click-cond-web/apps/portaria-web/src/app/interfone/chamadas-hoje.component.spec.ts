@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import type { ChamadaHoje, ResultadoChamada } from './interfone.api';
 import { InterfoneApi } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
@@ -35,6 +35,7 @@ const HOJE: ChamadaHoje[] = [
 function montar(api: Partial<Record<'dia', jest.Mock>> = {}) {
   const store = {
     hoje: signal<ChamadaHoje[]>(HOJE),
+    diaHoje: signal('2026-11-28'),
     tocando: signal<unknown[]>([]),
     emChamada: signal<unknown>(null),
     discando: signal(false),
@@ -173,15 +174,42 @@ describe('ChamadasHojeComponent', () => {
     expect(linhas()).toHaveLength(3);
   });
 
+  it('dia com 200 chamadas (teto da API): avisa que a lista pode estar cortada', () => {
+    const { f, el, store } = montar();
+    expect(el.querySelector('[data-teste="lista-cortada"]')).toBeNull();
+    store.hoje.set(Array.from({ length: 200 }, (_, i) => ch(i + 1, 'atendida_morador')));
+    f.detectChanges();
+    expect(el.querySelector('[data-teste="lista-cortada"]')?.textContent).toContain('200 chamadas mais recentes');
+  });
+
+  it('virada do dia (diaHoje do store) move os limites do seletor sem recarregar a tela', () => {
+    const { f, el, store } = montar();
+    store.diaHoje.set('2026-11-29');
+    f.detectChanges();
+    const input = el.querySelector('input[type="date"]') as HTMLInputElement;
+    expect(input.max).toBe('2026-11-29');
+    expect(input.min).toBe('2026-10-30');
+    expect(input.value).toBe('2026-11-29');
+  });
+
   it('dia fora do limite volta para hoje sem chamar a API; falha na API mostra aviso', () => {
-    const dia = jest.fn(() => throwError(() => new Error('x')));
-    const { el, escolherDia } = montar({ dia });
+    const dia = jest.fn((): Observable<ChamadaHoje[]> => throwError(() => new Error('x')));
+    const { f, el, escolherDia, cartao, botao, linhas } = montar({ dia });
     escolherDia('2026-10-01');
     expect(dia).not.toHaveBeenCalled();
     expect((el.querySelector('input[type="date"]') as HTMLInputElement).value).toBe('2026-11-28');
     expect(el.querySelector('[data-teste="faixa-dia"]')).toBeNull();
     escolherDia('2026-11-27');
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('Não foi possível carregar as chamadas desse dia.');
-    expect(el.textContent).toContain('Nenhuma chamada neste dia.');
+    // Erro não se passa por "dia vazio": sem a mensagem de vazio e sem números zerados.
+    expect(el.textContent).not.toContain('Nenhuma chamada neste dia.');
+    expect(cartao('todas').textContent).toContain('–');
+
+    dia.mockReturnValueOnce(of([ch(5, 'atendida_morador')]));
+    botao('Tentar de novo').click();
+    f.detectChanges();
+    expect(dia).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(linhas()).toHaveLength(1);
   });
 });

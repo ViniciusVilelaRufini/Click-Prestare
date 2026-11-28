@@ -1,12 +1,14 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
-import { firstValueFrom } from 'rxjs';
+import { TimeoutError, firstValueFrom, timeout } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { ehLoginDePortaria, ehPorteiro } from '../auth/papel';
 import { RealtimeService } from '../shared/realtime.service';
+import { ServerClockService } from '../core/server-clock.service';
 import { ChamadaHoje, DadosEntrada, EventoChamada, InterfoneApi, TipoChamada, temPortao } from './interfone.api';
 import { CAUSA_MICROFONE, EstadoSessao, FimSessao, SessaoVoz, SipVoz } from './sip-voz';
 import { ToqueInterfone } from './toque';
+import { dataBrasilia } from './interfone-lista';
 
 /** Chamada no painel do porteiro. `saindo` = foi a portaria que ligou (para a unidade). */
 export interface ChamadaConsole extends EventoChamada {
@@ -24,6 +26,24 @@ const NOVA_TENTATIVA_MS = 60_000;
 const TETO_TOQUE_MS = 130_000;
 /** Chamada que tocou há menos que isto nunca é derrubada pela lista do dia (a lista pode ser mais velha que o evento). */
 const PROTECAO_EVENTO_MS = 5_000;
+/** De quanto em quanto tempo confere a virada do dia (meia-noite em Brasília). */
+const VIRADA_MS = 60_000;
+/** Teto de espera da API no atender, ligar e abrir: sem resposta, o console não fica travado em "Atendendo…". */
+const ESPERA_API_MS = 10_000;
+/**
+ * Chamada na portaria vista só pela lista do dia (página recarregada, socket caído na transferência) toca se começou
+ * há menos que isto; mais velha que isso é órfã (a API perdeu o fim).
+ */
+const JANELA_DA_LISTA_MS = 4 * 60_000;
+/** 409 do atender (outro console ou a central reservou por 15 s): fora do toque até a reserva vencer. */
+const AFASTAR_MS = 20_000;
+const SEM_RESPOSTA = 'A central não respondeu. Tente de novo.';
+const VERSAO_NOVA = 'O sistema foi atualizado. Recarregue a página (F5) para atender o interfone.';
+/** Causas do JsSIP de falha de rede ou da central (não é "ninguém atendeu" nem "desligou"). */
+const CAUSAS_DE_FALHA = new Set([
+  'Connection Error', 'Request Timeout', 'RTP Timeout', 'No ACK', 'Dialog Error', 'Internal Error',
+  'SIP Failure Code', 'Authentication Error', 'Incompatible SDP', 'Missing SDP', 'Bad Media Description',
+]);
 
 /** Mensagens dos 409 com `motivo` (contrato da API). */
 const MOTIVOS: Record<string, string> = {
@@ -74,12 +94,16 @@ export class InterfoneStore {
   private readonly realtime = inject(RealtimeService);
   private readonly sip = inject(SipVoz);
   private readonly toque = inject(ToqueInterfone);
+  /** Hora do servidor: o PC da portaria costuma rodar adiantado (131 s no do dono), o que erraria a meia-noite. */
+  private readonly relogio = inject(ServerClockService);
 
   readonly ativo = signal(false);
   readonly tocando = signal<ChamadaConsole[]>([]);
   readonly emChamada = signal<ChamadaConsole | null>(null);
   readonly estado = signal<EstadoSessao | null>(null);
   readonly hoje = signal<ChamadaHoje[]>([]);
+  /** Hoje no calendário de Brasília (AAAA-MM-DD); muda sozinho na meia-noite com a tela aberta. */
+  readonly diaHoje = signal(dataBrasilia(this.relogio.agora()));
   readonly mudo = signal(false);
   readonly abrindo = signal(false);
   /** id da chamada com o ATENDER em andamento (pedido à API). */
@@ -123,6 +147,16 @@ export class InterfoneStore {
   private timerAviso: ReturnType<typeof setTimeout> | null = null;
   private timerCarencia: ReturnType<typeof setTimeout> | null = null;
   private timerReconferir: ReturnType<typeof setTimeout> | null = null;
+  private timerVirada: ReturnType<typeof setInterval> | null = null;
+  /** Dia (Brasília) da última lista do dia carregada; diferente de hoje = recarregar. */
+  private diaDaLista: string | null = null;
+  /** Número do último GET do dia e do último aplicado: resposta mais velha que a aplicada é descartada. */
+  private pedidoHoje = 0;
+  private aplicadoHoje = 0;
+  private geracao = 0;
+  /** Chamadas que deram 409 no atender (id → até quando não voltam a tocar pela lista). */
+  private readonly afastadas = new Map<number, number>();
+  private readonly timersSoltos = new Set<ReturnType<typeof setTimeout>>();
   /** Teto local por chamada tocando (id → timer). */
   private readonly tetos = new Map<number, ReturnType<typeof setTimeout>>();
   /** Hora (ms) do último `interfone:chamada` de cada chamada tocando. */
@@ -136,14 +170,20 @@ export class InterfoneStore {
   iniciar(): void {
     if (this.iniciado || !this.souPortaria()) return;
     this.iniciado = true;
+    const dia = dataBrasilia(this.relogio.agora());
+    // Geração: parar() e iniciar() de novo com este GET no ar (sair e entrar rápido) não ativa duas vezes.
+    const geracao = ++this.geracao;
     this.api.hoje().subscribe({
       next: (lista) => {
-        if (!this.iniciado) return;
+        if (!this.iniciado || geracao !== this.geracao) return;
         this.hoje.set(Array.isArray(lista) ? lista : []);
+        this.diaDaLista = dia;
+        this.diaHoje.set(dia);
         this.ativar();
+        this.tocarDaLista();
       },
       error: (e: HttpErrorResponse) => {
-        if (!this.iniciado) return;
+        if (!this.iniciado || geracao !== this.geracao) return;
         this.ativo.set(false);
         const desligado = e?.status === 403 || e?.status === 404;
         this.agendarReconferir(desligado ? RECONFERIR_DESLIGADO_MS : NOVA_TENTATIVA_MS);
@@ -159,6 +199,14 @@ export class InterfoneStore {
     this.cancelamentos = [];
     for (const t of [this.timerAviso, this.timerCarencia, this.timerReconferir]) if (t) clearTimeout(t);
     this.timerAviso = this.timerCarencia = this.timerReconferir = null;
+    if (this.timerVirada) clearInterval(this.timerVirada);
+    this.timerVirada = null;
+    this.diaDaLista = null;
+    this.aplicadoHoje = ++this.pedidoHoje; // respostas no ar de antes do parar não valem mais
+    this.geracao++;
+    for (const t of this.timersSoltos) clearTimeout(t);
+    this.timersSoltos.clear();
+    this.afastadas.clear();
     const estavaAtivo = this.iniciado;
     this.iniciado = false;
     this.ativo.set(false);
@@ -191,13 +239,16 @@ export class InterfoneStore {
 
     let dados: DadosEntrada;
     try {
-      dados = await firstValueFrom(this.api.atender(id));
+      dados = await firstValueFrom(this.api.atender(id).pipe(timeout(ESPERA_API_MS)));
     } catch (e) {
       this.atendendo.set(null);
       const err = e as HttpErrorResponse;
-      if (err?.status === 409 || err?.status === 404) {
+      if (e instanceof TimeoutError) {
+        this.erro.set(SEM_RESPOSTA);
+      } else if (err?.status === 409 || err?.status === 404) {
         this.tirarDoToque(id);
         const motivo = err?.error?.motivo;
+        if (err.status === 409 && motivo !== 'encerrada') this.afastar(id);
         this.mostrarAviso(
           (typeof motivo === 'string' && Object.hasOwn(MOTIVOS, motivo) ? MOTIVOS[motivo] : undefined) ??
             (motivo === 'encerrada' || err?.status === 404 ? 'Chamada encerrada.' : 'Chamada já atendida.'),
@@ -228,14 +279,17 @@ export class InterfoneStore {
     this.discando.set(true);
     let dados: DadosEntrada;
     try {
-      dados = await firstValueFrom(this.api.ligar(idApartamento));
+      dados = await this.ligarNaApi(idApartamento);
     } catch (e) {
       this.discando.set(false);
-      this.erro.set(mensagemDaApi(e as HttpErrorResponse) ?? 'Não foi possível ligar para a unidade.');
+      this.erro.set(
+        e instanceof TimeoutError ? SEM_RESPOSTA : (mensagemDaApi(e as HttpErrorResponse) ?? 'Não foi possível ligar para a unidade.'),
+      );
       return;
     }
     this.discando.set(false);
-    if (!this.iniciado) return;
+    // Saiu do console enquanto a API criava a chamada: o celular do morador já está tocando.
+    if (!this.iniciado) return this.encerrarNaApi(dados.id);
     const chamada: ChamadaConsole = {
       id: dados.id,
       tipo: 'portaria_unidade',
@@ -254,6 +308,8 @@ export class InterfoneStore {
   encerrar(): void {
     const c = this.emChamada();
     if (!c) return;
+    // O porteiro desligou: a lista do dia pode ainda trazer 'portaria' até o serviço de voz avisar a API.
+    this.encerradas.add(c.id);
     const sessao = this.sessao;
     this.sessao = null;
     this.limparChamada();
@@ -269,14 +325,16 @@ export class InterfoneStore {
     const c = this.emChamada();
     if (!c || !this.podeAbrir()) return;
     this.abrindo.set(true);
-    this.api.abrir(c.id).subscribe({
+    this.api.abrir(c.id).pipe(timeout(ESPERA_API_MS)).subscribe({
       next: (r) => {
         this.abrindo.set(false);
         this.mostrarAviso(r?.ok ? 'Portão aberto.' : mensagemDoAbrir(r?.motivo));
       },
       error: (e: HttpErrorResponse) => {
         this.abrindo.set(false);
-        this.mostrarAviso(mensagemDoAbrir(e?.error?.motivo));
+        this.mostrarAviso(
+          e instanceof TimeoutError ? 'A central não confirmou a abertura. Confira o portão.' : mensagemDoAbrir(e?.error?.motivo),
+        );
       },
     });
   }
@@ -292,11 +350,18 @@ export class InterfoneStore {
     if (!this.ativo()) return;
     // Foto do momento do disparo: só essas chamadas podem ser reconciliadas com a resposta.
     const disparo = Date.now();
+    const dia = dataBrasilia(this.relogio.agora());
     const tocavam = new Set(this.tocando().map((c) => c.id));
+    const pedido = ++this.pedidoHoje;
     this.api.hoje().subscribe({
       next: (lista) => {
+        // Já foi aplicada uma resposta de pedido mais novo (fim, reconexão, virada): esta é mais velha que ela.
+        if (!this.ativo() || pedido <= this.aplicadoHoje) return;
+        this.aplicadoHoje = pedido;
         this.hoje.set(Array.isArray(lista) ? lista : []);
+        this.diaDaLista = dia;
         this.reconciliarToque(tocavam, disparo);
+        this.tocarDaLista();
       },
       error: () => undefined,
     });
@@ -314,8 +379,26 @@ export class InterfoneStore {
     );
     this.carenciaConexao.set(true);
     this.timerCarencia = setTimeout(() => this.carenciaConexao.set(false), CARENCIA_CONEXAO_MS);
+    if (this.timerVirada) clearInterval(this.timerVirada);
+    this.timerVirada = setInterval(() => this.conferirVirada(), VIRADA_MS);
     this.verificarMicrofone();
     this.toque.preparar();
+    // Baixa o JsSIP já ao abrir: na hora de atender não há espera, e um deploy depois não quebra o import.
+    void this.sip.preparar().catch(() => undefined);
+  }
+
+  /**
+   * Meia-noite em Brasília com a tela aberta: a lista de ontem sai na hora (não passa por "hoje") e a de hoje é
+   * pedida de novo a cada minuto até carregar. Intervalo, não um timer até a meia-noite: o navegador atrasa timers
+   * de aba em segundo plano e o computador pode dormir.
+   */
+  private conferirVirada(): void {
+    const dia = dataBrasilia(this.relogio.agora());
+    if (dia !== this.diaHoje()) {
+      this.diaHoje.set(dia);
+      this.hoje.set([]);
+    }
+    if (this.diaDaLista !== dia) this.recarregarHoje();
   }
 
   private agendarReconferir(ms: number): void {
@@ -338,7 +421,10 @@ export class InterfoneStore {
     // A ligação que a própria portaria fez não toca nos consoles.
     if (tipo === 'portaria_unidade') return;
     if (this.emChamada()?.id === id) return;
-    this.encerradas.delete(id);
+    // A API manda o fim só quando a chamada foi atendida ou encerrada (não volta para a portaria): um
+    // interfone:chamada atrasado, que chega depois do fim, tocaria uma chamada morta por 130 s.
+    if (this.encerradas.has(id)) return;
+    this.afastadas.delete(id); // a API reemitiu: a chamada voltou para a portaria
     this.ultimoEvento.set(id, Date.now());
     this.colocarNoToque({
       id,
@@ -364,10 +450,16 @@ export class InterfoneStore {
     try {
       sessao = await this.sip.entrar(d, this.video, this.audio);
     } catch (e) {
-      if (this.emChamada()?.id === chamada.id) this.limparChamada();
-      if ((e as { name?: string })?.name === 'NotAllowedError') this.marcarMicrofoneNegado();
-      else this.erro.set('Não foi possível conectar à central de voz.');
-      aoFalhar();
+      // Encerrou (ou saiu do console) enquanto conectava: a falha que chega depois não é erro para mostrar.
+      const atual = this.emChamada()?.id === chamada.id;
+      if (atual) this.limparChamada();
+      // Ligação da portaria: a API já tocou os celulares da unidade; sem o SIP, ninguém estaria do outro lado.
+      if (chamada.saindo && (atual || !this.iniciado)) this.encerrarNaApi(chamada.id);
+      const nome = (e as { name?: string })?.name;
+      if (nome === 'NotAllowedError') this.marcarMicrofoneNegado();
+      else if (nome === 'VersaoNova') this.erro.set(VERSAO_NOVA);
+      else if (atual) this.erro.set('Não foi possível conectar à central de voz.');
+      if (atual) aoFalhar();
       this.atualizarToque();
       return;
     }
@@ -391,18 +483,94 @@ export class InterfoneStore {
     if (this.sessao !== sessao) return;
     this.sessao = null;
     this.limparChamada();
+    const falhou = !!fim.causa && CAUSAS_DE_FALHA.has(fim.causa);
     if (fim.causa === CAUSA_MICROFONE) {
       this.marcarMicrofoneNegado();
-    } else if (!fim.atendida) {
+    } else if (fim.atendida) {
+      if (falhou) this.mostrarAviso('A ligação caiu.');
+    } else if (falhou) {
+      this.mostrarAviso('Falha na central de voz. Tente de novo.');
+    } else {
       this.mostrarAviso(chamada.saindo ? 'Ninguém atendeu.' : 'A chamada terminou antes de conectar.');
     }
     this.atualizarToque();
     this.recarregarHoje();
   }
 
+  /** O alerta fixo (`semChamadas`) já explica; gravar `erro` repetiria a mesma frase três vezes na tela. */
   private marcarMicrofoneNegado(): void {
     this.microfoneNegado.set(true);
-    this.erro.set('O navegador bloqueou o microfone. Libere o microfone para este site e tente de novo.');
+  }
+
+  /**
+   * POST do ligar com teto de 10 s. O teto não cancela o pedido: se a API criar a chamada depois (os celulares da
+   * unidade já tocam), ela é encerrada — o porteiro já recebeu "não respondeu" e pode ligar de novo.
+   */
+  private ligarNaApi(idApartamento: number): Promise<DadosEntrada> {
+    return new Promise<DadosEntrada>((resolve, reject) => {
+      let esgotou = false;
+      const t = setTimeout(() => {
+        esgotou = true;
+        reject(new TimeoutError());
+      }, ESPERA_API_MS);
+      this.api.ligar(idApartamento).subscribe({
+        next: (d) => {
+          if (!esgotou) {
+            clearTimeout(t);
+            resolve(d);
+          } else if (d?.id) {
+            this.encerrarNaApi(d.id);
+          }
+        },
+        error: (e) => {
+          if (esgotou) return;
+          clearTimeout(t);
+          reject(e);
+        },
+      });
+    });
+  }
+
+  private encerrarNaApi(id: number): void {
+    this.api.encerrar(id).subscribe({ error: () => undefined });
+  }
+
+  /** 409 no atender: a reserva de quem levou vale 15 s. Se ela vencer com a chamada ainda na portaria, volta a tocar. */
+  private afastar(id: number): void {
+    this.afastadas.set(id, Date.now() + AFASTAR_MS);
+    const t = setTimeout(() => {
+      this.timersSoltos.delete(t);
+      this.recarregarHoje();
+    }, AFASTAR_MS);
+    this.timersSoltos.add(t);
+  }
+
+  /**
+   * Põe no toque o que a lista do dia mostra na portaria e este console não sabia: a API não reenvia o
+   * `interfone:chamada` ao recarregar a página nem ao reconectar o socket.
+   */
+  private tocarDaLista(): void {
+    const agora = Date.now();
+    const agoraServidor = this.relogio.agora().getTime(); // o `inicio` é hora do servidor
+    for (const h of this.hoje()) {
+      if (h.tipo === 'portaria_unidade' || !TIPOS.includes(h.tipo)) continue;
+      const naPortaria = h.estado === 'portaria' || (h.tipo === 'unidade_portaria' && h.estado === 'chamando');
+      if (!naPortaria) continue;
+      const inicio = Date.parse(h.inicio);
+      if (!Number.isFinite(inicio) || agoraServidor - inicio > JANELA_DA_LISTA_MS) continue;
+      if (this.encerradas.has(h.id) || this.emChamada()?.id === h.id || this.atendendo() === h.id) continue;
+      if ((this.afastadas.get(h.id) ?? 0) > agora || this.tocando().some((c) => c.id === h.id)) continue;
+      this.afastadas.delete(h.id);
+      this.ultimoEvento.set(h.id, agora);
+      this.colocarNoToque({
+        id: h.id,
+        tipo: h.tipo,
+        unidade: h.unidade ?? '',
+        motivo: null,
+        morador_nome: null,
+        foto_url: h.foto_url ?? null,
+      });
+    }
   }
 
   private verificarMicrofone(): void {
@@ -472,6 +640,8 @@ export class InterfoneStore {
         setTimeout(() => {
           this.tetos.delete(c.id);
           this.tirarDoToque(c.id);
+          // Ficou parada na portaria (a API perdeu o fim): a lista do dia não a faz tocar de novo.
+          this.afastadas.set(c.id, Number.POSITIVE_INFINITY);
           this.atualizarToque();
         }, TETO_TOQUE_MS),
       );

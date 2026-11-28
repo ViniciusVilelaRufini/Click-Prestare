@@ -5,6 +5,11 @@ import { REALTIME_ORIGIN } from './api.config';
 
 type Ouvinte = (dados: any) => void;
 
+/** Queda causada pelo servidor (o socket.io não tenta de novo sozinho): primeira espera, teto e conexão estável. */
+const RECONEXAO_BASE_MS = 5_000;
+const RECONEXAO_TETO_MS = 60_000;
+const CONEXAO_ESTAVEL_MS = 60_000;
+
 /**
  * Conexão WebSocket para eventos em tempo real (autorização remota de visitante e o interfone pelo app — ver
  * RealtimeGateway no backend).
@@ -35,6 +40,10 @@ export class RealtimeService {
   /** O socket está conectado agora. Gravado pelos eventos do próprio socket (fora de evento do Angular). */
   readonly conectado = signal(false);
 
+  private timerReconexao: ReturnType<typeof setTimeout> | null = null;
+  private quedasSeguidas = 0;
+  private conectouEm = 0;
+
   constructor() {
     this.auth.tokenRenovado$.subscribe(() => this.reconectar());
   }
@@ -53,8 +62,11 @@ export class RealtimeService {
     });
     this.socket = socket;
     this.conectado.set(!!socket.connected);
-    socket.on('connect', () => this.conectado.set(true));
-    socket.on('disconnect', () => this.conectado.set(false));
+    socket.on('connect', () => {
+      this.conectouEm = Date.now();
+      this.conectado.set(true);
+    });
+    socket.on('disconnect', (motivo: unknown) => this.aoCair(socket, motivo));
     socket.on('connect_error', () => this.conectado.set(false));
     for (const [evento, lista] of this.ouvintes) {
       for (const cb of lista) socket.on(evento, cb);
@@ -95,8 +107,29 @@ export class RealtimeService {
   /** Fecha o socket — a menos que um ouvinte persistente (o interfone) ainda precise dele. */
   disconnect() {
     if (this.ouvintes.size > 0) return;
+    if (this.timerReconexao) clearTimeout(this.timerReconexao);
+    this.timerReconexao = null;
     this.socket?.disconnect();
     this.socket = null;
     this.conectado.set(false);
+  }
+
+  /**
+   * O servidor derruba o socket quando o handshake falha (banco fora, deploy) ou na reconferência da sessão, e o
+   * socket.io não tenta de novo nesse caso. Com o interfone ouvindo, o console ficaria surdo até recarregar a página:
+   * tenta de novo em 5 s, dobrando até 60 s. As outras quedas o próprio socket.io refaz.
+   */
+  private aoCair(socket: Socket, motivo: unknown): void {
+    this.conectado.set(false);
+    if (motivo !== 'io server disconnect' || this.socket !== socket || this.ouvintes.size === 0) return;
+    if (this.conectouEm && Date.now() - this.conectouEm >= CONEXAO_ESTAVEL_MS) this.quedasSeguidas = 0;
+    const espera = Math.min(RECONEXAO_BASE_MS * 2 ** this.quedasSeguidas, RECONEXAO_TETO_MS);
+    this.quedasSeguidas++;
+    if (this.timerReconexao) clearTimeout(this.timerReconexao);
+    this.timerReconexao = setTimeout(() => {
+      this.timerReconexao = null;
+      if (this.socket !== socket || socket.connected || this.ouvintes.size === 0 || !this.auth.token) return;
+      socket.connect();
+    }, espera);
   }
 }

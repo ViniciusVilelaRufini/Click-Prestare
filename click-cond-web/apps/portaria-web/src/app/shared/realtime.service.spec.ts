@@ -112,6 +112,38 @@ describe('RealtimeService — ouvintes persistentes e estado da conexão', () =>
     expect(sockets[0].disconnect).toHaveBeenCalled();
   });
 
+  it('servidor derrubou o socket (handshake recusado, deploy): com ouvinte persistente tenta de novo, com espera crescente', () => {
+    jest.useFakeTimers();
+    try {
+      const { svc, sockets } = build();
+      const cancelar = svc.on('interfone:chamada', jest.fn());
+      const s = sockets[0];
+      s.emitir('disconnect', 'io server disconnect');
+      jest.advanceTimersByTime(4_999);
+      expect(s.connect).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(s.connect).toHaveBeenCalledTimes(1);
+      s.emitir('disconnect', 'io server disconnect'); // recusou de novo: espera o dobro
+      jest.advanceTimersByTime(9_999);
+      expect(s.connect).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(1);
+      expect(s.connect).toHaveBeenCalledTimes(2);
+
+      // Queda comum (rede): o socket.io refaz sozinho, nada a agendar.
+      s.emitir('disconnect', 'transport close');
+      jest.advanceTimersByTime(60_000);
+      expect(s.connect).toHaveBeenCalledTimes(2);
+
+      // Sem ouvinte persistente (só telas com polling), não insiste.
+      cancelar();
+      s.emitir('disconnect', 'io server disconnect');
+      jest.advanceTimersByTime(60_000);
+      expect(s.connect).toHaveBeenCalledTimes(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('socket novo recebe os ouvintes persistentes', () => {
     const { svc, sockets } = build();
     const cb = jest.fn();

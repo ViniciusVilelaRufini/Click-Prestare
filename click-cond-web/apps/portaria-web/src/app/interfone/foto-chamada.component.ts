@@ -1,7 +1,7 @@
 import { Component, ElementRef, OnDestroy, afterNextRender, input, output, viewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import type { ChamadaHoje } from './interfone.api';
-import { rotuloResultado } from './interfone-lista';
+import { rotuloResultado, rotuloUnidade } from './interfone-lista';
 
 /** Foto do visitante em tamanho grande, com unidade, hora e resultado. Fecha com Esc, clique fora ou o X. */
 @Component({
@@ -12,10 +12,10 @@ import { rotuloResultado } from './interfone-lista';
   template: `
     <div class="ps-scrim on" (click)="fechar.emit()" data-teste="foto-scrim"></div>
     <div class="ps-modal on !w-[min(640px,calc(100%-32px))] !p-0 !gap-0 overflow-hidden" role="dialog" aria-modal="true"
-      [attr.aria-label]="'Foto do visitante: ' + chamada().unidade">
+      [attr.aria-label]="'Foto do visitante: ' + unidade()">
       <div class="ps-drawer-head shrink-0">
         <div class="min-w-0">
-          <h3 class="ps-h2 truncate">{{ chamada().unidade }}</h3>
+          <h3 class="ps-h2 truncate">{{ unidade() }}</h3>
           <p class="ps-cap">{{ chamada().inicio | date: 'dd/MM HH:mm' }} · {{ resultado() }}</p>
         </div>
         <button #botaoFechar type="button" class="ps-ibtn" aria-label="Fechar foto" (click)="fechar.emit()">
@@ -49,5 +49,10 @@ export class FotoChamadaComponent implements OnDestroy {
 
   resultado(): string {
     return rotuloResultado(this.chamada());
+  }
+
+  /** Visitante que discou a portaria não tem unidade: "Portaria", como na lista. */
+  unidade(): string {
+    return rotuloUnidade(this.chamada());
   }
 }

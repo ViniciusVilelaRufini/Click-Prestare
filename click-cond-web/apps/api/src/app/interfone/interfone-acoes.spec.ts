@@ -770,6 +770,31 @@ describe('correções da revisão 2', () => {
     await expect(m.acoes.encerrarPortaria(d.id, PORTEIRO)).resolves.toEqual({ ok: true });
   });
 
+  it('encerrar não derruba a chamada na portaria que outro porteiro já reservou (atendendo)', async () => {
+    const m = montar();
+    const COLEGA = { papel: 'portaria' as const, uid: 5, nome: 'Colega Porteiro', idCondominio: 1 };
+    const id = await chamadaFacial(m);
+    await m.nucleo.evento(id, { evento: 'toque_esgotado' });
+    await m.acoes.atender(id, COLEGA);
+    await expect(m.acoes.encerrarPortaria(id, PORTEIRO)).rejects.toMatchObject({ status: 403 });
+    expect(m.voz.encerrar).not.toHaveBeenCalled();
+    await expect(m.acoes.encerrarPortaria(id, COLEGA)).resolves.toEqual({ ok: true });
+    // Reserva vencida (o colega sumiu): volta a ser de qualquer porteiro do condomínio.
+    const id2 = await chamadaFacial(m);
+    await m.nucleo.evento(id2, { evento: 'toque_esgotado' });
+    await m.acoes.atender(id2, COLEGA);
+    m.acoes.agora = () => AGORA + 16_000;
+    await expect(m.acoes.encerrarPortaria(id2, PORTEIRO)).resolves.toEqual({ ok: true });
+  });
+
+  it('chamada nova grava created_at no segundo cheio (23:59:59.6 não vira o dia seguinte)', async () => {
+    const m = montar();
+    m.acoes.agora = () => AGORA + 600;
+    const d = await m.acoes.ligarUnidade(PORTEIRO, 100);
+    const c = m.tabelas['interfone_Chamadas'].find((x: any) => x.id === d.id);
+    expect(new Date(c.created_at).getTime()).toBe(AGORA);
+  });
+
   it('ligar com toque duplo cria uma chamada só', async () => {
     const m = montar();
     const r = await Promise.allSettled([m.acoes.ligarPortaria(ANA, 100), m.acoes.ligarPortaria(ANA, 100)]);

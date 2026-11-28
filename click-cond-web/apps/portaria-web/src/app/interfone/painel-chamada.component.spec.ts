@@ -158,6 +158,21 @@ describe('PainelChamadaComponent', () => {
     expect(botao('ABRIR PORTÃO')).toBeNull();
   });
 
+  it('em conversa: a chamada em andamento vem primeiro, a outra tocando diz por que não dá para atender e o leitor de tela é avisado', async () => {
+    const { el, fixture: f } = render();
+    rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+    f.detectChanges();
+    expect(el.querySelector('[data-teste="anuncio-interfone"]')?.textContent).toContain('Interfone tocando: Bloco A · Apto 106');
+    await store.atender(41);
+    rt.emitir('interfone:chamada', CHAMADA_MORADOR);
+    f.detectChanges();
+    const painel = el.querySelector('[data-teste="painel-interfone"]') as HTMLElement;
+    const secoes = Array.from(painel.querySelectorAll('section')).filter((x) => !x.classList.contains('hidden'));
+    expect(secoes[0].getAttribute('aria-label')).toBe('Chamada em andamento');
+    expect(el.querySelector('[data-teste="motivo-ocupado"]')?.textContent).toContain('Encerre a chamada atual para atender.');
+    expect(painel.className).toContain('z-[200]');
+  });
+
   it('ENCERRAR desliga', async () => {
     const { fixture, botao } = render();
     rt.emitir('interfone:chamada', CHAMADA_FACIAL);

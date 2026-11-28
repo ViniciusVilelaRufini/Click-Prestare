@@ -5,7 +5,7 @@ import { Subject, catchError, of, switchMap } from 'rxjs';
 import { ChamadaHoje, InterfoneApi } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
 import { FotoChamadaComponent } from './foto-chamada.component';
-import { FiltroChamadas, GrupoResultado, contar, filtrar, grupo, limitesData, rotuloCurto, rotuloTipo, rotuloUnidade } from './interfone-lista';
+import { FiltroChamadas, GrupoResultado, MAX_CHAMADAS_DIA, contar, filtrar, grupo, limitesDoDia, rotuloCurto, rotuloTipo, rotuloUnidade } from './interfone-lista';
 
 export { rotuloResultado } from './interfone-lista';
 
@@ -59,16 +59,22 @@ const PONTO: Record<GrupoResultado, string> = {
           <button type="button" [class]="'ps-kpi flex-1 basis-[9.5rem] min-w-0 !px-4 !py-3 !gap-1.5 text-left ' + k.tom + (filtro() === k.id && k.id !== 'todas' ? ' outline outline-1 -outline-offset-1 [outline-color:var(--ink)]' : '')"
             [attr.aria-pressed]="filtro() === k.id" [attr.data-filtro]="k.id" (click)="alternar(k.id)">
             <span class="ps-label flex items-center gap-2 min-w-0"><span [class]="'ps-dot ' + k.ponto"></span><span class="truncate">{{ k.rotulo }}</span></span>
-            <span class="text-[28px] leading-8 font-light tabular-nums [font-family:var(--font-display)]">{{ numeros()[k.id] }}</span>
+            <span class="text-[28px] leading-8 font-light tabular-nums [font-family:var(--font-display)]">{{ erroDia() ? '–' : numeros()[k.id] }}</span>
           </button>
         }
       </div>
 
+      @if (lista().length >= maxDia) {
+        <p class="px-4 py-2 ps-cap border-b border-[var(--line-100)]" data-teste="lista-cortada">Mostrando as {{ maxDia }} chamadas mais recentes do dia; os números contam só essas.</p>
+      }
       @if (erroDia()) {
-        <p role="alert" class="px-4 py-2 text-sm text-[var(--ink-muted)] border-b border-[var(--line-100)]">{{ erroDia() }}</p>
+        <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[var(--line-100)]">
+          <p role="alert" class="text-sm text-[var(--ink-muted)]">{{ erroDia() }}</p>
+          <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="tentarDeNovo()">Tentar de novo</button>
+        </div>
       }
 
-      <div class="overflow-y-auto max-h-[calc(100dvh-22rem)] min-h-[12rem]" data-teste="lista-chamadas-hoje" [attr.aria-busy]="carregando()">
+      <div class="lg:overflow-y-auto lg:max-h-[calc(100dvh-22rem)] min-h-[12rem]" data-teste="lista-chamadas-hoje" [attr.aria-busy]="carregando()">
       @if (carregando()) {
         <p class="px-4 py-6 text-center text-sm text-[var(--ink-muted)]">Carregando…</p>
       } @else {
@@ -105,7 +111,7 @@ const PONTO: Record<GrupoResultado, string> = {
               <p class="ps-cap flex items-center gap-1.5 truncate"><span class="ps-dot ps-dot-ok"></span>Portão aberto@if (c.porta_aberta_por_nome) { por {{ c.porta_aberta_por_nome }}}</p>
             }
           </div>
-          <span class="ps-tag shrink-0 max-[560px]:hidden" data-teste="resultado"><span [class]="'ps-dot ' + ponto(c)"></span>{{ etiqueta(c) }}</span>
+          <span class="ps-tag shrink-0 max-[560px]:!px-1.5" data-teste="resultado" [attr.title]="etiqueta(c)"><span [class]="'ps-dot ' + ponto(c)"></span><span class="max-[560px]:sr-only">{{ etiqueta(c) }}</span></span>
           @if (c.id_apartamento != null) {
             <button type="button" class="ps-ibtn shrink-0 disabled:opacity-40" [disabled]="ocupado()" title="Ligar de volta"
               [attr.aria-label]="'Ligar de volta para ' + c.unidade" (click)="ligar(c)" data-teste="ligar-de-volta">
@@ -114,9 +120,11 @@ const PONTO: Record<GrupoResultado, string> = {
           }
         </div>
       } @empty {
+        @if (!erroDia()) {
         <p class="px-4 py-6 text-center text-sm text-[var(--ink-muted)]">
           {{ filtro() !== 'todas' ? 'Nenhuma chamada neste filtro.' : data() ? 'Nenhuma chamada neste dia.' : 'Nenhuma chamada hoje.' }}
         </p>
+        }
       }
       }
       </div>
@@ -132,6 +140,7 @@ export class ChamadasHojeComponent {
   private readonly api = inject(InterfoneApi);
 
   readonly cartoes = CARTOES;
+  readonly maxDia = MAX_CHAMADAS_DIA;
   readonly filtro = signal<FiltroChamadas>('todas');
   /** Dia escolhido (AAAA-MM-DD); null = hoje, ao vivo. */
   readonly data = signal<string | null>(null);
@@ -169,10 +178,8 @@ export class ChamadasHojeComponent {
       });
   }
 
-  /** Recalculado a cada uso: a página pode ficar aberta depois da meia-noite. */
-  limites(): { min: string; max: string } {
-    return limitesData(new Date());
-  }
+  /** Segue o `diaHoje` do store: na meia-noite o máximo do seletor passa para o dia novo sozinho. */
+  readonly limites = computed(() => limitesDoDia(this.store.diaHoje()));
 
   trocarData(campo: HTMLInputElement): void {
     const valor = campo.value;
@@ -188,6 +195,15 @@ export class ChamadasHojeComponent {
     this.erroDia.set(null);
     this.carregando.set(true);
     this.dias.next(valor);
+  }
+
+  /** Escolher a mesma data no seletor não dispara `change`: o botão pede o dia de novo. */
+  tentarDeNovo(): void {
+    const d = this.data();
+    if (!d) return;
+    this.erroDia.set(null);
+    this.carregando.set(true);
+    this.dias.next(d);
   }
 
   voltarHoje(): void {
