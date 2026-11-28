@@ -10,7 +10,7 @@ import { criarServico } from './servico.js';
 import { criarControle, iniciarControleHttps } from './controle.js';
 import { lerProva, criarProva } from './ia/prova.js';
 import { abrirMidiaExterna } from './ia/midia-externa.js';
-import { criarMotorNovaSonic } from './ia/motor-nova-sonic.js';
+import { criarMotorNovaSonic, criarClienteBedrock, aquecerCliente } from './ia/motor-nova-sonic.js';
 import { lerPrecos } from './ia/custo.js';
 import { criarAgente } from './ia/agente.js';
 
@@ -40,12 +40,20 @@ iniciarControleHttps({ handler: controle, porta: cfg.controlePorta, certDir: cfg
 const client = await conectarAri({ url: cfg.ariUrl, usuario: cfg.ariUser, senha: cfg.ariPass, log });
 const ari = adaptarAri(client);
 
-const motorPara = (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, log });
+// Um cliente Bedrock para todas as sessões (não um por chamada): a credencial do papel da EC2 é
+// resolvida no boot e renovada antes de vencer, fora do caminho da chamada. (O stream bidirecional
+// abre a própria conexão HTTP/2 por sessão: isso o handler do SDK não deixa reaproveitar.)
+const clienteBedrock = criarClienteBedrock(cfg.ia.regiao);
+const motorPara = (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, cliente: clienteBedrock, log });
 const abrirMidia = () => abrirMidiaExterna({ log, formato: 'ulaw', silencioAposFalaMs: 700 });
 const precos = lerPrecos(cfg.ia.precos, log);
 
 // Prova da portaria virtual: só com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.
 const confProva = lerProva(cfg);
+if (confProva || cfg.ia.ativa) {
+  aquecerCliente(clienteBedrock, log);
+  setInterval(() => aquecerCliente(clienteBedrock, { info() {}, warn: log.warn }), 240_000).unref();
+}
 const prova = confProva && criarProva({
   ...confProva,
   ari,
