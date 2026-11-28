@@ -12,6 +12,7 @@ import { lerProva, criarProva } from './ia/prova.js';
 import { abrirMidiaExterna } from './ia/midia-externa.js';
 import { criarMotorNovaSonic } from './ia/motor-nova-sonic.js';
 import { lerPrecos } from './ia/custo.js';
+import { criarAgente } from './ia/agente.js';
 
 const CONTA = /^(fac|mon)-\d{1,10}$/;
 const log = console;
@@ -28,6 +29,8 @@ const controle = criarControle({
     forcarPortaria: (id) => (servico ? servico.forcarPortaria(id) : false),
     dtmf: (id, d) => (servico ? servico.dtmf(id, d) : false),
     encerrar: (id) => (servico ? servico.encerrar(id) : false),
+    forcarIa: (id) => (servico ? servico.forcarIa(id) : false),
+    avisoIa: (id, texto) => (servico ? servico.avisoIa(id, texto) : false),
   },
   saudeAri: () => ariConectada,
   log,
@@ -37,24 +40,46 @@ iniciarControleHttps({ handler: controle, porta: cfg.controlePorta, certDir: cfg
 const client = await conectarAri({ url: cfg.ariUrl, usuario: cfg.ariUser, senha: cfg.ariPass, log });
 const ari = adaptarAri(client);
 
+const motorPara = (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, log });
+const abrirMidia = () => abrirMidiaExterna({ log });
+const precos = lerPrecos(cfg.ia.precos, log);
+
 // Prova da portaria virtual: só com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.
 const confProva = lerProva(cfg);
 const prova = confProva && criarProva({
   ...confProva,
   ari,
-  motorPara: (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, log }),
-  abrirMidia: () => abrirMidiaExterna({ log }),
+  motorPara,
+  abrirMidia,
   registrarCanal: (canal, aoCair) => servico?.registrarCanalIa(canal, aoCair),
   log,
   voz: cfg.ia.voz,
   sensibilidade: cfg.ia.sensibilidade,
-  precos: lerPrecos(cfg.ia.precos, log),
+  precos,
 });
 if (prova) {
   log.info(`[ia-prova] ligada: contas ${[...confProva.contas].join(',')}; números ${[...confProva.numeros].map(([n, m]) => `${n}=${m}`).join(',')}; região ${cfg.ia.regiao}, voz ${cfg.ia.voz}, sensibilidade ${cfg.ia.sensibilidade}`);
 }
 
-servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova });
+// Portaria virtual nas chamadas reais: só com VOZ_IA_ATIVA=1 (a API tem as próprias travas).
+const ia = {
+  ativa: cfg.ia.ativa,
+  maxSessoes: cfg.ia.maxSessoes,
+  criarAgente: ({ registrarCanal }) => criarAgente({
+    ari,
+    api,
+    motorPara,
+    abrirMidia,
+    log,
+    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos },
+    registrarCanal,
+  }),
+};
+log.info(cfg.ia.ativa
+  ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}`
+  : '[ia] portaria virtual desligada (VOZ_IA_ATIVA)');
+
+servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova, ia });
 
 client.on('WebSocketConnected', async () => {
   ariConectada = true;

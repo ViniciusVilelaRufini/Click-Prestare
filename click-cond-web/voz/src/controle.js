@@ -1,13 +1,15 @@
 // Controle HTTPS do serviço (API → voz), em https://voz.prestarecondominios.com.br/controle
 //   POST /controle/chamadas/:id/portaria | /dtmf {digitos} | /encerrar   (x-voz-token)
+//   POST /controle/chamadas/:id/ia | /ia-aviso {texto}  (portaria virtual)  (x-voz-token)
 //   GET  /controle/saude                                                (sem token)
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 
-const ROTA = /^\/controle\/chamadas\/(\d{1,12})\/(portaria|dtmf|encerrar)$/;
+const ROTA = /^\/controle\/chamadas\/(\d{1,12})\/(portaria|dtmf|encerrar|ia|ia-aviso)$/;
 const DIGITOS = /^[0-9*#]{1,10}$/;
+const MAX_AVISO_IA = 300;
 const LIMITE_CORPO = 4096;
 
 const resumo = (s) => createHash('sha256').update(String(s)).digest();
@@ -73,9 +75,16 @@ export function criarControle({ vozToken, servico, saudeAri = () => false, log =
         const digitos = corpo?.digitos;
         if (typeof digitos !== 'string' || !DIGITOS.test(digitos)) return responder(res, 400, { ok: false });
         ok = await servico.dtmf(id, digitos);
+      } else if (acao === 'ia-aviso') {
+        const corpo = await lerCorpo(req);
+        const texto = corpo?.texto;
+        if (typeof texto !== 'string' || !texto.trim() || texto.length > MAX_AVISO_IA) return responder(res, 400, { ok: false });
+        ok = await servico.avisoIa(id, texto);
       } else {
         req.resume();
-        ok = acao === 'portaria' ? await servico.forcarPortaria(id) : await servico.encerrar(id);
+        if (acao === 'portaria') ok = await servico.forcarPortaria(id);
+        else if (acao === 'ia') ok = await servico.forcarIa(id);
+        else ok = await servico.encerrar(id);
       }
       return responder(res, ok ? 200 : 404, { ok: Boolean(ok) });
     } catch (e) {

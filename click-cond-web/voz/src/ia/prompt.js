@@ -3,13 +3,12 @@
 // unidade digitada, motivo e a instrução de entregas do condomínio.
 // O aviso de gravação é falado pela própria IA na primeira fala (uma voz só).
 // A hora e a saudação vêm do relógio do agente, no horário de Brasília.
-import { horaSaoPaulo } from './prova.js';
+import { horaSaoPaulo, FUSO } from './hora.js';
 
 export const AVISO_GRAVACAO =
   'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
 
 const ENTREGAS_PADRAO = 'avise o morador e diga ao entregador para aguardar a resposta';
-const FUSO = 'America/Sao_Paulo';
 
 /** "bom dia" (5h–12h), "boa tarde" (12h–18h) ou "boa noite", no horário de Brasília. */
 export function saudacao(agora = Date.now()) {

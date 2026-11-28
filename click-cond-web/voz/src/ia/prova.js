@@ -5,6 +5,7 @@
 // A transcrição só vai ao log (nada vai ao banco).
 import { randomUUID } from 'node:crypto';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
+import { horaSaoPaulo } from './hora.js';
 
 const LIMITE_MS = 180_000;
 const NUMERO = /^\d{1,10}$/;
@@ -56,12 +57,6 @@ function percentil(valores, p) {
   return Math.round(ord[i]);
 }
 
-/** HH:MM no horário de Brasília (America/Sao_Paulo). */
-export function horaSaoPaulo(ms) {
-  return new Intl.DateTimeFormat('pt-BR', {
-    timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(new Date(ms));
-}
 
 export function criarProva({
   numeros,

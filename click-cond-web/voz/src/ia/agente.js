@@ -30,7 +30,7 @@ const SOM_ESPERA = 'sound:prestare/beep'; // enquanto a sessão abre
 const MAX_FALAS = 200;
 const MAX_FALA = 500;
 
-const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador']);
+const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador', 'controle']);
 const DRENAR = new Set(['ia', 'tempo', 'silencio']);
 const ZERO_USO = () => ({ falaEntrada: 0, falaSaida: 0, textoEntrada: 0, textoSaida: 0 });
 

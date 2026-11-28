@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO } from '../src/ia/prompt.js';
+import { horaSaoPaulo } from '../src/ia/hora.js';
 
 const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
 
@@ -127,4 +128,10 @@ test('prompt: não encerra durante a chamada ao morador e o aviso é sempre a pr
   const p = montarPrompt(ctx());
   assert.match(p, /não chame encerrar antes do aviso \[sistema\]/);
   assert.match(p, /mesmo que a pessoa fale por cima/);
+});
+
+test('horaSaoPaulo (src/ia/hora.js) dá HH:MM de Brasília', () => {
+  assert.equal(horaSaoPaulo(Date.UTC(2026, 10, 28, 21, 30)), '18:30');
+  assert.equal(horaSaoPaulo(Date.UTC(2026, 10, 29, 2, 5)), '23:05');
+  assert.equal(horaSaoPaulo(Date.UTC(2026, 10, 29, 3, 0)), '00:00');
 });

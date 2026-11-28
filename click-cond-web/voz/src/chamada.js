@@ -3,9 +3,14 @@
 // (servico.js) executa em ordem. Uma transição por vez; depois de `encerrada`
 // nada mais acontece (quem tentar entrar é recusado).
 //
-// Estados: chamando → atendida | portaria → atendida | encerrada.
+// Estados: chamando → portaria → ia → atendida | encerrada.
 // Tipos: facial_unidade (visitante no facial), portaria_unidade (console liga
 // para a unidade), unidade_portaria (morador liga para a portaria).
+//
+// `ia` (portaria virtual, só nos tipos do facial): o agente (src/ia/agente.js)
+// conversa com o visitante. Nada abre portão a partir daqui: o estado não tem
+// ação de DTMF nem de portão própria. Só o morador chamado pela IA
+// (chamarMoradorIa) entra, e aí a chamada vira `atendida` como de costume.
 
 // facial_portaria: visitante no facial chamando direto a portaria/central
 // (sem tocar morador): nasce em `portaria`, com vídeo como o facial_unidade.
@@ -17,6 +22,9 @@ const RESULTADO_POR_PAPEL = {
   portaria: 'atendida_portaria',
   central: 'atendida_central',
 };
+
+const IA_FIM_S = 185; // o agente corta aos 180 s; isto é a rede de segurança
+const AVISO_TOQUE_MORADOR_IA = 'O morador não atendeu.';
 
 export function criarChamada({
   id,
@@ -37,16 +45,25 @@ export function criarChamada({
   let estado = nasceNaPortaria ? 'portaria' : 'chamando';
   let iniciada = false;
   let aguardandoResposta = false; // toque_esgotado enviado, esperando a API
+  let aguardandoPortaria = false; // portaria_esgotada enviado, esperando a API
+  let moradorChamado = false; // a IA chamou o morador e o toque não esgotou
+  let iaDesde = null; // quando a chamada entrou em `ia` (duração do resultado atendida_ia)
   let atendida = null; // { papel, uid, canal, em }
 
-  const duracao = () => (atendida ? Math.max(0, Math.round((relogio() - atendida.em) / 1000)) : 0);
+  const duracao = () => {
+    const em = atendida?.em ?? iaDesde;
+    return em == null ? 0 : Math.max(0, Math.round((relogio() - em) / 1000));
+  };
 
+  // mensagem: false (nada), true (ninguem-atendeu) ou o nome do som.
   function fechar(resultado, { mensagem = false } = {}) {
     const d = duracao();
     estado = 'encerrada';
     aguardandoResposta = false;
+    aguardandoPortaria = false;
+    moradorChamado = false;
     const acoes = [];
-    if (mensagem) acoes.push({ acao: 'tocar_mensagem', som: 'ninguem-atendeu' });
+    if (mensagem) acoes.push({ acao: 'tocar_mensagem', som: mensagem === true ? 'ninguem-atendeu' : mensagem });
     acoes.push({ acao: 'desligar_tudo' });
     acoes.push({ acao: 'evento', evento: 'encerrada', resultado, duracao_s: d });
     return acoes;
@@ -56,6 +73,8 @@ export function criarChamada({
   // mostram o próprio aviso quando a chamada cai sem ter sido atendida.
   const naoAtendida = () => fechar('nao_atendida', { mensagem: facialNoTerminal });
   const fecharAtendida = () => fechar(RESULTADO_POR_PAPEL[atendida.papel] ?? 'atendida_morador');
+  // Saída do estado ia por fora do agente: o agente fecha primeiro (ia/fim leva o motivo).
+  const fecharIa = (motivo, resultado) => [{ acao: 'ia_encerrar', motivo }, ...fechar(resultado)];
 
   function irParaPortaria() {
     estado = 'portaria';
@@ -63,17 +82,55 @@ export function criarChamada({
     return [{ acao: 'agendar', nome: 'toque_portaria', s: toquePortaria }];
   }
 
+  function irParaIa() {
+    estado = 'ia';
+    aguardandoResposta = false;
+    aguardandoPortaria = false;
+    moradorChamado = false;
+    iaDesde = relogio();
+    return [
+      { acao: 'cancelar_toques' },
+      { acao: 'desligar_monitores' },
+      { acao: 'atender_origem' },
+      { acao: 'iniciar_ia' },
+      { acao: 'agendar', nome: 'ia_fim', s: IA_FIM_S },
+    ];
+  }
+
   // Papel × estado: o morador só atende enquanto toca no apartamento; o
   // porteiro só depois que a chamada foi para a portaria (unidade_portaria já
   // nasce lá). Token válido pego antes da transferência não vale depois dela.
   const PODE_ENTRAR = { morador: 'chamando', portaria: 'portaria', central: 'portaria' };
 
+  // Em `ia` só entra o morador (app ou monitor) que a IA chamou, dentro do toque.
+  function entrouNaIa({ papel, uid, canal }) {
+    if (!moradorChamado || (papel !== 'morador' && papel !== 'monitor')) return [{ acao: 'recusar_canal', canal }];
+    atendida = { papel, uid, canal, em: relogio() };
+    estado = 'atendida';
+    moradorChamado = false;
+    const acoes = [];
+    // Canal do monitor foi originado por nós e já chega atendido.
+    if (papel !== 'monitor') acoes.push({ acao: 'atender_canal', canal });
+    acoes.push(
+      // O facial já está na ponte com a IA: o morador entra nela e ouve a apresentação.
+      { acao: 'ponte_adicionar', canais: [canal] },
+      { acao: 'cancelar_toques' },
+      { acao: 'ia_morador_atendeu' },
+      { acao: 'evento', evento: 'atendida', papel, uid },
+      { acao: 'agendar', nome: 'aviso', s: maxConversaS - avisoAntesS },
+      { acao: 'agendar', nome: 'fim', s: maxConversaS },
+    );
+    return acoes;
+  }
+
   function entrou({ papel, uid, canal }) {
     if (estado === 'encerrada' || estado === 'atendida') return [{ acao: 'recusar_canal', canal }];
+    if (estado === 'ia') return entrouNaIa({ papel, uid, canal });
     if (Object.hasOwn(PODE_ENTRAR, papel) && PODE_ENTRAR[papel] !== estado) return [{ acao: 'recusar_canal', canal }];
     atendida = { papel, uid, canal, em: relogio() };
     estado = 'atendida';
     aguardandoResposta = false;
+    aguardandoPortaria = false;
     const acoes = [{ acao: 'atender_origem' }];
     // Canal do monitor foi originado por nós e já chega atendido.
     if (papel !== 'monitor') acoes.push({ acao: 'atender_canal', canal });
@@ -125,24 +182,67 @@ export function criarChamada({
         aguardandoResposta = true;
         return [{ acao: 'evento', evento: 'toque_esgotado' }];
       }
-      if (nome === 'toque_portaria') return estado === 'portaria' ? naoAtendida() : [];
+      if (nome === 'toque_portaria') {
+        if (estado !== 'portaria' || aguardandoPortaria) return [];
+        // Facial: a API decide se a portaria virtual atende (respostaPortaria).
+        if (!facialNoTerminal) return naoAtendida();
+        aguardandoPortaria = true;
+        return [{ acao: 'evento', evento: 'portaria_esgotada' }];
+      }
+      if (nome === 'toque_morador_ia') {
+        if (estado !== 'ia' || !moradorChamado) return [];
+        moradorChamado = false;
+        return [{ acao: 'ia_aviso', texto: AVISO_TOQUE_MORADOR_IA }, { acao: 'evento', evento: 'ia_toque_esgotado' }];
+      }
+      if (nome === 'ia_fim') return estado === 'ia' ? fecharIa('tempo', 'atendida_ia') : [];
       if (nome === 'aviso') return estado === 'atendida' ? [{ acao: 'tocar_mensagem_ponte', som: 'beep' }] : [];
       if (nome === 'fim') return estado === 'atendida' ? fecharAtendida() : [];
       return [];
     },
 
+    /** Resposta da API ao toque_esgotado: 'portaria' | 'ia' | 'encerrar'. */
     resposta(proximo) {
       if (estado !== 'chamando' || !aguardandoResposta) return [];
-      return proximo === 'portaria' ? irParaPortaria() : naoAtendida();
+      if (proximo === 'portaria') return irParaPortaria();
+      if (proximo === 'ia') return irParaIa();
+      return naoAtendida();
+    },
+
+    /** Resposta da API à portaria_esgotada: 'ia' | 'encerrar'. */
+    respostaPortaria(proximo) {
+      if (estado !== 'portaria' || !aguardandoPortaria) return [];
+      return proximo === 'ia' ? irParaIa() : naoAtendida();
     },
 
     forcarPortaria() {
       return estado === 'chamando' ? irParaPortaria() : [];
     },
 
+    /** Controle (API → voz) ou API na criação: a portaria virtual atende agora. */
+    forcarIa() {
+      if (!facialNoTerminal || (estado !== 'chamando' && estado !== 'portaria')) return [];
+      return irParaIa();
+    },
+
+    /** Fim do agente (aoTerminar, ou iniciar sem ok). Fora de `ia` é ignorado. */
+    iaTerminou({ resultado } = {}) {
+      if (estado !== 'ia') return [];
+      const r = resultado === 'nao_atendida' ? 'nao_atendida' : 'atendida_ia';
+      return fechar(r, { mensagem: r === 'nao_atendida' ? 'portaria-virtual-indisponivel' : false });
+    },
+
+    /** A IA chamou o morador (ferramenta chamar_morador): abre a janela do toque. */
+    chamarMoradorIa(s) {
+      if (estado !== 'ia') return [];
+      moradorChamado = true;
+      const toque = Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : toqueS;
+      return [{ acao: 'agendar', nome: 'toque_morador_ia', s: toque }];
+    },
+
     origemDesligou() {
       if (estado === 'encerrada') return [];
       if (estado === 'atendida') return fecharAtendida();
+      if (estado === 'ia') return fecharIa('origem', 'atendida_ia');
       return fechar('cancelada');
     },
 
@@ -154,6 +254,7 @@ export function criarChamada({
     encerrar() {
       if (estado === 'encerrada') return [];
       if (estado === 'atendida') return fecharAtendida();
+      if (estado === 'ia') return fecharIa('controle', 'atendida_ia');
       // Facial encerrado pela portaria sem atender = não atendida; ligação
       // originada pelo console/app encerrada antes de atender = cancelada.
       return fechar(facialNoTerminal ? 'nao_atendida' : 'cancelada');
@@ -161,6 +262,7 @@ export function criarChamada({
 
     falhou() {
       if (estado === 'encerrada') return [];
+      if (estado === 'ia') return fecharIa('erro', 'falha');
       return fechar('falha');
     },
   };

@@ -6,6 +6,13 @@
 //   facial,<conta>,<numero>   facial registrado discou um ramal
 //   entrar,<token>            app/console entrou por WebRTC (sip:entrar@...)
 //   monitor,<conta>,<id>      monitor IP originado por nós atendeu
+//
+// Portaria virtual (estado `ia` da chamada): um agente por chamada
+// (src/ia/agente.js), criado pela fábrica `ia.criarAgente`. Desligada sem
+// `ia.ativa` (VOZ_IA_ATIVA) e limitada a `ia.maxSessoes` (VOZ_IA_MAX_SESSOES)
+// conversas ao mesmo tempo; recusada, a chamada fecha como não atendida com
+// o som de indisponível. Nada abre portão a partir da IA: o DTMF de abrir só
+// chega pelo controle (Autorizar do morador no pedido do portão).
 import { randomUUID } from 'node:crypto';
 import { criarChamada } from './chamada.js';
 import { verificarTokenVoz } from './token.js';
@@ -15,6 +22,8 @@ const CONTA_MONITOR = /^mon-?\d{1,10}$/;
 const NUMERO = /^\d{1,10}$/;
 const TIPOS_FACIAL = new Set(['facial_unidade', 'facial_portaria']);
 const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria']);
+const TOQUES = ['toque', 'toque_portaria', 'toque_morador_ia', 'ia_fim'];
+const MAX_AVISO_IA = 300;
 
 const MENSAGEM_POR_MOTIVO = {
   nao_encontrado: 'apto-nao-encontrado',
@@ -39,20 +48,28 @@ export function criarServico({
   toquePadraoS = 30,
   toquePortariaPadraoS = 45,
   prova = null, // portaria virtual em prova (src/ia/prova.js); null = desligada
+  ia = null, // { ativa, maxSessoes, criarAgente({ registrarCanal }) }; null = desligada
 }) {
   if (!segredo) throw new Error('VOZ_TOKEN_SECRET ausente');
+  const confIa = {
+    ativa: Boolean(ia?.ativa) && typeof ia?.criarAgente === 'function',
+    maxSessoes: Number.isInteger(ia?.maxSessoes) && ia.maxSessoes > 0 ? ia.maxSessoes : 10,
+    criarAgente: ia?.criarAgente ?? null,
+  };
 
   const chamadas = new Map(); // id -> registro da chamada
   const porCanal = new Map(); // canal -> { id, papel: 'origem'|'participante'|'monitor' }
   const aguardando = new Set(); // canais esperando resposta da API
   const mortos = new Set(); // canais que caíram enquanto esperavam
   const portariaPendente = new Set(); // /portaria chegou antes de sabermos o id
+  const iaPendente = new Set(); // /ia chegou antes de sabermos o id
   const esperandoChamada = new Map(); // canal -> { cid, claims, handle }: entrou antes da origem
   const encerradas = new Set(); // últimos ids encerrados (no máximo 500)
   let seqChamadas = 0;
   let criandoFacial = 0;
   const emAndamento = new Set();
   const canaisIa = new Map(); // canal -> aoCair: canais cujo dono é a prova/agente de IA
+  const sessoesIa = new Set(); // agentes da portaria virtual com sessão aberta (ativasIa)
 
   const esperar = (ms) => new Promise((r) => temporizador.agendar(r, ms));
 
@@ -77,6 +94,12 @@ export function criarServico({
     await desligar(canal);
   }
 
+  /** Canal cujo dono é a IA (prova/agente): no StasisEnd chama `aoCair` uma vez. `aoCair` nulo desfaz. */
+  function registrarCanalIa(canal, aoCair) {
+    if (typeof aoCair === 'function') canaisIa.set(canal, aoCair);
+    else canaisIa.delete(canal);
+  }
+
   // ---------------------------------------------------------------- registro
 
   function registrar(maquina) {
@@ -86,6 +109,7 @@ export function criarServico({
       origem: maquina.canalOrigem,
       monitores: new Map(), // canal -> conta (tocando)
       ponte: null,
+      agente: null, // portaria virtual desta chamada (estado ia)
       timers: new Map(),
       atendidos: new Set(),
       fila: Promise.resolve(),
@@ -127,7 +151,7 @@ export function criarServico({
         await executarAcao(c, a);
       } catch (e) {
         log.warn(`[chamada ${c.id}] ação ${a.acao} falhou: ${e.message}`);
-        if (a.acao === 'ponte') {
+        if (a.acao === 'ponte' || a.acao === 'ponte_adicionar') {
           // Sem ponte não houve conversa: nada de "atendida" para a API.
           processar(c, c.maquina.falhou());
           break;
@@ -135,6 +159,68 @@ export function criarServico({
       }
     }
     if (c.maquina.estado === 'encerrada' && chamadas.get(c.id) === c) limpar(c);
+  }
+
+  // ------------------------------------------------------- portaria virtual
+
+  /** Cria o agente da chamada e abre a conversa; recusa (desligada/lotada) = não atendida. */
+  function iniciarIa(c) {
+    if (c.agente) return;
+    let recusa = null;
+    if (!confIa.ativa) recusa = 'desligada';
+    else if (sessoesIa.size >= confIa.maxSessoes) recusa = 'lotada';
+    if (recusa) {
+      log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
+      processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
+      return;
+    }
+    let agente;
+    try {
+      agente = confIa.criarAgente({ registrarCanal: registrarCanalIa });
+    } catch (e) {
+      log.warn(`[ia] agente não foi criado (chamada ${c.id}): ${e.message}`);
+      processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
+      return;
+    }
+    c.agente = agente;
+    sessoesIa.add(agente);
+    let liberado = false;
+    const liberar = () => {
+      if (liberado) return;
+      liberado = true;
+      sessoesIa.delete(agente);
+      rastrear(agente.ocioso()); // o ia/fim segue em segundo plano; ocioso() espera por ele
+    };
+    agente.aoTerminar((r) => {
+      liberar();
+      processar(c, c.maquina.iaTerminou(r));
+    });
+    agente.aoChamarMorador((toqueS) => processar(c, c.maquina.chamarMoradorIa(toqueS)));
+
+    // Não segura a fila da chamada: o visitante pode desligar enquanto a IA abre.
+    rastrear((async () => {
+      let r = null;
+      try {
+        r = await agente.iniciar({ idChamada: c.id, canalOrigem: c.origem });
+      } catch (e) {
+        log.warn(`[chamada ${c.id}] portaria virtual não iniciou: ${e.message}`);
+        await agente.encerrar('erro');
+      }
+      if (!r?.ok) {
+        // O agente já liberou tudo (e mandou o ia/fim com erro); aoTerminar não dispara.
+        liberar();
+        processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
+        return;
+      }
+      if (chamadas.get(c.id) !== c || c.maquina.estado !== 'ia') {
+        // A chamada fechou enquanto a IA abria: nada pode sobrar.
+        await agente.encerrar('origem');
+        liberar();
+        if (r.ponte && r.ponte !== c.ponte) await Promise.resolve(ari.destruirPonte(r.ponte)).catch(() => {});
+        return;
+      }
+      c.ponte = r.ponte; // ponte criada pelo agente: o serviço a destrói no fim
+    })());
   }
 
   // ------------------------------------------------------------------ ações
@@ -161,6 +247,15 @@ export function criarServico({
     c.monitores.clear();
   }
 
+  async function fixarVideo(c) {
+    // Vídeo só vem do facial; se o Asterisk cair no softmix, fixa a fonte.
+    if (TIPOS_FACIAL.has(c.maquina.tipo) && ari.definirVideo) {
+      await Promise.resolve()
+        .then(() => ari.definirVideo(c.ponte, c.origem))
+        .catch((e) => log.info(`[chamada ${c.id}] fonte de vídeo não definida: ${e.message}`));
+    }
+  }
+
   async function executarAcao(c, a) {
     switch (a.acao) {
       case 'tocar_origem':
@@ -175,16 +270,16 @@ export function criarServico({
       case 'ponte':
         if (!c.ponte) c.ponte = await ari.criarPonte();
         await ari.adicionarNaPonte(c.ponte, a.canais);
-        // Vídeo só vem do facial; se o Asterisk cair no softmix, fixa a fonte.
-        if (TIPOS_FACIAL.has(c.maquina.tipo) && ari.definirVideo) {
-          await Promise.resolve()
-            .then(() => ari.definirVideo(c.ponte, c.origem))
-            .catch((e) => log.info(`[chamada ${c.id}] fonte de vídeo não definida: ${e.message}`));
-        }
+        await fixarVideo(c);
+        return;
+      case 'ponte_adicionar':
+        // Morador chamado pela IA entra na ponte em que o facial já está.
+        if (!c.ponte) throw new Error('a ponte da portaria virtual não existe');
+        await ari.adicionarNaPonte(c.ponte, a.canais);
+        await fixarVideo(c);
         return;
       case 'cancelar_toques':
-        cancelarTimer(c, 'toque');
-        cancelarTimer(c, 'toque_portaria');
+        for (const nome of TOQUES) cancelarTimer(c, nome);
         return;
       case 'desligar_monitores':
         desligarMonitores(c);
@@ -228,10 +323,25 @@ export function criarServico({
       case 'tocar_mensagem_ponte':
         if (c.ponte) rastrear(ari.tocarNaPonte(c.ponte, som(a.som)));
         return;
+      case 'iniciar_ia':
+        iniciarIa(c);
+        return;
+      case 'ia_aviso':
+        c.agente?.aviso(a.texto);
+        return;
+      case 'ia_morador_atendeu':
+        // A IA apresenta a pessoa e sai da ponte sozinha (até 8 s); a fila não espera.
+        if (c.agente) rastrear(c.agente.moradorAtendeu());
+        return;
+      case 'ia_encerrar':
+        if (c.agente) rastrear(c.agente.encerrar(a.motivo));
+        return;
       case 'desligar_tudo': {
         for (const h of c.timers.values()) temporizador.cancelar(h);
         c.timers.clear();
         desligarMonitores(c);
+        // Rede de segurança: o agente nunca sobrevive à chamada (encerrar é idempotente).
+        if (c.agente) rastrear(c.agente.encerrar(c.maquina.papelAtendido ? 'morador' : 'erro'));
         const canais = [c.origem, c.maquina.canalAtendido].filter(Boolean);
         await Promise.all(canais.map((canal) => desligar(canal)));
         if (c.ponte) {
@@ -245,19 +355,30 @@ export function criarServico({
     }
   }
 
+  // toque_esgotado e portaria_esgotada: a resposta da API decide o próximo
+  // passo; API fora = encerra (não deixa o visitante preso no toque).
+  const PERGUNTAS = {
+    toque_esgotado: { validos: ['portaria', 'ia'], aplicar: (c, p) => c.maquina.resposta(p) },
+    portaria_esgotada: { validos: ['ia'], aplicar: (c, p) => c.maquina.respostaPortaria(p) },
+  };
+
   function enviarEvento(c, a) {
     const { acao: _acao, ...ev } = a;
-    if (ev.evento === 'toque_esgotado') {
-      // A resposta decide o próximo passo; API fora = encerra (não deixa o
-      // visitante preso no toque).
+    const pergunta = PERGUNTAS[ev.evento];
+    if (pergunta) {
+      // Trava do voz desligada: a portaria esgotada fecha como na Entrega 1, sem perguntar.
+      if (ev.evento === 'portaria_esgotada' && !confIa.ativa) {
+        processar(c, pergunta.aplicar(c, 'encerrar'));
+        return;
+      }
       rastrear(
         Promise.resolve()
           .then(() => api.evento(c.id, ev))
-          .then((r) => (r?.proximo === 'portaria' ? 'portaria' : 'encerrar'), (e) => {
-            log.warn(`[chamada ${c.id}] toque_esgotado sem resposta da API: ${e.message}`);
+          .then((r) => (pergunta.validos.includes(r?.proximo) ? r.proximo : 'encerrar'), (e) => {
+            log.warn(`[chamada ${c.id}] ${ev.evento} sem resposta da API: ${e.message}`);
             return 'encerrar';
           })
-          .then((proximo) => processar(c, c.maquina.resposta(proximo))),
+          .then((proximo) => processar(c, pergunta.aplicar(c, proximo))),
       );
       return;
     }
@@ -366,6 +487,8 @@ export function criarServico({
     // API nova informa o tipo; API antiga não → facial_unidade.
     const tipoApi = dados?.tipo ?? r.tipo;
     const tipoFacial = TIPOS_FACIAL.has(tipoApi) ? tipoApi : 'facial_unidade';
+    // Estado `ia` pode vir já na resposta da criação (facial_portaria sem porteiro) ou nos dados.
+    const nasceNaIa = dados?.estado === 'ia' || r.estado === 'ia';
 
     const c = registrar(criarChamada({
       id: r.id,
@@ -381,6 +504,10 @@ export function criarServico({
     // Unidade sem app: a API manda para a portaria antes de nos dar o id.
     if (portariaPendente.delete(r.id) || dados?.estado === 'portaria') {
       processar(c, c.maquina.forcarPortaria());
+    }
+    // Portaria virtual (facial_portaria sem porteiro, ou unidade sem app): nasce falando com a IA.
+    if (iaPendente.delete(r.id) || nasceNaIa) {
+      processar(c, c.maquina.forcarIa());
     }
     if (mortos.delete(canal)) {
       porCanal.delete(canal);
@@ -458,6 +585,7 @@ export function criarServico({
   }
 
   function aoFim({ canal }) {
+    // Canal da IA caiu: vira erro do agente (nunca "origem desligou").
     const donoIa = canaisIa.get(canal);
     if (donoIa) {
       canaisIa.delete(canal);
@@ -491,6 +619,14 @@ export function criarServico({
   ari.aoIniciar((ev) => rastrear(aoIniciar(ev)));
   ari.aoFim((ev) => rastrear(aoFim(ev)));
 
+  /** Comando que chegou antes de a API devolver o id: vale quando a chamada aparecer (60 s). */
+  function guardarPendente(conjunto, id, rotulo) {
+    conjunto.add(id);
+    temporizador.agendar(() => {
+      if (conjunto.delete(id)) log.warn(`[chamada ${id}] pedido de ${rotulo} descartado: o id não apareceu em 60 s`);
+    }, 60_000);
+  }
+
   // ------------------------------------------------- comandos do controle
 
   return {
@@ -502,19 +638,41 @@ export function criarServico({
       }
       if (criandoFacial > 0) {
         // Só vale para a chamada com este id, quando a resposta da API chegar.
-        portariaPendente.add(id);
-        temporizador.agendar(() => {
-          if (portariaPendente.delete(id)) log.warn(`[chamada ${id}] pedido de portaria descartado: o id não apareceu em 60 s`);
-        }, 60_000);
+        guardarPendente(portariaPendente, id, 'portaria');
         return true;
       }
       return false;
     },
 
+    /** API → voz: a portaria virtual atende agora (sem app, todos recusaram). */
+    forcarIa(id) {
+      const c = chamadas.get(id);
+      if (c) {
+        processar(c, c.maquina.forcarIa());
+        return true;
+      }
+      if (criandoFacial > 0) {
+        guardarPendente(iaPendente, id, 'portaria virtual');
+        return true;
+      }
+      return false;
+    },
+
+    /** API → voz: aviso à IA (resposta do pedido, morador recusou...). */
+    avisoIa(id, texto) {
+      const c = chamadas.get(id);
+      const t = String(texto ?? '').trim().slice(0, MAX_AVISO_IA);
+      if (!c || !t || c.maquina.estado !== 'ia' || !c.agente?.ativo()) return false;
+      c.agente.aviso(t);
+      return true;
+    },
+
     async dtmf(id, digitos) {
       const c = chamadas.get(id);
-      // DTMF de abrir só vai ao facial de uma chamada já atendida.
-      if (!c || !TIPOS_FACIAL.has(c.maquina.tipo) || c.maquina.estado !== 'atendida') return false;
+      // DTMF de abrir só vai ao facial de uma chamada atendida ou com a IA
+      // (abertura pelo Autorizar do morador no pedido do portão).
+      const estado = c?.maquina.estado;
+      if (!c || !TIPOS_FACIAL.has(c.maquina.tipo) || (estado !== 'atendida' && estado !== 'ia')) return false;
       try {
         await ari.enviarDtmf(c.origem, digitos);
         return true;
@@ -533,15 +691,15 @@ export function criarServico({
 
     ativas: () => chamadas.size,
 
-    /** Canal cujo dono é a IA (prova/agente): no StasisEnd chama `aoCair` uma vez. `aoCair` nulo desfaz. */
-    registrarCanalIa(canal, aoCair) {
-      if (typeof aoCair === 'function') canaisIa.set(canal, aoCair);
-      else canaisIa.delete(canal);
-    },
+    /** Conversas da portaria virtual abertas agora (teto VOZ_IA_MAX_SESSOES). */
+    ativasIa: () => sessoesIa.size,
+
+    registrarCanalIa,
 
     /**
      * Desligamento (SIGTERM): cada chamada ativa vira "encerrada falha" na API,
-     * com teto total para não segurar a saída do processo.
+     * com teto total para não segurar a saída do processo. Em `ia`, o agente
+     * encerra com erro antes (ia/fim).
      */
     async encerrarTodasPorFalha({ tetoMs = 3000 } = {}) {
       for (const [canal, e] of [...esperandoChamada]) {
@@ -556,13 +714,15 @@ export function criarServico({
       temporizador.cancelar(h);
     },
 
-    /**
-     * Depois de a ARI reconectar: encerra como falha as chamadas cujos canais
-     * (origem, ou o participante numa conversa) não existem mais no Asterisk.
-     */
     /** Marco de criação: pegue antes de pedir a lista de canais ao Asterisk. */
     marco: () => seqChamadas,
 
+    /**
+     * Depois de a ARI reconectar: encerra como falha as chamadas cujos canais
+     * (origem, ou o participante numa conversa) não existem mais no Asterisk.
+     * Se só o canal da IA sumiu, o agente encerra com erro (o visitante ouve o
+     * som de indisponível).
+     */
     conferirCanais(existentes, marco = Infinity) {
       let n = 0;
       for (const c of [...chamadas.values()]) {
@@ -571,6 +731,10 @@ export function criarServico({
         if (!existentes.has(c.origem) || (participante && !existentes.has(participante))) {
           log.warn(`[chamada ${c.id}] canais sumiram durante a queda da ARI: encerrando como falha`);
           processar(c, c.maquina.falhou());
+          n += 1;
+        } else if (c.agente?.ativo() && c.agente.canalIa && !existentes.has(c.agente.canalIa)) {
+          log.warn(`[chamada ${c.id}] canal da portaria virtual sumiu durante a queda da ARI: encerrando o agente`);
+          rastrear(c.agente.encerrar('erro'));
           n += 1;
         }
       }

@@ -4,6 +4,7 @@
 const OBRIGATORIOS = ['VOZ_INTERNAL_TOKEN', 'VOZ_TOKEN_SECRET', 'VOZ_ARI_SENHA'];
 const SENSIBILIDADES = new Set(['HIGH', 'MEDIUM', 'LOW']);
 const texto = (v) => String(v ?? '').trim();
+const inteiroPositivo = (v) => (/^\d{1,4}$/.test(texto(v)) && Number(texto(v)) > 0 ? Number(texto(v)) : null);
 
 export function lerConfig(env) {
   const faltando = OBRIGATORIOS.filter((k) => !env[k] || !String(env[k]).trim());
@@ -20,6 +21,9 @@ export function lerConfig(env) {
     certDir: env.VOZ_CERT_DIR || '/etc/prestare-voz/tls',
     // Portaria virtual (todas opcionais; sem VOZ_IA_PROVA_* a prova fica desligada).
     ia: {
+      // Trava do voz: só "1" (ou "true") liga o atendimento pela IA nas chamadas reais.
+      ativa: ['1', 'true'].includes(texto(env.VOZ_IA_ATIVA).toLowerCase()),
+      maxSessoes: inteiroPositivo(env.VOZ_IA_MAX_SESSOES) ?? 10,
       regiao: texto(env.VOZ_IA_REGIAO) || 'us-east-1',
       modelo: texto(env.VOZ_IA_MODELO) || 'amazon.nova-2-5-sonic',
       voz: texto(env.VOZ_IA_VOZ) || 'carolina',

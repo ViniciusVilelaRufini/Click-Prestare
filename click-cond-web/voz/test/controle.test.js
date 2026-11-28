@@ -10,6 +10,8 @@ const servico = {
   forcarPortaria: (id) => { chamadas.push(['portaria', id]); return id === 7; },
   dtmf: async (id, d) => { chamadas.push(['dtmf', id, d]); return id === 7; },
   encerrar: (id) => { chamadas.push(['encerrar', id]); return id === 7; },
+  forcarIa: (id) => { chamadas.push(['ia', id]); return id === 7; },
+  avisoIa: (id, texto) => { chamadas.push(['ia-aviso', id, texto]); return id === 7; },
 };
 
 let servidor;
@@ -68,4 +70,23 @@ test('JSON inválido → 400; rota desconhecida → 404', async () => {
   assert.equal((await pedir('POST', '/controle/chamadas/7/abrir')).status, 404);
   assert.equal((await pedir('GET', '/controle/chamadas/7/portaria')).status, 404);
   assert.equal((await pedir('GET', '/qualquer', { token: null })).status, 404);
+});
+
+test('POST /ia e /ia-aviso exigem token; texto vazio ou > 300 → 400', async () => {
+  chamadas.length = 0;
+  assert.equal((await pedir('POST', '/controle/chamadas/7/ia', { token: null })).status, 401);
+  assert.equal((await pedir('POST', '/controle/chamadas/7/ia-aviso', { token: 'errado', corpo: { texto: 'oi' } })).status, 401);
+  assert.equal(chamadas.length, 0);
+
+  assert.deepEqual(await pedir('POST', '/controle/chamadas/7/ia'), { status: 200, corpo: { ok: true } });
+  assert.deepEqual(await pedir('POST', '/controle/chamadas/8/ia'), { status: 404, corpo: { ok: false } });
+  assert.deepEqual(await pedir('POST', '/controle/chamadas/7/ia-aviso', { corpo: { texto: 'O morador não autorizou.' } }), { status: 200, corpo: { ok: true } });
+  assert.equal((await pedir('POST', '/controle/chamadas/8/ia-aviso', { corpo: { texto: 'x' } })).status, 404);
+  assert.equal((await pedir('POST', '/controle/chamadas/7/ia-aviso', { corpo: { texto: 'x'.repeat(300) } })).status, 200);
+
+  for (const corpo of [{}, { texto: '' }, { texto: '   ' }, { texto: 'x'.repeat(301) }, { texto: 12 }]) {
+    assert.equal((await pedir('POST', '/controle/chamadas/7/ia-aviso', { corpo })).status, 400, JSON.stringify(corpo).slice(0, 40));
+  }
+  assert.deepEqual(chamadas.map((c) => c.slice(0, 2)), [['ia', 7], ['ia', 8], ['ia-aviso', 7], ['ia-aviso', 8], ['ia-aviso', 7]]);
+  assert.equal(chamadas[2][2], 'O morador não autorizou.');
 });

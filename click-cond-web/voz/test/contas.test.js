@@ -166,3 +166,13 @@ test('contas antigas com hífen (fac-12) continuam válidas e ordenam junto das 
   assert.ok(txt.indexOf('[fac3]') < txt.indexOf('[fac-12]'));
   assert.match(txt, /\[mon-5\]\ntype=endpoint/);
 });
+
+test('portaria virtual: VOZ_IA_ATIVA desligada por padrão; VOZ_IA_MAX_SESSOES padrão 10', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig(base).ia.ativa, false);
+  assert.equal(lerConfig(base).ia.maxSessoes, 10);
+  for (const v of ['', '0', 'false', 'nao', ' ']) assert.equal(lerConfig({ ...base, VOZ_IA_ATIVA: v }).ia.ativa, false, v);
+  for (const v of ['1', ' 1 ', 'true']) assert.equal(lerConfig({ ...base, VOZ_IA_ATIVA: v }).ia.ativa, true, v);
+  assert.equal(lerConfig({ ...base, VOZ_IA_MAX_SESSOES: '4' }).ia.maxSessoes, 4);
+  for (const v of ['0', '-2', 'x', '2.5']) assert.equal(lerConfig({ ...base, VOZ_IA_MAX_SESSOES: v }).ia.maxSessoes, 10, v);
+});

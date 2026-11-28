@@ -91,14 +91,18 @@ test('resposta sem toque esgotado pendente é ignorada', () => {
   assert.equal(c.estado, 'chamando');
 });
 
-test('toque da portaria esgotado encerra como não atendida', () => {
+test('toque da portaria esgotado pergunta à API; encerrar = não atendida com a mensagem de sempre', () => {
   const { c } = facial();
   c.iniciar();
   c.expirou('toque');
   c.resposta('portaria');
-  const acoes = c.expirou('toque_portaria');
+  assert.deepEqual(c.expirou('toque_portaria'), [{ acao: 'evento', evento: 'portaria_esgotada' }]);
+  assert.deepEqual(c.expirou('toque_portaria'), [], 'só pergunta uma vez');
+  const acoes = c.respostaPortaria('encerrar');
   assert.deepEqual(nomes(acoes), ['tocar_mensagem', 'desligar_tudo', 'evento']);
+  assert.equal(acoes[0].som, 'ninguem-atendeu');
   assert.equal(acoes[2].resultado, 'nao_atendida');
+  assert.deepEqual(c.respostaPortaria('ia'), [], 'resposta tardia não faz nada');
 });
 
 test('portaria atende depois da transferência', () => {
@@ -327,8 +331,246 @@ test('central atendendo grava atendida_central', () => {
   assert.deepEqual(fim.at(-1), { acao: 'evento', evento: 'encerrada', resultado: 'atendida_central', duracao_s: 0 });
 });
 
-test('facial_portaria sem atendimento: mensagem ao visitante e nao_atendida', () => {
+test('facial_portaria sem atendimento: pergunta à API e encerrar dá mensagem ao visitante e nao_atendida', () => {
   const c = facialPortaria();
   c.iniciar();
-  assert.deepEqual(nomes(c.expirou('toque_portaria')), ['tocar_mensagem', 'desligar_tudo', 'evento']);
+  assert.deepEqual(c.expirou('toque_portaria'), [{ acao: 'evento', evento: 'portaria_esgotada' }]);
+  assert.deepEqual(nomes(c.respostaPortaria('encerrar')), ['tocar_mensagem', 'desligar_tudo', 'evento']);
+});
+
+// ------------------------------------------------------------ estado ia
+
+const INICIO_IA = [
+  { acao: 'cancelar_toques' },
+  { acao: 'desligar_monitores' },
+  { acao: 'atender_origem' },
+  { acao: 'iniciar_ia' },
+  { acao: 'agendar', nome: 'ia_fim', s: 185 },
+];
+
+function emIa() {
+  const t = facial();
+  t.c.iniciar();
+  t.c.expirou('toque');
+  assert.deepEqual(t.c.resposta('ia'), INICIO_IA);
+  return t;
+}
+
+test('toque esgotado com resposta ia vai para ia e inicia o agente', () => {
+  const { c } = emIa();
+  assert.equal(c.estado, 'ia');
+  assert.deepEqual(c.resposta('ia'), [], 'resposta repetida não faz nada');
+  assert.deepEqual(c.expirou('toque'), []);
+});
+
+test('portaria esgotada pergunta à API e vai para ia', () => {
+  const { c } = facial();
+  c.iniciar();
+  c.expirou('toque');
+  c.resposta('portaria');
+  assert.deepEqual(c.expirou('toque_portaria'), [{ acao: 'evento', evento: 'portaria_esgotada' }]);
+  assert.deepEqual(c.respostaPortaria('ia'), INICIO_IA);
+  assert.equal(c.estado, 'ia');
+  assert.deepEqual(c.respostaPortaria('encerrar'), []);
+});
+
+test('respostaPortaria sem portaria esgotada pendente é ignorada', () => {
+  const c = facialPortaria();
+  c.iniciar();
+  assert.deepEqual(c.respostaPortaria('ia'), []);
+  assert.equal(c.estado, 'portaria');
+});
+
+test('porteiro atende enquanto a API decide a portaria esgotada: resposta tardia não muda nada', () => {
+  const c = facialPortaria();
+  c.iniciar();
+  c.expirou('toque_portaria');
+  assert.ok(nomes(c.entrou({ papel: 'central', uid: 3, canal: 'cen1' })).includes('ponte'));
+  assert.deepEqual(c.respostaPortaria('ia'), []);
+  assert.equal(c.estado, 'atendida');
+});
+
+test('facial_portaria forcarIa nasce falando com a IA', () => {
+  const c = facialPortaria();
+  c.iniciar();
+  assert.deepEqual(c.forcarIa(), INICIO_IA);
+  assert.equal(c.estado, 'ia');
+  assert.deepEqual(c.forcarIa(), [], 'segunda vez não faz nada');
+  assert.deepEqual(c.expirou('toque_portaria'), [], 'toque da portaria já não vale');
+  assert.deepEqual(c.forcarPortaria(), [], 'de ia não volta para a portaria');
+});
+
+test('forcarIa vale enquanto chama, inclusive com toque esgotado pendente', () => {
+  const { c } = facial();
+  c.iniciar();
+  c.expirou('toque');
+  assert.deepEqual(c.forcarIa(), INICIO_IA);
+  assert.deepEqual(c.resposta('encerrar'), [], 'resposta tardia não derruba a IA');
+  assert.equal(c.estado, 'ia');
+});
+
+test('forcarIa em encerrada não faz nada; nem em ligação que não é do facial', () => {
+  const { c } = facial();
+  c.iniciar();
+  c.origemDesligou();
+  assert.deepEqual(c.forcarIa(), []);
+  assert.equal(c.estado, 'encerrada');
+  const p = criarChamada({ id: 2, tipo: 'portaria_unidade', toqueS: 30, toquePortariaS: 45, canalOrigem: 'web', relogio: relogioFalso() });
+  p.iniciar();
+  assert.deepEqual(p.forcarIa(), []);
+  const u = criarChamada({ id: 3, tipo: 'unidade_portaria', toqueS: 45, toquePortariaS: 45, canalOrigem: 'app', relogio: relogioFalso() });
+  u.iniciar();
+  assert.deepEqual(u.forcarIa(), []);
+  assert.deepEqual(u.resposta('ia'), []);
+});
+
+test('iaTerminou atendida_ia encerra com a duração da conversa com a IA', () => {
+  const { c, relogio } = emIa();
+  relogio.avancar(40);
+  assert.deepEqual(c.iaTerminou({ resultado: 'atendida_ia' }), [
+    { acao: 'desligar_tudo' },
+    { acao: 'evento', evento: 'encerrada', resultado: 'atendida_ia', duracao_s: 40 },
+  ]);
+  assert.equal(c.estado, 'encerrada');
+  assert.deepEqual(c.iaTerminou({ resultado: 'nao_atendida' }), []);
+});
+
+test('iaTerminou nao_atendida toca o som de indisponível', () => {
+  const { c } = emIa();
+  assert.deepEqual(c.iaTerminou({ resultado: 'nao_atendida' }), [
+    { acao: 'tocar_mensagem', som: 'portaria-virtual-indisponivel' },
+    { acao: 'desligar_tudo' },
+    { acao: 'evento', evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 0 },
+  ]);
+});
+
+test('iaTerminou fora do estado ia é ignorado', () => {
+  const { c } = facial();
+  c.iniciar();
+  assert.deepEqual(c.iaTerminou({ resultado: 'nao_atendida' }), []);
+  assert.equal(c.estado, 'chamando');
+});
+
+test('morador só entra na ia depois de chamado', () => {
+  const { c } = emIa();
+  assert.deepEqual(c.entrou({ papel: 'morador', uid: 42, canal: 'app1' }), [{ acao: 'recusar_canal', canal: 'app1' }]);
+  assert.deepEqual(c.monitorAtendeu('mon-5', 'm1'), [{ acao: 'recusar_canal', canal: 'm1' }]);
+  assert.equal(c.estado, 'ia');
+  assert.deepEqual(c.chamarMoradorIa(25), [{ acao: 'agendar', nome: 'toque_morador_ia', s: 25 }]);
+  const acoes = c.entrou({ papel: 'morador', uid: 42, canal: 'app1' });
+  assert.deepEqual(acoes, [
+    { acao: 'atender_canal', canal: 'app1' },
+    { acao: 'ponte_adicionar', canais: ['app1'] },
+    { acao: 'cancelar_toques' },
+    { acao: 'ia_morador_atendeu' },
+    { acao: 'evento', evento: 'atendida', papel: 'morador', uid: 42 },
+    { acao: 'agendar', nome: 'aviso', s: 150 },
+    { acao: 'agendar', nome: 'fim', s: 180 },
+  ]);
+  assert.equal(c.estado, 'atendida');
+  assert.equal(c.canalAtendido, 'app1');
+  assert.deepEqual(c.iaTerminou({ resultado: 'atendida_ia' }), [], 'fim do agente (morador) é ignorado');
+  assert.deepEqual(c.expirou('toque_morador_ia'), []);
+  assert.deepEqual(c.expirou('ia_fim'), []);
+  assert.equal(c.participanteDesligou('app1').at(-1).resultado, 'atendida_morador');
+});
+
+test('monitor chamado pela IA entra sem atender o próprio canal', () => {
+  const { c } = emIa();
+  c.chamarMoradorIa(30);
+  const acoes = c.monitorAtendeu('mon-5', 'm1');
+  assert.deepEqual(nomes(acoes), ['ponte_adicionar', 'cancelar_toques', 'ia_morador_atendeu', 'evento', 'agendar', 'agendar']);
+});
+
+test('portaria/central em ia são recusados, mesmo com o morador chamado', () => {
+  const { c } = emIa();
+  c.chamarMoradorIa(30);
+  assert.deepEqual(c.entrou({ papel: 'portaria', uid: 3, canal: 'web1' }), [{ acao: 'recusar_canal', canal: 'web1' }]);
+  assert.deepEqual(c.entrou({ papel: 'central', uid: 3, canal: 'cen1' }), [{ acao: 'recusar_canal', canal: 'cen1' }]);
+  assert.equal(c.estado, 'ia');
+});
+
+test('toque do morador chamado pela IA esgota → aviso e evento ia_toque_esgotado', () => {
+  const { c } = emIa();
+  assert.deepEqual(c.expirou('toque_morador_ia'), [], 'sem morador chamado não faz nada');
+  c.chamarMoradorIa(30);
+  assert.deepEqual(c.expirou('toque_morador_ia'), [
+    { acao: 'ia_aviso', texto: 'O morador não atendeu.' },
+    { acao: 'evento', evento: 'ia_toque_esgotado' },
+  ]);
+  assert.deepEqual(c.entrou({ papel: 'morador', uid: 42, canal: 'app1' }), [{ acao: 'recusar_canal', canal: 'app1' }], 'depois do toque não entra');
+  assert.equal(c.estado, 'ia');
+});
+
+test('chamarMoradorIa fora de ia não faz nada; toque inválido usa o toque da chamada', () => {
+  const { c } = facial();
+  c.iniciar();
+  assert.deepEqual(c.chamarMoradorIa(30), []);
+  const { c: d } = emIa();
+  assert.deepEqual(d.chamarMoradorIa('x'), [{ acao: 'agendar', nome: 'toque_morador_ia', s: 30 }]);
+});
+
+test('origem desliga em ia → ia_encerrar e atendida_ia', () => {
+  const { c, relogio } = emIa();
+  relogio.avancar(12);
+  assert.deepEqual(c.origemDesligou(), [
+    { acao: 'ia_encerrar', motivo: 'origem' },
+    { acao: 'desligar_tudo' },
+    { acao: 'evento', evento: 'encerrada', resultado: 'atendida_ia', duracao_s: 12 },
+  ]);
+  assert.equal(c.estado, 'encerrada');
+});
+
+test('encerrar e falhou em ia passam pelo agente', () => {
+  const { c } = emIa();
+  assert.deepEqual(c.encerrar(), [
+    { acao: 'ia_encerrar', motivo: 'controle' },
+    { acao: 'desligar_tudo' },
+    { acao: 'evento', evento: 'encerrada', resultado: 'atendida_ia', duracao_s: 0 },
+  ]);
+  const { c: d } = emIa();
+  assert.deepEqual(d.falhou(), [
+    { acao: 'ia_encerrar', motivo: 'erro' },
+    { acao: 'desligar_tudo' },
+    { acao: 'evento', evento: 'encerrada', resultado: 'falha', duracao_s: 0 },
+  ]);
+});
+
+test('ia_fim (rede de segurança aos 185 s) encerra o agente por tempo', () => {
+  const { c } = emIa();
+  const acoes = c.expirou('ia_fim');
+  assert.deepEqual(acoes[0], { acao: 'ia_encerrar', motivo: 'tempo' });
+  assert.deepEqual(nomes(acoes), ['ia_encerrar', 'desligar_tudo', 'evento']);
+  assert.equal(acoes[2].resultado, 'atendida_ia');
+  assert.equal(c.estado, 'encerrada');
+});
+
+test('estado ia não tem ação de portão nem de DTMF', () => {
+  const { c } = emIa();
+  const todas = [
+    ...INICIO_IA,
+    ...c.chamarMoradorIa(30),
+    ...c.expirou('toque_morador_ia'),
+    ...c.expirou('aviso'),
+    ...c.expirou('fim'),
+    ...c.iaTerminou({ resultado: 'atendida_ia' }),
+  ];
+  assert.ok(!todas.some((a) => /dtmf|abrir|portao/i.test(a.acao)));
+});
+
+test('regressão: resposta portaria continua igual', () => {
+  const { c } = facial();
+  c.iniciar();
+  c.expirou('toque');
+  assert.deepEqual(c.resposta('portaria'), [{ acao: 'agendar', nome: 'toque_portaria', s: 45 }]);
+  assert.equal(c.estado, 'portaria');
+});
+
+test('regressão: toque_portaria de unidade_portaria continua nao_atendida', () => {
+  const c = criarChamada({ id: 1, tipo: 'unidade_portaria', toqueS: 45, toquePortariaS: 45, canalOrigem: 'app', relogio: relogioFalso() });
+  c.iniciar();
+  assert.deepEqual(c.expirou('toque_portaria'), [
+    { acao: 'desligar_tudo' },
+    { acao: 'evento', evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 0 },
+  ]);
 });
