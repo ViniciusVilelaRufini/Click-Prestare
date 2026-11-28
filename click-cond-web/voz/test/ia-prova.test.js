@@ -110,6 +110,7 @@ function montar({ env = ENV_PROVA, motorFalha = null } = {}) {
   const conf = lerProva(cfg);
   let servico = null;
   const prova = conf && criarProva({
+    esperarAck: async () => { ari.ops.push(['esperarAck']); },
     ...conf,
     ari,
     motorPara: (modelo) => {
@@ -182,6 +183,9 @@ test('conta e número da lista: atende, externalMedia slin16, ponte com os dois,
   const t = await atendida('fac-12', '9991');
   assert.equal(t.api.chamadas.length, 0, 'nunca chama api.novaChamada');
   assert.deepEqual(t.ari.de('answer'), [['answer', 'fac1']]);
+  // Só junta a IA depois do ACK do facial: answer → espera → externalMedia (bancada de 28/11).
+  const ordem = t.ari.ops.map((o) => o[0]).filter((n) => ['answer', 'esperarAck', 'midiaExterna'].includes(n));
+  assert.deepEqual(ordem, ['answer', 'esperarAck', 'midiaExterna']);
   assert.deepEqual(t.ari.de('midiaExterna'), [['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'slin16' }]]);
   assert.deepEqual(t.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'prestare-ia-prova-abc']]]);
   // Facial fixado como fonte de vídeo, senão o Asterisk renegocia a mídia e o áudio não chega ao facial.
