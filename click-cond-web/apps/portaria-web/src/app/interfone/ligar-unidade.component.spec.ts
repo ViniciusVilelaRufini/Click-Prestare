@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { of } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { ApartamentosApi } from '../apartamentos/apartamentos.service';
 import { HOJE } from './interfone.testing';
 import { InterfoneStore } from './interfone.store';
@@ -48,6 +48,47 @@ describe('LigarUnidadeComponent', () => {
       store.emChamada.set({ id: 1 });
       fixture.detectChanges();
       expect(ligar.disabled).toBe(true);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('busca: "Buscando…" já na digitação, erro sem "nenhuma encontrada" e a mesma busca pode ir de novo', () => {
+    jest.useFakeTimers();
+    try {
+      const aptos = { list: jest.fn() };
+      aptos.list.mockReturnValueOnce(throwError(() => new Error('rede')));
+      aptos.list.mockReturnValueOnce(of([{ id: 10, bloco: 'A', apto: '101' }]));
+      TestBed.configureTestingModule({
+        imports: [LigarUnidadeComponent],
+        providers: [
+          { provide: InterfoneStore, useValue: storeFalso() },
+          { provide: ApartamentosApi, useValue: aptos },
+        ],
+      });
+      const fixture = TestBed.createComponent(LigarUnidadeComponent);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const input = el.querySelector('input') as HTMLInputElement;
+      const digitar = (v: string) => {
+        input.value = v;
+        input.dispatchEvent(new Event('input'));
+        fixture.detectChanges();
+      };
+
+      digitar('101');
+      expect(el.querySelector('[data-teste="estado-busca"]')?.textContent).toContain('Buscando…');
+      jest.advanceTimersByTime(300);
+      fixture.detectChanges();
+      expect(el.querySelector('[role="alert"]')?.textContent).toContain('Não foi possível buscar as unidades.');
+      expect(el.textContent).not.toContain('Nenhuma unidade encontrada.');
+
+      digitar('101');
+      jest.advanceTimersByTime(300);
+      fixture.detectChanges();
+      expect(aptos.list).toHaveBeenCalledTimes(2);
+      const ligar = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Ligar')!;
+      expect(ligar.getAttribute('aria-label')).toBe('Ligar para Bloco A · Apto 101');
     } finally {
       jest.useRealTimers();
     }

@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { of, throwError } from 'rxjs';
+import { Observable, of, throwError } from 'rxjs';
 import type { ChamadaHoje, ResultadoChamada } from './interfone.api';
 import { InterfoneApi } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
@@ -185,14 +185,23 @@ describe('ChamadasHojeComponent', () => {
   });
 
   it('dia fora do limite volta para hoje sem chamar a API; falha na API mostra aviso', () => {
-    const dia = jest.fn(() => throwError(() => new Error('x')));
-    const { el, escolherDia } = montar({ dia });
+    const dia = jest.fn((): Observable<ChamadaHoje[]> => throwError(() => new Error('x')));
+    const { f, el, escolherDia, cartao, botao, linhas } = montar({ dia });
     escolherDia('2026-10-01');
     expect(dia).not.toHaveBeenCalled();
     expect((el.querySelector('input[type="date"]') as HTMLInputElement).value).toBe('2026-11-28');
     expect(el.querySelector('[data-teste="faixa-dia"]')).toBeNull();
     escolherDia('2026-11-27');
     expect(el.querySelector('[role="alert"]')?.textContent).toContain('Não foi possível carregar as chamadas desse dia.');
-    expect(el.textContent).toContain('Nenhuma chamada neste dia.');
+    // Erro não se passa por "dia vazio": sem a mensagem de vazio e sem números zerados.
+    expect(el.textContent).not.toContain('Nenhuma chamada neste dia.');
+    expect(cartao('todas').textContent).toContain('–');
+
+    dia.mockReturnValueOnce(of([ch(5, 'atendida_morador')]));
+    botao('Tentar de novo').click();
+    f.detectChanges();
+    expect(dia).toHaveBeenCalledTimes(2);
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+    expect(linhas()).toHaveLength(1);
   });
 });
