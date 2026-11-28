@@ -44,10 +44,32 @@ function tipoCandidato(c: { type?: string; candidate?: string } | null | undefin
  */
 @Injectable({ providedIn: 'root' })
 export class SipVoz {
+  private carregando: Promise<typeof import('jssip')> | null = null;
+
+  /**
+   * Baixa o JsSIP (chunk próprio) uma vez. Chamado ao ativar o interfone: o console fica aberto por dias e, depois
+   * de um deploy, o chunk antigo some do servidor. Falhou → tenta de novo na próxima vez.
+   */
+  preparar(): Promise<typeof import('jssip')> {
+    this.carregando ??= import('jssip').catch((e) => {
+      this.carregando = null;
+      throw e;
+    });
+    return this.carregando;
+  }
+
   async entrar(d: DadosEntrada, video: HTMLVideoElement | null, audio: HTMLAudioElement | null): Promise<SessaoVoz> {
     // O JsSIP é CommonJS: no build de produção o chunk só tem `export default` (as exportações nomeadas
     // ficam undefined). Aceita os dois formatos.
-    const mod = await import('jssip');
+    let mod: typeof import('jssip');
+    try {
+      mod = await this.preparar();
+    } catch {
+      // Chunk que não baixa com o console aberto é quase sempre versão nova publicada: recarregar resolve.
+      const e = new Error('versao_nova');
+      e.name = 'VersaoNova';
+      throw e;
+    }
     const JsSIP = ((mod as unknown as { default?: typeof mod }).default ?? mod) as typeof mod;
     const host = hostDaUri(d.sip_uri);
     const ua = new JsSIP.UA({
@@ -103,8 +125,9 @@ export class SipVoz {
       limparTimersIce();
       fim = { atendida, causa };
       mudar('encerrada');
-      if (video) video.srcObject = null;
-      if (audio) audio.srcObject = null;
+      // Os elementos são do painel e passam para a próxima chamada: só solta o que esta sessão pôs.
+      if (video && meus.has(video.srcObject as MediaStream)) video.srcObject = null;
+      if (audio && meus.has(audio.srcObject as MediaStream)) audio.srcObject = null;
       try { ua.stop(); } catch { /* já parado */ }
       ouvintesFim.forEach((cb) => cb(fim!));
     };
@@ -112,11 +135,13 @@ export class SipVoz {
     // O JsSIP 3.13.9 emite 'peerconnection' de forma síncrona dentro do call(); a conexão também fica em
     // sessao.connection. Um só ouvinte de 'track' por conexão (dois reatribuiriam o srcObject e abortariam o play).
     const tratadas = new WeakSet<object>();
+    const meus = new WeakSet<object>();
     const anexarMidia = (pc: RTCPeerConnection | null | undefined) => {
       if (!pc || tratadas.has(pc)) return;
       tratadas.add(pc);
       pc.addEventListener('track', (ev: RTCTrackEvent) => {
         const stream = ev.streams[0] ?? new MediaStream([ev.track]);
+        meus.add(stream);
         if (ev.track.kind === 'video' && video) {
           video.muted = true; // o som sai pelo <audio>
           video.srcObject = stream;
@@ -129,7 +154,10 @@ export class SipVoz {
       });
     };
 
-    const sessao = ua.call(d.sip_uri, {
+    // O call() pode lançar na hora (ICE malformado, alvo inválido): sem o stop, o UA ficaria reconectando o WSS.
+    let sessao: ReturnType<typeof ua.call>;
+    try {
+      sessao = ua.call(d.sip_uri, {
       extraHeaders: ['X-Prestare-Token: ' + d.token],
       pcConfig: { iceServers: d.ice },
       mediaConstraints: { audio: true, video: false },
@@ -146,6 +174,11 @@ export class SipVoz {
         failed: (e: { cause?: string }) => terminar(e?.cause),
       },
     } as any);
+    } catch (e) {
+      limparTimersIce();
+      try { ua.stop(); } catch { /* já parado */ }
+      throw e;
+    }
     // Se o 'peerconnection' já tiver passado sem chegar aqui, a conexão está em sessao.connection (o WeakSet evita dobrar).
     anexarMidia(sessao.connection as unknown as RTCPeerConnection | null);
 

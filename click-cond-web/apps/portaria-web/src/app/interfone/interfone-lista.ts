@@ -46,6 +46,9 @@ export function rotuloResultado(c: Pick<ChamadaHoje, 'resultado'>): string {
 /** Dias anteriores que o porteiro pode ver (o mesmo limite do histórico do app do morador e da API). */
 export const DIAS_ANTERIORES = 30;
 
+/** Teto de chamadas por dia que a API devolve (HOJE_MAX): chegou nele, a lista pode estar cortada. */
+export const MAX_CHAMADAS_DIA = 200;
+
 export type GrupoResultado = 'atendida' | 'sem_resposta' | 'falha' | 'andamento';
 export type FiltroChamadas = 'todas' | 'atendidas' | 'sem_resposta' | 'falhas' | 'portoes';
 

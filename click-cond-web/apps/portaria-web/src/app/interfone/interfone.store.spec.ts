@@ -547,6 +547,145 @@ describe('InterfoneStore', () => {
     });
   });
 
+  describe('varredura 28/11: chamadas que não tocavam, travas e mensagens', () => {
+    const AGORA = new Date('2026-11-28T15:00:00Z');
+    const haS = (s: number) => new Date(AGORA.getTime() - s * 1000).toISOString();
+    const naPortaria = (id: number, s = 20, extra: Record<string, unknown> = {}) => ({
+      ...HOJE[0], id, inicio: haS(s), resultado: null, estado: 'portaria', foto_url: 'https://s3/f.jpg', ...extra,
+    });
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      jest.setSystemTime(AGORA);
+      montar();
+    });
+    afterEach(() => {
+      store.parar();
+      jest.useRealTimers();
+    });
+
+    it('recarregou a página com uma chamada na portaria: ela toca (a API não reenvia o evento)', () => {
+      api.hoje.mockReturnValueOnce(of([
+        naPortaria(70),
+        naPortaria(71, 600), // velha demais: órfã
+        naPortaria(72, 20, { tipo: 'portaria_unidade' }), // a própria portaria ligando
+        naPortaria(73, 20, { estado: 'atendida' }),
+        naPortaria(74, 20, { tipo: 'unidade_portaria', estado: 'chamando' }), // morador ligando para a portaria
+      ]) as never);
+      store.iniciar();
+      expect(store.tocando().map((c) => c.id)).toEqual([70, 74]);
+      expect(store.tocando()[0]).toMatchObject({ unidade: 'Bloco A · Apto 106', foto_url: 'https://s3/f.jpg' });
+      expect(toque.tocando).toBe(true);
+    });
+
+    it('socket voltou: chamada transferida durante a queda passa a tocar', () => {
+      store.iniciar();
+      api.hoje.mockReturnValueOnce(of([naPortaria(80)]) as never);
+      rt.emitir('connect', undefined);
+      expect(store.tocando().map((c) => c.id)).toEqual([80]);
+    });
+
+    it('interfone:chamada atrasado depois do fim não toca uma chamada morta', () => {
+      store.iniciar();
+      rt.emitir('interfone:fim', { id: 41 });
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      expect(store.tocando()).toEqual([]);
+    });
+
+    it('respostas do dia fora de ordem: a mais velha não sobrescreve a nova', () => {
+      store.iniciar();
+      const velha = new Subject<unknown>();
+      const nova = new Subject<unknown>();
+      api.hoje.mockReturnValueOnce(velha as never).mockReturnValueOnce(nova as never);
+      store.recarregarHoje();
+      store.recarregarHoje();
+      nova.next([{ ...HOJE[0], id: 2 }]);
+      velha.next([{ ...HOJE[0], id: 1 }]);
+      expect(store.hoje().map((c) => c.id)).toEqual([2]);
+    });
+
+    it('409 de reserva (outro console conectando): sai do toque e volta se a reserva vencer com a chamada ainda na portaria', async () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      api.atender.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409, error: { motivo: 'ja_atendida' } })));
+      api.hoje.mockReturnValue(of([naPortaria(41)]) as never);
+      await store.atender(41);
+      expect(store.tocando()).toEqual([]);
+      rt.emitir('connect', undefined); // recarga logo depois: a reserva ainda vale, não volta
+      expect(store.tocando()).toEqual([]);
+      jest.advanceTimersByTime(20_000); // reserva (15 s) venceu: confere de novo
+      expect(store.tocando().map((c) => c.id)).toEqual([41]);
+    });
+
+    it('ligar: o SIP falhou → a API encerra a chamada (o celular do morador para de tocar)', async () => {
+      store.iniciar();
+      sip.entrar.mockRejectedValueOnce(new Error('sem_conexao_central'));
+      await store.ligar(10, 'Bloco A · Apto 101');
+      expect(api.encerrar).toHaveBeenCalledWith(60);
+      expect(store.erro()).toBe('Não foi possível conectar à central de voz.');
+    });
+
+    it('encerrou durante "Conectando…" e o SIP falhou depois: sem erro falso e sem voltar a tocar', async () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      let rejeitar!: (e: Error) => void;
+      sip.entrar.mockReturnValueOnce(new Promise((_, rej) => (rejeitar = rej)) as never);
+      const p = store.atender(41);
+      await Promise.resolve();
+      await Promise.resolve();
+      store.encerrar();
+      rejeitar(new Error('sem_conexao_central'));
+      await p;
+      expect(store.erro()).toBeNull();
+      expect(store.tocando()).toEqual([]);
+    });
+
+    it('atender sem resposta da API em 10 s: libera o console e avisa', async () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      api.atender.mockReturnValueOnce(new Subject() as never);
+      const p = store.atender(41);
+      expect(store.atendendo()).toBe(41);
+      jest.advanceTimersByTime(10_000);
+      await p;
+      expect(store.atendendo()).toBeNull();
+      expect(store.erro()).toBe('A central não respondeu. Tente de novo.');
+      expect(store.tocando().map((c) => c.id)).toEqual([41]);
+    });
+
+    it('queda de rede no meio da conversa avisa; ligação de saída com falha de rede não vira "Ninguém atendeu."', async () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await store.atender(41);
+      sip.ultima!.atender();
+      sip.ultima!.acabar({ atendida: true, causa: 'RTP Timeout' });
+      expect(store.aviso()).toBe('A ligação caiu.');
+
+      await store.ligar(10, 'Bloco A · Apto 101');
+      sip.ultima!.acabar({ atendida: false, causa: 'Connection Error' });
+      expect(store.aviso()).toBe('Falha na central de voz. Tente de novo.');
+    });
+
+    it('microfone negado: um aviso só (o alerta fixo), sem repetir no erro', async () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await store.atender(41);
+      sip.ultima!.acabar({ atendida: false, causa: 'User Denied Media Access' });
+      expect(store.semChamadas()).toContain('microfone');
+      expect(store.erro()).toBeNull();
+    });
+
+    it('JsSIP não baixou (versão nova publicada): pede para recarregar a página', async () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      const e = new Error('versao_nova');
+      e.name = 'VersaoNova';
+      sip.entrar.mockRejectedValueOnce(e);
+      await store.atender(41);
+      expect(store.erro()).toContain('Recarregue a página');
+    });
+  });
+
   it('virada do dia em Brasília: recarrega a lista, zera a de ontem e tenta de novo se a API falhar', () => {
     jest.useFakeTimers();
     try {

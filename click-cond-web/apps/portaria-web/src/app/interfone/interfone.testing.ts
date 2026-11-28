@@ -109,6 +109,7 @@ export class SessaoFalsa implements SessaoVoz {
 
 export class SipVozFalso {
   ultima: SessaoFalsa | null = null;
+  preparar = jest.fn(() => Promise.resolve({}));
   entrar = jest.fn(async () => {
     this.ultima = new SessaoFalsa();
     return this.ultima;

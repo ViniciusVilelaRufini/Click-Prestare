@@ -174,6 +174,14 @@ describe('ChamadasHojeComponent', () => {
     expect(linhas()).toHaveLength(3);
   });
 
+  it('dia com 200 chamadas (teto da API): avisa que a lista pode estar cortada', () => {
+    const { f, el, store } = montar();
+    expect(el.querySelector('[data-teste="lista-cortada"]')).toBeNull();
+    store.hoje.set(Array.from({ length: 200 }, (_, i) => ch(i + 1, 'atendida_morador')));
+    f.detectChanges();
+    expect(el.querySelector('[data-teste="lista-cortada"]')?.textContent).toContain('200 chamadas mais recentes');
+  });
+
   it('virada do dia (diaHoje do store) move os limites do seletor sem recarregar a tela', () => {
     const { f, el, store } = montar();
     store.diaHoje.set('2026-11-29');

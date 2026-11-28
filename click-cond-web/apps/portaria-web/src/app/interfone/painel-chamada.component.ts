@@ -32,10 +32,49 @@ const MAX_CONVERSA_S = 180;
   selector: 'app-painel-chamada',
   standalone: true,
   template: `
+    <!-- Sempre no DOM (fora do painel que some): o leitor de tela anuncia a chamada nova. -->
+    <p class="sr-only" aria-live="assertive" data-teste="anuncio-interfone">{{ anuncio() }}</p>
+    <!-- z-[200]: acima das gavetas e modais das telas (z 50–150), abaixo do confirmar (9998) e dos avisos (10000).
+         Abaixo de 900 px começa sob a barra do topo (não cobre o menu). Rola quando não cabe na altura. -->
     <div
-      class="fixed top-3 right-4 left-4 min-[900px]:left-auto min-[900px]:w-[380px] z-[45] flex flex-col gap-2 pointer-events-none"
+      class="fixed top-[64px] min-[900px]:top-3 right-4 left-4 min-[900px]:left-auto min-[900px]:w-[380px] z-[200] flex flex-col gap-2 pointer-events-none max-h-[calc(100dvh-76px)] min-[900px]:max-h-[calc(100dvh-24px)] overflow-y-auto overscroll-contain"
       [class.hidden]="!visivel()"
+      data-teste="painel-interfone"
     >
+      <section class="ps-panel pointer-events-auto" [class.hidden]="!store.emChamada()" aria-label="Chamada em andamento">
+        @if (store.emChamada(); as c) {
+          <div class="px-4 pt-4 pb-3">
+            <p class="ps-label flex items-center gap-2">
+              <span class="ps-dot" [class.ps-dot-ok]="store.estado() === 'em_chamada'" [class.ps-dot-warn]="store.estado() !== 'em_chamada'"></span>
+              {{ tituloEmChamada(c) }}
+            </p>
+            <h2 class="ps-h2 mt-1.5 truncate">{{ unidadeDe(c) }}</h2>
+            @if (c.morador_nome) {
+              <p class="text-sm mt-0.5 truncate">{{ c.morador_nome }}</p>
+            }
+            <p class="ps-cap mt-1 tabular-nums">{{ situacao() }}</p>
+          </div>
+        }
+        <div class="relative bg-[var(--bg-000)] border-y border-[var(--line-100)]" [class.hidden]="!mostraVideo()">
+          <video #video autoplay playsinline muted class="w-full aspect-video object-contain"></video>
+          @if (fotoEnquantoConecta(); as foto) {
+            <img [src]="foto" alt="Foto do visitante" class="absolute inset-0 w-full h-full object-contain" />
+          }
+        </div>
+        @if (store.emChamada(); as c) {
+          <div class="flex flex-wrap gap-2 px-4 py-4">
+            @if (comPortao(c) && store.estado() === 'em_chamada') {
+              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
+                {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
+              </button>
+            }
+            <button type="button" class="ps-btn ps-btn-sec disabled:opacity-40" [disabled]="store.estado() !== 'em_chamada'" (click)="store.alternarMudo()">
+              {{ store.mudo() ? 'Tirar mudo' : 'Mudo' }}
+            </button>
+            <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
+          </div>
+        }
+      </section>
       @if (store.ativo()) {
         <div data-painel-interfone class="contents">
           @if (store.semChamadas(); as motivo) {
@@ -73,45 +112,14 @@ const MAX_CONVERSA_S = 180;
                   (click)="store.atender(c.id)"
                 >{{ store.atendendo() === c.id ? 'Atendendo…' : 'Atender' }}</button>
               </div>
+              @if (store.emChamada() || store.discando()) {
+                <p class="ps-cap px-4 pb-3 -mt-2" data-teste="motivo-ocupado">Encerre a chamada atual para atender.</p>
+              }
             </section>
           }
         </div>
       }
 
-      <section class="ps-panel pointer-events-auto" [class.hidden]="!store.emChamada()" aria-label="Chamada em andamento">
-        @if (store.emChamada(); as c) {
-          <div class="px-4 pt-4 pb-3">
-            <p class="ps-label flex items-center gap-2">
-              <span class="ps-dot" [class.ps-dot-ok]="store.estado() === 'em_chamada'" [class.ps-dot-warn]="store.estado() !== 'em_chamada'"></span>
-              {{ tituloEmChamada(c) }}
-            </p>
-            <h2 class="ps-h2 mt-1.5 truncate">{{ unidadeDe(c) }}</h2>
-            @if (c.morador_nome) {
-              <p class="text-sm mt-0.5 truncate">{{ c.morador_nome }}</p>
-            }
-            <p class="ps-cap mt-1 tabular-nums">{{ situacao() }}</p>
-          </div>
-        }
-        <div class="relative bg-[var(--bg-000)] border-y border-[var(--line-100)]" [class.hidden]="!mostraVideo()">
-          <video #video autoplay playsinline muted class="w-full aspect-video object-contain"></video>
-          @if (fotoEnquantoConecta(); as foto) {
-            <img [src]="foto" alt="Foto do visitante" class="absolute inset-0 w-full h-full object-contain" />
-          }
-        </div>
-        @if (store.emChamada(); as c) {
-          <div class="flex flex-wrap gap-2 px-4 py-4">
-            @if (comPortao(c) && store.estado() === 'em_chamada') {
-              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
-                {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
-              </button>
-            }
-            <button type="button" class="ps-btn ps-btn-sec disabled:opacity-40" [disabled]="store.estado() !== 'em_chamada'" (click)="store.alternarMudo()">
-              {{ store.mudo() ? 'Tirar mudo' : 'Mudo' }}
-            </button>
-            <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
-          </div>
-        }
-      </section>
 
       @if (store.aviso() || store.erro()) {
         <div role="status" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3">
@@ -147,6 +155,12 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
         !!this.store.aviso() ||
         !!this.store.erro()),
   );
+
+  /** Anúncio para o leitor de tela: muda quando entra chamada nova tocando. */
+  readonly anuncio = computed(() => {
+    const t = this.store.tocando();
+    return t.length ? `Interfone tocando: ${t.map((c) => rotuloUnidade(c)).join(', ')}` : '';
+  });
 
   readonly mostraVideo = computed(() => temPortao(this.store.emChamada()?.tipo));
 

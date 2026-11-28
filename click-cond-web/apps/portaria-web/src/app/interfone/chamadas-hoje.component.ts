@@ -5,7 +5,7 @@ import { Subject, catchError, of, switchMap } from 'rxjs';
 import { ChamadaHoje, InterfoneApi } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
 import { FotoChamadaComponent } from './foto-chamada.component';
-import { FiltroChamadas, GrupoResultado, contar, filtrar, grupo, limitesDoDia, rotuloCurto, rotuloTipo, rotuloUnidade } from './interfone-lista';
+import { FiltroChamadas, GrupoResultado, MAX_CHAMADAS_DIA, contar, filtrar, grupo, limitesDoDia, rotuloCurto, rotuloTipo, rotuloUnidade } from './interfone-lista';
 
 export { rotuloResultado } from './interfone-lista';
 
@@ -64,6 +64,9 @@ const PONTO: Record<GrupoResultado, string> = {
         }
       </div>
 
+      @if (lista().length >= maxDia) {
+        <p class="px-4 py-2 ps-cap border-b border-[var(--line-100)]" data-teste="lista-cortada">Mostrando as {{ maxDia }} chamadas mais recentes do dia; os números contam só essas.</p>
+      }
       @if (erroDia()) {
         <div class="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-[var(--line-100)]">
           <p role="alert" class="text-sm text-[var(--ink-muted)]">{{ erroDia() }}</p>
@@ -137,6 +140,7 @@ export class ChamadasHojeComponent {
   private readonly api = inject(InterfoneApi);
 
   readonly cartoes = CARTOES;
+  readonly maxDia = MAX_CHAMADAS_DIA;
   readonly filtro = signal<FiltroChamadas>('todas');
   /** Dia escolhido (AAAA-MM-DD); null = hoje, ao vivo. */
   readonly data = signal<string | null>(null);
