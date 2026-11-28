@@ -5,6 +5,7 @@
 import nodeDgram from 'node:dgram';
 import { randomInt } from 'node:crypto';
 import { lerRtp, montarRtp, trocarBytes16, QUADRO_BYTES, QUADRO_MS } from './rtp.js';
+import { criarConversorUlaw } from './g711.js';
 
 const AMOSTRAS_POR_QUADRO = QUADRO_BYTES / 2; // 320 a 16 kHz
 const BYTES_POR_MS = QUADRO_BYTES / QUADRO_MS; // 32
@@ -28,7 +29,14 @@ export async function abrirMidiaExterna({
   relogio = Date.now,
   agendar = (fn, ms) => setTimeout(fn, ms),
   log = console,
+  // 'ulaw' (PCMU 8 kHz, payload 0) ou 'slin16' (L16 16 kHz, payload dinâmico). O motor sempre vê PCM 16 kHz LE.
+  formato = 'slin16',
 } = {}) {
+  const ulaw = formato === 'ulaw';
+  const conversor = ulaw ? criarConversorUlaw() : null;
+  // Quadro de 20 ms já no formato do fio (640 B LE de 16 kHz na entrada).
+  const codificar = (le) => (ulaw ? conversor.paraUlaw(le) : trocarBytes16(le));
+  const avancoTs = ulaw ? AMOSTRAS_POR_QUADRO / 2 : AMOSTRAS_POR_QUADRO;
   const socket = dgram.createSocket('udp4');
   await new Promise((resolve, reject) => {
     socket.on('error', (e) => {
@@ -40,7 +48,7 @@ export async function abrirMidiaExterna({
   const porta = socket.address().port;
 
   let remoto = null; // { address, port } aprendido dos pacotes do Asterisk
-  let pt = 118; // trocado pelo pt recebido
+  let pt = ulaw ? 0 : 118; // trocado pelo pt recebido
   let aoAudioFn = null;
   let ultimaFala = null;
   let fechado = false;
@@ -60,7 +68,7 @@ export async function abrirMidiaExterna({
     if (!p) return;
     remoto = { address: rinfo.address, port: rinfo.port };
     pt = p.pt;
-    const pcm = trocarBytes16(p.carga);
+    const pcm = ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
     if (rmsLe(pcm) >= LIMIAR_FALA_RMS) ultimaFala = relogio();
     if (aoAudioFn) {
       try {
@@ -75,16 +83,16 @@ export async function abrirMidiaExterna({
     if (fila.length) return fila.shift();
     if (resto.length) {
       const q = Buffer.alloc(QUADRO_BYTES); // completa com silêncio
-      trocarBytes16(resto).copy(q, 0); // byte ímpar final (meia amostra) é descartado
+      resto.subarray(0, resto.length & ~1).copy(q, 0); // byte ímpar final (meia amostra) é descartado
       resto = Buffer.alloc(0);
-      return q;
+      return codificar(q);
     }
     return null;
   }
 
   function enviarQuadro() {
     // O tempo do RTP anda sempre, com ou sem áudio (o silêncio não é enviado).
-    ts += AMOSTRAS_POR_QUADRO;
+    ts += avancoTs;
     if (!remoto) {
       enviouAnterior = false;
       return;
@@ -131,7 +139,7 @@ export async function abrirMidiaExterna({
       if (fechado || !pcm16le?.length) return;
       const le = resto.length ? Buffer.concat([resto, pcm16le]) : pcm16le;
       let i = 0;
-      for (; i + QUADRO_BYTES <= le.length; i += QUADRO_BYTES) fila.push(trocarBytes16(le.subarray(i, i + QUADRO_BYTES)));
+      for (; i + QUADRO_BYTES <= le.length; i += QUADRO_BYTES) fila.push(codificar(le.subarray(i, i + QUADRO_BYTES)));
       resto = Buffer.from(le.subarray(i));
       if (fila.length > FILA_MAX_QUADROS) fila.splice(0, fila.length - FILA_MAX_QUADROS);
     },
@@ -142,7 +150,8 @@ export async function abrirMidiaExterna({
       resto = Buffer.alloc(0);
     },
 
-    filaMs: () => (fila.length * QUADRO_BYTES + resto.length) / BYTES_POR_MS,
+    formato,
+    filaMs: () => fila.length * QUADRO_MS + resto.length / BYTES_POR_MS,
     ultimaFalaEm: () => ultimaFala,
 
     async fechar() {

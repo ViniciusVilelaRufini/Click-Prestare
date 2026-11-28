@@ -143,7 +143,7 @@ export function criarProva({
       s.midia = await abrirMidia();
       if (await cancelada()) return;
       s.criouCanalIa = true;
-      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: 'slin16' });
+      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'slin16' });
       if (await cancelada()) return;
       // O facial não pode ficar numa ponte de 2 com um canal só de áudio: o Asterisk usa a ponte direta
       // (simple_bridge), que iguala as mídias e pede ao facial para tirar o vídeo; o facial aceita mas para de
@@ -152,7 +152,7 @@ export function criarProva({
       s.midiaRalo = await abrirMidia();
       if (await cancelada()) return;
       s.criouCanalRalo = true;
-      await ari.midiaExterna({ canal: s.canalRalo, host: `127.0.0.1:${s.midiaRalo.porta}`, formato: 'slin16' });
+      await ari.midiaExterna({ canal: s.canalRalo, host: `127.0.0.1:${s.midiaRalo.porta}`, formato: s.midiaRalo.formato ?? 'slin16' });
       if (await cancelada()) return;
       s.ponte = await ari.criarPonte();
       await ari.adicionarNaPonte(s.ponte, [s.canalIa, s.canalRalo]);
