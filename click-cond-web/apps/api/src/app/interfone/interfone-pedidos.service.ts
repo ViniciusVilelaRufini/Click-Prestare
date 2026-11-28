@@ -36,6 +36,8 @@ const CENTRAL_RECONFERE_MS = 5 * 60_000;
 const VENCIDOS_POR_VEZ = 100;
 const NOME_MAX = 120;
 const MOTIVO_MAX = 255;
+const DOCUMENTO_MAX = 50;
+const EMPRESA_MAX = 120;
 
 export type EstadoPedido = 'pendente' | 'autorizado' | 'negado' | 'expirado';
 
@@ -66,6 +68,14 @@ export interface EntradaPedido {
   motivo?: string | null;
   tipo: TipoPedido;
   origem: OrigemPedido;
+  /**
+   * Portaria virtual (decisão do dono de 28/11): documento dito pelo visitante (opcional,
+   * confirmado em voz), empresa/serviço e se autorizar também cadastra a visita (Pessoas + Visitas
+   * até 23:59 — feito ao autorizar). Só ficam no pedido: não saem no resumo, no push nem nas salas.
+   */
+  documento?: string | null;
+  empresa?: string | null;
+  cadastrar?: boolean;
 }
 
 const INCLUDE_PEDIDO = {
@@ -114,7 +124,23 @@ function normalizarEntrada(e: EntradaPedido) {
   const motivo = typeof e?.motivo === 'string' ? e.motivo.trim().slice(0, MOTIVO_MAX) || null : null;
   if (!Number.isInteger(e?.idChamada) || e.idChamada <= 0) throw invalido('chamada_invalida', 'Chamada inválida.');
   if (!Number.isInteger(e?.idApartamento) || e.idApartamento <= 0) throw invalido('unidade_obrigatoria', 'Escolha a unidade do pedido.');
-  return { idChamada: e.idChamada, idApartamento: e.idApartamento, nome, motivo, tipo: tipo as TipoPedido, origem: e.origem };
+  return {
+    idChamada: e.idChamada,
+    idApartamento: e.idApartamento,
+    nome,
+    motivo,
+    tipo: tipo as TipoPedido,
+    origem: e.origem,
+    documento: textoCurto(e.documento, DOCUMENTO_MAX),
+    empresa: textoCurto(e.empresa, EMPRESA_MAX),
+    cadastrar: e.cadastrar === true,
+  };
+}
+
+/** Texto opcional numa linha, com os espaços normalizados e cortado no tamanho da coluna; null se vazio ou não for texto. */
+function textoCurto(v: unknown, max: number): string | null {
+  if (typeof v !== 'string') return null;
+  return v.replace(/\s+/g, ' ').trim().slice(0, max) || null;
 }
 
 /** Mensagem do morador: opcional, texto de até 120 caracteres (acima disso 400, não corta). */
@@ -242,6 +268,9 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         motivo: e.motivo,
         tipo: e.tipo,
         origem: e.origem,
+        documento: e.documento,
+        empresa: e.empresa,
+        cadastrar: e.cadastrar ? 1 : 0,
         foto: c.foto ?? null,
         estado: 'pendente',
         created_at: new Date(this.agora()),

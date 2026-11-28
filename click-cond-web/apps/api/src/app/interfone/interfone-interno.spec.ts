@@ -73,6 +73,8 @@ describe('InterfoneInternoController', () => {
     expect(svc.novaChamadaFacial).toHaveBeenCalledWith('fac-1', '106');
     await c.evento('tok', 5, { evento: 'toque_esgotado' });
     expect(svc.evento).toHaveBeenCalledWith(5, { evento: 'toque_esgotado' });
+    await c.evento('tok', 5, { evento: 'portaria_esgotada' });
+    expect(svc.evento).toHaveBeenCalledWith(5, { evento: 'portaria_esgotada' });
   });
 
   it('nova chamada sem conta/numero → 400', () => {
@@ -117,6 +119,31 @@ describe('VozControleClient', () => {
     const [url, init] = (fetch.mock.calls as any[])[0];
     expect(url).toBe('http://127.0.0.1:9999/controle/chamadas/7/dtmf');
     expect(JSON.parse(init.body)).toEqual({ digitos: '#1' });
+  });
+
+  it('ia leva a chamada para a portaria virtual; ia-aviso manda o texto (1–300 caracteres)', async () => {
+    process.env['VOZ_INTERNAL_TOKEN'] = 'tok';
+    delete process.env['VOZ_CONTROLE_URL'];
+    const { c, fetch } = cliente(async () => ({ ok: true, status: 200, json: async () => ({ ok: true }) }));
+    await expect(c.ia(7)).resolves.toBe(true);
+    await expect(c.avisoIa(7, '  O morador não pode atender agora. ')).resolves.toBe(true);
+    const [url1, init1] = (fetch.mock.calls as any[])[0];
+    expect(url1).toBe('https://voz.prestarecondominios.com.br/controle/chamadas/7/ia');
+    expect(JSON.parse(init1.body)).toEqual({});
+    const [url2, init2] = (fetch.mock.calls as any[])[1];
+    expect(url2).toBe('https://voz.prestarecondominios.com.br/controle/chamadas/7/ia-aviso');
+    expect(JSON.parse(init2.body)).toEqual({ texto: 'O morador não pode atender agora.' });
+    expect(init2.headers['x-voz-token']).toBe('tok');
+  });
+
+  it('ia-aviso vazio, acima de 300 caracteres ou que não é texto não chama o serviço', async () => {
+    process.env['VOZ_INTERNAL_TOKEN'] = 'tok';
+    const { c, fetch } = cliente(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    await expect(c.avisoIa(7, '   ')).resolves.toBe(false);
+    await expect(c.avisoIa(7, 'x'.repeat(301))).resolves.toBe(false);
+    await expect(c.avisoIa(7, 123 as any)).resolves.toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(c.avisoIa(7, 'x'.repeat(300))).resolves.toBe(true);
   });
 
   it('dtmf inválido não chama o serviço', async () => {

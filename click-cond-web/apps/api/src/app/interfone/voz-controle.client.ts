@@ -2,10 +2,12 @@ import { Injectable, Logger } from '@nestjs/common';
 
 export const VOZ_CONTROLE_PADRAO = 'https://voz.prestarecondominios.com.br';
 export const VOZ_CONTROLE_TIMEOUT_MS = 5_000;
+/** Teto do texto do `ia-aviso` (o serviço responde 400 acima disso). */
+export const AVISO_IA_MAX = 300;
 
 /**
- * API → serviço de voz: força a portaria, manda DTMF (abrir pelo facial) e
- * encerra a chamada. POST em `<base>/controle/chamadas/:id/<acao>` com
+ * API → serviço de voz: força a portaria ou a portaria virtual (IA), avisa a IA,
+ * manda DTMF (abrir pelo facial) e encerra a chamada. POST em `<base>/controle/chamadas/:id/<acao>` com
  * `x-voz-token` (VOZ_INTERNAL_TOKEN). Base = VOZ_CONTROLE_URL ou o padrão.
  *
  * Nunca lança: qualquer falha (sem segredo, rede, timeout, resposta ≠ ok)
@@ -20,6 +22,25 @@ export class VozControleClient {
 
   portaria(id: number): Promise<boolean> {
     return this.post(id, 'portaria', {});
+  }
+
+  /**
+   * Leva a chamada do facial para a portaria virtual (`chamando`/`portaria` → `ia`). `true` só diz
+   * que o serviço conhece a chamada: com a IA recusada (desligada, lotada) ou falhando ao abrir, ela
+   * fecha com `encerrada nao_atendida`.
+   */
+  ia(id: number): Promise<boolean> {
+    return this.post(id, 'ia', {});
+  }
+
+  /**
+   * Aviso `[sistema]` para a IA que está na chamada (texto de 1 a 300 caracteres). `false` também
+   * quando a chamada não está em `ia` ou o agente ainda está abrindo (404 do serviço).
+   */
+  avisoIa(id: number, texto: string): Promise<boolean> {
+    const t = typeof texto === 'string' ? texto.trim() : '';
+    if (!t || t.length > AVISO_IA_MAX) return Promise.resolve(false);
+    return this.post(id, 'ia-aviso', { texto: t });
   }
 
   dtmf(id: number, digitos: string): Promise<boolean> {

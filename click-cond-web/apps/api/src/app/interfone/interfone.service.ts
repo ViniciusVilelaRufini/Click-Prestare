@@ -6,10 +6,11 @@ import { StorageService } from '../common/storage/storage.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { normalizarFabricante } from '../facial/fabricantes';
-import { InterfonePushService } from './interfone-push.service';
+import { DadosToque, InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { InterfoneFotoService } from './interfone-foto.service';
 import { facialAtendeBloco, ramalValido } from './regras';
+import { iaAtende } from './ia-portao';
 
 /** Anti-trote (Global Constraints do plano). */
 export const LIMITE_POR_FACIAL_MIN = 6;
@@ -19,9 +20,15 @@ const MIN_MS = 60_000;
  * Rede de segurança: chamada não terminal mais velha que isto (contado da
  * criação) é dada como `falha` — o serviço de voz reiniciou e perdeu o
  * `encerrada`. Por estado: pior caso real (toque máximo de 60 s; + 120 s na
- * portaria; + 180 s de conversa) + 60 s de folga.
+ * portaria; + 180 s de conversa) + 60 s de folga. Com a portaria virtual:
+ * `ia` = 60 s de toque + 120 s na portaria + 180 s de IA + folga; `atendida`
+ * pode vir da IA (o morador chamado por ela): + 180 s de conversa com ele.
  */
-export const ORFA_APOS_MS = { chamando: 3 * MIN_MS, portaria: 4 * MIN_MS, atendida: 7 * MIN_MS } as const;
+export const ORFA_APOS_MS = { chamando: 3 * MIN_MS, portaria: 4 * MIN_MS, ia: 7 * MIN_MS, atendida: 10 * MIN_MS } as const;
+/** O morador chamado pela IA atende até o toque do condomínio + isto (o serviço também corta no toque). */
+export const IA_TOQUE_FOLGA_MS = 5_000;
+/** Aviso à IA quando todos os moradores que ela chamou recusaram. */
+export const AVISO_RECUSA_IA = 'O morador não pode atender agora.';
 /**
  * Ligação originada (portaria → unidade, unidade → portaria) não atendida em
  * toque + isto é dada como `falha`: a origem pode nunca conectar (microfone
@@ -40,6 +47,8 @@ export const RESULTADOS = [
   'atendida_morador',
   'atendida_portaria',
   'atendida_central',
+  /** A conversa ficou com a portaria virtual (visitante desligou, a IA encerrou, tempo, controle). */
+  'atendida_ia',
   'nao_atendida',
   'recusada',
   'falha',
@@ -48,6 +57,8 @@ export const RESULTADOS = [
 export type ResultadoChamada = (typeof RESULTADOS)[number];
 /** Quem pode "entrar" numa chamada pelo serviço de voz (o monitor IP e o operador da central também atendem). */
 const PAPEIS_ATENDE = ['morador', 'portaria', 'monitor', 'central'] as const;
+/** Eventos que o serviço de voz manda (`portaria_esgotada` e `ia_toque_esgotado` só com a IA ligada lá). */
+const EVENTOS: readonly string[] = ['atendida', 'toque_esgotado', 'portaria_esgotada', 'ia_toque_esgotado', 'encerrada'];
 
 /** Por que a chamada do facial está na portaria (`portaria`: o visitante discou o número da portaria). */
 export type MotivoPortaria = 'nao_atendeu' | 'recusou' | 'sem_app' | 'portaria';
@@ -67,18 +78,35 @@ export interface ChamadaCentralEvento {
   criada_em: string;
 }
 
+/**
+ * Payload de `interfone:ia` na sala `central` quando a chamada entra na portaria virtual (a
+ * `/central` acompanha, só leitura). O fim sai como `interfone:ia { id, fim: true, ... }` (ia/fim)
+ * e como `interfone:fim { id }` (encerrada), o que chegar primeiro.
+ */
+export interface ChamadaIaEvento extends ChamadaCentralEvento {
+  /** ISO 8601. */
+  ia_iniciada_em: string;
+}
+
 export type EventoServico =
   /** `nome`: o do token de voz (o serviço repassa); reserva para quando o banco não tem o nome. */
   | { evento: 'atendida'; papel: string; uid: number; nome?: string }
   | { evento: 'toque_esgotado' }
+  /** Facial na portaria e o toque da portaria acabou (só com VOZ_IA_ATIVA): IA ou encerrar. */
+  | { evento: 'portaria_esgotada' }
+  /** O toque do morador chamado pela IA acabou sem ninguém atender. */
+  | { evento: 'ia_toque_esgotado' }
   | { evento: 'encerrada'; resultado: string; duracao_s: number };
+
+export type ProximoPasso = 'portaria' | 'ia' | 'encerrar';
 
 export type NovaChamadaFacial =
   | {
       ok: true;
       id: number;
       tipo: 'facial_unidade' | 'facial_portaria';
-      estado: 'chamando' | 'portaria';
+      /** `ia`: facial_portaria sem porteiro com a IA ligada — o serviço põe a chamada direto na IA. */
+      estado: 'chamando' | 'portaria' | 'ia';
       toque_s: number;
       monitores: string[];
     }
@@ -112,6 +140,7 @@ const INCLUDE_CHAMADA = {
       interfone_toque_portaria_s: true,
       central_contratada: true,
       interfone_numero_portaria: true,
+      ia_portao_ativa: true,
     },
   },
   apartamento: { select: { id: true, apto: true, bloco: true } },
@@ -121,6 +150,73 @@ const INCLUDE_CHAMADA = {
 /** Rótulo da unidade da chamada ("Bloco A · Apto 106"); '' sem unidade. */
 export function unidadeDaChamada(c: { apartamento?: { apto: string | null; bloco: string | null } | null }): string {
   return c.apartamento ? rotuloAptoBloco(c.apartamento.apto, c.apartamento.bloco) : '';
+}
+
+/** Instante no segundo cheio (coluna DATETIME(0)). */
+const noSegundo = (ms: number) => new Date(Math.floor(ms / 1000) * 1000);
+
+/** Toque da unidade do condomínio da chamada, em segundos (15–60, padrão 30). */
+export function toqueAptoDaChamada(c: { condominio?: { interfone_toque_apto_s?: number | null } | null }): number {
+  return limitar(c.condominio?.interfone_toque_apto_s, TOQUE_APTO_S);
+}
+
+/**
+ * A IA chamou o morador e o toque dele ainda vale (`ia_chamando_em` + toque do condomínio + 5 s)?
+ * Só nas chamadas do facial em `ia`. É o que deixa o morador atender e o que o app vê como `chamando`.
+ */
+export function moradorChamadoPelaIa(
+  c: {
+    tipo: string;
+    estado: string;
+    ia_chamando_em?: Date | null;
+    condominio?: { interfone_toque_apto_s?: number | null } | null;
+  },
+  agoraMs: number,
+): boolean {
+  if (c.estado !== 'ia' || (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria') || !c.ia_chamando_em) return false;
+  return agoraMs - c.ia_chamando_em.getTime() <= toqueAptoDaChamada(c) * 1000 + IA_TOQUE_FOLGA_MS;
+}
+
+/**
+ * Tipo da chamada como o app do morador vê (o app atual só mostra "Abrir portão" em
+ * `facial_unidade`): a `facial_portaria` com a unidade que a IA identificou é, para o morador,
+ * o interfone do portão chamando a unidade dele.
+ */
+function tipoParaApp(c: { tipo: string; id_apartamento?: number | null }): string {
+  return c.tipo === 'facial_portaria' && c.id_apartamento ? 'facial_unidade' : c.tipo;
+}
+
+/**
+ * Tipo e estado como o app atual vê, sem versão nova do app: `ia` com o morador chamado (dentro do
+ * toque) aparece `chamando` — o app só segue tocando em `chamando` e fecha a tela em qualquer outro.
+ */
+export function visaoDoApp(
+  c: {
+    tipo: string;
+    estado: string;
+    id_apartamento?: number | null;
+    ia_chamando_em?: Date | null;
+    condominio?: { interfone_toque_apto_s?: number | null } | null;
+  },
+  agoraMs: number,
+): { tipo: string; estado: string } {
+  return { tipo: tipoParaApp(c), estado: moradorChamadoPelaIa(c, agoraMs) ? 'chamando' : c.estado };
+}
+
+/** O que o push do toque leva (o toque da IA no morador usa isto, com o tipo da visão do app). */
+export function dadosToqueParaApp(c: {
+  tipo: string;
+  id_apartamento?: number | null;
+  apartamento?: { apto: string | null; bloco: string | null } | null;
+  facial?: { nome: string } | null;
+  condominio?: { nome?: string | null } | null;
+}): DadosToque {
+  return {
+    tipo: tipoParaApp(c),
+    unidade: unidadeDaChamada(c),
+    portao: c.facial?.nome ?? 'Portaria',
+    condominio: c.condominio?.nome ?? '',
+  };
 }
 
 /** JSON array de ids inteiros (recusas, tocou_ids); null se vazio ou inválido. */
@@ -350,6 +446,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
             interfone_transferir: true,
             central_contratada: true,
             interfone_numero_portaria: true,
+            ia_portao_ativa: true,
           },
         },
       },
@@ -454,17 +551,25 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    * sem unidade e sem tocar morador. Destino `local` exige porteiro no
    * console; `central`, porteiro ou operador conectado. Ninguém → indisponível
    * (o facial ouve a mensagem e desliga).
+   *
+   * Portaria virtual ligada (iaAtende): sem porteiro no prédio a chamada nasce
+   * em `ia` (não exige operador; a central é só da IA); com porteiro, toca nele
+   * como hoje, sem a sala da central, e a IA entra se ele não atender
+   * (`portaria_esgotada`).
    */
   private async chamadaParaPortaria(
     facial: { id: number; id_condominio: number; [k: string]: unknown },
-    cond: { central_contratada?: number | null },
+    cond: { central_contratada?: number | null; ia_portao_ativa?: number | null },
     num: string,
     agora: number,
   ): Promise<NovaChamadaFacial> {
     const idCondominio = facial.id_condominio;
+    const ia = iaAtende({ id_condominio: idCondominio, condominio: cond });
     const d = await this.destinoDoCondominio(idCondominio, cond.central_contratada);
-    const destino = d.destino;
     const porteiro = d.porteiro ?? (await this.porteirosOnline(idCondominio));
+    if (ia && !porteiro) return this.chamadaParaPortariaNaIa(facial, num, agora);
+    // Com a IA ligada a central humana fica de fora: com porteiro, só o console do prédio.
+    const destino: DestinoPortaria = ia ? 'local' : d.destino;
     if (!porteiro && (destino === 'local' || !(await this.centralOnline()))) {
       if (destino === 'central') this.registrarSemOperador(idCondominio, null);
       // Rediscar a portaria sem ninguém também é trote: conta para o limite por facial.
@@ -496,6 +601,35 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     return { ok: true, id: chamada.id, tipo: 'facial_portaria', estado: 'portaria', toque_s: 0, monitores: [] };
   }
 
+  /** `facial_portaria` que nasce na portaria virtual: o serviço lê `estado: 'ia'` e a IA atende o facial. */
+  private async chamadaParaPortariaNaIa(
+    facial: { id: number; id_condominio: number; [k: string]: unknown },
+    num: string,
+    agora: number,
+  ): Promise<NovaChamadaFacial> {
+    const iniciadaEm = noSegundo(agora);
+    const chamada = await this.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: facial.id_condominio,
+        tipo: 'facial_portaria',
+        estado: 'ia',
+        id_facial: facial.id,
+        numero_discado: num,
+        motivo_portaria: 'portaria',
+        destino: 'central',
+        ia_iniciada_em: iniciadaEm,
+        created_at: iniciadaEm, // DATETIME(0): sem o ms, 23:59:59.6 não vira o dia seguinte
+      },
+    });
+    const foto = this.foto;
+    if (foto) this.emSegundoPlano(`foto da chamada ${chamada.id}`, () => foto.capturar(chamada.id, facial));
+    this.emSegundoPlano(`aviso da chamada ${chamada.id} na portaria virtual`, async () => {
+      const c = await this.carregar(chamada.id);
+      if (c) await this.emitirIa(c, 'portaria', iniciadaEm);
+    });
+    return { ok: true, id: chamada.id, tipo: 'facial_portaria', estado: 'ia', toque_s: 0, monitores: [] };
+  }
+
   /**
    * Sem ninguém para tocar na unidade: leva para a portaria pelo destino do
    * condomínio (encaminharSemResposta) e pede ao serviço para tocar lá (em
@@ -507,25 +641,29 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     const c = await this.carregar(id);
     if (!c || c.estado !== 'chamando' || c.tipo !== 'facial_unidade') return;
     const motivo = (c.motivo_portaria as MotivoPortaria | null) ?? 'sem_app';
-    if ((await this.encaminharSemResposta(c, motivo, { registrarSemOperador: false })) !== 'portaria') return;
+    const proximo = await this.encaminharSemResposta(c, motivo, { registrarSemOperador: false });
+    if (proximo === 'encerrar') return;
+    // Portaria virtual: mesmo caminho e mesmas tentativas, com o /ia do controle.
     for (const ms of this.esperasPortariaMs) {
       await this.dormir(ms);
-      if (await this.voz.portaria(id)) return;
+      if (await (proximo === 'ia' ? this.voz.ia(id) : this.voz.portaria(id))) return;
     }
-    this.logger.warn(`Interfone: serviço de voz não aceitou levar a chamada ${id} para a portaria.`);
+    this.logger.warn(
+      `Interfone: serviço de voz não aceitou levar a chamada ${id} para a ${proximo === 'ia' ? 'portaria virtual' : 'portaria'}.`,
+    );
   }
 
   // ─────────────────────────────────────────── eventos do serviço
 
-  async evento(id: number, ev: EventoServico): Promise<{ proximo: 'portaria' | 'encerrar' } | { ok: true }> {
+  async evento(id: number, ev: EventoServico): Promise<{ proximo: ProximoPasso } | { ok: true }> {
     const tipo = (ev as any)?.evento;
-    if (tipo !== 'atendida' && tipo !== 'toque_esgotado' && tipo !== 'encerrada') {
-      throw new BadRequestException('Evento inválido.');
-    }
+    if (!EVENTOS.includes(tipo)) throw new BadRequestException('Evento inválido.');
     const c = await this.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     if (tipo === 'atendida') return this.atendida(c, ev as Extract<EventoServico, { evento: 'atendida' }>);
     if (tipo === 'toque_esgotado') return this.toqueEsgotado(c);
+    if (tipo === 'portaria_esgotada') return this.portariaEsgotada(c);
+    if (tipo === 'ia_toque_esgotado') return this.iaToqueEsgotado(c);
     return this.encerrada(c, ev as Extract<EventoServico, { evento: 'encerrada' }>);
   }
 
@@ -537,9 +675,12 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     }
     // Banco primeiro (Users.name → cadastro de morador; Funcionarios_Portaria.nome; Central_Operadores.nome); sem ele, o nome do token.
     const nome = (await this.nomeDe(papel as (typeof PAPEIS_ATENDE)[number], uid, c.id_condominio)) ?? textoNome(ev?.nome);
+    // Na portaria virtual só entra o morador (ou o monitor da unidade) que a IA chamou.
+    const estados: Record<string, unknown>[] = [{ estado: { in: ['chamando', 'portaria'] } }];
+    if (papel === 'morador' || papel === 'monitor') estados.push({ estado: 'ia', ia_chamando_em: { not: null } });
     // Condicional: o primeiro que entra ganha; o segundo evento não sobrescreve.
     const r = await this.prisma.interfone_Chamadas.updateMany({
-      where: { id: c.id, atendida_em: null, estado: { in: ['chamando', 'portaria'] } },
+      where: { id: c.id, atendida_em: null, OR: estados },
       data: {
         estado: 'atendida',
         atendida_em: new Date(this.agora()),
@@ -563,21 +704,61 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     return { ok: true };
   }
 
-  private async toqueEsgotado(c: ChamadaCarregada): Promise<{ proximo: 'portaria' | 'encerrar' }> {
+  private async toqueEsgotado(c: ChamadaCarregada): Promise<{ proximo: ProximoPasso }> {
     // Só o toque da unidade chamada pelo facial transfere (a portaria que liga
     // para a unidade não transfere para si mesma).
-    // Já levada à portaria (recusa de todos ou sem app) e o /portaria do
-    // controle se perdeu: segue na portaria.
+    // Já levada à portaria ou à IA (recusa de todos ou sem app) e o /portaria
+    // (ou /ia) do controle se perdeu: segue onde está.
     if (c.estado === 'portaria' && c.tipo === 'facial_unidade') return { proximo: 'portaria' };
+    if (c.estado === 'ia' && c.tipo === 'facial_unidade') return { proximo: 'ia' };
     if (c.estado !== 'chamando' || c.tipo !== 'facial_unidade') return { proximo: 'encerrar' };
     const motivo = (c.motivo_portaria as MotivoPortaria | null) ?? 'nao_atendeu';
     // Responde já ao serviço; o console (e a central) toca em segundo plano.
     const proximo = await this.encaminharSemResposta(c, motivo, { emitirEmSegundoPlano: true });
-    if (proximo === 'portaria') {
-      // Os celulares param: na portaria o morador não atende mais.
+    if (proximo !== 'encerrar') {
+      // Os celulares param: na portaria (ou na IA) o morador não atende mais.
       this.emSegundoPlano(`fim do toque da chamada ${c.id}`, async () => this.push.fim(c.id, await this.tocadosDaChamada(c)));
     }
     return { proximo };
+  }
+
+  /**
+   * O toque da portaria acabou sem ninguém atender (facial em `portaria`; o serviço só pergunta com
+   * a IA ligada lá). Com a portaria virtual ligada (iaAtende, qualquer destino), a chamada passa para
+   * a IA — gravado antes de responder — e o console do prédio para de tocar. Senão `encerrar`: o
+   * mesmo "ninguém atendeu" de hoje.
+   */
+  private async portariaEsgotada(c: ChamadaCarregada): Promise<{ proximo: 'ia' | 'encerrar' }> {
+    if (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria') return { proximo: 'encerrar' };
+    if (c.estado !== 'portaria' || !iaAtende(c)) return { proximo: 'encerrar' };
+    const iniciadaEm = noSegundo(this.agora());
+    const r = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'portaria', atendida_em: null },
+      data: { estado: 'ia', ia_iniciada_em: iniciadaEm, destino: 'central' },
+    });
+    if (r.count === 0) return { proximo: 'encerrar' };
+    this.liberarReserva(c.id);
+    // O porteiro não atende mais: o console tira a chamada da tela.
+    this.realtime?.emitirPortaria(c.id_condominio, 'interfone:fim', { id: c.id });
+    const motivo = (c.motivo_portaria as MotivoPortaria | null) ?? 'nao_atendeu';
+    this.emSegundoPlano(`aviso da chamada ${c.id} na portaria virtual`, () => this.emitirIa(c, motivo, iniciadaEm));
+    return { proximo: 'ia' };
+  }
+
+  /**
+   * O toque do morador chamado pela IA acabou: zera `ia_chamando_em` (o morador não entra mais) e
+   * para o toque nos celulares. Só na chamada ainda em `ia` (reenvio ou atraso não derrubam a tela
+   * de quem já atendeu).
+   */
+  private async iaToqueEsgotado(c: ChamadaCarregada): Promise<{ ok: true }> {
+    const r = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'ia', ia_chamando_em: { not: null } },
+      data: { ia_chamando_em: null },
+    });
+    if (r.count > 0) {
+      this.emSegundoPlano(`fim do toque da IA na chamada ${c.id}`, async () => this.push.fim(c.id, await this.tocadosDaChamada(c)));
+    }
+    return { ok: true };
   }
 
   /**
@@ -589,15 +770,23 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    *   prédio se houver porteiro e sempre na sala `central`. Sem porteiro nem
    *   operador → `encerrar` e registra `sem_operador` (log + métrica).
    * Grava `portaria` + motivo só se a chamada ainda está `chamando`.
+   *
+   * Portaria virtual ligada (iaAtende; a central é operada só pela IA, sem
+   * humano de retaguarda), destino `central`: sem porteiro no prédio → `ia`
+   * (grava `ia` + `ia_iniciada_em` antes de responder e avisa a `/central` com
+   * `interfone:ia`); com porteiro → toca só no console do prédio (destino
+   * gravado `local`, a sala da central não recebe) e a IA entra se ele não
+   * atender (`portaria_esgotada`). Sem a IA, exatamente o de antes.
    */
   private async encaminharSemResposta(
     c: ChamadaCarregada,
     motivo: MotivoPortaria,
     opcoes: { registrarSemOperador?: boolean; emitirEmSegundoPlano?: boolean } = {},
-  ): Promise<'portaria' | 'encerrar'> {
+  ): Promise<ProximoPasso> {
     const comCentral = c.condominio?.central_contratada === 1;
+    const ia = iaAtende(c);
     const d = await this.destinoDoCondominio(c.id_condominio, c.condominio?.central_contratada);
-    const destino = d.destino;
+    let destino = d.destino;
     let porteiro: boolean;
     if (destino === 'local') {
       if (!comCentral && c.condominio?.interfone_transferir !== 1) return 'encerrar';
@@ -605,7 +794,9 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       if (!porteiro) return 'encerrar';
     } else {
       porteiro = d.porteiro ?? (await this.porteirosOnline(c.id_condominio));
-      if (!porteiro && !(await this.centralOnline())) {
+      if (ia && !porteiro) return this.levarParaIa(c, motivo, opcoes);
+      if (ia) destino = 'local';
+      else if (!porteiro && !(await this.centralOnline())) {
         if (opcoes.registrarSemOperador !== false) this.registrarSemOperador(c.id_condominio, c.id);
         return 'encerrar';
       }
@@ -621,6 +812,43 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     if (opcoes.emitirEmSegundoPlano) this.emSegundoPlano(`aviso da chamada ${c.id} na portaria`, emitir);
     else await emitir();
     return 'portaria';
+  }
+
+  /** `chamando` → `ia` (condicional), com o motivo; avisa a `/central`. */
+  private async levarParaIa(
+    c: ChamadaCarregada,
+    motivo: MotivoPortaria,
+    opcoes: { emitirEmSegundoPlano?: boolean },
+  ): Promise<'ia' | 'encerrar'> {
+    const iniciadaEm = noSegundo(this.agora());
+    const r = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'chamando' },
+      data: { estado: 'ia', motivo_portaria: motivo, destino: 'central', ia_iniciada_em: iniciadaEm },
+    });
+    if (r.count === 0) return 'encerrar';
+    this.liberarReserva(c.id);
+    const emitir = () => this.emitirIa(c, motivo, iniciadaEm);
+    if (opcoes.emitirEmSegundoPlano) this.emSegundoPlano(`aviso da chamada ${c.id} na portaria virtual`, emitir);
+    else await emitir();
+    return 'ia';
+  }
+
+  /** `interfone:ia` na sala `central`: a chamada entrou na portaria virtual (a `/central` acompanha). */
+  private async emitirIa(c: ChamadaCarregada, motivo: MotivoPortaria | string, iniciadaEm: Date): Promise<void> {
+    const evento: ChamadaIaEvento = {
+      id: c.id,
+      tipo: c.tipo,
+      unidade: unidadeDaChamada(c),
+      motivo,
+      morador_nome: null,
+      foto_url: await this.fotoUrl(c.foto),
+      id_condominio: c.id_condominio,
+      condominio: c.condominio?.nome ?? '',
+      portao: c.facial?.nome ?? null,
+      criada_em: c.created_at.toISOString(),
+      ia_iniciada_em: iniciadaEm.toISOString(),
+    };
+    this.realtime?.emitirCentral('interfone:ia', evento);
   }
 
   /**
@@ -893,14 +1121,18 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    * então pede ao serviço para encerrar (o `encerrada nao_atendida` que ele
    * manda depois é descartado: sem "Chamada perdida" para quem recusou).
    * Unidade com monitor ativo não entra: o toque segue e a transferência
-   * acontece no toque esgotado.
+   * acontece no toque esgotado. Com a portaria virtual ligada, o destino pode
+   * ser a IA (`voz.ia`).
+   *
+   * Chamada em `ia` com o morador chamado pela IA: todos em que esse toque
+   * saiu recusaram → zera `ia_chamando_em` e avisa a IA (a chamada segue com
+   * ela; não encerra).
    */
   async avaliarRecusas(id: number): Promise<void> {
     const c = await this.carregar(id);
+    if (c?.estado === 'ia') return this.avaliarRecusasIa(c);
     if (!c || c.estado !== 'chamando' || (c.tipo !== 'facial_unidade' && c.tipo !== 'portaria_unidade')) return;
-    const recusas = lerIds(c.recusas) ?? [];
-    const tocaram = lerIds(c.tocou_ids) ?? [];
-    if (!recusas.length || !tocaram.length || !tocaram.every((u) => recusas.includes(u))) return;
+    if (!todosRecusaram(c)) return;
     if (c.id_apartamento && (await this.prisma.interfone_Monitores.count({ where: { id_apartamento: c.id_apartamento, ativo: 1 } })) > 0) {
       return;
     }
@@ -909,8 +1141,26 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       await this.voz.portaria(c.id);
       return;
     }
+    if (proximo === 'ia') {
+      await this.voz.ia(c.id);
+      return;
+    }
     // Condicional ao estado lido: chamada que mudou entretanto (atendida, já na portaria) não é encerrada.
     if (await this.encerrarComo(c, 'recusada')) await this.voz.encerrar(c.id);
+  }
+
+  /** Recusa de todos os moradores que a IA chamou: a IA fica sabendo e o toque deixa de valer. */
+  private async avaliarRecusasIa(c: ChamadaCarregada): Promise<void> {
+    if (!c.ia_chamando_em || !todosRecusaram(c)) return;
+    // Condicional ao toque lido: um novo chamar_morador entre a leitura e a escrita não é apagado.
+    const r = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'ia', ia_chamando_em: c.ia_chamando_em },
+      data: { ia_chamando_em: null },
+    });
+    if (r.count !== 1) return;
+    if (!(await this.voz.avisoIa(c.id, AVISO_RECUSA_IA))) {
+      this.logger.warn(`Interfone: aviso de recusa não chegou à IA da chamada ${c.id}.`);
+    }
   }
 
   /** Grava em `tocou_ids` os usuários em que o toque saiu. */
@@ -974,6 +1224,13 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
 }
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
+
+/** Todos em que o toque SAIU (`tocou_ids`) recusaram (`recusas`)? Falso sem nenhum dos dois. */
+function todosRecusaram(c: { recusas?: string | null; tocou_ids?: string | null }): boolean {
+  const recusas = lerIds(c.recusas) ?? [];
+  const tocaram = lerIds(c.tocou_ids) ?? [];
+  return recusas.length > 0 && tocaram.length > 0 && tocaram.every((u) => recusas.includes(u));
+}
 
 /** Nome limpo e cortado em 120, ou null se não for texto ou estiver em branco. */
 function textoNome(v: unknown): string | null {

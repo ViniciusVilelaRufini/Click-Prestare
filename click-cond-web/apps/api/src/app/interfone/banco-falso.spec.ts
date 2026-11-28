@@ -69,6 +69,8 @@ const PADROES: Record<string, Row> = {
     id_operador_central: null,
     destino: null,
     pedido_aberto_em: null,
+    ia_iniciada_em: null,
+    ia_chamando_em: null,
   },
   interfone_Monitores: { ativo: 1 },
   guarita_Alertas: { visto_em: null, visto_por: null, dados: null },
@@ -82,6 +84,10 @@ const PADROES: Record<string, Row> = {
     respondido_em: null,
     alcance_apps: null,
     alcance_antigos: null,
+    documento: null,
+    empresa: null,
+    cadastrar: 0,
+    id_visita: null,
   },
 };
 

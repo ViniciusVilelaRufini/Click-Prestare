@@ -1,4 +1,4 @@
-import { InterfoneService } from './interfone.service';
+import { InterfoneService, dadosToqueParaApp } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { verificarTokenVoz } from './token-voz';
 import { criarBancoFalso } from './banco-falso.spec';
@@ -65,10 +65,17 @@ function montar(opts: { online?: boolean; dtmf?: string | null; cond?: Record<st
   };
   const voz = {
     portaria: jest.fn(async () => true),
+    ia: jest.fn(async () => true),
+    avisoIa: jest.fn(async () => true),
     dtmf: jest.fn(async () => true),
     encerrar: jest.fn(async () => true),
   };
-  const realtime = { porteirosOnline: jest.fn(async () => opts.online ?? true), emitirPortaria: jest.fn() };
+  const realtime = {
+    porteirosOnline: jest.fn(async () => opts.online ?? true),
+    emitirPortaria: jest.fn(),
+    centralOnline: jest.fn(async () => false),
+    emitirCentral: jest.fn(),
+  };
   const facial = {
     abrirDispositivoInterno: jest.fn(async () => ({ ok: true })),
     registrarAberturaExterna: jest.fn(async () => undefined),
@@ -908,5 +915,143 @@ describe('M6: abrir reconfere o módulo antes de acionar o portão', () => {
     Object.assign(cond, antes);
     await expect(m.acoes.abrir(idMorador, ANA)).resolves.toEqual({ ok: true });
     await expect(m.acoes.abrir(idPortaria, PORTEIRO)).resolves.toEqual({ ok: true });
+  });
+});
+
+describe('portaria virtual (IA no portão): morador chamado pela IA e visão do app', () => {
+  const ENV = 'IA_PORTAO_CONDOMINIOS';
+  const envAntes = process.env[ENV];
+  beforeEach(() => {
+    process.env[ENV] = '1';
+  });
+  afterEach(() => {
+    if (envAntes === undefined) delete process.env[ENV];
+    else process.env[ENV] = envAntes;
+  });
+  const COM_IA = { central_contratada: 1, interfone_numero_portaria: '0', ia_portao_ativa: 1 };
+  const AVISO_RECUSA = 'O morador não pode atender agora.';
+
+  /** Chamada do facial para o 106 que ninguém atendeu e foi para a IA (sem porteiro no prédio). */
+  async function naIa() {
+    const m = montar({ online: false, cond: COM_IA });
+    const id = await chamadaFacial(m);
+    await m.esperar();
+    await expect(m.nucleo.evento(id, { evento: 'toque_esgotado' })).resolves.toEqual({ proximo: 'ia' });
+    await m.esperar();
+    const linha = m.tabelas['interfone_Chamadas'][0];
+    expect(linha.estado).toBe('ia');
+    return { m, id, linha };
+  }
+
+  /** A IA chamou o morador (o que o POST ia/chamar da Task 6 grava). */
+  function iaChamou(linha: Record<string, any>, em = AGORA, tocou: number[] = [7, 8]) {
+    Object.assign(linha, { ia_chamando_em: new Date(em), tocou_ids: JSON.stringify(tocou), recusas: null });
+  }
+
+  it('morador atende chamada em ia depois de chamado (dentro do toque + 5 s)', async () => {
+    const { m, id, linha } = await naIa();
+    // Antes de a IA chamar: não atende.
+    await expect(m.acoes.atender(id, ANA)).rejects.toMatchObject({ status: 409, response: { motivo: 'ja_atendida' } });
+    iaChamou(linha);
+    const d = await m.acoes.atender(id, ANA);
+    expect(verificarTokenVoz(d.token, SEGREDO, AGORA / 1000)).toEqual({ cid: id, papel: 'morador', uid: 7, nome: 'Ana Morador' });
+    // Toque do condomínio (30 s) + 5 s de folga.
+    m.acoes.agora = () => AGORA + 35_000;
+    await expect(m.acoes.atender(id, ANA)).resolves.toMatchObject({ id });
+    m.acoes.agora = () => AGORA + 35_001;
+    await expect(m.acoes.atender(id, ANA)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('morador de outra unidade → 403; porteiro e central não pegam a chamada da IA', async () => {
+    const { m, id, linha } = await naIa();
+    iaChamou(linha);
+    await expect(m.acoes.atender(id, CARLA)).rejects.toMatchObject({ status: 403 });
+    await expect(m.acoes.atender(id, PORTEIRO)).rejects.toMatchObject({ status: 409 });
+    await expect(m.acoes.atender(id, { papel: 'central', uid: 5, nome: 'Olga' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('recusa em ia avisa a IA e não encerra', async () => {
+    const { m, id, linha } = await naIa();
+    iaChamou(linha);
+    await expect(m.acoes.recusar(id, 7)).resolves.toEqual({ ok: true });
+    expect(m.voz.avisoIa).not.toHaveBeenCalled();
+    await m.acoes.recusar(id, 8);
+    expect(m.voz.avisoIa).toHaveBeenCalledTimes(1);
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, AVISO_RECUSA);
+    expect(linha).toMatchObject({ estado: 'ia', ia_chamando_em: null });
+    expect(m.voz.encerrar).not.toHaveBeenCalled();
+    expect(m.voz.portaria).not.toHaveBeenCalled();
+    // Recusado, o morador não entra mais.
+    await expect(m.acoes.atender(id, ANA)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('recusa em ia antes de a IA chamar não conta (não grava nem avisa)', async () => {
+    const { m, id, linha } = await naIa();
+    const recusasAntes = linha.recusas;
+    await expect(m.acoes.recusar(id, 7)).resolves.toEqual({ ok: true });
+    expect(linha.recusas).toBe(recusasAntes);
+    expect(m.voz.avisoIa).not.toHaveBeenCalled();
+  });
+
+  it('estadoParaApp de facial_portaria chamada pela IA → facial_unidade/chamando', async () => {
+    const m = montar({ online: false, cond: COM_IA });
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: 1,
+        tipo: 'facial_portaria',
+        estado: 'ia',
+        id_facial: 12,
+        // Unidade que a IA identificou (Task 6 grava).
+        id_apartamento: 100,
+        motivo_portaria: 'portaria',
+        destino: 'central',
+        ia_iniciada_em: new Date(AGORA - 20_000),
+        ia_chamando_em: new Date(AGORA),
+        created_at: new Date(AGORA - 20_000),
+      },
+    });
+    await expect(m.acoes.estadoParaApp(c.id, 7)).resolves.toEqual({
+      id: c.id,
+      tipo: 'facial_unidade',
+      estado: 'chamando',
+      resultado: null,
+      unidade: 'Bloco A · Apto 106',
+      portao: 'Portão social',
+      foto_url: null,
+      atendida_por_mim: false,
+    });
+    // O push do toque mostra o mesmo tipo (o app atual só mostra "Abrir portão" em facial_unidade).
+    expect(dadosToqueParaApp((await m.nucleo.carregar(c.id))!)).toEqual({
+      tipo: 'facial_unidade',
+      unidade: 'Bloco A · Apto 106',
+      portao: 'Portão social',
+      condominio: 'Residencial Teste',
+    });
+    // O morador de lá atende a facial_portaria chamada pela IA.
+    await expect(m.acoes.atender(c.id, BRUNO)).resolves.toMatchObject({ id: c.id });
+    // Passado o toque: o app vê o estado real (e para de tocar).
+    m.acoes.agora = () => AGORA + 35_001;
+    await expect(m.acoes.estadoParaApp(c.id, 7)).resolves.toMatchObject({ tipo: 'facial_unidade', estado: 'ia' });
+  });
+
+  it('estadoParaApp em ia sem morador chamado mostra ia (o app para de tocar); depois de atendida, atendida', async () => {
+    const { m, id, linha } = await naIa();
+    await expect(m.acoes.estadoParaApp(id, 7)).resolves.toMatchObject({ tipo: 'facial_unidade', estado: 'ia' });
+    iaChamou(linha);
+    await expect(m.acoes.estadoParaApp(id, 7)).resolves.toMatchObject({ estado: 'chamando' });
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 7 });
+    await expect(m.acoes.estadoParaApp(id, 7)).resolves.toMatchObject({ estado: 'atendida', atendida_por_mim: true });
+  });
+
+  it('visão do app sem IA: facial_portaria sem unidade e chamadas comuns ficam como estão', async () => {
+    const m = montar();
+    const id = await chamadaFacial(m);
+    await expect(m.acoes.estadoParaApp(id, 7)).resolves.toMatchObject({ tipo: 'facial_unidade', estado: 'chamando' });
+    const semUnidade = await m.prisma.interfone_Chamadas.create({
+      data: { id_condominio: 1, tipo: 'facial_portaria', estado: 'portaria', id_facial: 12, created_at: new Date(AGORA) },
+    });
+    expect(dadosToqueParaApp((await m.nucleo.carregar(semUnidade.id))!)).toMatchObject({ tipo: 'facial_portaria', unidade: '' });
+    const d = await m.acoes.ligarUnidade(PORTEIRO, 100);
+    expect(dadosToqueParaApp((await m.nucleo.carregar(d.id))!)).toMatchObject({ tipo: 'portaria_unidade', portao: 'Portaria' });
   });
 });

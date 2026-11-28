@@ -250,6 +250,42 @@ describe('pedido do portão — criar', () => {
     expect(m.push.pedido).not.toHaveBeenCalled();
   });
 
+  it('pedido da IA guarda documento, empresa e cadastrar; nada disso sai no resumo nem no push', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const r = await m.pedidos.criar(
+      entrada(idChamada, { origem: 'ia', nome: 'Carlos Souza', documento: '  12.345.678-9 ', empresa: '  Mercado   Livre ', cadastrar: true }),
+    );
+    await m.esperar();
+    expect(pedidoRow(m, r.id)).toMatchObject({
+      origem: 'ia',
+      nome_falado: 'Carlos Souza',
+      documento: '12.345.678-9',
+      empresa: 'Mercado Livre',
+      cadastrar: 1,
+      id_visita: null,
+    });
+    // O cadastro (Pessoas/Visitas) só acontece ao autorizar (Task 6): criar não cria nada.
+    expect(m.tabelas['pessoas']).toHaveLength(0);
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    for (const saida of [r, m.push.pedido.mock.calls, m.realtime.emitirPortaria.mock.calls, m.realtime.emitirCentral.mock.calls]) {
+      expect(JSON.stringify(saida)).not.toContain('12.345');
+    }
+  });
+
+  it('sem documento, empresa e cadastrar (o pedido da central): null, null e 0; longos são cortados; lixo vira null', async () => {
+    const m = montar();
+    const id1 = await chamada(m);
+    const r1 = await m.pedidos.criar(entrada(id1));
+    expect(pedidoRow(m, r1.id)).toMatchObject({ documento: null, empresa: null, cadastrar: 0 });
+    const id2 = await chamada(m);
+    const r2 = await m.pedidos.criar(entrada(id2, { origem: 'ia', documento: '9'.repeat(80), empresa: 'E'.repeat(200), cadastrar: 'sim' }));
+    expect(pedidoRow(m, r2.id)).toMatchObject({ documento: '9'.repeat(50), empresa: 'E'.repeat(120), cadastrar: 0 });
+    const id3 = await chamada(m);
+    const r3 = await m.pedidos.criar(entrada(id3, { origem: 'ia', documento: 123, empresa: '   ', cadastrar: false }));
+    expect(pedidoRow(m, r3.id)).toMatchObject({ documento: null, empresa: null, cadastrar: 0 });
+  });
+
   it('nome e motivo longos são cortados nos tamanhos das colunas', async () => {
     const m = montar();
     const idChamada = await chamada(m);

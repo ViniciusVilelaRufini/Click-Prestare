@@ -14,7 +14,7 @@ import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditori
 import { StorageService } from '../common/storage/storage.service';
 import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { InterfoneService, unidadeDaChamada } from './interfone.service';
+import { InterfoneService, moradorChamadoPelaIa, unidadeDaChamada, visaoDoApp } from './interfone.service';
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { DadosEntrada, PapelVoz, assinarTokenVoz, credencialTurn, montarDadosEntrada } from './token-voz';
@@ -204,9 +204,12 @@ export class InterfoneAcoesService {
       throw conflito('ja_atendida', 'A chamada já foi atendida.');
     }
 
+    // Morador: a chamada tocando na unidade, ou a portaria virtual chamando o morador (dentro do
+    // toque). Na `ia` porteiro e central não entram: a central é só da IA.
     const pode =
       quem.papel === 'morador'
-        ? c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade')
+        ? (c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade')) ||
+          moradorChamadoPelaIa(c, this.agora())
         : c.estado === 'portaria' && TIPOS_NA_PORTARIA.includes(c.tipo);
     if (!pode) throw conflito('ja_atendida', 'A chamada não está disponível para você.');
 
@@ -237,7 +240,10 @@ export class InterfoneAcoesService {
     await this.assertVinculo(idUser, c.id_apartamento);
     // Quem reservou e desistiu (ex.: "Conectando…" e recusou) libera a chamada.
     this.nucleo.liberarReserva(c.id, `morador:${idUser}`);
-    if (c.estado !== 'chamando' || (c.tipo !== 'facial_unidade' && c.tipo !== 'portaria_unidade')) return { ok: true };
+    const tocando = c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade');
+    // Portaria virtual chamando o morador: a recusa conta para avisar a IA (não encerra a chamada).
+    const chamadoPelaIa = c.estado === 'ia' && !!c.ia_chamando_em && TIPOS_COM_PORTAO.includes(c.tipo);
+    if (!tocando && !chamadoPelaIa) return { ok: true };
 
     if (!(await this.acrescentarRecusa(c.id, idUser))) return { ok: true };
     // Todos em que o toque SAIU recusaram? (regra no núcleo, também chamada
@@ -616,14 +622,20 @@ export class InterfoneAcoesService {
     );
   }
 
+  /**
+   * Estado para o app do morador. Visão do app atual (sem versão nova): a `facial_portaria` com a
+   * unidade identificada pela IA aparece `facial_unidade` e a `ia` com o morador chamado aparece
+   * `chamando` (visaoDoApp).
+   */
   async estadoParaApp(id: number, idUser: number) {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     await this.assertVinculo(idUser, c.id_apartamento);
+    const visao = visaoDoApp(c, this.agora());
     return {
       id: c.id,
-      tipo: c.tipo,
-      estado: c.estado,
+      tipo: visao.tipo,
+      estado: visao.estado,
       resultado: c.resultado ?? null,
       unidade: unidadeDaChamada(c),
       portao: c.facial?.nome ?? 'Portaria',
