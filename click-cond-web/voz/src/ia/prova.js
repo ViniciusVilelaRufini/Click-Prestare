@@ -5,6 +5,7 @@
 // A transcrição só vai ao log (nada vai ao banco).
 import { randomUUID } from 'node:crypto';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
+import { fixarVideoDoFacial } from './video.js';
 
 const LIMITE_MS = 180_000;
 const NUMERO = /^\d{1,10}$/;
@@ -130,6 +131,7 @@ export function criarProva({
       if (await cancelada()) return;
       s.ponte = await ari.criarPonte();
       await ari.adicionarNaPonte(s.ponte, [canal, s.canalIa]);
+      await fixarVideoDoFacial(ari, s.ponte, canal, log);
       if (await cancelada()) return;
 
       const motor = motorPara(modelo);
