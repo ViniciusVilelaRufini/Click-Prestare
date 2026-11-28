@@ -399,7 +399,9 @@ test('morador chamado não atende: aviso à IA e evento ia_toque_esgotado; depoi
   await ateIa(t);
   const m = t.motores[0];
   await m.chamarFerramenta('chamar_morador', {});
-  await t.tempo.avancar(30_000);
+  await t.tempo.avancar(34_000);
+  assert.ok(!m.textos.includes('[sistema] O morador não atendeu.'), 'folga de 5 s depois do toque');
+  await t.tempo.avancar(1_000);
   assert.ok(m.textos.includes('[sistema] O morador não atendeu.'));
   assert.ok(t.api.eventos().some((e) => e.evento === 'ia_toque_esgotado'));
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
@@ -676,4 +678,22 @@ test('motor que não abre em 6 s: som de indisponível, nao_atendida e a vaga da
   await t.servico.ocioso();
   assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'erro');
   assert.ok(t.log.linhas.some(([n, l]) => n === 'warn' && /não abriu em 6 s/.test(l)));
+});
+
+test('morador que toca em Atender no fim do toque entra (o INVITE chega dentro da folga de 5 s)', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {}); // toque de 30 s
+  await t.tempo.avancar(32_000); // tocou em Atender aos 29 s; o INVITE chegou aos 32 s
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.ok(!t.ari.de('hangup').some((o) => o[1] === 'app1'), 'não é recusado');
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'p1', ['app1']]);
+  assert.ok(!m.textos.includes('[sistema] O morador não atendeu.'));
+  assert.ok(!t.api.eventos().some((e) => e.evento === 'ia_toque_esgotado'));
+  t.ari.fim('app1');
+  await t.tempo.avancar(10_000);
+  await t.servico.ocioso();
+  assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
 });

@@ -25,6 +25,9 @@ const RESULTADO_POR_PAPEL = {
 
 const IA_FIM_S = 185; // o agente corta aos 180 s; isto é a rede de segurança
 const AVISO_TOQUE_MORADOR_IA = 'O morador não atendeu.';
+// Morador chamado pela IA: a janela fica aberta 5 s além do toque. Quem toca em Atender no fim do toque
+// chega 1 a 3 s depois (ICE do WebRTC); o aviso à IA e o ia_toque_esgotado saem só no fim da folga.
+const FOLGA_TOQUE_MORADOR_IA_S = 5;
 
 export function criarChamada({
   id,
@@ -236,7 +239,7 @@ export function criarChamada({
       if (estado !== 'ia') return [];
       moradorChamado = true;
       const toque = Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : toqueS;
-      return [{ acao: 'agendar', nome: 'toque_morador_ia', s: toque }];
+      return [{ acao: 'agendar', nome: 'toque_morador_ia', s: toque + FOLGA_TOQUE_MORADOR_IA_S }];
     },
 
     origemDesligou() {

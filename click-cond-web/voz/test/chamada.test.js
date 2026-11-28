@@ -456,7 +456,8 @@ test('morador só entra na ia depois de chamado', () => {
   assert.deepEqual(c.entrou({ papel: 'morador', uid: 42, canal: 'app1' }), [{ acao: 'recusar_canal', canal: 'app1' }]);
   assert.deepEqual(c.monitorAtendeu('mon-5', 'm1'), [{ acao: 'recusar_canal', canal: 'm1' }]);
   assert.equal(c.estado, 'ia');
-  assert.deepEqual(c.chamarMoradorIa(25), [{ acao: 'agendar', nome: 'toque_morador_ia', s: 25 }]);
+  // Toque + 5 s de folga: o INVITE de quem tocou em Atender no fim do toque chega 1 a 3 s depois (ICE).
+  assert.deepEqual(c.chamarMoradorIa(25), [{ acao: 'agendar', nome: 'toque_morador_ia', s: 30 }]);
   const acoes = c.entrou({ papel: 'morador', uid: 42, canal: 'app1' });
   assert.deepEqual(acoes, [
     { acao: 'atender_canal', canal: 'app1' },
@@ -507,7 +508,7 @@ test('chamarMoradorIa fora de ia não faz nada; toque inválido usa o toque da c
   c.iniciar();
   assert.deepEqual(c.chamarMoradorIa(30), []);
   const { c: d } = emIa();
-  assert.deepEqual(d.chamarMoradorIa('x'), [{ acao: 'agendar', nome: 'toque_morador_ia', s: 30 }]);
+  assert.deepEqual(d.chamarMoradorIa('x'), [{ acao: 'agendar', nome: 'toque_morador_ia', s: 35 }]);
 });
 
 test('origem desliga em ia → ia_encerrar e atendida_ia', () => {
