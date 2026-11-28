@@ -178,7 +178,7 @@ test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a ab
 test('prompt e abertura usam o relógio do agente (21:30 UTC → 18:30 e boa noite)', async () => {
   const t = await montar({ inicio: Date.UTC(2026, 10, 28, 21, 30) });
   assert.equal((await t.iniciar()).ok, true);
-  assert.match(t.motor.opcoes.sistema, /Agora são 18:30 de sábado, 28\/11/);
+  assert.match(t.motor.opcoes.sistema, /Agora são dezoito horas e trinta minutos \(18:30\) de sábado, 28\/11/);
   assert.match(t.motor.textos[0], /cumprimente com "boa noite"/);
 });
 

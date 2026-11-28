@@ -90,7 +90,7 @@ const NOITE = Date.UTC(2026, 10, 28, 21, 30); // 18:30 de sábado em Brasília
 
 test('prompt traz a hora e o dia de Brasília pelo relógio recebido', () => {
   const p = montarPrompt(ctx(), NOITE);
-  assert.ok(p.includes('Agora são 18:30 de sábado, 28/11 (horário de Brasília).'), p.split(String.fromCharCode(10))[1]);
+  assert.ok(p.includes('Agora são dezoito horas e trinta minutos (18:30) de sábado, 28/11, no horário de Brasília.') && p.includes('sem converter para outro fuso'), p.split(String.fromCharCode(10))[1]);
 });
 
 test('abertura manda cumprimentar com a saudação calculada no código (21:30 UTC → boa noite)', () => {

@@ -73,3 +73,36 @@ test('midia em ulaw: entrega PCM 16 kHz ao motor e manda PCMU (payload 0, 160 B,
   assert.equal(socket.enviados[0].porta, 18002);
   await midia.fechar();
 });
+
+test('meio-duplex: enquanto a IA fala e 700 ms depois, o motor recebe silêncio no lugar do microfone', async () => {
+  const dgram = dgramFalso();
+  const relogio = () => relogio.agora;
+  relogio.agora = 2_000_000;
+  const pendentes = [];
+  const agendar = (fn) => { pendentes.push(fn); };
+  const passo = (ms = 20) => { relogio.agora += ms; for (const fn of pendentes.splice(0)) fn(); };
+  const midia = await abrirMidiaExterna({ dgram, relogio, agendar, formato: 'ulaw', silencioAposFalaMs: 700 });
+  const socket = dgram.sockets[0];
+  const recebidos = [];
+  midia.aoAudio((pcm) => recebidos.push(pcm));
+  const voz = Buffer.alloc(160, amostraParaUlaw(8000));
+  let seq = 1;
+  const chega = () => socket.receber(montarRtp({ pt: 0, seq: seq++, ts: seq * 160, ssrc: 9, carga: voz }));
+
+  chega();
+  assert.ok(recebidos.at(-1).some((b) => b !== 0), 'antes da IA falar, passa o áudio do facial');
+  midia.tocar(Buffer.alloc(640, 1));
+  chega();
+  assert.ok(recebidos.at(-1).every((b) => b === 0), 'com a IA na fila, só silêncio');
+  passo(); // envia o quadro
+  chega();
+  assert.ok(recebidos.at(-1).every((b) => b === 0), 'logo depois de falar, ainda silêncio (eco)');
+  passo(690);
+  chega();
+  assert.ok(recebidos.at(-1).every((b) => b === 0), 'aos 690 ms ainda silêncio');
+  passo(20);
+  chega();
+  assert.ok(recebidos.at(-1).some((b) => b !== 0), 'passados 700 ms, o microfone volta');
+  assert.equal(recebidos.at(-1).length, 640);
+  await midia.fechar();
+});

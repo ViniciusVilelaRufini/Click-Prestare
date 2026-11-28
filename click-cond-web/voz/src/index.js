@@ -41,7 +41,7 @@ const client = await conectarAri({ url: cfg.ariUrl, usuario: cfg.ariUser, senha:
 const ari = adaptarAri(client);
 
 const motorPara = (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, log });
-const abrirMidia = () => abrirMidiaExterna({ log, formato: 'ulaw' });
+const abrirMidia = () => abrirMidiaExterna({ log, formato: 'ulaw', silencioAposFalaMs: 700 });
 const precos = lerPrecos(cfg.ia.precos, log);
 
 // Prova da portaria virtual: só com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.

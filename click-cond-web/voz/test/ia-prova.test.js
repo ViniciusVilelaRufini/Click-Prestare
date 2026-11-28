@@ -233,7 +233,8 @@ test('StasisStart do canal prestare-ia-* não gera hangup', async () => {
 test('hora_atual devolve HH:MM no fuso de São Paulo', async () => {
   const t = await atendida();
   const r = await t.motores[0].opcoes.aoFerramenta({ nome: 'hora_atual', id: 'x', args: {} });
-  assert.deepEqual(r, { hora: '10:05' });
+  // Por extenso e marcado como já convertido: o modelo convertia "19:45" para outro fuso por conta própria.
+  assert.deepEqual(r, { hora: '10:05', por_extenso: 'dez horas e cinco minutos', fuso: 'horário de Brasília (já convertido)' });
 });
 
 test('visitante desliga: motor encerrado, mídia fechada, canal IA derrubado', async () => {

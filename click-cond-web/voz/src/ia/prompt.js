@@ -3,7 +3,7 @@
 // unidade digitada, motivo e a instrução de entregas do condomínio.
 // O aviso de gravação é falado pela própria IA na primeira fala (uma voz só).
 // A hora e a saudação vêm do relógio do agente, no horário de Brasília.
-import { horaSaoPaulo, FUSO } from './hora.js';
+import { horaSaoPaulo, horaPorExtenso, FUSO } from './hora.js';
 
 export const AVISO_GRAVACAO =
   'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
@@ -23,7 +23,7 @@ function agoraEmBrasilia(agora) {
   const d = new Date(agora);
   const dia = new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, weekday: 'long' }).format(d);
   const data = new Intl.DateTimeFormat('pt-BR', { timeZone: FUSO, day: '2-digit', month: '2-digit' }).format(d);
-  return `Agora são ${horaSaoPaulo(agora)} de ${dia}, ${data} (horário de Brasília).`;
+  return `Agora são ${horaPorExtenso(agora)} (${horaSaoPaulo(agora)}) de ${dia}, ${data}, no horário de Brasília. Se perguntarem as horas, diga exatamente esse horário, sem converter para outro fuso.`;
 }
 
 /** Texto do contexto numa linha só, sem aspas duplas (não fecha as do prompt), com teto. */

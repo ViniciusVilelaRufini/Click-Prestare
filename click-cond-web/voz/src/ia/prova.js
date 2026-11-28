@@ -5,7 +5,7 @@
 // A transcrição só vai ao log (nada vai ao banco).
 import { randomUUID } from 'node:crypto';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
-import { horaSaoPaulo } from './hora.js';
+import { horaSaoPaulo, horaPorExtenso } from './hora.js';
 import { fixarVideoDoFacial } from './video.js';
 
 const LIMITE_MS = 180_000;
@@ -17,7 +17,7 @@ export const PROMPT_PROVA = [
   'Você é a portaria virtual de um condomínio residencial no Brasil, em uma chamada de teste.',
   `Sua primeira fala é exatamente: "${AVISO_GRAVACAO}" e, em seguida, cumprimente quem está no portão e pergunte como pode ajudar.`,
   'Converse com quem está no portão em português do Brasil, com frases curtas e naturais, uma ideia por vez.',
-  'Se perguntarem as horas, use a ferramenta hora_atual e diga a hora.',
+  'Se perguntarem as horas, use a ferramenta hora_atual e diga exatamente o texto do campo por_extenso: ele já está no horário de Brasília, nunca converta para outro fuso.',
   'Não invente informações sobre moradores nem abra o portão: isto é apenas um teste de conversa.',
 ].join(' ');
 
@@ -180,7 +180,9 @@ export function criarProva({
         },
         aoInterrompido: () => s.midia?.limpar(),
         aoFerramenta: async ({ nome }) => {
-          if (nome === 'hora_atual') return { hora: horaSaoPaulo(relogio()) };
+          if (nome === 'hora_atual') {
+            return { hora: horaSaoPaulo(relogio()), por_extenso: horaPorExtenso(relogio()), fuso: 'horário de Brasília (já convertido)' };
+          }
           return { erro: `ferramenta desconhecida: ${nome}` };
         },
         aoUso: (u) => {
