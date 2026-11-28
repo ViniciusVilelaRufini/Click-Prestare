@@ -394,12 +394,12 @@ export function criarAgente({
   }
 
   /** 'ok' quando a sessão abre; 'teto' ou 'fim' antes disso; rejeita se a abertura falhar. */
-  async function corridaDaAbertura(abertura) {
+  async function corridaDaAbertura(sessao) {
     let h;
     const teto = new Promise((r) => { h = temporizador.agendar(() => r('teto'), tetoAberturaMs); });
     try {
-      const r = await Promise.race([abertura.then(() => 'ok'), teto, fimSinal.then(() => 'fim')]);
-      if (r !== 'ok') abertura.catch(() => {}); // a sessão pendente é cancelada pelo liberar
+      const r = await Promise.race([sessao.then(() => 'ok'), teto, fimSinal.then(() => 'fim')]);
+      if (r !== 'ok') sessao.catch(() => {}); // a sessão pendente é cancelada pelo liberar
       return r;
     } finally {
       temporizador.cancelar(h);
@@ -477,7 +477,7 @@ export function criarAgente({
       s.midia = s.ponteIa.midia;
 
       s.motor = motorPara(modelo);
-      const abertura = Promise.resolve().then(() => s.motor.iniciar({
+      const sessao = Promise.resolve().then(() => s.motor.iniciar({
         sistema: montarPrompt(ctx, relogio()),
         voz,
         ferramentas: ferramentasDoMotor(),
@@ -490,7 +490,7 @@ export function criarAgente({
         aoFim: aoFimMotor,
       }));
       // A abertura tem teto e acaba na hora se a chamada encerrar (o liberar cancela a sessão pendente).
-      const resultado = await corridaDaAbertura(abertura);
+      const resultado = await corridaDaAbertura(sessao);
       if (resultado === 'teto') throw new Error(`a sessão do motor não abriu em ${tetoAberturaMs / 1000} s`);
       s.motorAberto = resultado === 'ok';
       if (await cancelada()) return { ok: false };
