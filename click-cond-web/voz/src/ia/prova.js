@@ -1,12 +1,13 @@
 // Prova de voz da portaria virtual (Task 1, gate do dono): o facial de teste
 // disca um número da lista e, em vez de ir à API, conversa com o Nova Sonic.
 //   facial ──ponte mixing,proxy_media── canal externalMedia ulaw ──UDP── midia-externa ── motor
+//            (+ canal mudo de apoio; montagem e saída da ponte em ponte-ia.js)
 // Desligada por padrão: só liga com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.
 // A transcrição só vai ao log (nada vai ao banco).
 import { randomUUID } from 'node:crypto';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { horaSaoPaulo, horaPorExtenso } from './hora.js';
-import { fixarVideoDoFacial } from './video.js';
+import { criarPonteIa, ESPERA_ACK_MS } from './ponte-ia.js';
 
 const LIMITE_MS = 180_000;
 const NUMERO = /^\d{1,10}$/;
@@ -58,13 +59,11 @@ function percentil(valores, p) {
   return Math.round(ord[i]);
 }
 
-
-/**
- * Pausa entre atender o facial e juntá-lo à IA. Juntar no mesmo instante do 200 OK (antes do ACK do facial)
- * fazia o Asterisk adiar a renegociação de mídia e falhar ao aplicá-la ("Unable to merge media states"):
- * o facial recebia 0 pacote de áudio. No interfone normal quem entra é WebRTC, que leva centenas de ms.
- */
-export const ESPERA_ACK_MS = 600;
+// Pausa entre atender o facial e juntá-lo à IA (ponte-ia.js). Juntar no mesmo instante do 200 OK (antes do
+// ACK do facial) fazia o Asterisk adiar a renegociação de mídia e falhar ao aplicá-la ("Unable to merge
+// media states"): o facial recebia 0 pacote de áudio. No interfone normal quem entra é WebRTC, que leva
+// centenas de ms.
+export { ESPERA_ACK_MS };
 
 export function criarProva({
   numeros,
@@ -76,8 +75,8 @@ export function criarProva({
   temporizador = TEMPORIZADOR_REAL,
   relogio = Date.now,
   log = console,
-  // Espera o ACK do facial antes de juntar a IA (ver ESPERA_ACK_MS). Injetável nos testes.
-  esperarAck = () => new Promise((r) => setTimeout(r, ESPERA_ACK_MS)),
+  // Espera `ms` (o que falta do ACK do facial) antes de juntá-lo à ponte. Injetável nos testes.
+  esperarAck = (ms) => new Promise((r) => setTimeout(r, ms)),
   voz = 'carolina',
   sensibilidade = 'MEDIUM',
   precos = PRECOS_USD_POR_MILHAO,
@@ -95,33 +94,41 @@ export function criarProva({
       canal,
       modelo,
       canalIa: `prestare-ia-prova-${uuid()}`,
-      // Canal mudo de apoio (ver montagem da ponte): nunca toca nada, só existe para a ponte ser de mistura.
+      // Canal mudo de apoio (ponte-ia.js): nunca toca nada, só existe para a ponte ser de mistura.
       canalRalo: `prestare-ia-ralo-${uuid()}`,
-      midiaRalo: null,
-      criouCanalRalo: false,
-      canalRaloCaiu: false,
+      ponteIa: null,
       inicio: relogio(),
       midia: null,
       motor: null,
-      ponte: null,
       teto: null,
       fim: null,
       visitanteCaiu: false,
-      canalIaCaiu: false,
-      criouCanalIa: false,
       uso: { falaEntrada: 0, falaSaida: 0, textoEntrada: 0, textoSaida: 0 },
       latencias: [],
       latenciasModelo: [],
       turnos: 0,
       esperando: null, // { falaEm, finalEm }: turno do visitante esperando o 1º áudio da IA
     };
+    s.ponteIa = criarPonteIa({
+      ari,
+      abrirMidia,
+      canalOrigem: canal,
+      canalIa: s.canalIa,
+      canalRalo: s.canalRalo,
+      relogio,
+      temporizador,
+      esperarAck,
+      parar: () => s.fim != null,
+      log,
+      tag: '[ia-prova]',
+    });
     sessoes.add(s);
     log.info(`[ia-prova] atendendo ${canal} com ${modelo}`);
 
     // Registra antes de qualquer espera: o visitante pode desligar a qualquer momento.
     registrarCanal(canal, () => { s.visitanteCaiu = true; encerrar(s, 'visitante desligou'); });
-    registrarCanal(s.canalIa, () => { s.canalIaCaiu = true; encerrar(s, 'canal da IA caiu'); });
-    registrarCanal(s.canalRalo, () => { s.canalRaloCaiu = true; encerrar(s, 'canal de apoio caiu'); });
+    registrarCanal(s.canalIa, () => { s.ponteIa.marcarCaiu('ia'); encerrar(s, 'canal da IA caiu'); });
+    registrarCanal(s.canalRalo, () => { s.ponteIa.marcarCaiu('ralo'); encerrar(s, 'canal de apoio caiu'); });
     s.teto = temporizador.agendar(() => { s.teto = null; encerrar(s, 'limite de 180 s'); }, LIMITE_MS);
 
     // Se encerrou no meio da montagem, desfaz o que foi criado depois do encerramento.
@@ -134,26 +141,12 @@ export function criarProva({
 
     try {
       await ari.answer(canal);
-      await esperarAck();
+      const atendidoEm = relogio();
+      // A ponte nasce com a IA e o canal mudo; o facial entra por último, 600 ms depois do answer (ponte-ia.js).
+      await s.ponteIa.abrirCanais();
       if (await cancelada()) return;
-      s.midia = await abrirMidia();
-      if (await cancelada()) return;
-      s.criouCanalIa = true;
-      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'ulaw' });
-      if (await cancelada()) return;
-      // O facial não pode ficar numa ponte de 2 com um canal só de áudio: o Asterisk usa a ponte direta
-      // (simple_bridge), que iguala as mídias e pede ao facial para tirar o vídeo; o facial aceita mas para de
-      // tocar o áudio que chega (bancada de 28/11: 0 pacote ao facial; com 3 participantes, softmix, sai áudio).
-      // Por isso a ponte nasce com a IA e um canal mudo de apoio, e o facial entra por último, já na mistura.
-      s.midiaRalo = await abrirMidia();
-      if (await cancelada()) return;
-      s.criouCanalRalo = true;
-      await ari.midiaExterna({ canal: s.canalRalo, host: `127.0.0.1:${s.midiaRalo.porta}`, formato: s.midiaRalo.formato ?? 'ulaw' });
-      if (await cancelada()) return;
-      s.ponte = await ari.criarPonte();
-      await ari.adicionarNaPonte(s.ponte, [s.canalIa, s.canalRalo]);
-      await ari.adicionarNaPonte(s.ponte, [canal]);
-      await fixarVideoDoFacial(ari, s.ponte, canal, log);
+      s.midia = s.ponteIa.midia;
+      await s.ponteIa.juntar({ atendidoEm });
       if (await cancelada()) return;
 
       const motor = motorPara(modelo);
@@ -208,32 +201,28 @@ export function criarProva({
       if (s.teto != null) { temporizador.cancelar(s.teto); s.teto = null; }
       log.info(`[ia-prova] encerrando ${s.canal}: ${motivo}`);
       if (s.motor) await Promise.resolve().then(() => s.motor.encerrar()).catch((e) => log.warn(`[ia-prova] motor não encerrou: ${e.message}`));
-      if (s.midia) await Promise.resolve().then(() => s.midia.fechar()).catch(() => {});
-      if (s.midiaRalo) await Promise.resolve().then(() => s.midiaRalo.fechar()).catch(() => {});
-      const desligar = (c) => Promise.resolve().then(() => ari.hangup(c, 'normal')).catch(() => {});
-      await Promise.all([
-        s.canalIaCaiu || !s.criouCanalIa ? null : desligar(s.canalIa),
-        s.canalRaloCaiu || !s.criouCanalRalo ? null : desligar(s.canalRalo),
-        s.visitanteCaiu ? null : desligar(s.canal),
-      ]);
-      if (s.ponte) await Promise.resolve().then(() => ari.destruirPonte(s.ponte)).catch(() => {});
+      // A ponte (nossa) é desfeita antes de a IA, o canal mudo e o facial caírem.
+      await s.ponteIa.liberar({ destruirPonte: true, facialCaiu: s.visitanteCaiu });
+      if (!s.visitanteCaiu) await Promise.resolve().then(() => ari.hangup(s.canal, 'normal')).catch(() => {});
       sessoes.delete(s);
       // Os StasisEnd que ainda vierem destes canais não têm mais dono.
       registrarCanal(s.canal, null);
-      registrarCanal(s.canalIa, null);
-      registrarCanal(s.canalRalo, null);
+      soltarRegistros(s);
       registrarFim(s);
     })();
     return s.fim;
   }
 
+  // Canal da IA ou de apoio ainda nascendo fica registrado até a rodada que o derruba.
+  function soltarRegistros(s) {
+    if (s.ponteIa.resolvido('ia')) registrarCanal(s.canalIa, null);
+    if (s.ponteIa.resolvido('ralo')) registrarCanal(s.canalRalo, null);
+  }
+
   async function desfazerSobras(s) {
     if (s.motor) await Promise.resolve().then(() => s.motor.encerrar()).catch(() => {});
-    if (s.midia) await Promise.resolve().then(() => s.midia.fechar()).catch(() => {});
-    if (s.midiaRalo) await Promise.resolve().then(() => s.midiaRalo.fechar()).catch(() => {});
-    if (s.criouCanalIa && !s.canalIaCaiu) await Promise.resolve().then(() => ari.hangup(s.canalIa, 'normal')).catch(() => {});
-    if (s.criouCanalRalo && !s.canalRaloCaiu) await Promise.resolve().then(() => ari.hangup(s.canalRalo, 'normal')).catch(() => {});
-    if (s.ponte) await Promise.resolve().then(() => ari.destruirPonte(s.ponte)).catch(() => {});
+    await s.ponteIa.liberar({ destruirPonte: true, facialCaiu: true });
+    soltarRegistros(s);
   }
 
   function registrarFim(s) {
