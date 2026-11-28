@@ -56,7 +56,8 @@ function percentil(valores, p) {
   return Math.round(ord[i]);
 }
 
-function horaSaoPaulo(ms) {
+/** HH:MM no horário de Brasília (America/Sao_Paulo). */
+export function horaSaoPaulo(ms) {
   return new Intl.DateTimeFormat('pt-BR', {
     timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(new Date(ms));

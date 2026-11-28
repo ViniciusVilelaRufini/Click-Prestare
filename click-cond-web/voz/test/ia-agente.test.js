@@ -10,8 +10,8 @@ const tick = () => new Promise((r) => setImmediate(r));
 const assentar = async (n = 8) => { for (let i = 0; i < n; i += 1) await tick(); };
 
 // Relógio e temporizador falsos: `avancar(ms)` dispara, em ordem, o que vencer.
-function tempoFalso() {
-  let agora = 1_000_000;
+function tempoFalso(inicio = 1_000_000) {
+  let agora = inicio;
   let seq = 0;
   const ativos = new Map();
   const relogio = () => agora;
@@ -102,8 +102,8 @@ function apiFalsa(over = {}) {
   return api;
 }
 
-async function montar({ roteiro = {}, api = apiFalsa(), ponte = 'p1', registrar = null } = {}) {
-  const tempo = tempoFalso();
+async function montar({ roteiro = {}, api = apiFalsa(), ponte = 'p1', registrar = null, inicio } = {}) {
+  const tempo = tempoFalso(inicio);
   const ari = ariFalso();
   const motor = criarMotorFalso(roteiro);
   const midias = [];
@@ -173,6 +173,13 @@ test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a ab
   assert.equal(t.motor.audios.length, 1);
   // canal IA registrado no serviço (StasisEnd dele vira erro)
   assert.ok(t.canaisRegistrados.has('prestare-ia-u1'));
+});
+
+test('prompt e abertura usam o relógio do agente (21:30 UTC → 18:30 e boa noite)', async () => {
+  const t = await montar({ inicio: Date.UTC(2026, 10, 28, 21, 30) });
+  assert.equal((await t.iniciar()).ok, true);
+  assert.match(t.motor.opcoes.sistema, /Agora são 18:30 de sábado, 28\/11/);
+  assert.match(t.motor.textos[0], /cumprimente com "boa noite"/);
 });
 
 test('sem ponte: cria a ponte com o facial e o canal IA e devolve o id', async () => {
@@ -563,6 +570,11 @@ test('moradorAtendeu → aviso, espera a fala, tira o canal IA da ponte e encerr
   await t.tempo.avancar(600);
   assert.equal(t.ari.de('removerDaPonte').length, 0, 'espera a IA falar');
   t.motor.falarIa('Está aqui o Carlos, entregador do Mercado Livre. Até logo!', 3000);
+  // a IA encerra junto com a apresentação: resumo e classificação não se perdem
+  assert.deepEqual(
+    await t.motor.chamarFerramenta('encerrar', { resumo: 'Entregador do Mercado Livre; morador atendeu.', classificacao: 'normal' }),
+    { ok: true },
+  );
   await t.tempo.avancar(2000);
   assert.equal(t.ari.de('removerDaPonte').length, 0, 'ainda apresentando');
   await t.tempo.avancar(2000);
@@ -574,7 +586,10 @@ test('moradorAtendeu → aviso, espera a fala, tira o canal IA da ponte e encerr
   assert.equal(t.ari.de('hangup').filter((h) => h[1] === 'fac1').length, 0, 'facial segue com o morador');
   assert.equal(t.ari.de('destruirPonte').length, 0, 'ponte segue com facial e morador');
   await t.agente.ocioso();
-  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'morador');
+  const rel = t.api.de('iaFim')[0][2];
+  assert.equal(rel.motivo_fim, 'morador');
+  assert.equal(rel.resumo, 'Entregador do Mercado Livre; morador atendeu.');
+  assert.equal(rel.classificacao, 'normal');
 });
 
 test('moradorAtendeu com a IA muda: sai no teto de 8 s', async () => {

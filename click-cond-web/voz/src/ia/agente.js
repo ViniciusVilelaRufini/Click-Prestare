@@ -265,10 +265,12 @@ export function criarAgente({
 
   // ferramenta encerrar: espera a despedida tocar (ela pode vir antes ou depois do resultado).
   function despedir({ resumo, classificacao }) {
+    // Grava antes de qualquer retorno: com o morador atendendo, a apresentação já está
+    // em curso (moradorAtendeu) e o relatório sai pelo encerrar('morador').
+    if (s.resumo == null) s.resumo = resumo;
+    if (s.classificacao == null) s.classificacao = classificacao;
     if (s.despedindo || s.motivoFim) return;
     s.despedindo = true;
-    s.resumo = resumo;
-    s.classificacao = classificacao;
     const marco = relogio();
     (async () => {
       await esperarAte(
@@ -434,7 +436,7 @@ export function criarAgente({
 
       s.motor = motorPara(modelo);
       await s.motor.iniciar({
-        sistema: montarPrompt(ctx),
+        sistema: montarPrompt(ctx, relogio()),
         voz,
         ferramentas: ferramentasDoMotor(),
         sensibilidade,
@@ -467,7 +469,7 @@ export function criarAgente({
     s.conversando = true;
     s.ultimaAtividade = relogio();
     s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
-    enviarSistema(abertura(ctx));
+    enviarSistema(abertura(ctx, relogio()));
     agendar(passo, PASSO_MS);
     log.info(`${tag} portaria virtual atendendo (${modelo}, voz ${voz})`);
     return { ok: true, ponte: s.ponte };
