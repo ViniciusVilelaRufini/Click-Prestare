@@ -66,3 +66,24 @@ test('variavelDoCanal devolve o valor ou null', async () => {
   assert.equal(await ari.variavelDoCanal('a', 'UNICASTRTP_LOCAL_PORT'), '10000');
   assert.equal(await ari.variavelDoCanal('a', 'NAO_EXISTE'), null);
 });
+
+test('estatisticasRtp: usa GET /channels/{id}/rtp_statistics quando a ARI tem', async () => {
+  const c = clienteFalso();
+  c.channels.rtpstatistics = async (arg) => { c.chamadas.push(['channels.rtpstatistics', arg]); return { txcount: 120, rxcount: 300, txjitter: 0.1 }; };
+  const ari = adaptarAri(c);
+  assert.deepEqual(await ari.estatisticasRtp('fac1'), { txcount: 120, rxcount: 300 });
+  assert.deepEqual(c.chamadas.at(-1), ['channels.rtpstatistics', { channelId: 'fac1' }]);
+});
+
+test('estatisticasRtp: sem a rota, lê CHANNEL(rtcp,all); sem nada, null', async () => {
+  const c = clienteFalso();
+  c.channels.getChannelVar = async (arg) => {
+    if (arg.variable !== 'CHANNEL(rtcp,all)') throw new Error('x');
+    return { value: 'ssrc=1;themssrc=2;lp=0;rxjitter=0.0001;rxcount=310;txjitter=0.0002;txcount=42;rlp=0;rtt=0.0' };
+  };
+  assert.deepEqual(await adaptarAri(c).estatisticasRtp('fac1'), { txcount: 42, rxcount: 310 });
+  c.channels.getChannelVar = async () => { throw new Error('Channel not found'); };
+  assert.equal(await adaptarAri(c).estatisticasRtp('fac1'), null);
+  c.channels.rtpstatistics = async () => { throw new Error('404'); };
+  assert.equal(await adaptarAri(c).estatisticasRtp('fac1'), null);
+});

@@ -241,3 +241,15 @@ test('slin16: o payload é o do primeiro pacote; outro payload depois é descart
   passo();
   assert.equal(lerRtp(socket.enviados[0].buf).pt, 118);
 });
+
+test('quadrosEnviados conta só o que saiu de fato para o Asterisk', async () => {
+  const { socket, midia, passo } = await montar({ formato: 'ulaw' });
+  midia.tocar(Buffer.alloc(QUADRO_BYTES * 2));
+  passo();
+  assert.equal(midia.quadrosEnviados(), 0, 'sem remetente conhecido nada sai');
+  socket.receber(montarRtp({ pt: 0, seq: 1, ts: 160, ssrc: 9, carga: Buffer.alloc(160, 0xff) }));
+  passo();
+  passo();
+  passo();
+  assert.equal(midia.quadrosEnviados(), 2, 'os dois quadros da fila saíram; silêncio não é enviado');
+});

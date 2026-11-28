@@ -48,6 +48,8 @@ function midiaFalsa(relogio) {
     limpezas: 0,
     receber: null,
     fala: null,
+    enviados: 0, // quadros que "saíram" ao Asterisk (vigia de mídia)
+    quadrosEnviados: () => m.enviados,
     aoAudio(fn) { m.receber = fn; },
     tocar(pcm) { filaAte = Math.max(relogio(), filaAte) + pcm.length / 32; },
     limpar() { m.limpezas += 1; filaAte = relogio(); },
@@ -768,4 +770,51 @@ test('modelo sem preço na tabela: custo_usd segue 0 (contrato do ia/fim), com a
   const r = await t.agente.encerrar('origem');
   assert.equal(r.metricas.custo_usd, 0);
   assert.ok(linhas.some((l) => l.includes('amazon.nova-sem-preco') && l.includes('sem preço')), linhas.join('\n'));
+});
+
+// ------------------------------------------------------------ vigia de mídia (C2)
+
+async function comVigia({ tx, vigia } = {}) {
+  const config = vigia ? { vigia } : {};
+  const linhas = [];
+  const log = { info: (m) => linhas.push(['info', String(m)]), warn: (m) => linhas.push(['warn', String(m)]), error() {} };
+  const t = await montar({ config, log });
+  let leituras = 0;
+  t.ari.estatisticasRtp = async (canal) => {
+    t.ari.ops.push(['estatisticasRtp', canal]);
+    leituras += 1;
+    return { txcount: tx(leituras), rxcount: 0 };
+  };
+  t.linhas = linhas;
+  const r = await t.iniciar();
+  assert.equal(r.ok, true);
+  await assentar();
+  // A IA manda a abertura: 2 s de fala saem ao Asterisk.
+  t.midias[0].enviados = 100;
+  return t;
+}
+
+test('vigia: com a IA falando e 0 pacote ao facial em 5 s, encerra com erro e log claro (não 3 min mudos)', async () => {
+  const t = await comVigia({ tx: () => 37 });
+  await t.tempo.avancar(5000);
+  assert.deepEqual(t.terminos, [{ motivo: 'erro', resultado: 'nao_atendida' }]);
+  assert.ok(t.linhas.some(([n, l]) => n === 'warn' && /vigia de mídia: nenhum pacote de áudio saiu para o facial em 5 s/.test(l)));
+  assert.deepEqual(t.ari.de('estatisticasRtp').map((o) => o[1]), ['fac1', 'fac1'], 'lê o canal do facial');
+});
+
+test('vigia: áudio chegando ao facial, a conversa segue', async () => {
+  const t = await comVigia({ tx: (n) => (n === 1 ? 37 : 300) });
+  await t.tempo.avancar(12_000);
+  assert.deepEqual(t.terminos, []);
+  assert.equal(t.ari.de('estatisticasRtp').length, 2, 'parou depois de confirmar');
+});
+
+test('vigia em modo log: só registra, não derruba; desligada: nem lê', async () => {
+  const t = await comVigia({ tx: () => 37, vigia: 'log' });
+  await t.tempo.avancar(5000);
+  assert.deepEqual(t.terminos, []);
+  assert.ok(t.linhas.some(([n, l]) => n === 'warn' && /nenhum pacote/.test(l)));
+  const u = await comVigia({ tx: () => 37, vigia: 'desligado' });
+  await u.tempo.avancar(5000);
+  assert.equal(u.ari.de('estatisticasRtp').length, 0);
 });

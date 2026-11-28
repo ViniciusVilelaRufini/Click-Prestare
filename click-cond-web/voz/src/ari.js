@@ -88,6 +88,25 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
       }
     },
 
+    /**
+     * Pacotes RTP de áudio do canal: { txcount (Asterisk → canal), rxcount }; `null` se não deu.
+     * GET /channels/{id}/rtp_statistics quando a ARI tem; senão a função CHANNEL(rtcp,all) do PJSIP.
+     */
+    async estatisticasRtp(canal) {
+      const numeros = (txcount, rxcount) => (Number.isFinite(txcount) && Number.isFinite(rxcount) ? { txcount, rxcount } : null);
+      try {
+        if (typeof client.channels.rtpstatistics === 'function') {
+          const r = await client.channels.rtpstatistics({ channelId: canal });
+          return numeros(Number(r?.txcount), Number(r?.rxcount));
+        }
+        const r = await client.channels.getChannelVar({ channelId: canal, variable: 'CHANNEL(rtcp,all)' });
+        const campo = (nome) => Number(String(r?.value ?? '').match(new RegExp(`(?:^|;)${nome}=(\\d+)`))?.[1]);
+        return numeros(campo('txcount'), campo('rxcount'));
+      } catch {
+        return null;
+      }
+    },
+
     originar: ({ endpoint, appArgs, timeoutS, canal, callerId = 'Interfone' }) =>
       client.channels.originate({
         endpoint, app: APP_STASIS, appArgs, timeout: timeoutS, channelId: canal, callerId,

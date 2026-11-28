@@ -79,12 +79,12 @@ const ia = {
     motorPara,
     abrirMidia,
     log,
-    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos },
+    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos, vigia: cfg.ia.vigia },
     registrarCanal,
   }),
 };
 log.info(cfg.ia.ativa
-  ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}`
+  ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}, vigia de mídia ${cfg.ia.vigia}`
   : '[ia] portaria virtual desligada (VOZ_IA_ATIVA)');
 
 servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova, ia });

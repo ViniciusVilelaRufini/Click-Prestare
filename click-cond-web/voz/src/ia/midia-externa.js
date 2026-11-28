@@ -70,6 +70,7 @@ export async function abrirMidiaExterna({
   let ts = randomInt(0, 2 ** 32 - 1);
   let enviouAnterior = false;
   let ultimoEnvio = null; // relógio do último quadro de voz enviado ao Asterisk
+  let enviados = 0; // quadros de voz que saíram para o Asterisk (vigia de mídia do agente)
 
   socket.on('message', (msg, rinfo) => {
     if (fechado) return;
@@ -121,6 +122,7 @@ export async function abrirMidiaExterna({
     ultimoEnvio = relogio();
     try {
       socket.send(pacote, remoto.port, remoto.address);
+      enviados += 1;
     } catch (e) {
       log.warn(`[ia-midia] envio falhou: ${e.message}`);
     }
@@ -167,6 +169,7 @@ export async function abrirMidiaExterna({
     formato,
     filaMs: () => fila.length * QUADRO_MS + resto.length / BYTES_POR_MS,
     ultimaFalaEm: () => ultimaFala,
+    quadrosEnviados: () => enviados,
 
     async fechar() {
       if (fechado) return;

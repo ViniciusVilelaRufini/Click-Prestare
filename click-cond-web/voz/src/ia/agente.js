@@ -16,6 +16,7 @@ import { montarPrompt, abertura } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
+import { vigiarMidia } from './vigia-midia.js';
 
 const LIMITE_MS = 180_000; // corte duro, independente do motor
 const AVISO_FIM_MS = 150_000;
@@ -76,6 +77,7 @@ export function criarAgente({
   const limites = { ...LIMITES_PADRAO, ...(config.limites ?? {}) };
   const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
   const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
+  const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
   let sinalizarFim;
   const fimSinal = new Promise((r) => { sinalizarFim = r; }); // resolve no primeiro encerrar
 
@@ -508,6 +510,26 @@ export function criarAgente({
     s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
     enviarSistema(abertura(ctx, relogio()));
     agendar(passo, PASSO_MS);
+    if (vigia !== 'desligado') {
+      // Sem áudio saindo para o facial com a IA falando: erro em ~5 s, em vez de 3 min mudos.
+      vigiarMidia({
+        ari,
+        canal: canalOrigem,
+        midia: s.midia,
+        agendar,
+        ativo: () => !s.motivoFim,
+        log,
+        tag,
+        aoFalhar: (motivo) => {
+          if (vigia === 'log') {
+            log.warn(`${tag} vigia de mídia: ${motivo} (só registro: VOZ_IA_VIGIA=log)`);
+            return;
+          }
+          log.warn(`${tag} vigia de mídia: ${motivo}; encerrando`);
+          encerrarInterno('erro');
+        },
+      });
+    }
     log.info(`${tag} portaria virtual atendendo (${modelo}, voz ${voz})`);
     return { ok: true, ponte: s.ponteIa.ponte };
   }
