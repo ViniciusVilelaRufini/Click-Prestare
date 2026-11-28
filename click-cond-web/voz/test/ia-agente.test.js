@@ -722,3 +722,40 @@ for (const qual of ['prestare-ia-u1', 'prestare-ia-ralo-u1']) {
     assert.ok(t.midias.every((m) => m.fechada === 1));
   });
 }
+
+// ------------------------------------------------------- abertura com teto (I2)
+
+test('sessão do motor que não abre em 6 s: { ok: false }, tudo liberado, iaFim com erro (a vaga não fica presa)', async () => {
+  const t = await montar({ roteiro: { travarInicio: true } });
+  let r = null;
+  t.iniciar().then((x) => { r = x; });
+  await assentar(); // a abertura começa agora
+  await t.tempo.avancar(5900);
+  assert.equal(r, null, 'aos 5,9 s ainda espera');
+  await t.tempo.avancar(200);
+  assert.deepEqual(r, { ok: false });
+  assert.ok(t.motor.encerrado >= 1, 'abertura pendente cancelada no motor');
+  assert.ok(t.midias.every((m) => m.fechada === 1));
+  assert.equal(t.ari.de('hangup').length, 2);
+  assert.equal(t.ari.de('adicionarNaPonte').length, 0, 'o facial nunca entrou');
+  assert.equal(t.terminos.length, 0, 'o serviço trata pelo retorno');
+  await t.agente.ocioso();
+  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'erro');
+});
+
+test('teto de abertura configurável; o visitante que desliga durante a abertura não espera o teto', async () => {
+  const t = await montar({ roteiro: { travarInicio: true }, config: { tetoAberturaMs: 2000 } });
+  let r = null;
+  t.iniciar().then((x) => { r = x; });
+  await assentar();
+  await t.tempo.avancar(2100);
+  assert.deepEqual(r, { ok: false });
+  const u = await montar({ roteiro: { travarInicio: true } });
+  let ru = null;
+  u.iniciar().then((x) => { ru = x; });
+  await assentar();
+  await u.tempo.avancar(500);
+  u.agente.encerrar('origem');
+  await u.tempo.avancar(100);
+  assert.deepEqual(ru, { ok: false }, 'saiu na hora, sem esperar o motor');
+});

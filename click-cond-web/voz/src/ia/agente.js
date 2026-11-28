@@ -30,6 +30,9 @@ const TETO_FALA_MS = 8_000;
 const QUIETO_MS = 700; // fala acabou: fila vazia e nada tocando há 0,7 s
 const QUIETO_DESPEDIDA_MS = 2_000; // a despedida pode vir depois do resultado do encerrar
 const TETO_OPERACAO_MS = 3_000; // ARI, mídia ou motor que travarem não seguram o fim
+// Sessão do motor que não abre (rota ou Bedrock sem resposta): falha limpa, com o som de indisponível,
+// em vez de o visitante ficar em silêncio até o limite de 180 s ocupando uma vaga de VOZ_IA_MAX_SESSOES.
+const TETO_ABERTURA_MS = 6_000;
 const ESPERAS_FIM_MS = [1_000, 2_000]; // 2 novas tentativas do ia/fim
 const SOM_ESPERA = 'sound:prestare/beep'; // enquanto a sessão abre
 const MAX_FALAS = 200;
@@ -72,6 +75,9 @@ export function criarAgente({
   const precos = config.precos ?? PRECOS_USD_POR_MILHAO;
   const limites = { ...LIMITES_PADRAO, ...(config.limites ?? {}) };
   const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
+  const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
+  let sinalizarFim;
+  const fimSinal = new Promise((r) => { sinalizarFim = r; }); // resolve no primeiro encerrar
 
   const aoTerminarFns = [];
   const aoChamarMoradorFns = [];
@@ -366,6 +372,7 @@ export function criarAgente({
   function encerrarInterno(motivo) {
     if (s.fim) return s.fim;
     s.motivoFim = MOTIVOS.has(motivo) ? motivo : 'erro';
+    sinalizarFim();
     const avisar = s.conversando;
     s.fim = (async () => {
       await null; // s.fim já existe antes de qualquer efeito (reentrância pelo aoFim do motor)
@@ -380,6 +387,19 @@ export function criarAgente({
       return relatorio;
     })();
     return s.fim;
+  }
+
+  /** 'ok' quando a sessão abre; 'teto' ou 'fim' antes disso; rejeita se a abertura falhar. */
+  async function corridaDaAbertura(abertura) {
+    let h;
+    const teto = new Promise((r) => { h = temporizador.agendar(() => r('teto'), tetoAberturaMs); });
+    try {
+      const r = await Promise.race([abertura.then(() => 'ok'), teto, fimSinal.then(() => 'fim')]);
+      if (r !== 'ok') abertura.catch(() => {}); // a sessão pendente é cancelada pelo liberar
+      return r;
+    } finally {
+      temporizador.cancelar(h);
+    }
   }
 
   // ------------------------------------------------------------ interface
@@ -453,7 +473,7 @@ export function criarAgente({
       s.midia = s.ponteIa.midia;
 
       s.motor = motorPara(modelo);
-      await s.motor.iniciar({
+      const abertura = Promise.resolve().then(() => s.motor.iniciar({
         sistema: montarPrompt(ctx, relogio()),
         voz,
         ferramentas: ferramentasDoMotor(),
@@ -464,8 +484,11 @@ export function criarAgente({
         aoFerramenta: criarFerramentas(idChamada),
         aoUso,
         aoFim: aoFimMotor,
-      });
-      s.motorAberto = true;
+      }));
+      // A abertura tem teto e acaba na hora se a chamada encerrar (o liberar cancela a sessão pendente).
+      const resultado = await corridaDaAbertura(abertura);
+      if (resultado === 'teto') throw new Error(`a sessão do motor não abriu em ${tetoAberturaMs / 1000} s`);
+      s.motorAberto = resultado === 'ok';
       if (await cancelada()) return { ok: false };
 
       await espera; // o som termina antes de o facial entrar na ponte

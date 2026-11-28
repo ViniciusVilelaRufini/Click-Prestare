@@ -663,3 +663,17 @@ test('depois da reconexão da ARI: canais prestare-ia-* do Stasis sem dono são 
   await t.tempo.avancar(1000);
   await t.servico.ocioso();
 });
+
+test('motor que não abre em 6 s: som de indisponível, nao_atendida e a vaga da IA liberada', async () => {
+  const t = montar({ roteiro: { travarInicio: true }, maxSessoes: 1 });
+  await ateIa(t);
+  assert.equal(t.servico.ativasIa(), 1);
+  await t.tempo.avancar(6000);
+  await assentar();
+  assert.deepEqual(t.ari.de('tocar').at(-1), ['tocar', 'fac1', 'sound:prestare/portaria-virtual-indisponivel']);
+  assert.equal(encerradas(t.api)[0].resultado, 'nao_atendida');
+  assert.equal(t.servico.ativasIa(), 0, 'vaga liberada');
+  await t.servico.ocioso();
+  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'erro');
+  assert.ok(t.log.linhas.some(([n, l]) => n === 'warn' && /não abriu em 6 s/.test(l)));
+});
