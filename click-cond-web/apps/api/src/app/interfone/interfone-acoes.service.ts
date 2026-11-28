@@ -416,8 +416,10 @@ export class InterfoneAcoesService {
       quem.papel === 'portaria'
         ? c.id_porteiro_origem === quem.uid
         : c.tipo === 'portaria_unidade' && c.id_operador_central === quem.uid;
+    // Na portaria: qualquer um, menos quando outro console ou a central já reservou (está conectando).
+    const reserva = c.estado === 'portaria' ? this.nucleo.donoDaReserva(c.id, c.estado, this.agora()) : null;
     const dele =
-      c.estado === 'portaria' ||
+      (c.estado === 'portaria' && (!reserva || reserva === `${quem.papel}:${quem.uid}`)) ||
       (c.atendida_por_tipo === quem.papel && c.atendida_por_id === quem.uid) ||
       originou;
     if (!dele) throw new ForbiddenException('Esta chamada não está com a portaria.');
@@ -459,7 +461,7 @@ export class InterfoneAcoesService {
         destino: 'local',
         id_apartamento: apto.id,
         id_user_origem: quem.uid,
-        created_at: new Date(agora),
+        created_at: segundoCheio(agora), // DATETIME(0): o MySQL arredondaria 23:59:59.6 para o dia seguinte
       },
     });
     this.nucleo.emitirParaPortaria(apto.id_condominio, {
@@ -501,7 +503,7 @@ export class InterfoneAcoesService {
         ...(quem.papel === 'portaria'
           ? { id_porteiro_origem: quem.uid, destino: 'local' }
           : { id_operador_central: quem.uid, destino: 'central' }),
-        created_at: new Date(agora),
+        created_at: segundoCheio(agora), // DATETIME(0): o MySQL arredondaria 23:59:59.6 para o dia seguinte
       },
     });
     const moradores = await this.nucleo.moradoresDaUnidade(apto.id);

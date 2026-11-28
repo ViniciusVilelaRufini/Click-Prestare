@@ -403,7 +403,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
         id_facial: facial.id,
         id_apartamento: apto.id,
         numero_discado: num,
-        created_at: new Date(agora),
+        created_at: new Date(Math.floor(agora / 1000) * 1000), // DATETIME(0): sem o ms, 23:59:59.6 não vira o dia seguinte
       },
     });
 
@@ -481,7 +481,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
         motivo_portaria: 'portaria',
         // Para onde foi encaminhada: a central só vê e age nas 'central'.
         destino,
-        created_at: new Date(agora),
+        created_at: new Date(Math.floor(agora / 1000) * 1000), // DATETIME(0): sem o ms, 23:59:59.6 não vira o dia seguinte
       },
     });
 
