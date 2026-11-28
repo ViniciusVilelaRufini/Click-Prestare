@@ -675,6 +675,65 @@ describe('InterfoneStore', () => {
       expect(store.erro()).toBeNull();
     });
 
+    it('revisão: quem desligou durante "Conectando…" não volta a tocar pela lista', async () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await store.atender(41);
+      api.hoje.mockReturnValue(of([naPortaria(41)]) as never);
+      store.encerrar(); // a API responde e recarrega; o voz ainda não avisou o fim
+      expect(api.hoje).toHaveBeenCalled();
+      expect(store.tocando()).toEqual([]);
+    });
+
+    it('revisão: chamada que estourou o teto local não volta pela lista (só por um evento novo)', () => {
+      store.iniciar();
+      rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 90 });
+      jest.advanceTimersByTime(130_000);
+      expect(store.tocando()).toEqual([]);
+      api.hoje.mockReturnValueOnce(of([naPortaria(90, 30)]) as never);
+      store.recarregarHoje();
+      expect(store.tocando()).toEqual([]);
+      rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 90 });
+      expect(store.tocando().map((c) => c.id)).toEqual([90]);
+    });
+
+    it('revisão: ligar sem resposta em 10 s avisa; se a API criar a chamada depois, ela é encerrada', async () => {
+      store.iniciar();
+      const resposta = new Subject<typeof DADOS_ENTRADA>();
+      api.ligar.mockReturnValueOnce(resposta as never);
+      const p = store.ligar(10, 'Bloco A · Apto 101');
+      jest.advanceTimersByTime(10_000);
+      await p;
+      expect(store.erro()).toBe('A central não respondeu. Tente de novo.');
+      expect(store.discando()).toBe(false);
+      resposta.next({ ...DADOS_ENTRADA, id: 77 });
+      expect(api.encerrar).toHaveBeenCalledWith(77);
+      expect(sip.entrar).not.toHaveBeenCalled();
+    });
+
+    it('revisão: o último pedido do dia falhou, a resposta boa do anterior vale', () => {
+      store.iniciar();
+      const boa = new Subject<unknown>();
+      const ruim = new Subject<unknown>();
+      api.hoje.mockReturnValueOnce(boa as never).mockReturnValueOnce(ruim as never);
+      store.recarregarHoje();
+      store.recarregarHoje();
+      ruim.error(new HttpErrorResponse({ status: 0 }));
+      boa.next([naPortaria(95)]);
+      expect(store.hoje().map((c) => c.id)).toEqual([95]);
+      expect(store.tocando().map((c) => c.id)).toEqual([95]);
+    });
+
+    it('revisão: sair e entrar com o primeiro GET no ar não ativa duas vezes', () => {
+      const primeiro = new Subject<unknown>();
+      api.hoje.mockReturnValueOnce(primeiro as never);
+      store.iniciar();
+      store.parar();
+      store.iniciar(); // segundo GET responde na hora
+      primeiro.next([]);
+      expect(rt.total('interfone:chamada')).toBe(1);
+    });
+
     it('JsSIP não baixou (versão nova publicada): pede para recarregar a página', async () => {
       store.iniciar();
       rt.emitir('interfone:chamada', CHAMADA_FACIAL);
