@@ -63,6 +63,13 @@ function horaSaoPaulo(ms) {
   }).format(new Date(ms));
 }
 
+/**
+ * Pausa entre atender o facial e juntá-lo à IA. Juntar no mesmo instante do 200 OK (antes do ACK do facial)
+ * fazia o Asterisk adiar a renegociação de mídia e falhar ao aplicá-la ("Unable to merge media states"):
+ * o facial recebia 0 pacote de áudio. No interfone normal quem entra é WebRTC, que leva centenas de ms.
+ */
+export const ESPERA_ACK_MS = 600;
+
 export function criarProva({
   numeros,
   contas,
@@ -73,6 +80,8 @@ export function criarProva({
   temporizador = TEMPORIZADOR_REAL,
   relogio = Date.now,
   log = console,
+  // Espera o ACK do facial antes de juntar a IA (ver ESPERA_ACK_MS). Injetável nos testes.
+  esperarAck = () => new Promise((r) => setTimeout(r, ESPERA_ACK_MS)),
   voz = 'carolina',
   sensibilidade = 'MEDIUM',
   precos = PRECOS_USD_POR_MILHAO,
@@ -123,6 +132,7 @@ export function criarProva({
 
     try {
       await ari.answer(canal);
+      await esperarAck();
       if (await cancelada()) return;
       s.midia = await abrirMidia();
       if (await cancelada()) return;
