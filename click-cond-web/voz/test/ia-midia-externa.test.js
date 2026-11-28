@@ -211,3 +211,33 @@ test('quadro completo formado por pedaços ímpares sai alinhado', async () => {
   const p = lerRtp(socket.enviados[0].buf);
   for (let i = 0; i < QUADRO_BYTES / 2; i += 1) assert.equal(p.carga.readInt16BE(i * 2), i + 1);
 });
+
+test('ulaw: pacote de outro payload (CN 13, DTMF 101) é descartado e a voz da IA segue em pt 0', async () => {
+  const dgram = dgramFalso();
+  const t = relogioEAgenda();
+  const midia = await abrirMidiaExterna({ dgram, relogio: t.relogio, agendar: t.agendar, formato: 'ulaw' });
+  const socket = dgram.sockets[0];
+  const recebidos = [];
+  midia.aoAudio((pcm) => recebidos.push(pcm));
+  socket.receber(montarRtp({ pt: 0, seq: 1, ts: 160, ssrc: 9, carga: Buffer.alloc(160, 0xff) }));
+  socket.receber(montarRtp({ pt: 13, seq: 2, ts: 320, ssrc: 9, carga: Buffer.from([40]) }));
+  socket.receber(montarRtp({ pt: 101, seq: 3, ts: 480, ssrc: 9, carga: Buffer.from([1, 0x80, 0, 160]) }));
+  assert.equal(recebidos.length, 1, 'só o PCMU chega ao motor');
+  midia.tocar(Buffer.alloc(QUADRO_BYTES * 2));
+  t.passo();
+  t.passo();
+  assert.deepEqual(socket.enviados.map((e) => lerRtp(e.buf).pt), [0, 0]);
+  await midia.fechar();
+});
+
+test('slin16: o payload é o do primeiro pacote; outro payload depois é descartado', async () => {
+  const { socket, midia, passo } = await montar();
+  const recebidos = [];
+  midia.aoAudio((pcm) => recebidos.push(pcm));
+  socket.receber(pacoteDoAsterisk(Buffer.alloc(QUADRO_BYTES)));
+  socket.receber(montarRtp({ pt: 13, seq: 2, ts: 640, ssrc: 999, carga: Buffer.from([40]) }));
+  assert.equal(recebidos.length, 1);
+  midia.tocar(Buffer.alloc(QUADRO_BYTES));
+  passo();
+  assert.equal(lerRtp(socket.enviados[0].buf).pt, 118);
+});

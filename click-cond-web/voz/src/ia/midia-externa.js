@@ -54,7 +54,9 @@ export async function abrirMidiaExterna({
   const porta = socket.address().port;
 
   let remoto = null; // { address, port } aprendido dos pacotes do Asterisk
-  let pt = ulaw ? 0 : 118; // trocado pelo pt recebido
+  // Payload da voz: 0 fixo em ulaw; em slin16 (dinâmico), o do primeiro pacote. Pacote de outro payload
+  // (ruído de conforto 13, DTMF 101...) é descartado: não vira áudio ao motor nem muda o pt do que enviamos.
+  let pt = ulaw ? 0 : null;
   let aoAudioFn = null;
   let ultimaFala = null;
   let fechado = false;
@@ -74,7 +76,8 @@ export async function abrirMidiaExterna({
     const p = lerRtp(msg);
     if (!p) return;
     remoto = { address: rinfo.address, port: rinfo.port };
-    pt = p.pt;
+    if (pt == null) pt = p.pt;
+    if (p.pt !== pt) return;
     let pcm = ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
     const iaFalando = silencioAposFalaMs > 0 && (fila.length > 0 || resto.length > 0
       || (ultimoEnvio != null && relogio() - ultimoEnvio < silencioAposFalaMs));
@@ -113,7 +116,7 @@ export async function abrirMidiaExterna({
       return;
     }
     seq = (seq + 1) & 0xffff;
-    const pacote = montarRtp({ pt, seq, ts, ssrc, carga, marcador: !enviouAnterior });
+    const pacote = montarRtp({ pt: pt ?? 118, seq, ts, ssrc, carga, marcador: !enviouAnterior });
     enviouAnterior = true;
     ultimoEnvio = relogio();
     try {
