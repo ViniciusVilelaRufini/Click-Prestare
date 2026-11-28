@@ -23,6 +23,16 @@ export interface SessaoVoz {
 /** Causa do JsSIP quando o navegador nega o microfone (a sessão termina com ela). */
 export const CAUSA_MICROFONE = 'User Denied Media Access';
 const ESPERA_SOCKET_MS = 10_000;
+// O JsSIP só envia o INVITE com a coleta ICE completa. Em 28/11 o TURN por TCP/IPv6 demorava 40 s para desistir,
+// o toque da portaria esgotava e a central respondia 603. Com um candidato srflx/relay já dá para chamar.
+/** Depois do primeiro srflx, espera um relay por este tempo e então envia o INVITE. */
+export const ESPERA_SRFLX_MS = 1_000;
+/** Teto absoluto, contado do primeiro candidato de qualquer tipo (ex.: só host). */
+export const TETO_ICE_MS = 3_000;
+
+function tipoCandidato(c: { type?: string; candidate?: string } | null | undefined): string | undefined {
+  return c?.type ?? / typ (relay|srflx|host)/.exec(c?.candidate ?? '')?.[1];
+}
 
 /**
  * Cliente SIP do console (JsSIP sobre WSS). O console nunca fica registrado na central: ao atender ou ligar, a API
@@ -67,8 +77,30 @@ export class SipVoz {
       estado = e;
       ouvintesEstado.forEach((cb) => cb(e));
     };
+    let timerSrflx: ReturnType<typeof setTimeout> | undefined;
+    let timerTeto: ReturnType<typeof setTimeout> | undefined;
+    const limparTimersIce = () => {
+      clearTimeout(timerSrflx);
+      clearTimeout(timerTeto);
+      timerSrflx = timerTeto = undefined;
+    };
+    let iceLiberado = false;
+    const aoCandidato = (e: { candidate: { type?: string; candidate?: string } | null; ready: () => void }) => {
+      if (fim || iceLiberado) return;
+      const liberar = () => {
+        if (fim || iceLiberado) return;
+        iceLiberado = true;
+        limparTimersIce();
+        e.ready();
+      };
+      const tipo = tipoCandidato(e.candidate);
+      if (tipo === 'relay') return liberar();
+      timerTeto ??= setTimeout(liberar, TETO_ICE_MS);
+      if (tipo === 'srflx') timerSrflx ??= setTimeout(liberar, ESPERA_SRFLX_MS);
+    };
     const terminar = (causa?: string) => {
       if (fim) return;
+      limparTimersIce();
       fim = { atendida, causa };
       mudar('encerrada');
       if (video) video.srcObject = null;
@@ -108,6 +140,7 @@ export class SipVoz {
         sdp: (e: { originator: string; sdp: string }) => {
           if (e.originator === 'local') e.sdp = filtrarSdpParaCentral(e.sdp);
         },
+        icecandidate: aoCandidato,
         confirmed: () => { atendida = true; mudar('em_chamada'); },
         ended: (e: { cause?: string }) => terminar(e?.cause),
         failed: (e: { cause?: string }) => terminar(e?.cause),

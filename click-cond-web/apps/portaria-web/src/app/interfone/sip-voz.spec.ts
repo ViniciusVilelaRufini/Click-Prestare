@@ -129,6 +129,71 @@ describe('SipVoz (JsSIP)', () => {
     expect(remoto.sdp).toBe(OFERTA_CHROME);
   });
 
+  describe('coleta ICE: o INVITE não espera o fim (TURN TCP/IPv6 segurava 40 s)', () => {
+    const cand = (type: string) => ({ candidate: { type, candidate: `candidate:1 1 udp 1 1.1.1.1 1 typ ${type}` }, ready: jest.fn() });
+
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('relay: ready na hora', async () => {
+      await new SipVoz().entrar(DADOS_ENTRADA, null, null);
+      const e = cand('relay');
+      chamadas[0].opcoes.eventHandlers.icecandidate(e);
+      expect(e.ready).toHaveBeenCalledTimes(1);
+    });
+
+    it('srflx sozinho: ready só após 1 000 ms', async () => {
+      await new SipVoz().entrar(DADOS_ENTRADA, null, null);
+      const e = cand('srflx');
+      chamadas[0].opcoes.eventHandlers.icecandidate(e);
+      jest.advanceTimersByTime(999);
+      expect(e.ready).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(e.ready).toHaveBeenCalledTimes(1);
+    });
+
+    it('só host: ready no teto de 3 000 ms', async () => {
+      await new SipVoz().entrar(DADOS_ENTRADA, null, null);
+      const e = cand('host');
+      chamadas[0].opcoes.eventHandlers.icecandidate(e);
+      jest.advanceTimersByTime(2_999);
+      expect(e.ready).not.toHaveBeenCalled();
+      jest.advanceTimersByTime(1);
+      expect(e.ready).toHaveBeenCalledTimes(1);
+    });
+
+    it('srflx e depois relay: sai no relay, uma vez só', async () => {
+      await new SipVoz().entrar(DADOS_ENTRADA, null, null);
+      const h = chamadas[0].opcoes.eventHandlers;
+      const a = cand('srflx');
+      const b = cand('relay');
+      h.icecandidate(a);
+      jest.advanceTimersByTime(300);
+      h.icecandidate(b);
+      expect(b.ready).toHaveBeenCalledTimes(1);
+      jest.advanceTimersByTime(5_000);
+      expect(a.ready).not.toHaveBeenCalled();
+      expect(b.ready).toHaveBeenCalledTimes(1);
+    });
+
+    it('tipo lido de candidate.candidate quando candidate.type falta', async () => {
+      await new SipVoz().entrar(DADOS_ENTRADA, null, null);
+      const e = { candidate: { candidate: 'candidate:1 1 udp 1 1.1.1.1 1 typ relay raddr 0.0.0.0' }, ready: jest.fn() };
+      chamadas[0].opcoes.eventHandlers.icecandidate(e);
+      expect(e.ready).toHaveBeenCalledTimes(1);
+    });
+
+    it('sessão encerrada antes do timer: ready não é chamado depois', async () => {
+      await new SipVoz().entrar(DADOS_ENTRADA, null, null);
+      const h = chamadas[0].opcoes.eventHandlers;
+      const e = cand('srflx');
+      h.icecandidate(e);
+      h.failed({ cause: 'Canceled' });
+      jest.advanceTimersByTime(10_000);
+      expect(e.ready).not.toHaveBeenCalled();
+    });
+  });
+
   it('hostDaUri', () => {
     expect(hostDaUri('sip:entrar@voz.prestarecondominios.com.br')).toBe('voz.prestarecondominios.com.br');
     expect(hostDaUri('sip:entrar@voz.exemplo.com:5060;transport=ws')).toBe('voz.exemplo.com');
