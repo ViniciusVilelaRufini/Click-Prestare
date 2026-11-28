@@ -66,8 +66,16 @@ function estagioDe(campos) {
   }
 }
 
-export function criarMotorNovaSonic({ regiao, modelo, cliente = null, uuid = randomUUID, log = console }) {
+export function criarMotorNovaSonic({
+  regiao,
+  modelo,
+  cliente = null, // cliente do chamador (não é destruído aqui)
+  fabricaCliente = criarClientePadrao, // sem `cliente`: cria um próprio, destruído no fim
+  uuid = randomUUID,
+  log = console,
+}) {
   let estado = 'novo'; // novo | aberto | fechando | fim
+  let abrindo = null; // promessa do send enquanto a abertura está pendente
   let entrada = null;
   let op = null;
   let promptName = null;
@@ -78,6 +86,8 @@ export function criarMotorNovaSonic({ regiao, modelo, cliente = null, uuid = ran
   let clienteProprio = null;
   const estagioPorConteudo = new Map(); // contentId -> generationStage
   const ultimoEstagio = {}; // papel -> generationStage do último contentStart de texto
+  // toolUse ainda sem o contentEnd TOOL: o resultado só vai depois dele (como nos exemplos da AWS).
+  const ferramentasSemFim = [];
 
   const enviar = (evento) => entrada?.empurrar(evento);
 
@@ -95,26 +105,42 @@ export function criarMotorNovaSonic({ regiao, modelo, cliente = null, uuid = ran
     fimAvisado = true;
     estado = 'fim';
     entrada?.fechar();
-    if (clienteProprio) {
-      try { clienteProprio.destroy(); } catch { /* sem conexão para fechar */ }
-    }
+    destruirCliente();
     chamar('aoFim', erro ? { motivo, erro } : { motivo });
   }
 
-  async function responderFerramenta({ toolUseId, toolName, content }) {
+  function destruirCliente() {
+    const c = clienteProprio;
+    clienteProprio = null;
+    if (c) {
+      try { c.destroy(); } catch { /* sem conexão para fechar */ }
+    }
+  }
+
+  // Roda a ferramenta já no toolUse; a promessa nunca rejeita (falha vira { erro }).
+  async function executarFerramenta({ toolUseId, toolName, content }) {
     let args = {};
     try {
       args = content ? JSON.parse(content) : {};
     } catch {
       args = {};
     }
-    let resultado;
     try {
-      resultado = await op.aoFerramenta({ nome: toolName, id: toolUseId, args });
+      return await op.aoFerramenta({ nome: toolName, id: toolUseId, args });
     } catch (e) {
       log.warn(`[ia-motor] ferramenta ${toolName} falhou: ${e.message}`);
-      resultado = { erro: 'a ferramenta falhou' };
+      return { erro: 'a ferramenta falhou' };
     }
+  }
+
+  // contentEnd TOOL: libera o toolUse mais antigo; o resultado sai assim que existir.
+  function liberarFerramenta() {
+    const f = ferramentasSemFim.shift();
+    if (!f) return;
+    f.resultado.then((r) => enviarResultado(f.toolUseId, r));
+  }
+
+  function enviarResultado(toolUseId, resultado) {
     if (estado !== 'aberto') return;
     const contentName = uuid();
     enviar({
@@ -149,8 +175,9 @@ export function criarMotorNovaSonic({ regiao, modelo, cliente = null, uuid = ran
     } else if (ev.contentEnd) {
       if (ev.contentEnd.contentId) estagioPorConteudo.delete(ev.contentEnd.contentId);
       if (ev.contentEnd.stopReason === 'INTERRUPTED') chamar('aoInterrompido');
+      if (ev.contentEnd.type === 'TOOL') liberarFerramenta();
     } else if (ev.toolUse) {
-      responderFerramenta(ev.toolUse).catch((e) => log.warn(`[ia-motor] resposta da ferramenta falhou: ${e.message}`));
+      ferramentasSemFim.push({ toolUseId: ev.toolUse.toolUseId, resultado: executarFerramenta(ev.toolUse) });
     } else if (ev.usageEvent) {
       const d = ev.usageEvent.details?.delta ?? {};
       chamar('aoUso', {
@@ -251,22 +278,25 @@ export function criarMotorNovaSonic({ regiao, modelo, cliente = null, uuid = ran
       try {
         let c = cliente;
         if (!c) {
-          clienteProprio = criarClientePadrao(regiao);
+          clienteProprio = fabricaCliente(regiao);
           c = clienteProprio;
         }
-        resposta = await c.send(new InvokeModelWithBidirectionalStreamCommand({ modelId: modelo, body: entrada }));
+        abrindo = Promise.resolve(c.send(new InvokeModelWithBidirectionalStreamCommand({ modelId: modelo, body: entrada })));
+        resposta = await abrindo;
       } catch (e) {
         // Falha na abertura: quem chamou trata pela rejeição (sem aoFim).
         fimAvisado = true;
         estado = 'fim';
         entrada.fechar();
-        if (clienteProprio) {
-          try { clienteProprio.destroy(); } catch { /* nada a fechar */ }
-        }
+        destruirCliente();
         throw e;
+      } finally {
+        abrindo = null;
       }
-      estado = 'aberto';
       saida = lerSaida(resposta.body);
+      // encerrar() chegou com a abertura pendente: a entrada já foi fechada; só drena a saída.
+      if (estado === 'fechando') return;
+      estado = 'aberto';
     },
 
     enviarAudio(pcm16le) {
@@ -289,6 +319,26 @@ export function criarMotorNovaSonic({ regiao, modelo, cliente = null, uuid = ran
 
     encerrar() {
       if (encerrando) return encerrando;
+      if (estado === 'novo' && abrindo) {
+        // Abertura pendente: fecha a entrada e o HTTP/2 já, sem esperar o send.
+        estado = 'fechando';
+        entrada.fechar();
+        destruirCliente();
+        const pendente = abrindo;
+        encerrando = (async () => {
+          let h;
+          const teto = new Promise((r) => { h = setTimeout(r, TETO_ENCERRAR_MS); h.unref?.(); });
+          await Promise.race([pendente.then(() => saida, () => {}), teto]);
+          clearTimeout(h);
+          avisarFim('normal');
+        })();
+        return encerrando;
+      }
+      if (estado === 'novo') {
+        estado = 'fim'; // nunca abriu: iniciar depois disso é recusado
+        fimAvisado = true;
+        return Promise.resolve();
+      }
       if (estado !== 'aberto') return Promise.resolve();
       estado = 'fechando';
       enviar({ contentEnd: { promptName, contentName: audioNome } });

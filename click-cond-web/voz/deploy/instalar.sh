@@ -42,12 +42,13 @@ log "segredos lidos do SSM"
 # 1b. Portaria virtual (opcionais): parâmetro ausente = vazio, sem falhar ----
 # Sem VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS a prova fica desligada.
 OPCIONAIS=()
-for nome in VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS; do
+for nome in VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
+            VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS; do
   erro_ssm="$(mktemp)"
-  valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome"     --with-decryption --query Parameter.Value --output text 2>"$erro_ssm" || true)"
+  valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome" \
+    --with-decryption --query Parameter.Value --output text 2>"$erro_ssm" || true)"
   if [ -s "$erro_ssm" ] && ! grep -q ParameterNotFound "$erro_ssm"; then
-    log "AVISO: /prestare/voz/$nome não lido ($(tr '
-' ' ' < "$erro_ssm" | cut -c1-200)); segue vazio"
+    log "AVISO: /prestare/voz/$nome não lido ($(tr '\n' ' ' < "$erro_ssm" | cut -c1-200)); segue vazio"
   fi
   rm -f "$erro_ssm"
   [ "$valor" = "None" ] && valor=""

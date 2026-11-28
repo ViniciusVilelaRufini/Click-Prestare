@@ -96,7 +96,7 @@ const ENV_PROVA = {
   VOZ_IA_PROVA_CONTAS: 'fac12',
 };
 
-function montar({ env = ENV_PROVA } = {}) {
+function montar({ env = ENV_PROVA, motorFalha = null } = {}) {
   const ari = ariFalso();
   const api = apiFalsa();
   const temporizador = temporizadorFalso();
@@ -111,7 +111,12 @@ function montar({ env = ENV_PROVA } = {}) {
   const prova = conf && criarProva({
     ...conf,
     ari,
-    motorPara: (modelo) => { const m = motorFalso(modelo); motores.push(m); return m; },
+    motorPara: (modelo) => {
+      const m = motorFalso(modelo);
+      if (motorFalha) m.iniciar = async (op) => { m.opcoes = op; throw motorFalha; };
+      motores.push(m);
+      return m;
+    },
     abrirMidia: async () => { const m = midiaFalsa(); midias.push(m); return m; },
     registrarCanal: (canal, aoCair) => servico.registrarCanalIa(canal, aoCair),
     temporizador,
@@ -318,4 +323,41 @@ test('visitante desliga no meio da montagem: canal IA criado depois é derrubado
   assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-prova-abc'));
   assert.equal(t.ari.de('criarPonte').length, 0);
   assert.equal(t.prova.ativas(), 0);
+});
+
+test('Bedrock recusa no início (iniciar rejeita): encerra tudo, sem recurso aberto', async () => {
+  const t = montar({ motorFalha: new Error('AccessDeniedException') });
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '9990']);
+  await t.servico.ocioso();
+  for (let i = 0; i < 5; i += 1) await tick();
+  assert.equal(t.api.chamadas.length, 0);
+  assert.equal(t.midias[0].fechada >= 1, true, 'mídia fechada');
+  const desligados = t.ari.de('hangup').map((o) => o[1]);
+  assert.ok(desligados.includes('prestare-ia-prova-abc'), 'canal IA derrubado');
+  assert.ok(desligados.includes('fac1'), 'visitante desligado');
+  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
+  assert.equal(t.prova.ativas(), 0);
+  assert.equal(t.temporizador.ativos.size, 0, 'teto cancelado');
+  assert.equal(t.midias[0].receber, null, 'áudio do portão nunca ligado ao motor');
+  assert.ok(t.log.linhas.some(([, l]) => l.startsWith('[ia-prova] fim ')));
+  assert.ok(t.log.linhas.some(([n, l]) => n === 'warn' && l.includes('AccessDeniedException')));
+});
+
+test('queda da ARI durante a prova (sem StasisEnd, comandos falhando): o teto encerra e limpa', async () => {
+  const t = await atendida();
+  // ARI caiu: nenhum evento chega e todo comando rejeita.
+  for (const nome of ['hangup', 'destruirPonte', 'answer', 'criarPonte']) {
+    t.ari[nome] = async () => { throw new Error('ARI fora'); };
+  }
+  t.temporizador.disparar(180_000);
+  for (let i = 0; i < 5; i += 1) await tick();
+  assert.equal(t.motores[0].encerrado, 1);
+  assert.equal(t.midias[0].fechada, 1);
+  assert.equal(t.prova.ativas(), 0);
+  assert.ok(t.log.linhas.some(([, l]) => l.startsWith('[ia-prova] fim ')));
+  // Se o StasisEnd chegar depois da reconexão, não há dono nem efeito.
+  t.ari.fim('fac1');
+  t.ari.fim('prestare-ia-prova-abc');
+  await t.servico.ocioso();
+  assert.equal(t.motores[0].encerrado, 1);
 });

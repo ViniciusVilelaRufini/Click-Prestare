@@ -170,3 +170,28 @@ test('fechar fecha o socket e para o envio', async () => {
   assert.equal(pendentes.length, 0, 'não reagenda depois de fechado');
   await midia.fechar(); // idempotente
 });
+
+test('pedaço de tamanho ímpar não desalinha as amostras (junta antes de trocar os bytes)', async () => {
+  const { socket, midia, passo } = await montar();
+  socket.receber(pacoteDoAsterisk(Buffer.alloc(QUADRO_BYTES)));
+  // Amostras LE 0x0001, 0x0002 e 0x0003 partidas em 3 B + 3 B.
+  midia.tocar(Buffer.from([0x01, 0x00, 0x02]));
+  midia.tocar(Buffer.from([0x00, 0x03, 0x00]));
+  passo();
+  const p = lerRtp(socket.enviados[0].buf);
+  assert.deepEqual([...p.carga.subarray(0, 6)], [0x00, 0x01, 0x00, 0x02, 0x00, 0x03]);
+  assert.ok(p.carga.subarray(6).every((b) => b === 0));
+});
+
+test('quadro completo formado por pedaços ímpares sai alinhado', async () => {
+  const { socket, midia, passo } = await montar();
+  socket.receber(pacoteDoAsterisk(Buffer.alloc(QUADRO_BYTES)));
+  const pcm = Buffer.alloc(QUADRO_BYTES);
+  for (let i = 0; i < QUADRO_BYTES / 2; i += 1) pcm.writeInt16LE(i + 1, i * 2);
+  midia.tocar(pcm.subarray(0, 333));
+  midia.tocar(pcm.subarray(333));
+  assert.equal(midia.filaMs(), 20);
+  passo();
+  const p = lerRtp(socket.enviados[0].buf);
+  for (let i = 0; i < QUADRO_BYTES / 2; i += 1) assert.equal(p.carga.readInt16BE(i * 2), i + 1);
+});

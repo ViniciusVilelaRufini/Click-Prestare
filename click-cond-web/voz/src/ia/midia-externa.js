@@ -45,8 +45,10 @@ export async function abrirMidiaExterna({
   let ultimaFala = null;
   let fechado = false;
 
-  const fila = []; // quadros completos já em big-endian
-  let resto = Buffer.alloc(0); // sobra (< 640 B) em big-endian
+  const fila = []; // quadros completos já em big-endian (prontos para o RTP)
+  // Sobra (< 640 B) ainda em little-endian, como veio do motor: os bytes só são
+  // trocados depois de juntar, para um pedaço de tamanho ímpar não desalinhar as amostras.
+  let resto = Buffer.alloc(0);
   const ssrc = randomInt(0, 2 ** 32 - 1);
   let seq = randomInt(0, 0x10000);
   let ts = randomInt(0, 2 ** 32 - 1);
@@ -73,7 +75,7 @@ export async function abrirMidiaExterna({
     if (fila.length) return fila.shift();
     if (resto.length) {
       const q = Buffer.alloc(QUADRO_BYTES); // completa com silêncio
-      resto.copy(q, 0);
+      trocarBytes16(resto).copy(q, 0); // byte ímpar final (meia amostra) é descartado
       resto = Buffer.alloc(0);
       return q;
     }
@@ -127,11 +129,10 @@ export async function abrirMidiaExterna({
     /** Enfileira PCM 16 kHz little-endian para tocar em quadros de 640 B. */
     tocar(pcm16le) {
       if (fechado || !pcm16le?.length) return;
-      let be = trocarBytes16(pcm16le);
-      if (resto.length) be = Buffer.concat([resto, be]);
+      const le = resto.length ? Buffer.concat([resto, pcm16le]) : pcm16le;
       let i = 0;
-      for (; i + QUADRO_BYTES <= be.length; i += QUADRO_BYTES) fila.push(be.subarray(i, i + QUADRO_BYTES));
-      resto = Buffer.from(be.subarray(i));
+      for (; i + QUADRO_BYTES <= le.length; i += QUADRO_BYTES) fila.push(trocarBytes16(le.subarray(i, i + QUADRO_BYTES)));
+      resto = Buffer.from(le.subarray(i));
       if (fila.length > FILA_MAX_QUADROS) fila.splice(0, fila.length - FILA_MAX_QUADROS);
     },
 

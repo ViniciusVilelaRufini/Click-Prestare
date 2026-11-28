@@ -185,9 +185,74 @@ test('toolUse chama aoFerramenta e o resultado volta em bloco TOOL com o toolUse
   assert.equal(cliente.entradas[i + 2].contentEnd.contentName, cs.contentName);
 });
 
+const blocosTool = (cliente) => cliente.entradas.filter((e) => e.contentStart?.type === 'TOOL');
+
+test('resultado pronto antes do contentEnd TOOL: espera o contentEnd para enviar', async () => {
+  const { cliente, ev } = await iniciado();
+  cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-3', content: '{}' } });
+  for (let i = 0; i < 5; i += 1) await tick();
+  assert.equal(ev.ferramentas.length, 1, 'ferramenta já resolveu');
+  assert.equal(blocosTool(cliente).length, 0, 'sem contentEnd TOOL ainda: nada enviado');
+  cliente.emitir({ contentEnd: { type: 'TOOL', stopReason: 'TOOL_USE' } });
+  await tick();
+  await tick();
+  assert.equal(blocosTool(cliente).length, 1);
+  assert.equal(blocosTool(cliente)[0].contentStart.toolResultInputConfiguration.toolUseId, 'tu-3');
+});
+
+test('contentEnd TOOL antes do resultado: envia assim que a ferramenta resolve', async () => {
+  let resolver;
+  const { cliente } = await iniciado({ aoFerramenta: () => new Promise((r) => { resolver = r; }) });
+  cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-4', content: '{}' } });
+  cliente.emitir({ contentEnd: { type: 'TOOL', stopReason: 'TOOL_USE' } });
+  for (let i = 0; i < 5; i += 1) await tick();
+  assert.equal(blocosTool(cliente).length, 0, 'ferramenta ainda rodando');
+  resolver({ hora: '11:00' });
+  await tick();
+  await tick();
+  assert.equal(blocosTool(cliente).length, 1);
+  const tr = cliente.entradas.find((e) => e.toolResult).toolResult;
+  assert.deepEqual(JSON.parse(tr.content), { hora: '11:00' });
+});
+
+test('encerrar com a abertura pendente fecha a entrada e destrói o cliente próprio', async () => {
+  let liberar;
+  const saida = fila();
+  const cliente = {
+    destruido: 0,
+    entradaTerminou: false,
+    async send(cmd) {
+      (async () => {
+        for await (const _ of cmd.input.body) { /* consome */ }
+        cliente.entradaTerminou = true;
+        saida.fechar();
+      })();
+      await new Promise((r) => { liberar = r; });
+      return { body: saida };
+    },
+    destroy() { cliente.destruido += 1; },
+  };
+  const motor = criarMotorNovaSonic({ regiao: 'us-east-1', modelo: 'm', fabricaCliente: () => cliente, uuid, log: silencio });
+  const { ev, op } = opcoes();
+  const abrindo = motor.iniciar(op);
+  await tick();
+  const fechando = motor.encerrar();
+  await tick();
+  assert.equal(cliente.entradaTerminou, true, 'entrada fechada sem esperar a abertura');
+  assert.equal(cliente.destruido, 1, 'cliente HTTP/2 destruído');
+  liberar();
+  await abrindo;
+  await fechando;
+  await tick();
+  assert.deepEqual(ev.fim.map((f) => f.motivo), ['normal']);
+  motor.enviarAudio(Buffer.alloc(4)); // ignorado
+  motor.enviarTexto('x'); // ignorado
+});
+
 test('ferramenta que falha devolve erro ao modelo sem derrubar a sessão', async () => {
   const { cliente, ev } = await iniciado({ aoFerramenta: async () => { throw new Error('quebrou'); } });
   cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-2', content: 'não é json' } });
+  cliente.emitir({ contentEnd: { type: 'TOOL', stopReason: 'TOOL_USE' } });
   await tick();
   await tick();
   const tr = cliente.entradas.find((e) => e.toolResult)?.toolResult;
