@@ -2356,9 +2356,9 @@ model Interfone_Chamadas {
   id_condominio         Int
   /// 'facial_unidade' | 'portaria_unidade' | 'unidade_portaria' | 'facial_portaria'
   tipo                  String          @db.VarChar(20)
-  /// 'chamando' | 'portaria' | 'atendida' | 'encerrada'
+  /// 'chamando' | 'portaria' | 'ia' | 'atendida' | 'encerrada'
   estado                String          @db.VarChar(12)
-  /// 'atendida_morador' | 'atendida_portaria' | 'atendida_central' | 'nao_atendida' | 'recusada' |
+  /// 'atendida_morador' | 'atendida_portaria' | 'atendida_central' | 'atendida_ia' | 'nao_atendida' | 'recusada' |
   /// 'falha' | 'cancelada'. Null enquanto a chamada não acabou.
   resultado             String?         @db.VarChar(20)
   /// Facial que originou (tipo facial_unidade). SetNull: apagar o facial não
@@ -2375,7 +2375,7 @@ model Interfone_Chamadas {
   /// Por que foi para a portaria: 'nao_atendeu' | 'recusou' | 'sem_app'.
   motivo_portaria       String?         @db.VarChar(12)
   atendida_em           DateTime?       @db.DateTime(0)
-  /// 'morador' | 'portaria' | 'central'
+  /// 'morador' | 'portaria' | 'central' | 'ia'
   atendida_por_tipo     String?         @db.VarChar(10)
   /// Users.id (morador) ou Funcionarios_Portaria.id (portaria).
   atendida_por_id       Int?
@@ -2404,6 +2404,14 @@ model Interfone_Chamadas {
   ia_resumo             String?         @db.Text
   /// Transcrição completa da conversa com a IA.
   ia_transcricao        String?         @db.MediumText
+  /// A chamada passou pela IA (marca para ia/fim, histórico e retenção).
+  ia_iniciada_em        DateTime?       @db.DateTime(0)
+  /// A IA chamou o morador (o atender do morador em estado 'ia' exige isto).
+  ia_chamando_em        DateTime?       @db.DateTime(0)
+  /// 'normal' | 'suspeita' | 'urgente'
+  ia_classificacao      String?         @db.VarChar(10)
+  /// JSON do RelatorioIa.metricas (modelo, duração, latências, uso, custo).
+  ia_metricas           String?         @db.Text
   created_at            DateTime        @default(now()) @db.DateTime(0)
   pedidos               Interfone_Pedidos[]
   condominio            Condominios     @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_ifc_cond")
@@ -2417,6 +2425,8 @@ model Interfone_Chamadas {
   @@index([id_user_origem], map: "idx_ifc_user_origem")
   /// Rotina de chamadas órfãs (estado não terminal além do prazo).
   @@index([estado, created_at], map: "idx_ifc_estado_created")
+  /// Retenção da transcrição da IA.
+  @@index([ia_iniciada_em], map: "idx_ifc_ia_iniciada")
 }
 
 /// Portaria autônoma: quem atende o portão em cada janela da semana.
@@ -2475,6 +2485,14 @@ model Interfone_Pedidos {
   /// antigos (receberam só o alerta "Atualize o app"). Null até o push sair.
   alcance_apps        Int?
   alcance_antigos     Int?
+  /// Documento dito pelo visitante (confirmado em voz pela IA).
+  documento           String?            @db.VarChar(50)
+  /// Empresa/serviço do visitante.
+  empresa             String?            @db.VarChar(120)
+  /// 1 = autorizar também cria o cadastro da visita (Pessoas + Visitas até 23:59).
+  cadastrar           Int                @default(0) @db.TinyInt
+  /// Visitas.id criada ao autorizar (sem FK).
+  id_visita           Int?
   created_at          DateTime           @default(now()) @db.DateTime(0)
   chamada             Interfone_Chamadas @relation(fields: [id_chamada], references: [id], onDelete: Cascade, map: "fk_ipd_chamada")
   condominio          Condominios        @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_ipd_cond")
@@ -2483,4 +2501,5 @@ model Interfone_Pedidos {
   @@index([id_chamada], map: "idx_ipd_chamada")
   @@index([id_apartamento, created_at], map: "idx_ipd_apto_created")
   @@index([id_condominio], map: "idx_ipd_cond")
+  @@index([id_visita], map: "idx_ipd_visita")
 }
