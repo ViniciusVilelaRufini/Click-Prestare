@@ -1,0 +1,66 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { criarApi } from '../src/api.js';
+
+// fetch falso: grava cada pedido (sem rede) e responde o JSON roteirizado.
+function fetchFalso(resposta = { ok: true }) {
+  const pedidos = [];
+  const f = async (url, op) => {
+    pedidos.push({ url, op, corpo: op.body ? JSON.parse(op.body) : undefined });
+    return { ok: true, status: 200, json: async () => resposta };
+  };
+  f.pedidos = pedidos;
+  return f;
+}
+
+const montar = (resposta) => {
+  const fetch = fetchFalso(resposta);
+  const prazos = [];
+  const real = AbortSignal.timeout;
+  AbortSignal.timeout = (ms) => { prazos.push(ms); return real.call(AbortSignal, ms); };
+  const api = criarApi({ apiBase: 'https://api.teste/api/', vozToken: 'tok', fetch });
+  return { api, fetch, prazos, restaurar: () => { AbortSignal.timeout = real; } };
+};
+
+test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async () => {
+  const { api, fetch, prazos, restaurar } = montar();
+  try {
+    await api.iaContexto(7);
+    await api.iaUnidade(7, 'bloco A 106');
+    await api.iaEsperado(7, 'Carlos');
+    await api.iaPedido(7, { nome: 'Carlos', motivo: 'visita', tipo: 'visita' });
+    await api.iaSituacao(7);
+    await api.iaChamar(7);
+    await api.iaPergunta(7, 'Pode piscina à noite?');
+    await api.iaAlerta(7, { motivo: 'fogo', urgente: true });
+    await api.iaFim(7, { resumo: 'r', classificacao: 'normal' });
+  } finally {
+    restaurar();
+  }
+  const base = 'https://api.teste/api/interno/interfone/chamadas/7/ia';
+  assert.deepEqual(fetch.pedidos.map((p) => [p.op.method, p.url, p.corpo]), [
+    ['GET', `${base}/contexto`, undefined],
+    ['POST', `${base}/unidade`, { texto: 'bloco A 106' }],
+    ['POST', `${base}/esperado`, { nome: 'Carlos' }],
+    ['POST', `${base}/pedido`, { nome: 'Carlos', motivo: 'visita', tipo: 'visita' }],
+    ['GET', `${base}/pedido`, undefined],
+    ['POST', `${base}/chamar`, {}],
+    ['POST', `${base}/pergunta`, { pergunta: 'Pode piscina à noite?' }],
+    ['POST', `${base}/alerta`, { motivo: 'fogo', urgente: true }],
+    ['POST', `${base}/fim`, { resumo: 'r', classificacao: 'normal' }],
+  ]);
+  for (const p of fetch.pedidos) assert.equal(p.op.headers['x-voz-token'], 'tok');
+  // prazo de 5 s em todas, 8 s na pergunta (RAG)
+  assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
+});
+
+test('id da chamada inválido rejeita sem ir à rede (sem injeção de rota)', async () => {
+  const { api, fetch, restaurar } = montar();
+  try {
+    await assert.rejects(api.iaContexto('7/../../contas'), /id de chamada inválido/);
+    await assert.rejects(api.iaFim(0, {}), /id de chamada inválido/);
+  } finally {
+    restaurar();
+  }
+  assert.equal(fetch.pedidos.length, 0);
+});

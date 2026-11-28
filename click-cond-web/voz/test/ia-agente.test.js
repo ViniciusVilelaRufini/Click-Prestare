@@ -1,0 +1,589 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { criarAgente } from '../src/ia/agente.js';
+import { FERRAMENTAS, criarExecutor } from '../src/ia/ferramentas.js';
+import { AVISO_GRAVACAO } from '../src/ia/prompt.js';
+import { criarMotorFalso } from './apoio/motor-falso.js';
+
+const silencio = { info() {}, warn() {}, error() {} };
+const tick = () => new Promise((r) => setImmediate(r));
+const assentar = async (n = 8) => { for (let i = 0; i < n; i += 1) await tick(); };
+
+// Relógio e temporizador falsos: `avancar(ms)` dispara, em ordem, o que vencer.
+function tempoFalso() {
+  let agora = 1_000_000;
+  let seq = 0;
+  const ativos = new Map();
+  const relogio = () => agora;
+  const temporizador = {
+    agendar(fn, ms) { seq += 1; ativos.set(seq, { fn, em: agora + Math.max(0, ms) }); return seq; },
+    cancelar(h) { ativos.delete(h); },
+  };
+  async function avancar(ms) {
+    const alvo = agora + ms;
+    for (;;) {
+      let prox = null;
+      for (const [h, t] of ativos) {
+        if (t.em <= alvo && (!prox || t.em < prox[1].em || (t.em === prox[1].em && h < prox[0]))) prox = [h, t];
+      }
+      if (!prox) break;
+      ativos.delete(prox[0]);
+      agora = Math.max(agora, prox[1].em);
+      prox[1].fn();
+      await assentar(3);
+    }
+    agora = alvo;
+    await assentar();
+  }
+  return { relogio, temporizador, avancar, ativos };
+}
+
+// Mídia falsa: a fila "toca" no relógio falso (32 bytes por ms).
+function midiaFalsa(relogio) {
+  let filaAte = 0;
+  const m = {
+    porta: 41000,
+    fechada: 0,
+    limpezas: 0,
+    receber: null,
+    fala: null,
+    aoAudio(fn) { m.receber = fn; },
+    tocar(pcm) { filaAte = Math.max(relogio(), filaAte) + pcm.length / 32; },
+    limpar() { m.limpezas += 1; filaAte = relogio(); },
+    filaMs: () => Math.max(0, filaAte - relogio()),
+    ultimaFalaEm: () => m.fala,
+    async fechar() { m.fechada += 1; },
+  };
+  return m;
+}
+
+function ariFalso() {
+  const ops = [];
+  return {
+    ops,
+    async tocar(c, media) { ops.push(['tocar', c, media]); },
+    async midiaExterna(o) { ops.push(['midiaExterna', o]); },
+    async criarPonte() { ops.push(['criarPonte']); return 'ponte-ia'; },
+    async adicionarNaPonte(p, canais) { ops.push(['adicionarNaPonte', p, canais]); },
+    async removerDaPonte(p, canais) { ops.push(['removerDaPonte', p, canais]); },
+    async destruirPonte(p) { ops.push(['destruirPonte', p]); },
+    async hangup(c, m) { ops.push(['hangup', c, m]); },
+    de: (nome) => ops.filter((o) => o[0] === nome),
+    indice: (nome) => ops.findIndex((o) => o[0] === nome),
+  };
+}
+
+const CONTEXTO = {
+  condominio: 'Residencial Boa Vista',
+  portao: 'Portão social',
+  tipo: 'facial_unidade',
+  unidade: 'A 106',
+  motivo: 'nao_atendeu',
+  instrucao_entregas: null,
+};
+
+function apiFalsa(over = {}) {
+  const chamadas = [];
+  const reg = (nome, ...args) => chamadas.push([nome, ...args]);
+  const api = {
+    chamadas,
+    de: (nome) => chamadas.filter((c) => c[0] === nome),
+    async iaContexto(id) { reg('iaContexto', id); return { ...CONTEXTO }; },
+    async iaUnidade(id, texto) { reg('iaUnidade', id, texto); return { encontrada: true, rotulo: 'A 106', id_apartamento: 9 }; },
+    async iaEsperado(id, nome) { reg('iaEsperado', id, nome); return { esperado: 'convite', nome: 'Carlos Souza', hora: '10:00' }; },
+    async iaPedido(id, p) { reg('iaPedido', id, p); return { ok: true, estado: 'pendente', id_pedido: 5, alcance: 3 }; },
+    async iaSituacao(id) { reg('iaSituacao', id); return { estado: 'negado', mensagem: 'Hoje não', portao_aberto: false, respondido_por_nome: 'Joaquim Pereira' }; },
+    async iaChamar(id) { reg('iaChamar', id); return { ok: true, toque_s: 30 }; },
+    async iaPergunta(id, q) { reg('iaPergunta', id, q); return { resposta: 'A piscina fecha às 22 h.', trechos: ['x'] }; },
+    async iaAlerta(id, a) { reg('iaAlerta', id, a); return { ok: true }; },
+    async iaFim(id, r) { reg('iaFim', id, r); return { ok: true }; },
+    ...over,
+  };
+  return api;
+}
+
+async function montar({ roteiro = {}, api = apiFalsa(), ponte = 'p1', registrar = null } = {}) {
+  const tempo = tempoFalso();
+  const ari = ariFalso();
+  const motor = criarMotorFalso(roteiro);
+  const midias = [];
+  const canaisRegistrados = new Map();
+  const terminos = [];
+  const chamadasMorador = [];
+  const agente = criarAgente({
+    ari,
+    api,
+    motorPara: (modelo) => { motor.modelo = modelo; return motor; },
+    abrirMidia: async () => { const m = midiaFalsa(tempo.relogio); midias.push(m); return m; },
+    temporizador: tempo.temporizador,
+    relogio: tempo.relogio,
+    log: silencio,
+    config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM' },
+    registrarCanal: registrar ?? ((canal, aoCair) => {
+      if (aoCair) canaisRegistrados.set(canal, aoCair);
+      else canaisRegistrados.delete(canal);
+    }),
+    uuid: () => 'u1',
+  });
+  agente.aoTerminar((r) => terminos.push(r));
+  agente.aoChamarMorador((t) => chamadasMorador.push(t));
+  const t = { tempo, ari, api, motor, midias, agente, canaisRegistrados, terminos, chamadasMorador };
+  t.iniciar = () => agente.iniciar({ idChamada: 42, canalOrigem: 'fac1', ponte });
+  return t;
+}
+
+async function conversando(op) {
+  const t = await montar(op);
+  const r = await t.iniciar();
+  assert.equal(r.ok, true);
+  await assentar();
+  return t;
+}
+
+// ------------------------------------------------------------------ iniciar
+
+test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a abertura com o aviso de gravação', async () => {
+  const t = await montar();
+  const r = await t.iniciar();
+  assert.deepEqual(r, { ok: true, ponte: 'p1' });
+  assert.deepEqual(t.api.de('iaContexto'), [['iaContexto', 42]]);
+  const tocar = t.ari.indice('tocar');
+  const juntar = t.ari.indice('adicionarNaPonte');
+  assert.ok(tocar >= 0 && juntar > tocar, 'som no facial antes de juntar');
+  assert.deepEqual(t.ari.ops[tocar], ['tocar', 'fac1', 'sound:prestare/beep']);
+  assert.equal(t.ari.de('tocar').length, 1, 'nenhum som de aviso gravado: a IA fala o aviso');
+  const [, me] = t.ari.de('midiaExterna')[0];
+  assert.deepEqual(me, { canal: 'prestare-ia-u1', host: '127.0.0.1:41000', formato: 'slin16' });
+  assert.ok(t.ari.indice('midiaExterna') < juntar);
+  assert.deepEqual(t.ari.ops[juntar], ['adicionarNaPonte', 'p1', ['prestare-ia-u1']], 'só o canal IA entra na ponte existente');
+  // motor aberto com o prompt do contexto, a voz e as 8 ferramentas
+  assert.equal(t.motor.modelo, 'amazon.nova-2-5-sonic');
+  assert.match(t.motor.opcoes.sistema, /Residencial Boa Vista/);
+  assert.equal(t.motor.opcoes.voz, 'carolina');
+  assert.equal(t.motor.opcoes.sensibilidade, 'MEDIUM');
+  assert.deepEqual(t.motor.opcoes.ferramentas.map((f) => f.nome), FERRAMENTAS.map((f) => f.name));
+  assert.equal(typeof t.motor.opcoes.ferramentas[0].esquema, 'object');
+  // abertura: [sistema] com o aviso exato e a unidade
+  assert.equal(t.motor.textos.length, 1);
+  assert.ok(t.motor.textos[0].startsWith('[sistema] '));
+  assert.ok(t.motor.textos[0].includes(AVISO_GRAVACAO));
+  assert.match(t.motor.textos[0], /A 106/);
+  // áudio do facial vai ao motor
+  t.midias[0].receber(Buffer.alloc(640));
+  assert.equal(t.motor.audios.length, 1);
+  // canal IA registrado no serviço (StasisEnd dele vira erro)
+  assert.ok(t.canaisRegistrados.has('prestare-ia-u1'));
+});
+
+test('sem ponte: cria a ponte com o facial e o canal IA e devolve o id', async () => {
+  const t = await montar({ ponte: null });
+  const r = await t.iniciar();
+  assert.deepEqual(r, { ok: true, ponte: 'ponte-ia' });
+  assert.deepEqual(t.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'ponte-ia', ['fac1', 'prestare-ia-u1']]]);
+});
+
+test('contexto da API falhou → { ok: false } sem abrir mídia nem motor', async () => {
+  const api = apiFalsa({ async iaContexto() { throw new Error('API fora'); } });
+  const t = await montar({ api });
+  assert.deepEqual(await t.iniciar(), { ok: false });
+  assert.equal(t.midias.length, 0);
+  assert.equal(t.motor.opcoes, null);
+  assert.equal(t.ari.de('midiaExterna').length, 0);
+  assert.equal(t.terminos.length, 0, 'o serviço trata pelo retorno');
+});
+
+test('motor não abriu → { ok: false }, tudo fechado, iaFim com motivo erro e sem aoTerminar', async () => {
+  const t = await montar({ roteiro: { falharInicio: new Error('AccessDeniedException') }, ponte: null });
+  assert.deepEqual(await t.iniciar(), { ok: false });
+  await assentar();
+  assert.equal(t.midias[0].fechada, 1, 'socket UDP fechado');
+  assert.deepEqual(t.ari.de('hangup'), [['hangup', 'prestare-ia-u1', 'normal']], 'canal externalMedia derrubado');
+  assert.equal(t.ari.de('adicionarNaPonte').length, 0, 'IA nunca entrou na ponte');
+  assert.equal(t.ari.de('criarPonte').length, 0);
+  assert.equal(t.terminos.length, 0);
+  await t.agente.ocioso();
+  const fins = t.api.de('iaFim');
+  assert.equal(fins.length, 1);
+  assert.equal(fins[0][2].motivo_fim, 'erro');
+  assert.equal(t.canaisRegistrados.size, 0);
+});
+
+test('origem desliga enquanto o motor abre: iniciar devolve ok false e nada fica aberto', async () => {
+  const t = await montar({ roteiro: { travarInicio: true } });
+  const abrindo = t.iniciar();
+  await assentar();
+  const fim = t.agente.encerrar('origem');
+  await t.tempo.avancar(10);
+  t.motor.liberarInicio();
+  assert.deepEqual(await abrindo, { ok: false });
+  const r = await fim;
+  assert.equal(r.motivo_fim, 'origem');
+  await assentar();
+  assert.ok(t.motor.encerrado >= 1, 'motor encerrado');
+  assert.equal(t.midias[0].fechada, 1);
+  assert.equal(t.ari.de('hangup').filter((h) => h[1] === 'prestare-ia-u1').length, 1);
+  assert.equal(t.ari.de('adicionarNaPonte').length, 0);
+  assert.equal(t.ari.de('hangup').filter((h) => h[1] === 'fac1').length, 0, 'facial é do serviço');
+});
+
+// -------------------------------------------------------------- ferramentas
+
+test('não existe ferramenta de portão (lista de nomes exata)', () => {
+  assert.deepEqual(FERRAMENTAS.map((f) => f.name), [
+    'identificar_unidade', 'avisar_morador', 'situacao_do_pedido', 'chamar_morador',
+    'esperados_hoje', 'perguntar_condominio', 'alertar_sindico', 'encerrar',
+  ]);
+  for (const f of FERRAMENTAS) {
+    assert.doesNotMatch(f.name, /port[aã]o|abrir|liberar|transfer/i);
+    assert.equal(f.inputSchema.type, 'object');
+    assert.equal(typeof f.description, 'string');
+  }
+  const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
+  assert.deepEqual(avisar.inputSchema.properties.tipo.enum, ['visita', 'entrega', 'servico', 'outro']);
+  const enc = FERRAMENTAS.find((f) => f.name === 'encerrar');
+  assert.deepEqual(enc.inputSchema.properties.classificacao.enum, ['normal', 'suspeita', 'urgente']);
+});
+
+test('ferramenta avisar_morador chama api.iaPedido e devolve só { ok, estado }', async () => {
+  const t = await conversando();
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Carlos', motivo: 'entrega do Mercado Livre', tipo: 'entrega' });
+  assert.deepEqual(r, { ok: true, estado: 'pendente' });
+  assert.deepEqual(t.api.de('iaPedido'), [['iaPedido', 42, { nome: 'Carlos', motivo: 'entrega do Mercado Livre', tipo: 'entrega' }]]);
+});
+
+test('API fora → { erro: indisponivel } e a conversa segue', async () => {
+  const api = apiFalsa({ async iaPedido() { throw Object.assign(new Error('API respondeu 503'), { status: 503 }); } });
+  const t = await conversando({ api });
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Carlos', motivo: 'visita', tipo: 'visita' });
+  assert.deepEqual(r, { erro: 'indisponivel' });
+  assert.equal(t.motor.encerrado, 0, 'motor segue aberto');
+  assert.equal(t.terminos.length, 0);
+  assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: '106' }), { encontrada: true, rotulo: 'A 106' });
+});
+
+test('4ª identificar_unidade → { erro: limite } sem chamar a API', async () => {
+  const t = await conversando();
+  for (let i = 0; i < 3; i += 1) {
+    assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: `bloco A 10${i}` }), { encontrada: true, rotulo: 'A 106' });
+  }
+  assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' }), { erro: 'limite' });
+  assert.equal(t.api.de('iaUnidade').length, 3);
+});
+
+test('limites por chamada: 3 esperados_hoje, 3 perguntar_condominio, 2 alertar_sindico, 2 chamar_morador', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const casos = [
+    ['esperados_hoje', { nome_visitante: 'Ana' }, 3, 'iaEsperado'],
+    ['perguntar_condominio', { pergunta: 'Pode churrasco?' }, 3, 'iaPergunta'],
+    ['alertar_sindico', { motivo: 'briga', urgente: false }, 2, 'iaAlerta'],
+    ['chamar_morador', {}, 2, 'iaChamar'],
+  ];
+  for (const [nome, args, limite, rota] of casos) {
+    for (let i = 0; i < limite; i += 1) assert.equal((await ex(nome, args)).erro, undefined, `${nome} ${i + 1}`);
+    assert.deepEqual(await ex(nome, args), { erro: 'limite' }, `${nome} além do limite`);
+    assert.equal(api.de(rota).length, limite);
+  }
+});
+
+test('respostas das ferramentas trazem só os campos do contrato (nada de nome de morador)', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('situacao_do_pedido', {}), { estado: 'negado', mensagem: 'Hoje não', portao_aberto: false });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Carlos' }), { esperado: 'convite' });
+  assert.deepEqual(await ex('perguntar_condominio', { pergunta: 'Piscina?' }), { resposta: 'A piscina fecha às 22 h.' });
+  assert.deepEqual(await ex('alertar_sindico', { motivo: 'fogo', urgente: true }), { ok: true });
+  assert.deepEqual(await ex('chamar_morador', {}), { ok: true, toque_s: 30 });
+  const api2 = apiFalsa({ async iaUnidade() { return { encontrada: false, blocos: ['A', 'B'], moradores: ['Joaquim'] }; } });
+  const ex2 = criarExecutor({ api: api2, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex2('identificar_unidade', { texto: '106' }), { encontrada: false, blocos: ['A', 'B'] });
+});
+
+test('argumentos inválidos (texto > 200, enum fora, tipo errado) não vão à API', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const invalido = { erro: 'argumentos_invalidos' };
+  assert.deepEqual(await ex('identificar_unidade', { texto: 'x'.repeat(201) }), invalido);
+  assert.deepEqual(await ex('identificar_unidade', { texto: '   ' }), invalido);
+  assert.deepEqual(await ex('identificar_unidade', {}), invalido);
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'abrir_portao' }), invalido);
+  assert.deepEqual(await ex('alertar_sindico', { motivo: 'fogo', urgente: 'sim' }), invalido);
+  assert.deepEqual(await ex('encerrar', { resumo: 'ok', classificacao: 'perigosa' }), invalido);
+  assert.deepEqual(await ex('perguntar_condominio', { pergunta: 42 }), invalido);
+  assert.deepEqual(await ex('abrir_portao', {}), { erro: 'ferramenta_desconhecida' });
+  assert.equal(api.chamadas.length, 0);
+  // inválidos não gastam o limite
+  for (let i = 0; i < 3; i += 1) assert.equal((await ex('identificar_unidade', { texto: '106' })).encontrada, true);
+});
+
+test('chamar_morador avisa o serviço com o toque', async () => {
+  const t = await conversando();
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
+  assert.deepEqual(t.chamadasMorador, [30]);
+});
+
+test('chamar_morador sem contato não avisa o serviço', async () => {
+  const api = apiFalsa({ async iaChamar() { return { ok: false, motivo: 'sem_contato' }; } });
+  const t = await conversando({ api });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: false, motivo: 'sem_contato' });
+  assert.deepEqual(t.chamadasMorador, []);
+});
+
+// ------------------------------------------------------------ fala e tempo
+
+test('barge-in limpa a fila; nos primeiros 300 ms da fala da IA não limpa', async () => {
+  const t = await conversando();
+  const midia = t.midias[0];
+  t.motor.falarIa('Olá, tudo bem?', 3000);
+  await t.tempo.avancar(100);
+  t.motor.interromper(); // eco do próprio áudio da IA no facial
+  assert.equal(midia.limpezas, 0);
+  await t.tempo.avancar(400);
+  t.motor.interromper();
+  assert.equal(midia.limpezas, 1);
+  assert.equal(midia.filaMs(), 0);
+  // fala nova: a janela de 300 ms recomeça
+  await t.tempo.avancar(1000);
+  t.motor.falarIa('Pois não?', 2000);
+  await t.tempo.avancar(200);
+  t.motor.interromper();
+  assert.equal(midia.limpezas, 1);
+});
+
+test('15 s de silêncio → aviso de despedida → encerra em +8 s com motivo silencio', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Para qual unidade é?', 2000); // fila esvazia em 2 s
+  await t.tempo.avancar(2000 + 14_000);
+  assert.equal(t.motor.textos.length, 1, 'ainda sem aviso aos 14 s de silêncio');
+  await t.tempo.avancar(1500);
+  assert.equal(t.motor.textos.at(-1), '[sistema] A pessoa ficou em silêncio. Despeça-se e encerre.');
+  t.motor.falarIa('Até logo.', 1000);
+  await t.tempo.avancar(7000);
+  assert.equal(t.terminos.length, 0);
+  await t.tempo.avancar(1500);
+  assert.deepEqual(t.terminos, [{ motivo: 'silencio', resultado: 'atendida_ia' }]);
+  await t.agente.ocioso();
+  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'silencio');
+});
+
+test('fala do visitante zera o silêncio e cancela o corte', async () => {
+  const t = await conversando();
+  await t.tempo.avancar(10_000);
+  t.motor.falarUsuario('É para o 106.');
+  await t.tempo.avancar(10_000);
+  assert.equal(t.motor.textos.length, 1, 'sem aviso: o visitante falou há 10 s');
+  await t.tempo.avancar(6000);
+  assert.match(t.motor.textos.at(-1), /silêncio/);
+  t.motor.falarUsuario('Espera, ainda estou aqui.');
+  await t.tempo.avancar(9000);
+  assert.equal(t.terminos.length, 0, 'corte cancelado');
+});
+
+test('esperando o morador responder, o silêncio tolera 45 s', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita' });
+  await t.tempo.avancar(30_000);
+  assert.equal(t.motor.textos.length, 1, 'sem aviso de silêncio enquanto espera a resposta');
+  await t.tempo.avancar(16_000);
+  assert.match(t.motor.textos.at(-1), /silêncio/);
+});
+
+test('aviso do serviço vira [sistema], entra na transcrição e encerra a espera do morador', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita' });
+  await t.tempo.avancar(5000);
+  t.agente.aviso('O morador não autorizou. Mensagem do morador: hoje não.');
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador não autorizou. Mensagem do morador: hoje não.');
+  await t.tempo.avancar(15_500);
+  assert.match(t.motor.textos.at(-1), /silêncio/, 'de volta aos 15 s');
+  const r = await t.agente.encerrar('origem');
+  assert.ok(r.transcricao.some((f) => f.papel === 'sistema' && f.texto === 'O morador não autorizou. Mensagem do morador: hoje não.'));
+});
+
+test('aos 150 s avisa, aos 180 s encerra com motivo tempo mesmo com o motor travado', async () => {
+  const t = await conversando({ roteiro: { travarEncerrar: true } });
+  // conversa ativa o tempo todo (sem silêncio)
+  for (let s = 0; s < 149; s += 5) {
+    t.motor.falarUsuario(`fala ${s}`);
+    await t.tempo.avancar(5000);
+  }
+  assert.ok(t.motor.textos.includes('[sistema] Falta meio minuto. Conclua e encerre.'));
+  for (let s = 150; s < 180; s += 5) {
+    t.motor.falarUsuario(`fala ${s}`);
+    await t.tempo.avancar(5000);
+  }
+  await t.tempo.avancar(10_000); // fila vazia; motor travado: o teto do encerramento resolve
+  assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+  assert.equal(t.motor.encerrado, 1);
+  assert.equal(t.midias[0].fechada, 1);
+  assert.deepEqual(t.ari.de('hangup'), [['hangup', 'prestare-ia-u1', 'normal']]);
+});
+
+test('180 s espera a fila de áudio esvaziar (teto 5 s) antes de fechar', async () => {
+  const t = await conversando();
+  for (let i = 0; i < 17; i += 1) { // conversa ativa até os 170 s
+    t.motor.falarUsuario(`fala ${i}`);
+    await t.tempo.avancar(10_000);
+  }
+  t.motor.falarUsuario('oi');
+  await t.tempo.avancar(9000);
+  t.motor.falarIa('Vou encerrar agora, até logo.', 3000);
+  await t.tempo.avancar(1000); // 180 s
+  assert.equal(t.midias[0].fechada, 0, 'ainda tocando a despedida');
+  await t.tempo.avancar(2500);
+  assert.equal(t.midias[0].fechada, 1);
+  assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+});
+
+test('erro do motor no meio → encerrar(erro) → resultado nao_atendida', async () => {
+  const t = await conversando();
+  t.motor.falarUsuario('Oi, é para o 106');
+  t.motor.falhar(new Error('ModelStreamErrorException'));
+  await t.tempo.avancar(100);
+  assert.deepEqual(t.terminos, [{ motivo: 'erro', resultado: 'nao_atendida' }]);
+  assert.equal(t.midias[0].fechada, 1);
+  assert.equal(t.ari.de('hangup').length, 1);
+  await t.agente.ocioso();
+  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'erro');
+});
+
+test('canal IA caiu (StasisEnd) → encerra com erro', async () => {
+  const t = await conversando();
+  t.canaisRegistrados.get('prestare-ia-u1')();
+  await t.tempo.avancar(100);
+  assert.deepEqual(t.terminos, [{ motivo: 'erro', resultado: 'nao_atendida' }]);
+  assert.equal(t.ari.de('hangup').length, 0, 'canal já caiu: não derruba de novo');
+  assert.equal(t.canaisRegistrados.size, 0);
+});
+
+test('encerrar chamado duas vezes manda iaFim uma vez; relatório com transcrição, uso e custo', async () => {
+  const t = await conversando();
+  const midia = t.midias[0];
+  t.motor.falarIa(null, 2000);
+  t.motor.opcoes.aoTexto({ papel: 'ASSISTANT', texto: AVISO_GRAVACAO, final: true });
+  await t.tempo.avancar(3000);
+  midia.fala = t.tempo.relogio() - 800; // VAD: começou a falar 0,8 s antes do texto final
+  t.motor.falarUsuario('Oi, é entrega para o 106', false); // parcial: fora da transcrição
+  t.motor.falarUsuario('Oi, é entrega para o 106');
+  await t.tempo.avancar(500);
+  t.motor.falarIaParcial('Certo, vou avisar');
+  t.motor.falarIa('Certo, vou avisar o morador.', 1500);
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: '106' });
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Carlos', motivo: 'entrega', tipo: 'entrega' });
+  t.motor.usar({ falaEntrada: 1000, falaSaida: 500, textoEntrada: 2000, textoSaida: 100 });
+  t.motor.usar({ falaEntrada: 1000, falaSaida: 500, textoEntrada: 0, textoSaida: 0 });
+  await t.tempo.avancar(5000);
+  const [r1, r2] = await Promise.all([t.agente.encerrar('origem'), t.agente.encerrar('erro')]);
+  const r3 = await t.agente.encerrar('tempo');
+  assert.equal(r1, r2);
+  assert.equal(r1, r3);
+  await t.agente.ocioso();
+  assert.equal(t.api.de('iaFim').length, 1);
+  const [, id, rel] = t.api.de('iaFim')[0];
+  assert.equal(id, 42);
+  assert.deepEqual(rel, r1);
+  assert.equal(rel.motivo_fim, 'origem');
+  assert.equal(rel.resumo, null);
+  assert.equal(rel.classificacao, null);
+  assert.deepEqual(rel.transcricao.map((f) => [f.papel, f.texto]), [
+    ['sistema', rel.transcricao[0].texto],
+    ['ia', AVISO_GRAVACAO],
+    ['visitante', 'Oi, é entrega para o 106'],
+    ['ia', 'Certo, vou avisar o morador.'],
+  ]);
+  assert.ok(rel.transcricao[0].texto.startsWith('A chamada começou.'), 'aviso [sistema] sem o prefixo');
+  assert.equal(rel.transcricao[2].t_s, 3);
+  const m = rel.metricas;
+  assert.equal(m.modelo, 'amazon.nova-2-5-sonic');
+  assert.equal(m.duracao_s, 8.5);
+  assert.equal(m.turnos, 1);
+  assert.deepEqual(m.latencia_ms, { p50: 1300, p90: 1300, max: 1300 });
+  assert.deepEqual(m.uso, { falaEntrada: 2000, falaSaida: 1000, textoEntrada: 2000, textoSaida: 100 });
+  // 2000*3 + 1000*12 + 2000*0.33 + 100*2.75 = 18935 → US$ 0,018935
+  assert.equal(m.custo_usd, 0.018935);
+  assert.deepEqual(m.ferramentas, { identificar_unidade: 1, avisar_morador: 1 });
+  assert.deepEqual(t.terminos, [{ motivo: 'origem', resultado: 'atendida_ia' }]);
+});
+
+test('iaFim que falha tem 2 novas tentativas', async () => {
+  let n = 0;
+  const api = apiFalsa({ async iaFim() { n += 1; throw new Error('rede'); } });
+  const t = await conversando({ api });
+  await t.agente.encerrar('origem');
+  await t.tempo.avancar(10_000);
+  await t.agente.ocioso();
+  assert.equal(n, 3);
+});
+
+test('ferramenta encerrar: espera a despedida terminar e encerra com motivo ia, resumo e classificação', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Obrigada, até logo!', 2000);
+  const r = await t.motor.chamarFerramenta('encerrar', { resumo: 'Entregador do Mercado Livre para o 106; morador avisado.', classificacao: 'normal' });
+  assert.deepEqual(r, { ok: true });
+  await t.tempo.avancar(1500);
+  assert.equal(t.terminos.length, 0, 'despedida ainda tocando');
+  assert.equal(t.midias[0].fechada, 0);
+  await t.tempo.avancar(3000);
+  assert.deepEqual(t.terminos, [{ motivo: 'ia', resultado: 'atendida_ia' }]);
+  await t.agente.ocioso();
+  const rel = t.api.de('iaFim')[0][2];
+  assert.equal(rel.resumo, 'Entregador do Mercado Livre para o 106; morador avisado.');
+  assert.equal(rel.classificacao, 'normal');
+  assert.equal(rel.motivo_fim, 'ia');
+  // segunda chamada de encerrar não refaz nada
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+  assert.equal(t.terminos.length, 1);
+});
+
+test('ferramenta encerrar sem fala: a despedida que vem depois do resultado ainda toca', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('encerrar', { resumo: 'Engano.', classificacao: 'normal' });
+  await t.tempo.avancar(800);
+  t.motor.falarIa('Até logo!', 1000); // resposta ao resultado da ferramenta
+  await t.tempo.avancar(1500);
+  assert.equal(t.terminos.length, 0);
+  await t.tempo.avancar(2000);
+  assert.equal(t.terminos.length, 1);
+});
+
+test('alerta urgente sem classificação: relatório sai como urgente', async () => {
+  const t = await conversando();
+  assert.deepEqual(await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'pessoa passando mal no portão', urgente: true }), { ok: true });
+  assert.deepEqual(t.api.de('iaAlerta')[0], ['iaAlerta', 42, { motivo: 'pessoa passando mal no portão', urgente: true }]);
+  const r = await t.agente.encerrar('origem');
+  assert.equal(r.classificacao, 'urgente');
+});
+
+test('moradorAtendeu → aviso, espera a fala, tira o canal IA da ponte e encerra o motor com motivo morador', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  const saindo = t.agente.moradorAtendeu();
+  await assentar();
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
+  await t.tempo.avancar(600);
+  assert.equal(t.ari.de('removerDaPonte').length, 0, 'espera a IA falar');
+  t.motor.falarIa('Está aqui o Carlos, entregador do Mercado Livre. Até logo!', 3000);
+  await t.tempo.avancar(2000);
+  assert.equal(t.ari.de('removerDaPonte').length, 0, 'ainda apresentando');
+  await t.tempo.avancar(2000);
+  await saindo;
+  assert.deepEqual(t.ari.de('removerDaPonte'), [['removerDaPonte', 'p1', ['prestare-ia-u1']]]);
+  assert.equal(t.motor.encerrado, 1);
+  assert.equal(t.midias[0].fechada, 1);
+  assert.deepEqual(t.terminos, [{ motivo: 'morador', resultado: 'atendida_ia' }]);
+  assert.equal(t.ari.de('hangup').filter((h) => h[1] === 'fac1').length, 0, 'facial segue com o morador');
+  assert.equal(t.ari.de('destruirPonte').length, 0, 'ponte segue com facial e morador');
+  await t.agente.ocioso();
+  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'morador');
+});
+
+test('moradorAtendeu com a IA muda: sai no teto de 8 s', async () => {
+  const t = await conversando();
+  const saindo = t.agente.moradorAtendeu();
+  await t.tempo.avancar(7900);
+  assert.equal(t.ari.de('removerDaPonte').length, 0);
+  await t.tempo.avancar(300);
+  await saindo;
+  assert.equal(t.ari.de('removerDaPonte').length, 1);
+  assert.equal(t.terminos[0].motivo, 'morador');
+});

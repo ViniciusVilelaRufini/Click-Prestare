@@ -1,14 +1,17 @@
 // Cliente das rotas internas da API (/api/interno/interfone/*), autenticado pelo
 // cabeçalho x-voz-token. Toda chamada tem prazo; erro HTTP vira exceção.
+// As rotas ia/* são as ferramentas da portaria virtual (contrato na Task 6).
+
+const PRAZO_PERGUNTA_MS = 8000; // perguntar_condominio passa pelo RAG
 
 export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutMs = 5000 }) {
   const base = String(apiBase).replace(/\/+$/, '');
 
-  async function pedir(metodo, caminho, corpo) {
+  async function pedir(metodo, caminho, corpo, prazoMs = timeoutMs) {
     const op = {
       method: metodo,
       headers: { 'x-voz-token': vozToken, accept: 'application/json' },
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(prazoMs),
     };
     if (corpo !== undefined) {
       op.headers['content-type'] = 'application/json';
@@ -21,11 +24,28 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     return r.json();
   }
 
+  // Rotas da IA: id inteiro positivo, senão rejeita sem ir à rede.
+  function ia(id, metodo, rota, corpo, prazoMs) {
+    const n = Number(id);
+    if (!Number.isSafeInteger(n) || n <= 0) return Promise.reject(new Error(`id de chamada inválido: ${id}`));
+    return pedir(metodo, `/interno/interfone/chamadas/${n}/ia/${rota}`, corpo, prazoMs);
+  }
+
   return {
     contas: () => pedir('GET', '/interno/interfone/contas'),
     novaChamada: (conta, numero) => pedir('POST', '/interno/interfone/chamadas', { conta, numero }),
     chamada: (id) => pedir('GET', `/interno/interfone/chamadas/${Number(id)}`),
     evento: (id, ev) => pedir('POST', `/interno/interfone/chamadas/${Number(id)}/evento`, ev),
     registros: (contas) => pedir('POST', '/interno/interfone/registros', { contas }),
+
+    iaContexto: (id) => ia(id, 'GET', 'contexto'),
+    iaUnidade: (id, texto) => ia(id, 'POST', 'unidade', { texto }),
+    iaEsperado: (id, nome) => ia(id, 'POST', 'esperado', { nome }),
+    iaPedido: (id, { nome, motivo, tipo }) => ia(id, 'POST', 'pedido', { nome, motivo, tipo }),
+    iaSituacao: (id) => ia(id, 'GET', 'pedido'),
+    iaChamar: (id) => ia(id, 'POST', 'chamar', {}),
+    iaPergunta: (id, pergunta) => ia(id, 'POST', 'pergunta', { pergunta }, PRAZO_PERGUNTA_MS),
+    iaAlerta: (id, { motivo, urgente }) => ia(id, 'POST', 'alerta', { motivo, urgente }),
+    iaFim: (id, relatorio) => ia(id, 'POST', 'fim', relatorio),
   };
 }

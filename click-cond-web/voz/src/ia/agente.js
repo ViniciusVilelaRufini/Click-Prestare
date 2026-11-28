@@ -1,0 +1,523 @@
+// Agente da portaria virtual: um por chamada. Liga o canal do facial a um canal
+// externalMedia (slin16) e este ao motor de voz, com o prompt e as ferramentas
+// da portaria, e cuida dos limites da conversa:
+//   facial ──ponte── canal prestare-ia-* ──UDP── midia-externa ── motor (Nova Sonic)
+// A IA nunca abre o portão (não há ferramenta para isso) e fala o aviso de
+// gravação na primeira fala. O serviço (servico.js) dono da chamada recebe:
+//   iniciar() → { ok, ponte }   ok false: toca o som de indisponível
+//   aoTerminar({ motivo, resultado })   só depois de um iniciar com ok
+//   aoChamarMorador(toqueS)             a IA chamou o morador (chamar_morador)
+import { randomUUID } from 'node:crypto';
+import { montarPrompt, abertura } from './prompt.js';
+import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
+import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
+
+const LIMITE_MS = 180_000; // corte duro, independente do motor
+const AVISO_FIM_MS = 150_000;
+const SILENCIO_MS = 15_000;
+const SILENCIO_ESPERANDO_MS = 45_000; // esperando a resposta ou o atendimento do morador
+const CORTE_SILENCIO_MS = 8_000;
+const ECO_MS = 300; // barge-in no começo da fala da IA é eco do próprio áudio no facial
+const PASSO_MS = 250;
+const SONDA_MS = 100;
+const TETO_FILA_MS = 5_000;
+const TETO_FALA_MS = 8_000;
+const QUIETO_MS = 700; // fala acabou: fila vazia e nada tocando há 0,7 s
+const QUIETO_DESPEDIDA_MS = 2_000; // a despedida pode vir depois do resultado do encerrar
+const TETO_OPERACAO_MS = 3_000; // ARI, mídia ou motor que travarem não seguram o fim
+const ESPERAS_FIM_MS = [1_000, 2_000]; // 2 novas tentativas do ia/fim
+const SOM_ESPERA = 'sound:prestare/beep'; // enquanto a sessão abre
+const MAX_FALAS = 200;
+const MAX_FALA = 500;
+
+const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador']);
+const DRENAR = new Set(['ia', 'tempo', 'silencio']);
+const ZERO_USO = () => ({ falaEntrada: 0, falaSaida: 0, textoEntrada: 0, textoSaida: 0 });
+
+const TEMPORIZADOR_REAL = {
+  agendar: (fn, ms) => setTimeout(fn, ms),
+  cancelar: (h) => clearTimeout(h),
+};
+
+function percentil(valores, p) {
+  if (!valores.length) return null;
+  const ord = [...valores].sort((a, b) => a - b);
+  const i = Math.min(ord.length - 1, Math.max(0, Math.ceil((p / 100) * ord.length) - 1));
+  return Math.round(ord[i]);
+}
+
+const ferramentasDoMotor = () =>
+  FERRAMENTAS.map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
+
+export function criarAgente({
+  ari,
+  api,
+  motorPara,
+  abrirMidia,
+  temporizador = TEMPORIZADOR_REAL,
+  relogio = Date.now,
+  log = console,
+  config = {},
+  registrarCanal = () => {}, // StasisEnd do canal IA (servico.registrarCanalIa)
+  uuid = randomUUID,
+}) {
+  const modelo = config.modelo || 'amazon.nova-2-5-sonic';
+  const voz = config.voz || 'carolina';
+  const sensibilidade = config.sensibilidade || 'MEDIUM';
+  const precos = config.precos ?? PRECOS_USD_POR_MILHAO;
+  const limites = { ...LIMITES_PADRAO, ...(config.limites ?? {}) };
+
+  const aoTerminarFns = [];
+  const aoChamarMoradorFns = [];
+
+  const s = {
+    iniciado: false,
+    idChamada: null,
+    canalOrigem: null,
+    ponte: null,
+    criouPonte: false,
+    canalIa: null,
+    criouCanalIa: false,
+    canalIaCaiu: false,
+    midia: null,
+    motor: null,
+    motorAberto: false,
+    conversando: false, // iniciar devolveu ok
+    liberado: { motor: false, midia: false, canal: false, ponte: false },
+    inicio: null,
+    timers: new Set(),
+    motivoFim: null,
+    fim: null,
+    envioFim: Promise.resolve(false),
+    // conversa
+    transcricao: [],
+    uso: ZERO_USO(),
+    latencias: [],
+    turnos: 0,
+    esperando: null, // { falaEm, finalEm }: turno do visitante esperando o 1º áudio da IA
+    ferramentas: {},
+    resumo: null,
+    classificacao: null,
+    urgente: false,
+    blocosAudio: 0,
+    audioAte: 0, // quando termina de tocar o que já está na fila
+    falaInicio: null,
+    ultimaAtividade: 0,
+    avisouSilencio: false,
+    corteSilencio: null,
+    aguardandoMorador: false,
+    despedindo: false,
+  };
+  let tag = '[ia]';
+
+  // ------------------------------------------------------------ utilidades
+
+  function agendar(fn, ms) {
+    const h = temporizador.agendar(() => {
+      s.timers.delete(h);
+      fn();
+    }, ms);
+    s.timers.add(h);
+    return h;
+  }
+  function cancelar(h) {
+    if (h == null) return;
+    temporizador.cancelar(h);
+    s.timers.delete(h);
+  }
+  function cancelarTodos() {
+    for (const h of s.timers) temporizador.cancelar(h);
+    s.timers.clear();
+  }
+  // Esperas internas (não são canceladas pelo fim: sempre resolvem).
+  const esperar = (ms) => new Promise((r) => temporizador.agendar(r, ms));
+
+  async function esperarAte(cond, tetoMs) {
+    const t0 = relogio();
+    for (;;) {
+      if (cond()) return true;
+      if (relogio() - t0 >= tetoMs) return false;
+      await esperar(SONDA_MS);
+    }
+  }
+
+  /** Roda `fn` com teto; nunca rejeita. */
+  async function comTeto(fn, ms, rotulo) {
+    let h;
+    const teto = new Promise((r) => { h = temporizador.agendar(() => r('teto'), ms); });
+    try {
+      const r = await Promise.race([
+        Promise.resolve().then(fn).then(() => 'ok', (e) => {
+          log.warn(`${tag} ${rotulo} falhou: ${e.message}`);
+          return 'erro';
+        }),
+        teto,
+      ]);
+      if (r === 'teto') log.warn(`${tag} ${rotulo}: sem resposta em ${ms} ms`);
+      return r;
+    } finally {
+      temporizador.cancelar(h);
+    }
+  }
+
+  function emitir(fns, valor) {
+    for (const fn of fns) {
+      try {
+        fn(valor);
+      } catch (e) {
+        log.warn(`${tag} ouvinte falhou: ${e.message}`);
+      }
+    }
+  }
+
+  const filaMs = () => (s.midia && !s.liberado.midia ? Number(s.midia.filaMs?.()) || 0 : 0);
+  const segundos = () => Math.round((relogio() - s.inicio) / 100) / 10;
+
+  function registrarFala(papel, texto) {
+    if (s.transcricao.length >= MAX_FALAS) return;
+    s.transcricao.push({ papel, texto: String(texto).slice(0, MAX_FALA), t_s: segundos() });
+  }
+
+  /** Texto [sistema] ao motor (abertura, avisos); entra na transcrição como `sistema`. */
+  function enviarSistema(texto) {
+    if (!s.motorAberto || s.motivoFim) return;
+    const t = texto.startsWith('[sistema]') ? texto : `[sistema] ${texto}`;
+    s.motor.enviarTexto(t);
+    registrarFala('sistema', t.replace(/^\[sistema\]\s*/, ''));
+  }
+
+  // ------------------------------------------------------------ conversa
+
+  function aoAudio(pcm) {
+    if (!s.midia || s.liberado.midia || !pcm?.length) return;
+    const agora = relogio();
+    if (filaMs() <= 0) s.falaInicio = agora; // começou uma fala nova da IA
+    if (s.esperando) {
+      s.latencias.push(Math.max(0, agora - (s.esperando.falaEm ?? s.esperando.finalEm)));
+      s.turnos += 1;
+      s.esperando = null;
+    }
+    s.blocosAudio += 1;
+    s.midia.tocar(pcm);
+    s.audioAte = agora + filaMs();
+    s.ultimaAtividade = Math.max(s.ultimaAtividade, s.audioAte);
+  }
+
+  function aoTexto({ papel, texto, final }) {
+    if (!final) return; // transcrição só com o texto FINAL
+    const t = String(texto ?? '').trim();
+    if (!t) return;
+    if (papel === 'USER') {
+      if (t.startsWith('[sistema]')) return; // eco do que nós mandamos
+      registrarFala('visitante', t);
+      const agora = relogio();
+      s.ultimaAtividade = Math.max(s.ultimaAtividade, agora);
+      if (s.avisouSilencio) {
+        s.avisouSilencio = false;
+        cancelar(s.corteSilencio);
+        s.corteSilencio = null;
+      }
+      const vad = s.midia?.ultimaFalaEm?.();
+      s.esperando = { falaEm: Number.isFinite(vad) && vad <= agora ? vad : null, finalEm: agora };
+    } else if (papel === 'ASSISTANT') {
+      registrarFala('ia', t);
+    }
+  }
+
+  function aoInterrompido() {
+    if (!s.midia || s.liberado.midia) return;
+    if (s.falaInicio != null && relogio() - s.falaInicio < ECO_MS) return;
+    s.midia.limpar();
+    s.audioAte = relogio();
+  }
+
+  function aoUso(u) {
+    for (const k of Object.keys(s.uso)) s.uso[k] += Number(u?.[k]) || 0;
+  }
+
+  function aoFimMotor({ motivo, erro } = {}) {
+    if (s.motivoFim) return;
+    log.warn(`${tag} motor terminou sozinho (${motivo}${erro ? `: ${erro.message}` : ''})`);
+    encerrarInterno('erro');
+  }
+
+  // Silêncio: 15 s sem fala do visitante nem áudio da IA → aviso; +8 s → corte.
+  function passo() {
+    if (s.motivoFim) return;
+    const agora = relogio();
+    const fila = filaMs();
+    if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
+    if (!s.avisouSilencio && !s.despedindo) {
+      const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : SILENCIO_MS;
+      if (fila <= 0 && agora - s.ultimaAtividade >= limite) {
+        s.avisouSilencio = true;
+        log.info(`${tag} silêncio de ${Math.round((agora - s.ultimaAtividade) / 1000)} s`);
+        enviarSistema('A pessoa ficou em silêncio. Despeça-se e encerre.');
+        s.corteSilencio = agendar(() => encerrarInterno('silencio'), CORTE_SILENCIO_MS);
+      }
+    }
+    agendar(passo, PASSO_MS);
+  }
+
+  function marcarAtividade() {
+    s.ultimaAtividade = Math.max(s.ultimaAtividade, relogio());
+  }
+
+  // ferramenta encerrar: espera a despedida tocar (ela pode vir antes ou depois do resultado).
+  function despedir({ resumo, classificacao }) {
+    if (s.despedindo || s.motivoFim) return;
+    s.despedindo = true;
+    s.resumo = resumo;
+    s.classificacao = classificacao;
+    const marco = relogio();
+    (async () => {
+      await esperarAte(
+        () => s.motivoFim || (filaMs() <= 0 && relogio() - Math.max(marco, s.audioAte) >= QUIETO_DESPEDIDA_MS),
+        TETO_FALA_MS,
+      );
+      await encerrarInterno('ia');
+    })();
+  }
+
+  function criarFerramentas(idChamada) {
+    const executar = criarExecutor({
+      api,
+      idChamada,
+      limites,
+      log,
+      aoEncerrar: despedir,
+      aoChamarMorador: (toqueS) => {
+        s.aguardandoMorador = true;
+        marcarAtividade();
+        emitir(aoChamarMoradorFns, toqueS);
+      },
+    });
+    return async ({ nome, args }) => {
+      s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
+      marcarAtividade();
+      const r = await executar(nome, args);
+      marcarAtividade();
+      if (nome === 'avisar_morador' && r?.ok === true) s.aguardandoMorador = true;
+      if (nome === 'alertar_sindico' && r?.ok === true && args?.urgente === true) s.urgente = true;
+      return r;
+    };
+  }
+
+  // ------------------------------------------------------------ fim
+
+  // Libera o que existe; idempotente por recurso (roda de novo se a montagem criou mais depois).
+  async function liberar() {
+    if (s.motor && !s.liberado.motor) {
+      s.liberado.motor = true;
+      await comTeto(() => s.motor.encerrar(), TETO_OPERACAO_MS, 'encerrar o motor');
+    }
+    if (s.midia && !s.liberado.midia) {
+      s.liberado.midia = true;
+      await comTeto(() => s.midia.fechar(), TETO_OPERACAO_MS, 'fechar a mídia');
+    }
+    if (s.criouCanalIa && !s.liberado.canal) {
+      s.liberado.canal = true;
+      if (!s.canalIaCaiu) await comTeto(() => ari.hangup(s.canalIa, 'normal'), TETO_OPERACAO_MS, 'derrubar o canal IA');
+    }
+    // Ponte criada aqui e a conversa nunca começou: ninguém mais vai usá-la.
+    if (s.criouPonte && !s.conversando && !s.liberado.ponte) {
+      s.liberado.ponte = true;
+      await comTeto(() => ari.destruirPonte(s.ponte), TETO_OPERACAO_MS, 'destruir a ponte');
+    }
+    if (s.canalIa) registrarCanal(s.canalIa, null);
+  }
+
+  function montarRelatorio() {
+    const custo = custoUsd(modelo, s.uso, precos);
+    return {
+      resumo: s.resumo,
+      classificacao: s.classificacao ?? (s.urgente ? 'urgente' : null),
+      transcricao: s.transcricao.map((f) => ({ ...f })),
+      motivo_fim: s.motivoFim,
+      metricas: {
+        modelo,
+        duracao_s: s.inicio == null ? 0 : Math.max(0, segundos()),
+        turnos: s.turnos,
+        latencia_ms: { p50: percentil(s.latencias, 50), p90: percentil(s.latencias, 90), max: percentil(s.latencias, 100) },
+        uso: { ...s.uso },
+        custo_usd: Number((custo ?? 0).toFixed(6)),
+        ferramentas: { ...s.ferramentas },
+      },
+    };
+  }
+
+  async function enviarFim(relatorio) {
+    if (s.idChamada == null) return false;
+    for (let i = 0; ; i += 1) {
+      try {
+        await api.iaFim(s.idChamada, relatorio);
+        return true;
+      } catch (e) {
+        const definitivo = e?.status >= 400 && e.status < 500; // 4xx: tentar de novo não muda
+        if (definitivo || i >= ESPERAS_FIM_MS.length) {
+          log.warn(`${tag} ia/fim não foi entregue: ${e.message}`);
+          return false;
+        }
+        await esperar(ESPERAS_FIM_MS[i]);
+      }
+    }
+  }
+
+  function encerrarInterno(motivo) {
+    if (s.fim) return s.fim;
+    s.motivoFim = MOTIVOS.has(motivo) ? motivo : 'erro';
+    const avisar = s.conversando;
+    s.fim = (async () => {
+      await null; // s.fim já existe antes de qualquer efeito (reentrância pelo aoFim do motor)
+      cancelarTodos();
+      if (DRENAR.has(s.motivoFim) && s.conversando) await esperarAte(() => filaMs() <= 0, TETO_FILA_MS);
+      await liberar();
+      const relatorio = montarRelatorio();
+      const m = relatorio.metricas;
+      log.info(`${tag} fim: ${s.motivoFim}; ${m.duracao_s} s, ${m.turnos} turnos, US$ ${m.custo_usd}`);
+      if (avisar) emitir(aoTerminarFns, { motivo: s.motivoFim, resultado: s.motivoFim === 'erro' ? 'nao_atendida' : 'atendida_ia' });
+      s.envioFim = enviarFim(relatorio);
+      return relatorio;
+    })();
+    return s.fim;
+  }
+
+  // ------------------------------------------------------------ interface
+
+  async function iniciar({ idChamada, canalOrigem, ponte = null }) {
+    if (s.iniciado) throw new Error('agente já iniciado');
+    s.iniciado = true;
+    s.idChamada = idChamada;
+    s.canalOrigem = canalOrigem;
+    s.ponte = ponte;
+    s.inicio = relogio();
+    tag = `[ia ${idChamada}]`;
+
+    let ctx;
+    try {
+      ctx = await api.iaContexto(idChamada);
+      if (!ctx || typeof ctx !== 'object') throw new Error('contexto vazio');
+    } catch (e) {
+      log.warn(`${tag} sem contexto da API: ${e.message}`);
+      await encerrarInterno('erro');
+      return { ok: false };
+    }
+    if (s.motivoFim) {
+      await s.fim;
+      return { ok: false };
+    }
+
+    s.canalIa = `prestare-ia-${uuid()}`;
+    registrarCanal(s.canalIa, () => {
+      s.canalIaCaiu = true;
+      if (!s.motivoFim) log.warn(`${tag} canal IA caiu`);
+      encerrarInterno('erro');
+    });
+    agendar(() => enviarSistema('Falta meio minuto. Conclua e encerre.'), AVISO_FIM_MS);
+    agendar(() => encerrarInterno('tempo'), LIMITE_MS);
+
+    // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem.
+    const espera = comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
+    const cancelada = async () => {
+      if (!s.motivoFim) return false;
+      await s.fim;
+      await liberar(); // o que foi criado depois do encerramento
+      return true;
+    };
+
+    try {
+      s.midia = await abrirMidia();
+      if (await cancelada()) return { ok: false };
+      s.criouCanalIa = true;
+      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: 'slin16' });
+      if (await cancelada()) return { ok: false };
+
+      s.motor = motorPara(modelo);
+      await s.motor.iniciar({
+        sistema: montarPrompt(ctx),
+        voz,
+        ferramentas: ferramentasDoMotor(),
+        sensibilidade,
+        aoAudio,
+        aoTexto,
+        aoInterrompido,
+        aoFerramenta: criarFerramentas(idChamada),
+        aoUso,
+        aoFim: aoFimMotor,
+      });
+      s.motorAberto = true;
+      if (await cancelada()) return { ok: false };
+
+      await espera; // o som termina antes de a IA entrar na ponte
+      if (s.ponte) {
+        await ari.adicionarNaPonte(s.ponte, [s.canalIa]);
+      } else {
+        s.ponte = await ari.criarPonte();
+        s.criouPonte = true;
+        await ari.adicionarNaPonte(s.ponte, [canalOrigem, s.canalIa]);
+      }
+      if (await cancelada()) return { ok: false };
+    } catch (e) {
+      if (!s.motivoFim) log.warn(`${tag} portaria virtual não abriu: ${e.message}`);
+      await encerrarInterno('erro');
+      await liberar();
+      return { ok: false };
+    }
+
+    s.conversando = true;
+    s.ultimaAtividade = relogio();
+    s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
+    enviarSistema(abertura(ctx));
+    agendar(passo, PASSO_MS);
+    log.info(`${tag} portaria virtual atendendo (${modelo}, voz ${voz})`);
+    return { ok: true, ponte: s.ponte };
+  }
+
+  /** Aviso da portaria à IA (resposta do pedido, morador não atendeu...). */
+  function aviso(texto) {
+    const t = String(texto ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!t || !s.conversando || s.motivoFim) return;
+    s.aguardandoMorador = false; // chegou a resposta: volta o silêncio normal
+    marcarAtividade();
+    if (s.avisouSilencio) {
+      s.avisouSilencio = false;
+      cancelar(s.corteSilencio);
+      s.corteSilencio = null;
+    }
+    enviarSistema(t);
+  }
+
+  /** Morador atendeu a chamada da IA: ela apresenta a pessoa, sai da ponte e encerra. */
+  async function moradorAtendeu() {
+    if (!s.conversando || s.motivoFim) return;
+    s.aguardandoMorador = false;
+    s.despedindo = true; // sem aviso de silêncio enquanto apresenta
+    const antes = s.blocosAudio;
+    enviarSistema('O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
+    await esperarAte(
+      () => s.motivoFim || (s.blocosAudio > antes && filaMs() <= 0 && relogio() - s.audioAte >= QUIETO_MS),
+      TETO_FALA_MS,
+    );
+    if (s.motivoFim) {
+      await s.fim;
+      return;
+    }
+    await comTeto(() => ari.removerDaPonte(s.ponte, [s.canalIa]), TETO_OPERACAO_MS, 'tirar o canal IA da ponte');
+    await encerrarInterno('morador');
+  }
+
+  return {
+    iniciar,
+    aviso,
+    moradorAtendeu,
+    /** Idempotente: a segunda chamada devolve o mesmo relatório (o primeiro motivo vale). */
+    encerrar: (motivo) => encerrarInterno(motivo),
+    aoTerminar(fn) { aoTerminarFns.push(fn); },
+    aoChamarMorador(fn) { aoChamarMoradorFns.push(fn); },
+    /** Resolve quando o fim (inclusive o envio do ia/fim) terminou. */
+    ocioso: () => (s.fim ? s.fim.then(() => s.envioFim) : Promise.resolve()),
+    get canalIa() { return s.canalIa; },
+    get ponte() { return s.ponte; },
+    ativo: () => s.conversando && !s.motivoFim,
+  };
+}
