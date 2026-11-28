@@ -66,13 +66,6 @@ function percentil(valores, p) {
  */
 export const ESPERA_ACK_MS = 600;
 
-/**
- * Pausa entre atender o facial e juntá-lo à IA. Juntar no mesmo instante do 200 OK (antes do ACK do facial)
- * fazia o Asterisk adiar a renegociação de mídia e falhar ao aplicá-la ("Unable to merge media states"):
- * o facial recebia 0 pacote de áudio. No interfone normal quem entra é WebRTC, que leva centenas de ms.
- */
-export const ESPERA_ACK_MS = 600;
-
 export function criarProva({
   numeros,
   contas,
