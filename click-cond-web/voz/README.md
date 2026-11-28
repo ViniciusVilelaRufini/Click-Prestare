@@ -25,6 +25,7 @@ app / console ──WebRTC wss:8089────┘ (sip:entrar + X-Prestare-Toke
 - `src/controle.js`: `https://voz.prestarecondominios.com.br/controle` —
   `POST /controle/chamadas/:id/portaria|dtmf|encerrar` (x-voz-token) e
   `GET /controle/saude`.
+- `src/ia/`: portaria virtual (prova de voz, desligada por padrão; ver abaixo).
 - `asterisk/`, `coturn/`, `fail2ban/`, `nginx/`: configuração instalada pelo `deploy/instalar.sh`.
 
 O HTTP do Asterisk (ARI e `/ws`) escuta **só em 127.0.0.1:8088**, sem TLS. Para
@@ -57,6 +58,19 @@ App e console nunca ficam registrados: pedem um token à API e discam
 | `VOZ_PJSIP_ARQUIVO` | `/etc/asterisk/pjsip_prestare.conf` |
 | `VOZ_CONTROLE_PORTA` | `443` |
 | `VOZ_CERT_DIR` | `/etc/prestare-voz/tls` (`fullchain.pem`, `privkey.pem`) |
+
+Portaria virtual (todas opcionais, SSM `/prestare/voz/VOZ_IA_*`; parâmetro
+ausente = vazio, o `instalar.sh` não falha):
+
+| variável | padrão |
+|---|---|
+| `VOZ_IA_REGIAO` | `us-east-1` (região do Bedrock) |
+| `VOZ_IA_MODELO` | `amazon.nova-2-5-sonic` |
+| `VOZ_IA_VOZ` | `carolina` |
+| `VOZ_IA_SENSIBILIDADE` | `MEDIUM` (`HIGH`/`MEDIUM`/`LOW`: fim de fala do visitante) |
+| `VOZ_IA_PROVA_NUMEROS` | vazio = prova desligada. Ex.: `9990=amazon.nova-2-5-sonic,9991=amazon.nova-2-sonic-v1:0` |
+| `VOZ_IA_PROVA_CONTAS` | vazio = prova desligada. Ex.: `fac12` (com ou sem hífen) |
+| `VOZ_IA_PRECOS` | tabela de `src/ia/custo.js`; JSON `{"<modelo>":{"falaSaida":12,...}}` (o instalar.sh grava em base64) |
 
 `VOZ_TURN_SECRET` (SSM) só entra no `/etc/turnserver.conf`. Os segredos não
 podem ter espaço, `;`, aspas, `$`, `` ` ``, `\` ou `#` (o `preencher.mjs` recusa).
@@ -115,3 +129,42 @@ de atendido. Sem vídeo — para vídeo, registre um softphone (Linphone/pjsua) 
 a conta e a senha do facial (tela do síndico) e disque o ramal.
 
 Sons: ver `sons/README.md`.
+
+## Portaria virtual: prova de voz (`src/ia/`)
+
+Com `VOZ_IA_PROVA_NUMEROS` e `VOZ_IA_PROVA_CONTAS` preenchidos, um facial da
+lista que disca um número da lista **não vai à API**: o serviço atende, cria um
+canal externalMedia (`prestare-ia-prova-<uuid>`, slin16, RTP/UDP em
+`127.0.0.1:<porta livre>`), põe os dois numa ponte `mixing,proxy_media` e liga o
+áudio ao Amazon Nova Sonic (`InvokeModelWithBidirectionalStream`, PCM 16 kHz nos
+dois sentidos). A IA fala primeiro o aviso de gravação ("Portaria virtual
+Prestare. Esta conversa é atendida por um assistente virtual e pode ser
+registrada.") e cumprimenta; a única ferramenta é `hora_atual`. Corta em 180 s.
+
+- `rtp.js`: cabeçalho RTP e troca de bytes (L16 big-endian ↔ PCM little-endian).
+- `midia-externa.js`: socket UDP, quadros de 20 ms (640 B) cadenciados pelo
+  relógio, RTP simétrico (responde a quem mandou), barge-in (`limpar`) e VAD por
+  energia para medir a latência.
+- `motor-nova-sonic.js`: sessão do Nova Sonic (interface "motor de voz").
+- `custo.js`: preço por milhão de tokens; `prova.js`: liga tudo e mede.
+
+No fim de cada chamada sai uma linha no journal (a transcrição só vai ao log):
+
+```bash
+journalctl -u prestare-voz | grep '\[ia-prova\] fim'
+# [ia-prova] fim {"modelo":...,"duracao_s":...,"turnos":...,"latencia_ms":{"p50","p90","max"},
+#                 "latencia_modelo_ms":{"p50"},"uso":{...},"custo_usd":...,"custo_usd_min":...}
+```
+
+`latencia_ms` = do fim da fala do visitante (VAD) ao primeiro áudio da IA;
+`latencia_modelo_ms` = da transcrição final do visitante ao primeiro áudio.
+
+Conferir IAM e acesso ao modelo sem facial (na EC2):
+
+```bash
+sudo node /opt/prestare-voz/atual/deploy/ia-checar.mjs amazon.nova-2-5-sonic
+sudo node /opt/prestare-voz/atual/deploy/ia-checar.mjs amazon.nova-2-sonic-v1:0
+```
+
+Permissão do papel `prestare-voz-ec2`: `bedrock:InvokeModelWithBidirectionalStream`
+nos ARNs `arn:aws:bedrock:us-east-1::foundation-model/<modelo>`.

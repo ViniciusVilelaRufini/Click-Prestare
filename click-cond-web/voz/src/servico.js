@@ -38,6 +38,7 @@ export function criarServico({
   log = console,
   toquePadraoS = 30,
   toquePortariaPadraoS = 45,
+  prova = null, // portaria virtual em prova (src/ia/prova.js); null = desligada
 }) {
   if (!segredo) throw new Error('VOZ_TOKEN_SECRET ausente');
 
@@ -51,6 +52,7 @@ export function criarServico({
   let seqChamadas = 0;
   let criandoFacial = 0;
   const emAndamento = new Set();
+  const canaisIa = new Map(); // canal -> aoCair: canais cujo dono é a prova/agente de IA
 
   const esperar = (ms) => new Promise((r) => temporizador.agendar(r, ms));
 
@@ -331,6 +333,10 @@ export function criarServico({
     if (!CONTA_FACIAL.test(conta ?? '')) return desligar(canal);
     if (!NUMERO.test(numero ?? '')) return mensagemEDesligar(canal, 'apto-nao-encontrado');
 
+    // Prova da portaria virtual: o facial de teste discou um número da lista.
+    const modeloProva = prova?.casa(conta, numero);
+    if (modeloProva) return prova.atender(canal, modeloProva);
+
     aguardando.add(canal);
     criandoFacial += 1;
     let r = null;
@@ -442,6 +448,8 @@ export function criarServico({
   }
 
   function aoIniciar({ canal, args }) {
+    // Canal externalMedia da IA: quem o criou (prova/agente) cuida dele.
+    if (String(canal).startsWith('prestare-ia-')) return undefined;
     const [tipo, a, b] = args ?? [];
     if (tipo === 'facial') return facial(canal, a, b);
     if (tipo === 'entrar') return entrar(canal, a);
@@ -450,6 +458,16 @@ export function criarServico({
   }
 
   function aoFim({ canal }) {
+    const donoIa = canaisIa.get(canal);
+    if (donoIa) {
+      canaisIa.delete(canal);
+      try {
+        donoIa();
+      } catch (e) {
+        log.warn(`[servico] aviso de fim do canal ${canal} falhou: ${e.message}`);
+      }
+      return;
+    }
     const espera = esperandoChamada.get(canal);
     if (espera) {
       temporizador.cancelar(espera.handle);
@@ -514,6 +532,12 @@ export function criarServico({
     },
 
     ativas: () => chamadas.size,
+
+    /** Canal cujo dono é a IA (prova/agente): no StasisEnd chama `aoCair` uma vez. `aoCair` nulo desfaz. */
+    registrarCanalIa(canal, aoCair) {
+      if (typeof aoCair === 'function') canaisIa.set(canal, aoCair);
+      else canaisIa.delete(canal);
+    },
 
     /**
      * Desligamento (SIGTERM): cada chamada ativa vira "encerrada falha" na API,

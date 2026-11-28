@@ -15,8 +15,14 @@ function clienteFalso() {
       setVideoSource: registrar('bridges.setVideoSource'),
       play: registrar('bridges.play'),
       destroy: registrar('bridges.destroy'),
+      removeChannel: registrar('bridges.removeChannel'),
     },
     channels: {
+      externalMedia: registrar('channels.externalMedia', { id: 'prestare-ia-x' }),
+      getChannelVar: async (arg) => {
+        if (arg.variable === 'NAO_EXISTE') throw new Error('Provided variable was not found');
+        return { value: '10000' };
+      },
       list: registrar('channels.list', [{ id: 'a', dialplan: { app_name: 'Stasis', app_data: 'prestare,facial' } }, { id: 'b', dialplan: { app_name: 'Wait' } }]),
     },
   };
@@ -39,4 +45,24 @@ test('canaisExistentes e canaisNoStasis', async () => {
   const ari = adaptarAri(clienteFalso());
   assert.deepEqual([...await ari.canaisExistentes()], ['a', 'b']);
   assert.deepEqual(await ari.canaisNoStasis(), ['a']);
+});
+
+test('midiaExterna pede RTP/UDP cliente nos dois sentidos, no app prestare', async () => {
+  const c = clienteFalso();
+  const ari = adaptarAri(c);
+  await ari.midiaExterna({ canal: 'prestare-ia-prova-1', host: '127.0.0.1:40000', formato: 'slin16' });
+  await ari.removerDaPonte('b1', ['x', 'y']);
+  assert.deepEqual(c.chamadas, [
+    ['channels.externalMedia', {
+      app: 'prestare', channelId: 'prestare-ia-prova-1', external_host: '127.0.0.1:40000', format: 'slin16',
+      encapsulation: 'rtp', transport: 'udp', connection_type: 'client', direction: 'both',
+    }],
+    ['bridges.removeChannel', { bridgeId: 'b1', channel: 'x,y' }],
+  ]);
+});
+
+test('variavelDoCanal devolve o valor ou null', async () => {
+  const ari = adaptarAri(clienteFalso());
+  assert.equal(await ari.variavelDoCanal('a', 'UNICASTRTP_LOCAL_PORT'), '10000');
+  assert.equal(await ari.variavelDoCanal('a', 'NAO_EXISTE'), null);
 });

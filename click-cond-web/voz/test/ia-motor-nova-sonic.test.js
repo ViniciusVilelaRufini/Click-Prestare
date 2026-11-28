@@ -1,0 +1,252 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { criarMotorNovaSonic } from '../src/ia/motor-nova-sonic.js';
+
+const silencio = { info() {}, warn() {}, error() {} };
+const tick = () => new Promise((r) => setImmediate(r));
+
+// Fila assíncrona simples: o teste empurra eventos de saída do "modelo".
+function fila() {
+  const itens = [];
+  let espera = null;
+  let fim = false;
+  return {
+    empurrar(x) { itens.push(x); espera?.(); espera = null; },
+    fechar() { fim = true; espera?.(); espera = null; },
+    async *[Symbol.asyncIterator]() {
+      for (;;) {
+        if (itens.length) {
+          const x = itens.shift();
+          if (x instanceof Error) throw x;
+          yield x;
+        } else if (fim) return;
+        else await new Promise((r) => { espera = r; });
+      }
+    },
+  };
+}
+
+// Cliente Bedrock falso: guarda os eventos de entrada (já decodificados) e
+// devolve os eventos roteirizados pelo teste. Nada vai à AWS.
+function clienteFalso({ falharEnvio = null } = {}) {
+  const saida = fila();
+  const c = {
+    entradas: [],
+    comandos: [],
+    entradaTerminou: false,
+    async send(cmd) {
+      c.comandos.push(cmd);
+      if (falharEnvio) throw falharEnvio;
+      (async () => {
+        for await (const parte of cmd.input.body) {
+          c.entradas.push(JSON.parse(Buffer.from(parte.chunk.bytes).toString('utf8')).event);
+        }
+        c.entradaTerminou = true;
+        saida.fechar(); // o modelo encerra quando a entrada acaba
+      })();
+      return { body: saida };
+    },
+    emitir(evento) { saida.empurrar({ chunk: { bytes: Buffer.from(JSON.stringify({ event: evento })) } }); },
+    emitirBruto(x) { saida.empurrar(x); },
+    falhar(e) { saida.empurrar(e); },
+    tipos: () => c.entradas.map((e) => Object.keys(e)[0]),
+  };
+  return c;
+}
+
+let n = 0;
+const uuid = () => `id${++n}`;
+
+const ferramentaHora = {
+  nome: 'hora_atual',
+  descricao: 'Hora atual no condomínio',
+  esquema: { type: 'object', properties: {}, required: [] },
+};
+
+function opcoes(over = {}) {
+  const ev = { audio: [], textos: [], interrompido: 0, ferramentas: [], uso: [], fim: [] };
+  return {
+    ev,
+    op: {
+      sistema: 'Você é a portaria.',
+      voz: 'carolina',
+      ferramentas: [ferramentaHora],
+      sensibilidade: 'MEDIUM',
+      aoAudio: (pcm) => ev.audio.push(pcm),
+      aoTexto: (t) => ev.textos.push(t),
+      aoInterrompido: () => { ev.interrompido += 1; },
+      aoFerramenta: async (f) => { ev.ferramentas.push(f); return { hora: '10:30' }; },
+      aoUso: (u) => ev.uso.push(u),
+      aoFim: (f) => ev.fim.push(f),
+      ...over,
+    },
+  };
+}
+
+async function iniciado(over) {
+  const cliente = clienteFalso();
+  const motor = criarMotorNovaSonic({ regiao: 'us-east-1', modelo: 'amazon.nova-2-5-sonic', cliente, uuid, log: silencio });
+  const { ev, op } = opcoes(over);
+  await motor.iniciar(op);
+  await tick();
+  return { cliente, motor, ev };
+}
+
+test('abre a sessão na ordem certa, com voz, 16 kHz e esquema da ferramenta em string', async () => {
+  const { cliente } = await iniciado();
+  assert.equal(cliente.comandos[0].input.modelId, 'amazon.nova-2-5-sonic');
+  assert.deepEqual(cliente.tipos(), ['sessionStart', 'promptStart', 'contentStart', 'textInput', 'contentEnd', 'contentStart']);
+  const [sessao, prompt, sis, texto, fimSis, audio] = cliente.entradas;
+  assert.deepEqual(sessao.sessionStart.inferenceConfiguration, { maxTokens: 1024, topP: 0.9, temperature: 0.5 });
+  assert.equal(sessao.sessionStart.turnDetectionConfiguration.endpointingSensitivity, 'MEDIUM');
+  const p = prompt.promptStart;
+  assert.equal(p.textOutputConfiguration.mediaType, 'text/plain');
+  assert.equal(p.audioOutputConfiguration.mediaType, 'audio/lpcm');
+  assert.equal(p.audioOutputConfiguration.sampleRateHertz, 16000);
+  assert.equal(p.audioOutputConfiguration.sampleSizeBits, 16);
+  assert.equal(p.audioOutputConfiguration.channelCount, 1);
+  assert.equal(p.audioOutputConfiguration.voiceId, 'carolina');
+  assert.equal(p.toolUseOutputConfiguration.mediaType, 'application/json');
+  const spec = p.toolConfiguration.tools[0].toolSpec;
+  assert.equal(spec.name, 'hora_atual');
+  assert.equal(typeof spec.inputSchema.json, 'string');
+  assert.deepEqual(JSON.parse(spec.inputSchema.json), ferramentaHora.esquema);
+  assert.equal(sis.contentStart.role, 'SYSTEM');
+  assert.equal(sis.contentStart.type, 'TEXT');
+  assert.equal(texto.textInput.content, 'Você é a portaria.');
+  assert.equal(texto.textInput.contentName, sis.contentStart.contentName);
+  assert.equal(fimSis.contentEnd.contentName, sis.contentStart.contentName);
+  const a = audio.contentStart;
+  assert.equal(a.type, 'AUDIO');
+  assert.equal(a.role, 'USER');
+  assert.equal(a.interactive, true);
+  assert.equal(a.audioInputConfiguration.sampleRateHertz, 16000);
+  assert.equal(a.audioInputConfiguration.mediaType, 'audio/lpcm');
+  for (const e of cliente.entradas.slice(1)) assert.equal(Object.values(e)[0].promptName, p.promptName);
+});
+
+test('enviarAudio manda base64 no conteúdo de áudio; enviarTexto abre bloco TEXT USER interativo', async () => {
+  const { cliente, motor } = await iniciado();
+  const audioNome = cliente.entradas[5].contentStart.contentName;
+  motor.enviarAudio(Buffer.from([1, 2, 3, 4]));
+  motor.enviarTexto('[sistema] A chamada começou.');
+  await tick();
+  const [ai, cs, ti, ce] = cliente.entradas.slice(6);
+  assert.equal(ai.audioInput.contentName, audioNome);
+  assert.deepEqual([...Buffer.from(ai.audioInput.content, 'base64')], [1, 2, 3, 4]);
+  assert.equal(cs.contentStart.type, 'TEXT');
+  assert.equal(cs.contentStart.role, 'USER');
+  assert.equal(cs.contentStart.interactive, true);
+  assert.equal(ti.textInput.content, '[sistema] A chamada começou.');
+  assert.equal(ce.contentEnd.contentName, cs.contentStart.contentName);
+});
+
+test('audioOutput decodificado chega a aoAudio; textOutput FINAL e SPECULATIVE', async () => {
+  const { cliente, ev } = await iniciado();
+  cliente.emitir({ contentStart: { type: 'TEXT', role: 'USER', contentId: 'c1', additionalModelFields: '{"generationStage":"FINAL"}' } });
+  cliente.emitir({ textOutput: { role: 'USER', content: 'qual a hora?', contentId: 'c1' } });
+  cliente.emitir({ contentStart: { type: 'TEXT', role: 'ASSISTANT', contentId: 'c2', additionalModelFields: '{"generationStage":"SPECULATIVE"}' } });
+  cliente.emitir({ textOutput: { role: 'ASSISTANT', content: 'São dez e meia.', contentId: 'c2' } });
+  cliente.emitir({ audioOutput: { content: Buffer.from([9, 8, 7, 6]).toString('base64') } });
+  await tick();
+  assert.deepEqual(ev.textos, [
+    { papel: 'USER', texto: 'qual a hora?', final: true },
+    { papel: 'ASSISTANT', texto: 'São dez e meia.', final: false },
+  ]);
+  assert.equal(ev.audio.length, 1);
+  assert.deepEqual([...ev.audio[0]], [9, 8, 7, 6]);
+});
+
+test('INTERRUPTED (contentEnd ou texto) chama aoInterrompido', async () => {
+  const { cliente, ev } = await iniciado();
+  cliente.emitir({ contentEnd: { type: 'AUDIO', stopReason: 'INTERRUPTED' } });
+  cliente.emitir({ textOutput: { role: 'ASSISTANT', content: '{ "interrupted" : true }' } });
+  await tick();
+  assert.equal(ev.interrompido, 2);
+  assert.equal(ev.textos.length, 0, 'o aviso de interrupção não vira fala');
+});
+
+test('toolUse chama aoFerramenta e o resultado volta em bloco TOOL com o toolUseId', async () => {
+  const { cliente, ev } = await iniciado();
+  cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-1', content: '{}' } });
+  cliente.emitir({ contentEnd: { type: 'TOOL', stopReason: 'TOOL_USE' } });
+  await tick();
+  await tick();
+  assert.deepEqual(ev.ferramentas, [{ nome: 'hora_atual', id: 'tu-1', args: {} }]);
+  const i = cliente.entradas.findIndex((e) => e.contentStart?.type === 'TOOL');
+  assert.ok(i > 0, 'bloco TOOL enviado');
+  const cs = cliente.entradas[i].contentStart;
+  assert.equal(cs.role, 'TOOL');
+  assert.equal(cs.toolResultInputConfiguration.toolUseId, 'tu-1');
+  const tr = cliente.entradas[i + 1].toolResult;
+  assert.equal(tr.contentName, cs.contentName);
+  assert.equal(typeof tr.content, 'string');
+  assert.deepEqual(JSON.parse(tr.content), { hora: '10:30' });
+  assert.equal(cliente.entradas[i + 2].contentEnd.contentName, cs.contentName);
+});
+
+test('ferramenta que falha devolve erro ao modelo sem derrubar a sessão', async () => {
+  const { cliente, ev } = await iniciado({ aoFerramenta: async () => { throw new Error('quebrou'); } });
+  cliente.emitir({ toolUse: { toolName: 'hora_atual', toolUseId: 'tu-2', content: 'não é json' } });
+  await tick();
+  await tick();
+  const tr = cliente.entradas.find((e) => e.toolResult)?.toolResult;
+  assert.ok(JSON.parse(tr.content).erro);
+  assert.equal(ev.fim.length, 0);
+});
+
+test('usageEvent manda o delta a aoUso (somável)', async () => {
+  const { cliente, ev } = await iniciado();
+  const uso = (fe, fs, te, ts) => ({ usageEvent: { details: { delta: { input: { speechTokens: fe, textTokens: te }, output: { speechTokens: fs, textTokens: ts } } } } });
+  cliente.emitir(uso(100, 50, 10, 5));
+  cliente.emitir(uso(20, 30, 0, 1));
+  await tick();
+  const soma = ev.uso.reduce((a, u) => ({
+    falaEntrada: a.falaEntrada + u.falaEntrada, falaSaida: a.falaSaida + u.falaSaida,
+    textoEntrada: a.textoEntrada + u.textoEntrada, textoSaida: a.textoSaida + u.textoSaida,
+  }), { falaEntrada: 0, falaSaida: 0, textoEntrada: 0, textoSaida: 0 });
+  assert.deepEqual(soma, { falaEntrada: 120, falaSaida: 80, textoEntrada: 10, textoSaida: 6 });
+});
+
+test('exceção do stream chama aoFim erro uma vez só', async () => {
+  const { cliente, motor, ev } = await iniciado();
+  cliente.falhar(new Error('caiu'));
+  await tick();
+  await tick();
+  assert.equal(ev.fim.length, 1);
+  assert.equal(ev.fim[0].motivo, 'erro');
+  assert.equal(ev.fim[0].erro.message, 'caiu');
+  await motor.encerrar();
+  motor.enviarAudio(Buffer.alloc(4)); // depois do fim: ignorado
+  assert.equal(ev.fim.length, 1);
+});
+
+test('evento de exceção do modelo (sem chunk) vira aoFim erro', async () => {
+  const { cliente, ev } = await iniciado();
+  cliente.emitirBruto({ validationException: { message: 'ruim' } });
+  await tick();
+  await tick();
+  assert.equal(ev.fim.length, 1);
+  assert.equal(ev.fim[0].motivo, 'erro');
+});
+
+test('encerrar manda contentEnd do áudio → promptEnd → sessionEnd e fecha a entrada', async () => {
+  const { cliente, motor, ev } = await iniciado();
+  const audioNome = cliente.entradas[5].contentStart.contentName;
+  await motor.encerrar();
+  await tick();
+  const ultimos = cliente.entradas.slice(-3);
+  assert.deepEqual(ultimos.map((e) => Object.keys(e)[0]), ['contentEnd', 'promptEnd', 'sessionEnd']);
+  assert.equal(ultimos[0].contentEnd.contentName, audioNome);
+  assert.equal(cliente.entradaTerminou, true);
+  assert.deepEqual(ev.fim.map((f) => f.motivo), ['normal']);
+  await motor.encerrar(); // idempotente
+  assert.equal(ev.fim.length, 1);
+});
+
+test('falha ao abrir o stream rejeita iniciar', async () => {
+  const cliente = clienteFalso({ falharEnvio: new Error('AccessDeniedException') });
+  const motor = criarMotorNovaSonic({ regiao: 'us-east-1', modelo: 'amazon.nova-2-5-sonic', cliente, uuid, log: silencio });
+  const { op } = opcoes();
+  await assert.rejects(motor.iniciar(op), /AccessDenied/);
+});

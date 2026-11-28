@@ -59,6 +59,34 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
     definirVideo: (ponte, canal) => client.bridges.setVideoSource({ bridgeId: ponte, channelId: canal }),
     tocarNaPonte: (ponte, media) => client.bridges.play({ bridgeId: ponte, media }),
     destruirPonte: (ponte) => client.bridges.destroy({ bridgeId: ponte }),
+    removerDaPonte: (ponte, canais) => client.bridges.removeChannel({ bridgeId: ponte, channel: canais.join(',') }),
+
+    /**
+     * Canal externalMedia (RTP/UDP): o Asterisk manda o áudio do canal para
+     * `host` e toca o que voltar de lá (portaria virtual). O canal entra no
+     * Stasis com o id pedido (prefixo prestare-ia-).
+     */
+    midiaExterna: ({ canal, host, formato }) =>
+      client.channels.externalMedia({
+        app: APP_STASIS,
+        channelId: canal,
+        external_host: host,
+        format: formato,
+        encapsulation: 'rtp',
+        transport: 'udp',
+        connection_type: 'client',
+        direction: 'both',
+      }),
+
+    /** Valor de uma variável do canal (ex.: UNICASTRTP_LOCAL_PORT); `null` se não existir. */
+    async variavelDoCanal(canal, nome) {
+      try {
+        const r = await client.channels.getChannelVar({ channelId: canal, variable: nome });
+        return r?.value ?? null;
+      } catch {
+        return null;
+      }
+    },
 
     originar: ({ endpoint, appArgs, timeoutS, canal, callerId = 'Interfone' }) =>
       client.channels.originate({

@@ -5,7 +5,8 @@
 #   bash /opt/prestare-voz/releases/<sha>/deploy/instalar.sh <sha>
 #
 # Segredos: SSM Parameter Store /prestare/voz/{VOZ_TOKEN_SECRET,VOZ_INTERNAL_TOKEN,
-# VOZ_TURN_SECRET,VOZ_ARI_SENHA}. Certificado e sons já ficam na máquina (hook do
+# VOZ_TURN_SECRET,VOZ_ARI_SENHA}. Opcionais da portaria virtual: /prestare/voz/VOZ_IA_*
+# (ausentes = vazios). Certificado e sons já ficam na máquina (hook do
 # certbot e geração única); este script só confere.
 set -euo pipefail
 
@@ -37,6 +38,30 @@ for nome in VOZ_TOKEN_SECRET VOZ_INTERNAL_TOKEN VOZ_TURN_SECRET VOZ_ARI_SENHA; d
   export "$nome=$valor"
 done
 log "segredos lidos do SSM"
+
+# 1b. Portaria virtual (opcionais): parâmetro ausente = vazio, sem falhar ----
+# Sem VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS a prova fica desligada.
+OPCIONAIS=()
+for nome in VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS; do
+  erro_ssm="$(mktemp)"
+  valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome"     --with-decryption --query Parameter.Value --output text 2>"$erro_ssm" || true)"
+  if [ -s "$erro_ssm" ] && ! grep -q ParameterNotFound "$erro_ssm"; then
+    log "AVISO: /prestare/voz/$nome não lido ($(tr '
+' ' ' < "$erro_ssm" | cut -c1-200)); segue vazio"
+  fi
+  rm -f "$erro_ssm"
+  [ "$valor" = "None" ] && valor=""
+  [ -n "$valor" ] || continue
+  # O EnvironmentFile não aceita aspas: a tabela de preços (JSON) vai em base64.
+  [ "$nome" = VOZ_IA_PRECOS ] && valor="$(printf '%s' "$valor" | base64 -w0)"
+  if [[ ! "$valor" =~ ^[A-Za-z0-9._:,=+/-]+$ ]]; then
+    log "AVISO: /prestare/voz/$nome tem caractere não permitido; ignorado"
+    continue
+  fi
+  export "$nome=$valor"
+  OPCIONAIS+=("$nome")
+done
+log "portaria virtual: ${#OPCIONAIS[@]} parâmetro(s) opcional(is) ${OPCIONAIS[*]:-}"
 
 # 2. IP privado (IMDSv2) -----------------------------------------------------
 TOKEN_IMDS="$(curl -fsS -X PUT http://169.254.169.254/latest/api/token \
@@ -72,7 +97,7 @@ export VOZ_CONTROLE_PORTA=443
 export VOZ_CERT_DIR=/etc/prestare-voz/tls
 "${PREENCHER[@]}" --env /etc/prestare-voz.env.novo \
   VOZ_API_BASE VOZ_INTERNAL_TOKEN VOZ_TOKEN_SECRET VOZ_ARI_SENHA VOZ_ARI_URL \
-  VOZ_ARI_USUARIO VOZ_PJSIP_ARQUIVO VOZ_CONTROLE_PORTA VOZ_CERT_DIR
+  VOZ_ARI_USUARIO VOZ_PJSIP_ARQUIVO VOZ_CONTROLE_PORTA VOZ_CERT_DIR "${OPCIONAIS[@]}"
 chown root:root /etc/prestare-voz.env.novo
 chmod 600 /etc/prestare-voz.env.novo
 mv -f /etc/prestare-voz.env.novo /etc/prestare-voz.env

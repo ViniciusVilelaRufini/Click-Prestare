@@ -8,6 +8,10 @@ import { criarSincronizador } from './contas.js';
 import { conectarAri, adaptarAri, APP_STASIS } from './ari.js';
 import { criarServico } from './servico.js';
 import { criarControle, iniciarControleHttps } from './controle.js';
+import { lerProva, criarProva } from './ia/prova.js';
+import { abrirMidiaExterna } from './ia/midia-externa.js';
+import { criarMotorNovaSonic } from './ia/motor-nova-sonic.js';
+import { lerPrecos } from './ia/custo.js';
 
 const CONTA = /^(fac|mon)-\d{1,10}$/;
 const log = console;
@@ -32,7 +36,25 @@ iniciarControleHttps({ handler: controle, porta: cfg.controlePorta, certDir: cfg
 
 const client = await conectarAri({ url: cfg.ariUrl, usuario: cfg.ariUser, senha: cfg.ariPass, log });
 const ari = adaptarAri(client);
-servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log });
+
+// Prova da portaria virtual: só com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.
+const confProva = lerProva(cfg);
+const prova = confProva && criarProva({
+  ...confProva,
+  ari,
+  motorPara: (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, log }),
+  abrirMidia: () => abrirMidiaExterna({ log }),
+  registrarCanal: (canal, aoCair) => servico?.registrarCanalIa(canal, aoCair),
+  log,
+  voz: cfg.ia.voz,
+  sensibilidade: cfg.ia.sensibilidade,
+  precos: lerPrecos(cfg.ia.precos, log),
+});
+if (prova) {
+  log.info(`[ia-prova] ligada: contas ${[...confProva.contas].join(',')}; números ${[...confProva.numeros].map(([n, m]) => `${n}=${m}`).join(',')}; região ${cfg.ia.regiao}, voz ${cfg.ia.voz}, sensibilidade ${cfg.ia.sensibilidade}`);
+}
+
+servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova });
 
 client.on('WebSocketConnected', async () => {
   ariConectada = true;

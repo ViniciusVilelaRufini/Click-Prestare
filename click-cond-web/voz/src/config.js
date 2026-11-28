@@ -2,6 +2,8 @@
 // Sem os segredos o serviço não sobe: falha fechado.
 
 const OBRIGATORIOS = ['VOZ_INTERNAL_TOKEN', 'VOZ_TOKEN_SECRET', 'VOZ_ARI_SENHA'];
+const SENSIBILIDADES = new Set(['HIGH', 'MEDIUM', 'LOW']);
+const texto = (v) => String(v ?? '').trim();
 
 export function lerConfig(env) {
   const faltando = OBRIGATORIOS.filter((k) => !env[k] || !String(env[k]).trim());
@@ -16,5 +18,17 @@ export function lerConfig(env) {
     pjsipArquivo: env.VOZ_PJSIP_ARQUIVO || '/etc/asterisk/pjsip_prestare.conf',
     controlePorta: Number(env.VOZ_CONTROLE_PORTA || 443),
     certDir: env.VOZ_CERT_DIR || '/etc/prestare-voz/tls',
+    // Portaria virtual (todas opcionais; sem VOZ_IA_PROVA_* a prova fica desligada).
+    ia: {
+      regiao: texto(env.VOZ_IA_REGIAO) || 'us-east-1',
+      modelo: texto(env.VOZ_IA_MODELO) || 'amazon.nova-2-5-sonic',
+      voz: texto(env.VOZ_IA_VOZ) || 'carolina',
+      sensibilidade: SENSIBILIDADES.has(texto(env.VOZ_IA_SENSIBILIDADE).toUpperCase())
+        ? texto(env.VOZ_IA_SENSIBILIDADE).toUpperCase()
+        : 'MEDIUM',
+      provaNumeros: texto(env.VOZ_IA_PROVA_NUMEROS),
+      provaContas: texto(env.VOZ_IA_PROVA_CONTAS),
+      precos: texto(env.VOZ_IA_PRECOS),
+    },
   };
 }

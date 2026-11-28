@@ -1,0 +1,308 @@
+// Motor de voz sobre o Amazon Nova Sonic (Bedrock, InvokeModelWithBidirectionalStream).
+// Interface "motor de voz" (a mesma do agente da Task 2):
+//   iniciar({ sistema, voz, ferramentas, sensibilidade, aoAudio, aoTexto,
+//             aoInterrompido, aoFerramenta, aoUso, aoFim })
+//   enviarAudio(pcm16le)   PCM 16 kHz mono little-endian
+//   enviarTexto(texto)     bloco de texto do "usuário" (avisos [sistema])
+//   encerrar()             fecha a sessão (teto de 2 s)
+// Entrada e saída são eventos JSON; o áudio vai e volta em base64.
+import { randomUUID } from 'node:crypto';
+import { BedrockRuntimeClient, InvokeModelWithBidirectionalStreamCommand } from '@aws-sdk/client-bedrock-runtime';
+import { NodeHttp2Handler } from '@smithy/node-http-handler';
+
+const TAXA_HZ = 16000;
+const TETO_ENCERRAR_MS = 2000;
+const INTERROMPIDO = /"interrupted"\s*:\s*true/;
+
+function criarClientePadrao(regiao) {
+  return new BedrockRuntimeClient({
+    region: regiao,
+    requestHandler: new NodeHttp2Handler({
+      requestTimeout: 300_000,
+      sessionTimeout: 300_000,
+      disableConcurrentStreams: false,
+      maxConcurrentStreams: 20,
+    }),
+  });
+}
+
+// Corpo da requisição: iterável assíncrono alimentado pelos envios.
+function criarEntrada() {
+  const itens = [];
+  let acordar = null;
+  let fechada = false;
+  const despertar = () => { const f = acordar; acordar = null; f?.(); };
+  return {
+    empurrar(evento) {
+      if (fechada) return false;
+      itens.push(evento);
+      despertar();
+      return true;
+    },
+    fechar() { fechada = true; despertar(); },
+    [Symbol.asyncIterator]() {
+      return {
+        async next() {
+          while (!itens.length && !fechada) await new Promise((r) => { acordar = r; });
+          if (itens.length) {
+            const bytes = Buffer.from(JSON.stringify({ event: itens.shift() }), 'utf8');
+            return { value: { chunk: { bytes } }, done: false };
+          }
+          return { value: undefined, done: true };
+        },
+        async return() { fechada = true; return { value: undefined, done: true }; },
+      };
+    },
+  };
+}
+
+function estagioDe(campos) {
+  if (!campos) return null;
+  try {
+    const obj = typeof campos === 'string' ? JSON.parse(campos) : campos;
+    return obj?.generationStage ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export function criarMotorNovaSonic({ regiao, modelo, cliente = null, uuid = randomUUID, log = console }) {
+  let estado = 'novo'; // novo | aberto | fechando | fim
+  let entrada = null;
+  let op = null;
+  let promptName = null;
+  let audioNome = null;
+  let saida = null; // promessa da leitura da saída
+  let encerrando = null;
+  let fimAvisado = false;
+  let clienteProprio = null;
+  const estagioPorConteudo = new Map(); // contentId -> generationStage
+  const ultimoEstagio = {}; // papel -> generationStage do último contentStart de texto
+
+  const enviar = (evento) => entrada?.empurrar(evento);
+
+  function chamar(nome, ...args) {
+    try {
+      return op?.[nome]?.(...args);
+    } catch (e) {
+      log.warn(`[ia-motor] ${nome} falhou: ${e.message}`);
+      return undefined;
+    }
+  }
+
+  function avisarFim(motivo, erro) {
+    if (fimAvisado) return;
+    fimAvisado = true;
+    estado = 'fim';
+    entrada?.fechar();
+    if (clienteProprio) {
+      try { clienteProprio.destroy(); } catch { /* sem conexão para fechar */ }
+    }
+    chamar('aoFim', erro ? { motivo, erro } : { motivo });
+  }
+
+  async function responderFerramenta({ toolUseId, toolName, content }) {
+    let args = {};
+    try {
+      args = content ? JSON.parse(content) : {};
+    } catch {
+      args = {};
+    }
+    let resultado;
+    try {
+      resultado = await op.aoFerramenta({ nome: toolName, id: toolUseId, args });
+    } catch (e) {
+      log.warn(`[ia-motor] ferramenta ${toolName} falhou: ${e.message}`);
+      resultado = { erro: 'a ferramenta falhou' };
+    }
+    if (estado !== 'aberto') return;
+    const contentName = uuid();
+    enviar({
+      contentStart: {
+        promptName, contentName, interactive: false, type: 'TOOL', role: 'TOOL',
+        toolResultInputConfiguration: { toolUseId, type: 'TEXT', textInputConfiguration: { mediaType: 'text/plain' } },
+      },
+    });
+    enviar({ toolResult: { promptName, contentName, content: JSON.stringify(resultado ?? {}) } });
+    enviar({ contentEnd: { promptName, contentName } });
+  }
+
+  function tratar(ev) {
+    if (ev.contentStart) {
+      const cs = ev.contentStart;
+      if (cs.type === 'TEXT') {
+        const estagio = estagioDe(cs.additionalModelFields);
+        if (cs.contentId) estagioPorConteudo.set(cs.contentId, estagio);
+        if (cs.role) ultimoEstagio[cs.role] = estagio;
+      }
+    } else if (ev.textOutput) {
+      const t = ev.textOutput;
+      const texto = String(t.content ?? '');
+      if (INTERROMPIDO.test(texto)) {
+        chamar('aoInterrompido');
+        return;
+      }
+      const estagio = (t.contentId && estagioPorConteudo.get(t.contentId)) ?? ultimoEstagio[t.role] ?? 'FINAL';
+      chamar('aoTexto', { papel: t.role, texto, final: estagio !== 'SPECULATIVE' });
+    } else if (ev.audioOutput) {
+      if (ev.audioOutput.content) chamar('aoAudio', Buffer.from(ev.audioOutput.content, 'base64'));
+    } else if (ev.contentEnd) {
+      if (ev.contentEnd.contentId) estagioPorConteudo.delete(ev.contentEnd.contentId);
+      if (ev.contentEnd.stopReason === 'INTERRUPTED') chamar('aoInterrompido');
+    } else if (ev.toolUse) {
+      responderFerramenta(ev.toolUse).catch((e) => log.warn(`[ia-motor] resposta da ferramenta falhou: ${e.message}`));
+    } else if (ev.usageEvent) {
+      const d = ev.usageEvent.details?.delta ?? {};
+      chamar('aoUso', {
+        falaEntrada: Number(d.input?.speechTokens) || 0,
+        falaSaida: Number(d.output?.speechTokens) || 0,
+        textoEntrada: Number(d.input?.textTokens) || 0,
+        textoSaida: Number(d.output?.textTokens) || 0,
+      });
+    }
+  }
+
+  async function lerSaida(corpo) {
+    try {
+      for await (const parte of corpo) {
+        if (parte?.chunk?.bytes) {
+          let json;
+          try {
+            json = JSON.parse(Buffer.from(parte.chunk.bytes).toString('utf8'));
+          } catch {
+            log.warn('[ia-motor] evento de saída não é JSON; ignorado');
+            continue;
+          }
+          if (json?.event) tratar(json.event);
+        } else if (parte && typeof parte === 'object') {
+          // Exceções do stream chegam como membro do evento (validationException, ...).
+          const [nome] = Object.keys(parte);
+          const err = new Error(`${nome}: ${parte[nome]?.message ?? 'sem mensagem'}`);
+          err.name = nome;
+          throw err;
+        }
+      }
+      avisarFim('normal');
+    } catch (e) {
+      if (estado === 'fechando') {
+        log.info(`[ia-motor] stream terminou ao encerrar: ${e.message}`);
+        avisarFim('normal');
+      } else {
+        log.warn(`[ia-motor] stream caiu: ${e.message}`);
+        avisarFim('erro', e);
+      }
+    }
+  }
+
+  return {
+    async iniciar(opcoes) {
+      if (estado !== 'novo') throw new Error('motor já iniciado');
+      op = opcoes;
+      entrada = criarEntrada();
+      promptName = uuid();
+      const ferramentas = opcoes.ferramentas ?? [];
+
+      enviar({
+        sessionStart: {
+          inferenceConfiguration: { maxTokens: 1024, topP: 0.9, temperature: 0.5 },
+          turnDetectionConfiguration: { endpointingSensitivity: opcoes.sensibilidade ?? 'MEDIUM' },
+        },
+      });
+      const promptStart = {
+        promptName,
+        textOutputConfiguration: { mediaType: 'text/plain' },
+        audioOutputConfiguration: {
+          mediaType: 'audio/lpcm', sampleRateHertz: TAXA_HZ, sampleSizeBits: 16, channelCount: 1,
+          voiceId: opcoes.voz, encoding: 'base64', audioType: 'SPEECH',
+        },
+        toolUseOutputConfiguration: { mediaType: 'application/json' },
+      };
+      if (ferramentas.length) {
+        promptStart.toolConfiguration = {
+          tools: ferramentas.map((f) => ({
+            toolSpec: { name: f.nome, description: f.descricao, inputSchema: { json: JSON.stringify(f.esquema ?? { type: 'object', properties: {} }) } },
+          })),
+        };
+      }
+      enviar({ promptStart });
+
+      const sistemaNome = uuid();
+      enviar({
+        contentStart: {
+          promptName, contentName: sistemaNome, type: 'TEXT', interactive: false, role: 'SYSTEM',
+          textInputConfiguration: { mediaType: 'text/plain' },
+        },
+      });
+      enviar({ textInput: { promptName, contentName: sistemaNome, content: opcoes.sistema } });
+      enviar({ contentEnd: { promptName, contentName: sistemaNome } });
+
+      audioNome = uuid();
+      enviar({
+        contentStart: {
+          promptName, contentName: audioNome, type: 'AUDIO', interactive: true, role: 'USER',
+          audioInputConfiguration: {
+            mediaType: 'audio/lpcm', sampleRateHertz: TAXA_HZ, sampleSizeBits: 16, channelCount: 1,
+            audioType: 'SPEECH', encoding: 'base64',
+          },
+        },
+      });
+
+      let resposta;
+      try {
+        let c = cliente;
+        if (!c) {
+          clienteProprio = criarClientePadrao(regiao);
+          c = clienteProprio;
+        }
+        resposta = await c.send(new InvokeModelWithBidirectionalStreamCommand({ modelId: modelo, body: entrada }));
+      } catch (e) {
+        // Falha na abertura: quem chamou trata pela rejeição (sem aoFim).
+        fimAvisado = true;
+        estado = 'fim';
+        entrada.fechar();
+        if (clienteProprio) {
+          try { clienteProprio.destroy(); } catch { /* nada a fechar */ }
+        }
+        throw e;
+      }
+      estado = 'aberto';
+      saida = lerSaida(resposta.body);
+    },
+
+    enviarAudio(pcm16le) {
+      if (estado !== 'aberto' || !pcm16le?.length) return;
+      enviar({ audioInput: { promptName, contentName: audioNome, content: Buffer.from(pcm16le).toString('base64') } });
+    },
+
+    enviarTexto(texto) {
+      if (estado !== 'aberto') return;
+      const contentName = uuid();
+      enviar({
+        contentStart: {
+          promptName, contentName, type: 'TEXT', interactive: true, role: 'USER',
+          textInputConfiguration: { mediaType: 'text/plain' },
+        },
+      });
+      enviar({ textInput: { promptName, contentName, content: texto } });
+      enviar({ contentEnd: { promptName, contentName } });
+    },
+
+    encerrar() {
+      if (encerrando) return encerrando;
+      if (estado !== 'aberto') return Promise.resolve();
+      estado = 'fechando';
+      enviar({ contentEnd: { promptName, contentName: audioNome } });
+      enviar({ promptEnd: { promptName } });
+      enviar({ sessionEnd: {} });
+      entrada.fechar();
+      encerrando = (async () => {
+        let h;
+        const teto = new Promise((r) => { h = setTimeout(r, TETO_ENCERRAR_MS); h.unref?.(); });
+        await Promise.race([saida, teto]);
+        clearTimeout(h);
+        avisarFim('normal');
+      })();
+      return encerrando;
+    },
+  };
+}
