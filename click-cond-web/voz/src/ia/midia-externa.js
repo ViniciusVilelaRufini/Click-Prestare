@@ -31,6 +31,10 @@ export async function abrirMidiaExterna({
   log = console,
   // 'ulaw' (PCMU 8 kHz, payload 0) ou 'slin16' (L16 16 kHz, payload dinâmico). O motor sempre vê PCM 16 kHz LE.
   formato = 'slin16',
+  // Meio-duplex contra eco: enquanto a IA fala e por este tempo depois, o motor recebe silêncio no lugar
+  // do microfone do facial (bancada 28/11: a IA ouvia a própria voz, se interrompia e respondia ao eco).
+  // 0 desliga.
+  silencioAposFalaMs = 0,
 } = {}) {
   const ulaw = formato === 'ulaw';
   const conversor = ulaw ? criarConversorUlaw() : null;
@@ -61,6 +65,7 @@ export async function abrirMidiaExterna({
   let seq = randomInt(0, 0x10000);
   let ts = randomInt(0, 2 ** 32 - 1);
   let enviouAnterior = false;
+  let ultimoEnvio = null; // relógio do último quadro de voz enviado ao Asterisk
 
   socket.on('message', (msg, rinfo) => {
     if (fechado) return;
@@ -68,8 +73,11 @@ export async function abrirMidiaExterna({
     if (!p) return;
     remoto = { address: rinfo.address, port: rinfo.port };
     pt = p.pt;
-    const pcm = ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
-    if (rmsLe(pcm) >= LIMIAR_FALA_RMS) ultimaFala = relogio();
+    let pcm = ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
+    const iaFalando = silencioAposFalaMs > 0 && (fila.length > 0 || resto.length > 0
+      || (ultimoEnvio != null && relogio() - ultimoEnvio < silencioAposFalaMs));
+    if (iaFalando) pcm = Buffer.alloc(pcm.length);
+    else if (rmsLe(pcm) >= LIMIAR_FALA_RMS) ultimaFala = relogio();
     if (aoAudioFn) {
       try {
         aoAudioFn(pcm);
@@ -105,6 +113,7 @@ export async function abrirMidiaExterna({
     seq = (seq + 1) & 0xffff;
     const pacote = montarRtp({ pt, seq, ts, ssrc, carga, marcador: !enviouAnterior });
     enviouAnterior = true;
+    ultimoEnvio = relogio();
     try {
       socket.send(pacote, remoto.port, remoto.address);
     } catch (e) {

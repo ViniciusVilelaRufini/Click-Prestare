@@ -43,7 +43,7 @@ const prova = confProva && criarProva({
   ...confProva,
   ari,
   motorPara: (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, log }),
-  abrirMidia: () => abrirMidiaExterna({ log, formato: 'ulaw' }),
+  abrirMidia: () => abrirMidiaExterna({ log, formato: 'ulaw', silencioAposFalaMs: 700 }),
   registrarCanal: (canal, aoCair) => servico?.registrarCanalIa(canal, aoCair),
   log,
   voz: cfg.ia.voz,
