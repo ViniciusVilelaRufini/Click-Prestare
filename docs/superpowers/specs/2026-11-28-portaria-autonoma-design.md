@@ -10,9 +10,9 @@ Em portaria autônoma, tudo que hoje depende de alguém na guarita precisa de ou
 
 ## Decisões do dono
 
-- **Central remota da própria Prestare, 24h** (opção A): operadores contratados pela Prestare atendem vários condomínios.
-- **IA de voz atende o visitante** quando o morador não atende, antes do operador humano.
-- **A IA só conversa, nunca abre o portão.** Ela coleta, avisa o morador e encaminha. O portão abre apenas por prova objetiva já existente no sistema: PIN/QR de convite, código de entrega, **autorização do morador no app** ou **decisão do operador**.
+- **Central remota da própria Prestare, 24h** (opção A).
+- **Revisão de 28/11 (tarde): a central é operada pela IA, sem humano de retaguarda** ("eu quero que seja IA que vai operar a central"; fallback escolhido: **b — só IA**). A tela `/central` (Entrega 1) fica como ferramenta interna da Prestare: acompanhar, ver histórico, testar.
+- **A IA só conversa, nunca abre o portão.** Ela coleta, avisa o morador e encaminha. O portão abre apenas por prova objetiva já existente no sistema: PIN/QR de convite, código de entrega ou **autorização do morador no app**. Sem resposta ou negado → a IA explica ao visitante e encerra; entregador → instrução de entrega do condomínio; emergência → orienta 190/193 e avisa o síndico (push + e-mail).
 - O dono delegou as demais escolhas ("faça tudo o que você recomendar"). Elas estão marcadas como **escolha minha** abaixo.
 
 ## Metas, não-metas e anti-metas
@@ -111,7 +111,7 @@ central sem operador conectado → IA (se ativa) e depois "ninguém atendeu"; re
 | `identificar_unidade(texto)` | Resolve "bloco A 106" para a unidade do condomínio. Responde só se existe, nunca quem mora. |
 | `avisar_morador(nome, motivo, tipo)` | Cria o pedido de autorização (reuso da portaria remota: `Visitantes` com `auth_status='pendente'`, push `autorizacao_visitante` com a foto do facial e o resumo). |
 | `situacao_do_pedido()` | Diz se o morador autorizou, negou ou não respondeu. |
-| `transferir_central(motivo, urgente)` | Passa a chamada à central com o resumo. |
+| `alertar_sindico(motivo, urgente)` | (substitui `transferir_central` — não há operador humano) Registra alerta na central e manda push/e-mail ao síndico com o resumo; com `urgente`, a IA também orienta 190/193. |
 | `encerrar(resumo)` | Desliga com despedida e grava o resumo. |
 
 **Pedido do portão (escolha minha, revisada depois da leitura do código).** O pedido que a IA cria **não** reaproveita o cadastro de visitante (`Pessoas`/`Visitas`): lá, autorizar dá `liberado=1`, uma janela de 4 h e cadastra o rosto no facial. Isso é acesso duradouro concedido a quem só disse um nome, risco de engenharia social. Em vez disso:
@@ -142,8 +142,9 @@ Com `chamar_morador`, a IA pode tocar o celular do morador (isso não abre port�
 - Apresenta-se: "Portaria virtual Prestare. Esta conversa é atendida por um assistente e pode ser registrada."
 - Nunca confirma nomes, presença ou dados de moradores; nunca promete abrir.
 - Entregas: segue o texto de orientação do condomínio (campo novo `Condominios.instrucao_entregas`, editável no CRM), por exemplo "deixe no armário" ou "o morador vai descer".
-- Palavras de emergência (socorro, assalto, fogo, passando mal) → `transferir_central(urgente=true)` na hora.
-- Limites: conversa de no máximo 3 min; 15 s de silêncio encerra; erro do Bedrock → vai direto à central (ou "ninguém atendeu").
+- Palavras de emergência (socorro, assalto, fogo, passando mal) → `alertar_sindico(urgente=true)` na hora e orientação de 190/193.
+- Limites: conversa de no máximo 3 min; 15 s de silêncio encerra; erro do Bedrock → mensagem gravada ("a portaria virtual está indisponível, use o app do morador ou o PIN do convite") e "ninguém atendeu" com alerta.
+- Com a IA ativa, a chamada `facial_portaria` e a transferência de "ninguém atendeu" vão **direto para a IA** (não tocam operador). Sem IA ativa, o comportamento da Entrega 1 continua (central humana), útil para testes.
 
 **Privacidade (LGPD):** aviso falado no início; transcrição e resumo guardados 90 dias (mesma regra das fotos do interfone); a política de privacidade passa a citar o processamento de voz pela AWS nos EUA.
 
