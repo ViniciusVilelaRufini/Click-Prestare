@@ -21,10 +21,14 @@ const MIN_MS = 60_000;
  * criação) é dada como `falha` — o serviço de voz reiniciou e perdeu o
  * `encerrada`. Por estado: pior caso real (toque máximo de 60 s; + 120 s na
  * portaria; + 180 s de conversa) + 60 s de folga. Com a portaria virtual:
- * `ia` = 60 s de toque + 120 s na portaria + 180 s de IA + folga; `atendida`
- * pode vir da IA (o morador chamado por ela): + 180 s de conversa com ele.
+ * `ia` = 60 s de toque + 120 s na portaria + 180 s de IA + folga.
  */
-export const ORFA_APOS_MS = { chamando: 3 * MIN_MS, portaria: 4 * MIN_MS, ia: 7 * MIN_MS, atendida: 10 * MIN_MS } as const;
+export const ORFA_APOS_MS = { chamando: 3 * MIN_MS, portaria: 4 * MIN_MS, ia: 7 * MIN_MS, atendida: 7 * MIN_MS } as const;
+/**
+ * `atendida` que passou pela IA (`ia_iniciada_em` preenchido): + 180 s de IA antes da conversa
+ * com quem atendeu. As demais continuam com ORFA_APOS_MS.atendida (Entrega 1).
+ */
+export const ORFA_ATENDIDA_IA_MS = 10 * MIN_MS;
 /** O morador chamado pela IA atende até o toque do condomínio + isto (o serviço também corta no toque). */
 export const IA_TOQUE_FOLGA_MS = 5_000;
 /** Aviso à IA quando todos os moradores que ela chamou recusaram. */
@@ -323,6 +327,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       });
       const orfas = candidatas.filter((c) => {
         const idade = agora - c.created_at.getTime();
+        // A atendida vinda da IA ganha o tempo da IA (a consulta já a trouxe pelo prazo menor).
+        if (c.estado === 'atendida' && c.ia_iniciada_em) return idade > ORFA_ATENDIDA_IA_MS;
         const geral = (ORFA_APOS_MS as Record<string, number>)[c.estado];
         if (geral !== undefined && idade > geral) return true;
         if (c.tipo === 'portaria_unidade' && c.estado === 'chamando') {
@@ -675,12 +681,12 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     }
     // Banco primeiro (Users.name → cadastro de morador; Funcionarios_Portaria.nome; Central_Operadores.nome); sem ele, o nome do token.
     const nome = (await this.nomeDe(papel as (typeof PAPEIS_ATENDE)[number], uid, c.id_condominio)) ?? textoNome(ev?.nome);
-    // Na portaria virtual só entra o morador (ou o monitor da unidade) que a IA chamou.
-    const estados: Record<string, unknown>[] = [{ estado: { in: ['chamando', 'portaria'] } }];
-    if (papel === 'morador' || papel === 'monitor') estados.push({ estado: 'ia', ia_chamando_em: { not: null } });
+    // Também em `ia`, para qualquer papel: o serviço de voz é quem decide quem entra (a resposta do
+    // toque_esgotado/portaria_esgotada chega a ele fora da fila e quem entrou antes fica com a
+    // chamada). Atendida a partir de `ia`, o `interfone:fim` (emitirFim) tira o card da IA da central.
     // Condicional: o primeiro que entra ganha; o segundo evento não sobrescreve.
     const r = await this.prisma.interfone_Chamadas.updateMany({
-      where: { id: c.id, atendida_em: null, OR: estados },
+      where: { id: c.id, atendida_em: null, estado: { in: ['chamando', 'portaria', 'ia'] } },
       data: {
         estado: 'atendida',
         atendida_em: new Date(this.agora()),

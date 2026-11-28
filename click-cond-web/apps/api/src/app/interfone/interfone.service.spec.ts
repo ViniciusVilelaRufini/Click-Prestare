@@ -675,7 +675,7 @@ describe('InterfoneService.fecharOrfas (serviço de voz reiniciou e perdeu o enc
     push.fim.mockClear();
     realtime.emitirPortaria.mockClear();
 
-    svc.agora = () => AGORA + 10 * 60_000 + 1;
+    svc.agora = () => AGORA + 7 * 60_000 + 1;
     await expect(svc.fecharOrfas()).resolves.toBe(2);
     expect(chamadas[0]).toMatchObject({ estado: 'encerrada', resultado: 'falha' });
     expect(chamadas[1]).toMatchObject({ estado: 'encerrada', resultado: 'falha' });
@@ -686,7 +686,7 @@ describe('InterfoneService.fecharOrfas (serviço de voz reiniciou e perdeu o enc
     expect(push.perdida).not.toHaveBeenCalled();
   });
 
-  it('prazo por estado (pior caso + 60 s): chamando > 3 min, portaria > 4 min, atendida > 10 min', async () => {
+  it('prazo por estado (pior caso + 60 s): chamando > 3 min, portaria > 4 min, atendida > 7 min', async () => {
     const { svc, chamadas } = montar();
     await svc.novaChamadaFacial('fac-12', '106'); // 1 chamando
     await svc.novaChamadaFacial('fac-12', '106'); // 2 portaria
@@ -702,10 +702,10 @@ describe('InterfoneService.fecharOrfas (serviço de voz reiniciou e perdeu o enc
     svc.agora = () => AGORA + 4 * 60_000 + 1;
     await expect(svc.fecharOrfas()).resolves.toBe(1);
     expect(chamadas[2].estado).toBe('atendida');
-    // Atendida pode vir da IA (toque + portaria + IA + conversa com o morador): 10 min.
-    svc.agora = () => AGORA + 7 * 60_000 + 1;
+    // Sem passar pela IA, a atendida continua com o prazo da Entrega 1.
+    svc.agora = () => AGORA + 7 * 60_000;
     await expect(svc.fecharOrfas()).resolves.toBe(0);
-    svc.agora = () => AGORA + 10 * 60_000 + 1;
+    svc.agora = () => AGORA + 7 * 60_000 + 1;
     await expect(svc.fecharOrfas()).resolves.toBe(1);
     expect(chamadas.every((c) => c.resultado === 'falha')).toBe(true);
   });
@@ -1187,9 +1187,26 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     expect(chamadas[0]).toMatchObject({ estado: 'ia', destino: 'central', motivo_portaria: 'nao_atendeu', ia_iniciada_em: new Date(AGORA) });
     expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:fim', { id: 1 });
     expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:ia', { ...EVENTO_IA, motivo: 'nao_atendeu' });
-    // O porteiro não atende mais: a chamada é da IA.
-    await svc.evento(1, { evento: 'atendida', papel: 'portaria', uid: 3 });
-    expect(chamadas[0]).toMatchObject({ estado: 'ia', atendida_em: null });
+  });
+
+  it('porteiro que entrou no fim do toque da portaria (a API já gravou ia) → atendida aceito e o card da IA sai da central', async () => {
+    // A resposta do portaria_esgotada chega ao voz fora da fila: quem entrou antes fica com a chamada.
+    const { svc, realtime, chamadas } = montar(comIa(), true, { central: true });
+    await svc.novaChamadaFacial('fac-12', '106');
+    await svc.evento(1, { evento: 'toque_esgotado' });
+    await svc.evento(1, { evento: 'portaria_esgotada' });
+    expect(chamadas[0].estado).toBe('ia');
+    realtime.emitirCentral.mockClear();
+    await expect(svc.evento(1, { evento: 'atendida', papel: 'portaria', uid: 3 })).resolves.toEqual({ ok: true });
+    expect(chamadas[0]).toMatchObject({
+      estado: 'atendida',
+      atendida_por_tipo: 'portaria',
+      atendida_por_id: 3,
+      atendida_por_nome: 'Carlos Porteiro',
+      atendida_em: new Date(AGORA),
+    });
+    expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id: 1 });
+    expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:fim', { id: 1 });
   });
 
   it('portaria_esgotada com IA vale para o facial_portaria (o visitante discou a portaria e o porteiro não atendeu)', async () => {
@@ -1316,12 +1333,23 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       return m;
     }
 
-    it('atendida de morador em ia sem ia_chamando_em → ignorada', async () => {
-      const { svc, push, chamadas } = await naIa();
+    it('morador que entrou no 29º s (a API já gravou ia, sem ia_chamando_em) → atendida aceito e o card da IA sai da central', async () => {
+      // O voz controla quem entra em `ia`: a resposta do toque_esgotado chega fora da fila e quem
+      // entrou antes dela fica com a chamada.
+      const { svc, push, realtime, chamadas } = await naIa();
+      expect(chamadas[0].ia_chamando_em ?? null).toBeNull();
+      realtime.emitirCentral.mockClear();
       await expect(svc.evento(1, { evento: 'atendida', papel: 'morador', uid: 7 })).resolves.toEqual({ ok: true });
-      expect(chamadas[0]).toMatchObject({ estado: 'ia', atendida_em: null });
-      expect(chamadas[0].atendida_por_tipo ?? null).toBeNull();
-      expect(push.fim).not.toHaveBeenCalled();
+      expect(chamadas[0]).toMatchObject({
+        estado: 'atendida',
+        atendida_por_tipo: 'morador',
+        atendida_por_id: 7,
+        atendida_por_nome: 'Ana Morador',
+        atendida_em: new Date(AGORA),
+      });
+      expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id: 1 });
+      // Quem atendeu não recebe o fim do toque.
+      expect(push.fim).toHaveBeenCalledWith(1, []);
     });
 
     it('atendida de morador em ia depois de chamado → atendida comum (o morador fala com o visitante)', async () => {
@@ -1345,18 +1373,24 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       expect(m.chamadas[0]).toMatchObject({ estado: 'encerrada', resultado: 'atendida_morador' });
     });
 
-    it('monitor chamado pela IA também entra; portaria e central não entram na ia', async () => {
-      const banco = comIa();
-      banco.monitores.push({ id: 5, id_condominio: 1, id_apartamento: 100, nome: 'Monitor da sala', senha: 'x', ativo: 1 });
-      const m = montar(banco, false);
-      await m.svc.novaChamadaFacial('fac-12', '106');
-      await m.svc.evento(1, { evento: 'toque_esgotado' });
-      m.chamadas[0].ia_chamando_em = new Date(AGORA);
-      await m.svc.evento(1, { evento: 'atendida', papel: 'portaria', uid: 3 });
-      await m.svc.evento(1, { evento: 'atendida', papel: 'central', uid: 21 });
-      expect(m.chamadas[0].estado).toBe('ia');
-      await m.svc.evento(1, { evento: 'atendida', papel: 'monitor', uid: 5 });
-      expect(m.chamadas[0]).toMatchObject({ estado: 'atendida', atendida_por_tipo: 'monitor' });
+    it('em ia o atendida vale para qualquer papel que atende (o voz decide quem entra); o primeiro ganha', async () => {
+      for (const [papel, uid, nome] of [
+        ['monitor', 5, 'Monitor da sala'],
+        ['portaria', 3, 'Carlos Porteiro'],
+        ['central', 21, 'Olga Central'],
+      ] as const) {
+        const banco = comIa();
+        banco.monitores.push({ id: 5, id_condominio: 1, id_apartamento: 100, nome: 'Monitor da sala', senha: 'x', ativo: 1 });
+        const m = montar(banco, false);
+        await m.svc.novaChamadaFacial('fac-12', '106');
+        await m.svc.evento(1, { evento: 'toque_esgotado' });
+        expect(m.chamadas[0].estado).toBe('ia');
+        await m.svc.evento(1, { evento: 'atendida', papel, uid });
+        expect(m.chamadas[0]).toMatchObject({ estado: 'atendida', atendida_por_tipo: papel, atendida_por_id: uid, atendida_por_nome: nome });
+        // O segundo não sobrescreve.
+        await m.svc.evento(1, { evento: 'atendida', papel: 'morador', uid: 7 });
+        expect(m.chamadas[0]).toMatchObject({ atendida_por_tipo: papel, atendida_por_id: uid });
+      }
     });
 
     it('ia_toque_esgotado → push.fim dos moradores chamados e zera ia_chamando_em', async () => {
@@ -1369,8 +1403,6 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       push.fim.mockClear();
       await expect(svc.evento(1, { evento: 'ia_toque_esgotado' })).resolves.toEqual({ ok: true });
       expect(push.fim).not.toHaveBeenCalled();
-      // Depois disso o morador não entra mais.
-      await svc.evento(1, { evento: 'atendida', papel: 'morador', uid: 7 });
       expect(chamadas[0].estado).toBe('ia');
     });
 
@@ -1417,6 +1449,26 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     expect(chamadas[0]).toMatchObject({ estado: 'encerrada', resultado: 'atendida_ia', duracao_s: 95 });
     expect(push.perdida).not.toHaveBeenCalled();
     expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id: 1 });
+  });
+
+  it('atendida que passou pela IA: órfã só depois de 10 min; a que não passou continua com 7 min', async () => {
+    const { svc, chamadas } = montar(comIa(), false);
+    await svc.novaChamadaFacial('fac-12', '106'); // 1: foi para a IA e o morador atendeu
+    await svc.evento(1, { evento: 'toque_esgotado' });
+    await svc.evento(1, { evento: 'atendida', papel: 'morador', uid: 7 });
+    expect(chamadas[0]).toMatchObject({ estado: 'atendida', ia_iniciada_em: new Date(AGORA) });
+    // 2: atendida pelo morador sem passar pela IA (Entrega 1).
+    chamadas.push({ id: 2, id_condominio: 1, tipo: 'facial_unidade', estado: 'atendida', id_apartamento: 100, created_at: new Date(AGORA) });
+
+    svc.agora = () => AGORA + 7 * 60_000 + 1;
+    await expect(svc.fecharOrfas()).resolves.toBe(1);
+    expect(chamadas[1]).toMatchObject({ estado: 'encerrada', resultado: 'falha' });
+    expect(chamadas[0].estado).toBe('atendida');
+    svc.agora = () => AGORA + 10 * 60_000;
+    await expect(svc.fecharOrfas()).resolves.toBe(0);
+    svc.agora = () => AGORA + 10 * 60_000 + 1;
+    await expect(svc.fecharOrfas()).resolves.toBe(1);
+    expect(chamadas[0]).toMatchObject({ estado: 'encerrada', resultado: 'falha' });
   });
 
   it('órfã em ia depois de 7 min → falha', async () => {

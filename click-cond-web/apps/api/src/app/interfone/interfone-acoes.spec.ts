@@ -985,6 +985,50 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
     await expect(m.acoes.atender(id, ANA)).rejects.toMatchObject({ status: 409 });
   });
 
+  it('morador atende no 29º s e a mídia entra depois de a API gravar ia → atendida aceito e abrir funciona', async () => {
+    const m = montar({ online: false, cond: COM_IA });
+    let t = AGORA;
+    m.nucleo.agora = () => t;
+    m.acoes.agora = () => t;
+    const id = await chamadaFacial(m);
+    await m.esperar();
+    t = AGORA + 29_000;
+    await expect(m.acoes.atender(id, ANA)).resolves.toMatchObject({ id });
+    // O toque esgota antes de a mídia da Ana entrar: a API grava ia.
+    t = AGORA + 30_000;
+    await expect(m.nucleo.evento(id, { evento: 'toque_esgotado' })).resolves.toEqual({ proximo: 'ia' });
+    await m.esperar();
+    expect(m.tabelas['interfone_Chamadas'][0].estado).toBe('ia');
+    // O voz deixou a Ana entrar (chegou antes da resposta): vale o atendida.
+    t = AGORA + 30_500;
+    m.realtime.emitirCentral.mockClear();
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 7 });
+    expect(m.tabelas['interfone_Chamadas'][0]).toMatchObject({ estado: 'atendida', atendida_por_tipo: 'morador', atendida_por_id: 7 });
+    expect(m.realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id });
+    t = AGORA + 40_000;
+    await expect(m.acoes.abrir(id, ANA)).resolves.toEqual({ ok: true });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+  });
+
+  it('porteiro atende no fim do toque da portaria e a mídia entra depois de a API gravar ia → atendida aceito e abrir funciona', async () => {
+    const m = montar({ online: true, cond: COM_IA });
+    const id = await chamadaFacial(m);
+    await m.esperar();
+    await expect(m.nucleo.evento(id, { evento: 'toque_esgotado' })).resolves.toEqual({ proximo: 'portaria' });
+    await expect(m.acoes.atender(id, PORTEIRO)).resolves.toMatchObject({ id });
+    await expect(m.nucleo.evento(id, { evento: 'portaria_esgotada' })).resolves.toEqual({ proximo: 'ia' });
+    await m.esperar();
+    expect(m.tabelas['interfone_Chamadas'][0].estado).toBe('ia');
+    m.realtime.emitirCentral.mockClear();
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'portaria', uid: 3 });
+    expect(m.tabelas['interfone_Chamadas'][0]).toMatchObject({ estado: 'atendida', atendida_por_tipo: 'portaria', atendida_por_id: 3 });
+    expect(m.realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id });
+    await expect(m.acoes.abrir(id, PORTEIRO)).resolves.toEqual({ ok: true });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'INTERFONE_ABRIR', autor_id: 3, autor_tipo: 'funcionario_portaria' }),
+    );
+  });
+
   it('recusa em ia antes de a IA chamar não conta (não grava nem avisa)', async () => {
     const { m, id, linha } = await naIa();
     const recusasAntes = linha.recusas;
