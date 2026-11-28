@@ -103,7 +103,8 @@ function apiFalsa(over = {}) {
   return api;
 }
 
-async function montar({ roteiro = {}, api = apiFalsa(), ponte = 'p1', registrar = null, inicio } = {}) {
+// `atendido`: há quantos ms o serviço atendeu o facial quando o agente começa (padrão: o ACK já passou).
+async function montar({ roteiro = {}, api = apiFalsa(), registrar = null, inicio, atendido = 1000, config = {} } = {}) {
   const tempo = tempoFalso(inicio);
   const ari = ariFalso();
   const motor = criarMotorFalso(roteiro);
@@ -119,7 +120,7 @@ async function montar({ roteiro = {}, api = apiFalsa(), ponte = 'p1', registrar 
     temporizador: tempo.temporizador,
     relogio: tempo.relogio,
     log: silencio,
-    config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM' },
+    config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM', ...config },
     registrarCanal: registrar ?? ((canal, aoCair) => {
       if (aoCair) canaisRegistrados.set(canal, aoCair);
       else canaisRegistrados.delete(canal);
@@ -129,7 +130,7 @@ async function montar({ roteiro = {}, api = apiFalsa(), ponte = 'p1', registrar 
   agente.aoTerminar((r) => terminos.push(r));
   agente.aoChamarMorador((t) => chamadasMorador.push(t));
   const t = { tempo, ari, api, motor, midias, agente, canaisRegistrados, terminos, chamadasMorador };
-  t.iniciar = () => agente.iniciar({ idChamada: 42, canalOrigem: 'fac1', ponte });
+  t.iniciar = () => agente.iniciar({ idChamada: 42, canalOrigem: 'fac1', atendidoEm: tempo.relogio() - atendido });
   return t;
 }
 
@@ -146,17 +147,23 @@ async function conversando(op) {
 test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a abertura com o aviso de gravação', async () => {
   const t = await montar();
   const r = await t.iniciar();
-  assert.deepEqual(r, { ok: true, ponte: 'p1' });
+  assert.deepEqual(r, { ok: true, ponte: 'ponte-ia' });
   assert.deepEqual(t.api.de('iaContexto'), [['iaContexto', 42]]);
   const tocar = t.ari.indice('tocar');
   const juntar = t.ari.indice('adicionarNaPonte');
   assert.ok(tocar >= 0 && juntar > tocar, 'som no facial antes de juntar');
   assert.deepEqual(t.ari.ops[tocar], ['tocar', 'fac1', 'sound:prestare/beep']);
   assert.equal(t.ari.de('tocar').length, 1, 'nenhum som de aviso gravado: a IA fala o aviso');
+  assert.deepEqual(t.ari.de('midiaExterna').map(([, o]) => o.canal), ['prestare-ia-u1', 'prestare-ia-ralo-u1']);
   const [, me] = t.ari.de('midiaExterna')[0];
   assert.deepEqual(me, { canal: 'prestare-ia-u1', host: '127.0.0.1:41000', formato: 'ulaw' });
   assert.ok(t.ari.indice('midiaExterna') < juntar);
-  assert.deepEqual(t.ari.ops[juntar], ['adicionarNaPonte', 'p1', ['prestare-ia-u1']], 'só o canal IA entra na ponte existente');
+  // A ponte nasce com a IA e o canal mudo; o facial entra por último (softmix, sem renegociar o facial).
+  assert.deepEqual(t.ari.de('adicionarNaPonte'), [
+    ['adicionarNaPonte', 'ponte-ia', ['prestare-ia-u1', 'prestare-ia-ralo-u1']],
+    ['adicionarNaPonte', 'ponte-ia', ['fac1']],
+  ]);
+  assert.equal(t.agente.canalRalo, 'prestare-ia-ralo-u1');
   // motor aberto com o prompt do contexto, a voz e as 8 ferramentas
   assert.equal(t.motor.modelo, 'amazon.nova-2-5-sonic');
   assert.match(t.motor.opcoes.sistema, /Residencial Boa Vista/);
@@ -172,8 +179,9 @@ test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a ab
   // áudio do facial vai ao motor
   t.midias[0].receber(Buffer.alloc(640));
   assert.equal(t.motor.audios.length, 1);
-  // canal IA registrado no serviço (StasisEnd dele vira erro)
+  // canal IA e canal mudo registrados no serviço (StasisEnd deles vira erro)
   assert.ok(t.canaisRegistrados.has('prestare-ia-u1'));
+  assert.ok(t.canaisRegistrados.has('prestare-ia-ralo-u1'));
 });
 
 test('prompt e abertura usam o relógio do agente (21:30 UTC → 18:30 e boa noite)', async () => {
@@ -183,11 +191,43 @@ test('prompt e abertura usam o relógio do agente (21:30 UTC → 18:30 e boa noi
   assert.match(t.motor.textos[0], /cumprimente com "boa noite"/);
 });
 
-test('sem ponte: cria a ponte com o facial e o canal IA e devolve o id', async () => {
-  const t = await montar({ ponte: null });
+test('nunca monta a ponte de 2 (facial + canal só de áudio): IA e canal mudo primeiro, facial por último', async () => {
+  const t = await montar();
   const r = await t.iniciar();
   assert.deepEqual(r, { ok: true, ponte: 'ponte-ia' });
-  assert.deepEqual(t.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'ponte-ia', ['fac1', 'prestare-ia-u1']]]);
+  assert.equal(t.ari.de('criarPonte').length, 1, 'a ponte é sempre do agente (sem caminho de ponte pronta)');
+  assert.deepEqual(t.ari.de('adicionarNaPonte'), [
+    ['adicionarNaPonte', 'ponte-ia', ['prestare-ia-u1', 'prestare-ia-ralo-u1']],
+    ['adicionarNaPonte', 'ponte-ia', ['fac1']],
+  ]);
+});
+
+test('o facial só entra na ponte 600 ms depois do answer (ACK), contados de quando o serviço atendeu', async () => {
+  const t = await montar({ atendido: 0 });
+  let r = null;
+  t.iniciar().then((x) => { r = x; });
+  await assentar();
+  assert.equal(r, null, 'esperando o ACK');
+  assert.deepEqual(t.ari.de('adicionarNaPonte').map((o) => o[2]), [['prestare-ia-u1', 'prestare-ia-ralo-u1']]);
+  await t.tempo.avancar(500);
+  assert.equal(t.ari.de('adicionarNaPonte').length, 1, 'aos 500 ms o facial ainda não entrou');
+  await t.tempo.avancar(200);
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'ponte-ia', ['fac1']]);
+  assert.equal(r?.ok, true);
+});
+
+test('origem desliga durante a espera do ACK: o facial não entra e a ponte (do agente) é desfeita', async () => {
+  const t = await montar({ atendido: 0 });
+  const abrindo = t.iniciar();
+  await assentar();
+  const fim = t.agente.encerrar('origem');
+  await t.tempo.avancar(1000);
+  assert.deepEqual(await abrindo, { ok: false });
+  await fim;
+  assert.equal(t.ari.de('adicionarNaPonte').length, 1, 'o facial nunca entrou');
+  const destruir = t.ari.indice('destruirPonte');
+  assert.ok(destruir >= 0);
+  assert.ok(t.ari.ops.findIndex((o) => o[0] === 'hangup') > destruir, 'ponte desfeita antes de a IA e o canal mudo caírem');
 });
 
 test('contexto da API falhou → { ok: false } sem abrir mídia nem motor', async () => {
@@ -201,11 +241,11 @@ test('contexto da API falhou → { ok: false } sem abrir mídia nem motor', asyn
 });
 
 test('motor não abriu → { ok: false }, tudo fechado, iaFim com motivo erro e sem aoTerminar', async () => {
-  const t = await montar({ roteiro: { falharInicio: new Error('AccessDeniedException') }, ponte: null });
+  const t = await montar({ roteiro: { falharInicio: new Error('AccessDeniedException') } });
   assert.deepEqual(await t.iniciar(), { ok: false });
   await assentar();
-  assert.equal(t.midias[0].fechada, 1, 'socket UDP fechado');
-  assert.deepEqual(t.ari.de('hangup'), [['hangup', 'prestare-ia-u1', 'normal']], 'canal externalMedia derrubado');
+  assert.deepEqual(t.midias.map((m) => m.fechada), [1, 1], 'sockets UDP fechados (IA e canal mudo)');
+  assert.deepEqual(t.ari.de('hangup').map((o) => o[1]).sort(), ['prestare-ia-ralo-u1', 'prestare-ia-u1'], 'canais externalMedia derrubados');
   assert.equal(t.ari.de('adicionarNaPonte').length, 0, 'IA nunca entrou na ponte');
   assert.equal(t.ari.de('criarPonte').length, 0);
   assert.equal(t.terminos.length, 0);
@@ -424,7 +464,8 @@ test('aos 150 s avisa, aos 180 s encerra com motivo tempo mesmo com o motor trav
   assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
   assert.equal(t.motor.encerrado, 1);
   assert.equal(t.midias[0].fechada, 1);
-  assert.deepEqual(t.ari.de('hangup'), [['hangup', 'prestare-ia-u1', 'normal']]);
+  assert.deepEqual(t.ari.de('hangup'), [['hangup', 'prestare-ia-u1', 'normal'], ['hangup', 'prestare-ia-ralo-u1', 'normal']]);
+  assert.deepEqual(t.ari.de('removerDaPonte'), [['removerDaPonte', 'ponte-ia', ['fac1']]], 'o facial sai antes');
 });
 
 test('180 s espera a fila de áudio esvaziar (teto 5 s) antes de fechar', async () => {
@@ -450,9 +491,32 @@ test('erro do motor no meio → encerrar(erro) → resultado nao_atendida', asyn
   await t.tempo.avancar(100);
   assert.deepEqual(t.terminos, [{ motivo: 'erro', resultado: 'nao_atendida' }]);
   assert.equal(t.midias[0].fechada, 1);
-  assert.equal(t.ari.de('hangup').length, 1);
+  assert.equal(t.ari.de('hangup').length, 2);
   await t.agente.ocioso();
   assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'erro');
+});
+
+test('saída por erro no meio da conversa: o facial sai da ponte antes de a IA e o canal mudo caírem (e antes do aoTerminar)', async () => {
+  const t = await conversando();
+  let opsNoTermino = null;
+  t.agente.aoTerminar(() => { opsNoTermino = t.ari.ops.length; });
+  t.motor.falhar(new Error('ModelStreamErrorException'));
+  await t.tempo.avancar(100);
+  const tirar = t.ari.indice('removerDaPonte');
+  assert.deepEqual(t.ari.ops[tirar], ['removerDaPonte', 'ponte-ia', ['fac1']]);
+  const hangups = t.ari.ops.map((o, i) => (o[0] === 'hangup' ? i : -1)).filter((i) => i >= 0);
+  assert.equal(hangups.length, 2);
+  assert.ok(hangups.every((i) => i > tirar), 'IA e canal mudo só caem com o facial fora da ponte');
+  assert.ok(opsNoTermino > hangups.at(-1), 'o serviço só toca o som de indisponível depois disso');
+  assert.equal(t.ari.de('destruirPonte').length, 0, 'a ponte é do serviço depois do ok');
+  assert.equal(t.ari.de('hangup').filter((h) => h[1] === 'fac1').length, 0);
+});
+
+test('visitante desligou: não tenta tirar o facial da ponte', async () => {
+  const t = await conversando();
+  await t.agente.encerrar('origem');
+  assert.equal(t.ari.de('removerDaPonte').length, 0);
+  assert.equal(t.ari.de('hangup').length, 2);
 });
 
 test('canal IA caiu (StasisEnd) → encerra com erro', async () => {
@@ -460,7 +524,16 @@ test('canal IA caiu (StasisEnd) → encerra com erro', async () => {
   t.canaisRegistrados.get('prestare-ia-u1')();
   await t.tempo.avancar(100);
   assert.deepEqual(t.terminos, [{ motivo: 'erro', resultado: 'nao_atendida' }]);
-  assert.equal(t.ari.de('hangup').length, 0, 'canal já caiu: não derruba de novo');
+  assert.deepEqual(t.ari.de('hangup').map((o) => o[1]), ['prestare-ia-ralo-u1'], 'canal IA já caiu: só o canal mudo é derrubado');
+  assert.equal(t.canaisRegistrados.size, 0);
+});
+
+test('canal mudo de apoio caiu (StasisEnd) → encerra com erro', async () => {
+  const t = await conversando();
+  t.canaisRegistrados.get('prestare-ia-ralo-u1')();
+  await t.tempo.avancar(100);
+  assert.deepEqual(t.terminos, [{ motivo: 'erro', resultado: 'nao_atendida' }]);
+  assert.deepEqual(t.ari.de('hangup').map((o) => o[1]), ['prestare-ia-u1']);
   assert.equal(t.canaisRegistrados.size, 0);
 });
 
@@ -580,7 +653,9 @@ test('moradorAtendeu → aviso, espera a fala, tira o canal IA da ponte e encerr
   assert.equal(t.ari.de('removerDaPonte').length, 0, 'ainda apresentando');
   await t.tempo.avancar(2000);
   await saindo;
-  assert.deepEqual(t.ari.de('removerDaPonte'), [['removerDaPonte', 'p1', ['prestare-ia-u1']]]);
+  // IA e canal mudo saem juntos; o facial fica numa ponte de 2 só com o morador.
+  assert.deepEqual(t.ari.de('removerDaPonte'), [['removerDaPonte', 'ponte-ia', ['prestare-ia-u1', 'prestare-ia-ralo-u1']]]);
+  assert.deepEqual(t.ari.de('hangup').map((o) => o[1]).sort(), ['prestare-ia-ralo-u1', 'prestare-ia-u1']);
   assert.equal(t.motor.encerrado, 1);
   assert.equal(t.midias[0].fechada, 1);
   assert.deepEqual(t.terminos, [{ motivo: 'morador', resultado: 'atendida_ia' }]);
@@ -602,4 +677,19 @@ test('moradorAtendeu com a IA muda: sai no teto de 8 s', async () => {
   await saindo;
   assert.equal(t.ari.de('removerDaPonte').length, 1);
   assert.equal(t.terminos[0].motivo, 'morador');
+});
+
+test('morador na ponte e o motor cai (ou o tempo acaba) no meio da apresentação: o facial fica com o morador', async () => {
+  for (const fim of ['erro', 'tempo']) {
+    const t = await conversando();
+    const saindo = t.agente.moradorAtendeu();
+    await t.tempo.avancar(300);
+    if (fim === 'erro') t.motor.falhar(new Error('stream caiu'));
+    else t.agente.encerrar('tempo');
+    await t.tempo.avancar(1000);
+    await saindo;
+    assert.equal(t.ari.de('removerDaPonte').filter((o) => o[2].includes('fac1')).length, 0, `${fim}: o facial não sai`);
+    assert.equal(t.ari.de('destruirPonte').length, 0, `${fim}: a ponte fica`);
+    assert.deepEqual(t.ari.de('hangup').map((o) => o[1]).sort(), ['prestare-ia-ralo-u1', 'prestare-ia-u1'], `${fim}: IA e canal mudo caem`);
+  }
 });

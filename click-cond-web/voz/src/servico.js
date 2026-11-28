@@ -109,6 +109,7 @@ export function criarServico({
       origem: maquina.canalOrigem,
       monitores: new Map(), // canal -> conta (tocando)
       ponte: null,
+      atendidoEm: null, // quando o facial (origem) foi atendido
       agente: null, // portaria virtual desta chamada (estado ia)
       timers: new Map(),
       atendidos: new Set(),
@@ -201,7 +202,7 @@ export function criarServico({
     rastrear((async () => {
       let r = null;
       try {
-        r = await agente.iniciar({ idChamada: c.id, canalOrigem: c.origem });
+        r = await agente.iniciar({ idChamada: c.id, canalOrigem: c.origem, atendidoEm: c.atendidoEm });
       } catch (e) {
         log.warn(`[chamada ${c.id}] portaria virtual não iniciou: ${e.message}`);
         await agente.encerrar('erro');
@@ -229,6 +230,8 @@ export function criarServico({
     if (c.atendidos.has(canal)) return;
     c.atendidos.add(canal);
     await ari.answer(canal);
+    // A portaria virtual só junta o facial à ponte ESPERA_ACK_MS depois disto (ia/ponte-ia.js).
+    if (canal === c.origem) c.atendidoEm = relogio();
   }
 
   function cancelarTimer(c, nome) {
@@ -273,7 +276,8 @@ export function criarServico({
         await fixarVideo(c);
         return;
       case 'ponte_adicionar':
-        // Morador chamado pela IA entra na ponte em que o facial já está.
+        // Morador chamado pela IA entra na ponte em que o facial já está, ANTES de a IA e o canal mudo
+        // saírem (ia_morador_atendeu vem depois): o facial termina numa ponte de 2 só com o morador.
         if (!c.ponte) throw new Error('a ponte da portaria virtual não existe');
         await ari.adicionarNaPonte(c.ponte, a.canais);
         await fixarVideo(c);
@@ -720,8 +724,8 @@ export function criarServico({
     /**
      * Depois de a ARI reconectar: encerra como falha as chamadas cujos canais
      * (origem, ou o participante numa conversa) não existem mais no Asterisk.
-     * Se só o canal da IA sumiu, o agente encerra com erro (o visitante ouve o
-     * som de indisponível).
+     * Se só o canal da IA (ou o canal mudo de apoio) sumiu, o agente encerra
+     * com erro (o visitante ouve o som de indisponível).
      */
     conferirCanais(existentes, marco = Infinity) {
       let n = 0;
@@ -732,7 +736,7 @@ export function criarServico({
           log.warn(`[chamada ${c.id}] canais sumiram durante a queda da ARI: encerrando como falha`);
           processar(c, c.maquina.falhou());
           n += 1;
-        } else if (c.agente?.ativo() && c.agente.canalIa && !existentes.has(c.agente.canalIa)) {
+        } else if (c.agente?.ativo() && [c.agente.canalIa, c.agente.canalRalo].some((k) => k && !existentes.has(k))) {
           log.warn(`[chamada ${c.id}] canal da portaria virtual sumiu durante a queda da ARI: encerrando o agente`);
           rastrear(c.agente.encerrar('erro'));
           n += 1;

@@ -2,16 +2,20 @@
 // externalMedia (ulaw) e este ao motor de voz, com o prompt e as ferramentas
 // da portaria, e cuida dos limites da conversa:
 //   facial ──ponte── canal prestare-ia-* ──UDP── midia-externa ── motor (Nova Sonic)
+//            └────── canal mudo prestare-ia-ralo-* (só para a ponte ser de mistura)
+// Montagem e saída da ponte (ordem provada na bancada): ponte-ia.js.
 // A IA nunca abre o portão (não há ferramenta para isso) e fala o aviso de
 // gravação na primeira fala. O serviço (servico.js) dono da chamada recebe:
 //   iniciar() → { ok, ponte }   ok false: toca o som de indisponível
 //   aoTerminar({ motivo, resultado })   só depois de um iniciar com ok
 //   aoChamarMorador(toqueS)             a IA chamou o morador (chamar_morador)
+// Quando o agente termina sem morador, o facial já está fora da ponte (o som de
+// indisponível toca nele direto); com o morador, fica na ponte com ele.
 import { randomUUID } from 'node:crypto';
 import { montarPrompt, abertura } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
-import { fixarVideoDoFacial } from './video.js';
+import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 
 const LIMITE_MS = 180_000; // corte duro, independente do motor
 const AVISO_FIM_MS = 150_000;
@@ -59,7 +63,7 @@ export function criarAgente({
   relogio = Date.now,
   log = console,
   config = {},
-  registrarCanal = () => {}, // StasisEnd do canal IA (servico.registrarCanalIa)
+  registrarCanal = () => {}, // StasisEnd dos canais IA e de apoio (servico.registrarCanalIa)
   uuid = randomUUID,
 }) {
   const modelo = config.modelo || 'amazon.nova-2-5-sonic';
@@ -67,6 +71,7 @@ export function criarAgente({
   const sensibilidade = config.sensibilidade || 'MEDIUM';
   const precos = config.precos ?? PRECOS_USD_POR_MILHAO;
   const limites = { ...LIMITES_PADRAO, ...(config.limites ?? {}) };
+  const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
 
   const aoTerminarFns = [];
   const aoChamarMoradorFns = [];
@@ -75,16 +80,14 @@ export function criarAgente({
     iniciado: false,
     idChamada: null,
     canalOrigem: null,
-    ponte: null,
-    criouPonte: false,
+    ponteIa: null, // montagem e saída da ponte (ponte-ia.js)
     canalIa: null,
-    criouCanalIa: false,
-    canalIaCaiu: false,
+    canalRalo: null,
     midia: null,
     motor: null,
     motorAberto: false,
     conversando: false, // iniciar devolveu ok
-    liberado: { motor: false, midia: false, canal: false, ponte: false },
+    liberado: { motor: false, midia: false },
     inicio: null,
     timers: new Set(),
     motivoFim: null,
@@ -314,20 +317,14 @@ export function criarAgente({
       s.liberado.motor = true;
       await comTeto(() => s.motor.encerrar(), TETO_OPERACAO_MS, 'encerrar o motor');
     }
-    if (s.midia && !s.liberado.midia) {
-      s.liberado.midia = true;
-      await comTeto(() => s.midia.fechar(), TETO_OPERACAO_MS, 'fechar a mídia');
-    }
-    if (s.criouCanalIa && !s.liberado.canal) {
-      s.liberado.canal = true;
-      if (!s.canalIaCaiu) await comTeto(() => ari.hangup(s.canalIa, 'normal'), TETO_OPERACAO_MS, 'derrubar o canal IA');
-    }
-    // Ponte criada aqui e a conversa nunca começou: ninguém mais vai usá-la.
-    if (s.criouPonte && !s.conversando && !s.liberado.ponte) {
-      s.liberado.ponte = true;
-      await comTeto(() => ari.destruirPonte(s.ponte), TETO_OPERACAO_MS, 'destruir a ponte');
-    }
-    if (s.canalIa) registrarCanal(s.canalIa, null);
+    if (!s.ponteIa) return;
+    s.liberado.midia = true;
+    // Ordem segura (ponte-ia.js): sem morador, o facial sai da ponte antes de a IA e o canal mudo caírem.
+    // A ponte só é desfeita aqui quando a conversa nunca começou (depois do ok ela é do serviço).
+    await s.ponteIa.liberar({ destruirPonte: !s.conversando, facialCaiu: s.motivoFim === 'origem' });
+    // Canal ainda nascendo segue registrado até a rodada que o derruba.
+    if (s.ponteIa.resolvido('ia')) registrarCanal(s.canalIa, null);
+    if (s.ponteIa.resolvido('ralo')) registrarCanal(s.canalRalo, null);
   }
 
   function montarRelatorio() {
@@ -387,12 +384,16 @@ export function criarAgente({
 
   // ------------------------------------------------------------ interface
 
-  async function iniciar({ idChamada, canalOrigem, ponte = null }) {
+  /**
+   * Abre a conversa. A ponte é sempre criada aqui (IA e canal mudo primeiro, o facial por último):
+   * juntar a IA a uma ponte que já tivesse o facial passaria por uma ponte de 2 (ver ponte-ia.js).
+   * `atendidoEm`: quando o serviço atendeu o facial (o facial só entra ESPERA_ACK_MS depois disso).
+   */
+  async function iniciar({ idChamada, canalOrigem, atendidoEm = null }) {
     if (s.iniciado) throw new Error('agente já iniciado');
     s.iniciado = true;
     s.idChamada = idChamada;
     s.canalOrigem = canalOrigem;
-    s.ponte = ponte;
     s.inicio = relogio();
     tag = `[ia ${idChamada}]`;
 
@@ -411,11 +412,29 @@ export function criarAgente({
     }
 
     s.canalIa = `prestare-ia-${uuid()}`;
-    registrarCanal(s.canalIa, () => {
-      s.canalIaCaiu = true;
-      if (!s.motivoFim) log.warn(`${tag} canal IA caiu`);
-      encerrarInterno('erro');
+    s.canalRalo = `${PREFIXO_RALO}${uuid()}`;
+    s.ponteIa = criarPonteIa({
+      ari,
+      abrirMidia,
+      canalOrigem,
+      canalIa: s.canalIa,
+      canalRalo: s.canalRalo,
+      relogio,
+      temporizador,
+      // A espera do ACK acaba antes se a chamada encerrar.
+      esperarAck: (ms) => esperarAte(() => s.motivoFim != null, ms),
+      esperaAckMs,
+      parar: () => s.motivoFim != null,
+      log,
+      tag,
     });
+    const aoCair = (qual, nome) => () => {
+      s.ponteIa.marcarCaiu(qual);
+      if (!s.motivoFim) log.warn(`${tag} ${nome} caiu`);
+      encerrarInterno('erro');
+    };
+    registrarCanal(s.canalIa, aoCair('ia', 'canal IA'));
+    registrarCanal(s.canalRalo, aoCair('ralo', 'canal de apoio'));
     agendar(() => enviarSistema('Falta meio minuto. Conclua e encerre.'), AVISO_FIM_MS);
     agendar(() => encerrarInterno('tempo'), LIMITE_MS);
 
@@ -429,11 +448,9 @@ export function criarAgente({
     };
 
     try {
-      s.midia = await abrirMidia();
+      await s.ponteIa.abrirCanais();
       if (await cancelada()) return { ok: false };
-      s.criouCanalIa = true;
-      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'ulaw' });
-      if (await cancelada()) return { ok: false };
+      s.midia = s.ponteIa.midia;
 
       s.motor = motorPara(modelo);
       await s.motor.iniciar({
@@ -451,15 +468,8 @@ export function criarAgente({
       s.motorAberto = true;
       if (await cancelada()) return { ok: false };
 
-      await espera; // o som termina antes de a IA entrar na ponte
-      if (s.ponte) {
-        await ari.adicionarNaPonte(s.ponte, [s.canalIa]);
-      } else {
-        s.ponte = await ari.criarPonte();
-        s.criouPonte = true;
-        await ari.adicionarNaPonte(s.ponte, [canalOrigem, s.canalIa]);
-      }
-      await fixarVideoDoFacial(ari, s.ponte, canalOrigem, log);
+      await espera; // o som termina antes de o facial entrar na ponte
+      await s.ponteIa.juntar({ atendidoEm: atendidoEm ?? s.inicio });
       if (await cancelada()) return { ok: false };
     } catch (e) {
       if (!s.motivoFim) log.warn(`${tag} portaria virtual não abriu: ${e.message}`);
@@ -474,7 +484,7 @@ export function criarAgente({
     enviarSistema(abertura(ctx, relogio()));
     agendar(passo, PASSO_MS);
     log.info(`${tag} portaria virtual atendendo (${modelo}, voz ${voz})`);
-    return { ok: true, ponte: s.ponte };
+    return { ok: true, ponte: s.ponteIa.ponte };
   }
 
   /** Aviso da portaria à IA (resposta do pedido, morador não atendeu...). */
@@ -491,9 +501,14 @@ export function criarAgente({
     enviarSistema(t);
   }
 
-  /** Morador atendeu a chamada da IA: ela apresenta a pessoa, sai da ponte e encerra. */
+  /**
+   * Morador atendeu a chamada da IA (o serviço já o juntou à ponte): ela apresenta a pessoa, sai da
+   * ponte com o canal mudo e encerra. Daqui em diante, aconteça o que acontecer, o facial fica na ponte
+   * com o morador (ponte de 2, a do interfone normal).
+   */
   async function moradorAtendeu() {
     if (!s.conversando || s.motivoFim) return;
+    s.ponteIa.moradorEntrou();
     s.aguardandoMorador = false;
     s.despedindo = true; // sem aviso de silêncio enquanto apresenta
     const antes = s.blocosAudio;
@@ -506,7 +521,7 @@ export function criarAgente({
       await s.fim;
       return;
     }
-    await comTeto(() => ari.removerDaPonte(s.ponte, [s.canalIa]), TETO_OPERACAO_MS, 'tirar o canal IA da ponte');
+    await s.ponteIa.sairParaMorador();
     await encerrarInterno('morador');
   }
 
@@ -521,7 +536,8 @@ export function criarAgente({
     /** Resolve quando o fim (inclusive o envio do ia/fim) terminou. */
     ocioso: () => (s.fim ? s.fim.then(() => s.envioFim) : Promise.resolve()),
     get canalIa() { return s.canalIa; },
-    get ponte() { return s.ponte; },
+    get canalRalo() { return s.canalRalo; },
+    get ponte() { return s.ponteIa?.ponte ?? null; },
     ativo: () => s.conversando && !s.motivoFim,
   };
 }
