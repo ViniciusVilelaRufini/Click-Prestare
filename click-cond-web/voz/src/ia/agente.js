@@ -335,6 +335,8 @@ export function criarAgente({
 
   function montarRelatorio() {
     const custo = custoUsd(modelo, s.uso, precos);
+    // O contrato do ia/fim leva número: sem preço o custo vai 0, mas não passa calado (conversa não é grátis).
+    if (custo == null) log.warn(`${tag} modelo ${modelo} sem preço na tabela (VOZ_IA_PRECOS): custo_usd informado como 0`);
     return {
       resumo: s.resumo,
       classificacao: s.classificacao ?? (s.urgente ? 'urgente' : null),

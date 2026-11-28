@@ -104,7 +104,7 @@ function apiFalsa(over = {}) {
 }
 
 // `atendido`: há quantos ms o serviço atendeu o facial quando o agente começa (padrão: o ACK já passou).
-async function montar({ roteiro = {}, api = apiFalsa(), registrar = null, inicio, atendido = 1000, config = {} } = {}) {
+async function montar({ roteiro = {}, api = apiFalsa(), registrar = null, inicio, atendido = 1000, config = {}, log = silencio } = {}) {
   const tempo = tempoFalso(inicio);
   const ari = ariFalso();
   const motor = criarMotorFalso(roteiro);
@@ -119,7 +119,7 @@ async function montar({ roteiro = {}, api = apiFalsa(), registrar = null, inicio
     abrirMidia: async () => { const m = midiaFalsa(tempo.relogio); midias.push(m); return m; },
     temporizador: tempo.temporizador,
     relogio: tempo.relogio,
-    log: silencio,
+    log,
     config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM', ...config },
     registrarCanal: registrar ?? ((canal, aoCair) => {
       if (aoCair) canaisRegistrados.set(canal, aoCair);
@@ -758,4 +758,14 @@ test('teto de abertura configurável; o visitante que desliga durante a abertura
   u.agente.encerrar('origem');
   await u.tempo.avancar(100);
   assert.deepEqual(ru, { ok: false }, 'saiu na hora, sem esperar o motor');
+});
+
+test('modelo sem preço na tabela: custo_usd segue 0 (contrato do ia/fim), com aviso no log', async () => {
+  const linhas = [];
+  const log = { info() {}, warn: (m) => linhas.push(String(m)), error() {} };
+  const t = await conversando({ config: { modelo: 'amazon.nova-sem-preco' }, log });
+  t.motor.usar({ falaEntrada: 1000, falaSaida: 0, textoEntrada: 0, textoSaida: 0 });
+  const r = await t.agente.encerrar('origem');
+  assert.equal(r.metricas.custo_usd, 0);
+  assert.ok(linhas.some((l) => l.includes('amazon.nova-sem-preco') && l.includes('sem preço')), linhas.join('\n'));
 });
