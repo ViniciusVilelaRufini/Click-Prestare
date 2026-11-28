@@ -89,6 +89,8 @@ client.on('WebSocketConnected', async () => {
     const marco = servico.marco(); // chamadas criadas durante a consulta não entram
     const n = servico.conferirCanais(await ari.canaisExistentes(), marco);
     if (n) log.warn(`[ari] ${n} chamada(s) encerrada(s) como falha depois da reconexão`);
+    // Canais da IA cujo hangup se perdeu na queda (ou que nasceram depois do fim da conversa).
+    await servico.derrubarCanaisIaOrfaos(await ari.canaisNoStasis());
   } catch (e) {
     log.warn(`[ari] não conferi os canais depois da reconexão: ${e.message}`);
   }
