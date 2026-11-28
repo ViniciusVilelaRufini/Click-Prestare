@@ -432,7 +432,7 @@ export function criarAgente({
       s.midia = await abrirMidia();
       if (await cancelada()) return { ok: false };
       s.criouCanalIa = true;
-      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: 'slin16' });
+      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'slin16' });
       if (await cancelada()) return { ok: false };
 
       s.motor = motorPara(modelo);
