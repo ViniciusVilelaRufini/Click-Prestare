@@ -693,3 +693,32 @@ test('morador na ponte e o motor cai (ou o tempo acaba) no meio da apresentaçã
     assert.deepEqual(t.ari.de('hangup').map((o) => o[1]).sort(), ['prestare-ia-ralo-u1', 'prestare-ia-u1'], `${fim}: IA e canal mudo caem`);
   }
 });
+
+// ------------------------------------------------- canais que nascem depois do fim (I3)
+
+for (const qual of ['prestare-ia-u1', 'prestare-ia-ralo-u1']) {
+  test(`fim durante o externalMedia de ${qual}: o canal que nasce depois é derrubado e nada fica órfão`, async () => {
+    const t = await montar();
+    let soltar;
+    const original = t.ari.midiaExterna;
+    t.ari.midiaExterna = async (o) => {
+      await original(o);
+      if (o.canal === qual) await new Promise((r) => { soltar = r; });
+    };
+    const abrindo = t.iniciar();
+    await assentar();
+    assert.equal(typeof soltar, 'function', 'parou no externalMedia');
+    const fim = t.agente.encerrar('origem');
+    await t.tempo.avancar(10);
+    await fim;
+    assert.equal(t.ari.de('hangup').filter((h) => h[1] === qual).length, 0, 'ainda não existe: não conta como derrubado');
+    assert.ok(t.canaisRegistrados.has(qual), 'segue registrado até ser derrubado');
+    soltar(); // o canal nasce agora
+    assert.deepEqual(await abrindo, { ok: false });
+    await assentar();
+    assert.equal(t.ari.de('hangup').filter((h) => h[1] === qual).length, 1, 'derrubado depois de nascer');
+    assert.equal(t.canaisRegistrados.size, 0);
+    assert.equal(t.motor.opcoes, null, 'o motor nem abriu');
+    assert.ok(t.midias.every((m) => m.fechada === 1));
+  });
+}

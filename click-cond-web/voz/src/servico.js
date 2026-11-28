@@ -24,6 +24,7 @@ const TIPOS_FACIAL = new Set(['facial_unidade', 'facial_portaria']);
 const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria']);
 const TOQUES = ['toque', 'toque_portaria', 'toque_morador_ia', 'ia_fim'];
 const MAX_AVISO_IA = 300;
+const PREFIXO_IA = 'prestare-ia-'; // canais externalMedia da IA e de apoio (prova e agente)
 
 const MENSAGEM_POR_MOTIVO = {
   nao_encontrado: 'apto-nao-encontrado',
@@ -579,8 +580,13 @@ export function criarServico({
   }
 
   function aoIniciar({ canal, args }) {
-    // Canal externalMedia da IA: quem o criou (prova/agente) cuida dele.
-    if (String(canal).startsWith('prestare-ia-')) return undefined;
+    // Canal externalMedia da IA: quem o criou (prova/agente) cuida dele. Sem dono (nasceu depois de a
+    // conversa acabar, ou de uma execução anterior), ninguém derrubaria: derruba aqui.
+    if (String(canal).startsWith(PREFIXO_IA)) {
+      if (canaisIa.has(canal)) return undefined;
+      log.warn(`[ia] canal ${canal} sem dono entrou no Stasis: derrubando`);
+      return desligar(canal);
+    }
     const [tipo, a, b] = args ?? [];
     if (tipo === 'facial') return facial(canal, a, b);
     if (tipo === 'entrar') return entrar(canal, a);
@@ -743,6 +749,17 @@ export function criarServico({
         }
       }
       return n;
+    },
+
+    /**
+     * Depois de a ARI reconectar: canais da IA (prestare-ia-*) que estão no Stasis sem dono (o hangup
+     * falhou durante a queda, ou nasceram depois do fim) são derrubados. Devolve quantos.
+     */
+    async derrubarCanaisIaOrfaos(canaisNoStasis) {
+      const orfaos = [...canaisNoStasis].filter((k) => String(k).startsWith(PREFIXO_IA) && !canaisIa.has(k));
+      for (const canal of orfaos) log.warn(`[ia] canal ${canal} sem dono depois da reconexão: derrubando`);
+      await Promise.all(orfaos.map((canal) => desligar(canal)));
+      return orfaos.length;
     },
 
     /** Espera todo o trabalho assíncrono em curso (testes e desligamento). */

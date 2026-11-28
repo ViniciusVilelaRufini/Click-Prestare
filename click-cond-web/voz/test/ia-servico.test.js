@@ -637,3 +637,29 @@ test('a espera do ACK conta do answer do facial: contexto lento da API não soma
   await t.tempo.avancar(1000);
   await t.servico.ocioso();
 });
+
+test('rede de segurança: canal prestare-ia-* sem dono que entra no Stasis é derrubado', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.ari.iniciar('prestare-ia-orfao', []);
+  await assentar();
+  assert.deepEqual(t.ari.de('hangup').filter((o) => o[1] === 'prestare-ia-orfao').length, 1);
+  assert.ok(t.log.linhas.some(([n, l]) => n === 'warn' && l.includes('prestare-ia-orfao')));
+  assert.equal(t.servico.ativasIa(), 1, 'a conversa em curso segue');
+  assert.equal(t.ari.de('hangup').filter((o) => o[1] === 'prestare-ia-u1').length, 0);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('depois da reconexão da ARI: canais prestare-ia-* do Stasis sem dono são derrubados, os da conversa ficam', async () => {
+  const t = montar();
+  await ateIa(t);
+  const n = await t.servico.derrubarCanaisIaOrfaos(['fac1', 'prestare-ia-u1', 'prestare-ia-ralo-u2', 'prestare-ia-velho', 'prestare-ia-ralo-velho']);
+  assert.equal(n, 2);
+  assert.deepEqual(t.ari.desligados().filter((c) => c.startsWith('prestare-ia-')).sort(), ['prestare-ia-ralo-velho', 'prestare-ia-velho']);
+  assert.equal(t.servico.ativasIa(), 1);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
