@@ -234,6 +234,10 @@ Objetivo: numa chamada de teste do facial do Boa Vista, ligar o canal ao Nova So
 
 ---
 
+### Decisão do dono (28/11 noite) que altera as Tasks 4–6 e 9
+
+A IA cadastra o visitante para o morador: coleta nome completo (obrigatório), documento (opcional, confirmado em voz), motivo/empresa e tipo; foto da câmera do facial. **Autorizar** no pedido = abre o portão uma vez (`abrirPorPedido`) **e** cria `Pessoas` + `Visitas` na unidade (janela agora → 23:59 de Brasília, `liberado=1`, `auth_status='autorizado'`, `user` = morador que autorizou, categoria/origem "portaria virtual", foto → cadastro facial pelo fluxo já existente de visitantes). Pessoa reaproveitada pelo documento quando houver (`uq_pes_cond_doc`). Negar/expirar → nada criado. Tasks 4 (colunas do pedido: documento, empresa, cadastrar), 6 (`avisar_morador` recebe os dados; `situacao_do_pedido` diz se cadastrou) e 9/app (texto "libera a entrada e cadastra o visitante até o fim do dia") seguem isso. Testes: autorizar cria exatamente 1 pessoa/visita com janela até 23:59 e não abre de novo; negar não cria; documento repetido reaproveita a pessoa; dados de morador nunca voltam à IA.
+
 ### Task 4: Banco — SQL aditivo e Prisma
 
 **Files:**
