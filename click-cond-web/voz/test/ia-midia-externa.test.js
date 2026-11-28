@@ -43,12 +43,28 @@ function relogioEAgenda(inicio = 1_000_000) {
 
 const pacoteDoAsterisk = (pcmBE, seq = 1) => montarRtp({ pt: 118, seq, ts: seq * 320, ssrc: 999, carga: pcmBE });
 
-async function montar() {
+// Estes casos exercitam o caminho slin16 (L16 big-endian, payload dinâmico); o padrão é ulaw.
+async function montar({ formato = 'slin16' } = {}) {
+  const dgram = dgramFalso();
+  const t = relogioEAgenda();
+  const midia = await abrirMidiaExterna({ dgram, relogio: t.relogio, agendar: t.agendar, formato });
+  return { dgram, socket: dgram.sockets[0], midia, ...t };
+}
+
+test('sem formato, a mídia fala PCMU (ulaw, payload 0), como em produção', async () => {
   const dgram = dgramFalso();
   const t = relogioEAgenda();
   const midia = await abrirMidiaExterna({ dgram, relogio: t.relogio, agendar: t.agendar });
-  return { dgram, socket: dgram.sockets[0], midia, ...t };
-}
+  assert.equal(midia.formato, 'ulaw');
+  const socket = dgram.sockets[0];
+  socket.receber(montarRtp({ pt: 0, seq: 1, ts: 160, ssrc: 9, carga: Buffer.alloc(160, 0xff) }));
+  midia.tocar(Buffer.alloc(QUADRO_BYTES));
+  t.passo();
+  const p = lerRtp(socket.enviados[0].buf);
+  assert.equal(p.pt, 0);
+  assert.equal(p.carga.length, 160);
+  await midia.fechar();
+});
 
 test('abre o socket UDP em 127.0.0.1 numa porta livre', async () => {
   const { socket, midia } = await montar();

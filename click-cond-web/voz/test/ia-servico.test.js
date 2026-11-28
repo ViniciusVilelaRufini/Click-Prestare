@@ -51,6 +51,7 @@ function midiaFalsa(relogio) {
   let filaAte = 0;
   const m = {
     porta: 41000,
+    formato: 'ulaw',
     fechada: 0,
     aoAudio() {},
     tocar(pcm) { filaAte = Math.max(relogio(), filaAte) + pcm.length / 32; },

@@ -76,6 +76,7 @@ function motorFalso(modelo) {
 function midiaFalsa() {
   const m = {
     porta: 41234,
+    formato: 'ulaw',
     tocados: [],
     limpezas: 0,
     fechada: 0,
@@ -179,7 +180,7 @@ test('conta fora da lista ou número fora da lista seguem para a API', async () 
   }
 });
 
-test('conta e número da lista: atende, externalMedia slin16, ponte com os dois, motor do modelo do número, sem API', async () => {
+test('conta e número da lista: atende, externalMedia ulaw, ponte com os dois, motor do modelo do número, sem API', async () => {
   const t = await atendida('fac-12', '9991');
   assert.equal(t.api.chamadas.length, 0, 'nunca chama api.novaChamada');
   assert.deepEqual(t.ari.de('answer'), [['answer', 'fac1']]);
@@ -187,8 +188,8 @@ test('conta e número da lista: atende, externalMedia slin16, ponte com os dois,
   const ordem = t.ari.ops.map((o) => o[0]).filter((n) => ['answer', 'esperarAck', 'midiaExterna'].includes(n));
   assert.deepEqual(ordem, ['answer', 'esperarAck', 'midiaExterna', 'midiaExterna']);
   assert.deepEqual(t.ari.de('midiaExterna'), [
-    ['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'slin16' }],
-    ['midiaExterna', { canal: 'prestare-ia-ralo-abc', host: t.ari.de('midiaExterna')[1][1].host, formato: 'slin16' }],
+    ['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'ulaw' }],
+    ['midiaExterna', { canal: 'prestare-ia-ralo-abc', host: t.ari.de('midiaExterna')[1][1].host, formato: 'ulaw' }],
   ]);
   // Ponte nasce com a IA e o canal mudo; o facial entra por último (nunca numa ponte direta de 2 só-áudio).
   assert.deepEqual(t.ari.de('adicionarNaPonte'), [

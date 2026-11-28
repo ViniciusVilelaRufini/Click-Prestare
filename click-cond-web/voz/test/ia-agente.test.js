@@ -43,6 +43,7 @@ function midiaFalsa(relogio) {
   let filaAte = 0;
   const m = {
     porta: 41000,
+    formato: 'ulaw',
     fechada: 0,
     limpezas: 0,
     receber: null,
@@ -153,7 +154,7 @@ test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a ab
   assert.deepEqual(t.ari.ops[tocar], ['tocar', 'fac1', 'sound:prestare/beep']);
   assert.equal(t.ari.de('tocar').length, 1, 'nenhum som de aviso gravado: a IA fala o aviso');
   const [, me] = t.ari.de('midiaExterna')[0];
-  assert.deepEqual(me, { canal: 'prestare-ia-u1', host: '127.0.0.1:41000', formato: 'slin16' });
+  assert.deepEqual(me, { canal: 'prestare-ia-u1', host: '127.0.0.1:41000', formato: 'ulaw' });
   assert.ok(t.ari.indice('midiaExterna') < juntar);
   assert.deepEqual(t.ari.ops[juntar], ['adicionarNaPonte', 'p1', ['prestare-ia-u1']], 'só o canal IA entra na ponte existente');
   // motor aberto com o prompt do contexto, a voz e as 8 ferramentas

@@ -1,5 +1,5 @@
 // Agente da portaria virtual: um por chamada. Liga o canal do facial a um canal
-// externalMedia (slin16) e este ao motor de voz, com o prompt e as ferramentas
+// externalMedia (ulaw) e este ao motor de voz, com o prompt e as ferramentas
 // da portaria, e cuida dos limites da conversa:
 //   facial ──ponte── canal prestare-ia-* ──UDP── midia-externa ── motor (Nova Sonic)
 // A IA nunca abre o portão (não há ferramenta para isso) e fala o aviso de
@@ -432,7 +432,7 @@ export function criarAgente({
       s.midia = await abrirMidia();
       if (await cancelada()) return { ok: false };
       s.criouCanalIa = true;
-      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'slin16' });
+      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'ulaw' });
       if (await cancelada()) return { ok: false };
 
       s.motor = motorPara(modelo);

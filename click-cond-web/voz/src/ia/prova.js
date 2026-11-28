@@ -1,6 +1,6 @@
 // Prova de voz da portaria virtual (Task 1, gate do dono): o facial de teste
 // disca um número da lista e, em vez de ir à API, conversa com o Nova Sonic.
-//   facial ──ponte mixing,proxy_media── canal externalMedia slin16 ──UDP── midia-externa ── motor
+//   facial ──ponte mixing,proxy_media── canal externalMedia ulaw ──UDP── midia-externa ── motor
 // Desligada por padrão: só liga com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.
 // A transcrição só vai ao log (nada vai ao banco).
 import { randomUUID } from 'node:crypto';
@@ -139,7 +139,7 @@ export function criarProva({
       s.midia = await abrirMidia();
       if (await cancelada()) return;
       s.criouCanalIa = true;
-      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'slin16' });
+      await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: s.midia.formato ?? 'ulaw' });
       if (await cancelada()) return;
       // O facial não pode ficar numa ponte de 2 com um canal só de áudio: o Asterisk usa a ponte direta
       // (simple_bridge), que iguala as mídias e pede ao facial para tirar o vídeo; o facial aceita mas para de
@@ -148,7 +148,7 @@ export function criarProva({
       s.midiaRalo = await abrirMidia();
       if (await cancelada()) return;
       s.criouCanalRalo = true;
-      await ari.midiaExterna({ canal: s.canalRalo, host: `127.0.0.1:${s.midiaRalo.porta}`, formato: s.midiaRalo.formato ?? 'slin16' });
+      await ari.midiaExterna({ canal: s.canalRalo, host: `127.0.0.1:${s.midiaRalo.porta}`, formato: s.midiaRalo.formato ?? 'ulaw' });
       if (await cancelada()) return;
       s.ponte = await ari.criarPonte();
       await ari.adicionarNaPonte(s.ponte, [s.canalIa, s.canalRalo]);
