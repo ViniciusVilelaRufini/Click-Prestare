@@ -184,9 +184,16 @@ test('conta e número da lista: atende, externalMedia slin16, ponte com os dois,
   assert.equal(t.api.chamadas.length, 0, 'nunca chama api.novaChamada');
   assert.deepEqual(t.ari.de('answer'), [['answer', 'fac1']]);
   const ordem = t.ari.ops.map((o) => o[0]).filter((n) => ['answer', 'esperarAck', 'midiaExterna'].includes(n));
-  assert.deepEqual(ordem, ['answer', 'esperarAck', 'midiaExterna']);
-  assert.deepEqual(t.ari.de('midiaExterna'), [['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'slin16' }]]);
-  assert.deepEqual(t.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'prestare-ia-prova-abc']]]);
+  assert.deepEqual(ordem, ['answer', 'esperarAck', 'midiaExterna', 'midiaExterna']);
+  assert.deepEqual(t.ari.de('midiaExterna'), [
+    ['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'slin16' }],
+    ['midiaExterna', { canal: 'prestare-ia-ralo-abc', host: t.ari.de('midiaExterna')[1][1].host, formato: 'slin16' }],
+  ]);
+  // Ponte nasce com a IA e o canal mudo; o facial entra por último (nunca numa ponte direta de 2 só-áudio).
+  assert.deepEqual(t.ari.de('adicionarNaPonte'), [
+    ['adicionarNaPonte', 'p1', ['prestare-ia-prova-abc', 'prestare-ia-ralo-abc']],
+    ['adicionarNaPonte', 'p1', ['fac1']],
+  ]);
   assert.deepEqual(t.ari.de('definirVideo'), [['definirVideo', 'p1', 'fac1']]);
   assert.equal(t.motores.length, 1);
   const m = t.motores[0];
@@ -237,6 +244,7 @@ test('visitante desliga: motor encerrado, mídia fechada, canal IA derrubado', a
   assert.equal(t.motores[0].encerrado, 1);
   assert.equal(t.midias[0].fechada, 1);
   assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-prova-abc'));
+  assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-ralo-abc'), 'canal mudo de apoio também cai');
   assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
   assert.equal(t.prova.ativas(), 0);
   assert.equal(t.temporizador.ativos.size, 0, 'teto de 180 s cancelado');

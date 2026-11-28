@@ -99,6 +99,11 @@ export function criarProva({
       canal,
       modelo,
       canalIa: `prestare-ia-prova-${uuid()}`,
+      // Canal mudo de apoio (ver montagem da ponte): nunca toca nada, só existe para a ponte ser de mistura.
+      canalRalo: `prestare-ia-ralo-${uuid()}`,
+      midiaRalo: null,
+      criouCanalRalo: false,
+      canalRaloCaiu: false,
       inicio: relogio(),
       midia: null,
       motor: null,
@@ -120,6 +125,7 @@ export function criarProva({
     // Registra antes de qualquer espera: o visitante pode desligar a qualquer momento.
     registrarCanal(canal, () => { s.visitanteCaiu = true; encerrar(s, 'visitante desligou'); });
     registrarCanal(s.canalIa, () => { s.canalIaCaiu = true; encerrar(s, 'canal da IA caiu'); });
+    registrarCanal(s.canalRalo, () => { s.canalRaloCaiu = true; encerrar(s, 'canal de apoio caiu'); });
     s.teto = temporizador.agendar(() => { s.teto = null; encerrar(s, 'limite de 180 s'); }, LIMITE_MS);
 
     // Se encerrou no meio da montagem, desfaz o que foi criado depois do encerramento.
@@ -139,8 +145,18 @@ export function criarProva({
       s.criouCanalIa = true;
       await ari.midiaExterna({ canal: s.canalIa, host: `127.0.0.1:${s.midia.porta}`, formato: 'slin16' });
       if (await cancelada()) return;
+      // O facial não pode ficar numa ponte de 2 com um canal só de áudio: o Asterisk usa a ponte direta
+      // (simple_bridge), que iguala as mídias e pede ao facial para tirar o vídeo; o facial aceita mas para de
+      // tocar o áudio que chega (bancada de 28/11: 0 pacote ao facial; com 3 participantes, softmix, sai áudio).
+      // Por isso a ponte nasce com a IA e um canal mudo de apoio, e o facial entra por último, já na mistura.
+      s.midiaRalo = await abrirMidia();
+      if (await cancelada()) return;
+      s.criouCanalRalo = true;
+      await ari.midiaExterna({ canal: s.canalRalo, host: `127.0.0.1:${s.midiaRalo.porta}`, formato: 'slin16' });
+      if (await cancelada()) return;
       s.ponte = await ari.criarPonte();
-      await ari.adicionarNaPonte(s.ponte, [canal, s.canalIa]);
+      await ari.adicionarNaPonte(s.ponte, [s.canalIa, s.canalRalo]);
+      await ari.adicionarNaPonte(s.ponte, [canal]);
       await fixarVideoDoFacial(ari, s.ponte, canal, log);
       if (await cancelada()) return;
 
@@ -195,9 +211,11 @@ export function criarProva({
       log.info(`[ia-prova] encerrando ${s.canal}: ${motivo}`);
       if (s.motor) await Promise.resolve().then(() => s.motor.encerrar()).catch((e) => log.warn(`[ia-prova] motor não encerrou: ${e.message}`));
       if (s.midia) await Promise.resolve().then(() => s.midia.fechar()).catch(() => {});
+      if (s.midiaRalo) await Promise.resolve().then(() => s.midiaRalo.fechar()).catch(() => {});
       const desligar = (c) => Promise.resolve().then(() => ari.hangup(c, 'normal')).catch(() => {});
       await Promise.all([
         s.canalIaCaiu || !s.criouCanalIa ? null : desligar(s.canalIa),
+        s.canalRaloCaiu || !s.criouCanalRalo ? null : desligar(s.canalRalo),
         s.visitanteCaiu ? null : desligar(s.canal),
       ]);
       if (s.ponte) await Promise.resolve().then(() => ari.destruirPonte(s.ponte)).catch(() => {});
@@ -205,6 +223,7 @@ export function criarProva({
       // Os StasisEnd que ainda vierem destes canais não têm mais dono.
       registrarCanal(s.canal, null);
       registrarCanal(s.canalIa, null);
+      registrarCanal(s.canalRalo, null);
       registrarFim(s);
     })();
     return s.fim;
@@ -213,7 +232,9 @@ export function criarProva({
   async function desfazerSobras(s) {
     if (s.motor) await Promise.resolve().then(() => s.motor.encerrar()).catch(() => {});
     if (s.midia) await Promise.resolve().then(() => s.midia.fechar()).catch(() => {});
+    if (s.midiaRalo) await Promise.resolve().then(() => s.midiaRalo.fechar()).catch(() => {});
     if (s.criouCanalIa && !s.canalIaCaiu) await Promise.resolve().then(() => ari.hangup(s.canalIa, 'normal')).catch(() => {});
+    if (s.criouCanalRalo && !s.canalRaloCaiu) await Promise.resolve().then(() => ari.hangup(s.canalRalo, 'normal')).catch(() => {});
     if (s.ponte) await Promise.resolve().then(() => ari.destruirPonte(s.ponte)).catch(() => {});
   }
 
