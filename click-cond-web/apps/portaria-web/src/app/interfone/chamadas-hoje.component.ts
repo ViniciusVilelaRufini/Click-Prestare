@@ -5,7 +5,7 @@ import { Subject, catchError, of, switchMap } from 'rxjs';
 import { ChamadaHoje, InterfoneApi } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
 import { FotoChamadaComponent } from './foto-chamada.component';
-import { FiltroChamadas, GrupoResultado, contar, filtrar, grupo, limitesData, rotuloCurto, rotuloTipo, rotuloUnidade } from './interfone-lista';
+import { FiltroChamadas, GrupoResultado, contar, filtrar, grupo, limitesDoDia, rotuloCurto, rotuloTipo, rotuloUnidade } from './interfone-lista';
 
 export { rotuloResultado } from './interfone-lista';
 
@@ -169,10 +169,8 @@ export class ChamadasHojeComponent {
       });
   }
 
-  /** Recalculado a cada uso: a página pode ficar aberta depois da meia-noite. */
-  limites(): { min: string; max: string } {
-    return limitesData(new Date());
-  }
+  /** Segue o `diaHoje` do store: na meia-noite o máximo do seletor passa para o dia novo sozinho. */
+  readonly limites = computed(() => limitesDoDia(this.store.diaHoje()));
 
   trocarData(campo: HTMLInputElement): void {
     const valor = campo.value;

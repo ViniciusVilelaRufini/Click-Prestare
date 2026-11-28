@@ -35,6 +35,7 @@ const HOJE: ChamadaHoje[] = [
 function montar(api: Partial<Record<'dia', jest.Mock>> = {}) {
   const store = {
     hoje: signal<ChamadaHoje[]>(HOJE),
+    diaHoje: signal('2026-11-28'),
     tocando: signal<unknown[]>([]),
     emChamada: signal<unknown>(null),
     discando: signal(false),
@@ -171,6 +172,16 @@ describe('ChamadasHojeComponent', () => {
     f.detectChanges();
     expect(el.querySelector('[data-teste="faixa-dia"]')).toBeNull();
     expect(linhas()).toHaveLength(3);
+  });
+
+  it('virada do dia (diaHoje do store) move os limites do seletor sem recarregar a tela', () => {
+    const { f, el, store } = montar();
+    store.diaHoje.set('2026-11-29');
+    f.detectChanges();
+    const input = el.querySelector('input[type="date"]') as HTMLInputElement;
+    expect(input.max).toBe('2026-11-29');
+    expect(input.min).toBe('2026-10-30');
+    expect(input.value).toBe('2026-11-29');
   });
 
   it('dia fora do limite volta para hoje sem chamar a API; falha na API mostra aviso', () => {

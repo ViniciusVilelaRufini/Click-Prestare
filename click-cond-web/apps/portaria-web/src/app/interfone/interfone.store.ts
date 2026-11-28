@@ -7,6 +7,7 @@ import { RealtimeService } from '../shared/realtime.service';
 import { ChamadaHoje, DadosEntrada, EventoChamada, InterfoneApi, TipoChamada, temPortao } from './interfone.api';
 import { CAUSA_MICROFONE, EstadoSessao, FimSessao, SessaoVoz, SipVoz } from './sip-voz';
 import { ToqueInterfone } from './toque';
+import { dataBrasilia } from './interfone-lista';
 
 /** Chamada no painel do porteiro. `saindo` = foi a portaria que ligou (para a unidade). */
 export interface ChamadaConsole extends EventoChamada {
@@ -24,6 +25,8 @@ const NOVA_TENTATIVA_MS = 60_000;
 const TETO_TOQUE_MS = 130_000;
 /** Chamada que tocou há menos que isto nunca é derrubada pela lista do dia (a lista pode ser mais velha que o evento). */
 const PROTECAO_EVENTO_MS = 5_000;
+/** De quanto em quanto tempo confere a virada do dia (meia-noite em Brasília). */
+const VIRADA_MS = 60_000;
 
 /** Mensagens dos 409 com `motivo` (contrato da API). */
 const MOTIVOS: Record<string, string> = {
@@ -80,6 +83,8 @@ export class InterfoneStore {
   readonly emChamada = signal<ChamadaConsole | null>(null);
   readonly estado = signal<EstadoSessao | null>(null);
   readonly hoje = signal<ChamadaHoje[]>([]);
+  /** Hoje no calendário de Brasília (AAAA-MM-DD); muda sozinho na meia-noite com a tela aberta. */
+  readonly diaHoje = signal(dataBrasilia(new Date()));
   readonly mudo = signal(false);
   readonly abrindo = signal(false);
   /** id da chamada com o ATENDER em andamento (pedido à API). */
@@ -123,6 +128,9 @@ export class InterfoneStore {
   private timerAviso: ReturnType<typeof setTimeout> | null = null;
   private timerCarencia: ReturnType<typeof setTimeout> | null = null;
   private timerReconferir: ReturnType<typeof setTimeout> | null = null;
+  private timerVirada: ReturnType<typeof setInterval> | null = null;
+  /** Dia (Brasília) da última lista do dia carregada; diferente de hoje = recarregar. */
+  private diaDaLista: string | null = null;
   /** Teto local por chamada tocando (id → timer). */
   private readonly tetos = new Map<number, ReturnType<typeof setTimeout>>();
   /** Hora (ms) do último `interfone:chamada` de cada chamada tocando. */
@@ -136,10 +144,13 @@ export class InterfoneStore {
   iniciar(): void {
     if (this.iniciado || !this.souPortaria()) return;
     this.iniciado = true;
+    const dia = dataBrasilia(new Date());
     this.api.hoje().subscribe({
       next: (lista) => {
         if (!this.iniciado) return;
         this.hoje.set(Array.isArray(lista) ? lista : []);
+        this.diaDaLista = dia;
+        this.diaHoje.set(dia);
         this.ativar();
       },
       error: (e: HttpErrorResponse) => {
@@ -159,6 +170,9 @@ export class InterfoneStore {
     this.cancelamentos = [];
     for (const t of [this.timerAviso, this.timerCarencia, this.timerReconferir]) if (t) clearTimeout(t);
     this.timerAviso = this.timerCarencia = this.timerReconferir = null;
+    if (this.timerVirada) clearInterval(this.timerVirada);
+    this.timerVirada = null;
+    this.diaDaLista = null;
     const estavaAtivo = this.iniciado;
     this.iniciado = false;
     this.ativo.set(false);
@@ -292,10 +306,13 @@ export class InterfoneStore {
     if (!this.ativo()) return;
     // Foto do momento do disparo: só essas chamadas podem ser reconciliadas com a resposta.
     const disparo = Date.now();
+    const dia = dataBrasilia(new Date(disparo));
     const tocavam = new Set(this.tocando().map((c) => c.id));
     this.api.hoje().subscribe({
       next: (lista) => {
+        if (!this.ativo()) return;
         this.hoje.set(Array.isArray(lista) ? lista : []);
+        this.diaDaLista = dia;
         this.reconciliarToque(tocavam, disparo);
       },
       error: () => undefined,
@@ -314,8 +331,23 @@ export class InterfoneStore {
     );
     this.carenciaConexao.set(true);
     this.timerCarencia = setTimeout(() => this.carenciaConexao.set(false), CARENCIA_CONEXAO_MS);
+    this.timerVirada = setInterval(() => this.conferirVirada(), VIRADA_MS);
     this.verificarMicrofone();
     this.toque.preparar();
+  }
+
+  /**
+   * Meia-noite em Brasília com a tela aberta: a lista de ontem sai na hora (não passa por "hoje") e a de hoje é
+   * pedida de novo a cada minuto até carregar. Intervalo, não um timer até a meia-noite: o navegador atrasa timers
+   * de aba em segundo plano e o computador pode dormir.
+   */
+  private conferirVirada(): void {
+    const dia = dataBrasilia(new Date());
+    if (dia !== this.diaHoje()) {
+      this.diaHoje.set(dia);
+      this.hoje.set([]);
+    }
+    if (this.diaDaLista !== dia) this.recarregarHoje();
   }
 
   private agendarReconferir(ms: number): void {

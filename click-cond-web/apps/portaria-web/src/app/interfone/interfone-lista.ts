@@ -113,7 +113,11 @@ export function dataBrasilia(d: Date): string {
 
 /** Limites do seletor de data: hoje (Brasília) até DIAS_ANTERIORES atrás. */
 export function limitesData(agora: Date): { min: string; max: string } {
-  const max = dataBrasilia(agora);
+  return limitesDoDia(dataBrasilia(agora));
+}
+
+/** Limites do seletor a partir de hoje já em AAAA-MM-DD (o `diaHoje` do store). */
+export function limitesDoDia(max: string): { min: string; max: string } {
   const [a, m, d] = max.split('-').map(Number);
   const min = new Date(Date.UTC(a, m - 1, d - DIAS_ANTERIORES)).toISOString().slice(0, 10);
   return { min, max };

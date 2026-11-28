@@ -547,6 +547,36 @@ describe('InterfoneStore', () => {
     });
   });
 
+  it('virada do dia em Brasília: recarrega a lista, zera a de ontem e tenta de novo se a API falhar', () => {
+    jest.useFakeTimers();
+    try {
+      jest.setSystemTime(new Date('2026-11-29T02:58:30Z')); // 23:58:30 em Brasília
+      montar();
+      store.iniciar();
+      expect(store.diaHoje()).toBe('2026-11-28');
+      expect(api.hoje).toHaveBeenCalledTimes(1);
+
+      jest.advanceTimersByTime(60_000); // 23:59:30: mesmo dia, nada
+      expect(api.hoje).toHaveBeenCalledTimes(1);
+
+      api.hoje.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+      jest.advanceTimersByTime(60_000); // 00:00:30 do dia 29
+      expect(store.diaHoje()).toBe('2026-11-29');
+      expect(api.hoje).toHaveBeenCalledTimes(2);
+      expect(store.hoje()).toEqual([]); // a de ontem não fica passando por hoje
+
+      jest.advanceTimersByTime(60_000); // falhou: tenta no próximo minuto
+      expect(api.hoje).toHaveBeenCalledTimes(3);
+      expect(store.hoje()).toEqual(HOJE);
+
+      jest.advanceTimersByTime(60_000); // carregou: para de pedir
+      expect(api.hoje).toHaveBeenCalledTimes(3);
+    } finally {
+      store.parar();
+      jest.useRealTimers();
+    }
+  });
+
   it('socket caído avisa que não vai receber chamadas (depois da carência de abertura)', () => {
     jest.useFakeTimers();
     try {
