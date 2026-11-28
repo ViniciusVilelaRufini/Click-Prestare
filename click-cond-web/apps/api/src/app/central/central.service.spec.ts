@@ -129,7 +129,7 @@ function montar(opts: { porteiroOnline?: boolean } = {}) {
   acoes.agora = () => AGORA;
   const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any);
   pedidos.agora = () => AGORA;
-  const central = new CentralService(banco.prisma, nucleo, acoes, pedidos, storage as any, realtime as any);
+  const central = new CentralService(banco.prisma, nucleo, acoes, pedidos, storage as any, realtime as any, auditoria as any);
   central.agora = () => AGORA;
   const ctrl = new CentralController(central);
   return { ...banco, push, voz, realtime, facial, storage, auditoria, nucleo, acoes, pedidos, central, ctrl };
@@ -228,6 +228,7 @@ describe('central — acesso (Review Focus 3)', () => {
         () => m.ctrl.alertas('1', t),
         () => m.ctrl.alertaVisto(1, t),
         () => m.ctrl.pedido(1, { nome: 'Rodrigo', tipo: 'visita' }, t),
+        () => m.ctrl.transcricao(1, t),
       ];
       for (const f of chamadas) await expect((async () => f())()).rejects.toBeInstanceOf(ForbiddenException);
     }
@@ -792,6 +793,213 @@ describe('central — histórico só de condomínios ativos com central', () => 
     const id = await naPortaria(m, { cond: 3, apto: null, facial: null, created_at: HOJE_UTC(15) });
     await m.nucleo.evento(id, { evento: 'atendida', papel: 'central', uid: 5 });
     await expect(m.ctrl.historico('2026-11-27', TOKEN_OPERADORA)).resolves.toEqual([]);
+  });
+});
+
+describe('central — portaria virtual (IA): histórico e transcrição', () => {
+  const FALAS = [
+    { papel: 'sistema', texto: 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.', t_s: 0 },
+    { papel: 'ia', texto: 'Boa tarde! Para qual unidade?', t_s: 1.5 },
+    { papel: 'visitante', texto: 'Entrega do iFood para o cento e seis.', t_s: 4.2 },
+  ];
+  const METRICAS = {
+    modelo: 'amazon.nova-sonic-v1:0',
+    duracao_s: 62,
+    turnos: 4,
+    latencia_ms: { p50: 640, p90: 900, max: 1200 },
+    uso: { falaEntrada: 1000, falaSaida: 800, textoEntrada: 300, textoSaida: 200 },
+    custo_usd: 0.0512,
+    ferramentas: { identificar_unidade: 1 },
+  };
+  const RESUMO = 'Entregador do iFood para o 106; o morador autorizou.';
+
+  /** Chamada que passou pela IA (o `ia/fim` já gravou o relatório). */
+  async function chamadaDaIa(m: M, o: Record<string, unknown> = {}): Promise<number> {
+    const cond = (o['id_condominio'] as number | undefined) ?? 1;
+    const criada = (o['created_at'] as Date | undefined) ?? HOJE_UTC(15, 30);
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: cond,
+        tipo: 'facial_portaria',
+        estado: 'encerrada',
+        resultado: 'atendida_ia',
+        id_apartamento: cond === 1 ? 100 : cond === 2 ? 900 : null,
+        id_facial: cond === 1 ? 12 : cond === 2 ? 22 : null,
+        motivo_portaria: 'portaria',
+        destino: 'central',
+        atendida_por_tipo: 'ia',
+        atendida_por_nome: 'Portaria virtual',
+        ia_iniciada_em: new Date(criada.getTime() + 5_000),
+        ia_resumo: RESUMO,
+        ia_classificacao: 'normal',
+        ia_transcricao: JSON.stringify(FALAS),
+        ia_metricas: JSON.stringify(METRICAS),
+        ...o,
+        created_at: criada,
+      },
+    });
+    return c.id;
+  }
+
+  /** Auditorias de "viu a transcrição". */
+  const vistas = (m: M) =>
+    (m.auditoria.registrar.mock.calls as any[][]).map((c) => c[0]).filter((a: any) => a?.acao === 'INTERFONE_TRANSCRICAO_VER');
+
+  it('histórico da central traz chamada da IA com resumo e tem_transcricao', async () => {
+    const m = montar();
+    const dela = await naPortaria(m, { created_at: HOJE_UTC(15) });
+    await m.nucleo.evento(dela, { evento: 'atendida', papel: 'central', uid: 5 });
+    const doPorteiro = await naPortaria(m, { created_at: HOJE_UTC(15, 10) });
+    await m.nucleo.evento(doPorteiro, { evento: 'atendida', papel: 'portaria', uid: 3 });
+    const ia = await chamadaDaIa(m, { ia_classificacao: 'suspeita' });
+    // A IA caiu antes do fim (erro do Bedrock): sem relatório.
+    const iaSemFim = await chamadaDaIa(m, {
+      created_at: HOJE_UTC(15, 40),
+      resultado: 'nao_atendida',
+      atendida_por_tipo: null,
+      atendida_por_nome: null,
+      ia_resumo: null,
+      ia_classificacao: null,
+      ia_transcricao: null,
+      ia_metricas: null,
+    });
+    // Condomínio sem central (não deveria ter IA, mas fica de fora do mesmo jeito).
+    await chamadaDaIa(m, { id_condominio: 2, created_at: HOJE_UTC(15, 50) });
+
+    const hoje = await m.ctrl.historico('2026-11-27', TOKEN_OPERADORA);
+    expect(hoje.map((c: any) => c.id)).toEqual([iaSemFim, ia, dela]);
+    const por = (id: number) => hoje.find((c: any) => c.id === id) as any;
+    expect(por(ia)).toMatchObject({
+      tipo: 'facial_portaria',
+      estado: 'encerrada',
+      resultado: 'atendida_ia',
+      atendida_por_nome: 'Portaria virtual',
+      unidade: 'Bloco A · Apto 106',
+      portao: 'Portão social',
+      condominio: 'Residencial Central',
+      passou_pela_ia: true,
+      ia_resumo: RESUMO,
+      ia_classificacao: 'suspeita',
+      tem_transcricao: true,
+    });
+    expect(por(iaSemFim)).toMatchObject({
+      resultado: 'nao_atendida',
+      passou_pela_ia: true,
+      ia_resumo: null,
+      ia_classificacao: null,
+      tem_transcricao: false,
+    });
+    expect(por(dela)).toMatchObject({ passou_pela_ia: false, ia_resumo: null, ia_classificacao: null, tem_transcricao: false });
+    // A transcrição e as métricas só saem pela rota própria (auditada).
+    const json = JSON.stringify(hoje);
+    expect(json).not.toContain('cento e seis');
+    expect(json).not.toContain('custo_usd');
+    expect(json).not.toContain('nova-sonic');
+  });
+
+  it('histórico não lê a transcrição inteira do banco (só se ela existe)', async () => {
+    const m = montar();
+    await chamadaDaIa(m);
+    m.prisma.interfone_Chamadas.findMany.mockClear();
+    await m.ctrl.historico('2026-11-27', TOKEN_OPERADORA);
+    expect(m.prisma.interfone_Chamadas.findMany).toHaveBeenCalled();
+    for (const [args] of m.prisma.interfone_Chamadas.findMany.mock.calls as any[][]) {
+      expect(args.select).toBeDefined();
+      expect(args.select.ia_transcricao).toBeFalsy();
+      expect(args.select.ia_metricas).toBeFalsy();
+    }
+  });
+
+  it('transcrição: falas e métricas (só duração, latência e custo)', async () => {
+    const m = montar();
+    const id = await chamadaDaIa(m);
+    await expect(m.ctrl.transcricao(id, TOKEN_OPERADORA)).resolves.toEqual({
+      transcricao: FALAS,
+      metricas: { duracao_s: 62, latencia_ms: { p50: 640, p90: 900, max: 1200 }, custo_usd: 0.0512 },
+    });
+  });
+
+  it('ver transcrição grava auditoria com o operador (sem o conteúdo)', async () => {
+    const m = montar();
+    const id = await chamadaDaIa(m);
+    await m.ctrl.transcricao(id, TOKEN_OPERADORA);
+    const a = vistas(m);
+    expect(a).toHaveLength(1);
+    expect(a[0]).toMatchObject({
+      acao: 'INTERFONE_TRANSCRICAO_VER',
+      modulo: 'interfone',
+      id_condominio: 1,
+      entidade_id: id,
+      autor_id: 5,
+      autor_tipo: 'operador_central',
+      usuario_nome: 'Olga Operadora',
+    });
+    expect(JSON.stringify(a)).not.toContain('cento e seis');
+  });
+
+  it('transcrição de condomínio sem central (ou desativado) → 403, sem auditoria', async () => {
+    const m = montar();
+    const semCentral = await chamadaDaIa(m, { id_condominio: 2 });
+    const desativado = await chamadaDaIa(m, { id_condominio: 3 });
+    for (const id of [semCentral, desativado]) {
+      await expect(m.ctrl.transcricao(id, TOKEN_OPERADORA)).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    expect(vistas(m)).toHaveLength(0);
+  });
+
+  it('chamada inexistente ou que não passou pela IA → 404', async () => {
+    const m = montar();
+    const dela = await naPortaria(m, { created_at: HOJE_UTC(15) });
+    await m.nucleo.evento(dela, { evento: 'atendida', papel: 'central', uid: 5 });
+    for (const id of [9999, dela]) {
+      await expect(m.ctrl.transcricao(id, TOKEN_OPERADORA)).rejects.toMatchObject({ status: 404 });
+    }
+    expect(vistas(m)).toHaveLength(0);
+  });
+
+  it('passou pela IA sem relatório (ou já apagado pela retenção): lista vazia e métricas null', async () => {
+    const m = montar();
+    const id = await chamadaDaIa(m, { ia_transcricao: null, ia_metricas: null, ia_resumo: null });
+    await expect(m.ctrl.transcricao(id, TOKEN_OPERADORA)).resolves.toEqual({ transcricao: [], metricas: null });
+  });
+
+  it('JSON ilegível ou fora do formato: só as falas válidas; métricas sem número viram null', async () => {
+    const m = montar();
+    const ilegivel = await chamadaDaIa(m, { ia_transcricao: 'não é json', ia_metricas: '{quebrado' });
+    await expect(m.ctrl.transcricao(ilegivel, TOKEN_OPERADORA)).resolves.toEqual({ transcricao: [], metricas: null });
+    const objeto = await chamadaDaIa(m, { ia_transcricao: '{"papel":"ia"}', ia_metricas: '[1,2]' });
+    await expect(m.ctrl.transcricao(objeto, TOKEN_OPERADORA)).resolves.toEqual({ transcricao: [], metricas: null });
+    const misturado = await chamadaDaIa(m, {
+      ia_transcricao: JSON.stringify([
+        { papel: 'hacker', texto: 'x', t_s: 1 },
+        { papel: 'ia', texto: 5, t_s: 1 },
+        { papel: 'ia', texto: 'sem tempo', t_s: 'a' },
+        null,
+        { papel: 'visitante', texto: 'válida', t_s: 2, extra: 'some' },
+        { papel: 'ia', texto: 'x'.repeat(600), t_s: 3 },
+      ]),
+      ia_metricas: JSON.stringify({ duracao_s: '62', latencia_ms: { p50: 1, p90: 'x' }, custo_usd: 0.01 }),
+    });
+    const r = await m.ctrl.transcricao(misturado, TOKEN_OPERADORA);
+    expect(r.transcricao).toEqual([
+      { papel: 'visitante', texto: 'válida', t_s: 2 },
+      { papel: 'ia', texto: 'x'.repeat(500), t_s: 3 },
+    ]);
+    expect(r.metricas).toEqual({ duracao_s: null, latencia_ms: { p50: 1, p90: null, max: null }, custo_usd: 0.01 });
+  });
+
+  it('no máximo 200 falas', async () => {
+    const m = montar();
+    const falas = Array.from({ length: 250 }, (_, i) => ({ papel: 'ia', texto: `fala ${i}`, t_s: i }));
+    const id = await chamadaDaIa(m, { ia_transcricao: JSON.stringify(falas) });
+    const r = await m.ctrl.transcricao(id, TOKEN_OPERADORA);
+    expect(r.transcricao).toHaveLength(200);
+    expect(r.transcricao[199]).toEqual({ papel: 'ia', texto: 'fala 199', t_s: 199 });
+  });
+
+  it('rota sem cache (Cache-Control: no-store)', () => {
+    const h = Reflect.getMetadata('__headers__', (CentralController.prototype as any).transcricao) ?? [];
+    expect(h).toContainEqual({ name: 'Cache-Control', value: 'no-store' });
   });
 });
 

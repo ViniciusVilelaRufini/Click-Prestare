@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { diaPermitido, diaSemanaBrt } from '../facial/escolha-visita.util';
 import type { DestinoPortaria } from '../interfone/destino-portaria';
@@ -79,6 +80,32 @@ export interface ItemHistoricoCentral {
   id_condominio: number;
   condominio: string;
   portao: string | null;
+  /** A chamada passou pela portaria virtual (IA), com ou sem relatório. */
+  passou_pela_ia: boolean;
+  /** Resumo da IA; null sem IA, sem relatório ou depois dos 90 dias (retenção). */
+  ia_resumo: string | null;
+  ia_classificacao: ClassificacaoIa | null;
+  /** Há transcrição para `GET central/chamadas/:id/transcricao`. */
+  tem_transcricao: boolean;
+}
+
+export type ClassificacaoIa = 'normal' | 'suspeita' | 'urgente';
+
+/** Uma fala da conversa com a IA (`t_s`: segundos desde o começo da conversa). */
+export interface FalaIa {
+  papel: 'visitante' | 'ia' | 'sistema';
+  texto: string;
+  t_s: number;
+}
+
+/** `GET central/chamadas/:id/transcricao`. Das métricas, só duração, latência e custo. */
+export interface TranscricaoCentral {
+  transcricao: FalaIa[];
+  metricas: {
+    duracao_s: number | null;
+    latencia_ms: { p50: number | null; p90: number | null; max: number | null } | null;
+    custo_usd: number | null;
+  } | null;
 }
 
 export interface UnidadeDaCentral {
@@ -112,6 +139,11 @@ const UNIDADES_LIDAS_MAX = 5000;
 
 /** Condomínio atendido pela central agora: contratou e está ativo. */
 const ONDE_CENTRAL = { central_contratada: 1, ativo: 1 } as const;
+/** Teto da transcrição devolvida (o `ia/fim` já grava no máximo isto). */
+const FALAS_MAX = 200;
+const FALA_MAX = 500;
+const PAPEIS_FALA: readonly string[] = ['visitante', 'ia', 'sistema'];
+const CLASSIFICACOES_IA: readonly string[] = ['normal', 'suspeita', 'urgente'];
 
 function primeiroNome(v: unknown): string | null {
   if (typeof v !== 'string') return null;
@@ -121,9 +153,10 @@ function primeiroNome(v: unknown): string | null {
 
 /**
  * Nomes de quem atendeu e de quem abriu no histórico da central (LGPD): o operador da central aparece inteiro;
- * morador e porteiro, só pelo primeiro nome. A coluna de quem abriu não diz o papel: é o operador quando a
- * chamada foi atendida pela central e o nome é o mesmo de quem atendeu (só quem atendeu abre na conversa); senão
- * foi o morador (pedido do portão) ou o porteiro.
+ * morador e porteiro, só pelo primeiro nome; a portaria virtual (IA), pelo rótulo inteiro ("Portaria virtual").
+ * A coluna de quem abriu não diz o papel: é o operador quando a chamada foi atendida pela central e o nome é o
+ * mesmo de quem atendeu (só quem atendeu abre na conversa); senão foi o morador (pedido do portão) ou o porteiro.
+ * A IA nunca abre: na chamada dela, quem abriu é o morador.
  */
 function nomesDoHistorico(c: {
   atendida_por_tipo?: string | null;
@@ -134,7 +167,7 @@ function nomesDoHistorico(c: {
   const atendeu = c.atendida_por_nome ?? null;
   const abriu = c.porta_aberta_por_nome ?? null;
   return {
-    atendida_por_nome: daCentral ? atendeu : primeiroNome(atendeu),
+    atendida_por_nome: daCentral || c.atendida_por_tipo === 'ia' ? atendeu : primeiroNome(atendeu),
     porta_aberta_por_nome: daCentral && abriu !== null && abriu === atendeu ? abriu : primeiroNome(abriu),
   };
 }
@@ -157,6 +190,7 @@ export class CentralService {
     private readonly pedidos: InterfonePedidosService,
     @Optional() private readonly storage?: StorageService,
     @Optional() private readonly realtime?: RealtimeGateway,
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
   private quem(op: OperadorCentral): QuemCentral {
@@ -391,8 +425,9 @@ export class CentralService {
   // ─────────────────────────────────────────── histórico
 
   /**
-   * Chamadas do dia (AAAA-MM-DD, até 30 dias atrás) atendidas pela central ou originadas por ela,
-   * nos condomínios ativos que hoje contratam a central.
+   * Chamadas do dia (AAAA-MM-DD, até 30 dias atrás) atendidas pela central, originadas por ela ou
+   * que passaram pela portaria virtual (IA), nos condomínios ativos que hoje contratam a central. A
+   * transcrição não sai aqui (só `tem_transcricao`) e nem é lida do banco: tem rota própria, auditada.
    */
   async historico(data: string): Promise<ItemHistoricoCentral[]> {
     const { inicio, fim } = intervaloHojeBrasilia(this.acoes.instanteDoDia(data));
@@ -402,9 +437,28 @@ export class CentralService {
       where: {
         created_at: { gte: inicio, lte: fim },
         id_condominio: { in: conds.map((c) => c.id) },
-        OR: [{ atendida_por_tipo: 'central' }, { tipo: 'portaria_unidade', id_operador_central: { not: null } }],
+        OR: [
+          { atendida_por_tipo: 'central' },
+          { tipo: 'portaria_unidade', id_operador_central: { not: null } },
+          { ia_iniciada_em: { not: null } },
+        ],
       },
-      include: {
+      select: {
+        id: true,
+        tipo: true,
+        created_at: true,
+        estado: true,
+        resultado: true,
+        atendida_por_tipo: true,
+        atendida_por_nome: true,
+        porta_aberta_em: true,
+        porta_aberta_por_nome: true,
+        foto: true,
+        id_apartamento: true,
+        id_condominio: true,
+        ia_iniciada_em: true,
+        ia_resumo: true,
+        ia_classificacao: true,
         condominio: { select: { nome: true } },
         apartamento: { select: { apto: true, bloco: true } },
         facial: { select: { nome: true } },
@@ -412,6 +466,17 @@ export class CentralService {
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       take: HISTORICO_MAX,
     });
+    const daIa = lista.filter((c) => c.ia_iniciada_em).map((c) => c.id);
+    const comTranscricao = new Set(
+      daIa.length
+        ? (
+            await this.prisma.interfone_Chamadas.findMany({
+              where: { id: { in: daIa }, ia_transcricao: { not: null, notIn: ['', '[]'] } },
+              select: { id: true },
+            })
+          ).map((c) => c.id)
+        : [],
+    );
     return Promise.all(
       lista.map(async (c) => ({
         id: c.id,
@@ -427,8 +492,50 @@ export class CentralService {
         id_condominio: c.id_condominio,
         condominio: c.condominio?.nome ?? '',
         portao: c.facial?.nome ?? null,
+        passou_pela_ia: !!c.ia_iniciada_em,
+        ia_resumo: c.ia_resumo?.trim() || null,
+        ia_classificacao: CLASSIFICACOES_IA.includes(c.ia_classificacao ?? '') ? (c.ia_classificacao as ClassificacaoIa) : null,
+        tem_transcricao: comTranscricao.has(c.id),
       })),
     );
+  }
+
+  /**
+   * Transcrição da conversa com a portaria virtual, para o operador ("Ver transcrição" do histórico):
+   * só de condomínio ativo com a central contratada (senão 403) e de chamada que passou pela IA (senão
+   * 404). Sem relatório (a IA caiu antes do fim) ou depois dos 90 dias: lista vazia. Todo acesso fica
+   * na auditoria do condomínio (`INTERFONE_TRANSCRICAO_VER`, com o operador), sem o conteúdo.
+   */
+  async transcricao(op: OperadorCentral, id: number): Promise<TranscricaoCentral> {
+    const c = await this.prisma.interfone_Chamadas.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        id_condominio: true,
+        ia_iniciada_em: true,
+        ia_transcricao: true,
+        ia_metricas: true,
+        condominio: { select: { central_contratada: true, ativo: true } },
+      },
+    });
+    if (!c) throw new NotFoundException('Chamada não encontrada.');
+    if (c.condominio?.central_contratada !== ONDE_CENTRAL.central_contratada || c.condominio?.ativo !== ONDE_CENTRAL.ativo) {
+      throw new ForbiddenException('Acesso negado: este condomínio não contratou a central.');
+    }
+    if (!c.ia_iniciada_em) throw new NotFoundException('Esta chamada não passou pela portaria virtual.');
+    const r: TranscricaoCentral = { transcricao: lerTranscricao(c.ia_transcricao), metricas: lerMetricas(c.ia_metricas) };
+    await this.auditoria?.registrar({
+      id_condominio: c.id_condominio,
+      usuario_nome: op.nome || 'Central',
+      autor_id: op.uid,
+      autor_tipo: 'operador_central',
+      acao: 'INTERFONE_TRANSCRICAO_VER',
+      modulo: 'interfone',
+      entidade_id: c.id,
+      descricao: 'Transcrição da portaria virtual vista pela central',
+      detalhes: { id_chamada: c.id, falas: r.transcricao.length },
+    });
+    return r;
   }
 
   // ─────────────────────────────────────────── alertas do Guarita
@@ -520,6 +627,50 @@ export class CentralService {
     lista.sort((x, y) => cmp(x.bloco, y.bloco) || cmp(x.num, y.num) || x.a.id - y.a.id);
     return lista.slice(0, UNIDADES_MAX).map(({ a }) => ({ id: a.id, rotulo: rotuloAptoBloco(a.apto, a.bloco) }));
   }
+}
+
+/** JSON lido sem lançar (null se ilegível). */
+function lerJson(v: string | null | undefined): unknown {
+  if (!v) return null;
+  try {
+    return JSON.parse(v);
+  } catch {
+    return null;
+  }
+}
+
+/** Número finito e não negativo, ou null. */
+function numeroOuNull(v: unknown): number | null {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null;
+}
+
+/** `ia_transcricao` (JSON do `ia/fim`): só as falas no formato, no máximo 200, cada uma com até 500 caracteres. */
+function lerTranscricao(v: string | null | undefined): FalaIa[] {
+  const bruto = lerJson(v);
+  if (!Array.isArray(bruto)) return [];
+  const falas: FalaIa[] = [];
+  for (const f of bruto) {
+    if (falas.length >= FALAS_MAX) break;
+    if (!f || typeof f !== 'object') continue;
+    const { papel, texto, t_s } = f as Record<string, unknown>;
+    const t = numeroOuNull(t_s);
+    if (typeof papel !== 'string' || !PAPEIS_FALA.includes(papel) || typeof texto !== 'string' || t === null) continue;
+    falas.push({ papel: papel as FalaIa['papel'], texto: texto.slice(0, FALA_MAX), t_s: t });
+  }
+  return falas;
+}
+
+/** `ia_metricas` (JSON do `ia/fim`): só duração, latência e custo; campo fora do formato vira null. */
+function lerMetricas(v: string | null | undefined): TranscricaoCentral['metricas'] {
+  const m = lerJson(v);
+  if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+  const { duracao_s, latencia_ms, custo_usd } = m as Record<string, unknown>;
+  const lat = latencia_ms && typeof latencia_ms === 'object' && !Array.isArray(latencia_ms) ? (latencia_ms as Record<string, unknown>) : null;
+  return {
+    duracao_s: numeroOuNull(duracao_s),
+    latencia_ms: lat ? { p50: numeroOuNull(lat['p50']), p90: numeroOuNull(lat['p90']), max: numeroOuNull(lat['max']) } : null,
+    custo_usd: numeroOuNull(custo_usd),
+  };
 }
 
 /** Minúsculas, sem acento e com espaços simples. */

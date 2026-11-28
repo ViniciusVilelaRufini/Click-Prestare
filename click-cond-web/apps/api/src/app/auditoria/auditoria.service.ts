@@ -42,7 +42,8 @@ export type AuditoriaAcao =
   | 'REACTIVATE'        // condomínio religado antes da purga
   // ---- Interfone pelo app ----
   | 'INTERFONE_ABRIR'   // morador, porteiro ou operador da central abriu o portão durante a chamada do interfone
-  | 'INTERFONE_CONFIG'; // síndico/CRM mudou a configuração do interfone (módulo, ramais, faciais, monitores)
+  | 'INTERFONE_CONFIG'  // síndico/CRM mudou a configuração do interfone (módulo, ramais, faciais, monitores)
+  | 'INTERFONE_TRANSCRICAO_VER'; // operador da central abriu a transcrição da conversa com a portaria virtual (IA)
 
 /**
  * Em qual tabela `autor_id` vive (audit_logs.autor_tipo):

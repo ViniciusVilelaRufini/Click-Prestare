@@ -452,9 +452,34 @@ describe('consultas do app e do console', () => {
         atendida_por_nome: 'Ana Morador',
         foto_url: 'https://bucket/interfone/x.jpg?assinada=1',
         porta_aberta: true,
+        ia_resumo: null,
       },
     ]);
     await expect(m.acoes.historico(9, 100)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('portaria virtual: o resumo da IA sai no console (hoje e dia) e no histórico do app; a transcrição não', async () => {
+    const m = montar();
+    const id = await chamadaFacial(m);
+    Object.assign(m.tabelas['interfone_Chamadas'][0], {
+      created_at: new Date(AGORA),
+      estado: 'encerrada',
+      resultado: 'atendida_ia',
+      atendida_por_tipo: 'ia',
+      atendida_por_nome: 'Portaria virtual',
+      ia_iniciada_em: new Date(AGORA),
+      ia_resumo: 'Entregador do iFood; o morador autorizou.',
+      ia_classificacao: 'normal',
+      ia_transcricao: '[{"papel":"visitante","texto":"Entrega do iFood para o cento e seis","t_s":1}]',
+      ia_metricas: '{"custo_usd":0.02}',
+    });
+    const esperado = expect.objectContaining({ id, resultado: 'atendida_ia', atendida_por_nome: 'Portaria virtual', ia_resumo: 'Entregador do iFood; o morador autorizou.' });
+    const listas = [await m.acoes.hoje(1), await m.acoes.dia(1, '2026-11-27'), await m.acoes.historico(7, 100)];
+    for (const l of listas) {
+      expect(l).toEqual([esperado]);
+      expect(JSON.stringify(l)).not.toContain('cento e seis');
+      expect(JSON.stringify(l)).not.toContain('custo_usd');
+    }
   });
 
   it('hoje: chamadas do dia do condomínio, com a unidade', async () => {
