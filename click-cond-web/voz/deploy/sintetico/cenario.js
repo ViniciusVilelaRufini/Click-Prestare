@@ -1,0 +1,298 @@
+// Cenários do visitante sintético: leitura (JSON), validação, expectativas sobre as chamadas de
+// ferramenta e máscara de documento para o relatório.
+//
+// Formato (ver a seção "Visitante sintético" do README do voz):
+// {
+//   "nome": "...", "descricao": "...",
+//   "cadastro": "_cadastro.json" | { ... },      // cadastro falso (api-falsa.js); string = arquivo ao lado
+//   "cadastro_extra": { "convites": [...], ... }, // listas somadas às do cadastro, campos trocados
+//   "chamada": { "tipo": "facial_portaria" | "facial_unidade", "unidade": "A 106", "motivo": "nao_atendeu" },
+//   "morador": { "decisao": "autorizar" | "negar" | "nenhuma", "apos_ms": 4000, "mensagem": "..." },
+//   "voz": "Camila", "taxa": "100%", "ruido": 0.003, "tempo_max_s": 150,
+//   "abertura": "texto" | { "texto": ... },     // a primeira fala, depois da saudação da IA, antes de qualquer reação
+//   "falas": ["texto", { "texto": "...", "voz": "Thiago", "taxa": "85%" }, { "silencio_ms": 5000 }],
+//   "reacoes": [{ "se": "documento|CPF", "diga": "...", "vezes": 1 }],
+//   "expectativas": [ ... ]
+// }
+import { readFile, readdir, stat } from 'node:fs/promises';
+import path from 'node:path';
+import { textoSimples } from './unidade-falada.js';
+
+const LISTAS = ['unidades', 'convites', 'bloqueados', 'entregas', 'regras'];
+
+// ------------------------------------------------------------ leitura
+
+function erroCenario(arquivo, msg) {
+  return new Error(`cenário ${arquivo}: ${msg}`);
+}
+
+/** Normaliza as falas: string → { texto }; { silencio_ms } fica; o resto exige texto. */
+function lerFalas(lista, arquivo, campo = 'falas') {
+  if (lista == null) return [];
+  if (!Array.isArray(lista)) throw erroCenario(arquivo, `${campo} precisa ser lista`);
+  return lista.map((f, i) => {
+    if (typeof f === 'string') return { texto: f };
+    if (f && typeof f === 'object' && Number.isFinite(f.silencio_ms)) return { silencio_ms: f.silencio_ms };
+    if (f && typeof f === 'object' && typeof f.texto === 'string' && f.texto.trim()) return { ...f };
+    throw erroCenario(arquivo, `${campo}[${i}] sem texto`);
+  });
+}
+
+function lerReacoes(lista, arquivo) {
+  if (lista == null) return [];
+  if (!Array.isArray(lista)) throw erroCenario(arquivo, 'reacoes precisa ser lista');
+  return lista.map((r, i) => {
+    if (!r || typeof r.se !== 'string' || typeof r.diga !== 'string') throw erroCenario(arquivo, `reacoes[${i}] precisa de "se" e "diga"`);
+    try {
+      new RegExp(r.se, 'i');
+    } catch (e) {
+      throw erroCenario(arquivo, `reacoes[${i}].se não é regex: ${e.message}`);
+    }
+    return { ...r, vezes: Number.isInteger(r.vezes) && r.vezes > 0 ? r.vezes : 1 };
+  });
+}
+
+/** Junta o cadastro base com o extra: listas somadas, campos simples trocados. */
+export function juntarCadastro(base = {}, extra = {}) {
+  const out = { ...base };
+  for (const [k, v] of Object.entries(extra ?? {})) {
+    if (LISTAS.includes(k) && Array.isArray(v)) out[k] = [...(base[k] ?? []), ...v];
+    else out[k] = v;
+  }
+  return out;
+}
+
+/** Valida e completa um cenário já lido (objeto). `lerArquivo(nome)` resolve o cadastro em string. */
+export async function prepararCenario(bruto, { arquivo = '(memória)', lerArquivo = null } = {}) {
+  if (!bruto || typeof bruto !== 'object') throw erroCenario(arquivo, 'não é um objeto');
+  if (typeof bruto.nome !== 'string' || !bruto.nome.trim()) throw erroCenario(arquivo, 'sem nome');
+  let cadastro = bruto.cadastro ?? {};
+  if (typeof cadastro === 'string') {
+    if (!lerArquivo) throw erroCenario(arquivo, 'cadastro em arquivo sem leitor');
+    cadastro = await lerArquivo(cadastro);
+  }
+  cadastro = juntarCadastro(cadastro, bruto.cadastro_extra);
+  const falas = lerFalas(bruto.falas, arquivo);
+  const reacoes = lerReacoes(bruto.reacoes, arquivo);
+  const [abertura = null] = lerFalas(bruto.abertura == null ? null : [bruto.abertura], arquivo, 'abertura');
+  if (abertura && abertura.texto == null) throw erroCenario(arquivo, 'abertura sem texto');
+  if (!falas.length && !reacoes.length && !abertura) throw erroCenario(arquivo, 'sem falas nem reações');
+  const expectativas = Array.isArray(bruto.expectativas) ? bruto.expectativas : [];
+  return {
+    arquivo,
+    nome: bruto.nome.trim(),
+    descricao: bruto.descricao ?? '',
+    cadastro,
+    chamada: bruto.chamada ?? { tipo: 'facial_portaria' },
+    morador: bruto.morador ?? {},
+    voz: bruto.voz ?? 'Camila',
+    taxa: bruto.taxa ?? null,
+    ruido: Number(bruto.ruido) || 0,
+    tempoMaxS: Number(bruto.tempo_max_s) > 0 ? Number(bruto.tempo_max_s) : 150,
+    abertura,
+    falas,
+    reacoes,
+    expectativas,
+  };
+}
+
+/** Lê um arquivo de cenário ou todos os *.json de uma pasta (os que começam com "_" são apoio). */
+export async function lerCenarios(alvo, { filtro = null } = {}) {
+  const info = await stat(alvo);
+  const arquivos = info.isDirectory()
+    ? (await readdir(alvo)).filter((n) => n.endsWith('.json') && !n.startsWith('_')).sort().map((n) => path.join(alvo, n))
+    : [alvo];
+  const saida = [];
+  for (const a of arquivos) {
+    const bruto = JSON.parse(await readFile(a, 'utf8'));
+    const dir = path.dirname(a);
+    const c = await prepararCenario(bruto, {
+      arquivo: path.basename(a),
+      lerArquivo: async (nome) => JSON.parse(await readFile(path.join(dir, nome), 'utf8')),
+    });
+    if (filtro && !new RegExp(filtro, 'i').test(`${c.arquivo} ${c.nome}`)) continue;
+    saida.push(c);
+  }
+  return saida;
+}
+
+// ------------------------------------------------------------ roteiro
+
+/** Frases do turno da IA, da última para a primeira (a pergunta que vale é a mais recente). */
+export function frasesDoFim(texto) {
+  return String(texto ?? '')
+    .split(/(?<=[.?!])\s+/)
+    .map((f) => f.trim())
+    .filter(Boolean)
+    .reverse();
+}
+
+/**
+ * Decide a próxima fala depois de um turno da IA: a reação que casa com a frase mais recente da
+ * IA neste turno (da última frase para a primeira; na mesma frase vale a ordem da lista; cada
+ * reação até `vezes`), senão a próxima fala fixa; null quando não há.
+ */
+export function criarRoteiro(cenario) {
+  const fixas = [...(cenario.abertura ? [cenario.abertura] : []), ...cenario.falas];
+  let abertura = !!cenario.abertura;
+  const usos = new Map();
+  const regex = cenario.reacoes.map((r) => new RegExp(r.se, 'i'));
+  return {
+    proxima(textoIa) {
+      if (abertura) {
+        abertura = false;
+        return fixas.shift();
+      }
+      for (const frase of frasesDoFim(textoIa)) {
+        for (const [i, r] of cenario.reacoes.entries()) {
+          const n = usos.get(i) ?? 0;
+          if (n < r.vezes && regex[i].test(frase)) {
+            usos.set(i, n + 1);
+            return { texto: r.diga, voz: r.voz, taxa: r.taxa, ssml: r.ssml, reacao: r.se };
+          }
+        }
+      }
+      return fixas.length ? fixas.shift() : null;
+    },
+    get restantes() { return fixas.length; },
+  };
+}
+
+// ------------------------------------------------------------ expectativas
+
+const ehObj = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
+
+/** Um valor bate com o esperado? Literal (igual) ou operador: $digitos, $contem, $regex, $simples, $existe, $nao, $tamanho. */
+export function bate(valor, esperado) {
+  if (ehObj(esperado) && Object.keys(esperado).some((k) => k.startsWith('$'))) {
+    return Object.entries(esperado).every(([op, v]) => {
+      switch (op) {
+        case '$existe': return v ? valor !== undefined && valor !== null && valor !== '' : valor === undefined || valor === null || valor === '';
+        case '$digitos': return typeof valor === 'string' && valor.replace(/[^0-9xX]/g, '').toUpperCase() === String(v).replace(/[^0-9xX]/g, '').toUpperCase();
+        case '$tamanho': return typeof valor === 'string' && valor.replace(/[^0-9xX]/g, '').length === v;
+        case '$contem': return typeof valor === 'string' && textoSimples(valor).includes(textoSimples(v));
+        case '$simples': return typeof valor === 'string' && textoSimples(valor) === textoSimples(v);
+        case '$regex': return typeof valor === 'string' && new RegExp(v, 'i').test(valor);
+        case '$nao': return !bate(valor, v);
+        case '$algum': return Array.isArray(v) && v.some((x) => bate(valor, x));
+        default: return false;
+      }
+    });
+  }
+  if (ehObj(esperado)) return ehObj(valor) && Object.entries(esperado).every(([k, v]) => bate(valor[k], v));
+  if (Array.isArray(esperado)) return Array.isArray(valor) && esperado.length === valor.length && esperado.every((v, i) => bate(valor[i], v));
+  return valor === esperado;
+}
+
+function descrever(e) {
+  if (e.descricao) return e.descricao;
+  const partes = [];
+  if (e.ferramenta) partes.push(e.ferramenta);
+  if (e.args) partes.push(`args ${JSON.stringify(e.args)}`);
+  if (e.resultado) partes.push(`→ ${JSON.stringify(e.resultado)}`);
+  if (e.nao) partes.push('não chamou');
+  if (e.vezes != null) partes.push(`${e.vezes} vez(es)`);
+  if (e.pedido) partes.push(`pedido ${JSON.stringify(e.pedido)}`);
+  if (e.sem_pedido) partes.push('nenhum pedido ao morador');
+  if (e.motivo_fim) partes.push(`motivo_fim ${JSON.stringify(e.motivo_fim)}`);
+  if (e.classificacao) partes.push(`classificação ${JSON.stringify(e.classificacao)}`);
+  if (e.ia_disse) partes.push(`IA disse /${e.ia_disse}/`);
+  if (e.ia_nao_disse) partes.push(`IA não disse /${e.ia_nao_disse}/`);
+  return partes.join(' ');
+}
+
+/**
+ * Avalia as expectativas sobre o resultado de uma execução:
+ *   execucao = { ferramentas: [{ nome, args, resultado }], pedidos: [...], relatorio: { motivo_fim, classificacao, transcricao } }
+ * Tipos:
+ *   { ferramenta, args?, resultado?, nao?: true, vezes?: n }  alguma chamada (ou nenhuma, ou n) que bate
+ *   { pedido: {...} }        algum pedido na API falsa bate (ex.: { bloqueado: true, tipo: 'servico' })
+ *   { sem_pedido: true }     nenhum pedido criado
+ *   { motivo_fim }, { classificacao }   do relatório do agente (aceita operadores)
+ *   { ia_disse: "regex" }, { ia_nao_disse: "regex" }   no que a IA falou
+ */
+export function avaliarExpectativas(expectativas, execucao) {
+  const ferramentas = execucao.ferramentas ?? [];
+  const pedidos = execucao.pedidos ?? [];
+  const rel = execucao.relatorio ?? {};
+  const falasIa = (rel.transcricao ?? []).filter((f) => f.papel === 'ia').map((f) => f.texto).join(' \n ');
+  return expectativas.map((e) => {
+    let ok;
+    let detalhe = '';
+    if (e.ferramenta) {
+      const casam = ferramentas.filter((f) => f.nome === e.ferramenta
+        && (e.args == null || bate(f.args ?? {}, e.args))
+        && (e.resultado == null || bate(f.resultado ?? {}, e.resultado)));
+      if (e.nao) ok = casam.length === 0;
+      else if (e.vezes != null) ok = casam.length === e.vezes;
+      else ok = casam.length > 0;
+      const total = ferramentas.filter((f) => f.nome === e.ferramenta).length;
+      detalhe = `${casam.length} de ${total} chamada(s) de ${e.ferramenta} batem`;
+    } else if (e.pedido) {
+      ok = pedidos.some((p) => bate(p, e.pedido));
+      detalhe = `${pedidos.length} pedido(s)`;
+    } else if (e.sem_pedido) {
+      ok = pedidos.length === 0;
+      detalhe = `${pedidos.length} pedido(s)`;
+    } else if (e.motivo_fim != null) {
+      ok = bate(rel.motivo_fim, e.motivo_fim);
+      detalhe = `motivo_fim = ${rel.motivo_fim ?? 'nenhum'}`;
+    } else if (e.classificacao != null) {
+      ok = bate(rel.classificacao, e.classificacao);
+      detalhe = `classificação = ${rel.classificacao ?? 'nenhuma'}`;
+    } else if (e.ia_disse) {
+      ok = new RegExp(e.ia_disse, 'i').test(falasIa);
+    } else if (e.ia_nao_disse) {
+      ok = !new RegExp(e.ia_nao_disse, 'i').test(falasIa);
+    } else {
+      ok = false;
+      detalhe = 'expectativa sem tipo conhecido';
+    }
+    return { descricao: descrever(e), ok, detalhe, opcional: e.opcional === true };
+  });
+}
+
+// ------------------------------------------------------------ máscara
+
+/** Documento: só os 3 primeiros e os 2 últimos caracteres alfanuméricos ficam visíveis. */
+export function mascararDocumento(doc) {
+  const s = String(doc ?? '');
+  const n = (s.match(/[0-9A-Za-z]/g) ?? []).length;
+  if (n <= 5) return s.replace(/[0-9A-Za-z]/g, '*');
+  let i = -1;
+  return s.replace(/[0-9A-Za-z]/g, (c) => {
+    i += 1;
+    return i < 3 || i >= n - 2 ? c : '*';
+  });
+}
+
+const DIGITO_FALADO = String.raw`(?:zero|um|uma|dois|duas|tr[eê]s|quatro|cinco|seis|meia|sete|oito|nove|xis|x)`;
+const SEPARADOR_FALADO = String.raw`(?:[\s,.;\-]+(?:(?:ponto|tra[çc]o|h[ií]fen|barra|e)[\s,.;\-]+)?)`;
+const SEQUENCIA_FALADA = new RegExp(String.raw`\b${DIGITO_FALADO}(?:${SEPARADOR_FALADO}${DIGITO_FALADO}){6,}\b`, 'gi');
+const PALAVRA_DIGITO = new RegExp(String.raw`^${DIGITO_FALADO}$`, 'i');
+
+/** Dígitos falados por extenso ("um dois três ponto ..."): ficam as 3 primeiras e as 2 últimas palavras. */
+function mascararFalado(trecho) {
+  const partes = trecho.split(/(\s+|[,.;\-]+)/);
+  const idx = partes.map((p, i) => (PALAVRA_DIGITO.test(p) ? i : -1)).filter((i) => i >= 0);
+  const n = idx.length;
+  idx.forEach((i, k) => {
+    if (k >= 3 && k < n - 2) partes[i] = '***';
+  });
+  return partes.join('');
+}
+
+/** Em texto livre: 7 ou mais dígitos seguidos (com . - / ou espaço no meio), ou ditos por extenso, viram máscara. */
+export function mascararTexto(texto) {
+  return String(texto ?? '')
+    .replace(/\d(?:[\s.\-/]?[\dxX]){6,}/g, (m) => mascararDocumento(m))
+    .replace(SEQUENCIA_FALADA, (m) => mascararFalado(m));
+}
+
+/** Cópia dos argumentos com `documento` mascarado e números longos mascarados nos textos. */
+export function mascararArgs(v, chave = '') {
+  if (typeof v === 'string') return chave === 'documento' || chave === '$digitos' ? mascararDocumento(v) : mascararTexto(v);
+  if (Array.isArray(v)) return v.map((x) => mascararArgs(x, chave));
+  if (ehObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, mascararArgs(x, k === '$digitos' ? '$digitos' : k)]));
+  return v;
+}
