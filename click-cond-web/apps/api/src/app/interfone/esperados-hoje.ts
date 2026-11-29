@@ -1,4 +1,5 @@
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
+import { TOLERANCIA_JANELA_MS } from '../common/janela-visita';
 import { diaPermitido, diaSemanaBrt } from '../facial/escolha-visita.util';
 import { horaBrasiliaHHMM } from './interfone.service';
 import { normalizarDocumento } from './documento-falado';
@@ -34,8 +35,8 @@ type PrismaEsperados = {
 export interface EsperadoParaConferir extends EsperadoHoje {
   documento: string | null;
   /**
-   * Convite: agora está dentro de [data_hora_inicio, data_hora_termino] (o QR Code/PIN abre no
-   * leitor); false = convite de hoje ainda fora do horário (bancada 29/11: começa 16:57, ligou
+   * Convite: agora está dentro de [data_hora_inicio, data_hora_termino + TOLERANCIA_JANELA_MS] (o
+   * QR Code/PIN abre no leitor); false = convite de hoje ainda fora do horário (bancada 29/11: começa 16:57, ligou
    * 16:01). Entrega: sempre true (não tem janela).
    */
   no_horario: boolean;
@@ -91,9 +92,11 @@ async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs
   ]);
   // Hora só quando cai no dia (visita de vários dias que começou antes: sem hora).
   const hora = (d: Date | null | undefined) => (d && d >= inicio && d <= fim ? horaBrasiliaHHMM(d) : null);
-  // Dentro da janela da visita (sem início ou sem término: aberto daquele lado).
+  // Dentro da janela em que o PIN abre: a partir do início exato até o término mais a tolerância do
+  // portão (TOLERANCIA_JANELA_MS, a mesma do leitor). Sem início ou sem término: aberto daquele lado.
   const noHorario = (v: { data_hora_inicio?: Date | null; data_hora_termino?: Date | null }) =>
-    (!v.data_hora_inicio || new Date(v.data_hora_inicio).getTime() <= agoraMs) && (!v.data_hora_termino || agoraMs <= new Date(v.data_hora_termino).getTime());
+    (!v.data_hora_inicio || new Date(v.data_hora_inicio).getTime() <= agoraMs) &&
+    (!v.data_hora_termino || agoraMs <= new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS);
   const doc = (d: unknown) => (comDocumento && typeof d === 'string' ? normalizarDocumento(d) : null);
   const lista: EsperadoParaConferir[] = [
     ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao), no_horario: noHorario(v) })),

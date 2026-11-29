@@ -1,5 +1,6 @@
 import { esperadosHoje, esperadosHojeParaConferir } from './esperados-hoje';
 import { criarBancoFalso } from './banco-falso.spec';
+import { TOLERANCIA_JANELA_MS } from '../common/janela-visita';
 
 /**
  * `esperadosHoje` alimenta o contexto do operador da central: nome, horário e tipo — nunca o
@@ -61,7 +62,13 @@ describe('esperados de hoje', () => {
     const noHorario = async (t: number) => (await esperadosHojeParaConferir(b.prisma, 106, t)).map((e) => e.no_horario);
     expect(await noHorario(Date.UTC(2026, 10, 29, 19, 1))).toEqual([false]);
     expect(await noHorario(Date.UTC(2026, 10, 29, 20, 0))).toEqual([true]);
-    expect(await noHorario(Date.UTC(2026, 11, 29, 19, 0))).toEqual([false]);
+    // Depois do término, a mesma tolerância do portão (TOLERANCIA_JANELA_MS): enquanto o PIN abre, é convite.
+    const termino = Date.UTC(2026, 11, 29, 18, 57);
+    expect(await noHorario(termino + TOLERANCIA_JANELA_MS)).toEqual([true]);
+    expect(await noHorario(termino + TOLERANCIA_JANELA_MS + 1000)).toEqual([false]);
+    expect(await noHorario(Date.UTC(2026, 11, 29, 19, 30))).toEqual([false]);
+    // Antes do início não há tolerância (o leitor só abre a partir do início exato).
+    expect(await noHorario(Date.UTC(2026, 10, 29, 19, 57) - 1000)).toEqual([false]);
   });
 
   it('esperadosHoje (central) não leva no_horario', async () => {
