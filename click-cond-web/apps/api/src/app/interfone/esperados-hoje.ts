@@ -1,6 +1,7 @@
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { diaPermitido, diaSemanaBrt } from '../facial/escolha-visita.util';
 import { horaBrasiliaHHMM } from './interfone.service';
+import { normalizarDocumento } from './documento-falado';
 
 /**
  * Quem a unidade espera hoje: convites liberados e entregas. Usado pelo contexto do operador da
@@ -26,11 +27,30 @@ type PrismaEsperados = {
 };
 
 /**
+ * Esperado com o documento normalizado do convite (Pessoa da visita ou visitante antigo; null na
+ * entrega ou sem documento). Só para a portaria virtual conferir, por dentro da API, o documento
+ * que o visitante disse — nunca sai da API (nem para a IA, nem para o console da central).
+ */
+export interface EsperadoParaConferir extends EsperadoHoje {
+  documento: string | null;
+}
+
+/**
  * Convites (Visitas e o cadastro antigo de Visitantes) e entregas de hoje para a unidade. Convite
  * só liberado (pendente, negado ou revogado não entra) e, se recorrente, só no dia da semana de
- * hoje (Brasília).
+ * hoje (Brasília). Sem documento: é o que vai para o contexto do operador da central.
  */
 export async function esperadosHoje(prisma: PrismaEsperados, idApartamento: number, agoraMs: number): Promise<EsperadoHoje[]> {
+  return (await consultar(prisma, idApartamento, agoraMs, false)).map(({ nome, horario, tipo }) => ({ nome, horario, tipo }));
+}
+
+/** Os mesmos esperados de hoje com o documento de cada convite (ver EsperadoParaConferir). */
+export function esperadosHojeParaConferir(prisma: PrismaEsperados, idApartamento: number, agoraMs: number): Promise<EsperadoParaConferir[]> {
+  return consultar(prisma, idApartamento, agoraMs, true);
+}
+
+/** A consulta; o documento só é pedido ao banco quando `comDocumento`. */
+async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs: number, comDocumento: boolean): Promise<EsperadoParaConferir[]> {
   const { inicio, fim } = intervaloHojeBrasilia(new Date(agoraMs));
   const hoje = { diaSemana: diaSemanaBrt(agoraMs) };
   const janela = {
@@ -45,12 +65,12 @@ export async function esperadosHoje(prisma: PrismaEsperados, idApartamento: numb
   const [visitas, antigos, entregas] = await Promise.all([
     prisma.visitas.findMany({
       where: { id_apartamento: idApartamento, ...janela },
-      select: { data_hora_inicio: true, dias_semana: true, pessoa: { select: { nome: true } } },
+      select: { data_hora_inicio: true, dias_semana: true, pessoa: { select: { nome: true, ...(comDocumento ? { doc_identificacao: true } : {}) } } },
       take: ESPERADOS_MAX,
     }),
     prisma.visitantes.findMany({
       where: { id_apartamento: idApartamento, ...janela },
-      select: { nome: true, data_hora_inicio: true, dias_semana: true },
+      select: { nome: true, data_hora_inicio: true, dias_semana: true, ...(comDocumento ? { doc_identificacao: true } : {}) },
       take: ESPERADOS_MAX,
     }),
     prisma.deliveryAtendimentos.findMany({
@@ -65,10 +85,11 @@ export async function esperadosHoje(prisma: PrismaEsperados, idApartamento: numb
   ]);
   // Hora só quando cai no dia (visita de vários dias que começou antes: sem hora).
   const hora = (d: Date | null | undefined) => (d && d >= inicio && d <= fim ? horaBrasiliaHHMM(d) : null);
-  const lista: EsperadoHoje[] = [
-    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const })),
-    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const })),
-    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const })),
+  const doc = (d: unknown) => (comDocumento && typeof d === 'string' ? normalizarDocumento(d) : null);
+  const lista: EsperadoParaConferir[] = [
+    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao) })),
+    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.doc_identificacao) })),
+    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const, documento: null })),
   ].filter((x) => x.nome);
   lista.sort((a, b) => {
     if (a.horario !== b.horario) {

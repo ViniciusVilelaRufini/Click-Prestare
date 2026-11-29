@@ -5,14 +5,14 @@ import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialService } from '../facial/facial.service';
 import { contextoVisita, diaSemanaBrt, vigenteParaEntrada } from '../facial/escolha-visita.util';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
-import { erroDocumento } from '../common/documento.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
 import { PessoasService } from '../pessoas/pessoas.service';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { nomesBatem } from './nome-falado';
+import { primeirosNomesBatem } from './nome-falado';
+import { documentoDoPedido } from './documento-falado';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -24,11 +24,6 @@ const JANELA_MIN_MS = 60_000;
 const ABERTAS_MAX = 20;
 /** Quem declara o consentimento biométrico do cadastro pela portaria virtual: o próprio visitante. */
 export const DECLARANTE_PORTARIA_VIRTUAL = 'Portaria virtual (o visitante, por voz)';
-
-/** Documento dito, normalizado como no cadastro; CPF/CNPJ com dígito errado (a IA ouviu mal) → null. */
-function documentoDoPedido(doc: string | null | undefined): string | null {
-  return doc && !erroDocumento(doc) ? PessoasService.normalizarDoc(doc) : null;
-}
 
 /**
  * Formas do documento dito para conferir o BLOQUEIO: normalizado sem validar dígito (cadastro
@@ -62,8 +57,9 @@ export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date }
  * FacialService.syncPessoa de sempre — o sync facial não é reescrito aqui.
  *
  * Identidade (revisão da Task 6): o documento foi DITO à IA, não conferido.
- * - A Pessoa do condomínio com esse documento só é usada se o nome falado também bater (primeiro e
- *   último nome); senão o cadastro é feito numa Pessoa nova.
+ * - A Pessoa do condomínio com esse documento (CPF com dígito válido ou outro documento) só é usada
+ *   se o primeiro nome falado também bater (sem acento, grafia de fala); senão o cadastro é feito
+ *   numa Pessoa nova. O sobrenome não é exigido: a IA o ouve errado ("ruffini" × "Rufini").
  * - Pessoa nova nasce SEM documento (revisão final, I1): o dito fica só no pedido.
  * - Pessoa existente nunca tem nome nem foto reescritos a partir da portaria virtual.
  * - Visita aberta e vigente agora dessa Pessoa na unidade (o pedreiro da semana): é ela — nada novo
@@ -134,12 +130,13 @@ export class InterfoneCadastroService {
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;
 
-    // Documento falado: só identifica quando o nome também bate com o do cadastro.
+    // Documento falado (válido): só identifica quando o primeiro nome também bate com o do cadastro
+    // (nomesBatem já exige o primeiro nome; o sobrenome a IA costuma ouvir errado — bancada 29/11).
     const documento = documentoDoPedido(p.documento);
     let pessoa = documento
       ? await this.prisma.pessoas.findFirst({ where: { id_condominio: p.id_condominio, doc_identificacao: documento } })
       : null;
-    if (pessoa && !nomesBatem(pessoa.nome, nome)) pessoa = null;
+    if (pessoa && !primeirosNomesBatem(pessoa.nome, nome)) pessoa = null;
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada) — só se
     // ela não tiver nenhuma visita aberta: senão o rosto de quem está no portão passaria a valer
     // nas visitas dela (de qualquer unidade). Nesse caso cadastra sem foto e sem rosto novo.

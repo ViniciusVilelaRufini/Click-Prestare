@@ -6,9 +6,11 @@ import { InterfoneService, dadosToqueParaApp, toqueAptoDaChamada, unidadeDaChama
 import { InterfonePedidosService, TIPOS_PEDIDO } from './interfone-pedidos.service';
 import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
 import { InterfonePushService } from './interfone-push.service';
-import { esperadosHoje } from './esperados-hoje';
+import { esperadosHojeParaConferir } from './esperados-hoje';
+import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
-import { nomesBatem } from './nome-falado';
+import { nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { cpfDitoInvalido, documentoDoPedido } from './documento-falado';
 import { facialAtendeBloco } from './regras';
 import { iaAtende } from './ia-portao';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
@@ -30,10 +32,10 @@ export interface ContextoIa {
 }
 
 export type RespostaUnidade = { encontrada: true; rotulo: string } | { encontrada: false; blocos?: string[] };
-export type RespostaEsperado = { esperado: 'convite' | 'entrega' | 'nao' };
+export type RespostaEsperado = { esperado: 'convite' | 'entrega' | 'nao' | 'documento_invalido' };
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente' }
-  | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' };
+  | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
 export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' };
 
 export interface PedidoIaEntrada {
@@ -42,6 +44,11 @@ export interface PedidoIaEntrada {
   tipo?: unknown;
   /** Documento dito pelo visitante (opcional; a IA confirmou em voz). Só fica no pedido. */
   documento?: unknown;
+  /**
+   * O que o visitante disse que o documento é: `cpf` | `rg` | `outro` (opcional; o serviço de voz
+   * antigo não manda). `cpf` com documento que não é CPF válido de 11 dígitos → `documento_invalido`.
+   */
+  documento_tipo?: unknown;
   empresa?: unknown;
   /**
    * Visita/serviço (LGPD, revisão final I4): o próprio visitante autorizou, por voz, o rosto no
@@ -197,6 +204,18 @@ function limparMetricas(v: unknown): Record<string, unknown> | null {
 export { nomesBatem };
 
 /**
+ * O visitante é um dos convites de hoje? Pelo nome (nomesBatem) ou pelo documento dito — válido
+ * (documentoDoPedido: CPF/CNPJ com dígito certo ou outro documento) — igual ao do convite, com o
+ * mesmo primeiro nome (o sobrenome a IA ouve errado; o documento sozinho não basta).
+ */
+function conviteBate(lista: EsperadoParaConferir[], nome: string, documento: string | null): boolean {
+  const doc = documentoDoPedido(documento);
+  return lista.some(
+    (e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))),
+  );
+}
+
+/**
  * Ferramentas da portaria virtual: o que o agente de IA do serviço de voz pode pedir à API sobre a
  * chamada que ele atende (rotas `interno/interfone/chamadas/:id/ia/*`).
  *
@@ -318,17 +337,21 @@ export class InterfoneIaService {
   // ─────────────────────────────────────────── esperados_hoje
 
   /**
-   * O nome dito bate (sem acento, primeiro e último nome) com um convite liberado de hoje da
-   * unidade? `entrega`: há entrega esperada hoje e o pedido da chamada é de entrega. Nunca devolve
-   * nomes nem horários.
+   * O visitante é um convite liberado de hoje da unidade? Pelo nome dito (nomesBatem: sem acento,
+   * grafia de fala, primeiro e último nome) ou pelo documento dito (válido) igual ao do convite com
+   * o mesmo primeiro nome. `entrega`: há entrega esperada hoje e o pedido da chamada é de entrega.
+   * `documento_invalido`: disse que é CPF e o anotado não é um CPF (a IA pergunta de novo; não gasta
+   * o limite da rota). Nunca devolve nomes, documentos nem horários.
    */
-  async esperado(id: number, nome: unknown): Promise<RespostaEsperado> {
+  async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown): Promise<RespostaEsperado> {
     const n = textoObrigatorio(nome, 'nome');
+    const doc = textoOpcional(documento);
     const c = await this.naIa(id);
+    if (cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
     this.contar(c.id, 'esperado');
     if (!c.id_apartamento) return { esperado: 'nao' };
-    const lista = await esperadosHoje(this.prisma, c.id_apartamento, this.agora());
-    if (lista.some((e) => e.tipo === 'convite' && nomesBatem(e.nome, n))) return { esperado: 'convite' };
+    const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
+    if (conviteBate(lista, n, doc)) return { esperado: 'convite' };
     if (lista.some((e) => e.tipo === 'entrega')) {
       const ultimo = await this.prisma.interfone_Pedidos.findFirst({
         where: { id_chamada: c.id },
@@ -352,12 +375,15 @@ export class InterfoneIaService {
     const nome = textoObrigatorio(b?.nome, 'nome');
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
+    const documento = textoOpcional(b?.documento);
     const c = await this.naIa(id);
+    // Disse CPF e o anotado não é um CPF: a IA pergunta de novo (nenhum pedido sai).
+    if (cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };
     let motivo = textoOpcional(b?.motivo);
-    if (await this.temConviteHoje(c.id_apartamento, nome)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+    if (await this.temConviteHoje(c.id_apartamento, nome, documento)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
     try {
       await this.pedidos.criar({
         idChamada: c.id,
@@ -366,7 +392,7 @@ export class InterfoneIaService {
         motivo,
         tipo: tipo as TipoPedido,
         origem: 'ia',
-        documento: textoOpcional(b?.documento),
+        documento,
         empresa: textoOpcional(b?.empresa),
         // Só cadastra se todo aparelho que recebe a tela do pedido avisa que Autorizar cadastra (I2).
         cadastrar: await this.push.todosCadastram(moradores),
@@ -381,9 +407,9 @@ export class InterfoneIaService {
     return { ok: true, estado: 'pendente' };
   }
 
-  private async temConviteHoje(idApartamento: number, nome: string): Promise<boolean> {
-    const lista = await esperadosHoje(this.prisma, idApartamento, this.agora());
-    return lista.some((e) => e.tipo === 'convite' && nomesBatem(e.nome, nome));
+  /** A mesma regra do `esperado`: nome, ou documento + primeiro nome, de um convite de hoje. */
+  private async temConviteHoje(idApartamento: number, nome: string, documento: string | null): Promise<boolean> {
+    return conviteBate(await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora()), nome, documento);
   }
 
   // ─────────────────────────────────────────── situacao_do_pedido

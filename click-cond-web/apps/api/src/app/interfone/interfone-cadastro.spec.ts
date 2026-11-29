@@ -377,6 +377,21 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(90);
   });
 
+  it('bancada 29/11: CPF da Pessoa + nome com grafia de fala ou sobrenome ouvido errado → reaproveita a Pessoa (sem Pessoa nova)', async () => {
+    for (const nome of ['vinícius vilela ruffini', 'Vinicius Rocha']) {
+      const m = montar({
+        pessoas: [{ id: 2000002, id_condominio: 1, nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725', tipo_pessoa: 'visitante', foto_pessoa: 'https://arquivos.exemplo/visitantes/vini.jpg' }],
+      });
+      const { idPedido } = await pedidoDaIa(m, { nome, documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect({ nome, pessoas: m.tabelas['pessoas'].map((p: any) => p.id) }).toEqual({ nome, pessoas: [2000002] });
+      expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 2000002, liberado: 1 })]);
+      // A identidade continua a do cadastro.
+      expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725' });
+    }
+  });
+
   it('CPF com dígito errado (a IA ouviu mal): cadastra sem o documento', async () => {
     const m = montar();
     const { idPedido } = await pedidoDaIa(m, { documento: '123.456.789-00' });
