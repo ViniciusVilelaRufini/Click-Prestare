@@ -1209,9 +1209,9 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:fim', { id: 1 });
   });
 
-  it('portaria_esgotada com IA vale para o facial_portaria (o visitante discou a portaria e o porteiro não atendeu)', async () => {
+  it('portaria_esgotada com IA vale para o facial_portaria (o visitante discou o console, 00, e o porteiro não atendeu)', async () => {
     const { svc, chamadas } = montar(comIa(), true, { central: true });
-    await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toMatchObject({ estado: 'portaria' });
+    await expect(svc.novaChamadaFacial('fac-12', '00')).resolves.toMatchObject({ estado: 'portaria' });
     await expect(svc.evento(1, { evento: 'portaria_esgotada' })).resolves.toEqual({ proximo: 'ia' });
     expect(chamadas[0]).toMatchObject({ tipo: 'facial_portaria', estado: 'ia', destino: 'central', motivo_portaria: 'portaria' });
   });
@@ -1269,9 +1269,52 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     await expect(svc.dadosParaServico(1)).resolves.toMatchObject({ tipo: 'facial_portaria', estado: 'ia', toque_s: 0 });
   });
 
-  it('facial_portaria com IA e porteiro online → toca no prédio, como hoje, sem a central', async () => {
+  it('bancada 29/11 noite: com IA, discar 0 vai direto à IA MESMO com o console aberto (porteiro online)', async () => {
+    for (const agenda of [[FAIXA_CENTRAL], [FAIXA_LOCAL]]) {
+      const { svc, realtime, chamadas } = montar(comIa({}, agenda), true, { central: true });
+      await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toEqual({
+        ok: true,
+        id: 1,
+        tipo: 'facial_portaria',
+        estado: 'ia',
+        toque_s: 0,
+        monitores: [],
+      });
+      expect(chamadas[0]).toMatchObject({ tipo: 'facial_portaria', estado: 'ia', destino: 'central', numero_discado: '0', motivo_portaria: 'portaria' });
+      // O console não toca.
+      expect(eventos(realtime.emitirPortaria, 'interfone:chamada')).toHaveLength(0);
+      expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:ia', { ...EVENTO_IA, tipo: 'facial_portaria', unidade: '', motivo: 'portaria' });
+    }
+  });
+
+  it('bancada 29/11 noite: com IA e ninguém online, 00 (console) cai na IA, como o 0 fazia', async () => {
+    const { svc, chamadas } = montar(comIa(), false, { central: false });
+    await expect(svc.novaChamadaFacial('fac-12', '00')).resolves.toMatchObject({ ok: true, tipo: 'facial_portaria', estado: 'ia' });
+    expect(chamadas[0]).toMatchObject({ numero_discado: '00', estado: 'ia' });
+  });
+
+  it('bancada 29/11 noite: o número do console é o da portaria duas vezes (portaria 9 → 99 toca o console, 9 vai à IA)', async () => {
+    const banco = () => comIa({ interfone_numero_portaria: '9' });
+    const console99 = montar(banco(), true, { central: true });
+    await expect(console99.svc.novaChamadaFacial('fac-12', '99')).resolves.toMatchObject({ tipo: 'facial_portaria', estado: 'portaria' });
+    const ia9 = montar(banco(), true, { central: true });
+    await expect(ia9.svc.novaChamadaFacial('fac-12', '9')).resolves.toMatchObject({ tipo: 'facial_portaria', estado: 'ia' });
+    // 00 não é nada nesse condomínio: segue o caminho do ramal (não encontrado).
+    const nada = montar(banco(), true, { central: true });
+    await expect(nada.svc.novaChamadaFacial('fac-12', '00')).resolves.toEqual({ ok: false, motivo: 'nao_encontrado' });
+  });
+
+  it('bancada 29/11 noite: unidade com ramal igual ao número do console (00) continua sendo chamada', async () => {
+    const banco = comIa({}, [FAIXA_CENTRAL]);
+    banco.aptos.push({ id: 101, id_condominio: 1, apto: '00', bloco: 'A', interfone_ramal: '00' });
+    const { svc, chamadas } = montar(banco, true, { central: true });
+    await expect(svc.novaChamadaFacial('fac-12', '00')).resolves.toMatchObject({ ok: true, tipo: 'facial_unidade', estado: 'chamando' });
+    expect(chamadas[0]).toMatchObject({ tipo: 'facial_unidade', id_apartamento: 101 });
+  });
+
+  it('facial_portaria com IA e porteiro online, discando o console (00) → toca no prédio, como o 0 fazia, sem a central', async () => {
     const { svc, realtime, chamadas } = montar(comIa(), true, { central: true });
-    await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toEqual({
+    await expect(svc.novaChamadaFacial('fac-12', '00')).resolves.toEqual({
       ok: true,
       id: 1,
       tipo: 'facial_portaria',
@@ -1536,6 +1579,10 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       ['discar a portaria sem ninguém online', false, false, [FAIXA_CENTRAL], (m) => m.svc.novaChamadaFacial('fac-12', '0')],
       ['discar a portaria com operador na central', false, true, [FAIXA_CENTRAL], (m) => m.svc.novaChamadaFacial('fac-12', '0')],
       ['discar a portaria com porteiro (agenda local)', true, true, [FAIXA_LOCAL], (m) => m.svc.novaChamadaFacial('fac-12', '0')],
+      ['discar a portaria com porteiro (agenda central)', true, true, [FAIXA_CENTRAL], (m) => m.svc.novaChamadaFacial('fac-12', '0')],
+      // Sem IA, 00 não é o console: segue o caminho do ramal, como na Entrega 1.
+      ['discar 00 com porteiro', true, true, [FAIXA_LOCAL], (m) => m.svc.novaChamadaFacial('fac-12', '00')],
+      ['discar 00 sem ninguém online', false, false, [FAIXA_CENTRAL], (m) => m.svc.novaChamadaFacial('fac-12', '00')],
       ['todos recusaram, operador na central', false, true, [FAIXA_CENTRAL], todosRecusaram],
       ['todos recusaram sem ninguém online', false, false, [FAIXA_CENTRAL], todosRecusaram],
       [

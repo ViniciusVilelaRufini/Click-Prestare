@@ -1,4 +1,4 @@
-import { condominiosComIa, iaAtende } from './ia-portao';
+import { condominiosComIa, iaAtende, numeroConsole } from './ia-portao';
 
 /** As três travas da API: lista IA_PORTAO_CONDOMINIOS, central contratada e IA ligada no condomínio. */
 describe('condominiosComIa (IA_PORTAO_CONDOMINIOS)', () => {
@@ -51,5 +51,19 @@ describe('iaAtende', () => {
     expect(iaAtende({ id_condominio: 1, condominio: { central_contratada: 1 } }, ENV)).toBe(false);
     expect(iaAtende({ id_condominio: 1, condominio: null }, ENV)).toBe(false);
     expect(iaAtende({ id_condominio: 1 }, ENV)).toBe(false);
+  });
+});
+
+describe('numeroConsole (bancada 29/11 noite: 0 = IA, 00 = console)', () => {
+  it('é o número da portaria duas vezes', () => {
+    expect(numeroConsole('0')).toBe('00');
+    expect(numeroConsole('9')).toBe('99');
+    expect(numeroConsole(' 0 ')).toBe('00');
+  });
+
+  it('sem número da portaria → sem console', () => {
+    expect(numeroConsole('')).toBeNull();
+    expect(numeroConsole(null)).toBeNull();
+    expect(numeroConsole(undefined)).toBeNull();
   });
 });

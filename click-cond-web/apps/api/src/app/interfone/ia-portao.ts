@@ -30,3 +30,13 @@ export function iaAtende(
     c?.condominio?.central_contratada === 1 && c.condominio.ia_portao_ativa === 1 && condominiosComIa(env).has(c.id_condominio)
   );
 }
+
+/**
+ * Bancada 29/11 (noite): com a IA ligada, o número da portaria ("0") vai direto à IA, mesmo com o
+ * console aberto; o console da portaria (portaria-web) passa a ser o número da portaria discado duas
+ * vezes ("00"). Sem número da portaria, não há console.
+ */
+export function numeroConsole(numeroPortaria: string | null | undefined): string | null {
+  const n = String(numeroPortaria ?? '').trim();
+  return n ? n.repeat(2) : null;
+}

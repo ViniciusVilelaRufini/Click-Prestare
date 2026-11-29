@@ -10,7 +10,7 @@ import { DadosToque, InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { InterfoneFotoService } from './interfone-foto.service';
 import { facialAtendeBloco, ramalValido } from './regras';
-import { iaAtende } from './ia-portao';
+import { iaAtende, numeroConsole } from './ia-portao';
 
 /** Anti-trote (Global Constraints do plano). */
 export const LIMITE_POR_FACIAL_MIN = 6;
@@ -486,8 +486,18 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     // "0 = portaria": só com central contratada (sem ela, o número segue o
     // caminho do ramal exatamente como antes). Vem antes do ramal.
     const numPortaria = String(cond.interfone_numero_portaria ?? '').trim();
-    if (cond.central_contratada === 1 && numPortaria && num === numPortaria) {
-      return this.chamadaParaPortaria(facial, cond, num, agora);
+    if (cond.central_contratada === 1 && numPortaria) {
+      // Bancada 29/11 (noite): com a IA ligada, o 0 vai direto à IA, mesmo com o console aberto, e o
+      // console é o 00 (o caminho de antes do 0: toca o porteiro e a IA entra se ele não atender).
+      // Sem a IA, nada muda: o 0 é o de sempre e o 00 segue o caminho do ramal.
+      const ia = iaAtende({ id_condominio: facial.id_condominio, condominio: cond });
+      if (num === numPortaria) {
+        return ia ? this.chamadaParaPortariaNaIa(facial, num, agora) : this.chamadaParaPortaria(facial, cond, num, agora);
+      }
+      // Unidade com ramal igual ao número do console continua sendo chamada (o console nunca rouba o ramal).
+      if (ia && num === numeroConsole(numPortaria) && !(await this.ramalExiste(facial.id_condominio, num))) {
+        return this.chamadaParaPortaria(facial, cond, num, agora);
+      }
     }
     if (!ramalValido(num)) return this.naoEncontrado(facial.id, agora);
 
@@ -562,9 +572,10 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    * console; `central`, porteiro ou operador conectado. Ninguém → indisponível
    * (o facial ouve a mensagem e desliga).
    *
-   * Portaria virtual ligada (iaAtende): sem porteiro no prédio a chamada nasce
-   * em `ia` (não exige operador; a central é só da IA); com porteiro, toca nele
-   * como hoje, sem a sala da central, e a IA entra se ele não atender
+   * Portaria virtual ligada (iaAtende): aqui só chega o número do console
+   * (`numeroConsole`, "00"; o "0" vai direto à IA). Sem porteiro no prédio a
+   * chamada nasce em `ia` (não exige operador; a central é só da IA); com
+   * porteiro, toca nele, sem a sala da central, e a IA entra se ele não atender
    * (`portaria_esgotada`).
    */
   private async chamadaParaPortaria(
@@ -609,6 +620,15 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     });
 
     return { ok: true, id: chamada.id, tipo: 'facial_portaria', estado: 'portaria', toque_s: 0, monitores: [] };
+  }
+
+  /** Alguma unidade do condomínio tem este ramal? */
+  private async ramalExiste(idCondominio: number, ramal: string): Promise<boolean> {
+    const apto = await this.prisma.apartamentos.findFirst({
+      where: { id_condominio: idCondominio, interfone_ramal: ramal },
+      select: { id: true },
+    });
+    return apto != null;
   }
 
   /** `facial_portaria` que nasce na portaria virtual: o serviço lê `estado: 'ia'` e a IA atende o facial. */
