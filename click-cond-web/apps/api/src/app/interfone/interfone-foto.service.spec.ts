@@ -142,6 +142,48 @@ describe('InterfoneFotoService.tickIa (LGPD: conversa da IA por 90 dias)', () =>
   });
 });
 
+describe('InterfoneFotoService.tickIa — documento e empresa ditos ao interfone (I3)', () => {
+  const pedido = (id: number, diasAtras: number, estado: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    id_chamada: 1,
+    id_condominio: 1,
+    id_apartamento: 100,
+    nome_falado: 'Carlos Souza',
+    tipo: 'visita',
+    origem: 'ia',
+    estado,
+    documento: '529.982.247-25',
+    empresa: 'Fibra Net',
+    cadastrar: 1,
+    created_at: new Date(AGORA - diasAtras * DIA),
+    ...extra,
+  });
+
+  it('pedidos com mais de 90 dias (qualquer estado) perdem documento e empresa; o resto fica', async () => {
+    const banco = criarBancoFalso({
+      interfone_Chamadas: [],
+      interfone_Pedidos: [
+        pedido(1, 91, 'autorizado', { id_visita: 9 }),
+        pedido(2, 120, 'negado'),
+        pedido(3, 95, 'expirado', { empresa: null }),
+        pedido(4, 89, 'autorizado'),
+        pedido(5, 200, 'pendente', { documento: null, empresa: null }),
+      ],
+    });
+    const svc = new InterfoneFotoService(banco.prisma);
+    svc.agora = () => AGORA;
+    const antes = banco.tabelas['interfone_Pedidos'].map((p: any) => ({ ...p }));
+    await expect(svc.tickIa()).resolves.toBe(3);
+    const [p1, p2, p3, p4, p5] = banco.tabelas['interfone_Pedidos'];
+    for (const [p, a] of [[p1, antes[0]], [p2, antes[1]], [p3, antes[2]]]) {
+      expect(p).toEqual({ ...a, documento: null, empresa: null });
+    }
+    expect(p4).toEqual(antes[3]);
+    expect(p5).toEqual(antes[4]);
+    await expect(svc.tickIa()).resolves.toBe(0);
+  });
+});
+
 describe('InterfoneFotoService.tickRetencao (rotina diária, mesmo lock das fotos)', () => {
   it('roda as fotos e a conversa da IA', async () => {
     const m = montar();

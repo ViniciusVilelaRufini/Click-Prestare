@@ -108,7 +108,10 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
    * Conversa da IA no portão (LGPD): em chamadas com mais de `dias`, zera
    * `ia_resumo`, `ia_transcricao` e `ia_metricas`. O resto da chamada
    * (resultado, classificação, quem atendeu, a marca `ia_iniciada_em`) fica.
-   * Lotes por id; não depende do bucket.
+   * Nos pedidos ao morador com mais de `dias` (qualquer estado, inclusive
+   * negado/expirado), zera o `documento` e a `empresa` que o visitante disse
+   * (revisão final, I3). Lotes por id; não depende do bucket. Devolve as linhas
+   * limpas (chamadas + pedidos).
    */
   async tickIa(dias = IA_INTERFONE_RETENCAO_DIAS): Promise<number> {
     const limite = new Date(this.agora() - dias * DIA_MS);
@@ -135,7 +138,36 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       if (lote.length < LOTE_IA) break;
     }
     if (apagadas) this.logger.log(`Interfone: conversa da IA apagada em ${apagadas} chamada(s) com mais de ${dias} dias.`);
-    return apagadas;
+    const pedidos = await this.limparDadosDosPedidos(limite);
+    if (pedidos) this.logger.log(`Interfone: documento/empresa apagados em ${pedidos} pedido(s) com mais de ${dias} dias.`);
+    return apagadas + pedidos;
+  }
+
+  /** Documento e empresa ditos ao interfone, nos pedidos criados antes de `limite`, em lotes por id. */
+  private async limparDadosDosPedidos(limite: Date): Promise<number> {
+    let cursor = 0;
+    let limpos = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Pedidos.findMany({
+        where: {
+          id: { gt: cursor },
+          created_at: { lt: limite },
+          OR: [{ documento: { not: null } }, { empresa: { not: null } }],
+        },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_IA,
+      });
+      if (!lote.length) break;
+      cursor = lote[lote.length - 1].id;
+      const r = await this.prisma.interfone_Pedidos.updateMany({
+        where: { id: { in: lote.map((p) => p.id) } },
+        data: { documento: null, empresa: null },
+      });
+      limpos += r.count;
+      if (lote.length < LOTE_IA) break;
+    }
+    return limpos;
   }
 
   /**
