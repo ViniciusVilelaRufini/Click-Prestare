@@ -312,7 +312,8 @@ export function criarAgente({
       const r = await executar(nome, args);
       marcarAtividade();
       if (nome === 'avisar_morador' && r?.ok === true) s.aguardandoMorador = true;
-      if (nome === 'alertar_sindico' && r?.ok === true && args?.urgente === true) s.urgente = true;
+      // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
+      if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
       return r;
     };
   }

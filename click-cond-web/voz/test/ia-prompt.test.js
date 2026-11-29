@@ -135,3 +135,41 @@ test('horaSaoPaulo (src/ia/hora.js) dá HH:MM de Brasília', () => {
   assert.equal(horaSaoPaulo(Date.UTC(2026, 10, 29, 2, 5)), '23:05');
   assert.equal(horaSaoPaulo(Date.UTC(2026, 10, 29, 3, 0)), '00:00');
 });
+
+// ------------------------------------------- cadastro do visitante por voz (decisão do dono, 28/11)
+
+test('prompt: a IA conduz o cadastro por voz — unidade, nome completo, documento opcional confirmado, empresa/motivo', () => {
+  const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
+  assert.match(p, /nome completo/);
+  assert.match(p, /documento .*opcional/i);
+  assert.match(p, /repita o documento .*confirmar/i);
+  assert.match(p, /empresa/);
+  assert.match(p, /confirme a unidade/i);
+  assert.match(p, /avisar_morador com nome, documento \(se a pessoa disse\), empresa \(se houver\), motivo e tipo/);
+});
+
+test('prompt: entrega e "outro" não cadastram — o morador só abre uma vez', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /Entrega e "outro" não cadastram ninguém: se o morador autorizar, o portão abre uma vez/);
+  assert.match(p, /visita ou serviço/);
+});
+
+test('prompt: cadastrado false logo depois de autorizar é cadastro em andamento, nunca falha', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /cadastrado/);
+  assert.match(p, /em andamento/);
+  assert.match(p, /nunca diga que o cadastro falhou/i);
+});
+
+test('prompt: só diz que avisou o síndico com ok verdadeiro; senão 190/193 e "não consegui avisar"', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /Só diga que avisou o síndico quando alertar_sindico responder ok verdadeiro/);
+  assert.match(p, /Não consegui avisar o síndico agora./);
+  // A orientação 190/193 vem antes e independe do resultado.
+  assert.match(p, /Ligue 190 para a polícia ou 193 para os bombeiros/);
+});
+
+test('prompt: cadastro por voz não pede nem confirma dado de morador', () => {
+  const p = montarPrompt(ctx());
+  assert.doesNotMatch(p, /nome do morador|telefone do morador/i);
+});

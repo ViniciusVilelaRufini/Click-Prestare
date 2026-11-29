@@ -5,11 +5,14 @@
 // e devolve à IA só os campos do contrato (nada de nome, telefone ou e-mail).
 
 const MAX_TEXTO = 200;
+const MAX_DOCUMENTO = 50; // Interfone_Pedidos.documento
+const MAX_EMPRESA = 120; // Interfone_Pedidos.empresa
 const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 const CLASSIFICACOES = ['normal', 'suspeita', 'urgente'];
 const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos']);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato']);
+const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido']);
 const ESPERADOS = new Set(['convite', 'entrega', 'nao']);
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 
@@ -18,13 +21,14 @@ export const LIMITES_PADRAO = Object.freeze({
   identificar_unidade: 3,
   esperados_hoje: 3,
   perguntar_condominio: 3,
-  alertar_sindico: 2,
+  // A API tem cotas separadas (2 urgentes + 2 suspeitas): duas suspeitas não gastam a emergência.
+  alertar_sindico: 4,
   chamar_morador: 2,
   avisar_morador: 4, // a API já limita a 3 pedidos; o 4º volta limite_pedidos dela
   situacao_do_pedido: 10, // a IA não fica consultando em laço
 });
 
-const texto = (descricao) => ({ type: 'string', maxLength: MAX_TEXTO, description: descricao });
+const texto = (descricao, maxLength = MAX_TEXTO) => ({ type: 'string', maxLength, description: descricao });
 const objeto = (properties = {}, required = []) => ({ type: 'object', properties, required });
 
 export const FERRAMENTAS = Object.freeze([
@@ -35,16 +39,18 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'avisar_morador',
-    description: 'Avisa o morador da unidade pelo aplicativo que há alguém no portão. A resposta do morador chega depois numa mensagem [sistema].',
+    description: 'Avisa o morador da unidade pelo aplicativo que há alguém no portão. Em visita ou serviço, se o morador autorizar, a pessoa fica cadastrada até o fim do dia com estes dados. A resposta do morador chega depois numa mensagem [sistema].',
     inputSchema: objeto({
-      nome: texto('Nome de quem está no portão.'),
+      nome: texto('Nome completo de quem está no portão.'),
+      documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
+      empresa: texto('Empresa de quem está no portão (serviço ou entrega); omita se não houver.', MAX_EMPRESA),
       motivo: texto('Motivo da visita, em poucas palavras.'),
-      tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'Tipo do pedido.' },
+      tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'visita, entrega, servico (prestador) ou outro.' },
     }, ['nome', 'motivo', 'tipo']),
   },
   {
     name: 'situacao_do_pedido',
-    description: 'Consulta se o morador já respondeu ao aviso (pendente, autorizado, negado ou expirado) e a mensagem dele, se houver.',
+    description: 'Consulta se o morador já respondeu ao aviso (pendente, autorizado, negado ou expirado), a mensagem dele, se houver, e se a pessoa já ficou cadastrada (cadastrado).',
     inputSchema: objeto(),
   },
   {
@@ -64,7 +70,7 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'alertar_sindico',
-    description: 'Alerta o síndico. Em emergência (socorro, assalto, fogo, alguém passando mal, violência) use urgente verdadeiro na hora.',
+    description: 'Alerta o síndico. Em emergência (socorro, assalto, fogo, alguém passando mal, violência) use urgente verdadeiro na hora. Responde ok verdadeiro só quando o síndico foi avisado.',
     inputSchema: objeto({
       motivo: texto('O que está acontecendo, em uma frase.'),
       urgente: { type: 'boolean', description: 'Verdadeiro em emergência.' },
@@ -82,12 +88,12 @@ export const FERRAMENTAS = Object.freeze([
 
 const INVALIDO = Object.freeze({ erro: 'argumentos_invalidos' });
 
-/** Texto obrigatório de 1 a 200 caracteres; `null` se inválido. */
-function textoValido(v, { opcional = false } = {}) {
+/** Texto obrigatório de 1 a `max` caracteres (opcional: ausente/vazio = ''); `null` se inválido. */
+function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {
   if (v == null && opcional) return '';
   if (typeof v !== 'string') return null;
   const t = v.trim();
-  if ((!t && !opcional) || t.length > MAX_TEXTO) return null;
+  if ((!t && !opcional) || t.length > max) return null;
   return t;
 }
 
@@ -123,9 +129,14 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     async avisar_morador(a) {
       const nome = textoValido(a.nome);
       const motivo = textoValido(a.motivo, { opcional: true });
-      if (nome == null || motivo == null || !TIPOS_PEDIDO.includes(a.tipo)) return INVALIDO;
+      const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
+      const empresa = textoValido(a.empresa, { opcional: true, max: MAX_EMPRESA });
+      if (nome == null || motivo == null || documento == null || empresa == null || !TIPOS_PEDIDO.includes(a.tipo)) return INVALIDO;
       if (!dentroDoLimite('avisar_morador')) return { erro: 'limite' };
-      const r = await api.iaPedido(idChamada, { nome, motivo, tipo: a.tipo });
+      const pedido = { nome, motivo, tipo: a.tipo };
+      if (documento) pedido.documento = documento;
+      if (empresa) pedido.empresa = empresa;
+      const r = await api.iaPedido(idChamada, pedido);
       if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
       return MOTIVOS_PEDIDO.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
@@ -137,6 +148,8 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         estado: ESTADOS_PEDIDO.has(r?.estado) ? r.estado : 'nenhum',
         mensagem: typeof r?.mensagem === 'string' && r.mensagem.trim() ? cortar(r.mensagem, 300) : null,
         portao_aberto: r?.portao_aberto === true,
+        // O cadastro roda em segundo plano depois do Autorizar: false logo depois é "em andamento".
+        cadastrado: r?.cadastrado === true,
       };
     },
 
@@ -175,8 +188,10 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const motivo = textoValido(a.motivo);
       if (motivo == null || typeof a.urgente !== 'boolean') return INVALIDO;
       if (!dentroDoLimite('alertar_sindico')) return { erro: 'limite' };
-      await api.iaAlerta(idChamada, { motivo, urgente: a.urgente });
-      return { ok: true };
+      // A IA só diz que avisou o síndico com ok verdadeiro (a API confirma a entrega).
+      const r = await api.iaAlerta(idChamada, { motivo, urgente: a.urgente });
+      if (r?.ok === true) return { ok: true };
+      return MOTIVOS_ALERTA.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
     async encerrar(a) {

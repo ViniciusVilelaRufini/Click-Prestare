@@ -41,7 +41,9 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     iaContexto: (id) => ia(id, 'GET', 'contexto'),
     iaUnidade: (id, texto) => ia(id, 'POST', 'unidade', { texto }),
     iaEsperado: (id, nome) => ia(id, 'POST', 'esperado', { nome }),
-    iaPedido: (id, { nome, motivo, tipo }) => ia(id, 'POST', 'pedido', { nome, motivo, tipo }),
+    // documento e empresa são opcionais: só vão quando a pessoa disse (a API guarda no pedido).
+    iaPedido: (id, { nome, motivo, tipo, documento, empresa }) =>
+      ia(id, 'POST', 'pedido', { nome, motivo, tipo, ...(documento ? { documento } : {}), ...(empresa ? { empresa } : {}) }),
     iaSituacao: (id) => ia(id, 'GET', 'pedido'),
     iaChamar: (id) => ia(id, 'POST', 'chamar', {}),
     iaPergunta: (id, pergunta) => ia(id, 'POST', 'pergunta', { pergunta }, PRAZO_PERGUNTA_MS),

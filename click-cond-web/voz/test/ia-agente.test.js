@@ -301,6 +301,60 @@ test('ferramenta avisar_morador chama api.iaPedido e devolve só { ok, estado }'
   assert.deepEqual(t.api.de('iaPedido'), [['iaPedido', 42, { nome: 'Carlos', motivo: 'entrega do Mercado Livre', tipo: 'entrega' }]]);
 });
 
+test('avisar_morador manda nome, documento e empresa (opcionais) e o tipo; sem eles, só o que veio', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(
+    await ex('avisar_morador', { nome: ' Carlos Eduardo Souza ', documento: ' MG 12.345.678 ', empresa: 'Reformas JK', motivo: 'obra no 106', tipo: 'servico' }),
+    { ok: true, estado: 'pendente' },
+  );
+  await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '', empresa: null });
+  assert.deepEqual(api.de('iaPedido'), [
+    ['iaPedido', 1, { nome: 'Carlos Eduardo Souza', motivo: 'obra no 106', tipo: 'servico', documento: 'MG 12.345.678', empresa: 'Reformas JK' }],
+    ['iaPedido', 1, { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita' }],
+  ]);
+  const invalido = { erro: 'argumentos_invalidos' };
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 'x'.repeat(51) }), invalido);
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', empresa: 'x'.repeat(121) }), invalido);
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 123 }), invalido);
+  assert.equal(api.de('iaPedido').length, 2);
+  const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
+  assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['documento', 'empresa', 'motivo', 'nome', 'tipo']);
+  assert.deepEqual(avisar.inputSchema.required, ['nome', 'motivo', 'tipo']);
+});
+
+test('situacao_do_pedido repassa cadastrado (true/false; ausente = false)', async () => {
+  const sim = apiFalsa({ async iaSituacao() { return { estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: true }; } });
+  assert.deepEqual(await criarExecutor({ api: sim, idChamada: 1, log: silencio })('situacao_do_pedido', {}), {
+    estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: true,
+  });
+  const ainda = apiFalsa({ async iaSituacao() { return { estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: 'talvez' }; } });
+  assert.equal((await criarExecutor({ api: ainda, idChamada: 1, log: silencio })('situacao_do_pedido', {})).cadastrado, false);
+});
+
+test('alertar_sindico repassa { ok, motivo } da API: a IA sabe quando não conseguiu avisar', async () => {
+  for (const [resposta, esperado] of [
+    [{ ok: true }, { ok: true }],
+    [{ ok: false, motivo: 'sem_destino' }, { ok: false, motivo: 'sem_destino' }],
+    [{ ok: false, motivo: 'limite' }, { ok: false, motivo: 'limite' }],
+    [{ ok: false, motivo: 'falha' }, { ok: false, motivo: 'falha' }],
+    [{ ok: false, motivo: 'Joaquim' }, { ok: false }],
+    [{}, { ok: false }],
+    [null, { ok: false }],
+  ]) {
+    const api = apiFalsa({ async iaAlerta() { return resposta; } });
+    assert.deepEqual(await criarExecutor({ api, idChamada: 1, log: silencio })('alertar_sindico', { motivo: 'assalto', urgente: true }), esperado);
+  }
+});
+
+test('alerta urgente que não chegou ao síndico ainda classifica a chamada como urgente', async () => {
+  const api = apiFalsa({ async iaAlerta() { return { ok: false, motivo: 'sem_destino' }; } });
+  const t = await conversando({ api });
+  assert.deepEqual(await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'assalto no portão', urgente: true }), { ok: false, motivo: 'sem_destino' });
+  const r = await t.agente.encerrar('origem');
+  assert.equal(r.classificacao, 'urgente');
+});
+
 test('API fora → { erro: indisponivel } e a conversa segue', async () => {
   const api = apiFalsa({ async iaPedido() { throw Object.assign(new Error('API respondeu 503'), { status: 503 }); } });
   const t = await conversando({ api });
@@ -320,13 +374,13 @@ test('4ª identificar_unidade → { erro: limite } sem chamar a API', async () =
   assert.equal(t.api.de('iaUnidade').length, 3);
 });
 
-test('limites por chamada: 3 esperados_hoje, 3 perguntar_condominio, 2 alertar_sindico, 2 chamar_morador', async () => {
+test('limites por chamada: 3 esperados_hoje, 3 perguntar_condominio, 4 alertar_sindico (2 urgentes + 2 suspeitas na API), 2 chamar_morador', async () => {
   const api = apiFalsa();
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   const casos = [
     ['esperados_hoje', { nome_visitante: 'Ana' }, 3, 'iaEsperado'],
     ['perguntar_condominio', { pergunta: 'Pode churrasco?' }, 3, 'iaPergunta'],
-    ['alertar_sindico', { motivo: 'briga', urgente: false }, 2, 'iaAlerta'],
+    ['alertar_sindico', { motivo: 'briga', urgente: false }, 4, 'iaAlerta'],
     ['chamar_morador', {}, 2, 'iaChamar'],
   ];
   for (const [nome, args, limite, rota] of casos) {
@@ -339,7 +393,7 @@ test('limites por chamada: 3 esperados_hoje, 3 perguntar_condominio, 2 alertar_s
 test('respostas das ferramentas trazem só os campos do contrato (nada de nome de morador)', async () => {
   const api = apiFalsa();
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
-  assert.deepEqual(await ex('situacao_do_pedido', {}), { estado: 'negado', mensagem: 'Hoje não', portao_aberto: false });
+  assert.deepEqual(await ex('situacao_do_pedido', {}), { estado: 'negado', mensagem: 'Hoje não', portao_aberto: false, cadastrado: false });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Carlos' }), { esperado: 'convite' });
   assert.deepEqual(await ex('perguntar_condominio', { pergunta: 'Piscina?' }), { resposta: 'A piscina fecha às 22 h.' });
   assert.deepEqual(await ex('alertar_sindico', { motivo: 'fogo', urgente: true }), { ok: true });
