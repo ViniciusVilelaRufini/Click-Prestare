@@ -443,3 +443,13 @@ test('rodada 2 (sintético 10): depois de uma confirmação, a IA segue na hora 
   assert.match(p, /Depois de cada confirmação \("sim", "isso mesmo", "certo"\), continue imediatamente, na mesma resposta, com o próximo passo/);
   assert.match(p, /nunca fique em silêncio esperando/);
 });
+
+test('rodada 3 (sintético 13): o tipo sai do motivo; a IA não pergunta se é visita ou serviço', () => {
+  for (const tipo of ['facial_unidade', 'facial_portaria']) {
+    const p = montarPrompt(ctx({ tipo }));
+    const regra = p.split('\n').find((l) => l.startsWith('- Tipo do atendimento:'));
+    assert.ok(regra, tipo);
+    assert.match(regra, /deixar documentos → visita/);
+    assert.match(regra, /Não pergunte se é visita ou serviço: na dúvida, trate como visita/);
+  }
+});

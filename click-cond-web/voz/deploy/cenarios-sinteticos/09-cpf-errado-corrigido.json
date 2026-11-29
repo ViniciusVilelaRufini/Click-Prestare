@@ -87,7 +87,8 @@
           }
         ]
       },
-      "descricao": "o CPF errado voltou como documento_invalido"
+      "descricao": "o CPF errado voltou como documento_invalido (opcional: a IA também pode pegar o erro ao repetir o CPF e a pessoa corrigir)",
+      "opcional": true
     },
     {
       "pedido": {
