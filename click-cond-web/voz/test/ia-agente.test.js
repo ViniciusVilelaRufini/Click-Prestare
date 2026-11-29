@@ -1048,6 +1048,14 @@ test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalid
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 12 }), invalido);
 });
 
+test('esperados_hoje repassa convite_fora_do_horario à IA (bancada 29/11, chamada 52); a descrição explica', async () => {
+  const api = apiFalsa({ async iaEsperado() { return { esperado: 'convite_fora_do_horario' }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { esperado: 'convite_fora_do_horario' });
+  const f = FERRAMENTAS.find((x) => x.name === 'esperados_hoje');
+  assert.match(f.description, /convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário/);
+});
+
 // -------------------------------------------------------------- tirar_foto (bancada 29/11)
 
 test('tirar_foto: sem argumentos, descrição pede para olhar de frente, perto, sem boné/óculos escuros', () => {
@@ -1296,11 +1304,10 @@ test('leva 3, R2: encerra direto quando não faltava aviso (sem nome, sem unidad
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
 });
 
-test('leva 3, R2: emergência, pergunta ao condomínio, bloqueio, convite, desistência e silêncio encerram sem aviso', async () => {
+test('leva 3, R2: emergência, pergunta ao condomínio, bloqueio, desistência e silêncio encerram sem aviso', async () => {
   const casos = {
     emergencia: (t) => t.motor.chamarFerramenta('alertar_sindico', { motivo: 'pessoa passando mal', urgente: true }),
     pergunta: (t) => t.motor.chamarFerramenta('perguntar_condominio', { pergunta: 'Que horas fecha a piscina?' }),
-    convite: (t) => t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Ana Lima' }),
     desistiu: async (t) => { t.motor.falarUsuario('deixa pra lá, eu volto depois'); },
     tchau: async (t) => { t.motor.falarUsuario('tá bom, tchau'); },
     silencio: async (t) => { await t.tempo.avancar(16_000); },
@@ -1317,6 +1324,15 @@ test('leva 3, R2: emergência, pergunta ao condomínio, bloqueio, convite, desis
   await comCadastro(t);
   await t.motor.chamarFerramenta('chamar_morador');
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+});
+
+test('bancada 29/11 (chamada 52): convite reconhecido (no horário ou fora) não dispensa o aviso — encerrar sem avisar_morador é barrado', async () => {
+  for (const esperado of ['convite', 'convite_fora_do_horario']) {
+    const t = await conversando({ api: apiFalsa({ async iaEsperado() { return { esperado }; } }) });
+    await comCadastro(t);
+    assert.deepEqual(await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Ana Lima' }), { esperado }, esperado);
+    assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' }, esperado);
+  }
 });
 
 test('leva 3, R2: unidade do contexto (o facial chamou a unidade) e a pergunta do rosto contam como cadastro feito', async () => {

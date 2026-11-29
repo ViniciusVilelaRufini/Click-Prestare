@@ -147,7 +147,7 @@ export function criarAgente({
       chamouMorador: false, // chamar_morador ok: o morador está sendo chamado
       unidade: false, // a unidade é conhecida (contexto do facial ou identificar_unidade)
       nomeDito: false, // esperados_hoje ou tirar_foto já foram chamados (o cadastro andou)
-      isento: false, // emergência, pergunta, convite, bloqueio, fora_da_ia: encerra sem aviso
+      isento: false, // emergência, pergunta, bloqueio, fora_da_ia: encerra sem aviso (convite não: bancada 29/11)
       cobrancas: 0,
       cobrouEncerrar: false,
       checagem: null,
@@ -286,7 +286,7 @@ export function criarAgente({
 
   /**
    * R1: a IA afirma ter avisado o morador; ninguém chamou avisar_morador nem o morador está sendo
-   * chamado, e não é emergência, pergunta, convite nem bloqueio (revisão r1).
+   * chamado, e não é emergência, pergunta nem bloqueio (revisão r1; convite avisa: bancada 29/11).
    */
   const avisoFaltando = () => !s.aviso.tentado && !s.aviso.chamouMorador && !s.aviso.isento;
 
@@ -303,7 +303,7 @@ export function criarAgente({
 
   /**
    * R2: encerrar sem nenhum avisar_morador com a unidade conhecida e o nome dito, sem emergência,
-   * pergunta ao condomínio, convite, bloqueio, despedida do visitante ou silêncio. Sinais objetivos:
+   * pergunta ao condomínio, bloqueio, despedida do visitante ou silêncio. Sinais objetivos:
    * o que as ferramentas responderam e a transcrição.
    */
   function faltaAvisoAoEncerrar() {
@@ -322,8 +322,8 @@ export function criarAgente({
     if (r?.erro === 'fora_da_ia') a.isento = true;
     if (nome === 'identificar_unidade' && r?.encontrada === true) a.unidade = true;
     else if (nome === 'esperados_hoje' && !r?.erro) {
+      // Bancada 29/11 (chamada 52): convite reconhecido não dispensa o aviso ao morador.
       a.nomeDito = true;
-      if (r?.esperado === 'convite') a.isento = true; // o convidado entra pelo QR Code ou o PIN
     } else if (nome === 'tirar_foto') a.nomeDito = true;
     else if (nome === 'chamar_morador') {
       if (r?.ok === true) a.chamouMorador = true;

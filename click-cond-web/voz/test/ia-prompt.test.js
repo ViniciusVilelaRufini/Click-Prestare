@@ -387,3 +387,31 @@ test('revisão I3: no máximo 2 pedidos para repetir o nome; depois segue com o 
     assert.match(l, /siga com o nome como entendeu/);
   }
 });
+
+test('bancada 29/11 (chamada 52): com convite, a IA diz que achou o agendamento, avisa o morador e lembra do QR Code/PIN', () => {
+  const p = montarPrompt(ctx());
+  const regra = p.split('\n').find((l) => l.startsWith('- Convidado:'));
+  assert.ok(regra, 'regra do convidado');
+  assert.match(regra, /esperados_hoje responder convite/);
+  assert.match(regra, /encontrou o agendamento/);
+  assert.match(regra, /avise o morador com avisar_morador/);
+  assert.match(regra, /tipo visita/);
+  assert.match(regra, /enquanto isso/);
+  assert.match(regra, /QR Code ou o PIN/);
+  // As perguntas obrigatórias da visita continuam (rosto e idade).
+  assert.match(regra, /mesmo cadastro da visita/);
+  assert.doesNotMatch(regra, /com convite válido, oriente usar o QR Code ou o PIN no leitor\.$/);
+});
+
+test('bancada 29/11 (chamada 52): convite_fora_do_horario → avisa o morador igual, sem orientar QR Code nem PIN e sem dizer o horário', () => {
+  const p = montarPrompt(ctx());
+  const regra = p.split('\n').find((l) => l.startsWith('- Convidado:'));
+  assert.match(regra, /convite_fora_do_horario/);
+  assert.match(regra, /ainda não está no horário/);
+  assert.match(regra, /não oriente usar o QR Code nem o PIN/);
+  assert.match(regra, /nunca diga o horário/);
+  // A regra 1 e a da falha do aviso continuam coerentes: QR/PIN só no horário do convite.
+  assert.match(p, /1\. .*QR Code ou o PIN do convite no leitor, dentro do horário do convite/);
+  const falha = p.split('\n').find((l) => l.includes('avisar_morador ou chamar_morador não der certo'));
+  assert.match(falha, /convite_fora_do_horario/);
+});
