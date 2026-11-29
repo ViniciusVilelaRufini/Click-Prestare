@@ -6,6 +6,14 @@ import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
 import { formatarApto } from '../common/formatar-apto.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
+import { origemDoAcesso } from '../common/origem-acesso.util';
+import {
+  autorizadoPorDoPedido,
+  labelDispositivo,
+  labelMetodoDispositivo,
+  reconhecimentoDoEvento,
+  statusDoEvento,
+} from './evento-facial.util';
 
 export interface DashboardSummary {
   visitantesAtivos: number;
@@ -368,9 +376,10 @@ export class DashboardService {
       if (a.tipo_pessoa !== 'visitante' && a.tipo_pessoa !== 'prestador') continue;
       // Arredonda timestamp pra janelas de 15s para gerar chave estável
       const bucket = Math.floor(a.timestamp.getTime() / DEDUP_WINDOW_MS);
-      facialKeys.add(`${a.id_pessoa}:${a.evento}:${bucket}`);
-      facialKeys.add(`${a.id_pessoa}:${a.evento}:${bucket - 1}`);
-      facialKeys.add(`${a.id_pessoa}:${a.evento}:${bucket + 1}`);
+      const ev = eventoComoEntrada(a.evento);
+      facialKeys.add(`${a.id_pessoa}:${ev}:${bucket}`);
+      facialKeys.add(`${a.id_pessoa}:${ev}:${bucket - 1}`);
+      facialKeys.add(`${a.id_pessoa}:${ev}:${bucket + 1}`);
     }
 
     // `Acessos_Facial.id_pessoa` não tem espaço único no caminho migrado
@@ -468,7 +477,7 @@ export class DashboardService {
       if (acessos.length === 0) return undefined;
       const tsMs = ts.getTime();
       return acessos.find(
-        (a) => a.evento === evento && Math.abs(a.timestamp.getTime() - tsMs) <= DEDUP_WINDOW_MS,
+        (a) => eventoComoEntrada(a.evento) === evento && Math.abs(a.timestamp.getTime() - tsMs) <= DEDUP_WINDOW_MS,
       );
     };
 
@@ -666,7 +675,16 @@ export class DashboardService {
         .map((a) => a.id_pessoa)
         .filter((id): id is number => id !== null);
 
-      const [moradoresInfo, visitanteById, funcionariosInfo] = await Promise.all([
+      // Abertura pelo pedido do interfone (face_id `interfone:pedido:<id>`): quem autorizou.
+      const idsPedido = Array.from(
+        new Set(
+          ultAcessosFacial
+            .map((a) => origemDoAcesso((a as any).face_id))
+            .flatMap((o) => (o?.tipo === 'pedido_interfone' ? [o.idPedido] : [])),
+        ),
+      );
+
+      const [moradoresInfo, visitanteById, funcionariosInfo, pedidosInfo] = await Promise.all([
         idsMorador.length > 0
           ? this.prisma.moradores.findMany({
               where: { id: { in: idsMorador } },
@@ -712,9 +730,20 @@ export class DashboardService {
               },
             })
           : Promise.resolve([]),
+        idsPedido.length > 0 && (this.prisma as any).interfone_Pedidos
+          ? Promise.resolve(
+              (this.prisma as any).interfone_Pedidos.findMany({
+                where: { id: { in: idsPedido }, id_condominio: idCondominio },
+                select: { id: true, respondido_por_nome: true, origem: true },
+              }),
+            ).catch(() => [] as Array<{ id: number; respondido_por_nome: string | null; origem: string }>)
+          : Promise.resolve([] as Array<{ id: number; respondido_por_nome: string | null; origem: string }>),
       ]);
 
       const moradorById = new Map(moradoresInfo.map((m) => [m.id, m]));
+      const pedidoById = new Map<number, { id: number; respondido_por_nome: string | null; origem: string }>(
+        (pedidosInfo as Array<{ id: number; respondido_por_nome: string | null; origem: string }>).map((p) => [p.id, p]),
+      );
       const funcionarioById = new Map(funcionariosInfo.map((f) => [f.id, f]));
 
       for (const a of ultAcessosFacial) {
@@ -730,10 +759,10 @@ export class DashboardService {
         // para não dizer "terminal facial" quando foi catraca/leitor/botoeira.
         const dispLabel = labelDispositivo(a.tipo_dispositivo);          // ex.: "catraca"
         const dispMetodoLabel = labelMetodoDispositivo(a.tipo_dispositivo); // ex.: "Catraca Eletrônica"
-        const reconheceuVerbo =
-          a.tipo_dispositivo === 'facial' ? 'Reconhecido pelo'
-          : a.tipo_dispositivo === 'tag_reader' || a.tipo_dispositivo === 'qrcode_reader' ? 'Lido pelo'
-          : 'Registrado pelo';
+        // Abertura sem reconhecimento (pedido/chamada do interfone, QR/PIN, passe de entrega).
+        const origem = origemDoAcesso((a as any).face_id);
+        const pedido = origem?.tipo === 'pedido_interfone' ? pedidoById.get(origem.idPedido) ?? null : null;
+        const abriu = a.evento === 'acionado_auto' || a.evento === 'acionado_manual';
 
         let foto: string | undefined;
         let aptoStr = '';
@@ -798,7 +827,11 @@ export class DashboardService {
           descricao:
             a.tipo_pessoa === 'operador'
               ? `${a.nome_pessoa} ${acao} ${terminalNome}`
-              : `${a.nome_pessoa} ${acao} pelo ${dispLabel}${confiancaPct}`,
+              : origem?.tipo === 'pedido_interfone' && a.evento === 'acionado_auto'
+                ? `${a.nome_pessoa} entrou — ${pedido ? autorizadoPorDoPedido(pedido) : 'liberado pelo morador'}`
+                : origem?.tipo === 'interfone' && a.evento === 'acionado_auto'
+                  ? `${a.nome_pessoa} — portão aberto pelo interfone`
+                  : `${a.nome_pessoa} ${acao} pelo ${dispLabel}${confiancaPct}`,
           quando: a.timestamp.toISOString(),
           direcao:
             a.evento === 'saida' ? 'saida' :
@@ -810,20 +843,19 @@ export class DashboardService {
             documento,
             blocoApto: aptoStr || undefined,
             tipoPessoa: tipoPessoaAtual as any,
-            status: a.evento === 'entrada' ? `Entrada via ${dispLabel}` :
-                    a.evento === 'saida' ? `Saída via ${dispLabel}` :
-                    'Acesso negado',
-            dataEntrada: a.evento === 'entrada' ? a.timestamp.toISOString() : undefined,
+            status: statusDoEvento(a.evento, dispLabel, origem),
+            dataEntrada: a.evento === 'entrada' || abriu ? a.timestamp.toISOString() : undefined,
             dataSaida: a.evento === 'saida' ? a.timestamp.toISOString() : undefined,
-            autorizadoPor: terminalNome,
+            autorizadoPor: pedido ? autorizadoPorDoPedido(pedido) : terminalNome,
             descricao: a.confianca != null
               ? `Reconhecido com ${Math.round(a.confianca * 100)}% de confiança`
               : undefined,
             fotoPessoa: foto,
             metodoLiberacao: 'facial',
             metodoLabel: dispMetodoLabel,
-            // Subtítulo do card: "Reconhecido pelo terminal facial" / "Lido pelo leitor de tag RFID" etc.
-            reconhecimentoLabel: `${reconheceuVerbo} ${dispLabel}`,
+            // Subtítulo do card: "Reconhecido pelo terminal facial" / "Lido pelo leitor de tag RFID" /
+            // "Liberado pela portaria virtual · o morador autorizou" etc.
+            reconhecimentoLabel: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, pedido),
             tipoDispositivo: a.tipo_dispositivo || 'facial',
             confianca: a.confianca ?? undefined,
             terminalNome,
@@ -882,33 +914,9 @@ export function entradasPorHora(datas: (Date | null)[], agora: Date): number[] {
   return horas;
 }
 
-/**
- * Rótulo legível (minúsculo, para frases) do tipo de dispositivo de acesso.
- * Ex.: "pelo {labelDispositivo}" → "pelo terminal facial" / "pela catraca".
- */
-function labelDispositivo(tipo?: string | null): string {
-  switch (tipo) {
-    case 'catraca': return 'catraca';
-    case 'botoeira': return 'botoeira';
-    case 'tag_reader': return 'leitor de tag RFID';
-    case 'qrcode_reader': return 'leitor de QR Code';
-    case 'lpr': return 'câmera LPR';
-    case 'facial':
-    default: return 'terminal facial';
-  }
-}
-
-/** Rótulo "título" do dispositivo (para chips/labels). */
-function labelMetodoDispositivo(tipo?: string | null): string {
-  switch (tipo) {
-    case 'catraca': return 'Catraca Eletrônica';
-    case 'botoeira': return 'Botoeira';
-    case 'tag_reader': return 'Leitor de Tag RFID';
-    case 'qrcode_reader': return 'Leitor de QR Code';
-    case 'lpr': return 'Câmera LPR';
-    case 'facial':
-    default: return 'Terminal Facial';
-  }
+/** Abertura (`acionado_auto`/`acionado_manual`) conta como entrada para casar com a entrada da visita. */
+function eventoComoEntrada(evento: string): string {
+  return evento === 'acionado_auto' || evento === 'acionado_manual' ? 'entrada' : evento;
 }
 
 /**
