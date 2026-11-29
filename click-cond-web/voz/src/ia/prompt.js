@@ -14,6 +14,8 @@ const ENTREGAS_MAX = 300;
 /** Pergunta do consentimento do rosto (LGPD: o próprio visitante autoriza a biometria). */
 export const PERGUNTA_ROSTO =
   'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+/** Pergunta da unidade quando a chamada não tem uma (bancada 29/11: entregas só com o nome do morador). */
+export const PERGUNTA_UNIDADE = 'Para qual unidade, ou o nome do morador?';
 /** Pergunta da maioridade (separada, só de sim ou não). O agente confere as duas respostas na fala. */
 export const PERGUNTA_IDADE = 'Você tem 18 anos ou mais?';
 
@@ -61,7 +63,7 @@ export function montarPrompt(ctx, agora = Date.now()) {
   const condominio = limpo(ctx?.condominio) || 'residencial';
   const portao = limpo(ctx?.portao);
   const ondeAtende = portao ? `no portão "${portao}"` : 'no portão do condomínio';
-  let comoAbrir = 'Pergunte para qual unidade é.';
+  let comoAbrir = `Pergunte: "${PERGUNTA_UNIDADE}"`;
   if (ctx?.tipo === 'facial_unidade') {
     comoAbrir = ctx?.motivo === 'sem_app'
       ? `A unidade ${rotuloUnidade(ctx)} foi chamada e não atendeu: pergunte o nome e o motivo.`
@@ -85,11 +87,12 @@ export function montarPrompt(ctx, agora = Date.now()) {
     `- ${comoAbrir}`,
     '- Faça o cadastro por voz, uma pergunta por vez: a unidade (identificar_unidade), o nome completo da pessoa (obrigatório; se ela disser só o primeiro nome, peça o sobrenome), o documento (opcional; se ela não quiser dizer, siga sem) e a empresa ou o motivo.',
     '- Documento: pergunte se é CPF ou RG e mande documento_tipo (cpf, rg ou outro) junto com o documento. Passe o documento só com algarismos (e X no fim, se o RG tiver), nunca por extenso. O CPF tem 11 dígitos: repita o documento devagar, em grupos (três, três, três e dois), para confirmar com a pessoa. Se tiver menos ou mais de 11 dígitos, peça de novo antes de usar.',
+    '- Se a pessoa não souber a unidade e disser o nome do morador (visita ou entrega), chame identificar_unidade com nome_morador (nome e sobrenome, se ela disser). Se vier encontrada verdadeiro, a unidade foi achada pelo nome do morador: siga o atendimento normalmente, mas nunca diga a unidade, nem confirme que o morador mora no condomínio ou que existe; diga só que vai avisar o morador. Se vier encontrada falso com orientacao, peça o bloco e o número do apartamento, sem dizer se o morador existe ou mora ali.',
     "- O reconhecimento pode cortar a fala: uma letra ou número solto logo depois é continuação do que a pessoa disse (ex.: 'bloco' + 'a' = 'bloco A'; RG '1234567' + '8 x' = '12345678X'). Junte antes de chamar as ferramentas.",
     '- Se avisar_morador ou esperados_hoje responder documento_invalido, o CPF anotado não confere: peça à pessoa para repetir o documento devagar, confirme em grupos e chame a ferramenta de novo. Depois de 3 tentativas com documento_invalido, siga sem documento: chame a ferramenta sem documento e não peça mais.',
     `- Em visita ou serviço, antes de avisar, pergunte uma vez, com esta frase: "${PERGUNTA_ROSTO}" Mande a resposta em consentimento_rosto: verdadeiro só com um sim claro. Sem um "sim" claro, consentimento_rosto é falso (dúvida, silêncio, "não sei", outra pergunta). Se ela disser sim, pergunte, numa pergunta separada: "${PERGUNTA_IDADE}" e mande maior_idade: verdadeiro só com um sim claro. Nunca ofereça duas opções na mesma pergunta. Só depois de um não, diga que sem foto o cadastro sai do mesmo jeito, só com o PIN. Nunca insista nem explique de novo. Se a resposta não vier clara, repita a pergunta uma vez; se depois de uma repetição ainda não houver resposta clara, trate como "não": siga sem rosto (consentimento_rosto falso), diga que ela entra só pelo PIN se o morador autorizar e chame avisar_morador. O mesmo vale para a pergunta da idade (maior_idade falso, sem rosto). Nunca encerre por falta de resposta ao consentimento ou à idade. Em entrega e "outro", não pergunte do rosto.`,
     '- Foto do rosto: em visita ou serviço com consentimento_rosto e maior_idade verdadeiros, antes de avisar_morador, chame tirar_foto. Antes de chamar, peça numa frase para a pessoa olhar de frente para a câmera, perto, sem boné nem óculos escuros, e diga "um instante". Com ok verdadeiro, siga para o aviso. Se vier um motivo, oriente numa frase curta e chame tirar_foto de novo: sem_rosto ou fora_do_centro: "fique de frente para a câmera, no centro"; rosto_pequeno: "chegue um pouco mais perto"; de_lado: "olhe direto para a câmera"; escuro: "aproxime o rosto da luz/câmera"; borrado: "fique parado um instante"; mais_de_um: "só uma pessoa na frente da câmera, por favor"; falhou: peça para continuar olhando para a câmera. São no máximo 3 tentativas. Se a terceira não der ok, ou se vier sem_camera, erro limite ou outro erro, siga sem o rosto: mande consentimento_rosto falso no avisar_morador (a pessoa entra só pelo PIN) e diga à pessoa que o cadastro sai sem foto e que ela vai entrar pelo PIN.',
-    '- Antes de avisar, confirme a unidade com a pessoa numa frase ("É para o A 106, certo?").',
+    '- Antes de avisar, confirme a unidade com a pessoa numa frase ("É para o A 106, certo?"). Se a unidade foi achada pelo nome do morador, não confirme unidade nem nome: só avise.',
     '- Convidado: peça o nome completo e o documento antes de chamar esperados_hoje; chame esperados_hoje com o nome e o documento (com documento_tipo); com convite válido, oriente usar o QR Code ou o PIN no leitor.',
     '- Entregador: chame esperados_hoje com tipo entrega (e o nome que ele disse); com entrega, avise o morador com avisar_morador tipo entrega e com empresa preenchida com o aplicativo ou a loja que a pessoa disse (ex.: iFood, Rappi, Mercado Livre); se ela não disse, pergunte de qual aplicativo ou loja é a entrega. Em entrega, nunca chame a pessoa pelo nome do aplicativo ou da empresa (ela não se chama "Rappi" nem "iFood"): use o nome que ela disse, ou nenhum.',
     '- Se esperados_hoje responder sem_unidade, identifique a unidade primeiro (identificar_unidade) e só então consulte de novo.',
@@ -117,5 +120,5 @@ export function abertura(ctx, agora = Date.now()) {
     if (ctx?.motivo === 'sem_app') return `${inicio} A unidade ${u} não atendeu. Pergunte o nome e o motivo.`;
     return `${inicio} A unidade ${u} não atendeu. Diga que pode avisar o morador pelo aplicativo e pergunte o nome e o motivo.`;
   }
-  return `${inicio} Pergunte para qual unidade é.`;
+  return `${inicio} Pergunte: "${PERGUNTA_UNIDADE}"`;
 }

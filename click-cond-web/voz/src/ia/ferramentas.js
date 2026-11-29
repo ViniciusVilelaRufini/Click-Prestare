@@ -53,8 +53,14 @@ const tipoDocumento = () => ({
 export const FERRAMENTAS = Object.freeze([
   {
     name: 'identificar_unidade',
-    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"). Devolve o rótulo da unidade, ou os blocos possíveis quando o número existe em mais de um. Não diz se há morador.',
-    inputSchema: objeto({ texto: texto('O que a pessoa disse sobre a unidade.') }, ['texto']),
+    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"), ou, se a pessoa não sabe a unidade, pelo nome do morador (nome_morador). Pela unidade: devolve o rótulo, ou os blocos possíveis quando o número existe em mais de um. Pelo nome: encontrada verdadeiro com um rótulo que não revela a unidade (avisar_morador e chamar_morador vão para ela), ou encontrada falso com uma orientacao para pedir o bloco e o apartamento. Não diz se há morador. Mande texto ou nome_morador (pelo menos um).',
+    inputSchema: objeto(
+      {
+        texto: texto('O que a pessoa disse sobre a unidade.'),
+        nome_morador: texto('Nome e sobrenome do morador que a pessoa procura, quando ela não sabe a unidade.'),
+      },
+      [],
+    ),
   },
   {
     name: 'avisar_morador',
@@ -163,15 +169,22 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
   // Cada ferramenta: valida → (limite) → API → só os campos do contrato.
   const tratar = {
     async identificar_unidade(a) {
-      const t = textoValido(a.texto);
-      if (t == null) return INVALIDO;
+      // Texto da unidade e/ou o nome do morador (bancada 29/11: quem só sabe o nome). Com o nome,
+      // texto vazio é ignorado; sem os dois, inválido.
+      const temNome = a.nome_morador !== undefined && a.nome_morador !== null;
+      const nome = temNome ? textoValido(a.nome_morador) : undefined;
+      if (nome === null) return INVALIDO;
+      const textoVazio = typeof a.texto === 'string' && !a.texto.trim();
+      const t = a.texto === undefined || a.texto === null || (textoVazio && nome) ? undefined : textoValido(a.texto);
+      if (t === null || (t === undefined && !nome)) return INVALIDO;
       if (!dentroDoLimite('identificar_unidade')) return { erro: 'limite' };
-      const r = await api.iaUnidade(idChamada, t);
+      const r = nome ? await api.iaUnidade(idChamada, t, nome) : await api.iaUnidade(idChamada, t);
       if (r?.encontrada === true) return { encontrada: true, rotulo: cortar(r.rotulo, 40) };
       const saida = { encontrada: false };
       if (Array.isArray(r?.blocos)) {
         saida.blocos = r.blocos.filter((b) => typeof b === 'string').slice(0, 20).map((b) => cortar(b, 40));
       }
+      if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortar(r.orientacao, 120);
       return saida;
     },
 

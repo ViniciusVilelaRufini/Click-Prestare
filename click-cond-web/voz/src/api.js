@@ -40,7 +40,12 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     registros: (contas) => pedir('POST', '/interno/interfone/registros', { contas }),
 
     iaContexto: (id) => ia(id, 'GET', 'contexto'),
-    iaUnidade: (id, texto) => ia(id, 'POST', 'unidade', { texto }),
+    // nome_morador (bancada 29/11): quem não sabe a unidade diz o nome do morador; sem texto, só ele.
+    iaUnidade: (id, texto, nomeMorador) =>
+      ia(id, 'POST', 'unidade', {
+        ...(texto != null ? { texto } : {}),
+        ...(nomeMorador ? { nome_morador: nomeMorador } : {}),
+      }),
     // documento / documento_tipo (cpf | rg | outro): só quando a pessoa disse; a API confere por dentro.
     // tipo (visita|entrega|servico|outro): opcional; com entrega, a entrega esperada hoje basta.
     iaEsperado: (id, nome, { documento, documento_tipo, tipo } = {}) =>

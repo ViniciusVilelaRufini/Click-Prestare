@@ -70,7 +70,7 @@ test('abertura de facial_portaria pergunta para qual unidade é', () => {
   const a = abertura(ctx({ tipo: 'facial_portaria', unidade: null, motivo: 'portaria_esgotada' }));
   assert.ok(a.startsWith('[sistema] '));
   assert.ok(a.includes(AVISO));
-  assert.match(a, /para qual unidade/);
+  assert.match(a, /para qual unidade/i);
   assert.doesNotMatch(a, /null|undefined/);
 });
 
@@ -178,7 +178,28 @@ test('prompt: só diz que avisou o síndico com ok verdadeiro; senão 190/193 e 
 
 test('prompt: cadastro por voz não pede nem confirma dado de morador', () => {
   const p = montarPrompt(ctx());
-  assert.doesNotMatch(p, /nome do morador|telefone do morador/i);
+  assert.doesNotMatch(p, /telefone do morador/i);
+  // O nome do morador só serve para achar a unidade (bancada 29/11); nunca é confirmado.
+  assert.doesNotMatch(p, /confirme o nome do morador/i);
+});
+
+test('prompt (bancada 29/11): sem saber a unidade, pergunta "ou o nome do morador" e usa identificar_unidade com nome_morador', () => {
+  const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
+  assert.match(p, /Para qual unidade, ou o nome do morador\?/);
+  assert.match(p, /identificar_unidade com nome_morador/);
+  const a = abertura(ctx({ tipo: 'facial_portaria', unidade: null }));
+  assert.match(a, /Para qual unidade, ou o nome do morador\?/);
+});
+
+test('prompt (bancada 29/11): unidade achada pelo nome nunca é repetida nem confirmada; neutra → pede bloco e apartamento', () => {
+  const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
+  assert.match(p, /achada pelo nome do morador/);
+  assert.match(p, /nunca diga a unidade/i);
+  assert.match(p, /nem confirme que o morador mora/i);
+  assert.match(p, /orientacao/);
+  assert.match(p, /bloco e o número do apartamento/);
+  // A regra 2 continua.
+  assert.match(p, /Nunca diga, confirme ou negue nome de morador/);
 });
 
 // ------------------------------------------- revisão final: consentimento do visitante (I4) e entregas (d)

@@ -64,6 +64,23 @@ test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async (
   assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
 });
 
+test('ia/unidade com o nome do morador (bancada 29/11): manda nome_morador e, sem texto, só ele', async () => {
+  const { api, fetch, restaurar } = montar();
+  try {
+    await api.iaUnidade(7, undefined, 'Joaquim Pereira');
+    await api.iaUnidade(7, 'bloco A', 'Joaquim Pereira');
+    await api.iaUnidade(7, 'bloco A 106');
+  } finally {
+    restaurar();
+  }
+  const base = 'https://api.teste/api/interno/interfone/chamadas/7/ia';
+  assert.deepEqual(fetch.pedidos.map((p) => [p.op.method, p.url, p.corpo]), [
+    ['POST', `${base}/unidade`, { nome_morador: 'Joaquim Pereira' }],
+    ['POST', `${base}/unidade`, { texto: 'bloco A', nome_morador: 'Joaquim Pereira' }],
+    ['POST', `${base}/unidade`, { texto: 'bloco A 106' }],
+  ]);
+});
+
 test('id da chamada inválido rejeita sem ir à rede (sem injeção de rota)', async () => {
   const { api, fetch, restaurar } = montar();
   try {

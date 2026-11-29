@@ -92,7 +92,7 @@ function apiFalsa(over = {}) {
     chamadas,
     de: (nome) => chamadas.filter((c) => c[0] === nome),
     async iaContexto(id) { reg('iaContexto', id); return { ...CONTEXTO }; },
-    async iaUnidade(id, texto) { reg('iaUnidade', id, texto); return { encontrada: true, rotulo: 'A 106', id_apartamento: 9 }; },
+    async iaUnidade(id, texto, nome) { reg('iaUnidade', id, texto, ...(nome === undefined ? [] : [nome])); return { encontrada: true, rotulo: 'A 106', id_apartamento: 9 }; },
     async iaEsperado(id, nome) { reg('iaEsperado', id, nome); return { esperado: 'convite', nome: 'Carlos Souza', hora: '10:00' }; },
     async iaPedido(id, p) { reg('iaPedido', id, p); return { ok: true, estado: 'pendente', id_pedido: 5, alcance: 3 }; },
     async iaSituacao(id) { reg('iaSituacao', id); return { estado: 'negado', mensagem: 'Hoje não', portao_aberto: false, respondido_por_nome: 'Joaquim Pereira' }; },
@@ -457,6 +457,38 @@ test('argumentos inválidos (texto > 200, enum fora, tipo errado) não vão à A
   assert.equal(api.chamadas.length, 0);
   // inválidos não gastam o limite
   for (let i = 0; i < 3; i += 1) assert.equal((await ex('identificar_unidade', { texto: '106' })).encontrada, true);
+});
+
+test('identificar_unidade pelo nome do morador (bancada 29/11): vai à API com nome_morador e devolve só o contrato', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('identificar_unidade', { nome_morador: 'Joaquim Pereira' }), { encontrada: true, rotulo: 'A 106' });
+  // Texto vazio junto com o nome: vale o nome.
+  await ex('identificar_unidade', { texto: '  ', nome_morador: 'Joaquim Pereira' });
+  await ex('identificar_unidade', { texto: 'bloco A', nome_morador: 'Joaquim' });
+  assert.deepEqual(api.de('iaUnidade').map((c) => c.slice(1)), [
+    [1, undefined, 'Joaquim Pereira'],
+    [1, undefined, 'Joaquim Pereira'],
+    [1, 'bloco A', 'Joaquim'],
+  ]);
+  // Resposta neutra: só a orientação (nada de nome, unidade ou lista que a API mandasse a mais).
+  const api2 = apiFalsa({ async iaUnidade() { return { encontrada: false, orientacao: 'Peça o bloco e o número do apartamento para avisar o morador.', moradores: ['Joaquim'], id_apartamento: 9 }; } });
+  const ex2 = criarExecutor({ api: api2, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex2('identificar_unidade', { nome_morador: 'Fulano de Tal' }), { encontrada: false, orientacao: 'Peça o bloco e o número do apartamento para avisar o morador.' });
+  // Sem texto nem nome, ou nome longo demais: inválido, sem ir à API.
+  const api3 = apiFalsa();
+  const ex3 = criarExecutor({ api: api3, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex3('identificar_unidade', { nome_morador: 'x'.repeat(201) }), { erro: 'argumentos_invalidos' });
+  assert.deepEqual(await ex3('identificar_unidade', { nome_morador: '  ' }), { erro: 'argumentos_invalidos' });
+  assert.equal(api3.chamadas.length, 0);
+});
+
+test('identificar_unidade aceita texto ou nome_morador (schema sem campo obrigatório, descrição cita o nome)', () => {
+  const f = FERRAMENTAS.find((x) => x.name === 'identificar_unidade');
+  assert.deepEqual(f.inputSchema.required, []);
+  assert.ok(f.inputSchema.properties.nome_morador);
+  assert.match(f.description, /nome do morador/);
+  assert.match(f.description, /não revela a unidade/i);
 });
 
 test('chamar_morador avisa o serviço com o toque', async () => {

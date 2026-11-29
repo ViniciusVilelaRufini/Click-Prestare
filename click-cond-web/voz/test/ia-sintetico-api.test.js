@@ -8,6 +8,7 @@ import { documentoFalado } from '../deploy/sintetico/logica-api/documento-falado
 import { formatarApto } from '../deploy/sintetico/logica-api/formatar-apto.util.js';
 import { criarApiFalsa, lerRefUnidade, semelhancaComBloqueado, textoAvisoIa, SUFIXO_ESPERADO } from '../deploy/sintetico/api-falsa.js';
 import { criarExecutor } from '../src/ia/ferramentas.js';
+import { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME } from '../deploy/sintetico/logica-api/morador-falado.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
 
@@ -84,6 +85,35 @@ test('documento dito: algarismos por extenso, "meia" é 6, X no fim; centenas po
 });
 
 // ------------------------------------------------------------ API falsa
+
+test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que não revela, neutra igual para ninguém e ambíguo', async () => {
+  const cadastro = {
+    ...CADASTRO,
+    unidades: [
+      ...CADASTRO.unidades,
+      { bloco: 'C', apto: '410', moradores: [{ nome: 'Mariana Albuquerque', app: true }] },
+      { bloco: 'C', apto: '411', moradores: [{ nome: 'Paulo Reis', app: true }] },
+      { bloco: 'C', apto: '412', moradores: [{ nome: 'Paulo Reis', app: true }] },
+    ],
+  };
+  const { api } = montar({ cadastro });
+  const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda Lopes'), neutra);
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'Paulo Reis'), neutra);
+  assert.equal(api.estado.id_apartamento, null);
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'mariana albuquerque'), { encontrada: true, rotulo: ROTULO_PELO_NOME });
+  assert.equal(api.estado.id_apartamento, 5);
+  assert.deepEqual(api.chamadas[2].args, { nome_morador: 'mariana albuquerque' });
+  // facial_unidade: morador de outra unidade → neutra.
+  const { api: api2 } = montar({ cadastro, chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
+  assert.deepEqual(await api2.iaUnidade(1, undefined, 'Mariana Albuquerque'), neutra);
+  // Executor: o nome vai à API e a IA recebe só o contrato.
+  const { api: api3 } = montar({ cadastro });
+  const executar = criarExecutor({ api: api3, idChamada: 1, log: silencio });
+  assert.deepEqual(await executar('identificar_unidade', { nome_morador: 'Mariana Albuquerque' }), { encontrada: true, rotulo: ROTULO_PELO_NOME });
+  // Sem texto nem nome: 400 como na API.
+  await assert.rejects(api.iaUnidade(1, undefined, undefined), (e) => e.status === 400);
+});
 
 test('contexto: facial_portaria sem unidade; facial_unidade com o rótulo da discada', async () => {
   const { api } = montar();

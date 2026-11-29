@@ -31,6 +31,8 @@ test('mascararArgs: nome, documento e textos livres mascarados; enums e booleano
   );
   assert.deepEqual(mascararArgs({ nome_visitante: 'Ana Lima', texto: 'bloco A 106' }), { nome_visitante: 'Ana L.', texto: 'bloco A 106' });
   assert.deepEqual(mascararArgs(null), {});
+  // identificar_unidade pelo nome do morador (bancada 29/11): o nome do morador também é mascarado.
+  assert.deepEqual(mascararArgs({ nome_morador: 'Joaquim da Silva Pereira' }), { nome_morador: 'Joaquim P.' });
 });
 
 test('resumirResultado: textos cortados e mascarados', () => {

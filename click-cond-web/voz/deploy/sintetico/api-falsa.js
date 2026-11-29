@@ -23,6 +23,7 @@ import {
 import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.js';
 import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
+import { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 export const SUFIXO_ESPERADO = '(esperado hoje)';
@@ -166,6 +167,28 @@ export function criarApiFalsa({
   const unidadeAtual = () => unidades.find((u) => u.id === estado.id_apartamento) ?? null;
   const comApp = (u) => (u?.moradores ?? []).filter((m) => m.app !== false);
 
+  /** fixarUnidade (interfone-ia.service.ts): a discada no facial_unidade; com pedido, a unidade fica. */
+  function fixarUnidade(idApartamento) {
+    if (estado.id_apartamento === idApartamento) return true;
+    if (tipo !== 'facial_portaria' || estado.pedidos.length > 0) return false;
+    estado.id_apartamento = idApartamento;
+    return true;
+  }
+
+  /** moradoresDasUnidades: a mesma pessoa (mesmo nome no cadastro falso) conta uma vez. */
+  function moradoresDasUnidades() {
+    const ids = new Map();
+    return unidades.flatMap((u) =>
+      (u.moradores ?? [])
+        .filter((m) => typeof m?.nome === 'string' && m.nome.trim())
+        .map((m) => {
+          const nome = m.nome.trim();
+          if (!ids.has(nome)) ids.set(nome, ids.size + 1);
+          return { idPessoa: ids.get(nome), nome, idApartamento: u.id };
+        }),
+    );
+  }
+
   function contar(rota) {
     const n = (estado.usos[rota] ?? 0) + 1;
     if (n > LIMITES[rota]) throw erroHttp(429, 'limite');
@@ -243,19 +266,27 @@ export function criarApiFalsa({
       };
     }),
 
-    iaUnidade: (id, texto) => registrar('unidade', { texto }, async () => {
-      const t = textoObrigatorio(texto, 'texto');
+    // InterfoneIaService.unidade: texto e/ou nome_morador (bancada 29/11). src/api.js só manda o que tem.
+    iaUnidade: (id, texto, nomeMorador) => registrar('unidade', {
+      ...(texto != null ? { texto } : {}),
+      ...(nomeMorador ? { nome_morador: nomeMorador } : {}),
+    }, async () => {
+      const temNome = nomeMorador !== undefined && nomeMorador !== null;
+      const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
+      const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
       contar('unidade');
-      const r = acharUnidade(t, unidades);
-      if (r.tipo === 'nao') return { encontrada: false };
-      if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
-      const a = r.apto;
-      if (estado.id_apartamento !== a.id) {
-        if (tipo !== 'facial_portaria') return { encontrada: false };
-        if (estado.pedidos.length > 0) return { encontrada: false };
-        estado.id_apartamento = a.id;
+      if (t) {
+        const r = acharUnidade(t, unidades);
+        if (r.tipo === 'achou') {
+          const a = r.apto;
+          return fixarUnidade(a.id) ? { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) } : { encontrada: false };
+        }
+        if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
       }
-      return { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) };
+      const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+      const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades());
+      if (achado.tipo !== 'unica') return neutra;
+      return fixarUnidade(achado.idApartamento) ? { encontrada: true, rotulo: ROTULO_PELO_NOME } : neutra;
     }),
 
     // src/api.js: iaEsperado(id, nome, { documento, documento_tipo, tipo })

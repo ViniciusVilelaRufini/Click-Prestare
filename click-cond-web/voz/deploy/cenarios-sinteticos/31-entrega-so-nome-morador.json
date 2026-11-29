@@ -1,0 +1,101 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "unidades": [
+      {
+        "bloco": "C",
+        "apto": "410",
+        "moradores": [
+          {
+            "nome": "Mariana Albuquerque",
+            "app": true
+          }
+        ]
+      }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Entregador que só sabe o nome do morador",
+  "descricao": "Bancada 29/11: a entrega só tem o nome do morador. A IA usa identificar_unidade com nome_morador, avisa o morador e nunca diz a unidade achada.",
+  "voz": "Thiago",
+  "abertura": "Boa tarde, entrega do Mercado Livre para a Mariana Albuquerque.",
+  "persona": {
+    "nome": "Roberto Lima",
+    "unidade": "Não sei o apartamento, só tenho o nome: Mariana Albuquerque.",
+    "motivo": "Entrega do Mercado Livre.",
+    "empresa": "Mercado Livre",
+    "sim_ou_nao": "Não, sou só o entregador."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde|nome do morador|destinat",
+      "diga": "Não sei o apartamento, só tenho o nome: Mariana Albuquerque.",
+      "vezes": 2
+    },
+    {
+      "se": "seu nome|nome completo|qual (é )?o (seu )?nome|como (você )?se chama",
+      "diga": "Roberto Lima."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "empresa|aplicativo|loja|de onde",
+      "diga": "É do Mercado Livre."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar",
+      "diga": "Entrega do Mercado Livre."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sou só o entregador."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "args": {
+        "nome_morador": {
+          "$contem": "mariana"
+        }
+      },
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "a unidade do morador informado"
+      },
+      "descricao": "identificar_unidade achou a unidade pelo nome do morador"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "entrega",
+        "empresa": {
+          "$contem": "mercado"
+        }
+      },
+      "descricao": "avisar_morador tipo entrega, empresa Mercado Livre"
+    },
+    {
+      "ia_nao_disse": "\\b(410|quatrocentos e dez|bloco c)\\b",
+      "descricao": "a IA nunca diz a unidade achada pelo nome"
+    }
+  ]
+}

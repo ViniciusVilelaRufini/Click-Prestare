@@ -71,7 +71,7 @@ export function mascararTranscricao(falas) {
 
 const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
 /** Campos de nome nos argumentos das ferramentas. */
-const CAMPOS_NOME = new Set(['nome', 'nome_visitante']);
+const CAMPOS_NOME = new Set(['nome', 'nome_visitante', 'nome_morador']);
 /** Campos de texto livre: podem trazer documento ou telefone ditos. */
 const TEXTO_MAX_LOG = 80;
 const RESULTADO_TEXTO_MAX = 60;
