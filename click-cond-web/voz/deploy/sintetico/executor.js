@@ -233,7 +233,7 @@ export async function executarCenario(cenario, opcoes) {
     let voz = false;
     while (fila.length) {
       const atual = fila[0];
-      const resto = atual.pcm.length - atual.pos;
+      const resto = (atual.pcm?.length ?? 0) - atual.pos;
       if (resto <= 0) {
         fila.shift().resolver({ em: relogio() });
         continue;
@@ -329,7 +329,15 @@ export async function executarCenario(cenario, opcoes) {
         espera = tempos.esperaRespostaMs;
         continue;
       }
-      const pcm = audios.get(chaveFala(fala));
+      // Respostas montadas na hora (ex.: persona respondendo a um esclarecimento) não estão no
+      // lote sintetizado antes do cenário: sintetiza agora em vez de entregar um áudio vazio.
+      let pcm = audios.get(chaveFala(fala));
+      if (!pcm?.length && fala.texto) {
+        caracteres += fala.texto.length;
+        pcm = await sintetizar(fala.texto, { voz: vozDe(fala), taxa: taxaDe(fala), ssml: !!fala.ssml });
+        audios.set(chaveFala(fala), pcm);
+      }
+      if (!pcm?.length) continue;
       falas.push({ t_s: segundosDesde(t0, relogio()), texto: fala.texto, voz: vozDe(fala), taxa: taxaDe(fala) ?? null, reacao: fala.reacao ?? null, sem_resposta_da_ia: !terminouTurno });
       // O turno da IA conta desde o último quadro de voz do visitante: a resposta pode sair antes de
       // esta espera acordar (o quadro de silêncio seguinte já leva o motor a responder).
