@@ -818,3 +818,22 @@ test('vigia em modo log: só registra, não derruba; desligada: nem lê', async 
   await u.tempo.avancar(5000);
   assert.equal(u.ari.de('estatisticasRtp').length, 0);
 });
+
+test('fonte de vídeo que não responde: a conversa abre no prazo de 5 s (não prende a vaga)', async () => {
+  const t = await montar();
+  t.ari.definirVideo = () => new Promise(() => {});
+  let r = null;
+  t.iniciar().then((x) => { r = x; });
+  await assentar();
+  await t.tempo.avancar(5100);
+  assert.deepEqual(r, { ok: true, ponte: 'ponte-ia' });
+});
+
+test('moradorEntrando (serviço aceitou o morador): fim do agente antes da apresentação não tira o facial', async () => {
+  const t = await conversando();
+  t.agente.moradorEntrando();
+  await t.agente.encerrar('erro');
+  assert.equal(t.ari.de('removerDaPonte').length, 0);
+  assert.equal(t.ari.de('destruirPonte').length, 0);
+  assert.equal(t.ari.de('hangup').length, 2);
+});

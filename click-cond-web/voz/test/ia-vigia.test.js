@@ -95,3 +95,12 @@ test('conversa encerrada: a vigia não age', async () => {
   await t.janela();
   assert.deepEqual(t.falhas, []);
 });
+
+test('contador que cai (instância RTP refeita) vira nova base; 0 pacote depois disso com a IA falando ainda falha', async () => {
+  const t = montar({ tx: [500, 0, 0], enviados: [0, 100, 200] });
+  await t.janela();
+  assert.deepEqual(t.falhas, [], 'queda do contador não conta como pacote nem como falha');
+  await t.janela();
+  assert.equal(t.falhas.length, 1);
+  assert.match(t.falhas[0], /100 quadros/, 'conta a fala da IA desde a nova base');
+});

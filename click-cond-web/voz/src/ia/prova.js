@@ -192,6 +192,7 @@ export function criarProva({
     } catch (e) {
       log.warn(`[ia-prova] falha ao montar a prova em ${canal}: ${e.message}`);
       await encerrar(s, 'falha ao montar');
+      await desfazerSobras(s); // o encerrar pode ter rodado antes (canal que nasceu depois do fim)
     }
   }
 

@@ -697,3 +697,43 @@ test('morador que toca em Atender no fim do toque entra (o INVITE chega dentro d
   await t.servico.ocioso();
   assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
 });
+
+// ------------------------------------------- Rodada 1: morador × agente terminando (I-1)
+
+test('morador chamado cujo INVITE chega com o agente já terminando é recusado (o facial não fica sozinho)', async () => {
+  const t = montar({ roteiro: { travarEncerrar: true } });
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  m.falhar(new Error('stream caiu')); // erro: o agente encerra (motor travado segura o liberar ~3 s)
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.deepEqual(t.ari.de('hangup').find((o) => o[1] === 'app1'), ['hangup', 'app1', 'busy']);
+  assert.ok(!t.ari.de('adicionarNaPonte').some((o) => o[2][0] === 'app1'), 'o morador não entra numa ponte que o facial vai deixar');
+  assert.ok(!t.api.eventos().some((e) => e.evento === 'atendida'));
+  await t.tempo.avancar(5000);
+  await t.servico.ocioso();
+  assert.equal(encerradas(t.api)[0].resultado, 'nao_atendida');
+  assert.deepEqual(t.ari.de('tocar').at(-1), ['tocar', 'fac1', 'sound:prestare/portaria-virtual-indisponivel']);
+});
+
+test('morador aceito no mesmo instante em que o agente termina: o facial fica na ponte com ele', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  m.falhar(new Error('stream caiu')); // no mesmo tique da entrada
+  await t.tempo.avancar(5000);
+  await t.servico.ocioso();
+  assert.ok(!t.ari.de('removerDaPonte').some((o) => o[2].includes('fac1')), 'o facial nunca sai da ponte do morador');
+  assert.ok(!t.ari.desligados().includes('fac1'));
+  assert.ok(!t.ari.desligados().includes('app1'));
+  t.ari.fim('app1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
+});

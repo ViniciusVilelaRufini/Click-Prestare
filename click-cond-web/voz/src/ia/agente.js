@@ -572,9 +572,18 @@ export function criarAgente({
     await encerrarInterno('morador');
   }
 
+  /**
+   * O serviço aceitou a entrada do morador (síncrono, no mesmo tique em que conferiu ativo()): a partir
+   * daqui o facial fica na ponte com ele, mesmo que o agente termine antes do ponte_adicionar.
+   */
+  function moradorEntrando() {
+    s.ponteIa?.moradorEntrou();
+  }
+
   return {
     iniciar,
     aviso,
+    moradorEntrando,
     moradorAtendeu,
     /** Idempotente: a segunda chamada devolve o mesmo relatório (o primeiro motivo vale). */
     encerrar: (motivo) => encerrarInterno(motivo),

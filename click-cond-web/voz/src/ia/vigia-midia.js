@@ -34,13 +34,13 @@ export function vigiarMidia({
   const ler = () => Promise.resolve().then(() => ari.estatisticasRtp(canal)).catch(() => null);
 
   (async () => {
-    const base = await ler();
+    let base = await ler();
     if (!ativo()) return;
     if (!base) {
       log.info?.(`${tag} vigia de mídia desligada: sem estatística RTP do facial`);
       return;
     }
-    const quadros0 = midia.quadrosEnviados();
+    let quadros0 = midia.quadrosEnviados();
     let janelas = 0;
     const conferir = async () => {
       if (!ativo()) return;
@@ -52,6 +52,14 @@ export function vigiarMidia({
         return;
       }
       const recebidos = agora.txcount - base.txcount;
+      if (recebidos < 0) {
+        // O contador caiu (instância RTP do facial refeita, ex.: renegociação): nova base, conta de novo.
+        log.info?.(`${tag} vigia de mídia: contador RTP do facial recomeçou (${base.txcount} → ${agora.txcount}); nova base`);
+        base = agora;
+        quadros0 = midia.quadrosEnviados();
+        proxima();
+        return;
+      }
       if (recebidos > 0) {
         log.info?.(`${tag} vigia de mídia: ${recebidos} pacotes de áudio ao facial em ${segundos(janelas)} s`);
         return;

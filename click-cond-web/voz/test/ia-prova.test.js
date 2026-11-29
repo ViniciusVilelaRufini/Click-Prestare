@@ -384,3 +384,22 @@ test('queda da ARI durante a prova (sem StasisEnd, comandos falhando): o teto en
   await t.servico.ocioso();
   assert.equal(t.motores[0].encerrado, 1);
 });
+
+test('visitante desliga durante o externalMedia e o pedido depois falha: o canal que pode ter nascido é derrubado', async () => {
+  const t = montar();
+  let falhar;
+  t.ari.midiaExterna = async (o) => {
+    t.ari.ops.push(['midiaExterna', o]);
+    await new Promise((_r, rej) => { falhar = rej; });
+  };
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '9990']);
+  await tick();
+  await tick();
+  t.ari.fim('fac1'); // encerrar roda com o canal da IA ainda pendente
+  await tick();
+  falhar(new Error('timeout da ARI')); // a resposta se perdeu: o canal pode existir
+  await t.servico.ocioso();
+  for (let i = 0; i < 5; i += 1) await tick();
+  assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-prova-abc'), 'derrubado na rodada do catch');
+  assert.equal(t.prova.ativas(), 0);
+});

@@ -447,8 +447,22 @@ export function criarServico({
     }
   }
 
+  // Morador chamado pela IA: só entra com o agente ativo. Terminando (dreno, liberação), o agente vai
+  // tirar o facial da ponte; o morador ficaria sem ele. Aceito, o agente é avisado no mesmo tique (o
+  // facial passa a ficar na ponte com o morador aconteça o que acontecer).
+  function entradaNaIa(c, canal, entrar) {
+    if (c.maquina.estado !== 'ia') return entrar();
+    if (!c.agente?.ativo()) {
+      log.info(`[chamada ${c.id}] ${canal} chegou com a portaria virtual terminando: recusado`);
+      return [{ acao: 'recusar_canal', canal }];
+    }
+    const acoes = entrar();
+    if (c.maquina.canalAtendido === canal) c.agente.moradorEntrando?.();
+    return acoes;
+  }
+
   function juntar(c, canal, claims) {
-    const acoes = c.maquina.entrou({ papel: claims.papel, uid: claims.uid, canal });
+    const acoes = entradaNaIa(c, canal, () => c.maquina.entrou({ papel: claims.papel, uid: claims.uid, canal }));
     if (c.maquina.canalAtendido === canal) porCanal.set(canal, { id: c.id, papel: 'participante' });
     processar(c, acoes);
   }
@@ -570,7 +584,7 @@ export function criarServico({
     if (!c || !c.monitores.has(canal)) return desligar(canal);
     c.monitores.delete(canal);
     porCanal.delete(canal);
-    const acoes = c.maquina.monitorAtendeu(conta, canal);
+    const acoes = entradaNaIa(c, canal, () => c.maquina.monitorAtendeu(conta, canal));
     if (c.maquina.canalAtendido === canal) {
       porCanal.set(canal, { id: c.id, papel: 'participante' });
       c.atendidos.add(canal);

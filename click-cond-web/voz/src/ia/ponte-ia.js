@@ -124,7 +124,16 @@ export function criarPonteIa({
     /** Cria a ponte com a IA e o ralo e junta o facial por último, depois do ACK. */
     async juntar({ atendidoEm = relogio() } = {}) {
       if (parar()) return false;
-      ponte = await prazo(() => ari.criarPonte(), tetoAriMs, 'criar a ponte');
+      // Pedido que estoura o prazo ainda pode criar a ponte: quando ela chegar, é destruída.
+      const pedido = Promise.resolve().then(() => ari.criarPonte());
+      try {
+        ponte = await prazo(() => pedido, tetoAriMs, 'criar a ponte');
+      } catch (e) {
+        pedido.then((atrasada) => {
+          if (atrasada) tentar(() => ari.destruirPonte(atrasada), `destruir a ponte ${atrasada}, que chegou depois do prazo`, 'info');
+        }, () => {});
+        throw e;
+      }
       if (parar()) return false;
       await prazo(() => ari.adicionarNaPonte(ponte, [canalIa, canalRalo]), tetoAriMs, 'juntar a IA e o canal de apoio');
       const falta = esperaAckMs - (relogio() - atendidoEm);
@@ -132,7 +141,9 @@ export function criarPonteIa({
       if (parar()) return false;
       facialNaPonte = true; // antes do pedido: se ele falhar no meio, a saída tira o facial
       await prazo(() => ari.adicionarNaPonte(ponte, [canalOrigem]), tetoAriMs, 'juntar o facial');
-      await fixarVideoDoFacial(ari, ponte, canalOrigem, log);
+      // Fonte de vídeo é acessória: com prazo e sem derrubar a conversa.
+      await prazo(() => fixarVideoDoFacial(ari, ponte, canalOrigem, log), tetoAriMs, 'fixar o vídeo do facial')
+        .catch((e) => log.info?.(`${tag} ${e.message}`));
       return !parar();
     },
 
@@ -173,7 +184,12 @@ export function criarPonteIa({
           await tentar(() => ari.destruirPonte(ponte), 'destruir a ponte', 'info');
         } else if (facialNaPonte && !comMorador && !facialCaiu) {
           facialNaPonte = false;
-          await tentar(() => ari.removerDaPonte(ponte, [canalOrigem]), 'tirar o facial da ponte', 'info');
+          const saiu = await tentar(() => ari.removerDaPonte(ponte, [canalOrigem]), 'tirar o facial da ponte', 'info');
+          if (!saiu) {
+            // Sem confirmação de que o facial saiu: a ponte é desfeita antes de a IA e o ralo caírem.
+            ponteDestruida = true;
+            await tentar(() => ari.destruirPonte(ponte), 'destruir a ponte', 'info');
+          }
         }
       }
       // 2. IA e ralo (o que já existe).

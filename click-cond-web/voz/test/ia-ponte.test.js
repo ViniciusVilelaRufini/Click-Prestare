@@ -233,3 +233,42 @@ test('ponte que não responde no prazo rejeita a montagem', async () => {
   t.temporizador.disparar(5000);
   await assert.rejects(juntando, /sem resposta/);
 });
+
+// ---------------------------------------------------------------- Rodada 1
+
+test('tirar o facial da ponte falhou: a ponte é destruída antes de a IA e o canal mudo caírem', async () => {
+  const t = montar();
+  await t.pi.abrirCanais();
+  await t.pi.juntar({ atendidoEm: 0 });
+  t.ari.removerDaPonte = async (p, c) => { t.ari.ops.push(['removerDaPonte', p, c]); throw new Error('404'); };
+  await t.pi.liberar();
+  const destruir = t.ari.indice((o) => o[0] === 'destruirPonte');
+  assert.ok(destruir > t.ari.indice((o) => o[0] === 'removerDaPonte'));
+  assert.ok(t.ari.indice((o) => o[0] === 'hangup') > destruir);
+});
+
+test('fixar o vídeo que não responde não segura a montagem (prazo, sem derrubar)', async () => {
+  const t = montar();
+  t.ari.definirVideo = () => new Promise(() => {});
+  await t.pi.abrirCanais();
+  const juntando = t.pi.juntar({ atendidoEm: 0 });
+  await tick();
+  await tick();
+  t.temporizador.disparar(5000);
+  assert.equal(await juntando, true);
+});
+
+test('ponte que chega depois do prazo estourado é destruída quando chegar', async () => {
+  const t = montar();
+  let soltar;
+  t.ari.criarPonte = () => new Promise((r) => { soltar = r; });
+  await t.pi.abrirCanais();
+  const juntando = t.pi.juntar({ atendidoEm: 0 });
+  await tick();
+  t.temporizador.disparar(5000);
+  await assert.rejects(juntando, /criar a ponte/);
+  soltar('p-atrasada');
+  await tick();
+  await tick();
+  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p-atrasada']]);
+});
