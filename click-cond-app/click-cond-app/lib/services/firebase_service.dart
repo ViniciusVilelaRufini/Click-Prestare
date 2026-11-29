@@ -426,12 +426,14 @@ class FirebaseService {
           // (o servidor só manda card de delivery a partir dela).
           'card_versao': 2,
           // Interfone pelo app: o iPhone toca pelo push VoIP (PushKit); o
-          // Android pelo push de dados. Versão 1 = este app atende a chamada; 2 = também abre o pedido do portão
+          // Android pelo push de dados. Versão 1 = este app atende a chamada; 2 = também abre o pedido do portão;
+          // 3 = a tela do pedido avisa que Autorizar cadastra o visitante da portaria virtual até o fim
+          // do dia (o servidor só cadastra quando todos os aparelhos da unidade têm a 3)
           // (o servidor manda push comum "atualize o app" para quem tem 0).
           if (voipToken != null) 'voip_token': voipToken,
           // Também no iPhone sem token VoIP: aí o servidor manda um push de
           // alerta com type interfone_chamada, e o toque nele abre a chamada.
-          'interfone_versao': 2,
+          'interfone_versao': 3,
         }),
       );
       _temaEnviado = tema;
