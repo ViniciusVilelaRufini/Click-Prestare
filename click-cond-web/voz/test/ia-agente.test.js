@@ -1326,6 +1326,33 @@ test('leva 3, R2: emergência, pergunta ao condomínio, bloqueio, desistência e
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
 });
 
+test('bancada 29/11 (noite 2): o morador chamado não atendeu → a IA é orientada a oferecer o aviso e o encerrar sem avisar volta a ser barrado', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
+  t.agente.aviso('O morador não atendeu.');
+  const ultimo = t.motor.textos.at(-1);
+  assert.match(ultimo, /^\[sistema\] O morador não atendeu\./);
+  assert.match(ultimo, /ofereça avisar/i);
+  assert.match(ultimo, /avisar_morador/);
+  await t.tempo.avancar(10_000);
+  assert.equal(t.terminos.length, 0, 'a conversa segue com a IA');
+  t.motor.falarUsuario('Ah, que pena.');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});
+
+test('bancada 29/11 (noite 2): "não atendeu" sem chamar_morador, ou depois de um avisar_morador já feito, vai como veio', async () => {
+  let t = await conversando();
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador não atendeu.');
+  t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador não atendeu.');
+});
+
 test('bancada 29/11 (chamada 52): convite reconhecido (no horário ou fora) não dispensa o aviso — encerrar sem avisar_morador é barrado', async () => {
   for (const esperado of ['convite', 'convite_fora_do_horario']) {
     const t = await conversando({ api: apiFalsa({ async iaEsperado() { return { esperado }; } }) });

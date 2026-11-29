@@ -53,6 +53,12 @@ const MAX_COBRANCAS_AVISO = 2;
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
 const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+// Bancada 29/11 (noite 2): o morador chamado pela IA (chamar_morador) não atendeu ou recusou — o
+// serviço (fim do toque) e a API (recusa) mandam o mesmo texto. Sem aviso feito ainda, a IA é
+// orientada a oferecer o aviso pelo app e o cadastro normal (documento, rosto) volta a valer.
+const AVISO_NAO_ATENDEU = 'O morador não atendeu.';
+const ORIENTACAO_NAO_ATENDEU =
+  'Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo. Se a pessoa aceitar, siga o cadastro normal do aviso e chame avisar_morador.';
 // Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
 const CONTINUACAO_MS = 2_500;
 // Revisão r1: o encerrar só é barrado se o visitante falou nos últimos 10 s (senão ele já foi embora).
@@ -676,13 +682,19 @@ export function criarAgente({
     if (s.ultimoAviso && s.ultimoAviso.texto === t && agora - s.ultimoAviso.em < AVISO_REPETIDO_MS) return;
     s.ultimoAviso = { texto: t, em: agora };
     s.aguardandoMorador = false; // chegou a resposta: volta o silêncio normal
+    let paraIa = t;
+    if (t === AVISO_NAO_ATENDEU && s.aviso.chamouMorador) {
+      // O chamar já não segura a rede de segurança do aviso (R1/R2): a pessoa segue sem falar com ninguém.
+      s.aviso.chamouMorador = false;
+      if (!s.aviso.tentado) paraIa = `${t} ${ORIENTACAO_NAO_ATENDEU}`;
+    }
     marcarAtividade();
     if (s.avisouSilencio) {
       s.avisouSilencio = false;
       cancelar(s.corteSilencio);
       s.corteSilencio = null;
     }
-    enviarSistema(t);
+    enviarSistema(paraIa);
   }
 
   /**
