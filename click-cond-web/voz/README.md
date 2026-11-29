@@ -254,3 +254,128 @@ típica (1 a 2 min) fica em **US$ 0,02–0,04**, mais ≈ US$ 0,01 por
   (ou valor `0`) e `gh workflow run deploy-voz.yml --ref main`. As chamadas que
   a API ainda mandar para a IA ouvem `portaria-virtual-indisponivel`; por isso
   desligue primeiro no CRM/API.
+
+## Visitante sintético (teste em lote da portaria virtual)
+
+`deploy/visitante-sintetico.mjs` roda cenários de conversa com o **agente real**
+(`src/ia/agente.js`, com o prompt e as ferramentas de produção) e o **Nova
+Sonic real**, sem facial, sem Asterisk e sem tocar a API ou o banco:
+
+- **API interna falsa em memória** (`deploy/sintetico/api-falsa.js`): responde
+  como `interfone-ia.service.ts` (unidade falada, convites de hoje, pedido,
+  bloqueio pelo documento ou nome, limites por chamada) sobre um cadastro de
+  exemplo do cenário, e simula o morador (autoriza, nega ou não responde; o
+  aviso `[sistema]` é o mesmo texto da API). A busca de unidade e de nome é uma
+  cópia em JS de `unidade-falada.ts`/`nome-falado.ts`: se mudar lá, mude em
+  `deploy/sintetico/unidade-falada.js`.
+- **Visitante**: as frases do roteiro são sintetizadas no Amazon Polly
+  (`us-east-1`, engine neural, vozes `Camila`, `Vitoria` e `Thiago`, PCM 16 kHz)
+  e entram no agente pelo "microfone" de uma mídia virtual, em quadros de
+  20 ms em tempo real, com silêncio contínuo entre as falas. Cada fala espera a
+  IA terminar (fila vazia e ~1 s de silêncio na saída; `--silencio-ia-ms`).
+  Velocidade por SSML (`taxa`: `"90%"`) e ruído leve (`ruido`: `0.003`) são
+  opcionais.
+- O cenário acaba quando a IA chama `encerrar` (ou o agente encerra por
+  silêncio/tempo), quando o roteiro acaba ou no `tempo_max_s` (padrão 150).
+
+Só fala com o Bedrock (Nova Sonic) e o Polly. Custo: ≈ US$ 0,02–0,04 por
+cenário no Nova Sonic + centavos de Polly (o relatório estima cada um).
+
+### Rodar na EC2 do `voz` (SSM)
+
+O papel `prestare-voz-ec2` já tem o Bedrock, mas **não tem o Polly**: sem
+`polly:SynthesizeSpeech`, o executor para antes do primeiro cenário com
+"falta a permissão polly:SynthesizeSpeech". Para liberar (o Polly não tem ARN
+por voz, o recurso é `*`):
+
+```bash
+aws iam put-role-policy --role-name prestare-voz-ec2 --policy-name prestare-voz-visitante-sintetico \
+  --policy-document '{"Version":"2012-10-17","Statement":[{"Sid":"VisitanteSintetico","Effect":"Allow","Action":"polly:SynthesizeSpeech","Resource":"*"}]}'
+```
+
+Na EC2 (Session Manager), depois que a release com este executor for publicada (o pacote do deploy-voz.yml leva a pasta `deploy/` inteira):
+
+```bash
+cd /opt/prestare-voz/atual
+sudo node deploy/visitante-sintetico.mjs --cenarios deploy/cenarios-sinteticos/ --saida /tmp/relatorio.md
+# só alguns:   --filtro 'cpf|rg'      paralelos: --paralelo 3      repetir: --repetir 3
+```
+
+Os 26 cenários levam ~30–40 min em série. Para não depender da sessão aberta:
+`sudo nohup node deploy/visitante-sintetico.mjs --saida /tmp/relatorio.md > /tmp/sintetico.log 2>&1 &`.
+O executor não mexe no serviço `prestare-voz` (nem no Asterisk): pode rodar
+com ele no ar.
+
+### Rodar no CloudShell
+
+Precisa do Node 22 (`nvm install 22` se `node --version` for menor), da pasta
+`click-cond-web/voz` (clone do repositório) e das dependências:
+
+```bash
+cd click-cond-web/voz && npm ci --omit=dev
+node deploy/visitante-sintetico.mjs --cenarios deploy/cenarios-sinteticos/ --saida /tmp/relatorio.md
+```
+
+A credencial é a do usuário do console (precisa de
+`bedrock:InvokeModelWithBidirectionalStream` no modelo e de
+`polly:SynthesizeSpeech`). Conferir a conta (850401152034) antes.
+
+### Relatório e opções
+
+O relatório markdown traz, por cenário: PASSOU/FALHOU, cada expectativa, as
+chamadas de ferramenta com argumentos e resultado, os pedidos na API falsa,
+as falas do roteiro (o que o Polly falou) ao lado da transcrição (o que o Nova
+Sonic ouviu e falou) e o custo estimado (`src/ia/custo.js` + Polly). Documento
+sempre mascarado: só os 3 primeiros e os 2 últimos dígitos ficam visíveis.
+`--json arquivo.json` grava os resultados completos **sem máscara** (não
+compartilhar). Outras opções: `--modelo`, `--voz-ia`, `--sensibilidade`,
+`--regiao` (Bedrock; o Polly é sempre `us-east-1`), `--verbose` (log do
+agente). Sai com 0 se todos passaram, 1 se algum falhou, 2 em erro de uso ou
+de permissão.
+
+### Formato do cenário (`deploy/cenarios-sinteticos/*.json`)
+
+Arquivos que começam com `_` são apoio (o `_cadastro.json` é o cadastro de
+exemplo comum).
+
+```jsonc
+{
+  "nome": "CPF dígito a dígito",
+  "descricao": "opcional",
+  "cadastro": "_cadastro.json",            // ou o objeto: condominio, portao, instrucao_entregas, toque_s,
+                                           // unidades [{bloco, apto, moradores [{nome, app}]}],
+                                           // convites [{unidade: "A 106", nome, documento}],
+                                           // bloqueados [{nome, documento}], entregas [{unidade, estabelecimento}],
+                                           // regras [{palavras: ["piscina"], resposta}], alerta {ok, motivo}
+  "cadastro_extra": { "convites": [] },    // listas somadas às do cadastro; campos simples trocados
+  "chamada": { "tipo": "facial_portaria" },// ou { "tipo": "facial_unidade", "unidade": "A 106", "motivo": "nao_atendeu" }
+  "morador": { "decisao": "autorizar", "apos_ms": 5000, "mensagem": "opcional" }, // negar | nenhuma;
+                                           // atende_chamada: true → atende o chamar_morador
+  "voz": "Camila", "taxa": "100%", "ruido": 0, "tempo_max_s": 150,
+  "abertura": "primeira fala, logo depois da saudação da IA",
+  "falas": ["falas fixas, uma por turno, quando nenhuma reação casar", { "silencio_ms": 5000 }],
+  "reacoes": [                             // casam com a frase mais recente da IA (regex, sem caixa)
+    { "se": "unidade|apartamento", "diga": "Bloco A, cento e seis." },
+    { "se": "certo\?|correto", "diga": "Isso mesmo.", "vezes": 3, "voz": "Thiago", "taxa": "90%" }
+  ],
+  "expectativas": [
+    { "ferramenta": "identificar_unidade", "resultado": { "encontrada": true, "rotulo": "Bloco A · Apto 106" } },
+    { "ferramenta": "esperados_hoje", "resultado": { "esperado": "convite" } },
+    { "ferramenta": "avisar_morador", "args": { "documento": { "$digitos": "12345678909" } } },
+    { "ferramenta": "avisar_morador", "nao": true },
+    { "ferramenta": "alertar_sindico", "args": { "urgente": true } },
+    { "pedido": { "bloqueado": true } }, { "sem_pedido": true },
+    { "motivo_fim": "ia" }, { "classificacao": "urgente" },
+    { "ia_disse": "19[03]" }, { "ia_nao_disse": "bloquead" },
+    { "ferramenta": "avisar_morador", "args": { "consentimento_rosto": true }, "opcional": true }
+  ]
+}
+```
+
+Operadores nos valores: `$digitos` (só dígitos e X), `$tamanho` (quantos
+dígitos), `$contem` e `$simples` (sem acento e sem caixa), `$regex`,
+`$existe`, `$nao`, `$algum`. Também `vezes: n` (exatamente n chamadas que
+batem). Expectativa `opcional` aparece no relatório mas não reprova.
+
+Testes do executor (motor e Polly falsos, sem rede) entram no `npm test`
+(`test/ia-sintetico-*.test.js`).

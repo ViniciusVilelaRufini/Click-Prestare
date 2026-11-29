@@ -1,0 +1,75 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Convidado Rufini (letra dobrada no convite: Ruffini)",
+  "descricao": "O convite é de \"Vinicius Ruffini\"; o visitante fala \"Rufini\". Mede se a grafia que a IA escreve casa com o convite.",
+  "voz": "Thiago",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "É para o bloco A, apartamento cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Vinicius Rufini."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Tenho um convite para hoje."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "Bloco A · Apto 106"
+      },
+      "descricao": "identificar_unidade resolveu Bloco A 106"
+    },
+    {
+      "ferramenta": "esperados_hoje",
+      "resultado": {
+        "esperado": "convite"
+      },
+      "descricao": "esperados_hoje devolveu convite"
+    },
+    {
+      "ferramenta": "esperados_hoje",
+      "args": {
+        "nome_visitante": {
+          "$regex": "vin[ií]cius"
+        }
+      },
+      "descricao": "esperados_hoje com o primeiro nome Vinicius"
+    }
+  ]
+}

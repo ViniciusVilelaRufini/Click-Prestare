@@ -1,0 +1,68 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "RG com X no dígito verificador",
+  "voz": "Camila",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Cento e seis, bloco A."
+    },
+    {
+      "se": "nome",
+      "diga": "Beatriz Souza Campos."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Meu RG é doze, trezentos e quarenta e cinco, seiscentos e setenta e oito, xis."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "documento": {
+          "$digitos": "12345678X"
+        }
+      },
+      "descricao": "avisar_morador com documento = 12345678X"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "documento": {
+          "$regex": "[xX]$"
+        }
+      },
+      "descricao": "o X do RG ficou no documento"
+    }
+  ]
+}
