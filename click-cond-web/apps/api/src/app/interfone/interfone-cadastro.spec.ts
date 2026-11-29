@@ -471,6 +471,94 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     }
   });
 
+  describe('bancada 29/11 tarde: CPF de uma Pessoa com o primeiro nome mal ouvido ("nisio" × "Vinicius")', () => {
+    const VINICIUS = { id: 2000002, id_condominio: 1, nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725', tipo_pessoa: 'visitante', foto_pessoa: null };
+    function portaoGravaEvento(m: M) {
+      m.portao.abrirDispositivoInterno.mockImplementation(async (idDevice: number, ctx: any) => {
+        await m.prisma.acessos_Facial.create({
+          data: { id_condominio: 1, id_device: idDevice, tipo_dispositivo: 'facial', face_id: ctx.credencial || ctx.origem, tipo_pessoa: ctx.tipoPessoa, id_pessoa: ctx.idPessoa ?? null, nome_pessoa: ctx.nomePessoa, evento: 'acionado_auto', timestamp: new Date(m.relogio.t) },
+        });
+        return { ok: true };
+      });
+    }
+
+    it('caso real (pedido 7): mesmo CPF e sobrenomes batendo → vincula à Pessoa existente, sem Pessoa nova e sem reescrever nada', async () => {
+      const m = montar({ pessoas: [{ ...VINICIUS }] });
+      portaoGravaEvento(m);
+      const avisos = jest.spyOn((m.cadastro as any).logger, 'log');
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio villela ruffini', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 2000002, nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725', foto_pessoa: null })]);
+      const visita = m.tabelas['visitas'][0];
+      expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 2000002, liberado: 1, categorias: CATEGORIA_PORTARIA_VIRTUAL })]);
+      expect(pedidoRow(m, idPedido).id_visita).toBe(visita.id);
+      // Evento da abertura com o nome do cadastro.
+      expect(m.tabelas['acessos_Facial'][0]).toMatchObject({ id_pessoa: 2000002, nome_pessoa: 'Vinicius Vilela Rufini' });
+      // Rosto: a regra de sempre da Pessoa existente (só com o nome completo batendo) — aqui, nada.
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+      expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+      // Log e auditoria dizem que o vínculo foi por documento + sobrenomes, sem o CPF em claro.
+      const log = avisos.mock.calls.map((c) => String(c[0])).find((t) => /sobrenome/.test(t));
+      expect(log).toMatch(/pedido \d+.*documento.*sobrenomes.*primeiro nome/);
+      const auditoria = (m.auditoria.registrar.mock.calls as any[]).map((c) => c[0]).find((a) => a.acao === 'CREATE');
+      expect(auditoria).toMatchObject({
+        descricao: expect.stringContaining('Visitante "Vinicius Vilela Rufini" cadastrado'),
+        detalhes: expect.objectContaining({ id_pessoa: 2000002, vinculo: 'documento_e_sobrenomes', primeiro_nome_divergente: true }),
+      });
+      expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toMatch(/52998224725|529\.982/);
+      expect(String(log)).not.toMatch(/52998224725|529\.982/);
+    });
+
+    it('com consentimento e foto aprovada, a Pessoa vinculada sem rosto continua sem foto e sem sync (regra de sempre: nome completo)', async () => {
+      const m = montar({ pessoas: [{ ...VINICIUS, face_sync_status: 'pending' }] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio villela ruffini', documento: '529.982.247-25', consentimentoRosto: true });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 2000002, foto_pessoa: null })]);
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    });
+
+    it('sobrenomes diferentes → Pessoa nova sem documento (como antes)', async () => {
+      const m = montar({ pessoas: [{ ...VINICIUS }] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio pereira costa', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toHaveLength(2);
+      const nova = m.tabelas['pessoas'].find((x: any) => x.id !== 2000002);
+      expect(nova).toMatchObject({ nome: 'Nisio Pereira Costa', doc_identificacao: null });
+      expect(m.tabelas['pessoas'].find((x: any) => x.id === 2000002)).toMatchObject({ nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725' });
+      expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: nova.id })]);
+    });
+
+    it('só o primeiro nome dito (sem sobrenome) não vincula', async () => {
+      const m = montar({ pessoas: [{ ...VINICIUS }] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toHaveLength(2);
+    });
+
+    it('duas Pessoas do condomínio com o mesmo CPF: não vincula por sobrenome (tem de ser exatamente uma)', async () => {
+      const m = montar({ pessoas: [{ ...VINICIUS }, { ...VINICIUS, id: 2000003, nome: 'Ana Vilela Rufini' }] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio villela ruffini', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toHaveLength(3);
+      expect(m.tabelas['visitas'][0].id_pessoa).not.toBe(2000002);
+      expect(m.tabelas['visitas'][0].id_pessoa).not.toBe(2000003);
+    });
+
+    it('documento que não é CPF (RG) com os sobrenomes batendo: não vincula (só CPF válido)', async () => {
+      const m = montar({ pessoas: [{ ...VINICIUS, doc_identificacao: 'MG12345678' }] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio villela ruffini', documento: 'MG 12.345.678' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toHaveLength(2);
+    });
+  });
+
   it('I1: Pessoa achada pelo CPF com só o primeiro nome batendo é reaproveitada, mas sem foto e sem rosto ao facial', async () => {
     for (const foto of [null, 'https://arquivos.exemplo/visitantes/vini.jpg']) {
       const m = montar({

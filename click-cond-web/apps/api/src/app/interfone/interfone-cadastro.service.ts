@@ -10,11 +10,12 @@ import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem, sobrenomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { documentoParecido, documentoQueIdentifica } from './documento-falado';
 import { ehFotoDeRosto } from './foto-rosto';
 import { marcaPedidoInterfone } from '../common/origem-acesso.util';
+import { cpfValido } from '../common/documento.util';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -64,6 +65,9 @@ export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date }
  * - A Pessoa do condomínio com esse documento (CPF com dígito válido ou outro documento) só é usada
  *   se o primeiro nome falado também bater (sem acento, grafia de fala); senão o cadastro é feito
  *   numa Pessoa nova. O sobrenome não é exigido: a IA o ouve errado ("ruffini" × "Rufini").
+ * - Bancada 29/11 (tarde): primeiro nome mal ouvido ("nisio" × "Vinicius") com um CPF válido que
+ *   acha exatamente uma Pessoa do condomínio e os sobrenomes batendo (sobrenomesBatem) também é
+ *   ela — fica no log e na auditoria. O rosto segue a regra da Pessoa existente (nome completo).
  * - Pessoa nova nasce SEM documento (revisão final, I1): o dito fica só no pedido.
  * - Pessoa existente nunca tem nome nem foto reescritos a partir da portaria virtual.
  * - Visita aberta e vigente agora dessa Pessoa na unidade (o pedreiro da semana): é ela — nada novo
@@ -144,10 +148,22 @@ export class InterfoneCadastroService {
     // Documento falado (válido, 5+ caracteres): só identifica quando o primeiro nome também bate com
     // o do cadastro (o sobrenome a IA costuma ouvir errado — bancada 29/11).
     const documento = documentoQueIdentifica(p.documento);
-    let pessoa = documento
-      ? await this.prisma.pessoas.findFirst({ where: { id_condominio: p.id_condominio, doc_identificacao: documento } })
-      : null;
-    if (pessoa && !primeirosNomesBatem(pessoa.nome, nome)) pessoa = null;
+    const comDocumento = documento
+      ? await this.prisma.pessoas.findMany({ where: { id_condominio: p.id_condominio, doc_identificacao: documento }, take: 2 })
+      : [];
+    let pessoa = comDocumento[0] ?? null;
+    // Bancada 29/11 (tarde, pedido 7): o CPF certo e os sobrenomes certos, mas o primeiro nome mal
+    // ouvido ("nisio" × "Vinicius") criava uma Pessoa duplicada. Com um CPF válido que acha
+    // exatamente uma Pessoa do condomínio e os sobrenomes batendo, é ela.
+    let porSobrenomes = false;
+    if (pessoa && !primeirosNomesBatem(pessoa.nome, nome)) {
+      porSobrenomes = comDocumento.length === 1 && /^\d{11}$/.test(documento ?? '') && cpfValido(documento ?? '') && sobrenomesBatem(nome, pessoa.nome);
+      if (!porSobrenomes) pessoa = null;
+    }
+    if (porSobrenomes && pessoa) {
+      // Sem nome nem documento no log.
+      this.logger.log(`Interfone: pedido ${p.id} vinculado à Pessoa ${pessoa.id} pelo documento e pelos sobrenomes; o primeiro nome dito era outro.`);
+    }
     // Revisão I1: só o primeiro nome batendo vincula a Visita, mas o rosto dela nunca é tocado (nem
     // foto nova, nem sync): quem disse o CPF de outra pessoa não grava o próprio rosto na Pessoa dela.
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
@@ -224,7 +240,15 @@ export class InterfoneCadastroService {
       modulo: 'visitantes',
       entidade_id: visita.id,
       descricao: `${servico ? 'Prestador' : 'Visitante'} "${visita.pessoa?.nome ?? nome}" cadastrado pela portaria virtual para ${unidade} até 23:59, autorizado pelo morador ${morador}`,
-      detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa, consentimento_rosto: rostoNaVisita },
+      detalhes: {
+        origem: 'portaria_virtual',
+        id_pedido: p.id,
+        id_chamada: p.id_chamada,
+        id_pessoa: visita.id_pessoa,
+        consentimento_rosto: rostoNaVisita,
+        // Vínculo pelo CPF + sobrenomes com o primeiro nome dito diferente (o CPF não entra aqui).
+        ...(porSobrenomes ? { vinculo: 'documento_e_sobrenomes', primeiro_nome_divergente: true, nome_dito: nome } : {}),
+      },
     });
     const id = await this.vincular(p.id, visita.id);
     await this.completarEvento(p, visita.pessoa ?? pessoa);

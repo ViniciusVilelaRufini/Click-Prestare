@@ -1,4 +1,4 @@
-import { chaveDoNome, nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { chaveDoNome, nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem, sobrenomesBatem } from './nome-falado';
 
 /**
  * Nome dito à portaria virtual × nome do cadastro. A IA transcreve o que ouviu ("ruffini" com dois
@@ -123,5 +123,23 @@ describe('nomeProprio (bancada 29/11 tarde: o pedido saía "nisio villela ruffin
   });
   it('vazio continua vazio', () => {
     expect(nomeProprio('   ')).toBe('');
+  });
+});
+
+describe('sobrenomesBatem (bancada 29/11 tarde: o mesmo CPF com o primeiro nome mal ouvido)', () => {
+  it('caso real: "nisio villela ruffini" × "Vinicius Vilela Rufini" (grafia de fala)', () => {
+    expect(sobrenomesBatem('nisio villela ruffini', 'Vinicius Vilela Rufini')).toBe(true);
+  });
+  it('sobrenomes falados dentro dos do cadastro, ignorando partículas e com a tolerância de 1 letra (6+)', () => {
+    expect(sobrenomesBatem('nisio rufino', 'Vinicius Vilela Rufini')).toBe(true);
+    expect(sobrenomesBatem('Marcos de Souza', 'Carlos Eduardo de Souza')).toBe(true);
+  });
+  it('sobrenome diferente, nenhum sobrenome falado ou nenhum no cadastro: não batem', () => {
+    expect(sobrenomesBatem('João Pereira Lima', 'Maria Aparecida Silva')).toBe(false);
+    expect(sobrenomesBatem('nisio villela costa', 'Vinicius Vilela Rufini')).toBe(false);
+    expect(sobrenomesBatem('nisio', 'Vinicius Vilela Rufini')).toBe(false);
+    expect(sobrenomesBatem('nisio de', 'Vinicius Vilela Rufini')).toBe(false);
+    expect(sobrenomesBatem('nisio rufini', 'Vinicius')).toBe(false);
+    expect(sobrenomesBatem('José Ferreira', 'José Pereira')).toBe(false);
   });
 });
