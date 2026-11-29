@@ -477,9 +477,13 @@ export class CentralStore {
       next: (lista) => {
         if (!this.iniciado) return;
         const emCurso = this.emChamada()?.id;
+        // Com a IA: a resposta atrasada do GET não recoloca na fila a chamada que já foi para a portaria virtual.
+        const naIa = new Set(this.comIa().map((c) => c.id));
         const doServidor = (Array.isArray(lista) ? lista : [])
           .map((c) => paraChamada(c))
-          .filter((c): c is ChamadaCentral => !!c && c.id !== emCurso && !((this.fins.get(c.id) ?? -1) >= disparo));
+          .filter(
+            (c): c is ChamadaCentral => !!c && c.id !== emCurso && !naIa.has(c.id) && !((this.fins.get(c.id) ?? -1) >= disparo),
+          );
         const ids = new Set(doServidor.map((c) => c.id));
         // O que chegou por evento depois do GET sair fica (a resposta pode ser mais velha que o evento).
         const recentes = this.fila().filter((c) => !ids.has(c.id) && (this.ultimoEvento.get(c.id) ?? -1) >= disparo);

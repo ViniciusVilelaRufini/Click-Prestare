@@ -164,6 +164,18 @@ describe('CentralStore', () => {
       expect(api.atender).not.toHaveBeenCalled();
     });
 
+    it('resposta atrasada do GET da fila não recoloca a chamada que já foi para a IA', () => {
+      montar();
+      store.iniciar();
+      const resposta = new Subject<ChamadaCentral[]>();
+      api.fila.mockReturnValueOnce(resposta);
+      store.recarregarFila();
+      rt.emitir('interfone:ia', CHAMADA_IA); // foi para a IA depois do GET sair
+      resposta.next([{ ...CHAMADA_IA }, CHAMADA_B]);
+      expect(store.fila().map((c) => c.id)).toEqual([42]);
+      expect(store.comIa().map((c) => c.id)).toEqual([61]);
+    });
+
     it('interfone:ia com fim: true (ia/fim) tira a chamada', () => {
       montar();
       store.iniciar();
