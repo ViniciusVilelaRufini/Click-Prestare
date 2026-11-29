@@ -317,7 +317,8 @@ export class InterfoneIaService {
 
   /**
    * Pedido ao morador (`origem: 'ia'`, `cadastrar`: autorizar também cadastra o visitante até
-   * 23:59). Sem unidade → `sem_unidade`; nenhum morador com o app do pedido → `sem_contato` (sem
+   * 23:59 — só quando todo aparelho da unidade com a tela do pedido tem a INTERFONE_VERSAO_CADASTRO;
+   * com algum na v2, o pedido sai igual e Autorizar só abre uma vez). Sem unidade → `sem_unidade`; nenhum morador com o app do pedido → `sem_contato` (sem
    * dizer por quê). O motivo ganha "(esperado hoje)" quando o nome bate com um convite de hoje.
    */
   async pedido(id: number, b: PedidoIaEntrada | null | undefined): Promise<RespostaPedidoIa> {
@@ -340,7 +341,8 @@ export class InterfoneIaService {
         origem: 'ia',
         documento: textoOpcional(b?.documento),
         empresa: textoOpcional(b?.empresa),
-        cadastrar: true,
+        // Só cadastra se todo aparelho que recebe a tela do pedido avisa que Autorizar cadastra (I2).
+        cadastrar: await this.push.todosCadastram(moradores),
       });
     } catch (e: any) {
       const m = e?.response?.motivo;

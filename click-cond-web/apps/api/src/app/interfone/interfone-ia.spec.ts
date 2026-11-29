@@ -95,6 +95,7 @@ function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null } 
     perdida: jest.fn(async () => undefined),
     podemTocar: jest.fn(async (ids: number[]) => ids),
     podemReceberPedido: jest.fn(async (ids: number[]) => ids),
+    todosCadastram: jest.fn(async (_ids: number[]) => true),
     pedido: jest.fn(async (_id: number, ids: number[]) => ({ ids, alcance: { apps: ids.length, antigos: 0 } })),
     pedidoFim: jest.fn(async () => undefined),
   };
@@ -475,6 +476,18 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
       await m.ctrl.pedido(TOKEN, id, { nome: 'Rodrigo Alves', tipo });
       expect({ tipo, cadastrar: pedidosDa(m, id)[0].cadastrar }).toEqual({ tipo, cadastrar });
     }
+  });
+
+  it('algum aparelho que recebe o pedido só tem a tela antiga (interfone v2): cadastrar = 0 e o pedido sai mesmo assim', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    m.push.todosCadastram.mockResolvedValueOnce(false);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Rodrigo Alves', tipo: 'visita', consentimento_rosto: true })).resolves.toEqual({ ok: true, estado: 'pendente' });
+    await m.esperar();
+    expect(m.push.todosCadastram).toHaveBeenLastCalledWith([7, 8]);
+    expect(pedidosDa(m, id)[0]).toMatchObject({ tipo: 'visita', cadastrar: 0 });
+    // O push sai para todos (quem tem a v2 vê "Abre o portão uma vez"), sem o aviso de cadastro.
+    expect(m.push.pedido).toHaveBeenCalledWith(expect.any(Number), [7, 8], expect.objectContaining({ cadastrar: false }));
   });
 
   it('o motivo ganha "(esperado hoje)" quando o nome bate com um convite de hoje', async () => {

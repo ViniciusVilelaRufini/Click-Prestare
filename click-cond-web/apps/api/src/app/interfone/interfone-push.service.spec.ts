@@ -1,4 +1,4 @@
-import { INTERFONE_VERSAO_APP, INTERFONE_VERSAO_PEDIDO, InterfonePushService } from './interfone-push.service';
+import { INTERFONE_VERSAO_APP, INTERFONE_VERSAO_CADASTRO, INTERFONE_VERSAO_PEDIDO, InterfonePushService } from './interfone-push.service';
 
 type U = { id: number; fcm_token: string | null; interfone_receber: number };
 type D = { id: number; id_user: number; fcm_token: string; plataforma: string | null; voip_token: string | null; interfone_versao: number };
@@ -168,6 +168,42 @@ describe('InterfonePushService.tocar', () => {
     expect(apns.enviar).not.toHaveBeenCalled();
     prisma.users.findMany.mockRejectedValueOnce(new Error('banco fora'));
     await expect(svc.podemReceberPedido([4])).resolves.toEqual([]);
+  });
+
+  it('INTERFONE_VERSAO_CADASTRO é 3 (o app que avisa que Autorizar cadastra o visitante)', () => {
+    expect(INTERFONE_VERSAO_CADASTRO).toBe(3);
+  });
+
+  it('todosCadastram: true só quando TODO aparelho com a tela do pedido tem a v3; v2 em qualquer um → false', async () => {
+    const us: U[] = [
+      { id: 4, fcm_token: 'f4', interfone_receber: 1 },
+      { id: 5, fcm_token: 'f5', interfone_receber: 1 },
+      { id: 6, fcm_token: 'f6', interfone_receber: 1 },
+      { id: 7, fcm_token: 'f7', interfone_receber: 0 },
+      { id: 8, fcm_token: 'f8', interfone_receber: 1 },
+    ];
+    const ds: D[] = [
+      { id: 14, id_user: 4, fcm_token: 'f4', plataforma: 'iOS', voip_token: null, interfone_versao: 3 },
+      { id: 15, id_user: 5, fcm_token: 'f5', plataforma: 'android', voip_token: null, interfone_versao: 3 },
+      { id: 16, id_user: 6, fcm_token: 'f6', plataforma: 'android', voip_token: null, interfone_versao: 2 },
+      // 7 desligou o interfone (não recebe o pedido): a v2 dele não conta.
+      { id: 17, id_user: 7, fcm_token: 'f7', plataforma: 'android', voip_token: null, interfone_versao: 2 },
+      // 8 tem o app sem a tela do pedido (v1): só recebe "Atualize o app" e não autoriza.
+      { id: 18, id_user: 8, fcm_token: 'f8', plataforma: 'android', voip_token: null, interfone_versao: 1 },
+    ];
+    const { svc, notifications, prisma } = montar(us, ds);
+    await expect(svc.todosCadastram([4, 5])).resolves.toBe(true);
+    await expect(svc.todosCadastram([4, 5, 7, 8])).resolves.toBe(true);
+    // Um aparelho v2 (tela antiga: "Abre o portão uma vez") entre os que recebem → não cadastra.
+    await expect(svc.todosCadastram([4, 5, 6])).resolves.toBe(false);
+    // Ninguém com a tela → false; lista vazia → false; banco fora → false.
+    await expect(svc.todosCadastram([8])).resolves.toBe(false);
+    await expect(svc.todosCadastram([])).resolves.toBe(false);
+    prisma.users.findMany.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(svc.todosCadastram([4])).resolves.toBe(false);
+    expect(notifications.enviarParaAparelho).not.toHaveBeenCalled();
+    // Quem tem a v2 continua recebendo o pedido (a tela de Autorizar/Negar).
+    await expect(svc.podemReceberPedido([4, 5, 6])).resolves.toEqual([4, 5, 6]);
   });
 
   it('lista vazia não consulta o banco', async () => {

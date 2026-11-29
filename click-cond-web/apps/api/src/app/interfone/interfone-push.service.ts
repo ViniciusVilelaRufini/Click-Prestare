@@ -13,6 +13,12 @@ export const INTERFONE_VERSAO_APP = 1;
  */
 export const INTERFONE_VERSAO_PEDIDO = 2;
 /**
+ * Versão do interfone no app cuja tela do pedido avisa que Autorizar também CADASTRA o visitante até
+ * 23:59 (e manda o rosto ao facial). A v2 diz "Abre o portão uma vez": o pedido da portaria virtual
+ * só nasce com `cadastrar = 1` quando todo aparelho que recebe a tela tem esta versão (revisão final, I2).
+ */
+export const INTERFONE_VERSAO_CADASTRO = 3;
+/**
  * Validade do VoIP push: o toque máximo no apartamento é 60 s. Depois disso o
  * APNs descarta em vez de entregar atrasado (todo VoIP push vira ligação no
  * CallKit, mesmo de chamada que já acabou).
@@ -202,6 +208,24 @@ export class InterfonePushService {
       return [...ok].sort((x, y) => x - y);
     } catch {
       return [];
+    }
+  }
+
+  /**
+   * O pedido pode cadastrar? true só quando há aparelho que recebe a tela do pedido (Android/iPhone,
+   * interfone_versao >= INTERFONE_VERSAO_PEDIDO, interfone ligado) e TODOS eles têm a
+   * INTERFONE_VERSAO_CADASTRO — quem tem a v2 autorizaria lendo "Abre o portão uma vez". Aparelho
+   * sem a tela (v0/v1) só recebe "Atualize o app" e não autoriza: não conta. Sem mandar nada; nunca
+   * lança (na dúvida, false: o pedido só abre uma vez).
+   */
+  async todosCadastram(idsUsuarios: number[]): Promise<boolean> {
+    try {
+      const comTela = (await this.aparelhos(idsUsuarios, true)).filter(
+        (a) => ['android', 'ios'].includes((a.plataforma ?? '').toLowerCase()) && (a.interfone_versao ?? 0) >= INTERFONE_VERSAO_PEDIDO,
+      );
+      return comTela.length > 0 && comTela.every((a) => (a.interfone_versao ?? 0) >= INTERFONE_VERSAO_CADASTRO);
+    } catch {
+      return false;
     }
   }
 
