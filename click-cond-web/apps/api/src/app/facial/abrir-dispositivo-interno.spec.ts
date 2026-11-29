@@ -135,6 +135,19 @@ describe('FacialService.abrirDispositivoInterno', () => {
     );
   });
 
+  it('abertura pelo pedido do interfone: o visitante, o id da Pessoa e a marca do pedido no face_id (agente e DTMF)', async () => {
+    const { svc, acessos } = build(aparelho('facial'));
+    const ctxPedido = { origem: 'interfone' as const, tipoPessoa: 'visitante', idPessoa: 2000002, nomePessoa: 'Carlos Souza', credencial: 'interfone:pedido:5' };
+    await svc.abrirDispositivoInterno(20, ctxPedido);
+    await svc.registrarAberturaExterna(20, { ...ctxPedido, nota: 'DTMF' });
+    expect(acessos[0]).toEqual(
+      expect.objectContaining({ face_id: 'interfone:pedido:5', tipo_pessoa: 'visitante', id_pessoa: 2000002, nome_pessoa: 'Carlos Souza', evento: 'acionado_auto' }),
+    );
+    expect(acessos[1]).toEqual(
+      expect.objectContaining({ face_id: 'interfone:pedido:5', id_pessoa: 2000002, nome_pessoa: 'Carlos Souza (DTMF)', evento: 'acionado_auto' }),
+    );
+  });
+
   it('acionamento que devolve ok:false grava falha_acionamento e devolve { ok:false, erro }', async () => {
     const comErro = build(aparelho('botoeira'), async () => ({ ok: false, error: 'Agente offline' }));
     expect(await comErro.svc.abrirDispositivoInterno(20, ctx)).toEqual({ ok: false, erro: 'Agente offline' });

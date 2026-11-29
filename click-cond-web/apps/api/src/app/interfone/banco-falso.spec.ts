@@ -127,6 +127,8 @@ const MODELOS = [
   'interfone_Pedidos',
   // Consentimento biométrico do visitante (cadastro pela portaria virtual).
   'consentimentos_Terceiros',
+  // Evento da abertura pelo pedido (o cadastro completa o id_pessoa).
+  'acessos_Facial',
 ];
 
 const ehOperador = (v: any) =>

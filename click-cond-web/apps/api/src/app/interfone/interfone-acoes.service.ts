@@ -14,6 +14,7 @@ import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditori
 import { StorageService } from '../common/storage/storage.service';
 import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+import { marcaPedidoInterfone } from '../common/origem-acesso.util';
 import { InterfoneService, moradorChamadoPelaIa, unidadeDaChamada, visaoDoApp } from './interfone.service';
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
@@ -93,6 +94,45 @@ export function chamadaNaJanelaDoPedido(
   if (!c.created_at || agoraMs - c.created_at.getTime() > PEDIDO_TETO_MS) return false;
   if (c.estado !== 'encerrada') return true;
   return !!c.encerrada_em && agoraMs - c.encerrada_em.getTime() <= PEDIDO_JANELA_MS;
+}
+
+/** O que vai para o evento da abertura (Acessos_Facial) via FacialService.abrirDispositivoInterno. */
+export interface ContextoAbertura {
+  origem: 'interfone';
+  tipoPessoa: string;
+  idPessoa?: number | null;
+  nomePessoa: string;
+  credencial?: string;
+}
+
+const NOME_EVENTO_MAX = 200;
+
+/**
+ * Evento da abertura pelo pedido (bancada 29/11, chamada 43: saía "Interfone Bloco A · Apto 106"
+ * sem a pessoa): o visitante do pedido. Com a visita já vinculada, a Pessoa dela (nome, id, tipo);
+ * senão o nome dito. Entrega: o entregador e a empresa, sem id_pessoa. `credencial` leva a marca do
+ * pedido (`interfone:pedido:<id>`) para o dashboard mostrar o morador que autorizou e o cadastro
+ * completar o id_pessoa depois.
+ */
+export function contextoAberturaDoPedido(
+  p: { id: number; nome_falado: string | null; tipo: string | null; empresa?: string | null },
+  pessoa?: { id: number; nome: string | null; tipo_pessoa: string | null } | null,
+): ContextoAbertura {
+  const falado = (p.nome_falado ?? '').trim();
+  const credencial = marcaPedidoInterfone(p.id);
+  if (p.tipo === 'entrega') {
+    const empresa = (p.empresa ?? '').trim();
+    const nome = [falado || 'Entregador', empresa].filter(Boolean).join(' · ');
+    return { origem: 'interfone', tipoPessoa: 'entregador', idPessoa: null, nomePessoa: nome.slice(0, NOME_EVENTO_MAX), credencial };
+  }
+  const tipoDaPessoa = pessoa?.tipo_pessoa === 'visitante' || pessoa?.tipo_pessoa === 'prestador' ? pessoa.tipo_pessoa : null;
+  return {
+    origem: 'interfone',
+    tipoPessoa: tipoDaPessoa ?? (p.tipo === 'servico' ? 'prestador' : 'visitante'),
+    idPessoa: pessoa?.id ?? null,
+    nomePessoa: ((pessoa?.nome ?? '').trim() || falado || 'Visitante').slice(0, NOME_EVENTO_MAX),
+    credencial,
+  };
 }
 
 const AUTOR_TIPO: Record<Quem['papel'], AuditoriaAutorTipo> = {
@@ -349,11 +389,25 @@ export class InterfoneAcoesService {
     // facial_portaria não tem unidade na chamada: vale a que a central escolheu no pedido.
     const unidade = extra.unidade || unidadeDaChamada(c);
     const nome = (morador.nome || '').trim() || 'Morador';
+    // O visitante do pedido no evento da abertura (e a visita já vinculada, para marcar a entrada).
+    const doPedido = extra.idPedido ? await this.visitanteDoPedido(extra.idPedido, c) : null;
     // Se lançar depois de acionar (gravação/auditoria), a marca fica: falha fechado.
-    const aberto = await this.abrirPortaoDaChamada(c, unidade, { papel: 'morador', uid: morador.uid, nome }, {
-      descricao: `Portão "${c.facial.nome}" aberto por autorização do morador ${nome} (pedido do interfone) — ${unidade || 'sem unidade'}`,
-      detalhes: { pedido: true, ...(extra.idPedido ? { id_pedido: extra.idPedido } : {}) },
-    });
+    const aberto = await this.abrirPortaoDaChamada(
+      c,
+      unidade,
+      { papel: 'morador', uid: morador.uid, nome },
+      {
+        descricao: `Portão "${c.facial.nome}" aberto por autorização do morador ${nome} (pedido do interfone) — ${unidade || 'sem unidade'}`,
+        detalhes: { pedido: true, ...(extra.idPedido ? { id_pedido: extra.idPedido } : {}) },
+      },
+      doPedido?.ctx,
+    );
+    if (aberto && doPedido?.idVisita) {
+      // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
+      await this.prisma.visitas
+        .updateMany({ where: { id: doPedido.idVisita, data_entrada: null }, data: { data_entrada: segundoCheio(this.agora()) } })
+        .catch((e: any) => this.logger.warn(`Interfone: entrada da visita do pedido ${extra.idPedido} não gravada: ${e?.message ?? e}`));
+    }
     if (!aberto) {
       // Nada abriu (agente fora, sem DTMF): o próximo pedido da chamada ainda pode tentar.
       await this.prisma.interfone_Chamadas
@@ -361,6 +415,30 @@ export class InterfoneAcoesService {
         .catch(() => undefined);
     }
     return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
+  }
+
+  /**
+   * O pedido (desta chamada) e, se já vinculado, a visita com a Pessoa: o contexto do evento da
+   * abertura. Nunca lança (sem saber, null: o evento sai com o nome da unidade, como antes).
+   */
+  private async visitanteDoPedido(idPedido: number, c: ChamadaComPortao): Promise<{ ctx: ContextoAbertura; idVisita: number | null } | null> {
+    try {
+      const p = await this.prisma.interfone_Pedidos.findFirst({
+        where: { id: idPedido, id_chamada: c.id },
+        select: { id: true, nome_falado: true, tipo: true, empresa: true, id_visita: true },
+      });
+      if (!p) return null;
+      const visita = p.id_visita
+        ? await this.prisma.visitas.findFirst({
+            where: { id: p.id_visita, id_condominio: c.id_condominio },
+            select: { id: true, pessoa: { select: { id: true, nome: true, tipo_pessoa: true } } },
+          })
+        : null;
+      return { ctx: contextoAberturaDoPedido(p, p.tipo === 'entrega' ? null : (visita?.pessoa ?? null)), idVisita: visita?.id ?? null };
+    } catch (e: any) {
+      this.logger.warn(`Interfone: pedido ${idPedido} sem o visitante no evento da abertura: ${e?.message ?? e}`);
+      return null;
+    }
   }
 
   /**
@@ -374,10 +452,12 @@ export class InterfoneAcoesService {
     unidade: string,
     autor: { papel: Quem['papel']; uid: number; nome: string },
     registro: { descricao: string; detalhes: Record<string, unknown> },
+    ctxPedido?: ContextoAbertura,
   ): Promise<boolean> {
     if (!this.facial) return false;
-    // facial_portaria não tem unidade: o visitante discou a portaria.
-    const ctx = { origem: 'interfone' as const, tipoPessoa: 'visitante', nomePessoa: `Interfone ${unidade || 'portaria'}`.trim() };
+    // Sem pedido (porteiro/central abrindo direto): o nome da unidade. facial_portaria não tem
+    // unidade: o visitante discou a portaria.
+    const ctx: ContextoAbertura = ctxPedido ?? { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: `Interfone ${unidade || 'portaria'}`.trim() };
     let como: 'agente' | 'dtmf' | null = null;
     const r = await this.facial.abrirDispositivoInterno(c.id_facial, ctx);
     if (r.ok) como = 'agente';

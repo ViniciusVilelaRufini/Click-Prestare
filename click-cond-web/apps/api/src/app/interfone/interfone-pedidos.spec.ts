@@ -689,6 +689,70 @@ describe('pedido do portão — cadastro da visita (decisão do dono de 28/11)',
   });
 });
 
+describe('pedido do portão — o evento da abertura leva o visitante e o morador (bancada 29/11)', () => {
+  it('visita: o nome dito, visitante, sem id_pessoa (a Pessoa ainda não existe) e a marca do pedido', async () => {
+    const m = montar();
+    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', nome: 'Carlos Souza', cadastrar: true }));
+    await m.pedidos.responder(p.id, 7, 'autorizar');
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+      origem: 'interfone',
+      tipoPessoa: 'visitante',
+      idPessoa: null,
+      nomePessoa: 'Carlos Souza',
+      credencial: `interfone:pedido:${p.id}`,
+    });
+  });
+
+  it('entrega: o entregador e a empresa, sem id_pessoa; serviço: prestador', async () => {
+    const m = montar();
+    const e = await m.pedidos.criar(entrada(await chamada(m), { nome: 'Rodrigo', tipo: 'entrega', empresa: 'iFood' }));
+    await m.pedidos.responder(e.id, 7, 'autorizar');
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenLastCalledWith(12, expect.objectContaining({ tipoPessoa: 'entregador', idPessoa: null, nomePessoa: 'Rodrigo · iFood' }));
+    const s = await m.pedidos.criar(entrada(await chamada(m), { nome: 'Paulo Eletricista', tipo: 'servico' }));
+    await m.pedidos.responder(s.id, 7, 'autorizar');
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenLastCalledWith(12, expect.objectContaining({ tipoPessoa: 'prestador', nomePessoa: 'Paulo Eletricista' }));
+  });
+
+  it('pedido já com a visita (convite): a Pessoa da visita no evento e a entrada marcada (só se vazia)', async () => {
+    const m = montar();
+    m.tabelas['pessoas'].push({ id: 2000002, id_condominio: 1, nome: 'Carlos Eduardo Souza', tipo_pessoa: 'visitante' });
+    m.tabelas['visitas'].push(
+      { id: 1000072, id_condominio: 1, id_apartamento: 100, id_pessoa: 2000002, data_entrada: null, data_saida: null },
+      { id: 1000073, id_condominio: 1, id_apartamento: 100, id_pessoa: 2000002, data_entrada: new Date(AGORA - 3_600_000), data_saida: null },
+    );
+    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', nome: 'Carlos Souza', cadastrar: true }));
+    pedidoRow(m, p.id).id_visita = 1000072;
+    m.relogio.t = AGORA + 30_000;
+    await m.pedidos.responder(p.id, 7, 'autorizar');
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, expect.objectContaining({ tipoPessoa: 'visitante', idPessoa: 2000002, nomePessoa: 'Carlos Eduardo Souza' }));
+    expect(m.tabelas['visitas'].find((v: any) => v.id === 1000072).data_entrada).toEqual(new Date(AGORA + 30_000));
+
+    // Visita que já tinha entrada: não é sobrescrita.
+    const q = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', nome: 'Carlos Souza', cadastrar: true }));
+    pedidoRow(m, q.id).id_visita = 1000073;
+    await m.pedidos.responder(q.id, 7, 'autorizar');
+    expect(m.tabelas['visitas'].find((v: any) => v.id === 1000073).data_entrada).toEqual(new Date(AGORA - 3_600_000));
+  });
+
+  it('o portão não abriu: a entrada da visita fica vazia', async () => {
+    const m = montar();
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    m.tabelas['visitas'].push({ id: 1000072, id_condominio: 1, id_apartamento: 100, id_pessoa: null, data_entrada: null, data_saida: null });
+    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', cadastrar: true }));
+    pedidoRow(m, p.id).id_visita = 1000072;
+    await m.pedidos.responder(p.id, 7, 'autorizar');
+    expect(m.tabelas['visitas'][0].data_entrada).toBeNull();
+  });
+
+  it('pelo DTMF: a abertura externa leva o mesmo visitante e a marca do pedido', async () => {
+    const m = montar({ dtmf: '#' });
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', nome: 'Carlos Souza', cadastrar: true }));
+    await m.pedidos.responder(p.id, 7, 'autorizar');
+    expect(m.facial.registrarAberturaExterna).toHaveBeenCalledWith(12, expect.objectContaining({ nomePessoa: 'Carlos Souza', credencial: `interfone:pedido:${p.id}`, nota: 'DTMF' }));
+  });
+});
+
 describe('pedido do portão — consultas', () => {
   it('GET do app: morador da unidade vê o resumo; outro → 403; inexistente → 404', async () => {
     const m = montar();

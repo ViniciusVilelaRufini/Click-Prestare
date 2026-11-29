@@ -14,6 +14,7 @@ import { nomeParecidoComBloqueado, nomesBatem, primeirosNomesBatem } from './nom
 import { textoSimples } from './unidade-falada';
 import { documentoParecido, documentoQueIdentifica } from './documento-falado';
 import { ehFotoDeRosto } from './foto-rosto';
+import { marcaPedidoInterfone } from '../common/origem-acesso.util';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -171,7 +172,14 @@ export class InterfoneCadastroService {
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
       if (vigente) {
         if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
-        return this.vincular(p.id, vigente.id);
+        // Bancada 29/11 (chamada 43, convite): a visita reaproveitada também fica como "entrou".
+        const aberta = p.chamada?.porta_aberta_em;
+        if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
+          await this.prisma.visitas.updateMany({ where: { id: vigente.id, data_entrada: null }, data: { data_entrada: aberta } });
+        }
+        const id = await this.vincular(p.id, vigente.id);
+        await this.completarEvento(p, pessoa);
+        return id;
       }
     }
 
@@ -217,7 +225,40 @@ export class InterfoneCadastroService {
       descricao: `${servico ? 'Prestador' : 'Visitante'} "${visita.pessoa?.nome ?? nome}" cadastrado pela portaria virtual para ${unidade} até 23:59, autorizado pelo morador ${morador}`,
       detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa, consentimento_rosto: rostoNaVisita },
     });
-    return this.vincular(p.id, visita.id);
+    const id = await this.vincular(p.id, visita.id);
+    await this.completarEvento(p, visita.pessoa ?? pessoa);
+    return id;
+  }
+
+  /**
+   * O evento da abertura pelo pedido (Acessos_Facial com a marca do pedido) foi gravado antes de a
+   * Pessoa existir/ser achada: completa o id da Pessoa, o tipo e o nome do cadastro (bancada 29/11).
+   * Entrega fica sem id_pessoa. Nunca lança.
+   */
+  private async completarEvento(
+    p: { id: number; id_condominio: number; nome_falado: string; tipo: string },
+    pessoa: { id: number; nome?: string | null; tipo_pessoa?: string | null } | null | undefined,
+  ): Promise<void> {
+    if (!pessoa?.id || p.tipo === 'entrega') return;
+    try {
+      const eventos = await this.prisma.acessos_Facial.findMany({
+        where: { id_condominio: p.id_condominio, face_id: marcaPedidoInterfone(p.id), id_pessoa: null },
+        select: { id: true, nome_pessoa: true },
+      });
+      const falado = p.nome_falado.trim();
+      const nome = (pessoa.nome ?? '').trim();
+      const tipo = pessoa.tipo_pessoa === 'prestador' || pessoa.tipo_pessoa === 'visitante' ? pessoa.tipo_pessoa : undefined;
+      for (const e of eventos) {
+        // Troca só o nome dito pelo do cadastro (mantém notas como " (DTMF)").
+        const nomeEvento = nome && falado && e.nome_pessoa.startsWith(falado) ? `${nome}${e.nome_pessoa.slice(falado.length)}`.slice(0, 255) : e.nome_pessoa;
+        await this.prisma.acessos_Facial.updateMany({
+          where: { id: e.id, id_pessoa: null },
+          data: { id_pessoa: pessoa.id, nome_pessoa: nomeEvento, ...(tipo ? { tipo_pessoa: tipo } : {}) },
+        });
+      }
+    } catch (e: any) {
+      this.logger.warn(`Interfone: evento da abertura do pedido ${p.id} sem a Pessoa: ${e?.message ?? e}`);
+    }
   }
 
   /**

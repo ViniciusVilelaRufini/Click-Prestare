@@ -2537,15 +2537,15 @@ export class FacialService {
    */
   async registrarAberturaExterna(
     idDevice: number,
-    ctx: { origem: 'interfone'; tipoPessoa: string; nomePessoa: string; nota: string },
+    ctx: { origem: 'interfone'; tipoPessoa: string; idPessoa?: number | null; nomePessoa: string; nota: string; credencial?: string | null },
   ): Promise<void> {
     try {
       const device = await this.prisma.facial_Devices.findFirst({ where: { id: idDevice } });
       if (!device) return;
       await this.registrarEvento(device, {
-        face_id: ctx.origem,
+        face_id: ctx.credencial || ctx.origem,
         tipo_pessoa: ctx.tipoPessoa,
-        id_pessoa: null,
+        id_pessoa: ctx.idPessoa ?? null,
         nome_pessoa: `${ctx.nomePessoa} (${ctx.nota})`,
         evento: 'acionado_auto',
       });

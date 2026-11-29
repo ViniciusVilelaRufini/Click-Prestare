@@ -334,10 +334,68 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();
     expect(m.tabelas['visitas']).toHaveLength(1);
-    expect(m.tabelas['visitas'][0]).toMatchObject({ ...pedreiro, data_entrada: null });
+    // Bancada 29/11: a visita reaproveitada também fica como "entrou" (o portão abriu pelo pedido).
+    expect(m.tabelas['visitas'][0]).toMatchObject({ ...pedreiro, data_entrada: m.tabelas['interfone_Chamadas'][0].porta_aberta_em });
+    expect(m.tabelas['visitas'][0].data_entrada).toBeInstanceOf(Date);
     expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 70, nome: 'Pedro Alves', foto_pessoa: 'https://arquivos.exemplo/visitantes/pedro.jpg' })]);
     expect(pedidoRow(m, idPedido).id_visita).toBe(80);
     expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+  });
+
+  describe('bancada 29/11: o evento da abertura ganha a Pessoa da visita', () => {
+    /** O portão "abre" gravando o evento como o FacialService grava (face_id = marca do pedido). */
+    function portaoGravaEvento(m: M) {
+      m.portao.abrirDispositivoInterno.mockImplementation(async (idDevice: number, ctx: any) => {
+        await m.prisma.acessos_Facial.create({
+          data: { id_condominio: 1, id_device: idDevice, tipo_dispositivo: 'facial', face_id: ctx.credencial || ctx.origem, tipo_pessoa: ctx.tipoPessoa, id_pessoa: ctx.idPessoa ?? null, nome_pessoa: ctx.nomePessoa, evento: 'acionado_auto', timestamp: new Date(m.relogio.t) },
+        });
+        return { ok: true };
+      });
+    }
+
+    it('visitante novo: o evento do pedido passa a ter o id da Pessoa criada', async () => {
+      const m = montar();
+      portaoGravaEvento(m);
+      // Evento de outra abertura (sem pedido) fica como está.
+      m.tabelas['acessos_Facial'].push({ id: 999, id_condominio: 1, face_id: 'interfone', tipo_pessoa: 'visitante', id_pessoa: null, nome_pessoa: 'Interfone Bloco A · Apto 106', evento: 'acionado_auto' });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      const pessoa = m.tabelas['pessoas'][0];
+      const doPedido = m.tabelas['acessos_Facial'].find((a: any) => a.face_id === `interfone:pedido:${idPedido}`);
+      expect(doPedido).toMatchObject({ id_pessoa: pessoa.id, tipo_pessoa: 'visitante', nome_pessoa: 'Carlos Souza' });
+      expect(m.tabelas['acessos_Facial'].find((a: any) => a.id === 999)).toMatchObject({ id_pessoa: null, nome_pessoa: 'Interfone Bloco A · Apto 106' });
+    });
+
+    it('convite de hoje reaproveitado: entrada marcada e o evento com a Pessoa do convite (nome do cadastro)', async () => {
+      const convite = {
+        id: 1000072,
+        id_pessoa: 2000002,
+        id_condominio: 1,
+        id_apartamento: 100,
+        user: 7,
+        is_visitante: 1,
+        is_prestador: 0,
+        liberado: 1,
+        codigo_acesso: '654321',
+        data_hora_inicio: new Date(Date.UTC(2026, 10, 27, 11)),
+        data_hora_termino: new Date(Date.UTC(2026, 10, 28, 2, 59, 59)),
+        data_entrada: null,
+        data_saida: null,
+      };
+      const m = montar({
+        pessoas: [{ id: 2000002, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: null }],
+        visitas: [convite],
+      });
+      portaoGravaEvento(m);
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: 'MG 12.345.678' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(pedidoRow(m, idPedido).id_visita).toBe(1000072);
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      expect(m.tabelas['visitas'][0].data_entrada).toEqual(m.tabelas['interfone_Chamadas'][0].porta_aberta_em);
+      expect(m.tabelas['acessos_Facial'][0]).toMatchObject({ id_pessoa: 2000002, nome_pessoa: 'Carlos Eduardo Souza' });
+    });
   });
 
   it('CPF da diarista recorrente dito por outra pessoa: cadastra o visitante sem documento; a diarista fica intacta', async () => {
