@@ -290,6 +290,44 @@ export class MailService implements OnModuleInit {
     await this.send(email, subject, html, text);
   }
 
+  /**
+   * Alerta da portaria virtual ao síndico (InterfoneIaAlertaService): emergência relatada no
+   * portão (`ia_urgente`) ou a portaria virtual indisponível (`ia_indisponivel`). A central é
+   * operada só pela IA: este e-mail e o push são o aviso a uma pessoa. `descricao` vem da IA
+   * (texto livre): escapada no HTML e sem quebra de linha no assunto.
+   */
+  async sendAlertaPortariaVirtual(
+    email: string,
+    nome: string,
+    condominio: string,
+    descricao: string,
+    quando: string,
+  ): Promise<void> {
+    const cond = String(condominio ?? '').replace(/\s+/g, ' ').trim();
+    const subject = `Alerta da portaria virtual — ${cond}`;
+    const orientacao = 'Em emergência, ligue 190 (Polícia Militar) ou 193 (Bombeiros).';
+    const semPortao = 'A portaria virtual não abre o portão: a entrada só é liberada pelo morador no aplicativo ou pelo convite.';
+    const text = `Olá, ${nome}!\n\nA portaria virtual do condomínio ${cond} registrou um alerta:\n\n${descricao}\nQuando: ${quando}\n\n${orientacao}\n${semPortao}\n\nO alerta também aparece no console da portaria.\n\nEquipe PRESTARE Condomínios\nhttps://www.prestarecondominios.com.br`;
+    const html = layoutEmail({
+      assunto: subject,
+      preheader: `Alerta da portaria virtual — ${cond}`,
+      eyebrow: 'Portaria virtual',
+      titulo: 'Alerta da portaria',
+      corpo: `
+        ${paragrafo(`Olá, ${forte(esc(nome))}!`)}
+        ${paragrafo(`A portaria virtual do condomínio ${forte(esc(cond))} registrou um alerta:`)}
+        ${painelDados([
+          { label: 'Alerta', valor: esc(descricao), cor: '#ff6b6b' },
+          { label: 'Quando', valor: esc(quando) },
+        ])}
+        ${nota(forte(esc(orientacao)), 'alerta')}
+        ${nota(esc(semPortao))}
+        ${paragrafo('O alerta também aparece no console da portaria.')}
+      `,
+    });
+    await this.send(email, subject, html, text);
+  }
+
   private async send(to: string, subject: string, html: string, text?: string): Promise<void> {
     // O log (CloudWatch) leva o destinatário mascarado, nunca o e-mail completo.
     const destinoLog = mascararLogin(to);

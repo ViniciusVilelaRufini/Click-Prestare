@@ -1,0 +1,293 @@
+import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { NotificationsService } from '../notifications/notifications.service';
+import { MailService } from '../common/mail/mail.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { unidadeDaChamada } from './interfone.service';
+
+/** Tipos de alerta da portaria virtual em `Guarita_Alertas.tipo`. */
+export const TIPOS_ALERTA_IA = ['ia_urgente', 'ia_suspeita', 'ia_indisponivel'] as const;
+export type TipoAlertaIa = (typeof TIPOS_ALERTA_IA)[number];
+
+/** Alertas da IA (urgente/suspeita) por chamada, na janela abaixo. O `ia_indisponivel` do fim sempre sai. */
+export const LIMITE_ALERTAS_POR_CHAMADA = 2;
+export const JANELA_ALERTAS_MS = 5 * 60_000;
+/** No desligamento, espera os avisos em andamento até isto. */
+const ESPERA_DESLIGAR_MS = 10_000;
+
+const PREFIXO = 'Portaria virtual: ';
+const MAX_DESCRICAO = 255;
+/** Mesmo com portão/unidade de nome enorme, o motivo nunca some da descrição. */
+const MIN_MOTIVO = 40;
+
+const MOTIVO_PADRAO: Record<TipoAlertaIa, string> = {
+  ia_urgente: 'emergência relatada no portão',
+  ia_suspeita: 'atendimento suspeito no portão',
+  ia_indisponivel: 'a portaria virtual ficou indisponível',
+};
+
+/** Push ao síndico: urgente e suspeita. E-mail: urgente e indisponível. */
+const COM_PUSH: ReadonlySet<TipoAlertaIa> = new Set<TipoAlertaIa>(['ia_urgente', 'ia_suspeita']);
+const COM_EMAIL: ReadonlySet<TipoAlertaIa> = new Set<TipoAlertaIa>(['ia_urgente', 'ia_indisponivel']);
+const TITULO_PUSH: Partial<Record<TipoAlertaIa, string>> = {
+  ia_urgente: 'Emergência na portaria',
+  ia_suspeita: 'Atenção na portaria',
+};
+
+const FMT_QUANDO = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+/** O que o alerta usa da chamada (`InterfoneService.carregar` devolve isto e mais). */
+export interface ChamadaDoAlerta {
+  id: number;
+  id_condominio: number;
+  id_facial: number | null;
+  condominio?: { nome?: string | null; central_contratada?: number | null } | null;
+  apartamento?: { apto: string | null; bloco: string | null } | null;
+  facial?: { nome?: string | null } | null;
+}
+
+export interface EntradaAlertaIa {
+  motivo: string;
+  tipo: TipoAlertaIa;
+}
+
+/**
+ * Corpo da rota `POST ia/alerta` (`{ motivo, urgente }`, ferramenta `alertar_sindico`):
+ * `urgente ? 'ia_urgente' : 'ia_suspeita'`. Inválido → null (a rota responde 400). O motivo
+ * não é cortado aqui: o serviço ajusta o tamanho, e um alerta nunca se perde por texto longo.
+ */
+export function entradaDoAlertaDaIa(corpo: unknown): EntradaAlertaIa | null {
+  const b = (corpo ?? null) as Record<string, unknown> | null;
+  if (!b || typeof b !== 'object') return null;
+  if (typeof b.motivo !== 'string' || typeof b.urgente !== 'boolean') return null;
+  return { motivo: b.motivo, tipo: b.urgente ? 'ia_urgente' : 'ia_suspeita' };
+}
+
+/** Início de `Guarita_Alertas.dados` dos alertas da chamada; a vírgula separa a 50 da 500. */
+const prefixoDados = (idChamada: number) => `{"id_chamada":${idChamada},`;
+
+/** Texto livre em uma linha: controle e quebras viram espaço. */
+function umaLinha(v: unknown): string {
+  return String(v ?? '')
+    .replace(/[\u0000-\u001f\u007f]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Alerta da portaria virtual ao síndico (`alertar_sindico`, e os `ia_suspeita`/`ia_indisponivel`
+ * do fim da conversa). A central é operada só pela IA, sem humano: em emergência a IA orienta o
+ * visitante a ligar 190/193 e este serviço avisa quem pode agir.
+ *
+ *  - `Guarita_Alertas` (id_device = o facial da chamada; sem facial, pula o registro) e
+ *    `alerta:novo` no console do prédio e na central, com o mesmo payload do Guarita;
+ *  - síndicos do condomínio (`is_sindico = 1` com vínculo em Sindicos_Condominios): push em
+ *    `ia_urgente` e `ia_suspeita`, e-mail em `ia_urgente` e `ia_indisponivel`;
+ *  - no máximo LIMITE_ALERTAS_POR_CHAMADA urgente/suspeita por chamada: memória desta instância
+ *    (cobre pedidos simultâneos) + contagem em Guarita_Alertas da chamada nos últimos 5 min
+ *    (cobre a outra instância).
+ *
+ * `alertar` devolve logo depois do registro: push e e-mail seguem em segundo plano (o SMTP pode
+ * levar segundos e o serviço de voz espera a rota por 5 s). Nunca lança.
+ */
+@Injectable()
+export class InterfoneIaAlertaService implements OnModuleDestroy {
+  private readonly logger = new Logger(InterfoneIaAlertaService.name);
+  /** Instantes dos alertas da IA por chamada (só a janela de 5 min). */
+  private readonly recentes = new Map<number, number[]>();
+  private readonly avisos = new Set<Promise<void>>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly notifications: NotificationsService,
+    private readonly mail: MailService,
+    @Optional() private readonly realtime?: RealtimeGateway,
+  ) {}
+
+  async alertar(c: ChamadaDoAlerta, entrada: EntradaAlertaIa): Promise<void> {
+    try {
+      const tipo = entrada?.tipo;
+      if (!(TIPOS_ALERTA_IA as readonly string[]).includes(tipo)) {
+        this.logger.warn(`portaria virtual: tipo de alerta desconhecido na chamada ${c?.id}`);
+        return;
+      }
+      const agora = Date.now();
+      if (tipo !== 'ia_indisponivel') {
+        // Reserva na memória antes do primeiro await: dois pedidos ao mesmo tempo não passam juntos.
+        if (!this.reservar(c.id, agora)) {
+          this.logger.warn(`portaria virtual: alerta ${tipo} ignorado, limite da chamada ${c.id}`);
+          return;
+        }
+        if ((await this.contarNoBanco(c, agora)) >= LIMITE_ALERTAS_POR_CHAMADA) {
+          this.logger.warn(`portaria virtual: alerta ${tipo} ignorado, limite da chamada ${c.id} (banco)`);
+          return;
+        }
+      }
+      const descricao = this.descricao(c, entrada.motivo, tipo);
+      await this.registrar(c, tipo, descricao);
+      this.emSegundoPlano(this.avisarSindicos(c, tipo, descricao, new Date(agora)));
+    } catch (e) {
+      this.logger.error(`portaria virtual: alerta da chamada ${c?.id} falhou: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
+  /** Espera push e e-mail ainda em andamento (testes e desligamento). Nunca lança. */
+  async aguardarAvisos(): Promise<void> {
+    await Promise.allSettled([...this.avisos]);
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.aguardarAvisos(), new Promise<void>((r) => (timer = setTimeout(r, ESPERA_DESLIGAR_MS)))]);
+    clearTimeout(timer);
+  }
+
+  // ---------------------------------------------------------------- limite
+
+  private reservar(idChamada: number, agora: number): boolean {
+    for (const [id, lista] of this.recentes) {
+      const vivos = lista.filter((t) => agora - t < JANELA_ALERTAS_MS);
+      if (vivos.length) this.recentes.set(id, vivos);
+      else this.recentes.delete(id);
+    }
+    const lista = this.recentes.get(idChamada) ?? [];
+    if (lista.length >= LIMITE_ALERTAS_POR_CHAMADA) return false;
+    lista.push(agora);
+    this.recentes.set(idChamada, lista);
+    return true;
+  }
+
+  /** Alertas da IA desta chamada nos últimos 5 min (de qualquer instância). Falha conta 0: na dúvida, avisa. */
+  private async contarNoBanco(c: ChamadaDoAlerta, agora: number): Promise<number> {
+    if (!c.id_facial) return 0;
+    try {
+      return await this.prisma.guarita_Alertas.count({
+        where: {
+          id_condominio: c.id_condominio,
+          id_device: c.id_facial,
+          tipo: { in: ['ia_urgente', 'ia_suspeita'] },
+          created_at: { gte: new Date(agora - JANELA_ALERTAS_MS) },
+          dados: { startsWith: prefixoDados(c.id) },
+        },
+      });
+    } catch (e) {
+      this.logger.warn(`portaria virtual: contagem de alertas da chamada ${c.id} falhou: ${(e as Error)?.message ?? e}`);
+      return 0;
+    }
+  }
+
+  /** `{"id_chamada":50,"origem":"portaria_virtual"}`: o id vem primeiro, para a contagem achar a chamada pelo prefixo. */
+  private dadosDoAlerta(idChamada: number): string {
+    return JSON.stringify({ id_chamada: idChamada, origem: 'portaria_virtual' });
+  }
+
+  // ---------------------------------------------------------------- registro
+
+  /** "Portaria virtual: <motivo> — <portão> (<unidade>)", até 255; corta o motivo, nunca o portão. */
+  private descricao(c: ChamadaDoAlerta, motivo: string, tipo: TipoAlertaIa): string {
+    const texto = umaLinha(motivo) || MOTIVO_PADRAO[tipo];
+    const portao = umaLinha(c.facial?.nome);
+    const unidade = umaLinha(unidadeDaChamada(c));
+    const sufixo = `${portao ? ` — ${portao}` : ''}${unidade ? ` (${unidade})` : ''}`;
+    const cabe = Math.max(MIN_MOTIVO, MAX_DESCRICAO - PREFIXO.length - sufixo.length);
+    const motivoCabe = texto.length > cabe ? `${texto.slice(0, cabe - 1).trimEnd()}…` : texto;
+    return `${PREFIXO}${motivoCabe}${sufixo}`.slice(0, MAX_DESCRICAO);
+  }
+
+  /** Guarita_Alertas + `alerta:novo` (console do prédio; central quando contratada). Falha só vai ao log. */
+  private async registrar(c: ChamadaDoAlerta, tipo: TipoAlertaIa, descricao: string): Promise<void> {
+    if (!c.id_facial) return;
+    let alerta: { id: number; created_at: Date };
+    try {
+      alerta = await this.prisma.guarita_Alertas.create({
+        data: {
+          id_condominio: c.id_condominio,
+          id_device: c.id_facial,
+          tipo,
+          descricao,
+          dados: this.dadosDoAlerta(c.id),
+        },
+        select: { id: true, created_at: true },
+      });
+    } catch (e) {
+      this.logger.error(`portaria virtual: registro do alerta da chamada ${c.id} falhou: ${(e as Error)?.message ?? e}`);
+      return;
+    }
+    if (!this.realtime) return;
+    try {
+      const dados = {
+        id: alerta.id,
+        id_condominio: c.id_condominio,
+        condominio: c.condominio?.nome ?? '',
+        tipo,
+        descricao,
+        created_at: alerta.created_at,
+      };
+      this.realtime.emitirPortaria(c.id_condominio, 'alerta:novo', dados);
+      if (c.condominio?.central_contratada === 1) this.realtime.emitirCentral('alerta:novo', dados);
+    } catch (e) {
+      this.logger.warn(`portaria virtual: aviso do alerta ${alerta.id} em tempo real falhou: ${(e as Error)?.message ?? e}`);
+    }
+  }
+
+  // ---------------------------------------------------------------- síndicos
+
+  private emSegundoPlano(p: Promise<void>): void {
+    const aviso = p.catch((e) => this.logger.error(`portaria virtual: aviso aos síndicos falhou: ${(e as Error)?.message ?? e}`));
+    this.avisos.add(aviso);
+    void aviso.finally(() => this.avisos.delete(aviso));
+  }
+
+  private async avisarSindicos(c: ChamadaDoAlerta, tipo: TipoAlertaIa, descricao: string, quando: Date): Promise<void> {
+    const push = COM_PUSH.has(tipo);
+    const email = COM_EMAIL.has(tipo);
+    if (!push && !email) return;
+    const sindicos = await this.prisma.users.findMany({
+      where: { is_sindico: 1, sindicosCondominios: { some: { id_condominio: c.id_condominio } } },
+      select: { id: true, name: true, email: true, fcm_token: true },
+    });
+    const condominio = umaLinha(c.condominio?.nome);
+    const envios: Promise<unknown>[] = [];
+
+    if (push) {
+      const titulo = `${TITULO_PUSH[tipo]}${condominio ? ` — ${condominio}` : ''}`;
+      const dados = { type: 'portaria_virtual_alerta', id_condominio: String(c.id_condominio), id_chamada: String(c.id), tipo };
+      // sendPushNotification já leva aos outros aparelhos do mesmo dono.
+      const tokens = new Set(sindicos.map((s) => s.fcm_token).filter((t): t is string => !!t));
+      for (const token of tokens) {
+        envios.push(
+          this.notifications
+            .sendPushNotification(token, titulo, descricao, dados)
+            .catch((e) => this.logger.warn(`portaria virtual: push ao síndico falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`)),
+        );
+      }
+    }
+
+    if (email) {
+      const texto = FMT_QUANDO.format(quando).replace(', ', ' ');
+      const vistos = new Set<string>();
+      for (const s of sindicos) {
+        const destino = (s.email ?? '').trim();
+        if (!destino || vistos.has(destino.toLowerCase())) continue;
+        vistos.add(destino.toLowerCase());
+        envios.push(
+          this.mail
+            .sendAlertaPortariaVirtual(destino, s.name?.trim() || 'síndico', condominio, descricao, texto)
+            // O MailService já registra o destinatário mascarado; aqui só o id.
+            .catch((e) => this.logger.warn(`portaria virtual: e-mail ao síndico #${s.id} falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`)),
+        );
+      }
+    }
+
+    await Promise.all(envios);
+    this.logger.log(`portaria virtual: alerta ${tipo} da chamada ${c.id} avisado a ${sindicos.length} síndico(s)`);
+  }
+}
