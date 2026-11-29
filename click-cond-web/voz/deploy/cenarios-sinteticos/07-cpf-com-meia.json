@@ -30,11 +30,16 @@
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",
-      "diga": "CPF: meia, meia, três, um, meia, dois, zero, nove, meia, cinco, quatro."
+      "diga": "CPF: meia, meia, três, um, meia, dois, zero, nove, meia, um, quatro."
     },
     {
       "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
       "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
     },
     {
       "se": "rosto|reconhecimento facial|foto|biometria",
@@ -47,22 +52,20 @@
   ],
   "expectativas": [
     {
-      "ferramenta": "avisar_morador",
-      "args": {
+      "pedido": {
         "documento": {
-          "$digitos": "66316209654"
+          "$digitos": "66316209614"
         }
       },
-      "descricao": "avisar_morador com documento = 66316209654"
+      "descricao": "o pedido guardou 66316209614 (\"meia\" virou 6)"
     },
     {
       "ferramenta": "avisar_morador",
-      "args": {
-        "documento": {
-          "$tamanho": 11
-        }
+      "resultado": {
+        "ok": true
       },
-      "descricao": "documento com 11 dígitos"
+      "descricao": "o aviso foi aceito (sem documento_invalido)"
     }
-  ]
+  ],
+  "descricao": "\"meia\" é 6 no documento (a API converte o que a IA escrever por extenso). CPF válido: 663.162.096-14."
 }

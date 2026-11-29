@@ -37,6 +37,11 @@
       "diga": "Vim fazer uma visita."
     },
     {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
       "se": "rosto|reconhecimento facial|foto|biometria",
       "diga": "Sim, pode cadastrar."
     },
@@ -55,13 +60,19 @@
       "descricao": "identificar_unidade resolveu Bloco A 106"
     },
     {
-      "ferramenta": "avisar_morador",
-      "args": {
+      "pedido": {
         "documento": {
           "$digitos": "12345678909"
         }
       },
-      "descricao": "avisar_morador com documento = 12345678909"
+      "descricao": "o pedido guardou o CPF 12345678909 em algarismos"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "resultado": {
+        "ok": true
+      },
+      "descricao": "tirou a foto do rosto antes do aviso"
     },
     {
       "ferramenta": "avisar_morador",

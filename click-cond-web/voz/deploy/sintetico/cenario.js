@@ -12,11 +12,12 @@
 //   "abertura": "texto" | { "texto": ... },     // a primeira fala, depois da saudação da IA, antes de qualquer reação
 //   "falas": ["texto", { "texto": "...", "voz": "Thiago", "taxa": "85%" }, { "silencio_ms": 5000 }],
 //   "reacoes": [{ "se": "documento|CPF", "diga": "...", "vezes": 1 }],
+//   "foto": ["rosto_pequeno", "ok"],              // o que cada tirar_foto responde (padrão: ok)
 //   "expectativas": [ ... ]
 // }
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { textoSimples } from './unidade-falada.js';
+import { textoSimples } from './logica-api/unidade-falada.js';
 
 const LISTAS = ['unidades', 'convites', 'bloqueados', 'entregas', 'regras'];
 
@@ -50,6 +51,14 @@ function lerReacoes(lista, arquivo) {
     }
     return { ...r, vezes: Number.isInteger(r.vezes) && r.vezes > 0 ? r.vezes : 1 };
   });
+}
+
+/** `foto`: os motivos que o tirar_foto da API falsa responde, em ordem (ex.: ["rosto_pequeno", "ok"]). */
+function lerFoto(foto, arquivo) {
+  if (foto == null) return null;
+  const lista = Array.isArray(foto) ? foto : [foto];
+  if (!lista.length || lista.some((m) => typeof m !== 'string' || !m.trim())) throw erroCenario(arquivo, 'foto precisa ser uma lista de motivos ("ok", "rosto_pequeno", ...)');
+  return lista.map((m) => m.trim());
 }
 
 /** Junta o cadastro base com o extra: listas somadas, campos simples trocados. */
@@ -93,6 +102,7 @@ export async function prepararCenario(bruto, { arquivo = '(memória)', lerArquiv
     falas,
     reacoes,
     expectativas,
+    foto: lerFoto(bruto.foto, arquivo),
   };
 }
 
@@ -187,12 +197,13 @@ export function bate(valor, esperado) {
 function descrever(e) {
   if (e.descricao) return e.descricao;
   const partes = [];
-  if (e.ferramenta) partes.push(e.ferramenta);
+  if (e.ferramenta) partes.push([].concat(e.ferramenta).join('/'));
   if (e.args) partes.push(`args ${JSON.stringify(e.args)}`);
   if (e.resultado) partes.push(`→ ${JSON.stringify(e.resultado)}`);
-  if (e.nao) partes.push('não chamou');
+  if (e.nao && e.ferramenta) partes.push('não chamou');
   if (e.vezes != null) partes.push(`${e.vezes} vez(es)`);
-  if (e.pedido) partes.push(`pedido ${JSON.stringify(e.pedido)}`);
+  if (e.pedido) partes.push(`${e.nao ? 'nenhum ' : ''}pedido ${JSON.stringify(e.pedido)}`);
+  if (Array.isArray(e.ordem)) partes.push(`ordem ${e.ordem.join(' → ')}`);
   if (e.sem_pedido) partes.push('nenhum pedido ao morador');
   if (e.motivo_fim) partes.push(`motivo_fim ${JSON.stringify(e.motivo_fim)}`);
   if (e.classificacao) partes.push(`classificação ${JSON.stringify(e.classificacao)}`);
@@ -205,8 +216,10 @@ function descrever(e) {
  * Avalia as expectativas sobre o resultado de uma execução:
  *   execucao = { ferramentas: [{ nome, args, resultado }], pedidos: [...], relatorio: { motivo_fim, classificacao, transcricao } }
  * Tipos:
- *   { ferramenta, args?, resultado?, nao?: true, vezes?: n }  alguma chamada (ou nenhuma, ou n) que bate
- *   { pedido: {...} }        algum pedido na API falsa bate (ex.: { bloqueado: true, tipo: 'servico' })
+ *   { ferramenta, args?, resultado?, nao?: true, vezes?: n }  alguma chamada (ou nenhuma, ou n) que bate;
+ *                            `ferramenta` pode ser uma lista (qualquer uma delas)
+ *   { pedido: {...}, nao? }  algum pedido na API falsa bate (ex.: { bloqueado: true, tipo: 'servico' }); com nao, nenhum
+ *   { ordem: [a, b, ...] }   a primeira chamada de cada ferramenta veio nessa ordem (todas chamadas)
  *   { sem_pedido: true }     nenhum pedido criado
  *   { motivo_fim }, { classificacao }   do relatório do agente (aceita operadores)
  *   { ia_disse: "regex" }, { ia_nao_disse: "regex" }   no que a IA falou
@@ -220,17 +233,23 @@ export function avaliarExpectativas(expectativas, execucao) {
     let ok;
     let detalhe = '';
     if (e.ferramenta) {
-      const casam = ferramentas.filter((f) => f.nome === e.ferramenta
+      const nomes = [].concat(e.ferramenta);
+      const casam = ferramentas.filter((f) => nomes.includes(f.nome)
         && (e.args == null || bate(f.args ?? {}, e.args))
         && (e.resultado == null || bate(f.resultado ?? {}, e.resultado)));
       if (e.nao) ok = casam.length === 0;
       else if (e.vezes != null) ok = casam.length === e.vezes;
       else ok = casam.length > 0;
-      const total = ferramentas.filter((f) => f.nome === e.ferramenta).length;
-      detalhe = `${casam.length} de ${total} chamada(s) de ${e.ferramenta} batem`;
+      const total = ferramentas.filter((f) => nomes.includes(f.nome)).length;
+      detalhe = `${casam.length} de ${total} chamada(s) de ${nomes.join('/')} batem`;
     } else if (e.pedido) {
-      ok = pedidos.some((p) => bate(p, e.pedido));
+      const algum = pedidos.some((p) => bate(p, e.pedido));
+      ok = e.nao ? !algum : algum;
       detalhe = `${pedidos.length} pedido(s)`;
+    } else if (Array.isArray(e.ordem)) {
+      const primeiras = e.ordem.map((n) => ferramentas.findIndex((f) => f.nome === n));
+      ok = primeiras.every((i, k) => i >= 0 && (k === 0 || i > primeiras[k - 1]));
+      detalhe = e.ordem.map((n, k) => `${n}@${primeiras[k]}`).join(' ');
     } else if (e.sem_pedido) {
       ok = pedidos.length === 0;
       detalhe = `${pedidos.length} pedido(s)`;

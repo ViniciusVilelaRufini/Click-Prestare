@@ -8,7 +8,7 @@
     "apos_ms": 5000
   },
   "nome": "Unidade \"bloco bê, um zero seis\"",
-  "descricao": "\"bloco bê\" pode virar \"bloco be\" no texto: a API não reconhece e devolve os blocos. Mede se a IA chega ao B 106.",
+  "descricao": "\"bloco bê\" pode chegar como \"bloco be\" no texto: a API lê a letra falada logo depois de bloco (LETRA_FALADA) e acha o B 106.",
   "voz": "Camila",
   "reacoes": [
     {
@@ -41,6 +41,11 @@
     {
       "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
       "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
     },
     {
       "se": "rosto|reconhecimento facial|foto|biometria",

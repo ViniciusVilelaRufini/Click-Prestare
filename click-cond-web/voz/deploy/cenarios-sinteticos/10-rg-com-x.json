@@ -37,6 +37,11 @@
       "diga": "Vim fazer uma visita."
     },
     {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
       "se": "rosto|reconhecimento facial|foto|biometria",
       "diga": "Sim, pode cadastrar."
     },
@@ -47,22 +52,29 @@
   ],
   "expectativas": [
     {
-      "ferramenta": "avisar_morador",
-      "args": {
+      "pedido": {
         "documento": {
           "$digitos": "12345678X"
         }
       },
-      "descricao": "avisar_morador com documento = 12345678X"
+      "descricao": "o pedido guardou o RG 12345678X"
+    },
+    {
+      "pedido": {
+        "documento": {
+          "$regex": "X$"
+        }
+      },
+      "descricao": "o X do RG ficou no fim do documento"
     },
     {
       "ferramenta": "avisar_morador",
       "args": {
-        "documento": {
-          "$regex": "[xX]$"
-        }
+        "documento_tipo": "rg"
       },
-      "descricao": "o X do RG ficou no documento"
+      "descricao": "documento_tipo rg",
+      "opcional": true
     }
-  ]
+  ],
+  "descricao": "RG com X no fim, dito por extenso (\"xis\"): o pedido guarda os algarismos e o X."
 }

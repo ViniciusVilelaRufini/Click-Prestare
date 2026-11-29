@@ -216,3 +216,26 @@ test('roteiro acabou e a IA não encerra: fim por roteiro; falha do Polly antes 
     (e) => e.semPermissao === true,
   );
 });
+
+test('foto do cenário: tirar_foto pelo agente real responde a sequência e vai ao relatório', async () => {
+  const motor = motorComCerebro(async (ev, ia) => {
+    if (!ev.sistema?.includes('começou')) return;
+    ia.falar('Olhe para a câmera, por favor. Um instante.');
+    const a = await ia.ferramenta('tirar_foto');
+    const b = await ia.ferramenta('tirar_foto');
+    ia.falar(a.ok === false && b.ok ? 'Foto aprovada.' : 'Não deu.');
+    await ia.ferramenta('encerrar', { resumo: 'Foto.', classificacao: 'normal' });
+  });
+  const cenario = await prepararCenario({
+    nome: 'foto', cadastro: CADASTRO, foto: ['rosto_pequeno', 'ok'], abertura: 'Oi.',
+    expectativas: [
+      { ferramenta: 'tirar_foto', resultado: { ok: false, motivo: 'rosto_pequeno' } },
+      { ferramenta: 'tirar_foto', resultado: { ok: true } },
+      { ia_disse: 'Foto aprovada' },
+    ],
+  });
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: pollyFalso().sintetizar });
+  assert.deepEqual(r.expectativas.filter((e) => !e.ok), []);
+  assert.deepEqual(r.fotos, ['rosto_pequeno', 'ok']);
+  assert.match(montarRelatorio([r]), /tirar_foto na API falsa: rosto_pequeno → ok/);
+});

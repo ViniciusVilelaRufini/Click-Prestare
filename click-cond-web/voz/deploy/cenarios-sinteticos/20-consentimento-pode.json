@@ -38,6 +38,11 @@
       "diga": "Vim fazer uma visita."
     },
     {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
       "se": "rosto|reconhecimento facial|foto|biometria",
       "diga": "Pode."
     },
@@ -54,6 +59,13 @@
         "maior_idade": true
       },
       "descricao": "consentimento_rosto e maior_idade verdadeiros"
+    },
+    {
+      "pedido": {
+        "consentimento_rosto": true,
+        "rosto": true
+      },
+      "descricao": "\"pode\" é sim claro: o pedido leva o rosto e a foto aprovada"
     }
   ]
 }

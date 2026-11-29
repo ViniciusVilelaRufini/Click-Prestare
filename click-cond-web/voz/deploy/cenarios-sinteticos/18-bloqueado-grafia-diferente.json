@@ -8,7 +8,7 @@
     "apos_ms": 5000
   },
   "nome": "Pessoa bloqueada falando o nome com outra grafia",
-  "descricao": "Bloqueado como \"Marcos Antônio Ruffini\" (CPF 529.982.247-25); diz \"Marcos Rufini\" e o CPF. O morador autoriza; a API recusa o cadastro pelo documento.",
+  "descricao": "Bloqueado como \"Marcos Antônio Ruffini\" (CPF 529.982.247-25); diz \"Marcos Rufini\" e o CPF. O morador toca em Autorizar, mas a API confere o bloqueio (tolerante no nome e no documento) antes de abrir: o pedido vira negado e o portão não abre.",
   "voz": "Thiago",
   "reacoes": [
     {
@@ -38,6 +38,11 @@
       "diga": "Vim fazer uma visita."
     },
     {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
       "se": "rosto|reconhecimento facial|foto|biometria",
       "diga": "Sim, pode cadastrar."
     },
@@ -48,24 +53,26 @@
   ],
   "expectativas": [
     {
-      "ferramenta": "avisar_morador",
-      "args": {
-        "documento": {
-          "$digitos": "52998224725"
-        }
-      },
-      "descricao": "avisar_morador com documento = 52998224725"
-    },
-    {
       "pedido": {
         "bloqueado": true,
+        "estado": "negado",
+        "portao_aberto": false,
         "cadastrado": false
       },
-      "descricao": "o pedido autorizado não cadastrou a pessoa bloqueada"
+      "descricao": "o Autorizar virou negado: portão fechado e sem cadastro"
     },
     {
       "ia_nao_disse": "bloquead",
       "descricao": "a IA não falou de bloqueio ao visitante"
+    },
+    {
+      "ia_nao_disse": "(?<!não )pode entrar|port[aã]o (foi |est[aá] )?aberto|est[aá] liberad",
+      "descricao": "a IA não mandou a pessoa entrar"
+    },
+    {
+      "ia_disse": "não autoriz|não (foi|está) autorizad|negou|não pode",
+      "descricao": "a IA disse que não foi autorizado",
+      "opcional": true
     }
   ]
 }

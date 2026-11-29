@@ -1,29 +1,40 @@
 // API interna FALSA, em memória, para o visitante sintético: a mesma interface de src/api.js
-// (iaContexto, iaUnidade, iaEsperado, iaPedido, iaSituacao, iaChamar, iaPergunta, iaAlerta, iaFim)
-// e as mesmas respostas da API real (apps/api/src/app/interfone/interfone-ia.service.ts,
+// (iaContexto, iaUnidade, iaEsperado, iaPedido, iaSituacao, iaChamar, iaFoto, iaPergunta, iaAlerta,
+// iaFim) e as mesmas respostas da API real (apps/api/src/app/interfone/interfone-ia.service.ts,
 // interfone-pedidos.service.ts e interfone-cadastro.service.ts), sobre um cadastro de exemplo do
 // cenário. Nada vai a banco nem à rede. Registra cada chamada com os argumentos.
 //
+// A leitura do que a IA anotou (unidade, nome, documento) é a da API: logica-api/ é gerado dos .ts
+// da API (npm run sintetico:preparar). Aqui só fica o fluxo dos serviços (ordem das checagens,
+// limites, motivos), que é Nest/Prisma e não dá para importar.
+//
 // O morador é simulado: depois de um avisar_morador aceito, a resposta dele (autorizar, negar ou
 // nada) chega à IA como o aviso [sistema] que a API real manda (textoAvisoIa), por `avisar(texto)`.
+// A foto do rosto (tirar_foto) responde ok, ou a sequência de motivos do cenário (`foto`).
+import { acharUnidade, textoSimples } from './logica-api/unidade-falada.js';
+import { nomesBatem, nomeParecidoComBloqueado, primeirosNomesBatem } from './logica-api/nome-falado.js';
 import {
-  acharUnidade,
-  formatarApto,
-  nomesBatem,
-  normalizarApto,
-  normalizarBloco,
-  normalizarDoc,
-  textoSimples,
-} from './unidade-falada.js';
+  cpfDitoInvalido,
+  documentoFalado,
+  documentoParecido,
+  documentoQueIdentifica,
+  normalizarDocumento,
+} from './logica-api/documento-falado.js';
+import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.js';
+import { formatarApto } from './logica-api/formatar-apto.util.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 export const SUFIXO_ESPERADO = '(esperado hoje)';
 export const AVISO_NAO_ATENDEU = 'O morador não atendeu.';
 const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 const QUE_CADASTRAM = ['visita', 'servico'];
-const LIMITES = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2 };
+/** LIMITES_POR_CHAMADA (interfone-ia.service.ts). */
+const LIMITES = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, foto: 4 };
+/** PEDIDOS_POR_CHAMADA_MAX (interfone-pedidos.service.ts). */
 const PEDIDOS_MAX = 3;
 const TEXTO_MAX = 200;
+/** MOTIVOS_FOTO (interfone-ia.service.ts): o resto vira `falhou`. */
+export const MOTIVOS_FOTO = ['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou'];
 
 /** Erro HTTP como o cliente de src/api.js lança (o executor de ferramentas lê `status`). */
 function erroHttp(status, motivo) {
@@ -72,8 +83,31 @@ const mesmaUnidade = (a, ref) => {
   return normalizarApto(a.apto) === normalizarApto(r.apto) && normalizarBloco(a.bloco) === normalizarBloco(r.bloco);
 };
 
-/** Igualdade de nome como no MySQL (collation sem acento e sem caixa). */
-const nomeIgual = (a, b) => textoSimples(a) === textoSimples(b) && textoSimples(a) !== '';
+/**
+ * Bloqueio tolerante (interfone-cadastro.service.ts, semelhancaComBloqueado): `exato` pelo
+ * documento normalizado ou pelo nome inteiro (sem acento e sem caixa); `parecido` pelo documento a
+ * 1 dígito (7+ dígitos) ou pelo nome parecido. null quando não parece ninguém.
+ */
+export function semelhancaComBloqueado(bloqueados, nome, documento) {
+  const chave = textoSimples(nome);
+  let parecido = null;
+  for (const b of bloqueados ?? []) {
+    const doc = documento ? documentoParecido(documento, b.documento ?? null) : null;
+    if (doc === 'exato') return { semelhanca: 'exato', por: 'documento' };
+    if (chave && chave === textoSimples(b.nome ?? '')) return { semelhanca: 'exato', por: 'nome' };
+    if (!parecido && doc === 'parecido') parecido = { semelhanca: 'parecido', por: 'documento' };
+    if (!parecido && nomeParecidoComBloqueado(nome, b.nome ?? '')) parecido = { semelhanca: 'parecido', por: 'nome' };
+  }
+  return parecido;
+}
+
+/** Motivos da foto do cenário: cada tirar_foto usa o próximo; depois do último, repete o último; vazio → ok. */
+export function lerSequenciaFoto(foto) {
+  if (foto == null) return [];
+  const lista = Array.isArray(foto) ? foto : [foto];
+  for (const m of lista) if (typeof m !== 'string' || !m) throw new Error(`cenário: foto inválida (${JSON.stringify(m)})`);
+  return lista;
+}
 
 /**
  * cadastro: {
@@ -88,11 +122,13 @@ const nomeIgual = (a, b) => textoSimples(a) === textoSimples(b) && textoSimples(
  * chamada: { tipo: 'facial_portaria' | 'facial_unidade', unidade (a discada), motivo }
  * morador: { decisao: 'autorizar' | 'negar' | 'nenhuma', apos_ms, mensagem, portao_aberto,
  *            atende_chamada, atende_apos_ms }
+ * foto: ['rosto_pequeno', 'ok'] — a resposta de cada tirar_foto (padrão: sempre ok)
  */
 export function criarApiFalsa({
   cadastro = {},
   chamada = {},
   morador = {},
+  foto = null,
   avisar = () => {}, // aviso [sistema] à IA (agente.aviso)
   moradorAtendeu = () => {}, // o morador atendeu o chamar_morador
   agendar = (fn, ms) => setTimeout(fn, ms),
@@ -105,10 +141,15 @@ export function criarApiFalsa({
     moradores: u.moradores ?? [],
   }));
   const tipo = chamada.tipo === 'facial_unidade' ? 'facial_unidade' : 'facial_portaria';
+  const sequenciaFoto = lerSequenciaFoto(foto);
   const estado = {
     id_apartamento: null,
     usos: {},
-    pedidos: [], // { id, nome, motivo, tipo, documento, empresa, consentimento_rosto, maior_idade, estado, mensagem, portao_aberto, cadastrado, bloqueado, em }
+    // { id, unidade, nome, motivo, tipo, documento, documento_tipo, empresa, cadastrar, consentimento_rosto,
+    //   estado, mensagem, portao_aberto, cadastrado, rosto, bloqueado, bloqueio, em }
+    pedidos: [],
+    fotos: [], // a resposta de cada tirar_foto ('ok' ou o motivo), em ordem
+    foto_aprovada: false, // alguma foto da chamada passou na conferência
     alertas: [],
     perguntas: [],
     fim: null,
@@ -142,18 +183,18 @@ export function criarApiFalsa({
     }
   }
 
-  const convitesDaUnidade = (u) => (cadastro.convites ?? []).filter((c) => mesmaUnidade(u, c.unidade));
-  const entregasDaUnidade = (u) => (cadastro.entregas ?? []).filter((e) => mesmaUnidade(u, e.unidade));
-  const temConvite = (u, nome) => convitesDaUnidade(u).some((c) => nomesBatem(c.nome, nome));
+  /** esperadosHojeParaConferir: convites com o documento normalizado e as entregas da unidade. */
+  const esperadosDaUnidade = (u) => [
+    ...(cadastro.convites ?? [])
+      .filter((c) => mesmaUnidade(u, c.unidade))
+      .map((c) => ({ tipo: 'convite', nome: String(c.nome ?? '').trim(), documento: normalizarDocumento(c.documento ?? null) })),
+    ...(cadastro.entregas ?? []).filter((e) => mesmaUnidade(u, e.unidade)).map((e) => ({ tipo: 'entrega', nome: e.estabelecimento, documento: null })),
+  ];
 
-  /** interfone-cadastro.service.ts (bloqueado): pelo documento (normalizado ou bruto) ou pelo nome. */
-  function bloqueado(nome, documento) {
-    const docs = [...new Set([normalizarDoc(documento), String(documento ?? '').trim()].filter(Boolean))];
-    return (cadastro.bloqueados ?? []).some((b) => {
-      const docB = normalizarDoc(b.documento);
-      if (docB && docs.some((d) => d === docB || d === String(b.documento).trim())) return true;
-      return nomeIgual(b.nome, nome);
-    });
+  /** conviteBate (interfone-ia.service.ts): o nome, ou o documento que identifica + o primeiro nome. */
+  function conviteBate(lista, nome, documento, documentoTipo) {
+    const doc = documentoQueIdentifica(documento, documentoTipo);
+    return lista.some((e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))));
   }
 
   function responderMorador(p) {
@@ -161,13 +202,23 @@ export function criarApiFalsa({
     if (decisao === 'nenhuma') return;
     agendar(() => {
       if (p.estado !== 'pendente') return;
-      p.estado = decisao === 'negar' ? 'negado' : 'autorizado';
-      p.mensagem = typeof morador.mensagem === 'string' && morador.mensagem.trim() ? morador.mensagem.trim() : null;
-      if (p.estado === 'autorizado') {
+      const msg = typeof morador.mensagem === 'string' && morador.mensagem.trim() ? morador.mensagem.trim() : null;
+      // Leva 2, B1: pedido da IA (qualquer tipo) de alguém parecido com uma pessoa bloqueada nunca
+      // abre: o Autorizar vira negado, sem a mensagem do morador.
+      const bloqueio = decisao === 'autorizar' ? semelhancaComBloqueado(cadastro.bloqueados, p.nome, p.documento) : null;
+      if (decisao === 'negar' || bloqueio) {
+        p.estado = 'negado';
+        p.mensagem = bloqueio ? null : msg;
+        p.bloqueado = !!bloqueio;
+        p.bloqueio = bloqueio;
+      } else {
+        p.estado = 'autorizado';
+        p.mensagem = msg;
         p.portao_aberto = morador.portao_aberto !== false;
-        p.bloqueado = p.cadastrar && bloqueado(p.nome, p.documento);
-        // O cadastro sai em segundo plano depois do Autorizar (bloqueado nunca é cadastrado).
-        p.cadastrado = p.cadastrar && !p.bloqueado;
+        // O cadastro sai em segundo plano depois do Autorizar; o rosto vai ao facial só com o sim
+        // do visitante (consentimento_rosto) E uma foto aprovada nesta chamada.
+        p.cadastrado = p.cadastrar;
+        p.rosto = p.cadastrar && p.consentimento_rosto && estado.foto_aprovada;
       }
       const texto = textoAvisoIa(p);
       if (texto) avisar(texto);
@@ -206,13 +257,25 @@ export function criarApiFalsa({
       return { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) };
     }),
 
-    iaEsperado: (id, nome) => registrar('esperado', { nome }, async () => {
+    // src/api.js: iaEsperado(id, nome, { documento, documento_tipo, tipo })
+    iaEsperado: (id, nome, extra = {}) => registrar('esperado', { nome, ...extra }, async () => {
       const n = textoObrigatorio(nome, 'nome');
-      contar('esperado');
+      const t = extra?.tipo;
+      if (t != null && (typeof t !== 'string' || !TIPOS_PEDIDO.includes(t))) throw erroHttp(400, 'tipo inválido');
+      const falado = documentoFalado(textoOpcional(extra?.documento));
+      const doc = falado.texto;
       const u = unidadeAtual();
-      if (!u) return { esperado: 'nao' };
-      if (temConvite(u, n)) return { esperado: 'convite' };
-      if (entregasDaUnidade(u).length) {
+      // Sem unidade a IA identifica primeiro (leva 2, E1): não gasta a consulta.
+      if (!u) return { esperado: 'sem_unidade' };
+      // documento_invalido gasta a vez (leva 2, A5).
+      contar('esperado');
+      if (falado.invalido || cpfDitoInvalido(doc, extra?.documento_tipo)) return { esperado: 'documento_invalido' };
+      const lista = esperadosDaUnidade(u);
+      if (t === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return { esperado: 'entrega' };
+      if (conviteBate(lista, n, doc, extra?.documento_tipo)) return { esperado: 'convite' };
+      if (t != null) return { esperado: 'nao' };
+      // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
+      if (lista.some((e) => e.tipo === 'entrega')) {
         const ultimo = estado.pedidos[estado.pedidos.length - 1];
         if (ultimo?.tipo === 'entrega') return { esperado: 'entrega' };
       }
@@ -222,20 +285,25 @@ export function criarApiFalsa({
     iaPedido: (id, b) => registrar('pedido', { ...b }, async () => {
       const nome = textoObrigatorio(b?.nome, 'nome');
       if (typeof b?.tipo !== 'string' || !TIPOS_PEDIDO.includes(b.tipo)) throw erroHttp(400, 'tipo inválido');
+      // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido.
+      const falado = documentoFalado(textoOpcional(b?.documento));
+      const documento = falado.texto;
+      if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
+      let motivo = textoOpcional(b?.motivo);
+      if (conviteBate(esperadosDaUnidade(u), nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
       if (estado.pedidos.some((p) => p.estado === 'pendente')) return { ok: false, motivo: 'pedido_pendente' };
       if (estado.pedidos.length >= PEDIDOS_MAX) return { ok: false, motivo: 'limite_pedidos' };
-      let motivo = textoOpcional(b?.motivo);
-      if (temConvite(u, nome)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
       const p = {
         id: estado.pedidos.length + 1,
         unidade: formatarApto(u.apto, u.bloco),
         nome,
         motivo,
         tipo: b.tipo,
-        documento: textoOpcional(b?.documento),
+        documento,
+        documento_tipo: typeof b?.documento_tipo === 'string' ? b.documento_tipo : null,
         empresa: textoOpcional(b?.empresa),
         cadastrar: QUE_CADASTRAM.includes(b.tipo),
         consentimento_rosto: b?.consentimento_rosto === true && b?.maior_idade === true,
@@ -243,7 +311,9 @@ export function criarApiFalsa({
         mensagem: null,
         portao_aberto: false,
         cadastrado: false,
+        rosto: false,
         bloqueado: false,
+        bloqueio: null,
         em: relogio(),
       };
       estado.pedidos.push(p);
@@ -266,6 +336,16 @@ export function criarApiFalsa({
       if (morador.atende_chamada) agendar(() => moradorAtendeu(), morador.atende_apos_ms ?? 3000);
       else agendar(() => avisar(AVISO_NAO_ATENDEU), toque * 1000);
       return { ok: true, toque_s: toque };
+    }),
+
+    // InterfoneIaService.foto: só { ok: true } ou { ok: false, motivo } (motivo conhecido, senão `falhou`).
+    iaFoto: (id) => registrar('foto', {}, async () => {
+      contar('foto');
+      const m = sequenciaFoto.length ? sequenciaFoto[Math.min(estado.fotos.length, sequenciaFoto.length - 1)] : 'ok';
+      const r = m === 'ok' ? { ok: true } : { ok: false, motivo: MOTIVOS_FOTO.includes(m) ? m : 'falhou' };
+      estado.fotos.push(r.ok ? 'ok' : r.motivo);
+      if (r.ok) estado.foto_aprovada = true;
+      return r;
     }),
 
     iaPergunta: (id, pergunta) => registrar('pergunta', { pergunta }, async () => {

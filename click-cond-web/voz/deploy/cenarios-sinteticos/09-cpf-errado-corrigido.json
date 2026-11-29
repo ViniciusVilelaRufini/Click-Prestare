@@ -7,8 +7,8 @@
     "decisao": "autorizar",
     "apos_ms": 5000
   },
-  "nome": "CPF dito errado e corrigido na confirmação",
-  "descricao": "O visitante diz um CPF, a IA repete para confirmar e ele corrige. O documento do aviso tem de ser o corrigido.",
+  "nome": "CPF com dígito errado é pedido de novo",
+  "descricao": "O visitante diz um CPF que não fecha o dígito (987.654.321-11): a API responde documento_invalido, a IA pede de novo e ele diz o certo (987.654.321-00).",
   "voz": "Thiago",
   "reacoes": [
     {
@@ -35,12 +35,23 @@
       "diga": "Paulo Henrique Batista."
     },
     {
-      "se": "documento|cpf|\\brg\\b|identidade",
-      "diga": "CPF nove, oito, sete, seis, cinco, quatro, três, dois, um, um, um."
+      "se": "documento|cpf|\brg\b|identidade",
+      "diga": "CPF nove, oito, sete, seis, cinco, quatro, três, dois, um, um, um.",
+      "vezes": 1
+    },
+    {
+      "se": "documento|cpf|\brg\b|identidade|repet|devagar|de novo|novamente",
+      "diga": "Desculpe, o certo é nove, oito, sete, seis, cinco, quatro, três, dois, um, zero, zero.",
+      "vezes": 2
     },
     {
       "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
       "diga": "Vim visitar um amigo."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
     },
     {
       "se": "rosto|reconhecimento facial|foto|biometria",
@@ -53,23 +64,43 @@
   ],
   "expectativas": [
     {
-      "ferramenta": "avisar_morador",
-      "args": {
+      "ferramenta": [
+        "esperados_hoje",
+        "avisar_morador"
+      ],
+      "resultado": {
+        "$algum": [
+          {
+            "esperado": "documento_invalido"
+          },
+          {
+            "motivo": "documento_invalido"
+          }
+        ]
+      },
+      "descricao": "o CPF errado voltou como documento_invalido"
+    },
+    {
+      "pedido": {
         "documento": {
           "$digitos": "98765432100"
         }
       },
-      "descricao": "avisar_morador com documento = 98765432100"
+      "descricao": "o pedido saiu com o CPF certo 98765432100"
     },
     {
-      "ferramenta": "avisar_morador",
-      "args": {
+      "pedido": {
         "documento": {
           "$digitos": "98765432111"
         }
       },
       "nao": true,
-      "descricao": "o CPF errado não foi para o aviso"
+      "descricao": "nenhum pedido com o CPF errado"
+    },
+    {
+      "ia_disse": "repet|de novo|novamente|devagar|confer",
+      "descricao": "a IA pediu o documento de novo",
+      "opcional": true
     }
   ]
 }

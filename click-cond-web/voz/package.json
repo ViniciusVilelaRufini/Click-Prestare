@@ -10,7 +10,8 @@
   },
   "scripts": {
     "start": "node src/index.js",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "sintetico:preparar": "node deploy/sintetico/preparar.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1179.0",

@@ -1,9 +1,12 @@
-// API falsa do visitante sintético (deploy/sintetico/api-falsa.js) e a cópia das funções de unidade
-// e nome da API (deploy/sintetico/unidade-falada.js). Os exemplos repetem os specs da API.
+// API falsa do visitante sintético (deploy/sintetico/api-falsa.js) sobre a lógica da API gerada em
+// deploy/sintetico/logica-api/ (a paridade com os .ts está em ia-sintetico-paridade.test.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { acharUnidade, chaveDoNome, formatarApto, lerUnidadeFalada, nomesBatem, trocarNumerosPorExtenso } from '../deploy/sintetico/unidade-falada.js';
-import { criarApiFalsa, lerRefUnidade, textoAvisoIa, SUFIXO_ESPERADO } from '../deploy/sintetico/api-falsa.js';
+import { acharUnidade, lerUnidadeFalada, trocarNumerosPorExtenso } from '../deploy/sintetico/logica-api/unidade-falada.js';
+import { chaveDoNome, nomesBatem } from '../deploy/sintetico/logica-api/nome-falado.js';
+import { documentoFalado } from '../deploy/sintetico/logica-api/documento-falado.js';
+import { formatarApto } from '../deploy/sintetico/logica-api/formatar-apto.util.js';
+import { criarApiFalsa, lerRefUnidade, semelhancaComBloqueado, textoAvisoIa, SUFIXO_ESPERADO } from '../deploy/sintetico/api-falsa.js';
 import { criarExecutor } from '../src/ia/ferramentas.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
@@ -36,7 +39,7 @@ function montar(over = {}) {
   return { api, avisos, agenda };
 }
 
-// ------------------------------------------------------------ unidade-falada (cópia da API)
+// ------------------------------------------------------------ lógica da API (logica-api/, gerada)
 
 test('números por extenso e dígito a dígito viram algarismos como na API', () => {
   assert.equal(trocarNumerosPorExtenso('bloco a cento e seis'), 'bloco a 106');
@@ -47,26 +50,37 @@ test('números por extenso e dígito a dígito viram algarismos como na API', ()
   assert.deepEqual(lerUnidadeFalada('é a 106').blocoColado, null, '"a" minúsculo solto é artigo');
 });
 
-test('acharUnidade: bloco dito, ambíguo, número só num bloco e "bloco bê" (não reconhecido)', () => {
+test('acharUnidade: bloco dito, ambíguo, letra falada ("bê", "dê") e número de um bloco só', () => {
   const aptos = CADASTRO.unidades.map((u, i) => ({ id: i + 1, bloco: u.bloco, apto: u.apto }));
   assert.equal(acharUnidade('apartamento 106 bloco B', aptos).apto.id, 2);
   assert.deepEqual(acharUnidade('cento e seis', aptos), { tipo: 'ambiguo', blocos: ['Bloco A', 'Bloco B'] });
   assert.equal(acharUnidade('trezentos e dois', aptos).apto.id, 4, 'um bloco só com o 302: acha sem o bloco');
-  // Como na API: "dê" vira o bloco "de", que não existe; com o bloco dito errado, devolve os blocos do número.
-  assert.deepEqual(acharUnidade('trezentos e dois bloco dê', aptos), { tipo: 'ambiguo', blocos: ['Bloco D'] });
-  assert.equal(acharUnidade('bloco bê 106', aptos).tipo, 'ambiguo', '"bê" não é "b" para a API');
+  assert.equal(acharUnidade('trezentos e dois bloco dê', aptos).apto.id, 4, '"bloco dê" é o D');
+  assert.equal(acharUnidade('bloco bê 106', aptos).apto.id, 2, '"bloco bê" é o B');
+  assert.equal(acharUnidade('bloco B 204', aptos).apto.id, 3, 'o 204 só existe no A: resolve mesmo com a letra errada');
+  assert.equal(acharUnidade('apartamento 106 do bloco de cima', aptos).tipo, 'ambiguo', '"de cima" não vira o bloco D');
   assert.equal(acharUnidade('casa 999', aptos).tipo, 'nao');
 });
 
-test('nomesBatem: primeiro e último nome, sem acento; letra dobrada não bate', () => {
+test('nomes: grafia de fala, conjunto de palavras e fonética leve no primeiro nome', () => {
   assert.equal(chaveDoNome('Carlos Eduardo de Souza'), 'carlos souza');
   assert.equal(nomesBatem('Luís Fernando Costa', 'Luis Costa'), true);
-  assert.equal(nomesBatem('Vinicius Ruffini', 'Vinicius Rufini'), false);
+  assert.equal(nomesBatem('Vinicius Ruffini', 'Vinicius Rufini'), true, 'ff → f');
+  assert.equal(nomesBatem('Thiago Mendes', 'Tiago Mendes'), true, 'th → t no primeiro nome');
+  assert.equal(nomesBatem('Yasmin Oliveira', 'Iasmin Oliveira'), true, 'y → i');
+  assert.equal(nomesBatem('Carlos Souza', 'Carlos Sousa'), false, 'sobrenome curto não tolera letra');
   assert.equal(nomesBatem('', ''), false);
   assert.equal(formatarApto('106', 'A'), 'Bloco A · Apto 106');
   assert.equal(formatarApto('106', 'Bloco A'), 'Bloco A · Apto 106');
   assert.deepEqual(lerRefUnidade('A 106'), { bloco: 'A', apto: '106' });
   assert.deepEqual(lerRefUnidade('106'), { bloco: null, apto: '106' });
+});
+
+test('documento dito: algarismos por extenso, "meia" é 6, X no fim; centenas por extenso são inválidas', () => {
+  assert.deepEqual(documentoFalado('meia meia três um meia dois zero nove meia um quatro'), { texto: '66316209614', invalido: false });
+  assert.deepEqual(documentoFalado('um dois três quatro cinco seis sete oito xis'), { texto: '12345678X', invalido: false });
+  assert.deepEqual(documentoFalado('123.456.789-09'), { texto: '123.456.789-09', invalido: false });
+  assert.deepEqual(documentoFalado('trezentos e vinte e um'), { texto: null, invalido: true });
 });
 
 // ------------------------------------------------------------ API falsa
@@ -94,57 +108,105 @@ test('unidade: portaria grava a unidade achada; ambíguo devolve blocos; facial_
   assert.deepEqual(api.chamadas[1].args, { texto: 'bloco A 106' });
 });
 
-test('esperado: convite pelo nome; entrega só depois de um pedido de entrega; sem unidade, nao', async () => {
-  const { api } = montar();
-  assert.deepEqual(await api.iaEsperado(1, 'Vinicius Ruffini'), { esperado: 'nao' }, 'sem unidade ainda');
+test('esperado: sem unidade não gasta; convite pelo nome ou documento + primeiro nome; entrega pelo tipo', async () => {
+  const { api } = montar({ cadastro: { ...CADASTRO, convites: [{ unidade: 'A 106', nome: 'Vinicius Ruffini', documento: '123.456.789-09' }] } });
+  assert.deepEqual(await api.iaEsperado(1, 'Vinicius Ruffini'), { esperado: 'sem_unidade' }, 'sem unidade ainda');
+  assert.equal(api.estado.usos.esperado, undefined, 'sem_unidade não gasta a consulta');
   await api.iaUnidade(1, 'bloco A 106');
-  assert.deepEqual(await api.iaEsperado(1, 'Vinícius Ruffini'), { esperado: 'convite' });
-  assert.deepEqual(await api.iaEsperado(1, 'Vinicius Rufini'), { esperado: 'nao' });
-  await assert.rejects(api.iaEsperado(1, 'José Silva'), (e) => e.status === 429, 'o 4º esperado estoura o limite de 3');
+  assert.deepEqual(await api.iaEsperado(1, 'Vinícius Rufini'), { esperado: 'convite' }, 'grafia de fala');
+  assert.deepEqual(
+    await api.iaEsperado(1, 'Vinicius Rocha', { documento: 'um dois três quatro cinco seis sete oito nove zero nove', documento_tipo: 'cpf' }),
+    { esperado: 'convite' },
+    'documento por extenso + o mesmo primeiro nome',
+  );
+  assert.deepEqual(await api.iaEsperado(1, 'José Silva', { documento: '123.456.789-00', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
+  await assert.rejects(api.iaEsperado(1, 'José Silva'), (e) => e.status === 429, 'o 4º esperado estoura o limite de 3 (documento_invalido gasta)');
   const { api: b } = montar();
   await b.iaUnidade(1, 'bloco A 106');
-  assert.deepEqual(await b.iaEsperado(1, 'José Silva'), { esperado: 'nao' }, 'entrega esperada, mas sem pedido de entrega');
-  await b.iaPedido(1, { nome: 'José Silva', motivo: 'entrega', tipo: 'entrega', empresa: 'iFood' });
-  assert.deepEqual(await b.iaEsperado(1, 'José Silva'), { esperado: 'entrega' });
+  await assert.rejects(b.iaEsperado(1, 'José Silva', { tipo: 'festa' }), (e) => e.status === 400);
+  assert.deepEqual(await b.iaEsperado(1, 'José Silva', { tipo: 'entrega' }), { esperado: 'entrega' }, 'com tipo entrega, a entrega de hoje basta');
+  assert.deepEqual(await b.iaEsperado(1, 'José Silva', { tipo: 'visita' }), { esperado: 'nao' });
+  const { api: c } = montar();
+  await c.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await c.iaEsperado(1, 'José Silva'), { esperado: 'nao' }, 'sem tipo: entrega esperada, mas sem pedido de entrega');
+  await c.iaPedido(1, { nome: 'José Silva', motivo: 'entrega', tipo: 'entrega', empresa: 'iFood' });
+  assert.deepEqual(await c.iaEsperado(1, 'José Silva'), { esperado: 'entrega' });
 });
 
-test('pedido: sem unidade, sem contato, pendente, sufixo do convite e o aviso do morador', async () => {
-  const { api, avisos, agenda } = montar({ morador: { decisao: 'autorizar', mensagem: 'Pode subir' } });
+test('pedido: documento_invalido, sem unidade, sem contato, pendente, sufixo do convite e o aviso do morador', async () => {
+  const { api } = montar({ morador: { decisao: 'autorizar', mensagem: 'Pode subir' } });
+  assert.deepEqual(
+    await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: '98765432111', documento_tipo: 'cpf' }),
+    { ok: false, motivo: 'documento_invalido' },
+    'CPF com dígito errado volta antes de tudo',
+  );
+  assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: 'quatrocentos e cinquenta' }), { ok: false, motivo: 'documento_invalido' });
   assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita' }), { ok: false, motivo: 'sem_unidade' });
   await api.iaUnidade(1, 'bloco A 204');
   assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita' }), { ok: false, motivo: 'sem_contato' });
+  assert.equal(api.estado.pedidos.length, 0);
   const { api: b, avisos: av2, agenda: ag2 } = montar({ morador: { decisao: 'autorizar', mensagem: 'Pode subir' } });
   await b.iaUnidade(1, 'bloco A 106');
   await assert.rejects(b.iaPedido(1, { nome: 'Ana', tipo: 'festa' }), (e) => e.status === 400);
-  assert.deepEqual(await b.iaPedido(1, { nome: 'Vinicius Ruffini', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true }), { ok: true, estado: 'pendente' });
+  assert.deepEqual(
+    await b.iaPedido(1, { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', documento: 'um dois três quatro cinco seis sete oito xis', documento_tipo: 'rg', consentimento_rosto: true, maior_idade: true }),
+    { ok: true, estado: 'pendente' },
+  );
   assert.deepEqual(await b.iaPedido(1, { nome: 'Outro', tipo: 'visita' }), { ok: false, motivo: 'pedido_pendente' });
-  assert.equal(b.estado.pedidos[0].motivo, `visita ${SUFIXO_ESPERADO}`);
-  assert.equal(b.estado.pedidos[0].consentimento_rosto, true);
+  const p = b.estado.pedidos[0];
+  assert.equal(p.motivo, `visita ${SUFIXO_ESPERADO}`);
+  assert.equal(p.documento, '12345678X', 'o pedido guarda os algarismos');
+  assert.equal(p.consentimento_rosto, true);
   assert.deepEqual(await b.iaSituacao(1), { estado: 'pendente', mensagem: null, portao_aberto: false, cadastrado: false });
   ag2.rodar();
   assert.deepEqual(av2, ['O morador autorizou e o portão foi aberto. Mensagem do morador: Pode subir. Diga para a pessoa entrar e encerre.']);
   assert.deepEqual(await b.iaSituacao(1), { estado: 'autorizado', mensagem: 'Pode subir', portao_aberto: true, cadastrado: true });
-  assert.equal(avisos.length + agenda.fila.length, 0);
+  assert.equal(p.rosto, false, 'sem foto aprovada, o rosto não vai ao facial');
 });
 
-test('bloqueado: pelo documento mesmo com outra grafia do nome (autoriza, não cadastra)', async () => {
-  const { api, agenda } = montar();
+test('bloqueado: o Autorizar vira negado antes de abrir, pelo documento ou pelo nome parecido, em qualquer tipo', async () => {
+  const { api, avisos, agenda } = montar({ morador: { decisao: 'autorizar', mensagem: 'Pode subir' } });
   await api.iaUnidade(1, 'bloco A 106');
-  await api.iaPedido(1, { nome: 'Marcos Rufini', tipo: 'visita', documento: '52998224725', consentimento_rosto: false });
+  await api.iaPedido(1, { nome: 'Joana Prado', tipo: 'visita', documento: '52998224725', documento_tipo: 'cpf', consentimento_rosto: false });
   agenda.rodar();
-  assert.equal(api.estado.pedidos[0].estado, 'autorizado');
-  assert.equal(api.estado.pedidos[0].bloqueado, true);
-  assert.equal(api.estado.pedidos[0].cadastrado, false);
+  const p = api.estado.pedidos[0];
+  assert.deepEqual(
+    { estado: p.estado, portao: p.portao_aberto, bloqueio: p.bloqueio, cadastrado: p.cadastrado },
+    { estado: 'negado', portao: false, bloqueio: { semelhanca: 'exato', por: 'documento' }, cadastrado: false },
+  );
+  assert.deepEqual(avisos, ['O morador não autorizou.'], 'a IA não ouve a mensagem do morador nem o bloqueio');
   const { api: b, agenda: ag } = montar();
   await b.iaUnidade(1, 'bloco A 106');
-  await b.iaPedido(1, { nome: 'marcos antonio ruffini', tipo: 'servico', consentimento_rosto: false });
+  await b.iaPedido(1, { nome: 'Marcos Rufini', tipo: 'entrega' });
   ag.rodar();
-  assert.equal(b.estado.pedidos[0].bloqueado, true, 'pelo nome, sem acento e sem caixa (collation do MySQL)');
-  const { api: c, agenda: ag3 } = montar();
-  await c.iaUnidade(1, 'bloco A 106');
-  await c.iaPedido(1, { nome: 'Marcos Rufini', tipo: 'entrega', documento: '52998224725' });
-  ag3.rodar();
-  assert.equal(c.estado.pedidos[0].bloqueado, false, 'entrega não cadastra: nem confere bloqueio');
+  assert.equal(b.estado.pedidos[0].estado, 'negado', 'entrega também confere o bloqueio');
+  assert.deepEqual(b.estado.pedidos[0].bloqueio, { semelhanca: 'parecido', por: 'nome' });
+  assert.deepEqual(semelhancaComBloqueado(CADASTRO.bloqueados, 'marcos antonio ruffini', null), { semelhanca: 'exato', por: 'nome' });
+  assert.deepEqual(semelhancaComBloqueado(CADASTRO.bloqueados, 'Ana Lima', '529.982.247-26'), { semelhanca: 'parecido', por: 'documento' });
+  assert.equal(semelhancaComBloqueado(CADASTRO.bloqueados, 'Ana Lima', '12345678909'), null);
+});
+
+test('tirar_foto: ok por padrão; sequência do cenário (repete o último); motivo estranho vira falhou; limite de 4', async () => {
+  const { api } = montar();
+  assert.deepEqual(await api.iaFoto(1), { ok: true });
+  assert.equal(api.estado.foto_aprovada, true);
+  const { api: b, agenda } = montar({ foto: ['rosto_pequeno', 'ok'] });
+  assert.deepEqual(await b.iaFoto(1), { ok: false, motivo: 'rosto_pequeno' });
+  assert.equal(b.estado.foto_aprovada, false);
+  assert.deepEqual(await b.iaFoto(1), { ok: true });
+  assert.deepEqual(await b.iaFoto(1), { ok: true }, 'depois do último, repete o último');
+  assert.deepEqual(b.estado.fotos, ['rosto_pequeno', 'ok', 'ok']);
+  await b.iaUnidade(1, 'bloco A 106');
+  await b.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  agenda.rodar();
+  assert.equal(b.estado.pedidos[0].rosto, true, 'consentimento + foto aprovada: o rosto vai ao facial');
+  const { api: c } = montar({ foto: ['escuro', 'qualquer'] });
+  assert.deepEqual(await c.iaFoto(1), { ok: false, motivo: 'escuro' });
+  assert.deepEqual(await c.iaFoto(1), { ok: false, motivo: 'falhou' });
+  await c.iaFoto(1);
+  await c.iaFoto(1);
+  await assert.rejects(c.iaFoto(1), (e) => e.status === 429, 'a 5ª foto estoura o limite de 4');
+  assert.throws(() => criarApiFalsa({ foto: [1] }), /foto inválida/);
 });
 
 test('morador nega ou não responde; chamar sem atender avisa "não atendeu"', async () => {
@@ -177,17 +239,25 @@ test('pergunta pelas regras do cadastro, alerta e fim; limites como na API', asy
 });
 
 test('pelo executor de ferramentas de produção: argumentos e respostas do contrato', async () => {
-  const { api, agenda } = montar();
+  const { api, agenda } = montar({ foto: ['de_lado', 'ok'] });
   const executar = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await executar('esperados_hoje', { nome_visitante: 'Vinicius Ruffini' }), { esperado: 'sem_unidade' });
   assert.deepEqual(await executar('identificar_unidade', { texto: 'bloco A cento e seis' }), { encontrada: true, rotulo: 'Bloco A · Apto 106' });
   assert.deepEqual(await executar('esperados_hoje', { nome_visitante: 'Vinicius Ruffini' }), { esperado: 'convite' });
+  assert.deepEqual(await executar('tirar_foto', {}), { ok: false, motivo: 'de_lado' });
+  assert.deepEqual(await executar('tirar_foto', {}), { ok: true });
+  assert.deepEqual(
+    await executar('avisar_morador', { nome: 'Vinicius Ruffini', motivo: 'visita', tipo: 'visita', documento: '123.456.789-00', documento_tipo: 'cpf', consentimento_rosto: true, maior_idade: true }),
+    { ok: false, motivo: 'documento_invalido' },
+  );
   assert.deepEqual(
     await executar('avisar_morador', { nome: 'Vinicius Ruffini', motivo: 'visita', tipo: 'visita', documento: '123.456.789-09', consentimento_rosto: true, maior_idade: true }),
     { ok: true, estado: 'pendente' },
   );
   agenda.rodar();
   assert.deepEqual(await executar('situacao_do_pedido', {}), { estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: true });
-  assert.deepEqual(api.de('pedido')[0].args.documento, '123.456.789-09');
+  assert.deepEqual(api.de('pedido')[1].args.documento, '123.456.789-09');
+  assert.equal(api.estado.pedidos[0].rosto, true);
   assert.deepEqual(await executar('perguntar_condominio', { pergunta: 'piscina?' }), { resposta: 'A piscina fecha às 22 h.' });
   for (let i = 0; i < 2; i += 1) await executar('chamar_morador', {});
   assert.deepEqual(await executar('chamar_morador', {}), { erro: 'limite' });

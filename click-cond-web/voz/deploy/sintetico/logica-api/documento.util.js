@@ -1,0 +1,77 @@
+// GERADO por deploy/sintetico/preparar.mjs a partir de apps/api/src/app/common/documento.util.ts.
+// Não edite: mude a API e rode `npm run sintetico:preparar`.
+/**
+ * Só os dígitos de um documento. "453.466.488-53" → "45346648853".
+ *
+ * A senha inicial de morador e funcionário é o CPF, e ela vai por e-mail para
+ * a pessoa digitar no login. Com a máscara, o que chega é
+ * "453.466.488-53" — quem digita erra o ponto ou o traço e não entra. O
+ * documento é gravado como veio do formulário (às vezes com máscara, às vezes
+ * sem), então normalizar aqui garante que a senha seja sempre a mesma coisa,
+ * independente de como foi digitado no cadastro.
+ *
+ * Devolve string vazia para nulo/indefinido, para o chamador cair no `||`
+ * do valor padrão.
+ */
+export function somenteDigitos(valor) {
+    if (valor === null || valor === undefined)
+        return '';
+    return String(valor).replace(/\D/g, '');
+}
+const soDigitos = somenteDigitos;
+/** CPF pelos dígitos verificadores (rejeita sequências repetidas como 111.111.111-11). */
+export function cpfValido(valor) {
+    const cpf = soDigitos(valor);
+    if (cpf.length !== 11 || /^(\d)\1{10}$/.test(cpf))
+        return false;
+    for (const tamanho of [9, 10]) {
+        let soma = 0;
+        for (let i = 0; i < tamanho; i++)
+            soma += Number(cpf[i]) * (tamanho + 1 - i);
+        const digito = ((soma * 10) % 11) % 10;
+        if (digito !== Number(cpf[tamanho]))
+            return false;
+    }
+    return true;
+}
+/** CNPJ pelos dígitos verificadores. */
+export function cnpjValido(valor) {
+    const cnpj = soDigitos(valor);
+    if (cnpj.length !== 14 || /^(\d)\1{13}$/.test(cnpj))
+        return false;
+    const calc = (base) => {
+        const pesos = base.length === 12 ? [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+        const soma = pesos.reduce((acc, p, i) => acc + Number(base[i]) * p, 0);
+        const resto = soma % 11;
+        return resto < 2 ? 0 : 11 - resto;
+    };
+    return calc(cnpj.slice(0, 12)) === Number(cnpj[12]) && calc(cnpj.slice(0, 13)) === Number(cnpj[13]);
+}
+/**
+ * Erro do documento informado, ou null se ok. 11 dígitos = CPF e 14 = CNPJ,
+ * ambos com dígito verificador. Outros tamanhos (RG, passaporte) e vazio passam.
+ */
+export function erroDocumento(valor) {
+    const d = soDigitos(valor);
+    if (d.length === 11 && !cpfValido(d))
+        return 'CPF inválido. Confira os números digitados.';
+    if (d.length === 14 && !cnpjValido(d))
+        return 'CNPJ inválido. Confira os números digitados.';
+    return null;
+}
+/**
+ * Regras de uma visita vindas de qualquer cliente (web ou app): documento
+ * CPF/CNPJ com dígito válido e término depois do início. Datas no formato
+ * local "YYYY-MM-DDTHH:mm" (ou ISO) — só comparadas entre si.
+ */
+export function erroVisita(dto) {
+    const erroDoc = erroDocumento(dto.doc_identificacao);
+    if (erroDoc)
+        return erroDoc;
+    const ini = dto.data_hora_inicio ? Date.parse(dto.data_hora_inicio) : NaN;
+    const fim = dto.data_hora_termino ? Date.parse(dto.data_hora_termino) : NaN;
+    if (!Number.isNaN(ini) && !Number.isNaN(fim) && fim <= ini) {
+        return '"Liberado até" precisa ser depois de "Liberado a partir de".';
+    }
+    return null;
+}

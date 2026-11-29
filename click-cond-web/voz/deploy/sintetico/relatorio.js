@@ -58,12 +58,14 @@ export function montarRelatorio(resultados, { titulo = 'Visitante sintético', q
 
     if (r.pedidos.length) {
       out.push('### Pedidos na API falsa', '');
-      out.push('| Unidade | Nome | Documento | Tipo | Empresa | Rosto | Estado | Bloqueado | Cadastrado |', '|---|---|---|---|---|---|---|---|---|');
+      out.push('| Unidade | Nome | Documento | Tipo | Empresa | Rosto (pedido / facial) | Estado | Bloqueado | Cadastrado |', '|---|---|---|---|---|---|---|---|---|');
       for (const p of r.pedidos) {
-        out.push(`| ${celula(p.unidade)} | ${celula(p.nome)} | ${celula(p.documento ? mascararDocumento(p.documento) : '')} | ${p.tipo} | ${celula(p.empresa ?? '')} | ${p.consentimento_rosto ? 'sim' : 'não'} | ${p.estado} | ${p.bloqueado ? 'sim' : 'não'} | ${p.cadastrado ? 'sim' : 'não'} |`);
+        out.push(`| ${celula(p.unidade)} | ${celula(p.nome)} | ${celula(p.documento ? mascararDocumento(p.documento) : '')} | ${p.tipo} | ${celula(p.empresa ?? '')} | ${p.consentimento_rosto ? 'sim' : 'não'} / ${p.rosto ? 'sim' : 'não'} | ${p.estado} | ${p.bloqueado ? 'sim' : 'não'} | ${p.cadastrado ? 'sim' : 'não'} |`);
       }
       out.push('');
     }
+
+    if (r.fotos?.length) out.push(`tirar_foto na API falsa: ${r.fotos.join(' → ')}`, '');
 
     out.push('### Falas do roteiro (o que o Polly falou)', '');
     if (!r.falas.length) out.push('(nenhuma)');

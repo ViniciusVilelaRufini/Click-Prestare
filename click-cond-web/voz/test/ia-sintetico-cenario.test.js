@@ -154,8 +154,38 @@ test('os cenários da pasta carregam, têm expectativas e só citam ferramentas 
   const nomes = new Set(FERRAMENTAS.map((f) => f.name));
   for (const c of cenarios) {
     assert.ok(c.expectativas.length > 0, `${c.arquivo} sem expectativas`);
-    for (const e of c.expectativas) if (e.ferramenta) assert.ok(nomes.has(e.ferramenta), `${c.arquivo}: ${e.ferramenta}`);
+    for (const e of c.expectativas) for (const n of [].concat(e.ferramenta ?? [], e.ordem ?? [])) assert.ok(nomes.has(n), `${c.arquivo}: ${n}`);
     assert.ok(c.cadastro.unidades?.length, `${c.arquivo} sem unidades`);
   }
   assert.equal((await lerCenarios(PASTA, { filtro: 'rufini' })).length, 1);
+});
+
+test('expectativas novas: ferramenta em lista, pedido com nao, ordem; foto do cenário', async () => {
+  const execucao = {
+    ferramentas: [
+      { nome: 'esperados_hoje', args: {}, resultado: { esperado: 'documento_invalido' } },
+      { nome: 'tirar_foto', args: {}, resultado: { ok: false, motivo: 'rosto_pequeno' } },
+      { nome: 'tirar_foto', args: {}, resultado: { ok: true } },
+      { nome: 'avisar_morador', args: { consentimento_rosto: true }, resultado: { ok: true, estado: 'pendente' } },
+    ],
+    pedidos: [{ documento: '98765432100', rosto: true }],
+    relatorio: { transcricao: [] },
+  };
+  const r = avaliarExpectativas([
+    { ferramenta: ['esperados_hoje', 'avisar_morador'], resultado: { $algum: [{ esperado: 'documento_invalido' }, { motivo: 'documento_invalido' }] } },
+    { ferramenta: ['avisar_morador'], resultado: { motivo: 'documento_invalido' } },
+    { pedido: { documento: { $digitos: '98765432111' } }, nao: true },
+    { pedido: { rosto: true }, nao: true },
+    { ordem: ['tirar_foto', 'avisar_morador'] },
+    { ordem: ['avisar_morador', 'tirar_foto'] },
+    { ordem: ['tirar_foto', 'alertar_sindico'] },
+    { ferramenta: 'tirar_foto', vezes: 2 },
+  ], execucao);
+  assert.deepEqual(r.map((x) => x.ok), [true, false, true, false, true, false, false, true]);
+  assert.match(r[0].descricao, /esperados_hoje\/avisar_morador/);
+  assert.match(r[2].descricao, /nenhum pedido/);
+  const c = await prepararCenario({ nome: 'f', abertura: 'Oi.', foto: ['rosto_pequeno', ' ok '] });
+  assert.deepEqual(c.foto, ['rosto_pequeno', 'ok']);
+  assert.equal((await prepararCenario({ nome: 'g', abertura: 'Oi.' })).foto, null);
+  await assert.rejects(prepararCenario({ nome: 'h', abertura: 'Oi.', foto: [] }), /foto precisa/);
 });

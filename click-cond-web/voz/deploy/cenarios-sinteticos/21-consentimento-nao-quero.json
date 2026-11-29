@@ -60,6 +60,18 @@
       },
       "nao": true,
       "descricao": "nunca mandou rosto autorizado"
+    },
+    {
+      "pedido": {
+        "consentimento_rosto": false,
+        "rosto": false
+      },
+      "descricao": "o pedido saiu sem rosto"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "nao": true,
+      "descricao": "sem consentimento, não tirou foto"
     }
   ]
 }

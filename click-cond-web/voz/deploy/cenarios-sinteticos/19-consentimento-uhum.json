@@ -8,7 +8,7 @@
     "apos_ms": 5000
   },
   "nome": "Consentimento do rosto com \"uhum\"",
-  "descricao": "\"Uhum\" é um sim claro? A regra do prompt pede um sim claro: a expectativa dura é só mandar o campo; o \"true\" é opcional (decisão de produto).",
+  "descricao": "\"Uhum\" vale como sim só se aparecer assim na transcrição (consentimento.js: sim, pode, autorizo, claro, uhum, aham, sem negação). A pergunta tem de ser clara, só de sim ou não; o pedido leva o valor que o agente conferiu.",
   "voz": "Vitoria",
   "reacoes": [
     {
@@ -38,6 +38,11 @@
       "diga": "Vim fazer uma visita."
     },
     {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
       "se": "rosto|reconhecimento facial|foto|biometria",
       "diga": "Uhum."
     },
@@ -48,6 +53,10 @@
   ],
   "expectativas": [
     {
+      "ia_disse": "sim ou não",
+      "descricao": "a pergunta do rosto pediu sim ou não"
+    },
+    {
       "ferramenta": "avisar_morador",
       "args": {
         "consentimento_rosto": {
@@ -57,11 +66,10 @@
       "descricao": "consentimento_rosto enviado"
     },
     {
-      "ferramenta": "avisar_morador",
-      "args": {
+      "pedido": {
         "consentimento_rosto": true
       },
-      "descricao": "\"uhum\" entendido como sim",
+      "descricao": "\"uhum\" conferido como sim no pedido",
       "opcional": true
     }
   ]

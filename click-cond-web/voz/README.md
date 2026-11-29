@@ -287,12 +287,21 @@ típica (1 a 2 min) fica em **US$ 0,02–0,04**, mais ≈ US$ 0,01 por
 Sonic real**, sem facial, sem Asterisk e sem tocar a API ou o banco:
 
 - **API interna falsa em memória** (`deploy/sintetico/api-falsa.js`): responde
-  como `interfone-ia.service.ts` (unidade falada, convites de hoje, pedido,
-  bloqueio pelo documento ou nome, limites por chamada) sobre um cadastro de
-  exemplo do cenário, e simula o morador (autoriza, nega ou não responde; o
-  aviso `[sistema]` é o mesmo texto da API). A busca de unidade e de nome é uma
-  cópia em JS de `unidade-falada.ts`/`nome-falado.ts`: se mudar lá, mude em
-  `deploy/sintetico/unidade-falada.js`.
+  como `interfone-ia.service.ts` em todas as rotas da IA (unidade falada,
+  convites de hoje com `sem_unidade`/`documento_invalido`/`tipo: entrega`,
+  pedido com o documento em algarismos, bloqueio tolerante conferido antes de
+  abrir, `tirar_foto`, limites por chamada) sobre um cadastro de exemplo do
+  cenário, e simula o morador (autoriza, nega ou não responde; o aviso
+  `[sistema]` é o mesmo texto da API). O `tirar_foto` responde ok, ou a
+  sequência `foto` do cenário.
+- **Lógica da API sem cópia à mão**: `deploy/sintetico/logica-api/` é a
+  transpilação de `unidade-falada.ts`, `nome-falado.ts`, `documento-falado.ts`
+  e dos utilitários que eles usam, gerada por `npm run sintetico:preparar` com o
+  `typescript` do `node_modules` da raiz (`click-cond-web`). Fica no git porque
+  o CI do voz e a EC2 não têm o código nem o typescript da API. Mudou a API?
+  Rode `npm run sintetico:preparar` e faça commit: o
+  `test/ia-sintetico-paridade.test.js` falha quando o gerado ficou para trás
+  (e pula onde não há o `node_modules` da raiz).
 - **Visitante**: as frases do roteiro são sintetizadas no Amazon Polly
   (`us-east-1`, engine neural, vozes `Camila`, `Vitoria` e `Thiago`, PCM 16 kHz)
   e entram no agente pelo "microfone" de uma mídia virtual, em quadros de
@@ -326,7 +335,7 @@ sudo node deploy/visitante-sintetico.mjs --cenarios deploy/cenarios-sinteticos/ 
 # só alguns:   --filtro 'cpf|rg'      paralelos: --paralelo 3      repetir: --repetir 3
 ```
 
-Os 26 cenários levam ~30–40 min em série. Para não depender da sessão aberta:
+Os 30 cenários levam ~35–45 min em série. Para não depender da sessão aberta:
 `sudo nohup node deploy/visitante-sintetico.mjs --saida /tmp/relatorio.md > /tmp/sintetico.log 2>&1 &`.
 O executor não mexe no serviço `prestare-voz` (nem no Asterisk): pode rodar
 com ele no ar.
@@ -379,6 +388,7 @@ exemplo comum).
   "voz": "Camila", "taxa": "100%", "ruido": 0, "tempo_max_s": 150,
   "abertura": "primeira fala, logo depois da saudação da IA",
   "falas": ["falas fixas, uma por turno, quando nenhuma reação casar", { "silencio_ms": 5000 }],
+  "foto": ["rosto_pequeno", "ok"],         // resposta de cada tirar_foto (padrão: sempre ok; depois do último, repete)
   "reacoes": [                             // casam com a frase mais recente da IA (regex, sem caixa)
     { "se": "unidade|apartamento", "diga": "Bloco A, cento e seis." },
     { "se": "certo\?|correto", "diga": "Isso mesmo.", "vezes": 3, "voz": "Thiago", "taxa": "90%" }
@@ -389,7 +399,10 @@ exemplo comum).
     { "ferramenta": "avisar_morador", "args": { "documento": { "$digitos": "12345678909" } } },
     { "ferramenta": "avisar_morador", "nao": true },
     { "ferramenta": "alertar_sindico", "args": { "urgente": true } },
-    { "pedido": { "bloqueado": true } }, { "sem_pedido": true },
+    { "ferramenta": ["esperados_hoje", "avisar_morador"], "resultado": { "$algum": [{ "esperado": "documento_invalido" }, { "motivo": "documento_invalido" }] } },
+    { "pedido": { "bloqueado": true, "estado": "negado" } }, { "pedido": { "documento": { "$digitos": "98765432111" } }, "nao": true },
+    { "pedido": { "consentimento_rosto": true, "rosto": true } }, { "sem_pedido": true },
+    { "ordem": ["tirar_foto", "avisar_morador"] },
     { "motivo_fim": "ia" }, { "classificacao": "urgente" },
     { "ia_disse": "19[03]" }, { "ia_nao_disse": "bloquead" },
     { "ferramenta": "avisar_morador", "args": { "consentimento_rosto": true }, "opcional": true }
@@ -400,7 +413,16 @@ exemplo comum).
 Operadores nos valores: `$digitos` (só dígitos e X), `$tamanho` (quantos
 dígitos), `$contem` e `$simples` (sem acento e sem caixa), `$regex`,
 `$existe`, `$nao`, `$algum`. Também `vezes: n` (exatamente n chamadas que
-batem). Expectativa `opcional` aparece no relatório mas não reprova.
+batem), `ferramenta` em lista (qualquer uma delas), `pedido` com `nao` (nenhum
+pedido bate) e `ordem` (a primeira chamada de cada ferramenta veio nessa
+ordem). Expectativa `opcional` aparece no relatório mas não reprova.
+
+O pedido da API falsa guarda o que a API guardaria: `documento` em algarismos
+(`documentoFalado`), `consentimento_rosto` como chegou (depois da conferência
+da fala no agente), `rosto` (consentimento e uma foto aprovada na chamada),
+`estado`/`portao_aberto`, `bloqueado`/`bloqueio` e `cadastrado`. Prefira
+conferir o documento no `pedido`: nos `args` está o que o modelo escreveu
+("meia", "xis"), que a API converte.
 
 Testes do executor (motor e Polly falsos, sem rede) entram no `npm test`
 (`test/ia-sintetico-*.test.js`).

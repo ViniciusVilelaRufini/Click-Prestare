@@ -189,6 +189,7 @@ export async function executarCenario(cenario, opcoes) {
     cadastro: cenario.cadastro,
     chamada: cenario.chamada,
     morador: cenario.morador,
+    foto: cenario.foto,
     avisar: (texto) => agente?.aviso(texto),
     moradorAtendeu: () => {
       if (!agente?.ativo()) return;
@@ -366,6 +367,7 @@ export async function executarCenario(cenario, opcoes) {
     chamadas_api: api.chamadas,
     pedidos,
     alertas: api.estado.alertas,
+    fotos: api.estado.fotos,
     falas,
     relatorio,
     uso,
