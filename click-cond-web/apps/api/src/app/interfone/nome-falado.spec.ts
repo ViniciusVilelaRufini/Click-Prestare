@@ -37,6 +37,15 @@ describe('nome falado', () => {
     expect(nomesBatem('Carlos', 'Carlos')).toBe(true);
   });
 
+  it('I2: uma letra no sobrenome só com 6+ letras nos dois e a mesma primeira letra', () => {
+    expect(nomesBatem('Ana Ferreira', 'Ana Pereira')).toBe(false);
+    expect(nomesBatem('Ana Souza', 'Ana Sousa')).toBe(false);
+    expect(nomesBatem('Ana Santos', 'Ana Santo')).toBe(false);
+    expect(nomesBatem('Ana Moura', 'Ana Mourão')).toBe(false);
+    expect(nomesBatem('Ana Rufini', 'Ana Ruffini')).toBe(true);
+    expect(nomesBatem('Ana Rufino', 'Ana Rufini')).toBe(true);
+  });
+
   it('primeirosNomesBatem: só o primeiro nome (grafia normalizada); vazio nunca bate', () => {
     expect(primeirosNomesBatem('vinícius vilela ruffini', 'Vinicius Rocha')).toBe(true);
     expect(primeirosNomesBatem('Anna', 'Ana Paula')).toBe(true);

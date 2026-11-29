@@ -11,8 +11,8 @@ import { PessoasService } from '../pessoas/pessoas.service';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { primeirosNomesBatem } from './nome-falado';
-import { documentoDoPedido } from './documento-falado';
+import { nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { documentoQueIdentifica } from './documento-falado';
 import { ehFotoDeRosto } from './foto-rosto';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
@@ -136,17 +136,21 @@ export class InterfoneCadastroService {
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;
 
-    // Documento falado (válido): só identifica quando o primeiro nome também bate com o do cadastro
-    // (nomesBatem já exige o primeiro nome; o sobrenome a IA costuma ouvir errado — bancada 29/11).
-    const documento = documentoDoPedido(p.documento);
+    // Documento falado (válido, 5+ caracteres): só identifica quando o primeiro nome também bate com
+    // o do cadastro (o sobrenome a IA costuma ouvir errado — bancada 29/11).
+    const documento = documentoQueIdentifica(p.documento);
     let pessoa = documento
       ? await this.prisma.pessoas.findFirst({ where: { id_condominio: p.id_condominio, doc_identificacao: documento } })
       : null;
     if (pessoa && !primeirosNomesBatem(pessoa.nome, nome)) pessoa = null;
+    // Revisão I1: só o primeiro nome batendo vincula a Visita, mas o rosto dela nunca é tocado (nem
+    // foto nova, nem sync): quem disse o CPF de outra pessoa não grava o próprio rosto na Pessoa dela.
+    // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
+    const rostoNaReaproveitada = comRosto && !!pessoa && nomesBatem(pessoa.nome, nome);
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada) — só se
     // ela não tiver nenhuma visita aberta: senão o rosto de quem está no portão passaria a valer
     // nas visitas dela (de qualquer unidade). Nesse caso cadastra sem foto e sem rosto novo.
-    if (comRosto && pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
+    if (rostoNaReaproveitada && pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
@@ -163,13 +167,15 @@ export class InterfoneCadastroService {
       const ctx = contextoVisita(agora);
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
       if (vigente) {
-        if (comRosto && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
         return this.vincular(p.id, vigente.id);
       }
     }
 
     const { inicio, fim } = janelaAteOFimDoDia(agora);
     const servico = p.tipo === 'servico';
+    // Pessoa nova: o rosto é o de quem está no portão (com consentimento e foto aprovada).
+    const rostoNaVisita = pessoa ? rostoNaReaproveitada : comRosto;
     pessoa ??= await this.pessoaNova(p.id_condominio, nome, servico, comRosto ? fotoAprovada : null);
     const visita: any = await this.visitas.criarVisita(
       {
@@ -194,7 +200,7 @@ export class InterfoneCadastroService {
     if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
       await this.prisma.visitas.update({ where: { id: visita.id }, data: { data_entrada: aberta } });
     }
-    if (comRosto && visita.pessoa?.foto_pessoa) await this.consentirESincronizar(p, visita.pessoa);
+    if (rostoNaVisita && visita.pessoa?.foto_pessoa) await this.consentirESincronizar(p, visita.pessoa);
     const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
     const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
     await this.auditoria?.registrar({
@@ -206,7 +212,7 @@ export class InterfoneCadastroService {
       modulo: 'visitantes',
       entidade_id: visita.id,
       descricao: `${servico ? 'Prestador' : 'Visitante'} "${visita.pessoa?.nome ?? nome}" cadastrado pela portaria virtual para ${unidade} até 23:59, autorizado pelo morador ${morador}`,
-      detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa, consentimento_rosto: comRosto },
+      detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa, consentimento_rosto: rostoNaVisita },
     });
     return this.vincular(p.id, visita.id);
   }

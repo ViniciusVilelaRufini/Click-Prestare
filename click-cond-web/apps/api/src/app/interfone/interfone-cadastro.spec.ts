@@ -395,6 +395,41 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     }
   });
 
+  it('I1: Pessoa achada pelo CPF com só o primeiro nome batendo é reaproveitada, mas sem foto e sem rosto ao facial', async () => {
+    for (const foto of [null, 'https://arquivos.exemplo/visitantes/vini.jpg']) {
+      const m = montar({
+        pessoas: [{ id: 2000002, id_condominio: 1, nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725', tipo_pessoa: 'visitante', foto_pessoa: foto }],
+      });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Vinicius Rocha', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 2000002, foto_pessoa: foto })]);
+      expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 2000002 })]);
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+      expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+    }
+  });
+
+  it('I1: com o nome completo batendo (nomesBatem), a Pessoa do CPF ganha a foto e o rosto', async () => {
+    const m = montar({
+      pessoas: [{ id: 2000002, id_condominio: 1, nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725', tipo_pessoa: 'visitante', foto_pessoa: null }],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'vinícius vilela ruffini', documento: '529.982.247-25' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 2000002, foto_pessoa: FOTO_VISITANTE })]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(2000002);
+  });
+
+  it('A3: documento curto (menos de 5 caracteres) não acha a Pessoa', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: '1234', tipo_pessoa: 'visitante' }] });
+    const { idPedido } = await pedidoDaIa(m, { documento: '1234' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toHaveLength(2);
+  });
+
   it('CPF com dígito errado (a IA ouviu mal): cadastra sem o documento', async () => {
     const m = montar();
     const { idPedido } = await pedidoDaIa(m, { documento: '123.456.789-00' });

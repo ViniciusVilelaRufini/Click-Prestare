@@ -10,7 +10,7 @@ import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
 import { nomesBatem, primeirosNomesBatem } from './nome-falado';
-import { cpfDitoInvalido, documentoDoPedido } from './documento-falado';
+import { cpfDitoInvalido, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
 import { iaAtende } from './ia-portao';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
@@ -228,8 +228,8 @@ export { nomesBatem };
  * (documentoDoPedido: CPF/CNPJ com dígito certo ou outro documento) — igual ao do convite, com o
  * mesmo primeiro nome (o sobrenome a IA ouve errado; o documento sozinho não basta).
  */
-function conviteBate(lista: EsperadoParaConferir[], nome: string, documento: string | null): boolean {
-  const doc = documentoDoPedido(documento);
+function conviteBate(lista: EsperadoParaConferir[], nome: string, documento: string | null, documentoTipo?: unknown): boolean {
+  const doc = documentoQueIdentifica(documento, documentoTipo);
   return lista.some(
     (e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))),
   );
@@ -364,18 +364,19 @@ export class InterfoneIaService {
    * O visitante é um convite liberado de hoje da unidade? Pelo nome dito (nomesBatem: sem acento,
    * grafia de fala, primeiro e último nome) ou pelo documento dito (válido) igual ao do convite com
    * o mesmo primeiro nome. `entrega`: há entrega esperada hoje e o pedido da chamada é de entrega.
-   * `documento_invalido`: disse que é CPF e o anotado não é um CPF (a IA pergunta de novo; não gasta
-   * o limite da rota). Nunca devolve nomes, documentos nem horários.
+   * `documento_invalido`: disse que é CPF (ou RG com 11 dígitos) e o anotado não é um CPF (a IA
+   * pergunta de novo; gasta uma das 3 consultas). Nunca devolve nomes, documentos nem horários.
    */
   async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown): Promise<RespostaEsperado> {
     const n = textoObrigatorio(nome, 'nome');
     const doc = textoOpcional(documento);
     const c = await this.naIa(id);
-    if (cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
+    // documento_invalido gasta a vez (leva 2, A5): depois de 3, a IA segue sem documento.
     this.contar(c.id, 'esperado');
+    if (cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
     if (!c.id_apartamento) return { esperado: 'nao' };
     const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
-    if (conviteBate(lista, n, doc)) return { esperado: 'convite' };
+    if (conviteBate(lista, n, doc, documentoTipo)) return { esperado: 'convite' };
     if (lista.some((e) => e.tipo === 'entrega')) {
       const ultimo = await this.prisma.interfone_Pedidos.findFirst({
         where: { id_chamada: c.id },
@@ -407,7 +408,7 @@ export class InterfoneIaService {
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };
     let motivo = textoOpcional(b?.motivo);
-    if (await this.temConviteHoje(c.id_apartamento, nome, documento)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+    if (await this.temConviteHoje(c.id_apartamento, nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
     try {
       await this.pedidos.criar({
         idChamada: c.id,
@@ -432,8 +433,8 @@ export class InterfoneIaService {
   }
 
   /** A mesma regra do `esperado`: nome, ou documento + primeiro nome, de um convite de hoje. */
-  private async temConviteHoje(idApartamento: number, nome: string, documento: string | null): Promise<boolean> {
-    return conviteBate(await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora()), nome, documento);
+  private async temConviteHoje(idApartamento: number, nome: string, documento: string | null, documentoTipo?: unknown): Promise<boolean> {
+    return conviteBate(await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora()), nome, documento, documentoTipo);
   }
 
   // ─────────────────────────────────────────── situacao_do_pedido

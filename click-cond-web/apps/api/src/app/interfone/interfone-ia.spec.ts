@@ -512,9 +512,10 @@ describe('portaria virtual — o documento dito identifica o convite de hoje', (
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Paula Moreira', documento: '11144477735', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'convite' });
   });
 
-  it('documento_tipo cpf com 10 dígitos ou dígito errado → documento_invalido (sem gastar o limite); sem documento_tipo, a regra de hoje', async () => {
+  it('documento_tipo cpf com 10 dígitos ou dígito errado → documento_invalido; sem documento_tipo, a regra de hoje', async () => {
     const m = montar();
     comConviteDoVinicius(m);
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
     const id = await chamada(m);
     // A bancada: o primeiro "quatro" se perdeu e sobraram 10 dígitos.
     for (const documento of ['5346648852', '52998224724', '529.982.247-2']) {
@@ -524,6 +525,42 @@ describe('portaria virtual — o documento dito identifica o convite de hoje', (
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '5346648852' })).resolves.toEqual({ esperado: 'convite' });
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '5346648852', documento_tipo: 'rg' })).resolves.toEqual({ esperado: 'convite' });
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'convite' });
+  });
+});
+
+describe('portaria virtual — documento dito: revisão da identificação (leva 2)', () => {
+  it('A5: documento_invalido gasta o limite da rota (3 tentativas; a 4ª → 429)', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    const id = await chamada(m);
+    for (let i = 0; i < 3; i++) {
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    }
+    await expect(chamar(() => m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini' }))).rejects.toMatchObject({ status: 429 });
+  });
+
+  it('A4: documento_tipo rg com 11 dígitos e CPF inválido → documento_invalido (esperado e pedido)', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '529.982.247-24', documento_tipo: 'rg' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'visita', documento: '52998224724', documento_tipo: 'rg' })).resolves.toEqual({ ok: false, motivo: 'documento_invalido' });
+    expect(pedidosDa(m, id)).toHaveLength(0);
+    // RG de 11 dígitos que é um CPF válido, e RG de 9 dígitos: seguem.
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rocha', documento: CPF_VINICIUS, documento_tipo: 'rg' })).resolves.toEqual({ esperado: 'convite' });
+  });
+
+  it('A3: documento sem documento_tipo só identifica com 5 ou mais caracteres', async () => {
+    const m = montar();
+    comConviteDoVinicius(m, { doc: '1234' });
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rocha', documento: '1234' })).resolves.toEqual({ esperado: 'nao' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rocha', documento: '1234', documento_tipo: 'rg' })).resolves.toEqual({ esperado: 'convite' });
+    const m2 = montar();
+    comConviteDoVinicius(m2, { doc: '12345' });
+    const id2 = await chamada(m2);
+    await expect(m2.ctrl.esperado(TOKEN, id2, { nome: 'Vinicius Rocha', documento: '12.345' })).resolves.toEqual({ esperado: 'convite' });
   });
 });
 

@@ -193,7 +193,9 @@ no app ou o convite/PIN no leitor: a IA não tem ferramenta de portão.
    CPF ou RG, manda `documento_tipo` e repete o CPF em grupos para confirmar)
    e empresa/motivo. CPF que não confere (sem 11 dígitos ou dígito errado)
    volta `documento_invalido` de `avisar_morador`/`esperados_hoje` e a IA pede
-   para repetir; o documento só é conferido por dentro da API, nunca volta.
+   para repetir (cada tentativa gasta a vez; depois de 3, segue sem documento);
+   RG com 11 dígitos que não é CPF válido também volta `documento_invalido`;
+   o documento só é conferido por dentro da API, nunca volta.
    Em visita/serviço com o sim do rosto e a maioridade, antes do aviso a IA
    chama `tirar_foto`: a API tira um snapshot novo do facial e confere o rosto
    no Rekognition (`DetectFaces`; um rosto só, grande, no centro, de frente,

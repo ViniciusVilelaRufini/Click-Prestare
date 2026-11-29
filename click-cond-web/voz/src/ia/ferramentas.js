@@ -13,7 +13,7 @@ const TIPOS_QUE_CADASTRAM = ['visita', 'servico'];
 const CLASSIFICACOES = ['normal', 'suspeita', 'urgente'];
 /** O visitante disse o que o documento é; `cpf` que a API não reconhece volta documento_invalido. */
 const TIPOS_DOCUMENTO = ['cpf', 'rg', 'outro'];
-/** Resposta da API para "disse CPF e o anotado não é um CPF": a IA pede para repetir (não gasta o limite). */
+/** Resposta da API para "disse CPF e o anotado não é um CPF": a IA pede para repetir (gasta a vez: leva 2, A5). */
 const DOCUMENTO_INVALIDO = 'documento_invalido';
 const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos', DOCUMENTO_INVALIDO]);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
@@ -83,7 +83,7 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'esperados_hoje',
-    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada. Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. documento_invalido: o CPF anotado não é um CPF; peça para repetir.',
+    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada. Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. documento_invalido: o CPF anotado não é um CPF; peça para repetir (no máximo 3 tentativas).',
     inputSchema: objeto({
       nome_visitante: texto('Nome completo que a pessoa disse.'),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
@@ -153,10 +153,6 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     usos[nome] = (usos[nome] ?? 0) + 1;
     return usos[nome] <= max;
   }
-  // documento_invalido: a API não fez nada (nem contou); a IA pergunta de novo sem perder a vez.
-  const devolverUso = (nome) => {
-    if (usos[nome] > 0) usos[nome] -= 1;
-  };
 
   // Cada ferramenta: valida → (limite) → API → só os campos do contrato.
   const tratar = {
@@ -195,7 +191,6 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       }
       const r = await api.iaPedido(idChamada, pedido);
       if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
-      if (r?.motivo === DOCUMENTO_INVALIDO) devolverUso('avisar_morador');
       return MOTIVOS_PEDIDO.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
@@ -235,7 +230,6 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       // Sem documento, a chamada de sempre (só o nome).
       const doc = documento ? { documento, ...(documentoTipo ? { documento_tipo: documentoTipo } : {}) } : undefined;
       const r = doc ? await api.iaEsperado(idChamada, nome, doc) : await api.iaEsperado(idChamada, nome);
-      if (r?.esperado === DOCUMENTO_INVALIDO) devolverUso('esperados_hoje');
       return { esperado: ESPERADOS.has(r?.esperado) ? r.esperado : 'nao' };
     },
 
