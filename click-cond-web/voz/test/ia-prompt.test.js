@@ -438,10 +438,59 @@ test('rodada 2 (sintético 07): documento confirmado com pergunta de sim ou não
   assert.match(regra, /repetir o mesmo número em vez de dizer sim, isso já é a confirmação: não pergunte de novo/);
 });
 
-test('rodada 2 (sintético 10): depois de uma confirmação, a IA segue na hora com o próximo passo, sem esperar', () => {
+test('rodada 2 (sintético 10): depois de um sim, a IA segue na hora com o próximo passo, sem esperar', () => {
   const p = montarPrompt(ctx());
-  assert.match(p, /Depois de cada confirmação \("sim", "isso mesmo", "certo"\), continue imediatamente, na mesma resposta, com o próximo passo/);
+  assert.match(p, /Depois que a pessoa disser sim \("sim", "isso mesmo", "certo"\), continue imediatamente, na mesma resposta, com o próximo passo/);
   assert.match(p, /nunca fique em silêncio esperando/);
+});
+
+/** A linha da regra da pergunta de confirmação (começa com "- Pergunta de confirmação:"). */
+const linhaConfirmacao = (p) => p.split('\n').find((l) => l.startsWith('- Pergunta de confirmação:')) ?? '';
+
+test('bancada 29/11 noite (chamada 55): a pergunta de confirmação é a única coisa da fala, termina em "certo?" e espera', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const p = montarPrompt(c);
+    const l = linhaConfirmacao(p);
+    assert.ok(l, 'regra da pergunta de confirmação');
+    assert.match(l, /o nome, o documento ou a unidade/);
+    assert.match(l, /única coisa/);
+    assert.match(l, /termina em "certo\?"/);
+    assert.match(l, /espere a resposta/);
+    assert.match(l, /nunca emende outra pergunta/i);
+    // O "continue imediatamente" vale só depois do sim, nunca junto da confirmação.
+    assert.doesNotMatch(p, /Depois de cada confirmação/);
+    // A regra da confirmação vem antes da de seguir depois do sim.
+    assert.ok(p.indexOf(l) < p.indexOf('Depois que a pessoa disser sim'));
+  }
+});
+
+test('bancada 29/11 noite (chamada 55): nome negado ou corrigido → soletrar o primeiro nome, usar a grafia soletrada e confirmar de novo', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const l = linhaNome(montarPrompt(c));
+    assert.match(l, /disser que não ou corrigir/);
+    assert.match(l, /soletrar o primeiro nome/);
+    assert.match(l, /letra por letra/);
+    assert.match(l, /grafia soletrada/);
+    assert.match(l, /confirme de novo/);
+    // O teto de 2 pedidos de repetição continua valendo para o soletrar.
+    assert.match(l, /no máximo 2 vezes/);
+  }
+});
+
+test('bancada 29/11 noite (chamada 55): quem já disse duas ou mais palavras de nome não ouve pedido de sobrenome', () => {
+  const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
+  assert.match(p, /se ela disser uma palavra só de nome, peça o sobrenome; se já disse duas ou mais palavras de nome, não peça sobrenome/);
+  assert.doesNotMatch(p, /se ela disser só o primeiro nome, peça o sobrenome\)/);
+});
+
+test('bancada 29/11 noite (chamada 55): nome já confirmado não é confirmado de novo antes de avisar_morador', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const p = montarPrompt(c);
+    const regra = p.split('\n').find((l) => l.startsWith('- Antes de avisar'));
+    assert.ok(regra, 'regra de antes de avisar');
+    assert.match(regra, /já confirmado não se confirma de novo/);
+    assert.match(regra, /não repita a confirmação do nome antes de avisar_morador/);
+  }
 });
 
 test('rodada 3 (sintético 13): o tipo sai do motivo; a IA não pergunta se é visita ou serviço', () => {
