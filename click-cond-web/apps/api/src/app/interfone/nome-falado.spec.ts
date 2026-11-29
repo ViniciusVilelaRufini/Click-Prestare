@@ -30,7 +30,6 @@ describe('nome falado', () => {
     expect(nomesBatem('Ana Lima', 'Ana Lina')).toBe(false);
     expect(nomesBatem('Maria Silva', 'Mario Silva')).toBe(false);
     expect(nomesBatem('Vinicius Rufini', 'Vinicius Rocha')).toBe(false);
-    expect(nomesBatem('Paulo Oliveira', 'Paulo Oliveiro Santos')).toBe(false);
     expect(nomesBatem('Carlos', 'Carlos Eduardo Souza')).toBe(false);
     expect(nomesBatem('', '')).toBe(false);
     expect(nomesBatem('  ', 'Carlos')).toBe(false);
@@ -44,6 +43,30 @@ describe('nome falado', () => {
     expect(nomesBatem('Ana Moura', 'Ana Mourão')).toBe(false);
     expect(nomesBatem('Ana Rufini', 'Ana Ruffini')).toBe(true);
     expect(nomesBatem('Ana Rufino', 'Ana Rufini')).toBe(true);
+  });
+
+  it('N1: o nome mais curto (2+ palavras) inteiro dentro do mais longo, com a tolerância do sobrenome', () => {
+    expect(nomesBatem('Vinicius Vilela', 'Vinicius Vilela Rufini')).toBe(true);
+    expect(nomesBatem('Vinicius Vilela Rufini', 'Vinicius Vilela')).toBe(true);
+    expect(nomesBatem('Maria de Fátima', 'Maria de Fátima Souza')).toBe(true);
+    expect(nomesBatem('João Silva', 'João Pedro Silva Santos')).toBe(true);
+    // Sobrenome do meio tolerante como o último (6+ letras, mesma inicial).
+    expect(nomesBatem('Paulo Oliveira', 'Paulo Oliveiro Santos')).toBe(true);
+    expect(nomesBatem('Maria Souza', 'Mariana Souza')).toBe(false);
+    expect(nomesBatem('Vinicius Rocha', 'Vinicius Vilela Rufini')).toBe(false);
+    expect(nomesBatem('Maria de Fátima', 'Maria Aparecida Souza')).toBe(false);
+    // Uma palavra só nunca bate com várias.
+    expect(nomesBatem('Vinicius', 'Vinicius Vilela Rufini')).toBe(false);
+    expect(nomesBatem('Vinicius Vilela Rufini', 'Vinicius')).toBe(false);
+  });
+
+  it('N1: primeiro nome com chave fonética leve (th→t, z final→s)', () => {
+    expect(nomesBatem('Luiz Silva', 'Luís Silva')).toBe(true);
+    expect(nomesBatem('Thiago Lima', 'Tiago Lima')).toBe(true);
+    expect(nomesBatem('Thalles Lima', 'Tales Lima')).toBe(true);
+    expect(primeirosNomesBatem('Luiz', 'Luis Carlos')).toBe(true);
+    // k→c continua de fora na liberação.
+    expect(nomesBatem('Carlos Souza', 'Karlos Souza')).toBe(false);
   });
 
   it('primeirosNomesBatem: só o primeiro nome (grafia normalizada); vazio nunca bate', () => {

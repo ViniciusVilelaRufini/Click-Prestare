@@ -49,18 +49,31 @@ function distancia(a: string, b: string, teto: number): number {
 }
 
 /**
- * O nome dito é o mesmo do cadastro? Primeiro nome com a mesma chave E último nome com a mesma
- * chave — ou a uma letra de distância quando os dois têm 6 letras ou mais e a mesma inicial ("rufino" × "rufini").
+ * Chave fonética leve do PRIMEIRO nome (leva 2, N1): th→t ("thiago" × "tiago") e z final→s
+ * ("luiz" × "luis"); ll→l e ph→f já vêm da grafia de fala. k→c fica de fora na liberação.
+ */
+function chavePrimeiro(palavra: string): string {
+  return palavra.replace(/th/g, 't').replace(/z$/, 's');
+}
+
+/**
+ * O nome dito é o mesmo do cadastro? Primeiro nome com a mesma chave (fonética leve) E:
+ * - último nome com a mesma chave, ou a uma letra quando os dois têm 6 letras ou mais e a mesma
+ *   inicial ("rufino" × "rufini"); ou
+ * - (N1) o nome mais curto tem 2+ palavras e TODAS as outras palavras dele aparecem no mais longo,
+ *   com a mesma tolerância ("Vinicius Vilela" × "Vinicius Vilela Rufini", "Maria de Fátima" ×
+ *   "Maria de Fátima Souza").
  * Nome de uma palavra só bate com nome de uma palavra só. Vazio nunca bate.
  */
 export function nomesBatem(a: string, b: string): boolean {
-  const x = chaveDoNome(a).split(' ').filter(Boolean);
-  const y = chaveDoNome(b).split(' ').filter(Boolean);
-  if (!x.length || x.length !== y.length || x[0] !== y[0]) return false;
-  if (x.length === 1) return true;
-  const [ux, uy] = [x[1], y[1]];
-  if (ux === uy) return true;
-  return sobrenomesParecidos(ux, uy);
+  const x = palavrasDoNome(a);
+  const y = palavrasDoNome(b);
+  if (!x.length || !y.length || chavePrimeiro(x[0]) !== chavePrimeiro(y[0])) return false;
+  if (x.length === 1 || y.length === 1) return x.length === y.length;
+  if (sobrenomesParecidos(x[x.length - 1], y[y.length - 1])) return true;
+  const [curto, longo] = x.length <= y.length ? [x, y] : [y, x];
+  const restoLongo = longo.slice(1);
+  return curto.slice(1).every((p) => restoLongo.some((q) => sobrenomesParecidos(p, q)));
 }
 
 /** Uma letra de diferença, só com 6+ letras nos dois e a mesma primeira letra (I2). */
@@ -69,8 +82,9 @@ function sobrenomesParecidos(a: string, b: string): boolean {
   return Math.min(a.length, b.length) >= SOBRENOME_TOLERANTE_MIN && a[0] === b[0] && distancia(a, b, 1) <= 1;
 }
 
-/** Só o primeiro nome, com a mesma chave (sem acento, grafia de fala). Vazio nunca bate. */
+/** Só o primeiro nome, com a mesma chave (sem acento, grafia de fala, fonética leve). Vazio nunca bate. */
 export function primeirosNomesBatem(a: string, b: string): boolean {
   const x = palavrasDoNome(a)[0];
-  return !!x && x === palavrasDoNome(b)[0];
+  const y = palavrasDoNome(b)[0];
+  return !!x && !!y && chavePrimeiro(x) === chavePrimeiro(y);
 }

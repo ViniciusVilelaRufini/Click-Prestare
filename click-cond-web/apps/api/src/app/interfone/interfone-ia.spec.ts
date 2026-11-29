@@ -550,6 +550,21 @@ describe('portaria virtual — documento dito: revisão da identificação (leva
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rocha', documento: CPF_VINICIUS, documento_tipo: 'rg' })).resolves.toEqual({ esperado: 'convite' });
   });
 
+  it('D1: documento por extenso vira algarismos (identifica e é o que fica no pedido); letra que sobra → documento_invalido', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    const id = await chamada(m);
+    const falado = 'cinco dois nove ponto nove oito dois ponto dois quatro sete traço dois cinco';
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rocha', documento: falado, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'convite' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rocha', documento: 'quatrocentos e cinquenta e três' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'visita', documento: 'cinco dois nove PONTO 982', documento_tipo: 'rg' })).resolves.toEqual({ ok: true, estado: 'pendente' });
+    expect(pedidosDa(m, id)[0].documento).toBe('529982');
+    const id2 = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id2, { nome: 'Vinicius Rufini', tipo: 'visita', documento: '453PONTO466TRACO52' })).resolves.toEqual({ ok: false, motivo: 'documento_invalido' });
+    expect(pedidosDa(m, id2)).toHaveLength(0);
+  });
+
   it('A3: documento sem documento_tipo só identifica com 5 ou mais caracteres', async () => {
     const m = montar();
     comConviteDoVinicius(m, { doc: '1234' });

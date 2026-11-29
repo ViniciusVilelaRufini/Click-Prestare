@@ -1,5 +1,6 @@
 import { cpfValido, erroDocumento, somenteDigitos } from '../common/documento.util';
 import { PessoasService } from '../pessoas/pessoas.service';
+import { textoSimples } from './unidade-falada';
 
 /**
  * Documento DITO à portaria virtual (a IA transcreve o que ouviu). Nunca volta para a IA nem para o
@@ -44,4 +45,55 @@ export function cpfDitoInvalido(doc: unknown, tipo: unknown): boolean {
   const digitos = somenteDigitos(doc);
   if (tipo === 'rg') return digitos.length === 11 && !cpfValido(digitos);
   return !cpfValido(digitos);
+}
+
+/** Algarismos ditos por extenso (sem acento). "meia" = 6, como se fala em telefone e documento. */
+const DIGITO_FALADO: Readonly<Record<string, string>> = {
+  zero: '0', um: '1', uma: '1', dois: '2', duas: '2', tres: '3', quatro: '4',
+  cinco: '5', seis: '6', meia: '6', sete: '7', oito: '8', nove: '9',
+};
+/** Palavras que a IA escreve entre os números e não são o documento. */
+const IGNORADAS = new Set(['ponto', 'traco', 'hifen', 'barra', 'cpf', 'rg', 'cnh']);
+/** Sigla do estado no começo do RG ("MG-12.345.678"). */
+const UFS = new Set('ac al ap am ba ce df es go ma mt ms mg pa pb pr pe pi rj rn rs ro rr sc sp se to'.split(' '));
+/** Já em algarismos: sigla do estado opcional, dígitos com pontuação e o X final do RG. */
+const JA_EM_ALGARISMOS = /^(?:([a-z]{2})[\s.\-]*)?[\d\s.\-\/,]*\d[\s.\-]*x?$/i;
+
+/**
+ * Leva 2, D1 (auditoria): o documento como a IA escreveu o que ouviu, em algarismos. "quatro cinco
+ * três ponto…" → "453…"; "xis"/"x" → X, só no fim (dígito do RG); "ponto", "traço", "hífen",
+ * "barra" e espaços somem; a sigla do estado no começo fica. Letra que sobrar (número por extenso
+ * composto, "quatrocentos", palavra solta) → `invalido`: a IA pergunta de novo. Já em algarismos
+ * (com pontuação) volta como veio. Vazio → `{ texto: null, invalido: false }`.
+ */
+export function documentoFalado(v: unknown): { texto: string | null; invalido: boolean } {
+  const bruto = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
+  if (!bruto) return { texto: null, invalido: false };
+  const ja = JA_EM_ALGARISMOS.exec(bruto);
+  if (ja && (!ja[1] || UFS.has(ja[1].toLowerCase()))) return { texto: bruto, invalido: false };
+  const ruim = { texto: null, invalido: true };
+  let uf = '';
+  let digitos = '';
+  let x = false;
+  const tokens = textoSimples(bruto).split(' ').filter(Boolean);
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+    if (IGNORADAS.has(t)) continue;
+    if (x) return ruim; // nada depois do X
+    const colado = /^([a-z]{2})(\d+)(x?)$/.exec(t);
+    if (!digitos && !uf && UFS.has(t)) uf = t.toUpperCase();
+    else if (!digitos && !uf && colado && UFS.has(colado[1])) {
+      uf = colado[1].toUpperCase();
+      digitos = colado[2];
+      x = !!colado[3];
+    } else if (DIGITO_FALADO[t]) digitos += DIGITO_FALADO[t];
+    else if (/^\d+$/.test(t)) digitos += t;
+    else if (/^\d+x$/.test(t)) {
+      digitos += t.slice(0, -1);
+      x = true;
+    } else if (t === 'x' || t === 'xis') x = true;
+    else return ruim;
+  }
+  if (!digitos) return ruim;
+  return { texto: `${uf}${digitos}${x ? 'X' : ''}`, invalido: false };
 }

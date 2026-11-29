@@ -10,7 +10,7 @@ import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
 import { nomesBatem, primeirosNomesBatem } from './nome-falado';
-import { cpfDitoInvalido, documentoQueIdentifica } from './documento-falado';
+import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
 import { iaAtende } from './ia-portao';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
@@ -369,11 +369,12 @@ export class InterfoneIaService {
    */
   async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown): Promise<RespostaEsperado> {
     const n = textoObrigatorio(nome, 'nome');
-    const doc = textoOpcional(documento);
+    const falado = documentoFalado(textoOpcional(documento));
+    const doc = falado.texto;
     const c = await this.naIa(id);
     // documento_invalido gasta a vez (leva 2, A5): depois de 3, a IA segue sem documento.
     this.contar(c.id, 'esperado');
-    if (cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
+    if (falado.invalido || cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
     if (!c.id_apartamento) return { esperado: 'nao' };
     const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
     if (conviteBate(lista, n, doc, documentoTipo)) return { esperado: 'convite' };
@@ -400,10 +401,12 @@ export class InterfoneIaService {
     const nome = textoObrigatorio(b?.nome, 'nome');
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
-    const documento = textoOpcional(b?.documento);
+    // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.
+    const falado = documentoFalado(textoOpcional(b?.documento));
+    const documento = falado.texto;
     const c = await this.naIa(id);
-    // Disse CPF e o anotado não é um CPF: a IA pergunta de novo (nenhum pedido sai).
-    if (cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
+    // Letra que sobrou, ou disse CPF e o anotado não é um CPF: a IA pergunta de novo (nenhum pedido sai).
+    if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };

@@ -218,6 +218,12 @@ test('prompt: pergunta se o documento é CPF ou RG, repete o CPF em grupos (trê
   assert.match(p, /documento_tipo/);
 });
 
+test('prompt: documento só com algarismos (e X no fim do RG) — leva 2, D1', () => {
+  const p = montarPrompt({ condominio: 'X', tipo: 'facial_portaria', motivo: 'portaria' });
+  assert.match(p, /só com algarismos/i);
+  assert.match(p, /X no fim/);
+});
+
 test('prompt: documento_invalido → pede para repetir devagar', () => {
   const p = montarPrompt(ctx());
   assert.match(p, /documento_invalido/);
