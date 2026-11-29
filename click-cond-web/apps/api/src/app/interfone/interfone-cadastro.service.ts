@@ -151,7 +151,7 @@ export class InterfoneCadastroService {
     const comDocumento = documento
       ? await this.prisma.pessoas.findMany({ where: { id_condominio: p.id_condominio, doc_identificacao: documento }, take: 2 })
       : [];
-    let pessoa = comDocumento[0] ?? null;
+    let pessoa: (typeof comDocumento)[number] | null = comDocumento[0] ?? null;
     // Bancada 29/11 (tarde, pedido 7): o CPF certo e os sobrenomes certos, mas o primeiro nome mal
     // ouvido ("nisio" × "Vinicius") criava uma Pessoa duplicada. Com um CPF válido que acha
     // exatamente uma Pessoa do condomínio e os sobrenomes batendo, é ela.
