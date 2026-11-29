@@ -136,6 +136,22 @@ export interface UnidadeFalada {
 
 const ARTIGOS = new Set(['a', 'o', 'e']);
 
+/**
+ * Letra do bloco dita pelo nome (leva 2, G), já sem acento: "bê" → b, "dê" → d, "agá" → h. Só vale
+ * logo depois de bloco/torre/prédio e quando o que vem depois é o fim, um número ou "apartamento"
+ * ("bloco de cima": "de" é preposição e não vira D).
+ */
+const LETRA_FALADA: Readonly<Record<string, string>> = {
+  a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', efe: 'f', ge: 'g', aga: 'h', i: 'i', jota: 'j',
+};
+
+function letraDoBloco(t: string[], i: number): string {
+  const p = t[i];
+  if (!Object.hasOwn(LETRA_FALADA, p)) return p;
+  const depois = t[i + 1];
+  return depois === undefined || /\d/.test(depois) || PALAVRAS_APTO.has(depois) ? LETRA_FALADA[p] : p;
+}
+
 export function lerUnidadeFalada(texto: string): UnidadeFalada {
   // Letras soltas em maiúscula no texto original ("A 106"): bloco, mesmo sendo "a".
   const maiusculas = new Set(
@@ -152,7 +168,7 @@ export function lerUnidadeFalada(texto: string): UnidadeFalada {
   let bloco: string | null = null;
   for (let i = 0; i < t.length; i++) {
     if (PALAVRAS_BLOCO.has(t[i]) && i + 1 < t.length && !PALAVRAS_APTO.has(t[i + 1]) && bloco === null) {
-      bloco = t[i + 1];
+      bloco = letraDoBloco(t, i + 1);
       usados.add(i).add(i + 1);
       i++;
     } else if (PALAVRAS_APTO.has(t[i]) && i + 1 < t.length && /\d/.test(t[i + 1])) {
@@ -224,8 +240,9 @@ export function acharUnidade(texto: string, aptos: AptoDoCondominio[]): UnidadeA
     if (doBloco.length) return { tipo: 'achou', apto: doBloco[0] };
   }
   const blocos = new Set(ordenados.map((a) => normalizarBloco(a.bloco)));
-  // Um bloco só (ou condomínio sem blocos): é essa unidade, a não ser que a pessoa tenha dito outro bloco.
-  if (blocos.size === 1 && !(f.bloco && [...blocos][0])) return { tipo: 'achou', apto: ordenados[0] };
+  // Um bloco só (ou condomínio sem blocos): é essa unidade, mesmo que a letra dita não feche (leva 2,
+  // G: a letra é a parte que o reconhecimento de fala mais erra; a IA confirma pelo rótulo).
+  if (blocos.size === 1) return { tipo: 'achou', apto: ordenados[0] };
   const rotulos = rotulosDosBlocos(ordenados);
   return rotulos.length ? { tipo: 'ambiguo', blocos: rotulos } : { tipo: 'nao' };
 }
