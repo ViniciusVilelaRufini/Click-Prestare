@@ -1,7 +1,8 @@
-// Ponta UDP do externalMedia do Asterisk (slin16, RTP, connection_type
-// client): o Asterisk manda o áudio do canal para 127.0.0.1:<porta> e nós
-// respondemos para o endereço de onde os pacotes vieram (RTP simétrico),
-// com o mesmo payload type, em quadros de 20 ms cadenciados pelo relógio.
+// Ponta UDP do externalMedia do Asterisk (RTP, connection_type client): o
+// Asterisk manda o áudio do canal para 127.0.0.1:<porta> e nós respondemos
+// para o endereço de onde os pacotes vieram (RTP simétrico), em quadros de
+// 20 ms cadenciados pelo relógio. Padrão PCMU (ulaw, payload 0): em slin16
+// (payload dinâmico) o Asterisk descartava o que voltava (bancada de 28/11).
 import nodeDgram from 'node:dgram';
 import { randomInt } from 'node:crypto';
 import { lerRtp, montarRtp, trocarBytes16, QUADRO_BYTES, QUADRO_MS } from './rtp.js';
@@ -29,8 +30,9 @@ export async function abrirMidiaExterna({
   relogio = Date.now,
   agendar = (fn, ms) => setTimeout(fn, ms),
   log = console,
-  // 'ulaw' (PCMU 8 kHz, payload 0) ou 'slin16' (L16 16 kHz, payload dinâmico). O motor sempre vê PCM 16 kHz LE.
-  formato = 'slin16',
+  // 'ulaw' (PCMU 8 kHz, payload 0; o de produção) ou 'slin16' (L16 16 kHz, payload dinâmico: o Asterisk
+  // descarta o que volta). O motor sempre vê PCM 16 kHz LE.
+  formato = 'ulaw',
   // Meio-duplex contra eco: enquanto a IA fala e por este tempo depois, o motor recebe silêncio no lugar
   // do microfone do facial (bancada 28/11: a IA ouvia a própria voz, se interrompia e respondia ao eco).
   // 0 desliga.
@@ -52,7 +54,9 @@ export async function abrirMidiaExterna({
   const porta = socket.address().port;
 
   let remoto = null; // { address, port } aprendido dos pacotes do Asterisk
-  let pt = ulaw ? 0 : 118; // trocado pelo pt recebido
+  // Payload da voz: 0 fixo em ulaw; em slin16 (dinâmico), o do primeiro pacote. Pacote de outro payload
+  // (ruído de conforto 13, DTMF 101...) é descartado: não vira áudio ao motor nem muda o pt do que enviamos.
+  let pt = ulaw ? 0 : null;
   let aoAudioFn = null;
   let ultimaFala = null;
   let fechado = false;
@@ -66,13 +70,15 @@ export async function abrirMidiaExterna({
   let ts = randomInt(0, 2 ** 32 - 1);
   let enviouAnterior = false;
   let ultimoEnvio = null; // relógio do último quadro de voz enviado ao Asterisk
+  let enviados = 0; // quadros de voz que saíram para o Asterisk (vigia de mídia do agente)
 
   socket.on('message', (msg, rinfo) => {
     if (fechado) return;
     const p = lerRtp(msg);
     if (!p) return;
     remoto = { address: rinfo.address, port: rinfo.port };
-    pt = p.pt;
+    if (pt == null) pt = p.pt;
+    if (p.pt !== pt) return;
     let pcm = ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
     const iaFalando = silencioAposFalaMs > 0 && (fila.length > 0 || resto.length > 0
       || (ultimoEnvio != null && relogio() - ultimoEnvio < silencioAposFalaMs));
@@ -111,11 +117,12 @@ export async function abrirMidiaExterna({
       return;
     }
     seq = (seq + 1) & 0xffff;
-    const pacote = montarRtp({ pt, seq, ts, ssrc, carga, marcador: !enviouAnterior });
+    const pacote = montarRtp({ pt: pt ?? 118, seq, ts, ssrc, carga, marcador: !enviouAnterior });
     enviouAnterior = true;
     ultimoEnvio = relogio();
     try {
       socket.send(pacote, remoto.port, remoto.address);
+      enviados += 1;
     } catch (e) {
       log.warn(`[ia-midia] envio falhou: ${e.message}`);
     }
@@ -162,6 +169,7 @@ export async function abrirMidiaExterna({
     formato,
     filaMs: () => fila.length * QUADRO_MS + resto.length / BYTES_POR_MS,
     ultimaFalaEm: () => ultimaFala,
+    quadrosEnviados: () => enviados,
 
     async fechar() {
       if (fechado) return;

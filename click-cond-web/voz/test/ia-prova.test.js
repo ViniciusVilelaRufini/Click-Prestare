@@ -76,6 +76,7 @@ function motorFalso(modelo) {
 function midiaFalsa() {
   const m = {
     porta: 41234,
+    formato: 'ulaw',
     tocados: [],
     limpezas: 0,
     fechada: 0,
@@ -110,7 +111,7 @@ function montar({ env = ENV_PROVA, motorFalha = null } = {}) {
   const conf = lerProva(cfg);
   let servico = null;
   const prova = conf && criarProva({
-    esperarAck: async () => { ari.ops.push(['esperarAck']); },
+    esperarAck: async (ms) => { ari.ops.push(['esperarAck', ms]); },
     ...conf,
     ari,
     motorPara: (modelo) => {
@@ -179,16 +180,18 @@ test('conta fora da lista ou número fora da lista seguem para a API', async () 
   }
 });
 
-test('conta e número da lista: atende, externalMedia slin16, ponte com os dois, motor do modelo do número, sem API', async () => {
+test('conta e número da lista: atende, externalMedia ulaw, ponte com os dois, motor do modelo do número, sem API', async () => {
   const t = await atendida('fac-12', '9991');
   assert.equal(t.api.chamadas.length, 0, 'nunca chama api.novaChamada');
   assert.deepEqual(t.ari.de('answer'), [['answer', 'fac1']]);
-  // Só junta a IA depois do ACK do facial: answer → espera → externalMedia (bancada de 28/11).
-  const ordem = t.ari.ops.map((o) => o[0]).filter((n) => ['answer', 'esperarAck', 'midiaExterna'].includes(n));
-  assert.deepEqual(ordem, ['answer', 'esperarAck', 'midiaExterna', 'midiaExterna']);
+  // O facial só entra na ponte 600 ms depois do answer (o ACK dele chega nesse meio-tempo; bancada de 28/11);
+  // a espera é contada do answer e corre enquanto os canais da IA nascem.
+  const ordem = t.ari.ops.map((o) => o[0]).filter((n) => ['answer', 'esperarAck', 'midiaExterna', 'adicionarNaPonte'].includes(n));
+  assert.deepEqual(ordem, ['answer', 'midiaExterna', 'midiaExterna', 'adicionarNaPonte', 'esperarAck', 'adicionarNaPonte']);
+  assert.deepEqual(t.ari.de('esperarAck'), [['esperarAck', 600]], 'relógio parado: falta a espera inteira');
   assert.deepEqual(t.ari.de('midiaExterna'), [
-    ['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'slin16' }],
-    ['midiaExterna', { canal: 'prestare-ia-ralo-abc', host: t.ari.de('midiaExterna')[1][1].host, formato: 'slin16' }],
+    ['midiaExterna', { canal: 'prestare-ia-prova-abc', host: '127.0.0.1:41234', formato: 'ulaw' }],
+    ['midiaExterna', { canal: 'prestare-ia-ralo-abc', host: t.ari.de('midiaExterna')[1][1].host, formato: 'ulaw' }],
   ]);
   // Ponte nasce com a IA e o canal mudo; o facial entra por último (nunca numa ponte direta de 2 só-áudio).
   assert.deepEqual(t.ari.de('adicionarNaPonte'), [
@@ -249,6 +252,10 @@ test('visitante desliga: motor encerrado, mídia fechada, canal IA derrubado', a
   assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-prova-abc'));
   assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-ralo-abc'), 'canal mudo de apoio também cai');
   assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
+  // A ponte é desfeita antes de qualquer canal cair: o facial nunca fica numa ponte de 2 com um canal só de áudio.
+  const destruir = t.ari.ops.findIndex((o) => o[0] === 'destruirPonte');
+  const primeiroHangup = t.ari.ops.findIndex((o) => o[0] === 'hangup');
+  assert.ok(destruir >= 0 && destruir < primeiroHangup, 'destruirPonte antes dos hangups');
   assert.equal(t.prova.ativas(), 0);
   assert.equal(t.temporizador.ativos.size, 0, 'teto de 180 s cancelado');
   // StasisEnd tardio do canal da IA: sem dono e sem efeito.
@@ -376,4 +383,23 @@ test('queda da ARI durante a prova (sem StasisEnd, comandos falhando): o teto en
   t.ari.fim('prestare-ia-prova-abc');
   await t.servico.ocioso();
   assert.equal(t.motores[0].encerrado, 1);
+});
+
+test('visitante desliga durante o externalMedia e o pedido depois falha: o canal que pode ter nascido é derrubado', async () => {
+  const t = montar();
+  let falhar;
+  t.ari.midiaExterna = async (o) => {
+    t.ari.ops.push(['midiaExterna', o]);
+    await new Promise((_r, rej) => { falhar = rej; });
+  };
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '9990']);
+  await tick();
+  await tick();
+  t.ari.fim('fac1'); // encerrar roda com o canal da IA ainda pendente
+  await tick();
+  falhar(new Error('timeout da ARI')); // a resposta se perdeu: o canal pode existir
+  await t.servico.ocioso();
+  for (let i = 0; i < 5; i += 1) await tick();
+  assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-prova-abc'), 'derrubado na rodada do catch');
+  assert.equal(t.prova.ativas(), 0);
 });

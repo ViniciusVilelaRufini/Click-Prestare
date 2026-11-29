@@ -51,6 +51,7 @@ function midiaFalsa(relogio) {
   let filaAte = 0;
   const m = {
     porta: 41000,
+    formato: 'ulaw',
     fechada: 0,
     aoAudio() {},
     tocar(pcm) { filaAte = Math.max(relogio(), filaAte) + pcm.length / 32; },
@@ -172,12 +173,13 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
   return { tempo, ari, api, log, motores, midias, servico, sessoesAbertas, token };
 }
 
-/** Facial disca, o toque esgota e a API manda para a IA. */
+/** Facial disca, o toque esgota, a API manda para a IA e o facial entra na ponte (600 ms depois do answer). */
 async function ateIa(t, { canal = 'fac1' } = {}) {
   t.ari.iniciar(canal, ['facial', 'fac-12', '106']);
   await assentar();
   await t.tempo.avancar(30_000);
   await assentar();
+  await t.tempo.avancar(1000);
 }
 
 const encerradas = (api) => api.eventos().filter((e) => e.evento === 'encerrada');
@@ -187,10 +189,18 @@ test('fluxo completo: toque esgota → ia → visitante conversa → encerrar �
   await ateIa(t);
   assert.deepEqual(t.api.eventos()[0], { evento: 'toque_esgotado' });
   assert.equal(t.motores.length, 1, 'abriu o motor');
-  assert.equal(t.sessoesAbertas(), 3);
+  assert.equal(t.sessoesAbertas(), 4, 'motor, mídias da IA e do canal mudo, sessão');
   assert.equal(t.servico.ativasIa(), 1);
   assert.ok(t.ari.de('answer').some((o) => o[1] === 'fac1'), 'atendeu o facial');
-  assert.deepEqual(t.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'prestare-ia-u1']]]);
+  // Nunca a ponte de 2 com o facial (bancada de 28/11): IA e canal mudo primeiro, o facial por último.
+  assert.deepEqual(t.ari.de('adicionarNaPonte'), [
+    ['adicionarNaPonte', 'p1', ['prestare-ia-u1', 'prestare-ia-ralo-u2']],
+    ['adicionarNaPonte', 'p1', ['fac1']],
+  ]);
+  assert.deepEqual(t.ari.de('definirVideo'), [['definirVideo', 'p1', 'fac1']]);
+  // O facial só entrou 600 ms depois do answer.
+  const answer = t.ari.ops.findIndex((o) => o[0] === 'answer' && o[1] === 'fac1');
+  assert.ok(answer < t.ari.ops.findIndex((o) => o[0] === 'adicionarNaPonte' && o[2][0] === 'fac1'));
 
   const m = t.motores[0];
   m.falarIa('Portaria virtual Prestare. Boa tarde!', 2000);
@@ -213,6 +223,10 @@ test('fluxo completo: toque esgota → ia → visitante conversa → encerrar �
   assert.equal(t.servico.ativas(), 0);
   assert.ok(t.ari.desligados().includes('fac1'));
   assert.ok(t.ari.desligados().includes('prestare-ia-u1'));
+  assert.ok(t.ari.desligados().includes('prestare-ia-ralo-u2'));
+  // Saída: o facial sai da ponte antes de a IA e o canal mudo caírem; o serviço desfaz a ponte vazia.
+  const tirar = t.ari.ops.findIndex((o) => o[0] === 'removerDaPonte' && o[2][0] === 'fac1');
+  assert.ok(tirar >= 0 && tirar < t.ari.ops.findIndex((o) => o[0] === 'hangup' && o[1] === 'prestare-ia-u1'));
   assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
   assert.equal(t.ari.de('enviarDtmf').length, 0, 'a IA não abre o portão');
   assert.equal(t.ari.de('tocar').filter((o) => /indisponivel|ninguem/.test(o[2])).length, 0);
@@ -355,7 +369,13 @@ test('chamar morador → morador entra → IA sai da ponte, facial e morador seg
 
   m.falarIa('Está aqui o Carlos, entregador. Até logo!', 2000);
   await t.tempo.avancar(4000);
-  assert.deepEqual(t.ari.de('removerDaPonte'), [['removerDaPonte', 'p1', ['prestare-ia-u1']]]);
+  // Ordem da saída com morador: o morador já entrou (4 na ponte); IA e canal mudo saem juntos; o facial
+  // fica numa ponte de 2 só com o morador.
+  const morador = t.ari.ops.findIndex((o) => o[0] === 'adicionarNaPonte' && o[2][0] === 'app1');
+  const saida = t.ari.ops.findIndex((o) => o[0] === 'removerDaPonte');
+  assert.ok(morador >= 0 && saida > morador, 'o morador entra antes de a IA sair');
+  assert.deepEqual(t.ari.de('removerDaPonte'), [['removerDaPonte', 'p1', ['prestare-ia-u1', 'prestare-ia-ralo-u2']]]);
+  assert.ok(t.ari.desligados().includes('prestare-ia-ralo-u2'));
   assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'morador');
   assert.equal(t.sessoesAbertas(), 0, 'a IA saiu');
   assert.ok(!t.ari.desligados().includes('fac1'), 'facial segue');
@@ -379,7 +399,9 @@ test('morador chamado não atende: aviso à IA e evento ia_toque_esgotado; depoi
   await ateIa(t);
   const m = t.motores[0];
   await m.chamarFerramenta('chamar_morador', {});
-  await t.tempo.avancar(30_000);
+  await t.tempo.avancar(34_000);
+  assert.ok(!m.textos.includes('[sistema] O morador não atendeu.'), 'folga de 5 s depois do toque');
+  await t.tempo.avancar(1_000);
   assert.ok(m.textos.includes('[sistema] O morador não atendeu.'));
   assert.ok(t.api.eventos().some((e) => e.evento === 'ia_toque_esgotado'));
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
@@ -431,10 +453,21 @@ test('ARI reconecta sem o canal da IA (facial vivo) → agente encerra com erro 
   assert.equal(t.sessoesAbertas(), 0);
 });
 
+test('ARI reconecta sem o canal mudo de apoio (facial e IA vivos) → agente encerra com erro', async () => {
+  const t = montar();
+  await ateIa(t);
+  assert.equal(t.servico.conferirCanais(new Set(['fac1', 'prestare-ia-u1'])), 1);
+  await t.tempo.avancar(5000);
+  await t.servico.ocioso();
+  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'erro');
+  assert.equal(encerradas(t.api)[0].resultado, 'nao_atendida');
+  assert.equal(t.sessoesAbertas(), 0);
+});
+
 test('ARI reconecta com todos os canais: a IA segue', async () => {
   const t = montar();
   await ateIa(t);
-  assert.equal(t.servico.conferirCanais(new Set(['fac1', 'prestare-ia-u1'])), 0);
+  assert.equal(t.servico.conferirCanais(new Set(['fac1', 'prestare-ia-u1', 'prestare-ia-ralo-u2'])), 0);
   assert.equal(t.servico.ativasIa(), 1);
   t.ari.fim('fac1');
   await t.tempo.avancar(1000);
@@ -457,6 +490,24 @@ test('StasisStart do canal IA não derruba nada; StasisEnd dele encerra o agente
   assert.equal(encerradas(t.api)[0].resultado, 'nao_atendida');
   assert.equal(t.sessoesAbertas(), 0);
   assert.ok(t.ari.desligados().includes('fac1'));
+});
+
+test('saída por erro: o som de indisponível toca com o facial fora da ponte e o canal mudo derrubado', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.motores[0].falhar(new Error('ModelStreamErrorException'));
+  await t.tempo.avancar(5000);
+  await t.servico.ocioso();
+  const ops = t.ari.ops;
+  const tirar = ops.findIndex((o) => o[0] === 'removerDaPonte' && o[2][0] === 'fac1');
+  const som = ops.findIndex((o) => o[0] === 'tocar' && /indisponivel/.test(o[2]));
+  const ralo = ops.findIndex((o) => o[0] === 'hangup' && o[1] === 'prestare-ia-ralo-u2');
+  const ia = ops.findIndex((o) => o[0] === 'hangup' && o[1] === 'prestare-ia-u1');
+  assert.ok(tirar >= 0, 'o facial sai da ponte');
+  assert.ok(ralo > tirar && ia > tirar, 'IA e canal mudo só caem com o facial fora da ponte');
+  assert.ok(som > tirar && som > ralo && som > ia, 'o som toca no facial já fora da ponte');
+  assert.equal(encerradas(t.api)[0].resultado, 'nao_atendida');
+  assert.equal(t.sessoesAbertas(), 0);
 });
 
 test('dtmf em ia vai ao facial', async () => {
@@ -495,6 +546,8 @@ test('controle: forcarIa leva a chamada para a IA; avisoIa chega ao agente', asy
   assert.equal(t.servico.forcarIa(77), true);
   await t.tempo.avancar(100);
   assert.equal(t.motores.length, 1);
+  assert.equal(t.servico.avisoIa(77, 'x'), false, 'o agente ainda abre (o facial entra 600 ms depois do answer)');
+  await t.tempo.avancar(900);
   assert.equal(t.servico.avisoIa(77, 'O morador autorizou e o portão foi aberto.'), true);
   assert.ok(t.motores[0].textos.includes('[sistema] O morador autorizou e o portão foi aberto.'));
   assert.equal(t.servico.avisoIa(99, 'x'), false);
@@ -568,4 +621,167 @@ test('estado ia na resposta da criação (sem os dados da chamada) também nasce
   await t.tempo.avancar(1000);
   await t.servico.ocioso();
   assert.equal(t.sessoesAbertas(), 0);
+});
+
+test('a espera do ACK conta do answer do facial: contexto lento da API não soma mais 600 ms', async () => {
+  const api = apiFalsa();
+  const t = montar({ api });
+  api.iaContexto = (id) => new Promise((r) => {
+    api.chamadas.push(['iaContexto', id]);
+    t.tempo.temporizador.agendar(() => r({ ...CONTEXTO }), 800); // a API leva 0,8 s
+  });
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '106']);
+  await assentar();
+  await t.tempo.avancar(30_000); // toque esgota, answer, iniciar_ia
+  await t.tempo.avancar(900); // contexto chegou aos 800 ms: o ACK (600 ms) já passou
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'p1', ['fac1']]);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('rede de segurança: canal prestare-ia-* sem dono que entra no Stasis é derrubado', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.ari.iniciar('prestare-ia-orfao', []);
+  await assentar();
+  assert.deepEqual(t.ari.de('hangup').filter((o) => o[1] === 'prestare-ia-orfao').length, 1);
+  assert.ok(t.log.linhas.some(([n, l]) => n === 'warn' && l.includes('prestare-ia-orfao')));
+  assert.equal(t.servico.ativasIa(), 1, 'a conversa em curso segue');
+  assert.equal(t.ari.de('hangup').filter((o) => o[1] === 'prestare-ia-u1').length, 0);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('depois da reconexão da ARI: canais prestare-ia-* do Stasis sem dono são derrubados, os da conversa ficam', async () => {
+  const t = montar();
+  await ateIa(t);
+  const n = await t.servico.derrubarCanaisIaOrfaos(['fac1', 'prestare-ia-u1', 'prestare-ia-ralo-u2', 'prestare-ia-velho', 'prestare-ia-ralo-velho']);
+  assert.equal(n, 2);
+  assert.deepEqual(t.ari.desligados().filter((c) => c.startsWith('prestare-ia-')).sort(), ['prestare-ia-ralo-velho', 'prestare-ia-velho']);
+  assert.equal(t.servico.ativasIa(), 1);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('motor que não abre em 6 s: som de indisponível, nao_atendida e a vaga da IA liberada', async () => {
+  const t = montar({ roteiro: { travarInicio: true }, maxSessoes: 1 });
+  await ateIa(t);
+  assert.equal(t.servico.ativasIa(), 1);
+  await t.tempo.avancar(6000);
+  await assentar();
+  assert.deepEqual(t.ari.de('tocar').at(-1), ['tocar', 'fac1', 'sound:prestare/portaria-virtual-indisponivel']);
+  assert.equal(encerradas(t.api)[0].resultado, 'nao_atendida');
+  assert.equal(t.servico.ativasIa(), 0, 'vaga liberada');
+  await t.servico.ocioso();
+  assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'erro');
+  assert.ok(t.log.linhas.some(([n, l]) => n === 'warn' && /não abriu em 6 s/.test(l)));
+});
+
+test('morador que toca em Atender no fim do toque entra (o INVITE chega dentro da folga de 5 s)', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {}); // toque de 30 s
+  await t.tempo.avancar(32_000); // tocou em Atender aos 29 s; o INVITE chegou aos 32 s
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.ok(!t.ari.de('hangup').some((o) => o[1] === 'app1'), 'não é recusado');
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'p1', ['app1']]);
+  assert.ok(!m.textos.includes('[sistema] O morador não atendeu.'));
+  assert.ok(!t.api.eventos().some((e) => e.evento === 'ia_toque_esgotado'));
+  t.ari.fim('app1');
+  await t.tempo.avancar(10_000);
+  await t.servico.ocioso();
+  assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
+});
+
+// ------------------------------------------- Rodada 1: morador × agente terminando (I-1)
+
+test('morador chamado cujo INVITE chega com o agente já terminando é recusado (o facial não fica sozinho)', async () => {
+  const t = montar({ roteiro: { travarEncerrar: true } });
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  m.falhar(new Error('stream caiu')); // erro: o agente encerra (motor travado segura o liberar ~3 s)
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.deepEqual(t.ari.de('hangup').find((o) => o[1] === 'app1'), ['hangup', 'app1', 'busy']);
+  assert.ok(!t.ari.de('adicionarNaPonte').some((o) => o[2][0] === 'app1'), 'o morador não entra numa ponte que o facial vai deixar');
+  assert.ok(!t.api.eventos().some((e) => e.evento === 'atendida'));
+  await t.tempo.avancar(5000);
+  await t.servico.ocioso();
+  assert.equal(encerradas(t.api)[0].resultado, 'nao_atendida');
+  assert.deepEqual(t.ari.de('tocar').at(-1), ['tocar', 'fac1', 'sound:prestare/portaria-virtual-indisponivel']);
+});
+
+test('morador aceito no mesmo instante em que o agente termina: o facial fica na ponte com ele', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  m.falhar(new Error('stream caiu')); // no mesmo tique da entrada
+  await t.tempo.avancar(5000);
+  await t.servico.ocioso();
+  assert.ok(!t.ari.de('removerDaPonte').some((o) => o[2].includes('fac1')), 'o facial nunca sai da ponte do morador');
+  assert.ok(!t.ari.desligados().includes('fac1'));
+  assert.ok(!t.ari.desligados().includes('app1'));
+  t.ari.fim('app1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
+});
+
+test('agente termina entre aceitar o morador e o ponte_adicionar: IA e canal mudo só caem com o morador na ponte', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  let soltarAnswer;
+  const answerOriginal = t.ari.answer;
+  t.ari.answer = async (c) => {
+    if (c === 'app1') await new Promise((r) => { soltarAnswer = r; }); // ICE/answer do morador demorando
+    return answerOriginal(c);
+  };
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.equal(typeof soltarAnswer, 'function', 'aceito; parado no answer, antes do ponte_adicionar');
+  m.falhar(new Error('stream caiu'));
+  await t.tempo.avancar(1000);
+  assert.ok(!t.ari.desligados().some((c) => c.startsWith('prestare-ia-')), 'espera o morador entrar');
+  soltarAnswer();
+  await t.tempo.avancar(1000);
+  const ops = t.ari.ops;
+  const morador = ops.findIndex((o) => o[0] === 'adicionarNaPonte' && o[2][0] === 'app1');
+  const hangups = ops.map((o, i) => (o[0] === 'hangup' && String(o[1]).startsWith('prestare-ia-') ? i : -1)).filter((i) => i >= 0);
+  assert.ok(morador >= 0);
+  assert.equal(hangups.length, 2);
+  assert.ok(hangups.every((i) => i > morador), 'facial nunca numa ponte de 2 com um canal só de áudio');
+  assert.ok(!ops.some((o) => o[0] === 'removerDaPonte' && o[2].includes('fac1')));
+  t.ari.fim('app1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('morador aceito mas o ponte_adicionar não acontece: IA e canal mudo caem no teto de 5 s', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.answer = async (c) => { if (c === 'app1') await new Promise(() => {}); };
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  m.falhar(new Error('stream caiu'));
+  await t.tempo.avancar(4000);
+  assert.ok(!t.ari.desligados().some((c) => c.startsWith('prestare-ia-')));
+  await t.tempo.avancar(2000);
+  assert.equal(t.ari.desligados().filter((c) => c.startsWith('prestare-ia-')).length, 2);
 });

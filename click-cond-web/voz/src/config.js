@@ -30,6 +30,8 @@ export function lerConfig(env) {
       sensibilidade: SENSIBILIDADES.has(texto(env.VOZ_IA_SENSIBILIDADE).toUpperCase())
         ? texto(env.VOZ_IA_SENSIBILIDADE).toUpperCase()
         : 'MEDIUM',
+      // Vigia de mídia (ia/vigia-midia.js): 'encerrar' (padrão), 'log' (só registra) ou 'desligado'.
+      vigia: ['log', 'desligado'].includes(texto(env.VOZ_IA_VIGIA).toLowerCase()) ? texto(env.VOZ_IA_VIGIA).toLowerCase() : 'encerrar',
       provaNumeros: texto(env.VOZ_IA_PROVA_NUMEROS),
       provaContas: texto(env.VOZ_IA_PROVA_CONTAS),
       precos: texto(env.VOZ_IA_PRECOS),

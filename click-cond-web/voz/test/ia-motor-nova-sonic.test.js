@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarMotorNovaSonic } from '../src/ia/motor-nova-sonic.js';
+import { criarMotorNovaSonic, aquecerCliente } from '../src/ia/motor-nova-sonic.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
 const tick = () => new Promise((r) => setImmediate(r));
@@ -34,8 +34,9 @@ function clienteFalso({ falharEnvio = null } = {}) {
     entradas: [],
     comandos: [],
     entradaTerminou: false,
-    async send(cmd) {
+    async send(cmd, opcoesEnvio) {
       c.comandos.push(cmd);
+      c.sinal = opcoesEnvio?.abortSignal ?? null;
       if (falharEnvio) throw falharEnvio;
       (async () => {
         for await (const parte of cmd.input.body) {
@@ -366,4 +367,60 @@ test('contentEnd TOOL libera o toolUse do mesmo contentId, não o mais antigo', 
   for (let i = 0; i < 4; i += 1) await tick();
   ids = blocosTool(cliente).map((e) => e.contentStart.toolResultInputConfiguration.toolUseId);
   assert.deepEqual(ids, ['tu-b', 'tu-a']);
+});
+
+// ------------------------------------------------ cliente único (index.js) e abort do stream
+
+test('cliente compartilhado: encerrar com a abertura pendente aborta o stream e não destrói o cliente', async () => {
+  const cliente = {
+    destruido: 0,
+    sinal: null,
+    send(cmd, op) {
+      cliente.sinal = op?.abortSignal ?? null;
+      (async () => { for await (const _ of cmd.input.body) { /* consome */ } })();
+      return new Promise((_r, rejeitar) => {
+        cliente.sinal?.addEventListener('abort', () => rejeitar(Object.assign(new Error('Request aborted'), { name: 'AbortError' })));
+      });
+    },
+    destroy() { cliente.destruido += 1; },
+  };
+  const motor = criarMotorNovaSonic({ regiao: 'us-east-1', modelo: 'm', cliente, uuid, log: silencio });
+  const { ev, op } = opcoes();
+  const abrindo = motor.iniciar(op);
+  await tick();
+  assert.ok(cliente.sinal, 'o send recebe um abortSignal');
+  assert.equal(cliente.sinal.aborted, false);
+  await motor.encerrar();
+  assert.equal(cliente.sinal.aborted, true, 'stream pendente abortado (a sessão HTTP/2 dele fecha)');
+  await assert.rejects(abrindo, /aborted/);
+  assert.equal(cliente.destruido, 0, 'o cliente é de todas as chamadas');
+  assert.deepEqual(ev.fim.map((f) => f.motivo), ['normal']);
+});
+
+test('fim da sessão aborta o stream (não fica pendurado no cliente compartilhado) sem aviso falso de queda', async () => {
+  const avisos = [];
+  const cliente = clienteFalso();
+  const motor = criarMotorNovaSonic({ regiao: 'us-east-1', modelo: 'm', cliente, uuid, log: { ...silencio, warn: (m) => avisos.push(m) } });
+  const { ev, op } = opcoes();
+  await motor.iniciar(op);
+  await tick();
+  assert.equal(cliente.sinal.aborted, false);
+  cliente.falhar(new Error('caiu'));
+  await tick();
+  await tick();
+  assert.equal(cliente.sinal.aborted, true);
+  assert.deepEqual(ev.fim.map((f) => f.motivo), ['erro']);
+  assert.equal(avisos.filter((a) => a.includes('stream caiu')).length, 1);
+});
+
+test('aquecerCliente resolve a credencial no boot e nunca lança', async () => {
+  let n = 0;
+  const ok = { config: { credentials: async () => { n += 1; return { accessKeyId: 'x' }; } } };
+  assert.equal(await aquecerCliente(ok, silencio), true);
+  assert.equal(n, 1);
+  const avisos = [];
+  const ruim = { config: { credentials: async () => { throw new Error('sem papel'); } } };
+  assert.equal(await aquecerCliente(ruim, { ...silencio, warn: (m) => avisos.push(m) }), false);
+  assert.ok(avisos.some((a) => a.includes('sem papel')));
+  assert.equal(await aquecerCliente({}, silencio), false);
 });

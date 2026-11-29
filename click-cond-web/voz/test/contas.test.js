@@ -176,3 +176,11 @@ test('portaria virtual: VOZ_IA_ATIVA desligada por padrão; VOZ_IA_MAX_SESSOES p
   assert.equal(lerConfig({ ...base, VOZ_IA_MAX_SESSOES: '4' }).ia.maxSessoes, 4);
   for (const v of ['0', '-2', 'x', '2.5']) assert.equal(lerConfig({ ...base, VOZ_IA_MAX_SESSOES: v }).ia.maxSessoes, 10, v);
 });
+
+test('portaria virtual: VOZ_IA_VIGIA padrão encerrar; log e desligado aceitos', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig(base).ia.vigia, 'encerrar');
+  assert.equal(lerConfig({ ...base, VOZ_IA_VIGIA: ' LOG ' }).ia.vigia, 'log');
+  assert.equal(lerConfig({ ...base, VOZ_IA_VIGIA: 'desligado' }).ia.vigia, 'desligado');
+  assert.equal(lerConfig({ ...base, VOZ_IA_VIGIA: 'talvez' }).ia.vigia, 'encerrar');
+});

@@ -6,6 +6,11 @@
 //   enviarTexto(texto)     bloco de texto do "usuário" (avisos [sistema])
 //   encerrar()             fecha a sessão (teto de 2 s)
 // Entrada e saída são eventos JSON; o áudio vai e volta em base64.
+//
+// Cliente: o index.js cria um só (criarClienteBedrock) e o passa a todas as sessões; a credencial é
+// resolvida no boot (aquecerCliente) e o cliente não é destruído no fim de uma sessão. O stream
+// bidirecional é event stream: o NodeHttp2Handler abre uma sessão HTTP/2 isolada para cada um (não
+// reaproveita a conexão entre chamadas), e o abort do stream fecha essa sessão.
 import { randomUUID } from 'node:crypto';
 import { BedrockRuntimeClient, InvokeModelWithBidirectionalStreamCommand } from '@aws-sdk/client-bedrock-runtime';
 import { NodeHttp2Handler } from '@smithy/node-http-handler';
@@ -14,6 +19,29 @@ const TAXA_HZ = 16000;
 const TETO_ENCERRAR_MS = 2000;
 const TETO_FERRAMENTA_MS = 8000; // ferramenta que não responde vira { erro: 'tempo_esgotado' }
 const INTERROMPIDO = /"interrupted"\s*:\s*true/;
+
+/** Cliente Bedrock (HTTP/2) para todas as sessões do processo. */
+export function criarClienteBedrock(regiao) {
+  return criarClientePadrao(regiao);
+}
+
+/**
+ * Resolve a credencial (papel da EC2 pelo IMDS) antes da primeira chamada; o SDK guarda e renova.
+ * Nunca lança: `false` se não deu (a primeira sessão tenta de novo sozinha).
+ */
+export async function aquecerCliente(cliente, log = console) {
+  const credencial = cliente?.config?.credentials;
+  if (typeof credencial !== 'function') return false;
+  const t0 = Date.now();
+  try {
+    await credencial();
+    log.info?.(`[ia-motor] credencial do Bedrock pronta em ${Date.now() - t0} ms`);
+    return true;
+  } catch (e) {
+    log.warn?.(`[ia-motor] credencial do Bedrock não resolvida: ${e.message}`);
+    return false;
+  }
+}
 
 function criarClientePadrao(regiao) {
   return new BedrockRuntimeClient({
@@ -86,6 +114,9 @@ export function criarMotorNovaSonic({
   let encerrando = null;
   let fimAvisado = false;
   let clienteProprio = null;
+  // Abort do stream: com o cliente compartilhado é o que fecha a sessão HTTP/2 deste stream (abertura
+  // pendente, ou o Bedrock que não fechou no teto do encerrar). Sem efeito depois que o stream acabou.
+  const abortar = new AbortController();
   const estagioPorConteudo = new Map(); // contentId -> generationStage
   const ultimoEstagio = {}; // papel -> generationStage do último contentStart de texto
   // toolUse ainda sem o contentEnd TOOL: o resultado só vai depois dele (como nos exemplos da AWS).
@@ -113,6 +144,7 @@ export function criarMotorNovaSonic({
   }
 
   function destruirCliente() {
+    abortar.abort();
     const c = clienteProprio;
     clienteProprio = null;
     if (c) {
@@ -231,7 +263,8 @@ export function criarMotorNovaSonic({
       }
       avisarFim('normal');
     } catch (e) {
-      if (estado === 'fechando') {
+      if (estado === 'fechando' || fimAvisado) {
+        // Encerrando, ou o fim já foi dado e o abort fechou o stream: não é queda.
         log.info(`[ia-motor] stream terminou ao encerrar: ${e.message}`);
         avisarFim('normal');
       } else {
@@ -301,12 +334,18 @@ export function criarMotorNovaSonic({
           clienteProprio = fabricaCliente(regiao);
           c = clienteProprio;
         }
-        abrindo = Promise.resolve(c.send(new InvokeModelWithBidirectionalStreamCommand({ modelId: modelo, body: entrada })));
+        abrindo = Promise.resolve(c.send(
+          new InvokeModelWithBidirectionalStreamCommand({ modelId: modelo, body: entrada }),
+          { abortSignal: abortar.signal },
+        ));
         resposta = await abrindo;
       } catch (e) {
-        // Falha na abertura: quem chamou trata pela rejeição (sem aoFim).
-        fimAvisado = true;
-        estado = 'fim';
+        // Falha na abertura: quem chamou trata pela rejeição (sem aoFim). Se foi o encerrar() que
+        // abortou a abertura pendente, o aoFim('normal') é dele.
+        if (estado !== 'fechando') {
+          fimAvisado = true;
+          estado = 'fim';
+        }
         entrada.fechar();
         destruirCliente();
         throw e;
