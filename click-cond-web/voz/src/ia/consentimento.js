@@ -18,9 +18,15 @@ function simples(v) {
 const SIM = /\b(sim|pode|autorizo|claro|uhum|aham|ahan|unhum)\b/;
 // "sem" conta como negação ("pode sem foto", "prefiro sem"); "não tem problema" fica falso (na dúvida).
 const NEGACAO = /\b(nao|nem|nunca|jamais|negativo|sem|deixa)\b/;
-/** A pergunta do rosto (a fala da IA): "autoriza/posso/pode … rosto/reconhecimento facial". */
-const PERGUNTA_ROSTO = /\b(autoriza|posso|pode)\b.*\b(rosto|reconhecimento facial)\b|\b(rosto|reconhecimento facial)\b.*\b(autoriza|posso|pode)\b/;
-const PERGUNTA_IDADE = /\b(18|dezoito) anos\b|\bmaior de idade\b/;
+/**
+ * A pergunta do rosto (a fala da IA) pela frase do prompt (PERGUNTA_ROSTO em prompt.js: "Você
+ * autoriza cadastrar o seu rosto no reconhecimento facial…"): "autoriza" + rosto/reconhecimento
+ * facial. Revisão final I3: "pode/posso + rosto" não basta — a orientação da foto ("pode aproximar
+ * o rosto da câmera?") não é a pergunta, e o "tá" dito a ela não pode rebaixar o sim já dado.
+ */
+const PERGUNTA_ROSTO = /\bautoriza\b.*\b(rosto|reconhecimento facial)\b/;
+/** A pergunta da idade pela frase do prompt (PERGUNTA_IDADE: "Você tem 18 anos ou mais?"). */
+const PERGUNTA_IDADE = /\btem (18|dezoito) anos\b|\b(18|dezoito) anos ou mais\b|\b(e|voce e) maior de idade$/;
 
 /** Sim claro: uma palavra de sim e nenhuma negação na mesma fala. */
 export function respostaSim(texto) {
@@ -49,13 +55,16 @@ export function idadeDita(texto) {
   return null;
 }
 
-/** Maioridade dita: número ≥ 18 ou "de maior" sem negação; número < 18 ou "menor" → falso. */
+/**
+ * Maioridade dita: número ≥ 18, "tenho"/"sou" ou "de maior" sem negação; número < 18 ou "menor" →
+ * falso. "Tenho." / "Sou maior." repetem o verbo da pergunta: em pt-BR é o sim natural (I3).
+ */
 function respostaMaior(texto) {
   const t = simples(texto);
   if (!t || NEGACAO.test(t) || /\bmenor\b/.test(t)) return false;
   const idade = idadeDita(t);
   if (idade != null) return idade >= 18;
-  return SIM.test(t) || /\bde maior\b|\bmaior de idade\b/.test(t);
+  return SIM.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b/.test(t);
 }
 
 /**

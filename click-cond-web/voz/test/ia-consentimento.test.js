@@ -89,3 +89,50 @@ test('a última pergunta vale (repetida depois de um "hã?")', () => {
 test('falso que o modelo mandou continua falso (nunca vira verdadeiro)', () => {
   assert.deepEqual(conferirConsentimento(conversa('sim', 'sim'), { consentimento_rosto: false }), { consentimento_rosto: false, maior_idade: false, prova: { rosto: null, idade: null } });
 });
+
+// Revisão final 29/11, I3.
+test('idade: "tenho", "tenho sim", "sou", "sou maior" e "já tenho" valem como sim; "não tenho" e "sou menor" não', () => {
+  for (const fala of ['Tenho.', 'tenho sim', 'sou', 'sou maior', 'já tenho', 'Tenho, tenho']) {
+    assert.equal(conferirConsentimento(conversa('sim', fala), { consentimento_rosto: true, maior_idade: true }).maior_idade, true, fala);
+  }
+  for (const fala of ['não tenho', 'sou menor', 'tenho dezessete anos', 'ainda não tenho']) {
+    assert.equal(conferirConsentimento(conversa('sim', fala), { consentimento_rosto: true, maior_idade: true }).maior_idade, false, fala);
+  }
+});
+
+test('as perguntas são reconhecidas pela frase do prompt (as de prompt.js casam)', async () => {
+  const p = await import('../src/ia/prompt.js');
+  const t = [
+    { papel: 'ia', texto: p.PERGUNTA_ROSTO },
+    { papel: 'visitante', texto: 'sim' },
+    { papel: 'ia', texto: p.PERGUNTA_IDADE },
+    { papel: 'visitante', texto: 'tenho' },
+  ];
+  assert.deepEqual(conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }).prova, { rosto: 'sim', idade: 'tenho' });
+});
+
+test('orientação da foto ("pode aproximar o rosto…?") não é a pergunta: o "tá" depois dela não rebaixa o sim já dado', () => {
+  for (const resposta of ['tá', 'uhum', 'pronto']) {
+    const t = conversa('sim', 'tenho', [
+      { papel: 'ia', texto: 'Pode aproximar o rosto da câmera, por favor?' },
+      { papel: 'visitante', texto: resposta },
+      { papel: 'ia', texto: 'Olhe de frente para a câmera, posso tirar a foto do seu rosto? Um instante.' },
+      { papel: 'visitante', texto: resposta },
+    ]);
+    assert.deepEqual(
+      conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }),
+      { consentimento_rosto: true, maior_idade: true, prova: { rosto: 'sim', idade: 'tenho' } },
+      resposta,
+    );
+  }
+});
+
+test('um "sim" a uma orientação da foto nunca vira consentimento sem a pergunta de verdade', () => {
+  const t = [
+    { papel: 'ia', texto: 'Pode olhar de frente para a câmera e aproximar o rosto?' },
+    { papel: 'visitante', texto: 'sim' },
+    { papel: 'ia', texto: 'Você é maior? Pode chegar o rosto mais perto?' },
+    { papel: 'visitante', texto: 'sim' },
+  ];
+  assert.equal(conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }).consentimento_rosto, false);
+});
