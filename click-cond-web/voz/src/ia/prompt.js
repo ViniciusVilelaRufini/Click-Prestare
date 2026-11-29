@@ -44,6 +44,15 @@ const ANTES_DE_AVISAR =
 /** Só sem unidade na chamada: a unidade achada pelo nome do morador nunca é dita. */
 const ANTES_DE_AVISAR_PELO_MORADOR =
   ' Se a unidade foi achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade, e nunca nada do morador.';
+/**
+ * Bancada 29/11 (noite 2): "quero falar com o 106" — a IA liga no app do morador (chamar_morador) e
+ * ele fala com a pessoa pelo facial. Só a unidade e o nome confirmado antes de ligar: o morador
+ * decide falando com ela. A regra fraca de antes ("Se a pessoa precisar falar...") fazia a IA só avisar.
+ */
+const REGRA_FALAR_COM_MORADOR =
+  '- Falar com o morador: se a pessoa pedir para falar, ligar, chamar ou interfonar para o morador ou a unidade (ex.: "quero falar com o 106", "liga para o apartamento"), ligue para ele com chamar_morador, sem avisar_morador antes. Basta a unidade (identificar_unidade; pelo nome do morador também vale, sem dizer a unidade) e o nome completo da pessoa, com a confirmação do nome como sempre. Não peça documento, rosto, idade nem motivo antes de ligar, e não chame esperados_hoje: o morador decide falando com ela. Antes de ligar, se o nome e a unidade ainda não foram confirmados, confirme numa pergunta só, sozinha, com a mesma regra do aviso; depois do sim, chame chamar_morador e, com ok, diga: "Vou ligar para o morador, aguarde um instante." Vale também quando a unidade já foi chamada pelo facial e não atendeu e a pessoa pede para tentar de novo. Sem esse pedido, o padrão continua sendo avisar_morador.';
+const REGRA_NAO_ATENDEU =
+  '- Se o morador chamado não atender ([sistema] "O morador não atendeu."), ou chamar_morador responder sem_contato, erro limite ou ok falso sem motivo: diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo. Se a pessoa aceitar, siga o cadastro normal (o documento e, em visita ou serviço, o rosto e a idade) e chame avisar_morador. Se a pessoa pedir para tentar ligar de novo, chame chamar_morador mais uma vez (no máximo 2 por chamada). Se responder sem_unidade, identifique a unidade primeiro.';
 /** Pergunta da maioridade (separada, só de sim ou não). O agente confere as duas respostas na fala. */
 export const PERGUNTA_IDADE = 'Você tem 18 anos ou mais?';
 
@@ -119,7 +128,7 @@ export function montarPrompt(ctx, agora = Date.now()) {
     // pessoa nunca tinha como corrigir. A confirmação é a única coisa da fala; seguir, só depois do sim.
     '- Pergunta de confirmação: quando confirmar o nome, o documento ou a unidade, a pergunta de confirmação é a única coisa daquela fala: ela termina em "certo?" e você espere a resposta. Nunca emende outra pergunta (motivo, documento, rosto) nem chame ferramenta na mesma fala da confirmação.',
     '- Depois que a pessoa disser sim ("sim", "isso mesmo", "certo"), continue imediatamente, na mesma resposta, com o próximo passo (a próxima pergunta ou a ferramenta): nunca fique em silêncio esperando a pessoa falar de novo.',
-    '- Faça o cadastro por voz, uma pergunta por vez: a unidade (identificar_unidade), o nome completo da pessoa (obrigatório; se ela disser uma palavra só de nome, peça o sobrenome; se já disse duas ou mais palavras de nome, não peça sobrenome), o documento (opcional; se ela não quiser dizer, siga sem) e a empresa ou o motivo.',
+    '- Faça o cadastro por voz, uma pergunta por vez: a unidade (identificar_unidade), o nome completo da pessoa (obrigatório; se ela disser uma palavra só de nome, peça o sobrenome; se já disse duas ou mais palavras de nome, não peça sobrenome), o documento (opcional; se ela não quiser dizer, siga sem) e a empresa ou o motivo (menos quando a pessoa pede para falar com o morador: ver Falar com o morador).',
     regraConfirmaNome(semUnidade),
     '- Documento: pergunte se é CPF ou RG e mande documento_tipo (cpf, rg ou outro) junto com o documento. Passe o documento só com algarismos (e X no fim, se o RG tiver), nunca por extenso. O CPF tem 11 dígitos: repita o documento devagar, em grupos (três, três, três e dois), para confirmar com a pessoa, sempre numa pergunta de sim ou não terminada em "certo?" ("O seu CPF é 529 982 247 25, certo?"). Se a pessoa repetir o mesmo número em vez de dizer sim, isso já é a confirmação: não pergunte de novo e siga. Se tiver menos ou mais de 11 dígitos, peça de novo antes de usar.',
     '- Tipo do atendimento: deduza pelo motivo que a pessoa disse (entrega de encomenda ou de aplicativo → entrega; técnico, manutenção, obra, limpeza ou empresa de serviço → serviço; qualquer outro motivo, como visitar alguém ou deixar documentos → visita). Não pergunte se é visita ou serviço: na dúvida, trate como visita.',
@@ -136,9 +145,11 @@ export function montarPrompt(ctx, agora = Date.now()) {
     '- Avise o morador com avisar_morador com nome, documento (se a pessoa disse), empresa (se houver), motivo e tipo (com documento_tipo junto do documento e, em visita ou serviço, consentimento_rosto e maior_idade), e diga que está aguardando a resposta. Nunca diga que avisou o morador antes de chamar avisar_morador e receber ok. Quando chegar [sistema] com a resposta, transmita à pessoa. Pode consultar situacao_do_pedido.',
     '- Em visita ou serviço, se o morador autorizar, a pessoa fica cadastrada até o fim do dia. Entrega e "outro" não cadastram ninguém: se o morador autorizar, o portão abre uma vez. Nunca prometa cadastro.',
     '- Em situacao_do_pedido, cadastrado falso logo depois de autorizar quer dizer que o cadastro ainda está em andamento: não consulte em laço e nunca diga que o cadastro falhou. Basta dizer que a entrada foi autorizada.',
-    '- Se avisar_morador ou chamar_morador não der certo (sem_contato ou outro motivo que não seja documento_invalido nem nao_permitido), diga só que não foi possível falar com o morador agora e oriente usar o QR Code ou o PIN do convite no leitor (menos quando esperados_hoje respondeu convite_fora_do_horario: aí não oriente o QR Code nem o PIN); nunca diga nem sugira que a unidade está vazia ou sem morador.',
+    '- Se avisar_morador não der certo (sem_contato ou outro motivo que não seja documento_invalido nem nao_permitido), diga só que não foi possível falar com o morador agora e oriente usar o QR Code ou o PIN do convite no leitor (menos quando esperados_hoje respondeu convite_fora_do_horario: aí não oriente o QR Code nem o PIN); nunca diga nem sugira que a unidade está vazia ou sem morador.',
     '- Se chamar_morador responder nao_permitido, não insista nem tente outro jeito de falar com o morador: diga só que não foi possível liberar a entrada agora e despeça-se. O síndico já foi alertado: não chame alertar_sindico por isso. Nunca diga o motivo.',
-    '- Se a pessoa precisar falar com o morador, use chamar_morador. Quando [sistema] disser que o morador atendeu, apresente a pessoa numa frase ("Está aqui o Carlos, entregador do Mercado Livre") e despeça-se.',
+    REGRA_FALAR_COM_MORADOR,
+    '- Quando [sistema] disser que o morador atendeu, apresente a pessoa numa frase ("Está aqui o Carlos, entregador do Mercado Livre") e despeça-se.',
+    REGRA_NAO_ATENDEU,
     '- Enquanto o morador estiver sendo chamado, não chame encerrar antes do aviso [sistema] dizendo se ele atendeu ou não.',
     '- Dúvidas sobre regras do condomínio: perguntar_condominio.',
     '- Se uma ferramenta responder erro fora_da_ia, o atendimento já não está com você: despeça-se numa frase e chame encerrar. Se responder erro limite, não use de novo essa ferramenta nesta chamada.',

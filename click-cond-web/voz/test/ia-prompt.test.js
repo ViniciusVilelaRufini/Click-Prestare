@@ -118,7 +118,7 @@ test('sem_app: abertura não promete aviso pelo aplicativo', () => {
 
 test('prompt: aviso/chamada que falha → só "não foi possível agora" + PIN/QR, nunca unidade vazia', () => {
   const p = montarPrompt(ctx());
-  assert.match(p, /avisar_morador ou chamar_morador não der certo/);
+  assert.match(p, /Se avisar_morador não der certo/);
   assert.match(p, /não foi possível falar com o morador agora/);
   assert.match(p, /QR Code ou o PIN do convite/);
   assert.match(p, /nunca diga nem sugira que a unidade está vazia ou sem morador/);
@@ -135,6 +135,43 @@ test('prompt: não encerra durante a chamada ao morador e o aviso é sempre a pr
   const p = montarPrompt(ctx());
   assert.match(p, /não chame encerrar antes do aviso \[sistema\]/);
   assert.match(p, /mesmo que a pessoa fale por cima/);
+});
+
+test('bancada 29/11 (noite 2): pedido para falar com o morador → chamar_morador com unidade e nome confirmados, sem documento, rosto nem motivo, e sem avisar_morador antes', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const p = montarPrompt(c);
+    const regra = p.split('\n').find((l) => l.startsWith('- Falar com o morador:'));
+    assert.ok(regra, 'regra de falar com o morador');
+    assert.match(regra, /falar, ligar, chamar ou interfonar/);
+    assert.match(regra, /chamar_morador/);
+    assert.match(regra, /sem avisar_morador antes/);
+    assert.match(regra, /identificar_unidade/);
+    assert.match(regra, /nome completo/);
+    assert.match(regra, /Não peça documento, rosto, idade nem motivo/);
+    assert.match(regra, /não chame esperados_hoje/);
+    assert.match(regra, /Vou ligar para o morador, aguarde um instante/);
+    assert.match(regra, /Sem esse pedido, o padrão continua sendo avisar_morador/);
+    // O cadastro por voz aponta a exceção.
+    assert.match(p.split('\n').find((l) => l.startsWith('- Faça o cadastro por voz')), /Falar com o morador/);
+    // A apresentação continua quando o morador atende.
+    assert.match(p, /Quando \[sistema\] disser que o morador atendeu, apresente a pessoa numa frase/);
+  }
+});
+
+test('bancada 29/11 (noite 2): o morador não atendeu (ou recusou), ou chamar_morador sem contato → oferece avisar pelo app e segue o cadastro normal; tentar de novo vale (até 2)', () => {
+  const p = montarPrompt(ctx());
+  const regra = p.split('\n').find((l) => l.startsWith('- Se o morador chamado não atender'));
+  assert.ok(regra, 'regra do não atendeu');
+  assert.match(regra, /sem_contato/);
+  assert.match(regra, /ofereça avisar pelo aplicativo/);
+  assert.match(regra, /cadastro normal/);
+  assert.match(regra, /avisar_morador/);
+  assert.match(regra, /tentar ligar de novo/);
+  assert.match(regra, /no máximo 2/);
+  // A falha do aviso continua com o QR/PIN; chamar_morador sem contato não cai nela direto.
+  const falha = p.split('\n').find((l) => l.startsWith('- Se avisar_morador não der certo'));
+  assert.ok(falha);
+  assert.doesNotMatch(falha, /chamar_morador/);
 });
 
 test('horaSaoPaulo (src/ia/hora.js) dá HH:MM de Brasília', () => {
@@ -412,7 +449,7 @@ test('bancada 29/11 (chamada 52): convite_fora_do_horario → avisa o morador ig
   assert.match(regra, /nunca diga o horário/);
   // A regra 1 e a da falha do aviso continuam coerentes: QR/PIN só no horário do convite.
   assert.match(p, /1\. .*QR Code ou o PIN do convite no leitor, dentro do horário do convite/);
-  const falha = p.split('\n').find((l) => l.includes('avisar_morador ou chamar_morador não der certo'));
+  const falha = p.split('\n').find((l) => l.includes('Se avisar_morador não der certo'));
   assert.match(falha, /convite_fora_do_horario/);
 });
 

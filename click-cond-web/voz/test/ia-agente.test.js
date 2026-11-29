@@ -491,6 +491,16 @@ test('identificar_unidade aceita texto ou nome_morador (schema sem campo obrigat
   assert.match(f.description, /não revela a unidade/i);
 });
 
+test('bancada 29/11 (noite 2): a descrição de chamar_morador cobre o pedido de falar/ligar e diz o que basta', () => {
+  const f = FERRAMENTAS.find((x) => x.name === 'chamar_morador');
+  assert.match(f.description, /falar, ligar, chamar ou interfonar/);
+  assert.match(f.description, /nome completo/);
+  assert.match(f.description, /sem documento, foto nem motivo/);
+  assert.match(f.description, /\[sistema\]/);
+  assert.match(f.description, /sem_contato/);
+  assert.match(f.description, /nao_permitido/);
+});
+
 test('chamar_morador avisa o serviço com o toque', async () => {
   const t = await conversando();
   assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
