@@ -19,6 +19,7 @@ function grafiaDeFala(palavra) {
         .replace(/sch/g, 's')
         .replace(/dt/g, 't')
         .replace(/th/g, 't')
+        .replace(/d$/, 't') // d final soa t (sintético 27: "Schmidt" ouvido "Schmid")
         .replace(/y/g, 'i')
         .replace(/w/g, 'v')
         .replace(/([a-z])\1+/g, '$1');

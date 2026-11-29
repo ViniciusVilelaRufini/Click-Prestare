@@ -19,6 +19,9 @@ describe('nome falado', () => {
     expect(chaveDoNome('Hans Schmidt')).toBe('hans smit');
     expect(chaveDoNome('Hans Smith')).toBe('hans smit');
     expect(nomesBatem('Hans Smith', 'Hans Schmidt')).toBe(true);
+    // sintético 27: "Schmidt" ouvido "Schmid" (d final soa t)
+    expect(nomesBatem('Hans Schmid', 'Hans Schmidt')).toBe(true);
+    expect(chaveDoNome('David Conrad')).toBe('davit conrat');
     expect(nomesBatem('Hans Smith', 'Klaus Schmidt')).toBe(false);
     expect(nomesBatem('Ana Santos', 'Ana Schmidt')).toBe(false);
   });
