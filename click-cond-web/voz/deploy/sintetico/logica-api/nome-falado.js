@@ -13,7 +13,15 @@ const SOBRENOME_TOLERANTE_MIN = 6;
  * letras repetidas juntas (ff→f, ll→l, ss→s…). Não inventa trocas de som (k→c, s→z ficam).
  */
 function grafiaDeFala(palavra) {
-    return palavra.replace(/ph/g, 'f').replace(/y/g, 'i').replace(/w/g, 'v').replace(/([a-z])\1+/g, '$1');
+    // sch→s, dt→t e th→t (sintético 04: "Schmidt" ouvido "Smith" — os dois viram "smit").
+    return palavra
+        .replace(/ph/g, 'f')
+        .replace(/sch/g, 's')
+        .replace(/dt/g, 't')
+        .replace(/th/g, 't')
+        .replace(/y/g, 'i')
+        .replace(/w/g, 'v')
+        .replace(/([a-z])\1+/g, '$1');
 }
 /** Palavras do nome que contam, já normalizadas (sem acento, sem partículas, sem números). */
 function palavrasDoNome(nome) {

@@ -15,6 +15,14 @@ describe('nome falado', () => {
     expect(chaveDoNome('de da 123')).toBe('');
   });
 
+  it('grafia de fala de sobrenome estrangeiro: sch→s, dt→t, th→t (sintético 04: "Schmidt" ouvido "Smith")', () => {
+    expect(chaveDoNome('Hans Schmidt')).toBe('hans smit');
+    expect(chaveDoNome('Hans Smith')).toBe('hans smit');
+    expect(nomesBatem('Hans Smith', 'Hans Schmidt')).toBe(true);
+    expect(nomesBatem('Hans Smith', 'Klaus Schmidt')).toBe(false);
+    expect(nomesBatem('Ana Santos', 'Ana Schmidt')).toBe(false);
+  });
+
   it('nomesBatem: grafia de fala e uma letra trocada no sobrenome longo', () => {
     expect(nomesBatem('vinícius vilela ruffini', 'Vinicius Vilela Rufini')).toBe(true);
     expect(nomesBatem('João Pereira', 'Joao Pereyra')).toBe(true);
