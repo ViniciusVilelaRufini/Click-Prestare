@@ -21,6 +21,7 @@ DESTINO="${1:-/usr/share/asterisk/sounds/prestare}"
 SO=("$@")
 AQUI="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REGIAO=sa-east-1
+REGIAO_POLLY=us-east-1  # voz neural Camila não existe no Polly de sa-east-1
 BUCKET=prestare-arquivos-850401152034
 
 declare -A TEXTOS=(
@@ -47,7 +48,7 @@ mkdir -p "$DESTINO"
 GERADOS=()
 for nome in "${!TEXTOS[@]}"; do
   quer "$nome" || continue
-  aws polly synthesize-speech --region "$REGIAO" \
+  aws polly synthesize-speech --region "$REGIAO_POLLY" \
     --engine neural --voice-id Camila --language-code pt-BR \
     --output-format pcm --sample-rate 8000 \
     --text "${TEXTOS[$nome]}" "$DESTINO/$nome.sln" >/dev/null
