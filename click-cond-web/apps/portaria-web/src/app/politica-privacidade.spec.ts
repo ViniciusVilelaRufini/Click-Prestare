@@ -29,13 +29,22 @@ describe('política de privacidade: portaria virtual', () => {
     expect(t).toContain('não informa ao visitante nomes, telefones nem se há alguém na unidade');
   });
 
-  it('biometria do visitante cadastrado pela portaria virtual: foto da câmera do portão, autorizada pelo morador, até o fim do dia', () => {
+  it('biometria do visitante cadastrado pela portaria virtual: só com o consentimento do próprio visitante, maior de idade; senão só PIN', () => {
     const t = texto(politica());
     // Seção 5 (base legal e coleta) e seção 9 (portaria virtual) dizem a mesma coisa.
-    expect(t).toContain('No cadastro feito pela portaria virtual do interfone, a foto é a da câmera do portão e o envio ao terminal é autorizado pelo morador que recebe a visita, ao aceitar o pedido no app');
+    expect(t).toContain('No cadastro feito pela portaria virtual do interfone, a foto é a da câmera do portão e só vai ao terminal quando o próprio visitante autoriza, por voz, o uso do rosto e declara ter 18 anos ou mais; sem isso, o cadastro sai sem foto, só com o PIN');
+    expect(t).not.toContain('o envio ao terminal é autorizado pelo morador');
     expect(t).toContain('capturada no cadastro pelo app, pela portaria, pelo próprio terminal ou pela câmera do interfone do portão');
-    expect(t).toContain('Quando o morador autoriza, o visitante pode ficar cadastrado no condomínio até o fim do dia com os dados que informou e a foto tirada pela câmera do portão, que vai aos terminais de reconhecimento facial para a entrada nesse período');
+    expect(t).toContain('Quando o morador autoriza, o visitante pode ficar cadastrado no condomínio até o fim do dia com os dados que informou');
+    expect(t).toContain('a portaria virtual pergunta ao próprio visitante se ele autoriza o cadastro do rosto');
+    expect(t).toContain('sem o sim, o cadastro sai só com o PIN');
     expect(t).toContain('Visitante bloqueado no condomínio não é cadastrado');
+  });
+
+  it('documento e empresa ditos à portaria virtual: 90 dias, também na tabela de prazos', () => {
+    const t = texto(politica());
+    expect(t).toContain('O documento e a empresa que o visitante disser ficam no pedido ao morador também por 90 dias');
+    expect(t).toContain('Documento e empresa ditos à portaria virtual do interfone 90 dias, apagados por rotina automática');
   });
 
   it('data de revisão atualizada no topo, no JSON-LD e no sitemap', () => {
