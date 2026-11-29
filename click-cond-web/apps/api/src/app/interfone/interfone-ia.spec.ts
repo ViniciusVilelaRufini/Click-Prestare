@@ -1019,6 +1019,30 @@ describe('portaria virtual — fim', () => {
     expect(t.every((f: any) => f.texto.length === 500 && ['visitante', 'ia', 'sistema'].includes(f.papel))).toBe(true);
   });
 
+  it('leva 2, F2: a transcrição é gravada sem CPF nem telefone ditos (9+ dígitos, em algarismos ou por extenso); unidade e horário ficam', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.fim(TOKEN, id, relatorio({
+      transcricao: [
+        { papel: 'ia', texto: 'Qual é o seu CPF?', t_s: 1 },
+        { papel: 'visitante', texto: 'quatro cinco três quatro meia meia quatro oito oito cinco dois', t_s: 2 },
+        { papel: 'ia', texto: 'Confirmando: 453.466.488-52, certo?', t_s: 3 },
+        { papel: 'visitante', texto: 'isso, e meu zap é 17 99660-8148', t_s: 4 },
+        { papel: 'visitante', texto: 'é para o bloco A cento e seis, às 15:30', t_s: 5 },
+        { papel: 'sistema', texto: 'O morador autorizou.', t_s: 6 },
+      ],
+    }));
+    const t = JSON.parse(chamadaRow(m, id).ia_transcricao);
+    expect(t.map((f: any) => f.texto)).toEqual([
+      'Qual é o seu CPF?',
+      '[removido]',
+      'Confirmando: [removido], certo?',
+      'isso, e meu zap é [removido]',
+      'é para o bloco A cento e seis, às 15:30',
+      'O morador autorizou.',
+    ]);
+  });
+
   it('suspeita cria o alerta ia_suspeita com o resumo', async () => {
     const m = montar();
     const id = await chamada(m);

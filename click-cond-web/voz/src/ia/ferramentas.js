@@ -4,6 +4,8 @@
 // O executor valida os argumentos, aplica os limites por chamada, nunca lança
 // e devolve à IA só os campos do contrato (nada de nome, telefone ou e-mail).
 
+import { mascararArgs, resumirResultado } from './mascara.js';
+
 const MAX_TEXTO = 200;
 const MAX_DOCUMENTO = 50; // Interfone_Pedidos.documento
 const MAX_EMPRESA = 120; // Interfone_Pedidos.empresa
@@ -290,14 +292,22 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       return { erro: 'ferramenta_desconhecida' };
     }
     const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    // Leva 2, F (auditoria O1): os argumentos vão ao log MASCARADOS (nome: primeiro nome + inicial;
+    // documento: 3 + 2 caracteres; texto livre sem 9+ dígitos) e o resultado resumido.
+    const argsLog = (() => {
+      try {
+        return JSON.stringify(mascararArgs(a));
+      } catch {
+        return '{}';
+      }
+    })();
     try {
       const r = await fn(a);
-      log.info(`${tag} ferramenta ${nome}: ${r?.erro ?? 'ok'}`);
+      log.info(`${tag} ferramenta ${nome} args=${argsLog} → ${resumirResultado(r)}`);
       return r;
     } catch (e) {
-      // Sem argumentos no log: podem ter nome de visitante.
       const conhecido = erroDaApi(e);
-      log.warn(`${tag} ferramenta ${nome} ${conhecido ? conhecido.erro : 'indisponível'}: ${e.message}`);
+      log.warn(`${tag} ferramenta ${nome} args=${argsLog} → ${conhecido ? conhecido.erro : 'indisponível'}: ${e.message}`);
       return conhecido ?? { erro: 'indisponivel' };
     }
   };

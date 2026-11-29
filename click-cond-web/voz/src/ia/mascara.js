@@ -32,3 +32,53 @@ export function mascararTexto(v) {
     .replace(ALGARISMOS, (m) => (m.replace(/\D/g, '').length >= DIGITOS_SENSIVEIS ? '[removido]' : m))
     .replace(SEQUENCIA, (m) => (pesoDaSequencia(m) >= DIGITOS_SENSIVEIS ? '[removido]' : m));
 }
+
+const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+/** Campos de nome nos argumentos das ferramentas. */
+const CAMPOS_NOME = new Set(['nome', 'nome_visitante']);
+/** Campos de texto livre: podem trazer documento ou telefone ditos. */
+const TEXTO_MAX_LOG = 80;
+const RESULTADO_TEXTO_MAX = 60;
+
+/** Documento no log: os 3 primeiros e os 2 últimos caracteres (letras e números); curto → só asteriscos. */
+export function mascararDocumento(v) {
+  const d = String(v ?? '').replace(/[^0-9a-z]/gi, '').toUpperCase();
+  if (d.length <= 5) return '*'.repeat(d.length);
+  return `${d.slice(0, 3)}${'*'.repeat(d.length - 5)}${d.slice(-2)}`;
+}
+
+/** Nome no log: o primeiro nome e a inicial do último ("Vinicius R."). */
+export function mascararNome(v) {
+  const p = String(v ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!p.length) return '';
+  const resto = p.slice(1).filter((x) => !PARTICULAS.has(x.toLowerCase()));
+  const primeiro = mascararTexto(p[0]).slice(0, 30);
+  return resto.length ? `${primeiro} ${resto[resto.length - 1][0].toUpperCase()}.` : primeiro;
+}
+
+/**
+ * Argumentos de uma ferramenta para o log: nome → primeiro nome + inicial; documento → 3 + 2
+ * caracteres; texto livre (motivo, empresa, pergunta, texto, resumo) → sem 9+ dígitos, cortado;
+ * booleanos, números e enums inteiros. Nunca telefone.
+ */
+export function mascararArgs(args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return {};
+  const out = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (CAMPOS_NOME.has(k)) out[k] = mascararNome(v);
+    else if (k === 'documento') out[k] = mascararDocumento(v);
+    else if (typeof v === 'string') out[k] = mascararTexto(v).slice(0, TEXTO_MAX_LOG);
+    else if (typeof v === 'boolean' || typeof v === 'number' || v == null) out[k] = v;
+    else out[k] = '[objeto]';
+  }
+  return out;
+}
+
+/** Resultado de uma ferramenta para o log, em uma linha: textos cortados e mascarados. */
+export function resumirResultado(r) {
+  try {
+    return JSON.stringify(r ?? null, (_k, v) => (typeof v === 'string' ? mascararTexto(v).slice(0, RESULTADO_TEXTO_MAX) : v));
+  } catch {
+    return '[resultado]';
+  }
+}

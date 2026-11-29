@@ -187,7 +187,33 @@ export function limparResumo(v: unknown): string | null {
   return t ? t.slice(0, RESUMO_MAX) : null;
 }
 
-/** Falas válidas da transcrição (papel conhecido, texto), no máximo 200 de até 500 caracteres. */
+/** A partir de quantos dígitos (ditos ou escritos) uma sequência na transcrição é documento ou telefone. */
+const DIGITOS_SENSIVEIS_FALA = 9;
+const ALGARISMOS_FALA = /[+(]*\d(?:[\s().\-\/]*\d)+/g;
+const SEQUENCIA_FALA = new RegExp(String.raw`\b` + SEQUENCIA_FALADA + String.raw`\b`, 'gi');
+
+/** Quantos dígitos a sequência dita tem, mais ou menos: algarismos um a um; cada palavra, um. */
+function pesoDaSequencia(seq: string): number {
+  let peso = 0;
+  for (const t of seq.toLowerCase().split(/[\s,.\-\/()]+/)) {
+    if (!t || /^(e|ponto|tra[çc]o|h[ií]fen|barra)$/.test(t)) continue;
+    peso += /^\d+$/.test(t) ? t.length : 1;
+  }
+  return peso;
+}
+
+/**
+ * Uma fala da transcrição sem CPF, RG ou telefone (leva 2, F2; o voz mascara igual antes de mandar):
+ * sequência de 9 ou mais dígitos, em algarismos (com pontuação) ou ditos por extenso ("quatro cinco
+ * três…", "quatrocentos e cinquenta e três, …"), vira "[removido]". Unidade, bloco e horário ficam.
+ */
+export function limparFala(texto: string): string {
+  return texto
+    .replace(ALGARISMOS_FALA, (m) => (m.replace(/\D/g, '').length >= DIGITOS_SENSIVEIS_FALA ? '[removido]' : m))
+    .replace(SEQUENCIA_FALA, (m) => (pesoDaSequencia(m) >= DIGITOS_SENSIVEIS_FALA ? '[removido]' : m));
+}
+
+/** Falas válidas da transcrição (papel conhecido, texto mascarado), no máximo 200 de até 500 caracteres. */
 function limparTranscricao(v: unknown): { papel: string; texto: string; t_s: number }[] {
   if (!Array.isArray(v)) return [];
   const falas: { papel: string; texto: string; t_s: number }[] = [];
@@ -195,7 +221,7 @@ function limparTranscricao(v: unknown): { papel: string; texto: string; t_s: num
     if (falas.length >= FALAS_MAX) break;
     if (!f || typeof f !== 'object' || !PAPEIS_FALA.includes((f as any).papel) || typeof (f as any).texto !== 'string') continue;
     const t = Number((f as any).t_s);
-    falas.push({ papel: (f as any).papel, texto: (f as any).texto.slice(0, FALA_MAX), t_s: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0 });
+    falas.push({ papel: (f as any).papel, texto: limparFala((f as any).texto).slice(0, FALA_MAX), t_s: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0 });
   }
   return falas;
 }

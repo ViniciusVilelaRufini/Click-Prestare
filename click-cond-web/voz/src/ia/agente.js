@@ -369,7 +369,8 @@ export function criarAgente({
     return {
       resumo: s.resumo,
       classificacao: s.classificacao ?? (s.urgente ? 'urgente' : null),
-      transcricao: s.transcricao.map((f) => ({ ...f })),
+      // Sem CPF nem telefone ditos (leva 2, F2; a API mascara de novo antes de gravar).
+      transcricao: s.transcricao.map((f) => ({ ...f, texto: mascararTexto(f.texto) })),
       motivo_fim: s.motivoFim,
       metricas: {
         modelo,

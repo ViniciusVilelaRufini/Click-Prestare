@@ -201,6 +201,12 @@ no app ou o convite/PIN no leitor: a IA não tem ferramenta de portão.
    a cada pergunta (`src/ia/consentimento.js`): sem um sim claro (ou com idade
    dita menor que 18), o verdadeiro do modelo vira falso; a fala que manteve o
    sim vai no log, mascarada.
+   Cada ferramenta sai no journal como
+   `[ia <id>] ferramenta <nome> args=<json mascarado> → <resultado resumido>`
+   (`src/ia/mascara.js`: nome = primeiro nome + inicial do último; documento =
+   3 primeiros + 2 últimos caracteres; texto livre sem sequências de 9+
+   dígitos, ditas ou escritas). A transcrição do `ia/fim` sai com a mesma
+   máscara (e a API mascara de novo antes de gravar).
    Em visita/serviço com o sim do rosto e a maioridade, antes do aviso a IA
    chama `tirar_foto`: a API tira um snapshot novo do facial e confere o rosto
    no Rekognition (`DetectFaces`; um rosto só, grande, no centro, de frente,
