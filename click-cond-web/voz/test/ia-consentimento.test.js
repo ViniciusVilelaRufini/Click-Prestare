@@ -1,0 +1,91 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { conferirConsentimento, respostaSim, idadeDita } from '../src/ia/consentimento.js';
+
+// Leva 2, D (auditoria C1): o sim do rosto e a maioridade vêm da FALA do visitante, não da escolha
+// do modelo. Na dúvida, falso.
+
+const PERGUNTA_ROSTO = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+const PERGUNTA_IDADE = 'Você tem 18 anos ou mais?';
+
+const conversa = (rosto, idade, extra = []) => [
+  { papel: 'ia', texto: 'Qual é o seu nome completo?' },
+  { papel: 'visitante', texto: 'Vinicius Vilela Rufini' },
+  { papel: 'ia', texto: PERGUNTA_ROSTO },
+  ...(rosto == null ? [] : [{ papel: 'visitante', texto: rosto }]),
+  { papel: 'ia', texto: PERGUNTA_IDADE },
+  ...(idade == null ? [] : [{ papel: 'visitante', texto: idade }]),
+  ...extra,
+];
+
+test('respostaSim: sim claro (sim, pode, autorizo, claro; uhum/aham sem "não"/"sem") e nenhuma negação', () => {
+  for (const t of ['Sim', 'sim, pode', 'Pode.', 'autorizo', 'claro', 'uhum', 'Aham', 'pode sim', 'Sim sim']) {
+    assert.equal(respostaSim(t), true, t);
+  }
+  for (const t of ['não', 'pode sem foto', 'sem foto pode', 'melhor não', 'agora não', 'uhum não', 'aham, sem foto', 'tanto faz', 'tá', 'não tem problema', 'não sei', '', 'deixa', 'nem pensar', 'prefiro sem']) {
+    assert.equal(respostaSim(t), false, t);
+  }
+});
+
+test('idadeDita: algarismos ou por extenso', () => {
+  assert.equal(idadeDita('tenho 17'), 17);
+  assert.equal(idadeDita('dezessete'), 17);
+  assert.equal(idadeDita('vinte e cinco anos'), 25);
+  assert.equal(idadeDita('sim'), null);
+  assert.equal(idadeDita('quarenta'), 40);
+});
+
+test('rosto e idade com sim claro → mantém os dois; a prova é a fala de cada um', () => {
+  const r = conferirConsentimento(conversa('sim, pode', 'sim'), { consentimento_rosto: true, maior_idade: true });
+  assert.deepEqual(r, { consentimento_rosto: true, maior_idade: true, prova: { rosto: 'sim, pode', idade: 'sim' } });
+});
+
+test('rosto: "pode sem foto", "tá", silêncio ou sem a pergunta na conversa → falso', () => {
+  for (const fala of ['pode sem foto', 'tá', 'não tem problema', null]) {
+    const r = conferirConsentimento(conversa(fala, 'sim'), { consentimento_rosto: true, maior_idade: true });
+    assert.equal(r.consentimento_rosto, false, String(fala));
+  }
+  const semPergunta = [{ papel: 'ia', texto: 'Qual é o seu nome?' }, { papel: 'visitante', texto: 'sim' }];
+  assert.equal(conferirConsentimento(semPergunta, { consentimento_rosto: true, maior_idade: true }).consentimento_rosto, false);
+});
+
+test('idade: número menor que 18 ou "de menor" → falso; 18 ou mais conta como sim', () => {
+  for (const fala of ['tenho dezessete', 'dezesseis', 'sou de menor', 'não', '17']) {
+    assert.equal(conferirConsentimento(conversa('sim', fala), { consentimento_rosto: true, maior_idade: true }).maior_idade, false, fala);
+  }
+  for (const fala of ['tenho vinte e cinco', 'sim', '18', 'sou de maior']) {
+    assert.equal(conferirConsentimento(conversa('sim', fala), { consentimento_rosto: true, maior_idade: true }).maior_idade, true, fala);
+  }
+});
+
+test('a resposta é a do visitante logo depois da pergunta (a IA pode falar em pedaços); falas depois da próxima pergunta não contam', () => {
+  const t = [
+    { papel: 'ia', texto: 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio?' },
+    { papel: 'ia', texto: 'Responda sim ou não.' },
+    { papel: 'sistema', texto: 'aviso' },
+    { papel: 'visitante', texto: 'não' },
+    { papel: 'ia', texto: 'Tudo bem. É para o A 106, certo?' },
+    { papel: 'visitante', texto: 'sim' },
+  ];
+  assert.equal(conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }).consentimento_rosto, false);
+});
+
+test('a última pergunta vale (repetida depois de um "hã?")', () => {
+  const t = [
+    { papel: 'ia', texto: PERGUNTA_ROSTO },
+    { papel: 'visitante', texto: 'hã?' },
+    { papel: 'ia', texto: PERGUNTA_ROSTO },
+    { papel: 'visitante', texto: 'claro' },
+    { papel: 'ia', texto: PERGUNTA_IDADE },
+    { papel: 'visitante', texto: 'aham' },
+  ];
+  assert.deepEqual(conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }), {
+    consentimento_rosto: true,
+    maior_idade: true,
+    prova: { rosto: 'claro', idade: 'aham' },
+  });
+});
+
+test('falso que o modelo mandou continua falso (nunca vira verdadeiro)', () => {
+  assert.deepEqual(conferirConsentimento(conversa('sim', 'sim'), { consentimento_rosto: false }), { consentimento_rosto: false, maior_idade: false, prova: { rosto: null, idade: null } });
+});

@@ -196,6 +196,11 @@ no app ou o convite/PIN no leitor: a IA não tem ferramenta de portão.
    para repetir (cada tentativa gasta a vez; depois de 3, segue sem documento);
    RG com 11 dígitos que não é CPF válido também volta `documento_invalido`;
    o documento só é conferido por dentro da API, nunca volta.
+   O rosto e a maioridade são duas perguntas separadas, só de sim ou não. Antes
+   de mandar o pedido, o agente confere na transcrição a resposta do visitante
+   a cada pergunta (`src/ia/consentimento.js`): sem um sim claro (ou com idade
+   dita menor que 18), o verdadeiro do modelo vira falso; a fala que manteve o
+   sim vai no log, mascarada.
    Em visita/serviço com o sim do rosto e a maioridade, antes do aviso a IA
    chama `tirar_foto`: a API tira um snapshot novo do facial e confere o rosto
    no Rekognition (`DetectFaces`; um rosto só, grande, no centro, de frente,

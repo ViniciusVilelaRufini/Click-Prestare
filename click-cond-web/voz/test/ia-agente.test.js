@@ -1044,3 +1044,45 @@ test('tirar_foto: 4 por chamada; a 5ª volta limite sem ir à API', async () => 
   assert.deepEqual(await ex('tirar_foto', {}), { erro: 'limite' });
   assert.equal(api.de('iaFoto').length, 4);
 });
+
+// ------------------------------------------- leva 2, D: consentimento conferido na fala (auditoria C1)
+
+test('avisar_morador com consentimento_rosto true: o agente confere a resposta do visitante na transcrição', async () => {
+  const linhas = [];
+  const log = { info: (m) => linhas.push(m), warn: (m) => linhas.push(m), error() {} };
+  const t = await conversando({ log });
+  t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+  t.motor.falarUsuario('pode sem foto');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('sim');
+  const args = { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true };
+  assert.deepEqual(await t.motor.chamarFerramenta('avisar_morador', args), { ok: true, estado: 'pendente' });
+  assert.equal(t.api.de('iaPedido')[0][2].consentimento_rosto, false);
+  assert.equal('maior_idade' in t.api.de('iaPedido')[0][2], false);
+  assert.ok(linhas.some((l) => /consentimento_rosto rebaixado/.test(l)), linhas.join('\n'));
+});
+
+test('sim claro no rosto e na idade: mantém, e a fala que justificou vai no log (mascarada)', async () => {
+  const linhas = [];
+  const log = { info: (m) => linhas.push(m), warn: (m) => linhas.push(m), error() {} };
+  const t = await conversando({ log });
+  t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+  t.motor.falarUsuario('sim, pode');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('tenho 25, meu CPF é 453.466.488-52');
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  assert.deepEqual([t.api.de('iaPedido')[0][2].consentimento_rosto, t.api.de('iaPedido')[0][2].maior_idade], [true, true]);
+  const prova = linhas.find((l) => /consentimento_rosto mantido/.test(l));
+  assert.ok(prova && prova.includes('"sim, pode"') && prova.includes('tenho 25'), linhas.join('\n'));
+  assert.ok(!linhas.some((l) => l.includes('453')), 'CPF fora do log');
+});
+
+test('idade dita menor que 18 → maior_idade falso (rosto não vai)', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+  t.motor.falarUsuario('sim');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('tenho dezessete');
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  assert.deepEqual([t.api.de('iaPedido')[0][2].consentimento_rosto, t.api.de('iaPedido')[0][2].maior_idade], [true, false]);
+});

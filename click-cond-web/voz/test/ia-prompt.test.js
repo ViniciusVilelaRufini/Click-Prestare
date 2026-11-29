@@ -178,7 +178,12 @@ test('prompt: cadastro por voz não pede nem confirma dado de morador', () => {
 
 test('prompt (I4): em visita/serviço pede o consentimento do rosto com a frase curta; sem sim claro, falso; sim pede a maioridade', () => {
   const p = montarPrompt(ctx());
-  assert.ok(p.includes('"Para você poder entrar e sair hoje pelo reconhecimento facial, posso cadastrar seu rosto? Se preferir, cadastro sem foto."'));
+  // Leva 2, D: perguntas separadas, só de sim ou não, nunca duas opções na mesma pergunta.
+  assert.ok(p.includes('"Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não."'));
+  assert.ok(p.includes('"Você tem 18 anos ou mais?"'));
+  assert.doesNotMatch(p, /Se preferir, cadastro sem foto/);
+  assert.match(p, /Nunca ofereça duas opções na mesma pergunta/);
+  assert.match(p, /Só depois de um não/);
   assert.match(p, /consentimento_rosto/);
   assert.match(p, /Sem um "sim" claro, consentimento_rosto é falso/);
   assert.match(p, /maior_idade/);

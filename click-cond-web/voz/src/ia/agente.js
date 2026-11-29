@@ -17,6 +17,8 @@ import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
+import { conferirConsentimento } from './consentimento.js';
+import { mascararTexto } from './mascara.js';
 
 const LIMITE_MS = 180_000; // corte duro, independente do motor
 const AVISO_FIM_MS = 150_000;
@@ -296,6 +298,26 @@ export function criarAgente({
     })();
   }
 
+  /**
+   * Leva 2, D (auditoria C1): consentimento_rosto e maior_idade verdadeiros só ficam com um sim claro
+   * do visitante na transcrição (consentimento.js); senão viram falso. A fala que justificou o sim é
+   * a prova e vai no log, mascarada (sem documento nem telefone).
+   */
+  function conferirFala(args) {
+    if (!args || typeof args !== 'object' || (args.consentimento_rosto !== true && args.maior_idade !== true)) return args;
+    const c = conferirConsentimento(s.transcricao, args);
+    const saida = { ...args };
+    if (args.consentimento_rosto === true) saida.consentimento_rosto = c.consentimento_rosto;
+    if (args.maior_idade === true) saida.maior_idade = c.maior_idade;
+    const fala = (v) => (v == null ? '-' : `"${mascararTexto(v).slice(0, 120)}"`);
+    if (c.consentimento_rosto && c.maior_idade) {
+      log.info(`${tag} consentimento_rosto mantido: rosto=${fala(c.prova.rosto)} idade=${fala(c.prova.idade)}`);
+    } else {
+      log.info(`${tag} consentimento_rosto rebaixado (rosto=${c.consentimento_rosto}, maior_idade=${c.maior_idade}; sem sim claro na fala do visitante)`);
+    }
+    return saida;
+  }
+
   function criarFerramentas(idChamada) {
     const executar = criarExecutor({
       api,
@@ -312,6 +334,7 @@ export function criarAgente({
     return async ({ nome, args }) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       marcarAtividade();
+      if (nome === 'avisar_morador') args = conferirFala(args);
       const r = await executar(nome, args);
       marcarAtividade();
       if (nome === 'avisar_morador' && r?.ok === true) s.aguardandoMorador = true;
