@@ -214,6 +214,7 @@ describe('pedido do portão — criar', () => {
       cadastrar: false,
       documento: null,
       empresa: null,
+      consentimento_rosto: null,
     });
     const evento = { ...r, id_chamada: idChamada, id_condominio: 1 };
     expect(m.realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:pedido', evento);
@@ -689,7 +690,7 @@ describe('pedido do portão — consultas', () => {
     const p = await m.pedidos.criar(entrada(await chamada(m)));
     const { alcance: _alcance, ...semAlcance } = p;
     // O app vê também se autorizar cadastra o visitante (pedido da central: não).
-    await expect(m.pedidos.paraApp(p.id, 8)).resolves.toEqual({ ...semAlcance, cadastrar: false, documento: null, empresa: null });
+    await expect(m.pedidos.paraApp(p.id, 8)).resolves.toEqual({ ...semAlcance, cadastrar: false, documento: null, empresa: null, consentimento_rosto: null });
     await expect(m.pedidos.paraApp(p.id, 9)).rejects.toMatchObject({ status: 403 });
     await expect(m.pedidos.paraApp(999, 7)).rejects.toMatchObject({ status: 404 });
   });

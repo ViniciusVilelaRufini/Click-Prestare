@@ -22,12 +22,15 @@ import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { MailService } from '../common/mail/mail.service';
 import { ChatIaModule } from '../chat-ia/chat-ia.module';
 import { ChatIaService } from '../chat-ia/chat-ia.service';
+import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 @Global()
 @Module({ providers: [
   { provide: PrismaService, useValue: {} }, { provide: NotificationsService, useValue: {} }, { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
   { provide: StorageService, useValue: {} }, { provide: RealtimeGateway, useValue: { porteirosOnline: async () => true } },
-  { provide: MailService, useValue: { z: 1 } }],
-  exports: [PrismaService, NotificationsService, StorageService, RealtimeGateway, AuditoriaService, MailService] })
+  { provide: MailService, useValue: { z: 1 } },
+  // ConsentimentosModule é global no AppModule (o cadastro pela portaria virtual registra o consentimento do visitante).
+  { provide: ConsentimentosTerceirosService, useValue: { registrar: async () => ({ ok: true }) } }],
+  exports: [PrismaService, NotificationsService, StorageService, RealtimeGateway, AuditoriaService, MailService, ConsentimentosTerceirosService] })
 class G {}
 @Module({ providers: [{ provide: FacialService, useValue: { x: 1 } }, { provide: AgentBridgeService, useValue: { y: 1 } }], exports: [FacialService, AgentBridgeService] })
 class FakeFacial {}
@@ -60,6 +63,7 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   expect((pedidos.cadastro as any).visitas).toEqual({ criarVisita: 1 });
   expect((pedidos.cadastro as any).facial).toEqual({ x: 1 });
   expect((pedidos.cadastro as any).auditoria).toBeDefined();
+  expect((pedidos.cadastro as any).consentimentos).toBe(m.get(ConsentimentosTerceirosService, { strict: false }));
   const ia: any = m.get(InterfoneIaService);
   expect(ia.pedidos).toBe(pedidos);
   expect(ia.nucleo).toBe(m.get(InterfoneService));

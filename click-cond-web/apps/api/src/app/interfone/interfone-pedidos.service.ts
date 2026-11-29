@@ -98,6 +98,11 @@ export interface PedidoResumo {
   cadastrar?: boolean;
   documento?: string | null;
   empresa?: string | null;
+  /**
+   * Só no app do morador: o visitante autorizou o rosto no facial (true), não autorizou (false: o
+   * cadastro sai só com o PIN) ou não foi perguntado (null).
+   */
+  consentimento_rosto?: boolean | null;
   /** Só na resposta ao morador que autorizou: o portão abriu, mas o visitante não foi cadastrado. */
   cadastro_recusado?: 'pessoa_bloqueada' | null;
 }
@@ -117,6 +122,12 @@ export interface EntradaPedido {
   documento?: string | null;
   empresa?: string | null;
   cadastrar?: boolean;
+  /**
+   * Portaria virtual, visita/serviço (LGPD): o próprio visitante autorizou, por voz, o rosto no
+   * facial e disse ter 18 anos ou mais. Sem o `true`, o cadastro ao autorizar sai sem foto (só PIN).
+   * Não perguntado (central, entrega, outro) → null.
+   */
+  consentimentoRosto?: boolean | null;
 }
 
 const INCLUDE_PEDIDO = {
@@ -144,6 +155,7 @@ type LinhaPedido = {
   id_visita?: number | null;
   documento?: string | null;
   empresa?: string | null;
+  consentimento_rosto?: number | null;
 };
 
 function conflito(motivo: string, message: string): ConflictException {
@@ -180,6 +192,9 @@ function normalizarEntrada(e: EntradaPedido) {
     empresa: textoCurto(e.empresa, EMPRESA_MAX),
     // Entrega e outro: só abrem uma vez, sem cadastro nem biometria (revisão da Task 6).
     cadastrar: e.cadastrar === true && TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido),
+    // Resposta do visitante sobre o rosto: só nos tipos que cadastram; não perguntado → null.
+    consentimentoRosto:
+      TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && typeof e.consentimentoRosto === 'boolean' ? e.consentimentoRosto : null,
   };
 }
 
@@ -323,6 +338,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         documento: e.documento,
         empresa: e.empresa,
         cadastrar: e.cadastrar ? 1 : 0,
+        consentimento_rosto: e.consentimentoRosto === null ? null : e.consentimentoRosto ? 1 : 0,
         foto: c.foto ?? null,
         estado: 'pendente',
         created_at: new Date(this.agora()),
@@ -349,6 +365,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         cadastrar: e.cadastrar,
         documento: e.documento,
         empresa: e.empresa,
+        consentimento_rosto: e.consentimentoRosto,
       });
       // O console e a central veem quantos aparelhos têm a tela do pedido (e quantos só o aviso).
       await this.prisma.interfone_Pedidos.updateMany({
@@ -585,7 +602,13 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
 
   /** App do morador da unidade: o resumo e, do pedido da portaria virtual, se cadastra, o documento e a empresa. */
   private resumoApp(p: LinhaPedido, c: ChamadaDoPedido | null | undefined): PedidoResumo {
-    return { ...this.resumo(p, c), cadastrar: p.cadastrar === 1, documento: p.documento ?? null, empresa: p.empresa ?? null };
+    return {
+      ...this.resumo(p, c),
+      cadastrar: p.cadastrar === 1,
+      documento: p.documento ?? null,
+      empresa: p.empresa ?? null,
+      consentimento_rosto: p.consentimento_rosto == null ? null : p.consentimento_rosto === 1,
+    };
   }
 
   /** Console e central: só o primeiro nome de quem respondeu (LGPD, como no contexto) e o alcance do push. */

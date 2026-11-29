@@ -50,6 +50,8 @@ export interface DadosPedidoPush {
   cadastrar?: boolean;
   documento?: string | null;
   empresa?: string | null;
+  /** O visitante autorizou o rosto no facial (app v3 mostra "só com o PIN" quando false). */
+  consentimento_rosto?: boolean | null;
 }
 
 const TITULO_PEDIDO: Record<string, string> = {
@@ -280,6 +282,7 @@ export class InterfonePushService {
         cadastrar: dados.cadastrar === true ? 'true' : 'false',
         documento: dados.documento ?? '',
         empresa: dados.empresa ?? '',
+        consentimento_rosto: typeof dados.consentimento_rosto === 'boolean' ? String(dados.consentimento_rosto) : '',
       };
       const titulo = TITULO_PEDIDO[dados.tipo] ?? TITULO_PEDIDO['outro'];
       const texto = `${dados.nome} pede para entrar${dados.motivo ? ` (${dados.motivo})` : ''}. Toque para responder.`;

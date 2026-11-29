@@ -490,6 +490,27 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     expect(m.push.pedido).toHaveBeenCalledWith(expect.any(Number), [7, 8], expect.objectContaining({ cadastrar: false }));
   });
 
+  it('consentimento do próprio visitante (I4): 1 só com o sim ao rosto E a maioridade; senão 0; entrega/outro: null', async () => {
+    const m = montar();
+    const casos: [Record<string, unknown>, number | null][] = [
+      [{ tipo: 'visita', consentimento_rosto: true, maior_idade: true }, 1],
+      [{ tipo: 'servico', consentimento_rosto: true, maior_idade: true }, 1],
+      [{ tipo: 'visita', consentimento_rosto: true, maior_idade: false }, 0],
+      [{ tipo: 'visita', consentimento_rosto: true }, 0],
+      [{ tipo: 'visita', consentimento_rosto: false, maior_idade: true }, 0],
+      // Serviço de voz antigo (sem o campo): sem consentimento, sem foto.
+      [{ tipo: 'visita' }, 0],
+      [{ tipo: 'visita', consentimento_rosto: 'sim', maior_idade: 'sim' }, 0],
+      [{ tipo: 'entrega', consentimento_rosto: true, maior_idade: true }, null],
+      [{ tipo: 'outro', consentimento_rosto: true, maior_idade: true }, null],
+    ];
+    for (const [corpo, esperado] of casos) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome: 'Rodrigo Alves', ...corpo } as any);
+      expect({ corpo, consentimento_rosto: pedidosDa(m, id)[0].consentimento_rosto }).toEqual({ corpo, consentimento_rosto: esperado });
+    }
+  });
+
   it('o motivo ganha "(esperado hoje)" quando o nome bate com um convite de hoje', async () => {
     const m = montar();
     const id = await chamada(m);

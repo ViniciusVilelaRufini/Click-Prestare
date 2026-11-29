@@ -43,6 +43,13 @@ export interface PedidoIaEntrada {
   /** Documento dito pelo visitante (opcional; a IA confirmou em voz). Só fica no pedido. */
   documento?: unknown;
   empresa?: unknown;
+  /**
+   * Visita/serviço (LGPD, revisão final I4): o próprio visitante autorizou, por voz, o rosto no
+   * reconhecimento facial (`consentimento_rosto`) e disse ter 18 anos ou mais (`maior_idade`).
+   * Só o `true` dos dois vale; qualquer outra coisa (inclusive ausente) é "sem foto".
+   */
+  consentimento_rosto?: unknown;
+  maior_idade?: unknown;
 }
 
 /** O relatório que o agente manda no fim (`RelatorioIa` do serviço de voz). */
@@ -343,6 +350,8 @@ export class InterfoneIaService {
         empresa: textoOpcional(b?.empresa),
         // Só cadastra se todo aparelho que recebe a tela do pedido avisa que Autorizar cadastra (I2).
         cadastrar: await this.push.todosCadastram(moradores),
+        // O rosto só vai ao facial com o sim do próprio visitante, maior de idade (I4).
+        consentimentoRosto: b?.consentimento_rosto === true && b?.maior_idade === true,
       });
     } catch (e: any) {
       const m = e?.response?.motivo;

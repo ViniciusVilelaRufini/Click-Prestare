@@ -9,6 +9,7 @@ import { erroDocumento } from '../common/documento.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
 import { PessoasService } from '../pessoas/pessoas.service';
+import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { nomesBatem } from './nome-falado';
@@ -21,6 +22,8 @@ const FOTO_MAX_BYTES = 5 * 1024 * 1024;
 const JANELA_MIN_MS = 60_000;
 /** Visitas abertas da Pessoa na unidade conferidas para reaproveitar. */
 const ABERTAS_MAX = 20;
+/** Quem declara o consentimento biométrico do cadastro pela portaria virtual: o próprio visitante. */
+export const DECLARANTE_PORTARIA_VIRTUAL = 'Portaria virtual (o visitante, por voz)';
 
 /** Documento dito, normalizado como no cadastro; CPF/CNPJ com dígito errado (a IA ouviu mal) → null. */
 function documentoDoPedido(doc: string | null | undefined): string | null {
@@ -66,6 +69,11 @@ export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date }
  * - Visita aberta e vigente agora dessa Pessoa na unidade (o pedreiro da semana): é ela — nada novo
  *   é criado e nenhuma outra visita é revogada (nunca há `desativarOutrosCodigos` aqui).
  *
+ * Rosto (LGPD, revisão final I4): só com `consentimento_rosto = 1` — o próprio visitante autorizou,
+ * por voz, e disse ter 18 anos ou mais. Aí a declaração vai para Consentimentos_Terceiros (a mesma
+ * que o FacialService.syncPessoa exige de todo visitante) e o rosto sai pelo sync. Sem ela: nenhuma
+ * foto (nem na Pessoa nova, nem preenchendo a reaproveitada), nenhum sync — só o PIN.
+ *
  * Visita nova: janela agora → 23:59:59, liberada, `user` = morador que autorizou, PIN, categoria
  * "Portaria virtual", foto da câmera do facial (copiada para `visitantes/`: a do interfone é apagada
  * em 90 dias). A pessoa já entrou pelo pedido: `data_entrada` = quando o portão abriu (sem abrir,
@@ -91,6 +99,7 @@ export class InterfoneCadastroService {
     @Optional() private readonly facial?: FacialService,
     @Optional() private readonly auditoria?: AuditoriaService,
     @Optional() private readonly storage?: StorageService,
+    @Optional() private readonly consentimentos?: ConsentimentosTerceirosService,
   ) {}
 
   async cadastrarDoPedido(idPedido: number): Promise<number | null> {
@@ -121,6 +130,7 @@ export class InterfoneCadastroService {
     }
     const agora = this.agora();
     const nome = p.nome_falado.trim();
+    const comRosto = p.consentimento_rosto === 1;
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;
 
@@ -133,7 +143,7 @@ export class InterfoneCadastroService {
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada) — só se
     // ela não tiver nenhuma visita aberta: senão o rosto de quem está no portão passaria a valer
     // nas visitas dela (de qualquer unidade). Nesse caso cadastra sem foto e sem rosto novo.
-    if (pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
+    if (comRosto && pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
       const foto = await this.subirFoto(p.foto ?? p.chamada?.foto ?? null);
       if (foto) {
         const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
@@ -150,14 +160,14 @@ export class InterfoneCadastroService {
       const ctx = contextoVisita(agora);
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
       if (vigente) {
-        if (pessoa.foto_pessoa) await this.syncRosto(pessoa.id);
+        if (comRosto && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
         return this.vincular(p.id, vigente.id);
       }
     }
 
     const { inicio, fim } = janelaAteOFimDoDia(agora);
     const servico = p.tipo === 'servico';
-    pessoa ??= await this.pessoaNova(p.id_condominio, nome, servico, p.foto ?? p.chamada?.foto ?? null);
+    pessoa ??= await this.pessoaNova(p.id_condominio, nome, servico, comRosto ? (p.foto ?? p.chamada?.foto ?? null) : null);
     const visita: any = await this.visitas.criarVisita(
       {
         id_condominio: p.id_condominio,
@@ -181,7 +191,7 @@ export class InterfoneCadastroService {
     if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
       await this.prisma.visitas.update({ where: { id: visita.id }, data: { data_entrada: aberta } });
     }
-    if (visita.pessoa?.foto_pessoa) await this.syncRosto(visita.id_pessoa);
+    if (comRosto && visita.pessoa?.foto_pessoa) await this.consentirESincronizar(p, visita.pessoa);
     const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
     const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
     await this.auditoria?.registrar({
@@ -193,7 +203,7 @@ export class InterfoneCadastroService {
       modulo: 'visitantes',
       entidade_id: visita.id,
       descricao: `${servico ? 'Prestador' : 'Visitante'} "${visita.pessoa?.nome ?? nome}" cadastrado pela portaria virtual para ${unidade} até 23:59, autorizado pelo morador ${morador}`,
-      detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa },
+      detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa, consentimento_rosto: comRosto },
     });
     return this.vincular(p.id, visita.id);
   }
@@ -261,6 +271,37 @@ export class InterfoneCadastroService {
         tipo_pessoa: servico ? 'prestador' : 'visitante',
       },
     });
+  }
+
+  /**
+   * O visitante autorizou o rosto por voz (e disse ter 18 anos ou mais): registra a declaração como a
+   * de todo terceiro (Consentimentos_Terceiros, pelo documento da Pessoa quando ela tem) e só então
+   * manda o rosto pelo sync de sempre — que confere essa declaração. Sem gravar, sem rosto.
+   */
+  private async consentirESincronizar(
+    p: { id: number; id_condominio: number },
+    pessoa: { id: number; doc_identificacao?: string | null; tipo_pessoa?: string | null },
+  ): Promise<void> {
+    if (!this.consentimentos) {
+      this.logger.warn(`Interfone: pedido ${p.id} sem o serviço de consentimentos — rosto não enviado ao facial.`);
+      return;
+    }
+    try {
+      await this.consentimentos.registrar({
+        idCondominio: p.id_condominio,
+        tipoPessoa: pessoa.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante',
+        idPessoa: pessoa.id,
+        doc: pessoa.doc_identificacao ?? null,
+        biometria: true,
+        maiorIdade: true,
+        declaradoPorId: null,
+        declaradoPorNome: DECLARANTE_PORTARIA_VIRTUAL,
+      });
+    } catch (e: any) {
+      this.logger.warn(`Interfone: consentimento do pedido ${p.id} não gravado — rosto não enviado ao facial: ${e?.message ?? e}`);
+      return;
+    }
+    await this.syncRosto(pessoa.id);
   }
 
   /** Rosto no facial pelo sync de sempre. */

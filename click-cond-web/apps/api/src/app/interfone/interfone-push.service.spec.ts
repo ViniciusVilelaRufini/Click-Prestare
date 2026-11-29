@@ -303,6 +303,7 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     cadastrar: 'false',
     documento: '',
     empresa: '',
+    consentimento_rosto: '',
   };
   const ALERTA_ANTIGO = 'Visitante no portão: Rodrigo. Atualize o app Prestare para responder.';
 
@@ -315,6 +316,14 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
       expect.any(String),
       { ...CONTEUDO, cadastrar: 'true', documento: '12.345.678-9', empresa: 'Mercado Livre' },
     );
+  });
+
+  it('consentimento_rosto do visitante vai nos dados como texto (true/false; vazio quando não perguntado)', async () => {
+    const { svc, notifications } = montar(usuarios, aparelhos);
+    await svc.pedido(77, [2], { ...PEDIDO, cadastrar: true, consentimento_rosto: false });
+    await svc.pedido(77, [2], { ...PEDIDO, cadastrar: true, consentimento_rosto: true });
+    const dados = (notifications.enviarParaAparelho.mock.calls as any[]).map((c) => c[3].consentimento_rosto);
+    expect(dados).toEqual(['false', 'true']);
   });
 
   it('INTERFONE_VERSAO_PEDIDO é 2 e o toque das chamadas continua exigindo só a 1', () => {

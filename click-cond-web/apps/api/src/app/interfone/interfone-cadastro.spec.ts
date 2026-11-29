@@ -6,6 +6,7 @@ import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
 import { InterfoneCadastroService, CATEGORIA_PORTARIA_VIRTUAL } from './interfone-cadastro.service';
 import { criarBancoFalso } from './banco-falso.spec';
+import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 
 /**
  * Decisão do dono (28/11 noite): a portaria virtual cadastra o visitante para o morador. Autorizar o
@@ -99,18 +100,22 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
   acoes.agora = () => relogio.t;
   const pessoasService = new PessoasService(banco.prisma);
   const visitasService = new VisitasService(banco.prisma, pessoasService);
-  const cadastro = new InterfoneCadastroService(banco.prisma, visitasService, facialCadastro as any, auditoria as any, storage as any);
+  const consentimentos = new ConsentimentosTerceirosService(banco.prisma);
+  const cadastro = new InterfoneCadastroService(banco.prisma, visitasService, facialCadastro as any, auditoria as any, storage as any, consentimentos);
   cadastro.agora = () => relogio.t;
   const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any, voz as any, cadastro);
   pedidos.agora = () => relogio.t;
   const esperar = () => nucleo.ociosos();
-  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, nucleo, acoes, cadastro, pedidos, relogio, esperar };
+  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, consentimentos, nucleo, acoes, cadastro, pedidos, relogio, esperar };
 }
 
 type M = ReturnType<typeof montar>;
 
 /** Chamada na portaria virtual (A·106) com a foto do facial e o pedido da IA (cadastrar = 1). */
-async function pedidoDaIa(m: M, o: { documento?: string | null; tipo?: string; nome?: string; cadastrar?: boolean; foto?: string | null } = {}) {
+async function pedidoDaIa(
+  m: M,
+  o: { documento?: string | null; tipo?: string; nome?: string; cadastrar?: boolean; foto?: string | null; consentimentoRosto?: boolean | null } = {},
+) {
   const c = await m.prisma.interfone_Chamadas.create({
     data: {
       id_condominio: 1,
@@ -135,6 +140,8 @@ async function pedidoDaIa(m: M, o: { documento?: string | null; tipo?: string; n
     documento: o.documento === undefined ? 'MG-12.345.678' : o.documento,
     empresa: null,
     cadastrar: o.cadastrar ?? true,
+    // Padrão: o visitante autorizou o rosto e disse ter 18 anos ou mais (I4).
+    consentimentoRosto: o.consentimentoRosto === undefined ? true : o.consentimentoRosto,
   });
   await m.esperar();
   return { idChamada: c.id, idPedido: p.id };
@@ -195,6 +202,21 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.storage.uploadDataUrl).toHaveBeenCalledWith(`data:image/jpeg;base64,${JPEG.toString('base64')}`, 'visitantes');
     // Rosto no facial pelo fluxo de sempre (sync da Pessoa); o portão abriu uma vez só.
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(pessoa.id);
+    // I4: o consentimento é do próprio visitante (por voz), registrado como o de todo terceiro —
+    // sem ele, o syncPessoa não enrola o rosto.
+    expect(m.tabelas['consentimentos_Terceiros']).toEqual([
+      expect.objectContaining({
+        id_condominio: 1,
+        tipo_pessoa: 'visitante',
+        id_pessoa: pessoa.id,
+        doc: null,
+        aceito: 1,
+        maior_idade: 1,
+        declarado_por_id: null,
+        declarado_por_nome: 'Portaria virtual (o visitante, por voz)',
+      }),
+    ]);
+    await expect(m.consentimentos.autorizouBiometria({ idCondominio: 1, tipoPessoa: 'visitante', idPessoa: pessoa.id, doc: null })).resolves.toBe(true);
     expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
     // Auditoria própria do cadastro pela portaria virtual, em nome do morador.
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
@@ -543,6 +565,70 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(y.id).not.toBe(x.id);
     expect(y).toMatchObject({ nome: 'Yara Souza', doc_identificacao: '52998224725', foto_pessoa: null });
     expect(m.tabelas['pessoas'].find((p: any) => p.id === x.id)).toMatchObject({ nome: 'Xavier Rocha', doc_identificacao: null });
+  });
+
+  it('visitante NÃO autorizou o rosto (I4): visita cadastrada só com PIN — sem foto, sem upload, sem rosto no facial, sem consentimento', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m, { consentimentoRosto: false });
+    expect(pedidoRow(m, idPedido).consentimento_rosto).toBe(0);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ nome: 'Carlos Eduardo Souza', foto_pessoa: null, doc_identificacao: null })]);
+    expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ liberado: 1, codigo_acesso: expect.stringMatching(/^\d{6}$/), data_hora_termino: FIM_DO_DIA })]);
+    expect(m.storage.lerArquivoBytes).not.toHaveBeenCalled();
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+    expect(pedidoRow(m, idPedido).id_visita).toBe(m.tabelas['visitas'][0].id);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ consentimento_rosto: false }) }),
+    );
+  });
+
+  it('sem consentimento, Pessoa reaproveitada não ganha a foto da câmera e a que tem foto não vai ao facial', async () => {
+    const semFoto = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: null }] });
+    const a = await pedidoDaIa(semFoto, { consentimentoRosto: false });
+    await semFoto.pedidos.responder(a.idPedido, 7, 'autorizar');
+    await semFoto.esperar();
+    expect(semFoto.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 50, foto_pessoa: null })]);
+    expect(semFoto.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(semFoto.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+
+    const comFoto = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' }] });
+    const b = await pedidoDaIa(comFoto, { consentimentoRosto: false });
+    await comFoto.pedidos.responder(b.idPedido, 7, 'autorizar');
+    await comFoto.esperar();
+    expect(comFoto.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 50, liberado: 1 })]);
+    expect(comFoto.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(comFoto.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+  });
+
+  it('pedido sem a resposta do visitante (consentimento_rosto null, ex.: de antes da coluna) também cadastra sem foto', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m, { consentimentoRosto: null });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBeNull();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+  });
+
+  it('com consentimento, Pessoa reaproveitada pelo documento registra o consentimento pelo documento dela', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' }] });
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['consentimentos_Terceiros']).toEqual([expect.objectContaining({ id_pessoa: 50, doc: '12345678', aceito: 1, maior_idade: 1 })]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+  });
+
+  it('consentimento que não grava: o cadastro sai, mas sem rosto no facial', async () => {
+    const m = montar();
+    m.prisma.consentimentos_Terceiros.create.mockRejectedValueOnce(new Error('banco fora'));
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
   });
 
   it('sem a migração Pessoas/Visitas ligada, não cadastra (nunca escreve no cadastro antigo)', async () => {

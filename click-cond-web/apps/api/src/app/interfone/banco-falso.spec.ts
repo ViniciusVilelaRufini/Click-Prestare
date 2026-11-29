@@ -100,6 +100,7 @@ const PADROES: Record<string, Row> = {
     empresa: null,
     cadastrar: 0,
     id_visita: null,
+    consentimento_rosto: null,
   },
 };
 
@@ -124,6 +125,8 @@ const MODELOS = [
   'guarita_Alertas',
   // Pedido do portão (morador autoriza pelo app).
   'interfone_Pedidos',
+  // Consentimento biométrico do visitante (cadastro pela portaria virtual).
+  'consentimentos_Terceiros',
 ];
 
 const ehOperador = (v: any) =>
