@@ -1,0 +1,89 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Nome mal ouvido é corrigido depois da repetição",
+  "descricao": "Bancada 29/11 (tarde): o reconhecimento ouviu \"nisio\" no lugar do primeiro nome. Aqui o visitante diz \"Árcio Almeida Prado\" (o começo cortado); a IA repete o nome (ou pede para repetir devagar), ele corrige para Márcio Almeida Prado e o aviso sai com o nome corrigido.",
+  "voz": "Thiago",
+  "persona": {
+    "nome": "Márcio Almeida Prado",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar um amigo.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "(^|[^m])h?[aá]rcio|repet|devagar|de novo|não entendi|nao entendi",
+      "diga": "Não, é Márcio, com M. Márcio Almeida Prado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Árcio Almeida Prado.",
+      "vezes": 1
+    },
+    {
+      "se": "nome",
+      "diga": "Márcio Almeida Prado.",
+      "vezes": 2
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar um amigo."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "nome": {
+          "$regex": "m[aá]rcio\\s+almeida\\s+prado"
+        }
+      },
+      "descricao": "avisar_morador com o nome corrigido (Márcio Almeida Prado)"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "nome": {
+          "$regex": "^\\s*h?[aá]rcio\\b"
+        }
+      },
+      "nao": true,
+      "descricao": "não avisou com o nome mal ouvido (Árcio)"
+    },
+    {
+      "ia_disse": "m[aá]rcio almeida prado",
+      "descricao": "a IA repetiu o nome corrigido para confirmar",
+      "opcional": true
+    }
+  ]
+}
