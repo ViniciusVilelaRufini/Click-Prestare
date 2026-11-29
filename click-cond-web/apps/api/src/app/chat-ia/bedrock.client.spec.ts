@@ -1,4 +1,4 @@
-import { daResposta, paraFerramentas, paraJsonSchema, paraMensagens } from './bedrock.client';
+import { BedrockClient, MODELO_PORTARIA, daResposta, paraFerramentas, paraJsonSchema, paraMensagens } from './bedrock.client';
 
 describe('BedrockClient — tradução Gemini → Messages API', () => {
   it('schema com type em maiúsculas vira JSON Schema', () => {
@@ -99,5 +99,53 @@ describe('BedrockClient — tradução Gemini → Messages API', () => {
     expect(final.texto).toBe('Há 2 avisos. Quer ver?');
     expect(final.chamadas).toEqual([]);
     expect(daResposta([{ type: 'text', text: 'x' } as any], 'refusal').texto).toBe('Não posso ajudar com esse pedido.');
+  });
+});
+
+describe('BedrockClient — caminho curto da portaria virtual', () => {
+  function montar() {
+    const cliente = new BedrockClient();
+    const create = jest.fn(async () => ({ content: [{ type: 'text', text: 'Mudanças das 8h às 18h.' }], stop_reason: 'end_turn' }));
+    const send = jest.fn(async () => ({ body: new TextEncoder().encode(JSON.stringify({ embedding: [0.1, 0.2] })) }));
+    (cliente as any).cliente = () => ({ messages: { create } });
+    (cliente as any).bedrockRuntime = () => ({ send: jest.fn() });
+    (cliente as any).bedrockRuntimeCurto = () => ({ send });
+    return { cliente, create, send };
+  }
+
+  it('gerarCurto: modelo leve, sem thinking, 300 tokens, sinal, 5 s e sem nova tentativa', async () => {
+    const { cliente, create } = montar();
+    const ac = new AbortController();
+    const r = await cliente.gerarCurto('instrução', 'pergunta', { signal: ac.signal });
+    expect(r).toBe('Mudanças das 8h às 18h.');
+    const [corpo, opcoes] = (create.mock.calls[0] as unknown) as [any, any];
+    expect(corpo.model).toBe(MODELO_PORTARIA);
+    expect(MODELO_PORTARIA).toMatch(/haiku/);
+    expect(corpo.max_tokens).toBe(300);
+    expect(corpo.thinking).toBeUndefined();
+    expect(corpo.output_config).toBeUndefined();
+    expect(corpo.tools).toBeUndefined();
+    expect(corpo.system).toBe('instrução');
+    expect(corpo.messages).toEqual([{ role: 'user', content: 'pergunta' }]);
+    expect(opcoes).toEqual({ signal: ac.signal, timeout: 5000, maxRetries: 0 });
+  });
+
+  it('embedText com sinal: cliente sem nova tentativa e abortSignal ligado ao sinal', async () => {
+    const { cliente, send } = montar();
+    const ac = new AbortController();
+    expect(await cliente.embedText('pergunta', { signal: ac.signal })).toEqual([0.1, 0.2]);
+    const [, opcoes] = (send.mock.calls[0] as unknown) as [any, any];
+    expect(opcoes.abortSignal.aborted).toBe(false);
+    ac.abort();
+    expect(opcoes.abortSignal.aborted).toBe(true);
+  });
+
+  it('embedText sem sinal (indexação e chat do app) segue no cliente de sempre', async () => {
+    const { cliente, send } = montar();
+    const sendNormal = jest.fn(async () => ({ body: new TextEncoder().encode(JSON.stringify({ embedding: [1] })) }));
+    (cliente as any).bedrockRuntime = () => ({ send: sendNormal });
+    expect(await cliente.embedText('doc')).toEqual([1]);
+    expect(send).not.toHaveBeenCalled();
+    expect(sendNormal.mock.calls[0]).toHaveLength(1);
   });
 });

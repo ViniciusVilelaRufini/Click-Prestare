@@ -1,4 +1,4 @@
-import { entradaDoAlertaDaIa, InterfoneIaAlertaService, LIMITE_ALERTAS_POR_CHAMADA } from './interfone-ia-alerta.service';
+import { entradaDoAlertaDaIa, InterfoneIaAlertaService, LIMITE_ALERTAS_POR_TIPO } from './interfone-ia-alerta.service';
 
 /**
  * `alertar_sindico` da portaria virtual (a central é operada só pela IA, sem humano): o alerta
@@ -20,7 +20,7 @@ function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: b
   const casaAlerta = (a: any, w: any) =>
     (w.id_condominio === undefined || a.id_condominio === w.id_condominio) &&
     (w.id_device === undefined || a.id_device === w.id_device) &&
-    (!w.tipo?.in || w.tipo.in.includes(a.tipo)) &&
+    (w.tipo === undefined || (typeof w.tipo === 'string' ? a.tipo === w.tipo : w.tipo.in.includes(a.tipo))) &&
     (!w.created_at?.gte || a.created_at.getTime() >= w.created_at.gte.getTime()) &&
     (!w.dados?.startsWith || String(a.dados ?? '').startsWith(w.dados.startsWith));
   const prisma: any = {
@@ -45,7 +45,9 @@ function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: b
   const mail: any = { sendAlertaPortariaVirtual: jest.fn(async () => undefined) };
   const realtime: any = opcoes.semRealtime ? undefined : { emitirPortaria: jest.fn(), emitirCentral: jest.fn() };
   const svc = new InterfoneIaAlertaService(prisma, notifications, mail, realtime);
-  return { svc, prisma, notifications, mail, realtime, alertas };
+  const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  (svc as any).logger = logger;
+  return { svc, prisma, notifications, mail, realtime, alertas, logger };
 }
 
 function chamada(extra: Record<string, unknown> = {}): any {
@@ -65,14 +67,16 @@ function chamada(extra: Record<string, unknown> = {}): any {
 
 /** alertar() devolve depois do registro; push e e-mail seguem em segundo plano. */
 async function alertarEsperando(svc: InterfoneIaAlertaService, c: any, entrada: any) {
-  await svc.alertar(c, entrada);
+  const r = await svc.alertar(c, entrada);
   await svc.aguardarAvisos();
+  return r;
 }
 
 describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () => {
   it('urgente cria alerta, emite alerta:novo, manda push e e-mail aos síndicos', async () => {
     const { svc, alertas, realtime, notifications, mail } = montar();
-    await alertarEsperando(svc, chamada(), { motivo: 'Visitante diz que há uma pessoa passando mal', tipo: 'ia_urgente' });
+    const r = await alertarEsperando(svc, chamada(), { motivo: 'Visitante diz que há uma pessoa passando mal', tipo: 'ia_urgente' });
+    expect(r).toEqual({ entregue: true });
 
     const descricao = 'Portaria virtual: Visitante diz que há uma pessoa passando mal — Portão social (Bloco A · Apto 106)';
     expect(alertas).toHaveLength(1);
@@ -123,25 +127,32 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
   });
 
-  it('3º alerta da mesma chamada é ignorado', async () => {
+  it('3º urgente da mesma chamada é ignorado e devolve entregue false (limite)', async () => {
     const { svc, alertas, notifications, mail } = montar();
-    expect(LIMITE_ALERTAS_POR_CHAMADA).toBe(2);
-    await alertarEsperando(svc, chamada(), { motivo: 'primeiro', tipo: 'ia_urgente' });
-    await alertarEsperando(svc, chamada(), { motivo: 'segundo', tipo: 'ia_suspeita' });
-    await alertarEsperando(svc, chamada(), { motivo: 'terceiro', tipo: 'ia_urgente' });
-    expect(alertas.map((a) => a.descricao)).toEqual([
-      expect.stringContaining('primeiro'),
-      expect.stringContaining('segundo'),
-    ]);
-    // 2 síndicos × 2 alertas com push; e-mail só no urgente.
+    expect(LIMITE_ALERTAS_POR_TIPO).toEqual({ ia_urgente: 2, ia_suspeita: 2 });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'primeiro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'segundo', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'terceiro', tipo: 'ia_urgente' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(alertas.map((a) => a.descricao)).toEqual([expect.stringContaining('primeiro'), expect.stringContaining('segundo')]);
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(4);
-    expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
+    expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(4);
     // Outra chamada tem o seu próprio limite.
     await alertarEsperando(svc, chamada({ id: 51 }), { motivo: 'outra chamada', tipo: 'ia_urgente' });
     expect(alertas).toHaveLength(3);
   });
 
-  it('3º alerta ignorado também quando os dois primeiros foram gravados por outra instância', async () => {
+  it('suspeitas não gastam a cota da emergência: depois de 2 suspeitas, 2 urgentes ainda saem', async () => {
+    const { svc, alertas, mail } = montar();
+    await alertarEsperando(svc, chamada(), { motivo: 's1', tipo: 'ia_suspeita' });
+    await alertarEsperando(svc, chamada(), { motivo: 's2', tipo: 'ia_suspeita' });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 's3', tipo: 'ia_suspeita' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'fogo', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'fogo 2', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(alertas.map((a) => a.tipo)).toEqual(['ia_suspeita', 'ia_suspeita', 'ia_urgente', 'ia_urgente']);
+    expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(4);
+  });
+
+  it('cota de urgente vale também com os dois primeiros gravados por outra instância', async () => {
     const agora = Date.now();
     const deOutraInstancia = (id: number, tipo: string, idChamada = 50, ha = 60_000) => ({
       id,
@@ -153,11 +164,18 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
       created_at: new Date(agora - ha),
     });
     const { svc, alertas, notifications } = montar({
-      alertas: [deOutraInstancia(1, 'ia_urgente'), deOutraInstancia(2, 'ia_suspeita'), deOutraInstancia(3, 'ia_urgente', 500)],
+      alertas: [
+        deOutraInstancia(1, 'ia_urgente'),
+        deOutraInstancia(2, 'ia_urgente'),
+        deOutraInstancia(3, 'ia_suspeita'),
+        deOutraInstancia(4, 'ia_urgente', 500),
+      ],
     });
-    await alertarEsperando(svc, chamada(), { motivo: 'terceiro', tipo: 'ia_urgente' });
-    expect(alertas).toHaveLength(3);
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'terceiro', tipo: 'ia_urgente' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(alertas).toHaveLength(4);
     expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+    // A suspeita de lá não conta para o urgente, e uma suspeita ainda cabe.
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'suspeita', tipo: 'ia_suspeita' })).toEqual({ entregue: true });
   });
 
   it('alertas da chamada com mais de 5 min não contam', async () => {
@@ -175,38 +193,85 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(alertas).toHaveLength(3);
   });
 
-  it('indisponível no fim chega ao síndico mesmo depois de dois alertas da IA', async () => {
+  it('indisponível no fim sempre chega ao síndico, mesmo com as cotas da IA cheias', async () => {
     const { svc, alertas, mail } = montar();
     await alertarEsperando(svc, chamada(), { motivo: 'primeiro', tipo: 'ia_suspeita' });
     await alertarEsperando(svc, chamada(), { motivo: 'segundo', tipo: 'ia_suspeita' });
+    await alertarEsperando(svc, chamada(), { motivo: 'terceiro', tipo: 'ia_urgente' });
+    await alertarEsperando(svc, chamada(), { motivo: 'quarto', tipo: 'ia_urgente' });
     await alertarEsperando(svc, chamada(), { motivo: 'a portaria virtual ficou indisponível', tipo: 'ia_indisponivel' });
-    expect(alertas.map((a) => a.tipo)).toEqual(['ia_suspeita', 'ia_suspeita', 'ia_indisponivel']);
+    expect(alertas.map((a) => a.tipo)).toEqual(['ia_suspeita', 'ia_suspeita', 'ia_urgente', 'ia_urgente', 'ia_indisponivel']);
+    mail.sendAlertaPortariaVirtual.mockClear();
+    await alertarEsperando(svc, chamada(), { motivo: 'de novo', tipo: 'ia_indisponivel' });
     expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
   });
 
-  it('falha do e-mail não lança', async () => {
+  it('falha do e-mail e do push não lança; registrado no console, conta como entregue', async () => {
     const { svc, mail, notifications } = montar();
     mail.sendAlertaPortariaVirtual.mockRejectedValue(new Error('SMTP fora'));
     notifications.sendPushNotification.mockRejectedValue(new Error('FCM fora'));
-    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toBeUndefined();
+    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toEqual({ entregue: true });
     expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
   });
 
-  it('falha do banco não lança e ainda avisa o síndico', async () => {
+  it('falha do banco não lança: o push aceito pelo FCM é o que confirma a entrega', async () => {
     const { svc, prisma, notifications, mail, realtime } = montar();
     prisma.guarita_Alertas.create.mockRejectedValue(new Error('banco fora'));
     prisma.guarita_Alertas.count.mockRejectedValue(new Error('banco fora'));
-    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toBeUndefined();
+    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toEqual({ entregue: true });
     expect(realtime.emitirPortaria).not.toHaveBeenCalled();
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(2);
     expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
   });
 
-  it('busca de síndicos falhando não lança', async () => {
-    const { svc, prisma, alertas } = montar();
-    prisma.users.findMany.mockRejectedValue(new Error('banco fora'));
-    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toBeUndefined();
+  it('sem registro e sem nenhum envio confirmado → entregue false (sem_destino) e logger.error na emergência', async () => {
+    const { svc, prisma, notifications, mail, logger } = montar();
+    prisma.guarita_Alertas.create.mockRejectedValue(new Error('banco fora'));
+    notifications.sendPushNotification.mockResolvedValue(null); // Firebase desligado
+    mail.sendAlertaPortariaVirtual.mockRejectedValue(new Error('SMTP fora'));
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).toEqual({
+      entregue: false,
+      motivo: 'sem_destino',
+    });
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('emergência'));
+  });
+
+  it('emergência sem síndico alcançável (sem token nem e-mail) → logger.error, mas o console recebeu', async () => {
+    const { svc, logger, alertas } = montar({
+      usuarios: [{ id: 1, name: 'Ana', email: null, fcm_token: null, is_sindico: 1, conds: [1] }],
+    });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'fogo', tipo: 'ia_urgente' })).toEqual({ entregue: true });
     expect(alertas).toHaveLength(1);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/emergência.*nenhum síndico/));
+  });
+
+  it('suspeita sem síndico alcançável não é erro (só aviso)', async () => {
+    const { svc, logger } = montar({ usuarios: [] });
+    await alertarEsperando(svc, chamada(), { motivo: 'estranho', tipo: 'ia_suspeita' });
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('nenhum síndico'));
+  });
+
+  it('busca de síndicos falhando não lança', async () => {
+    const { svc, prisma, alertas, logger } = montar();
+    prisma.users.findMany.mockRejectedValue(new Error('banco fora'));
+    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toEqual({ entregue: true });
+    expect(alertas).toHaveLength(1);
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('busca dos síndicos corre junto com o registro (não espera o banco gravar)', async () => {
+    const { svc, prisma } = montar();
+    let gravar!: () => void;
+    prisma.guarita_Alertas.create.mockImplementation(
+      ({ data }: any) => new Promise((ok) => (gravar = () => ok({ id: 1, created_at: new Date(), ...data }))),
+    );
+    const r = svc.alertar(chamada(), { motivo: 'fogo', tipo: 'ia_urgente' });
+    for (let i = 0; i < 5; i++) await new Promise((ok) => setImmediate(ok));
+    expect(prisma.users.findMany).toHaveBeenCalled();
+    gravar();
+    await expect(r).resolves.toEqual({ entregue: true });
+    await svc.aguardarAvisos();
   });
 
   it('síndico de outro condomínio não recebe', async () => {
@@ -239,7 +304,9 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
 
   it('sem facial: pula o registro, mas o síndico é avisado', async () => {
     const { svc, alertas, realtime, notifications } = montar();
-    await alertarEsperando(svc, chamada({ id_facial: null, facial: null }), { motivo: 'socorro', tipo: 'ia_urgente' });
+    expect(await alertarEsperando(svc, chamada({ id_facial: null, facial: null }), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({
+      entregue: true,
+    });
     expect(alertas).toHaveLength(0);
     expect(realtime.emitirPortaria).not.toHaveBeenCalled();
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(2);
@@ -283,7 +350,7 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
 
   it('tipo desconhecido é ignorado', async () => {
     const { svc, alertas, notifications } = montar();
-    await alertarEsperando(svc, chamada(), { motivo: 'x', tipo: 'panico' as any });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'x', tipo: 'panico' as any })).toEqual({ entregue: false, motivo: 'tipo_invalido' });
     expect(alertas).toHaveLength(0);
     expect(notifications.sendPushNotification).not.toHaveBeenCalled();
   });

@@ -87,24 +87,64 @@ const INSTRUCAO_PORTARIA =
   'Responda em até duas frases, só com o que está nos trechos; nunca cite nomes de pessoas, unidades, telefones ou valores de cobrança; se não estiver nos trechos, diga que não sabe e sugira falar com a administração.';
 /** Sequência de 8 ou mais dígitos (com espaço, ponto, hífen ou parênteses): telefone ou documento. */
 const NUMERO_LONGO = /\+?\(?\d[\d\s().-]{6,}\d/g;
+/** O que o visitante ouve no lugar da frase que tinha telefone, documento ou nome de pessoa. */
+const FRASE_ADMINISTRACAO = 'Para isso, fale com a administração.';
+const NOME_OMITIDO = '(nome omitido)';
 
-/** Rejeita se `p` não terminar em `ms` (o trabalho segue, mas a resposta não espera por ele). */
-function comPrazo<T>(p: Promise<T>, ms: number): Promise<T> {
+/** Rejeita se `p` não terminar em `ms` e chama `aoEstourar` (que cancela o trabalho em voo). */
+function comPrazo<T>(p: Promise<T>, ms: number, aoEstourar: () => void): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const prazo = new Promise<never>((_, rejeitar) => {
-    timer = setTimeout(() => rejeitar(new Error(`passou de ${ms} ms`)), ms);
+    timer = setTimeout(() => {
+      aoEstourar();
+      rejeitar(new Error(`passou de ${ms} ms`));
+    }, ms);
     timer.unref?.();
   });
   return Promise.race([p, prazo]).finally(() => clearTimeout(timer));
 }
 
-/** O texto do modelo vira fala: sem marcação, sem quebra de linha, sem telefone/documento, curto. */
-function falaDaPortaria(texto: unknown): string {
-  let t = String(texto ?? '')
+const VARIANTES: Record<string, string> = { a: 'aáàâãä', e: 'eéèêë', i: 'iíìîï', o: 'oóòôõö', u: 'uúùûü', c: 'cç', n: 'nñ' };
+const LIGACOES = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
+const semAcento = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const palavraFlexivel = (p: string) =>
+  [...semAcento(p)].map((ch) => (VARIANTES[ch] ? `[${VARIANTES[ch]}]` : ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))).join('');
+
+/**
+ * Uma regex com os nomes de pessoas do condomínio: primeiro nome + último sobrenome, com até 3
+ * palavras no meio ("Carlos Mendes" e "Carlos Alberto Mendes"), sem diferença de acento ou caixa.
+ * Nome de uma palavra só fica de fora (pegaria palavra comum): esse fica com a instrução.
+ */
+function regexDeNomes(nomes: (string | null | undefined)[]): RegExp | null {
+  const padroes = new Set<string>();
+  for (const nome of nomes) {
+    const palavras = String(nome ?? '')
+      .split(/[^\p{L}'-]+/u)
+      .filter((p) => p.length >= 2 && !LIGACOES.has(semAcento(p)));
+    if (palavras.length < 2) continue;
+    const primeiro = palavraFlexivel(palavras[0]);
+    const ultimo = palavraFlexivel(palavras[palavras.length - 1]);
+    padroes.add(`(?<!\\p{L})${primeiro}(?:\\s+\\p{L}+\\.?){0,3}\\s+${ultimo}(?!\\p{L})`);
+  }
+  return padroes.size ? new RegExp([...padroes].join('|'), 'giu') : null;
+}
+
+const temNumeroLongo = (t: string) => [...t.matchAll(NUMERO_LONGO)].some((m) => m[0].replace(/\D/g, '').length >= 8);
+
+/**
+ * O texto do modelo vira fala: sem marcação nem quebra de linha, curto. A frase com telefone,
+ * documento ou nome de pessoa do condomínio sai inteira e o visitante ouve FRASE_ADMINISTRACAO.
+ */
+function falaDaPortaria(texto: unknown, nomes: RegExp | null): string {
+  const limpo = String(texto ?? '')
     .replace(/[*_`#>]+/g, '')
     .replace(/\s+/g, ' ')
-    .trim()
-    .replace(NUMERO_LONGO, (m) => (m.replace(/\D/g, '').length >= 8 ? '[removido]' : m));
+    .trim();
+  if (!limpo) return '';
+  const frases = limpo.split(/(?<=[.!?])\s+/);
+  const ficam = frases.filter((f) => !temNumeroLongo(f) && !f.includes(NOME_OMITIDO) && !(nomes && f.search(nomes) >= 0));
+  let t = ficam.join(' ');
+  if (ficam.length < frases.length) t = t ? `${t} ${FRASE_ADMINISTRACAO}` : FRASE_ADMINISTRACAO;
   if (t.length > PORTARIA_MAX_RESPOSTA) t = `${t.slice(0, PORTARIA_MAX_RESPOSTA - 1).trimEnd()}…`;
   return t;
 }
@@ -326,9 +366,12 @@ export class ChatIaService {
    *
    * Quem pergunta é um desconhecido, não um usuário do app: nada de contexto estruturado
    * (funcionários, cadastro), nada de ferramentas, só trechos de `documento` (atas ficam de
-   * fora). Não grava Chat_Ia_Historico nem consome a cota do app — o limite é por chamada
-   * (3 perguntas, no serviço de voz). Nunca lança: sem trecho, erro ou mais de 6 s, a fala é
-   * PORTARIA_SEM_INFORMACAO.
+   * fora). Nomes de pessoas do condomínio (síndicos, subsíndico, funcionários, porteiros,
+   * moradores) saem dos trechos antes do modelo e da fala depois dele; sem conseguir lê-los,
+   * não responde. Caminho curto do IaClient (modelo leve, sem thinking). Não grava
+   * Chat_Ia_Historico nem consome a cota do app — o limite é por chamada (3 perguntas, no
+   * serviço de voz). Nunca lança: sem trecho, erro ou mais de 6 s, a fala é
+   * PORTARIA_SEM_INFORMACAO, e o que estava em voo (embedding, modelo) é cancelado.
    */
   async responderPortaria(idCondominio: number, pergunta: string): Promise<string> {
     const texto = String(pergunta ?? '')
@@ -336,23 +379,47 @@ export class ChatIaService {
       .trim()
       .slice(0, PORTARIA_MAX_PERGUNTA);
     if (!Number.isInteger(idCondominio) || idCondominio <= 0 || !texto) return PORTARIA_SEM_INFORMACAO;
+    const cancelar = new AbortController();
     try {
-      return await comPrazo(this.gerarRespostaPortaria(idCondominio, texto), PORTARIA_PRAZO_MS);
+      return await comPrazo(this.gerarRespostaPortaria(idCondominio, texto, cancelar.signal), PORTARIA_PRAZO_MS, () =>
+        cancelar.abort(),
+      );
     } catch (e: any) {
       this.logger.warn(`portaria virtual: dúvida sem resposta (cond#${idCondominio}): ${e?.message ?? e}`);
       return PORTARIA_SEM_INFORMACAO;
     }
   }
 
-  private async gerarRespostaPortaria(idCondominio: number, texto: string): Promise<string> {
-    const trechos = await this.buscarTrechos(idCondominio, texto, FONTES_PORTARIA);
-    if (!trechos.length) return PORTARIA_SEM_INFORMACAO;
-    const r = await this.ia.gerarComFerramentas(
-      [{ role: 'user', parts: [{ text: texto }] }],
-      [],
-      this.montarInstrucaoPortaria(trechos),
-    );
-    return falaDaPortaria(r?.texto) || PORTARIA_SEM_INFORMACAO;
+  private async gerarRespostaPortaria(idCondominio: number, texto: string, signal: AbortSignal): Promise<string> {
+    const [trechos, nomes] = await Promise.all([
+      this.buscarTrechos(idCondominio, texto, FONTES_PORTARIA, signal),
+      this.nomesDoCondominio(idCondominio),
+    ]);
+    if (!trechos.length || signal.aborted) return PORTARIA_SEM_INFORMACAO;
+    const semNomes = nomes ? trechos.map((t) => t.replace(nomes, NOME_OMITIDO)) : trechos;
+    const resposta = await this.ia.gerarCurto(this.montarInstrucaoPortaria(semNomes), texto, { signal });
+    return falaDaPortaria(resposta, nomes) || PORTARIA_SEM_INFORMACAO;
+  }
+
+  /** Nomes das pessoas do condomínio, para tirar dos trechos e da fala (regexDeNomes). Falha lança. */
+  private async nomesDoCondominio(idCondominio: number): Promise<RegExp | null> {
+    const [sindicos, cond, funcionarios, porteiros, moradores] = await Promise.all([
+      this.prisma.users.findMany({
+        where: { sindicosCondominios: { some: { id_condominio: idCondominio } } },
+        select: { name: true },
+      }),
+      this.prisma.condominios.findUnique({ where: { id: idCondominio }, select: { subsindico_nome: true } }),
+      this.prisma.funcionarios.findMany({ where: { id_condominio: idCondominio }, select: { nome: true } }),
+      this.prisma.funcionarios_Portaria.findMany({ where: { id_condominio: idCondominio }, select: { nome: true } }),
+      this.prisma.moradores.findMany({ where: { id_condominio: idCondominio }, select: { nome: true } }),
+    ]);
+    return regexDeNomes([
+      ...sindicos.map((s) => s.name),
+      cond?.subsindico_nome,
+      ...funcionarios.map((f) => f.nome),
+      ...porteiros.map((f) => f.nome),
+      ...moradores.map((m) => m.nome),
+    ]);
   }
 
   private montarInstrucaoPortaria(trechos: string[]): string {
@@ -853,11 +920,15 @@ ${docs}`;
   // Busca semântica nos embeddings
   // =========================================================================
 
-  /** `fontes`: só trechos dessas origens (sem: atas e documentos, como o chat do app sempre leu). */
+  /**
+   * `fontes`: só trechos dessas origens (sem: atas e documentos, como o chat do app sempre leu).
+   * `signal`: o embedding é cancelado com ele (portaria virtual).
+   */
   private async buscarTrechos(
     idCondominio: number,
     pergunta: string,
     fontes?: readonly FonteTrecho[],
+    signal?: AbortSignal,
   ): Promise<string[]> {
     if (!this.ia.isConfigured) return [];
     try {
@@ -867,7 +938,7 @@ ${docs}`;
       });
       if (!linhas.length) return [];
 
-      const vetorPergunta = await this.ia.embedText(pergunta);
+      const vetorPergunta = signal ? await this.ia.embedText(pergunta, { signal }) : await this.ia.embedText(pergunta);
       return linhas
         .map((l) => ({ texto: l.chunk_text, vetor: this.toVetor(l.embedding) }))
         // Trocar de provedor (Gemini 768 ↔ Titan 512) deixa vetores de outro

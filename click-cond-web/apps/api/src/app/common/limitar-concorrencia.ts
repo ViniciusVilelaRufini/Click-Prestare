@@ -41,6 +41,18 @@ export class ConcorrenciaEsgotadaError extends ServiceUnavailableException {
   }
 }
 
+/** Opções de uma chamada: `signal` abortado = desiste antes de executar (na entrada ou na fila). */
+export interface OpcoesChamadaLimitada {
+  signal?: AbortSignal;
+}
+
+export class ChamadaCanceladaError extends Error {
+  constructor(nome: string) {
+    super(`Chamada a "${nome}" cancelada antes de executar.`);
+    this.name = 'ChamadaCanceladaError';
+  }
+}
+
 interface Espera {
   liberar: () => void;
   timer?: ReturnType<typeof setTimeout>;
@@ -56,9 +68,15 @@ class Semaforo {
     readonly esperaMaximaMs: number,
   ) {}
 
-  async executar<T>(fn: () => Promise<T>): Promise<T> {
-    if (this.emVoo >= this.max) await this.entrarNaFila();
+  async executar<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    // Quem já desistiu (prazo da portaria virtual estourou) não gasta vaga nem chamada paga.
+    if (signal?.aborted) throw new ChamadaCanceladaError(this.nome);
+    if (this.emVoo >= this.max) await this.entrarNaFila(signal);
     else this.emVoo++;
+    if (signal?.aborted) {
+      this.soltar();
+      throw new ChamadaCanceladaError(this.nome);
+    }
     try {
       return await fn();
     } finally {
@@ -66,19 +84,34 @@ class Semaforo {
     }
   }
 
-  private entrarNaFila(): Promise<void> {
+  private entrarNaFila(signal?: AbortSignal): Promise<void> {
     if (this.fila.length >= this.filaMaxima) {
       logger.warn(`Bulkhead "${this.nome}" cheio (${this.emVoo} em voo, ${this.fila.length} na fila) — recusando`);
       return Promise.reject(new ConcorrenciaEsgotadaError(this.nome, 'fila cheia'));
     }
     return new Promise<void>((resolve, reject) => {
-      const espera: Espera = { liberar: resolve };
-      espera.timer = setTimeout(() => {
+      const sair = () => {
         const i = this.fila.indexOf(espera);
         if (i >= 0) this.fila.splice(i, 1);
+        if (espera.timer) clearTimeout(espera.timer);
+        signal?.removeEventListener('abort', aoAbortar);
+      };
+      const aoAbortar = () => {
+        sair();
+        reject(new ChamadaCanceladaError(this.nome));
+      };
+      const espera: Espera = {
+        liberar: () => {
+          signal?.removeEventListener('abort', aoAbortar);
+          resolve();
+        },
+      };
+      espera.timer = setTimeout(() => {
+        sair();
         reject(new ConcorrenciaEsgotadaError(this.nome, `espera passou de ${Math.round(this.esperaMaximaMs / 1000)}s`));
       }, this.esperaMaximaMs);
       espera.timer.unref?.();
+      signal?.addEventListener('abort', aoAbortar, { once: true });
       this.fila.push(espera);
     });
   }
@@ -109,7 +142,7 @@ export function limitarConcorrencia(
   nome: string,
   max: number,
   opcoes: OpcoesLimite = {},
-): <T>(fn: () => Promise<T>) => Promise<T> {
+): <T>(fn: () => Promise<T>, opcoes?: OpcoesChamadaLimitada) => Promise<T> {
   let s = semaforos.get(nome);
   if (!s) {
     s = new Semaforo(
@@ -121,7 +154,7 @@ export function limitarConcorrencia(
     semaforos.set(nome, s);
   }
   const semaforo = s;
-  return <T>(fn: () => Promise<T>) => semaforo.executar(fn);
+  return <T>(fn: () => Promise<T>, chamada?: OpcoesChamadaLimitada) => semaforo.executar(fn, chamada?.signal);
 }
 
 /** Retrato dos bulkheads (para diagnóstico/health). */

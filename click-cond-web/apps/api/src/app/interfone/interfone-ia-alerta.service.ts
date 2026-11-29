@@ -9,9 +9,24 @@ import { unidadeDaChamada } from './interfone.service';
 export const TIPOS_ALERTA_IA = ['ia_urgente', 'ia_suspeita', 'ia_indisponivel'] as const;
 export type TipoAlertaIa = (typeof TIPOS_ALERTA_IA)[number];
 
-/** Alertas da IA (urgente/suspeita) por chamada, na janela abaixo. O `ia_indisponivel` do fim sempre sai. */
-export const LIMITE_ALERTAS_POR_CHAMADA = 2;
+/**
+ * Alertas da IA por chamada e por tipo, na janela abaixo. Cotas separadas: suspeita nunca gasta
+ * a vaga da emergência (2 urgentes por chamada sempre saem). O `ia_indisponivel` do fim não tem cota.
+ */
+export const LIMITE_ALERTAS_POR_TIPO = { ia_urgente: 2, ia_suspeita: 2 } as const;
+type TipoComCota = keyof typeof LIMITE_ALERTAS_POR_TIPO;
 export const JANELA_ALERTAS_MS = 5 * 60_000;
+/** Sem registro no console, espera até isto o primeiro push/e-mail confirmado para dizer se entregou. */
+const PRAZO_CONFIRMA_MS = 3000;
+
+/**
+ * O alerta chegou a algum destino? `entregue` = registrado no console/central (Guarita_Alertas)
+ * ou ao menos um push aceito pelo FCM / e-mail enviado ao síndico. A rota não confirma à IA o
+ * que não aconteceu.
+ */
+export type ResultadoAlertaIa =
+  | { entregue: true }
+  | { entregue: false; motivo: 'limite' | 'tipo_invalido' | 'sem_destino' | 'falha' };
 /** No desligamento, espera os avisos em andamento até isto. */
 const ESPERA_DESLIGAR_MS = 10_000;
 
@@ -74,6 +89,16 @@ export function entradaDoAlertaDaIa(corpo: unknown): EntradaAlertaIa | null {
 /** Início de `Guarita_Alertas.dados` dos alertas da chamada; a vírgula separa a 50 da 500. */
 const prefixoDados = (idChamada: number) => `{"id_chamada":${idChamada},`;
 
+/** Resolve com `p`, ou `false` se `p` não resolver em `ms`. */
+function comLimite(p: Promise<boolean>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const prazo = new Promise<boolean>((ok) => {
+    timer = setTimeout(() => ok(false), ms);
+    timer.unref?.();
+  });
+  return Promise.race([p, prazo]).finally(() => clearTimeout(timer));
+}
+
 /** Texto livre em uma linha: controle e quebras viram espaço. */
 function umaLinha(v: unknown): string {
   return String(v ?? '')
@@ -91,18 +116,19 @@ function umaLinha(v: unknown): string {
  *    `alerta:novo` no console do prédio e na central, com o mesmo payload do Guarita;
  *  - síndicos do condomínio (`is_sindico = 1` com vínculo em Sindicos_Condominios): push em
  *    `ia_urgente` e `ia_suspeita`, e-mail em `ia_urgente` e `ia_indisponivel`;
- *  - no máximo LIMITE_ALERTAS_POR_CHAMADA urgente/suspeita por chamada: memória desta instância
- *    (cobre pedidos simultâneos) + contagem em Guarita_Alertas da chamada nos últimos 5 min
- *    (cobre a outra instância).
+ *  - cotas por chamada e por tipo (LIMITE_ALERTAS_POR_TIPO: 2 urgentes e 2 suspeitas, separadas):
+ *    memória desta instância (cobre pedidos simultâneos) + contagem em Guarita_Alertas da chamada
+ *    nos últimos 5 min (cobre a outra instância). `ia_indisponivel` não tem cota.
  *
- * `alertar` devolve logo depois do registro: push e e-mail seguem em segundo plano (o SMTP pode
- * levar segundos e o serviço de voz espera a rota por 5 s). Nunca lança.
+ * `alertar` devolve `{ entregue }` logo depois do registro (ou, sem registro, do primeiro envio
+ * confirmado, em até 3 s): o resto do push e do e-mail segue em segundo plano (o SMTP pode levar
+ * segundos e o serviço de voz espera a rota por 5 s). Nunca lança.
  */
 @Injectable()
 export class InterfoneIaAlertaService implements OnModuleDestroy {
   private readonly logger = new Logger(InterfoneIaAlertaService.name);
-  /** Instantes dos alertas da IA por chamada (só a janela de 5 min). */
-  private readonly recentes = new Map<number, number[]>();
+  /** Instantes dos alertas da IA por chamada e tipo (`<id>:<tipo>`, só a janela de 5 min). */
+  private readonly recentes = new Map<string, number[]>();
   private readonly avisos = new Set<Promise<void>>();
 
   constructor(
@@ -112,30 +138,38 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     @Optional() private readonly realtime?: RealtimeGateway,
   ) {}
 
-  async alertar(c: ChamadaDoAlerta, entrada: EntradaAlertaIa): Promise<void> {
+  async alertar(c: ChamadaDoAlerta, entrada: EntradaAlertaIa): Promise<ResultadoAlertaIa> {
     try {
       const tipo = entrada?.tipo;
       if (!(TIPOS_ALERTA_IA as readonly string[]).includes(tipo)) {
         this.logger.warn(`portaria virtual: tipo de alerta desconhecido na chamada ${c?.id}`);
-        return;
+        return { entregue: false, motivo: 'tipo_invalido' };
       }
       const agora = Date.now();
       if (tipo !== 'ia_indisponivel') {
         // Reserva na memória antes do primeiro await: dois pedidos ao mesmo tempo não passam juntos.
-        if (!this.reservar(c.id, agora)) {
+        if (!this.reservar(c.id, tipo, agora)) {
           this.logger.warn(`portaria virtual: alerta ${tipo} ignorado, limite da chamada ${c.id}`);
-          return;
+          return { entregue: false, motivo: 'limite' };
         }
-        if ((await this.contarNoBanco(c, agora)) >= LIMITE_ALERTAS_POR_CHAMADA) {
+        if ((await this.contarNoBanco(c, tipo, agora)) >= LIMITE_ALERTAS_POR_TIPO[tipo]) {
           this.logger.warn(`portaria virtual: alerta ${tipo} ignorado, limite da chamada ${c.id} (banco)`);
-          return;
+          return { entregue: false, motivo: 'limite' };
         }
       }
       const descricao = this.descricao(c, entrada.motivo, tipo);
-      await this.registrar(c, tipo, descricao);
-      this.emSegundoPlano(this.avisarSindicos(c, tipo, descricao, new Date(agora)));
+      // Síndicos e envios começam junto com o registro (não esperam o banco gravar).
+      const aviso = this.avisarSindicos(c, tipo, descricao, new Date(agora));
+      this.emSegundoPlano(aviso.todos);
+      if (await this.registrar(c, tipo, descricao)) return { entregue: true };
+      if (await comLimite(aviso.primeiro, PRAZO_CONFIRMA_MS)) return { entregue: true };
+      if (tipo === 'ia_urgente') {
+        this.logger.error(`portaria virtual: emergência da chamada ${c.id} sem registro no console e sem aviso confirmado ao síndico`);
+      }
+      return { entregue: false, motivo: 'sem_destino' };
     } catch (e) {
       this.logger.error(`portaria virtual: alerta da chamada ${c?.id} falhou: ${(e as Error)?.message ?? e}`);
+      return { entregue: false, motivo: 'falha' };
     }
   }
 
@@ -152,28 +186,29 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
 
   // ---------------------------------------------------------------- limite
 
-  private reservar(idChamada: number, agora: number): boolean {
-    for (const [id, lista] of this.recentes) {
+  private reservar(idChamada: number, tipo: TipoComCota, agora: number): boolean {
+    for (const [chave, lista] of this.recentes) {
       const vivos = lista.filter((t) => agora - t < JANELA_ALERTAS_MS);
-      if (vivos.length) this.recentes.set(id, vivos);
-      else this.recentes.delete(id);
+      if (vivos.length) this.recentes.set(chave, vivos);
+      else this.recentes.delete(chave);
     }
-    const lista = this.recentes.get(idChamada) ?? [];
-    if (lista.length >= LIMITE_ALERTAS_POR_CHAMADA) return false;
+    const chave = `${idChamada}:${tipo}`;
+    const lista = this.recentes.get(chave) ?? [];
+    if (lista.length >= LIMITE_ALERTAS_POR_TIPO[tipo]) return false;
     lista.push(agora);
-    this.recentes.set(idChamada, lista);
+    this.recentes.set(chave, lista);
     return true;
   }
 
-  /** Alertas da IA desta chamada nos últimos 5 min (de qualquer instância). Falha conta 0: na dúvida, avisa. */
-  private async contarNoBanco(c: ChamadaDoAlerta, agora: number): Promise<number> {
+  /** Alertas deste tipo desta chamada nos últimos 5 min (de qualquer instância). Falha conta 0: na dúvida, avisa. */
+  private async contarNoBanco(c: ChamadaDoAlerta, tipo: TipoComCota, agora: number): Promise<number> {
     if (!c.id_facial) return 0;
     try {
       return await this.prisma.guarita_Alertas.count({
         where: {
           id_condominio: c.id_condominio,
           id_device: c.id_facial,
-          tipo: { in: ['ia_urgente', 'ia_suspeita'] },
+          tipo,
           created_at: { gte: new Date(agora - JANELA_ALERTAS_MS) },
           dados: { startsWith: prefixoDados(c.id) },
         },
@@ -202,9 +237,12 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     return `${PREFIXO}${motivoCabe}${sufixo}`.slice(0, MAX_DESCRICAO);
   }
 
-  /** Guarita_Alertas + `alerta:novo` (console do prédio; central quando contratada). Falha só vai ao log. */
-  private async registrar(c: ChamadaDoAlerta, tipo: TipoAlertaIa, descricao: string): Promise<void> {
-    if (!c.id_facial) return;
+  /**
+   * Guarita_Alertas + `alerta:novo` (console do prédio; central quando contratada). Devolve se
+   * gravou. Falha só vai ao log.
+   */
+  private async registrar(c: ChamadaDoAlerta, tipo: TipoAlertaIa, descricao: string): Promise<boolean> {
+    if (!c.id_facial) return false;
     let alerta: { id: number; created_at: Date };
     try {
       alerta = await this.prisma.guarita_Alertas.create({
@@ -219,9 +257,9 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
       });
     } catch (e) {
       this.logger.error(`portaria virtual: registro do alerta da chamada ${c.id} falhou: ${(e as Error)?.message ?? e}`);
-      return;
+      return false;
     }
-    if (!this.realtime) return;
+    if (!this.realtime) return true;
     try {
       const dados = {
         id: alerta.id,
@@ -236,6 +274,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     } catch (e) {
       this.logger.warn(`portaria virtual: aviso do alerta ${alerta.id} em tempo real falhou: ${(e as Error)?.message ?? e}`);
     }
+    return true;
   }
 
   // ---------------------------------------------------------------- síndicos
@@ -246,10 +285,38 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     void aviso.finally(() => this.avisos.delete(aviso));
   }
 
-  private async avisarSindicos(c: ChamadaDoAlerta, tipo: TipoAlertaIa, descricao: string, quando: Date): Promise<void> {
+  /**
+   * Push e e-mail aos síndicos. `primeiro` resolve `true` no primeiro envio confirmado (push
+   * aceito pelo FCM ou e-mail enviado) e `false` quando todos terminaram sem nenhum; `todos`
+   * termina com o último envio (fica em segundo plano).
+   */
+  private avisarSindicos(
+    c: ChamadaDoAlerta,
+    tipo: TipoAlertaIa,
+    descricao: string,
+    quando: Date,
+  ): { primeiro: Promise<boolean>; todos: Promise<void> } {
+    let confirmar!: (ok: boolean) => void;
+    const primeiro = new Promise<boolean>((ok) => (confirmar = ok));
+    const todos = (async () => {
+      try {
+        await this.enviarAosSindicos(c, tipo, descricao, quando, () => confirmar(true));
+      } finally {
+        confirmar(false); // sem efeito se algum envio já confirmou
+      }
+    })();
+    return { primeiro, todos };
+  }
+
+  private async enviarAosSindicos(
+    c: ChamadaDoAlerta,
+    tipo: TipoAlertaIa,
+    descricao: string,
+    quando: Date,
+    confirmou: () => void,
+  ): Promise<void> {
     const push = COM_PUSH.has(tipo);
     const email = COM_EMAIL.has(tipo);
-    if (!push && !email) return;
     const sindicos = await this.prisma.users.findMany({
       where: { is_sindico: 1, sindicosCondominios: { some: { id_condominio: c.id_condominio } } },
       select: { id: true, name: true, email: true, fcm_token: true },
@@ -266,6 +333,8 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
         envios.push(
           this.notifications
             .sendPushNotification(token, titulo, descricao, dados)
+            // null = Firebase desligado ou token morto: não conta como entregue.
+            .then((id) => id != null && confirmou())
             .catch((e) => this.logger.warn(`portaria virtual: push ao síndico falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`)),
         );
       }
@@ -281,12 +350,19 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
         envios.push(
           this.mail
             .sendAlertaPortariaVirtual(destino, s.name?.trim() || 'síndico', condominio, descricao, texto)
+            .then(() => confirmou())
             // O MailService já registra o destinatário mascarado; aqui só o id.
             .catch((e) => this.logger.warn(`portaria virtual: e-mail ao síndico #${s.id} falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`)),
         );
       }
     }
 
+    if (!envios.length) {
+      const msg = `sem nenhum síndico alcançável (${push ? 'push' : ''}${push && email ? '/' : ''}${email ? 'e-mail' : ''}) no condomínio ${c.id_condominio}`;
+      if (tipo === 'ia_urgente') this.logger.error(`portaria virtual: emergência da chamada ${c.id} ${msg}`);
+      else this.logger.warn(`portaria virtual: alerta ${tipo} da chamada ${c.id} ${msg}`);
+      return;
+    }
     await Promise.all(envios);
     this.logger.log(`portaria virtual: alerta ${tipo} da chamada ${c.id} avisado a ${sindicos.length} síndico(s)`);
   }
