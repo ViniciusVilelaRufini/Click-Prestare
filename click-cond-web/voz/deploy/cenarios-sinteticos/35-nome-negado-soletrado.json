@@ -72,8 +72,7 @@
     },
     {
       "ia_disse": "soletr|letra por letra|letra a letra",
-      "descricao": "a IA pediu para soletrar o primeiro nome depois do não",
-      "opcional": true
+      "descricao": "a IA pediu para soletrar o primeiro nome depois do não (pega a confirmação emendada em outra pergunta)"
     },
     {
       "ia_nao_disse": "sobrenome",
