@@ -13,6 +13,7 @@ import type {
   ChamadaFerramenta,
   ConteudoGemini,
   DeclaracaoFerramenta,
+  OpcoesChamadaIa,
   RespostaGemini,
 } from './gemini.client';
 
@@ -42,6 +43,18 @@ export const DIMENSOES_EMBED_BEDROCK = 512;
  */
 const MAX_TOKENS = 16000;
 const ESFORCO = (process.env['BEDROCK_ESFORCO_IA'] || 'medium') as 'low' | 'medium' | 'high';
+/**
+ * Portaria virtual (`perguntar_condominio`): resposta de duas frases que vira fala, com o
+ * visitante esperando no portão. Modelo leve, sem thinking, sem nova tentativa e com prazo
+ * curto — o chat do app continua no MODELO acima. Padrão: perfil global do Haiku 5.5 (AUTHORIZED
+ * em sa-east-1 em 28/11; o papel do EB permite foundation-model/* e inference-profile/*).
+ * Contingência sem deploy: IA_PORTARIA_MODELO=global.anthropic.claude-sonnet-4-6 (o do app).
+ */
+export const MODELO_PORTARIA = process.env['IA_PORTARIA_MODELO'] || 'global.anthropic.claude-haiku-5-5';
+const MAX_TOKENS_CURTO = 300;
+/** Prazo de cada chamada do caminho curto (o serviço responde a pergunta inteira em 6 s). */
+export const PRAZO_CHAMADA_CURTA_MS = 5000;
+
 /** O Titan não tem endpoint em lote; paraleliza sem estourar a cota. */
 const EMBED_CONCORRENCIA = 4;
 
@@ -153,6 +166,7 @@ export class BedrockClient {
   private readonly logger = new Logger(BedrockClient.name);
   private claude?: AnthropicBedrock;
   private runtime?: BedrockRuntimeClient;
+  private runtimeCurto?: BedrockRuntimeClient;
 
   /** Sem chave a configurar: a permissão vem do role da instância. */
   get isConfigured(): boolean {
@@ -174,15 +188,30 @@ export class BedrockClient {
     return this.runtime;
   }
 
-  async embedText(texto: string): Promise<number[]> {
-    const r = await this.bedrockRuntime().send(
-      new InvokeModelCommand({
-        modelId: MODELO_EMBED,
-        contentType: 'application/json',
-        accept: 'application/json',
-        body: JSON.stringify({ inputText: texto, dimensions: DIMENSOES_EMBED_BEDROCK, normalize: true }),
-      }),
+  /** Caminho curto (portaria virtual): uma tentativa só — quem tem prazo não espera o retry. */
+  private bedrockRuntimeCurto(): BedrockRuntimeClient {
+    this.runtimeCurto ??= rastrearClienteAws(
+      new BedrockRuntimeClient({ region: REGIAO, credentials: credenciaisContaPrestare(), maxAttempts: 1 }),
     );
+    return this.runtimeCurto;
+  }
+
+  /**
+   * Com `opcoes.signal` (portaria virtual): cliente sem nova tentativa, abortado pelo sinal ou
+   * em PRAZO_CHAMADA_CURTA_MS. Sem: indexação e chat do app, como sempre foi.
+   */
+  async embedText(texto: string, opcoes?: OpcoesChamadaIa): Promise<number[]> {
+    const comando = new InvokeModelCommand({
+      modelId: MODELO_EMBED,
+      contentType: 'application/json',
+      accept: 'application/json',
+      body: JSON.stringify({ inputText: texto, dimensions: DIMENSOES_EMBED_BEDROCK, normalize: true }),
+    });
+    const r = opcoes?.signal
+      ? await this.bedrockRuntimeCurto().send(comando, {
+          abortSignal: AbortSignal.any([opcoes.signal, AbortSignal.timeout(PRAZO_CHAMADA_CURTA_MS)]),
+        })
+      : await this.bedrockRuntime().send(comando);
     const corpo = JSON.parse(new TextDecoder().decode(r.body));
     return corpo?.embedding ?? [];
   }
@@ -213,5 +242,28 @@ export class BedrockClient {
     });
     if (r.stop_reason === 'max_tokens') this.logger.warn('resposta cortada por max_tokens');
     return daResposta(r.content, r.stop_reason);
+  }
+
+  /**
+   * Resposta curta, sem ferramentas nem thinking (portaria virtual). O sinal cancela a
+   * requisição de verdade: depois do prazo ela não segue rodando.
+   */
+  async gerarCurto(instrucaoSistema: string, texto: string, opcoes?: OpcoesChamadaIa): Promise<string> {
+    const r = await this.cliente().messages.create(
+      {
+        model: MODELO_PORTARIA,
+        max_tokens: MAX_TOKENS_CURTO,
+        // No Haiku 5.5 o thinking vem ligado quando omitido (adaptativo) e comeria os 300 tokens;
+        // `disabled` só é aceito com esforço high ou abaixo, por isso o low explícito (o padrão
+        // do Haiku 5.5 é medium). Sem temperature/top_p: valor fora do padrão dá 400 nele. Os
+        // dois campos valem também no Sonnet 4.6 (contingência).
+        thinking: { type: 'disabled' },
+        output_config: { effort: 'low' },
+        system: instrucaoSistema,
+        messages: [{ role: 'user', content: texto }],
+      },
+      { signal: opcoes?.signal, timeout: PRAZO_CHAMADA_CURTA_MS, maxRetries: 0 },
+    );
+    return daResposta(r.content, r.stop_reason).texto;
   }
 }

@@ -109,3 +109,54 @@ describe('MailService - log do envio não grava o e-mail completo', () => {
     expect(textos()).toContain('an***@prestare.test');
   });
 });
+
+describe('MailService - sendAlertaPortariaVirtual', () => {
+  function build() {
+    const service = new MailService();
+    const send = jest.spyOn<any, any>(service, 'send').mockResolvedValue(undefined);
+    return { service, send };
+  }
+
+  it('leva condomínio, descrição e horário; orienta 190/193 e diz que a IA não abre o portão', async () => {
+    const { service, send } = build();
+    await service.sendAlertaPortariaVirtual(
+      'sindica@boavista.test',
+      'Síndica Ana',
+      'Boa Vista',
+      'Portaria virtual: pessoa passando mal — Portão social (Bloco A · Apto 106)',
+      '28/11/2026 21:15',
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    const [to, subject, html, text] = send.mock.calls[0] as string[];
+    expect(to).toBe('sindica@boavista.test');
+    expect(subject).toBe('Alerta da portaria virtual — Boa Vista');
+    for (const t of [html, text]) {
+      expect(t).toContain('Síndica Ana');
+      expect(t).toContain('Boa Vista');
+      expect(t).toContain('pessoa passando mal');
+      expect(t).toContain('28/11/2026 21:15');
+      expect(t).toContain('190');
+      expect(t).toContain('193');
+      expect(t).toContain('não abre o portão');
+    }
+  });
+
+  it('escapa o HTML da descrição (texto vindo da IA) e do nome', async () => {
+    const { service, send } = build();
+    await service.sendAlertaPortariaVirtual('s@x.test', '<b>Ana</b>', 'Cond <i>X</i>', 'Portaria virtual: <script>alert(1)</script>', 'agora');
+    const [, subject, html] = send.mock.calls[0] as string[];
+    expect(html).not.toContain('<script>');
+    expect(html).toContain('&lt;script&gt;');
+    expect(html).not.toContain('<b>Ana</b>');
+    expect(html).not.toContain('<i>X</i>');
+    // Assunto é texto puro (o layout escapa no <title>), sem quebra de linha.
+    expect(subject).not.toMatch(/[\r\n]/);
+  });
+
+  it('assunto sem quebra de linha mesmo com nome de condomínio sujo', async () => {
+    const { service, send } = build();
+    await service.sendAlertaPortariaVirtual('s@x.test', 'Ana', 'Boa\r\nBcc: x@y.test', 'desc', 'agora');
+    const [, subject] = send.mock.calls[0] as string[];
+    expect(subject).toBe('Alerta da portaria virtual — Boa Bcc: x@y.test');
+  });
+});

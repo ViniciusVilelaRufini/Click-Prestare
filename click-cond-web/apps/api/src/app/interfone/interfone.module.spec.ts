@@ -18,22 +18,32 @@ import { InterfoneIaService } from './interfone-ia.service';
 import { VozControleClient } from './voz-controle.client';
 import { VisitasModule } from '../visitas/visitas.module';
 import { VisitasService } from '../visitas/visitas.service';
+import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
+import { MailService } from '../common/mail/mail.service';
+import { ChatIaModule } from '../chat-ia/chat-ia.module';
+import { ChatIaService } from '../chat-ia/chat-ia.service';
 @Global()
 @Module({ providers: [
   { provide: PrismaService, useValue: {} }, { provide: NotificationsService, useValue: {} }, { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
-  { provide: StorageService, useValue: {} }, { provide: RealtimeGateway, useValue: { porteirosOnline: async () => true } }],
-  exports: [PrismaService, NotificationsService, StorageService, RealtimeGateway, AuditoriaService] })
+  { provide: StorageService, useValue: {} }, { provide: RealtimeGateway, useValue: { porteirosOnline: async () => true } },
+  { provide: MailService, useValue: { z: 1 } }],
+  exports: [PrismaService, NotificationsService, StorageService, RealtimeGateway, AuditoriaService, MailService] })
 class G {}
 @Module({ providers: [{ provide: FacialService, useValue: { x: 1 } }, { provide: AgentBridgeService, useValue: { y: 1 } }], exports: [FacialService, AgentBridgeService] })
 class FakeFacial {}
 @Module({ providers: [{ provide: VisitasService, useValue: { criarVisita: 1 } }], exports: [VisitasService] })
 class FakeVisitas {}
+// O ChatIaModule de verdade traz áreas sociais, visitantes, financeiro...: aqui só o serviço.
+@Module({ providers: [{ provide: ChatIaService, useValue: { responderPortaria: async () => 'ok' } }], exports: [ChatIaService] })
+class FakeChatIa {}
 it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)', async () => {
   const m = await Test.createTestingModule({ imports: [G, InterfoneModule] })
     .overrideModule(FacialModule)
     .useModule(FakeFacial)
     .overrideModule(VisitasModule)
     .useModule(FakeVisitas)
+    .overrideModule(ChatIaModule)
+    .useModule(FakeChatIa)
     .compile();
   const s: any = m.get(InterfoneAcoesService);
   expect(s.facial).toEqual({ x: 1 });
@@ -53,4 +63,9 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   const ia: any = m.get(InterfoneIaService);
   expect(ia.pedidos).toBe(pedidos);
   expect(ia.nucleo).toBe(m.get(InterfoneService));
+  // Portaria virtual: alerta ao síndico (push + e-mail) e a dúvida pelos documentos (ChatIaModule).
+  const alerta: any = m.get(InterfoneIaAlertaService);
+  expect(alerta.mail).toEqual({ z: 1 });
+  expect(alerta.notifications).toBeDefined();
+  expect(m.get(ChatIaService, { strict: false })).toBeDefined();
 });

@@ -61,6 +61,15 @@ export interface ChamadaFerramenta {
   args: Record<string, any>;
 }
 
+/** Opções de uma chamada ao provedor: `signal` cancela a requisição (prazo da portaria virtual). */
+export interface OpcoesChamadaIa {
+  signal?: AbortSignal;
+}
+
+/** Prazo de cada chamada com sinal (mesmo valor do caminho curto do Bedrock). */
+const PRAZO_CHAMADA_CURTA_MS = 5000;
+const MAX_OUTPUT_TOKENS_CURTO = 300;
+
 /** Um turno da conversa no formato do generateContent. */
 export interface ConteudoGemini {
   role: 'user' | 'model';
@@ -100,11 +109,12 @@ export class GeminiClient {
     return key;
   }
 
-  private async call(path: string, body: unknown): Promise<any> {
+  private async call(path: string, body: unknown, opcoes?: OpcoesChamadaIa): Promise<any> {
     const res = await fetch(`${API_BASE}/${path}?key=${this.getKey()}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
+      ...(opcoes?.signal && { signal: AbortSignal.any([opcoes.signal, AbortSignal.timeout(PRAZO_CHAMADA_CURTA_MS)]) }),
     });
     if (!res.ok) {
       const text = await res.text().catch(() => '');
@@ -114,12 +124,16 @@ export class GeminiClient {
   }
 
   /** Embedding de um texto. Retorna array de floats (EMBED_DIMS). */
-  async embedText(texto: string): Promise<number[]> {
-    const data = await this.call(`models/${EMBED_MODEL}:embedContent`, {
-      model: `models/${EMBED_MODEL}`,
-      content: { parts: [{ text: texto }] },
-      output_dimensionality: EMBED_DIMS,
-    });
+  async embedText(texto: string, opcoes?: OpcoesChamadaIa): Promise<number[]> {
+    const data = await this.call(
+      `models/${EMBED_MODEL}:embedContent`,
+      {
+        model: `models/${EMBED_MODEL}`,
+        content: { parts: [{ text: texto }] },
+        output_dimensionality: EMBED_DIMS,
+      },
+      opcoes,
+    );
     return data?.embedding?.values ?? [];
   }
 
@@ -169,6 +183,31 @@ export class GeminiClient {
       body['toolConfig'] = { functionCallingConfig: { mode: 'AUTO' } };
     }
     return this.extrair(await this.call(`models/${GEN_MODEL}:generateContent`, body));
+  }
+
+  /**
+   * Resposta curta sem ferramentas (portaria virtual; contingência do Bedrock). Pede o thinking
+   * desligado (`thinkingBudget: 0`); modelo que recusa o campo (400) ganha uma tentativa sem ele.
+   */
+  async gerarCurto(instrucaoSistema: string, texto: string, opcoes?: OpcoesChamadaIa): Promise<string> {
+    const corpo = (semThinking: boolean) => ({
+      contents: [{ role: 'user', parts: [{ text: texto }] }],
+      systemInstruction: { parts: [{ text: instrucaoSistema }] },
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: MAX_OUTPUT_TOKENS_CURTO,
+        ...(semThinking && { thinkingConfig: { thinkingBudget: 0 } }),
+      },
+    });
+    const caminho = `models/${GEN_MODEL}:generateContent`;
+    let data: any;
+    try {
+      data = await this.call(caminho, corpo(true), opcoes);
+    } catch (e: any) {
+      if (!String(e?.message ?? '').includes('HTTP 400')) throw e;
+      data = await this.call(caminho, corpo(false), opcoes);
+    }
+    return this.extrair(data).texto;
   }
 
   /**

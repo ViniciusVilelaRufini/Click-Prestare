@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { FacialModule } from '../facial/facial.module';
 import { VisitasModule } from '../visitas/visitas.module';
+import { ChatIaModule } from '../chat-ia/chat-ia.module';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfoneAppController } from './interfone-app.controller';
 import { InterfoneConfigService } from './interfone-config.service';
@@ -9,6 +10,7 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import { InterfoneCadastroService } from './interfone-cadastro.service';
 import { InterfoneIaService } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
+import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { InterfoneInternoController } from './interfone-interno.controller';
 import { InterfonePedidosService } from './interfone-pedidos.service';
 import { InterfonePortariaController } from './interfone-portaria.controller';
@@ -21,8 +23,10 @@ import { VozControleClient } from './voz-controle.client';
 // foto do visitante (AgentBridgeService, comando snapshot).
 // VisitasModule: a portaria virtual cadastra o visitante quando o morador autoriza
 // (InterfoneCadastroService → VisitasService.criarVisita; o rosto pelo FacialService.syncPessoa).
+// ChatIaModule: a portaria virtual responde dúvidas pelos documentos (ChatIaService.responderPortaria).
+// Mail é global (alerta ao síndico por e-mail, InterfoneIaAlertaService).
 @Module({
-  imports: [FacialModule, VisitasModule],
+  imports: [FacialModule, VisitasModule, ChatIaModule],
   controllers: [
     InterfoneInternoController,
     InterfoneIaInternoController,
@@ -40,6 +44,7 @@ import { VozControleClient } from './voz-controle.client';
     InterfoneCadastroService,
     InterfoneIaService,
     VozControleClient,
+    InterfoneIaAlertaService,
   ],
   // InterfoneConfigService: o CRM liga o módulo (crm/crm-interfone.controller.ts).
   // InterfonePedidosService: a central pede a autorização ao morador (central/central.service.ts).

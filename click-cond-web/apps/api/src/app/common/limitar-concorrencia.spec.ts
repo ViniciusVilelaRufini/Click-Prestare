@@ -97,3 +97,42 @@ describe('limitarConcorrencia (bulkhead por dependência)', () => {
     await p1;
   });
 });
+
+describe('limitarConcorrencia com sinal de cancelamento (portaria virtual)', () => {
+  it('sinal já abortado: desiste antes de executar e não ocupa vaga', async () => {
+    const nome = nomeUnico('ia-sinal');
+    const limitar = limitarConcorrencia(nome, 1, { filaMaxima: 5 });
+    const ac = new AbortController();
+    ac.abort();
+    const fn = jest.fn(async () => 'nunca');
+    await expect(limitar(fn, { signal: ac.signal })).rejects.toThrow(/cancelad/i);
+    expect(fn).not.toHaveBeenCalled();
+    expect(estadoDosLimites()[nome]).toEqual({ max: 1, emVoo: 0, naFila: 0 });
+  });
+
+  it('abortado na fila: sai da fila, não executa e a vaga segue para o próximo', async () => {
+    const nome = nomeUnico('ia-sinal');
+    const limitar = limitarConcorrencia(nome, 1, { filaMaxima: 5 });
+    const trava = adiado();
+    const primeira = limitar(() => trava.promise.then(() => 'a'));
+    const ac = new AbortController();
+    const fn = jest.fn(async () => 'b');
+    const segunda = limitar(fn, { signal: ac.signal });
+    const terceira = limitar(async () => 'c');
+    await tick();
+    expect(estadoDosLimites()[nome].naFila).toBe(2);
+    ac.abort();
+    await expect(segunda).rejects.toThrow(/cancelad/i);
+    expect(estadoDosLimites()[nome].naFila).toBe(1);
+    trava.resolve();
+    await expect(primeira).resolves.toBe('a');
+    await expect(terceira).resolves.toBe('c');
+    expect(fn).not.toHaveBeenCalled();
+    expect(estadoDosLimites()[nome]).toEqual({ max: 1, emVoo: 0, naFila: 0 });
+  });
+
+  it('sem sinal: igual a antes', async () => {
+    const limitar = limitarConcorrencia(nomeUnico('ia-sinal'), 1);
+    await expect(limitar(async () => 1)).resolves.toBe(1);
+  });
+});

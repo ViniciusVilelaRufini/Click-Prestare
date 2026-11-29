@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { BedrockClient } from './bedrock.client';
 import { GeminiClient } from './gemini.client';
-import type { ConteudoGemini, DeclaracaoFerramenta, RespostaGemini } from './gemini.client';
+import type { ConteudoGemini, DeclaracaoFerramenta, OpcoesChamadaIa, RespostaGemini } from './gemini.client';
 import { limiteExterno } from '../common/limitar-concorrencia';
 
 /**
@@ -39,8 +39,9 @@ export class IaClient {
     return this.provedor.isConfigured;
   }
 
-  embedText(texto: string): Promise<number[]> {
-    return limitarIa(() => this.provedor.embedText(texto));
+  /** `opcoes.signal`: a chamada é cancelada pelo sinal e nem entra no bulkhead se ele já abortou. */
+  embedText(texto: string, opcoes?: OpcoesChamadaIa): Promise<number[]> {
+    return limitarIa(() => this.provedor.embedText(texto, opcoes), opcoes);
   }
 
   embedBatch(textos: string[]): Promise<number[][]> {
@@ -53,5 +54,13 @@ export class IaClient {
     instrucaoSistema?: string,
   ): Promise<RespostaGemini> {
     return limitarIa(() => this.provedor.gerarComFerramentas(contents, ferramentas, instrucaoSistema));
+  }
+
+  /**
+   * Resposta curta, sem ferramentas e sem thinking (portaria virtual): modelo leve, uma
+   * tentativa, cancelada pelo sinal. O chat do app não usa este caminho.
+   */
+  gerarCurto(instrucaoSistema: string, texto: string, opcoes?: OpcoesChamadaIa): Promise<string> {
+    return limitarIa(() => this.provedor.gerarCurto(instrucaoSistema, texto, opcoes), opcoes);
   }
 }
