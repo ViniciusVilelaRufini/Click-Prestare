@@ -95,6 +95,7 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
   const cadastro = {
     cadastrarDoPedido: jest.fn(async () => null),
     recusaDoPedido: jest.fn(async () => null),
+    jaEntrouPeloConvite: jest.fn(async () => false),
     bloqueioDoPedido: jest.fn(async () => null),
     registrarBloqueio: jest.fn(async () => undefined),
   };

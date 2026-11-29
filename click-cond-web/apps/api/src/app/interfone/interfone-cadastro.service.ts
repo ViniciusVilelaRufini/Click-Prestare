@@ -145,25 +145,9 @@ export class InterfoneCadastroService {
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;
 
-    // Documento falado (válido, 5+ caracteres): só identifica quando o primeiro nome também bate com
-    // o do cadastro (o sobrenome a IA costuma ouvir errado — bancada 29/11).
-    const documento = documentoQueIdentifica(p.documento);
-    const comDocumento = documento
-      ? await this.prisma.pessoas.findMany({ where: { id_condominio: p.id_condominio, doc_identificacao: documento }, take: 2 })
-      : [];
-    let pessoa: (typeof comDocumento)[number] | null = comDocumento[0] ?? null;
-    // Bancada 29/11 (tarde, pedido 7): o CPF certo e os sobrenomes certos, mas o primeiro nome mal
-    // ouvido ("nisio" × "Vinicius") criava uma Pessoa duplicada. Com um CPF válido que acha
-    // exatamente uma Pessoa do condomínio e os sobrenomes batendo, é ela.
-    let porSobrenomes = false;
-    if (pessoa && !primeirosNomesBatem(pessoa.nome, nome)) {
-      porSobrenomes = comDocumento.length === 1 && /^\d{11}$/.test(documento ?? '') && cpfValido(documento ?? '') && sobrenomesBatem(nome, pessoa.nome);
-      if (!porSobrenomes) pessoa = null;
-    }
-    if (porSobrenomes && pessoa) {
-      // Sem nome nem documento no log.
-      this.logger.log(`Interfone: pedido ${p.id} vinculado à Pessoa ${pessoa.id} pelo documento e pelos sobrenomes; o primeiro nome dito era outro.`);
-    }
+    const identidade = await this.pessoaDoPedido(p, nome);
+    let pessoa = identidade.pessoa;
+    const porSobrenomes = identidade.porSobrenomes;
     // Revisão I1: só o primeiro nome batendo vincula a Visita, mas o rosto dela nunca é tocado (nem
     // foto nova, nem sync): quem disse o CPF de outra pessoa não grava o próprio rosto na Pessoa dela.
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
@@ -402,6 +386,57 @@ export class InterfoneCadastroService {
       return;
     }
     await this.syncRosto(pessoa.id);
+  }
+
+  /**
+   * A Pessoa do condomínio que o documento dito identifica. Documento falado (válido, 5+ caracteres):
+   * só identifica quando o primeiro nome também bate com o do cadastro (o sobrenome a IA costuma
+   * ouvir errado — bancada 29/11). Sem documento, ninguém: o nome sozinho não identifica.
+   */
+  private async pessoaDoPedido(p: { id: number; id_condominio: number; documento: string | null }, nome: string) {
+    const documento = documentoQueIdentifica(p.documento);
+    const comDocumento = documento
+      ? await this.prisma.pessoas.findMany({ where: { id_condominio: p.id_condominio, doc_identificacao: documento }, take: 2 })
+      : [];
+    let pessoa: (typeof comDocumento)[number] | null = comDocumento[0] ?? null;
+    // Bancada 29/11 (tarde, pedido 7): o CPF certo e os sobrenomes certos, mas o primeiro nome mal
+    // ouvido ("nisio" × "Vinicius") criava uma Pessoa duplicada. Com um CPF válido que acha
+    // exatamente uma Pessoa do condomínio e os sobrenomes batendo, é ela.
+    let porSobrenomes = false;
+    if (pessoa && !primeirosNomesBatem(pessoa.nome, nome)) {
+      porSobrenomes = comDocumento.length === 1 && /^\d{11}$/.test(documento ?? '') && cpfValido(documento ?? '') && sobrenomesBatem(nome, pessoa.nome);
+      if (!porSobrenomes) pessoa = null;
+    }
+    if (porSobrenomes && pessoa) {
+      // Sem nome nem documento no log.
+      this.logger.log(`Interfone: pedido ${p.id} vinculado à Pessoa ${pessoa.id} pelo documento e pelos sobrenomes; o primeiro nome dito era outro.`);
+    }
+    return { pessoa, porSobrenomes };
+  }
+
+  /**
+   * Rodada 2 (revisão I1): o convidado entrou pelo PIN ou pelo rosto do convite enquanto o pedido
+   * esperava a resposta do morador? A Visita da Pessoa do pedido (a mesma identificação do cadastro)
+   * na unidade do pedido ganhou `data_entrada` depois da criação do pedido. Aí o Autorizar não abre o
+   * portão (ninguém para entrar: carona). Só pedido da portaria virtual. Nunca lança (sem saber,
+   * false: o portão abre como antes).
+   */
+  async jaEntrouPeloConvite(idPedido: number): Promise<boolean> {
+    try {
+      const p = await this.prisma.interfone_Pedidos.findUnique({ where: { id: idPedido } });
+      if (!p || p.origem !== 'ia' || p.tipo === 'entrega') return false;
+      const { pessoa } = await this.pessoaDoPedido(p, nomeProprio(p.nome_falado));
+      if (!pessoa) return false;
+      const desde = new Date(Math.floor(new Date(p.created_at).getTime() / 1000) * 1000);
+      const v = await this.prisma.visitas.findFirst({
+        where: { id_pessoa: pessoa.id, id_apartamento: p.id_apartamento, data_entrada: { gte: desde } },
+        select: { id: true },
+      });
+      return !!v;
+    } catch (e: any) {
+      this.logger.warn(`Interfone: entrada pelo convite do pedido ${idPedido} não conferida: ${e?.message ?? e}`);
+      return false;
+    }
   }
 
   /** Rosto no facial pelo sync de sempre. */

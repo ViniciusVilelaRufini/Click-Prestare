@@ -62,8 +62,9 @@ const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
  * Aviso `[sistema]` para a IA quando o morador responde (ou o pedido expira). Nada do morador além
  * da mensagem que ele escreveu para quem está no portão.
  */
-export function textoAvisoIa(r: { estado: string; portao_aberto: boolean; mensagem: string | null }): string | null {
+export function textoAvisoIa(r: { estado: string; portao_aberto: boolean; mensagem: string | null; ja_entrou?: boolean }): string | null {
   const msg = r.mensagem ? `Mensagem do morador: ${r.mensagem}` : '';
+  if (r.estado === 'autorizado' && r.ja_entrou) return `O morador autorizou; a pessoa já entrou pelo convite.${msg ? ` ${msg}.` : ''} Despeça-se e encerre.`;
   if (r.estado === 'autorizado') {
     return r.portao_aberto
       ? `O morador autorizou e o portão foi aberto.${msg ? ` ${msg}.` : ''} Diga para a pessoa entrar e encerre.`
@@ -112,6 +113,11 @@ export interface PedidoResumo {
    */
   bloqueio?: 'pessoa_bloqueada' | null;
   aviso?: string | null;
+  /**
+   * Só na resposta ao morador que autorizou (rodada 2, revisão I1): o visitante já tinha entrado pelo
+   * PIN ou pelo rosto do convite enquanto o pedido esperava — o portão NÃO abriu de novo.
+   */
+  ja_entrou?: boolean;
 }
 
 export interface EntradaPedido {
@@ -468,6 +474,16 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       return { ...(await this.depoisDaResposta(p.id, idUser, central)), bloqueio: 'pessoa_bloqueada', aviso: AVISO_BLOQUEIO };
     }
 
+    // Rodada 2 (revisão I1): o convidado entrou pelo PIN/rosto do convite enquanto o pedido esperava:
+    // o pedido fica autorizado (resolvido), sem abrir o portão de novo e sem segundo cadastro.
+    const jaEntrou = autorizado && p.origem === 'ia' && !!this.cadastro && (await this.cadastro.jaEntrouPeloConvite(p.id));
+    if (jaEntrou) {
+      this.logger.log(`Interfone: pedido ${p.id} autorizado com o visitante já dentro pelo convite — portão não aberto de novo.`);
+      const cadastro = this.cadastro;
+      if (p.cadastrar === 1 && cadastro) this.nucleo.emSegundoPlano(`vínculo da visita do pedido ${p.id}`, () => cadastro.cadastrarDoPedido(p.id));
+      return this.depoisDaResposta(p.id, idUser, central, { ja_entrou: true });
+    }
+
     if (autorizado) {
       try {
         const r = await this.acoes.abrirPorPedido(p.id_chamada, { uid: idUser, nome }, {
@@ -611,10 +627,10 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
    * (`idUser = 0`: em todos). Chamada ainda na portaria virtual: avisa a IA (em segundo plano, com
    * uma nova tentativa se o serviço de voz recusar — o agente pode estar abrindo). Devolve o resumo do app.
    */
-  private async depoisDaResposta(idPedido: number, idUser: number, central: boolean): Promise<PedidoResumo> {
+  private async depoisDaResposta(idPedido: number, idUser: number, central: boolean, extra: { ja_entrou?: boolean } = {}): Promise<PedidoResumo> {
     const p = await this.carregar(idPedido);
     if (!p) throw new NotFoundException('Pedido não encontrado.');
-    const resumo = this.resumoApp(p, p.chamada);
+    const resumo: PedidoResumo = { ...this.resumoApp(p, p.chamada), ...(extra.ja_entrou ? { ja_entrou: true } : {}) };
     this.emitir(p, central, this.resumoSala(p, p.chamada));
     this.nucleo.emSegundoPlano(`fim do pedido ${p.id}`, async () => {
       const outros = (await this.nucleo.moradoresDaUnidade(p.id_apartamento)).filter((u) => u !== idUser);

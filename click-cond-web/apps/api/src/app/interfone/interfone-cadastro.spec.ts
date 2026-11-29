@@ -410,6 +410,64 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     });
   });
 
+  describe('rodada 2 (revisão I1): o convidado entrou pelo PIN/rosto do convite enquanto o pedido esperava', () => {
+    const conviteVigente = (o: Record<string, any> = {}) => ({
+      id: 1000072,
+      id_pessoa: 2000002,
+      id_condominio: 1,
+      id_apartamento: 100,
+      user: 7,
+      is_visitante: 1,
+      is_prestador: 0,
+      liberado: 1,
+      bloqueado: 0,
+      codigo_acesso: '654321',
+      dias_semana: null,
+      data_hora_inicio: new Date(Date.UTC(2026, 10, 27, 11)),
+      data_hora_termino: new Date(Date.UTC(2026, 10, 28, 2, 59, 59)),
+      data_entrada: null,
+      data_saida: null,
+      ...o,
+    });
+    const pessoa = { id: 2000002, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: null };
+
+    it('entrada no convite depois do pedido: Autorizar não abre o portão, o pedido fica resolvido (ja_entrou) e liga ao convite sem mexer na entrada', async () => {
+      const m = montar({ pessoas: [pessoa], visitas: [conviteVigente()] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: 'MG 12.345.678' });
+      m.relogio.t = AGORA + 20_000;
+      const entrouPeloPin = new Date(Math.floor((AGORA + 10_000) / 1000) * 1000);
+      m.tabelas['visitas'][0].data_entrada = entrouPeloPin;
+      const r = await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+      expect(m.tabelas['interfone_Chamadas'][0].pedido_aberto_em ?? null).toBeNull();
+      expect(r).toMatchObject({ estado: 'autorizado', portao_aberto: false, ja_entrou: true });
+      expect(pedidoRow(m, idPedido).id_visita).toBe(1000072);
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      expect(m.tabelas['visitas'][0].data_entrada).toEqual(entrouPeloPin);
+      // A IA fica sabendo que a pessoa já entrou (sem "o portão não abriu, tente o leitor").
+      expect(JSON.stringify(m.voz.avisoIa.mock.calls)).toMatch(/já entrou pelo convite/);
+      expect(JSON.stringify(m.voz.avisoIa.mock.calls)).not.toMatch(/portão não abriu/);
+    });
+
+    it('entrada no convite ANTES do pedido (entrou mais cedo e voltou ao portão): abre como sempre', async () => {
+      const m = montar({ pessoas: [pessoa], visitas: [conviteVigente({ data_entrada: new Date(AGORA - 3_600_000) })] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: 'MG 12.345.678' });
+      const r = await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.portao.abrirDispositivoInterno).toHaveBeenCalled();
+      expect(r.ja_entrou ?? false).toBe(false);
+    });
+
+    it('sem entrada no convite: abre como sempre', async () => {
+      const m = montar({ pessoas: [pessoa], visitas: [conviteVigente()] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: 'MG 12.345.678' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.portao.abrirDispositivoInterno).toHaveBeenCalled();
+    });
+  });
+
   describe('rodada 1 (bancada 29/11, chamada 52): convite de hoje fora do horário e o morador autoriza', () => {
     // AGORA = 14:05:30 BRT; o convite começa às 17:00 BRT de hoje e vai até um mês depois.
     const conviteDaTarde = (o: Record<string, any> = {}) => ({
