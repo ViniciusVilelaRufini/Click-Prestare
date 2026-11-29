@@ -11,6 +11,9 @@ import { acharUnidade } from './unidade-falada';
 import { nomesBatem } from './nome-falado';
 import { facialAtendeBloco } from './regras';
 import { iaAtende } from './ia-portao';
+import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
+import type { ResultadoAlertaIa, TipoAlertaIa } from './interfone-ia-alerta.service';
+import { ChatIaService } from '../chat-ia/chat-ia.service';
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
 
@@ -51,20 +54,29 @@ export interface FimIaEntrada {
   metricas?: unknown;
 }
 
-export type TipoAlertaIa = 'ia_urgente' | 'ia_suspeita' | 'ia_indisponivel';
+export type { TipoAlertaIa };
 
 /**
  * Quem registra o alerta da portaria virtual (Guarita_Alertas, `alerta:novo`, push e e-mail ao
- * síndico) — o InterfoneIaAlertaService da Task 7. Nunca lança.
+ * síndico, cotas por tipo) — o InterfoneIaAlertaService. `entregue` só quando chegou a algum
+ * destino (na emergência: push aceito ou e-mail enviado a um síndico).
  */
 export interface AlertasIa {
-  alertar(c: ChamadaCarregada, entrada: { motivo: string; tipo: TipoAlertaIa }): Promise<void>;
+  alertar(c: ChamadaCarregada, entrada: { motivo: string; tipo: TipoAlertaIa }): Promise<ResultadoAlertaIa>;
 }
+
+/** Quem responde a dúvida pelos documentos do condomínio — o ChatIaService. Nunca lança. */
+export interface PerguntasIa {
+  responderPortaria(idCondominio: number, pergunta: string): Promise<string>;
+}
+
+/** Resposta de `ia/alerta`: a IA só diz que avisou o síndico com `ok: true`. */
+export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 'tipo_invalido' | 'sem_destino' | 'falha' };
 
 /** Sufixo do motivo do pedido quando o nome bate com um convite de hoje (o morador vê no app). */
 export const SUFIXO_ESPERADO = '(esperado hoje)';
 export const PORTARIA_VIRTUAL_NOME = 'Portaria virtual';
-/** Resposta de `ia/pergunta` até a Task 7 ligar a busca nos documentos. */
+/** Resposta de `ia/pergunta` sem o serviço de documentos (ou com ele falhando). */
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 const TEXTO_MAX = 200;
 const RESUMO_MAX = 500;
@@ -80,7 +92,7 @@ const MOTIVO_SUSPEITA = 'Atendimento classificado como suspeito.';
  * Limites por chamada do plano (o agente do serviço de voz já os aplica; a API confere de novo, na
  * memória desta réplica). Os pedidos têm o limite próprio (3 por chamada, InterfonePedidosService).
  */
-export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 2, chamar: 2 };
+export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2 };
 export type RotaLimitada = keyof typeof LIMITES_POR_CHAMADA;
 /** Conta de uso esquecida depois disto (a chamada mais longa com IA não passa de 10 min). */
 const USOS_VALIDADE_MS = 15 * 60_000;
@@ -174,8 +186,10 @@ export class InterfoneIaService {
   private readonly logger = new Logger(InterfoneIaService.name);
   /** Público para os testes; em produção é Date.now. */
   agora: () => number = () => Date.now();
-  /** Alertas ao síndico (Task 7). Sem ele, o alerta só vai para o log. */
-  alertas: AlertasIa | null = null;
+  /** Alertas ao síndico. Sem ele, o alerta só vai para o log. Público para os testes. */
+  alertas: AlertasIa | null;
+  /** Dúvidas pelos documentos. Sem ele, a frase padrão. Público para os testes. */
+  perguntas: PerguntasIa | null;
   /** Público para os testes. */
   limites: Record<RotaLimitada, number> = { ...LIMITES_POR_CHAMADA };
   /** Usos por chamada (memória desta réplica). */
@@ -187,7 +201,12 @@ export class InterfoneIaService {
     private readonly pedidos: InterfonePedidosService,
     private readonly push: InterfonePushService,
     @Optional() private readonly realtime?: RealtimeGateway,
-  ) {}
+    @Optional() alertas?: InterfoneIaAlertaService,
+    @Optional() chatIa?: ChatIaService,
+  ) {
+    this.alertas = alertas ?? null;
+    this.perguntas = chatIa ?? null;
+  }
 
   /** A chamada em `ia` de condomínio liberado; senão 404 / 409 `fora_da_ia`. */
   private async naIa(id: number): Promise<ChamadaCarregada> {
@@ -373,24 +392,50 @@ export class InterfoneIaService {
     return { ok: true, toque_s: toqueAptoDaChamada(c) };
   }
 
-  // ─────────────────────────────────────────── perguntar_condominio / alertar_sindico (Task 7)
+  // ─────────────────────────────────────────── perguntar_condominio / alertar_sindico
 
-  /** Dúvida sobre o condomínio. A busca nos documentos entra na Task 7; até lá, a frase padrão. */
+  /**
+   * Dúvida sobre o condomínio, pelos documentos (`ChatIaService.responderPortaria`: só
+   * `documento`, sem nomes, até 6 s). Depois da guarda, nunca lança: falha → frase padrão.
+   */
   async pergunta(id: number, pergunta: unknown): Promise<{ resposta: string }> {
-    textoObrigatorio(pergunta, 'pergunta');
+    const texto = textoObrigatorio(pergunta, 'pergunta');
     const c = await this.naIa(id);
     this.contar(c.id, 'pergunta');
-    return { resposta: SEM_RESPOSTA };
+    const perguntas = this.perguntas;
+    if (!perguntas) return { resposta: SEM_RESPOSTA };
+    try {
+      return { resposta: (await perguntas.responderPortaria(c.id_condominio, texto)) || SEM_RESPOSTA };
+    } catch (e) {
+      this.logger.error(`[ia] dúvida da chamada ${c.id} sem resposta: ${(e as Error)?.message ?? e}`);
+      return { resposta: SEM_RESPOSTA };
+    }
   }
 
-  /** Alerta ao síndico pedido pela IA (urgente → `ia_urgente`, senão `ia_suspeita`). Limites na Task 7. */
-  async alerta(id: number, b: { motivo?: unknown; urgente?: unknown } | null | undefined): Promise<{ ok: true }> {
+  /**
+   * Alerta ao síndico pedido pela IA (urgente → `ia_urgente`, senão `ia_suspeita`). Espera o
+   * serviço de alertas (cotas por tipo, registro e o primeiro aviso confirmado, até 3 s desde o
+   * início) e responde `{ ok: true }` só quando ele entregou; senão `{ ok: false, motivo }`, e a
+   * IA não diz ao visitante que avisou. Depois da guarda, nunca lança.
+   */
+  async alerta(id: number, b: { motivo?: unknown; urgente?: unknown } | null | undefined): Promise<RespostaAlertaIa> {
     const motivo = textoObrigatorio(b?.motivo, 'motivo');
     if (typeof b?.urgente !== 'boolean') throw invalido('urgente');
     const c = await this.naIa(id);
     this.contar(c.id, 'alerta');
-    this.alertar(c, { motivo, tipo: b.urgente ? 'ia_urgente' : 'ia_suspeita' });
-    return { ok: true };
+    const tipo: TipoAlertaIa = b.urgente ? 'ia_urgente' : 'ia_suspeita';
+    const alertas = this.alertas;
+    if (!alertas) {
+      this.logger.error(`[ia] alerta ${tipo} da chamada ${c.id} sem serviço de alertas.`);
+      return { ok: false, motivo: 'sem_destino' };
+    }
+    try {
+      const r = await alertas.alertar(c, { motivo, tipo });
+      return r.entregue ? { ok: true } : { ok: false, motivo: r.motivo };
+    } catch (e) {
+      this.logger.error(`[ia] alerta ${tipo} da chamada ${c.id} falhou: ${(e as Error)?.message ?? e}`);
+      return { ok: false, motivo: 'falha' };
+    }
   }
 
   // ─────────────────────────────────────────── fim
@@ -438,7 +483,7 @@ export class InterfoneIaService {
 
   // ─────────────────────────────────────────── apoio
 
-  /** Alerta em segundo plano (nunca atrasa a resposta ao serviço de voz). */
+  /** Alerta do `fim` em segundo plano (nunca atrasa a resposta ao serviço de voz). */
   private alertar(c: ChamadaCarregada, entrada: { motivo: string; tipo: TipoAlertaIa }): void {
     const alertas = this.alertas;
     if (!alertas) {

@@ -127,11 +127,13 @@ function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null } 
   pedidos.agora = () => relogio.t;
   const ia = new InterfoneIaService(banco.prisma, nucleo, pedidos, push as any, realtime as any);
   ia.agora = () => relogio.t;
-  const alertas = { alertar: jest.fn(async () => undefined) };
+  const alertas = { alertar: jest.fn(async (..._a: any[]): Promise<any> => ({ entregue: true })) };
   ia.alertas = alertas;
+  const perguntas = { responderPortaria: jest.fn(async (..._a: any[]) => 'Mudanças de segunda a sábado, das 8h às 18h.') };
+  ia.perguntas = perguntas;
   const ctrl = new InterfoneIaInternoController(ia);
   const esperar = () => nucleo.ociosos();
-  return { ...banco, push, voz, realtime, facial, auditoria, nucleo, acoes, pedidos, ia, alertas, ctrl, relogio, esperar };
+  return { ...banco, push, voz, realtime, facial, auditoria, nucleo, acoes, pedidos, ia, alertas, perguntas, ctrl, relogio, esperar };
 }
 
 type M = ReturnType<typeof montar>;
@@ -250,7 +252,7 @@ describe('portaria virtual — acesso às rotas internas', () => {
     const m = montar();
     const id = await chamada(m);
     const r = rotas(m, TOKEN, id);
-    for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 2], ['chamar', 2]] as const) {
+    for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2]] as const) {
       for (let i = 0; i < max; i++) await expect(chamar(r[rota])).resolves.toBeDefined();
       await expect(chamar(r[rota])).rejects.toMatchObject({ status: 429, response: { motivo: 'limite' } });
     }
@@ -589,18 +591,85 @@ describe('portaria virtual — chamar_morador', () => {
   });
 });
 
-describe('portaria virtual — pergunta e alerta (o conteúdo vem na Task 7)', () => {
-  it('pergunta responde a frase padrão; alerta repassa o motivo e o tipo ao serviço de alertas', async () => {
+describe('portaria virtual — pergunta e alerta (serviços da Task 7)', () => {
+  it('pergunta: responde pelos documentos do condomínio da chamada (ChatIaService.responderPortaria)', async () => {
     const m = montar();
     const id = await chamada(m);
+    await expect(m.ctrl.pergunta(TOKEN, id, { pergunta: '  Qual o horário   de mudança? ' })).resolves.toEqual({
+      resposta: 'Mudanças de segunda a sábado, das 8h às 18h.',
+    });
+    expect(m.perguntas.responderPortaria).toHaveBeenCalledWith(1, 'Qual o horário de mudança?');
+    await expect(chamar(() => m.ctrl.pergunta(TOKEN, id, { pergunta: '' }))).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('pergunta sem o serviço de documentos ou com ele falhando → a frase padrão (nunca 5xx para a IA)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    m.perguntas.responderPortaria.mockRejectedValueOnce(new Error('banco fora'));
     await expect(m.ctrl.pergunta(TOKEN, id, { pergunta: 'Pode usar a piscina?' })).resolves.toEqual({
       resposta: 'Não encontrei essa informação nos documentos do condomínio.',
     });
+    m.ia.perguntas = null;
+    await expect(m.ctrl.pergunta(TOKEN, id, { pergunta: 'Pode usar a piscina?' })).resolves.toEqual({
+      resposta: 'Não encontrei essa informação nos documentos do condomínio.',
+    });
+  });
+
+  it('pergunta fora da IA → 409 fora_da_ia, sem consultar os documentos', async () => {
+    const m = montar();
+    const id = await chamada(m, { estado: 'atendida' });
+    await expect(chamar(() => m.ctrl.pergunta(TOKEN, id, { pergunta: 'Pode usar a piscina?' }))).rejects.toMatchObject({
+      status: 409,
+      response: { motivo: 'fora_da_ia' },
+    });
+    expect(m.perguntas.responderPortaria).not.toHaveBeenCalled();
+  });
+
+  it('alerta: espera o serviço de alertas e responde { ok: true } só quando ele entregou', async () => {
+    const m = montar();
+    const id = await chamada(m);
     await expect(m.ctrl.alerta(TOKEN, id, { motivo: 'Pessoa passando mal', urgente: true })).resolves.toEqual({ ok: true });
-    await m.esperar();
-    expect(m.alertas.alertar).toHaveBeenCalledWith(expect.objectContaining({ id }), { motivo: 'Pessoa passando mal', tipo: 'ia_urgente' });
+    expect(m.alertas.alertar).toHaveBeenCalledWith(expect.objectContaining({ id, id_condominio: 1, id_facial: 12 }), {
+      motivo: 'Pessoa passando mal',
+      tipo: 'ia_urgente',
+    });
+    await m.ctrl.alerta(TOKEN, id, { motivo: 'Insistiu em entrar', urgente: false });
+    expect(m.alertas.alertar).toHaveBeenLastCalledWith(expect.anything(), { motivo: 'Insistiu em entrar', tipo: 'ia_suspeita' });
     await expect(chamar(() => m.ctrl.alerta(TOKEN, id, { motivo: 'x', urgente: 'sim' as any }))).rejects.toMatchObject({ status: 400 });
-    await expect(chamar(() => m.ctrl.pergunta(TOKEN, id, { pergunta: '' }))).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('alerta não entregue → { ok: false, motivo } (a IA não diz que avisou o síndico)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    for (const motivo of ['sem_destino', 'limite', 'falha'] as const) {
+      m.alertas.alertar.mockResolvedValueOnce({ entregue: false, motivo });
+      await expect(m.ctrl.alerta(TOKEN, id, { motivo: 'Assalto no portão', urgente: true })).resolves.toEqual({ ok: false, motivo });
+    }
+  });
+
+  it('alerta com o serviço lançando ou ausente → { ok: false } (falha / sem_destino), nunca 5xx', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    m.alertas.alertar.mockRejectedValueOnce(new Error('inesperado'));
+    await expect(m.ctrl.alerta(TOKEN, id, { motivo: 'Assalto', urgente: true })).resolves.toEqual({ ok: false, motivo: 'falha' });
+    m.ia.alertas = null;
+    await expect(m.ctrl.alerta(TOKEN, id, { motivo: 'Assalto', urgente: true })).resolves.toEqual({ ok: false, motivo: 'sem_destino' });
+  });
+
+  it('duas suspeitas não gastam a vez da emergência na API (a cota por tipo fica no serviço de alertas)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.alerta(TOKEN, id, { motivo: 'Insistiu', urgente: false });
+    await m.ctrl.alerta(TOKEN, id, { motivo: 'Insistiu de novo', urgente: false });
+    await expect(m.ctrl.alerta(TOKEN, id, { motivo: 'Agora é assalto', urgente: true })).resolves.toEqual({ ok: true });
+    expect(m.alertas.alertar).toHaveBeenLastCalledWith(expect.anything(), { motivo: 'Agora é assalto', tipo: 'ia_urgente' });
+  });
+
+  it('alerta fora da IA → 409 fora_da_ia, sem alertar', async () => {
+    const m = montar();
+    const id = await chamada(m, { estado: 'encerrada' });
+    await expect(chamar(() => m.ctrl.alerta(TOKEN, id, { motivo: 'Assalto', urgente: true }))).rejects.toMatchObject({ status: 409 });
+    expect(m.alertas.alertar).not.toHaveBeenCalled();
   });
 });
 

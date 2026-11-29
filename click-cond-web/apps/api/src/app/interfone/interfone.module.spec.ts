@@ -63,6 +63,9 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   const ia: any = m.get(InterfoneIaService);
   expect(ia.pedidos).toBe(pedidos);
   expect(ia.nucleo).toBe(m.get(InterfoneService));
+  // Fiação da Task 7: alertas ao síndico e dúvidas pelos documentos chegam às rotas ia/*.
+  expect(ia.alertas).toBeInstanceOf(InterfoneIaAlertaService);
+  expect(ia.perguntas).toBe(m.get(ChatIaService, { strict: false }));
   // Portaria virtual: alerta ao síndico (push + e-mail) e a dúvida pelos documentos (ChatIaModule).
   const alerta: any = m.get(InterfoneIaAlertaService);
   expect(alerta.mail).toEqual({ z: 1 });
