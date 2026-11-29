@@ -410,6 +410,84 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     });
   });
 
+  describe('rodada 1 (bancada 29/11, chamada 52): convite de hoje fora do horário e o morador autoriza', () => {
+    // AGORA = 14:05:30 BRT; o convite começa às 17:00 BRT de hoje e vai até um mês depois.
+    const conviteDaTarde = (o: Record<string, any> = {}) => ({
+      id: 1000077,
+      id_pessoa: 2000002,
+      id_condominio: 1,
+      id_apartamento: 100,
+      user: 7,
+      is_visitante: 1,
+      is_prestador: 0,
+      liberado: 1,
+      bloqueado: 0,
+      codigo_acesso: '654321',
+      dias_semana: null,
+      data_hora_inicio: new Date(Date.UTC(2026, 10, 27, 20)),
+      data_hora_termino: new Date(Date.UTC(2026, 11, 27, 20)),
+      data_entrada: null,
+      data_saida: null,
+      ...o,
+    });
+    const pessoaDoConvite = (o: Record<string, any> = {}) => ({ id: 2000002, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: null, ...o });
+
+    it('reaproveita o convite (mesma Visita, mesmo PIN, mesmo término), antecipa o início para a autorização e marca a entrada', async () => {
+      const m = montar({ pessoas: [pessoaDoConvite()], visitas: [conviteDaTarde()] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: 'MG 12.345.678' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(pedidoRow(m, idPedido).id_visita).toBe(1000077);
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      const v = m.tabelas['visitas'][0];
+      expect(v.codigo_acesso).toBe('654321');
+      expect(v.data_hora_termino).toEqual(new Date(Date.UTC(2026, 11, 27, 20)));
+      const aberta = m.tabelas['interfone_Chamadas'][0].porta_aberta_em;
+      expect(v.data_entrada).toEqual(aberta);
+      // O início não fica no futuro: o leitor e o facial (ValidFrom = início) deixam a pessoa sair.
+      expect(new Date(v.data_hora_inicio).getTime()).toBeLessThanOrEqual(new Date(aberta).getTime());
+      expect(new Date(v.data_hora_inicio).getTime()).toBeGreaterThanOrEqual(AGORA - 60_000);
+    });
+
+    it('Pessoa do convite com rosto: o facial é ressincronizado (o ValidFrom no aparelho era o início antigo)', async () => {
+      const m = montar({ pessoas: [pessoaDoConvite({ foto_pessoa: FOTO_VISITANTE })], visitas: [conviteDaTarde()] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: 'MG 12.345.678' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(pedidoRow(m, idPedido).id_visita).toBe(1000077);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(2000002);
+    });
+
+    it('convite de amanhã, bloqueado, não liberado ou de outra unidade: não reaproveita (Visita nova de hoje)', async () => {
+      const casos = [
+        conviteDaTarde({ data_hora_inicio: new Date(Date.UTC(2026, 10, 28, 20)) }),
+        conviteDaTarde({ bloqueado: 1 }),
+        conviteDaTarde({ liberado: 0 }),
+        conviteDaTarde({ id_apartamento: 200 }),
+      ];
+      for (const convite of casos) {
+        const m = montar({ pessoas: [pessoaDoConvite()], visitas: [convite] });
+        const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: 'MG 12.345.678' });
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        const idVisita = pedidoRow(m, idPedido).id_visita;
+        expect(idVisita).not.toBe(1000077);
+        expect(m.tabelas['visitas']).toHaveLength(2);
+        // O convite fica como estava.
+        expect(m.tabelas['visitas'].find((v: any) => v.id === 1000077)).toMatchObject({ data_hora_inicio: convite.data_hora_inicio, data_entrada: null });
+      }
+    });
+
+    it('outra pessoa (só o primeiro nome dito, sem o documento do convite): não reaproveita', async () => {
+      const m = montar({ pessoas: [pessoaDoConvite()], visitas: [conviteDaTarde()] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Pereira', documento: null });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(pedidoRow(m, idPedido).id_visita).not.toBe(1000077);
+      expect(m.tabelas['visitas'].find((v: any) => v.id === 1000077).data_entrada).toBeNull();
+    });
+  });
+
   it('CPF da diarista recorrente dito por outra pessoa: cadastra o visitante sem documento; a diarista fica intacta', async () => {
     const diarista = {
       id: 91,

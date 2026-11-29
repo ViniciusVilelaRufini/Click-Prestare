@@ -187,14 +187,36 @@ export class InterfoneCadastroService {
       });
       const ctx = contextoVisita(agora);
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
-      if (vigente) {
+      // Rodada 1 (bancada 29/11, chamada 52): o convite de hoje da mesma Pessoa e unidade que ainda
+      // não começou também é reaproveitado (mesma Visita, mesmo PIN), sem uma segunda Visita: é o que
+      // estaria vigente no próprio início, que tem de cair hoje (Brasília).
+      const { fim: fimHoje } = intervaloHojeBrasilia(new Date(agora));
+      const doDia = vigente
+        ? null
+        : abertas.find((v) => {
+            const inicio = v.data_hora_inicio ? new Date(v.data_hora_inicio).getTime() : null;
+            return inicio !== null && inicio > agora && inicio <= fimHoje.getTime() && !v.data_entrada && vigenteParaEntrada(v, contextoVisita(inicio));
+          });
+      const reaproveitada = vigente ?? doDia;
+      if (reaproveitada) {
+        let ressincronizar = false;
+        if (doDia) {
+          // O início vai para a autorização do morador: com ele no futuro, o facial (ValidFrom =
+          // início) e o leitor barrariam a saída de quem entrou agora. Término e PIN ficam.
+          const inicioNovo = new Date(Math.floor(Math.min(agora, p.respondido_em?.getTime() ?? agora) / 1000) * 1000);
+          const w = await this.prisma.visitas.updateMany({ where: { id: doDia.id, data_hora_inicio: { gt: inicioNovo } }, data: { data_hora_inicio: inicioNovo } });
+          ressincronizar = w.count === 1;
+          this.logger.log(`Interfone: pedido ${p.id} reaproveitou o convite ${doDia.id} antes do horário (início antecipado).`);
+        }
         if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
+        // Rosto que já estava no aparelho com o início antigo: o sync de sempre (confere o consentimento).
+        else if (ressincronizar && pessoa.foto_pessoa) await this.syncRosto(pessoa.id);
         // Bancada 29/11 (chamada 43, convite): a visita reaproveitada também fica como "entrou".
         const aberta = p.chamada?.porta_aberta_em;
         if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
-          await this.prisma.visitas.updateMany({ where: { id: vigente.id, data_entrada: null }, data: { data_entrada: aberta } });
+          await this.prisma.visitas.updateMany({ where: { id: reaproveitada.id, data_entrada: null }, data: { data_entrada: aberta } });
         }
-        const id = await this.vincular(p.id, vigente.id);
+        const id = await this.vincular(p.id, reaproveitada.id);
         await this.completarEvento(p, pessoa);
         return id;
       }
