@@ -367,3 +367,23 @@ test('prompt (bancada 29/11 tarde): nome e unidade confirmados na mesma frase; u
   assert.match(u, /confirme o nome e a unidade na mesma frase/i);
   assert.doesNotMatch(u, /achada pelo nome do morador/);
 });
+
+/** A linha da regra genérica de confirmar o nome (começa com "- Nome:"). */
+const linhaNome = (p) => p.split('\n').find((l) => l.startsWith('- Nome:')) ?? '';
+
+test('revisão I2: a regra genérica do nome traz a exceção — unidade achada pelo nome do morador → só o nome da pessoa, nunca a unidade', () => {
+  const portaria = linhaNome(montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null })));
+  assert.match(portaria, /junto com a da unidade/);
+  assert.match(portaria, /Se a unidade foi achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade/);
+  const unidade = linhaNome(montarPrompt(ctx()));
+  assert.match(unidade, /junto com a da unidade/);
+  assert.doesNotMatch(unidade, /nome do morador/);
+});
+
+test('revisão I3: no máximo 2 pedidos para repetir o nome; depois segue com o nome como entendeu', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const l = linhaNome(montarPrompt(c));
+    assert.match(l, /no máximo 2 vezes/);
+    assert.match(l, /siga com o nome como entendeu/);
+  }
+});

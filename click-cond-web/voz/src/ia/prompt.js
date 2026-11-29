@@ -26,8 +26,14 @@ const REGRA_NOME_MORADOR =
  * Bancada 29/11 (tarde): o reconhecimento ouviu "nisio" no lugar de "Vinicius" e o pedido saiu com
  * o nome errado. O nome completo é repetido para a pessoa confirmar, como o documento.
  */
-const REGRA_CONFIRMA_NOME =
-  '- Nome: depois de ouvir o nome completo, repita o nome completo para a pessoa confirmar (como faz com o documento). Se ela corrigir, use a correção, e não o que tinha entendido. Se o nome soar estranho ou incompleto (palavra que não parece nome, sílaba solta), peça para repetir devagar antes de seguir. Para não alongar a conversa, essa confirmação vai junto com a da unidade, na mesma frase, sempre que puder.';
+function regraConfirmaNome(semUnidade) {
+  // Revisão I2: a exceção da unidade achada pelo nome do morador também aqui (só existe sem unidade).
+  const excecao = semUnidade
+    ? ' Se a unidade foi achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade.'
+    : '';
+  // Revisão I3: o pedido para repetir o nome tem teto, como o documento.
+  return `- Nome: depois de ouvir o nome completo, repita o nome completo para a pessoa confirmar (como faz com o documento). Se ela corrigir, use a correção, e não o que tinha entendido. Se o nome soar estranho ou incompleto (palavra que não parece nome, sílaba solta), peça para repetir devagar, no máximo 2 vezes; depois disso, siga com o nome como entendeu. Para não alongar a conversa, essa confirmação vai junto com a da unidade, na mesma frase, sempre que puder.${excecao}`;
+}
 /** Confirmação do nome e da unidade numa frase só (um turno a menos). */
 const CONFIRMA_NOME_E_UNIDADE =
   'confirme o nome e a unidade na mesma frase ("Carlos Eduardo Souza, para o A 106, certo?").';
@@ -103,7 +109,7 @@ export function montarPrompt(ctx, agora = Date.now()) {
     'Como atender:',
     `- ${comoAbrir}`,
     '- Faça o cadastro por voz, uma pergunta por vez: a unidade (identificar_unidade), o nome completo da pessoa (obrigatório; se ela disser só o primeiro nome, peça o sobrenome), o documento (opcional; se ela não quiser dizer, siga sem) e a empresa ou o motivo.',
-    REGRA_CONFIRMA_NOME,
+    regraConfirmaNome(semUnidade),
     '- Documento: pergunte se é CPF ou RG e mande documento_tipo (cpf, rg ou outro) junto com o documento. Passe o documento só com algarismos (e X no fim, se o RG tiver), nunca por extenso. O CPF tem 11 dígitos: repita o documento devagar, em grupos (três, três, três e dois), para confirmar com a pessoa. Se tiver menos ou mais de 11 dígitos, peça de novo antes de usar.',
     ...(semUnidade ? [REGRA_NOME_MORADOR] : []),
     "- O reconhecimento pode cortar a fala: uma letra ou número solto logo depois é continuação do que a pessoa disse (ex.: 'bloco' + 'a' = 'bloco A'; RG '1234567' + '8 x' = '12345678X'). Junte antes de chamar as ferramentas.",
