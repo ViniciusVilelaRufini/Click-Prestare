@@ -20,8 +20,10 @@ import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
 import { mascararTexto } from './mascara.js';
 
-const LIMITE_MS = 180_000; // corte duro, independente do motor
-const AVISO_FIM_MS = 150_000;
+// Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
+// idade e até 3 fotos, com a espera pelo morador contada junto, não cabiam em 3 min.
+const LIMITE_MS = 300_000;
+const AVISO_FIM_MS = LIMITE_MS - 30_000; // aviso meio minuto antes do corte
 const SILENCIO_MS = 15_000;
 const SILENCIO_ESPERANDO_MS = 45_000; // esperando a resposta ou o atendimento do morador
 const CORTE_SILENCIO_MS = 8_000;
@@ -34,7 +36,7 @@ const QUIETO_MS = 700; // fala acabou: fila vazia e nada tocando há 0,7 s
 const QUIETO_DESPEDIDA_MS = 2_000; // a despedida pode vir depois do resultado do encerrar
 const TETO_OPERACAO_MS = 3_000; // ARI, mídia ou motor que travarem não seguram o fim
 // Sessão do motor que não abre (rota ou Bedrock sem resposta): falha limpa, com o som de indisponível,
-// em vez de o visitante ficar em silêncio até o limite de 180 s ocupando uma vaga de VOZ_IA_MAX_SESSOES.
+// em vez de o visitante ficar em silêncio até o limite de 300 s ocupando uma vaga de VOZ_IA_MAX_SESSOES.
 const TETO_ABERTURA_MS = 6_000;
 const ESPERAS_FIM_MS = [1_000, 2_000]; // 2 novas tentativas do ia/fim
 const SOM_ESPERA = 'sound:prestare/beep'; // enquanto a sessão abre

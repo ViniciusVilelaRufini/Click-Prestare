@@ -1451,7 +1451,7 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id: 1 });
   });
 
-  it('atendida que passou pela IA: órfã só depois de 10 min; a que não passou continua com 7 min', async () => {
+  it('atendida que passou pela IA: órfã só depois de 12 min (300 s de IA); a que não passou continua com 7 min', async () => {
     const { svc, chamadas } = montar(comIa(), false);
     await svc.novaChamadaFacial('fac-12', '106'); // 1: foi para a IA e o morador atendeu
     await svc.evento(1, { evento: 'toque_esgotado' });
@@ -1464,21 +1464,21 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     await expect(svc.fecharOrfas()).resolves.toBe(1);
     expect(chamadas[1]).toMatchObject({ estado: 'encerrada', resultado: 'falha' });
     expect(chamadas[0].estado).toBe('atendida');
-    svc.agora = () => AGORA + 10 * 60_000;
+    svc.agora = () => AGORA + 12 * 60_000;
     await expect(svc.fecharOrfas()).resolves.toBe(0);
-    svc.agora = () => AGORA + 10 * 60_000 + 1;
+    svc.agora = () => AGORA + 12 * 60_000 + 1;
     await expect(svc.fecharOrfas()).resolves.toBe(1);
     expect(chamadas[0]).toMatchObject({ estado: 'encerrada', resultado: 'falha' });
   });
 
-  it('órfã em ia depois de 7 min → falha', async () => {
+  it('órfã em ia depois de 9 min (300 s de IA) → falha', async () => {
     const { svc, chamadas } = montar(comIa(), false);
     await svc.novaChamadaFacial('fac-12', '106');
     await svc.evento(1, { evento: 'toque_esgotado' });
     expect(chamadas[0].estado).toBe('ia');
-    svc.agora = () => AGORA + 7 * 60_000;
+    svc.agora = () => AGORA + 9 * 60_000;
     await expect(svc.fecharOrfas()).resolves.toBe(0);
-    svc.agora = () => AGORA + 7 * 60_000 + 1;
+    svc.agora = () => AGORA + 9 * 60_000 + 1;
     await expect(svc.fecharOrfas()).resolves.toBe(1);
     expect(chamadas[0]).toMatchObject({ estado: 'encerrada', resultado: 'falha' });
   });

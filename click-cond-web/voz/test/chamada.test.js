@@ -345,7 +345,7 @@ const INICIO_IA = [
   { acao: 'desligar_monitores' },
   { acao: 'atender_origem' },
   { acao: 'iniciar_ia' },
-  { acao: 'agendar', nome: 'ia_fim', s: 185 },
+  { acao: 'agendar', nome: 'ia_fim', s: 305 },
 ];
 
 function emIa() {
@@ -537,7 +537,7 @@ test('encerrar e falhou em ia passam pelo agente', () => {
   ]);
 });
 
-test('ia_fim (rede de segurança aos 185 s) encerra o agente por tempo', () => {
+test('ia_fim (rede de segurança aos 305 s; o agente corta aos 300 s) encerra o agente por tempo', () => {
   const { c } = emIa();
   const acoes = c.expirou('ia_fim');
   assert.deepEqual(acoes[0], { acao: 'ia_encerrar', motivo: 'tempo' });

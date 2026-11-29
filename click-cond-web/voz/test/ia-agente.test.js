@@ -570,15 +570,16 @@ test('o mesmo aviso repetido em seguida (recusa do morador e depois o fim do toq
   assert.equal(t.motor.textos.filter((x) => x === '[sistema] O morador não atendeu.').length, 2);
 });
 
-test('aos 150 s avisa, aos 180 s encerra com motivo tempo mesmo com o motor travado', async () => {
+test('aos 270 s avisa, aos 300 s encerra com motivo tempo mesmo com o motor travado (revisão final I5)', async () => {
   const t = await conversando({ roteiro: { travarEncerrar: true } });
   // conversa ativa o tempo todo (sem silêncio)
-  for (let s = 0; s < 149; s += 5) {
+  for (let s = 0; s < 269; s += 5) {
     t.motor.falarUsuario(`fala ${s}`);
     await t.tempo.avancar(5000);
   }
   assert.ok(t.motor.textos.includes('[sistema] Falta meio minuto. Conclua e encerre.'));
-  for (let s = 150; s < 180; s += 5) {
+  assert.deepEqual(t.terminos, [], 'aos 270 s a conversa continua');
+  for (let s = 270; s < 300; s += 5) {
     t.motor.falarUsuario(`fala ${s}`);
     await t.tempo.avancar(5000);
   }
@@ -590,16 +591,16 @@ test('aos 150 s avisa, aos 180 s encerra com motivo tempo mesmo com o motor trav
   assert.deepEqual(t.ari.de('removerDaPonte'), [['removerDaPonte', 'ponte-ia', ['fac1']]], 'o facial sai antes');
 });
 
-test('180 s espera a fila de áudio esvaziar (teto 5 s) antes de fechar', async () => {
+test('300 s espera a fila de áudio esvaziar (teto 5 s) antes de fechar', async () => {
   const t = await conversando();
-  for (let i = 0; i < 17; i += 1) { // conversa ativa até os 170 s
+  for (let i = 0; i < 29; i += 1) { // conversa ativa até os 290 s
     t.motor.falarUsuario(`fala ${i}`);
     await t.tempo.avancar(10_000);
   }
   t.motor.falarUsuario('oi');
   await t.tempo.avancar(9000);
   t.motor.falarIa('Vou encerrar agora, até logo.', 3000);
-  await t.tempo.avancar(1000); // 180 s
+  await t.tempo.avancar(1000); // 300 s
   assert.equal(t.midias[0].fechada, 0, 'ainda tocando a despedida');
   await t.tempo.avancar(2500);
   assert.equal(t.midias[0].fechada, 1);

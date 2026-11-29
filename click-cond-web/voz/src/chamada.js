@@ -23,7 +23,7 @@ const RESULTADO_POR_PAPEL = {
   central: 'atendida_central',
 };
 
-const IA_FIM_S = 185; // o agente corta aos 180 s; isto é a rede de segurança
+const IA_FIM_S = 305; // o agente corta aos 300 s; isto é a rede de segurança
 const AVISO_TOQUE_MORADOR_IA = 'O morador não atendeu.';
 // Morador chamado pela IA: a janela fica aberta 5 s além do toque. Quem toca em Atender no fim do toque
 // chega 1 a 3 s depois (ICE do WebRTC); o aviso à IA e o ia_toque_esgotado saem só no fim da folga.

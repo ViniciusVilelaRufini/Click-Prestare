@@ -21,14 +21,14 @@ const MIN_MS = 60_000;
  * criação) é dada como `falha` — o serviço de voz reiniciou e perdeu o
  * `encerrada`. Por estado: pior caso real (toque máximo de 60 s; + 120 s na
  * portaria; + 180 s de conversa) + 60 s de folga. Com a portaria virtual:
- * `ia` = 60 s de toque + 120 s na portaria + 180 s de IA + folga.
+ * `ia` = 60 s de toque + 120 s na portaria + 300 s de IA (o corte do agente) + folga.
  */
-export const ORFA_APOS_MS = { chamando: 3 * MIN_MS, portaria: 4 * MIN_MS, ia: 7 * MIN_MS, atendida: 7 * MIN_MS } as const;
+export const ORFA_APOS_MS = { chamando: 3 * MIN_MS, portaria: 4 * MIN_MS, ia: 9 * MIN_MS, atendida: 7 * MIN_MS } as const;
 /**
- * `atendida` que passou pela IA (`ia_iniciada_em` preenchido): + 180 s de IA antes da conversa
+ * `atendida` que passou pela IA (`ia_iniciada_em` preenchido): + 300 s de IA antes da conversa
  * com quem atendeu. As demais continuam com ORFA_APOS_MS.atendida (Entrega 1).
  */
-export const ORFA_ATENDIDA_IA_MS = 10 * MIN_MS;
+export const ORFA_ATENDIDA_IA_MS = 12 * MIN_MS;
 /** O morador chamado pela IA atende até o toque do condomínio + isto (o serviço também corta no toque). */
 export const IA_TOQUE_FOLGA_MS = 5_000;
 /**

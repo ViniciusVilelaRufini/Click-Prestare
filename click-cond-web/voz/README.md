@@ -225,7 +225,7 @@ no app ou o convite/PIN no leitor: a IA não tem ferramenta de portão.
    vídeo) e a IA sai. `perguntar_condominio` responde pelos documentos do
    condomínio (RAG da API, só `documento`). `alertar_sindico`: push/e-mail ao
    síndico e alerta no console/central; a IA só diz que avisou com `ok: true`.
-6. Fim (despedida, 15 s de silêncio, 3 min, visitante desliga, erro): `ia/fim`
+6. Fim (despedida, 15 s de silêncio, 5 min (aviso aos 4 min 30 s), visitante desliga, erro): `ia/fim`
    com resumo, transcrição (90 dias), classificação e métricas. Erro do Bedrock
    → som `portaria-virtual-indisponivel` + alerta `ia_indisponivel`.
 
