@@ -19,6 +19,7 @@ import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
+import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, visitanteDesistiu } from './cobranca-aviso.js';
 
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
 // idade e até 3 fotos, com a espera pelo morador contada junto, não cabiam em 3 min.
@@ -42,6 +43,15 @@ const ESPERAS_FIM_MS = [1_000, 2_000]; // 2 novas tentativas do ia/fim
 const SOM_ESPERA = 'sound:prestare/beep'; // enquanto a sessão abre
 const MAX_FALAS = 200;
 const MAX_FALA = 500;
+// Leva 3, R1: a IA disse que avisou o morador sem chamar avisar_morador. Espera um pouco (a ferramenta
+// costuma vir logo depois da fala) e cobra no máximo 2 vezes por sessão.
+const ESPERA_COBRANCA_AVISO_MS = 3_000;
+const MAX_COBRANCAS_AVISO = 2;
+const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
+// Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
+const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+// Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
+const CONTINUACAO_MS = 2_500;
 
 const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador', 'controle']);
 const DRENAR = new Set(['ia', 'tempo', 'silencio']);
@@ -126,6 +136,18 @@ export function criarAgente({
     corteSilencio: null,
     aguardandoMorador: false,
     despedindo: false,
+    // Leva 3: rede de segurança do aviso ao morador (R1/R2) e fala picada (R3).
+    aviso: {
+      tentado: false, // avisar_morador foi chamado (com qualquer resposta) ou está em curso
+      chamouMorador: false, // chamar_morador ok: o morador está sendo chamado
+      unidade: false, // a unidade é conhecida (contexto do facial ou identificar_unidade)
+      nomeDito: false, // esperados_hoje ou tirar_foto já foram chamados (o cadastro andou)
+      isento: false, // emergência, pergunta, convite, bloqueio, fora_da_ia: encerra sem aviso
+      cobrancas: 0,
+      cobrouEncerrar: false,
+      checagem: null,
+    },
+    ultimaFalaVisitanteEm: null,
   };
   let tag = '[ia]';
 
@@ -228,8 +250,18 @@ export function criarAgente({
     if (!t) return;
     if (papel === 'USER') {
       if (t.startsWith('[sistema]')) return; // eco do que nós mandamos
-      registrarFala('visitante', t);
       const agora = relogio();
+      const anterior = s.transcricao[s.transcricao.length - 1];
+      // Leva 3, R3: o reconhecimento corta a fala ("bloco" + "a"): fala curta logo depois da anterior do
+      // visitante, sem a IA no meio, continua a mesma fala na transcrição (o modelo ouve igual).
+      if (anterior?.papel === 'visitante' && s.ultimaFalaVisitanteEm != null
+        && agora - s.ultimaFalaVisitanteEm <= CONTINUACAO_MS && falaCurta(t)) {
+        anterior.texto = `${anterior.texto} ${t}`.slice(0, MAX_FALA);
+        log.info(`${tag} fala do visitante continua a fala anterior (${t.split(/\s+/).length} palavra(s))`);
+      } else {
+        registrarFala('visitante', t);
+      }
+      s.ultimaFalaVisitanteEm = agora;
       s.ultimaAtividade = Math.max(s.ultimaAtividade, agora);
       if (s.avisouSilencio) {
         s.avisouSilencio = false;
@@ -240,7 +272,52 @@ export function criarAgente({
       s.esperando = { falaEm: Number.isFinite(vad) && vad <= agora ? vad : null, finalEm: agora };
     } else if (papel === 'ASSISTANT') {
       registrarFala('ia', t);
+      if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
     }
+  }
+
+  // ------------------------------------------------------------ leva 3: rede de segurança do aviso
+
+  /** R1: a IA afirma ter avisado o morador; ninguém chamou avisar_morador nem o morador está sendo chamado. */
+  const avisoFaltando = () => !s.aviso.tentado && !s.aviso.chamouMorador;
+
+  function agendarCobrancaAviso() {
+    if (!avisoFaltando() || s.aviso.checagem != null || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
+    s.aviso.checagem = agendar(() => {
+      s.aviso.checagem = null;
+      if (s.motivoFim || !avisoFaltando() || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
+      s.aviso.cobrancas += 1;
+      log.warn(`${tag} a IA disse que avisou o morador sem avisar_morador (cobrança ${s.aviso.cobrancas}/${MAX_COBRANCAS_AVISO})`);
+      enviarSistema(COBRANCA_AVISO);
+    }, ESPERA_COBRANCA_AVISO_MS);
+  }
+
+  /**
+   * R2: encerrar sem nenhum avisar_morador com a unidade conhecida e o nome dito, sem emergência,
+   * pergunta ao condomínio, convite, bloqueio, despedida do visitante ou silêncio. Sinais objetivos:
+   * o que as ferramentas responderam e a transcrição.
+   */
+  function faltaAvisoAoEncerrar() {
+    const a = s.aviso;
+    if (a.cobrouEncerrar || a.tentado || a.chamouMorador || a.isento || !a.unidade) return false;
+    if (s.avisouSilencio || s.aguardandoMorador) return false;
+    if (!a.nomeDito && !nomeFoiDito(s.transcricao)) return false;
+    return !visitanteDesistiu(s.transcricao);
+  }
+
+  /** O que cada ferramenta diz sobre o aviso (R1/R2). */
+  function anotarAviso(nome, r) {
+    const a = s.aviso;
+    if (r?.erro === 'fora_da_ia') a.isento = true;
+    if (nome === 'identificar_unidade' && r?.encontrada === true) a.unidade = true;
+    else if (nome === 'esperados_hoje' && !r?.erro) {
+      a.nomeDito = true;
+      if (r?.esperado === 'convite') a.isento = true; // o convidado entra pelo QR Code ou o PIN
+    } else if (nome === 'tirar_foto') a.nomeDito = true;
+    else if (nome === 'chamar_morador') {
+      if (r?.ok === true) a.chamouMorador = true;
+      if (r?.motivo === 'nao_permitido') a.isento = true;
+    } else if (nome === 'alertar_sindico' || nome === 'perguntar_condominio') a.isento = true;
   }
 
   function aoInterrompido() {
@@ -336,8 +413,19 @@ export function criarAgente({
     return async ({ nome, args }) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       marcarAtividade();
-      if (nome === 'avisar_morador') args = conferirFala(args);
+      if (nome === 'encerrar' && faltaAvisoAoEncerrar()) {
+        // Leva 3, R2 (cenário 19): sem resposta ao consentimento a IA encerrava sem avisar o morador.
+        s.aviso.cobrouEncerrar = true;
+        log.warn(`${tag} encerrar sem avisar_morador com a unidade e o nome ditos: a IA é mandada avisar antes`);
+        enviarSistema(COBRANCA_ENCERRAR);
+        return { ok: false, motivo: 'avise_o_morador_antes' };
+      }
+      if (nome === 'avisar_morador') {
+        args = conferirFala(args);
+        s.aviso.tentado = true;
+      }
       const r = await executar(nome, args);
+      anotarAviso(nome, r);
       marcarAtividade();
       if (nome === 'avisar_morador' && r?.ok === true) s.aguardandoMorador = true;
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
@@ -465,6 +553,8 @@ export function criarAgente({
       await s.fim;
       return { ok: false };
     }
+    // O facial chamou uma unidade: ela já é conhecida (R2).
+    s.aviso.unidade = ctx.tipo === 'facial_unidade' && !!ctx.unidade;
 
     s.canalIa = `prestare-ia-${uuid()}`;
     s.canalRalo = `${PREFIXO_RALO}${uuid()}`;

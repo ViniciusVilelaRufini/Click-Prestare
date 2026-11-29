@@ -1142,3 +1142,155 @@ test('revisão final M2: o CPF ditado em pedaços (uma fala por pausa) sai da tr
   const textos = t.api.de('iaFim')[0][2].transcricao.map((f) => f.texto).join(' | ');
   assert.doesNotMatch(textos, /quatro|meia|oito oito/, textos);
 });
+
+// ------------------------------------------- leva 3 (visitante sintético com o Nova Sonic real)
+
+const NUDGE_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
+const NUDGE_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+const PERGUNTA_ROSTO_T = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+const comLog = () => {
+  const linhas = [];
+  return { linhas, log: { info: (m) => linhas.push(m), warn: (m) => linhas.push(m), error() {} } };
+};
+const sistemas = (t) => t.motor.textos.filter((x) => x.startsWith('[sistema]'));
+const cobrancas = (t, frase) => sistemas(t).filter((x) => x.includes(frase)).length;
+
+test('leva 3, R1: a IA diz que está avisando o morador sem ter chamado avisar_morador → [sistema] manda chamar agora (log)', async () => {
+  const { linhas, log } = comLog();
+  const t = await conversando({ log });
+  t.motor.falarIa('Um instante. Estou avisando o morador e aguardando a resposta.');
+  await t.tempo.avancar(500);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0, 'espera um pouco: a ferramenta pode vir logo depois da fala');
+  await t.tempo.avancar(4000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 1);
+  assert.ok(linhas.some((l) => /disse que avisou o morador sem avisar_morador/.test(l)), linhas.join('\n'));
+});
+
+test('leva 3, R1: no máximo 2 cobranças por sessão', async () => {
+  const t = await conversando();
+  for (let i = 0; i < 4; i += 1) {
+    t.motor.falarIa('Já avisei o morador.');
+    t.motor.falarUsuario('ok');
+    await t.tempo.avancar(4000);
+  }
+  assert.equal(cobrancas(t, NUDGE_AVISO), 2);
+});
+
+test('leva 3, R1: avisar_morador chamado logo depois da fala (ou já ok antes) não gera cobrança', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Estou avisando o morador.');
+  await t.tempo.avancar(1000);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  await t.tempo.avancar(5000);
+  t.motor.falarIa('Avisei o morador, aguardando a resposta.');
+  await t.tempo.avancar(5000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+});
+
+test('leva 3, R1: "avisei o síndico" e "vou avisar o morador" não são afirmação de aviso ao morador; chamar_morador ok também conta', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Avisei o síndico. Ligue 190.');
+  t.motor.falarIa('Vou avisar o morador, um instante.');
+  await t.tempo.avancar(5000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+  await t.motor.chamarFerramenta('chamar_morador');
+  t.motor.falarIa('Estou chamando o morador, aguardando a resposta.');
+  await t.tempo.avancar(5000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+});
+
+/** Unidade identificada e nome perguntado e respondido: a sessão já tem o que o aviso precisa. */
+async function comCadastro(t) {
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco A 106' });
+  t.motor.falarIa('Qual é o seu nome completo?');
+  t.motor.falarUsuario('Ana Lima');
+  await t.tempo.avancar(3000);
+}
+
+test('leva 3, R2: encerrar sem avisar_morador com unidade e nome ditos → não encerra, [sistema] manda avisar (uma vez)', async () => {
+  const { linhas, log } = comLog();
+  const t = await conversando({ log });
+  await comCadastro(t);
+  t.motor.falarIa(PERGUNTA_ROSTO_T);
+  t.motor.falarUsuario('uhum');
+  t.motor.falarIa('Boa noite.');
+  const r = await t.motor.chamarFerramenta('encerrar', { resumo: 'Visita.', classificacao: 'normal' });
+  assert.deepEqual(r, { ok: false, motivo: 'avise_o_morador_antes' });
+  assert.equal(cobrancas(t, NUDGE_ENCERRAR), 1);
+  assert.ok(linhas.some((l) => /encerrar sem avisar_morador/.test(l)), linhas.join('\n'));
+  await t.tempo.avancar(5000);
+  assert.equal(t.terminos.length, 0, 'a conversa segue');
+  // Segunda vez: encerra (a cobrança é uma só).
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Visita.', classificacao: 'normal' }), { ok: true });
+  await t.tempo.avancar(5000);
+  assert.equal(t.terminos.length, 1);
+});
+
+test('leva 3, R2: encerra direto quando não faltava aviso (sem nome, sem unidade, ou já avisado)', async () => {
+  // sem nome dito
+  let t = await conversando();
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco A 106' });
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+  // sem unidade (portaria geral, identificar_unidade não achou)
+  t = await conversando({
+    api: apiFalsa({ async iaContexto() { return { ...CONTEXTO, tipo: 'facial_geral', unidade: null }; }, async iaUnidade() { return { encontrada: false }; } }),
+  });
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco Z 900' });
+  t.motor.falarIa('Qual é o seu nome?');
+  t.motor.falarUsuario('Ana Lima');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+  // já avisado (mesmo que o aviso não tenha dado certo)
+  t = await conversando({ api: apiFalsa({ async iaPedido() { return { ok: false, motivo: 'sem_contato' }; } }) });
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+});
+
+test('leva 3, R2: emergência, pergunta ao condomínio, bloqueio, convite, desistência e silêncio encerram sem aviso', async () => {
+  const casos = {
+    emergencia: (t) => t.motor.chamarFerramenta('alertar_sindico', { motivo: 'pessoa passando mal', urgente: true }),
+    pergunta: (t) => t.motor.chamarFerramenta('perguntar_condominio', { pergunta: 'Que horas fecha a piscina?' }),
+    convite: (t) => t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Ana Lima' }),
+    desistiu: async (t) => { t.motor.falarUsuario('deixa pra lá, eu volto depois'); },
+    tchau: async (t) => { t.motor.falarUsuario('tá bom, tchau'); },
+    silencio: async (t) => { await t.tempo.avancar(16_000); },
+  };
+  for (const [nome, antes] of Object.entries(casos)) {
+    const t = await conversando();
+    await comCadastro(t);
+    await antes(t);
+    assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true }, nome);
+    assert.equal(cobrancas(t, NUDGE_ENCERRAR), 0, nome);
+  }
+  // bloqueio: chamar_morador → nao_permitido
+  const t = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: false, motivo: 'nao_permitido' }; } }) });
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('chamar_morador');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+});
+
+test('leva 3, R2: unidade do contexto (o facial chamou a unidade) e a pergunta do rosto contam como cadastro feito', async () => {
+  const t = await conversando(); // CONTEXTO: facial_unidade, A 106
+  t.motor.falarIa(PERGUNTA_ROSTO_T);
+  t.motor.falarUsuario('hã?');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});
+
+test('leva 3, R3: fala curta do visitante logo depois da anterior continua a mesma fala na transcrição (log)', async () => {
+  const { linhas, log } = comLog();
+  const t = await conversando({ log });
+  t.motor.falarIa('Para qual unidade?');
+  t.motor.falarUsuario('cento e seis do bloco');
+  await t.tempo.avancar(1200);
+  t.motor.falarUsuario('a');
+  t.motor.falarIa('Qual é o seu nome?');
+  t.motor.falarUsuario('Ana Lima');
+  await t.tempo.avancar(3000); // passou da janela: fala nova
+  t.motor.falarUsuario('Souza');
+  t.motor.falarUsuario('é isso mesmo, pode confirmar comigo agora');
+  await t.agente.encerrar('origem');
+  await t.agente.ocioso();
+  const vis = t.api.de('iaFim')[0][2].transcricao.filter((f) => f.papel === 'visitante').map((f) => f.texto);
+  assert.deepEqual(vis, ['cento e seis do bloco a', 'Ana Lima', 'Souza', 'é isso mesmo, pode confirmar comigo agora']);
+  assert.ok(linhas.some((l) => /continua a fala anterior/.test(l)), linhas.join('\n'));
+});
