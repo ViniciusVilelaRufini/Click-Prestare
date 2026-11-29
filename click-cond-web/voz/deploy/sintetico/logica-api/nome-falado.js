@@ -123,17 +123,22 @@ export function nomeProprio(texto) {
     })
         .join(' ');
 }
+/** Sobrenomes que precisam bater no vínculo pelo documento com o primeiro nome divergente (revisão I1). */
+const SOBRENOMES_MIN_VINCULO = 2;
 /**
  * Os SOBRENOMES ditos são os do cadastro? (bancada 29/11 tarde: o reconhecimento ouviu "nisio" no
- * lugar de "Vinicius", com o CPF certo.) Todas as palavras depois da primeira do nome dito (sem
- * partículas) aparecem entre as palavras depois da primeira do cadastro, com a tolerância de sempre
- * (grafia de fala; 1 letra só com 6+ letras e a mesma inicial). Exige ao menos 1 sobrenome dito e 1
- * no cadastro. O primeiro nome não conta aqui: quem usa isto exige o documento junto.
+ * lugar de "Vinicius", com o CPF certo.) Revisão I1 (ruling do controlador): pelo menos 2 sobrenomes
+ * ditos (sem partículas) batem com sobrenomes do cadastro E todos os sobrenomes do cadastro aparecem
+ * no nome dito, com a tolerância de sempre (grafia de fala; 1 letra só com 6+ letras e a mesma
+ * inicial). "Pedro Silva" × "Maria Aparecida Silva" não bate. O primeiro nome não conta aqui: quem
+ * usa isto exige o documento junto. Parente com os sobrenomes idênticos passa (risco aceito).
  */
 export function sobrenomesBatem(dito, cadastro) {
     const x = palavrasDoNome(dito).slice(1);
     const y = palavrasDoNome(cadastro).slice(1);
-    if (!x.length || !y.length)
+    if (x.length < SOBRENOMES_MIN_VINCULO || y.length < SOBRENOMES_MIN_VINCULO)
         return false;
-    return x.every((p) => y.some((q) => sobrenomesParecidos(p, q)));
+    if (!y.every((q) => x.some((p) => sobrenomesParecidos(p, q))))
+        return false;
+    return x.filter((p) => y.some((q) => sobrenomesParecidos(p, q))).length >= SOBRENOMES_MIN_VINCULO;
 }

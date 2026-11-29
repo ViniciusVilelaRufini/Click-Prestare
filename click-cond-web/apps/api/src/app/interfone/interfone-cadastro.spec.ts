@@ -532,6 +532,24 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
       expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: nova.id })]);
     });
 
+    it('revisão I1: "Pedro Silva" com o CPF de "Maria Aparecida Silva" → Pessoa nova', async () => {
+      const m = montar({ pessoas: [{ id: 90, id_condominio: 1, nome: 'Maria Aparecida Silva', doc_identificacao: '52998224725', tipo_pessoa: 'visitante', foto_pessoa: null }] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Pedro Silva', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toHaveLength(2);
+      expect(m.tabelas['visitas'][0].id_pessoa).not.toBe(90);
+    });
+
+    it('revisão I1: nome dito com 1 sobrenome só (mesmo batendo) → Pessoa nova', async () => {
+      const m = montar({ pessoas: [{ ...VINICIUS }] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio rufini', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toHaveLength(2);
+      expect(m.tabelas['visitas'][0].id_pessoa).not.toBe(2000002);
+    });
+
     it('só o primeiro nome dito (sem sobrenome) não vincula', async () => {
       const m = montar({ pessoas: [{ ...VINICIUS }] });
       const { idPedido } = await pedidoDaIa(m, { nome: 'nisio', documento: '529.982.247-25' });

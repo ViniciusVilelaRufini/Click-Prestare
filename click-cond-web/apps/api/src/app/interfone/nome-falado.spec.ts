@@ -130,9 +130,16 @@ describe('sobrenomesBatem (bancada 29/11 tarde: o mesmo CPF com o primeiro nome 
   it('caso real: "nisio villela ruffini" × "Vinicius Vilela Rufini" (grafia de fala)', () => {
     expect(sobrenomesBatem('nisio villela ruffini', 'Vinicius Vilela Rufini')).toBe(true);
   });
-  it('sobrenomes falados dentro dos do cadastro, ignorando partículas e com a tolerância de 1 letra (6+)', () => {
-    expect(sobrenomesBatem('nisio rufino', 'Vinicius Vilela Rufini')).toBe(true);
-    expect(sobrenomesBatem('Marcos de Souza', 'Carlos Eduardo de Souza')).toBe(true);
+  it('revisão I1: 2+ sobrenomes batendo e todos os do cadastro presentes no dito, ignorando partículas, com a tolerância de 1 letra (6+)', () => {
+    expect(sobrenomesBatem('nisio vilela rufino', 'Vinicius Vilela Rufini')).toBe(true);
+    expect(sobrenomesBatem('Marcos de Souza da Costa', 'Carlos de Souza Costa')).toBe(true);
+  });
+  it('revisão I1: 1 sobrenome só (mesmo batendo) ou faltando sobrenome do cadastro: não batem', () => {
+    expect(sobrenomesBatem('nisio rufino', 'Vinicius Vilela Rufini')).toBe(false);
+    expect(sobrenomesBatem('Pedro Silva', 'Maria Aparecida Silva')).toBe(false);
+    expect(sobrenomesBatem('Marcos de Souza', 'Carlos Eduardo de Souza')).toBe(false);
+    // Os 2 batem, mas o cadastro tem um terceiro que não foi dito.
+    expect(sobrenomesBatem('nisio vilela rufini', 'Vinicius Vilela Rufini Prado')).toBe(false);
   });
   it('sobrenome diferente, nenhum sobrenome falado ou nenhum no cadastro: não batem', () => {
     expect(sobrenomesBatem('João Pereira Lima', 'Maria Aparecida Silva')).toBe(false);
