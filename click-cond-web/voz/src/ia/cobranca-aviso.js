@@ -25,6 +25,12 @@ export function afirmaAvisoAoMorador(texto) {
   return AFIRMACOES.some((re) => re.test(t));
 }
 
+/** "Vou avisar o morador": promessa de aviso (no sintético real, a IA prometeu e encerrou sem avisar). */
+const PROMESSA = new RegExp(`\\bvou\\s+(?:avisar|chamar|notificar|acionar|falar com|ligar para)\\b[^.?!]{0,15}?\\b${DESTINO}\\b`, 'i');
+export function prometeAvisoAoMorador(texto) {
+  return PROMESSA.test(String(texto ?? ''));
+}
+
 /** A IA perguntou o nome (ou o sobrenome) da pessoa. */
 const PERGUNTA_NOME = /\b(?:seu nome|nome completo|qual (?:é )?o (?:seu )?nome|como (?:você |o senhor |a senhora )?se chama|sobrenome|quem (?:está|esta|é) falando)\b/i;
 /** A pergunta do rosto (prompt.js) só vem depois da unidade, do nome e do motivo. */

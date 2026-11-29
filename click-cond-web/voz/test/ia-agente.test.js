@@ -1199,6 +1199,24 @@ test('leva 3, R1: "avisei o síndico" e "vou avisar o morador" não são afirma�
   assert.equal(cobrancas(t, NUDGE_AVISO), 0);
 });
 
+test('leva 3, R1: "vou avisar o morador" sem avisar_morador em 8 s → cobrança (sintético real: prometeu e encerrou)', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Aguarde um instante, vou avisar o morador.');
+  await t.tempo.avancar(5000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0, 'a promessa ganha mais tempo que a afirmação');
+  await t.tempo.avancar(4000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 1);
+});
+
+test('leva 3, R1: "vou avisar o morador" seguido de avisar_morador não gera cobrança', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Vou avisar o morador, um instante.');
+  await t.tempo.avancar(2000);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  await t.tempo.avancar(9000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+});
+
 /** Unidade identificada e nome perguntado e respondido: a sessão já tem o que o aviso precisa. */
 async function comCadastro(t) {
   await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco A 106' });

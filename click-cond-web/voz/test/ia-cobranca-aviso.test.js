@@ -44,3 +44,11 @@ test('falaCurta: até 3 palavras', () => {
   assert.equal(falaCurta('do bloco a'), true);
   assert.equal(falaCurta('cento e seis do bloco'), false);
 });
+
+test('prometeAvisoAoMorador: promessa de avisar o morador (e só o morador)', async () => {
+  const { prometeAvisoAoMorador } = await import('../src/ia/cobranca-aviso.js');
+  for (const f of ['Aguarde um instante, vou avisar o morador.', 'Vou chamar o morador agora.', 'Vou notificar a unidade.'])
+    assert.equal(prometeAvisoAoMorador(f), true, f);
+  for (const f of ['Vou avisar o síndico.', 'Avisei o morador.', 'Posso avisar o morador?', 'Vou tirar a foto.', ''])
+    assert.equal(prometeAvisoAoMorador(f), false, f);
+});

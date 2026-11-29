@@ -19,7 +19,7 @@ import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
-import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, visitanteDesistiu } from './cobranca-aviso.js';
+import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, visitanteDesistiu } from './cobranca-aviso.js';
 
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
 // idade e até 3 fotos, com a espera pelo morador contada junto, não cabiam em 3 min.
@@ -46,6 +46,9 @@ const MAX_FALA = 500;
 // Leva 3, R1: a IA disse que avisou o morador sem chamar avisar_morador. Espera um pouco (a ferramenta
 // costuma vir logo depois da fala) e cobra no máximo 2 vezes por sessão.
 const ESPERA_COBRANCA_AVISO_MS = 3_000;
+// "Vou avisar o morador" e nada: no sintético real a IA prometeu e encerrou 16 s depois. A promessa
+// ganha mais tempo (a ferramenta vem depois dela) antes da mesma cobrança.
+const ESPERA_PROMESSA_AVISO_MS = 8_000;
 const MAX_COBRANCAS_AVISO = 2;
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
@@ -275,6 +278,7 @@ export function criarAgente({
     } else if (papel === 'ASSISTANT') {
       registrarFala('ia', t);
       if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
+      else if (prometeAvisoAoMorador(t)) agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
     }
   }
 
@@ -286,7 +290,7 @@ export function criarAgente({
    */
   const avisoFaltando = () => !s.aviso.tentado && !s.aviso.chamouMorador && !s.aviso.isento;
 
-  function agendarCobrancaAviso() {
+  function agendarCobrancaAviso(esperaMs = ESPERA_COBRANCA_AVISO_MS) {
     if (!avisoFaltando() || s.aviso.checagem != null || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
     s.aviso.checagem = agendar(() => {
       s.aviso.checagem = null;
@@ -294,7 +298,7 @@ export function criarAgente({
       s.aviso.cobrancas += 1;
       log.warn(`${tag} a IA disse que avisou o morador sem avisar_morador (cobrança ${s.aviso.cobrancas}/${MAX_COBRANCAS_AVISO})`);
       enviarSistema(COBRANCA_AVISO);
-    }, ESPERA_COBRANCA_AVISO_MS);
+    }, esperaMs);
   }
 
   /**
