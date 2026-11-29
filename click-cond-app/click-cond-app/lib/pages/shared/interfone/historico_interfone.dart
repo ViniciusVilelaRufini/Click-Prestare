@@ -14,6 +14,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 String rotuloTipoChamada(String tipo) {
   switch (tipo) {
     case 'facial_unidade':
+    case 'facial_portaria':
       return 'Interfone do portão';
     case 'portaria_unidade':
       return 'A portaria ligou';
@@ -31,6 +32,10 @@ String rotuloResultadoChamada(String? resultado, String? atendidaPor) {
       return atendidaPor == null ? 'Atendida' : 'Atendida por $atendidaPor';
     case 'atendida_portaria':
       return atendidaPor == null ? 'Atendida pela portaria' : 'Atendida pela portaria ($atendidaPor)';
+    case 'atendida_ia':
+      return 'Atendida pela portaria virtual';
+    case 'atendida_central':
+      return 'Atendida pela central';
     case 'nao_atendida':
       return 'Não atendida';
     case 'recusada':
@@ -50,6 +55,8 @@ AppSignal _sinalDoResultado(String? resultado) {
   switch (resultado) {
     case 'atendida_morador':
     case 'atendida_portaria':
+    case 'atendida_ia':
+    case 'atendida_central':
       return AppSignal.ok;
     case 'nao_atendida':
     case 'recusada':
@@ -222,7 +229,7 @@ class _Foto extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final icone = Icon(
-      tipo == 'facial_unidade' ? PhosphorIcons.door : PhosphorIcons.phone,
+      tipo == 'facial_unidade' || tipo == 'facial_portaria' ? PhosphorIcons.door : PhosphorIcons.phone,
       size: 22,
       color: AppColors.textTertiary(context),
     );

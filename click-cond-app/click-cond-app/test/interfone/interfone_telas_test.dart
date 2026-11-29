@@ -142,4 +142,11 @@ void main() {
     expect(rotuloResultadoChamada('cancelada', null), 'Desligou antes de atender');
     expect(rotuloResultadoChamada('atendida_portaria', null), 'Atendida pela portaria');
   });
+
+  test('histórico: rótulos legíveis da portaria virtual e da central (nunca o código cru)', () {
+    expect(rotuloResultadoChamada('atendida_ia', null), 'Atendida pela portaria virtual');
+    expect(rotuloResultadoChamada('atendida_ia', 'Portaria virtual'), 'Atendida pela portaria virtual');
+    expect(rotuloResultadoChamada('atendida_central', null), 'Atendida pela central');
+    expect(rotuloTipoChamada('facial_portaria'), 'Interfone do portão');
+  });
 }
