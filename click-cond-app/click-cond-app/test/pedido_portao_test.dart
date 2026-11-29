@@ -125,6 +125,7 @@ void main() {
     await abrir(tester, dados: {
       ...push,
       'cadastrar': 'true',
+      'consentimento_rosto': 'true',
       'documento': '12.345.678-9',
       'empresa': 'Móveis Rápidos',
     });
@@ -137,11 +138,32 @@ void main() {
   });
 
   testWidgets('pedido com cadastro vindo da API (sem o campo no push) também muda o texto', (tester) async {
-    extraGet = {'cadastrar': true, 'documento': null, 'empresa': 'Móveis Rápidos'};
+    extraGet = {'cadastrar': true, 'consentimento_rosto': true, 'documento': null, 'empresa': 'Móveis Rápidos'};
     await abrir(tester);
     expect(find.text('Libera a entrada e cadastra o visitante até o fim do dia'), findsOneWidget);
     expect(find.byKey(const Key('pedido-documento')), findsNothing);
     expect(find.text('Empresa: Móveis Rápidos'), findsOneWidget);
+  });
+
+  testWidgets('visitante não autorizou o rosto: Autorizar cadastra só com o PIN, sem reconhecimento facial', (tester) async {
+    extraGet = {'cadastrar': true, 'consentimento_rosto': false};
+    await abrir(tester, dados: {...push, 'tipo': 'visita', 'cadastrar': 'true', 'consentimento_rosto': 'false'});
+    expect(find.text('Libera a entrada e cadastra o visitante até o fim do dia, só com o PIN (ele não autorizou o reconhecimento facial)'), findsOneWidget);
+  });
+
+  test('PedidoPortao lê consentimento_rosto do push (texto) e da API (booleano); o GET sem o campo não apaga o push', () {
+    final doPush = PedidoPortao.doPush({...push, 'cadastrar': 'true', 'consentimento_rosto': 'false'});
+    expect(doPush.consentimentoRosto, isFalse);
+    expect(PedidoPortao.doPush({...push, 'consentimento_rosto': ''}).consentimentoRosto, isNull);
+    expect(PedidoPortao.fromJson({..._pedido('pendente'), 'consentimento_rosto': true}).consentimentoRosto, isTrue);
+    expect(doPush.mesclar(PedidoPortao.fromJson(_pedido('pendente'))).consentimentoRosto, isFalse);
+    // Com o sim do visitante, o texto de sempre; sem a informação, a API cadastra sem foto: só PIN.
+    expect(textoDoAutorizar(PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': true, 'consentimento_rosto': true})),
+        'Libera a entrada e cadastra o visitante até o fim do dia');
+    expect(textoDoAutorizar(PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': true})),
+        'Libera a entrada e cadastra o visitante até o fim do dia, só com o PIN (ele não autorizou o reconhecimento facial)');
+    expect(textoDoAutorizar(PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': false, 'consentimento_rosto': false})),
+        'Abre o portão uma vez');
   });
 
   testWidgets('cadastrar falso ou "0" mantém o texto de abrir uma vez', (tester) async {
@@ -248,7 +270,7 @@ void main() {
   });
 
   testWidgets('409 com GET falhando mantém documento, empresa e o texto do cadastro', (tester) async {
-    await abrir(tester, dados: {...push, 'cadastrar': '1', 'documento': 'RG 123', 'empresa': 'Móveis Rápidos'});
+    await abrir(tester, dados: {...push, 'cadastrar': '1', 'consentimento_rosto': '1', 'documento': 'RG 123', 'empresa': 'Móveis Rápidos'});
     statusPost = 409;
     statusGet = 500;
     await tester.tap(find.text('AUTORIZAR'));

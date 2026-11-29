@@ -20,9 +20,13 @@ const List<String> mensagensRapidasDoPedido = ['Já desço', 'Deixe na portaria'
 const int limiteMensagemDoPedido = 120;
 
 /// Texto sob o Autorizar: o pedido da portaria virtual com cadastro libera a
-/// entrada e cadastra o visitante até o fim do dia; os outros abrem uma vez.
-String textoDoAutorizar(PedidoPortao p) =>
-    p.cadastraVisitante ? 'Libera a entrada e cadastra o visitante até o fim do dia' : 'Abre o portão uma vez';
+/// entrada e cadastra o visitante até o fim do dia (com o rosto só quando ele
+/// mesmo autorizou; senão, só com o PIN); os outros abrem uma vez.
+String textoDoAutorizar(PedidoPortao p) {
+  if (!p.cadastraVisitante) return 'Abre o portão uma vez';
+  if (p.consentimentoRosto == true) return 'Libera a entrada e cadastra o visitante até o fim do dia';
+  return 'Libera a entrada e cadastra o visitante até o fim do dia, só com o PIN (ele não autorizou o reconhecimento facial)';
+}
 
 /// Aviso ao morador que autorizou: o portão abriu, mas a portaria virtual não
 /// cadastrou o visitante (null quando cadastrou ou não se aplica).
@@ -215,6 +219,7 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
                 cadastrar: _pedido.cadastrar,
                 documento: _pedido.documento,
                 empresa: _pedido.empresa,
+                consentimentoRosto: _pedido.consentimentoRosto,
               ));
           _agendarFechamentoSeFinal();
         }

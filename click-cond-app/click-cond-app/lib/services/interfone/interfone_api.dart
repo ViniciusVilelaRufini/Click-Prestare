@@ -157,6 +157,10 @@ class PedidoPortao {
   final String? documento;
   final String? empresa;
 
+  /// O visitante autorizou, por voz, o rosto no reconhecimento facial (true).
+  /// False ou null: o cadastro ao autorizar sai só com o PIN.
+  final bool? consentimentoRosto;
+
   /// Resposta do Autorizar quando o portão abriu mas o visitante não foi
   /// cadastrado (`pessoa_bloqueada`: está bloqueado no condomínio). Null: cadastrou
   /// ou não se aplica.
@@ -179,6 +183,7 @@ class PedidoPortao {
     this.cadastrar,
     this.documento,
     this.empresa,
+    this.consentimentoRosto,
     this.cadastroRecusado,
   });
 
@@ -200,6 +205,7 @@ class PedidoPortao {
         cadastrar: _boolOuNull(d['cadastrar']),
         documento: _textoOuNull(d['documento']),
         empresa: _textoOuNull(d['empresa']),
+        consentimentoRosto: _boolOuNull(d['consentimento_rosto']),
       );
 
   factory PedidoPortao.fromJson(Map<String, dynamic> j) => PedidoPortao(
@@ -215,6 +221,7 @@ class PedidoPortao {
         cadastrar: _boolOuNull(j['cadastrar']),
         documento: _textoOuNull(j['documento']),
         empresa: _textoOuNull(j['empresa']),
+        consentimentoRosto: _boolOuNull(j['consentimento_rosto']),
         cadastroRecusado: _textoOuNull(j['cadastro_recusado']),
       );
 
@@ -236,6 +243,7 @@ class PedidoPortao {
         cadastrar: novo.cadastrar ?? cadastrar,
         documento: novo.documento ?? documento,
         empresa: novo.empresa ?? empresa,
+        consentimentoRosto: novo.consentimentoRosto ?? consentimentoRosto,
         cadastroRecusado: novo.cadastroRecusado ?? cadastroRecusado,
       );
 }
