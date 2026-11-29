@@ -93,6 +93,14 @@ describe('ConsentimentosService', () => {
       expect(r.precisaAceitar).toBe(true);
     });
 
+    it('política de 2026-11 (portaria virtual: voz processada pela AWS nos EUA; biometria do visitante autorizada pelo morador): quem aceitou a de 2026-09 vê de novo', async () => {
+      expect(POLITICA_VERSAO).toBe('2026-11');
+      const { svc } = build([linha('privacidade', 1, '2026-09'), linha('biometria', 1, '2026-09')]);
+      const r = await svc.pendentes(USER);
+      expect(r.precisaAceitar).toBe(true);
+      expect(r.biometria).toEqual({ respondida: false, aceita: true });
+    });
+
     it('quem recusou precisa aceitar', async () => {
       const { svc } = build([linha('privacidade', 0)]);
       const r = await svc.pendentes(USER);

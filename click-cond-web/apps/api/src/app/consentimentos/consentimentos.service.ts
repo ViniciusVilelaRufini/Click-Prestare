@@ -12,8 +12,11 @@ import { usuarioTemVinculoEmOutroCondominio } from '../common/vinculos-usuario.u
  * Trocou o texto de forma relevante, troca isto: quem aceitou a versão
  * anterior vê a tela de novo. Sem versão, "aceitei" é uma afirmação sobre um
  * texto que ninguém sabe mais qual era.
+ *
+ * 2026-11: portaria virtual do interfone (voz do visitante processada pela AWS nos EUA; o
+ * visitante cadastrado pela portaria virtual tem a biometria autorizada pelo morador).
  */
-export const POLITICA_VERSAO = '2026-09';
+export const POLITICA_VERSAO = '2026-11';
 
 export type TipoConsentimento = 'privacidade' | 'biometria';
 

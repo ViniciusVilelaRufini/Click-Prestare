@@ -29,6 +29,15 @@ describe('política de privacidade: portaria virtual', () => {
     expect(t).toContain('não informa ao visitante nomes, telefones nem se há alguém na unidade');
   });
 
+  it('biometria do visitante cadastrado pela portaria virtual: foto da câmera do portão, autorizada pelo morador, até o fim do dia', () => {
+    const t = texto(politica());
+    // Seção 5 (base legal e coleta) e seção 9 (portaria virtual) dizem a mesma coisa.
+    expect(t).toContain('No cadastro feito pela portaria virtual do interfone, a foto é a da câmera do portão e o envio ao terminal é autorizado pelo morador que recebe a visita, ao aceitar o pedido no app');
+    expect(t).toContain('capturada no cadastro pelo app, pela portaria, pelo próprio terminal ou pela câmera do interfone do portão');
+    expect(t).toContain('Quando o morador autoriza, o visitante pode ficar cadastrado no condomínio até o fim do dia com os dados que informou e a foto tirada pela câmera do portão, que vai aos terminais de reconhecimento facial para a entrada nesse período');
+    expect(t).toContain('Visitante bloqueado no condomínio não é cadastrado');
+  });
+
   it('data de revisão atualizada no topo, no JSON-LD e no sitemap', () => {
     const html = politica();
     expect(html).toContain('Última atualização: <b>28 de novembro de 2026</b>');
