@@ -15,6 +15,7 @@ import type { ContatoInterfoneAgente } from '../facial/agent-bridge.service';
 import { normalizarFabricante } from '../facial/fabricantes';
 import { validarAgenda } from './destino-portaria';
 import type { FaixaAgenda } from './destino-portaria';
+import { condominiosComIa } from './ia-portao';
 
 /**
  * Facial pelo tipo: cadastros antigos têm `tipo` vazio e contam como facial,
@@ -87,6 +88,8 @@ export interface ClienteInterfoneCrm {
   contratado: boolean;
   central_contratada: boolean;
   ia_portao_ativa: boolean;
+  /** Condomínio na lista IA_PORTAO_CONDOMINIOS (teste): só ele pode ligar a IA no portão. */
+  ia_liberada: boolean;
   numero_portaria: string;
   instrucao_entregas: string | null;
 }
@@ -500,12 +503,14 @@ export class InterfoneConfigService {
       },
       orderBy: { nome: 'asc' },
     });
+    const liberados = condominiosComIa();
     return l.map((c) => ({
       id: c.id,
       nome: c.nome,
       contratado: c.interfone_contratado === 1,
       central_contratada: c.central_contratada === 1,
       ia_portao_ativa: c.ia_portao_ativa === 1,
+      ia_liberada: liberados.has(c.id),
       numero_portaria: c.interfone_numero_portaria ?? '0',
       instrucao_entregas: c.instrucao_entregas ?? null,
     }));
@@ -514,13 +519,18 @@ export class InterfoneConfigService {
   /**
    * Central Prestare (portaria autônoma). Ligar exige o interfone contratado
    * (`400 interfone_nao_contratado`); desligar vale sempre, para o CRM poder
-   * limpar um condomínio que perdeu o interfone.
+   * limpar um condomínio que perdeu o interfone. Desligar também desliga a IA
+   * no portão (ela só existe com a central); ligar não mexe na IA.
    */
-  async definirCentral(idCondominio: number, ligado: boolean, ator: AtorConfig): Promise<{ id: number; central_contratada: boolean }> {
+  async definirCentral(
+    idCondominio: number,
+    ligado: boolean,
+    ator: AtorConfig,
+  ): Promise<{ id: number; central_contratada: boolean; ia_portao_ativa: boolean }> {
     if (typeof ligado !== 'boolean') throw new BadRequestException('ligado deve ser true ou false.');
     const c = await this.prisma.condominios.findUnique({
       where: { id: idCondominio },
-      select: { id: true, interfone_contratado: true, interfone_numero_portaria: true },
+      select: { id: true, interfone_contratado: true, interfone_numero_portaria: true, ia_portao_ativa: true },
     });
     if (!c) throw new NotFoundException('Condomínio não encontrado.');
     if (ligado && c.interfone_contratado !== 1) {
@@ -547,15 +557,45 @@ export class InterfoneConfigService {
         });
       }
     }
-    await this.prisma.condominios.update({ where: { id: idCondominio }, data: { central_contratada: ligado ? 1 : 0 } });
-    await this.auditar(idCondominio, ator, `Central Prestare ${ligado ? 'CONTRATADA' : 'descontratada'} pelo CRM`, { central_contratada: ligado });
-    return { id: idCondominio, central_contratada: ligado };
+    if (ligado) {
+      await this.prisma.condominios.update({ where: { id: idCondominio }, data: { central_contratada: 1 } });
+      await this.auditar(idCondominio, ator, 'Central Prestare CONTRATADA pelo CRM', { central_contratada: true });
+      return { id: idCondominio, central_contratada: true, ia_portao_ativa: c.ia_portao_ativa === 1 };
+    }
+    await this.prisma.condominios.update({ where: { id: idCondominio }, data: { central_contratada: 0, ia_portao_ativa: 0 } });
+    const comIa = c.ia_portao_ativa === 1;
+    await this.auditar(
+      idCondominio,
+      ator,
+      `Central Prestare descontratada pelo CRM${comIa ? ' (IA no portão desligada junto)' : ''}`,
+      comIa ? { central_contratada: false, ia_portao_ativa: false } : { central_contratada: false },
+    );
+    return { id: idCondominio, central_contratada: false, ia_portao_ativa: false };
   }
 
-  /** IA no portão: só guarda a coluna (a IA age a partir da Entrega 2). */
+  /**
+   * IA no portão (portaria virtual, em teste). Ligar exige o condomínio na lista
+   * `IA_PORTAO_CONDOMINIOS` (`400 ia_nao_liberada`) e a central contratada
+   * (`400 central_nao_contratada`); desligar vale sempre.
+   */
   async definirIa(idCondominio: number, ligado: boolean, ator: AtorConfig): Promise<{ id: number; ia_portao_ativa: boolean }> {
     if (typeof ligado !== 'boolean') throw new BadRequestException('ligado deve ser true ou false.');
-    await this.condominioExiste(idCondominio);
+    const c = await this.prisma.condominios.findUnique({ where: { id: idCondominio }, select: { id: true, central_contratada: true } });
+    if (!c) throw new NotFoundException('Condomínio não encontrado.');
+    if (ligado && !condominiosComIa().has(idCondominio)) {
+      throw new BadRequestException({
+        statusCode: 400,
+        motivo: 'ia_nao_liberada',
+        message: 'A IA no portão está em teste e só pode ser ligada nos condomínios liberados.',
+      });
+    }
+    if (ligado && c.central_contratada !== 1) {
+      throw new BadRequestException({
+        statusCode: 400,
+        motivo: 'central_nao_contratada',
+        message: 'Contrate a central Prestare antes de ligar a IA no portão.',
+      });
+    }
     await this.prisma.condominios.update({ where: { id: idCondominio }, data: { ia_portao_ativa: ligado ? 1 : 0 } });
     await this.auditar(idCondominio, ator, `IA no portão ${ligado ? 'ligada' : 'desligada'} pelo CRM`, { ia_portao_ativa: ligado });
     return { id: idCondominio, ia_portao_ativa: ligado };

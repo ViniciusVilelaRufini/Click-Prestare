@@ -59,6 +59,7 @@ describe('auditoria-rotulos.util', () => {
       ['MANUAL_OVERRIDE', 'Abertura manual'],
       ['ONLINE', 'Dispositivo online'],
       ['OFFLINE', 'Dispositivo offline'],
+      ['INTERFONE_TRANSCRICAO_VER', 'Transcrição da portaria virtual vista'],
     ])('ação %s -> %s', (acao, rotulo) => {
       expect(rotuloAcaoAuditoria(acao)).toBe(rotulo);
     });

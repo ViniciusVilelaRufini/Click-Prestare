@@ -37,6 +37,16 @@ describe('AuditoriaService.registrar — autor', () => {
     await expect(svc.registrar({ ...base, autor_id: 3, autor_tipo: 'funcionario_portaria' })).resolves.toBeUndefined();
     erro.mockRestore();
   });
+
+  it('registrarObrigatorio: grava igual ao registrar, mas a falha do banco propaga (quem chama falha fechado)', async () => {
+    const { svc, prisma } = build();
+    await svc.registrarObrigatorio({ ...base, autor_id: 3, autor_tipo: 'funcionario_portaria' });
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ autor_id: 3, autor_tipo: 'funcionario_portaria', acao: 'LOGIN' }),
+    });
+    prisma.auditLog.create.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(svc.registrarObrigatorio(base)).rejects.toThrow('banco fora');
+  });
 });
 
 /**

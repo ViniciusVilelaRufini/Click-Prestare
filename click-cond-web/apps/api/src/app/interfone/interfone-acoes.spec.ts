@@ -457,6 +457,35 @@ describe('consultas do app e do console', () => {
     await expect(m.acoes.historico(9, 100)).rejects.toMatchObject({ status: 403 });
   });
 
+  it('portaria virtual: o resumo da IA sai só no console (hoje e dia); o histórico do app não leva resumo nem transcrição', async () => {
+    const m = montar();
+    const id = await chamadaFacial(m);
+    Object.assign(m.tabelas['interfone_Chamadas'][0], {
+      created_at: new Date(AGORA),
+      estado: 'encerrada',
+      resultado: 'atendida_ia',
+      atendida_por_tipo: 'ia',
+      atendida_por_nome: 'Portaria virtual',
+      ia_iniciada_em: new Date(AGORA),
+      ia_resumo: 'Entregador do iFood; o morador autorizou.',
+      ia_classificacao: 'normal',
+      ia_transcricao: '[{"papel":"visitante","texto":"Entrega do iFood para o cento e seis","t_s":1}]',
+      ia_metricas: '{"custo_usd":0.02}',
+    });
+    const esperado = expect.objectContaining({ id, resultado: 'atendida_ia', atendida_por_nome: 'Portaria virtual', ia_resumo: 'Entregador do iFood; o morador autorizou.' });
+    const console = [await m.acoes.hoje(1), await m.acoes.dia(1, '2026-11-27')];
+    for (const l of console) {
+      expect(l).toEqual([esperado]);
+      expect(JSON.stringify(l)).not.toContain('cento e seis');
+      expect(JSON.stringify(l)).not.toContain('custo_usd');
+    }
+    const app = await m.acoes.historico(7, 100);
+    expect(app).toEqual([expect.objectContaining({ id, resultado: 'atendida_ia' })]);
+    expect(app[0]).not.toHaveProperty('ia_resumo');
+    const json = JSON.stringify(app);
+    for (const proibido of ['Entregador', 'cento e seis', 'custo_usd', 'ia_']) expect(json).not.toContain(proibido);
+  });
+
   it('hoje: chamadas do dia do condomínio, com a unidade', async () => {
     const m = montar();
     const id = await chamadaFacial(m);

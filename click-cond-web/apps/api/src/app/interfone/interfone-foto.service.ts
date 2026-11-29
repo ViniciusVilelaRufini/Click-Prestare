@@ -8,11 +8,14 @@ import type { CapturadorFotoInterfone } from './interfone.service';
 
 /** Foto do visitante: apagada depois disto (Global Constraints). */
 export const FOTO_INTERFONE_RETENCAO_DIAS = 90;
+/** Resumo, transcrição e métricas da conversa com a IA no portão: apagados depois disto (LGPD). */
+export const IA_INTERFONE_RETENCAO_DIAS = 90;
 /** Só apaga objetos que o interfone gravou. */
 export const PREFIXOS_FOTO_INTERFONE: readonly string[] = ['interfone/'];
 const DIA_MS = 24 * 3_600_000;
 const FOTOS_VERIFICA_MS = 3_600_000;
 const LOTE_FOTOS = 500;
+const LOTE_IA = 500;
 
 /**
  * Foto do visitante tirada pelo próprio facial no começo da chamada (mesmo
@@ -35,10 +38,10 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
 
   onModuleInit() {
     if (process.env['NODE_ENV'] === 'test') return;
-    // Uma vez por dia no cluster (o lock guarda a última passada).
+    // Uma vez por dia no cluster (o lock guarda a última passada): fotos e conversa da IA.
     this.fotosInterval = setInterval(
       () =>
-        void executarComLock(this.prisma, 'interfone:fotos', async () => void (await this.tickFotos()), {
+        void executarComLock(this.prisma, 'interfone:fotos', () => this.tickRetencao(), {
           intervaloMinimoMs: DIA_MS,
         }),
       FOTOS_VERIFICA_MS,
@@ -99,5 +102,56 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       if (lote.length < LOTE_FOTOS) break;
     }
     return apagadas;
+  }
+
+  /**
+   * Conversa da IA no portão (LGPD): em chamadas com mais de `dias`, zera
+   * `ia_resumo`, `ia_transcricao` e `ia_metricas`. O resto da chamada
+   * (resultado, classificação, quem atendeu, a marca `ia_iniciada_em`) fica.
+   * Lotes por id; não depende do bucket.
+   */
+  async tickIa(dias = IA_INTERFONE_RETENCAO_DIAS): Promise<number> {
+    const limite = new Date(this.agora() - dias * DIA_MS);
+    let cursor = 0;
+    let apagadas = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Chamadas.findMany({
+        where: {
+          id: { gt: cursor },
+          created_at: { lt: limite },
+          OR: [{ ia_resumo: { not: null } }, { ia_transcricao: { not: null } }, { ia_metricas: { not: null } }],
+        },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_IA,
+      });
+      if (!lote.length) break;
+      cursor = lote[lote.length - 1].id;
+      const r = await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: { in: lote.map((c) => c.id) } },
+        data: { ia_resumo: null, ia_transcricao: null, ia_metricas: null },
+      });
+      apagadas += r.count;
+      if (lote.length < LOTE_IA) break;
+    }
+    if (apagadas) this.logger.log(`Interfone: conversa da IA apagada em ${apagadas} chamada(s) com mais de ${dias} dias.`);
+    return apagadas;
+  }
+
+  /**
+   * Rotina diária de retenção (fotos e conversa da IA). Uma falha não impede a
+   * outra; com falha, a exceção sobe para o lock não marcar a passada e a
+   * próxima hora tentar de novo.
+   */
+  async tickRetencao(): Promise<void> {
+    let erro: unknown = null;
+    for (const passo of [() => this.tickFotos(), () => this.tickIa()]) {
+      try {
+        await passo();
+      } catch (e) {
+        erro ??= e;
+      }
+    }
+    if (erro) throw erro;
   }
 }

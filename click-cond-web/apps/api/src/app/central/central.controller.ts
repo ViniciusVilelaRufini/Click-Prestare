@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, ParseIntPipe, Post, Query } from '@nestjs/common';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
@@ -59,6 +59,16 @@ export class CentralController {
   @Get('chamadas/:id/contexto')
   async contexto(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
     return this.central.contexto(operadorDoToken(user), id);
+  }
+
+  /**
+   * Transcrição da conversa com a portaria virtual (IA) e as métricas (duração, latência e custo).
+   * Leitura auditada no serviço (INTERFONE_TRANSCRICAO_VER); sem cache, por ser conversa gravada.
+   */
+  @Get('chamadas/:id/transcricao')
+  @Header('Cache-Control', 'no-store')
+  async transcricao(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.central.transcricao(operadorDoToken(user), id);
   }
 
   /** Pede a autorização ao morador (`{ nome, motivo?, tipo, id_apartamento? }`) → PedidoResumo. */
