@@ -524,6 +524,7 @@ export class RelatoriosPageComponent {
       INTERFONE_ABRIR:  'text-emerald-300 bg-emerald-500/15 border-emerald-500/30',
       INTERFONE_CONFIG: 'text-indigo-300 bg-indigo-500/15 border-indigo-500/30',
       INTERFONE_TRANSCRICAO_VER: 'text-sky-400 bg-sky-400/10 border-sky-400/20',
+      INTERFONE_CADASTRO_RECUSADO: 'text-red-300 bg-red-500/15 border-red-500/30',
     };
     return colors[acao] ?? 'text-slate-400 bg-slate-400/10 border-slate-400/20';
   }
@@ -559,6 +560,7 @@ export class RelatoriosPageComponent {
       INTERFONE_ABRIR:  'Portão aberto pelo interfone',
       INTERFONE_CONFIG: 'Configuração do interfone',
       INTERFONE_TRANSCRICAO_VER: 'Transcrição da portaria virtual vista',
+      INTERFONE_CADASTRO_RECUSADO: 'Cadastro pela portaria virtual recusado',
     };
     return labels[acao] ?? acao;
   }

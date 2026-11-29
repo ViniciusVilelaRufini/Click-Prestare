@@ -60,6 +60,7 @@ describe('auditoria-rotulos.util', () => {
       ['ONLINE', 'Dispositivo online'],
       ['OFFLINE', 'Dispositivo offline'],
       ['INTERFONE_TRANSCRICAO_VER', 'Transcrição da portaria virtual vista'],
+      ['INTERFONE_CADASTRO_RECUSADO', 'Cadastro pela portaria virtual recusado'],
     ])('ação %s -> %s', (acao, rotulo) => {
       expect(rotuloAcaoAuditoria(acao)).toBe(rotulo);
     });

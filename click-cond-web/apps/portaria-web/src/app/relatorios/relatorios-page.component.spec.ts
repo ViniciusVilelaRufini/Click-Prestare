@@ -62,7 +62,7 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
       for (const acao of [
         'ENTREGA', 'ONLINE', 'OFFLINE', 'FANTASMAS_REMOVIDOS', 'DISPOSITIVO_IP_CORRIGIDO',
         'DISPOSITIVO_MAC_ATUALIZADO', 'DEACTIVATE', 'REACTIVATE', 'EXECUTE', 'EXPORT', 'INTERFONE_ABRIR', 'INTERFONE_CONFIG',
-        'INTERFONE_TRANSCRICAO_VER',
+        'INTERFONE_TRANSCRICAO_VER', 'INTERFONE_CADASTRO_RECUSADO',
       ]) {
         expect(c.getAcaoLabel(acao)).not.toBe(acao);
         expect(c.getAcaoColor(acao)).not.toBe(neutra);
@@ -70,7 +70,9 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
     });
 
     it('transcrição da portaria virtual vista tem o rótulo da API', () => {
-      expect(montar().componentInstance.getAcaoLabel('INTERFONE_TRANSCRICAO_VER')).toBe('Transcrição da portaria virtual vista');
+      const c = montar().componentInstance;
+      expect(c.getAcaoLabel('INTERFONE_TRANSCRICAO_VER')).toBe('Transcrição da portaria virtual vista');
+      expect(c.getAcaoLabel('INTERFONE_CADASTRO_RECUSADO')).toBe('Cadastro pela portaria virtual recusado');
     });
 
     it('todo módulo gravado pela API tem rótulo, ignorando caixa', () => {
