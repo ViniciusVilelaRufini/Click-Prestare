@@ -1,7 +1,6 @@
-import { TenantAccessService } from '../auth/tenant-access.service';
 import { PessoasService } from '../pessoas/pessoas.service';
 import { VisitasService } from '../visitas/visitas.service';
-import { VisitantesService } from '../visitantes/visitantes.service';
+import { mantemLiberadoNaSaida } from '../visitantes/visitantes.service';
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
@@ -11,12 +10,16 @@ import { criarBancoFalso } from './banco-falso.spec';
 /**
  * Decisão do dono (28/11 noite): a portaria virtual cadastra o visitante para o morador. Autorizar o
  * pedido da IA (cadastrar = 1) abre o portão uma vez (abrirPorPedido) E cria Pessoas + Visitas na
- * unidade, pelo VisitantesService.create de sempre (o mesmo que o app e o convite usam: PIN,
- * auditoria, rosto no facial). Janela de agora até 23:59:59 de Brasília, liberado, `user` = morador
- * que autorizou, foto da câmera do facial, categoria "Portaria virtual". Negar/expirar: nada.
+ * unidade pelo VisitasService.criarVisita (identidade pelo PessoasService) e o rosto pelo
+ * FacialService.syncPessoa de sempre. Janela de agora até 23:59:59 de Brasília, liberada, `user` =
+ * morador que autorizou, foto da câmera do facial, categoria "Portaria virtual", entrada gravada (o
+ * portão abriu) e a liberação sobrevive à saída até 23:59. Negar/expirar: nada.
  *
- * Usa as instâncias REAIS de VisitantesService, VisitasService, PessoasService e TenantAccessService
- * sobre o banco falso: prova a identidade (Pessoa reaproveitada pelo documento) de ponta a ponta.
+ * Revisão da Task 6: o documento FALADO não é identidade forte — a Pessoa existente só é usada
+ * quando o nome também bate, nunca tem nome/foto reescritos, e a visita aberta e vigente dela na
+ * unidade é reaproveitada (nenhuma outra visita é revogada).
+ *
+ * Usa as instâncias REAIS de VisitasService e PessoasService sobre o banco falso.
  */
 
 // 2026-11-27 14:05:30 em Brasília (sexta).
@@ -87,7 +90,6 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
     lerArquivoBytes: jest.fn(async (u: string) => (u === FOTO_INTERFONE ? JPEG : null)),
   };
   const auditoria = { registrar: jest.fn(async () => 1) };
-  const notifications = { sendPushNotification: jest.fn(async () => undefined), sendWhatsApp: jest.fn(async () => undefined) };
   const relogio = { t: AGORA };
 
   const nucleo = new InterfoneService(banco.prisma, push as any, voz as any, realtime as any);
@@ -97,22 +99,12 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
   acoes.agora = () => relogio.t;
   const pessoasService = new PessoasService(banco.prisma);
   const visitasService = new VisitasService(banco.prisma, pessoasService);
-  const visitantes = new VisitantesService(
-    banco.prisma,
-    notifications as any,
-    storage as any,
-    facialCadastro as any,
-    auditoria as any,
-    new TenantAccessService(banco.prisma),
-    realtime as any,
-    visitasService,
-  );
-  const cadastro = new InterfoneCadastroService(banco.prisma, visitantes, storage as any);
+  const cadastro = new InterfoneCadastroService(banco.prisma, visitasService, facialCadastro as any, auditoria as any, storage as any);
   cadastro.agora = () => relogio.t;
   const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any, voz as any, cadastro);
   pedidos.agora = () => relogio.t;
   const esperar = () => nucleo.ociosos();
-  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, notifications, nucleo, acoes, visitantes, cadastro, pedidos, relogio, esperar };
+  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, nucleo, acoes, cadastro, pedidos, relogio, esperar };
 }
 
 type M = ReturnType<typeof montar>;
@@ -187,7 +179,11 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
       data_hora_termino: FIM_DO_DIA,
       categorias: CATEGORIA_PORTARIA_VIRTUAL,
       codigo_acesso: expect.stringMatching(/^\d{6}$/),
+      // A pessoa entrou pelo pedido (o portão abriu) e pode sair e voltar até 23:59 (sexta = 'sex').
+      data_entrada: m.tabelas['interfone_Chamadas'][0].porta_aberta_em,
+      dias_semana: 'sex',
     });
+    expect(visita.data_entrada).toBeInstanceOf(Date);
     // Sem auth_status: 'autorizado' faria a visita valer só 10 min (ver o relatório da Task 6).
     expect(visita.auth_status).toBeNull();
     expect(pedidoRow(m, idPedido).id_visita).toBe(visita.id);
@@ -198,8 +194,39 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     // Rosto no facial pelo fluxo de sempre (sync da Pessoa); o portão abriu uma vez só.
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(pessoa.id);
     expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
-    // Auditoria do cadastro em nome do morador.
-    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'CREATE', modulo: 'visitantes', usuario_nome: 'Joaquim Pereira', entidade_id: visita.id }));
+    // Auditoria própria do cadastro pela portaria virtual, em nome do morador.
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'CREATE',
+        modulo: 'visitantes',
+        usuario_nome: 'Joaquim Pereira',
+        autor_id: 7,
+        autor_tipo: 'user',
+        entidade_id: visita.id,
+        descricao: 'Visitante "Carlos Eduardo Souza" cadastrado pela portaria virtual para Bloco A · Apto 106 até 23:59, autorizado pelo morador Joaquim Pereira',
+      }),
+    );
+    // Sem o push "X foi agendado" aos outros moradores (eles já receberam o pedido).
+    expect(m.push.pedido).toHaveBeenCalledTimes(1);
+  });
+
+  it('a liberação sobrevive à saída até 23:59 (o visitante sai e volta no mesmo dia); no dia seguinte, não', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    const v = m.tabelas['visitas'][0];
+    expect(mantemLiberadoNaSaida(v, AGORA + 3_600_000)).toBe(true);
+    expect(mantemLiberadoNaSaida(v, FIM_DO_DIA.getTime() + 1000)).toBe(false);
+  });
+
+  it('o portão não abriu (agente fora, sem DTMF): cadastra, mas sem entrada gravada', async () => {
+    const m = montar();
+    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas'][0]).toMatchObject({ liberado: 1, data_entrada: null });
   });
 
   it('dois aparelhos autorizam ao mesmo tempo → uma visita só e o portão abre uma vez', async () => {
@@ -233,7 +260,7 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.tabelas['visitas']).toHaveLength(0);
   });
 
-  it('documento já cadastrado no condomínio reaproveita a Pessoa (o mesmo rosto)', async () => {
+  it('documento e nome batem com uma Pessoa do condomínio: reaproveita (o mesmo rosto) sem reescrever nome nem foto', async () => {
     const m = montar({
       pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos E. Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' }],
       visitas: [{ id: 60, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, liberado: 0, data_saida: new Date(AGORA - 86_400_000), data_entrada: new Date(AGORA - 90_000_000) }],
@@ -247,6 +274,83 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(nova).toMatchObject({ id_pessoa: 50, id_apartamento: 100, user: 7, liberado: 1 });
     expect(pedidoRow(m, idPedido).id_visita).toBe(nova.id);
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+    // A identidade é a que já estava: nada da portaria virtual sobrescreve.
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Carlos E. Souza', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' });
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+  });
+
+  it('pedreiro com a visita da semana aberta na unidade: reaproveita essa visita (nada novo, nada revogado)', async () => {
+    const pedreiro = {
+      id: 80,
+      id_pessoa: 70,
+      id_condominio: 1,
+      id_apartamento: 100,
+      user: 8,
+      is_visitante: 0,
+      is_prestador: 1,
+      liberado: 1,
+      codigo_acesso: '123456',
+      data_hora_inicio: new Date(Date.UTC(2026, 10, 23, 11)),
+      data_hora_termino: new Date(Date.UTC(2026, 10, 28, 21)),
+    };
+    const m = montar({
+      pessoas: [{ id: 70, id_condominio: 1, nome: 'Pedro Alves', doc_identificacao: 'RJ1234567', tipo_pessoa: 'prestador', foto_pessoa: 'https://arquivos.exemplo/visitantes/pedro.jpg' }],
+      visitas: [pedreiro],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Pedro Henrique Alves', documento: 'RJ 123.4567', tipo: 'servico' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(m.tabelas['visitas'][0]).toMatchObject({ ...pedreiro, data_entrada: null });
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 70, nome: 'Pedro Alves', foto_pessoa: 'https://arquivos.exemplo/visitantes/pedro.jpg' })]);
+    expect(pedidoRow(m, idPedido).id_visita).toBe(80);
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+  });
+
+  it('CPF da diarista recorrente dito por outra pessoa: cadastra o visitante sem documento; a diarista fica intacta', async () => {
+    const diarista = {
+      id: 91,
+      id_pessoa: 90,
+      id_condominio: 1,
+      id_apartamento: 100,
+      liberado: 1,
+      codigo_acesso: '654321',
+      dias_semana: 'seg',
+      data_hora_inicio: new Date(Date.UTC(2026, 10, 1, 11)),
+      data_hora_termino: new Date(Date.UTC(2026, 11, 31, 20)),
+    };
+    const m = montar({
+      pessoas: [{ id: 90, id_condominio: 1, nome: 'Maria Aparecida Silva', doc_identificacao: '52998224725', foto_pessoa: 'https://arquivos.exemplo/visitantes/maria.jpg' }],
+      visitas: [diarista],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'João Pereira Lima', documento: '529.982.247-25' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toHaveLength(2);
+    const maria = m.tabelas['pessoas'].find((x: any) => x.id === 90);
+    const joao = m.tabelas['pessoas'].find((x: any) => x.id !== 90);
+    expect(maria).toMatchObject({ nome: 'Maria Aparecida Silva', doc_identificacao: '52998224725', foto_pessoa: 'https://arquivos.exemplo/visitantes/maria.jpg' });
+    expect(joao).toMatchObject({ nome: 'João Pereira Lima', doc_identificacao: null, foto_pessoa: FOTO_VISITANTE });
+    // A autorização recorrente da diarista continua valendo (PIN e liberação).
+    expect(m.tabelas['visitas'].find((v: any) => v.id === 91)).toMatchObject({ liberado: 1, codigo_acesso: '654321' });
+    const nova = m.tabelas['visitas'].find((v: any) => v.id !== 91);
+    expect(nova).toMatchObject({ id_pessoa: joao.id, liberado: 1 });
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalledWith(90);
+  });
+
+  it('a própria diarista (nome e CPF batem) fora do dia dela: visita nova de hoje, sem revogar a recorrente', async () => {
+    const m = montar({
+      pessoas: [{ id: 90, id_condominio: 1, nome: 'Maria Aparecida Silva', doc_identificacao: '52998224725', foto_pessoa: 'https://arquivos.exemplo/visitantes/maria.jpg' }],
+      visitas: [{ id: 91, id_pessoa: 90, id_condominio: 1, id_apartamento: 100, liberado: 1, codigo_acesso: '654321', dias_semana: 'seg', data_hora_inicio: new Date(Date.UTC(2026, 10, 1, 11)), data_hora_termino: new Date(Date.UTC(2026, 11, 31, 20)) }],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Maria Silva', documento: '529.982.247-25' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['visitas']).toHaveLength(2);
+    expect(m.tabelas['visitas'].find((v: any) => v.id === 91)).toMatchObject({ liberado: 1, codigo_acesso: '654321' });
+    expect(m.tabelas['visitas'].find((v: any) => v.id !== 91)).toMatchObject({ id_pessoa: 90, dias_semana: 'sex', liberado: 1 });
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(90);
   });
 
   it('CPF com dígito errado (a IA ouviu mal): cadastra sem o documento', async () => {

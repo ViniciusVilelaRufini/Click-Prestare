@@ -7,7 +7,8 @@ import { InterfonePedidosService, TIPOS_PEDIDO } from './interfone-pedidos.servi
 import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
 import { InterfonePushService } from './interfone-push.service';
 import { esperadosHoje } from './esperados-hoje';
-import { acharUnidade, textoSimples } from './unidade-falada';
+import { acharUnidade } from './unidade-falada';
+import { nomesBatem } from './nome-falado';
 import { facialAtendeBloco } from './regras';
 import { iaAtende } from './ia-portao';
 
@@ -84,8 +85,6 @@ export type RotaLimitada = keyof typeof LIMITES_POR_CHAMADA;
 /** Conta de uso esquecida depois disto (a chamada mais longa com IA não passa de 10 min). */
 const USOS_VALIDADE_MS = 15 * 60_000;
 
-/** Palavras que não contam no "primeiro e último nome". */
-const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
 
 export function foraDaIa(): ConflictException {
   return new ConflictException({ statusCode: 409, motivo: 'fora_da_ia', message: 'A chamada não está com a portaria virtual.' });
@@ -156,19 +155,7 @@ function limparMetricas(v: unknown): Record<string, unknown> | null {
   return Object.keys(out).length ? out : null;
 }
 
-/** "Carlos Eduardo de Souza" → "carlos souza" (sem acento, primeiro e último nome). */
-function chaveDoNome(nome: string): string {
-  const palavras = textoSimples(nome)
-    .split(' ')
-    .filter((p) => p && !PARTICULAS.has(p) && !/\d/.test(p));
-  if (!palavras.length) return '';
-  return palavras.length === 1 ? palavras[0] : `${palavras[0]} ${palavras[palavras.length - 1]}`;
-}
-
-export function nomesBatem(a: string, b: string): boolean {
-  const x = chaveDoNome(a);
-  return !!x && x === chaveDoNome(b);
-}
+export { nomesBatem };
 
 /**
  * Ferramentas da portaria virtual: o que o agente de IA do serviço de voz pode pedir à API sobre a

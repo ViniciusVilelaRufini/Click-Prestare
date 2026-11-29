@@ -41,6 +41,9 @@ export function textoSimples(v: string): string {
     .trim();
 }
 
+const PALAVRAS_BLOCO = new Set(['bloco', 'bl', 'blc', 'torre', 'edificio', 'predio', 'quadra', 'ala']);
+const PALAVRAS_APTO = new Set(['apto', 'apartamento', 'ap', 'apt', 'apart', 'casa', 'unidade', 'sala', 'lote', 'numero', 'num', 'n', 'no']);
+
 type Classe = 'u' | 'd1' | 'd' | 'c' | 'm';
 
 function classe(p: string): Classe {
@@ -86,6 +89,12 @@ export function trocarNumerosPorExtenso(texto: string): string {
       i++;
       continue;
     }
+    // "bloco dois, um zero meia": depois da palavra do bloco, um dígito só é o bloco.
+    if (classe(palavras[i]) === 'u' && i > 0 && PALAVRAS_BLOCO.has(palavras[i - 1]) && ehNumero(i + 1) && classe(palavras[i + 1]) === 'u') {
+      saida.push(String(UNIDADES[palavras[i]]));
+      i++;
+      continue;
+    }
     // "um zero meia": dígito por dígito (o jeito mais comum de dizer o apartamento).
     if (classe(palavras[i]) === 'u' && ehNumero(i + 1) && classe(palavras[i + 1]) === 'u') {
       let j = i;
@@ -112,8 +121,6 @@ export function trocarNumerosPorExtenso(texto: string): string {
   return saida.join(' ');
 }
 
-const PALAVRAS_BLOCO = new Set(['bloco', 'bl', 'blc', 'torre', 'edificio', 'predio', 'quadra', 'ala']);
-const PALAVRAS_APTO = new Set(['apto', 'apartamento', 'ap', 'apt', 'apart', 'casa', 'unidade', 'sala', 'lote', 'numero', 'num', 'n', 'no']);
 
 export interface UnidadeFalada {
   /** Números (ou número com letra, "106a") que podem ser a unidade, na ordem de preferência. */

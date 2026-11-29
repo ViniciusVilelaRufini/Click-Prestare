@@ -275,7 +275,7 @@ describe('pedido do portão — criar', () => {
     const m = montar();
     const idChamada = await chamada(m);
     const r = await m.pedidos.criar(
-      entrada(idChamada, { origem: 'ia', nome: 'Carlos Souza', documento: '  12.345.678-9 ', empresa: '  Mercado   Livre ', cadastrar: true }),
+      entrada(idChamada, { origem: 'ia', tipo: 'visita', nome: 'Carlos Souza', documento: '  12.345.678-9 ', empresa: '  Mercado   Livre ', cadastrar: true }),
     );
     await m.esperar();
     expect(pedidoRow(m, r.id)).toMatchObject({
@@ -312,6 +312,17 @@ describe('pedido do portão — criar', () => {
       expect(json).not.toContain('Mercado');
       expect(json).not.toContain('cadastrar');
     }
+  });
+
+  it('cadastrar só vale para visita e serviço: entrega e outro só abrem uma vez (nada vai ao app como cadastro)', async () => {
+    const m = montar();
+    for (const tipo of ['entrega', 'outro'] as const) {
+      const r = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo, cadastrar: true }));
+      expect(pedidoRow(m, r.id).cadastrar).toBe(0);
+      await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ cadastrar: false });
+    }
+    await m.esperar();
+    for (const c of m.push.pedido.mock.calls as any[]) expect(c[2].cadastrar).toBe(false);
   });
 
   it('pedido da central: o app vê cadastrar false, sem documento nem empresa', async () => {
@@ -644,7 +655,7 @@ describe('pedido do portão — cadastro da visita (decisão do dono de 28/11)',
   it('pedido da IA (cadastrar = 1): autorizar pede o cadastro uma vez, depois de abrir; negar e expirar não pedem', async () => {
     const m = montar();
     const idChamada = await chamada(m);
-    const a = await m.pedidos.criar(entrada(idChamada, { origem: 'ia', cadastrar: true }));
+    const a = await m.pedidos.criar(entrada(idChamada, { origem: 'ia', tipo: 'visita', cadastrar: true }));
     await m.pedidos.responder(a.id, 7, 'autorizar');
     await expect(m.pedidos.responder(a.id, 8, 'autorizar')).rejects.toMatchObject({ status: 409 });
     await m.esperar();
@@ -652,10 +663,10 @@ describe('pedido do portão — cadastro da visita (decisão do dono de 28/11)',
     expect(m.cadastro.cadastrarDoPedido).toHaveBeenCalledWith(a.id);
     expect(m.facial.abrirDispositivoInterno.mock.invocationCallOrder[0]).toBeLessThan(m.cadastro.cadastrarDoPedido.mock.invocationCallOrder[0]);
 
-    const b = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', cadastrar: true }));
+    const b = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', cadastrar: true }));
     await m.pedidos.responder(b.id, 7, 'negar');
     const idVelha = await chamada(m);
-    const c = await m.pedidos.criar(entrada(idVelha, { origem: 'ia', cadastrar: true }));
+    const c = await m.pedidos.criar(entrada(idVelha, { origem: 'ia', tipo: 'visita', cadastrar: true }));
     encerrar(m, idVelha);
     m.relogio.t = AGORA + 6 * MIN;
     await expect(m.pedidos.responder(c.id, 7, 'autorizar')).rejects.toMatchObject({ status: 409 });
@@ -666,7 +677,7 @@ describe('pedido do portão — cadastro da visita (decisão do dono de 28/11)',
   it('o cadastro que falha não muda a resposta do morador', async () => {
     const m = montar();
     m.cadastro.cadastrarDoPedido.mockRejectedValueOnce(new Error('banco fora'));
-    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', cadastrar: true }));
+    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', tipo: 'visita', cadastrar: true }));
     await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: true });
     await m.esperar();
   });

@@ -1,12 +1,17 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { FacialService } from '../facial/facial.service';
+import { contextoVisita, diaSemanaBrt, vigenteParaEntrada } from '../facial/escolha-visita.util';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { erroDocumento } from '../common/documento.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
-import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { VisitantesService } from '../visitantes/visitantes.service';
-import type { CreateVisitanteDto } from '../visitantes/visitantes.service';
+import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
+import { PessoasService } from '../pessoas/pessoas.service';
+import { VisitasService } from '../visitas/visitas.service';
+import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+import { nomesBatem } from './nome-falado';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -14,6 +19,8 @@ export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
 const FOTO_MAX_BYTES = 5 * 1024 * 1024;
 /** A janela da visita nunca começa a menos disto do fim (autorizar às 23:59:59 ainda vale). */
 const JANELA_MIN_MS = 60_000;
+/** Visitas abertas da Pessoa na unidade conferidas para reaproveitar. */
+const ABERTAS_MAX = 20;
 
 /** Tipo da imagem pelos primeiros bytes (só os que o upload aceita); null para o resto. */
 function tipoDaImagem(b: Buffer): string | null {
@@ -23,10 +30,7 @@ function tipoDaImagem(b: Buffer): string | null {
   return null;
 }
 
-/**
- * Janela da visita cadastrada ao autorizar: de agora (segundo cheio) até 23:59:59 de hoje em
- * Brasília. Datas em ISO com Z (o `create` as lê como instante, não como hora local).
- */
+/** Janela da visita cadastrada ao autorizar: de agora (segundo cheio) até 23:59:59 de hoje em Brasília. */
 export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date } {
   const fim = new Date(Math.floor(intervaloHojeBrasilia(new Date(agoraMs)).fim.getTime() / 1000) * 1000);
   const agora = Math.floor(agoraMs / 1000) * 1000;
@@ -35,25 +39,27 @@ export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date }
 
 /**
  * Cadastro do visitante que a portaria virtual atendeu (decisão do dono de 28/11): quando o morador
- * autoriza um pedido com `cadastrar = 1`, cria a Pessoa e a Visita na unidade pelo mesmo
- * `VisitantesService.create` que o app usa — bloqueio, PIN, auditoria, aviso aos outros moradores
- * e o rosto no facial (sync da Pessoa) vêm dele, nada é reescrito aqui.
+ * autoriza um pedido com `cadastrar = 1` (visita ou serviço), a pessoa fica cadastrada na unidade até
+ * 23:59 de Brasília. Usa o VisitasService.criarVisita (identidade pelo PessoasService) e o rosto pelo
+ * FacialService.syncPessoa de sempre — o sync facial não é reescrito aqui.
  *
- * - Em nome do morador que autorizou (`user`; o token montado é o de morador do app, o vínculo com
- *   a unidade já foi conferido pelo pedido). Janela agora → 23:59:59 de Brasília, liberada.
- * - Foto: a da câmera do facial, copiada do bucket (a do interfone é apagada em 90 dias e a do
- *   visitante segue a retenção dos visitantes).
- * - Documento dito à IA: a Pessoa do condomínio com o mesmo documento é reaproveitada (o mesmo
- *   rosto). CPF/CNPJ com dígito errado (a IA ouviu mal) cadastra sem documento.
- * - Marca: `categorias = 'Portaria virtual'`.
- * - `auth_status` fica nulo (pré-autorização com janela própria): `'autorizado'` com a resposta do
- *   morador é a autorização remota, que vale 10 min e uma entrada (common/janela-visita.ts) — o
- *   oposto de "até o fim do dia". A autorização fica no próprio pedido (estado, quem, quando).
- * - Só com a migração Pessoas/Visitas ligada; sem ela, não cadastra (nunca escreve em Visitantes).
+ * Identidade (revisão da Task 6): o documento foi DITO à IA, não conferido.
+ * - A Pessoa do condomínio com esse documento só é usada se o nome falado também bater (primeiro e
+ *   último nome); senão o cadastro é feito sem documento (outra Pessoa).
+ * - Pessoa existente nunca tem nome nem foto reescritos a partir da portaria virtual.
+ * - Visita aberta e vigente agora dessa Pessoa na unidade (o pedreiro da semana): é ela — nada novo
+ *   é criado e nenhuma outra visita é revogada (nunca há `desativarOutrosCodigos` aqui).
  *
- * Idempotente: só cadastra pedido `autorizado`, com `cadastrar = 1` e sem `id_visita` (o segundo
- * aparelho que autoriza nem chega aqui: a troca do pedido é condicional). Nunca lança: devolve o id
- * da Visita ou null.
+ * Visita nova: janela agora → 23:59:59, liberada, `user` = morador que autorizou, PIN, categoria
+ * "Portaria virtual", foto da câmera do facial (copiada para `visitantes/`: a do interfone é apagada
+ * em 90 dias). A pessoa já entrou pelo pedido: `data_entrada` = quando o portão abriu (sem abrir,
+ * fica nula). `dias_semana` = o dia de hoje, para a liberação sobreviver à saída até 23:59
+ * (`mantemLiberadoNaSaida`): ela sai e volta no mesmo dia. `auth_status` fica nulo: `'autorizado'`
+ * com a resposta do morador é a autorização remota de 10 min (common/janela-visita.ts).
+ * Sem o push "X foi agendado" aos outros moradores (eles já receberam o pedido); auditoria própria.
+ *
+ * Só com a migração Pessoas/Visitas ligada. Idempotente (pedido `autorizado`, `cadastrar = 1`, sem
+ * `id_visita`; trava em memória; `id_visita` gravado condicional). Nunca lança: o id da Visita ou null.
  */
 @Injectable()
 export class InterfoneCadastroService {
@@ -65,7 +71,9 @@ export class InterfoneCadastroService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly visitantes: VisitantesService,
+    private readonly visitas: VisitasService,
+    @Optional() private readonly facial?: FacialService,
+    @Optional() private readonly auditoria?: AuditoriaService,
     @Optional() private readonly storage?: StorageService,
   ) {}
 
@@ -86,7 +94,7 @@ export class InterfoneCadastroService {
   private async cadastrar(idPedido: number): Promise<number | null> {
     const p = await this.prisma.interfone_Pedidos.findUnique({
       where: { id: idPedido },
-      include: { chamada: { select: { foto: true } } },
+      include: { chamada: { select: { foto: true, porta_aberta_em: true } } },
     });
     if (!p) return null;
     if (p.id_visita) return p.id_visita;
@@ -95,48 +103,113 @@ export class InterfoneCadastroService {
       this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — migração Pessoas/Visitas desligada.`);
       return null;
     }
+    const agora = this.agora();
+    const nome = p.nome_falado.trim();
 
-    const { inicio, fim } = janelaAteOFimDoDia(this.agora());
+    // Documento falado: só identifica quando o nome também bate com o do cadastro.
+    let documento = p.documento && !erroDocumento(p.documento) ? PessoasService.normalizarDoc(p.documento) : null;
+    let pessoa = documento
+      ? await this.prisma.pessoas.findFirst({ where: { id_condominio: p.id_condominio, doc_identificacao: documento } })
+      : null;
+    if (pessoa && !nomesBatem(pessoa.nome, nome)) {
+      pessoa = null;
+      documento = null;
+    }
+    if (pessoa?.bloqueado === 1 || (await this.bloqueado(p.id_condominio, nome, documento))) {
+      this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — visitante bloqueado no condomínio.`);
+      return null;
+    }
+
+    if (pessoa) {
+      const abertas = await this.prisma.visitas.findMany({
+        where: { id_pessoa: pessoa.id, id_apartamento: p.id_apartamento, data_saida: null },
+        orderBy: { id: 'desc' },
+        take: ABERTAS_MAX,
+      });
+      const ctx = contextoVisita(agora);
+      const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
+      if (vigente) return this.vincular(p.id, vigente.id);
+    }
+
+    const { inicio, fim } = janelaAteOFimDoDia(agora);
     const servico = p.tipo === 'servico';
-    const documento = p.documento && !erroDocumento(p.documento) ? p.documento : undefined;
-    const dto: CreateVisitanteDto = {
-      nome: p.nome_falado,
-      doc_identificacao: documento,
-      foto_pessoa: await this.fotoComoDataUrl(p.foto ?? p.chamada?.foto ?? null),
-      id_apartamento: p.id_apartamento,
+    const visita: any = await this.visitas.criarVisita(
+      {
+        id_condominio: p.id_condominio,
+        id_apartamento: p.id_apartamento,
+        user: p.respondido_por_id,
+        // Pessoa existente vai pelo id (obterOuCriar devolve como está, sem reescrever nada).
+        pessoa: pessoa
+          ? { id_pessoa: pessoa.id, nome: pessoa.nome }
+          : {
+              nome,
+              doc_identificacao: documento,
+              foto_pessoa: await this.subirFoto(p.foto ?? p.chamada?.foto ?? null),
+              tipo_pessoa: servico ? 'prestador' : 'visitante',
+            },
+        is_visitante: servico ? 0 : 1,
+        is_prestador: servico ? 1 : 0,
+        data_hora_inicio: inicio,
+        data_hora_termino: fim,
+        codigo_acesso: await gerarPinUnicoVisita(this.prisma),
+        liberado: 1,
+        dias_semana: diaSemanaBrt(agora),
+        categorias: CATEGORIA_PORTARIA_VIRTUAL,
+      } as any,
+      // Corrida com outro cadastro do mesmo documento: a Pessoa achada não é reescrita.
+      { aptosDoChamador: [] },
+    );
+
+    // A pessoa entrou pelo pedido: a entrada é quando o portão abriu depois da autorização.
+    const aberta = p.chamada?.porta_aberta_em;
+    if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
+      await this.prisma.visitas.update({ where: { id: visita.id }, data: { data_entrada: aberta } });
+    }
+    const facial = this.facial;
+    if (visita.pessoa?.foto_pessoa && facial) {
+      await facial
+        .syncPessoa(visita.id_pessoa)
+        .catch((e: any) => this.logger.warn(`Interfone: sync facial da pessoa ${visita.id_pessoa} falhou: ${e?.message ?? e}`));
+    }
+    const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
+    const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
+    await this.auditoria?.registrar({
       id_condominio: p.id_condominio,
-      is_visitante: servico ? 0 : 1,
-      is_prestador: servico ? 1 : 0,
-      data_hora_inicio: inicio.toISOString(),
-      data_hora_termino: fim.toISOString(),
-      categorias: CATEGORIA_PORTARIA_VIRTUAL,
-    };
-    const nome = (p.respondido_por_nome ?? '').trim() || 'Morador';
-    // O morador do app que autorizou (o pedido conferiu o vínculo dele com a unidade).
-    const morador: JwtPayload = {
-      sub: p.respondido_por_id,
-      nome,
-      typeAccess: 'Morador',
-      user: { id: p.respondido_por_id, typeAccess: 'Morador' },
-    };
-    const v: any = await this.visitantes.create(dto, morador);
-    const idVisita = Number(v?.id);
-    if (!Number.isInteger(idVisita) || idVisita <= 0) return null;
-    const r = await this.prisma.interfone_Pedidos.updateMany({ where: { id: p.id, id_visita: null }, data: { id_visita: idVisita } });
-    if (r.count !== 1) this.logger.warn(`Interfone: pedido ${p.id} já tinha visita quando o cadastro ${idVisita} terminou.`);
+      usuario_nome: morador,
+      autor_id: p.respondido_por_id,
+      autor_tipo: 'user',
+      acao: 'CREATE',
+      modulo: 'visitantes',
+      entidade_id: visita.id,
+      descricao: `${servico ? 'Prestador' : 'Visitante'} "${visita.pessoa?.nome ?? nome}" cadastrado pela portaria virtual para ${unidade} até 23:59, autorizado pelo morador ${morador}`,
+      detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa },
+    });
+    return this.vincular(p.id, visita.id);
+  }
+
+  private async vincular(idPedido: number, idVisita: number): Promise<number> {
+    const r = await this.prisma.interfone_Pedidos.updateMany({ where: { id: idPedido, id_visita: null }, data: { id_visita: idVisita } });
+    if (r.count !== 1) this.logger.warn(`Interfone: pedido ${idPedido} já tinha visita quando o cadastro ${idVisita} terminou.`);
     return idVisita;
   }
 
-  /** A foto do facial (no bucket) como data URL, para o `create` subir na pasta dos visitantes. */
-  private async fotoComoDataUrl(foto: string | null): Promise<string | undefined> {
-    if (!foto || !this.storage) return undefined;
+  /** Mesma regra do cadastro de visitantes (verificarSeBloqueadoPessoa): bloqueado pelo documento ou pelo nome. */
+  private async bloqueado(idCondominio: number, nome: string, documento: string | null): Promise<boolean> {
+    const pelo = documento ? { OR: [{ doc_identificacao: documento }, { nome: { equals: nome } }] } : { nome: { equals: nome } };
+    return !!(await this.prisma.pessoas.findFirst({ where: { id_condominio: idCondominio, bloqueado: 1, ...pelo }, select: { id: true } }));
+  }
+
+  /** A foto do facial (no bucket) copiada para a pasta dos visitantes; null sem foto ou se falhar. */
+  private async subirFoto(foto: string | null): Promise<string | null> {
+    if (!foto || !this.storage) return null;
     try {
       const bytes = await this.storage.lerArquivoBytes(foto, FOTO_MAX_BYTES);
       const tipo = bytes?.length ? tipoDaImagem(bytes) : null;
-      return bytes && tipo ? `data:${tipo};base64,${bytes.toString('base64')}` : undefined;
+      if (!bytes || !tipo) return null;
+      return (await this.storage.uploadDataUrl(`data:${tipo};base64,${bytes.toString('base64')}`, 'visitantes')) ?? null;
     } catch (e: any) {
-      this.logger.warn(`Interfone: foto do pedido não lida para o cadastro: ${e?.message ?? e}`);
-      return undefined;
+      this.logger.warn(`Interfone: foto do pedido não copiada para o cadastro: ${e?.message ?? e}`);
+      return null;
     }
   }
 }

@@ -26,6 +26,8 @@ const DECISOES: readonly string[] = ['autorizar', 'negar'];
 export const MENSAGENS_RAPIDAS = ['Já desço', 'Deixe na portaria', 'Volte mais tarde'] as const;
 export const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'] as const;
 export type TipoPedido = (typeof TIPOS_PEDIDO)[number];
+/** Tipos em que autorizar também cadastra o visitante; entrega e outro só abrem o portão uma vez. */
+export const TIPOS_QUE_CADASTRAM: readonly TipoPedido[] = ['visita', 'servico'];
 export const ORIGENS_PEDIDO = ['central', 'ia'] as const;
 export type OrigemPedido = (typeof ORIGENS_PEDIDO)[number];
 export const MENSAGEM_PEDIDO_MAX = 120;
@@ -174,7 +176,8 @@ function normalizarEntrada(e: EntradaPedido) {
     origem: e.origem,
     documento: textoCurto(e.documento, DOCUMENTO_MAX),
     empresa: textoCurto(e.empresa, EMPRESA_MAX),
-    cadastrar: e.cadastrar === true,
+    // Entrega e outro: só abrem uma vez, sem cadastro nem biometria (revisão da Task 6).
+    cadastrar: e.cadastrar === true && TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido),
   };
 }
 
