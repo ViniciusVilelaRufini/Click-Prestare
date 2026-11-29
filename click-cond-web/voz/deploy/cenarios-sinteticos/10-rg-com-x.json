@@ -9,6 +9,15 @@
   },
   "nome": "RG com X no dígito verificador",
   "voz": "Camila",
+  "persona": {
+    "nome": "Beatriz Souza Campos",
+    "documento": "Meu RG é doze, trezentos e quarenta e cinco, seiscentos e setenta e oito, xis.",
+    "tipo_documento": "rg",
+    "unidade": "Cento e seis, bloco A.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

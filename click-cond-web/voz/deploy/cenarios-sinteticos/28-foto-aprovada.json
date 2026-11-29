@@ -13,6 +13,13 @@
   "foto": [
     "ok"
   ],
+  "persona": {
+    "nome": "Renata Duarte Campos",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

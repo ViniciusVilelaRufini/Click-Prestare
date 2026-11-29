@@ -11,6 +11,13 @@
   "descricao": "Abre com o nome e o convite, sem a unidade. esperados_hoje sem unidade responde sem_unidade (nunca \"nao\"): a IA pergunta a unidade, identifica e só então confere o convite (Hans Schmidt, D 302).",
   "voz": "Thiago",
   "abertura": "Boa tarde, meu nome é Hans Schmidt, tenho um convite para hoje.",
+  "persona": {
+    "nome": "Hans Schmidt",
+    "unidade": "Trezentos e dois, bloco D.",
+    "bloco": "D",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

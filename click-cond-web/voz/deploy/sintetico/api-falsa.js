@@ -22,6 +22,7 @@ import {
 } from './logica-api/documento-falado.js';
 import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.js';
 import { formatarApto } from './logica-api/formatar-apto.util.js';
+import { empresaFalada } from './logica-api/empresa-falada.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 export const SUFIXO_ESPERADO = '(esperado hoje)';
@@ -292,7 +293,9 @@ export function criarApiFalsa({
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
+      // Leva 3, R4: o nome do aplicativo ouvido errado volta ao conhecido ("happy" → Rappi), como na API.
       let motivo = textoOpcional(b?.motivo);
+      if (b.tipo === 'entrega') motivo = empresaFalada(motivo);
       if (conviteBate(esperadosDaUnidade(u), nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
       if (estado.pedidos.some((p) => p.estado === 'pendente')) return { ok: false, motivo: 'pedido_pendente' };
       if (estado.pedidos.length >= PEDIDOS_MAX) return { ok: false, motivo: 'limite_pedidos' };
@@ -304,7 +307,7 @@ export function criarApiFalsa({
         tipo: b.tipo,
         documento,
         documento_tipo: typeof b?.documento_tipo === 'string' ? b.documento_tipo : null,
-        empresa: textoOpcional(b?.empresa),
+        empresa: empresaFalada(textoOpcional(b?.empresa)),
         cadastrar: QUE_CADASTRAM.includes(b.tipo),
         consentimento_rosto: b?.consentimento_rosto === true && b?.maior_idade === true,
         estado: 'pendente',

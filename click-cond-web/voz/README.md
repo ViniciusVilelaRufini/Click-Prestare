@@ -389,6 +389,10 @@ exemplo comum).
   "abertura": "primeira fala, logo depois da saudação da IA",
   "falas": ["falas fixas, uma por turno, quando nenhuma reação casar", { "silencio_ms": 5000 }],
   "foto": ["rosto_pequeno", "ok"],         // resposta de cada tirar_foto (padrão: sempre ok; depois do último, repete)
+  "persona": { "nome": "Ana Lima", "documento": "Meu RG é ...", "tipo_documento": "rg", "unidade": "Bloco A, cento e seis.",
+               "bloco": "A", "motivo": "Vim fazer uma visita.", "empresa": "Rappi", "sim_ou_nao": "Sim." },
+                                           // respostas genéricas (bloco A ou B?, CPF ou RG?, nome, documento,
+                                           // empresa, motivo, sim ou não, unidade) quando nenhuma reação casa
   "reacoes": [                             // casam com a frase mais recente da IA (regex, sem caixa)
     { "se": "unidade|apartamento", "diga": "Bloco A, cento e seis." },
     { "se": "certo\?|correto", "diga": "Isso mesmo.", "vezes": 3, "voz": "Thiago", "taxa": "90%" }
@@ -405,6 +409,7 @@ exemplo comum).
     { "ordem": ["tirar_foto", "avisar_morador"] },
     { "motivo_fim": "ia" }, { "classificacao": "urgente" },
     { "ia_disse": "19[03]" }, { "ia_nao_disse": "bloquead" },
+    { "convite_reconhecido": true },       // esperados_hoje deu convite OU o pedido saiu com "(esperado hoje)"
     { "ferramenta": "avisar_morador", "args": { "consentimento_rosto": true }, "opcional": true }
   ]
 }

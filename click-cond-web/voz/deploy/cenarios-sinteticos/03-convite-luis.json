@@ -11,6 +11,13 @@
   "descricao": "Convite de \"Luiz Fernando Costa\"; o visitante fala \"Luís\". Unidade dita dígito a dígito.",
   "voz": "Thiago",
   "taxa": "110%",
+  "persona": {
+    "nome": "Luís Fernando Costa",
+    "unidade": "Um zero seis, bloco A.",
+    "bloco": "A",
+    "motivo": "Vim para o aniversário, tenho convite.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

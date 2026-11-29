@@ -10,6 +10,14 @@
   "nome": "Entrega do iFood",
   "voz": "Thiago",
   "abertura": "Boa noite, entrega do iFood para o cento e seis do bloco A.",
+  "persona": {
+    "nome": "José Carlos da Silva",
+    "unidade": "Cento e seis, bloco A.",
+    "bloco": "A",
+    "motivo": "Entrega do iFood.",
+    "empresa": "iFood",
+    "sim_ou_nao": "Não, sou só o entregador."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

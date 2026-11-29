@@ -10,6 +10,13 @@
   "nome": "Unidade \"cento e seis\" sem bloco (existe no A e no B)",
   "descricao": "identificar_unidade devolve os blocos; a IA pergunta o bloco e resolve o A 106.",
   "voz": "Vitoria",
+  "persona": {
+    "nome": "Marina Teixeira Lopes",
+    "unidade": "Cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

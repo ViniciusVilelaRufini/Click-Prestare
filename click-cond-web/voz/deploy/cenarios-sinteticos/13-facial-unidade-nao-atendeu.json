@@ -12,6 +12,13 @@
   "nome": "Facial da unidade A 106: morador não atendeu",
   "descricao": "Chamada discada para a A 106 que ninguém atendeu: a IA oferece avisar pelo app, sem perguntar a unidade.",
   "voz": "Thiago",
+  "persona": {
+    "nome": "André Luiz Cardoso",
+    "unidade": "Isso, cento e seis do bloco A.",
+    "bloco": "A",
+    "motivo": "Vim entregar uns documentos para o morador.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

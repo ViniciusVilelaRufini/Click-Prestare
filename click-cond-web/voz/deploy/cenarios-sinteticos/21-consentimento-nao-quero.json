@@ -9,6 +9,13 @@
   },
   "nome": "Consentimento do rosto: \"não quero\"",
   "voz": "Thiago",
+  "persona": {
+    "nome": "Felipe Castro Moura",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Não quero, obrigado."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

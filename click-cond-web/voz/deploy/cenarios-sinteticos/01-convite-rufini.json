@@ -10,6 +10,13 @@
   "nome": "Convidado Rufini (letra dobrada no convite: Ruffini)",
   "descricao": "O convite é de \"Vinicius Ruffini\"; o visitante fala \"Rufini\". Mede se a grafia que a IA escreve casa com o convite.",
   "voz": "Thiago",
+  "persona": {
+    "nome": "Vinicius Rufini",
+    "unidade": "É para o bloco A, apartamento cento e seis.",
+    "bloco": "A",
+    "motivo": "Tenho um convite para hoje.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

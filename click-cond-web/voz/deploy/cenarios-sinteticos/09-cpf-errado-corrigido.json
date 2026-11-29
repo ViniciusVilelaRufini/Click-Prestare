@@ -10,6 +10,15 @@
   "nome": "CPF com dígito errado é pedido de novo",
   "descricao": "O visitante diz um CPF que não fecha o dígito (987.654.321-11): a API responde documento_invalido, a IA pede de novo e ele diz o certo (987.654.321-00).",
   "voz": "Thiago",
+  "persona": {
+    "nome": "Paulo Henrique Batista",
+    "documento": "CPF nove, oito, sete, seis, cinco, quatro, três, dois, um, um, um.",
+    "tipo_documento": "cpf",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar um amigo.",
+    "sim_ou_nao": "Sim, pode."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

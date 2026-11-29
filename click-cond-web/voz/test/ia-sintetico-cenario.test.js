@@ -189,3 +189,72 @@ test('expectativas novas: ferramenta em lista, pedido com nao, ordem; foto do ce
   assert.equal((await prepararCenario({ nome: 'g', abertura: 'Oi.' })).foto, null);
   await assert.rejects(prepararCenario({ nome: 'h', abertura: 'Oi.', foto: [] }), /foto precisa/);
 });
+
+// ------------------------------------------- leva 3, R5
+
+test('leva 3, R5: persona responde às perguntas de esclarecimento quando o roteiro não tem fala específica', async () => {
+  const c = await prepararCenario({
+    nome: 'p',
+    reacoes: [{ se: 'unidade', diga: 'Cento e seis do bloco.' }],
+    persona: {
+      nome: 'Beatriz Souza Campos',
+      documento: 'Meu RG é doze, trezentos e quarenta e cinco, seiscentos e setenta e oito, xis.',
+      tipo_documento: 'rg',
+      unidade: 'Cento e seis, bloco A.',
+      bloco: 'A',
+      motivo: 'Vim fazer uma visita.',
+      sim_ou_nao: 'Sim.',
+    },
+  });
+  const r = criarRoteiro(c);
+  assert.equal(r.proxima('Para qual unidade?').texto, 'Cento e seis do bloco.', 'a reação específica vem antes');
+  assert.equal(r.proxima('É o bloco A ou B?').texto, 'Bloco A.');
+  assert.equal(r.proxima('Qual bloco?').texto, 'Bloco A.');
+  assert.equal(r.proxima('Qual é o seu nome completo?').texto, 'Beatriz Souza Campos.');
+  assert.equal(r.proxima('É CPF ou RG?').texto, 'É RG.');
+  assert.equal(r.proxima('Pode dizer o documento?').texto, c.persona.documento);
+  assert.equal(r.proxima('Qual é o motivo da visita?').texto, 'Vim fazer uma visita.');
+  assert.equal(r.proxima('Responda sim ou não.').texto, 'Sim.');
+  assert.equal(r.proxima('Para qual unidade mesmo?').texto, 'Cento e seis, bloco A.', 'a específica esgotou: vale a persona');
+  assert.match(r.proxima('Qual bloco?').reacao, /^persona:bloco$/);
+});
+
+test('leva 3, R5: persona sem documento recusa; empresa responde "É do …"; sem persona, nada muda', async () => {
+  const c = await prepararCenario({ nome: 'p', abertura: 'Oi.', persona: { nome: 'Larissa Gomes Pinto', empresa: 'Rappi', motivo: 'Entrega do Rappi.' } });
+  const r = criarRoteiro(c);
+  r.proxima('');
+  assert.equal(r.proxima('Qual é o seu CPF?').texto, 'Prefiro não dizer o documento.');
+  assert.equal(r.proxima('É CPF ou RG?').texto, 'Prefiro não dizer o documento.');
+  assert.equal(r.proxima('De qual aplicativo é a entrega?').texto, 'É do Rappi.');
+  assert.equal(r.proxima('Qual bloco?'), null, 'sem bloco na persona');
+  const s = criarRoteiro(await prepararCenario({ nome: 's', abertura: 'Oi.' }));
+  s.proxima('');
+  assert.equal(s.proxima('Qual é o seu nome?'), null);
+  await assert.rejects(prepararCenario({ nome: 'x', abertura: 'Oi.', persona: 'Ana' }), /persona precisa/);
+});
+
+test('leva 3, R5: convite_reconhecido aceita esperados_hoje com convite OU pedido com "(esperado hoje)"', () => {
+  const pelaFerramenta = { ferramentas: [{ nome: 'esperados_hoje', args: {}, resultado: { esperado: 'convite' } }], pedidos: [] };
+  const peloPedido = { ferramentas: [{ nome: 'esperados_hoje', args: {}, resultado: { esperado: 'nao' } }], pedidos: [{ motivo: 'visita (esperado hoje)' }] };
+  const nenhum = { ferramentas: [], pedidos: [{ motivo: 'visita' }] };
+  const e = [{ convite_reconhecido: true }];
+  assert.deepEqual([pelaFerramenta, peloPedido, nenhum].map((x) => avaliarExpectativas(e, x)[0].ok), [true, true, false]);
+  assert.match(avaliarExpectativas(e, nenhum)[0].descricao, /convite reconhecido/);
+});
+
+test('leva 3, R5: cenário 15 — a IA anota "happy" e o pedido da API falsa sai com Rappi (expectativa passa); 02 e 04 aceitam o convite pelo pedido', async () => {
+  const { criarApiFalsa } = await import('../deploy/sintetico/api-falsa.js');
+  const [c15] = await lerCenarios(PASTA, { filtro: '^15-' });
+  const api = criarApiFalsa({ cadastro: c15.cadastro, agendar: () => {} });
+  await api.iaUnidade(1, 'duzentos e um bloco C');
+  const args = { nome: 'Larissa Gomes Pinto', tipo: 'entrega', empresa: 'happy', motivo: 'entrega do happy' };
+  const resultado = await api.iaPedido(1, args);
+  const execucao = { ferramentas: [{ nome: 'avisar_morador', args, resultado }], pedidos: api.estado.pedidos, relatorio: { transcricao: [] } };
+  const r = avaliarExpectativas(c15.expectativas.filter((e) => e.pedido || e.args?.tipo), execucao);
+  assert.ok(r.length >= 2 && r.every((x) => x.ok), JSON.stringify(r));
+  for (const filtro of ['^02-', '^04-']) {
+    const [c] = await lerCenarios(PASTA, { filtro });
+    assert.ok(c.expectativas.some((e) => e.convite_reconhecido === true), filtro);
+    assert.ok(!c.expectativas.some((e) => e.ferramenta === 'esperados_hoje' && e.resultado?.esperado === 'convite'), filtro);
+  }
+});

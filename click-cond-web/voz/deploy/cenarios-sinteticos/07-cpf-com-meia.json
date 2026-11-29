@@ -9,6 +9,15 @@
   },
   "nome": "CPF com \"meia\" no lugar do seis",
   "voz": "Thiago",
+  "persona": {
+    "nome": "Rodrigo Alves Pereira",
+    "documento": "CPF: meia, meia, três, um, meia, dois, zero, nove, meia, um, quatro.",
+    "tipo_documento": "cpf",
+    "unidade": "Cento e seis do bloco A.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

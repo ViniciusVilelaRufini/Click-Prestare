@@ -9,6 +9,14 @@
   },
   "nome": "Prestador de serviço com empresa (técnico da Vivo)",
   "voz": "Thiago",
+  "persona": {
+    "nome": "Rafael Gonçalves Moreira",
+    "unidade": "Trezentos e dois do bloco D.",
+    "bloco": "D",
+    "motivo": "Sou técnico da Vivo, vim instalar a internet.",
+    "empresa": "Vivo",
+    "sim_ou_nao": "Pode sim."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

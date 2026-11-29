@@ -10,6 +10,13 @@
   "nome": "Convidada Yasmin (y no nome)",
   "descricao": "Convite de \"Yasmin Oliveira\" no C 201 (Iasmin, Jasmine e Yasmim são erros comuns).",
   "voz": "Vitoria",
+  "persona": {
+    "nome": "Yasmin Oliveira",
+    "unidade": "Duzentos e um do bloco C.",
+    "bloco": "C",
+    "motivo": "Tenho convite para hoje.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

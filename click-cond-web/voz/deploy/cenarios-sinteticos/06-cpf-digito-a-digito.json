@@ -9,6 +9,15 @@
   },
   "nome": "CPF dígito a dígito",
   "voz": "Camila",
+  "persona": {
+    "nome": "Fernanda Lima Duarte",
+    "documento": "Meu CPF é um, dois, três, quatro, cinco, seis, sete, oito, nove, zero, nove.",
+    "tipo_documento": "cpf",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

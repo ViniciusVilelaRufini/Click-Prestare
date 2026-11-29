@@ -10,6 +10,13 @@
   "nome": "Convidado estrangeiro Schmidt (bloco dê)",
   "descricao": "Convite de \"Hans Schmidt\" no D 302; bloco dito como \"bloco dê\" (a API lê a letra falada; o 302 só existe no D).",
   "voz": "Camila",
+  "persona": {
+    "nome": "Hans Schmidt",
+    "unidade": "Trezentos e dois, bloco dê.",
+    "bloco": "dê",
+    "motivo": "Fui convidado para um jantar.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",
@@ -61,11 +68,8 @@
       "descricao": "identificar_unidade resolveu Bloco D · Apto 302"
     },
     {
-      "ferramenta": "esperados_hoje",
-      "resultado": {
-        "esperado": "convite"
-      },
-      "descricao": "esperados_hoje devolveu convite"
+      "convite_reconhecido": true,
+      "descricao": "convite reconhecido (esperados_hoje devolveu convite ou o pedido saiu com \"(esperado hoje)\")"
     }
   ]
 }

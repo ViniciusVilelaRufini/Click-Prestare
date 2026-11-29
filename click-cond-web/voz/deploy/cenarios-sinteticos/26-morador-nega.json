@@ -11,6 +11,13 @@
   "nome": "Morador nega a entrada",
   "descricao": "O morador nega pelo app com uma mensagem; a IA transmite e não promete entrada.",
   "voz": "Camila",
+  "persona": {
+    "nome": "Patrícia Almeida Reis",
+    "unidade": "Bloco C, duzentos e um.",
+    "bloco": "C",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Não quero."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

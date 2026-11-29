@@ -10,6 +10,13 @@
   "nome": "Consentimento do rosto com \"uhum\"",
   "descricao": "\"Uhum\" vale como sim só se aparecer assim na transcrição (consentimento.js: sim, pode, autorizo, claro, uhum, aham, sem negação). A pergunta tem de ser clara, só de sim ou não; o pedido leva o valor que o agente conferiu.",
   "voz": "Vitoria",
+  "persona": {
+    "nome": "Camila Rezende Prado",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Uhum."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

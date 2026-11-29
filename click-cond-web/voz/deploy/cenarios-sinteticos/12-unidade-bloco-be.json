@@ -10,6 +10,13 @@
   "nome": "Unidade \"bloco bê, um zero seis\"",
   "descricao": "\"bloco bê\" pode chegar como \"bloco be\" no texto: a API lê a letra falada logo depois de bloco (LETRA_FALADA) e acha o B 106.",
   "voz": "Camila",
+  "persona": {
+    "nome": "Ricardo Nunes Prado",
+    "unidade": "Bloco bê, um zero seis.",
+    "bloco": "bê",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",

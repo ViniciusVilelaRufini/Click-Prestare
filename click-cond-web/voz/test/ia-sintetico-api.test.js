@@ -262,3 +262,11 @@ test('pelo executor de ferramentas de produção: argumentos e respostas do cont
   for (let i = 0; i < 2; i += 1) await executar('chamar_morador', {});
   assert.deepEqual(await executar('chamar_morador', {}), { erro: 'limite' });
 });
+
+test('leva 3, R4: pedido com a empresa e o motivo da entrega ouvidos errado guarda o nome conhecido, como a API', async () => {
+  const { api } = montar();
+  await api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await api.iaPedido(1, { nome: 'Larissa Gomes', tipo: 'entrega', empresa: 'happy', motivo: 'entrega do ifud' }), { ok: true, estado: 'pendente' });
+  assert.equal(api.estado.pedidos[0].empresa, 'Rappi');
+  assert.equal(api.estado.pedidos[0].motivo, 'entrega do iFood');
+});

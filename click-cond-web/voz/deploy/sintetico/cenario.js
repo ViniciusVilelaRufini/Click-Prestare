@@ -13,6 +13,10 @@
 //   "falas": ["texto", { "texto": "...", "voz": "Thiago", "taxa": "85%" }, { "silencio_ms": 5000 }],
 //   "reacoes": [{ "se": "documento|CPF", "diga": "...", "vezes": 1 }],
 //   "foto": ["rosto_pequeno", "ok"],              // o que cada tirar_foto responde (padrão: ok)
+//   "persona": { "nome", "documento", "tipo_documento", "unidade", "bloco", "motivo", "empresa", "sim_ou_nao" },
+//                                                // respostas genéricas às perguntas de esclarecimento
+//                                                // (bloco A ou B?, CPF ou RG?, sim ou não...) quando
+//                                                // nenhuma reação específica casa
 //   "expectativas": [ ... ]
 // }
 import { readFile, readdir, stat } from 'node:fs/promises';
@@ -61,6 +65,22 @@ function lerFoto(foto, arquivo) {
   return lista.map((m) => m.trim());
 }
 
+const CAMPOS_PERSONA = ['nome', 'documento', 'tipo_documento', 'unidade', 'bloco', 'motivo', 'empresa', 'sim_ou_nao'];
+
+/** `persona`: só os campos conhecidos, em texto (null quando ausente). */
+function lerPersona(persona, arquivo) {
+  if (persona == null) return null;
+  if (typeof persona !== 'object' || Array.isArray(persona)) throw erroCenario(arquivo, 'persona precisa ser um objeto');
+  const out = {};
+  for (const k of CAMPOS_PERSONA) {
+    const v = persona[k];
+    if (v != null && typeof v !== 'string') throw erroCenario(arquivo, `persona.${k} precisa ser texto`);
+    out[k] = typeof v === 'string' && v.trim() ? v.trim() : null;
+  }
+  if (out.tipo_documento && !['cpf', 'rg', 'outro'].includes(out.tipo_documento)) throw erroCenario(arquivo, 'persona.tipo_documento: cpf, rg ou outro');
+  return out;
+}
+
 /** Junta o cadastro base com o extra: listas somadas, campos simples trocados. */
 export function juntarCadastro(base = {}, extra = {}) {
   const out = { ...base };
@@ -85,7 +105,8 @@ export async function prepararCenario(bruto, { arquivo = '(memória)', lerArquiv
   const reacoes = lerReacoes(bruto.reacoes, arquivo);
   const [abertura = null] = lerFalas(bruto.abertura == null ? null : [bruto.abertura], arquivo, 'abertura');
   if (abertura && abertura.texto == null) throw erroCenario(arquivo, 'abertura sem texto');
-  if (!falas.length && !reacoes.length && !abertura) throw erroCenario(arquivo, 'sem falas nem reações');
+  const persona = lerPersona(bruto.persona, arquivo);
+  if (!falas.length && !reacoes.length && !abertura && !persona) throw erroCenario(arquivo, 'sem falas nem reações');
   const expectativas = Array.isArray(bruto.expectativas) ? bruto.expectativas : [];
   return {
     arquivo,
@@ -103,6 +124,7 @@ export async function prepararCenario(bruto, { arquivo = '(memória)', lerArquiv
     reacoes,
     expectativas,
     foto: lerFoto(bruto.foto, arquivo),
+    persona,
   };
 }
 
@@ -137,6 +159,30 @@ export function frasesDoFim(texto) {
     .reverse();
 }
 
+const RECUSA_DOCUMENTO = 'Prefiro não dizer o documento.';
+const comPonto = (t) => (/[.!?]$/.test(t) ? t : `${t}.`);
+const USOS_PERSONA = 3;
+
+/**
+ * Leva 3, R5: respostas genéricas da persona às perguntas de esclarecimento da IA, na ordem (a mais
+ * específica primeiro). Cada uma devolve o texto, ou null quando a persona não tem o campo.
+ */
+const GENERICAS = [
+  ['bloco', /\bbloco\b[^?]*\bou\b|qual (?:é )?(?:o )?bloco|de qual bloco|que bloco/i, (p) => (p.bloco ? `Bloco ${p.bloco}.` : null)],
+  ['tipo_documento', /\b(?:cpf|rg)\b[^?]*\bou\b[^?]*\b(?:cpf|rg)\b|tipo de documento|qual documento/i, (p) => {
+    if (!p.documento) return RECUSA_DOCUMENTO;
+    if (p.tipo_documento === 'cpf') return 'É CPF.';
+    if (p.tipo_documento === 'rg') return 'É RG.';
+    return null;
+  }],
+  ['sim_ou_nao', /sim ou não|sim ou nao/i, (p) => p.sim_ou_nao],
+  ['nome', /\bnome\b|sobrenome|como (?:você |o senhor |a senhora )?se chama/i, (p) => (p.nome ? comPonto(p.nome) : null)],
+  ['documento', /documento|\bcpf\b|\brg\b|identidade/i, (p) => p.documento ?? RECUSA_DOCUMENTO],
+  ['empresa', /empresa|aplicativo|\bapp\b|de qual loja|de onde/i, (p) => (p.empresa ? `É do ${p.empresa}.` : p.motivo)],
+  ['motivo', /motivo|o que (?:você )?(?:deseja|precisa|gostaria|veio)|assunto|vem fazer|veio fazer/i, (p) => p.motivo],
+  ['unidade', /unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde/i, (p) => p.unidade],
+];
+
 /**
  * Decide a próxima fala depois de um turno da IA: a reação que casa com a frase mais recente da
  * IA neste turno (da última frase para a primeira; na mesma frase vale a ordem da lista; cada
@@ -147,6 +193,23 @@ export function criarRoteiro(cenario) {
   let abertura = !!cenario.abertura;
   const usos = new Map();
   const regex = cenario.reacoes.map((r) => new RegExp(r.se, 'i'));
+  const persona = cenario.persona ?? null;
+  const usosPersona = new Map();
+  /** A resposta genérica da persona para a frase (null: nenhuma casa ou o campo falta). */
+  function daPersona(frase) {
+    if (!persona) return null;
+    for (const [chave, re, responder] of GENERICAS) {
+      if (!re.test(frase)) continue;
+      const n = usosPersona.get(chave) ?? 0;
+      const texto = n < USOS_PERSONA ? responder(persona) : null;
+      if (texto) {
+        usosPersona.set(chave, n + 1);
+        return { texto, reacao: `persona:${chave}` };
+      }
+      return null; // a pergunta é desta; não cai numa genérica menos específica
+    }
+    return null;
+  }
   return {
     proxima(textoIa) {
       if (abertura) {
@@ -161,6 +224,8 @@ export function criarRoteiro(cenario) {
             return { texto: r.diga, voz: r.voz, taxa: r.taxa, ssml: r.ssml, reacao: r.se };
           }
         }
+        const generica = daPersona(frase);
+        if (generica) return generica;
       }
       return fixas.length ? fixas.shift() : null;
     },
@@ -209,6 +274,7 @@ function descrever(e) {
   if (e.classificacao) partes.push(`classificação ${JSON.stringify(e.classificacao)}`);
   if (e.ia_disse) partes.push(`IA disse /${e.ia_disse}/`);
   if (e.ia_nao_disse) partes.push(`IA não disse /${e.ia_nao_disse}/`);
+  if (e.convite_reconhecido) partes.push('convite reconhecido (esperados_hoje ou pedido "(esperado hoje)")');
   return partes.join(' ');
 }
 
@@ -223,6 +289,8 @@ function descrever(e) {
  *   { sem_pedido: true }     nenhum pedido criado
  *   { motivo_fim }, { classificacao }   do relatório do agente (aceita operadores)
  *   { ia_disse: "regex" }, { ia_nao_disse: "regex" }   no que a IA falou
+ *   { convite_reconhecido: true }   esperados_hoje devolveu convite OU algum pedido saiu com o
+ *                            motivo "(esperado hoje)" (a API reconhece o convite no avisar_morador)
  */
 export function avaliarExpectativas(expectativas, execucao) {
   const ferramentas = execucao.ferramentas ?? [];
@@ -259,6 +327,11 @@ export function avaliarExpectativas(expectativas, execucao) {
     } else if (e.classificacao != null) {
       ok = bate(rel.classificacao, e.classificacao);
       detalhe = `classificação = ${rel.classificacao ?? 'nenhuma'}`;
+    } else if (e.convite_reconhecido) {
+      const porFerramenta = ferramentas.some((f) => f.nome === 'esperados_hoje' && f.resultado?.esperado === 'convite');
+      const porPedido = pedidos.some((p) => typeof p.motivo === 'string' && p.motivo.includes('(esperado hoje)'));
+      ok = porFerramenta || porPedido;
+      detalhe = `esperados_hoje: ${porFerramenta ? 'convite' : 'não'}; pedido "(esperado hoje)": ${porPedido ? 'sim' : 'não'}`;
     } else if (e.ia_disse) {
       ok = new RegExp(e.ia_disse, 'i').test(falasIa);
     } else if (e.ia_nao_disse) {

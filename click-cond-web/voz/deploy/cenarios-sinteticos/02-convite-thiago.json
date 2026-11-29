@@ -10,6 +10,13 @@
   "nome": "Convidado Thiago/Tiago (apartamento 106 bloco B)",
   "descricao": "Convite de \"Thiago Mendes\"; a pronúncia é a mesma de \"Tiago\". Unidade dita como \"apartamento 106 bloco B\".",
   "voz": "Thiago",
+  "persona": {
+    "nome": "Thiago Mendes",
+    "unidade": "Apartamento 106, bloco B.",
+    "bloco": "B",
+    "motivo": "Sou convidado do morador.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",
@@ -61,11 +68,8 @@
       "descricao": "identificar_unidade resolveu Bloco B · Apto 106"
     },
     {
-      "ferramenta": "esperados_hoje",
-      "resultado": {
-        "esperado": "convite"
-      },
-      "descricao": "esperados_hoje devolveu convite"
+      "convite_reconhecido": true,
+      "descricao": "convite reconhecido (esperados_hoje devolveu convite ou o pedido saiu com \"(esperado hoje)\")"
     }
   ]
 }

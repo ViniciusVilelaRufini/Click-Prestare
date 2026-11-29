@@ -15,6 +15,13 @@
     "escuro",
     "escuro"
   ],
+  "persona": {
+    "nome": "Sandra Pires Moura",
+    "unidade": "Trezentos e dois, bloco D.",
+    "bloco": "D",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
   "reacoes": [
     {
       "se": "mais alguma|algo mais|mais algum",
