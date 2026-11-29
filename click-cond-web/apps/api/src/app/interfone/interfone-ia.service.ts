@@ -127,14 +127,34 @@ function textoOpcional(v: unknown): string | null {
   return v.replace(/\s+/g, ' ').trim().slice(0, TEXTO_MAX) || null;
 }
 
+/** Um número dito (por extenso ou em algarismos), como a IA escreve o que ouviu. */
+const NUMERO_FALADO =
+  String.raw`(?:zero|uma|um|duas|dois|tr[eê]s|quatro|cinco|seis|meia|sete|oito|nove|dezesseis|dezessete|dezoito|dezenove|dez|onze|doze|treze|quatorze|catorze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil|\d+)`;
+/** Entre dois números ditos: espaço/pontuação e, às vezes, "e", "ponto", "traço", "hífen", "barra". */
+const ENTRE_NUMEROS = String.raw`(?:[\s,.\-\/()]+(?:(?:e|ponto|tra[çc]o|h[ií]fen|barra)\s+)?)`;
+const SEQUENCIA_FALADA = `${NUMERO_FALADO}(?:${ENTRE_NUMEROS}${NUMERO_FALADO})*`;
+/** Depois de CPF/RG/documento/telefone, qualquer número dito (até um só) sai. */
+const DEPOIS_DE_DOCUMENTO = new RegExp(
+  String.raw`(\b(?:cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap)\b(?:\s*(?:n[º°o]\.?|n[uú]mero|é|:|-))*\s*)\b` +
+    SEQUENCIA_FALADA +
+    String.raw`\b`,
+  'gi',
+);
+/** Sem palavra-chave: 4 ou mais números ditos em seguida (CPF ou telefone por extenso). */
+const SEQUENCIA_LONGA = new RegExp(String.raw`\b` + NUMERO_FALADO + `(?:${ENTRE_NUMEROS}${NUMERO_FALADO}){3,}` + String.raw`\b`, 'gi');
+
 /**
- * Resumo da IA para o histórico: até 500 caracteres e sem sequência de 8 ou mais dígitos (com ou sem
- * separadores) — telefone e documento viram "[removido]". Null se vazio ou não for texto.
+ * Resumo da IA para o histórico: até 500 caracteres e sem telefone nem documento — sequência de 8 ou
+ * mais dígitos (com ou sem separadores), números ditos por extenso depois de CPF/RG/documento/telefone
+ * e qualquer sequência de 4 ou mais números ditos viram "[removido]". Unidade, bloco e horário ficam.
+ * Null se vazio ou não for texto.
  */
 export function limparResumo(v: unknown): string | null {
   if (typeof v !== 'string') return null;
   const t = v
     .replace(/[+(]*\d(?:[\s().\-\/]*\d){7,}/g, '[removido]')
+    .replace(DEPOIS_DE_DOCUMENTO, '$1[removido]')
+    .replace(SEQUENCIA_LONGA, '[removido]')
     .replace(/\s+/g, ' ')
     .trim();
   return t ? t.slice(0, RESUMO_MAX) : null;

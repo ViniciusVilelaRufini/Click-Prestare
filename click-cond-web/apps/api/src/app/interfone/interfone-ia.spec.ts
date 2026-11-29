@@ -759,6 +759,24 @@ describe('portaria virtual — fim', () => {
     expect(limparResumo(12 as any)).toBeNull();
   });
 
+  it('limparResumo também tira CPF e telefone ditos por extenso (revisão final, minor c)', () => {
+    expect(limparResumo('Carlos Souza, CPF um dois três quatro cinco seis sete oito nove zero zero, visita ao 106.')).toBe(
+      'Carlos Souza, CPF [removido], visita ao 106.',
+    );
+    expect(limparResumo('Deixou o telefone nove nove um dois três, quatro cinco seis sete para retorno.')).toBe('Deixou o telefone [removido] para retorno.');
+    // Depois de CPF/RG/documento/telefone, até poucos números por extenso saem.
+    expect(limparResumo('Disse o RG dois três e foi embora.')).toBe('Disse o RG [removido] e foi embora.');
+    expect(limparResumo('Documento número cinco sete oito.')).toBe('Documento número [removido].');
+    expect(limparResumo('Celular: 9 9 8 sete seis cinco.')).toBe('Celular: [removido].');
+    // Sem palavra-chave, só sequências longas (4 ou mais números) saem.
+    expect(limparResumo('Ditou meia meia nove oito sete e desligou.')).toBe('Ditou [removido] e desligou.');
+    // O que não é documento fica: unidade, bloco, horário, quantidades.
+    expect(limparResumo('Entrega para o bloco dois, apartamento cento e seis, às dezoito e trinta.')).toBe(
+      'Entrega para o bloco dois, apartamento cento e seis, às dezoito e trinta.',
+    );
+    expect(limparResumo('Duas pessoas para o A 106 às três horas.')).toBe('Duas pessoas para o A 106 às três horas.');
+  });
+
   it('resumo com telefone é gravado sem ele; transcrição até 200 falas de até 500 caracteres; lixo fora', async () => {
     const m = montar();
     const id = await chamada(m);
