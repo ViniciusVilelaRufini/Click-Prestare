@@ -207,3 +207,25 @@ test('prompt (e): fora_da_ia encerra; limite não tenta de novo', () => {
   assert.match(p, /fora_da_ia/);
   assert.match(p, /erro limite/);
 });
+
+// ------------------------------------- documento dito: CPF errado volta para a IA (bancada 29/11)
+
+test('prompt: pergunta se o documento é CPF ou RG, repete o CPF em grupos (três, três, três e dois) e confirma', () => {
+  const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
+  assert.match(p, /CPF ou RG/);
+  assert.match(p, /CPF tem 11 dígitos/);
+  assert.match(p, /três, três, três e dois/);
+  assert.match(p, /documento_tipo/);
+});
+
+test('prompt: documento_invalido → pede para repetir devagar', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /documento_invalido/);
+  assert.match(p, /repetir .*devagar/i);
+});
+
+test('prompt: pede nome e documento ANTES de esperados_hoje e passa os dois', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /antes de chamar esperados_hoje/i);
+  assert.match(p, /esperados_hoje com o nome e o documento/);
+});

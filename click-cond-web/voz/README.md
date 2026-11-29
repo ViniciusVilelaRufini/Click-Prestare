@@ -189,9 +189,15 @@ no app ou o convite/PIN no leitor: a IA não tem ferramenta de portão.
    na chamada (`src/ia/agente.js`, ponte de 3 com o facial; ordem em
    `src/ia/ponte-ia.js`). A IA fala o aviso de gravação e cumprimenta.
 3. A IA conduz o cadastro por voz: unidade (`identificar_unidade`, confirmada
-   com o visitante), nome completo, documento (opcional, repetido para
-   confirmar) e empresa/motivo. `avisar_morador` cria o pedido (origem `ia`) e o
-   morador recebe no app. Convidado: `esperados_hoje` e o QR Code/PIN no leitor.
+   com o visitante), nome completo, documento (opcional; a IA pergunta se é
+   CPF ou RG, manda `documento_tipo` e repete o CPF em grupos para confirmar)
+   e empresa/motivo. CPF que não confere (sem 11 dígitos ou dígito errado)
+   volta `documento_invalido` de `avisar_morador`/`esperados_hoje` e a IA pede
+   para repetir; o documento só é conferido por dentro da API, nunca volta.
+   `avisar_morador` cria o pedido (origem `ia`) e o morador recebe no app.
+   Convidado: `esperados_hoje` com nome e documento (o convite de hoje bate
+   pelo nome ou pelo documento com o mesmo primeiro nome) e o QR Code/PIN no
+   leitor.
 4. Autorizar = o portão abre uma vez (`abrirPorPedido`); em visita/serviço o
    visitante fica cadastrado na unidade até 23:59 (foto da câmera do portão,
    rosto nos terminais). Entrega e "outro" só abrem. Negar/expirar: nada é

@@ -40,15 +40,22 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
 
     iaContexto: (id) => ia(id, 'GET', 'contexto'),
     iaUnidade: (id, texto) => ia(id, 'POST', 'unidade', { texto }),
-    iaEsperado: (id, nome) => ia(id, 'POST', 'esperado', { nome }),
+    // documento / documento_tipo (cpf | rg | outro): só quando a pessoa disse; a API confere por dentro.
+    iaEsperado: (id, nome, { documento, documento_tipo } = {}) =>
+      ia(id, 'POST', 'esperado', {
+        nome,
+        ...(documento ? { documento } : {}),
+        ...(documento && documento_tipo ? { documento_tipo } : {}),
+      }),
     // documento e empresa são opcionais: só vão quando a pessoa disse (a API guarda no pedido).
     // consentimento_rosto / maior_idade: a resposta do próprio visitante (só em visita/serviço).
-    iaPedido: (id, { nome, motivo, tipo, documento, empresa, consentimento_rosto, maior_idade }) =>
+    iaPedido: (id, { nome, motivo, tipo, documento, documento_tipo, empresa, consentimento_rosto, maior_idade }) =>
       ia(id, 'POST', 'pedido', {
         nome,
         motivo,
         tipo,
         ...(documento ? { documento } : {}),
+        ...(documento && documento_tipo ? { documento_tipo } : {}),
         ...(empresa ? { empresa } : {}),
         ...(typeof consentimento_rosto === 'boolean' ? { consentimento_rosto } : {}),
         ...(typeof maior_idade === 'boolean' ? { maior_idade } : {}),

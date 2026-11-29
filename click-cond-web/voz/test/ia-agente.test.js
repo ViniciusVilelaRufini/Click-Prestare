@@ -319,7 +319,7 @@ test('avisar_morador manda nome, documento e empresa (opcionais) e o tipo; sem e
   assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 123, consentimento_rosto: false }), invalido);
   assert.equal(api.de('iaPedido').length, 2);
   const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
-  assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['consentimento_rosto', 'documento', 'empresa', 'maior_idade', 'motivo', 'nome', 'tipo']);
+  assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['consentimento_rosto', 'documento', 'documento_tipo', 'empresa', 'maior_idade', 'motivo', 'nome', 'tipo']);
   assert.deepEqual(avisar.inputSchema.required, ['nome', 'motivo', 'tipo']);
 });
 
@@ -949,4 +949,68 @@ test('moradorEntrando (serviço aceitou o morador): fim do agente antes da apres
   assert.equal(t.ari.de('removerDaPonte').length, 0);
   assert.equal(t.ari.de('destruirPonte').length, 0);
   assert.equal(t.ari.de('hangup').length, 2);
+});
+
+// ------------------------------------- documento dito: CPF errado volta para a IA (bancada 29/11)
+
+test('avisar_morador e esperados_hoje: documento_tipo opcional (cpf, rg, outro); esperados_hoje aceita documento', () => {
+  const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
+  assert.deepEqual(avisar.inputSchema.properties.documento_tipo.enum, ['cpf', 'rg', 'outro']);
+  assert.ok(!avisar.inputSchema.required.includes('documento_tipo'));
+  const esp = FERRAMENTAS.find((f) => f.name === 'esperados_hoje');
+  assert.deepEqual(Object.keys(esp.inputSchema.properties).sort(), ['documento', 'documento_tipo', 'nome_visitante']);
+  assert.deepEqual(esp.inputSchema.properties.documento_tipo.enum, ['cpf', 'rg', 'outro']);
+  assert.deepEqual(esp.inputSchema.required, ['nome_visitante']);
+});
+
+test('avisar_morador repassa documento_tipo à API; documento_tipo fora do enum não vai à API', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  await ex('avisar_morador', { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', documento: '453.466.488-52', documento_tipo: 'cpf', consentimento_rosto: false });
+  assert.deepEqual(api.de('iaPedido'), [
+    ['iaPedido', 1, { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', documento: '453.466.488-52', documento_tipo: 'cpf', consentimento_rosto: false }],
+  ]);
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: '1', documento_tipo: 'cnh', consentimento_rosto: false }), { erro: 'argumentos_invalidos' });
+  assert.equal(api.de('iaPedido').length, 1);
+});
+
+test('avisar_morador: documento_invalido da API chega à IA (como sem_contato) e não gasta o limite', async () => {
+  const api = apiFalsa({ async iaPedido(id, p) { api.chamadas.push(['iaPedido', id, p]); return { ok: false, motivo: 'documento_invalido' }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  for (let i = 0; i < 6; i += 1) {
+    assert.deepEqual(
+      await ex('avisar_morador', { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf', consentimento_rosto: false }),
+      { ok: false, motivo: 'documento_invalido' },
+    );
+  }
+  assert.equal(api.de('iaPedido').length, 6);
+});
+
+test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalido chega à IA e não gasta o limite', async () => {
+  const respostas = [];
+  const api = apiFalsa({
+    async iaEsperado(id, nome, doc) { api.chamadas.push(['iaEsperado', id, nome, doc]); return respostas.shift() ?? { esperado: 'convite' }; },
+  });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { esperado: 'convite' });
+  respostas.push({ esperado: 'documento_invalido' }, { esperado: 'documento_invalido' }, { esperado: 'documento_invalido' });
+  for (let i = 0; i < 3; i += 1) {
+    assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini', documento: ' 534 664 885 2 ', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
+  }
+  // Ainda sobram 2 das 3 consultas (só a primeira contou).
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini', documento: '45346648852', documento_tipo: 'cpf' }), { esperado: 'convite' });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini', documento: 'MG 1', documento_tipo: 'rg' }), { esperado: 'convite' });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { erro: 'limite' });
+  assert.deepEqual(api.de('iaEsperado'), [
+    ['iaEsperado', 1, 'Vinicius Rufini', undefined],
+    ['iaEsperado', 1, 'Vinicius Rufini', { documento: '534 664 885 2', documento_tipo: 'cpf' }],
+    ['iaEsperado', 1, 'Vinicius Rufini', { documento: '534 664 885 2', documento_tipo: 'cpf' }],
+    ['iaEsperado', 1, 'Vinicius Rufini', { documento: '534 664 885 2', documento_tipo: 'cpf' }],
+    ['iaEsperado', 1, 'Vinicius Rufini', { documento: '45346648852', documento_tipo: 'cpf' }],
+    ['iaEsperado', 1, 'Vinicius Rufini', { documento: 'MG 1', documento_tipo: 'rg' }],
+  ]);
+  const invalido = { erro: 'argumentos_invalidos' };
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 'x'.repeat(51) }), invalido);
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: '1', documento_tipo: 'cnh' }), invalido);
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 12 }), invalido);
 });

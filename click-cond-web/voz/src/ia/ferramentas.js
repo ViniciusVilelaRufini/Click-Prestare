@@ -11,11 +11,15 @@ const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 /** Tipos em que autorizar cadastra o visitante (a API decide igual): só neles a IA pergunta do rosto. */
 const TIPOS_QUE_CADASTRAM = ['visita', 'servico'];
 const CLASSIFICACOES = ['normal', 'suspeita', 'urgente'];
-const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos']);
+/** O visitante disse o que o documento é; `cpf` que a API não reconhece volta documento_invalido. */
+const TIPOS_DOCUMENTO = ['cpf', 'rg', 'outro'];
+/** Resposta da API para "disse CPF e o anotado não é um CPF": a IA pede para repetir (não gasta o limite). */
+const DOCUMENTO_INVALIDO = 'documento_invalido';
+const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos', DOCUMENTO_INVALIDO]);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato']);
 const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido']);
-const ESPERADOS = new Set(['convite', 'entrega', 'nao']);
+const ESPERADOS = new Set(['convite', 'entrega', 'nao', DOCUMENTO_INVALIDO]);
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 
 /** Limites por chamada (o que passar disso volta { erro: 'limite' } sem ir à API). */
@@ -32,6 +36,11 @@ export const LIMITES_PADRAO = Object.freeze({
 
 const texto = (descricao, maxLength = MAX_TEXTO) => ({ type: 'string', maxLength, description: descricao });
 const objeto = (properties = {}, required = []) => ({ type: 'object', properties, required });
+const tipoDocumento = () => ({
+  type: 'string',
+  enum: TIPOS_DOCUMENTO,
+  description: 'O que a pessoa disse que o documento é: cpf, rg ou outro. Mande sempre que mandar documento.',
+});
 
 export const FERRAMENTAS = Object.freeze([
   {
@@ -45,6 +54,7 @@ export const FERRAMENTAS = Object.freeze([
     inputSchema: objeto({
       nome: texto('Nome completo de quem está no portão.'),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
+      documento_tipo: tipoDocumento(),
       empresa: texto('Empresa de quem está no portão (serviço ou entrega); omita se não houver.', MAX_EMPRESA),
       motivo: texto('Motivo da visita, em poucas palavras.'),
       tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'visita, entrega, servico (prestador) ou outro.' },
@@ -70,8 +80,12 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'esperados_hoje',
-    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada. Não devolve nomes nem horários.',
-    inputSchema: objeto({ nome_visitante: texto('Nome completo que a pessoa disse.') }, ['nome_visitante']),
+    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada. Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. documento_invalido: o CPF anotado não é um CPF; peça para repetir.',
+    inputSchema: objeto({
+      nome_visitante: texto('Nome completo que a pessoa disse.'),
+      documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
+      documento_tipo: tipoDocumento(),
+    }, ['nome_visitante']),
   },
   {
     name: 'perguntar_condominio',
@@ -115,6 +129,9 @@ function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {
   return t;
 }
 
+/** documento_tipo opcional: ausente → '' ; fora do enum → null (inválido). */
+const tipoDocumentoValido = (v) => (v == null || v === '' ? '' : TIPOS_DOCUMENTO.includes(v) ? v : null);
+
 const cortar = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEncerrar = null, aoChamarMorador = null, log = console }) {
@@ -128,6 +145,10 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     usos[nome] = (usos[nome] ?? 0) + 1;
     return usos[nome] <= max;
   }
+  // documento_invalido: a API não fez nada (nem contou); a IA pergunta de novo sem perder a vez.
+  const devolverUso = (nome) => {
+    if (usos[nome] > 0) usos[nome] -= 1;
+  };
 
   // Cada ferramenta: valida → (limite) → API → só os campos do contrato.
   const tratar = {
@@ -149,7 +170,8 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const motivo = textoValido(a.motivo, { opcional: true });
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const empresa = textoValido(a.empresa, { opcional: true, max: MAX_EMPRESA });
-      if (nome == null || motivo == null || documento == null || empresa == null || !TIPOS_PEDIDO.includes(a.tipo)) return INVALIDO;
+      const documentoTipo = tipoDocumentoValido(a.documento_tipo);
+      if (nome == null || motivo == null || documento == null || empresa == null || documentoTipo == null || !TIPOS_PEDIDO.includes(a.tipo)) return INVALIDO;
       // LGPD (revisão final, I4): o rosto só vai ao facial com o sim do próprio visitante, maior de idade.
       const cadastra = TIPOS_QUE_CADASTRAM.includes(a.tipo);
       if (cadastra && typeof a.consentimento_rosto !== 'boolean') return invalidoCampo('consentimento_rosto');
@@ -157,6 +179,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       if (!dentroDoLimite('avisar_morador')) return { erro: 'limite' };
       const pedido = { nome, motivo, tipo: a.tipo };
       if (documento) pedido.documento = documento;
+      if (documento && documentoTipo) pedido.documento_tipo = documentoTipo;
       if (empresa) pedido.empresa = empresa;
       if (cadastra) {
         pedido.consentimento_rosto = a.consentimento_rosto;
@@ -164,6 +187,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       }
       const r = await api.iaPedido(idChamada, pedido);
       if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
+      if (r?.motivo === DOCUMENTO_INVALIDO) devolverUso('avisar_morador');
       return MOTIVOS_PEDIDO.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
@@ -196,9 +220,14 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
 
     async esperados_hoje(a) {
       const nome = textoValido(a.nome_visitante);
-      if (nome == null) return INVALIDO;
+      const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
+      const documentoTipo = tipoDocumentoValido(a.documento_tipo);
+      if (nome == null || documento == null || documentoTipo == null) return INVALIDO;
       if (!dentroDoLimite('esperados_hoje')) return { erro: 'limite' };
-      const r = await api.iaEsperado(idChamada, nome);
+      // Sem documento, a chamada de sempre (só o nome).
+      const doc = documento ? { documento, ...(documentoTipo ? { documento_tipo: documentoTipo } : {}) } : undefined;
+      const r = doc ? await api.iaEsperado(idChamada, nome, doc) : await api.iaEsperado(idChamada, nome);
+      if (r?.esperado === DOCUMENTO_INVALIDO) devolverUso('esperados_hoje');
       return { esperado: ESPERADOS.has(r?.esperado) ? r.esperado : 'nao' };
     },
 
