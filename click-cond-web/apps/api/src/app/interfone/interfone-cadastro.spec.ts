@@ -855,6 +855,20 @@ describe('portaria virtual — bloqueio conferido ANTES de abrir, em todo tipo (
     await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado' });
   });
 
+  it('a conferência do bloqueio falha (banco fora): 503, o portão não abre e o pedido continua pendente (revisão final I1)', async () => {
+    const m = montar({ pessoas: [bloqueado()] });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: null });
+    m.prisma.pessoas.findMany.mockRejectedValueOnce(new Error('timeout do RDS'));
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).rejects.toMatchObject({ status: 503 });
+    await m.esperar();
+    expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+    expect(pedidoRow(m, idPedido)).toMatchObject({ estado: 'pendente', respondido_por_id: null });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    // O morador toca de novo com o banco de volta: a conferência roda e nega.
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ estado: 'negado', bloqueio: 'pessoa_bloqueada' });
+    expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
   it('negar um bloqueado continua sendo só negar (sem alerta)', async () => {
     const m = montar({ pessoas: [bloqueado()] });
     const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: null });

@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional } from '@nestjs/common';
+import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -332,8 +332,9 @@ export class InterfoneCadastroService {
   /**
    * Antes de abrir o portão (leva 2, B1): o visitante de um pedido da portaria virtual — de QUALQUER
    * tipo, com ou sem cadastro — se parece com uma pessoa bloqueada no condomínio? Só confere; quem
-   * nega o pedido é o InterfonePedidosService (e grava com registrarBloqueio). Nunca lança: sem
-   * conseguir conferir, null (o cadastro confere de novo antes de criar qualquer coisa).
+   * nega o pedido é o InterfonePedidosService (e grava com registrarBloqueio). Falha fechada
+   * (revisão final I1): sem conseguir conferir, lança 503 `bloqueio_indisponivel` ANTES da troca de
+   * estado — o portão não abre, o pedido fica pendente e o app mostra "Tente de novo".
    */
   async bloqueioDoPedido(idPedido: number): Promise<BloqueioPedido | null> {
     try {
@@ -341,8 +342,8 @@ export class InterfoneCadastroService {
       if (!p || p.origem !== 'ia') return null;
       return await this.semelhancaComBloqueado(p.id_condominio, p.nome_falado.trim(), p.documento);
     } catch (e: any) {
-      this.logger.warn(`Interfone: bloqueio do pedido ${idPedido} não conferido antes de abrir: ${e?.message ?? e}`);
-      return null;
+      this.logger.warn(`Interfone: bloqueio do pedido ${idPedido} não conferido — portão não abre, pedido segue pendente: ${e?.message ?? e}`);
+      throw new ServiceUnavailableException('bloqueio_indisponivel');
     }
   }
 
