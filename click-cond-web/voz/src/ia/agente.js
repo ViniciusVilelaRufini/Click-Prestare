@@ -555,7 +555,7 @@ export function criarAgente({
    */
   async function moradorAtendeu() {
     if (!s.conversando || s.motivoFim) return;
-    s.ponteIa.moradorEntrou();
+    s.ponteIa.moradorNaPonte(); // o serviço só chama isto depois do ponte_adicionar
     s.aguardandoMorador = false;
     s.despedindo = true; // sem aviso de silêncio enquanto apresenta
     const antes = s.blocosAudio;
@@ -580,10 +580,16 @@ export function criarAgente({
     s.ponteIa?.moradorEntrou();
   }
 
+  /** O serviço juntou o morador à ponte: a IA e o canal mudo já podem sair sem deixar o facial numa ponte de 2. */
+  function moradorNaPonte() {
+    s.ponteIa?.moradorNaPonte();
+  }
+
   return {
     iniciar,
     aviso,
     moradorEntrando,
+    moradorNaPonte,
     moradorAtendeu,
     /** Idempotente: a segunda chamada devolve o mesmo relatório (o primeiro motivo vale). */
     encerrar: (motivo) => encerrarInterno(motivo),

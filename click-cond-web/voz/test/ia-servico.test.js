@@ -737,3 +737,51 @@ test('morador aceito no mesmo instante em que o agente termina: o facial fica na
   await t.servico.ocioso();
   assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
 });
+
+test('agente termina entre aceitar o morador e o ponte_adicionar: IA e canal mudo só caem com o morador na ponte', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  let soltarAnswer;
+  const answerOriginal = t.ari.answer;
+  t.ari.answer = async (c) => {
+    if (c === 'app1') await new Promise((r) => { soltarAnswer = r; }); // ICE/answer do morador demorando
+    return answerOriginal(c);
+  };
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.equal(typeof soltarAnswer, 'function', 'aceito; parado no answer, antes do ponte_adicionar');
+  m.falhar(new Error('stream caiu'));
+  await t.tempo.avancar(1000);
+  assert.ok(!t.ari.desligados().some((c) => c.startsWith('prestare-ia-')), 'espera o morador entrar');
+  soltarAnswer();
+  await t.tempo.avancar(1000);
+  const ops = t.ari.ops;
+  const morador = ops.findIndex((o) => o[0] === 'adicionarNaPonte' && o[2][0] === 'app1');
+  const hangups = ops.map((o, i) => (o[0] === 'hangup' && String(o[1]).startsWith('prestare-ia-') ? i : -1)).filter((i) => i >= 0);
+  assert.ok(morador >= 0);
+  assert.equal(hangups.length, 2);
+  assert.ok(hangups.every((i) => i > morador), 'facial nunca numa ponte de 2 com um canal só de áudio');
+  assert.ok(!ops.some((o) => o[0] === 'removerDaPonte' && o[2].includes('fac1')));
+  t.ari.fim('app1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('morador aceito mas o ponte_adicionar não acontece: IA e canal mudo caem no teto de 5 s', async () => {
+  const t = montar();
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.answer = async (c) => { if (c === 'app1') await new Promise(() => {}); };
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  m.falhar(new Error('stream caiu'));
+  await t.tempo.avancar(4000);
+  assert.ok(!t.ari.desligados().some((c) => c.startsWith('prestare-ia-')));
+  await t.tempo.avancar(2000);
+  assert.equal(t.ari.desligados().filter((c) => c.startsWith('prestare-ia-')).length, 2);
+});

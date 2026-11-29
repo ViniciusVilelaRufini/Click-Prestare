@@ -832,6 +832,7 @@ test('fonte de vídeo que não responde: a conversa abre no prazo de 5 s (não p
 test('moradorEntrando (serviço aceitou o morador): fim do agente antes da apresentação não tira o facial', async () => {
   const t = await conversando();
   t.agente.moradorEntrando();
+  t.agente.moradorNaPonte();
   await t.agente.encerrar('erro');
   assert.equal(t.ari.de('removerDaPonte').length, 0);
   assert.equal(t.ari.de('destruirPonte').length, 0);

@@ -170,6 +170,7 @@ test('com o morador na ponte, liberar (erro ou tempo no meio da apresentação) 
   await t.pi.abrirCanais();
   await t.pi.juntar({ atendidoEm: 0 });
   t.pi.moradorEntrou();
+  t.pi.moradorNaPonte();
   await t.pi.liberar();
   assert.equal(t.ari.de('removerDaPonte').length, 0);
   assert.equal(t.ari.de('destruirPonte').length, 0);
@@ -271,4 +272,28 @@ test('ponte que chega depois do prazo estourado é destruída quando chegar', as
   await tick();
   await tick();
   assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p-atrasada']]);
+});
+
+test('morador aceito e ainda fora da ponte: IA e canal mudo esperam o sinal (ou o teto) para cair', async () => {
+  const t = montar();
+  await t.pi.abrirCanais();
+  await t.pi.juntar({ atendidoEm: 0 });
+  t.pi.moradorEntrou();
+  const saindo = t.pi.liberar();
+  await tick();
+  await tick();
+  assert.equal(t.ari.de('hangup').length, 0, 'esperando o morador entrar');
+  t.pi.moradorNaPonte();
+  await saindo;
+  assert.equal(t.ari.de('hangup').length, 2);
+  const u = montar();
+  await u.pi.abrirCanais();
+  await u.pi.juntar({ atendidoEm: 0 });
+  u.pi.moradorEntrou();
+  const saindoU = u.pi.liberar();
+  await tick();
+  u.temporizador.disparar(5000);
+  await saindoU;
+  assert.equal(u.ari.de('hangup').length, 2, 'no teto caem mesmo assim');
+  assert.equal(u.ari.de('removerDaPonte').length, 0);
 });

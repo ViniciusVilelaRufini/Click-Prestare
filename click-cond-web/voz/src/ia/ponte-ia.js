@@ -30,6 +30,8 @@ export const ESPERA_ACK_MS = 600;
 export const TETO_ARI_MS = 5_000; // cada operação da montagem
 export const TETO_LIBERAR_MS = 3_000; // cada operação da saída: ARI travada não segura o fim
 export const PREFIXO_RALO = 'prestare-ia-ralo-';
+// Morador aceito mas ainda fora da ponte: a IA e o ralo esperam ele entrar (até isto) para cair.
+export const TETO_MORADOR_NA_PONTE_MS = 5_000;
 
 const TEMPORIZADOR_REAL = {
   agendar: (fn, ms) => setTimeout(fn, ms),
@@ -49,6 +51,7 @@ export function criarPonteIa({
   esperaAckMs = ESPERA_ACK_MS,
   tetoAriMs = TETO_ARI_MS,
   tetoLiberarMs = TETO_LIBERAR_MS,
+  tetoMoradorMs = TETO_MORADOR_NA_PONTE_MS,
   parar = () => false, // o dono encerrou: a montagem para antes do próximo passo
   log = console,
   tag = '[ia]',
@@ -62,6 +65,9 @@ export function criarPonteIa({
   let ponteDestruida = false;
   let facialNaPonte = false; // o pedido de juntar o facial já saiu
   let comMorador = false; // o morador entrou: o facial fica na ponte com ele
+  let moradorDentro = false; // o serviço já o juntou à ponte (ponte_adicionar)
+  let avisarMoradorDentro;
+  const sinalMoradorDentro = new Promise((r) => { avisarMoradorDentro = r; });
 
   /** Roda `fn` com prazo: rejeita se não responder em `ms`. */
   function prazo(fn, ms, rotulo) {
@@ -159,12 +165,21 @@ export function criarPonteIa({
       return e !== 'pedindo' && e !== 'criado' && e !== 'talvez';
     },
 
-    /** O morador entrou na ponte: a partir daqui o facial fica nela com ele. */
+    /** O morador foi aceito: a partir daqui o facial fica na ponte com ele. */
     moradorEntrou() { comMorador = true; },
+
+    /** O serviço juntou o morador à ponte (ponte_adicionar): a IA e o ralo já podem sair. */
+    moradorNaPonte() {
+      comMorador = true;
+      moradorDentro = true;
+      avisarMoradorDentro();
+    },
 
     /** Morador já na ponte: a IA e o ralo saem juntos; ficam o facial e o morador. */
     async sairParaMorador() {
       comMorador = true;
+      moradorDentro = true;
+      avisarMoradorDentro();
       if (!ponte || ponteDestruida) return;
       const sair = [canais.ia, canais.ralo].filter((c) => c.estado === 'criado').map((c) => c.id);
       if (sair.length) await tentar(() => ari.removerDaPonte(ponte, sair), 'tirar a IA e o canal de apoio da ponte');
@@ -191,6 +206,15 @@ export function criarPonteIa({
             await tentar(() => ari.destruirPonte(ponte), 'destruir a ponte', 'info');
           }
         }
+      }
+      // Com o morador aceito e ainda fora da ponte, a IA e o ralo só caem depois de ele entrar (senão o
+      // facial passaria por uma ponte de 2 com um canal só de áudio). Se o ponte_adicionar falhar, o
+      // desligar_tudo do serviço derruba o facial: o teto só evita prender a saída.
+      if (comMorador && !moradorDentro && ponte && !ponteDestruida) {
+        let h;
+        const teto = new Promise((r) => { h = temporizador.agendar(r, tetoMoradorMs); });
+        await Promise.race([sinalMoradorDentro, teto]);
+        temporizador.cancelar(h);
       }
       // 2. IA e ralo (o que já existe).
       await Promise.all([derrubar(canais.ia), derrubar(canais.ralo)]);

@@ -281,6 +281,7 @@ export function criarServico({
         // saírem (ia_morador_atendeu vem depois): o facial termina numa ponte de 2 só com o morador.
         if (!c.ponte) throw new Error('a ponte da portaria virtual não existe');
         await ari.adicionarNaPonte(c.ponte, a.canais);
+        c.agente?.moradorNaPonte?.(); // a IA e o canal mudo esperam isto para sair
         await fixarVideo(c);
         return;
       case 'cancelar_toques':
