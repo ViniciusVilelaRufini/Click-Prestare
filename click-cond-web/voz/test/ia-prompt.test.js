@@ -415,3 +415,31 @@ test('bancada 29/11 (chamada 52): convite_fora_do_horario → avisa o morador ig
   const falha = p.split('\n').find((l) => l.includes('avisar_morador ou chamar_morador não der certo'));
   assert.match(falha, /convite_fora_do_horario/);
 });
+
+test('rodada 2 (sintético 01 e 03): em visita ou serviço, sempre esperados_hoje com o nome (e o documento) ANTES de avisar_morador', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const p = montarPrompt(c);
+    const regra = p.split('\n').find((l) => l.startsWith('- Visita ou serviço:'));
+    assert.ok(regra, 'regra da visita');
+    assert.match(regra, /sempre chame esperados_hoje/);
+    assert.match(regra, /antes de avisar_morador/);
+    assert.match(regra, /mesmo que a pessoa não fale em convite/);
+    assert.match(regra, /documento, se a pessoa disse/);
+    // Vem antes das regras do rosto e do aviso (a ordem do prompt é a ordem do atendimento).
+    assert.ok(p.indexOf(regra) < p.indexOf('- Avise o morador com avisar_morador'));
+  }
+});
+
+test('rodada 2 (sintético 07): documento confirmado com pergunta de sim ou não terminada em "certo?"; repetir o mesmo número é confirmar', () => {
+  const p = montarPrompt(ctx());
+  const regra = p.split('\n').find((l) => l.startsWith('- Documento:'));
+  assert.match(regra, /pergunta de sim ou não terminada em "certo\?"/);
+  assert.match(regra, /"O seu CPF é 529 982 247 25, certo\?"/);
+  assert.match(regra, /repetir o mesmo número em vez de dizer sim, isso já é a confirmação: não pergunte de novo/);
+});
+
+test('rodada 2 (sintético 10): depois de uma confirmação, a IA segue na hora com o próximo passo, sem esperar', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /Depois de cada confirmação \("sim", "isso mesmo", "certo"\), continue imediatamente, na mesma resposta, com o próximo passo/);
+  assert.match(p, /nunca fique em silêncio esperando/);
+});
