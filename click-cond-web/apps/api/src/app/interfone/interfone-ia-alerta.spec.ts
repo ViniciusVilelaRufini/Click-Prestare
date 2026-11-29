@@ -385,6 +385,17 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(notifications.sendPushNotification.mock.calls[0][2]).toBe('Portaria virtual: socorro (Bloco A · Apto 106)');
   });
 
+  it('revisão 29e I3: emergência da IA numa chamada do 0 (facial_portaria, sem unidade) chega à sala da portaria do condomínio, além da central', async () => {
+    const { svc, alertas, realtime } = montar();
+    const c = chamada({ tipo: 'facial_portaria', id_apartamento: null, apartamento: null });
+    expect(await alertarEsperando(svc, c, { motivo: 'assalto no portão', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(alertas).toHaveLength(1);
+    // O mesmo canal e evento que o console usa para os alertas da Guarita.
+    expect(realtime.emitirPortaria).toHaveBeenCalledTimes(1);
+    expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'alerta:novo', expect.objectContaining({ tipo: 'ia_urgente', id_condominio: 1 }));
+    expect(realtime.emitirCentral).toHaveBeenCalledWith('alerta:novo', expect.objectContaining({ tipo: 'ia_urgente' }));
+  });
+
   it('condomínio sem central: alerta:novo só no console do prédio', async () => {
     const { svc, realtime } = montar();
     await alertarEsperando(svc, chamada({ condominio: { id: 1, nome: 'Boa Vista', central_contratada: 0 } }), {
