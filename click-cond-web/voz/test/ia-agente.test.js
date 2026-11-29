@@ -305,22 +305,60 @@ test('avisar_morador manda nome, documento e empresa (opcionais) e o tipo; sem e
   const api = apiFalsa();
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   assert.deepEqual(
-    await ex('avisar_morador', { nome: ' Carlos Eduardo Souza ', documento: ' MG 12.345.678 ', empresa: 'Reformas JK', motivo: 'obra no 106', tipo: 'servico' }),
+    await ex('avisar_morador', { nome: ' Carlos Eduardo Souza ', documento: ' MG 12.345.678 ', empresa: 'Reformas JK', motivo: 'obra no 106', tipo: 'servico', consentimento_rosto: true, maior_idade: true }),
     { ok: true, estado: 'pendente' },
   );
-  await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '', empresa: null });
+  await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '', empresa: null, consentimento_rosto: false });
   assert.deepEqual(api.de('iaPedido'), [
-    ['iaPedido', 1, { nome: 'Carlos Eduardo Souza', motivo: 'obra no 106', tipo: 'servico', documento: 'MG 12.345.678', empresa: 'Reformas JK' }],
-    ['iaPedido', 1, { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita' }],
+    ['iaPedido', 1, { nome: 'Carlos Eduardo Souza', motivo: 'obra no 106', tipo: 'servico', documento: 'MG 12.345.678', empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true }],
+    ['iaPedido', 1, { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false }],
   ]);
   const invalido = { erro: 'argumentos_invalidos' };
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 'x'.repeat(51) }), invalido);
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', empresa: 'x'.repeat(121) }), invalido);
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 123 }), invalido);
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 'x'.repeat(51), consentimento_rosto: false }), invalido);
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', empresa: 'x'.repeat(121), consentimento_rosto: false }), invalido);
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 123, consentimento_rosto: false }), invalido);
   assert.equal(api.de('iaPedido').length, 2);
   const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
-  assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['documento', 'empresa', 'motivo', 'nome', 'tipo']);
+  assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['consentimento_rosto', 'documento', 'empresa', 'maior_idade', 'motivo', 'nome', 'tipo']);
   assert.deepEqual(avisar.inputSchema.required, ['nome', 'motivo', 'tipo']);
+});
+
+test('avisar_morador (I4): visita/serviço exigem consentimento_rosto do visitante; sim exige maior_idade; entrega/outro não levam', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
+  assert.equal(avisar.inputSchema.properties.consentimento_rosto.type, 'boolean');
+  assert.equal(avisar.inputSchema.properties.maior_idade.type, 'boolean');
+  assert.match(avisar.inputSchema.properties.consentimento_rosto.description, /sim claro/);
+  // Sem a resposta do visitante sobre o rosto: inválido, sem ir à API (a IA precisa perguntar).
+  for (const tipo of ['visita', 'servico']) {
+    assert.deepEqual(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo }), { erro: 'argumentos_invalidos', campo: 'consentimento_rosto' });
+    assert.deepEqual(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo, consentimento_rosto: 'sim' }), { erro: 'argumentos_invalidos', campo: 'consentimento_rosto' });
+  }
+  // Disse sim ao rosto, mas falta a maioridade: inválido.
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: true }), { erro: 'argumentos_invalidos', campo: 'maior_idade' });
+  assert.equal(api.de('iaPedido').length, 0);
+  await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: true, maior_idade: false });
+  await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: false, maior_idade: true });
+  // Entrega e outro não cadastram: nada de rosto vai à API, mesmo se a IA mandar.
+  await ex('avisar_morador', { nome: 'Zé', motivo: 'iFood', tipo: 'entrega', consentimento_rosto: true, maior_idade: true });
+  await ex('avisar_morador', { nome: 'Zé', motivo: 'x', tipo: 'outro' });
+  assert.deepEqual(api.de('iaPedido').map((c) => c[2]), [
+    { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: true, maior_idade: false },
+    { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: false },
+    { nome: 'Zé', motivo: 'iFood', tipo: 'entrega' },
+    { nome: 'Zé', motivo: 'x', tipo: 'outro' },
+  ]);
+});
+
+test('409 da API vira { erro: fora_da_ia } e 429 vira { erro: limite } (não "indisponivel")', async () => {
+  const erro = (status) => async () => { throw Object.assign(new Error(`API respondeu ${status}`), { status }); };
+  for (const [status, esperado] of [[409, { erro: 'fora_da_ia' }], [429, { erro: 'limite' }], [503, { erro: 'indisponivel' }], [undefined, { erro: 'indisponivel' }]]) {
+    const api = apiFalsa({ iaUnidade: erro(status), iaChamar: erro(status) });
+    const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+    assert.deepEqual(await ex('identificar_unidade', { texto: '106' }), esperado, `status ${status}`);
+    assert.deepEqual(await ex('chamar_morador', {}), esperado, `status ${status}`);
+  }
 });
 
 test('situacao_do_pedido repassa cadastrado (true/false; ausente = false)', async () => {
@@ -358,7 +396,7 @@ test('alerta urgente que não chegou ao síndico ainda classifica a chamada como
 test('API fora → { erro: indisponivel } e a conversa segue', async () => {
   const api = apiFalsa({ async iaPedido() { throw Object.assign(new Error('API respondeu 503'), { status: 503 }); } });
   const t = await conversando({ api });
-  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Carlos', motivo: 'visita', tipo: 'visita' });
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Carlos', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   assert.deepEqual(r, { erro: 'indisponivel' });
   assert.equal(t.motor.encerrado, 0, 'motor segue aberto');
   assert.equal(t.terminos.length, 0);
@@ -485,7 +523,7 @@ test('fala do visitante zera o silêncio e cancela o corte', async () => {
 
 test('esperando o morador responder, o silêncio tolera 45 s', async () => {
   const t = await conversando();
-  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita' });
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   await t.tempo.avancar(30_000);
   assert.equal(t.motor.textos.length, 1, 'sem aviso de silêncio enquanto espera a resposta');
   await t.tempo.avancar(16_000);
@@ -494,7 +532,7 @@ test('esperando o morador responder, o silêncio tolera 45 s', async () => {
 
 test('aviso do serviço vira [sistema], entra na transcrição e encerra a espera do morador', async () => {
   const t = await conversando();
-  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita' });
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   await t.tempo.avancar(5000);
   t.agente.aviso('O morador não autorizou. Mensagem do morador: hoje não.');
   assert.equal(t.motor.textos.at(-1), '[sistema] O morador não autorizou. Mensagem do morador: hoje não.');

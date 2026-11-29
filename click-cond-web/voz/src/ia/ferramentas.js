@@ -8,6 +8,8 @@ const MAX_TEXTO = 200;
 const MAX_DOCUMENTO = 50; // Interfone_Pedidos.documento
 const MAX_EMPRESA = 120; // Interfone_Pedidos.empresa
 const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
+/** Tipos em que autorizar cadastra o visitante (a API decide igual): só neles a IA pergunta do rosto. */
+const TIPOS_QUE_CADASTRAM = ['visita', 'servico'];
 const CLASSIFICACOES = ['normal', 'suspeita', 'urgente'];
 const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos']);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
@@ -39,13 +41,21 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'avisar_morador',
-    description: 'Avisa o morador da unidade pelo aplicativo que há alguém no portão. Em visita ou serviço, se o morador autorizar, a pessoa fica cadastrada até o fim do dia com estes dados. A resposta do morador chega depois numa mensagem [sistema].',
+    description: 'Avisa o morador da unidade pelo aplicativo que há alguém no portão. Em visita ou serviço, se o morador autorizar, a pessoa fica cadastrada até o fim do dia com estes dados (com o rosto no reconhecimento facial só se ela autorizou). A resposta do morador chega depois numa mensagem [sistema].',
     inputSchema: objeto({
       nome: texto('Nome completo de quem está no portão.'),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       empresa: texto('Empresa de quem está no portão (serviço ou entrega); omita se não houver.', MAX_EMPRESA),
       motivo: texto('Motivo da visita, em poucas palavras.'),
       tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'visita, entrega, servico (prestador) ou outro.' },
+      consentimento_rosto: {
+        type: 'boolean',
+        description: 'Obrigatório em visita e servico: verdadeiro só se a própria pessoa respondeu com um sim claro que autoriza cadastrar o rosto dela no reconhecimento facial; qualquer outra resposta é falso. Omita em entrega e outro.',
+      },
+      maior_idade: {
+        type: 'boolean',
+        description: 'Obrigatório quando consentimento_rosto é verdadeiro: verdadeiro só se a pessoa disse com clareza que tem 18 anos ou mais.',
+      },
     }, ['nome', 'motivo', 'tipo']),
   },
   {
@@ -87,6 +97,14 @@ export const FERRAMENTAS = Object.freeze([
 ]);
 
 const INVALIDO = Object.freeze({ erro: 'argumentos_invalidos' });
+const invalidoCampo = (campo) => ({ erro: 'argumentos_invalidos', campo });
+
+/** Erro HTTP da API que a IA precisa entender (o resto vira "indisponivel"). */
+function erroDaApi(e) {
+  if (e?.status === 409) return { erro: 'fora_da_ia' }; // a chamada já não está com a portaria virtual
+  if (e?.status === 429) return { erro: 'limite' }; // limite da ferramenta nesta chamada (na API)
+  return null;
+}
 
 /** Texto obrigatório de 1 a `max` caracteres (opcional: ausente/vazio = ''); `null` se inválido. */
 function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {
@@ -132,10 +150,18 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const empresa = textoValido(a.empresa, { opcional: true, max: MAX_EMPRESA });
       if (nome == null || motivo == null || documento == null || empresa == null || !TIPOS_PEDIDO.includes(a.tipo)) return INVALIDO;
+      // LGPD (revisão final, I4): o rosto só vai ao facial com o sim do próprio visitante, maior de idade.
+      const cadastra = TIPOS_QUE_CADASTRAM.includes(a.tipo);
+      if (cadastra && typeof a.consentimento_rosto !== 'boolean') return invalidoCampo('consentimento_rosto');
+      if (cadastra && a.consentimento_rosto === true && typeof a.maior_idade !== 'boolean') return invalidoCampo('maior_idade');
       if (!dentroDoLimite('avisar_morador')) return { erro: 'limite' };
       const pedido = { nome, motivo, tipo: a.tipo };
       if (documento) pedido.documento = documento;
       if (empresa) pedido.empresa = empresa;
+      if (cadastra) {
+        pedido.consentimento_rosto = a.consentimento_rosto;
+        if (a.consentimento_rosto === true) pedido.maior_idade = a.maior_idade;
+      }
       const r = await api.iaPedido(idChamada, pedido);
       if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
       return MOTIVOS_PEDIDO.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
@@ -222,8 +248,9 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       return r;
     } catch (e) {
       // Sem argumentos no log: podem ter nome de visitante.
-      log.warn(`${tag} ferramenta ${nome} indisponível: ${e.message}`);
-      return { erro: 'indisponivel' };
+      const conhecido = erroDaApi(e);
+      log.warn(`${tag} ferramenta ${nome} ${conhecido ? conhecido.erro : 'indisponível'}: ${e.message}`);
+      return conhecido ?? { erro: 'indisponivel' };
     }
   };
 }

@@ -42,8 +42,17 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     iaUnidade: (id, texto) => ia(id, 'POST', 'unidade', { texto }),
     iaEsperado: (id, nome) => ia(id, 'POST', 'esperado', { nome }),
     // documento e empresa são opcionais: só vão quando a pessoa disse (a API guarda no pedido).
-    iaPedido: (id, { nome, motivo, tipo, documento, empresa }) =>
-      ia(id, 'POST', 'pedido', { nome, motivo, tipo, ...(documento ? { documento } : {}), ...(empresa ? { empresa } : {}) }),
+    // consentimento_rosto / maior_idade: a resposta do próprio visitante (só em visita/serviço).
+    iaPedido: (id, { nome, motivo, tipo, documento, empresa, consentimento_rosto, maior_idade }) =>
+      ia(id, 'POST', 'pedido', {
+        nome,
+        motivo,
+        tipo,
+        ...(documento ? { documento } : {}),
+        ...(empresa ? { empresa } : {}),
+        ...(typeof consentimento_rosto === 'boolean' ? { consentimento_rosto } : {}),
+        ...(typeof maior_idade === 'boolean' ? { maior_idade } : {}),
+      }),
     iaSituacao: (id) => ia(id, 'GET', 'pedido'),
     iaChamar: (id) => ia(id, 'POST', 'chamar', {}),
     iaPergunta: (id, pergunta) => ia(id, 'POST', 'pergunta', { pergunta }, PRAZO_PERGUNTA_MS),
