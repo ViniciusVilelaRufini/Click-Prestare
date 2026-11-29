@@ -320,7 +320,10 @@ export class InterfoneIaService {
   /** Público para os testes. */
   limites: Record<RotaLimitada, number> = { ...LIMITES_POR_CHAMADA };
   /** Usos por chamada (memória desta réplica). */
-  private readonly usos = new Map<number, { desde: number; n: Partial<Record<RotaLimitada, number>> }>();
+  /** `pelo_nome`: a unidade desta chamada foi achada pelo nome do morador (revisão C1). */
+  private readonly usos = new Map<number, { desde: number; n: Partial<Record<RotaLimitada, number>>; pelo_nome?: boolean }>();
+  /** Teto de vínculos (e cadastros de morador) lidos no caminho pelo nome; bateu → neutra (revisão M1). Público para os testes. */
+  moradoresLidosMax = MORADORES_LIDOS_MAX;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -394,17 +397,19 @@ export class InterfoneIaService {
     const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
     const c = await this.naIa(id);
     this.contar(c.id, 'unidade');
+    // Revisão C1: depois de a unidade vir pelo nome, toda consulta devolve a mesma resposta (nem o
+    // texto pode comparar com a unidade escondida).
+    if (this.usos.get(c.id)?.pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME };
     const facial = c.id_facial
       ? await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { interfone_blocos: true } })
       : null;
-    const aptos = (
-      await this.prisma.apartamentos.findMany({
-        where: { id_condominio: c.id_condominio },
-        select: { id: true, apto: true, bloco: true },
-        orderBy: { id: 'asc' },
-        take: UNIDADES_LIDAS_MAX,
-      })
-    ).filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
+    const todos = await this.prisma.apartamentos.findMany({
+      where: { id_condominio: c.id_condominio },
+      select: { id: true, apto: true, bloco: true },
+      orderBy: { id: 'asc' },
+      take: UNIDADES_LIDAS_MAX,
+    });
+    const aptos = todos.filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
     if (t) {
       const r = acharUnidade(t, aptos);
       if (r.tipo === 'achou') {
@@ -414,9 +419,17 @@ export class InterfoneIaService {
       if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
     }
     const neutra = { encontrada: false as const, orientacao: ORIENTACAO_PEDIR_UNIDADE };
-    const achado = acharUnidadeDoMorador(nome ?? '', await this.moradoresDasUnidades(c.id_condominio, aptos.map((a) => a.id)));
-    if (achado.tipo !== 'unica') return neutra;
-    return (await this.fixarUnidade(c, achado.idApartamento)) ? { encontrada: true, rotulo: ROTULO_PELO_NOME } : neutra;
+    // Revisão C1: o nome só é consultado quando a chamada não tem unidade (facial_portaria sem unidade
+    // e sem pedido). Com unidade conhecida pelo visitante, a resposta confirmaria quem mora nela.
+    if (c.tipo !== 'facial_portaria' || c.id_apartamento != null) return neutra;
+    if ((await this.prisma.interfone_Pedidos.count({ where: { id_chamada: c.id } })) > 0) return neutra;
+    const moradores = await this.moradoresDasUnidades(c.id_condominio, todos.map((a) => a.id));
+    if (!moradores) return neutra;
+    const achado = acharUnidadeDoMorador(nome ?? '', moradores, new Set(aptos.map((a) => a.id)));
+    if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) return neutra;
+    const u = this.usos.get(c.id);
+    if (u) u.pelo_nome = true;
+    return { encontrada: true, rotulo: ROTULO_PELO_NOME };
   }
 
   /**
@@ -435,18 +448,24 @@ export class InterfoneIaService {
     return true;
   }
 
-  /** Moradores vinculados às unidades (Apartamentos_Users), com o nome do usuário e o do cadastro de morador. */
-  private async moradoresDasUnidades(idCondominio: number, idsApartamento: number[]): Promise<MoradorDaUnidade[]> {
+  /**
+   * Moradores vinculados às unidades (Apartamentos_Users), com o nome do usuário e o do cadastro de
+   * morador. Null quando bate o teto de leitura (revisão M1: um homônimo cortado faria "unica" errado).
+   */
+  private async moradoresDasUnidades(idCondominio: number, idsApartamento: number[]): Promise<MoradorDaUnidade[] | null> {
     if (!idsApartamento.length) return [];
+    const teto = this.moradoresLidosMax;
     const vinculos = await this.prisma.apartamentos_Users.findMany({
       where: { id_apto: { in: idsApartamento } },
       select: { id_apto: true, id_user: true, user: { select: { name: true } } },
-      take: MORADORES_LIDOS_MAX,
+      take: teto,
     });
+    if (vinculos.length >= teto) return null;
     const idsUser = [...new Set(vinculos.map((v) => v.id_user))];
     const cadastros = idsUser.length
-      ? await this.prisma.moradores.findMany({ where: { id_user: { in: idsUser }, id_condominio: idCondominio }, select: { id_user: true, nome: true }, take: MORADORES_LIDOS_MAX })
+      ? await this.prisma.moradores.findMany({ where: { id_user: { in: idsUser }, id_condominio: idCondominio }, select: { id_user: true, nome: true }, take: teto })
       : [];
+    if (cadastros.length >= teto) return null;
     const nomesDoUser = new Map<number, Set<string>>();
     const juntar = (idUser: number, nome: string | null | undefined) => {
       const n = (nome ?? '').trim();

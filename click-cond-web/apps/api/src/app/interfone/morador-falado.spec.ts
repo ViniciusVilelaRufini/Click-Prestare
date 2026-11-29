@@ -44,6 +44,34 @@ describe('acharUnidadeDoMorador', () => {
     expect(acharUnidadeDoMorador('Bruno', homonimos)).toEqual({ tipo: 'nao' });
   });
 
+  it('revisão M2: primeiro nome sem fonética (Bruno ≠ Bruna, Thiago ≠ Tiago)', () => {
+    const lista = [
+      { idPessoa: 1, nome: 'Bruno Lima', idApartamento: 100 },
+      { idPessoa: 2, nome: 'Thiago Mendes', idApartamento: 200 },
+    ];
+    expect(acharUnidadeDoMorador('Bruna', lista)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Bruna Lima', lista)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Tiago Mendes', lista)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Thiago Mendes', lista)).toEqual({ tipo: 'unica', idApartamento: 200 });
+    expect(acharUnidadeDoMorador('Brúno', lista)).toEqual({ tipo: 'unica', idApartamento: 100 });
+  });
+
+  it('revisão M2: "nome único" e homônimos contam no condomínio todo, não só nas unidades do facial', () => {
+    const condominio = [
+      { idPessoa: 1, nome: 'Bruno Lima', idApartamento: 100 },
+      // Bloco que o facial não atende.
+      { idPessoa: 2, nome: 'Bruno Costa', idApartamento: 900 },
+      { idPessoa: 3, nome: 'Paula Reis', idApartamento: 901 },
+      { idPessoa: 4, nome: 'Carla Vieira', idApartamento: 200 },
+    ];
+    const atendidas = new Set([100, 200]);
+    expect(acharUnidadeDoMorador('Bruno', condominio, atendidas)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Bruno Lima', condominio, atendidas)).toEqual({ tipo: 'unica', idApartamento: 100 });
+    // Morador de unidade que o facial não chama: neutro.
+    expect(acharUnidadeDoMorador('Paula Reis', condominio, atendidas)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Carla', condominio, atendidas)).toEqual({ tipo: 'unica', idApartamento: 200 });
+  });
+
   it('dois moradores da mesma unidade batendo → a unidade', () => {
     const casal = [...moradores, { idPessoa: 14, nome: 'Bruno Lima Filho', idApartamento: 100 }];
     expect(acharUnidadeDoMorador('Bruno Lima', casal)).toEqual({ tipo: 'unica', idApartamento: 100 });
