@@ -64,8 +64,9 @@ function chavePrimeiro(palavra) {
  * Nome de uma palavra só bate com nome de uma palavra só. Vazio nunca bate.
  */
 export function nomesBatem(a, b) {
-    const x = palavrasDoNome(a);
-    const y = palavrasDoNome(b);
+    return palavrasBatem(palavrasDoNome(a), palavrasDoNome(b));
+}
+function palavrasBatem(x, y) {
     if (!x.length || !y.length || chavePrimeiro(x[0]) !== chavePrimeiro(y[0]))
         return false;
     if (x.length === 1 || y.length === 1)
@@ -88,38 +89,17 @@ export function primeirosNomesBatem(a, b) {
     const y = palavrasDoNome(b)[0];
     return !!x && !!y && chavePrimeiro(x) === chavePrimeiro(y);
 }
-/** Chave do bloqueio: a fonética leve em todas as palavras e k→c ("karlos" × "carlos"). */
-function chaveBloqueio(palavra) {
-    return chavePrimeiro(palavra).replace(/k/g, 'c');
-}
-/** Palavras parecidas no bloqueio: iguais, a 1 letra (4+ letras) ou a 2 letras (6+ letras). */
-function parecidasNoBloqueio(a, b) {
-    if (a === b)
-        return true;
-    const menor = Math.min(a.length, b.length);
-    if (menor >= 6)
-        return distancia(a, b, 2) <= 2;
-    return menor >= 4 && distancia(a, b, 1) <= 1;
+/** k→c no primeiro nome ("Karlos" × "Carlos"): a única fonética a mais do bloqueio. */
+function comKC(palavras) {
+    return palavras.length ? [palavras[0].replace(/k/g, 'c'), ...palavras.slice(1)] : palavras;
 }
 /**
- * O nome dito PODE ser o de uma pessoa bloqueada? Leva 2, B2: no bloqueio a tolerância é MAIOR que
- * na liberação — o resultado é "suspeita", que o morador e o síndico resolvem. Bate quando:
- * - nomesBatem (a regra da liberação); ou
- * - o primeiro nome tem a mesma chave com k→c ("Karlos") ou está a 1 letra, E alguma outra palavra
- *   dita está perto de alguma outra palavra do bloqueado (1 letra com 4+, 2 letras com 6+).
+ * O nome dito PODE ser o de uma pessoa bloqueada? Revisão final I7: a mesma tolerância da liberação
+ * (nomesBatem: palavras do mais curto dentro do mais longo, 1 letra só com 6+ letras e a mesma
+ * inicial) mais k→c no primeiro nome. A tolerância mais larga da leva 2 (1–2 letras em qualquer
+ * palavra) barrava gente diferente: "José Ferreira" × "José Pereira", "Daniela" × "Daniel".
  * Nome de uma palavra só só bate com nome de uma palavra só. Vazio nunca bate.
  */
 export function nomeParecidoComBloqueado(dito, bloqueado) {
-    if (nomesBatem(dito, bloqueado))
-        return true;
-    const x = palavrasDoNome(dito).map(chaveBloqueio);
-    const y = palavrasDoNome(bloqueado).map(chaveBloqueio);
-    if (!x.length || !y.length)
-        return false;
-    const primeiro = x[0] === y[0] || (Math.min(x[0].length, y[0].length) >= 4 && distancia(x[0], y[0], 1) <= 1);
-    if (!primeiro)
-        return false;
-    if (x.length === 1 || y.length === 1)
-        return x.length === y.length;
-    return x.slice(1).some((p) => y.slice(1).some((q) => parecidasNoBloqueio(p, q)));
+    return palavrasBatem(comKC(palavrasDoNome(dito)), comKC(palavrasDoNome(bloqueado)));
 }
