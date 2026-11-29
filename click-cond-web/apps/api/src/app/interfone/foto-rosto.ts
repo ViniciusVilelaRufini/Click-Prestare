@@ -27,11 +27,19 @@ export const LARGURA_MIN_ROSTO = 0.12;
  */
 export const FAIXA_CENTRO_X: readonly [number, number] = [0.2, 0.8];
 export const FAIXA_CENTRO_Y: readonly [number, number] = [0, 0.85];
+/** Fração mínima da altura e da largura da caixa que tem de estar dentro da imagem (revisão I2: só o queixo não vale). */
+export const FRACAO_VISIVEL_MIN = 0.8;
 /** |Yaw| e |Pitch| máximos (graus). */
 export const POSE_MAX_GRAUS = 25;
 /** Quality.Brightness e Quality.Sharpness mínimos (0–100). */
 export const BRILHO_MIN = 15;
 export const NITIDEZ_MIN = 7;
+/**
+ * Recorte de foto escura (revisão I3): abaixo deste Quality.Brightness o recorte é clareado de leve
+ * (modulate, fator 35/brilho limitado a CLAREAR_FATOR_MAX). Acima, a foto vai como está.
+ */
+export const CLAREAR_ABAIXO_DE = 35;
+export const CLAREAR_FATOR_MAX = 1.4;
 /** Recorte: caixa do rosto ampliada (pega cabelo e ombros) com o centro um pouco para baixo. */
 export const RECORTE_ESCALA_LARGURA = 2.2;
 export const RECORTE_ESCALA_ALTURA = 2.6;
@@ -62,7 +70,7 @@ export interface CaixaRosto {
   altura: number;
 }
 
-export type VereditoRosto = { ok: true; caixa: CaixaRosto } | { ok: false; motivo: MotivoRosto };
+export type VereditoRosto = { ok: true; caixa: CaixaRosto; brilho: number } | { ok: false; motivo: MotivoRosto };
 
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
@@ -91,13 +99,18 @@ export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined
   if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return { ok: false, motivo: 'mais_de_um' };
 
   const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
-  if (c.w < LARGURA_MIN_ROSTO) return { ok: false, motivo: 'rosto_pequeno' };
   // Parte visível da caixa (o Rekognition devolve Top/Left negativos quando o rosto sai da imagem).
   const l = Math.max(0, c.l);
   const t = Math.max(0, c.t);
   const r = Math.min(1, c.l + c.w);
   const b = Math.min(1, c.t + c.h);
-  if (r <= l || b <= t) return { ok: false, motivo: 'fora_do_centro' };
+  // Revisão M3: o tamanho é o que está dentro da imagem.
+  if (r - l < LARGURA_MIN_ROSTO) return { ok: false, motivo: 'rosto_pequeno' };
+  // Revisão I2: rosto pouco cortado (Top -0,02) passa; só o queixo no quadro, não.
+  const folga = 1e-9;
+  if (b <= t || (b - t) / c.h < FRACAO_VISIVEL_MIN - folga || (r - l) / c.w < FRACAO_VISIVEL_MIN - folga) {
+    return { ok: false, motivo: 'fora_do_centro' };
+  }
   const cx = (l + r) / 2;
   const cy = (t + b) / 2;
   if (cx < FAIXA_CENTRO_X[0] || cx > FAIXA_CENTRO_X[1] || cy < FAIXA_CENTRO_Y[0] || cy > FAIXA_CENTRO_Y[1]) {
@@ -119,6 +132,7 @@ export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined
       largura: Math.max(1, Math.round((r - l) * largura)),
       altura: Math.max(1, Math.round((b - t) * altura)),
     },
+    brilho,
   };
 }
 
@@ -152,18 +166,24 @@ async function carregarSharp(): Promise<Sharp | null> {
   return sharpCarregado;
 }
 
+/** Fator do clareamento leve (1 = como está). */
+export function fatorClarear(brilho: number | null | undefined): number {
+  if (typeof brilho !== 'number' || !Number.isFinite(brilho) || brilho >= CLAREAR_ABAIXO_DE) return 1;
+  return Math.min(CLAREAR_FATOR_MAX, CLAREAR_ABAIXO_DE / Math.max(brilho, 1));
+}
+
 /**
  * Recorte centralizado no rosto: JPEG (qualidade 88), lado maior ≤ 800 px, sem ampliar. A caixa é
- * a da imagem endireitada pelo EXIF (`.rotate()` antes do extract). `normalise()` estica o
- * histograma (foto escura do facial sai mais clara para o reconhecimento e para quem vê).
+ * a da imagem endireitada pelo EXIF (`.rotate()` antes do extract). Foto escura (Quality.Brightness
+ * < 35) é clareada de leve (`fatorClarear`); as outras vão como estão (revisão I3).
  */
-export async function recortarRosto(jpeg: Buffer, caixa: CaixaRosto, largura: number, altura: number): Promise<Buffer> {
+export async function recortarRosto(jpeg: Buffer, caixa: CaixaRosto, largura: number, altura: number, brilho?: number): Promise<Buffer> {
   const sharp = await carregarSharp();
   if (!sharp) throw new Error('sharp indisponível');
-  return sharp(jpeg)
-    .rotate()
-    .extract(caixaDoRecorte(caixa, largura, altura))
-    .normalise()
+  let img = sharp(jpeg).rotate().extract(caixaDoRecorte(caixa, largura, altura));
+  const fator = fatorClarear(brilho);
+  if (fator > 1) img = img.modulate({ brightness: fator });
+  return img
     .resize({ width: LADO_MAX_RECORTE, height: LADO_MAX_RECORTE, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: QUALIDADE_RECORTE })
     .toBuffer();
@@ -200,7 +220,7 @@ export async function conferirFoto(jpeg: Buffer, detector: DetectorRostos): Prom
     if (!largura || !altura) return { ok: false, motivo: 'falhou' };
     const v = avaliarRosto(await detector.detectar(jpeg), largura, altura);
     if (!v.ok) return v;
-    return { ok: true, recorte: await recortarRosto(jpeg, v.caixa, largura, altura) };
+    return { ok: true, recorte: await recortarRosto(jpeg, v.caixa, largura, altura, v.brilho) };
   } catch (e) {
     return { ok: false, motivo: 'falhou', erro: nomeDoErro(e) };
   }

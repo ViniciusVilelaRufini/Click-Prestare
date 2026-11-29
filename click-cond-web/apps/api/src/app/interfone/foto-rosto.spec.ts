@@ -2,6 +2,8 @@ import sharp from 'sharp';
 import {
   AREA_MIN_OUTRO_ROSTO,
   BRILHO_MIN,
+  CLAREAR_ABAIXO_DE,
+  CLAREAR_FATOR_MAX,
   CONFIANCA_MIN,
   DetectorRekognition,
   LADO_MAX_RECORTE,
@@ -32,7 +34,7 @@ function rosto(o: Record<string, any> = {}) {
 
 describe('avaliarRosto', () => {
   it('rosto bom: ok com a caixa em pixels', () => {
-    expect(avaliarRosto([rosto()], 1000, 800)).toEqual({ ok: true, caixa: { x: 350, y: 240, largura: 300, altura: 280 } });
+    expect(avaliarRosto([rosto()], 1000, 800)).toEqual({ ok: true, caixa: { x: 350, y: 240, largura: 300, altura: 280 }, brilho: 70 });
   });
 
   it('limites com os valores do brief', () => {
@@ -98,14 +100,30 @@ describe('avaliarRosto', () => {
       expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: 0.0, Width: 0.195, Height: 0.14 }, Quality: { Brightness: 85.7, Sharpness: 32.2 } })], 720, 1280)).toMatchObject({ ok: true });
     });
 
-    it('rosto cortado em cima (Top negativo) não reprova por si só e a caixa fica dentro da imagem', () => {
-      const v = avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: -0.05, Width: 0.2, Height: 0.12 } })], 720, 1280);
+    it('rosto pouco cortado em cima (≥ 80% da caixa no quadro) não reprova e a caixa fica dentro da imagem', () => {
+      const v = avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: -0.024, Width: 0.185, Height: 0.25 } })], 720, 1280);
       expect(v).toMatchObject({ ok: true });
       if (v.ok) {
         expect(v.caixa.y).toBe(0);
-        expect(v.caixa.altura).toBe(Math.round(0.07 * 1280));
+        expect(v.caixa.altura).toBe(Math.round((0.25 - 0.024) * 1280));
         expect(v.caixa.x).toBeGreaterThanOrEqual(0);
       }
+    });
+
+    it('revisão I2: menos de 80% da altura ou da largura no quadro → fora_do_centro (só o queixo não passa)', () => {
+      // 58% visível (Top -0,05, altura 0,12).
+      expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: -0.05, Width: 0.2, Height: 0.12 } })], 720, 1280)).toEqual({ ok: false, motivo: 'fora_do_centro' });
+      // Só o queixo e a boca (Top -0,20, altura 0,25).
+      expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: -0.2, Width: 0.2, Height: 0.25 } })], 720, 1280)).toEqual({ ok: false, motivo: 'fora_do_centro' });
+      // Cortado na lateral: 75% da largura dentro.
+      expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.85, Top: 0.3, Width: 0.2, Height: 0.25 } })], 720, 1280)).toEqual({ ok: false, motivo: 'fora_do_centro' });
+      // 80% exatos passa.
+      expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: -0.05, Width: 0.2, Height: 0.25 } })], 720, 1280)).toMatchObject({ ok: true });
+    });
+
+    it('revisão M3: rosto pequeno conta só a largura dentro da imagem', () => {
+      // 0,2 de largura, metade fora à esquerda: 0,1 dentro → pequeno.
+      expect(avaliarRosto([rosto({ BoundingBox: { Left: -0.1, Top: 0.3, Width: 0.2, Height: 0.25 } })], 720, 1280)).toEqual({ ok: false, motivo: 'rosto_pequeno' });
     });
   });
 
@@ -167,17 +185,40 @@ describe('recortarRosto', () => {
     await expect(recortarRosto(img, { x: 288, y: -31, largura: 133, altura: 320 }, 720, 1280)).resolves.toBeInstanceOf(Buffer);
   });
 
-  it('foto escura sai mais clara (normalise)', async () => {
-    // Gradiente escuro (0..60): sem normalizar a média fica ~30.
+  async function gradienteEscuro() {
+    // Gradiente escuro (0..60): a média fica ~30.
     const w = 400;
     const h = 400;
     const raw = Buffer.alloc(w * h * 3);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.fill(Math.round((x / (w - 1)) * 60), (y * w + x) * 3, (y * w + x) * 3 + 3);
-    const escura = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 95 }).toBuffer();
-    const antes = (await sharp(escura).stats()).channels[0].mean;
-    const r = await recortarRosto(escura, { x: 100, y: 100, largura: 200, altura: 150 }, w, h);
-    const depois = (await sharp(r).stats()).channels[0].mean;
-    expect(depois).toBeGreaterThan(antes + 30);
+    return sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 95 }).toBuffer();
+  }
+  const media = async (b: Buffer) => (await sharp(b).stats()).channels[0].mean;
+  const CAIXA = { x: 100, y: 100, largura: 200, altura: 150 };
+
+  it('revisão I3: brilho < 35 → clareia de leve (fator limitado, não estica o histograma inteiro)', async () => {
+    const escura = await gradienteEscuro();
+    const antes = await media(escura);
+    const r = await recortarRosto(escura, CAIXA, 400, 400, 20);
+    const depois = await media(r);
+    expect(depois).toBeGreaterThan(antes * 1.2);
+    // Leve: no máximo o fator CLAREAR_FATOR_MAX (o normalise total levaria a média para ~128).
+    expect(depois).toBeLessThanOrEqual(antes * CLAREAR_FATOR_MAX + 3);
+    expect(CLAREAR_ABAIXO_DE).toBe(35);
+  });
+
+  it('revisão I3: brilho ≥ 35 (ou sem brilho) → a foto vai como está', async () => {
+    const escura = await gradienteEscuro();
+    const antes = await media(escura);
+    expect(Math.abs((await media(await recortarRosto(escura, CAIXA, 400, 400, 35))) - antes)).toBeLessThan(3);
+    expect(Math.abs((await media(await recortarRosto(escura, CAIXA, 400, 400))) - antes)).toBeLessThan(3);
+  });
+
+  it('conferirFoto passa o brilho do rosto para o recorte', async () => {
+    const escura = await gradienteEscuro();
+    const r = await conferirFoto(escura, { detectar: async () => [rosto({ Quality: { Brightness: 18 } })] });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(await media(r.recorte)).toBeGreaterThan((await media(escura)) * 1.2);
   });
 
   it('sai JPEG com lado maior ≤ 800 px', async () => {
