@@ -18,7 +18,7 @@ import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
-import { mascararTexto } from './mascara.js';
+import { mascararTexto, mascararTranscricao } from './mascara.js';
 
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
 // idade e até 3 fotos, com a espera pelo morador contada junto, não cabiam em 3 min.
@@ -371,8 +371,9 @@ export function criarAgente({
     return {
       resumo: s.resumo,
       classificacao: s.classificacao ?? (s.urgente ? 'urgente' : null),
-      // Sem CPF nem telefone ditos (leva 2, F2; a API mascara de novo antes de gravar).
-      transcricao: s.transcricao.map((f) => ({ ...f, texto: mascararTexto(f.texto) })),
+      // Sem CPF nem telefone ditos (leva 2, F2), nem o CPF ditado em pedaços depois da pergunta do
+      // documento (revisão final M2); a API mascara de novo antes de gravar.
+      transcricao: mascararTranscricao(s.transcricao),
       motivo_fim: s.motivoFim,
       metricas: {
         modelo,

@@ -33,6 +33,42 @@ export function mascararTexto(v) {
     .replace(SEQUENCIA, (m) => (pesoDaSequencia(m) >= DIGITOS_SENSIVEIS ? '[removido]' : m));
 }
 
+/** Na janela do documento (M2), a partir de quantos dígitos a sequência sai. */
+export const DIGITOS_NA_JANELA = 3;
+/** A fala da IA pede (ou repete) o documento. */
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade)\b/i;
+
+/** Sequências de `min` ou mais dígitos (algarismos ou por extenso) viram "[removido]". */
+function mascararDigitos(v, min) {
+  return v
+    .replace(ALGARISMOS, (m) => (m.replace(/\D/g, '').length >= min ? '[removido]' : m))
+    .replace(SEQUENCIA, (m) => (pesoDaSequencia(m) >= min ? '[removido]' : m));
+}
+
+/** A fala tem uma sequência de `min` ou mais dígitos? */
+function temDigitos(v, min) {
+  return mascararDigitos(String(v ?? ''), min) !== String(v ?? '');
+}
+
+/**
+ * A transcrição guardada sem documento nem telefone (revisão final, M2). Além do mascararTexto de
+ * cada fala (9+ dígitos), o CPF ditado em pedaços — uma fala por pausa do ASR ("quatro cinco três" /
+ * "quatro meia meia" / …) — sai inteiro: depois da fala da IA que pede o documento, toda sequência
+ * de 3 ou mais dígitos sai das falas do visitante e da IA. A janela segue enquanto a IA fala do
+ * documento ou repete números (a confirmação em grupos) e fecha na primeira fala da IA sem nenhum
+ * dos dois; [sistema] não abre nem fecha.
+ */
+export function mascararTranscricao(falas) {
+  if (!Array.isArray(falas)) return [];
+  let janela = false;
+  return falas.map((f) => {
+    const texto = String(f?.texto ?? '');
+    if (f?.papel === 'ia') janela = PEDE_DOCUMENTO.test(texto) || (janela && temDigitos(texto, DIGITOS_NA_JANELA));
+    const naJanela = janela && (f?.papel === 'ia' || f?.papel === 'visitante');
+    return { ...f, texto: naJanela ? mascararDigitos(mascararTexto(texto), DIGITOS_NA_JANELA) : mascararTexto(texto) };
+  });
+}
+
 const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
 /** Campos de nome nos argumentos das ferramentas. */
 const CAMPOS_NOME = new Set(['nome', 'nome_visitante']);

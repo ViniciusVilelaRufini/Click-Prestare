@@ -1129,3 +1129,16 @@ test('leva 2, F2: o relatório do fim leva a transcrição sem CPF nem telefone 
   assert.ok(textos.includes('Confirmando [removido]?'));
   assert.ok(textos.includes('isso, bloco A 106'));
 });
+
+test('revisão final M2: o CPF ditado em pedaços (uma fala por pausa) sai da transcrição do fim', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Qual é o seu CPF?');
+  t.motor.falarUsuario('quatro cinco três');
+  t.motor.falarUsuario('quatro meia meia');
+  t.motor.falarUsuario('quatro oito oito');
+  t.motor.falarUsuario('cinco dois');
+  await t.agente.encerrar('origem');
+  await t.agente.ocioso();
+  const textos = t.api.de('iaFim')[0][2].transcricao.map((f) => f.texto).join(' | ');
+  assert.doesNotMatch(textos, /quatro|meia|oito oito/, textos);
+});

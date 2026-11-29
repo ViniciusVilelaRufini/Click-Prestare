@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mascararTexto, mascararArgs, mascararDocumento, mascararNome, resumirResultado } from '../src/ia/mascara.js';
+import { mascararTexto, mascararArgs, mascararDocumento, mascararNome, resumirResultado, mascararTranscricao } from '../src/ia/mascara.js';
 import { criarExecutor } from '../src/ia/ferramentas.js';
 
 // Leva 2, F (auditoria O1/O2): o log mostra o que a IA mandou, sem dado pessoal.
@@ -53,4 +53,49 @@ test('executor: cada ferramenta vai ao log com args mascarados e o resultado res
   for (const l of linhas) {
     assert.doesNotMatch(l, /Vilela|Rufini|982/);
   }
+});
+
+// Revisão final 29/11, M2: o CPF ditado em pedaços, uma fala por pausa do ASR.
+test('mascararTranscricao: depois da pergunta do documento, sequências de 3+ dígitos saem de cada fala; fora dela, só 9+', () => {
+  const falas = [
+    { papel: 'ia', texto: 'Para qual apartamento?', t_s: 1 },
+    { papel: 'visitante', texto: 'cento e seis, bloco 2', t_s: 2 },
+    { papel: 'ia', texto: 'Qual é o seu CPF?', t_s: 3 },
+    { papel: 'visitante', texto: 'quatro cinco três', t_s: 4 },
+    { papel: 'visitante', texto: 'quatro meia meia', t_s: 5 },
+    { papel: 'visitante', texto: '488', t_s: 6 },
+    { papel: 'visitante', texto: 'cinco dois', t_s: 7 },
+    { papel: 'ia', texto: 'Confirmando: quatro cinco três', t_s: 8 },
+    { papel: 'ia', texto: 'quatro meia meia, quatro oito oito, cinco dois. Certo?', t_s: 9 },
+    { papel: 'visitante', texto: 'não, é 489 no fim', t_s: 10 },
+    { papel: 'ia', texto: 'Obrigada. Você autoriza cadastrar o seu rosto?', t_s: 11 },
+    { papel: 'visitante', texto: 'sim, moro no 302 antigo', t_s: 12 },
+  ];
+  assert.deepEqual(mascararTranscricao(falas).map((f) => f.texto), [
+    'Para qual apartamento?',
+    'cento e seis, bloco 2',
+    'Qual é o seu CPF?',
+    '[removido]',
+    '[removido]',
+    '[removido]',
+    'cinco dois',
+    'Confirmando: [removido]',
+    '[removido]. Certo?',
+    'não, é [removido] no fim',
+    'Obrigada. Você autoriza cadastrar o seu rosto?',
+    'sim, moro no 302 antigo',
+  ]);
+  assert.deepEqual(mascararTranscricao(falas)[3], { papel: 'visitante', texto: '[removido]', t_s: 4 });
+});
+
+test('mascararTranscricao: [sistema] não fecha a janela; RG também abre; sem pergunta do documento é o mascararTexto de sempre', () => {
+  const t = mascararTranscricao([
+    { papel: 'ia', texto: 'Pode me dizer o número do seu RG?', t_s: 1 },
+    { papel: 'sistema', texto: 'aviso', t_s: 2 },
+    { papel: 'visitante', texto: 'doze três quatro cinco', t_s: 3 },
+  ]);
+  assert.equal(t[2].texto, '[removido]');
+  const sem = [{ papel: 'visitante', texto: 'é o 106, telefone 17 99660 8148', t_s: 1 }];
+  assert.deepEqual(mascararTranscricao(sem).map((f) => f.texto), ['é o 106, telefone [removido]']);
+  assert.deepEqual(mascararTranscricao(null), []);
 });

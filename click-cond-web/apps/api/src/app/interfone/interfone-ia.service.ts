@@ -213,15 +213,39 @@ export function limparFala(texto: string): string {
     .replace(SEQUENCIA_FALA, (m) => (pesoDaSequencia(m) >= DIGITOS_SENSIVEIS_FALA ? '[removido]' : m));
 }
 
-/** Falas válidas da transcrição (papel conhecido, texto mascarado), no máximo 200 de até 500 caracteres. */
+/** Na janela do documento (M2), a partir de quantos dígitos a sequência sai. */
+const DIGITOS_NA_JANELA = 3;
+/** A fala da IA pede (ou repete) o documento. */
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade)\b/i;
+
+/** Sequências de `min` ou mais dígitos (algarismos ou por extenso) viram "[removido]". */
+function semDigitos(texto: string, min: number): string {
+  return texto
+    .replace(ALGARISMOS_FALA, (m) => (m.replace(/\D/g, '').length >= min ? '[removido]' : m))
+    .replace(SEQUENCIA_FALA, (m) => (pesoDaSequencia(m) >= min ? '[removido]' : m));
+}
+
+/**
+ * Falas válidas da transcrição (papel conhecido, texto mascarado), no máximo 200 de até 500 caracteres.
+ * Revisão final M2 (o voz mascara igual, em mascararTranscricao): o CPF ditado em pedaços, uma fala
+ * por pausa do ASR, sai inteiro — depois da fala da IA que pede o documento, toda sequência de 3 ou
+ * mais dígitos sai das falas do visitante e da IA. A janela segue enquanto a IA fala do documento ou
+ * repete números e fecha na primeira fala da IA sem nenhum dos dois; [sistema] não abre nem fecha.
+ */
 function limparTranscricao(v: unknown): { papel: string; texto: string; t_s: number }[] {
   if (!Array.isArray(v)) return [];
   const falas: { papel: string; texto: string; t_s: number }[] = [];
+  let janela = false;
   for (const f of v) {
     if (falas.length >= FALAS_MAX) break;
     if (!f || typeof f !== 'object' || !PAPEIS_FALA.includes((f as any).papel) || typeof (f as any).texto !== 'string') continue;
+    const papel: string = (f as any).papel;
+    const bruto: string = (f as any).texto;
+    if (papel === 'ia') janela = PEDE_DOCUMENTO.test(bruto) || (janela && semDigitos(bruto, DIGITOS_NA_JANELA) !== bruto);
+    const limpo = limparFala(bruto);
+    const texto = janela && papel !== 'sistema' ? semDigitos(limpo, DIGITOS_NA_JANELA) : limpo;
     const t = Number((f as any).t_s);
-    falas.push({ papel: (f as any).papel, texto: limparFala((f as any).texto).slice(0, FALA_MAX), t_s: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0 });
+    falas.push({ papel, texto: texto.slice(0, FALA_MAX), t_s: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0 });
   }
   return falas;
 }

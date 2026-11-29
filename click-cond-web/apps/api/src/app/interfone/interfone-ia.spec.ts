@@ -1043,6 +1043,40 @@ describe('portaria virtual — fim', () => {
     ]);
   });
 
+  it('revisão final M2: o CPF ditado em pedaços depois da pergunta do documento sai; a janela fecha na fala seguinte da IA', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.fim(TOKEN, id, relatorio({
+      transcricao: [
+        { papel: 'visitante', texto: 'é o 106', t_s: 1 },
+        { papel: 'ia', texto: 'Qual é o seu CPF?', t_s: 2 },
+        { papel: 'visitante', texto: 'quatro cinco três', t_s: 3 },
+        { papel: 'sistema', texto: 'aviso', t_s: 4 },
+        { papel: 'visitante', texto: '466', t_s: 5 },
+        { papel: 'visitante', texto: 'quatro oito oito', t_s: 6 },
+        { papel: 'visitante', texto: 'cinco dois', t_s: 7 },
+        { papel: 'ia', texto: 'Confirmando: quatro cinco três, quatro meia meia', t_s: 8 },
+        { papel: 'visitante', texto: 'isso, 488 52', t_s: 9 },
+        { papel: 'ia', texto: 'Obrigada. Um instante.', t_s: 10 },
+        { papel: 'visitante', texto: 'tá, é no 302', t_s: 11 },
+      ],
+    }));
+    const t = JSON.parse(chamadaRow(m, id).ia_transcricao);
+    expect(t.map((f: any) => f.texto)).toEqual([
+      'é o 106',
+      'Qual é o seu CPF?',
+      '[removido]',
+      'aviso',
+      '[removido]',
+      '[removido]',
+      'cinco dois',
+      'Confirmando: [removido]',
+      'isso, [removido]',
+      'Obrigada. Um instante.',
+      'tá, é no 302',
+    ]);
+  });
+
   it('suspeita cria o alerta ia_suspeita com o resumo', async () => {
     const m = montar();
     const id = await chamada(m);
