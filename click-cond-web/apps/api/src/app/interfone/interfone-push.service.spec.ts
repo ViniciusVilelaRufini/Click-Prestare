@@ -151,6 +151,25 @@ describe('InterfonePushService.tocar', () => {
     await expect(svc.podemTocar([1, 2, 3, 4, 5])).resolves.toEqual([1, 2, 4]);
   });
 
+  it('podemReceberPedido: só quem tem o app com a tela do pedido (v2), Android ou iPhone, sem mandar nada', async () => {
+    const { svc, notifications, apns, prisma } = montar(
+      [...usuarios, { id: 4, fcm_token: 'f-ios2', interfone_receber: 1 }, { id: 5, fcm_token: 'f5', interfone_receber: 0 }, { id: 6, fcm_token: 'f6', interfone_receber: 1 }],
+      [
+        ...aparelhos,
+        { id: 14, id_user: 4, fcm_token: 'f-ios2', plataforma: 'iOS', voip_token: null, interfone_versao: INTERFONE_VERSAO_PEDIDO },
+        { id: 15, id_user: 5, fcm_token: 'f5', plataforma: 'android', voip_token: null, interfone_versao: INTERFONE_VERSAO_PEDIDO },
+        { id: 16, id_user: 6, fcm_token: 'f6', plataforma: 'android', voip_token: null, interfone_versao: INTERFONE_VERSAO_PEDIDO },
+      ],
+    );
+    // 1 e 2 têm só o interfone v1 (sem a tela do pedido), 3 não tem interfone, 5 desligou o interfone.
+    await expect(svc.podemReceberPedido([1, 2, 3, 4, 5, 6])).resolves.toEqual([4, 6]);
+    expect(notifications.enviarParaAparelho).not.toHaveBeenCalled();
+    expect(notifications.enviarDados).not.toHaveBeenCalled();
+    expect(apns.enviar).not.toHaveBeenCalled();
+    prisma.users.findMany.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(svc.podemReceberPedido([4])).resolves.toEqual([]);
+  });
+
   it('lista vazia não consulta o banco', async () => {
     const { svc, prisma } = montar(usuarios, aparelhos);
     expect(await svc.tocar(42, [], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [] });
@@ -245,8 +264,22 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     motivo: '',
     tipo: 'entrega',
     foto_url: 'https://foto?assinada=1',
+    cadastrar: 'false',
+    documento: '',
+    empresa: '',
   };
   const ALERTA_ANTIGO = 'Visitante no portão: Rodrigo. Atualize o app Prestare para responder.';
+
+  it('pedido da portaria virtual que cadastra: cadastrar, documento e empresa vão nos dados (texto, como todo dado do FCM)', async () => {
+    const { svc, notifications } = montar(usuarios, aparelhos);
+    await svc.pedido(77, [2], { ...PEDIDO, cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' });
+    expect(notifications.enviarParaAparelho).toHaveBeenCalledWith(
+      'f-and2',
+      expect.any(String),
+      expect.any(String),
+      { ...CONTEUDO, cadastrar: 'true', documento: '12.345.678-9', empresa: 'Mercado Livre' },
+    );
+  });
 
   it('INTERFONE_VERSAO_PEDIDO é 2 e o toque das chamadas continua exigindo só a 1', () => {
     expect(INTERFONE_VERSAO_PEDIDO).toBe(2);

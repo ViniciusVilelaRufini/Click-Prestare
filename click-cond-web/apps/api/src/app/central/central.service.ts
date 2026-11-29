@@ -3,13 +3,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
-import { diaPermitido, diaSemanaBrt } from '../facial/escolha-visita.util';
 import type { DestinoPortaria } from '../interfone/destino-portaria';
 import {
   ChamadaCentralEvento,
   InterfoneService,
   ORFA_APOS_MS,
-  horaBrasiliaHHMM,
   unidadeDaChamada,
 } from '../interfone/interfone.service';
 import { InterfoneAcoesService } from '../interfone/interfone-acoes.service';
@@ -19,6 +17,8 @@ import { InterfonePedidosService } from '../interfone/interfone-pedidos.service'
 import type { PedidoResumo, TipoPedido } from '../interfone/interfone-pedidos.service';
 import type { DadosEntrada } from '../interfone/token-voz';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+import { esperadosHoje } from '../interfone/esperados-hoje';
+import type { EsperadoHoje } from '../interfone/esperados-hoje';
 
 /** Operador logado (de `operadorDoToken`). */
 export interface OperadorCentral {
@@ -32,12 +32,8 @@ export interface CondominioDaCentral {
   destino: DestinoPortaria;
 }
 
-export interface EsperadoHoje {
-  nome: string;
-  /** HH:MM (Brasília) do início da visita ou da previsão da entrega; null sem hora no dia. */
-  horario: string | null;
-  tipo: 'convite' | 'entrega';
-}
+// Saiu para interfone/esperados-hoje.ts (a portaria virtual também usa); reexportado para quem importa daqui.
+export type { EsperadoHoje };
 
 /**
  * O que o operador vê ao atender (LGPD: o mínimo). Nunca telefone, e-mail nem documento — nem do
@@ -99,12 +95,9 @@ export interface AlertaCentral {
 
 /** Tipos de chamada que esperam alguém na portaria. */
 const TIPOS_FILA = ['facial_unidade', 'facial_portaria', 'unidade_portaria'];
-/** Entrega ainda por acontecer (delivery_atendimentos.status). */
-const STATUS_ENTREGA_ESPERADA = ['AGENDADA', 'CHEGOU', 'AGUARDANDO_AUTORIZACAO'];
 const FILA_MAX = 200;
 const HISTORICO_MAX = 500;
 const ALERTAS_MAX = 100;
-const ESPERADOS_MAX = 20;
 const VISTO_POR_MAX = 120;
 const UNIDADES_MAX = 20;
 /** Teto de unidades lidas de um condomínio para filtrar a busca (prédio grande tem poucas centenas). */
@@ -331,61 +324,9 @@ export class CentralService {
     return [...new Set(us.map((u) => primeiroNome(u.name)).filter((n): n is string => !!n))];
   }
 
-  /**
-   * Convites (Visitas e o cadastro antigo de Visitantes) e entregas de hoje para a unidade. Convite
-   * só liberado (pendente, negado ou revogado não entra) e, se recorrente, só no dia da semana de
-   * hoje (Brasília).
-   */
-  private async esperadosHoje(idApartamento: number): Promise<EsperadoHoje[]> {
-    const agora = this.agora();
-    const { inicio, fim } = intervaloHojeBrasilia(new Date(agora));
-    const hoje = { diaSemana: diaSemanaBrt(agora) };
-    const janela = {
-      bloqueado: 0,
-      liberado: 1,
-      data_saida: null,
-      OR: [
-        { data_hora_inicio: { gte: inicio, lte: fim } },
-        { data_hora_inicio: { lte: fim }, data_hora_termino: { gte: inicio } },
-      ],
-    };
-    const [visitas, antigos, entregas] = await Promise.all([
-      this.prisma.visitas.findMany({
-        where: { id_apartamento: idApartamento, ...janela },
-        select: { data_hora_inicio: true, dias_semana: true, pessoa: { select: { nome: true } } },
-        take: ESPERADOS_MAX,
-      }),
-      this.prisma.visitantes.findMany({
-        where: { id_apartamento: idApartamento, ...janela },
-        select: { nome: true, data_hora_inicio: true, dias_semana: true },
-        take: ESPERADOS_MAX,
-      }),
-      this.prisma.deliveryAtendimentos.findMany({
-        where: {
-          id_apartamento: idApartamento,
-          status: { in: STATUS_ENTREGA_ESPERADA },
-          OR: [{ previsao_em: { gte: inicio, lte: fim } }, { previsao_em: null, created_at: { gte: inicio, lte: fim } }],
-        },
-        select: { estabelecimento: true, previsao_em: true },
-        take: ESPERADOS_MAX,
-      }),
-    ]);
-    // Hora só quando cai no dia (visita de vários dias que começou antes: sem hora).
-    const hora = (d: Date | null | undefined) => (d && d >= inicio && d <= fim ? horaBrasiliaHHMM(d) : null);
-    const lista: EsperadoHoje[] = [
-      ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const })),
-      ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const })),
-      ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const })),
-    ].filter((x) => x.nome);
-    lista.sort((a, b) => {
-      if (a.horario !== b.horario) {
-        if (a.horario === null) return 1;
-        if (b.horario === null) return -1;
-        return a.horario < b.horario ? -1 : 1;
-      }
-      return a.nome.localeCompare(b.nome, 'pt-BR');
-    });
-    return lista.slice(0, ESPERADOS_MAX).map((x) => ({ ...x, nome: x.nome.slice(0, 120) }));
+  /** Convites liberados e entregas de hoje para a unidade (interfone/esperados-hoje.ts). */
+  private esperadosHoje(idApartamento: number): Promise<EsperadoHoje[]> {
+    return esperadosHoje(this.prisma, idApartamento, this.agora());
   }
 
   // ─────────────────────────────────────────── histórico

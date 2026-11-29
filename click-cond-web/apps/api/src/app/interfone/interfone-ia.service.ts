@@ -1,0 +1,484 @@
+import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+import { InterfoneService, dadosToqueParaApp, toqueAptoDaChamada, unidadeDaChamada } from './interfone.service';
+import { InterfonePedidosService, TIPOS_PEDIDO } from './interfone-pedidos.service';
+import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
+import { InterfonePushService } from './interfone-push.service';
+import { esperadosHoje } from './esperados-hoje';
+import { acharUnidade, textoSimples } from './unidade-falada';
+import { facialAtendeBloco } from './regras';
+import { iaAtende } from './ia-portao';
+
+type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
+
+/** O que a IA sabe da chamada ao começar. Nenhum nome de pessoa. */
+export interface ContextoIa {
+  condominio: string;
+  portao: string | null;
+  tipo: 'facial_unidade' | 'facial_portaria';
+  /** Rótulo da unidade discada no facial (só `facial_unidade`); null na `facial_portaria`. */
+  unidade: string | null;
+  /** `nao_atendeu` | `recusou` | `sem_app` | `portaria` (motivo_portaria da chamada). */
+  motivo: string;
+  instrucao_entregas: string | null;
+}
+
+export type RespostaUnidade = { encontrada: true; rotulo: string } | { encontrada: false; blocos?: string[] };
+export type RespostaEsperado = { esperado: 'convite' | 'entrega' | 'nao' };
+export type RespostaPedidoIa =
+  | { ok: true; estado: 'pendente' }
+  | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' };
+export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' };
+
+export interface PedidoIaEntrada {
+  nome?: unknown;
+  motivo?: unknown;
+  tipo?: unknown;
+  /** Documento dito pelo visitante (opcional; a IA confirmou em voz). Só fica no pedido. */
+  documento?: unknown;
+  empresa?: unknown;
+}
+
+/** O relatório que o agente manda no fim (`RelatorioIa` do serviço de voz). */
+export interface FimIaEntrada {
+  resumo?: unknown;
+  classificacao?: unknown;
+  transcricao?: unknown;
+  motivo_fim?: unknown;
+  metricas?: unknown;
+}
+
+export type TipoAlertaIa = 'ia_urgente' | 'ia_suspeita' | 'ia_indisponivel';
+
+/**
+ * Quem registra o alerta da portaria virtual (Guarita_Alertas, `alerta:novo`, push e e-mail ao
+ * síndico) — o InterfoneIaAlertaService da Task 7. Nunca lança.
+ */
+export interface AlertasIa {
+  alertar(c: ChamadaCarregada, entrada: { motivo: string; tipo: TipoAlertaIa }): Promise<void>;
+}
+
+/** Sufixo do motivo do pedido quando o nome bate com um convite de hoje (o morador vê no app). */
+export const SUFIXO_ESPERADO = '(esperado hoje)';
+export const PORTARIA_VIRTUAL_NOME = 'Portaria virtual';
+/** Resposta de `ia/pergunta` até a Task 7 ligar a busca nos documentos. */
+export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
+const TEXTO_MAX = 200;
+const RESUMO_MAX = 500;
+const FALAS_MAX = 200;
+const FALA_MAX = 500;
+const UNIDADES_LIDAS_MAX = 5000;
+const PAPEIS_FALA = ['visitante', 'ia', 'sistema'];
+const CLASSIFICACOES = ['normal', 'suspeita', 'urgente'];
+const MOTIVOS_FIM = ['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador'];
+const MOTIVO_FALHA = 'A portaria virtual falhou durante o atendimento.';
+const MOTIVO_SUSPEITA = 'Atendimento classificado como suspeito.';
+/**
+ * Limites por chamada do plano (o agente do serviço de voz já os aplica; a API confere de novo, na
+ * memória desta réplica). Os pedidos têm o limite próprio (3 por chamada, InterfonePedidosService).
+ */
+export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 2, chamar: 2 };
+export type RotaLimitada = keyof typeof LIMITES_POR_CHAMADA;
+/** Conta de uso esquecida depois disto (a chamada mais longa com IA não passa de 10 min). */
+const USOS_VALIDADE_MS = 15 * 60_000;
+
+/** Palavras que não contam no "primeiro e último nome". */
+const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+
+export function foraDaIa(): ConflictException {
+  return new ConflictException({ statusCode: 409, motivo: 'fora_da_ia', message: 'A chamada não está com a portaria virtual.' });
+}
+
+function invalido(campo: string): BadRequestException {
+  return new BadRequestException(`${campo} inválido.`);
+}
+
+/** Texto obrigatório de 1 a 200 caracteres (400 fora disso). */
+function textoObrigatorio(v: unknown, campo: string): string {
+  if (typeof v !== 'string') throw invalido(campo);
+  const t = v.replace(/\s+/g, ' ').trim();
+  if (!t || t.length > TEXTO_MAX) throw invalido(campo);
+  return t;
+}
+
+/** Texto opcional numa linha, cortado em 200; null se vazio ou não for texto. */
+function textoOpcional(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  return v.replace(/\s+/g, ' ').trim().slice(0, TEXTO_MAX) || null;
+}
+
+/**
+ * Resumo da IA para o histórico: até 500 caracteres e sem sequência de 8 ou mais dígitos (com ou sem
+ * separadores) — telefone e documento viram "[removido]". Null se vazio ou não for texto.
+ */
+export function limparResumo(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const t = v
+    .replace(/[+(]*\d(?:[\s().\-\/]*\d){7,}/g, '[removido]')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return t ? t.slice(0, RESUMO_MAX) : null;
+}
+
+/** Falas válidas da transcrição (papel conhecido, texto), no máximo 200 de até 500 caracteres. */
+function limparTranscricao(v: unknown): { papel: string; texto: string; t_s: number }[] {
+  if (!Array.isArray(v)) return [];
+  const falas: { papel: string; texto: string; t_s: number }[] = [];
+  for (const f of v) {
+    if (falas.length >= FALAS_MAX) break;
+    if (!f || typeof f !== 'object' || !PAPEIS_FALA.includes((f as any).papel) || typeof (f as any).texto !== 'string') continue;
+    const t = Number((f as any).t_s);
+    falas.push({ papel: (f as any).papel, texto: (f as any).texto.slice(0, FALA_MAX), t_s: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0 });
+  }
+  return falas;
+}
+
+const numero = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+
+/** Só os campos conhecidos das métricas do agente (modelo, duração, latências, uso, custo, ferramentas). */
+function limparMetricas(v: unknown): Record<string, unknown> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const m = v as Record<string, any>;
+  const out: Record<string, unknown> = {};
+  if (typeof m['modelo'] === 'string') out['modelo'] = m['modelo'].slice(0, 80);
+  for (const k of ['duracao_s', 'turnos', 'custo_usd']) if (numero(m[k]) !== null) out[k] = m[k];
+  for (const k of ['latencia_ms', 'latencia_modelo_ms', 'uso', 'ferramentas']) {
+    const sub = m[k];
+    if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
+    const limpo: Record<string, number> = {};
+    for (const [chave, valor] of Object.entries(sub).slice(0, 20)) {
+      if (/^[a-z0-9_]{1,40}$/i.test(chave) && numero(valor) !== null) limpo[chave] = valor as number;
+    }
+    out[k] = limpo;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** "Carlos Eduardo de Souza" → "carlos souza" (sem acento, primeiro e último nome). */
+function chaveDoNome(nome: string): string {
+  const palavras = textoSimples(nome)
+    .split(' ')
+    .filter((p) => p && !PARTICULAS.has(p) && !/\d/.test(p));
+  if (!palavras.length) return '';
+  return palavras.length === 1 ? palavras[0] : `${palavras[0]} ${palavras[palavras.length - 1]}`;
+}
+
+export function nomesBatem(a: string, b: string): boolean {
+  const x = chaveDoNome(a);
+  return !!x && x === chaveDoNome(b);
+}
+
+/**
+ * Ferramentas da portaria virtual: o que o agente de IA do serviço de voz pode pedir à API sobre a
+ * chamada que ele atende (rotas `interno/interfone/chamadas/:id/ia/*`).
+ *
+ * Regras de todas as rotas (Review Focus 1 e 2 do plano):
+ * - só a chamada do facial em `ia`, de condomínio em que a IA atende (lista + central + chave do
+ *   CRM); senão 409 `fora_da_ia` — menos o `fim`, que só exige que ela tenha passado pela IA;
+ * - nenhuma abre o portão: a IA só cria o pedido, e o portão abre pelo Autorizar do morador
+ *   (InterfonePedidosService → abrirPorPedido) ou pelo convite/PIN no leitor;
+ * - nenhuma resposta leva nome, telefone, e-mail ou documento de morador: só estrutura do prédio
+ *   (rótulos de unidade e bloco), estados e a mensagem que o morador escreveu para o visitante.
+ */
+@Injectable()
+export class InterfoneIaService {
+  private readonly logger = new Logger(InterfoneIaService.name);
+  /** Público para os testes; em produção é Date.now. */
+  agora: () => number = () => Date.now();
+  /** Alertas ao síndico (Task 7). Sem ele, o alerta só vai para o log. */
+  alertas: AlertasIa | null = null;
+  /** Público para os testes. */
+  limites: Record<RotaLimitada, number> = { ...LIMITES_POR_CHAMADA };
+  /** Usos por chamada (memória desta réplica). */
+  private readonly usos = new Map<number, { desde: number; n: Partial<Record<RotaLimitada, number>> }>();
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly nucleo: InterfoneService,
+    private readonly pedidos: InterfonePedidosService,
+    private readonly push: InterfonePushService,
+    @Optional() private readonly realtime?: RealtimeGateway,
+  ) {}
+
+  /** A chamada em `ia` de condomínio liberado; senão 404 / 409 `fora_da_ia`. */
+  private async naIa(id: number): Promise<ChamadaCarregada> {
+    const c = await this.nucleo.carregar(id);
+    if (!c) throw new NotFoundException('Chamada não encontrada.');
+    if (c.estado !== 'ia' || (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria') || !iaAtende(c)) throw foraDaIa();
+    return c;
+  }
+
+  /** Conta um uso da rota nesta chamada; passou do limite → 429 `limite`. */
+  private contar(id: number, rota: RotaLimitada): void {
+    const agora = this.agora();
+    if (this.usos.size > 1000) {
+      for (const [k, v] of this.usos) if (agora - v.desde > USOS_VALIDADE_MS) this.usos.delete(k);
+    }
+    const u = this.usos.get(id) ?? { desde: agora, n: {} };
+    const n = (u.n[rota] ?? 0) + 1;
+    if (n > this.limites[rota]) {
+      throw new HttpException({ statusCode: 429, motivo: 'limite', message: 'Limite desta ferramenta na chamada.' }, HttpStatus.TOO_MANY_REQUESTS);
+    }
+    u.n[rota] = n;
+    this.usos.set(id, u);
+  }
+
+  // ─────────────────────────────────────────── contexto
+
+  async contexto(id: number): Promise<ContextoIa> {
+    const c = await this.naIa(id);
+    const cond = await this.prisma.condominios.findUnique({ where: { id: c.id_condominio }, select: { instrucao_entregas: true } });
+    const portaria = c.tipo === 'facial_portaria';
+    return {
+      condominio: c.condominio?.nome ?? '',
+      portao: c.facial?.nome ?? null,
+      tipo: portaria ? 'facial_portaria' : 'facial_unidade',
+      unidade: portaria ? null : unidadeDaChamada(c) || null,
+      motivo: c.motivo_portaria ?? (portaria ? 'portaria' : 'nao_atendeu'),
+      instrucao_entregas: cond?.instrucao_entregas?.trim() || null,
+    };
+  }
+
+  // ─────────────────────────────────────────── identificar_unidade
+
+  /**
+   * Procura a unidade dita entre as do condomínio que o facial chama. Ambíguo → os blocos (estrutura
+   * do prédio). `facial_portaria`: grava a unidade na chamada (trocar só enquanto não houver pedido).
+   * `facial_unidade`: a unidade é a discada — outra → `encontrada: false`. Nunca diz se há morador.
+   */
+  async unidade(id: number, texto: unknown): Promise<RespostaUnidade> {
+    const t = textoObrigatorio(texto, 'texto');
+    const c = await this.naIa(id);
+    this.contar(c.id, 'unidade');
+    const facial = c.id_facial
+      ? await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { interfone_blocos: true } })
+      : null;
+    const aptos = (
+      await this.prisma.apartamentos.findMany({
+        where: { id_condominio: c.id_condominio },
+        select: { id: true, apto: true, bloco: true },
+        orderBy: { id: 'asc' },
+        take: UNIDADES_LIDAS_MAX,
+      })
+    ).filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
+    const r = acharUnidade(t, aptos);
+    if (r.tipo === 'nao') return { encontrada: false };
+    if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
+    const a = r.apto;
+    if (c.id_apartamento !== a.id) {
+      if (c.tipo !== 'facial_portaria') return { encontrada: false };
+      // Com pedido feito, a unidade da chamada fica (o pedido e o toque vão para ela).
+      if ((await this.prisma.interfone_Pedidos.count({ where: { id_chamada: c.id } })) > 0) {
+        return { encontrada: false };
+      }
+      const w = await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: c.id, estado: 'ia', id_apartamento: c.id_apartamento ?? null },
+        data: { id_apartamento: a.id },
+      });
+      if (w.count !== 1) throw foraDaIa();
+    }
+    return { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) };
+  }
+
+  // ─────────────────────────────────────────── esperados_hoje
+
+  /**
+   * O nome dito bate (sem acento, primeiro e último nome) com um convite liberado de hoje da
+   * unidade? `entrega`: há entrega esperada hoje e o pedido da chamada é de entrega. Nunca devolve
+   * nomes nem horários.
+   */
+  async esperado(id: number, nome: unknown): Promise<RespostaEsperado> {
+    const n = textoObrigatorio(nome, 'nome');
+    const c = await this.naIa(id);
+    this.contar(c.id, 'esperado');
+    if (!c.id_apartamento) return { esperado: 'nao' };
+    const lista = await esperadosHoje(this.prisma, c.id_apartamento, this.agora());
+    if (lista.some((e) => e.tipo === 'convite' && nomesBatem(e.nome, n))) return { esperado: 'convite' };
+    if (lista.some((e) => e.tipo === 'entrega')) {
+      const ultimo = await this.prisma.interfone_Pedidos.findFirst({
+        where: { id_chamada: c.id },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        select: { tipo: true },
+      });
+      if (ultimo?.tipo === 'entrega') return { esperado: 'entrega' };
+    }
+    return { esperado: 'nao' };
+  }
+
+  // ─────────────────────────────────────────── avisar_morador
+
+  /**
+   * Pedido ao morador (`origem: 'ia'`, `cadastrar`: autorizar também cadastra o visitante até
+   * 23:59). Sem unidade → `sem_unidade`; nenhum morador com o app do pedido → `sem_contato` (sem
+   * dizer por quê). O motivo ganha "(esperado hoje)" quando o nome bate com um convite de hoje.
+   */
+  async pedido(id: number, b: PedidoIaEntrada | null | undefined): Promise<RespostaPedidoIa> {
+    const nome = textoObrigatorio(b?.nome, 'nome');
+    const tipo = b?.tipo;
+    if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
+    const c = await this.naIa(id);
+    if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
+    const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
+    if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };
+    let motivo = textoOpcional(b?.motivo);
+    if (await this.temConviteHoje(c.id_apartamento, nome)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+    try {
+      await this.pedidos.criar({
+        idChamada: c.id,
+        idApartamento: c.id_apartamento,
+        nome,
+        motivo,
+        tipo: tipo as TipoPedido,
+        origem: 'ia',
+        documento: textoOpcional(b?.documento),
+        empresa: textoOpcional(b?.empresa),
+        cadastrar: true,
+      });
+    } catch (e: any) {
+      const m = e?.response?.motivo;
+      if (m === 'pedido_pendente' || m === 'limite_pedidos') return { ok: false, motivo: m };
+      throw e;
+    }
+    return { ok: true, estado: 'pendente' };
+  }
+
+  private async temConviteHoje(idApartamento: number, nome: string): Promise<boolean> {
+    const lista = await esperadosHoje(this.prisma, idApartamento, this.agora());
+    return lista.some((e) => e.tipo === 'convite' && nomesBatem(e.nome, nome));
+  }
+
+  // ─────────────────────────────────────────── situacao_do_pedido
+
+  /** Estado do último pedido, a mensagem do morador, se o portão abriu e se cadastrou — sem quem respondeu. */
+  async situacao(id: number): Promise<SituacaoPedidoIa> {
+    const c = await this.naIa(id);
+    return this.pedidos.situacaoParaIa(c.id);
+  }
+
+  // ─────────────────────────────────────────── chamar_morador
+
+  /**
+   * Toca nos moradores da unidade para falarem com o visitante. Grava `ia_chamando_em` (o `atender`
+   * do morador em `ia` exige) e zera `recusas`/`tocou_ids` antes (a recusa do toque inicial não pode
+   * virar "todos recusaram"). O push sai em segundo plano (o APNs pode levar segundos e o serviço de
+   * voz desiste em 5 s); depois grava quem tocou e confere as recusas que chegaram antes.
+   * `toque_s`: a mesma janela que o `atender` aceita.
+   */
+  async chamar(id: number): Promise<RespostaChamar> {
+    const c = await this.naIa(id);
+    this.contar(c.id, 'chamar');
+    if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
+    const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
+    if (!(await this.push.podemTocar(moradores)).length) return { ok: false, motivo: 'sem_contato' };
+    const w = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'ia' },
+      data: { ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000), recusas: null, tocou_ids: '[]' },
+    });
+    if (w.count !== 1) throw foraDaIa();
+    this.nucleo.emSegundoPlano(`toque da IA na chamada ${c.id}`, async () => {
+      const r = await this.push.tocar(c.id, moradores, dadosToqueParaApp(c));
+      await this.nucleo.gravarTocou(c.id, r.ids);
+      await this.nucleo.avaliarRecusas(c.id);
+      if (r.tocou === 0) this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
+    });
+    return { ok: true, toque_s: toqueAptoDaChamada(c) };
+  }
+
+  // ─────────────────────────────────────────── perguntar_condominio / alertar_sindico (Task 7)
+
+  /** Dúvida sobre o condomínio. A busca nos documentos entra na Task 7; até lá, a frase padrão. */
+  async pergunta(id: number, pergunta: unknown): Promise<{ resposta: string }> {
+    textoObrigatorio(pergunta, 'pergunta');
+    const c = await this.naIa(id);
+    this.contar(c.id, 'pergunta');
+    return { resposta: SEM_RESPOSTA };
+  }
+
+  /** Alerta ao síndico pedido pela IA (urgente → `ia_urgente`, senão `ia_suspeita`). Limites na Task 7. */
+  async alerta(id: number, b: { motivo?: unknown; urgente?: unknown } | null | undefined): Promise<{ ok: true }> {
+    const motivo = textoObrigatorio(b?.motivo, 'motivo');
+    if (typeof b?.urgente !== 'boolean') throw invalido('urgente');
+    const c = await this.naIa(id);
+    this.contar(c.id, 'alerta');
+    this.alertar(c, { motivo, tipo: b.urgente ? 'ia_urgente' : 'ia_suspeita' });
+    return { ok: true };
+  }
+
+  // ─────────────────────────────────────────── fim
+
+  /**
+   * Relatório do agente no fim da conversa: grava uma vez só (o segundo `fim` é ignorado) o resumo
+   * (sem telefone/documento), a transcrição, a classificação e as métricas; quando o resultado foi
+   * da IA, a chamada fica como atendida pela "Portaria virtual". Suspeita → alerta `ia_suspeita`;
+   * erro → alerta `ia_indisponivel` + métrica `IaPortaoFalha`; sempre `IaPortaoMinutos` e
+   * `IaPortaoCustoUsd`; e `interfone:ia { id, fim, resumo }` na central. Só para chamada que passou
+   * pela IA (qualquer estado: o `encerrada` pode ter chegado antes).
+   */
+  async fim(id: number, b: FimIaEntrada | null | undefined): Promise<{ ok: true }> {
+    const c = await this.nucleo.carregar(id);
+    if (!c) throw new NotFoundException('Chamada não encontrada.');
+    if (!c.ia_iniciada_em) throw foraDaIa();
+    const resumo = limparResumo(b?.resumo);
+    const classificacao = typeof b?.classificacao === 'string' && CLASSIFICACOES.includes(b.classificacao) ? b.classificacao : null;
+    const motivoFim = typeof b?.motivo_fim === 'string' && MOTIVOS_FIM.includes(b.motivo_fim) ? b.motivo_fim : null;
+    const metricas = limparMetricas(b?.metricas);
+    const w = await this.prisma.interfone_Chamadas.updateMany({
+      // A transcrição sempre é gravada (no mínimo "[]"): é ela que marca "fim já recebido".
+      where: { id: c.id, ia_resumo: null, ia_transcricao: null },
+      data: {
+        ia_resumo: resumo,
+        ia_transcricao: JSON.stringify(limparTranscricao(b?.transcricao)),
+        ia_classificacao: classificacao,
+        ia_metricas: metricas ? JSON.stringify(metricas) : null,
+      },
+    });
+    if (w.count !== 1) return { ok: true };
+    // Resultado da IA (não do morador que entrou, nem da falha): "atendida pela Portaria virtual".
+    if (motivoFim !== 'morador' && motivoFim !== 'erro') {
+      await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: c.id, atendida_por_tipo: null },
+        data: { atendida_por_tipo: 'ia', atendida_por_nome: PORTARIA_VIRTUAL_NOME },
+      });
+    }
+    if (classificacao === 'suspeita') this.alertar(c, { motivo: resumo ?? MOTIVO_SUSPEITA, tipo: 'ia_suspeita' });
+    if (motivoFim === 'erro') this.alertar(c, { motivo: MOTIVO_FALHA, tipo: 'ia_indisponivel' });
+    this.metricas(c, metricas, motivoFim === 'erro');
+    this.realtime?.emitirCentral('interfone:ia', { id: c.id, fim: true, resumo });
+    return { ok: true };
+  }
+
+  // ─────────────────────────────────────────── apoio
+
+  /** Alerta em segundo plano (nunca atrasa a resposta ao serviço de voz). */
+  private alertar(c: ChamadaCarregada, entrada: { motivo: string; tipo: TipoAlertaIa }): void {
+    const alertas = this.alertas;
+    if (!alertas) {
+      this.logger.warn(`[ia] alerta ${entrada.tipo} da chamada ${c.id} sem serviço de alertas.`);
+      return;
+    }
+    this.nucleo.emSegundoPlano(`alerta ${entrada.tipo} da chamada ${c.id}`, () => alertas.alertar(c, entrada));
+  }
+
+  /** Métricas EMF (CloudWatch, `Prestare/Interfone`): minutos e custo sempre; falha no erro. */
+  private metricas(c: ChamadaCarregada, m: Record<string, unknown> | null, falhou: boolean): void {
+    const minutos = Math.round(((numero(m?.['duracao_s']) ?? 0) / 60) * 1000) / 1000;
+    const custo = numero(m?.['custo_usd']) ?? 0;
+    const nomes = [
+      { Name: 'IaPortaoMinutos', Unit: 'None' },
+      { Name: 'IaPortaoCustoUsd', Unit: 'None' },
+      ...(falhou ? [{ Name: 'IaPortaoFalha', Unit: 'Count' }] : []),
+    ];
+    console.log(
+      JSON.stringify({
+        _aws: { Timestamp: this.agora(), CloudWatchMetrics: [{ Namespace: 'Prestare/Interfone', Dimensions: [[]], Metrics: nomes }] },
+        IaPortaoMinutos: minutos,
+        IaPortaoCustoUsd: custo,
+        ...(falhou ? { IaPortaoFalha: 1 } : {}),
+        condominio: c.id_condominio,
+        chamada: c.id,
+      }),
+    );
+  }
+}

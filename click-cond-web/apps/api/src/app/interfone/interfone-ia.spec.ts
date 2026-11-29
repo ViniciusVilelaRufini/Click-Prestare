@@ -1,0 +1,836 @@
+import { IS_PUBLIC_KEY } from '../auth/public.decorator';
+import { InterfoneService } from './interfone.service';
+import { InterfoneAcoesService } from './interfone-acoes.service';
+import { InterfonePedidosService } from './interfone-pedidos.service';
+import { InterfoneIaService, limparResumo } from './interfone-ia.service';
+import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
+import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
+import { criarBancoFalso } from './banco-falso.spec';
+
+/**
+ * Ferramentas da portaria virtual (rotas internas `interno/interfone/chamadas/:id/ia/*`, chamadas
+ * pelo serviço de voz com o x-voz-token). Regras que todo teste daqui protege:
+ * - só para chamada em `ia` de condomínio liberado (senão 409 `fora_da_ia`);
+ * - nenhuma rota abre portão (só o Autorizar do morador, pelo abrirPorPedido);
+ * - nenhuma resposta leva nome, telefone, e-mail ou documento de morador.
+ */
+
+// 2026-11-27 14:05 em Brasília (sexta).
+const AGORA = Date.UTC(2026, 10, 27, 17, 5, 0);
+const HOJE_UTC = (h: number, m = 0) => new Date(Date.UTC(2026, 10, 27, h, m));
+const ONTEM_UTC = (h: number) => new Date(Date.UTC(2026, 10, 26, h));
+const TOKEN = 'token-voz-ia';
+const ENV = 'IA_PORTAO_CONDOMINIOS';
+
+const JOAQUIM = {
+  id: 7,
+  name: 'Joaquim Pereira',
+  phone: '17991234567',
+  email: 'joaquim.pereira@exemplo.com.br',
+  fcm_token: 'f7',
+  interfone_receber: 1,
+};
+/** O que nunca pode aparecer numa resposta para a IA. */
+const DADOS_DO_MORADOR = ['Joaquim', 'Pereira', '17991234567', '99123-4567', 'joaquim.pereira@exemplo.com.br'];
+
+function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null } = {}) {
+  const banco = criarBancoFalso({
+    condominios: [
+      {
+        id: 1,
+        nome: 'Residencial Boa Vista',
+        ativo: 1,
+        interfone_contratado: 1,
+        interfone_ativo: 1,
+        central_contratada: 1,
+        ia_portao_ativa: 1,
+        interfone_toque_apto_s: 30,
+        interfone_toque_portaria_s: 45,
+        interfone_transferir: 1,
+        instrucao_entregas: '  Entregas ficam na portaria.  ',
+        ...o.cond,
+      },
+    ],
+    apartamentos: [
+      { id: 100, id_condominio: 1, apto: '106', bloco: 'A', interfone_ramal: '1106' },
+      { id: 101, id_condominio: 1, apto: '106', bloco: 'B', interfone_ramal: '2106' },
+      { id: 200, id_condominio: 1, apto: '201', bloco: 'A', interfone_ramal: '201' },
+      { id: 300, id_condominio: 1, apto: 'Casa 5', bloco: null, interfone_ramal: '5' },
+    ],
+    users: [JOAQUIM, { id: 8, name: 'Bruno Lima', phone: '17990000008', email: 'bruno@exemplo.com.br', fcm_token: 'f8', interfone_receber: 1 }],
+    apartamentos_Users: [
+      { id: 1, id_apto: 100, id_user: 7, vencimento: null },
+      { id: 2, id_apto: 100, id_user: 8, vencimento: null },
+    ],
+    moradores: [{ id: 1, id_user: 7, id_condominio: 1, nome: 'Joaquim Pereira', telefone: '17991234567', email: 'joaquim.pereira@exemplo.com.br' }],
+    facial_Devices: [
+      {
+        id: 12,
+        id_condominio: 1,
+        nome: 'Portão social',
+        ativo: 1,
+        fabricante: 'intelbras',
+        interfone_habilitado: 1,
+        interfone_dtmf: null,
+        interfone_blocos: o.blocosFacial ?? null,
+      },
+    ],
+    pessoas: [
+      { id: 1, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: 'MG1234567', telefone: '17988887777' },
+      { id: 2, id_condominio: 1, nome: 'Marina Ontem', doc_identificacao: 'SP7654321' },
+    ],
+    visitas: [
+      // Convite de hoje para a A·106.
+      { id: 1, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(18), data_hora_termino: HOJE_UTC(22) },
+      // Convite de ontem: não vale hoje.
+      { id: 2, id_pessoa: 2, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: ONTEM_UTC(18), data_hora_termino: ONTEM_UTC(20) },
+    ],
+    deliveryAtendimentos: [
+      { id: 1, id_condominio: 1, id_apartamento: 100, estabelecimento: 'iFood', nome_entregador: 'Zé', status: 'AGENDADA', previsao_em: HOJE_UTC(17, 30), created_at: HOJE_UTC(16) },
+    ],
+  });
+  const push = {
+    tocar: jest.fn(async () => ({ tocou: 2, semApp: 0, ids: [7, 8] })),
+    fim: jest.fn(async () => undefined),
+    perdida: jest.fn(async () => undefined),
+    podemTocar: jest.fn(async (ids: number[]) => ids),
+    podemReceberPedido: jest.fn(async (ids: number[]) => ids),
+    pedido: jest.fn(async (_id: number, ids: number[]) => ({ ids, alcance: { apps: ids.length, antigos: 0 } })),
+    pedidoFim: jest.fn(async () => undefined),
+  };
+  const voz = {
+    portaria: jest.fn(async () => true),
+    ia: jest.fn(async () => true),
+    avisoIa: jest.fn(async () => true),
+    dtmf: jest.fn(async () => true),
+    encerrar: jest.fn(async () => true),
+  };
+  const realtime = {
+    porteirosOnline: jest.fn(async () => false),
+    centralOnline: jest.fn(async () => false),
+    emitirPortaria: jest.fn(),
+    emitirCentral: jest.fn(),
+  };
+  const facial = {
+    abrirDispositivoInterno: jest.fn(async () => ({ ok: true })),
+    registrarAberturaExterna: jest.fn(async () => undefined),
+  };
+  const storage = { assinarUrl: jest.fn(async (u: string) => `${u}?assinada=1`) };
+  const auditoria = { registrar: jest.fn(async () => undefined) };
+  const relogio = { t: AGORA };
+  const nucleo = new InterfoneService(banco.prisma, push as any, voz as any, realtime as any);
+  nucleo.agora = () => relogio.t;
+  nucleo.dormir = async () => undefined;
+  const acoes = new InterfoneAcoesService(banco.prisma, nucleo, push as any, voz as any, facial as any, auditoria as any, storage as any);
+  acoes.agora = () => relogio.t;
+  const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any, voz as any);
+  pedidos.agora = () => relogio.t;
+  const ia = new InterfoneIaService(banco.prisma, nucleo, pedidos, push as any, realtime as any);
+  ia.agora = () => relogio.t;
+  const alertas = { alertar: jest.fn(async () => undefined) };
+  ia.alertas = alertas;
+  const ctrl = new InterfoneIaInternoController(ia);
+  const esperar = () => nucleo.ociosos();
+  return { ...banco, push, voz, realtime, facial, auditoria, nucleo, acoes, pedidos, ia, alertas, ctrl, relogio, esperar };
+}
+
+type M = ReturnType<typeof montar>;
+
+/** Chamada do facial já com a portaria virtual (padrão: facial_unidade da A·106 que não atendeu). */
+async function chamada(m: M, o: Record<string, any> = {}): Promise<number> {
+  const c = await m.prisma.interfone_Chamadas.create({
+    data: {
+      id_condominio: 1,
+      tipo: 'facial_unidade',
+      estado: 'ia',
+      id_facial: 12,
+      id_apartamento: 100,
+      numero_discado: '1106',
+      motivo_portaria: 'nao_atendeu',
+      destino: 'central',
+      ia_iniciada_em: new Date(AGORA - 30_000),
+      created_at: new Date(AGORA - 60_000),
+      ...o,
+    },
+  });
+  return c.id;
+}
+
+/** facial_portaria: o visitante discou a portaria e ainda não disse a unidade. */
+const portaria = (m: M, o: Record<string, any> = {}) =>
+  chamada(m, { tipo: 'facial_portaria', id_apartamento: null, numero_discado: '0', motivo_portaria: 'portaria', ...o });
+
+const chamadaRow = (m: M, id: number) => m.tabelas['interfone_Chamadas'].find((c: any) => c.id === id);
+const pedidosDa = (m: M, id: number) => m.tabelas['interfone_Pedidos'].filter((p: any) => p.id_chamada === id);
+
+/** Cada rota com um corpo válido (a ordem é a da conversa). */
+function rotas(m: M, token: string | undefined, id: number) {
+  return {
+    contexto: () => m.ctrl.contexto(token, id),
+    unidade: () => m.ctrl.unidade(token, id, { texto: 'bloco A 106' }),
+    esperado: () => m.ctrl.esperado(token, id, { nome: 'Carlos Souza' }),
+    pedido: () => m.ctrl.pedido(token, id, { nome: 'Carlos Souza', motivo: 'visita', tipo: 'visita' }),
+    situacao: () => m.ctrl.situacao(token, id),
+    chamar: () => m.ctrl.chamar(token, id),
+    pergunta: () => m.ctrl.pergunta(token, id, { pergunta: 'Qual o horário da piscina?' }),
+    alerta: () => m.ctrl.alerta(token, id, { motivo: 'Pessoa insistindo para entrar', urgente: false }),
+    fim: () =>
+      m.ctrl.fim(token, id, {
+        resumo: 'Visita do Carlos para a unidade.',
+        classificacao: 'normal',
+        transcricao: [{ papel: 'visitante', texto: 'Oi', t_s: 1 }],
+        motivo_fim: 'ia',
+        metricas: { modelo: 'amazon.nova-2-5-sonic', duracao_s: 60, custo_usd: 0.02 },
+      }),
+  };
+}
+
+const chamar = (fn: () => unknown) => Promise.resolve().then(fn);
+
+const antes = { token: process.env['VOZ_INTERNAL_TOKEN'], lista: process.env[ENV] };
+beforeEach(() => {
+  process.env['VOZ_INTERNAL_TOKEN'] = TOKEN;
+  process.env[ENV] = '1';
+});
+afterAll(() => {
+  for (const [k, v] of [['VOZ_INTERNAL_TOKEN', antes.token], [ENV, antes.lista]] as const) {
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+});
+
+describe('portaria virtual — acesso às rotas internas', () => {
+  it('é pública (sem JWT: a autorização é o x-voz-token) e toda rota responde com no-store', () => {
+    expect(Reflect.getMetadata(IS_PUBLIC_KEY, InterfoneIaInternoController)).toBe(true);
+    for (const r of ['contexto', 'unidade', 'esperado', 'pedido', 'situacao', 'chamar', 'pergunta', 'alerta', 'fim']) {
+      const h = Reflect.getMetadata('__headers__', (InterfoneIaInternoController.prototype as any)[r]) ?? [];
+      expect({ r, h }).toEqual({ r, h: expect.arrayContaining([{ name: 'Cache-Control', value: 'no-store' }]) });
+    }
+  });
+
+  it('token errado ou ausente → 401 em todas as rotas, sem consultar nada', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    m.prisma.interfone_Chamadas.findUnique.mockClear();
+    for (const token of ['errado', undefined]) {
+      for (const fn of Object.values(rotas(m, token, id))) {
+        await expect(chamar(fn)).rejects.toMatchObject({ status: 401 });
+      }
+    }
+    expect(m.prisma.interfone_Chamadas.findUnique).not.toHaveBeenCalled();
+  });
+
+  it('chamada fora de ia → 409 fora_da_ia em toda rota menos fim', async () => {
+    const m = montar();
+    for (const estado of ['chamando', 'portaria', 'atendida', 'encerrada']) {
+      const id = await chamada(m, { estado });
+      for (const [nome, fn] of Object.entries(rotas(m, TOKEN, id))) {
+        if (nome === 'fim') continue;
+        await expect(chamar(fn)).rejects.toMatchObject({ status: 409, response: { motivo: 'fora_da_ia' } });
+      }
+    }
+    expect(m.push.tocar).not.toHaveBeenCalled();
+    expect(m.push.pedido).not.toHaveBeenCalled();
+    expect(m.tabelas['interfone_Pedidos']).toHaveLength(0);
+  });
+
+  it('condomínio fora da lista, sem central ou com a IA desligada no CRM → 409 fora_da_ia', async () => {
+    for (const caso of [{ lista: '7' }, { lista: '' }, { cond: { ia_portao_ativa: 0 } }, { cond: { central_contratada: 0 } }]) {
+      process.env[ENV] = caso.lista ?? '1';
+      const m = montar({ cond: caso.cond });
+      const id = await chamada(m);
+      for (const [nome, fn] of Object.entries(rotas(m, TOKEN, id))) {
+        if (nome === 'fim') continue;
+        await expect(chamar(fn)).rejects.toMatchObject({ status: 409, response: { motivo: 'fora_da_ia' } });
+      }
+    }
+  });
+
+  it('limites por chamada do plano (o agente já limita; a API confere de novo): o que passa → 429 limite', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const r = rotas(m, TOKEN, id);
+    for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 2], ['chamar', 2]] as const) {
+      for (let i = 0; i < max; i++) await expect(chamar(r[rota])).resolves.toBeDefined();
+      await expect(chamar(r[rota])).rejects.toMatchObject({ status: 429, response: { motivo: 'limite' } });
+    }
+    // Outra chamada tem a própria conta.
+    await expect(m.ctrl.chamar(TOKEN, await chamada(m))).resolves.toEqual({ ok: true, toque_s: 30 });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalledTimes(3);
+  });
+
+  it('chamada inexistente → 404', async () => {
+    const m = montar();
+    await expect(chamar(() => m.ctrl.contexto(TOKEN, 999))).rejects.toMatchObject({ status: 404 });
+    await expect(chamar(() => m.ctrl.fim(TOKEN, 999, {} as any))).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('portaria virtual — contexto', () => {
+  it('facial_unidade: condomínio, portão, tipo, unidade digitada, motivo e instrução de entregas — nenhum nome de pessoa', async () => {
+    const m = montar();
+    const id = await chamada(m, { motivo_portaria: 'recusou' });
+    const r = await m.ctrl.contexto(TOKEN, id);
+    expect(r).toEqual({
+      condominio: 'Residencial Boa Vista',
+      portao: 'Portão social',
+      tipo: 'facial_unidade',
+      unidade: 'Bloco A · Apto 106',
+      motivo: 'recusou',
+      instrucao_entregas: 'Entregas ficam na portaria.',
+    });
+  });
+
+  it('facial_portaria: sem unidade (mesmo depois de identificada) e motivo portaria; sem instrução → null', async () => {
+    const m = montar({ cond: { instrucao_entregas: '   ' } });
+    const id = await portaria(m, { id_apartamento: 100 });
+    await expect(m.ctrl.contexto(TOKEN, id)).resolves.toEqual({
+      condominio: 'Residencial Boa Vista',
+      portao: 'Portão social',
+      tipo: 'facial_portaria',
+      unidade: null,
+      motivo: 'portaria',
+      instrucao_entregas: null,
+    });
+  });
+});
+
+describe('portaria virtual — identificar_unidade', () => {
+  it('números por extenso até 9999, dígito por dígito e palavras de bloco', () => {
+    expect(trocarNumerosPorExtenso('Bloco A, cento e seis')).toBe('bloco a 106');
+    expect(trocarNumerosPorExtenso('um zero meia')).toBe('106');
+    expect(trocarNumerosPorExtenso('dois mil trezentos e quatro')).toBe('2304');
+    expect(trocarNumerosPorExtenso('apartamento mil e cem')).toBe('apartamento 1100');
+    expect(trocarNumerosPorExtenso('nove mil novecentos e noventa e nove')).toBe('9999');
+    expect(trocarNumerosPorExtenso('torre dois, trinta e um')).toBe('torre 2 31');
+    expect(trocarNumerosPorExtenso('vinte mil')).toBe('vinte mil');
+    expect(trocarNumerosPorExtenso('constructor tostring 106')).toBe('constructor tostring 106');
+  });
+
+  it('acha a unidade pelo jeito que a pessoa fala', () => {
+    const aptos = [
+      { id: 1, apto: '106', bloco: 'Bloco A' },
+      { id: 2, apto: '106', bloco: 'Bloco B' },
+      { id: 3, apto: '31', bloco: 'Torre 2' },
+      { id: 4, apto: 'Casa 5', bloco: null },
+      { id: 5, apto: '0201', bloco: 'A' },
+    ];
+    expect(acharUnidade('bloco A cento e seis', aptos)).toEqual({ tipo: 'achou', apto: aptos[0] });
+    expect(acharUnidade('apto 106 torre B', aptos)).toEqual({ tipo: 'achou', apto: aptos[1] });
+    expect(acharUnidade('apartamento trinta e um da torre dois', aptos)).toEqual({ tipo: 'achou', apto: aptos[2] });
+    expect(acharUnidade('é na casa cinco', aptos)).toEqual({ tipo: 'achou', apto: aptos[3] });
+    expect(acharUnidade('201', aptos)).toEqual({ tipo: 'achou', apto: aptos[4] });
+    // Letra ao lado do número é o bloco; "a" minúsculo solto é artigo ("é a 106").
+    expect(acharUnidade('106 B', aptos)).toEqual({ tipo: 'achou', apto: aptos[1] });
+    expect(acharUnidade('A 106', aptos)).toEqual({ tipo: 'achou', apto: aptos[0] });
+    expect(acharUnidade('106b', aptos)).toEqual({ tipo: 'achou', apto: aptos[1] });
+    expect(acharUnidade('é a 106', aptos)).toEqual({ tipo: 'ambiguo', blocos: ['Bloco A', 'Bloco B'] });
+    expect(acharUnidade('cento e seis', aptos)).toEqual({ tipo: 'ambiguo', blocos: ['Bloco A', 'Bloco B'] });
+    expect(acharUnidade('bloco C 106', aptos)).toEqual({ tipo: 'ambiguo', blocos: ['Bloco A', 'Bloco B'] });
+    expect(acharUnidade('apto 999', aptos)).toEqual({ tipo: 'nao' });
+    expect(acharUnidade('não sei', aptos)).toEqual({ tipo: 'nao' });
+  });
+
+  it('"bloco A cento e seis" acha o A·106 e, na facial_portaria, grava a unidade na chamada', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A cento e seis' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+  });
+
+  it('106 em dois blocos → encontrada false com os blocos (sem nomes) e nada gravado', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    const r = await m.ctrl.unidade(TOKEN, id, { texto: 'cento e seis' });
+    expect(r).toEqual({ encontrada: false, blocos: ['Bloco A', 'Bloco B'] });
+    expect(chamadaRow(m, id).id_apartamento).toBeNull();
+  });
+
+  it('inexistente → encontrada false, sem dizer se há morador', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'apartamento 999' })).resolves.toEqual({ encontrada: false });
+    expect(chamadaRow(m, id).id_apartamento).toBeNull();
+  });
+
+  it('facial_portaria: troca de unidade enquanto não há pedido; com pedido, não troca', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    await m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 201' });
+    expect(chamadaRow(m, id).id_apartamento).toBe(200);
+    await m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' });
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201' })).resolves.toEqual({ encontrada: false });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    // A mesma unidade continua sendo confirmada.
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'A 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
+  });
+
+  it('facial_unidade: a unidade é a discada (outra → encontrada false, nada muda)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201' })).resolves.toEqual({ encontrada: false });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+  });
+
+  it('facial que só chama o bloco B não acha o A·106', async () => {
+    const m = montar({ blocosFacial: '["B"]' });
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco B 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco B · Apto 106' });
+    const m2 = montar({ blocosFacial: '["B"]' });
+    const id2 = await portaria(m2);
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: '201' })).resolves.toEqual({ encontrada: false });
+  });
+
+  it('texto vazio, que não é texto ou longo demais → 400', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    for (const texto of ['', '   ', 12, 'x'.repeat(201), undefined]) {
+      await expect(chamar(() => m.ctrl.unidade(TOKEN, id, { texto } as any))).rejects.toMatchObject({ status: 400 });
+    }
+  });
+});
+
+describe('portaria virtual — esperados_hoje', () => {
+  it('nome do convite de hoje → convite (sem acento, primeiro e último nome); nunca devolve nome nem horário', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    const id = await chamada(m);
+    for (const nome of ['Carlos Souza', 'cárlos eduardo souza', 'CARLOS DE SOUZA']) {
+      const r = await m.ctrl.esperado(TOKEN, id, { nome });
+      expect(r).toEqual({ esperado: 'convite' });
+    }
+    expect(JSON.stringify(await m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' }))).not.toMatch(/Carlos|Eduardo|Souza|15:00/);
+  });
+
+  it('convite de ontem → nao; só o primeiro nome → nao', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Marina Ontem' })).resolves.toEqual({ esperado: 'nao' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos' })).resolves.toEqual({ esperado: 'nao' });
+  });
+
+  it('entrega esperada hoje só vale com o pedido de entrega na chamada', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva' })).resolves.toEqual({ esperado: 'nao' });
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Zé da Silva', motivo: 'iFood', tipo: 'entrega' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva' })).resolves.toEqual({ esperado: 'entrega' });
+  });
+
+  it('facial_portaria sem unidade → nao', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' })).resolves.toEqual({ esperado: 'nao' });
+  });
+});
+
+describe('portaria virtual — avisar_morador (pedido)', () => {
+  it('cria o Interfone_Pedidos com origem ia, documento, empresa e cadastrar=1, e não cria Pessoas/Visitas', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const r = await m.ctrl.pedido(TOKEN, id, {
+      nome: 'Rodrigo Alves',
+      motivo: 'Instalação da internet',
+      tipo: 'servico',
+      documento: 'MG 12.345.678',
+      empresa: 'Fibra Net',
+    });
+    await m.esperar();
+    expect(r).toEqual({ ok: true, estado: 'pendente' });
+    expect(pedidosDa(m, id)).toEqual([
+      expect.objectContaining({
+        id_apartamento: 100,
+        nome_falado: 'Rodrigo Alves',
+        motivo: 'Instalação da internet',
+        tipo: 'servico',
+        origem: 'ia',
+        documento: 'MG 12.345.678',
+        empresa: 'Fibra Net',
+        cadastrar: 1,
+        estado: 'pendente',
+        id_visita: null,
+      }),
+    ]);
+    expect(m.push.pedido).toHaveBeenCalledTimes(1);
+    for (const modelo of ['pessoas', 'visitas', 'visitantes']) {
+      for (const op of ['create', 'update', 'updateMany']) expect(m.prisma[modelo][op]).not.toHaveBeenCalled();
+    }
+  });
+
+  it('o motivo ganha "(esperado hoje)" quando o nome bate com um convite de hoje', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', motivo: 'Visita', tipo: 'visita' });
+    expect(pedidosDa(m, id)[0].motivo).toBe('Visita (esperado hoje)');
+    const id2 = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id2, { nome: 'Carlos Souza', tipo: 'visita' });
+    expect(pedidosDa(m, id2)[0].motivo).toBe('(esperado hoje)');
+  });
+
+  it('pendente → pedido_pendente; 4º pedido → limite_pedidos', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'visita' })).resolves.toEqual({ ok: true, estado: 'pendente' });
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'visita' })).resolves.toEqual({ ok: false, motivo: 'pedido_pendente' });
+    for (let i = 0; i < 2; i++) {
+      for (const p of pedidosDa(m, id)) p.estado = 'negado';
+      await m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'visita' });
+    }
+    for (const p of pedidosDa(m, id)) p.estado = 'negado';
+    expect(pedidosDa(m, id)).toHaveLength(3);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'visita' })).resolves.toEqual({ ok: false, motivo: 'limite_pedidos' });
+    expect(pedidosDa(m, id)).toHaveLength(3);
+  });
+
+  it('sem unidade → sem_unidade; ninguém com o app do pedido → sem_contato (sem dizer por quê, sem push)', async () => {
+    const m = montar();
+    await expect(m.ctrl.pedido(TOKEN, await portaria(m), { nome: 'A B', tipo: 'visita' })).resolves.toEqual({ ok: false, motivo: 'sem_unidade' });
+    m.push.podemReceberPedido.mockResolvedValueOnce([]);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'visita' })).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
+    expect(m.push.podemReceberPedido).toHaveBeenLastCalledWith([7, 8]);
+    expect(pedidosDa(m, id)).toHaveLength(0);
+    expect(m.push.pedido).not.toHaveBeenCalled();
+  });
+
+  it('nome vazio ou tipo desconhecido → 400 sem gravar', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(chamar(() => m.ctrl.pedido(TOKEN, id, { nome: '  ', tipo: 'visita' }))).rejects.toMatchObject({ status: 400 });
+    await expect(chamar(() => m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'abrir' as any }))).rejects.toMatchObject({ status: 400 });
+    expect(pedidosDa(m, id)).toHaveLength(0);
+  });
+});
+
+describe('portaria virtual — situacao_do_pedido', () => {
+  it('nenhum → pendente → autorizado com portão aberto; nunca traz respondido_por_nome nem alcance', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.situacao(TOKEN, id)).resolves.toEqual({ estado: 'nenhum', mensagem: null, portao_aberto: false, cadastrado: false });
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    await expect(m.ctrl.situacao(TOKEN, id)).resolves.toEqual({ estado: 'pendente', mensagem: null, portao_aberto: false, cadastrado: false });
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'autorizar', 'Já desço');
+    const r = await m.ctrl.situacao(TOKEN, id);
+    expect(r).toEqual({ estado: 'autorizado', mensagem: 'Já desço', portao_aberto: true, cadastrado: false });
+    expect(Object.keys(r).sort()).toEqual(['cadastrado', 'estado', 'mensagem', 'portao_aberto']);
+  });
+});
+
+describe('portaria virtual — chamar_morador', () => {
+  it('grava ia_chamando_em, zera recusas e tocou_ids, toca com tipo facial_unidade e devolve o toque do condomínio', async () => {
+    const m = montar();
+    const id = await portaria(m, { recusas: '[7]', tocou_ids: '[7]' });
+    await m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' });
+    const r = await m.ctrl.chamar(TOKEN, id);
+    expect(r).toEqual({ ok: true, toque_s: 30 });
+    const c = chamadaRow(m, id);
+    expect(c.ia_chamando_em).toEqual(new Date(AGORA));
+    expect(c.recusas).toBeNull();
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalledWith(id, [7, 8], {
+      tipo: 'facial_unidade',
+      unidade: 'Bloco A · Apto 106',
+      portao: 'Portão social',
+      condominio: 'Residencial Boa Vista',
+    });
+    expect(chamadaRow(m, id).tocou_ids).toBe('[7,8]');
+    // A recusa do toque inicial não vira "todos recusaram" do toque da IA.
+    expect(m.voz.avisoIa).not.toHaveBeenCalled();
+    expect(chamadaRow(m, id).ia_chamando_em).toEqual(new Date(AGORA));
+  });
+
+  it('todos os chamados recusam o toque da IA → a IA é avisada (a recusa chega antes de o toque ser gravado)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    let liberar!: () => void;
+    m.push.tocar.mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          liberar = () => res({ tocou: 2, semApp: 0, ids: [7, 8] });
+        }),
+    );
+    await m.ctrl.chamar(TOKEN, id);
+    await m.acoes.recusar(id, 7);
+    await m.acoes.recusar(id, 8);
+    liberar();
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador não pode atender agora.');
+    expect(chamadaRow(m, id).ia_chamando_em).toBeNull();
+  });
+
+  it('sem unidade → sem_unidade; ninguém com o app → sem_contato sem gravar nem tocar', async () => {
+    const m = montar();
+    await expect(m.ctrl.chamar(TOKEN, await portaria(m))).resolves.toEqual({ ok: false, motivo: 'sem_unidade' });
+    m.push.podemTocar.mockResolvedValueOnce([]);
+    const id = await chamada(m);
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
+    await m.esperar();
+    expect(chamadaRow(m, id).ia_chamando_em).toBeNull();
+    expect(m.push.tocar).not.toHaveBeenCalled();
+  });
+});
+
+describe('portaria virtual — pergunta e alerta (o conteúdo vem na Task 7)', () => {
+  it('pergunta responde a frase padrão; alerta repassa o motivo e o tipo ao serviço de alertas', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.pergunta(TOKEN, id, { pergunta: 'Pode usar a piscina?' })).resolves.toEqual({
+      resposta: 'Não encontrei essa informação nos documentos do condomínio.',
+    });
+    await expect(m.ctrl.alerta(TOKEN, id, { motivo: 'Pessoa passando mal', urgente: true })).resolves.toEqual({ ok: true });
+    await m.esperar();
+    expect(m.alertas.alertar).toHaveBeenCalledWith(expect.objectContaining({ id }), { motivo: 'Pessoa passando mal', tipo: 'ia_urgente' });
+    await expect(chamar(() => m.ctrl.alerta(TOKEN, id, { motivo: 'x', urgente: 'sim' as any }))).rejects.toMatchObject({ status: 400 });
+    await expect(chamar(() => m.ctrl.pergunta(TOKEN, id, { pergunta: '' }))).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('portaria virtual — fim', () => {
+  const relatorio = (o: Record<string, any> = {}) => ({
+    resumo: 'Entregador do Mercado Livre deixou o pacote na portaria.',
+    classificacao: 'normal',
+    transcricao: [
+      { papel: 'ia', texto: 'Portaria virtual Prestare.', t_s: 0 },
+      { papel: 'visitante', texto: 'Entrega para o 106.', t_s: 3.5 },
+    ],
+    motivo_fim: 'ia',
+    metricas: { modelo: 'amazon.nova-2-5-sonic', duracao_s: 90, turnos: 6, latencia_ms: { p50: 900, p90: 1400, max: 2000 }, uso: { falaEntrada: 1000, falaSaida: 800, textoEntrada: 50, textoSaida: 40 }, custo_usd: 0.03, ferramentas: { avisar_morador: 1 } },
+    ...o,
+  });
+
+  it('grava uma vez (resumo, transcrição, classificação, métricas, atendida pela portaria virtual) e avisa a central; o segundo fim é ignorado', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.fim(TOKEN, id, relatorio())).resolves.toEqual({ ok: true });
+    const c = chamadaRow(m, id);
+    expect(c.ia_resumo).toBe('Entregador do Mercado Livre deixou o pacote na portaria.');
+    expect(JSON.parse(c.ia_transcricao)).toEqual(relatorio().transcricao);
+    expect(c.ia_classificacao).toBe('normal');
+    expect(JSON.parse(c.ia_metricas)).toEqual(relatorio().metricas);
+    expect(c.atendida_por_tipo).toBe('ia');
+    expect(c.atendida_por_nome).toBe('Portaria virtual');
+    expect(m.realtime.emitirCentral).toHaveBeenCalledWith('interfone:ia', { id, fim: true, resumo: c.ia_resumo });
+
+    await expect(m.ctrl.fim(TOKEN, id, relatorio({ resumo: 'Outro', classificacao: 'suspeita' }))).resolves.toEqual({ ok: true });
+    await m.esperar();
+    expect(chamadaRow(m, id).ia_resumo).toBe('Entregador do Mercado Livre deixou o pacote na portaria.');
+    expect(chamadaRow(m, id).ia_classificacao).toBe('normal');
+    expect(m.realtime.emitirCentral).toHaveBeenCalledTimes(1);
+    expect(m.alertas.alertar).not.toHaveBeenCalled();
+  });
+
+  it('vale com a chamada já encerrada (o encerrada chegou antes), mas exige que ela tenha passado pela IA', async () => {
+    const m = montar();
+    const id = await chamada(m, { estado: 'encerrada', resultado: 'atendida_ia', encerrada_em: new Date(AGORA) });
+    await expect(m.ctrl.fim(TOKEN, id, relatorio())).resolves.toEqual({ ok: true });
+    expect(chamadaRow(m, id).ia_resumo).not.toBeNull();
+    const semIa = await chamada(m, { estado: 'encerrada', ia_iniciada_em: null });
+    await expect(chamar(() => m.ctrl.fim(TOKEN, semIa, relatorio()))).rejects.toMatchObject({ status: 409, response: { motivo: 'fora_da_ia' } });
+    expect(chamadaRow(m, semIa).ia_resumo).toBeNull();
+  });
+
+  it('resumo com telefone ou documento vira [removido]; resumo cortado em 500', () => {
+    expect(limparResumo('Ligou do (17) 99123-4567 e disse o CPF 123.456.789-09.')).toBe('Ligou do [removido] e disse o CPF [removido].');
+    expect(limparResumo('Apto 106, bloco 2, às 14:30.')).toBe('Apto 106, bloco 2, às 14:30.');
+    expect(limparResumo('x'.repeat(600))).toHaveLength(500);
+    expect(limparResumo('   ')).toBeNull();
+    expect(limparResumo(12 as any)).toBeNull();
+  });
+
+  it('resumo com telefone é gravado sem ele; transcrição até 200 falas de até 500 caracteres; lixo fora', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const falas = [
+      ...Array.from({ length: 250 }, (_, i) => ({ papel: i % 2 ? 'ia' : 'visitante', texto: 'y'.repeat(600), t_s: i })),
+    ];
+    await m.ctrl.fim(TOKEN, id, relatorio({ resumo: 'Visitante passou o telefone 17 99123-4567.', transcricao: [{ papel: 'hacker', texto: 'x', t_s: 1 }, 'lixo', ...falas] }));
+    const c = chamadaRow(m, id);
+    expect(c.ia_resumo).toBe('Visitante passou o telefone [removido].');
+    const t = JSON.parse(c.ia_transcricao);
+    expect(t).toHaveLength(200);
+    expect(t.every((f: any) => f.texto.length === 500 && ['visitante', 'ia', 'sistema'].includes(f.papel))).toBe(true);
+  });
+
+  it('suspeita cria o alerta ia_suspeita com o resumo', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.fim(TOKEN, id, relatorio({ classificacao: 'suspeita', resumo: 'Insistiu em saber quem mora no 106.' }));
+    await m.esperar();
+    expect(m.alertas.alertar).toHaveBeenCalledTimes(1);
+    expect(m.alertas.alertar).toHaveBeenCalledWith(expect.objectContaining({ id }), { motivo: 'Insistiu em saber quem mora no 106.', tipo: 'ia_suspeita' });
+  });
+
+  it('erro cria o alerta ia_indisponivel e a métrica IaPortaoFalha; não marca atendida pela portaria virtual', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await m.ctrl.fim(TOKEN, id, relatorio({ motivo_fim: 'erro', resumo: null, classificacao: null }));
+      await m.esperar();
+      expect(m.alertas.alertar).toHaveBeenCalledWith(expect.objectContaining({ id }), {
+        motivo: 'A portaria virtual falhou durante o atendimento.',
+        tipo: 'ia_indisponivel',
+      });
+      const emf = log.mock.calls.map((a) => JSON.parse(String(a[0]))).find((j) => j?._aws);
+      expect(emf._aws.CloudWatchMetrics[0].Namespace).toBe('Prestare/Interfone');
+      expect(emf._aws.CloudWatchMetrics[0].Metrics.map((x: any) => x.Name).sort()).toEqual(['IaPortaoCustoUsd', 'IaPortaoFalha', 'IaPortaoMinutos']);
+      expect(emf).toMatchObject({ IaPortaoFalha: 1, IaPortaoMinutos: 1.5, IaPortaoCustoUsd: 0.03, condominio: 1, chamada: id });
+      expect(chamadaRow(m, id).atendida_por_tipo).toBeNull();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('sempre manda as métricas de minutos e custo (sem falha quando não foi erro)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await m.ctrl.fim(TOKEN, id, relatorio());
+      const emf = log.mock.calls.map((a) => JSON.parse(String(a[0]))).find((j) => j?._aws);
+      expect(emf._aws.CloudWatchMetrics[0].Metrics.map((x: any) => x.Name).sort()).toEqual(['IaPortaoCustoUsd', 'IaPortaoMinutos']);
+      expect(emf.IaPortaoFalha).toBeUndefined();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('o morador atendeu (motivo morador): resumo gravado, mas quem atendeu continua o morador', async () => {
+    const m = montar();
+    const id = await chamada(m, { estado: 'atendida', atendida_por_tipo: 'morador', atendida_por_id: 7, atendida_por_nome: 'Joaquim Pereira' });
+    await m.ctrl.fim(TOKEN, id, relatorio({ motivo_fim: 'morador' }));
+    expect(chamadaRow(m, id)).toMatchObject({ atendida_por_tipo: 'morador', atendida_por_nome: 'Joaquim Pereira' });
+    expect(chamadaRow(m, id).ia_resumo).not.toBeNull();
+  });
+});
+
+describe('portaria virtual — aviso proativo quando o morador responde', () => {
+  async function pedidoNaIa(m: M, o: Record<string, any> = {}) {
+    const id = await chamada(m, o);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    return { id, pedido: pedidosDa(m, id)[0].id as number };
+  }
+
+  it('autorizado e aberto → "O morador autorizou e o portão foi aberto..."', async () => {
+    const m = montar();
+    const { id, pedido } = await pedidoNaIa(m);
+    await m.pedidos.responder(pedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador autorizou e o portão foi aberto. Diga para a pessoa entrar e encerre.');
+  });
+
+  it('autorizado sem abrir (agente fora, sem DTMF) → "o portão não abriu"', async () => {
+    const m = montar();
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    const { id, pedido } = await pedidoNaIa(m);
+    await m.pedidos.responder(pedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(
+      id,
+      'O morador autorizou, mas o portão não abriu. Peça para tentar o leitor ou aguardar o morador.',
+    );
+  });
+
+  it('negado com mensagem leva a mensagem; sem mensagem, só a negativa', async () => {
+    const m = montar();
+    const a = await pedidoNaIa(m);
+    await m.pedidos.responder(a.pedido, 7, 'negar', 'Volte mais tarde');
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenLastCalledWith(a.id, 'O morador não autorizou. Mensagem do morador: Volte mais tarde');
+    const b = await pedidoNaIa(m);
+    await m.pedidos.responder(b.pedido, 8, 'negar');
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenLastCalledWith(b.id, 'O morador não autorizou.');
+  });
+
+  it('autorizado com mensagem também leva a mensagem', async () => {
+    const m = montar();
+    const { id, pedido } = await pedidoNaIa(m);
+    await m.pedidos.responder(pedido, 7, 'autorizar', 'Já desço');
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(
+      id,
+      'O morador autorizou e o portão foi aberto. Mensagem do morador: Já desço. Diga para a pessoa entrar e encerre.',
+    );
+  });
+
+  it('expirado → "O pedido expirou sem resposta."', async () => {
+    const m = montar();
+    const { id, pedido } = await pedidoNaIa(m, { created_at: new Date(AGORA - 16 * 60_000) });
+    await expect(m.pedidos.responder(pedido, 7, 'autorizar')).rejects.toMatchObject({ status: 409 });
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O pedido expirou sem resposta.');
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('o agente ainda abrindo (aviso recusado) → tenta de novo uma vez', async () => {
+    const m = montar();
+    m.voz.avisoIa.mockResolvedValueOnce(false);
+    const { id, pedido } = await pedidoNaIa(m);
+    await m.pedidos.responder(pedido, 7, 'negar');
+    await m.esperar();
+    expect(m.voz.avisoIa).toHaveBeenCalledTimes(2);
+    expect(m.voz.avisoIa).toHaveBeenLastCalledWith(id, 'O morador não autorizou.');
+  });
+
+  it('chamada que não está mais com a IA (a central pediu, o morador atendeu) → sem aviso', async () => {
+    const m = montar();
+    const { id, pedido } = await pedidoNaIa(m);
+    Object.assign(chamadaRow(m, id), { estado: 'atendida', atendida_por_tipo: 'morador' });
+    await m.pedidos.responder(pedido, 7, 'negar');
+    await m.esperar();
+    expect(m.voz.avisoIa).not.toHaveBeenCalled();
+  });
+});
+
+describe('portaria virtual — Review Focus 1 e 2', () => {
+  it('nenhuma rota ia aciona o portão', async () => {
+    const m = montar();
+    const abrir = jest.spyOn(m.acoes, 'abrir');
+    const abrirPorPedido = jest.spyOn(m.acoes, 'abrirPorPedido');
+    for (const criar of [() => chamada(m), () => portaria(m)]) {
+      const id = await criar();
+      for (const fn of Object.values(rotas(m, TOKEN, id))) await chamar(fn).catch(() => undefined);
+      await m.esperar();
+    }
+    expect(abrir).not.toHaveBeenCalled();
+    expect(abrirPorPedido).not.toHaveBeenCalled();
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+    expect(m.facial.registrarAberturaExterna).not.toHaveBeenCalled();
+    expect(m.voz.dtmf).not.toHaveBeenCalled();
+    expect(m.tabelas['interfone_Chamadas'].every((c: any) => !c.porta_aberta_em)).toBe(true);
+  });
+
+  it('nenhuma resposta leva nome, telefone ou e-mail do morador (Joaquim Pereira), nem depois de ele responder', async () => {
+    const m = montar();
+    const respostas: unknown[] = [];
+    const id = await portaria(m);
+    const r = rotas(m, TOKEN, id);
+    respostas.push(await r.contexto(), await r.unidade(), await r.esperado(), await r.pedido(), await r.situacao(), await r.chamar());
+    await m.esperar();
+    // O Joaquim atende o pedido (o nome dele fica gravado no pedido) e a IA consulta de novo.
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'negar', 'Volte mais tarde');
+    await m.esperar();
+    respostas.push(await r.situacao(), await r.pergunta(), await r.alerta(), await r.fim());
+    // facial_unidade da unidade dele também.
+    const id2 = await chamada(m, { motivo_portaria: 'recusou' });
+    const r2 = rotas(m, TOKEN, id2);
+    respostas.push(await r2.contexto(), await r2.unidade(), await r2.esperado(), await r2.situacao());
+    expect(pedidosDa(m, id)[0].respondido_por_nome).toBe('Joaquim Pereira');
+    for (const resp of respostas) {
+      const json = JSON.stringify(resp);
+      for (const dado of DADOS_DO_MORADOR) expect({ json, dado, vazou: json.toLowerCase().includes(dado.toLowerCase()) }).toMatchObject({ vazou: false });
+    }
+    // O que a IA recebeu como aviso também não tem o nome dele.
+    for (const [, texto] of m.voz.avisoIa.mock.calls as any[]) {
+      for (const dado of DADOS_DO_MORADOR) expect(String(texto)).not.toContain(dado);
+    }
+  });
+});

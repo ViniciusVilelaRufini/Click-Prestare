@@ -1,0 +1,98 @@
+import { Body, Controller, Get, Header, Headers, HttpCode, Param, ParseIntPipe, Post } from '@nestjs/common';
+import { SkipThrottle } from '@nestjs/throttler';
+import { Public } from '../auth/public.decorator';
+import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
+import { InterfoneIaService } from './interfone-ia.service';
+import type { FimIaEntrada, PedidoIaEntrada } from './interfone-ia.service';
+import { assertVozToken } from './voz-token.util';
+
+/**
+ * Ferramentas da portaria virtual: o agente de IA do serviço de voz → API, sobre a chamada que ele
+ * atende. Sem JWT: autenticadas pelo `x-voz-token` (VOZ_INTERNAL_TOKEN, falha fechado), conferido
+ * antes de qualquer consulta. Sem throttle de usuário (os limites por chamada ficam no agente e no
+ * pedido) e sem auditoria automática (o registro é a própria chamada). `no-store` em todas.
+ *
+ * Toda rota menos `fim` exige a chamada em `ia` de condomínio liberado (409 `fora_da_ia`). Nenhuma
+ * abre portão e nenhuma resposta leva dado de morador (InterfoneIaService).
+ */
+@Public()
+@SkipThrottle({ short: true, medium: true })
+@SkipAudit()
+@Controller('interno/interfone/chamadas/:id/ia')
+export class InterfoneIaInternoController {
+  constructor(private readonly ia: InterfoneIaService) {}
+
+  @Header('Cache-Control', 'no-store')
+  @Get('contexto')
+  contexto(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number) {
+    assertVozToken(token);
+    return this.ia.contexto(id);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Post('unidade')
+  @HttpCode(200)
+  unidade(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: { texto?: unknown }) {
+    assertVozToken(token);
+    return this.ia.unidade(id, body?.texto);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Post('esperado')
+  @HttpCode(200)
+  esperado(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: { nome?: unknown }) {
+    assertVozToken(token);
+    return this.ia.esperado(id, body?.nome);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Post('pedido')
+  @HttpCode(200)
+  pedido(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: PedidoIaEntrada) {
+    assertVozToken(token);
+    return this.ia.pedido(id, body);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Get('pedido')
+  situacao(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number) {
+    assertVozToken(token);
+    return this.ia.situacao(id);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Post('chamar')
+  @HttpCode(200)
+  chamar(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number) {
+    assertVozToken(token);
+    return this.ia.chamar(id);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Post('pergunta')
+  @HttpCode(200)
+  pergunta(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: { pergunta?: unknown }) {
+    assertVozToken(token);
+    return this.ia.pergunta(id, body?.pergunta);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Post('alerta')
+  @HttpCode(200)
+  alerta(
+    @Headers('x-voz-token') token: string | undefined,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { motivo?: unknown; urgente?: unknown },
+  ) {
+    assertVozToken(token);
+    return this.ia.alerta(id, body);
+  }
+
+  @Header('Cache-Control', 'no-store')
+  @Post('fim')
+  @HttpCode(200)
+  fim(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: FimIaEntrada) {
+    assertVozToken(token);
+    return this.ia.fim(id, body);
+  }
+}

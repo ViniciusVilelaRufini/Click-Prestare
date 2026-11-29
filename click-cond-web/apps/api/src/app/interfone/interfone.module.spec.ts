@@ -13,6 +13,11 @@ import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfoneService } from './interfone.service';
 import { InterfoneFotoService } from './interfone-foto.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
+import { InterfoneCadastroService } from './interfone-cadastro.service';
+import { InterfoneIaService } from './interfone-ia.service';
+import { VozControleClient } from './voz-controle.client';
+import { VisitantesModule } from '../visitantes/visitantes.module';
+import { VisitantesService } from '../visitantes/visitantes.service';
 @Global()
 @Module({ providers: [
   { provide: PrismaService, useValue: {} }, { provide: NotificationsService, useValue: {} }, { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
@@ -21,8 +26,15 @@ import { InterfonePedidosService } from './interfone-pedidos.service';
 class G {}
 @Module({ providers: [{ provide: FacialService, useValue: { x: 1 } }, { provide: AgentBridgeService, useValue: { y: 1 } }], exports: [FacialService, AgentBridgeService] })
 class FakeFacial {}
+@Module({ providers: [{ provide: VisitantesService, useValue: { create: 1 } }], exports: [VisitantesService] })
+class FakeVisitantes {}
 it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)', async () => {
-  const m = await Test.createTestingModule({ imports: [G, InterfoneModule] }).overrideModule(FacialModule).useModule(FakeFacial).compile();
+  const m = await Test.createTestingModule({ imports: [G, InterfoneModule] })
+    .overrideModule(FacialModule)
+    .useModule(FakeFacial)
+    .overrideModule(VisitantesModule)
+    .useModule(FakeVisitantes)
+    .compile();
   const s: any = m.get(InterfoneAcoesService);
   expect(s.facial).toEqual({ x: 1 });
   expect(s.auditoria).toBeDefined();
@@ -32,4 +44,11 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   const pedidos: any = m.get(InterfonePedidosService);
   expect(pedidos.acoes).toBe(s);
   expect(pedidos.push).toBeDefined();
+  // Portaria virtual: o pedido avisa a IA (voz) e cadastra o visitante ao autorizar (VisitantesService).
+  expect(pedidos.voz).toBeInstanceOf(VozControleClient);
+  expect(pedidos.cadastro).toBeInstanceOf(InterfoneCadastroService);
+  expect((pedidos.cadastro as any).visitantes).toEqual({ create: 1 });
+  const ia: any = m.get(InterfoneIaService);
+  expect(ia.pedidos).toBe(pedidos);
+  expect(ia.nucleo).toBe(m.get(InterfoneService));
 });

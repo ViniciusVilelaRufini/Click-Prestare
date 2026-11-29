@@ -37,6 +37,13 @@ export interface DadosPedidoPush {
   tipo: string;
   /** Link assinado da foto do visitante; null sem foto. */
   foto_url: string | null;
+  /**
+   * Portaria virtual: autorizar também cadastra o visitante até 23:59 (o app avisa antes de o morador
+   * autorizar), com o documento e a empresa que o visitante disse. Só vai aos moradores da unidade.
+   */
+  cadastrar?: boolean;
+  documento?: string | null;
+  empresa?: string | null;
 }
 
 const TITULO_PEDIDO: Record<string, string> = {
@@ -179,6 +186,26 @@ export class InterfonePushService {
   }
 
   /**
+   * Usuários que o pedido do portão alcançaria com a tela de Autorizar/Negar (Android ou iPhone com
+   * interfone_versao >= INTERFONE_VERSAO_PEDIDO), sem mandar nada. A portaria virtual não cria pedido
+   * que ninguém consegue responder (o app antigo só recebe "Atualize o app"). Nunca lança.
+   */
+  async podemReceberPedido(idsUsuarios: number[]): Promise<number[]> {
+    try {
+      const alvos = await this.aparelhos(idsUsuarios, true);
+      const ok = new Set<number>();
+      for (const a of alvos) {
+        const plataforma = (a.plataforma ?? '').toLowerCase();
+        if ((a.interfone_versao ?? 0) < INTERFONE_VERSAO_PEDIDO) continue;
+        if (plataforma === 'android' || plataforma === 'ios') ok.add(a.id_user);
+      }
+      return [...ok].sort((x, y) => x - y);
+    } catch {
+      return [];
+    }
+  }
+
+  /**
    * Para o toque nos outros aparelhos (atendida em outro lugar, visitante
    * desligou). Android: dados `interfone_fim`. iPhone: nada — o app consulta o
    * estado enquanto toca (outro VoIP push abriria OUTRA ligação no CallKit).
@@ -225,6 +252,10 @@ export class InterfonePushService {
         motivo: dados.motivo ?? '',
         tipo: dados.tipo ?? '',
         foto_url: dados.foto_url ?? '',
+        // Dados do FCM são texto: 'true' | 'false'.
+        cadastrar: dados.cadastrar === true ? 'true' : 'false',
+        documento: dados.documento ?? '',
+        empresa: dados.empresa ?? '',
       };
       const titulo = TITULO_PEDIDO[dados.tipo] ?? TITULO_PEDIDO['outro'];
       const texto = `${dados.nome} pede para entrar${dados.motivo ? ` (${dados.motivo})` : ''}. Toque para responder.`;

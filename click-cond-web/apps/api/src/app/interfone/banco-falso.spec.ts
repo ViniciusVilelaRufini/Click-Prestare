@@ -34,6 +34,11 @@ const RELACOES: Record<string, Record<string, Rel>> = {
   },
   visitas: {
     pessoa: { modelo: 'pessoas', local: 'id_pessoa', remoto: 'id', muitos: false },
+    apartamento: { modelo: 'apartamentos', local: 'id_apartamento', remoto: 'id', muitos: false },
+    criadoPor: { modelo: 'users', local: 'user', remoto: 'id', muitos: false },
+  },
+  pessoas: {
+    visitas: { modelo: 'visitas', local: 'id', remoto: 'id_pessoa', muitos: true },
   },
   guarita_Alertas: {
     condominio: { modelo: 'condominios', local: 'id_condominio', remoto: 'id', muitos: false },
@@ -71,8 +76,15 @@ const PADROES: Record<string, Row> = {
     pedido_aberto_em: null,
     ia_iniciada_em: null,
     ia_chamando_em: null,
+    ia_resumo: null,
+    ia_transcricao: null,
+    ia_classificacao: null,
+    ia_metricas: null,
   },
   interfone_Monitores: { ativo: 1 },
+  // Defaults do schema que o cadastro da visita (VisitasService.criarVisita) não preenche.
+  visitas: { bloqueado: 0, data_entrada: null, data_saida: null, auth_status: null, auth_respondido_em: null, auth_respondido_por: null },
+  pessoas: { bloqueado: 0, face_id: null },
   guarita_Alertas: { visto_em: null, visto_por: null, dados: null },
   interfone_Pedidos: {
     motivo: null,

@@ -1,0 +1,82 @@
+import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
+import { diaPermitido, diaSemanaBrt } from '../facial/escolha-visita.util';
+import { horaBrasiliaHHMM } from './interfone.service';
+
+/**
+ * Quem a unidade espera hoje: convites liberados e entregas. Usado pelo contexto do operador da
+ * central (nomes e horários) e pela portaria virtual (`ia/esperado`, que só diz se bate — nunca
+ * devolve nomes nem horários).
+ */
+export interface EsperadoHoje {
+  nome: string;
+  /** HH:MM (Brasília) do início da visita ou da previsão da entrega; null sem hora no dia. */
+  horario: string | null;
+  tipo: 'convite' | 'entrega';
+}
+
+/** Entrega ainda por acontecer (delivery_atendimentos.status). */
+export const STATUS_ENTREGA_ESPERADA = ['AGENDADA', 'CHEGOU', 'AGUARDANDO_AUTORIZACAO'];
+export const ESPERADOS_MAX = 20;
+
+/** O pedaço do Prisma que a consulta usa (o PrismaService real ou o banco falso dos testes). */
+type PrismaEsperados = {
+  visitas: { findMany(a: unknown): Promise<any[]> };
+  visitantes: { findMany(a: unknown): Promise<any[]> };
+  deliveryAtendimentos: { findMany(a: unknown): Promise<any[]> };
+};
+
+/**
+ * Convites (Visitas e o cadastro antigo de Visitantes) e entregas de hoje para a unidade. Convite
+ * só liberado (pendente, negado ou revogado não entra) e, se recorrente, só no dia da semana de
+ * hoje (Brasília).
+ */
+export async function esperadosHoje(prisma: PrismaEsperados, idApartamento: number, agoraMs: number): Promise<EsperadoHoje[]> {
+  const { inicio, fim } = intervaloHojeBrasilia(new Date(agoraMs));
+  const hoje = { diaSemana: diaSemanaBrt(agoraMs) };
+  const janela = {
+    bloqueado: 0,
+    liberado: 1,
+    data_saida: null,
+    OR: [
+      { data_hora_inicio: { gte: inicio, lte: fim } },
+      { data_hora_inicio: { lte: fim }, data_hora_termino: { gte: inicio } },
+    ],
+  };
+  const [visitas, antigos, entregas] = await Promise.all([
+    prisma.visitas.findMany({
+      where: { id_apartamento: idApartamento, ...janela },
+      select: { data_hora_inicio: true, dias_semana: true, pessoa: { select: { nome: true } } },
+      take: ESPERADOS_MAX,
+    }),
+    prisma.visitantes.findMany({
+      where: { id_apartamento: idApartamento, ...janela },
+      select: { nome: true, data_hora_inicio: true, dias_semana: true },
+      take: ESPERADOS_MAX,
+    }),
+    prisma.deliveryAtendimentos.findMany({
+      where: {
+        id_apartamento: idApartamento,
+        status: { in: STATUS_ENTREGA_ESPERADA },
+        OR: [{ previsao_em: { gte: inicio, lte: fim } }, { previsao_em: null, created_at: { gte: inicio, lte: fim } }],
+      },
+      select: { estabelecimento: true, previsao_em: true },
+      take: ESPERADOS_MAX,
+    }),
+  ]);
+  // Hora só quando cai no dia (visita de vários dias que começou antes: sem hora).
+  const hora = (d: Date | null | undefined) => (d && d >= inicio && d <= fim ? horaBrasiliaHHMM(d) : null);
+  const lista: EsperadoHoje[] = [
+    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const })),
+    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const })),
+    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const })),
+  ].filter((x) => x.nome);
+  lista.sort((a, b) => {
+    if (a.horario !== b.horario) {
+      if (a.horario === null) return 1;
+      if (b.horario === null) return -1;
+      return a.horario < b.horario ? -1 : 1;
+    }
+    return a.nome.localeCompare(b.nome, 'pt-BR');
+  });
+  return lista.slice(0, ESPERADOS_MAX).map((x) => ({ ...x, nome: x.nome.slice(0, 120) }));
+}

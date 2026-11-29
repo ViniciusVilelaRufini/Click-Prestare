@@ -6,7 +6,9 @@ import { criarBancoFalso } from './banco-falso.spec';
 /**
  * Pedido do portão (portaria autônoma): a central (ou a IA) pede, o morador da unidade autoriza ou
  * nega pelo app. Autorizar abre o portão do facial da chamada UMA vez, só dentro da janela (chamada
- * ativa ou encerrada há até 5 min), só para morador da unidade. Não cria visitante nem libera PIN.
+ * ativa ou encerrada há até 5 min), só para morador da unidade. O pedido da central não cria
+ * visitante nem libera PIN; o da IA (`cadastrar = 1`) também cadastra a visita até 23:59
+ * (InterfoneCadastroService — ver interfone-cadastro.spec.ts).
  */
 
 // 2026-11-27 14:05 em Brasília.
@@ -65,7 +67,12 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
     pedido: jest.fn(async (_id: number, ids: number[]) => ({ ids, alcance: { apps: 2, antigos: 1 } })),
     pedidoFim: jest.fn(async () => undefined),
   };
-  const voz = { portaria: jest.fn(async () => true), dtmf: jest.fn(async () => true), encerrar: jest.fn(async () => true) };
+  const voz = {
+    portaria: jest.fn(async () => true),
+    dtmf: jest.fn(async () => true),
+    encerrar: jest.fn(async () => true),
+    avisoIa: jest.fn(async () => true),
+  };
   const realtime = {
     porteirosOnline: jest.fn(async () => false),
     centralOnline: jest.fn(async () => true),
@@ -84,11 +91,22 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
   nucleo.dormir = async () => undefined;
   const acoes = new InterfoneAcoesService(banco.prisma, nucleo, push as any, voz as any, facial as any, auditoria as any, storage as any);
   acoes.agora = () => relogio.t;
-  const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any);
+  // O cadastro da visita (Pessoas + Visitas) tem spec própria; aqui só conta quando é pedido.
+  const cadastro = { cadastrarDoPedido: jest.fn(async () => null) };
+  const pedidos = new InterfonePedidosService(
+    banco.prisma,
+    nucleo,
+    acoes,
+    push as any,
+    realtime as any,
+    storage as any,
+    voz as any,
+    cadastro as any,
+  );
   pedidos.agora = () => relogio.t;
   const esperar = () => nucleo.ociosos();
   comoDateTime0(banco.prisma);
-  return { ...banco, push, voz, realtime, facial, storage, auditoria, nucleo, acoes, pedidos, relogio, esperar };
+  return { ...banco, push, voz, realtime, facial, storage, auditoria, cadastro, nucleo, acoes, pedidos, relogio, esperar };
 }
 
 /**
@@ -193,6 +211,9 @@ describe('pedido do portão — criar', () => {
       motivo: 'Entrega de móveis',
       tipo: 'entrega',
       foto_url: 'interfone/fotos/1.jpg?assinada=1',
+      cadastrar: false,
+      documento: null,
+      empresa: null,
     });
     const evento = { ...r, id_chamada: idChamada, id_condominio: 1 };
     expect(m.realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:pedido', evento);
@@ -250,7 +271,7 @@ describe('pedido do portão — criar', () => {
     expect(m.push.pedido).not.toHaveBeenCalled();
   });
 
-  it('pedido da IA guarda documento, empresa e cadastrar; nada disso sai no resumo nem no push', async () => {
+  it('pedido da IA guarda documento, empresa e cadastrar; só os moradores da unidade veem (push e GET do app), nunca as salas', async () => {
     const m = montar();
     const idChamada = await chamada(m);
     const r = await m.pedidos.criar(
@@ -265,12 +286,38 @@ describe('pedido do portão — criar', () => {
       cadastrar: 1,
       id_visita: null,
     });
-    // O cadastro (Pessoas/Visitas) só acontece ao autorizar (Task 6): criar não cria nada.
+    // O cadastro (Pessoas/Visitas) só acontece ao autorizar: criar não cria nada.
     expect(m.tabelas['pessoas']).toHaveLength(0);
     expect(m.tabelas['visitas']).toHaveLength(0);
-    for (const saida of [r, m.push.pedido.mock.calls, m.realtime.emitirPortaria.mock.calls, m.realtime.emitirCentral.mock.calls]) {
-      expect(JSON.stringify(saida)).not.toContain('12.345');
+    // O morador precisa saber, antes de autorizar, que autorizar também cadastra o visitante.
+    expect(m.push.pedido).toHaveBeenCalledWith(
+      r.id,
+      [7, 8],
+      expect.objectContaining({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' }),
+    );
+    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' });
+    // Resposta do morador (app) também traz; a central, o console e a IA não.
+    const resposta = await m.pedidos.responder(r.id, 7, 'negar');
+    expect(resposta).toMatchObject({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' });
+    await m.esperar();
+    for (const saida of [
+      r,
+      m.realtime.emitirPortaria.mock.calls,
+      m.realtime.emitirCentral.mock.calls,
+      await m.pedidos.ultimoDaChamada(idChamada),
+      await m.pedidos.situacaoParaIa(idChamada),
+    ]) {
+      const json = JSON.stringify(saida);
+      expect(json).not.toContain('12.345');
+      expect(json).not.toContain('Mercado');
+      expect(json).not.toContain('cadastrar');
     }
+  });
+
+  it('pedido da central: o app vê cadastrar false, sem documento nem empresa', async () => {
+    const m = montar();
+    const r = await m.pedidos.criar(entrada(await chamada(m)));
+    await expect(m.pedidos.paraApp(r.id, 8)).resolves.toMatchObject({ cadastrar: false, documento: null, empresa: null });
   });
 
   it('sem documento, empresa e cadastrar (o pedido da central): null, null e 0; longos são cortados; lixo vira null', async () => {
@@ -568,7 +615,7 @@ describe('pedido do portão — responder', () => {
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, expect.anything());
   });
 
-  it('pedido não cria registro em Pessoas/Visitas nem libera PIN', async () => {
+  it('pedido da central (cadastrar = 0) não cria registro em Pessoas/Visitas nem libera PIN', async () => {
     const m = montar();
     const idChamada = await chamada(m);
     const a = await m.pedidos.criar(entrada(idChamada));
@@ -577,6 +624,7 @@ describe('pedido do portão — responder', () => {
     const b = await m.pedidos.criar(entrada(idOutra));
     await m.pedidos.responder(b.id, 8, 'negar', 'Já desço');
     await m.esperar();
+    expect(m.cadastro.cadastrarDoPedido).not.toHaveBeenCalled();
     for (const modelo of ['pessoas', 'visitas', 'visitantes', 'deliveryAtendimentos', 'facial_Devices', 'apartamentos_Users', 'users', 'moradores']) {
       for (const op of ['create', 'update', 'updateMany', 'delete', 'deleteMany']) {
         expect({ modelo, op, n: m.prisma[modelo][op].mock.calls.length }).toEqual({ modelo, op, n: 0 });
@@ -592,12 +640,45 @@ describe('pedido do portão — responder', () => {
   });
 });
 
+describe('pedido do portão — cadastro da visita (decisão do dono de 28/11)', () => {
+  it('pedido da IA (cadastrar = 1): autorizar pede o cadastro uma vez, depois de abrir; negar e expirar não pedem', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const a = await m.pedidos.criar(entrada(idChamada, { origem: 'ia', cadastrar: true }));
+    await m.pedidos.responder(a.id, 7, 'autorizar');
+    await expect(m.pedidos.responder(a.id, 8, 'autorizar')).rejects.toMatchObject({ status: 409 });
+    await m.esperar();
+    expect(m.cadastro.cadastrarDoPedido).toHaveBeenCalledTimes(1);
+    expect(m.cadastro.cadastrarDoPedido).toHaveBeenCalledWith(a.id);
+    expect(m.facial.abrirDispositivoInterno.mock.invocationCallOrder[0]).toBeLessThan(m.cadastro.cadastrarDoPedido.mock.invocationCallOrder[0]);
+
+    const b = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', cadastrar: true }));
+    await m.pedidos.responder(b.id, 7, 'negar');
+    const idVelha = await chamada(m);
+    const c = await m.pedidos.criar(entrada(idVelha, { origem: 'ia', cadastrar: true }));
+    encerrar(m, idVelha);
+    m.relogio.t = AGORA + 6 * MIN;
+    await expect(m.pedidos.responder(c.id, 7, 'autorizar')).rejects.toMatchObject({ status: 409 });
+    await m.esperar();
+    expect(m.cadastro.cadastrarDoPedido).toHaveBeenCalledTimes(1);
+  });
+
+  it('o cadastro que falha não muda a resposta do morador', async () => {
+    const m = montar();
+    m.cadastro.cadastrarDoPedido.mockRejectedValueOnce(new Error('banco fora'));
+    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', cadastrar: true }));
+    await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: true });
+    await m.esperar();
+  });
+});
+
 describe('pedido do portão — consultas', () => {
   it('GET do app: morador da unidade vê o resumo; outro → 403; inexistente → 404', async () => {
     const m = montar();
     const p = await m.pedidos.criar(entrada(await chamada(m)));
     const { alcance: _alcance, ...semAlcance } = p;
-    await expect(m.pedidos.paraApp(p.id, 8)).resolves.toEqual(semAlcance);
+    // O app vê também se autorizar cadastra o visitante (pedido da central: não).
+    await expect(m.pedidos.paraApp(p.id, 8)).resolves.toEqual({ ...semAlcance, cadastrar: false, documento: null, empresa: null });
     await expect(m.pedidos.paraApp(p.id, 9)).rejects.toMatchObject({ status: 403 });
     await expect(m.pedidos.paraApp(999, 7)).rejects.toMatchObject({ status: 404 });
   });

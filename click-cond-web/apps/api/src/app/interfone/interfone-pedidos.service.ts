@@ -17,6 +17,8 @@ import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService, PEDIDO_JANELA_MS, PEDIDO_TETO_MS, chamadaNaJanelaDoPedido, segundoCheio } from './interfone-acoes.service';
 import { InterfonePushService } from './interfone-push.service';
+import { VozControleClient } from './voz-controle.client';
+import { InterfoneCadastroService } from './interfone-cadastro.service';
 
 export type DecisaoPedido = 'autorizar' | 'negar';
 const DECISOES: readonly string[] = ['autorizar', 'negar'];
@@ -41,6 +43,34 @@ const EMPRESA_MAX = 120;
 
 export type EstadoPedido = 'pendente' | 'autorizado' | 'negado' | 'expirado';
 
+/** O pedido como a portaria virtual vê (`ia/pedido`): sem quem respondeu, sem alcance. */
+export interface SituacaoPedidoIa {
+  estado: 'nenhum' | EstadoPedido;
+  mensagem: string | null;
+  portao_aberto: boolean;
+  /** O visitante foi cadastrado (Pessoas + Visitas até 23:59) quando o morador autorizou. */
+  cadastrado: boolean;
+}
+
+/** Espera antes de repetir o aviso à IA que o serviço de voz recusou (agente ainda abrindo). */
+const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
+
+/**
+ * Aviso `[sistema]` para a IA quando o morador responde (ou o pedido expira). Nada do morador além
+ * da mensagem que ele escreveu para quem está no portão.
+ */
+export function textoAvisoIa(r: { estado: string; portao_aberto: boolean; mensagem: string | null }): string | null {
+  const msg = r.mensagem ? `Mensagem do morador: ${r.mensagem}` : '';
+  if (r.estado === 'autorizado') {
+    return r.portao_aberto
+      ? `O morador autorizou e o portão foi aberto.${msg ? ` ${msg}.` : ''} Diga para a pessoa entrar e encerre.`
+      : `O morador autorizou, mas o portão não abriu.${msg ? ` ${msg}.` : ''} Peça para tentar o leitor ou aguardar o morador.`;
+  }
+  if (r.estado === 'negado') return `O morador não autorizou.${msg ? ` ${msg}` : ''}`;
+  if (r.estado === 'expirado') return 'O pedido expirou sem resposta.';
+  return msg || null;
+}
+
 /** O pedido como o app do morador, o console e a central o veem. */
 export interface PedidoResumo {
   id: number;
@@ -59,6 +89,13 @@ export interface PedidoResumo {
    * que só receberam "Atualize o app"). Null até o push sair.
    */
   alcance?: { apps: number; antigos: number } | null;
+  /**
+   * Só no app do morador da unidade (nunca nas salas nem na IA): autorizar também cadastra o
+   * visitante até 23:59 (pedido da portaria virtual), com o documento e a empresa que ele disse.
+   */
+  cadastrar?: boolean;
+  documento?: string | null;
+  empresa?: string | null;
 }
 
 export interface EntradaPedido {
@@ -99,6 +136,10 @@ type LinhaPedido = {
   respondido_em: Date | null;
   alcance_apps?: number | null;
   alcance_antigos?: number | null;
+  cadastrar?: number | null;
+  id_visita?: number | null;
+  documento?: string | null;
+  empresa?: string | null;
 };
 
 function conflito(motivo: string, message: string): ConflictException {
@@ -163,8 +204,12 @@ function normalizarMensagem(m: unknown): string | null {
  * - "uma vez": a troca `pendente → autorizado|negado` é condicional (updateMany com o estado no
  *   where); só quem a ganhou segue, e só então o portão é aberto (InterfoneAcoesService.abrirPorPedido).
  *
- * Não cria visitante (Pessoas/Visitas/Visitantes), não libera PIN nem rosto: abre o portão do facial
- * da chamada e pronto.
+ * Pedido da central (`cadastrar = 0`): não cria visitante (Pessoas/Visitas/Visitantes), não libera
+ * PIN nem rosto — abre o portão do facial da chamada e pronto. Pedido da portaria virtual
+ * (`cadastrar = 1`, decisão do dono de 28/11): autorizar também cadastra o visitante na unidade até
+ * 23:59 (InterfoneCadastroService, em segundo plano, depois de abrir; uma vez só, porque só quem
+ * ganhou a troca chega lá). Negar/expirar não cria nada. Com a chamada ainda na IA, a resposta vira
+ * um aviso `[sistema]` para ela (`voz.avisoIa`), sem dado do morador.
  */
 @Injectable()
 export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
@@ -184,6 +229,8 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     private readonly push: InterfonePushService,
     @Optional() private readonly realtime?: RealtimeGateway,
     @Optional() private readonly storage?: StorageService,
+    @Optional() private readonly voz?: VozControleClient,
+    @Optional() private readonly cadastro?: InterfoneCadastroService,
   ) {}
 
   onModuleInit() {
@@ -293,6 +340,10 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         motivo: e.motivo,
         tipo: e.tipo,
         foto_url: await this.assinar(foto),
+        // O morador sabe, antes de autorizar, que autorizar também cadastra (só ele recebe isto).
+        cadastrar: e.cadastrar,
+        documento: e.documento,
+        empresa: e.empresa,
       });
       // O console e a central veem quantos aparelhos têm a tela do pedido (e quantos só o aviso).
       await this.prisma.interfone_Pedidos.updateMany({
@@ -387,6 +438,11 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         // A autorização fica gravada; o operador vê "autorizado" sem portão aberto e pode abrir.
         this.logger.warn(`Interfone: pedido ${p.id} autorizado, abrir falhou: ${e?.message ?? e}`);
       }
+      // Portaria virtual: o visitante fica cadastrado até 23:59 (sem atrasar a resposta ao morador).
+      const cadastro = this.cadastro;
+      if (p.cadastrar === 1 && cadastro) {
+        this.nucleo.emSegundoPlano(`cadastro da visita do pedido ${p.id}`, () => cadastro.cadastrarDoPedido(p.id));
+      }
     }
     return this.depoisDaResposta(p.id, idUser, central);
   }
@@ -397,7 +453,19 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     if (!p) throw new NotFoundException('Pedido não encontrado.');
     await this.acoes.assertVinculo(idUser, p.id_apartamento);
     await this.acoes.assertModulo(p.id_condominio);
-    return this.resumo(p, p.chamada);
+    return this.resumoApp(p, p.chamada);
+  }
+
+  /** Portaria virtual (`ia/pedido`): o último pedido da chamada sem quem respondeu e sem alcance. */
+  async situacaoParaIa(idChamada: number): Promise<SituacaoPedidoIa> {
+    const p = await this.prisma.interfone_Pedidos.findFirst({
+      where: { id_chamada: idChamada },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      include: INCLUDE_PEDIDO,
+    });
+    if (!p) return { estado: 'nenhum', mensagem: null, portao_aberto: false, cadastrado: false };
+    const r = this.resumo(p, p.chamada);
+    return { estado: r.estado, mensagem: r.mensagem, portao_aberto: r.portao_aberto, cadastrado: p.id_visita != null };
   }
 
   /** Último pedido da chamada (contexto da central), com só o primeiro nome de quem respondeu. */
@@ -454,17 +522,29 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Relê o pedido, avisa o console/central e fecha a tela nos outros celulares da unidade
-   * (`idUser = 0`: em todos). Devolve o resumo do app.
+   * (`idUser = 0`: em todos). Chamada ainda na portaria virtual: avisa a IA (em segundo plano, com
+   * uma nova tentativa se o serviço de voz recusar — o agente pode estar abrindo). Devolve o resumo do app.
    */
   private async depoisDaResposta(idPedido: number, idUser: number, central: boolean): Promise<PedidoResumo> {
     const p = await this.carregar(idPedido);
     if (!p) throw new NotFoundException('Pedido não encontrado.');
-    const resumo = this.resumo(p, p.chamada);
+    const resumo = this.resumoApp(p, p.chamada);
     this.emitir(p, central, this.resumoSala(p, p.chamada));
     this.nucleo.emSegundoPlano(`fim do pedido ${p.id}`, async () => {
       const outros = (await this.nucleo.moradoresDaUnidade(p.id_apartamento)).filter((u) => u !== idUser);
       if (outros.length) await this.push.pedidoFim(p.id, outros);
     });
+    const voz = this.voz;
+    const texto = textoAvisoIa(resumo);
+    if (voz && texto && p.chamada?.estado === 'ia') {
+      this.nucleo.emSegundoPlano(`aviso à IA do pedido ${p.id}`, async () => {
+        if (await voz.avisoIa(p.id_chamada, texto)) return;
+        await this.nucleo.dormir(AVISO_IA_NOVA_TENTATIVA_MS);
+        if (!(await voz.avisoIa(p.id_chamada, texto))) {
+          this.logger.warn(`Interfone: aviso do pedido ${p.id} não chegou à IA da chamada ${p.id_chamada}.`);
+        }
+      });
+    }
     return resumo;
   }
 
@@ -493,6 +573,11 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       respondido_em: p.respondido_em ? p.respondido_em.toISOString() : null,
       portao_aberto: portaoAberto,
     };
+  }
+
+  /** App do morador da unidade: o resumo e, do pedido da portaria virtual, se cadastra, o documento e a empresa. */
+  private resumoApp(p: LinhaPedido, c: ChamadaDoPedido | null | undefined): PedidoResumo {
+    return { ...this.resumo(p, c), cadastrar: p.cadastrar === 1, documento: p.documento ?? null, empresa: p.empresa ?? null };
   }
 
   /** Console e central: só o primeiro nome de quem respondeu (LGPD, como no contexto) e o alcance do push. */
