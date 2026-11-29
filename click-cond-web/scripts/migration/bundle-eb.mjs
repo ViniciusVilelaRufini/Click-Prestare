@@ -69,6 +69,7 @@ async function bundle() {
       "@anthropic-ai/sdk": "1.3.0",
       "@aws-sdk/client-bedrock-runtime": "^3.1161.0",
       "@aws-sdk/client-marketplace-metering": "^3.1161.0",
+      "@aws-sdk/client-rekognition": "^3.1161.0",
       "@aws-sdk/client-s3": "^3.1048.0",
       "@aws-sdk/client-ssm": "^3.1161.0",
       "@aws-sdk/credential-providers": "^3.1161.0",
