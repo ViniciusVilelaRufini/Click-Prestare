@@ -777,6 +777,16 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     }
   });
 
+  it('bancada 29/11 tarde: o nome dito vira nome próprio no pedido (visita e entregador)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: '  nisio   villela ruffini ', tipo: 'visita', consentimento_rosto: false });
+    expect(pedidosDa(m, id)[0].nome_falado).toBe('Nisio Villela Ruffini');
+    const id2 = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id2, { nome: 'MARCOS DA SILVA', tipo: 'entrega', empresa: 'iFood' });
+    expect(pedidosDa(m, id2)[0].nome_falado).toBe('Marcos da Silva');
+  });
+
   it('leva 3, R4: empresa e motivo da entrega ouvidos errado voltam ao nome conhecido ("happy" → Rappi)', async () => {
     const m = montar();
     const id = await chamada(m);

@@ -367,6 +367,18 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
       expect(m.tabelas['acessos_Facial'].find((a: any) => a.id === 999)).toMatchObject({ id_pessoa: null, nome_pessoa: 'Interfone Bloco A · Apto 106' });
     });
 
+    it('bancada 29/11 tarde: pedido já gravado em minúsculas → Pessoa nova, auditoria e evento com o nome próprio', async () => {
+      const m = montar();
+      portaoGravaEvento(m);
+      const { idPedido } = await pedidoDaIa(m, { nome: 'nisio  villela ruffini', documento: null });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ nome: 'Nisio Villela Ruffini', doc_identificacao: null })]);
+      const doPedido = m.tabelas['acessos_Facial'].find((a: any) => a.face_id === `interfone:pedido:${idPedido}`);
+      expect(doPedido).toMatchObject({ id_pessoa: m.tabelas['pessoas'][0].id, nome_pessoa: 'Nisio Villela Ruffini' });
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ descricao: expect.stringContaining('Visitante "Nisio Villela Ruffini" cadastrado') }));
+    });
+
     it('convite de hoje reaproveitado: entrada marcada e o evento com a Pessoa do convite (nome do cadastro)', async () => {
       const convite = {
         id: 1000072,

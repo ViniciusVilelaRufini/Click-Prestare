@@ -10,7 +10,7 @@ import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { nomeParecidoComBloqueado, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { documentoParecido, documentoQueIdentifica } from './documento-falado';
 import { ehFotoDeRosto } from './foto-rosto';
@@ -130,7 +130,8 @@ export class InterfoneCadastroService {
       return null;
     }
     const agora = this.agora();
-    const nome = p.nome_falado.trim();
+    // Pedidos gravados antes do nome próprio no pedido (bancada 29/11 tarde) vêm em minúsculas.
+    const nome = nomeProprio(p.nome_falado);
     // Rosto ao facial (bancada 29/11): o consentimento E uma foto aprovada pela conferência do rosto
     // (tirar_foto). A da chamada é a mais nova (tirar_foto depois do pedido); o snapshot do começo
     // da chamada nunca vale. Sem foto aprovada: cadastro sem foto e sem sync, como sem consentimento.
@@ -289,7 +290,7 @@ export class InterfoneCadastroService {
     respondido_por_id: number | null;
     respondido_por_nome: string | null;
   }): Promise<boolean> {
-    const nome = p.nome_falado.trim();
+    const nome = nomeProprio(p.nome_falado);
     if (!(await this.semelhancaComBloqueado(p.id_condominio, nome, p.documento))) return false;
     this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — visitante bloqueado no condomínio.`);
     const apto = await this.prisma.apartamentos.findUnique({ where: { id: p.id_apartamento }, select: { apto: true, bloco: true } });

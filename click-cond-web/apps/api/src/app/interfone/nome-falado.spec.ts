@@ -1,4 +1,4 @@
-import { chaveDoNome, nomeParecidoComBloqueado, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { chaveDoNome, nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
 
 /**
  * Nome dito à portaria virtual × nome do cadastro. A IA transcreve o que ouviu ("ruffini" com dois
@@ -103,5 +103,25 @@ describe('nome falado', () => {
     ]) {
       expect({ dito, bloqueado, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, bloqueado, r: false });
     }
+  });
+});
+
+describe('nomeProprio (bancada 29/11 tarde: o pedido saía "nisio villela ruffini")', () => {
+  it('title-case pt-BR, preservando acentos e colapsando espaços', () => {
+    expect(nomeProprio('nisio villela ruffini')).toBe('Nisio Villela Ruffini');
+    expect(nomeProprio('  JOÃO   PEREIRA  ')).toBe('João Pereira');
+    expect(nomeProprio('ÉRICA ÁVILA ÚRSULA')).toBe('Érica Ávila Úrsula');
+    expect(nomeProprio('vinícius')).toBe('Vinícius');
+  });
+  it('partículas de/da/do/das/dos/e minúsculas fora da 1ª palavra', () => {
+    expect(nomeProprio('maria DE fátima DOS santos e silva')).toBe('Maria de Fátima dos Santos e Silva');
+    expect(nomeProprio('da silva')).toBe('Da Silva');
+    expect(nomeProprio('carlos DA costa das neves do prado')).toBe('Carlos da Costa das Neves do Prado');
+  });
+  it('hífen e apóstrofo: cada parte com maiúscula', () => {
+    expect(nomeProprio("ana-paula d'ávila")).toBe("Ana-Paula D'Ávila");
+  });
+  it('vazio continua vazio', () => {
+    expect(nomeProprio('   ')).toBe('');
   });
 });

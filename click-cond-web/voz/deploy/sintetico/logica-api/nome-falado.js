@@ -103,3 +103,23 @@ function comKC(palavras) {
 export function nomeParecidoComBloqueado(dito, bloqueado) {
     return palavrasBatem(comKC(palavrasDoNome(dito)), comKC(palavrasDoNome(bloqueado)));
 }
+/**
+ * Nome como nome próprio (bancada 29/11 tarde: o pedido e a Pessoa nova saíam "nisio villela
+ * ruffini"): cada palavra com a primeira letra maiúscula (também depois de hífen ou apóstrofo), o
+ * resto minúsculo, acentos preservados, espaços colapsados. As partículas de/da/do/das/dos/e ficam
+ * minúsculas fora da primeira palavra.
+ */
+export function nomeProprio(texto) {
+    return String(texto ?? '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .split(' ')
+        .filter(Boolean)
+        .map((palavra, i) => {
+        const baixa = palavra.toLocaleLowerCase('pt-BR');
+        if (i > 0 && PARTICULAS.has(baixa))
+            return baixa;
+        return baixa.replace(/(^|[-'’])(\p{L})/gu, (_, sep, letra) => sep + letra.toLocaleUpperCase('pt-BR'));
+    })
+        .join(' ');
+}

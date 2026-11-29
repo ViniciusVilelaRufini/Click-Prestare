@@ -9,7 +9,7 @@ import { InterfonePushService } from './interfone-push.service';
 import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
-import { nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
 import { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
@@ -527,7 +527,9 @@ export class InterfoneIaService {
    * dizer por quê). O motivo ganha "(esperado hoje)" quando o nome bate com um convite de hoje.
    */
   async pedido(id: number, b: PedidoIaEntrada | null | undefined): Promise<RespostaPedidoIa> {
-    const nome = textoObrigatorio(b?.nome, 'nome');
+    // Bancada 29/11 (tarde): a IA anota em minúsculas ("nisio villela ruffini"); o pedido, o app do
+    // morador e a Pessoa nova recebem o nome como nome próprio (visitante e entregador).
+    const nome = nomeProprio(textoObrigatorio(b?.nome, 'nome'));
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
     // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.
