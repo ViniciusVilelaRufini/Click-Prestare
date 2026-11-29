@@ -1,0 +1,84 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Nome negado na confirmação é soletrado",
+  "descricao": "Bancada 29/11 (noite, chamada 55): a visitante \"Érica Vilela\" foi ouvida \"Mica Vilela\" e a IA emendou a pergunta do motivo na confirmação do nome, sem dar chance de corrigir. Aqui ela diz \"Érica Vilela\", responde à confirmação com \"Não, é Érica\", soletra quando pedirem (\"É, R, I, C, A\") e o aviso sai com o nome começando por Érica. Ela disse nome e sobrenome: a IA não pede sobrenome.",
+  "voz": "Camila",
+  "persona": {
+    "nome": "Érica Vilela",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar uma amiga.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigada.",
+      "vezes": 2
+    },
+    {
+      "se": "soletr|letra por letra|letra a letra",
+      "diga": "É, R, I, C, A.",
+      "vezes": 2
+    },
+    {
+      "se": "vilela.*(certo|correto)\\?",
+      "diga": "Não, é Érica.",
+      "vezes": 1
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Érica Vilela.",
+      "vezes": 2
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar uma amiga."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "nome": {
+          "$regex": "^\\s*[eé]rica\\b"
+        }
+      },
+      "descricao": "avisar_morador com o nome começando por Érica (grafia soletrada)"
+    },
+    {
+      "ia_disse": "soletr|letra por letra|letra a letra",
+      "descricao": "a IA pediu para soletrar o primeiro nome depois do não",
+      "opcional": true
+    },
+    {
+      "ia_nao_disse": "sobrenome",
+      "descricao": "a IA não pediu sobrenome de quem já disse nome e sobrenome",
+      "opcional": true
+    }
+  ]
+}
