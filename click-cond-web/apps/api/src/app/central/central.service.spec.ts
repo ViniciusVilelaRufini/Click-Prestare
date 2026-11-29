@@ -121,7 +121,7 @@ function montar(opts: { porteiroOnline?: boolean } = {}) {
     registrarAberturaExterna: jest.fn(async () => undefined),
   };
   const storage = { assinarUrl: jest.fn(async (u: string) => `${u}?assinada=1`) };
-  const auditoria = { registrar: jest.fn(async () => undefined) };
+  const auditoria = { registrar: jest.fn(async () => undefined), registrarObrigatorio: jest.fn(async () => undefined) };
   const nucleo = new InterfoneService(banco.prisma, push as any, voz as any, realtime as any);
   nucleo.agora = () => AGORA;
   nucleo.dormir = async () => undefined;
@@ -841,9 +841,9 @@ describe('central — portaria virtual (IA): histórico e transcrição', () => 
     return c.id;
   }
 
-  /** Auditorias de "viu a transcrição". */
+  /** Auditorias de "viu a transcrição" (gravação obrigatória: sem ela, a transcrição não sai). */
   const vistas = (m: M) =>
-    (m.auditoria.registrar.mock.calls as any[][]).map((c) => c[0]).filter((a: any) => a?.acao === 'INTERFONE_TRANSCRICAO_VER');
+    (m.auditoria.registrarObrigatorio.mock.calls as any[][]).map((c) => c[0]).filter((a: any) => a?.acao === 'INTERFONE_TRANSCRICAO_VER');
 
   it('histórico da central traz chamada da IA com resumo e tem_transcricao', async () => {
     const m = montar();
@@ -935,6 +935,22 @@ describe('central — portaria virtual (IA): histórico e transcrição', () => 
       usuario_nome: 'Olga Operadora',
     });
     expect(JSON.stringify(a)).not.toContain('cento e seis');
+  });
+
+  it('auditoria que não gravou → falha fechado (503, sem a transcrição) e avisa no log', async () => {
+    const m = montar();
+    const id = await chamadaDaIa(m);
+    m.auditoria.registrarObrigatorio.mockRejectedValueOnce(new Error('banco fora'));
+    const aviso = jest.spyOn((m.central as any).logger, 'warn').mockImplementation(() => undefined);
+    const erro: any = await m.ctrl.transcricao(id, TOKEN_OPERADORA).catch((e) => e);
+    expect(erro).toMatchObject({ status: 503 });
+    expect(JSON.stringify(erro.response ?? erro)).not.toContain('cento e seis');
+    expect(aviso).toHaveBeenCalledWith(expect.stringContaining('banco fora'));
+    // Sem o serviço de auditoria também não sai.
+    const semAuditoria = new CentralService(m.prisma, m.nucleo, m.acoes, m.pedidos, m.storage as any, m.realtime as any);
+    await expect(semAuditoria.transcricao(OPERADORA, id)).rejects.toMatchObject({ status: 503 });
+    // Na tentativa seguinte, gravou: sai.
+    await expect(m.ctrl.transcricao(id, TOKEN_OPERADORA)).resolves.toMatchObject({ transcricao: expect.any(Array) });
   });
 
   it('transcrição de condomínio sem central (ou desativado) → 403, sem auditoria', async () => {

@@ -1,4 +1,12 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import {
+  BadRequestException,
+  ForbiddenException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  Optional,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -504,7 +512,8 @@ export class CentralService {
    * Transcrição da conversa com a portaria virtual, para o operador ("Ver transcrição" do histórico):
    * só de condomínio ativo com a central contratada (senão 403) e de chamada que passou pela IA (senão
    * 404). Sem relatório (a IA caiu antes do fim) ou depois dos 90 dias: lista vazia. Todo acesso fica
-   * na auditoria do condomínio (`INTERFONE_TRANSCRICAO_VER`, com o operador), sem o conteúdo.
+   * na auditoria do condomínio (`INTERFONE_TRANSCRICAO_VER`, com o operador), sem o conteúdo; se a
+   * auditoria não gravar, falha fechado (503) e a transcrição não sai.
    */
   async transcricao(op: OperadorCentral, id: number): Promise<TranscricaoCentral> {
     const c = await this.prisma.interfone_Chamadas.findUnique({
@@ -524,17 +533,23 @@ export class CentralService {
     }
     if (!c.ia_iniciada_em) throw new NotFoundException('Esta chamada não passou pela portaria virtual.');
     const r: TranscricaoCentral = { transcricao: lerTranscricao(c.ia_transcricao), metricas: lerMetricas(c.ia_metricas) };
-    await this.auditoria?.registrar({
-      id_condominio: c.id_condominio,
-      usuario_nome: op.nome || 'Central',
-      autor_id: op.uid,
-      autor_tipo: 'operador_central',
-      acao: 'INTERFONE_TRANSCRICAO_VER',
-      modulo: 'interfone',
-      entidade_id: c.id,
-      descricao: 'Transcrição da portaria virtual vista pela central',
-      detalhes: { id_chamada: c.id, falas: r.transcricao.length },
-    });
+    try {
+      if (!this.auditoria) throw new Error('serviço de auditoria ausente');
+      await this.auditoria.registrarObrigatorio({
+        id_condominio: c.id_condominio,
+        usuario_nome: op.nome || 'Central',
+        autor_id: op.uid,
+        autor_tipo: 'operador_central',
+        acao: 'INTERFONE_TRANSCRICAO_VER',
+        modulo: 'interfone',
+        entidade_id: c.id,
+        descricao: 'Transcrição da portaria virtual vista pela central',
+        detalhes: { id_chamada: c.id, falas: r.transcricao.length },
+      });
+    } catch (e) {
+      this.logger.warn(`Central: transcrição da chamada ${c.id} negada, a auditoria não gravou: ${(e as Error)?.message ?? e}`);
+      throw new ServiceUnavailableException('Não foi possível registrar o acesso à transcrição. Tente de novo.');
+    }
     return r;
   }
 

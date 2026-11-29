@@ -111,8 +111,6 @@ export interface ItemHistorico {
   /** URL do bucket; o ArquivosPrivadosInterceptor assina na saída HTTP. */
   foto_url: string | null;
   porta_aberta: boolean;
-  /** Resumo da conversa com a portaria virtual (IA); null sem IA ou depois dos 90 dias. O app atual ignora. */
-  ia_resumo: string | null;
 }
 
 /** Item da lista de chamadas do console (hoje ou um dia anterior). */
@@ -122,6 +120,8 @@ export type ItemConsole = ItemHistorico & {
   /** Para ligar de volta; null quando a unidade foi apagada ou a chamada não tem unidade. */
   id_apartamento: number | null;
   porta_aberta_por_nome: string | null;
+  /** Resumo da conversa com a portaria virtual (IA); null sem IA ou depois dos 90 dias. Só no console (LGPD: o app não leva). */
+  ia_resumo: string | null;
 };
 
 function conflito(motivo: string, message: string): ConflictException {
@@ -620,6 +620,7 @@ export class InterfoneAcoesService {
         unidade: unidadeDaChamada(c),
         id_apartamento: c.id_apartamento ?? null,
         porta_aberta_por_nome: c.porta_aberta_por_nome ?? null,
+        ia_resumo: c.ia_resumo ?? null,
       })),
     );
   }
@@ -682,7 +683,6 @@ export class InterfoneAcoesService {
     atendida_por_nome: string | null;
     foto: string | null;
     porta_aberta_em: Date | null;
-    ia_resumo?: string | null;
   }): Promise<ItemHistorico> {
     return {
       id: c.id,
@@ -692,7 +692,6 @@ export class InterfoneAcoesService {
       atendida_por_nome: c.atendida_por_nome ?? null,
       foto_url: await this.assinar(c.foto),
       porta_aberta: !!c.porta_aberta_em,
-      ia_resumo: c.ia_resumo ?? null,
     };
   }
 

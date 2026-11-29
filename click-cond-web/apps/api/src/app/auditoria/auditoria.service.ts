@@ -95,44 +95,56 @@ export class AuditoriaService {
    */
   async registrar(data: RegistrarAuditoriaDto): Promise<void> {
     try {
-      const ctx = requestContext.getStore();
-      const rawIp = data.ip || ctx?.ip || null;
-      const resolvedIp = rawIp ? normalizeIp(rawIp) : null;
-
-      const user = ctx?.reqRef?.deref()?.user;
-      const explicito = data.autor_id !== undefined || data.autor_tipo !== undefined;
-      const autor = explicito
-        ? { autor_id: data.autor_id ?? null, autor_tipo: data.autor_tipo ?? null }
-        : autorDoToken(user);
-
-      let usuarioNome = data.usuario_nome;
-      let usuarioEmail = data.usuario_email;
-      if (user && !data.manterNome) {
-        const doToken = identidadeDoToken(user);
-        if (doToken.nome && nomeGenerico(usuarioNome)) usuarioNome = doToken.nome;
-        // E-mail do token só quando o nome gravado é o de quem está logado (nome específico de
-        // outra pessoa, ex.: o visitante, não leva o e-mail do porteiro).
-        if (!usuarioEmail && doToken.email && usuarioNome === doToken.nome) usuarioEmail = doToken.email;
-      }
-
-      await this.prisma.auditLog.create({
-        data: {
-          id_condominio: data.id_condominio,
-          usuario_nome: cortar(usuarioNome || 'Sistema', LIMITES_AUDITORIA.usuario_nome) as string,
-          usuario_email: cortar(usuarioEmail, LIMITES_AUDITORIA.usuario_email),
-          autor_id: autor.autor_id,
-          autor_tipo: autor.autor_tipo,
-          acao: cortar(data.acao, LIMITES_AUDITORIA.acao) as string,
-          modulo: cortar(data.modulo, LIMITES_AUDITORIA.modulo) as string,
-          entidade_id: data.entidade_id ?? null,
-          descricao: cortar(data.descricao ?? '', LIMITES_AUDITORIA.descricao) as string,
-          detalhes: data.detalhes ? serializarDetalhes(redigirSegredos(data.detalhes)) : null,
-          ip: cortar(resolvedIp || null, LIMITES_AUDITORIA.ip),
-        },
-      });
+      await this.gravar(data);
     } catch (e: any) {
       // Nunca bloquear o fluxo principal por falha de auditoria — mas alertar.
       this.logger.error(`AUDITORIA_FALHA modulo=${data?.modulo} acao=${data?.acao}: ${e?.message ?? e}`);
     }
+  }
+
+  /**
+   * Como `registrar`, mas a falha propaga: para o acesso que só pode acontecer registrado (LGPD,
+   * ex.: ver a transcrição da portaria virtual). Quem chama falha fechado.
+   */
+  registrarObrigatorio(data: RegistrarAuditoriaDto): Promise<void> {
+    return this.gravar(data);
+  }
+
+  private async gravar(data: RegistrarAuditoriaDto): Promise<void> {
+    const ctx = requestContext.getStore();
+    const rawIp = data.ip || ctx?.ip || null;
+    const resolvedIp = rawIp ? normalizeIp(rawIp) : null;
+
+    const user = ctx?.reqRef?.deref()?.user;
+    const explicito = data.autor_id !== undefined || data.autor_tipo !== undefined;
+    const autor = explicito
+      ? { autor_id: data.autor_id ?? null, autor_tipo: data.autor_tipo ?? null }
+      : autorDoToken(user);
+
+    let usuarioNome = data.usuario_nome;
+    let usuarioEmail = data.usuario_email;
+    if (user && !data.manterNome) {
+      const doToken = identidadeDoToken(user);
+      if (doToken.nome && nomeGenerico(usuarioNome)) usuarioNome = doToken.nome;
+      // E-mail do token só quando o nome gravado é o de quem está logado (nome específico de
+      // outra pessoa, ex.: o visitante, não leva o e-mail do porteiro).
+      if (!usuarioEmail && doToken.email && usuarioNome === doToken.nome) usuarioEmail = doToken.email;
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        id_condominio: data.id_condominio,
+        usuario_nome: cortar(usuarioNome || 'Sistema', LIMITES_AUDITORIA.usuario_nome) as string,
+        usuario_email: cortar(usuarioEmail, LIMITES_AUDITORIA.usuario_email),
+        autor_id: autor.autor_id,
+        autor_tipo: autor.autor_tipo,
+        acao: cortar(data.acao, LIMITES_AUDITORIA.acao) as string,
+        modulo: cortar(data.modulo, LIMITES_AUDITORIA.modulo) as string,
+        entidade_id: data.entidade_id ?? null,
+        descricao: cortar(data.descricao ?? '', LIMITES_AUDITORIA.descricao) as string,
+        detalhes: data.detalhes ? serializarDetalhes(redigirSegredos(data.detalhes)) : null,
+        ip: cortar(resolvedIp || null, LIMITES_AUDITORIA.ip),
+      },
+    });
   }
 }
