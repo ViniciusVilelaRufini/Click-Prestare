@@ -60,7 +60,8 @@ export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date }
  *
  * Identidade (revisão da Task 6): o documento foi DITO à IA, não conferido.
  * - A Pessoa do condomínio com esse documento só é usada se o nome falado também bater (primeiro e
- *   último nome); senão o cadastro é feito sem documento (outra Pessoa).
+ *   último nome); senão o cadastro é feito numa Pessoa nova.
+ * - Pessoa nova nasce SEM documento (revisão final, I1): o dito fica só no pedido.
  * - Pessoa existente nunca tem nome nem foto reescritos a partir da portaria virtual.
  * - Visita aberta e vigente agora dessa Pessoa na unidade (o pedreiro da semana): é ela — nada novo
  *   é criado e nenhuma outra visita é revogada (nunca há `desativarOutrosCodigos` aqui).
@@ -124,14 +125,11 @@ export class InterfoneCadastroService {
     if (await this.recusar(p)) return null;
 
     // Documento falado: só identifica quando o nome também bate com o do cadastro.
-    let documento = documentoDoPedido(p.documento);
+    const documento = documentoDoPedido(p.documento);
     let pessoa = documento
       ? await this.prisma.pessoas.findFirst({ where: { id_condominio: p.id_condominio, doc_identificacao: documento } })
       : null;
-    if (pessoa && !nomesBatem(pessoa.nome, nome)) {
-      pessoa = null;
-      documento = null;
-    }
+    if (pessoa && !nomesBatem(pessoa.nome, nome)) pessoa = null;
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada) — só se
     // ela não tiver nenhuma visita aberta: senão o rosto de quem está no portão passaria a valer
     // nas visitas dela (de qualquer unidade). Nesse caso cadastra sem foto e sem rosto novo.
@@ -159,7 +157,7 @@ export class InterfoneCadastroService {
 
     const { inicio, fim } = janelaAteOFimDoDia(agora);
     const servico = p.tipo === 'servico';
-    pessoa ??= await this.pessoaNova(p.id_condominio, nome, documento, servico, p.foto ?? p.chamada?.foto ?? null);
+    pessoa ??= await this.pessoaNova(p.id_condominio, nome, servico, p.foto ?? p.chamada?.foto ?? null);
     const visita: any = await this.visitas.criarVisita(
       {
         id_condominio: p.id_condominio,
@@ -247,30 +245,22 @@ export class InterfoneCadastroService {
   }
 
   /**
-   * Pessoa nova da portaria virtual. Outra criação com o mesmo documento ganhou a corrida
-   * (`uq_pes_cond_doc`)? Usa a dela como está se o nome bate, senão cria sem documento — nunca
-   * reescreve nome nem foto de quem acabou de ser criado.
+   * Pessoa nova da portaria virtual: SEMPRE sem documento (revisão final, I1). O documento foi dito,
+   * não conferido — gravado aqui, o próximo cadastro desse CPF pelo app (PessoasService.obterOuCriar)
+   * acharia esta Pessoa, com o rosto de quem estava no portão. Ele fica só em Interfone_Pedidos.documento
+   * (o morador vê no app) e na auditoria.
    */
-  private async pessoaNova(idCondominio: number, nome: string, documento: string | null, servico: boolean, fotoChamada: string | null) {
+  private async pessoaNova(idCondominio: number, nome: string, servico: boolean, fotoChamada: string | null) {
     const foto = await this.subirFoto(fotoChamada);
-    const criar = (doc: string | null) =>
-      this.prisma.pessoas.create({
-        data: {
-          id_condominio: idCondominio,
-          nome,
-          doc_identificacao: doc,
-          foto_pessoa: foto,
-          tipo_pessoa: servico ? 'prestador' : 'visitante',
-        },
-      });
-    try {
-      return await criar(documento);
-    } catch (e: any) {
-      if (e?.code !== 'P2002' || !documento) throw e;
-      const outra = await this.prisma.pessoas.findFirst({ where: { id_condominio: idCondominio, doc_identificacao: documento } });
-      if (outra && nomesBatem(outra.nome, nome) && outra.bloqueado !== 1) return outra;
-      return criar(null);
-    }
+    return this.prisma.pessoas.create({
+      data: {
+        id_condominio: idCondominio,
+        nome,
+        doc_identificacao: null,
+        foto_pessoa: foto,
+        tipo_pessoa: servico ? 'prestador' : 'visitante',
+      },
+    });
   }
 
   /** Rosto no facial pelo sync de sempre. */

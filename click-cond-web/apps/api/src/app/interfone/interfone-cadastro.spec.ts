@@ -163,10 +163,12 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(pessoa).toMatchObject({
       id_condominio: 1,
       nome: 'Carlos Eduardo Souza',
-      doc_identificacao: 'MG12345678',
+      // I1: o documento foi DITO, não conferido — a Pessoa nova nasce sem ele (fica só no pedido).
+      doc_identificacao: null,
       tipo_pessoa: 'visitante',
       foto_pessoa: FOTO_VISITANTE,
     });
+    expect(pedidoRow(m, idPedido).documento).toBe('MG-12.345.678');
     expect(visita).toMatchObject({
       id_pessoa: pessoa.id,
       id_condominio: 1,
@@ -525,19 +527,22 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
   });
 
-  it('corrida: outra criação da mesma Pessoa (mesmo documento) ganha — ela é usada como está, sem reescrever nome nem foto', async () => {
+  it('X diz o CPF de Y (sem Pessoa com ele): a Pessoa nova de X nasce sem documento; depois cadastrar Y pelo app não acha a Pessoa de X', async () => {
     const m = montar();
-    const original = m.prisma.pessoas.create.getMockImplementation();
-    m.prisma.pessoas.create.mockImplementationOnce(async () => {
-      m.tabelas['pessoas'].push({ id: 77, id_condominio: 1, nome: 'Carlos E. Souza', doc_identificacao: 'MG12345678', foto_pessoa: 'https://arquivos.exemplo/visitantes/outra.jpg', bloqueado: 0, face_id: null });
-      throw Object.assign(new Error('Unique constraint'), { code: 'P2002' });
-    });
-    const { idPedido } = await pedidoDaIa(m);
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Xavier Rocha', documento: '529.982.247-25' });
     await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();
-    m.prisma.pessoas.create.mockImplementation(original);
-    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 77, nome: 'Carlos E. Souza', foto_pessoa: 'https://arquivos.exemplo/visitantes/outra.jpg' })]);
-    expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 77 })]);
+    expect(m.tabelas['pessoas']).toEqual([
+      expect.objectContaining({ nome: 'Xavier Rocha', doc_identificacao: null, foto_pessoa: FOTO_VISITANTE }),
+    ]);
+    // O documento dito fica só no pedido (o morador vê no app).
+    expect(pedidoRow(m, idPedido).documento).toBe('529.982.247-25');
+    const x = m.tabelas['pessoas'][0];
+    // Outro morador cadastra Y pelo app, só com nome e CPF: Pessoa nova, sem o rosto de X.
+    const y = await new PessoasService(m.prisma).obterOuCriar(1, { nome: 'Yara Souza', doc_identificacao: '52998224725' } as any);
+    expect(y.id).not.toBe(x.id);
+    expect(y).toMatchObject({ nome: 'Yara Souza', doc_identificacao: '52998224725', foto_pessoa: null });
+    expect(m.tabelas['pessoas'].find((p: any) => p.id === x.id)).toMatchObject({ nome: 'Xavier Rocha', doc_identificacao: null });
   });
 
   it('sem a migração Pessoas/Visitas ligada, não cadastra (nunca escreve no cadastro antigo)', async () => {
