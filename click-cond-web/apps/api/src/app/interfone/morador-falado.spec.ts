@@ -1,0 +1,51 @@
+import { acharUnidadeDoMorador } from './morador-falado';
+
+/**
+ * Bancada 29/11: "a maioria das entregas só tem o nome dos moradores". identificar_unidade aceita o
+ * nome do morador quando a pessoa não sabe a unidade. Só uma unidade possível conta; o resto é
+ * neutro (a IA pede bloco e apartamento, sem confirmar nem negar quem mora onde).
+ */
+describe('acharUnidadeDoMorador', () => {
+  const moradores = [
+    { idPessoa: 7, nome: 'Joaquim Pereira', idApartamento: 100 },
+    { idPessoa: 8, nome: 'Bruno Lima', idApartamento: 100 },
+    { idPessoa: 9, nome: 'Carla Souza Vieira', idApartamento: 200 },
+    { idPessoa: 10, nome: 'Ana Paula Ribeiro', idApartamento: 300 },
+    { idPessoa: 11, nome: 'Ana Costa', idApartamento: 400 },
+    // A mesma pessoa em duas unidades.
+    { idPessoa: 12, nome: 'Marcos Tavares', idApartamento: 500 },
+    { idPessoa: 12, nome: 'Marcos Tavares', idApartamento: 600 },
+  ];
+
+  it('nome e sobrenome de um morador → a unidade dele (tolerância do nome falado)', () => {
+    expect(acharUnidadeDoMorador('Joaquim Pereira', moradores)).toEqual({ tipo: 'unica', idApartamento: 100 });
+    expect(acharUnidadeDoMorador('joaquim pereyra', moradores)).toEqual({ tipo: 'unica', idApartamento: 100 });
+    expect(acharUnidadeDoMorador('Carla Vieira', moradores)).toEqual({ tipo: 'unica', idApartamento: 200 });
+    expect(acharUnidadeDoMorador('Carla Souza', moradores)).toEqual({ tipo: 'unica', idApartamento: 200 });
+  });
+
+  it('só o primeiro nome: vale se for único no condomínio', () => {
+    expect(acharUnidadeDoMorador('Bruno', moradores)).toEqual({ tipo: 'unica', idApartamento: 100 });
+    expect(acharUnidadeDoMorador('Ana', moradores)).toEqual({ tipo: 'nao' });
+  });
+
+  it('mais de uma unidade, ninguém, nome errado ou vazio → nao', () => {
+    expect(acharUnidadeDoMorador('Marcos Tavares', moradores)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Fernanda Lopes', moradores)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Joaquim Ferreira', moradores)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('', moradores)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('  de  ', moradores)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Joaquim Pereira', [])).toEqual({ tipo: 'nao' });
+  });
+
+  it('dois moradores com o mesmo nome em unidades diferentes → nao', () => {
+    const homonimos = [...moradores, { idPessoa: 13, nome: 'Bruno Lima', idApartamento: 700 }];
+    expect(acharUnidadeDoMorador('Bruno Lima', homonimos)).toEqual({ tipo: 'nao' });
+    expect(acharUnidadeDoMorador('Bruno', homonimos)).toEqual({ tipo: 'nao' });
+  });
+
+  it('dois moradores da mesma unidade batendo → a unidade', () => {
+    const casal = [...moradores, { idPessoa: 14, nome: 'Bruno Lima Filho', idApartamento: 100 }];
+    expect(acharUnidadeDoMorador('Bruno Lima', casal)).toEqual({ tipo: 'unica', idApartamento: 100 });
+  });
+});

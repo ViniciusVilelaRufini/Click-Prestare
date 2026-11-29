@@ -2,7 +2,7 @@ import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
-import { InterfoneIaService, limparResumo } from './interfone-ia.service';
+import { InterfoneIaService, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
 import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
@@ -402,6 +402,100 @@ describe('portaria virtual — identificar_unidade', () => {
     for (const texto of ['', '   ', 12, 'x'.repeat(201), undefined]) {
       await expect(chamar(() => m.ctrl.unidade(TOKEN, id, { texto } as any))).rejects.toMatchObject({ status: 400 });
     }
+  });
+});
+
+describe('portaria virtual — identificar_unidade pelo nome do morador (bancada 29/11)', () => {
+  /** Carla (A·201) e o Bruno com o nome completo no cadastro de morador. */
+  function comMaisMoradores(m: M) {
+    m.tabelas['users'].push({ id: 9, name: 'Carla Vieira', fcm_token: 'f9', interfone_receber: 1 });
+    m.tabelas['apartamentos_Users'].push({ id: 3, id_apto: 200, id_user: 9, vencimento: null });
+    m.tabelas['moradores'].push({ id: 2, id_user: 8, id_condominio: 1, nome: 'Bruno Henrique Lima' });
+  }
+
+  it('facial_portaria: nome e sobrenome de um morador → encontrada, sem revelar a unidade, e a chamada fica com ela', async () => {
+    const m = montar();
+    comMaisMoradores(m);
+    const id = await portaria(m);
+    const r = await m.ctrl.unidade(TOKEN, id, { nome_morador: 'joaquim pereyra' });
+    expect(r).toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME });
+    expect(JSON.stringify(r)).not.toMatch(/106|Bloco|Joaquim/i);
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    // O aviso vai para a unidade achada, como no caminho pela unidade.
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'José da Silva', tipo: 'entrega', empresa: 'iFood' })).resolves.toMatchObject({ ok: true });
+    expect(pedidosDa(m, id)[0]).toMatchObject({ id_apartamento: 100 });
+  });
+
+  it('o nome do cadastro de morador também vale; só o primeiro nome, se for único no condomínio', async () => {
+    const m = montar();
+    comMaisMoradores(m);
+    const id = await portaria(m);
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Bruno Henrique Lima' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME });
+    expect(chamadaRow(m, id).id_apartamento).toBe(200);
+  });
+
+  it('ninguém com o nome ou mais de uma unidade: a mesma resposta neutra (pedir bloco e apartamento) e nada gravado', async () => {
+    const m = montar();
+    comMaisMoradores(m);
+    // Outro Joaquim Pereira na B·106: o nome sozinho não decide.
+    m.tabelas['users'].push({ id: 10, name: 'Joaquim Pereira', fcm_token: null, interfone_receber: 1 });
+    m.tabelas['apartamentos_Users'].push({ id: 4, id_apto: 101, id_user: 10, vencimento: null });
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim' })).resolves.toEqual(neutra);
+    expect(chamadaRow(m, id).id_apartamento).toBeNull();
+    expect(ORIENTACAO_PEDIR_UNIDADE).toMatch(/bloco/i);
+  });
+
+  it('facial_unidade: só vale o morador da unidade discada (de outra → neutra, nada muda)', async () => {
+    const m = montar();
+    comMaisMoradores(m);
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await chamada(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Vieira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Bruno Lima' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME });
+  });
+
+  it('facial que só chama o bloco B não acha morador do bloco A; com pedido feito, a unidade não troca', async () => {
+    const m = montar({ blocosFacial: '["B"]' });
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE });
+
+    const m2 = montar();
+    comMaisMoradores(m2);
+    m2.ia.limites = { ...m2.ia.limites, unidade: 10 };
+    const id2 = await portaria(m2);
+    await m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco A 106' });
+    await m2.ctrl.pedido(TOKEN, id2, { nome: 'Carlos Souza', tipo: 'visita' });
+    await expect(m2.ctrl.unidade(TOKEN, id2, { nome_morador: 'Carla Vieira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE });
+    expect(chamadaRow(m2, id2).id_apartamento).toBe(100);
+  });
+
+  it('com texto e nome: a unidade dita vale; sem unidade reconhecida, o nome decide', async () => {
+    const m = montar();
+    comMaisMoradores(m);
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201', nome_morador: 'Joaquim Pereira' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 201' });
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'não sei', nome_morador: 'Joaquim Pereira' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+  });
+
+  it('sem texto nem nome, ou nome que não é texto → 400; o nome conta no limite da ferramenta', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    for (const corpo of [{}, { nome_morador: '' }, { nome_morador: 12 }, { nome_morador: 'x'.repeat(201) }]) {
+      await expect(chamar(() => m.ctrl.unidade(TOKEN, id, corpo as any))).rejects.toMatchObject({ status: 400 });
+    }
+    for (let i = 0; i < 3; i++) await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' });
+    await expect(chamar(() => m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' }))).rejects.toMatchObject({ status: 429 });
   });
 });
 

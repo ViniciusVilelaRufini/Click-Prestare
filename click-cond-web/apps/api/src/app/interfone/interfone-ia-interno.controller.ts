@@ -32,9 +32,9 @@ export class InterfoneIaInternoController {
   @Header('Cache-Control', 'no-store')
   @Post('unidade')
   @HttpCode(200)
-  unidade(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: { texto?: unknown }) {
+  unidade(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: { texto?: unknown; nome_morador?: unknown }) {
     assertVozToken(token);
-    return this.ia.unidade(id, body?.texto);
+    return this.ia.unidade(id, body?.texto, body?.nome_morador);
   }
 
   @Header('Cache-Control', 'no-store')

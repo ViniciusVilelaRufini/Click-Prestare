@@ -10,6 +10,8 @@ import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
 import { nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
+import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
 import { empresaFalada } from './empresa-falada';
@@ -34,7 +36,13 @@ export interface ContextoIa {
   instrucao_entregas: string | null;
 }
 
-export type RespostaUnidade = { encontrada: true; rotulo: string } | { encontrada: false; blocos?: string[] };
+export type RespostaUnidade =
+  | { encontrada: true; rotulo: string }
+  | { encontrada: false; blocos?: string[] }
+  | { encontrada: false; orientacao: string };
+
+export { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME };
+const MORADORES_LIDOS_MAX = 20000;
 export type RespostaEsperado = { esperado: 'convite' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade' };
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente' }
@@ -374,9 +382,16 @@ export class InterfoneIaService {
    * Procura a unidade dita entre as do condomínio que o facial chama. Ambíguo → os blocos (estrutura
    * do prédio). `facial_portaria`: grava a unidade na chamada (trocar só enquanto não houver pedido).
    * `facial_unidade`: a unidade é a discada — outra → `encontrada: false`. Nunca diz se há morador.
+   *
+   * `nomeMorador` (bancada 29/11, quem não sabe a unidade): sem texto, ou com um texto que não acha
+   * a unidade, procura os moradores dessas unidades pelo nome (acharUnidadeDoMorador). Uma unidade só
+   * → `encontrada: true` com o ROTULO_PELO_NOME (a unidade real fica na chamada, para o aviso e o
+   * chamar); senão → ORIENTACAO_PEDIR_UNIDADE, a mesma para "ninguém" e "mais de um".
    */
-  async unidade(id: number, texto: unknown): Promise<RespostaUnidade> {
-    const t = textoObrigatorio(texto, 'texto');
+  async unidade(id: number, texto: unknown, nomeMorador?: unknown): Promise<RespostaUnidade> {
+    const temNome = nomeMorador !== undefined && nomeMorador !== null;
+    const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
+    const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
     const c = await this.naIa(id);
     this.contar(c.id, 'unidade');
     const facial = c.id_facial
@@ -390,23 +405,59 @@ export class InterfoneIaService {
         take: UNIDADES_LIDAS_MAX,
       })
     ).filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
-    const r = acharUnidade(t, aptos);
-    if (r.tipo === 'nao') return { encontrada: false };
-    if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
-    const a = r.apto;
-    if (c.id_apartamento !== a.id) {
-      if (c.tipo !== 'facial_portaria') return { encontrada: false };
-      // Com pedido feito, a unidade da chamada fica (o pedido e o toque vão para ela).
-      if ((await this.prisma.interfone_Pedidos.count({ where: { id_chamada: c.id } })) > 0) {
-        return { encontrada: false };
+    if (t) {
+      const r = acharUnidade(t, aptos);
+      if (r.tipo === 'achou') {
+        const a = r.apto;
+        return (await this.fixarUnidade(c, a.id)) ? { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) } : { encontrada: false };
       }
-      const w = await this.prisma.interfone_Chamadas.updateMany({
-        where: { id: c.id, estado: 'ia', id_apartamento: c.id_apartamento ?? null },
-        data: { id_apartamento: a.id },
-      });
-      if (w.count !== 1) throw foraDaIa();
+      if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
     }
-    return { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) };
+    const neutra = { encontrada: false as const, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+    const achado = acharUnidadeDoMorador(nome ?? '', await this.moradoresDasUnidades(c.id_condominio, aptos.map((a) => a.id)));
+    if (achado.tipo !== 'unica') return neutra;
+    return (await this.fixarUnidade(c, achado.idApartamento)) ? { encontrada: true, rotulo: ROTULO_PELO_NOME } : neutra;
+  }
+
+  /**
+   * A chamada fica com a unidade `idApartamento`? Já é a dela → sim. `facial_unidade` (a discada) ou
+   * `facial_portaria` com pedido feito (o pedido e o toque vão para a atual) → não. Senão grava.
+   */
+  private async fixarUnidade(c: ChamadaCarregada, idApartamento: number): Promise<boolean> {
+    if (c.id_apartamento === idApartamento) return true;
+    if (c.tipo !== 'facial_portaria') return false;
+    if ((await this.prisma.interfone_Pedidos.count({ where: { id_chamada: c.id } })) > 0) return false;
+    const w = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'ia', id_apartamento: c.id_apartamento ?? null },
+      data: { id_apartamento: idApartamento },
+    });
+    if (w.count !== 1) throw foraDaIa();
+    return true;
+  }
+
+  /** Moradores vinculados às unidades (Apartamentos_Users), com o nome do usuário e o do cadastro de morador. */
+  private async moradoresDasUnidades(idCondominio: number, idsApartamento: number[]): Promise<MoradorDaUnidade[]> {
+    if (!idsApartamento.length) return [];
+    const vinculos = await this.prisma.apartamentos_Users.findMany({
+      where: { id_apto: { in: idsApartamento } },
+      select: { id_apto: true, id_user: true, user: { select: { name: true } } },
+      take: MORADORES_LIDOS_MAX,
+    });
+    const idsUser = [...new Set(vinculos.map((v) => v.id_user))];
+    const cadastros = idsUser.length
+      ? await this.prisma.moradores.findMany({ where: { id_user: { in: idsUser }, id_condominio: idCondominio }, select: { id_user: true, nome: true }, take: MORADORES_LIDOS_MAX })
+      : [];
+    const nomesDoUser = new Map<number, Set<string>>();
+    const juntar = (idUser: number, nome: string | null | undefined) => {
+      const n = (nome ?? '').trim();
+      if (!n) return;
+      const s = nomesDoUser.get(idUser) ?? new Set<string>();
+      s.add(n);
+      nomesDoUser.set(idUser, s);
+    };
+    for (const v of vinculos) juntar(v.id_user, v.user?.name);
+    for (const m of cadastros) juntar(m.id_user, m.nome);
+    return vinculos.flatMap((v) => [...(nomesDoUser.get(v.id_user) ?? [])].map((nome) => ({ idPessoa: v.id_user, nome, idApartamento: v.id_apto })));
   }
 
   // ─────────────────────────────────────────── esperados_hoje
