@@ -53,6 +53,8 @@ describe('CentralApi', () => {
     expect(http.expectOne((r) => r.url === '/api/central/condominios/1/unidades').request.params.get('busca')).toBe('a 10');
     api.historico('2026-11-28').subscribe();
     expect(http.expectOne((r) => r.url === '/api/central/historico').request.params.get('data')).toBe('2026-11-28');
+    api.transcricao(61).subscribe();
+    expect(http.expectOne('/api/central/chamadas/61/transcricao').request.method).toBe('GET');
     api.alertas(true).subscribe();
     expect(http.expectOne((r) => r.url === '/api/central/alertas').request.params.get('pendentes')).toBe('1');
     api.alertaVisto(7).subscribe();

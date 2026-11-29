@@ -30,6 +30,38 @@ export interface ChamadaCentral {
   criada_em: string;
 }
 
+/**
+ * Evento `interfone:ia` na sala da central: a chamada entrou na portaria virtual (a `/central` só acompanha;
+ * nesta entrega o operador não assume). O fim chega como `interfone:ia { id, fim: true, resumo }` (ia/fim) ou
+ * como `interfone:fim { id }` (encerrada), o que vier primeiro.
+ */
+export interface ChamadaIa extends ChamadaCentral {
+  /** ISO 8601: quando a IA assumiu a conversa. */
+  ia_iniciada_em: string;
+}
+
+export type ClassificacaoIa = 'normal' | 'suspeita' | 'urgente';
+
+/** Fala da conversa da portaria virtual (`t_s`: segundos desde o início da conversa). */
+export interface FalaIa {
+  papel: 'visitante' | 'ia' | 'sistema' | string;
+  texto: string;
+  t_s: number;
+}
+
+/** Métricas da conversa (cada valor pode faltar: null). */
+export interface MetricasIa {
+  duracao_s: number | null;
+  latencia_ms?: { p50: number | null; p90: number | null; max: number | null } | null;
+  custo_usd: number | null;
+}
+
+/** `GET central/chamadas/:id/transcricao` (acesso auditado na API). */
+export interface TranscricaoIa {
+  transcricao: FalaIa[];
+  metricas: MetricasIa | null;
+}
+
 export type EstadoPedido = 'pendente' | 'autorizado' | 'negado' | 'expirado';
 export type TipoPedido = 'visita' | 'entrega' | 'servico' | 'outro';
 
@@ -101,6 +133,13 @@ export interface ItemHistoricoCentral {
   id_condominio: number;
   condominio: string;
   portao: string | null;
+  /** A chamada passou pela portaria virtual (IA), com ou sem relatório. Ausente só na API antiga. */
+  passou_pela_ia?: boolean;
+  /** Portaria virtual: resumo da conversa (apagado depois de 90 dias). */
+  ia_resumo?: string | null;
+  ia_classificacao?: ClassificacaoIa | string | null;
+  /** Há transcrição guardada (o texto vem só pelo `GET .../transcricao`, auditado). */
+  tem_transcricao?: boolean;
 }
 
 export interface AlertaCentral {
@@ -191,6 +230,11 @@ export class CentralApi {
 
   historico(data: string): Observable<ItemHistoricoCentral[]> {
     return this.get<ItemHistoricoCentral[]>('historico', { data });
+  }
+
+  /** Falas e métricas da conversa da portaria virtual. A API audita cada leitura com o operador. */
+  transcricao(id: number): Observable<TranscricaoIa> {
+    return this.get<TranscricaoIa>(`chamadas/${id}/transcricao`);
   }
 
   alertas(pendentes = true): Observable<AlertaCentral[]> {

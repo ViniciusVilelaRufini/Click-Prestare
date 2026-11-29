@@ -15,8 +15,8 @@ const CONEXAO_ESTAVEL_MS = 30_000;
  * Tempo real da Central: socket próprio com o `central_token` (o servidor põe o operador na sala `central`).
  * Separado do RealtimeService do porteiro: as duas sessões podem estar abertas no mesmo navegador.
  *
- * Eventos: `interfone:chamada`, `interfone:fim`, `interfone:pedido`, `alerta:novo` (e `connect`, a cada
- * reconexão — o store recarrega a fila). O token é lido a cada (re)conexão; token com `trocar_senha` o servidor
+ * Eventos: `interfone:chamada`, `interfone:fim`, `interfone:ia` (chamada na portaria virtual: início e fim),
+ * `interfone:pedido`, `alerta:novo` (e `connect`, a cada reconexão — o store recarrega a fila). O token é lido a cada (re)conexão; token com `trocar_senha` o servidor
  * recusa, então a troca de senha (tokenRenovado$) reconecta o mesmo socket com o token novo, mantendo os ouvintes.
  *
  * Servidor derrubou o socket (`io server disconnect`: sessão revogada, ou a reconferência não pôde conferir): o

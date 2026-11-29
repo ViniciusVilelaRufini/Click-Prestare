@@ -62,10 +62,15 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
       for (const acao of [
         'ENTREGA', 'ONLINE', 'OFFLINE', 'FANTASMAS_REMOVIDOS', 'DISPOSITIVO_IP_CORRIGIDO',
         'DISPOSITIVO_MAC_ATUALIZADO', 'DEACTIVATE', 'REACTIVATE', 'EXECUTE', 'EXPORT', 'INTERFONE_ABRIR', 'INTERFONE_CONFIG',
+        'INTERFONE_TRANSCRICAO_VER',
       ]) {
         expect(c.getAcaoLabel(acao)).not.toBe(acao);
         expect(c.getAcaoColor(acao)).not.toBe(neutra);
       }
+    });
+
+    it('transcrição da portaria virtual vista tem o rótulo da API', () => {
+      expect(montar().componentInstance.getAcaoLabel('INTERFONE_TRANSCRICAO_VER')).toBe('Transcrição da portaria virtual vista');
     });
 
     it('todo módulo gravado pela API tem rótulo, ignorando caixa', () => {

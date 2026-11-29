@@ -93,6 +93,36 @@ describe('ChamadasHojeComponent', () => {
     expect(linhas()[1].querySelector('[data-teste="resultado"] .ps-dot-warn')).not.toBeNull();
   });
 
+  it('atendida pela portaria virtual: "Atendida pela portaria virtual" e o resumo da IA', () => {
+    const { f, el, linhas, store } = montar();
+    store.hoje.set([
+      ch(7, 'atendida_ia', {
+        tipo: 'facial_portaria',
+        unidade: 'Bloco B · Apto 204',
+        atendida_por_nome: 'Portaria virtual',
+        ia_resumo: 'Entrega de móvel para o B·204; o morador autorizou.',
+      }),
+      ch(6, 'atendida_morador', { atendida_por_nome: 'Ana Souza' }),
+    ]);
+    f.detectChanges();
+    const [ia, morador] = linhas();
+    const etiqueta = ia.querySelector('[data-teste="resultado"]') as HTMLElement;
+    expect(etiqueta.getAttribute('title')).toBe('Atendida pela portaria virtual');
+    expect(etiqueta.textContent?.trim()).toBe('Portaria virtual');
+    expect(etiqueta.querySelector('.ps-dot-ok')).not.toBeNull();
+    expect(ia.querySelector('[data-teste="resumo-ia"]')?.textContent?.trim()).toBe('Entrega de móvel para o B·204; o morador autorizou.');
+    // O selo já diz quem atendeu: sem "atendida por Portaria virtual" repetido.
+    expect(ia.textContent).not.toContain('atendida por');
+    expect(morador.querySelector('[data-teste="resumo-ia"]')).toBeNull();
+    expect(morador.querySelector('[data-teste="resultado"]')?.getAttribute('title')).toBe('Atendida pelo morador');
+    // A foto ampliada também diz o resultado por extenso.
+    store.hoje.set([ch(7, 'atendida_ia', { foto_url: 'https://s3/foto-ia.jpg', ia_resumo: 'Resumo.' })]);
+    f.detectChanges();
+    (el.querySelector('[data-teste="abrir-foto"]') as HTMLButtonElement).click();
+    f.detectChanges();
+    expect(el.querySelector('[role="dialog"]')?.textContent).toContain('Atendida pela portaria virtual');
+  });
+
   it('facial_portaria: "Portão → portaria", sem unidade mostra "Portaria" e o ícone do portão (câmera)', () => {
     const { f, linhas, store } = montar();
     store.hoje.set([ch(5, 'atendida_portaria', { tipo: 'facial_portaria', unidade: '', id_apartamento: null })]);

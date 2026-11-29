@@ -15,6 +15,7 @@ import {
   AlarmeFalso,
   CHAMADA_A,
   CHAMADA_B,
+  CHAMADA_IA,
   CentralApiStub,
   CentralRealtimeStub,
   PANICO,
@@ -167,6 +168,29 @@ describe('Central — tela', () => {
     rt.emitir('interfone:chamada', CHAMADA_A);
     await atenderPelaTela(f);
     expect(botao(f, 'Pedir autorização ao morador')).toBeDefined();
+  });
+
+  it('"Com a portaria virtual agora" acima da fila, só leitura, e some no fim', () => {
+    const f = montar(tokenDeTeste());
+    expect(el(f).querySelector('app-central-com-ia section')).toBeNull();
+    rt.emitir('interfone:ia', CHAMADA_IA);
+    f.detectChanges();
+    const bloco = el(f).querySelector('app-central-com-ia section') as HTMLElement;
+    expect(bloco).not.toBeNull();
+    expect(bloco.textContent).toContain('Com a portaria virtual agora');
+    const itens = bloco.querySelectorAll('li');
+    expect(itens).toHaveLength(1);
+    expect(itens[0].textContent).toContain('Residencial Boa Vista');
+    expect(itens[0].textContent).toContain('Bloco B · Apto 204');
+    expect(itens[0].textContent).toContain('Portão social');
+    expect(itens[0].querySelector('button')).toBeNull();
+    // Fica acima da fila.
+    const ordem = [...el(f).querySelectorAll('app-central-com-ia, app-central-fila')].map((n) => n.tagName.toLowerCase());
+    expect(ordem).toEqual(['app-central-com-ia', 'app-central-fila']);
+    expect(el(f).querySelector('app-central-fila')!.textContent).toContain('Nenhuma chamada esperando.');
+    rt.emitir('interfone:fim', { id: 61 });
+    f.detectChanges();
+    expect(el(f).querySelector('app-central-com-ia section')).toBeNull();
   });
 
   it('mostra a fila com condomínio, unidade e portão; Atender entra na chamada com o contexto', async () => {

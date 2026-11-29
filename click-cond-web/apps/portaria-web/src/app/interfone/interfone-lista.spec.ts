@@ -1,5 +1,5 @@
 import type { ChamadaHoje, ResultadoChamada } from './interfone.api';
-import { contar, dataBrasilia, filtrar, frequentes, grupo, limitesData } from './interfone-lista';
+import { contar, dataBrasilia, filtrar, frequentes, grupo, limitesData, rotuloCurto, rotuloResultado } from './interfone-lista';
 
 function ch(id: number, resultado: ResultadoChamada | null, extra: Partial<ChamadaHoje> = {}): ChamadaHoje {
   return {
@@ -30,6 +30,15 @@ const LISTA: ChamadaHoje[] = [
 describe('interfone-lista', () => {
   it('grupo junta os resultados em atendida, sem resposta, falha e em andamento', () => {
     expect(LISTA.map(grupo)).toEqual(['andamento', 'falha', 'sem_resposta', 'sem_resposta', 'sem_resposta', 'atendida', 'atendida']);
+  });
+
+  it('portaria virtual e central contam como atendidas, com rótulo próprio', () => {
+    expect(grupo(ch(1, 'atendida_ia'))).toBe('atendida');
+    expect(grupo(ch(1, 'atendida_central'))).toBe('atendida');
+    expect(rotuloResultado(ch(1, 'atendida_ia'))).toBe('Atendida pela portaria virtual');
+    expect(rotuloCurto(ch(1, 'atendida_ia'))).toBe('Portaria virtual');
+    expect(rotuloResultado(ch(1, 'atendida_central'))).toBe('Atendida pela central');
+    expect(rotuloCurto(ch(1, 'atendida_central'))).toBe('Central atendeu');
   });
 
   it('contar devolve o total e cada grupo, mais os portões abertos', () => {

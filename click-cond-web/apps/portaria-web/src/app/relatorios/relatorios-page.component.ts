@@ -523,6 +523,7 @@ export class RelatoriosPageComponent {
       LOGIN_FALHA:     'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_ABRIR:  'text-emerald-300 bg-emerald-500/15 border-emerald-500/30',
       INTERFONE_CONFIG: 'text-indigo-300 bg-indigo-500/15 border-indigo-500/30',
+      INTERFONE_TRANSCRICAO_VER: 'text-sky-400 bg-sky-400/10 border-sky-400/20',
     };
     return colors[acao] ?? 'text-slate-400 bg-slate-400/10 border-slate-400/20';
   }
@@ -557,6 +558,7 @@ export class RelatoriosPageComponent {
       LOGIN_FALHA:     'Tentativa de login',
       INTERFONE_ABRIR:  'Portão aberto pelo interfone',
       INTERFONE_CONFIG: 'Configuração do interfone',
+      INTERFONE_TRANSCRICAO_VER: 'Transcrição da portaria virtual vista',
     };
     return labels[acao] ?? acao;
   }

@@ -4,6 +4,7 @@ import { ThemeService } from '../shared/theme.service';
 import { CentralAlertasComponent } from './central-alertas.component';
 import { CentralAtendimentoComponent } from './central-atendimento.component';
 import { CentralAuthService } from './central-auth.service';
+import { CentralComIaComponent } from './central-com-ia.component';
 import { CentralFilaComponent } from './central-fila.component';
 import { CentralHistoricoComponent } from './central-historico.component';
 import { CentralLigarComponent } from './central-ligar.component';
@@ -13,8 +14,8 @@ import { CentralStore } from './central.store';
 export type AbaCentral = 'atendimento' | 'historico' | 'ligar';
 
 /**
- * `/central`: a tela que os operadores da Prestare usam o dia todo. Esquerda: fila de chamadas e alertas de todos
- * os condomínios. Centro/direita: a chamada em atendimento e o contexto. Abas Histórico e Ligar.
+ * `/central`: a tela que os operadores da Prestare usam o dia todo. Esquerda: alertas, chamadas com a portaria
+ * virtual agora (só acompanhamento) e a fila de chamadas, de todos os condomínios. Centro/direita: a chamada em atendimento e o contexto. Abas Histórico e Ligar.
  * Com senha temporária, só a troca de senha (nada da central funciona antes).
  */
 @Component({
@@ -22,6 +23,7 @@ export type AbaCentral = 'atendimento' | 'historico' | 'ligar';
   standalone: true,
   imports: [
     CentralFilaComponent,
+    CentralComIaComponent,
     CentralAlertasComponent,
     CentralAtendimentoComponent,
     CentralHistoricoComponent,
@@ -91,6 +93,7 @@ export type AbaCentral = 'atendimento' | 'historico' | 'ligar';
         <main class="grid gap-4 px-4 min-[900px]:px-6 py-4 min-[900px]:grid-cols-[340px_minmax(0,1fr)] items-start">
           <div class="space-y-4">
             <app-central-alertas />
+            <app-central-com-ia />
             <app-central-fila />
           </div>
           <div class="min-w-0">

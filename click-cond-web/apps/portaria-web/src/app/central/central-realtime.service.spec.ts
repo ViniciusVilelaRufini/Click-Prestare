@@ -63,6 +63,20 @@ describe('CentralRealtimeService', () => {
     expect(svc.conectado()).toBe(false);
   });
 
+  it('interfone:ia (portaria virtual) chega ao ouvinte, inclusive depois de o socket ser refeito', () => {
+    const { svc, socket } = build();
+    const cb = jest.fn();
+    svc.on('interfone:ia', cb);
+    socket.disparar('interfone:ia', { id: 61, ia_iniciada_em: '2026-11-28T13:10:30.000Z' });
+    expect(cb).toHaveBeenCalledWith({ id: 61, ia_iniciada_em: '2026-11-28T13:10:30.000Z' });
+    // Saiu da Central e voltou: o socket novo recebe os ouvintes registrados de novo.
+    svc.desconectar();
+    const outro = jest.fn();
+    svc.on('interfone:ia', outro);
+    socket.disparar('interfone:ia', { id: 61, fim: true });
+    expect(outro).toHaveBeenCalledWith({ id: 61, fim: true });
+  });
+
   it('token renovado (troca de senha) reconecta o mesmo socket com o token novo', () => {
     const { svc, auth, socket } = build();
     svc.on('interfone:chamada', () => undefined);

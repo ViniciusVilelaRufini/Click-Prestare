@@ -149,6 +149,14 @@ class PedidoPortao {
   final String? portao;
   final String? fotoUrl;
 
+  /// Pedido da portaria virtual que cadastra o visitante ao autorizar (até o
+  /// fim do dia). Null: a API (ou o push) não mandou o campo, como antes.
+  final bool? cadastrar;
+
+  /// Documento e empresa que o visitante informou (só quando vierem).
+  final String? documento;
+  final String? empresa;
+
   const PedidoPortao({
     required this.id,
     this.estado = 'pendente',
@@ -163,9 +171,15 @@ class PedidoPortao {
     this.condominio,
     this.portao,
     this.fotoUrl,
+    this.cadastrar,
+    this.documento,
+    this.empresa,
   });
 
   bool get pendente => estado == 'pendente';
+
+  /// Autorizar libera a entrada e cadastra o visitante (senão, abre uma vez).
+  bool get cadastraVisitante => cadastrar == true;
 
   /// Dados do push `interfone_pedido`.
   factory PedidoPortao.doPush(Map<String, dynamic> d) => PedidoPortao(
@@ -177,6 +191,9 @@ class PedidoPortao {
         condominio: _textoOuNull(d['condominio']),
         portao: _textoOuNull(d['portao']),
         fotoUrl: _textoOuNull(d['foto_url']),
+        cadastrar: _boolOuNull(d['cadastrar']),
+        documento: _textoOuNull(d['documento']),
+        empresa: _textoOuNull(d['empresa']),
       );
 
   factory PedidoPortao.fromJson(Map<String, dynamic> j) => PedidoPortao(
@@ -189,6 +206,9 @@ class PedidoPortao {
         respondidoPorNome: _textoOuNull(j['respondido_por_nome']),
         respondidoEm: DateTime.tryParse('${j['respondido_em'] ?? ''}'),
         portaoAberto: j['portao_aberto'] == true,
+        cadastrar: _boolOuNull(j['cadastrar']),
+        documento: _textoOuNull(j['documento']),
+        empresa: _textoOuNull(j['empresa']),
       );
 
   /// Estado novo da API sobre o que o push já trouxe (foto, portão...).
@@ -206,6 +226,9 @@ class PedidoPortao {
         condominio: condominio,
         portao: portao,
         fotoUrl: fotoUrl,
+        cadastrar: novo.cadastrar ?? cadastrar,
+        documento: novo.documento ?? documento,
+        empresa: novo.empresa ?? empresa,
       );
 }
 
@@ -400,6 +423,22 @@ String? _motivo(Object? j) {
 }
 
 int? _int(Object? v) => v is int ? v : int.tryParse('${v ?? ''}');
+
+/// `true`/`1`/`"true"`/`"1"` e `false`/`0`/`"false"`/`"0"` (o push manda
+/// texto); qualquer outra coisa é null (campo ausente).
+bool? _boolOuNull(Object? v) {
+  if (v is bool) return v;
+  switch ('${v ?? ''}'.trim().toLowerCase()) {
+    case 'true':
+    case '1':
+      return true;
+    case 'false':
+    case '0':
+      return false;
+    default:
+      return null;
+  }
+}
 
 String? _textoOuNull(Object? v) {
   if (v == null) return null;

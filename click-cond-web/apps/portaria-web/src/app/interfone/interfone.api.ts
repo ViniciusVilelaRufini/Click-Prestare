@@ -21,6 +21,9 @@ export function temPortao(tipo: TipoChamada | null | undefined): boolean {
 export type ResultadoChamada =
   | 'atendida_morador'
   | 'atendida_portaria'
+  | 'atendida_central'
+  /** A conversa ficou com a portaria virtual (IA da central Prestare). */
+  | 'atendida_ia'
   | 'nao_atendida'
   | 'recusada'
   | 'falha'
@@ -67,9 +70,12 @@ export interface ChamadaHoje {
   id_apartamento?: number | null;
   /** Estado atual da chamada (a API manda no item de hoje): reconcilia o toque quando um `interfone:fim` se perde. */
   estado?: EstadoChamada;
+  /** Resumo da conversa com a portaria virtual (null: a chamada não passou pela IA; apagado depois de 90 dias). */
+  ia_resumo?: string | null;
 }
 
-export type EstadoChamada = 'chamando' | 'portaria' | 'atendida' | 'encerrada';
+/** `ia`: a chamada está com a portaria virtual (a central Prestare), fora do toque deste console. */
+export type EstadoChamada = 'chamando' | 'portaria' | 'ia' | 'atendida' | 'encerrada';
 
 export interface ResultadoAbrir {
   ok: boolean;
