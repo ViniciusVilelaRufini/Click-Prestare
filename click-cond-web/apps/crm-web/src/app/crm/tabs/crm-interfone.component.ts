@@ -31,11 +31,25 @@ function mensagem(e: any, padrao: string): string {
   return padrao;
 }
 
+/** Dica da chave "IA no portão (teste)" fora da lista de teste. */
+export const DICA_IA_NAO_LIBERADA = 'Liberada só nos condomínios em teste';
+const MOTIVOS_IA: Record<string, string> = {
+  ia_nao_liberada: 'A IA no portão está em teste e só pode ser ligada nos condomínios liberados.',
+  central_nao_contratada: 'Ligue a Central Prestare antes da IA no portão.',
+};
+
+function mensagemIa(e: any): string {
+  const motivo = e?.error?.motivo;
+  const padrao = typeof motivo === 'string' && Object.hasOwn(MOTIVOS_IA, motivo) ? MOTIVOS_IA[motivo] : 'Não foi possível alterar a IA no portão.';
+  return mensagem(e, padrao);
+}
+
 /**
  * Aba Interfone: libera o módulo "Interfone pelo app" condomínio a condomínio quando a venda fecha. Contratar só
  * mostra a aba no console do síndico — quem liga as chamadas é o síndico, lá. Cobrança fica fora.
- * Portaria autônoma: por cliente, "Central contratada", "IA no portão (Entrega 2)", número da portaria,
- * instruções de entrega e a agenda (local ou central por faixa de horário). O síndico só vê.
+ * Portaria autônoma: por cliente, "Central contratada", "IA no portão (teste)" (só nos condomínios da lista de
+ * teste da API; fora dela a chave só desliga), número da portaria, instruções de entrega e a agenda (local ou
+ * central por faixa de horário). O síndico só vê.
  */
 @Component({
   selector: 'crm-interfone',
@@ -48,6 +62,7 @@ export class CrmInterfoneComponent implements OnInit {
   private readonly toast = inject(ToastService);
 
   readonly dias = DIAS_SEMANA;
+  readonly dicaIa = DICA_IA_NAO_LIBERADA;
   readonly carregando = signal(true);
   readonly erro = signal<string | null>(null);
   readonly clientes = signal<ClienteInterfone[]>([]);
@@ -57,6 +72,8 @@ export class CrmInterfoneComponent implements OnInit {
   // ── Central do cliente aberto ──
   readonly aberto = signal<number | null>(null);
   readonly alterandoCentral = signal<number | null>(null);
+  /** Aviso da IA no portão no painel do cliente aberto (ex.: `ia_nao_liberada`). */
+  readonly erroIa = signal<string | null>(null);
   readonly edNumero = signal('');
   readonly edInstrucao = signal('');
   readonly salvandoPortaria = signal(false);
@@ -83,6 +100,7 @@ export class CrmInterfoneComponent implements OnInit {
                 contratado: !!c.contratado,
                 central_contratada: !!c.central_contratada,
                 ia_portao_ativa: !!c.ia_portao_ativa,
+                ia_liberada: !!c.ia_liberada,
                 numero_portaria: c.numero_portaria ?? '0',
                 instrucao_entregas: c.instrucao_entregas ?? null,
               }))
@@ -138,6 +156,7 @@ export class CrmInterfoneComponent implements OnInit {
       return;
     }
     this.aberto.set(c.id);
+    this.erroIa.set(null);
     this.edNumero.set(c.numero_portaria ?? '0');
     this.edInstrucao.set(c.instrucao_entregas ?? '');
     this.erroAgenda.set(null);
@@ -175,7 +194,10 @@ export class CrmInterfoneComponent implements OnInit {
     this.api.definirCentral(c.id, ligado).subscribe({
       next: (r) => {
         const central = typeof r?.central_contratada === 'boolean' ? r.central_contratada : ligado;
-        this.atualizar(c.id, { central_contratada: central });
+        // Sem central não há IA no portão: a API desliga as duas juntas.
+        const atual = this.clientes().find((x) => x.id === c.id)?.ia_portao_ativa ?? c.ia_portao_ativa;
+        const ia = typeof r?.ia_portao_ativa === 'boolean' ? r.ia_portao_ativa : central ? atual : false;
+        this.atualizar(c.id, { central_contratada: central, ia_portao_ativa: ia });
         caixa.checked = central;
         this.alterandoCentral.set(null);
         this.toast.trigger(
@@ -191,8 +213,15 @@ export class CrmInterfoneComponent implements OnInit {
     });
   }
 
+  /** Ligar só nos condomínios em teste (`ia_liberada`); desligar vale sempre. O erro fica no aviso do painel. */
   alternarIa(c: ClienteInterfone, caixa: HTMLInputElement): void {
     const ligado = caixa.checked;
+    if (ligado && !c.ia_liberada) {
+      caixa.checked = c.ia_portao_ativa;
+      this.erroIa.set(MOTIVOS_IA['ia_nao_liberada']);
+      return;
+    }
+    this.erroIa.set(null);
     this.alterandoCentral.set(c.id);
     this.api.definirIa(c.id, ligado).subscribe({
       next: (r) => {
@@ -204,7 +233,7 @@ export class CrmInterfoneComponent implements OnInit {
       error: (e) => {
         caixa.checked = c.ia_portao_ativa;
         this.alterandoCentral.set(null);
-        this.toast.trigger(mensagem(e, 'Não foi possível alterar a IA no portão.'), 'error');
+        this.erroIa.set(mensagemIa(e));
       },
     });
   }

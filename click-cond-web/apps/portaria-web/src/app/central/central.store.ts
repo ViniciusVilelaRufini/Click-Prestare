@@ -9,6 +9,7 @@ import {
   AlertaCentral,
   CentralApi,
   ChamadaCentral,
+  ChamadaIa,
   CondominioCentral,
   ContextoChamada,
   DadosEntrada,
@@ -34,6 +35,11 @@ const AVISO_MS = 6_000;
 /** Rede de segurança do socket: a fila e os alertas também são relidos de tempos em tempos. */
 const RECARREGAR_FILA_MS = 15_000;
 const RECARREGAR_ALERTAS_MS = 30_000;
+/**
+ * Rede de segurança de "Com a portaria virtual agora": sem o fim (evento perdido numa queda do socket), a chamada
+ * sai 10 min depois de chegar, o mesmo prazo da órfã que passou pela IA na API. Conta pelo relógio do navegador.
+ */
+const COM_IA_VALIDADE_MS = 10 * 60_000;
 const DETALHE_MAX = 255;
 const PEDIDO_NOME_MAX = 120;
 
@@ -88,6 +94,18 @@ function paraChamada(d: unknown): ChamadaCentral | null {
   };
 }
 
+/** Chamada do facial em conversa com a portaria virtual (`interfone:ia` de início). */
+function paraChamadaIa(d: unknown): ChamadaIa | null {
+  const c = paraChamada(d);
+  if (!c || !TIPOS_COM_PORTAO.includes(c.tipo)) return null;
+  const iniciada = (d as Partial<ChamadaIa>).ia_iniciada_em;
+  return { ...c, ia_iniciada_em: typeof iniciada === 'string' && iniciada ? iniciada : c.criada_em };
+}
+
+function ordenarComIa(lista: ChamadaIa[]): ChamadaIa[] {
+  return [...lista].sort((a, b) => (Date.parse(a.ia_iniciada_em) || 0) - (Date.parse(b.ia_iniciada_em) || 0) || a.id - b.id);
+}
+
 function paraAlerta(d: unknown): AlertaCentral | null {
   const a = d as Partial<AlertaCentral> | null;
   const id = Number(a?.id);
@@ -136,6 +154,11 @@ export class CentralStore {
   private readonly alarme = inject(AlarmeCentral);
 
   readonly fila = signal<ChamadaCentral[]>([]);
+  /**
+   * Chamadas em conversa com a portaria virtual agora, mais antiga primeiro (só leitura: nesta entrega o operador
+   * não assume). Entram pelo `interfone:ia` e saem no fim (`interfone:ia` com `fim` ou `interfone:fim`).
+   */
+  readonly comIa = signal<ChamadaIa[]>([]);
   readonly emChamada = signal<ChamadaEmCurso | null>(null);
   readonly estado = signal<EstadoSessao | null>(null);
   readonly contexto = signal<ContextoChamada | null>(null);
@@ -187,8 +210,10 @@ export class CentralStore {
   private timerAlertas: ReturnType<typeof setInterval> | null = null;
   /** Hora (ms) do último `interfone:chamada` de cada chamada (a resposta do GET pode ser mais velha). */
   private readonly ultimoEvento = new Map<number, number>();
-  /** Hora (ms) do `interfone:fim` de cada chamada. */
+  /** Hora (ms) do `interfone:fim` de cada chamada (e do `interfone:ia` de fim). */
   private readonly fins = new Map<number, number>();
+  /** Hora (ms, relógio do navegador) em que cada chamada entrou em `comIa`. */
+  private readonly entradaIa = new Map<number, number>();
 
   iniciar(): void {
     if (this.iniciado) return;
@@ -196,6 +221,7 @@ export class CentralStore {
     this.cancelamentos.push(
       this.realtime.on('interfone:chamada', (d) => this.aoChamar(d)),
       this.realtime.on('interfone:fim', (d) => this.aoFim(d)),
+      this.realtime.on('interfone:ia', (d) => this.aoIa(d)),
       this.realtime.on('interfone:pedido', (d) => this.aoPedido(d)),
       this.realtime.on('alerta:novo', (d) => this.aoAlerta(d)),
       // Outro operador marcou "visto": sai da tela e a sirene para para todos.
@@ -209,7 +235,10 @@ export class CentralStore {
     this.recarregarFila();
     this.recarregarAlertas();
     this.recarregarCondominios();
-    this.timerFila = setInterval(() => this.recarregarFila(), RECARREGAR_FILA_MS);
+    this.timerFila = setInterval(() => {
+      this.recarregarFila();
+      this.vencerComIa();
+    }, RECARREGAR_FILA_MS);
     this.timerAlertas = setInterval(() => this.recarregarAlertas(), RECARREGAR_ALERTAS_MS);
     this.verificarMicrofone();
     this.toque.preparar();
@@ -228,6 +257,7 @@ export class CentralStore {
     const estava = this.iniciado;
     this.iniciado = false;
     this.fila.set([]);
+    this.comIa.set([]);
     this.alertasAbertos.set([]);
     this.limparChamada();
     this.fecharContexto();
@@ -235,6 +265,7 @@ export class CentralStore {
     this.discando.set(false);
     this.ultimoEvento.clear();
     this.fins.clear();
+    this.entradaIa.clear();
     this.toque.descartar();
     this.alarme.descartar();
     if (estava) this.realtime.desconectar();
@@ -492,10 +523,47 @@ export class CentralStore {
   private aoFim(d: unknown): void {
     const id = Number((d as { id?: unknown } | null)?.id);
     if (!Number.isFinite(id)) return;
+    this.marcarFim(id);
+    this.tirarDaFila(id);
+    this.tirarDaIa(id);
+    this.atualizarSom();
+  }
+
+  /**
+   * `interfone:ia`: início (entra em `comIa`) ou fim (`fim: true`, do ia/fim). O início que chega depois do fim
+   * da mesma chamada é ignorado: a API emite o início em segundo plano (depois de assinar a foto).
+   */
+  private aoIa(d: unknown): void {
+    const ev = d as { id?: unknown; fim?: unknown } | null;
+    const id = Number(ev?.id);
+    if (!Number.isInteger(id) || id <= 0) return;
+    if (ev?.fim === true) {
+      this.marcarFim(id);
+      this.tirarDaIa(id);
+      return;
+    }
+    if (this.fins.has(id)) return;
+    const c = paraChamadaIa(d);
+    if (!c) return;
+    if (!this.entradaIa.has(id)) this.entradaIa.set(id, Date.now());
+    this.comIa.update((l) => ordenarComIa([...l.filter((x) => x.id !== id), c]));
+    this.vencerComIa();
+  }
+
+  private marcarFim(id: number): void {
     this.fins.set(id, Date.now());
     if (this.fins.size > 500) this.fins.delete(this.fins.keys().next().value as number);
-    this.tirarDaFila(id);
-    this.atualizarSom();
+  }
+
+  private tirarDaIa(id: number): void {
+    this.entradaIa.delete(id);
+    if (this.comIa().some((c) => c.id === id)) this.comIa.update((l) => l.filter((c) => c.id !== id));
+  }
+
+  /** Tira de `comIa` o que entrou há mais de 10 min sem fim (evento perdido). */
+  private vencerComIa(): void {
+    const limite = Date.now() - COM_IA_VALIDADE_MS;
+    for (const c of this.comIa()) if ((this.entradaIa.get(c.id) ?? 0) < limite) this.tirarDaIa(c.id);
   }
 
   private aoPedido(d: unknown): void {

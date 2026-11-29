@@ -15,6 +15,8 @@ export function rotuloUnidade(c: Pick<ChamadaHoje, 'unidade'>): string {
 const RESULTADO: Record<ResultadoChamada, string> = {
   atendida_morador: 'Atendida pelo morador',
   atendida_portaria: 'Atendida pela portaria',
+  atendida_central: 'Atendida pela central',
+  atendida_ia: 'Atendida pela portaria virtual',
   nao_atendida: 'Não atendida',
   recusada: 'Recusada',
   falha: 'Falha',
@@ -28,6 +30,8 @@ export function rotuloTipo(c: Pick<ChamadaHoje, 'tipo'>): string {
 const RESULTADO_CURTO: Record<ResultadoChamada, string> = {
   atendida_morador: 'Atendida',
   atendida_portaria: 'Portaria atendeu',
+  atendida_central: 'Central atendeu',
+  atendida_ia: 'Portaria virtual',
   nao_atendida: 'Não atendida',
   recusada: 'Recusada',
   falha: 'Falha',
@@ -63,6 +67,8 @@ export function grupo(c: Pick<ChamadaHoje, 'resultado'>): GrupoResultado {
   switch (c.resultado) {
     case 'atendida_morador':
     case 'atendida_portaria':
+    case 'atendida_central':
+    case 'atendida_ia':
       return 'atendida';
     case 'nao_atendida':
     case 'recusada':

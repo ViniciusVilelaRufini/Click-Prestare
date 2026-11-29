@@ -12,6 +12,7 @@ import {
   AlarmeFalso,
   CHAMADA_A,
   CHAMADA_B,
+  CHAMADA_IA,
   CONTEXTO,
   CentralApiStub,
   CentralRealtimeStub,
@@ -67,7 +68,7 @@ describe('CentralStore', () => {
       expect(api.fila).toHaveBeenCalled();
       expect(api.alertas).toHaveBeenCalledWith(true);
       expect(api.condominios).toHaveBeenCalled();
-      for (const ev of ['interfone:chamada', 'interfone:fim', 'interfone:pedido', 'alerta:novo', 'alerta:visto']) expect(rt.total(ev)).toBe(1);
+      for (const ev of ['interfone:chamada', 'interfone:fim', 'interfone:ia', 'interfone:pedido', 'alerta:novo', 'alerta:visto']) expect(rt.total(ev)).toBe(1);
     });
 
     it('parar tira os ouvintes, para o toque e o alarme e fecha o socket', () => {
@@ -127,6 +128,77 @@ describe('CentralStore', () => {
       rt.emitir('connect', undefined);
       expect(api.fila).toHaveBeenCalled();
       expect(api.alertas).toHaveBeenCalled();
+    });
+  });
+
+  describe('com a portaria virtual (interfone:ia)', () => {
+    it('interfone:ia entra em comIa (não na fila, sem tocar) e sai no interfone:fim', () => {
+      montar();
+      store.iniciar();
+      expect(rt.total('interfone:ia')).toBe(1);
+      rt.emitir('interfone:ia', CHAMADA_IA);
+      expect(store.comIa().map((c) => c.id)).toEqual([61]);
+      expect(store.comIa()[0]).toMatchObject({
+        condominio: 'Residencial Boa Vista',
+        portao: 'Portão social',
+        unidade: 'Bloco B · Apto 204',
+        ia_iniciada_em: '2026-11-28T13:10:30.000Z',
+      });
+      expect(store.fila()).toEqual([]);
+      expect(toque.tocando).toBe(false);
+      rt.emitir('interfone:fim', { id: 61 });
+      expect(store.comIa()).toEqual([]);
+    });
+
+    it('interfone:ia com fim: true (ia/fim) tira a chamada', () => {
+      montar();
+      store.iniciar();
+      rt.emitir('interfone:ia', CHAMADA_IA);
+      rt.emitir('interfone:ia', { id: 61, fim: true, resumo: 'Entrega de móvel; morador autorizou.' });
+      expect(store.comIa()).toEqual([]);
+    });
+
+    it('interfone:ia que chega depois do interfone:fim da mesma chamada é ignorado', () => {
+      montar();
+      store.iniciar();
+      rt.emitir('interfone:fim', { id: 61 });
+      rt.emitir('interfone:ia', CHAMADA_IA);
+      expect(store.comIa()).toEqual([]);
+      // O ia/fim também marca o fim: o início atrasado (foto em segundo plano) não volta.
+      rt.emitir('interfone:ia', { id: 62, fim: true });
+      rt.emitir('interfone:ia', { ...CHAMADA_IA, id: 62 });
+      expect(store.comIa()).toEqual([]);
+    });
+
+    it('evento repetido não duplica; mais antiga primeiro; sem id ou de tipo sem portão é ignorado', () => {
+      montar();
+      store.iniciar();
+      rt.emitir('interfone:ia', { ...CHAMADA_IA, id: 62, ia_iniciada_em: '2026-11-28T13:12:00.000Z' });
+      rt.emitir('interfone:ia', CHAMADA_IA);
+      rt.emitir('interfone:ia', { ...CHAMADA_IA, unidade: 'Bloco B · Apto 204 (2)' });
+      rt.emitir('interfone:ia', { tipo: 'facial_unidade' });
+      rt.emitir('interfone:ia', { ...CHAMADA_IA, id: 63, tipo: 'portaria_unidade' });
+      expect(store.comIa().map((c) => c.id)).toEqual([61, 62]);
+      expect(store.comIa()[0].unidade).toBe('Bloco B · Apto 204 (2)');
+    });
+
+    it('sem o fim (evento perdido), sai 10 min depois de chegar (relógio do navegador); parar limpa', () => {
+      jest.useFakeTimers();
+      try {
+        jest.setSystemTime(new Date('2026-11-28T13:11:00.000Z'));
+        montar();
+        store.iniciar();
+        rt.emitir('interfone:ia', CHAMADA_IA);
+        jest.setSystemTime(new Date('2026-11-28T13:19:00.000Z'));
+        rt.emitir('interfone:ia', { ...CHAMADA_IA, id: 62, ia_iniciada_em: '2026-11-28T13:19:00.000Z' });
+        jest.setSystemTime(new Date('2026-11-28T13:20:50.000Z'));
+        jest.advanceTimersByTime(15_000); // 13:21:05: a 61 chegou há 10 min 5 s, a 62 há 2 min 5 s
+        expect(store.comIa().map((c) => c.id)).toEqual([62]);
+        store.parar();
+        expect(store.comIa()).toEqual([]);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 

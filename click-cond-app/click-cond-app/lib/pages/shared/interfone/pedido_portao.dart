@@ -19,6 +19,11 @@ const List<String> mensagensRapidasDoPedido = ['Já desço', 'Deixe na portaria'
 
 const int limiteMensagemDoPedido = 120;
 
+/// Texto sob o Autorizar: o pedido da portaria virtual com cadastro libera a
+/// entrada e cadastra o visitante até o fim do dia; os outros abrem uma vez.
+String textoDoAutorizar(PedidoPortao p) =>
+    p.cadastraVisitante ? 'Libera a entrada e cadastra o visitante até o fim do dia' : 'Abre o portão uma vez';
+
 String rotuloDoTipoDoPedido(String? tipo) {
   switch (tipo) {
     case 'visita':
@@ -37,7 +42,9 @@ String rotuloDoTipoDoPedido(String? tipo) {
 /// Tela do pedido de abertura do portão (portaria autônoma): quem está na
 /// portaria, o que diz querer e os botões Autorizar / Negar, com resposta
 /// rápida opcional. Abre pelo push `interfone_pedido` ou pelo toque no aviso
-/// e fecha sozinha no `interfone_pedido_fim`.
+/// e fecha sozinha no `interfone_pedido_fim`. Pedido da portaria virtual com
+/// `cadastrar`: mostra documento e empresa (quando vierem) e Autorizar também
+/// cadastra o visitante até o fim do dia.
 class PedidoPortaoPage extends StatefulWidget {
   final int id;
 
@@ -197,6 +204,9 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
                 condominio: _pedido.condominio,
                 portao: _pedido.portao,
                 fotoUrl: _pedido.fotoUrl,
+                cadastrar: _pedido.cadastrar,
+                documento: _pedido.documento,
+                empresa: _pedido.empresa,
               ));
           _agendarFechamentoSeFinal();
         }
@@ -262,6 +272,15 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
               if (p.motivo != null) ...[
                 AppSpacing.gapSm,
                 Text(p.motivo!, key: const Key('pedido-motivo'), style: AppTypography.body(context)),
+              ],
+              if (p.documento != null) ...[
+                AppSpacing.gapXs,
+                Text('Documento: ${p.documento}',
+                    key: const Key('pedido-documento'), style: AppTypography.bodySecondary(context)),
+              ],
+              if (p.empresa != null) ...[
+                AppSpacing.gapXs,
+                Text('Empresa: ${p.empresa}', key: const Key('pedido-empresa'), style: AppTypography.bodySecondary(context)),
               ],
               AppSpacing.gapMd,
               Wrap(
@@ -336,7 +355,8 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
       ),
       AppSpacing.gapXs,
       Text(
-        'Abre o portão uma vez',
+        textoDoAutorizar(_pedido),
+        key: const Key('pedido-texto-autorizar'),
         textAlign: TextAlign.center,
         style: AppTypography.caption(context),
       ),

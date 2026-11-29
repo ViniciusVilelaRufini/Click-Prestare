@@ -30,12 +30,16 @@ void main() {
   late int statusPost;
   late int statusGet;
 
+  /// Campos a mais na resposta do GET do pedido (ex.: `cadastrar`, `documento`, `empresa`).
+  late Map<String, dynamic> extraGet;
+
   setUp(() {
     chamadas = [];
     corpos = [];
     estadoGet = 'pendente';
     statusPost = 201;
     statusGet = 200;
+    extraGet = {};
     ApiClient.tokenProvider = () => 'sessao';
     ApiClient.client = MockClient((r) async {
       chamadas.add('${r.method} ${r.url.path}');
@@ -49,7 +53,7 @@ void main() {
       if (statusGet != 200 && (r.method == 'GET' && (statusGet == 403 || chamadas.where((c) => c.startsWith('POST')).isNotEmpty))) {
         return http.Response('{}', statusGet);
       }
-      return http.Response(jsonEncode(_pedido(estadoGet, por: estadoGet == 'pendente' ? null : 'Ana')), 200);
+      return http.Response(jsonEncode({..._pedido(estadoGet, por: estadoGet == 'pendente' ? null : 'Ana'), ...extraGet}), 200);
     });
   });
 
@@ -66,7 +70,7 @@ void main() {
     'tipo': 'entrega',
   };
 
-  Future<void> abrir(WidgetTester tester) async {
+  Future<void> abrir(WidgetTester tester, {Map<String, dynamic> dados = push}) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -76,7 +80,7 @@ void main() {
           onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
             builder: (_) => PedidoPortaoPage(
               id: 7,
-              inicial: PedidoPortao.doPush(push),
+              inicial: PedidoPortao.doPush(dados),
               esperaAoFechar: const Duration(seconds: 3),
             ),
           )),
@@ -102,6 +106,62 @@ void main() {
     expect(find.text('PORTÃO ABERTO'), findsOneWidget);
     await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('pedido sem cadastro (campo ausente) mantém "Abre o portão uma vez" e não mostra documento nem empresa',
+      (tester) async {
+    await abrir(tester);
+    expect(find.text('Abre o portão uma vez'), findsOneWidget);
+    expect(find.text('Libera a entrada e cadastra o visitante até o fim do dia'), findsNothing);
+    expect(find.byKey(const Key('pedido-documento')), findsNothing);
+    expect(find.byKey(const Key('pedido-empresa')), findsNothing);
+  });
+
+  testWidgets('pedido com cadastro no push: texto do Autorizar muda e mostra documento e empresa', (tester) async {
+    await abrir(tester, dados: {
+      ...push,
+      'cadastrar': 'true',
+      'documento': '12.345.678-9',
+      'empresa': 'Móveis Rápidos',
+    });
+    expect(find.text('Libera a entrada e cadastra o visitante até o fim do dia'), findsOneWidget);
+    expect(find.text('Abre o portão uma vez'), findsNothing);
+    expect(find.text('Documento: 12.345.678-9'), findsOneWidget);
+    expect(find.text('Empresa: Móveis Rápidos'), findsOneWidget);
+    // O GET do pedido (sem os campos) não apaga o que o push trouxe.
+    expect(chamadas, contains('GET /api/interfone/pedidos/7'));
+  });
+
+  testWidgets('pedido com cadastro vindo da API (sem o campo no push) também muda o texto', (tester) async {
+    extraGet = {'cadastrar': true, 'documento': null, 'empresa': 'Móveis Rápidos'};
+    await abrir(tester);
+    expect(find.text('Libera a entrada e cadastra o visitante até o fim do dia'), findsOneWidget);
+    expect(find.byKey(const Key('pedido-documento')), findsNothing);
+    expect(find.text('Empresa: Móveis Rápidos'), findsOneWidget);
+  });
+
+  testWidgets('cadastrar falso ou "0" mantém o texto de abrir uma vez', (tester) async {
+    extraGet = {'cadastrar': false};
+    await abrir(tester, dados: {...push, 'cadastrar': '0'});
+    expect(find.text('Abre o portão uma vez'), findsOneWidget);
+  });
+
+  test('PedidoPortao lê cadastrar, documento e empresa do push e da API; o GET sem os campos não apaga o push', () {
+    final doPush = PedidoPortao.doPush({...push, 'cadastrar': 'true', 'documento': ' RG 1 ', 'empresa': ''});
+    expect(doPush.cadastraVisitante, isTrue);
+    expect(doPush.documento, 'RG 1');
+    expect(doPush.empresa, isNull);
+    final semCampos = PedidoPortao.fromJson(_pedido('pendente'));
+    expect(semCampos.cadastrar, isNull);
+    expect(semCampos.cadastraVisitante, isFalse);
+    final mesclado = doPush.mesclar(semCampos);
+    expect(mesclado.cadastraVisitante, isTrue);
+    expect(mesclado.documento, 'RG 1');
+    final daApi = PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': 1, 'empresa': 'Móveis Rápidos'});
+    expect(daApi.cadastraVisitante, isTrue);
+    expect(daApi.empresa, 'Móveis Rápidos');
+    expect(PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': 'nao'}).cadastrar, isNull);
+    expect(doPush.mesclar(PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': false})).cadastraVisitante, isFalse);
   });
 
   testWidgets('chip "Já desço" selecionado vai como mensagem junto da decisão tocada depois', (tester) async {
@@ -148,6 +208,20 @@ void main() {
     await tratarPushDoInterfone({'type': 'interfone_pedido_fim', 'id': '7'});
     await tester.pumpAndSettle();
     expect(find.byType(PedidoPortaoPage), findsNothing);
+  });
+
+  testWidgets('409 com GET falhando mantém documento, empresa e o texto do cadastro', (tester) async {
+    await abrir(tester, dados: {...push, 'cadastrar': '1', 'documento': 'RG 123', 'empresa': 'Móveis Rápidos'});
+    statusPost = 409;
+    statusGet = 500;
+    await tester.tap(find.text('AUTORIZAR'));
+    await tester.pumpAndSettle();
+    expect(find.text('JÁ RESPONDIDO'), findsOneWidget);
+    expect(find.text('Documento: RG 123'), findsOneWidget);
+    expect(find.text('Empresa: Móveis Rápidos'), findsOneWidget);
+    expect(find.text('Libera a entrada e cadastra o visitante até o fim do dia'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('409 pedido_respondido com GET falhando mostra Já respondido, não Negado', (tester) async {

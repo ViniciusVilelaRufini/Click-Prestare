@@ -10,6 +10,11 @@ export interface ClienteInterfone {
   contratado: boolean;
   central_contratada: boolean;
   ia_portao_ativa: boolean;
+  /**
+   * O condomínio está na lista de teste da IA no portão (`IA_PORTAO_CONDOMINIOS` na API). Fora dela a chave só
+   * desliga: ligar volta `400 ia_nao_liberada`.
+   */
+  ia_liberada: boolean;
   /** Número que o visitante digita no facial para chamar a portaria (padrão "0"). */
   numero_portaria: string;
   instrucao_entregas: string | null;
@@ -56,8 +61,15 @@ export class InterfoneCrmApi {
     });
   }
 
-  definirCentral(idCliente: number, ligado: boolean): Observable<{ id: number; central_contratada: boolean }> {
-    return this.http.post<{ id: number; central_contratada: boolean }>(`${this.base}/clientes/${idCliente}/central`, { ligado });
+  /** Desligar a central também desliga a IA no portão na API (`ia_portao_ativa` pode vir na resposta). */
+  definirCentral(
+    idCliente: number,
+    ligado: boolean,
+  ): Observable<{ id: number; central_contratada: boolean; ia_portao_ativa?: boolean }> {
+    return this.http.post<{ id: number; central_contratada: boolean; ia_portao_ativa?: boolean }>(
+      `${this.base}/clientes/${idCliente}/central`,
+      { ligado },
+    );
   }
 
   definirIa(idCliente: number, ligado: boolean): Observable<{ id: number; ia_portao_ativa: boolean }> {

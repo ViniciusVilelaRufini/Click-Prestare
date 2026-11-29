@@ -92,20 +92,27 @@
                     />
                     Central contratada
                   </label>
-                  <label class="flex cursor-pointer items-center gap-2 text-sm text-ink">
+                  <!-- Fora da lista de teste a chave só desliga (ligar volta 400 ia_nao_liberada na API). -->
+                  <label class="flex cursor-pointer items-center gap-2 text-sm text-ink" [title]="c.ia_liberada ? '' : dicaIa">
                     <input
                       #caixaIa
                       type="checkbox"
                       [attr.data-ia]="c.id"
                       [checked]="c.ia_portao_ativa"
-                      [disabled]="alterandoCentral() === c.id"
+                      [disabled]="(!c.ia_liberada && !c.ia_portao_ativa) || alterandoCentral() === c.id"
                       (change)="alternarIa(c, caixaIa)"
                     />
-                    IA no portão (Entrega 2)
+                    IA no portão (teste)
                   </label>
                 </div>
                 @if (!c.contratado) {
                   <p class="text-xs text-ink-muted">A central só pode ser ligada com o Interfone pelo app contratado.</p>
+                }
+                @if (!c.ia_liberada) {
+                  <p class="text-xs text-ink-muted" data-dica-ia>{{ dicaIa }}</p>
+                }
+                @if (erroIa()) {
+                  <p class="text-sm text-danger" role="alert" data-erro-ia>{{ erroIa() }}</p>
                 }
 
                 <!-- Portaria -->

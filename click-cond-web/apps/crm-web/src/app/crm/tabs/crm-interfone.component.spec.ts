@@ -4,7 +4,7 @@ import { FaixaAgenda, InterfoneCrmApi } from '../interfone.service';
 import { ToastService } from '../../shared/toast.service';
 import { CrmInterfoneComponent, copiarParaDiasUteis } from './crm-interfone.component';
 
-const BASE = { central_contratada: false, ia_portao_ativa: false, numero_portaria: '0', instrucao_entregas: null };
+const BASE = { central_contratada: false, ia_portao_ativa: false, ia_liberada: false, numero_portaria: '0', instrucao_entregas: null };
 const SEG_CENTRAL: FaixaAgenda = { dia_semana: 1, inicio: '00:00', fim: '07:00', destino: 'central' };
 
 describe('CrmInterfoneComponent', () => {
@@ -30,6 +30,7 @@ describe('CrmInterfoneComponent', () => {
             contratado: true,
             ...BASE,
             central_contratada: true,
+            ia_liberada: true,
             numero_portaria: '9',
             instrucao_entregas: 'Deixe no armário.',
           },
@@ -111,7 +112,8 @@ describe('CrmInterfoneComponent', () => {
       abrir(2);
       expect(api.agenda).toHaveBeenCalledWith(2);
       expect(el.textContent).toContain('Central contratada');
-      expect(el.textContent).toContain('IA no portão (Entrega 2)');
+      expect(el.textContent).toContain('IA no portão (teste)');
+      expect(el.textContent).not.toContain('Entrega 2');
       expect(q<HTMLInputElement>('input[data-central="2"]').checked).toBe(true);
       expect(q<HTMLInputElement>('input[data-ia="2"]').checked).toBe(false);
       expect(q<HTMLInputElement>('input[data-numero-portaria]').value).toBe('9');
@@ -165,6 +167,86 @@ describe('CrmInterfoneComponent', () => {
       q<HTMLInputElement>('input[data-ia="2"]').click();
       fixture.detectChanges();
       expect(api.definirIa).toHaveBeenCalledWith(2, true);
+    });
+
+    it('IA no portão fica desabilitada com a dica quando o condomínio não está liberado (ia_liberada=false)', () => {
+      const { fixture, el, q, abrir } = render();
+      api.clientes.mockReturnValue(of([{ id: 2, nome: 'Jardins', contratado: true, ...BASE, central_contratada: true, ia_liberada: false }]));
+      fixture.componentInstance.carregar();
+      fixture.detectChanges();
+      abrir(2);
+      const chave = q<HTMLInputElement>('input[data-ia="2"]');
+      expect(chave.disabled).toBe(true);
+      expect(chave.closest('label')!.getAttribute('title')).toBe('Liberada só nos condomínios em teste');
+      expect(el.querySelector('[data-dica-ia]')?.textContent?.trim()).toBe('Liberada só nos condomínios em teste');
+      chave.click();
+      expect(api.definirIa).not.toHaveBeenCalled();
+    });
+
+    it('IA ligada num condomínio que saiu da lista: a chave deixa desligar', () => {
+      const { fixture, q, abrir } = render();
+      api.clientes.mockReturnValue(
+        of([{ id: 2, nome: 'Jardins', contratado: true, ...BASE, central_contratada: true, ia_portao_ativa: true, ia_liberada: false }]),
+      );
+      fixture.componentInstance.carregar();
+      fixture.detectChanges();
+      abrir(2);
+      const chave = q<HTMLInputElement>('input[data-ia="2"]');
+      expect(chave.disabled).toBe(false);
+      chave.click();
+      fixture.detectChanges();
+      expect(api.definirIa).toHaveBeenCalledWith(2, false);
+    });
+
+    it('erro ia_nao_liberada aparece no aviso da aba e a chave volta', () => {
+      const { fixture, el, q, abrir } = render();
+      abrir(2);
+      api.definirIa.mockReturnValueOnce(
+        throwError(() => ({
+          status: 400,
+          error: {
+            statusCode: 400,
+            motivo: 'ia_nao_liberada',
+            message: 'A IA no portão está em teste e só pode ser ligada nos condomínios liberados.',
+          },
+        })),
+      );
+      q<HTMLInputElement>('input[data-ia="2"]').click();
+      fixture.detectChanges();
+      expect(q<HTMLInputElement>('input[data-ia="2"]').checked).toBe(false);
+      const aviso = el.querySelector('[data-erro-ia]');
+      expect(aviso?.getAttribute('role')).toBe('alert');
+      expect(aviso?.textContent).toContain('A IA no portão está em teste e só pode ser ligada nos condomínios liberados.');
+      expect(toast.trigger).not.toHaveBeenCalled();
+      // Deu certo depois: o aviso some.
+      q<HTMLInputElement>('input[data-ia="2"]').click();
+      fixture.detectChanges();
+      expect(el.querySelector('[data-erro-ia]')).toBeNull();
+      expect(q<HTMLInputElement>('input[data-ia="2"]').checked).toBe(true);
+    });
+
+    it('ia_nao_liberada sem mensagem usa o texto padrão', () => {
+      const { fixture, el, q, abrir } = render();
+      abrir(2);
+      api.definirIa.mockReturnValueOnce(throwError(() => ({ status: 400, error: { motivo: 'ia_nao_liberada' } })));
+      q<HTMLInputElement>('input[data-ia="2"]').click();
+      fixture.detectChanges();
+      expect(el.querySelector('[data-erro-ia]')?.textContent).toContain('A IA no portão está em teste e só pode ser ligada nos condomínios liberados.');
+    });
+
+    it('desligar a central também desliga a IA na tela', () => {
+      const { fixture, q, abrir } = render();
+      api.clientes.mockReturnValue(
+        of([{ id: 2, nome: 'Jardins', contratado: true, ...BASE, central_contratada: true, ia_portao_ativa: true, ia_liberada: true }]),
+      );
+      fixture.componentInstance.carregar();
+      fixture.detectChanges();
+      abrir(2);
+      expect(q<HTMLInputElement>('input[data-ia="2"]').checked).toBe(true);
+      q<HTMLInputElement>('input[data-central="2"]').click();
+      fixture.detectChanges();
+      expect(api.definirCentral).toHaveBeenCalledWith(2, false);
+      expect(q<HTMLInputElement>('input[data-ia="2"]').checked).toBe(false);
     });
 
     it('erro ao mudar a central volta a chave e mostra o motivo', () => {

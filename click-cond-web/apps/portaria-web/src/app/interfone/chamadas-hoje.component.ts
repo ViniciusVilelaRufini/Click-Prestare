@@ -5,7 +5,7 @@ import { Subject, catchError, of, switchMap } from 'rxjs';
 import { ChamadaHoje, InterfoneApi } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
 import { FotoChamadaComponent } from './foto-chamada.component';
-import { FiltroChamadas, GrupoResultado, MAX_CHAMADAS_DIA, contar, filtrar, grupo, limitesDoDia, rotuloCurto, rotuloTipo, rotuloUnidade } from './interfone-lista';
+import { FiltroChamadas, GrupoResultado, MAX_CHAMADAS_DIA, contar, filtrar, grupo, limitesDoDia, rotuloCurto, rotuloResultado, rotuloTipo, rotuloUnidade } from './interfone-lista';
 
 export { rotuloResultado } from './interfone-lista';
 
@@ -106,12 +106,16 @@ const PONTO: Record<GrupoResultado, string> = {
           }
           <div class="min-w-0 flex-1">
             <p class="text-sm font-medium truncate">{{ unidade(c) }}</p>
-            <p class="ps-cap truncate">{{ tipo(c) }}@if (c.atendida_por_nome) { · atendida por {{ c.atendida_por_nome }}}</p>
+            <!-- Na portaria virtual o selo já diz quem atendeu ("atendida por Portaria virtual" seria repetido). -->
+            <p class="ps-cap truncate">{{ tipo(c) }}@if (c.atendida_por_nome && c.resultado !== 'atendida_ia') { · atendida por {{ c.atendida_por_nome }}}</p>
             @if (c.porta_aberta) {
               <p class="ps-cap flex items-center gap-1.5 truncate"><span class="ps-dot ps-dot-ok"></span>Portão aberto@if (c.porta_aberta_por_nome) { por {{ c.porta_aberta_por_nome }}}</p>
             }
+            @if (c.ia_resumo) {
+              <p class="ps-cap mt-0.5 line-clamp-2 text-[var(--ink-muted)]" data-teste="resumo-ia" [attr.title]="c.ia_resumo">{{ c.ia_resumo }}</p>
+            }
           </div>
-          <span class="ps-tag shrink-0 max-[560px]:!px-1.5" data-teste="resultado" [attr.title]="etiqueta(c)"><span [class]="'ps-dot ' + ponto(c)"></span><span class="max-[560px]:sr-only">{{ etiqueta(c) }}</span></span>
+          <span class="ps-tag shrink-0 max-[560px]:!px-1.5" data-teste="resultado" [attr.title]="resultadoPorExtenso(c)"><span [class]="'ps-dot ' + ponto(c)"></span><span class="max-[560px]:sr-only">{{ etiqueta(c) }}</span></span>
           @if (c.id_apartamento != null) {
             <button type="button" class="ps-ibtn shrink-0 disabled:opacity-40" [disabled]="ocupado()" title="Ligar de volta"
               [attr.aria-label]="'Ligar de volta para ' + c.unidade" (click)="ligar(c)" data-teste="ligar-de-volta">
@@ -238,6 +242,11 @@ export class ChamadasHojeComponent {
 
   etiqueta(c: ChamadaHoje): string {
     return rotuloCurto(c);
+  }
+
+  /** Dica da etiqueta: o resultado por extenso ("Atendida pela portaria virtual"). */
+  resultadoPorExtenso(c: ChamadaHoje): string {
+    return rotuloResultado(c);
   }
 
   ponto(c: ChamadaHoje): string {

@@ -1,6 +1,6 @@
 import { signal } from '@angular/core';
 import { of } from 'rxjs';
-import type { AlertaCentral, ChamadaCentral, ContextoChamada, DadosEntrada, PedidoResumo } from './central-api';
+import type { AlertaCentral, ChamadaCentral, ChamadaIa, ContextoChamada, DadosEntrada, PedidoResumo, TranscricaoIa } from './central-api';
 
 export const ENTRADA: DadosEntrada = {
   id: 41,
@@ -36,6 +36,21 @@ export const CHAMADA_B: ChamadaCentral = {
   criada_em: '2026-11-28T13:02:00.000Z',
 };
 
+/** Evento `interfone:ia`: a chamada entrou na portaria virtual (a `/central` só acompanha). */
+export const CHAMADA_IA: ChamadaIa = {
+  id: 61,
+  tipo: 'facial_unidade',
+  unidade: 'Bloco B · Apto 204',
+  motivo: 'nao_atendeu',
+  morador_nome: null,
+  foto_url: null,
+  id_condominio: 1,
+  condominio: 'Residencial Boa Vista',
+  portao: 'Portão social',
+  criada_em: '2026-11-28T13:10:00.000Z',
+  ia_iniciada_em: '2026-11-28T13:10:30.000Z',
+};
+
 export const CONTEXTO: ContextoChamada = {
   condominio: 'Residencial Boa Vista',
   portao: 'Portão social',
@@ -57,6 +72,16 @@ export const PEDIDO: PedidoResumo = {
   respondido_em: null,
   portao_aberto: false,
   alcance: null,
+};
+
+/** `GET central/chamadas/:id/transcricao`. */
+export const TRANSCRICAO: TranscricaoIa = {
+  transcricao: [
+    { papel: 'sistema', texto: 'Aviso de gravação tocado.', t_s: 0 },
+    { papel: 'ia', texto: 'Portaria virtual Prestare. Para qual unidade?', t_s: 2 },
+    { papel: 'visitante', texto: 'Bloco B, 204. Sou o Rodrigo, entrega de móvel.', t_s: 7 },
+  ],
+  metricas: { duracao_s: 92, latencia_ms: { p50: 640, p90: 910, max: 1200 }, custo_usd: 0.0213 },
 };
 
 export const PANICO: AlertaCentral = {
@@ -81,6 +106,7 @@ export class CentralApiStub {
   ligar = jest.fn((id: number) => of({ ...ENTRADA, id: 500 + id }));
   unidades = jest.fn(() => of([{ id: 100, rotulo: 'Bloco A · Apto 106' }]));
   historico = jest.fn(() => of([]));
+  transcricao = jest.fn(() => of({ ...TRANSCRICAO }));
   alertas = jest.fn(() => of([] as AlertaCentral[]));
   alertaVisto = jest.fn(() => of({ ok: true }));
 }
