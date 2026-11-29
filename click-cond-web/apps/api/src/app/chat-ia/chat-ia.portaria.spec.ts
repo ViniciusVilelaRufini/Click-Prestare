@@ -57,7 +57,9 @@ describe('ChatIaService.responderPortaria — portaria virtual', () => {
     };
     const tenant: any = { assertCondominio: jest.fn() };
     const svc = new ChatIaService(prisma, tenant, ia);
-    return { svc, prisma, ia, gerar };
+    const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    (svc as any).logger = logger;
+    return { svc, prisma, ia, gerar, logger };
   }
 
   afterEach(() => jest.useRealTimers());
@@ -97,16 +99,18 @@ describe('ChatIaService.responderPortaria — portaria virtual', () => {
     expect(gerar).not.toHaveBeenCalled();
   });
 
-  it('erro do modelo → frase padrão', async () => {
-    const { svc } = montar({ gerar: jest.fn(async () => Promise.reject(new Error('ThrottlingException'))) });
+  it('erro do modelo → frase padrão e logger.error (não é prazo)', async () => {
+    const { svc, logger } = montar({ gerar: jest.fn(async () => Promise.reject(new Error('ThrottlingException'))) });
     expect(await svc.responderPortaria(1, 'Qual o horário de mudança?')).toBe(PORTARIA_SEM_INFORMACAO);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('ThrottlingException'));
   });
 
-  it('erro do embedding → frase padrão', async () => {
-    const { svc, ia, gerar } = montar();
+  it('erro do embedding → frase padrão, logger.error e sem modelo', async () => {
+    const { svc, ia, gerar, logger } = montar();
     ia.embedText.mockRejectedValue(new Error('Bedrock fora'));
     expect(await svc.responderPortaria(1, 'Qual o horário de mudança?')).toBe(PORTARIA_SEM_INFORMACAO);
     expect(gerar).not.toHaveBeenCalled();
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Bedrock fora'));
   });
 
   it('modelo que passa de 6 s → frase padrão e a chamada é cancelada', async () => {
@@ -123,6 +127,16 @@ describe('ChatIaService.responderPortaria — portaria virtual', () => {
     expect(PORTARIA_PRAZO_MS).toBe(6000);
     await expect(r).resolves.toBe(PORTARIA_SEM_INFORMACAO);
     expect(sinal?.aborted).toBe(true);
+  });
+
+  it('prazo estourado é aviso, não erro', async () => {
+    jest.useFakeTimers();
+    const { svc, logger } = montar({ gerar: jest.fn(() => new Promise(() => undefined)) });
+    const r = svc.responderPortaria(1, 'Qual o horário de mudança?');
+    await jest.advanceTimersByTimeAsync(PORTARIA_PRAZO_MS);
+    await r;
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('prazo'));
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('embedding que passa de 6 s: o modelo nem é chamado', async () => {

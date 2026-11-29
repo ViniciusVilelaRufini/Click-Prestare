@@ -185,17 +185,28 @@ export class GeminiClient {
     return this.extrair(await this.call(`models/${GEN_MODEL}:generateContent`, body));
   }
 
-  /** Resposta curta sem ferramentas (portaria virtual; contingência do Bedrock). */
+  /**
+   * Resposta curta sem ferramentas (portaria virtual; contingência do Bedrock). Pede o thinking
+   * desligado (`thinkingBudget: 0`); modelo que recusa o campo (400) ganha uma tentativa sem ele.
+   */
   async gerarCurto(instrucaoSistema: string, texto: string, opcoes?: OpcoesChamadaIa): Promise<string> {
-    const data = await this.call(
-      `models/${GEN_MODEL}:generateContent`,
-      {
-        contents: [{ role: 'user', parts: [{ text: texto }] }],
-        systemInstruction: { parts: [{ text: instrucaoSistema }] },
-        generationConfig: { temperature: 0.2, maxOutputTokens: MAX_OUTPUT_TOKENS_CURTO },
+    const corpo = (semThinking: boolean) => ({
+      contents: [{ role: 'user', parts: [{ text: texto }] }],
+      systemInstruction: { parts: [{ text: instrucaoSistema }] },
+      generationConfig: {
+        temperature: 0.2,
+        maxOutputTokens: MAX_OUTPUT_TOKENS_CURTO,
+        ...(semThinking && { thinkingConfig: { thinkingBudget: 0 } }),
       },
-      opcoes,
-    );
+    });
+    const caminho = `models/${GEN_MODEL}:generateContent`;
+    let data: any;
+    try {
+      data = await this.call(caminho, corpo(true), opcoes);
+    } catch (e: any) {
+      if (!String(e?.message ?? '').includes('HTTP 400')) throw e;
+      data = await this.call(caminho, corpo(false), opcoes);
+    }
     return this.extrair(data).texto;
   }
 

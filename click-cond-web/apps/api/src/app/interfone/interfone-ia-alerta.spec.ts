@@ -206,12 +206,30 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
   });
 
-  it('falha do e-mail e do push não lança; registrado no console, conta como entregue', async () => {
-    const { svc, mail, notifications } = montar();
+  it('emergência: falha do e-mail e do push não lança, e só o console não conta como entregue', async () => {
+    const { svc, mail, notifications, alertas, logger } = montar();
     mail.sendAlertaPortariaVirtual.mockRejectedValue(new Error('SMTP fora'));
     notifications.sendPushNotification.mockRejectedValue(new Error('FCM fora'));
-    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toEqual({ entregue: true });
+    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toEqual({
+      entregue: false,
+      motivo: 'sem_destino',
+    });
+    expect(alertas).toHaveLength(1);
     expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
+    expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('emergência'));
+  });
+
+  it('suspeita: o registro no console basta para entregue', async () => {
+    const { svc, mail, notifications } = montar();
+    notifications.sendPushNotification.mockRejectedValue(new Error('FCM fora'));
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'estranho', tipo: 'ia_suspeita' })).toEqual({ entregue: true });
+    expect(mail.sendAlertaPortariaVirtual).not.toHaveBeenCalled();
+  });
+
+  it('emergência: um único e-mail enviado já confirma (push morto)', async () => {
+    const { svc, notifications } = montar();
+    notifications.sendPushNotification.mockResolvedValue(null);
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'fogo', tipo: 'ia_urgente' })).toEqual({ entregue: true });
   });
 
   it('falha do banco não lança: o push aceito pelo FCM é o que confirma a entrega', async () => {
@@ -236,11 +254,14 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('emergência'));
   });
 
-  it('emergência sem síndico alcançável (sem token nem e-mail) → logger.error, mas o console recebeu', async () => {
+  it('emergência sem síndico alcançável (sem token nem e-mail) → entregue false e logger.error, mesmo com o console avisado', async () => {
     const { svc, logger, alertas } = montar({
       usuarios: [{ id: 1, name: 'Ana', email: null, fcm_token: null, is_sindico: 1, conds: [1] }],
     });
-    expect(await alertarEsperando(svc, chamada(), { motivo: 'fogo', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'fogo', tipo: 'ia_urgente' })).toEqual({
+      entregue: false,
+      motivo: 'sem_destino',
+    });
     expect(alertas).toHaveLength(1);
     expect(logger.error).toHaveBeenCalledWith(expect.stringMatching(/emergência.*nenhum síndico/));
   });
@@ -255,7 +276,10 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
   it('busca de síndicos falhando não lança', async () => {
     const { svc, prisma, alertas, logger } = montar();
     prisma.users.findMany.mockRejectedValue(new Error('banco fora'));
-    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toEqual({ entregue: true });
+    await expect(alertarEsperando(svc, chamada(), { motivo: 'fogo no hall', tipo: 'ia_urgente' })).resolves.toEqual({
+      entregue: false,
+      motivo: 'sem_destino',
+    });
     expect(alertas).toHaveLength(1);
     expect(logger.error).toHaveBeenCalled();
   });

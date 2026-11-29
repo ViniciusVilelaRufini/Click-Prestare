@@ -46,11 +46,11 @@ const ESFORCO = (process.env['BEDROCK_ESFORCO_IA'] || 'medium') as 'low' | 'medi
 /**
  * Portaria virtual (`perguntar_condominio`): resposta de duas frases que vira fala, com o
  * visitante esperando no portão. Modelo leve, sem thinking, sem nova tentativa e com prazo
- * curto — o chat do app continua no MODELO acima. O ID padrão é o perfil global do Haiku 4.5
- * (não conferido na conta: o código só usava o Sonnet 4.6). Se a conta não o tiver liberado,
- * IA_PORTARIA_MODELO=global.anthropic.claude-sonnet-4-6 (o do app, já em uso) resolve sem deploy.
+ * curto — o chat do app continua no MODELO acima. Padrão: perfil global do Haiku 5.5 (AUTHORIZED
+ * em sa-east-1 em 28/11; o papel do EB permite foundation-model/* e inference-profile/*).
+ * Contingência sem deploy: IA_PORTARIA_MODELO=global.anthropic.claude-sonnet-4-6 (o do app).
  */
-export const MODELO_PORTARIA = process.env['IA_PORTARIA_MODELO'] || 'global.anthropic.claude-haiku-4-5-20251001-v1:0';
+export const MODELO_PORTARIA = process.env['IA_PORTARIA_MODELO'] || 'global.anthropic.claude-haiku-5-5';
 const MAX_TOKENS_CURTO = 300;
 /** Prazo de cada chamada do caminho curto (o serviço responde a pergunta inteira em 6 s). */
 export const PRAZO_CHAMADA_CURTA_MS = 5000;
@@ -253,6 +253,12 @@ export class BedrockClient {
       {
         model: MODELO_PORTARIA,
         max_tokens: MAX_TOKENS_CURTO,
+        // No Haiku 5.5 o thinking vem ligado quando omitido (adaptativo) e comeria os 300 tokens;
+        // `disabled` só é aceito com esforço high ou abaixo, por isso o low explícito (o padrão
+        // do Haiku 5.5 é medium). Sem temperature/top_p: valor fora do padrão dá 400 nele. Os
+        // dois campos valem também no Sonnet 4.6 (contingência).
+        thinking: { type: 'disabled' },
+        output_config: { effort: 'low' },
         system: instrucaoSistema,
         messages: [{ role: 'user', content: texto }],
       },

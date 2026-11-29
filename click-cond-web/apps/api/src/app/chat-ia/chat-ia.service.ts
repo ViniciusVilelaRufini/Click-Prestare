@@ -91,13 +91,21 @@ const NUMERO_LONGO = /\+?\(?\d[\d\s().-]{6,}\d/g;
 const FRASE_ADMINISTRACAO = 'Para isso, fale com a administração.';
 const NOME_OMITIDO = '(nome omitido)';
 
-/** Rejeita se `p` não terminar em `ms` e chama `aoEstourar` (que cancela o trabalho em voo). */
+/** O prazo da portaria virtual estourou (aviso, não erro: o Bedrock demorou). */
+class PrazoEstouradoError extends Error {
+  constructor(ms: number) {
+    super(`prazo de ${ms} ms estourado`);
+    this.name = 'PrazoEstouradoError';
+  }
+}
+
+/** Rejeita com PrazoEstouradoError se `p` não terminar em `ms` e chama `aoEstourar` (cancela o que está em voo). */
 function comPrazo<T>(p: Promise<T>, ms: number, aoEstourar: () => void): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const prazo = new Promise<never>((_, rejeitar) => {
     timer = setTimeout(() => {
       aoEstourar();
-      rejeitar(new Error(`passou de ${ms} ms`));
+      rejeitar(new PrazoEstouradoError(ms));
     }, ms);
     timer.unref?.();
   });
@@ -385,7 +393,11 @@ export class ChatIaService {
         cancelar.abort(),
       );
     } catch (e: any) {
-      this.logger.warn(`portaria virtual: dúvida sem resposta (cond#${idCondominio}): ${e?.message ?? e}`);
+      if (e instanceof PrazoEstouradoError) {
+        this.logger.warn(`portaria virtual: ${e.message}, dúvida sem resposta (cond#${idCondominio})`);
+      } else {
+        this.logger.error(`portaria virtual: dúvida sem resposta (cond#${idCondominio}): ${e?.message ?? e}`);
+      }
       return PORTARIA_SEM_INFORMACAO;
     }
   }
@@ -951,6 +963,8 @@ ${docs}`;
         .filter((r) => r.score > SCORE_MINIMO)
         .map((r) => r.texto);
     } catch (e: any) {
+      // Portaria virtual (com sinal): o erro sobe para virar log de erro lá, não aviso aqui.
+      if (signal) throw e;
       // Documentos indisponíveis não devem derrubar a conversa — o contexto
       // estruturado sozinho já responde boa parte das perguntas.
       this.logger.warn(`busca semântica falhou: ${e?.message ?? e}`);

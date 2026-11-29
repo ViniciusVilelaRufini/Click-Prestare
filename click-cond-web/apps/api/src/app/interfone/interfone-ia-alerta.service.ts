@@ -20,9 +20,9 @@ export const JANELA_ALERTAS_MS = 5 * 60_000;
 const PRAZO_CONFIRMA_MS = 3000;
 
 /**
- * O alerta chegou a algum destino? `entregue` = registrado no console/central (Guarita_Alertas)
- * ou ao menos um push aceito pelo FCM / e-mail enviado ao síndico. A rota não confirma à IA o
- * que não aconteceu.
+ * O alerta chegou a algum destino? Em `ia_urgente`, só push aceito pelo FCM ou e-mail enviado a
+ * um síndico (até 3 s): o console/central é complemento. Nos outros tipos, o registro em
+ * Guarita_Alertas também conta. A rota não confirma à IA o que não aconteceu.
  */
 export type ResultadoAlertaIa =
   | { entregue: true }
@@ -120,9 +120,10 @@ function umaLinha(v: unknown): string {
  *    memória desta instância (cobre pedidos simultâneos) + contagem em Guarita_Alertas da chamada
  *    nos últimos 5 min (cobre a outra instância). `ia_indisponivel` não tem cota.
  *
- * `alertar` devolve `{ entregue }` logo depois do registro (ou, sem registro, do primeiro envio
- * confirmado, em até 3 s): o resto do push e do e-mail segue em segundo plano (o SMTP pode levar
- * segundos e o serviço de voz espera a rota por 5 s). Nunca lança.
+ * `alertar` devolve `{ entregue }`: na emergência, no primeiro envio confirmado ao síndico (até
+ * 3 s); nos outros tipos, logo depois do registro (ou do primeiro envio, sem registro). O resto do
+ * push e do e-mail segue em segundo plano (o SMTP pode levar segundos e o serviço de voz espera a
+ * rota por 5 s). Nunca lança.
  */
 @Injectable()
 export class InterfoneIaAlertaService implements OnModuleDestroy {
@@ -161,10 +162,15 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
       // Síndicos e envios começam junto com o registro (não esperam o banco gravar).
       const aviso = this.avisarSindicos(c, tipo, descricao, new Date(agora));
       this.emSegundoPlano(aviso.todos);
-      if (await this.registrar(c, tipo, descricao)) return { entregue: true };
+      const registrado = await this.registrar(c, tipo, descricao);
+      // Emergência: o console é complemento (a central não tem humano) — só conta push aceito
+      // ou e-mail enviado a um síndico.
+      if (registrado && tipo !== 'ia_urgente') return { entregue: true };
       if (await comLimite(aviso.primeiro, PRAZO_CONFIRMA_MS)) return { entregue: true };
       if (tipo === 'ia_urgente') {
-        this.logger.error(`portaria virtual: emergência da chamada ${c.id} sem registro no console e sem aviso confirmado ao síndico`);
+        this.logger.error(
+          `portaria virtual: emergência da chamada ${c.id} sem aviso confirmado ao síndico (push/e-mail)${registrado ? '; só no console' : ''}`,
+        );
       }
       return { entregue: false, motivo: 'sem_destino' };
     } catch (e) {
