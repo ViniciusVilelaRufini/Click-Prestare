@@ -73,6 +73,13 @@
         "esperado": "convite"
       },
       "descricao": "esperados_hoje devolveu convite"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "com o convite reconhecido, avisou o morador (avisar_morador tipo visita)"
     }
   ]
 }

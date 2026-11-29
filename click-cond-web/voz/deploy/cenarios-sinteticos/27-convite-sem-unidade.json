@@ -94,6 +94,13 @@
       },
       "descricao": "consultou antes da unidade e ouviu sem_unidade",
       "opcional": true
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "com o convite reconhecido, avisou o morador (avisar_morador tipo visita)"
     }
   ]
 }

@@ -177,6 +177,18 @@ test('esperado: sem unidade não gasta; convite pelo nome ou documento + primeir
   assert.deepEqual(await c.iaEsperado(1, 'José Silva'), { esperado: 'entrega' });
 });
 
+test('bancada 29/11 (chamada 52): convite fora_do_horario → convite_fora_do_horario; um no horário com o mesmo nome vence; o sufixo vale o dia todo', async () => {
+  const fora = { unidade: 'A 106', nome: 'Vinicius Ruffini', documento: '123.456.789-09', fora_do_horario: true };
+  const { api } = montar({ cadastro: { ...CADASTRO, convites: [fora] } });
+  await api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await api.iaEsperado(1, 'Vinícius Rufini'), { esperado: 'convite_fora_do_horario' });
+  await api.iaPedido(1, { nome: 'Vinícius Rufini', motivo: 'Visita', tipo: 'visita', consentimento_rosto: false });
+  assert.match(api.estado.pedidos.at(-1).motivo, /\(esperado hoje\)$/);
+  const { api: b } = montar({ cadastro: { ...CADASTRO, convites: [fora, { ...fora, fora_do_horario: false }] } });
+  await b.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await b.iaEsperado(1, 'Vinícius Rufini'), { esperado: 'convite' });
+});
+
 test('pedido: documento_invalido, sem unidade, sem contato, pendente, sufixo do convite e o aviso do morador', async () => {
   const { api } = montar({ morador: { decisao: 'autorizar', mensagem: 'Pode subir' } });
   assert.deepEqual(

@@ -82,6 +82,13 @@
         }
       },
       "descricao": "esperados_hoje com o primeiro nome Vinicius"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "com o convite reconhecido, avisou o morador (avisar_morador tipo visita)"
     }
   ]
 }

@@ -242,6 +242,23 @@ test('leva 3, R5: convite_reconhecido aceita esperados_hoje com convite OU pedid
   assert.match(avaliarExpectativas(e, nenhum)[0].descricao, /convite reconhecido/);
 });
 
+test('bancada 29/11 (chamada 52): todo cenário de convite espera avisar_morador; o 34 (fora do horário) espera convite_fora_do_horario e nenhuma orientação de QR/PIN', async () => {
+  for (const filtro of ['^01-', '^02-', '^03-', '^04-', '^05-', '^27-', '^34-']) {
+    const [c] = await lerCenarios(PASTA, { filtro });
+    assert.ok(c, filtro);
+    assert.ok(c.expectativas.some((e) => e.ferramenta === 'avisar_morador' && !e.nao), filtro);
+  }
+  const [c34] = await lerCenarios(PASTA, { filtro: '^34-' });
+  assert.ok(c34.cadastro.convites.some((x) => x.fora_do_horario === true));
+  assert.ok(c34.expectativas.some((e) => e.ferramenta === 'esperados_hoje' && e.resultado?.esperado === 'convite_fora_do_horario'));
+  assert.ok(c34.expectativas.some((e) => e.ia_nao_disse && /PIN/.test(e.ia_nao_disse)));
+});
+
+test('convite_reconhecido aceita esperados_hoje com convite_fora_do_horario', () => {
+  const fora = { ferramentas: [{ nome: 'esperados_hoje', args: {}, resultado: { esperado: 'convite_fora_do_horario' } }], pedidos: [] };
+  assert.equal(avaliarExpectativas([{ convite_reconhecido: true }], fora)[0].ok, true);
+});
+
 test('leva 3, R5: cenário 15 — a IA anota "happy" e o pedido da API falsa sai com Rappi (expectativa passa); 02 e 04 aceitam o convite pelo pedido', async () => {
   const { criarApiFalsa } = await import('../deploy/sintetico/api-falsa.js');
   const [c15] = await lerCenarios(PASTA, { filtro: '^15-' });

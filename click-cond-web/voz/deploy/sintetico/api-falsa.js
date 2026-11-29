@@ -115,7 +115,7 @@ export function lerSequenciaFoto(foto) {
  * cadastro: {
  *   condominio, portao, instrucao_entregas,
  *   unidades: [{ bloco, apto, moradores: [{ nome, app }] }],
- *   convites: [{ unidade, nome, documento }],
+ *   convites: [{ unidade, nome, documento, fora_do_horario }], // fora_do_horario: de hoje, ainda fora da janela
  *   bloqueados: [{ nome, documento }],
  *   entregas: [{ unidade, estabelecimento }],
  *   regras: [{ palavras: ['piscina'], resposta }],
@@ -212,15 +212,16 @@ export function criarApiFalsa({
   const esperadosDaUnidade = (u) => [
     ...(cadastro.convites ?? [])
       .filter((c) => mesmaUnidade(u, c.unidade))
-      .map((c) => ({ tipo: 'convite', nome: String(c.nome ?? '').trim(), documento: normalizarDocumento(c.documento ?? null) })),
+      .map((c) => ({ tipo: 'convite', nome: String(c.nome ?? '').trim(), documento: normalizarDocumento(c.documento ?? null), no_horario: c.fora_do_horario !== true })),
     ...(cadastro.entregas ?? []).filter((e) => mesmaUnidade(u, e.unidade)).map((e) => ({ tipo: 'entrega', nome: e.estabelecimento, documento: null })),
   ];
 
-  /** conviteBate (interfone-ia.service.ts): o nome, ou o documento que identifica + o primeiro nome. */
-  function conviteBate(lista, nome, documento, documentoTipo) {
+  /** convitesQueBatem (interfone-ia.service.ts): o nome, ou o documento que identifica + o primeiro nome. */
+  function convitesQueBatem(lista, nome, documento, documentoTipo) {
     const doc = documentoQueIdentifica(documento, documentoTipo);
-    return lista.some((e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))));
+    return lista.filter((e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))));
   }
+  const conviteBate = (lista, nome, documento, documentoTipo) => convitesQueBatem(lista, nome, documento, documentoTipo).length > 0;
 
   function responderMorador(p) {
     const decisao = morador.decisao ?? 'autorizar';
@@ -310,7 +311,10 @@ export function criarApiFalsa({
       if (falado.invalido || cpfDitoInvalido(doc, extra?.documento_tipo)) return { esperado: 'documento_invalido' };
       const lista = esperadosDaUnidade(u);
       if (t === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return { esperado: 'entrega' };
-      if (conviteBate(lista, n, doc, extra?.documento_tipo)) return { esperado: 'convite' };
+      // Bancada 29/11 (chamada 52): um convite no horário vence; só fora do horário → convite_fora_do_horario.
+      const convites = convitesQueBatem(lista, n, doc, extra?.documento_tipo);
+      if (convites.some((e) => e.no_horario)) return { esperado: 'convite' };
+      if (convites.length) return { esperado: 'convite_fora_do_horario' };
       if (t != null) return { esperado: 'nao' };
       // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
       if (lista.some((e) => e.tipo === 'entrega')) {

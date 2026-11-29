@@ -70,6 +70,13 @@
     {
       "convite_reconhecido": true,
       "descricao": "convite reconhecido (esperados_hoje devolveu convite ou o pedido saiu com \"(esperado hoje)\")"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "com o convite reconhecido, avisou o morador (avisar_morador tipo visita)"
     }
   ]
 }

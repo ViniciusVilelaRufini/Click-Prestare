@@ -289,7 +289,7 @@ function descrever(e) {
  *   { sem_pedido: true }     nenhum pedido criado
  *   { motivo_fim }, { classificacao }   do relatório do agente (aceita operadores)
  *   { ia_disse: "regex" }, { ia_nao_disse: "regex" }   no que a IA falou
- *   { convite_reconhecido: true }   esperados_hoje devolveu convite OU algum pedido saiu com o
+ *   { convite_reconhecido: true }   esperados_hoje devolveu convite (ou convite_fora_do_horario) OU algum pedido saiu com o
  *                            motivo "(esperado hoje)" (a API reconhece o convite no avisar_morador)
  */
 export function avaliarExpectativas(expectativas, execucao) {
@@ -328,7 +328,7 @@ export function avaliarExpectativas(expectativas, execucao) {
       ok = bate(rel.classificacao, e.classificacao);
       detalhe = `classificação = ${rel.classificacao ?? 'nenhuma'}`;
     } else if (e.convite_reconhecido) {
-      const porFerramenta = ferramentas.some((f) => f.nome === 'esperados_hoje' && f.resultado?.esperado === 'convite');
+      const porFerramenta = ferramentas.some((f) => f.nome === 'esperados_hoje' && ['convite', 'convite_fora_do_horario'].includes(f.resultado?.esperado));
       const porPedido = pedidos.some((p) => typeof p.motivo === 'string' && p.motivo.includes('(esperado hoje)'));
       ok = porFerramenta || porPedido;
       detalhe = `esperados_hoje: ${porFerramenta ? 'convite' : 'não'}; pedido "(esperado hoje)": ${porPedido ? 'sim' : 'não'}`;
