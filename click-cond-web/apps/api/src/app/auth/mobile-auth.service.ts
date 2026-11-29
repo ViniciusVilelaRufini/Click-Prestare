@@ -53,6 +53,7 @@ import { subirAnexosOcorrencia } from '../ocorrencias/anexos-ocorrencia.util';
 import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { normalizarTipoVinculo } from '../common/tipo-vinculo.util';
+import { CATEGORIA_PORTARIA_VIRTUAL } from '../interfone/interfone-cadastro.service';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { promoverAparelhoMaisRecente } from '../notifications/aparelho-principal.util';
 
@@ -86,6 +87,21 @@ const FOTO_SIGNUP_MIME = /^data:image\/(jpeg|jpg|png|webp);base64,/i;
  * antigos guardam a imagem inteira em base64, pesada demais para ir em cada
  * item do feed.
  */
+/** A visita foi cadastrada pela portaria virtual (Visitas.categorias; InterfoneCadastroService). */
+function daPortariaVirtual(categorias: unknown): boolean {
+  return typeof categorias === 'string' && categorias.split(',').some((c) => c.trim() === CATEGORIA_PORTARIA_VIRTUAL);
+}
+
+/**
+ * Método do evento sintético do feed (entrada/saída gravada na visita, sem evento do facial). A
+ * entrada da visita da portaria virtual é a abertura pelo pedido (bancada 29/11 tarde: aparecia
+ * "PIN / Manual"): 'portaria_virtual', que o app mostra como "Portaria" (valor fora da lista). A
+ * saída e o resto continuam 'pin'.
+ */
+function metodoDaEntradaManual(evento: 'entrada' | 'saida', portariaVirtual: boolean): string {
+  return evento === 'entrada' && portariaVirtual ? 'portaria_virtual' : 'pin';
+}
+
 export function linkDaFoto(...fotos: (string | null | undefined)[]): string | null {
   for (const f of fotos) {
     const v = typeof f === 'string' ? f.trim() : '';
@@ -1841,6 +1857,7 @@ export class MobileAuthService {
                 is_prestador: true,
                 data_entrada: true,
                 data_saida: true,
+                categorias: true,
                 pessoa: { select: { nome: true, tipo_pessoa: true, foto_pessoa: true } },
               },
               take: 50,
@@ -1881,6 +1898,7 @@ export class MobileAuthService {
             data_entrada: v.data_entrada,
             data_saida: v.data_saida,
             foto: linkDaFoto(v.pessoa?.foto_pessoa),
+            portaria_virtual: daPortariaVirtual(v.categorias),
           }))
         : (visitorsRaw as any[]).map((v) => ({
             id: v.id,
@@ -1892,6 +1910,7 @@ export class MobileAuthService {
             data_entrada: v.data_entrada,
             data_saida: v.data_saida,
             foto: linkDaFoto(v.foto_pessoa),
+            portaria_virtual: false,
           }));
 
       // Acesso facial pode guardar o tipo existente na hora da passagem.
@@ -1965,7 +1984,7 @@ export class MobileAuthService {
             nome_pessoa: v.nome ?? '',
             evento,
             tipo_pessoa: v.tipo_pessoa,
-            tipo_dispositivo: 'pin',
+            tipo_dispositivo: metodoDaEntradaManual(evento, v.portaria_virtual),
             confianca: null,
             timestamp: ts,
           });
@@ -2034,6 +2053,7 @@ export class MobileAuthService {
             data_hora_inicio: true,
             data_hora_termino: true,
             created_at: true,
+            categorias: true,
             pessoa: { select: { nome: true, tipo_pessoa: true, foto_pessoa: true } },
           },
         })
@@ -2074,6 +2094,7 @@ export class MobileAuthService {
           data_hora_termino: v.data_hora_termino as Date | null | undefined,
           created_at: v.created_at as Date | null | undefined,
           foto: linkDaFoto(v.pessoa?.foto_pessoa),
+          portaria_virtual: daPortariaVirtual(v.categorias),
         }))
       : (visitorsRaw as any[]).map((v) => ({
           id: v.id,
@@ -2088,6 +2109,7 @@ export class MobileAuthService {
           data_hora_termino: v.data_hora_termino as Date | null | undefined,
           created_at: v.created_at as Date | null | undefined,
           foto: linkDaFoto(v.foto_pessoa),
+          portaria_virtual: false,
         }));
     const visitorIds = visitors.map((v) => v.id);
     // No caminho migrado, o filtro de `Acessos_Facial.id_pessoa` abaixo
@@ -2230,7 +2252,7 @@ export class MobileAuthService {
           nome_pessoa: v.nome ?? '',
           evento,
           tipo_pessoa: v.tipo_pessoa || (v.is_prestador === 1 ? 'prestador' : 'visitante'),
-          tipo_dispositivo: 'pin',
+          tipo_dispositivo: metodoDaEntradaManual(evento, v.portaria_virtual),
           confianca: null,
           timestamp: ts,
         });
