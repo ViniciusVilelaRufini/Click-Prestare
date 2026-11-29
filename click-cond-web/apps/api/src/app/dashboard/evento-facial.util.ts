@@ -42,14 +42,23 @@ function peloDispositivo(tipo?: string | null): string {
 }
 
 /** Status do card: só negado e falha de acionamento são "Acesso negado". */
-export function statusDoEvento(evento: string, dispLabel: string, origem: OrigemAcesso | null): string {
+export function statusDoEvento(evento: string, dispLabel: string, origem: OrigemAcesso | null, tipoPessoa?: string | null): string {
   switch (evento) {
     case 'entrada': return `Entrada via ${dispLabel}`;
     case 'saida': return `Saída via ${dispLabel}`;
-    case 'acionado_auto': return origem?.tipo === 'pedido_interfone' ? 'Entrada liberada' : 'Portão aberto';
+    case 'acionado_auto':
+      if (origem?.tipo !== 'pedido_interfone') return 'Portão aberto';
+      return tipoPessoa === 'entregador' ? 'Entrega liberada' : 'Entrada liberada';
     case 'acionado_manual': return 'Acionado manualmente';
+    // Revisão I1: o relé da abertura interna não respondeu (não é um acesso negado pela regra).
+    case 'falha_acionamento': return origem ? 'Falha ao abrir o portão' : 'Acesso negado';
     default: return 'Acesso negado';
   }
+}
+
+/** Falha ao acionar ou negado: o portão não abriu (revisão I1). */
+export function naoAbriu(evento: string): boolean {
+  return evento === 'falha_acionamento' || evento === 'negado';
 }
 
 /**
@@ -62,12 +71,15 @@ export function reconhecimentoDoEvento(
   origem: OrigemAcesso | null,
   pedido: { origem?: string | null } | null,
 ): string {
+  const falhou = naoAbriu(evento);
   switch (origem?.tipo) {
-    case 'pedido_interfone':
-      return `Liberado pela ${pedido?.origem === 'central' ? 'central' : 'portaria virtual'} · o morador autorizou`;
-    case 'interfone': return 'Aberto pelo interfone';
-    case 'credencial': return 'QR Code / PIN';
-    case 'delivery': return 'Passe de entrega';
+    case 'pedido_interfone': {
+      const canal = pedido?.origem === 'central' ? 'central' : 'portaria virtual';
+      return falhou ? `Falha ao abrir pela ${canal}` : `Liberado pela ${canal} · o morador autorizou`;
+    }
+    case 'interfone': return falhou ? 'Falha ao abrir pelo interfone' : 'Aberto pelo interfone';
+    case 'credencial': return falhou ? 'QR Code / PIN · falha ao abrir' : 'QR Code / PIN';
+    case 'delivery': return falhou ? 'Passe de entrega · falha ao abrir' : 'Passe de entrega';
   }
   if (evento === 'acionado_manual') return `Acionado manualmente ${peloDispositivo(tipoDispositivo)}`;
   if (evento === 'acionado_auto' || evento === 'falha_acionamento') return `Registrado ${peloDispositivo(tipoDispositivo)}`;

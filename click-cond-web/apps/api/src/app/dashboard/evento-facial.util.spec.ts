@@ -33,7 +33,18 @@ describe('statusDoEvento', () => {
     expect(statusDoEvento('entrada', 'terminal facial', null)).toBe('Entrada via terminal facial');
     expect(statusDoEvento('saida', 'catraca', null)).toBe('Saída via catraca');
     expect(statusDoEvento('negado', 'terminal facial', null)).toBe('Acesso negado');
-    expect(statusDoEvento('falha_acionamento', 'terminal facial', { tipo: 'interfone' })).toBe('Acesso negado');
+    expect(statusDoEvento('falha_acionamento', 'terminal facial', null)).toBe('Acesso negado');
+  });
+
+  it('revisão I1: falha ao acionar uma abertura interna → "Falha ao abrir o portão"', () => {
+    expect(statusDoEvento('falha_acionamento', 'terminal facial', { tipo: 'pedido_interfone', idPedido: 5 })).toBe('Falha ao abrir o portão');
+    expect(statusDoEvento('falha_acionamento', 'terminal facial', { tipo: 'interfone' })).toBe('Falha ao abrir o portão');
+    expect(statusDoEvento('falha_acionamento', 'botoeira', { tipo: 'delivery' })).toBe('Falha ao abrir o portão');
+  });
+
+  it('revisão M4: entrega pelo pedido → "Entrega liberada"', () => {
+    expect(statusDoEvento('acionado_auto', 'terminal facial', { tipo: 'pedido_interfone', idPedido: 5 }, 'entregador')).toBe('Entrega liberada');
+    expect(statusDoEvento('acionado_auto', 'terminal facial', { tipo: 'pedido_interfone', idPedido: 5 }, 'visitante')).toBe('Entrada liberada');
   });
 });
 
@@ -43,6 +54,16 @@ describe('reconhecimentoDoEvento', () => {
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, { origem: 'ia' })).toBe('Liberado pela portaria virtual · o morador autorizou');
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, { origem: 'central' })).toBe('Liberado pela central · o morador autorizou');
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null)).toBe('Liberado pela portaria virtual · o morador autorizou');
+  });
+
+  it('revisão I1: falha (ou negado) com origem de abertura nunca diz que o morador autorizou', () => {
+    const o = { tipo: 'pedido_interfone' as const, idPedido: 5 };
+    expect(reconhecimentoDoEvento('falha_acionamento', 'facial', o, { origem: 'ia' })).toBe('Falha ao abrir pela portaria virtual');
+    expect(reconhecimentoDoEvento('falha_acionamento', 'facial', o, { origem: 'central' })).toBe('Falha ao abrir pela central');
+    expect(reconhecimentoDoEvento('negado', 'facial', o, null)).toBe('Falha ao abrir pela portaria virtual');
+    expect(reconhecimentoDoEvento('falha_acionamento', 'facial', { tipo: 'interfone' }, null)).toBe('Falha ao abrir pelo interfone');
+    expect(reconhecimentoDoEvento('falha_acionamento', 'facial', { tipo: 'credencial' }, null)).toBe('QR Code / PIN · falha ao abrir');
+    expect(reconhecimentoDoEvento('falha_acionamento', 'facial', { tipo: 'delivery' }, null)).toBe('Passe de entrega · falha ao abrir');
   });
 
   it('interfone sem pedido, QR/PIN e passe de entrega', () => {

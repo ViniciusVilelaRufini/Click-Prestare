@@ -120,10 +120,47 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
     expect(doCarlos[0].tipo).toBe('Acesso Facial');
   });
 
-  it('falha ao acionar continua "Acesso negado"', async () => {
+  it('falha ao acionar pelo interfone: negado, "Falha ao abrir o portão"', async () => {
     const { svc } = build([evento({ evento: 'falha_acionamento', nome_pessoa: 'Interfone A 106 (FALHA ao acionar facial principal)' })]);
     const card = (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
     expect(card.direcao).toBe('negado');
-    expect(card.detalhes.status).toBe('Acesso negado');
+    expect(card.detalhes.status).toBe('Falha ao abrir o portão');
+  });
+
+  it('revisão I1: falha com a marca do pedido nunca diz "o morador autorizou" nem "Liberado por" o morador; no histórico é negado', async () => {
+    const pessoa = 2000002;
+    const falha = evento({ id: 61, face_id: 'interfone:pedido:5', evento: 'falha_acionamento', nome_pessoa: 'Carlos Souza (FALHA ao acionar facial principal)', id_pessoa: pessoa, timestamp: new Date(QUANDO.getTime() - 60_000) });
+    const aberto = evento({ id: 62, face_id: 'interfone:pedido:5', nome_pessoa: 'Carlos Souza (DTMF)', id_pessoa: pessoa });
+    const visita = {
+      id: 1000072, is_prestador: 0, data_entrada: new Date(QUANDO.getTime() + 1000), data_saida: null, created_at: new Date('2026-11-29T10:00:00Z'),
+      apartamento: { bloco: 'A', apto: '106' }, criadoPor: { name: 'Vinicius Família' },
+      pessoa: { id: pessoa, nome: 'Carlos Souza', doc_identificacao: null, foto_pessoa: null, foto_documento: null, tipo_pessoa: 'visitante' },
+    };
+    const { svc } = build([aberto, falha], {
+      visitas: [visita],
+      pedidos: [{ id: 5, id_condominio: 1, respondido_por_nome: 'Vinicius Família', origem: 'ia' }],
+      pessoas: [{ id: pessoa, foto_pessoa: null, doc_identificacao: null, tipo_pessoa: 'visitante' }],
+    });
+    const r = await svc.summary(1);
+    const cardFalha = r.ultimosEventos.find((e) => e.tipo === 'Acesso Facial' && e.detalhes.id === 61)!;
+    expect(cardFalha.direcao).toBe('negado');
+    expect(cardFalha.detalhes.status).toBe('Falha ao abrir o portão');
+    expect(cardFalha.detalhes.reconhecimentoLabel).toBe('Falha ao abrir pela portaria virtual');
+    expect(cardFalha.detalhes.reconhecimentoLabel).not.toMatch(/autorizou/);
+    expect(cardFalha.detalhes.autorizadoPor).toBe('facial principal');
+    expect(cardFalha.detalhes.dataEntrada).toBeUndefined();
+    const cardAberto = r.ultimosEventos.find((e) => e.tipo === 'Acesso Facial' && e.detalhes.id === 62)!;
+    const hist = cardAberto.detalhes.historicoAcessos!;
+    expect(hist.map((h) => h.evento)).toEqual(['entrada', 'negado']);
+  });
+
+  it('revisão M4: entrega pelo pedido não diz "entrou": "Entrega liberada"', async () => {
+    const { svc } = build([evento({ face_id: 'interfone:pedido:7', tipo_pessoa: 'entregador', nome_pessoa: 'José · iFood' })], {
+      pedidos: [{ id: 7, id_condominio: 1, respondido_por_nome: 'Vinicius Família', origem: 'ia' }],
+    });
+    const card = (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
+    expect(card.detalhes.status).toBe('Entrega liberada');
+    expect(card.descricao).toBe('José · iFood — entrega liberada · Vinicius Família (morador) pela portaria virtual');
+    expect(card.descricao).not.toMatch(/entrou/);
   });
 });

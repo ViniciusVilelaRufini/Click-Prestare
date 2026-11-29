@@ -10,6 +10,7 @@ import { origemDoAcesso } from '../common/origem-acesso.util';
 import {
   autorizadoPorDoPedido,
   labelDispositivo,
+  naoAbriu,
   labelMetodoDispositivo,
   reconhecimentoDoEvento,
   statusDoEvento,
@@ -495,7 +496,7 @@ export class DashboardService {
       const acessosFaciaisDoV = getFaciaisDoVisitante(v.id, idPessoaAlt);
       const faciaisVistos = new Set<number>();
       for (const a of acessosFaciaisDoV) {
-        const evento = a.evento === 'saida' ? 'saida' : a.evento === 'negado' ? 'negado' : 'entrada';
+        const evento = eventoDoHistorico(a.evento);
         historico.push({
           evento,
           timestamp: a.timestamp.toISOString(),
@@ -762,6 +763,8 @@ export class DashboardService {
         // Abertura sem reconhecimento (pedido/chamada do interfone, QR/PIN, passe de entrega).
         const origem = origemDoAcesso((a as any).face_id);
         const pedido = origem?.tipo === 'pedido_interfone' ? pedidoById.get(origem.idPedido) ?? null : null;
+        // "Liberado por" o morador só quando o portão abriu (revisão I1).
+        const autorDoPedido = pedido && !naoAbriu(a.evento) ? autorizadoPorDoPedido(pedido) : null;
         const abriu = a.evento === 'acionado_auto' || a.evento === 'acionado_manual';
 
         let foto: string | undefined;
@@ -807,11 +810,7 @@ export class DashboardService {
             const acessosV = facialPorVisitante.get(a.id_pessoa) ?? [];
             historicoAcessos = acessosV
               .map((row) => ({
-                evento: (row.evento === 'saida'
-                  ? 'saida'
-                  : row.evento === 'negado'
-                    ? 'negado'
-                    : 'entrada') as 'entrada' | 'saida' | 'negado',
+                evento: eventoDoHistorico(row.evento),
                 timestamp: row.timestamp.toISOString(),
                 metodo: 'facial' as const,
                 metodoLabel: labelMetodoDispositivo(row.tipo_dispositivo),
@@ -828,7 +827,9 @@ export class DashboardService {
             a.tipo_pessoa === 'operador'
               ? `${a.nome_pessoa} ${acao} ${terminalNome}`
               : origem?.tipo === 'pedido_interfone' && a.evento === 'acionado_auto'
-                ? `${a.nome_pessoa} entrou — ${pedido ? autorizadoPorDoPedido(pedido) : 'liberado pelo morador'}`
+                ? a.tipo_pessoa === 'entregador'
+                  ? `${a.nome_pessoa} — entrega liberada · ${autorDoPedido ?? 'pelo morador'}`
+                  : `${a.nome_pessoa} entrou — ${autorDoPedido ?? 'liberado pelo morador'}`
                 : origem?.tipo === 'interfone' && a.evento === 'acionado_auto'
                   ? `${a.nome_pessoa} — portão aberto pelo interfone`
                   : `${a.nome_pessoa} ${acao} pelo ${dispLabel}${confiancaPct}`,
@@ -843,10 +844,10 @@ export class DashboardService {
             documento,
             blocoApto: aptoStr || undefined,
             tipoPessoa: tipoPessoaAtual as any,
-            status: statusDoEvento(a.evento, dispLabel, origem),
+            status: statusDoEvento(a.evento, dispLabel, origem, a.tipo_pessoa),
             dataEntrada: a.evento === 'entrada' || abriu ? a.timestamp.toISOString() : undefined,
             dataSaida: a.evento === 'saida' ? a.timestamp.toISOString() : undefined,
-            autorizadoPor: pedido ? autorizadoPorDoPedido(pedido) : terminalNome,
+            autorizadoPor: autorDoPedido ?? terminalNome,
             descricao: a.confianca != null
               ? `Reconhecido com ${Math.round(a.confianca * 100)}% de confiança`
               : undefined,
@@ -912,6 +913,13 @@ export function entradasPorHora(datas: (Date | null)[], agora: Date): number[] {
     if (d && formatarDataHoraBrasilia(d).slice(0, 10) === hoje) horas[horaBrasilia(new Date(d))]++;
   }
   return horas;
+}
+
+/** Evento no histórico do visitante: falha ao acionar não é entrada (revisão I1). */
+function eventoDoHistorico(evento: string): 'entrada' | 'saida' | 'negado' {
+  if (evento === 'saida') return 'saida';
+  if (naoAbriu(evento)) return 'negado';
+  return 'entrada';
 }
 
 /** Abertura (`acionado_auto`/`acionado_manual`) conta como entrada para casar com a entrada da visita. */
