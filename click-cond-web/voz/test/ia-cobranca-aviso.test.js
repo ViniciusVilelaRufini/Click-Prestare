@@ -8,12 +8,14 @@ test('afirmaAvisoAoMorador: afirmações de aviso ao morador (cenário 10) sim; 
     'Já avisei o morador.',
     'Notifiquei a moradora, um instante.',
     'O morador já foi avisado.',
-    'Estou aguardando a resposta.',
+    'Aguardando a resposta do morador.',
     'Chamei o morador pelo aplicativo.',
     'Avisando a unidade agora.',
   ]) assert.equal(afirmaAvisoAoMorador(f), true, f);
   for (const f of [
     'Avisei o síndico. Ligue 190.',
+    'Avisei o síndico, aguardando a resposta.',
+    'Estou aguardando a resposta.',
     'Vou avisar o morador, um instante.',
     'Posso avisar o morador pelo aplicativo?',
     'Qual é o seu nome completo?',

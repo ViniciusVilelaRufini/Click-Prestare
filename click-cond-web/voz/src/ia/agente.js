@@ -52,6 +52,8 @@ const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com 
 const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
 // Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
 const CONTINUACAO_MS = 2_500;
+// Revisão r1: o encerrar só é barrado se o visitante falou nos últimos 10 s (senão ele já foi embora).
+const VISITANTE_PRESENTE_MS = 10_000;
 
 const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador', 'controle']);
 const DRENAR = new Set(['ia', 'tempo', 'silencio']);
@@ -278,8 +280,11 @@ export function criarAgente({
 
   // ------------------------------------------------------------ leva 3: rede de segurança do aviso
 
-  /** R1: a IA afirma ter avisado o morador; ninguém chamou avisar_morador nem o morador está sendo chamado. */
-  const avisoFaltando = () => !s.aviso.tentado && !s.aviso.chamouMorador;
+  /**
+   * R1: a IA afirma ter avisado o morador; ninguém chamou avisar_morador nem o morador está sendo
+   * chamado, e não é emergência, pergunta, convite nem bloqueio (revisão r1).
+   */
+  const avisoFaltando = () => !s.aviso.tentado && !s.aviso.chamouMorador && !s.aviso.isento;
 
   function agendarCobrancaAviso() {
     if (!avisoFaltando() || s.aviso.checagem != null || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
@@ -301,6 +306,8 @@ export function criarAgente({
     const a = s.aviso;
     if (a.cobrouEncerrar || a.tentado || a.chamouMorador || a.isento || !a.unidade) return false;
     if (s.avisouSilencio || s.aguardandoMorador) return false;
+    // Revisão r1: o visitante que foi embora calado não segura o encerrar (só barra com fala recente).
+    if (s.ultimaFalaVisitanteEm == null || relogio() - s.ultimaFalaVisitanteEm > VISITANTE_PRESENTE_MS) return false;
     if (!a.nomeDito && !nomeFoiDito(s.transcricao)) return false;
     return !visitanteDesistiu(s.transcricao);
   }

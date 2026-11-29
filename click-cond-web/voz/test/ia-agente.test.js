@@ -1294,3 +1294,32 @@ test('leva 3, R3: fala curta do visitante logo depois da anterior continua a mes
   assert.deepEqual(vis, ['cento e seis do bloco a', 'Ana Lima', 'Souza', 'é isso mesmo, pode confirmar comigo agora']);
   assert.ok(linhas.some((l) => /continua a fala anterior/.test(l)), linhas.join('\n'));
 });
+
+// ------------------------------------------- leva 3, rodada 1 da revisão
+
+test('leva 3 r1: emergência (alertar_sindico ok) e pergunta ao condomínio não geram cobrança de aviso ao morador', async () => {
+  let t = await conversando();
+  await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'pessoa passando mal', urgente: true });
+  t.motor.falarIa('Avisei o síndico, aguardando a resposta. Ligue 193.');
+  t.motor.falarIa('Estou aguardando a resposta do morador também.');
+  await t.tempo.avancar(5000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0, 'emergência');
+  t = await conversando();
+  await t.motor.chamarFerramenta('perguntar_condominio', { pergunta: 'Que horas fecha a piscina?' });
+  t.motor.falarIa('A piscina fecha às 22 h. Aguardando a resposta do morador.');
+  await t.tempo.avancar(5000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0, 'pergunta');
+});
+
+test('leva 3 r1: visitante calado há mais de 10 s → encerrar passa; acabou de falar → encerrar barrado', async () => {
+  let t = await conversando();
+  await comCadastro(t); // última fala do visitante: "Ana Lima", 3 s atrás
+  t.motor.falarIa('Ainda está aí?', 1000);
+  await t.tempo.avancar(9000); // 12 s desde a última fala do visitante (a fala da IA evita o aviso de silêncio)
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true }, 'foi embora calado');
+  assert.equal(cobrancas(t, NUDGE_ENCERRAR), 0);
+  t = await conversando();
+  await comCadastro(t);
+  t.motor.falarUsuario('é para visitar minha tia');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});

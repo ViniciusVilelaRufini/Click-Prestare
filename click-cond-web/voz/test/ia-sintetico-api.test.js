@@ -270,3 +270,14 @@ test('leva 3, R4: pedido com a empresa e o motivo da entrega ouvidos errado guar
   assert.equal(api.estado.pedidos[0].empresa, 'Rappi');
   assert.equal(api.estado.pedidos[0].motivo, 'entrega do iFood');
 });
+
+test('leva 3 r1: fora da entrega a empresa fica como foi dita; "apê" não vira Rappi', async () => {
+  const { api } = montar();
+  await api.iaUnidade(1, 'bloco A 106');
+  await api.iaPedido(1, { nome: 'Rodrigo Alves', tipo: 'servico', empresa: 'Americano Pinturas', motivo: 'pintura', consentimento_rosto: false });
+  assert.equal(api.estado.pedidos[0].empresa, 'Americano Pinturas');
+  const { api: b } = montar();
+  await b.iaUnidade(1, 'bloco A 106');
+  await b.iaPedido(1, { nome: 'Zé', tipo: 'entrega', motivo: 'entrega no apê 106' });
+  assert.equal(b.estado.pedidos[0].motivo, 'entrega no apê 106');
+});

@@ -3,18 +3,20 @@
 /**
  * Leva 3, R4: nome de aplicativo ou empresa de entrega como o reconhecimento de voz escreveu
  * ("happy" → Rappi, "ifud" / "ai fude" → iFood, "mercado livri" → Mercado Livre) volta ao nome
- * conhecido. Vale para a `empresa` do pedido e para o `motivo` da entrega (o nome é trocado no lugar,
- * o resto da frase fica). Sem nome conhecido por perto, fica o que foi dito.
+ * conhecido. Quem chama aplica só na entrega (empresa e motivo do pedido da IA); o nome é trocado no
+ * lugar e o resto da frase fica. Sem nome conhecido por perto, fica o que foi dito.
  *
  * Comparação por uma chave fonética leve (sem acento, y→i, ph→f, ch/sh→x, h mudo fora, o→u,
- * letra dobrada simples, e final→i) e distância de edição com tolerância pelo tamanho: chave de até
- * 4 letras só exata, de 5 a 7 até 1 edição, de 8 ou mais até 2. Assim "correio" vira Correios, mas
- * "Correia" (sobrenome) e "rapaz" ficam como vieram. Função pura: o visitante sintético a usa gerada.
+ * letra dobrada simples, e final→i) e distância de edição com tolerância pelo tamanho da chave do
+ * nome conhecido: até 6 letras só igual ("Magali" não é Magalu), 7 até 1 edição, 8 ou mais até 2.
+ * Assim "correio" vira Correios, mas "Correia" (sobrenome) e "rapaz" ficam como vieram.
+ * Revisão r1: chave de 3 letras ou menos nunca compara ("apê" virava Rappi pela chave "api" de
+ * "happy"); a Rappi só vale pela palavra inteira ("happy", "rapi", "rappi").
+ * Função pura: o visitante sintético a usa gerada (npm run sintetico:preparar no voz).
  */
 /** Nome conhecido → como ele pode ser falado (o próprio nome entra sempre). */
 const EMPRESAS = [
-    ['iFood', ['ai food', 'i food']],
-    ['Rappi', ['happy', 'hapi']],
+    ['iFood', ['ai food', 'i food', 'ai fude']],
     ['Mercado Livre', []],
     ['Amazon', []],
     ['Shopee', []],
@@ -32,6 +34,14 @@ const EMPRESAS = [
     ['Jadlog', ['jadlogue']],
     ['Total Express', []],
 ];
+/** Palavras inteiras (sem acento, sem caixa, sem pontuação) que viram o nome sem chave fonética. */
+const PALAVRAS_EXATAS = new Map([
+    ['happy', 'Rappi'],
+    ['rapi', 'Rappi'],
+    ['rappi', 'Rappi'],
+]);
+/** Chave fonética de 3 letras ou menos casa com palavra comum: fica de fora da comparação. */
+const CHAVE_MINIMA = 4;
 /** Janela de até 3 palavras ("noventa e nove", "magazine luiza", "total express"). */
 const MAX_PALAVRAS = 3;
 /** Palavra de ligação não começa nem termina a janela ("do mercado livri" → "do" + Mercado Livre). */
@@ -39,12 +49,14 @@ const LIGACAO = new Set(['a', 'o', 'as', 'os', 'de', 'do', 'da', 'dos', 'das', '
 function semAcento(t) {
     return t.normalize('NFD').replace(/[̀-ͯ]/g, '');
 }
-/** Chave fonética de uma palavra (só letras e algarismos). */
+/** Só letras e algarismos, sem acento e sem caixa. */
+const simples = (palavra) => semAcento(palavra.toLowerCase()).replace(/[^a-z0-9]/g, '');
+/** Chave fonética de uma palavra. */
 function chavePalavra(palavra) {
-    let p = semAcento(palavra.toLowerCase()).replace(/[^a-z0-9]/g, '');
+    const p = simples(palavra);
     if (!p)
         return '';
-    p = p
+    return p
         .replace(/ph/g, 'f')
         .replace(/[cs]h/g, 'x')
         .replace(/h/g, '')
@@ -53,11 +65,11 @@ function chavePalavra(palavra) {
         .replace(/o/g, 'u')
         .replace(/(.)\1+/g, '$1')
         .replace(/e$/, 'i');
-    return p;
 }
 const chave = (texto) => texto.split(/\s+/).map(chavePalavra).join('');
+/** Tolerância pelo tamanho da chave do nome conhecido. */
 function tolerancia(tamanho) {
-    if (tamanho <= 4)
+    if (tamanho <= 6)
         return 0;
     if (tamanho <= 7)
         return 1;
@@ -81,14 +93,14 @@ function distancia(a, b, teto) {
     }
     return ant[b.length];
 }
-const CHAVES = EMPRESAS.flatMap(([nome, falas]) => [nome, ...falas].map((f) => ({ nome, chave: chave(f) })));
+const CHAVES = EMPRESAS.flatMap(([nome, falas]) => [nome, ...falas].map((f) => ({ nome, chave: chave(f) }))).filter((c) => c.chave.length >= CHAVE_MINIMA);
 /** O nome conhecido mais perto da chave, dentro da tolerância; null se nenhum. */
 function conhecida(k) {
-    if (!k)
+    if (k.length < CHAVE_MINIMA)
         return null;
     let melhor = null;
     for (const c of CHAVES) {
-        const teto = tolerancia(Math.min(k.length, c.chave.length));
+        const teto = tolerancia(c.chave.length);
         const d = distancia(k, c.chave, teto);
         if (d <= teto && (!melhor || d < melhor.d))
             melhor = { nome: c.nome, d };
@@ -97,6 +109,21 @@ function conhecida(k) {
 }
 /** Pontuação colada no fim da última palavra da janela fica depois do nome trocado. */
 const pontuacaoFinal = (palavra) => /[^\p{L}\p{N}]*$/u.exec(palavra)?.[0] ?? '';
+/** O nome conhecido que começa na palavra `i` e quantas palavras ele ocupa; null se nenhum. */
+function nomeEm(palavras, i) {
+    const exata = PALAVRAS_EXATAS.get(simples(palavras[i]));
+    if (exata)
+        return { nome: exata, n: 1 };
+    for (let n = Math.min(MAX_PALAVRAS, palavras.length - i); n >= 1; n -= 1) {
+        const janela = palavras.slice(i, i + n);
+        if (LIGACAO.has(simples(janela[0])) || LIGACAO.has(simples(janela[n - 1])))
+            continue;
+        const nome = conhecida(chave(janela.join(' ')));
+        if (nome)
+            return { nome, n };
+    }
+    return null;
+}
 export function empresaFalada(texto) {
     if (texto == null)
         return null;
@@ -104,21 +131,9 @@ export function empresaFalada(texto) {
     if (!palavras.length)
         return texto;
     const saida = [];
-    let i = 0;
     let trocou = false;
-    while (i < palavras.length) {
-        let achou = null;
-        for (let n = Math.min(MAX_PALAVRAS, palavras.length - i); n >= 1; n -= 1) {
-            const janela = palavras.slice(i, i + n);
-            const borda = (p) => LIGACAO.has(semAcento(p.toLowerCase()).replace(/[^a-z0-9]/g, ''));
-            if (borda(janela[0]) || borda(janela[n - 1]))
-                continue;
-            const nome = conhecida(chave(palavras.slice(i, i + n).join(' ')));
-            if (nome) {
-                achou = { nome, n };
-                break;
-            }
-        }
+    for (let i = 0; i < palavras.length;) {
+        const achou = nomeEm(palavras, i);
         if (achou) {
             saida.push(achou.nome + pontuacaoFinal(palavras[i + achou.n - 1]));
             i += achou.n;

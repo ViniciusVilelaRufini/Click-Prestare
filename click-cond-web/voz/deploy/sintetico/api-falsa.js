@@ -293,7 +293,7 @@ export function criarApiFalsa({
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
-      // Leva 3, R4: o nome do aplicativo ouvido errado volta ao conhecido ("happy" → Rappi), como na API.
+      // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado volta ao conhecido ("happy" → Rappi), como na API.
       let motivo = textoOpcional(b?.motivo);
       if (b.tipo === 'entrega') motivo = empresaFalada(motivo);
       if (conviteBate(esperadosDaUnidade(u), nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
@@ -307,7 +307,7 @@ export function criarApiFalsa({
         tipo: b.tipo,
         documento,
         documento_tipo: typeof b?.documento_tipo === 'string' ? b.documento_tipo : null,
-        empresa: empresaFalada(textoOpcional(b?.empresa)),
+        empresa: b.tipo === 'entrega' ? empresaFalada(textoOpcional(b?.empresa)) : textoOpcional(b?.empresa),
         cadastrar: QUE_CADASTRAM.includes(b.tipo),
         consentimento_rosto: b?.consentimento_rosto === true && b?.maior_idade === true,
         estado: 'pendente',

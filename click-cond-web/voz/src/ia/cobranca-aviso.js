@@ -11,7 +11,8 @@ const VERBO_FEITO = '(?:avisando|avisei|avisamos|notifiquei|notificando|notifica
 const AFIRMACOES = [
   new RegExp(`\\b${VERBO_FEITO}\\b[^.?!]{0,25}?\\b${DESTINO}\\b`, 'i'),
   new RegExp(`\\b${DESTINO}\\b[^.?!]{0,20}?\\b(?:foi|já foi|está sendo|esta sendo)\\s+(?:avisad|notificad|chamad)[oa]s?\\b`, 'i'),
-  /\baguardando (?:a )?resposta\b/i,
+  // "Aguardando a resposta" só conta com o morador (revisão r1: "avisei o síndico, aguardando a resposta").
+  /\baguardando (?:a )?resposta d[oa] morador/i,
   /\baguardando (?:o |a )?morador/i,
 ];
 

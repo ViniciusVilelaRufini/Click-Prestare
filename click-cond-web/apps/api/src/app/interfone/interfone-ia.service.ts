@@ -469,7 +469,8 @@ export class InterfoneIaService {
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };
-    // Leva 3, R4: o nome do aplicativo como o reconhecimento escreveu ("happy") volta ao conhecido (Rappi).
+    // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado ("happy") volta ao conhecido (Rappi), na
+    // empresa e no motivo; em serviço e visita fica como foi dito ("Americano Pinturas": revisão r1).
     let motivo = textoOpcional(b?.motivo);
     if (tipo === 'entrega') motivo = empresaFalada(motivo);
     if (await this.temConviteHoje(c.id_apartamento, nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
@@ -482,7 +483,7 @@ export class InterfoneIaService {
         tipo: tipo as TipoPedido,
         origem: 'ia',
         documento,
-        empresa: empresaFalada(textoOpcional(b?.empresa)),
+        empresa: tipo === 'entrega' ? empresaFalada(textoOpcional(b?.empresa)) : textoOpcional(b?.empresa),
         // Só cadastra se todo aparelho que recebe a tela do pedido avisa que Autorizar cadastra (I2).
         cadastrar: await this.push.todosCadastram(moradores),
         // O rosto só vai ao facial com o sim do próprio visitante, maior de idade (I4).

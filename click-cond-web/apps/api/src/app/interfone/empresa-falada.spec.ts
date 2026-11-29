@@ -15,7 +15,7 @@ describe('empresaFalada', () => {
     expect(empresaFalada('I food')).toBe('iFood');
     expect(empresaFalada('mercado livri')).toBe('Mercado Livre');
     expect(empresaFalada('Mercado libre')).toBe('Mercado Livre');
-    expect(empresaFalada('amazom')).toBe('Amazon');
+    expect(empresaFalada('amazon')).toBe('Amazon');
     expect(empresaFalada('chopi')).toBe('Shopee');
     expect(empresaFalada('shoppe')).toBe('Shopee');
     expect(empresaFalada('correio')).toBe('Correios');
@@ -51,6 +51,21 @@ describe('empresaFalada', () => {
     expect(empresaFalada('entrega no correr do dia')).toBe('entrega no correr do dia');
     expect(empresaFalada('sobre a obra')).toBe('sobre a obra');
     expect(empresaFalada('Correia Instalações')).toBe('Correia Instalações');
+  });
+
+  it('revisão r1: chave curta não vira empresa ("apê" não é Rappi); nome de até 6 letras só igual ("Magali" não é Magalu)', () => {
+    expect(empresaFalada('entrega no apê 106')).toBe('entrega no apê 106');
+    expect(empresaFalada('apê')).toBe('apê');
+    expect(empresaFalada('api')).toBe('api');
+    expect(empresaFalada('hapi')).toBe('hapi');
+    expect(empresaFalada('Magali')).toBe('Magali');
+    expect(empresaFalada('amazom')).toBe('amazom');
+    expect(empresaFalada('magalu')).toBe('Magalu');
+    // "happy" só como a palavra inteira (nunca pela chave fonética curta)
+    expect(empresaFalada('happy')).toBe('Rappi');
+    expect(empresaFalada('Happy!')).toBe('Rappi!');
+    expect(empresaFalada('rapi')).toBe('Rappi');
+    expect(empresaFalada('RAPPI')).toBe('Rappi');
   });
 
   it('vazio e nulo passam como vieram', () => {
