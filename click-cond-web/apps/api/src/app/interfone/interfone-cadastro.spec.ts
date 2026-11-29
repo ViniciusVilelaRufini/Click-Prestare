@@ -847,6 +847,19 @@ describe('portaria virtual — bloqueio conferido ANTES de abrir, em todo tipo (
     expect(m.tabelas['visitas']).toHaveLength(1);
   });
 
+  it('I7: "José Ferreira" × bloqueado "José Pereira" e "Daniela" × "Daniel" abrem; "Karlos Souza" × "Carlos Eduardo Souza" não', async () => {
+    for (const [dito, nomeBloqueado] of [['José Ferreira', 'José Pereira'], ['Daniela', 'Daniel']]) {
+      const m = montar({ pessoas: [bloqueado({ nome: nomeBloqueado })] });
+      const { r } = await autorizarBloqueado(m, { nome: dito, documento: null });
+      expect({ dito, estado: r.estado }).toEqual({ dito, estado: 'autorizado' });
+      expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+    }
+    const m = montar({ pessoas: [bloqueado()] });
+    const { r, idPedido } = await autorizarBloqueado(m, { nome: 'Karlos Souza', documento: null });
+    expect(r).toMatchObject({ estado: 'negado', aviso: AVISO });
+    semAbrirNemCadastrar(m, idPedido);
+  });
+
   it('pedido da central não passa pela conferência (só a IA)', async () => {
     const m = montar({ pessoas: [bloqueado()] });
     const c = await m.prisma.interfone_Chamadas.create({

@@ -77,16 +77,31 @@ describe('nome falado', () => {
     expect(primeirosNomesBatem('de', 'de')).toBe(false);
   });
 
-  it('B2: bloqueio é mais tolerante que a liberação (k/c no primeiro nome, palavras a menos, 1–2 letras)', () => {
+  it('I7 (revisão final): bloqueio com a tolerância da liberação (nomesBatem) mais k/c no primeiro nome', () => {
     const bloqueado = 'Carlos Eduardo Souza';
-    for (const dito of ['Carlos Souza', 'Karlos Eduardo Souza', 'Carlos Eduardo de Souza', 'Karlos Souza', 'Carlos Eduardo', 'Carlos Souzza', 'Carloz Sousa', 'carlos eduardo']) {
+    for (const dito of ['Carlos Souza', 'Karlos Eduardo Souza', 'Carlos Eduardo de Souza', 'Karlos Souza', 'Carlos Eduardo', 'Carlos Souzza', 'carlos eduardo', 'Karlos Eduardo']) {
       expect({ dito, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, r: true });
     }
     expect(nomeParecidoComBloqueado('Vinicius Rufini', 'Vinicius Vilela Ruffini')).toBe(true);
     expect(nomeParecidoComBloqueado('Vinicius Rofini', 'Vinicius Vilela Rufini')).toBe(true);
-    for (const dito of ['Carlos Silva', 'Maria Souza', 'Carlos', 'João Lima', '']) {
+    // Souza×Sousa (5 letras) já não batia na liberação (revisão I2); no bloqueio também não.
+    for (const dito of ['Carlos Silva', 'Maria Souza', 'Carlos', 'João Lima', '', 'Carloz Sousa', 'Carlas Souza']) {
       expect({ dito, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, r: false });
     }
     expect(nomeParecidoComBloqueado('Carlos', 'Carlos')).toBe(true);
+    expect(nomeParecidoComBloqueado('Karlos', 'Carlos')).toBe(true);
+  });
+
+  it('I7: nomes vizinhos de gente diferente não bloqueiam', () => {
+    for (const [dito, bloqueado] of [
+      ['José Ferreira', 'José Pereira'],
+      ['José Moreira', 'José Pereira'],
+      ['Daniela', 'Daniel'],
+      ['Daniela Santos', 'Daniel Santos'],
+      ['Maria Souza', 'Mário Souza'],
+      ['Paula Lima', 'Paulo Lima'],
+    ]) {
+      expect({ dito, bloqueado, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, bloqueado, r: false });
+    }
   });
 });

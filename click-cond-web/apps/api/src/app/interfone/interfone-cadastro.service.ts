@@ -375,8 +375,8 @@ export class InterfoneCadastroService {
    * Bloqueio tolerante (leva 2, B2): as pessoas bloqueadas do condomínio comparadas em memória.
    * `exato`: documento normalizado igual (CPF fora do padrão e pontuação do legado inclusive) ou o
    * nome inteiro igual (sem acento e maiúsculas). `parecido`: documento a 1 dígito (7+ dígitos) ou
-   * nome parecido (nomeParecidoComBloqueado: k/c, palavras a menos, 1–2 letras). Na dúvida, bloqueia
-   * — no bloqueio a tolerância é maior que na liberação.
+   * nome parecido (nomeParecidoComBloqueado: a tolerância da liberação mais k/c no primeiro nome —
+   * revisão final I7). O documento continua mais tolerante que na liberação (1 dígito).
    */
   private async semelhancaComBloqueado(idCondominio: number, nome: string, documento: string | null): Promise<BloqueioPedido | null> {
     const lista = await this.prisma.pessoas.findMany({
