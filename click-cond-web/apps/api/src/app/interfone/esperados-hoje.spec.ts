@@ -43,10 +43,29 @@ describe('esperados de hoje', () => {
   it('esperadosHojeParaConferir (só a portaria virtual, por dentro): convites com o documento normalizado', async () => {
     const lista = await esperadosHojeParaConferir(banco().prisma, 100, AGORA);
     expect(lista).toEqual([
-      { nome: 'Paula Legado', horario: '10:00', tipo: 'convite', documento: 'MG12345678' },
-      { nome: 'Sem Documento', horario: '11:00', tipo: 'convite', documento: null },
-      { nome: 'iFood', horario: '14:30', tipo: 'entrega', documento: null },
-      { nome: 'Rodrigo Visitante', horario: '15:30', tipo: 'convite', documento: '52998224725' },
+      { nome: 'Paula Legado', horario: '10:00', tipo: 'convite', documento: 'MG12345678', no_horario: true },
+      { nome: 'Sem Documento', horario: '11:00', tipo: 'convite', documento: null, no_horario: true },
+      { nome: 'iFood', horario: '14:30', tipo: 'entrega', documento: null, no_horario: true },
+      // Começa 15:30 e agora são 14:05: convite de hoje, ainda fora do horário.
+      { nome: 'Rodrigo Visitante', horario: '15:30', tipo: 'convite', documento: '52998224725', no_horario: false },
     ]);
+  });
+
+  it('bancada 29/11 (chamada 52): convite das 16:57 às 29/12 15:57 — às 16:01 fora do horário; às 17:00 no horário; depois do término, fora', async () => {
+    const b = criarBancoFalso({
+      pessoas: [{ id: 2000002, id_condominio: 1, nome: 'Vinícius V.', doc_identificacao: '52998224725' }],
+      visitas: [{ id: 1000077, id_pessoa: 2000002, id_condominio: 1, id_apartamento: 106, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: new Date(Date.UTC(2026, 10, 29, 19, 57)), data_hora_termino: new Date(Date.UTC(2026, 11, 29, 18, 57)) }],
+      visitantes: [],
+      deliveryAtendimentos: [],
+    });
+    const noHorario = async (t: number) => (await esperadosHojeParaConferir(b.prisma, 106, t)).map((e) => e.no_horario);
+    expect(await noHorario(Date.UTC(2026, 10, 29, 19, 1))).toEqual([false]);
+    expect(await noHorario(Date.UTC(2026, 10, 29, 20, 0))).toEqual([true]);
+    expect(await noHorario(Date.UTC(2026, 11, 29, 19, 0))).toEqual([false]);
+  });
+
+  it('esperadosHoje (central) não leva no_horario', async () => {
+    const lista = await esperadosHoje(banco().prisma, 100, AGORA);
+    expect(JSON.stringify(lista)).not.toContain('no_horario');
   });
 });

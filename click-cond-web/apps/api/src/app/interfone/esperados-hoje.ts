@@ -33,6 +33,12 @@ type PrismaEsperados = {
  */
 export interface EsperadoParaConferir extends EsperadoHoje {
   documento: string | null;
+  /**
+   * Convite: agora está dentro de [data_hora_inicio, data_hora_termino] (o QR Code/PIN abre no
+   * leitor); false = convite de hoje ainda fora do horário (bancada 29/11: começa 16:57, ligou
+   * 16:01). Entrega: sempre true (não tem janela).
+   */
+  no_horario: boolean;
 }
 
 /**
@@ -65,12 +71,12 @@ async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs
   const [visitas, antigos, entregas] = await Promise.all([
     prisma.visitas.findMany({
       where: { id_apartamento: idApartamento, ...janela },
-      select: { data_hora_inicio: true, dias_semana: true, pessoa: { select: { nome: true, ...(comDocumento ? { doc_identificacao: true } : {}) } } },
+      select: { data_hora_inicio: true, data_hora_termino: true, dias_semana: true, pessoa: { select: { nome: true, ...(comDocumento ? { doc_identificacao: true } : {}) } } },
       take: ESPERADOS_MAX,
     }),
     prisma.visitantes.findMany({
       where: { id_apartamento: idApartamento, ...janela },
-      select: { nome: true, data_hora_inicio: true, dias_semana: true, ...(comDocumento ? { doc_identificacao: true } : {}) },
+      select: { nome: true, data_hora_inicio: true, data_hora_termino: true, dias_semana: true, ...(comDocumento ? { doc_identificacao: true } : {}) },
       take: ESPERADOS_MAX,
     }),
     prisma.deliveryAtendimentos.findMany({
@@ -85,11 +91,14 @@ async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs
   ]);
   // Hora só quando cai no dia (visita de vários dias que começou antes: sem hora).
   const hora = (d: Date | null | undefined) => (d && d >= inicio && d <= fim ? horaBrasiliaHHMM(d) : null);
+  // Dentro da janela da visita (sem início ou sem término: aberto daquele lado).
+  const noHorario = (v: { data_hora_inicio?: Date | null; data_hora_termino?: Date | null }) =>
+    (!v.data_hora_inicio || new Date(v.data_hora_inicio).getTime() <= agoraMs) && (!v.data_hora_termino || agoraMs <= new Date(v.data_hora_termino).getTime());
   const doc = (d: unknown) => (comDocumento && typeof d === 'string' ? normalizarDocumento(d) : null);
   const lista: EsperadoParaConferir[] = [
-    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao) })),
-    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.doc_identificacao) })),
-    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const, documento: null })),
+    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao), no_horario: noHorario(v) })),
+    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.doc_identificacao), no_horario: noHorario(v) })),
+    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const, documento: null, no_horario: true })),
   ].filter((x) => x.nome);
   lista.sort((a, b) => {
     if (a.horario !== b.horario) {

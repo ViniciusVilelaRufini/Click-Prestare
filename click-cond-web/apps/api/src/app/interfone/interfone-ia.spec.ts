@@ -80,8 +80,8 @@ function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null } 
       { id: 2, id_condominio: 1, nome: 'Marina Ontem', doc_identificacao: 'SP7654321' },
     ],
     visitas: [
-      // Convite de hoje para a A·106.
-      { id: 1, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(18), data_hora_termino: HOJE_UTC(22) },
+      // Convite de hoje para a A·106, já no horário (13:00–19:00 BRT; agora 14:05).
+      { id: 1, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(16), data_hora_termino: HOJE_UTC(22) },
       // Convite de ontem: não vale hoje.
       { id: 2, id_pessoa: 2, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: ONTEM_UTC(18), data_hora_termino: ONTEM_UTC(20) },
     ],
@@ -563,7 +563,7 @@ describe('portaria virtual — esperados_hoje', () => {
       const r = await m.ctrl.esperado(TOKEN, id, { nome });
       expect(r).toEqual({ esperado: 'convite' });
     }
-    expect(JSON.stringify(await m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' }))).not.toMatch(/Carlos|Eduardo|Souza|15:00/);
+    expect(JSON.stringify(await m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' }))).not.toMatch(/Carlos|Eduardo|Souza|13:00/);
   });
 
   it('convite de ontem → nao; só o primeiro nome → nao', async () => {
@@ -601,6 +601,25 @@ describe('portaria virtual — esperados_hoje', () => {
     await expect(chamar(() => m.ctrl.esperado(TOKEN, id, { nome: 'Zé', tipo: 'pizza' } as any))).rejects.toMatchObject({ status: 400 });
     m.tabelas['deliveryAtendimentos'].length = 0;
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'entrega' })).resolves.toEqual({ esperado: 'nao' });
+  });
+
+  it('bancada 29/11 (chamada 52): convite que começa 16:57 — ligou 16:01 → convite_fora_do_horario; 17:00 → convite', async () => {
+    const m = montar();
+    m.tabelas['pessoas'].push({ id: 9, id_condominio: 1, nome: 'Vinícius V.', doc_identificacao: CPF_VINICIUS });
+    // Agora é 14:05 BRT: o convite começa 14:57 BRT e vai até um mês depois.
+    m.tabelas['visitas'].push({ id: 9, id_pessoa: 9, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, dias_semana: null, data_hora_inicio: HOJE_UTC(17, 57), data_hora_termino: new Date(Date.UTC(2026, 11, 27, 16, 57)) });
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinícius V.', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'convite_fora_do_horario' });
+    m.relogio.t = Date.UTC(2026, 10, 27, 18, 0);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinícius V.', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'convite' });
+  });
+
+  it('dois convites com o mesmo nome, um no horário e outro fora → convite (o que abre vale)', async () => {
+    const m = montar();
+    m.tabelas['visitas'].push({ id: 10, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, dias_semana: null, data_hora_inicio: HOJE_UTC(23), data_hora_termino: HOJE_UTC(23, 50) });
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' })).resolves.toEqual({ esperado: 'convite' });
   });
 
   it('bancada 29/11: "vinícius vilela ruffini" (dois f) bate com o convite de "Vinicius Vilela Rufini"', async () => {
