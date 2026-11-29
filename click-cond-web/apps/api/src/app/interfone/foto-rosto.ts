@@ -1,3 +1,5 @@
+import { credenciaisContaPrestare } from '../common/aws-credenciais.util';
+
 /**
  * Conferência do rosto na foto do visitante tirada pelo facial (portaria virtual, bancada 29/11):
  * o snapshot do começo da chamada saiu com o rosto no canto, pequeno e de lado, e foi essa foto que
@@ -200,6 +202,9 @@ type ClienteRekognition = {
 export function opcoesClienteRekognition() {
   return {
     region: regiaoRekognition(),
+    // Role da conta Prestare, como o Bedrock, o SSM e o S3: a cadeia padrão do SDK lê
+    // AWS_ACCESS_KEY_ID (de outra conta) antes do role da instância (revisão final I4).
+    credentials: credenciaisContaPrestare(),
     requestHandler: { connectionTimeout: 2000, requestTimeout: PRAZO_REKOGNITION_MS },
     maxAttempts: 1,
   };
@@ -207,7 +212,7 @@ export function opcoesClienteRekognition() {
 
 /**
  * `DetectFaces` com `Attributes: ['DEFAULT']` (BoundingBox, Pose, Quality, Confidence). Credencial
- * pela role da instância (sem chave). O SDK é carregado sob demanda: sem ele, `detectar` lança e a
+ * pela role da conta Prestare (credenciaisContaPrestare, sem a cadeia padrão). O SDK é carregado sob demanda: sem ele, `detectar` lança e a
  * conferência responde `falhou`. Prazo em três camadas: o requestTimeout do handler, o abortSignal
  * do send e uma corrida com o relógio (o teto vale mesmo se o SDK ignorar o sinal).
  */

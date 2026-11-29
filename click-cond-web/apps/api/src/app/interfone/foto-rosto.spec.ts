@@ -17,6 +17,7 @@ import {
   regiaoRekognition,
   recortarRosto,
 } from './foto-rosto';
+import { credenciaisContaPrestare } from '../common/aws-credenciais.util';
 
 /** Rosto bom: de frente, no centro, 30% da largura, claro e nítido. */
 function rosto(o: Record<string, any> = {}) {
@@ -218,6 +219,11 @@ describe('Rodada 1 — prazo do Rekognition, nome do erro, EXIF e bucket', () =>
     expect(opcoesClienteRekognition()).toEqual(
       expect.objectContaining({ region: expect.any(String), requestHandler: expect.objectContaining({ requestTimeout: PRAZO_REKOGNITION_MS }) }),
     );
+  });
+
+  it('cliente do Rekognition com a credencial da conta Prestare, não a cadeia padrão (revisão final I4)', () => {
+    // A cadeia padrão lê AWS_ACCESS_KEY_ID (de outra conta) antes do role da instância.
+    expect(opcoesClienteRekognition().credentials).toBe(credenciaisContaPrestare());
   });
 
   it('conferirFoto: falhou leva o name do erro (para o log), nunca a imagem', async () => {
