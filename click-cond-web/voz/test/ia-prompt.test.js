@@ -361,10 +361,10 @@ test('prompt (bancada 29/11 tarde): repete o nome completo para a pessoa confirm
 
 test('prompt (bancada 29/11 tarde): nome e unidade confirmados na mesma frase; unidade achada pelo nome do morador → só o nome', () => {
   const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
-  assert.match(p, /confirme o nome e a unidade na mesma frase/i);
+  assert.match(p, /confirme o nome e a unidade numa pergunta só/i);
   assert.match(p, /achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade/i);
   const u = montarPrompt(ctx());
-  assert.match(u, /confirme o nome e a unidade na mesma frase/i);
+  assert.match(u, /confirme o nome e a unidade numa pergunta só/i);
   assert.doesNotMatch(u, /achada pelo nome do morador/);
 });
 
@@ -488,9 +488,32 @@ test('bancada 29/11 noite (chamada 55): nome já confirmado não é confirmado d
     const p = montarPrompt(c);
     const regra = p.split('\n').find((l) => l.startsWith('- Antes de avisar'));
     assert.ok(regra, 'regra de antes de avisar');
-    assert.match(regra, /já confirmado não se confirma de novo/);
-    assert.match(regra, /não repita a confirmação do nome antes de avisar_morador/);
+    // Revisão 29e I1: uma regra só, condicional — confirma se ainda não confirmou; se já, só avisa.
+    assert.match(regra, /^- Antes de avisar, se o nome e a unidade ainda não foram confirmados, confirme o nome e a unidade numa pergunta só, sozinha/);
+    assert.match(regra, /e espere a resposta/);
+    assert.match(regra, /se já foram confirmados, não confirme de novo: só avise/);
   }
+});
+
+test('revisão 29e I1: nenhuma regra manda confirmar o nome antes do aviso sem a condição de ainda não confirmado', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const p = montarPrompt(c);
+    // O exemplo que causou a chamada 55 (confirmação do nome emendada no aviso) saiu.
+    assert.doesNotMatch(p, /Seu nome é Carlos Eduardo Souza, certo\?/);
+    // A frase antiga, que mandava reconfirmar e proibia reconfirmar na mesma linha, também.
+    assert.doesNotMatch(p, /não repita a confirmação do nome antes de avisar_morador/);
+    // Toda linha que fala em confirmar antes de avisar é condicional.
+    const antes = p.split('\n').filter((l) => /antes de avisar/i.test(l) && /confirm/i.test(l));
+    assert.ok(antes.length >= 1);
+    for (const l of antes) assert.match(l, /ainda não foram confirmados/, l);
+  }
+});
+
+test('revisão 29e I1: unidade achada pelo nome do morador → só o nome da pessoa, nunca a unidade, sem exemplo emendado', () => {
+  const regra = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null })).split('\n').find((l) => l.startsWith('- Antes de avisar'));
+  assert.match(regra, /Se a unidade foi achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade, e nunca nada do morador/);
+  const u = montarPrompt(ctx()).split('\n').find((l) => l.startsWith('- Antes de avisar'));
+  assert.doesNotMatch(u, /nome do morador/);
 });
 
 test('rodada 3 (sintético 13): o tipo sai do motivo; a IA não pergunta se é visita ou serviço', () => {

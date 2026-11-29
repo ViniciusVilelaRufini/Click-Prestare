@@ -34,12 +34,16 @@ function regraConfirmaNome(semUnidade) {
   // Revisão I3: o pedido para repetir o nome tem teto, como o documento.
   return `- Nome: depois de ouvir o nome completo, repita o nome completo para a pessoa confirmar (como faz com o documento). Se ela corrigir, use a correção, e não o que tinha entendido. Se ela disser que não ou corrigir, peça para soletrar o primeiro nome, letra por letra, use a grafia soletrada (ex.: "É, R, I, C, A" → Érica) e confirme de novo, numa pergunta só. Se o nome soar estranho ou incompleto (palavra que não parece nome, sílaba solta), peça para repetir devagar. Os pedidos para repetir ou soletrar o nome são no máximo 2 vezes; depois disso, siga com o nome como entendeu. Para não alongar a conversa, essa confirmação vai junto com a da unidade, na mesma frase, sempre que puder.${excecao}`;
 }
-/** Confirmação do nome e da unidade numa frase só (um turno a menos). */
-const CONFIRMA_NOME_E_UNIDADE =
-  'confirme o nome e a unidade na mesma frase ("Carlos Eduardo Souza, para o A 106, certo?").';
-/** Bancada 29/11 noite (chamada 55): o nome era confirmado de novo no fim, junto do aviso. */
-const UMA_VEZ_SO =
-  'O que já foi confirmado não se confirma de novo: nome já confirmado não se confirma de novo, então não repita a confirmação do nome antes de avisar_morador; só avise.';
+/**
+ * Regra única de antes do aviso (revisão 29e I1): confirma só o que ainda não foi confirmado, numa
+ * pergunta sozinha (um turno a menos e sem emendar nada); o que já foi confirmado não volta. Na
+ * chamada 55 o nome era confirmado de novo no fim, junto do aviso.
+ */
+const ANTES_DE_AVISAR =
+  '- Antes de avisar, se o nome e a unidade ainda não foram confirmados, confirme o nome e a unidade numa pergunta só, sozinha ("Carlos Eduardo Souza, para o A 106, certo?"), e espere a resposta; se já foram confirmados, não confirme de novo: só avise.';
+/** Só sem unidade na chamada: a unidade achada pelo nome do morador nunca é dita. */
+const ANTES_DE_AVISAR_PELO_MORADOR =
+  ' Se a unidade foi achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade, e nunca nada do morador.';
 /** Pergunta da maioridade (separada, só de sim ou não). O agente confere as duas respostas na fala. */
 export const PERGUNTA_IDADE = 'Você tem 18 anos ou mais?';
 
@@ -125,9 +129,7 @@ export function montarPrompt(ctx, agora = Date.now()) {
     '- Se avisar_morador ou esperados_hoje responder documento_invalido, o CPF anotado não confere: peça à pessoa para repetir o documento devagar, confirme em grupos e chame a ferramenta de novo. Depois de 3 tentativas com documento_invalido, siga sem documento: chame a ferramenta sem documento e não peça mais.',
     `- Em visita ou serviço, antes de avisar, pergunte uma vez, com esta frase: "${PERGUNTA_ROSTO}" Mande a resposta em consentimento_rosto: verdadeiro só com um sim claro. Sem um "sim" claro, consentimento_rosto é falso (dúvida, silêncio, "não sei", outra pergunta). Se ela disser sim, pergunte, numa pergunta separada: "${PERGUNTA_IDADE}" e mande maior_idade: verdadeiro só com um sim claro. Nunca ofereça duas opções na mesma pergunta. Só depois de um não, diga que sem foto o cadastro sai do mesmo jeito, só com o PIN. Nunca insista nem explique de novo. Se a resposta não vier clara, repita a pergunta uma vez; se depois de uma repetição ainda não houver resposta clara, trate como "não": siga sem rosto (consentimento_rosto falso), diga que ela entra só pelo PIN se o morador autorizar e chame avisar_morador. O mesmo vale para a pergunta da idade (maior_idade falso, sem rosto). Nunca encerre por falta de resposta ao consentimento ou à idade. Em entrega e "outro", não pergunte do rosto.`,
     '- Foto do rosto: em visita ou serviço com consentimento_rosto e maior_idade verdadeiros, antes de avisar_morador, chame tirar_foto. Antes de chamar, peça numa frase para a pessoa olhar de frente para a câmera, perto, sem boné nem óculos escuros, e diga "um instante". Com ok verdadeiro, siga para o aviso. Se vier um motivo, oriente numa frase curta e chame tirar_foto de novo: sem_rosto ou fora_do_centro: "fique de frente para a câmera, no centro"; rosto_pequeno: "chegue um pouco mais perto"; de_lado: "olhe direto para a câmera"; escuro: "aproxime o rosto da luz/câmera"; borrado: "fique parado um instante"; mais_de_um: "só uma pessoa na frente da câmera, por favor"; falhou: peça para continuar olhando para a câmera. São no máximo 3 tentativas. Se a terceira não der ok, ou se vier sem_camera, erro limite ou outro erro, siga sem o rosto: mande consentimento_rosto falso no avisar_morador (a pessoa entra só pelo PIN) e diga à pessoa que o cadastro sai sem foto e que ela vai entrar pelo PIN.',
-    semUnidade
-      ? `- Antes de avisar, ${CONFIRMA_NOME_E_UNIDADE} Se a unidade foi achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade ("Seu nome é Carlos Eduardo Souza, certo?"), e não confirme nada do morador: depois, só avise. ${UMA_VEZ_SO}`
-      : `- Antes de avisar, ${CONFIRMA_NOME_E_UNIDADE} ${UMA_VEZ_SO}`,
+    semUnidade ? ANTES_DE_AVISAR + ANTES_DE_AVISAR_PELO_MORADOR : ANTES_DE_AVISAR,
     '- Convidado: peça o nome completo e o documento antes de chamar esperados_hoje; chame esperados_hoje com o nome e o documento (com documento_tipo). Se esperados_hoje responder convite, diga que encontrou o agendamento e avise o morador com avisar_morador tipo visita, com o mesmo cadastro da visita (as perguntas do rosto e da idade antes); diga que, enquanto isso, se ela tiver o QR Code ou o PIN do convite, pode usar no leitor. Se responder convite_fora_do_horario, diga que encontrou o agendamento, mas que ainda não está no horário do convite (nunca diga o horário), e avise o morador do mesmo jeito; não oriente usar o QR Code nem o PIN.',
     '- Entregador: chame esperados_hoje com tipo entrega (e o nome que ele disse); com entrega, avise o morador com avisar_morador tipo entrega e com empresa preenchida com o aplicativo ou a loja que a pessoa disse (ex.: iFood, Rappi, Mercado Livre); se ela não disse, pergunte de qual aplicativo ou loja é a entrega. Em entrega, nunca chame a pessoa pelo nome do aplicativo ou da empresa (ela não se chama "Rappi" nem "iFood"): use o nome que ela disse, ou nenhum.',
     '- Se esperados_hoje responder sem_unidade, identifique a unidade primeiro (identificar_unidade) e só então consulte de novo.',
