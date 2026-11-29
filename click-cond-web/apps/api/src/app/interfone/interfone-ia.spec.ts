@@ -609,7 +609,7 @@ describe('portaria virtual — chamar_morador', () => {
     await m.acoes.recusar(id, 8);
     liberar();
     await m.esperar();
-    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador não pode atender agora.');
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador não atendeu.');
     expect(chamadaRow(m, id).ia_chamando_em).toBeNull();
   });
 

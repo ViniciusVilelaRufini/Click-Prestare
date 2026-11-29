@@ -31,8 +31,12 @@ export const ORFA_APOS_MS = { chamando: 3 * MIN_MS, portaria: 4 * MIN_MS, ia: 7 
 export const ORFA_ATENDIDA_IA_MS = 10 * MIN_MS;
 /** O morador chamado pela IA atende até o toque do condomínio + isto (o serviço também corta no toque). */
 export const IA_TOQUE_FOLGA_MS = 5_000;
-/** Aviso à IA quando todos os moradores que ela chamou recusaram. */
-export const AVISO_RECUSA_IA = 'O morador não pode atender agora.';
+/**
+ * Aviso à IA quando todos os moradores que ela chamou recusaram. O mesmo texto do fim do toque no
+ * serviço de voz: "não pode atender" revelaria que há alguém na unidade e que recusou (a IA repete
+ * ao visitante) — a recusa nunca é dita.
+ */
+export const AVISO_RECUSA_IA = 'O morador não atendeu.';
 /**
  * Ligação originada (portaria → unidade, unidade → portaria) não atendida em
  * toque + isto é dada como `falha`: a origem pode nunca conectar (microfone

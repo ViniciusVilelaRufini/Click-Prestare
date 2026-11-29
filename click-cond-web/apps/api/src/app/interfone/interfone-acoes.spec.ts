@@ -958,7 +958,7 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
     else process.env[ENV] = envAntes;
   });
   const COM_IA = { central_contratada: 1, interfone_numero_portaria: '0', ia_portao_ativa: 1 };
-  const AVISO_RECUSA = 'O morador não pode atender agora.';
+  const AVISO_RECUSA = 'O morador não atendeu.';
 
   /** Chamada do facial para o 106 que ninguém atendeu e foi para a IA (sem porteiro no prédio). */
   async function naIa() {

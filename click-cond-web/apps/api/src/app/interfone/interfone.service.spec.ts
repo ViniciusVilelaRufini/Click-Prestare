@@ -1420,7 +1420,7 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       const { svc, voz, chamadas } = await naIa();
       Object.assign(chamadas[0], { ia_chamando_em: new Date(AGORA), tocou_ids: JSON.stringify([7]), recusas: JSON.stringify([7]) });
       await svc.avaliarRecusas(1);
-      expect(voz.avisoIa).toHaveBeenCalledWith(1, 'O morador não pode atender agora.');
+      expect(voz.avisoIa).toHaveBeenCalledWith(1, 'O morador não atendeu.');
       expect(chamadas[0]).toMatchObject({ estado: 'ia', ia_chamando_em: null });
       expect(voz.encerrar).not.toHaveBeenCalled();
       expect(voz.ia).not.toHaveBeenCalled();
