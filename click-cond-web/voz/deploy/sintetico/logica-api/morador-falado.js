@@ -1,6 +1,7 @@
 // GERADO por deploy/sintetico/preparar.mjs a partir de apps/api/src/app/interfone/morador-falado.ts.
 // Não edite: mude a API e rode `npm run sintetico:preparar`.
-import { chaveDoNome, nomesBatem, primeirosNomesBatem } from './nome-falado.js';
+import { chaveDoNome, nomesBatem } from './nome-falado.js';
+import { textoSimples } from './unidade-falada.js';
 /**
  * identificar_unidade pelo nome do morador (bancada 29/11: "a maioria das entregas só tem o nome dos
  * moradores"). Função pura: quem chama lista os moradores do condomínio que o facial atende.
@@ -12,22 +13,34 @@ import { chaveDoNome, nomesBatem, primeirosNomesBatem } from './nome-falado.js';
 export const ROTULO_PELO_NOME = 'a unidade do morador informado';
 /** Pelo nome, nenhuma ou mais de uma unidade: a mesma resposta nos dois casos (não confirma nem nega). */
 export const ORIENTACAO_PEDIR_UNIDADE = 'Peça o bloco e o número do apartamento para avisar o morador.';
+const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+/** O primeiro nome, só sem acento e em minúsculas: sem fonética (revisão M2: Bruno ≠ Bruna, Thiago ≠ Tiago). */
+function primeiroNome(nome) {
+    return textoSimples(nome).split(' ').find((p) => p && !PARTICULAS.has(p) && !/\d/.test(p)) ?? '';
+}
 /**
- * A unidade do morador dito. Nome e sobrenome: a tolerância do nome falado (`nomesBatem`). Só o
- * primeiro nome: vale apenas quando uma única pessoa do condomínio tem esse primeiro nome. Mais de
- * uma unidade possível, ninguém ou nome vazio → `nao` (o mesmo nos dois casos: quem chama não
- * confirma nem nega quem mora onde).
+ * A unidade do morador dito, entre TODOS os moradores do condomínio (homônimos e "nome único" contam
+ * no condomínio inteiro, revisão M2). O primeiro nome tem de ser igual (sem fonética); com sobrenome,
+ * o resto segue a tolerância do nome falado (`nomesBatem`). Só o primeiro nome: vale apenas quando
+ * uma única pessoa do condomínio tem esse primeiro nome. A unidade achada tem de estar entre as
+ * `unidadesAtendidas` (as que o facial chama), quando dadas. Mais de uma unidade possível, ninguém,
+ * fora do facial ou nome vazio → `nao` (o mesmo em todos os casos: quem chama não confirma nem nega
+ * quem mora onde).
  */
-export function acharUnidadeDoMorador(dito, moradores) {
+export function acharUnidadeDoMorador(dito, moradores, unidadesAtendidas) {
     const chave = chaveDoNome(String(dito ?? ''));
-    if (!chave)
+    const primeiro = primeiroNome(String(dito ?? ''));
+    if (!chave || !primeiro)
         return { tipo: 'nao' };
     const completo = chave.includes(' ');
-    const batem = moradores.filter((m) => (completo ? nomesBatem(dito, m.nome) : primeirosNomesBatem(dito, m.nome)));
+    const batem = moradores.filter((m) => primeiroNome(m.nome) === primeiro && (!completo || nomesBatem(dito, m.nome)));
     if (!completo && new Set(batem.map((m) => m.idPessoa)).size !== 1)
         return { tipo: 'nao' };
     const unidades = new Set(batem.map((m) => m.idApartamento));
     if (unidades.size !== 1)
         return { tipo: 'nao' };
-    return { tipo: 'unica', idApartamento: [...unidades][0] };
+    const idApartamento = [...unidades][0];
+    if (unidadesAtendidas && !unidadesAtendidas.has(idApartamento))
+        return { tipo: 'nao' };
+    return { tipo: 'unica', idApartamento };
 }

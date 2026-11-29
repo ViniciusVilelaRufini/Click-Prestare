@@ -146,6 +146,7 @@ export function criarApiFalsa({
   const sequenciaFoto = lerSequenciaFoto(foto);
   const estado = {
     id_apartamento: null,
+    unidade_pelo_nome: false, // a unidade veio pelo nome do morador (revisão C1)
     usos: {},
     // { id, unidade, nome, motivo, tipo, documento, documento_tipo, empresa, cadastrar, consentimento_rosto,
     //   estado, mensagem, portao_aberto, cadastrado, rosto, bloqueado, bloqueio, em }
@@ -275,6 +276,8 @@ export function criarApiFalsa({
       const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
       const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
       contar('unidade');
+      // Revisão C1: achada pelo nome, toda consulta seguinte devolve a mesma resposta.
+      if (estado.unidade_pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME };
       if (t) {
         const r = acharUnidade(t, unidades);
         if (r.tipo === 'achou') {
@@ -284,9 +287,12 @@ export function criarApiFalsa({
         if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
       }
       const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+      // Revisão C1: o nome só é consultado com a chamada sem unidade e sem pedido.
+      if (tipo !== 'facial_portaria' || estado.id_apartamento != null || estado.pedidos.length > 0) return neutra;
       const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades());
-      if (achado.tipo !== 'unica') return neutra;
-      return fixarUnidade(achado.idApartamento) ? { encontrada: true, rotulo: ROTULO_PELO_NOME } : neutra;
+      if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) return neutra;
+      estado.unidade_pelo_nome = true;
+      return { encontrada: true, rotulo: ROTULO_PELO_NOME };
     }),
 
     // src/api.js: iaEsperado(id, nome, { documento, documento_tipo, tipo })

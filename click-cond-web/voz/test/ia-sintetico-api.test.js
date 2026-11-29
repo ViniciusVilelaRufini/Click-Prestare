@@ -104,9 +104,23 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   assert.deepEqual(await api.iaUnidade(1, undefined, 'mariana albuquerque'), { encontrada: true, rotulo: ROTULO_PELO_NOME });
   assert.equal(api.estado.id_apartamento, 5);
   assert.deepEqual(api.chamadas[2].args, { nome_morador: 'mariana albuquerque' });
-  // facial_unidade: morador de outra unidade → neutra.
+  // Revisão C1: depois de achada pelo nome, qualquer consulta devolve a mesma resposta.
+  const { api: api6 } = montar({ cadastro });
+  await api6.iaUnidade(1, undefined, 'Mariana Albuquerque');
+  assert.deepEqual(await api6.iaUnidade(1, 'bloco A 106'), { encontrada: true, rotulo: ROTULO_PELO_NOME });
+  assert.deepEqual(await api6.iaUnidade(1, 'bloco C 410'), { encontrada: true, rotulo: ROTULO_PELO_NOME });
+  assert.equal(api6.estado.id_apartamento, 5);
+  // facial_unidade: nunca consulta — a mesma neutra para quem mora na discada (M1) e para quem não mora.
   const { api: api2 } = montar({ cadastro, chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
   assert.deepEqual(await api2.iaUnidade(1, undefined, 'Mariana Albuquerque'), neutra);
+  assert.deepEqual(await api2.iaUnidade(1, undefined, 'M1'), neutra);
+  // facial_portaria com a unidade já dita: neutra também para o morador dela.
+  const { api: api4 } = montar({ cadastro });
+  await api4.iaUnidade(1, 'bloco C 410');
+  assert.deepEqual(await api4.iaUnidade(1, undefined, 'Mariana Albuquerque'), neutra);
+  // Revisão M2: primeiro nome sem fonética.
+  const { api: api5 } = montar({ cadastro });
+  assert.deepEqual(await api5.iaUnidade(1, undefined, 'Mariane Albuquerque'), neutra);
   // Executor: o nome vai à API e a IA recebe só o contrato.
   const { api: api3 } = montar({ cadastro });
   const executar = criarExecutor({ api: api3, idChamada: 1, log: silencio });

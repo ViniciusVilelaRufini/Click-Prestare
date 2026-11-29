@@ -191,6 +191,15 @@ test('prompt (bancada 29/11): sem saber a unidade, pergunta "ou o nome do morado
   assert.match(a, /Para qual unidade, ou o nome do morador\?/);
 });
 
+test('revisão C1: em facial_unidade (a chamada já tem unidade) o nome do morador não é oferecido', () => {
+  const p = montarPrompt(ctx());
+  assert.doesNotMatch(p, /nome_morador/);
+  assert.doesNotMatch(p, /ou o nome do morador/);
+  assert.doesNotMatch(abertura(ctx()), /nome do morador/);
+  const portaria = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
+  assert.match(portaria, /só enquanto a unidade ainda não foi identificada/);
+});
+
 test('prompt (bancada 29/11): unidade achada pelo nome nunca é repetida nem confirmada; neutra → pede bloco e apartamento', () => {
   const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
   assert.match(p, /achada pelo nome do morador/);
