@@ -124,6 +124,13 @@ test('prompt: aviso/chamada que falha → só "não foi possível agora" + PIN/Q
   assert.match(p, /nunca diga nem sugira que a unidade está vazia ou sem morador/);
 });
 
+test('prompt: chamar_morador com nao_permitido → não insiste, síndico já alertado, sem dizer o motivo (revisão final I2a)', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /chamar_morador responder nao_permitido/);
+  assert.match(p, /não insista/);
+  assert.match(p, /síndico já foi alertado/);
+});
+
 test('prompt: não encerra durante a chamada ao morador e o aviso é sempre a primeira frase', () => {
   const p = montarPrompt(ctx());
   assert.match(p, /não chame encerrar antes do aviso \[sistema\]/);

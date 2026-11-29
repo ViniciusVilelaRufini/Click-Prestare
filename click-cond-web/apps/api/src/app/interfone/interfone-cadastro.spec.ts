@@ -4,6 +4,7 @@ import { mantemLiberadoNaSaida } from '../visitantes/visitantes.service';
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
+import { InterfoneIaService } from './interfone-ia.service';
 import { InterfoneCadastroService, CATEGORIA_PORTARIA_VIRTUAL } from './interfone-cadastro.service';
 import { criarBancoFalso } from './banco-falso.spec';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
@@ -867,6 +868,33 @@ describe('portaria virtual — bloqueio conferido ANTES de abrir, em todo tipo (
     // O morador toca de novo com o banco de volta: a conferência roda e nega.
     await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ estado: 'negado', bloqueio: 'pessoa_bloqueada' });
     expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  const iaEnv = process.env['IA_PORTAO_CONDOMINIOS'];
+  beforeEach(() => {
+    process.env['IA_PORTAO_CONDOMINIOS'] = '1';
+  });
+  afterAll(() => {
+    if (iaEnv === undefined) delete process.env['IA_PORTAO_CONDOMINIOS'];
+    else process.env['IA_PORTAO_CONDOMINIOS'] = iaEnv;
+  });
+
+  it('depois do bloqueio, chamar_morador não toca: nao_permitido (revisão final I2a)', async () => {
+    const m = montar({ pessoas: [bloqueado()] });
+    const ia = new InterfoneIaService(m.prisma, m.nucleo, m.pedidos, m.push as any);
+    const { idChamada } = await autorizarBloqueado(m, { nome: 'Carlos Souza', documento: null });
+    m.push.tocar.mockClear();
+    await expect(ia.chamar(idChamada)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    await m.esperar();
+    expect(m.push.tocar).not.toHaveBeenCalled();
+  });
+
+  it('negado pelo morador (sem bloqueio) ou sem pedido: chamar_morador toca como sempre', async () => {
+    const m = montar({ pessoas: [bloqueado()] });
+    const ia = new InterfoneIaService(m.prisma, m.nucleo, m.pedidos, m.push as any);
+    const { idChamada, idPedido } = await pedidoDaIa(m, { nome: 'Maria Lima', documento: null });
+    await m.pedidos.responder(idPedido, 7, 'negar');
+    await expect(ia.chamar(idChamada)).resolves.toMatchObject({ ok: true });
   });
 
   it('negar um bloqueado continua sendo só negar (sem alerta)', async () => {

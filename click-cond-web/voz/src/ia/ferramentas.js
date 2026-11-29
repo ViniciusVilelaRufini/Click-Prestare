@@ -19,7 +19,8 @@ const TIPOS_DOCUMENTO = ['cpf', 'rg', 'outro'];
 const DOCUMENTO_INVALIDO = 'documento_invalido';
 const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos', DOCUMENTO_INVALIDO]);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
-const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato']);
+// nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
+const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato', 'nao_permitido']);
 const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido']);
 /** sem_unidade: a chamada ainda não tem unidade (a IA identifica primeiro; não gasta a consulta). */
 const SEM_UNIDADE = 'sem_unidade';

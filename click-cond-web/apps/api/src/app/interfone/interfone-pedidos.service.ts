@@ -533,6 +533,27 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     return { estado: r.estado, mensagem: r.mensagem, portao_aberto: r.portao_aberto, cadastrado: p.id_visita != null };
   }
 
+  /**
+   * O último pedido da chamada foi negado por bloqueio? (Revisão final I2a: depois disso a IA não
+   * toca o morador — o `abrir` do toque não confere bloqueio.) Sem coluna própria, a conferência
+   * roda de novo sobre o pedido negado da IA (mesmo nome e documento, mesma resposta). Sem
+   * conseguir conferir, conta como sim (falha fechada).
+   */
+  async negadoPorBloqueio(idChamada: number): Promise<boolean> {
+    if (!this.cadastro) return false;
+    const p = await this.prisma.interfone_Pedidos.findFirst({
+      where: { id_chamada: idChamada },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      select: { id: true, estado: true, origem: true },
+    });
+    if (!p || p.estado !== 'negado' || p.origem !== 'ia') return false;
+    try {
+      return !!(await this.cadastro.bloqueioDoPedido(p.id));
+    } catch {
+      return true;
+    }
+  }
+
   /** Último pedido da chamada (contexto da central), com só o primeiro nome de quem respondeu. */
   async ultimoDaChamada(idChamada: number): Promise<PedidoResumo | null> {
     const p = await this.prisma.interfone_Pedidos.findFirst({

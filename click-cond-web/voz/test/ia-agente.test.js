@@ -472,6 +472,13 @@ test('chamar_morador sem contato não avisa o serviço', async () => {
   assert.deepEqual(t.chamadasMorador, []);
 });
 
+test('chamar_morador depois do bloqueio: nao_permitido chega à IA e não avisa o serviço (revisão final I2a)', async () => {
+  const api = apiFalsa({ async iaChamar() { return { ok: false, motivo: 'nao_permitido' }; } });
+  const t = await conversando({ api });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: false, motivo: 'nao_permitido' });
+  assert.deepEqual(t.chamadasMorador, []);
+});
+
 // ------------------------------------------------------------ fala e tempo
 
 test('barge-in limpa a fila; nos primeiros 300 ms da fala da IA não limpa', async () => {

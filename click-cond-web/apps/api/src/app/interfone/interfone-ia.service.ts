@@ -38,7 +38,7 @@ export type RespostaEsperado = { esperado: 'convite' | 'entrega' | 'nao' | 'docu
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente' }
   | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
-export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' };
+export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'nao_permitido' };
 
 export interface PedidoIaEntrada {
   nome?: unknown;
@@ -495,6 +495,9 @@ export class InterfoneIaService {
     const c = await this.naIa(id);
     this.contar(c.id, 'chamar');
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
+    // Revisão final I2a: pedido negado por bloqueio não vira toque ao morador (o abrir do toque
+    // não confere bloqueio). A IA só sabe que não é permitido; o síndico já foi alertado.
+    if (await this.pedidos.negadoPorBloqueio(c.id)) return { ok: false, motivo: 'nao_permitido' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemTocar(moradores)).length) return { ok: false, motivo: 'sem_contato' };
     const w = await this.prisma.interfone_Chamadas.updateMany({
