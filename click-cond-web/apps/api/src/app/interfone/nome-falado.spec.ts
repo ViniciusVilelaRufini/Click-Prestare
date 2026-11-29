@@ -1,4 +1,4 @@
-import { chaveDoNome, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { chaveDoNome, nomeParecidoComBloqueado, nomesBatem, primeirosNomesBatem } from './nome-falado';
 
 /**
  * Nome dito à portaria virtual × nome do cadastro. A IA transcreve o que ouviu ("ruffini" com dois
@@ -75,5 +75,18 @@ describe('nome falado', () => {
     expect(primeirosNomesBatem('Carlos', 'Karlos')).toBe(false);
     expect(primeirosNomesBatem('', '')).toBe(false);
     expect(primeirosNomesBatem('de', 'de')).toBe(false);
+  });
+
+  it('B2: bloqueio é mais tolerante que a liberação (k/c no primeiro nome, palavras a menos, 1–2 letras)', () => {
+    const bloqueado = 'Carlos Eduardo Souza';
+    for (const dito of ['Carlos Souza', 'Karlos Eduardo Souza', 'Carlos Eduardo de Souza', 'Karlos Souza', 'Carlos Eduardo', 'Carlos Souzza', 'Carloz Sousa', 'carlos eduardo']) {
+      expect({ dito, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, r: true });
+    }
+    expect(nomeParecidoComBloqueado('Vinicius Rufini', 'Vinicius Vilela Ruffini')).toBe(true);
+    expect(nomeParecidoComBloqueado('Vinicius Rofini', 'Vinicius Vilela Rufini')).toBe(true);
+    for (const dito of ['Carlos Silva', 'Maria Souza', 'Carlos', 'João Lima', '']) {
+      expect({ dito, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, r: false });
+    }
+    expect(nomeParecidoComBloqueado('Carlos', 'Carlos')).toBe(true);
   });
 });

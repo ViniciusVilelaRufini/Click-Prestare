@@ -32,7 +32,7 @@ export function chaveDoNome(nome: string): string {
 }
 
 /** Distância de edição (inserção, remoção, troca), parando cedo acima de `teto`. */
-function distancia(a: string, b: string, teto: number): number {
+export function distancia(a: string, b: string, teto: number): number {
   if (Math.abs(a.length - b.length) > teto) return teto + 1;
   let anterior = Array.from({ length: b.length + 1 }, (_, j) => j);
   for (let i = 1; i <= a.length; i++) {
@@ -87,4 +87,36 @@ export function primeirosNomesBatem(a: string, b: string): boolean {
   const x = palavrasDoNome(a)[0];
   const y = palavrasDoNome(b)[0];
   return !!x && !!y && chavePrimeiro(x) === chavePrimeiro(y);
+}
+
+/** Chave do bloqueio: a fonética leve em todas as palavras e k→c ("karlos" × "carlos"). */
+function chaveBloqueio(palavra: string): string {
+  return chavePrimeiro(palavra).replace(/k/g, 'c');
+}
+
+/** Palavras parecidas no bloqueio: iguais, a 1 letra (4+ letras) ou a 2 letras (6+ letras). */
+function parecidasNoBloqueio(a: string, b: string): boolean {
+  if (a === b) return true;
+  const menor = Math.min(a.length, b.length);
+  if (menor >= 6) return distancia(a, b, 2) <= 2;
+  return menor >= 4 && distancia(a, b, 1) <= 1;
+}
+
+/**
+ * O nome dito PODE ser o de uma pessoa bloqueada? Leva 2, B2: no bloqueio a tolerância é MAIOR que
+ * na liberação — o resultado é "suspeita", que o morador e o síndico resolvem. Bate quando:
+ * - nomesBatem (a regra da liberação); ou
+ * - o primeiro nome tem a mesma chave com k→c ("Karlos") ou está a 1 letra, E alguma outra palavra
+ *   dita está perto de alguma outra palavra do bloqueado (1 letra com 4+, 2 letras com 6+).
+ * Nome de uma palavra só só bate com nome de uma palavra só. Vazio nunca bate.
+ */
+export function nomeParecidoComBloqueado(dito: string, bloqueado: string): boolean {
+  if (nomesBatem(dito, bloqueado)) return true;
+  const x = palavrasDoNome(dito).map(chaveBloqueio);
+  const y = palavrasDoNome(bloqueado).map(chaveBloqueio);
+  if (!x.length || !y.length) return false;
+  const primeiro = x[0] === y[0] || (Math.min(x[0].length, y[0].length) >= 4 && distancia(x[0], y[0], 1) <= 1);
+  if (!primeiro) return false;
+  if (x.length === 1 || y.length === 1) return x.length === y.length;
+  return x.slice(1).some((p) => y.slice(1).some((q) => parecidasNoBloqueio(p, q)));
 }

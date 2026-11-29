@@ -41,3 +41,21 @@ describe('documentoFalado', () => {
     expect(documentoFalado('  ')).toEqual({ texto: null, invalido: false });
   });
 });
+
+describe('documentoParecido (bloqueio, leva 2 B2)', () => {
+  const { documentoParecido } = require('./documento-falado');
+  it('igual → exato; a 1 dígito (troca, a mais, a menos) com 7+ dígitos → parecido', () => {
+    expect(documentoParecido('529.982.247-25', '52998224725')).toBe('exato');
+    expect(documentoParecido('MG-12.345.678', 'mg12345678')).toBe('exato');
+    expect(documentoParecido('52998224726', '52998224725')).toBe('parecido');
+    expect(documentoParecido('5299822472', '52998224725')).toBe('parecido');
+    expect(documentoParecido('529982247255', '52998224725')).toBe('parecido');
+    expect(documentoParecido('1234568', '1234567')).toBe('parecido');
+  });
+  it('2 dígitos de diferença, documento curto ou vazio → null', () => {
+    expect(documentoParecido('52998224700', '52998224725')).toBeNull();
+    expect(documentoParecido('123457', '123456')).toBeNull();
+    expect(documentoParecido(null, '123456')).toBeNull();
+    expect(documentoParecido('123456', null)).toBeNull();
+  });
+});

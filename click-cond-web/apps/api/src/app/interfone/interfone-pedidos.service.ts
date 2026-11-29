@@ -18,7 +18,8 @@ import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService, PEDIDO_JANELA_MS, PEDIDO_TETO_MS, chamadaNaJanelaDoPedido, segundoCheio } from './interfone-acoes.service';
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
-import { InterfoneCadastroService } from './interfone-cadastro.service';
+import { AVISO_BLOQUEIO, InterfoneCadastroService } from './interfone-cadastro.service';
+import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 
 export type DecisaoPedido = 'autorizar' | 'negar';
 const DECISOES: readonly string[] = ['autorizar', 'negar'];
@@ -105,6 +106,12 @@ export interface PedidoResumo {
   consentimento_rosto?: boolean | null;
   /** Só na resposta ao morador que autorizou: o portão abriu, mas o visitante não foi cadastrado. */
   cadastro_recusado?: 'pessoa_bloqueada' | null;
+  /**
+   * Só na resposta ao morador que tocou em Autorizar (leva 2, B1): o visitante se parece com uma
+   * pessoa bloqueada — o pedido foi negado e o portão NÃO abriu. `aviso` é a frase para mostrar.
+   */
+  bloqueio?: 'pessoa_bloqueada' | null;
+  aviso?: string | null;
 }
 
 export interface EntradaPedido {
@@ -251,6 +258,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly storage?: StorageService,
     @Optional() private readonly voz?: VozControleClient,
     @Optional() private readonly cadastro?: InterfoneCadastroService,
+    @Optional() private readonly alertas?: InterfoneIaAlertaService,
   ) {}
 
   onModuleInit() {
@@ -432,11 +440,16 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     }
 
     const nome = await this.nomeDoMorador(idUser);
+    // Leva 2, B1: pedido da portaria virtual (qualquer tipo) de alguém parecido com uma pessoa
+    // bloqueada nunca abre — o Autorizar vira negado ANTES de abrirPorPedido, sem a mensagem do
+    // morador (a IA só fica sabendo que não foi autorizado).
+    const bloqueio = decisao === 'autorizar' && p.origem === 'ia' && this.cadastro ? await this.cadastro.bloqueioDoPedido(p.id) : null;
+    const autorizado = decisao === 'autorizar' && !bloqueio;
     const troca = await this.prisma.interfone_Pedidos.updateMany({
       where: { id: p.id, estado: 'pendente' },
       data: {
-        estado: decisao === 'autorizar' ? 'autorizado' : 'negado',
-        mensagem: msg,
+        estado: autorizado ? 'autorizado' : 'negado',
+        mensagem: bloqueio ? null : msg,
         respondido_por_id: idUser,
         respondido_por_nome: nome,
         // Segundo cheio (DATETIME(0)): `portao_aberto` compara com porta_aberta_em da chamada.
@@ -449,7 +462,13 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       throw this.jaRespondido(atual?.estado ?? 'autorizado');
     }
 
-    if (decisao === 'autorizar') {
+    if (bloqueio && this.cadastro) {
+      await this.cadastro.registrarBloqueio(p.id, bloqueio);
+      this.alertarBloqueio(p.id_chamada);
+      return { ...(await this.depoisDaResposta(p.id, idUser, central)), bloqueio: 'pessoa_bloqueada', aviso: AVISO_BLOQUEIO };
+    }
+
+    if (autorizado) {
       try {
         const r = await this.acoes.abrirPorPedido(p.id_chamada, { uid: idUser, nome }, {
           idPedido: p.id,
@@ -470,6 +489,27 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return this.depoisDaResposta(p.id, idUser, central);
+  }
+
+  /**
+   * Alerta ao síndico (o `ia_suspeita` de sempre da portaria virtual), em segundo plano: sem o nome
+   * de quem está bloqueado nem do visitante.
+   */
+  private alertarBloqueio(idChamada: number): void {
+    const alertas = this.alertas;
+    if (!alertas) {
+      this.logger.warn(`Interfone: pessoa possivelmente bloqueada na chamada ${idChamada}, sem serviço de alertas.`);
+      return;
+    }
+    this.nucleo.emSegundoPlano(`alerta de bloqueio da chamada ${idChamada}`, async () => {
+      const c = await this.nucleo.carregar(idChamada);
+      if (c) {
+        await alertas.alertar(c, {
+          motivo: 'pessoa possivelmente bloqueada no portão (nome ou documento parecido); o morador tentou autorizar e o portão não abriu',
+          tipo: 'ia_suspeita',
+        });
+      }
+    });
   }
 
   /** App: o pedido para a tela do morador (só morador vinculado à unidade do pedido). */

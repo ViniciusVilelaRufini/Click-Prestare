@@ -110,10 +110,11 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
   const consentimentos = new ConsentimentosTerceirosService(banco.prisma);
   const cadastro = new InterfoneCadastroService(banco.prisma, visitasService, facialCadastro as any, auditoria as any, storage as any, consentimentos);
   cadastro.agora = () => relogio.t;
-  const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any, voz as any, cadastro);
+  const alertas = { alertar: jest.fn(async () => ({ entregue: true as const })) };
+  const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any, voz as any, cadastro, alertas as any);
   pedidos.agora = () => relogio.t;
   const esperar = () => nucleo.ociosos();
-  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, consentimentos, nucleo, acoes, cadastro, pedidos, relogio, esperar };
+  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, consentimentos, nucleo, acoes, cadastro, pedidos, alertas, relogio, esperar };
 }
 
 type M = ReturnType<typeof montar>;
@@ -475,17 +476,18 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(v.data_hora_inicio.getTime()).toBeLessThan(FIM_DO_DIA.getTime());
   });
 
-  it('cadastro que falha (visitante bloqueado) não desfaz a autorização nem o portão aberto', async () => {
+  it('visitante bloqueado (leva 2, B1): o Autorizar vira negado ANTES de abrir — nem portão, nem cadastro', async () => {
     const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: 'MG12345678', bloqueado: 1 }] });
     const { idPedido } = await pedidoDaIa(m);
     await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({
-      estado: 'autorizado',
-      portao_aberto: true,
-      cadastro_recusado: 'pessoa_bloqueada',
+      estado: 'negado',
+      portao_aberto: false,
+      bloqueio: 'pessoa_bloqueada',
     });
     await m.esperar();
     expect(m.tabelas['visitas']).toHaveLength(0);
-    expect(pedidoRow(m, idPedido)).toMatchObject({ estado: 'autorizado', id_visita: null });
+    expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+    expect(pedidoRow(m, idPedido)).toMatchObject({ estado: 'negado', id_visita: null });
   });
 
   it('documento de Pessoa bloqueada dito com outro nome: nenhum cadastro, nenhum rosto; auditoria e o morador fica sabendo', async () => {
@@ -493,8 +495,9 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     const { idChamada, idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: '529.982.247-25' });
     const r = await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();
-    // O portão é decisão do morador (abriu); o cadastro, não.
-    expect(r).toMatchObject({ estado: 'autorizado', portao_aberto: true, cadastro_recusado: 'pessoa_bloqueada' });
+    // Leva 2, B1: bloqueado não abre (antes, abria e só não cadastrava).
+    expect(r).toMatchObject({ estado: 'negado', portao_aberto: false, bloqueio: 'pessoa_bloqueada' });
+    expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
     expect(m.tabelas['visitas']).toHaveLength(0);
     expect(m.tabelas['pessoas']).toHaveLength(1);
     expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
@@ -502,14 +505,15 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(pedidoRow(m, idPedido).id_visita).toBeNull();
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({
-        acao: 'INTERFONE_CADASTRO_RECUSADO',
+        acao: 'INTERFONE_PEDIDO_BLOQUEADO',
         modulo: 'visitantes',
         autor_id: 7,
-        descricao: 'Cadastro pela portaria virtual recusado: "João Lima" está bloqueado no condomínio (Bloco A · Apto 106).',
+        descricao: 'Pedido da portaria virtual negado sem abrir o portão: "João Lima" está bloqueado no condomínio (mesmo documento; Bloco A · Apto 106).',
+        detalhes: expect.objectContaining({ semelhanca: 'exato', por: 'documento' }),
       }),
     );
-    // A IA não sabe do bloqueio (só que não cadastrou).
-    await expect(m.pedidos.situacaoParaIa(idChamada)).resolves.toEqual({ estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: false });
+    // A IA não sabe do bloqueio (só que não foi autorizado).
+    await expect(m.pedidos.situacaoParaIa(idChamada)).resolves.toEqual({ estado: 'negado', mensagem: null, portao_aberto: false, cadastrado: false });
     // Nem chamando o cadastro direto.
     await expect(m.cadastro.cadastrarDoPedido(idPedido)).resolves.toBeNull();
     expect(m.tabelas['visitas']).toHaveLength(0);
@@ -518,16 +522,17 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
   it('bloqueado pelo nome (sem documento): recusado', async () => {
     const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'João Lima', doc_identificacao: null, bloqueado: 1 }] });
     const { idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: null });
-    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ cadastro_recusado: 'pessoa_bloqueada' });
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ estado: 'negado', bloqueio: 'pessoa_bloqueada' });
     await m.esperar();
     expect(m.tabelas['visitas']).toHaveLength(0);
   });
 
-  it('sem bloqueio, o morador não recebe cadastro_recusado', async () => {
+  it('sem bloqueio, o morador não recebe cadastro_recusado nem bloqueio', async () => {
     const m = montar();
     const { idPedido } = await pedidoDaIa(m);
     const r = await m.pedidos.responder(idPedido, 7, 'autorizar');
     expect(r.cadastro_recusado ?? null).toBeNull();
+    expect(r.bloqueio ?? null).toBeNull();
   });
 
   it('Pessoa reaproveitada sem foto recebe a da câmera (a que tem foto nunca é trocada)', async () => {
@@ -543,7 +548,7 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     // O cadastro antigo aceitou um CPF com dígito errado; a IA ouve o mesmo número.
     const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: '12345678900', bloqueado: 1 }] });
     const { idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: '123.456.789-00' });
-    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ cadastro_recusado: 'pessoa_bloqueada' });
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ estado: 'negado', bloqueio: 'pessoa_bloqueada' });
     await m.esperar();
     expect(m.tabelas['visitas']).toHaveLength(0);
     expect(m.tabelas['pessoas']).toHaveLength(1);
@@ -553,7 +558,7 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
   it('documento de Pessoa bloqueada gravado com pontuação (legado, sem normalizar): recusado', async () => {
     const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: '123.456.789-00', bloqueado: 1 }] });
     const { idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: '123.456.789-00' });
-    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ cadastro_recusado: 'pessoa_bloqueada' });
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ estado: 'negado', bloqueio: 'pessoa_bloqueada' });
     await m.esperar();
     expect(m.tabelas['visitas']).toHaveLength(0);
   });
@@ -768,5 +773,93 @@ describe('portaria virtual — rosto ao facial só com a foto aprovada pela conf
     expect(m.storage.lerArquivoBytes).not.toHaveBeenCalledWith(SNAPSHOT_INICIO, expect.any(Number));
     expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ foto_pessoa: FOTO_VISITANTE })]);
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('portaria virtual — bloqueio conferido ANTES de abrir, em todo tipo (leva 2, B1/B2)', () => {
+  const AVISO = 'Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico.';
+  const bloqueado = (o: Record<string, any> = {}) => ({ id: 50, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: null, bloqueado: 1, ...o });
+
+  async function autorizarBloqueado(m: M, o: Parameters<typeof pedidoDaIa>[1]) {
+    const { idChamada, idPedido } = await pedidoDaIa(m, o);
+    const r = await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    return { r, idChamada, idPedido };
+  }
+
+  function semAbrirNemCadastrar(m: M, idPedido: number) {
+    expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+    expect(pedidoRow(m, idPedido)).toMatchObject({ estado: 'negado', mensagem: null, respondido_por_id: 7, id_visita: null });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+  }
+
+  it('"Carlos Souza" e "Karlos Eduardo Souza" × bloqueado "Carlos Eduardo Souza": não abre, negado, aviso ao morador, alerta ao síndico, auditoria "parecido"', async () => {
+    for (const nome of ['Carlos Souza', 'Karlos Eduardo Souza']) {
+      const m = montar({ pessoas: [bloqueado()] });
+      const { r, idPedido } = await autorizarBloqueado(m, { nome, documento: null });
+      expect(r).toMatchObject({ estado: 'negado', portao_aberto: false, bloqueio: 'pessoa_bloqueada', aviso: AVISO });
+      semAbrirNemCadastrar(m, idPedido);
+      expect(m.alertas.alertar).toHaveBeenCalledTimes(1);
+      expect(m.alertas.alertar).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(Number) }), expect.objectContaining({ tipo: 'ia_suspeita' }));
+      // O nome bloqueado nunca vai no alerta.
+      expect(JSON.stringify((m.alertas.alertar.mock.calls[0] as any[])[1])).not.toMatch(/Eduardo/);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'INTERFONE_PEDIDO_BLOQUEADO', detalhes: expect.objectContaining({ semelhanca: 'parecido', por: 'nome', id_pedido: idPedido }) }),
+      );
+    }
+  });
+
+  it('nome exato → auditoria "exato"; a IA só sabe que não foi autorizado', async () => {
+    const m = montar({ pessoas: [bloqueado()] });
+    const { r, idChamada, idPedido } = await autorizarBloqueado(m, { nome: 'carlos eduardo souza', documento: null });
+    expect(r).toMatchObject({ estado: 'negado', aviso: AVISO });
+    semAbrirNemCadastrar(m, idPedido);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ detalhes: expect.objectContaining({ semelhanca: 'exato', por: 'nome' }) }));
+    await expect(m.pedidos.situacaoParaIa(idChamada)).resolves.toEqual({ estado: 'negado', mensagem: null, portao_aberto: false, cadastrado: false });
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(idChamada, 'O morador não autorizou.');
+  });
+
+  it('CPF a 1 dígito do de uma pessoa bloqueada, com outro nome: não abre (parecido, documento)', async () => {
+    const m = montar({ pessoas: [bloqueado({ nome: 'Fulano de Tal', doc_identificacao: '52998224725' })] });
+    const { r, idPedido } = await autorizarBloqueado(m, { nome: 'João Lima', documento: '529.982.247-26' });
+    expect(r).toMatchObject({ estado: 'negado', aviso: AVISO });
+    semAbrirNemCadastrar(m, idPedido);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ detalhes: expect.objectContaining({ semelhanca: 'parecido', por: 'documento' }) }));
+  });
+
+  it('entrega (e "outro") de uma pessoa bloqueada: não abre, mesmo sem cadastro', async () => {
+    for (const tipo of ['entrega', 'outro']) {
+      const m = montar({ pessoas: [bloqueado()] });
+      const { r, idPedido } = await autorizarBloqueado(m, { nome: 'Carlos Souza', documento: null, tipo, cadastrar: false });
+      expect({ tipo, r: r.estado, aviso: (r as any).aviso }).toEqual({ tipo, r: 'negado', aviso: AVISO });
+      semAbrirNemCadastrar(m, idPedido);
+    }
+  });
+
+  it('sem semelhança com o bloqueado: abre e cadastra como sempre (sem aviso)', async () => {
+    const m = montar({ pessoas: [bloqueado()] });
+    const { r } = await autorizarBloqueado(m, { nome: 'Carlos Silva', documento: '529.982.247-00' });
+    expect(r).toMatchObject({ estado: 'autorizado', portao_aberto: true });
+    expect((r as any).aviso ?? null).toBeNull();
+    expect(m.alertas.alertar).not.toHaveBeenCalled();
+    expect(m.tabelas['visitas']).toHaveLength(1);
+  });
+
+  it('pedido da central não passa pela conferência (só a IA)', async () => {
+    const m = montar({ pessoas: [bloqueado()] });
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: { id_condominio: 1, tipo: 'facial_unidade', estado: 'atendida', id_facial: 12, id_apartamento: 100, destino: 'central', created_at: new Date(AGORA - 60_000) },
+    });
+    const p = await m.pedidos.criar({ idChamada: c.id, idApartamento: 100, nome: 'Carlos Eduardo Souza', tipo: 'entrega', origem: 'central' });
+    await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado' });
+  });
+
+  it('negar um bloqueado continua sendo só negar (sem alerta)', async () => {
+    const m = montar({ pessoas: [bloqueado()] });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza', documento: null });
+    await expect(m.pedidos.responder(idPedido, 7, 'negar')).resolves.toMatchObject({ estado: 'negado' });
+    await m.esperar();
+    expect(m.alertas.alertar).not.toHaveBeenCalled();
   });
 });

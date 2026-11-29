@@ -1,6 +1,7 @@
 import { cpfValido, erroDocumento, somenteDigitos } from '../common/documento.util';
 import { PessoasService } from '../pessoas/pessoas.service';
 import { textoSimples } from './unidade-falada';
+import { distancia } from './nome-falado';
 
 /**
  * Documento DITO à portaria virtual (a IA transcreve o que ouviu). Nunca volta para a IA nem para o
@@ -96,4 +97,20 @@ export function documentoFalado(v: unknown): { texto: string | null; invalido: b
   }
   if (!digitos) return ruim;
   return { texto: `${uf}${digitos}${x ? 'X' : ''}`, invalido: false };
+}
+
+/** No bloqueio, documento com pelo menos isto de dígitos aceita 1 dígito de diferença (B2). */
+export const BLOQUEIO_DOC_TOLERANTE_MIN = 7;
+
+/**
+ * Documento dito × documento de uma pessoa bloqueada (leva 2, B2): `exato` (normalizados iguais),
+ * `parecido` (a 1 edição — troca, a mais ou a menos — com 7+ dígitos nos dois) ou null.
+ */
+export function documentoParecido(dito: string | null | undefined, bloqueado: string | null | undefined): 'exato' | 'parecido' | null {
+  const a = normalizarDocumento(dito);
+  const b = normalizarDocumento(bloqueado);
+  if (!a || !b) return null;
+  if (a === b) return 'exato';
+  const digitos = Math.min(somenteDigitos(a).length, somenteDigitos(b).length);
+  return digitos >= BLOQUEIO_DOC_TOLERANTE_MIN && distancia(a, b, 1) <= 1 ? 'parecido' : null;
 }

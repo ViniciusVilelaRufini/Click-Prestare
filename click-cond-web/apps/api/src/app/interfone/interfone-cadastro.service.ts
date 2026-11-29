@@ -7,12 +7,12 @@ import { contextoVisita, diaSemanaBrt, vigenteParaEntrada } from '../facial/esco
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
-import { PessoasService } from '../pessoas/pessoas.service';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { nomesBatem, primeirosNomesBatem } from './nome-falado';
-import { documentoQueIdentifica } from './documento-falado';
+import { nomeParecidoComBloqueado, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { textoSimples } from './unidade-falada';
+import { documentoParecido, documentoQueIdentifica } from './documento-falado';
 import { ehFotoDeRosto } from './foto-rosto';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
@@ -26,15 +26,17 @@ const ABERTAS_MAX = 20;
 /** Quem declara o consentimento biométrico do cadastro pela portaria virtual: o próprio visitante. */
 export const DECLARANTE_PORTARIA_VIRTUAL = 'Portaria virtual (o visitante, por voz)';
 
-/**
- * Formas do documento dito para conferir o BLOQUEIO: normalizado sem validar dígito (cadastro
- * legado aceitou CPF fora do padrão) e como veio (legado gravado com pontuação). Vazio → [].
- */
-function documentosParaBloqueio(doc: string | null | undefined): string[] {
-  const bruto = String(doc ?? '').trim();
-  const normalizado = PessoasService.normalizarDoc(bruto);
-  return [...new Set([normalizado, bruto].filter((d): d is string => !!d))];
+/** Pessoas bloqueadas do condomínio carregadas para comparar em memória (lista pequena). */
+const BLOQUEADOS_MAX = 1000;
+
+/** Semelhança do visitante do pedido com uma pessoa bloqueada (leva 2, B2). */
+export interface BloqueioPedido {
+  semelhanca: 'exato' | 'parecido';
+  por: 'nome' | 'documento';
 }
+
+/** O que o morador vê quando o Autorizar esbarra numa pessoa (possivelmente) bloqueada. */
+export const AVISO_BLOQUEIO = 'Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico.';
 
 /** Tipo da imagem pelos primeiros bytes (só os que o upload aceita); null para o resto. */
 function tipoDaImagem(b: Buffer): string | null {
@@ -247,7 +249,7 @@ export class InterfoneCadastroService {
     respondido_por_nome: string | null;
   }): Promise<boolean> {
     const nome = p.nome_falado.trim();
-    if (!(await this.bloqueado(p.id_condominio, nome, documentosParaBloqueio(p.documento)))) return false;
+    if (!(await this.semelhancaComBloqueado(p.id_condominio, nome, p.documento))) return false;
     this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — visitante bloqueado no condomínio.`);
     const apto = await this.prisma.apartamentos.findUnique({ where: { id: p.id_apartamento }, select: { apto: true, bloco: true } });
     await this.auditoria?.registrar({
@@ -328,14 +330,69 @@ export class InterfoneCadastroService {
   }
 
   /**
-   * Mesma regra do cadastro de visitantes (verificarSeBloqueadoPessoa): bloqueado pelo documento ou
-   * pelo nome — aqui o documento vale em todas as formas (documentosParaBloqueio), sem validar dígito.
+   * Antes de abrir o portão (leva 2, B1): o visitante de um pedido da portaria virtual — de QUALQUER
+   * tipo, com ou sem cadastro — se parece com uma pessoa bloqueada no condomínio? Só confere; quem
+   * nega o pedido é o InterfonePedidosService (e grava com registrarBloqueio). Nunca lança: sem
+   * conseguir conferir, null (o cadastro confere de novo antes de criar qualquer coisa).
    */
-  private async bloqueado(idCondominio: number, nome: string, documentos: string[]): Promise<boolean> {
-    const pelo = documentos.length
-      ? { OR: [...documentos.map((d) => ({ doc_identificacao: d })), { nome: { equals: nome } }] }
-      : { nome: { equals: nome } };
-    return !!(await this.prisma.pessoas.findFirst({ where: { id_condominio: idCondominio, bloqueado: 1, ...pelo }, select: { id: true } }));
+  async bloqueioDoPedido(idPedido: number): Promise<BloqueioPedido | null> {
+    try {
+      const p = await this.prisma.interfone_Pedidos.findUnique({ where: { id: idPedido } });
+      if (!p || p.origem !== 'ia') return null;
+      return await this.semelhancaComBloqueado(p.id_condominio, p.nome_falado.trim(), p.documento);
+    } catch (e: any) {
+      this.logger.warn(`Interfone: bloqueio do pedido ${idPedido} não conferido antes de abrir: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /** Auditoria do pedido negado por bloqueio (exato ou parecido, pelo nome ou pelo documento). Nunca lança. */
+  async registrarBloqueio(idPedido: number, b: BloqueioPedido): Promise<void> {
+    try {
+      const p = await this.prisma.interfone_Pedidos.findUnique({ where: { id: idPedido } });
+      if (!p) return;
+      // Sem o nome do visitante no log.
+      this.logger.warn(`Interfone: pedido ${p.id} negado antes de abrir — ${b.semelhanca} a uma pessoa bloqueada (${b.por}).`);
+      const apto = await this.prisma.apartamentos.findUnique({ where: { id: p.id_apartamento }, select: { apto: true, bloco: true } });
+      await this.auditoria?.registrar({
+        id_condominio: p.id_condominio,
+        usuario_nome: (p.respondido_por_nome ?? '').trim() || 'Morador',
+        autor_id: p.respondido_por_id,
+        autor_tipo: 'user',
+        acao: 'INTERFONE_PEDIDO_BLOQUEADO',
+        modulo: 'visitantes',
+        entidade_id: p.id,
+        descricao: `Pedido da portaria virtual negado sem abrir o portão: "${p.nome_falado.trim()}" ${b.semelhanca === 'exato' ? 'está' : 'pode estar'} bloqueado no condomínio (${b.semelhanca === 'exato' ? 'mesmo' : 'parecido pelo'} ${b.por}; ${apto ? rotuloAptoBloco(apto.apto, apto.bloco) : 'unidade'}).`,
+        detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, motivo: 'pessoa_bloqueada', semelhanca: b.semelhanca, por: b.por },
+      });
+    } catch (e: any) {
+      this.logger.warn(`Interfone: auditoria do bloqueio do pedido ${idPedido} falhou: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
+   * Bloqueio tolerante (leva 2, B2): as pessoas bloqueadas do condomínio comparadas em memória.
+   * `exato`: documento normalizado igual (CPF fora do padrão e pontuação do legado inclusive) ou o
+   * nome inteiro igual (sem acento e maiúsculas). `parecido`: documento a 1 dígito (7+ dígitos) ou
+   * nome parecido (nomeParecidoComBloqueado: k/c, palavras a menos, 1–2 letras). Na dúvida, bloqueia
+   * — no bloqueio a tolerância é maior que na liberação.
+   */
+  private async semelhancaComBloqueado(idCondominio: number, nome: string, documento: string | null): Promise<BloqueioPedido | null> {
+    const lista = await this.prisma.pessoas.findMany({
+      where: { id_condominio: idCondominio, bloqueado: 1 },
+      select: { id: true, nome: true, doc_identificacao: true },
+      take: BLOQUEADOS_MAX,
+    });
+    const chave = textoSimples(nome);
+    let parecido: BloqueioPedido | null = null;
+    for (const b of lista) {
+      const doc = documento ? documentoParecido(documento, b.doc_identificacao) : null;
+      if (doc === 'exato') return { semelhanca: 'exato', por: 'documento' };
+      if (chave && chave === textoSimples(b.nome ?? '')) return { semelhanca: 'exato', por: 'nome' };
+      if (!parecido && doc === 'parecido') parecido = { semelhanca: 'parecido', por: 'documento' };
+      if (!parecido && nomeParecidoComBloqueado(nome, b.nome ?? '')) parecido = { semelhanca: 'parecido', por: 'nome' };
+    }
+    return parecido;
   }
 
   /**
