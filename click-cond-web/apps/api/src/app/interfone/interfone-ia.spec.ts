@@ -615,6 +615,19 @@ describe('portaria virtual — esperados_hoje', () => {
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinícius V.', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'convite' });
   });
 
+  it('rodada 2 (revisão M2): convite de hoje que já terminou (término + tolerância) → nao, não convite_fora_do_horario', async () => {
+    const m = montar();
+    m.tabelas['pessoas'].push({ id: 9, id_condominio: 1, nome: 'Vinícius V.', doc_identificacao: CPF_VINICIUS });
+    // Agora é 14:05 BRT: o convite foi das 08:00 às 09:00 BRT de hoje.
+    m.tabelas['visitas'].push({ id: 9, id_pessoa: 9, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, dias_semana: null, data_hora_inicio: HOJE_UTC(11), data_hora_termino: HOJE_UTC(12) });
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinícius V.', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'nao' });
+    // Ainda na tolerância do portão: convite.
+    m.relogio.t = HOJE_UTC(12, 15).getTime();
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinícius V.', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'convite' });
+  });
+
   it('dois convites com o mesmo nome, um no horário e outro fora → convite (o que abre vale)', async () => {
     const m = montar();
     m.tabelas['visitas'].push({ id: 10, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, dias_semana: null, data_hora_inicio: HOJE_UTC(23), data_hora_termino: HOJE_UTC(23, 50) });

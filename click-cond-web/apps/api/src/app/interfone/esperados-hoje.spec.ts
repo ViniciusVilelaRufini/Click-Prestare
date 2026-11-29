@@ -44,11 +44,11 @@ describe('esperados de hoje', () => {
   it('esperadosHojeParaConferir (só a portaria virtual, por dentro): convites com o documento normalizado', async () => {
     const lista = await esperadosHojeParaConferir(banco().prisma, 100, AGORA);
     expect(lista).toEqual([
-      { nome: 'Paula Legado', horario: '10:00', tipo: 'convite', documento: 'MG12345678', no_horario: true },
-      { nome: 'Sem Documento', horario: '11:00', tipo: 'convite', documento: null, no_horario: true },
-      { nome: 'iFood', horario: '14:30', tipo: 'entrega', documento: null, no_horario: true },
+      { nome: 'Paula Legado', horario: '10:00', tipo: 'convite', documento: 'MG12345678', no_horario: true, antes_do_inicio: false },
+      { nome: 'Sem Documento', horario: '11:00', tipo: 'convite', documento: null, no_horario: true, antes_do_inicio: false },
+      { nome: 'iFood', horario: '14:30', tipo: 'entrega', documento: null, no_horario: true, antes_do_inicio: false },
       // Começa 15:30 e agora são 14:05: convite de hoje, ainda fora do horário.
-      { nome: 'Rodrigo Visitante', horario: '15:30', tipo: 'convite', documento: '52998224725', no_horario: false },
+      { nome: 'Rodrigo Visitante', horario: '15:30', tipo: 'convite', documento: '52998224725', no_horario: false, antes_do_inicio: true },
     ]);
   });
 
@@ -69,6 +69,11 @@ describe('esperados de hoje', () => {
     expect(await noHorario(Date.UTC(2026, 11, 29, 19, 30))).toEqual([false]);
     // Antes do início não há tolerância (o leitor só abre a partir do início exato).
     expect(await noHorario(Date.UTC(2026, 10, 29, 19, 57) - 1000)).toEqual([false]);
+    // Rodada 2 (revisão M2): fora do horário ANTES do início ≠ depois do término.
+    const antes = async (t: number) => (await esperadosHojeParaConferir(b.prisma, 106, t)).map((e) => e.antes_do_inicio);
+    expect(await antes(Date.UTC(2026, 10, 29, 19, 1))).toEqual([true]);
+    expect(await antes(Date.UTC(2026, 10, 29, 20, 0))).toEqual([false]);
+    expect(await antes(termino + TOLERANCIA_JANELA_MS + 1000)).toEqual([false]);
   });
 
   it('esperadosHoje (central) não leva no_horario', async () => {

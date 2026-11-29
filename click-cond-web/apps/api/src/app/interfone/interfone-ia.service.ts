@@ -488,8 +488,8 @@ export class InterfoneIaService {
   /**
    * O visitante é um convite liberado de hoje da unidade? Pelo nome dito (nomesBatem: sem acento,
    * grafia de fala, primeiro e último nome) ou pelo documento dito (válido) igual ao do convite com
-   * o mesmo primeiro nome. `convite_fora_do_horario`: bate com convite de hoje, mas agora está fora de
-   * [início, término] (o QR Code/PIN ainda não abre). `entrega`: há entrega esperada hoje e o visitante disse entrega (`tipo`;
+   * o mesmo primeiro nome. `convite_fora_do_horario`: bate com convite de hoje que ainda não começou (o
+   * QR Code/PIN ainda não abre); o que já terminou responde `nao`. `entrega`: há entrega esperada hoje e o visitante disse entrega (`tipo`;
    * sem `tipo`, o pedido da chamada é de entrega). `sem_unidade`: a chamada ainda não tem unidade.
    * `documento_invalido`: disse que é CPF (ou RG com 11 dígitos) e o anotado não é um CPF (a IA
    * pergunta de novo; gasta uma das 3 consultas). Nunca devolve nomes, documentos nem horários.
@@ -513,7 +513,8 @@ export class InterfoneIaService {
     // no leitor — a IA avisa o morador sem orientar QR Code/PIN. Um que bata no horário vence.
     const convites = convitesQueBatem(lista, n, doc, documentoTipo);
     if (convites.some((e) => e.no_horario)) return { esperado: 'convite' };
-    if (convites.length) return { esperado: 'convite_fora_do_horario' };
+    // Rodada 2 (revisão M2): só antes do início; o convite de hoje que já terminou cai no "nao".
+    if (convites.some((e) => e.antes_do_inicio)) return { esperado: 'convite_fora_do_horario' };
     if (tipo != null) return { esperado: 'nao' };
     // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
     if (lista.some((e) => e.tipo === 'entrega')) {

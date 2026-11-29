@@ -189,6 +189,12 @@ test('bancada 29/11 (chamada 52): convite fora_do_horario → convite_fora_do_ho
   assert.deepEqual(await b.iaEsperado(1, 'Vinícius Rufini'), { esperado: 'convite' });
 });
 
+test('rodada 2 (revisão M2): convite de hoje que já terminou (ja_terminou) → nao, não convite_fora_do_horario', async () => {
+  const { api } = montar({ cadastro: { ...CADASTRO, convites: [{ unidade: 'A 106', nome: 'Vinicius Ruffini', documento: '1', ja_terminou: true }] } });
+  await api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await api.iaEsperado(1, 'Vinícius Rufini'), { esperado: 'nao' });
+});
+
 test('pedido: documento_invalido, sem unidade, sem contato, pendente, sufixo do convite e o aviso do morador', async () => {
   const { api } = montar({ morador: { decisao: 'autorizar', mensagem: 'Pode subir' } });
   assert.deepEqual(

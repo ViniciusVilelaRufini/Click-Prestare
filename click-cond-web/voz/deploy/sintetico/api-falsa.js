@@ -115,7 +115,7 @@ export function lerSequenciaFoto(foto) {
  * cadastro: {
  *   condominio, portao, instrucao_entregas,
  *   unidades: [{ bloco, apto, moradores: [{ nome, app }] }],
- *   convites: [{ unidade, nome, documento, fora_do_horario }], // fora_do_horario: de hoje, ainda fora da janela
+ *   convites: [{ unidade, nome, documento, fora_do_horario, ja_terminou }], // fora_do_horario: de hoje, ainda não começou; ja_terminou: de hoje, já passou do término + tolerância
  *   bloqueados: [{ nome, documento }],
  *   entregas: [{ unidade, estabelecimento }],
  *   regras: [{ palavras: ['piscina'], resposta }],
@@ -212,7 +212,7 @@ export function criarApiFalsa({
   const esperadosDaUnidade = (u) => [
     ...(cadastro.convites ?? [])
       .filter((c) => mesmaUnidade(u, c.unidade))
-      .map((c) => ({ tipo: 'convite', nome: String(c.nome ?? '').trim(), documento: normalizarDocumento(c.documento ?? null), no_horario: c.fora_do_horario !== true })),
+      .map((c) => ({ tipo: 'convite', nome: String(c.nome ?? '').trim(), documento: normalizarDocumento(c.documento ?? null), no_horario: c.fora_do_horario !== true && c.ja_terminou !== true, antes_do_inicio: c.fora_do_horario === true && c.ja_terminou !== true })),
     ...(cadastro.entregas ?? []).filter((e) => mesmaUnidade(u, e.unidade)).map((e) => ({ tipo: 'entrega', nome: e.estabelecimento, documento: null })),
   ];
 
@@ -314,7 +314,7 @@ export function criarApiFalsa({
       // Bancada 29/11 (chamada 52): um convite no horário vence; só fora do horário → convite_fora_do_horario.
       const convites = convitesQueBatem(lista, n, doc, extra?.documento_tipo);
       if (convites.some((e) => e.no_horario)) return { esperado: 'convite' };
-      if (convites.length) return { esperado: 'convite_fora_do_horario' };
+      if (convites.some((e) => e.antes_do_inicio)) return { esperado: 'convite_fora_do_horario' };
       if (t != null) return { esperado: 'nao' };
       // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
       if (lista.some((e) => e.tipo === 'entrega')) {

@@ -40,6 +40,11 @@ export interface EsperadoParaConferir extends EsperadoHoje {
    * 16:01). Entrega: sempre true (não tem janela).
    */
   no_horario: boolean;
+  /**
+   * Convite que ainda vai começar hoje (agora < início). Rodada 2 (revisão M2): fora do horário por
+   * já ter terminado não é "ainda não está no horário". Entrega: sempre false.
+   */
+  antes_do_inicio: boolean;
 }
 
 /**
@@ -97,11 +102,12 @@ async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs
   const noHorario = (v: { data_hora_inicio?: Date | null; data_hora_termino?: Date | null }) =>
     (!v.data_hora_inicio || new Date(v.data_hora_inicio).getTime() <= agoraMs) &&
     (!v.data_hora_termino || agoraMs <= new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS);
+  const antesDoInicio = (v: { data_hora_inicio?: Date | null }) => !!v.data_hora_inicio && agoraMs < new Date(v.data_hora_inicio).getTime();
   const doc = (d: unknown) => (comDocumento && typeof d === 'string' ? normalizarDocumento(d) : null);
   const lista: EsperadoParaConferir[] = [
-    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao), no_horario: noHorario(v) })),
-    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.doc_identificacao), no_horario: noHorario(v) })),
-    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const, documento: null, no_horario: true })),
+    ...visitas.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.pessoa?.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.pessoa?.doc_identificacao), no_horario: noHorario(v), antes_do_inicio: antesDoInicio(v) })),
+    ...antigos.filter((v) => diaPermitido(v, hoje)).map((v) => ({ nome: String(v.nome ?? '').trim(), horario: hora(v.data_hora_inicio), tipo: 'convite' as const, documento: doc(v.doc_identificacao), no_horario: noHorario(v), antes_do_inicio: antesDoInicio(v) })),
+    ...entregas.map((e) => ({ nome: String(e.estabelecimento ?? '').trim() || 'Entrega', horario: hora(e.previsao_em), tipo: 'entrega' as const, documento: null, no_horario: true, antes_do_inicio: false })),
   ].filter((x) => x.nome);
   lista.sort((a, b) => {
     if (a.horario !== b.horario) {
