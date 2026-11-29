@@ -7,11 +7,13 @@ import {
   LADO_MAX_RECORTE,
   LARGURA_MIN_ROSTO,
   NITIDEZ_MIN,
+  PRAZO_REKOGNITION_MS,
   POSE_MAX_GRAUS,
   avaliarRosto,
   caixaDoRecorte,
   conferirFoto,
   ehFotoDeRosto,
+  opcoesClienteRekognition,
   regiaoRekognition,
   recortarRosto,
 } from './foto-rosto';
@@ -156,8 +158,8 @@ describe('conferirFoto', () => {
 
   it('detector falhando ou imagem que não abre: falhou', async () => {
     const img = await jpeg(100, 100);
-    await expect(conferirFoto(img, { detectar: async () => Promise.reject(new Error('AccessDenied')) })).resolves.toEqual({ ok: false, motivo: 'falhou' });
-    await expect(conferirFoto(Buffer.from('não é imagem'), { detectar: async () => [rosto()] })).resolves.toEqual({ ok: false, motivo: 'falhou' });
+    await expect(conferirFoto(img, { detectar: async () => Promise.reject(new Error('AccessDenied')) })).resolves.toMatchObject({ ok: false, motivo: 'falhou' });
+    await expect(conferirFoto(Buffer.from('não é imagem'), { detectar: async () => [rosto()] })).resolves.toMatchObject({ ok: false, motivo: 'falhou' });
   });
 });
 
@@ -202,5 +204,54 @@ describe('ehFotoDeRosto', () => {
     expect(ehFotoDeRosto('data:image/jpeg;base64,/interfone/rosto/')).toBe(false);
     expect(ehFotoDeRosto(null)).toBe(false);
     expect(ehFotoDeRosto(undefined)).toBe(false);
+  });
+});
+
+describe('Rodada 1 — prazo do Rekognition, nome do erro, EXIF e bucket', () => {
+  it('DetectFaces com prazo: cliente com requestTimeout e abortSignal; estourou → rejeita', async () => {
+    const send = jest.fn((_cmd: any, _op?: any) => new Promise<any>(() => undefined));
+    const d = new DetectorRekognition({ send } as any, 20);
+    await expect(d.detectar(Buffer.from([1]))).rejects.toThrow(/prazo/i);
+    expect(send.mock.calls[0][1]?.abortSignal).toBeInstanceOf(AbortSignal);
+    expect(PRAZO_REKOGNITION_MS).toBeGreaterThanOrEqual(5000);
+    expect(PRAZO_REKOGNITION_MS).toBeLessThanOrEqual(7000);
+    expect(opcoesClienteRekognition()).toEqual(
+      expect.objectContaining({ region: expect.any(String), requestHandler: expect.objectContaining({ requestTimeout: PRAZO_REKOGNITION_MS }) }),
+    );
+  });
+
+  it('conferirFoto: falhou leva o name do erro (para o log), nunca a imagem', async () => {
+    const img = await jpeg(100, 100);
+    const erro = Object.assign(new Error('User is not authorized'), { name: 'AccessDeniedException' });
+    await expect(conferirFoto(img, { detectar: async () => Promise.reject(erro) })).resolves.toEqual({ ok: false, motivo: 'falhou', erro: 'AccessDeniedException' });
+  });
+
+  it('EXIF: a foto girada (orientation 6) é endireitada antes do detector e do recorte', async () => {
+    const deitada = await sharp({ create: { width: 400, height: 200, channels: 3, background: { r: 90, g: 90, b: 90 } } })
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer();
+    let recebida: Buffer | null = null;
+    const r = await conferirFoto(deitada, {
+      detectar: async (b) => {
+        recebida = b;
+        return [rosto()];
+      },
+    });
+    const meta = await sharp(recebida!).metadata();
+    expect([meta.width, meta.height]).toEqual([200, 400]);
+    expect(meta.orientation ?? 1).toBe(1);
+    expect(r.ok).toBe(true);
+    // Rosto de 30% de 200 px × 2,2 = 132 px de largura no recorte endireitado.
+    if (r.ok) expect((await sharp(r.recorte).metadata()).width).toBe(132);
+  });
+
+  it('ehFotoDeRosto com o storage: só a chave do NOSSO bucket na pasta interfone/rosto', () => {
+    const storage = { chaveDoArquivo: (u: unknown) => (typeof u === 'string' && u.startsWith('https://nosso.s3/') ? u.slice('https://nosso.s3/'.length).split('?')[0] : null) };
+    expect(ehFotoDeRosto('https://nosso.s3/interfone/rosto/1-x.jpg', storage)).toBe(true);
+    expect(ehFotoDeRosto('https://nosso.s3/interfone/rosto/1-x.jpg?X-Amz=1', storage)).toBe(true);
+    expect(ehFotoDeRosto('https://outro.host/interfone/rosto/1-x.jpg', storage)).toBe(false);
+    expect(ehFotoDeRosto('https://nosso.s3/interfone/1-x.jpg', storage)).toBe(false);
+    expect(ehFotoDeRosto('https://nosso.s3/visitantes/interfone/rosto/1-x.jpg', storage)).toBe(false);
   });
 });

@@ -30,6 +30,8 @@ export const QUALIDADE_RECORTE = 88;
 /** Pasta do bucket das fotos aprovadas (dentro de interfone/: a retenção de 90 dias vale igual). */
 export const PASTA_FOTO_ROSTO = 'interfone/rosto';
 export const REKOGNITION_REGIAO_PADRAO = 'us-east-1';
+/** Prazo do DetectFaces (o voz espera 12 s pelo tirar_foto inteiro: snapshot + isto + upload). */
+export const PRAZO_REKOGNITION_MS = 6000;
 
 export type MotivoRosto = 'sem_rosto' | 'mais_de_um' | 'rosto_pequeno' | 'fora_do_centro' | 'de_lado' | 'escuro' | 'borrado';
 
@@ -133,11 +135,15 @@ async function carregarSharp(): Promise<Sharp | null> {
   return sharpCarregado;
 }
 
-/** Recorte centralizado no rosto: JPEG (qualidade 88), lado maior ≤ 800 px, sem ampliar. */
+/**
+ * Recorte centralizado no rosto: JPEG (qualidade 88), lado maior ≤ 800 px, sem ampliar. A caixa é
+ * a da imagem endireitada pelo EXIF (`.rotate()` antes do extract).
+ */
 export async function recortarRosto(jpeg: Buffer, caixa: CaixaRosto, largura: number, altura: number): Promise<Buffer> {
   const sharp = await carregarSharp();
   if (!sharp) throw new Error('sharp indisponível');
   return sharp(jpeg)
+    .rotate()
     .extract(caixaDoRecorte(caixa, largura, altura))
     .resize({ width: LADO_MAX_RECORTE, height: LADO_MAX_RECORTE, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: QUALIDADE_RECORTE })
@@ -149,16 +155,26 @@ export interface DetectorRostos {
   detectar(jpeg: Buffer): Promise<RostoDetectado[]>;
 }
 
-export type ResultadoConferencia = { ok: true; recorte: Buffer } | { ok: false; motivo: MotivoRosto | 'falhou' };
+/** `erro`: só o `name` da exceção (ex.: AccessDeniedException), para o log; nunca vai à IA. */
+export type ResultadoConferencia = { ok: true; recorte: Buffer } | { ok: false; motivo: MotivoRosto | 'falhou'; erro?: string };
+
+/** Nome curto do erro para o log (sem a mensagem, que pode trazer dado da requisição). */
+function nomeDoErro(e: unknown): string {
+  const n = (e as { name?: unknown })?.name;
+  return typeof n === 'string' && n ? n.slice(0, 80) : 'Error';
+}
 
 /**
  * Confere a foto e devolve o recorte do rosto, ou o motivo. Nunca lança: imagem que não abre,
- * detector fora do ar ou sem permissão → `falhou`.
+ * detector fora do ar, fora do prazo ou sem permissão → `falhou` (com o `name` do erro). A foto
+ * girada pelo EXIF é endireitada antes de tudo: metadata, detector e recorte veem a mesma imagem.
  */
 export async function conferirFoto(jpeg: Buffer, detector: DetectorRostos): Promise<ResultadoConferencia> {
   try {
     const sharp = await carregarSharp();
-    if (!sharp) return { ok: false, motivo: 'falhou' };
+    if (!sharp) return { ok: false, motivo: 'falhou', erro: 'SharpIndisponivel' };
+    const original = await sharp(jpeg).metadata();
+    if ((original.orientation ?? 1) > 1) jpeg = await sharp(jpeg).rotate().jpeg({ quality: 95 }).toBuffer();
     const meta = await sharp(jpeg).metadata();
     const largura = meta.width ?? 0;
     const altura = meta.height ?? 0;
@@ -166,8 +182,8 @@ export async function conferirFoto(jpeg: Buffer, detector: DetectorRostos): Prom
     const v = avaliarRosto(await detector.detectar(jpeg), largura, altura);
     if (!v.ok) return v;
     return { ok: true, recorte: await recortarRosto(jpeg, v.caixa, largura, altura) };
-  } catch {
-    return { ok: false, motivo: 'falhou' };
+  } catch (e) {
+    return { ok: false, motivo: 'falhou', erro: nomeDoErro(e) };
   }
 }
 
@@ -176,33 +192,74 @@ export function regiaoRekognition(): string {
   return (process.env['REKOGNITION_REGIAO'] ?? '').trim() || REKOGNITION_REGIAO_PADRAO;
 }
 
-type ClienteRekognition = { send(cmd: unknown): Promise<{ FaceDetails?: RostoDetectado[] }> };
+type ClienteRekognition = {
+  send(cmd: unknown, op?: { abortSignal?: AbortSignal }): Promise<{ FaceDetails?: RostoDetectado[] }>;
+};
+
+/** Opções do RekognitionClient: região e o prazo no próprio handler HTTP (conexão 2 s, resposta 6 s), sem nova tentativa. */
+export function opcoesClienteRekognition() {
+  return {
+    region: regiaoRekognition(),
+    requestHandler: { connectionTimeout: 2000, requestTimeout: PRAZO_REKOGNITION_MS },
+    maxAttempts: 1,
+  };
+}
 
 /**
  * `DetectFaces` com `Attributes: ['DEFAULT']` (BoundingBox, Pose, Quality, Confidence). Credencial
  * pela role da instância (sem chave). O SDK é carregado sob demanda: sem ele, `detectar` lança e a
- * conferência responde `falhou`.
+ * conferência responde `falhou`. Prazo em três camadas: o requestTimeout do handler, o abortSignal
+ * do send e uma corrida com o relógio (o teto vale mesmo se o SDK ignorar o sinal).
  */
 export class DetectorRekognition implements DetectorRostos {
   private cliente: ClienteRekognition | null;
 
-  constructor(cliente?: ClienteRekognition) {
+  constructor(
+    cliente?: ClienteRekognition,
+    private readonly prazoMs = PRAZO_REKOGNITION_MS,
+  ) {
     this.cliente = cliente ?? null;
   }
 
   async detectar(jpeg: Buffer): Promise<RostoDetectado[]> {
     const sdk = await import('@aws-sdk/client-rekognition');
-    this.cliente ??= new sdk.RekognitionClient({ region: regiaoRekognition() }) as unknown as ClienteRekognition;
-    const r = await this.cliente.send(new sdk.DetectFacesCommand({ Image: { Bytes: jpeg }, Attributes: ['DEFAULT'] }));
-    return Array.isArray(r?.FaceDetails) ? r.FaceDetails : [];
+    this.cliente ??= new sdk.RekognitionClient(opcoesClienteRekognition()) as unknown as ClienteRekognition;
+    const controle = new AbortController();
+    let relogio: ReturnType<typeof setTimeout> | undefined;
+    const prazo = new Promise<never>((_, rejeitar) => {
+      relogio = setTimeout(() => {
+        controle.abort();
+        rejeitar(Object.assign(new Error('Rekognition fora do prazo'), { name: 'PrazoRekognition' }));
+      }, this.prazoMs);
+    });
+    try {
+      const envio = this.cliente.send(new sdk.DetectFacesCommand({ Image: { Bytes: jpeg }, Attributes: ['DEFAULT'] }), {
+        abortSignal: controle.signal,
+      });
+      const r = await Promise.race([envio, prazo]);
+      return Array.isArray(r?.FaceDetails) ? r.FaceDetails : [];
+    } finally {
+      clearTimeout(relogio);
+    }
   }
 }
 
+/** O pedaço do StorageService que diz se a URL é do nosso bucket (e devolve a chave). */
+export interface ChaveDoBucket {
+  chaveDoArquivo(valor: unknown): string | null;
+}
+
 /**
- * A foto é uma aprovada pela conferência? (URL do bucket na pasta `interfone/rosto/`, que só o
+ * A foto é uma aprovada pela conferência? (URL na pasta `interfone/rosto/`, que só o
  * InterfoneFotoService.fotoDoRosto grava.) É a marca persistida da "foto aprovada" da chamada.
+ * Com o `storage`: exige também que a URL seja do NOSSO bucket e que a CHAVE comece na pasta.
+ * Sem ele, confere só a forma da URL.
  */
-export function ehFotoDeRosto(url: string | null | undefined): boolean {
+export function ehFotoDeRosto(url: string | null | undefined, storage?: ChaveDoBucket | null): boolean {
   if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+  if (storage) {
+    const chave = storage.chaveDoArquivo(url);
+    return typeof chave === 'string' && chave.split(/[?#]/)[0].startsWith(`${PASTA_FOTO_ROSTO}/`);
+  }
   return url.split(/[?#]/)[0].includes(`/${PASTA_FOTO_ROSTO}/`);
 }

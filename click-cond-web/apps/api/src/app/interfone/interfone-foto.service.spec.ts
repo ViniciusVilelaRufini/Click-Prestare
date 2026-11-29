@@ -1,5 +1,6 @@
 import sharp from 'sharp';
 import { InterfoneFotoService, PREFIXOS_FOTO_INTERFONE } from './interfone-foto.service';
+import { DetectorRekognition } from './foto-rosto';
 import { criarBancoFalso } from './banco-falso.spec';
 
 const AGORA = Date.UTC(2026, 10, 27, 17, 0, 0);
@@ -323,5 +324,78 @@ describe('InterfoneFotoService.tickRetencao (rotina diária, mesmo lock das foto
     const ia = jest.spyOn(m.svc, 'tickIa');
     await expect(m.svc.tickRetencao()).rejects.toThrow('bucket fora');
     expect(ia).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('InterfoneFotoService.fotoDoRosto — Rodada 1 (fotos órfãs, prazo, log)', () => {
+  /** Tudo o que subiu ao bucket menos o que ficou na coluna tem de ter sido apagado. */
+  function semOrfaos(m: any, subidas: string[]) {
+    const naColuna = m.tabelas['interfone_Chamadas'][0].foto;
+    const apagadas = m.storage.deleteUrl.mock.calls.map((c: any[]) => c[0]);
+    for (const u of subidas) if (u !== naColuna) expect(apagadas).toContain(u);
+    expect(apagadas).not.toContain(naColuna);
+  }
+
+  it('o capturar do começo termina DURANTE o tirar_foto: a aprovada fica e o snapshot é apagado', async () => {
+    const m = await montarRosto({ foto: null });
+    m.tabelas['interfone_Pedidos'][0].foto = null;
+    // O snapshot do começo chega enquanto o recorte sobe (depois de o tirar_foto ter lido a coluna).
+    m.storage.uploadDataUrl.mockImplementationOnce(async () => {
+      m.tabelas['interfone_Chamadas'][0].foto = SNAPSHOT_URL;
+      return ROSTO_URL;
+    });
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: true });
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+    semOrfaos(m, [SNAPSHOT_URL, ROSTO_URL]);
+  });
+
+  it('o capturar que termina DEPOIS do tirar_foto não troca a aprovada e apaga o próprio snapshot', async () => {
+    const m = await montarRosto({ foto: null });
+    await m.svc.fotoDoRosto(1);
+    m.storage.uploadDataUrl.mockResolvedValueOnce(SNAPSHOT_URL);
+    await m.svc.capturar(1, { id: 12, fabricante: 'intelbras' });
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+    semOrfaos(m, [SNAPSHOT_URL, ROSTO_URL]);
+  });
+
+  it('dois tirar_foto concorrentes: uma foto na coluna, as outras (e o snapshot) apagadas', async () => {
+    const m = await montarRosto();
+    const urls = ['https://bucket.s3/interfone/rosto/a.jpg', 'https://bucket.s3/interfone/rosto/b.jpg'];
+    let i = 0;
+    m.storage.uploadDataUrl.mockImplementation(async () => urls[i++]);
+    const r = await Promise.all([m.svc.fotoDoRosto(1), m.svc.fotoDoRosto(1)]);
+    expect(r).toEqual([{ ok: true }, { ok: true }]);
+    expect(urls).toContain(m.tabelas['interfone_Chamadas'][0].foto);
+    semOrfaos(m, [SNAPSHOT_URL, ...urls]);
+    // O pedido acompanha a foto da coluna.
+    expect(m.tabelas['interfone_Pedidos'][0].foto).toBe(m.tabelas['interfone_Chamadas'][0].foto);
+  });
+
+  it('URL com mais de 255 caracteres: falhou e o objeto que subiu é apagado', async () => {
+    const m = await montarRosto();
+    const longa = `https://bucket.s3/interfone/rosto/${'x'.repeat(260)}.jpg`;
+    m.storage.uploadDataUrl.mockResolvedValueOnce(longa);
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: false, motivo: 'falhou' });
+    expect(m.storage.deleteUrl).toHaveBeenCalledWith(longa, PREFIXOS_FOTO_INTERFONE);
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(SNAPSHOT_URL);
+  });
+
+  it('Rekognition que estoura o prazo: falhou, nada sobe nem é gravado', async () => {
+    const m = await montarRosto();
+    m.svc.detector = new DetectorRekognition({ send: () => new Promise(() => undefined) } as any, 20);
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: false, motivo: 'falhou' });
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(SNAPSHOT_URL);
+  });
+
+  it('erro do Rekognition: o log leva o name do erro, nunca a imagem', async () => {
+    const m = await montarRosto();
+    const avisos: string[] = [];
+    (m.svc as any).logger = { warn: (t: string) => avisos.push(t), debug: () => undefined, log: () => undefined };
+    m.detector.detectar.mockRejectedValueOnce(Object.assign(new Error('not authorized'), { name: 'AccessDeniedException' }));
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: false, motivo: 'falhou' });
+    expect(avisos.join('\n')).toMatch(/AccessDeniedException/);
+    const imagem = (await m.agent.enqueue.mock.results[0].value).imageBase64;
+    expect(avisos.join('\n')).not.toContain(imagem.slice(0, 40));
   });
 });

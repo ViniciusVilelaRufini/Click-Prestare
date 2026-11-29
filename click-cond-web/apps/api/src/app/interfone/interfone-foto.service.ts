@@ -71,13 +71,14 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       }
       const url = await this.storage.uploadDataUrl(`data:image/jpeg;base64,${r.imageBase64}`, 'interfone');
       // Sem bucket o storage devolve o próprio data URL: não cabe na coluna nem deve ir para o banco.
-      if (!url || url.startsWith('data:') || url.length > 500) return;
+      if (!url || url.startsWith('data:')) return;
+      if (url.length > 500) return void (await this.apagar(url));
       // Foto do rosto já aprovada (tirar_foto) nunca é trocada pelo snapshot do começo que chegou atrasado.
       const w = await this.prisma.interfone_Chamadas.updateMany({
         where: { id: idChamada, OR: [{ foto: null }, { foto: { not: { contains: `/${PASTA_FOTO_ROSTO}/` } } }] },
         data: { foto: url },
       });
-      if (w.count === 0) await this.storage.deleteUrl(url, PREFIXOS_FOTO_INTERFONE);
+      if (w.count === 0) await this.apagar(url);
     } catch (e: any) {
       this.logger.warn(`Interfone: foto da chamada ${idChamada} falhou: ${e?.message ?? e}`);
     }
@@ -94,7 +95,7 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   async fotoDoRosto(idChamada: number): Promise<RespostaFotoRosto> {
     try {
       if (!this.agent) return { ok: false, motivo: 'sem_camera' };
-      const c = await this.prisma.interfone_Chamadas.findFirst({ where: { id: idChamada }, select: { id: true, id_facial: true, foto: true } });
+      const c = await this.prisma.interfone_Chamadas.findFirst({ where: { id: idChamada }, select: { id: true, id_facial: true } });
       if (!c?.id_facial) return { ok: false, motivo: 'sem_camera' };
       const device = await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { id: true, fabricante: true } });
       if (!device || !temCapacidade(device.fabricante, 'camera')) return { ok: false, motivo: 'sem_camera' };
@@ -107,23 +108,57 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       }
       const v = await conferirFoto(Buffer.from(r.imageBase64, 'base64'), this.detector);
       if (!v.ok) {
-        if (v.motivo === 'falhou') this.logger.warn(`Interfone: conferência do rosto falhou na chamada ${idChamada}.`);
+        // Só o nome do erro (ex.: AccessDeniedException, PrazoRekognition): nunca a imagem.
+        if (v.motivo === 'falhou') this.logger.warn(`Interfone: conferência do rosto falhou na chamada ${idChamada}: ${v.erro ?? 'Error'}`);
         return { ok: false, motivo: v.motivo };
       }
       const url = await this.storage.uploadDataUrl(`data:image/jpeg;base64,${v.recorte.toString('base64')}`, PASTA_FOTO_ROSTO);
-      // Mesmo teto do capturar (coluna de 500; o pedido guarda até 255).
-      if (!url || url.startsWith('data:') || url.length > 255) return { ok: false, motivo: 'falhou' };
-
-      const anterior = c.foto ?? null;
-      await this.prisma.interfone_Chamadas.updateMany({ where: { id: idChamada }, data: { foto: url } });
-      if (anterior) {
-        await this.prisma.interfone_Pedidos.updateMany({ where: { id_chamada: idChamada, foto: anterior }, data: { foto: url } });
-        await this.storage.deleteUrl(anterior, PREFIXOS_FOTO_INTERFONE).catch(() => false);
+      if (!url || url.startsWith('data:')) return { ok: false, motivo: 'falhou' };
+      // O pedido guarda até 255: URL maior não serve, e o objeto que subiu não pode ficar órfão.
+      if (url.length > 255) {
+        await this.apagar(url);
+        return { ok: false, motivo: 'falhou' };
       }
-      return { ok: true };
+      return (await this.trocarFoto(idChamada, url)) ? { ok: true } : { ok: false, motivo: 'falhou' };
     } catch (e: any) {
       this.logger.warn(`Interfone: tirar_foto da chamada ${idChamada} falhou: ${e?.message ?? e}`);
       return { ok: false, motivo: 'falhou' };
+    }
+  }
+
+  /** Tentativas da troca atômica da foto (cada uma relê a coluna). */
+  private static readonly TROCA_TENTATIVAS = 5;
+
+  /**
+   * Troca atômica da foto da chamada pela aprovada `url`: lê a coluna e grava só se ela ainda for a
+   * lida (`updateMany where foto = atual`); se outro escritor (o snapshot do começo, outro
+   * tirar_foto) mexeu no meio, relê e tenta de novo. Quem sai da coluna é apagado do bucket e os
+   * pedidos da chamada que a tinham passam para a nova. Sem conseguir, apaga a própria `url` (nada
+   * fica órfão fora da retenção) e devolve false.
+   */
+  private async trocarFoto(idChamada: number, url: string): Promise<boolean> {
+    for (let i = 0; i < InterfoneFotoService.TROCA_TENTATIVAS; i++) {
+      const atual = (await this.prisma.interfone_Chamadas.findFirst({ where: { id: idChamada }, select: { foto: true } }))?.foto ?? null;
+      if (atual === url) return true;
+      const w = await this.prisma.interfone_Chamadas.updateMany({ where: { id: idChamada, foto: atual }, data: { foto: url } });
+      if (w.count !== 1) continue;
+      if (atual) {
+        await this.prisma.interfone_Pedidos.updateMany({ where: { id_chamada: idChamada, foto: atual }, data: { foto: url } });
+        await this.apagar(atual);
+      }
+      return true;
+    }
+    this.logger.warn(`Interfone: foto aprovada da chamada ${idChamada} não gravada (coluna mudando sem parar).`);
+    await this.apagar(url);
+    return false;
+  }
+
+  /** Apaga do bucket (só dentro de interfone/); nunca lança. */
+  private async apagar(url: string): Promise<void> {
+    try {
+      await this.storage?.deleteUrl(url, PREFIXOS_FOTO_INTERFONE);
+    } catch (e: any) {
+      this.logger.warn(`Interfone: foto não apagada do bucket: ${e?.name ?? 'Error'}`);
     }
   }
 
