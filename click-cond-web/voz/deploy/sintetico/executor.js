@@ -235,14 +235,14 @@ export async function executarCenario(cenario, opcoes) {
       const atual = fila[0];
       const resto = atual.pcm.length - atual.pos;
       if (resto <= 0) {
-        fila.shift().resolver();
+        fila.shift().resolver({ em: relogio() });
         continue;
       }
       const n = Math.min(QUADRO_BYTES, resto) & ~1;
       atual.pcm.copy(q, 0, atual.pos, atual.pos + n);
       atual.pos += n;
       voz = true;
-      if (atual.pos >= atual.pcm.length) fila.shift().resolver();
+      if (atual.pos >= atual.pcm.length) fila.shift().resolver({ em: relogio() });
       break;
     }
     if (cenario.ruido > 0) q = comRuido(q, cenario.ruido, sorteio);
@@ -294,11 +294,14 @@ export async function executarCenario(cenario, opcoes) {
   let fimPor = null;
   const tetoGeral = agendar(() => { fimPor ??= 'tempo_max'; marcarFim('tempo_max'); }, cenario.tempoMaxS * 1000);
   try {
+    // A saudação da IA pode sair antes de o iniciar devolver (a abertura vai ao motor dentro dele):
+    // o primeiro turno conta desde antes de abrir, senão o áudio fica "antes do marco" e o turno some.
+    const antesDeAbrir = relogio();
     const r = await agente.iniciar({ idChamada: 1, canalOrigem: 'sintetico-facial', atendidoEm: relogio() - 1000 });
     if (!r.ok) throw new Error('o agente não abriu a conversa (ver o log)');
     mic = setInterval(passoMic, QUADRO_MS);
     const roteiro = criarRoteiro(cenario);
-    let marco = relogio();
+    let marco = antesDeAbrir;
     let espera = tempos.esperaAberturaMs;
     for (;;) {
       if (terminou) break;
@@ -328,8 +331,10 @@ export async function executarCenario(cenario, opcoes) {
       }
       const pcm = audios.get(chaveFala(fala));
       falas.push({ t_s: segundosDesde(t0, relogio()), texto: fala.texto, voz: vozDe(fala), taxa: taxaDe(fala) ?? null, reacao: fala.reacao ?? null, sem_resposta_da_ia: !terminouTurno });
-      await Promise.race([falar(pcm), fimPromessa]);
-      marco = relogio();
+      // O turno da IA conta desde o último quadro de voz do visitante: a resposta pode sair antes de
+      // esta espera acordar (o quadro de silêncio seguinte já leva o motor a responder).
+      const saida = await Promise.race([falar(pcm), fimPromessa]);
+      marco = Number.isFinite(saida?.em) ? saida.em : relogio();
       espera = tempos.esperaRespostaMs;
     }
   } catch (e) {
