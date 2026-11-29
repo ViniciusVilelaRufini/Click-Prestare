@@ -289,3 +289,32 @@ test('prompt (leva 2, E): sem_unidade → identificar a unidade primeiro; entreg
   assert.match(p, /identifique a unidade primeiro/i);
   assert.match(p, /tipo entrega/);
 });
+
+// ------------------------------------------- leva 3 (visitante sintético com o Nova Sonic real)
+
+test('prompt (leva 3, R1): nunca diz que avisou o morador antes de chamar avisar_morador e receber ok', () => {
+  const p = montarPrompt(ctx());
+  assert.ok(p.includes('Nunca diga que avisou o morador antes de chamar avisar_morador e receber ok'));
+});
+
+test('prompt (leva 3, R2): sem resposta clara depois de UMA repetição é "não"; segue sem rosto e avisa; nunca encerra por isso', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /depois de uma repetição/i);
+  assert.match(p, /trate como "não"/);
+  assert.match(p, /consentimento_rosto falso/);
+  assert.match(p, /entra só pelo PIN/);
+  assert.match(p, /Nunca encerre por falta de resposta ao consentimento ou à idade/);
+});
+
+test('prompt (leva 3, R3): fala cortada pelo reconhecimento — letra ou número solto logo depois é continuação', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /O reconhecimento pode cortar a fala/);
+  assert.ok(p.includes("'bloco' + 'a' = 'bloco A'"));
+  assert.ok(p.includes("'1234567' + '8 x' = '12345678X'"));
+  assert.match(p, /Junte antes de chamar as ferramentas/);
+});
+
+test('prompt (leva 3, R4): em entrega, não chama a pessoa pelo nome do aplicativo', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /nunca chame a pessoa pelo nome do aplicativo ou da empresa/i);
+});
