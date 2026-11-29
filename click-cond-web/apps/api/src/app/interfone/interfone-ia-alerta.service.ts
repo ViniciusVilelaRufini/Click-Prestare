@@ -162,16 +162,25 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
       // Síndicos e envios começam junto com o registro (não esperam o banco gravar).
       const aviso = this.avisarSindicos(c, tipo, descricao, new Date(agora));
       this.emSegundoPlano(aviso.todos);
-      const registrado = await this.registrar(c, tipo, descricao);
-      // Emergência: o console é complemento (a central não tem humano) — só conta push aceito
-      // ou e-mail enviado a um síndico.
-      if (registrado && tipo !== 'ia_urgente') return { entregue: true };
-      if (await comLimite(aviso.primeiro, PRAZO_CONFIRMA_MS)) return { entregue: true };
-      if (tipo === 'ia_urgente') {
-        this.logger.error(
-          `portaria virtual: emergência da chamada ${c.id} sem aviso confirmado ao síndico (push/e-mail)${registrado ? '; só no console' : ''}`,
-        );
+      // O prazo da confirmação conta desde o início do alerta (a contagem no banco já gastou
+      // parte dele) e corre junto com o registro: o serviço de voz desiste da rota em 5 s.
+      const confirmado = comLimite(aviso.primeiro, Math.max(0, PRAZO_CONFIRMA_MS - (Date.now() - agora)));
+      let registrado = false;
+      const registro = this.registrar(c, tipo, descricao).then((ok) => {
+        registrado = ok;
+      });
+      if (tipo !== 'ia_urgente') {
+        await registro;
+        if (registrado || (await confirmado)) return { entregue: true };
+        return { entregue: false, motivo: 'sem_destino' };
       }
+      // Emergência: o console é complemento (a central não tem humano) — só conta push aceito
+      // ou e-mail enviado a um síndico. O registro termina em segundo plano.
+      this.emSegundoPlano(registro);
+      if (await confirmado) return { entregue: true };
+      this.logger.error(
+        `portaria virtual: emergência da chamada ${c.id} sem aviso confirmado ao síndico (push/e-mail)${registrado ? '; só no console' : ''}`,
+      );
       return { entregue: false, motivo: 'sem_destino' };
     } catch (e) {
       this.logger.error(`portaria virtual: alerta da chamada ${c?.id} falhou: ${(e as Error)?.message ?? e}`);

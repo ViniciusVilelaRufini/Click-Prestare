@@ -284,6 +284,54 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(logger.error).toHaveBeenCalled();
   });
 
+  describe('prazo da emergência (o serviço de voz espera a rota só 5 s)', () => {
+    afterEach(() => jest.useRealTimers());
+
+    /** Resolve `p` e diz em quantos ms (relógio falso) ele resolveu, avançando de 100 em 100. */
+    async function medir<T>(p: Promise<T>, maxMs = 10_000): Promise<{ r: T; ms: number }> {
+      let r: T | undefined;
+      let pronto = false;
+      void p.then((v) => ((r = v), (pronto = true)));
+      let ms = 0;
+      while (!pronto && ms < maxMs) {
+        await jest.advanceTimersByTimeAsync(100);
+        ms += 100;
+      }
+      return { r: r as T, ms };
+    }
+
+    it('conta desde o início: banco lento (2 s na contagem + 2 s no registro) e síndico sem confirmar → sai em 3 s, não em 7', async () => {
+      jest.useFakeTimers();
+      const { svc, prisma, notifications, mail, alertas } = montar();
+      const lento = <T>(v: T) => new Promise<T>((ok) => setTimeout(() => ok(v), 2000));
+      prisma.guarita_Alertas.count.mockImplementation(() => lento(0));
+      const criar = prisma.guarita_Alertas.create.getMockImplementation();
+      prisma.guarita_Alertas.create.mockImplementation((a: any) => lento(null).then(() => criar(a)));
+      notifications.sendPushNotification.mockImplementation(() => new Promise(() => undefined)); // FCM pendurado
+      mail.sendAlertaPortariaVirtual.mockImplementation(() => new Promise(() => undefined)); // SMTP pendurado
+      const { r, ms } = await medir(svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+      expect(r).toEqual({ entregue: false, motivo: 'sem_destino' });
+      expect(ms).toBeLessThanOrEqual(3100);
+      // O registro no console continua e termina em segundo plano.
+      await jest.advanceTimersByTimeAsync(2000);
+      expect(alertas).toHaveLength(1);
+    });
+
+    it('registro lento não segura a emergência já confirmada pelo push', async () => {
+      jest.useFakeTimers();
+      const { svc, prisma, alertas } = montar();
+      const criar = prisma.guarita_Alertas.create.getMockImplementation();
+      prisma.guarita_Alertas.create.mockImplementation(
+        (a: any) => new Promise((ok) => setTimeout(() => ok(criar(a)), 4000)),
+      );
+      const { r, ms } = await medir(svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+      expect(r).toEqual({ entregue: true });
+      expect(ms).toBeLessThan(1000);
+      await jest.advanceTimersByTimeAsync(4000);
+      expect(alertas).toHaveLength(1);
+    });
+  });
+
   it('busca dos síndicos corre junto com o registro (não espera o banco gravar)', async () => {
     const { svc, prisma } = montar();
     let gravar!: () => void;

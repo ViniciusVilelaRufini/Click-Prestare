@@ -13,6 +13,7 @@ import { assertSindicoEstrito } from '../auth/tenant.util';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { IaClient } from './ia.client';
+import { RecusaDoModeloError } from './bedrock.client';
 import type {
   ChamadaFerramenta,
   ConteudoGemini,
@@ -409,7 +410,15 @@ export class ChatIaService {
     ]);
     if (!trechos.length || signal.aborted) return PORTARIA_SEM_INFORMACAO;
     const semNomes = nomes ? trechos.map((t) => t.replace(nomes, NOME_OMITIDO)) : trechos;
-    const resposta = await this.ia.gerarCurto(this.montarInstrucaoPortaria(semNomes), texto, { signal });
+    let resposta: string;
+    try {
+      resposta = await this.ia.gerarCurto(this.montarInstrucaoPortaria(semNomes), texto, { signal });
+    } catch (e) {
+      if (!(e instanceof RecusaDoModeloError)) throw e;
+      // Recusa não é falha: o visitante ouve o encaminhamento, nunca o texto da recusa.
+      this.logger.warn(`portaria virtual: o modelo recusou a dúvida (cond#${idCondominio})`);
+      return FRASE_ADMINISTRACAO;
+    }
     return falaDaPortaria(resposta, nomes) || PORTARIA_SEM_INFORMACAO;
   }
 

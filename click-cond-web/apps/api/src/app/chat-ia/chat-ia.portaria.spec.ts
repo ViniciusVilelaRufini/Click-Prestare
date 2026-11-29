@@ -1,4 +1,5 @@
 import { ChatIaService, PORTARIA_PRAZO_MS, PORTARIA_SEM_INFORMACAO } from './chat-ia.service';
+import { RecusaDoModeloError } from './bedrock.client';
 
 /**
  * Portaria virtual (`perguntar_condominio`): a IA de voz do portão pergunta pela rota interna
@@ -151,6 +152,13 @@ describe('ChatIaService.responderPortaria — portaria virtual', () => {
     await expect(r).resolves.toBe(PORTARIA_SEM_INFORMACAO);
     await jest.advanceTimersByTimeAsync(10);
     expect(gerar).not.toHaveBeenCalled();
+  });
+
+  it('modelo que recusa (stop_reason refusal) → "Para isso, fale com a administração." e só aviso no log', async () => {
+    const { svc, logger } = montar({ gerar: jest.fn(async () => Promise.reject(new RecusaDoModeloError())) });
+    expect(await svc.responderPortaria(1, 'Qual o horário de mudança?')).toBe('Para isso, fale com a administração.');
+    expect(logger.error).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('recus'));
   });
 
   it('modelo sem texto → frase padrão', async () => {

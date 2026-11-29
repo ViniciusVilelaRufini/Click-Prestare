@@ -1,5 +1,5 @@
 import { GeminiClient } from './gemini.client';
-import { BedrockClient, MODELO_PORTARIA, daResposta, paraFerramentas, paraJsonSchema, paraMensagens } from './bedrock.client';
+import { BedrockClient, MODELO_PORTARIA, RecusaDoModeloError, daResposta, paraFerramentas, paraJsonSchema, paraMensagens } from './bedrock.client';
 
 describe('BedrockClient — tradução Gemini → Messages API', () => {
   it('schema com type em maiúsculas vira JSON Schema', () => {
@@ -134,6 +134,12 @@ describe('BedrockClient — caminho curto da portaria virtual', () => {
     expect(corpo.system).toBe('instrução');
     expect(corpo.messages).toEqual([{ role: 'user', content: 'pergunta' }]);
     expect(opcoes).toEqual({ signal: ac.signal, timeout: 5000, maxRetries: 0 });
+  });
+
+  it('gerarCurto com stop_reason refusal lança RecusaDoModeloError (o chamador decide a fala)', async () => {
+    const { cliente, create } = montar();
+    create.mockResolvedValueOnce({ content: [{ type: 'text', text: 'texto parcial' }], stop_reason: 'refusal' } as any);
+    await expect(cliente.gerarCurto('instrução', 'pergunta')).rejects.toBeInstanceOf(RecusaDoModeloError);
   });
 
   it('embedText com sinal: cliente sem nova tentativa e abortSignal ligado ao sinal', async () => {

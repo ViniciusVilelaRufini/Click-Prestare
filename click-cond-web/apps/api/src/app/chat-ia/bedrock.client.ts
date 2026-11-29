@@ -146,6 +146,14 @@ export function paraMensagens(contents: ConteudoGemini[]): MessageParam[] {
   return mensagens;
 }
 
+/** O modelo recusou responder (`stop_reason: 'refusal'`) no caminho curto (`gerarCurto`). */
+export class RecusaDoModeloError extends Error {
+  constructor() {
+    super('o modelo recusou responder');
+    this.name = 'RecusaDoModeloError';
+  }
+}
+
 export function daResposta(content: ContentBlock[], stopReason: string | null): RespostaGemini {
   if (stopReason === 'refusal') {
     return { texto: 'Não posso ajudar com esse pedido.', chamadas: [], partesModelo: [] };
@@ -264,6 +272,9 @@ export class BedrockClient {
       },
       { signal: opcoes?.signal, timeout: PRAZO_CHAMADA_CURTA_MS, maxRetries: 0 },
     );
+    // Recusa do modelo: quem chama decide a fala (a portaria virtual manda "fale com a
+    // administração"); o "Não posso ajudar…" do chat do app não serve para o visitante.
+    if (r.stop_reason === 'refusal') throw new RecusaDoModeloError();
     return daResposta(r.content, r.stop_reason).texto;
   }
 }
