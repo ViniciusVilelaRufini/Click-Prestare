@@ -93,6 +93,14 @@ export class InterfoneIaInternoController {
   }
 
   @Header('Cache-Control', 'no-store')
+  @Post('foto')
+  @HttpCode(200)
+  foto(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number) {
+    assertVozToken(token);
+    return this.ia.foto(id);
+  }
+
+  @Header('Cache-Control', 'no-store')
   @Post('fim')
   @HttpCode(200)
   fim(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: FimIaEntrada) {

@@ -13,6 +13,7 @@ import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { primeirosNomesBatem } from './nome-falado';
 import { documentoDoPedido } from './documento-falado';
+import { ehFotoDeRosto } from './foto-rosto';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -66,7 +67,8 @@ export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date }
  *   é criado e nenhuma outra visita é revogada (nunca há `desativarOutrosCodigos` aqui).
  *
  * Rosto (LGPD, revisão final I4): só com `consentimento_rosto = 1` — o próprio visitante autorizou,
- * por voz, e disse ter 18 anos ou mais. Aí a declaração vai para Consentimentos_Terceiros (a mesma
+ * por voz, e disse ter 18 anos ou mais — E com a foto aprovada pela conferência do rosto
+ * (tirar_foto, foto-rosto.ts; bancada 29/11). Aí a declaração vai para Consentimentos_Terceiros (a mesma
  * que o FacialService.syncPessoa exige de todo visitante) e o rosto sai pelo sync. Sem ela: nenhuma
  * foto (nem na Pessoa nova, nem preenchendo a reaproveitada), nenhum sync — só o PIN.
  *
@@ -126,7 +128,11 @@ export class InterfoneCadastroService {
     }
     const agora = this.agora();
     const nome = p.nome_falado.trim();
-    const comRosto = p.consentimento_rosto === 1;
+    // Rosto ao facial (bancada 29/11): o consentimento E uma foto aprovada pela conferência do rosto
+    // (tirar_foto). A da chamada é a mais nova (tirar_foto depois do pedido); o snapshot do começo
+    // da chamada nunca vale. Sem foto aprovada: cadastro sem foto e sem sync, como sem consentimento.
+    const fotoAprovada = [p.chamada?.foto, p.foto].find((f) => ehFotoDeRosto(f)) ?? null;
+    const comRosto = p.consentimento_rosto === 1 && !!fotoAprovada;
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;
 
@@ -141,7 +147,7 @@ export class InterfoneCadastroService {
     // ela não tiver nenhuma visita aberta: senão o rosto de quem está no portão passaria a valer
     // nas visitas dela (de qualquer unidade). Nesse caso cadastra sem foto e sem rosto novo.
     if (comRosto && pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
-      const foto = await this.subirFoto(p.foto ?? p.chamada?.foto ?? null);
+      const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
         if (w.count === 1) pessoa = { ...pessoa, foto_pessoa: foto };
@@ -164,7 +170,7 @@ export class InterfoneCadastroService {
 
     const { inicio, fim } = janelaAteOFimDoDia(agora);
     const servico = p.tipo === 'servico';
-    pessoa ??= await this.pessoaNova(p.id_condominio, nome, servico, comRosto ? (p.foto ?? p.chamada?.foto ?? null) : null);
+    pessoa ??= await this.pessoaNova(p.id_condominio, nome, servico, comRosto ? fotoAprovada : null);
     const visita: any = await this.visitas.criarVisita(
       {
         id_condominio: p.id_condominio,

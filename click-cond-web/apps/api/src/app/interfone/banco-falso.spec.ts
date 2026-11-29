@@ -133,7 +133,7 @@ const ehOperador = (v: any) =>
   v !== null &&
   typeof v === 'object' &&
   !(v instanceof Date) &&
-  Object.keys(v).some((k) => ['in', 'notIn', 'not', 'lt', 'lte', 'gt', 'gte', 'equals'].includes(k));
+  Object.keys(v).some((k) => ['in', 'notIn', 'not', 'lt', 'lte', 'gt', 'gte', 'equals', 'contains'].includes(k));
 
 function comparar(a: any, b: any): number {
   const x = a instanceof Date ? a.getTime() : a;
@@ -165,6 +165,8 @@ export function criarBancoFalso(inicial: Partial<Record<string, Row[]>> = {}) {
     if (!ehOperador(cond)) return cond === null ? valor === null || valor === undefined : igual(valor, cond);
     for (const [op, v] of Object.entries(cond)) {
       if (op === 'equals' && !igual(valor, v)) return false;
+      // Como no SQL (LIKE): nulo nunca contém nada.
+      if (op === 'contains' && !(typeof valor === 'string' && valor.includes(String(v)))) return false;
       if (op === 'in' && !(v as any[]).some((x) => igual(valor, x))) return false;
       if (op === 'notIn' && (v as any[]).some((x) => igual(valor, x))) return false;
       if (op === 'not') {

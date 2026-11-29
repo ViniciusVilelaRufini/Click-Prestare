@@ -1,3 +1,4 @@
+import sharp from 'sharp';
 import { InterfoneFotoService, PREFIXOS_FOTO_INTERFONE } from './interfone-foto.service';
 import { criarBancoFalso } from './banco-falso.spec';
 
@@ -51,6 +52,128 @@ describe('InterfoneFotoService.capturar', () => {
     const m = montar();
     m.agent.enqueue.mockRejectedValueOnce(new Error('boom'));
     await expect(m.svc.capturar(1, { id: 12, fabricante: 'intelbras' })).resolves.toBeUndefined();
+  });
+});
+
+/** Rosto bom (de frente, no centro, claro, nítido) como o Rekognition devolve. */
+const ROSTO_BOM = {
+  Confidence: 99.8,
+  BoundingBox: { Left: 0.35, Top: 0.3, Width: 0.3, Height: 0.35 },
+  Pose: { Yaw: 2, Pitch: -3, Roll: 0 },
+  Quality: { Brightness: 70, Sharpness: 80 },
+};
+
+async function jpegBase64(largura = 640, altura = 480): Promise<string> {
+  const b = await sharp({ create: { width: largura, height: altura, channels: 3, background: { r: 90, g: 90, b: 90 } } }).jpeg().toBuffer();
+  return b.toString('base64');
+}
+
+const ROSTO_URL = 'https://bucket.s3/interfone/rosto/1-r.jpg';
+const SNAPSHOT_URL = 'https://bucket.s3/interfone/1-x.jpg';
+
+async function montarRosto(o: { foto?: string | null; fabricante?: string | null; idFacial?: number | null } = {}) {
+  const banco = criarBancoFalso({
+    facial_Devices: [{ id: 12, id_condominio: 1, nome: 'Portão', fabricante: o.fabricante === undefined ? 'intelbras' : o.fabricante }],
+    interfone_Chamadas: [
+      {
+        id: 1,
+        id_condominio: 1,
+        tipo: 'facial_unidade',
+        estado: 'ia',
+        id_facial: o.idFacial === undefined ? 12 : o.idFacial,
+        foto: o.foto === undefined ? SNAPSHOT_URL : o.foto,
+        created_at: new Date(AGORA),
+      },
+    ],
+    interfone_Pedidos: [
+      { id: 5, id_chamada: 1, id_condominio: 1, id_apartamento: 100, nome_falado: 'Ana', tipo: 'visita', origem: 'ia', foto: o.foto === undefined ? SNAPSHOT_URL : o.foto, estado: 'pendente' },
+    ],
+  });
+  const imagem = await jpegBase64();
+  const agent = { enqueue: jest.fn(async (..._a: any[]): Promise<any> => ({ ok: true, imageBase64: imagem })) };
+  const storage = {
+    uploadDataUrl: jest.fn(async (..._a: any[]): Promise<any> => ROSTO_URL),
+    deleteUrl: jest.fn(async (..._a: any[]) => true),
+  };
+  const svc = new InterfoneFotoService(banco.prisma, agent as any, storage as any);
+  svc.agora = () => AGORA;
+  const detector = { detectar: jest.fn(async (..._a: any[]): Promise<any[]> => [ROSTO_BOM]) };
+  svc.detector = detector;
+  return { ...banco, agent, storage, svc, detector };
+}
+
+describe('InterfoneFotoService.fotoDoRosto (tirar_foto da portaria virtual)', () => {
+  it('rosto aprovado: sobe o recorte em interfone/rosto, vira a foto da chamada e do pedido, apaga o snapshot antigo', async () => {
+    const m = await montarRosto();
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: true });
+    expect(m.agent.enqueue).toHaveBeenCalledWith(12, { type: 'snapshot' });
+    expect(m.detector.detectar).toHaveBeenCalledTimes(1);
+    const [dataUrl, pasta] = m.storage.uploadDataUrl.mock.calls[0];
+    expect(pasta).toBe('interfone/rosto');
+    expect(dataUrl).toMatch(/^data:image\/jpeg;base64,/);
+    // O recorte (não a imagem inteira): 0,3 × 2,2 = 66% da largura.
+    const recorte = await sharp(Buffer.from(dataUrl.split(',')[1], 'base64')).metadata();
+    expect(recorte.width).toBe(422);
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+    expect(m.tabelas['interfone_Pedidos'][0].foto).toBe(ROSTO_URL);
+    expect(m.storage.deleteUrl).toHaveBeenCalledWith(SNAPSHOT_URL, PREFIXOS_FOTO_INTERFONE);
+  });
+
+  it('rosto reprovado: só o motivo, nada sobe e a foto da chamada fica', async () => {
+    const m = await montarRosto();
+    m.detector.detectar.mockResolvedValueOnce([{ ...ROSTO_BOM, BoundingBox: { Left: 0.8, Top: 0.75, Width: 0.12, Height: 0.15 } }]);
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: false, motivo: 'rosto_pequeno' });
+    m.detector.detectar.mockResolvedValueOnce([]);
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: false, motivo: 'sem_rosto' });
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.storage.deleteUrl).not.toHaveBeenCalled();
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(SNAPSHOT_URL);
+  });
+
+  it('sem câmera: facial sem câmera no registro, chamada sem facial ou sem o agente', async () => {
+    expect(await (await montarRosto({ fabricante: 'control_id' })).svc.fotoDoRosto(1)).toEqual({ ok: false, motivo: 'sem_camera' });
+    expect(await (await montarRosto({ idFacial: null })).svc.fotoDoRosto(1)).toEqual({ ok: false, motivo: 'sem_camera' });
+    const m = await montarRosto();
+    const semAgente = new InterfoneFotoService(m.prisma, undefined, m.storage as any);
+    expect(await semAgente.fotoDoRosto(1)).toEqual({ ok: false, motivo: 'sem_camera' });
+  });
+
+  it('falhou: snapshot sem imagem, detector com erro, storage sem bucket ou exceção — sem detalhes', async () => {
+    const m = await montarRosto();
+    m.agent.enqueue.mockResolvedValueOnce({ ok: false, error: 'Agente local não está conectado' });
+    expect(await m.svc.fotoDoRosto(1)).toEqual({ ok: false, motivo: 'falhou' });
+    m.detector.detectar.mockRejectedValueOnce(new Error('AccessDeniedException: rekognition:DetectFaces'));
+    expect(await m.svc.fotoDoRosto(1)).toEqual({ ok: false, motivo: 'falhou' });
+    m.storage.uploadDataUrl.mockResolvedValueOnce('data:image/jpeg;base64,AAAA');
+    expect(await m.svc.fotoDoRosto(1)).toEqual({ ok: false, motivo: 'falhou' });
+    m.agent.enqueue.mockRejectedValueOnce(new Error('boom'));
+    expect(await m.svc.fotoDoRosto(1)).toEqual({ ok: false, motivo: 'falhou' });
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(SNAPSHOT_URL);
+  });
+
+  it('segunda foto aprovada substitui a primeira (a melhor é a última aprovada) e apaga a anterior', async () => {
+    const m = await montarRosto({ foto: ROSTO_URL });
+    m.storage.uploadDataUrl.mockResolvedValueOnce('https://bucket.s3/interfone/rosto/2-r.jpg');
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: true });
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe('https://bucket.s3/interfone/rosto/2-r.jpg');
+    expect(m.storage.deleteUrl).toHaveBeenCalledWith(ROSTO_URL, PREFIXOS_FOTO_INTERFONE);
+  });
+
+  it('sem foto antes: grava e não tenta apagar nada', async () => {
+    const m = await montarRosto({ foto: null });
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: true });
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+    expect(m.storage.deleteUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe('InterfoneFotoService.capturar depois de uma foto aprovada', () => {
+  it('o snapshot do começo que chega atrasado não troca a foto aprovada (e é apagado)', async () => {
+    const m = await montarRosto({ foto: ROSTO_URL });
+    m.storage.uploadDataUrl.mockResolvedValueOnce(SNAPSHOT_URL);
+    await m.svc.capturar(1, { id: 12, fabricante: 'intelbras' });
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+    expect(m.storage.deleteUrl).toHaveBeenCalledWith(SNAPSHOT_URL, PREFIXOS_FOTO_INTERFONE);
   });
 });
 

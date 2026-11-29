@@ -27,7 +27,10 @@ import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos
 const AGORA = Date.UTC(2026, 10, 27, 17, 5, 30);
 /** 27/11/2026 23:59:59 em Brasília. */
 const FIM_DO_DIA = new Date(Date.UTC(2026, 10, 28, 2, 59, 59));
-const FOTO_INTERFONE = 'https://arquivos.exemplo/interfone/1-abc.jpg';
+/** Foto da chamada aprovada pela conferência do rosto (tirar_foto → pasta interfone/rosto). */
+const FOTO_INTERFONE = 'https://arquivos.exemplo/interfone/rosto/1-abc.jpg';
+/** Snapshot do começo da chamada: não passou pela conferência (bancada 29/11: rosto no canto). */
+const SNAPSHOT_INICIO = 'https://arquivos.exemplo/interfone/1-inicio.jpg';
 const FOTO_VISITANTE = 'https://arquivos.exemplo/visitantes/2-def.jpg';
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 
@@ -88,7 +91,7 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
     exigirArquivoDoRegistro: jest.fn(async () => undefined),
     ehArquivoDoBucket: () => false,
     normalizarUrl: (v: unknown) => v,
-    lerArquivoBytes: jest.fn(async (u: string) => (u === FOTO_INTERFONE ? JPEG : null)),
+    lerArquivoBytes: jest.fn(async (u: string) => (u === FOTO_INTERFONE || u === SNAPSHOT_INICIO ? JPEG : null)),
   };
   const auditoria = { registrar: jest.fn(async () => 1) };
   const relogio = { t: AGORA };
@@ -664,5 +667,56 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     await m.esperar();
     const s = await m.pedidos.situacaoParaIa(idChamada);
     expect(s).toEqual({ estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: true });
+  });
+});
+
+describe('portaria virtual — rosto ao facial só com a foto aprovada pela conferência (bancada 29/11)', () => {
+  it('consentiu, mas a chamada só tem o snapshot do começo: cadastra sem foto, sem upload, sem consentimento e sem sync', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m, { foto: SNAPSHOT_INICIO });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ nome: 'Carlos Eduardo Souza', foto_pessoa: null })]);
+    expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ liberado: 1, codigo_acesso: expect.stringMatching(/^\d{6}$/) })]);
+    expect(m.storage.lerArquivoBytes).not.toHaveBeenCalled();
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ consentimento_rosto: false }) }),
+    );
+  });
+
+  it('consentiu sem foto nenhuma: o mesmo (só PIN)', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m, { foto: null });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ foto_pessoa: null })]);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+  });
+
+  it('Pessoa reaproveitada que já tem foto: sem foto aprovada nesta chamada, o rosto não vai ao facial', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' }] });
+    const { idPedido } = await pedidoDaIa(m, { foto: SNAPSHOT_INICIO });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 50, liberado: 1 })]);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+  });
+
+  it('foto aprovada depois do pedido (a chamada tem a aprovada, o pedido ainda o snapshot): vale a aprovada', async () => {
+    const m = montar();
+    const { idChamada, idPedido } = await pedidoDaIa(m, { foto: SNAPSHOT_INICIO });
+    m.tabelas['interfone_Chamadas'].find((c: any) => c.id === idChamada).foto = FOTO_INTERFONE;
+    expect(pedidoRow(m, idPedido).foto).toBe(SNAPSHOT_INICIO);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.storage.lerArquivoBytes).toHaveBeenCalledWith(FOTO_INTERFONE, expect.any(Number));
+    expect(m.storage.lerArquivoBytes).not.toHaveBeenCalledWith(SNAPSHOT_INICIO, expect.any(Number));
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ foto_pessoa: FOTO_VISITANTE })]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledTimes(1);
   });
 });

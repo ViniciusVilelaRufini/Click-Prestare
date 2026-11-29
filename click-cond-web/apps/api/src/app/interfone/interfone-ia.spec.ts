@@ -132,9 +132,11 @@ function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null } 
   ia.alertas = alertas;
   const perguntas = { responderPortaria: jest.fn(async (..._a: any[]) => 'Mudanças de segunda a sábado, das 8h às 18h.') };
   ia.perguntas = perguntas;
+  const fotos = { fotoDoRosto: jest.fn(async (..._a: any[]): Promise<any> => ({ ok: true })) };
+  ia.fotos = fotos;
   const ctrl = new InterfoneIaInternoController(ia);
   const esperar = () => nucleo.ociosos();
-  return { ...banco, push, voz, realtime, facial, auditoria, nucleo, acoes, pedidos, ia, alertas, perguntas, ctrl, relogio, esperar };
+  return { ...banco, push, voz, realtime, facial, auditoria, nucleo, acoes, pedidos, ia, alertas, perguntas, fotos, ctrl, relogio, esperar };
 }
 
 type M = ReturnType<typeof montar>;
@@ -177,6 +179,7 @@ function rotas(m: M, token: string | undefined, id: number) {
     chamar: () => m.ctrl.chamar(token, id),
     pergunta: () => m.ctrl.pergunta(token, id, { pergunta: 'Qual o horário da piscina?' }),
     alerta: () => m.ctrl.alerta(token, id, { motivo: 'Pessoa insistindo para entrar', urgente: false }),
+    foto: () => m.ctrl.foto(token, id),
     fim: () =>
       m.ctrl.fim(token, id, {
         resumo: 'Visita do Carlos para a unidade.',
@@ -205,7 +208,7 @@ afterAll(() => {
 describe('portaria virtual — acesso às rotas internas', () => {
   it('é pública (sem JWT: a autorização é o x-voz-token) e toda rota responde com no-store', () => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, InterfoneIaInternoController)).toBe(true);
-    for (const r of ['contexto', 'unidade', 'esperado', 'pedido', 'situacao', 'chamar', 'pergunta', 'alerta', 'fim']) {
+    for (const r of ['contexto', 'unidade', 'esperado', 'pedido', 'situacao', 'chamar', 'pergunta', 'alerta', 'foto', 'fim']) {
       const h = Reflect.getMetadata('__headers__', (InterfoneIaInternoController.prototype as any)[r]) ?? [];
       expect({ r, h }).toEqual({ r, h: expect.arrayContaining([{ name: 'Cache-Control', value: 'no-store' }]) });
     }
@@ -253,7 +256,7 @@ describe('portaria virtual — acesso às rotas internas', () => {
     const m = montar();
     const id = await chamada(m);
     const r = rotas(m, TOKEN, id);
-    for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2]] as const) {
+    for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2], ['foto', 4]] as const) {
       for (let i = 0; i < max; i++) await expect(chamar(r[rota])).resolves.toBeDefined();
       await expect(chamar(r[rota])).rejects.toMatchObject({ status: 429, response: { motivo: 'limite' } });
     }
@@ -679,6 +682,37 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     await expect(chamar(() => m.ctrl.pedido(TOKEN, id, { nome: '  ', tipo: 'visita' }))).rejects.toMatchObject({ status: 400 });
     await expect(chamar(() => m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'abrir' as any }))).rejects.toMatchObject({ status: 400 });
     expect(pedidosDa(m, id)).toHaveLength(0);
+  });
+});
+
+describe('portaria virtual — tirar_foto (foto do rosto conferida)', () => {
+  it('pede a foto da chamada e devolve só ok', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    m.fotos.fotoDoRosto.mockResolvedValueOnce({ ok: true, url: 'https://b/interfone/rosto/1.jpg', caixa: { x: 1 } });
+    await expect(m.ctrl.foto(TOKEN, id)).resolves.toEqual({ ok: true });
+    expect(m.fotos.fotoDoRosto).toHaveBeenCalledWith(id);
+  });
+
+  it('reprovada: só o motivo conhecido; o resto vira falhou (nada de detalhe técnico)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    m.ia.limites.foto = 20;
+    for (const motivo of ['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou']) {
+      m.fotos.fotoDoRosto.mockResolvedValueOnce({ ok: false, motivo, erro: 'AccessDenied' });
+      await expect(m.ia.foto(id)).resolves.toEqual({ ok: false, motivo });
+    }
+    m.fotos.fotoDoRosto.mockResolvedValueOnce({ ok: false, motivo: 'AccessDeniedException: rekognition' });
+    await expect(m.ia.foto(id)).resolves.toEqual({ ok: false, motivo: 'falhou' });
+    m.fotos.fotoDoRosto.mockRejectedValueOnce(new Error('boom'));
+    await expect(m.ia.foto(id)).resolves.toEqual({ ok: false, motivo: 'falhou' });
+  });
+
+  it('sem o serviço de foto: sem_camera', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    m.ia.fotos = null;
+    await expect(m.ia.foto(id)).resolves.toEqual({ ok: false, motivo: 'sem_camera' });
   });
 });
 

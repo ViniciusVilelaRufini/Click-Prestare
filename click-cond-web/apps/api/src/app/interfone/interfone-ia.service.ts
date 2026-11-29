@@ -16,6 +16,8 @@ import { iaAtende } from './ia-portao';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import type { ResultadoAlertaIa, TipoAlertaIa } from './interfone-ia-alerta.service';
 import { ChatIaService } from '../chat-ia/chat-ia.service';
+import { InterfoneFotoService } from './interfone-foto.service';
+import type { RespostaFotoRosto } from './interfone-foto.service';
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
 
@@ -84,6 +86,24 @@ export interface PerguntasIa {
   responderPortaria(idCondominio: number, pergunta: string): Promise<string>;
 }
 
+/** Quem tira e confere a foto do rosto — o InterfoneFotoService. Nunca lança. */
+export interface FotosIa {
+  fotoDoRosto(idChamada: number): Promise<RespostaFotoRosto>;
+}
+
+/** Motivos de `ia/foto` que a IA pode receber (o resto vira `falhou`). */
+const MOTIVOS_FOTO: ReadonlySet<string> = new Set([
+  'sem_rosto',
+  'mais_de_um',
+  'rosto_pequeno',
+  'fora_do_centro',
+  'de_lado',
+  'escuro',
+  'borrado',
+  'sem_camera',
+  'falhou',
+]);
+
 /** Resposta de `ia/alerta`: a IA só diz que avisou o síndico com `ok: true`. */
 export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 'tipo_invalido' | 'sem_destino' | 'falha' };
 
@@ -106,7 +126,7 @@ const MOTIVO_SUSPEITA = 'Atendimento classificado como suspeito.';
  * Limites por chamada do plano (o agente do serviço de voz já os aplica; a API confere de novo, na
  * memória desta réplica). Os pedidos têm o limite próprio (3 por chamada, InterfonePedidosService).
  */
-export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2 };
+export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, foto: 4 };
 export type RotaLimitada = keyof typeof LIMITES_POR_CHAMADA;
 /** Conta de uso esquecida depois disto (a chamada mais longa com IA não passa de 10 min). */
 const USOS_VALIDADE_MS = 15 * 60_000;
@@ -236,6 +256,8 @@ export class InterfoneIaService {
   alertas: AlertasIa | null;
   /** Dúvidas pelos documentos. Sem ele, a frase padrão. Público para os testes. */
   perguntas: PerguntasIa | null;
+  /** Foto do rosto conferida (tirar_foto). Sem ele, `sem_camera`. Público para os testes. */
+  fotos: FotosIa | null;
   /** Público para os testes. */
   limites: Record<RotaLimitada, number> = { ...LIMITES_POR_CHAMADA };
   /** Usos por chamada (memória desta réplica). */
@@ -249,9 +271,11 @@ export class InterfoneIaService {
     @Optional() private readonly realtime?: RealtimeGateway,
     @Optional() alertas?: InterfoneIaAlertaService,
     @Optional() chatIa?: ChatIaService,
+    @Optional() fotos?: InterfoneFotoService,
   ) {
     this.alertas = alertas ?? null;
     this.perguntas = chatIa ?? null;
+    this.fotos = fotos ?? null;
   }
 
   /** A chamada em `ia` de condomínio liberado; senão 404 / 409 `fora_da_ia`. */
@@ -447,6 +471,28 @@ export class InterfoneIaService {
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
     });
     return { ok: true, toque_s: toqueAptoDaChamada(c) };
+  }
+
+  // ─────────────────────────────────────────── tirar_foto
+
+  /**
+   * Foto do rosto de quem está no portão para o cadastro (InterfoneFotoService.fotoDoRosto: novo
+   * snapshot do facial, conferido; aprovado vira a foto da chamada). À IA só volta `ok` ou o motivo
+   * — nunca imagem, caixa ou erro técnico.
+   */
+  async foto(id: number): Promise<RespostaFotoRosto> {
+    const c = await this.naIa(id);
+    this.contar(c.id, 'foto');
+    if (!this.fotos) return { ok: false, motivo: 'sem_camera' };
+    try {
+      const r = await this.fotos.fotoDoRosto(c.id);
+      if (r?.ok === true) return { ok: true };
+      const motivo = (r as { motivo?: unknown })?.motivo;
+      return { ok: false, motivo: typeof motivo === 'string' && MOTIVOS_FOTO.has(motivo) ? (motivo as any) : 'falhou' };
+    } catch (e: any) {
+      this.logger.warn(`Interfone: tirar_foto da chamada ${c.id} falhou: ${e?.message ?? e}`);
+      return { ok: false, motivo: 'falhou' };
+    }
   }
 
   // ─────────────────────────────────────────── perguntar_condominio / alertar_sindico

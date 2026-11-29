@@ -1,0 +1,208 @@
+/**
+ * Conferência do rosto na foto do visitante tirada pelo facial (portaria virtual, bancada 29/11):
+ * o snapshot do começo da chamada saiu com o rosto no canto, pequeno e de lado, e foi essa foto que
+ * foi para o reconhecimento facial. Agora a foto do cadastro só vale depois de passar por aqui:
+ * Amazon Rekognition `DetectFaces` → veredito (`avaliarRosto`) → recorte centralizado no rosto.
+ *
+ * Nada daqui volta para a IA além do motivo: nem imagem, nem caixa, nem pose.
+ */
+
+/** Rosto só conta com confiança a partir disto (%). */
+export const CONFIANCA_MIN = 90;
+/** Outro rosto confiável com área (fração da imagem) a partir disto é "mais de um". */
+export const AREA_MIN_OUTRO_ROSTO = 0.02;
+/** Largura mínima da caixa do rosto, em fração da largura da imagem. */
+export const LARGURA_MIN_ROSTO = 0.18;
+/** Faixa central em que o centro do rosto tem de estar (frações da imagem). */
+export const FAIXA_CENTRO_X: readonly [number, number] = [0.2, 0.8];
+export const FAIXA_CENTRO_Y: readonly [number, number] = [0.15, 0.85];
+/** |Yaw| e |Pitch| máximos (graus). */
+export const POSE_MAX_GRAUS = 25;
+/** Quality.Brightness e Quality.Sharpness mínimos (0–100). */
+export const BRILHO_MIN = 35;
+export const NITIDEZ_MIN = 30;
+/** Recorte: caixa do rosto ampliada (pega cabelo e ombros) com o centro um pouco para baixo. */
+export const RECORTE_ESCALA_LARGURA = 2.2;
+export const RECORTE_ESCALA_ALTURA = 2.6;
+export const RECORTE_DESLOCAMENTO_Y = 0.1;
+export const LADO_MAX_RECORTE = 800;
+export const QUALIDADE_RECORTE = 88;
+/** Pasta do bucket das fotos aprovadas (dentro de interfone/: a retenção de 90 dias vale igual). */
+export const PASTA_FOTO_ROSTO = 'interfone/rosto';
+export const REKOGNITION_REGIAO_PADRAO = 'us-east-1';
+
+export type MotivoRosto = 'sem_rosto' | 'mais_de_um' | 'rosto_pequeno' | 'fora_do_centro' | 'de_lado' | 'escuro' | 'borrado';
+
+/** O que interessa do FaceDetail do Rekognition (BoundingBox em frações da imagem). */
+export interface RostoDetectado {
+  Confidence?: number;
+  BoundingBox?: { Left?: number; Top?: number; Width?: number; Height?: number };
+  Pose?: { Yaw?: number; Pitch?: number; Roll?: number };
+  Quality?: { Brightness?: number; Sharpness?: number };
+}
+
+/** Caixa do rosto em pixels. */
+export interface CaixaRosto {
+  x: number;
+  y: number;
+  largura: number;
+  altura: number;
+}
+
+export type VereditoRosto = { ok: true; caixa: CaixaRosto } | { ok: false; motivo: MotivoRosto };
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Caixa com os quatro números; null se faltar algum. */
+function caixaFracao(r: RostoDetectado): { l: number; t: number; w: number; h: number } | null {
+  const b = r?.BoundingBox;
+  const l = num(b?.Left);
+  const t = num(b?.Top);
+  const w = num(b?.Width);
+  const h = num(b?.Height);
+  if (l == null || t == null || w == null || h == null || w <= 0 || h <= 0) return null;
+  return { l, t, w, h };
+}
+
+/**
+ * Veredito sobre os rostos achados numa imagem `largura` × `altura`. Checa, nesta ordem: sem rosto
+ * confiável, mais de um, pequeno, fora do centro, de lado, escuro, borrado. Avalia o maior rosto
+ * confiável. Pose ou qualidade ausentes não aprovam.
+ */
+export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined, largura: number, altura: number): VereditoRosto {
+  const confiaveis = (Array.isArray(faces) ? faces : [])
+    .filter((f) => (num(f?.Confidence) ?? 0) >= CONFIANCA_MIN)
+    .map((f) => ({ f, c: caixaFracao(f) }))
+    .filter((x): x is { f: RostoDetectado; c: NonNullable<ReturnType<typeof caixaFracao>> } => !!x.c);
+  if (!confiaveis.length) return { ok: false, motivo: 'sem_rosto' };
+  if (confiaveis.filter((x) => x.c.w * x.c.h >= AREA_MIN_OUTRO_ROSTO).length > 1) return { ok: false, motivo: 'mais_de_um' };
+
+  const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
+  if (c.w < LARGURA_MIN_ROSTO) return { ok: false, motivo: 'rosto_pequeno' };
+  const cx = c.l + c.w / 2;
+  const cy = c.t + c.h / 2;
+  if (cx < FAIXA_CENTRO_X[0] || cx > FAIXA_CENTRO_X[1] || cy < FAIXA_CENTRO_Y[0] || cy > FAIXA_CENTRO_Y[1]) {
+    return { ok: false, motivo: 'fora_do_centro' };
+  }
+  const yaw = num(f.Pose?.Yaw);
+  const pitch = num(f.Pose?.Pitch);
+  if (yaw == null || pitch == null || Math.abs(yaw) > POSE_MAX_GRAUS || Math.abs(pitch) > POSE_MAX_GRAUS) return { ok: false, motivo: 'de_lado' };
+  const brilho = num(f.Quality?.Brightness);
+  if (brilho == null || brilho < BRILHO_MIN) return { ok: false, motivo: 'escuro' };
+  const nitidez = num(f.Quality?.Sharpness);
+  if (nitidez == null || nitidez < NITIDEZ_MIN) return { ok: false, motivo: 'borrado' };
+
+  return {
+    ok: true,
+    caixa: {
+      x: Math.round(c.l * largura),
+      y: Math.round(c.t * altura),
+      largura: Math.round(c.w * largura),
+      altura: Math.round(c.h * altura),
+    },
+  };
+}
+
+/** Região do recorte (para o sharp.extract): a caixa ampliada, limitada às bordas da imagem. */
+export function caixaDoRecorte(caixa: CaixaRosto, largura: number, altura: number): { left: number; top: number; width: number; height: number } {
+  const w = Math.max(1, Math.min(largura, Math.round(caixa.largura * RECORTE_ESCALA_LARGURA)));
+  const h = Math.max(1, Math.min(altura, Math.round(caixa.altura * RECORTE_ESCALA_ALTURA)));
+  const cx = caixa.x + caixa.largura / 2;
+  const cy = caixa.y + caixa.altura / 2 + caixa.altura * RECORTE_DESLOCAMENTO_Y;
+  const limitar = (v: number, max: number) => Math.max(0, Math.min(max, v));
+  return {
+    left: limitar(Math.round(cx - w / 2), largura - w),
+    top: limitar(Math.round(cy - h / 2), altura - h),
+    width: w,
+    height: h,
+  };
+}
+
+type Sharp = typeof import('sharp');
+let sharpCarregado: Sharp | null | undefined;
+
+/** sharp sob demanda (mesmo padrão do foto-terminal.util): sem a lib, a conferência falha fechada. */
+async function carregarSharp(): Promise<Sharp | null> {
+  if (sharpCarregado !== undefined) return sharpCarregado;
+  try {
+    const mod: any = await import('sharp');
+    sharpCarregado = (mod.default ?? mod) as Sharp;
+  } catch {
+    sharpCarregado = null;
+  }
+  return sharpCarregado;
+}
+
+/** Recorte centralizado no rosto: JPEG (qualidade 88), lado maior ≤ 800 px, sem ampliar. */
+export async function recortarRosto(jpeg: Buffer, caixa: CaixaRosto, largura: number, altura: number): Promise<Buffer> {
+  const sharp = await carregarSharp();
+  if (!sharp) throw new Error('sharp indisponível');
+  return sharp(jpeg)
+    .extract(caixaDoRecorte(caixa, largura, altura))
+    .resize({ width: LADO_MAX_RECORTE, height: LADO_MAX_RECORTE, fit: 'inside', withoutEnlargement: true })
+    .jpeg({ quality: QUALIDADE_RECORTE })
+    .toBuffer();
+}
+
+/** Quem acha os rostos numa imagem (Rekognition em produção; falso nos testes). */
+export interface DetectorRostos {
+  detectar(jpeg: Buffer): Promise<RostoDetectado[]>;
+}
+
+export type ResultadoConferencia = { ok: true; recorte: Buffer } | { ok: false; motivo: MotivoRosto | 'falhou' };
+
+/**
+ * Confere a foto e devolve o recorte do rosto, ou o motivo. Nunca lança: imagem que não abre,
+ * detector fora do ar ou sem permissão → `falhou`.
+ */
+export async function conferirFoto(jpeg: Buffer, detector: DetectorRostos): Promise<ResultadoConferencia> {
+  try {
+    const sharp = await carregarSharp();
+    if (!sharp) return { ok: false, motivo: 'falhou' };
+    const meta = await sharp(jpeg).metadata();
+    const largura = meta.width ?? 0;
+    const altura = meta.height ?? 0;
+    if (!largura || !altura) return { ok: false, motivo: 'falhou' };
+    const v = avaliarRosto(await detector.detectar(jpeg), largura, altura);
+    if (!v.ok) return v;
+    return { ok: true, recorte: await recortarRosto(jpeg, v.caixa, largura, altura) };
+  } catch {
+    return { ok: false, motivo: 'falhou' };
+  }
+}
+
+/** Região do Rekognition (`REKOGNITION_REGIAO`, padrão us-east-1). */
+export function regiaoRekognition(): string {
+  return (process.env['REKOGNITION_REGIAO'] ?? '').trim() || REKOGNITION_REGIAO_PADRAO;
+}
+
+type ClienteRekognition = { send(cmd: unknown): Promise<{ FaceDetails?: RostoDetectado[] }> };
+
+/**
+ * `DetectFaces` com `Attributes: ['DEFAULT']` (BoundingBox, Pose, Quality, Confidence). Credencial
+ * pela role da instância (sem chave). O SDK é carregado sob demanda: sem ele, `detectar` lança e a
+ * conferência responde `falhou`.
+ */
+export class DetectorRekognition implements DetectorRostos {
+  private cliente: ClienteRekognition | null;
+
+  constructor(cliente?: ClienteRekognition) {
+    this.cliente = cliente ?? null;
+  }
+
+  async detectar(jpeg: Buffer): Promise<RostoDetectado[]> {
+    const sdk = await import('@aws-sdk/client-rekognition');
+    this.cliente ??= new sdk.RekognitionClient({ region: regiaoRekognition() }) as unknown as ClienteRekognition;
+    const r = await this.cliente.send(new sdk.DetectFacesCommand({ Image: { Bytes: jpeg }, Attributes: ['DEFAULT'] }));
+    return Array.isArray(r?.FaceDetails) ? r.FaceDetails : [];
+  }
+}
+
+/**
+ * A foto é uma aprovada pela conferência? (URL do bucket na pasta `interfone/rosto/`, que só o
+ * InterfoneFotoService.fotoDoRosto grava.) É a marca persistida da "foto aprovada" da chamada.
+ */
+export function ehFotoDeRosto(url: string | null | undefined): boolean {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+  return url.split(/[?#]/)[0].includes(`/${PASTA_FOTO_ROSTO}/`);
+}

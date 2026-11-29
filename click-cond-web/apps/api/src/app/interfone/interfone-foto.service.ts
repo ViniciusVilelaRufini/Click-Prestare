@@ -5,6 +5,11 @@ import { executarComLock } from '../common/lock-distribuido';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { temCapacidade } from '../facial/fabricantes';
 import type { CapturadorFotoInterfone } from './interfone.service';
+import { DetectorRekognition, PASTA_FOTO_ROSTO, conferirFoto } from './foto-rosto';
+import type { DetectorRostos, MotivoRosto } from './foto-rosto';
+
+/** Resposta de `tirar_foto` à IA: só ok ou o motivo (nunca imagem nem dados do rosto). */
+export type RespostaFotoRosto = { ok: true } | { ok: false; motivo: MotivoRosto | 'sem_camera' | 'falhou' };
 
 /** Foto do visitante: apagada depois disto (Global Constraints). */
 export const FOTO_INTERFONE_RETENCAO_DIAS = 90;
@@ -29,6 +34,8 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   private fotosInterval?: ReturnType<typeof setInterval>;
   /** Público para os testes; em produção é Date.now. */
   agora: () => number = () => Date.now();
+  /** Quem acha o rosto (Rekognition DetectFaces). Público para os testes. */
+  detector: DetectorRostos = new DetectorRekognition();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -65,9 +72,58 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       const url = await this.storage.uploadDataUrl(`data:image/jpeg;base64,${r.imageBase64}`, 'interfone');
       // Sem bucket o storage devolve o próprio data URL: não cabe na coluna nem deve ir para o banco.
       if (!url || url.startsWith('data:') || url.length > 500) return;
-      await this.prisma.interfone_Chamadas.updateMany({ where: { id: idChamada }, data: { foto: url } });
+      // Foto do rosto já aprovada (tirar_foto) nunca é trocada pelo snapshot do começo que chegou atrasado.
+      const w = await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: idChamada, OR: [{ foto: null }, { foto: { not: { contains: `/${PASTA_FOTO_ROSTO}/` } } }] },
+        data: { foto: url },
+      });
+      if (w.count === 0) await this.storage.deleteUrl(url, PREFIXOS_FOTO_INTERFONE);
     } catch (e: any) {
       this.logger.warn(`Interfone: foto da chamada ${idChamada} falhou: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
+   * `tirar_foto` da portaria virtual: novo snapshot do facial da chamada, conferido
+   * (foto-rosto.ts: um rosto só, grande, no centro, de frente, claro e nítido). Aprovado → o
+   * recorte centralizado sobe em `interfone/rosto/` e passa a ser a foto da chamada (e dos pedidos
+   * dela que tinham a anterior); a anterior é apagada do bucket. A pasta é a marca da foto
+   * aprovada que o cadastro exige para mandar o rosto ao facial (ehFotoDeRosto). Nunca lança e
+   * nunca devolve imagem nem detalhe técnico: só ok ou o motivo.
+   */
+  async fotoDoRosto(idChamada: number): Promise<RespostaFotoRosto> {
+    try {
+      if (!this.agent) return { ok: false, motivo: 'sem_camera' };
+      const c = await this.prisma.interfone_Chamadas.findFirst({ where: { id: idChamada }, select: { id: true, id_facial: true, foto: true } });
+      if (!c?.id_facial) return { ok: false, motivo: 'sem_camera' };
+      const device = await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { id: true, fabricante: true } });
+      if (!device || !temCapacidade(device.fabricante, 'camera')) return { ok: false, motivo: 'sem_camera' };
+      if (!this.storage) return { ok: false, motivo: 'falhou' };
+
+      const r = await this.agent.enqueue(device.id, { type: 'snapshot' });
+      if (!r.ok || !r.imageBase64) {
+        this.logger.debug?.(`Interfone: tirar_foto sem imagem na chamada ${idChamada}: ${r.error ?? 'sem imagem'}`);
+        return { ok: false, motivo: 'falhou' };
+      }
+      const v = await conferirFoto(Buffer.from(r.imageBase64, 'base64'), this.detector);
+      if (!v.ok) {
+        if (v.motivo === 'falhou') this.logger.warn(`Interfone: conferência do rosto falhou na chamada ${idChamada}.`);
+        return { ok: false, motivo: v.motivo };
+      }
+      const url = await this.storage.uploadDataUrl(`data:image/jpeg;base64,${v.recorte.toString('base64')}`, PASTA_FOTO_ROSTO);
+      // Mesmo teto do capturar (coluna de 500; o pedido guarda até 255).
+      if (!url || url.startsWith('data:') || url.length > 255) return { ok: false, motivo: 'falhou' };
+
+      const anterior = c.foto ?? null;
+      await this.prisma.interfone_Chamadas.updateMany({ where: { id: idChamada }, data: { foto: url } });
+      if (anterior) {
+        await this.prisma.interfone_Pedidos.updateMany({ where: { id_chamada: idChamada, foto: anterior }, data: { foto: url } });
+        await this.storage.deleteUrl(anterior, PREFIXOS_FOTO_INTERFONE).catch(() => false);
+      }
+      return { ok: true };
+    } catch (e: any) {
+      this.logger.warn(`Interfone: tirar_foto da chamada ${idChamada} falhou: ${e?.message ?? e}`);
+      return { ok: false, motivo: 'falhou' };
     }
   }
 
