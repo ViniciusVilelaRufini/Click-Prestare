@@ -24,6 +24,12 @@ const int limiteMensagemDoPedido = 120;
 String textoDoAutorizar(PedidoPortao p) =>
     p.cadastraVisitante ? 'Libera a entrada e cadastra o visitante até o fim do dia' : 'Abre o portão uma vez';
 
+/// Aviso ao morador que autorizou: o portão abriu, mas a portaria virtual não
+/// cadastrou o visitante (null quando cadastrou ou não se aplica).
+String? avisoDoCadastroRecusado(PedidoPortao p) => p.cadastroRecusado == 'pessoa_bloqueada'
+    ? 'O portão abriu, mas o visitante não foi cadastrado: está bloqueado no condomínio.'
+    : null;
+
 String rotuloDoTipoDoPedido(String? tipo) {
   switch (tipo) {
     case 'visita':
@@ -167,7 +173,9 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
 
   void _agendarFechamentoSeFinal() {
     if (_pedido.pendente || _fechando) return;
-    Future<void>.delayed(widget.esperaAoFechar, () {
+    // Com o aviso de cadastro recusado, a tela fica mais tempo para dar tempo de ler.
+    final espera = avisoDoCadastroRecusado(_pedido) != null ? widget.esperaAoFechar * 3 : widget.esperaAoFechar;
+    Future<void>.delayed(espera, () {
       if (mounted && !_fechando) _fecharPeloFim();
     });
   }
@@ -301,6 +309,18 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
                 AppSpacing.gapXl,
               ] else if (!p.pendente) ...[
                 _resultado(context),
+                if (avisoDoCadastroRecusado(p) != null) ...[
+                  AppSpacing.gapSm,
+                  Row(
+                    key: const Key('pedido-cadastro-recusado'),
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const AppDot(signal: AppSignal.warn),
+                      AppSpacing.gapSm,
+                      Expanded(child: Text(avisoDoCadastroRecusado(p)!, style: AppTypography.body(context))),
+                    ],
+                  ),
+                ],
                 AppSpacing.gapXl,
               ],
               if (_semAtualizar && p.pendente) ...[

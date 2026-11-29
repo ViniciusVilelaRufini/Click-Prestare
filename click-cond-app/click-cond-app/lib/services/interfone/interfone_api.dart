@@ -157,6 +157,11 @@ class PedidoPortao {
   final String? documento;
   final String? empresa;
 
+  /// Resposta do Autorizar quando o portão abriu mas o visitante não foi
+  /// cadastrado (`pessoa_bloqueada`: está bloqueado no condomínio). Null: cadastrou
+  /// ou não se aplica.
+  final String? cadastroRecusado;
+
   const PedidoPortao({
     required this.id,
     this.estado = 'pendente',
@@ -174,6 +179,7 @@ class PedidoPortao {
     this.cadastrar,
     this.documento,
     this.empresa,
+    this.cadastroRecusado,
   });
 
   bool get pendente => estado == 'pendente';
@@ -209,6 +215,7 @@ class PedidoPortao {
         cadastrar: _boolOuNull(j['cadastrar']),
         documento: _textoOuNull(j['documento']),
         empresa: _textoOuNull(j['empresa']),
+        cadastroRecusado: _textoOuNull(j['cadastro_recusado']),
       );
 
   /// Estado novo da API sobre o que o push já trouxe (foto, portão...).
@@ -229,6 +236,7 @@ class PedidoPortao {
         cadastrar: novo.cadastrar ?? cadastrar,
         documento: novo.documento ?? documento,
         empresa: novo.empresa ?? empresa,
+        cadastroRecusado: novo.cadastroRecusado ?? cadastroRecusado,
       );
 }
 

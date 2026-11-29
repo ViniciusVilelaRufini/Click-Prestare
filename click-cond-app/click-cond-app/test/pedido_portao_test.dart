@@ -33,6 +33,9 @@ void main() {
   /// Campos a mais na resposta do GET do pedido (ex.: `cadastrar`, `documento`, `empresa`).
   late Map<String, dynamic> extraGet;
 
+  /// Campos a mais na resposta do responder (ex.: `cadastro_recusado`).
+  late Map<String, dynamic> extraPost;
+
   setUp(() {
     chamadas = [];
     corpos = [];
@@ -40,6 +43,7 @@ void main() {
     statusPost = 201;
     statusGet = 200;
     extraGet = {};
+    extraPost = {};
     ApiClient.tokenProvider = () => 'sessao';
     ApiClient.client = MockClient((r) async {
       chamadas.add('${r.method} ${r.url.path}');
@@ -48,7 +52,7 @@ void main() {
         if (statusPost == 409) return http.Response(jsonEncode({'motivo': 'pedido_respondido'}), 409);
         final autorizar = corpos.last['decisao'] == 'autorizar';
         return http.Response(
-            jsonEncode(_pedido(autorizar ? 'autorizado' : 'negado', mensagem: corpos.last['mensagem'] as String?)), 201);
+            jsonEncode({..._pedido(autorizar ? 'autorizado' : 'negado', mensagem: corpos.last['mensagem'] as String?), ...extraPost}), 201);
       }
       if (statusGet != 200 && (r.method == 'GET' && (statusGet == 403 || chamadas.where((c) => c.startsWith('POST')).isNotEmpty))) {
         return http.Response('{}', statusGet);
@@ -162,6 +166,39 @@ void main() {
     expect(daApi.empresa, 'Móveis Rápidos');
     expect(PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': 'nao'}).cadastrar, isNull);
     expect(doPush.mesclar(PedidoPortao.fromJson({..._pedido('pendente'), 'cadastrar': false})).cadastraVisitante, isFalse);
+  });
+
+  testWidgets('visitante bloqueado (cadastro_recusado) ao autorizar: avisa na hora que o portão abriu sem cadastro', (tester) async {
+    extraPost = {'cadastro_recusado': 'pessoa_bloqueada'};
+    await abrir(tester, dados: {...push, 'tipo': 'visita', 'cadastrar': 'true'});
+    await tester.tap(find.text('AUTORIZAR'));
+    await tester.pumpAndSettle();
+    expect(find.text('PORTÃO ABERTO'), findsOneWidget);
+    expect(find.byKey(const Key('pedido-cadastro-recusado')), findsOneWidget);
+    expect(find.text('O portão abriu, mas o visitante não foi cadastrado: está bloqueado no condomínio.'), findsOneWidget);
+    // Fica mais tempo na tela para dar tempo de ler (não fecha nos 3 s de sempre).
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.byType(PedidoPortaoPage), findsOneWidget);
+    await tester.pump(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(find.byType(PedidoPortaoPage), findsNothing);
+  });
+
+  testWidgets('sem cadastro_recusado não há aviso de bloqueio', (tester) async {
+    await abrir(tester, dados: {...push, 'tipo': 'visita', 'cadastrar': 'true'});
+    await tester.tap(find.text('AUTORIZAR'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pedido-cadastro-recusado')), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  test('PedidoPortao lê cadastro_recusado da resposta e o mesclar não perde', () {
+    final r = PedidoPortao.fromJson({..._pedido('autorizado'), 'cadastro_recusado': 'pessoa_bloqueada'});
+    expect(r.cadastroRecusado, 'pessoa_bloqueada');
+    expect(PedidoPortao.fromJson(_pedido('autorizado')).cadastroRecusado, isNull);
+    expect(r.mesclar(PedidoPortao.fromJson(_pedido('autorizado'))).cadastroRecusado, 'pessoa_bloqueada');
   });
 
   testWidgets('chip "Já desço" selecionado vai como mensagem junto da decisão tocada depois', (tester) async {
