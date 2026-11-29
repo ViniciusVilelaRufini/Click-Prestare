@@ -415,3 +415,15 @@ test('facial() com resposta tipo facial_portaria não toca morador e agenda toqu
   assert.deepEqual(ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'cen1']]]);
   assert.deepEqual(eventos(api), [{ evento: 'atendida', papel: 'central', uid: 3 }]);
 });
+
+test('bancada 29/11 noite: 0 (IA) e 00 (console) chegam à API como discados — o 00 não vira 0', async () => {
+  const api = apiFalsa({
+    async novaChamada(conta, numero) { api.chamadas.push(['novaChamada', conta, numero]); return { ok: false, motivo: 'nao_encontrado' }; },
+  });
+  const { ari, servico } = montar({ api });
+  ari.iniciar('fac1', ['facial', 'fac-12', '0']);
+  ari.iniciar('fac2', ['facial', 'fac-12', '00']);
+  await servico.ocioso();
+  const discados = api.chamadas.filter((c) => c[0] === 'novaChamada').map((c) => c[2]).sort();
+  assert.deepEqual(discados, ['0', '00']);
+});
