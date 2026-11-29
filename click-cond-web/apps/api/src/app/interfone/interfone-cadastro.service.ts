@@ -27,6 +27,16 @@ function documentoDoPedido(doc: string | null | undefined): string | null {
   return doc && !erroDocumento(doc) ? PessoasService.normalizarDoc(doc) : null;
 }
 
+/**
+ * Formas do documento dito para conferir o BLOQUEIO: normalizado sem validar dígito (cadastro
+ * legado aceitou CPF fora do padrão) e como veio (legado gravado com pontuação). Vazio → [].
+ */
+function documentosParaBloqueio(doc: string | null | undefined): string[] {
+  const bruto = String(doc ?? '').trim();
+  const normalizado = PessoasService.normalizarDoc(bruto);
+  return [...new Set([normalizado, bruto].filter((d): d is string => !!d))];
+}
+
 /** Tipo da imagem pelos primeiros bytes (só os que o upload aceita); null para o resto. */
 function tipoDaImagem(b: Buffer): string | null {
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
@@ -122,8 +132,10 @@ export class InterfoneCadastroService {
       pessoa = null;
       documento = null;
     }
-    // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada).
-    if (pessoa && !pessoa.foto_pessoa) {
+    // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada) — só se
+    // ela não tiver nenhuma visita aberta: senão o rosto de quem está no portão passaria a valer
+    // nas visitas dela (de qualquer unidade). Nesse caso cadastra sem foto e sem rosto novo.
+    if (pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
       const foto = await this.subirFoto(p.foto ?? p.chamada?.foto ?? null);
       if (foto) {
         const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
@@ -217,7 +229,7 @@ export class InterfoneCadastroService {
     respondido_por_nome: string | null;
   }): Promise<boolean> {
     const nome = p.nome_falado.trim();
-    if (!(await this.bloqueado(p.id_condominio, nome, documentoDoPedido(p.documento)))) return false;
+    if (!(await this.bloqueado(p.id_condominio, nome, documentosParaBloqueio(p.documento)))) return false;
     this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — visitante bloqueado no condomínio.`);
     const apto = await this.prisma.apartamentos.findUnique({ where: { id: p.id_apartamento }, select: { apto: true, bloco: true } });
     await this.auditoria?.registrar({
@@ -274,10 +286,36 @@ export class InterfoneCadastroService {
     return idVisita;
   }
 
-  /** Mesma regra do cadastro de visitantes (verificarSeBloqueadoPessoa): bloqueado pelo documento ou pelo nome. */
-  private async bloqueado(idCondominio: number, nome: string, documento: string | null): Promise<boolean> {
-    const pelo = documento ? { OR: [{ doc_identificacao: documento }, { nome: { equals: nome } }] } : { nome: { equals: nome } };
+  /**
+   * Mesma regra do cadastro de visitantes (verificarSeBloqueadoPessoa): bloqueado pelo documento ou
+   * pelo nome — aqui o documento vale em todas as formas (documentosParaBloqueio), sem validar dígito.
+   */
+  private async bloqueado(idCondominio: number, nome: string, documentos: string[]): Promise<boolean> {
+    const pelo = documentos.length
+      ? { OR: [...documentos.map((d) => ({ doc_identificacao: d })), { nome: { equals: nome } }] }
+      : { nome: { equals: nome } };
     return !!(await this.prisma.pessoas.findFirst({ where: { id_condominio: idCondominio, bloqueado: 1, ...pelo }, select: { id: true } }));
+  }
+
+  /**
+   * A Pessoa tem visita aberta (sem saída) que ainda não acabou — vigente agora ou futura,
+   * recorrente inclusive — em qualquer unidade? Falha do banco conta como sim (na dúvida, sem foto).
+   */
+  private async temVisitaAberta(idPessoa: number, agoraMs: number): Promise<boolean> {
+    try {
+      const v = await this.prisma.visitas.findFirst({
+        where: {
+          id_pessoa: idPessoa,
+          data_saida: null,
+          OR: [{ data_hora_termino: null }, { data_hora_termino: { gte: new Date(agoraMs) } }],
+        },
+        select: { id: true },
+      });
+      return !!v;
+    } catch (e: any) {
+      this.logger.warn(`Interfone: visitas abertas da pessoa ${idPessoa} não conferidas: ${e?.message ?? e}`);
+      return true;
+    }
   }
 
   /** A foto do facial (no bucket) copiada para a pasta dos visitantes; null sem foto ou se falhar. */

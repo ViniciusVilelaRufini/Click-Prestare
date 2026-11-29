@@ -458,6 +458,73 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
   });
 
+  it('documento legado fora do padrão (CPF com dígito inválido) de Pessoa bloqueada, dito com outro nome: recusado', async () => {
+    // O cadastro antigo aceitou um CPF com dígito errado; a IA ouve o mesmo número.
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: '12345678900', bloqueado: 1 }] });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: '123.456.789-00' });
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ cadastro_recusado: 'pessoa_bloqueada' });
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+  });
+
+  it('documento de Pessoa bloqueada gravado com pontuação (legado, sem normalizar): recusado', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: '123.456.789-00', bloqueado: 1 }] });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: '123.456.789-00' });
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ cadastro_recusado: 'pessoa_bloqueada' });
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(0);
+  });
+
+  it('Pessoa sem foto com visita aberta em OUTRA unidade: cadastra sem a foto da câmera e sem rosto novo', async () => {
+    // Se a foto de quem está no portão fosse gravada, o rosto passaria a valer na visita da outra unidade.
+    const m = montar({
+      pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: null }],
+      visitas: [
+        { id: 60, id_pessoa: 50, id_condominio: 1, id_apartamento: 200, liberado: 1, codigo_acesso: '111222', data_hora_inicio: new Date(Date.UTC(2026, 10, 27, 11)), data_hora_termino: new Date(Date.UTC(2026, 10, 28, 2)) },
+      ],
+    });
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 50, foto_pessoa: null })]);
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    // O cadastro sai mesmo assim (visita nova na A·106 para a mesma Pessoa).
+    expect(m.tabelas['visitas'].find((v: any) => v.id !== 60)).toMatchObject({ id_pessoa: 50, id_apartamento: 100, liberado: 1 });
+    expect(pedidoRow(m, idPedido).id_visita).not.toBeNull();
+  });
+
+  it('Pessoa sem foto com recorrente aberta (outro dia da semana) também não ganha a foto', async () => {
+    const m = montar({
+      pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: null }],
+      visitas: [
+        { id: 61, id_pessoa: 50, id_condominio: 1, id_apartamento: 200, liberado: 1, codigo_acesso: '333444', dias_semana: 'seg', data_hora_inicio: new Date(Date.UTC(2026, 10, 1, 11)), data_hora_termino: new Date(Date.UTC(2026, 11, 31, 20)) },
+      ],
+    });
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 50, foto_pessoa: null })]);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+  });
+
+  it('Pessoa sem foto cuja visita antiga já acabou (ou já saiu): ganha a foto da câmera', async () => {
+    const m = montar({
+      pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: null }],
+      visitas: [
+        { id: 62, id_pessoa: 50, id_condominio: 1, id_apartamento: 200, liberado: 1, data_hora_inicio: new Date(Date.UTC(2026, 9, 1, 11)), data_hora_termino: new Date(Date.UTC(2026, 9, 1, 20)) },
+        { id: 63, id_pessoa: 50, id_condominio: 1, id_apartamento: 200, liberado: 1, data_saida: new Date(Date.UTC(2026, 10, 27, 12)), data_hora_inicio: new Date(Date.UTC(2026, 10, 27, 11)), data_hora_termino: new Date(Date.UTC(2026, 10, 28, 2)) },
+      ],
+    });
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 50, foto_pessoa: FOTO_VISITANTE })]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+  });
+
   it('corrida: outra criação da mesma Pessoa (mesmo documento) ganha — ela é usada como está, sem reescrever nome nem foto', async () => {
     const m = montar();
     const original = m.prisma.pessoas.create.getMockImplementation();
