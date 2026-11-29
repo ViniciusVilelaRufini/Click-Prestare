@@ -131,7 +131,8 @@ export class InterfoneCadastroService {
     // Rosto ao facial (bancada 29/11): o consentimento E uma foto aprovada pela conferência do rosto
     // (tirar_foto). A da chamada é a mais nova (tirar_foto depois do pedido); o snapshot do começo
     // da chamada nunca vale. Sem foto aprovada: cadastro sem foto e sem sync, como sem consentimento.
-    const fotoAprovada = [p.chamada?.foto, p.foto].find((f) => ehFotoDeRosto(f)) ?? null;
+    // Só a chave do NOSSO bucket na pasta interfone/rosto (outro host com o mesmo caminho não vale).
+    const fotoAprovada = [p.chamada?.foto, p.foto].find((f) => ehFotoDeRosto(f, this.storage)) ?? null;
     const comRosto = p.consentimento_rosto === 1 && !!fotoAprovada;
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;

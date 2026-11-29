@@ -32,6 +32,8 @@ const FOTO_INTERFONE = 'https://arquivos.exemplo/interfone/rosto/1-abc.jpg';
 /** Snapshot do começo da chamada: não passou pela conferência (bancada 29/11: rosto no canto). */
 const SNAPSHOT_INICIO = 'https://arquivos.exemplo/interfone/1-inicio.jpg';
 const FOTO_VISITANTE = 'https://arquivos.exemplo/visitantes/2-def.jpg';
+/** Mesma pasta, mas fora do nosso bucket: nunca é foto aprovada. */
+const FOTO_OUTRO_HOST = 'https://outro.exemplo/interfone/rosto/1-abc.jpg';
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 
 function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
@@ -91,7 +93,9 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
     exigirArquivoDoRegistro: jest.fn(async () => undefined),
     ehArquivoDoBucket: () => false,
     normalizarUrl: (v: unknown) => v,
-    lerArquivoBytes: jest.fn(async (u: string) => (u === FOTO_INTERFONE || u === SNAPSHOT_INICIO ? JPEG : null)),
+    lerArquivoBytes: jest.fn(async (u: string) => (u === FOTO_INTERFONE || u === SNAPSHOT_INICIO || u === FOTO_OUTRO_HOST ? JPEG : null)),
+    // Chave no NOSSO bucket (o host do storage); de outro host → null.
+    chaveDoArquivo: (u: string) => (typeof u === 'string' && u.startsWith('https://arquivos.exemplo/') ? u.slice('https://arquivos.exemplo/'.length) : null),
   };
   const auditoria = { registrar: jest.fn(async () => 1) };
   const relogio = { t: AGORA };
@@ -720,6 +724,17 @@ describe('portaria virtual — rosto ao facial só com a foto aprovada pela conf
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ consentimento_rosto: false }) }),
     );
+  });
+
+  it('foto de outro host com /interfone/rosto/ no caminho não vale: cadastra sem foto e sem rosto', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m, { foto: FOTO_OUTRO_HOST });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBeNull();
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
   });
 
   it('consentiu sem foto nenhuma: o mesmo (só PIN)', async () => {
