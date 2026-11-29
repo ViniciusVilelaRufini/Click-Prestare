@@ -32,9 +32,20 @@ export function resultadoDoHistorico(i: Pick<ItemHistoricoCentral, 'resultado' |
   }
 }
 
-/** A chamada passou pela portaria virtual (a IA conversou com o visitante). */
-export function passouPelaIa(i: Pick<ItemHistoricoCentral, 'resultado' | 'ia_resumo' | 'ia_classificacao' | 'tem_transcricao'>): boolean {
+/**
+ * A chamada passou pela portaria virtual: vale o `passou_pela_ia` da API. Sem o campo (API antiga), deduz do
+ * resultado e do relatório da IA.
+ */
+export function passouPelaIa(
+  i: Pick<ItemHistoricoCentral, 'passou_pela_ia' | 'resultado' | 'ia_resumo' | 'ia_classificacao' | 'tem_transcricao'>,
+): boolean {
+  if (typeof i.passou_pela_ia === 'boolean') return i.passou_pela_ia;
   return i.resultado === 'atendida_ia' || !!i.ia_resumo || !!i.ia_classificacao || !!i.tem_transcricao;
+}
+
+/** Resultado na linha da tabela: na portaria virtual o selo já diz quem atendeu, então fica só "Atendida". */
+export function resultadoNaLinha(i: Pick<ItemHistoricoCentral, 'resultado' | 'estado' | 'tipo'>): string {
+  return i.resultado === 'atendida_ia' ? 'Atendida' : resultadoDoHistorico(i);
 }
 
 /** Classificação que merece destaque (a normal não aparece). */
@@ -91,13 +102,13 @@ export function destaqueDaIa(i: Pick<ItemHistoricoCentral, 'ia_classificacao'>):
                   <td class="px-4 py-2">{{ i.unidade || 'Portaria' }}</td>
                   <td class="px-4 py-2">
                     <span class="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
-                      {{ resultado(i) }}
+                      <span data-teste="resultado" [attr.title]="resultado(i)">{{ resultadoNaLinha(i) }}</span>
                       @if (ia) {
                         <span class="ps-tag" data-teste="selo-ia">Portaria virtual</span>
                       }
                     </span>
                   </td>
-                  <td class="px-4 py-2">{{ i.atendida_por_nome || '—' }}</td>
+                  <td class="px-4 py-2" data-teste="atendeu">{{ i.resultado === 'atendida_ia' ? '—' : i.atendida_por_nome || '—' }}</td>
                   <td class="px-4 py-2">{{ i.porta_aberta ? 'Aberto' + (i.porta_aberta_por_nome ? ' por ' + i.porta_aberta_por_nome : '') : '—' }}</td>
                 </tr>
                 @if (linhaIa) {
@@ -172,6 +183,7 @@ export class CentralHistoricoComponent implements OnInit {
   readonly transcricaoDe = signal<ItemHistoricoCentral | null>(null);
 
   readonly passouPelaIa = passouPelaIa;
+  readonly resultadoNaLinha = resultadoNaLinha;
   readonly destaqueDaIa = destaqueDaIa;
 
   ngOnInit(): void {

@@ -547,7 +547,10 @@ export class CentralStore {
     if (!c) return;
     if (!this.entradaIa.has(id)) this.entradaIa.set(id, Date.now());
     this.comIa.update((l) => ordenarComIa([...l.filter((x) => x.id !== id), c]));
+    // Estava na fila (esperava um operador) e foi para a IA: não toca nem pode ser atendida aqui.
+    this.tirarDaFila(id);
     this.vencerComIa();
+    this.atualizarSom();
   }
 
   private marcarFim(id: number): void {

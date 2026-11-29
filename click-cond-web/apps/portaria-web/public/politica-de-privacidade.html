@@ -419,7 +419,7 @@
           <p><strong>Portaria virtual do interfone.</strong> Nos condomínios que contratam a central da Prestare com a portaria virtual, um assistente de voz conversa com o visitante quando ninguém atende o interfone do portão. A conversa começa com o aviso de que o atendimento é feito por um assistente virtual e pode ser registrado.</p>
           <ul class="lista">
             <li><strong>Onde roda:</strong> a voz do visitante é processada pela Amazon Web Services nos Estados Unidos, no Amazon Bedrock, para a conversa acontecer.</li>
-            <li><strong>O que fica guardado:</strong> a transcrição e o resumo do atendimento, por 90 dias, para a segurança do condomínio. Depois desse prazo, uma rotina automática apaga os dois.</li>
+            <li><strong>O que fica guardado:</strong> a transcrição e o resumo do atendimento, por 90 dias, para a segurança do condomínio. Depois desse prazo, uma rotina automática apaga os dois. A classificação do atendimento (normal, suspeita ou urgente) fica guardada depois desse prazo, junto do registro da chamada, sem o conteúdo da conversa.</li>
             <li><strong>Decisões de acesso:</strong> a portaria virtual não toma decisões de acesso. Ela não abre o portão: leva o pedido do visitante ao morador, que autoriza ou nega pelo app. Quando o morador autoriza, o visitante pode ficar cadastrado no condomínio até o fim do dia com os dados que informou.</li>
             <li><strong>Dados de moradores:</strong> a portaria virtual não informa ao visitante nomes, telefones nem se há alguém na unidade.</li>
           </ul>
@@ -445,7 +445,7 @@
               <tr><td>Eventos de acesso e registros de auditoria</td><td>Durante o contrato com o condomínio. Ainda não há exclusão automática por prazo</td></tr>
               <tr><td>Declarações de consentimento de visitantes e prestadores</td><td>Guardadas como prova, e a revogação é um novo registro</td></tr>
               <tr><td>Conversas do assistente de IA</td><td>Até você apagá-las</td></tr>
-              <tr><td>Transcrição e resumo das conversas da portaria virtual do interfone</td><td>90 dias, apagados por rotina automática</td></tr>
+              <tr><td>Transcrição e resumo das conversas da portaria virtual do interfone</td><td>90 dias, apagados por rotina automática. A classificação do atendimento (normal, suspeita ou urgente) permanece com o registro da chamada</td></tr>
               <tr><td>Pedidos de orçamento e conversas comerciais no WhatsApp</td><td>Enquanto houver relacionamento comercial. Ainda não há exclusão automática por prazo. Você pode pedir a exclusão a qualquer momento</td></tr>
               <tr><td>Registros técnicos da aplicação</td><td>30 dias</td></tr>
               <tr><td>Cópias de segurança do banco</td><td>7 dias</td></tr>

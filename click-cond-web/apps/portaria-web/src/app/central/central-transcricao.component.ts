@@ -4,18 +4,26 @@ import { CentralApi, FalaIa, ItemHistoricoCentral, MetricasIa } from './central-
 
 const CUSTO = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 
-/** "45 s", "1 min 32 s", "3 min". */
-export function duracaoTexto(segundos: number): string {
-  const s = Math.max(0, Math.round(Number(segundos) || 0));
+/** Valor que a API não mediu (null) aparece como traço, nunca como zero. */
+const SEM_VALOR = '—';
+
+function medido(v: number | null | undefined): v is number {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+/** "45 s", "1 min 32 s", "3 min"; sem medida, "—". */
+export function duracaoTexto(segundos: number | null | undefined): string {
+  if (!medido(segundos)) return SEM_VALOR;
+  const s = Math.max(0, Math.round(segundos));
   if (s < 60) return `${s} s`;
   const m = Math.floor(s / 60);
   const r = s % 60;
   return r ? `${m} min ${r} s` : `${m} min`;
 }
 
-/** Custo da conversa em dólar, com até 4 casas (uma chamada custa centavos de dólar). */
-export function custoTexto(usd: number): string {
-  return `US$ ${CUSTO.format(Math.max(0, Number(usd) || 0))}`;
+/** Custo da conversa em dólar, com até 4 casas (uma chamada custa centavos de dólar); sem medida, "—". */
+export function custoTexto(usd: number | null | undefined): string {
+  return medido(usd) ? `US$ ${CUSTO.format(Math.max(0, usd))}` : SEM_VALOR;
 }
 
 /** Momento da fala desde o início da conversa: "0:07", "1:15". */
@@ -134,18 +142,21 @@ export class CentralTranscricaoComponent implements OnInit, OnDestroy {
         if (!this.ativo) return;
         this.falas.set(Array.isArray(r?.transcricao) ? r.transcricao.filter((f) => f && typeof f.texto === 'string') : []);
         const m = r?.metricas;
-        this.metricas.set(m && Number.isFinite(Number(m.duracao_s)) ? m : null);
+        this.metricas.set(m && typeof m === 'object' ? m : null);
         this.carregando.set(false);
       },
       error: (e) => {
         if (!this.ativo) return;
         this.carregando.set(false);
+        const daApi = typeof e?.error?.message === 'string' && e.error.message.trim() ? e.error.message.trim() : null;
         this.erro.set(
           e?.status === 404
-            ? 'A transcrição não está mais disponível. Ela é apagada 90 dias depois da chamada.'
+            ? 'Chamada não encontrada ou não passou pela portaria virtual.'
             : e?.status === 403
               ? 'Você não tem acesso a esta transcrição.'
-              : 'Não foi possível carregar a transcrição. Tente de novo.',
+              : e?.status === 503 && daApi
+                ? daApi
+                : 'Não foi possível carregar a transcrição. Tente de novo.',
         );
       },
     });
@@ -168,11 +179,11 @@ export class CentralTranscricaoComponent implements OnInit, OnDestroy {
     focaveis[proximo].focus();
   }
 
-  duracao(s: number): string {
+  duracao(s: number | null): string {
     return duracaoTexto(s);
   }
 
-  custo(usd: number): string {
+  custo(usd: number | null): string {
     return custoTexto(usd);
   }
 

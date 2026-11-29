@@ -150,6 +150,20 @@ describe('CentralStore', () => {
       expect(store.comIa()).toEqual([]);
     });
 
+    it('chamada que estava na fila e foi para a IA sai da fila e para de tocar', async () => {
+      montar();
+      store.iniciar();
+      rt.emitir('interfone:chamada', { ...CHAMADA_IA, criada_em: CHAMADA_IA.criada_em });
+      expect(store.fila().map((c) => c.id)).toEqual([61]);
+      expect(toque.tocando).toBe(true);
+      rt.emitir('interfone:ia', CHAMADA_IA);
+      expect(store.fila()).toEqual([]);
+      expect(store.comIa().map((c) => c.id)).toEqual([61]);
+      expect(toque.tocando).toBe(false);
+      await store.atender(61);
+      expect(api.atender).not.toHaveBeenCalled();
+    });
+
     it('interfone:ia com fim: true (ia/fim) tira a chamada', () => {
       montar();
       store.iniciar();

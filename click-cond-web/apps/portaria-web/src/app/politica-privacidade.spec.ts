@@ -20,6 +20,7 @@ describe('política de privacidade: portaria virtual', () => {
     const t = texto(politica());
     expect(t).toContain('a transcrição e o resumo do atendimento, por 90 dias, para a segurança do condomínio');
     expect(t).toContain('Transcrição e resumo das conversas da portaria virtual do interfone 90 dias, apagados por rotina automática');
+    expect(t).toContain('A classificação do atendimento (normal, suspeita ou urgente) fica guardada depois desse prazo');
   });
 
   it('a IA não toma decisões de acesso nem revela dados de moradores', () => {

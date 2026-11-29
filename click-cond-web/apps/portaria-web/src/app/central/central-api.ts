@@ -49,11 +49,11 @@ export interface FalaIa {
   t_s: number;
 }
 
-/** Métricas da conversa. `latencia_ms` pode vir como número ou como `{ p50, p90, max }`. */
+/** Métricas da conversa (cada valor pode faltar: null). */
 export interface MetricasIa {
-  duracao_s: number;
-  latencia_ms?: number | { p50?: number; p90?: number; max?: number } | null;
-  custo_usd: number;
+  duracao_s: number | null;
+  latencia_ms?: { p50: number | null; p90: number | null; max: number | null } | null;
+  custo_usd: number | null;
 }
 
 /** `GET central/chamadas/:id/transcricao` (acesso auditado na API). */
@@ -133,6 +133,8 @@ export interface ItemHistoricoCentral {
   id_condominio: number;
   condominio: string;
   portao: string | null;
+  /** A chamada passou pela portaria virtual (IA), com ou sem relatório. Ausente só na API antiga. */
+  passou_pela_ia?: boolean;
   /** Portaria virtual: resumo da conversa (apagado depois de 90 dias). */
   ia_resumo?: string | null;
   ia_classificacao?: ClassificacaoIa | string | null;

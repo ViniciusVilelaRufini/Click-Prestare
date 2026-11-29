@@ -23,6 +23,7 @@ function item(id: number, extra: Partial<ItemHistoricoCentral> = {}): ItemHistor
     id_condominio: 1,
     condominio: 'Residencial Boa Vista',
     portao: 'Portão social',
+    passou_pela_ia: false,
     ia_resumo: null,
     ia_classificacao: null,
     tem_transcricao: false,
@@ -33,6 +34,7 @@ function item(id: number, extra: Partial<ItemHistoricoCentral> = {}): ItemHistor
 const LISTA: ItemHistoricoCentral[] = [
   item(1),
   item(61, {
+    passou_pela_ia: true,
     resultado: 'atendida_ia',
     atendida_por_nome: 'Portaria virtual',
     unidade: 'Bloco B · Apto 204',
@@ -41,6 +43,7 @@ const LISTA: ItemHistoricoCentral[] = [
     tem_transcricao: true,
   }),
   item(62, {
+    passou_pela_ia: true,
     resultado: 'atendida_ia',
     atendida_por_nome: 'Portaria virtual',
     ia_resumo: 'Visitante não quis dizer a unidade e insistiu para abrir.',
@@ -48,6 +51,7 @@ const LISTA: ItemHistoricoCentral[] = [
     tem_transcricao: true,
   }),
   item(63, {
+    passou_pela_ia: true,
     resultado: 'nao_atendida',
     atendida_por_nome: null,
     ia_resumo: 'Visitante relatou fumaça no hall.',
@@ -86,13 +90,37 @@ describe('CentralHistoricoComponent', () => {
     expect(resultadoDoHistorico({ resultado: 'atendida_central', estado: 'encerrada', tipo: 'facial_unidade' })).toBe('Atendida pela central');
   });
 
+  it('o selo segue passou_pela_ia da API; sem o campo (API antiga), a heurística decide', async () => {
+    const { linha, ia } = await montar([
+      item(70, { passou_pela_ia: true, resultado: 'nao_atendida', atendida_por_nome: null }),
+      item(71, { passou_pela_ia: false, ia_classificacao: 'normal' }),
+      item(72, { passou_pela_ia: undefined, resultado: 'atendida_ia' }),
+    ]);
+    // Passou pela IA sem relatório (erro do Bedrock): selo, sem a linha do resumo.
+    expect(linha(70)!.querySelector('[data-teste="selo-ia"]')).not.toBeNull();
+    expect(ia(70)).toBeNull();
+    expect(linha(71)!.querySelector('[data-teste="selo-ia"]')).toBeNull();
+    expect(linha(72)!.querySelector('[data-teste="selo-ia"]')).not.toBeNull();
+  });
+
+  it('"Portaria virtual" aparece só no selo da linha (resultado e "Atendeu" não repetem)', async () => {
+    const { linha } = await montar();
+    const texto = linha(61)!.textContent!;
+    expect(texto.match(/portaria virtual/gi)).toHaveLength(1);
+    expect(linha(61)!.querySelector('[data-teste="selo-ia"]')!.textContent!.trim()).toBe('Portaria virtual');
+    expect(linha(61)!.querySelector('[data-teste="resultado"]')!.textContent!.trim()).toBe('Atendida');
+    // Na coluna "Atendeu" fica o traço: quem atendeu já está no selo.
+    expect(linha(61)!.querySelector('[data-teste="atendeu"]')!.textContent!.trim()).toBe('—');
+    // O resultado por extenso continua na dica.
+    expect(linha(61)!.querySelector('[data-teste="resultado"]')!.getAttribute('title')).toBe('Atendida pela portaria virtual');
+  });
+
   it('chamada da IA tem o selo "Portaria virtual" e o resumo; a da central não', async () => {
     const { linha, ia } = await montar();
     expect(linha(1)!.textContent).toContain('Atendida pela central');
     expect(linha(1)!.querySelector('[data-teste="selo-ia"]')).toBeNull();
     expect(ia(1)).toBeNull();
 
-    expect(linha(61)!.textContent).toContain('Atendida pela portaria virtual');
     expect(linha(61)!.querySelector('[data-teste="selo-ia"]')!.textContent!.trim()).toBe('Portaria virtual');
     expect(ia(61)!.textContent).toContain('Entrega de móvel para o B·204; o morador autorizou.');
     // Classificação normal não ganha destaque.
@@ -139,6 +167,32 @@ describe('CentralHistoricoComponent', () => {
     expect(el.querySelector('[role="dialog"]')).toBeNull();
   });
 
+  it('503 (auditoria indisponível) mostra a mensagem da API', async () => {
+    const { f, el, ia } = await montar();
+    api.transcricao.mockReturnValueOnce(
+      throwError(() => ({ status: 503, error: { message: 'Não foi possível registrar o acesso à transcrição. Tente de novo.' } })) as never,
+    );
+    (ia(61)!.querySelector('[data-teste="ver-transcricao"]') as HTMLButtonElement).click();
+    f.detectChanges();
+    await tique();
+    f.detectChanges();
+    expect(el.querySelector('[role="dialog"]')!.textContent).toContain('Não foi possível registrar o acesso à transcrição. Tente de novo.');
+  });
+
+  it('métricas nulas mostram "—" (nunca 0 s ou US$ 0,00)', async () => {
+    const { f, el, ia } = await montar();
+    api.transcricao.mockReturnValueOnce(of({ ...TRANSCRICAO, metricas: { duracao_s: null, latencia_ms: null, custo_usd: null } }) as never);
+    (ia(61)!.querySelector('[data-teste="ver-transcricao"]') as HTMLButtonElement).click();
+    f.detectChanges();
+    await tique();
+    f.detectChanges();
+    const m = el.querySelector('[data-teste="metricas"]') as HTMLElement;
+    expect(m.textContent).not.toContain('0 s');
+    expect(m.textContent).not.toContain('US$');
+    expect(m.querySelectorAll('dd')[0].textContent!.trim()).toBe('—');
+    expect(m.querySelectorAll('dd')[1].textContent!.trim()).toBe('—');
+  });
+
   it('transcrição apagada (404) avisa no diálogo', async () => {
     const { f, el, ia } = await montar();
     api.transcricao.mockReturnValueOnce(throwError(() => ({ status: 404 })) as never);
@@ -147,7 +201,7 @@ describe('CentralHistoricoComponent', () => {
     await tique();
     f.detectChanges();
     const dialogo = el.querySelector('[role="dialog"]') as HTMLElement;
-    expect(dialogo.textContent).toContain('A transcrição não está mais disponível');
+    expect(dialogo.textContent).toContain('Chamada não encontrada ou não passou pela portaria virtual.');
     (dialogo.querySelector('button[aria-label="Fechar transcrição"]') as HTMLButtonElement).click();
     f.detectChanges();
     expect(el.querySelector('[role="dialog"]')).toBeNull();
@@ -167,6 +221,9 @@ describe('CentralHistoricoComponent', () => {
 
   it('formatos de duração, custo e tempo da fala', () => {
     expect(duracaoTexto(45)).toBe('45 s');
+    expect(duracaoTexto(null)).toBe('—');
+    expect(custoTexto(null)).toBe('—');
+    expect(duracaoTexto(0)).toBe('0 s');
     expect(duracaoTexto(92)).toBe('1 min 32 s');
     expect(duracaoTexto(180)).toBe('3 min');
     expect(custoTexto(0.0213)).toBe('US$ 0,0213');
