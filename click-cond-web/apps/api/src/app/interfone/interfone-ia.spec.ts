@@ -306,6 +306,9 @@ describe('portaria virtual — identificar_unidade', () => {
     expect(trocarNumerosPorExtenso('torre dois, trinta e um')).toBe('torre 2 31');
     expect(trocarNumerosPorExtenso('vinte mil')).toBe('vinte mil');
     expect(trocarNumerosPorExtenso('constructor tostring 106')).toBe('constructor tostring 106');
+    // Depois da palavra do bloco, um dígito só é o bloco: o resto é a unidade, dígito por dígito.
+    expect(trocarNumerosPorExtenso('bloco dois, um zero meia')).toBe('bloco 2 106');
+    expect(trocarNumerosPorExtenso('torre dois apartamento um zero meia')).toBe('torre 2 apartamento 106');
   });
 
   it('acha a unidade pelo jeito que a pessoa fala', () => {
@@ -319,6 +322,7 @@ describe('portaria virtual — identificar_unidade', () => {
     expect(acharUnidade('bloco A cento e seis', aptos)).toEqual({ tipo: 'achou', apto: aptos[0] });
     expect(acharUnidade('apto 106 torre B', aptos)).toEqual({ tipo: 'achou', apto: aptos[1] });
     expect(acharUnidade('apartamento trinta e um da torre dois', aptos)).toEqual({ tipo: 'achou', apto: aptos[2] });
+    expect(acharUnidade('torre dois, três um', aptos)).toEqual({ tipo: 'achou', apto: aptos[2] });
     expect(acharUnidade('é na casa cinco', aptos)).toEqual({ tipo: 'achou', apto: aptos[3] });
     expect(acharUnidade('201', aptos)).toEqual({ tipo: 'achou', apto: aptos[4] });
     // Letra ao lado do número é o bloco; "a" minúsculo solto é artigo ("é a 106").
@@ -459,6 +463,15 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     expect(m.push.pedido).toHaveBeenCalledTimes(1);
     for (const modelo of ['pessoas', 'visitas', 'visitantes']) {
       for (const op of ['create', 'update', 'updateMany']) expect(m.prisma[modelo][op]).not.toHaveBeenCalled();
+    }
+  });
+
+  it('entrega e outro: o pedido só abre uma vez, sem cadastro (cadastrar = 0); visita e serviço cadastram', async () => {
+    const m = montar();
+    for (const [tipo, cadastrar] of [['entrega', 0], ['outro', 0], ['visita', 1], ['servico', 1]] as const) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome: 'Rodrigo Alves', tipo });
+      expect({ tipo, cadastrar: pedidosDa(m, id)[0].cadastrar }).toEqual({ tipo, cadastrar });
     }
   });
 

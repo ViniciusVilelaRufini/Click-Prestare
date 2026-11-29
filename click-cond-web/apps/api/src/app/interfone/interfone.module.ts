@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { FacialModule } from '../facial/facial.module';
-import { VisitantesModule } from '../visitantes/visitantes.module';
+import { VisitasModule } from '../visitas/visitas.module';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfoneAppController } from './interfone-app.controller';
 import { InterfoneConfigService } from './interfone-config.service';
@@ -19,10 +19,10 @@ import { VozControleClient } from './voz-controle.client';
 // Prisma, Notifications, Storage, Auditoria e Realtime são módulos globais.
 // FacialModule: abrir o portão da chamada (FacialService.abrirDispositivoInterno) e a
 // foto do visitante (AgentBridgeService, comando snapshot).
-// VisitantesModule: a portaria virtual cadastra o visitante quando o morador autoriza
-// (InterfoneCadastroService → VisitantesService.create, o mesmo do app: PIN, auditoria, rosto).
+// VisitasModule: a portaria virtual cadastra o visitante quando o morador autoriza
+// (InterfoneCadastroService → VisitasService.criarVisita; o rosto pelo FacialService.syncPessoa).
 @Module({
-  imports: [FacialModule, VisitantesModule],
+  imports: [FacialModule, VisitasModule],
   controllers: [
     InterfoneInternoController,
     InterfoneIaInternoController,
