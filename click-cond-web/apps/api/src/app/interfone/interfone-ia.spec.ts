@@ -432,10 +432,26 @@ describe('portaria virtual — esperados_hoje', () => {
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva' })).resolves.toEqual({ esperado: 'entrega' });
   });
 
-  it('facial_portaria sem unidade → nao', async () => {
+  it('facial_portaria sem unidade → sem_unidade (leva 2, E1), sem gastar a consulta; depois de identificar_unidade, convite', async () => {
     const m = montar();
     const id = await portaria(m);
-    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' })).resolves.toEqual({ esperado: 'nao' });
+    for (let i = 0; i < 4; i++) {
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' })).resolves.toEqual({ esperado: 'sem_unidade' });
+    }
+    await m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' })).resolves.toEqual({ esperado: 'convite' });
+  });
+
+  it('tipo entrega com entrega esperada hoje → entrega, sem pedido anterior (leva 2, E2); sem entrega → nao; tipo inválido → 400', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'entrega' })).resolves.toEqual({ esperado: 'entrega' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' })).resolves.toEqual({ esperado: 'convite' });
+    await expect(chamar(() => m.ctrl.esperado(TOKEN, id, { nome: 'Zé', tipo: 'pizza' } as any))).rejects.toMatchObject({ status: 400 });
+    m.tabelas['deliveryAtendimentos'].length = 0;
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'entrega' })).resolves.toEqual({ esperado: 'nao' });
   });
 
   it('bancada 29/11: "vinícius vilela ruffini" (dois f) bate com o convite de "Vinicius Vilela Rufini"', async () => {

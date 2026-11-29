@@ -34,7 +34,7 @@ export interface ContextoIa {
 }
 
 export type RespostaUnidade = { encontrada: true; rotulo: string } | { encontrada: false; blocos?: string[] };
-export type RespostaEsperado = { esperado: 'convite' | 'entrega' | 'nao' | 'documento_invalido' };
+export type RespostaEsperado = { esperado: 'convite' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade' };
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente' }
   | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
@@ -363,21 +363,29 @@ export class InterfoneIaService {
   /**
    * O visitante é um convite liberado de hoje da unidade? Pelo nome dito (nomesBatem: sem acento,
    * grafia de fala, primeiro e último nome) ou pelo documento dito (válido) igual ao do convite com
-   * o mesmo primeiro nome. `entrega`: há entrega esperada hoje e o pedido da chamada é de entrega.
+   * o mesmo primeiro nome. `entrega`: há entrega esperada hoje e o visitante disse entrega (`tipo`;
+   * sem `tipo`, o pedido da chamada é de entrega). `sem_unidade`: a chamada ainda não tem unidade.
    * `documento_invalido`: disse que é CPF (ou RG com 11 dígitos) e o anotado não é um CPF (a IA
    * pergunta de novo; gasta uma das 3 consultas). Nunca devolve nomes, documentos nem horários.
    */
-  async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown): Promise<RespostaEsperado> {
+  async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown, tipo?: unknown): Promise<RespostaEsperado> {
     const n = textoObrigatorio(nome, 'nome');
+    if (tipo != null && (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo))) throw invalido('tipo');
     const falado = documentoFalado(textoOpcional(documento));
     const doc = falado.texto;
     const c = await this.naIa(id);
+    // Sem unidade (facial_portaria antes de identificar_unidade): a IA identifica primeiro (leva 2,
+    // E1). Não é "não tem convite" e não gasta a consulta.
+    if (!c.id_apartamento) return { esperado: 'sem_unidade' };
     // documento_invalido gasta a vez (leva 2, A5): depois de 3, a IA segue sem documento.
     this.contar(c.id, 'esperado');
     if (falado.invalido || cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
-    if (!c.id_apartamento) return { esperado: 'nao' };
     const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
+    // Entregador (leva 2, E2): com tipo entrega, a entrega esperada hoje na unidade basta.
+    if (tipo === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return { esperado: 'entrega' };
     if (conviteBate(lista, n, doc, documentoTipo)) return { esperado: 'convite' };
+    if (tipo != null) return { esperado: 'nao' };
+    // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
     if (lista.some((e) => e.tipo === 'entrega')) {
       const ultimo = await this.prisma.interfone_Pedidos.findFirst({
         where: { id_chamada: c.id },

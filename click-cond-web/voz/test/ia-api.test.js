@@ -29,6 +29,7 @@ test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async (
     await api.iaUnidade(7, 'bloco A 106');
     await api.iaEsperado(7, 'Carlos');
     await api.iaEsperado(7, 'Carlos', { documento: '453.466.488-52', documento_tipo: 'cpf' });
+    await api.iaEsperado(7, 'Zé', { tipo: 'entrega' });
     await api.iaPedido(7, { nome: 'Carlos', motivo: 'visita', tipo: 'visita' });
     await api.iaPedido(7, { nome: 'Carlos Souza', motivo: 'obra', tipo: 'servico', documento: 'MG 12.345.678', empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true });
     await api.iaPedido(7, { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
@@ -47,6 +48,7 @@ test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async (
     ['POST', `${base}/unidade`, { texto: 'bloco A 106' }],
     ['POST', `${base}/esperado`, { nome: 'Carlos' }],
     ['POST', `${base}/esperado`, { nome: 'Carlos', documento: '453.466.488-52', documento_tipo: 'cpf' }],
+    ['POST', `${base}/esperado`, { nome: 'Zé', tipo: 'entrega' }],
     ['POST', `${base}/pedido`, { nome: 'Carlos', motivo: 'visita', tipo: 'visita' }],
     ['POST', `${base}/pedido`, { nome: 'Carlos Souza', motivo: 'obra', tipo: 'servico', documento: 'MG 12.345.678', empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true }],
     ['POST', `${base}/pedido`, { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false }],
@@ -59,7 +61,7 @@ test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async (
   ]);
   for (const p of fetch.pedidos) assert.equal(p.op.headers['x-voz-token'], 'tok');
   // prazo de 5 s em todas, 8 s na pergunta (RAG)
-  assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
+  assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
 });
 
 test('id da chamada inválido rejeita sem ir à rede (sem injeção de rota)', async () => {

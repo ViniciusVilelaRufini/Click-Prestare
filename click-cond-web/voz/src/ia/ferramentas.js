@@ -19,7 +19,9 @@ const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente',
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato']);
 const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido']);
-const ESPERADOS = new Set(['convite', 'entrega', 'nao', DOCUMENTO_INVALIDO]);
+/** sem_unidade: a chamada ainda não tem unidade (a IA identifica primeiro; não gasta a consulta). */
+const SEM_UNIDADE = 'sem_unidade';
+const ESPERADOS = new Set(['convite', 'entrega', 'nao', DOCUMENTO_INVALIDO, SEM_UNIDADE]);
 /** tirar_foto: o que corrigir (a API confere o rosto) ou por que não deu; o resto vira falhou. */
 const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou']);
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
@@ -83,11 +85,12 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'esperados_hoje',
-    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada. Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. documento_invalido: o CPF anotado não é um CPF; peça para repetir (no máximo 3 tentativas).',
+    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. documento_invalido: o CPF anotado não é um CPF; peça para repetir (no máximo 3 tentativas). sem_unidade: identifique a unidade primeiro.',
     inputSchema: objeto({
       nome_visitante: texto('Nome completo que a pessoa disse.'),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       documento_tipo: tipoDocumento(),
+      tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'O que a pessoa veio fazer: visita, entrega, servico ou outro (opcional).' },
     }, ['nome_visitante']),
   },
   {
@@ -225,11 +228,17 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const nome = textoValido(a.nome_visitante);
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const documentoTipo = tipoDocumentoValido(a.documento_tipo);
-      if (nome == null || documento == null || documentoTipo == null) return INVALIDO;
+      const tipo = a.tipo == null || a.tipo === '' ? '' : TIPOS_PEDIDO.includes(a.tipo) ? a.tipo : null;
+      if (nome == null || documento == null || documentoTipo == null || tipo == null) return INVALIDO;
       if (!dentroDoLimite('esperados_hoje')) return { erro: 'limite' };
-      // Sem documento, a chamada de sempre (só o nome).
-      const doc = documento ? { documento, ...(documentoTipo ? { documento_tipo: documentoTipo } : {}) } : undefined;
-      const r = doc ? await api.iaEsperado(idChamada, nome, doc) : await api.iaEsperado(idChamada, nome);
+      // Sem documento nem tipo, a chamada de sempre (só o nome).
+      const extra = {
+        ...(documento ? { documento, ...(documentoTipo ? { documento_tipo: documentoTipo } : {}) } : {}),
+        ...(tipo ? { tipo } : {}),
+      };
+      const r = Object.keys(extra).length ? await api.iaEsperado(idChamada, nome, extra) : await api.iaEsperado(idChamada, nome);
+      // sem_unidade: a API não consultou nada; a IA identifica a unidade e consulta de novo.
+      if (r?.esperado === SEM_UNIDADE && usos.esperados_hoje > 0) usos.esperados_hoje -= 1;
       return { esperado: ESPERADOS.has(r?.esperado) ? r.esperado : 'nao' };
     },
 

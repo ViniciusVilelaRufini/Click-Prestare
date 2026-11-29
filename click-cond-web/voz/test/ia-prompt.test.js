@@ -275,3 +275,10 @@ test('prompt (foto 29/11): no máximo 3 tentativas; depois segue sem rosto (cons
   assert.match(p, /PIN/);
   assert.match(p, /diga à pessoa que o cadastro sai sem foto/);
 });
+
+test('prompt (leva 2, E): sem_unidade → identificar a unidade primeiro; entregador consulta esperados_hoje com tipo entrega', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /sem_unidade/);
+  assert.match(p, /identifique a unidade primeiro/i);
+  assert.match(p, /tipo entrega/);
+});

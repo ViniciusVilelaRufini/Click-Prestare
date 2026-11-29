@@ -43,10 +43,10 @@ export class InterfoneIaInternoController {
   esperado(
     @Headers('x-voz-token') token: string | undefined,
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { nome?: unknown; documento?: unknown; documento_tipo?: unknown },
+    @Body() body: { nome?: unknown; documento?: unknown; documento_tipo?: unknown; tipo?: unknown },
   ) {
     assertVozToken(token);
-    return this.ia.esperado(id, body?.nome, body?.documento, body?.documento_tipo);
+    return this.ia.esperado(id, body?.nome, body?.documento, body?.documento_tipo, body?.tipo);
   }
 
   @Header('Cache-Control', 'no-store')

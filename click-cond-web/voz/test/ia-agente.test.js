@@ -959,7 +959,8 @@ test('avisar_morador e esperados_hoje: documento_tipo opcional (cpf, rg, outro);
   assert.deepEqual(avisar.inputSchema.properties.documento_tipo.enum, ['cpf', 'rg', 'outro']);
   assert.ok(!avisar.inputSchema.required.includes('documento_tipo'));
   const esp = FERRAMENTAS.find((f) => f.name === 'esperados_hoje');
-  assert.deepEqual(Object.keys(esp.inputSchema.properties).sort(), ['documento', 'documento_tipo', 'nome_visitante']);
+  assert.deepEqual(Object.keys(esp.inputSchema.properties).sort(), ['documento', 'documento_tipo', 'nome_visitante', 'tipo']);
+  assert.deepEqual(esp.inputSchema.properties.tipo.enum, ['visita', 'entrega', 'servico', 'outro']);
   assert.deepEqual(esp.inputSchema.properties.documento_tipo.enum, ['cpf', 'rg', 'outro']);
   assert.deepEqual(esp.inputSchema.required, ['nome_visitante']);
 });
@@ -1085,4 +1086,25 @@ test('idade dita menor que 18 → maior_idade falso (rosto não vai)', async () 
   t.motor.falarUsuario('tenho dezessete');
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
   assert.deepEqual([t.api.de('iaPedido')[0][2].consentimento_rosto, t.api.de('iaPedido')[0][2].maior_idade], [true, false]);
+});
+
+// ------------------------------------------- leva 2, E: esperados_hoje com tipo e sem_unidade (auditoria E1)
+
+test('esperados_hoje: tipo vai à API; sem_unidade chega à IA e não gasta a consulta; tipo fora do enum é inválido', async () => {
+  const respostas = [{ esperado: 'sem_unidade' }, { esperado: 'sem_unidade' }, { esperado: 'sem_unidade' }, { esperado: 'entrega' }];
+  const api = apiFalsa({
+    async iaEsperado(id, nome, extra) { api.chamadas.push(['iaEsperado', id, nome, extra]); return respostas.shift() ?? { esperado: 'nao' }; },
+  });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  for (let i = 0; i < 3; i += 1) assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé', tipo: 'entrega' }), { esperado: 'sem_unidade' });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé', tipo: 'entrega' }), { esperado: 'entrega' });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé' }), { esperado: 'nao' });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé', documento: '529.982.247-25', documento_tipo: 'cpf', tipo: 'visita' }), { esperado: 'nao' });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé' }), { erro: 'limite' });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé', tipo: 'pizza' }), { erro: 'argumentos_invalidos' });
+  assert.deepEqual(api.de('iaEsperado').slice(3), [
+    ['iaEsperado', 1, 'Zé', { tipo: 'entrega' }],
+    ['iaEsperado', 1, 'Zé', undefined],
+    ['iaEsperado', 1, 'Zé', { documento: '529.982.247-25', documento_tipo: 'cpf', tipo: 'visita' }],
+  ]);
 });

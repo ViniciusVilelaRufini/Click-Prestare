@@ -42,11 +42,13 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     iaContexto: (id) => ia(id, 'GET', 'contexto'),
     iaUnidade: (id, texto) => ia(id, 'POST', 'unidade', { texto }),
     // documento / documento_tipo (cpf | rg | outro): só quando a pessoa disse; a API confere por dentro.
-    iaEsperado: (id, nome, { documento, documento_tipo } = {}) =>
+    // tipo (visita|entrega|servico|outro): opcional; com entrega, a entrega esperada hoje basta.
+    iaEsperado: (id, nome, { documento, documento_tipo, tipo } = {}) =>
       ia(id, 'POST', 'esperado', {
         nome,
         ...(documento ? { documento } : {}),
         ...(documento && documento_tipo ? { documento_tipo } : {}),
+        ...(tipo ? { tipo } : {}),
       }),
     // documento e empresa são opcionais: só vão quando a pessoa disse (a API guarda no pedido).
     // consentimento_rosto / maior_idade: a resposta do próprio visitante (só em visita/serviço).
