@@ -628,6 +628,17 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     }
   });
 
+  it('leva 3, R4: empresa e motivo da entrega ouvidos errado voltam ao nome conhecido ("happy" → Rappi)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Marcos Teixeira', tipo: 'entrega', empresa: 'happy', motivo: 'entrega do ifud' });
+    expect(pedidosDa(m, id)[0]).toEqual(expect.objectContaining({ empresa: 'Rappi', motivo: 'entrega do iFood' }));
+    // Fora da entrega, o motivo fica como foi dito (só a empresa é conferida).
+    const id2 = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id2, { nome: 'Rodrigo Alves', tipo: 'servico', empresa: 'Fibra Net', motivo: 'conversar sobre o happy hour', consentimento_rosto: false });
+    expect(pedidosDa(m, id2)[0]).toEqual(expect.objectContaining({ empresa: 'Fibra Net', motivo: 'conversar sobre o happy hour' }));
+  });
+
   it('entrega e outro: o pedido só abre uma vez, sem cadastro (cadastrar = 0); visita e serviço cadastram', async () => {
     const m = montar();
     for (const [tipo, cadastrar] of [['entrega', 0], ['outro', 0], ['visita', 1], ['servico', 1]] as const) {

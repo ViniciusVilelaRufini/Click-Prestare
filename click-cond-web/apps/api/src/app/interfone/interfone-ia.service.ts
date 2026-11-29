@@ -12,6 +12,7 @@ import { acharUnidade } from './unidade-falada';
 import { nomesBatem, primeirosNomesBatem } from './nome-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
+import { empresaFalada } from './empresa-falada';
 import { iaAtende } from './ia-portao';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import type { ResultadoAlertaIa, TipoAlertaIa } from './interfone-ia-alerta.service';
@@ -468,7 +469,9 @@ export class InterfoneIaService {
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };
+    // Leva 3, R4: o nome do aplicativo como o reconhecimento escreveu ("happy") volta ao conhecido (Rappi).
     let motivo = textoOpcional(b?.motivo);
+    if (tipo === 'entrega') motivo = empresaFalada(motivo);
     if (await this.temConviteHoje(c.id_apartamento, nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
     try {
       await this.pedidos.criar({
@@ -479,7 +482,7 @@ export class InterfoneIaService {
         tipo: tipo as TipoPedido,
         origem: 'ia',
         documento,
-        empresa: textoOpcional(b?.empresa),
+        empresa: empresaFalada(textoOpcional(b?.empresa)),
         // Só cadastra se todo aparelho que recebe a tela do pedido avisa que Autorizar cadastra (I2).
         cadastrar: await this.push.todosCadastram(moradores),
         // O rosto só vai ao facial com o sim do próprio visitante, maior de idade (I4).
