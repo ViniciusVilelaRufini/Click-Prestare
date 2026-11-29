@@ -122,7 +122,7 @@ describe('InterfoneFotoService.fotoDoRosto (tirar_foto da portaria virtual)', ()
 
   it('rosto reprovado: só o motivo, nada sobe e a foto da chamada fica', async () => {
     const m = await montarRosto();
-    m.detector.detectar.mockResolvedValueOnce([{ ...ROSTO_BOM, BoundingBox: { Left: 0.8, Top: 0.75, Width: 0.12, Height: 0.15 } }]);
+    m.detector.detectar.mockResolvedValueOnce([{ ...ROSTO_BOM, BoundingBox: { Left: 0.8, Top: 0.75, Width: 0.1, Height: 0.15 } }]);
     await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: false, motivo: 'rosto_pequeno' });
     m.detector.detectar.mockResolvedValueOnce([]);
     await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: false, motivo: 'sem_rosto' });

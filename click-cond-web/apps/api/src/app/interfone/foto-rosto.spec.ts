@@ -38,10 +38,10 @@ describe('avaliarRosto', () => {
   it('limites com os valores do brief', () => {
     expect(CONFIANCA_MIN).toBe(90);
     expect(AREA_MIN_OUTRO_ROSTO).toBe(0.02);
-    expect(LARGURA_MIN_ROSTO).toBe(0.18);
+    expect(LARGURA_MIN_ROSTO).toBe(0.12);
     expect(POSE_MAX_GRAUS).toBe(25);
-    expect(BRILHO_MIN).toBe(35);
-    expect(NITIDEZ_MIN).toBe(30);
+    expect(BRILHO_MIN).toBe(15);
+    expect(NITIDEZ_MIN).toBe(7);
   });
 
   it('sem_rosto: lista vazia, lixo ou só rostos com confiança < 90', () => {
@@ -62,16 +62,15 @@ describe('avaliarRosto', () => {
     expect(avaliarRosto([fundo, rosto(), duvidoso], 1000, 800)).toMatchObject({ ok: true });
   });
 
-  it('rosto_pequeno: largura < 18% (o caso da bancada 29/11)', () => {
-    expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.45, Width: 0.17 } })], 1000, 800)).toEqual({ ok: false, motivo: 'rosto_pequeno' });
-    expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.41, Width: 0.18 } })], 1000, 800)).toMatchObject({ ok: true });
+  it('rosto_pequeno: largura < 12% (calibrado com as fotos reais do facial, 29/11)', () => {
+    expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.45, Width: 0.11 } })], 1000, 800)).toEqual({ ok: false, motivo: 'rosto_pequeno' });
+    expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.44, Width: 0.12 } })], 1000, 800)).toMatchObject({ ok: true });
   });
 
-  it('fora_do_centro: centro fora de 20–80% em x ou 15–85% em y', () => {
+  it('fora_do_centro: centro fora de 20–80% em x ou abaixo de 85% em y', () => {
     // Canto, como na visita 1000073.
     expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.75, Top: 0.7, Width: 0.2, Height: 0.25 } })], 1000, 800)).toEqual({ ok: false, motivo: 'fora_do_centro' });
     expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.0, Width: 0.3 } })], 1000, 800)).toEqual({ ok: false, motivo: 'fora_do_centro' }); // x = 0,15
-    expect(avaliarRosto([rosto({ BoundingBox: { Top: 0.0, Height: 0.2 } })], 1000, 800)).toEqual({ ok: false, motivo: 'fora_do_centro' }); // y = 0,10
     expect(avaliarRosto([rosto({ BoundingBox: { Top: 0.72, Height: 0.3 } })], 1000, 800)).toEqual({ ok: false, motivo: 'fora_do_centro' }); // y = 0,87
   });
 
@@ -81,9 +80,33 @@ describe('avaliarRosto', () => {
     expect(avaliarRosto([rosto({ Pose: { Yaw: 25, Pitch: -25 } })], 1000, 800)).toMatchObject({ ok: true });
   });
 
-  it('escuro: Brightness < 35; borrado: Sharpness < 30', () => {
-    expect(avaliarRosto([rosto({ Quality: { Brightness: 20 } })], 1000, 800)).toEqual({ ok: false, motivo: 'escuro' });
-    expect(avaliarRosto([rosto({ Quality: { Sharpness: 10 } })], 1000, 800)).toEqual({ ok: false, motivo: 'borrado' });
+  it('escuro: Brightness < 15; borrado: Sharpness < 7', () => {
+    expect(avaliarRosto([rosto({ Quality: { Brightness: 14.9 } })], 1000, 800)).toEqual({ ok: false, motivo: 'escuro' });
+    expect(avaliarRosto([rosto({ Quality: { Sharpness: 6.9 } })], 1000, 800)).toEqual({ ok: false, motivo: 'borrado' });
+    expect(avaliarRosto([rosto({ Quality: { Brightness: 15, Sharpness: 7 } })], 1000, 800)).toMatchObject({ ok: true });
+  });
+
+  describe('fotos reais do facial do Boa Vista (Rekognition, 29/11)', () => {
+    // Brilho 20,3–85,7; nitidez 9,9–32,2; largura 0,157–0,195; Top de -0,02 a 0,24.
+    it('a pior medida real (brilho 29,3, nitidez 9,9, largura 0,185, top -0,024) passa', () => {
+      const real = rosto({ BoundingBox: { Left: 0.4, Top: -0.024, Width: 0.185, Height: 0.25 }, Quality: { Brightness: 29.3, Sharpness: 9.9 } });
+      expect(avaliarRosto([real], 720, 1280)).toMatchObject({ ok: true });
+    });
+
+    it('as extremas reais passam: brilho 20,3, nitidez 12, largura 0,157, top 0,24', () => {
+      expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.42, Top: 0.24, Width: 0.157, Height: 0.2 }, Quality: { Brightness: 20.3, Sharpness: 12 } })], 720, 1280)).toMatchObject({ ok: true });
+      expect(avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: 0.0, Width: 0.195, Height: 0.14 }, Quality: { Brightness: 85.7, Sharpness: 32.2 } })], 720, 1280)).toMatchObject({ ok: true });
+    });
+
+    it('rosto cortado em cima (Top negativo) não reprova por si só e a caixa fica dentro da imagem', () => {
+      const v = avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: -0.05, Width: 0.2, Height: 0.12 } })], 720, 1280);
+      expect(v).toMatchObject({ ok: true });
+      if (v.ok) {
+        expect(v.caixa.y).toBe(0);
+        expect(v.caixa.altura).toBe(Math.round(0.07 * 1280));
+        expect(v.caixa.x).toBeGreaterThanOrEqual(0);
+      }
+    });
   });
 
   it('a ordem de checagem é a do brief (o primeiro motivo vence)', () => {
@@ -122,7 +145,41 @@ async function jpeg(largura: number, altura: number): Promise<Buffer> {
   return sharp({ create: { width: largura, height: altura, channels: 3, background: { r: 120, g: 110, b: 100 } } }).jpeg().toBuffer();
 }
 
+describe('caixaDoRecorte com rosto cortado em cima', () => {
+  it('caixa com y negativo: recorte dentro da imagem (clamp)', () => {
+    const c = caixaDoRecorte({ x: 288, y: -31, largura: 133, altura: 320 }, 720, 1280);
+    expect(c.left).toBeGreaterThanOrEqual(0);
+    expect(c.top).toBe(0);
+    expect(c.left + c.width).toBeLessThanOrEqual(720);
+    expect(c.top + c.height).toBeLessThanOrEqual(1280);
+  });
+});
+
 describe('recortarRosto', () => {
+  it('rosto cortado em cima (Top -0,024) recorta sem erro', async () => {
+    const img = await jpeg(720, 1280);
+    const v = avaliarRosto([rosto({ BoundingBox: { Left: 0.4, Top: -0.024, Width: 0.185, Height: 0.25 }, Quality: { Brightness: 29.3, Sharpness: 9.9 } })], 720, 1280);
+    expect(v.ok).toBe(true);
+    if (!v.ok) return;
+    const r = await recortarRosto(img, v.caixa, 720, 1280);
+    expect((await sharp(r).metadata()).format).toBe('jpeg');
+    // Também sem o clamp da caixa (y negativo vindo direto): não quebra.
+    await expect(recortarRosto(img, { x: 288, y: -31, largura: 133, altura: 320 }, 720, 1280)).resolves.toBeInstanceOf(Buffer);
+  });
+
+  it('foto escura sai mais clara (normalise)', async () => {
+    // Gradiente escuro (0..60): sem normalizar a média fica ~30.
+    const w = 400;
+    const h = 400;
+    const raw = Buffer.alloc(w * h * 3);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.fill(Math.round((x / (w - 1)) * 60), (y * w + x) * 3, (y * w + x) * 3 + 3);
+    const escura = await sharp(raw, { raw: { width: w, height: h, channels: 3 } }).jpeg({ quality: 95 }).toBuffer();
+    const antes = (await sharp(escura).stats()).channels[0].mean;
+    const r = await recortarRosto(escura, { x: 100, y: 100, largura: 200, altura: 150 }, w, h);
+    const depois = (await sharp(r).stats()).channels[0].mean;
+    expect(depois).toBeGreaterThan(antes + 30);
+  });
+
   it('sai JPEG com lado maior ≤ 800 px', async () => {
     const img = await jpeg(2000, 2000);
     const r = await recortarRosto(img, { x: 700, y: 600, largura: 600, altura: 600 }, 2000, 2000);

@@ -13,16 +13,25 @@ import { credenciaisContaPrestare } from '../common/aws-credenciais.util';
 export const CONFIANCA_MIN = 90;
 /** Outro rosto confiável com área (fração da imagem) a partir disto é "mais de um". */
 export const AREA_MIN_OUTRO_ROSTO = 0.02;
+/**
+ * Calibração com 12 fotos reais do facial do Boa Vista (Rekognition, 29/11, confiança 98–99,9):
+ * Brightness 20,3–85,7, Sharpness 9,9–32,2, BoundingBox.Width 0,157–0,195 e Top de -0,02 a 0,24
+ * (cabeça encostada ou cortada no topo é comum). Os limites antigos (35 / 30 / 0,18) reprovavam
+ * quase toda foto real ("escuro" três vezes na chamada 43).
+ */
 /** Largura mínima da caixa do rosto, em fração da largura da imagem. */
-export const LARGURA_MIN_ROSTO = 0.18;
-/** Faixa central em que o centro do rosto tem de estar (frações da imagem). */
+export const LARGURA_MIN_ROSTO = 0.12;
+/**
+ * Faixa central em que o centro do rosto tem de estar (frações da imagem). Em y só o limite de
+ * baixo vale: no facial a cabeça fica no alto do quadro, e rosto cortado em cima não reprova.
+ */
 export const FAIXA_CENTRO_X: readonly [number, number] = [0.2, 0.8];
-export const FAIXA_CENTRO_Y: readonly [number, number] = [0.15, 0.85];
+export const FAIXA_CENTRO_Y: readonly [number, number] = [0, 0.85];
 /** |Yaw| e |Pitch| máximos (graus). */
 export const POSE_MAX_GRAUS = 25;
 /** Quality.Brightness e Quality.Sharpness mínimos (0–100). */
-export const BRILHO_MIN = 35;
-export const NITIDEZ_MIN = 30;
+export const BRILHO_MIN = 15;
+export const NITIDEZ_MIN = 7;
 /** Recorte: caixa do rosto ampliada (pega cabelo e ombros) com o centro um pouco para baixo. */
 export const RECORTE_ESCALA_LARGURA = 2.2;
 export const RECORTE_ESCALA_ALTURA = 2.6;
@@ -83,8 +92,14 @@ export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined
 
   const { f, c } = confiaveis.reduce((a, b) => (b.c.w * b.c.h > a.c.w * a.c.h ? b : a));
   if (c.w < LARGURA_MIN_ROSTO) return { ok: false, motivo: 'rosto_pequeno' };
-  const cx = c.l + c.w / 2;
-  const cy = c.t + c.h / 2;
+  // Parte visível da caixa (o Rekognition devolve Top/Left negativos quando o rosto sai da imagem).
+  const l = Math.max(0, c.l);
+  const t = Math.max(0, c.t);
+  const r = Math.min(1, c.l + c.w);
+  const b = Math.min(1, c.t + c.h);
+  if (r <= l || b <= t) return { ok: false, motivo: 'fora_do_centro' };
+  const cx = (l + r) / 2;
+  const cy = (t + b) / 2;
   if (cx < FAIXA_CENTRO_X[0] || cx > FAIXA_CENTRO_X[1] || cy < FAIXA_CENTRO_Y[0] || cy > FAIXA_CENTRO_Y[1]) {
     return { ok: false, motivo: 'fora_do_centro' };
   }
@@ -99,10 +114,10 @@ export function avaliarRosto(faces: readonly RostoDetectado[] | null | undefined
   return {
     ok: true,
     caixa: {
-      x: Math.round(c.l * largura),
-      y: Math.round(c.t * altura),
-      largura: Math.round(c.w * largura),
-      altura: Math.round(c.h * altura),
+      x: Math.round(l * largura),
+      y: Math.round(t * altura),
+      largura: Math.max(1, Math.round((r - l) * largura)),
+      altura: Math.max(1, Math.round((b - t) * altura)),
     },
   };
 }
@@ -139,7 +154,8 @@ async function carregarSharp(): Promise<Sharp | null> {
 
 /**
  * Recorte centralizado no rosto: JPEG (qualidade 88), lado maior ≤ 800 px, sem ampliar. A caixa é
- * a da imagem endireitada pelo EXIF (`.rotate()` antes do extract).
+ * a da imagem endireitada pelo EXIF (`.rotate()` antes do extract). `normalise()` estica o
+ * histograma (foto escura do facial sai mais clara para o reconhecimento e para quem vê).
  */
 export async function recortarRosto(jpeg: Buffer, caixa: CaixaRosto, largura: number, altura: number): Promise<Buffer> {
   const sharp = await carregarSharp();
@@ -147,6 +163,7 @@ export async function recortarRosto(jpeg: Buffer, caixa: CaixaRosto, largura: nu
   return sharp(jpeg)
     .rotate()
     .extract(caixaDoRecorte(caixa, largura, altura))
+    .normalise()
     .resize({ width: LADO_MAX_RECORTE, height: LADO_MAX_RECORTE, fit: 'inside', withoutEnlargement: true })
     .jpeg({ quality: QUALIDADE_RECORTE })
     .toBuffer();
