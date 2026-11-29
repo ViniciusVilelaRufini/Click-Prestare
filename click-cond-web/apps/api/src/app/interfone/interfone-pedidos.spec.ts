@@ -92,7 +92,7 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
   const acoes = new InterfoneAcoesService(banco.prisma, nucleo, push as any, voz as any, facial as any, auditoria as any, storage as any);
   acoes.agora = () => relogio.t;
   // O cadastro da visita (Pessoas + Visitas) tem spec própria; aqui só conta quando é pedido.
-  const cadastro = { cadastrarDoPedido: jest.fn(async () => null) };
+  const cadastro = { cadastrarDoPedido: jest.fn(async () => null), recusaDoPedido: jest.fn(async () => null) };
   const pedidos = new InterfonePedidosService(
     banco.prisma,
     nucleo,

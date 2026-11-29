@@ -397,10 +397,80 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
   it('cadastro que falha (visitante bloqueado) não desfaz a autorização nem o portão aberto', async () => {
     const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Eduardo Souza', doc_identificacao: 'MG12345678', bloqueado: 1 }] });
     const { idPedido } = await pedidoDaIa(m);
-    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: true });
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({
+      estado: 'autorizado',
+      portao_aberto: true,
+      cadastro_recusado: 'pessoa_bloqueada',
+    });
     await m.esperar();
     expect(m.tabelas['visitas']).toHaveLength(0);
     expect(pedidoRow(m, idPedido)).toMatchObject({ estado: 'autorizado', id_visita: null });
+  });
+
+  it('documento de Pessoa bloqueada dito com outro nome: nenhum cadastro, nenhum rosto; auditoria e o morador fica sabendo', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: '52998224725', bloqueado: 1 }] });
+    const { idChamada, idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: '529.982.247-25' });
+    const r = await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    // O portão é decisão do morador (abriu); o cadastro, não.
+    expect(r).toMatchObject({ estado: 'autorizado', portao_aberto: true, cadastro_recusado: 'pessoa_bloqueada' });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(pedidoRow(m, idPedido).id_visita).toBeNull();
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_CADASTRO_RECUSADO',
+        modulo: 'visitantes',
+        autor_id: 7,
+        descricao: 'Cadastro pela portaria virtual recusado: "João Lima" está bloqueado no condomínio (Bloco A · Apto 106).',
+      }),
+    );
+    // A IA não sabe do bloqueio (só que não cadastrou).
+    await expect(m.pedidos.situacaoParaIa(idChamada)).resolves.toEqual({ estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: false });
+    // Nem chamando o cadastro direto.
+    await expect(m.cadastro.cadastrarDoPedido(idPedido)).resolves.toBeNull();
+    expect(m.tabelas['visitas']).toHaveLength(0);
+  });
+
+  it('bloqueado pelo nome (sem documento): recusado', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'João Lima', doc_identificacao: null, bloqueado: 1 }] });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'João Lima', documento: null });
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ cadastro_recusado: 'pessoa_bloqueada' });
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(0);
+  });
+
+  it('sem bloqueio, o morador não recebe cadastro_recusado', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m);
+    const r = await m.pedidos.responder(idPedido, 7, 'autorizar');
+    expect(r.cadastro_recusado ?? null).toBeNull();
+  });
+
+  it('Pessoa reaproveitada sem foto recebe a da câmera (a que tem foto nunca é trocada)', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', foto_pessoa: null }] });
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 50, nome: 'Carlos Souza', foto_pessoa: FOTO_VISITANTE })]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+  });
+
+  it('corrida: outra criação da mesma Pessoa (mesmo documento) ganha — ela é usada como está, sem reescrever nome nem foto', async () => {
+    const m = montar();
+    const original = m.prisma.pessoas.create.getMockImplementation();
+    m.prisma.pessoas.create.mockImplementationOnce(async () => {
+      m.tabelas['pessoas'].push({ id: 77, id_condominio: 1, nome: 'Carlos E. Souza', doc_identificacao: 'MG12345678', foto_pessoa: 'https://arquivos.exemplo/visitantes/outra.jpg', bloqueado: 0, face_id: null });
+      throw Object.assign(new Error('Unique constraint'), { code: 'P2002' });
+    });
+    const { idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    m.prisma.pessoas.create.mockImplementation(original);
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 77, nome: 'Carlos E. Souza', foto_pessoa: 'https://arquivos.exemplo/visitantes/outra.jpg' })]);
+    expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 77 })]);
   });
 
   it('sem a migração Pessoas/Visitas ligada, não cadastra (nunca escreve no cadastro antigo)', async () => {

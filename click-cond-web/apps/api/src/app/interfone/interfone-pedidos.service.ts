@@ -98,6 +98,8 @@ export interface PedidoResumo {
   cadastrar?: boolean;
   documento?: string | null;
   empresa?: string | null;
+  /** Só na resposta ao morador que autorizou: o portão abriu, mas o visitante não foi cadastrado. */
+  cadastro_recusado?: 'pessoa_bloqueada' | null;
 }
 
 export interface EntradaPedido {
@@ -442,8 +444,11 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         this.logger.warn(`Interfone: pedido ${p.id} autorizado, abrir falhou: ${e?.message ?? e}`);
       }
       // Portaria virtual: o visitante fica cadastrado até 23:59 (sem atrasar a resposta ao morador).
+      // Pessoa bloqueada nunca é cadastrada, e o morador fica sabendo na resposta.
       const cadastro = this.cadastro;
       if (p.cadastrar === 1 && cadastro) {
+        const recusa = await cadastro.recusaDoPedido(p.id);
+        if (recusa) return { ...(await this.depoisDaResposta(p.id, idUser, central)), cadastro_recusado: recusa };
         this.nucleo.emSegundoPlano(`cadastro da visita do pedido ${p.id}`, () => cadastro.cadastrarDoPedido(p.id));
       }
     }

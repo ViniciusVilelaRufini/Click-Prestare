@@ -22,6 +22,11 @@ const JANELA_MIN_MS = 60_000;
 /** Visitas abertas da Pessoa na unidade conferidas para reaproveitar. */
 const ABERTAS_MAX = 20;
 
+/** Documento dito, normalizado como no cadastro; CPF/CNPJ com dígito errado (a IA ouviu mal) → null. */
+function documentoDoPedido(doc: string | null | undefined): string | null {
+  return doc && !erroDocumento(doc) ? PessoasService.normalizarDoc(doc) : null;
+}
+
 /** Tipo da imagem pelos primeiros bytes (só os que o upload aceita); null para o resto. */
 function tipoDaImagem(b: Buffer): string | null {
   if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
@@ -105,9 +110,11 @@ export class InterfoneCadastroService {
     }
     const agora = this.agora();
     const nome = p.nome_falado.trim();
+    // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
+    if (await this.recusar(p)) return null;
 
     // Documento falado: só identifica quando o nome também bate com o do cadastro.
-    let documento = p.documento && !erroDocumento(p.documento) ? PessoasService.normalizarDoc(p.documento) : null;
+    let documento = documentoDoPedido(p.documento);
     let pessoa = documento
       ? await this.prisma.pessoas.findFirst({ where: { id_condominio: p.id_condominio, doc_identificacao: documento } })
       : null;
@@ -115,9 +122,13 @@ export class InterfoneCadastroService {
       pessoa = null;
       documento = null;
     }
-    if (pessoa?.bloqueado === 1 || (await this.bloqueado(p.id_condominio, nome, documento))) {
-      this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — visitante bloqueado no condomínio.`);
-      return null;
+    // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada).
+    if (pessoa && !pessoa.foto_pessoa) {
+      const foto = await this.subirFoto(p.foto ?? p.chamada?.foto ?? null);
+      if (foto) {
+        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
+        if (w.count === 1) pessoa = { ...pessoa, foto_pessoa: foto };
+      }
     }
 
     if (pessoa) {
@@ -128,25 +139,22 @@ export class InterfoneCadastroService {
       });
       const ctx = contextoVisita(agora);
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
-      if (vigente) return this.vincular(p.id, vigente.id);
+      if (vigente) {
+        if (pessoa.foto_pessoa) await this.syncRosto(pessoa.id);
+        return this.vincular(p.id, vigente.id);
+      }
     }
 
     const { inicio, fim } = janelaAteOFimDoDia(agora);
     const servico = p.tipo === 'servico';
+    pessoa ??= await this.pessoaNova(p.id_condominio, nome, documento, servico, p.foto ?? p.chamada?.foto ?? null);
     const visita: any = await this.visitas.criarVisita(
       {
         id_condominio: p.id_condominio,
         id_apartamento: p.id_apartamento,
         user: p.respondido_por_id,
-        // Pessoa existente vai pelo id (obterOuCriar devolve como está, sem reescrever nada).
-        pessoa: pessoa
-          ? { id_pessoa: pessoa.id, nome: pessoa.nome }
-          : {
-              nome,
-              doc_identificacao: documento,
-              foto_pessoa: await this.subirFoto(p.foto ?? p.chamada?.foto ?? null),
-              tipo_pessoa: servico ? 'prestador' : 'visitante',
-            },
+        // A Pessoa vai pelo id: o obterOuCriar a devolve como está, sem reescrever nada.
+        pessoa: { id_pessoa: pessoa.id, nome: pessoa.nome },
         is_visitante: servico ? 0 : 1,
         is_prestador: servico ? 1 : 0,
         data_hora_inicio: inicio,
@@ -156,8 +164,6 @@ export class InterfoneCadastroService {
         dias_semana: diaSemanaBrt(agora),
         categorias: CATEGORIA_PORTARIA_VIRTUAL,
       } as any,
-      // Corrida com outro cadastro do mesmo documento: a Pessoa achada não é reescrita.
-      { aptosDoChamador: [] },
     );
 
     // A pessoa entrou pelo pedido: a entrada é quando o portão abriu depois da autorização.
@@ -165,12 +171,7 @@ export class InterfoneCadastroService {
     if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
       await this.prisma.visitas.update({ where: { id: visita.id }, data: { data_entrada: aberta } });
     }
-    const facial = this.facial;
-    if (visita.pessoa?.foto_pessoa && facial) {
-      await facial
-        .syncPessoa(visita.id_pessoa)
-        .catch((e: any) => this.logger.warn(`Interfone: sync facial da pessoa ${visita.id_pessoa} falhou: ${e?.message ?? e}`));
-    }
+    if (visita.pessoa?.foto_pessoa) await this.syncRosto(visita.id_pessoa);
     const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
     const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
     await this.auditoria?.registrar({
@@ -185,6 +186,86 @@ export class InterfoneCadastroService {
       detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa: visita.id_pessoa },
     });
     return this.vincular(p.id, visita.id);
+  }
+
+  /**
+   * Antes de responder ao morador: o visitante do pedido (com cadastro) está bloqueado no condomínio
+   * — pelo documento dito, mesmo com outro nome, ou pelo nome? Então nunca é cadastrado: registra na
+   * auditoria e devolve o motivo para a resposta do morador. Nunca lança (sem saber, null: o cadastro
+   * confere de novo).
+   */
+  async recusaDoPedido(idPedido: number): Promise<'pessoa_bloqueada' | null> {
+    try {
+      const p = await this.prisma.interfone_Pedidos.findUnique({ where: { id: idPedido } });
+      if (!p || p.cadastrar !== 1) return null;
+      return (await this.recusar(p)) ? 'pessoa_bloqueada' : null;
+    } catch (e: any) {
+      this.logger.warn(`Interfone: bloqueio do pedido ${idPedido} não conferido: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /** Bloqueado? Registra (log e auditoria) e devolve true. */
+  private async recusar(p: {
+    id: number;
+    id_chamada: number;
+    id_condominio: number;
+    id_apartamento: number;
+    nome_falado: string;
+    documento: string | null;
+    respondido_por_id: number | null;
+    respondido_por_nome: string | null;
+  }): Promise<boolean> {
+    const nome = p.nome_falado.trim();
+    if (!(await this.bloqueado(p.id_condominio, nome, documentoDoPedido(p.documento)))) return false;
+    this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — visitante bloqueado no condomínio.`);
+    const apto = await this.prisma.apartamentos.findUnique({ where: { id: p.id_apartamento }, select: { apto: true, bloco: true } });
+    await this.auditoria?.registrar({
+      id_condominio: p.id_condominio,
+      usuario_nome: (p.respondido_por_nome ?? '').trim() || 'Morador',
+      autor_id: p.respondido_por_id,
+      autor_tipo: 'user',
+      acao: 'INTERFONE_CADASTRO_RECUSADO',
+      modulo: 'visitantes',
+      entidade_id: p.id,
+      descricao: `Cadastro pela portaria virtual recusado: "${nome}" está bloqueado no condomínio (${apto ? rotuloAptoBloco(apto.apto, apto.bloco) : 'unidade'}).`,
+      detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, motivo: 'pessoa_bloqueada' },
+    });
+    return true;
+  }
+
+  /**
+   * Pessoa nova da portaria virtual. Outra criação com o mesmo documento ganhou a corrida
+   * (`uq_pes_cond_doc`)? Usa a dela como está se o nome bate, senão cria sem documento — nunca
+   * reescreve nome nem foto de quem acabou de ser criado.
+   */
+  private async pessoaNova(idCondominio: number, nome: string, documento: string | null, servico: boolean, fotoChamada: string | null) {
+    const foto = await this.subirFoto(fotoChamada);
+    const criar = (doc: string | null) =>
+      this.prisma.pessoas.create({
+        data: {
+          id_condominio: idCondominio,
+          nome,
+          doc_identificacao: doc,
+          foto_pessoa: foto,
+          tipo_pessoa: servico ? 'prestador' : 'visitante',
+        },
+      });
+    try {
+      return await criar(documento);
+    } catch (e: any) {
+      if (e?.code !== 'P2002' || !documento) throw e;
+      const outra = await this.prisma.pessoas.findFirst({ where: { id_condominio: idCondominio, doc_identificacao: documento } });
+      if (outra && nomesBatem(outra.nome, nome) && outra.bloqueado !== 1) return outra;
+      return criar(null);
+    }
+  }
+
+  /** Rosto no facial pelo sync de sempre. */
+  private async syncRosto(idPessoa: number): Promise<void> {
+    await this.facial
+      ?.syncPessoa(idPessoa)
+      .catch((e: any) => this.logger.warn(`Interfone: sync facial da pessoa ${idPessoa} falhou: ${e?.message ?? e}`));
   }
 
   private async vincular(idPedido: number, idVisita: number): Promise<number> {
