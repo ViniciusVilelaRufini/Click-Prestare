@@ -72,3 +72,16 @@ test('id da chamada inválido rejeita sem ir à rede (sem injeção de rota)', a
   }
   assert.equal(fetch.pedidos.length, 0);
 });
+
+test('iaFoto: POST ia/foto sem corpo útil e com prazo maior (snapshot pelo agente + Rekognition)', async () => {
+  const { api, fetch, prazos, restaurar } = montar({ ok: true });
+  try {
+    assert.deepEqual(await api.iaFoto(7), { ok: true });
+  } finally {
+    restaurar();
+  }
+  assert.deepEqual(fetch.pedidos.map((p) => [p.op.method, p.url, p.corpo]), [
+    ['POST', 'https://api.teste/api/interno/interfone/chamadas/7/ia/foto', {}],
+  ]);
+  assert.deepEqual(prazos, [12000]);
+});

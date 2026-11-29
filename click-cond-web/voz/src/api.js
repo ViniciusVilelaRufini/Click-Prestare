@@ -3,6 +3,7 @@
 // As rotas ia/* são as ferramentas da portaria virtual (contrato na Task 6).
 
 const PRAZO_PERGUNTA_MS = 8000; // perguntar_condominio passa pelo RAG
+const PRAZO_FOTO_MS = 12000; // tirar_foto: snapshot pelo agente local (poll de 2 s) + Rekognition + upload
 
 export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutMs = 5000 }) {
   const base = String(apiBase).replace(/\/+$/, '');
@@ -64,6 +65,8 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     iaChamar: (id) => ia(id, 'POST', 'chamar', {}),
     iaPergunta: (id, pergunta) => ia(id, 'POST', 'pergunta', { pergunta }, PRAZO_PERGUNTA_MS),
     iaAlerta: (id, { motivo, urgente }) => ia(id, 'POST', 'alerta', { motivo, urgente }),
+    // Foto do rosto conferida pela API; volta só { ok } ou { ok: false, motivo }.
+    iaFoto: (id) => ia(id, 'POST', 'foto', {}, PRAZO_FOTO_MS),
     iaFim: (id, relatorio) => ia(id, 'POST', 'fim', relatorio),
   };
 }

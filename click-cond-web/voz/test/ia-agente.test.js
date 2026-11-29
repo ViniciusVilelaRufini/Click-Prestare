@@ -99,6 +99,7 @@ function apiFalsa(over = {}) {
     async iaChamar(id) { reg('iaChamar', id); return { ok: true, toque_s: 30 }; },
     async iaPergunta(id, q) { reg('iaPergunta', id, q); return { resposta: 'A piscina fecha às 22 h.', trechos: ['x'] }; },
     async iaAlerta(id, a) { reg('iaAlerta', id, a); return { ok: true }; },
+    async iaFoto(id) { reg('iaFoto', id); return { ok: true, url: 'https://b/interfone/rosto/1.jpg' }; },
     async iaFim(id, r) { reg('iaFim', id, r); return { ok: true }; },
     ...over,
   };
@@ -281,7 +282,7 @@ test('origem desliga enquanto o motor abre: iniciar devolve ok false e nada fica
 test('não existe ferramenta de portão (lista de nomes exata)', () => {
   assert.deepEqual(FERRAMENTAS.map((f) => f.name), [
     'identificar_unidade', 'avisar_morador', 'situacao_do_pedido', 'chamar_morador',
-    'esperados_hoje', 'perguntar_condominio', 'alertar_sindico', 'encerrar',
+    'esperados_hoje', 'tirar_foto', 'perguntar_condominio', 'alertar_sindico', 'encerrar',
   ]);
   for (const f of FERRAMENTAS) {
     assert.doesNotMatch(f.name, /port[aã]o|abrir|liberar|transfer/i);
@@ -1013,4 +1014,42 @@ test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalid
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 'x'.repeat(51) }), invalido);
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: '1', documento_tipo: 'cnh' }), invalido);
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 12 }), invalido);
+});
+
+// -------------------------------------------------------------- tirar_foto (bancada 29/11)
+
+test('tirar_foto: sem argumentos, descrição pede para olhar de frente, perto, sem boné/óculos escuros', () => {
+  const f = FERRAMENTAS.find((x) => x.name === 'tirar_foto');
+  assert.deepEqual(f.inputSchema, { type: 'object', properties: {}, required: [] });
+  assert.equal(
+    f.description,
+    'Tira a foto do rosto de quem está no portão para o cadastro. Antes, peça para a pessoa olhar de frente para a câmera, perto, sem boné/óculos escuros. Responde ok ou o que corrigir.',
+  );
+});
+
+test('tirar_foto chama api.iaFoto e devolve só { ok } (nunca imagem nem dados do rosto)', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 9, log: silencio });
+  assert.deepEqual(await ex('tirar_foto', { qualquer: 'coisa' }), { ok: true });
+  assert.deepEqual(api.de('iaFoto'), [['iaFoto', 9]]);
+});
+
+test('tirar_foto repassa só os motivos conhecidos; o resto vira falhou', async () => {
+  const motivos = ['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou'];
+  for (const motivo of motivos) {
+    const api = apiFalsa({ async iaFoto() { return { ok: false, motivo, caixa: { x: 1 } }; } });
+    const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+    assert.deepEqual(await ex('tirar_foto', {}), { ok: false, motivo }, motivo);
+  }
+  const api = apiFalsa({ async iaFoto() { return { ok: false, motivo: 'AccessDeniedException' }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('tirar_foto', {}), { ok: false, motivo: 'falhou' });
+});
+
+test('tirar_foto: 4 por chamada; a 5ª volta limite sem ir à API', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  for (let i = 0; i < 4; i += 1) assert.deepEqual(await ex('tirar_foto', {}), { ok: true });
+  assert.deepEqual(await ex('tirar_foto', {}), { erro: 'limite' });
+  assert.equal(api.de('iaFoto').length, 4);
 });

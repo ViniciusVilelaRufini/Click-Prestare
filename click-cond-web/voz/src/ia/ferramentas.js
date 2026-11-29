@@ -20,6 +20,8 @@ const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'e
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato']);
 const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido']);
 const ESPERADOS = new Set(['convite', 'entrega', 'nao', DOCUMENTO_INVALIDO]);
+/** tirar_foto: o que corrigir (a API confere o rosto) ou por que não deu; o resto vira falhou. */
+const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou']);
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 
 /** Limites por chamada (o que passar disso volta { erro: 'limite' } sem ir à API). */
@@ -32,6 +34,7 @@ export const LIMITES_PADRAO = Object.freeze({
   chamar_morador: 2,
   avisar_morador: 4, // a API já limita a 3 pedidos; o 4º volta limite_pedidos dela
   situacao_do_pedido: 10, // a IA não fica consultando em laço
+  tirar_foto: 4, // o prompt manda no máximo 3 tentativas; a API também limita a 4
 });
 
 const texto = (descricao, maxLength = MAX_TEXTO) => ({ type: 'string', maxLength, description: descricao });
@@ -86,6 +89,11 @@ export const FERRAMENTAS = Object.freeze([
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       documento_tipo: tipoDocumento(),
     }, ['nome_visitante']),
+  },
+  {
+    name: 'tirar_foto',
+    description: 'Tira a foto do rosto de quem está no portão para o cadastro. Antes, peça para a pessoa olhar de frente para a câmera, perto, sem boné/óculos escuros. Responde ok ou o que corrigir.',
+    inputSchema: objeto(),
   },
   {
     name: 'perguntar_condominio',
@@ -229,6 +237,14 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const r = doc ? await api.iaEsperado(idChamada, nome, doc) : await api.iaEsperado(idChamada, nome);
       if (r?.esperado === DOCUMENTO_INVALIDO) devolverUso('esperados_hoje');
       return { esperado: ESPERADOS.has(r?.esperado) ? r.esperado : 'nao' };
+    },
+
+    async tirar_foto() {
+      if (!dentroDoLimite('tirar_foto')) return { erro: 'limite' };
+      // Nunca repassa imagem, caixa ou erro técnico: só ok ou o motivo.
+      const r = await api.iaFoto(idChamada);
+      if (r?.ok === true) return { ok: true };
+      return { ok: false, motivo: MOTIVOS_FOTO.has(r?.motivo) ? r.motivo : 'falhou' };
     },
 
     async perguntar_condominio(a) {

@@ -194,13 +194,19 @@ no app ou o convite/PIN no leitor: a IA não tem ferramenta de portão.
    e empresa/motivo. CPF que não confere (sem 11 dígitos ou dígito errado)
    volta `documento_invalido` de `avisar_morador`/`esperados_hoje` e a IA pede
    para repetir; o documento só é conferido por dentro da API, nunca volta.
+   Em visita/serviço com o sim do rosto e a maioridade, antes do aviso a IA
+   chama `tirar_foto`: a API tira um snapshot novo do facial e confere o rosto
+   no Rekognition (`DetectFaces`; um rosto só, grande, no centro, de frente,
+   claro e nítido). Aprovado, o recorte vira a foto da chamada
+   (`interfone/rosto/`); senão volta o motivo e a IA orienta a pessoa, no
+   máximo 3 tentativas, e depois segue sem rosto (só PIN).
    `avisar_morador` cria o pedido (origem `ia`) e o morador recebe no app.
    Convidado: `esperados_hoje` com nome e documento (o convite de hoje bate
    pelo nome ou pelo documento com o mesmo primeiro nome) e o QR Code/PIN no
    leitor.
 4. Autorizar = o portão abre uma vez (`abrirPorPedido`); em visita/serviço o
-   visitante fica cadastrado na unidade até 23:59 (foto da câmera do portão,
-   rosto nos terminais). Entrega e "outro" só abrem. Negar/expirar: nada é
+   visitante fica cadastrado na unidade até 23:59 (rosto nos terminais só com
+   a foto aprovada pelo `tirar_foto`; sem ela, cadastro sem foto, só PIN). Entrega e "outro" só abrem. Negar/expirar: nada é
    criado. A resposta do morador chega à IA (`ia-aviso`) e ela transmite.
 5. `chamar_morador` liga para o morador; quem atende fala com o visitante (com
    vídeo) e a IA sai. `perguntar_condominio` responde pelos documentos do

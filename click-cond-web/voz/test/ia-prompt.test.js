@@ -229,3 +229,36 @@ test('prompt: pede nome e documento ANTES de esperados_hoje e passa os dois', ()
   assert.match(p, /antes de chamar esperados_hoje/i);
   assert.match(p, /esperados_hoje com o nome e o documento/);
 });
+
+test('prompt (foto 29/11): com consentimento e maioridade, tirar_foto antes de avisar_morador', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /tirar_foto/);
+  assert.ok(p.indexOf('tirar_foto') < p.indexOf('Avise o morador com avisar_morador'), 'tirar_foto vem antes do aviso');
+  assert.match(p, /antes de avisar_morador, chame tirar_foto/i);
+  assert.match(p, /olhar de frente para a câmera/);
+});
+
+test('prompt (foto 29/11): orientação curta por motivo', () => {
+  const p = montarPrompt(ctx());
+  for (const [motivo, frase] of [
+    ['sem_rosto', 'fique de frente para a câmera, no centro'],
+    ['fora_do_centro', 'fique de frente para a câmera, no centro'],
+    ['rosto_pequeno', 'chegue um pouco mais perto'],
+    ['de_lado', 'olhe direto para a câmera'],
+    ['escuro', 'aproxime o rosto da luz/câmera'],
+    ['borrado', 'fique parado um instante'],
+    ['mais_de_um', 'só uma pessoa na frente da câmera, por favor'],
+  ]) {
+    assert.ok(p.includes(motivo), motivo);
+    assert.ok(p.includes(frase), frase);
+  }
+});
+
+test('prompt (foto 29/11): no máximo 3 tentativas; depois segue sem rosto (consentimento_rosto falso, só PIN) e diz isso', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /no máximo 3 tentativas/);
+  assert.match(p, /consentimento_rosto falso/);
+  assert.match(p, /sem_camera/);
+  assert.match(p, /PIN/);
+  assert.match(p, /diga à pessoa que o cadastro sai sem foto/);
+});
