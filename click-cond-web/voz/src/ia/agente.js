@@ -58,6 +58,9 @@ function percentil(valores, p) {
 const ferramentasDoMotor = () =>
   FERRAMENTAS.map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
 
+/** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
+const AVISO_REPETIDO_MS = 20_000;
+
 export function criarAgente({
   ari,
   api,
@@ -539,6 +542,11 @@ export function criarAgente({
   function aviso(texto) {
     const t = String(texto ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
     if (!t || !s.conversando || s.motivoFim) return;
+    // O mesmo aviso logo em seguida (a API avisa a recusa e o serviço, no fim do toque, o mesmo
+    // "O morador não atendeu.") vai uma vez só: a IA não repete a notícia ao visitante.
+    const agora = relogio();
+    if (s.ultimoAviso && s.ultimoAviso.texto === t && agora - s.ultimoAviso.em < AVISO_REPETIDO_MS) return;
+    s.ultimoAviso = { texto: t, em: agora };
     s.aguardandoMorador = false; // chegou a resposta: volta o silêncio normal
     marcarAtividade();
     if (s.avisouSilencio) {

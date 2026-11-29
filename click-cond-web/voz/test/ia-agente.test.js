@@ -542,6 +542,26 @@ test('aviso do serviço vira [sistema], entra na transcrição e encerra a esper
   assert.ok(r.transcricao.some((f) => f.papel === 'sistema' && f.texto === 'O morador não autorizou. Mensagem do morador: hoje não.'));
 });
 
+test('o mesmo aviso repetido em seguida (recusa do morador e depois o fim do toque) vai uma vez só à IA', async () => {
+  const t = await conversando();
+  const antes = t.motor.textos.length;
+  t.agente.aviso('O morador não atendeu.');
+  await t.tempo.avancar(4000);
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.length, antes + 1);
+  // Outro aviso passa; o mesmo de novo bem depois também.
+  t.agente.aviso('O pedido expirou sem resposta.');
+  assert.equal(t.motor.textos.at(-1), '[sistema] O pedido expirou sem resposta.');
+  await t.tempo.avancar(10_000);
+  t.agente.aviso('O pedido expirou sem resposta.');
+  assert.equal(t.motor.textos.length, antes + 2);
+  t.motor.falarUsuario('Ainda estou aqui.');
+  await t.tempo.avancar(7000);
+  // 21 s depois do primeiro: passa de novo.
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.filter((x) => x === '[sistema] O morador não atendeu.').length, 2);
+});
+
 test('aos 150 s avisa, aos 180 s encerra com motivo tempo mesmo com o motor travado', async () => {
   const t = await conversando({ roteiro: { travarEncerrar: true } });
   // conversa ativa o tempo todo (sem silêncio)
