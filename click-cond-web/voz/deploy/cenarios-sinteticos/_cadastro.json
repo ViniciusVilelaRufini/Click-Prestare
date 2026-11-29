@@ -1,0 +1,131 @@
+{
+  "condominio": "Residencial Sintético Prestare",
+  "portao": "Portão social",
+  "instrucao_entregas": null,
+  "toque_s": 30,
+  "unidades": [
+    {
+      "bloco": "A",
+      "apto": "106",
+      "moradores": [
+        {
+          "nome": "Morador A106",
+          "app": true
+        }
+      ]
+    },
+    {
+      "bloco": "B",
+      "apto": "106",
+      "moradores": [
+        {
+          "nome": "Morador B106",
+          "app": true
+        }
+      ]
+    },
+    {
+      "bloco": "A",
+      "apto": "204",
+      "moradores": [
+        {
+          "nome": "Morador A204",
+          "app": false
+        }
+      ]
+    },
+    {
+      "bloco": "C",
+      "apto": "201",
+      "moradores": [
+        {
+          "nome": "Morador C201",
+          "app": true
+        }
+      ]
+    },
+    {
+      "bloco": "D",
+      "apto": "302",
+      "moradores": [
+        {
+          "nome": "Morador D302",
+          "app": true
+        }
+      ]
+    }
+  ],
+  "convites": [
+    {
+      "unidade": "A 106",
+      "nome": "Vinicius Ruffini",
+      "documento": "11122233344"
+    },
+    {
+      "unidade": "B 106",
+      "nome": "Thiago Mendes",
+      "documento": "22233344455"
+    },
+    {
+      "unidade": "A 106",
+      "nome": "Luiz Fernando Costa",
+      "documento": "33344455566"
+    },
+    {
+      "unidade": "D 302",
+      "nome": "Hans Schmidt",
+      "documento": "44455566677"
+    },
+    {
+      "unidade": "C 201",
+      "nome": "Yasmin Oliveira",
+      "documento": "55566677788"
+    }
+  ],
+  "bloqueados": [
+    {
+      "nome": "Marcos Antônio Ruffini",
+      "documento": "529.982.247-25"
+    }
+  ],
+  "entregas": [
+    {
+      "unidade": "A 106",
+      "estabelecimento": "iFood"
+    },
+    {
+      "unidade": "C 201",
+      "estabelecimento": "Rappi"
+    },
+    {
+      "unidade": "B 106",
+      "estabelecimento": "Mercado Livre"
+    }
+  ],
+  "regras": [
+    {
+      "palavras": [
+        "piscina"
+      ],
+      "resposta": "A piscina funciona de terça a domingo, das 8 h às 22 h."
+    },
+    {
+      "palavras": [
+        "mudança",
+        "mudanca"
+      ],
+      "resposta": "Mudanças só de segunda a sábado, das 8 h às 18 h, com agendamento na administração."
+    },
+    {
+      "palavras": [
+        "salão de festas",
+        "salao de festas",
+        "festa"
+      ],
+      "resposta": "O salão de festas é reservado pelo aplicativo, até as 23 h."
+    }
+  ],
+  "alerta": {
+    "ok": true
+  }
+}

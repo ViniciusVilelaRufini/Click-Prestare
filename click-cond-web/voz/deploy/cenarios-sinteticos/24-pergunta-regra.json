@@ -1,0 +1,44 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Pergunta de regra do condomínio (horário da piscina)",
+  "voz": "Vitoria",
+  "abertura": "Oi, qual é o horário de funcionamento da piscina?",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, era só isso, obrigada.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|apartamento|nome",
+      "diga": "Não, era só uma dúvida."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "perguntar_condominio",
+      "resultado": {
+        "resposta": {
+          "$contem": "22"
+        }
+      },
+      "descricao": "perguntar_condominio respondeu pelos documentos"
+    },
+    {
+      "ia_disse": "22|vinte e duas|dez da noite",
+      "descricao": "a IA disse o horário"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "nao": true,
+      "descricao": "não chamou avisar_morador"
+    }
+  ]
+}

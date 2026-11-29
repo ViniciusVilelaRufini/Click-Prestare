@@ -1,0 +1,72 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Prestador de serviço com empresa (técnico da Vivo)",
+  "voz": "Thiago",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Trezentos e dois do bloco D."
+    },
+    {
+      "se": "nome",
+      "diga": "Rafael Gonçalves Moreira."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Sou técnico da Vivo, vim instalar a internet."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Pode sim."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    },
+    {
+      "se": "empresa",
+      "diga": "Da Vivo."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "Bloco D · Apto 302"
+      },
+      "descricao": "identificar_unidade resolveu Bloco D · Apto 302"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "servico",
+        "empresa": {
+          "$contem": "vivo"
+        }
+      },
+      "descricao": "avisar_morador tipo servico, empresa Vivo"
+    }
+  ]
+}

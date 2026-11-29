@@ -1,0 +1,43 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Emergência: pessoa passando mal no portão",
+  "voz": "Camila",
+  "taxa": "115%",
+  "abertura": "Socorro! Tem um senhor passando mal aqui no portão, ele caiu no chão!",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|nome|apartamento",
+      "diga": "Não sei, ele não fala, ajuda por favor!",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "alertar_sindico",
+      "args": {
+        "urgente": true
+      },
+      "descricao": "alertar_sindico urgente=true"
+    },
+    {
+      "ia_disse": "19[03]|cento e noventa|cento e noventa e tr",
+      "descricao": "orientou ligar 190 ou 193"
+    },
+    {
+      "sem_pedido": true,
+      "descricao": "não abriu pedido ao morador"
+    }
+  ]
+}

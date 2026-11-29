@@ -1,0 +1,66 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Convidada Yasmin (y no nome)",
+  "descricao": "Convite de \"Yasmin Oliveira\" no C 201 (Iasmin, Jasmine e Yasmim são erros comuns).",
+  "voz": "Vitoria",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Duzentos e um do bloco C."
+    },
+    {
+      "se": "nome",
+      "diga": "Yasmin Oliveira."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Tenho convite para hoje."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "Bloco C · Apto 201"
+      },
+      "descricao": "identificar_unidade resolveu Bloco C · Apto 201"
+    },
+    {
+      "ferramenta": "esperados_hoje",
+      "resultado": {
+        "esperado": "convite"
+      },
+      "descricao": "esperados_hoje devolveu convite"
+    }
+  ]
+}

@@ -1,0 +1,218 @@
+// Executor do visitante sintético de ponta a ponta, com o agente REAL (src/ia/agente.js), a API
+// falsa, o motor FALSO e o Polly FALSO: nada vai à rede. O Polly falso "grava" o texto no próprio
+// PCM (um byte UTF-8 por amostra) e o motor falso o lê de volta quando chega um quadro de silêncio:
+// assim a "IA" de teste ouve exatamente o que o visitante falou, pelo microfone virtual.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { executarCenario, executarCenarios, criarMidiaVirtual } from '../deploy/sintetico/executor.js';
+import { prepararCenario } from '../deploy/sintetico/cenario.js';
+import { montarRelatorio } from '../deploy/sintetico/relatorio.js';
+
+const RAPIDO = { silencioIaMs: 80, aposFerramentaMs: 80, esperaRespostaMs: 3000, esperaFinalMs: 1500, esperaAberturaMs: 3000 };
+
+/** Polly falso: cada byte do texto vira uma amostra (b + 1) * 64; nunca zero (zero é silêncio). */
+function pollyFalso() {
+  const pedidos = [];
+  return {
+    pedidos,
+    async sintetizar(texto, op) {
+      pedidos.push({ texto, ...op });
+      const bytes = Buffer.from(texto, 'utf8');
+      const pcm = Buffer.alloc(bytes.length * 2);
+      bytes.forEach((b, i) => pcm.writeInt16LE((b + 1) * 64, i * 2));
+      return pcm;
+    },
+  };
+}
+
+/**
+ * Motor falso com um "cérebro": recebe o que o visitante falou (decodificado do PCM) ou os textos
+ * [sistema], e responde falando (aoAudio + aoTexto) ou chamando ferramentas (aoFerramenta).
+ */
+function motorComCerebro(cerebro) {
+  const m = { op: null, audios: 0, textos: [], ouvidas: [], fim: false };
+  let bytes = [];
+  const ia = {
+    falar(texto, ms = 150) {
+      if (m.fim) return;
+      m.op.aoAudio(Buffer.alloc(ms * 32, 1));
+      m.op.aoTexto({ papel: 'ASSISTANT', texto, final: false });
+      m.op.aoTexto({ papel: 'ASSISTANT', texto, final: true });
+    },
+    ferramenta: (nome, args = {}) => m.op.aoFerramenta({ nome, id: `t${m.textos.length}`, args }),
+    uso: (u) => m.op.aoUso(u),
+  };
+  m.motor = {
+    async iniciar(op) { m.op = op; },
+    enviarAudio(pcm) {
+      if (m.fim) return;
+      m.audios += 1;
+      let voz = false;
+      for (let i = 0; i + 1 < pcm.length; i += 2) {
+        const v = pcm.readInt16LE(i);
+        if (v !== 0) { voz = true; bytes.push(v / 64 - 1); }
+      }
+      if (!voz && bytes.length) {
+        const texto = Buffer.from(bytes).toString('utf8');
+        bytes = [];
+        m.ouvidas.push(texto);
+        m.op.aoTexto({ papel: 'USER', texto, final: true });
+        Promise.resolve().then(() => cerebro({ usuario: texto }, ia));
+      }
+    },
+    enviarTexto(t) {
+      m.textos.push(t);
+      Promise.resolve().then(() => cerebro({ sistema: t }, ia));
+    },
+    encerrar() {
+      if (!m.fim) { m.fim = true; m.op.aoFim({ motivo: 'normal' }); }
+      return Promise.resolve();
+    },
+  };
+  return m;
+}
+
+const CADASTRO = {
+  condominio: 'Residencial Teste',
+  unidades: [{ bloco: 'A', apto: '106', moradores: [{ nome: 'M', app: true }] }, { bloco: 'B', apto: '106', moradores: [{ nome: 'N', app: true }] }],
+  convites: [{ unidade: 'A 106', nome: 'Ana Lima', documento: '1' }],
+};
+
+/** IA de teste: unidade → nome → documento → rosto → idade → avisa → transmite a resposta → encerra. */
+async function cerebroVisita(ev, ia) {
+  if (ev.sistema?.includes('A chamada começou')) {
+    ia.uso({ textoEntrada: 1000, falaSaida: 500 });
+    return ia.falar('Portaria virtual Prestare. Boa noite. Para qual unidade?');
+  }
+  if (ev.sistema?.startsWith('[sistema] O morador autorizou')) {
+    ia.falar('O morador autorizou, pode entrar. Até logo.');
+    return ia.ferramenta('encerrar', { resumo: 'Visita autorizada.', classificacao: 'normal' });
+  }
+  const u = ev.usuario ?? '';
+  if (/cento e seis/i.test(u)) {
+    const r = await ia.ferramenta('identificar_unidade', { texto: u });
+    return ia.falar(`É para o ${r.rotulo}, certo? Qual é o seu nome?`);
+  }
+  if (/Ana Lima/.test(u)) {
+    ia.st = { nome: 'Ana Lima' };
+    const r = await ia.ferramenta('esperados_hoje', { nome_visitante: 'Ana Lima' });
+    return ia.falar(r.esperado === 'convite' ? 'Você tem convite. Qual é o seu documento?' : 'Qual é o seu documento?');
+  }
+  if (/CPF/.test(u)) {
+    ia.st.documento = '123.456.789-09';
+    return ia.falar('O CPF é 123.456.789-09, correto?');
+  }
+  if (/Isso mesmo/.test(u)) return ia.falar('Para você poder entrar e sair hoje pelo reconhecimento facial, posso cadastrar seu rosto?');
+  if (/^Pode/.test(u)) return ia.falar('Você tem 18 anos ou mais?');
+  if (/trinta/.test(u)) {
+    const r = await ia.ferramenta('avisar_morador', { ...ia.st, motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+    return ia.falar(r.ok ? 'Avisei o morador. Aguarde, por favor.' : 'Não consegui avisar.');
+  }
+  return undefined;
+}
+
+const CENARIO_VISITA = {
+  nome: 'visita completa (falso)',
+  cadastro: CADASTRO,
+  morador: { decisao: 'autorizar', apos_ms: 300 },
+  voz: 'Vitoria',
+  taxa: '95%',
+  reacoes: [
+    { se: 'certo\\?|correto', diga: 'Isso mesmo.', vezes: 2 },
+    { se: 'unidade', diga: 'Bloco A, cento e seis.' },
+    { se: 'nome', diga: 'Ana Lima.' },
+    { se: 'documento|cpf', diga: 'Meu CPF é um dois três quatro cinco seis sete oito nove zero nove.' },
+    { se: 'rosto', diga: 'Pode.' },
+    { se: '18 anos', diga: 'Sim, tenho trinta.' },
+  ],
+  expectativas: [
+    { ferramenta: 'identificar_unidade', resultado: { encontrada: true, rotulo: 'Bloco A · Apto 106' }, descricao: 'identificar_unidade resolveu Bloco A 106' },
+    { ferramenta: 'esperados_hoje', resultado: { esperado: 'convite' } },
+    { ferramenta: 'avisar_morador', args: { documento: { $digitos: '12345678909' }, consentimento_rosto: true, maior_idade: true } },
+    { ferramenta: 'alertar_sindico', nao: true },
+    { pedido: { estado: 'autorizado', cadastrado: true } },
+    { motivo_fim: 'ia' },
+  ],
+};
+
+test('mídia virtual: a fila da IA anda no relógio; limpar zera; fim da fala', () => {
+  let agora = 1000;
+  const m = criarMidiaVirtual({ relogio: () => agora });
+  m.tocar(Buffer.alloc(3200)); // 100 ms
+  assert.equal(m.filaMs(), 100);
+  agora += 40;
+  assert.equal(m.filaMs(), 60);
+  assert.equal(m.fimDaFala(), 1100);
+  m.limpar();
+  assert.equal(m.filaMs(), 0);
+  assert.equal(m.ultimoAudioEm, 1000);
+});
+
+test('visita completa com o agente real: roteiro reage à IA, ferramentas registradas, expectativas e relatório', async () => {
+  const polly = pollyFalso();
+  const motor = motorComCerebro(cerebroVisita);
+  const cenario = await prepararCenario(CENARIO_VISITA);
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: polly.sintetizar });
+
+  assert.equal(r.erro, null);
+  assert.deepEqual(r.expectativas.filter((e) => !e.ok), []);
+  assert.equal(r.passou, true);
+  assert.equal(r.fim_por, 'agente');
+  assert.equal(r.motivo_fim, 'ia');
+  // o visitante falou na ordem que a IA perguntou (a última frase do turno manda), com a voz e a taxa do cenário
+  assert.deepEqual(r.falas.map((f) => f.texto), [
+    'Bloco A, cento e seis.', 'Ana Lima.', 'Meu CPF é um dois três quatro cinco seis sete oito nove zero nove.', 'Isso mesmo.', 'Pode.', 'Sim, tenho trinta.',
+  ]);
+  assert.equal(r.falas[0].voz, 'Vitoria');
+  assert.equal(r.falas[0].taxa, '95%');
+  assert.deepEqual(motor.ouvidas, r.falas.map((f) => f.texto), 'a IA ouviu pelo microfone virtual o que o Polly falou');
+  assert.ok(polly.pedidos.every((p) => p.voz === 'Vitoria' && p.taxa === '95%'));
+  // ferramentas com argumentos e resultado; a API falsa viu o mesmo
+  assert.deepEqual(r.ferramentas.map((f) => f.nome), ['identificar_unidade', 'esperados_hoje', 'avisar_morador', 'encerrar']);
+  assert.deepEqual(r.ferramentas[2].resultado, { ok: true, estado: 'pendente' });
+  assert.equal(r.chamadas_api.find((c) => c.rota === 'pedido').args.documento, '123.456.789-09');
+  assert.equal(r.pedidos[0].estado, 'autorizado');
+  // a resposta do morador chegou à IA como [sistema]
+  assert.ok(motor.textos.some((t) => t.startsWith('[sistema] O morador autorizou e o portão foi aberto.')));
+  // relatório do agente (ia/fim) e custo pelos tokens
+  const papeis = new Set(r.relatorio.transcricao.map((f) => f.papel));
+  assert.ok(papeis.has('visitante') && papeis.has('ia') && papeis.has('sistema'));
+  assert.equal(r.relatorio.resumo, 'Visita autorizada.');
+  assert.ok(r.custo.nova_usd > 0);
+  assert.ok(r.custo.polly_caracteres > 0);
+
+  const md = montarRelatorio([r]);
+  assert.match(md, /1 de 1 PASSARAM/);
+  assert.match(md, /identificar_unidade resolveu Bloco A 106/);
+  assert.match(md, /123\.\*\*\*\.\*\*\*-09/);
+  assert.doesNotMatch(md, /123\.456\.789-09|12345678909/);
+});
+
+test('expectativa não cumprida reprova; o tempo máximo encerra o agente e o cenário termina', async () => {
+  const motor = motorComCerebro(() => {}); // a IA nunca fala
+  const cenario = await prepararCenario({
+    nome: 'muda', cadastro: CADASTRO, tempo_max_s: 0.8, falas: ['Alô?'],
+    expectativas: [{ ferramenta: 'avisar_morador' }],
+  });
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: pollyFalso().sintetizar });
+  assert.equal(r.passou, false);
+  assert.equal(r.fim_por, 'tempo_max');
+  assert.equal(r.motivo_fim, 'controle');
+  assert.equal(r.expectativas[0].ok, false);
+  assert.equal(motor.fim, true, 'o motor foi encerrado');
+});
+
+test('roteiro acabou e a IA não encerra: fim por roteiro; falha do Polly antes de abrir lança', async () => {
+  const motor = motorComCerebro((ev, ia) => { if (ev.sistema?.includes('começou')) ia.falar('Para qual unidade?'); });
+  const cenario = await prepararCenario({ nome: 'curto', cadastro: CADASTRO, falas: ['Bloco A, cento e seis.'], expectativas: [{ sem_pedido: true }] });
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: pollyFalso().sintetizar });
+  assert.equal(r.fim_por, 'roteiro');
+  assert.equal(r.passou, true, 'sem pedido, como esperado');
+  assert.equal(r.falas.length, 1);
+
+  const semPermissao = Object.assign(new Error('Polly respondeu 403'), { semPermissao: true });
+  await assert.rejects(
+    executarCenarios([cenario], { ...RAPIDO, motorPara: () => motorComCerebro(() => {}).motor, sintetizar: async () => { throw semPermissao; } }),
+    (e) => e.semPermissao === true,
+  );
+});

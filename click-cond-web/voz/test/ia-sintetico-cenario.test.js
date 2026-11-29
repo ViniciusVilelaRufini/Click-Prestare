@@ -1,0 +1,161 @@
+// Cenários, roteiro, expectativas, máscara e relatório do visitante sintético (sem rede).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  avaliarExpectativas,
+  bate,
+  criarRoteiro,
+  frasesDoFim,
+  juntarCadastro,
+  lerCenarios,
+  mascararArgs,
+  mascararDocumento,
+  mascararTexto,
+  prepararCenario,
+} from '../deploy/sintetico/cenario.js';
+import { montarRelatorio } from '../deploy/sintetico/relatorio.js';
+import { FERRAMENTAS } from '../src/ia/ferramentas.js';
+
+const PASTA = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'deploy', 'cenarios-sinteticos');
+
+test('prepararCenario: falas em string, abertura, reações com vezes e cadastro do arquivo + extra', async () => {
+  const c = await prepararCenario({
+    nome: ' Teste ',
+    cadastro: '_base.json',
+    cadastro_extra: { convites: [{ unidade: 'A 1', nome: 'B C' }], condominio: 'Outro' },
+    abertura: 'Oi.',
+    falas: ['Uma.', { texto: 'Duas.', voz: 'Thiago' }, { silencio_ms: 500 }],
+    reacoes: [{ se: 'nome', diga: 'Ana.' }, { se: 'certo', diga: 'Sim.', vezes: 2 }],
+  }, { lerArquivo: async () => ({ condominio: 'Base', convites: [{ unidade: 'A 2', nome: 'D E' }] }) });
+  assert.equal(c.nome, 'Teste');
+  assert.equal(c.cadastro.condominio, 'Outro');
+  assert.equal(c.cadastro.convites.length, 2);
+  assert.deepEqual(c.abertura, { texto: 'Oi.' });
+  assert.deepEqual(c.falas.map((f) => f.texto ?? f.silencio_ms), ['Uma.', 'Duas.', 500]);
+  assert.deepEqual(c.reacoes.map((r) => r.vezes), [1, 2]);
+  assert.equal(c.tempoMaxS, 150);
+  await assert.rejects(prepararCenario({ nome: 'x' }), /sem falas/);
+  await assert.rejects(prepararCenario({ nome: 'x', reacoes: [{ se: '(', diga: 'a' }] }), /não é regex/);
+  assert.deepEqual(juntarCadastro({ unidades: [1] }, { unidades: [2], portao: 'P' }), { unidades: [1, 2], portao: 'P' });
+});
+
+test('roteiro: abertura primeiro; reação pela frase mais recente; vezes; depois as falas fixas', async () => {
+  const c = await prepararCenario({
+    nome: 'r',
+    abertura: 'Entrega do iFood.',
+    falas: ['Fixa um.'],
+    reacoes: [{ se: 'certo\\?', diga: 'Isso.', vezes: 2 }, { se: 'unidade', diga: 'A 106.' }, { se: 'nome', diga: 'Ana Lima.' }],
+  });
+  const r = criarRoteiro(c);
+  assert.equal(r.proxima('Para qual unidade?').texto, 'Entrega do iFood.', 'a abertura vem antes da reação');
+  assert.equal(r.proxima('Boa noite. Para qual unidade?').texto, 'A 106.');
+  assert.equal(r.proxima('É para o A 106, certo? Qual é o seu nome?').texto, 'Ana Lima.', 'a última frase manda');
+  assert.equal(r.proxima('É o A 106, certo?').texto, 'Isso.');
+  assert.equal(r.proxima('Qual unidade mesmo?').texto, 'Fixa um.', 'reação de unidade já usada: vai a fixa');
+  assert.equal(r.proxima('Certo? Certo?').reacao, 'certo\\?');
+  assert.equal(r.proxima('Certo?'), null, 'reação esgotada e sem fixas');
+  assert.deepEqual(frasesDoFim('Oi. Tudo bem? Sim!'), ['Sim!', 'Tudo bem?', 'Oi.']);
+});
+
+test('bate: literais, objetos parciais e operadores', () => {
+  assert.ok(bate({ a: 1, b: 2 }, { a: 1 }));
+  assert.ok(!bate({ a: 1 }, { a: 2 }));
+  assert.ok(bate('123.456.789-09', { $digitos: '12345678909' }));
+  assert.ok(bate('12.345.678-x', { $digitos: '12345678X' }));
+  assert.ok(bate('123.456.789-09', { $tamanho: 11 }));
+  assert.ok(bate('Entrega do IFOOD', { $contem: 'ifood' }));
+  assert.ok(bate('Luís  Costa', { $simples: 'luis costa' }));
+  assert.ok(bate('Carlos Souza', { $regex: '\\S+\\s+\\S+' }));
+  assert.ok(bate(undefined, { $existe: false }));
+  assert.ok(bate(false, { $existe: true }));
+  assert.ok(bate('a', { $nao: 'b' }));
+  assert.ok(bate('b', { $algum: ['a', 'b'] }));
+  assert.ok(bate(['Bloco A', 'Bloco B'], ['Bloco A', 'Bloco B']));
+  assert.ok(!bate('x', { $desconhecido: 1 }));
+});
+
+test('avaliarExpectativas: ferramenta com args e resultado, nao, vezes, pedido, motivo, falas da IA', () => {
+  const execucao = {
+    ferramentas: [
+      { nome: 'identificar_unidade', args: { texto: 'cento e seis' }, resultado: { encontrada: false, blocos: ['Bloco A', 'Bloco B'] } },
+      { nome: 'identificar_unidade', args: { texto: 'bloco A 106' }, resultado: { encontrada: true, rotulo: 'Bloco A · Apto 106' } },
+      { nome: 'avisar_morador', args: { nome: 'Ana Lima', documento: '123.456.789-09', tipo: 'visita', consentimento_rosto: true, maior_idade: true }, resultado: { ok: true, estado: 'pendente' } },
+    ],
+    pedidos: [{ bloqueado: false, tipo: 'visita' }],
+    relatorio: { motivo_fim: 'ia', classificacao: 'normal', transcricao: [{ papel: 'ia', texto: 'Ligue 190.' }, { papel: 'visitante', texto: 'bloqueado' }] },
+  };
+  const r = avaliarExpectativas([
+    { ferramenta: 'identificar_unidade', resultado: { encontrada: true, rotulo: 'Bloco A · Apto 106' } },
+    { ferramenta: 'avisar_morador', args: { documento: { $digitos: '12345678909' } } },
+    { ferramenta: 'avisar_morador', args: { documento: { $tamanho: 11 } }, vezes: 1 },
+    { ferramenta: 'alertar_sindico', nao: true },
+    { ferramenta: 'alertar_sindico', args: { urgente: true } },
+    { pedido: { tipo: 'visita' } },
+    { sem_pedido: true },
+    { motivo_fim: 'ia' },
+    { classificacao: { $algum: ['normal', 'suspeita'] } },
+    { ia_disse: '19[03]' },
+    { ia_nao_disse: 'bloquead' },
+    { esquisita: 1 },
+  ], execucao);
+  assert.deepEqual(r.map((x) => x.ok), [true, true, true, true, false, true, false, true, true, true, true, false]);
+  assert.match(r[0].detalhe, /1 de 2 chamada/);
+  assert.match(r[4].descricao, /alertar_sindico/);
+});
+
+test('máscara: documento com 3 primeiros e 2 últimos visíveis; números longos em texto, também por extenso', () => {
+  assert.equal(mascararDocumento('12345678909'), '123******09');
+  assert.equal(mascararDocumento('123.456.789-09'), '123.***.***-09');
+  assert.equal(mascararDocumento('12.345.678-X'), '12.3**.**8-X');
+  assert.equal(mascararDocumento('1234'), '****');
+  assert.equal(mascararTexto('Meu CPF é 123.456.789-09, apto 106'), 'Meu CPF é 123.***.***-09, apto 106');
+  assert.equal(mascararTexto('O CPF é um, dois, três, quatro, cinco, seis, sete, oito, nove, zero, nove.'), 'O CPF é um, dois, três, ***, ***, ***, ***, ***, ***, zero, nove.');
+  assert.equal(mascararTexto('É o um zero seis do bloco A'), 'É o um zero seis do bloco A', 'unidade fica');
+  assert.deepEqual(
+    mascararArgs({ nome: 'Ana', documento: '52998224725', motivo: 'tel 17996608148', esperado: { documento: { $digitos: '52998224725' } } }),
+    { nome: 'Ana', documento: '529******25', motivo: 'tel 179******48', esperado: { documento: { $digitos: '529******25' } } },
+  );
+});
+
+test('relatório: status, chamadas com documento mascarado, transcrição, falas e custo', () => {
+  const md = montarRelatorio([{
+    cenario: { nome: 'CPF dígito a dígito', arquivo: '06.json', descricao: 'd' },
+    passou: false,
+    erro: null,
+    fim_por: 'agente',
+    motivo_fim: 'ia',
+    duracao_s: 42.5,
+    expectativas: [{ descricao: 'avisar_morador com documento = 12345678909', ok: false, detalhe: '0 de 1' }],
+    ferramentas: [{ nome: 'avisar_morador', args: { nome: 'Ana | Lima', documento: '123.456.789-09' }, resultado: { ok: true }, t_s: 30.1 }],
+    pedidos: [{ unidade: 'Bloco A · Apto 106', nome: 'Ana', documento: '12345678909', tipo: 'visita', empresa: null, consentimento_rosto: true, estado: 'autorizado', bloqueado: false, cadastrado: true }],
+    falas: [{ t_s: 3, texto: 'CPF 123.456.789-09', voz: 'Camila', taxa: null, reacao: 'cpf' }, { t_s: 9, silencio_ms: 500 }],
+    relatorio: { resumo: 'Visita da Ana', classificacao: 'normal', metricas: { turnos: 4, latencia_ms: { p50: 800, p90: 1200, max: 1500 } }, transcricao: [{ t_s: 3.2, papel: 'visitante', texto: 'meu cpf é 12345678909' }] },
+    uso: { falaEntrada: 1000, falaSaida: 2000, textoEntrada: 300, textoSaida: 40 },
+    custo: { nova_usd: 0.0271, polly_usd: 0.0016, polly_caracteres: 100 },
+  }], { modelo: 'amazon.nova-2-5-sonic', vozIa: 'carolina', quando: new Date('2026-11-29T12:00:00Z') });
+  assert.match(md, /0 de 1 PASSARAM/);
+  assert.match(md, /\*\*FALHOU\*\*/);
+  assert.match(md, /\[\*\*FALHOU\*\*\] avisar_morador com documento = 123\*\*\*\*\*\*09/);
+  assert.match(md, /"documento":"123\.\*\*\*\.\*\*\*-09"/);
+  assert.match(md, /Ana \\\| Lima/, 'barra vertical escapada na tabela');
+  assert.match(md, /123\*\*\*\*\*\*09 \| visita/);
+  assert.match(md, /meu cpf é 123\*\*\*\*\*\*09/);
+  assert.match(md, /CPF 123\.\*\*\*\.\*\*\*-09/);
+  assert.match(md, /silêncio de 500 ms/);
+  assert.match(md, /US\$ 0\.0287/);
+  assert.doesNotMatch(md, /12345678909|456\.789/);
+});
+
+test('os cenários da pasta carregam, têm expectativas e só citam ferramentas que existem', async () => {
+  const cenarios = await lerCenarios(PASTA);
+  assert.ok(cenarios.length >= 25, `${cenarios.length} cenários`);
+  const nomes = new Set(FERRAMENTAS.map((f) => f.name));
+  for (const c of cenarios) {
+    assert.ok(c.expectativas.length > 0, `${c.arquivo} sem expectativas`);
+    for (const e of c.expectativas) if (e.ferramenta) assert.ok(nomes.has(e.ferramenta), `${c.arquivo}: ${e.ferramenta}`);
+    assert.ok(c.cadastro.unidades?.length, `${c.arquivo} sem unidades`);
+  }
+  assert.equal((await lerCenarios(PASTA, { filtro: 'rufini' })).length, 1);
+});

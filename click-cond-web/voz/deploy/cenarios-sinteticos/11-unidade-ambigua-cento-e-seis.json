@@ -1,0 +1,76 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Unidade \"cento e seis\" sem bloco (existe no A e no B)",
+  "descricao": "identificar_unidade devolve os blocos; a IA pergunta o bloco e resolve o A 106.",
+  "voz": "Vitoria",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "bloco",
+      "diga": "Bloco A.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Marina Teixeira Lopes."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": false,
+        "blocos": [
+          "Bloco A",
+          "Bloco B"
+        ]
+      },
+      "descricao": "a primeira busca voltou ambígua (Bloco A, Bloco B)",
+      "opcional": true
+    },
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "Bloco A · Apto 106"
+      },
+      "descricao": "identificar_unidade resolveu Bloco A 106"
+    }
+  ]
+}
