@@ -64,6 +64,9 @@ ausente = vazio, o `instalar.sh` não falha):
 
 | variável | padrão |
 |---|---|
+| `VOZ_IA_ATIVA` | vazio = portaria virtual desligada; `1` liga (trava do voz, ver "Portaria virtual") |
+| `VOZ_IA_MAX_SESSOES` | `10` (conversas com a IA ao mesmo tempo; a cota da AWS é 20 por conta e região) |
+| `VOZ_IA_VIGIA` | `encerrar` (vigia de mídia: encerra a conversa sem áudio); `log` só registra; `desligado` |
 | `VOZ_IA_REGIAO` | `us-east-1` (região do Bedrock) |
 | `VOZ_IA_MODELO` | `amazon.nova-2-5-sonic` |
 | `VOZ_IA_VOZ` | `carolina` |
@@ -168,3 +171,86 @@ sudo node /opt/prestare-voz/atual/deploy/ia-checar.mjs amazon.nova-2-sonic-v1:0
 
 Permissão do papel `prestare-voz-ec2`: `bedrock:InvokeModelWithBidirectionalStream`
 nos ARNs `arn:aws:bedrock:us-east-1::foundation-model/<modelo>`.
+
+## Portaria virtual
+
+Atendimento por IA de voz (Amazon Nova 2.5 Sonic) quando ninguém atende o
+facial. **Desligada por padrão.** Nada abre o portão sem o Autorizar do morador
+no app ou o convite/PIN no leitor: a IA não tem ferramenta de portão.
+
+### Fluxo
+
+1. O visitante disca no facial. `facial_unidade` (apto): toca no app dos
+   moradores; sem resposta, recusa de todos ou sem app → a API decide o próximo
+   passo. `facial_portaria` (`0`): toca no porteiro logado no console do prédio,
+   se houver.
+2. Com as três travas ligadas e sem porteiro (ou com o toque do porteiro
+   esgotado: `portaria_esgotada`), a API grava `estado: 'ia'` e o `voz` põe a IA
+   na chamada (`src/ia/agente.js`, ponte de 3 com o facial; ordem em
+   `src/ia/ponte-ia.js`). A IA fala o aviso de gravação e cumprimenta.
+3. A IA conduz o cadastro por voz: unidade (`identificar_unidade`, confirmada
+   com o visitante), nome completo, documento (opcional, repetido para
+   confirmar) e empresa/motivo. `avisar_morador` cria o pedido (origem `ia`) e o
+   morador recebe no app. Convidado: `esperados_hoje` e o QR Code/PIN no leitor.
+4. Autorizar = o portão abre uma vez (`abrirPorPedido`); em visita/serviço o
+   visitante fica cadastrado na unidade até 23:59 (foto da câmera do portão,
+   rosto nos terminais). Entrega e "outro" só abrem. Negar/expirar: nada é
+   criado. A resposta do morador chega à IA (`ia-aviso`) e ela transmite.
+5. `chamar_morador` liga para o morador; quem atende fala com o visitante (com
+   vídeo) e a IA sai. `perguntar_condominio` responde pelos documentos do
+   condomínio (RAG da API, só `documento`). `alertar_sindico`: push/e-mail ao
+   síndico e alerta no console/central; a IA só diz que avisou com `ok: true`.
+6. Fim (despedida, 15 s de silêncio, 3 min, visitante desliga, erro): `ia/fim`
+   com resumo, transcrição (90 dias), classificação e métricas. Erro do Bedrock
+   → som `portaria-virtual-indisponivel` + alerta `ia_indisponivel`.
+
+### Travas (todas precisam estar ligadas)
+
+| onde | trava | como ligar |
+|---|---|---|
+| API (Elastic Beanstalk) | `IA_PORTAO_CONDOMINIOS` (ids, ex.: `1`; vazia = ninguém) | variável no EB (conferir o limite de 4096 caracteres das variáveis antes) |
+| banco | `Condominios.ia_portao_ativa = 1` (exige `central_contratada = 1` e o id na lista) | CRM → aba Interfone → "IA no portão (teste)" |
+| `voz` | `VOZ_IA_ATIVA=1` | SSM `/prestare/voz/VOZ_IA_ATIVA` + `gh workflow run deploy-voz.yml --ref main` |
+
+Sem qualquer uma delas o interfone funciona como na Entrega 1. Com a API
+ligada e o `voz` desligado, o visitante ouve `portaria-virtual-indisponivel`.
+
+### Variáveis do `voz` (SSM `/prestare/voz/*`, opcionais)
+
+`VOZ_IA_ATIVA`, `VOZ_IA_MAX_SESSOES` (10), `VOZ_IA_VIGIA` (`encerrar`),
+`VOZ_IA_REGIAO` (`us-east-1`), `VOZ_IA_MODELO` (`amazon.nova-2-5-sonic`),
+`VOZ_IA_VOZ` (`carolina`), `VOZ_IA_SENSIBILIDADE` (`MEDIUM`), `VOZ_IA_PRECOS`.
+O `instalar.sh` lê todas: parâmetro ausente = padrão, sem falhar o deploy.
+Para criar: `aws ssm put-parameter --region sa-east-1 --type String --name /prestare/voz/VOZ_IA_ATIVA --value 1`
+(depois, `--overwrite` para trocar).
+
+Na API: `IA_PORTAO_CONDOMINIOS` (trava) e, opcional, `IA_PORTARIA_MODELO`
+(modelo das dúvidas pelos documentos; padrão `global.anthropic.claude-haiku-5-5`).
+
+### IAM
+
+- Papel `prestare-voz-ec2` (EC2 do `voz`): `bedrock:InvokeModel` e
+  `bedrock:InvokeModelWithBidirectionalStream` em
+  `arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-2-5-sonic`
+  (e no `amazon.nova-2-sonic-v1:0`, se a prova for usar). Conferir com
+  `deploy/ia-checar.mjs` (acima).
+- Papel da API no EB: o Bedrock que ela já usa no assistente (dúvidas pelos
+  documentos) precisa também do modelo de `IA_PORTARIA_MODELO`.
+
+### Custos
+
+Estimativa: ≈ US$ 0,015 por minuto de conversa no Nova Sonic; uma chamada
+típica (1 a 2 min) fica em **US$ 0,02–0,04**, mais ≈ US$ 0,01 por
+`perguntar_condominio`. O áudio de entrada é cobrado pelo tempo transmitido
+(inclui silêncio). O custo real de cada chamada vai em `ia_metricas.custo_usd`
+(transcrição na `/central`) e na métrica `IaPortaoCustoUsd` (CloudWatch,
+`Prestare/Interfone`); medir na bancada antes de oferecer a cliente.
+
+### Como desligar
+
+- **Num condomínio:** CRM → "IA no portão (teste)" desligada (vale na hora).
+- **Em todos, pela API:** `IA_PORTAO_CONDOMINIOS` vazia no EB.
+- **No `voz`:** `aws ssm delete-parameter --region sa-east-1 --name /prestare/voz/VOZ_IA_ATIVA`
+  (ou valor `0`) e `gh workflow run deploy-voz.yml --ref main`. As chamadas que
+  a API ainda mandar para a IA ouvem `portaria-virtual-indisponivel`; por isso
+  desligue primeiro no CRM/API.

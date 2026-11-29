@@ -40,9 +40,12 @@ done
 log "segredos lidos do SSM"
 
 # 1b. Portaria virtual (opcionais): parâmetro ausente = vazio, sem falhar ----
-# Sem VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS a prova fica desligada.
+# Sem VOZ_IA_ATIVA=1 a portaria virtual fica desligada (trava do voz); sem
+# VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS a prova fica desligada. Ausentes
+# usam o padrão do config.js (VOZ_IA_MAX_SESSOES=10, VOZ_IA_VIGIA=encerrar...).
 OPCIONAIS=()
-for nome in VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
+for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_VIGIA \
+            VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS; do
   erro_ssm="$(mktemp)"
   valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome" \
@@ -137,7 +140,7 @@ chmod 640 /etc/asterisk/pjsip_prestare.conf
 for arq in /etc/asterisk/keys/voz.crt /etc/asterisk/keys/voz.key /etc/prestare-voz/tls/fullchain.pem /etc/prestare-voz/tls/privkey.pem; do
   [ -s "$arq" ] || falhar "certificado ausente: $arq (rodar o certbot e o hook de renovação)"
 done
-for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep; do
+for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel; do
   ls /usr/share/asterisk/sounds/prestare/"$som".* >/dev/null 2>&1 \
     || log "AVISO: som prestare/$som ausente (ver deploy/gerar-sons.sh)"
 done

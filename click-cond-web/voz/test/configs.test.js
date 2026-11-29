@@ -207,3 +207,43 @@ test('rota da internet com MTU 1400: vídeo do facial cabe em link PPPoE (bancad
   assert.match(i, /install -m 755 "\$DEST\/deploy\/rota-mtu\.sh" \/usr\/local\/sbin\/prestare-rota-mtu/);
   assert.match(i, /systemctl enable --now prestare-rota-mtu\.timer/);
 });
+
+// ----------------------------------------------------- portaria virtual (Task 10)
+
+test('instalar.sh grava os opcionais da portaria virtual do SSM (ausente = vazio, sem falhar)', () => {
+  const s = ler('deploy/instalar.sh');
+  const laco = s.match(/for nome in (VOZ_IA_[\s\S]*?); do/);
+  assert.ok(laco, 'laço dos opcionais');
+  const nomes = laco[1].replace(/\\n/g, ' ').split(/\s+/).filter(Boolean);
+  for (const n of ['VOZ_IA_ATIVA', 'VOZ_IA_MAX_SESSOES', 'VOZ_IA_VIGIA', 'VOZ_IA_REGIAO', 'VOZ_IA_MODELO', 'VOZ_IA_VOZ',
+    'VOZ_IA_SENSIBILIDADE', 'VOZ_IA_PROVA_NUMEROS', 'VOZ_IA_PROVA_CONTAS', 'VOZ_IA_PRECOS']) {
+    assert.ok(nomes.includes(n), n);
+  }
+  // Toda variável VOZ_IA_* que o config.js lê é gravada pelo instalar.sh.
+  const lidas = [...new Set([...ler('src/config.js').matchAll(/env\.(VOZ_IA_[A-Z_]+)/g)].map((m) => m[1]))];
+  for (const n of lidas) assert.ok(nomes.includes(n), `${n} lida no config.js e não gravada`);
+  assert.match(s, /grep -q ParameterNotFound/, 'parâmetro ausente não derruba o deploy');
+  // Os opcionais entram no /etc/prestare-voz.env.
+  assert.match(s, /VOZ_CERT_DIR "\$\{OPCIONAIS\[@\]\}"/);
+});
+
+test('som portaria-virtual-indisponivel: gerado pelo gerar-sons.sh (Polly, Camila) e conferido pelo instalar.sh', () => {
+  const g = ler('deploy/gerar-sons.sh');
+  assert.ok(g.includes('[portaria-virtual-indisponivel]="A portaria virtual está indisponível no momento. Use o aplicativo do morador ou o PIN do convite."'));
+  assert.match(g, /--voice-id Camila/);
+  assert.match(ler('deploy/instalar.sh'), /for som in [^\n]*portaria-virtual-indisponivel/);
+  assert.match(ler('sons/README.md'), /`portaria-virtual-indisponivel`/);
+  // É o nome que o serviço toca quando a IA não atende.
+  assert.match(ler('src/chamada.js'), /portaria-virtual-indisponivel/);
+});
+
+test('README do voz tem a seção "Portaria virtual" com travas, variáveis, IAM, custos e como desligar', () => {
+  const r = ler('README.md');
+  const secao = r.split(/^## Portaria virtual$/m)[1];
+  assert.ok(secao, 'seção ## Portaria virtual');
+  for (const t of ['IA_PORTAO_CONDOMINIOS', 'ia_portao_ativa', 'VOZ_IA_ATIVA', 'VOZ_IA_MAX_SESSOES', 'VOZ_IA_VIGIA',
+    'bedrock:InvokeModel', 'bedrock:InvokeModelWithBidirectionalStream', 'amazon.nova-2-5-sonic', 'prestare-voz-ec2',
+    'US$ 0,02', 'Como desligar']) {
+    assert.ok(secao.includes(t), t);
+  }
+});
