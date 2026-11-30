@@ -1,4 +1,6 @@
 import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, signal, Input } from '@angular/core';
+import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
+import { horaSaoPaulo, diaSaoPaulo, diaMesSaoPaulo } from '../core/sao-paulo-time';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { ServerClockService } from '../core/server-clock.service';
@@ -71,13 +73,8 @@ export function proximaVerificacaoDoAgente(
 }
 
 function horaLocal(d: Date): string {
-  const hora = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  const hoje = new Date();
-  const mesmoDia =
-    d.getFullYear() === hoje.getFullYear() &&
-    d.getMonth() === hoje.getMonth() &&
-    d.getDate() === hoje.getDate();
-  return mesmoDia ? hora : `${hora} de ${d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}`;
+  const hora = horaSaoPaulo(d);
+  return diaSaoPaulo(d) === diaSaoPaulo() ? hora : `${hora} de ${diaMesSaoPaulo(d)}`;
 }
 
 /** Primeira versão do agente que atende o "Atualizar agora" e reporta o estado
@@ -1273,11 +1270,7 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
 
   /** Label legível da categoria. */
   labelCategoria(cat: string): string {
-    return (
-      { morador: 'Morador', funcionario: 'Funcionário', visitante: 'Visitante', prestador: 'Prestador' }[
-        cat
-      ] ?? cat
-    );
+    return rotuloTipoPessoa(cat) || cat;
   }
 
   private emptyForm(): CreateTerminalFacial {

@@ -646,7 +646,8 @@ html.light {
     top: 0;
     /* Abre ao lado da coluna da chamada do interfone (o painel publica a largura dela no <html>). */
     right: var(--chamada-coluna, 0px);
-    bottom: 0;
+    /* Faixa do interfone (< 1100 px): a gaveta acaba acima dela. */
+    bottom: var(--chamada-faixa, 0px);
     width: min(440px, 100%);
     background: var(--bg-100);
     border-left: 1px solid var(--line-200);
@@ -684,7 +685,10 @@ html.light {
   .ps-modal {
     position: fixed;
     left: 50%;
-    top: 50%;
+    /* Centro da área acima da faixa do interfone (--chamada-faixa, 0 sem chamada). */
+    top: calc(50% - var(--chamada-faixa, 0px) / 2);
+    max-height: calc(100dvh - var(--chamada-faixa, 0px) - 16px);
+    overflow-y: auto;
     width: min(420px, calc(100% - 32px));
     background: var(--bg-100);
     border: 1px solid var(--line-200);
@@ -706,7 +710,7 @@ html.light {
   .ps-toast {
     position: fixed;
     right: 24px;
-    bottom: 24px;
+    bottom: calc(24px + var(--chamada-faixa, 0px));
     z-index: 60;
     background: var(--brand);
     color: var(--on-brand);

@@ -77,6 +77,21 @@ describe('ToqueInterfone — autoplay', () => {
     expect(AudioFalso.ultimo!.paused).toBe(false);
   });
 
+  it('toque na tela (touchstart) e tecla também desbloqueiam', async () => {
+    for (const ev of ['touchstart', 'keydown']) {
+      toque.preparar();
+      AudioFalso.recusar = true;
+      toque.tocar();
+      await tique();
+      expect(toque.bloqueado()).toBe(true);
+      AudioFalso.recusar = false;
+      document.body.dispatchEvent(new Event(ev, { bubbles: true }));
+      await tique();
+      expect(toque.bloqueado()).toBe(false);
+      toque.parar();
+    }
+  });
+
   it('falha que não é de autoplay (AbortError) não marca bloqueado', async () => {
     toque.tocar();
     await tique();

@@ -40,6 +40,25 @@ const MENSAGEM_POR_MOTIVO = {
 
 const som = (nome) => `sound:prestare/${nome}`;
 
+/**
+ * atendida/encerrada: novas tentativas se a API falhar (5xx, rede). Somam ~120 s: cobre o EB
+ * trocando de instância ou reiniciando sem perder o fim da chamada (R-deploy, 30/11).
+ */
+export const ESPERAS_EVENTO_MS = [500, 1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
+
+/** novaChamada falhou antes de chegar à API: 2ª tentativa depois disto, ainda dentro do toque. */
+export const ESPERA_NOVA_CHAMADA_MS = 1500;
+
+/**
+ * Só repete o novaChamada quando o pedido certamente não criou a chamada na API: erro de rede sem
+ * resposta (conexão recusada/derrubada) ou 502/503 do balanceador. Prazo estourado, 500 e 504 podem
+ * ter criado a chamada (repetir tocaria o morador duas vezes); 4xx e ok:false são resposta.
+ */
+function novaChamadaRepetivel(e) {
+  if (e?.status) return e.status === 502 || e.status === 503;
+  return e?.name !== 'TimeoutError' && e?.name !== 'AbortError';
+}
+
 const TEMPORIZADOR_REAL = {
   agendar: (fn, ms) => setTimeout(fn, ms),
   cancelar: (h) => clearTimeout(h),
@@ -84,6 +103,10 @@ export function criarServico({
   const canaisIa = new Map(); // canal -> aoCair: canais cujo dono é a prova/agente de IA
   const sessoesIa = new Set(); // agentes da portaria virtual com sessão aberta (ativasIa)
   const escutasAtivas = new Set(); // escutas do porteiro ocupando vaga (teto VOZ_ESCUTA_MAX)
+  // Drenagem (antes de reiniciar): recusa chamadas novas; as em curso terminam sozinhas.
+  let drenando = false;
+  // Contadores do batimento (zerados a cada leitura): IA lotada, escuta que não iniciou, escuta lotada.
+  const contadores = { iaLotada: 0, escutaErro: 0, escutaLotada: 0 };
 
   const esperar = (ms) => new Promise((r) => temporizador.agendar(r, ms));
 
@@ -186,6 +209,7 @@ export function criarServico({
     if (!confIa.ativa) recusa = 'desligada';
     else if (sessoesIa.size >= confIa.maxSessoes) recusa = 'lotada';
     if (recusa) {
+      if (recusa === 'lotada') contadores.iaLotada += 1;
       log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
       processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
       return;
@@ -246,6 +270,7 @@ export function criarServico({
     if (!confEscuta.ativa || c.escuta) return;
     if (escutasAtivas.size >= confEscuta.max) {
       log.warn(`[escuta] recusada: lotada (chamada ${c.id}; ${escutasAtivas.size}/${confEscuta.max})`);
+      contadores.escutaLotada += 1;
       // Como no caminho normal: o `atendida` (c.eventos) chega à API antes do fim da escuta.
       rastrear(c.eventos
         .then(() => api.escutaFim(c.id, 'lotada'))
@@ -257,6 +282,7 @@ export function criarServico({
       e = confEscuta.criarEscuta({ registrarCanal: registrarCanalIa });
     } catch (err) {
       log.warn(`[escuta] não foi criada (chamada ${c.id}): ${err.message}`);
+      contadores.escutaErro += 1;
       return;
     }
     c.escuta = e;
@@ -271,6 +297,7 @@ export function criarServico({
         log.warn(`[chamada ${c.id}] escuta não iniciou: ${err.message}`);
       }
       if (!r?.ok) {
+        if (r?.motivo !== 'recusada') contadores.escutaErro += 1; // recusada = a API não quis (não é erro)
         if (c.escuta === e) c.escuta = null;
         escutasAtivas.delete(e);
       }
@@ -466,9 +493,9 @@ export function criarServico({
     rastrear(c.eventos);
   }
 
-  // atendida/encerrada: até 3 novas tentativas (0,5 s, 1 s, 2 s) se a API falhar.
+  // atendida/encerrada: novas tentativas com backoff (ESPERAS_EVENTO_MS, ~120 s) se a API falhar.
   async function enviarComTentativas(id, ev) {
-    const esperas = [500, 1000, 2000];
+    const esperas = ESPERAS_EVENTO_MS;
     for (let i = 0; ; i += 1) {
       try {
         await api.evento(id, ev);
@@ -552,11 +579,22 @@ export function criarServico({
     const modeloProva = prova?.casa(conta, numero);
     if (modeloProva) return prova.atender(canal, modeloProva);
 
+    // Drenando para reiniciar: nada de chamada nova (a API nem é consultada).
+    if (drenando) return mensagemEDesligar(canal, 'servico-indisponivel');
+
     aguardando.add(canal);
     criandoFacial += 1;
     let r = null;
     try {
-      r = await api.novaChamada(conta, numero);
+      try {
+        r = await api.novaChamada(conta, numero);
+      } catch (e) {
+        if (!novaChamadaRepetivel(e)) throw e;
+        log.warn(`[servico] novaChamada ${conta}/${numero} falhou (${e.message}); nova tentativa em ${ESPERA_NOVA_CHAMADA_MS} ms`);
+        await esperar(ESPERA_NOVA_CHAMADA_MS);
+        if (mortos.has(canal)) throw new Error('o visitante desligou antes da 2ª tentativa', { cause: e });
+        r = await api.novaChamada(conta, numero);
+      }
     } catch (e) {
       log.warn(`[servico] novaChamada ${conta}/${numero} falhou: ${e.message}`);
     } finally {
@@ -616,7 +654,7 @@ export function criarServico({
     if (!claims) return desligar(canal);
 
     if (claims.papel === 'origem') {
-      if (chamadas.has(claims.cid)) return desligar(canal);
+      if (chamadas.has(claims.cid) || drenando) return desligar(canal);
       aguardando.add(canal);
       let dados = null;
       try {
@@ -789,6 +827,23 @@ export function criarServico({
     },
 
     ativas: () => chamadas.size,
+
+    /** Chamadas registradas + as que ainda esperam a API (a drenagem espera este número chegar a 0). */
+    emCurso: () => chamadas.size + aguardando.size,
+
+    /** Modo drenagem (antes de reiniciar): recusa chamadas novas; as em curso seguem até o fim. */
+    drenar() {
+      if (!drenando) log.info(`[voz] drenando: chamadas novas recusadas (${chamadas.size} em curso)`);
+      drenando = true;
+    },
+    drenando: () => drenando,
+
+    /** Contadores desde a última leitura (batimento por minuto): IA lotada, escuta com erro/lotada. */
+    lerContadores() {
+      const lidos = { ...contadores };
+      for (const k of Object.keys(contadores)) contadores[k] = 0;
+      return lidos;
+    },
 
     /** Conversas da portaria virtual abertas agora (teto VOZ_IA_MAX_SESSOES). */
     ativasIa: () => sessoesIa.size,

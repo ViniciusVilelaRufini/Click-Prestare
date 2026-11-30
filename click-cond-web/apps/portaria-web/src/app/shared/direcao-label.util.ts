@@ -1,3 +1,5 @@
+import { rotuloTipoPessoa } from './rotulos-pessoa.util';
+
 /**
  * Selo (badge) de um evento a partir do campo `direcao` retornado pela API
  * (dashboard e relatórios — ver apps/api/src/app/dashboard/dashboard.service.ts
@@ -24,6 +26,8 @@ export function direcaoLabel(direcao: string | undefined | null, tipo: string): 
     // Relatórios (Log de Eventos): acionamento manual do terminal e falha ao acionar.
     case 'manual': return 'Acionamento manual';
     case 'falha': return 'Falha';
+    case 'acionado_auto': return rotuloTipoPessoa('acionado_auto');
+    case 'falha_acionamento': return rotuloTipoPessoa('falha_acionamento');
     default: return tipo;
   }
 }

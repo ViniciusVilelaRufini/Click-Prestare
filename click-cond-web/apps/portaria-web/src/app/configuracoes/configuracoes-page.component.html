@@ -61,6 +61,15 @@
         </button>
       }
     }
+    @if (veSomInterfone()) {
+      <button
+        data-aba-som
+        (click)="currentTab.set('som')"
+        [class.on]="abaAtual() === 'som'"
+      >
+        Som do interfone
+      </button>
+    }
   </div>
 
   @if (abaAtual() === 'conta') {
@@ -304,6 +313,8 @@
     </div>
   } @else if (abaAtual() === 'interfone' && ehSindico() && interfoneContratado()) {
     <app-interfone-config />
+  } @else if (abaAtual() === 'som' && veSomInterfone()) {
+    <app-som-interfone-config />
   }
 
 </div>

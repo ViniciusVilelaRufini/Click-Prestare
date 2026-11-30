@@ -1,10 +1,12 @@
 import { Component, computed, inject, signal } from '@angular/core';
+import { diaSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpResponse } from '@angular/common/http';
 import { EventosPeriodo, RelatoriosApi } from './relatorios.service';
 import { direcaoLabel as direcaoLabelUtil } from '../shared/direcao-label.util';
+import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { mascararDocumentoRelatorio, mascararTelefoneRelatorio } from './mascara-relatorios.util';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
@@ -646,6 +648,10 @@ export class RelatoriosPageComponent {
    * dispositivo (relatorios.service.ts#getEventos, AuditLog "dispositivos")
    * têm selo próprio Offline/Online — não são entrada/saída de ninguém.
    */
+  rotuloPessoa(tipo: string | null | undefined): string {
+    return rotuloTipoPessoa(tipo);
+  }
+
   direcaoLabel(direcao: string | undefined, tipo: string): string {
     return direcaoLabelUtil(direcao, tipo);
   }
@@ -670,7 +676,7 @@ export class RelatoriosPageComponent {
         const a = document.createElement('a');
         a.href = url;
         const extension = formato;
-        const formattedDate = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-');
+        const formattedDate = diaSaoPaulo().split('-').reverse().join('-');
         a.download = `relatorio_${this.tipo()}_${formattedDate}.${extension}`;
         document.body.appendChild(a);
         a.click();

@@ -396,10 +396,7 @@
                       <p class="ps-ev-meta">
                         {{ formatarDataEvento(e.quando) }}
                         @if (e.detalhes.tipoPessoa) {
-                          · {{ e.detalhes.tipoPessoa === 'morador' ? 'Morador' :
-                               e.detalhes.tipoPessoa === 'visitante' ? 'Visitante' :
-                               e.detalhes.tipoPessoa === 'prestador' ? 'Prestador' :
-                               e.detalhes.tipoPessoa === 'funcionario' ? 'Funcionário' : e.detalhes.tipoPessoa }}
+                          · {{ rotuloPessoa(e.detalhes.tipoPessoa) }}
                         }
                       </p>
                     </div>

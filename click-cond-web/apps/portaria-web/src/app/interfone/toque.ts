@@ -1,6 +1,24 @@
 import { Injectable, signal } from '@angular/core';
 
-const EVENTOS_GESTO = ['pointerdown', 'keydown'] as const;
+/** Qualquer interação destrava o som (o toque na tela de um console touch também conta). */
+const EVENTOS_GESTO = ['pointerdown', 'keydown', 'touchstart'] as const;
+export const CHAVE_VOLUME_TOQUE = 'prestare_interfone_volume';
+export const CHAVE_SAIDA_TOQUE = 'prestare_interfone_saida';
+
+function lerLocal(chave: string): string | null {
+  try {
+    return localStorage.getItem(chave);
+  } catch {
+    return null;
+  }
+}
+function gravarLocal(chave: string, valor: string): void {
+  try {
+    localStorage.setItem(chave, valor);
+  } catch {
+    /* sem armazenamento: vale só nesta sessão */
+  }
+}
 
 /**
  * Toque da chamada no console: um WAV curto (public/assets/interfone/toque.wav, gerado por
@@ -15,6 +33,56 @@ const EVENTOS_GESTO = ['pointerdown', 'keydown'] as const;
 @Injectable({ providedIn: 'root' })
 export class ToqueInterfone {
   readonly bloqueado = signal(false);
+  /** Volume do toque (0 a 1), guardado neste navegador. */
+  readonly volume = signal(ToqueInterfone.volumeSalvo());
+  /** Saída de áudio escolhida ('' = padrão do sistema), guardada neste navegador. */
+  readonly saidaId = signal(lerLocal(CHAVE_SAIDA_TOQUE) ?? '');
+  private temporizadorTeste: ReturnType<typeof setTimeout> | null = null;
+
+  private static volumeSalvo(): number {
+    const v = Number(lerLocal(CHAVE_VOLUME_TOQUE));
+    return lerLocal(CHAVE_VOLUME_TOQUE) !== null && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+  }
+
+  /** O navegador deixa escolher a saída de áudio (setSinkId; Chrome/Edge). */
+  suportaSaida(): boolean {
+    return typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
+  }
+
+  definirVolume(v: number): void {
+    const n = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 1));
+    this.volume.set(n);
+    gravarLocal(CHAVE_VOLUME_TOQUE, String(n));
+    if (this.audio) this.audio.volume = n;
+  }
+
+  async definirSaida(id: string): Promise<void> {
+    this.saidaId.set(id);
+    gravarLocal(CHAVE_SAIDA_TOQUE, id);
+    await this.aplicarSaida();
+  }
+
+  private async aplicarSaida(): Promise<void> {
+    const a = this.audio as (HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }) | null;
+    if (!a || typeof a.setSinkId !== 'function') return;
+    try {
+      await a.setSinkId(this.saidaId());
+    } catch {
+      /* saída sumiu (fone desconectado): fica na padrão */
+    }
+  }
+
+  /** Toca o toque por ~2,5 s (botão "Testar som"); chamado dentro de um clique, então o navegador deixa. */
+  testar(): void {
+    const audio = this.elemento();
+    if (!audio) return;
+    if (this.temporizadorTeste) clearTimeout(this.temporizadorTeste);
+    this.tocar();
+    this.temporizadorTeste = setTimeout(() => {
+      this.temporizadorTeste = null;
+      this.parar();
+    }, 2500);
+  }
 
   private audio: HTMLAudioElement | null = null;
   /** Há chamada tocando agora (o que o store pediu), independentemente de o navegador ter deixado. */
@@ -105,6 +173,8 @@ export class ToqueInterfone {
     if (typeof Audio === 'undefined') return null;
     this.audio = new Audio('/assets/interfone/toque.wav');
     this.audio.loop = true;
+    this.audio.volume = this.volume();
+    if (this.saidaId()) void this.aplicarSaida();
     return this.audio;
   }
 
