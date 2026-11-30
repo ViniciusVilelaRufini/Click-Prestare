@@ -117,6 +117,10 @@ export class MoradoresPageComponent implements OnInit {
   }
 
   readonly selectedMorador = signal<Morador | null>(null);
+  /** Erros por campo do formulário (aparecem embaixo do campo, dentro do drawer). */
+  readonly erroNascimento = signal<string | null>(null);
+  readonly erroEmail = signal<string | null>(null);
+  readonly erroTelefone = signal<string | null>(null);
 
   // Painel de detalhes — atividade do morador (lazy-loaded ao abrir)
   readonly abaDetalhe = signal<AbaDetalhe>('geral');
@@ -612,8 +616,24 @@ export class MoradoresPageComponent implements OnInit {
     this.showForm = false;
     this.editingId = null;
     this.error.set(null);
+    this.limparErrosCampo();
+  }
+  private limparErrosCampo() {
+    this.erroNascimento.set(null);
+    this.erroEmail.set(null);
+    this.erroTelefone.set(null);
+  }
+  /** Data real (sem 31/02), não futura e com ano plausível; vazio não é erro aqui. */
+  dataNascimentoValida(iso: string): boolean {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || '');
+    if (!m) return false;
+    const [a, me, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const dt = new Date(a, me - 1, d);
+    if (dt.getFullYear() !== a || dt.getMonth() !== me - 1 || dt.getDate() !== d) return false;
+    return a >= 1900 && dt.getTime() <= Date.now();
   }
   async salvar() {
+    this.limparErrosCampo();
     if (!this.novo.nome?.trim() || !this.novo.id_apartamento) {
       this.error.set('Nome e apartamento são obrigatórios.');
       return;
@@ -622,14 +642,22 @@ export class MoradoresPageComponent implements OnInit {
       this.error.set('Escolha o tipo de vínculo (proprietário, inquilino ou dependente).');
       return;
     }
+    // Valida todos os campos de uma vez: a mensagem aparece junto de cada campo e o salvar não segue.
+    let invalido = false;
     if (this.novo.email && !validators.isEmail(this.novo.email)) {
-      this.error.set('E-mail inválido.');
-      return;
+      this.erroEmail.set('E-mail inválido.');
+      invalido = true;
     }
     if (this.novo.telefone && !validators.isPhone(this.novo.telefone)) {
-      this.error.set('Telefone inválido. Use o formato (11) 99999-9999.');
-      return;
+      this.erroTelefone.set('Telefone inválido. Use o formato (11) 99999-9999.');
+      invalido = true;
     }
+    const digitosData = (this.dataNascimentoMasked || '').replace(/\D/g, '');
+    if (digitosData.length === 8 && !this.dataNascimentoValida(this.formatarParaIso(this.dataNascimentoMasked))) {
+      this.erroNascimento.set('Data de nascimento inválida.');
+      invalido = true;
+    }
+    if (invalido) return;
     // CPF mascarado vindo da lista não é validado (nem enviado: payloadEdicaoMorador o tira).
     if (this.novo.documento && !this.novo.documento.includes('*') && !validators.isCpf(this.novo.documento)) {
       this.error.set('CPF inválido. Use o formato 000.000.000-00.');
@@ -924,8 +952,15 @@ export class MoradoresPageComponent implements OnInit {
 
   onDataNascimentoMaskedChange(valor: string) {
     const digits = (valor || '').replace(/\D/g, '');
+    this.erroNascimento.set(null);
     if (digits.length === 8) {
       const iso = this.formatarParaIso(valor);
+      // Data impossível (31/02) ou futura: não vira data do morador, então a regra de menor nem roda.
+      if (!this.dataNascimentoValida(iso)) {
+        this.novo.data_nascimento = '';
+        this.erroNascimento.set('Data de nascimento inválida.');
+        return;
+      }
       this.novo.data_nascimento = iso;
       // Só no cadastro novo: na edição o tipo do menor fica como está (inquilino de 17 anos segue inquilino).
       if (this.isMenorDeIdade(iso) && !this.editingId) {
@@ -954,6 +989,13 @@ export class MoradoresPageComponent implements OnInit {
 
   onNativeDateChange(isoValue: string) {
     if (isoValue) {
+      this.erroNascimento.set(null);
+      if (!this.dataNascimentoValida(isoValue)) {
+        this.novo.data_nascimento = '';
+        this.dataNascimentoMasked = this.formatarParaBr(isoValue);
+        this.erroNascimento.set('Data de nascimento inválida.');
+        return;
+      }
       this.novo.data_nascimento = isoValue;
       this.dataNascimentoMasked = this.formatarParaBr(isoValue);
       if (this.isMenorDeIdade(isoValue) && !this.editingId) {

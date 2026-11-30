@@ -219,6 +219,9 @@
                 [placeholder]="isMenorDeIdade(novo.data_nascimento) ? 'Não disponível para menores de 18 anos' : 'morador@email.com'"
                 class="w-full px-3 py-2 text-sm rounded-lg bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition shadow-2xs disabled:opacity-60 disabled:cursor-not-allowed"
               />
+            @if (erroEmail()) {
+                <span data-erro-email role="alert" class="text-[11px] text-[var(--signal-danger)] mt-1 block">{{ erroEmail() }}</span>
+              }
             </label>
 
             <!-- Telefone -->
@@ -232,6 +235,9 @@
                 placeholder="(11) 99999-9999"
                 class="w-full px-3 py-2 text-sm rounded-lg bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition shadow-2xs"
               />
+            @if (erroTelefone()) {
+                <span data-erro-telefone role="alert" class="text-[11px] text-[var(--signal-danger)] mt-1 block">{{ erroTelefone() }}</span>
+              }
             </label>
 
             <!-- Data de Nascimento (Validação LGPD / Cláusula 8.3) -->
@@ -284,6 +290,9 @@
               <span class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 block">
                 Digite a data com 8 números (dia, mês e ano).
               </span>
+              @if (erroNascimento()) {
+                <span data-erro-nascimento role="alert" class="text-[11px] text-[var(--signal-danger)] mt-1 block">{{ erroNascimento() }}</span>
+              }
             </label>
 
             @if (isMenorDeIdade(novo.data_nascimento)) {
@@ -662,7 +671,8 @@
     </div>
   }
 
-  @if (error()) {
+  <!-- Com o drawer aberto o erro aparece dentro dele, não na página atrás do scrim. -->
+  @if (error() && !showForm) {
     <div class="p-3 border border-[var(--line-200)] text-sm text-[var(--signal-danger)]">{{ error() }}</div>
   }
 
@@ -1411,11 +1421,11 @@
         </div>
 
         <div class="flex gap-2">
-          <select #aptoSelect [value]="selectedMorador()!.id_apartamento || 0"
+          <select #aptoSelect
             class="flex-1 px-3 py-2 text-xs rounded-xl bg-white dark:bg-graphite border border-slate-200 dark:border-white/10 text-slate-900 dark:text-white focus:outline-none focus:border-accent cursor-pointer">
             <option [value]="0">Selecionar Unidade...</option>
             @for (a of apartamentos(); track a.id) {
-              <option [value]="a.id">{{ a.apto | unidade: a.bloco }}</option>
+              <option [value]="a.id" [selected]="a.id === selectedMorador()!.id_apartamento">{{ a.apto | unidade: a.bloco }}</option>
             }
           </select>
           <button (click)="vincularApartamentoRapido(selectedMorador()!, +aptoSelect.value)"
