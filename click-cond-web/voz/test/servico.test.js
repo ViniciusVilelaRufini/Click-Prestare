@@ -524,6 +524,33 @@ test('teto de simultaneidade: a 6ª chamada com max 5 não cria escuta e manda e
   assert.deepEqual(escuta.iniciadas.map((o) => o.idChamada), [77, 78, 79, 80, 81]);
 });
 
+test('escuta lotada: o escutaFim(id, "lotada") só sai depois de o atendida da chamada chegar à API', async () => {
+  const api = apiPortaria();
+  const escuta = escutaFalsa({ max: 1 });
+  const m = montar({ api, escuta });
+  await porteiroAtende(m); // a 77 ocupa a única vaga
+  let soltar;
+  const trava = new Promise((r) => { soltar = r; });
+  const evento = api.evento;
+  const ordem = [];
+  api.evento = async (id, ev) => {
+    if (ev.evento === 'atendida') await trava;
+    ordem.push(ev.evento);
+    return evento(id, ev);
+  };
+  const escutaFim = api.escutaFim;
+  api.escutaFim = async (id, motivo) => { ordem.push(`escutaFim:${motivo}`); return escutaFim(id, motivo); };
+  m.ari.iniciar('fac2', ['facial', 'fac-12', '0']);
+  await m.servico.ocioso();
+  m.ari.iniciar('web2', ['entrar', token({ cid: 78, papel: 'portaria', uid: 3 })]);
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  assert.deepEqual(ordem, [], 'nada sai antes do atendida');
+  soltar();
+  await m.servico.ocioso();
+  assert.deepEqual(ordem, ['atendida', 'escutaFim:lotada']);
+  assert.equal(escuta.criadas, 1);
+});
+
 test('fim da chamada (origem desliga): escuta.parar("chamada") e a vaga volta', async () => {
   const api = apiPortaria();
   const escuta = escutaFalsa();

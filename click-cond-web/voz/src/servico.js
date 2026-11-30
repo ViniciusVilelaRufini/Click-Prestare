@@ -245,7 +245,8 @@ export function criarServico({
     if (!confEscuta.ativa || c.escuta) return;
     if (escutasAtivas.size >= confEscuta.max) {
       log.warn(`[escuta] recusada: lotada (chamada ${c.id}; ${escutasAtivas.size}/${confEscuta.max})`);
-      rastrear(Promise.resolve()
+      // Como no caminho normal: o `atendida` (c.eventos) chega à API antes do fim da escuta.
+      rastrear(c.eventos
         .then(() => api.escutaFim(c.id, 'lotada'))
         .catch((e) => log.warn(`[chamada ${c.id}] escuta lotada não chegou à API: ${e.message}`)));
       return;
