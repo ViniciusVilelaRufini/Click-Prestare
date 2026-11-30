@@ -81,4 +81,20 @@ describe('EncomendasPageComponent — retirada: sugestões e Esc', () => {
     esc();
     expect(tela.showForm).toBe(false);
   });
+
+  it('Esc com a lista de sugestões aberta fecha só ela; o modal de retirada fica', async () => {
+    const { f, tela } = montar();
+    tela.abrirRetirada(tela.encomendas()[0]);
+    f.detectChanges();
+    await f.whenStable();
+    const input = f.nativeElement.querySelector('#encomendas-page-quem-esta-retirando') as HTMLInputElement;
+    input.dispatchEvent(new Event('focus'));
+    const ev = new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true });
+    input.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+    expect(tela.retirandoEncomenda()).not.toBeNull();
+    // 2º Esc (lista já fechada) fecha o modal.
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true, bubbles: true }));
+    expect(tela.retirandoEncomenda()).toBeNull();
+  });
 });

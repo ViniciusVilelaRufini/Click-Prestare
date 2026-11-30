@@ -167,6 +167,15 @@ export class EncomendasPageComponent implements OnInit {
     }
   }
 
+  /** Lista de sugestões (datalist) provavelmente aberta: o Esc fecha só ela, não o modal da retirada. */
+  sugestoesAbertas = false;
+
+  aoEscRetirante(ev: Event) {
+    if (!this.sugestoesAbertas || !this.sugestoesRetirante().length) return;
+    this.sugestoesAbertas = false;
+    ev.preventDefault();
+  }
+
   retiranteNome = '';
   retiranteDocumento = '';
   retiranteParentesco = '';

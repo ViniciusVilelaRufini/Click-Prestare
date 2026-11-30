@@ -628,7 +628,7 @@
             <div>
               <label class="ps-label block mb-1.5" for="encomendas-page-quem-esta-retirando">Quem está retirando? *</label>
               <div class="ps-field">
-                <input id="encomendas-page-quem-esta-retirando" type="text" [(ngModel)]="retiranteNome" list="encomendas-retirantes-da-unidade" autocomplete="off" placeholder="Nome completo do morador ou pessoa autorizada" />
+                <input id="encomendas-page-quem-esta-retirando" type="text" [(ngModel)]="retiranteNome" list="encomendas-retirantes-da-unidade" autocomplete="off" (input)="sugestoesAbertas = true" (focus)="sugestoesAbertas = sugestoesRetirante().length > 0" (keydown.arrowdown)="sugestoesAbertas = true" (blur)="sugestoesAbertas = false" (keydown.escape)="aoEscRetirante($event)" placeholder="Nome completo do morador ou pessoa autorizada" />
                 <datalist id="encomendas-retirantes-da-unidade">
                   @for (n of sugestoesRetirante(); track n) {
                     <option [value]="n"></option>

@@ -63,4 +63,48 @@ describe('SeletorApartamentoComponent', () => {
     expect(input.getAttribute('aria-invalid')).toBe('true');
     expect(input.className).toContain('border-rose-500');
   });
+
+  const tecla = (el: Element, key: string) => {
+    const ev = new KeyboardEvent('keydown', { key, cancelable: true, bubbles: true });
+    el.dispatchEvent(ev);
+    return ev;
+  };
+
+  it('foco + Enter com a busca vazia não emite nada (nem com unidade já escolhida)', () => {
+    const { f, input, escolhidos } = montar(2);
+    input.dispatchEvent(new Event('focus'));
+    f.detectChanges();
+    tecla(input, 'Enter');
+    expect(escolhidos).toEqual([]);
+  });
+
+  it('setas movem o destaque, Enter escolhe o destacado e há aria-activedescendant/controls/listbox/option', () => {
+    const { f, input, escolhidos } = montar();
+    input.dispatchEvent(new Event('focus'));
+    f.detectChanges();
+    tecla(input, 'ArrowDown');
+    tecla(input, 'ArrowDown');
+    f.detectChanges();
+    const lista = f.nativeElement.querySelector('[role=listbox]') as HTMLElement;
+    expect(input.getAttribute('aria-controls')).toBe(lista.id);
+    const opcoes = Array.from(lista.querySelectorAll('[role=option]')) as HTMLElement[];
+    expect(input.getAttribute('aria-activedescendant')).toBe(opcoes[1].id);
+    expect(opcoes[1].getAttribute('aria-selected')).toBe('true');
+    // ↑ a partir do 2º item vai ao 1º; ↑ de novo dá a volta para o último (id 3).
+    tecla(input, 'ArrowUp');
+    tecla(input, 'ArrowUp');
+    f.detectChanges();
+    tecla(input, 'Enter');
+    expect(escolhidos).toEqual([3]);
+  });
+
+  it('mousedown no container da lista (barra de rolagem) é cancelado, para o campo não perder o foco', () => {
+    const { f, input } = montar();
+    input.dispatchEvent(new Event('focus'));
+    f.detectChanges();
+    const lista = f.nativeElement.querySelector('[role=listbox]') as HTMLElement;
+    const ev = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    lista.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(true);
+  });
 });
