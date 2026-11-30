@@ -11,7 +11,7 @@ export function criarClienteTranscribe(regiao) {
 }
 
 export function criarTranscritor({
-  cliente, log = console,
+  cliente, log = console, esperaFecharMs = ESPERA_FECHAR_MS,
   comando = (input) => new StartStreamTranscriptionCommand(input),
 }) {
   function abrir({ aoFinal, aoFim }) {
@@ -19,6 +19,8 @@ export function criarTranscritor({
     let resto = Buffer.alloc(0);
     let fechado = false;
     let terminou = false;
+    let descartados = 0;
+    const aborto = new AbortController();
     let acordar = null;
     const acordarGerador = () => { const a = acordar; acordar = null; a?.(); };
 
@@ -29,6 +31,7 @@ export function criarTranscritor({
       fechado = true;
       fila.length = 0;
       acordarGerador();
+      if (descartados) log.warn?.(`[transcribe] ${descartados} bloco(s) de áudio descartado(s) por fila cheia`);
       try { aoFim?.(info); } catch (e) { log.warn?.(`[transcribe] aoFim lançou: ${e?.name ?? 'erro'}`); }
     }
 
@@ -47,17 +50,19 @@ export function criarTranscritor({
       try {
         const resp = await cliente.send(comando({
           LanguageCode: 'pt-BR', MediaEncoding: 'pcm', MediaSampleRateHertz: 16000, AudioStream: audio(),
-        }));
+        }), { abortSignal: aborto.signal });
         for await (const ev of resp.TranscriptResultStream) {
           if (terminou) break;
           for (const r of ev?.TranscriptEvent?.Transcript?.Results ?? []) {
-            if (r.IsPartial) continue;
+            if (r.IsPartial !== false) continue;
             const texto = r.Alternatives?.[0]?.Transcript;
             if (!texto) continue;
             try { aoFinal?.(texto); } catch (e) { log.warn?.(`[transcribe] aoFinal lançou: ${e?.name ?? 'erro'}`); }
           }
         }
-        terminar({ motivo: 'normal' });
+        // o servidor encerrou sozinho com a escuta ainda aberta: não é fim normal
+        if (fechado) terminar({ motivo: 'normal' });
+        else terminar({ motivo: 'erro', erro: new Error('fim pelo servidor') });
       } catch (erro) {
         if (!terminou) log.warn?.(`[transcribe] stream falhou: ${erro?.name ?? 'erro'}`);
         terminar({ motivo: 'erro', erro });
@@ -72,16 +77,17 @@ export function criarTranscritor({
         while (resto.length >= BLOCO_BYTES) {
           fila.push(resto.subarray(0, BLOCO_BYTES));
           resto = resto.subarray(BLOCO_BYTES);
-          if (fila.length > FILA_MAX_BLOCOS) fila.shift();
+          if (fila.length > FILA_MAX_BLOCOS) { fila.shift(); descartados++; }
         }
         acordarGerador();
       },
       async fechar() {
         fechado = true;
         acordarGerador();
-        let h;
-        await Promise.race([leitura, new Promise((r) => { h = setTimeout(r, ESPERA_FECHAR_MS); h.unref?.(); })]);
+        let h; let expirou = false;
+        await Promise.race([leitura, new Promise((r) => { h = setTimeout(() => { expirou = true; r(); }, esperaFecharMs); h.unref?.(); })]);
         clearTimeout(h);
+        if (expirou) aborto.abort();
         terminar({ motivo: 'normal' });
       },
     };

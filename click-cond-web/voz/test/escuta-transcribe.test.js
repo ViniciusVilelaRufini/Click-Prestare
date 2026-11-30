@@ -9,8 +9,8 @@ function clienteFalso() {
   f.terminar = () => { f.fim = true; f.acordar?.(); };
   f.falhar = (e) => { f.erro = e; f.acordar?.(); };
   f.cliente = {
-    async send(cmd) {
-      f.input = cmd.input;
+    async send(cmd, opts) {
+      f.input = cmd.input; f.sinal = opts?.abortSignal;
       (async () => {
         for await (const ev of cmd.input.AudioStream) f.blocos.push(ev.AudioEvent.AudioChunk);
         f.audioFim = true;
@@ -30,12 +30,13 @@ function clienteFalso() {
   return f;
 }
 const tick = () => new Promise((r) => setImmediate(r));
+const evSemFlag = { TranscriptEvent: { Transcript: { Results: [{ Alternatives: [{ Transcript: 'x' }] }] } } };
 const evFinal = (t) => ({ TranscriptEvent: { Transcript: { Results: [{ IsPartial: false, Alternatives: [{ Transcript: t }] }] } } });
 const evParcial = (t) => ({ TranscriptEvent: { Transcript: { Results: [{ IsPartial: true, Alternatives: [{ Transcript: t }] }] } } });
-function montar() {
-  const f = clienteFalso();
+function montar(extra = {}, fabrica = clienteFalso) {
+  const f = fabrica();
   const logs = [];
-  const tr = criarTranscritor({ cliente: f.cliente, log: { warn: (m) => logs.push(m) }, comando: (input) => ({ input }) });
+  const tr = criarTranscritor({ cliente: f.cliente, log: { warn: (m) => logs.push(m) }, comando: (input) => ({ input }), ...extra });
   const finais = []; const fins = [];
   const sessao = tr.abrir({ aoFinal: (t) => finais.push(t), aoFim: (x) => fins.push(x) });
   return { f, sessao, finais, fins, logs };
@@ -93,4 +94,53 @@ test('fechar termina o AudioStream e resolve; aoFim({ motivo: "normal" })', asyn
   await sessao.fechar();
   assert.equal(f.audioFim, true);
   assert.deepEqual(fins, [{ motivo: 'normal' }]);
+});
+
+test('stream termina sozinho com a escuta aberta: aoFim com erro (fim pelo servidor)', async () => {
+  const { f, fins } = montar(); await tick();
+  f.terminar(); await tick(); await tick();
+  assert.equal(fins.length, 1);
+  assert.equal(fins[0].motivo, 'erro');
+  assert.equal(fins[0].erro.message, 'fim pelo servidor');
+});
+
+test('resultado sem IsPartial explícito false não é final', async () => {
+  const { f, finais } = montar(); await tick();
+  f.empurrar(evSemFlag); await tick();
+  assert.deepEqual(finais, []);
+});
+
+test('aoFinal que lança não derruba a leitura', async () => {
+  const f = clienteFalso();
+  const logs = []; const finais = [];
+  const tr = criarTranscritor({ cliente: f.cliente, log: { warn: (m) => logs.push(m) }, comando: (input) => ({ input }) });
+  tr.abrir({ aoFinal: (t) => { finais.push(t); if (t === 'um') throw new Error('x'); }, aoFim: () => {} });
+  await tick();
+  f.empurrar(evFinal('um')); f.empurrar(evFinal('dois')); await tick();
+  assert.deepEqual(finais, ['um', 'dois']);
+});
+
+test('fechar com stream que não termina: após o teto aborta o send e resolve', async () => {
+  const f = clienteFalso();
+  f.cliente.send = async (cmd, opts) => {
+    f.sinal = opts?.abortSignal;
+    (async () => { for await (const _ of cmd.input.AudioStream); })();
+    return { TranscriptResultStream: (async function* () { await new Promise(() => {}); })() };
+  };
+  const fins = [];
+  const tr = criarTranscritor({ cliente: f.cliente, log: { warn() {} }, comando: (input) => ({ input }), esperaFecharMs: 20 });
+  const s = tr.abrir({ aoFinal() {}, aoFim: (x) => fins.push(x) });
+  await tick();
+  await s.fechar();
+  assert.equal(f.sinal.aborted, true);
+  assert.deepEqual(fins, [{ motivo: 'normal' }]);
+});
+
+test('conta blocos descartados e loga só o número, uma vez', async () => {
+  const { sessao, logs } = montar();
+  for (let i = 0; i < FILA_MAX_BLOCOS + 5; i++) sessao.enviar(Buffer.alloc(BLOCO_BYTES));
+  await sessao.fechar();
+  const l = logs.filter((m) => m.includes('descartado'));
+  assert.equal(l.length, 1);
+  assert.match(l[0], /5 bloco/);
 });
