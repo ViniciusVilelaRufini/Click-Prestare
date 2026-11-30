@@ -133,7 +133,7 @@ describe('Console — login e sessão (rodada 3)', () => {
   });
 
   describe('M10 — Configurações para o porteiro', () => {
-    it('o porteiro vê só "Segurança e Perfil"', () => {
+    it('o porteiro vê só "Segurança e Perfil" e "Som do interfone" (sem as abas de administração)', () => {
       localStorage.setItem('portaria_token', 'tok');
       localStorage.setItem('portaria_info', JSON.stringify({ nome: 'P', turno: 'Diurno', id_condominio: 7 }));
       TestBed.configureTestingModule({
@@ -144,7 +144,7 @@ describe('Console — login e sessão (rodada 3)', () => {
       fixture.componentInstance.currentTab.set('terminais');
       fixture.detectChanges();
       const abas = Array.from(fixture.nativeElement.querySelectorAll('.ps-seg button')).map((b: any) => b.textContent.trim());
-      expect(abas).toEqual(['Segurança e Perfil']);
+      expect(abas).toEqual(['Segurança e Perfil', 'Som do interfone']);
       expect(fixture.componentInstance.abaAtual()).toBe('conta');
     });
 
