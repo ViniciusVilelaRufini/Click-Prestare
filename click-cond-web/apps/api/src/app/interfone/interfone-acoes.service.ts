@@ -88,7 +88,7 @@ const TIPOS_NA_PORTARIA: readonly string[] = ['facial_unidade', 'facial_portaria
 const TIPOS_COM_PORTAO: readonly string[] = ['facial_unidade', 'facial_portaria'];
 /**
  * Console liga para o facial (30/11): o porteiro chama o terminal do portão. Tem portão para abrir (o
- * do próprio facial), mas não tem cadastro, escuta nem pedido: só o `abrir`, com motivo obrigatório.
+ * do próprio facial), mas não tem cadastro, escuta nem pedido: só o `abrir` (sem motivo, como nas outras do porteiro).
  */
 const TIPO_PORTARIA_FACIAL = 'portaria_facial';
 
@@ -515,8 +515,7 @@ export class InterfoneAcoesService {
 
   /**
    * `motivo`: obrigatório para a central (400 `motivo_obrigatorio` / `motivo_invalido`, antes de
-   * qualquer consulta) e para o porteiro na ligação do console para o facial (portaria_facial, 400
-   * antes de acionar o portão); gravado na auditoria. Nas demais, morador e porteiro não mandam.
+   * qualquer consulta) e gravado na auditoria; morador e porteiro não mandam (nem na portaria_facial).
    */
   /**
    * `ctx`: o evento de acesso usa ele (o porteiro abrindo pelo cadastro: o visitante, com a marca da
@@ -540,10 +539,8 @@ export class InterfoneAcoesService {
     if (!c) return { ok: false, motivo: 'chamada_nao_encontrada' };
     await this.assertPodeVer(c, quem);
     if (quem.papel !== 'portaria') await this.assertModulo(c.id_condominio);
-    // Ligação do console para o facial: ninguém chamou a portaria, então o porteiro diz por que abriu
-    // (a mesma lista da central; 400 antes de qualquer acionamento, sem gastar abertura).
+    // Ligação do console para o facial: abre o portão do próprio facial, como nas outras do porteiro (sem motivo).
     const ligacaoParaFacial = c.tipo === TIPO_PORTARIA_FACIAL;
-    const motivoExigido = motivoCentral ?? (ligacaoParaFacial ? validarMotivoAbertura(motivo) : null);
     if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     if (c.atendida_por_tipo !== quem.papel || c.atendida_por_id !== quem.uid) {
       return { ok: false, motivo: 'atendida_por_outro' };
@@ -574,7 +571,7 @@ export class InterfoneAcoesService {
     const aberto = await this.abrirPortaoDaChamada(c, unidade, quem, {
       descricao,
       detalhes: {
-        ...(motivoExigido ? { motivo: motivoExigido } : {}),
+        ...(motivoCentral ? { motivo: motivoCentral } : {}),
         ...(extra?.detalhes ?? {}),
         ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
       },
@@ -1290,7 +1287,7 @@ export class InterfoneAcoesService {
   /**
    * Console: o porteiro liga para um facial do seu condomínio (portaria_facial). O serviço de voz
    * origina PJSIP/fac<id> quando o console entra como origem; o facial que atende fala com o porteiro
-   * (vídeo do facial) e o `abrir` do porteiro abre o portão dele, com motivo. Recusas: 404 (não existe),
+   * (vídeo do facial) e o `abrir` do porteiro abre o portão dele. Recusas: 404 (não existe),
    * 403 (outro condomínio), 409 `facial_sem_interfone` (desativado, interfone desligado ou sem conta
    * SIP) e 409 `facial_offline` (conta fora da central agora).
    */

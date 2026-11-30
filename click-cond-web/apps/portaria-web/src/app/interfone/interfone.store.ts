@@ -14,7 +14,6 @@ import {
   EstadoEscuta,
   EventoChamada,
   InterfoneApi,
-  MotivoAberturaPedido,
   RespostaCadastro,
   RespostaFoto,
   TipoChamada,
@@ -249,9 +248,6 @@ export class InterfoneStore {
     return !!c && temPortao(c.tipo) && this.estado() === 'em_chamada' && !this.abrindo();
   });
 
-  /** Ligação do console para o facial: ninguém chamou a portaria, então o Abrir portão pede o motivo. */
-  readonly precisaMotivo = computed(() => this.emChamada()?.tipo === 'portaria_facial');
-
   /** Por que este console não vai tocar agora (null = tudo certo). */
   readonly semChamadas = computed<string | null>(() => {
     if (!this.ativo()) return null;
@@ -418,7 +414,7 @@ export class InterfoneStore {
     }));
   }
 
-  /** Liga do console para o facial do portão: o porteiro fala com quem está lá, vendo o vídeo, e pode abrir (com motivo). */
+  /** Liga do console para o facial do portão: o porteiro fala com quem está lá, vendo o vídeo, e pode abrir o portão. */
   async ligarFacial(idFacial: number, nome: string): Promise<void> {
     await this.discar(() => this.api.ligarFacial(idFacial), 'Não foi possível ligar para o facial.', (id) => ({
       id,
@@ -476,18 +472,11 @@ export class InterfoneStore {
     this.atualizarToque();
   }
 
-  /** `motivo`: obrigatório na ligação para o facial (`precisaMotivo`); nas outras chamadas não vai. */
-  abrir(motivo?: MotivoAberturaPedido): void {
+  abrir(): void {
     const c = this.emChamada();
     if (!c || !this.podeAbrir()) return;
-    let pedido: MotivoAberturaPedido | undefined;
-    if (this.precisaMotivo()) {
-      const detalhe = motivo?.detalhe?.trim() ?? '';
-      if (!motivo?.codigo || (motivo.codigo === 'outro' && !detalhe)) return;
-      pedido = detalhe ? { codigo: motivo.codigo, detalhe } : { codigo: motivo.codigo };
-    }
     this.abrindo.set(true);
-    (pedido ? this.api.abrir(c.id, pedido) : this.api.abrir(c.id)).pipe(timeout(ESPERA_API_MS)).subscribe({
+    this.api.abrir(c.id).pipe(timeout(ESPERA_API_MS)).subscribe({
       next: (r) => {
         this.abrindo.set(false);
         this.mostrarAviso(r?.ok ? 'Portão aberto.' : mensagemDoAbrir(r?.motivo));

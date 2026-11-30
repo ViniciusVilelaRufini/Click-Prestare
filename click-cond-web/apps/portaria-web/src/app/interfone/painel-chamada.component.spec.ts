@@ -251,7 +251,7 @@ describe('PainelChamadaComponent', () => {
       await f.whenStable();
     }
 
-    it('chamando: título do facial, vídeo no painel e sem cadastro; atendeu: Abrir portão só com o motivo', async () => {
+    it('chamando: título do facial, vídeo no painel e sem cadastro; atendeu: Abrir portão sem motivo', async () => {
       const { fixture, el, botao } = render();
       await ligadoAoFacial(fixture);
       expect(el.textContent).toContain('Interfone · Ligando para o facial');
@@ -265,28 +265,15 @@ describe('PainelChamadaComponent', () => {
       await fixture.whenStable();
       const abrir = botao('ABRIR PORTÃO') as HTMLButtonElement;
       expect(abrir).not.toBeNull();
-      expect(abrir.disabled).toBe(true);
-      expect(el.querySelector('[data-teste="motivo-abrir"]')).not.toBeNull();
+      expect(abrir.disabled).toBe(false);
+      expect(el.querySelector('input[type="radio"]')).toBeNull();
       expect(botao('MUDO')).not.toBeNull();
       expect(botao('ENCERRAR')).not.toBeNull();
-
-      // "Outro" exige a descrição.
-      (el.querySelector('input[name="motivo-abrir-facial"][value="outro"]') as HTMLInputElement).click();
-      await fixture.whenStable();
-      expect(abrir.disabled).toBe(true);
-      const detalhe = el.querySelector('input[name="motivo-abrir-detalhe"]') as HTMLInputElement;
-      detalhe.value = 'Técnico do elevador';
-      detalhe.dispatchEvent(new Event('input'));
-      await fixture.whenStable();
-      expect(abrir.disabled).toBe(false);
-
-      (el.querySelector('input[name="motivo-abrir-facial"][value="entrega"]') as HTMLInputElement).click();
-      await fixture.whenStable();
       abrir.click();
-      expect(api.abrir).toHaveBeenCalledWith(82, { codigo: 'entrega' });
+      expect(api.abrir).toHaveBeenCalledWith(82);
     });
 
-    it('faixa recolhida: "Abrir portão…" expande para escolher o motivo (não abre direto)', async () => {
+    it('faixa recolhida: o facial chamado e Abrir portão direto', async () => {
       const { fixture, el, botao } = render(undefined, 1024);
       await ligadoAoFacial(fixture);
       sip.ultima!.atender();
@@ -295,26 +282,8 @@ describe('PainelChamadaComponent', () => {
       await fixture.whenStable();
       const barra = el.querySelector('[data-teste="faixa-recolhida"]') as HTMLElement;
       expect(barra.textContent).toContain('Facial principal');
-      botao('ABRIR PORTÃO…')!.click();
-      await fixture.whenStable();
-      expect(api.abrir).not.toHaveBeenCalled();
-      expect(el.querySelector('[data-teste="faixa-recolhida"]')).toBeNull();
-      expect(el.querySelector('[data-teste="motivo-abrir"]')).not.toBeNull();
-    });
-
-    it('a próxima ligação começa sem motivo escolhido', async () => {
-      const { fixture, el, botao } = render();
-      await ligadoAoFacial(fixture);
-      sip.ultima!.atender();
-      await fixture.whenStable();
-      (el.querySelector('input[name="motivo-abrir-facial"][value="entrega"]') as HTMLInputElement).click();
-      await fixture.whenStable();
-      botao('ENCERRAR')!.click();
-      await fixture.whenStable();
-      await store.ligarFacial(12, 'Facial principal');
-      sip.ultima!.atender();
-      await fixture.whenStable();
-      expect((botao('ABRIR PORTÃO') as HTMLButtonElement).disabled).toBe(true);
+      botao('ABRIR PORTÃO')!.click();
+      expect(api.abrir).toHaveBeenCalledWith(82);
     });
   });
 

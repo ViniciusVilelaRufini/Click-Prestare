@@ -198,17 +198,12 @@ describe('na conversa com o facial', () => {
     return d.id;
   }
 
-  it('o porteiro que ligou abre o portão do próprio facial; o motivo é obrigatório e vai para a auditoria', async () => {
+  it('o porteiro que ligou abre o portão do próprio facial sem motivo (como nas outras chamadas dele) e audita', async () => {
     const m = montar();
     const id = await atendida(m);
     expect(m.tabelas['interfone_Chamadas'][0]).toMatchObject({ estado: 'atendida', atendida_por_tipo: 'portaria', atendida_por_id: 3, atendida_por_nome: 'Carlos Porteiro' });
 
-    await expect(m.acoes.abrir(id, CARLOS)).rejects.toMatchObject({ status: 400, response: { motivo: 'motivo_obrigatorio' } });
-    await expect(m.acoes.abrir(id, CARLOS, { codigo: 'xyz' as any })).rejects.toMatchObject({ status: 400, response: { motivo: 'motivo_invalido' } });
-    await expect(m.acoes.abrir(id, CARLOS, { codigo: 'outro' })).rejects.toMatchObject({ status: 400, response: { motivo: 'motivo_obrigatorio' } });
-    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
-
-    await expect(m.acoes.abrir(id, CARLOS, { codigo: 'entrega' })).resolves.toEqual({ ok: true });
+    await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: 'Interfone portaria' });
     expect(m.tabelas['interfone_Chamadas'][0]).toMatchObject({ porta_aberta_por_nome: 'Carlos Porteiro', porta_aberta_como: 'agente' });
     expect(m.auditoria.registrar).toHaveBeenLastCalledWith(
@@ -218,17 +213,18 @@ describe('na conversa com o facial', () => {
         autor_tipo: 'funcionario_portaria',
         entidade_id: id,
         descricao: 'Portão "Portão social" aberto pela portaria na ligação do console para o facial',
-        detalhes: expect.objectContaining({ motivo: { codigo: 'entrega' }, papel: 'portaria', id_facial: 12 }),
+        detalhes: expect.objectContaining({ papel: 'portaria', id_facial: 12 }),
       }),
     );
+    expect((m.auditoria.registrar.mock.calls.at(-1) as any)[0].detalhes).not.toHaveProperty('motivo');
   });
 
   it('outro porteiro do prédio não abre; tocando ainda não abre', async () => {
     const m = montar();
     const d = await m.acoes.ligarFacial(CARLOS, 12);
-    await expect(m.acoes.abrir(d.id, CARLOS, { codigo: 'entrega' })).resolves.toMatchObject({ ok: false, motivo: 'chamada_nao_atendida' });
+    await expect(m.acoes.abrir(d.id, CARLOS)).resolves.toMatchObject({ ok: false, motivo: 'chamada_nao_atendida' });
     await m.nucleo.evento(d.id, { evento: 'atendida', papel: 'portaria', uid: 3 });
-    await expect(m.acoes.abrir(d.id, PAULO, { codigo: 'entrega' })).resolves.toMatchObject({ ok: false, motivo: 'atendida_por_outro' });
+    await expect(m.acoes.abrir(d.id, PAULO)).resolves.toMatchObject({ ok: false, motivo: 'atendida_por_outro' });
     expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
   });
 
@@ -237,7 +233,7 @@ describe('na conversa com o facial', () => {
     m.tabelas['facial_Devices'][0].interfone_dtmf = '#1';
     m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
     const id = await atendida(m);
-    await expect(m.acoes.abrir(id, CARLOS, { codigo: 'visitante_identificado' })).resolves.toEqual({ ok: true });
+    await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
     expect(m.voz.dtmf).toHaveBeenCalledWith(id, '#1');
   });
 
@@ -328,11 +324,9 @@ describe('rotas do porteiro', () => {
     expect(() => c.faciais(SINDICO)).toThrow(/porteiro/);
   });
 
-  it('abrir repassa o motivo do corpo (ligação para o facial); sem corpo, sem motivo', async () => {
+  it('abrir do porteiro não leva motivo (nem na ligação para o facial)', async () => {
     const { a, c } = controller();
-    await c.abrir(7, PORTEIRO, { motivo: { codigo: 'entrega' } });
-    expect(a.abrir).toHaveBeenCalledWith(7, QUEM, { codigo: 'entrega' });
-    await c.abrir(8, PORTEIRO, undefined as any);
-    expect(a.abrir).toHaveBeenLastCalledWith(8, QUEM, null);
+    await c.abrir(7, PORTEIRO);
+    expect(a.abrir).toHaveBeenCalledWith(7, QUEM);
   });
 });

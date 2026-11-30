@@ -10,7 +10,7 @@ import { API_BASE } from '../shared/api.config';
 
 /**
  * `facial_portaria`: o visitante discou a portaria no facial (portaria autônoma) — tem portão e vídeo, sem unidade.
- * `portaria_facial`: o porteiro ligou do console para o facial do portão — tem portão (abrir com motivo) e vídeo.
+ * `portaria_facial`: o porteiro ligou do console para o facial do portão — tem portão e vídeo.
  */
 export type TipoChamada = 'facial_unidade' | 'facial_portaria' | 'portaria_unidade' | 'unidade_portaria' | 'portaria_facial';
 /** `portaria`: a chamada nasceu na portaria (facial_portaria), não veio da unidade. */
@@ -86,22 +86,6 @@ export interface ResultadoAbrir {
   ok: boolean;
   motivo?: string;
 }
-
-/** Por que o porteiro abriu o portão na ligação para o facial (a mesma lista da central; vai para a auditoria). */
-export type MotivoAbertura = 'visitante_identificado' | 'entrega' | 'prestador' | 'morador_sem_acesso' | 'emergencia' | 'outro';
-export interface MotivoAberturaPedido {
-  codigo: MotivoAbertura;
-  /** Obrigatório com `outro`. */
-  detalhe?: string;
-}
-export const MOTIVOS_ABERTURA_PORTARIA: readonly { codigo: MotivoAbertura; rotulo: string }[] = [
-  { codigo: 'visitante_identificado', rotulo: 'Visitante identificado' },
-  { codigo: 'entrega', rotulo: 'Entrega' },
-  { codigo: 'prestador', rotulo: 'Prestador de serviço' },
-  { codigo: 'morador_sem_acesso', rotulo: 'Morador sem acesso' },
-  { codigo: 'emergencia', rotulo: 'Emergência' },
-  { codigo: 'outro', rotulo: 'Outro (descrever)' },
-];
 
 /** Facial que o console pode chamar (`GET /interfone/portaria/faciais`). `registrado`: conectado à central agora. */
 export interface FacialParaLigar {
@@ -279,9 +263,8 @@ export class InterfoneApi {
     return this.http.post<DadosEntrada>(`${this.base}/portaria/ligar`, { id_apartamento: idApartamento });
   }
 
-  /** `motivo`: só na ligação para o facial (portaria_facial), onde é obrigatório. */
-  abrir(id: number, motivo?: MotivoAberturaPedido): Observable<ResultadoAbrir> {
-    return this.http.post<ResultadoAbrir>(`${this.base}/portaria/chamadas/${id}/abrir`, motivo ? { motivo } : {});
+  abrir(id: number): Observable<ResultadoAbrir> {
+    return this.http.post<ResultadoAbrir>(`${this.base}/portaria/chamadas/${id}/abrir`, {});
   }
 
   /** Liga do console para um facial do condomínio (o porteiro fala com quem está no portão). */

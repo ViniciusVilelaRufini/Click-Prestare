@@ -609,29 +609,15 @@ describe('InterfoneStore', () => {
       expect(store.cadastro()).toBeNull();
     });
 
-    it('o facial atende: Abrir portão exige o motivo e o manda à API', async () => {
+    it('o facial atende: Abrir portão abre sem motivo, como nas outras chamadas do porteiro', async () => {
       await store.ligarFacial(12, 'Facial principal');
-      expect(store.precisaMotivo()).toBe(true);
+      expect(store.podeAbrir()).toBe(false);
       sip.ultima!.atender();
       expect(store.podeAbrir()).toBe(true);
       store.abrir();
-      expect(api.abrir).not.toHaveBeenCalled();
-      store.abrir({ codigo: 'outro' });
-      expect(api.abrir).not.toHaveBeenCalled();
-      store.abrir({ codigo: 'outro', detalhe: '  Técnico do elevador ' });
       await tique();
-      expect(api.abrir).toHaveBeenCalledWith(82, { codigo: 'outro', detalhe: 'Técnico do elevador' });
+      expect(api.abrir).toHaveBeenCalledWith(82);
       expect(store.aviso()).toBe('Portão aberto.');
-    });
-
-    it('chamada que chegou (facial_unidade) continua abrindo sem motivo', async () => {
-      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
-      await store.atender(41);
-      sip.ultima!.atender();
-      expect(store.precisaMotivo()).toBe(false);
-      store.abrir({ codigo: 'entrega' });
-      await tique();
-      expect(api.abrir).toHaveBeenCalledWith(41);
     });
 
     it('o facial não atendeu: "Ninguém atendeu."', async () => {

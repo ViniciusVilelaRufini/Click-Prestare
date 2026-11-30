@@ -12,7 +12,7 @@ import {
   viewChild,
 } from '@angular/core';
 import { Router } from '@angular/router';
-import { MOTIVOS_ABERTURA_PORTARIA, MotivoAbertura, temPortao } from './interfone.api';
+import { temPortao } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
 import { ChamadaConsole, InterfoneStore } from './interfone.store';
 import { NgTemplateOutlet } from '@angular/common';
@@ -101,14 +101,9 @@ const CLASSES_FAIXA =
             <p class="ps-cap tabular-nums">{{ situacao() }}</p>
           </div>
           @if (comPortao(c) && store.estado() === 'em_chamada') {
-            @if (store.precisaMotivo()) {
-              <!-- Ligação para o facial: o motivo é escolhido no painel aberto. -->
-              <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="alternarRecolhido()">Abrir portão…</button>
-            } @else {
-              <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
-                {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
-              </button>
-            }
+            <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
+              {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
+            </button>
           }
           <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
         </div>
@@ -136,29 +131,9 @@ const CLASSES_FAIXA =
           }
         </div>
         @if (!recolhida() && store.emChamada(); as c) {
-          @if (store.precisaMotivo() && store.estado() === 'em_chamada') {
-            <!-- Ligação do console para o facial: ninguém chamou a portaria, então o porteiro diz por que abre. -->
-            <div class="px-4 pt-3 space-y-2" data-teste="motivo-abrir">
-              <p id="titulo-motivo-abrir-facial" class="ps-label">Motivo para abrir (vai para a auditoria)</p>
-              <div class="grid gap-1.5 grid-cols-2" role="radiogroup" aria-labelledby="titulo-motivo-abrir-facial">
-                @for (m of motivos; track m.codigo) {
-                  <label class="opcao-motivo flex items-center gap-2 px-2.5 py-1.5 cursor-pointer text-xs" [class.on]="motivo() === m.codigo">
-                    <input type="radio" name="motivo-abrir-facial" [value]="m.codigo" [checked]="motivo() === m.codigo" (change)="motivo.set(m.codigo)" />
-                    {{ m.rotulo }}
-                  </label>
-                }
-              </div>
-              @if (motivo() === 'outro') {
-                <span class="ps-field">
-                  <input type="text" name="motivo-abrir-detalhe" maxlength="255" placeholder="Descreva o motivo" [value]="detalhe()"
-                    (input)="detalhe.set($any($event.target).value)" aria-label="Descreva o motivo da abertura" />
-                </span>
-              }
-            </div>
-          }
           <div class="flex flex-wrap gap-2 px-4 py-4">
             @if (comPortao(c) && store.estado() === 'em_chamada') {
-              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!podeAbrirAgora()" (click)="abrir()">
+              <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
                 {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
               </button>
             }
@@ -280,16 +255,6 @@ const CLASSES_FAIXA =
       </div>
     }
   `,
-  styles: [
-    `
-      .opcao-motivo {
-        border: 1px solid var(--line-100);
-      }
-      .opcao-motivo.on {
-        border-color: var(--ink);
-      }
-    `,
-  ],
 })
 export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly store = inject(InterfoneStore);
@@ -340,17 +305,6 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
   });
 
   readonly mostraVideo = computed(() => temPortao(this.store.emChamada()?.tipo));
-
-  /** Ligação para o facial: motivo do Abrir portão (zerado a cada chamada). */
-  readonly motivos = MOTIVOS_ABERTURA_PORTARIA;
-  readonly motivo = signal<MotivoAbertura | null>(null);
-  readonly detalhe = signal('');
-  readonly podeAbrirAgora = computed(() => {
-    if (!this.store.podeAbrir()) return false;
-    if (!this.store.precisaMotivo()) return true;
-    const m = this.motivo();
-    return !!m && (m !== 'outro' || !!this.detalhe().trim());
-  });
 
   /** A foto do visitante cobre o vídeo até a conversa começar. */
   readonly fotoEnquantoConecta = computed(() => {
@@ -406,14 +360,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
       const largura = this.colunaAberta() ? `${LARGURA_COLUNA_PAINEL_PX}px` : '0px';
       document.documentElement.style.setProperty(VAR_COLUNA, largura);
     });
-    // A próxima ligação começa expandida e sem motivo escolhido.
-    effect(() => {
-      this.store.emChamada()?.id;
-      untracked(() => {
-        this.motivo.set(null);
-        this.detalhe.set('');
-      });
-    });
+    // A próxima ligação começa expandida.
     effect(() => {
       if (!this.store.emChamada()) untracked(() => this.recolhido.set(false));
     });
@@ -421,14 +368,6 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
 
   alternarRecolhido(): void {
     this.recolhido.update((r) => !r);
-  }
-
-  /** Abrir portão: na ligação para o facial vai com o motivo escolhido. */
-  abrir(): void {
-    if (!this.podeAbrirAgora()) return;
-    const m = this.motivo();
-    if (this.store.precisaMotivo() && m) this.store.abrir(m === 'outro' ? { codigo: m, detalhe: this.detalhe() } : { codigo: m });
-    else this.store.abrir();
   }
 
   motivoDe(c: ChamadaConsole): string {
