@@ -219,6 +219,8 @@ describe('VisitantesService.detalhes — histórico pelo espaço de id certo (Ta
     await svc.detalhes(900, payload);
     const where = prisma.acessos_Facial.findMany.mock.calls[0][0].where;
     expect(where.id_condominio).toBe(1);
-    expect(where.tipo_pessoa).toEqual({ in: ['visitante', 'prestador', 'entregador'] });
+    // Desde as colunas tipadas, o filtro de tipo vale para o ramo das linhas antigas (sem coluna).
+    const legado = where.OR.find((c: any) => c.id_pessoa_ref === null && c.id_visita === null);
+    expect(legado.tipo_pessoa).toEqual({ in: ['visitante', 'prestador', 'entregador'] });
   });
 });

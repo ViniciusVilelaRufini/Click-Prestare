@@ -52,7 +52,7 @@ describe('Ficha do visitante — entradas pelo interfone', () => {
     ]);
     const r: any = await svc.detalhes(300, { id_condominio: 1 } as any);
     const where = prisma.acessos_Facial.findMany.mock.calls[0][0].where;
-    expect(where.tipo_pessoa).toEqual({ in: ['visitante', 'prestador', 'entregador'] });
+    expect(JSON.stringify(where)).toContain('"tipo_pessoa":{"in":["visitante","prestador","entregador"]}');
     const entradasHoje = r.timeline.filter((t: any) => t.evento === 'entrada' && Math.abs(new Date(t.timestamp).getTime() - entrada.getTime()) < 60_000);
     expect(entradasHoje).toHaveLength(1);
     expect(entradasHoje[0].metodoLabel).toBe('Morador');

@@ -220,21 +220,34 @@ export class GuaritaEventosService {
     }
     const sigla = SIGLA_TIPO[e.receptorTipo] ?? `R${e.receptorTipo}`;
     const nomeDispositivo = String(portao?.nome ?? `${device.nome} · ${sigla} ${can}`).slice(0, 100);
-    const criado = await this.prisma.acessos_Facial.create({
-      data: {
-        id_condominio: device.id_condominio,
-        id_device: device.id,
-        tipo_dispositivo: 'guarita',
-        nome_dispositivo: nomeDispositivo,
-        face_id: `G${e.receptorTipo}-${e.serialHex}`,
-        tipo_pessoa: morador ? 'morador' : 'desconhecido',
-        id_pessoa: morador?.id ?? null,
-        nome_pessoa: morador?.nome ?? `Não identificado · unidade ${e.unidade} bloco ${e.bloco}`,
-        evento,
-        confianca: null,
-        timestamp: ocorrido,
-      },
-    });
+    const dados = {
+      id_condominio: device.id_condominio,
+      id_device: device.id,
+      tipo_dispositivo: 'guarita',
+      nome_dispositivo: nomeDispositivo,
+      face_id: `G${e.receptorTipo}-${e.serialHex}`,
+      tipo_pessoa: morador ? 'morador' : 'desconhecido',
+      id_pessoa: morador?.id ?? null,
+      nome_pessoa: morador?.nome ?? `Não identificado · unidade ${e.unidade} bloco ${e.bloco}`,
+      evento,
+      confianca: null,
+      timestamp: ocorrido,
+    };
+    let criado: { id?: number } | null;
+    try {
+      criado = await this.prisma.acessos_Facial.create({
+        data: { ...dados, origem: 'guarita', id_morador: morador?.id ?? null },
+      });
+    } catch (err: any) {
+      // FK de id_morador: o morador foi apagado entre a leitura e a gravação. O evento nunca deixa
+      // de ser registrado — regrava só com a origem (mesmo critério do facial). Erro em id_device
+      // falha de novo e propaga.
+      if (err?.code !== 'P2003' || !morador) throw err;
+      this.logger.warn(
+        `Guarita ${device.id}: morador ${morador.id} apagado no meio do caminho (${err?.meta?.field_name ?? 'FK'}) — evento regravado sem os ids tipados`,
+      );
+      criado = await this.prisma.acessos_Facial.create({ data: { ...dados, origem: 'guarita' } });
+    }
     return criado?.id ?? null;
   }
 

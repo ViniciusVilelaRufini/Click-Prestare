@@ -12,8 +12,13 @@ import { formatarApto } from '../common/formatar-apto.util';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
-import { origemDoAcesso } from '../common/origem-acesso.util';
-import { ehAberturaPeloInterfone, eventoEhDaPessoa, mesmoDonoDoEvento } from '../common/acesso-facial-espaco-id.util';
+import { origemEfetiva } from '../common/evento-acesso.util';
+import {
+  ehAberturaPeloInterfone,
+  eventoEhDaPessoa,
+  idDoEventoEhDaVisita,
+  mesmoDonoDoEvento,
+} from '../common/acesso-facial-espaco-id.util';
 import {
   ABERTURA_DIRETA_ANTES_MS,
   ABERTURA_DIRETA_DEPOIS_MS,
@@ -389,7 +394,7 @@ export class DashboardService {
           evento: { in: [...EVENTOS_DE_ENTRADA] },
           timestamp: { gte: oitoDiasAtras },
         },
-        select: { id_pessoa: true, evento: true, face_id: true, timestamp: true },
+        select: { id_pessoa: true, id_pessoa_ref: true, evento: true, face_id: true, timestamp: true },
       }),
     ]);
     const entradasDeVisitantes = passagensDeEntradaDeVisitantes(
@@ -432,9 +437,14 @@ export class DashboardService {
       // Arredonda timestamp pra janelas de 15s para gerar chave estável
       const bucket = Math.floor(a.timestamp.getTime() / DEDUP_WINDOW_MS);
       const ev = eventoComoEntrada(a.evento);
-      facialKeys.add(`${a.id_pessoa}:${ev}:${bucket}`);
-      facialKeys.add(`${a.id_pessoa}:${ev}:${bucket - 1}`);
-      facialKeys.add(`${a.id_pessoa}:${ev}:${bucket + 1}`);
+      // Colunas tipadas (a visita exata e a Pessoa) além do `id_pessoa` legado, que segue gravado.
+      const ids = new Set([a.id_pessoa, (a as any).id_visita, (a as any).id_pessoa_ref, (a as any).id_visitante]);
+      for (const id of ids) {
+        if (id == null) continue;
+        facialKeys.add(`${id}:${ev}:${bucket}`);
+        facialKeys.add(`${id}:${ev}:${bucket - 1}`);
+        facialKeys.add(`${id}:${ev}:${bucket + 1}`);
+      }
     }
 
     // `Acessos_Facial.id_pessoa` não tem espaço único no caminho migrado
@@ -470,14 +480,30 @@ export class DashboardService {
       ...ultSaidasVisitantes.map((v: any) => v.pessoa?.id).filter((id: any): id is number => id != null),
     ];
     const uniqueVisitanteIds = Array.from(new Set(visitanteIds));
+    // Histórico: a coluna tipada da Pessoa (ou do Visitante legado) primeiro; o `id_pessoa` só para as
+    // linhas antigas, com a coluna NULL.
+    const migrado = pessoasMigrationEnabled(this.prisma);
+    const idsPessoaHist = Array.from(new Set(
+      [...ultEntradasVisitantes, ...ultSaidasVisitantes].map((v: any) => v.pessoa?.id).filter((id: any): id is number => id != null),
+    ));
+    const idsVisitaHist = Array.from(new Set([...ultEntradasVisitantes, ...ultSaidasVisitantes].map((v: any) => v.id as number)));
 
     const [todosAcessosFaciaisDosVisitantes, devicesInfo] = await Promise.all([
       uniqueVisitanteIds.length > 0
         ? this.prisma.acessos_Facial.findMany({
             where: {
               id_condominio: idCondominio,
-              tipo_pessoa: 'visitante',
-              id_pessoa: { in: uniqueVisitanteIds },
+              OR: [
+                ...(idsPessoaHist.length > 0 ? [{ id_pessoa_ref: { in: idsPessoaHist } }] : []),
+                ...(migrado ? [{ id_visita: { in: idsVisitaHist } }] : [{ id_visitante: { in: idsVisitaHist } }]),
+                {
+                  id_pessoa_ref: null,
+                  id_visita: null,
+                  id_visitante: null,
+                  tipo_pessoa: 'visitante',
+                  id_pessoa: { in: uniqueVisitanteIds },
+                },
+              ],
             },
             orderBy: { timestamp: 'asc' },
           })
@@ -490,15 +516,17 @@ export class DashboardService {
 
     const deviceById = new Map(devicesInfo.map((d) => [d.id, d.nome]));
 
-    // Agrupa acessos faciais por visitante (chave = o id que o próprio
-    // evento carrega, seja qual for o espaço).
+    // Agrupa acessos faciais por dono, com o espaço na chave (`p:` Pessoa, `v:` Visita, `t:`
+    // Visitante legado): as colunas tipadas dizem o espaço; a linha antiga (sem coluna) o deduz do
+    // próprio evento (chavesDoDonoDoEvento). Um mesmo número em espaços diferentes nunca se mistura.
     type AcessoFacialRow = typeof todosAcessosFaciaisDosVisitantes[number];
-    const facialPorVisitante = new Map<number, AcessoFacialRow[]>();
+    const facialPorVisitante = new Map<string, AcessoFacialRow[]>();
     for (const a of todosAcessosFaciaisDosVisitantes) {
-      if (a.id_pessoa === null) continue;
-      const list = facialPorVisitante.get(a.id_pessoa) ?? [];
-      list.push(a);
-      facialPorVisitante.set(a.id_pessoa, list);
+      for (const chave of chavesDoDonoDoEvento(a, migrado)) {
+        const list = facialPorVisitante.get(chave) ?? [];
+        list.push(a);
+        facialPorVisitante.set(chave, list);
+      }
     }
 
     // Busca os acessos faciais de um visitante considerando os dois
@@ -511,17 +539,18 @@ export class DashboardService {
     // Com a Pessoa conhecida, só fica o evento cujo id bate no espaço em que
     // ele foi gravado (acesso-facial-espaco-id.util): sem isso o histórico do
     // card mostrava passagens de terceiros.
+    // Colunas tipadas: a chave já é a do espaço certo. Linha antiga: o critério de sempre.
     const getFaciaisDoVisitante = (idVisita: number, idPessoaAlt?: number): AcessoFacialRow[] => {
-      const porVisita = facialPorVisitante.get(idVisita) ?? [];
+      const porVisita = facialPorVisitante.get(`${migrado ? 'v' : 't'}:${idVisita}`) ?? [];
       if (idPessoaAlt == null) return porVisita;
-      const porPessoa = idPessoaAlt === idVisita ? [] : facialPorVisitante.get(idPessoaAlt) ?? [];
+      const porPessoa = facialPorVisitante.get(`p:${idPessoaAlt}`) ?? [];
       const daVisita = new Set([idVisita]);
       const vistos = new Set<number>();
       const combinados: AcessoFacialRow[] = [];
       for (const a of [...porVisita, ...porPessoa]) {
         if (vistos.has(a.id)) continue;
         vistos.add(a.id);
-        if (!eventoEhDaPessoa(a, idPessoaAlt, daVisita)) continue;
+        if (!eventoTipado(a) && !eventoEhDaPessoa(a, idPessoaAlt, daVisita)) continue;
         combinados.push(a);
       }
       return combinados;
@@ -724,24 +753,23 @@ export class DashboardService {
     // Mapear Acessos faciais (terminal facial)
     // Pra cada acesso, busca a foto e o apto da pessoa (morador ou visitante)
     if (ultAcessosFacial.length > 0) {
+      // Pessoa do evento: a coluna tipada primeiro (id_morador → moradores, inclusive `funcionario`;
+      // id_prestador → prestadores; visita/Pessoa/Visitante → mapa de visitantes); linha antiga (colunas
+      // NULL) segue por `tipo_pessoa` + `id_pessoa`.
       const idsMorador = ultAcessosFacial
-        .filter((a) => a.tipo_pessoa === 'morador')
-        .map((a) => a.id_pessoa)
+        .map((a) => alvoMorador(a))
         .filter((id): id is number => id !== null);
-      const eventosVisitante = ultAcessosFacial.filter(
-        (a) => (a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') && a.id_pessoa !== null,
-      );
-      const idsVisitante = eventosVisitante.map((a) => a.id_pessoa as number);
+      const eventosVisitante = ultAcessosFacial.filter((a) => alvoVisitante(a) !== null);
+      const idsVisitante = eventosVisitante.map((a) => alvoVisitante(a) as number);
       const idsFuncionario = ultAcessosFacial
-        .filter((a) => a.tipo_pessoa === 'funcionario')
-        .map((a) => a.id_pessoa)
+        .map((a) => alvoPrestador(a))
         .filter((id): id is number => id !== null);
 
       // Abertura pelo pedido do interfone (face_id `interfone:pedido:<id>`): quem autorizou.
       const idsPedido = Array.from(
         new Set(
           ultAcessosFacial
-            .map((a) => origemDoAcesso((a as any).face_id))
+            .map((a) => origemEfetiva(a))
             .flatMap((o) => (o?.tipo === 'pedido_interfone' ? [o.idPedido] : [])),
         ),
       );
@@ -750,9 +778,14 @@ export class DashboardService {
       const idsChamadaPortaria = Array.from(
         new Set(
           ultAcessosFacial
-            .map((a) => origemDoAcesso((a as any).face_id))
+            .map((a) => origemEfetiva(a))
             // E pelo cadastro do morador no app (`interfone:morador:<idChamada>`): o morador que atendeu.
-            .flatMap((o) => (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone' ? [o.idChamada] : [])),
+            // Abertura direta com `id_chamada`: a chamada exata (a foto do card), sem janela de tempo.
+            .flatMap((o) =>
+              o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone' || (o?.tipo === 'interfone' && o.idChamada != null)
+                ? [o.idChamada as number]
+                : [],
+            ),
         ),
       );
       type ChamadaPortaria = { id: number; atendida_por_nome: string | null; porta_aberta_por_nome: string | null; foto?: string | null };
@@ -767,7 +800,10 @@ export class DashboardService {
 
       // Abertura direta pelo interfone (marca `interfone`, sem id): a chamada é a do mesmo facial
       // aberta naquele instante (ver chamadaDaAberturaDireta), só para a foto do card.
-      const abertosDireto = ultAcessosFacial.filter((a) => origemDoAcesso((a as any).face_id)?.tipo === 'interfone');
+      const abertosDireto = ultAcessosFacial.filter((a) => {
+        const o = origemEfetiva(a);
+        return o?.tipo === 'interfone' && o.idChamada == null;
+      });
       const tempos = abertosDireto.map((a) => a.timestamp.getTime());
 
       const [moradoresInfo, visitanteDoEvento, funcionariosInfo, pedidosInfo, chamadasPortariaInfo, chamadasDiretoInfo] = await Promise.all([
@@ -801,9 +837,12 @@ export class DashboardService {
                   apartamento: { select: { bloco: true, apto: true } },
                 },
               }).then((rows) => {
-                // Legado: tudo é id de Visitantes (sem tipo_pessoa no cadastro).
+                // Legado: tudo é id de Visitantes (sem tipo_pessoa no cadastro); `id_visitante` primeiro.
                 const porId = new Map<number, InfoVisitanteDoEvento>(rows.map((v) => [v.id, { ...v, tipo_pessoa: null }]));
-                return (a: EventoComIdPolimorfico) => (a.id_pessoa == null ? undefined : porId.get(a.id_pessoa));
+                return (a: EventoComIdPolimorfico) => {
+                  const id = alvoVisitante(a);
+                  return id == null ? undefined : porId.get(id);
+                };
               })
             : Promise.resolve((_a: EventoComIdPolimorfico): InfoVisitanteDoEvento | undefined => undefined),
         idsFuncionario.length > 0
@@ -861,7 +900,7 @@ export class DashboardService {
       const moradorById = new Map(moradoresInfo.map((m) => [m.id, m]));
       const pedidoById = new Map<number, PedidoInfo>((pedidosInfo as PedidoInfo[]).map((p) => [p.id, p]));
       // A foto que o facial tirou na chamada que abriu o portão (o recorte aprovado, se houver).
-      const fotoDaAbertura = (a: (typeof ultAcessosFacial)[number], origem: ReturnType<typeof origemDoAcesso>): string | null => {
+      const fotoDaAbertura = (a: (typeof ultAcessosFacial)[number], origem: ReturnType<typeof origemEfetiva>): string | null => {
         switch (origem?.tipo) {
           case 'portaria_interfone':
           case 'morador_interfone':
@@ -871,6 +910,7 @@ export class DashboardService {
             return p ? fotoDaChamada(p.chamada?.foto, p.foto) : null;
           }
           case 'interfone':
+            if (origem.idChamada != null) return fotoPorChamada.get(origem.idChamada) ?? null;
             return fotoDaChamada(chamadaDaAberturaDireta(a, chamadasDiretoInfo as ChamadaAbertaDireto[])?.foto);
           default:
             return null;
@@ -892,7 +932,7 @@ export class DashboardService {
         const dispLabel = labelDispositivo(a.tipo_dispositivo);          // ex.: "catraca"
         const dispMetodoLabel = labelMetodoDispositivo(a.tipo_dispositivo); // ex.: "Catraca Eletrônica"
         // Abertura sem reconhecimento (pedido/chamada do interfone, QR/PIN, passe de entrega).
-        const origem = origemDoAcesso((a as any).face_id);
+        const origem = origemEfetiva(a);
         const pedido = origem?.tipo === 'pedido_interfone' ? pedidoById.get(origem.idPedido) ?? null : null;
         // "Liberado por" o morador só quando o portão abriu (revisão I1).
         const autorDoPedido = pedido && !naoAbriu(a.evento) ? autorizadoPorDoPedido(pedido) : null;
@@ -909,13 +949,16 @@ export class DashboardService {
         let documento: string | undefined;
         let tipoPessoaAtual = a.tipo_pessoa;
 
-        if (a.tipo_pessoa === 'morador' && a.id_pessoa !== null) {
-          const m = moradorById.get(a.id_pessoa);
+        const idMor = alvoMorador(a);
+        const idVis = alvoVisitante(a);
+        const idPre = alvoPrestador(a);
+        if (idMor !== null) {
+          const m = moradorById.get(idMor);
           foto = m?.foto_pessoa ?? m?.user?.photo ?? undefined;
           if (m?.bloco || m?.apartamento) {
             aptoStr = formatarApto(m?.apartamento, m?.bloco);
           }
-        } else if ((a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') && a.id_pessoa !== null) {
+        } else if (idVis !== null) {
           const v = visitanteDoEvento(a);
           foto = v?.foto_pessoa ?? undefined;
           documento = documentoDoCard(v?.doc_identificacao);
@@ -925,8 +968,8 @@ export class DashboardService {
           if (v?.apartamento) {
             aptoStr = formatarApto(v.apartamento.apto, v.apartamento.bloco);
           }
-        } else if (a.tipo_pessoa === 'funcionario' && a.id_pessoa !== null) {
-          const f = funcionarioById.get(a.id_pessoa);
+        } else if (idPre !== null) {
+          const f = funcionarioById.get(idPre);
           foto = f?.foto_pessoa ?? undefined;
           if (f?.apartamento) {
             aptoStr = formatarApto(f.apartamento.apto, f.apartamento.bloco);
@@ -941,20 +984,26 @@ export class DashboardService {
         let historicoAcessos:
           | DashboardSummary['ultimosEventos'][number]['detalhes']['historicoAcessos']
           | undefined;
-        if ((a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') && a.id_pessoa !== null) {
+        if (idVis !== null) {
           const v = visitanteDoEvento(a);
           if (v) {
             // Para usar buildHistoricoAcessos precisamos das datas do visitante;
             // visitanteInfo aqui não tem data_entrada/data_saida — vamos buscar
             // direto dos acessos faciais agrupados
-            // Task 20: o mesmo número pode ser a Visita de um e a Pessoa de
-            // outro — no caminho migrado, só os eventos gravados no MESMO
-            // espaço de id deste (acesso-facial-espaco-id.util) são da pessoa
-            // do card.
-            const migrado = pessoasMigrationEnabled(this.prisma);
-            const acessosV = (facialPorVisitante.get(a.id_pessoa) ?? []).filter(
-              (row) => !migrado || mesmoDonoDoEvento(a, row),
-            );
+            // Os eventos do mesmo dono, pela chave com o espaço (coluna tipada ou, na linha
+            // antiga, o espaço em que o evento gravou o id). Task 20: entre duas linhas antigas,
+            // só as do MESMO espaço e rosto (mesmoDonoDoEvento) — o mesmo número pode ser a
+            // Visita de um e a Pessoa de outro.
+            const vistos = new Set<number>();
+            const acessosV: AcessoFacialRow[] = [];
+            for (const chave of chavesDoDonoDoEvento(a, migrado)) {
+              for (const row of facialPorVisitante.get(chave) ?? []) {
+                if (vistos.has(row.id)) continue;
+                vistos.add(row.id);
+                if (migrado && !eventoTipado(a) && !eventoTipado(row) && !mesmoDonoDoEvento(a, row)) continue;
+                acessosV.push(row);
+              }
+            }
             historicoAcessos = acessosV
               .map((row) => ({
                 evento: eventoDoHistorico(row.evento),
@@ -1082,7 +1131,7 @@ const JANELA_PASSAGEM_MS = 120 * 1000;
  *    saída), e na entrada a passagem já está no evento 'entrada' do leitor.
  */
 export function passagensDeEntradaDeVisitantes(
-  acessos: { id_pessoa: number | null; evento: string; face_id?: string | null; timestamp: Date }[],
+  acessos: { id_pessoa: number | null; id_pessoa_ref?: number | null; evento: string; face_id?: string | null; timestamp: Date }[],
   visitas: { id: number; id_pessoa?: number | null; data_entrada: Date | null }[],
   migrado: boolean,
 ): Date[] {
@@ -1100,6 +1149,12 @@ export function passagensDeEntradaDeVisitantes(
     instantesPorChave.set(chave, lista);
   };
   for (const a of acessos) {
+    // Coluna tipada da Pessoa (eventos-origem-pessoa): a chave sem adivinhar o espaço do `id_pessoa`.
+    const ref = migrado ? a.id_pessoa_ref : null;
+    if (ref != null && (a.evento === 'entrada' || (a.evento === 'acionado_auto' && ehAberturaPeloInterfone(a.face_id)))) {
+      anotar(`p:${ref}`, a.timestamp);
+      continue;
+    }
     if (a.id_pessoa == null) continue;
     if (a.evento === 'entrada') {
       anotar(chaveDaVisita(a.id_pessoa), a.timestamp);
@@ -1148,6 +1203,62 @@ export function entradasPorHora(datas: (Date | null)[], agora: Date): number[] {
     if (d && formatarDataHoraBrasilia(d).slice(0, 10) === hoje) horas[horaBrasilia(new Date(d))]++;
   }
   return horas;
+}
+
+type EventoPessoa = {
+  tipo_pessoa?: string | null; id_pessoa?: number | null; id_morador?: number | null; id_prestador?: number | null;
+  id_visita?: number | null; id_pessoa_ref?: number | null; id_visitante?: number | null;
+};
+const idOuNull = (n: number | null | undefined): number | null => (typeof n === 'number' ? n : null);
+
+/** Morador do evento: a coluna tipada (vale também para `funcionario`); senão o legado `morador` + `id_pessoa`. */
+function alvoMorador(a: EventoPessoa): number | null {
+  if (a.id_morador != null) return a.id_morador;
+  if (a.id_prestador != null || a.id_visita != null || a.id_pessoa_ref != null || a.id_visitante != null) return null;
+  return a.tipo_pessoa === 'morador' ? idOuNull(a.id_pessoa) : null;
+}
+
+/** Prestador do evento: `id_prestador`; senão o legado `funcionario` + `id_pessoa` (Prestadores_servico). */
+function alvoPrestador(a: EventoPessoa): number | null {
+  if (a.id_morador != null) return null;
+  if (a.id_prestador != null) return a.id_prestador;
+  if (a.id_visita != null || a.id_pessoa_ref != null || a.id_visitante != null) return null;
+  return a.tipo_pessoa === 'funcionario' ? idOuNull(a.id_pessoa) : null;
+}
+
+/** Visitante/prestador-pessoa do evento: visita exata (apto certo) > Pessoa > Visitante legado > `id_pessoa` antigo. */
+function alvoVisitante(a: EventoPessoa): number | null {
+  if (a.id_morador != null || a.id_prestador != null) return null;
+  const col = a.id_visita ?? a.id_pessoa_ref ?? a.id_visitante;
+  if (col != null) return col;
+  return a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador' ? idOuNull(a.id_pessoa) : null;
+}
+
+/** O evento tem alguma coluna tipada de pessoa (escrito pela API nova ou pelo backfill)? */
+function eventoTipado(a: EventoPessoa): boolean {
+  return a.id_pessoa_ref != null || a.id_visita != null || a.id_visitante != null || a.id_morador != null || a.id_prestador != null;
+}
+
+/**
+ * Chaves do dono de um evento de visitante, com o espaço do id: `p:` Pessoa, `v:` Visita, `t:`
+ * Visitante legado. Colunas tipadas quando houver; linha antiga (todas NULL): o `id_pessoa` no
+ * espaço em que o evento o gravou (`idDoEventoEhDaVisita` no caminho migrado; sem a flag, sempre
+ * `Visitantes`). Exportada para teste.
+ */
+export function chavesDoDonoDoEvento(
+  a: EventoPessoa & { evento?: string | null; nome_pessoa?: string | null },
+  migrado: boolean,
+): string[] {
+  if (eventoTipado(a)) {
+    const chaves: string[] = [];
+    if (a.id_pessoa_ref != null) chaves.push(`p:${a.id_pessoa_ref}`);
+    if (a.id_visita != null) chaves.push(`v:${a.id_visita}`);
+    if (a.id_visitante != null) chaves.push(`t:${a.id_visitante}`);
+    return chaves;
+  }
+  if (a.id_pessoa == null) return [];
+  if (!migrado) return [`t:${a.id_pessoa}`];
+  return [idDoEventoEhDaVisita(a.evento ?? '', a.nome_pessoa) ? `v:${a.id_pessoa}` : `p:${a.id_pessoa}`];
 }
 
 /** Evento no histórico do visitante: falha ao acionar não é entrada (revisão I1). */

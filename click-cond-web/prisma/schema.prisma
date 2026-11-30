@@ -137,6 +137,7 @@ model Users {
   interfoneChamadasOrigem Interfone_Chamadas[] @relation("InterfoneChamadaOrigem")
 
   @@index([address], map: "fk_users_address")
+  acessosFacial Acessos_Facial[] @relation("AcessoOperadorUser")
 }
 
 /// Aparelhos do usuário, para push.
@@ -465,6 +466,7 @@ model Moradores {
 
   @@index([id_user])
   @@index([id_condominio])
+  acessosFacial Acessos_Facial[] @relation("AcessoMorador")
 }
 
 model Tags {
@@ -625,6 +627,7 @@ model Funcionarios_Portaria {
   mensagensOcorrencia OcorrenciaMensagens[] @relation("MensagemFuncionarioPortaria")
 
   @@index([id_condominio])
+  acessosFacial Acessos_Facial[] @relation("AcessoOperadorPortaria")
 }
 
 model Areas_Sociais {
@@ -954,6 +957,7 @@ model Visitantes {
   @@index([codigo_acesso, data_saida], map: "idx_vis_pin_saida")
   @@index([data_hora_inicio], map: "idx_vis_inicio")
   @@index([data_hora_termino], map: "idx_vis_termino")
+  acessosFacial Acessos_Facial[] @relation("AcessoVisitante")
 }
 
 model Prestadores_servico {
@@ -982,6 +986,7 @@ model Prestadores_servico {
 
   @@index([id_condominio])
   @@index([id_apartamento])
+  acessosFacial Acessos_Facial[] @relation("AcessoPrestador")
 }
 
 model Pessoas {
@@ -1008,6 +1013,7 @@ model Pessoas {
   @@unique([id_condominio, doc_identificacao], map: "uq_pes_cond_doc")
   @@index([id_condominio, nome], map: "idx_pes_cond_nome")
   @@map("pessoas")
+  acessosFacial Acessos_Facial[] @relation("AcessoPessoaRef")
 }
 
 model Visitas {
@@ -1052,6 +1058,7 @@ model Visitas {
   @@index([data_hora_inicio], map: "idx_visita_inicio")
   @@index([data_hora_termino], map: "idx_visita_termino")
   @@map("visitas")
+  acessosFacial Acessos_Facial[] @relation("AcessoVisita")
 }
 
 model Agenda {
@@ -1689,10 +1696,39 @@ model Acessos_Facial {
   created_at       DateTime       @default(now()) @db.DateTime(0)
   condominio       Condominios    @relation(fields: [id_condominio], references: [id], onDelete: Restrict, map: "fk_acfac_cond")
   dispositivo      Facial_Devices @relation(fields: [id_device], references: [id], onDelete: Restrict, map: "fk_acfac_device")
+  /// Origem do evento. Valores fechados em ORIGENS_EVENTO (common/evento-acesso.util.ts); sem enum/CHECK; NULL = evento antigo não deduzido.
+  origem               String? @db.VarChar(30)
+  id_chamada           Int?
+  id_pedido            Int?
+  id_morador           Int?
+  id_pessoa_ref        Int?
+  id_visita            Int?
+  id_visitante         Int?
+  id_prestador         Int?
+  id_operador_user     Int?
+  id_operador_portaria Int?
+  chamada          Interfone_Chamadas?    @relation("AcessoChamada", fields: [id_chamada], references: [id], onDelete: SetNull, map: "fk_acfac_chamada")
+  pedido           Interfone_Pedidos?     @relation("AcessoPedido", fields: [id_pedido], references: [id], onDelete: SetNull, map: "fk_acfac_pedido")
+  morador          Moradores?             @relation("AcessoMorador", fields: [id_morador], references: [id], onDelete: SetNull, map: "fk_acfac_morador")
+  pessoaRef        Pessoas?               @relation("AcessoPessoaRef", fields: [id_pessoa_ref], references: [id], onDelete: SetNull, map: "fk_acfac_pessoa_ref")
+  visita           Visitas?               @relation("AcessoVisita", fields: [id_visita], references: [id], onDelete: SetNull, map: "fk_acfac_visita")
+  visitante        Visitantes?            @relation("AcessoVisitante", fields: [id_visitante], references: [id], onDelete: SetNull, map: "fk_acfac_visitante")
+  prestador        Prestadores_servico?   @relation("AcessoPrestador", fields: [id_prestador], references: [id], onDelete: SetNull, map: "fk_acfac_prestador")
+  operadorUser     Users?                 @relation("AcessoOperadorUser", fields: [id_operador_user], references: [id], onDelete: SetNull, map: "fk_acfac_op_user")
+  operadorPortaria Funcionarios_Portaria? @relation("AcessoOperadorPortaria", fields: [id_operador_portaria], references: [id], onDelete: SetNull, map: "fk_acfac_op_portaria")
 
   @@index([id_condominio, timestamp], map: "idx_acfac_cond_ts")
   @@index([id_pessoa, tipo_pessoa], map: "idx_acfac_pessoa")
   @@index([id_device], map: "idx_acfac_device")
+  @@index([id_chamada], map: "idx_acfac_chamada")
+  @@index([id_pedido], map: "idx_acfac_pedido")
+  @@index([id_morador, timestamp], map: "idx_acfac_morador_ts")
+  @@index([id_pessoa_ref, timestamp], map: "idx_acfac_pessoa_ref_ts")
+  @@index([id_visita], map: "idx_acfac_visita")
+  @@index([id_visitante], map: "idx_acfac_visitante")
+  @@index([id_prestador, timestamp], map: "idx_acfac_prestador_ts")
+  @@index([id_operador_user], map: "idx_acfac_op_user")
+  @@index([id_operador_portaria], map: "idx_acfac_op_portaria")
 }
 
 // Credencial de acesso por QR dinâmico. O app (morador) ou a página pública do
@@ -2354,7 +2390,8 @@ model Interfone_Monitores {
 model Interfone_Chamadas {
   id                    Int             @id @default(autoincrement())
   id_condominio         Int
-  /// 'facial_unidade' | 'portaria_unidade' | 'unidade_portaria' | 'facial_portaria'
+  /// 'facial_unidade' | 'portaria_unidade' | 'unidade_portaria' | 'facial_portaria' | 'portaria_facial'
+  /// (portaria_facial: o console liga para o facial; id_facial = o facial chamado, id_porteiro_origem = quem ligou)
   tipo                  String          @db.VarChar(20)
   /// 'chamando' | 'portaria' | 'ia' | 'atendida' | 'encerrada'
   estado                String          @db.VarChar(12)
@@ -2427,6 +2464,7 @@ model Interfone_Chamadas {
   @@index([estado, created_at], map: "idx_ifc_estado_created")
   /// Retenção da transcrição da IA.
   @@index([ia_iniciada_em], map: "idx_ifc_ia_iniciada")
+  acessosFacial Acessos_Facial[] @relation("AcessoChamada")
 }
 
 /// Portaria autônoma: quem atende o portão em cada janela da semana.
@@ -2506,4 +2544,5 @@ model Interfone_Pedidos {
   @@index([id_apartamento, created_at], map: "idx_ipd_apto_created")
   @@index([id_condominio], map: "idx_ipd_cond")
   @@index([id_visita], map: "idx_ipd_visita")
+  acessosFacial Acessos_Facial[] @relation("AcessoPedido")
 }

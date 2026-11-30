@@ -6,6 +6,7 @@
 //   facial,<conta>,<numero>   facial registrado discou um ramal
 //   entrar,<token>            app/console entrou por WebRTC (sip:entrar@...)
 //   monitor,<conta>,<id>      monitor IP originado por nós atendeu
+//   chamado,<conta>,<id>      facial chamado por nós (portaria_facial: o console liga para o facial) atendeu
 //
 // Portaria virtual (estado `ia` da chamada): um agente por chamada
 // (src/ia/agente.js), criado pela fábrica `ia.criarAgente`. Desligada sem
@@ -27,7 +28,9 @@ const CONTA_FACIAL = /^fac-?\d{1,10}$/;
 const CONTA_MONITOR = /^mon-?\d{1,10}$/;
 const NUMERO = /^\d{1,10}$/;
 const TIPOS_FACIAL = new Set(['facial_unidade', 'facial_portaria']);
-const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria']);
+const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria', 'portaria_facial']);
+/** portaria_facial: o facial é chamado com áudio e vídeo (sem isto o originate pode sair só com áudio). */
+const FORMATOS_FACIAL = 'ulaw,alaw,h264';
 const TOQUES = ['toque', 'toque_portaria', 'toque_morador_ia', 'ia_fim'];
 const MAX_AVISO_IA = 300;
 const PREFIXO_IA = 'prestare-ia-'; // canais externalMedia da IA e de apoio (prova e agente)
@@ -146,6 +149,7 @@ export function criarServico({
       origem: maquina.canalOrigem,
       monitores: new Map(), // canal -> conta (tocando)
       ponte: null,
+      destino: null, // portaria_facial: canal do facial chamado por nós enquanto toca
       atendidoEm: null, // quando o facial (origem) foi atendido
       agente: null, // portaria virtual desta chamada (estado ia)
       escuta: null, // escuta do porteiro desta chamada (só facial atendido pelo porteiro)
@@ -358,11 +362,22 @@ export function criarServico({
     c.monitores.clear();
   }
 
+  /** O facial que ainda toca (portaria_facial) é derrubado junto com a chamada. */
+  function desligarDestino(c) {
+    const canal = c.destino;
+    if (!canal) return;
+    c.destino = null;
+    porCanal.delete(canal);
+    desligar(canal);
+  }
+
   async function fixarVideo(c) {
-    // Vídeo só vem do facial; se o Asterisk cair no softmix, fixa a fonte.
-    if (TIPOS_FACIAL.has(c.maquina.tipo) && ari.definirVideo) {
+    // Vídeo só vem do facial (a origem; na portaria_facial, o facial que atendeu); se o Asterisk cair
+    // no softmix, fixa a fonte.
+    const fonte = c.maquina.canalFacial;
+    if (fonte && ari.definirVideo) {
       await Promise.resolve()
-        .then(() => ari.definirVideo(c.ponte, c.origem))
+        .then(() => ari.definirVideo(c.ponte, fonte))
         .catch((e) => log.info(`[chamada ${c.id}] fonte de vídeo não definida: ${e.message}`));
     }
   }
@@ -445,6 +460,33 @@ export function criarServico({
         }
         return;
       }
+      case 'ligar_facial': {
+        // portaria_facial: o console liga para o facial. O canal entra no Stasis (chamado,...) quando
+        // o facial atende; caiu antes disso = não atendida (aoFim); nem saiu = falha.
+        if (!CONTA_FACIAL.test(a.conta ?? '')) {
+          processar(c, c.maquina.facialNaoAtendeu({ falha: true }));
+          return;
+        }
+        const canal = `prestare-fac-${c.id}-${randomUUID().slice(0, 8)}`;
+        c.destino = canal;
+        porCanal.set(canal, { id: c.id, papel: 'destino' });
+        try {
+          await ari.originar({
+            endpoint: `PJSIP/${a.conta}`,
+            appArgs: `chamado,${a.conta},${c.id}`,
+            timeoutS: c.maquina.toqueS,
+            canal,
+            callerId: 'Portaria',
+            formatos: FORMATOS_FACIAL,
+          });
+        } catch (e) {
+          if (c.destino === canal) c.destino = null;
+          porCanal.delete(canal);
+          log.warn(`[chamada ${c.id}] facial ${a.conta} não tocou: ${e.message}`);
+          processar(c, c.maquina.facialNaoAtendeu({ falha: true }));
+        }
+        return;
+      }
       case 'recusar_canal':
         porCanal.delete(a.canal);
         await desligar(a.canal, 'busy');
@@ -499,6 +541,7 @@ export function criarServico({
         for (const h of c.timers.values()) temporizador.cancelar(h);
         c.timers.clear();
         desligarMonitores(c);
+        desligarDestino(c);
         // A escuta para antes de os canais caírem (o snoop do facial sai primeiro).
         pararEscutaDe(c, 'chamada');
         // Rede de segurança: o agente nunca sobrevive à chamada (encerrar é idempotente).
@@ -736,6 +779,9 @@ export function criarServico({
         toquePortariaS: Number(dados.toque_portaria_s) || toquePortariaPadraoS,
         canalOrigem: canal,
         monitores: Array.isArray(dados.monitores) ? dados.monitores : [],
+        // portaria_facial: conta SIP do facial a chamar (inválida = a chamada falha sem originar nada).
+        contaFacial: CONTA_FACIAL.test(dados.conta_facial ?? '') ? dados.conta_facial : null,
+        uidOrigem: claims.uid,
         relogio,
       }));
       processar(c, c.maquina.iniciar());
@@ -767,6 +813,22 @@ export function criarServico({
     return undefined;
   }
 
+  /** portaria_facial: o facial que chamamos atendeu (o canal originado entra no Stasis já atendido). */
+  function facialChamado(canal, idTexto) {
+    const c = chamadas.get(Number(idTexto));
+    if (!c || !canal || c.destino !== canal) return desligar(canal);
+    c.destino = null;
+    const acoes = c.maquina.facialAtendeu(canal);
+    if (c.maquina.canalAtendido === canal) {
+      porCanal.set(canal, { id: c.id, papel: 'participante' });
+      c.atendidos.add(canal);
+    } else {
+      porCanal.delete(canal);
+    }
+    processar(c, acoes);
+    return undefined;
+  }
+
   function aoIniciar({ canal, args }) {
     // Canal externalMedia da IA: quem o criou (prova/agente) cuida dele. Sem dono (nasceu depois de a
     // conversa acabar, ou de uma execução anterior), ninguém derrubaria: derruba aqui.
@@ -779,6 +841,7 @@ export function criarServico({
     if (tipo === 'facial') return facial(canal, a, b);
     if (tipo === 'entrar') return entrar(canal, a);
     if (tipo === 'monitor') return monitor(canal, a, b);
+    if (tipo === 'chamado') return facialChamado(canal, b);
     return desligar(canal);
   }
 
@@ -812,6 +875,11 @@ export function criarServico({
     if (ref.papel === 'origem') processar(c, c.maquina.origemDesligou());
     else if (ref.papel === 'participante') processar(c, c.maquina.participanteDesligou(canal));
     else if (ref.papel === 'monitor') c.monitores.delete(canal);
+    else if (ref.papel === 'destino') {
+      // O facial chamado caiu antes de atender (recusou, ocupado, sem resposta).
+      if (c.destino === canal) c.destino = null;
+      processar(c, c.maquina.facialNaoAtendeu());
+    }
   }
 
   ari.aoIniciar((ev) => rastrear(aoIniciar(ev)));
@@ -868,11 +936,13 @@ export function criarServico({
     async dtmf(id, digitos) {
       const c = chamadas.get(id);
       // DTMF de abrir só vai ao facial de uma chamada atendida ou com a IA
-      // (abertura pelo Autorizar do morador no pedido do portão).
+      // (abertura pelo Autorizar do morador no pedido do portão). Na portaria_facial o facial é o
+      // canal que atendeu (canalFacial só existe depois de atender).
       const estado = c?.maquina.estado;
-      if (!c || !TIPOS_FACIAL.has(c.maquina.tipo) || (estado !== 'atendida' && estado !== 'ia')) return false;
+      const canalFacial = c?.maquina.canalFacial;
+      if (!c || !canalFacial || (estado !== 'atendida' && estado !== 'ia')) return false;
       try {
-        await ari.enviarDtmf(c.origem, digitos);
+        await ari.enviarDtmf(canalFacial, digitos);
         return true;
       } catch (e) {
         log.warn(`[chamada ${id}] dtmf falhou: ${e.message}`);

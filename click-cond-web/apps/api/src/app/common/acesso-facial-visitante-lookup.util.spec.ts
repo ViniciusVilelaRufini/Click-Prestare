@@ -1,4 +1,4 @@
-import { infoDoEvento, resolverInfoVisitantesPorIdAcessoFacial } from './acesso-facial-visitante-lookup.util';
+import { espacoDoEvento, infoDoEvento, resolverInfoVisitantesPorIdAcessoFacial } from './acesso-facial-visitante-lookup.util';
 
 /**
  * Acessos_Facial.id_pessoa guarda id de Pessoa OU de Visita, sem coluna dizendo qual. O resolvedor
@@ -69,5 +69,22 @@ describe('resolverInfoVisitantesPorIdAcessoFacial — espaço do id pelo evento'
     expect(infoDoEvento(res, abertura)?.doc_identificacao).toBe('52998224725');
     expect(infoDoEvento(res, passagem)?.doc_identificacao).toBe('11144477735');
     expect(infoDoEvento(res, { id_pessoa: null, evento: 'negado', nome_pessoa: 'x' })).toBeUndefined();
+  });
+});
+
+describe('espacoDoEvento — colunas tipadas primeiro (merge eventos-origem-pessoa 30/11)', () => {
+  it('id_visita/id_pessoa_ref dizem o espaço, sem olhar o id_pessoa legado', () => {
+    expect(espacoDoEvento({ id_pessoa: 64, evento: 'entrada', id_visita: 900, id_pessoa_ref: 64 })).toEqual({ espaco: 'visita', id: 900 });
+    expect(espacoDoEvento({ id_pessoa: 900, evento: 'entrada', id_pessoa_ref: 64 })).toEqual({ espaco: 'pessoa', id: 64 });
+  });
+
+  it('evento tipado de morador/prestador não resolve como visitante', () => {
+    expect(espacoDoEvento({ id_pessoa: 64, evento: 'entrada', id_morador: 64 })).toBeNull();
+    expect(espacoDoEvento({ id_pessoa: 64, evento: 'acionado_auto', id_prestador: 3 })).toBeNull();
+  });
+
+  it('linha antiga (colunas NULL) segue o espaço do próprio evento', () => {
+    expect(espacoDoEvento({ id_pessoa: 64, evento: 'entrada', id_visita: null, id_pessoa_ref: null })).toEqual({ espaco: 'visita', id: 64 });
+    expect(espacoDoEvento({ id_pessoa: 64, evento: 'acionado_auto' })).toEqual({ espaco: 'pessoa', id: 64 });
   });
 });

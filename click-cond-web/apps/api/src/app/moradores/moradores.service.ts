@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, HttpException, Injectable, Logg
 import { limitarConcorrencia } from '../common/limitar-concorrencia';
 import { assertEmailNaoReservado } from '../common/email-reservado.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import { MailService } from '../common/mail/mail.service';
 import { type Gravados, PREFIXOS_FOTO_MORADOR, StorageService } from '../common/storage/storage.service';
 import { FacialService } from '../facial/facial.service';
@@ -1002,8 +1003,7 @@ export class MoradoresService {
       this.prisma.acessos_Facial.findMany({
         where: {
           id_condominio: morador.id_condominio ?? -1,
-          tipo_pessoa: 'morador',
-          id_pessoa: morador.id,
+          ...wherePessoaDoEvento('morador', morador.id, ['morador']),
         },
         select: {
           id: true,

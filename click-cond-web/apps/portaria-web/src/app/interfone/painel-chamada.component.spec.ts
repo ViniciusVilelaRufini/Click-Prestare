@@ -243,6 +243,50 @@ describe('PainelChamadaComponent', () => {
     expect(api.abrir).toHaveBeenCalledWith(43);
   });
 
+  describe('ligação do console para o facial (portaria_facial)', () => {
+    async function ligadoAoFacial(f: { whenStable(): Promise<unknown> }) {
+      store.iniciar();
+      await f.whenStable();
+      await store.ligarFacial(12, 'Facial principal');
+      await f.whenStable();
+    }
+
+    it('chamando: título do facial, vídeo no painel e sem cadastro; atendeu: Abrir portão sem motivo', async () => {
+      const { fixture, el, botao } = render();
+      await ligadoAoFacial(fixture);
+      expect(el.textContent).toContain('Interfone · Ligando para o facial');
+      expect(el.textContent).toContain('Facial principal');
+      expect(el.textContent).toContain('Chamando…');
+      expect(el.querySelector('video')!.parentElement!.classList.contains('hidden')).toBe(false);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+      expect(botao('ABRIR PORTÃO')).toBeNull();
+
+      sip.ultima!.atender();
+      await fixture.whenStable();
+      const abrir = botao('ABRIR PORTÃO') as HTMLButtonElement;
+      expect(abrir).not.toBeNull();
+      expect(abrir.disabled).toBe(false);
+      expect(el.querySelector('input[type="radio"]')).toBeNull();
+      expect(botao('MUDO')).not.toBeNull();
+      expect(botao('ENCERRAR')).not.toBeNull();
+      abrir.click();
+      expect(api.abrir).toHaveBeenCalledWith(82);
+    });
+
+    it('faixa recolhida: o facial chamado e Abrir portão direto', async () => {
+      const { fixture, el, botao } = render(undefined, 1024);
+      await ligadoAoFacial(fixture);
+      sip.ultima!.atender();
+      await fixture.whenStable();
+      botao('RECOLHER')!.click();
+      await fixture.whenStable();
+      const barra = el.querySelector('[data-teste="faixa-recolhida"]') as HTMLElement;
+      expect(barra.textContent).toContain('Facial principal');
+      botao('ABRIR PORTÃO')!.click();
+      expect(api.abrir).toHaveBeenCalledWith(82);
+    });
+  });
+
   it('chamada unidade_portaria não mostra ABRIR PORTÃO', async () => {
     const { fixture, botao } = render();
     rt.emitir('interfone:chamada', CHAMADA_MORADOR);

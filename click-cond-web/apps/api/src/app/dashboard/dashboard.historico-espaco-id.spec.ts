@@ -35,9 +35,12 @@ describe('DashboardService — histórico do card sem eventos de terceiros (Task
       apartamentos: { count: jest.fn(async () => 5) },
       moradores: { count: jest.fn(async () => 10), findMany: jest.fn(async () => []) },
       acessos_Facial: {
-        findMany: jest.fn(async ({ where }: any) =>
-          where?.id_pessoa?.in ? acessos.filter((a) => where.id_pessoa.in.includes(a.id_pessoa)) : (o.ultimos ?? []),
-        ),
+        // Histórico: desde as colunas tipadas (merge de origin/main 30/11) o `id_pessoa` legado vem
+        // num ramo do OR (linhas sem coluna); estas linhas de teste são todas antigas.
+        findMany: jest.fn(async ({ where }: any) => {
+          const ids = where?.id_pessoa?.in ?? where?.OR?.find((c: any) => c?.id_pessoa?.in)?.id_pessoa?.in;
+          return ids ? acessos.filter((a) => ids.includes(a.id_pessoa)) : (o.ultimos ?? []);
+        }),
       },
       auditLog: { findMany: jest.fn(async () => []) },
       facial_Devices: { findMany: jest.fn(async () => [{ id: 5, nome: 'facial principal' }]) },

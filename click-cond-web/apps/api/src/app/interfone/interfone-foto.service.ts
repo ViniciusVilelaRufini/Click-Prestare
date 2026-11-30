@@ -413,17 +413,28 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       // portaria virtual) — com ou sem Pessoa: a foto é a do evento.
       const aberturas = await this.prisma.acessos_Facial.findMany({
         where: {
-          face_id: {
-            in: [
-              ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
-              ...pedidos.map((p: any) => marcaPedidoInterfone(Number(p.id))),
-            ],
-          },
+          OR: [
+            // Falha de acionamento não abriu o portão: não protege a foto (retenção LGPD).
+            { id_chamada: { in: ids }, evento: { not: 'falha_acionamento' } },
+            { id_pedido: { in: pedidos.map((p: any) => Number(p.id)) }, evento: { not: 'falha_acionamento' } },
+            // Linha antiga OU regravada após P2003 (perde id_chamada/id_pedido, mantém a origem): o
+            // marcador no face_id, sem exigir origem NULL.
+            {
+              face_id: {
+                in: [
+                  ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
+                  ...pedidos.map((p: any) => marcaPedidoInterfone(Number(p.id))),
+                ],
+              },
+            },
+          ],
         },
-        select: { face_id: true },
+        select: { id_chamada: true, id_pedido: true, face_id: true },
       });
       const vinculadas = new Set<number>(pedidos.filter((p: any) => p.id_visita != null).map((p: any) => Number(p.id_chamada)));
       for (const a of aberturas as any[]) {
+        if (a.id_chamada != null) { vinculadas.add(Number(a.id_chamada)); continue; }
+        if (a.id_pedido != null && chamadaDoPedido.has(Number(a.id_pedido))) { vinculadas.add(chamadaDoPedido.get(Number(a.id_pedido))!); continue; }
         const o = origemDoAcesso(a.face_id);
         if (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone') vinculadas.add(o.idChamada);
         if (o?.tipo === 'pedido_interfone' && chamadaDoPedido.has(o.idPedido)) vinculadas.add(chamadaDoPedido.get(o.idPedido)!);

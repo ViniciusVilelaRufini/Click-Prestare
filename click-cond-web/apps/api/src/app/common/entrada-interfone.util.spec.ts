@@ -35,6 +35,11 @@ describe('entrada pelo interfone (onda DADOS, item 5)', () => {
       expect(eventoDaLinhaDoTempo({ evento: 'acionado_auto', face_id: 'interfone:portaria:5' }, 'Terminal Facial').metodoLabel).toBe('Portaria');
       expect(eventoDaLinhaDoTempo({ evento: 'acionado_auto', face_id: 'interfone:morador:5' }, 'Terminal Facial').metodoLabel).toBe('Morador');
     });
+    it('origem morador_interfone e face_id sem marcador → metodo morador_interfone', () => {
+      expect(eventoDaLinhaDoTempo({ evento: 'acionado_auto', origem: 'morador_interfone', id_chamada: 5, face_id: '' }, 'Terminal Facial')).toMatchObject({
+        evento: 'entrada', metodo: 'morador_interfone', metodoLabel: 'Morador', interfone: true,
+      });
+    });
     it('falha ao acionar não é entrada', () => {
       expect(eventoDaLinhaDoTempo({ evento: 'falha_acionamento', face_id: 'interfone:pedido:9' }, 'X').evento).toBe('negado');
     });
@@ -80,6 +85,24 @@ describe('entrada pelo interfone (onda DADOS, item 5)', () => {
         { id: 400, id_pessoa: 9, id_condominio: 1, data_entrada: entrada, categorias: 'Portaria virtual' },
       ]);
       expect(fotos.get(400)).toBe('https://b.s3/interfone/rosto/r.jpg');
+    });
+
+    it('foto da entrada pela id_chamada do evento com id_visita (sem janela)', async () => {
+      const prisma: any = {
+        acessos_Facial: {
+          findMany: jest.fn(async (a: any) =>
+            a.where.id_visita
+              ? [{ id_visita: 300, id_chamada: 64, timestamp: new Date(entrada.getTime() - 20 * 60_000) }]
+              : [],
+          ),
+        },
+        interfone_Chamadas: { findMany: jest.fn(async () => [{ id: 64, foto: 'https://b.s3/interfone/rosto/64.jpg' }]) },
+      };
+      const fotos = await fotosDaEntradaPeloInterfone(prisma, [
+        { id: 300, id_pessoa: 7, id_condominio: 1, data_entrada: entrada, categorias: 'Interfone (morador)' },
+      ]);
+      expect(fotos.get(300)).toBe('https://b.s3/interfone/rosto/64.jpg');
+      expect(prisma.acessos_Facial.findMany).toHaveBeenCalledTimes(1);
     });
 
     it('abertura longe da entrada não casa', async () => {

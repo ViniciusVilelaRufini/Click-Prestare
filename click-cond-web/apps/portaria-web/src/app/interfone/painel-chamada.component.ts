@@ -385,6 +385,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
 
   tituloEmChamada(c: ChamadaConsole): string {
     if (c.tipo === 'portaria_unidade') return 'Interfone · Ligando para';
+    if (c.tipo === 'portaria_facial') return 'Interfone · Ligando para o facial';
     if (c.tipo === 'unidade_portaria') return 'Interfone · Morador';
     return 'Interfone · Portão';
   }

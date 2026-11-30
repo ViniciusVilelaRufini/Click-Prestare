@@ -1,7 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { ToastService } from '../shared/toast.service';
 import { HttpErrorResponse } from '@angular/common/http';
-import { TimeoutError, firstValueFrom, timeout } from 'rxjs';
+import { Observable, TimeoutError, firstValueFrom, timeout } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { ehLoginDePortaria, ehPorteiro } from '../auth/papel';
 import { RealtimeService } from '../shared/realtime.service';
@@ -58,7 +58,9 @@ interface EscutaPendente {
   t: number;
 }
 
-const TIPOS: TipoChamada[] = ['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria'];
+const TIPOS: TipoChamada[] = ['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria', 'portaria_facial'];
+/** Ligações que a própria portaria faz (para a unidade ou para o facial): nunca tocam nos consoles. */
+const SAINDO_DA_PORTARIA: readonly TipoChamada[] = ['portaria_unidade', 'portaria_facial'];
 /** Depois de iniciar, quanto esperar o socket conectar antes de avisar que caiu (evita o aviso piscar ao abrir). */
 const CARENCIA_CONEXAO_MS = 5_000;
 const AVISO_MS = 6_000;
@@ -97,6 +99,9 @@ const MOTIVOS: Record<string, string> = {
   modulo_desligado: 'O interfone não está ligado neste condomínio.',
   // Portaria autônoma: a central e o porteiro do prédio disputam a mesma chamada.
   atendida_por_outro: 'Outra pessoa já atendeu esta chamada.',
+  // Ligar para o facial.
+  facial_offline: 'O facial não está conectado à central agora.',
+  facial_sem_interfone: 'Este facial não está configurado no interfone.',
 };
 
 const FALHA_ABRIR = 'Não foi possível abrir o portão.';
@@ -398,32 +403,53 @@ export class InterfoneStore {
   }
 
   async ligar(idApartamento: number, unidade: string): Promise<void> {
-    if (!this.ativo() || this.emChamada() || this.atendendo() !== null || this.discando()) return;
-    this.erro.set(null);
-    this.aviso.set(null);
-    this.discando.set(true);
-    let dados: DadosEntrada;
-    try {
-      dados = await this.ligarNaApi(idApartamento);
-    } catch (e) {
-      this.discando.set(false);
-      this.erro.set(
-        e instanceof TimeoutError ? SEM_RESPOSTA : (mensagemDaApi(e as HttpErrorResponse) ?? 'Não foi possível ligar para a unidade.'),
-      );
-      return;
-    }
-    this.discando.set(false);
-    // Saiu do console enquanto a API criava a chamada: o celular do morador já está tocando.
-    if (!this.iniciado) return this.encerrarNaApi(dados.id);
-    const chamada: ChamadaConsole = {
-      id: dados.id,
+    await this.discar(() => this.api.ligar(idApartamento), 'Não foi possível ligar para a unidade.', (id) => ({
+      id,
       tipo: 'portaria_unidade',
       unidade,
       motivo: null,
       morador_nome: null,
       foto_url: null,
       saindo: true,
-    };
+    }));
+  }
+
+  /** Liga do console para o facial do portão: o porteiro fala com quem está lá, vendo o vídeo, e pode abrir o portão. */
+  async ligarFacial(idFacial: number, nome: string): Promise<void> {
+    await this.discar(() => this.api.ligarFacial(idFacial), 'Não foi possível ligar para o facial.', (id) => ({
+      id,
+      tipo: 'portaria_facial',
+      unidade: nome,
+      motivo: null,
+      morador_nome: null,
+      foto_url: null,
+      portao: nome,
+      saindo: true,
+    }));
+  }
+
+  /** Ligação que sai da portaria (para a unidade ou para o facial): pede a entrada à API e disca. */
+  private async discar(
+    pedir: () => Observable<DadosEntrada>,
+    falha: string,
+    montarChamada: (id: number) => ChamadaConsole,
+  ): Promise<void> {
+    if (!this.ativo() || this.emChamada() || this.atendendo() !== null || this.discando()) return;
+    this.erro.set(null);
+    this.aviso.set(null);
+    this.discando.set(true);
+    let dados: DadosEntrada;
+    try {
+      dados = await this.ligarNaApi(pedir);
+    } catch (e) {
+      this.discando.set(false);
+      this.erro.set(e instanceof TimeoutError ? SEM_RESPOSTA : (mensagemDaApi(e as HttpErrorResponse) ?? falha));
+      return;
+    }
+    this.discando.set(false);
+    // Saiu do console enquanto a API criava a chamada: do outro lado (celular, facial) já está tocando.
+    if (!this.iniciado) return this.encerrarNaApi(dados.id);
+    const chamada = montarChamada(dados.id);
     this.emChamada.set(chamada);
     this.estado.set('conectando');
     this.atualizarToque();
@@ -640,8 +666,8 @@ export class InterfoneStore {
     // Tipo desconhecido é ignorado: virar 'facial_unidade' mostraria ABRIR PORTÃO.
     if (!TIPOS.includes(ev.tipo as TipoChamada)) return;
     const tipo = ev.tipo as TipoChamada;
-    // A ligação que a própria portaria fez não toca nos consoles.
-    if (tipo === 'portaria_unidade') return;
+    // A ligação que a própria portaria fez (para a unidade ou para o facial) não toca nos consoles.
+    if (SAINDO_DA_PORTARIA.includes(tipo)) return;
     if (this.emChamada()?.id === id) return;
     // A API manda o fim só quando a chamada foi atendida ou encerrada (não volta para a portaria): um
     // interfone:chamada atrasado, que chega depois do fim, tocaria uma chamada morta por 130 s.
@@ -729,14 +755,14 @@ export class InterfoneStore {
    * POST do ligar com teto de 10 s. O teto não cancela o pedido: se a API criar a chamada depois (os celulares da
    * unidade já tocam), ela é encerrada — o porteiro já recebeu "não respondeu" e pode ligar de novo.
    */
-  private ligarNaApi(idApartamento: number): Promise<DadosEntrada> {
+  private ligarNaApi(pedir: () => Observable<DadosEntrada>): Promise<DadosEntrada> {
     return new Promise<DadosEntrada>((resolve, reject) => {
       let esgotou = false;
       const t = setTimeout(() => {
         esgotou = true;
         reject(new TimeoutError());
       }, ESPERA_API_MS);
-      this.api.ligar(idApartamento).subscribe({
+      pedir().subscribe({
         next: (d) => {
           if (!esgotou) {
             clearTimeout(t);
@@ -776,7 +802,7 @@ export class InterfoneStore {
     const agora = Date.now();
     const agoraServidor = this.relogio.agora().getTime(); // o `inicio` é hora do servidor
     for (const h of this.hoje()) {
-      if (h.tipo === 'portaria_unidade' || !TIPOS.includes(h.tipo)) continue;
+      if (SAINDO_DA_PORTARIA.includes(h.tipo) || !TIPOS.includes(h.tipo)) continue;
       const naPortaria = h.estado === 'portaria' || (h.tipo === 'unidade_portaria' && h.estado === 'chamando');
       if (!naPortaria) continue;
       const inicio = Date.parse(h.inicio);

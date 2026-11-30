@@ -61,7 +61,7 @@ describe('MobileAuthService.getMeusEventos — foto da pessoa', () => {
       apartamentos_Users: { findMany: jest.fn(async () => []) },
       visitantes: { findMany: jest.fn(async () => []) },
       acessos_Facial: {
-        findMany: jest.fn(async (args: any) => args?.where?.tipo_pessoa === 'morador'
+        findMany: jest.fn(async (args: any) => JSON.stringify(args?.where).includes('"id_morador":{"in"')
           ? [{
               id: 1, id_pessoa: 7, id_condominio: 1, nome_pessoa: 'Vinicius', evento: 'entrada',
               tipo_pessoa: 'morador', tipo_dispositivo: 'facial', confianca: 0.9, timestamp: agora(),
@@ -88,7 +88,7 @@ describe('MobileAuthService.getMeusEventos — foto da pessoa', () => {
         }]),
       },
       acessos_Facial: {
-        findMany: jest.fn(async (args: any) => args?.where?.tipo_pessoa === 'morador'
+        findMany: jest.fn(async (args: any) => JSON.stringify(args?.where).includes('"id_morador":{"in"')
           ? []
           : [{
               id: 2, id_pessoa: 50, id_condominio: 1, nome_pessoa: 'Rafael Costa', evento: 'saida',

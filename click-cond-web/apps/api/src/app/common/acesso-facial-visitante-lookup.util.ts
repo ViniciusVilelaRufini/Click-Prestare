@@ -26,8 +26,34 @@ export type InfoVisitanteDoEvento = {
   apartamento: { bloco: string | null; apto: string | null } | null;
 };
 
-/** Evento de `Acessos_Facial` com o que basta para saber em que espaço ele gravou o id. */
-export type EventoComIdPolimorfico = { id_pessoa: number | null; evento: string; nome_pessoa?: string | null };
+/**
+ * Evento de `Acessos_Facial` com o que basta para saber em que espaço ele gravou o id. As colunas
+ * tipadas (eventos-origem-pessoa, 30/11) dizem o espaço sem adivinhar; sem elas (linha antiga, antes
+ * do backfill) vale o critério de `idDoEventoEhDaVisita` sobre o `id_pessoa` legado.
+ */
+export type EventoComIdPolimorfico = {
+  id_pessoa: number | null;
+  evento: string;
+  nome_pessoa?: string | null;
+  id_visita?: number | null;
+  id_pessoa_ref?: number | null;
+  id_morador?: number | null;
+  id_prestador?: number | null;
+  id_visitante?: number | null;
+};
+
+/**
+ * Onde procurar a info deste evento: a coluna tipada primeiro (visita exata > Pessoa); evento tipado
+ * de outro espaço (morador/prestador/Visitante legado) não é de nenhuma Pessoa/Visita; linha sem
+ * nenhuma coluna tipada segue a heurística do `id_pessoa` (nunca empresta dados de terceiros).
+ */
+export function espacoDoEvento(e: EventoComIdPolimorfico): { espaco: 'visita' | 'pessoa'; id: number } | null {
+  if (e.id_visita != null) return { espaco: 'visita', id: e.id_visita };
+  if (e.id_pessoa_ref != null) return { espaco: 'pessoa', id: e.id_pessoa_ref };
+  if (e.id_morador != null || e.id_prestador != null || e.id_visitante != null) return null;
+  if (e.id_pessoa == null) return null;
+  return { espaco: idDoEventoEhDaVisita(e.evento, e.nome_pessoa) ? 'visita' : 'pessoa', id: e.id_pessoa };
+}
 
 /** Info por espaço: um mesmo número pode estar nos dois mapas, de pessoas diferentes. */
 export type InfoVisitantesPorEspaco = {
@@ -53,8 +79,8 @@ export async function resolverInfoVisitantesPorIdAcessoFacial(
   const idsPessoa = new Set<number>();
   const idsVisita = new Set<number>();
   for (const e of eventos) {
-    if (e.id_pessoa == null) continue;
-    (idDoEventoEhDaVisita(e.evento, e.nome_pessoa) ? idsVisita : idsPessoa).add(e.id_pessoa);
+    const alvo = espacoDoEvento(e);
+    if (alvo) (alvo.espaco === 'visita' ? idsVisita : idsPessoa).add(alvo.id);
   }
 
   const [pessoasFound, visitasFound] = await Promise.all([
@@ -102,8 +128,7 @@ export function infoDoEvento(
   resolvido: InfoVisitantesPorEspaco,
   e: EventoComIdPolimorfico,
 ): InfoVisitanteDoEvento | undefined {
-  if (e.id_pessoa == null) return undefined;
-  return idDoEventoEhDaVisita(e.evento, e.nome_pessoa)
-    ? resolvido.porVisita.get(e.id_pessoa)
-    : resolvido.porPessoa.get(e.id_pessoa);
+  const alvo = espacoDoEvento(e);
+  if (!alvo) return undefined;
+  return alvo.espaco === 'visita' ? resolvido.porVisita.get(alvo.id) : resolvido.porPessoa.get(alvo.id);
 }

@@ -192,7 +192,7 @@ describe('MobileAuthService.getMeusEventos — entrada registrada na portaria', 
       },
       acessos_Facial: {
         findMany: jest.fn(async (args: any) => {
-          if (args?.where?.tipo_pessoa === 'morador') return [];
+          if (JSON.stringify(args?.where).includes('"id_morador":{"in"')) return [];
           return [{
             id: 902,
             id_pessoa: ID_VISITANTE,

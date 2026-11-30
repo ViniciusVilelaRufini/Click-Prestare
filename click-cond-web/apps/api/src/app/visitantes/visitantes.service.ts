@@ -1,5 +1,6 @@
 import { diaSemanaBrasilia, formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
 import { rotuloAptoBloco } from './rotulo-apto-bloco.util';
+import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import {
   Injectable,
   Logger,
@@ -4604,14 +4605,31 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const acessosBrutos = await this.prisma.acessos_Facial.findMany({
       where: {
         id_condominio: v.id_condominio,
-        tipo_pessoa: { in: ['visitante', 'prestador', 'entregador'] },
-        ...whereEventosDaPessoa(v.id_pessoa, [...visitasDaPessoa]),
+        OR: [
+          // Colunas tipadas: a Pessoa e/ou a Visita exata do evento (o facial de sucesso grava o id da Visita).
+          { id_pessoa_ref: v.id_pessoa },
+          { id_visita: { in: [...visitasDaPessoa] } },
+          // Linha antiga (sem colunas): o legado `tipo_pessoa` + `id_pessoa`, no espaço em que o
+          // evento gravou o id (Pessoa ou uma Visita DELA).
+          {
+            id_pessoa_ref: null,
+            id_visita: null,
+            tipo_pessoa: { in: ['visitante', 'prestador', 'entregador'] },
+            ...whereEventosDaPessoa(v.id_pessoa, [...visitasDaPessoa]),
+          },
+        ],
       },
       orderBy: { timestamp: 'desc' },
       take: 100,
     });
-    // Rede de segurança na leitura: o mesmo critério do `where`, mais o rosto `pessoa_<id>`.
-    const acessosFacial = acessosBrutos.filter((a: any) => eventoEhDaPessoa(a, v.id_pessoa, visitasDaPessoa));
+    // Rede de segurança na leitura: o mesmo critério do `where` (coluna tipada; na linha antiga, o
+    // espaço do `id_pessoa` e o rosto `pessoa_<id>`).
+    const tipado = (a: any) => a.id_pessoa_ref != null || a.id_visita != null;
+    const acessosFacial = acessosBrutos.filter((a: any) =>
+      tipado(a)
+        ? a.id_pessoa_ref === v.id_pessoa || (a.id_visita != null && visitasDaPessoa.has(a.id_visita))
+        : eventoEhDaPessoa(a, v.id_pessoa, visitasDaPessoa),
+    );
 
     const devices = await this.prisma.facial_Devices.findMany({
       where: { id_condominio: v.id_condominio },
@@ -4657,8 +4675,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       return evento === 'entrada' && pertoDoInterfone(ts);
     };
 
-    // A passagem que grava o id da Visita diz qual é; os outros eventos (só com a Pessoa) vão
-    // para a visita cuja janela contém o horário do evento; sem nenhuma, a visita atual (`v`).
+    // O evento que sabe a Visita (coluna `id_visita`; na linha antiga, a passagem que grava o id da
+    // Visita) diz qual é; os outros (só com a Pessoa) vão para a visita cuja janela contém o horário
+    // do evento; sem nenhuma, a visita atual (`v`).
     const visitaNoHorario = (ts: Date) => {
       const t = ts.getTime();
       return (
@@ -4673,8 +4692,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     const timeline: any[] = [];
     for (const { a, evento, metodo, metodoLabel } of eventosFacial) {
-      const gravaVisita = idDoEventoEhDaVisita(a.evento, a.nome_pessoa);
-      const daVisita = gravaVisita ? todasVisitas.find((x) => x.id === a.id_pessoa) : undefined;
+      const idVisitaDoEvento: number | null =
+        a.id_visita ?? (!tipado(a) && idDoEventoEhDaVisita(a.evento, a.nome_pessoa) ? a.id_pessoa : null);
+      const daVisita = idVisitaDoEvento != null ? todasVisitas.find((x) => x.id === idVisitaDoEvento) : undefined;
       const visitanteReg = daVisita ?? visitaNoHorario(a.timestamp);
       const apto = visitanteReg?.apartamento;
       let obs = undefined;
@@ -4692,7 +4712,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         idApartamento: apto?.id,
         blocoApto: apto ? rotuloAptoBloco(apto.apto, apto.bloco) || undefined : undefined,
         // Visita fora das 50 da lista: o id do próprio evento ainda é o dela.
-        idVisitanteRegistro: daVisita?.id ?? (gravaVisita ? a.id_pessoa : visitanteReg.id),
+        idVisitanteRegistro: daVisita?.id ?? idVisitaDoEvento ?? visitanteReg.id,
         observacao: obs,
       });
     }
@@ -5371,8 +5391,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       ? await this.prisma.acessos_Facial.findMany({
           where: {
             id_condominio: v.id_condominio,
-            tipo_pessoa: 'visitante',
-            id_pessoa: { in: todosVisIds },
+            ...wherePessoaDoEvento('visitante_legado', todosVisIds, ['visitante']),
           },
           orderBy: { timestamp: 'desc' },
           take: 100,
@@ -5390,9 +5409,10 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const facialBuckets = new Set<string>();
     for (const a of acessosFacial) {
       const b = Math.floor(a.timestamp.getTime() / DEDUP_MS);
-      facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b}`);
-      facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b - 1}`);
-      facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b + 1}`);
+      const idReg = a.id_visitante ?? a.id_pessoa;
+      facialBuckets.add(`${idReg}:${a.evento}:${b}`);
+      facialBuckets.add(`${idReg}:${a.evento}:${b - 1}`);
+      facialBuckets.add(`${idReg}:${a.evento}:${b + 1}`);
     }
     const isDup = (idVis: number, evento: 'entrada' | 'saida', ts: Date) => {
       const b = Math.floor(ts.getTime() / DEDUP_MS);
@@ -5416,7 +5436,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     // Acessos faciais
     for (const a of acessosFacial) {
-      const visitanteReg = todasVisitas.find((x) => x.id === a.id_pessoa);
+      const visitanteReg = todasVisitas.find((x) => x.id === (a.id_visitante ?? a.id_pessoa));
       const apto = visitanteReg?.apartamento;
       let obs = undefined;
       const match = a.nome_pessoa.match(/\(([^)]+)\)/);
@@ -5432,7 +5452,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         terminalNome: deviceNomePor.get(a.id_device) ?? `Terminal #${a.id_device}`,
         idApartamento: apto?.id,
         blocoApto: apto ? rotuloAptoBloco(apto.apto, apto.bloco) || undefined : undefined,
-        idVisitanteRegistro: a.id_pessoa!,
+        idVisitanteRegistro: (a.id_visitante ?? a.id_pessoa)!,
         observacao: obs,
       });
     }

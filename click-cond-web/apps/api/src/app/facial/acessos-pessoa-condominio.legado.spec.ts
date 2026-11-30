@@ -24,10 +24,16 @@ describe('FacialService.listAcessosPessoa (legado) — eventos só do condomíni
   ];
 
   function build() {
-    const casa = (a: any, where: any) =>
-      a.tipo_pessoa === where.tipo_pessoa &&
-      where.id_pessoa.in.includes(a.id_pessoa) &&
-      (where.id_condominio === undefined || a.id_condominio === where.id_condominio);
+    // A pessoa vem num OR (coluna tipada `id_visitante` + legado `tipo_pessoa`/`id_pessoa`); as linhas
+    // daqui são antigas (sem colunas tipadas), então casa pelo ramo legado.
+    const casa = (a: any, where: any) => {
+      const legado = (where.OR ?? [where]).find((w: any) => w.tipo_pessoa !== undefined) ?? where;
+      return (
+        legado.tipo_pessoa.in.includes(a.tipo_pessoa) &&
+        legado.id_pessoa.in.includes(a.id_pessoa) &&
+        (where.id_condominio === undefined || a.id_condominio === where.id_condominio)
+      );
+    };
     const visitante = { id: 300, id_condominio: 1, nome: 'Visitante', doc_identificacao: '123', data_entrada: null, data_saida: null };
     const prisma: any = {
       isConnected: true,

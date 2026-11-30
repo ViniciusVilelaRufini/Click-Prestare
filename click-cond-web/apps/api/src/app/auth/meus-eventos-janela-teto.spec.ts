@@ -31,7 +31,7 @@ describe('getMeusEventos (morador) — fim da janela da visita e corte depois do
       // Respeita orderBy desc + take, como o banco.
       acessos_Facial: {
         findMany: jest.fn(async ({ where, take }: any) => {
-          if (where.tipo_pessoa === 'morador') return [];
+          if (JSON.stringify(where).includes('"id_morador":{"in"')) return [];
           const ord = [...acessos].sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
           return take ? ord.slice(0, take) : ord;
         }),
