@@ -8,6 +8,10 @@ export interface SugestoesFala {
   nome?: string;
   /** Só os 11 dígitos. */
   cpf?: string;
+  /** O que o visitante veio fazer ("entregar um documento"), curto e sem dígitos de documento. */
+  motivo?: string;
+  /** A fala é de entrega (iFood, encomenda, pacote...); `empresa` null quando não diz qual. */
+  entrega?: { empresa: string | null };
 }
 
 /** Palavras entre os números que não são o documento (nem quebram a sequência). */
@@ -87,6 +91,124 @@ export function nomeNaFala(texto: string): string | null {
   return null;
 }
 
+/** Teto do motivo mostrado ao morador e gravado na auditoria. */
+export const MOTIVO_MAX = 80;
+
+/**
+ * Motivo limpo: sem sequência de 5+ dígitos (CPF, telefone; unidade "106" fica), espaços juntados,
+ * no máximo 80 caracteres (cortado na palavra). null sem texto.
+ */
+export function limparMotivo(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  let t = v.replace(/\d[\d.\-\/ ]*\d/g, (m) => (m.replace(/\D/g, '').length >= 5 ? ' ' : m));
+  t = t.replace(/\s+/g, ' ').trim().replace(/[\s.,;:!?\-]+$/u, '').trim();
+  if (t.length > MOTIVO_MAX) {
+    const corte = t.slice(0, MOTIVO_MAX + 1);
+    const espaco = corte.lastIndexOf(' ');
+    t = (espaco > 0 ? corte.slice(0, espaco) : t.slice(0, MOTIVO_MAX)).trim();
+  }
+  return t || null;
+}
+
+/** Gatilhos fortes do motivo (vale o que aparece primeiro na fala); nunca no meio de uma palavra. */
+const GATILHOS_MOTIVO_FORTES = [
+  /(?<![\p{L}\d])(?:estou|est[oô]|t[oô])\s+aqui\s+(?:para|pra)\s+/iu,
+  /(?<![\p{L}\d])(?:vim|venho)(?:\s+aqui)?(?:\s+(?:para|pra))?\s+/iu,
+  /(?<![\p{L}\d])vou\s+/iu,
+  /(?<![\p{L}\d])é\s+(?:para|pra)\s+/iu,
+];
+/** Só sem nenhum gatilho forte: "pra instalar a internet". */
+const GATILHO_MOTIVO_FRACO = /(?<![\p{L}\d])(?:para|pra)\s+/iu;
+/** Palavras que encerram o motivo (começa o nome ou o documento). */
+const PARADA_MOTIVO = new Set(['cpf', 'rg', 'cnh']);
+const PARADA_MOTIVO_DUPLA = new Set(['meu nome', 'me chamo', 'meu cpf', 'meu rg']);
+const SOBRA_INICIO_MOTIVO = new Set(['aqui', 'pra', 'para', 'e']);
+const SOBRA_FIM_MOTIVO = new Set('e a o os as de do da dos das que pra para meu minha no na com um uma aqui'.split(' '));
+
+/** Algarismos de uma palavra (escritos ou por extenso); null se ela não é número. */
+function digitosDaPalavra(p: string): string | null {
+  const s = textoSimples(p).replace(/ /g, '');
+  if (!s) return null;
+  if (/^\d+$/.test(s)) return s;
+  return DIGITO_FALADO[s] ?? null;
+}
+
+/**
+ * Motivo dito pelo visitante: depois de "vim", "vou", "é para", "estou aqui para" (ou, sem nenhum
+ * desses, "pra") até o fim da frase; para antes do nome ("meu nome é"), do documento ("cpf", 5+
+ * dígitos escritos ou falados). Curto (≤ 80). null se nada claro.
+ */
+export function motivoNaFala(texto: unknown): string | null {
+  if (typeof texto !== 'string' || !texto.trim()) return null;
+  let melhor: RegExpExecArray | null = null;
+  for (const g of GATILHOS_MOTIVO_FORTES) {
+    const m = g.exec(texto);
+    if (m && (!melhor || m.index < melhor.index || (m.index === melhor.index && m[0].length > melhor[0].length))) melhor = m;
+  }
+  melhor ??= GATILHO_MOTIVO_FRACO.exec(texto);
+  if (!melhor) return null;
+  const frase = texto.slice(melhor.index + melhor[0].length).split(/[.!?;,\n]/)[0];
+  const palavras = frase.split(/\s+/).filter(Boolean);
+  let fim = palavras.length;
+  for (let i = 0; i < palavras.length; i++) {
+    const p = textoSimples(palavras[i]);
+    const dupla = `${p} ${textoSimples(palavras[i + 1] ?? '')}`;
+    if (PARADA_MOTIVO.has(p) || PARADA_MOTIVO_DUPLA.has(dupla)) {
+      fim = i;
+      break;
+    }
+    let digitos = '';
+    for (let j = i; j < palavras.length; j++) {
+      const d = digitosDaPalavra(palavras[j]);
+      if (d === null) break;
+      digitos += d;
+    }
+    if (digitos.length >= 5) {
+      fim = i;
+      break;
+    }
+  }
+  const escolhidas = palavras.slice(0, fim);
+  while (escolhidas.length && SOBRA_INICIO_MOTIVO.has(textoSimples(escolhidas[0]))) escolhidas.shift();
+  let motivo = limparMotivo(escolhidas.join(' '));
+  if (!motivo) return null;
+  const finais = motivo.split(' ');
+  while (finais.length && SOBRA_FIM_MOTIVO.has(textoSimples(finais[finais.length - 1]))) finais.pop();
+  motivo = finais.join(' ').trim();
+  return /\p{L}{2,}/u.test(motivo) ? motivo : null;
+}
+
+/** Empresas de entrega (texto sem acento, minúsculo) → como mostrar. A mais específica antes. */
+const EMPRESAS_ENTREGA: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bze delivery\b/, 'Zé Delivery'],
+  [/\b(?:ifood|i food)\b/, 'iFood'],
+  [/\brapp?i\b/, 'Rappi'],
+  [/\bmercado ?livre\b/, 'Mercado Livre'],
+  [/\bshop?pee?\b/, 'Shopee'],
+  [/\bamazon\b/, 'Amazon'],
+  [/\b(?:correios?|sedex)\b/, 'Correios'],
+  [/\bloggi\b/, 'Loggi'],
+  [/\bali ?express\b/, 'AliExpress'],
+  [/\bshein\b/, 'Shein'],
+  [/\b(?:magalu|magazine luiza)\b/, 'Magalu'],
+  [/\buber ?eats\b/, 'Uber Eats'],
+  [/\b99 ?food\b/, '99Food'],
+  [/\bkeeta\b/, 'Keeta'],
+  [/\bjadlog\b/, 'Jadlog'],
+  [/\btotal express\b/, 'Total Express'],
+];
+/** Palavras de entrega sem empresa ("vim entregar um documento" NÃO é entrega: é visita com motivo). */
+const PALAVRAS_ENTREGA = /\b(?:entregas?|entregador(?:a|es)?|encomendas?|pacotes?|delivery|motoboy)\b/;
+
+/** A fala é de entrega? Empresa conhecida ou palavra de entrega; `empresa` null sem empresa. */
+export function entregaNaFala(texto: unknown): { empresa: string | null } | null {
+  if (typeof texto !== 'string') return null;
+  const t = textoSimples(texto);
+  if (!t) return null;
+  for (const [re, empresa] of EMPRESAS_ENTREGA) if (re.test(t)) return { empresa };
+  return PALAVRAS_ENTREGA.test(t) ? { empresa: null } : null;
+}
+
 export function sugestoesDaFala(texto: unknown): SugestoesFala {
   if (typeof texto !== 'string' || !texto.trim()) return {};
   const r: SugestoesFala = {};
@@ -94,5 +216,9 @@ export function sugestoesDaFala(texto: unknown): SugestoesFala {
   if (nome) r.nome = nome;
   const cpf = cpfNaFala(texto);
   if (cpf) r.cpf = cpf;
+  const motivo = motivoNaFala(texto);
+  if (motivo) r.motivo = motivo;
+  const entrega = entregaNaFala(texto);
+  if (entrega) r.entrega = entrega;
   return r;
 }

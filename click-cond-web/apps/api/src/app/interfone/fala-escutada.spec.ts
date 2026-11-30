@@ -1,4 +1,4 @@
-import { cpfNaFala, nomeNaFala, sugestoesDaFala } from './fala-escutada';
+import { cpfNaFala, entregaNaFala, limparMotivo, motivoNaFala, nomeNaFala, sugestoesDaFala } from './fala-escutada';
 
 describe('fala-escutada', () => {
   it('CPF por extenso com dígito válido', () => {
@@ -48,5 +48,72 @@ describe('fala-escutada', () => {
     expect(cpfNaFala('5299822472552998224725')).toBe('52998224725');
     expect(cpfNaFala('+55 17 99660 8148')).toBeNull();
     expect(cpfNaFala('1 ' + '52998224725'.repeat(3))).toBeNull();
+  });
+
+  describe('motivoNaFala (melhorias 30/11)', () => {
+    it('depois de "vim", "vou", "é para", "estou aqui para" até o fim da frase', () => {
+      expect(motivoNaFala('oi, meu nome é érica, vim entregar um documento')).toBe('entregar um documento');
+      expect(motivoNaFala('vou buscar a maria. meu nome é ana')).toBe('buscar a maria');
+      expect(motivoNaFala('é para consertar o chuveiro')).toBe('consertar o chuveiro');
+      expect(motivoNaFala('estou aqui para a reunião do condomínio')).toBe('a reunião do condomínio');
+      expect(motivoNaFala('tô aqui pra ver a ana')).toBe('ver a ana');
+      expect(motivoNaFala('vim aqui pra visitar o joão')).toBe('visitar o joão');
+    });
+    it('"pra" solto só quando nenhum gatilho mais forte aparece', () => {
+      expect(motivoNaFala('pra instalar a internet')).toBe('instalar a internet');
+      expect(motivoNaFala('meu nome é ana e vim pra ver o joão')).toBe('ver o joão');
+    });
+    it('para antes do nome, do CPF e de dígitos (falados ou escritos)', () => {
+      expect(motivoNaFala('vim entregar um documento meu nome é érica vilela')).toBe('entregar um documento');
+      expect(motivoNaFala('vim ver a ana cpf 529.982.247-25')).toBe('ver a ana');
+      expect(motivoNaFala('vim ver a ana cinco dois nove nove oito dois')).toBe('ver a ana');
+      expect(motivoNaFala('vim ver a ana 52998224725')).toBe('ver a ana');
+    });
+    it('nada claro: null', () => {
+      for (const f of ['oi, meu nome é érica', 'vim', 'vim aqui', 'vou.', '', 'apartamento 106']) expect(motivoNaFala(f)).toBeNull();
+      expect(motivoNaFala(42 as any)).toBeNull();
+    });
+    it('curto: no máximo 80 caracteres, cortado na palavra', () => {
+      const m = motivoNaFala('vim ' + 'conversar sobre a reforma da cozinha e do banheiro do apartamento de cima que vazou ontem a noite inteira');
+      expect(m!.length).toBeLessThanOrEqual(80);
+      expect(m).toMatch(/^conversar sobre a reforma/);
+      expect(m!.endsWith(' ')).toBe(false);
+    });
+  });
+
+  describe('limparMotivo', () => {
+    it('tira dígitos de documento, espaços sobrando e corta em 80', () => {
+      expect(limparMotivo('  entregar   o documento 529.982.247-25 ')).toBe('entregar o documento');
+      expect(limparMotivo('ver o 106')).toBe('ver o 106');
+      expect(limparMotivo('x'.repeat(100))!.length).toBe(80);
+      expect(limparMotivo('   ')).toBeNull();
+      expect(limparMotivo(null)).toBeNull();
+      expect(limparMotivo(5 as any)).toBeNull();
+    });
+  });
+
+  describe('entregaNaFala (melhorias 30/11)', () => {
+    it('empresa conhecida, sem acento e sem caixa', () => {
+      expect(entregaNaFala('sou entregador do IFOOD')).toEqual({ empresa: 'iFood' });
+      expect(entregaNaFala('entrega do mercado livre')).toEqual({ empresa: 'Mercado Livre' });
+      expect(entregaNaFala('é da shopee')).toEqual({ empresa: 'Shopee' });
+      expect(entregaNaFala('pedido da Amazon')).toEqual({ empresa: 'Amazon' });
+      expect(entregaNaFala('rappi')).toEqual({ empresa: 'Rappi' });
+    });
+    it('palavra de entrega sem empresa: empresa null', () => {
+      for (const f of ['tenho uma entrega pro 106', 'encomenda para a ana', 'trouxe um pacote', 'delivery', 'sou o entregador', 'é o motoboy']) {
+        expect(entregaNaFala(f)).toEqual({ empresa: null });
+      }
+    });
+    it('"vim entregar um documento" é visita com motivo, não entrega; nada de entrega: null', () => {
+      expect(entregaNaFala('vim entregar um documento')).toBeNull();
+      expect(entregaNaFala('meu nome é érica')).toBeNull();
+      expect(entregaNaFala(null as any)).toBeNull();
+    });
+  });
+
+  it('sugestoesDaFala também traz motivo e entrega', () => {
+    expect(sugestoesDaFala('meu nome é érica, vim entregar um documento')).toEqual({ nome: 'Érica', motivo: 'entregar um documento' });
+    expect(sugestoesDaFala('sou entregador do ifood')).toEqual({ entrega: { empresa: 'iFood' } });
   });
 });
