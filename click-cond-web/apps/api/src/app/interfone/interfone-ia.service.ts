@@ -10,7 +10,7 @@ import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
 import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
-import { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
+import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
@@ -20,6 +20,7 @@ import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import type { ResultadoAlertaIa, TipoAlertaIa } from './interfone-ia-alerta.service';
 import { ChatIaService } from '../chat-ia/chat-ia.service';
 import { InterfoneFotoService } from './interfone-foto.service';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import type { RespostaFotoRosto } from './interfone-foto.service';
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
@@ -37,11 +38,13 @@ export interface ContextoIa {
 }
 
 export type RespostaUnidade =
-  | { encontrada: true; rotulo: string }
+  | { encontrada: true; rotulo: string; diga?: string }
   | { encontrada: false; blocos?: string[] }
-  | { encontrada: false; orientacao: string };
+  | { encontrada: false; orientacao: string; diga?: string };
 
-export { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME };
+export { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME };
+const HORA_MS = 60 * 60_000;
+const CHAMADA_TTL_MS = 15 * 60_000;
 const MORADORES_LIDOS_MAX = 20000;
 export type RespostaEsperado = { esperado: 'convite' | 'convite_fora_do_horario' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade' };
 export type RespostaPedidoIa =
@@ -294,10 +297,6 @@ function convitesQueBatem(lista: EsperadoParaConferir[], nome: string, documento
   );
 }
 
-function conviteBate(lista: EsperadoParaConferir[], nome: string, documento: string | null, documentoTipo?: unknown): boolean {
-  return convitesQueBatem(lista, nome, documento, documentoTipo).length > 0;
-}
-
 /**
  * Ferramentas da portaria virtual: o que o agente de IA do serviço de voz pode pedir à API sobre a
  * chamada que ele atende (rotas `interno/interfone/chamadas/:id/ia/*`).
@@ -328,6 +327,10 @@ export class InterfoneIaService {
   private readonly usos = new Map<number, { desde: number; n: Partial<Record<RotaLimitada, number>>; pelo_nome?: boolean }>();
   /** Teto de vínculos (e cadastros de morador) lidos no caminho pelo nome; bateu → neutra (revisão M1). Público para os testes. */
   moradoresLidosMax = MORADORES_LIDOS_MAX;
+  /** Tetos das consultas pelo nome do morador (R-enum). Público para os testes. */
+  limitesNomeMorador: { chamada: number; facial: number; condominio: number } = { ...LIMITES_NOME_MORADOR };
+  /** Contadores das consultas pelo nome, compartilhados entre as réplicas (R-enum). */
+  private readonly estado: EstadoCompartilhado;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -342,6 +345,7 @@ export class InterfoneIaService {
     this.alertas = alertas ?? null;
     this.perguntas = chatIa ?? null;
     this.fotos = fotos ?? null;
+    this.estado = new EstadoCompartilhado(prisma);
   }
 
   /** A chamada em `ia` de condomínio liberado; senão 404 / 409 `fora_da_ia`. */
@@ -403,7 +407,7 @@ export class InterfoneIaService {
     this.contar(c.id, 'unidade');
     // Revisão C1: depois de a unidade vir pelo nome, toda consulta devolve a mesma resposta (nem o
     // texto pode comparar com a unidade escondida).
-    if (this.usos.get(c.id)?.pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME };
+    if (this.usos.get(c.id)?.pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
     const facial = c.id_facial
       ? await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { interfone_blocos: true } })
       : null;
@@ -422,18 +426,47 @@ export class InterfoneIaService {
       }
       if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
     }
-    const neutra = { encontrada: false as const, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+    // R-enum: com o nome, a mesma fala (`diga`) em toda resposta, achando ou não.
+    const neutra = { encontrada: false as const, orientacao: ORIENTACAO_PEDIR_UNIDADE, ...(nome ? { diga: FALA_PELO_NOME } : {}) };
     // Revisão C1: o nome só é consultado quando a chamada não tem unidade (facial_portaria sem unidade
     // e sem pedido). Com unidade conhecida pelo visitante, a resposta confirmaria quem mora nela.
     if (c.tipo !== 'facial_portaria' || c.id_apartamento != null) return neutra;
     if ((await this.prisma.interfone_Pedidos.count({ where: { id_chamada: c.id } })) > 0) return neutra;
+    if (!(await this.dentroDosLimitesDoNome(c))) return neutra;
     const moradores = await this.moradoresDasUnidades(c.id_condominio, todos.map((a) => a.id));
     if (!moradores) return neutra;
     const achado = acharUnidadeDoMorador(nome ?? '', moradores, new Set(aptos.map((a) => a.id)));
     if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) return neutra;
     const u = this.usos.get(c.id);
     if (u) u.pelo_nome = true;
-    return { encontrada: true, rotulo: ROTULO_PELO_NOME };
+    return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+  }
+
+  /**
+   * R-enum: mais uma consulta pelo nome cabe nos tetos da chamada e, na hora corrente, do facial e do
+   * condomínio (estado compartilhado: as duas réplicas contam juntas)? Estado indisponível: não (falha
+   * fechado — a IA pede o bloco e o apartamento).
+   */
+  private async dentroDosLimitesDoNome(c: ChamadaCarregada): Promise<boolean> {
+    const lim = this.limitesNomeMorador;
+    const hora = Math.floor(this.agora() / HORA_MS);
+    const chaves: Array<[string, number, number]> = [
+      [`ia:nome-morador:chamada:${c.id}`, lim.chamada, CHAMADA_TTL_MS],
+      [`ia:nome-morador:facial:${c.id_facial ?? 0}:${hora}`, lim.facial, HORA_MS],
+      [`ia:nome-morador:condominio:${c.id_condominio}:${hora}`, lim.condominio, HORA_MS],
+    ];
+    try {
+      for (const [chave, limite, ttl] of chaves) {
+        if (!(await this.estado.incrementarSeAbaixo(chave, limite, ttl))) {
+          this.logger.warn(`[ia] chamada ${c.id}: teto de consultas pelo nome do morador (${chave.split(':')[2]}) — resposta neutra.`);
+          return false;
+        }
+      }
+      return true;
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${c.id}: limite das consultas pelo nome indisponível (${(e as Error)?.message ?? e}) — resposta neutra.`);
+      return false;
+    }
   }
 
   /**
@@ -579,9 +612,16 @@ export class InterfoneIaService {
     return { ok: true, estado: 'pendente' };
   }
 
-  /** A mesma regra do `esperado`: nome, ou documento + primeiro nome, de um convite de hoje. */
+  /**
+   * R-enum: o "(esperado hoje)" que o morador lê só quando o DOCUMENTO dito (válido) é o do convite de
+   * hoje, com o mesmo primeiro nome. O nome sozinho não basta: quem ouviu o nome do convidado na rua
+   * ganharia o selo.
+   */
   private async temConviteHoje(idApartamento: number, nome: string, documento: string | null, documentoTipo?: unknown): Promise<boolean> {
-    return conviteBate(await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora()), nome, documento, documentoTipo);
+    const doc = documentoQueIdentifica(documento, documentoTipo);
+    if (!doc) return false;
+    const lista = await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora());
+    return lista.some((e) => e.tipo === 'convite' && e.documento === doc && primeirosNomesBatem(e.nome, nome));
   }
 
   // ─────────────────────────────────────────── situacao_do_pedido

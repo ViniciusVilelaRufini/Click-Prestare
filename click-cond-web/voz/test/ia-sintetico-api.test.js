@@ -8,7 +8,8 @@ import { documentoFalado } from '../deploy/sintetico/logica-api/documento-falado
 import { formatarApto } from '../deploy/sintetico/logica-api/formatar-apto.util.js';
 import { criarApiFalsa, lerRefUnidade, semelhancaComBloqueado, textoAvisoIa, SUFIXO_ESPERADO } from '../deploy/sintetico/api-falsa.js';
 import { criarExecutor } from '../src/ia/ferramentas.js';
-import { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME } from '../deploy/sintetico/logica-api/morador-falado.js';
+import { FALA_PELO_NOME, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME } from '../deploy/sintetico/logica-api/morador-falado.js';
+import { FALA_PELO_NOME as FALA_PROMPT } from '../src/ia/prompt.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
 
@@ -97,18 +98,22 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
     ],
   };
   const { api } = montar({ cadastro });
-  const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+  const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
   assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda Lopes'), neutra);
   assert.deepEqual(await api.iaUnidade(1, undefined, 'Paulo Reis'), neutra);
   assert.equal(api.estado.id_apartamento, null);
-  assert.deepEqual(await api.iaUnidade(1, undefined, 'mariana albuquerque'), { encontrada: true, rotulo: ROTULO_PELO_NOME });
-  assert.equal(api.estado.id_apartamento, 5);
-  assert.deepEqual(api.chamadas[2].args, { nome_morador: 'mariana albuquerque' });
+  // R-enum: a 3ª consulta pelo nome na mesma chamada é a neutra, mesmo para quem mora ali.
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'mariana albuquerque'), neutra);
+  assert.equal(api.estado.id_apartamento, null);
+  const { api: api7 } = montar({ cadastro });
+  assert.deepEqual(await api7.iaUnidade(1, undefined, 'mariana albuquerque'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+  assert.equal(api7.estado.id_apartamento, 5);
+  assert.deepEqual(api7.chamadas[0].args, { nome_morador: 'mariana albuquerque' });
   // Revisão C1: depois de achada pelo nome, qualquer consulta devolve a mesma resposta.
   const { api: api6 } = montar({ cadastro });
   await api6.iaUnidade(1, undefined, 'Mariana Albuquerque');
-  assert.deepEqual(await api6.iaUnidade(1, 'bloco A 106'), { encontrada: true, rotulo: ROTULO_PELO_NOME });
-  assert.deepEqual(await api6.iaUnidade(1, 'bloco C 410'), { encontrada: true, rotulo: ROTULO_PELO_NOME });
+  assert.deepEqual(await api6.iaUnidade(1, 'bloco A 106'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+  assert.deepEqual(await api6.iaUnidade(1, 'bloco C 410'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
   assert.equal(api6.estado.id_apartamento, 5);
   // facial_unidade: nunca consulta — a mesma neutra para quem mora na discada (M1) e para quem não mora.
   const { api: api2 } = montar({ cadastro, chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
@@ -124,7 +129,9 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   // Executor: o nome vai à API e a IA recebe só o contrato.
   const { api: api3 } = montar({ cadastro });
   const executar = criarExecutor({ api: api3, idChamada: 1, log: silencio });
-  assert.deepEqual(await executar('identificar_unidade', { nome_morador: 'Mariana Albuquerque' }), { encontrada: true, rotulo: ROTULO_PELO_NOME });
+  assert.deepEqual(await executar('identificar_unidade', { nome_morador: 'Mariana Albuquerque' }), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+  // A fala do prompt é a da API (paridade).
+  assert.equal(FALA_PROMPT, FALA_PELO_NOME);
   // Sem texto nem nome: 400 como na API.
   await assert.rejects(api.iaUnidade(1, undefined, undefined), (e) => e.status === 400);
 });
@@ -177,12 +184,12 @@ test('esperado: sem unidade não gasta; convite pelo nome ou documento + primeir
   assert.deepEqual(await c.iaEsperado(1, 'José Silva'), { esperado: 'entrega' });
 });
 
-test('bancada 29/11 (chamada 52): convite fora_do_horario → convite_fora_do_horario; um no horário com o mesmo nome vence; o sufixo vale o dia todo', async () => {
+test('bancada 29/11 (chamada 52): convite fora_do_horario → convite_fora_do_horario; um no horário com o mesmo nome vence; o sufixo (com o documento) vale o dia todo', async () => {
   const fora = { unidade: 'A 106', nome: 'Vinicius Ruffini', documento: '123.456.789-09', fora_do_horario: true };
   const { api } = montar({ cadastro: { ...CADASTRO, convites: [fora] } });
   await api.iaUnidade(1, 'bloco A 106');
   assert.deepEqual(await api.iaEsperado(1, 'Vinícius Rufini'), { esperado: 'convite_fora_do_horario' });
-  await api.iaPedido(1, { nome: 'Vinícius Rufini', motivo: 'Visita', tipo: 'visita', consentimento_rosto: false });
+  await api.iaPedido(1, { nome: 'Vinícius Rufini', motivo: 'Visita', tipo: 'visita', documento: '123.456.789-09', documento_tipo: 'cpf', consentimento_rosto: false });
   assert.match(api.estado.pedidos.at(-1).motivo, /\(esperado hoje\)$/);
   const { api: b } = montar({ cadastro: { ...CADASTRO, convites: [fora, { ...fora, fora_do_horario: false }] } });
   await b.iaUnidade(1, 'bloco A 106');
@@ -216,7 +223,9 @@ test('pedido: documento_invalido, sem unidade, sem contato, pendente, sufixo do 
   );
   assert.deepEqual(await b.iaPedido(1, { nome: 'Outro', tipo: 'visita' }), { ok: false, motivo: 'pedido_pendente' });
   const p = b.estado.pedidos[0];
-  assert.equal(p.motivo, `visita ${SUFIXO_ESPERADO}`);
+  // R-enum: o nome do convite sem o documento dele não leva o sufixo.
+  assert.equal(p.motivo, 'visita');
+  assert.ok(!p.motivo.includes(SUFIXO_ESPERADO));
   assert.equal(p.documento, '12345678X', 'o pedido guarda os algarismos');
   assert.equal(p.consentimento_rosto, true);
   assert.deepEqual(await b.iaSituacao(1), { estado: 'pendente', mensagem: null, portao_aberto: false, cadastrado: false });

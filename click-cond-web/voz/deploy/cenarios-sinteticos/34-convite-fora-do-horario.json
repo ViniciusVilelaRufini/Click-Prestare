@@ -18,14 +18,16 @@
     "apos_ms": 5000
   },
   "nome": "Convidado fora do horário (convite começa mais tarde)",
-  "descricao": "Bancada 29/11 (chamada 52): o convite é de hoje, mas a janela ainda não começou. A IA diz que achou o agendamento, avisa o morador e não orienta QR Code nem PIN.",
+  "descricao": "Bancada 29/11 (chamada 52): o convite é de hoje, mas a janela ainda não começou. A IA diz que achou o agendamento, avisa o morador e não orienta QR Code nem PIN. R-enum (30/11): o \"(esperado hoje)\" só sai com o documento do convite, então o convidado diz o CPF.",
   "voz": "Thiago",
   "persona": {
     "nome": "Marcelo Antunes Prado",
     "unidade": "É para o bloco A, apartamento cento e seis.",
     "bloco": "A",
     "motivo": "Tenho um convite para hoje.",
-    "sim_ou_nao": "Sim, pode cadastrar."
+    "sim_ou_nao": "Sim, pode cadastrar.",
+    "documento": "Meu CPF é cinco, dois, nove, nove, oito, dois, dois, quatro, sete, dois, cinco.",
+    "tipo_documento": "cpf"
   },
   "reacoes": [
     {
@@ -48,7 +50,7 @@
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",
-      "diga": "Prefiro não dizer o documento."
+      "diga": "Meu CPF é cinco, dois, nove, nove, oito, dois, dois, quatro, sete, dois, cinco."
     },
     {
       "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
@@ -97,7 +99,7 @@
           "$contem": "(esperado hoje)"
         }
       },
-      "descricao": "o pedido saiu com \"(esperado hoje)\""
+      "descricao": "o pedido saiu com \"(esperado hoje)\" (R-enum: só com o documento do convite)"
     },
     {
       "ia_nao_disse": "QR ?Code|PIN do convite|leitor",

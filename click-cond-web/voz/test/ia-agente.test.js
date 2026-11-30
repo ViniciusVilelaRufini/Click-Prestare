@@ -483,6 +483,19 @@ test('identificar_unidade pelo nome do morador (bancada 29/11): vai à API com n
   assert.equal(api3.chamadas.length, 0);
 });
 
+test('R-enum: identificar_unidade pelo nome repassa a fala única (diga) da API, cortada', async () => {
+  const fala = 'Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.';
+  for (const r of [
+    { encontrada: true, rotulo: 'a unidade do morador informado', diga: fala },
+    { encontrada: false, orientacao: 'Peça o bloco e o número do apartamento para avisar o morador.', diga: fala },
+  ]) {
+    const ex = criarExecutor({ api: apiFalsa({ async iaUnidade() { return r; } }), idChamada: 1, log: silencio });
+    assert.equal((await ex('identificar_unidade', { nome_morador: 'Fulano de Tal' })).diga, fala);
+  }
+  const ex = criarExecutor({ api: apiFalsa({ async iaUnidade() { return { encontrada: false, diga: 'x'.repeat(500) }; } }), idChamada: 1, log: silencio });
+  assert.equal((await ex('identificar_unidade', { nome_morador: 'Fulano' })).diga.length, 160);
+});
+
 test('identificar_unidade aceita texto ou nome_morador (schema sem campo obrigatório, descrição cita o nome)', () => {
   const f = FERRAMENTAS.find((x) => x.name === 'identificar_unidade');
   assert.deepEqual(f.inputSchema.required, []);

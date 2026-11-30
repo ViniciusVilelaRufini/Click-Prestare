@@ -23,7 +23,7 @@ import {
 import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.js';
 import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
-import { ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
+import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 export const SUFIXO_ESPERADO = '(esperado hoje)';
@@ -150,6 +150,7 @@ export function criarApiFalsa({
   const estado = {
     id_apartamento: null,
     unidade_pelo_nome: false, // a unidade veio pelo nome do morador (revisão C1)
+    consultas_pelo_nome: 0, // R-enum: consultas pelo nome nesta chamada (teto LIMITES_NOME_MORADOR.chamada)
     usos: {},
     // { id, unidade, nome, motivo, tipo, documento, documento_tipo, empresa, cadastrar, consentimento_rosto,
     //   estado, mensagem, portao_aberto, cadastrado, rosto, bloqueado, bloqueio, em }
@@ -224,7 +225,11 @@ export function criarApiFalsa({
     const doc = documentoQueIdentifica(documento, documentoTipo);
     return lista.filter((e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))));
   }
-  const conviteBate = (lista, nome, documento, documentoTipo) => convitesQueBatem(lista, nome, documento, documentoTipo).length > 0;
+  /** temConviteHoje (R-enum): o sufixo só com o DOCUMENTO do convite de hoje + o primeiro nome. */
+  function conviteBatePeloDocumento(lista, nome, documento, documentoTipo) {
+    const doc = documentoQueIdentifica(documento, documentoTipo);
+    return !!doc && lista.some((e) => e.tipo === 'convite' && e.documento === doc && primeirosNomesBatem(e.nome, nome));
+  }
 
   function responderMorador(p) {
     const decisao = morador.decisao ?? 'autorizar';
@@ -281,7 +286,7 @@ export function criarApiFalsa({
       const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
       contar('unidade');
       // Revisão C1: achada pelo nome, toda consulta seguinte devolve a mesma resposta.
-      if (estado.unidade_pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME };
+      if (estado.unidade_pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
       if (t) {
         const r = acharUnidade(t, unidades);
         if (r.tipo === 'achou') {
@@ -290,13 +295,18 @@ export function criarApiFalsa({
         }
         if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
       }
-      const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE };
+      // R-enum: com o nome, a mesma fala (diga) achando ou não.
+      const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, ...(nome ? { diga: FALA_PELO_NOME } : {}) };
       // Revisão C1: o nome só é consultado com a chamada sem unidade e sem pedido.
       if (tipo !== 'facial_portaria' || estado.id_apartamento != null || estado.pedidos.length > 0) return neutra;
+      // R-enum: teto de consultas pelo nome por chamada (os de facial/condomínio por hora são entre
+      // chamadas: o cenário de uma chamada só não chega neles).
+      if (estado.consultas_pelo_nome >= LIMITES_NOME_MORADOR.chamada) return neutra;
+      estado.consultas_pelo_nome += 1;
       const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades());
       if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) return neutra;
       estado.unidade_pelo_nome = true;
-      return { encontrada: true, rotulo: ROTULO_PELO_NOME };
+      return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
     }),
 
     // src/api.js: iaEsperado(id, nome, { documento, documento_tipo, tipo })
@@ -340,7 +350,7 @@ export function criarApiFalsa({
       // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado volta ao conhecido ("happy" → Rappi), como na API.
       let motivo = textoOpcional(b?.motivo);
       if (b.tipo === 'entrega') motivo = empresaFalada(motivo);
-      if (conviteBate(esperadosDaUnidade(u), nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+      if (conviteBatePeloDocumento(esperadosDaUnidade(u), nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
       if (estado.pedidos.some((p) => p.estado === 'pendente')) return { ok: false, motivo: 'pedido_pendente' };
       if (estado.pedidos.length >= PEDIDOS_MAX) return { ok: false, motivo: 'limite_pedidos' };
       const p = {
