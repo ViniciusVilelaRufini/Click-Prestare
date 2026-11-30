@@ -195,12 +195,17 @@ class CadastroOuvido {
   /// Já tem rosto no facial: nada de rosto é enviado de novo.
   final bool temRosto;
 
+  /// Visita dele nesta unidade que já vale para entrar agora (a API a
+  /// reaproveita no deslizar). Null: nenhuma.
+  final VisitaVigente? visitaVigente;
+
   const CadastroOuvido({
     required this.encontrado,
     this.nome,
     this.fotoUrl,
     this.bloqueado = false,
     this.temRosto = false,
+    this.visitaVigente,
   });
 
   factory CadastroOuvido.fromJson(Map<String, dynamic> j) => CadastroOuvido(
@@ -209,7 +214,17 @@ class CadastroOuvido {
         fotoUrl: _textoOuNull(j['foto_url']),
         bloqueado: j['bloqueado'] == true,
         temRosto: j['tem_rosto'] == true,
+        visitaVigente: j['visita_vigente'] is Map
+            ? VisitaVigente(ate: DateTime.tryParse('${(j['visita_vigente'] as Map)['ate'] ?? ''}'))
+            : null,
       );
+}
+
+/// Visita que já vale para o cadastro achado: até [ate] (null: sem data).
+class VisitaVigente {
+  final DateTime? ate;
+
+  const VisitaVigente({this.ate});
 }
 
 /// Resposta do "abrir e cadastrar": [ok] diz se cadastrou, [aberto] se o
@@ -225,8 +240,19 @@ class ResultadoCadastroEAbrir {
   /// Pediu o CPF ouvido, mas ele expirou ou não era mais o mostrado: cadastrado só com o nome.
   final bool cpfDescartado;
 
+  /// `enviado` (rosto autorizado e enviado neste cadastro), `cadastrado` (a
+  /// pessoa já tinha rosto no facial), `sem_foto` (autorizou, mas a foto não
+  /// pôde ser tirada) ou null.
+  final String? rosto;
+
+  /// A visita já existia (a vigente ou a do PIN mantido): nada novo foi criado.
+  final bool reaproveitada;
+
   /// Autorizou o rosto, mas a foto do rosto não pôde ser tirada: cadastrado sem rosto.
-  final bool rostoSemFoto;
+  bool get rostoSemFoto => rosto == 'sem_foto';
+
+  /// Saiu com rosto no facial (enviado agora ou já cadastrado): não precisa de PIN.
+  bool get temRosto => rosto == 'enviado' || rosto == 'cadastrado';
 
   /// Até quando o PIN vale (fim da validade escolhida).
   final DateTime? validadeAte;
@@ -243,7 +269,8 @@ class ResultadoCadastroEAbrir {
     this.idVisita,
     this.pin,
     this.cpfDescartado = false,
-    this.rostoSemFoto = false,
+    this.rosto,
+    this.reaproveitada = false,
     this.validadeAte,
     this.validadeSemFim = false,
   });
@@ -256,7 +283,8 @@ class ResultadoCadastroEAbrir {
         idVisita: _int(j['id_visita']),
         pin: _textoOuNull(j['pin']),
         cpfDescartado: j['cpf_descartado'] == true,
-        rostoSemFoto: j['rosto'] == 'sem_foto',
+        rosto: const {'enviado', 'cadastrado', 'sem_foto'}.contains(j['rosto']) ? j['rosto'] as String : null,
+        reaproveitada: j['reaproveitada'] == true,
         validadeAte: DateTime.tryParse('${j['validade_ate'] ?? ''}'),
         validadeSemFim: j.containsKey('validade_ate') && j['validade_ate'] == null,
       );
@@ -524,7 +552,9 @@ class InterfoneApi {
   /// morador) e abre o portão. Nunca lança.
   ///
   /// [validade]: `hoje`, `semana` ou `sempre`. [tipo] `entrega`: só abre o
-  /// portão, sem cadastrar ninguém (o nome pode ir vazio).
+  /// portão, sem cadastrar ninguém (o nome pode ir vazio). [usarVisitaVigente]:
+  /// o cadastro achado já tem visita valendo — a API a reaproveita (nem visita
+  /// nem PIN novos).
   static Future<ResultadoCadastroEAbrir> cadastrarEAbrir(
     int id, {
     required String nome,
@@ -534,6 +564,7 @@ class InterfoneApi {
     String? validade,
     String? tipo,
     String? motivo,
+    bool usarVisitaVigente = false,
   }) async {
     try {
       final r = await ApiClient.post(
@@ -547,6 +578,7 @@ class InterfoneApi {
           if (validade != null) 'validade': validade,
           if (tipo != null) 'tipo': tipo,
           if (motivo != null) 'motivo': motivo,
+          if (usarVisitaVigente) 'usar_visita_vigente': true,
         }),
       );
       final j = _decodificar(r.body);

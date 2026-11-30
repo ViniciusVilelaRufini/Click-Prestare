@@ -109,6 +109,10 @@ class DeslizarParaAbrir extends StatefulWidget {
   /// Abre para a entrega que a IA ouviu, sem cadastrar (muda só os textos).
   final bool entrega;
 
+  /// Com [cadastrar], o visitante já tem cadastro: "Deslize para liberar
+  /// {primeiro nome}" (muda só os textos).
+  final String? liberar;
+
   const DeslizarParaAbrir({
     super.key,
     required this.habilitado,
@@ -116,6 +120,7 @@ class DeslizarParaAbrir extends StatefulWidget {
     required this.aoConfirmar,
     this.cadastrar = false,
     this.entrega = false,
+    this.liberar,
   });
 
   static const double altura = 64;
@@ -133,20 +138,33 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
 
   bool get _livre => widget.habilitado && !widget.carregando;
 
+  /// Primeiro nome de quem é liberado (cadastro achado), ou null.
+  String? get _liberar {
+    final n = (widget.liberar ?? '').trim();
+    return widget.cadastrar && n.isNotEmpty ? n : null;
+  }
+
   String get _rotulo => widget.entrega
       ? 'Abrir portão para a entrega'
-      : (widget.cadastrar ? 'Abrir portão e cadastrar o visitante' : 'Abrir portão');
+      : (_liberar != null
+          ? 'Abrir portão e liberar $_liberar'
+          : (widget.cadastrar ? 'Abrir portão e cadastrar o visitante' : 'Abrir portão'));
 
   String get _convite => widget.entrega
       ? 'Deslize para abrir para a entrega'
-      : (widget.cadastrar ? 'Deslize para abrir e cadastrar' : 'Deslize para abrir');
+      : (_liberar != null
+          ? 'Deslize para liberar $_liberar'
+          : (widget.cadastrar ? 'Deslize para abrir e cadastrar' : 'Deslize para abrir'));
 
   String get _pergunta => widget.entrega
       ? 'Abrir o portão para a entrega?'
-      : (widget.cadastrar ? 'Abrir o portão e cadastrar o visitante?' : 'Abrir o portão agora?');
+      : (_liberar != null
+          ? 'Abrir o portão e liberar $_liberar?'
+          : (widget.cadastrar ? 'Abrir o portão e cadastrar o visitante?' : 'Abrir o portão agora?'));
 
-  String get _botao =>
-      widget.entrega ? 'Abrir para a entrega' : (widget.cadastrar ? 'Abrir e cadastrar' : 'Abrir portão');
+  String get _botao => widget.entrega
+      ? 'Abrir para a entrega'
+      : (_liberar != null ? 'Abrir e liberar' : (widget.cadastrar ? 'Abrir e cadastrar' : 'Abrir portão'));
 
   @override
   void initState() {
@@ -439,6 +457,33 @@ bool cadastroJaTemRosto(SugestaoVisitante s) {
   return c != null && c.encontrado && c.temRosto;
 }
 
+/// Nome do cadastro achado pelo CPF ouvido (é o que vai no deslizar), ou null.
+String? nomeDoCadastroAchado(SugestaoVisitante s) {
+  final c = s.cadastro;
+  if (c == null || !c.encontrado) return null;
+  final n = (c.nome ?? '').trim();
+  return n.isEmpty ? null : n;
+}
+
+/// Visita do cadastro achado que já vale agora (null: nenhuma ou sem cadastro).
+VisitaVigente? visitaVigenteDoCadastro(SugestaoVisitante s) =>
+    nomeDoCadastroAchado(s) == null ? null : s.cadastro?.visitaVigente;
+
+/// Primeiro nome ("Érica" de "Érica Vilela").
+String primeiroNome(String nome) => nome.trim().split(RegExp(r'\s+')).first;
+
+/// "Visita válida até dd/mm HH:mm", "Visita válida hoje até HH:mm" ou
+/// "Visita válida sem data" ([ate] null).
+String textoDaVisitaVigente(DateTime? ate, {DateTime? agora}) {
+  if (ate == null) return 'Visita válida sem data';
+  String dd(int n) => n.toString().padLeft(2, '0');
+  final fim = ate.toLocal();
+  final hoje = (agora ?? DateTime.now()).toLocal();
+  final hora = '${dd(fim.hour)}:${dd(fim.minute)}';
+  if (fim.year == hoje.year && fim.month == hoje.month && fim.day == hoje.day) return 'Visita válida hoje até $hora';
+  return 'Visita válida até ${dd(fim.day)}/${dd(fim.month)} $hora';
+}
+
 const _semAcento = {
   'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a',
   'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
@@ -617,6 +662,9 @@ class BlocoVisitanteOuvido extends StatelessWidget {
         ouvido != null &&
         _normalizarNome(ouvido) != _normalizarNome(cadastro.nome);
     final motivo = sugestao.motivo;
+    // Cadastro achado pelo CPF: o nome é o dele (sem campo para editar).
+    final nomeDoCadastro = nomeDoCadastroAchado(sugestao);
+    final vigente = visitaVigenteDoCadastro(sugestao);
     final jaTemRosto = cadastroJaTemRosto(sugestao);
     final fotoRosto = sugestao.fotoRostoUrl;
     final mudarValidade = aoMudarValidade;
@@ -658,15 +706,22 @@ class BlocoVisitanteOuvido extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    TextField(
-                      key: const Key('visitante-nome'),
-                      controller: nome,
-                      enabled: habilitado,
-                      textCapitalization: TextCapitalization.words,
-                      maxLength: 120,
-                      decoration: const InputDecoration(labelText: 'Nome do visitante', counterText: ''),
-                      onChanged: (_) => aoEditarNome(),
-                    ),
+                    if (nomeDoCadastro != null)
+                      Text(
+                        'Já cadastrado: $nomeDoCadastro',
+                        key: const Key('visitante-ja-cadastrado'),
+                        style: AppTypography.strong(context),
+                      )
+                    else
+                      TextField(
+                        key: const Key('visitante-nome'),
+                        controller: nome,
+                        enabled: habilitado,
+                        textCapitalization: TextCapitalization.words,
+                        maxLength: 120,
+                        decoration: const InputDecoration(labelText: 'Nome do visitante', counterText: ''),
+                        onChanged: (_) => aoEditarNome(),
+                      ),
                     if (mostrarOuvido) ...[
                       AppSpacing.gapXs,
                       Text(
@@ -678,7 +733,7 @@ class BlocoVisitanteOuvido extends StatelessWidget {
                       AppSpacing.gapSm,
                       Text('CPF $cpf', style: AppTypography.bodySecondary(context)),
                     ],
-                    if (achado && !bloqueado) ...[
+                    if (achado && !bloqueado && nomeDoCadastro == null) ...[
                       AppSpacing.gapXs,
                       Text(
                         'Já tem cadastro no condomínio',
@@ -771,23 +826,35 @@ class BlocoVisitanteOuvido extends StatelessWidget {
               ],
             ),
           AppSpacing.gapMd,
-          Text('Validade', style: AppTypography.label(context).copyWith(color: AppColors.textSecondary(context))),
-          AppSpacing.gapSm,
-          Row(
-            children: [
-              for (final (i, (valor, texto)) in validadesDoCadastro.indexed) ...[
-                if (i > 0) AppSpacing.gapSm,
-                Expanded(
-                  child: OpcaoValidade(
-                    key: Key('validade-$valor'),
-                    texto: texto,
-                    selecionada: validade == valor,
-                    aoTocar: habilitado && mudarValidade != null ? () => mudarValidade(valor) : null,
-                  ),
-                ),
+          // Visita que já vale: é ela que libera (sem escolher validade).
+          if (vigente != null)
+            Row(
+              key: const Key('visitante-visita-vigente'),
+              children: [
+                Icon(PhosphorIcons.calendarCheck, size: 20, color: AppColors.signalOk(context)),
+                AppSpacing.gapSm,
+                Expanded(child: Text(textoDaVisitaVigente(vigente.ate), style: AppTypography.strong(context))),
               ],
-            ],
-          ),
+            )
+          else ...[
+            Text('Validade', style: AppTypography.label(context).copyWith(color: AppColors.textSecondary(context))),
+            AppSpacing.gapSm,
+            Row(
+              children: [
+                for (final (i, (valor, texto)) in validadesDoCadastro.indexed) ...[
+                  if (i > 0) AppSpacing.gapSm,
+                  Expanded(
+                    child: OpcaoValidade(
+                      key: Key('validade-$valor'),
+                      texto: texto,
+                      selecionada: validade == valor,
+                      aoTocar: habilitado && mudarValidade != null ? () => mudarValidade(valor) : null,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
         ],
       ),
     );

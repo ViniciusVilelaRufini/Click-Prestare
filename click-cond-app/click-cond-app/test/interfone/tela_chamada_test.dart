@@ -788,7 +788,7 @@ void main() {
       await encerrar(tester);
     });
 
-    testWidgets('sem CPF ouvido manda usar_cpf_ouvido false; PIN aparece', (tester) async {
+    testWidgets('sem CPF ouvido manda usar_cpf_ouvido false; só hoje: sem PIN na tela e fecha ao encerrar', (tester) async {
       visitanteNoEstado = {
         'escuta': 'ouvindo',
         'sugestao': {'nome': 'Érica Vilela', 'cpf_mascarado': null, 'tem_cpf': false, 'cadastro': null},
@@ -805,8 +805,10 @@ void main() {
         'validade': 'hoje',
         'tipo': 'visita',
       });
-      expect(find.text('Portão aberto · Érica Vilela cadastrado(a) · PIN 4821'), findsOneWidget);
-      await encerrarComResumo(tester);
+      // Refinamentos 30/11: "Só hoje" não oferece o PIN (só semana/sempre, sem rosto).
+      expect(find.text('Portão aberto · Érica Vilela cadastrado(a)'), findsOneWidget);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      await encerrar(tester);
     });
 
     testWidgets('bloqueado: aviso forte e a recusa em texto', (tester) async {
@@ -990,25 +992,33 @@ void main() {
       await encerrar(tester);
     });
 
-    testWidgets('cadastro achado pelo CPF: o campo vem com o nome do cadastro e o ouvido aparece discreto', (tester) async {
+    testWidgets('cadastro achado: "Já cadastrado: <nome>" com a foto, sem campo de nome; validade fica; deslize para liberar; liberado(a)', (tester) async {
       visitanteNoEstado = {
         'escuta': 'ouvindo',
         'sugestao': {
           ...sugestaoErica,
           'nome': 'Erika Vilella',
-          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false},
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'foto_url': 'https://s3/p.jpg', 'bloqueado': false},
         },
       };
       await abrir(tester);
       await emConversa(tester);
-      expect(tester.widget<TextField>(find.byKey(const Key('visitante-nome'))).controller!.text, 'Érica Vilela');
+      expect(find.text('Já cadastrado: Érica Vilela'), findsOneWidget);
+      expect(find.byKey(const Key('visitante-foto')), findsOneWidget);
+      expect(find.byKey(const Key('visitante-nome')), findsNothing);
       expect(find.text('Ouvido: Erika Vilella'), findsOneWidget);
+      // Sem rosto no cadastro: a caixa continua; a validade é a da visita.
+      expect(find.text('Visitante autorizou o rosto'), findsOneWidget);
+      expect(find.text('Só hoje'), findsOneWidget);
+      expect(find.text('Deslize para liberar Érica'), findsOneWidget);
       await deslizarComSugestao(tester);
       expect((corposCadastro.single as Map)['nome'], 'Érica Vilela');
+      expect((corposCadastro.single as Map).containsKey('usar_visita_vigente'), isFalse);
+      expect(find.text('Portão aberto · Érica Vilela liberado(a)'), findsOneWidget);
       await encerrar(tester);
     });
 
-    testWidgets('cadastro achado depois de o morador digitar: o digitado fica', (tester) async {
+    testWidgets('cadastro achado depois de o morador digitar: vale o nome do cadastro (o campo sai)', (tester) async {
       visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
       await abrir(tester);
       await emConversa(tester);
@@ -1021,7 +1031,10 @@ void main() {
         },
       };
       await esperarConsulta(tester);
-      expect(tester.widget<TextField>(find.byKey(const Key('visitante-nome'))).controller!.text, 'Érica V. Souza');
+      expect(find.byKey(const Key('visitante-nome')), findsNothing);
+      expect(find.text('Já cadastrado: Érica Vilela Souza'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect((corposCadastro.single as Map)['nome'], 'Érica Vilela Souza');
       await encerrar(tester);
     });
 
@@ -1320,6 +1333,9 @@ void main() {
       };
       await abrir(tester, aoFechar: () => fechou++);
       await emConversa(tester);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
       await deslizarComSugestao(tester);
       // Ainda em chamada: o voltar não fecha nada (como antes).
       expect(ChamadaNaTela.consumirVoltar(), isFalse);
@@ -1383,6 +1399,135 @@ void main() {
       expect(find.byType(TelaChamada), findsNothing);
     });
 
+    testWidgets('semana com o rosto enviado neste cadastro: sem PIN na tela e fecha ao encerrar', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 900,
+        'pin': '482193',
+        'rosto': 'enviado',
+        'validade_ate': DateTime(2026, 12, 6, 23, 59, 59).toIso8601String(),
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Visitante autorizou o rosto'));
+      await tester.tap(find.text('Visitante autorizou o rosto'));
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(find.text('Portão aberto · Érica Vilela cadastrado(a)'), findsOneWidget);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      await encerrar(tester);
+    });
+
+    testWidgets('sempre que vier, cadastro achado que já tem rosto: liberado(a), sem PIN', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false, 'tem_rosto': true},
+        },
+      };
+      respostaCadastro = {'ok': true, 'aberto': true, 'id_visita': 900, 'pin': '482193', 'rosto': 'cadastrado'};
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Sempre que vier'));
+      await tester.tap(find.text('Sempre que vier'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(find.text('Portão aberto · Érica Vilela liberado(a)'), findsOneWidget);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      await encerrar(tester);
+    });
+
+    testWidgets('semana, cadastro achado sem rosto: liberado(a) com o PIN e o resumo fica', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false},
+        },
+      };
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 900,
+        'pin': '482193',
+        'rosto': null,
+        'validade_ate': DateTime(2026, 12, 6, 23, 59, 59).toIso8601String(),
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(find.text('Portão aberto · Érica Vilela liberado(a) · PIN 482193'), findsOneWidget);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsOneWidget);
+      await encerrarComResumo(tester);
+    });
+
+    testWidgets('visita vigente: sem validade, "Visita válida hoje até 23:59", deslize para abrir; reaproveita sem PIN e fecha', (tester) async {
+      final agora = DateTime.now();
+      final ate = DateTime(agora.year, agora.month, agora.day, 23, 59);
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {
+            'encontrado': true,
+            'nome': 'Érica Vilela',
+            'bloqueado': false,
+            'visita_vigente': {'ate': ate.toUtc().toIso8601String()},
+          },
+        },
+      };
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 300,
+        'pin': '424242',
+        'reaproveitada': true,
+        'rosto': null,
+        'validade_ate': ate.toUtc().toIso8601String(),
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Já cadastrado: Érica Vilela'), findsOneWidget);
+      expect(find.text('Visita válida hoje até 23:59'), findsOneWidget);
+      expect(find.text('Só hoje'), findsNothing);
+      expect(find.text('Esta semana'), findsNothing);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(corposCadastro.single, {
+        'nome': 'Érica Vilela',
+        'usar_cpf_ouvido': true,
+        'consentimento_rosto': false,
+        'cpf_mascarado': '***.***.**8-52',
+        'tipo': 'visita',
+        'usar_visita_vigente': true,
+      });
+      expect(find.text('Portão aberto · Érica Vilela'), findsOneWidget);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      await encerrar(tester);
+    });
+
+    testWidgets('visita vigente sem data: "Visita válida sem data"', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false, 'visita_vigente': {'ate': null}},
+        },
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Visita válida sem data'), findsOneWidget);
+      await encerrar(tester);
+    });
+
     testWidgets('nome apagado: pede o nome e não chama a API', (tester) async {
       visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
       await abrir(tester);
@@ -1394,6 +1539,13 @@ void main() {
       expect(find.text('Informe o nome do visitante.'), findsOneWidget);
       await encerrar(tester);
     });
+  });
+
+  test('validade da visita vigente: dd/mm HH:mm, hoje até HH:mm ou sem data', () {
+    final agora = DateTime(2026, 11, 27, 14, 5);
+    expect(textoDaVisitaVigente(DateTime(2026, 11, 27, 18, 0), agora: agora), 'Visita válida hoje até 18:00');
+    expect(textoDaVisitaVigente(DateTime(2026, 12, 4, 23, 59), agora: agora), 'Visita válida até 04/12 23:59');
+    expect(textoDaVisitaVigente(null, agora: agora), 'Visita válida sem data');
   });
 
   test('mensagens do cadastro: todo motivo vira texto em pt-BR', () {

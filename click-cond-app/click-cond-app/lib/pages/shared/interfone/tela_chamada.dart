@@ -596,11 +596,30 @@ class TelaChamadaState extends State<TelaChamada> {
     }));
   }
 
+  /// O "Enviar PIN" (e o resumo que segura a tela) só vale para quem sai sem
+  /// rosto, com validade de mais de um dia (semana ou sempre) e visita nova
+  /// ou estendida neste deslizar — não para a visita vigente que só foi usada.
+  static bool ofereceOPin({
+    required ResultadoCadastroEAbrir r,
+    required String validade,
+    required bool cadastroTemRosto,
+    required bool visitaVigente,
+  }) =>
+      r.ok &&
+      r.pin != null &&
+      !visitaVigente &&
+      (validade == 'semana' || validade == 'sempre') &&
+      !cadastroTemRosto &&
+      !r.temRosto;
+
   Future<void> _cadastrarEAbrir() async {
     if (_abrindo) return;
     final sugestao = _estado?.sugestao;
     if (sugestao == null) return;
-    final nome = _nomeVisitante.text.trim();
+    // Cadastro achado pelo CPF: vai o nome dele (o bloco nem mostra o campo).
+    final nomeDoCadastro = nomeDoCadastroAchado(sugestao);
+    final vigente = visitaVigenteDoCadastro(sugestao) != null;
+    final nome = nomeDoCadastro ?? _nomeVisitante.text.trim();
     FocusManager.instance.primaryFocus?.unfocus();
     if (nome.isEmpty) {
       setState(() {
@@ -623,18 +642,26 @@ class TelaChamadaState extends State<TelaChamada> {
       // Rosto já cadastrado: nada de rosto vai de novo.
       consentimentoRosto: !cadastroJaTemRosto(sugestao) && _consentimentoRosto,
       cpfMascarado: sugestao.temCpf ? sugestao.cpfMascarado : null,
-      validade: validade,
+      // Visita que já vale: a API a usa como está (sem validade nova).
+      validade: vigente ? null : validade,
       tipo: 'visita',
       motivo: sugestao.motivo,
+      usarVisitaVigente: vigente,
     );
     if (!mounted) return;
     if (r.ok) _pararConsulta();
     final pin = r.pin;
+    final comPin = ofereceOPin(
+      r: r,
+      validade: validade,
+      cadastroTemRosto: cadastroJaTemRosto(sugestao),
+      visitaVigente: vigente,
+    );
     setState(() {
       _abrindo = false;
       _portaoAberto = r.aberto;
       if (r.ok) _cadastrado = true;
-      if (r.ok && pin != null) {
+      if (comPin && pin != null) {
         _textoDoPin = textoDoPin(
           // O condomínio da chamada (o morador pode ter unidade em mais de um);
           // API antiga sem o campo: o selecionado no app.
@@ -645,20 +672,36 @@ class TelaChamadaState extends State<TelaChamada> {
           semData: r.validadeSemFim,
         );
         final vale = textoDaValidade(validade: validade, validadeAte: r.validadeAte, semData: r.validadeSemFim);
-        _resumoDoPin = 'Visitante cadastrado · PIN $pin · vale $vale';
+        _resumoDoPin = 'Visitante ${nomeDoCadastro == null ? 'cadastrado' : 'liberado'} · PIN $pin · vale $vale';
       }
       if (!r.ok && r.motivo == 'pessoa_bloqueada') _bloqueadoPelaApi = true;
       if (!r.ok && !_recusasQueMantemOCadastro.contains(r.motivo)) _cadastroIndisponivel = true;
-      _mensagem = _textoDoCadastro(r, nome);
+      _mensagem = _textoDoCadastro(
+        r,
+        nome,
+        pin: comPin ? pin : null,
+        jaCadastrado: nomeDoCadastro != null,
+        // A visita vigente foi usada como estava (a API confirma).
+        visitaUsada: vigente && r.reaproveitada,
+      );
     });
   }
 
-  String _textoDoCadastro(ResultadoCadastroEAbrir r, String nome) {
+  /// "Portão aberto · Érica cadastrado(a)" (visitante novo), "… liberado(a)"
+  /// (cadastro achado) ou só "Portão aberto · Érica" (visita vigente usada);
+  /// com [pin] (só quando o "Enviar PIN" aparece), "· PIN …" no fim.
+  String _textoDoCadastro(
+    ResultadoCadastroEAbrir r,
+    String nome, {
+    String? pin,
+    bool jaCadastrado = false,
+    bool visitaUsada = false,
+  }) {
     if (r.ok) {
-      final pin = r.pin;
+      final quem = visitaUsada ? nome : '$nome ${jaCadastrado ? 'liberado(a)' : 'cadastrado(a)'}';
       final base = r.aberto
-          ? 'Portão aberto · $nome cadastrado(a)${pin == null ? '' : ' · PIN $pin'}'
-          : '$nome cadastrado(a), mas o portão não abriu: ${mensagemDoAbrir(r.motivoAbrir)}';
+          ? 'Portão aberto · $quem${pin == null ? '' : ' · PIN $pin'}'
+          : '$quem, mas o portão não abriu: ${mensagemDoAbrir(r.motivoAbrir)}';
       return [
         base,
         if (r.cpfDescartado) 'Cadastrado só com o nome (o CPF ouvido expirou)',
@@ -764,6 +807,8 @@ class TelaChamadaState extends State<TelaChamada> {
     final escuta = _ehDoFacial ? _estado?.escuta : null;
     final sugestao = _sugestaoAtiva ? _estado?.sugestao : null;
     final entrega = sugestao != null && _modoEntrega;
+    final nomeDoCadastro = sugestao == null || entrega ? null : nomeDoCadastroAchado(sugestao);
+    final liberar = nomeDoCadastro == null ? null : primeiroNome(nomeDoCadastro);
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _sessao?.encerrar();
@@ -864,8 +909,10 @@ class TelaChamadaState extends State<TelaChamada> {
                           DeslizarParaAbrir(
                             habilitado: emChamada,
                             carregando: _abrindo,
-                            cadastrar: sugestao != null && !entrega,
+                            // Visita que já vale: o deslizar só abre (a API usa a visita).
+                            cadastrar: sugestao != null && !entrega && visitaVigenteDoCadastro(sugestao) == null,
                             entrega: entrega,
+                            liberar: liberar,
                             aoConfirmar: _aoDeslizar,
                           ),
                           if (sugestao != null && !entrega && _ofereceSoAbrir)

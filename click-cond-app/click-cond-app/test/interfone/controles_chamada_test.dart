@@ -324,7 +324,8 @@ void main() {
         cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela', fotoUrl: 'https://s3/p.jpg'),
       )));
       expect(find.byKey(const Key('visitante-foto')), findsOneWidget);
-      expect(find.textContaining('Já tem cadastro'), findsOneWidget);
+      expect(find.text('Já cadastrado: Érica Vilela'), findsOneWidget);
+      expect(find.byKey(const Key('visitante-nome')), findsNothing);
       expect(find.byKey(const Key('visitante-bloqueado')), findsNothing);
 
       await tester.pumpWidget(bloco(const SugestaoVisitante(
@@ -343,7 +344,7 @@ void main() {
         cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela'),
       )));
       expect(find.text('Ouvido: Erika Vilella'), findsOneWidget);
-      expect(find.text('Já tem cadastro no condomínio'), findsOneWidget);
+      expect(find.text('Já cadastrado: Érica Vilela'), findsOneWidget);
 
       // Igual ao cadastro (sem diferença de caixa/espaço): nada a mostrar.
       await tester.pumpWidget(bloco(const SugestaoVisitante(

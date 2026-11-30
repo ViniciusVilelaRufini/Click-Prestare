@@ -221,6 +221,19 @@ void main() {
       expect(soCadastro.nomeSugerido, 'Érica Vilela');
     });
 
+    test('lê cadastro.visita_vigente (refinamentos 30/11): fim, sem fim, nenhuma', () {
+      CadastroOuvido ler(Object? vv) =>
+          CadastroOuvido.fromJson({'encontrado': true, 'nome': 'Érica Vilela', 'visita_vigente': vv});
+      final comFim = ler({'ate': '2026-11-27T21:00:00.000Z'});
+      expect(comFim.visitaVigente, isNotNull);
+      expect(comFim.visitaVigente!.ate, DateTime.parse('2026-11-27T21:00:00.000Z'));
+      final semFim = ler({'ate': null});
+      expect(semFim.visitaVigente, isNotNull);
+      expect(semFim.visitaVigente!.ate, isNull);
+      expect(ler(null).visitaVigente, isNull);
+      expect(CadastroOuvido.fromJson({'encontrado': true}).visitaVigente, isNull);
+    });
+
     test('escuta indisponível e encerrada', () {
       for (final v in ['indisponivel', 'encerrada']) {
         expect(EstadoChamada.fromJson({'id': 1, 'tipo': 'facial_unidade', 'estado': 'atendida', 'escuta': v}).escuta, v);
@@ -409,6 +422,31 @@ void main() {
       });
       expect(r.ok, isTrue);
       expect(r.validadeAte, isNull);
+    });
+
+    test('refinamentos 30/11: manda usar_visita_vigente (só quando true) e lê rosto e reaproveitada', () async {
+      responder((_) => http.Response(
+          jsonEncode({'ok': true, 'aberto': true, 'id_visita': 300, 'pin': '4242', 'rosto': 'cadastrado', 'reaproveitada': true}),
+          201));
+      final r = await InterfoneApi.cadastrarEAbrir(41,
+          nome: 'Érica Vilela', usarCpfOuvido: true, consentimentoRosto: false, tipo: 'visita', usarVisitaVigente: true);
+      expect(jsonDecode(pedidos.single.body), {
+        'nome': 'Érica Vilela',
+        'usar_cpf_ouvido': true,
+        'consentimento_rosto': false,
+        'tipo': 'visita',
+        'usar_visita_vigente': true,
+      });
+      expect(r.rosto, 'cadastrado');
+      expect(r.reaproveitada, isTrue);
+      expect(r.rostoSemFoto, isFalse);
+      responder((_) => http.Response(jsonEncode({'ok': true, 'aberto': true, 'rosto': 'enviado'}), 201));
+      final b = await InterfoneApi.cadastrarEAbrir(41, nome: 'Érica', usarCpfOuvido: false, consentimentoRosto: true);
+      expect((jsonDecode(pedidos.single.body) as Map).containsKey('usar_visita_vigente'), isFalse);
+      expect(b.rosto, 'enviado');
+      expect(b.reaproveitada, isFalse);
+      // Valor desconhecido não vira rosto.
+      expect(ResultadoCadastroEAbrir.fromJson({'ok': true, 'aberto': true, 'rosto': 'talvez'}).rosto, isNull);
     });
 
     test('cadastrarEAbrir sem rede não lança', () async {
