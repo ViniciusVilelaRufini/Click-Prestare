@@ -147,10 +147,11 @@ export class InterfoneCadastroService {
   /**
    * O porteiro que atendeu a chamada cadastra o visitante (console; nome/CPF digitados ou sugeridos
    * pela escuta e conferidos por ele). Mesmas regras da portaria virtual — bloqueio antes de tudo,
-   * identidade por `pessoaPeloDocumento`, Pessoa reaproveitada nunca reescrita, rosto só com o
-   * consentimento E a foto aprovada da chamada, visita aberta e vigente reaproveitada — com três
-   * diferenças: a Visita nasce sem morador (`user = null`) e com a categoria "Portaria (interfone)";
-   * a Pessoa nova grava o CPF (válido) quando nenhuma Pessoa do condomínio já o tem; quem declara o
+   * identidade por `pessoaPeloDocumento`, nome da Pessoa reaproveitada nunca reescrito, visita aberta
+   * e vigente reaproveitada — com estas diferenças: a foto aprovada desta chamada, com o consentimento
+   * e o nome completo batendo, SUBSTITUI a da Pessoa reaproveitada (pedido do dono, 30/11: o porteiro
+   * viu a pessoa) e, sem foto nova, o rosto vai com a foto que ela já tem; a Visita nasce sem morador
+   * (`user = null`) e com a categoria "Portaria (interfone)"; a Pessoa nova grava o CPF (válido) quando nenhuma Pessoa do condomínio já o tem; quem declara o
    * consentimento é o porteiro, pelo visitante. Lança 503 `bloqueio_indisponivel` quando não consegue
    * conferir o bloqueio (nada é criado). O CPF nunca vai a log nem à auditoria.
    */
@@ -193,15 +194,25 @@ export class InterfoneCadastroService {
     // 3. Foto: só a da chamada aprovada pela conferência do rosto; rosto só com o consentimento.
     const chamada = await this.prisma.interfone_Chamadas.findFirst({ where: { id: e.idChamada, id_condominio: e.idCondominio }, select: { foto: true } });
     const fotoAprovada = ehFotoDeRosto(chamada?.foto, this.storage) ? (chamada?.foto ?? null) : null;
-    const comRosto = e.consentimentoRosto === true && !!fotoAprovada;
-    const rostoNaReaproveitada = comRosto && !!pessoa && nomesBatem(pessoa.nome, nome);
-    if (rostoNaReaproveitada && pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
+    const consentiu = e.consentimentoRosto === true;
+    const comRosto = consentiu && !!fotoAprovada;
+    // Pessoa reaproveitada: foto e rosto só com o nome completo batendo (nomesBatem) — a achada só
+    // pelo CPF + sobrenomes, com outro primeiro nome, fica sem foto nova e sem rosto.
+    const nomeCompletoBate = !!pessoa && nomesBatem(pessoa.nome, nome);
+    // Pedido do dono (30/11): o porteiro viu a pessoa ao vivo, tirou a foto (aprovada) e ela autorizou
+    // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
+    // a foto de uma Pessoa existente). O arquivo antigo fica no bucket.
+    let fotoSubstituida = false;
+    if (comRosto && nomeCompletoBate && pessoa) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
-        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
-        if (w.count === 1) pessoa = { ...pessoa, foto_pessoa: foto };
+        await this.prisma.pessoas.update({ where: { id: pessoa.id }, data: { foto_pessoa: foto } });
+        fotoSubstituida = !!pessoa.foto_pessoa;
+        pessoa = { ...pessoa, foto_pessoa: foto };
       }
     }
+    // Rosto da reaproveitada: com o consentimento, a foto desta chamada ou a que ela já tem.
+    const rostoNaReaproveitada = consentiu && nomeCompletoBate && !!pessoa?.foto_pessoa;
     const declarante = declarantePortaria(e.porteiro.nome);
     const ctxConsentimento = { id: e.idChamada, id_condominio: e.idCondominio };
 
@@ -217,6 +228,19 @@ export class InterfoneCadastroService {
       if (vigente) {
         if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
         this.logger.log(`Interfone: ${rotulo} — porteiro reaproveitou a visita aberta ${vigente.id}.`);
+        if (fotoSubstituida) {
+          await this.auditoria?.registrar({
+            id_condominio: e.idCondominio,
+            usuario_nome: e.porteiro.nome,
+            autor_id: e.porteiro.uid,
+            autor_tipo: 'funcionario_portaria',
+            acao: 'UPDATE',
+            modulo: 'visitantes',
+            entidade_id: pessoa.id,
+            descricao: `Foto de "${pessoa.nome}" substituída pela portaria (interfone) por ${e.porteiro.nome}`,
+            detalhes: { origem: 'portaria_interfone', id_chamada: e.idChamada, id_visita: vigente.id, foto_substituida: true },
+          });
+        }
         return {
           ok: true,
           idVisita: vigente.id,
@@ -275,6 +299,7 @@ export class InterfoneCadastroService {
         id_chamada: e.idChamada,
         id_pessoa: visita.id_pessoa,
         consentimento_rosto: rostoNaVisita,
+        foto_substituida: fotoSubstituida,
         assistido_pela_ia: camposSugeridos.length > 0,
         campos_sugeridos: camposSugeridos,
       },

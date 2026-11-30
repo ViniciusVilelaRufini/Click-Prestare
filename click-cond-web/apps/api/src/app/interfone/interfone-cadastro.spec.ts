@@ -1327,7 +1327,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
       pessoas: [{ id: 50, id_condominio: 1, nome: 'Mariana C. Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' }],
     });
     const idChamada = await chamadaDoPorteiro(m);
-    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { consentimentoRosto: false }));
     expect(m.tabelas['pessoas']).toHaveLength(1);
     expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Mariana C. Lima', doc_identificacao: CPF, foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' });
     expect(m.tabelas['visitas']).toHaveLength(1);
@@ -1359,9 +1359,86 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
     expect(m.tabelas['visitas']).toHaveLength(1);
     expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321' });
-    // Visita aberta: o rosto de quem está no portão não entra na Pessoa.
-    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
-    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    // Pedido do dono (30/11): o porteiro viu a pessoa e tirou a foto com o consentimento — mesmo com a
+    // visita aberta, a foto entra na Pessoa e o rosto vai ao facial.
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+  });
+
+  describe('pedido do dono (30/11): a foto tirada pelo porteiro substitui a antiga', () => {
+    const ANTIGA = 'https://arquivos.exemplo/visitantes/antiga.jpg';
+    const existente = (o: Record<string, any> = {}) => ({
+      id: 50, id_condominio: 1, nome: 'Mariana Costa Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: ANTIGA, ...o,
+    });
+    const vigente = {
+      id: 60, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0, liberado: 1,
+      codigo_acesso: '654321', data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: new Date(AGORA + 3_600_000),
+    };
+
+    it('Pessoa com foto antiga + foto do porteiro + consentimento: a nova entra no lugar e o rosto é reenviado', async () => {
+      const m = montar({ pessoas: [existente()] });
+      const idChamada = await chamadaDoPorteiro(m);
+      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+      expect(r).toMatchObject({ ok: true, idPessoa: 50 });
+      expect(m.tabelas['pessoas']).toHaveLength(1);
+      expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Mariana Costa Lima', foto_pessoa: FOTO_VISITANTE });
+      expect(m.tabelas['consentimentos_Terceiros']).toEqual([expect.objectContaining({ id_pessoa: 50, declarado_por_nome: 'Porteiro Carlos (o visitante, de viva voz)' })]);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ foto_substituida: true }) }),
+      );
+      expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
+    });
+
+    it('com a visita vigente reaproveitada: a foto também é trocada, o rosto reenviado e a troca auditada', async () => {
+      const m = montar({ pessoas: [existente()], visitas: [{ ...vigente }] });
+      const idChamada = await chamadaDoPorteiro(m);
+      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+      expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321' });
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'UPDATE',
+          modulo: 'visitantes',
+          autor_tipo: 'funcionario_portaria',
+          entidade_id: 50,
+          detalhes: expect.objectContaining({ origem: 'portaria_interfone', id_chamada: idChamada, id_visita: 60, foto_substituida: true }),
+        }),
+      );
+      expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
+    });
+
+    it('sem o consentimento: a foto antiga fica, sem upload e sem sync', async () => {
+      const m = montar({ pessoas: [existente()], visitas: [{ ...vigente }] });
+      const idChamada = await chamadaDoPorteiro(m);
+      await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { consentimentoRosto: false }));
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    });
+
+    it('sem foto nova nesta chamada, com consentimento: usa a foto que já tem e envia o rosto', async () => {
+      const m = montar({ pessoas: [existente()] });
+      const idChamada = await chamadaDoPorteiro(m, null);
+      await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ consentimento_rosto: true, foto_substituida: false }) }),
+      );
+    });
+
+    it('Pessoa achada só pelo CPF + sobrenomes (primeiro nome diferente): a foto não é trocada nem o rosto enviado', async () => {
+      const m = montar({ pessoas: [existente()] });
+      const idChamada = await chamadaDoPorteiro(m);
+      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { nome: 'nisio costa lima' }));
+      expect(r).toMatchObject({ ok: true, idPessoa: 50 });
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    });
   });
 
   it.each([
@@ -1446,6 +1523,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
           id_chamada: idChamada,
           id_pessoa: r.idPessoa,
           consentimento_rosto: true,
+          foto_substituida: false,
           assistido_pela_ia: true,
           campos_sugeridos: ['cpf'],
         },
