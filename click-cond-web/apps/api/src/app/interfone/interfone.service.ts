@@ -274,7 +274,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    * chamada por RESERVA_ATENDER_MS, só enquanto ela estiver no mesmo estado.
    */
   private _estadoComp?: EstadoCompartilhado;
-  private get estadoComp(): EstadoCompartilhado {
+  /** Estado entre as instâncias (tabela estado_compartilhado); a escuta usa o mesmo. */
+  get estadoComp(): EstadoCompartilhado {
     return (this._estadoComp ??= new EstadoCompartilhado(this.prisma as any));
   }
   /** Erros de número inexistente por facial (contam para o limite por minuto). */

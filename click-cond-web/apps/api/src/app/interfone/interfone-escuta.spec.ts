@@ -261,28 +261,28 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
   it('inicio: { ok: true }, estado "ouvindo" em memória e NADA no socket', async () => {
     const { s, rt } = montar(doMorador());
     await expect(s.inicio(9)).resolves.toEqual({ ok: true });
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
+    expect(await s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
   it('só o morador que atendeu lê; outra chamada ou outro morador: null', async () => {
     const { s } = montar(doMorador());
     await s.inicio(9);
-    expect(s.escutaDoMorador(9, 8)).toBeNull();
-    expect(s.escutaDoMorador(10, 7)).toBeNull();
+    expect(await s.escutaDoMorador(9, 8)).toBeNull();
+    expect(await s.escutaDoMorador(10, 7)).toBeNull();
   });
 
   it('trechos: guarda a última sugestão (nome e CPF), sem socket; CPF com dígito errado não entra', async () => {
     const { s, rt } = montar(doMorador());
     await s.inicio(9);
     await s.trecho(9, 'cpf 529.982.247-26');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
+    expect(await s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
     await s.trecho(9, 'meu nome é érica');
     await s.trecho(9, 'meu nome é érica vilela, cpf 529.982.247-25');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: 'Érica Vilela', cpf: '52998224725', motivo: null, entrega: false, empresa: null });
+    expect(await s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: 'Érica Vilela', cpf: '52998224725', motivo: null, entrega: false, empresa: null });
     // Trecho só com o nome não apaga o CPF já ouvido.
     await s.trecho(9, 'sou a érica vilela');
-    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
@@ -290,13 +290,13 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     const { s, rt } = montar(doMorador());
     await s.inicio(9);
     await s.trecho(9, 'meu nome é érica, vim entregar um documento');
-    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica', motivo: 'entregar um documento', entrega: false, empresa: null });
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica', motivo: 'entregar um documento', entrega: false, empresa: null });
     await s.trecho(9, 'é uma entrega');
-    expect(s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: null, motivo: 'entregar um documento' });
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: null, motivo: 'entregar um documento' });
     await s.trecho(9, 'do ifood');
-    expect(s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: 'iFood' });
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: 'iFood' });
     await s.trecho(9, 'meu nome é érica vilela');
-    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', entrega: true, empresa: 'iFood' });
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', entrega: true, empresa: 'iFood' });
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
@@ -307,14 +307,14 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     await s.inicio(9);
     await s.trecho(9, 'meu nome é érica, cpf 52998224725');
     await s.fim(9, 'chamada');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'encerrada', nome: 'Érica', cpf: null, motivo: null, entrega: false, empresa: null });
+    expect(await s.escutaDoMorador(9, 7)).toEqual({ escuta: 'encerrada', nome: 'Érica', cpf: null, motivo: null, entrega: false, empresa: null });
     // Trecho atrasado depois do fim é ignorado.
     await s.trecho(9, 'meu nome é joana');
-    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica' });
+    expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica' });
     agora += 10 * 60_000 - 1;
-    expect(s.escutaDoMorador(9, 7)).not.toBeNull();
+    expect(await s.escutaDoMorador(9, 7)).not.toBeNull();
     agora += 2;
-    expect(s.escutaDoMorador(9, 7)).toBeNull();
+    expect(await s.escutaDoMorador(9, 7)).toBeNull();
   });
 
   it('fim por erro, tempo ou lotada também apaga o CPF completo da memória (não só ao vencer)', async () => {
@@ -324,14 +324,14 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
       await s.inicio(9);
       await s.trecho(9, 'meu nome é érica, cpf 52998224725');
       await s.fim(9, motivo);
-      expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica', cpf: null });
+      expect(await s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica', cpf: null });
     }
   });
 
   it('lotada (sem início): "indisponivel" para o morador', async () => {
     const { s } = montar(doMorador());
     await s.fim(9, 'lotada');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'indisponivel', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
+    expect(await s.escutaDoMorador(9, 7)).toEqual({ escuta: 'indisponivel', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
   });
 
   it('escuta que nunca recebeu o fim (serviço de voz caiu) some em até 30 min', async () => {
@@ -341,7 +341,7 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     await s.inicio(9);
     await s.trecho(9, 'cpf 52998224725');
     agora += 30 * 60_000;
-    expect(s.escutaDoMorador(9, 7)).toBeNull();
+    expect(await s.escutaDoMorador(9, 7)).toBeNull();
   });
 
   it('fora do escopo (IA na chamada, facial_portaria, condomínio sem IA): inicio recusado e nada guardado', async () => {
@@ -350,7 +350,7 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
       await expect(s.inicio(9)).resolves.toEqual({ ok: false, motivo: 'fora_do_escopo' });
       await s.trecho(9, 'meu nome é érica, cpf 52998224725');
       await s.fim(9, 'chamada');
-      expect(s.escutaDoMorador(9, 7)).toBeNull();
+      expect(await s.escutaDoMorador(9, 7)).toBeNull();
     }
   });
 

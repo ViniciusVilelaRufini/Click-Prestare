@@ -687,7 +687,7 @@ export class InterfoneAcoesService {
     // A mesma trava do cadastro do porteiro, por chamada (entre as instâncias).
     if (!(await this.travarCadastro(c.id))) return falha('cadastro_em_andamento');
     try {
-      const ouvido = this.escuta?.escutaDoMorador(c.id, quem.uid) ?? null;
+      const ouvido = (await this.escuta?.escutaDoMorador(c.id, quem.uid)) ?? null;
       // Melhorias 30/11: o motivo que o app mostrou (sem o campo, o ouvido; null, nenhum), sem CPF.
       const motivo = corpo.motivo === undefined ? (ouvido?.motivo ?? null) : limparMotivo(corpo.motivo);
       if (entrega) return await this.abrirEntregaDoMorador(c, quem, ouvido?.empresa ?? null, motivo);
@@ -831,7 +831,7 @@ export class InterfoneAcoesService {
     idUser: number,
   ): Promise<{ escuta: EstadoEscuta | null; sugestao: SugestaoParaApp | null }> {
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== idUser || !this.escuta) return { escuta: null, sugestao: null };
-    const e = this.escuta.escutaDoMorador(c.id, idUser);
+    const e = await this.escuta.escutaDoMorador(c.id, idUser);
     if (!e) return { escuta: null, sugestao: null };
     // Melhorias 30/11: a entrega vira sugestão mesmo sem nome; só o motivo, ainda não.
     if (!e.nome && !e.cpf && !e.entrega) return { escuta: e.escuta, sugestao: null };
