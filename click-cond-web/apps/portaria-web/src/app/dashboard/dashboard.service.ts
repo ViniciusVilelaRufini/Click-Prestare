@@ -11,6 +11,10 @@ export interface DashboardSummary {
   ocorrenciasPendentes: number;
   /** Das abertas, as com prazo vencido ou de categoria crítica (prioridade 1) — acende o selo "urgente". */
   ocorrenciasUrgentes?: number;
+  /** Das abertas, as com prazo (SLA) vencido. */
+  ocorrenciasAtrasadas?: number;
+  /** Das abertas, as de categoria crítica (prioridade 1). */
+  ocorrenciasCriticas?: number;
   encomendasAguardando: number;
   comunicadosRecentes: number;
   totalApartamentos: number;

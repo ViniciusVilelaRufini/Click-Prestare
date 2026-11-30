@@ -21,7 +21,7 @@ describe('DashboardService — ocorrências abertas, urgentes e eventos de dispo
       prestadores_servico: { count: jest.fn(async () => 0) },
       ocorrencias: {
         // Abertas: 5; das abertas, 2 urgentes (o filtro com OR identifica a consulta).
-        count: jest.fn(async ({ where }: any) => (where.OR ? 2 : 5)),
+        count: jest.fn(async ({ where }: any) => (where.OR ? 2 : where.prazo ? 3 : where.categoria ? 1 : 5)),
         findMany: jest.fn(async () => []),
       },
       encomendas: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
@@ -39,7 +39,7 @@ describe('DashboardService — ocorrências abertas, urgentes e eventos de dispo
     const { svc, prisma } = montar();
     const r = await svc.summary(1);
     expect(r.ocorrenciasPendentes).toBe(5);
-    const abertas = prisma.ocorrencias.count.mock.calls.map((c: any[]) => c[0].where).find((w: any) => !w.OR);
+    const abertas = prisma.ocorrencias.count.mock.calls.map((c: any[]) => c[0].where).find((w: any) => !w.OR && !w.prazo && !w.categoria);
     expect(abertas).toEqual({
       id_condominio: 1,
       status: { notIn: ['Solucionado', 'solucionado', 'Solucionada', 'solucionada', 'Resolvida', 'resolvida', 'Resolvido', 'resolvido'] },
@@ -58,10 +58,28 @@ describe('DashboardService — ocorrências abertas, urgentes e eventos de dispo
     ]);
   });
 
+  it('motivo do selo: atrasadas (prazo vencido) e críticas (prioridade 1) vêm separadas', async () => {
+    const { svc, prisma } = montar();
+    const r = await svc.summary(1);
+    expect(r.ocorrenciasAtrasadas).toBe(3);
+    expect(r.ocorrenciasCriticas).toBe(1);
+    const wheres = prisma.ocorrencias.count.mock.calls.map((c: any[]) => c[0].where);
+    expect(wheres.find((w: any) => w.prazo)).toEqual({
+      id_condominio: 1,
+      status: { notIn: expect.any(Array) },
+      prazo: { lt: expect.any(Date) },
+    });
+    expect(wheres.find((w: any) => w.categoria)).toEqual({
+      id_condominio: 1,
+      status: { notIn: expect.any(Array) },
+      categoria: { prioridade: 1 },
+    });
+  });
+
   it('status de dispositivo sai como "Dispositivo", não "Ocorrência"', async () => {
     const { svc } = montar([
       { id: 9, acao: 'OFFLINE', descricao: 'O dispositivo "Portão" ficou offline.', created_at: new Date() },
-      { id: 10, acao: 'ONLINE', descricao: 'O dispositivo "Portão" voltou a ficar online.', created_at: new Date(Date.now() - 1000) },
+      { id: 10, acao: 'ONLINE', descricao: 'O dispositivo "Portão" voltou a ficar online.', created_at: new Date(Date.now() - 120_000) },
     ]);
     const r = await svc.summary(1);
     const disp = r.ultimosEventos.filter((e) => e.detalhes.nome === 'Dispositivos');

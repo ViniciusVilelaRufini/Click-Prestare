@@ -352,13 +352,22 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.fotoAmpliadaTitulo.set('');
   }
 
-  readonly eventosFiltrados = computed(() => {
+  /** Quantos eventos a lista mostra; "Carregar mais" soma 15 até acabar o que a API mandou. */
+  readonly limiteEventos = signal(15);
+
+  /** Minúsculas e sem acento: "lezbo" acha "Lézbo", como a busca de Visitantes. */
+  private semAcento(t: string | undefined | null): string {
+    return (t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  }
+
+  /** Eventos que casam com aba, direção e busca, antes do corte do limite. */
+  private readonly eventosDoFiltro = computed(() => {
     const summary = this.data();
     if (!summary) return [];
-    
+
     let filtrados = summary.ultimosEventos;
     const filtro = this.filtroEvento();
-    const busca = this.buscaTexto().toLowerCase().trim();
+    const busca = this.semAcento(this.buscaTexto()).trim();
     const direcao = this.filtroDirecao();
 
     // 1. Filtro por tipo de evento
@@ -382,11 +391,11 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     // 3. Filtro de pesquisa de texto
     if (busca) {
       filtrados = filtrados.filter(e => {
-        const descricao = e.descricao ? e.descricao.toLowerCase() : '';
-        const tipo = e.tipo ? e.tipo.toLowerCase() : '';
-        const apto = e.detalhes?.blocoApto ? e.detalhes.blocoApto.toLowerCase() : '';
-        const nome = e.detalhes?.nome ? e.detalhes.nome.toLowerCase() : '';
-        
+        const descricao = this.semAcento(e.descricao);
+        const tipo = this.semAcento(e.tipo);
+        const apto = this.semAcento(e.detalhes?.blocoApto);
+        const nome = this.semAcento(e.detalhes?.nome);
+
         return descricao.includes(busca) || 
                tipo.includes(busca) || 
                apto.includes(busca) || 
@@ -394,20 +403,40 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       });
     }
 
-    // A API manda os 15 mais recentes no geral + os 15 de cada tipo (para as abas de tipo não
-    // ficarem vazias). "Todos" sem busca mostra só os 15 mais recentes, como sempre.
-    if (filtro === 'Todos' && !busca) {
-      filtrados = filtrados.slice(0, 15);
-    }
-
     return filtrados;
   });
+
+  /** Total que casa com o filtro (o "de N" do rodapé). */
+  readonly totalEventosFiltro = computed(() => this.eventosDoFiltro().length);
+
+  readonly eventosFiltrados = computed(() => {
+    const todos = this.eventosDoFiltro();
+    // A API manda os 15 mais recentes no geral + os 15 de cada tipo (para as abas de tipo não
+    // ficarem vazias). Todas as abas, "Todos" inclusive, usam o mesmo limite; com busca, vale o
+    // que foi carregado, para não esconder o resultado.
+    if (this.buscaTexto().trim()) return todos;
+    return todos.slice(0, this.limiteEventos());
+  });
+
+  readonly temMaisEventos = computed(
+    () => !this.buscaTexto().trim() && this.eventosDoFiltro().length > this.limiteEventos(),
+  );
+
+  carregarMaisEventos() {
+    this.limiteEventos.update(n => n + 15);
+  }
+
+  escolherFiltroEvento(filtro: string) {
+    this.filtroEvento.set(filtro);
+    this.limiteEventos.set(15);
+  }
 
   toggleMaximizacao() {
     this.eventosMaximizados.update(v => !v);
     if (!this.eventosMaximizados()) {
       this.buscaTexto.set('');
       this.filtroDirecao.set('todos');
+      this.limiteEventos.set(15);
     }
   }
 
@@ -415,6 +444,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.buscaTexto.set('');
     this.filtroDirecao.set('todos');
     this.filtroEvento.set('Todos');
+    this.limiteEventos.set(15);
   }
 
   onEscapePressed() {

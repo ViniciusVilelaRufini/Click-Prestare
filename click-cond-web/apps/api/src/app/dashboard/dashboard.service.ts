@@ -28,6 +28,10 @@ export interface DashboardSummary {
   ocorrenciasPendentes: number;
   /** Das abertas, as com prazo vencido ou prioridade alta/crítica (selo "urgente"). */
   ocorrenciasUrgentes?: number;
+  /** Das abertas, as com prazo (SLA) vencido: o motivo "N atrasadas" do selo. */
+  ocorrenciasAtrasadas?: number;
+  /** Das abertas, as de categoria crítica (prioridade 1): o motivo "crítica" do selo. */
+  ocorrenciasCriticas?: number;
   encomendasAguardando: number;
   comunicadosRecentes: number;
   totalApartamentos: number;
@@ -160,6 +164,8 @@ export class DashboardService {
       prestadoresAtivos,
       ocorrenciasPendentes,
       ocorrenciasUrgentes,
+      ocorrenciasAtrasadas,
+      ocorrenciasCriticas,
       encomendasAguardando,
       comunicadosRecentes,
       totalApartamentos,
@@ -228,6 +234,13 @@ export class DashboardService {
           status: { notIn: [...STATUS_SOLUCIONADO] },
           OR: [{ prazo: { lt: agora } }, { categoria: { prioridade: 1 } }],
         },
+      }),
+      // O selo diz o motivo: as duas contas abaixo separam o prazo vencido da prioridade crítica.
+      this.prisma.ocorrencias.count({
+        where: { id_condominio: idCondominio, status: { notIn: [...STATUS_SOLUCIONADO] }, prazo: { lt: agora } },
+      }),
+      this.prisma.ocorrencias.count({
+        where: { id_condominio: idCondominio, status: { notIn: [...STATUS_SOLUCIONADO] }, categoria: { prioridade: 1 } },
       }),
       this.prisma.encomendas.count({
         where: { id_condominio: idCondominio, status: 'Aguardando' },
@@ -976,13 +989,15 @@ export class DashboardService {
 
     // Os 15 mais recentes no geral (aba "Todos") + os 15 de cada tipo: as abas do card filtram
     // esta lista no front, e cortar só no geral deixava "Encomendas"/"Ocorrências" vazias.
-    const sortedEvents = selecionarUltimosEventos(ultimosEventos, 15);
+    const sortedEvents = selecionarUltimosEventos(agruparEventosRuidosos(ultimosEventos), 15);
 
     return {
       visitantesAtivos,
       prestadoresAtivos,
       ocorrenciasPendentes,
       ocorrenciasUrgentes,
+      ocorrenciasAtrasadas,
+      ocorrenciasCriticas,
       encomendasAguardando,
       comunicadosRecentes,
       totalApartamentos,
@@ -1136,4 +1151,66 @@ export function selecionarUltimosEventos<T extends { tipo: string; quando: strin
     }
   }
   return ordenados.filter((e) => escolhidos.has(e));
+}
+
+const JANELA_OSCILACAO_MS = 60_000;
+const JANELA_NEGADOS_MS = 5 * 60_000;
+
+/**
+ * Tira o ruído de "Últimos eventos": offline/online do mesmo dispositivo com menos de 60 s entre
+ * si viram um "oscilou (Ns)" (o monitor pisca com a rede e enchia o card), e tentativas negadas
+ * seguidas da mesma pessoa em até 5 min viram "N tentativas negadas". Mantém a ordem decrescente;
+ * o evento resultante usa o horário e os detalhes do mais recente do grupo. Exportada para teste.
+ */
+export function agruparEventosRuidosos<
+  T extends { tipo: string; descricao: string; quando: string; direcao?: string; detalhes: { nome?: string; status?: string } },
+>(eventos: T[]): T[] {
+  const ms = (e: T) => new Date(e.quando).getTime();
+  const ordenados = [...eventos].sort((a, b) => ms(b) - ms(a));
+  const ehNegado = (e: T) => e.tipo === 'Acesso Facial' && e.direcao === 'negado' && !!e.detalhes?.nome;
+  const chave = (e: T): string | null => {
+    if (e.tipo === 'Dispositivo') {
+      // O monitor só grava o aparelho dentro das aspas da descrição.
+      const m = /"([^"]+)"/.exec(e.descricao);
+      return m ? `disp:${m[1]}` : null;
+    }
+    return ehNegado(e) ? `neg:${e.detalhes.nome}` : null;
+  };
+  const janela = (e: T) => (e.tipo === 'Dispositivo' ? JANELA_OSCILACAO_MS : JANELA_NEGADOS_MS);
+
+  // Percorre do mais antigo ao mais novo, ligando cada evento ao grupo aberto da mesma chave
+  // enquanto o intervalo para o último do grupo couber na janela.
+  const grupos: T[][] = [];
+  const aberto = new Map<string, T[]>();
+  for (const e of [...ordenados].reverse()) {
+    const k = chave(e);
+    if (!k) {
+      grupos.push([e]);
+      continue;
+    }
+    const g = aberto.get(k);
+    if (g && ms(e) - ms(g[g.length - 1]) < janela(e)) {
+      g.push(e);
+    } else {
+      const novo = [e];
+      aberto.set(k, novo);
+      grupos.push(novo);
+    }
+  }
+
+  const saida = grupos.map((g): T => {
+    if (g.length < 2) return g[0];
+    const ultimo = g[g.length - 1];
+    if (ultimo.tipo === 'Dispositivo') {
+      const nome = /"([^"]+)"/.exec(ultimo.descricao)?.[1] ?? '';
+      const seg = Math.round((ms(ultimo) - ms(g[0])) / 1000);
+      return { ...ultimo, descricao: `O dispositivo "${nome}" oscilou (${seg}s)` };
+    }
+    const motivo = /^.*? \(([^)]*)\) tentou acesso/.exec(ultimo.descricao)?.[1];
+    return {
+      ...ultimo,
+      descricao: `${ultimo.detalhes.nome} — ${g.length} tentativas negadas${motivo ? ` (${motivo})` : ''}`,
+    };
+  });
+  return saida.sort((a, b) => ms(b) - ms(a));
 }

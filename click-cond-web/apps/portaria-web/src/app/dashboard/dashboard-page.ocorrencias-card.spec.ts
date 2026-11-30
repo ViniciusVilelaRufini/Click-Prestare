@@ -53,6 +53,23 @@ describe('DashboardPageComponent — cartão de ocorrências e eventos de dispos
     expect(c.classList.contains('ps-tone-danger')).toBe(true);
   });
 
+  it('selo diz o motivo: "N atrasadas" quando há prazo vencido', () => {
+    const el = render({ ocorrenciasPendentes: 3, ocorrenciasUrgentes: 2, ocorrenciasAtrasadas: 2, ocorrenciasCriticas: 0 }).nativeElement as HTMLElement;
+    const c = cartao(el);
+    expect(c.textContent).toContain('2 atrasadas');
+    expect(c.textContent).not.toContain('crítica');
+    expect(c.textContent).not.toContain('urgente');
+    expect(c.classList.contains('ps-tone-danger')).toBe(true);
+  });
+
+  it('selo diz "1 atrasada" no singular e "crítica" quando a prioridade é 1', () => {
+    const el = render({ ocorrenciasPendentes: 3, ocorrenciasUrgentes: 2, ocorrenciasAtrasadas: 1, ocorrenciasCriticas: 1 }).nativeElement as HTMLElement;
+    const c = cartao(el);
+    expect(c.textContent).toContain('1 atrasada');
+    expect(c.textContent).not.toContain('1 atrasadas');
+    expect(c.textContent).toContain('crítica');
+  });
+
   it('evento "Dispositivo": subtítulo próprio e sem o botão "Ver Ocorrências"', () => {
     const fixture = render({});
     const ev = {

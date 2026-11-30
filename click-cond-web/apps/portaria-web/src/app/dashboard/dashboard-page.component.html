@@ -215,7 +215,15 @@
           }
         </div>
         <div class="min-h-[22px]">
-          @if ((d.ocorrenciasUrgentes ?? 0) > 0) {
+          <!-- O selo diz o motivo: prazo vencido e/ou prioridade crítica. Sem os dois campos
+               (API antiga), cai no "urgente" genérico. -->
+          @if ((d.ocorrenciasAtrasadas ?? 0) > 0) {
+            <span class="ps-tag"><span class="ps-dot ps-dot-danger ps-dot-pulse"></span>{{ d.ocorrenciasAtrasadas }} {{ d.ocorrenciasAtrasadas === 1 ? 'atrasada' : 'atrasadas' }}</span>
+          }
+          @if ((d.ocorrenciasCriticas ?? 0) > 0) {
+            <span class="ps-tag"><span class="ps-dot ps-dot-danger ps-dot-pulse"></span>crítica</span>
+          }
+          @if ((d.ocorrenciasUrgentes ?? 0) > 0 && d.ocorrenciasAtrasadas === undefined && d.ocorrenciasCriticas === undefined) {
             <span class="ps-tag"><span class="ps-dot ps-dot-danger ps-dot-pulse"></span>urgente</span>
           }
         </div>
@@ -267,10 +275,11 @@
             <!-- Filtro de eventos -->
             <div class="ps-seg max-w-full max-[520px]:w-full max-[520px]:[&>button]:flex-1 max-[520px]:[&>button]:!px-1.5" [psSlideIndicator]="'x'" psSlideInd=".ps-seg-pill">
               <span class="ps-seg-pill" aria-hidden="true"></span>
-              <button type="button" (click)="filtroEvento.set('Todos')" [class.on]="filtroEvento() === 'Todos'">Todos</button>
-              <button type="button" (click)="filtroEvento.set('Visitante')" [class.on]="filtroEvento() === 'Visitante'">Visitantes</button>
-              <button type="button" (click)="filtroEvento.set('Encomenda')" [class.on]="filtroEvento() === 'Encomenda'">Encomendas</button>
-              <button type="button" (click)="filtroEvento.set('Ocorrência')" [class.on]="filtroEvento() === 'Ocorrência'">Ocorrências</button>
+              <button type="button" (click)="escolherFiltroEvento('Todos')" [class.on]="filtroEvento() === 'Todos'">Todos</button>
+              <button type="button" (click)="escolherFiltroEvento('Visitante')" [class.on]="filtroEvento() === 'Visitante'">Visitantes</button>
+              <button type="button" (click)="escolherFiltroEvento('Encomenda')" [class.on]="filtroEvento() === 'Encomenda'">Encomendas</button>
+              <button type="button" (click)="escolherFiltroEvento('Ocorrência')" [class.on]="filtroEvento() === 'Ocorrência'">Ocorrências</button>
+              <button type="button" (click)="escolherFiltroEvento('Dispositivo')" [class.on]="filtroEvento() === 'Dispositivo'">Dispositivos</button>
             </div>
 
             @if (eventosMaximizados()) {
@@ -414,7 +423,10 @@
         @if (eventosMaximizados()) {
           <div class="px-5 py-3 border-t border-[var(--line-100)] flex items-center justify-between shrink-0 ps-cap">
             <div>
-              Exibindo <span class="font-semibold text-[var(--ink)]">{{ eventosFiltrados().length }}</span> de <span class="font-semibold">{{ d.ultimosEventos.length }}</span> registros de movimentação
+              Exibindo <span class="font-semibold text-[var(--ink)]">{{ eventosFiltrados().length }}</span> de <span class="font-semibold">{{ totalEventosFiltro() }}</span> registros de movimentação
+              @if (temMaisEventos()) {
+                <button type="button" (click)="carregarMaisEventos()" class="ps-btn ps-btn-sec ps-btn-sm ml-3">Carregar mais</button>
+              }
             </div>
             <div class="hidden sm:block">
               Pressione <kbd class="ps-tag !h-[18px] !px-1.5">Esc</kbd> ou clique no botão de fechar para reduzir
