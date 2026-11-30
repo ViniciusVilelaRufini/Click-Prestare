@@ -76,6 +76,17 @@ import { ehFotoSoDeRegistro, temFotoDeRosto } from '../common/foto-registro.util
 import { fimEmMinutos } from '../areas-sociais/fim-reserva.util';
 import { CredenciaisValidacaoService, TEXTO_NEGACAO } from '../credenciais/credenciais-validacao.service';
 import { ehCodigoDinamico, rotuloDeCredencial } from '../credenciais/codigo-dinamico.util';
+import {
+  limparRefs,
+  origemDaLeitura,
+  refsDaPessoa,
+  refsDaVisita,
+  refsDoMarcadorLegado,
+  refsDoOperador,
+  soOrigem,
+  type EspacoPessoa,
+  type RefsEvento,
+} from '../common/evento-acesso.util';
 
 /**
  * Contenção de ruído do código dinâmico por leitor (em memória): negações
@@ -2433,6 +2444,7 @@ export class FacialService {
       id_pessoa: operador?.sub ?? null,
       nome_pessoa: result.ok ? nomeOperador : `${nomeOperador} (FALHA)`,
       evento: result.ok ? 'acionado_manual' : 'falha_acionamento',
+      refs: { origem: 'manual', ...refsDoOperador(operador) },
     });
 
     // Auditoria estruturada — quem, quando, qual porta, sucesso/falha.
@@ -2490,6 +2502,8 @@ export class FacialService {
       idPessoa?: number | null;
       nomePessoa: string;
       credencial?: string | null;
+      /** Origem/pessoa tipadas já conhecidas por quem abre (chamada, pedido, visita, Pessoa). */
+      refs?: RefsEvento | null;
     },
   ): Promise<{ ok: boolean; erro?: string }> {
     let device: any;
@@ -2518,6 +2532,7 @@ export class FacialService {
         id_pessoa: ctx.idPessoa ?? null,
         nome_pessoa: ok ? ctx.nomePessoa : `${ctx.nomePessoa} (FALHA ao acionar ${device.nome})`,
         evento: ok ? 'acionado_auto' : 'falha_acionamento',
+        refs: this.refsDaAberturaInterna(ctx),
       });
     } catch (err: any) {
       this.logger.warn(
@@ -2539,7 +2554,15 @@ export class FacialService {
    */
   async registrarAberturaExterna(
     idDevice: number,
-    ctx: { origem: 'interfone'; tipoPessoa: string; idPessoa?: number | null; nomePessoa: string; nota: string; credencial?: string | null },
+    ctx: {
+      origem: 'interfone';
+      tipoPessoa: string;
+      idPessoa?: number | null;
+      nomePessoa: string;
+      nota: string;
+      credencial?: string | null;
+      refs?: RefsEvento | null;
+    },
   ): Promise<void> {
     try {
       const device = await this.prisma.facial_Devices.findFirst({ where: { id: idDevice } });
@@ -2550,10 +2573,20 @@ export class FacialService {
         id_pessoa: ctx.idPessoa ?? null,
         nome_pessoa: `${ctx.nomePessoa} (${ctx.nota})`,
         evento: 'acionado_auto',
+        refs: this.refsDaAberturaInterna(ctx),
       });
     } catch (err: any) {
       this.logger.warn(`Abertura externa: evento do dispositivo ${idDevice} não gravado: ${err?.message ?? err}`);
     }
+  }
+
+  /**
+   * Refs da abertura pela nuvem: a origem (e o id da chamada/pedido) deduzidos do marcador que vai
+   * no `face_id`, sobrepostos pelo que o chamador já sabe (`ctx.refs`). Sem `ctx.refs` (chamador
+   * antigo), só o marcador.
+   */
+  private refsDaAberturaInterna(ctx: { origem: string; credencial?: string | null; refs?: RefsEvento | null }): RefsEvento {
+    return { ...refsDoMarcadorLegado(ctx.credencial || ctx.origem), ...limparRefs(ctx.refs) };
   }
 
   /**
@@ -2672,25 +2705,41 @@ export class FacialService {
       evento: string;
       confianca?: number | null;
       timestamp?: Date;
+      /**
+       * Origem e pessoa tipadas (design 30/11, `common/evento-acesso.util.ts`). Gravadas JUNTO do
+       * legado (`face_id`/`tipo_pessoa`/`id_pessoa` continuam iguais). Inválidas são descartadas.
+       */
+      refs?: RefsEvento | null;
     },
   ) {
-    return this.prisma.acessos_Facial.create({
-      data: {
-        id_condominio: dispositivo.id_condominio,
-        id_device: dispositivo.id,
-        tipo_dispositivo: dispositivo.tipo,
-        nome_dispositivo: dispositivo.nome,
-        // Rede de segurança: valor que começa com P1/P2 (código dinâmico,
-        // venha do campo que vier) nunca é gravado — só `cred:<id>`/`cred:?`.
-        face_id: rotuloDeCredencial(dados.face_id) || dados.face_id,
-        tipo_pessoa: dados.tipo_pessoa,
-        id_pessoa: dados.id_pessoa ?? null,
-        nome_pessoa: dados.nome_pessoa,
-        evento: dados.evento,
-        confianca: dados.confianca ?? null,
-        timestamp: dados.timestamp ?? new Date(),
-      },
-    });
+    const legado = {
+      id_condominio: dispositivo.id_condominio,
+      id_device: dispositivo.id,
+      tipo_dispositivo: dispositivo.tipo,
+      nome_dispositivo: dispositivo.nome,
+      // Rede de segurança: valor que começa com P1/P2 (código dinâmico,
+      // venha do campo que vier) nunca é gravado — só `cred:<id>`/`cred:?`.
+      face_id: rotuloDeCredencial(dados.face_id) || dados.face_id,
+      tipo_pessoa: dados.tipo_pessoa,
+      id_pessoa: dados.id_pessoa ?? null,
+      nome_pessoa: dados.nome_pessoa,
+      evento: dados.evento,
+      confianca: dados.confianca ?? null,
+      timestamp: dados.timestamp ?? new Date(),
+    };
+    const refs = limparRefs(dados.refs);
+    try {
+      return await this.prisma.acessos_Facial.create({ data: { ...legado, ...refs } });
+    } catch (err: any) {
+      // FK das colunas tipadas (SET NULL no DELETE, mas o INSERT confere): o cadastro foi apagado
+      // entre a resolução e a gravação. O acesso nunca deixa de ser registrado — regrava sem os
+      // ids (fica a origem e o legado). Erro em `id_device` falha de novo e propaga, como antes.
+      if (err?.code !== 'P2003') throw err;
+      this.logger.warn(
+        `Evento de acesso do dispositivo ${dispositivo.id}: referência apagada no meio do caminho (${err?.meta?.field_name ?? 'FK'}) — regravado sem os ids tipados`,
+      );
+      return this.prisma.acessos_Facial.create({ data: { ...legado, ...soOrigem(refs) } });
+    }
   }
 
   // ---------- Sync ----------
@@ -6175,6 +6224,10 @@ export class FacialService {
     tipoPessoa: 'morador' | 'visitante' | 'prestador' | 'funcionario';
     idPessoa: number;
     nomePessoa: string;
+    /** Tabela de `idPessoa` (colunas tipadas do evento). */
+    espaco: EspacoPessoa;
+    /** Visita da vaga, quando a vaga aponta uma (vai em `id_visita` do evento). */
+    idVisita?: number;
   } | null> {
     const variantes = variantesPlaca(placaNormalizada);
     if (variantes.length === 0) return null;
@@ -6208,6 +6261,7 @@ export class FacialService {
           m.tipo?.toLowerCase() === 'funcionario' ? 'funcionario' : 'morador',
         idPessoa: m.id,
         nomePessoa: m.nome,
+        espaco: 'morador',
       };
     }
 
@@ -6235,6 +6289,8 @@ export class FacialService {
         tipoPessoa: vaga.visita.is_prestador === 1 ? 'prestador' : 'visitante',
         idPessoa: vaga.visita.pessoa.id,
         nomePessoa: vaga.visita.pessoa.nome,
+        espaco: 'pessoa',
+        idVisita: vaga.visita.id,
       };
     }
     if (vaga.visitante) {
@@ -6242,6 +6298,7 @@ export class FacialService {
         tipoPessoa: vaga.visitante.is_prestador === 1 ? 'prestador' : 'visitante',
         idPessoa: vaga.visitante.id,
         nomePessoa: vaga.visitante.nome,
+        espaco: 'visitante_legado',
       };
     }
     const morador = vaga.beneficiario ?? vaga.titular;
@@ -6251,6 +6308,7 @@ export class FacialService {
         morador.tipo?.toLowerCase() === 'funcionario' ? 'funcionario' : 'morador',
       idPessoa: morador.id,
       nomePessoa: morador.nome,
+      espaco: 'morador',
     };
   }
 
@@ -6284,6 +6342,7 @@ export class FacialService {
         tipoPessoa: 'morador' | 'visitante' | 'prestador' | 'funcionario';
         idPessoa: number;
         nomePessoa: string;
+        espaco: EspacoPessoa;
         visita: any | null;
         whereVisita: CredencialVisitaWhere | null;
       }
@@ -6299,6 +6358,7 @@ export class FacialService {
           : ('morador' as const),
       idPessoa: m.id,
       nomePessoa: m.nome,
+      espaco: 'morador' as const,
       visita: null,
       whereVisita: null,
     });
@@ -6341,6 +6401,7 @@ export class FacialService {
         tipoPessoa: r.isPrestador ? ('prestador' as const) : ('visitante' as const),
         idPessoa: r.idPessoa,
         nomePessoa: r.nome,
+        espaco: r.espaco,
         visita: r.visita,
         whereVisita,
       };
@@ -6468,6 +6529,13 @@ export class FacialService {
     let idPessoa: number | null = null;
     let nomePessoa = 'Desconhecido';
     let faceIdSalvo = '';
+    // Colunas tipadas do evento (design 30/11): em que tabela mora `idPessoa`
+    // (Moradores, Prestadores_servico, Pessoas ou Visitantes — os ids se
+    // misturavam em `id_pessoa`), se o QR lido era o PIN de uma visita e a
+    // Visita da vaga da placa. Atribuídos em cada ramo de identificação.
+    let espacoPessoa: EspacoPessoa | null = null;
+    let viaPin = false;
+    let idVisitaDaLeitura: number | null = null;
     // Critical 1 (Lote B): quando a credencial (QR/tag) resolve para uma
     // Visita específica (flag ligada), guarda o objeto aqui para usar
     // diretamente como `v` mais adiante — sem reeleger via
@@ -6599,6 +6667,7 @@ export class FacialService {
             evento: 'negado',
             confianca,
             timestamp,
+            refs: { origem: 'qrcode_dinamico' },
           });
         }
         throw new BadRequestException(`Acesso negado: ${texto}`);
@@ -6619,6 +6688,7 @@ export class FacialService {
         idPessoa = morador.id;
         nomePessoa = morador.nome;
         faceIdSalvo = resultado.rotulo;
+        espacoPessoa = 'morador';
       } else {
         // Visita: segue pelo caminho do PIN, de modo que janela, dias,
         // bloqueio e baixa continuam sendo os de hoje — mas presa à visita
@@ -6637,6 +6707,7 @@ export class FacialService {
           idPessoa = resolvido.idPessoa;
           nomePessoa = resolvido.nome;
           faceIdSalvo = resultado.rotulo;
+          espacoPessoa = resolvido.espaco;
           visitaResolvidaPorCredencial = resolvido.visita;
           if (resolvido.visita) {
             credencialWhereParaVisita = whereCredencialQr;
@@ -6662,6 +6733,7 @@ export class FacialService {
         idPessoa = morador.id;
         nomePessoa = morador.nome;
         faceIdSalvo = qrCodeLido;
+        espacoPessoa = 'morador';
       } else if (!(await this.qrAppHabilitado(device.id_condominio))) {
         // Com "QR no app" ligado, o PIN da visita lido como QR deixa de abrir
         // (um print do QR antigo, que é o PIN, continuaria valendo); ele segue
@@ -6682,6 +6754,8 @@ export class FacialService {
           idPessoa = resolvido.idPessoa;
           nomePessoa = resolvido.nome;
           faceIdSalvo = qrCodeLido;
+          espacoPessoa = resolvido.espaco;
+          viaPin = true;
           visitaResolvidaPorCredencial = resolvido.visita;
           if (resolvido.visita) {
             credencialWhereParaVisita = whereCredencialQr;
@@ -6704,6 +6778,7 @@ export class FacialService {
         idPessoa = resolvido.idPessoa;
         nomePessoa = resolvido.nomePessoa;
         faceIdSalvo = tagRfidLida;
+        espacoPessoa = resolvido.espaco;
         visitaResolvidaPorCredencial = resolvido.visita;
         if (resolvido.visita) {
           credencialWhereParaVisita = resolvido.whereVisita;
@@ -6721,6 +6796,8 @@ export class FacialService {
         idPessoa = resolvido.idPessoa;
         nomePessoa = resolvido.nomePessoa;
         faceIdSalvo = placaLida;
+        espacoPessoa = resolvido.espaco;
+        idVisitaDaLeitura = resolvido.idVisita ?? null;
       }
     } else if (externalId) {
       const parsed = this.parseExternalId(externalId);
@@ -6739,6 +6816,7 @@ export class FacialService {
           idPessoa = m.id;
           nomePessoa = m.nome;
           faceIdSalvo = m.face_id ?? externalId;
+          espacoPessoa = 'morador';
         }
       } else if (parsed.tipo === 'visitante') {
         const v = await this.prisma.visitantes.findFirst({
@@ -6749,6 +6827,7 @@ export class FacialService {
           idPessoa = v.id;
           nomePessoa = v.nome;
           faceIdSalvo = v.face_id ?? externalId;
+          espacoPessoa = 'visitante_legado';
         }
       } else if (parsed.tipo === 'prestador_servico') {
         const p = await this.prisma.prestadores_servico.findFirst({
@@ -6760,6 +6839,7 @@ export class FacialService {
           idPessoa = p.id;
           nomePessoa = p.nome;
           faceIdSalvo = p.face_id ?? externalId;
+          espacoPessoa = 'prestador';
         }
       } else if (parsed.tipo === 'pessoa' && pessoasMigrationEnabled(this.prisma)) {
         // Gateado pela flag de propósito: com ela desligada, o resto do
@@ -6775,6 +6855,7 @@ export class FacialService {
           idPessoa = pes.id;
           nomePessoa = pes.nome;
           faceIdSalvo = pes.face_id ?? externalId;
+          espacoPessoa = 'pessoa';
         }
       } else {
         // Identificador fora do padrão morador_X/visitante_X (ex.: user_id
@@ -6789,6 +6870,7 @@ export class FacialService {
           idPessoa = m.id;
           nomePessoa = m.nome;
           faceIdSalvo = m.face_id ?? externalId;
+          espacoPessoa = 'morador';
         } else {
           const v = await this.prisma.visitantes.findFirst({
             where: { face_id: externalId, id_condominio: device.id_condominio },
@@ -6798,6 +6880,7 @@ export class FacialService {
             idPessoa = v.id;
             nomePessoa = v.nome;
             faceIdSalvo = v.face_id ?? externalId;
+            espacoPessoa = 'visitante_legado';
           } else {
             const p = await this.prisma.prestadores_servico.findFirst({
               where: { face_id: externalId, id_condominio: device.id_condominio },
@@ -6807,6 +6890,7 @@ export class FacialService {
               idPessoa = p.id;
               nomePessoa = p.nome;
               faceIdSalvo = p.face_id ?? externalId;
+              espacoPessoa = 'prestador';
             } else if (pessoasMigrationEnabled(this.prisma)) {
               // Mesmo motivo do ramo `pessoa_` acima: com a flag desligada,
               // não resolve contra `Pessoas`.
@@ -6818,12 +6902,33 @@ export class FacialService {
                 idPessoa = pes.id;
                 nomePessoa = pes.nome;
                 faceIdSalvo = pes.face_id ?? externalId;
+                espacoPessoa = 'pessoa';
               }
             }
           }
         }
       }
     }
+
+    // Origem da leitura e refs tipadas da pessoa identificada (gravadas junto
+    // do legado em todo evento deste webhook). `refsDaLeitura` lê o estado
+    // ATUAL: a reresolução da credencial mais abaixo pode trocar a pessoa.
+    const origemLeitura = origemDaLeitura({
+      dinamica: leituraDinamica,
+      qr: qrCodeLido,
+      viaPin,
+      tag: tagRfidLida,
+      placa: placaLida,
+      externalId,
+    });
+    const refsDaLeitura = (): RefsEvento => {
+      const idVisita = visitaResolvidaPorCredencial?.id ?? idVisitaDaLeitura;
+      return {
+        origem: origemLeitura,
+        ...refsDaPessoa(espacoPessoa, idPessoa),
+        ...(idVisita ? { id_visita: idVisita } : {}),
+      };
+    };
 
     if (!idPessoa || !tipoPessoa) {
       // Antes de negar, checa se há uma sessão de enrollment aguardando
@@ -6867,6 +6972,7 @@ export class FacialService {
         evento: 'negado',
         confianca,
         timestamp,
+        refs: { origem: origemLeitura },
       });
       if (tagAmbigua) {
         this.logger.warn(
@@ -7057,6 +7163,7 @@ export class FacialService {
         idPessoa = revisado.idPessoa;
         nomePessoa = revisado.nome;
         tipoPessoa = revisado.isPrestador ? 'prestador' : 'visitante';
+        espacoPessoa = revisado.espaco;
       }
     }
 
@@ -7077,6 +7184,7 @@ export class FacialService {
         evento: 'negado',
         confianca,
         timestamp,
+        refs: refsDaLeitura(),
       });
       throw new BadRequestException(
         `Acesso negado: confiança do reconhecimento (${
@@ -7178,6 +7286,7 @@ export class FacialService {
             evento: 'negado',
             confianca,
             timestamp,
+            refs: refsDaLeitura(),
           });
           throw new BadRequestException(
             'Acesso negado: nenhuma visita/autorização ativa encontrada para esta pessoa.',
@@ -7219,6 +7328,7 @@ export class FacialService {
             evento: 'negado',
             confianca,
             timestamp,
+            refs: refsDaLeitura(),
           });
           throw new BadRequestException(
             'Acesso negado: O período de validade desta autorização ainda não iniciou.',
@@ -7268,6 +7378,7 @@ export class FacialService {
               evento: 'negado',
               confianca,
               timestamp,
+              refs: refsDaLeitura(),
             });
             throw new BadRequestException(
               'Acesso negado: O período de validade desta autorização já expirou.',
@@ -7307,6 +7418,7 @@ export class FacialService {
               evento: 'negado',
               confianca,
               timestamp,
+              refs: refsDaLeitura(),
             });
             throw new BadRequestException(
               'Acesso negado: a autorização do morador vale para uma entrada e já foi usada. Peça de novo na portaria.',
@@ -7331,6 +7443,7 @@ export class FacialService {
               evento: 'negado',
               confianca,
               timestamp,
+              refs: refsDaLeitura(),
             });
             throw new BadRequestException(
               `Acesso negado: a autorização do morador expirou (vale ${AUTORIZACAO_EXPIRACAO_MS / 60000} minutos depois da resposta). Peça de novo na portaria.`,
@@ -7366,6 +7479,7 @@ export class FacialService {
                 evento: 'negado',
                 confianca,
                 timestamp,
+                refs: refsDaLeitura(),
               });
               throw new BadRequestException(
                 'Acesso negado: Entrada não permitida no dia de hoje.',
@@ -7388,6 +7502,7 @@ export class FacialService {
             evento: 'negado',
             confianca,
             timestamp,
+            refs: refsDaLeitura(),
           });
           throw new BadRequestException(
             'Acesso negado: A entrada deste visitante não foi autorizada pelo morador ou portaria.',
@@ -7408,6 +7523,7 @@ export class FacialService {
             evento: 'negado',
             confianca,
             timestamp,
+            refs: refsDaLeitura(),
           });
           throw new BadRequestException(
             'Acesso negado: Este visitante não possui uma entrada ativa no condomínio para poder registrar saída.',
@@ -7442,6 +7558,7 @@ export class FacialService {
         evento: 'negado',
         confianca,
         timestamp,
+        refs: refsDaLeitura(),
       });
       throw new BadRequestException(`Acesso negado: ${MSG_SEM_RESERVA_AREA}.`);
     }
@@ -7475,6 +7592,7 @@ export class FacialService {
           evento: 'negado',
           confianca,
           timestamp,
+          refs: refsDaLeitura(),
         });
 
         const sentidoLabel =
@@ -7541,6 +7659,7 @@ export class FacialService {
           evento: 'negado',
           confianca,
           timestamp,
+          refs: refsDaLeitura(),
         });
 
         const sentidoLabel = evento === 'entrada' ? 'entrada' : 'saída';
@@ -7609,6 +7728,7 @@ export class FacialService {
           evento: 'negado',
           confianca,
           timestamp,
+          refs: refsDaLeitura(),
         });
         const sentidoLabel = evento === 'entrada' ? 'entrada' : 'saída';
         throw new BadRequestException(
@@ -7640,6 +7760,7 @@ export class FacialService {
         evento,
         confianca,
         timestamp,
+        refs: refsDaLeitura(),
       });
     } else {
       const isEntrada = evento === 'entrada';
@@ -7692,6 +7813,7 @@ export class FacialService {
             evento: 'negado',
             confianca,
             timestamp,
+            refs: { origem: origemLeitura, ...refsDaVisita(v, !!visitaAtivaMigrada) },
           });
           throw new BadRequestException(
             'Acesso negado: A liberação deste visitante foi revogada ou já consumida.',
@@ -7823,6 +7945,7 @@ export class FacialService {
             evento: 'negado',
             confianca,
             timestamp,
+            refs: { origem: origemLeitura, ...refsDaVisita(v, !!visitaAtivaMigrada) },
           });
           throw new BadRequestException(
             'Acesso negado: Este visitante não possui uma entrada ativa no condomínio para poder registrar saída.',
@@ -7856,6 +7979,7 @@ export class FacialService {
         evento,
         confianca,
         timestamp,
+        refs: { origem: origemLeitura, ...refsDaVisita(v, !!visitaAtivaMigrada) },
       });
 
       // Backlog não notifica em tempo real — o evento é antigo; uma rajada
@@ -8040,6 +8164,10 @@ export class FacialService {
               ? `${nomePessoa} (acionado por ${device.nome})`
               : `${nomePessoa} (FALHA ao acionar ${abertura.nome})`,
             evento: result.ok ? 'acionado_auto' : 'falha_acionamento',
+            refs: {
+              ...refsDaLeitura(),
+              ...(visitaAtivaMigrada ? { id_visita: visitaAtivaMigrada.id } : {}),
+            },
           });
           if (!result.ok) {
             this.logger.warn(
@@ -8460,7 +8588,14 @@ export class FacialService {
   private async resolverVisitantePorCredencial(
     where: CredencialVisitaWhere,
     evento: string,
-  ): Promise<{ idPessoa: number; nome: string; isPrestador: boolean; visita: any | null } | null> {
+  ): Promise<{
+    idPessoa: number;
+    nome: string;
+    isPrestador: boolean;
+    visita: any | null;
+    /** Tabela de `idPessoa`: `Pessoas` com a flag ligada, `Visitantes` no legado. */
+    espaco: 'pessoa' | 'visitante_legado';
+  } | null> {
     if (pessoasMigrationEnabled(this.prisma)) {
       const visita: any = await this.findVisitaByCredencial(where, evento);
       if (!visita) return null;
@@ -8469,6 +8604,7 @@ export class FacialService {
         nome: visita.pessoa?.nome ?? 'Desconhecido',
         isPrestador: visita.is_prestador === 1,
         visita,
+        espaco: 'pessoa',
       };
     }
     const visitante = await this.findVisitanteByCredencial(where, evento);
@@ -8478,6 +8614,7 @@ export class FacialService {
       nome: visitante.nome,
       isPrestador: visitante.is_prestador === 1,
       visita: null,
+      espaco: 'visitante_legado',
     };
   }
 
