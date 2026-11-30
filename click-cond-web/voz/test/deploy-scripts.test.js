@@ -11,6 +11,10 @@ test('instalar.sh: erro do SSM que não seja ParameterNotFound falha o deploy (n
   const bloco = s.slice(s.indexOf('# 1b.'), s.indexOf('# 2. IP privado'));
   assert.match(bloco, /grep -q ParameterNotFound/);
   assert.match(bloco, /falhar "\/prestare\/voz\/\$nome não lido/);
+  // Ausente não pode virar erro: get-parameters (plural) sai 0 com o nome em InvalidParameters.
+  assert.match(bloco, /ssm get-parameters --region "\$REGIAO" --names "\/prestare\/voz\/\$nome"/);
+  assert.match(bloco, /--query 'Parameters\[0\]\.Value'/);
+  assert.doesNotMatch(bloco, /ssm get-parameter --region/);
   assert.doesNotMatch(bloco, /segue vazio/);
 });
 

@@ -51,8 +51,12 @@ for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_VIGIA \
             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS \
             VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO; do
   erro_ssm="$(mktemp)"
-  if valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome" \
-    --with-decryption --query Parameter.Value --output text 2>"$erro_ssm")"; then
+  # get-parameters (plural): nome inexistente sai com código 0 e vem em
+  # InvalidParameters (valor "None"); código ≠ 0 é erro de verdade (permissão,
+  # rede). O get-parameter do snap na EC2 saía ≠ 0 sem "ParameterNotFound" no
+  # stderr quando o parâmetro não existia (deploy de 30/11 falhou assim).
+  if valor="$("$AWS_BIN" ssm get-parameters --region "$REGIAO" --names "/prestare/voz/$nome" \
+    --with-decryption --query 'Parameters[0].Value' --output text 2>"$erro_ssm")"; then
     codigo_ssm=0
   else
     codigo_ssm=$?
