@@ -173,6 +173,7 @@ export class DashboardService {
       entradasRecentes,
       encomendasSemana,
       ocorrenciasSemana,
+      passagensFacialSemana,
     ] = await Promise.all([
       // Visitantes ainda no condomínio: entrada registrada mas sem saída registrada, e is_visitante = 1 (ou is_prestador = 0)
       // Conta PESSOAS, não visitas: a mesma pessoa com duas visitas abertas
@@ -330,7 +331,7 @@ export class DashboardService {
               pessoa: { tipo_pessoa: 'visitante' },
               data_entrada: { gte: oitoDiasAtras },
             },
-            select: { data_entrada: true },
+            select: { id: true, id_pessoa: true, data_entrada: true },
           })
         : this.prisma.visitantes.findMany({
             where: {
@@ -338,7 +339,7 @@ export class DashboardService {
               is_prestador: { not: 1 },
               data_entrada: { gte: oitoDiasAtras },
             },
-            select: { data_entrada: true },
+            select: { id: true, data_entrada: true },
           }),
       this.prisma.encomendas.findMany({
         // `Esperando` é só o aviso do morador: não chegou à portaria.
@@ -349,7 +350,24 @@ export class DashboardService {
         where: { id_condominio: idCondominio, created_at: { gte: oitoDiasAtras } },
         select: { created_at: true },
       }),
+      // Passagens de entrada de visitante no facial/leitor e aberturas para ele (interfone,
+      // ponte do leitor): a mesma fonte do "Histórico de entradas, saídas e recusas" do
+      // visitante. A reentrada na mesma visita só existe aqui (a data_entrada é sobrescrita).
+      this.prisma.acessos_Facial.findMany({
+        where: {
+          id_condominio: idCondominio,
+          tipo_pessoa: 'visitante',
+          evento: { in: [...EVENTOS_DE_ENTRADA] },
+          timestamp: { gte: oitoDiasAtras },
+        },
+        select: { id_pessoa: true, evento: true, timestamp: true },
+      }),
     ]);
+    const entradasDeVisitantes = passagensDeEntradaDeVisitantes(
+      passagensFacialSemana,
+      entradasRecentes,
+      pessoasMigrationEnabled(this.prisma),
+    );
 
     // No caminho migrado, `ultEntradasVisitantes`/`ultSaidasVisitantes` vêm
     // de `Visitas` com a `Pessoa` incluída — achata de volta pro mesmo
@@ -969,15 +987,86 @@ export class DashboardService {
       comunicadosRecentes,
       totalApartamentos,
       totalMoradores,
-      movimentoHoje: entradasPorHora(entradasRecentes.map((v: any) => v.data_entrada), agora),
+      movimentoHoje: entradasPorHora(entradasDeVisitantes, agora),
       tendencia7d: {
-        visitantes: totaisPorDia(entradasRecentes.map((v: any) => v.data_entrada), agora),
+        visitantes: totaisPorDia(entradasDeVisitantes, agora),
         encomendas: totaisPorDia(encomendasSemana.map((e) => e.recebido_em), agora),
         ocorrencias: totaisPorDia(ocorrenciasSemana.map((o) => o.created_at), agora),
       },
       ultimosEventos: sortedEvents,
     };
   }
+}
+
+/** Eventos de `Acessos_Facial` que são uma entrada: a passagem e a abertura para a pessoa. */
+const EVENTOS_DE_ENTRADA = ['entrada', 'acionado_auto', 'acionado_manual'] as const;
+
+/**
+ * Mesma passagem: eventos de entrada da mesma pessoa a menos de 2 min do primeiro (o facial
+ * descarta o reconhecimento nessa janela — JANELA_MESMA_PASSAGEM_MS em facial.service).
+ */
+const JANELA_PASSAGEM_MS = 120 * 1000;
+
+/**
+ * Instantes de entrada de visitantes (uma por passagem), para o "Movimento de hoje" e a tendência.
+ * Exportada para teste.
+ *
+ * Fontes, as mesmas do histórico do visitante: os eventos de entrada em `Acessos_Facial` e a
+ * data_entrada atual da visita (entrada pelo console/PIN sem evento no facial). A visita com PIN
+ * mantido reaproveita a mesma linha na reentrada e sobrescreve a data_entrada: só os eventos
+ * guardam as passagens anteriores.
+ *
+ * Os ids de `Acessos_Facial.id_pessoa` vêm em dois espaços (migrado): a passagem do
+ * facial/leitor grava o id da Visita, e a abertura (interfone, ponte do leitor) o da Pessoa. Os
+ * dois viram a mesma chave de pessoa pela visita; sem a flag, tudo é id de `Visitantes`. Eventos
+ * da mesma pessoa a menos de 2 min contam uma vez (a entrada no leitor + a abertura da ponte, o
+ * interfone + a data_entrada que ele marcou).
+ */
+export function passagensDeEntradaDeVisitantes(
+  acessos: { id_pessoa: number | null; evento: string; timestamp: Date }[],
+  visitas: { id: number; id_pessoa?: number | null; data_entrada: Date | null }[],
+  migrado: boolean,
+): Date[] {
+  const pessoaDaVisita = new Map<number, number>();
+  if (migrado) {
+    for (const v of visitas) if (v.id_pessoa != null) pessoaDaVisita.set(v.id, v.id_pessoa);
+  }
+  const chaveDaVisita = (id: number) =>
+    migrado ? (pessoaDaVisita.has(id) ? `p:${pessoaDaVisita.get(id)}` : `v:${id}`) : `v:${id}`;
+
+  const instantesPorChave = new Map<string, number[]>();
+  const anotar = (chave: string, d: Date) => {
+    const lista = instantesPorChave.get(chave) ?? [];
+    lista.push(new Date(d).getTime());
+    instantesPorChave.set(chave, lista);
+  };
+  let semPessoa = 0;
+  for (const a of acessos) {
+    if (a.id_pessoa == null) {
+      // Abertura sem a pessoa identificada: uma passagem, sem como juntar com outra.
+      anotar(`?:${semPessoa++}`, a.timestamp);
+    } else if (a.evento === 'entrada') {
+      anotar(chaveDaVisita(a.id_pessoa), a.timestamp);
+    } else {
+      anotar(migrado ? `p:${a.id_pessoa}` : `v:${a.id_pessoa}`, a.timestamp);
+    }
+  }
+  for (const v of visitas) {
+    if (v.data_entrada) anotar(chaveDaVisita(v.id), v.data_entrada);
+  }
+
+  const passagens: Date[] = [];
+  for (const instantes of instantesPorChave.values()) {
+    instantes.sort((x, y) => x - y);
+    let inicio: number | null = null;
+    for (const t of instantes) {
+      if (inicio === null || t - inicio >= JANELA_PASSAGEM_MS) {
+        inicio = t;
+        passagens.push(new Date(t));
+      }
+    }
+  }
+  return passagens.sort((x, y) => x.getTime() - y.getTime());
 }
 
 /** Totais por dia dos últimos `dias` dias (o último é hoje), no calendário de Brasília. */

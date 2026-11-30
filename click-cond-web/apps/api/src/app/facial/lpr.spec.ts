@@ -105,6 +105,8 @@ describe('FacialService — LPR (leitura de placa)', () => {
         ),
       },
       visitas: {
+        // Visita aberta da pessoa (presença do anti-passback do visitante): nenhuma.
+        findFirst: jest.fn(async () => null),
         update: jest.fn(async () => ({})),
         updateMany: jest.fn(async () => ({ count: 1 })),
       },

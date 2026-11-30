@@ -393,6 +393,22 @@ const MSG_UM_GUARITA = 'Esta versão aceita um Módulo Guarita por condomínio.'
 /** Intervalo mínimo entre avisos de "payload sem credencial" do mesmo dispositivo. */
 const AVISO_SEM_CREDENCIAL_MS = 10 * 60 * 1000;
 
+/**
+ * Varredura 30/11 (item 3): o rosto do visitante reconhecido no facial até 2 min depois da
+ * entrada já registrada na visita aberta (pelo interfone, PIN, console ou o próprio facial) é a
+ * MESMA passagem — quem abriu o portão pelo interfone passa pelo facial logo em seguida. Sem esta
+ * janela, o terminal único `auto` registrava uma "saída" segundos depois da entrada (e o terminal
+ * de entrada, outra entrada).
+ */
+export const JANELA_MESMA_PASSAGEM_MS = 120 * 1000;
+
+/** Visita aberta do visitante/prestador lida no webhook (ver `estadoDoVisitante`). */
+interface EstadoVisitante {
+  idPessoa: number;
+  dentro: boolean;
+  entrada: Date | null;
+}
+
 /** Valores de `Facial_Devices.sentido`. */
 export const SENTIDOS_DISPOSITIVO = ['auto', 'entrada', 'saida'] as const;
 
@@ -2661,6 +2677,47 @@ export class FacialService {
    * nome_dispositivo é snapshot, mesmo papel de nome_pessoa: mantém o log
    * legível depois que o aparelho for removido.
    */
+  /**
+   * Visita aberta do visitante/prestador agora: com a flag, a Visita da Pessoa
+   * com entrada e sem saída neste condomínio (a mais recente); sem a flag, o
+   * próprio cadastro de `Visitantes`. null = cadastro não achado (legado) ou
+   * sem id. `entrada` é a data_entrada da visita aberta.
+   */
+  private async estadoDoVisitante(
+    idCondominio: number,
+    idPessoa: number | null,
+  ): Promise<EstadoVisitante | null> {
+    if (!idPessoa) return null;
+    if (pessoasMigrationEnabled(this.prisma)) {
+      const aberta = await this.prisma.visitas.findFirst({
+        where: {
+          id_pessoa: idPessoa,
+          id_condominio: idCondominio,
+          data_entrada: { not: null },
+          data_saida: null,
+        },
+        orderBy: { data_entrada: 'desc' },
+        select: { id: true, data_entrada: true },
+      });
+      return {
+        idPessoa,
+        dentro: !!aberta,
+        entrada: aberta?.data_entrada ? new Date(aberta.data_entrada) : null,
+      };
+    }
+    const vAtual = await this.prisma.visitantes.findUnique({
+      where: { id: idPessoa },
+      select: { data_entrada: true, data_saida: true },
+    });
+    if (!vAtual) return null;
+    const dentro = !!vAtual.data_entrada && !vAtual.data_saida;
+    return {
+      idPessoa,
+      dentro,
+      entrada: dentro && vAtual.data_entrada ? new Date(vAtual.data_entrada) : null,
+    };
+  }
+
   private async registrarEvento(
     dispositivo: { id: number; id_condominio: number; tipo: string; nome: string },
     dados: {
@@ -6936,6 +6993,11 @@ export class FacialService {
     // saída/baixa; fora → entrada): é a credencial apresentada no leitor que
     // dá a baixa de quem está dentro. Nunca pelo histórico de eventos.
     const leitorSemDirecao = ehLeitorSemDirecao(device.tipo);
+    // A direção saiu da alternância abaixo (o aparelho não a informou).
+    let direcaoInferida = false;
+    // Visita aberta do visitante/prestador ANTES deste evento (lida uma vez:
+    // serve à alternância, à janela da mesma passagem e ao anti-passback).
+    let estadoVisitante: EstadoVisitante | null | undefined;
     if (
       (!leitorSemDirecao ||
         tipoPessoa === 'visitante' ||
@@ -6952,21 +7014,11 @@ export class FacialService {
       // a alternância continuasse olhando só o último evento bem-sucedido, ela
       // ficaria travada perpetuamente pedindo 'saida' para quem já saiu (e
       // sendo negada por "não possui entrada ativa"), num loop sem saída.
+      direcaoInferida = true;
       let dentroAgora: boolean | null = null;
       if (tipoPessoa === 'visitante' || tipoPessoa === 'prestador') {
-        if (pessoasMigrationEnabled(this.prisma) && idPessoa) {
-          const visitaAtiva = await this.prisma.visitas.findFirst({
-            where: {
-              id_pessoa: idPessoa,
-              id_condominio: device.id_condominio,
-              data_entrada: { not: null },
-              data_saida: null,
-            },
-            select: { id: true },
-          });
-          if (visitaAtiva) {
-            dentroAgora = true;
-          }
+        estadoVisitante = await this.estadoDoVisitante(device.id_condominio, idPessoa);
+        if (pessoasMigrationEnabled(this.prisma)) {
           // Critical 3 (Lote B): sem Visita ativa, NÃO cai para `Visitantes`
           // — `idPessoa` aqui é um id de `Pessoas`, e resolvê-lo contra
           // `Visitantes` colidiria com o registro de outra pessoa. Fica
@@ -6974,12 +7026,9 @@ export class FacialService {
           // alternância cai para o histórico de `Acessos_Facial` logo
           // abaixo, e a checagem de autorização ativa (mais adiante, no
           // bloco que decide `v`) é quem de fato nega o acesso.
-        } else {
-          const vAtual = await this.prisma.visitantes.findUnique({
-            where: { id: idPessoa ?? undefined },
-            select: { data_entrada: true, data_saida: true },
-          });
-          if (vAtual) dentroAgora = !!vAtual.data_entrada && !vAtual.data_saida;
+          if (estadoVisitante?.dentro) dentroAgora = true;
+        } else if (estadoVisitante) {
+          dentroAgora = estadoVisitante.dentro;
         }
       }
 
@@ -7015,6 +7064,36 @@ export class FacialService {
         evento = 'entrada';
       } else {
         evento = eventoAlternado;
+      }
+    }
+
+    // Mesma passagem (varredura 30/11, item 3): o facial reconheceu o
+    // visitante até 2 min depois da entrada já registrada na visita aberta —
+    // a portaria/interfone abriu e ele passou pelo terminal, ou a rajada de
+    // reconhecimento da mesma aproximação. Não é saída (terminal `auto`) nem
+    // outra entrada: o registro é ignorado e o acesso segue (o facial abre
+    // sozinho; nada a acionar). Só terminal facial: leitor de tag/QR/LPR
+    // depende desta resposta para abrir e segue o fluxo de sempre.
+    if (
+      (tipoPessoa === 'visitante' || tipoPessoa === 'prestador') &&
+      !leitorSemDirecao &&
+      evento !== 'negado' &&
+      (direcaoInferida || evento === 'entrada')
+    ) {
+      if (estadoVisitante === undefined) {
+        estadoVisitante = await this.estadoDoVisitante(device.id_condominio, idPessoa);
+      }
+      const entradaAberta = estadoVisitante?.dentro ? estadoVisitante.entrada : null;
+      if (
+        entradaAberta &&
+        Math.abs(timestamp.getTime() - entradaAberta.getTime()) < JANELA_MESMA_PASSAGEM_MS
+      ) {
+        this.logger.log(
+          `Facial: ${tipoPessoa} #${idPessoa} reconhecido ${Math.round(
+            (timestamp.getTime() - entradaAberta.getTime()) / 1000,
+          )}s depois da entrada registrada no device ${device.id} — mesma passagem, registro ignorado`,
+        );
+        return { ok: true, deduped: true, mesmaPassagem: true };
       }
     }
 
@@ -7557,7 +7636,24 @@ export class FacialService {
       // Com 2 instâncias, o Map desta instância não vê a saída registrada
       // pela outra — confiar nele faria o modo "hard" negar a entrada de quem
       // de fato saiu. Também cobre o pós-restart (Map vazio).
-      if (idPessoa != null) {
+      if (idPessoa != null && (tipoPessoa === 'visitante' || tipoPessoa === 'prestador')) {
+        // Visitante/prestador: a presença é a visita aberta, não o histórico
+        // do facial. A entrada pelo interfone, PIN ou console não passa por
+        // este webhook, e a passagem do facial é gravada com o id da Visita
+        // (não o da Pessoa): pelo histórico, quem entrou pelo interfone
+        // "estava fora" e a saída legítima levava "Suspeita de anti-passback"
+        // (varredura 30/11, 12:00:25).
+        // A credencial (QR/tag) pode ter trocado a pessoa depois da leitura.
+        if (estadoVisitante === undefined || estadoVisitante?.idPessoa !== idPessoa) {
+          estadoVisitante = await this.estadoDoVisitante(device.id_condominio, idPessoa);
+        }
+        this.accessState.setPresenca(
+          device.id_condominio,
+          tipoPessoa,
+          idPessoa,
+          estadoVisitante?.dentro ? 'dentro' : 'fora',
+        );
+      } else if (idPessoa != null) {
         const ultimo = await this.prisma.acessos_Facial.findFirst({
           where: {
             id_condominio: device.id_condominio,
