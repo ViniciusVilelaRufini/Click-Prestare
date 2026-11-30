@@ -75,11 +75,12 @@ export class OcorrenciasController {
 
   @UseGuards(JwtAuthGuard)
   @Post()
-  create(
+  async create(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @ReqUser() payload: JwtPayload,
     @Body() body: Omit<CreateOcorrenciaDto, 'id_condominio'>,
   ) {
+    await this.service.exigirCategoria(body?.tipo);
     // Users.id real: `sub` do porteiro é Funcionarios_Portaria.id — ele entra
     // como origem 'portaria'. A autoria vem só do token, nunca do corpo.
     const idUser = idUsuarioDoToken(payload);

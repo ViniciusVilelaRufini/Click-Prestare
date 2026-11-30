@@ -269,16 +269,7 @@ export class OcorrenciasService {
   }
 
   async listCategorias() {
-    let todas = await this.prisma.ocorrencias_Categorias.findMany({ orderBy: { prioridade: 'asc' } });
-    // "Dispositivos" nasceu sem prazo, sendo Crítica como "Segurança" (4 h): completa só o que está vazio,
-    // sem mexer no que a Prestare já definiu no CRM.
-    if (todas.some((c) => c.nome === CATEGORIA_AUTOMATICA && c.sla_horas == null)) {
-      await this.prisma.ocorrencias_Categorias.updateMany({
-        where: { nome: CATEGORIA_AUTOMATICA, sla_horas: null },
-        data: { sla_horas: 4 },
-      });
-      todas = await this.prisma.ocorrencias_Categorias.findMany({ orderBy: { prioridade: 'asc' } });
-    }
+    const todas = await this.prisma.ocorrencias_Categorias.findMany({ orderBy: { prioridade: 'asc' } });
     // Instalação nova só tem "Dispositivos" (criada pelo monitor facial), e aí
     // toda ocorrência da portaria saía como Crítica. Semeia uma taxonomia
     // básica uma única vez; depois o síndico edita em "Categorias / SLA".
@@ -457,17 +448,20 @@ export class OcorrenciasService {
   }
 
   /** Grava na auditoria quem respondeu (autor e tabela saem do token da requisição). */
-  private async registrarResposta(idOc: number, idCondominio: number, user?: JwtPayload) {
+  private async registrarResposta(idOc: number, idCondominio: number, resposta: string, user?: JwtPayload) {
     if (!this.auditoria) return;
     const u: any = user;
     await this.auditoria
       .registrar({
         id_condominio: idCondominio,
         usuario_nome: String(u?.nome || u?.user?.nome || u?.user?.name || 'Equipe'),
+        usuario_email: u?.email ?? u?.user?.email ?? undefined,
         acao: 'RESPOSTA',
         modulo: 'ocorrencias',
         entidade_id: idOc,
         descricao: `Respondeu a ocorrência #${idOc}`,
+        // O texto fica na trilha, como no log genérico que esta rota tinha (o gravar redige segredos).
+        detalhes: { resposta },
       })
       .catch((e: any) => this.logger.warn(`Auditoria da resposta ${idOc} não gravada: ${e?.message ?? e}`));
   }
@@ -492,6 +486,15 @@ export class OcorrenciasService {
       responsavelNome: o.id_responsavel ? nomes.get(o.id_responsavel) ?? null : null,
       criadoPorNome: autorOcorrencia(o.criadoPor?.name, o.categoria?.nome, o.origem, o.funcionarioPortaria?.nome),
     };
+  }
+
+  /** Rota REST do console: categoria é obrigatória e precisa existir. O app e a IA têm outros caminhos. */
+  async exigirCategoria(tipo: unknown): Promise<void> {
+    const n = Number(tipo);
+    const existe = tipo != null && tipo !== '' && Number.isInteger(n) && n > 0
+      ? await this.prisma.ocorrencias_Categorias.findUnique({ where: { id: n }, select: { id: true } })
+      : null;
+    if (!existe) throw new BadRequestException('Selecione a categoria da ocorrência.');
   }
 
   async create(dto: CreateOcorrenciaDto, autoria?: AutoriaOcorrencia) {
@@ -678,7 +681,7 @@ export class OcorrenciasService {
     } catch {
       throw new NotFoundException(`Ocorrência ${id} não encontrada`);
     }
-    await this.registrarResposta(id, atualizado.id_condominio, user);
+    await this.registrarResposta(id, atualizado.id_condominio, resposta, user);
     await this.notificarAutor(id, atualizado.user, 'Ocorrência respondida', resposta.slice(0, 140), atualizado.id_condominio, user);
     return atualizado;
   }
@@ -719,7 +722,7 @@ export class OcorrenciasService {
       throw new NotFoundException(`Ocorrência ${idOc} não encontrada`);
     }
     if (resposta) {
-      await this.registrarResposta(idOc, atualizado.id_condominio, user);
+      await this.registrarResposta(idOc, atualizado.id_condominio, resposta, user);
       await this.notificarAutor(idOc, atualizado.user, 'Ocorrência respondida', resposta.slice(0, 140), atualizado.id_condominio, user);
     } else {
       await this.notificarAutor(

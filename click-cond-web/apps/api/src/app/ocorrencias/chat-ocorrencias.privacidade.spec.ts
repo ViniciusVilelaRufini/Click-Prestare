@@ -77,12 +77,13 @@ describe('Ocorrências — chat e autoria', () => {
 
   it('console: autor da ocorrência/mensagem sai do Users.id real', async () => {
     const service: any = {
+      exigirCategoria: jest.fn(async () => undefined),
       create: jest.fn(async () => ({})),
       createMessage: jest.fn(async () => ({})),
       listFuncionariosAtribuiveis: jest.fn(async () => []),
     };
     const ctrl = new OcorrenciasController(service);
-    await ctrl.create(1, porteiroMesmoNumero, { titulo: 'x' } as any);
+    await ctrl.create(1, porteiroMesmoNumero, { titulo: 'x', tipo: 2 } as any);
     expect(service.create.mock.calls[0][0].user).toBeUndefined();
     await ctrl.createMessage(5, porteiroMesmoNumero, { mensagem: 'x' });
     expect(service.createMessage.mock.calls[0][1]).toBeNull();

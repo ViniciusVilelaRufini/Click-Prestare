@@ -40,6 +40,14 @@ describe('Ocorrências — autor da resposta pela auditoria', () => {
     );
   });
 
+  it('a auditoria guarda o texto da resposta e o e-mail de quem respondeu', async () => {
+    const { svc, auditoria } = montar();
+    await svc.updateResposta(5, 'Encanador chamado', { ...porteiro, email: 'joao@x.com' } as any);
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ usuario_email: 'joao@x.com', detalhes: { resposta: 'Encanador chamado' } }),
+    );
+  });
+
   it('a listagem devolve o autor da resposta mais recente', async () => {
     const { svc } = montar([
       { entidade_id: 5, usuario_nome: 'João Junior', autor_tipo: 'funcionario_portaria' },
