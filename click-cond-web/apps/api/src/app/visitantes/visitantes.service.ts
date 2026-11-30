@@ -3027,8 +3027,19 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         id_condominio: Number(idCondominio),
         id_pessoa: Number(idPessoa),
         id: { not: Number(idVisitaAtual) },
-        data_entrada: null,
-        data_saida: null,
+        // Em aberto (não usada) OU a visita longa que já saiu e segue liberada
+        // com término no futuro (mesmo PIN): sem a segunda, a mesma Pessoa
+        // ficava com duas visitas liberadas na unidade. A que tem vaga vigente
+        // fica (a vaga é dela).
+        OR: [
+          { data_entrada: null, data_saida: null },
+          {
+            liberado: 1,
+            data_saida: { not: null },
+            data_hora_termino: { gt: new Date() },
+            vagas: { none: { ativo: 1, ...whereVagaVigente() } },
+          },
+        ],
         ...(escopo ? { id_apartamento: { in: escopo } } : {}),
       },
       data: {
@@ -3710,7 +3721,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // entrada limpa a saída e o PIN continua o mesmo.
     const mesmaVisita =
       !!ref.data_entrada && !!ref.data_saida && pinSobreviveASaida(ref) && targetAptoId === ref.id_apartamento;
-    const idVisita = mesmaVisita ? Number(ref.id) : await this.visitaParaNovaPassagem(ref);
+    const idVisita = mesmaVisita ? Number(ref.id) : await this.visitaParaNovaPassagem(ref, targetAptoId);
     const v = await this.gravarSemNegativaNova('visitas', idVisita, ref, esperado, payload, {
       data_entrada: new Date(),
       data_saida: null,
@@ -3833,8 +3844,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
    *    RFID migra para a nova, para a credencial resolver a visita ativa;
    *  - visita ainda não usada → a própria.
    */
-  private async visitaParaNovaPassagem(ref: any): Promise<number> {
-    return visitaParaNovaPassagem(this.prisma, ref);
+  private async visitaParaNovaPassagem(ref: any, idApartamento?: number | null): Promise<number> {
+    return visitaParaNovaPassagem(this.prisma, ref, { idApartamento });
   }
 
   /**
@@ -3866,11 +3877,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     if (idApartamento && targetAptoId !== ref.id_apartamento) {
       await this.assertPodeUsarApartamento(targetAptoId, payload);
     }
-    const idVisita = await this.visitaParaNovaPassagem(ref);
+    const idVisita = await this.visitaParaNovaPassagem(ref, targetAptoId);
+    // Visita longa reaproveitada (saiu, liberada, término futuro): a passagem
+    // registrada fica; nas demais entrada/saída já são nulas.
+    const reaproveitouLonga = idVisita === Number(ref.id) && !!ref.data_saida;
     const v = await this.gravarSemNegativaNova('visitas', idVisita, ref, esperado, payload, {
       liberado: 1,
-      data_entrada: null,
-      data_saida: null,
+      ...(!reaproveitouLonga && { data_entrada: null, data_saida: null }),
       ...(idApartamento ? { id_apartamento: targetAptoId } : {}),
       ...(idUsuarioDoToken(payload) != null && { user: idUsuarioDoToken(payload) }),
       ...(ref.auth_status === 'pendente' && {
@@ -4093,6 +4106,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     if (dentro) return; // visitaParaNovaPassagem recusa com a mensagem própria
     if (isAutorizacaoAtual(ref)) {
       throw new ConflictException('O morador já autorizou esta visita. Atualize a lista.');
+    }
+    // Visita longa que já saiu e segue liberada com término no futuro (mesmo
+    // PIN): o pedido a derrubaria ou criaria uma segunda visita liberada.
+    if (ref.data_saida && pinSobreviveASaida(ref)) {
+      throw new ConflictException('Este visitante continua liberado nesta unidade (mesmo PIN). Registre a entrada.');
     }
     // Vaga cedida pelo morador ainda valendo: a saída manteve a liberação e a
     // tela mostra "Liberado" (acesso contínuo). O pedido a derrubaria.
