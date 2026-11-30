@@ -39,6 +39,8 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     chamada: (id) => pedir('GET', `/interno/interfone/chamadas/${Number(id)}`),
     evento: (id, ev) => pedir('POST', `/interno/interfone/chamadas/${Number(id)}/evento`, ev),
     registros: (contas) => pedir('POST', '/interno/interfone/registros', { contas }),
+    // Batimento por minuto (src/batimento.js): a API publica como métricas EMF.
+    batimento: (dados) => pedir('POST', '/interno/interfone/voz/batimento', dados),
 
     iaContexto: (id) => ia(id, 'GET', 'contexto'),
     // nome_morador (bancada 29/11): quem não sabe a unidade diz o nome do morador; sem texto, só ele.

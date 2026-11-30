@@ -19,6 +19,9 @@ export function lerConfig(env) {
     pjsipArquivo: env.VOZ_PJSIP_ARQUIVO || '/etc/asterisk/pjsip_prestare.conf',
     controlePorta: Number(env.VOZ_CONTROLE_PORTA || 443),
     certDir: env.VOZ_CERT_DIR || '/etc/prestare-voz/tls',
+    // Drenagem no SIGTERM (deploy/reinício): espera as chamadas em curso até isto (segundos).
+    // O TimeoutStopSec do prestare-voz.service precisa ser maior (hoje 210 s).
+    drenarMaxS: inteiroPositivo(env.VOZ_DRENAR_MAX_S) ?? 180,
     // Portaria virtual (todas opcionais; sem VOZ_IA_PROVA_* a prova fica desligada).
     ia: {
       // Trava do voz: só "1" (ou "true") liga o atendimento pela IA nas chamadas reais.

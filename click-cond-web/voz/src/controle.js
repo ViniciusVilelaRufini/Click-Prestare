@@ -2,7 +2,7 @@
 //   POST /controle/chamadas/:id/portaria | /dtmf {digitos} | /encerrar   (x-voz-token)
 //   POST /controle/chamadas/:id/ia | /ia-aviso {texto}  (portaria virtual)  (x-voz-token)
 //   POST /controle/chamadas/:id/escuta-parar  (porteiro desliga a escuta da IA)  (x-voz-token)
-//   GET  /controle/saude                                                (sem token)
+//   GET  /controle/saude  { ok, ari, drenando, ia:{ativa,max}, escuta:{ativa,max} }  (sem token)
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -53,7 +53,8 @@ function lerCorpo(req) {
   });
 }
 
-export function criarControle({ vozToken, servico, saudeAri = () => false, log = console }) {
+// `saude` (opcional): campos extras do GET /controle/saude (ciclo-de-vida.js montarSaude), que já traz `ari`.
+export function criarControle({ vozToken, servico, saudeAri = () => false, saude = null, log = console }) {
   if (!vozToken) throw new Error('VOZ_INTERNAL_TOKEN ausente');
 
   return async function controle(req, res) {
@@ -61,7 +62,7 @@ export function criarControle({ vozToken, servico, saudeAri = () => false, log =
       const caminho = new URL(req.url, 'http://x').pathname;
 
       if (req.method === 'GET' && caminho === '/controle/saude') {
-        return responder(res, 200, { ok: true, ari: Boolean(saudeAri()) });
+        return responder(res, 200, saude ? { ok: true, ...saude() } : { ok: true, ari: Boolean(saudeAri()) });
       }
 
       const m = req.method === 'POST' ? ROTA.exec(caminho) : null;

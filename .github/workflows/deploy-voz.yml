@@ -127,3 +127,5 @@ jobs:
           SAUDE="$(curl -fsS --retry 10 --retry-delay 3 --retry-all-errors "https://${DOMINIO}/controle/saude")"
           echo "$SAUDE"
           echo "$SAUDE" | jq -e '.ok == true and .ari == true' >/dev/null
+          # Travas expostas (o instalar.sh já conferiu ia/escuta com o SSM na própria EC2).
+          echo "$SAUDE" | jq -e '(.ia.ativa | type) == "boolean" and (.escuta.ativa | type) == "boolean" and .drenando == false' >/dev/null
