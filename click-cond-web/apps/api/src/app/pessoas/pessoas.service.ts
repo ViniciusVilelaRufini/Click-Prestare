@@ -1,6 +1,23 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { CriarPessoaDto } from './dto/criar-pessoa.dto';
+import { primeirosNomesBatem, sobrenomesBatem } from '../interfone/nome-falado';
+
+/** O documento informado já é de outra Pessoa do condomínio (nome não bate). */
+export const MSG_CPF_DE_OUTRA_PESSOA = 'CPF já cadastrado para outra pessoa';
+
+/**
+ * O nome informado é o da Pessoa achada pelo documento? Mesma regra do
+ * interfone (interfone-cadastro): documento + primeiro nome (grafia de fala,
+ * sem acento), ou documento + 2 sobrenomes. Sem nome informado não há o que
+ * comparar: vale o documento.
+ */
+export function nomeConfereComDocumento(nomeCadastro: string | null | undefined, nomeInformado: string | null | undefined): boolean {
+  const informado = (nomeInformado ?? '').trim();
+  const cadastro = (nomeCadastro ?? '').trim();
+  if (!informado || !cadastro) return true;
+  return primeirosNomesBatem(cadastro, informado) || sobrenomesBatem(informado, cadastro);
+}
 
 export interface OpcoesObterOuCriar {
   /**
@@ -129,6 +146,18 @@ export class PessoasService {
     return [];
   }
 
+  /**
+   * CPF de outra pessoa não reescreve nome nem foto: o documento só identifica
+   * a Pessoa se o nome também conferir (nomeConfereComDocumento). Senão 409 —
+   * antes o cadastro com o CPF digitado errado (ou de outro) trocava o nome e
+   * o rosto do titular, e o terminal passava a abrir para o rosto novo.
+   */
+  private assertMesmaPessoaDoDocumento(existente: { nome?: string | null }, dto: CriarPessoaDto): void {
+    if (!nomeConfereComDocumento(existente?.nome, dto?.nome)) {
+      throw new ConflictException(MSG_CPF_DE_OUTRA_PESSOA);
+    }
+  }
+
   async obterOuCriar(idCondominio: number, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar) {
     if (dto.id_pessoa) {
       const existente = await this.prisma.pessoas.findFirst({
@@ -148,6 +177,7 @@ export class PessoasService {
       });
 
       if (existentePorDoc) {
+        this.assertMesmaPessoaDoDocumento(existentePorDoc, dto);
         return this.atualizarSeNecessario(existentePorDoc, dto, opts);
       }
     }
@@ -196,6 +226,7 @@ export class PessoasService {
           },
         });
         if (criadaPelaOutraRequisicao) {
+          this.assertMesmaPessoaDoDocumento(criadaPelaOutraRequisicao, dto);
           return this.atualizarSeNecessario(criadaPelaOutraRequisicao, dto, opts);
         }
       }
