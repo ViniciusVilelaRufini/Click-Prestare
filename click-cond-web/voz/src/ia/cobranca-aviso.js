@@ -61,6 +61,17 @@ export function visitanteDesistiu(transcricao = []) {
   return transcricao.some((f) => f?.papel === 'visitante' && DESISTENCIA.test(String(f.texto ?? '')));
 }
 
+/**
+ * Revisão 29f I2: "não" à oferta de avisar pelo aplicativo, depois que o morador chamado não
+ * atendeu. Só vale nas falas depois da oferta: antes dela, "não, obrigado" (ao rosto, por exemplo)
+ * não dispensa o aviso. "deixa" só sozinho no fim da fala ("deixa eu ver" não conta).
+ */
+const RECUSA_OFERTA = /(?<![\p{L}\p{N}])(?:n[ãa]o,? obrigad[oa]|n[ãa]o precisa|(?:eu )?ligo (?:(?:pra|para) (?:ele|ela) )?depois|deixa(?=[\s.!,]*$)|deixa (?:pra|para) l[áa]|tudo bem,? n[ãa]o)(?![\p{L}\p{N}])/iu;
+
+export function recusouOferta(falas = []) {
+  return falas.some((f) => f?.papel === 'visitante' && (RECUSA_OFERTA.test(String(f.texto ?? '').trim()) || DESISTENCIA.test(String(f.texto ?? ''))));
+}
+
 /** Fala do visitante de até 3 palavras (candidata a continuação da anterior: R3). */
 export function falaCurta(texto) {
   return String(texto ?? '').trim().split(/\s+/).filter(Boolean).length <= 3;

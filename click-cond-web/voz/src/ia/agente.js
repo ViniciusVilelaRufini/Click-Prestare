@@ -19,7 +19,7 @@ import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
-import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, visitanteDesistiu } from './cobranca-aviso.js';
+import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
 // idade e até 3 fotos, com a espera pelo morador contada junto, não cabiam em 3 min.
@@ -58,7 +58,7 @@ const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador
 // orientada a oferecer o aviso pelo app e o cadastro normal (documento, rosto) volta a valer.
 const AVISO_NAO_ATENDEU = 'O morador não atendeu.';
 const ORIENTACAO_NAO_ATENDEU =
-  'Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo. Se a pessoa aceitar, siga o cadastro normal do aviso e chame avisar_morador.';
+  'Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo. Se a pessoa aceitar, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. Se ela não quiser, despeça-se.';
 // Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
 const CONTINUACAO_MS = 2_500;
 // Revisão r1: o encerrar só é barrado se o visitante falou nos últimos 10 s (senão ele já foi embora).
@@ -151,6 +151,7 @@ export function criarAgente({
     aviso: {
       tentado: false, // avisar_morador foi chamado (com qualquer resposta) ou está em curso
       chamouMorador: false, // chamar_morador ok: o morador está sendo chamado
+      ofertaDesde: null, // revisão 29f I2: índice da transcrição em que o aviso foi oferecido (não atendeu)
       unidade: false, // a unidade é conhecida (contexto do facial ou identificar_unidade)
       nomeDito: false, // esperados_hoje ou tirar_foto já foram chamados (o cadastro andou)
       isento: false, // emergência, pergunta, bloqueio, fora_da_ia: encerra sem aviso (convite não: bancada 29/11)
@@ -284,7 +285,9 @@ export function criarAgente({
     } else if (papel === 'ASSISTANT') {
       registrarFala('ia', t);
       if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
-      else if (prometeAvisoAoMorador(t)) agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
+      // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
+      // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
+      else if (prometeAvisoAoMorador(t) && s.aviso.ofertaDesde == null) agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
     }
   }
 
@@ -319,6 +322,8 @@ export function criarAgente({
     // Revisão r1: o visitante que foi embora calado não segura o encerrar (só barra com fala recente).
     if (s.ultimaFalaVisitanteEm == null || relogio() - s.ultimaFalaVisitanteEm > VISITANTE_PRESENTE_MS) return false;
     if (!a.nomeDito && !nomeFoiDito(s.transcricao)) return false;
+    // Revisão 29f I2: o aviso depois do "não atendeu" é oferta; "não, obrigado" a ela encerra.
+    if (a.ofertaDesde != null && recusouOferta(s.transcricao.slice(a.ofertaDesde))) return false;
     return !visitanteDesistiu(s.transcricao);
   }
 
@@ -676,6 +681,12 @@ export function criarAgente({
   function aviso(texto) {
     const t = String(texto ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
     if (!t || !s.conversando || s.motivoFim) return;
+    // Revisão 29f I1: "não atendeu" sem chamada ao morador em curso é cópia velha (a recusa da API
+    // chega antes e o fim do toque do serviço, até ~30 s depois, repete): descartada sem efeito.
+    if (t === AVISO_NAO_ATENDEU && !s.aviso.chamouMorador) {
+      log.info(`${tag} "não atendeu" sem chamada ao morador em curso: descartado`);
+      return;
+    }
     // O mesmo aviso logo em seguida (a API avisa a recusa e o serviço, no fim do toque, o mesmo
     // "O morador não atendeu.") vai uma vez só: a IA não repete a notícia ao visitante.
     const agora = relogio();
@@ -695,6 +706,7 @@ export function criarAgente({
       s.corteSilencio = null;
     }
     enviarSistema(paraIa);
+    if (paraIa !== t) s.aviso.ofertaDesde = s.transcricao.length;
   }
 
   /**

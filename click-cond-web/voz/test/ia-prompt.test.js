@@ -164,7 +164,8 @@ test('bancada 29/11 (noite 2): o morador não atendeu (ou recusou), ou chamar_mo
   assert.ok(regra, 'regra do não atendeu');
   assert.match(regra, /sem_contato/);
   assert.match(regra, /ofereça avisar pelo aplicativo/);
-  assert.match(regra, /cadastro normal/);
+  assert.match(regra, /pergunte o motivo e faça o cadastro completo do aviso \(esperados_hoje em visita ou serviço, documento, rosto e idade\)/);
+  assert.match(regra, /Se ela não quiser, despeça-se/);
   assert.match(regra, /avisar_morador/);
   assert.match(regra, /tentar ligar de novo/);
   assert.match(regra, /no máximo 2/);
