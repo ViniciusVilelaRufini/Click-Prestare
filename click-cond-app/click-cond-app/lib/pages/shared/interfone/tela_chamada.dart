@@ -4,12 +4,14 @@ import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/interfone_chamadas.dart';
 import 'package:click/services/interfone/sip_voz.dart';
 import 'package:click/pages/shared/interfone/controles_chamada.dart';
+import 'package:click/pages/singleton.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_theme.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/log.dart';
+import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_tag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_callkit_incoming/entities/entities.dart';
@@ -17,6 +19,7 @@ import 'package:flutter_callkit_incoming/flutter_callkit_incoming.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 
 /// Texto da recusa do "atender"/"ligar" (409) para a tela.
 String mensagemDaRecusa(String? motivo) {
@@ -109,6 +112,13 @@ Future<RTCVideoRenderer?> _criarVideoPadrao() async {
 
 Future<SessaoVoz> _conectarPadrao(DadosEntrada d, RTCVideoRenderer? video) => SipVoz.entrar(d, video: video);
 
+/// Compartilhamento do sistema (WhatsApp, SMS…) com o texto do PIN.
+Future<void> _compartilharPadrao(String texto) async {
+  await SharePlus.instance.share(ShareParams(text: texto));
+}
+
+String _nomeDoCondominioPadrao() => Singleton.instance.condominio_nome;
+
 /// Tela da chamada do interfone (Prestare Dark): vídeo do facial na largura
 /// toda (~60% da altura) com o selo AO VIVO + tempo, o ajuste do vídeo e o
 /// portão/unidade por cima; embaixo, os botões redondos Mudo, Alto-falante e
@@ -153,6 +163,12 @@ class TelaChamada extends StatefulWidget {
   /// tirou de lá; sem ele, a tela é uma rota e sai com `maybePop`.
   final VoidCallback? aoFechar;
 
+  /// "Enviar PIN": abre o compartilhamento do sistema com o texto.
+  final Future<void> Function(String texto) compartilhar;
+
+  /// Nome do condomínio para a mensagem do PIN.
+  final String Function() nomeDoCondominio;
+
   const TelaChamada({
     super.key,
     required this.id,
@@ -172,6 +188,8 @@ class TelaChamada extends StatefulWidget {
     this.esperaAoFechar = const Duration(seconds: 2),
     this.intervaloEstado = const Duration(seconds: 3),
     this.aoFechar,
+    this.compartilhar = _compartilharPadrao,
+    this.nomeDoCondominio = _nomeDoCondominioPadrao,
   });
 
   @override
@@ -204,6 +222,12 @@ class TelaChamadaState extends State<TelaChamada> {
   final TextEditingController _nomeVisitante = TextEditingController();
   bool _nomeEditado = false;
   bool _consentimentoRosto = false;
+
+  /// `hoje` (padrão), `semana` ou `sempre`.
+  String _validade = 'hoje';
+
+  /// Texto do "Enviar PIN" depois do cadastro com PIN (null: sem botão).
+  String? _textoDoPin;
 
   /// Já cadastrou nesta chamada, ou a API disse que o cadastro não está
   /// disponível: o deslizar volta a só abrir.
@@ -316,8 +340,9 @@ class TelaChamadaState extends State<TelaChamada> {
     if (!mounted || e == null) return;
     setState(() {
       _estado = e;
-      // O que o morador digitou nunca é trocado pela sugestão.
-      final nome = e.sugestao?.nome;
+      // O que o morador digitou nunca é trocado pela sugestão. Com cadastro
+      // achado pelo CPF, vale o nome do cadastro.
+      final nome = e.sugestao?.nomeSugerido;
       if (nome != null && !_nomeEditado && _nomeVisitante.text != nome) _nomeVisitante.text = nome;
     });
     if (e.escuta == 'encerrada' || e.estado == 'encerrada') _pararConsulta();
@@ -439,9 +464,19 @@ class TelaChamadaState extends State<TelaChamada> {
     });
   }
 
+  /// Há o que a IA ouviu para usar no deslizar (visitante com nome, ou
+  /// entrega), e ainda não foi usado nem recusado nesta chamada.
+  bool get _sugestaoAtiva {
+    final s = _estado?.sugestao;
+    if (!_ehDoFacial || _cadastrado || _cadastroIndisponivel || _soAbrir || s == null) return false;
+    return s.ehEntrega || s.nomeSugerido != null;
+  }
+
   /// Com o visitante ouvido pela IA na tela, o deslizar abre e cadastra.
-  bool get _modoCadastro =>
-      _ehDoFacial && !_cadastrado && !_cadastroIndisponivel && !_soAbrir && _estado?.sugestao?.nome != null;
+  bool get _modoCadastro => _sugestaoAtiva && _estado?.sugestao?.ehEntrega != true;
+
+  /// Com a entrega ouvida pela IA, o deslizar abre para a entrega (sem cadastro).
+  bool get _modoEntrega => _sugestaoAtiva && _estado?.sugestao?.ehEntrega == true;
 
   /// "Só abrir, sem cadastrar": com o visitante ouvido na tela, menos quando
   /// ele está bloqueado (no cadastro achado ou na resposta da API).
@@ -460,7 +495,63 @@ class TelaChamadaState extends State<TelaChamada> {
   /// (inclusive rede, 500 e motivo novo) fazem o próximo deslizar só abrir.
   static const _recusasQueMantemOCadastro = {'pessoa_bloqueada', 'nome_obrigatorio', 'cadastro_em_andamento'};
 
-  void _aoDeslizar() => _modoCadastro ? _cadastrarEAbrir() : _abrirPortao();
+  void _aoDeslizar() {
+    if (_modoEntrega) {
+      _abrirParaEntrega();
+    } else if (_modoCadastro) {
+      _cadastrarEAbrir();
+    } else {
+      _abrirPortao();
+    }
+  }
+
+  /// Entrega: abre pelo caminho do cadastro com `tipo: entrega` (a API não
+  /// cadastra ninguém e registra "Entrega · empresa").
+  Future<void> _abrirParaEntrega() async {
+    if (_abrindo) return;
+    final sugestao = _estado?.sugestao;
+    if (sugestao == null) return;
+    setState(() {
+      _abrindo = true;
+      _mensagem = null;
+      _portaoAberto = false;
+      _textoDoPin = null;
+    });
+    final r = await InterfoneApi.cadastrarEAbrir(
+      widget.id,
+      nome: sugestao.nome ?? '',
+      usarCpfOuvido: false,
+      consentimentoRosto: false,
+      tipo: 'entrega',
+      motivo: sugestao.motivo,
+    );
+    if (!mounted) return;
+    if (r.ok) _pararConsulta();
+    final empresa = (sugestao.empresa ?? '').trim();
+    setState(() {
+      _abrindo = false;
+      _portaoAberto = r.aberto;
+      if (r.ok) _cadastrado = true;
+      if (!r.ok && r.motivo != 'cadastro_em_andamento') _cadastroIndisponivel = true;
+      if (r.ok) {
+        _mensagem = r.aberto
+            ? 'Portão aberto para a entrega${empresa.isEmpty ? '' : ' · $empresa'}'
+            : 'O portão não abriu para a entrega: ${mensagemDoAbrir(r.motivoAbrir)}';
+      } else if (r.motivo == 'cadastro_em_andamento') {
+        _mensagem = mensagemDoCadastro(r.motivo);
+      } else {
+        _mensagem = '${mensagemDoAbrir(r.motivo)} Deslize de novo para só abrir o portão.';
+      }
+    });
+  }
+
+  void _enviarPin() {
+    final texto = _textoDoPin;
+    if (texto == null) return;
+    unawaited(widget.compartilhar(texto).catchError((Object e) {
+      logDebug('[Interfone] compartilhar PIN: ${e.runtimeType}');
+    }));
+  }
 
   Future<void> _cadastrarEAbrir() async {
     if (_abrindo) return;
@@ -479,20 +570,35 @@ class TelaChamadaState extends State<TelaChamada> {
       _abrindo = true;
       _mensagem = null;
       _portaoAberto = false;
+      _textoDoPin = null;
     });
+    final validade = _validade;
     final r = await InterfoneApi.cadastrarEAbrir(
       widget.id,
       nome: nome,
       usarCpfOuvido: sugestao.temCpf,
-      consentimentoRosto: _consentimentoRosto,
+      // Rosto já cadastrado: nada de rosto vai de novo.
+      consentimentoRosto: !cadastroJaTemRosto(sugestao) && _consentimentoRosto,
       cpfMascarado: sugestao.temCpf ? sugestao.cpfMascarado : null,
+      validade: validade,
+      tipo: 'visita',
+      motivo: sugestao.motivo,
     );
     if (!mounted) return;
     if (r.ok) _pararConsulta();
+    final pin = r.pin;
     setState(() {
       _abrindo = false;
       _portaoAberto = r.aberto;
       if (r.ok) _cadastrado = true;
+      if (r.ok && pin != null) {
+        _textoDoPin = textoDoPin(
+          condominio: widget.nomeDoCondominio(),
+          pin: pin,
+          validade: validade,
+          validadeAte: r.validadeAte,
+        );
+      }
       if (!r.ok && r.motivo == 'pessoa_bloqueada') _bloqueadoPelaApi = true;
       if (!r.ok && !_recusasQueMantemOCadastro.contains(r.motivo)) _cadastroIndisponivel = true;
       _mensagem = _textoDoCadastro(r, nome);
@@ -604,7 +710,8 @@ class TelaChamadaState extends State<TelaChamada> {
     final encerrada = _fase == 'encerrada';
     final visitante = textoDoVisitante(_visitanteNome, _visitanteMotivo);
     final escuta = _ehDoFacial ? _estado?.escuta : null;
-    final sugestao = _modoCadastro ? _estado?.sugestao : null;
+    final sugestao = _sugestaoAtiva ? _estado?.sugestao : null;
+    final entrega = sugestao != null && _modoEntrega;
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _sessao?.encerrar();
@@ -678,24 +785,30 @@ class TelaChamadaState extends State<TelaChamada> {
                         // cadastra; os botões da ligação ficam no alto, ao alcance.
                         if (sugestao != null) ...[
                           AppSpacing.gapXl,
-                          BlocoVisitanteOuvido(
-                            sugestao: sugestao,
-                            nome: _nomeVisitante,
-                            aoEditarNome: () => _nomeEditado = true,
-                            consentimentoRosto: _consentimentoRosto,
-                            aoMudarConsentimento: (v) => setState(() => _consentimentoRosto = v),
-                            habilitado: !encerrada && !_abrindo,
-                          ),
+                          if (entrega)
+                            BlocoEntregaOuvida(sugestao: sugestao)
+                          else
+                            BlocoVisitanteOuvido(
+                              sugestao: sugestao,
+                              nome: _nomeVisitante,
+                              aoEditarNome: () => _nomeEditado = true,
+                              consentimentoRosto: _consentimentoRosto,
+                              aoMudarConsentimento: (v) => setState(() => _consentimentoRosto = v),
+                              validade: _validade,
+                              aoMudarValidade: (v) => setState(() => _validade = v),
+                              habilitado: !encerrada && !_abrindo,
+                            ),
                         ],
                         if (_ehDoFacial) ...[
                           AppSpacing.gapXl,
                           DeslizarParaAbrir(
                             habilitado: emChamada,
                             carregando: _abrindo,
-                            cadastrar: sugestao != null,
+                            cadastrar: sugestao != null && !entrega,
+                            entrega: entrega,
                             aoConfirmar: _aoDeslizar,
                           ),
-                          if (sugestao != null && _ofereceSoAbrir)
+                          if (sugestao != null && !entrega && _ofereceSoAbrir)
                             Align(
                               child: TextButton(
                                 key: const Key('interfone-so-abrir'),
@@ -707,6 +820,16 @@ class TelaChamadaState extends State<TelaChamada> {
                         if (_mensagem != null) ...[
                           AppSpacing.gapLg,
                           _linhaDaMensagem(context),
+                        ],
+                        if (_textoDoPin != null && !encerrada) ...[
+                          AppSpacing.gapMd,
+                          AppButton(
+                            key: const Key('interfone-enviar-pin'),
+                            label: 'Enviar PIN',
+                            icon: PhosphorIcons.shareNetwork,
+                            variant: AppButtonVariant.secondary,
+                            onPressed: _enviarPin,
+                          ),
                         ],
                       ],
                     ),

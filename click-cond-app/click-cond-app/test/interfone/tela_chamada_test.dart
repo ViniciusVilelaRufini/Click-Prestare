@@ -97,6 +97,7 @@ void main() {
   late int statusCadastro;
   late List<Object?> corposCadastro;
   late List<bool> mudosNoSistema;
+  late List<String> compartilhados;
 
   setUp(() {
     sessao = _SessaoFalsa();
@@ -109,6 +110,7 @@ void main() {
     statusCadastro = 201;
     corposCadastro = [];
     mudosNoSistema = [];
+    compartilhados = [];
     visitanteNoEstado = {};
     ApiClient.tokenProvider = () => 'sessao';
     ApiClient.client = MockClient((r) async {
@@ -151,6 +153,8 @@ void main() {
                 sincronizarMudo: (uuid, m) async => mudosNoSistema.add(m),
                 prepararSessao: () async {},
                 esperaAoFechar: const Duration(seconds: 3),
+                compartilhar: (texto) async => compartilhados.add(texto),
+                nomeDoCondominio: () => 'Residencial Boa Vista',
               ),
             )),
             child: const Text('abrir'),
@@ -757,6 +761,8 @@ void main() {
         'usar_cpf_ouvido': true,
         'consentimento_rosto': true,
         'cpf_mascarado': '***.***.**8-52',
+        'validade': 'hoje',
+        'tipo': 'visita',
       });
       expect(find.text('Portão aberto · Érica Vilela cadastrado(a)'), findsOneWidget);
       expect(find.byIcon(PhosphorIcons.checkCircle), findsOneWidget);
@@ -783,6 +789,8 @@ void main() {
         'nome': 'Érica Vilela',
         'usar_cpf_ouvido': false,
         'consentimento_rosto': false,
+        'validade': 'hoje',
+        'tipo': 'visita',
       });
       expect(find.text('Portão aberto · Érica Vilela cadastrado(a) · PIN 4821'), findsOneWidget);
       await encerrar(tester);
@@ -966,6 +974,199 @@ void main() {
       await esperarConsulta(tester);
       await esperarConsulta(tester);
       expect(consultasDoEstado(), depois);
+      await encerrar(tester);
+    });
+
+    testWidgets('cadastro achado pelo CPF: o campo vem com o nome do cadastro e o ouvido aparece discreto', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'nome': 'Erika Vilella',
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false},
+        },
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(tester.widget<TextField>(find.byKey(const Key('visitante-nome'))).controller!.text, 'Érica Vilela');
+      expect(find.text('Ouvido: Erika Vilella'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect((corposCadastro.single as Map)['nome'], 'Érica Vilela');
+      await encerrar(tester);
+    });
+
+    testWidgets('cadastro achado depois de o morador digitar: o digitado fica', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.enterText(find.byKey(const Key('visitante-nome')), 'Érica V. Souza');
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela Souza', 'bloqueado': false},
+        },
+      };
+      await esperarConsulta(tester);
+      expect(tester.widget<TextField>(find.byKey(const Key('visitante-nome'))).controller!.text, 'Érica V. Souza');
+      await encerrar(tester);
+    });
+
+    testWidgets('rosto já cadastrado: sem a caixa e nada de rosto vai na chamada', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'foto_rosto_url': 'https://s3/rosto.jpg',
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false, 'tem_rosto': true},
+        },
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Rosto já cadastrado'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNothing);
+      await deslizarComSugestao(tester);
+      expect((corposCadastro.single as Map)['consentimento_rosto'], isFalse);
+      await encerrar(tester);
+    });
+
+    testWidgets('validade escolhida e motivo ouvido vão no cadastro', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {...sugestaoErica, 'motivo': 'entregar um documento', 'tipo': 'visita'},
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Motivo: entregar um documento'), findsOneWidget);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(corposCadastro.single, {
+        'nome': 'Érica Vilela',
+        'usar_cpf_ouvido': true,
+        'consentimento_rosto': false,
+        'cpf_mascarado': '***.***.**8-52',
+        'validade': 'semana',
+        'tipo': 'visita',
+        'motivo': 'entregar um documento',
+      });
+      await encerrar(tester);
+    });
+
+    testWidgets('com PIN: "Enviar PIN" compartilha a mensagem com condomínio e validade, sem CPF', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 900,
+        'pin': '4821',
+        'validade_ate': DateTime(2026, 12, 6, 23, 59, 59).toIso8601String(),
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(find.text('Portão aberto · Érica Vilela cadastrado(a) · PIN 4821'), findsOneWidget);
+      final enviar = find.byKey(const Key('interfone-enviar-pin'));
+      expect(enviar, findsOneWidget);
+      expect(find.text('ENVIAR PIN'), findsOneWidget);
+      await tester.ensureVisible(enviar);
+      await tester.tap(enviar);
+      await tester.pump();
+      expect(compartilhados, [
+        'Seu código de acesso ao Residencial Boa Vista é 4821. Vale até 06/12. Digite no leitor do portão.',
+      ]);
+      expect(compartilhados.single.contains('8-52'), isFalse);
+      await encerrar(tester);
+    });
+
+    testWidgets('sem PIN na resposta: sem "Enviar PIN"', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      await encerrar(tester);
+    });
+
+    testWidgets('entrega: bloco ENTREGA · iFood, abre sem cadastrar ninguém', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          'nome': null,
+          'cpf_mascarado': null,
+          'tem_cpf': false,
+          'cadastro': null,
+          'tipo': 'entrega',
+          'empresa': 'iFood',
+          'motivo': 'entregar um pedido',
+        },
+      };
+      respostaCadastro = {'ok': true, 'aberto': true};
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('ENTREGA · iFood'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.text('Só hoje'), findsNothing);
+      expect(find.text('Só abrir, sem cadastrar'), findsNothing);
+      expect(find.text('Deslize para abrir para a entrega'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(corposCadastro.single, {
+        'nome': '',
+        'usar_cpf_ouvido': false,
+        'consentimento_rosto': false,
+        'tipo': 'entrega',
+        'motivo': 'entregar um pedido',
+      });
+      expect(rotas.where((r) => r.endsWith('/abrir')), isEmpty);
+      expect(find.text('Portão aberto para a entrega · iFood'), findsOneWidget);
+      expect(find.byIcon(PhosphorIcons.checkCircle), findsOneWidget);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      // Feito: o bloco sai e o próximo deslizar só abre.
+      expect(find.byType(BlocoEntregaOuvida), findsNothing);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(rotas.where((r) => r.endsWith('/abrir')), hasLength(1));
+      expect(corposCadastro, hasLength(1));
+      await encerrar(tester);
+    });
+
+    testWidgets('entrega sem empresa e falha: avisa e o próximo deslizar só abre', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {'nome': null, 'tem_cpf': false, 'tipo': 'entrega', 'empresa': null},
+      };
+      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'chamada_nao_atendida'};
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('ENTREGA · entregador'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(
+        find.text('A chamada não está mais em conversa. Deslize de novo para só abrir o portão.'),
+        findsOneWidget,
+      );
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await encerrar(tester);
+    });
+
+    testWidgets('entrega que abriu mas o portão falhou: diz o motivo do portão', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {'nome': null, 'tem_cpf': false, 'tipo': 'entrega', 'empresa': 'Rappi'},
+      };
+      respostaCadastro = {'ok': true, 'aberto': false, 'motivo_abrir': 'aguarde'};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(
+        find.text('O portão não abriu para a entrega: Aguarde alguns segundos para abrir de novo.'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(PhosphorIcons.checkCircle), findsNothing);
       await encerrar(tester);
     });
 

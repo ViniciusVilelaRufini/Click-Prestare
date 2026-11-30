@@ -424,11 +424,11 @@ void main() {
       await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Érica Vilela')));
       expect(
         tester.getSemantics(find.byKey(const Key('validade-hoje'))),
-        containsSemantics(label: 'Só hoje', isButton: true, isSelected: true),
+        isSemantics(label: 'Só hoje', isButton: true, isSelected: true),
       );
       expect(
         tester.getSemantics(find.byKey(const Key('validade-semana'))),
-        containsSemantics(label: 'Esta semana', isButton: true, isSelected: false),
+        isSemantics(label: 'Esta semana', isButton: true, isSelected: false),
       );
       h.dispose();
     });

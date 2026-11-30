@@ -441,8 +441,8 @@ bool cadastroJaTemRosto(SugestaoVisitante s) {
 
 String _normalizarNome(String? n) => (n ?? '').trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
 
-/// Mensagem do "Enviar PIN" (sem CPF): "Seu código de acesso ao <condomínio>
-/// é <PIN>. Vale <…>. Digite no leitor do portão."
+/// Mensagem do "Enviar PIN" (sem CPF): `Seu código de acesso ao {condomínio}
+/// é {PIN}. Vale {…}. Digite no leitor do portão.`
 ///
 /// [validade] é a escolhida pelo morador; [validadeAte] vem da API. Sem ela, a
 /// semana conta até o 7º dia a partir de hoje ([agora]).

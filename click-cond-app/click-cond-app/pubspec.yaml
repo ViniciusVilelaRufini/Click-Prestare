@@ -50,6 +50,8 @@ dependencies:
   shimmer: ^3.0.0
   mobile_scanner: ^7.4.0
   qr_flutter: ^4.1.0
+  # "Enviar PIN" na chamada do interfone: compartilhamento do sistema.
+  share_plus: ^11.1.0
 
   http: any
   path_provider: any
