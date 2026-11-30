@@ -58,7 +58,7 @@ export class InterfoneApiStub {
   cadastrar = jest.fn((_id: number, _corpo: CorpoCadastro) => of({ ok: true, id_visita: 1, pin: null, aberto: null } as RespostaCadastro));
   foto = jest.fn((_id: number) => of({ ok: true, foto_url: 'https://s3/foto-nova.jpg' } as RespostaFoto));
   pararEscuta = jest.fn((_id: number) => of({ ok: true }));
-  pessoaPeloCpf = jest.fn((_id: number, _cpf: string) => of({ encontrada: false } as RespostaPessoaCpf));
+  pessoaPeloCpf = jest.fn((_id: number, _cpf: string, _nome: string) => of({ encontrada: false } as RespostaPessoaCpf));
   hoje = jest.fn(() => of([...HOJE]));
   dia = jest.fn(() => of([] as ChamadaHoje[]));
   config = jest.fn();

@@ -31,6 +31,8 @@ interface CadastroEncontrado {
   nome: string;
   foto_url: string | null;
   bloqueado: boolean;
+  /** Com o nome do campo, o cadastro usaria o rosto desta Pessoa (revisão I3). */
+  nomeBate: boolean;
 }
 
 /** CPF digitado ou sugerido em 000.000.000-00 (só os 11 primeiros dígitos). */
@@ -140,6 +142,9 @@ export function mascaraCpf(valor: string): string {
                 </div>
               }
             </div>
+            @if (!enc.nomeBate && nome().trim()) {
+              <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-nome"><span class="ps-dot ps-dot-danger"></span>Com este nome o rosto não vai para o cadastro encontrado. Use o nome do cadastro.</p>
+            }
             @if (enc.bloqueado) {
               <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-bloqueado"><span class="ps-dot ps-dot-danger"></span>Atenção: esta pessoa está bloqueada no condomínio. Fale com o síndico antes de liberar.</p>
             }
@@ -191,6 +196,22 @@ export function mascaraCpf(valor: string): string {
               <img [src]="f" [alt]="previa() ? 'Prévia da foto do visitante' : 'Foto do cadastro do visitante'" class="w-14 h-14 object-cover border border-[var(--line-200)]" data-teste="previa-foto" />
             }
           </div>
+
+          @if (pedeConfirmacao()) {
+            <label class="flex items-start gap-2">
+              <input
+                type="checkbox"
+                class="mt-1"
+                data-teste="confirmou-mesma-pessoa"
+                [checked]="confirmouMesma()"
+                (change)="confirmouMesma.set($any($event.target).checked)"
+              />
+              <span class="flex flex-col">
+                <span class="text-sm">Conferi: é a mesma pessoa da foto do cadastro</span>
+                <span class="ps-cap">Sem isso, a foto do cadastro fica como está.</span>
+              </span>
+            </label>
+          }
 
           <label class="flex items-start gap-2">
             <input
@@ -260,6 +281,9 @@ export class CadastroChamadaComponent {
   readonly encontrado = signal<CadastroEncontrado | null>(null);
   /** Sem foto nova, a prévia é a foto do cadastro encontrado. */
   readonly fotoDoCadastro = computed(() => this.encontrado()?.foto_url ?? null);
+  /** "Conferi: é a mesma pessoa" (revisão I1): só com foto no cadastro E foto tirada neste formulário. */
+  readonly confirmouMesma = signal(false);
+  readonly pedeConfirmacao = computed(() => !!this.encontrado()?.foto_url && !!this.previa());
 
   /** O porteiro digitou no campo: a sugestão nunca mais o sobrescreve. */
   private editadoNome = false;
@@ -271,6 +295,8 @@ export class CadastroChamadaComponent {
   private timerBusca: ReturnType<typeof setTimeout> | null = null;
   private pedidoCpf = 0;
   private timerCpf: ReturnType<typeof setTimeout> | null = null;
+  /** CPF|nome da última consulta (o mesmo par não é consultado de novo). */
+  private consultado = '';
 
   readonly textoEscuta = computed(() => {
     const e = this.store.cadastro()?.escuta;
@@ -310,6 +336,7 @@ export class CadastroChamadaComponent {
     this.store.marcarCadastroMexido();
     this.marcaNome.set(false);
     this.erroLocal.set(null);
+    this.procurarCadastro();
   }
 
   editarCpf(input: HTMLInputElement): void {
@@ -331,6 +358,16 @@ export class CadastroChamadaComponent {
     this.marcaNome.set(false);
     this.editadoNome = true;
     this.store.marcarCadastroMexido();
+    this.nomeDoCadastroNoCampo(enc);
+  }
+
+  /** O nome do cadastro no campo bate por definição: sem aviso e sem consultar de novo. */
+  private nomeDoCadastroNoCampo(enc: CadastroEncontrado): void {
+    this.pedidoCpf++;
+    if (this.timerCpf) clearTimeout(this.timerCpf);
+    this.timerCpf = null;
+    this.consultado = `${enc.cpf}|${enc.nome}`;
+    this.encontrado.set({ ...enc, nomeBate: true });
   }
 
   /**
@@ -340,26 +377,41 @@ export class CadastroChamadaComponent {
    */
   private procurarCadastro(): void {
     const cpf = soDigitos(this.cpf());
+    const nome = this.nome().trim();
+    const id = this.idChamada;
+    const valido = id !== null && cpf.length === 11 && cpfValido(cpf);
+    // Outro CPF: o cadastro na tela some. Só o nome mudou: fica enquanto confere de novo (I3).
+    if (this.encontrado()?.cpf !== cpf) this.encontrado.set(null);
+    if (!valido) this.consultado = '';
+    const chave = `${cpf}|${nome}`;
+    if (!valido || chave === this.consultado) return;
     const pedido = ++this.pedidoCpf;
     if (this.timerCpf) clearTimeout(this.timerCpf);
-    this.timerCpf = null;
-    if (this.encontrado()?.cpf !== cpf) this.encontrado.set(null);
-    const id = this.idChamada;
-    if (id === null || cpf.length !== 11 || !cpfValido(cpf) || this.encontrado()) return;
     this.timerCpf = setTimeout(() => {
       this.timerCpf = null;
-      this.api.pessoaPeloCpf(id, cpf).subscribe({
+      this.consultado = chave;
+      this.api.pessoaPeloCpf(id, cpf, nome).subscribe({
         next: (r) => {
           if (pedido !== this.pedidoCpf || id !== this.idChamada) return;
           if (!r?.encontrada) return this.encontrado.set(null);
-          this.encontrado.set({ cpf, nome: (r.nome ?? '').trim(), foto_url: r.foto_url ?? null, bloqueado: !!r.bloqueado });
-          if (r.nome && !this.editadoNome && (this.nome().trim() === '' || this.marcaNome())) {
-            this.nome.set(r.nome.trim());
+          const enc: CadastroEncontrado = {
+            cpf,
+            nome: (r.nome ?? '').trim(),
+            foto_url: r.foto_url ?? null,
+            bloqueado: !!r.bloqueado,
+            nomeBate: r.nome_bate === true,
+          };
+          this.encontrado.set(enc);
+          if (enc.nome && !this.editadoNome && (this.nome().trim() === '' || this.marcaNome())) {
+            this.nome.set(enc.nome);
             this.marcaNome.set(false);
+            this.nomeDoCadastroNoCampo(enc);
           }
         },
         error: () => {
-          if (pedido === this.pedidoCpf) this.encontrado.set(null);
+          if (pedido !== this.pedidoCpf) return;
+          this.encontrado.set(null);
+          this.consultado = '';
         },
       });
     }, ESPERA_CPF_MS);
@@ -409,7 +461,11 @@ export class CadastroChamadaComponent {
     const id = this.store.cadastro()?.chamada.id;
     const r = await this.store.tirarFoto();
     // A foto que volta depois de trocar de chamada não é a deste visitante.
-    if (r?.ok && r.foto_url && id !== undefined && this.store.cadastro()?.chamada.id === id) this.previa.set(r.foto_url);
+    if (r?.ok && r.foto_url && id !== undefined && this.store.cadastro()?.chamada.id === id) {
+      this.previa.set(r.foto_url);
+      // Foto nova: a conferência vale para ela, não para uma anterior.
+      this.confirmouMesma.set(false);
+    }
   }
 
   async enviar(abrir: boolean): Promise<void> {
@@ -439,6 +495,9 @@ export class CadastroChamadaComponent {
       consentimento_rosto: tipo !== 'entrega' && this.consentimento(),
       abrir,
       assistido: { nome: !!sug.nome && nome === sug.nome, cpf: !!cpf && cpf === sug.cpf },
+      // Revisão I2: só a foto tirada neste formulário pode entrar no cadastro encontrado.
+      foto_nova: tipo !== 'entrega' && !!this.previa(),
+      confirmou_mesma_pessoa: tipo !== 'entrega' && this.pedeConfirmacao() && this.confirmouMesma(),
     });
   }
 
@@ -452,6 +511,7 @@ export class CadastroChamadaComponent {
       if (!this.editadoNome && (this.nome() === '' || this.marcaNome())) {
         this.nome.set(nome);
         this.marcaNome.set(true);
+        this.procurarCadastro();
       }
     }
     if (cpf && cpf !== this.tratado.cpf) {
@@ -481,6 +541,8 @@ export class CadastroChamadaComponent {
     this.erroLocal.set(null);
     this.pedidoBusca++;
     this.encontrado.set(null);
+    this.confirmouMesma.set(false);
+    this.consultado = '';
     this.pedidoCpf++;
     if (this.timerCpf) clearTimeout(this.timerCpf);
     this.timerCpf = null;

@@ -161,6 +161,8 @@ describe('CadastroChamadaComponent', () => {
       consentimento_rosto: false,
       abrir: false,
       assistido: { nome: false, cpf: false },
+      foto_nova: false,
+      confirmou_mesma_pessoa: false,
     });
   });
 
@@ -370,7 +372,7 @@ describe('CadastroChamadaComponent', () => {
   });
 
   describe('cadastro encontrado pelo CPF (pedido do dono, 30/11)', () => {
-    const ACHADA = { encontrada: true as const, nome: 'Vinicius Vilela Rufini', foto_url: 'https://s3/antiga.jpg?assinada=1', bloqueado: false };
+    const ACHADA = { encontrada: true as const, nome: 'Vinicius Vilela Rufini', foto_url: 'https://s3/antiga.jpg?assinada=1', bloqueado: false, nome_bate: true };
 
     it('CPF válido digitado: consulta depois de parar de digitar e mostra o cadastro com a foto como prévia', async () => {
       const { q, digitar, estavel } = await render();
@@ -381,13 +383,16 @@ describe('CadastroChamadaComponent', () => {
       await esperar(450);
       await estavel();
       expect(api.pessoaPeloCpf).toHaveBeenCalledTimes(1);
-      expect(api.pessoaPeloCpf).toHaveBeenCalledWith(41, '52998224725');
+      expect(api.pessoaPeloCpf).toHaveBeenCalledWith(41, '52998224725', '');
       expect(q('cadastro-encontrado')!.textContent).toContain('Cadastro encontrado');
       expect(q('cadastro-encontrado')!.textContent).toContain('Vinicius Vilela Rufini');
       expect(q<HTMLImageElement>('previa-foto')!.src).toBe('https://s3/antiga.jpg?assinada=1');
-      // Nome vazio: recebe o nome do cadastro.
+      // Nome vazio: recebe o nome do cadastro (sem nova consulta, sem aviso de nome).
       expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Vinicius Vilela Rufini');
       expect(q('aviso-bloqueado')).toBeNull();
+      expect(q('aviso-nome')).toBeNull();
+      await esperar(450);
+      expect(api.pessoaPeloCpf).toHaveBeenCalledTimes(1);
     });
 
     it('nome digitado pelo porteiro nunca é trocado; "Usar o nome do cadastro" troca com um clique', async () => {
@@ -411,7 +416,7 @@ describe('CadastroChamadaComponent', () => {
       await estavel();
       await esperar(450);
       await estavel();
-      expect(api.pessoaPeloCpf).toHaveBeenCalledWith(41, '52998224725');
+      expect(api.pessoaPeloCpf).toHaveBeenCalledWith(41, '52998224725', '');
       expect(q('cadastro-encontrado')).not.toBeNull();
     });
 
@@ -442,6 +447,66 @@ describe('CadastroChamadaComponent', () => {
       expect(q('cadastro-encontrado')).not.toBeNull();
       await digitar('campo-cpf', '111');
       expect(q('cadastro-encontrado')).toBeNull();
+    });
+
+    it('revisão I3: nome que não bate com o cadastro avisa; mudar o nome consulta de novo', async () => {
+      const { q, digitar, estavel } = await render();
+      api.pessoaPeloCpf.mockImplementation((_id: number, _cpf: string, nome: string) =>
+        of({ ...ACHADA, nome_bate: nome === 'Vinicius Rufini' }),
+      );
+      await digitar('campo-nome', 'Nisio');
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      expect(api.pessoaPeloCpf).toHaveBeenLastCalledWith(41, '52998224725', 'Nisio');
+      expect(q('aviso-nome')!.textContent).toContain('Com este nome o rosto não vai para o cadastro encontrado. Use o nome do cadastro.');
+      await digitar('campo-nome', 'Vinicius Rufini');
+      // O cadastro continua na tela enquanto confere de novo.
+      expect(q('cadastro-encontrado')).not.toBeNull();
+      await esperar(450);
+      await estavel();
+      expect(api.pessoaPeloCpf).toHaveBeenLastCalledWith(41, '52998224725', 'Vinicius Rufini');
+      expect(q('aviso-nome')).toBeNull();
+      // "Usar o nome do cadastro" também resolve o aviso.
+      await digitar('campo-nome', 'Nisio');
+      await esperar(450);
+      await estavel();
+      expect(q('aviso-nome')).not.toBeNull();
+      q<HTMLButtonElement>('usar-nome-cadastro')!.click();
+      await estavel();
+      expect(q('aviso-nome')).toBeNull();
+    });
+
+    it('revisão I1/I2: a confirmação só aparece com foto do cadastro E foto tirada aqui; o corpo leva foto_nova e a confirmação', async () => {
+      const { q, digitar, botao, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      expect(q('confirmou-mesma-pessoa')).toBeNull();
+      botao('Tirar foto')!.click();
+      await estavel();
+      await esperar(0);
+      await estavel();
+      const caixa = q<HTMLInputElement>('confirmou-mesma-pessoa')!;
+      expect(caixa.closest('label')!.textContent).toContain('Conferi: é a mesma pessoa da foto do cadastro');
+      caixa.checked = true;
+      caixa.dispatchEvent(new Event('change'));
+      await estavel();
+      botao('Cadastrar')!.click();
+      await estavel();
+      expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ foto_nova: true, confirmou_mesma_pessoa: true });
+    });
+
+    it('sem foto tirada neste formulário: foto_nova false e sem confirmação', async () => {
+      const { digitar, botao, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      botao('Cadastrar')!.click();
+      await estavel();
+      expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ foto_nova: false, confirmou_mesma_pessoa: false });
     });
 
     it('foto nova tirada substitui a do cadastro na prévia', async () => {

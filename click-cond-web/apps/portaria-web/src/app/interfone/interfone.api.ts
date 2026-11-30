@@ -213,6 +213,10 @@ export interface CorpoCadastro {
   abrir: boolean;
   /** Campos enviados com o valor que a IA sugeriu. */
   assistido: { nome: boolean; cpf: boolean };
+  /** A foto foi tirada neste formulário (só ela pode entrar no cadastro encontrado). */
+  foto_nova: boolean;
+  /** "Conferi: é a mesma pessoa da foto do cadastro" (para trocar a foto existente). */
+  confirmou_mesma_pessoa: boolean;
 }
 
 /** Resposta do cadastro (= `RespostaCadastroPortaria` da API). */
@@ -232,7 +236,7 @@ export interface RespostaFoto {
 /** "Cadastro encontrado" pelo CPF (= resposta de POST portaria/chamadas/:id/pessoa-pelo-cpf). */
 export type RespostaPessoaCpf =
   | { encontrada: false }
-  | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean };
+  | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean; nome_bate: boolean };
 
 @Injectable({ providedIn: 'root' })
 export class InterfoneApi {
@@ -268,8 +272,8 @@ export class InterfoneApi {
   }
 
   /** "Cadastro encontrado": nome e foto da Pessoa do condomínio com esse CPF. */
-  pessoaPeloCpf(id: number, cpf: string): Observable<RespostaPessoaCpf> {
-    return this.http.post<RespostaPessoaCpf>(`${this.base}/portaria/chamadas/${id}/pessoa-pelo-cpf`, { cpf });
+  pessoaPeloCpf(id: number, cpf: string, nome: string): Observable<RespostaPessoaCpf> {
+    return this.http.post<RespostaPessoaCpf>(`${this.base}/portaria/chamadas/${id}/pessoa-pelo-cpf`, { cpf, nome });
   }
 
   pararEscuta(id: number): Observable<{ ok: boolean }> {
