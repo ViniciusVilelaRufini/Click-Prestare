@@ -111,9 +111,14 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
       }
     },
 
-    originar: ({ endpoint, appArgs, timeoutS, canal, callerId = 'Interfone' }) =>
+    /**
+     * `formatos` (ex.: 'ulaw,alaw,h264'): os codecs oferecidos ao aparelho. Sem ele o Asterisk pode
+     * oferecer só áudio (portaria_facial precisa do vídeo do facial).
+     */
+    originar: ({ endpoint, appArgs, timeoutS, canal, callerId = 'Interfone', formatos }) =>
       client.channels.originate({
         endpoint, app: APP_STASIS, appArgs, timeout: timeoutS, channelId: canal, callerId,
+        ...(formatos ? { formats: formatos } : {}),
       }),
 
     enviarDtmf: (canal, digitos) =>
