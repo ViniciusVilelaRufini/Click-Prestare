@@ -10,6 +10,8 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import { InterfoneCadastroService } from './interfone-cadastro.service';
 import { InterfoneIaService } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
+import { InterfoneEscutaInternoController } from './interfone-escuta-interno.controller';
+import { InterfoneEscutaService } from './interfone-escuta.service';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { InterfoneInternoController } from './interfone-interno.controller';
 import { InterfonePedidosService } from './interfone-pedidos.service';
@@ -30,6 +32,7 @@ import { VozControleClient } from './voz-controle.client';
   controllers: [
     InterfoneInternoController,
     InterfoneIaInternoController,
+    InterfoneEscutaInternoController,
     InterfoneAppController,
     InterfonePortariaController,
     InterfoneSindicoController,
@@ -45,6 +48,7 @@ import { VozControleClient } from './voz-controle.client';
     InterfoneIaService,
     VozControleClient,
     InterfoneIaAlertaService,
+    InterfoneEscutaService,
   ],
   // InterfoneConfigService: o CRM liga o módulo (crm/crm-interfone.controller.ts).
   // InterfonePedidosService: a central pede a autorização ao morador (central/central.service.ts).

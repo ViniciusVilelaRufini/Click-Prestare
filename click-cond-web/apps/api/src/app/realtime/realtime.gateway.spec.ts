@@ -50,12 +50,25 @@ describe('RealtimeGateway — revogação da sessão', () => {
     const s = socket();
     await gw.handleConnection(s);
     expect(s.join).toHaveBeenCalledWith('portaria:7');
+    // Sala só deste porteiro (sub = Funcionarios_Portaria.id): sugestões da escuta da IA.
+    expect(s.join).toHaveBeenCalledWith('porteiro:3');
 
     const tokenSindico = jwt.sign({ sub: 9, nome: 'S', id_condominio: 7, typeAccess: 'Sindico' });
     const s2 = { ...socket(), handshake: { auth: { token: tokenSindico }, query: {} }, join: jest.fn() } as any;
     await gw.handleConnection(s2);
     expect(s2.join).toHaveBeenCalledWith('condominio:7');
     expect(s2.join).not.toHaveBeenCalledWith('portaria:7');
+    expect(s2.join.mock.calls.some((a: any[]) => String(a[0]).startsWith('porteiro:'))).toBe(false);
+  });
+
+  it('emitirPorteiro emite só na sala do porteiro', () => {
+    const { gw } = build({ atual: false });
+    const emit = jest.fn();
+    (gw as any).server = { to: jest.fn(() => ({ emit })) };
+    gw.emitirPorteiro(3, 'x', { a: 1 });
+    expect((gw as any).server.to).toHaveBeenCalledWith('porteiro:3');
+    expect((gw as any).server.to).toHaveBeenCalledTimes(1);
+    expect(emit).toHaveBeenCalledWith('x', { a: 1 });
   });
 
   it('porteirosOnline conta a sala da portaria local e emitirPortaria emite nela', async () => {

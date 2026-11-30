@@ -11,6 +11,7 @@ import {
 import type { Server, Socket } from 'socket.io';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { ConferenciaIndisponivelException, JwtStrategy } from '../auth/jwt.strategy';
+import { idFuncionarioPortariaDoToken } from '../auth/usuario-do-token.util';
 import { PresencaRedis, RENOVAR_PRESENCA_MS } from './presenca-redis';
 import { criarAdaptadorRedis } from './redis-adapter';
 
@@ -19,6 +20,12 @@ const PREFIXO_PORTARIA = 'portaria:';
 
 /** Sala dos porteiros do condomínio (só tokens `tipo_sub === 'funcionario_portaria'`). */
 export const salaPortaria = (idCondominio: number) => `${PREFIXO_PORTARIA}${idCondominio}`;
+
+/**
+ * Sala de um porteiro só (Funcionarios_Portaria.id, o `sub` do token `funcionario_portaria`): sugestões e
+ * estado da escuta da IA, que vão apenas para quem atendeu a chamada. Não é vigiada pela presença.
+ */
+export const salaPorteiro = (idFuncionario: number) => `porteiro:${idFuncionario}`;
 
 /** Sala dos operadores da central (token com `papel === 'operador_central'`, sem condomínio). */
 export const SALA_CENTRAL = 'central';
@@ -266,6 +273,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
       if (payload?.tipo_sub === 'funcionario_portaria') {
         const sala = salaPortaria(Number(idCondominio));
         client.join(sala);
+        const idPorteiro = idFuncionarioPortariaDoToken(payload);
+        if (idPorteiro) client.join(salaPorteiro(idPorteiro));
         await this.anunciarEntrada(sala);
       }
     } catch (err: any) {
@@ -327,6 +336,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   /** Evento só para os porteiros conectados no console do condomínio (interfone). */
   emitirPortaria(idCondominio: number, evento: string, dados: unknown) {
     this.server?.to(salaPortaria(idCondominio)).emit(evento, dados);
+  }
+
+  /** Evento só para um porteiro (todas as abas dele): a escuta da IA da chamada que ele atendeu. */
+  emitirPorteiro(idFuncionario: number, evento: string, dados: unknown): void {
+    if (!Number.isInteger(idFuncionario) || idFuncionario <= 0) return;
+    this.server?.to(salaPorteiro(idFuncionario)).emit(evento, dados);
   }
 
   /** Há ao menos um porteiro com o console aberto neste condomínio (em qualquer réplica)? Nunca lança. */

@@ -106,7 +106,7 @@ describe('RealtimeGateway — sala central do operador', () => {
         resolver({ adaptador: 'ADAPTADOR', redis: {} });
         await init;
         await conexao;
-        expect(ordem).toEqual(['adapter', 'join:condominio:7', 'join:portaria:7']);
+        expect(ordem).toEqual(['adapter', 'join:condominio:7', 'join:portaria:7', 'join:porteiro:3']);
       } finally {
         gw.onModuleDestroy();
       }

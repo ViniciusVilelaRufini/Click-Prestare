@@ -16,6 +16,7 @@ import { InterfonePedidosService } from './interfone-pedidos.service';
 import { InterfoneCadastroService } from './interfone-cadastro.service';
 import { InterfoneIaService } from './interfone-ia.service';
 import { VozControleClient } from './voz-controle.client';
+import { InterfoneEscutaService } from './interfone-escuta.service';
 import { VisitasModule } from '../visitas/visitas.module';
 import { VisitasService } from '../visitas/visitas.service';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
@@ -26,7 +27,7 @@ import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos
 @Global()
 @Module({ providers: [
   { provide: PrismaService, useValue: {} }, { provide: NotificationsService, useValue: {} }, { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
-  { provide: StorageService, useValue: {} }, { provide: RealtimeGateway, useValue: { porteirosOnline: async () => true } },
+  { provide: StorageService, useValue: {} }, { provide: RealtimeGateway, useValue: { porteirosOnline: async () => true, emitirPorteiro: () => undefined } },
   { provide: MailService, useValue: { z: 1 } },
   // ConsentimentosModule é global no AppModule (o cadastro pela portaria virtual registra o consentimento do visitante).
   { provide: ConsentimentosTerceirosService, useValue: { registrar: async () => ({ ok: true }) } }],
@@ -75,4 +76,8 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   expect(alerta.mail).toEqual({ z: 1 });
   expect(alerta.notifications).toBeDefined();
   expect(m.get(ChatIaService, { strict: false })).toBeDefined();
+  // Escuta da IA: lê a chamada pelo núcleo e emite só para o porteiro (RealtimeGateway).
+  const escuta: any = m.get(InterfoneEscutaService);
+  expect(escuta.nucleo).toBe(m.get(InterfoneService));
+  expect(typeof escuta.realtime.emitirPorteiro).toBe('function');
 });

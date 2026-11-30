@@ -48,6 +48,11 @@ export class VozControleClient {
     return this.post(id, 'dtmf', { digitos });
   }
 
+  /** O porteiro desliga a escuta da IA na chamada (o serviço manda o fim com motivo `porteiro`). */
+  pararEscuta(id: number): Promise<boolean> {
+    return this.post(id, 'escuta-parar', {});
+  }
+
   encerrar(id: number): Promise<boolean> {
     return this.post(id, 'encerrar', {});
   }
