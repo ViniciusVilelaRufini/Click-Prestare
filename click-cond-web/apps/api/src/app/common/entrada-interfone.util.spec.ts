@@ -35,6 +35,11 @@ describe('entrada pelo interfone (onda DADOS, item 5)', () => {
       expect(eventoDaLinhaDoTempo({ evento: 'acionado_auto', face_id: 'interfone:portaria:5' }, 'Terminal Facial').metodoLabel).toBe('Portaria');
       expect(eventoDaLinhaDoTempo({ evento: 'acionado_auto', face_id: 'interfone:morador:5' }, 'Terminal Facial').metodoLabel).toBe('Morador');
     });
+    it('origem morador_interfone e face_id sem marcador → metodo morador_interfone', () => {
+      expect(eventoDaLinhaDoTempo({ evento: 'acionado_auto', origem: 'morador_interfone', id_chamada: 5, face_id: '' }, 'Terminal Facial')).toMatchObject({
+        evento: 'entrada', metodo: 'morador_interfone', metodoLabel: 'Morador', interfone: true,
+      });
+    });
     it('falha ao acionar não é entrada', () => {
       expect(eventoDaLinhaDoTempo({ evento: 'falha_acionamento', face_id: 'interfone:pedido:9' }, 'X').evento).toBe('negado');
     });

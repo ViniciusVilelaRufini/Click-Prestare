@@ -19,7 +19,7 @@ export type OrigemAcesso =
   | { tipo: 'pedido_interfone'; idPedido: number }
   | { tipo: 'portaria_interfone'; idChamada: number }
   | { tipo: 'morador_interfone'; idChamada: number }
-  | { tipo: 'interfone' }
+  | { tipo: 'interfone'; idChamada?: number }
   | { tipo: 'credencial' }
   | { tipo: 'delivery' };
 

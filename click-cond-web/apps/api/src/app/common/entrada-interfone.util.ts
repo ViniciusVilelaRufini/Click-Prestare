@@ -1,4 +1,5 @@
 import { origemDoAcesso, type OrigemAcesso } from './origem-acesso.util';
+import { origemEfetiva } from './evento-acesso.util';
 import { fotoDaChamada } from '../dashboard/evento-facial.util';
 
 /**
@@ -58,10 +59,10 @@ export function metodoDaOrigemInterfone(origem: OrigemAcesso | null): MetodoInte
  * - reconhecimento de verdade: o rótulo do dispositivo.
  */
 export function eventoDaLinhaDoTempo(
-  a: { evento?: string | null; face_id?: string | null },
+  a: { evento?: string | null; face_id?: string | null; origem?: string | null; id_chamada?: number | null; id_pedido?: number | null },
   rotuloDispositivo: string,
 ): { evento: 'entrada' | 'saida' | 'negado'; metodo: string; metodoLabel: string; interfone: boolean } {
-  const origem = origemDoAcesso(a.face_id);
+  const origem = origemEfetiva(a);
   const evento = a.evento === 'saida' ? 'saida' : a.evento === 'negado' || a.evento === 'falha_acionamento' ? 'negado' : 'entrada';
   const mi = metodoDaOrigemInterfone(origem);
   if (mi) return { evento, metodo: mi, metodoLabel: rotuloMetodoInterfone(mi), interfone: true };
