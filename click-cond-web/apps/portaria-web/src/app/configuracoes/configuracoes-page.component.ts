@@ -1,4 +1,5 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { SomInterfoneConfigComponent } from './som-interfone/som-interfone-config.component';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { HttpClient } from '@angular/common/http';
@@ -36,6 +37,7 @@ type OpcaoCredenciais = { qr_app_habilitado: boolean; wallet_habilitado?: boolea
     CaminhoLeitoresComponent,
     EquipePortariaComponent,
     InterfoneConfigComponent,
+    SomInterfoneConfigComponent,
     SlideIndicatorDirective,
   ],
   templateUrl: './configuracoes-page.component.html',
@@ -192,13 +194,19 @@ export class ConfiguracoesPageComponent implements OnInit {
   }
 
   /** 'equipe' (Equipe da portaria) só aparece e só abre para o síndico (ehSindico, pelo typeAccess do token). */
-  readonly currentTab = signal<'conta' | 'terminais' | 'regras' | 'caminho' | 'equipe' | 'interfone'>(
+  readonly currentTab = signal<'conta' | 'terminais' | 'regras' | 'caminho' | 'equipe' | 'interfone' | 'som'>(
     'conta',
   );
 
   /** O porteiro abre Configurações só para trocar a própria senha: as outras abas são do síndico. */
   readonly ehPorteiro = computed(() => ehPorteiro(this.auth.porteiroInfo()));
-  readonly abaAtual = computed(() => (this.ehPorteiro() ? 'conta' : this.currentTab()));
+  /** Aba "Som do interfone": porteiro e síndico (quem atende o interfone neste computador). */
+  readonly veSomInterfone = computed(() => this.ehPorteiro() || this.ehSindico());
+  readonly abaAtual = computed(() => {
+    const aba = this.currentTab();
+    if (aba === 'som') return this.veSomInterfone() ? 'som' : 'conta';
+    return this.ehPorteiro() ? 'conta' : aba;
+  });
 
   // Form State
   senhaAtual = '';

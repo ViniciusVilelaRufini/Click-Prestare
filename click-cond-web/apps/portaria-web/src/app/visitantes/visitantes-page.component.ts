@@ -1,4 +1,5 @@
 import { Component, OnInit, OnDestroy, computed, inject, signal, effect, untracked } from '@angular/core';
+import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { Observable, defer, switchMap, tap } from 'rxjs';
 import { CommonModule } from '@angular/common';
@@ -313,8 +314,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   }
 
   tipoPessoa(pessoa: Pick<Pessoa, 'is_prestador' | 'dias_semana'>): string {
-    if (pessoa.is_prestador === 1) return 'Prestador';
-    return pessoa.dias_semana?.trim() ? 'Visitante recorrente' : 'Visitante';
+    if (pessoa.is_prestador === 1) return rotuloTipoPessoa('prestador');
+    return pessoa.dias_semana?.trim() ? `${rotuloTipoPessoa('visitante')} recorrente` : rotuloTipoPessoa('visitante');
   }
 
   // Modos do formulário:

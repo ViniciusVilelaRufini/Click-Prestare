@@ -1,4 +1,5 @@
 import { ChangeDetectorRef, Component, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
+import { dataHoraSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -83,7 +84,7 @@ export class MoradoresPageComponent implements OnInit {
     if (!d) return '—';
     const dt = new Date(d);
     if (isNaN(dt.getTime())) return '—';
-    return dt.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+    return dataHoraSaoPaulo(dt, true);
   }
 
   // Câmera ativa para foto de pessoa ou de documento

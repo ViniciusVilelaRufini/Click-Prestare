@@ -1,4 +1,5 @@
 import { Component, DestroyRef, OnInit, computed, inject, signal } from '@angular/core';
+import { diaSaoPaulo, somarDiasSaoPaulo, diaDaSemanaSaoPaulo, minutosDoDiaSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -264,8 +265,8 @@ export class AreasSociaisPageComponent implements OnInit {
 
   private reservaEhHoje(ag: AgendamentoArea): boolean {
     const dia = this.diaDaReserva(ag);
-    const hoje = new Date();
-    return !!dia && dia[0] === hoje.getFullYear() && dia[1] === hoje.getMonth() && dia[2] === hoje.getDate();
+    const hoje = diaSaoPaulo().split('-').map(Number);
+    return !!dia && dia[0] === hoje[0] && dia[1] === hoje[1] - 1 && dia[2] === hoje[2];
   }
 
   /** Aprovada de hoje, em área com confirmação obrigatória, ainda sem confirmar. */
@@ -622,31 +623,22 @@ export class AreasSociaisPageComponent implements OnInit {
   // ---- Predefinições de data ----
   /** Atalhos de data: 0 = hoje, 1 = amanhã, ou próximo sábado. */
   private toInputDate(d: Date): string {
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const dia = String(d.getDate()).padStart(2, '0');
-    return `${y}-${m}-${dia}`;
+    return diaSaoPaulo(d);
   }
 
   definirDataRelativa(diasAdiante: number) {
-    const d = new Date();
-    d.setDate(d.getDate() + diasAdiante);
-    this.novaReserva.data = this.toInputDate(d);
+    this.novaReserva.data = somarDiasSaoPaulo(Date.now(), diasAdiante);
   }
 
   /** Próximo sábado (se hoje for sábado, pega o da semana seguinte). */
   definirProximoSabado() {
-    const d = new Date();
-    const diff = (6 - d.getDay() + 7) % 7 || 7;
-    d.setDate(d.getDate() + diff);
-    this.novaReserva.data = this.toInputDate(d);
+    const diff = (6 - diaDaSemanaSaoPaulo() + 7) % 7 || 7;
+    this.novaReserva.data = somarDiasSaoPaulo(Date.now(), diff);
   }
 
   /** Marca o chip de data relativa ativo (compara com hoje/amanhã/etc). */
   dataRelativaAtiva(diasAdiante: number): boolean {
-    const d = new Date();
-    d.setDate(d.getDate() + diasAdiante);
-    return this.novaReserva.data === this.toInputDate(d);
+    return this.novaReserva.data === somarDiasSaoPaulo(Date.now(), diasAdiante);
   }
 
   // ---- Predefinições de horário ----
@@ -697,8 +689,7 @@ export class AreasSociaisPageComponent implements OnInit {
     const hoje = this.hojeInput();
     if (r.data < hoje) return true;
     if (r.data > hoje || !r.horaAte) return false;
-    const agora = new Date();
-    return this.minutos(r.horaAte) <= agora.getHours() * 60 + agora.getMinutes();
+    return this.minutos(r.horaAte) <= minutosDoDiaSaoPaulo();
   }
 
   private minutos(hhmm: string): number {
