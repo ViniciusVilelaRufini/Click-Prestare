@@ -240,3 +240,107 @@ describe('InterfoneEscutaInternoController', () => {
     await expect(ctl.fim(TOKEN, 9, { motivo: 'chamada' })).resolves.toEqual({ ok: true });
   });
 });
+
+/**
+ * 30/11: a escuta também liga quando o MORADOR atende no app um facial_unidade (IA liberada). Para o
+ * morador não há socket: a API guarda em memória o estado e a última sugestão (CPF completo só aqui,
+ * até 10 min depois do fim), lidos pelo estado da chamada no app.
+ */
+describe('InterfoneEscutaService — morador que atendeu no app', () => {
+  const doMorador = () => ({ ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7 });
+
+  it('escutaPermitida: facial_unidade atendida pelo morador na IA; nunca facial_portaria, IA na chamada ou fora da lista', () => {
+    expect(escutaPermitida(doMorador())).toBe(true);
+    expect(escutaPermitida({ ...doMorador(), tipo: 'facial_portaria' })).toBe(false);
+    expect(escutaPermitida({ ...doMorador(), ia_iniciada_em: new Date() })).toBe(false);
+    expect(escutaPermitida({ ...doMorador(), id_condominio: 2 })).toBe(false);
+    expect(escutaPermitida({ ...doMorador(), atendida_por_id: null })).toBe(false);
+    expect(escutaPermitida({ ...doMorador(), estado: 'encerrada' })).toBe(false);
+  });
+
+  it('inicio: { ok: true }, estado "ouvindo" em memória e NADA no socket', async () => {
+    const { s, rt } = montar(doMorador());
+    await expect(s.inicio(9)).resolves.toEqual({ ok: true });
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null });
+    for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
+  });
+
+  it('só o morador que atendeu lê; outra chamada ou outro morador: null', async () => {
+    const { s } = montar(doMorador());
+    await s.inicio(9);
+    expect(s.escutaDoMorador(9, 8)).toBeNull();
+    expect(s.escutaDoMorador(10, 7)).toBeNull();
+  });
+
+  it('trechos: guarda a última sugestão (nome e CPF), sem socket; CPF com dígito errado não entra', async () => {
+    const { s, rt } = montar(doMorador());
+    await s.inicio(9);
+    await s.trecho(9, 'cpf 529.982.247-26');
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null });
+    await s.trecho(9, 'meu nome é érica');
+    await s.trecho(9, 'meu nome é érica vilela, cpf 529.982.247-25');
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: 'Érica Vilela', cpf: '52998224725' });
+    // Trecho só com o nome não apaga o CPF já ouvido.
+    await s.trecho(9, 'sou a érica vilela');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
+    for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
+  });
+
+  it('fim: estado vira encerrada/indisponivel; a sugestão fica até 10 min depois e some', async () => {
+    const { s } = montar(doMorador());
+    let agora = 1_000_000;
+    s.agora = () => agora;
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é érica, cpf 52998224725');
+    await s.fim(9, 'chamada');
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'encerrada', nome: 'Érica', cpf: '52998224725' });
+    // Trecho atrasado depois do fim é ignorado.
+    await s.trecho(9, 'meu nome é joana');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica' });
+    agora += 10 * 60_000 - 1;
+    expect(s.escutaDoMorador(9, 7)).not.toBeNull();
+    agora += 2;
+    expect(s.escutaDoMorador(9, 7)).toBeNull();
+  });
+
+  it('lotada (sem início): "indisponivel" para o morador', async () => {
+    const { s } = montar(doMorador());
+    await s.fim(9, 'lotada');
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'indisponivel', nome: null, cpf: null });
+  });
+
+  it('escuta que nunca recebeu o fim (serviço de voz caiu) some em até 30 min', async () => {
+    const { s } = montar(doMorador());
+    let agora = 5_000_000;
+    s.agora = () => agora;
+    await s.inicio(9);
+    await s.trecho(9, 'cpf 52998224725');
+    agora += 30 * 60_000;
+    expect(s.escutaDoMorador(9, 7)).toBeNull();
+  });
+
+  it('fora do escopo (IA na chamada, facial_portaria, condomínio sem IA): inicio recusado e nada guardado', async () => {
+    for (const c of [{ ...doMorador(), ia_iniciada_em: new Date() }, { ...doMorador(), tipo: 'facial_portaria' }, { ...doMorador(), id_condominio: 2 }]) {
+      const { s } = montar(c);
+      await expect(s.inicio(9)).resolves.toEqual({ ok: false, motivo: 'fora_do_escopo' });
+      await s.trecho(9, 'meu nome é érica, cpf 52998224725');
+      await s.fim(9, 'chamada');
+      expect(s.escutaDoMorador(9, 7)).toBeNull();
+    }
+  });
+
+  it('nenhum log com o CPF ouvido', async () => {
+    const espias = (['log', 'warn', 'error', 'debug', 'verbose'] as const).map((m) =>
+      jest.spyOn(Logger.prototype, m).mockImplementation(() => undefined),
+    );
+    try {
+      const { s } = montar(doMorador());
+      await s.inicio(9);
+      await s.trecho(9, 'meu nome é érica, cpf 52998224725');
+      await s.fim(9, 'erro');
+      for (const e of espias) for (const args of e.mock.calls) expect(JSON.stringify(args)).not.toContain('52998224725');
+    } finally {
+      for (const e of espias) e.mockRestore();
+    }
+  });
+});

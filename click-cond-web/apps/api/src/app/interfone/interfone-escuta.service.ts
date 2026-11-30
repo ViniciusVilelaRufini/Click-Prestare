@@ -25,36 +25,67 @@ export const RECONFERIR_ERRO_MS = 1_500;
 /** Por quanto tempo um fim de escuta é lembrado para descartar trechos atrasados. */
 const FIM_LEMBRADO_MS = 10 * 60_000;
 
+/** Escuta do morador guardada depois do fim (o CPF completo some junto). */
+export const MORADOR_DEPOIS_DO_FIM_MS = 10 * 60_000;
+/** Teto de uma escuta do morador sem o fim (o serviço de voz caiu): a conversa dura no máximo 3 min. */
+export const MORADOR_TETO_MS = 30 * 60_000;
+
+/** O que o app do morador que atendeu lê da escuta (CPF completo: só a API usa, nunca vai ao app). */
+export interface EscutaDoMorador {
+  escuta: EstadoEscuta;
+  nome: string | null;
+  cpf: string | null;
+}
+
+interface EscutaMoradorGuardada extends EscutaDoMorador {
+  uid: number;
+  desde: number;
+  /** Quando some (fim + 10 min); null enquanto ouve. */
+  expira: number | null;
+}
+
 interface ChamadaEscuta {
   id_condominio: number;
   tipo: string;
   estado: string;
   atendida_por_tipo?: string | null;
   atendida_por_id?: number | null;
+  ia_iniciada_em?: Date | null;
   condominio?: { central_contratada?: number | null; ia_portao_ativa?: number | null } | null;
 }
 
-/** Facial atendido pelo porteiro em condomínio da portaria virtual — sem olhar o estado. */
+/** Facial atendido pelo porteiro — sem olhar o estado. */
+function doPorteiro(c: ChamadaEscuta): boolean {
+  return c.atendida_por_tipo === 'portaria' && ['facial_unidade', 'facial_portaria'].includes(c.tipo);
+}
+
+/**
+ * facial_unidade atendido pelo morador no app (30/11). Nunca com a IA na chamada (o morador chamado
+ * pela IA — chamar_morador — fica para depois).
+ */
+function doMorador(c: ChamadaEscuta): boolean {
+  return c.atendida_por_tipo === 'morador' && c.tipo === 'facial_unidade' && !c.ia_iniciada_em;
+}
+
+/** Porteiro ou morador que atendeu, em condomínio da portaria virtual — sem olhar o estado. */
 function noEscopo(c: ChamadaEscuta): boolean {
   const uid = Number(c.atendida_por_id);
-  return (
-    c.atendida_por_tipo === 'portaria' &&
-    Number.isInteger(uid) &&
-    uid > 0 &&
-    ['facial_unidade', 'facial_portaria'].includes(c.tipo) &&
-    iaAtende(c)
-  );
+  return Number.isInteger(uid) && uid > 0 && (doPorteiro(c) || doMorador(c)) && iaAtende(c);
 }
 
 /** A escuta pode existir nesta chamada agora? */
 export function escutaPermitida(c: ChamadaEscuta): boolean {
-  return c.estado === 'atendida' && c.atendida_por_tipo === 'portaria' && ['facial_unidade', 'facial_portaria'].includes(c.tipo) && iaAtende(c);
+  return c.estado === 'atendida' && noEscopo(c);
 }
 
 /**
  * Escuta da IA na chamada do porteiro (serviço de voz → API). Nada é gravado: o trecho vira, no máximo,
  * uma sugestão de nome/CPF emitida só na sala `porteiro:<atendida_por_id>`; nenhum trecho vai para log,
  * auditoria ou outra sala. Fora do escopo (escutaPermitida) nada é emitido.
+ *
+ * Morador que atendeu no app (30/11): sem socket. O estado e a última sugestão ficam em memória desta
+ * réplica, por chamada, e o app os lê no estado da chamada (escutaDoMorador). O CPF completo só existe
+ * aqui e some 10 min depois do fim (ou 30 min depois do início, se o fim não chegar).
  */
 @Injectable()
 export class InterfoneEscutaService {
@@ -62,6 +93,10 @@ export class InterfoneEscutaService {
   reconferirErroMs = RECONFERIR_ERRO_MS;
   /** Chamadas cuja escuta terminou (id → quando): trecho atrasado depois do fim é descartado. */
   private readonly fins = new Map<number, number>();
+  /** Escuta do morador por chamada (memória desta réplica). */
+  private readonly moradores = new Map<number, EscutaMoradorGuardada>();
+  /** Público para os testes; em produção é Date.now. */
+  agora: () => number = () => Date.now();
 
   constructor(
     private readonly nucleo: InterfoneService,
@@ -72,6 +107,11 @@ export class InterfoneEscutaService {
     const c = await this.chamada(id);
     if (!escutaPermitida(c)) return { ok: false, motivo: 'fora_do_escopo' };
     this.fins.delete(id);
+    if (doMorador(c)) {
+      this.varrerMoradores();
+      this.moradores.set(id, { uid: Number(c.atendida_por_id), escuta: 'ouvindo', nome: null, cpf: null, desde: this.agora(), expira: null });
+      return { ok: true };
+    }
     this.emitirEstado(c, id, 'ouvindo');
     return { ok: true };
   }
@@ -81,6 +121,14 @@ export class InterfoneEscutaService {
     const c = await this.chamada(id);
     if (!escutaPermitida(c) || this.terminou(id)) return { ok: true };
     const s = sugestoesDaFala(texto);
+    if (doMorador(c)) {
+      const m = this.moradorAtivo(id, Number(c.atendida_por_id));
+      if (m) {
+        if (s.nome) m.nome = s.nome;
+        if (s.cpf) m.cpf = s.cpf;
+      }
+      return { ok: true };
+    }
     const dados: { id: number; nome?: string; cpf?: string } = { id };
     if (s.nome) dados.nome = s.nome;
     if (s.cpf) dados.cpf = s.cpf;
@@ -102,8 +150,45 @@ export class InterfoneEscutaService {
       c = (await this.nucleo.carregar(id)) ?? c;
     }
     if (c.estado !== 'atendida') estado = 'encerrada';
+    if (doMorador(c)) {
+      const uid = Number(c.atendida_por_id);
+      const m = this.moradorAtivo(id, uid) ?? { uid, escuta: estado, nome: null, cpf: null, desde: this.agora(), expira: null };
+      m.escuta = estado;
+      m.expira = this.agora() + MORADOR_DEPOIS_DO_FIM_MS;
+      this.moradores.set(id, m);
+      return { ok: true };
+    }
     this.emitirEstado(c, id, estado);
     return { ok: true };
+  }
+
+  /**
+   * A escuta da chamada para o morador que a atendeu (estado e última sugestão, com o CPF completo —
+   * quem chama nunca o manda ao app). null para outro morador, sem escuta ou depois do prazo.
+   */
+  escutaDoMorador(id: number, uid: number): EscutaDoMorador | null {
+    const m = this.moradorAtivo(id, uid);
+    return m ? { escuta: m.escuta, nome: m.nome, cpf: m.cpf } : null;
+  }
+
+  /** A guardada da chamada, se é deste morador e ainda vale (a vencida é apagada aqui). */
+  private moradorAtivo(id: number, uid: number): EscutaMoradorGuardada | null {
+    const m = this.moradores.get(id);
+    if (!m) return null;
+    if (this.venceu(m)) {
+      this.moradores.delete(id);
+      return null;
+    }
+    return m.uid === uid ? m : null;
+  }
+
+  private venceu(m: EscutaMoradorGuardada): boolean {
+    const agora = this.agora();
+    return (m.expira !== null && agora >= m.expira) || agora - m.desde >= MORADOR_TETO_MS;
+  }
+
+  private varrerMoradores(): void {
+    for (const [k, m] of this.moradores) if (this.venceu(m)) this.moradores.delete(k);
   }
 
   private async chamada(id: number) {
