@@ -5,7 +5,7 @@ import { requireTenant } from '../auth/tenant.util';
 import { idFuncionarioPortariaDoToken } from '../auth/usuario-do-token.util';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { InterfoneAcoesService } from './interfone-acoes.service';
-import type { QuemPortaria } from './interfone-acoes.service';
+import type { MotivoAberturaPedido, QuemPortaria } from './interfone-acoes.service';
 import { idDoCorpo } from './interfone-app.controller';
 import { validarCadastroPortaria } from './cadastro-portaria';
 
@@ -42,11 +42,26 @@ export class InterfonePortariaController {
     return this.acoes.ligarUnidade(this.porteiro(user), idDoCorpo(body?.id_apartamento, 'id_apartamento'));
   }
 
+  /** Console liga para um facial do condomínio (portaria_facial); auditado no serviço (INTERFONE_LIGAR_FACIAL). */
+  @SkipAudit()
+  @Post('ligar-facial')
+  @HttpCode(200)
+  ligarFacial(@Body() body: { id_facial?: number }, @ReqUser() user: JwtPayload) {
+    return this.acoes.ligarFacial(this.porteiro(user), idDoCorpo(body?.id_facial, 'id_facial'));
+  }
+
+  /** Faciais do condomínio que o console pode chamar (conta SIP configurada), com o estado na central. */
+  @Get('faciais')
+  faciais(@ReqUser() user: JwtPayload) {
+    return this.acoes.faciaisParaLigar(this.porteiro(user));
+  }
+
+  /** `motivo` (codigo/detalhe): obrigatório na ligação do console para o facial; validado no serviço. */
   @SkipAudit()
   @Post('chamadas/:id/abrir')
   @HttpCode(200)
-  abrir(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
-    return this.acoes.abrir(id, this.porteiro(user));
+  abrir(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload, @Body() body?: { motivo?: unknown }) {
+    return this.acoes.abrir(id, this.porteiro(user), (body?.motivo ?? null) as MotivoAberturaPedido | null);
   }
 
   @SkipAudit()
