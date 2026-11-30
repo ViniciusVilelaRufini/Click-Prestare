@@ -283,8 +283,10 @@ export type RespostaTirarFotoMorador = { ok: true } | { ok: false; motivo: strin
  * dos dígitos com um segredo do servidor (o CPF tem poucas combinações: hash puro seria reversível),
  * 32 caracteres hex. O mesmo CPF dá o mesmo valor (dá para cruzar consultas).
  */
-export function hashDoCpf(cpf: string): string {
-  const segredo = process.env['AUDITORIA_HASH_SECRET'] || process.env['JWT_SECRET'] || process.env['VOZ_TOKEN_SECRET'] || 'prestare-auditoria';
+export function hashDoCpf(cpf: string): string | null {
+  // Sem segredo configurado não há hash: um segredo fixo no código deixaria o CPF reversível.
+  const segredo = process.env['AUDITORIA_HASH_SECRET'] || process.env['JWT_SECRET'] || process.env['VOZ_TOKEN_SECRET'];
+  if (!segredo) return null;
   return createHmac('sha256', segredo).update(String(cpf ?? '').replace(/[^0-9]/g, '')).digest('hex').slice(0, 32);
 }
 
@@ -951,7 +953,8 @@ export class InterfoneAcoesService {
     if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
     if (!chamadaNaJanelaDoPedido(c, this.agora())) return { encontrada: false };
     const p = this.cadastro ? await this.cadastro.pessoaPeloCpf(c.id_condominio, cpf, nome) : null;
-    // R-cpf3: toda consulta fica na auditoria, com um hash do CPF (nunca o CPF).
+    // R-cpf3: toda consulta fica na auditoria, com um hash do CPF (nunca o CPF; sem segredo, só a ação).
+    const hashConsulta = hashDoCpf(cpf);
     await this.auditoria?.registrar({
       id_condominio: c.id_condominio,
       usuario_nome: quem.nome || ROTULO_AUTOR[quem.papel],
@@ -961,12 +964,12 @@ export class InterfoneAcoesService {
       modulo: 'interfone',
       entidade_id: c.id,
       descricao: 'Porteiro consultou um CPF na chamada do interfone',
-      detalhes: { hash_consulta: hashDoCpf(cpf), encontrada: !!p, ...(p ? { nome_bate: p.nomeBate } : {}) },
+      detalhes: { ...(hashConsulta ? { hash_consulta: hashConsulta } : {}), encontrada: !!p, ...(p ? { nome_bate: p.nomeBate } : {}) },
     });
     if (!p) return { encontrada: false };
-    // R-cpf3: com o nome digitado/ouvido sem bater, o cadastro não é revelado (nome e foto).
-    if (!p.nomeBate) return { encontrada: true, nome: '', foto_url: null, bloqueado: p.bloqueado, nome_bate: false };
-    return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, nome_bate: true };
+    // Ruling I4: o porteiro já tem acesso aos cadastros e a consulta fica auditada — vê nome e foto
+    // mesmo sem nome informado/batendo. (O morador, no app, segue a R-cpf3: só com o nome batendo.)
+    return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, nome_bate: p.nomeBate };
   }
 
   /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */

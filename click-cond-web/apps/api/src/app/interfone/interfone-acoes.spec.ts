@@ -1249,18 +1249,17 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       expect(m.cadastro.pessoaPeloCpf).toHaveBeenCalledWith(1, '529.982.247-25', 'vinicius rufini');
     });
 
-    it('R-cpf3: nome que não bate → o cadastro não é revelado (sem nome nem foto); bloqueado continua para o porteiro', async () => {
+    it('I4: porteiro (console) vê nome e foto do cadastro mesmo com nome vazio ou que não bate; bloqueado e nome_bate seguem', async () => {
       const m = montarCadastro();
       m.cadastro.pessoaPeloCpf.mockResolvedValueOnce({ nome: 'Vinicius Vilela Rufini', foto: 'https://arquivos.exemplo/visitantes/v.jpg', bloqueado: true, nomeBate: false });
       const id = await atendidaPeloPorteiro(m);
-      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '529.982.247-25', 'joão')).resolves.toEqual({
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '529.982.247-25', '')).resolves.toEqual({
         encontrada: true,
-        nome: '',
-        foto_url: null,
+        nome: 'Vinicius Vilela Rufini',
+        foto_url: 'https://arquivos.exemplo/visitantes/v.jpg?assinada=1',
         bloqueado: true,
         nome_bate: false,
       });
-      expect(m.storage.assinarUrl).not.toHaveBeenCalled();
     });
 
     it('R-cpf3: toda consulta grava auditoria com o hash do CPF, nunca o CPF', async () => {
@@ -1280,6 +1279,26 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       const tudo = JSON.stringify(regs);
       expect(tudo).not.toContain('52998224725');
       expect(tudo).not.toContain('529.982.247-25');
+    });
+
+    it('M8: sem segredo configurado a auditoria registra só a ação, sem hash (nunca um segredo fixo do código)', async () => {
+      const guardado = { a: process.env['AUDITORIA_HASH_SECRET'], j: process.env['JWT_SECRET'], v: process.env['VOZ_TOKEN_SECRET'] };
+      delete process.env['AUDITORIA_HASH_SECRET'];
+      delete process.env['JWT_SECRET'];
+      delete process.env['VOZ_TOKEN_SECRET'];
+      try {
+        const m = montarCadastro();
+        const id = await atendidaPeloPorteiro(m);
+        await m.acoes.pessoaPeloCpf(id, CARLOS, '529.982.247-25', 'vinicius rufini');
+        const regs = (m.auditoria.registrar.mock.calls as any[]).map((c) => c[0]).filter((r) => r.acao === 'INTERFONE_CPF_CONSULTA');
+        expect(regs).toHaveLength(1);
+        expect(regs[0].detalhes).not.toHaveProperty('hash_consulta');
+        expect(JSON.stringify(regs)).not.toContain('52998224725');
+      } finally {
+        if (guardado.a !== undefined) process.env['AUDITORIA_HASH_SECRET'] = guardado.a;
+        if (guardado.j !== undefined) process.env['JWT_SECRET'] = guardado.j;
+        if (guardado.v !== undefined) process.env['VOZ_TOKEN_SECRET'] = guardado.v;
+      }
     });
 
     it('nada achado (CPF inválido, sem Pessoa ou mais de uma): { encontrada: false }', async () => {
