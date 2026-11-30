@@ -67,7 +67,7 @@ export class InterfoneAppController {
   }
 
   /**
-   * "Deslize para abrir e cadastrar" (30/11): `{ nome, usar_cpf_ouvido, consentimento_rosto }`. Só o
+   * "Deslize para abrir e cadastrar" (30/11): `{ nome, usar_cpf_ouvido, consentimento_rosto, cpf_mascarado? }`. Só o
    * morador que atendeu (vínculo conferido no serviço). Caminho do contrato com o app:
    * `interfone/app/chamadas/:id/cadastrar-e-abrir`. Sem auditoria automática (o corpo não leva CPF,
    * mas a auditoria do cadastro e da abertura é feita no serviço).
@@ -77,17 +77,20 @@ export class InterfoneAppController {
   @HttpCode(200)
   cadastrarEAbrir(
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { nome?: unknown; usar_cpf_ouvido?: unknown; consentimento_rosto?: unknown } | undefined,
+    @Body() body: { nome?: unknown; usar_cpf_ouvido?: unknown; consentimento_rosto?: unknown; cpf_mascarado?: unknown } | undefined,
     @ReqUser() user: JwtPayload,
   ) {
     const quem = this.quem(user);
     if (typeof body?.nome !== 'string') throw new BadRequestException('nome inválido.');
     if (typeof body.usar_cpf_ouvido !== 'boolean') throw new BadRequestException('usar_cpf_ouvido deve ser true ou false.');
     if (typeof body.consentimento_rosto !== 'boolean') throw new BadRequestException('consentimento_rosto deve ser true ou false.');
+    const mascarado = body.cpf_mascarado;
+    if (mascarado !== undefined && mascarado !== null && typeof mascarado !== 'string') throw new BadRequestException('cpf_mascarado inválido.');
     return this.acoes.cadastrarEAbrirPeloMorador(id, quem, {
       nome: body.nome.slice(0, 200),
       usar_cpf_ouvido: body.usar_cpf_ouvido,
       consentimento_rosto: body.consentimento_rosto,
+      ...(mascarado !== undefined ? { cpf_mascarado: typeof mascarado === 'string' ? mascarado.slice(0, 20) : null } : {}),
     });
   }
 

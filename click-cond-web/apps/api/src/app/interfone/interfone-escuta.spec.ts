@@ -286,14 +286,14 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
-  it('fim: estado vira encerrada/indisponivel; a sugestão fica até 10 min depois e some', async () => {
+  it('fim: estado vira encerrada/indisponivel; o CPF completo some no fim e o nome fica até 10 min depois', async () => {
     const { s } = montar(doMorador());
     let agora = 1_000_000;
     s.agora = () => agora;
     await s.inicio(9);
     await s.trecho(9, 'meu nome é érica, cpf 52998224725');
     await s.fim(9, 'chamada');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'encerrada', nome: 'Érica', cpf: '52998224725' });
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'encerrada', nome: 'Érica', cpf: null });
     // Trecho atrasado depois do fim é ignorado.
     await s.trecho(9, 'meu nome é joana');
     expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica' });
@@ -301,6 +301,17 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     expect(s.escutaDoMorador(9, 7)).not.toBeNull();
     agora += 2;
     expect(s.escutaDoMorador(9, 7)).toBeNull();
+  });
+
+  it('fim por erro, tempo ou lotada também apaga o CPF completo da memória (não só ao vencer)', async () => {
+    for (const motivo of ['erro', 'tempo', 'lotada']) {
+      const { s } = montar(doMorador());
+      s.reconferirErroMs = 0;
+      await s.inicio(9);
+      await s.trecho(9, 'meu nome é érica, cpf 52998224725');
+      await s.fim(9, motivo);
+      expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica', cpf: null });
+    }
   });
 
   it('lotada (sem início): "indisponivel" para o morador', async () => {

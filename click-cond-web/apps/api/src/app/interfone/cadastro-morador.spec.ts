@@ -34,7 +34,7 @@ afterAll(() => {
   }
 });
 
-function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, any>; semIa?: boolean } = {}) {
+function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, any>; semIa?: boolean; fotos?: any } = {}) {
   const banco = criarBancoFalso({
     condominios: [
       {
@@ -111,7 +111,7 @@ function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, 
   const escuta = new InterfoneEscutaService(nucleo, realtime as any);
   escuta.agora = () => AGORA;
   const acoes = new InterfoneAcoesService(
-    banco.prisma, nucleo, push as any, voz as any, portao as any, auditoria as any, storage as any, cadastro, undefined, escuta,
+    banco.prisma, nucleo, push as any, voz as any, portao as any, auditoria as any, storage as any, cadastro, o.fotos, escuta,
   );
   acoes.agora = () => AGORA;
   return { ...banco, acoes, escuta, cadastro, portao, voz, auditoria, realtime, facialCadastro, esperar: () => nucleo.ociosos() };
@@ -279,6 +279,90 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
   });
 });
 
+describe('cadastrarEAbrirPeloMorador — rosto: tira a foto conferida quando a da chamada é só o snapshot (revisão I2)', () => {
+  const SNAPSHOT = 'https://arquivos.exemplo/interfone/70-snapshot.jpg';
+
+  it('consentiu e a foto é o snapshot: tira a foto do rosto antes do cadastro; aprovada → Pessoa com foto e rosto ao facial', async () => {
+    const ref: { m?: ReturnType<typeof montar> } = {};
+    const fotos = {
+      fotoDoRosto: jest.fn(async (id: number) => {
+        ref.m!.tabelas['interfone_Chamadas'].find((c: any) => c.id === id).foto = FOTO_INTERFONE;
+        return { ok: true };
+      }),
+    };
+    const m = (ref.m = montar({ chamada: { foto: SNAPSHOT }, fotos }));
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(fotos.fotoDoRosto).toHaveBeenCalledWith(70);
+    expect(r).toMatchObject({ ok: true, aberto: true });
+    expect(r.rosto).toBeUndefined();
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalled();
+  });
+
+  it('a foto do rosto falhou: cadastra sem rosto, abre e devolve rosto "sem_foto"', async () => {
+    const fotos = { fotoDoRosto: jest.fn(async () => ({ ok: false, motivo: 'sem_rosto' })) };
+    const m = montar({ chamada: { foto: SNAPSHOT }, fotos });
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(r).toMatchObject({ ok: true, aberto: true, rosto: 'sem_foto' });
+    expect(m.tabelas['pessoas'][0].foto_pessoa ?? null).toBeNull();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ consentimento_rosto: false }) }));
+  });
+
+  it('sem o serviço de foto: rosto "sem_foto"', async () => {
+    const m = montar({ chamada: { foto: SNAPSHOT } });
+    await ouviu(m);
+    await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toMatchObject({ ok: true, aberto: true, rosto: 'sem_foto' });
+  });
+
+  it('sem consentimento não tira foto; com a foto já aprovada também não', async () => {
+    const fotos = { fotoDoRosto: jest.fn(async () => ({ ok: true })) };
+    const semConsentir = montar({ chamada: { foto: SNAPSHOT }, fotos });
+    const r: any = await semConsentir.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false });
+    expect(r.rosto).toBeUndefined();
+    const aprovada = montar({ fotos });
+    const r2: any = await aprovada.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(r2.rosto).toBeUndefined();
+    expect(fotos.fotoDoRosto).not.toHaveBeenCalled();
+  });
+});
+
+describe('cadastrarEAbrirPeloMorador — CPF ouvido conferido com o que o app mostrou (revisões M3/M6)', () => {
+  it('cpf_mascarado igual ao CPF atual: cadastra com o CPF, sem cpf_descartado', async () => {
+    const m = montar();
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, cpf_mascarado: '***.***.**7-25' });
+    expect(r.cpf_descartado).toBeUndefined();
+    expect(m.tabelas['pessoas'][0].doc_identificacao).toBe(CPF);
+  });
+
+  it('cpf_mascarado diferente do CPF atual (a IA ouviu outro depois): cadastra sem CPF e devolve cpf_descartado', async () => {
+    const m = montar();
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, cpf_mascarado: '***.***.**8-52' });
+    expect(r).toMatchObject({ ok: true, aberto: true, cpf_descartado: true });
+    expect(m.tabelas['pessoas'][0].doc_identificacao ?? null).toBeNull();
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ campos_sugeridos: ['nome'] }) }));
+  });
+
+  it('usar_cpf_ouvido mas o CPF ouvido já não existe (escuta terminou/expirou): cadastra só com o nome e devolve cpf_descartado', async () => {
+    const m = montar();
+    await ouviu(m);
+    await m.escuta.fim(70, 'tempo');
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, cpf_mascarado: '***.***.**7-25' });
+    expect(r).toMatchObject({ ok: true, aberto: true, cpf_descartado: true });
+    expect(m.tabelas['pessoas'][0].doc_identificacao ?? null).toBeNull();
+  });
+
+  it('usar_cpf_ouvido false: nunca cpf_descartado', async () => {
+    const m = montar();
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, usar_cpf_ouvido: false });
+    expect(r.cpf_descartado).toBeUndefined();
+  });
+});
+
 describe('InterfoneAppController — cadastrar-e-abrir', () => {
   const USER: any = { sub: 7, nome: 'Joaquim Pereira', typeAccess: 'Morador' };
 
@@ -307,5 +391,15 @@ describe('InterfoneAppController — cadastrar-e-abrir', () => {
     }
     expect(() => c.cadastrarEAbrir(70, { nome: 'a', usar_cpf_ouvido: true, consentimento_rosto: true }, { sub: 3, id_condominio: 1, tipo_sub: 'funcionario_portaria' } as any)).toThrow(/aplicativo/);
     expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenCalledTimes(1);
+  });
+
+  it('cpf_mascarado opcional (string ou null) é repassado; outro tipo → 400', async () => {
+    const acoes = { cadastrarEAbrirPeloMorador: jest.fn(async () => ({ ok: true, aberto: true })) };
+    const c = new InterfoneAppController(acoes as any, {} as any);
+    await c.cadastrarEAbrir(70, { nome: 'Érica', usar_cpf_ouvido: true, consentimento_rosto: false, cpf_mascarado: '***.***.**7-25' }, USER);
+    expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), expect.objectContaining({ cpf_mascarado: '***.***.**7-25' }));
+    await c.cadastrarEAbrir(70, { nome: 'Érica', usar_cpf_ouvido: false, consentimento_rosto: false, cpf_mascarado: null }, USER);
+    expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), expect.objectContaining({ cpf_mascarado: null }));
+    expect(() => c.cadastrarEAbrir(70, { nome: 'a', usar_cpf_ouvido: true, consentimento_rosto: true, cpf_mascarado: 5 } as any, USER)).toThrow(/cpf_mascarado/);
   });
 });

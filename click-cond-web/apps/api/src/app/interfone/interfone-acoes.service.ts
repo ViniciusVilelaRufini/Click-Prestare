@@ -26,6 +26,7 @@ import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.se
 import { iaAtende } from './ia-portao';
 import { nomeProprio } from './nome-falado';
 import { textoSimples } from './unidade-falada';
+import { ehFotoDeRosto } from './foto-rosto';
 
 export { RESERVA_ATENDER_MS } from './interfone.service';
 /** Abrir só logo depois de atendida (toque + conversa máxima + folga): chamada órfã não abre. */
@@ -175,6 +176,8 @@ export interface CadastroMoradorCorpo {
   nome: string;
   usar_cpf_ouvido: boolean;
   consentimento_rosto: boolean;
+  /** O CPF mascarado que o app mostrou (revisão M3): o ouvido só vale se ainda é esse. Sem o campo, não confere. */
+  cpf_mascarado?: string | null;
 }
 
 export type MotivoCadastroMorador =
@@ -186,7 +189,17 @@ export type MotivoCadastroMorador =
   | 'cadastro_indisponivel';
 
 export type RespostaCadastroMorador =
-  | { ok: true; aberto: boolean; motivo_abrir?: string; id_visita: number; pin: string | null }
+  | {
+      ok: true;
+      aberto: boolean;
+      motivo_abrir?: string;
+      id_visita: number;
+      pin: string | null;
+      /** Pediu o CPF ouvido, mas ele expirou ou não é mais o que o app mostrou: cadastrado só com o nome. */
+      cpf_descartado?: true;
+      /** Consentiu o rosto, mas a foto do rosto não pôde ser tirada: cadastrado sem rosto. */
+      rosto?: 'sem_foto';
+    }
   | { ok: false; aberto: false; motivo: MotivoCadastroMorador };
 
 /** O que vai ao app na tela da chamada (só o morador que atendeu). Nunca o CPF completo. */
@@ -586,8 +599,24 @@ export class InterfoneAcoesService {
     this.cadastrando.add(c.id);
     try {
       const ouvido = this.escuta?.escutaDoMorador(c.id, quem.uid) ?? null;
-      const cpf = corpo.usar_cpf_ouvido === true ? (ouvido?.cpf ?? null) : null;
+      // Revisões M3/M6: o CPF ouvido só entra se ainda existe e é o que o app mostrou ao morador.
+      const pediuCpf = corpo.usar_cpf_ouvido === true;
+      const conferido = typeof corpo.cpf_mascarado !== 'string' || mascararCpf(ouvido?.cpf) === corpo.cpf_mascarado;
+      const cpf = pediuCpf && conferido ? (ouvido?.cpf ?? null) : null;
+      const cpfDescartado = pediuCpf && !cpf;
       const nomeSugerido = !!ouvido?.nome && textoSimples(ouvido.nome) === textoSimples(nome);
+      // Revisão I2: com o consentimento, o rosto precisa da foto conferida (interfone/rosto/). Se a da
+      // chamada é só o snapshot do começo, tira a do rosto agora; sem ela, cadastra sem rosto.
+      let consentimentoRosto = corpo.consentimento_rosto === true;
+      let semFoto = false;
+      if (consentimentoRosto && !ehFotoDeRosto(c.foto, this.storage)) {
+        const foto = this.fotos ? await this.fotos.fotoDoRosto(c.id) : null;
+        if (!foto?.ok) {
+          consentimentoRosto = false;
+          semFoto = true;
+        }
+      }
+      const extras = { ...(cpfDescartado ? { cpf_descartado: true as const } : {}), ...(semFoto ? { rosto: 'sem_foto' as const } : {}) };
       let r: Awaited<ReturnType<InterfoneCadastroService['cadastrarPeloMorador']>>;
       try {
         r = await this.cadastro.cadastrarPeloMorador({
@@ -596,7 +625,7 @@ export class InterfoneAcoesService {
           idApartamento: c.id_apartamento,
           nome,
           cpf,
-          consentimentoRosto: corpo.consentimento_rosto === true,
+          consentimentoRosto,
           morador: { uid: quem.uid, nome: quem.nome || c.atendida_por_nome || 'Morador' },
           assistido: { nome: nomeSugerido, cpf: !!cpf },
         });
@@ -616,12 +645,12 @@ export class InterfoneAcoesService {
         unidade,
       );
       this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
-      if (!ab.ok) return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin };
+      if (!ab.ok) return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, ...extras };
       // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
       await this.prisma.visitas
         .updateMany({ where: { id: r.idVisita, data_entrada: null }, data: { data_entrada: segundoCheio(this.agora()) } })
         .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro do morador na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
-      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin };
+      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, ...extras };
     } finally {
       this.cadastrando.delete(c.id);
     }

@@ -85,7 +85,7 @@ export function escutaPermitida(c: ChamadaEscuta): boolean {
  *
  * Morador que atendeu no app (30/11): sem socket. O estado e a última sugestão ficam em memória desta
  * réplica, por chamada, e o app os lê no estado da chamada (escutaDoMorador). O CPF completo só existe
- * aqui e some 10 min depois do fim (ou 30 min depois do início, se o fim não chegar).
+ * aqui e some no fim da escuta (o resto, 10 min depois do fim; tudo 30 min depois do início, se o fim não chegar).
  */
 @Injectable()
 export class InterfoneEscutaService {
@@ -154,6 +154,9 @@ export class InterfoneEscutaService {
       const uid = Number(c.atendida_por_id);
       const m = this.moradorAtivo(id, uid) ?? { uid, escuta: estado, nome: null, cpf: null, desde: this.agora(), expira: null };
       m.escuta = estado;
+      // Revisão M4: o CPF completo sai da memória já no fim da escuta (não só quando a guardada vence);
+      // o nome fica para a tela do morador. Cadastrar depois disso vai sem CPF (cpf_descartado).
+      m.cpf = null;
       m.expira = this.agora() + MORADOR_DEPOIS_DO_FIM_MS;
       this.moradores.set(id, m);
       return { ok: true };
