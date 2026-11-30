@@ -177,77 +177,91 @@ PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
--- 3. Chaves estrangeiras ------------------------------------------------------
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_chamada' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_chamada` FOREIGN KEY (`id_chamada`) REFERENCES `Interfone_Chamadas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_chamada: ja existe'' AS passo_3_1');
+-- 3. Chaves estrangeiras (um unico ALTER: 1 copia da tabela em vez de 9) ------
+-- Roda so se NENHUMA das 9 existe (reexecucao apos sucesso: no-op). Se existir 1 a 8 (estado
+-- parcial de uma execucao antiga), este bloco avisa e nao altera; use entao os blocos
+-- individuais comentados abaixo (cada um ja checa o proprio nome).
+SET @fks_existentes = (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS
+  WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_TYPE = 'FOREIGN KEY'
+    AND CONSTRAINT_NAME IN ('fk_acfac_chamada','fk_acfac_pedido','fk_acfac_morador','fk_acfac_pessoa_ref','fk_acfac_visita','fk_acfac_visitante','fk_acfac_prestador','fk_acfac_op_user','fk_acfac_op_portaria'));
+SET @sql = CASE
+  WHEN @fks_existentes = 0 THEN
+    'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_chamada` FOREIGN KEY (`id_chamada`) REFERENCES `Interfone_Chamadas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_pedido` FOREIGN KEY (`id_pedido`) REFERENCES `Interfone_Pedidos` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_morador` FOREIGN KEY (`id_morador`) REFERENCES `Moradores` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_pessoa_ref` FOREIGN KEY (`id_pessoa_ref`) REFERENCES `pessoas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_visita` FOREIGN KEY (`id_visita`) REFERENCES `visitas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_visitante` FOREIGN KEY (`id_visitante`) REFERENCES `Visitantes` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_prestador` FOREIGN KEY (`id_prestador`) REFERENCES `Prestadores_servico` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_op_user` FOREIGN KEY (`id_operador_user`) REFERENCES `Users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE, ADD CONSTRAINT `fk_acfac_op_portaria` FOREIGN KEY (`id_operador_portaria`) REFERENCES `Funcionarios_Portaria` (`id`) ON DELETE SET NULL ON UPDATE CASCADE'
+  WHEN @fks_existentes = 9 THEN 'SELECT ''Acessos_Facial: as 9 FKs ja existem'' AS passo_3'
+  ELSE 'SELECT ''Acessos_Facial: FKs em estado parcial - usar os blocos individuais comentados'' AS passo_3_ATENCAO' END;
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
 DEALLOCATE PREPARE stmt;
 
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_pedido' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_pedido` FOREIGN KEY (`id_pedido`) REFERENCES `Interfone_Pedidos` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_pedido: ja existe'' AS passo_3_2');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_morador' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_morador` FOREIGN KEY (`id_morador`) REFERENCES `Moradores` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_morador: ja existe'' AS passo_3_3');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_pessoa_ref' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_pessoa_ref` FOREIGN KEY (`id_pessoa_ref`) REFERENCES `pessoas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_pessoa_ref: ja existe'' AS passo_3_4');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_visita' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_visita` FOREIGN KEY (`id_visita`) REFERENCES `visitas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_visita: ja existe'' AS passo_3_5');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_visitante' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_visitante` FOREIGN KEY (`id_visitante`) REFERENCES `Visitantes` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_visitante: ja existe'' AS passo_3_6');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_prestador' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_prestador` FOREIGN KEY (`id_prestador`) REFERENCES `Prestadores_servico` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_prestador: ja existe'' AS passo_3_7');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_op_user' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_op_user` FOREIGN KEY (`id_operador_user`) REFERENCES `Users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_op_user: ja existe'' AS passo_3_8');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
-SET @sql = IF(
-  (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_op_portaria' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
-  'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_op_portaria` FOREIGN KEY (`id_operador_portaria`) REFERENCES `Funcionarios_Portaria` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
-  'SELECT ''Acessos_Facial.fk_acfac_op_portaria: ja existe'' AS passo_3_9');
-PREPARE stmt FROM @sql;
-EXECUTE stmt;
-DEALLOCATE PREPARE stmt;
-
+-- Fallback individual (descomentar so em estado parcial):
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_chamada' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_chamada` FOREIGN KEY (`id_chamada`) REFERENCES `Interfone_Chamadas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_chamada: ja existe'' AS passo_3_1');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_pedido' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_pedido` FOREIGN KEY (`id_pedido`) REFERENCES `Interfone_Pedidos` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_pedido: ja existe'' AS passo_3_2');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_morador' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_morador` FOREIGN KEY (`id_morador`) REFERENCES `Moradores` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_morador: ja existe'' AS passo_3_3');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_pessoa_ref' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_pessoa_ref` FOREIGN KEY (`id_pessoa_ref`) REFERENCES `pessoas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_pessoa_ref: ja existe'' AS passo_3_4');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_visita' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_visita` FOREIGN KEY (`id_visita`) REFERENCES `visitas` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_visita: ja existe'' AS passo_3_5');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_visitante' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_visitante` FOREIGN KEY (`id_visitante`) REFERENCES `Visitantes` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_visitante: ja existe'' AS passo_3_6');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_prestador' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_prestador` FOREIGN KEY (`id_prestador`) REFERENCES `Prestadores_servico` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_prestador: ja existe'' AS passo_3_7');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_op_user' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_op_user` FOREIGN KEY (`id_operador_user`) REFERENCES `Users` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_op_user: ja existe'' AS passo_3_8');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
+--
+-- SET @sql = IF(
+--   (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Acessos_Facial' AND CONSTRAINT_NAME = 'fk_acfac_op_portaria' AND CONSTRAINT_TYPE = 'FOREIGN KEY') = 0,
+--   'ALTER TABLE `Acessos_Facial` ADD CONSTRAINT `fk_acfac_op_portaria` FOREIGN KEY (`id_operador_portaria`) REFERENCES `Funcionarios_Portaria` (`id`) ON DELETE SET NULL ON UPDATE CASCADE',
+--   'SELECT ''Acessos_Facial.fk_acfac_op_portaria: ja existe'' AS passo_3_9');
+-- PREPARE stmt FROM @sql;
+-- EXECUTE stmt;
+-- DEALLOCATE PREPARE stmt;
