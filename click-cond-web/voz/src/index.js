@@ -18,7 +18,9 @@ import { criarTranscritor, criarClienteTranscribe } from './escuta/transcribe.js
 import { drenarEsair, instalarRedeDeSeguranca, montarSaude } from './ciclo-de-vida.js';
 import { criarBatimento, diasDoCertificado } from './batimento.js';
 
-const CONTA = /^(fac|mon)-\d{1,10}$/;
+// Contas reais: fac1 (o pjsip gerado usa fac<id>, sem hífen). Exigir o hífen descartava o facial e ele
+// nunca aparecia como registrado no console (bancada 30/11). A API aceita os dois (fac-?).
+const CONTA = /^(fac|mon)-?\d{1,10}$/;
 const log = console;
 const cfg = lerConfig(process.env);
 const api = criarApi({ apiBase: cfg.apiBase, vozToken: cfg.vozToken });
