@@ -124,6 +124,11 @@ export function criarChamada({
       { acao: 'cancelar_toques' },
       { acao: 'ia_morador_atendeu' },
       { acao: 'evento', evento: 'atendida', papel, uid },
+    );
+    // O morador que a IA chamou também tem a tela com o nome/CPF ouvidos. O serviço adia o início até
+    // a IA sair da ponte (a escuta é só do visitante e não pode tocar o aviso por cima da apresentação).
+    if (papel === 'morador') acoes.push({ acao: 'iniciar_escuta' });
+    acoes.push(
       { acao: 'agendar', nome: 'aviso', s: maxConversaS - avisoAntesS },
       { acao: 'agendar', nome: 'fim', s: maxConversaS },
     );
@@ -149,7 +154,7 @@ export function criarChamada({
     );
     // Escuta (a IA transcreve a voz do visitante): o porteiro num facial e o morador que atende no app
     // um facial_unidade (a tela da chamada dele mostra o nome/CPF ouvidos). Nunca com a central, o
-    // monitor ou a IA na ponte (o morador chamado pela IA entra por entrouNaIa, sem escuta).
+    // monitor ou a IA na ponte. O morador chamado pela IA entra por entrouNaIa, que também pede a escuta.
     if ((papel === 'portaria' && facialNoTerminal) || (papel === 'morador' && tipo === 'facial_unidade')) {
       acoes.push({ acao: 'iniciar_escuta' });
     }

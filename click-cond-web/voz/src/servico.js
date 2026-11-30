@@ -440,7 +440,15 @@ export function criarServico({
         iniciarIa(c, a.modo);
         return;
       case 'iniciar_escuta':
-        iniciarEscuta(c);
+        // Morador chamado pela IA: a escuta espera a IA sair da ponte (apresentação, até ~8 s), para o
+        // aviso de gravação não tocar por cima dela. Se a chamada acabar antes, nada inicia.
+        if (c.agente?.ativo()) {
+          c.agente.aoTerminar(() => {
+            if (chamadas.get(c.id) === c && c.maquina.estado === 'atendida') iniciarEscuta(c);
+          });
+        } else {
+          iniciarEscuta(c);
+        }
         return;
       case 'ia_aviso':
         c.agente?.aviso(a.texto);

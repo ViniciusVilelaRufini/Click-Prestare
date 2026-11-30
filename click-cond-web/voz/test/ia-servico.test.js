@@ -136,7 +136,7 @@ function apiFalsa(over = {}) {
   return api;
 }
 
-function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} } = {}) {
+function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {}, escuta = null } = {}) {
   const tempo = tempoFalso();
   const ari = ariFalso();
   const log = logFalso();
@@ -164,6 +164,7 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
     temporizador: tempo.temporizador,
     log,
     ia: { ativa, maxSessoes, criarAgente: criarAgenteIa },
+    escuta,
   });
   // Sessões abertas: motor, mídia e agentes ativos no serviço.
   const sessoesAbertas = () =>
@@ -393,6 +394,57 @@ test('chamar morador → morador entra → IA sai da ponte, facial e morador seg
   assert.ok(t.ari.desligados().includes('fac1'));
   assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
   assert.equal(t.servico.ativas(), 0);
+});
+
+test('IA chamou o morador e ele atende: a escuta do facial só inicia depois de a IA sair da ponte, e para ao fim', async () => {
+  const iniciadas = [];
+  const paradas = [];
+  const escuta = {
+    ativa: true,
+    max: 5,
+    criarEscuta: () => ({
+      async iniciar(o) { iniciadas.push([o, t.ari.de('removerDaPonte').length]); return { ok: true }; },
+      async parar(m) { paradas.push(m); },
+      ativa: () => true,
+    }),
+  };
+  const t = montar({ escuta });
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.deepEqual(iniciadas, [], 'a IA ainda está na ponte: a escuta espera');
+  m.falarIa('Está aqui o Carlos, entregador. Até logo!', 2000);
+  await t.tempo.avancar(4000);
+  await assentar();
+  assert.equal(t.ari.de('removerDaPonte').length, 1, 'a IA saiu');
+  assert.deepEqual(iniciadas, [[{ idChamada: 77, canalOrigem: 'fac1' }, 1]], 'escuta iniciou depois da saída da IA');
+  t.ari.fim('app1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.deepEqual(paradas, ['chamada']);
+});
+
+test('morador atende e a chamada acaba antes de a IA sair: a escuta nem inicia', async () => {
+  const iniciadas = [];
+  const escuta = {
+    ativa: true,
+    max: 5,
+    criarEscuta: () => ({ async iniciar(o) { iniciadas.push(o); return { ok: true }; }, async parar() {}, ativa: () => true }),
+  };
+  const t = montar({ escuta });
+  await ateIa(t);
+  await t.motores[0].chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  await t.tempo.avancar(10_000);
+  assert.deepEqual(iniciadas, []);
 });
 
 test('morador chamado não atende: aviso à IA e evento ia_toque_esgotado; depois disso não entra', async () => {
