@@ -5,9 +5,7 @@ import { HttpClient } from '@angular/common/http';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { API_BASE } from '../shared/api.config';
 import { ThemeService } from '../shared/theme.service';
-
-/** Espelha a lista do servidor; o que ela deixar passar o servidor ainda confere. */
-const SENHAS_COMUNS = ['admin123', '12345678', 'senha123', 'password', 'prestare123'];
+import { senhaComum } from '../shared/senha-comum.util';
 
 @Component({
   selector: 'app-redefinir-senha-page',
@@ -233,7 +231,7 @@ export class RedefinirSenhaPageComponent implements OnInit {
     const conf = this.confirmarSenha().trim();
 
     // Mesma regra da troca de senha (API: senha-fraca.util): 8+ e fora da lista de óbvias.
-    if (pass.length < 8 || SENHAS_COMUNS.includes(pass.toLowerCase())) {
+    if (pass.length < 8 || senhaComum(pass)) {
       this.erro.set('A senha precisa ter pelo menos 8 caracteres e não pode ser uma senha comum.');
       return;
     }

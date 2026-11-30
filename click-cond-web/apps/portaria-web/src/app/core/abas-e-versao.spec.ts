@@ -145,6 +145,15 @@ describe('AvisosConsoleComponent — faixas', () => {
     expect(versao.recarregar).toHaveBeenCalled();
   });
 
+  it('M2: a conferência de versão só roda com sessão aberta (páginas públicas ficam de fora)', () => {
+    logado.set(false);
+    const { versao } = montar();
+    expect(versao.iniciar).not.toHaveBeenCalled();
+    logado.set(true);
+    TestBed.tick();
+    expect(versao.iniciar).toHaveBeenCalled();
+  });
+
   it('outra aba: "O console está aberto em outra aba" (só com sessão aberta)', () => {
     const { f, abas, texto } = montar();
     abas.outraAba.set(true);

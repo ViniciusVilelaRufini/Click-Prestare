@@ -64,6 +64,49 @@ describe('Login — vazio, sessão encerrada e marca', () => {
     expect((fixture.nativeElement as HTMLElement).textContent).toContain('Sua sessão foi encerrada. Entre novamente.');
   });
 
+  it('I1: dois 401 em paralelo mantêm o aviso (o segundo não o apaga)', () => {
+    localStorage.setItem('portaria_token', 'tok-1');
+    localStorage.setItem('portaria_info', JSON.stringify({ nome: 'P', turno: 'Diurno', id_condominio: 7, condominio_nome: 'X' }));
+    const { auth, http, client } = build();
+    client.get('/api/a').subscribe({ error: () => undefined });
+    client.get('/api/b').subscribe({ error: () => undefined });
+    const resp = { status: 401, statusText: 'Unauthorized' };
+    http.expectOne('/api/a').flush({ message: 'Sessão encerrada.' }, resp);
+    http.expectOne('/api/b').flush({ message: 'Sessão encerrada.' }, resp);
+    expect(auth.avisoLogin()).toBe('Sua sessão foi encerrada. Entre novamente.');
+  });
+
+  it('I2: Sair na aba A derruba a aba B (evento storage) e ela vai ao login com o aviso', () => {
+    localStorage.setItem('portaria_token', 'tok-1');
+    localStorage.setItem('portaria_info', JSON.stringify({ nome: 'P', turno: 'Diurno', id_condominio: 7, condominio_nome: 'X' }));
+    const { auth } = build();
+    const navigate = TestBed.inject(Router).navigate as jest.Mock;
+    expect(auth.isLoggedIn()).toBe(true);
+
+    // a aba A limpou o storage compartilhado; a B só recebe o evento
+    localStorage.removeItem('portaria_token');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'portaria_token', oldValue: 'tok-1', newValue: null }));
+
+    expect(auth.porteiroInfo()).toBeNull();
+    expect(auth.avisoLogin()).toBe('Sua sessão foi encerrada. Entre novamente.');
+    expect(navigate).toHaveBeenCalledWith(['/login']);
+  });
+
+  it('I2: troca de token em outra aba (login/seleção) não derruba esta', () => {
+    localStorage.setItem('portaria_token', 'tok-1');
+    localStorage.setItem('portaria_info', JSON.stringify({ nome: 'P', turno: 'Diurno', id_condominio: 7, condominio_nome: 'X' }));
+    const { auth } = build();
+    window.dispatchEvent(new StorageEvent('storage', { key: 'portaria_token', oldValue: 'tok-1', newValue: 'tok-2' }));
+    expect(auth.porteiroInfo()).not.toBeNull();
+  });
+
+  it('M5: login por QR/MFA bem-sucedido apaga o aviso', () => {
+    const { auth } = build();
+    auth.avisoLogin.set('Sua sessão foi encerrada. Entre novamente.');
+    auth.loginComToken({ access_token: 't', nome: 'P', turno: 'QR', id_condominio: 7, condominio_nome: 'X' });
+    expect(auth.avisoLogin()).toBeNull();
+  });
+
   it('o Sair voluntário não deixa aviso, e entrar de novo apaga o aviso antigo', () => {
     localStorage.setItem('portaria_token', 'tok-1');
     const { component, auth, http } = build();

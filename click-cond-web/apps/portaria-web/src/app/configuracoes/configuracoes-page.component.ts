@@ -1,3 +1,4 @@
+import { senhaComum as senhaComumUtil } from '../shared/senha-comum.util';
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -229,7 +230,7 @@ export class ConfiguracoesPageComponent implements OnInit {
 
   /** Senhas óbvias que o servidor também recusa (a igualdade com o login só ele confere). */
   senhaComum(): boolean {
-    return ['admin123', '12345678', 'senha123', 'password', 'prestare123'].includes(this.novaSenha.trim().toLowerCase());
+    return senhaComumUtil(this.novaSenha);
   }
 
   readonly loading = signal(false);

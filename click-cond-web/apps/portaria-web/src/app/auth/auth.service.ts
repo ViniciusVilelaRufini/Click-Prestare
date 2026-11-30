@@ -73,6 +73,18 @@ export class AuthService {
   }
 
   constructor() {
+    // Sair em outra aba limpa o storage compartilhado, mas esta aba segue com a sessão em memória e os pedidos
+    // iriam sem token (e o 401 sem token não derruba nada). O evento `storage` só chega nas OUTRAS abas.
+    if (typeof window !== 'undefined') {
+      window.addEventListener('storage', (e: StorageEvent) => {
+        const tokenSumiu = e.key === null || (e.key === TOKEN_KEY && e.newValue === null);
+        if (tokenSumiu && this._info()) {
+          this._limparSessao();
+          this.avisoLogin.set(MSG_SESSAO_ENCERRADA);
+          this.router.navigate(['/login']);
+        }
+      });
+    }
     const saved = this._info();
     if (saved) {
       if (saved.condominio_nome) {
@@ -163,6 +175,7 @@ export class AuthService {
   }
 
   private _persist(res: PorteiroInfo) {
+    this.avisoLogin.set(null);
     localStorage.setItem(TOKEN_KEY, res.access_token);
     const info = {
       id: res.id,
@@ -209,7 +222,9 @@ export class AuthService {
     this._limparSessao();
     // `avisarServidor: false` é o 401 do interceptor: a API já não aceita o token (outra aba saiu, ou venceu).
     // O login explica por que a pessoa voltou para ele, em vez de parecer um defeito.
-    this.avisoLogin.set(opcoes.avisarServidor === false && token ? MSG_SESSAO_ENCERRADA : null);
+    // Vários pedidos em paralelo recebem 401 juntos: do segundo em diante o token já saiu e o aviso do primeiro fica.
+    if (opcoes.avisarServidor !== false) this.avisoLogin.set(null);
+    else if (token) this.avisoLogin.set(MSG_SESSAO_ENCERRADA);
     if (token && opcoes.avisarServidor !== false) {
       this.http
         .post('/api/auth/logout-portaria', {}, { headers: new HttpHeaders({ Authorization: `Bearer ${token}` }) })

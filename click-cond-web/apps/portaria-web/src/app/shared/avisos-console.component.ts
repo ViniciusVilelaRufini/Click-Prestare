@@ -1,4 +1,4 @@
-import { Component, effect, inject, OnDestroy, OnInit, signal } from '@angular/core';
+import { Component, effect, inject, OnDestroy, signal } from '@angular/core';
 import { AuthService } from '../auth/auth.service';
 import { AbasConsoleService } from '../core/abas-console.service';
 import { VersaoNovaService } from '../core/versao-nova.service';
@@ -29,26 +29,25 @@ import { VersaoNovaService } from '../core/versao-nova.service';
     }
   `,
 })
-export class AvisosConsoleComponent implements OnInit, OnDestroy {
+export class AvisosConsoleComponent implements OnDestroy {
   protected readonly auth = inject(AuthService);
   protected readonly abas = inject(AbasConsoleService);
   protected readonly versao = inject(VersaoNovaService);
   protected readonly abaDispensada = signal(false);
 
-  // As abas só se contam com sessão aberta: login, convite e passe públicos não entram na conversa.
+  // Abas e conferência de versão só com sessão aberta: login, convite, entrega e passe públicos ficam de fora
+  // (a página pública do entregador/visitante não precisa de faixa nem de pedido a cada 5 min).
   constructor() {
     effect(() => {
       if (this.auth.isLoggedIn()) {
         this.abas.iniciar();
+        this.versao.iniciar();
       } else {
         this.abas.parar();
+        this.versao.parar();
         this.abaDispensada.set(false);
       }
     });
-  }
-
-  ngOnInit(): void {
-    this.versao.iniciar();
   }
 
   ngOnDestroy(): void {
