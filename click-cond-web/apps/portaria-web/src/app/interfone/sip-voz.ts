@@ -58,7 +58,12 @@ export class SipVoz {
     return this.carregando;
   }
 
-  async entrar(d: DadosEntrada, video: HTMLVideoElement | null, audio: HTMLAudioElement | null): Promise<SessaoVoz> {
+  async entrar(
+    d: DadosEntrada,
+    video: HTMLVideoElement | null,
+    audio: HTMLAudioElement | null,
+    opcoes: { videoSendrecv?: boolean } = {},
+  ): Promise<SessaoVoz> {
     // O JsSIP é CommonJS: no build de produção o chunk só tem `export default` (as exportações nomeadas
     // ficam undefined). Aceita os dois formatos.
     let mod: typeof import('jssip');
@@ -139,6 +144,11 @@ export class SipVoz {
     const anexarMidia = (pc: RTCPeerConnection | null | undefined) => {
       if (!pc || tratadas.has(pc)) return;
       tratadas.add(pc);
+      // Antes da oferta (o JsSIP emite 'peerconnection' antes do createOffer): um transceiver de vídeo
+      // sendrecv no lugar do recvonly do offerToReceiveVideo. O console não manda imagem (sem track).
+      if (opcoes.videoSendrecv && typeof pc.addTransceiver === 'function' && !pc.getTransceivers?.().some((t) => t.receiver?.track?.kind === 'video')) {
+        try { pc.addTransceiver('video', { direction: 'sendrecv' }); } catch { /* navegador sem suporte: fica o recvonly */ }
+      }
       pc.addEventListener('track', (ev: RTCTrackEvent) => {
         const stream = ev.streams[0] ?? new MediaStream([ev.track]);
         meus.add(stream);

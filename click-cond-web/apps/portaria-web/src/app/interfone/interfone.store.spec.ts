@@ -373,7 +373,7 @@ describe('InterfoneStore', () => {
     it('chama a API, entra na chamada por SIP e move para emChamada', async () => {
       await store.atender(41);
       expect(api.atender).toHaveBeenCalledWith(41);
-      expect(sip.entrar).toHaveBeenCalledWith(DADOS_ENTRADA, null, null);
+      expect(sip.entrar).toHaveBeenCalledWith(DADOS_ENTRADA, null, null, { videoSendrecv: false });
       expect(store.emChamada()).toMatchObject({ id: 41, tipo: 'facial_unidade' });
       expect(store.tocando()).toEqual([]);
       expect(toque.tocando).toBe(false);
@@ -387,7 +387,7 @@ describe('InterfoneStore', () => {
       const audio = document.createElement('audio');
       store.registrarMidia(video, audio);
       await store.atender(41);
-      expect(sip.entrar).toHaveBeenCalledWith(DADOS_ENTRADA, video, audio);
+      expect(sip.entrar).toHaveBeenCalledWith(DADOS_ENTRADA, video, audio, { videoSendrecv: false });
     });
 
     it('409 ja_atendida: some da lista e avisa', async () => {
@@ -566,7 +566,7 @@ describe('InterfoneStore', () => {
     it('pede a entrada à API e disca', async () => {
       await store.ligar(10, 'Bloco A · Apto 101');
       expect(api.ligar).toHaveBeenCalledWith(10);
-      expect(sip.entrar).toHaveBeenCalledWith({ ...DADOS_ENTRADA, id: 60 }, null, null);
+      expect(sip.entrar).toHaveBeenCalledWith({ ...DADOS_ENTRADA, id: 60 }, null, null, { videoSendrecv: false });
       expect(store.emChamada()).toMatchObject({ id: 60, tipo: 'portaria_unidade', unidade: 'Bloco A · Apto 101' });
       expect(store.estado()).toBe('conectando');
     });
@@ -597,7 +597,7 @@ describe('InterfoneStore', () => {
     it('pede a entrada à API e disca; o painel mostra o facial como saindo, com portão', async () => {
       await store.ligarFacial(12, 'Facial principal');
       expect(api.ligarFacial).toHaveBeenCalledWith(12);
-      expect(sip.entrar).toHaveBeenCalledWith({ ...DADOS_ENTRADA, id: 82 }, null, null);
+      expect(sip.entrar).toHaveBeenCalledWith({ ...DADOS_ENTRADA, id: 82 }, null, null, { videoSendrecv: true });
       expect(store.emChamada()).toMatchObject({
         id: 82,
         tipo: 'portaria_facial',

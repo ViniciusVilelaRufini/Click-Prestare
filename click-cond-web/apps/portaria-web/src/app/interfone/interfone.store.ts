@@ -691,7 +691,9 @@ export class InterfoneStore {
   private async conectar(d: DadosEntrada, chamada: ChamadaConsole, aoFalhar: () => void): Promise<void> {
     let sessao: SessaoVoz;
     try {
-      sessao = await this.sip.entrar(d, this.video, this.audio);
+      // Facial chamado pelo console (Dahua VTO): o vídeo vai como sendrecv — com recvonly o re-INVITE da
+      // central ao facial sai recvonly e o VTO responde sem vídeo (bancada 30/11, tela preta).
+      sessao = await this.sip.entrar(d, this.video, this.audio, { videoSendrecv: chamada.tipo === 'portaria_facial' });
     } catch (e) {
       // Encerrou (ou saiu do console) enquanto conectava: a falha que chega depois não é erro para mostrar.
       const atual = this.emChamada()?.id === chamada.id;
