@@ -38,8 +38,11 @@ const MAX_CONVERSA_S = 180;
 /** A partir desta largura o painel vira coluna ao lado do conteúdo; abaixo, faixa recolhível embaixo. */
 export const LARGURA_COLUNA_PX = 1100;
 const CONSULTA_COLUNA = `(min-width: ${LARGURA_COLUNA_PX}px)`;
+/** Largura da coluna; publicada em `--chamada-coluna` no <html> enquanto ela aparece. */
+const LARGURA_COLUNA_PAINEL_PX = 380;
+const VAR_COLUNA = '--chamada-coluna';
 
-const CLASSES_COLUNA = 'w-[380px] shrink-0 h-screen overflow-y-auto border-l border-[var(--line-100)] bg-[var(--bg-100)] p-3';
+const CLASSES_COLUNA = 'relative z-[200] w-[380px] shrink-0 h-screen overflow-y-auto border-l border-[var(--line-100)] bg-[var(--bg-100)] p-3';
 const CLASSES_FAIXA =
   'fixed inset-x-0 bottom-0 z-[200] max-h-[75dvh] overflow-y-auto border-t border-[var(--line-100)] bg-[var(--bg-100)] p-3';
 
@@ -59,7 +62,8 @@ const CLASSES_FAIXA =
   template: `
     <!-- Sempre no DOM (fora do painel que some): o leitor de tela anuncia a chamada nova. -->
     <p class="sr-only" aria-live="assertive" data-teste="anuncio-interfone">{{ anuncio() }}</p>
-    <!-- z-[200] na faixa: acima das gavetas e modais das telas (z 50–150), abaixo do confirmar (9998) e dos avisos (10000). -->
+    <!-- z-[200] (coluna e faixa): acima das gavetas, scrims e modais das telas (z 50–150), abaixo do confirmar (9998)
+         e dos avisos (10000). Só aparece com chamada tocando, em andamento ou o cadastro de uma que acabou. -->
     <div
       class="flex flex-col gap-2 overscroll-contain"
       [class]="classesModo()"
@@ -73,6 +77,8 @@ const CLASSES_FAIXA =
             type="button"
             class="ps-btn ps-btn-sec !py-1 !px-3 text-xs"
             [attr.aria-expanded]="!recolhida()"
+            [attr.aria-label]="recolhida() ? 'Expandir chamada' : 'Recolher chamada'"
+            aria-controls="painel-interfone-chamada"
             (click)="alternarRecolhido()"
           >{{ recolhida() ? 'Expandir' : 'Recolher' }}</button>
         </div>
@@ -94,7 +100,7 @@ const CLASSES_FAIXA =
         </div>
       }
 
-      <section class="ps-panel" [class.hidden]="!store.emChamada() || recolhida()" aria-label="Chamada em andamento">
+      <section id="painel-interfone-chamada" class="ps-panel" [class.hidden]="!store.emChamada() || recolhida()" aria-label="Chamada em andamento">
         @if (!recolhida() && store.emChamada(); as c) {
           <div class="px-4 pt-4 pb-3">
             <p class="ps-label flex items-center gap-2">
@@ -140,18 +146,6 @@ const CLASSES_FAIXA =
 
       @if (store.ativo() && !recolhida()) {
         <div data-painel-interfone class="contents">
-          @if (store.semChamadas(); as motivo) {
-            <div role="alert" class="ps-panel flex items-start gap-2.5 px-4 py-3">
-              <span class="ps-dot ps-dot-danger mt-1.5"></span>
-              <p class="text-sm text-[var(--ink-muted)]">{{ motivo }}</p>
-            </div>
-          }
-
-          @if (store.somBloqueado()) {
-            <!-- Autoplay: o navegador só deixa tocar depois de um clique na página. -->
-            <button type="button" class="ps-panel flex w-full items-center gap-2.5 px-4 py-3 text-left text-sm" (click)="store.ativarSom()"><span class="ps-dot ps-dot-warn ps-dot-pulse"></span>Clique para ativar o som do interfone</button>
-          }
-
           @for (c of store.tocando(); track c.id) {
             <section class="ps-panel" [attr.aria-label]="'Chamada do interfone: ' + unidadeDe(c)">
               <div class="flex items-start gap-3 px-4 pt-4 pb-3">
@@ -183,19 +177,42 @@ const CLASSES_FAIXA =
         </div>
       }
 
-      <!-- Avisos e erros ficam visíveis mesmo com a faixa recolhida (ex.: o portão não abriu). -->
-      @if (store.aviso() || store.erro()) {
-        <div role="status" class="ps-panel flex items-start gap-2.5 px-4 py-3">
-          <span class="ps-dot mt-1.5" [class.ps-dot-danger]="!!store.erro() && !store.aviso()" [class.ps-dot-ink]="!!store.aviso()"></span>
-          <p class="text-sm flex-1">{{ store.aviso() ?? store.erro() }}</p>
-          <button type="button" class="ps-ibtn -mr-2 -mt-1" aria-label="Fechar aviso" (click)="fecharAviso()">
-            <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 18L18 6M6 6l12 12"/></svg>
-          </button>
-        </div>
-      }
-
       <audio #audio autoplay class="hidden"></audio>
     </div>
+
+    <!--
+      Avisos soltos (som bloqueado, central/microfone, aviso e erro): pequenos, fixos no topo à direita, nos dois modos.
+      Não abrem nem reservam a coluna; com ela aberta ficam à esquerda dela. Abaixo de 900 px começam sob a barra do topo (não cobrem o menu).
+    -->
+    @if (store.ativo() && temAvisoSolto()) {
+      <div
+        class="fixed top-[64px] min-[900px]:top-3 right-4 left-4 min-[900px]:left-auto min-[900px]:w-[340px] z-[200] flex flex-col gap-2 pointer-events-none"
+        [style.right.px]="colunaAberta() ? 396 : null"
+        data-teste="avisos-interfone"
+      >
+        @if (store.semChamadas(); as motivo) {
+          <div role="alert" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3">
+            <span class="ps-dot ps-dot-danger mt-1.5"></span>
+            <p class="text-sm text-[var(--ink-muted)]">{{ motivo }}</p>
+          </div>
+        }
+
+        @if (store.somBloqueado()) {
+          <!-- Autoplay: o navegador só deixa tocar depois de um clique na página. -->
+          <button type="button" class="ps-panel pointer-events-auto flex w-full items-center gap-2.5 px-4 py-3 text-left text-sm" (click)="store.ativarSom()"><span class="ps-dot ps-dot-warn ps-dot-pulse"></span>Clique para ativar o som do interfone</button>
+        }
+
+        @if (store.aviso() || store.erro()) {
+          <div role="status" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3">
+            <span class="ps-dot mt-1.5" [class.ps-dot-danger]="!!store.erro() && !store.aviso()" [class.ps-dot-ink]="!!store.aviso()"></span>
+            <p class="text-sm flex-1">{{ store.aviso() ?? store.erro() }}</p>
+            <button type="button" class="ps-ibtn -mr-2 -mt-1" aria-label="Fechar aviso" (click)="fecharAviso()">
+              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+        }
+      </div>
+    }
   `,
 })
 export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy {
@@ -227,12 +244,16 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
       this.store.ativo() &&
       (this.store.tocando().length > 0 ||
         !!this.store.emChamada() ||
-        !!this.store.cadastro() ||
-        !!this.store.semChamadas() ||
-        this.store.somBloqueado() ||
-        !!this.store.aviso() ||
-        !!this.store.erro()),
+        !!this.store.cadastro()),
   );
+
+  /** Avisos que não abrem a coluna: ficam soltos no topo à direita. */
+  readonly temAvisoSolto = computed(
+    () => !!this.store.semChamadas() || this.store.somBloqueado() || !!this.store.aviso() || !!this.store.erro(),
+  );
+
+  /** A coluna está ocupando os 380 px (as gavetas `.ps-drawer` abrem ao lado dela por `--chamada-coluna`). */
+  readonly colunaAberta = computed(() => this.modo() === 'coluna' && this.visivel());
 
   /** Anúncio para o leitor de tela: muda quando entra chamada nova tocando. */
   readonly anuncio = computed(() => {
@@ -264,6 +285,10 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
 
   constructor() {
     this.consulta?.addEventListener('change', this.aoVirar);
+    effect(() => {
+      const largura = this.colunaAberta() ? `${LARGURA_COLUNA_PAINEL_PX}px` : '0px';
+      document.documentElement.style.setProperty(VAR_COLUNA, largura);
+    });
     // A próxima ligação começa expandida.
     effect(() => {
       if (!this.store.emChamada()) untracked(() => this.recolhido.set(false));
@@ -312,6 +337,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
   ngOnDestroy(): void {
     if (this.relogio) clearInterval(this.relogio);
     this.consulta?.removeEventListener('change', this.aoVirar);
+    document.documentElement.style.removeProperty(VAR_COLUNA);
     this.store.registrarMidia(null, null);
     this.store.parar();
   }

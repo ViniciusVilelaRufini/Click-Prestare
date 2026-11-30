@@ -337,4 +337,76 @@ describe('PainelChamadaComponent', () => {
       expect(anuncio.textContent).toContain('Interfone tocando');
     });
   });
+
+  describe('avisos soltos e espaço da coluna', () => {
+    afterEach(() => document.documentElement.style.removeProperty('--chamada-coluna'));
+
+    it('só som bloqueado (>= 1100 px): coluna escondida e aviso pequeno fixo no topo à direita', async () => {
+      const { fixture, painel, botao } = render(undefined, 1440);
+      const toque = TestBed.inject(ToqueInterfone) as unknown as ToqueFalso;
+      toque.bloqueado.set(true);
+      await fixture.whenStable();
+      expect(painel().classList).toContain('hidden');
+      const avisos = fixture.nativeElement.querySelector('[data-teste="avisos-interfone"]') as HTMLElement;
+      expect(avisos.classList).toContain('fixed');
+      expect(avisos.classList).toContain('z-[200]');
+      expect(avisos.classList).toContain('right-4');
+      expect(painel().contains(avisos)).toBe(false);
+      expect(avisos.contains(botao('CLIQUE PARA ATIVAR O SOM DO INTERFONE'))).toBe(true);
+      expect(document.documentElement.style.getPropertyValue('--chamada-coluna')).toBe('0px');
+    });
+
+    it('só central desconectada / microfone negado: não abre a coluna, aviso fica solto', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      store.microfoneNegado.set(true);
+      await fixture.whenStable();
+      expect(painel().classList).toContain('hidden');
+      const avisos = el.querySelector('[data-teste="avisos-interfone"]') as HTMLElement;
+      expect(avisos.textContent).toContain('Você não vai receber chamadas do interfone');
+    });
+
+    it('só erro (ex.: falhou ligar): não abre a coluna', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      store.erro.set('Não foi possível ligar para a unidade.');
+      await fixture.whenStable();
+      expect(painel().classList).toContain('hidden');
+      expect((el.querySelector('[data-teste="avisos-interfone"]') as HTMLElement).textContent).toContain('Não foi possível ligar');
+    });
+
+    it('coluna: relative z-[200] e --chamada-coluna = 380px só enquanto aparece; limpa ao destruir', async () => {
+      const { fixture, painel } = render(undefined, 1440);
+      const raiz = document.documentElement.style;
+      await fixture.whenStable();
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('0px');
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(painel().classList).toContain('relative');
+      expect(painel().classList).toContain('z-[200]');
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('380px');
+      store.erro.set('Falhou.');
+      await fixture.whenStable();
+      const avisos = fixture.nativeElement.querySelector('[data-teste="avisos-interfone"]') as HTMLElement;
+      expect(avisos.style.right).toBe('396px'); // à esquerda da coluna, não por cima dela
+      tela.virar(1024);
+      await fixture.whenStable();
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('0px');
+      tela.virar(1440);
+      await fixture.whenStable();
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('380px');
+      fixture.destroy();
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('');
+    });
+
+    it('alça da faixa tem aria-label e aria-controls', async () => {
+      const { fixture, botao, painel } = render(undefined, 1024);
+      await emConversa(fixture);
+      const alca = botao('RECOLHER')!;
+      expect(alca.getAttribute('aria-label')).toBe('Recolher chamada');
+      const alvo = alca.getAttribute('aria-controls')!;
+      expect(painel().querySelector('#' + alvo)).not.toBeNull();
+      alca.click();
+      await fixture.whenStable();
+      expect(botao('EXPANDIR')!.getAttribute('aria-label')).toBe('Expandir chamada');
+    });
+  });
 });

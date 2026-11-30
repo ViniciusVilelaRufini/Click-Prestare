@@ -644,7 +644,8 @@ html.light {
   .ps-drawer {
     position: fixed;
     top: 0;
-    right: 0;
+    /* Abre ao lado da coluna da chamada do interfone (o painel publica a largura dela no <html>). */
+    right: var(--chamada-coluna, 0px);
     bottom: 0;
     width: min(440px, 100%);
     background: var(--bg-100);
