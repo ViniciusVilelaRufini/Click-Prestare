@@ -37,6 +37,15 @@ describe('métricas EMF do voz', () => {
     expect(emf).toMatchObject({ VozChamadasAtivas: 0, VozSessoesIa: 0, VozEscutas: 10_000, VozAriConectada: 0, VozIaLotada: 2 });
   });
 
+  it('batimento com cert_dias: VozCertificadoDias (alarme < 20); sem o campo, a métrica não sai', () => {
+    const com = emfBatimentoVoz({ ativas: 0, cert_dias: 19 }, 1);
+    expect(com).toMatchObject({ VozCertificadoDias: 19 });
+    expect(com._aws.CloudWatchMetrics[0].Metrics.map((m: any) => m.Name)).toContain('VozCertificadoDias');
+    const sem = emfBatimentoVoz({ ativas: 0 }, 1);
+    expect(sem).not.toHaveProperty('VozCertificadoDias');
+    expect(sem._aws.CloudWatchMetrics[0].Metrics.map((m: any) => m.Name)).not.toContain('VozCertificadoDias');
+  });
+
   it('fim de escuta: erro e lotada viram métrica; fim normal não', () => {
     expect(emfEscutaFim('erro', 5, 9)).toMatchObject({ EscutaFimErro: 1, chamada: 9 });
     expect(emfEscutaFim('lotada', 5, 9)).toMatchObject({ EscutaLotada: 1 });

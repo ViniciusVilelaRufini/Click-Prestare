@@ -16,7 +16,7 @@ import { criarAgente } from './ia/agente.js';
 import { criarEscuta } from './escuta/escuta.js';
 import { criarTranscritor, criarClienteTranscribe } from './escuta/transcribe.js';
 import { drenarEsair, instalarRedeDeSeguranca, montarSaude } from './ciclo-de-vida.js';
-import { criarBatimento } from './batimento.js';
+import { criarBatimento, diasDoCertificado } from './batimento.js';
 
 const CONTA = /^(fac|mon)-\d{1,10}$/;
 const log = console;
@@ -173,8 +173,8 @@ async function informarRegistros() {
 setInterval(informarRegistros, 60_000).unref();
 setTimeout(informarRegistros, 15_000).unref();
 
-// Batimento por minuto (ativas, sessões de IA, escutas, ARI, IA lotada, escuta com erro) → API → EMF.
-criarBatimento({ api, servico: () => servico, ari: () => ariConectada, log }).iniciar(60_000);
+// Batimento por minuto (ativas, sessões de IA, escutas, ARI, IA lotada, escuta com erro, dias do certificado) → API → EMF.
+criarBatimento({ api, servico: () => servico, ari: () => ariConectada, certDias: () => diasDoCertificado(cfg.certDir), log }).iniciar(60_000);
 
 let saindo = false;
 for (const sinal of ['SIGTERM', 'SIGINT']) {

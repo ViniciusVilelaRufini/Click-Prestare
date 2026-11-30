@@ -15,6 +15,8 @@ export interface BatimentoVoz {
   ia_lotada?: unknown;
   escuta_erro?: unknown;
   escuta_lotada?: unknown;
+  /** Dias até o certificado do voz vencer (certbot na EC2). */
+  cert_dias?: unknown;
 }
 
 /** Inteiro ≥ 0 com teto (corpo do voz é confiável, mas nunca NaN/negativo numa métrica). */
@@ -48,6 +50,7 @@ export function emfBatimentoVoz(b: BatimentoVoz, agora: number) {
     VozIaLotada: contagem(b?.ia_lotada),
     VozEscutaErro: contagem(b?.escuta_erro),
     VozEscutaLotada: contagem(b?.escuta_lotada),
+    ...(typeof b?.cert_dias === 'number' && Number.isFinite(b.cert_dias) ? { VozCertificadoDias: Math.max(-1000, Math.min(1000, Math.floor(b.cert_dias))) } : {}),
   };
   return emf(agora, Object.keys(valores), [[]], valores);
 }

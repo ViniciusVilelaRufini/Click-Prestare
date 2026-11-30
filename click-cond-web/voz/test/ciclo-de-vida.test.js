@@ -216,3 +216,15 @@ test('config: VOZ_DRENAR_MAX_S (padrão 180 s)', async () => {
   assert.equal(lerConfig({ ...base, VOZ_DRENAR_MAX_S: '60' }).drenarMaxS, 60);
   assert.equal(lerConfig({ ...base, VOZ_DRENAR_MAX_S: 'x' }).drenarMaxS, 180);
 });
+
+test('batimento leva os dias que faltam do certificado (alarme < 20 dias); sem certificado, null', async () => {
+  const { diasDoCertificado } = await import('../src/batimento.js');
+  const enviados = [];
+  const servico = { ativas: () => 0, ativasIa: () => 0, ativasEscuta: () => 0, drenando: () => false, lerContadores: () => ({}) };
+  const b = criarBatimento({ api: { batimento: async (d) => enviados.push(d) }, servico: () => servico, ari: () => true, certDias: () => 42, log: silencio });
+  await b.enviar();
+  assert.equal(enviados[0].cert_dias, 42);
+  assert.equal(diasDoCertificado('/nao/existe'), null);
+  const agora = Date.parse('2026-11-30T00:00:00Z');
+  assert.equal(diasDoCertificado(null, { validTo: 'Dec 20 00:00:00 2026 GMT', agora }), 20);
+});

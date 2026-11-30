@@ -2,9 +2,28 @@
 // métricas EMF (CloudWatch, Prestare/Interfone): o alarme de "dados ausentes" do VozBatimento pega o
 // voz parado OU sem caminho até a API; IA lotada e escuta com erro saem como contadores.
 
-const ZERADOS = { iaLotada: 0, escutaErro: 0, escutaLotada: 0 };
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { X509Certificate } from 'node:crypto';
 
-export function criarBatimento({ api, servico, ari, log = console }) {
+const ZERADOS = { iaLotada: 0, escutaErro: 0, escutaLotada: 0 };
+const DIA_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Dias que faltam para o certificado do controle vencer (fullchain.pem em certDir); null se não leu.
+ * `teste` (só testes): { validTo, agora } no lugar do arquivo.
+ */
+export function diasDoCertificado(certDir, teste = null) {
+  try {
+    const validTo = teste?.validTo ?? new X509Certificate(readFileSync(path.join(certDir, 'fullchain.pem'))).validTo;
+    const agora = teste?.agora ?? Date.now();
+    return Math.floor((Date.parse(validTo) - agora) / DIA_MS);
+  } catch {
+    return null;
+  }
+}
+
+export function criarBatimento({ api, servico, ari, certDias = () => null, log = console }) {
   // Contadores de envios que falharam: somam no próximo (nada se perde numa queda da API).
   let pendentes = { ...ZERADOS };
 
@@ -22,6 +41,10 @@ export function criarBatimento({ api, servico, ari, log = console }) {
       ia_lotada: total.iaLotada,
       escuta_erro: total.escutaErro,
       escuta_lotada: total.escutaLotada,
+      ...(() => {
+        const d = certDias();
+        return Number.isFinite(d) ? { cert_dias: d } : {};
+      })(),
     };
     try {
       await api.batimento(dados);
