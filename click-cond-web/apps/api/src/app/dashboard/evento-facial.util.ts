@@ -144,9 +144,11 @@ type ChamadaAberta = { id: number; id_facial: number | null; porta_aberta_em: Da
  * depois do evento, a mais próxima. Null se nenhuma.
  */
 export function chamadaDaAberturaDireta<C extends ChamadaAberta>(
-  evento: { id_device: number; timestamp: Date },
+  evento: { id_device: number; timestamp: Date; id_chamada?: number | null },
   chamadas: C[],
 ): C | null {
+  // Com `id_chamada` na coluna o vínculo é exato: a janela de tempo só serve às linhas antigas.
+  if (evento.id_chamada != null) return null;
   const t = evento.timestamp.getTime();
   let melhor: C | null = null;
   let menor = Infinity;
