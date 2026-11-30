@@ -103,6 +103,20 @@ describe('Guarita — eventos', () => {
     expect(db.linhas('acessos_Facial')[0]).toMatchObject({ origem: 'guarita', id_morador: 50, tipo_pessoa: 'morador', id_pessoa: 50 });
   });
 
+  it('P2003 no id_morador (morador apagado no meio): regrava o evento só com a origem', async () => {
+    const { db, agente, device } = montar();
+    const criar = db.acessos_Facial.create.bind(db.acessos_Facial);
+    const spy = jest.spyOn(db.acessos_Facial, 'create').mockImplementationOnce(async () => {
+      throw Object.assign(new Error('fk'), { code: 'P2003', meta: { field_name: 'fk_acfac_morador' } });
+    });
+    spy.mockImplementation(criar as any);
+    await agente.registrarEventos(device, lote([evt({ receptor: '11', f0: '10' })]));
+    const linhas = db.linhas('acessos_Facial');
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0]).toMatchObject({ origem: 'guarita', tipo_pessoa: 'morador', id_pessoa: 50 });
+    expect(linhas[0].id_morador ?? null).toBeNull();
+  });
+
   it('tag não identificada grava origem guarita sem id_morador', async () => {
     const { db, agente, device } = montar();
     await agente.registrarEventos(device, lote([evt({ rf: '0000009', receptor: '13', unid: '09 17', bloco: '00' })]));
