@@ -1018,6 +1018,21 @@ void main() {
       await encerrar(tester);
     });
 
+    testWidgets('cadastro achado bloqueado: o deslizar não diz "liberar <nome>" (texto neutro)', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': true},
+        },
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Deslize para liberar Érica'), findsNothing);
+      expect(find.text('Deslize para abrir e cadastrar'), findsOneWidget);
+      await encerrar(tester);
+    });
+
     testWidgets('cadastro achado depois de o morador digitar: vale o nome do cadastro (o campo sai)', (tester) async {
       visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
       await abrir(tester);

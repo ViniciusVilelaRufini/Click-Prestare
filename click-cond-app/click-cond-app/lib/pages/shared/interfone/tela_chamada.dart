@@ -809,7 +809,9 @@ class TelaChamadaState extends State<TelaChamada> {
     final sugestao = _sugestaoAtiva ? _estado?.sugestao : null;
     final entrega = sugestao != null && _modoEntrega;
     final nomeDoCadastro = sugestao == null || entrega ? null : nomeDoCadastroAchado(sugestao);
-    final liberar = nomeDoCadastro == null ? null : primeiroNome(nomeDoCadastro);
+    // Cadastro bloqueado: texto neutro no deslizar (a API recusa de todo jeito).
+    final bloqueado = sugestao?.cadastro?.bloqueado == true;
+    final liberar = nomeDoCadastro == null || bloqueado ? null : primeiroNome(nomeDoCadastro);
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _sessao?.encerrar();
