@@ -293,7 +293,11 @@ formulário manual funciona com a escuta desligada, recusada ou caída.
 1. O porteiro (`papel: portaria`) atende um `facial_unidade` ou
    `facial_portaria`: a ponte da chamada fica com os 2 canais de sempre (facial
    + console) e a máquina (`src/chamada.js`) emite `iniciar_escuta` logo depois
-   do evento `atendida`. Morador, monitor, central e a IA nunca têm escuta.
+   do evento `atendida`. Também o morador (`papel: morador`) que atende no app
+   um `facial_unidade` (30/11): a tela da chamada dele mostra o nome/CPF ouvidos
+   para "abrir e cadastrar"; a API só aceita (`escuta/inicio` → `ok: true`) onde
+   a IA está liberada. Monitor, central, o morador chamado pela IA e a IA na
+   ponte nunca têm escuta.
 2. O serviço (`src/servico.js`) espera o `atendida` chegar à API e chama
    `POST /interno/interfone/chamadas/:id/escuta/inicio`; só com `ok: true` a
    escuta (`src/escuta/escuta.js`) cria o snoop (`spy: in`) do facial e o

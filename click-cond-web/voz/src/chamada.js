@@ -143,9 +143,12 @@ export function criarChamada({
       { acao: 'desligar_monitores' },
       { acao: 'evento', evento: 'atendida', papel, uid },
     );
-    // Escuta do porteiro (a IA transcreve a voz do visitante): só o porteiro num facial. Nunca com a
-    // central, o morador, o monitor ou a IA na ponte.
-    if (papel === 'portaria' && facialNoTerminal) acoes.push({ acao: 'iniciar_escuta' });
+    // Escuta (a IA transcreve a voz do visitante): o porteiro num facial e o morador que atende no app
+    // um facial_unidade (a tela da chamada dele mostra o nome/CPF ouvidos). Nunca com a central, o
+    // monitor ou a IA na ponte (o morador chamado pela IA entra por entrouNaIa, sem escuta).
+    if ((papel === 'portaria' && facialNoTerminal) || (papel === 'morador' && tipo === 'facial_unidade')) {
+      acoes.push({ acao: 'iniciar_escuta' });
+    }
     acoes.push(
       { acao: 'agendar', nome: 'aviso', s: maxConversaS - avisoAntesS },
       { acao: 'agendar', nome: 'fim', s: maxConversaS },

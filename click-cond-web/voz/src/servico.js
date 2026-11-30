@@ -14,8 +14,9 @@
 // o som de indisponível. Nada abre portão a partir da IA: o DTMF de abrir só
 // chega pelo controle (Autorizar do morador no pedido do portão).
 //
-// Escuta do porteiro (src/escuta/escuta.js): quando o porteiro atende um facial, uma escuta isolada
-// (snoop + externalMedia numa ponte própria) transcreve a voz do visitante para o painel. Desligada
+// Escuta (src/escuta/escuta.js): quando o porteiro atende um facial (ou o morador atende no app um
+// facial_unidade), uma escuta isolada
+// (snoop + externalMedia numa ponte própria) transcreve a voz do visitante para o painel/app. Desligada
 // sem `escuta.ativa` (VOZ_ESCUTA_ATIVA), limitada a `escuta.max` (VOZ_ESCUTA_MAX); termina com a
 // chamada ou pelo controle (escuta-parar). Falhar nunca derruba a chamada.
 import { randomUUID } from 'node:crypto';

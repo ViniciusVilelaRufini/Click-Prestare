@@ -500,6 +500,29 @@ test('porteiro atende facial: a ponte da chamada fica com 2 canais e a escuta in
   assert.equal(m.servico.ativas(), 1);
 });
 
+test('morador atende facial_unidade no app: ponte com 2 canais e a escuta (snoop do facial) inicia depois do atendida', async () => {
+  const api = apiFalsa({
+    async escutaInicio(id) { api.chamadas.push(['escutaInicio', id]); return { ok: true }; },
+    async escutaTrecho(id, t) { api.chamadas.push(['escutaTrecho', id, t]); },
+    async escutaFim(id, m) { api.chamadas.push(['escutaFim', id, m]); },
+  });
+  const escuta = escutaFalsa({ api });
+  const m = montar({ api, escuta });
+  m.ari.iniciar('fac1', ['facial', 'fac-12', '106']);
+  await m.servico.ocioso();
+  m.ari.iniciar('app1', ['entrar', token({ cid: 77, papel: 'morador', uid: 42 })]);
+  await m.servico.ocioso();
+  assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'app1']]]);
+  assert.deepEqual(escuta.iniciadas, [{ idChamada: 77, canalOrigem: 'fac1' }]);
+  assert.deepEqual(escuta.eventosAntesDoInicio, [['atendida']]);
+  assert.equal(m.servico.ativasEscuta(), 1);
+  // A chamada termina: a escuta para com 'chamada' e a vaga volta.
+  m.ari.fim('fac1');
+  await m.servico.ocioso();
+  assert.deepEqual(escuta.paradas, ['chamada']);
+  assert.equal(m.servico.ativasEscuta(), 0);
+});
+
 test('VOZ_ESCUTA_ATIVA desligada: nenhuma escuta e nenhuma chamada à API de escuta', async () => {
   for (const conf of [escutaFalsa({ ativa: false }), null]) {
     const api = apiPortaria();

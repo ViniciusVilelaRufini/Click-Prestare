@@ -40,6 +40,7 @@ test('primeiro que entra leva: atende a origem, faz a ponte e avisa a API', () =
     { acao: 'cancelar_toques' },
     { acao: 'desligar_monitores' },
     { acao: 'evento', evento: 'atendida', papel: 'morador', uid: 42 },
+    { acao: 'iniciar_escuta' },
     { acao: 'agendar', nome: 'aviso', s: 150 },
     { acao: 'agendar', nome: 'fim', s: 180 },
   ]);
@@ -599,11 +600,24 @@ test('porteiro entra num facial: iniciar_escuta logo depois do evento atendida',
   assert.ok(depoisDoAtendida(p.entrou({ papel: 'portaria', uid: 8, canal: 'por1' })));
 });
 
-test('sem escuta para morador, monitor, central e para chamadas sem facial', () => {
+test('morador atende um facial_unidade no app: iniciar_escuta logo depois do evento atendida (ponte com 2 canais)', () => {
   const { c } = facial();
   c.iniciar();
-  assert.ok(!nomes(c.entrou({ papel: 'morador', uid: 42, canal: 'app1' })).includes('iniciar_escuta'));
+  const acoes = c.entrou({ papel: 'morador', uid: 42, canal: 'app1' });
+  assert.ok(depoisDoAtendida(acoes), nomes(acoes).join(','));
+  assert.deepEqual(acoes.find((a) => a.acao === 'ponte'), { acao: 'ponte', canais: ['fac', 'app1'] });
+  assert.equal(nomes(acoes).filter((n) => n === 'iniciar_escuta').length, 1);
+});
 
+test('morador numa ligação do console para a unidade (portaria_unidade): sem escuta', () => {
+  const u = criarChamada({ id: 2, tipo: 'portaria_unidade', toqueS: 45, canalOrigem: 'web', relogio: relogioFalso() });
+  u.iniciar();
+  const acoes = u.entrou({ papel: 'morador', uid: 42, canal: 'app1' });
+  assert.ok(nomes(acoes).includes('ponte'));
+  assert.ok(!nomes(acoes).includes('iniciar_escuta'));
+});
+
+test('sem escuta para monitor, central e para chamadas sem facial', () => {
   const m = facial().c;
   m.iniciar();
   assert.ok(!nomes(m.monitorAtendeu('mon-5', 'mon1')).includes('iniciar_escuta'));
