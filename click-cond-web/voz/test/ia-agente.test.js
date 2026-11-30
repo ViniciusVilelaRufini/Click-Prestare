@@ -1585,3 +1585,77 @@ test('avisar_morador: motivo "visitante estrangeiro" força consentimento_rosto=
   for (const p of pedidos.slice(0, 4)) { assert.equal(p.consentimento_rosto, false); assert.equal('maior_idade' in p, false); }
   assert.equal(pedidos[4].consentimento_rosto, true);
 });
+
+// ------------------------------------------------------------------ visitante estrangeiro (trava no código)
+const INSTRUCAO_ESTRANGEIRO = 'Visitante estrangeiro';
+const falarEstrangeiro = (t) => {
+  t.motor.falarUsuario('and good evening i am here to visit');
+  t.motor.falarUsuario('my friend in block a apartment one oh six');
+};
+
+test('estrangeiro: ao detectar, injeta UMA instrução de sistema imperativa', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  t.motor.falarUsuario('my name is john miller');
+  await t.tempo.avancar(100);
+  const n = sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length;
+  assert.equal(n, 1);
+  const txt = sistemas(t).find((x) => x.includes(INSTRUCAO_ESTRANGEIRO));
+  assert.match(txt, /avisar_morador/);
+  assert.match(txt, /sem pedir consentimento/i);
+});
+
+test('estrangeiro: português não dispara instrução', async () => {
+  const t = await conversando();
+  t.motor.falarUsuario('boa noite vim visitar meu amigo');
+  t.motor.falarUsuario('bloco a cento e seis');
+  await t.tempo.avancar(100);
+  assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 0);
+});
+
+test('estrangeiro: tirar_foto e esperados_hoje devolvem erro instrutivo e não chamam a API', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  const r = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r.erro, 'visitante_estrangeiro');
+  assert.match(r.orientacao, /avisar_morador/);
+  const r2 = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'John' });
+  assert.equal(r2.erro, 'visitante_estrangeiro');
+});
+
+test('estrangeiro: avisar_morador sai com motivo visitante estrangeiro e consentimento_rosto falso mesmo se o modelo mandar outro', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'John Miller', motivo: 'visita ao amigo', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  assert.deepEqual(t.api.de('iaPedido'), [['iaPedido', 42, { nome: 'John Miller', motivo: 'visitante estrangeiro', tipo: 'visita', consentimento_rosto: false }]]);
+});
+
+test('estrangeiro: encerrar com a unidade identificada e sem aviso avisa o morador antes (sem rosto) e encerra', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco A 106' });
+  falarEstrangeiro(t);
+  t.motor.falarUsuario('my name is john miller');
+  await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' });
+  assert.deepEqual(t.api.de('iaPedido'), [['iaPedido', 42, { nome: 'john miller', motivo: 'visitante estrangeiro', tipo: 'visita', consentimento_rosto: false }]]);
+});
+
+test('estrangeiro: fim por silêncio com a marca e sem aviso também avisa; sem unidade só encerra', async () => {
+  const a = await conversando();
+  await a.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco A 106' });
+  falarEstrangeiro(a);
+  await a.agente.encerrar('silencio');
+  assert.equal(a.api.de('iaPedido').length, 1);
+  assert.equal(a.api.de('iaPedido')[0][2].motivo, 'visitante estrangeiro');
+  const b = await conversando({ api: apiFalsa({ async iaContexto() { return { ...CONTEXTO, tipo: 'facial_visitante', unidade: null }; } }) });
+  falarEstrangeiro(b);
+  await b.agente.encerrar('silencio');
+  assert.equal(b.api.de('iaPedido').length, 0);
+});
+
+test('estrangeiro: com avisar_morador já feito, o fim não avisa de novo', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'John', motivo: 'visitante estrangeiro', tipo: 'visita', consentimento_rosto: false });
+  await t.agente.encerrar('silencio');
+  assert.equal(t.api.de('iaPedido').length, 1);
+});
