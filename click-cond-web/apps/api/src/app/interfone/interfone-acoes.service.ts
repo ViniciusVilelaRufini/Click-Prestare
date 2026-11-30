@@ -24,6 +24,7 @@ import { limparMotivo } from './fala-escutada';
 import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
+import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { iaAtende } from './ia-portao';
 import { nomeProprio, nomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
@@ -376,6 +377,7 @@ export class InterfoneAcoesService {
     @Optional() private readonly cadastro?: InterfoneCadastroService,
     @Optional() private readonly fotos?: InterfoneFotoService,
     @Optional() private readonly escuta?: InterfoneEscutaService,
+    @Optional() private readonly versoes?: InterfoneVersaoAtendeuService,
   ) {}
 
   // ─────────────────────────────────────────── atender / recusar / abrir
@@ -385,7 +387,7 @@ export class InterfoneAcoesService {
    * (`facial_unidade`, `facial_portaria` ou `unidade_portaria`). Porteiro do prédio e operador
    * disputam a mesma reserva: o primeiro vence e o outro recebe 409 `atendida_por_outro`.
    */
-  async atender(id: number, quem: Quem): Promise<DadosEntrada> {
+  async atender(id: number, quem: Quem, versaoApp?: unknown): Promise<DadosEntrada> {
     if (quem.papel === 'portaria') await this.assertModulo(quem.idCondominio);
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
@@ -419,6 +421,8 @@ export class InterfoneAcoesService {
       if (quem.papel === 'central' || dono.startsWith('central:')) throw atendidaPorOutro();
       throw conflito('ja_atendida', 'Já atendida em outro aparelho.');
     }
+    // R-versao: a versão do aparelho do morador que atendeu decide se a escuta liga para ele.
+    if (quem.papel === 'morador') await this.versoes?.gravar(c.id, quem.uid, versaoApp);
     if (quem.papel === 'central') {
       // Operador que pegou a chamada. Condicional: quem já entrou na mídia não é sobrescrito; se
       // outro papel entrar depois (a reserva venceu), o "atendida" do núcleo limpa o campo.

@@ -19,6 +19,12 @@ export const INTERFONE_VERSAO_PEDIDO = 2;
  */
 export const INTERFONE_VERSAO_CADASTRO = 3;
 /**
+ * R-versao (auditoria 30/11): versão do interfone no app que mostra a escuta do jeito novo (sugestão
+ * revelada só com o nome batendo, foto ao vivo, "Esperava uma entrega?"). A API só liga a escuta, a
+ * caça do rosto e a sugestão para o morador quando o aparelho que ATENDEU tem esta versão.
+ */
+export const INTERFONE_VERSAO_ESCUTA = 4;
+/**
  * Validade do VoIP push: o toque máximo no apartamento é 60 s. Depois disso o
  * APNs descarta em vez de entregar atrasado (todo VoIP push vira ligação no
  * CallKit, mesmo de chamada que já acabou).

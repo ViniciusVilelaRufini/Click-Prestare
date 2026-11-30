@@ -1,4 +1,5 @@
 import { InterfoneService, dadosToqueParaApp } from './interfone.service';
+import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { verificarTokenVoz } from './token-voz';
 import { criarBancoFalso } from './banco-falso.spec';
@@ -126,6 +127,24 @@ async function chamadaFacial(m: ReturnType<typeof montar>) {
 }
 
 describe('atender', () => {
+  it('R-versao: o morador que atende grava a versão do interfone do aparelho (ausente = 0); porteiro não grava', async () => {
+    const m = montar({ online: true });
+    const versoes = new InterfoneVersaoAtendeuService();
+    const acoes = new InterfoneAcoesService(
+      m.prisma, m.nucleo, m.push as any, m.voz as any, m.facial as any, m.auditoria as any, m.storage as any,
+      undefined, undefined, undefined, versoes,
+    );
+    acoes.agora = () => AGORA;
+    const id = await chamadaFacial(m);
+    await acoes.atender(id, ANA, 4);
+    await expect(versoes.daChamada(id, 7)).resolves.toBe(4);
+    const id2 = await chamadaFacial(m);
+    await acoes.atender(id2, ANA);
+    await expect(versoes.daChamada(id2, 7)).resolves.toBe(0);
+    await versoes.gravar(id2, 7, 'quatro');
+    await expect(versoes.daChamada(id2, 7)).resolves.toBe(0);
+  });
+
   it('morador da unidade recebe os dados de entrada com token de 120 s do papel morador', async () => {
     const m = montar();
     const id = await chamadaFacial(m);

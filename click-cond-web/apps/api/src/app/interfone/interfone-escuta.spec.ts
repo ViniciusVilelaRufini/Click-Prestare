@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common';
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneEscutaInternoController } from './interfone-escuta-interno.controller';
 import { escutaPermitida, InterfoneEscutaService, TRECHO_MAX } from './interfone-escuta.service';
+import { INTERFONE_VERSAO_ESCUTA } from './interfone-push.service';
 
 /**
  * Escuta da IA durante a chamada do porteiro (Task 5): o serviço de voz avisa início, trechos e fim; a API
@@ -291,9 +292,10 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     await s.inicio(9);
     await s.trecho(9, 'meu nome é érica, vim entregar um documento');
     expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica', motivo: 'entregar um documento', entrega: false, empresa: null });
+    // R-entrega: palavra solta não marca; empresa + palavra na mesma fala, sim.
     await s.trecho(9, 'é uma entrega');
-    expect(s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: null, motivo: 'entregar um documento' });
-    await s.trecho(9, 'do ifood');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ entrega: false, empresa: null, motivo: 'entregar um documento' });
+    await s.trecho(9, 'sou do ifood, tenho uma entrega');
     expect(s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: 'iFood' });
     await s.trecho(9, 'meu nome é érica vilela');
     expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', entrega: true, empresa: 'iFood' });
@@ -413,5 +415,65 @@ describe('InterfoneEscutaService — caça do rosto enquanto a escuta está liga
     const { s } = montar(doMorador());
     await expect(s.inicio(9)).resolves.toEqual({ ok: true });
     await expect(s.fim(9, 'tempo')).resolves.toEqual({ ok: true });
+  });
+});
+
+/**
+ * R-versao (auditoria 30/11): a escuta do morador (e com ela a caça do rosto e a sugestão) só liga
+ * quando o aparelho que atendeu tem a INTERFONE_VERSAO_ESCUTA (4). O porteiro não depende disso.
+ */
+describe('InterfoneEscutaService — versão do aparelho do morador que atendeu (R-versao)', () => {
+  const doMorador = () => ({ ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7 });
+
+  function comVersao(chamada: any, versao: number) {
+    const nucleo = { carregar: jest.fn(async (id: number) => (chamada.id === id ? chamada : null)) };
+    const rt = { emitirPorteiro: jest.fn(), emitirPortaria: jest.fn(), emitToCondominio: jest.fn(), emitirCentral: jest.fn() };
+    const fotos = { iniciarCacaDoRosto: jest.fn(), pararCacaDoRosto: jest.fn() };
+    const versoes = { daChamada: jest.fn(async () => versao) };
+    const s = new InterfoneEscutaService(nucleo as any, rt as any, fotos as any, versoes as any);
+    s.reconferirErroMs = 0;
+    return { s, fotos, versoes };
+  }
+
+  it('INTERFONE_VERSAO_ESCUTA é 4', () => {
+    expect(INTERFONE_VERSAO_ESCUTA).toBe(4);
+  });
+
+  it('aparelho com versão < 4 (ou sem versão): fora do escopo, sem caça do rosto nem sugestão guardada', async () => {
+    for (const v of [0, 3]) {
+      const m = comVersao(doMorador(), v);
+      await expect(m.s.inicio(9)).resolves.toEqual({ ok: false, motivo: 'fora_do_escopo' });
+      expect(m.versoes.daChamada).toHaveBeenCalledWith(9, 7);
+      expect(m.fotos.iniciarCacaDoRosto).not.toHaveBeenCalled();
+      await m.s.trecho(9, 'meu nome é érica, cpf 529.982.247-25');
+      expect(m.s.escutaDoMorador(9, 7)).toBeNull();
+    }
+  });
+
+  it('aparelho com versão ≥ 4: escuta liga como antes', async () => {
+    const m = comVersao(doMorador(), 4);
+    await expect(m.s.inicio(9)).resolves.toEqual({ ok: true });
+    expect(m.fotos.iniciarCacaDoRosto).toHaveBeenCalledWith(9);
+  });
+
+  it('porteiro: a versão do app não conta', async () => {
+    const m = comVersao(base(), 0);
+    await expect(m.s.inicio(9)).resolves.toEqual({ ok: true });
+    expect(m.versoes.daChamada).not.toHaveBeenCalled();
+  });
+});
+
+describe('InterfoneEscutaService — primeira sugestão confirmada fica (auditoria 30/11: ruído, duas vozes)', () => {
+  const doMorador = () => ({ ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7 });
+
+  it('nome ouvido em dois trechos fica; outra voz depois não troca; o CPF também', async () => {
+    const { s } = montar(doMorador());
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é érica vilela');
+    await s.trecho(9, 'meu nome é érica vilela\nmeu cpf é 529.982.247-25');
+    await s.trecho(9, 'meu cpf é 529.982.247-25\nsou o pedro souza');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
+    await s.trecho(9, 'sou o pedro souza\nmeu cpf é 111.444.777-35');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
   });
 });
