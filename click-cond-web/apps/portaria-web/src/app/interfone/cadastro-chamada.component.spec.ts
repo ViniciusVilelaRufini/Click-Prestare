@@ -412,6 +412,27 @@ describe('CadastroChamadaComponent', () => {
       expect(q('previa-foto')).toBeNull();
     });
 
+    it('revisão I4: CPF achado sem nome digitado (API manda nome vazio): pede o nome, sem dizer "outro nome"', async () => {
+      const { q, digitar, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of({ encontrada: true as const, nome: '', foto_url: null, bloqueado: false, nome_bate: false }));
+      await digitar('campo-cpf', '529.982.247-25');
+      await esperar(450);
+      await estavel();
+      const caixa = q('cadastro-encontrado')!;
+      expect(caixa.textContent).toContain('CPF já cadastrado — digite o nome para conferir');
+      expect(caixa.textContent).not.toContain('outro nome');
+    });
+
+    it('revisão I4: porteiro digita só o CPF e a API revela o cadastro: nome e foto aparecem e o nome é preenchido', async () => {
+      const { q, digitar, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of({ ...ACHADA, nome_bate: false }));
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      expect(q('cadastro-encontrado')!.textContent).toContain('Cadastro encontrado: Vinicius Vilela Rufini');
+      expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Vinicius Vilela Rufini');
+    });
+
     it('nome digitado pelo porteiro nunca é trocado; "Usar o nome do cadastro" troca com um clique', async () => {
       const { q, digitar, estavel } = await render();
       api.pessoaPeloCpf.mockReturnValue(of(ACHADA));

@@ -134,8 +134,10 @@ export function mascaraCpf(valor: string): string {
             <div class="flex flex-col gap-1.5 border border-[var(--line-200)] px-3 py-2" role="status" data-teste="cadastro-encontrado">
               @if (enc.nome) {
                 <p class="text-sm flex items-center gap-2"><span class="ps-dot ps-dot-ok"></span>Cadastro encontrado: {{ enc.nome }}</p>
-              } @else {
+              } @else if (nome().trim()) {
                 <p class="text-sm flex items-center gap-2"><span class="ps-dot ps-dot-warn"></span>CPF já cadastrado com outro nome — confira o documento</p>
+              } @else {
+                <p class="text-sm flex items-center gap-2"><span class="ps-dot ps-dot-warn"></span>CPF já cadastrado — digite o nome para conferir</p>
               }
               @if (enc.foto_url) {
                 <p class="ps-cap">Já tem foto. Tirar outra é opcional: a nova entra no lugar da antiga.</p>
