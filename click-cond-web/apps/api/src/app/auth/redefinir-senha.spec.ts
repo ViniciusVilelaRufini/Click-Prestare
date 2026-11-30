@@ -200,6 +200,29 @@ describe('Recuperação de Senha Segura via Deep Link (F2)', () => {
       );
     });
 
+    it('funcionário e síndico: recusa senha fraca (8+ e não comum) sem gastar o link', async () => {
+      for (const papel of ['funcionario', 'sindico']) {
+        prisma.redefinicoes_Senha.updateMany.mockClear();
+        prisma.redefinicoes_Senha.findFirst.mockResolvedValue({ id: 7, papel, id_conta: 1 });
+        for (const fraca of ['abcdef', 'admin123', '1234567']) {
+          await expect(service.confirmarRedefinicaoSenha('tokenValido', fraca)).rejects.toThrow(
+            /pelo menos 8 caracteres/i,
+          );
+        }
+        // o link continua valendo: a recusa vem antes de marcá-lo como usado
+        expect(prisma.redefinicoes_Senha.updateMany).not.toHaveBeenCalled();
+      }
+    });
+
+    it('morador (só app) continua aceitando senha de 6 caracteres', async () => {
+      prisma.redefinicoes_Senha.findFirst.mockResolvedValue({ id: 7, papel: 'morador', id_conta: 1 });
+      prisma.redefinicoes_Senha.updateMany.mockResolvedValue({ count: 0 });
+      // chega até a conferência do token (inválido no mock), sem cair na regra de senha fraca
+      await expect(service.confirmarRedefinicaoSenha('tokenValido', 'abcdef')).rejects.toThrow(
+        /inválido ou expirado/i,
+      );
+    });
+
     it('rejeita token inválido ou não encontrado', async () => {
       prisma.redefinicoes_Senha.updateMany.mockResolvedValue({ count: 0 });
 

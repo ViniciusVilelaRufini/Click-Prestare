@@ -18,6 +18,7 @@ import { FacialService } from '../facial/facial.service';
 import { TenantAccessService, ehFuncionarioDoApp, type PermissaoFuncionario } from './tenant-access.service';
 import { MSG_CONTA_DE_OUTRO_CONDOMINIO, ehVinculoUnidadeRepetido, usuarioTemVinculoEmOutroCondominio, usuarioTemVinculoNoCondominio, usuariosComVinculoEmOutroCondominio } from '../common/vinculos-usuario.util';
 import { contaSoDaEquipeDoCondominio } from './conta-so-de-equipe.util';
+import { MSG_SENHA_FRACA, senhaFraca } from './senha-fraca.util';
 import { contaDoLoginNaEquipe, tirarContaDaEquipe } from './revogacao-conta-equipe.util';
 import { MSG_FUNCIONARIO_DESATIVADO, limparCacheLoginPortariaDesativado, loginPortariaDesativadoNoCondominio } from './login-portaria-desativado.util';
 import { ehLoginDoPrestador, nomeNormalizado } from '../prestadores/login-do-prestador.util';
@@ -3719,6 +3720,23 @@ export class MobileAuthService {
 
     const tokenHash = createHash('sha256').update(token.trim()).digest('hex');
     const now = new Date();
+
+    // Equipe e síndico (console): mesma regra da troca de senha (8+ e fora da lista de óbvias). Vem ANTES de gastar o
+    // link, para uma recusa por senha fraca não obrigar a pedir outro e-mail. Só lê quando a senha é fraca; o morador
+    // (só app) segue com o mínimo de 6.
+    if (senhaFraca(senhaLimpa)) {
+      const pendente = await this.prisma.redefinicoes_Senha.findFirst({
+        where: {
+          OR: [{ token_hash: tokenHash }, { reset_token_hash: tokenHash }],
+          usado_em: null,
+          expira_em: { gt: now },
+        },
+        select: { papel: true },
+      });
+      if (pendente && (pendente.papel === 'funcionario' || pendente.papel === 'sindico')) {
+        throw new BadRequestException(MSG_SENHA_FRACA);
+      }
+    }
 
     // 1. Atualização atômica suportando tanto o token de link web (token_hash) quanto o reset_token do código
     const updateResult = await this.prisma.redefinicoes_Senha.updateMany({
