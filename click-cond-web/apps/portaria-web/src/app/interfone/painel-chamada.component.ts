@@ -14,6 +14,7 @@ import {
 import { temPortao } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
 import { ChamadaConsole, InterfoneStore } from './interfone.store';
+import { CadastroChamadaComponent } from './cadastro-chamada.component';
 
 /** Texto do motivo da chamada que chegou à portaria. */
 export function motivoDaChamada(c: Pick<ChamadaConsole, 'tipo' | 'motivo'>): string {
@@ -53,6 +54,7 @@ const CLASSES_FAIXA =
 @Component({
   selector: 'app-painel-chamada',
   standalone: true,
+  imports: [CadastroChamadaComponent],
   host: { class: 'contents' },
   template: `
     <!-- Sempre no DOM (fora do painel que some): o leitor de tela anuncia a chamada nova. -->
@@ -125,9 +127,16 @@ const CLASSES_FAIXA =
             </button>
             <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
           </div>
-          <!-- Task 9: o cadastro do visitante entra aqui, abaixo do vídeo e das ações. -->
         }
       </section>
+
+      <!--
+        Cadastro do visitante logo abaixo da chamada: fora da seção da chamada para continuar depois do fim (Cadastrar
+        vale até 5 min). Escondido (não destruído) com a faixa recolhida: o que o porteiro digitou fica.
+      -->
+      @if (store.cadastro()) {
+        <div [class.hidden]="recolhida()" data-teste="cadastro-no-painel"><app-cadastro-chamada /></div>
+      }
 
       @if (store.ativo() && !recolhida()) {
         <div data-painel-interfone class="contents">
@@ -218,6 +227,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
       this.store.ativo() &&
       (this.store.tocando().length > 0 ||
         !!this.store.emChamada() ||
+        !!this.store.cadastro() ||
         !!this.store.semChamadas() ||
         this.store.somBloqueado() ||
         !!this.store.aviso() ||

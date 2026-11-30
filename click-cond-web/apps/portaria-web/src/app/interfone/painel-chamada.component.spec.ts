@@ -1,9 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
-import { throwError } from 'rxjs';
+import { of, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { RealtimeService } from '../shared/realtime.service';
+import { ApartamentosApi } from '../apartamentos/apartamentos.service';
 import { InterfoneApi } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
 import { PainelChamadaComponent } from './painel-chamada.component';
@@ -45,6 +46,7 @@ describe('PainelChamadaComponent', () => {
         { provide: RealtimeService, useClass: RealtimeStub },
         { provide: SipVoz, useClass: SipVozFalso },
         { provide: ToqueInterfone, useClass: ToqueFalso },
+        { provide: ApartamentosApi, useValue: { list: jest.fn(() => of([])) } },
       ],
     });
     api = TestBed.inject(InterfoneApi) as unknown as InterfoneApiStub;
@@ -70,6 +72,26 @@ describe('PainelChamadaComponent', () => {
   }
 
   afterEach(() => TestBed.resetTestingModule());
+
+  it('chamada de facial: o cadastro aparece abaixo da chamada e continua no painel depois do fim', async () => {
+    const { fixture, el, painel } = render();
+    await emConversa(fixture);
+    expect(el.querySelector('[data-teste="cadastro-chamada"]')).not.toBeNull();
+    sip.ultima!.acabar({ atendida: true });
+    await fixture.whenStable();
+    expect(store.emChamada()).toBeNull();
+    expect(painel().classList.contains('hidden')).toBe(false);
+    expect(el.querySelector('[data-teste="cadastro-chamada"]')).not.toBeNull();
+    store.fecharCadastro();
+    await fixture.whenStable();
+    expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+  });
+
+  it('chamada do morador não mostra cadastro', async () => {
+    const { fixture, el } = render();
+    await emConversa(fixture, CHAMADA_MORADOR);
+    expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+  });
 
   it('liga o store ao montar e desliga ao destruir', () => {
     const { fixture } = render();

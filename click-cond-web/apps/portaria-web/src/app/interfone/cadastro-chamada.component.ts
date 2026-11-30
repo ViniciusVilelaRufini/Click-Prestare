@@ -1,0 +1,380 @@
+import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
+import { rotuloUnidade as rotuloApartamento } from '../shared/bloco-label.util';
+import { cpfValido, soDigitos } from '../shared/documento.util';
+import { CorpoCadastro, EstadoEscuta } from './interfone.api';
+import { rotuloUnidade } from './interfone-lista';
+import { CadastroChamada, InterfoneStore } from './interfone.store';
+
+type TipoVisitante = CorpoCadastro['tipo'];
+
+const TIPOS: { valor: TipoVisitante; rotulo: string }[] = [
+  { valor: 'visita', rotulo: 'Visita' },
+  { valor: 'servico', rotulo: 'Prestador' },
+  { valor: 'entrega', rotulo: 'Entrega' },
+];
+
+const TEXTO_ESCUTA: Record<EstadoEscuta, string> = {
+  ouvindo: 'IA ouvindo',
+  indisponivel: 'escuta indisponível',
+  encerrada: 'escuta encerrada',
+};
+
+const MAX_RESULTADOS = 8;
+
+/** CPF digitado ou sugerido em 000.000.000-00 (só os 11 primeiros dígitos). */
+export function mascaraCpf(valor: string): string {
+  const d = soDigitos(valor).slice(0, 11);
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
+/**
+ * Cadastro do visitante na ligação do facial (painel do interfone). O porteiro preenche à mão; quando a escuta da IA
+ * está ligada, o nome e o CPF ouvidos chegam como sugestão ("ouvido pela IA — confira") e só valem com o clique dele.
+ *
+ * Regras da sugestão: campo vazio ou ainda marcado recebe a sugestão nova e fica marcado; campo que o porteiro
+ * editou nunca é sobrescrito (nem volta a marca); "Confirmar" tira a marca e o campo deixa de receber sugestões.
+ *
+ * Zoneless: os eventos do socket chegam pelo store (signals); as respostas da busca de unidade gravam em signal.
+ */
+@Component({
+  selector: 'app-cadastro-chamada',
+  standalone: true,
+  template: `
+    @if (store.cadastro(); as cad) {
+      <section class="ps-panel px-4 py-4 flex flex-col gap-3" aria-label="Cadastro do visitante" data-teste="cadastro-chamada">
+        <div class="flex items-center justify-between gap-2">
+          <p class="ps-label">Cadastro do visitante</p>
+          @if (textoEscuta(); as t) {
+            <span class="ps-cap flex items-center gap-1.5" data-teste="escuta" role="status">
+              <span class="ps-dot" [class.ps-dot-ok]="cad.escuta === 'ouvindo'" [class.ps-dot-pulse]="cad.escuta === 'ouvindo'" [class.ps-dot-ink]="cad.escuta !== 'ouvindo'"></span>{{ t }}
+            </span>
+          }
+        </div>
+
+        <div role="radiogroup" aria-label="Tipo de visitante" class="flex gap-1.5">
+          @for (t of tipos; track t.valor) {
+            <button
+              type="button"
+              role="radio"
+              class="ps-btn flex-1 !py-1.5 !px-2 text-xs"
+              [class.ps-btn-sec]="tipo() !== t.valor"
+              [attr.aria-checked]="tipo() === t.valor"
+              (click)="tipo.set(t.valor)"
+            >{{ t.rotulo }}</button>
+          }
+        </div>
+
+        <label class="flex flex-col gap-1">
+          <span class="ps-cap">Nome</span>
+          <div class="ps-field">
+            <input
+              type="text"
+              maxlength="120"
+              autocomplete="off"
+              data-teste="campo-nome"
+              [value]="nome()"
+              (input)="editarNome($any($event.target).value)"
+            />
+          </div>
+        </label>
+        @if (marcaNome()) {
+          <div class="flex items-center justify-between gap-2 -mt-2">
+            <p class="ps-cap text-[var(--ink-muted)]" data-teste="marca-nome">ouvido pela IA — confira</p>
+            <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs" data-teste="confirmar-nome" (click)="marcaNome.set(false)">Confirmar</button>
+          </div>
+        }
+
+        @if (tipo() !== 'entrega') {
+          <label class="flex flex-col gap-1">
+            <span class="ps-cap">CPF (opcional)</span>
+            <div class="ps-field">
+              <input
+                type="text"
+                inputmode="numeric"
+                class="tabular-nums"
+                placeholder="000.000.000-00"
+                maxlength="14"
+                autocomplete="off"
+                data-teste="campo-cpf"
+                [value]="cpf()"
+                (input)="editarCpf($any($event.target))"
+              />
+            </div>
+          </label>
+          @if (marcaCpf()) {
+            <div class="flex items-center justify-between gap-2 -mt-2">
+              <p class="ps-cap text-[var(--ink-muted)]" data-teste="marca-cpf">ouvido pela IA — confira</p>
+              <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs" data-teste="confirmar-cpf" (click)="marcaCpf.set(false)">Confirmar</button>
+            </div>
+          }
+        }
+
+        <div class="flex flex-col gap-1">
+          <span class="ps-cap">Unidade</span>
+          @if (cad.chamada.tipo === 'facial_unidade') {
+            <p class="text-sm" data-teste="unidade-fixa">{{ unidadeDaChamada(cad) }}</p>
+          } @else {
+            @if (unidade(); as u) {
+              <div class="flex items-center justify-between gap-2">
+                <p class="text-sm" data-teste="unidade-escolhida">{{ u.rotulo }}</p>
+                <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs" (click)="trocarUnidade()">Trocar</button>
+              </div>
+            } @else {
+              <div class="ps-field">
+                <input
+                  type="search"
+                  aria-label="Buscar unidade"
+                  placeholder="Buscar bloco ou apartamento"
+                  autocomplete="off"
+                  data-teste="busca-unidade"
+                  [value]="busca()"
+                  (input)="buscar($any($event.target).value)"
+                />
+              </div>
+              @if (resultados().length) {
+                <div class="flex flex-col gap-1" data-teste="resultados-unidade">
+                  @for (a of resultados(); track a.id) {
+                    <button type="button" class="ps-btn ps-btn-sec !py-1 text-left text-sm" (click)="escolher(a)">{{ rotuloDe(a) }}</button>
+                  }
+                </div>
+              }
+            }
+          }
+        </div>
+
+        @if (tipo() !== 'entrega') {
+          <div class="flex items-center gap-3">
+            <button
+              type="button"
+              class="ps-btn ps-btn-sec !py-1 !px-3 text-xs disabled:opacity-40"
+              [disabled]="!emConversa() || store.fotografando()"
+              (click)="tirarFoto()"
+            >{{ store.fotografando() ? 'Tirando…' : 'Tirar foto' }}</button>
+            @if (previa(); as f) {
+              <img [src]="f" alt="Prévia da foto do visitante" class="w-14 h-14 object-cover border border-[var(--line-200)]" data-teste="previa-foto" />
+            }
+          </div>
+
+          <label class="flex items-start gap-2">
+            <input
+              type="checkbox"
+              class="mt-1"
+              data-teste="consentimento"
+              [checked]="consentimento()"
+              (change)="consentimento.set($any($event.target).checked)"
+            />
+            <span class="flex flex-col">
+              <span class="text-sm">Visitante autorizou o rosto</span>
+              <span class="ps-cap">Só marque se a pessoa tem 18 anos ou mais.</span>
+            </span>
+          </label>
+        }
+
+        @if (erroLocal(); as e) {
+          <p class="text-sm text-[var(--ink-muted)] flex items-center gap-2" role="alert"><span class="ps-dot ps-dot-danger"></span>{{ e }}</p>
+        }
+        @if (cad.expirado) {
+          <p class="ps-cap" data-teste="prazo">O prazo para cadastrar esta chamada terminou.</p>
+        } @else if (cad.fim !== null) {
+          <p class="ps-cap" data-teste="prazo">A chamada terminou. Dá para cadastrar até 5 min depois do fim, sem abrir o portão.</p>
+        }
+        @if (tipo() === 'entrega') {
+          <p class="ps-cap">Entrega não é cadastrada: use "Cadastrar e abrir portão".</p>
+        }
+
+        <div class="flex flex-wrap gap-2">
+          <button
+            type="button"
+            class="ps-btn flex-1 disabled:opacity-40"
+            [disabled]="!podeAbrirAqui() || store.cadastrando()"
+            (click)="enviar(true)"
+          >Cadastrar e abrir portão</button>
+          <button
+            type="button"
+            class="ps-btn ps-btn-sec disabled:opacity-40"
+            [disabled]="tipo() === 'entrega' || store.cadastrando() || cad.expirado"
+            (click)="enviar(false)"
+          >Cadastrar</button>
+          <button type="button" class="ps-btn ps-btn-sec" (click)="store.fecharCadastro()">Fechar</button>
+        </div>
+      </section>
+    }
+  `,
+})
+export class CadastroChamadaComponent {
+  readonly store = inject(InterfoneStore);
+  private readonly aptos = inject(ApartamentosApi);
+
+  readonly tipos = TIPOS;
+  readonly nome = signal('');
+  /** CPF como aparece no campo (com a máscara). */
+  readonly cpf = signal('');
+  readonly tipo = signal<TipoVisitante>('visita');
+  readonly consentimento = signal(false);
+  readonly marcaNome = signal(false);
+  readonly marcaCpf = signal(false);
+  readonly busca = signal('');
+  readonly resultados = signal<Apartamento[]>([]);
+  readonly unidade = signal<{ id: number; rotulo: string } | null>(null);
+  readonly previa = signal<string | null>(null);
+  readonly erroLocal = signal<string | null>(null);
+
+  /** O porteiro digitou no campo: a sugestão nunca mais o sobrescreve. */
+  private editadoNome = false;
+  private editadoCpf = false;
+  /** Última sugestão já tratada de cada campo (a API reenvia a mesma a cada janela). */
+  private tratado: { nome?: string; cpf?: string } = {};
+  private idChamada: number | null = null;
+  private pedidoBusca = 0;
+
+  readonly textoEscuta = computed(() => {
+    const e = this.store.cadastro()?.escuta;
+    return e ? TEXTO_ESCUTA[e] : null;
+  });
+
+  /** A chamada do cadastro ainda é a conversa deste console. */
+  readonly emConversa = computed(() => {
+    const cad = this.store.cadastro();
+    return !!cad && this.store.emChamada()?.id === cad.chamada.id && this.store.estado() === 'em_chamada';
+  });
+
+  readonly podeAbrirAqui = computed(() => this.emConversa() && this.store.podeAbrir());
+
+  constructor() {
+    effect(() => {
+      const cad = this.store.cadastro();
+      untracked(() => this.aplicar(cad));
+    });
+  }
+
+  unidadeDaChamada(cad: CadastroChamada): string {
+    return rotuloUnidade(cad.chamada);
+  }
+
+  rotuloDe(a: Apartamento): string {
+    return rotuloApartamento(a.bloco, a.apto);
+  }
+
+  editarNome(valor: string): void {
+    this.nome.set(valor);
+    this.editadoNome = true;
+    this.marcaNome.set(false);
+    this.erroLocal.set(null);
+  }
+
+  editarCpf(input: HTMLInputElement): void {
+    const m = mascaraCpf(input.value);
+    input.value = m;
+    this.cpf.set(m);
+    this.editadoCpf = true;
+    this.marcaCpf.set(false);
+    this.erroLocal.set(null);
+  }
+
+  buscar(texto: string): void {
+    this.busca.set(texto);
+    const termo = texto.trim();
+    const pedido = ++this.pedidoBusca;
+    if (!termo) {
+      this.resultados.set([]);
+      return;
+    }
+    this.aptos.list(termo).subscribe({
+      next: (lista) => {
+        if (pedido !== this.pedidoBusca) return; // resposta de uma busca mais velha
+        this.resultados.set(Array.isArray(lista) ? lista.slice(0, MAX_RESULTADOS) : []);
+      },
+      error: () => {
+        if (pedido === this.pedidoBusca) this.resultados.set([]);
+      },
+    });
+  }
+
+  escolher(a: Apartamento): void {
+    this.unidade.set({ id: a.id, rotulo: this.rotuloDe(a) });
+    this.resultados.set([]);
+    this.erroLocal.set(null);
+  }
+
+  trocarUnidade(): void {
+    this.unidade.set(null);
+  }
+
+  async tirarFoto(): Promise<void> {
+    const r = await this.store.tirarFoto();
+    if (r?.ok && r.foto_url) this.previa.set(r.foto_url);
+  }
+
+  async enviar(abrir: boolean): Promise<void> {
+    const cad = this.store.cadastro();
+    if (!cad || this.store.cadastrando()) return;
+    const tipo = this.tipo();
+    if (abrir ? !this.podeAbrirAqui() : tipo === 'entrega' || cad.expirado) return;
+    this.erroLocal.set(null);
+
+    const nome = this.nome().trim();
+    if (nome.length < 2) return this.erroLocal.set('Informe o nome do visitante.');
+    const cpf = tipo === 'entrega' ? '' : soDigitos(this.cpf());
+    if (cpf && !cpfValido(cpf)) return this.erroLocal.set('CPF inválido. Confira os 11 números.');
+    let idApartamento: number | null = null;
+    if (cad.chamada.tipo !== 'facial_unidade') {
+      const u = this.unidade();
+      if (!u) return this.erroLocal.set('Escolha a unidade do visitante.');
+      idApartamento = u.id;
+    }
+
+    const sug = cad.sugestao;
+    await this.store.cadastrar({
+      nome,
+      cpf: cpf || null,
+      tipo,
+      id_apartamento: idApartamento,
+      consentimento_rosto: tipo !== 'entrega' && this.consentimento(),
+      abrir,
+      assistido: { nome: !!sug.nome && nome === sug.nome, cpf: !!cpf && cpf === sug.cpf },
+    });
+  }
+
+  /** Cadastro novo (outra chamada) zera o formulário; sugestão nova só entra nos campos que o porteiro não editou. */
+  private aplicar(cad: CadastroChamada | null): void {
+    if (!cad) return;
+    if (cad.chamada.id !== this.idChamada) this.zerar(cad.chamada.id);
+    const { nome, cpf } = cad.sugestao;
+    if (nome && nome !== this.tratado.nome) {
+      this.tratado.nome = nome;
+      if (!this.editadoNome && (this.nome() === '' || this.marcaNome())) {
+        this.nome.set(nome);
+        this.marcaNome.set(true);
+      }
+    }
+    if (cpf && cpf !== this.tratado.cpf) {
+      this.tratado.cpf = cpf;
+      if (!this.editadoCpf && (this.cpf() === '' || this.marcaCpf())) {
+        this.cpf.set(mascaraCpf(cpf));
+        this.marcaCpf.set(true);
+      }
+    }
+  }
+
+  private zerar(id: number): void {
+    this.idChamada = id;
+    this.editadoNome = this.editadoCpf = false;
+    this.tratado = {};
+    this.nome.set('');
+    this.cpf.set('');
+    this.tipo.set('visita');
+    this.consentimento.set(false);
+    this.marcaNome.set(false);
+    this.marcaCpf.set(false);
+    this.busca.set('');
+    this.resultados.set([]);
+    this.unidade.set(null);
+    this.previa.set(null);
+    this.erroLocal.set(null);
+    this.pedidoBusca++;
+  }
+}

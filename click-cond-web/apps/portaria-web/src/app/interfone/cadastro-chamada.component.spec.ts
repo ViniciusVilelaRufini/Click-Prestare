@@ -1,0 +1,309 @@
+import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { of } from 'rxjs';
+import { AuthService } from '../auth/auth.service';
+import { RealtimeService } from '../shared/realtime.service';
+import { ApartamentosApi } from '../apartamentos/apartamentos.service';
+import { EventoChamada, InterfoneApi } from './interfone.api';
+import { InterfoneStore } from './interfone.store';
+import { CadastroChamadaComponent, mascaraCpf } from './cadastro-chamada.component';
+import { SipVoz } from './sip-voz';
+import { ToqueInterfone } from './toque';
+import { CHAMADA_FACIAL, CHAMADA_PORTARIA, InterfoneApiStub, RealtimeStub, SipVozFalso, ToqueFalso } from './interfone.testing';
+
+function jwt(payload: Record<string, unknown>): string {
+  const b64 = (o: unknown) =>
+    btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(o))))
+      .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return `${b64({ alg: 'HS256' })}.${b64(payload)}.assinatura`;
+}
+const PORTEIRO = jwt({ sub: 3, id_condominio: 1, turno: 'Manhã', tipo_sub: 'funcionario_portaria' });
+
+const APTOS = [
+  { id: 100, bloco: 'A', apto: '106', fracao: null, id_condominio: 1 },
+  { id: 101, bloco: 'A', apto: '107', fracao: null, id_condominio: 1 },
+];
+
+describe('CadastroChamadaComponent', () => {
+  let api: InterfoneApiStub;
+  let rt: RealtimeStub;
+  let sip: SipVozFalso;
+  let store: InterfoneStore;
+  let aptos: { list: jest.Mock };
+
+  async function render(chamada: EventoChamada = CHAMADA_FACIAL) {
+    aptos = { list: jest.fn(() => of(APTOS)) };
+    TestBed.configureTestingModule({
+      imports: [CadastroChamadaComponent],
+      providers: [
+        { provide: AuthService, useValue: { token: PORTEIRO, porteiroInfo: signal({ nome: 'João', turno: 'Manhã', id_condominio: 1 }) } },
+        { provide: InterfoneApi, useClass: InterfoneApiStub },
+        { provide: RealtimeService, useClass: RealtimeStub },
+        { provide: SipVoz, useClass: SipVozFalso },
+        { provide: ToqueInterfone, useClass: ToqueFalso },
+        { provide: ApartamentosApi, useValue: aptos },
+      ],
+    });
+    api = TestBed.inject(InterfoneApi) as unknown as InterfoneApiStub;
+    rt = TestBed.inject(RealtimeService) as unknown as RealtimeStub;
+    sip = TestBed.inject(SipVoz) as unknown as SipVozFalso;
+    store = TestBed.inject(InterfoneStore);
+    store.iniciar();
+    rt.emitir('interfone:chamada', chamada);
+    await store.atender(chamada.id);
+    sip.ultima!.atender();
+    const fixture = TestBed.createComponent(CadastroChamadaComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    const q = <T extends HTMLElement>(teste: string) => el.querySelector(`[data-teste="${teste}"]`) as T | null;
+    const botao = (texto: string) =>
+      (Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim().toUpperCase() === texto.toUpperCase()) ??
+        null) as HTMLButtonElement | null;
+    const digitar = async (teste: string, valor: string) => {
+      const i = q<HTMLInputElement>(teste)!;
+      i.value = valor;
+      i.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+    };
+    const estavel = () => fixture.whenStable();
+    return { fixture, el, q, botao, digitar, estavel };
+  }
+
+  afterEach(() => {
+    store?.parar();
+    TestBed.resetTestingModule();
+  });
+
+  it('máscara do CPF: 000.000.000-00', () => {
+    expect(mascaraCpf('52998224725')).toBe('529.982.247-25');
+    expect(mascaraCpf('5299')).toBe('529.9');
+    expect(mascaraCpf('529.982.247-2599')).toBe('529.982.247-25');
+    expect(mascaraCpf('')).toBe('');
+  });
+
+  it('sugestão preenche nome e CPF com a marca "ouvido pela IA — confira"', async () => {
+    const { q, estavel } = await render();
+    expect(q('marca-nome')).toBeNull();
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica Lima', cpf: '52998224725' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Érica Lima');
+    expect(q<HTMLInputElement>('campo-cpf')!.value).toBe('529.982.247-25');
+    expect(q('marca-nome')!.textContent).toContain('ouvido pela IA — confira');
+    expect(q('marca-cpf')!.textContent).toContain('ouvido pela IA — confira');
+    // Campo ainda marcado recebe a sugestão nova.
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica Lima Souza' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Érica Lima Souza');
+    expect(q('marca-nome')).not.toBeNull();
+  });
+
+  it('campo editado pelo porteiro não é sobrescrito pela sugestão seguinte e perde a marca', async () => {
+    const { q, digitar, estavel } = await render();
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
+    await estavel();
+    await digitar('campo-nome', 'Erika Lima');
+    expect(q('marca-nome')).toBeNull();
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica Souza' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Erika Lima');
+    expect(q('marca-nome')).toBeNull();
+    // Repetida (a API reenvia a cada janela): continua igual.
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica Souza' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Erika Lima');
+    expect(q('marca-nome')).toBeNull();
+  });
+
+  it('"Confirmar" tira a marca e a sugestão seguinte não troca o campo confirmado', async () => {
+    const { q, estavel } = await render();
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
+    await estavel();
+    q<HTMLButtonElement>('confirmar-nome')!.click();
+    await estavel();
+    expect(q('marca-nome')).toBeNull();
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Outro Nome' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Érica');
+    expect(q('marca-nome')).toBeNull();
+  });
+
+  it('estados da escuta: "IA ouvindo", "escuta indisponível", "escuta encerrada"; sem estado, nada', async () => {
+    const { q, estavel } = await render();
+    expect(q('escuta')).toBeNull();
+    rt.emitir('interfone:escuta', { id: 41, estado: 'ouvindo' });
+    await estavel();
+    expect(q('escuta')!.textContent?.trim()).toBe('IA ouvindo');
+    rt.emitir('interfone:escuta', { id: 41, estado: 'indisponivel' });
+    await estavel();
+    expect(q('escuta')!.textContent?.trim()).toBe('escuta indisponível');
+    rt.emitir('interfone:escuta', { id: 41, estado: 'encerrada' });
+    await estavel();
+    expect(q('escuta')!.textContent?.trim()).toBe('escuta encerrada');
+  });
+
+  it('consentimento desmarcado por padrão; corpo enviado com consentimento_rosto false', async () => {
+    const { el, q, botao, digitar, estavel } = await render();
+    const caixa = q<HTMLInputElement>('consentimento')!;
+    expect(caixa.checked).toBe(false);
+    expect(el.textContent).toContain('Visitante autorizou o rosto');
+    expect(el.textContent).toContain('Só marque se a pessoa tem 18 anos ou mais.');
+    await digitar('campo-nome', 'Érica Lima');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar).toHaveBeenCalledWith(41, {
+      nome: 'Érica Lima',
+      cpf: null,
+      tipo: 'visita',
+      id_apartamento: null,
+      consentimento_rosto: false,
+      abrir: false,
+      assistido: { nome: false, cpf: false },
+    });
+  });
+
+  it('consentimento marcado vai true', async () => {
+    const { q, botao, digitar, estavel } = await render();
+    await digitar('campo-nome', 'Érica Lima');
+    const caixa = q<HTMLInputElement>('consentimento')!;
+    caixa.checked = true;
+    caixa.dispatchEvent(new Event('change'));
+    await estavel();
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ consentimento_rosto: true });
+  });
+
+  it('"Cadastrar e abrir portão" envia abrir: true; fica desabilitado depois do fim da chamada; "Cadastrar" continua', async () => {
+    const { botao, digitar, estavel, el } = await render();
+    api.cadastrar.mockReturnValueOnce(of({ ok: false, motivo: 'pessoa_bloqueada' }) as never);
+    await digitar('campo-nome', 'Érica Lima');
+    expect(botao('Cadastrar e abrir portão')!.disabled).toBe(false);
+    botao('Cadastrar e abrir portão')!.click();
+    await estavel();
+    expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ abrir: true });
+
+    sip.ultima!.acabar({ atendida: true });
+    await estavel();
+    expect(store.cadastro()).not.toBeNull();
+    expect(botao('Cadastrar e abrir portão')!.disabled).toBe(true);
+    expect(botao('Cadastrar')!.disabled).toBe(false);
+    expect(el.textContent).toContain('A chamada terminou');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar).toHaveBeenLastCalledWith(41, expect.objectContaining({ abrir: false, nome: 'Érica Lima' }));
+  });
+
+  it('5 min depois do fim "Cadastrar" também desabilita', async () => {
+    const { botao, estavel } = await render();
+    sip.ultima!.acabar({ atendida: true });
+    store.cadastro.update((c) => (c ? { ...c, expirado: true } : c));
+    await estavel();
+    expect(botao('Cadastrar')!.disabled).toBe(true);
+  });
+
+  it('facial_portaria exige unidade escolhida antes de enviar; facial_unidade mostra a unidade da chamada', async () => {
+    const r1 = await render();
+    expect(r1.q('unidade-fixa')!.textContent).toContain('Bloco A · Apto 106');
+    expect(r1.q('busca-unidade')).toBeNull();
+    store.parar();
+    TestBed.resetTestingModule();
+
+    const { q, botao, digitar, estavel, el } = await render(CHAMADA_PORTARIA);
+    expect(q('unidade-fixa')).toBeNull();
+    await digitar('campo-nome', 'Érica Lima');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('Escolha a unidade do visitante.');
+
+    await digitar('busca-unidade', '10');
+    expect(aptos.list).toHaveBeenLastCalledWith('10');
+    botao('Bloco A · Apto 107')!.click();
+    await estavel();
+    expect(q('unidade-escolhida')!.textContent).toContain('Bloco A · Apto 107');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar).toHaveBeenCalledWith(43, expect.objectContaining({ id_apartamento: 101 }));
+  });
+
+  it('entrega: sem caixa de rosto e "Cadastrar" desabilitado', async () => {
+    const { q, botao, digitar, estavel } = await render();
+    botao('Entrega')!.click();
+    await estavel();
+    expect(q('consentimento')).toBeNull();
+    expect(botao('Cadastrar')!.disabled).toBe(true);
+    await digitar('campo-nome', 'iFood');
+    botao('Cadastrar e abrir portão')!.click();
+    await estavel();
+    expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ tipo: 'entrega', abrir: true, consentimento_rosto: false });
+  });
+
+  it('Prestador vai como tipo servico', async () => {
+    const { botao, digitar, estavel } = await render();
+    botao('Prestador')!.click();
+    await digitar('campo-nome', 'José Eletricista');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ tipo: 'servico' });
+  });
+
+  it('assistido marca só os campos enviados com o valor sugerido', async () => {
+    const { botao, digitar, estavel } = await render();
+    rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica', cpf: '52998224725' });
+    await estavel();
+    await digitar('campo-nome', 'Erika');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar.mock.calls[0][1]).toMatchObject({
+      nome: 'Erika',
+      cpf: '52998224725',
+      assistido: { nome: false, cpf: true },
+    });
+  });
+
+  it('nome curto ou CPF inválido não saem (e o CPF não aparece na mensagem)', async () => {
+    const { el, botao, digitar, estavel } = await render();
+    await digitar('campo-nome', 'É');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(el.textContent).toContain('Informe o nome do visitante.');
+    await digitar('campo-nome', 'Érica Lima');
+    await digitar('campo-cpf', '52998224726');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar).not.toHaveBeenCalled();
+    expect(el.textContent).toContain('CPF inválido. Confira os 11 números.');
+    expect(store.erro() ?? '').not.toContain('529');
+  });
+
+  it('formulário manual funciona sem nenhum evento de escuta', async () => {
+    const { q, botao, digitar, estavel } = await render();
+    expect(q('escuta')).toBeNull();
+    await digitar('campo-nome', 'Érica Lima');
+    await digitar('campo-cpf', '52998224725');
+    expect(q<HTMLInputElement>('campo-cpf')!.value).toBe('529.982.247-25');
+    expect(q('marca-nome')).toBeNull();
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar.mock.calls[0][1]).toMatchObject({
+      nome: 'Érica Lima',
+      cpf: '52998224725',
+      assistido: { nome: false, cpf: false },
+    });
+    expect(store.cadastro()).toBeNull(); // ok → fecha
+  });
+
+  it('"Tirar foto" mostra a prévia; "Fechar" fecha e para a escuta', async () => {
+    const { q, botao, estavel } = await render();
+    botao('Tirar foto')!.click();
+    await estavel();
+    await estavel();
+    expect(api.foto).toHaveBeenCalledWith(41);
+    expect(q<HTMLImageElement>('previa-foto')!.getAttribute('src')).toBe('https://s3/foto-nova.jpg');
+    botao('Fechar')!.click();
+    await estavel();
+    expect(api.pararEscuta).toHaveBeenCalledWith(41);
+    expect(store.cadastro()).toBeNull();
+  });
+});

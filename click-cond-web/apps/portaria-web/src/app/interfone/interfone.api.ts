@@ -182,6 +182,53 @@ export interface NovoMonitor {
   nome: string;
 }
 
+// ===== Cadastro na ligação (escuta da IA) =====
+
+/** Estado da escuta da IA na chamada atendida por este porteiro (evento `interfone:escuta`, sala porteiro:<id>). */
+export type EstadoEscuta = 'ouvindo' | 'indisponivel' | 'encerrada';
+export const ESTADOS_ESCUTA: readonly EstadoEscuta[] = ['ouvindo', 'indisponivel', 'encerrada'];
+
+export interface EventoEscuta {
+  id: number;
+  estado: EstadoEscuta;
+}
+
+/** Evento `interfone:sugestao`: o que a IA ouviu (o CPF já vem com 11 dígitos e dígito verificador válido). */
+export interface EventoSugestao {
+  id: number;
+  nome?: string;
+  cpf?: string;
+}
+
+/** Corpo de `POST interfone/portaria/chamadas/:id/cadastro` (= `CadastroPortariaCorpo` da API). */
+export interface CorpoCadastro {
+  nome: string;
+  /** Só dígitos; null quando não informado. */
+  cpf: string | null;
+  tipo: 'visita' | 'servico' | 'entrega';
+  /** Obrigatório em `facial_portaria`; em `facial_unidade` vale a unidade da chamada. */
+  id_apartamento: number | null;
+  consentimento_rosto: boolean;
+  /** "Cadastrar e abrir portão". */
+  abrir: boolean;
+  /** Campos enviados com o valor que a IA sugeriu. */
+  assistido: { nome: boolean; cpf: boolean };
+}
+
+/** Resposta do cadastro (= `RespostaCadastroPortaria` da API). */
+export type RespostaCadastro =
+  | { ok: true; id_visita: number | null; pin: string | null; aberto: boolean | null; motivo_abrir?: string }
+  | {
+      ok: false;
+      motivo: 'pessoa_bloqueada' | 'chamada_nao_atendida' | 'atendida_por_outro' | 'chamada_expirada' | 'sem_portao' | 'unidade_obrigatoria';
+    };
+
+export interface RespostaFoto {
+  ok: boolean;
+  motivo?: string;
+  foto_url?: string | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class InterfoneApi {
   private readonly http = inject(HttpClient);
@@ -203,6 +250,20 @@ export class InterfoneApi {
 
   encerrar(id: number): Observable<{ ok: boolean }> {
     return this.http.post<{ ok: boolean }>(`${this.base}/portaria/chamadas/${id}/encerrar`, {});
+  }
+
+  /** "Cadastrar" / "Cadastrar e abrir portão": só o porteiro que atendeu; sem abrir, até 5 min depois do fim. */
+  cadastrar(id: number, corpo: CorpoCadastro): Observable<RespostaCadastro> {
+    return this.http.post<RespostaCadastro>(`${this.base}/portaria/chamadas/${id}/cadastro`, corpo);
+  }
+
+  /** Tira a foto do rosto pelo facial da chamada (atendida) e devolve a foto nova da chamada. */
+  foto(id: number): Observable<RespostaFoto> {
+    return this.http.post<RespostaFoto>(`${this.base}/portaria/chamadas/${id}/foto`, {});
+  }
+
+  pararEscuta(id: number): Observable<{ ok: boolean }> {
+    return this.http.post<{ ok: boolean }>(`${this.base}/portaria/chamadas/${id}/escuta/parar`, {});
   }
 
   /** Chamadas de hoje. 403/404 = módulo desligado para esta sessão (o painel some). */

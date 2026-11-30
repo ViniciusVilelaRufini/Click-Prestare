@@ -792,4 +792,174 @@ describe('InterfoneStore', () => {
       jest.useRealTimers();
     }
   });
+  describe('cadastro na ligação', () => {
+    const CORPO = {
+      nome: 'Érica Lima',
+      cpf: null,
+      tipo: 'visita' as const,
+      id_apartamento: null,
+      consentimento_rosto: false,
+      abrir: false,
+      assistido: { nome: false, cpf: false },
+    };
+
+    beforeEach(() => {
+      montar();
+      store.iniciar();
+    });
+
+    async function atenderFacial(chamada = CHAMADA_FACIAL) {
+      rt.emitir('interfone:chamada', chamada);
+      await store.atender(chamada.id);
+      sip.ultima!.atender();
+    }
+
+    it('atender facial abre o cadastro; escuta e sugestão de outra chamada são ignoradas', async () => {
+      expect(store.cadastro()).toBeNull();
+      await atenderFacial();
+      expect(store.cadastro()).toMatchObject({ chamada: { id: 41, tipo: 'facial_unidade' }, escuta: null, sugestao: {} });
+      rt.emitir('interfone:sugestao', { id: 99, nome: 'X' });
+      rt.emitir('interfone:escuta', { id: 99, estado: 'ouvindo' });
+      expect(store.cadastro()!.sugestao).toEqual({});
+      expect(store.cadastro()!.escuta).toBeNull();
+      rt.emitir('interfone:escuta', { id: 41, estado: 'ouvindo' });
+      expect(store.cadastro()!.escuta).toBe('ouvindo');
+      rt.emitir('interfone:escuta', { id: 41, estado: 'qualquer' });
+      expect(store.cadastro()!.escuta).toBe('ouvindo');
+      rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
+      rt.emitir('interfone:sugestao', { id: 41, cpf: '52998224725' });
+      expect(store.cadastro()!.sugestao).toEqual({ nome: 'Érica', cpf: '52998224725' });
+    });
+
+    it('sugestão repetida (a mesma a cada janela) não troca o estado', async () => {
+      await atenderFacial();
+      rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
+      const antes = store.cadastro();
+      rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
+      expect(store.cadastro()).toBe(antes);
+    });
+
+    it('chamada do morador (sem portão) não abre cadastro', async () => {
+      rt.emitir('interfone:chamada', CHAMADA_MORADOR);
+      await store.atender(42);
+      expect(store.cadastro()).toBeNull();
+    });
+
+    it('chamada termina: o cadastro continua aberto até fecharCadastro()', async () => {
+      await atenderFacial();
+      sip.ultima!.acabar({ atendida: true });
+      expect(store.emChamada()).toBeNull();
+      expect(store.cadastro()?.chamada.id).toBe(41);
+      expect(store.cadastro()?.fim).toEqual(expect.any(Number));
+      store.fecharCadastro();
+      expect(store.cadastro()).toBeNull();
+    });
+
+    it('5 min depois do fim o cadastro marca expirado', async () => {
+      await atenderFacial();
+      jest.useFakeTimers();
+      try {
+        store.encerrar();
+        expect(store.cadastro()?.expirado).toBe(false);
+        jest.advanceTimersByTime(5 * 60_000);
+        expect(store.cadastro()?.expirado).toBe(true);
+      } finally {
+        store.parar();
+        jest.useRealTimers();
+      }
+    });
+
+    it('cadastrar devolve a resposta; ok → aviso "Visitante cadastrado." (ou "Visitante cadastrado e portão aberto.") e o cadastro fecha', async () => {
+      await atenderFacial();
+      api.cadastrar.mockReturnValueOnce(of({ ok: true, id_visita: 7, pin: '1234', aberto: null }) as never);
+      const r = await store.cadastrar(CORPO);
+      expect(api.cadastrar).toHaveBeenCalledWith(41, CORPO);
+      expect(r).toEqual({ ok: true, id_visita: 7, pin: '1234', aberto: null });
+      expect(store.aviso()).toBe('Visitante cadastrado.');
+      expect(store.cadastro()).toBeNull();
+      expect(store.cadastrando()).toBe(false);
+
+      store.encerrar();
+      await atenderFacial({ ...CHAMADA_FACIAL, id: 44 });
+      api.cadastrar.mockReturnValueOnce(of({ ok: true, id_visita: 8, pin: null, aberto: true }) as never);
+      await store.cadastrar({ ...CORPO, abrir: true });
+      expect(api.cadastrar).toHaveBeenLastCalledWith(44, { ...CORPO, abrir: true });
+      expect(store.aviso()).toBe('Visitante cadastrado e portão aberto.');
+      expect(store.cadastro()).toBeNull();
+    });
+
+    it('cadastrado mas o portão não abriu: avisa o motivo do portão', async () => {
+      await atenderFacial();
+      api.cadastrar.mockReturnValueOnce(of({ ok: true, id_visita: 8, pin: null, aberto: false, motivo_abrir: 'falha_ao_abrir' }) as never);
+      await store.cadastrar({ ...CORPO, abrir: true });
+      expect(store.aviso()).toBe('Visitante cadastrado, mas o portão não abriu: Não foi possível abrir o portão.');
+    });
+
+    it('pessoa_bloqueada → erro "Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico." e o cadastro fica aberto', async () => {
+      await atenderFacial();
+      api.cadastrar.mockReturnValueOnce(of({ ok: false, motivo: 'pessoa_bloqueada' }) as never);
+      const r = await store.cadastrar(CORPO);
+      expect(r).toEqual({ ok: false, motivo: 'pessoa_bloqueada' });
+      expect(store.erro()).toBe('Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico.');
+      expect(store.cadastro()?.chamada.id).toBe(41);
+    });
+
+    it.each([
+      [409, { motivo: 'cadastro_em_andamento', message: 'x' }, 'O cadastro desta chamada já está em andamento.'],
+      [400, { motivo: 'cpf_invalido', message: 'CPF inválido.' }, 'CPF inválido. Confira os 11 números.'],
+      [400, { motivo: 'nome_obrigatorio', message: 'x' }, 'Informe o nome do visitante.'],
+      [503, { message: 'bloqueio_indisponivel' }, 'Não foi possível conferir o bloqueio agora. Tente de novo em instantes.'],
+      [500, null, 'Não foi possível cadastrar o visitante. Tente de novo.'],
+    ])('erro HTTP %s vira texto (sem código cru) e o cadastro fica aberto', async (status, error, texto) => {
+      await atenderFacial();
+      api.cadastrar.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status, error })) as never);
+      expect(await store.cadastrar(CORPO)).toBeNull();
+      expect(store.erro()).toBe(texto);
+      expect(store.cadastro()).not.toBeNull();
+      expect(store.cadastrando()).toBe(false);
+    });
+
+    it('clique duplo: o segundo cadastrar com o primeiro no ar não sai', async () => {
+      await atenderFacial();
+      const resp = new Subject<never>();
+      api.cadastrar.mockReturnValueOnce(resp as never);
+      const p = store.cadastrar(CORPO);
+      expect(store.cadastrando()).toBe(true);
+      expect(await store.cadastrar(CORPO)).toBeNull();
+      expect(api.cadastrar).toHaveBeenCalledTimes(1);
+      resp.error(new HttpErrorResponse({ status: 500 }));
+      await p;
+    });
+
+    it('tirarFoto devolve a foto; recusa vira texto', async () => {
+      await atenderFacial();
+      api.foto.mockReturnValueOnce(of({ ok: true, foto_url: 'https://s3/nova.jpg' }) as never);
+      expect(await store.tirarFoto()).toEqual({ ok: true, foto_url: 'https://s3/nova.jpg' });
+      expect(api.foto).toHaveBeenCalledWith(41);
+      api.foto.mockReturnValueOnce(of({ ok: false, motivo: 'sem_rosto' }) as never);
+      await store.tirarFoto();
+      expect(store.erro()).toBe('Nenhum rosto na foto. Peça para o visitante olhar para a câmera.');
+    });
+
+    it('fecharCadastro em conversa chama pararEscuta; depois do fim, não', async () => {
+      await atenderFacial();
+      store.fecharCadastro();
+      expect(api.pararEscuta).toHaveBeenCalledWith(41);
+      expect(store.cadastro()).toBeNull();
+
+      store.encerrar();
+      await atenderFacial({ ...CHAMADA_FACIAL, id: 44 });
+      sip.ultima!.acabar({ atendida: true });
+      api.pararEscuta.mockClear();
+      store.fecharCadastro();
+      expect(api.pararEscuta).not.toHaveBeenCalled();
+      expect(store.cadastro()).toBeNull();
+    });
+
+    it('parar zera o cadastro', async () => {
+      await atenderFacial();
+      store.parar();
+      expect(store.cadastro()).toBeNull();
+    });
+  });
 });

@@ -5,7 +5,19 @@ import { AuthService } from '../auth/auth.service';
 import { ehLoginDePortaria, ehPorteiro } from '../auth/papel';
 import { RealtimeService } from '../shared/realtime.service';
 import { ServerClockService } from '../core/server-clock.service';
-import { ChamadaHoje, DadosEntrada, EventoChamada, InterfoneApi, TipoChamada, temPortao } from './interfone.api';
+import {
+  ChamadaHoje,
+  CorpoCadastro,
+  DadosEntrada,
+  ESTADOS_ESCUTA,
+  EstadoEscuta,
+  EventoChamada,
+  InterfoneApi,
+  RespostaCadastro,
+  RespostaFoto,
+  TipoChamada,
+  temPortao,
+} from './interfone.api';
 import { CAUSA_MICROFONE, EstadoSessao, FimSessao, SessaoVoz, SipVoz } from './sip-voz';
 import { ToqueInterfone } from './toque';
 import { dataBrasilia } from './interfone-lista';
@@ -13,6 +25,22 @@ import { dataBrasilia } from './interfone-lista';
 /** Chamada no painel do porteiro. `saindo` = foi a portaria que ligou (para a unidade). */
 export interface ChamadaConsole extends EventoChamada {
   saindo?: boolean;
+}
+
+/**
+ * Cadastro do visitante na ligação (chamada de facial atendida por este console). Continua aberto depois do fim da
+ * chamada: "Cadastrar" vale até 5 min depois do fim (`expirado`), "Cadastrar e abrir portão" só em conversa.
+ */
+export interface CadastroChamada {
+  chamada: ChamadaConsole;
+  /** Escuta da IA (null: nenhum evento — escuta desligada ou fora do escopo; o formulário manual funciona igual). */
+  escuta: EstadoEscuta | null;
+  /** Última sugestão de cada campo ouvida pela IA. */
+  sugestao: { nome?: string; cpf?: string };
+  /** Hora (ms) em que a chamada terminou neste console (null: ainda em andamento). */
+  fim: number | null;
+  /** Passaram 5 min do fim: a API recusa o cadastro (`chamada_expirada`). */
+  expirado: boolean;
 }
 
 const TIPOS: TipoChamada[] = ['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria'];
@@ -57,6 +85,51 @@ const MOTIVOS: Record<string, string> = {
 };
 
 const FALHA_ABRIR = 'Não foi possível abrir o portão.';
+
+/** Janela da API para cadastrar sem abrir depois do fim da chamada. */
+const JANELA_CADASTRO_MS = 5 * 60_000;
+/** Cadastro + abertura passam pelo agente: espera maior que a do abrir. */
+const ESPERA_CADASTRO_MS = 20_000;
+const FALHA_CADASTRO = 'Não foi possível cadastrar o visitante. Tente de novo.';
+
+/** Motivos do cadastro (`{ ok: false, motivo }` e erros HTTP com `motivo`) em texto para o porteiro. Nunca com o CPF. */
+const MOTIVOS_CADASTRO: Record<string, string> = {
+  pessoa_bloqueada: 'Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico.',
+  chamada_nao_atendida: 'A chamada não está mais em conversa: use "Cadastrar" (sem abrir o portão).',
+  atendida_por_outro: 'Outra pessoa atendeu esta chamada.',
+  chamada_expirada: 'O prazo para cadastrar esta chamada terminou (5 min depois do fim).',
+  sem_portao: 'Esta chamada não tem portão.',
+  unidade_obrigatoria: 'Escolha a unidade do visitante.',
+  cadastro_em_andamento: 'O cadastro desta chamada já está em andamento.',
+  nome_obrigatorio: 'Informe o nome do visitante.',
+  cpf_invalido: 'CPF inválido. Confira os 11 números.',
+  tipo_invalido: 'Escolha se é visita, prestador ou entrega.',
+  id_apartamento: 'Unidade inválida. Escolha a unidade de novo.',
+  chamada_nao_encontrada: 'A chamada não foi encontrada.',
+  bloqueio_indisponivel: 'Não foi possível conferir o bloqueio agora. Tente de novo em instantes.',
+  cadastro_indisponivel: 'Cadastro indisponível agora. Tente de novo em instantes.',
+  modulo_desligado: 'O interfone não está ligado neste condomínio.',
+};
+
+const FALHA_FOTO = 'Não foi possível tirar a foto. Tente de novo.';
+const MOTIVOS_FOTO: Record<string, string> = {
+  sem_rosto: 'Nenhum rosto na foto. Peça para o visitante olhar para a câmera.',
+  mais_de_um: 'Mais de um rosto na foto. Só o visitante na frente da câmera.',
+  rosto_pequeno: 'Rosto muito longe. Peça para o visitante chegar mais perto.',
+  fora_do_centro: 'Rosto fora do centro. Peça para o visitante ficar de frente para a câmera.',
+  de_lado: 'Rosto de lado. Peça para o visitante olhar de frente.',
+  escuro: 'Foto escura demais. Peça para o visitante chegar mais perto da câmera.',
+  borrado: 'Foto borrada. Peça para o visitante ficar parado.',
+  sem_camera: 'Este facial não tira foto.',
+  falhou: FALHA_FOTO,
+  indisponivel: 'Foto indisponível agora.',
+  chamada_nao_atendida: 'A chamada não está mais em conversa.',
+  atendida_por_outro: 'Outra pessoa atendeu esta chamada.',
+};
+
+function textoDe(tabela: Record<string, string>, motivo: unknown, padrao: string): string {
+  return typeof motivo === 'string' && Object.hasOwn(tabela, motivo) ? tabela[motivo] : padrao;
+}
 
 /** Motivos do `{ ok: false, motivo }` do abrir (contrato da API) em texto para o porteiro. */
 const MOTIVOS_ABRIR: Record<string, string> = {
@@ -115,6 +188,11 @@ export class InterfoneStore {
   readonly aviso = signal<string | null>(null);
   readonly erro = signal<string | null>(null);
   readonly microfoneNegado = signal(false);
+  /** Cadastro do visitante da chamada de facial atendida aqui (null: nenhum aberto). */
+  readonly cadastro = signal<CadastroChamada | null>(null);
+  readonly cadastrando = signal(false);
+  readonly fotografando = signal(false);
+  private timerExpira: ReturnType<typeof setTimeout> | null = null;
   private readonly carenciaConexao = signal(true);
 
   /** O navegador bloqueou o som (autoplay): o painel mostra 'Clique para ativar o som do interfone'. */
@@ -212,6 +290,7 @@ export class InterfoneStore {
     this.ativo.set(false);
     this.tocando.set([]);
     this.limparChamada();
+    this.zerarCadastro();
     this.atendendo.set(null);
     this.discando.set(false);
     this.encerradas.clear();
@@ -265,9 +344,13 @@ export class InterfoneStore {
     this.tirarDoToque(id);
     this.emChamada.set(chamada);
     this.estado.set('conectando');
+    // Chamada de facial: o formulário de cadastro abre já (a escuta, se houver, chega depois pelo socket).
+    if (temPortao(chamada.tipo)) this.abrirCadastro(chamada);
     this.atualizarToque();
     await this.conectar(dados, chamada, () => {
-      // Não conectou: se a chamada ainda toca, volta para a lista (outro porteiro, ou este de novo).
+      // Não conectou: a ligação não aconteceu, o cadastro sai junto.
+      if (this.cadastro()?.chamada.id === id) this.zerarCadastro();
+      // Se a chamada ainda toca, volta para a lista (outro porteiro, ou este de novo).
       if (!this.encerradas.has(id)) this.colocarNoToque(chamada);
     });
   }
@@ -346,6 +429,77 @@ export class InterfoneStore {
     this.mudo.set(novo);
   }
 
+  /**
+   * "Cadastrar" / "Cadastrar e abrir portão" (só pelo clique do porteiro). ok → aviso e o cadastro fecha (a API já
+   * desliga a escuta); recusa ou erro → `erro` em texto e o formulário fica como está. null: não saiu (sem cadastro,
+   * já em andamento) ou erro HTTP.
+   */
+  async cadastrar(corpo: CorpoCadastro): Promise<RespostaCadastro | null> {
+    const cad = this.cadastro();
+    if (!cad || this.cadastrando()) return null;
+    const id = cad.chamada.id;
+    this.cadastrando.set(true);
+    this.erro.set(null);
+    let r: RespostaCadastro;
+    try {
+      r = await firstValueFrom(this.api.cadastrar(id, corpo).pipe(timeout(ESPERA_CADASTRO_MS)));
+    } catch (e) {
+      this.cadastrando.set(false);
+      if (this.cadastro()?.chamada.id !== id) return null;
+      this.erro.set(
+        e instanceof TimeoutError
+          ? 'O cadastro não respondeu a tempo. Confira na lista de visitas antes de tentar de novo.'
+          : mensagemDoCadastro(e as HttpErrorResponse),
+      );
+      return null;
+    }
+    this.cadastrando.set(false);
+    if (!r || typeof r !== 'object') {
+      this.erro.set(FALHA_CADASTRO);
+      return null;
+    }
+    if (!r.ok) {
+      if (this.cadastro()?.chamada.id === id) this.erro.set(textoDe(MOTIVOS_CADASTRO, r.motivo, FALHA_CADASTRO));
+      return r;
+    }
+    const entrega = corpo.tipo === 'entrega';
+    if (r.aberto === true) this.mostrarAviso(entrega ? 'Portão aberto para a entrega.' : 'Visitante cadastrado e portão aberto.');
+    else if (r.aberto === false) {
+      this.mostrarAviso(`${entrega ? 'O portão não abriu' : 'Visitante cadastrado, mas o portão não abriu'}: ${mensagemDoAbrir(r.motivo_abrir)}`);
+    } else this.mostrarAviso('Visitante cadastrado.');
+    if (this.cadastro()?.chamada.id === id) this.zerarCadastro();
+    return r;
+  }
+
+  /** "Tirar foto": o facial tira a foto do rosto; a resposta traz a foto nova da chamada para a prévia. */
+  async tirarFoto(): Promise<RespostaFoto | null> {
+    const cad = this.cadastro();
+    if (!cad || this.fotografando()) return null;
+    this.fotografando.set(true);
+    try {
+      const r = await firstValueFrom(this.api.foto(cad.chamada.id).pipe(timeout(ESPERA_CADASTRO_MS)));
+      if (!r?.ok) this.erro.set(textoDe(MOTIVOS_FOTO, r?.motivo, FALHA_FOTO));
+      return r ?? null;
+    } catch (e) {
+      this.erro.set(
+        e instanceof TimeoutError
+          ? 'O facial não respondeu. Tente de novo.'
+          : textoDe(MOTIVOS_FOTO, (e as HttpErrorResponse)?.error?.motivo, FALHA_FOTO),
+      );
+      return null;
+    } finally {
+      this.fotografando.set(false);
+    }
+  }
+
+  /** Fecha o formulário. Em conversa, desliga a escuta da IA (depois do fim ela já parou). */
+  fecharCadastro(): void {
+    const cad = this.cadastro();
+    if (!cad) return;
+    if (this.emChamada()?.id === cad.chamada.id) this.api.pararEscuta(cad.chamada.id).subscribe({ error: () => undefined });
+    this.zerarCadastro();
+  }
+
   recarregarHoje(): void {
     if (!this.ativo()) return;
     // Foto do momento do disparo: só essas chamadas podem ser reconciliadas com a resposta.
@@ -374,6 +528,9 @@ export class InterfoneStore {
     this.cancelamentos.push(
       this.realtime.on('interfone:chamada', (d) => this.aoChamar(d)),
       this.realtime.on('interfone:fim', (d) => this.aoFim(d)),
+      // Escuta da IA: só para este porteiro (sala porteiro:<id>) e só a chamada do cadastro aberto.
+      this.realtime.on('interfone:escuta', (d) => this.aoEscuta(d)),
+      this.realtime.on('interfone:sugestao', (d) => this.aoSugestao(d)),
       // Reconectou (o socket.io emite 'connect' a cada reconexão): um 'interfone:fim' pode ter se perdido.
       this.realtime.on('connect', () => this.recarregarHoje()),
     );
@@ -590,7 +747,58 @@ export class InterfoneStore {
     }
   }
 
+  private abrirCadastro(chamada: ChamadaConsole): void {
+    this.zerarCadastro();
+    this.cadastro.set({ chamada, escuta: null, sugestao: {}, fim: null, expirado: false });
+  }
+
+  private zerarCadastro(): void {
+    if (this.timerExpira) clearTimeout(this.timerExpira);
+    this.timerExpira = null;
+    this.cadastro.set(null);
+    this.cadastrando.set(false);
+    this.fotografando.set(false);
+  }
+
+  /** A chamada do cadastro terminou: o formulário fica, e "Cadastrar" vale até 5 min depois. */
+  private marcarFimDoCadastro(id: number): void {
+    const cad = this.cadastro();
+    if (!cad || cad.chamada.id !== id || cad.fim !== null) return;
+    this.cadastro.set({ ...cad, fim: Date.now() });
+    if (this.timerExpira) clearTimeout(this.timerExpira);
+    this.timerExpira = setTimeout(() => {
+      this.timerExpira = null;
+      const atual = this.cadastro();
+      if (atual?.chamada.id === id) this.cadastro.set({ ...atual, expirado: true });
+    }, JANELA_CADASTRO_MS);
+  }
+
+  private aoEscuta(d: unknown): void {
+    const ev = d as { id?: unknown; estado?: unknown } | null;
+    const cad = this.cadastro();
+    if (!cad || Number(ev?.id) !== cad.chamada.id) return;
+    const estado = ev?.estado as EstadoEscuta;
+    if (!ESTADOS_ESCUTA.includes(estado) || cad.escuta === estado) return;
+    this.cadastro.set({ ...cad, escuta: estado });
+  }
+
+  /** A API reenvia a mesma sugestão a cada janela: igual à que já está, nada muda (nem o objeto). */
+  private aoSugestao(d: unknown): void {
+    const ev = d as { id?: unknown; nome?: unknown; cpf?: unknown } | null;
+    const cad = this.cadastro();
+    if (!cad || Number(ev?.id) !== cad.chamada.id) return;
+    const nome = typeof ev?.nome === 'string' && ev.nome.trim() ? ev.nome.trim() : undefined;
+    const cpf = typeof ev?.cpf === 'string' && /^\d{11}$/.test(ev.cpf) ? ev.cpf : undefined;
+    const sugestao = { ...cad.sugestao };
+    if (nome) sugestao.nome = nome;
+    if (cpf) sugestao.cpf = cpf;
+    if (sugestao.nome === cad.sugestao.nome && sugestao.cpf === cad.sugestao.cpf) return;
+    this.cadastro.set({ ...cad, sugestao });
+  }
+
   private limparChamada(): void {
+    const atual = this.emChamada();
+    if (atual) this.marcarFimDoCadastro(atual.id);
     this.emChamada.set(null);
     this.estado.set(null);
     this.mudo.set(false);
@@ -673,6 +881,13 @@ export class InterfoneStore {
       this.aviso.set(null);
     }, AVISO_MS);
   }
+}
+
+/** Erro HTTP do cadastro: `motivo` do corpo (400/409) ou o código na `message` (503 do Nest); nunca o texto cru. */
+function mensagemDoCadastro(e: HttpErrorResponse | null | undefined): string {
+  const corpo = e?.error;
+  const motivo = corpo?.motivo ?? (typeof corpo?.message === 'string' ? corpo.message : undefined);
+  return textoDe(MOTIVOS_CADASTRO, motivo, FALHA_CADASTRO);
 }
 
 function mensagemDaApi(e: HttpErrorResponse | null | undefined): string | null {
