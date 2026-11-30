@@ -45,6 +45,10 @@ export interface EntradaCadastroPortaria {
   porteiro: { uid: number; nome: string };
   /** Campos que vieram da sugestão da IA (escuta) e o porteiro manteve. */
   assistido: { nome: boolean; cpf: boolean };
+  /** O porteiro tirou a foto NESTE formulário (revisão I2): só ela escreve na Pessoa reaproveitada. */
+  fotoNova?: boolean;
+  /** "Conferi: é a mesma pessoa da foto do cadastro" (revisão I1): exigido para trocar uma foto que já existe. */
+  confirmouMesmaPessoa?: boolean;
 }
 
 export type ResultadoCadastroPortaria =
@@ -201,16 +205,23 @@ export class InterfoneCadastroService {
     const nomeCompletoBate = !!pessoa && nomesBatem(pessoa.nome, nome);
     // Pedido do dono (30/11): o porteiro viu a pessoa ao vivo, tirou a foto (aprovada) e ela autorizou
     // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
-    // a foto de uma Pessoa existente). O arquivo antigo fica no bucket.
+    // a foto de uma Pessoa existente). Só a foto tirada neste formulário (`fotoNova`, revisão I2: nunca
+    // uma foto anterior da chamada, ex. a da IA) e, para trocar uma foto que já existe, só com o
+    // "é a mesma pessoa" do porteiro (revisão I1). O arquivo antigo fica no bucket (a chave vai na
+    // auditoria para a limpeza futura).
+    const confirmou = e.confirmouMesmaPessoa === true;
     let fotoSubstituida = false;
-    if (comRosto && nomeCompletoBate && pessoa) {
+    let fotoAntiga: string | null = null;
+    if (comRosto && e.fotoNova === true && nomeCompletoBate && pessoa && (!pessoa.foto_pessoa || confirmou)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         await this.prisma.pessoas.update({ where: { id: pessoa.id }, data: { foto_pessoa: foto } });
-        fotoSubstituida = !!pessoa.foto_pessoa;
+        fotoAntiga = pessoa.foto_pessoa ?? null;
+        fotoSubstituida = !!fotoAntiga;
         pessoa = { ...pessoa, foto_pessoa: foto };
       }
     }
+    const detalhesFoto = { foto_substituida: fotoSubstituida, confirmou_mesma_pessoa: confirmou, ...(fotoAntiga ? { foto_antiga: fotoAntiga } : {}) };
     // Rosto da reaproveitada: com o consentimento, a foto desta chamada ou a que ela já tem.
     const rostoNaReaproveitada = consentiu && nomeCompletoBate && !!pessoa?.foto_pessoa;
     const declarante = declarantePortaria(e.porteiro.nome);
@@ -238,7 +249,7 @@ export class InterfoneCadastroService {
             modulo: 'visitantes',
             entidade_id: pessoa.id,
             descricao: `Foto de "${pessoa.nome}" substituída pela portaria (interfone) por ${e.porteiro.nome}`,
-            detalhes: { origem: 'portaria_interfone', id_chamada: e.idChamada, id_visita: vigente.id, foto_substituida: true },
+            detalhes: { origem: 'portaria_interfone', id_chamada: e.idChamada, id_visita: vigente.id, ...detalhesFoto },
           });
         }
         return {
@@ -299,7 +310,7 @@ export class InterfoneCadastroService {
         id_chamada: e.idChamada,
         id_pessoa: visita.id_pessoa,
         consentimento_rosto: rostoNaVisita,
-        foto_substituida: fotoSubstituida,
+        ...detalhesFoto,
         assistido_pela_ia: camposSugeridos.length > 0,
         campos_sugeridos: camposSugeridos,
       },
@@ -603,7 +614,11 @@ export class InterfoneCadastroService {
    * puxar pelo CPF"): a Pessoa do condomínio com esse CPF (dígito válido, exatamente uma). Só lê;
    * o CPF nunca vai a log. null quando não acha (ou a migração Pessoas/Visitas está desligada).
    */
-  async pessoaPeloCpf(idCondominio: number, cpfDito: string): Promise<{ nome: string; foto: string | null; bloqueado: boolean } | null> {
+  async pessoaPeloCpf(
+    idCondominio: number,
+    cpfDito: string,
+    nomeDigitado: string,
+  ): Promise<{ nome: string; foto: string | null; bloqueado: boolean; nomeBate: boolean } | null> {
     if (!pessoasMigrationEnabled(this.prisma)) return null;
     const cpf = String(cpfDito ?? '').replace(/\D/g, '');
     if (!/^\d{11}$/.test(cpf) || !cpfValido(cpf)) return null;
@@ -614,7 +629,10 @@ export class InterfoneCadastroService {
     });
     if (achadas.length !== 1) return null;
     const p = achadas[0];
-    return { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1 };
+    // Revisão I3: com este nome o cadastro usaria o rosto da Pessoa? (a mesma regra: nomesBatem).
+    const digitado = nomeProprio(nomeDigitado ?? '');
+    const nomeBate = !!digitado && !!p.nome && nomesBatem(p.nome, digitado);
+    return { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate };
   }
 
   private async pessoaPeloDocumento(idCondominio: number, documentoDito: string | null, nome: string, rotulo: string) {

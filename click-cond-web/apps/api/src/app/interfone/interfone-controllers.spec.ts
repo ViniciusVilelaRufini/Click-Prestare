@@ -94,10 +94,10 @@ describe('controllers do interfone (app e portaria)', () => {
   it('portaria: pessoa-pelo-cpf repassa o porteiro do token e o CPF; síndico e morador → 403; sem @Audit (CPF fora da auditoria)', async () => {
     const a = acoesFalsas();
     const c = new InterfonePortariaController(a as any);
-    await c.pessoaPeloCpf(9, { cpf: '529.982.247-25' }, PORTEIRO);
-    expect(a.pessoaPeloCpf).toHaveBeenCalledWith(9, { papel: 'portaria', uid: 3, nome: 'Carlos', idCondominio: 1 }, '529.982.247-25');
-    await c.pessoaPeloCpf(9, { cpf: 123 as any }, PORTEIRO);
-    expect(a.pessoaPeloCpf).toHaveBeenLastCalledWith(9, expect.anything(), '');
+    await c.pessoaPeloCpf(9, { cpf: '529.982.247-25', nome: 'Vinicius' }, PORTEIRO);
+    expect(a.pessoaPeloCpf).toHaveBeenCalledWith(9, { papel: 'portaria', uid: 3, nome: 'Carlos', idCondominio: 1 }, '529.982.247-25', 'Vinicius');
+    await c.pessoaPeloCpf(9, { cpf: 123 as any, nome: 5 as any }, PORTEIRO);
+    expect(a.pessoaPeloCpf).toHaveBeenLastCalledWith(9, expect.anything(), '', '');
     for (const u of [SINDICO_CONSOLE, MORADOR]) expect(() => c.pessoaPeloCpf(9, { cpf: '52998224725' }, u)).toThrow(/porteiro/);
     expect(a.pessoaPeloCpf).toHaveBeenCalledTimes(2);
     const { SKIP_AUDIT_KEY } = await import('../common/interceptors/skip-audit.decorator');

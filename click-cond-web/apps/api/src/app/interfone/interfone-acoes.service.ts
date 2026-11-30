@@ -422,7 +422,7 @@ export class InterfoneAcoesService {
     if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
     if (corpo.abrir) {
       if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
-    } else if (c.estado !== 'atendida' && !chamadaNaJanelaDoPedido(c, this.agora())) {
+    } else if (!chamadaNaJanelaDoPedido(c, this.agora())) {
       return { ok: false, motivo: 'chamada_expirada' };
     }
 
@@ -485,6 +485,8 @@ export class InterfoneAcoesService {
       consentimentoRosto: corpo.consentimento_rosto,
       porteiro: { uid: quem.uid, nome: quem.nome },
       assistido: corpo.assistido,
+      fotoNova: corpo.foto_nova === true,
+      confirmouMesmaPessoa: corpo.confirmou_mesma_pessoa === true,
     });
     if (!r.ok) return { ok: false, motivo: r.motivo };
     if (!corpo.abrir) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: null };
@@ -526,13 +528,14 @@ export class InterfoneAcoesService {
     id: number,
     quem: QuemPortaria,
     cpf: string,
-  ): Promise<{ encontrada: false } | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean }> {
+    nome: string,
+  ): Promise<{ encontrada: false } | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean; nome_bate: boolean }> {
     const c = await this.chamadaDoPorteiro(id, quem);
     if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
-    if (c.estado !== 'atendida' && !chamadaNaJanelaDoPedido(c, this.agora())) return { encontrada: false };
-    const p = this.cadastro ? await this.cadastro.pessoaPeloCpf(c.id_condominio, cpf) : null;
+    if (!chamadaNaJanelaDoPedido(c, this.agora())) return { encontrada: false };
+    const p = this.cadastro ? await this.cadastro.pessoaPeloCpf(c.id_condominio, cpf, nome) : null;
     if (!p) return { encontrada: false };
-    return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado };
+    return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, nome_bate: p.nomeBate };
   }
 
   /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */

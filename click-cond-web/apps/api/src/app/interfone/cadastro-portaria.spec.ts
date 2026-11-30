@@ -14,8 +14,8 @@ function motivo(fn: () => unknown): string | undefined {
 describe('validarCadastroPortaria', () => {
   it('aceita o corpo completo e normaliza o CPF para dígitos', () => {
     expect(
-      validarCadastroPortaria({ nome: ' Érica ', cpf: '529.982.247-25', tipo: 'visita', consentimento_rosto: true, abrir: true, assistido: { nome: true } }),
-    ).toEqual({ nome: 'Érica', cpf: '52998224725', tipo: 'visita', id_apartamento: null, consentimento_rosto: true, abrir: true, assistido: { nome: true, cpf: false } });
+      validarCadastroPortaria({ nome: ' Érica ', cpf: '529.982.247-25', tipo: 'visita', consentimento_rosto: true, abrir: true, assistido: { nome: true }, foto_nova: true, confirmou_mesma_pessoa: true }),
+    ).toEqual({ nome: 'Érica', cpf: '52998224725', tipo: 'visita', id_apartamento: null, consentimento_rosto: true, abrir: true, assistido: { nome: true, cpf: false }, foto_nova: true, confirmou_mesma_pessoa: true });
   });
 
   it('mínimo: nome e tipo; booleanos ausentes → false; CPF vazio → null; unidade inteira positiva', () => {
@@ -27,11 +27,15 @@ describe('validarCadastroPortaria', () => {
       consentimento_rosto: false,
       abrir: false,
       assistido: { nome: false, cpf: false },
+      foto_nova: false,
+      confirmou_mesma_pessoa: false,
     });
-    expect(validarCadastroPortaria({ nome: 'Ana Paula', tipo: 'servico', consentimento_rosto: 'sim', abrir: 1 })).toMatchObject({
+    expect(validarCadastroPortaria({ nome: 'Ana Paula', tipo: 'servico', consentimento_rosto: 'sim', abrir: 1, foto_nova: 'sim', confirmou_mesma_pessoa: 1 })).toMatchObject({
       tipo: 'servico',
       consentimento_rosto: false,
       abrir: false,
+      foto_nova: false,
+      confirmou_mesma_pessoa: false,
     });
   });
 

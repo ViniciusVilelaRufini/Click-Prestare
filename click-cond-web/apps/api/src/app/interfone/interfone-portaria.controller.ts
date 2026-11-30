@@ -76,9 +76,10 @@ export class InterfonePortariaController {
   @SkipAudit()
   @Post('chamadas/:id/pessoa-pelo-cpf')
   @HttpCode(200)
-  pessoaPeloCpf(@Param('id', ParseIntPipe) id: number, @Body() body: { cpf?: unknown }, @ReqUser() user: JwtPayload) {
+  pessoaPeloCpf(@Param('id', ParseIntPipe) id: number, @Body() body: { cpf?: unknown; nome?: unknown }, @ReqUser() user: JwtPayload) {
     const quem = this.porteiro(user);
-    return this.acoes.pessoaPeloCpf(id, quem, typeof body?.cpf === 'string' ? body.cpf : '');
+    const texto = (v: unknown) => (typeof v === 'string' ? v : '');
+    return this.acoes.pessoaPeloCpf(id, quem, texto(body?.cpf), texto(body?.nome).slice(0, 120));
   }
 
   @SkipAudit()

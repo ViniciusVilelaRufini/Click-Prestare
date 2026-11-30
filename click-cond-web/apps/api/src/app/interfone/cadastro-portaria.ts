@@ -14,6 +14,10 @@ export interface CadastroPortariaCorpo {
   abrir: boolean;
   /** Campos que vieram da sugestão da escuta e o porteiro manteve. */
   assistido: { nome: boolean; cpf: boolean };
+  /** A foto foi tirada neste formulário (só ela pode entrar na Pessoa reaproveitada). */
+  foto_nova: boolean;
+  /** "Conferi: é a mesma pessoa da foto do cadastro" (exigido para trocar a foto existente). */
+  confirmou_mesma_pessoa: boolean;
 }
 
 const TIPOS: readonly string[] = ['visita', 'servico', 'entrega'];
@@ -57,5 +61,7 @@ export function validarCadastroPortaria(body: unknown): CadastroPortariaCorpo {
     consentimento_rosto: o['consentimento_rosto'] === true,
     abrir: o['abrir'] === true,
     assistido: { nome: assistido['nome'] === true, cpf: assistido['cpf'] === true },
+    foto_nova: o['foto_nova'] === true,
+    confirmou_mesma_pessoa: o['confirmou_mesma_pessoa'] === true,
   };
 }

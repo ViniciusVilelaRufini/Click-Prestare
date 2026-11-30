@@ -1356,7 +1356,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
       ],
     });
     const idChamada = await chamadaDoPorteiro(m);
-    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { fotoNova: true }));
     expect(m.tabelas['visitas']).toHaveLength(1);
     expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321' });
     // Pedido do dono (30/11): o porteiro viu a pessoa e tirou a foto com o consentimento — mesmo com a
@@ -1374,18 +1374,22 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
       id: 60, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0, liberado: 1,
       codigo_acesso: '654321', data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: new Date(AGORA + 3_600_000),
     };
+    const TROCA = { fotoNova: true, confirmouMesmaPessoa: true };
 
-    it('Pessoa com foto antiga + foto do porteiro + consentimento: a nova entra no lugar e o rosto é reenviado', async () => {
+    it('foto antiga + foto tirada neste formulário + "é a mesma pessoa" + consentimento: a nova entra no lugar e o rosto é reenviado', async () => {
       const m = montar({ pessoas: [existente()] });
       const idChamada = await chamadaDoPorteiro(m);
-      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, TROCA));
       expect(r).toMatchObject({ ok: true, idPessoa: 50 });
       expect(m.tabelas['pessoas']).toHaveLength(1);
       expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Mariana Costa Lima', foto_pessoa: FOTO_VISITANTE });
       expect(m.tabelas['consentimentos_Terceiros']).toEqual([expect.objectContaining({ id_pessoa: 50, declarado_por_nome: 'Porteiro Carlos (o visitante, de viva voz)' })]);
       expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
       expect(m.auditoria.registrar).toHaveBeenCalledWith(
-        expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ foto_substituida: true }) }),
+        expect.objectContaining({
+          acao: 'CREATE',
+          detalhes: expect.objectContaining({ foto_substituida: true, confirmou_mesma_pessoa: true, foto_antiga: ANTIGA }),
+        }),
       );
       expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
     });
@@ -1393,7 +1397,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     it('com a visita vigente reaproveitada: a foto também é trocada, o rosto reenviado e a troca auditada', async () => {
       const m = montar({ pessoas: [existente()], visitas: [{ ...vigente }] });
       const idChamada = await chamadaDoPorteiro(m);
-      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, TROCA));
       expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321' });
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
       expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
@@ -1403,7 +1407,9 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
           modulo: 'visitantes',
           autor_tipo: 'funcionario_portaria',
           entidade_id: 50,
-          detalhes: expect.objectContaining({ origem: 'portaria_interfone', id_chamada: idChamada, id_visita: 60, foto_substituida: true }),
+          detalhes: expect.objectContaining({
+            origem: 'portaria_interfone', id_chamada: idChamada, id_visita: 60, foto_substituida: true, confirmou_mesma_pessoa: true, foto_antiga: ANTIGA,
+          }),
         }),
       );
       expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
@@ -1412,10 +1418,44 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     it('sem o consentimento: a foto antiga fica, sem upload e sem sync', async () => {
       const m = montar({ pessoas: [existente()], visitas: [{ ...vigente }] });
       const idChamada = await chamadaDoPorteiro(m);
-      await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { consentimentoRosto: false }));
+      await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { ...TROCA, consentimentoRosto: false }));
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
       expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
       expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    });
+
+    it('revisão I1: sem "é a mesma pessoa", a foto antiga fica (sem upload); o rosto vai com a foto que já tem', async () => {
+      const m = montar({ pessoas: [existente()] });
+      const idChamada = await chamadaDoPorteiro(m);
+      await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { fotoNova: true, confirmouMesmaPessoa: false }));
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ foto_substituida: false, confirmou_mesma_pessoa: false }) }),
+      );
+    });
+
+    it('revisão I2: foto da chamada que não foi tirada neste formulário (foto_nova false) nunca substitui', async () => {
+      const m = montar({ pessoas: [existente()] });
+      const idChamada = await chamadaDoPorteiro(m);
+      await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { fotoNova: false, confirmouMesmaPessoa: true }));
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    });
+
+    it('Pessoa sem foto: a foto tirada neste formulário preenche (sem confirmação); sem foto_nova, fica sem foto e sem rosto', async () => {
+      const m = montar({ pessoas: [existente({ foto_pessoa: null })] });
+      const idChamada = await chamadaDoPorteiro(m);
+      await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { fotoNova: false }));
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBeNull();
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+
+      const n = montar({ pessoas: [existente({ foto_pessoa: null })] });
+      const outra = await chamadaDoPorteiro(n);
+      await n.cadastro.cadastrarPelaPortaria(entrada(outra, { fotoNova: true }));
+      expect(n.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+      expect(n.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
     });
 
     it('sem foto nova nesta chamada, com consentimento: usa a foto que já tem e envia o rosto', async () => {
@@ -1433,7 +1473,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     it('Pessoa achada só pelo CPF + sobrenomes (primeiro nome diferente): a foto não é trocada nem o rosto enviado', async () => {
       const m = montar({ pessoas: [existente()] });
       const idChamada = await chamadaDoPorteiro(m);
-      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { nome: 'nisio costa lima' }));
+      const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { ...TROCA, nome: 'nisio costa lima' }));
       expect(r).toMatchObject({ ok: true, idPessoa: 50 });
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
       expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
@@ -1524,6 +1564,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
           id_pessoa: r.idPessoa,
           consentimento_rosto: true,
           foto_substituida: false,
+          confirmou_mesma_pessoa: false,
           assistido_pela_ia: true,
           campos_sugeridos: ['cpf'],
         },
@@ -1544,23 +1585,32 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
 
     it('CPF válido (com ou sem pontuação) de exatamente uma Pessoa do condomínio: nome, foto e bloqueio', async () => {
       const m = montar({ pessoas: [P] });
-      await expect(m.cadastro.pessoaPeloCpf(1, '529.982.247-25')).resolves.toEqual({ nome: 'Mariana Costa Lima', foto: P.foto_pessoa, bloqueado: false });
-      await expect(m.cadastro.pessoaPeloCpf(1, CPF)).resolves.toMatchObject({ nome: 'Mariana Costa Lima' });
+      await expect(m.cadastro.pessoaPeloCpf(1, '529.982.247-25', 'mariana lima')).resolves.toEqual({
+        nome: 'Mariana Costa Lima', foto: P.foto_pessoa, bloqueado: false, nomeBate: true,
+      });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF, '')).resolves.toMatchObject({ nome: 'Mariana Costa Lima', nomeBate: false });
+    });
+
+    it('revisão I3: nome digitado que o cadastro não usaria para o rosto (nomesBatem) → nomeBate false', async () => {
+      const m = montar({ pessoas: [P] });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF, 'nisio costa lima')).resolves.toMatchObject({ nomeBate: false });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF, 'Mariana Souza')).resolves.toMatchObject({ nomeBate: false });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF, 'MARIANA COSTA LIMA')).resolves.toMatchObject({ nomeBate: true });
     });
 
     it('bloqueada: encontrada com bloqueado = true', async () => {
       const m = montar({ pessoas: [{ ...P, bloqueado: 1 }] });
-      await expect(m.cadastro.pessoaPeloCpf(1, CPF)).resolves.toMatchObject({ bloqueado: true });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF, '')).resolves.toMatchObject({ bloqueado: true });
     });
 
     it('CPF inválido, de outro condomínio, sem Pessoa ou em duas Pessoas: null', async () => {
       const m = montar({ pessoas: [P, { ...P, id: 51, id_condominio: 2 }] });
-      await expect(m.cadastro.pessoaPeloCpf(1, '52998224726')).resolves.toBeNull();
-      await expect(m.cadastro.pessoaPeloCpf(1, '1234')).resolves.toBeNull();
-      await expect(m.cadastro.pessoaPeloCpf(1, '')).resolves.toBeNull();
-      await expect(m.cadastro.pessoaPeloCpf(3, CPF)).resolves.toBeNull();
+      await expect(m.cadastro.pessoaPeloCpf(1, '52998224726', '')).resolves.toBeNull();
+      await expect(m.cadastro.pessoaPeloCpf(1, '1234', '')).resolves.toBeNull();
+      await expect(m.cadastro.pessoaPeloCpf(1, '', '')).resolves.toBeNull();
+      await expect(m.cadastro.pessoaPeloCpf(3, CPF, '')).resolves.toBeNull();
       const dois = montar({ pessoas: [P, { ...P, id: 51 }] });
-      await expect(dois.cadastro.pessoaPeloCpf(1, CPF)).resolves.toBeNull();
+      await expect(dois.cadastro.pessoaPeloCpf(1, CPF, '')).resolves.toBeNull();
     });
   });
 

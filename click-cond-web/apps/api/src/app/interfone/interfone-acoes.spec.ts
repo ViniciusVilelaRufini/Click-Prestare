@@ -1141,6 +1141,8 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     consentimento_rosto: false,
     abrir: true,
     assistido: { nome: true, cpf: false },
+    foto_nova: false,
+    confirmou_mesma_pessoa: false,
   };
   const OK_CADASTRO = { ok: true as const, idVisita: 70, idPessoa: 5, nomePessoa: 'Érica', tipoPessoa: 'visitante' as const, pin: '123456' };
 
@@ -1148,7 +1150,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     const m = montar();
     const cadastro = {
       cadastrarPelaPortaria: jest.fn(async (): Promise<any> => OK_CADASTRO),
-      pessoaPeloCpf: jest.fn(async (): Promise<any> => ({ nome: 'Vinicius Vilela Rufini', foto: 'https://arquivos.exemplo/visitantes/v.jpg', bloqueado: false })),
+      pessoaPeloCpf: jest.fn(async (): Promise<any> => ({ nome: 'Vinicius Vilela Rufini', foto: 'https://arquivos.exemplo/visitantes/v.jpg', bloqueado: false, nomeBate: true })),
     };
     const fotos = { fotoDoRosto: jest.fn(async (): Promise<any> => ({ ok: true })) };
     const acoes = new InterfoneAcoesService(
@@ -1189,6 +1191,8 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       consentimentoRosto: false,
       porteiro: { uid: 3, nome: 'Carlos' },
       assistido: { nome: true, cpf: false },
+      fotoNova: false,
+      confirmouMesmaPessoa: false,
     });
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
       origem: 'interfone',
@@ -1210,28 +1214,29 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     it('porteiro que atendeu: encontrada, com o nome, a foto assinada e o bloqueio', async () => {
       const m = montarCadastro();
       const id = await atendidaPeloPorteiro(m);
-      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '529.982.247-25')).resolves.toEqual({
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '529.982.247-25', 'vinicius rufini')).resolves.toEqual({
         encontrada: true,
         nome: 'Vinicius Vilela Rufini',
         foto_url: 'https://arquivos.exemplo/visitantes/v.jpg?assinada=1',
         bloqueado: false,
+        nome_bate: true,
       });
-      expect(m.cadastro.pessoaPeloCpf).toHaveBeenCalledWith(1, '529.982.247-25');
+      expect(m.cadastro.pessoaPeloCpf).toHaveBeenCalledWith(1, '529.982.247-25', 'vinicius rufini');
     });
 
     it('nada achado (CPF inválido, sem Pessoa ou mais de uma): { encontrada: false }', async () => {
       const m = montarCadastro();
       m.cadastro.pessoaPeloCpf.mockResolvedValueOnce(null);
       const id = await atendidaPeloPorteiro(m);
-      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '111')).resolves.toEqual({ encontrada: false });
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '111', '')).resolves.toEqual({ encontrada: false });
     });
 
     it('outro porteiro atendeu → 403; porteiro de outro condomínio → 403; chamada inexistente → 404; nada consultado', async () => {
       const m = montarCadastro();
       const id = await atendidaPeloPorteiro(m, 5);
-      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725')).rejects.toMatchObject({ status: 403 });
-      await expect(m.acoes.pessoaPeloCpf(id, PORTEIRO_OUTRO, '52998224725')).rejects.toMatchObject({ status: 403 });
-      await expect(m.acoes.pessoaPeloCpf(999, CARLOS, '52998224725')).rejects.toMatchObject({ status: 404 });
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725', '')).rejects.toMatchObject({ status: 403 });
+      await expect(m.acoes.pessoaPeloCpf(id, PORTEIRO_OUTRO, '52998224725', '')).rejects.toMatchObject({ status: 403 });
+      await expect(m.acoes.pessoaPeloCpf(999, CARLOS, '52998224725', '')).rejects.toMatchObject({ status: 404 });
       expect(m.cadastro.pessoaPeloCpf).not.toHaveBeenCalled();
     });
 
@@ -1240,9 +1245,9 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       const id = await atendidaPeloPorteiro(m);
       await m.nucleo.evento(id, { evento: 'encerrada', resultado: 'atendida_portaria', duracao_s: 30 });
       m.acoes.agora = () => AGORA + 2 * 60_000;
-      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725')).resolves.toMatchObject({ encontrada: true });
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725', '')).resolves.toMatchObject({ encontrada: true });
       m.acoes.agora = () => AGORA + 6 * 60_000;
-      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725')).resolves.toEqual({ encontrada: false });
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725', '')).resolves.toEqual({ encontrada: false });
       expect(m.cadastro.pessoaPeloCpf).toHaveBeenCalledTimes(1);
     });
   });
