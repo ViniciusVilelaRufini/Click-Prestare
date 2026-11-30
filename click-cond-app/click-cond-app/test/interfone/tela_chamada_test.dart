@@ -94,6 +94,7 @@ void main() {
   late String tipo;
   late Map<String, dynamic> respostaAbrir;
   late Map<String, dynamic> respostaCadastro;
+  late int statusCadastro;
   late List<Object?> corposCadastro;
   late List<bool> mudosNoSistema;
 
@@ -105,6 +106,7 @@ void main() {
     tipo = 'facial_unidade';
     respostaAbrir = {'ok': true};
     respostaCadastro = {'ok': true, 'aberto': true, 'id_visita': 900};
+    statusCadastro = 201;
     corposCadastro = [];
     mudosNoSistema = [];
     visitanteNoEstado = {};
@@ -119,7 +121,7 @@ void main() {
       if (r.url.path.endsWith('/abrir')) return http.Response(jsonEncode(respostaAbrir), 201);
       if (r.url.path.endsWith('/cadastrar-e-abrir')) {
         corposCadastro.add(jsonDecode(r.body));
-        return http.Response(jsonEncode(respostaCadastro), 201);
+        return http.Response(jsonEncode(respostaCadastro), statusCadastro);
       }
       return http.Response(jsonEncode(_estado(tipo)), 200);
     });
@@ -754,6 +756,7 @@ void main() {
         'nome': 'Érica Vilela',
         'usar_cpf_ouvido': true,
         'consentimento_rosto': true,
+        'cpf_mascarado': '***.***.**8-52',
       });
       expect(find.text('Portão aberto · Érica Vilela cadastrado(a)'), findsOneWidget);
       expect(find.byIcon(PhosphorIcons.checkCircle), findsOneWidget);
@@ -834,6 +837,134 @@ void main() {
       expect(find.text('Deslize para abrir'), findsOneWidget);
       await deslizarAteOFim(tester);
       expect(rotas.where((r) => r.endsWith('/abrir')), hasLength(1));
+      await encerrar(tester);
+    });
+
+    Future<void> deslizarComSugestao(WidgetTester tester) async {
+      await tester.ensureVisible(find.byKey(const Key('deslizar-polegar')));
+      await deslizarAteOFim(tester);
+    }
+
+    testWidgets('cadastro falhou por erro desconhecido (500): avisa e o próximo deslizar só abre', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {'message': 'Internal server error'};
+      statusCadastro = 500;
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(find.text('Não foi possível cadastrar o visitante. Deslize de novo para só abrir o portão.'), findsOneWidget);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(rotas.where((r) => r.endsWith('/abrir')), hasLength(1));
+      expect(corposCadastro, hasLength(1));
+      await encerrar(tester);
+    });
+
+    testWidgets('cadastro falhou por motivo da chamada (atendida_por_outro): também cai para só abrir', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'atendida_por_outro'};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(find.textContaining('Deslize de novo para só abrir o portão.'), findsOneWidget);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await encerrar(tester);
+    });
+
+    testWidgets('cadastro em andamento: continua no modo cadastro', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'cadastro_em_andamento'};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(find.text('Cadastro em andamento. Aguarde alguns segundos.'), findsOneWidget);
+      expect(find.text('Deslize para abrir e cadastrar'), findsOneWidget);
+      await encerrar(tester);
+    });
+
+    testWidgets('"Só abrir, sem cadastrar": tira o cadastro desta chamada e o deslizar só abre', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrir(tester);
+      await emConversa(tester);
+      final link = find.text('Só abrir, sem cadastrar');
+      expect(link, findsOneWidget);
+      // Logo abaixo do deslizar.
+      expect(tester.getTopLeft(link).dy, greaterThan(tester.getBottomLeft(find.byKey(const Key('deslizar-polegar'))).dy));
+      await tester.ensureVisible(link);
+      await tester.tap(link);
+      await tester.pump();
+      expect(find.byType(BlocoVisitanteOuvido), findsNothing);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      expect(find.text('Só abrir, sem cadastrar'), findsNothing);
+      // Sugestão nova não traz o cadastro de volta.
+      await esperarConsulta(tester);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(rotas.where((r) => r.endsWith('/abrir')), hasLength(1));
+      expect(corposCadastro, isEmpty);
+      await encerrar(tester);
+    });
+
+    testWidgets('cadastro bloqueado na tela: sem o "Só abrir, sem cadastrar"', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'foto_url': null, 'bloqueado': true},
+        },
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Só abrir, sem cadastrar'), findsNothing);
+      await encerrar(tester);
+    });
+
+    testWidgets('a API respondeu pessoa_bloqueada: some o "Só abrir, sem cadastrar" e fica só o motivo', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'pessoa_bloqueada'};
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Só abrir, sem cadastrar'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(find.text('Visitante bloqueado no condomínio. O portão não foi aberto.'), findsOneWidget);
+      expect(find.text('Só abrir, sem cadastrar'), findsNothing);
+      expect(rotas.where((r) => r.endsWith('/abrir')), isEmpty);
+      await encerrar(tester);
+    });
+
+    testWidgets('CPF ouvido descartado e rosto sem foto: o morador fica sabendo', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {'ok': true, 'aberto': true, 'id_visita': 900, 'cpf_descartado': true, 'rosto': 'sem_foto'};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(find.textContaining('Portão aberto · Érica Vilela cadastrado(a)'), findsOneWidget);
+      expect(find.textContaining('Cadastrado só com o nome (o CPF ouvido expirou)'), findsOneWidget);
+      expect(find.textContaining('Cadastrado sem rosto: não foi possível tirar a foto'), findsOneWidget);
+      await encerrar(tester);
+    });
+
+    testWidgets('sem escuta, a consulta para depois de 2 leituras seguidas sem escuta na conversa', (tester) async {
+      await abrir(tester);
+      await emConversa(tester);
+      await esperarConsulta(tester);
+      await esperarConsulta(tester);
+      expect(consultasDoEstado(), 3);
+      await esperarConsulta(tester);
+      await esperarConsulta(tester);
+      expect(consultasDoEstado(), 3);
+      await encerrar(tester);
+    });
+
+    testWidgets('depois do cadastro feito a consulta para', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      final depois = consultasDoEstado();
+      await esperarConsulta(tester);
+      await esperarConsulta(tester);
+      expect(consultasDoEstado(), depois);
       await encerrar(tester);
     });
 

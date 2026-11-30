@@ -168,6 +168,12 @@ class ResultadoCadastroEAbrir {
   final int? idVisita;
   final String? pin;
 
+  /// Pediu o CPF ouvido, mas ele expirou ou não era mais o mostrado: cadastrado só com o nome.
+  final bool cpfDescartado;
+
+  /// Autorizou o rosto, mas a foto do rosto não pôde ser tirada: cadastrado sem rosto.
+  final bool rostoSemFoto;
+
   const ResultadoCadastroEAbrir({
     required this.ok,
     required this.aberto,
@@ -175,6 +181,8 @@ class ResultadoCadastroEAbrir {
     this.motivoAbrir,
     this.idVisita,
     this.pin,
+    this.cpfDescartado = false,
+    this.rostoSemFoto = false,
   });
 
   factory ResultadoCadastroEAbrir.fromJson(Map<String, dynamic> j) => ResultadoCadastroEAbrir(
@@ -184,6 +192,8 @@ class ResultadoCadastroEAbrir {
         motivoAbrir: _textoOuNull(j['motivo_abrir']),
         idVisita: _int(j['id_visita']),
         pin: _textoOuNull(j['pin']),
+        cpfDescartado: j['cpf_descartado'] == true,
+        rostoSemFoto: j['rosto'] == 'sem_foto',
       );
 }
 
@@ -452,6 +462,7 @@ class InterfoneApi {
     required String nome,
     required bool usarCpfOuvido,
     required bool consentimentoRosto,
+    String? cpfMascarado,
   }) async {
     try {
       final r = await ApiClient.post(
@@ -460,6 +471,8 @@ class InterfoneApi {
           'nome': nome.trim(),
           'usar_cpf_ouvido': usarCpfOuvido,
           'consentimento_rosto': consentimentoRosto,
+          // O CPF que o morador viu: a API só usa o ouvido se ainda for ele.
+          if (cpfMascarado != null) 'cpf_mascarado': cpfMascarado,
         }),
       );
       final j = _decodificar(r.body);

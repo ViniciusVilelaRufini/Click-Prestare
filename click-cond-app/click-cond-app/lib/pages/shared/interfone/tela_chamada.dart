@@ -210,6 +210,15 @@ class TelaChamadaState extends State<TelaChamada> {
   bool _cadastrado = false;
   bool _cadastroIndisponivel = false;
 
+  /// O morador tocou "Só abrir, sem cadastrar": nesta chamada o deslizar só abre.
+  bool _soAbrir = false;
+
+  /// A API respondeu `pessoa_bloqueada`: não oferece o "Só abrir, sem cadastrar".
+  bool _bloqueadoPelaApi = false;
+
+  /// Leituras seguidas, em conversa, sem escuta: com 2, a consulta para.
+  int _leiturasSemEscuta = 0;
+
   /// Vídeo preenchendo a área (cover) ou a imagem inteira (contain).
   bool _preencher = true;
   bool _saindo = false;
@@ -312,6 +321,11 @@ class TelaChamadaState extends State<TelaChamada> {
       if (nome != null && !_nomeEditado && _nomeVisitante.text != nome) _nomeVisitante.text = nome;
     });
     if (e.escuta == 'encerrada' || e.estado == 'encerrada') _pararConsulta();
+    // Sem escuta nesta chamada (fora do escopo da IA): não fica consultando à toa.
+    if (_consultaEstado != null && _fase == 'em_chamada') {
+      _leiturasSemEscuta = e.escuta == null ? _leiturasSemEscuta + 1 : 0;
+      if (_leiturasSemEscuta >= 2) _pararConsulta();
+    }
   }
 
   /// Em conversa, a chamada do facial relê o estado a cada [intervaloEstado]
@@ -426,7 +440,24 @@ class TelaChamadaState extends State<TelaChamada> {
 
   /// Com o visitante ouvido pela IA na tela, o deslizar abre e cadastra.
   bool get _modoCadastro =>
-      _ehDoFacial && !_cadastrado && !_cadastroIndisponivel && _estado?.sugestao?.nome != null;
+      _ehDoFacial && !_cadastrado && !_cadastroIndisponivel && !_soAbrir && _estado?.sugestao?.nome != null;
+
+  /// "Só abrir, sem cadastrar": com o visitante ouvido na tela, menos quando
+  /// ele está bloqueado (no cadastro achado ou na resposta da API).
+  bool get _ofereceSoAbrir =>
+      _modoCadastro && !_bloqueadoPelaApi && _estado?.sugestao?.cadastro?.bloqueado != true;
+
+  void _escolherSoAbrir() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _soAbrir = true;
+      _mensagem = null;
+    });
+  }
+
+  /// Recusas do cadastro que NÃO tiram o cadastro da chamada: as demais
+  /// (inclusive rede, 500 e motivo novo) fazem o próximo deslizar só abrir.
+  static const _recusasQueMantemOCadastro = {'pessoa_bloqueada', 'nome_obrigatorio', 'cadastro_em_andamento'};
 
   void _aoDeslizar() => _modoCadastro ? _cadastrarEAbrir() : _abrirPortao();
 
@@ -453,25 +484,37 @@ class TelaChamadaState extends State<TelaChamada> {
       nome: nome,
       usarCpfOuvido: sugestao.temCpf,
       consentimentoRosto: _consentimentoRosto,
+      cpfMascarado: sugestao.temCpf ? sugestao.cpfMascarado : null,
     );
     if (!mounted) return;
+    if (r.ok) _pararConsulta();
     setState(() {
       _abrindo = false;
       _portaoAberto = r.aberto;
       if (r.ok) _cadastrado = true;
-      if (r.motivo == 'cadastro_indisponivel') _cadastroIndisponivel = true;
+      if (!r.ok && r.motivo == 'pessoa_bloqueada') _bloqueadoPelaApi = true;
+      if (!r.ok && !_recusasQueMantemOCadastro.contains(r.motivo)) _cadastroIndisponivel = true;
       _mensagem = _textoDoCadastro(r, nome);
     });
   }
 
   String _textoDoCadastro(ResultadoCadastroEAbrir r, String nome) {
-    if (r.ok && r.aberto) {
+    if (r.ok) {
       final pin = r.pin;
-      return 'Portão aberto · $nome cadastrado(a)${pin == null ? '' : ' · PIN $pin'}';
+      final base = r.aberto
+          ? 'Portão aberto · $nome cadastrado(a)${pin == null ? '' : ' · PIN $pin'}'
+          : '$nome cadastrado(a), mas o portão não abriu: ${mensagemDoAbrir(r.motivoAbrir)}';
+      return [
+        base,
+        if (r.cpfDescartado) 'Cadastrado só com o nome (o CPF ouvido expirou)',
+        if (r.rostoSemFoto) 'Cadastrado sem rosto: não foi possível tirar a foto',
+      ].join('\n');
     }
-    if (r.ok) return '$nome cadastrado(a), mas o portão não abriu: ${mensagemDoAbrir(r.motivoAbrir)}';
     if (r.aberto) return 'Portão aberto · ${mensagemDoCadastro(r.motivo)}';
-    return mensagemDoCadastro(r.motivo);
+    if (r.motivo == 'cadastro_indisponivel' || _recusasQueMantemOCadastro.contains(r.motivo)) {
+      return mensagemDoCadastro(r.motivo);
+    }
+    return 'Não foi possível cadastrar o visitante. Deslize de novo para só abrir o portão.';
   }
 
   void _alternarMudo() => _aplicarMudo(!_mudo, avisarSistema: true);
@@ -651,6 +694,14 @@ class TelaChamadaState extends State<TelaChamada> {
                             cadastrar: sugestao != null,
                             aoConfirmar: _aoDeslizar,
                           ),
+                          if (sugestao != null && _ofereceSoAbrir)
+                            Align(
+                              child: TextButton(
+                                key: const Key('interfone-so-abrir'),
+                                onPressed: emChamada && !_abrindo ? _escolherSoAbrir : null,
+                                child: const Text('Só abrir, sem cadastrar'),
+                              ),
+                            ),
                         ],
                         if (_mensagem != null) ...[
                           AppSpacing.gapLg,

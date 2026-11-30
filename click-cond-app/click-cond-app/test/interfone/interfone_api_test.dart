@@ -285,6 +285,21 @@ void main() {
       expect(c.motivo, 'cadastro_em_andamento');
     });
 
+    test('cadastrarEAbrir manda o cpf_mascarado mostrado e lê cpf_descartado e rosto', () async {
+      responder((_) => http.Response(
+          jsonEncode({'ok': true, 'aberto': true, 'id_visita': 900, 'cpf_descartado': true, 'rosto': 'sem_foto'}), 201));
+      final r = await InterfoneApi.cadastrarEAbrir(41,
+          nome: 'Érica', usarCpfOuvido: true, consentimentoRosto: true, cpfMascarado: '***.***.**8-52');
+      expect(jsonDecode(pedidos.single.body), {
+        'nome': 'Érica',
+        'usar_cpf_ouvido': true,
+        'consentimento_rosto': true,
+        'cpf_mascarado': '***.***.**8-52',
+      });
+      expect(r.cpfDescartado, isTrue);
+      expect(r.rostoSemFoto, isTrue);
+    });
+
     test('cadastrarEAbrir sem rede não lança', () async {
       ApiClient.client = MockClient((_) async => throw http.ClientException('sem rede'));
       final r = await InterfoneApi.cadastrarEAbrir(41, nome: 'Érica', usarCpfOuvido: true, consentimentoRosto: true);
