@@ -78,6 +78,10 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
         direction: 'both',
       }),
 
+    /** Snoop só da voz que ENTRA pelo canal (o visitante), sem sussurro; o espião nasce no Stasis. */
+    espiar: ({ canal, espiao }) =>
+      client.channels.snoopChannel({ channelId: canal, snoopId: espiao, app: APP_STASIS, spy: 'in', whisper: 'none' }),
+
     /** Valor de uma variável do canal (ex.: UNICASTRTP_LOCAL_PORT); `null` se não existir. */
     async variavelDoCanal(canal, nome) {
       try {

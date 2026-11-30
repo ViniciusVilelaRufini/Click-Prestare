@@ -18,6 +18,7 @@ function clienteFalso() {
       removeChannel: registrar('bridges.removeChannel'),
     },
     channels: {
+      snoopChannel: registrar('channels.snoopChannel', { id: 'prestare-ia-snoop-1' }),
       externalMedia: registrar('channels.externalMedia', { id: 'prestare-ia-x' }),
       getChannelVar: async (arg) => {
         if (arg.variable === 'NAO_EXISTE') throw new Error('Provided variable was not found');
@@ -86,4 +87,11 @@ test('estatisticasRtp: sem a rota, lê CHANNEL(rtcp,all); sem nada, null', async
   assert.equal(await adaptarAri(c).estatisticasRtp('fac1'), null);
   c.channels.rtpstatistics = async () => { throw new Error('404'); };
   assert.equal(await adaptarAri(c).estatisticasRtp('fac1'), null);
+});
+
+test('espiar: snoop só da voz que entra pelo canal, sem sussurro, no Stasis prestare', async () => {
+  const c = clienteFalso();
+  await adaptarAri(c).espiar({ canal: 'fac1', espiao: 'prestare-ia-snoop-1' });
+  assert.deepEqual(c.chamadas.at(-1), ['channels.snoopChannel',
+    { channelId: 'fac1', snoopId: 'prestare-ia-snoop-1', app: 'prestare', spy: 'in', whisper: 'none' }]);
 });

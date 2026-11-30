@@ -1,0 +1,158 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { criarEscuta, PREFIXO_SNOOP, PREFIXO_ESCUTA, JANELA_MAX_CARACTERES } from '../src/escuta/escuta.js';
+
+function temporizadorFalso() {
+  let seq = 0;
+  const ativos = new Map();
+  return {
+    ativos,
+    agendar(fn, ms) { seq += 1; ativos.set(seq, { fn, ms }); return seq; },
+    cancelar(h) { ativos.delete(h); },
+    disparar(ms) { for (const [h, t] of [...ativos]) if (t.ms === ms) { ativos.delete(h); t.fn(); } },
+  };
+}
+
+function montar({ apiOk = true, apiErro = null, falhar = null, tetoMs = 300_000 } = {}) {
+  const ops = [];
+  const logs = [];
+  const ari = {
+    midiaExterna: async (a) => { ops.push(['midiaExterna', a]); if (falhar === 'midiaExterna') throw new Error('x'); },
+    espiar: async (a) => { ops.push(['espiar', a]); if (falhar === 'espiar') throw new Error('x'); },
+    criarPonte: async () => { ops.push(['criarPonte']); return 'pe1'; },
+    adicionarNaPonte: async (p, c) => { ops.push(['adicionarNaPonte', p, c]); },
+    destruirPonte: async (p) => { ops.push(['destruirPonte', p]); },
+    hangup: async (c, m) => { ops.push(['hangup', c, m]); },
+  };
+  const api = {
+    escutaInicio: async (id) => { ops.push(['escutaInicio', id]); if (apiErro) throw apiErro; return { ok: apiOk }; },
+    escutaTrecho: async (id, t) => { ops.push(['escutaTrecho', id, t]); },
+    escutaFim: async (id, m) => { ops.push(['escutaFim', id, m]); },
+  };
+  const midia = {
+    porta: 4242,
+    audio: null,
+    aoAudio(fn) { midia.audio = fn; },
+    fechar: async () => { ops.push(['midia.fechar']); },
+  };
+  const abrirMidia = async () => { ops.push(['abrirMidia']); return midia; };
+  const sessao = { pcm: [], enviar: (b) => sessao.pcm.push(b), fechar: async () => { ops.push(['transcritor.fechar']); } };
+  const cb = {};
+  const transcritor = { abrir: async (c) => { Object.assign(cb, c); ops.push(['transcritor.abrir']); return sessao; } };
+  const registrarCanal = (canal, aoCair) => { ops.push(['registrarCanal', canal, aoCair === null ? null : typeof aoCair]); };
+  const temporizador = temporizadorFalso();
+  const log = {};
+  for (const n of ['info', 'warn', 'error', 'debug', 'log']) log[n] = (...a) => logs.push(a);
+  const escuta = criarEscuta({ ari, api, abrirMidia, transcritor, registrarCanal, tetoMs, temporizador, log, uuid: () => 'u1' });
+  return { escuta, ops, logs, midia, sessao, cb, temporizador };
+}
+const nomes = (ops) => ops.map((o) => o[0]);
+const espera = () => new Promise((r) => setImmediate(r));
+
+test('montagem: pergunta à API antes de criar canal; snoop e escuta numa ponte própria; facial nunca entra em ponte', async () => {
+  const { escuta, ops } = montar();
+  assert.deepEqual(await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: true });
+  assert.equal(PREFIXO_SNOOP + 'u1', 'prestare-ia-snoop-u1');
+  assert.equal(PREFIXO_ESCUTA + 'u1', 'prestare-ia-escuta-u1');
+  assert.deepEqual(ops[0], ['escutaInicio', 77]);
+  const i = (nome, f = () => true) => ops.findIndex((o) => o[0] === nome && f(o));
+  const regEscuta = i('registrarCanal', (o) => o[1] === 'prestare-ia-escuta-u1');
+  const regSnoop = i('registrarCanal', (o) => o[1] === 'prestare-ia-snoop-u1');
+  assert.ok(regEscuta > 0 && regSnoop > 0);
+  assert.ok(regEscuta < i('midiaExterna') && regSnoop < i('espiar'));
+  assert.deepEqual(ops[i('midiaExterna')][1], { canal: 'prestare-ia-escuta-u1', host: '127.0.0.1:4242', formato: 'ulaw' });
+  assert.deepEqual(ops[i('espiar')][1], { canal: 'fac1', espiao: 'prestare-ia-snoop-u1' });
+  assert.ok(i('midiaExterna') < i('espiar') && i('espiar') < i('criarPonte') && i('criarPonte') < i('adicionarNaPonte'));
+  const add = ops.filter((o) => o[0] === 'adicionarNaPonte');
+  assert.deepEqual(add.map((o) => o[2]), [['prestare-ia-snoop-u1', 'prestare-ia-escuta-u1']]);
+  assert.equal(add[0][1], 'pe1');
+  assert.ok(add.every((o) => !o[2].includes('fac1')));
+  assert.equal(escuta.ativa(), true);
+});
+
+for (const [rotulo, opcoes] of [['ok false', { apiOk: false }], ['404', { apiErro: Object.assign(new Error('nf'), { status: 404 }) }]]) {
+  test(`API recusa (${rotulo}): nenhum canal, nenhuma mídia, recusada`, async () => {
+    const { escuta, ops } = montar(opcoes);
+    assert.deepEqual(await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: false, motivo: 'recusada' });
+    assert.deepEqual(nomes(ops), ['escutaInicio']);
+    assert.equal(escuta.ativa(), false);
+  });
+}
+
+test('áudio da mídia vai ao transcritor; trecho final sai com a janela dos 3 últimos', async () => {
+  const { escuta, ops, midia, sessao, cb } = montar();
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  const pcm = Buffer.from([1, 2, 3, 4]);
+  midia.audio(pcm);
+  assert.deepEqual(sessao.pcm, [pcm]);
+  const trechos = () => ops.filter((o) => o[0] === 'escutaTrecho').map((o) => o[2]);
+  cb.aoFinal('meu cpf é cinco dois nove nove oito dois');
+  cb.aoFinal('dois quatro sete dois cinco');
+  await espera();
+  assert.equal(trechos().at(-1), 'meu cpf é cinco dois nove nove oito dois dois quatro sete dois cinco');
+  cb.aoFinal('três');
+  cb.aoFinal('quatro');
+  await espera();
+  assert.equal(trechos().at(-1), 'dois quatro sete dois cinco três quatro');
+  cb.aoFinal('x'.repeat(JANELA_MAX_CARACTERES + 50));
+  await espera();
+  const t = trechos().at(-1);
+  assert.equal(t.length, JANELA_MAX_CARACTERES);
+  assert.ok(t.endsWith('x'));
+});
+
+test('teto de tempo: aos tetoMs para com motivo "tempo" e avisa a API uma vez', async () => {
+  const { escuta, ops, temporizador } = montar({ tetoMs: 300_000 });
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  temporizador.disparar(300_000);
+  await espera();
+  await espera();
+  assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'tempo']]);
+  assert.equal(escuta.ativa(), false);
+});
+
+test('transcritor cai (aoFim com erro): derruba snoop e escuta, destrói a ponte da escuta, fecha a mídia, escutaFim(77, "erro")', async () => {
+  const { escuta, ops, cb } = montar();
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  cb.aoFim({ motivo: 'erro', erro: new Error('cota') });
+  await escuta.parar('porteiro'); // devolve a mesma parada já em curso
+  assert.ok(ops.some((o) => o[0] === 'destruirPonte' && o[1] === 'pe1'));
+  assert.deepEqual(ops.filter((o) => o[0] === 'hangup').map((o) => o[1]).sort(), ['prestare-ia-escuta-u1', 'prestare-ia-snoop-u1']);
+  assert.ok(ops.some((o) => o[0] === 'midia.fechar'));
+  assert.ok(ops.some((o) => o[0] === 'registrarCanal' && o[2] === null));
+  assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'erro']]);
+  assert.ok(ops.findIndex((o) => o[0] === 'destruirPonte') < ops.findIndex((o) => o[0] === 'hangup'));
+});
+
+test('parar é idempotente: segunda chamada não repete hangup nem escutaFim; ativa() === false', async () => {
+  const { escuta, ops } = montar();
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  await escuta.parar('porteiro');
+  const antes = ops.length;
+  await escuta.parar('chamada');
+  assert.equal(ops.length, antes);
+  assert.equal(ops.filter((o) => o[0] === 'hangup').length, 2);
+  assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'porteiro']]);
+  assert.equal(escuta.ativa(), false);
+});
+
+test('falha no meio da montagem (espiar rejeita): o que já existe é derrubado e iniciar devolve erro', async () => {
+  const { escuta, ops } = montar({ falhar: 'espiar' });
+  assert.deepEqual(await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: false, motivo: 'erro' });
+  assert.ok(ops.some((o) => o[0] === 'hangup' && o[1] === 'prestare-ia-escuta-u1'));
+  assert.ok(ops.some((o) => o[0] === 'midia.fechar'));
+  assert.ok(ops.some((o) => o[0] === 'transcritor.fechar'));
+  assert.equal(ops.filter((o) => o[0] === 'adicionarNaPonte').length, 0);
+  assert.equal(escuta.ativa(), false);
+});
+
+test('nenhum texto transcrito vai ao log', async () => {
+  const { escuta, logs, cb } = montar();
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  cb.aoFinal('meu cpf é 52998224725');
+  await espera();
+  await escuta.parar('porteiro');
+  const tudo = JSON.stringify(logs);
+  assert.ok(!tudo.includes('52998224725'));
+  assert.ok(!/cpf/i.test(tudo));
+});
