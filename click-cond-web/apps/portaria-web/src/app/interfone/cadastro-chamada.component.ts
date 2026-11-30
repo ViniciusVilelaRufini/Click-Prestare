@@ -132,7 +132,11 @@ export function mascaraCpf(valor: string): string {
           }
           @if (encontrado(); as enc) {
             <div class="flex flex-col gap-1.5 border border-[var(--line-200)] px-3 py-2" role="status" data-teste="cadastro-encontrado">
-              <p class="text-sm flex items-center gap-2"><span class="ps-dot ps-dot-ok"></span>Cadastro encontrado: {{ enc.nome }}</p>
+              @if (enc.nome) {
+                <p class="text-sm flex items-center gap-2"><span class="ps-dot ps-dot-ok"></span>Cadastro encontrado: {{ enc.nome }}</p>
+              } @else {
+                <p class="text-sm flex items-center gap-2"><span class="ps-dot ps-dot-warn"></span>CPF já cadastrado com outro nome — confira o documento</p>
+              }
               @if (enc.foto_url) {
                 <p class="ps-cap">Já tem foto. Tirar outra é opcional: a nova entra no lugar da antiga.</p>
               }
@@ -142,7 +146,7 @@ export function mascaraCpf(valor: string): string {
                 </div>
               }
             </div>
-            @if (!enc.nomeBate && nome().trim()) {
+            @if (!enc.nomeBate && enc.nome && nome().trim()) {
               <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-nome"><span class="ps-dot ps-dot-danger"></span>Com este nome o rosto não vai para o cadastro encontrado. Use o nome do cadastro.</p>
             }
             @if (enc.bloqueado) {

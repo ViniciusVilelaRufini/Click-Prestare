@@ -395,6 +395,23 @@ describe('CadastroChamadaComponent', () => {
       expect(api.pessoaPeloCpf).toHaveBeenCalledTimes(1);
     });
 
+    it('CPF achado mas nome não confere (API manda nome vazio e sem foto): avisa para conferir o documento, sem "Cadastro encontrado:" vazio, e deixa cadastrar', async () => {
+      const { q, digitar, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of({ encontrada: true as const, nome: '', foto_url: null, bloqueado: false, nome_bate: false }));
+      await digitar('campo-nome', 'Fulano de Tal');
+      await digitar('campo-cpf', '529.982.247-25');
+      await esperar(450);
+      await estavel();
+      const caixa = q('cadastro-encontrado')!;
+      expect(caixa.textContent).toContain('CPF já cadastrado com outro nome');
+      expect(caixa.textContent).toContain('confira o documento');
+      expect(caixa.textContent).not.toContain('Cadastro encontrado');
+      expect(q('aviso-nome')).toBeNull(); // não há nome do cadastro para "usar"
+      expect(q('usar-nome-cadastro')).toBeNull();
+      expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Fulano de Tal');
+      expect(q('previa-foto')).toBeNull();
+    });
+
     it('nome digitado pelo porteiro nunca é trocado; "Usar o nome do cadastro" troca com um clique', async () => {
       const { q, digitar, estavel } = await render();
       api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
