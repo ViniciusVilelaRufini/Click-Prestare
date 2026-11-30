@@ -84,6 +84,8 @@ import {
   refsDoMarcadorLegado,
   refsDoOperador,
   soOrigem,
+  wherePessoaDoEvento,
+  COLUNA_DO_ESPACO,
   type EspacoPessoa,
   type RefsEvento,
 } from '../common/evento-acesso.util';
@@ -6929,6 +6931,32 @@ export class FacialService {
         ...(idVisita ? { id_visita: idVisita } : {}),
       };
     };
+    // Filtro da pessoa ATUAL nos eventos já gravados (decisões abaixo): a coluna
+    // tipada do espaço e, para linha antiga sem pessoa tipada, o legado
+    // `tipo_pessoa` + `id_pessoa` igual a antes. Separa o prestador do
+    // morador-funcionário de mesmo id e acha os sucessos do visitante migrado
+    // gravados com o id da Visita (têm `id_pessoa_ref`).
+    //
+    // O ramo legado exige TODAS as colunas de pessoa NULL (não só a do espaço,
+    // como `wherePessoaDoEvento`): `tipo_pessoa='funcionario'` é gravado para
+    // o morador-funcionário E para o prestador, e o evento novo de um teria só
+    // a coluna do outro preenchida — casaria pelo legado.
+    const wherePessoaAtual = (): object => {
+      if (!(espacoPessoa && idPessoa && tipoPessoa)) return { tipo_pessoa: tipoPessoa, id_pessoa: idPessoa };
+      return {
+        OR: [
+          { [COLUNA_DO_ESPACO[espacoPessoa]]: idPessoa },
+          {
+            id_morador: null,
+            id_prestador: null,
+            id_pessoa_ref: null,
+            id_visitante: null,
+            tipo_pessoa: tipoPessoa,
+            id_pessoa: idPessoa,
+          },
+        ],
+      };
+    };
 
     if (!idPessoa || !tipoPessoa) {
       // Antes de negar, checa se há uma sessão de enrollment aguardando
@@ -7006,8 +7034,7 @@ export class FacialService {
       const dup = await this.prisma.acessos_Facial.findFirst({
         where: {
           id_condominio: device.id_condominio,
-          tipo_pessoa: tipoPessoa,
-          id_pessoa: idPessoa,
+          ...wherePessoaAtual(),
           timestamp: {
             gte: new Date(timestamp.getTime() - JANELA_MS),
             lte: new Date(timestamp.getTime() + JANELA_MS),
@@ -7104,11 +7131,16 @@ export class FacialService {
         // pessoa está FORA → entrada (a autorização é conferida mais abaixo).
         eventoAlternado = 'entrada';
       } else {
+        // Visitante/prestador só chega aqui sem visita aberta (pessoa FORA):
+        // mantém o filtro legado de antes (só negados/ponte com o id da
+        // Pessoa — na prática "entrada"). Ler pela coluna tipada acharia a
+        // entrada antiga gravada com o id da Visita e pediria "saída" para
+        // quem já saiu, negando a entrada (laço descrito acima).
+        const ehVisita = tipoPessoa === 'visitante' || tipoPessoa === 'prestador';
         const ultimo = await this.prisma.acessos_Facial.findFirst({
           where: {
             id_condominio: device.id_condominio,
-            id_pessoa: idPessoa,
-            tipo_pessoa: tipoPessoa,
+            ...(ehVisita ? { id_pessoa: idPessoa, tipo_pessoa: tipoPessoa } : wherePessoaAtual()),
             evento: { in: ['entrada', 'saida'] },
           },
           orderBy: { timestamp: 'desc' },
@@ -7638,8 +7670,8 @@ export class FacialService {
     ) {
       const ultimoAcesso = await this.prisma.acessos_Facial.findFirst({
         where: {
-          tipo_pessoa: tipoPessoa,
-          id_pessoa: idPessoa,
+          id_condominio: device.id_condominio,
+          ...wherePessoaAtual(),
           evento: { in: ['entrada', 'saida'] },
         },
         orderBy: { timestamp: 'desc' },
@@ -7687,8 +7719,7 @@ export class FacialService {
         const ultimo = await this.prisma.acessos_Facial.findFirst({
           where: {
             id_condominio: device.id_condominio,
-            tipo_pessoa: tipoPessoa,
-            id_pessoa: idPessoa,
+            ...wherePessoaAtual(),
             evento: { in: ['entrada', 'saida'] },
           },
           orderBy: { timestamp: 'desc' },
@@ -8210,8 +8241,11 @@ export class FacialService {
     limit = 30,
   ) {
     if (tipo === 'morador') {
+      // Coluna tipada (inclui o morador-funcionário); linha antiga só como
+      // `tipo_pessoa='morador'`, igual a antes — `funcionario` antigo pode ser
+      // de um prestador de mesmo id e não entra no histórico do morador.
       const list = await this.prisma.acessos_Facial.findMany({
-        where: { tipo_pessoa: tipo, id_pessoa: idPessoa },
+        where: wherePessoaDoEvento('morador', idPessoa, ['morador']),
         orderBy: { timestamp: 'desc' },
         take: Math.min(limit, 100),
       });
@@ -8274,10 +8308,19 @@ export class FacialService {
           where: {
             id_condominio: pessoa.id_condominio,
             OR: [
-              { tipo_pessoa: 'visitante', id_pessoa: { in: [...todosVisIds, pessoa.id] } },
-              { tipo_pessoa: 'prestador', id_pessoa: { in: [...todosVisIds, pessoa.id] } },
-              { face_id: `pessoa_${pessoa.id}` },
-              ...(pessoa.face_id ? [{ face_id: pessoa.face_id }] : []),
+              { id_pessoa_ref: pessoa.id },
+              ...(todosVisIds.length ? [{ id_visita: { in: todosVisIds } }] : []),
+              // Legado (linha antiga ou gravada sem a Pessoa): só sem `id_pessoa_ref`
+              // — com ela preenchida, a coluna tipada já disse de quem é.
+              {
+                id_pessoa_ref: null,
+                OR: [
+                  { tipo_pessoa: 'visitante', id_pessoa: { in: [...todosVisIds, pessoa.id] } },
+                  { tipo_pessoa: 'prestador', id_pessoa: { in: [...todosVisIds, pessoa.id] } },
+                  { face_id: `pessoa_${pessoa.id}` },
+                  ...(pessoa.face_id ? [{ face_id: pessoa.face_id }] : []),
+                ],
+              },
             ],
           },
           orderBy: { timestamp: 'desc' },
@@ -8291,6 +8334,10 @@ export class FacialService {
           facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b - 1}`);
           facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b + 1}`);
           facialBuckets.add(`${pessoa.id}:${a.evento}:${b}`);
+          // Evento com a visita tipada casa com a entrada/saída manual dela.
+          if (a.id_visita) {
+            for (const d of [b - 1, b, b + 1]) facialBuckets.add(`${a.id_visita}:${a.evento}:${d}`);
+          }
         }
         const isDup = (idVis: number, evento: 'entrada' | 'saida', ts: Date) => {
           const b = Math.floor(ts.getTime() / DEDUP_MS);
@@ -8382,8 +8429,7 @@ export class FacialService {
         ? await this.prisma.acessos_Facial.findMany({
             where: {
               id_condominio: v.id_condominio,
-              tipo_pessoa: 'visitante',
-              id_pessoa: { in: todosVisIds },
+              ...wherePessoaDoEvento('visitante_legado', todosVisIds, ['visitante']),
             },
             orderBy: { timestamp: 'desc' },
             take: 100,
