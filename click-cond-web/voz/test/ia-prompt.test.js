@@ -333,8 +333,8 @@ test('prompt: documento_invalido → pede para repetir devagar', () => {
   const p = montarPrompt(ctx());
   assert.match(p, /documento_invalido/);
   assert.match(p, /repetir .*devagar/i);
-  // Leva 2, A5: depois de 3 tentativas, segue sem documento.
-  assert.match(p, /3 tentativas[^.]*sem (o )?documento/i);
+  // Sintético 39: na 2ª resposta a ferramenta manda seguir_sem_documento e a IA segue sem documento.
+  assert.match(p, /seguir_sem_documento[^.]*sem documento/i);
 });
 
 test('prompt: pede nome e documento ANTES de esperados_hoje e passa os dois', () => {

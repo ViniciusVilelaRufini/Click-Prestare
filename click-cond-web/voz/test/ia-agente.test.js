@@ -1079,9 +1079,14 @@ test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalid
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { esperado: 'convite' });
   respostas.push({ esperado: 'documento_invalido' }, { esperado: 'documento_invalido' });
-  for (let i = 0; i < 2; i += 1) {
-    assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini', documento: ' 534 664 885 2 ', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
-  }
+  const dito = { nome_visitante: 'Vinicius Rufini', documento: ' 534 664 885 2 ', documento_tipo: 'cpf' };
+  assert.deepEqual(await ex('esperados_hoje', dito), { esperado: 'documento_invalido' });
+  // 2ª resposta documento_invalido na chamada: a IA desiste do documento (determinístico).
+  assert.deepEqual(await ex('esperados_hoje', dito), {
+    esperado: 'documento_invalido',
+    seguir_sem_documento: true,
+    instrucao: 'Não peça o documento de novo; siga sem documento e avise o morador.',
+  });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { erro: 'limite' });
   assert.deepEqual(api.de('iaEsperado'), [
     ['iaEsperado', 1, 'Vinicius Rufini', undefined],
@@ -1555,4 +1560,28 @@ test('R-emerg: modo emergência não cobra o aviso ao morador ao encerrar', asyn
   t.motor.falarUsuario('Não é emergência, obrigado.');
   t.motor.falarIa('Use o aplicativo do morador ou o PIN do convite. Até logo.', 500);
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Sem emergência.', classificacao: 'normal' }), { ok: true });
+});
+
+test('esperados_hoje: contador de documento_invalido é por chamada (executor), só a partir da 2ª', async () => {
+  const api = apiFalsa({ async iaEsperado() { return { esperado: 'documento_invalido' }; } });
+  const a = criarExecutor({ api, idChamada: 1, log: silencio });
+  const b = criarExecutor({ api, idChamada: 2, log: silencio });
+  const dito = { nome_visitante: 'Ana Souza', documento: '11122233344', documento_tipo: 'cpf' };
+  assert.equal((await a('esperados_hoje', dito)).seguir_sem_documento, undefined);
+  assert.equal((await b('esperados_hoje', dito)).seguir_sem_documento, undefined);
+  assert.equal((await a('esperados_hoje', dito)).seguir_sem_documento, true);
+  assert.equal((await b('esperados_hoje', dito)).seguir_sem_documento, true);
+});
+
+test('avisar_morador: motivo "visitante estrangeiro" força consentimento_rosto=false (sem acento/caixa)', async () => {
+  const api = apiFalsa({ async iaPedido(id, p) { api.chamadas.push(['iaPedido', id, p]); return { ok: true, estado: 'pendente' }; } });
+  for (const motivo of ['visitante estrangeiro', 'Visitante Estrangeiro', 'VISITANTE ESTRANGEIRO.', 'visitante estrangeiro ']) {
+    const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+    await ex('avisar_morador', { nome: 'John Smith', motivo, tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  }
+  const ex2 = criarExecutor({ api, idChamada: 2, log: silencio });
+  await ex2('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  const pedidos = api.de('iaPedido').map((c) => c[2]);
+  for (const p of pedidos.slice(0, 4)) { assert.equal(p.consentimento_rosto, false); assert.equal('maior_idade' in p, false); }
+  assert.equal(pedidos[4].consentimento_rosto, true);
 });

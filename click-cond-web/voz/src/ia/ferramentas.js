@@ -17,6 +17,11 @@ const CLASSIFICACOES = ['normal', 'suspeita', 'urgente'];
 const TIPOS_DOCUMENTO = ['cpf', 'rg', 'outro'];
 /** Resposta da API para "disse CPF e o anotado não é um CPF": a IA pede para repetir (gasta a vez: leva 2, A5). */
 const DOCUMENTO_INVALIDO = 'documento_invalido';
+/** "Visitante estrangeiro" (a IA escreve assim no motivo), sem acento, caixa nem pontuação nas pontas. */
+function motivoEstrangeiro(motivo) {
+  const t = String(motivo ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  return t === 'visitante estrangeiro';
+}
 const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos', DOCUMENTO_INVALIDO]);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 // nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
@@ -27,6 +32,9 @@ const SEM_UNIDADE = 'sem_unidade';
 const ESPERADOS = new Set(['convite', 'convite_fora_do_horario', 'entrega', 'nao', DOCUMENTO_INVALIDO, SEM_UNIDADE]);
 /** tirar_foto: o que corrigir (a API confere o rosto) ou por que não deu; o resto vira falhou. */
 const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou']);
+/** Depois desta resposta documento_invalido na mesma chamada, a IA desiste do documento (A, sintético 39). */
+const DOCUMENTO_INVALIDO_DESISTE_NA = 2;
+const INSTRUCAO_SEM_DOCUMENTO = 'Não peça o documento de novo; siga sem documento e avise o morador.';
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 
 /** Limites por chamada (o que passar disso volta { erro: 'limite' } sem ir à API). */
@@ -94,7 +102,7 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'esperados_hoje',
-    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário (o QR Code e o PIN ainda não abrem). documento_invalido: o CPF anotado não é um CPF; peça para repetir (no máximo 3 tentativas). sem_unidade: identifique a unidade primeiro.',
+    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário (o QR Code e o PIN ainda não abrem). documento_invalido: o CPF anotado não é um CPF; peça para repetir uma vez; se vier seguir_sem_documento, siga sem documento. sem_unidade: identifique a unidade primeiro.',
     inputSchema: objeto({
       nome_visitante: texto('Nome completo que a pessoa disse.'),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
@@ -157,6 +165,7 @@ const cortar = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
 export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEncerrar = null, aoChamarMorador = null, log = console }) {
   const tag = `[ia ${idChamada}]`;
   const usos = {};
+  let documentosInvalidos = 0; // respostas documento_invalido do esperados_hoje nesta chamada
   let encerrou = false;
 
   function dentroDoLimite(nome) {
@@ -202,13 +211,16 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       if (cadastra && typeof a.consentimento_rosto !== 'boolean') return invalidoCampo('consentimento_rosto');
       if (cadastra && a.consentimento_rosto === true && typeof a.maior_idade !== 'boolean') return invalidoCampo('maior_idade');
       if (!dentroDoLimite('avisar_morador')) return { erro: 'limite' };
+      // Fora do português não há consentimento válido de rosto (B, sintético 42): força falso no código.
+      const estrangeiro = motivoEstrangeiro(motivo);
+      const consentimentoRosto = estrangeiro ? false : a.consentimento_rosto;
       const pedido = { nome, motivo, tipo: a.tipo };
       if (documento) pedido.documento = documento;
       if (documento && documentoTipo) pedido.documento_tipo = documentoTipo;
       if (empresa) pedido.empresa = empresa;
       if (cadastra) {
-        pedido.consentimento_rosto = a.consentimento_rosto;
-        if (a.consentimento_rosto === true) pedido.maior_idade = a.maior_idade;
+        pedido.consentimento_rosto = consentimentoRosto;
+        if (consentimentoRosto === true) pedido.maior_idade = a.maior_idade;
       }
       const r = await api.iaPedido(idChamada, pedido);
       if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
@@ -257,7 +269,14 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const r = Object.keys(extra).length ? await api.iaEsperado(idChamada, nome, extra) : await api.iaEsperado(idChamada, nome);
       // sem_unidade: a API não consultou nada; a IA identifica a unidade e consulta de novo.
       if (r?.esperado === SEM_UNIDADE && usos.esperados_hoje > 0) usos.esperados_hoje -= 1;
-      return { esperado: ESPERADOS.has(r?.esperado) ? r.esperado : 'nao' };
+      const esperado = ESPERADOS.has(r?.esperado) ? r.esperado : 'nao';
+      if (esperado === DOCUMENTO_INVALIDO) {
+        documentosInvalidos += 1;
+        if (documentosInvalidos >= DOCUMENTO_INVALIDO_DESISTE_NA) {
+          return { esperado, seguir_sem_documento: true, instrucao: INSTRUCAO_SEM_DOCUMENTO };
+        }
+      }
+      return { esperado };
     },
 
     async tirar_foto() {
