@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
 import { rotuloUnidade as rotuloApartamento } from '../shared/bloco-label.util';
 import { cpfValido, soDigitos } from '../shared/documento.util';
@@ -21,6 +21,7 @@ const TEXTO_ESCUTA: Record<EstadoEscuta, string> = {
 };
 
 const MAX_RESULTADOS = 8;
+const ESPERA_BUSCA_MS = 300;
 
 /** CPF digitado ou sugerido em 000.000.000-00 (só os 11 primeiros dígitos). */
 export function mascaraCpf(valor: string): string {
@@ -55,6 +56,12 @@ export function mascaraCpf(valor: string): string {
           }
         </div>
 
+        @if (cad.concluido) {
+          @if (cad.mensagem; as m) {
+            <p class="text-sm flex items-center gap-2" role="status" data-teste="mensagem-cadastro"><span class="ps-dot ps-dot-ok"></span>{{ m.texto }}</p>
+          }
+          <div class="flex"><button type="button" class="ps-btn ps-btn-sec" (click)="store.fecharCadastro()">Fechar</button></div>
+        } @else {
         <div role="radiogroup" aria-label="Tipo de visitante" class="flex gap-1.5">
           @for (t of tipos; track t.valor) {
             <button
@@ -174,8 +181,9 @@ export function mascaraCpf(valor: string): string {
           </label>
         }
 
-        @if (erroLocal(); as e) {
-          <p class="text-sm text-[var(--ink-muted)] flex items-center gap-2" role="alert"><span class="ps-dot ps-dot-danger"></span>{{ e }}</p>
+        <!-- Resultado do cadastro e da foto fica aqui, junto dos botões (não no aviso solto do painel). -->
+        @if (erroLocal() ?? cad.mensagem?.texto; as e) {
+          <p class="text-sm text-[var(--ink-muted)] flex items-center gap-2" role="alert" data-teste="mensagem-cadastro"><span class="ps-dot ps-dot-danger"></span>{{ e }}</p>
         }
         @if (cad.expirado) {
           <p class="ps-cap" data-teste="prazo">O prazo para cadastrar esta chamada terminou.</p>
@@ -201,6 +209,7 @@ export function mascaraCpf(valor: string): string {
           >Cadastrar</button>
           <button type="button" class="ps-btn ps-btn-sec" (click)="store.fecharCadastro()">Fechar</button>
         </div>
+        }
       </section>
     }
   `,
@@ -230,6 +239,7 @@ export class CadastroChamadaComponent {
   private tratado: { nome?: string; cpf?: string } = {};
   private idChamada: number | null = null;
   private pedidoBusca = 0;
+  private timerBusca: ReturnType<typeof setTimeout> | null = null;
 
   readonly textoEscuta = computed(() => {
     const e = this.store.cadastro()?.escuta;
@@ -245,6 +255,9 @@ export class CadastroChamadaComponent {
   readonly podeAbrirAqui = computed(() => this.emConversa() && this.store.podeAbrir());
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => {
+      if (this.timerBusca) clearTimeout(this.timerBusca);
+    });
     effect(() => {
       const cad = this.store.cadastro();
       untracked(() => this.aplicar(cad));
@@ -279,10 +292,21 @@ export class CadastroChamadaComponent {
     this.busca.set(texto);
     const termo = texto.trim();
     const pedido = ++this.pedidoBusca;
+    if (this.timerBusca) clearTimeout(this.timerBusca);
+    this.timerBusca = null;
     if (!termo) {
       this.resultados.set([]);
       return;
     }
+    // Espera o porteiro parar de digitar: um pedido por busca, não por tecla.
+    this.timerBusca = setTimeout(() => {
+      this.timerBusca = null;
+      this.pesquisar(termo, pedido);
+    }, ESPERA_BUSCA_MS);
+  }
+
+  private pesquisar(termo: string, pedido: number): void {
+    if (pedido !== this.pedidoBusca) return;
     this.aptos.list(termo).subscribe({
       next: (lista) => {
         if (pedido !== this.pedidoBusca) return; // resposta de uma busca mais velha
@@ -305,13 +329,15 @@ export class CadastroChamadaComponent {
   }
 
   async tirarFoto(): Promise<void> {
+    const id = this.store.cadastro()?.chamada.id;
     const r = await this.store.tirarFoto();
-    if (r?.ok && r.foto_url) this.previa.set(r.foto_url);
+    // A foto que volta depois de trocar de chamada não é a deste visitante.
+    if (r?.ok && r.foto_url && id !== undefined && this.store.cadastro()?.chamada.id === id) this.previa.set(r.foto_url);
   }
 
   async enviar(abrir: boolean): Promise<void> {
     const cad = this.store.cadastro();
-    if (!cad || this.store.cadastrando()) return;
+    if (!cad || cad.concluido || this.store.cadastrando()) return;
     const tipo = this.tipo();
     if (abrir ? !this.podeAbrirAqui() : tipo === 'entrega' || cad.expirado) return;
     this.erroLocal.set(null);

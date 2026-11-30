@@ -41,6 +41,21 @@ export interface CadastroChamada {
   fim: number | null;
   /** Passaram 5 min do fim: a API recusa o cadastro (`chamada_expirada`). */
   expirado: boolean;
+  /** Resultado do último "Cadastrar"/"Tirar foto", mostrado dentro do formulário (nunca com o CPF). */
+  mensagem: MensagemCadastro | null;
+  /** Cadastrou: o formulário só mostra o resultado (com o PIN) e fecha sozinho. */
+  concluido: boolean;
+}
+
+export interface MensagemCadastro {
+  tipo: 'ok' | 'erro';
+  texto: string;
+}
+
+interface EscutaPendente {
+  escuta: EstadoEscuta | null;
+  sugestao: { nome?: string; cpf?: string };
+  t: number;
 }
 
 const TIPOS: TipoChamada[] = ['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria'];
@@ -90,6 +105,10 @@ const FALHA_ABRIR = 'Não foi possível abrir o portão.';
 const JANELA_CADASTRO_MS = 5 * 60_000;
 /** Cadastro + abertura passam pelo agente: espera maior que a do abrir. */
 const ESPERA_CADASTRO_MS = 20_000;
+/** Depois de cadastrar, o resultado (com o PIN para o porteiro passar ao visitante) fica este tempo no formulário. */
+const CONCLUIDO_MS = 15_000;
+/** Escuta/sugestão que chega antes de o atender voltar vale este tempo. */
+const PENDENTE_MS = 10_000;
 const FALHA_CADASTRO = 'Não foi possível cadastrar o visitante. Tente de novo.';
 
 /** Motivos do cadastro (`{ ok: false, motivo }` e erros HTTP com `motivo`) em texto para o porteiro. Nunca com o CPF. */
@@ -190,9 +209,19 @@ export class InterfoneStore {
   readonly microfoneNegado = signal(false);
   /** Cadastro do visitante da chamada de facial atendida aqui (null: nenhum aberto). */
   readonly cadastro = signal<CadastroChamada | null>(null);
-  readonly cadastrando = signal(false);
-  readonly fotografando = signal(false);
+  /** Chamada com o "Cadastrar" no ar: a resposta atrasada de uma chamada não solta (nem trava) a de outra. */
+  private readonly cadastrandoId = signal<number | null>(null);
+  private readonly fotografandoId = signal<number | null>(null);
+  readonly cadastrando = computed(() => this.emAndamento(this.cadastrandoId()));
+  readonly fotografando = computed(() => this.emAndamento(this.fotografandoId()));
   private timerExpira: ReturnType<typeof setTimeout> | null = null;
+  private timerConcluido: ReturnType<typeof setTimeout> | null = null;
+  /** Escuta/sugestão que chegou antes de o cadastro da chamada abrir (id → último estado). */
+  private readonly escutaPendente = new Map<number, EscutaPendente>();
+
+  private emAndamento(id: number | null): boolean {
+    return id !== null && id === this.cadastro()?.chamada.id;
+  }
   private readonly carenciaConexao = signal(true);
 
   /** O navegador bloqueou o som (autoplay): o painel mostra 'Clique para ativar o som do interfone'. */
@@ -291,6 +320,7 @@ export class InterfoneStore {
     this.tocando.set([]);
     this.limparChamada();
     this.zerarCadastro();
+    this.escutaPendente.clear();
     this.atendendo.set(null);
     this.discando.set(false);
     this.encerradas.clear();
@@ -436,67 +466,77 @@ export class InterfoneStore {
    */
   async cadastrar(corpo: CorpoCadastro): Promise<RespostaCadastro | null> {
     const cad = this.cadastro();
-    if (!cad || this.cadastrando()) return null;
+    if (!cad || cad.concluido || this.cadastrando()) return null;
     const id = cad.chamada.id;
-    this.cadastrando.set(true);
-    this.erro.set(null);
+    this.cadastrandoId.set(id);
+    this.mensagemDoCadastroAberto(id, null);
+    const soltar = () => {
+      if (this.cadastrandoId() === id) this.cadastrandoId.set(null); // resposta atrasada de A não solta o B
+    };
+    const falha = (texto: string) => this.mensagemDoCadastroAberto(id, { tipo: 'erro', texto });
     let r: RespostaCadastro;
     try {
       r = await firstValueFrom(this.api.cadastrar(id, corpo).pipe(timeout(ESPERA_CADASTRO_MS)));
     } catch (e) {
-      this.cadastrando.set(false);
-      if (this.cadastro()?.chamada.id !== id) return null;
-      this.erro.set(
+      soltar();
+      falha(
         e instanceof TimeoutError
           ? 'O cadastro não respondeu a tempo. Confira na lista de visitas antes de tentar de novo.'
           : mensagemDoCadastro(e as HttpErrorResponse),
       );
       return null;
     }
-    this.cadastrando.set(false);
+    soltar();
     if (!r || typeof r !== 'object') {
-      this.erro.set(FALHA_CADASTRO);
+      falha(FALHA_CADASTRO);
       return null;
     }
     if (!r.ok) {
-      if (this.cadastro()?.chamada.id === id) this.erro.set(textoDe(MOTIVOS_CADASTRO, r.motivo, FALHA_CADASTRO));
+      falha(textoDe(MOTIVOS_CADASTRO, r.motivo, FALHA_CADASTRO));
       return r;
     }
     const entrega = corpo.tipo === 'entrega';
-    if (r.aberto === true) this.mostrarAviso(entrega ? 'Portão aberto para a entrega.' : 'Visitante cadastrado e portão aberto.');
+    let texto: string;
+    if (r.aberto === true) texto = entrega ? 'Portão aberto para a entrega.' : 'Visitante cadastrado e portão aberto.';
     else if (r.aberto === false) {
-      this.mostrarAviso(`${entrega ? 'O portão não abriu' : 'Visitante cadastrado, mas o portão não abriu'}: ${mensagemDoAbrir(r.motivo_abrir)}`);
-    } else this.mostrarAviso('Visitante cadastrado.');
-    if (this.cadastro()?.chamada.id === id) this.zerarCadastro();
+      texto = `${entrega ? 'O portão não abriu' : 'Visitante cadastrado, mas o portão não abriu'}: ${mensagemDoAbrir(r.motivo_abrir)}`;
+    } else texto = 'Visitante cadastrado.';
+    if (r.pin) texto += ` PIN: ${r.pin}`;
+    this.concluirCadastro(id, texto);
     return r;
   }
 
   /** "Tirar foto": o facial tira a foto do rosto; a resposta traz a foto nova da chamada para a prévia. */
   async tirarFoto(): Promise<RespostaFoto | null> {
     const cad = this.cadastro();
-    if (!cad || this.fotografando()) return null;
-    this.fotografando.set(true);
+    if (!cad || cad.concluido || this.fotografando()) return null;
+    const id = cad.chamada.id;
+    this.fotografandoId.set(id);
+    this.mensagemDoCadastroAberto(id, null);
+    const falha = (texto: string) => this.mensagemDoCadastroAberto(id, { tipo: 'erro', texto });
     try {
-      const r = await firstValueFrom(this.api.foto(cad.chamada.id).pipe(timeout(ESPERA_CADASTRO_MS)));
-      if (!r?.ok) this.erro.set(textoDe(MOTIVOS_FOTO, r?.motivo, FALHA_FOTO));
+      const r = await firstValueFrom(this.api.foto(id).pipe(timeout(ESPERA_CADASTRO_MS)));
+      if (!r?.ok) falha(textoDe(MOTIVOS_FOTO, r?.motivo, FALHA_FOTO));
       return r ?? null;
     } catch (e) {
-      this.erro.set(
+      falha(
         e instanceof TimeoutError
           ? 'O facial não respondeu. Tente de novo.'
           : textoDe(MOTIVOS_FOTO, (e as HttpErrorResponse)?.error?.motivo, FALHA_FOTO),
       );
       return null;
     } finally {
-      this.fotografando.set(false);
+      if (this.fotografandoId() === id) this.fotografandoId.set(null);
     }
   }
 
-  /** Fecha o formulário. Em conversa, desliga a escuta da IA (depois do fim ela já parou). */
+  /** Fecha o formulário. Em conversa (e sem cadastro feito), desliga a escuta da IA; depois do fim ela já parou. */
   fecharCadastro(): void {
     const cad = this.cadastro();
     if (!cad) return;
-    if (this.emChamada()?.id === cad.chamada.id) this.api.pararEscuta(cad.chamada.id).subscribe({ error: () => undefined });
+    if (!cad.concluido && this.emChamada()?.id === cad.chamada.id) {
+      this.api.pararEscuta(cad.chamada.id).subscribe({ error: () => undefined });
+    }
     this.zerarCadastro();
   }
 
@@ -747,17 +787,61 @@ export class InterfoneStore {
     }
   }
 
+  /** Abre o cadastro já com a escuta e a sugestão que chegaram antes (evento mais rápido que o atender, até 10 s). */
   private abrirCadastro(chamada: ChamadaConsole): void {
     this.zerarCadastro();
-    this.cadastro.set({ chamada, escuta: null, sugestao: {}, fim: null, expirado: false });
+    const p = this.escutaPendente.get(chamada.id);
+    this.escutaPendente.delete(chamada.id);
+    const valida = !!p && Date.now() - p.t <= PENDENTE_MS;
+    this.cadastro.set({
+      chamada,
+      escuta: valida ? p!.escuta : null,
+      sugestao: valida ? { ...p!.sugestao } : {},
+      fim: null,
+      expirado: false,
+      mensagem: null,
+      concluido: false,
+    });
   }
 
   private zerarCadastro(): void {
+    for (const t of [this.timerExpira, this.timerConcluido]) if (t) clearTimeout(t);
+    this.timerExpira = this.timerConcluido = null;
+    this.cadastro.set(null);
+    this.cadastrandoId.set(null);
+    this.fotografandoId.set(null);
+  }
+
+  /** Mensagem dentro do formulário, só se o cadastro aberto ainda é o da chamada `id`. */
+  private mensagemDoCadastroAberto(id: number, mensagem: MensagemCadastro | null): void {
+    const cad = this.cadastro();
+    if (cad?.chamada.id === id) this.cadastro.set({ ...cad, mensagem });
+  }
+
+  /** Cadastrou: o formulário mostra o resultado (com o PIN) e fecha sozinho depois de um tempo. */
+  private concluirCadastro(id: number, texto: string): void {
+    const cad = this.cadastro();
+    if (cad?.chamada.id !== id) return;
     if (this.timerExpira) clearTimeout(this.timerExpira);
     this.timerExpira = null;
-    this.cadastro.set(null);
-    this.cadastrando.set(false);
-    this.fotografando.set(false);
+    this.cadastro.set({ ...cad, concluido: true, mensagem: { tipo: 'ok', texto } });
+    if (this.timerConcluido) clearTimeout(this.timerConcluido);
+    this.timerConcluido = setTimeout(() => {
+      this.timerConcluido = null;
+      const atual = this.cadastro();
+      if (atual?.chamada.id === id && atual.concluido) this.zerarCadastro();
+    }, CONCLUIDO_MS);
+  }
+
+  /** Evento de escuta de uma chamada sem cadastro aberto (o atender ainda não voltou): guarda o último por 10 s. */
+  private guardarPendente(id: number, mudar: (p: EscutaPendente) => void): void {
+    if (!Number.isFinite(id) || id <= 0) return;
+    const agora = Date.now();
+    for (const [k, v] of this.escutaPendente) if (agora - v.t > PENDENTE_MS) this.escutaPendente.delete(k);
+    const p = this.escutaPendente.get(id) ?? { escuta: null, sugestao: {}, t: agora };
+    mudar(p);
+    p.t = agora;
+    this.escutaPendente.set(id, p);
   }
 
   /** A chamada do cadastro terminou: o formulário fica, e "Cadastrar" vale até 5 min depois. */
@@ -775,20 +859,30 @@ export class InterfoneStore {
 
   private aoEscuta(d: unknown): void {
     const ev = d as { id?: unknown; estado?: unknown } | null;
-    const cad = this.cadastro();
-    if (!cad || Number(ev?.id) !== cad.chamada.id) return;
+    const id = Number(ev?.id);
     const estado = ev?.estado as EstadoEscuta;
-    if (!ESTADOS_ESCUTA.includes(estado) || cad.escuta === estado) return;
+    if (!ESTADOS_ESCUTA.includes(estado)) return;
+    const cad = this.cadastro();
+    if (!cad || id !== cad.chamada.id) return this.guardarPendente(id, (p) => (p.escuta = estado));
+    if (cad.concluido || cad.escuta === estado) return;
     this.cadastro.set({ ...cad, escuta: estado });
   }
 
   /** A API reenvia a mesma sugestão a cada janela: igual à que já está, nada muda (nem o objeto). */
   private aoSugestao(d: unknown): void {
     const ev = d as { id?: unknown; nome?: unknown; cpf?: unknown } | null;
-    const cad = this.cadastro();
-    if (!cad || Number(ev?.id) !== cad.chamada.id) return;
+    const id = Number(ev?.id);
     const nome = typeof ev?.nome === 'string' && ev.nome.trim() ? ev.nome.trim() : undefined;
     const cpf = typeof ev?.cpf === 'string' && /^\d{11}$/.test(ev.cpf) ? ev.cpf : undefined;
+    if (!nome && !cpf) return;
+    const cad = this.cadastro();
+    if (!cad || id !== cad.chamada.id) {
+      return this.guardarPendente(id, (p) => {
+        if (nome) p.sugestao.nome = nome;
+        if (cpf) p.sugestao.cpf = cpf;
+      });
+    }
+    if (cad.concluido) return;
     const sugestao = { ...cad.sugestao };
     if (nome) sugestao.nome = nome;
     if (cpf) sugestao.cpf = cpf;

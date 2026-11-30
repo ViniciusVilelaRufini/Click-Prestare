@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
-import { of } from 'rxjs';
+import { Subject, of } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { RealtimeService } from '../shared/realtime.service';
 import { ApartamentosApi } from '../apartamentos/apartamentos.service';
@@ -18,6 +18,8 @@ function jwt(payload: Record<string, unknown>): string {
   return `${b64({ alg: 'HS256' })}.${b64(payload)}.assinatura`;
 }
 const PORTEIRO = jwt({ sub: 3, id_condominio: 1, turno: 'Manhã', tipo_sub: 'funcionario_portaria' });
+
+const esperar = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 const APTOS = [
   { id: 100, bloco: 'A', apto: '106', fracao: null, id_condominio: 1 },
@@ -217,7 +219,12 @@ describe('CadastroChamadaComponent', () => {
     expect(api.cadastrar).not.toHaveBeenCalled();
     expect(el.textContent).toContain('Escolha a unidade do visitante.');
 
+    await digitar('busca-unidade', '1');
     await digitar('busca-unidade', '10');
+    expect(aptos.list).not.toHaveBeenCalled(); // espera ~300 ms sem digitar
+    await esperar(350);
+    await estavel();
+    expect(aptos.list).toHaveBeenCalledTimes(1);
     expect(aptos.list).toHaveBeenLastCalledWith('10');
     botao('Bloco A · Apto 107')!.click();
     await estavel();
@@ -277,6 +284,53 @@ describe('CadastroChamadaComponent', () => {
     expect(store.erro() ?? '').not.toContain('529');
   });
 
+  it('erro do cadastro aparece dentro do formulário logo depois de um aviso do painel ("Portão aberto.")', async () => {
+    const { q, botao, digitar, estavel } = await render();
+    store.abrir();
+    await estavel();
+    expect(store.aviso()).toBe('Portão aberto.');
+    api.cadastrar.mockReturnValueOnce(of({ ok: false, motivo: 'pessoa_bloqueada' }) as never);
+    await digitar('campo-nome', 'Érica Lima');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(q('mensagem-cadastro')!.textContent).toContain('Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico.');
+    expect(botao('Cadastrar')).not.toBeNull(); // o formulário continua
+  });
+
+  it('cadastrado: o formulário mostra o PIN para o porteiro passar ao visitante e só o Fechar', async () => {
+    const { q, botao, digitar, estavel } = await render();
+    api.cadastrar.mockReturnValueOnce(of({ ok: true, id_visita: 9, pin: '123456', aberto: null }) as never);
+    await digitar('campo-nome', 'Érica Lima');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(q('mensagem-cadastro')!.textContent).toContain('Visitante cadastrado. PIN: 123456');
+    expect(botao('Cadastrar')).toBeNull();
+    expect(q('campo-nome')).toBeNull();
+    botao('Fechar')!.click();
+    await estavel();
+    expect(store.cadastro()).toBeNull();
+    expect(api.pararEscuta).not.toHaveBeenCalled();
+  });
+
+  it('foto que volta depois de trocar de chamada não vira a prévia da chamada nova', async () => {
+    const { q, botao, estavel } = await render();
+    const resp = new Subject<{ ok: boolean; foto_url: string }>();
+    api.foto.mockReturnValueOnce(resp as never);
+    botao('Tirar foto')!.click();
+    await estavel();
+    store.encerrar();
+    rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 44 });
+    await store.atender(44);
+    sip.ultima!.atender();
+    await estavel();
+    resp.next({ ok: true, foto_url: 'https://s3/da-41.jpg' });
+    resp.complete();
+    await esperar(0);
+    await estavel();
+    expect(store.cadastro()?.chamada.id).toBe(44);
+    expect(q('previa-foto')).toBeNull();
+  });
+
   it('formulário manual funciona sem nenhum evento de escuta', async () => {
     const { q, botao, digitar, estavel } = await render();
     expect(q('escuta')).toBeNull();
@@ -291,7 +345,7 @@ describe('CadastroChamadaComponent', () => {
       cpf: '52998224725',
       assistido: { nome: false, cpf: false },
     });
-    expect(store.cadastro()).toBeNull(); // ok → fecha
+    expect(store.cadastro()?.concluido).toBe(true); // ok → resultado no formulário e fecha sozinho
   });
 
   it('"Tirar foto" mostra a prévia; "Fechar" fecha e para a escuta', async () => {
