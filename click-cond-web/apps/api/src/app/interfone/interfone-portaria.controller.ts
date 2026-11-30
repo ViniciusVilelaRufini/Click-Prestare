@@ -42,6 +42,20 @@ export class InterfonePortariaController {
     return this.acoes.ligarUnidade(this.porteiro(user), idDoCorpo(body?.id_apartamento, 'id_apartamento'));
   }
 
+  /** Console liga para um facial do condomínio (portaria_facial); auditado no serviço (INTERFONE_LIGAR_FACIAL). */
+  @SkipAudit()
+  @Post('ligar-facial')
+  @HttpCode(200)
+  ligarFacial(@Body() body: { id_facial?: number }, @ReqUser() user: JwtPayload) {
+    return this.acoes.ligarFacial(this.porteiro(user), idDoCorpo(body?.id_facial, 'id_facial'));
+  }
+
+  /** Faciais do condomínio que o console pode chamar (conta SIP configurada), com o estado na central. */
+  @Get('faciais')
+  faciais(@ReqUser() user: JwtPayload) {
+    return this.acoes.faciaisParaLigar(this.porteiro(user));
+  }
+
   @SkipAudit()
   @Post('chamadas/:id/abrir')
   @HttpCode(200)

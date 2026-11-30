@@ -8,13 +8,16 @@ import { API_BASE } from '../shared/api.config';
  * docs/superpowers/plans/2026-11-27-interfone-pelo-app.md ("Contrato da API").
  */
 
-/** `facial_portaria`: o visitante discou a portaria no facial (portaria autônoma) — tem portão e vídeo, sem unidade. */
-export type TipoChamada = 'facial_unidade' | 'facial_portaria' | 'portaria_unidade' | 'unidade_portaria';
+/**
+ * `facial_portaria`: o visitante discou a portaria no facial (portaria autônoma) — tem portão e vídeo, sem unidade.
+ * `portaria_facial`: o porteiro ligou do console para o facial do portão — tem portão e vídeo.
+ */
+export type TipoChamada = 'facial_unidade' | 'facial_portaria' | 'portaria_unidade' | 'unidade_portaria' | 'portaria_facial';
 /** `portaria`: a chamada nasceu na portaria (facial_portaria), não veio da unidade. */
 export type MotivoPortaria = 'nao_atendeu' | 'recusou' | 'sem_app' | 'portaria' | null;
 
 /** Chamadas de facial: têm portão para abrir e vídeo do visitante. */
-export const TIPOS_COM_PORTAO: readonly TipoChamada[] = ['facial_unidade', 'facial_portaria'];
+export const TIPOS_COM_PORTAO: readonly TipoChamada[] = ['facial_unidade', 'facial_portaria', 'portaria_facial'];
 export function temPortao(tipo: TipoChamada | null | undefined): boolean {
   return !!tipo && TIPOS_COM_PORTAO.includes(tipo);
 }
@@ -82,6 +85,13 @@ export type EstadoChamada = 'chamando' | 'portaria' | 'ia' | 'atendida' | 'encer
 export interface ResultadoAbrir {
   ok: boolean;
   motivo?: string;
+}
+
+/** Facial que o console pode chamar (`GET /interfone/portaria/faciais`). `registrado`: conectado à central agora. */
+export interface FacialParaLigar {
+  id: number;
+  nome: string;
+  registrado: boolean;
 }
 
 /** Faixa da agenda da portaria (0 = domingo; fim pode ser "24:00"). Quem edita é a Prestare, no CRM. */
@@ -255,6 +265,16 @@ export class InterfoneApi {
 
   abrir(id: number): Observable<ResultadoAbrir> {
     return this.http.post<ResultadoAbrir>(`${this.base}/portaria/chamadas/${id}/abrir`, {});
+  }
+
+  /** Liga do console para um facial do condomínio (o porteiro fala com quem está no portão). */
+  ligarFacial(idFacial: number): Observable<DadosEntrada> {
+    return this.http.post<DadosEntrada>(`${this.base}/portaria/ligar-facial`, { id_facial: idFacial });
+  }
+
+  /** Faciais que o console pode chamar, com o estado na central. */
+  faciaisParaLigar(): Observable<FacialParaLigar[]> {
+    return this.http.get<FacialParaLigar[]>(`${this.base}/portaria/faciais`);
   }
 
   encerrar(id: number): Observable<{ ok: boolean }> {

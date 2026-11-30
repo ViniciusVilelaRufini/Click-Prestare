@@ -1,6 +1,7 @@
 import { Component, inject } from '@angular/core';
 import { InterfoneStore } from './interfone.store';
 import { LigarUnidadeComponent } from './ligar-unidade.component';
+import { LigarFacialComponent } from './ligar-facial.component';
 import { ChamadasHojeComponent } from './chamadas-hoje.component';
 
 /**
@@ -10,13 +11,13 @@ import { ChamadasHojeComponent } from './chamadas-hoje.component';
 @Component({
   selector: 'app-interfone-page',
   standalone: true,
-  imports: [LigarUnidadeComponent, ChamadasHojeComponent],
+  imports: [LigarUnidadeComponent, LigarFacialComponent, ChamadasHojeComponent],
   template: `
     <div class="min-h-screen p-4 min-[900px]:p-8 space-y-5">
       <div class="ps-phead">
         <div class="ps-phead-t">
           <h1 class="ps-h1">Interfone</h1>
-          <p class="text-sm">Ligue para as unidades e acompanhe as chamadas do condomínio</p>
+          <p class="text-sm">Ligue para as unidades e os faciais e acompanhe as chamadas do condomínio</p>
         </div>
         @if (store.ativo()) {
           @if (store.semChamadas(); as motivo) {
@@ -37,7 +38,10 @@ import { ChamadasHojeComponent } from './chamadas-hoje.component';
 
       @if (store.ativo()) {
         <section class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] items-start gap-5" aria-label="Interfone">
-          <app-ligar-unidade />
+          <div class="space-y-5 min-w-0">
+            <app-ligar-unidade />
+            <app-ligar-facial />
+          </div>
           <app-chamadas-hoje />
         </section>
       } @else {

@@ -5,7 +5,8 @@
 //
 // Estados: chamando → portaria → ia → atendida | encerrada.
 // Tipos: facial_unidade (visitante no facial), portaria_unidade (console liga
-// para a unidade), unidade_portaria (morador liga para a portaria).
+// para a unidade), unidade_portaria (morador liga para a portaria),
+// portaria_facial (console liga para o facial do portão).
 //
 // `ia` (portaria virtual, só nos tipos do facial): o agente (src/ia/agente.js)
 // conversa com o visitante. Nada abre portão a partir daqui: o estado não tem
@@ -14,9 +15,14 @@
 
 // facial_portaria: visitante no facial chamando direto a portaria/central
 // (sem tocar morador): nasce em `portaria`, com vídeo como o facial_unidade.
-const TIPOS = new Set(['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria']);
+// portaria_facial: o console liga PARA o facial (o porteiro fala com quem está no portão). A origem é
+// o console (WebRTC); o facial é chamado por nós (ligar_facial) e entra por facialAtendeu. Sem IA,
+// sem escuta, sem transferência: tocou sem resposta = não atendida.
+const TIPOS = new Set(['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria', 'portaria_facial']);
 
 const RESULTADO_POR_PAPEL = {
+  // portaria_facial: quem conversa é o porteiro que ligou.
+  facial: 'atendida_portaria',
   morador: 'atendida_morador',
   monitor: 'atendida_morador',
   portaria: 'atendida_portaria',
@@ -38,6 +44,8 @@ export function criarChamada({
   avisoAntesS = 30,
   canalOrigem,
   monitores = [],
+  contaFacial = null, // portaria_facial: conta SIP do facial chamado (fac<id>)
+  uidOrigem = null, // portaria_facial: o porteiro que ligou (vai no `atendida`)
   relogio = Date.now,
 }) {
   if (!TIPOS.has(tipo)) throw new Error(`Tipo de chamada desconhecido: ${tipo}`);
@@ -45,6 +53,7 @@ export function criarChamada({
 
   const nasceNaPortaria = tipo === 'unidade_portaria' || tipo === 'facial_portaria';
   const facialNoTerminal = tipo === 'facial_unidade' || tipo === 'facial_portaria';
+  const ligaParaFacial = tipo === 'portaria_facial';
   let estado = nasceNaPortaria ? 'portaria' : 'chamando';
   let iniciada = false;
   let aguardandoResposta = false; // toque_esgotado enviado, esperando a API
@@ -135,8 +144,26 @@ export function criarChamada({
     return acoes;
   }
 
+  /** portaria_facial: o facial que nós chamamos atendeu (o canal originado já chega atendido). */
+  function facialAtendeu(canal) {
+    if (!ligaParaFacial || estado !== 'chamando') return [{ acao: 'recusar_canal', canal }];
+    atendida = { papel: 'facial', uid: uidOrigem, canal, em: relogio() };
+    estado = 'atendida';
+    return [
+      { acao: 'atender_origem' },
+      { acao: 'ponte', canais: [canalOrigem, canal] },
+      { acao: 'cancelar_toques' },
+      // Para a API quem atendeu é o porteiro que ligou: abrir o portão segue a regra de quem atendeu.
+      { acao: 'evento', evento: 'atendida', papel: 'portaria', uid: uidOrigem },
+      { acao: 'agendar', nome: 'aviso', s: maxConversaS - avisoAntesS },
+      { acao: 'agendar', nome: 'fim', s: maxConversaS },
+    ];
+  }
+
   function entrou({ papel, uid, canal }) {
     if (estado === 'encerrada' || estado === 'atendida') return [{ acao: 'recusar_canal', canal }];
+    // Ligação para o facial: só o facial chamado entra (facialAtendeu); token de app/console não.
+    if (ligaParaFacial) return [{ acao: 'recusar_canal', canal }];
     if (estado === 'ia') return entrouNaIa({ papel, uid, canal });
     if (Object.hasOwn(PODE_ENTRAR, papel) && PODE_ENTRAR[papel] !== estado) return [{ acao: 'recusar_canal', canal }];
     atendida = { papel, uid, canal, em: relogio() };
@@ -173,12 +200,25 @@ export function criarChamada({
     get estado() { return estado; },
     get canalAtendido() { return atendida?.canal ?? null; },
     get papelAtendido() { return atendida?.papel ?? null; },
+    /** Canal do facial na chamada (vídeo e DTMF): a origem nos tipos do facial; o atendido na portaria_facial. */
+    get canalFacial() {
+      if (facialNoTerminal) return canalOrigem;
+      return ligaParaFacial && atendida ? atendida.canal : null;
+    },
 
     iniciar() {
       if (iniciada || estado === 'encerrada') return [];
       iniciada = true;
       if (nasceNaPortaria) {
         return [{ acao: 'tocar_origem' }, { acao: 'agendar', nome: 'toque_portaria', s: toquePortaria }];
+      }
+      if (ligaParaFacial) {
+        if (!contaFacial) return fechar('falha');
+        return [
+          { acao: 'tocar_origem' },
+          { acao: 'agendar', nome: 'toque', s: toqueS },
+          { acao: 'ligar_facial', conta: contaFacial },
+        ];
       }
       return [
         { acao: 'tocar_origem' },
@@ -188,6 +228,14 @@ export function criarChamada({
     },
 
     entrou,
+
+    facialAtendeu,
+
+    /** portaria_facial: o canal do facial caiu antes de atender (recusou, ocupado) ou nem saiu (`falha`). */
+    facialNaoAtendeu({ falha = false } = {}) {
+      if (!ligaParaFacial || estado !== 'chamando') return [];
+      return falha ? fechar('falha') : naoAtendida();
+    },
 
     monitorAtendeu(conta, canal) {
       return entrou({ papel: 'monitor', uid: Number(String(conta).replace(/^mon-?/, '')), canal });
@@ -235,7 +283,7 @@ export function criarChamada({
     },
 
     forcarPortaria() {
-      return estado === 'chamando' ? irParaPortaria() : [];
+      return estado === 'chamando' && !ligaParaFacial ? irParaPortaria() : [];
     },
 
     /** Controle (API → voz) ou API na criação: a portaria virtual atende agora. */

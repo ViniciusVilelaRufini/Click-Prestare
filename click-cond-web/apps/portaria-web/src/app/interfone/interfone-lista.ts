@@ -5,6 +5,7 @@ const TIPO: Record<TipoChamada, string> = {
   facial_portaria: 'Portão → portaria',
   portaria_unidade: 'Portaria → unidade',
   unidade_portaria: 'Unidade → portaria',
+  portaria_facial: 'Portaria → facial',
 };
 
 /** Nome da unidade da chamada; a do visitante que discou a portaria não tem unidade. */

@@ -4,12 +4,16 @@ import { InterfonePageComponent } from './interfone-page.component';
 import { InterfoneStore } from './interfone.store';
 import { LigarUnidadeComponent } from './ligar-unidade.component';
 import { ChamadasHojeComponent } from './chamadas-hoje.component';
+import { LigarFacialComponent } from './ligar-facial.component';
 
 @Component({ selector: 'app-ligar-unidade', standalone: true, template: '<p>ligar</p>' })
 class LigarFalso {}
 
 @Component({ selector: 'app-chamadas-hoje', standalone: true, template: '<p>chamadas</p>' })
 class ChamadasFalso {}
+
+@Component({ selector: 'app-ligar-facial', standalone: true, template: '<p>facial</p>' })
+class LigarFacialFalso {}
 
 describe('InterfonePageComponent', () => {
   const ativo = signal(false);
@@ -23,19 +27,20 @@ describe('InterfonePageComponent', () => {
       providers: [{ provide: InterfoneStore, useValue: { ativo, semChamadas, somBloqueado, ativarSom } }],
     });
     TestBed.overrideComponent(InterfonePageComponent, {
-      remove: { imports: [LigarUnidadeComponent, ChamadasHojeComponent] },
-      add: { imports: [LigarFalso, ChamadasFalso] },
+      remove: { imports: [LigarUnidadeComponent, LigarFacialComponent, ChamadasHojeComponent] },
+      add: { imports: [LigarFalso, LigarFacialFalso, ChamadasFalso] },
     });
     const f = TestBed.createComponent(InterfonePageComponent);
     f.detectChanges();
     return f.nativeElement as HTMLElement;
   }
 
-  it('com o interfone ativo mostra ligar para a unidade e as chamadas de hoje', () => {
+  it('com o interfone ativo mostra ligar para a unidade, ligar para o facial e as chamadas de hoje', () => {
     ativo.set(true);
     const el = montar();
     expect(el.querySelector('h1')?.textContent).toContain('Interfone');
     expect(el.querySelector('app-ligar-unidade')).not.toBeNull();
+    expect(el.querySelector('app-ligar-facial')).not.toBeNull();
     expect(el.querySelector('app-chamadas-hoje')).not.toBeNull();
     expect(el.querySelector('[data-teste="interfone-inativo"]')).toBeNull();
   });
@@ -44,6 +49,7 @@ describe('InterfonePageComponent', () => {
     ativo.set(false);
     const el = montar();
     expect(el.querySelector('app-ligar-unidade')).toBeNull();
+    expect(el.querySelector('app-ligar-facial')).toBeNull();
     expect(el.querySelector('[data-teste="interfone-inativo"]')?.textContent).toContain('não está ativo');
   });
 
