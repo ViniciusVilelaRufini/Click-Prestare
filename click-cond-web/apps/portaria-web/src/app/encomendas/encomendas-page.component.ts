@@ -1,4 +1,5 @@
 import { ChangeDetectorRef, Component, DestroyRef, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
+import { dataHoraSaoPaulo, diaSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -794,7 +795,7 @@ export class EncomendasPageComponent implements OnInit {
           <div class="id">Encomenda #${esc(e.id)}</div>
           <div class="apto">${esc(rotuloUnidade(e.destinatario_bloco, e.destinatario_apto))}</div>
           <div class="desc">${esc(e.descricao)}</div>
-          <div class="meta">Recebido de: ${esc(e.recebido_de ?? '—')}<br>Em: ${esc(new Date(e.recebido_em).toLocaleString('pt-BR'))}</div>
+          <div class="meta">Recebido de: ${esc(e.recebido_de ?? '—')}<br>Em: ${esc(dataHoraSaoPaulo(e.recebido_em))}</div>
         </div>
       `;
     });
@@ -825,7 +826,7 @@ export class EncomendasPageComponent implements OnInit {
         <div class="id">Encomenda #${esc(e.id)}</div>
         <div class="apto">${esc(rotuloUnidade(e.destinatario_bloco, e.destinatario_apto))}</div>
         <div class="desc">${esc(e.descricao)}</div>
-        <div class="meta">Recebido de: ${esc(e.recebido_de ?? '—')}<br>Em: ${esc(new Date(e.recebido_em).toLocaleString('pt-BR'))}</div>
+        <div class="meta">Recebido de: ${esc(e.recebido_de ?? '—')}<br>Em: ${esc(dataHoraSaoPaulo(e.recebido_em))}</div>
       </div>
       <script>window.onload=()=>window.print()</script>
       </body></html>
@@ -852,7 +853,7 @@ export class EncomendasPageComponent implements OnInit {
   diasArmazenada(e: Encomenda): number {
     const recebido = new Date(e.recebido_em);
     const ref = e.retirado_em ? new Date(e.retirado_em) : new Date();
-    const dia = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+    const dia = (d: Date) => Date.parse(`${diaSaoPaulo(d)}T00:00:00Z`);
     return Math.max(0, Math.round((dia(ref) - dia(recebido)) / 86400000));
   }
 

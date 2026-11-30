@@ -1,4 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
+import { diaSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -670,7 +671,7 @@ export class RelatoriosPageComponent {
         const a = document.createElement('a');
         a.href = url;
         const extension = formato;
-        const formattedDate = new Date().toLocaleDateString('pt-BR').replace(/\//g, '-');
+        const formattedDate = diaSaoPaulo().split('-').reverse().join('-');
         a.download = `relatorio_${this.tipo()}_${formattedDate}.${extension}`;
         document.body.appendChild(a);
         a.click();
