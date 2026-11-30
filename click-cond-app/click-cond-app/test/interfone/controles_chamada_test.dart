@@ -204,6 +204,30 @@ void main() {
       expect(confirmacoes, 2);
     });
 
+    testWidgets('modo entrega: "Deslize para abrir para a entrega" e botão acessível próprio', (tester) async {
+      await tester.pumpWidget(_app(DeslizarParaAbrir(
+        habilitado: true,
+        carregando: false,
+        entrega: true,
+        aoConfirmar: () => confirmacoes++,
+      )));
+      expect(find.text('Deslize para abrir para a entrega'), findsOneWidget);
+      await tester.drag(find.byKey(const Key('deslizar-polegar')), const Offset(400, 0));
+      await tester.pumpAndSettle();
+      expect(confirmacoes, 1);
+
+      await tester.pumpWidget(_app(
+        DeslizarParaAbrir(habilitado: true, carregando: false, entrega: true, aoConfirmar: () => confirmacoes++),
+        leitorDeTela: true,
+      ));
+      await tester.tap(find.text('Abrir para a entrega'));
+      await tester.pumpAndSettle();
+      expect(find.text('Abrir o portão para a entrega?'), findsOneWidget);
+      await tester.tap(find.text('Abrir'));
+      await tester.pumpAndSettle();
+      expect(confirmacoes, 2);
+    });
+
     testWidgets('controle de deslizar tem rótulo para o leitor de tela', (tester) async {
       final h = tester.ensureSemantics();
       await tester.pumpWidget(deslizar());
@@ -241,11 +265,13 @@ void main() {
     late TextEditingController nome;
     late bool consentimento;
     late int edicoes;
+    late String validade;
 
     setUp(() {
       nome = TextEditingController(text: 'Érica Vilela');
       consentimento = false;
       edicoes = 0;
+      validade = 'hoje';
     });
 
     Widget bloco(SugestaoVisitante s) => _app(StatefulBuilder(
@@ -256,6 +282,8 @@ void main() {
               aoEditarNome: () => edicoes++,
               consentimentoRosto: consentimento,
               aoMudarConsentimento: (v) => setState(() => consentimento = v),
+              validade: validade,
+              aoMudarValidade: (v) => setState(() => validade = v),
             ),
           ),
         ));
@@ -306,6 +334,217 @@ void main() {
       )));
       expect(find.byKey(const Key('visitante-bloqueado')), findsOneWidget);
       expect(find.text('Visitante BLOQUEADO no condomínio'), findsOneWidget);
+    });
+
+    testWidgets('cadastro achado com nome diferente do ouvido: mostra "Ouvido: …"', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Erika Vilella',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela'),
+      )));
+      expect(find.text('Ouvido: Erika Vilella'), findsOneWidget);
+      expect(find.text('Já tem cadastro no condomínio'), findsOneWidget);
+
+      // Igual ao cadastro (sem diferença de caixa/espaço): nada a mostrar.
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'érica vilela ',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela'),
+      )));
+      expect(find.textContaining('Ouvido:'), findsNothing);
+
+      // Acentos, caixa e espaços extras não contam.
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: '  ERICA   vilela',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela'),
+      )));
+      expect(find.textContaining('Ouvido:'), findsNothing);
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Joao Conceicao',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'João Conceição'),
+      )));
+      expect(find.textContaining('Ouvido:'), findsNothing);
+
+      // Sem cadastro achado também não.
+      await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Erika Vilella')));
+      expect(find.textContaining('Ouvido:'), findsNothing);
+    });
+
+    testWidgets('cadastro com rosto: "Rosto já cadastrado" no lugar da caixa', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Érica Vilela',
+        temCpf: true,
+        fotoRostoUrl: 'https://s3/rosto.jpg',
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela', temRosto: true),
+      )));
+      expect(find.text('Rosto já cadastrado'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.text('Visitante autorizou o rosto'), findsNothing);
+      expect(find.byKey(const Key('visitante-foto-rosto')), findsNothing);
+    });
+
+    testWidgets('sem rosto: caixa com a miniatura da foto que vai ao facial', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Érica Vilela',
+        fotoRostoUrl: 'https://s3/rosto.jpg',
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela'),
+      )));
+      expect(find.text('Visitante autorizou o rosto'), findsOneWidget);
+      expect(find.byKey(const Key('visitante-foto-rosto')), findsOneWidget);
+      expect(find.text('A foto será tirada ao cadastrar.'), findsNothing);
+      expect(find.text('Rosto já cadastrado'), findsNothing);
+    });
+
+    testWidgets('sem foto disponível: a caixa avisa que a foto será tirada ao cadastrar', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Érica Vilela')));
+      expect(find.text('Visitante autorizou o rosto'), findsOneWidget);
+      expect(find.byKey(const Key('visitante-foto-rosto')), findsNothing);
+      expect(find.text('A foto será tirada ao cadastrar.'), findsOneWidget);
+    });
+
+    testWidgets('motivo ouvido aparece no bloco', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Érica Vilela', motivo: 'entregar um documento')));
+      expect(find.text('Motivo: entregar um documento'), findsOneWidget);
+
+      await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Érica Vilela')));
+      expect(find.textContaining('Motivo:'), findsNothing);
+    });
+
+    testWidgets('validade: três opções, "Só hoje" por padrão, e troca', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Érica Vilela')));
+      expect(find.text('Só hoje'), findsOneWidget);
+      expect(find.text('Esta semana'), findsOneWidget);
+      expect(find.text('Sempre que vier'), findsOneWidget);
+      bool marcada(String chave) => tester.widget<OpcaoValidade>(find.byKey(Key('validade-$chave'))).selecionada;
+      expect(marcada('hoje'), isTrue);
+      expect(marcada('semana'), isFalse);
+
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      expect(validade, 'semana');
+      expect(marcada('semana'), isTrue);
+      expect(marcada('hoje'), isFalse);
+
+      await tester.tap(find.text('Sempre que vier'));
+      await tester.pump();
+      expect(validade, 'sempre');
+    });
+
+    testWidgets('validade: o leitor de tela diz qual está escolhida', (tester) async {
+      final h = tester.ensureSemantics();
+      await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Érica Vilela')));
+      expect(
+        tester.getSemantics(find.byKey(const Key('validade-hoje'))),
+        isSemantics(label: 'Só hoje', isButton: true, isSelected: true),
+      );
+      expect(
+        tester.getSemantics(find.byKey(const Key('validade-semana'))),
+        isSemantics(label: 'Esta semana', isButton: true, isSelected: false),
+      );
+      h.dispose();
+    });
+  });
+
+  group('BlocoEntregaOuvida', () {
+    testWidgets('ENTREGA · empresa, sem nome, CPF, rosto ou validade', (tester) async {
+      await tester.pumpWidget(_app(const BlocoEntregaOuvida(
+        sugestao: SugestaoVisitante(
+          tipo: 'entrega',
+          empresa: 'iFood',
+          motivo: 'entregar um pedido',
+          temCpf: true,
+          cpfMascarado: '***.***.**8-52',
+        ),
+      )));
+      expect(find.text('ENTREGA · iFood'), findsOneWidget);
+      expect(find.text('Motivo: entregar um pedido'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.textContaining('CPF'), findsNothing);
+      expect(find.text('Só hoje'), findsNothing);
+    });
+
+    testWidgets('"Não é entrega" aparece com o retorno e avisa quem chamou', (tester) async {
+      var toques = 0;
+      await tester.pumpWidget(_app(BlocoEntregaOuvida(
+        sugestao: const SugestaoVisitante(tipo: 'entrega', empresa: 'iFood'),
+        aoNaoEhEntrega: () => toques++,
+      )));
+      await tester.tap(find.text('Não é entrega'));
+      expect(toques, 1);
+
+      await tester.pumpWidget(_app(const BlocoEntregaOuvida(sugestao: SugestaoVisitante(tipo: 'entrega'))));
+      expect(find.text('Não é entrega'), findsNothing);
+    });
+
+    testWidgets('sem empresa: ENTREGA · entregador', (tester) async {
+      await tester.pumpWidget(_app(const BlocoEntregaOuvida(sugestao: SugestaoVisitante(tipo: 'entrega'))));
+      expect(find.text('ENTREGA · entregador'), findsOneWidget);
+    });
+  });
+
+  group('textoDaValidade', () {
+    test('com data (ou sem resposta da API): hoje até 23:59, até dd/mm, por 1 ano', () {
+      expect(textoDaValidade(validade: 'hoje'), 'hoje até 23:59');
+      expect(textoDaValidade(validade: 'semana', validadeAte: DateTime(2026, 12, 6, 23, 59)), 'até 06/12');
+      // Sem validade_ate: 23:59 de hoje + 6 (7 dias contando hoje).
+      expect(textoDaValidade(validade: 'semana', agora: DateTime(2026, 12, 28, 9)), 'até 03/01');
+      expect(textoDaValidade(validade: 'sempre'), 'por 1 ano');
+    });
+  });
+
+  group('textoDaValidade sem data (API devolveu validade_ate null)', () {
+    test('mostra só a validade escolhida', () {
+      expect(textoDaValidade(validade: 'hoje', semData: true), 'hoje');
+      expect(textoDaValidade(validade: 'semana', semData: true), 'esta semana');
+      expect(textoDaValidade(validade: 'sempre', semData: true), 'sempre que vier');
+    });
+
+    test('no texto do PIN', () {
+      expect(
+        textoDoPin(condominio: 'Boa Vista', pin: '4821', validade: 'sempre', semData: true),
+        'Seu código de acesso ao Boa Vista é 4821. Vale sempre que vier. Digite no leitor do portão.',
+      );
+    });
+  });
+
+  group('textoDoPin', () {
+    test('só hoje', () {
+      expect(
+        textoDoPin(condominio: 'Residencial Boa Vista', pin: '4821', validade: 'hoje'),
+        'Seu código de acesso ao Residencial Boa Vista é 4821. Vale hoje até 23:59. Digite no leitor do portão.',
+      );
+    });
+
+    test('esta semana: até dd/mm (do validade_ate, no fuso do aparelho)', () {
+      final ate = DateTime(2026, 12, 6, 23, 59, 59);
+      expect(
+        textoDoPin(condominio: 'Residencial Boa Vista', pin: '4821', validade: 'semana', validadeAte: ate),
+        'Seu código de acesso ao Residencial Boa Vista é 4821. Vale até 06/12. Digite no leitor do portão.',
+      );
+    });
+
+    test('esta semana sem validade_ate: conta o 7º dia a partir de hoje', () {
+      final hoje = DateTime(2026, 11, 30, 10);
+      expect(
+        textoDoPin(condominio: 'Boa Vista', pin: '1', validade: 'semana', agora: hoje),
+        'Seu código de acesso ao Boa Vista é 1. Vale até 06/12. Digite no leitor do portão.',
+      );
+    });
+
+    test('sempre que vier: por 1 ano; sem nome do condomínio vira "condomínio"', () {
+      expect(
+        textoDoPin(condominio: '  ', pin: '4821', validade: 'sempre'),
+        'Seu código de acesso ao condomínio é 4821. Vale por 1 ano. Digite no leitor do portão.',
+      );
+    });
+
+    test('nunca leva CPF (só PIN)', () {
+      final t = textoDoPin(condominio: 'Boa Vista', pin: '4821', validade: 'hoje');
+      expect(t.contains('CPF'), isFalse);
     });
   });
 

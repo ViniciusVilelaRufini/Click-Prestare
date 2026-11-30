@@ -158,6 +158,62 @@ void main() {
       expect(e.sugestao!.cadastro, isNull);
     });
 
+    test('lê motivo, tipo, empresa, foto do rosto e cadastro.tem_rosto (melhorias 30/11)', () {
+      final e = EstadoChamada.fromJson({
+        'id': 41,
+        'tipo': 'facial_unidade',
+        'estado': 'atendida',
+        'escuta': 'ouvindo',
+        'sugestao': {
+          'nome': 'Erica Vilela',
+          'cpf_mascarado': '***.***.**8-52',
+          'tem_cpf': true,
+          'motivo': ' entregar um documento ',
+          'tipo': 'visita',
+          'empresa': null,
+          'foto_rosto_url': 'https://s3/rosto.jpg',
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'tem_rosto': true},
+        },
+      });
+      final s = e.sugestao!;
+      expect(s.motivo, 'entregar um documento');
+      expect(s.tipo, 'visita');
+      expect(s.ehEntrega, isFalse);
+      expect(s.empresa, isNull);
+      expect(s.fotoRostoUrl, 'https://s3/rosto.jpg');
+      expect(s.cadastro!.temRosto, isTrue);
+      // Cadastro achado: o nome sugerido é o do cadastro, não o ouvido.
+      expect(s.nomeSugerido, 'Érica Vilela');
+    });
+
+    test('entrega sem nome; tipo desconhecido vira null; sem cadastro o nome sugerido é o ouvido', () {
+      final entrega = SugestaoVisitante.fromJson({'nome': null, 'tipo': 'entrega', 'empresa': 'iFood'});
+      expect(entrega.ehEntrega, isTrue);
+      expect(entrega.empresa, 'iFood');
+      expect(entrega.nomeSugerido, isNull);
+
+      final outro = SugestaoVisitante.fromJson({'nome': 'Érica', 'tipo': 'xyz'});
+      expect(outro.tipo, isNull);
+      expect(outro.ehEntrega, isFalse);
+      expect(outro.fotoRostoUrl, isNull);
+      expect(outro.motivo, isNull);
+      expect(outro.nomeSugerido, 'Érica');
+
+      final semNomeNoCadastro = SugestaoVisitante.fromJson({
+        'nome': 'Érica',
+        'cadastro': {'encontrado': true, 'nome': null},
+      });
+      expect(semNomeNoCadastro.nomeSugerido, 'Érica');
+      expect(semNomeNoCadastro.cadastro!.temRosto, isFalse);
+
+      // CPF ouvido achou o cadastro, mas o nome não foi ouvido: vale o do cadastro.
+      final soCadastro = SugestaoVisitante.fromJson({
+        'nome': null,
+        'cadastro': {'encontrado': true, 'nome': 'Érica Vilela'},
+      });
+      expect(soCadastro.nomeSugerido, 'Érica Vilela');
+    });
+
     test('escuta indisponível e encerrada', () {
       for (final v in ['indisponivel', 'encerrada']) {
         expect(EstadoChamada.fromJson({'id': 1, 'tipo': 'facial_unidade', 'estado': 'atendida', 'escuta': v}).escuta, v);
@@ -298,6 +354,54 @@ void main() {
       });
       expect(r.cpfDescartado, isTrue);
       expect(r.rostoSemFoto, isTrue);
+    });
+
+    test('cadastrarEAbrir manda validade, tipo e motivo e lê validade_ate', () async {
+      responder((_) => http.Response(
+          jsonEncode({'ok': true, 'aberto': true, 'id_visita': 900, 'pin': '4821', 'validade_ate': '2026-12-06T23:59:59-03:00'}),
+          201));
+      final r = await InterfoneApi.cadastrarEAbrir(41,
+          nome: 'Érica',
+          usarCpfOuvido: false,
+          consentimentoRosto: false,
+          validade: 'semana',
+          tipo: 'visita',
+          motivo: 'entregar um documento');
+      expect(jsonDecode(pedidos.single.body), {
+        'nome': 'Érica',
+        'usar_cpf_ouvido': false,
+        'consentimento_rosto': false,
+        'validade': 'semana',
+        'tipo': 'visita',
+        'motivo': 'entregar um documento',
+      });
+      expect(r.validadeAte, DateTime.parse('2026-12-06T23:59:59-03:00'));
+    });
+
+    test('validade_ate null (visita reaproveitada sem fim) é aceito e marcado; ausente ou inválido não', () {
+      final semFim = ResultadoCadastroEAbrir.fromJson({'ok': true, 'aberto': true, 'pin': '1', 'validade_ate': null});
+      expect(semFim.validadeAte, isNull);
+      expect(semFim.validadeSemFim, isTrue);
+      final ausente = ResultadoCadastroEAbrir.fromJson({'ok': true, 'aberto': true, 'pin': '1'});
+      expect(ausente.validadeSemFim, isFalse);
+      final lixo = ResultadoCadastroEAbrir.fromJson({'ok': true, 'aberto': true, 'validade_ate': 'amanhã'});
+      expect(lixo.validadeAte, isNull);
+      expect(lixo.validadeSemFim, isFalse);
+    });
+
+    test('cadastrarEAbrir da entrega manda nome vazio e tipo entrega, sem validade', () async {
+      responder((_) => http.Response(jsonEncode({'ok': true, 'aberto': true}), 201));
+      final r = await InterfoneApi.cadastrarEAbrir(41,
+          nome: '', usarCpfOuvido: false, consentimentoRosto: false, tipo: 'entrega', motivo: 'entregar um pedido');
+      expect(jsonDecode(pedidos.single.body), {
+        'nome': '',
+        'usar_cpf_ouvido': false,
+        'consentimento_rosto': false,
+        'tipo': 'entrega',
+        'motivo': 'entregar um pedido',
+      });
+      expect(r.ok, isTrue);
+      expect(r.validadeAte, isNull);
     });
 
     test('cadastrarEAbrir sem rede não lança', () async {

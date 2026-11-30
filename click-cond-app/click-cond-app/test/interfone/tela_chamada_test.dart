@@ -97,6 +97,7 @@ void main() {
   late int statusCadastro;
   late List<Object?> corposCadastro;
   late List<bool> mudosNoSistema;
+  late List<String> compartilhados;
 
   setUp(() {
     sessao = _SessaoFalsa();
@@ -109,6 +110,7 @@ void main() {
     statusCadastro = 201;
     corposCadastro = [];
     mudosNoSistema = [];
+    compartilhados = [];
     visitanteNoEstado = {};
     ApiClient.tokenProvider = () => 'sessao';
     ApiClient.client = MockClient((r) async {
@@ -151,6 +153,8 @@ void main() {
                 sincronizarMudo: (uuid, m) async => mudosNoSistema.add(m),
                 prepararSessao: () async {},
                 esperaAoFechar: const Duration(seconds: 3),
+                compartilhar: (texto) async => compartilhados.add(texto),
+                nomeDoCondominio: () => 'Residencial Boa Vista',
               ),
             )),
             child: const Text('abrir'),
@@ -630,6 +634,18 @@ void main() {
       expect(find.byType(TelaChamada), findsNothing);
     }
 
+    /// Com PIN, Encerrar deixa o resumo; "Fechar" tira a tela.
+    Future<void> encerrarComResumo(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('Encerrar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Encerrar'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('interfone-resumo')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('interfone-fechar')));
+      await tester.pumpAndSettle();
+      expect(find.byType(TelaChamada), findsNothing);
+    }
+
     testWidgets('com o visitante ouvido o vídeo encolhe (~40%) e os botões seguem à vista', (tester) async {
       visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
       await abrir(tester);
@@ -757,6 +773,8 @@ void main() {
         'usar_cpf_ouvido': true,
         'consentimento_rosto': true,
         'cpf_mascarado': '***.***.**8-52',
+        'validade': 'hoje',
+        'tipo': 'visita',
       });
       expect(find.text('Portão aberto · Érica Vilela cadastrado(a)'), findsOneWidget);
       expect(find.byIcon(PhosphorIcons.checkCircle), findsOneWidget);
@@ -783,9 +801,11 @@ void main() {
         'nome': 'Érica Vilela',
         'usar_cpf_ouvido': false,
         'consentimento_rosto': false,
+        'validade': 'hoje',
+        'tipo': 'visita',
       });
       expect(find.text('Portão aberto · Érica Vilela cadastrado(a) · PIN 4821'), findsOneWidget);
-      await encerrar(tester);
+      await encerrarComResumo(tester);
     });
 
     testWidgets('bloqueado: aviso forte e a recusa em texto', (tester) async {
@@ -967,6 +987,331 @@ void main() {
       await esperarConsulta(tester);
       expect(consultasDoEstado(), depois);
       await encerrar(tester);
+    });
+
+    testWidgets('cadastro achado pelo CPF: o campo vem com o nome do cadastro e o ouvido aparece discreto', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'nome': 'Erika Vilella',
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false},
+        },
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(tester.widget<TextField>(find.byKey(const Key('visitante-nome'))).controller!.text, 'Érica Vilela');
+      expect(find.text('Ouvido: Erika Vilella'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect((corposCadastro.single as Map)['nome'], 'Érica Vilela');
+      await encerrar(tester);
+    });
+
+    testWidgets('cadastro achado depois de o morador digitar: o digitado fica', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.enterText(find.byKey(const Key('visitante-nome')), 'Érica V. Souza');
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela Souza', 'bloqueado': false},
+        },
+      };
+      await esperarConsulta(tester);
+      expect(tester.widget<TextField>(find.byKey(const Key('visitante-nome'))).controller!.text, 'Érica V. Souza');
+      await encerrar(tester);
+    });
+
+    testWidgets('rosto já cadastrado: sem a caixa e nada de rosto vai na chamada', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          ...sugestaoErica,
+          'foto_rosto_url': 'https://s3/rosto.jpg',
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': false, 'tem_rosto': true},
+        },
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Rosto já cadastrado'), findsOneWidget);
+      expect(find.byType(Checkbox), findsNothing);
+      await deslizarComSugestao(tester);
+      expect((corposCadastro.single as Map)['consentimento_rosto'], isFalse);
+      await encerrar(tester);
+    });
+
+    testWidgets('validade escolhida e motivo ouvido vão no cadastro', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {...sugestaoErica, 'motivo': 'entregar um documento', 'tipo': 'visita'},
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Motivo: entregar um documento'), findsOneWidget);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(corposCadastro.single, {
+        'nome': 'Érica Vilela',
+        'usar_cpf_ouvido': true,
+        'consentimento_rosto': false,
+        'cpf_mascarado': '***.***.**8-52',
+        'validade': 'semana',
+        'tipo': 'visita',
+        'motivo': 'entregar um documento',
+      });
+      await encerrar(tester);
+    });
+
+    testWidgets('com PIN: "Enviar PIN" compartilha a mensagem com condomínio e validade, sem CPF', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 900,
+        'pin': '4821',
+        'validade_ate': DateTime(2026, 12, 6, 23, 59, 59).toIso8601String(),
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(find.text('Portão aberto · Érica Vilela cadastrado(a) · PIN 4821'), findsOneWidget);
+      final enviar = find.byKey(const Key('interfone-enviar-pin'));
+      expect(enviar, findsOneWidget);
+      expect(find.text('ENVIAR PIN'), findsOneWidget);
+      await tester.ensureVisible(enviar);
+      await tester.tap(enviar);
+      await tester.pump();
+      expect(compartilhados, [
+        'Seu código de acesso ao Residencial Boa Vista é 4821. Vale até 06/12. Digite no leitor do portão.',
+      ]);
+      expect(compartilhados.single.contains('8-52'), isFalse);
+      await encerrarComResumo(tester);
+    });
+
+    testWidgets('sem PIN na resposta: sem "Enviar PIN"', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      await encerrar(tester);
+    });
+
+    testWidgets('entrega: bloco ENTREGA · iFood, abre sem cadastrar ninguém', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {
+          'nome': null,
+          'cpf_mascarado': null,
+          'tem_cpf': false,
+          'cadastro': null,
+          'tipo': 'entrega',
+          'empresa': 'iFood',
+          'motivo': 'entregar um pedido',
+        },
+      };
+      respostaCadastro = {'ok': true, 'aberto': true};
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('ENTREGA · iFood'), findsOneWidget);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.byType(Checkbox), findsNothing);
+      expect(find.text('Só hoje'), findsNothing);
+      expect(find.text('Só abrir, sem cadastrar'), findsNothing);
+      expect(find.text('Deslize para abrir para a entrega'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(corposCadastro.single, {
+        'nome': '',
+        'usar_cpf_ouvido': false,
+        'consentimento_rosto': false,
+        'tipo': 'entrega',
+        'motivo': 'entregar um pedido',
+      });
+      expect(rotas.where((r) => r.endsWith('/abrir')), isEmpty);
+      expect(find.text('Portão aberto para a entrega · iFood'), findsOneWidget);
+      expect(find.byIcon(PhosphorIcons.checkCircle), findsOneWidget);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsNothing);
+      // Feito: o bloco sai e o próximo deslizar só abre.
+      expect(find.byType(BlocoEntregaOuvida), findsNothing);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(rotas.where((r) => r.endsWith('/abrir')), hasLength(1));
+      expect(corposCadastro, hasLength(1));
+      await encerrar(tester);
+    });
+
+    testWidgets('entrega sem empresa e falha: avisa e o próximo deslizar só abre', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {'nome': null, 'tem_cpf': false, 'tipo': 'entrega', 'empresa': null},
+      };
+      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'chamada_nao_atendida'};
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('ENTREGA · entregador'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(
+        find.text('A chamada não está mais em conversa. Deslize de novo para só abrir o portão.'),
+        findsOneWidget,
+      );
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await encerrar(tester);
+    });
+
+    testWidgets('entrega que abriu mas o portão falhou: diz o motivo do portão', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {'nome': null, 'tem_cpf': false, 'tipo': 'entrega', 'empresa': 'Rappi'},
+      };
+      respostaCadastro = {'ok': true, 'aberto': false, 'motivo_abrir': 'aguarde'};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      expect(
+        find.text('O portão não abriu para a entrega: Aguarde alguns segundos para abrir de novo.'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(PhosphorIcons.checkCircle), findsNothing);
+      await encerrar(tester);
+    });
+
+    testWidgets('"Não é entrega": volta ao modo visita nesta chamada (nome, rosto, validade, abrir e cadastrar)', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {'nome': null, 'tem_cpf': false, 'tipo': 'entrega', 'empresa': 'iFood', 'motivo': 'trazer um pacote'},
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Não é entrega'));
+      await tester.tap(find.text('Não é entrega'));
+      await tester.pump();
+      expect(find.byType(BlocoEntregaOuvida), findsNothing);
+      expect(find.byType(BlocoVisitanteOuvido), findsOneWidget);
+      expect(find.text('Só hoje'), findsOneWidget);
+      expect(find.text('Visitante autorizou o rosto'), findsOneWidget);
+      expect(find.text('Deslize para abrir e cadastrar'), findsOneWidget);
+      // A sugestão seguinte continua dizendo entrega: o morador já decidiu.
+      await esperarConsulta(tester);
+      expect(find.byType(BlocoVisitanteOuvido), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('visitante-nome')), 'Carlos Souza');
+      await deslizarComSugestao(tester);
+      expect(corposCadastro.single, {
+        'nome': 'Carlos Souza',
+        'usar_cpf_ouvido': false,
+        'consentimento_rosto': false,
+        'validade': 'hoje',
+        'tipo': 'visita',
+        'motivo': 'trazer um pacote',
+      });
+      await encerrar(tester);
+    });
+
+    Future<void> cadastrarComPin(WidgetTester tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 900,
+        'pin': '482193',
+        'validade_ate': DateTime(2026, 12, 6, 23, 59, 59).toIso8601String(),
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+    }
+
+    void esperarResumo(WidgetTester tester) {
+      expect(find.byType(TelaChamada), findsOneWidget);
+      expect(find.text('Visitante cadastrado · PIN 482193 · vale até 06/12'), findsOneWidget);
+      expect(find.byKey(const Key('interfone-video')), findsNothing);
+      expect(find.text('Encerrar'), findsNothing);
+      expect(find.text('Mudo'), findsNothing);
+      expect(find.byKey(const Key('deslizar-polegar')), findsNothing);
+      expect(find.byKey(const Key('interfone-enviar-pin')), findsOneWidget);
+      expect(find.byKey(const Key('interfone-fechar')), findsOneWidget);
+    }
+
+    testWidgets('com PIN, a chamada termina e a tela fica no resumo com "Enviar PIN" e "Fechar"', (tester) async {
+      await cadastrarComPin(tester);
+      sessao.mudar('encerrada');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      esperarResumo(tester);
+      // O CallKit é encerrado ao entrar no resumo (a ligação acabou).
+      expect(encerradasNativas, [uuidDaChamada(41)]);
+      await tester.tap(find.byKey(const Key('interfone-enviar-pin')));
+      await tester.pump();
+      expect(compartilhados, [
+        'Seu código de acesso ao Residencial Boa Vista é 482193. Vale até 06/12. Digite no leitor do portão.',
+      ]);
+      await tester.tap(find.byKey(const Key('interfone-fechar')));
+      await tester.pumpAndSettle();
+      expect(find.byType(TelaChamada), findsNothing);
+      // Sem endCall repetido ao desmontar.
+      expect(encerradasNativas, [uuidDaChamada(41)]);
+    });
+
+    testWidgets('com PIN, o morador toca Encerrar: também fica no resumo', (tester) async {
+      await cadastrarComPin(tester);
+      await tester.ensureVisible(find.text('Encerrar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Encerrar'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(sessao.encerrada, isTrue);
+      esperarResumo(tester);
+      await tester.tap(find.byKey(const Key('interfone-fechar')));
+      await tester.pumpAndSettle();
+      expect(find.byType(TelaChamada), findsNothing);
+    });
+
+    testWidgets('validade_ate null: resumo e PIN mostram a validade escolhida sem data', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {'ok': true, 'aberto': true, 'id_visita': 900, 'pin': '482193', 'validade_ate': null};
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Sempre que vier'));
+      await tester.tap(find.text('Sempre que vier'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(find.text('Portão aberto · Érica Vilela cadastrado(a) · PIN 482193'), findsOneWidget);
+      sessao.mudar('encerrada');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.text('Visitante cadastrado · PIN 482193 · vale sempre que vier'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('interfone-enviar-pin')));
+      await tester.pump();
+      expect(compartilhados, [
+        'Seu código de acesso ao Residencial Boa Vista é 482193. Vale sempre que vier. Digite no leitor do portão.',
+      ]);
+      await tester.tap(find.byKey(const Key('interfone-fechar')));
+      await tester.pumpAndSettle();
+      expect(find.byType(TelaChamada), findsNothing);
+    });
+
+    testWidgets('sem PIN, a chamada termina e a tela fecha como antes', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrir(tester);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      sessao.mudar('encerrada');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expect(find.byType(TelaChamada), findsNothing);
     });
 
     testWidgets('nome apagado: pede o nome e não chama a API', (tester) async {

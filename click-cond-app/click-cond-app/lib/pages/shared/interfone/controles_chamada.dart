@@ -106,12 +106,16 @@ class DeslizarParaAbrir extends StatefulWidget {
   /// Abre e cadastra o visitante que a IA ouviu (muda só os textos).
   final bool cadastrar;
 
+  /// Abre para a entrega que a IA ouviu, sem cadastrar (muda só os textos).
+  final bool entrega;
+
   const DeslizarParaAbrir({
     super.key,
     required this.habilitado,
     required this.carregando,
     required this.aoConfirmar,
     this.cadastrar = false,
+    this.entrega = false,
   });
 
   static const double altura = 64;
@@ -128,6 +132,21 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
   bool _confirmando = false;
 
   bool get _livre => widget.habilitado && !widget.carregando;
+
+  String get _rotulo => widget.entrega
+      ? 'Abrir portão para a entrega'
+      : (widget.cadastrar ? 'Abrir portão e cadastrar o visitante' : 'Abrir portão');
+
+  String get _convite => widget.entrega
+      ? 'Deslize para abrir para a entrega'
+      : (widget.cadastrar ? 'Deslize para abrir e cadastrar' : 'Deslize para abrir');
+
+  String get _pergunta => widget.entrega
+      ? 'Abrir o portão para a entrega?'
+      : (widget.cadastrar ? 'Abrir o portão e cadastrar o visitante?' : 'Abrir o portão agora?');
+
+  String get _botao =>
+      widget.entrega ? 'Abrir para a entrega' : (widget.cadastrar ? 'Abrir e cadastrar' : 'Abrir portão');
 
   @override
   void initState() {
@@ -189,7 +208,7 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
     final destaque = AppColors.brandOf(context);
     final noDestaque = AppColors.onBrand;
     return Semantics(
-      label: widget.cadastrar ? 'Abrir portão e cadastrar o visitante' : 'Abrir portão',
+      label: _rotulo,
       hint: 'Deslize até o fim para abrir',
       enabled: widget.habilitado,
       child: ExcludeSemantics(
@@ -213,9 +232,7 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
                         child: Padding(
                           padding: const EdgeInsets.only(left: lado),
                           child: Text(
-                            widget.carregando
-                                ? 'Abrindo…'
-                                : (widget.cadastrar ? 'Deslize para abrir e cadastrar' : 'Deslize para abrir'),
+                            widget.carregando ? 'Abrindo…' : _convite,
                             style: AppTypography.strong(context).copyWith(color: AppColors.brandInkOf(context)),
                           ),
                         ),
@@ -260,9 +277,7 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-              widget.cadastrar ? 'Abrir o portão e cadastrar o visitante?' : 'Abrir o portão agora?',
-              textAlign: TextAlign.center, style: AppTypography.strong(context)),
+          Text(_pergunta, textAlign: TextAlign.center, style: AppTypography.strong(context)),
           AppSpacing.gapSm,
           Row(
             children: [
@@ -293,7 +308,7 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
     }
     return _botaoTexto(
       context,
-      widget.carregando ? 'Abrindo…' : (widget.cadastrar ? 'Abrir e cadastrar' : 'Abrir portão'),
+      widget.carregando ? 'Abrindo…' : _botao,
       fundo: destaque,
       carregando: widget.carregando,
       aoTocar: _livre ? () => setState(() => _confirmando = true) : null,
@@ -411,9 +426,149 @@ class SeloEscuta extends StatelessWidget {
   }
 }
 
+/// Validades do cadastro pelo morador: valor da API e texto da opção.
+const validadesDoCadastro = <(String, String)>[
+  ('hoje', 'Só hoje'),
+  ('semana', 'Esta semana'),
+  ('sempre', 'Sempre que vier'),
+];
+
+/// O cadastro achado já tem rosto no facial: nada de rosto vai de novo.
+bool cadastroJaTemRosto(SugestaoVisitante s) {
+  final c = s.cadastro;
+  return c != null && c.encontrado && c.temRosto;
+}
+
+const _semAcento = {
+  'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a',
+  'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+  'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
+  'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
+  'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
+  'ç': 'c', 'ñ': 'n', 'ý': 'y', 'ÿ': 'y',
+};
+
+/// Nome para comparar: sem acentos, sem caixa e com espaços simples.
+String _normalizarNome(String? n) {
+  final minusculo = (n ?? '').trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+  final b = StringBuffer();
+  for (final c in minusculo.split('')) {
+    b.write(_semAcento[c] ?? c);
+  }
+  return b.toString();
+}
+
+/// "Vale …" do PIN: `hoje até 23:59`, `até dd/mm` ou `por 1 ano`.
+///
+/// [validade] é a escolhida pelo morador; [validadeAte] vem da API. Sem ela, a
+/// semana vale até o dia hoje + 6 (7 dias contando hoje; [agora]). Com
+/// [semData] (a API devolveu `validade_ate: null`), só a validade escolhida:
+/// `hoje`, `esta semana` ou `sempre que vier`.
+String textoDaValidade({required String validade, DateTime? validadeAte, DateTime? agora, bool semData = false}) {
+  if (semData) {
+    return switch (validade) {
+      'semana' => 'esta semana',
+      'sempre' => 'sempre que vier',
+      _ => 'hoje',
+    };
+  }
+  String dd(int n) => n.toString().padLeft(2, '0');
+  switch (validade) {
+    case 'semana':
+      final ate = validadeAte?.toLocal() ?? (agora ?? DateTime.now()).add(const Duration(days: 6));
+      return 'até ${dd(ate.day)}/${dd(ate.month)}';
+    case 'sempre':
+      return 'por 1 ano';
+    default:
+      return 'hoje até 23:59';
+  }
+}
+
+/// Mensagem do "Enviar PIN" (sem CPF): `Seu código de acesso ao {condomínio}
+/// é {PIN}. Vale {…}. Digite no leitor do portão.`
+///
+/// [validade] é a escolhida pelo morador; [validadeAte] vem da API. Sem ela, a
+/// semana conta até o 7º dia a partir de hoje ([agora]).
+String textoDoPin({
+  required String condominio,
+  required String pin,
+  required String validade,
+  DateTime? validadeAte,
+  DateTime? agora,
+  bool semData = false,
+}) {
+  final cond = condominio.trim().isEmpty ? 'condomínio' : condominio.trim();
+  final vale = textoDaValidade(validade: validade, validadeAte: validadeAte, agora: agora, semData: semData);
+  return 'Seu código de acesso ao $cond é $pin. Vale $vale. Digite no leitor do portão.';
+}
+
+/// Uma opção do seletor de validade (Só hoje / Esta semana / Sempre que vier).
+class OpcaoValidade extends StatelessWidget {
+  final String texto;
+  final bool selecionada;
+  final VoidCallback? aoTocar;
+
+  const OpcaoValidade({super.key, required this.texto, required this.selecionada, required this.aoTocar});
+
+  @override
+  Widget build(BuildContext context) {
+    final destaque = AppColors.brandOf(context);
+    return Semantics(
+      container: true,
+      button: true,
+      selected: selecionada,
+      inMutuallyExclusiveGroup: true,
+      enabled: aoTocar != null,
+      label: texto,
+      onTap: aoTocar,
+      child: ExcludeSemantics(
+        child: Opacity(
+          opacity: aoTocar != null ? 1 : 0.4,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: aoTocar,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 44),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: selecionada ? AppColors.brandSoftOf(context) : AppColors.surfaceElevated(context),
+                border: Border.all(color: selecionada ? destaque : AppColors.border(context)),
+              ),
+              child: Text(
+                texto,
+                textAlign: TextAlign.center,
+                style: AppTypography.captionMedium(context)
+                    .copyWith(color: selecionada ? AppColors.brandInkOf(context) : null),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Motivo: entregar um documento" (o que a IA ouviu), discreto.
+class _LinhaMotivo extends StatelessWidget {
+  final String motivo;
+
+  const _LinhaMotivo(this.motivo);
+
+  @override
+  Widget build(BuildContext context) => Text(
+        'Motivo: $motivo',
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: AppTypography.bodySecondary(context),
+      );
+}
+
 /// Visitante que a IA ouviu na chamada, para o morador conferir antes de
-/// abrir e cadastrar: nome editável ([nome]), CPF mascarado, cadastro achado
-/// (foto, bloqueio) e o consentimento do rosto (desmarcado por padrão).
+/// abrir e cadastrar: nome editável ([nome]; com cadastro achado, vem o nome
+/// do cadastro e o ouvido aparece discreto), CPF mascarado, motivo, cadastro
+/// achado (foto, bloqueio), o rosto (já cadastrado, ou o consentimento com a
+/// foto que irá ao facial) e a validade.
 class BlocoVisitanteOuvido extends StatelessWidget {
   final SugestaoVisitante sugestao;
   final TextEditingController nome;
@@ -422,6 +577,10 @@ class BlocoVisitanteOuvido extends StatelessWidget {
   final VoidCallback aoEditarNome;
   final bool consentimentoRosto;
   final ValueChanged<bool> aoMudarConsentimento;
+
+  /// `hoje`, `semana` ou `sempre`.
+  final String validade;
+  final ValueChanged<String>? aoMudarValidade;
   final bool habilitado;
 
   const BlocoVisitanteOuvido({
@@ -431,6 +590,8 @@ class BlocoVisitanteOuvido extends StatelessWidget {
     required this.aoEditarNome,
     required this.consentimentoRosto,
     required this.aoMudarConsentimento,
+    this.validade = 'hoje',
+    this.aoMudarValidade,
     this.habilitado = true,
   });
 
@@ -441,6 +602,15 @@ class BlocoVisitanteOuvido extends StatelessWidget {
     final bloqueado = achado && cadastro.bloqueado;
     final cpf = sugestao.temCpf ? sugestao.cpfMascarado : null;
     final foto = achado ? cadastro.fotoUrl : null;
+    final ouvido = sugestao.nome;
+    final mostrarOuvido = achado &&
+        cadastro.nome != null &&
+        ouvido != null &&
+        _normalizarNome(ouvido) != _normalizarNome(cadastro.nome);
+    final motivo = sugestao.motivo;
+    final jaTemRosto = cadastroJaTemRosto(sugestao);
+    final fotoRosto = sugestao.fotoRostoUrl;
+    final mudarValidade = aoMudarValidade;
     final perigo = AppColors.signalDanger(context);
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
@@ -488,6 +658,13 @@ class BlocoVisitanteOuvido extends StatelessWidget {
                       decoration: const InputDecoration(labelText: 'Nome do visitante', counterText: ''),
                       onChanged: (_) => aoEditarNome(),
                     ),
+                    if (mostrarOuvido) ...[
+                      AppSpacing.gapXs,
+                      Text(
+                        'Ouvido: $ouvido',
+                        style: AppTypography.captionMedium(context).copyWith(color: AppColors.textTertiary(context)),
+                      ),
+                    ],
                     if (cpf != null) ...[
                       AppSpacing.gapSm,
                       Text('CPF $cpf', style: AppTypography.bodySecondary(context)),
@@ -495,9 +672,7 @@ class BlocoVisitanteOuvido extends StatelessWidget {
                     if (achado && !bloqueado) ...[
                       AppSpacing.gapXs,
                       Text(
-                        cadastro.nome == null
-                            ? 'Já tem cadastro no condomínio'
-                            : 'Já tem cadastro no condomínio: ${cadastro.nome}',
+                        'Já tem cadastro no condomínio',
                         style: AppTypography.captionMedium(context).copyWith(color: AppColors.textSecondary(context)),
                       ),
                     ],
@@ -529,16 +704,138 @@ class BlocoVisitanteOuvido extends StatelessWidget {
               ),
             ),
           ],
+          if (motivo != null) ...[
+            AppSpacing.gapSm,
+            _LinhaMotivo(motivo),
+          ],
           AppSpacing.gapSm,
-          CheckboxListTile(
-            key: const Key('visitante-consentimento'),
-            value: consentimentoRosto,
-            onChanged: habilitado ? (v) => aoMudarConsentimento(v ?? false) : null,
-            controlAffinity: ListTileControlAffinity.leading,
-            contentPadding: EdgeInsets.zero,
-            title: Text('Visitante autorizou o rosto', style: AppTypography.strong(context)),
-            subtitle: Text('Só marque se a pessoa tem 18 anos ou mais.', style: AppTypography.bodySecondary(context)),
+          if (jaTemRosto)
+            Padding(
+              key: const Key('visitante-rosto-cadastrado'),
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+              child: Row(
+                children: [
+                  Icon(PhosphorIcons.scan, size: 20, color: AppColors.signalOk(context)),
+                  AppSpacing.gapSm,
+                  Expanded(child: Text('Rosto já cadastrado', style: AppTypography.strong(context))),
+                ],
+              ),
+            )
+          else
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                if (fotoRosto != null) ...[
+                  SizedBox(
+                    key: const Key('visitante-foto-rosto'),
+                    width: 48,
+                    height: 48,
+                    child: Image.network(
+                      fotoRosto,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => ColoredBox(
+                        color: AppColors.surfaceElevated(context),
+                        child: Icon(PhosphorIcons.user, color: AppColors.textTertiary(context)),
+                      ),
+                    ),
+                  ),
+                  AppSpacing.gapSm,
+                ],
+                Expanded(
+                  child: CheckboxListTile(
+                    key: const Key('visitante-consentimento'),
+                    value: consentimentoRosto,
+                    onChanged: habilitado ? (v) => aoMudarConsentimento(v ?? false) : null,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text('Visitante autorizou o rosto', style: AppTypography.strong(context)),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Só marque se a pessoa tem 18 anos ou mais.', style: AppTypography.bodySecondary(context)),
+                        if (fotoRosto == null)
+                          Text('A foto será tirada ao cadastrar.', style: AppTypography.bodySecondary(context)),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          AppSpacing.gapMd,
+          Text('Validade', style: AppTypography.label(context).copyWith(color: AppColors.textSecondary(context))),
+          AppSpacing.gapSm,
+          Row(
+            children: [
+              for (final (i, (valor, texto)) in validadesDoCadastro.indexed) ...[
+                if (i > 0) AppSpacing.gapSm,
+                Expanded(
+                  child: OpcaoValidade(
+                    key: Key('validade-$valor'),
+                    texto: texto,
+                    selecionada: validade == valor,
+                    aoTocar: habilitado && mudarValidade != null ? () => mudarValidade(valor) : null,
+                  ),
+                ),
+              ],
+            ],
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Entrega que a IA ouviu na chamada ("ENTREGA · iFood"): sem nome, CPF,
+/// rosto nem validade — o deslizar só abre o portão para a entrega.
+class BlocoEntregaOuvida extends StatelessWidget {
+  final SugestaoVisitante sugestao;
+
+  /// "Não é entrega": a IA errou; volta ao modo visita nesta chamada.
+  final VoidCallback? aoNaoEhEntrega;
+
+  const BlocoEntregaOuvida({super.key, required this.sugestao, this.aoNaoEhEntrega});
+
+  @override
+  Widget build(BuildContext context) {
+    final empresa = (sugestao.empresa ?? '').trim();
+    final motivo = sugestao.motivo;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        color: AppColors.surface(context),
+        border: Border.all(color: AppColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(PhosphorIcons.package, size: 20, color: AppColors.textSecondary(context)),
+              AppSpacing.gapSm,
+              Expanded(
+                child: Text(
+                  'ENTREGA · ${empresa.isEmpty ? 'entregador' : empresa}',
+                  style: AppTypography.strong(context),
+                ),
+              ),
+            ],
+          ),
+          AppSpacing.gapXs,
+          Text('Ouvido pela IA — confira', style: AppTypography.captionMedium(context).copyWith(color: AppColors.textTertiary(context))),
+          if (motivo != null) ...[
+            AppSpacing.gapSm,
+            _LinhaMotivo(motivo),
+          ],
+          if (aoNaoEhEntrega != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const Key('entrega-nao-e'),
+                onPressed: aoNaoEhEntrega,
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                child: const Text('Não é entrega'),
+              ),
+            ),
         ],
       ),
     );
