@@ -332,6 +332,29 @@
 
 - [ ] Steps: spec que falha → corrigir → specs verdes → tsc → commit `fix(console): câmera abre por cima do drawer de cadastro`.
 
+### Task 20: Histórico do visitante com id de pessoa consistente (achado da Task 8)
+
+**Contexto:** a Task 8 descobriu que `Acessos_Facial.id_pessoa` mistura o id da **Visita** (o que o facial grava no caminho migrado, `facial.service.ts` ~7984-7988 com `v.id`) e o id da **Pessoa** (o que outros caminhos gravam, como o interfone/PIN). Consequências vistas em produção:
+- o "Histórico de entradas, saídas e recusas" do detalhe do visitante mostra passagens do facial como "PIN / Manual";
+- o histórico pode trazer eventos de **outra pessoa** cujo id de Visita coincide com o id da Pessoa consultada (privacidade);
+- a deduplicação do histórico (`isDup`) não junta `acionado_auto` com a `data_entrada` da visita, o que gera o par duplicado das 10:52.
+
+O relatório da Task 8 (`task-8-report.md`) tem os detalhes e os pontos de código.
+
+**Files:**
+- O service que monta o histórico do detalhe do visitante (achar a partir da rota `GET /condominios/:id/visitantes/:id/detalhes` ou do histórico da Pessoa).
+- `facial.service.ts` (ponto em que grava `id_pessoa` no caminho migrado).
+- Os specs correspondentes.
+
+**Requisitos:**
+- **Ao ler**, o histórico de uma Pessoa busca as passagens pelos dois espaços de id sem misturar pessoas: id da Pessoa **ou** ids das Visitas *dessa* Pessoa (`visitas.id where id_pessoa = X`). Nunca por um id solto que possa ser de outra entidade.
+- **O método exibido** vem do evento: facial (`face_id`/`device` de terminal) → "Terminal Facial", interfone/PIN → o rótulo atual.
+- **`isDup`:** une `acionado_auto` do interfone com a `data_entrada` da mesma visita (até 120 s) e mostra uma linha só.
+- **Gravação:** sem migração de dados (constraint global). O que já está gravado é tratado na leitura.
+- **Teste:** visitante A com Pessoa id=64 e visitante B com Visita id=64 → o histórico de A não mostra eventos de B. Facial + interfone no mesmo segundo → uma linha só, com o método certo.
+
+- [ ] Steps: spec que falha → corrigir → specs de visitantes/facial verdes → tsc → commit `fix(historico): passagens do visitante pelo id certo, sem eventos de terceiros e sem par duplicado`.
+
 ## Fora deste plano (decisão ou ação manual, listar para o usuário)
 
 - **Trocar a senha SIP do facial do Boa Vista** depois do deploy da Task 1 (regerar pela tela de interfone do síndico ou por SQL no RDS).
