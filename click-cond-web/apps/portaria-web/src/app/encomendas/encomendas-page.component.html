@@ -302,7 +302,7 @@
   } @else {
     <div class="ps-panel overflow-hidden">
       <!-- MOBILE / janela estreita: cards -->
-      <div class="lg:hidden divide-y divide-[var(--line-100)]">
+      <div class="xl:hidden divide-y divide-[var(--line-100)]">
         @for (e of encomendasPaginadas(); track e.id) {
           <div
                role="button"
@@ -378,7 +378,7 @@
       </div>
 
       <!-- DESKTOP: tabela -->
-      <div class="hidden lg:block ps-tablewrap !border-0">
+      <div class="hidden xl:block ps-tablewrap !border-0">
         <table class="[&_th]:!px-2 [&_td]:!px-2">
           <thead>
             <tr>
@@ -397,7 +397,7 @@
               <th class="text-left">Recebida</th>
               <th class="text-left">Notificação</th>
               <th class="text-left">Status</th>
-              <th class="text-right">Ações</th>
+              <th class="text-right ps-col-acoes">Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -506,7 +506,7 @@
                     </div>
                   }
                 </td>
-                <td class="text-right">
+                <td class="text-right ps-col-acoes">
                   <div class="flex items-center justify-end gap-1">
                     @if (e.status === 'Esperando') {
                       <button (click)="receber(e); $event.stopPropagation()" [disabled]="emAndamento(e.id)" class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50">

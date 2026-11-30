@@ -75,7 +75,7 @@
         <p class="text-xs text-slate-500 mt-1">Utilize o botão acima para cadastrar o veículo de um morador</p>
       </div>
     } @else {
-      <div class="ps-tablewrap">
+      <div class="ps-tablewrap ps-tabela-cards" data-veiculos-cards>
         <table class="w-full text-sm !min-w-[720px]">
           <thead>
             <tr>
@@ -89,18 +89,18 @@
           <tbody>
             @for (v of veiculosFiltrados(); track v.id) {
               <tr>
-                <td class="font-mono font-semibold tracking-wider">{{ v.placa }}</td>
-                <td>
+                <td data-label="Placa" class="font-mono font-semibold tracking-wider">{{ v.placa }}</td>
+                <td data-label="Modelo / Cor">
                   {{ v.marca_modelo || '—' }}
                   @if (v.cor) { <span class="text-slate-500"> · {{ v.cor }}</span> }
                 </td>
-                <td>
+                <td data-label="Morador">
                   {{ v.morador?.nome || '—' }}
                   @if (v.morador?.apartamento) {
                     <span class="text-slate-500 text-xs"> · {{ v.morador?.apartamento | unidade: v.morador?.bloco }}</span>
                   }
                 </td>
-                <td>
+                <td data-label="Tag">
                   @if (v.id_tag) {
                     <span class="ps-tag font-mono">
                       {{ tagLabel(v) }}
@@ -118,7 +118,7 @@
                     <span class="text-slate-500 text-xs">Sem tag</span>
                   }
                 </td>
-                <td class="text-right">
+                <td class="text-right" data-label="Ações">
                   <div class="flex items-center justify-end gap-2">
                     @if (temGuarita()) {
                       @if (aguardandoAprovacao(v)) {

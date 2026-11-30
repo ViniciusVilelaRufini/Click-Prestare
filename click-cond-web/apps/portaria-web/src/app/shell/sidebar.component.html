@@ -1,6 +1,4 @@
 <aside class="side w-full shrink-0 h-screen [height:100dvh] overflow-hidden bg-[var(--bg-100)] border-r border-[var(--line-100)] px-[14px] py-5 flex flex-col gap-[14px] select-none">
-  <!-- Só esta área rola: o rodapé com perfil e ações fica sempre visível -->
-  <div class="flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] flex flex-col gap-[14px]">
   <!-- Marca -->
   <div class="ps-brand shrink-0 px-1.5">
     <img src="/prestare-marca-branca.svg" alt="Prestare Gestão" class="ps-logo-dark" />
@@ -34,6 +32,8 @@
     }
   </div>
 
+  <!-- Só esta área rola: marca, condomínio e o rodapé com perfil ficam sempre visíveis -->
+  <div class="flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] flex flex-col gap-[14px]">
   <!-- Navegação por grupos; o bloco sólido desliza até o item ativo -->
   <nav class="shrink-0 relative flex flex-col" [psSlideIndicator]="'y'">
     <span class="ps-slide-ind" aria-hidden="true"></span>

@@ -583,6 +583,67 @@ html.light {
   .ps-tablewrap tbody tr:last-child td {
     border-bottom: 0;
   }
+  /* Coluna de ações sempre visível: fixa na borda direita quando a tabela rola.
+     O fundo é opaco (var(--bg-200) troca com o tema claro/escuro) para o
+     conteúdo que passa por baixo não aparecer através dela. */
+  .ps-tablewrap .ps-col-acoes {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+  }
+  .ps-tablewrap th.ps-col-acoes,
+  .ps-tablewrap td.ps-col-acoes {
+    background: var(--bg-200);
+    box-shadow: -1px 0 0 var(--line-100);
+  }
+  /* O hover da linha é translúcido; sobrepõe sobre o fundo opaco em vez de trocá-lo */
+  .ps-tablewrap tbody tr:hover td.ps-col-acoes {
+    background: linear-gradient(var(--accent-ghost), var(--accent-ghost)), var(--bg-200);
+  }
+  /* Tabela que vira lista de cards no celular (usa data-label de cada td) */
+  @media (max-width: 767px) {
+    .ps-tablewrap.ps-tabela-cards {
+      border: 0;
+      background: transparent;
+      overflow-x: visible;
+    }
+    .ps-tablewrap.ps-tabela-cards table {
+      min-width: 0 !important;
+      display: block;
+    }
+    .ps-tablewrap.ps-tabela-cards thead {
+      display: none;
+    }
+    .ps-tablewrap.ps-tabela-cards tbody,
+    .ps-tablewrap.ps-tabela-cards tr,
+    .ps-tablewrap.ps-tabela-cards td {
+      display: block;
+    }
+    .ps-tablewrap.ps-tabela-cards tr {
+      border: 1px solid var(--line-100);
+      background: var(--bg-200);
+      margin-bottom: 12px;
+      padding: 4px 0;
+    }
+    .ps-tablewrap.ps-tabela-cards td {
+      border-bottom: 0;
+      white-space: normal;
+      text-align: left !important;
+      padding: 6px 12px;
+    }
+    .ps-tablewrap.ps-tabela-cards td[data-label]::before {
+      content: attr(data-label);
+      display: block;
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--ink-subtle);
+    }
+    .ps-tablewrap.ps-tabela-cards td .justify-end {
+      justify-content: flex-start;
+      flex-wrap: wrap;
+    }
+  }
   .ps-person {
     display: flex;
     align-items: center;

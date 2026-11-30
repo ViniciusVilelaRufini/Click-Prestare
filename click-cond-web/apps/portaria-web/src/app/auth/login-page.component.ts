@@ -11,10 +11,10 @@ import { ThemeService } from '../shared/theme.service';
   standalone: true,
   imports: [CommonModule, FormsModule],
   template: `
-    <div class="login fixed inset-0 grid grid-cols-2 max-[899px]:grid-cols-1 max-[899px]:auto-rows-min max-[899px]:overflow-y-auto app-bg font-sans">
+    <div class="login fixed inset-0 grid grid-cols-2 max-[1023px]:grid-cols-1 max-[1023px]:auto-rows-min max-[1023px]:overflow-y-auto app-bg font-sans">
 
       <!-- Painel esquerdo: apresentação -->
-      <div class="login-left relative flex flex-col justify-between gap-6 overflow-hidden border-r max-[899px]:border-r-0 max-[899px]:border-b px-16 py-14 max-[899px]:px-4 max-[899px]:py-8" style="border-color: var(--line-100)">
+      <div class="login-left relative flex flex-col justify-between gap-6 overflow-hidden border-r max-[1023px]:border-r-0 max-[1023px]:border-t max-[1023px]:order-2 px-16 py-14 max-[1023px]:px-4 max-[1023px]:py-8" style="border-color: var(--line-100)">
 
         <!-- Marca + Powered by AWS: separado da marca por divisória (regra de marca da AWS: não formar logo combinado) -->
         <div class="flex flex-wrap items-center gap-y-3">
@@ -76,7 +76,7 @@ import { ThemeService } from '../shared/theme.service';
       </div>
 
       <!-- Painel direito: formulário ou QR Code -->
-      <div class="relative flex items-center justify-center px-12 py-12 max-[899px]:px-4 max-[899px]:pt-8 max-[899px]:pb-12">
+      <div class="relative flex items-center justify-center px-12 py-12 max-[1023px]:order-1 max-[1023px]:px-4 max-[1023px]:pt-8 max-[1023px]:pb-12">
 
         <!-- Botão de Alternar Tema -->
         <button
@@ -103,7 +103,7 @@ import { ThemeService } from '../shared/theme.service';
 
         <div class="w-full max-w-[420px] flex flex-col gap-5">
 
-          <p class="min-[900px]:hidden text-xs" style="color: var(--ink-muted)">
+          <p class="min-[1024px]:hidden text-xs" style="color: var(--ink-muted)">
             Acesso restrito ao console de portaria
           </p>
 
@@ -193,7 +193,7 @@ import { ThemeService } from '../shared/theme.service';
                     [(ngModel)]="senhaValue"
                     name="senha"
                     autocomplete="current-password"
-                    placeholder="••••••••"
+                    placeholder="Sua senha"
                     required
                   />
                 </div>
@@ -426,7 +426,7 @@ import { ThemeService } from '../shared/theme.service';
       font-weight: 600;
       color: var(--ink);
     }
-    @media (max-width: 899px) {
+    @media (max-width: 1023px) {
       .login-feats { grid-template-columns: 1fr 1fr; gap: 12px; }
     }
     @media (max-width: 520px) {

@@ -854,7 +854,7 @@
       </div>
     } @else {
       <!-- MOBILE / janela estreita: cards -->
-      <div class="lg:hidden divide-y divide-slate-300">
+      <div class="xl:hidden divide-y divide-slate-300">
         @for (v of visitantesPaginados(); track chavePessoa(v)) {
           <div
                role="button"
@@ -1185,7 +1185,7 @@
 
       <!-- TABLET/DESKTOP: tabela com scroll horizontal (arrasta pro lado),
            igual à área de Encomendas -->
-      <div class="hidden lg:block ps-tablewrap !border-0">
+      <div class="hidden xl:block ps-tablewrap !border-0">
         <table>
           <thead>
             <tr>
@@ -1195,7 +1195,7 @@
               <th class="text-left">Última entrada</th>
               <th class="text-left">Apartamentos</th>
               <th class="text-left">Status</th>
-              <th class="text-right">Ações</th>
+              <th class="text-right ps-col-acoes">Ações</th>
             </tr>
           </thead>
           <tbody>
@@ -1479,7 +1479,7 @@
                   }
                 </td>
                 <td
-                  class="text-right"
+                  class="text-right ps-col-acoes"
                   (click)="$event.stopPropagation()"
                 >
                   <div class="flex items-center justify-end gap-2">
