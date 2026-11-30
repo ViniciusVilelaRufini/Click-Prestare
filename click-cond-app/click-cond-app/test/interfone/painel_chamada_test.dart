@@ -89,6 +89,8 @@ void main() {
           tipoInicial: p.tipo,
           tituloInicial: p.portao,
           unidadeInicial: p.unidade,
+          visitanteInicial: p.visitante,
+          motivoInicial: p.motivo,
           aoFechar: fechar,
           conectar: (DadosEntrada d, RTCVideoRenderer? v) async => sessao,
           pedirMicrofone: () async => true,
@@ -106,7 +108,13 @@ void main() {
 
   testWidgets('chamada aceita antes da navegação de entrada continua na tela', (tester) async {
     await montar(tester);
-    await abrirTelaDaChamada(41, {'tipo': 'facial_unidade', 'portao': 'Portão social', 'unidade': 'Bloco A · Apto 106'});
+    await abrirTelaDaChamada(41, {
+      'tipo': 'facial_unidade',
+      'portao': 'Portão social',
+      'unidade': 'Bloco A · Apto 106',
+      'visitante_nome': 'Érica Vilela',
+      'visitante_motivo': 'amigo do morador',
+    });
     await tester.pump();
 
     // A HomePage troca a rota do topo e a lista empurra a home do condomínio.
@@ -120,11 +128,12 @@ void main() {
     // Valores do push: o GET do estado falhou.
     expect(find.text('PORTÃO SOCIAL'), findsOneWidget);
     expect(find.text('Bloco A · Apto 106'), findsOneWidget);
-    expect(find.text('ABRIR PORTÃO'), findsOneWidget);
+    expect(find.byKey(const Key('deslizar-polegar')), findsOneWidget);
+    expect(find.text('Érica Vilela · amigo do morador'), findsOneWidget);
     expect(ChamadaNaTela.ativa, isTrue);
     expect(ChamadaNaTela.consumirVoltar(), isTrue);
 
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
     expect(find.byType(TelaChamada), findsNothing);
     expect(sessao.encerrada, isTrue);
@@ -153,7 +162,7 @@ void main() {
     expect(tester.widget<ExcludeSemantics>(find.byType(ExcludeSemantics).first).excluding, isTrue);
     expect(TickerMode.valuesOf(tester.element(find.byType(TextField))).enabled, isFalse);
 
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
     expect(identical(nav.currentState, antes), isTrue);
     expect(tester.widget<ExcludeSemantics>(find.byType(ExcludeSemantics).first).excluding, isFalse);
@@ -172,7 +181,7 @@ void main() {
     await abrirTelaDaChamada(41, const {});
     await tester.pump();
     expect(foco.hasFocus, isFalse);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
     expect(foco.hasFocus, isTrue);
   });
@@ -190,7 +199,7 @@ void main() {
     await tester.pump();
     nav.currentState!.pop();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     expect(foco.hasFocus, isFalse);
@@ -202,7 +211,7 @@ void main() {
     await abrirTelaDaChamada(41, const {});
     await tester.pump();
     expect(find.byType(TelaChamada), findsOneWidget);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
   });
 }

@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/interfone_chamadas.dart';
 import 'package:click/services/interfone/sip_voz.dart';
+import 'package:click/pages/shared/interfone/controles_chamada.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
+import 'package:click/theme/app_theme.dart';
 import 'package:click/theme/app_typography.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/log.dart';
-import 'package:click/widgets/app/app_button.dart';
 import 'package:click/widgets/app/app_tag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_callkit_incoming/entities/entities.dart';
@@ -82,9 +83,10 @@ Future<RTCVideoRenderer?> _criarVideoPadrao() async {
 
 Future<SessaoVoz> _conectarPadrao(DadosEntrada d, RTCVideoRenderer? video) => SipVoz.entrar(d, video: video);
 
-/// Tela da chamada do interfone (Prestare Dark): vídeo do facial em cima,
-/// unidade e portão, tempo de chamada e os botões MUDO, ALTO-FALANTE,
-/// ABRIR PORTÃO (só chamada do facial) e ENCERRAR.
+/// Tela da chamada do interfone (Prestare Dark): vídeo do facial na largura
+/// toda (~60% da altura) com o selo AO VIVO + tempo, o ajuste do vídeo e o
+/// portão/unidade por cima; embaixo, os botões redondos Mudo, Alto-falante e
+/// Encerrar e, só na chamada do facial, o deslizar para abrir o portão.
 ///
 /// Sem [jaConectado] (chamada que tocou no aparelho), pede para atender; com
 /// ele (morador ligando para a portaria), entra direto.
@@ -96,6 +98,10 @@ class TelaChamada extends StatefulWidget {
   final String? tipoInicial;
   final String? tituloInicial;
   final String? unidadeInicial;
+
+  /// Quem está no portão e por quê (portaria virtual), se o push trouxer.
+  final String? visitanteInicial;
+  final String? motivoInicial;
 
   // Dependências trocadas no teste.
   final ConectorVoz conectar;
@@ -124,6 +130,8 @@ class TelaChamada extends StatefulWidget {
     this.tipoInicial,
     this.tituloInicial,
     this.unidadeInicial,
+    this.visitanteInicial,
+    this.motivoInicial,
     this.conectar = _conectarPadrao,
     this.pedirMicrofone = _pedirMicrofonePadrao,
     this.criarVideo = _criarVideoPadrao,
@@ -155,6 +163,10 @@ class TelaChamadaState extends State<TelaChamada> {
   bool _mudo = false;
   bool _altoFalante = false;
   bool _abrindo = false;
+  bool _portaoAberto = false;
+
+  /// Vídeo preenchendo a área (cover) ou a imagem inteira (contain).
+  bool _preencher = true;
   bool _saindo = false;
   bool _desmontada = false;
 
@@ -299,6 +311,7 @@ class TelaChamadaState extends State<TelaChamada> {
     setState(() {
       _fase = 'encerrada';
       _mensagem = mensagem;
+      _portaoAberto = false;
     });
     Future<void>.delayed(widget.esperaAoFechar, _fechar);
   }
@@ -325,11 +338,13 @@ class TelaChamadaState extends State<TelaChamada> {
     setState(() {
       _abrindo = true;
       _mensagem = null;
+      _portaoAberto = false;
     });
     final r = await InterfoneApi.abrir(widget.id);
     if (!mounted) return;
     setState(() {
       _abrindo = false;
+      _portaoAberto = r.ok;
       _mensagem = r.ok ? 'Portão aberto' : mensagemDoAbrir(r.motivo);
     });
   }
@@ -398,98 +413,135 @@ class TelaChamadaState extends State<TelaChamada> {
     }
   }
 
+  /// Nome e motivo de quem está no portão (portaria virtual): do estado ou,
+  /// enquanto ele não chega, do push.
+  String? get _visitanteNome => _estado?.visitanteNome ?? widget.visitanteInicial;
+  String? get _visitanteMotivo => _estado?.visitanteNome != null ? _estado?.visitanteMotivo : widget.motivoInicial;
+
   @override
   Widget build(BuildContext context) {
-    final unidade = _estado?.unidade ?? widget.unidadeInicial ?? '';
+    // Tela de ligação: sempre escura (Prestare Dark), mesmo com o app no tema
+    // claro — o vídeo é o centro e nada de fundo branco em volta.
+    return Theme(
+      data: AppTheme.dark(),
+      child: Builder(builder: _construir),
+    );
+  }
+
+  Widget _construir(BuildContext context) {
+    final emChamada = _fase == 'em_chamada';
+    final encerrada = _fase == 'encerrada';
+    final visitante = textoDoVisitante(_visitanteNome, _visitanteMotivo);
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _sessao?.encerrar();
       },
       child: Scaffold(
         backgroundColor: AppColors.bg(context),
-        body: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, limites) => SingleChildScrollView(
-              padding: const EdgeInsets.all(AppSpacing.xl),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // Vídeo com altura própria: em tela baixa (ou fonte grande) o
-                  // resto rola e o ENCERRAR nunca fica fora do alcance.
-                  SizedBox(
-                    height: (limites.maxHeight * 0.42).clamp(140.0, 520.0),
-                    child: _areaDoVideo(context),
-                  ),
-                  AppSpacing.gapXl,
-                  Text(
-                    (_ligandoParaPortaria ? 'Ligação' : 'Interfone').toUpperCase(),
-                    style: AppTypography.label(context),
-                  ),
-                  AppSpacing.gapXs,
-                  Text(_titulo.toUpperCase(), style: AppTypography.title(context)),
-                  if (unidade.isNotEmpty) ...[
-                    AppSpacing.gapXs,
-                    Text(unidade, style: AppTypography.bodySecondary(context)),
-                  ],
-                  AppSpacing.gapMd,
-                  Row(
-                    children: [
-                      AppDot(signal: _sinalDaFase),
-                      AppSpacing.gapSm,
-                      Text(_rotuloFase.toUpperCase(), style: AppTypography.label(context)),
-                    ],
-                  ),
-                  if (_mensagem != null) ...[
-                    AppSpacing.gapMd,
-                    Text(_mensagem!, key: const Key('interfone-mensagem'), style: AppTypography.strong(context)),
-                  ],
-                  AppSpacing.gapXl,
-                  Row(
-                    children: [
-                      Expanded(
-                        child: AppButton(
-                          label: _mudo ? 'Mudo ligado' : 'Mudo',
-                          icon: _mudo ? PhosphorIcons.microphoneSlash : PhosphorIcons.microphone,
-                          variant: AppButtonVariant.secondary,
-                          onPressed: _fase == 'encerrada' ? null : _alternarMudo,
+        body: LayoutBuilder(
+          builder: (context, limites) => SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Vídeo na largura toda, ~60% da altura. Altura própria: em
+                // tela baixa (ou fonte grande) o resto rola e o Encerrar nunca
+                // fica fora do alcance.
+                SizedBox(
+                  key: const Key('interfone-video'),
+                  height: (limites.maxHeight * 0.6).clamp(160.0, 900.0),
+                  child: _areaDoVideo(context),
+                ),
+                SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.xl),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (visitante != null) ...[
+                          FaixaVisitante(nome: _visitanteNome!, motivo: _visitanteMotivo),
+                          AppSpacing.gapXl,
+                        ],
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: BotaoRedondoChamada(
+                                key: const Key('interfone-mudo'),
+                                rotulo: 'Mudo',
+                                icone: _mudo ? PhosphorIcons.microphoneSlash : PhosphorIcons.microphone,
+                                alternavel: true,
+                                ligado: _mudo,
+                                aoTocar: encerrada ? null : _alternarMudo,
+                              ),
+                            ),
+                            Expanded(
+                              child: BotaoRedondoChamada(
+                                key: const Key('interfone-alto-falante'),
+                                rotulo: 'Alto-falante',
+                                icone: _altoFalante ? PhosphorIcons.speakerHigh : PhosphorIcons.speakerLow,
+                                alternavel: true,
+                                ligado: _altoFalante,
+                                aoTocar: encerrada ? null : _alternarAltoFalante,
+                              ),
+                            ),
+                            Expanded(
+                              child: BotaoRedondoChamada(
+                                key: const Key('interfone-encerrar'),
+                                rotulo: 'Encerrar',
+                                icone: PhosphorIcons.phoneDisconnect,
+                                perigo: true,
+                                aoTocar: _encerrarAgora,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      AppSpacing.gapMd,
-                      Expanded(
-                        child: AppButton(
-                          label: 'Alto-falante',
-                          icon: PhosphorIcons.speakerHigh,
-                          variant: _altoFalante ? AppButtonVariant.primary : AppButtonVariant.secondary,
-                          onPressed: _fase == 'encerrada' ? null : _alternarAltoFalante,
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (_ehDoFacial) ...[
-                    AppSpacing.gapMd,
-                    AppButton(
-                      label: 'Abrir portão',
-                      icon: PhosphorIcons.lockOpen,
-                      fullWidth: true,
-                      size: AppButtonSize.lg,
-                      loading: _abrindo,
-                      onPressed: _fase == 'em_chamada' ? _abrirPortao : null,
+                        if (_ehDoFacial) ...[
+                          AppSpacing.gapXl,
+                          DeslizarParaAbrir(
+                            habilitado: emChamada,
+                            carregando: _abrindo,
+                            aoConfirmar: _abrirPortao,
+                          ),
+                        ],
+                        if (_mensagem != null) ...[
+                          AppSpacing.gapLg,
+                          _linhaDaMensagem(context),
+                        ],
+                      ],
                     ),
-                  ],
-                  AppSpacing.gapMd,
-                  AppButton(
-                    label: 'Encerrar',
-                    icon: PhosphorIcons.phoneDisconnect,
-                    fullWidth: true,
-                    size: AppButtonSize.lg,
-                    variant: AppButtonVariant.danger,
-                    onPressed: _encerrarAgora,
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Mensagem da tela: "✓ Portão aberto" em verde, ou o motivo (abrir
+  /// recusado, chamada encerrada).
+  Widget _linhaDaMensagem(BuildContext context) {
+    final aberto = _portaoAberto;
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (aberto) ...[
+            Icon(PhosphorIcons.checkCircle, size: 20, color: AppColors.signalOk(context)),
+            AppSpacing.gapSm,
+          ],
+          Flexible(
+            child: Text(
+              _mensagem!,
+              key: const Key('interfone-mensagem'),
+              textAlign: TextAlign.center,
+              style: AppTypography.strong(context).copyWith(color: aberto ? AppColors.signalOk(context) : null),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -498,31 +550,174 @@ class TelaChamadaState extends State<TelaChamada> {
     final v = _video;
     final comVideo = v != null && (_sessao?.temVideo.value ?? false);
     final foto = _estado?.fotoUrl;
+    final unidade = _estado?.unidade ?? widget.unidadeInicial ?? '';
     Widget conteudo;
     if (comVideo) {
-      conteudo = RTCVideoView(v, objectFit: RTCVideoViewObjectFit.RTCVideoViewObjectFitContain);
+      conteudo = RTCVideoView(v, objectFit: ajusteDoVideo(preencher: _preencher));
     } else if (foto != null) {
-      conteudo = Image.network(foto, fit: BoxFit.contain, errorBuilder: (_, __, ___) => _semImagem(context));
+      conteudo = Image.network(
+        foto,
+        fit: _preencher ? BoxFit.cover : BoxFit.contain,
+        errorBuilder: (_, __, ___) => _semImagem(context),
+      );
     } else {
       conteudo = _semImagem(context);
     }
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surface(context),
-        border: Border.all(color: AppColors.border(context)),
+    return ColoredBox(
+      color: AppColors.darkBg100,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRect(child: conteudo),
+          // Rodapé: degradê escuro com o portão e a unidade.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0x00000000), Color(0xCC000000)],
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.huge, AppSpacing.xl, AppSpacing.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _titulo.toUpperCase(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.title(context).copyWith(color: Colors.white),
+                    ),
+                    if (unidade.isNotEmpty) ...[
+                      AppSpacing.gapXs,
+                      Text(
+                        unidade,
+                        style: AppTypography.bodySecondary(context).copyWith(color: const Color(0xFFE0E0E0)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Topo: selo da fase (AO VIVO + tempo) e o ajuste do vídeo, abaixo
+          // da barra de status.
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Row(
+                  children: [
+                    _seloDaFase(context),
+                    const Spacer(),
+                    if (_ehDoFacial) _botaoAjuste(context),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
-      child: ClipRect(child: conteudo),
     );
   }
 
-  Widget _semImagem(BuildContext context) => Center(
+  Widget _seloDaFase(BuildContext context) {
+    final aoVivo = _fase == 'em_chamada';
+    final estilo = AppTypography.label(context).copyWith(color: Colors.white);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+      color: const Color(0x99000000),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: AppDot.colorOf(context, _sinalDaFase)),
+          ),
+          AppSpacing.gapSm,
+          if (aoVivo) ...[
+            Text(_ehDoFacial ? 'AO VIVO' : 'EM CHAMADA', style: estilo),
+            AppSpacing.gapSm,
+            Text(_rotuloFase, style: AppTypography.numeral(context).copyWith(color: Colors.white, fontSize: 13)),
+          ] else
+            Text(_rotuloFase.toUpperCase(), style: estilo),
+        ],
+      ),
+    );
+  }
+
+  Widget _botaoAjuste(BuildContext context) {
+    final rotulo = _preencher ? 'Mostrar a imagem inteira' : 'Preencher a tela';
+    return Semantics(
+      button: true,
+      label: rotulo,
+      onTap: _alternarAjuste,
+      child: ExcludeSemantics(
+        child: Material(
+          color: const Color(0x99000000),
+          child: InkWell(
+            key: const Key('interfone-ajuste-video'),
+            onTap: _alternarAjuste,
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(
+                _preencher ? PhosphorIcons.arrowsOut : PhosphorIcons.arrowsIn,
+                size: 22,
+                color: Colors.white,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _alternarAjuste() => setState(() => _preencher = !_preencher);
+
+  Widget _semImagem(BuildContext context) {
+    final cor = AppColors.textTertiary(context);
+    if (!_ehDoFacial) {
+      return Center(
         child: Icon(
-          _ligandoParaPortaria ? PhosphorIcons.phoneOutgoing : PhosphorIcons.videoCamera,
-          size: 40,
-          color: AppColors.textTertiary(context),
+          _ligandoParaPortaria ? PhosphorIcons.phoneOutgoing : PhosphorIcons.phone,
+          size: 48,
+          color: cor,
         ),
       );
+    }
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(PhosphorIcons.videoCamera, size: 40, color: cor),
+          AppSpacing.gapSm,
+          Text(
+            _fase == 'encerrada' ? 'Sem vídeo' : 'Conectando vídeo…',
+            style: AppTypography.bodySecondary(context),
+          ),
+        ],
+      ),
+    );
+  }
 }
+
+/// Como o vídeo do facial ocupa a área: preencher (sem faixas pretas, corta
+/// as bordas) ou a imagem inteira.
+RTCVideoViewObjectFit ajusteDoVideo({required bool preencher}) => preencher
+    ? RTCVideoViewObjectFit.RTCVideoViewObjectFitCover
+    : RTCVideoViewObjectFit.RTCVideoViewObjectFitContain;
 
 /// Chamada que a tela mostra: o id e o que já se sabe dela (do push ou da
 /// ligação para a portaria) enquanto o estado não chega da API.
@@ -532,8 +727,18 @@ class PedidoChamada {
   final String? tipo;
   final String? portao;
   final String? unidade;
+  final String? visitante;
+  final String? motivo;
 
-  const PedidoChamada({required this.id, this.jaConectado, this.tipo, this.portao, this.unidade});
+  const PedidoChamada({
+    required this.id,
+    this.jaConectado,
+    this.tipo,
+    this.portao,
+    this.unidade,
+    this.visitante,
+    this.motivo,
+  });
 }
 
 /// A chamada em curso, desenhada ACIMA do Navigator ([PainelChamada] no
@@ -597,6 +802,8 @@ class PainelChamada extends StatelessWidget {
         tipoInicial: p.tipo,
         tituloInicial: p.portao,
         unidadeInicial: p.unidade,
+        visitanteInicial: p.visitante,
+        motivoInicial: p.motivo,
         aoFechar: fechar,
       );
 
@@ -648,6 +855,8 @@ Future<void> abrirTelaDaChamada(int id, Map<String, dynamic> extra) async {
     tipo: _textoDoExtra(extra, 'tipo'),
     portao: _textoDoExtra(extra, 'portao'),
     unidade: _textoDoExtra(extra, 'unidade'),
+    visitante: _textoDoExtra(extra, 'visitante_nome'),
+    motivo: _textoDoExtra(extra, 'visitante_motivo'),
   ));
 }
 

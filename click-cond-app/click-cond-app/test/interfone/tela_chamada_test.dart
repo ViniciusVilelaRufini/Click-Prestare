@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:click/pages/shared/interfone/controles_chamada.dart';
 import 'package:click/pages/shared/interfone/tela_chamada.dart';
 import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/interfone_chamadas.dart';
@@ -12,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 class _SessaoFalsa implements SessaoVoz {
   final StreamController<String> _c = StreamController<String>.broadcast();
@@ -57,6 +59,17 @@ const _entrada = {
   'ice': [],
 };
 
+bool mudoLigadoNaTela(WidgetTester tester) =>
+    tester.widget<BotaoRedondoChamada>(find.byKey(const Key('interfone-mudo'))).ligado;
+
+bool altoFalanteNaTela(WidgetTester tester) =>
+    tester.widget<BotaoRedondoChamada>(find.byKey(const Key('interfone-alto-falante'))).ligado;
+
+Future<void> deslizarAteOFim(WidgetTester tester) async {
+  await tester.drag(find.byKey(const Key('deslizar-polegar')), const Offset(1000, 0));
+  await tester.pumpAndSettle();
+}
+
 Map<String, dynamic> _estado(String tipo) => {
       'id': 41,
       'tipo': tipo,
@@ -66,7 +79,10 @@ Map<String, dynamic> _estado(String tipo) => {
       'portao': 'Portão social',
       'foto_url': null,
       'atendida_por_mim': false,
+      ...visitanteNoEstado,
     };
+
+Map<String, dynamic> visitanteNoEstado = {};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -87,6 +103,7 @@ void main() {
     tipo = 'facial_unidade';
     respostaAbrir = {'ok': true};
     mudosNoSistema = [];
+    visitanteNoEstado = {};
     ApiClient.tokenProvider = () => 'sessao';
     ApiClient.client = MockClient((r) async {
       rotas.add('${r.method} ${r.url.path}');
@@ -141,17 +158,21 @@ void main() {
     expect(rotas, contains('POST /api/interfone/chamadas/41/atender'));
     expect(find.text('PORTÃO SOCIAL'), findsOneWidget);
     expect(find.text('Bloco A · Apto 106'), findsOneWidget);
-    expect(find.text('ABRIR PORTÃO'), findsOneWidget);
+    expect(find.byKey(const Key('deslizar-polegar')), findsOneWidget);
 
     sessao.mudar('em_chamada');
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.text('ABRIR PORTÃO'));
+    // Solto no meio não abre.
+    await tester.drag(find.byKey(const Key('deslizar-polegar')), const Offset(80, 0));
     await tester.pumpAndSettle();
-    expect(rotas, contains('POST /api/interfone/chamadas/41/abrir'));
+    expect(rotas.where((r) => r.endsWith('/abrir')), isEmpty);
+    await deslizarAteOFim(tester);
+    expect(rotas.where((r) => r.endsWith('/abrir')), hasLength(1));
     expect(find.text('Portão aberto'), findsOneWidget);
+    expect(find.byIcon(PhosphorIcons.checkCircle), findsOneWidget);
 
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
     expect(sessao.encerrada, isTrue);
     expect(find.byType(TelaChamada), findsNothing);
@@ -164,20 +185,21 @@ void main() {
     sessao.mudar('em_chamada');
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.text('ABRIR PORTÃO'));
-    await tester.pumpAndSettle();
+    await deslizarAteOFim(tester);
     expect(find.text('Não foi possível abrir o portão.'), findsOneWidget);
+    expect(find.byIcon(PhosphorIcons.checkCircle), findsNothing);
     expect(find.textContaining('falha_ao_abrir'), findsNothing);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
   });
 
   testWidgets('chamada da portaria para a unidade não mostra ABRIR PORTÃO', (tester) async {
     tipo = 'portaria_unidade';
     await abrir(tester);
-    expect(find.text('ABRIR PORTÃO'), findsNothing);
+    expect(find.byKey(const Key('deslizar-polegar')), findsNothing);
+    expect(find.text('Abrir portão'), findsNothing);
     expect(find.text('PORTARIA'), findsOneWidget);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
   });
 
@@ -202,7 +224,7 @@ void main() {
     tipo = 'unidade_portaria';
     await abrir(tester, jaConectado: DadosEntrada.fromJson(_entrada));
     expect(rotas.where((r) => r.endsWith('/atender')), isEmpty);
-    expect(find.text('ABRIR PORTÃO'), findsNothing);
+    expect(find.byKey(const Key('deslizar-polegar')), findsNothing);
     expect(find.text('CHAMANDO A PORTARIA…'), findsOneWidget);
     sessao.mudar('encerrada');
     await tester.pump();
@@ -230,19 +252,20 @@ void main() {
     sessao.mudar('em_chamada');
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.text('MUDO'));
+    expect(mudoLigadoNaTela(tester), isFalse);
+    await tester.tap(find.text('Mudo'));
     await tester.pump();
     expect(sessao.mudoLigado, isTrue);
     expect(mudosNoSistema, [true]);
-    expect(find.text('MUDO LIGADO'), findsOneWidget);
+    expect(mudoLigadoNaTela(tester), isTrue);
 
     await InterfoneChamadas.tratarEvento(CallEventActionCallToggleMute(uuidDaChamada(41), false));
     await tester.pump();
     expect(sessao.mudoLigado, isFalse);
-    expect(find.text('MUDO'), findsOneWidget);
+    expect(mudoLigadoNaTela(tester), isFalse);
     // O Mudo que veio do sistema não volta para ele.
     expect(mudosNoSistema, [true]);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
   });
 
@@ -250,9 +273,9 @@ void main() {
     // O Mudo chega enquanto o app abre, antes do registrarTela.
     await InterfoneChamadas.tratarEvento(CallEventActionCallToggleMute(uuidDaChamada(41), true));
     await abrir(tester);
-    expect(find.text('MUDO LIGADO'), findsOneWidget);
+    expect(mudoLigadoNaTela(tester), isTrue);
     expect(sessao.mudoLigado, isTrue);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
   });
 
@@ -274,7 +297,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('MUDO'));
+    await tester.tap(find.text('Mudo'));
     await tester.pump();
     expect(sessao.mudoLigado, isNull);
     chegou.complete(sessao);
@@ -288,8 +311,154 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(sessao.altoFalantes, [true]);
-    await tester.tap(find.text('ENCERRAR'));
+    expect(altoFalanteNaTela(tester), isTrue);
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('novo desenho: vídeo em largura toda, ~60% da altura, selo AO VIVO, portão e unidade sobre o vídeo', (tester) async {
+    await abrir(tester);
+    final tela = tester.getSize(find.byType(TelaChamada));
+    final video = tester.getRect(find.byKey(const Key('interfone-video')));
+    expect(video.width, tela.width);
+    expect(video.height, closeTo(tela.height * 0.6, tela.height * 0.06));
+    // Antes do vídeo: placeholder escuro com aviso (não quadro claro).
+    expect(find.text('Conectando vídeo…'), findsOneWidget);
+    expect(find.text('CONECTANDO…'), findsOneWidget);
+    // Portão e unidade dentro do vídeo (rodapé).
+    expect(video.contains(tester.getCenter(find.text('PORTÃO SOCIAL'))), isTrue);
+    expect(video.contains(tester.getCenter(find.text('Bloco A · Apto 106'))), isTrue);
+
+    sessao.mudar('em_chamada');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('AO VIVO'), findsOneWidget);
+    expect(find.text('00:00'), findsOneWidget);
+    expect(video.contains(tester.getCenter(find.text('AO VIVO'))), isTrue);
+    // Botões redondos abaixo do vídeo, deslizar abaixo dos botões.
+    final encerrar = tester.getCenter(find.text('Encerrar'));
+    expect(encerrar.dy, greaterThan(video.bottom));
+    expect(tester.getCenter(find.byKey(const Key('deslizar-polegar'))).dy, greaterThan(encerrar.dy));
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('a tela é escura mesmo com o app no tema claro', (tester) async {
+    await abrir(tester);
+    final fundo = tester.widget<Scaffold>(find.descendant(of: find.byType(TelaChamada), matching: find.byType(Scaffold))).backgroundColor;
+    expect(fundo, isNotNull);
+    expect(fundo!.computeLuminance(), lessThan(0.05));
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('⤢ alterna entre preencher e imagem inteira', (tester) async {
+    final h = tester.ensureSemantics();
+    await abrir(tester);
+    expect(find.bySemanticsLabel('Mostrar a imagem inteira'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('interfone-ajuste-video')));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Preencher a tela'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('interfone-ajuste-video')));
+    await tester.pump();
+    expect(find.bySemanticsLabel('Mostrar a imagem inteira'), findsOneWidget);
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+    h.dispose();
+  });
+
+  test('ajuste do vídeo: preencher é cover, imagem inteira é contain', () {
+    expect(ajusteDoVideo(preencher: true), RTCVideoViewObjectFit.RTCVideoViewObjectFitCover);
+    expect(ajusteDoVideo(preencher: false), RTCVideoViewObjectFit.RTCVideoViewObjectFitContain);
+  });
+
+  testWidgets('ligação para a portaria: sem "Conectando vídeo…" e sem ⤢', (tester) async {
+    tipo = 'unidade_portaria';
+    await abrir(tester, jaConectado: DadosEntrada.fromJson(_entrada));
+    expect(find.text('Conectando vídeo…'), findsNothing);
+    expect(find.byKey(const Key('interfone-ajuste-video')), findsNothing);
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('faixa do visitante aparece só quando a chamada traz o nome', (tester) async {
+    await abrir(tester);
+    expect(find.byType(FaixaVisitante), findsNothing);
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+
+    sessao = _SessaoFalsa();
+    visitanteNoEstado = {'visitante_nome': 'Érica Vilela', 'visitante_motivo': 'amigo do morador'};
+    await abrir(tester);
+    expect(find.text('Érica Vilela · amigo do morador'), findsOneWidget);
+    expect(
+      tester.getCenter(find.byType(FaixaVisitante)).dy,
+      lessThan(tester.getCenter(find.text('Encerrar')).dy),
+    );
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('faixa do visitante pelo push, antes do estado chegar', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: TelaChamada(
+        id: 41,
+        tipoInicial: 'facial_unidade',
+        visitanteInicial: 'Érica Vilela',
+        motivoInicial: 'entrega',
+        conectar: (DadosEntrada d, RTCVideoRenderer? v) async => sessao,
+        pedirMicrofone: () async => true,
+        criarVideo: () async => null,
+        encerrarTelaNativa: (_) async {},
+        marcarConectada: (_) async {},
+        sincronizarMudo: (_, __) async {},
+        prepararSessao: () async {},
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Érica Vilela · entrega'), findsOneWidget);
+    await tester.tap(find.text('Encerrar'));
+    await tester.pump();
+  });
+
+  testWidgets('com leitor de tela, Abrir portão é botão com confirmação', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: Builder(
+        builder: (context) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(accessibleNavigation: true),
+          child: TelaChamada(
+            id: 41,
+            tipoInicial: 'facial_unidade',
+            conectar: (DadosEntrada d, RTCVideoRenderer? v) async => sessao,
+            pedirMicrofone: () async => true,
+            criarVideo: () async => null,
+            encerrarTelaNativa: (_) async {},
+            marcarConectada: (_) async {},
+            sincronizarMudo: (_, __) async {},
+            prepararSessao: () async {},
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    sessao.mudar('em_chamada');
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('deslizar-polegar')), findsNothing);
+    await tester.tap(find.text('Abrir portão'));
+    await tester.pump();
+    await tester.tap(find.text('Abrir'));
+    await tester.pumpAndSettle();
+    expect(rotas, contains('POST /api/interfone/chamadas/41/abrir'));
+    expect(find.text('Portão aberto'), findsOneWidget);
+    await tester.tap(find.text('Encerrar'));
+    await tester.pump();
   });
 
   testWidgets('chamada da portaria não liga o alto-falante sozinha', (tester) async {
@@ -299,14 +468,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(sessao.altoFalantes, isEmpty);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
   });
 
   testWidgets('Encerrar em "Conectando…" devolve a chamada (recusar)', (tester) async {
     await abrir(tester);
     expect(find.text('CONECTANDO…'), findsOneWidget);
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
     expect(rotas, contains('POST /api/interfone/chamadas/41/recusar'));
     expect(find.byType(TelaChamada), findsNothing);
@@ -318,7 +487,7 @@ void main() {
     sessao.mudar('em_chamada');
     await tester.pump();
     await tester.pump();
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pumpAndSettle();
     expect(rotas.where((r) => r.endsWith('/recusar')), isEmpty);
   });
@@ -413,9 +582,9 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.ensureVisible(find.text('ENCERRAR'));
+    await tester.ensureVisible(find.text('Encerrar'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('ENCERRAR'));
+    await tester.tap(find.text('Encerrar'));
     await tester.pump();
     expect(sessao.encerrada, isTrue);
   });
