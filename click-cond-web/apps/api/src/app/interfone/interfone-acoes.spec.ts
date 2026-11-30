@@ -1146,7 +1146,10 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
 
   function montarCadastro() {
     const m = montar();
-    const cadastro = { cadastrarPelaPortaria: jest.fn(async (): Promise<any> => OK_CADASTRO) };
+    const cadastro = {
+      cadastrarPelaPortaria: jest.fn(async (): Promise<any> => OK_CADASTRO),
+      pessoaPeloCpf: jest.fn(async (): Promise<any> => ({ nome: 'Vinicius Vilela Rufini', foto: 'https://arquivos.exemplo/visitantes/v.jpg', bloqueado: false })),
+    };
     const fotos = { fotoDoRosto: jest.fn(async (): Promise<any> => ({ ok: true })) };
     const acoes = new InterfoneAcoesService(
       m.prisma,
@@ -1201,6 +1204,47 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toEqual(new Date(AGORA));
     await m.esperar();
     expect(m.voz.pararEscuta).toHaveBeenCalledWith(id);
+  });
+
+  describe('pessoa pelo CPF (pedido do dono, 30/11: quem já tem foto não precisa tirar outra)', () => {
+    it('porteiro que atendeu: encontrada, com o nome, a foto assinada e o bloqueio', async () => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m);
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '529.982.247-25')).resolves.toEqual({
+        encontrada: true,
+        nome: 'Vinicius Vilela Rufini',
+        foto_url: 'https://arquivos.exemplo/visitantes/v.jpg?assinada=1',
+        bloqueado: false,
+      });
+      expect(m.cadastro.pessoaPeloCpf).toHaveBeenCalledWith(1, '529.982.247-25');
+    });
+
+    it('nada achado (CPF inválido, sem Pessoa ou mais de uma): { encontrada: false }', async () => {
+      const m = montarCadastro();
+      m.cadastro.pessoaPeloCpf.mockResolvedValueOnce(null);
+      const id = await atendidaPeloPorteiro(m);
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '111')).resolves.toEqual({ encontrada: false });
+    });
+
+    it('outro porteiro atendeu → 403; porteiro de outro condomínio → 403; chamada inexistente → 404; nada consultado', async () => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m, 5);
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725')).rejects.toMatchObject({ status: 403 });
+      await expect(m.acoes.pessoaPeloCpf(id, PORTEIRO_OUTRO, '52998224725')).rejects.toMatchObject({ status: 403 });
+      await expect(m.acoes.pessoaPeloCpf(999, CARLOS, '52998224725')).rejects.toMatchObject({ status: 404 });
+      expect(m.cadastro.pessoaPeloCpf).not.toHaveBeenCalled();
+    });
+
+    it('chamada encerrada há mais de 5 min: { encontrada: false } sem consultar', async () => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m);
+      await m.nucleo.evento(id, { evento: 'encerrada', resultado: 'atendida_portaria', duracao_s: 30 });
+      m.acoes.agora = () => AGORA + 2 * 60_000;
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725')).resolves.toMatchObject({ encontrada: true });
+      m.acoes.agora = () => AGORA + 6 * 60_000;
+      await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '52998224725')).resolves.toEqual({ encontrada: false });
+      expect(m.cadastro.pessoaPeloCpf).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('cadastrar (sem abrir): cadastra, não abre e para a escuta', async () => {

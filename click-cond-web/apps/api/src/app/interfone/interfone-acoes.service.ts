@@ -516,6 +516,25 @@ export class InterfoneAcoesService {
     return { ok: true, foto_url: await this.assinar(linha?.foto ?? null) };
   }
 
+  /**
+   * "Cadastro encontrado" (pedido do dono, 30/11): o porteiro que atendeu digita (ou a escuta sugere)
+   * o CPF e o console mostra o nome e a foto que a Pessoa já tem — sem precisar tirar foto. Só o
+   * porteiro que atendeu (403), com a chamada atendida ou até 5 min do fim (a janela do "Cadastrar").
+   * O CPF nunca vai a log nem à auditoria (a rota é @SkipAudit).
+   */
+  async pessoaPeloCpf(
+    id: number,
+    quem: QuemPortaria,
+    cpf: string,
+  ): Promise<{ encontrada: false } | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean }> {
+    const c = await this.chamadaDoPorteiro(id, quem);
+    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
+    if (c.estado !== 'atendida' && !chamadaNaJanelaDoPedido(c, this.agora())) return { encontrada: false };
+    const p = this.cadastro ? await this.cadastro.pessoaPeloCpf(c.id_condominio, cpf) : null;
+    if (!p) return { encontrada: false };
+    return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado };
+  }
+
   /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */
   async pararEscuta(id: number, quem: QuemPortaria): Promise<{ ok: boolean }> {
     const c = await this.chamadaDoPorteiro(id, quem);

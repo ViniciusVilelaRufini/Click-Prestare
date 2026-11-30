@@ -72,6 +72,15 @@ export class InterfonePortariaController {
     return this.acoes.fotoNaChamada(id, this.porteiro(user));
   }
 
+  /** "Cadastro encontrado": nome e foto da Pessoa do condomínio pelo CPF (CPF nunca auditado). */
+  @SkipAudit()
+  @Post('chamadas/:id/pessoa-pelo-cpf')
+  @HttpCode(200)
+  pessoaPeloCpf(@Param('id', ParseIntPipe) id: number, @Body() body: { cpf?: unknown }, @ReqUser() user: JwtPayload) {
+    const quem = this.porteiro(user);
+    return this.acoes.pessoaPeloCpf(id, quem, typeof body?.cpf === 'string' ? body.cpf : '');
+  }
+
   @SkipAudit()
   @Post('chamadas/:id/escuta/parar')
   @HttpCode(200)

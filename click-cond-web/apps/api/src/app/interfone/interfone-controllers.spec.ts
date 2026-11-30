@@ -7,7 +7,7 @@ describe('controllers do interfone (app e portaria)', () => {
     return {
       disponivel: fn(), estadoParaApp: fn(), atender: fn(), recusar: fn(), abrir: fn(), ligarPortaria: fn(),
       historico: fn(), preferencia: fn(), definirPreferencia: fn(), ligarUnidade: fn(), encerrarPortaria: fn(), hoje: fn(), dia: fn(),
-      cadastrarNaChamada: fn(), fotoNaChamada: fn(), pararEscuta: fn(),
+      cadastrarNaChamada: fn(), fotoNaChamada: fn(), pararEscuta: fn(), pessoaPeloCpf: fn(),
     };
   }
   const MORADOR: any = { sub: 7, nome: 'Ana', typeAccess: 'Morador' };
@@ -89,5 +89,18 @@ describe('controllers do interfone (app e portaria)', () => {
     expect(a.cadastrarNaChamada).toHaveBeenCalledTimes(1);
     expect(a.fotoNaChamada).toHaveBeenCalledTimes(1);
     expect(a.pararEscuta).toHaveBeenCalledTimes(1);
+  });
+
+  it('portaria: pessoa-pelo-cpf repassa o porteiro do token e o CPF; síndico e morador → 403; sem @Audit (CPF fora da auditoria)', async () => {
+    const a = acoesFalsas();
+    const c = new InterfonePortariaController(a as any);
+    await c.pessoaPeloCpf(9, { cpf: '529.982.247-25' }, PORTEIRO);
+    expect(a.pessoaPeloCpf).toHaveBeenCalledWith(9, { papel: 'portaria', uid: 3, nome: 'Carlos', idCondominio: 1 }, '529.982.247-25');
+    await c.pessoaPeloCpf(9, { cpf: 123 as any }, PORTEIRO);
+    expect(a.pessoaPeloCpf).toHaveBeenLastCalledWith(9, expect.anything(), '');
+    for (const u of [SINDICO_CONSOLE, MORADOR]) expect(() => c.pessoaPeloCpf(9, { cpf: '52998224725' }, u)).toThrow(/porteiro/);
+    expect(a.pessoaPeloCpf).toHaveBeenCalledTimes(2);
+    const { SKIP_AUDIT_KEY } = await import('../common/interceptors/skip-audit.decorator');
+    expect(Reflect.getMetadata(SKIP_AUDIT_KEY, InterfonePortariaController.prototype.pessoaPeloCpf)).toBe(true);
   });
 });

@@ -598,6 +598,25 @@ export class InterfoneCadastroService {
    * documento + primeiro nome, ou CPF válido de uma única Pessoa + sobrenomes. `rotulo` só vai ao log
    * (`pedido 7` / `chamada 9`).
    */
+  /**
+   * Console (pedido do dono, 30/11: "se o visitante já possui uma imagem cadastrada, já tem que
+   * puxar pelo CPF"): a Pessoa do condomínio com esse CPF (dígito válido, exatamente uma). Só lê;
+   * o CPF nunca vai a log. null quando não acha (ou a migração Pessoas/Visitas está desligada).
+   */
+  async pessoaPeloCpf(idCondominio: number, cpfDito: string): Promise<{ nome: string; foto: string | null; bloqueado: boolean } | null> {
+    if (!pessoasMigrationEnabled(this.prisma)) return null;
+    const cpf = String(cpfDito ?? '').replace(/\D/g, '');
+    if (!/^\d{11}$/.test(cpf) || !cpfValido(cpf)) return null;
+    const achadas = await this.prisma.pessoas.findMany({
+      where: { id_condominio: idCondominio, doc_identificacao: cpf },
+      select: { id: true, nome: true, foto_pessoa: true, bloqueado: true },
+      take: 2,
+    });
+    if (achadas.length !== 1) return null;
+    const p = achadas[0];
+    return { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1 };
+  }
+
   private async pessoaPeloDocumento(idCondominio: number, documentoDito: string | null, nome: string, rotulo: string) {
     const documento = documentoQueIdentifica(documentoDito);
     const comDocumento = documento

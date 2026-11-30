@@ -1539,6 +1539,31 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ detalhes: expect.objectContaining({ assistido_pela_ia: false, campos_sugeridos: [] }) }));
   });
 
+  describe('pessoaPeloCpf (o console mostra o cadastro que já existe)', () => {
+    const P = { id: 50, id_condominio: 1, nome: 'Mariana Costa Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' };
+
+    it('CPF válido (com ou sem pontuação) de exatamente uma Pessoa do condomínio: nome, foto e bloqueio', async () => {
+      const m = montar({ pessoas: [P] });
+      await expect(m.cadastro.pessoaPeloCpf(1, '529.982.247-25')).resolves.toEqual({ nome: 'Mariana Costa Lima', foto: P.foto_pessoa, bloqueado: false });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF)).resolves.toMatchObject({ nome: 'Mariana Costa Lima' });
+    });
+
+    it('bloqueada: encontrada com bloqueado = true', async () => {
+      const m = montar({ pessoas: [{ ...P, bloqueado: 1 }] });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF)).resolves.toMatchObject({ bloqueado: true });
+    });
+
+    it('CPF inválido, de outro condomínio, sem Pessoa ou em duas Pessoas: null', async () => {
+      const m = montar({ pessoas: [P, { ...P, id: 51, id_condominio: 2 }] });
+      await expect(m.cadastro.pessoaPeloCpf(1, '52998224726')).resolves.toBeNull();
+      await expect(m.cadastro.pessoaPeloCpf(1, '1234')).resolves.toBeNull();
+      await expect(m.cadastro.pessoaPeloCpf(1, '')).resolves.toBeNull();
+      await expect(m.cadastro.pessoaPeloCpf(3, CPF)).resolves.toBeNull();
+      const dois = montar({ pessoas: [P, { ...P, id: 51 }] });
+      await expect(dois.cadastro.pessoaPeloCpf(1, CPF)).resolves.toBeNull();
+    });
+  });
+
   it('pedido da portaria virtual continua igual (pessoaDoPedido delega)', async () => {
     const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos E. Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: null }] });
     const { idPedido } = await pedidoDaIa(m, { documento: 'mg 12.345.678' });
