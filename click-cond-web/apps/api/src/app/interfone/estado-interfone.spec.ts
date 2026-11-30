@@ -121,3 +121,26 @@ describe('estado do interfone — banco com erro', () => {
     await expect(contarComIntervalo(e, 'y', AGORA, { max: 3, intervaloMs: 1, ttlMs: 1000 })).rejects.toThrow('banco fora');
   });
 });
+
+describe('pedido: criar em duas instâncias ao mesmo tempo', () => {
+  it('a trava compartilhada faz a segunda esperar a primeira (e então ver o pendente)', async () => {
+    const d = delegateFalso();
+    const a = new EstadoCompartilhado({ isConnected: true, estado_Compartilhado: d });
+    const b = new EstadoCompartilhado({ isConnected: true, estado_Compartilhado: d });
+    const ordem: string[] = [];
+    let liberar!: () => void;
+    const primeira = (async () => {
+      expect(await adquirirJanela(a, 'interfone:pedido:criando:5', Date.now(), 30_000)).toBe(true);
+      ordem.push('a pegou');
+      await new Promise<void>((r) => (liberar = r));
+      await a.remover('interfone:pedido:criando:5');
+      ordem.push('a soltou');
+    })();
+    await new Promise((r) => setImmediate(r));
+    expect(await adquirirJanela(b, 'interfone:pedido:criando:5', Date.now(), 30_000)).toBe(false);
+    liberar();
+    await primeira;
+    expect(await adquirirJanela(b, 'interfone:pedido:criando:5', Date.now(), 30_000)).toBe(true);
+    expect(ordem).toEqual(['a pegou', 'a soltou']);
+  });
+});
