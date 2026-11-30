@@ -82,6 +82,16 @@ export class AuthService {
           this._limparSessao();
           this.avisoLogin.set(MSG_SESSAO_ENCERRADA);
           this.router.navigate(['/login']);
+          return;
+        }
+        // Outra aba entrou ou trocou de condomínio: o token compartilhado é outro, e esta aba precisa dos
+        // dados dele (senão mostrava um condomínio e operava em outro).
+        if ((e.key === TOKEN_KEY || e.key === INFO_KEY) && e.newValue !== null && e.newValue !== e.oldValue) {
+          const info = this._loadInfo();
+          if (info) {
+            this._info.set(info);
+            if (info.condominio_nome) this.condominioNome.set(info.condominio_nome);
+          }
         }
       });
     }

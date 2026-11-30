@@ -22,7 +22,7 @@ import { ToastService } from '../shared/toast.service';
 import { InputMaskDirective } from '../shared/input-mask.directive';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { fecharComEsc } from '../shared/fechar-com-esc';
-import { normalizarBusca } from '../shared/busca-unidade';
+import { casaUnidade, normalizarBusca } from '../shared/busca-unidade';
 import { SeletorApartamentoComponent } from '../shared/seletor-apartamento.component';
 import { compressImage } from '../shared/image-compress.util';
 import { RealtimeService } from '../shared/realtime.service';
@@ -686,7 +686,16 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
         if (digitosBusca.length >= 3 && digitosBusca.length === this.search().replace(/[\s.\-/]/g, '').length && doc.includes(digitosBusca)) {
           return true;
         }
-        const alvo = norm([p.nome, p.doc_identificacao ?? '', ...(p.apartamentosVisitados ?? []).map((a) => a.label)].join(' '));
+        // Unidade pela mesma busca das outras telas ("b104", "b 104", "Bloco B 104", "04").
+        if ((p.apartamentosVisitados ?? []).some((a) => {
+          const u = unidadeDoRotulo(a.label);
+          return casaUnidade(this.search(), u.bloco, u.apto);
+        })) {
+          return true;
+        }
+        // No texto livre o rótulo vai sem "Bloco"/"Apto": senão "Ap" casava toda linha.
+        const rotulos = (p.apartamentosVisitados ?? []).map((a) => (a.label ?? '').replace(/\b(bloco|apto)\b/gi, ' '));
+        const alvo = norm([p.nome, p.doc_identificacao ?? '', ...rotulos].join(' '));
         return tokens.every((t) => alvo.includes(t));
       });
     }
@@ -1665,6 +1674,29 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /**
+   * A lista só tem o documento mascarado: copiar aquilo dizia "copiado" com `***.***.*88-52` na área de
+   * transferência. Ainda oculto, revela pela rota auditada (fica à mostra, como no olho) e copia o valor cheio.
+   */
+  copiarDocumento(chave: number, event: Event) {
+    event.stopPropagation();
+    const revelado = this.docsRevelados().get(chave);
+    if (revelado !== undefined) {
+      this.copiarTexto(revelado, 'Documento');
+      return;
+    }
+    this.service.revelarDocumento(chave).subscribe({
+      next: (r) => {
+        const doc = r?.documento ?? '';
+        const com = new Map(this.docsRevelados());
+        com.set(chave, doc);
+        this.docsRevelados.set(com);
+        this.copiarTexto(doc, 'Documento');
+      },
+      error: (e) => this.toast.error(e?.error?.message ?? 'Não foi possível copiar o documento.'),
+    });
+  }
+
 
   duracao(v: Visitante | Pessoa): string {
     if (!v.data_entrada) {
@@ -1927,4 +1959,15 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     if (typeof cond === 'object') return cond.nome || '';
     return String(cond);
   }
+}
+
+/**
+ * Bloco e apto de volta do rótulo da API ("Bloco B · Apto 104", "Apto 205", "Bloco A"),
+ * que é o que a lista traz de cada unidade visitada.
+ */
+export function unidadeDoRotulo(rotulo: string | null | undefined): { bloco: string | null; apto: string | null } {
+  const r = (rotulo ?? '').trim();
+  const m = /^(?:(.*?) · )?Apto (.+)$/.exec(r);
+  if (m) return { bloco: m[1] ?? null, apto: m[2] };
+  return { bloco: r || null, apto: null };
 }

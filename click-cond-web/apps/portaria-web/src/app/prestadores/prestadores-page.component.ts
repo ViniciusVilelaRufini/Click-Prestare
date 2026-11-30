@@ -16,6 +16,7 @@ import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
 import { fecharComEsc } from '../shared/fechar-com-esc';
+import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 
 @Component({
   selector: 'app-prestadores-page',
@@ -55,9 +56,10 @@ export class PrestadoresPageComponent implements OnInit {
     fecharComEsc(() => !!this.activeCamera(), () => this.fecharCamera(), 10);
     effect(() => {
       this.filtroCategoria();
-      this.search();
+      const termo = this.search();
       untracked(() => {
         this.pagina.set(1);
+        this.buscaDocumento.agendar(termo);
       });
     });
   }
@@ -118,12 +120,25 @@ export class PrestadoresPageComponent implements OnInit {
 
   // Prestadores com acesso ativo (vindos do app/portaria, tabela Visitantes
   // is_prestador=1). Seção somente leitura; honra apenas a busca.
+  /** O documento vem mascarado: com 3+ dígitos a busca também vai ao servidor (a mesma de Visitantes). */
+  private readonly buscaDocumento = new BuscaDocumentoNoServidor<Pessoa>(
+    () => this.search(),
+    (t) => this.visitantesApi.listarPessoas(t),
+  );
+
   readonly prestadoresAcesso = computed(() => {
     const term = this.search().toLowerCase().trim();
     let list = this.pessoasAcesso().filter((p) => !!p.is_prestador);
     if (term) {
+      const chave = (p: Pessoa) => p.id_pessoa ?? p.id;
+      const doServidor = this.buscaDocumento.doTermoAtual().filter((p) => !!p.is_prestador);
+      const achados = new Set(doServidor.map(chave));
+      const presentes = new Set(list.map(chave));
+      // Quem o servidor achou e não está na lista carregada entra junto.
+      list = [...list, ...doServidor.filter((p) => !presentes.has(chave(p)))];
       list = list.filter(
         (p) =>
+          achados.has(chave(p)) ||
           p.nome.toLowerCase().includes(term) ||
           (p.doc_identificacao && p.doc_identificacao.toLowerCase().includes(term))
       );

@@ -1342,7 +1342,7 @@
                         }
                       </button>
                       <button
-                        (click)="copiarTexto(docsRevelados().get(chavePessoa(v)) ?? v.doc_identificacao, 'Documento')"
+                        (click)="copiarDocumento(chavePessoa(v), $event)"
                         class="text-slate-400 hover:text-slate-700 dark:hover:text-white transition p-0.5 rounded cursor-pointer"
                         title="Copiar documento"
                       >
@@ -2840,7 +2840,7 @@
                       }
                     </button>
                     <button
-                      (click)="copiarTexto(docsRevelados().get(chaveDetalhe(d.visitante)) ?? d.visitante.doc_identificacao, 'Documento')"
+                      (click)="copiarDocumento(chaveDetalhe(d.visitante), $event)"
                       class="text-slate-400 hover:text-accent p-1 rounded hover:bg-white/5 transition"
                       title="Copiar Documento"
                     >

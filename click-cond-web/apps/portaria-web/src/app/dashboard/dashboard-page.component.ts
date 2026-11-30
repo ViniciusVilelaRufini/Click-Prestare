@@ -15,16 +15,16 @@ import { NetworkStatusService } from '../core/network-status.service';
 import { direcaoLabel as direcaoLabelUtil } from '../shared/direcao-label.util';
 import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
-import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
+import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 import { GuaritaPortariaComponent } from '../guarita/guarita-portaria.component';
 
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, BlocoLabelPipe, UnidadeLabelPipe],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe],
   templateUrl: './dashboard-page.component.html',
   host: {
-    '(window:keydown.escape)': 'onEscapePressed()'
+    '(window:keydown.escape)': 'onEscapePressed($event)'
   }
 })
 export class DashboardPageComponent implements OnInit, OnDestroy {
@@ -95,12 +95,25 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly erroBaixa = signal<string | null>(null);
   readonly sucessoBaixa = signal<string | null>(null);
 
+  /** O documento vem mascarado: com 3+ dígitos a busca da baixa também vai ao servidor. */
+  private readonly buscaBaixaServidor = new BuscaDocumentoNoServidor<Pessoa>(
+    () => this.buscaPessoaBaixa(),
+    (t) => this.visitantesService.listarPessoas(t),
+  );
+
+  onBuscaBaixa(termo: string) {
+    this.buscaPessoaBaixa.set(termo);
+    this.buscaBaixaServidor.agendar(termo);
+  }
+
   readonly filtradasBaixa = computed(() => {
     const busca = this.buscaPessoaBaixa().toLowerCase().trim();
     const lista = this.pessoasNoLocal();
     if (!busca) return lista;
-    return lista.filter(p => 
-      p.nome.toLowerCase().includes(busca) || 
+    const doServidor = new Set(this.buscaBaixaServidor.doTermoAtual().map((p) => p.id));
+    return lista.filter(p =>
+      doServidor.has(p.id) ||
+      p.nome.toLowerCase().includes(busca) ||
       (p.doc_identificacao && p.doc_identificacao.toLowerCase().includes(busca))
     );
   });
@@ -448,7 +461,9 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.limiteEventos.set(15);
   }
 
-  onEscapePressed() {
+  onEscapePressed(ev?: KeyboardEvent) {
+    // Esc já tratado (a confirmação por cima marca com preventDefault): não fecha o modal junto.
+    if (ev?.defaultPrevented) return;
     if (this.eventosMaximizados()) {
       this.toggleMaximizacao();
     }
@@ -485,6 +500,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   fecharModalBaixa() {
+    this.buscaBaixaServidor.cancelar();
     this.showBaixaModal.set(false);
     this.buscaPessoaBaixa.set('');
     this.pessoasNoLocal.set([]);

@@ -100,6 +100,33 @@ describe('Login — vazio, sessão encerrada e marca', () => {
     expect(auth.porteiroInfo()).not.toBeNull();
   });
 
+  it('W6: login em outra aba (outro condomínio) atualiza os dados desta, não fica o condomínio antigo', () => {
+    localStorage.setItem('portaria_token', 'tok-1');
+    localStorage.setItem('portaria_info', JSON.stringify({ nome: 'P', turno: 'Diurno', id_condominio: 7, condominio_nome: 'X' }));
+    const { auth } = build();
+    // a outra aba gravou o token e os dados novos; esta só recebe os eventos
+    localStorage.setItem('portaria_token', 'tok-2');
+    window.dispatchEvent(new StorageEvent('storage', { key: 'portaria_token', oldValue: 'tok-1', newValue: 'tok-2' }));
+    const novo = JSON.stringify({ nome: 'Q', turno: 'Noturno', id_condominio: 9, condominio_nome: 'Y' });
+    localStorage.setItem('portaria_info', novo);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'portaria_info', newValue: novo }));
+    expect(auth.porteiroInfo()?.id_condominio).toBe(9);
+    expect(auth.condominioNome()).toBe('Y');
+  });
+
+  it('W5: 401 de um pedido feito com o token antigo não derruba a sessão nova', () => {
+    localStorage.setItem('portaria_token', 'tok-1');
+    localStorage.setItem('portaria_info', JSON.stringify({ nome: 'P', turno: 'Diurno', id_condominio: 7, condominio_nome: 'X' }));
+    const { auth, http, client } = build();
+    client.get('/api/lento').subscribe({ error: () => undefined });
+    // enquanto o pedido estava no ar, a sessão trocou de token (troca de condomínio, outra aba)
+    localStorage.setItem('portaria_token', 'tok-2');
+    http.expectOne('/api/lento').flush({ message: 'Sessão encerrada.' }, { status: 401, statusText: 'Unauthorized' });
+    expect(auth.token).toBe('tok-2');
+    expect(auth.porteiroInfo()).not.toBeNull();
+    expect(auth.avisoLogin()).toBeNull();
+  });
+
   it('M5: login por QR/MFA bem-sucedido apaga o aviso', () => {
     const { auth } = build();
     auth.avisoLogin.set('Sua sessão foi encerrada. Entre novamente.');

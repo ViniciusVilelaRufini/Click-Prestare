@@ -100,6 +100,37 @@ describe('VisitantesPageComponent — documento mascarado', () => {
     expect(service.atualizarPessoa.mock.calls[0][1].doc_identificacao).toBe('453.466.488-52');
   });
 
+  describe('W8: copiar documento', () => {
+    let writeText: jest.Mock;
+    beforeEach(() => {
+      writeText = jest.fn(() => Promise.resolve());
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    });
+
+    it('ainda oculto: revela pela rota auditada e copia o valor cheio (nunca a máscara)', () => {
+      const tela = build();
+      tela.copiarDocumento(2000010, evento);
+      expect(service.revelarDocumento).toHaveBeenCalledWith(2000010);
+      expect(writeText).toHaveBeenCalledWith('45346648852');
+      expect(tela.docsRevelados().get(2000010)).toBe('45346648852');
+    });
+
+    it('já revelado: copia sem pedir de novo', () => {
+      const tela = build();
+      tela.toggleDoc(2000010, evento);
+      tela.copiarDocumento(2000010, evento);
+      expect(service.revelarDocumento).toHaveBeenCalledTimes(1);
+      expect(writeText).toHaveBeenCalledWith('45346648852');
+    });
+
+    it('sem documento cadastrado: não copia nem diz "copiado"', () => {
+      const tela = build();
+      service.revelarDocumento.mockReturnValueOnce(of({ documento: null }));
+      tela.copiarDocumento(2000010, evento);
+      expect(writeText).not.toHaveBeenCalled();
+    });
+  });
+
   it('o olho do modal de detalhes pede pela Pessoa (id_pessoa), não pela visita', () => {
     const tela = build();
     tela.toggleDoc(tela.chaveDetalhe({ id: 1000010, id_pessoa: 2000010 }), evento);

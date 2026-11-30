@@ -39,17 +39,23 @@ function palavrasDaUnidade(bloco: string | null | undefined, apto: string | null
 /**
  * Toda palavra da busca precisa casar (pelo começo) com o bloco, sem o prefixo "Bloco ", ou com o apto.
  * Busca vazia casa tudo. Também aceita as palavras sem separar letra de dígito, para aptos como "10A".
+ * Termo só com um número casa também por trecho do apto ("04" acha 104), como a busca antiga.
  */
 export function casaUnidade(termo: string, bloco: string | null | undefined, apto: string | null | undefined): boolean {
   const alvo = palavrasDaUnidade(bloco, apto);
   const bate = (ts: string[]) => ts.every((t) => alvo.some((p) => p.startsWith(t)));
   const separadas = palavrasDaBusca(termo);
   if (!separadas.length) {
-    // Só "bloco"/"apto" (ou vazio) não restringe nada; só símbolos ("%", "_") não casam com unidade alguma.
-    const t = normalizarBusca(termo);
-    return !t || /[a-z0-9]/.test(t);
+    // Busca vazia casa tudo. Só "bloco"/"apto"/"ap" ou só símbolos não casam nada: as telas usam
+    // isto em OR com o nome, e "Ap" casando toda unidade mostrava a lista inteira.
+    return !normalizarBusca(termo);
   }
-  return bate(separadas) || bate(palavrasSimples(termo));
+  const simples = palavrasSimples(termo);
+  if (simples.length === 1 && /^[0-9]+$/.test(simples[0])) {
+    const numeroApto = normalizarBusca(apto).replace(/[^0-9]/g, '');
+    if (numeroApto.includes(simples[0])) return true;
+  }
+  return bate(separadas) || bate(simples);
 }
 
 /** Só A-Z e 0-9, em maiúsculas: "abc-123" e "ABC123" são a mesma placa. */

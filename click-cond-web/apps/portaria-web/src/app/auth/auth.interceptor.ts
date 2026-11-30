@@ -46,7 +46,9 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       clock.registrar(error.headers?.get('Date') ?? null, enviadoEm);
       // 401 de uma requisição COM sessão = sessão encerrada. Sem token (login com senha errada, pedido público),
       // não há sessão a encerrar: o logout apagaria o aparelho confiável do síndico a cada senha digitada errado.
-      if (error.status === 401 && token) {
+      // Só se o token do pedido ainda é o da sessão: um 401 de pedido feito com o token antigo (a sessão trocou
+      // de token enquanto ele estava no ar) não derruba a sessão nova.
+      if (error.status === 401 && token && token === auth.token) {
         // O token já não vale: nada a revogar na API (e nenhum POST extra a cada 401).
         auth.logout({ avisarServidor: false });
       }
