@@ -1202,7 +1202,7 @@ export class FacialService {
         });
         if (!categoria) {
           categoria = await this.prisma.ocorrencias_Categorias.create({
-            data: { nome: 'Dispositivos', prioridade: 1 },
+            data: { nome: 'Dispositivos', prioridade: 1, sla_horas: 4 },
           });
         }
 

@@ -11,6 +11,7 @@ import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { idFuncionarioPortariaDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { assertOperador } from '../auth/tenant.util';
+import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 
 @Controller('condominios/:idCondominio/ocorrencias')
 export class OcorrenciasController {
@@ -116,6 +117,8 @@ export class OcorrenciasController {
     return this.service.updatePublica(id, body.publica, payload);
   }
 
+  // O service grava a linha RESPOSTA (com o condomínio e o autor): sem o log genérico em duplicata.
+  @SkipAudit()
   @Patch(':id/resposta')
   updateResposta(
     @Param('id', ParseIntPipe) id: number,

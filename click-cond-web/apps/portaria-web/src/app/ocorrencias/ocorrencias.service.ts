@@ -16,6 +16,9 @@ export interface Ocorrencia {
   status: OcorrenciaStatus;
   resposta: string | null;
   resposta_at: string | null;
+  /** Quem escreveu a resposta (da auditoria); nulo em resposta antiga. */
+  resposta_autor_nome?: string | null;
+  resposta_autor_papel?: string | null;
   tipo: number;
   tipoNome?: string;
   created_at: string;

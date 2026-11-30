@@ -269,7 +269,16 @@ export class OcorrenciasService {
   }
 
   async listCategorias() {
-    const todas = await this.prisma.ocorrencias_Categorias.findMany({ orderBy: { prioridade: 'asc' } });
+    let todas = await this.prisma.ocorrencias_Categorias.findMany({ orderBy: { prioridade: 'asc' } });
+    // "Dispositivos" nasceu sem prazo, sendo Crítica como "Segurança" (4 h): completa só o que está vazio,
+    // sem mexer no que a Prestare já definiu no CRM.
+    if (todas.some((c) => c.nome === CATEGORIA_AUTOMATICA && c.sla_horas == null)) {
+      await this.prisma.ocorrencias_Categorias.updateMany({
+        where: { nome: CATEGORIA_AUTOMATICA, sla_horas: null },
+        data: { sla_horas: 4 },
+      });
+      todas = await this.prisma.ocorrencias_Categorias.findMany({ orderBy: { prioridade: 'asc' } });
+    }
     // Instalação nova só tem "Dispositivos" (criada pelo monitor facial), e aí
     // toda ocorrência da portaria saía como Crítica. Semeia uma taxonomia
     // básica uma única vez; depois o síndico edita em "Categorias / SLA".
@@ -399,6 +408,7 @@ export class OcorrenciasService {
       orderBy: { created_at: 'desc' },
     });
     const nomes = await this.responsavelNomes(list.map((o) => o.id_responsavel));
+    const autoresResposta = await this.autoresDaResposta(idCondominio, list.filter((o) => o.resposta_at).map((o) => o.id));
     return list.map((o) => ({
       id: o.id,
       descricao: o.descricao,
@@ -406,6 +416,8 @@ export class OcorrenciasService {
       status: o.status,
       resposta: o.resposta,
       resposta_at: o.resposta_at,
+      resposta_autor_nome: autoresResposta.get(o.id)?.nome ?? null,
+      resposta_autor_papel: autoresResposta.get(o.id)?.papel ?? null,
       tipo: o.tipo,
       tipoNome: o.categoria?.nome ?? null,
       sla_horas: o.categoria?.sla_horas ?? null,
@@ -418,6 +430,46 @@ export class OcorrenciasService {
       updated_at: o.updated_at,
       publica: o.publica,
     }));
+  }
+
+  /**
+   * Quem escreveu a resposta pública mais recente. Não há coluna para isso (sem migração): vem da
+   * auditoria, onde cada resposta grava uma linha RESPOSTA. Resposta anterior a esse registro fica sem autor.
+   * Falha na consulta não derruba a listagem.
+   */
+  private async autoresDaResposta(idCondominio: number, ids: number[]): Promise<Map<number, { nome: string; papel: string | null }>> {
+    const mapa = new Map<number, { nome: string; papel: string | null }>();
+    if (!ids.length) return mapa;
+    try {
+      const linhas: any[] = await (this.prisma as any).auditLog.findMany({
+        where: { id_condominio: idCondominio, modulo: 'ocorrencias', acao: 'RESPOSTA', entidade_id: { in: ids } },
+        orderBy: { id: 'desc' },
+        select: { entidade_id: true, usuario_nome: true, autor_tipo: true },
+      });
+      for (const l of linhas) {
+        if (l.entidade_id == null || mapa.has(l.entidade_id) || !l.usuario_nome) continue;
+        mapa.set(l.entidade_id, { nome: l.usuario_nome, papel: l.autor_tipo === 'funcionario_portaria' ? 'porteiro' : null });
+      }
+    } catch (e: any) {
+      this.logger.warn(`Autor da resposta não carregado: ${e?.message ?? e}`);
+    }
+    return mapa;
+  }
+
+  /** Grava na auditoria quem respondeu (autor e tabela saem do token da requisição). */
+  private async registrarResposta(idOc: number, idCondominio: number, user?: JwtPayload) {
+    if (!this.auditoria) return;
+    const u: any = user;
+    await this.auditoria
+      .registrar({
+        id_condominio: idCondominio,
+        usuario_nome: String(u?.nome || u?.user?.nome || u?.user?.name || 'Equipe'),
+        acao: 'RESPOSTA',
+        modulo: 'ocorrencias',
+        entidade_id: idOc,
+        descricao: `Respondeu a ocorrência #${idOc}`,
+      })
+      .catch((e: any) => this.logger.warn(`Auditoria da resposta ${idOc} não gravada: ${e?.message ?? e}`));
   }
 
   async findOne(id: number, requester?: JwtPayload) {
@@ -626,6 +678,7 @@ export class OcorrenciasService {
     } catch {
       throw new NotFoundException(`Ocorrência ${id} não encontrada`);
     }
+    await this.registrarResposta(id, atualizado.id_condominio, user);
     await this.notificarAutor(id, atualizado.user, 'Ocorrência respondida', resposta.slice(0, 140), atualizado.id_condominio, user);
     return atualizado;
   }
@@ -666,6 +719,7 @@ export class OcorrenciasService {
       throw new NotFoundException(`Ocorrência ${idOc} não encontrada`);
     }
     if (resposta) {
+      await this.registrarResposta(idOc, atualizado.id_condominio, user);
       await this.notificarAutor(idOc, atualizado.user, 'Ocorrência respondida', resposta.slice(0, 140), atualizado.id_condominio, user);
     } else {
       await this.notificarAutor(

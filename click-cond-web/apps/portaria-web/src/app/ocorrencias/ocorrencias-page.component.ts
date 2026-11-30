@@ -69,6 +69,35 @@ export class OcorrenciasPageComponent implements OnInit, OnDestroy {
     };
   });
 
+  /** tipo 0 = "Selecione a categoria": a portaria escolhe, sem categoria Crítica pré-marcada. */
+  readonly kpis = computed(() => {
+    const s = this.stats();
+    return [
+      { key: '', label: 'Total', valor: s.total },
+      { key: 'Pendente', label: 'Pendentes', valor: s.pendentes },
+      { key: 'Ciente', label: this.rotuloStatus('Ciente'), valor: s.cientes },
+      { key: 'Solucionado', label: 'Solucionadas', valor: s.solucionadas },
+    ];
+  });
+
+  /** Clicar no cartão já ativo volta para Todas. */
+  alternarFiltroKpi(key: string) {
+    this.filtroStatus.set(this.filtroStatus() === key ? '' : key);
+  }
+
+  /** Mesmo nome na aba, no cartão e no selo: "Ciente" é o "Em andamento" da tela. */
+  rotuloStatus(s: OcorrenciaStatus | string): string {
+    return s === 'Ciente' ? 'Em andamento' : s;
+  }
+
+  /**
+   * Conversa é com o morador: não há morador em ocorrência aberta pelo sistema
+   * (monitor de dispositivos) nem depois de concluída.
+   */
+  podeConversar(o: Ocorrencia): boolean {
+    return o.criadoPorNome !== 'Sistema' && o.status !== 'Solucionado';
+  }
+
   novo: CreateOcorrencia = { descricao: '', tipo: 0 };
   showForm = false;
 
@@ -173,7 +202,7 @@ export class OcorrenciasPageComponent implements OnInit, OnDestroy {
       next: () => {
         this.registrando.set(false);
         this.showForm = false;
-        this.novo = { descricao: '', tipo: this.categorias()[0]?.id ?? 0 };
+        this.novo = { descricao: '', tipo: 0 };
         this.carregar();
       },
       error: (e) => {
@@ -410,7 +439,6 @@ export class OcorrenciasPageComponent implements OnInit, OnDestroy {
     this.api.categorias().subscribe({
       next: (cats) => {
         this.categorias.set(cats);
-        if (cats.length > 0 && !this.novo.tipo) this.novo.tipo = cats[0].id;
       },
       error: (e) => this.error.set(msgErro(e, 'Erro ao carregar as categorias.')),
     });
