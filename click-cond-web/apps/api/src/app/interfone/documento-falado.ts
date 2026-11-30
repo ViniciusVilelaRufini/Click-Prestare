@@ -49,7 +49,7 @@ export function cpfDitoInvalido(doc: unknown, tipo: unknown): boolean {
 }
 
 /** Algarismos ditos por extenso (sem acento). "meia" = 6, como se fala em telefone e documento. */
-const DIGITO_FALADO: Readonly<Record<string, string>> = {
+export const DIGITO_FALADO: Readonly<Record<string, string>> = {
   zero: '0', um: '1', uma: '1', dois: '2', duas: '2', tres: '3', quatro: '4',
   cinco: '5', seis: '6', meia: '6', sete: '7', oito: '8', nove: '9',
 };
