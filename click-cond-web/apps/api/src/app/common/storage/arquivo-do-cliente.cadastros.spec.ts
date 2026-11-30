@@ -287,7 +287,8 @@ describe('cadastros — campos de arquivo recebidos do cliente', () => {
 
     it('cadastrar com URL do bucket: 400', async () => {
       const { service, tx } = build();
-      await arquivoInvalido(service.criarEntregador({ id_condominio: 1, nome: 'João', foto: MINHA } as any, porteiro));
+      // varredura 30/11: cadastrar entregador é do síndico (antes o porteiro passava).
+      await arquivoInvalido(service.criarEntregador({ id_condominio: 1, nome: 'João', foto: MINHA } as any, sindico));
       expect(tx.deliveryEntregadores.create).not.toHaveBeenCalled();
     });
 
