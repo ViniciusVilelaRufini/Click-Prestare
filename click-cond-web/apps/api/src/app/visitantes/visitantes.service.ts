@@ -211,6 +211,8 @@ const LOTE_RETENCAO = 200;
 /** Teto de tempo de uma passada da retenção; o que sobrar fica para o próximo tick. */
 const RETENCAO_TETO_MS = 5 * 60 * 1000;
 
+const MSG_DOCUMENTO_DUPLICADO = 'Já existe outra pessoa com este documento neste condomínio.';
+
 @Injectable()
 export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(VisitantesService.name);
@@ -3321,9 +3323,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         // 500 sem explicação nenhuma; o operador via só "Internal Server
         // Error" onde devia ver "documento já cadastrado".
         if (err?.code === 'P2002') {
-          throw new ConflictException(
-            'Já existe uma pessoa cadastrada com este documento neste condomínio.',
-          );
+          throw new ConflictException(MSG_DOCUMENTO_DUPLICADO);
         }
         throw err;
       }
@@ -3519,7 +3519,25 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (Object.keys(pessoaData).length > 0) {
-      await this.prisma.pessoas.update({ where: { id: pessoa.id }, data: pessoaData });
+      // Documento já usado por OUTRA pessoa do condomínio (`uq_pes_cond_doc`):
+      // confere antes e recusa com 409; o P2002 abaixo cobre a corrida.
+      if (pessoaData.doc_identificacao) {
+        const outra = await this.prisma.pessoas.findFirst({
+          where: {
+            id_condominio: Number(pessoa.id_condominio),
+            doc_identificacao: pessoaData.doc_identificacao,
+            id: { not: pessoa.id },
+          },
+          select: { id: true },
+        });
+        if (outra) throw new ConflictException(MSG_DOCUMENTO_DUPLICADO);
+      }
+      try {
+        await this.prisma.pessoas.update({ where: { id: pessoa.id }, data: pessoaData });
+      } catch (err: any) {
+        if (err?.code === 'P2002') throw new ConflictException(MSG_DOCUMENTO_DUPLICADO);
+        throw err;
+      }
     }
 
     let atualizados = 0;
