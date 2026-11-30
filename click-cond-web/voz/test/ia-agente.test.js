@@ -571,6 +571,24 @@ test('15 s de silêncio → aviso de despedida → encerra em +8 s com motivo si
   assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'silencio');
 });
 
+test('auditoria 30/11: depois de pedir para soletrar, o silêncio tolera 30 s (a pessoa está soletrando devagar)', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Pode soletrar o seu primeiro nome, letra por letra?', 2000);
+  await t.tempo.avancar(2000 + 20_000);
+  assert.equal(t.motor.textos.length, 1, 'sem aviso aos 20 s depois do pedido de soletrar');
+  await t.tempo.avancar(9_000);
+  assert.equal(t.motor.textos.length, 1, 'ainda sem aviso aos 29 s');
+  await t.tempo.avancar(2_000);
+  assert.match(t.motor.textos.at(-1), /silêncio/);
+  // Depois de outra fala da IA, volta o limite normal.
+  const t2 = await conversando();
+  t2.motor.falarIa('Pode soletrar o seu nome?', 1000);
+  t2.motor.falarUsuario('É, R, I, C, A.');
+  t2.motor.falarIa('Érica, certo?', 1000);
+  await t2.tempo.avancar(1000 + 16_000);
+  assert.match(t2.motor.textos.at(-1), /silêncio/);
+});
+
 test('fala do visitante zera o silêncio e cancela o corte', async () => {
   const t = await conversando();
   await t.tempo.avancar(10_000);
@@ -1253,6 +1271,14 @@ test('leva 3, R1: avisar_morador chamado logo depois da fala (ou já ok antes) n
   t.motor.falarIa('Avisei o morador, aguardando a resposta.');
   await t.tempo.avancar(5000);
   assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+});
+
+test('R-enum/R-emerg: a fala única do nome do morador e "Enviei um alerta ao síndico" não acionam a cobrança do aviso', async () => {
+  const { afirmaAvisoAoMorador: afirma, prometeAvisoAoMorador: promete } = await import('../src/ia/cobranca-aviso.js');
+  for (const fala of ['Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.', 'Enviei um alerta ao síndico.']) {
+    assert.equal(afirma(fala), false, fala);
+    assert.equal(promete(fala), false, fala);
+  }
 });
 
 test('leva 3, R1: "avisei o síndico" e "vou avisar o morador" não são afirmação de aviso ao morador; chamar_morador ok também conta', async () => {

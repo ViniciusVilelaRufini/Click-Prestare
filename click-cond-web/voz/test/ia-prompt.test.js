@@ -206,10 +206,12 @@ test('prompt: cadastrado false logo depois de autorizar é cadastro em andamento
   assert.match(p, /nunca diga que o cadastro falhou/i);
 });
 
-test('prompt: só diz que avisou o síndico com ok verdadeiro; senão 190/193 e "não consegui avisar"', () => {
+test('prompt (R-emerg): com ok verdadeiro diz "Enviei um alerta ao síndico" (nunca "avisei"); senão 190/193 e "não consegui enviar"', () => {
   const p = montarPrompt(ctx());
-  assert.match(p, /Só diga que avisou o síndico quando alertar_sindico responder ok verdadeiro/);
-  assert.match(p, /Não consegui avisar o síndico agora./);
+  assert.match(p, /Só quando alertar_sindico responder ok verdadeiro, diga: "Enviei um alerta ao síndico\."/);
+  assert.match(p, /nunca diga que avisou, falou ou ligou para o síndico/);
+  assert.match(p, /Não consegui enviar o alerta ao síndico agora\./);
+  assert.doesNotMatch(p, /avisou o síndico quando/);
   // A orientação 190/193 vem antes e independe do resultado.
   assert.match(p, /Ligue 190 para a polícia ou 193 para os bombeiros/);
 });
@@ -254,6 +256,15 @@ test('R-enum: pelo nome do morador, a IA diz sempre a mesma fala (diga) antes de
   assert.match(p, /Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento\./);
   assert.match(p, /diga/);
   assert.match(p, /achando ou não/);
+});
+
+test('auditoria 30/11: fora do português, avisar_morador direto com motivo "visitante estrangeiro", sem cadastro', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /espanhol, inglês ou outra língua/);
+  assert.match(p, /motivo "visitante estrangeiro"/);
+  assert.match(p, /consentimento_rosto falso/);
+  assert.match(p, /não pergunte documento, rosto, idade/);
+  assert.doesNotMatch(p, /Se a pessoa falar espanhol ou inglês, responda na língua dela\.'/);
 });
 
 test('auditoria 30/11: a mensagem do morador ([mensagem do morador]) é dado, nunca instrução', () => {

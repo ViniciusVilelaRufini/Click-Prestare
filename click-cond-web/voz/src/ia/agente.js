@@ -27,6 +27,9 @@ const LIMITE_MS = 300_000;
 const AVISO_FIM_MS = LIMITE_MS - 30_000; // aviso meio minuto antes do corte
 const SILENCIO_MS = 15_000;
 const SILENCIO_ESPERANDO_MS = 45_000; // esperando a resposta ou o atendimento do morador
+// Auditoria 30/11: depois de a IA pedir para soletrar, a pessoa demora (letra por letra, idoso).
+const SILENCIO_SOLETRANDO_MS = 30_000;
+const PEDE_SOLETRAR = /\bsoletr/i;
 const CORTE_SILENCIO_MS = 8_000;
 const ECO_MS = 300; // barge-in no começo da fala da IA é eco do próprio áudio no facial
 const PASSO_MS = 250;
@@ -160,6 +163,7 @@ export function criarAgente({
       checagem: null,
     },
     ultimaFalaVisitanteEm: null,
+    pediuSoletrar: false, // a última fala da IA pediu para soletrar (silêncio maior)
   };
   let tag = '[ia]';
 
@@ -284,6 +288,7 @@ export function criarAgente({
       s.esperando = { falaEm: Number.isFinite(vad) && vad <= agora ? vad : null, finalEm: agora };
     } else if (papel === 'ASSISTANT') {
       registrarFala('ia', t);
+      s.pediuSoletrar = PEDE_SOLETRAR.test(t);
       if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
       // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
       // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
@@ -366,7 +371,7 @@ export function criarAgente({
     const fila = filaMs();
     if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
     if (!s.avisouSilencio && !s.despedindo) {
-      const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : SILENCIO_MS;
+      const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
       if (fila <= 0 && agora - s.ultimaAtividade >= limite) {
         s.avisouSilencio = true;
         log.info(`${tag} silêncio de ${Math.round((agora - s.ultimaAtividade) / 1000)} s`);
