@@ -456,6 +456,9 @@ class TelaChamadaState extends State<TelaChamada> {
     }
     if (!mounted) return;
     FocusManager.instance.primaryFocus?.unfocus();
+    // Voltar do Android no resumo = "Fechar" (a tela por cima do app não é
+    // rota: o observador do app consome o voltar e chama este fechar).
+    ChamadaNaTela.registrarVoltar(widget.id, _fechar);
     setState(() {
       _fase = 'encerrada';
       _noResumo = true;
@@ -633,7 +636,9 @@ class TelaChamadaState extends State<TelaChamada> {
       if (r.ok) _cadastrado = true;
       if (r.ok && pin != null) {
         _textoDoPin = textoDoPin(
-          condominio: widget.nomeDoCondominio(),
+          // O condomínio da chamada (o morador pode ter unidade em mais de um);
+          // API antiga sem o campo: o selecionado no app.
+          condominio: _estado?.condominio ?? widget.nomeDoCondominio(),
           pin: pin,
           validade: validade,
           validadeAte: r.validadeAte,
@@ -684,6 +689,7 @@ class TelaChamadaState extends State<TelaChamada> {
   @override
   void dispose() {
     _desmontada = true;
+    ChamadaNaTela.esquecerVoltar(widget.id);
     _devolverReserva();
     _relogio?.cancel();
     _pararConsulta();
@@ -1208,11 +1214,31 @@ class ChamadaNaTela {
   static FocusNode? _focoAnterior;
 
   /// Voltar do Android com a chamada na tela: não mexe na navegação de baixo.
-  static bool consumirVoltar() => ativa;
+  /// No resumo do cadastro com PIN (a ligação já acabou), o voltar é o
+  /// "Fechar" da tela ([registrarVoltar]).
+  static bool consumirVoltar() {
+    final voltar = _voltar;
+    if (voltar != null) {
+      voltar.$2();
+      return true;
+    }
+    return ativa;
+  }
+
+  /// A tela da chamada [id] no resumo: o voltar do Android a fecha.
+  static void registrarVoltar(int id, VoidCallback fechar) => _voltar = (id, fechar);
+
+  /// A tela da chamada [id] saiu: o voltar não a chama mais.
+  static void esquecerVoltar(int id) {
+    if (_voltar?.$1 == id) _voltar = null;
+  }
+
+  static (int, VoidCallback)? _voltar;
 
   @visibleForTesting
   static void redefinirParaTeste() {
     _focoAnterior = null;
+    _voltar = null;
     atual.value = null;
   }
 }

@@ -112,6 +112,13 @@ void main() {
       final e = EstadoChamada.fromJson({'id': 41, 'tipo': 'facial_unidade', 'estado': 'atendida'});
       expect(e.escuta, isNull);
       expect(e.sugestao, isNull);
+      expect(e.condominio, isNull);
+    });
+
+    test('lê o condomínio da chamada (texto do "Enviar PIN")', () {
+      final e = EstadoChamada.fromJson({'id': 41, 'tipo': 'facial_unidade', 'estado': 'atendida', 'condominio': ' Residencial Boa Vista '});
+      expect(e.condominio, 'Residencial Boa Vista');
+      expect(EstadoChamada.fromJson({'id': 41, 'tipo': 'facial_unidade', 'estado': 'atendida', 'condominio': '  '}).condominio, isNull);
     });
 
     test('lê a escuta da IA e a sugestão (nome, CPF mascarado, cadastro achado)', () {

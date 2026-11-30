@@ -461,7 +461,10 @@ String _normalizarNome(String? n) {
 /// "Vale …" do PIN: `hoje até 23:59`, `até dd/mm` ou `por 1 ano`.
 ///
 /// [validade] é a escolhida pelo morador; [validadeAte] vem da API. Sem ela, a
-/// semana vale até o dia hoje + 6 (7 dias contando hoje; [agora]). Com
+/// semana vale até o dia hoje + 6 (7 dias contando hoje; [agora]). "Só hoje"
+/// com [validadeAte] mostra o fim real (a visita vigente reaproveitada pode
+/// acabar antes das 23:59 — `hoje até HH:MM` — ou depois de hoje — `até
+/// dd/mm`). Com
 /// [semData] (a API devolveu `validade_ate: null`), só a validade escolhida:
 /// `hoje`, `esta semana` ou `sempre que vier`.
 String textoDaValidade({required String validade, DateTime? validadeAte, DateTime? agora, bool semData = false}) {
@@ -480,7 +483,13 @@ String textoDaValidade({required String validade, DateTime? validadeAte, DateTim
     case 'sempre':
       return 'por 1 ano';
     default:
-      return 'hoje até 23:59';
+      final ate = validadeAte?.toLocal();
+      if (ate == null) return 'hoje até 23:59';
+      final hoje = (agora ?? DateTime.now()).toLocal();
+      if (ate.year != hoje.year || ate.month != hoje.month || ate.day != hoje.day) {
+        return 'até ${dd(ate.day)}/${dd(ate.month)}';
+      }
+      return 'hoje até ${dd(ate.hour)}:${dd(ate.minute)}';
   }
 }
 

@@ -70,6 +70,10 @@ class EstadoChamada {
   final String? fotoUrl;
   final bool atendidaPorMim;
 
+  /// Nome do condomínio da chamada (texto do "Enviar PIN"). Null: a API não
+  /// mandou (versão antiga) — a tela usa o condomínio selecionado no app.
+  final String? condominio;
+
   /// Quem está no portão e por quê (portaria virtual). A API ainda não manda
   /// (`visitante_nome`/`visitante_motivo`): a tela só mostra a faixa quando vier.
   final String? visitanteNome;
@@ -91,6 +95,7 @@ class EstadoChamada {
     required this.portao,
     this.fotoUrl,
     this.atendidaPorMim = false,
+    this.condominio,
     this.visitanteNome,
     this.visitanteMotivo,
     this.escuta,
@@ -109,6 +114,7 @@ class EstadoChamada {
         portao: '${j['portao'] ?? ''}',
         fotoUrl: _textoOuNull(j['foto_url']),
         atendidaPorMim: j['atendida_por_mim'] == true,
+        condominio: _textoOuNull(j['condominio']),
         visitanteNome: _textoOuNull(j['visitante_nome']),
         visitanteMotivo: _textoOuNull(j['visitante_motivo']),
         escuta: _escutaOuNull(j['escuta']),

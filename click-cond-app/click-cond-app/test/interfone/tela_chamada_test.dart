@@ -132,7 +132,7 @@ void main() {
 
   tearDown(ApiClient.restaurarPadroes);
 
-  Future<void> abrir(WidgetTester tester, {DadosEntrada? jaConectado, bool microfone = true}) async {
+  Future<void> abrir(WidgetTester tester, {DadosEntrada? jaConectado, bool microfone = true, VoidCallback? aoFechar}) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -155,6 +155,7 @@ void main() {
                 esperaAoFechar: const Duration(seconds: 3),
                 compartilhar: (texto) async => compartilhados.add(texto),
                 nomeDoCondominio: () => 'Residencial Boa Vista',
+                aoFechar: aoFechar,
               ),
             )),
             child: const Text('abrir'),
@@ -1230,6 +1231,23 @@ void main() {
       await deslizarComSugestao(tester);
     }
 
+    /// Como [cadastrarComPin], sem trocar o estado da chamada que o teste montou.
+    Future<void> cadastrarComPinMantendoEstado(WidgetTester tester) async {
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 900,
+        'pin': '482193',
+        'validade_ate': DateTime(2026, 12, 6, 23, 59, 59).toIso8601String(),
+      };
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Esta semana'));
+      await tester.tap(find.text('Esta semana'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+    }
+
     void esperarResumo(WidgetTester tester) {
       expect(find.byType(TelaChamada), findsOneWidget);
       expect(find.text('Visitante cadastrado · PIN 482193 · vale até 06/12'), findsOneWidget);
@@ -1275,6 +1293,57 @@ void main() {
       await tester.tap(find.byKey(const Key('interfone-fechar')));
       await tester.pumpAndSettle();
       expect(find.byType(TelaChamada), findsNothing);
+    });
+
+    testWidgets('resumo: o voltar do Android é o "Fechar" (tela como rota)', (tester) async {
+      await cadastrarComPin(tester);
+      sessao.mudar('encerrada');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      esperarResumo(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(TelaChamada), findsNothing);
+      expect(find.text('abrir'), findsOneWidget);
+    });
+
+    testWidgets('resumo: o voltar do Android é o "Fechar" (tela por cima do app, PainelChamada)', (tester) async {
+      var fechou = 0;
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {
+        'ok': true,
+        'aberto': true,
+        'id_visita': 900,
+        'pin': '482193',
+        'validade_ate': DateTime(2026, 12, 6, 23, 59, 59).toIso8601String(),
+      };
+      await abrir(tester, aoFechar: () => fechou++);
+      await emConversa(tester);
+      await deslizarComSugestao(tester);
+      // Ainda em chamada: o voltar não fecha nada (como antes).
+      expect(ChamadaNaTela.consumirVoltar(), isFalse);
+      expect(fechou, 0);
+      sessao.mudar('encerrada');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('interfone-resumo')), findsOneWidget);
+      // O observador do app (main.dart) consome o voltar e a tela fecha pelo aoFechar.
+      expect(ChamadaNaTela.consumirVoltar(), isTrue);
+      expect(fechou, 1);
+    });
+
+    testWidgets('"Enviar PIN" usa o condomínio da chamada quando o estado traz', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica, 'condominio': 'Condomínio Jardim Azul'};
+      await cadastrarComPinMantendoEstado(tester);
+      await tester.ensureVisible(find.byKey(const Key('interfone-enviar-pin')));
+      await tester.tap(find.byKey(const Key('interfone-enviar-pin')));
+      await tester.pump();
+      expect(compartilhados, [
+        'Seu código de acesso ao Condomínio Jardim Azul é 482193. Vale até 06/12. Digite no leitor do portão.',
+      ]);
+      await encerrarComResumo(tester);
     });
 
     testWidgets('validade_ate null: resumo e PIN mostram a validade escolhida sem data', (tester) async {

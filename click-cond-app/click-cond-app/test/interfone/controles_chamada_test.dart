@@ -494,6 +494,18 @@ void main() {
       expect(textoDaValidade(validade: 'semana', agora: DateTime(2026, 12, 28, 9)), 'até 03/01');
       expect(textoDaValidade(validade: 'sempre'), 'por 1 ano');
     });
+
+    test('"Só hoje" com validade_ate: o fim real que a API mandou (visita vigente reaproveitada)', () {
+      final agora = DateTime(2026, 12, 1, 10);
+      expect(textoDaValidade(validade: 'hoje', validadeAte: DateTime(2026, 12, 1, 18, 30), agora: agora), 'hoje até 18:30');
+      expect(textoDaValidade(validade: 'hoje', validadeAte: DateTime(2026, 12, 1, 23, 59, 59), agora: agora), 'hoje até 23:59');
+      // A vigente reaproveitada vai além de hoje: a data.
+      expect(textoDaValidade(validade: 'hoje', validadeAte: DateTime(2026, 12, 3, 23, 59, 59), agora: agora), 'até 03/12');
+      expect(
+        textoDoPin(condominio: 'Boa Vista', pin: '4821', validade: 'hoje', validadeAte: DateTime(2026, 12, 1, 18, 30), agora: agora),
+        'Seu código de acesso ao Boa Vista é 4821. Vale hoje até 18:30. Digite no leitor do portão.',
+      );
+    });
   });
 
   group('textoDaValidade sem data (API devolveu validade_ate null)', () {
