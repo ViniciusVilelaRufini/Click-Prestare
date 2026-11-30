@@ -1,5 +1,5 @@
 import { MaskDocPipe } from '../shared/mask-doc.pipe';
-import { formatarSaoPauloLocal } from '../core/sao-paulo-time';
+import { formatarSaoPauloLocal, diaSaoPaulo, horaSaoPaulo, somarDiasSaoPaulo, dataHoraSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { Component, OnInit, OnDestroy, inject, signal, computed, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
@@ -13,6 +13,7 @@ import { ServerClockService } from '../core/server-clock.service';
 import { statusVisitante } from '../core/status-visitante.util';
 import { NetworkStatusService } from '../core/network-status.service';
 import { direcaoLabel as direcaoLabelUtil } from '../shared/direcao-label.util';
+import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
 import { GuaritaPortariaComponent } from '../guarita/guarita-portaria.component';
@@ -675,6 +676,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
    * com a página de Relatórios em shared/direcao-label.util.ts — ver lá o
    * porquê de dispositivo (Offline/Online) não poder herdar Entrada/Saída.
    */
+  rotuloPessoa(tipo: string | null | undefined): string {
+    return rotuloTipoPessoa(tipo);
+  }
+
   direcaoLabel(direcao: string | undefined, tipo: string): string {
     return direcaoLabelUtil(direcao, tipo);
   }
@@ -688,33 +693,13 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   formatarDataEvento(quandoStr: string): string {
-    const data = new Date(quandoStr);
-    const hoje = new Date();
-    
-    const isHoje = data.getDate() === hoje.getDate() &&
-                   data.getMonth() === hoje.getMonth() &&
-                   data.getFullYear() === hoje.getFullYear();
-                   
-    const ontem = new Date();
-    ontem.setDate(hoje.getDate() - 1);
-    const isOntem = data.getDate() === ontem.getDate() &&
-                    data.getMonth() === ontem.getMonth() &&
-                    data.getFullYear() === ontem.getFullYear();
-
-    const horas = String(data.getHours()).padStart(2, '0');
-    const minutos = String(data.getMinutes()).padStart(2, '0');
-    const horaStr = `${horas}:${minutos}`;
-
-    if (isHoje) {
-      return `Hoje, ${horaStr}`;
-    } else if (isOntem) {
-      return `Ontem, ${horaStr}`;
-    } else {
-      const dia = String(data.getDate()).padStart(2, '0');
-      const mes = String(data.getMonth() + 1).padStart(2, '0');
-      const ano = data.getFullYear();
-      return `${dia}/${mes}/${ano} às ${horaStr}`;
-    }
+    // Tudo em Brasília: o relógio do PC da portaria costuma estar em outro fuso.
+    const dia = diaSaoPaulo(quandoStr);
+    if (!dia) return '';
+    const horaStr = horaSaoPaulo(quandoStr);
+    if (dia === diaSaoPaulo()) return `Hoje, ${horaStr}`;
+    if (dia === somarDiasSaoPaulo(Date.now(), -1)) return `Ontem, ${horaStr}`;
+    return `${dataHoraSaoPaulo(quandoStr).split(' ')[0]} às ${horaStr}`;
   }
 
   obterRotaCadastro(tipoPessoa?: string): string {

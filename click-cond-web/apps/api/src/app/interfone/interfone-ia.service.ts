@@ -322,15 +322,18 @@ export class InterfoneIaService {
   fotos: FotosIa | null;
   /** Público para os testes. */
   limites: Record<RotaLimitada, number> = { ...LIMITES_POR_CHAMADA };
-  /** Usos por chamada (memória desta réplica). */
-  /** `pelo_nome`: a unidade desta chamada foi achada pelo nome do morador (revisão C1). */
-  private readonly usos = new Map<number, { desde: number; n: Partial<Record<RotaLimitada, number>>; pelo_nome?: boolean }>();
+  /**
+   * Usos por chamada e a marca `pelo_nome` (a unidade desta chamada foi achada pelo nome do morador,
+   * revisão C1): entre as instâncias, no EstadoCompartilhado, com o prazo da chamada (USOS_VALIDADE_MS).
+   */
+  private _estadoComp?: EstadoCompartilhado;
+  private get estadoComp(): EstadoCompartilhado {
+    return (this._estadoComp ??= new EstadoCompartilhado(this.prisma as any));
+  }
   /** Teto de vínculos (e cadastros de morador) lidos no caminho pelo nome; bateu → neutra (revisão M1). Público para os testes. */
   moradoresLidosMax = MORADORES_LIDOS_MAX;
   /** Tetos das consultas pelo nome do morador (R-enum). Público para os testes. */
   limitesNomeMorador: { chamada: number; facial: number; condominio: number } = { ...LIMITES_NOME_MORADOR };
-  /** Contadores das consultas pelo nome, compartilhados entre as réplicas (R-enum). */
-  private readonly estado: EstadoCompartilhado;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -345,7 +348,6 @@ export class InterfoneIaService {
     this.alertas = alertas ?? null;
     this.perguntas = chatIa ?? null;
     this.fotos = fotos ?? null;
-    this.estado = new EstadoCompartilhado(prisma);
   }
 
   /** A chamada em `ia` de condomínio liberado; senão 404 / 409 `fora_da_ia`. */
@@ -357,18 +359,11 @@ export class InterfoneIaService {
   }
 
   /** Conta um uso da rota nesta chamada; passou do limite → 429 `limite`. */
-  private contar(id: number, rota: RotaLimitada): void {
-    const agora = this.agora();
-    if (this.usos.size > 1000) {
-      for (const [k, v] of this.usos) if (agora - v.desde > USOS_VALIDADE_MS) this.usos.delete(k);
-    }
-    const u = this.usos.get(id) ?? { desde: agora, n: {} };
-    const n = (u.n[rota] ?? 0) + 1;
-    if (n > this.limites[rota]) {
+  private async contar(id: number, rota: RotaLimitada): Promise<void> {
+    // Atômico entre as instâncias; banco com erro → lança (a ferramenta falha, nunca passa do limite).
+    if (!(await this.estadoComp.incrementarSeAbaixo(`interfone:ia:uso:${id}:${rota}`, this.limites[rota], USOS_VALIDADE_MS))) {
       throw new HttpException({ statusCode: 429, motivo: 'limite', message: 'Limite desta ferramenta na chamada.' }, HttpStatus.TOO_MANY_REQUESTS);
     }
-    u.n[rota] = n;
-    this.usos.set(id, u);
   }
 
   // ─────────────────────────────────────────── contexto
@@ -404,10 +399,10 @@ export class InterfoneIaService {
     const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
     const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
     const c = await this.naIa(id);
-    this.contar(c.id, 'unidade');
+    await this.contar(c.id, 'unidade');
     // Revisão C1: depois de a unidade vir pelo nome, toda consulta devolve a mesma resposta (nem o
     // texto pode comparar com a unidade escondida).
-    if (this.usos.get(c.id)?.pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+    if (await this.estadoComp.obter(`interfone:ia:pelo_nome:${c.id}`)) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
     const facial = c.id_facial
       ? await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { interfone_blocos: true } })
       : null;
@@ -437,8 +432,7 @@ export class InterfoneIaService {
     if (!moradores) return neutra;
     const achado = acharUnidadeDoMorador(nome ?? '', moradores, new Set(aptos.map((a) => a.id)));
     if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) return neutra;
-    const u = this.usos.get(c.id);
-    if (u) u.pelo_nome = true;
+    await this.estadoComp.definir(`interfone:ia:pelo_nome:${c.id}`, true, USOS_VALIDADE_MS);
     return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
   }
 
@@ -457,7 +451,7 @@ export class InterfoneIaService {
     ];
     try {
       for (const [chave, limite, ttl] of chaves) {
-        if (!(await this.estado.incrementarSeAbaixo(chave, limite, ttl))) {
+        if (!(await this.estadoComp.incrementarSeAbaixo(chave, limite, ttl))) {
           this.logger.warn(`[ia] chamada ${c.id}: teto de consultas pelo nome do morador (${chave.split(':')[2]}) — resposta neutra.`);
           return false;
         }
@@ -537,7 +531,7 @@ export class InterfoneIaService {
     // E1). Não é "não tem convite" e não gasta a consulta.
     if (!c.id_apartamento) return { esperado: 'sem_unidade' };
     // documento_invalido gasta a vez (leva 2, A5): depois de 3, a IA segue sem documento.
-    this.contar(c.id, 'esperado');
+    await this.contar(c.id, 'esperado');
     if (falado.invalido || cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
     const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
     // Entregador (leva 2, E2): com tipo entrega, a entrega esperada hoje na unidade basta.
@@ -643,7 +637,7 @@ export class InterfoneIaService {
    */
   async chamar(id: number): Promise<RespostaChamar> {
     const c = await this.naIa(id);
-    this.contar(c.id, 'chamar');
+    await this.contar(c.id, 'chamar');
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     // Revisão final I2a: pedido negado por bloqueio não vira toque ao morador (o abrir do toque
     // não confere bloqueio). A IA só sabe que não é permitido; o síndico já foi alertado.
@@ -673,7 +667,7 @@ export class InterfoneIaService {
    */
   async foto(id: number): Promise<RespostaFotoRosto> {
     const c = await this.naIa(id);
-    this.contar(c.id, 'foto');
+    await this.contar(c.id, 'foto');
     if (!this.fotos) return { ok: false, motivo: 'sem_camera' };
     try {
       const r = await this.fotos.fotoDoRosto(c.id);
@@ -695,7 +689,7 @@ export class InterfoneIaService {
   async pergunta(id: number, pergunta: unknown): Promise<{ resposta: string }> {
     const texto = textoObrigatorio(pergunta, 'pergunta');
     const c = await this.naIa(id);
-    this.contar(c.id, 'pergunta');
+    await this.contar(c.id, 'pergunta');
     const perguntas = this.perguntas;
     if (!perguntas) return { resposta: SEM_RESPOSTA };
     try {
@@ -716,7 +710,7 @@ export class InterfoneIaService {
     const motivo = textoObrigatorio(b?.motivo, 'motivo');
     if (typeof b?.urgente !== 'boolean') throw invalido('urgente');
     const c = await this.naIa(id);
-    this.contar(c.id, 'alerta');
+    await this.contar(c.id, 'alerta');
     const tipo: TipoAlertaIa = b.urgente ? 'ia_urgente' : 'ia_suspeita';
     const alertas = this.alertas;
     if (!alertas) {
@@ -771,6 +765,8 @@ export class InterfoneIaService {
     if (classificacao === 'suspeita') this.alertar(c, { motivo: resumo ?? MOTIVO_SUSPEITA, tipo: 'ia_suspeita' });
     if (motivoFim === 'erro') this.alertar(c, { motivo: MOTIVO_FALHA, tipo: 'ia_indisponivel' });
     this.metricas(c, metricas, motivoFim === 'erro');
+    // Cota diária de minutos da IA por condomínio (frente INFRA): soma em segundo plano.
+    this.nucleo.emSegundoPlano(`minutos de IA da chamada ${c.id}`, () => this.nucleo.somarMinutosIa(c.id_condominio, metricas?.['duracao_s']));
     this.realtime?.emitirCentral('interfone:ia', { id: c.id, fim: true, resumo });
     return { ok: true };
   }

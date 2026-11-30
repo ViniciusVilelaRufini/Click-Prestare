@@ -6,6 +6,7 @@ on:
     paths:
       - 'click-cond-web/apps/api/**'
       - 'click-cond-web/.platform/**'
+      - 'click-cond-web/.ebextensions/**'
       - 'click-cond-web/scripts/migration/bundle-eb.mjs'
       - '.github/workflows/deploy-api.yml'
   # Disparo manual só publica a partir da main (ver `if` do job). O padrão do
@@ -104,8 +105,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # O waiter da CLI desiste em ~6,5 min; o deploy rolling (1 instância
-          # por vez atrás do ALB) passa disso. Espera até 30 min pelo Ready.
+          # O waiter da CLI desiste em ~6,5 min; o deploy RollingWithAdditionalBatch
+          # (.ebextensions/deploy.config: 1 instância extra, troca 1 por vez atrás
+          # do ALB) passa disso. Espera até 30 min pelo Ready.
           esperar_ready() {
             for _ in $(seq 1 90); do
               STATUS="$(aws elasticbeanstalk describe-environments \

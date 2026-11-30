@@ -4,6 +4,18 @@ import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService } from '../common/storage/storage.service';
 import { executarComLock } from '../common/lock-distribuido';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { donoDaReserva, liberarReservas, reservarChamada } from './estado-interfone';
+import { diaAtual, limiteCota } from '../common/cota-ia';
+import { emfMinutosIa, publicarEmf } from './voz-metricas';
+
+/**
+ * Cota diária de minutos da portaria virtual por condomínio (frente INFRA, 30/11): estourada, a chamada
+ * segue como sem a IA (porteiro online, senão o caminho de antes). Sobrescreve: IA_PORTAO_COTA_MINUTOS_DIA
+ * (o env do EB está no limite de 4096: o padrão daqui vale). Métricas IaMinutosDia / IaCotaEstourada.
+ */
+export const COTA_MINUTOS_IA_DIA = 240;
+const chaveMinutosIa = (idCondominio: number, data: string) => `interfone:ia:minutos:${idCondominio}:${data}`;
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { normalizarFabricante } from '../facial/fabricantes';
 import { DadosToque, InterfonePushService } from './interfone-push.service';
@@ -270,14 +282,20 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   /** Trabalho disparado sem esperar (push, eventos do console, foto). */
   private readonly pendentes = new Set<Promise<unknown>>();
   /**
-   * Reserva do "atender" (memória desta réplica): quem pediu primeiro fica com
-   * a chamada por RESERVA_ATENDER_MS, só enquanto ela estiver no mesmo estado.
+   * Reserva do "atender" entre as instâncias (estado-interfone.ts): quem pediu primeiro fica com a
+   * chamada por RESERVA_ATENDER_MS, só enquanto ela estiver no mesmo estado.
    */
-  private readonly reservas = new Map<number, { chave: string; estado: string; ate: number }>();
+  private _estadoComp?: EstadoCompartilhado;
+  /** Estado entre as instâncias (tabela estado_compartilhado); a escuta usa o mesmo. */
+  get estadoComp(): EstadoCompartilhado {
+    return (this._estadoComp ??= new EstadoCompartilhado(this.prisma as any));
+  }
   /** Erros de número inexistente por facial (contam para o limite por minuto). */
   private readonly erros = new Map<number, number[]>();
   /** Foto do visitante (InterfoneFotoService; público para os testes trocarem). */
   foto: CapturadorFotoInterfone | null = null;
+  /** Minutos de IA por condomínio por dia (público para os testes). */
+  cotaMinutosIa = limiteCota('IA_PORTAO_COTA_MINUTOS_DIA', COTA_MINUTOS_IA_DIA);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -387,26 +405,46 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    * Reserva a chamada para `chave` (ex.: `morador:7`) no estado atual. Devolve
    * false se outra pessoa já reservou neste mesmo estado e a reserva vale.
    */
-  reservar(id: number, chave: string, estado: string, agora: number): boolean {
-    const r = this.reservas.get(id);
-    if (r && r.ate > agora && r.estado === estado && r.chave !== chave) return false;
-    this.reservas.set(id, { chave, estado, ate: agora + RESERVA_ATENDER_MS });
-    if (this.reservas.size > 500) {
-      for (const [k, v] of this.reservas) if (v.ate <= agora) this.reservas.delete(k);
-    }
-    return true;
+  reservar(id: number, chave: string, estado: string, agora: number): Promise<boolean> {
+    return reservarChamada(this.estadoComp, id, chave, estado, agora, RESERVA_ATENDER_MS);
   }
 
   /** Quem segura a reserva valendo neste estado (ex.: `central:5`), ou null. */
-  donoDaReserva(id: number, estado: string, agora: number): string | null {
-    const r = this.reservas.get(id);
-    return r && r.ate > agora && r.estado === estado ? r.chave : null;
+  donoDaReserva(id: number, estado: string, agora: number): Promise<string | null> {
+    return donoDaReserva(this.estadoComp, id, estado, agora);
   }
 
-  /** Libera a reserva (de qualquer um, ou só se for de `chave`). */
-  liberarReserva(id: number, chave?: string): void {
-    const r = this.reservas.get(id);
-    if (r && (!chave || r.chave === chave)) this.reservas.delete(id);
+  /** Libera a reserva (de qualquer um, ou só se for de `chave`). Nunca lança (só loga). */
+  async liberarReserva(id: number, chave?: string): Promise<void> {
+    try {
+      await liberarReservas(this.estadoComp, id, chave);
+    } catch (e: any) {
+      this.logger.warn(`Interfone: reserva da chamada ${id} não liberada: ${e?.message ?? e}`);
+    }
+  }
+
+  /** O condomínio ainda tem minutos de IA hoje? Banco com erro → true (a cota não derruba a IA). */
+  async iaDentroDaCota(idCondominio: number): Promise<boolean> {
+    try {
+      const { data } = diaAtual(this.agora());
+      const usado = Number((await this.estadoComp.obter<number>(chaveMinutosIa(idCondominio, data)))?.valor) || 0;
+      if (usado < this.cotaMinutosIa) return true;
+      this.logger.warn(`[ia] cota diária de minutos estourada no condomínio ${idCondominio} (${usado}/${this.cotaMinutosIa}): chamada sem a IA`);
+      return false;
+    } catch (e: any) {
+      this.logger.warn(`[ia] cota de minutos do condomínio ${idCondominio} não lida: ${e?.message ?? e}`);
+      return true;
+    }
+  }
+
+  /** Soma a duração de uma conversa da IA aos minutos do dia do condomínio e publica a métrica. Devolve o total. */
+  async somarMinutosIa(idCondominio: number, duracaoS: unknown): Promise<number | null> {
+    const s = typeof duracaoS === 'number' && Number.isFinite(duracaoS) && duracaoS > 0 ? duracaoS : null;
+    if (s === null) return null;
+    const { data, ttlMs } = diaAtual(this.agora());
+    const total = await this.estadoComp.somar(chaveMinutosIa(idCondominio, data), s / 60, ttlMs);
+    publicarEmf(emfMinutosIa({ condominio: idCondominio, minutosHoje: total, cotaMinutos: this.cotaMinutosIa }, this.agora()));
+    return total;
   }
 
   private errosRecentes(idFacial: number, agora: number): number {
@@ -492,7 +530,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       // Bancada 29/11 (noite): com a IA ligada, o 0 vai direto à IA, mesmo com o console aberto, e o
       // console é o 00 (o caminho de antes do 0: toca o porteiro e a IA entra se ele não atender).
       // Sem a IA, nada muda: o 0 é o de sempre e o 00 segue o caminho do ramal.
-      const ia = iaAtende({ id_condominio: facial.id_condominio, condominio: cond });
+      const ia = iaAtende({ id_condominio: facial.id_condominio, condominio: cond }) && (await this.iaDentroDaCota(facial.id_condominio));
       if (num === numPortaria) {
         return ia ? this.chamadaParaPortariaNaIa(facial, num, agora) : this.chamadaParaPortaria(facial, cond, num, agora);
       }
@@ -587,7 +625,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     agora: number,
   ): Promise<NovaChamadaFacial> {
     const idCondominio = facial.id_condominio;
-    const ia = iaAtende({ id_condominio: idCondominio, condominio: cond });
+    const ia = iaAtende({ id_condominio: idCondominio, condominio: cond }) && (await this.iaDentroDaCota(idCondominio));
     const d = await this.destinoDoCondominio(idCondominio, cond.central_contratada);
     const porteiro = d.porteiro ?? (await this.porteirosOnline(idCondominio));
     if (ia && !porteiro) return this.chamadaParaPortariaNaIa(facial, num, agora);
@@ -763,14 +801,14 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    */
   private async portariaEsgotada(c: ChamadaCarregada): Promise<{ proximo: 'ia' | 'encerrar' }> {
     if (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria') return { proximo: 'encerrar' };
-    if (c.estado !== 'portaria' || !iaAtende(c)) return { proximo: 'encerrar' };
+    if (c.estado !== 'portaria' || !iaAtende(c) || !(await this.iaDentroDaCota(c.id_condominio))) return { proximo: 'encerrar' };
     const iniciadaEm = noSegundo(this.agora());
     const r = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'portaria', atendida_em: null },
       data: { estado: 'ia', ia_iniciada_em: iniciadaEm, destino: 'central' },
     });
     if (r.count === 0) return { proximo: 'encerrar' };
-    this.liberarReserva(c.id);
+    await this.liberarReserva(c.id);
     // O porteiro não atende mais: o console tira a chamada da tela.
     this.realtime?.emitirPortaria(c.id_condominio, 'interfone:fim', { id: c.id });
     const motivo = (c.motivo_portaria as MotivoPortaria | null) ?? 'nao_atendeu';
@@ -838,7 +876,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     opcoes: { registrarSemOperador?: boolean; emitirEmSegundoPlano?: boolean } = {},
   ): Promise<ProximoPasso> {
     const comCentral = c.condominio?.central_contratada === 1;
-    const ia = iaAtende(c);
+    const ia = iaAtende(c) && (await this.iaDentroDaCota(c.id_condominio));
     const d = await this.destinoDoCondominio(c.id_condominio, c.condominio?.central_contratada);
     let destino = d.destino;
     let porteiro: boolean;
@@ -861,7 +899,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       data: { estado: 'portaria', motivo_portaria: motivo, destino },
     });
     if (r.count === 0) return 'encerrar';
-    this.liberarReserva(c.id);
+    await this.liberarReserva(c.id);
     const emitir = () => this.emitirEncaminhada(c, motivo, destino, porteiro);
     if (opcoes.emitirEmSegundoPlano) this.emSegundoPlano(`aviso da chamada ${c.id} na portaria`, emitir);
     else await emitir();
@@ -880,7 +918,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       data: { estado: 'ia', motivo_portaria: motivo, destino: 'central', ia_iniciada_em: iniciadaEm },
     });
     if (r.count === 0) return 'encerrar';
-    this.liberarReserva(c.id);
+    await this.liberarReserva(c.id);
     const emitir = () => this.emitirIa(c, motivo, iniciadaEm);
     if (opcoes.emitirEmSegundoPlano) this.emSegundoPlano(`aviso da chamada ${c.id} na portaria virtual`, emitir);
     else await emitir();
@@ -1013,7 +1051,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       data: { estado: 'encerrada', resultado, duracao_s: duracao, encerrada_em: new Date(this.agora()) },
     });
     if (r.count === 0) return false;
-    this.liberarReserva(c.id);
+    await this.liberarReserva(c.id);
     this.emitirFim(c);
     this.emSegundoPlano(`fim da chamada ${c.id}`, async () => {
       const tocados = await this.tocadosDaChamada(c);

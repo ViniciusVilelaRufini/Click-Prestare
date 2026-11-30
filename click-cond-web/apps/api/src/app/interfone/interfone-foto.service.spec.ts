@@ -415,15 +415,15 @@ describe('InterfoneFotoService — caça do rosto durante a escuta (30/11)', () 
 
   it('sem caça: status null', async () => {
     const m = await montarCaca();
-    expect(m.svc.statusDoRosto(1)).toBeNull();
+    expect(await m.svc.statusDoRosto(1)).toBeNull();
   });
 
   it('acha o rosto (fotoDoRosto de verdade): encontrado e a foto aprovada vira a da chamada', async () => {
     const m = await montarCaca();
     m.svc.iniciarCacaDoRosto(1);
-    expect(m.svc.statusDoRosto(1)).toBe('procurando');
-    for (let i = 0; i < 100 && m.svc.statusDoRosto(1) === 'procurando'; i++) await new Promise((r) => setTimeout(r, 20));
-    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+    expect(await m.svc.statusDoRosto(1)).toBe('procurando');
+    for (let i = 0; i < 100 && (await m.svc.statusDoRosto(1)) === 'procurando'; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(await m.svc.statusDoRosto(1)).toBe('encontrado');
     expect(m.detector.detectar).toHaveBeenCalledTimes(1);
     expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
   });
@@ -435,7 +435,7 @@ describe('InterfoneFotoService — caça do rosto durante a escuta (30/11)', () 
     m.svc.iniciarCacaDoRosto(1);
     await jest.advanceTimersByTimeAsync(10 * 60_000);
     expect(foto).toHaveBeenCalledTimes(10);
-    expect(m.svc.statusDoRosto(1)).toBe('sem_rosto');
+    expect(await m.svc.statusDoRosto(1)).toBe('sem_rosto');
   });
 
   it('chamada que já tem a foto aprovada (IA ou porteiro tirou): encontrado sem snapshot nem Rekognition', async () => {
@@ -444,7 +444,7 @@ describe('InterfoneFotoService — caça do rosto durante a escuta (30/11)', () 
     const foto = jest.spyOn(m.svc, 'fotoDoRosto');
     m.svc.iniciarCacaDoRosto(1);
     await jest.advanceTimersByTimeAsync(0);
-    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+    expect(await m.svc.statusDoRosto(1)).toBe('encontrado');
     expect(foto).not.toHaveBeenCalled();
   });
 
@@ -455,14 +455,14 @@ describe('InterfoneFotoService — caça do rosto durante a escuta (30/11)', () 
     encerrada.svc.iniciarCacaDoRosto(1);
     await jest.advanceTimersByTimeAsync(60_000);
     expect(f1).not.toHaveBeenCalled();
-    expect(encerrada.svc.statusDoRosto(1)).toBe('sem_rosto');
+    expect(await encerrada.svc.statusDoRosto(1)).toBe('sem_rosto');
 
     const semCamera = await montarCaca({ fabricante: 'control_id' });
     const f2 = jest.spyOn(semCamera.svc, 'fotoDoRosto');
     semCamera.svc.iniciarCacaDoRosto(1);
     await jest.advanceTimersByTimeAsync(60_000);
     expect(f2).toHaveBeenCalledTimes(1);
-    expect(semCamera.svc.statusDoRosto(1)).toBe('sem_rosto');
+    expect(await semCamera.svc.statusDoRosto(1)).toBe('sem_rosto');
     expect(semCamera.agent.enqueue).not.toHaveBeenCalled();
   });
 
@@ -475,7 +475,7 @@ describe('InterfoneFotoService — caça do rosto durante a escuta (30/11)', () 
     m.svc.pararCacaDoRosto(1);
     await jest.advanceTimersByTimeAsync(60_000);
     expect(foto).toHaveBeenCalledTimes(1);
-    expect(m.svc.statusDoRosto(1)).toBe('sem_rosto');
+    expect(await m.svc.statusDoRosto(1)).toBe('sem_rosto');
   });
 });
 
@@ -495,7 +495,7 @@ describe('InterfoneFotoService.tirarFotoAgora (botão "Tirar foto agora" do mora
   it('rosto aprovado: ok e a caça para (encontrado)', async () => {
     const m = await montarBotao();
     await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: true });
-    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+    expect(await m.svc.statusDoRosto(1)).toBe('encontrado');
     expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
   });
 
@@ -543,12 +543,59 @@ describe('InterfoneFotoService.tirarFotoAgora (botão "Tirar foto agora" do mora
     await expect(toque).resolves.toEqual({ ok: true });
     await jest.advanceTimersByTimeAsync(60_000);
     expect(foto).toHaveBeenCalledTimes(1);
-    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+    expect(await m.svc.statusDoRosto(1)).toBe('encontrado');
   });
 
   it('nunca lança', async () => {
     const m = await montarBotao();
     jest.spyOn(m.svc, 'fotoDoRosto').mockRejectedValue(new Error('boom'));
     await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'falhou' });
+  });
+});
+
+describe('caça e botão entre duas instâncias (frente INFRA, 30/11)', () => {
+  /** Segunda instância sobre o mesmo banco e o mesmo estado compartilhado (a tabela). */
+  async function duas() {
+    const m = await montarRosto();
+    m.tabelas['interfone_Chamadas'][0].estado = 'atendida';
+    const { EstadoCompartilhado } = await import('../common/estado-compartilhado');
+    const estado = new EstadoCompartilhado(null);
+    const b = new InterfoneFotoService(m.prisma, m.agent as any, m.storage as any);
+    b.agora = () => AGORA;
+    (m.svc as any)._estadoComp = estado;
+    (b as any)._estadoComp = estado;
+    return { ...m, b };
+  }
+
+  afterEach(() => jest.useRealTimers());
+
+  it('a caça rodando em A aparece como "procurando" para o app que consulta B', async () => {
+    jest.useFakeTimers();
+    const m = await duas();
+    jest.spyOn(m.svc, 'fotoDoRosto').mockResolvedValue({ ok: false, motivo: 'de_lado' });
+    m.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(await m.b.statusDoRosto(1)).toBe('procurando');
+  });
+
+  it('o parar que chega em B faz A desistir antes da próxima tentativa', async () => {
+    jest.useFakeTimers();
+    const m = await duas();
+    const foto = jest.spyOn(m.svc, 'fotoDoRosto').mockResolvedValue({ ok: false, motivo: 'de_lado' });
+    m.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(0);
+    m.b.pararCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(foto.mock.calls.length).toBeLessThanOrEqual(1); // a tentativa em curso pode ainda ver o parar
+    expect(await m.svc.statusDoRosto(1)).toBe('sem_rosto');
+    expect(await m.b.statusDoRosto(1)).toBe('sem_rosto');
+  });
+
+  it('toques no "Tirar foto agora" contam somados entre as instâncias', async () => {
+    const m = await duas();
+    jest.spyOn(m.svc, 'fotoDoRosto').mockResolvedValue({ ok: false, motivo: 'de_lado' });
+    jest.spyOn(m.b, 'fotoDoRosto').mockResolvedValue({ ok: false, motivo: 'de_lado' });
+    await m.svc.tirarFotoAgora(1);
+    await expect(m.b.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'aguarde' });
   });
 });

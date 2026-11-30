@@ -62,6 +62,14 @@ export class PresencaRedis {
   /** Último estado visto do Redis: os logs saem só na transição (caiu/voltou), não por sala a cada rodada. */
   private disponivel = true;
 
+  /**
+   * A última consulta teve resposta do Redis? false = o "ninguém em outra réplica" que ela devolveu é na
+   * verdade "desconhecido": o gateway consulta o batimento no banco (frente INFRA, 30/11).
+   */
+  get redisDisponivel(): boolean {
+    return this.disponivel;
+  }
+
   constructor(
     private readonly redis: ClientePresenca,
     opcoes: { idReplica?: string; agora?: () => number; tetoMs?: number } = {},

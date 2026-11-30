@@ -12,7 +12,9 @@ import type { Server, Socket } from 'socket.io';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { ConferenciaIndisponivelException, JwtStrategy } from '../auth/jwt.strategy';
 import { idFuncionarioPortariaDoToken } from '../auth/usuario-do-token.util';
-import { PresencaRedis, RENOVAR_PRESENCA_MS } from './presenca-redis';
+import { ID_REPLICA, PresencaRedis, RENOVAR_PRESENCA_MS } from './presenca-redis';
+import { PrismaService } from '../prisma/prisma.service';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { criarAdaptadorRedis } from './redis-adapter';
 
 /** Prefixo das salas de portaria (vigiadas pela presença entre réplicas). */
@@ -41,6 +43,14 @@ const ESPERA_ADAPTADOR_MS = 6_000;
 
 /** Salas cuja ocupação a outra réplica precisa saber (porteirosOnline / centralOnline). */
 const salaVigiada = (sala: string) => sala === SALA_CENTRAL || sala.startsWith(PREFIXO_PORTARIA);
+
+/**
+ * Batimento da presença no banco (Redis caído): cada réplica grava, a cada BATIMENTO_BANCO_MS, uma linha por
+ * sala vigiada com socket local, válida por BATIMENTO_BANCO_TTL_MS. Só é lido quando o Redis não responde.
+ */
+const BATIMENTO_BANCO_MS = 15_000;
+const BATIMENTO_BANCO_TTL_MS = 45_000;
+const prefixoPresencaBanco = (sala: string) => `rt:presenca:${sala}:`;
 
 /** O token não pôde ser conferido agora (banco/JwtStrategy fora) — não é revogação. */
 class SemConferencia extends Error {}
@@ -92,6 +102,12 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   private readonly salasAnunciadas = new Set<string>();
   /** Trava da renovação: a rodada seguinte não começa enquanto a anterior não terminou. */
   private renovando = false;
+  /** Identidade desta réplica nas linhas de presença do banco (a mesma dos ZSETs). Público para os testes. */
+  idReplica = ID_REPLICA;
+  private timerBatimento?: ReturnType<typeof setInterval>;
+  /** Salas que esta réplica gravou no banco (sala esvaziada → linha apagada). */
+  private readonly salasNoBanco = new Set<string>();
+  private _estadoComp?: EstadoCompartilhado | null;
 
   @WebSocketServer()
   server!: Server;
@@ -99,12 +115,59 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
   constructor(
     private readonly jwt: JwtService,
     @Optional() private readonly moduleRef?: ModuleRef,
+    @Optional() private readonly prisma?: PrismaService,
   ) {}
+
+  /** Estado compartilhado (banco) para o batimento da presença; null sem Prisma (testes antigos). */
+  private get estadoComp(): EstadoCompartilhado | null {
+    if (this._estadoComp === undefined) this._estadoComp = this.prisma ? new EstadoCompartilhado(this.prisma as any) : null;
+    return this._estadoComp;
+  }
+
+  /**
+   * Batimento no banco: grava as salas vigiadas com socket local e apaga as que esvaziaram. Nunca lança.
+   * (Roda sempre, não só com o Redis fora: quando ele cai, o banco já tem o retrato recente.)
+   */
+  async batimentoNoBanco(): Promise<void> {
+    const estado = this.estadoComp;
+    if (!estado) return;
+    try {
+      const rooms: Map<string, Set<string>> | undefined = this.server?.of('/')?.adapter?.rooms;
+      for (const [sala, ids] of rooms ?? []) {
+        if (!salaVigiada(sala) || !ids?.size) continue;
+        await estado.definir(`${prefixoPresencaBanco(sala)}${this.idReplica}`, { em: Date.now() }, BATIMENTO_BANCO_TTL_MS);
+        this.salasNoBanco.add(sala);
+      }
+      for (const sala of [...this.salasNoBanco]) {
+        if (this.locaisNaSala(sala) > 0) continue;
+        this.salasNoBanco.delete(sala);
+        await estado.remover(`${prefixoPresencaBanco(sala)}${this.idReplica}`);
+      }
+    } catch (err: any) {
+      this.logger.warn(`Batimento da presença no banco falhou: ${err?.message ?? err}`);
+    }
+  }
+
+  /** Outra réplica gravou batimento recente nesta sala? Banco com erro → false. */
+  private async outrasReplicasNoBanco(sala: string): Promise<boolean> {
+    const estado = this.estadoComp;
+    if (!estado) return false;
+    try {
+      const linhas = await estado.listarPorPrefixo(prefixoPresencaBanco(sala));
+      return linhas.some((l) => !l.chave.endsWith(`:${this.idReplica}`));
+    } catch {
+      return false;
+    }
+  }
 
   async afterInit(server?: Server) {
     // O timer sobe antes do Redis: a revogação das sessões não pode esperar a conexão.
     this.timer = setInterval(() => void this.reconferirConexoes(), RECONFERIR_MS);
     this.timer.unref?.();
+    if (this.estadoComp && process.env['NODE_ENV'] !== 'test') {
+      this.timerBatimento = setInterval(() => void this.batimentoNoBanco(), BATIMENTO_BANCO_MS);
+      this.timerBatimento.unref?.();
+    }
     const alvo = server ?? this.server;
     const decisao = (async () => {
       const redis = await criarAdaptadorRedis(process.env['REDIS_URL']);
@@ -143,6 +206,8 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     if (this.timer) clearInterval(this.timer);
     if (this.timerPresenca) clearInterval(this.timerPresenca);
     this.timerPresenca = undefined;
+    if (this.timerBatimento) clearInterval(this.timerBatimento);
+    this.timerBatimento = undefined;
     // Sai da presença antes de parar (best-effort, teto de 2 s por sala): a outra réplica não espera os 15 s do TTL.
     const presenca = this.presenca;
     if (!presenca) return;
@@ -318,12 +383,19 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     }
   }
 
-  /** Há alguém na sala: local primeiro; vazia aqui, a presença das outras réplicas. Nunca lança. */
+  /**
+   * Há alguém na sala: local primeiro; vazia aqui, a presença das outras réplicas no Redis. Redis sem
+   * resposta (ou não configurado) = "desconhecido", não "ninguém": aí vale o batimento no banco. Nunca lança.
+   */
   private async alguemNaSala(sala: string): Promise<boolean> {
     try {
       if (this.locaisNaSala(sala) > 0) return true;
-      if (!this.presenca) return false;
-      return await this.presenca.outrasReplicasNaSala(sala);
+      const presenca = this.presenca;
+      if (presenca) {
+        if (await presenca.outrasReplicasNaSala(sala)) return true;
+        if (presenca.redisDisponivel !== false) return false;
+      }
+      return await this.outrasReplicasNoBanco(sala);
     } catch {
       return false;
     }

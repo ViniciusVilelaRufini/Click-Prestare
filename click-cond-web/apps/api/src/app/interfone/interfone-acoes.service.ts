@@ -32,6 +32,8 @@ import { nomeProprio, nomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { ehFotoDeRosto } from './foto-rosto';
 import type { StatusRosto } from './cacador-rosto';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { adquirirJanela, contarComIntervalo, renovarJanela } from './estado-interfone';
 
 export { RESERVA_ATENDER_MS } from './interfone.service';
 /** Abrir só logo depois de atendida (toque + conversa máxima + folga): chamada órfã não abre. */
@@ -40,6 +42,8 @@ export const ABRIR_MAX_POR_CHAMADA = 3;
 export const ABRIR_INTERVALO_MS = 5_000;
 /** Trava contra toque duplo em "ligar" (por usuário/porteiro). */
 const LIGAR_TRAVA_MS = 5_000;
+/** Trava do cadastro na chamada (porteiro ou morador): a do processo que morreu no meio vence nisto. */
+const CADASTRO_TRAVA_MS = 120_000;
 const DIA_MS = 86_400_000;
 const HISTORICO_DIAS = 30;
 const HISTORICO_MAX = 50;
@@ -377,12 +381,15 @@ export class InterfoneAcoesService {
   private readonly logger = new Logger(InterfoneAcoesService.name);
   /** Público para os testes; em produção é Date.now. */
   agora: () => number = () => Date.now();
-  /** Aberturas por chamada (memória desta réplica): limite e intervalo. */
-  private readonly aberturas = new Map<number, { n: number; ultima: number }>();
-  /** "Ligar" em andamento por quem liga (memória desta réplica). */
-  private readonly ligando = new Map<string, number>();
-  /** Cadastro do porteiro em andamento por chamada (memória desta réplica): clique duplo não cria duas Visitas. */
-  private readonly cadastrando = new Set<number>();
+  /**
+   * Aberturas por chamada (limite e intervalo), "ligar" em andamento por quem liga e cadastro em
+   * andamento por chamada (clique duplo não cria duas Visitas): entre as instâncias, no
+   * EstadoCompartilhado (estado-interfone.ts). Banco com erro → lança (nega), nunca libera em dobro.
+   */
+  private _estadoComp?: EstadoCompartilhado;
+  private get estadoComp(): EstadoCompartilhado {
+    return (this._estadoComp ??= new EstadoCompartilhado(this.prisma as any));
+  }
   /** Cadastro achado pelo CPF ouvido, por chamada (memória desta réplica; o CPF fica só na chave). */
   private readonly cadastroOuvido = new Map<number, { cpf: string; em: number; p: PessoaOuvida | null }>();
 
@@ -436,8 +443,8 @@ export class InterfoneAcoesService {
     const agora = this.agora();
     // Reserva vale só no estado atual: se a chamada for para a portaria, o
     // pedido do morador não segura o porteiro.
-    if (!this.nucleo.reservar(c.id, `${quem.papel}:${quem.uid}`, c.estado, agora)) {
-      const dono = this.nucleo.donoDaReserva(c.id, c.estado, agora) ?? '';
+    if (!(await this.nucleo.reservar(c.id, `${quem.papel}:${quem.uid}`, c.estado, agora))) {
+      const dono = (await this.nucleo.donoDaReserva(c.id, c.estado, agora)) ?? '';
       if (quem.papel === 'central' || dono.startsWith('central:')) throw atendidaPorOutro();
       throw conflito('ja_atendida', 'Já atendida em outro aparelho.');
     }
@@ -460,7 +467,7 @@ export class InterfoneAcoesService {
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     await this.assertVinculo(idUser, c.id_apartamento);
     // Quem reservou e desistiu (ex.: "Conectando…" e recusou) libera a chamada.
-    this.nucleo.liberarReserva(c.id, `morador:${idUser}`);
+    await this.nucleo.liberarReserva(c.id, `morador:${idUser}`);
     const tocando = c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade');
     // Portaria virtual chamando o morador: a recusa conta para avisar a IA (não encerra a chamada).
     const chamadoPelaIa = c.estado === 'ia' && !!c.ia_chamando_em && TIPOS_COM_PORTAO.includes(c.tipo);
@@ -531,12 +538,12 @@ export class InterfoneAcoesService {
     const agoraMs = this.agora();
     // Chamada que ficou "atendida" porque o serviço perdeu o encerrada não abre.
     if (!c.atendida_em || agoraMs - c.atendida_em.getTime() > ABRIR_JANELA_MS) return { ok: false, motivo: 'chamada_expirada' };
-    const ab = this.aberturas.get(c.id);
-    if (ab && (ab.n >= ABRIR_MAX_POR_CHAMADA || agoraMs - ab.ultima < ABRIR_INTERVALO_MS)) return { ok: false, motivo: 'aguarde' };
-    this.aberturas.set(c.id, { n: (ab?.n ?? 0) + 1, ultima: agoraMs });
-    if (this.aberturas.size > 1000) {
-      for (const [k, v] of this.aberturas) if (agoraMs - v.ultima > ABRIR_JANELA_MS) this.aberturas.delete(k);
-    }
+    const ab = await contarComIntervalo(this.estadoComp, `interfone:aberturas:${c.id}`, agoraMs, {
+      max: ABRIR_MAX_POR_CHAMADA,
+      intervaloMs: ABRIR_INTERVALO_MS,
+      ttlMs: ABRIR_JANELA_MS + 60_000,
+    });
+    if (ab !== 'ok') return { ok: false, motivo: 'aguarde' };
 
     const unidade = unidadeDoCadastro || unidadeDaChamada(c);
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
@@ -594,16 +601,26 @@ export class InterfoneAcoesService {
     }
     if (!idApartamento) return { ok: false, motivo: 'unidade_obrigatoria' };
 
-    // Síncrono entre o has e o add: dois cliques ao mesmo tempo, só um segue (memória desta réplica).
-    if (this.cadastrando.has(c.id)) throw conflito('cadastro_em_andamento', 'O cadastro desta chamada já está em andamento.');
-    this.cadastrando.add(c.id);
+    // Dois cliques ao mesmo tempo (mesmo em instâncias diferentes): só um segue.
+    if (!(await this.travarCadastro(c.id))) throw conflito('cadastro_em_andamento', 'O cadastro desta chamada já está em andamento.');
     try {
       const r = await this.cadastrarNaChamadaComTrava(c, idApartamento, unidade, quem, corpo);
       if (r.ok) this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
       return r;
     } finally {
-      this.cadastrando.delete(c.id);
+      await this.destravarCadastro(c.id);
     }
+  }
+
+  /** Trava do cadastro da chamada entre as instâncias (vence em CADASTRO_TRAVA_MS). */
+  private travarCadastro(id: number): Promise<boolean> {
+    return adquirirJanela(this.estadoComp, `interfone:cadastrando:${id}`, this.agora(), CADASTRO_TRAVA_MS);
+  }
+
+  private async destravarCadastro(id: number): Promise<void> {
+    await this.estadoComp
+      .remover(`interfone:cadastrando:${id}`)
+      .catch((e: any) => this.logger.warn(`Interfone: trava do cadastro da chamada ${id} não removida (vence em 2 min): ${e?.message ?? e}`));
   }
 
   private async cadastrarNaChamadaComTrava(
@@ -691,11 +708,10 @@ export class InterfoneAcoesService {
     const nome = nomeProprio(typeof corpo.nome === 'string' ? corpo.nome : '');
     if (!entrega && !nome) return falha('nome_obrigatorio');
 
-    // Síncrono entre o has e o add (a mesma trava do cadastro do porteiro, por chamada).
-    if (this.cadastrando.has(c.id)) return falha('cadastro_em_andamento');
-    this.cadastrando.add(c.id);
+    // A mesma trava do cadastro do porteiro, por chamada (entre as instâncias).
+    if (!(await this.travarCadastro(c.id))) return falha('cadastro_em_andamento');
     try {
-      const ouvido = this.escuta?.escutaDoMorador(c.id, quem.uid) ?? null;
+      const ouvido = (await this.escuta?.escutaDoMorador(c.id, quem.uid)) ?? null;
       // Melhorias 30/11: o motivo que o app mostrou (sem o campo, o ouvido; null, nenhum), sem CPF.
       const motivo = corpo.motivo === undefined ? (ouvido?.motivo ?? null) : limparMotivo(corpo.motivo);
       if (entrega) return await this.abrirEntregaDoMorador(c, quem, ouvido?.empresa ?? null, motivo);
@@ -775,7 +791,7 @@ export class InterfoneAcoesService {
         .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro do morador na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
       return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
     } finally {
-      this.cadastrando.delete(c.id);
+      await this.destravarCadastro(c.id);
     }
   }
 
@@ -840,7 +856,7 @@ export class InterfoneAcoesService {
     idUser: number,
   ): Promise<{ escuta: EstadoEscuta | null; sugestao: SugestaoParaApp | null }> {
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== idUser || !this.escuta) return { escuta: null, sugestao: null };
-    const e = this.escuta.escutaDoMorador(c.id, idUser);
+    const e = await this.escuta.escutaDoMorador(c.id, idUser);
     if (!e) return { escuta: null, sugestao: null };
     // Melhorias 30/11: a entrega vira sugestão mesmo sem nome; só o motivo, ainda não.
     if (!e.nome && !e.cpf && !e.entrega) return { escuta: e.escuta, sugestao: null };
@@ -858,7 +874,7 @@ export class InterfoneAcoesService {
         : { encontrado: false };
     }
     const fotoRostoUrl = await this.assinar(fotoRosto);
-    const rostoStatus: StatusRosto = fotoRostoUrl ? 'encontrado' : this.fotos?.statusDoRosto(c.id) === 'procurando' ? 'procurando' : 'sem_rosto';
+    const rostoStatus: StatusRosto = fotoRostoUrl ? 'encontrado' : (await this.fotos?.statusDoRosto(c.id)) === 'procurando' ? 'procurando' : 'sem_rosto';
     return {
       escuta: e.escuta,
       sugestao: {
@@ -1121,7 +1137,7 @@ export class InterfoneAcoesService {
         ? c.id_porteiro_origem === quem.uid
         : c.tipo === 'portaria_unidade' && c.id_operador_central === quem.uid;
     // Na portaria: qualquer um, menos quando outro console ou a central já reservou (está conectando).
-    const reserva = c.estado === 'portaria' ? this.nucleo.donoDaReserva(c.id, c.estado, this.agora()) : null;
+    const reserva = c.estado === 'portaria' ? await this.nucleo.donoDaReserva(c.id, c.estado, this.agora()) : null;
     const dele =
       (c.estado === 'portaria' && (!reserva || reserva === `${quem.papel}:${quem.uid}`)) ||
       (c.atendida_por_tipo === quem.papel && c.atendida_por_id === quem.uid) ||
@@ -1238,18 +1254,18 @@ export class InterfoneAcoesService {
 
   /** Um "ligar" por vez por quem liga (toque duplo não cria duas chamadas). */
   private async comTrava<T>(chave: string, fn: () => Promise<T>): Promise<T> {
-    const agora = this.agora();
-    const t = this.ligando.get(chave);
-    if (t && agora - t < LIGAR_TRAVA_MS) throw conflito('em_andamento', 'Já existe uma ligação em andamento.');
-    this.ligando.set(chave, agora);
+    const k = `interfone:ligando:${chave}`;
+    if (!(await adquirirJanela(this.estadoComp, k, this.agora(), LIGAR_TRAVA_MS))) {
+      throw conflito('em_andamento', 'Já existe uma ligação em andamento.');
+    }
     try {
       const r = await fn();
       // Segura mais 5 s depois da resposta (o segundo toque chega depois do primeiro terminar).
-      this.ligando.set(chave, this.agora());
+      await renovarJanela(this.estadoComp, k, this.agora(), LIGAR_TRAVA_MS).catch(() => undefined);
       return r;
     } catch (e) {
       // Pedido recusado (sem porteiro, sem app…) não trava a nova tentativa.
-      this.ligando.delete(chave);
+      await this.estadoComp.remover(k).catch(() => undefined);
       throw e;
     }
   }

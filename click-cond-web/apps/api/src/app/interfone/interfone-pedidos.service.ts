@@ -20,6 +20,12 @@ import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { AVISO_BLOQUEIO, InterfoneCadastroService } from './interfone-cadastro.service';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
+import { adquirirJanela } from './estado-interfone';
+
+/** Trava do `criar` por chamada entre as instâncias: vence nisto se o processo morrer no meio. */
+const CRIAR_TRAVA_MS = 30_000;
+/** Quanto o segundo `criar` (na outra instância) espera o primeiro terminar antes do 409. */
+const CRIAR_ESPERA_MS = 8_000;
 
 export type DecisaoPedido = 'autorizar' | 'negar';
 const DECISOES: readonly string[] = ['autorizar', 'negar'];
@@ -235,7 +241,10 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(InterfonePedidosService.name);
   /** Público para os testes; em produção é Date.now. */
   agora: () => number = () => Date.now();
-  /** `criar` em fila por chamada (memória desta réplica): clique duplo não manda dois pushes. */
+  /**
+   * `criar` em fila por chamada: clique duplo não manda dois pushes. Na mesma instância, a fila de
+   * promessas; entre as instâncias, a trava no EstadoCompartilhado (comTravaCompartilhada).
+   */
   private readonly criando = new Map<number, Promise<unknown>>();
   private vencidosInterval?: ReturnType<typeof setInterval>;
   /** "Há condomínio com central contratada?" em cache (CENTRAL_RECONFERE_MS). */
@@ -400,13 +409,32 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
   /** Um `criar` por vez por chamada: o segundo espera o primeiro e então vê o pendente (409). */
   private async emFila<T>(idChamada: number, fn: () => Promise<T>): Promise<T> {
     const antes = this.criando.get(idChamada) ?? Promise.resolve();
-    const atual = antes.catch(() => undefined).then(fn);
+    const atual = antes.catch(() => undefined).then(() => this.comTravaCompartilhada(idChamada, fn));
     const fim = atual.catch(() => undefined);
     this.criando.set(idChamada, fim);
     try {
       return await atual;
     } finally {
       if (this.criando.get(idChamada) === fim) this.criando.delete(idChamada);
+    }
+  }
+
+  /**
+   * O `criar` da outra instância segura a trava: espera até CRIAR_ESPERA_MS (aí o pendente aparece e
+   * vira 409 `pedido_pendente`); sem conseguir, 409 também. Banco com erro → lança (nada é criado).
+   */
+  private async comTravaCompartilhada<T>(idChamada: number, fn: () => Promise<T>): Promise<T> {
+    const estado = this.nucleo.estadoComp;
+    const chave = `interfone:pedido:criando:${idChamada}`;
+    const limite = Date.now() + CRIAR_ESPERA_MS;
+    while (!(await adquirirJanela(estado, chave, Date.now(), CRIAR_TRAVA_MS))) {
+      if (Date.now() >= limite) throw conflito('pedido_pendente', 'Já há um pedido esperando a resposta do morador nesta chamada.');
+      await new Promise<void>((r) => setTimeout(r, 150).unref?.());
+    }
+    try {
+      return await fn();
+    } finally {
+      await estado.remover(chave).catch((e: any) => this.logger.warn(`Interfone: trava do pedido da chamada ${idChamada} não removida: ${e?.message ?? e}`));
     }
   }
 

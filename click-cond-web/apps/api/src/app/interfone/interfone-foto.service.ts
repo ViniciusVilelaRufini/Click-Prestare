@@ -9,6 +9,12 @@ import { DetectorRekognition, PASTA_FOTO_ROSTO, conferirFoto, ehFotoDeRosto } fr
 import type { DetectorRostos, MotivoRosto } from './foto-rosto';
 import { CACA_LEMBRADA_MS, CacadorDeRosto } from './cacador-rosto';
 import type { ResultadoTentativa, StatusRosto } from './cacador-rosto';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { adquirirJanela, contarComIntervalo } from './estado-interfone';
+
+/** Trava "foto do rosto em curso" entre as instâncias (snapshot + Rekognition levam até ~12 s). */
+const ROSTO_TRAVA_MS = 20_000;
+const chaveCaca = (id: number) => `interfone:caca:${id}`;
 
 /** Resposta de `tirar_foto` à IA: só ok ou o motivo (nunca imagem nem dados do rosto). */
 export type RespostaFotoRosto = { ok: true } | { ok: false; motivo: MotivoRosto | 'sem_camera' | 'falhou' };
@@ -48,10 +54,16 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   detector: DetectorRostos = new DetectorRekognition();
   /** Caça do rosto enquanto a escuta está ligada (cacador-rosto.ts). */
   private readonly cacador = new CacadorDeRosto((id) => this.tentativaDaCaca(id));
-  /** fotoDoRosto em curso por chamada (caça e botão): nunca duas ao mesmo tempo na mesma chamada. */
+  /**
+   * fotoDoRosto em curso por chamada (caça e botão): nunca duas ao mesmo tempo na mesma chamada. Na
+   * mesma instância, a promessa é reaproveitada; entre instâncias, trava no EstadoCompartilhado.
+   */
   private readonly rostoEmCurso = new Map<number, Promise<RespostaFotoRosto>>();
-  /** Toques no "Tirar foto agora" por chamada (memória desta réplica). */
-  private readonly toques = new Map<number, { n: number; ultimo: number; desde: number }>();
+  /** Toques no "Tirar foto agora", status da caça e a trava acima: entre as instâncias. */
+  private _estadoComp?: EstadoCompartilhado;
+  private get estadoComp(): EstadoCompartilhado {
+    return (this._estadoComp ??= new EstadoCompartilhado(this.prisma as any));
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -59,6 +71,23 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     @Optional() private readonly storage?: StorageService,
   ) {
     this.cacador.agora = () => this.agora();
+    // Espelho do status da caça (o app lê em qualquer instância; o parar de outra é visto aqui).
+    this.cacador.aoMudar = (id, status) => {
+      void this.espelharCaca(id, status);
+    };
+  }
+
+  /** Grava o status da caça no estado compartilhado; `sem_rosto` nunca apaga um `encontrado`. Nunca lança. */
+  private async espelharCaca(id: number, status: StatusRosto): Promise<void> {
+    try {
+      if (status === 'sem_rosto') {
+        const atual = await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(id));
+        if (atual?.valor.status === 'encontrado') return;
+      }
+      await this.estadoComp.definir(chaveCaca(id), { status }, CACA_LEMBRADA_MS);
+    } catch (e: any) {
+      this.logger.warn(`Interfone: status da caça da chamada ${id} não espelhado: ${e?.message ?? e}`);
+    }
   }
 
   onModuleInit() {
@@ -165,11 +194,22 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     } catch {
       /* nada a fazer */
     }
+    // A caça pode estar rodando em outra instância: ela confere isto antes da próxima tentativa.
+    void (async () => {
+      const atual = await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(idChamada));
+      if (atual?.valor.status === 'procurando') await this.estadoComp.substituirSe(chaveCaca(idChamada), atual.valor, { status: 'sem_rosto' });
+    })().catch(() => undefined);
   }
 
-  /** `procurando` / `encontrado` / `sem_rosto` da caça da chamada; null sem caça nesta réplica. */
-  statusDoRosto(idChamada: number): StatusRosto | null {
-    return this.cacador.status(idChamada);
+  /** `procurando` / `encontrado` / `sem_rosto` da caça da chamada (desta instância ou de outra); null sem caça. */
+  async statusDoRosto(idChamada: number): Promise<StatusRosto | null> {
+    const local = this.cacador.status(idChamada);
+    if (local) return local;
+    try {
+      return (await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(idChamada)))?.valor.status ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -178,12 +218,17 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
    * para. Nunca lança; só ok ou o motivo.
    */
   async tirarFotoAgora(idChamada: number): Promise<RespostaTirarFotoAgora> {
-    const agora = this.agora();
-    for (const [k, t] of this.toques) if (agora - t.desde >= CACA_LEMBRADA_MS) this.toques.delete(k);
-    const t = this.toques.get(idChamada);
-    if (t && agora - t.ultimo < TIRAR_FOTO_ESPERA_MS) return { ok: false, motivo: 'aguarde' };
-    if (t && t.n >= TIRAR_FOTO_MAX_POR_CHAMADA) return { ok: false, motivo: 'limite' };
-    this.toques.set(idChamada, { n: (t?.n ?? 0) + 1, ultimo: agora, desde: t?.desde ?? agora });
+    let toque: 'ok' | 'aguarde' | 'limite';
+    try {
+      toque = await contarComIntervalo(this.estadoComp, `interfone:foto:toques:${idChamada}`, this.agora(), {
+        max: TIRAR_FOTO_MAX_POR_CHAMADA,
+        intervaloMs: TIRAR_FOTO_ESPERA_MS,
+        ttlMs: CACA_LEMBRADA_MS,
+      });
+    } catch {
+      return { ok: false, motivo: 'aguarde' }; // banco com erro: nega (nunca lança)
+    }
+    if (toque !== 'ok') return { ok: false, motivo: toque };
     const r = await this.rostoSemSobrepor(idChamada);
     if (r.ok) this.cacador.achou(idChamada);
     return r;
@@ -194,6 +239,10 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     const c = await this.prisma.interfone_Chamadas.findFirst({ where: { id: idChamada }, select: { estado: true, foto: true } });
     if (!c || c.estado !== 'atendida') return 'parar';
     if (ehFotoDeRosto(c.foto, this.storage)) return 'encontrado';
+    // Outra instância parou (fim da escuta, morador abriu) ou achou o rosto: não tenta de novo.
+    const espelho = (await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(idChamada)))?.valor.status;
+    if (espelho === 'encontrado') return 'encontrado';
+    if (espelho === 'sem_rosto') return 'parar';
     const r = await this.rostoSemSobrepor(idChamada);
     if (r.ok) return 'encontrado';
     return r.motivo === 'sem_camera' ? 'parar' : 'tentar_de_novo';
@@ -204,13 +253,24 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     const emCurso = this.rostoEmCurso.get(idChamada);
     if (emCurso) return emCurso;
     const p: Promise<RespostaFotoRosto> = Promise.resolve()
-      .then(() => this.fotoDoRosto(idChamada))
+      .then(() => this.fotoDoRostoComTrava(idChamada))
       .catch((): RespostaFotoRosto => ({ ok: false, motivo: 'falhou' }))
       .finally(() => {
         if (this.rostoEmCurso.get(idChamada) === p) this.rostoEmCurso.delete(idChamada);
       });
     this.rostoEmCurso.set(idChamada, p);
     return p;
+  }
+
+  /** A outra instância tirando a foto desta chamada agora: `falhou` (a caça tenta de novo; o botão, o morador). */
+  private async fotoDoRostoComTrava(idChamada: number): Promise<RespostaFotoRosto> {
+    const chave = `interfone:foto:emcurso:${idChamada}`;
+    if (!(await adquirirJanela(this.estadoComp, chave, Date.now(), ROSTO_TRAVA_MS))) return { ok: false, motivo: 'falhou' };
+    try {
+      return await this.fotoDoRosto(idChamada);
+    } finally {
+      await this.estadoComp.remover(chave).catch(() => undefined);
+    }
   }
 
   /** Tentativas da troca atômica da foto (cada uma relê a coluna). */

@@ -15,6 +15,8 @@ import { lerPrecos } from './ia/custo.js';
 import { criarAgente } from './ia/agente.js';
 import { criarEscuta } from './escuta/escuta.js';
 import { criarTranscritor, criarClienteTranscribe } from './escuta/transcribe.js';
+import { drenarEsair, instalarRedeDeSeguranca, montarSaude } from './ciclo-de-vida.js';
+import { criarBatimento, diasDoCertificado } from './batimento.js';
 
 const CONTA = /^(fac|mon)-\d{1,10}$/;
 const log = console;
@@ -23,6 +25,9 @@ const api = criarApi({ apiBase: cfg.apiBase, vozToken: cfg.vozToken });
 
 let servico = null;
 let ariConectada = false;
+
+// Erro não tratado em qualquer ponto: encerra as chamadas pelo caminho de falha e sai (systemd reinicia).
+instalarRedeDeSeguranca({ obterServico: () => servico, log });
 
 // O controle sobe antes da ARI: /controle/saude mostra ari:false enquanto isso.
 const controle = criarControle({
@@ -35,7 +40,7 @@ const controle = criarControle({
     avisoIa: (id, texto) => (servico ? servico.avisoIa(id, texto) : false),
     pararEscuta: (id) => (servico ? servico.pararEscuta(id) : false),
   },
-  saudeAri: () => ariConectada,
+  saude: montarSaude({ ari: () => ariConectada, servico: () => servico, ia: cfg.ia, escuta: cfg.escuta }),
   log,
 });
 iniciarControleHttps({ handler: controle, porta: cfg.controlePorta, certDir: cfg.certDir, log });
@@ -169,15 +174,17 @@ async function informarRegistros() {
 setInterval(informarRegistros, 60_000).unref();
 setTimeout(informarRegistros, 15_000).unref();
 
+// Batimento por minuto (ativas, sessões de IA, escutas, ARI, IA lotada, escuta com erro, dias do certificado) → API → EMF.
+criarBatimento({ api, servico: () => servico, ari: () => ariConectada, certDias: () => diasDoCertificado(cfg.certDir), log }).iniciar(60_000);
+
 let saindo = false;
 for (const sinal of ['SIGTERM', 'SIGINT']) {
   process.on(sinal, async () => {
     if (saindo) return;
     saindo = true;
-    const ativas = servico?.ativas() ?? 0;
-    log.info(`[voz] ${sinal}: saindo (${ativas} chamada(s) ativa(s))`);
-    // Avisa a API (encerrada falha) para não deixar telas tocando; teto de 3 s.
-    if (servico && ativas) await servico.encerrarTodasPorFalha({ tetoMs: 3000 }).catch(() => {});
+    log.info(`[voz] ${sinal}: drenando (${servico?.emCurso() ?? 0} chamada(s) em curso; até ${cfg.drenarMaxS} s)`);
+    // Recusa chamadas novas e espera as em curso; o que sobrar vira "encerrada falha" na API.
+    if (servico) await drenarEsair({ servico, tetoMs: cfg.drenarMaxS * 1000, log }).catch(() => {});
     process.exit(0);
   });
 }
