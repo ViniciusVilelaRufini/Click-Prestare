@@ -190,7 +190,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       next: () => {
         this.checkingIn.set(false);
         this.fecharValidador();
-        this.load();
+        this.load(true);
       },
       error: (err) => {
         this.validationError.set(err?.error?.message || `Erro ao registrar ${isSaida ? 'saída' : 'entrada'}.`);
@@ -307,7 +307,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
         next: () => {
           this.liberandoVisitante.set(false);
           this.sucessoLiberar.set(`Acesso de ${p.nome} liberado com sucesso!`);
-          this.load();
+          this.load(true);
           setTimeout(() => {
             this.fecharModalLiberar();
           }, 2000);
@@ -471,7 +471,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       next: () => {
         this.registrandoSaida.set(false);
         this.sucessoBaixa.set(`Saída de ${p.nome} registrada com sucesso!`);
-        this.load();
+        this.load(true);
         
         // Remove da lista local para atualização instantânea
         this.pessoasNoLocal.update(lista => lista.filter(x => x.id !== p.id));
@@ -630,14 +630,28 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   /** GET do painel no ar: timer de 4 s, volta da aba e carga inicial não empilham pedidos se a API demora. */
   private carregandoPainel = false;
 
-  private load() {
+  /** Ação (check-in/out, liberar) com o GET do timer no ar: a resposta em voo é anterior à ação, então roda de novo ao fim. */
+  private repetirPainel = false;
+
+  private load(aposAcao = false) {
     // Alertas do Guarita vêm na mesma consulta periódica do painel (sem canal novo).
     this.guaritaPortaria()?.atualizarAlertas();
-    if (this.carregandoPainel) return;
+    if (this.carregandoPainel) {
+      if (aposAcao) this.repetirPainel = true;
+      return;
+    }
     this.carregandoPainel = true;
+    const fim = () => {
+      this.carregandoPainel = false;
+      this.loading.set(false);
+      if (this.repetirPainel) {
+        this.repetirPainel = false;
+        this.load();
+      }
+    };
     this.api.get().subscribe({
-      next: (d) => { this.carregandoPainel = false; this.data.set(d); this.loading.set(false); },
-      error: () => { this.carregandoPainel = false; this.loading.set(false); },
+      next: (d) => { this.data.set(d); fim(); },
+      error: () => fim(),
     });
   }
 

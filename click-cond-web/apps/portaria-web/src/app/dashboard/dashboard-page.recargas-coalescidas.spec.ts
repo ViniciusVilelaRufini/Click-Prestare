@@ -73,4 +73,32 @@ describe('DashboardPageComponent — recargas coalescidas', () => {
     expect(visitantes.listarPessoas).toHaveBeenCalledTimes(2);
     tela.ngOnDestroy();
   });
+  const resumo = (v: number) => ({
+    visitantesAtivos: v, prestadoresAtivos: 0, ocorrenciasPendentes: 0, encomendasAguardando: 0,
+    comunicadosRecentes: 0, totalApartamentos: 0, totalMoradores: 0, ultimosEventos: [],
+  });
+
+  it('ação com o GET do timer no ar: roda de novo ao fim e o painel fica com o dado pós-ação', () => {
+    jest.useFakeTimers();
+    const tela = montar();
+    (tela as any).load(true); // check-in/out/liberar logo após o POST
+    expect(api.get).toHaveBeenCalledTimes(1);
+    dash[0].next(resumo(1)); // resposta anterior à ação
+    dash[0].complete();
+    expect(api.get).toHaveBeenCalledTimes(2);
+    dash[1].next(resumo(2));
+    dash[1].complete();
+    expect(tela.data()?.visitantesAtivos).toBe(2);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    tela.ngOnDestroy();
+  });
+
+  it('erro no GET em voo libera a flag: o próximo gatilho pede de novo', () => {
+    jest.useFakeTimers();
+    const tela = montar();
+    dash[0].error(new Error('falha'));
+    (tela as any).load(true);
+    expect(api.get).toHaveBeenCalledTimes(2);
+    tela.ngOnDestroy();
+  });
 });
