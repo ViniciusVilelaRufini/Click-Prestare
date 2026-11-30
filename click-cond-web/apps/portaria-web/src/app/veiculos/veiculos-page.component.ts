@@ -1,4 +1,5 @@
 import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { casaUnidade, normalizarPlaca } from '../shared/busca-unidade';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -65,8 +66,12 @@ export class VeiculosPageComponent implements OnInit {
     const q = this.busca().toLowerCase().trim();
     const lista = this.veiculos();
     if (!q) return lista;
+    const placa = normalizarPlaca(q);
     return lista.filter((v) =>
       v.placa.toLowerCase().includes(q) ||
+      // "ABC-123" acha "ABC123" (e vice-versa).
+      (placa.length > 0 && normalizarPlaca(v.placa).includes(placa)) ||
+      casaUnidade(q, v.morador?.bloco, v.morador?.apartamento) ||
       (v.marca_modelo ?? '').toLowerCase().includes(q) ||
       (v.morador?.nome ?? '').toLowerCase().includes(q) ||
       (v.morador?.apartamento ?? '').toLowerCase().includes(q),
@@ -517,12 +522,15 @@ export class VeiculosPageComponent implements OnInit {
   /** Veículos já carregados nesta tela, sem tag (a API recusa os que têm), filtrados pela busca. */
   private veiculosLocaisParaVincular(termo: string): VeiculoParaVincular[] {
     const q = termo.toLowerCase().trim();
+    const placa = normalizarPlaca(q);
     return this.veiculos()
       .filter((v) => !v.id_tag)
       .filter(
         (v) =>
           !q ||
           v.placa.toLowerCase().includes(q) ||
+          (placa.length > 0 && normalizarPlaca(v.placa).includes(placa)) ||
+          casaUnidade(q, v.morador?.bloco, v.morador?.apartamento) ||
           (v.morador?.nome ?? '').toLowerCase().includes(q) ||
           (v.morador?.apartamento ?? '').toLowerCase().includes(q),
       )

@@ -1,4 +1,5 @@
 import { ChangeDetectorRef, Component, DestroyRef, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
+import { casaUnidade } from '../shared/busca-unidade';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -217,7 +218,9 @@ export class EncomendasPageComponent implements OnInit {
         e.destinatario_apto?.toLowerCase().includes(text) ||
         (e.destinatario_bloco && e.destinatario_bloco.toLowerCase().includes(text)) ||
         (e.retirado_por && e.retirado_por.toLowerCase().includes(text)) ||
-        `#${e.id}`.includes(text)
+        `#${e.id}`.includes(text) ||
+        // "b 101", "b101" e "Bloco B 101": bloco + apartamento juntos.
+        casaUnidade(text, e.destinatario_bloco, e.destinatario_apto)
       );
     }
 

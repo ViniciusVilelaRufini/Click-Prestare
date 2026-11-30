@@ -1,4 +1,5 @@
 import { ChangeDetectorRef, Component, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
+import { casaUnidade } from '../shared/busca-unidade';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -268,7 +269,9 @@ export class MoradoresPageComponent implements OnInit {
       (m.email && m.email.toLowerCase().includes(q)) ||
       (m.telefone && m.telefone.toLowerCase().includes(q)) ||
       (m.apartamento && String(m.apartamento).toLowerCase().includes(q)) ||
-      (m.bloco && m.bloco.toLowerCase().includes(q))
+      (m.bloco && m.bloco.toLowerCase().includes(q)) ||
+      // "b 104", "b104" e "Bloco B 104": bloco + apartamento juntos.
+      casaUnidade(q, m.bloco, m.apartamento == null ? null : String(m.apartamento))
     );
   });
 

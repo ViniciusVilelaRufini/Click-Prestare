@@ -9,6 +9,7 @@ import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { WalletService } from '../wallet/wallet.service';
 import { revogarCredenciaisSemUnidade } from '../credenciais/credencial-morador-vigencia.util';
 
+import { casaUnidade } from '../common/busca-unidade.util';
 import { chaveUnidade, normalizarBloco, rotuloBloco } from '../common/rotulo-bloco.util';
 export interface CreateApartamentoDto {
   bloco?: string;
@@ -17,6 +18,9 @@ export interface CreateApartamentoDto {
   qtd_vagas?: number;
   id_condominio: number;
 }
+
+/** Tamanho máximo do termo de busca de unidades. */
+const BUSCA_MAX = 100;
 
 @Injectable()
 export class ApartamentosService {
@@ -62,38 +66,32 @@ export class ApartamentosService {
         { id: 5, bloco: 'B', apto: '102', fracao: '0.0150', id_condominio: Number(idCondominio), qtdMoradores: 5 },
       ];
 
-      if (search) {
-        const s = search.toLowerCase();
-        return mocks.filter((a) => a.apto.includes(s) || a.bloco.toLowerCase().includes(s));
-      }
+      if (search) return mocks.filter((a) => casaUnidade(search.slice(0, BUSCA_MAX), a.bloco, a.apto));
       return mocks;
     }
 
     const list = await this.prisma.apartamentos.findMany({
       where: {
         id_condominio: Number(idCondominio),
-        ...(search
-          ? {
-              OR: [
-                { apto: { contains: search } },
-                { bloco: { contains: search } },
-              ],
-            }
-          : {}),
       },
       include: {
         users: { select: { id_user: true } },
       },
     });
+    // A busca é feita aqui, e não com `contains` no banco: "b 104" é bloco B + apto 104 (nunca casaria
+    // como um texto só) e, em memória, "%" e "_" não viram curinga e devolvem tudo. São poucas centenas
+    // de unidades por condomínio.
+    const termo = String(search ?? '').slice(0, BUSCA_MAX).trim();
+    const achadas = termo ? list.filter((a) => casaUnidade(termo, a.bloco, a.apto)) : list.slice();
 
-    list.sort((a, b) => {
+    achadas.sort((a, b) => {
       if (a.bloco === b.bloco) {
         return (a.apto ?? '').localeCompare(b.apto ?? '', 'pt', { numeric: true });
       }
       return (a.bloco ?? '').localeCompare(b.bloco ?? '');
     });
 
-    return list.map((a) => ({
+    return achadas.map((a) => ({
       id: a.id,
       bloco: a.bloco,
       apto: a.apto,

@@ -133,7 +133,11 @@
     </div>
   } @else if (apartamentos().length === 0) {
     <div class="ps-panel ps-empty">
-      <p class="text-sm">Nenhum apartamento cadastrado</p>
+      @if (termoBuscado()) {
+        <p class="text-sm" data-teste="vazio-busca">Nenhum resultado para "{{ termoBuscado() }}"</p>
+      } @else {
+        <p class="text-sm">Nenhum apartamento cadastrado</p>
+      }
     </div>
   } @else if (viewMode() === 'grid') {
 

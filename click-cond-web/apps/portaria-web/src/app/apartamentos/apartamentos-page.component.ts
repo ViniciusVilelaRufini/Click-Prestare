@@ -58,6 +58,8 @@ export class ApartamentosPageComponent implements OnInit {
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly search = signal('');
+  /** Termo da última busca feita no servidor (a mensagem de vazio cita ele, não o que está sendo digitado). */
+  readonly termoBuscado = signal('');
   readonly viewMode = signal<'grid' | 'tabela'>('grid');
 
   /** Título do grupo de bloco: "Sem bloco" como está (o rótulo daria "Bloco Sem bloco"). */
@@ -142,6 +144,7 @@ export class ApartamentosPageComponent implements OnInit {
 
   carregar() {
     this.loading.set(true);
+    this.termoBuscado.set(this.search().trim());
     this.api.list(this.search() || undefined).subscribe({
       next: (data) => { this.apartamentos.set(data); this.loading.set(false); },
       error: (e) => { this.error.set(e?.message ?? 'Erro'); this.loading.set(false); },

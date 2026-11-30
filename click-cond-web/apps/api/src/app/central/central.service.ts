@@ -28,6 +28,7 @@ import type { DadosEntrada } from '../interfone/token-voz';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { esperadosHoje } from '../interfone/esperados-hoje';
 import type { EsperadoHoje } from '../interfone/esperados-hoje';
+import { casaUnidade } from '../common/busca-unidade.util';
 
 /** Operador logado (de `operadorDoToken`). */
 export interface OperadorCentral {
@@ -571,14 +572,10 @@ export class CentralService {
       select: { id: true, apto: true, bloco: true },
       take: UNIDADES_LIDAS_MAX,
     });
-    const termos = palavrasDaBusca(String(busca ?? '').slice(0, 60));
+    const termo = String(busca ?? '').slice(0, 60);
     const lista = aptos
       .map((a) => ({ a, bloco: normalizar(a.bloco).replace(/^bloco\s*/, ''), num: normalizar(a.apto).replace(/^apto\.?\s*/, '') }))
-      .filter(({ bloco, num }) => {
-        if (!termos.length) return true;
-        const palavras = [...bloco.split(' '), ...num.split(' ')].filter(Boolean);
-        return termos.every((t) => palavras.some((p) => p.startsWith(t)));
-      });
+      .filter(({ a }) => casaUnidade(termo, a.bloco, a.apto));
     const cmp = (x: string, y: string) => x.localeCompare(y, 'pt-BR', { numeric: true });
     lista.sort((x, y) => cmp(x.bloco, y.bloco) || cmp(x.num, y.num) || x.a.id - y.a.id);
     return lista.slice(0, UNIDADES_MAX).map(({ a }) => ({ id: a.id, rotulo: rotuloAptoBloco(a.apto, a.bloco) }));
@@ -637,12 +634,4 @@ function normalizar(v: string | null | undefined): string {
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
-}
-
-/** Palavras da busca do "Ligar", sem "bloco"/"apto" e sem pontuação. */
-function palavrasDaBusca(busca: string): string[] {
-  return normalizar(busca)
-    .replace(/[^a-z0-9 ]/g, ' ')
-    .split(' ')
-    .filter((p) => p && p !== 'bloco' && p !== 'apto' && p !== 'apt' && p !== 'ap');
 }
