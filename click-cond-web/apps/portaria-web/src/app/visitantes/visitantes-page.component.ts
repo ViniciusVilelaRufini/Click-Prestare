@@ -72,11 +72,41 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   constructor() {
     effect(() => {
       this.viewFilter();
-      this.search();
+      const termo = this.search();
       untracked(() => {
         this.pagina.set(1);
+        this.agendarBuscaServidor(termo);
       });
     });
+  }
+
+  /** Quantos dígitos o termo precisa ter para a busca ir ao servidor (a lista só mostra os 4 finais do CPF). */
+  private static readonly MIN_DIGITOS_BUSCA = 3;
+  private static readonly DEBOUNCE_BUSCA_MS = 300;
+  private buscaServidorTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Pessoas que o servidor achou para o termo digitado (por dígitos do documento); somam-se ao filtro local. */
+  readonly buscaServidor = signal<{ termo: string; pessoas: Pessoa[] }>({ termo: '', pessoas: [] });
+
+  private agendarBuscaServidor(termo: string) {
+    if (this.buscaServidorTimer) clearTimeout(this.buscaServidorTimer);
+    this.buscaServidorTimer = null;
+    const t = termo.trim();
+    const digitos = t.replace(/\D/g, '');
+    if (digitos.length < VisitantesPageComponent.MIN_DIGITOS_BUSCA) {
+      if (this.buscaServidor().pessoas.length) this.buscaServidor.set({ termo: '', pessoas: [] });
+      return;
+    }
+    this.buscaServidorTimer = setTimeout(() => {
+      this.buscaServidorTimer = null;
+      this.service.listarPessoas(t).subscribe({
+        // Resposta atrasada de um termo que o operador já trocou não vale.
+        next: (pessoas) => {
+          if (this.search().trim() === t) this.buscaServidor.set({ termo: t, pessoas });
+        },
+        // Sem o servidor, fica o filtro local (nome e 4 finais do documento).
+        error: () => undefined,
+      });
+    }, VisitantesPageComponent.DEBOUNCE_BUSCA_MS);
   }
 
   // Modo da página: 'visitante' (default) ou 'prestador' (mesma UI, filtrada por
@@ -569,8 +599,23 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
    * identidades, não visitas.
    */
   readonly pessoasFiltradas = computed(() => {
-    // Base já sem prestadores (eles aparecem na aba Prestadores).
+    // Base já sem prestadores (eles aparecem na aba Prestadores). Quem o servidor achou pelo
+    // documento e ainda não está na lista carregada entra junto (respeitando o modo da página).
     let list = this.visitantesPessoas();
+    const achadosServidor = this.buscaServidor();
+    const doServidor = new Set<number>();
+    if (achadosServidor.termo && achadosServidor.termo === this.search().trim()) {
+      const prestador = this.modo() === 'prestador';
+      const presentes = new Set(list.map((p) => this.chavePessoa(p)));
+      const extras: Pessoa[] = [];
+      for (const p of achadosServidor.pessoas) {
+        if (!!p.is_prestador !== prestador) continue;
+        const chave = this.chavePessoa(p);
+        doServidor.add(chave);
+        if (!presentes.has(chave)) extras.push(p);
+      }
+      if (extras.length) list = [...list, ...extras];
+    }
 
     // 1. Filtrar por status
     const f = this.viewFilter();
@@ -586,6 +631,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     if (tokens.length) {
       const digitosBusca = this.search().replace(/\D/g, '');
       list = list.filter((p) => {
+        if (doServidor.has(this.chavePessoa(p))) return true;
         const doc = (p.doc_identificacao ?? '').replace(/\D/g, '');
         if (digitosBusca.length >= 3 && digitosBusca.length === this.search().replace(/[\s.\-/]/g, '').length && doc.includes(digitosBusca)) {
           return true;
@@ -647,6 +693,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     this.stopAuthPolling();
+    if (this.buscaServidorTimer) clearTimeout(this.buscaServidorTimer);
     if (this.recargaTimer) clearInterval(this.recargaTimer);
     this.recargaTimer = null;
     this.tirarOuvintesRealtime?.();

@@ -255,3 +255,35 @@ describe('Exportação mascarada — mesma máscara da lista', () => {
     expect(texto).not.toContain('453');
   });
 });
+
+describe('Busca de morador por dígitos do documento (depois da máscara)', () => {
+  function prismaBusca() {
+    return {
+      isConnected: true,
+      ...semVinculoFora,
+      moradores: { findMany: jest.fn().mockResolvedValue([linha]) },
+      apartamentos_Users: { findMany: jest.fn().mockResolvedValue([]) },
+    } as any;
+  }
+
+  it("'453.466' procura pelos dígitos '453466' e pelo texto digitado", async () => {
+    const prisma = prismaBusca();
+    await novoServico(prisma).service.findAll(1, '453.466');
+    const or = JSON.stringify(prisma.moradores.findMany.mock.calls[0][0].where.OR);
+    expect(or).toContain('"documento":{"contains":"453466"}');
+    expect(or).toContain('"documento":{"contains":"453.466"}');
+  });
+
+  it("'453' procura no documento e a resposta continua mascarada", async () => {
+    const prisma = prismaBusca();
+    const [m] = await novoServico(prisma).service.findAll(1, '453');
+    expect(JSON.stringify(prisma.moradores.findMany.mock.calls[0][0].where.OR)).toContain('"documento":{"contains":"453"}');
+    expect(m.documento).toBe('***.***.*88-52');
+  });
+
+  it('a busca de morador formatado no banco acha por dígitos corridos (variante formatada)', async () => {
+    const prisma = prismaBusca();
+    await novoServico(prisma).service.findAll(1, '453466');
+    expect(JSON.stringify(prisma.moradores.findMany.mock.calls[0][0].where.OR)).toContain('"documento":{"contains":"453.466"}');
+  });
+});

@@ -79,3 +79,20 @@ export function erroVisita(dto: { doc_identificacao?: string | null; data_hora_i
 export function ehDocumentoMascarado(valor: unknown): boolean {
   return typeof valor === 'string' && valor.includes('*');
 }
+
+/** Mínimo de dígitos para a busca olhar o documento (menos que isso varreria o cadastro todo). */
+export const MIN_DIGITOS_BUSCA_DOCUMENTO = 3;
+
+/**
+ * Textos a procurar no campo de documento para um termo de busca. A lista sai
+ * mascarada, então o operador só acha pelo CPF no servidor: os dígitos do
+ * termo (sem ponto/traço) e, como o cadastro pode estar gravado com máscara,
+ * o mesmo prefixo formatado ("453466" → "453.466"). Vazio se o termo tem
+ * menos de 3 dígitos.
+ */
+export function termosBuscaDocumento(busca: string | null | undefined): string[] {
+  const d = somenteDigitos(busca);
+  if (d.length < MIN_DIGITOS_BUSCA_DOCUMENTO) return [];
+  const formatado = [d.slice(0, 3), d.slice(3, 6), d.slice(6, 9)].filter(Boolean).join('.') + (d.length > 9 ? `-${d.slice(9, 11)}` : '');
+  return [...new Set([d, formatado])];
+}

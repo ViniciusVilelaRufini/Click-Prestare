@@ -12,7 +12,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { randomInt } from 'crypto';
-import { ehDocumentoMascarado, erroDocumento, erroVisita } from '../common/documento.util';
+import { ehDocumentoMascarado, erroDocumento, erroVisita, termosBuscaDocumento } from '../common/documento.util';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { validarCodigoTag } from '../common/tag-codigo.util';
 import { assertTagNaoEmUso } from '../common/tag-em-uso.util';
@@ -1171,7 +1171,6 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     };
 
     if (pessoasMigrationEnabled(this.prisma)) {
-      const docClean = (search ?? '').replace(/\D/g, '').trim();
       const pessoasCadastradas = await this.prisma.pessoas.findMany({
         where: {
           id_condominio: Number(idCondominio),
@@ -1179,9 +1178,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
             ? {
                 OR: [
                   { nome: { contains: search } },
-                  ...(docClean.length >= 4
-                    ? [{ doc_identificacao: { contains: docClean } }]
-                    : []),
+                  // 3+ dígitos: a lista sai mascarada, então o CPF só se acha aqui.
+                  ...termosBuscaDocumento(search).map((t) => ({ doc_identificacao: { contains: t } })),
                 ],
               }
             : {}),
@@ -1555,6 +1553,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
               OR: [
                 { nome: { contains: search } },
                 { doc_identificacao: { contains: search } },
+                ...termosBuscaDocumento(search).map((t) => ({ doc_identificacao: { contains: t } })),
               ],
             }
           : {}),

@@ -19,7 +19,7 @@ import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { contaOrfaAutocriada, contaTemVinculoEmOutroCondominioValido, invalidarPosseDaConta } from '../common/adocao-conta.util';
 import { randomBytes } from 'crypto';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
-import { ehDocumentoMascarado } from '../common/documento.util';
+import { ehDocumentoMascarado, termosBuscaDocumento } from '../common/documento.util';
 import { calcularIdade, temTermoResponsavel, validarBiometria, validarMaioridade } from '../common/idade.util';
 
 import { chaveUnidade, normalizarBloco, rotuloBloco } from '../common/rotulo-bloco.util';
@@ -726,7 +726,8 @@ export class MoradoresService {
       return out.filter(
         (o) =>
           (o.nome ?? '').toLowerCase().includes(q) ||
-          (o.documento ?? '').toLowerCase().includes(q),
+          (o.documento ?? '').toLowerCase().includes(q) ||
+          termosBuscaDocumento(search).some((t) => (o.documento ?? '').includes(t)),
       );
     }
 
@@ -749,6 +750,8 @@ export class MoradoresService {
               OR: [
                 { nome: { contains: search } },
                 { documento: { contains: search } },
+                // Lista mascarada: o CPF só se acha aqui, pelos dígitos (3+) ou pelo prefixo formatado.
+                ...termosBuscaDocumento(search).map((t) => ({ documento: { contains: t } })),
                 { apartamento: { contains: search } },
                 { bloco: { contains: search } },
               ],

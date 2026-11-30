@@ -55,11 +55,40 @@ export class MoradoresPageComponent implements OnInit {
   constructor() {
     effect(() => {
       this.filtroTipo();
-      this.search();
+      const termo = this.search();
       untracked(() => {
         this.pagina.set(1);
+        this.agendarBuscaServidor(termo);
       });
     });
+  }
+
+  /** A lista vem com o CPF mascarado: a partir de 3 dígitos o termo é procurado no servidor. */
+  private static readonly MIN_DIGITOS_BUSCA = 3;
+  private static readonly DEBOUNCE_BUSCA_MS = 300;
+  private buscaServidorTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Moradores que o servidor achou para o termo (por dígitos do documento); somam-se ao filtro local. */
+  readonly buscaServidor = signal<{ termo: string; moradores: Morador[] }>({ termo: '', moradores: [] });
+
+  private agendarBuscaServidor(termo: string) {
+    if (this.buscaServidorTimer) clearTimeout(this.buscaServidorTimer);
+    this.buscaServidorTimer = null;
+    const t = termo.trim();
+    if (t.replace(/\D/g, '').length < MoradoresPageComponent.MIN_DIGITOS_BUSCA) {
+      if (this.buscaServidor().moradores.length) this.buscaServidor.set({ termo: '', moradores: [] });
+      return;
+    }
+    this.buscaServidorTimer = setTimeout(() => {
+      this.buscaServidorTimer = null;
+      this.api.list(t).subscribe({
+        // Resposta atrasada de um termo que o operador já trocou não vale.
+        next: (moradores) => {
+          if (this.search().trim() === t) this.buscaServidor.set({ termo: t, moradores });
+        },
+        // Sem o servidor, fica o filtro local (nome e 4 finais do documento).
+        error: () => undefined,
+      });
+    }, MoradoresPageComponent.DEBOUNCE_BUSCA_MS);
   }
 
   /**
@@ -216,9 +245,24 @@ export class MoradoresPageComponent implements OnInit {
   // Filtro combinado: tipo + busca textual (local, sem chamar API)
   readonly moradoresFiltrados = computed(() => {
     const q = this.search().toLowerCase().trim();
-    const list = this.moradoresPorTipo();
+    let list = this.moradoresPorTipo();
     if (!q) return list;
+    // Quem o servidor achou pelos dígitos do documento entra mesmo sem casar no filtro local
+    // (a lista só mostra os 4 finais do CPF), respeitando o chip de tipo.
+    const achados = this.buscaServidor();
+    const doServidor = new Set<number>();
+    if (achados.termo && achados.termo === this.search().trim()) {
+      const t = this.filtroTipo();
+      for (const m of achados.moradores) {
+        if (t === FILTRO_SEM_NASCIMENTO ? m.data_nascimento : t && this.normalizeTipo(m.tipo) !== t) continue;
+        doServidor.add(m.id);
+      }
+      const presentes = new Set(list.map((m) => m.id));
+      const extras = achados.moradores.filter((m) => doServidor.has(m.id) && !presentes.has(m.id));
+      if (extras.length) list = [...list, ...extras];
+    }
     return list.filter(m =>
+      doServidor.has(m.id) ||
       m.nome.toLowerCase().includes(q) ||
       (m.documento && m.documento.toLowerCase().includes(q)) ||
       (m.email && m.email.toLowerCase().includes(q)) ||
