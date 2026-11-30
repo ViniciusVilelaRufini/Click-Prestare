@@ -25,7 +25,7 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
 import { iaAtende } from './ia-portao';
-import { nomeProprio } from './nome-falado';
+import { nomeProprio, nomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { ehFotoDeRosto } from './foto-rosto';
 import type { StatusRosto } from './cacador-rosto';
@@ -500,6 +500,8 @@ export class InterfoneAcoesService {
     if (c.atendida_por_tipo !== quem.papel || c.atendida_por_id !== quem.uid) {
       return { ok: false, motivo: 'atendida_por_outro' };
     }
+    // Revisão I3: quem atendeu vai abrir — a caça do rosto para antes de o portão entrar na fila.
+    this.pararCacaDoRosto(c.id);
     if (!temPortao(c)) return { ok: false, motivo: 'sem_portao' };
     if (!this.facial) return { ok: false, motivo: 'indisponivel' };
     const agoraMs = this.agora();
@@ -655,6 +657,9 @@ export class InterfoneAcoesService {
     await this.assertModulo(c.id_condominio);
     if (c.estado !== 'atendida') return falha('chamada_nao_atendida');
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== quem.uid) return falha('atendida_por_outro');
+    // Revisão I3: o morador deslizou — a caça do rosto para antes do cadastro e da abertura (a foto que
+    // ainda faltar é tirada uma vez abaixo, sem disputar a câmera com a caça).
+    this.pararCacaDoRosto(c.id);
     const entrega = corpo.tipo === 'entrega';
     if (c.tipo !== 'facial_unidade' || c.ia_iniciada_em || !iaAtende(c) || !temPortao(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
       return falha('cadastro_indisponivel');
@@ -683,9 +688,12 @@ export class InterfoneAcoesService {
         (!!ouvido?.nome && textoSimples(ouvido.nome) === textoSimples(nome)) || (!!cadastroOuvido?.nome && textoSimples(cadastroOuvido.nome) === textoSimples(nome));
       // Revisão I2: com o consentimento, o rosto precisa da foto conferida (interfone/rosto/). Se a da
       // chamada é só o snapshot do começo, tira a do rosto agora; sem ela, cadastra sem rosto.
+      // Revisão I2 (2ª rodada): o cadastro achado pelo CPF ouvido (usado) que JÁ tem foto, com o nome
+      // completo batendo, consente com a foto que tem (a que o app mostrou) — sem recorte novo.
+      const fotoDoCadastro = !!cpf && !!cadastroOuvido?.foto && nomesBatem(cadastroOuvido.nome, nome);
       let consentimentoRosto = corpo.consentimento_rosto === true;
       let semFoto = false;
-      if (consentimentoRosto && !ehFotoDeRosto(c.foto, this.storage)) {
+      if (consentimentoRosto && !fotoDoCadastro && !ehFotoDeRosto(c.foto, this.storage)) {
         const foto = this.fotos ? await this.fotos.fotoDoRosto(c.id) : null;
         if (!foto?.ok) {
           consentimentoRosto = false;
@@ -772,6 +780,15 @@ export class InterfoneAcoesService {
     return ab.ok ? { ok: true, aberto: true } : { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
   }
 
+  /** Para a caça do rosto da chamada (revisão I3). Nunca lança. */
+  private pararCacaDoRosto(id: number): void {
+    try {
+      this.fotos?.pararCacaDoRosto(id);
+    } catch {
+      /* a caça é só um extra */
+    }
+  }
+
   /**
    * "Tirar foto agora" (30/11): o morador que atendeu pede a foto do rosto já (InterfoneFotoService
    * .tirarFotoAgora: espera curta entre toques, teto por chamada, nunca sobrepõe a caça). Mesmo escopo
@@ -820,6 +837,8 @@ export class InterfoneAcoesService {
       // Rodada de correções: o cadastro achado com foto manda a foto DELE (a do morador nunca troca a
       // foto de uma Pessoa reaproveitada: é ela que vai ao facial); sem foto, a aprovada da chamada.
       if (p?.foto) fotoRosto = p.foto;
+      // Revisão I3: com a foto (ou o rosto) do cadastro achado, a caça do rosto não tem o que procurar.
+      if (p && (p.foto || p.temRosto)) this.pararCacaDoRosto(c.id);
     }
     const fotoRostoUrl = await this.assinar(fotoRosto);
     const rostoStatus: StatusRosto = fotoRostoUrl ? 'encontrado' : this.fotos?.statusDoRosto(c.id) === 'procurando' ? 'procurando' : 'sem_rosto';

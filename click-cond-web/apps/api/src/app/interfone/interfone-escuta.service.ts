@@ -121,8 +121,9 @@ export class InterfoneEscutaService {
     const c = await this.chamada(id);
     if (!escutaPermitida(c)) return { ok: false, motivo: 'fora_do_escopo' };
     this.fins.delete(id);
-    this.fotos?.iniciarCacaDoRosto(id);
     if (doMorador(c)) {
+      // Revisão I3: a caça do rosto só nas chamadas atendidas pelo morador (o porteiro tem o "Foto").
+      this.fotos?.iniciarCacaDoRosto(id);
       this.varrerMoradores();
       this.moradores.set(id, { uid: Number(c.atendida_por_id), ...escutaVazia('ouvindo'), desde: this.agora(), expira: null });
       return { ok: true };

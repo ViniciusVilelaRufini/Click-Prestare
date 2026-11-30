@@ -383,12 +383,13 @@ describe('InterfoneEscutaService — caça do rosto enquanto a escuta está liga
     return { s, fotos, atual };
   }
 
-  it('inicio do porteiro e do morador começa a caça; fora do escopo não', async () => {
-    for (const c of [base(), doMorador()]) {
-      const m = comFotos(c);
-      await m.s.inicio(9);
-      expect(m.fotos.iniciarCacaDoRosto).toHaveBeenCalledWith(9);
-    }
+  it('inicio do morador começa a caça; do porteiro (revisão I3) e fora do escopo não', async () => {
+    const m = comFotos(doMorador());
+    await m.s.inicio(9);
+    expect(m.fotos.iniciarCacaDoRosto).toHaveBeenCalledWith(9);
+    const porteiro = comFotos(base());
+    await expect(porteiro.s.inicio(9)).resolves.toEqual({ ok: true });
+    expect(porteiro.fotos.iniciarCacaDoRosto).not.toHaveBeenCalled();
     const fora = comFotos({ ...base(), id_condominio: 2 });
     await fora.s.inicio(9);
     expect(fora.fotos.iniciarCacaDoRosto).not.toHaveBeenCalled();

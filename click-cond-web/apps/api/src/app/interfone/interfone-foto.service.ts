@@ -147,7 +147,7 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   // ─────────────────────────────────────────── caça do rosto e botão (30/11)
 
   /**
-   * A escuta ligou na chamada (morador ou porteiro que atendeu o facial): tenta a foto do rosto em
+   * A escuta ligou na chamada atendida pelo morador (revisão I3: só ele): tenta a foto do rosto em
    * segundo plano até achar (cacador-rosto.ts). Nunca lança.
    */
   iniciarCacaDoRosto(idChamada: number): void {

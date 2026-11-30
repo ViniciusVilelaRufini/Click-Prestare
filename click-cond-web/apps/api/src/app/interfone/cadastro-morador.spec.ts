@@ -342,6 +342,95 @@ describe('cadastrarEAbrirPeloMorador — rosto: tira a foto conferida quando a d
   });
 });
 
+describe('revisão I2: cadastro achado pelo CPF ouvido, com foto e o nome batendo, consente com a foto que já tem', () => {
+  const SNAPSHOT = 'https://arquivos.exemplo/interfone/70-snapshot.jpg';
+  const COM_FOTO = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE, bloqueado: 0 };
+  const fotosFalsas = () => ({ fotoDoRosto: jest.fn(async () => ({ ok: false, motivo: 'sem_rosto' })), pararCacaDoRosto: jest.fn() });
+
+  it('só o snapshot na chamada: não tira foto agora; consentimento gravado e o rosto vai ao facial com a foto do cadastro ("enviado")', async () => {
+    const fotos = fotosFalsas();
+    const m = montar({ pessoas: [COM_FOTO], chamada: { foto: SNAPSHOT }, fotos });
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(r).toMatchObject({ ok: true, aberto: true, rosto: 'enviado' });
+    expect(fotos.fotoDoRosto).not.toHaveBeenCalled();
+    expect(m.tabelas['consentimentos_Terceiros']).toEqual([expect.objectContaining({ id_pessoa: 50 })]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+  });
+
+  it('cadastro sem foto, outro primeiro nome ou sem usar o CPF ouvido: continua tentando o recorte da chamada', async () => {
+    const casos: Array<[any, Record<string, unknown>]> = [
+      [{ ...COM_FOTO, foto_pessoa: null }, {}],
+      [{ ...COM_FOTO, nome: 'Érica Costa Vilela' }, { nome: 'Ana Costa Vilela' }],
+      [COM_FOTO, { usar_cpf_ouvido: false }],
+    ];
+    for (const [pessoa, corpo] of casos) {
+      const fotos = fotosFalsas();
+      const m = montar({ pessoas: [pessoa], chamada: { foto: SNAPSHOT }, fotos });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, ...corpo });
+      expect(fotos.fotoDoRosto).toHaveBeenCalledWith(70);
+      expect(r).toMatchObject({ ok: true, rosto: 'sem_foto' });
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe('revisão I3: a caça do rosto para antes de abrir e não corre à toa', () => {
+  const COM_FOTO = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE, bloqueado: 0 };
+  const fotosFalsas = () => ({
+    fotoDoRosto: jest.fn(async () => ({ ok: true })),
+    pararCacaDoRosto: jest.fn(),
+    statusDoRosto: jest.fn(() => 'procurando'),
+  });
+
+  it('abrir: para a caça antes de acionar o portão', async () => {
+    const fotos = fotosFalsas();
+    const m = montar({ fotos });
+    await expect(m.acoes.abrir(70, MORADOR)).resolves.toEqual({ ok: true });
+    expect(fotos.pararCacaDoRosto).toHaveBeenCalledWith(70);
+    expect(fotos.pararCacaDoRosto.mock.invocationCallOrder[0]).toBeLessThan(m.portao.abrirDispositivoInterno.mock.invocationCallOrder[0]);
+  });
+
+  it('abrir de quem não atendeu: a caça continua', async () => {
+    const fotos = fotosFalsas();
+    const m = montar({ fotos });
+    await expect(m.acoes.abrir(70, { papel: 'morador', uid: 8, nome: 'Bruno Lima' })).resolves.toEqual({ ok: false, motivo: 'atendida_por_outro' });
+    expect(fotos.pararCacaDoRosto).not.toHaveBeenCalled();
+  });
+
+  it('cadastrar-e-abrir (visita e entrega): para a caça antes de tirar a foto e de abrir', async () => {
+    const fotos = fotosFalsas();
+    const m = montar({ chamada: { foto: 'https://arquivos.exemplo/interfone/70-snapshot.jpg' }, fotos });
+    await ouviu(m);
+    await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toMatchObject({ ok: true });
+    expect(fotos.pararCacaDoRosto).toHaveBeenCalledWith(70);
+    expect(fotos.pararCacaDoRosto.mock.invocationCallOrder[0]).toBeLessThan(fotos.fotoDoRosto.mock.invocationCallOrder[0]);
+    expect(fotos.pararCacaDoRosto.mock.invocationCallOrder[0]).toBeLessThan(m.portao.abrirDispositivoInterno.mock.invocationCallOrder[0]);
+
+    const entrega = fotosFalsas();
+    const e = montar({ fotos: entrega });
+    await ouviu(e, 'oi, entrega do ifood');
+    await expect(e.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { nome: '', usar_cpf_ouvido: false, consentimento_rosto: false, tipo: 'entrega' })).resolves.toMatchObject({ ok: true });
+    expect(entrega.pararCacaDoRosto).toHaveBeenCalledWith(70);
+  });
+
+  it('estado do app: cadastro achado pelo CPF ouvido com foto para a caça; sem foto, ela continua', async () => {
+    const fotos = fotosFalsas();
+    const m = montar({ pessoas: [COM_FOTO], fotos });
+    await ouviu(m);
+    await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { rosto_status: 'encontrado' } });
+    expect(fotos.pararCacaDoRosto).toHaveBeenCalledWith(70);
+
+    const semFoto = fotosFalsas();
+    const s = montar({ pessoas: [{ ...COM_FOTO, foto_pessoa: null }], fotos: semFoto });
+    await ouviu(s);
+    await s.acoes.estadoParaApp(70, 7);
+    expect(semFoto.pararCacaDoRosto).not.toHaveBeenCalled();
+  });
+});
+
 describe('cadastrarEAbrirPeloMorador — CPF ouvido conferido com o que o app mostrou (revisões M3/M6)', () => {
   it('cpf_mascarado igual ao CPF atual: cadastra com o CPF, sem cpf_descartado', async () => {
     const m = montar();
