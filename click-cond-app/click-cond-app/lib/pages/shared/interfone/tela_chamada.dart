@@ -64,6 +64,32 @@ String mensagemDoAbrir(String? motivo) {
   }
 }
 
+/// Texto da recusa do "abrir e cadastrar" (visitante ouvido pela IA). Os
+/// motivos da chamada são os mesmos do abrir; desconhecido vira genérico.
+String mensagemDoCadastro(String? motivo) {
+  switch (motivo) {
+    case 'pessoa_bloqueada':
+      return 'Visitante bloqueado no condomínio. O portão não foi aberto.';
+    case 'nome_obrigatorio':
+      return 'Informe o nome do visitante.';
+    case 'cadastro_em_andamento':
+      return 'Cadastro em andamento. Aguarde alguns segundos.';
+    case 'cadastro_indisponivel':
+      return 'Cadastro indisponível agora. Deslize de novo para só abrir o portão.';
+    case 'chamada_nao_encontrada':
+    case 'chamada_expirada':
+    case 'chamada_nao_atendida':
+    case 'atendida_por_outro':
+    case 'sem_portao':
+    case 'aguarde':
+    case 'modulo_desligado':
+    case 'sem conexão':
+      return mensagemDoAbrir(motivo);
+    default:
+      return 'Não foi possível cadastrar o visitante.';
+  }
+}
+
 Future<bool> _pedirMicrofonePadrao() async {
   try {
     return (await Permission.microphone.request()).isGranted;
@@ -119,6 +145,10 @@ class TelaChamada extends StatefulWidget {
   /// Quanto a tela espera com a mensagem final antes de fechar.
   final Duration esperaAoFechar;
 
+  /// De quanto em quanto tempo a chamada do facial em conversa relê o estado
+  /// (escuta da IA e visitante ouvido).
+  final Duration intervaloEstado;
+
   /// Fecha a tela. Desenhada acima do Navigator ([PainelChamada]), é quem a
   /// tirou de lá; sem ele, a tela é uma rota e sai com `maybePop`.
   final VoidCallback? aoFechar;
@@ -140,6 +170,7 @@ class TelaChamada extends StatefulWidget {
     this.sincronizarMudo = _sincronizarMudoPadrao,
     this.prepararSessao = ensureStorageReady,
     this.esperaAoFechar = const Duration(seconds: 2),
+    this.intervaloEstado = const Duration(seconds: 3),
     this.aoFechar,
   });
 
@@ -164,6 +195,20 @@ class TelaChamadaState extends State<TelaChamada> {
   bool _altoFalante = false;
   bool _abrindo = false;
   bool _portaoAberto = false;
+
+  /// Releitura do estado durante a conversa (só chamada do facial).
+  Timer? _consultaEstado;
+  bool _consultando = false;
+
+  /// Visitante ouvido pela IA: nome conferido pelo morador e consentimento.
+  final TextEditingController _nomeVisitante = TextEditingController();
+  bool _nomeEditado = false;
+  bool _consentimentoRosto = false;
+
+  /// Já cadastrou nesta chamada, ou a API disse que o cadastro não está
+  /// disponível: o deslizar volta a só abrir.
+  bool _cadastrado = false;
+  bool _cadastroIndisponivel = false;
 
   /// Vídeo preenchendo a área (cover) ou a imagem inteira (contain).
   bool _preencher = true;
@@ -260,7 +305,33 @@ class TelaChamadaState extends State<TelaChamada> {
   Future<void> _carregarEstado() async {
     final e = await InterfoneApi.estado(widget.id);
     if (!mounted || e == null) return;
-    setState(() => _estado = e);
+    setState(() {
+      _estado = e;
+      // O que o morador digitou nunca é trocado pela sugestão.
+      final nome = e.sugestao?.nome;
+      if (nome != null && !_nomeEditado && _nomeVisitante.text != nome) _nomeVisitante.text = nome;
+    });
+    if (e.escuta == 'encerrada' || e.estado == 'encerrada') _pararConsulta();
+  }
+
+  /// Em conversa, a chamada do facial relê o estado a cada [intervaloEstado]
+  /// (a IA vai ouvindo o nome e o CPF). Uma consulta por vez.
+  void _iniciarConsulta() {
+    _consultaEstado?.cancel();
+    _consultaEstado = Timer.periodic(widget.intervaloEstado, (_) {
+      if (!mounted || _saindo || (_tipo.isNotEmpty && !_ehDoFacial)) {
+        _pararConsulta();
+        return;
+      }
+      if (_consultando) return;
+      _consultando = true;
+      unawaited(_carregarEstado().whenComplete(() => _consultando = false));
+    });
+  }
+
+  void _pararConsulta() {
+    _consultaEstado?.cancel();
+    _consultaEstado = null;
   }
 
   void _aoMudarVideo() {
@@ -279,6 +350,8 @@ class TelaChamadaState extends State<TelaChamada> {
       });
       unawaited(widget.marcarConectada(_uuid).catchError((Object _) {}));
       setState(() => _fase = fase);
+      // Tipo ainda desconhecido (estado não chegou): consulta e decide depois.
+      if (_ehDoFacial || _tipo.isEmpty) _iniciarConsulta();
       // Chamada com vídeo: o morador olha a tela, então o som sai no
       // alto-falante (ele pode desligar).
       if (_ehDoFacial && !_altoFalante) _alternarAltoFalante();
@@ -306,6 +379,7 @@ class TelaChamadaState extends State<TelaChamada> {
     _saindo = true;
     _devolverReserva();
     _relogio?.cancel();
+    _pararConsulta();
     _sessao?.encerrar();
     if (!mounted) return;
     setState(() {
@@ -328,6 +402,7 @@ class TelaChamadaState extends State<TelaChamada> {
 
   void _encerrarAgora() {
     _saindo = true;
+    _pararConsulta();
     _devolverReserva();
     _sessao?.encerrar();
     _fechar();
@@ -349,6 +424,56 @@ class TelaChamadaState extends State<TelaChamada> {
     });
   }
 
+  /// Com o visitante ouvido pela IA na tela, o deslizar abre e cadastra.
+  bool get _modoCadastro =>
+      _ehDoFacial && !_cadastrado && !_cadastroIndisponivel && _estado?.sugestao?.nome != null;
+
+  void _aoDeslizar() => _modoCadastro ? _cadastrarEAbrir() : _abrirPortao();
+
+  Future<void> _cadastrarEAbrir() async {
+    if (_abrindo) return;
+    final sugestao = _estado?.sugestao;
+    if (sugestao == null) return;
+    final nome = _nomeVisitante.text.trim();
+    FocusManager.instance.primaryFocus?.unfocus();
+    if (nome.isEmpty) {
+      setState(() {
+        _portaoAberto = false;
+        _mensagem = mensagemDoCadastro('nome_obrigatorio');
+      });
+      return;
+    }
+    setState(() {
+      _abrindo = true;
+      _mensagem = null;
+      _portaoAberto = false;
+    });
+    final r = await InterfoneApi.cadastrarEAbrir(
+      widget.id,
+      nome: nome,
+      usarCpfOuvido: sugestao.temCpf,
+      consentimentoRosto: _consentimentoRosto,
+    );
+    if (!mounted) return;
+    setState(() {
+      _abrindo = false;
+      _portaoAberto = r.aberto;
+      if (r.ok) _cadastrado = true;
+      if (r.motivo == 'cadastro_indisponivel') _cadastroIndisponivel = true;
+      _mensagem = _textoDoCadastro(r, nome);
+    });
+  }
+
+  String _textoDoCadastro(ResultadoCadastroEAbrir r, String nome) {
+    if (r.ok && r.aberto) {
+      final pin = r.pin;
+      return 'Portão aberto · $nome cadastrado(a)${pin == null ? '' : ' · PIN $pin'}';
+    }
+    if (r.ok) return '$nome cadastrado(a), mas o portão não abriu: ${mensagemDoAbrir(r.motivoAbrir)}';
+    if (r.aberto) return 'Portão aberto · ${mensagemDoCadastro(r.motivo)}';
+    return mensagemDoCadastro(r.motivo);
+  }
+
   void _alternarMudo() => _aplicarMudo(!_mudo, avisarSistema: true);
 
   void _aplicarMudo(bool mudo, {required bool avisarSistema}) {
@@ -368,6 +493,8 @@ class TelaChamadaState extends State<TelaChamada> {
     _desmontada = true;
     _devolverReserva();
     _relogio?.cancel();
+    _pararConsulta();
+    _nomeVisitante.dispose();
     unawaited(_escuta?.cancel());
     _sessao?.temVideo.removeListener(_aoMudarVideo);
     _sessao?.encerrar();
@@ -432,6 +559,8 @@ class TelaChamadaState extends State<TelaChamada> {
     final emChamada = _fase == 'em_chamada';
     final encerrada = _fase == 'encerrada';
     final visitante = textoDoVisitante(_visitanteNome, _visitanteMotivo);
+    final escuta = _ehDoFacial ? _estado?.escuta : null;
+    final sugestao = _modoCadastro ? _estado?.sugestao : null;
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _sessao?.encerrar();
@@ -443,12 +572,13 @@ class TelaChamadaState extends State<TelaChamada> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // Vídeo na largura toda, ~60% da altura. Altura própria: em
-                // tela baixa (ou fonte grande) o resto rola e o Encerrar nunca
-                // fica fora do alcance.
+                // Vídeo na largura toda, ~60% da altura (~40% com o visitante
+                // ouvido pela IA, para o bloco caber). Altura própria: em tela
+                // baixa (ou fonte grande) o resto rola e o Encerrar nunca fica
+                // fora do alcance.
                 SizedBox(
                   key: const Key('interfone-video'),
-                  height: (limites.maxHeight * 0.6).clamp(160.0, 900.0),
+                  height: (limites.maxHeight * (sugestao == null ? 0.6 : 0.4)).clamp(160.0, 900.0),
                   child: _areaDoVideo(context),
                 ),
                 SafeArea(
@@ -458,7 +588,11 @@ class TelaChamadaState extends State<TelaChamada> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        if (visitante != null) ...[
+                        if (escuta != null) ...[
+                          Align(alignment: Alignment.centerLeft, child: SeloEscuta(estado: escuta)),
+                          AppSpacing.gapMd,
+                        ],
+                        if (sugestao == null && visitante != null) ...[
                           FaixaVisitante(nome: _visitanteNome!, motivo: _visitanteMotivo),
                           AppSpacing.gapXl,
                         ],
@@ -496,12 +630,26 @@ class TelaChamadaState extends State<TelaChamada> {
                             ),
                           ],
                         ),
+                        // Visitante ouvido pela IA logo acima do deslizar que o
+                        // cadastra; os botões da ligação ficam no alto, ao alcance.
+                        if (sugestao != null) ...[
+                          AppSpacing.gapXl,
+                          BlocoVisitanteOuvido(
+                            sugestao: sugestao,
+                            nome: _nomeVisitante,
+                            aoEditarNome: () => _nomeEditado = true,
+                            consentimentoRosto: _consentimentoRosto,
+                            aoMudarConsentimento: (v) => setState(() => _consentimentoRosto = v),
+                            habilitado: !encerrada && !_abrindo,
+                          ),
+                        ],
                         if (_ehDoFacial) ...[
                           AppSpacing.gapXl,
                           DeslizarParaAbrir(
                             habilitado: emChamada,
                             carregando: _abrindo,
-                            aoConfirmar: _abrirPortao,
+                            cadastrar: sugestao != null,
+                            aoConfirmar: _aoDeslizar,
                           ),
                         ],
                         if (_mensagem != null) ...[
