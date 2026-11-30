@@ -71,8 +71,10 @@ String mensagemDoAbrir(String? motivo) {
 /// motivos da chamada são os mesmos do abrir; desconhecido vira genérico.
 String mensagemDoCadastro(String? motivo) {
   switch (motivo) {
+    // R-cpf3 (30/11): nunca diz "bloqueado" ao morador.
     case 'pessoa_bloqueada':
-      return 'Visitante bloqueado no condomínio. O portão não foi aberto.';
+    case 'nao_permitido':
+      return 'Não é possível liberar esta pessoa pelo app.';
     case 'nome_obrigatorio':
       return 'Informe o nome do visitante.';
     case 'cadastro_em_andamento':
@@ -238,6 +240,10 @@ class TelaChamadaState extends State<TelaChamada> {
   /// O morador tocou "Não é entrega": nesta chamada a sugestão é visita.
   bool _naoEhEntrega = false;
 
+  /// R-entrega: o morador respondeu "Sim, esperava" — só então o deslizar abre
+  /// para a entrega.
+  bool _esperavaEntrega = false;
+
   /// Já cadastrou nesta chamada, ou a API disse que o cadastro não está
   /// disponível: o deslizar volta a só abrir.
   bool _cadastrado = false;
@@ -246,7 +252,8 @@ class TelaChamadaState extends State<TelaChamada> {
   /// O morador tocou "Só abrir, sem cadastrar": nesta chamada o deslizar só abre.
   bool _soAbrir = false;
 
-  /// A API respondeu `pessoa_bloqueada`: não oferece o "Só abrir, sem cadastrar".
+  /// A API recusou liberar a pessoa (`nao_permitido`, ou `pessoa_bloqueada` da
+  /// API antiga): não oferece o "Só abrir, sem cadastrar".
   bool _bloqueadoPelaApi = false;
 
   /// Leituras seguidas, em conversa, sem escuta: com 2, a consulta para.
@@ -522,9 +529,8 @@ class TelaChamadaState extends State<TelaChamada> {
   bool get _modoEntrega => _sugestaoAtiva && _ehEntrega;
 
   /// "Só abrir, sem cadastrar": com o visitante ouvido na tela, menos quando
-  /// ele está bloqueado (no cadastro achado ou na resposta da API).
-  bool get _ofereceSoAbrir =>
-      _modoCadastro && !_bloqueadoPelaApi && _estado?.sugestao?.cadastro?.bloqueado != true;
+  /// a API recusou liberar a pessoa.
+  bool get _ofereceSoAbrir => _modoCadastro && !_bloqueadoPelaApi;
 
   void _escolherSoAbrir() {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -536,7 +542,7 @@ class TelaChamadaState extends State<TelaChamada> {
 
   /// Recusas do cadastro que NÃO tiram o cadastro da chamada: as demais
   /// (inclusive rede, 500 e motivo novo) fazem o próximo deslizar só abrir.
-  static const _recusasQueMantemOCadastro = {'pessoa_bloqueada', 'nome_obrigatorio', 'cadastro_em_andamento'};
+  static const _recusasQueMantemOCadastro = {'pessoa_bloqueada', 'nao_permitido', 'nome_obrigatorio', 'cadastro_em_andamento'};
 
   void _aoDeslizar() {
     if (_modoEntrega) {
@@ -675,7 +681,7 @@ class TelaChamadaState extends State<TelaChamada> {
         final vale = textoDaValidade(validade: validade, validadeAte: r.validadeAte, semData: r.validadeSemFim);
         _resumoDoPin = 'Visitante ${nomeDoCadastro == null ? 'cadastrado' : 'liberado'} · PIN $pin · vale $vale';
       }
-      if (!r.ok && r.motivo == 'pessoa_bloqueada') _bloqueadoPelaApi = true;
+      if (!r.ok && (r.motivo == 'pessoa_bloqueada' || r.motivo == 'nao_permitido')) _bloqueadoPelaApi = true;
       if (!r.ok && !_recusasQueMantemOCadastro.contains(r.motivo)) _cadastroIndisponivel = true;
       _mensagem = _textoDoCadastro(
         r,
@@ -809,9 +815,7 @@ class TelaChamadaState extends State<TelaChamada> {
     final sugestao = _sugestaoAtiva ? _estado?.sugestao : null;
     final entrega = sugestao != null && _modoEntrega;
     final nomeDoCadastro = sugestao == null || entrega ? null : nomeDoCadastroAchado(sugestao);
-    // Cadastro bloqueado: texto neutro no deslizar (a API recusa de todo jeito).
-    final bloqueado = sugestao?.cadastro?.bloqueado == true;
-    final liberar = nomeDoCadastro == null || bloqueado ? null : primeiroNome(nomeDoCadastro);
+    final liberar = nomeDoCadastro == null ? null : primeiroNome(nomeDoCadastro);
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _sessao?.encerrar();
@@ -888,6 +892,13 @@ class TelaChamadaState extends State<TelaChamada> {
                           if (entrega)
                             BlocoEntregaOuvida(
                               sugestao: sugestao,
+                              esperavaConfirmado: _esperavaEntrega,
+                              aoConfirmarEsperava: emChamada && !_abrindo
+                                  ? () => setState(() {
+                                        _esperavaEntrega = true;
+                                        _mensagem = null;
+                                      })
+                                  : null,
                               aoNaoEhEntrega: emChamada && !_abrindo
                                   ? () => setState(() {
                                         _naoEhEntrega = true;
@@ -912,7 +923,8 @@ class TelaChamadaState extends State<TelaChamada> {
                         if (_ehDoFacial) ...[
                           AppSpacing.gapXl,
                           DeslizarParaAbrir(
-                            habilitado: emChamada,
+                            // R-entrega: o deslizar de entrega só depois do "Sim, esperava".
+                            habilitado: emChamada && (!entrega || _esperavaEntrega),
                             carregando: _abrindo,
                             // Visita que já vale: o deslizar só abre (a API usa a visita).
                             cadastrar: sugestao != null && !entrega && visitaVigenteDoCadastro(sugestao) == null,

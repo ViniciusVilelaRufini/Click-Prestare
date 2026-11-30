@@ -18,34 +18,36 @@ export interface SugestoesFala {
 const SEPARADORES_CPF = new Set(['ponto', 'traco', 'hifen', 'barra']);
 
 /**
- * CPF dito: percorre os tokens (algarismos, grupos de algarismos, dígitos por extenso), junta as
- * sequências contínuas (pontuação não quebra; palavra que não é dígito quebra) e devolve a primeira
- * janela de 11 dígitos consecutivos com dígito verificador válido.
+ * As falas da janela que o serviço de voz manda: uma por linha (o voz novo junta os trechos finais com
+ * quebra de linha). Sem quebra (voz antigo), o texto todo é uma fala só.
+ */
+function falasDoTrecho(texto: string): string[] {
+  return String(texto ?? '').split(/\r?\n/).filter((f) => f.trim());
+}
+
+/**
+ * CPF dito: em cada fala, percorre os tokens (algarismos, grupos de algarismos, dígitos por extenso),
+ * junta as sequências contínuas (pontuação não quebra; palavra que não é dígito quebra) e devolve a
+ * primeira sequência de EXATAMENTE 11 dígitos com dígito verificador válido. Auditoria 30/11: nunca
+ * junta pedaços de falas diferentes (duas vozes, ruído) nem procura um CPF dentro de número maior.
  */
 export function cpfNaFala(texto: string): string | null {
-  const tokens = textoSimples(texto).split(' ').filter(Boolean);
-  const sequencias: string[] = [];
-  let atual = '';
-  const fechar = () => {
-    if (atual) sequencias.push(atual);
-    atual = '';
-  };
-  for (const t of tokens) {
-    if (/^\d+$/.test(t)) atual += t;
-    else if (DIGITO_FALADO[t] !== undefined) atual += DIGITO_FALADO[t];
-    else if (!SEPARADORES_CPF.has(t)) fechar();
-  }
-  fechar();
-  // Primeiro as sequências de exatamente 11 dígitos; só sem nenhuma, a janela deslizante (DDI, CPF
-  // repetido), e só em sequências de até 22 dígitos: número longo não é CPF.
-  for (const seq of sequencias) {
-    if (seq.length === 11 && cpfValido(seq)) return seq;
-  }
-  for (const seq of sequencias) {
-    if (seq.length <= 11 || seq.length > 22) continue;
-    for (let i = 0; i + 11 <= seq.length; i++) {
-      const janela = seq.slice(i, i + 11);
-      if (cpfValido(janela)) return janela;
+  for (const fala of falasDoTrecho(texto)) {
+    const tokens = textoSimples(fala).split(' ').filter(Boolean);
+    const sequencias: string[] = [];
+    let atual = '';
+    const fechar = () => {
+      if (atual) sequencias.push(atual);
+      atual = '';
+    };
+    for (const t of tokens) {
+      if (/^\d+$/.test(t)) atual += t;
+      else if (DIGITO_FALADO[t] !== undefined) atual += DIGITO_FALADO[t];
+      else if (!SEPARADORES_CPF.has(t)) fechar();
+    }
+    fechar();
+    for (const seq of sequencias) {
+      if (seq.length === 11 && cpfValido(seq)) return seq;
     }
   }
   return null;
@@ -61,10 +63,24 @@ const GATILHOS_NOME = [
 const PARADA_NOME = new Set(
   'e vim vou to tô estou quero preciso pra para do apartamento apto bloco meu minha cpf rg'.split(' '),
 );
+/**
+ * Auditoria 30/11: "sou <profissão>" ("sou pedreiro", "sou a diarista") não é nome. Sem acento, no
+ * masculino e no feminino.
+ */
+const PROFISSOES =
+  'pedreiro pedreira eletricista encanador encanadora pintor pintora jardineiro jardineira diarista faxineiro ' +
+  'faxineira empregada domestica baba cuidador cuidadora enfermeiro enfermeira medico medica motorista porteiro ' +
+  'porteira zelador zeladora mecanico mecanica marceneiro marceneira carpinteiro serralheiro vidraceiro gesseiro ' +
+  'azulejista instalador instaladora montador montadora dedetizador dedetizadora piscineiro corretor corretora ' +
+  'advogado advogada engenheiro engenheira arquiteto arquiteta professor professora personal fisioterapeuta ' +
+  'veterinario veterinaria carteiro carteira vendedor vendedora representante consultor consultora fiscal ' +
+  'vigilante seguranca policial bombeiro bombeira leiturista tecnico tecnica manicure cabeleireiro cabeleireira ' +
+  'massagista nutricionista psicologa psicologo dentista entregadores prestadores';
 const NAO_NOME = new Set(
   ('entregador entregadora prestador prestadora visita visitante eu morador moradora amigo amiga parente ' +
     'tecnico tecnica motoboy ifood uber correio correios um uma o a da de do das dos vizinho vizinha ' +
-    'funcionario funcionaria filho filha irmao irma novo nova').split(' '),
+    'funcionario funcionaria filho filha irmao irma novo nova ' +
+    PROFISSOES).split(' '),
 );
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
@@ -201,16 +217,43 @@ const EMPRESAS_ENTREGA: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bjadlog\b/, 'Jadlog'],
   [/\btotal express\b/, 'Total Express'],
 ];
-/** Palavras de entrega sem empresa ("vim entregar um documento" NÃO é entrega: é visita com motivo). */
-const PALAVRAS_ENTREGA = /\b(?:entregas?|entregador(?:a|es)?|encomendas?|pacotes?|delivery|motoboy)\b/;
+/** Palavras de entrega ("vim entregar um documento" NÃO é entrega: é visita com motivo). */
+const PALAVRAS_ENTREGA = /\b(?:entregas?|entregador(?:a|es)?|encomendas?|pacotes?|pedidos?|delivery|motoboy)\b/;
 
-/** A fala é de entrega? Empresa conhecida ou palavra de entrega; `empresa` null sem empresa. */
+/**
+ * A fala é de entrega? R-entrega (auditoria 30/11): só com empresa conhecida E palavra de entrega na
+ * MESMA fala ("sou do iFood, tenho uma entrega"). Palavra solta ("tenho uma entrega") ou empresa solta
+ * ("sou do iFood") não marca; a palavra dentro do nome da empresa ("Zé Delivery") não conta.
+ */
 export function entregaNaFala(texto: unknown): { empresa: string | null } | null {
   if (typeof texto !== 'string') return null;
-  const t = textoSimples(texto);
-  if (!t) return null;
-  for (const [re, empresa] of EMPRESAS_ENTREGA) if (re.test(t)) return { empresa };
-  return PALAVRAS_ENTREGA.test(t) ? { empresa: null } : null;
+  for (const fala of falasDoTrecho(texto)) {
+    const t = textoSimples(fala);
+    if (!t) continue;
+    for (const [re, empresa] of EMPRESAS_ENTREGA) {
+      if (!re.test(t)) continue;
+      if (PALAVRAS_ENTREGA.test(t.replace(new RegExp(re.source, 'g'), ' '))) return { empresa };
+    }
+  }
+  return null;
+}
+
+/** Uma sugestão da escuta guardada: o valor e se já foi confirmado (ouvido em dois trechos). */
+export interface SugestaoGuardada {
+  valor: string | null;
+  confirmada: boolean;
+}
+
+/**
+ * Auditoria 30/11 (ruído, duas vozes): a primeira sugestão CONFIRMADA — o mesmo valor ouvido em dois
+ * trechos — fica; outra voz dizendo outro nome depois não troca. Antes de confirmar, a nova troca.
+ * Comparação sem acento e sem caixa.
+ */
+export function juntarSugestao(atual: SugestaoGuardada, nova: string | null | undefined): SugestaoGuardada {
+  if (!nova) return atual;
+  if (atual.confirmada && atual.valor) return atual;
+  if (atual.valor && textoSimples(atual.valor) === textoSimples(nova)) return { valor: atual.valor, confirmada: true };
+  return { valor: nova, confirmada: false };
 }
 
 export function sugestoesDaFala(texto: unknown): SugestoesFala {

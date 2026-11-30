@@ -219,7 +219,7 @@ export async function executarCenario(cenario, opcoes) {
       return m;
     },
     log,
-    config: { modelo, voz: vozIa, sensibilidade, precos, vigia: 'desligado' },
+    config: { modelo, voz: vozIa, sensibilidade, precos, vigia: 'desligado', modo: cenario.modo },
   });
   agente.aoTerminar(({ motivo }) => marcarFim(motivo));
 

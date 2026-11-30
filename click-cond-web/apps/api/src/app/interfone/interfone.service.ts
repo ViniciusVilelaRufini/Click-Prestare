@@ -78,7 +78,7 @@ export type ResultadoChamada = (typeof RESULTADOS)[number];
 /** Quem pode "entrar" numa chamada pelo serviço de voz (o monitor IP e o operador da central também atendem). */
 const PAPEIS_ATENDE = ['morador', 'portaria', 'monitor', 'central'] as const;
 /** Eventos que o serviço de voz manda (`portaria_esgotada` e `ia_toque_esgotado` só com a IA ligada lá). */
-const EVENTOS: readonly string[] = ['atendida', 'toque_esgotado', 'portaria_esgotada', 'ia_toque_esgotado', 'encerrada'];
+const EVENTOS: readonly string[] = ['atendida', 'toque_esgotado', 'portaria_esgotada', 'ia_toque_esgotado', 'ia_lotada', 'encerrada'];
 
 /** Por que a chamada do facial está na portaria (`portaria`: o visitante discou o número da portaria). */
 export type MotivoPortaria = 'nao_atendeu' | 'recusou' | 'sem_app' | 'portaria';
@@ -116,6 +116,8 @@ export type EventoServico =
   | { evento: 'portaria_esgotada' }
   /** O toque do morador chamado pela IA acabou sem ninguém atender. */
   | { evento: 'ia_toque_esgotado' }
+  /** R-emerg: a portaria virtual está lotada (ou só sobrou a vaga reservada): portaria ou encerrar. */
+  | { evento: 'ia_lotada' }
   | { evento: 'encerrada'; resultado: string; duracao_s: number };
 
 export type ProximoPasso = 'portaria' | 'ia' | 'encerrar';
@@ -732,6 +734,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     if (tipo === 'toque_esgotado') return this.toqueEsgotado(c);
     if (tipo === 'portaria_esgotada') return this.portariaEsgotada(c);
     if (tipo === 'ia_toque_esgotado') return this.iaToqueEsgotado(c);
+    if (tipo === 'ia_lotada') return this.iaLotada(c);
     return this.encerrada(c, ev as Extract<EventoServico, { evento: 'encerrada' }>);
   }
 
@@ -811,6 +814,27 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     const motivo = (c.motivo_portaria as MotivoPortaria | null) ?? 'nao_atendeu';
     this.emSegundoPlano(`aviso da chamada ${c.id} na portaria virtual`, () => this.emitirIa(c, motivo, iniciadaEm));
     return { proximo: 'ia' };
+  }
+
+  /**
+   * R-emerg (auditoria 30/11): o serviço de voz não tem vaga de IA para a chamada (lotada, ou só a vaga
+   * reservada à emergência). Com porteiro online, a chamada volta para a portaria (`ia` → `portaria`,
+   * sem `ia_iniciada_em`: a IA nunca falou) e o console toca; senão `encerrar` (o serviço tenta a vaga
+   * reservada no modo emergência ou toca o "indisponível").
+   */
+  private async iaLotada(c: ChamadaCarregada): Promise<{ proximo: 'portaria' | 'encerrar' }> {
+    if (c.estado !== 'ia' || (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria')) return { proximo: 'encerrar' };
+    if (!(await this.porteirosOnline(c.id_condominio))) return { proximo: 'encerrar' };
+    const r = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'ia', atendida_em: null },
+      data: { estado: 'portaria', destino: 'local', ia_iniciada_em: null },
+    });
+    if (r.count === 0) return { proximo: 'encerrar' };
+    // O card da IA sai da central; o console do prédio toca.
+    if (c.condominio?.central_contratada === 1) this.realtime?.emitirCentral('interfone:fim', { id: c.id });
+    const motivo = (c.motivo_portaria as MotivoPortaria | null) ?? 'nao_atendeu';
+    this.emSegundoPlano(`aviso da chamada ${c.id} na portaria (IA lotada)`, () => this.emitirEncaminhada(c, motivo, 'local', true));
+    return { proximo: 'portaria' };
   }
 
   /**

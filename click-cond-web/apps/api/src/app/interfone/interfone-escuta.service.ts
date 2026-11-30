@@ -1,9 +1,11 @@
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { sugestoesDaFala } from './fala-escutada';
+import { juntarSugestao, sugestoesDaFala } from './fala-escutada';
 import { iaAtende } from './ia-portao';
 import { InterfoneService } from './interfone.service';
 import { InterfoneFotoService } from './interfone-foto.service';
+import { INTERFONE_VERSAO_ESCUTA } from './interfone-push.service';
+import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 
 /** Estado da escuta mostrado ao porteiro: "IA ouvindo", "escuta indisponível", "escuta encerrada". */
@@ -47,6 +49,9 @@ export interface EscutaDoMorador {
 
 interface EscutaMoradorGuardada extends EscutaDoMorador {
   uid: number;
+  /** Auditoria 30/11: o nome/CPF já foi ouvido em dois trechos (a primeira sugestão confirmada fica). */
+  nome_confirmado?: boolean;
+  cpf_confirmado?: boolean;
   desde: number;
   /** Quando some (fim + 10 min); null enquanto ouve. */
   expira: number | null;
@@ -124,11 +129,17 @@ export class InterfoneEscutaService {
     private readonly realtime: RealtimeGateway,
     /** Caça do rosto enquanto a escuta está ligada (30/11): começa no início, para no fim. */
     @Optional() private readonly fotos?: InterfoneFotoService,
+    /** R-versao: a versão do aparelho do morador que atendeu (sem o serviço, como antes: testes). */
+    @Optional() private readonly versoes?: InterfoneVersaoAtendeuService,
   ) {}
 
   async inicio(id: number): Promise<{ ok: true } | { ok: false; motivo: 'fora_do_escopo' }> {
     const c = await this.chamada(id);
     if (!escutaPermitida(c)) return { ok: false, motivo: 'fora_do_escopo' };
+    // R-versao (auditoria 30/11): o app antigo do morador fica sem escuta (nem caça do rosto, nem sugestão).
+    if (doMorador(c) && this.versoes && (await this.versoes.daChamada(id, Number(c.atendida_por_id))) < INTERFONE_VERSAO_ESCUTA) {
+      return { ok: false, motivo: 'fora_do_escopo' };
+    }
     await this.estadoComp.remover(chaveFim(id));
     if (doMorador(c)) {
       // Revisão I3: a caça do rosto só nas chamadas atendidas pelo morador (o porteiro tem o "Foto").
@@ -148,8 +159,13 @@ export class InterfoneEscutaService {
     if (doMorador(c)) {
       const m = await this.moradorAtivo(id, Number(c.atendida_por_id));
       if (m) {
-        if (s.nome) m.nome = s.nome;
-        if (s.cpf) m.cpf = s.cpf;
+        // Auditoria 30/11: a primeira sugestão confirmada (ouvida em dois trechos) fica.
+        const nome = juntarSugestao({ valor: m.nome, confirmada: !!m.nome_confirmado }, s.nome);
+        m.nome = nome.valor;
+        m.nome_confirmado = nome.confirmada;
+        const cpf = juntarSugestao({ valor: m.cpf, confirmada: !!m.cpf_confirmado }, s.cpf);
+        m.cpf = cpf.valor;
+        m.cpf_confirmado = cpf.confirmada;
         if (s.motivo) m.motivo = s.motivo;
         if (s.entrega) {
           m.entrega = true;

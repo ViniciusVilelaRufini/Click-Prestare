@@ -31,6 +31,8 @@ declare -A TEXTOS=(
   [aguarde-para-chamar]="Aguarde um pouco para chamar novamente."
   # Portaria virtual: a IA não pôde atender (desligada, lotada ou erro do Bedrock).
   [portaria-virtual-indisponivel]="A portaria virtual está indisponível no momento. Use o aplicativo do morador ou o PIN do convite."
+  # R-lgpd (30/11): tocado só para o visitante no início da escuta (porteiro/00 e morador no app).
+  [aviso-registro]="Esta chamada pode ser registrada."
 )
 
 # quer <nome>: sem nomes na linha de comando, todos; senão só os citados.

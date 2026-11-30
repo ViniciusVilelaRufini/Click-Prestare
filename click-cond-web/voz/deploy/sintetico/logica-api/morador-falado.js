@@ -13,6 +13,18 @@ import { textoSimples } from './unidade-falada.js';
 export const ROTULO_PELO_NOME = 'a unidade do morador informado';
 /** Pelo nome, nenhuma ou mais de uma unidade: a mesma resposta nos dois casos (não confirma nem nega). */
 export const ORIENTACAO_PEDIR_UNIDADE = 'Peça o bloco e o número do apartamento para avisar o morador.';
+/**
+ * R-enum (auditoria 30/11): a fala da IA depois de procurar pelo nome do morador é a MESMA quando o
+ * nome acha uma unidade, nenhuma ou várias — só depois ela segue ou pede o bloco e o apartamento.
+ * Quem testa nomes não ouve, na primeira resposta, se a pessoa mora ali.
+ */
+export const FALA_PELO_NOME = 'Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.';
+/**
+ * R-enum: tetos das consultas pelo nome do morador — por chamada e, numa janela de 1 hora, por facial
+ * e por condomínio (estado compartilhado entre as réplicas). Passou do teto: a resposta neutra, sem
+ * ler os moradores.
+ */
+export const LIMITES_NOME_MORADOR = Object.freeze({ chamada: 2, facial: 8, condominio: 30 });
 const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
 /** O primeiro nome, só sem acento e em minúsculas: sem fonética (revisão M2: Bruno ≠ Bruna, Thiago ≠ Tiago). */
 function primeiroNome(nome) {

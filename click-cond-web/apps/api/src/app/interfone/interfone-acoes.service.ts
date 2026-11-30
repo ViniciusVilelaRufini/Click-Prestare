@@ -8,7 +8,9 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { createHmac } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import { esperadosHojeParaConferir } from './esperados-hoje';
 import { FacialService } from '../facial/facial.service';
 import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditoria.service';
 import { StorageService } from '../common/storage/storage.service';
@@ -24,6 +26,7 @@ import { limparMotivo } from './fala-escutada';
 import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
+import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { iaAtende } from './ia-portao';
 import { nomeProprio, nomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
@@ -199,6 +202,8 @@ export interface CadastroMoradorCorpo {
 
 export type MotivoCadastroMorador =
   | 'pessoa_bloqueada'
+  /** R-cpf3: recusa genérica ao morador (a pessoa está bloqueada, mas o app não diz isso). */
+  | 'nao_permitido'
   | 'nome_obrigatorio'
   | 'chamada_nao_atendida'
   | 'atendida_por_outro'
@@ -227,7 +232,10 @@ export type RespostaCadastroMorador =
     }
   /** Entrega (melhorias 30/11): só abre, sem cadastro. */
   | { ok: true; aberto: boolean; motivo_abrir?: string }
-  | { ok: false; aberto: false; motivo: MotivoCadastroMorador };
+  | { ok: false; aberto: false; motivo: MotivoCadastroMorador; mensagem?: string };
+
+/** R-cpf3: o texto que o app mostra quando a API recusa liberar a pessoa (nunca diz "bloqueado"). */
+export const MENSAGEM_NAO_PERMITIDO = 'Não é possível liberar esta pessoa pelo app.';
 
 /** O que vai ao app na tela da chamada (só o morador que atendeu). Nunca o CPF completo. */
 export interface SugestaoParaApp {
@@ -238,13 +246,14 @@ export interface SugestaoParaApp {
   cadastro:
     | { encontrado: false }
     | {
+        /**
+         * R-cpf3: só revelado (nome e foto) quando o nome ouvido bate com o do cadastro; bloqueio e visita
+         * vigente nunca vão ao morador (a API recusa liberar o bloqueado com motivo genérico).
+         */
         encontrado: true;
         nome: string;
         foto_url: string | null;
-        bloqueado: boolean;
         tem_rosto: boolean;
-        /** Refinamentos 30/11: a visita dela nesta unidade que vale agora (a que o cadastro reaproveita); `ate` ISO ou null sem fim. */
-        visita_vigente: { ate: string | null } | null;
       }
     | null;
   /** Melhorias 30/11: o que o visitante disse que veio fazer (≤ 80, sem dígitos de CPF). */
@@ -252,9 +261,11 @@ export interface SugestaoParaApp {
   tipo: 'visita' | 'entrega';
   /** Só em entrega (iFood...). */
   empresa: string | null;
+  /** R-entrega: pedido do módulo Delivery esperado hoje na unidade (só com a entrega ouvida); null sem. */
+  entrega_esperada: { estabelecimento: string } | null;
   /**
-   * A foto que iria ao facial, assinada: SÓ o recorte aprovado da chamada (interfone/rosto/) ou a foto
-   * do cadastro achado pelo CPF — nunca o snapshot cru do facial (30/11). null sem nenhuma das duas.
+   * A foto AO VIVO, assinada: SÓ o recorte aprovado da chamada (interfone/rosto/) — nunca o snapshot
+   * cru do facial (30/11) nem a foto do cadastro achado (R-cpf3: ela nunca substitui a ao vivo).
    */
   foto_rosto_url: string | null;
   /**
@@ -266,6 +277,16 @@ export interface SugestaoParaApp {
 
 /** Resposta do "Tirar foto agora" do morador: ok, ou o motivo (os de fotoDoRosto, `aguarde`, `limite`...). */
 export type RespostaTirarFotoMorador = { ok: true } | { ok: false; motivo: string };
+
+/**
+ * R-cpf3: o que identifica a consulta de CPF do porteiro na auditoria sem guardar o CPF — HMAC-SHA256
+ * dos dígitos com um segredo do servidor (o CPF tem poucas combinações: hash puro seria reversível),
+ * 32 caracteres hex. O mesmo CPF dá o mesmo valor (dá para cruzar consultas).
+ */
+export function hashDoCpf(cpf: string): string {
+  const segredo = process.env['AUDITORIA_HASH_SECRET'] || process.env['JWT_SECRET'] || process.env['VOZ_TOKEN_SECRET'] || 'prestare-auditoria';
+  return createHmac('sha256', segredo).update(String(cpf ?? '').replace(/[^0-9]/g, '')).digest('hex').slice(0, 32);
+}
 
 /** "***.***.**7-25": só os 3 últimos dígitos do CPF; null sem CPF de 11 dígitos. */
 export function mascararCpf(cpf: string | null | undefined): string | null {
@@ -383,6 +404,7 @@ export class InterfoneAcoesService {
     @Optional() private readonly cadastro?: InterfoneCadastroService,
     @Optional() private readonly fotos?: InterfoneFotoService,
     @Optional() private readonly escuta?: InterfoneEscutaService,
+    @Optional() private readonly versoes?: InterfoneVersaoAtendeuService,
   ) {}
 
   // ─────────────────────────────────────────── atender / recusar / abrir
@@ -392,7 +414,7 @@ export class InterfoneAcoesService {
    * (`facial_unidade`, `facial_portaria` ou `unidade_portaria`). Porteiro do prédio e operador
    * disputam a mesma reserva: o primeiro vence e o outro recebe 409 `atendida_por_outro`.
    */
-  async atender(id: number, quem: Quem): Promise<DadosEntrada> {
+  async atender(id: number, quem: Quem, versaoApp?: unknown): Promise<DadosEntrada> {
     if (quem.papel === 'portaria') await this.assertModulo(quem.idCondominio);
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
@@ -426,6 +448,8 @@ export class InterfoneAcoesService {
       if (quem.papel === 'central' || dono.startsWith('central:')) throw atendidaPorOutro();
       throw conflito('ja_atendida', 'Já atendida em outro aparelho.');
     }
+    // R-versao: a versão do aparelho do morador que atendeu decide se a escuta liga para ele.
+    if (quem.papel === 'morador') await this.versoes?.gravar(c.id, quem.uid, versaoApp);
     if (quem.papel === 'central') {
       // Operador que pegou a chamada. Condicional: quem já entrou na mídia não é sobrescrito; se
       // outro papel entrar depois (a reserva venceu), o "atendida" do núcleo limpa o campo.
@@ -738,7 +762,8 @@ export class InterfoneAcoesService {
         if (e instanceof ServiceUnavailableException) return falha('cadastro_indisponivel');
         throw e;
       }
-      if (!r.ok) return falha('pessoa_bloqueada');
+      // R-cpf3: o morador não fica sabendo que a pessoa está bloqueada.
+      if (!r.ok) return { ok: false, aberto: false, motivo: 'nao_permitido', mensagem: MENSAGEM_NAO_PERMITIDO };
       const rosto = r.rosto ?? (semFoto ? ('sem_foto' as const) : null);
       const doCadastro = { reaproveitada: r.reaproveitada, rosto, ...extras };
 
@@ -837,24 +862,16 @@ export class InterfoneAcoesService {
     if (!e.nome && !e.cpf && !e.entrega) return { escuta: e.escuta, sugestao: null };
     let cadastro: SugestaoParaApp['cadastro'] = null;
     // Foto centrada no rosto (30/11): só a aprovada; o snapshot cru (muitas vezes sem ninguém) não vai.
-    let fotoRosto = ehFotoDeRosto(c.foto, this.storage) ? c.foto : null;
+    // R-cpf3: é sempre a AO VIVO — a do cadastro achado nunca a substitui (e não para a caça).
+    const fotoRosto = ehFotoDeRosto(c.foto, this.storage) ? c.foto : null;
     if (e.cpf) {
       const p = await this.pessoaDoCpfOuvido(c.id, c.id_condominio, e.cpf, c.id_apartamento);
-      cadastro = p
-        ? {
-            encontrado: true,
-            nome: p.nome,
-            foto_url: await this.assinar(p.foto),
-            bloqueado: p.bloqueado,
-            tem_rosto: p.temRosto,
-            visita_vigente: p.visitaVigente ? { ate: p.visitaVigente.ate ? p.visitaVigente.ate.toISOString() : null } : null,
-          }
+      // R-cpf3: o cadastro achado pelo CPF ouvido só é revelado com o nome ouvido batendo (o CPF pode
+      // ser de outra pessoa). Bloqueio e visita vigente nunca vão ao morador.
+      const revela = !!p && !!e.nome && nomesBatem(p.nome, e.nome);
+      cadastro = revela && p
+        ? { encontrado: true, nome: p.nome, foto_url: await this.assinar(p.foto), tem_rosto: p.temRosto }
         : { encontrado: false };
-      // Rodada de correções: o cadastro achado com foto manda a foto DELE (a do morador nunca troca a
-      // foto de uma Pessoa reaproveitada: é ela que vai ao facial); sem foto, a aprovada da chamada.
-      if (p?.foto) fotoRosto = p.foto;
-      // Revisão I3: com a foto (ou o rosto) do cadastro achado, a caça do rosto não tem o que procurar.
-      if (p && (p.foto || p.temRosto)) this.pararCacaDoRosto(c.id);
     }
     const fotoRostoUrl = await this.assinar(fotoRosto);
     const rostoStatus: StatusRosto = fotoRostoUrl ? 'encontrado' : (await this.fotos?.statusDoRosto(c.id)) === 'procurando' ? 'procurando' : 'sem_rosto';
@@ -868,10 +885,23 @@ export class InterfoneAcoesService {
         motivo: e.motivo,
         tipo: e.entrega ? 'entrega' : 'visita',
         empresa: e.entrega ? e.empresa : null,
+        entrega_esperada: e.entrega ? await this.entregaEsperada(c.id_apartamento) : null,
         foto_rosto_url: fotoRostoUrl,
         rosto_status: rostoStatus,
       },
     };
+  }
+
+  /** R-entrega: o primeiro pedido do módulo Delivery esperado hoje na unidade (nunca lança). */
+  private async entregaEsperada(idApartamento: number | null): Promise<{ estabelecimento: string } | null> {
+    if (!idApartamento) return null;
+    try {
+      const e = (await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora())).find((x) => x.tipo === 'entrega');
+      return e?.nome ? { estabelecimento: e.nome } : null;
+    } catch (err: any) {
+      this.logger.warn(`Interfone: entregas esperadas da unidade ${idApartamento} não lidas: ${err?.message ?? err}`);
+      return null;
+    }
   }
 
   private async pessoaDoCpfOuvido(idChamada: number, idCondominio: number, cpf: string, idApartamento: number | null) {
@@ -921,8 +951,22 @@ export class InterfoneAcoesService {
     if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
     if (!chamadaNaJanelaDoPedido(c, this.agora())) return { encontrada: false };
     const p = this.cadastro ? await this.cadastro.pessoaPeloCpf(c.id_condominio, cpf, nome) : null;
+    // R-cpf3: toda consulta fica na auditoria, com um hash do CPF (nunca o CPF).
+    await this.auditoria?.registrar({
+      id_condominio: c.id_condominio,
+      usuario_nome: quem.nome || ROTULO_AUTOR[quem.papel],
+      autor_id: quem.uid,
+      autor_tipo: AUTOR_TIPO[quem.papel],
+      acao: 'INTERFONE_CPF_CONSULTA',
+      modulo: 'interfone',
+      entidade_id: c.id,
+      descricao: 'Porteiro consultou um CPF na chamada do interfone',
+      detalhes: { hash_consulta: hashDoCpf(cpf), encontrada: !!p, ...(p ? { nome_bate: p.nomeBate } : {}) },
+    });
     if (!p) return { encontrada: false };
-    return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, nome_bate: p.nomeBate };
+    // R-cpf3: com o nome digitado/ouvido sem bater, o cadastro não é revelado (nome e foto).
+    if (!p.nomeBate) return { encontrada: true, nome: '', foto_url: null, bloqueado: p.bloqueado, nome_bate: false };
+    return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, nome_bate: true };
   }
 
   /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */

@@ -638,3 +638,52 @@ test('sem escuta para monitor, central e para chamadas sem facial', () => {
   assert.ok(nomes(acoesIa).includes('ponte_adicionar'));
   assert.ok(!nomes(acoesIa).includes('iniciar_escuta'));
 });
+
+// ------------------------------------------------------------------ R-emerg (30/11): IA lotada
+
+function emIaLotada() {
+  const { c } = facial();
+  c.iniciar();
+  c.expirou('toque');
+  c.resposta('ia');
+  return c;
+}
+
+test('R-emerg: IA lotada pergunta à API (ia_lotada) uma vez só', () => {
+  const c = emIaLotada();
+  assert.deepEqual(c.iaLotada(), [{ acao: 'evento', evento: 'ia_lotada' }]);
+  assert.deepEqual(c.iaLotada(), []);
+  assert.equal(c.estado, 'ia');
+});
+
+test('R-emerg: porteiro online → a chamada vai para a portaria; o toque de lá esgotado encerra sem voltar à IA', () => {
+  const c = emIaLotada();
+  c.iaLotada();
+  assert.deepEqual(c.respostaIaLotada('portaria'), [{ acao: 'agendar', nome: 'toque_portaria', s: 45 }]);
+  assert.equal(c.estado, 'portaria');
+  assert.deepEqual(c.respostaIaLotada('portaria'), [], 'resposta repetida não faz nada');
+  const fim = c.expirou('toque_portaria');
+  assert.deepEqual(nomes(fim), ['tocar_mensagem', 'desligar_tudo', 'evento']);
+  assert.equal(fim.at(-1).resultado, 'nao_atendida');
+});
+
+test('R-emerg: porteiro atende a chamada que veio da IA lotada', () => {
+  const c = emIaLotada();
+  c.iaLotada();
+  c.respostaIaLotada('portaria');
+  const acoes = c.entrou({ papel: 'portaria', uid: 3, canal: 'cons' });
+  assert.ok(nomes(acoes).includes('ponte'));
+  assert.equal(c.estado, 'atendida');
+});
+
+test('R-emerg: sem porteiro, a vaga reservada atende no modo emergência; sem ela, indisponível', () => {
+  const c = emIaLotada();
+  c.iaLotada();
+  assert.deepEqual(c.respostaIaLotada('emergencia'), [{ acao: 'iniciar_ia', modo: 'emergencia' }]);
+  assert.equal(c.estado, 'ia');
+  const d = emIaLotada();
+  d.iaLotada();
+  const fim = d.respostaIaLotada('encerrar');
+  assert.deepEqual(fim[0], { acao: 'tocar_mensagem', som: 'portaria-virtual-indisponivel' });
+  assert.equal(d.estado, 'encerrada');
+});

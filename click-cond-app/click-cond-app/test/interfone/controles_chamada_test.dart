@@ -316,7 +316,7 @@ void main() {
       expect(find.textContaining('CPF'), findsNothing);
     });
 
-    testWidgets('cadastro achado mostra a foto; bloqueado mostra o aviso', (tester) async {
+    testWidgets('cadastro achado mostra a foto; bloqueio nunca é mostrado ao morador (R-cpf3)', (tester) async {
       await tester.pumpWidget(bloco(const SugestaoVisitante(
         nome: 'Érica Vilela',
         cpfMascarado: '***.***.**8-52',
@@ -333,8 +333,8 @@ void main() {
         temCpf: true,
         cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela', bloqueado: true),
       )));
-      expect(find.byKey(const Key('visitante-bloqueado')), findsOneWidget);
-      expect(find.text('Visitante BLOQUEADO no condomínio'), findsOneWidget);
+      expect(find.byKey(const Key('visitante-bloqueado')), findsNothing);
+      expect(find.textContaining('BLOQUEADO'), findsNothing);
     });
 
     testWidgets('cadastro achado com nome diferente do ouvido: mostra "Ouvido: …"', (tester) async {
@@ -479,6 +479,32 @@ void main() {
 
       await tester.pumpWidget(_app(const BlocoEntregaOuvida(sugestao: SugestaoVisitante(tipo: 'entrega'))));
       expect(find.text('Não é entrega'), findsNothing);
+    });
+
+    testWidgets('R-entrega: "Esperava uma entrega?" com "Sim, esperava"; some depois de confirmado', (tester) async {
+      var toques = 0;
+      await tester.pumpWidget(_app(BlocoEntregaOuvida(
+        sugestao: const SugestaoVisitante(tipo: 'entrega', empresa: 'iFood'),
+        aoConfirmarEsperava: () => toques++,
+      )));
+      expect(find.text('Esperava uma entrega?'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('entrega-esperava')));
+      expect(toques, 1);
+      await tester.pumpWidget(_app(BlocoEntregaOuvida(
+        sugestao: const SugestaoVisitante(tipo: 'entrega', empresa: 'iFood'),
+        esperavaConfirmado: true,
+        aoConfirmarEsperava: () => toques++,
+      )));
+      expect(find.text('Esperava uma entrega?'), findsNothing);
+    });
+
+    testWidgets('R-entrega: pedido do módulo Delivery esperado aparece no bloco', (tester) async {
+      await tester.pumpWidget(_app(const BlocoEntregaOuvida(
+        sugestao: SugestaoVisitante(tipo: 'entrega', empresa: 'iFood', entregaEsperada: 'iFood'),
+      )));
+      expect(find.text('Pedido esperado no Delivery: iFood'), findsOneWidget);
+      await tester.pumpWidget(_app(const BlocoEntregaOuvida(sugestao: SugestaoVisitante(tipo: 'entrega', empresa: 'iFood'))));
+      expect(find.byKey(const Key('entrega-esperada')), findsNothing);
     });
 
     testWidgets('sem empresa: ENTREGA · entregador', (tester) async {

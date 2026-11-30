@@ -64,22 +64,8 @@ export interface SituacaoPedidoIa {
 /** Espera antes de repetir o aviso à IA que o serviço de voz recusou (agente ainda abrindo). */
 const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
 
-/**
- * Aviso `[sistema]` para a IA quando o morador responde (ou o pedido expira). Nada do morador além
- * da mensagem que ele escreveu para quem está no portão.
- */
-export function textoAvisoIa(r: { estado: string; portao_aberto: boolean; mensagem: string | null; ja_entrou?: boolean }): string | null {
-  const msg = r.mensagem ? `Mensagem do morador: ${r.mensagem}` : '';
-  if (r.estado === 'autorizado' && r.ja_entrou) return `O morador autorizou; a pessoa já entrou pelo convite.${msg ? ` ${msg}.` : ''} Despeça-se e encerre.`;
-  if (r.estado === 'autorizado') {
-    return r.portao_aberto
-      ? `O morador autorizou e o portão foi aberto.${msg ? ` ${msg}.` : ''} Diga para a pessoa entrar e encerre.`
-      : `O morador autorizou, mas o portão não abriu.${msg ? ` ${msg}.` : ''} Peça para tentar o leitor ou aguardar o morador.`;
-  }
-  if (r.estado === 'negado') return `O morador não autorizou.${msg ? ` ${msg}` : ''}`;
-  if (r.estado === 'expirado') return 'O pedido expirou sem resposta.';
-  return msg || null;
-}
+import { textoAvisoIa } from './aviso-ia';
+export { mensagemComoDado, textoAvisoIa } from './aviso-ia';
 
 /** O pedido como o app do morador, o console e a central o veem. */
 export interface PedidoResumo {

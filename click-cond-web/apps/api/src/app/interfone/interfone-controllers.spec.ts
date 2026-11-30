@@ -18,7 +18,10 @@ describe('controllers do interfone (app e portaria)', () => {
     const a = acoesFalsas();
     const c = new InterfoneAppController(a as any);
     await c.atender(5, MORADOR);
-    expect(a.atender).toHaveBeenCalledWith(5, { papel: 'morador', uid: 7, nome: 'Ana' });
+    expect(a.atender).toHaveBeenCalledWith(5, { papel: 'morador', uid: 7, nome: 'Ana' }, undefined);
+    // R-versao: a versão do interfone do aparelho vai junto.
+    await c.atender(5, MORADOR, { interfone_versao: 4 });
+    expect(a.atender).toHaveBeenLastCalledWith(5, { papel: 'morador', uid: 7, nome: 'Ana' }, 4);
     expect(() => c.atender(5, PORTEIRO)).toThrow(/aplicativo/);
   });
 

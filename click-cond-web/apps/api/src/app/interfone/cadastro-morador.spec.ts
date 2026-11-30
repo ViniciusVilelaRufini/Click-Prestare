@@ -36,7 +36,7 @@ afterAll(() => {
   }
 });
 
-function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, any>; semIa?: boolean; fotos?: any; consentimentos?: any[] } = {}) {
+function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, any>; semIa?: boolean; fotos?: any; consentimentos?: any[]; entregas?: any[] } = {}) {
   const banco = criarBancoFalso({
     condominios: [
       {
@@ -65,6 +65,7 @@ function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, 
     pessoas: o.pessoas ?? [],
     visitas: o.visitas ?? [],
     consentimentos_Terceiros: o.consentimentos ?? [],
+    deliveryAtendimentos: o.entregas ?? [],
     interfone_Chamadas: [
       {
         id: 70,
@@ -161,6 +162,7 @@ describe('estado da chamada no app: escuta e sugestão só para o morador que at
       motivo: null,
       tipo: 'visita',
       empresa: null,
+      entrega_esperada: null,
       foto_rosto_url: `${FOTO_INTERFONE}?assinada=1`,
       rosto_status: 'encontrado',
     });
@@ -175,13 +177,26 @@ describe('estado da chamada no app: escuta e sugestão só para o morador que at
     });
   });
 
-  it('CPF de uma Pessoa do condomínio: nome, foto assinada e bloqueio', async () => {
+  it('R-cpf3: CPF de uma Pessoa do condomínio com o nome ouvido batendo: nome e foto assinada — nunca bloqueio nem visita vigente', async () => {
     const m = montar({
       pessoas: [{ id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE, bloqueado: 1 }],
     });
     await ouviu(m);
     const r: any = await m.acoes.estadoParaApp(70, 7);
-    expect(r.sugestao.cadastro).toEqual({ encontrado: true, nome: 'Érica Vilela', foto_url: `${FOTO_VISITANTE}?assinada=1`, bloqueado: true, tem_rosto: false, visita_vigente: null });
+    expect(r.sugestao.cadastro).toEqual({ encontrado: true, nome: 'Érica Vilela', foto_url: `${FOTO_VISITANTE}?assinada=1`, tem_rosto: false });
+    expect(JSON.stringify(r)).not.toMatch(/bloquead|visita_vigente/);
+  });
+
+  it('R-cpf3: CPF ouvido de OUTRA pessoa (nome ouvido não bate, ou nenhum nome): o cadastro não é revelado', async () => {
+    const pessoa = { id: 50, id_condominio: 1, nome: 'Mariana Costa Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE, bloqueado: 0 };
+    for (const fala of ['meu nome é érica vilela, cpf 529.982.247-25', 'cpf 529.982.247-25']) {
+      const m = montar({ pessoas: [pessoa] });
+      await ouviu(m, fala);
+      const r: any = await m.acoes.estadoParaApp(70, 7);
+      expect(r.sugestao.cadastro).toEqual({ encontrado: false });
+      expect(JSON.stringify(r)).not.toContain('Mariana');
+      expect(JSON.stringify(r)).not.toContain(FOTO_VISITANTE);
+    }
   });
 
   it('outro morador da unidade: nada (escuta e sugestao null)', async () => {
@@ -234,10 +249,15 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     );
   });
 
-  it('pessoa bloqueada: ok false, aberto false, motivo pessoa_bloqueada; nada criado e o portão não abre', async () => {
+  it('R-cpf3: pessoa bloqueada: recusa com motivo genérico (nao_permitido), sem dizer bloqueio; nada criado e o portão não abre', async () => {
     const m = montar({ pessoas: [{ id: 90, id_condominio: 1, nome: 'Outra', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 1 }] });
     await ouviu(m);
-    await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toEqual({ ok: false, aberto: false, motivo: 'pessoa_bloqueada' });
+    await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toEqual({
+      ok: false,
+      aberto: false,
+      motivo: 'nao_permitido',
+      mensagem: 'Não é possível liberar esta pessoa pelo app.',
+    });
     expect(m.tabelas['visitas']).toHaveLength(0);
     expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
   });
@@ -416,12 +436,12 @@ describe('revisão I3: a caça do rosto para antes de abrir e não corre à toa'
     expect(entrega.pararCacaDoRosto).toHaveBeenCalledWith(70);
   });
 
-  it('estado do app: cadastro achado pelo CPF ouvido com foto para a caça; sem foto, ela continua', async () => {
+  it('R-cpf3: o cadastro achado pelo CPF ouvido não para a caça (a foto ao vivo aparece sempre)', async () => {
     const fotos = fotosFalsas();
-    const m = montar({ pessoas: [COM_FOTO], fotos });
+    const m = montar({ pessoas: [COM_FOTO], fotos, chamada: { foto: null } });
     await ouviu(m);
-    await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { rosto_status: 'encontrado' } });
-    expect(fotos.pararCacaDoRosto).toHaveBeenCalledWith(70);
+    await m.acoes.estadoParaApp(70, 7);
+    expect(fotos.pararCacaDoRosto).not.toHaveBeenCalled();
 
     const semFoto = fotosFalsas();
     const s = montar({ pessoas: [{ ...COM_FOTO, foto_pessoa: null }], fotos: semFoto });
@@ -529,9 +549,22 @@ describe('melhorias 30/11 — estado: motivo, entrega, foto do rosto e cadastro 
       motivo: null,
       tipo: 'entrega',
       empresa: 'iFood',
+      entrega_esperada: null,
       foto_rosto_url: `${FOTO_INTERFONE}?assinada=1`,
       rosto_status: 'encontrado',
     });
+  });
+
+  it('R-entrega: entrega ouvida e pedido do módulo Delivery esperado hoje na unidade → entrega_esperada com o estabelecimento', async () => {
+    const m = montar({
+      entregas: [{ id: 1, id_condominio: 1, id_apartamento: 100, estabelecimento: 'iFood', nome_entregador: 'Zé', status: 'AGENDADA', previsao_em: new Date(AGORA + 30 * 60_000), created_at: new Date(AGORA - 3_600_000) }],
+    });
+    await ouviu(m, 'boa tarde, sou entregador do ifood');
+    await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { tipo: 'entrega', entrega_esperada: { estabelecimento: 'iFood' } } });
+    // Sem entrega ouvida, nada do Delivery na sugestão.
+    const v = montar({ entregas: [{ id: 1, id_condominio: 1, id_apartamento: 100, estabelecimento: 'iFood', status: 'AGENDADA', previsao_em: new Date(AGORA), created_at: new Date(AGORA - 3_600_000) }] });
+    await ouviu(v);
+    await expect(v.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { entrega_esperada: null } });
   });
 
   it('só o motivo, sem nome nem CPF nem entrega: ainda sem sugestão', async () => {
@@ -583,10 +616,10 @@ describe('melhorias 30/11 — estado: motivo, entrega, foto do rosto e cadastro 
     }
   });
 
-  it('foto_rosto_url: o cadastro achado com foto manda a foto do cadastro (é ela que vai ao facial); sem foto, a da chamada', async () => {
+  it('R-cpf3: foto_rosto_url é sempre a foto AO VIVO da chamada, nunca a do cadastro achado', async () => {
     const com = montar({ pessoas: [PESSOA] });
     await ouviu(com);
-    await expect(com.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: `${FOTO_VISITANTE}?assinada=1` } });
+    await expect(com.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: `${FOTO_INTERFONE}?assinada=1` } });
     const sem = montar({ pessoas: [{ ...PESSOA, foto_pessoa: null }] });
     await ouviu(sem);
     await expect(sem.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: `${FOTO_INTERFONE}?assinada=1` } });
@@ -996,21 +1029,12 @@ describe('refinamentos 30/11 — rosto na resposta e visita vigente do cadastro 
       return e.sugestao.cadastro;
     }
 
-    it('visita aberta vigente na unidade: até o fim dela', async () => {
-      await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas: [aberta()] })).resolves.toMatchObject({ encontrado: true, visita_vigente: { ate: FIM_HOJE.toISOString() } });
-    });
-
-    it('visita sem fim: ate null', async () => {
-      await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas: [aberta({ data_hora_termino: null })] })).resolves.toMatchObject({ visita_vigente: { ate: null } });
-    });
-
-    it('visita que já saiu com o PIN mantido (liberada, fim no futuro): até o fim dela', async () => {
-      await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas: [saiu()] })).resolves.toMatchObject({ visita_vigente: { ate: FIM_18H.toISOString() } });
-    });
-
-    it('sem visita, de outra unidade, vencida, não liberada ou bloqueada: null', async () => {
-      for (const visitas of [[], [aberta({ id_apartamento: 999 })], [aberta({ data_hora_termino: new Date(AGORA - 3_600_000) })], [aberta({ liberado: 0 })], [saiu({ bloqueado: 1 })]]) {
-        await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas })).resolves.toMatchObject({ encontrado: true, visita_vigente: null });
+    it('R-cpf3: a visita vigente nunca vai ao morador (aberta, sem fim, PIN mantido ou nenhuma)', async () => {
+      for (const visitas of [[aberta()], [aberta({ data_hora_termino: null })], [saiu()], []]) {
+        const c = await cadastroNoEstado({ pessoas: [PESSOA], visitas });
+        expect(c).toMatchObject({ encontrado: true });
+        expect(c).not.toHaveProperty('visita_vigente');
+        expect(c).not.toHaveProperty('bloqueado');
       }
     });
   });

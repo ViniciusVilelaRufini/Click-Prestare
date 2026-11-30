@@ -127,6 +127,12 @@ String? _escutaOuNull(Object? v) {
   return const {'ouvindo', 'indisponivel', 'encerrada'}.contains(t) ? t : null;
 }
 
+/// Versão do interfone que este app registra e manda no "atender" (R-versao,
+/// 30/11): 4 = a tela da chamada mostra a escuta do jeito novo (cadastro achado
+/// só com o nome batendo, foto ao vivo, "Esperava uma entrega?"). A API só liga
+/// a escuta para o morador quando o aparelho que atendeu tem a 4.
+const int kInterfoneVersaoApp = 4;
+
 /// Visitante que a IA ouviu na chamada (nome e CPF falados). O CPF nunca vem
 /// completo: só mascarado, e [temCpf] diz se a API guardou um para cadastrar.
 class SugestaoVisitante {
@@ -146,6 +152,10 @@ class SugestaoVisitante {
   /// Empresa da entrega ("iFood"), só quando [tipo] é `entrega`.
   final String? empresa;
 
+  /// Pedido do módulo Delivery esperado hoje na unidade ("iFood"), só com a
+  /// entrega ouvida (R-entrega). Null: nenhum.
+  final String? entregaEsperada;
+
   /// Foto que iria ao facial (URL assinada): o rosto aprovado da chamada ou a
   /// do cadastro achado — nunca o snapshot cru (API de 30/11). Null: sem foto.
   final String? fotoRostoUrl;
@@ -162,6 +172,7 @@ class SugestaoVisitante {
     this.motivo,
     this.tipo,
     this.empresa,
+    this.entregaEsperada,
     this.fotoRostoUrl,
     this.rostoStatus,
   });
@@ -190,6 +201,7 @@ class SugestaoVisitante {
       motivo: _textoOuNull(j['motivo']),
       tipo: const {'visita', 'entrega'}.contains(tipo) ? tipo : null,
       empresa: _textoOuNull(j['empresa']),
+      entregaEsperada: j['entrega_esperada'] is Map ? _textoOuNull((j['entrega_esperada'] as Map)['estabelecimento']) : null,
       fotoRostoUrl: _textoOuNull(j['foto_rosto_url']),
       rostoStatus: _rostoStatusOuNull(j['rosto_status']),
     );
@@ -504,7 +516,7 @@ class InterfoneApi {
   static Future<DadosEntrada?> atender(int id) async => (await atenderComMotivo(id)).dados;
 
   static Future<ResultadoEntrada> atenderComMotivo(int id) =>
-      _entrada('/interfone/chamadas/$id/atender', null);
+      _entrada('/interfone/chamadas/$id/atender', {'interfone_versao': kInterfoneVersaoApp});
 
   /// Estado atual do pedido do portão. Lança [PedidoPortaoErro] se falhar.
   static Future<PedidoPortao> pedido(int id) async {

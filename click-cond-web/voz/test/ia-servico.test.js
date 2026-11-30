@@ -143,7 +143,8 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
   const motores = [];
   const midias = [];
   let n = 0;
-  const criarAgenteIa = ({ registrarCanal }) => criarAgente({
+  const modos = [];
+  const criarAgenteIa = ({ registrarCanal, modo }) => (modos.push(modo ?? 'normal'), criarAgente({
     ari,
     api,
     motorPara: () => { const m = criarMotorFalso(roteiro); motores.push(m); return m; },
@@ -151,10 +152,10 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
     temporizador: tempo.temporizador,
     relogio: tempo.relogio,
     log,
-    config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM' },
+    config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM', modo },
     registrarCanal,
     uuid: () => `u${++n}`,
-  });
+  }));
   const servico = criarServico({
     ari,
     api,
@@ -170,7 +171,7 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
     + midias.filter((m) => !m.fechada).length
     + servico.ativasIa();
   const token = (claims) => assinarTokenVoz({ nome: 'X', ...claims }, SEGREDO, Math.floor(tempo.relogio() / 1000));
-  return { tempo, ari, api, log, motores, midias, servico, sessoesAbertas, token };
+  return { tempo, ari, api, log, motores, midias, servico, sessoesAbertas, token, modos };
 }
 
 /** Facial disca, o toque esgota, a API manda para a IA e o facial entra na ponte (600 ms depois do answer). */
@@ -787,4 +788,50 @@ test('morador aceito mas o ponte_adicionar não acontece: IA e canal mudo caem n
   assert.ok(!t.ari.desligados().some((c) => c.startsWith('prestare-ia-')));
   await t.tempo.avancar(2000);
   assert.equal(t.ari.desligados().filter((c) => c.startsWith('prestare-ia-')).length, 2);
+});
+
+// ------------------------------------------------------------------ R-emerg (30/11)
+
+test('R-emerg: com 2 sessões, a 2ª chamada não pega a vaga reservada — porteiro online: vai para a portaria', async () => {
+  const api = apiFalsa();
+  const original = api.evento;
+  api.evento = async (id, ev) => (ev.evento === 'ia_lotada' ? (await original(id, ev), { proximo: 'portaria' }) : original(id, ev));
+  const t = montar({ api, maxSessoes: 2 });
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '106']);
+  await assentar();
+  t.ari.iniciar('fac2', ['facial', 'fac-13', '107']);
+  await assentar();
+  await t.tempo.avancar(30_000);
+  await assentar();
+  assert.equal(t.motores.length, 1, 'só a primeira abre motor');
+  assert.ok(t.api.eventos().some((e) => e.evento === 'ia_lotada'));
+  assert.ok(t.log.linhas.some(([, l]) => l.includes('[ia] recusada: reservada')));
+  assert.equal(encerradas(t.api).length, 0, 'a 2ª segue tocando na portaria');
+  // O toque da portaria esgota: encerra sem voltar a perguntar pela IA.
+  await t.tempo.avancar(45_000);
+  await assentar();
+  assert.equal(t.api.eventos().filter((e) => e.evento === 'portaria_esgotada').length, 0);
+  const enc = t.api.chamadas.filter((c) => c[0] === 'evento' && c[2].evento === 'encerrada');
+  assert.deepEqual(enc.filter((c) => c[1] === 78).map((c) => c[2].resultado), ['nao_atendida']);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('R-emerg: sem porteiro online, a vaga reservada atende no modo emergência', async () => {
+  const t = montar({ maxSessoes: 2 });
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '106']);
+  await assentar();
+  t.ari.iniciar('fac2', ['facial', 'fac-13', '107']);
+  await assentar();
+  await t.tempo.avancar(30_000);
+  await assentar();
+  await t.tempo.avancar(1000);
+  assert.deepEqual(t.modos, ['normal', 'emergencia']);
+  assert.equal(t.motores.length, 2);
+  assert.match(t.motores[1].opcoes.sistema, /Todos os atendimentos da portaria virtual estão ocupados agora/);
+  t.ari.fim('fac1');
+  t.ari.fim('fac2');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
 });

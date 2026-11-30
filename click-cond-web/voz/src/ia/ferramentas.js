@@ -53,7 +53,7 @@ const tipoDocumento = () => ({
 export const FERRAMENTAS = Object.freeze([
   {
     name: 'identificar_unidade',
-    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"), ou, se a pessoa não sabe a unidade, pelo nome do morador (nome_morador). Pela unidade: devolve o rótulo, ou os blocos possíveis quando o número existe em mais de um. Pelo nome: encontrada verdadeiro com um rótulo que não revela a unidade (avisar_morador e chamar_morador vão para ela), ou encontrada falso com uma orientacao para pedir o bloco e o apartamento. Não diz se há morador. Mande texto ou nome_morador (pelo menos um).',
+    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"), ou, se a pessoa não sabe a unidade, pelo nome do morador (nome_morador). Pela unidade: devolve o rótulo, ou os blocos possíveis quando o número existe em mais de um. Pelo nome: encontrada verdadeiro com um rótulo que não revela a unidade (avisar_morador e chamar_morador vão para ela), ou encontrada falso com uma orientacao para pedir o bloco e o apartamento; pelo nome vem sempre diga, a frase que você fala primeiro, achando ou não. Não diz se há morador. Mande texto ou nome_morador (pelo menos um).',
     inputSchema: objeto(
       {
         texto: texto('O que a pessoa disse sobre a unidade.'),
@@ -179,13 +179,15 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       if (t === null || (t === undefined && !nome)) return INVALIDO;
       if (!dentroDoLimite('identificar_unidade')) return { erro: 'limite' };
       const r = nome ? await api.iaUnidade(idChamada, t, nome) : await api.iaUnidade(idChamada, t);
-      if (r?.encontrada === true) return { encontrada: true, rotulo: cortar(r.rotulo, 40) };
+      // R-enum: pelo nome do morador a API manda a mesma fala (diga) achando ou não.
+      const diga = typeof r?.diga === 'string' && r.diga.trim() ? { diga: cortar(r.diga, 160) } : {};
+      if (r?.encontrada === true) return { encontrada: true, rotulo: cortar(r.rotulo, 40), ...diga };
       const saida = { encontrada: false };
       if (Array.isArray(r?.blocos)) {
         saida.blocos = r.blocos.filter((b) => typeof b === 'string').slice(0, 20).map((b) => cortar(b, 40));
       }
       if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortar(r.orientacao, 120);
-      return saida;
+      return { ...saida, ...diga };
     },
 
     async avisar_morador(a) {

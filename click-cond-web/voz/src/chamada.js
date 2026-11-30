@@ -51,6 +51,10 @@ export function criarChamada({
   let aguardandoPortaria = false; // portaria_esgotada enviado, esperando a API
   let moradorChamado = false; // a IA chamou o morador e o toque não esgotou
   let iaDesde = null; // quando a chamada entrou em `ia` (duração do resultado atendida_ia)
+  // R-emerg (30/11): a IA estava lotada (ia_lotada enviado, esperando a API) e, se a API mandou para a
+  // portaria, o toque que esgotar lá encerra sem voltar a perguntar pela IA.
+  let aguardandoLotada = false;
+  let semIaNaPortaria = false;
   let atendida = null; // { papel, uid, canal, em }
 
   const duracao = () => {
@@ -196,7 +200,7 @@ export function criarChamada({
       if (nome === 'toque_portaria') {
         if (estado !== 'portaria' || aguardandoPortaria) return [];
         // Facial: a API decide se a portaria virtual atende (respostaPortaria).
-        if (!facialNoTerminal) return naoAtendida();
+        if (!facialNoTerminal || semIaNaPortaria) return naoAtendida();
         aguardandoPortaria = true;
         return [{ acao: 'evento', evento: 'portaria_esgotada' }];
       }
@@ -240,6 +244,30 @@ export function criarChamada({
       if (estado !== 'ia') return [];
       const r = resultado === 'nao_atendida' ? 'nao_atendida' : 'atendida_ia';
       return fechar(r, { mensagem: r === 'nao_atendida' ? 'portaria-virtual-indisponivel' : false });
+    },
+
+    /**
+     * R-emerg (30/11): a portaria virtual está lotada (ou só sobrou a vaga reservada à emergência). A
+     * API decide (ia_lotada): porteiro online → a chamada vai para a portaria; senão o serviço tenta a
+     * vaga reservada no modo emergência (respostaIaLotada('emergencia')) ou encerra.
+     */
+    iaLotada() {
+      if (estado !== 'ia' || aguardandoLotada) return [];
+      aguardandoLotada = true;
+      return [{ acao: 'evento', evento: 'ia_lotada' }];
+    },
+
+    /** Resposta ao ia_lotada: 'portaria' | 'emergencia' (decidido pelo serviço) | 'encerrar'. */
+    respostaIaLotada(proximo) {
+      if (estado !== 'ia' || !aguardandoLotada) return [];
+      aguardandoLotada = false;
+      if (proximo === 'portaria') {
+        semIaNaPortaria = true;
+        iaDesde = null;
+        return irParaPortaria();
+      }
+      if (proximo === 'emergencia') return [{ acao: 'iniciar_ia', modo: 'emergencia' }];
+      return fechar('nao_atendida', { mensagem: 'portaria-virtual-indisponivel' });
     },
 
     /** A IA chamou o morador (ferramenta chamar_morador): abre a janela do toque. */
