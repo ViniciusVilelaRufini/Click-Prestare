@@ -143,7 +143,8 @@ describe('DashboardService — summary() (Pessoas/Visitas)', () => {
     prisma.acessos_Facial.findMany = jest.fn(async () => [{
       id: 902, id_condominio: 1, timestamp: new Date('2026-01-01T11:00:00Z'),
       nome_pessoa: 'Carlos Visitante', tipo_pessoa: 'prestador', tipo_dispositivo: 'facial',
-      evento: 'entrada', confianca: 0.9, id_device: 5, id_pessoa: 800,
+      // A passagem grava o id da Visita (501), cuja Pessoa hoje é visitante.
+      evento: 'entrada', confianca: 0.9, id_device: 5, id_pessoa: 501,
     }]);
     prisma.pessoas.findMany = jest.fn(async () => [{
       id: 800, foto_pessoa: 'foto.jpg', doc_identificacao: '999', tipo_pessoa: 'visitante',

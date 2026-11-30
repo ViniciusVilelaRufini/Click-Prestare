@@ -15,15 +15,19 @@ describe('DashboardService — histórico do card sem eventos de terceiros (Task
 
   const ENTRADA_A = new Date('2026-11-30T13:52:00Z');
 
-  function build(acessos: any[], visitas: any[]) {
+  function build(acessos: any[], visitas: any[], o: { ultimos?: any[]; pessoasInfo?: any[]; visitasInfo?: any[] } = {}) {
     const prisma: any = {
       isConnected: true,
       visitantes: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
       visitas: {
         count: jest.fn(async () => 0),
-        findMany: jest.fn(async ({ where }: any) => (where?.id?.in ? [] : visitas)),
+        findMany: jest.fn(async ({ where }: any) =>
+          where?.id?.in ? (o.visitasInfo ?? []).filter((x) => where.id.in.includes(x.id)) : visitas,
+        ),
       },
-      pessoas: { findMany: jest.fn(async () => []) },
+      pessoas: {
+        findMany: jest.fn(async ({ where }: any) => (o.pessoasInfo ?? []).filter((x) => !where?.id?.in || where.id.in.includes(x.id))),
+      },
       prestadores_servico: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
       ocorrencias: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
       encomendas: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
@@ -32,7 +36,7 @@ describe('DashboardService — histórico do card sem eventos de terceiros (Task
       moradores: { count: jest.fn(async () => 10), findMany: jest.fn(async () => []) },
       acessos_Facial: {
         findMany: jest.fn(async ({ where }: any) =>
-          where?.id_pessoa?.in ? acessos.filter((a) => where.id_pessoa.in.includes(a.id_pessoa)) : [],
+          where?.id_pessoa?.in ? acessos.filter((a) => where.id_pessoa.in.includes(a.id_pessoa)) : (o.ultimos ?? []),
         ),
       },
       auditLog: { findMany: jest.fn(async () => []) },
@@ -97,5 +101,26 @@ describe('DashboardService — histórico do card sem eventos de terceiros (Task
     const ts = (card.detalhes.historicoAcessos ?? []).map((h) => h.timestamp);
     expect(ts).not.toContain('2026-11-30T12:00:00.000Z');
     expect(ts).toContain('2026-11-30T12:30:00.000Z');
+  });
+
+  it('revisão: card da abertura do interfone da Pessoa 64 com a Visita 64 de B → foto e documento não são de B', async () => {
+    const abertura = evento({
+      id: 70, id_pessoa: 64, face_id: 'interfone', nome_pessoa: 'Ana Visitante', evento: 'acionado_auto', confianca: null, timestamp: ENTRADA_A,
+    });
+    const r = await build([abertura], [], {
+      ultimos: [abertura],
+      pessoasInfo: [{ id: 64, foto_pessoa: 'ana.jpg', doc_identificacao: '52998224725', tipo_pessoa: 'visitante' }],
+      visitasInfo: [{
+        id: 64, apartamento: { bloco: 'B', apto: '202' },
+        pessoa: { foto_pessoa: 'bruno.jpg', doc_identificacao: '11144477735', tipo_pessoa: 'visitante' },
+      }],
+    }).summary(1);
+    const card = r.ultimosEventos.find((e) => e.tipo === 'Acesso Facial' && e.detalhes.id === 70)!;
+    expect(card).toBeDefined();
+    expect(JSON.stringify(card)).not.toContain('bruno.jpg');
+    expect(JSON.stringify(card)).not.toContain('11144477735');
+    expect(JSON.stringify(card)).not.toContain('77-35');
+    expect(card.detalhes.blocoApto ?? '').not.toContain('202');
+    expect(card.detalhes.fotoPessoa).toBe('ana.jpg');
   });
 });

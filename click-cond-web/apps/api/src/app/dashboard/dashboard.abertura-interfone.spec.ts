@@ -318,7 +318,8 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
     });
 
     it('evento do próprio facial (reconhecimento): continua a foto da Pessoa, sem buscar chamada', async () => {
-      const { svc, prisma } = build([evento({ face_id: 'F2000002', evento: 'entrada', nome_pessoa: 'Ana', id_pessoa: 2000002, confianca: 0.9 })], {
+      // Negado no facial grava o id da Pessoa (a passagem 'entrada' gravaria o da Visita).
+      const { svc, prisma } = build([evento({ face_id: 'F2000002', evento: 'negado', nome_pessoa: 'Ana (Bloqueado por Anti-passback)', id_pessoa: 2000002, confianca: 0.9 })], {
         chamadas: [{ id: 90, id_condominio: 1, id_facial: 5, porta_aberta_em: QUANDO, foto: SNAPSHOT }],
         pessoas: [{ id: 2000002, foto_pessoa: 'https://b/pessoa.jpg', doc_identificacao: null, tipo_pessoa: 'visitante' }],
       });

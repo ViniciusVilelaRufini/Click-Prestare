@@ -3,7 +3,12 @@ import { PrismaService } from '../prisma/prisma.service';
 import * as xlsx from 'xlsx';
 import { TDocumentDefinitions } from 'pdfmake/interfaces';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
-import { resolverInfoVisitantesPorIdAcessoFacial } from '../common/acesso-facial-visitante-lookup.util';
+import {
+  type EventoComIdPolimorfico,
+  type InfoVisitanteDoEvento,
+  infoDoEvento,
+  resolverInfoVisitantesPorIdAcessoFacial,
+} from '../common/acesso-facial-visitante-lookup.util';
 import { csvCelula, linhaCsv } from '../common/csv.util';
 import {
   mascararDocumento,
@@ -1385,7 +1390,7 @@ export class RelatoriosService {
       const idsFuncionario = idsPessoaDe('funcionario');
       const idsDevice = [...new Set<number>(acessosFacial.map((a) => a.id_device))];
 
-      const [moradoresInfo, visitanteById, funcionariosInfo, devicesInfo] = await Promise.all([
+      const [moradoresInfo, visitanteDoEvento, funcionariosInfo, devicesInfo] = await Promise.all([
         idsMorador.length > 0
           ? this.prisma.moradores.findMany({
               where: { id: { in: idsMorador } },
@@ -1398,8 +1403,15 @@ export class RelatoriosService {
               },
             })
           : Promise.resolve([]),
+        // A info de cada evento vem do espaço (Visita ou Pessoa) em que ELE gravou o id
+        // (resolverInfoVisitantesPorIdAcessoFacial): a Visita de outra pessoa com o mesmo número
+        // nunca empresta foto/documento/apto (revisão da Task 20).
         migrado
-          ? resolverInfoVisitantesPorIdAcessoFacial(this.prisma, idsVisitante, idCondominio)
+          ? resolverInfoVisitantesPorIdAcessoFacial(
+              this.prisma,
+              acessosFacial.filter((a) => a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador'),
+              idCondominio,
+            ).then((r) => (a: EventoComIdPolimorfico) => infoDoEvento(r, a))
           : idsVisitante.length > 0
             ? this.prisma.visitantes.findMany({
                 where: { id: { in: idsVisitante }, id_condominio: idCondominio },
@@ -1409,8 +1421,12 @@ export class RelatoriosService {
                   doc_identificacao: true,
                   apartamento: { select: { bloco: true, apto: true } },
                 },
-              }).then((rows) => new Map(rows.map((v) => [v.id, v])))
-            : Promise.resolve(new Map()),
+              }).then((rows) => {
+                // Legado: tudo é id de Visitantes (sem tipo_pessoa no cadastro).
+                const porId = new Map<number, InfoVisitanteDoEvento>(rows.map((v) => [v.id, { ...v, tipo_pessoa: null }]));
+                return (a: EventoComIdPolimorfico) => (a.id_pessoa == null ? undefined : porId.get(a.id_pessoa));
+              })
+            : Promise.resolve((_a: EventoComIdPolimorfico): InfoVisitanteDoEvento | undefined => undefined),
         idsFuncionario.length > 0
           ? this.prisma.prestadores_servico.findMany({
               where: { id: { in: idsFuncionario } },
@@ -1458,7 +1474,7 @@ export class RelatoriosService {
             aptoStr = formatarApto(m?.apartamento, m?.bloco);
           }
         } else if (a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') {
-          const v = visitanteById.get(idPessoa);
+          const v = visitanteDoEvento(a);
           foto = v?.foto_pessoa ?? undefined;
           documento = doc(v?.doc_identificacao);
           if (v?.apartamento) {

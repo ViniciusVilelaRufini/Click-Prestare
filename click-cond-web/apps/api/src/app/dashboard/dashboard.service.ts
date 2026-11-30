@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
-import { resolverInfoVisitantesPorIdAcessoFacial } from '../common/acesso-facial-visitante-lookup.util';
+import {
+  type EventoComIdPolimorfico,
+  type InfoVisitanteDoEvento,
+  infoDoEvento,
+  resolverInfoVisitantesPorIdAcessoFacial,
+} from '../common/acesso-facial-visitante-lookup.util';
 import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
 import { formatarApto } from '../common/formatar-apto.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
@@ -713,10 +718,10 @@ export class DashboardService {
         .filter((a) => a.tipo_pessoa === 'morador')
         .map((a) => a.id_pessoa)
         .filter((id): id is number => id !== null);
-      const idsVisitante = ultAcessosFacial
-        .filter((a) => a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador')
-        .map((a) => a.id_pessoa)
-        .filter((id): id is number => id !== null);
+      const eventosVisitante = ultAcessosFacial.filter(
+        (a) => (a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') && a.id_pessoa !== null,
+      );
+      const idsVisitante = eventosVisitante.map((a) => a.id_pessoa as number);
       const idsFuncionario = ultAcessosFacial
         .filter((a) => a.tipo_pessoa === 'funcionario')
         .map((a) => a.id_pessoa)
@@ -755,7 +760,7 @@ export class DashboardService {
       const abertosDireto = ultAcessosFacial.filter((a) => origemDoAcesso((a as any).face_id)?.tipo === 'interfone');
       const tempos = abertosDireto.map((a) => a.timestamp.getTime());
 
-      const [moradoresInfo, visitanteById, funcionariosInfo, pedidosInfo, chamadasPortariaInfo, chamadasDiretoInfo] = await Promise.all([
+      const [moradoresInfo, visitanteDoEvento, funcionariosInfo, pedidosInfo, chamadasPortariaInfo, chamadasDiretoInfo] = await Promise.all([
         idsMorador.length > 0
           ? this.prisma.moradores.findMany({
               where: { id: { in: idsMorador } },
@@ -768,18 +773,14 @@ export class DashboardService {
               },
             })
           : Promise.resolve([]),
-        // Mesma ambiguidade de `Acessos_Facial.id_pessoa` documentada em
-        // `resolverInfoVisitantesPorIdAcessoFacial`: uma consulta única
-        // contra `visitantes` (ou só `pessoas`, ou só `visitas`) acerta por
-        // sorte em produção hoje porque as duas tabelas mantêm faixas de
-        // autoincrement disjuntas — mas isso é só um efeito colateral do
-        // script de limpeza, não uma garantia de schema. Qualquer banco
-        // criado do zero (dev/staging) não tem essa separação, e um id
-        // que colidir entre as duas tabelas anexaria foto/nome/apto de
-        // OUTRA pessoa ao evento. A função resolve consultando as duas e
-        // mesclando por quem encontrou a linha.
+        // `Acessos_Facial.id_pessoa` é id da Visita ou da Pessoa conforme o
+        // evento (resolverInfoVisitantesPorIdAcessoFacial): a info de cada
+        // evento vem do espaço em que ELE gravou o id — o mesmo número na
+        // Visita de outra pessoa nunca empresta foto/documento/apto.
         pessoasMigrationEnabled(this.prisma)
-          ? resolverInfoVisitantesPorIdAcessoFacial(this.prisma, idsVisitante, idCondominio)
+          ? resolverInfoVisitantesPorIdAcessoFacial(this.prisma, eventosVisitante, idCondominio).then(
+              (r) => (a: EventoComIdPolimorfico) => infoDoEvento(r, a),
+            )
           : idsVisitante.length > 0
             ? this.prisma.visitantes.findMany({
                 where: { id: { in: idsVisitante }, id_condominio: idCondominio },
@@ -789,8 +790,12 @@ export class DashboardService {
                   doc_identificacao: true,
                   apartamento: { select: { bloco: true, apto: true } },
                 },
-              }).then((rows) => new Map(rows.map((v) => [v.id, v])))
-            : Promise.resolve(new Map()),
+              }).then((rows) => {
+                // Legado: tudo é id de Visitantes (sem tipo_pessoa no cadastro).
+                const porId = new Map<number, InfoVisitanteDoEvento>(rows.map((v) => [v.id, { ...v, tipo_pessoa: null }]));
+                return (a: EventoComIdPolimorfico) => (a.id_pessoa == null ? undefined : porId.get(a.id_pessoa));
+              })
+            : Promise.resolve((_a: EventoComIdPolimorfico): InfoVisitanteDoEvento | undefined => undefined),
         idsFuncionario.length > 0
           ? this.prisma.prestadores_servico.findMany({
               where: { id: { in: idsFuncionario } },
@@ -901,7 +906,7 @@ export class DashboardService {
             aptoStr = formatarApto(m?.apartamento, m?.bloco);
           }
         } else if ((a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') && a.id_pessoa !== null) {
-          const v = visitanteById.get(a.id_pessoa);
+          const v = visitanteDoEvento(a);
           foto = v?.foto_pessoa ?? undefined;
           documento = v?.doc_identificacao ?? undefined;
           if (v?.tipo_pessoa === 'visitante' || v?.tipo_pessoa === 'prestador') {
@@ -927,7 +932,7 @@ export class DashboardService {
           | DashboardSummary['ultimosEventos'][number]['detalhes']['historicoAcessos']
           | undefined;
         if ((a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') && a.id_pessoa !== null) {
-          const v = visitanteById.get(a.id_pessoa);
+          const v = visitanteDoEvento(a);
           if (v) {
             // Para usar buildHistoricoAcessos precisamos das datas do visitante;
             // visitanteInfo aqui não tem data_entrada/data_saida — vamos buscar

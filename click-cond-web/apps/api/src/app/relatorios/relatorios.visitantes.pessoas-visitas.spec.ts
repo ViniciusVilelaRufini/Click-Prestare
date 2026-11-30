@@ -145,7 +145,8 @@ describe('RelatoriosService — leituras de visitantes (Pessoas/Visitas)', () =>
         {
           id: 1, id_condominio: 1, timestamp: new Date('2026-09-05T08:00:00Z'),
           nome_pessoa: 'Pessoa Direta', tipo_pessoa: 'visitante', tipo_dispositivo: 'facial',
-          evento: 'entrada', confianca: 0.9, id_device: 1, id_pessoa: 900,
+          // Abertura (acionado_auto) grava o id da Pessoa; a passagem (entrada) grava o da Visita.
+          evento: 'acionado_auto', face_id: 'interfone', confianca: 0.9, id_device: 1, id_pessoa: 900,
         },
         {
           id: 2, id_condominio: 1, timestamp: new Date('2026-09-05T09:00:00Z'),
@@ -181,6 +182,35 @@ describe('RelatoriosService — leituras de visitantes (Pessoas/Visitas)', () =>
       expect(viaVisita).toBeDefined();
       expect(viaVisita!.detalhes.documento).toBe('doc-visita');
       expect(viaVisita!.detalhes.blocoApto).toContain('202');
+    });
+
+    it('revisão Task 20: negado da Pessoa 64 e Visita 64 de outra pessoa → foto, documento e apto não são de B', async () => {
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+      const { svc, prisma, espinha } = build();
+      espinha([['facial', 5]]);
+      prisma.acessos_Facial.findMany = jest.fn(async () => [{
+        id: 5, id_condominio: 1, timestamp: new Date('2026-11-30T14:00:00Z'),
+        nome_pessoa: 'Ana Visitante (Bloqueado por Anti-passback)', tipo_pessoa: 'visitante', tipo_dispositivo: 'facial',
+        evento: 'negado', confianca: 0.9, id_device: 1, id_pessoa: 64,
+      }]);
+      prisma.pessoas.findMany = jest.fn(async ({ where }: any) =>
+        where.id.in.includes(64) ? [{ id: 64, foto_pessoa: 'ana.jpg', doc_identificacao: '52998224725', tipo_pessoa: 'visitante' }] : [],
+      );
+      prisma.visitas.findMany.mockImplementation(async (args: any) =>
+        args?.where?.id?.in?.includes(64)
+          ? [{ id: 64, apartamento: { bloco: 'B', apto: '202' }, pessoa: { foto_pessoa: 'bruno.jpg', doc_identificacao: '11144477735', tipo_pessoa: 'visitante' } }]
+          : [],
+      );
+
+      const r = await svc.getEventos(1);
+      const item = r.items.find((i: any) => i.detalhes?.nome?.startsWith('Ana Visitante'))!;
+      expect(item).toBeDefined();
+      const json = JSON.stringify(item);
+      expect(json).not.toContain('bruno.jpg');
+      expect(json).not.toContain('11144477735');
+      expect(json).not.toContain('77-35');
+      expect(item.detalhes.blocoApto ?? '').not.toContain('202');
+      expect(item.detalhes.documento).toBe('***.***.*47-25');
     });
 
     it('flag ON: a lista segue a espinha — entrada manual que o banco deduplicou não reaparece na hidratação', async () => {
