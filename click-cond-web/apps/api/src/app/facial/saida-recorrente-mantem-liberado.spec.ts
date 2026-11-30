@@ -30,11 +30,17 @@ describe('FacialService — saída do visitante recorrente mantém a liberação
     confianca_minima: 0, nome: 'Leitor Tag', webhook_token: 'tok-tag',
   };
 
-  function montar(diasSemana: string | null, termino: Date | null = new Date(Date.now() + 30 * 24 * 3_600_000)) {
+  const DEVICE_QR = { ...DEVICE_TAG, id: 2, tipo: 'qrcode_reader', nome: 'Leitor PIN', webhook_token: 'tok-qr' };
+
+  function montar(
+    diasSemana: string | null,
+    termino: Date | null = new Date(Date.now() + 30 * 24 * 3_600_000),
+    o: { device?: any; codigo?: string | null } = {},
+  ) {
     const agora = Date.now();
     const visitaDentro = {
       id: 802, id_pessoa: 55, id_condominio: 1, id_apartamento: 101, is_prestador: 0,
-      liberado: 1, bloqueado: 0, tag_rfid: 'TAG-REC', codigo_acesso: null,
+      liberado: 1, bloqueado: 0, tag_rfid: 'TAG-REC', codigo_acesso: o.codigo ?? null,
       data_hora_inicio: new Date(agora - 3_600_000), data_hora_termino: termino,
       data_entrada: new Date(agora - 1_800_000), data_saida: null, dias_semana: diasSemana,
       pessoa: { id: 55, nome: 'Fulano Recorrente', bloqueado: 0 },
@@ -42,7 +48,7 @@ describe('FacialService — saída do visitante recorrente mantém a liberação
     const pessoa = { id: 55, nome: 'Fulano Recorrente', bloqueado: 0, tipo_pessoa: 'visitante', visitas: [visitaDentro] };
     const prisma: any = {
       isConnected: true,
-      facial_Devices: { findFirst: jest.fn(async () => DEVICE_TAG), findMany: jest.fn(async () => []) },
+      facial_Devices: { findFirst: jest.fn(async () => o.device ?? DEVICE_TAG), findMany: jest.fn(async () => []) },
       moradores: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []), findUnique: jest.fn(async () => null) },
       tags: { findMany: jest.fn(async () => []) },
       visitantes: { findUnique: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
@@ -89,6 +95,23 @@ describe('FacialService — saída do visitante recorrente mantém a liberação
     await svc.processWebhook('tok-tag', { ...saida, timestamp: new Date().toISOString() });
     const chamada = prisma.visitas.updateMany.mock.calls.find((c: any[]) => c[0].where?.id === 802);
     expect(chamada[0].data.liberado).toBe(0);
+  });
+
+  // Rodada de correções 30/11 (I2): "Esta semana"/"Sempre que vier" — o PIN enviado vale na volta.
+  it('leitor de PIN: liberada na saída com término futuro mantém o PIN; avulso e sem término perdem', async () => {
+    const pin = { event: 'saida', external_id: '123456', timestamp: new Date().toISOString() };
+    const mantem = montar('dom,seg,ter,qua,qui,sex,sab', undefined, { device: DEVICE_QR, codigo: '123456' });
+    await mantem.svc.processWebhook('tok-qr', { ...pin, timestamp: new Date().toISOString() });
+    const dMantem = mantem.prisma.visitas.updateMany.mock.calls.find((c: any[]) => c[0].where?.id === 802)[0].data;
+    expect(dMantem).toMatchObject({ liberado: 1, data_saida: expect.any(Date) });
+    expect('codigo_acesso' in dMantem).toBe(false);
+
+    for (const [dias, termino] of [[null, undefined], ['dom,seg,ter,qua,qui,sex,sab', null]] as const) {
+      const m = montar(dias, termino, { device: DEVICE_QR, codigo: '123456' });
+      await m.svc.processWebhook('tok-qr', { ...pin, timestamp: new Date().toISOString() });
+      const d = m.prisma.visitas.updateMany.mock.calls.find((c: any[]) => c[0].where?.id === 802)[0].data;
+      expect([dias, termino, d.liberado, d.codigo_acesso]).toEqual([dias, termino, 0, null]);
+    }
   });
 
   it('avulso: sai e perde a liberação', async () => {

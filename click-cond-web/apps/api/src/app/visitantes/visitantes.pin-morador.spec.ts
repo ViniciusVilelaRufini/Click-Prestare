@@ -114,4 +114,30 @@ describe('VisitantesService.findAllMobile — PIN por vínculo residencial', () 
       expect(result[0].codigo_acesso).toBeNull();
     },
   );
+  // Rodada de correções 30/11 (I2): "Esta semana"/"Sempre que vier" sai e continua liberada com o
+  // mesmo PIN; o app segue mostrando o PIN (ele vale na volta). Encerrada e não liberada, não.
+  it('Pessoas/Visitas: visita que saiu mas segue liberada com término futuro mostra o PIN', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const base = {
+      id: 70,
+      id_condominio: 1,
+      id_apartamento: 10,
+      codigo_acesso: '123456',
+      data_saida: new Date(Date.now() - 3_600_000),
+      pessoa: { nome: 'Visitante da semana' },
+      apartamento: { bloco: 'A', apto: '10' },
+      condominio: { nome: 'Condominio Solar' },
+    };
+    prisma.visitas.findMany.mockResolvedValueOnce([{ ...base, liberado: 1, data_hora_termino: new Date(Date.now() + 6 * 86_400_000) }]);
+    const semana = await service.findAllMobile(1, 10, '', 0, 7, 'Morador');
+    expect(semana[0]).toMatchObject({ codigo_acesso: '123456', temPinAtivo: true });
+
+    prisma.visitas.findMany.mockResolvedValueOnce([{ ...base, liberado: 0, data_hora_termino: new Date(Date.now() + 6 * 86_400_000) }]);
+    const revogada = await service.findAllMobile(1, 10, '', 0, 7, 'Morador');
+    expect(revogada[0]).toMatchObject({ codigo_acesso: null, temPinAtivo: false });
+
+    prisma.visitas.findMany.mockResolvedValueOnce([{ ...base, liberado: 1, data_hora_termino: new Date(Date.now() - 60_000) }]);
+    const vencida = await service.findAllMobile(1, 10, '', 0, 7, 'Morador');
+    expect(vencida[0]).toMatchObject({ codigo_acesso: null, temPinAtivo: false });
+  });
 });

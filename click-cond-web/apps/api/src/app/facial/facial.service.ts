@@ -46,6 +46,7 @@ import {
 import { normalizarPayloadNativo } from './webhook-payload.util';
 import { gruposCodigoTag } from '../common/tag-codigo.util';
 import { VISITA_NAO_ENCERRADA } from '../common/tag-em-uso.util';
+import { pinSobreviveASaida } from '../common/visita-passagem.util';
 import { whereVagaVigente } from '../vagas/vaga-vigente.util';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
@@ -7757,6 +7758,12 @@ export class FacialService {
           (await this.vagasVigentesComPrazoRemoto([v])).size === 0;
         const manterLiberado =
           !remotaSemVaga && (v.is_prestador === 1 || temVagaAtiva || recorrenteValendo);
+        // Rodada de correções 30/11 (I2): liberada com término futuro ("Esta semana"/"Sempre que
+        // vier" do interfone, recorrente) guarda o PIN para a volta; o leitor de PIN só o apaga
+        // quando a liberação acaba (ou a visita não tem fim).
+        const apagarPin =
+          device.tipo === 'qrcode_reader' &&
+          !(manterLiberado && pinSobreviveASaida({ liberado: 1, data_hora_termino: v.data_hora_termino }));
         // data_entrada < timestamp: um replay de backlog com timestamp ANTERIOR
         // à entrada registrada é o eco da própria entrada (mesma passagem
         // reportada 2x: ao vivo e pelo log do aparelho) — nunca uma saída real.
@@ -7771,7 +7778,7 @@ export class FacialService {
             },
             data: {
               data_saida: timestamp,
-              ...(device.tipo === 'qrcode_reader' ? { codigo_acesso: null } : {}),
+              ...(apagarPin ? { codigo_acesso: null } : {}),
               liberado: manterLiberado ? 1 : 0,
             },
           });
@@ -7784,7 +7791,7 @@ export class FacialService {
             },
             data: {
               data_saida: timestamp,
-              ...(device.tipo === 'qrcode_reader' ? { codigo_acesso: null } : {}),
+              ...(apagarPin ? { codigo_acesso: null } : {}),
               liberado: manterLiberado ? 1 : 0,
             },
           });

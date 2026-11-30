@@ -81,4 +81,26 @@ describe('check-out — visitante recorrente mantém a liberação', () => {
     await avulso.svc.checkOut(id, porteiro);
     expect(avulso.prisma[tabela].update.mock.calls[0][0].data.liberado).toBe(0);
   });
+
+  // Rodada de correções 30/11 (I2): "Esta semana"/"Sempre que vier" do interfone (todos os dias,
+  // término futuro) — o PIN enviado ao visitante tem de valer na volta.
+  it('Pessoas/Visitas: liberada na saída com término futuro mantém o PIN; avulso, sem término e vencido perdem', async () => {
+    const H = 60 * 60 * 1000;
+    const semana = pessoasVisitas({ dias_semana: 'dom,seg,ter,qua,qui,sex,sab', data_hora_termino: new Date(Date.now() + 6 * 24 * H), codigo_acesso: '123456' });
+    await semana.svc.checkOut(1000004, porteiro);
+    const dSemana = semana.prisma.visitas.update.mock.calls[0][0].data;
+    expect(dSemana).toMatchObject({ liberado: 1, data_saida: expect.any(Date) });
+    expect('codigo_acesso' in dSemana).toBe(false);
+
+    for (const extra of [
+      { codigo_acesso: '123456' },
+      { dias_semana: 'seg,qua', data_hora_termino: null, codigo_acesso: '123456' },
+      { dias_semana: 'seg,qua', data_hora_termino: new Date(Date.now() - H), codigo_acesso: '123456' },
+      { is_prestador: 1, data_hora_termino: null, codigo_acesso: '123456' },
+    ]) {
+      const m = pessoasVisitas(extra);
+      await m.svc.checkOut(1000004, porteiro);
+      expect([extra, m.prisma.visitas.update.mock.calls[0][0].data.codigo_acesso]).toEqual([extra, null]);
+    }
+  });
 });

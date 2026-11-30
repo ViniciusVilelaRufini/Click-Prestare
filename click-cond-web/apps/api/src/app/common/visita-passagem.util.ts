@@ -85,12 +85,25 @@ export async function novaVisitaEmOutraUnidade(prisma: any, ref: any, idApartame
   return nova.id;
 }
 
-/** PIN de 6 dígitos sem colisão com nenhuma visita/visitante em aberto. */
+/**
+ * A visita que sai e continua liberada com término no futuro (recorrente, "Esta semana"/"Sempre que
+ * vier" do interfone, vaga vigente) mantém o PIN: ele vale na volta (rodada de correções 30/11, I2).
+ */
+export function pinSobreviveASaida(v: { liberado?: number | null; data_hora_termino?: Date | string | null }, agora = Date.now()): boolean {
+  return v.liberado === 1 && !!v.data_hora_termino && new Date(v.data_hora_termino).getTime() > agora;
+}
+
+/**
+ * PIN de 6 dígitos sem colisão com nenhuma visita/visitante em aberto — nem com a visita que já
+ * saiu mas segue liberada com término no futuro (ela guarda o PIN para voltar).
+ */
 export async function gerarPinUnicoVisita(prisma: any): Promise<string> {
   for (;;) {
     const pin = randomInt(100000, 1000000).toString();
     const [emVisitas, emVisitantes] = await Promise.all([
-      prisma.visitas.findFirst({ where: { codigo_acesso: pin, data_saida: null } }),
+      prisma.visitas.findFirst({
+        where: { codigo_acesso: pin, OR: [{ data_saida: null }, { liberado: 1, data_hora_termino: { gt: new Date() } }] },
+      }),
       prisma.visitantes.findFirst({ where: { codigo_acesso: pin, data_saida: null } }),
     ]);
     if (!emVisitas && !emVisitantes) return pin;

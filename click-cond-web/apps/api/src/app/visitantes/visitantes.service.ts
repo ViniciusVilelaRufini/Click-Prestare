@@ -26,7 +26,7 @@ import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { isOperador } from '../auth/tenant.util';
 import { descricaoCriacaoVisita, tipoAvisoCriacaoVisita } from './aviso-criacao-visita.util';
 import { saudacao } from '../common/saudacao.util';
-import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, visitaParaNovaPassagem } from '../common/visita-passagem.util';
+import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, pinSobreviveASaida, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 // Vaga de visitante com `fim` no passado não vale: sem isso a lista mostrava "Liberado" + selo de vaga
 // para quem o terminal já tinha deixado de liberar.
 import { whereVagaVigente } from '../vagas/vaga-vigente.util';
@@ -3820,14 +3820,17 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       where: { id_visita: Number(id), ativo: 1, ...whereVagaVigente() },
       select: { id: true },
     });
+    // Prestador, visitante com vaga vigente e recorrente (com término
+    // futuro) voltam outro dia: a saída não revoga a liberação. Avulso perde.
+    const manterLiberado = mantemLiberadoNaSaida(ref, Date.now(), !!vagaVigente);
     const v = await this.prisma.visitas.update({
       where: { id: Number(id) },
       data: {
         data_saida: new Date(),
-        codigo_acesso: null,
-        // Prestador, visitante com vaga vigente e recorrente (com término
-        // futuro) voltam outro dia: a saída não revoga a liberação. Avulso perde.
-        liberado: mantemLiberadoNaSaida(ref, Date.now(), !!vagaVigente) ? 1 : 0,
+        // Rodada de correções 30/11 (I2): liberada com término futuro ("Esta semana"/"Sempre que
+        // vier" do interfone, recorrente) volta com o MESMO PIN; o resto perde o PIN na saída.
+        ...(manterLiberado && pinSobreviveASaida({ liberado: 1, data_hora_termino: ref.data_hora_termino }) ? {} : { codigo_acesso: null }),
+        liberado: manterLiberado ? 1 : 0,
         auth_status: null,
         auth_solicitado_em: null,
         auth_respondido_em: null,
@@ -4657,11 +4660,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         semFotoDaPessoa: pessoasAlheias.has(Number(v.id_pessoa)),
       }),
       // O PIN é uma credencial física: somente uma conta vinculada ao
-      // apartamento exato da visita ativa pode recebê-lo no app.
-      codigo_acesso: aptosPermitidos.includes(Number(v.id_apartamento)) && !v.data_saida
+      // apartamento exato da visita ativa pode recebê-lo no app. A que já saiu
+      // mas segue liberada com término futuro ("Esta semana"/"Sempre que vier")
+      // guarda o PIN para a volta: também aparece (rodada de correções 30/11, I2).
+      codigo_acesso: aptosPermitidos.includes(Number(v.id_apartamento)) && (!v.data_saida || pinSobreviveASaida(v))
         ? v.codigo_acesso ?? null
         : null,
-      temPinAtivo: Boolean(v.codigo_acesso && !v.data_saida),
+      temPinAtivo: Boolean(v.codigo_acesso && (!v.data_saida || pinSobreviveASaida(v))),
       apartamento: v.apartamento,
       condominio_nome: v.condominio?.nome || null,
     }));
