@@ -268,9 +268,15 @@
               </span>
               <input
                 [(ngModel)]="novo.nome"
+                data-campo="nome"
+                [attr.aria-invalid]="erroCampo()?.campo === 'nome' ? 'true' : null"
+                [style.border-color]="erroCampo()?.campo === 'nome' ? 'var(--signal-danger)' : null"
                 placeholder="Ex: João da Silva"
                 class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition"
               />
+              @if (erroCampo()?.campo === 'nome') {
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="nome">{{ erroCampo()?.msg }}</span>
+              }
             </label>
 
             <!-- Documento (CPF/CNPJ) -->
@@ -280,11 +286,17 @@
               </span>
               <input
                 [(ngModel)]="novo.doc_identificacao"
+                data-campo="doc"
+                [attr.aria-invalid]="erroCampo()?.campo === 'doc' ? 'true' : null"
+                [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : null"
                 appMask="cpfCnpj"
                 placeholder="000.000.000-00"
                 (blur)="verificarPessoaExistente()"
                 class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition font-mono"
               />
+              @if (erroCampo()?.campo === 'doc') {
+                <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="doc">{{ erroCampo()?.msg }}</span>
+              }
             </label>
 
             <!-- Card de Pessoa Já Cadastrada (se encontrada) -->
@@ -332,22 +344,21 @@
 
             <!-- Apartamento de Destino (a edição da pessoa não muda a visita: ver dica abaixo) -->
             @if (!(editingId && editandoIdentidade())) {
-              <label class="block">
+              <div class="block">
                 <span class="ps-label mb-1.5 block">
                   Apartamento de destino <span class="text-rose-500">*</span>
                 </span>
-                <select
-                  [(ngModel)]="novo.id_apartamento"
-                  class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition cursor-pointer"
-                >
-                  <option [ngValue]="0" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">Selecione o apartamento...</option>
-                  @for (a of apartamentos(); track a.id) {
-                    <option [ngValue]="a.id" class="bg-white dark:bg-slate-900 text-slate-900 dark:text-white">
-                      {{ a.apto | unidade: a.bloco }}
-                    </option>
-                  }
-                </select>
-              </label>
+                <app-seletor-apartamento
+                  campo="apto"
+                  [apartamentos]="apartamentos()"
+                  [valor]="novo.id_apartamento"
+                  (valorChange)="novo.id_apartamento = $event"
+                  [invalido]="erroCampo()?.campo === 'apto'"
+                />
+                @if (erroCampo()?.campo === 'apto') {
+                  <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="apto">{{ erroCampo()?.msg }}</span>
+                }
+              </div>
             }
 
             <!-- Tipo (Visitante / Prestador) -->
@@ -553,10 +564,9 @@
                   <button
                     type="button"
                     (click)="toggleDiaSemana(dia.key)"
-                    class="ps-btn ps-btn-sec ps-btn-sm"
-                    [class.ps-tag-solid]="isDiaSelecionado(dia.key)"
+                    class="ps-dia-chip"
+                    [attr.aria-pressed]="isDiaSelecionado(dia.key)"
                   >
-                    <span class="ps-dot ps-dot-ink"></span>
                     {{ dia.label }}
                   </button>
                 }
@@ -960,6 +970,9 @@
                           <span class="ps-dot ps-dot-ink"></span>
                           Liberado
                         </span>
+                        @if (rotuloStatusVisita(v).detalhe; as det) {
+                          <span class="text-[11px] text-slate-400" data-detalhe-status>{{ det }}</span>
+                        }
                       }
                       @case ('autorizado') {
                         <span class="ps-tag">
@@ -984,6 +997,9 @@
                             <span class="ps-dot ps-dot-ink"></span>
                             Janela encerrada
                           </span>
+                          @if (rotuloStatusVisita(v).detalhe; as det) {
+                            <span class="text-[11px] text-slate-400" data-detalhe-status>{{ det }}</span>
+                          }
                         } @else {
                           <span class="ps-tag">
                             <span class="ps-dot ps-dot-ink"></span>
@@ -1219,7 +1235,7 @@
                          (keydown.space)="$event.preventDefault(); v.foto_pessoa
                           ? abrirAmpliarFoto(v.foto_pessoa, v.nome, $event)
                           : $event.stopPropagation()"
-                      class="ps-mor-foto"
+                      class="ps-mor-foto ps-mor-foto--redonda"
                       [class.cursor-pointer]="v.foto_pessoa"
                       [title]="v.foto_pessoa ? 'Clique para ampliar foto' : ''"
                       (click)="
@@ -1444,6 +1460,9 @@
                           <span class="ps-dot ps-dot-ink"></span>
                           Liberado
                         </span>
+                        @if (rotuloStatusVisita(v).detalhe; as det) {
+                          <span class="text-[11px] text-slate-400" data-detalhe-status>{{ det }}</span>
+                        }
                       }
                       @case ('autorizado') {
                         <span class="ps-tag">
@@ -1468,6 +1487,9 @@
                             <span class="ps-dot ps-dot-ink"></span>
                             Janela encerrada
                           </span>
+                          @if (rotuloStatusVisita(v).detalhe; as det) {
+                            <span class="text-[11px] text-slate-400" data-detalhe-status>{{ det }}</span>
+                          }
                         } @else {
                           <span class="ps-tag">
                             <span class="ps-dot ps-dot-ink"></span>
@@ -2850,10 +2872,19 @@
                 }
               </div>
               <div class="flex items-center gap-1.5 mt-2.5 flex-wrap">
-                @if (d.visitante.temPinAtivo || d.visitante.codigo_acesso) {
+                @if (seloPin(d.visitante); as pin) {
                   <span
-                    class="inline-flex items-center gap-1.5 text-[11px] font-medium bg-emerald-500/10 border border-emerald-500/25 text-emerald-600 dark:text-emerald-300 px-2.5 py-1 rounded-md"
-                    title="PIN de acesso ativo no condomínio"
+                    class="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-md border"
+                    [class.bg-emerald-500/10]="pin === 'ativo'"
+                    [class.border-emerald-500/25]="pin === 'ativo'"
+                    [class.text-emerald-600]="pin === 'ativo'"
+                    [class.dark:text-emerald-300]="pin === 'ativo'"
+                    [class.bg-amber-500/10]="pin === 'expirado'"
+                    [class.border-amber-500/25]="pin === 'expirado'"
+                    [class.text-amber-600]="pin === 'expirado'"
+                    [class.dark:text-amber-300]="pin === 'expirado'"
+                    data-selo-pin
+                    [title]="pin === 'ativo' ? 'PIN de acesso ativo no condomínio' : 'O término da visita já passou: o PIN não abre mais'"
                   >
                     <svg
                       class="w-3.5 h-3.5 text-emerald-550 dark:text-emerald-400 shrink-0"
@@ -2868,11 +2899,15 @@
                         d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"
                       />
                     </svg>
-                    <span
-                      class="text-emerald-600 dark:text-emerald-400 font-sans font-semibold uppercase"
-                      >PIN:</span
-                    >
-                    <span class="font-bold">Ativo (Protegido)</span>
+                    @if (pin === 'ativo') {
+                      <span
+                        class="text-emerald-600 dark:text-emerald-400 font-sans font-semibold uppercase"
+                        >PIN:</span
+                      >
+                      <span class="font-bold">Ativo (Protegido)</span>
+                    } @else {
+                      <span class="font-bold">PIN expirado</span>
+                    }
                   </span>
                 }
                 @if (d.visitante.tag_rfid) {

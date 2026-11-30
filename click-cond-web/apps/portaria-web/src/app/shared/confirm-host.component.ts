@@ -36,8 +36,11 @@ import { ConfirmService } from './confirm.service';
 export class ConfirmHostComponent {
   readonly svc = inject(ConfirmService);
 
-  @HostListener('document:keydown.escape')
-  onEscape() {
-    if (this.svc.state()) this.svc.resolve(false);
+  @HostListener('document:keydown.escape', ['$event'])
+  onEscape(ev?: Event) {
+    if (!this.svc.state()) return;
+    // Marca o Esc como tratado: o drawer/modal por baixo (fecharComEsc) não fecha junto.
+    ev?.preventDefault();
+    this.svc.resolve(false);
   }
 }

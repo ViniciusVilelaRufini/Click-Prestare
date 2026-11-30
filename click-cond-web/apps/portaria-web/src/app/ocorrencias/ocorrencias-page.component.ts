@@ -7,6 +7,7 @@ import {
   OcorrenciaMensagem,
 } from './ocorrencias.service';
 import { ConfirmService } from '../shared/confirm.service';
+import { fecharComEsc } from '../shared/fechar-com-esc';
 import { AuthService } from '../auth/auth.service';
 
 /** Categoria dos chamados abertos e fechados pelo monitor de dispositivos (facial.service). */
@@ -114,6 +115,13 @@ export class OcorrenciasPageComponent implements OnInit, OnDestroy {
 
   chatInterval: any = null;
   ocorrenciasInterval: any = null;
+
+  constructor() {
+    // Esc fecha uma camada por vez: Categorias/SLA (modal) antes do drawer por baixo.
+    fecharComEsc(() => this.showForm, () => this.alternarForm(false));
+    fecharComEsc(() => !!this.selectedOcorrencia(), () => this.fecharChat());
+    fecharComEsc(() => this.showCategorias, () => this.fecharCategorias(), 5);
+  }
 
   ngOnInit() {
     this.carregarAcesso();

@@ -147,7 +147,7 @@ describe('VisitantesPageComponent — varredura web 25/11', () => {
       const exibidas = tela.visitantesPaginados();
       exibidas.forEach((p, i) => {
         const r = rotuloStatusVisita(p as any, Date.now());
-        const esperado = r.alerta ? `${r.label} ${r.alerta}` : r.label;
+        const esperado = [r.label, r.alerta, r.detalhe].filter(Boolean).join(' ');
         expect(texto(celulasTabela[i])).toBe(esperado);
         expect(texto(celulasCelular[i])).toBe(esperado);
       });
@@ -155,7 +155,7 @@ describe('VisitantesPageComponent — varredura web 25/11', () => {
       const todos = Array.from(celulasTabela as NodeListOf<Element>).map(texto);
       expect(todos).toContain('Pedido expirado');
       expect(todos).toContain('Sem resposta');
-      expect(todos).toContain('Janela encerrada');
+      expect(todos.some((t) => t.startsWith('Janela encerrada'))).toBe(true);
     });
 
     it('o detalhe de visita com janela e pedido expirados diz "Pedido expirado" (não "Aguardando entrada")', async () => {

@@ -168,7 +168,8 @@ describe('VisitantesPageComponent — pedido sem aviso e erros dentro do modal',
       tela.abrirNovo();
       tela.novo.nome = '';
       tela.salvar();
-      expect(tela.erroForm()).toBe('Informe nome e selecione o apartamento.');
+      expect(tela.erroForm()).toBe('Informe o nome completo.');
+      expect(tela.erroCampo()?.campo).toBe('nome');
       expect(tela.error()).toBeNull();
     });
 

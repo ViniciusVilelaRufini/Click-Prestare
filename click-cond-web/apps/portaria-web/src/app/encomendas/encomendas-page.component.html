@@ -208,7 +208,7 @@
           <span class="ps-label block">Código de Rastreio / Etiqueta</span>
           <div class="flex gap-2">
             <div class="ps-field flex-1 min-w-0">
-              <input [(ngModel)]="novo.codigo_rastreio" placeholder="Opcional: Escaneie ou digite o código de rastreamento" />
+              <input [(ngModel)]="novo.codigo_rastreio" placeholder="Código de rastreio (opcional)" />
             </div>
             <button type="button" (click)="startScan()" class="ps-btn ps-btn-sec shrink-0">
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -628,7 +628,12 @@
             <div>
               <label class="ps-label block mb-1.5" for="encomendas-page-quem-esta-retirando">Quem está retirando? *</label>
               <div class="ps-field">
-                <input id="encomendas-page-quem-esta-retirando" type="text" [(ngModel)]="retiranteNome" placeholder="Nome completo do morador ou pessoa autorizada" />
+                <input id="encomendas-page-quem-esta-retirando" type="text" [(ngModel)]="retiranteNome" list="encomendas-retirantes-da-unidade" autocomplete="off" placeholder="Nome completo do morador ou pessoa autorizada" />
+                <datalist id="encomendas-retirantes-da-unidade">
+                  @for (n of sugestoesRetirante(); track n) {
+                    <option [value]="n"></option>
+                  }
+                </datalist>
               </div>
             </div>
 

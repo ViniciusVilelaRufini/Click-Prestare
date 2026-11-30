@@ -1,5 +1,6 @@
-import { ChangeDetectorRef, Component, DestroyRef, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
-import { casaUnidade } from '../shared/busca-unidade';
+import { ChangeDetectorRef, Component, DestroyRef, Injector, OnInit, computed, inject, signal, effect, untracked } from '@angular/core';
+import { casaUnidade, normalizarBusca } from '../shared/busca-unidade';
+import { Morador, MoradoresApi } from '../moradores/moradores.service';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -9,6 +10,7 @@ import {
   CreateEncomenda, Encomenda, EncomendasApi,
 } from './encomendas.service';
 import { ConfirmService } from '../shared/confirm.service';
+import { fecharComEsc } from '../shared/fechar-com-esc';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { rotuloBloco, rotuloUnidade } from '../shared/bloco-label.util';
 import { aplicarLeitura, reduzirImagem } from './foto-encomenda';
@@ -70,6 +72,7 @@ export class EncomendasPageComponent implements OnInit {
   private confirm = inject(ConfirmService);
   private route = inject(ActivatedRoute);
   private cdr = inject(ChangeDetectorRef);
+  private injector = inject(Injector);
   private destroyRef = inject(DestroyRef);
   /** Hora do SERVIDOR (o PC da portaria costuma estar com o relógio errado). */
   private relogio = inject(ServerClockService);
@@ -78,6 +81,13 @@ export class EncomendasPageComponent implements OnInit {
   readonly souSindico = ehSindicoDoToken(this.auth.token);
 
   constructor() {
+    // Esc fecha uma camada por vez: scanner/modais por cima do drawer fecham antes dele.
+    fecharComEsc(() => this.showForm, () => this.fecharForm());
+    fecharComEsc(() => !!this.retirandoEncomenda() || this.isBatchRetirada, () => this.fecharRetirada(), 5);
+    fecharComEsc(() => !!this.corrigindo(), () => this.fecharCorrecao(), 5);
+    fecharComEsc(() => !!this.viewingProof(), () => this.viewingProof.set(null), 5);
+    fecharComEsc(() => this.scanError != null && !this.isScanning, () => this.fecharErroScan(), 6);
+    fecharComEsc(() => this.isScanning, () => this.stopScan(), 6);
     effect(() => {
       this.filtro();
       this.busca();
@@ -124,6 +134,38 @@ export class EncomendasPageComponent implements OnInit {
   private recargaSilenciosa?: Subscription;
   /** A última recarga automática falhou: a lista na tela pode estar velha. */
   readonly semConexao = signal(false);
+
+  /** Moradores do condomínio, carregados na 1ª abertura da retirada (sugestões de "Quem está retirando"). */
+  private readonly moradoresCondominio = signal<Morador[] | null>(null);
+
+  /**
+   * Nomes dos moradores da(s) unidade(s) da retirada, para o campo "Quem está retirando" sugerir (datalist).
+   * Vale só como sugestão: o campo segue livre (visitante, parente, entregador autorizado).
+   */
+  readonly sugestoesRetirante = computed(() => {
+    const moradores = this.moradoresCondominio();
+    if (!moradores) return [] as string[];
+    const unico = this.retirandoEncomenda();
+    const alvos = unico ? [unico] : this.encomendas().filter((e) => this.selecionadas().has(e.id));
+    const chave = (apto: string | null | undefined, bloco: string | null | undefined) =>
+      `${normalizarBusca(bloco).replace(/^bloco\s*/, '')}|${normalizarBusca(apto)}`;
+    const unidades = new Set(alvos.map((e) => chave(e.destinatario_apto, e.destinatario_bloco)));
+    const nomes = moradores.filter((m) => unidades.has(chave(m.apartamento, m.bloco))).map((m) => m.nome?.trim());
+    return Array.from(new Set(nomes.filter((n): n is string => !!n)));
+  });
+
+  private carregarMoradoresParaRetirada() {
+    if (this.moradoresCondominio()) return;
+    try {
+      // Injetor sob demanda: a tela não depende dos moradores para funcionar, só para sugerir.
+      this.injector.get(MoradoresApi).list().subscribe({
+        next: (lista) => this.moradoresCondominio.set(lista ?? []),
+        error: () => { /* sem sugestão: o campo continua livre */ },
+      });
+    } catch {
+      /* sem sugestão */
+    }
+  }
 
   retiranteNome = '';
   retiranteDocumento = '';
@@ -571,6 +613,7 @@ export class EncomendasPageComponent implements OnInit {
   }
 
   abrirRetirada(e: Encomenda) {
+    this.carregarMoradoresParaRetirada();
     this.retirandoEncomenda.set(e);
     this.isBatchRetirada = false;
     this.retiradaErro.set(null);
@@ -583,6 +626,7 @@ export class EncomendasPageComponent implements OnInit {
 
   abrirRetiradaLote() {
     if (this.selecionadas().size === 0) return;
+    this.carregarMoradoresParaRetirada();
     this.retirandoEncomenda.set(null);
     this.isBatchRetirada = true;
     this.retiradaErro.set(null);

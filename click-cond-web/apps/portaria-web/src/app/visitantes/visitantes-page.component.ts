@@ -1,4 +1,4 @@
-import { Component, OnInit, OnDestroy, computed, inject, signal, effect, untracked } from '@angular/core';
+import { ChangeDetectorRef, Component, OnInit, OnDestroy, computed, inject, signal, effect, untracked } from '@angular/core';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { Observable, defer, switchMap, tap } from 'rxjs';
 import { CommonModule } from '@angular/common';
@@ -20,6 +20,9 @@ import { ConfirmService } from '../shared/confirm.service';
 import { ToastService } from '../shared/toast.service';
 import { InputMaskDirective } from '../shared/input-mask.directive';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
+import { fecharComEsc } from '../shared/fechar-com-esc';
+import { normalizarBusca } from '../shared/busca-unidade';
+import { SeletorApartamentoComponent } from '../shared/seletor-apartamento.component';
 import { compressImage } from '../shared/image-compress.util';
 import { RealtimeService } from '../shared/realtime.service';
 import { MaskDocPipe, documentoParaEnvio } from '../shared/mask-doc.pipe';
@@ -33,6 +36,7 @@ import { formatarSaoPauloLocal, instanteSaoPaulo } from '../core/sao-paulo-time'
 import {
   autorizacaoExpirada as autorizacaoExpiradaUtil,
   janelaEncerrada as janelaEncerradaUtil,
+  seloPin as seloPinUtil,
   statusVisitante,
   StatusVisitante,
   VisitaParaStatus,
@@ -42,7 +46,7 @@ import { rotuloStatusVisita, RotuloStatusVisita, TomStatusVisita } from './rotul
 @Component({
   selector: 'app-visitantes-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, MaskDocPipe, SlideIndicatorDirective, BlocoLabelPipe, UnidadeLabelPipe],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, BlocoLabelPipe, UnidadeLabelPipe],
   templateUrl: './visitantes-page.component.html',
   styleUrl: './visitantes-page.component.css',
 })
@@ -57,12 +61,50 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   private auth = inject(AuthService);
   private consentimentosApi = inject(ConsentimentosApi);
   private relogio = inject(ServerClockService);
+  private cdr = inject(ChangeDetectorRef);
 
   readonly consentimentoBiometria = signal(false);
   /** So grava consentimento se o operador mexeu na caixa (nunca sobrescreve um aceite anterior com "nao"). */
   readonly consentimentoTocado = signal(false);
   /** O operador confirmou salvar sem "Liberado até" (acesso permanente). */
   private semPrazoConfirmado = false;
+  /** Nome (normalizado) que o operador já disse não ser duplicado: o Salvar não pergunta de novo. */
+  private duplicadoIgnorado: string | null = null;
+
+  /** Campo do cadastro com erro (destacado, com a mensagem ao lado do campo). */
+  readonly erroCampo = signal<{ campo: 'nome' | 'apto' | 'doc'; msg: string } | null>(null);
+
+  /** Primeiro erro na ordem dos campos: nome, apartamento, documento. */
+  private validarCampos(): { campo: 'nome' | 'apto' | 'doc'; msg: string } | null {
+    const editandoPessoa = !!(this.editingId && this.editandoIdentidade());
+    const novaPara = !!this.novaVisitaPara();
+    if (!novaPara && !this.novo.nome?.trim()) {
+      return { campo: 'nome', msg: editandoPessoa ? 'Informe o nome da pessoa.' : 'Informe o nome completo.' };
+    }
+    if (!editandoPessoa && !this.novo.id_apartamento) {
+      return { campo: 'apto', msg: novaPara ? 'Selecione o apartamento da visita.' : 'Selecione o apartamento de destino.' };
+    }
+    const erroDoc = erroDocumento(this.novo.doc_identificacao);
+    return erroDoc ? { campo: 'doc', msg: erroDoc } : null;
+  }
+
+  /** Leva o foco ao campo com erro (depois da renderização do destaque). */
+  private focarCampo(campo: string) {
+    setTimeout(() => {
+      try {
+        (document.querySelector(`[data-campo="${campo}"]`) as HTMLElement | null)?.focus();
+      } catch {
+        /* sem DOM */
+      }
+    });
+  }
+
+  /** Pessoa já listada com o mesmo nome (sem acento/caixa/espaços extras). */
+  private pessoaComMesmoNome(nome: string | null | undefined): Pessoa | null {
+    const alvo = normalizarBusca(nome);
+    if (!alvo) return null;
+    return this.pessoas().find((p) => normalizarBusca(p.nome) === alvo) ?? null;
+  }
 
   readonly isPorteiro = computed(() => {
     const info = this.auth.porteiroInfo();
@@ -70,6 +112,15 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   });
 
   constructor() {
+    // Esc fecha uma camada por vez: câmera/foto por cima do drawer fecham antes dele.
+    fecharComEsc(() => this.showForm, () => this.cancelarForm());
+    fecharComEsc(() => !!this.detalhesLoading() || !!this.detalhesData() || !!this.detalhesError(), () => this.fecharDetalhes(), 5);
+    fecharComEsc(() => !!this.solicitarModalPessoa(), () => this.fecharSolicitar(), 5);
+    fecharComEsc(() => !!this.entradaModalPessoa(), () => this.fecharEntradaModal(), 5);
+    fecharComEsc(() => this.authModalPessoaId() != null, () => this.fecharAuthModal(), 5);
+    fecharComEsc(() => this.showValidationModal(), () => this.fecharValidador(), 5);
+    fecharComEsc(() => !!this.fotoAmpliadaUrl(), () => this.fecharAmpliarFoto(), 8);
+    fecharComEsc(() => !!this.activeCamera(), () => this.fecharCamera(), 10);
     effect(() => {
       this.viewFilter();
       const termo = this.search();
@@ -1118,6 +1169,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.consentimentoTocado.set(false);
     this.error.set(null);
     this.erroForm.set(null);
+    this.erroCampo.set(null);
+    this.duplicadoIgnorado = null;
     this.dicaRecorrente.set(null);
   }
 
@@ -1129,10 +1182,15 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   salvar(modo: 'liberar' | 'pedir' = 'liberar') {
     this.novo.categorias = Array.from(this.categoriasSelecionadas()).join(';');
     this.erroForm.set(null);
+    this.erroCampo.set(null);
 
-    const erroDoc = erroDocumento(this.novo.doc_identificacao);
-    if (erroDoc) {
-      this.erroForm.set(erroDoc);
+    // Erros na ordem dos campos (nome, apto, CPF), com o campo destacado: antes saía só o do
+    // CPF, no rodapé da gaveta, longe do campo.
+    const invalido = this.validarCampos();
+    if (invalido) {
+      this.erroCampo.set(invalido);
+      this.erroForm.set(invalido.msg);
+      this.focarCampo(invalido.campo);
       return;
     }
     // "Liberado até" antes de "a partir de" deixava a visita liberada com uma
@@ -1150,6 +1208,33 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
         this.erroForm.set(
           'Acesso recorrente: o "Liberado até" precisa cobrir mais de um dia (até quando vale o acesso) — ou deixe em branco para acesso contínuo.',
         );
+        return;
+      }
+    }
+
+    // Pessoa nova com o nome de alguém já cadastrado: oferece o cadastro existente antes de duplicar.
+    if (!this.novaVisitaPara() && !this.editingId) {
+      const existente = this.pessoaComMesmoNome(this.novo.nome);
+      if (existente && this.duplicadoIgnorado !== normalizarBusca(this.novo.nome)) {
+        void this.confirm
+          .ask({
+            title: 'Possível duplicado',
+            message: `Já existe ${existente.nome} cadastrado. Usar o cadastro existente?`,
+            confirmLabel: 'Usar o cadastro existente',
+            cancelLabel: 'Não, é outra pessoa',
+            variant: 'primary',
+          })
+          .then((usar) => {
+            if (usar) {
+              const apto = this.novo.id_apartamento;
+              this.abrirNovaVisita(existente);
+              if (apto) this.novo.id_apartamento = apto;
+            } else {
+              // Homônimo de verdade: o próximo Salvar cadastra sem perguntar de novo.
+              this.duplicadoIgnorado = normalizarBusca(this.novo.nome);
+            }
+            this.cdr.markForCheck();
+          });
         return;
       }
     }
@@ -1647,6 +1732,11 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
 
   /** Permanência acima disso sem baixa: provavelmente saiu sem passar pelo terminal. */
   static readonly PERMANENCIA_LONGA_MS = 12 * 3600_000;
+
+  /** Selo do PIN no detalhe: "ativo" ou "expirado" (término vencido). Regra em core/status-visitante.util. */
+  seloPin(v: { temPinAtivo?: boolean | null; codigo_acesso?: string | null; data_hora_termino?: string | null }) {
+    return seloPinUtil(v, this.agoraMs());
+  }
 
   /** Dentro há mais de 12 h: a linha avisa (o estado não expira sozinho). */
   dentroHaMuitoTempo(v: Visitante | Pessoa): boolean {

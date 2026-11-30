@@ -88,4 +88,38 @@ describe('rotuloStatusVisita', () => {
     const r = rotuloStatusVisita({ liberado: 0, data_entrada: h(-3), data_saida: h(-2) }, agora);
     expect(r).toMatchObject({ chave: 'saiu', label: 'Saiu', tom: 'ink' });
   });
+
+  describe('complemento do rótulo (varredura 30/11)', () => {
+    it('recorrente que veio e saiu hoje: "Liberado" + "Saiu hoje às HH:MM" (horário de Brasília)', () => {
+      const r = rotuloStatusVisita(
+        {
+          liberado: 1,
+          dias_semana: 'seg,ter,qua,qui,sex',
+          data_entrada: '2026-11-25T12:00:00Z',
+          data_saida: '2026-11-25T14:05:00Z',
+          data_hora_inicio: h(-72),
+          data_hora_termino: h(72),
+        },
+        agora,
+      );
+      expect(r).toMatchObject({ chave: 'liberado', label: 'Liberado', detalhe: 'Saiu hoje às 11:05' });
+    });
+
+    it('saída de outro dia não vira "hoje"', () => {
+      const r = rotuloStatusVisita(
+        { liberado: 1, dias_semana: 'seg', data_entrada: h(-30), data_saida: h(-28), data_hora_inicio: h(-72), data_hora_termino: h(72) },
+        agora,
+      );
+      expect(r.chave).toBe('liberado');
+      expect(r.detalhe).toBeUndefined();
+    });
+
+    it('janela encerrada traz o motivo: "visita venceu em dd/mm"', () => {
+      const r = rotuloStatusVisita(
+        { liberado: 1, is_prestador: 1, dias_semana: 'seg,ter', data_hora_inicio: '2026-11-20T10:00:00Z', data_hora_termino: '2026-11-26T20:39:00Z' },
+        new Date('2026-11-30T15:00:00Z').getTime(),
+      );
+      expect(r).toMatchObject({ chave: 'janela-encerrada', detalhe: 'visita venceu em 26/11' });
+    });
+  });
 });

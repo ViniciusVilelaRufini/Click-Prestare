@@ -250,6 +250,33 @@ html.light {
     color: var(--on-accent);
     border-color: var(--accent);
   }
+  /* Chip de dia da semana (Prestador e Funcionário): um padrão só. Marcado = preenchido; desmarcado = vazado, sem "•". */
+  .ps-dia-chip {
+    height: 30px;
+    padding: 0 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-display);
+    font-weight: 600;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    background: transparent;
+    color: var(--ink-muted);
+    border: 1px solid var(--line-200);
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.15s, color 0.15s, border-color 0.15s;
+  }
+  .ps-dia-chip:hover {
+    background: var(--accent-ghost);
+  }
+  .ps-dia-chip[aria-pressed='true'],
+  .ps-dia-chip[aria-pressed='true']:hover {
+    background: var(--accent);
+    color: var(--on-accent);
+    border-color: var(--accent);
+  }
   .ps-dot {
     width: 6px;
     height: 6px;
@@ -1529,6 +1556,18 @@ tbody tr:hover {
   object-fit: cover;
   -webkit-mask-image: linear-gradient(90deg, #000 35%, transparent);
   mask-image: linear-gradient(90deg, #000 35%, transparent);
+}
+/* Variante redonda (Visitantes): a foto vira avatar igual ao das iniciais, sem sangrar pela célula. */
+.ps-mor-foto--redonda img {
+  position: static;
+  inset: auto;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 999px;
+  border: 1px solid var(--line-200);
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 .ps-mor-foto img:not([hidden]) + .ps-mor-ini {
   display: none;

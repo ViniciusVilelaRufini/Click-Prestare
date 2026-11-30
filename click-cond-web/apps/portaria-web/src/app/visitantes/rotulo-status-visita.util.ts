@@ -1,4 +1,5 @@
 import { AUTORIZACAO_EXPIRACAO_MS, AUTORIZACAO_SEM_RESPOSTA_MS } from './visitantes.service';
+import { formatarSaoPauloLocal } from '../core/sao-paulo-time';
 import {
   autorizacaoExpirada,
   janelaEncerrada,
@@ -37,6 +38,19 @@ export interface RotuloStatusVisita {
   tom: TomStatusVisita;
   /** Aviso extra ao lado do rótulo (hoje só "Dentro há mais de 12 h"). */
   alerta?: string;
+  /**
+   * Complemento do rótulo, em texto corrido ao lado dele: o recorrente que já saiu hoje
+   * ("Saiu hoje às 14:05") e o motivo da janela encerrada ("visita venceu em 26/11").
+   */
+  detalhe?: string;
+}
+
+/** "HH:mm" e "AAAA-MM-DD" no horário de Brasilia a partir de um instante qualquer (ISO com fuso ou ms). */
+function partesSaoPaulo(valor: string | number): { dia: string; hora: string; ddmm: string } | null {
+  const ms = typeof valor === 'number' ? valor : new Date(valor).getTime();
+  if (Number.isNaN(ms)) return null;
+  const local = formatarSaoPauloLocal(ms); // AAAA-MM-DDTHH:mm
+  return { dia: local.slice(0, 10), hora: local.slice(11, 16), ddmm: `${local.slice(8, 10)}/${local.slice(5, 7)}` };
 }
 
 /** Permanência acima disso sem baixa: provavelmente saiu sem passar pelo terminal. */
@@ -81,15 +95,27 @@ export function rotuloStatusVisita(v: LinhaStatusVisita, agoraMs: number): Rotul
   switch (status) {
     case 'expirado':
       return { chave: 'expirado', label: 'Autorização expirada', tom: 'warn' };
-    case 'liberado':
-      return { chave: 'liberado', label: 'Liberado', tom: 'ink' };
+    case 'liberado': {
+      // Recorrente (ou com vaga) que veio e saiu HOJE continua "Liberado" para a próxima entrada,
+      // mas sem o aviso a portaria não vê que a visita de hoje já aconteceu.
+      const r: RotuloStatusVisita = { chave: 'liberado', label: 'Liberado', tom: 'ink' };
+      const saida = v.data_saida ? partesSaoPaulo(v.data_saida) : null;
+      const hoje = partesSaoPaulo(agoraMs);
+      if (saida && hoje && saida.dia === hoje.dia) r.detalhe = `Saiu hoje às ${saida.hora}`;
+      return r;
+    }
     case 'autorizado':
       return { chave: 'autorizado', label: 'Autorizado', tom: 'ok' };
     case 'agendado':
       return { chave: 'agendado', label: 'Agendado', tom: 'ink' };
     default:
       if (v.pedido_expirado) return { chave: 'pedido-expirado', label: 'Pedido expirado', tom: 'warn' };
-      if (janelaEncerrada(v, agoraMs)) return { chave: 'janela-encerrada', label: 'Janela encerrada', tom: 'ink' };
+      if (janelaEncerrada(v, agoraMs)) {
+        const r: RotuloStatusVisita = { chave: 'janela-encerrada', label: 'Janela encerrada', tom: 'ink' };
+        const fim = v.data_hora_termino ? partesSaoPaulo(v.data_hora_termino) : null;
+        if (fim) r.detalhe = `visita venceu em ${fim.ddmm}`;
+        return r;
+      }
       return { chave: 'saiu', label: 'Saiu', tom: 'ink' };
   }
 }

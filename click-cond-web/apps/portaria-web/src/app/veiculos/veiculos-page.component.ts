@@ -7,6 +7,7 @@ import { Observable } from 'rxjs';
 import { VeiculosApi, Tag, VeiculoComMorador } from '../moradores/veiculos.service';
 import { Morador, MoradoresApi } from '../moradores/moradores.service';
 import { ConfirmService } from '../shared/confirm.service';
+import { fecharComEsc } from '../shared/fechar-com-esc';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { EnrollCaptureComponent } from '../shared/enroll-capture.component';
 import { AuthService } from '../auth/auth.service';
@@ -77,6 +78,14 @@ export class VeiculosPageComponent implements OnInit {
       (v.morador?.apartamento ?? '').toLowerCase().includes(q),
     );
   });
+
+  constructor() {
+    // Esc fecha o drawer aberto (um por vez: os quatro são excludentes na prática).
+    fecharComEsc(() => this.modalVeiculo(), () => this.fecharModalVeiculo());
+    fecharComEsc(() => this.modalTag(), () => this.fecharModalTag());
+    fecharComEsc(() => !!this.vinculando(), () => this.fecharVincular());
+    fecharComEsc(() => !!this.aprovacao(), () => this.fecharAprovacao());
+  }
 
   ngOnInit() {
     this.carregar();

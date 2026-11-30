@@ -84,3 +84,20 @@ export function statusVisitante(v: VisitaParaStatus, agoraMs: number): StatusVis
   }
   return 'saiu';
 }
+
+/**
+ * Selo do PIN no detalhe da visita: "ativo" ou "expirado". O PIN fica guardado depois da
+ * saída só enquanto o término da visita está no futuro (commits 156ed2be/078286f3); com o
+ * término vencido (mais a tolerância do terminal, que ainda aceita o PIN) ele não abre mais
+ * nada, e o selo "Ativo (Protegido)" ao lado de "Janela expirada" contradizia a tela.
+ * Sem PIN, null. Sem término, o acesso é contínuo e o PIN segue ativo.
+ */
+export function seloPin(
+  v: { temPinAtivo?: boolean | null; codigo_acesso?: string | null; data_hora_termino?: string | null },
+  agoraMs: number,
+): 'ativo' | 'expirado' | null {
+  if (!v.temPinAtivo && !v.codigo_acesso) return null;
+  const fim = v.data_hora_termino ? new Date(v.data_hora_termino).getTime() : NaN;
+  if (!Number.isNaN(fim) && fim + TOLERANCIA_JANELA_MS < agoraMs) return 'expirado';
+  return 'ativo';
+}

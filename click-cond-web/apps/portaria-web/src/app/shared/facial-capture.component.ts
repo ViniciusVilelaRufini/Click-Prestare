@@ -10,6 +10,7 @@ import { CommonModule } from '@angular/common';
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { API_BASE } from './api.config';
 import { AuthService } from '../auth/auth.service';
+import { fecharComEsc } from './fechar-com-esc';
 
 /**
  * Modal de captura pela CÂMERA do terminal facial, com preview ao vivo.
@@ -123,6 +124,11 @@ export class FacialCaptureComponent {
   readonly liveFalhou = signal(false);
   readonly erro = signal<string | null>(null);
   readonly capturando = signal(false);
+
+  constructor() {
+    // Camada acima de qualquer drawer: o Esc fecha a captura antes do formulário por baixo.
+    fecharComEsc(() => this._open, () => this.cancelar(), 20);
+  }
 
   private _open = false;
   @Input() set open(v: boolean) {

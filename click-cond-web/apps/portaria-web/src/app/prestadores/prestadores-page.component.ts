@@ -15,6 +15,7 @@ import { ConsentimentosApi } from '../core/consentimentos.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
+import { fecharComEsc } from '../shared/fechar-com-esc';
 
 @Component({
   selector: 'app-prestadores-page',
@@ -46,6 +47,12 @@ export class PrestadoresPageComponent implements OnInit {
   });
 
   constructor() {
+    // Esc fecha uma camada por vez (câmera/foto por cima do drawer fecham antes dele).
+    fecharComEsc(() => this.showForm, () => this.cancelarForm());
+    fecharComEsc(() => !!this.detalhesPrestador(), () => this.detalhesPrestador.set(null), 1);
+    fecharComEsc(() => !!this.editAcesso(), () => this.cancelarEditAcesso(), 1);
+    fecharComEsc(() => !!this.fotoAmpliadaUrl(), () => this.fecharAmpliarFoto(), 8);
+    fecharComEsc(() => !!this.activeCamera(), () => this.fecharCamera(), 10);
     effect(() => {
       this.filtroCategoria();
       this.search();

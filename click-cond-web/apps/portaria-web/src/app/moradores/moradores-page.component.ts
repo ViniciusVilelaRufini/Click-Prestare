@@ -15,6 +15,7 @@ import { ConfirmService } from '../shared/confirm.service';
 import { InputMaskDirective, formatarTelefoneExibicao, validators } from '../shared/input-mask.directive';
 import { EnrollCaptureComponent } from '../shared/enroll-capture.component';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
+import { fecharComEsc } from '../shared/fechar-com-esc';
 import { AuthService } from '../auth/auth.service';
 import { ehSindicoDoToken } from '../auth/papel';
 import { ToastService } from '../shared/toast.service';
@@ -57,6 +58,14 @@ export class MoradoresPageComponent implements OnInit {
   idCondominioAtual = () => this.auth.porteiroInfo()?.id_condominio ?? null;
 
   constructor() {
+    // Esc fecha uma camada por vez (câmera/foto por cima do drawer fecham antes dele).
+    fecharComEsc(() => this.showForm, () => this.cancelarForm());
+    fecharComEsc(() => !!this.selectedMorador(), () => this.fecharDetalhes(), 1);
+    fecharComEsc(() => this.showVincularSindico(), () => this.fecharVincularSindico(), 5);
+    fecharComEsc(() => this.showBulkModal, () => this.fecharBulkModal(), 5);
+    fecharComEsc(() => this.showExportModal(), () => this.fecharModalExportar(), 5);
+    fecharComEsc(() => !!this.fotoAmpliadaUrl(), () => this.fecharAmpliarFoto(), 8);
+    fecharComEsc(() => !!this.activeCamera(), () => this.fecharCamera(), 10);
     recarregarAoReconectar(() => !!this.erroCarga(), () => { this.carregar(); this.carregarApartamentos(); });
     effect(() => {
       this.filtroTipo();
