@@ -5,6 +5,9 @@ import { primeirosNomesBatem, sobrenomesBatem } from '../interfone/nome-falado';
 
 /** O documento informado já é de outra Pessoa do condomínio (nome não bate). */
 export const MSG_CPF_DE_OUTRA_PESSOA = 'CPF já cadastrado para outra pessoa';
+/** O mesmo 409 para o morador do app, sem revelar que o documento existe no condomínio (ruling revisto 30/11). */
+export const MSG_CPF_DE_OUTRA_PESSOA_MORADOR =
+  'Não foi possível cadastrar com este documento. Confira os dados ou fale com a portaria.';
 
 /**
  * O nome informado é o da Pessoa achada pelo documento? Mesma regra do
@@ -152,9 +155,11 @@ export class PessoasService {
    * antes o cadastro com o CPF digitado errado (ou de outro) trocava o nome e
    * o rosto do titular, e o terminal passava a abrir para o rosto novo.
    */
-  private assertMesmaPessoaDoDocumento(existente: { nome?: string | null }, dto: CriarPessoaDto): void {
+  private assertMesmaPessoaDoDocumento(existente: { nome?: string | null }, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar): void {
     if (!nomeConfereComDocumento(existente?.nome, dto?.nome)) {
-      throw new ConflictException(MSG_CPF_DE_OUTRA_PESSOA);
+      // `aptosDoChamador` só vem quando quem cadastra é o morador do app: para ele, a mensagem
+      // não diz que o documento já existe.
+      throw new ConflictException(opts?.aptosDoChamador ? MSG_CPF_DE_OUTRA_PESSOA_MORADOR : MSG_CPF_DE_OUTRA_PESSOA);
     }
   }
 
@@ -177,7 +182,7 @@ export class PessoasService {
       });
 
       if (existentePorDoc) {
-        this.assertMesmaPessoaDoDocumento(existentePorDoc, dto);
+        this.assertMesmaPessoaDoDocumento(existentePorDoc, dto, opts);
         return this.atualizarSeNecessario(existentePorDoc, dto, opts);
       }
     }
@@ -226,7 +231,7 @@ export class PessoasService {
           },
         });
         if (criadaPelaOutraRequisicao) {
-          this.assertMesmaPessoaDoDocumento(criadaPelaOutraRequisicao, dto);
+          this.assertMesmaPessoaDoDocumento(criadaPelaOutraRequisicao, dto, opts);
           return this.atualizarSeNecessario(criadaPelaOutraRequisicao, dto, opts);
         }
       }

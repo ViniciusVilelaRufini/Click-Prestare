@@ -105,6 +105,16 @@ describe('PessoasService.obterOuCriar — fusão de identidade', () => {
       expect(prisma.pessoas.create).not.toHaveBeenCalled();
     });
 
+    it('morador do app (aptosDoChamador): mesmo 409, mas sem revelar que o CPF existe', async () => {
+      const { svc } = build([cadastro()]);
+      const erro: any = await svc
+        .obterOuCriar(1, { nome: 'Pedro Almeida', doc_identificacao: '52998224725' } as any, { aptosDoChamador: [100] })
+        .catch((e) => e);
+      expect(erro.status).toBe(409);
+      expect(erro.message).toBe('Não foi possível cadastrar com este documento. Confira os dados ou fale com a portaria.');
+      expect(erro.message).not.toMatch(/já cadastrado/i);
+    });
+
     it('mesmo primeiro nome com o CPF: é ela (correção de nome e foto nova continuam valendo)', async () => {
       const { svc, prisma } = build([cadastro()]);
       const r = await svc.obterOuCriar(1, { nome: 'Vinícius Rufini', doc_identificacao: '52998224725', foto_pessoa: 'visitantes/nova.jpg' } as any);

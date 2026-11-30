@@ -219,4 +219,15 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
     expect(prisma.visitas.update).toHaveBeenCalled();
     expect(prisma.pessoas.update).not.toHaveBeenCalled();
   });
+
+  // Ruling revisto (30/11): o 409 do CPF de outra pessoa não revela ao morador que o CPF existe.
+  it('CPF de outra pessoa: porteiro vê "CPF já cadastrado"; morador vê a mensagem genérica', async () => {
+    const { service } = build({ aptoDaVisitaExistente: 100 });
+    const outro = { ...novaVisita, nome: 'Pedro Almeida' };
+    await expect(service.create({ ...outro } as any, porteiro)).rejects.toMatchObject({ status: 409, message: 'CPF já cadastrado para outra pessoa' });
+    await expect(service.create({ ...outro } as any, moradorA)).rejects.toMatchObject({
+      status: 409,
+      message: 'Não foi possível cadastrar com este documento. Confira os dados ou fale com a portaria.',
+    });
+  });
 });
