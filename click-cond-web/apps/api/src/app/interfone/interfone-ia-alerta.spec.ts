@@ -90,6 +90,10 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
       tipo: 'ia_urgente',
       descricao,
       created_at: alertas[0].created_at,
+      // R-emerg (30/11): a emergência leva a chamada e a marca para o console tocar.
+      id_chamada: 50,
+      urgente: true,
+      tocar: true,
     };
     expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'alerta:novo', payload);
     expect(realtime.emitirCentral).toHaveBeenCalledWith('alerta:novo', payload);
