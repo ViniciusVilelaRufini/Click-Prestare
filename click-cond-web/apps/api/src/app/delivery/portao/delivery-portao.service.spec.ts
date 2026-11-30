@@ -221,6 +221,7 @@ describe('DeliveryPortaoService', () => {
       idPessoa: null,
       nomePessoa: 'Carlos',
       credencial: `delivery:${k.idAtendimento}`,
+      refs: { origem: 'delivery_portao' }, // abertura do passe envia refs.origem delivery_portao
     });
     const [p] = k.tabela('deliveryPedidosPortao');
     expect(p.status).toBe('liberado');
