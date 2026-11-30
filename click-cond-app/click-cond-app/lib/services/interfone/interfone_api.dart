@@ -131,14 +131,52 @@ class SugestaoVisitante {
   /// Pessoa do condomínio achada pelo CPF ouvido. Null: sem CPF ou sem busca.
   final CadastroOuvido? cadastro;
 
-  const SugestaoVisitante({this.nome, this.cpfMascarado, this.temCpf = false, this.cadastro});
+  /// Por que veio ("entregar um documento"), se a fala disse.
+  final String? motivo;
 
-  factory SugestaoVisitante.fromJson(Map<String, dynamic> j) => SugestaoVisitante(
-        nome: _textoOuNull(j['nome']),
-        cpfMascarado: _textoOuNull(j['cpf_mascarado']),
-        temCpf: j['tem_cpf'] == true,
-        cadastro: j['cadastro'] is Map ? CadastroOuvido.fromJson(Map<String, dynamic>.from(j['cadastro'] as Map)) : null,
-      );
+  /// `visita` ou `entrega` (null: a fala não deixou claro).
+  final String? tipo;
+
+  /// Empresa da entrega ("iFood"), só quando [tipo] é `entrega`.
+  final String? empresa;
+
+  /// Foto da chamada que iria ao facial (URL assinada). Null: sem foto.
+  final String? fotoRostoUrl;
+
+  const SugestaoVisitante({
+    this.nome,
+    this.cpfMascarado,
+    this.temCpf = false,
+    this.cadastro,
+    this.motivo,
+    this.tipo,
+    this.empresa,
+    this.fotoRostoUrl,
+  });
+
+  bool get ehEntrega => tipo == 'entrega';
+
+  /// Nome que vai para o campo: o do cadastro achado pelo CPF (o ouvido pode
+  /// ter vindo com erro de transcrição) ou, sem cadastro, o ouvido.
+  String? get nomeSugerido {
+    final c = cadastro;
+    if (c != null && c.encontrado && c.nome != null) return c.nome;
+    return nome;
+  }
+
+  factory SugestaoVisitante.fromJson(Map<String, dynamic> j) {
+    final tipo = _textoOuNull(j['tipo']);
+    return SugestaoVisitante(
+      nome: _textoOuNull(j['nome']),
+      cpfMascarado: _textoOuNull(j['cpf_mascarado']),
+      temCpf: j['tem_cpf'] == true,
+      cadastro: j['cadastro'] is Map ? CadastroOuvido.fromJson(Map<String, dynamic>.from(j['cadastro'] as Map)) : null,
+      motivo: _textoOuNull(j['motivo']),
+      tipo: const {'visita', 'entrega'}.contains(tipo) ? tipo : null,
+      empresa: _textoOuNull(j['empresa']),
+      fotoRostoUrl: _textoOuNull(j['foto_rosto_url']),
+    );
+  }
 }
 
 /// Cadastro do visitante no condomínio, achado pelo CPF ouvido.
@@ -148,13 +186,23 @@ class CadastroOuvido {
   final String? fotoUrl;
   final bool bloqueado;
 
-  const CadastroOuvido({required this.encontrado, this.nome, this.fotoUrl, this.bloqueado = false});
+  /// Já tem rosto no facial: nada de rosto é enviado de novo.
+  final bool temRosto;
+
+  const CadastroOuvido({
+    required this.encontrado,
+    this.nome,
+    this.fotoUrl,
+    this.bloqueado = false,
+    this.temRosto = false,
+  });
 
   factory CadastroOuvido.fromJson(Map<String, dynamic> j) => CadastroOuvido(
         encontrado: j['encontrado'] == true,
         nome: _textoOuNull(j['nome']),
         fotoUrl: _textoOuNull(j['foto_url']),
         bloqueado: j['bloqueado'] == true,
+        temRosto: j['tem_rosto'] == true,
       );
 }
 
@@ -174,6 +222,9 @@ class ResultadoCadastroEAbrir {
   /// Autorizou o rosto, mas a foto do rosto não pôde ser tirada: cadastrado sem rosto.
   final bool rostoSemFoto;
 
+  /// Até quando o PIN vale (fim da validade escolhida).
+  final DateTime? validadeAte;
+
   const ResultadoCadastroEAbrir({
     required this.ok,
     required this.aberto,
@@ -183,6 +234,7 @@ class ResultadoCadastroEAbrir {
     this.pin,
     this.cpfDescartado = false,
     this.rostoSemFoto = false,
+    this.validadeAte,
   });
 
   factory ResultadoCadastroEAbrir.fromJson(Map<String, dynamic> j) => ResultadoCadastroEAbrir(
@@ -194,6 +246,7 @@ class ResultadoCadastroEAbrir {
         pin: _textoOuNull(j['pin']),
         cpfDescartado: j['cpf_descartado'] == true,
         rostoSemFoto: j['rosto'] == 'sem_foto',
+        validadeAte: DateTime.tryParse('${j['validade_ate'] ?? ''}'),
       );
 }
 
@@ -457,12 +510,18 @@ class InterfoneApi {
 
   /// Cadastra o visitante que a IA ouviu (com o [nome] conferido pelo
   /// morador) e abre o portão. Nunca lança.
+  ///
+  /// [validade]: `hoje`, `semana` ou `sempre`. [tipo] `entrega`: só abre o
+  /// portão, sem cadastrar ninguém (o nome pode ir vazio).
   static Future<ResultadoCadastroEAbrir> cadastrarEAbrir(
     int id, {
     required String nome,
     required bool usarCpfOuvido,
     required bool consentimentoRosto,
     String? cpfMascarado,
+    String? validade,
+    String? tipo,
+    String? motivo,
   }) async {
     try {
       final r = await ApiClient.post(
@@ -473,6 +532,9 @@ class InterfoneApi {
           'consentimento_rosto': consentimentoRosto,
           // O CPF que o morador viu: a API só usa o ouvido se ainda for ele.
           if (cpfMascarado != null) 'cpf_mascarado': cpfMascarado,
+          if (validade != null) 'validade': validade,
+          if (tipo != null) 'tipo': tipo,
+          if (motivo != null) 'motivo': motivo,
         }),
       );
       final j = _decodificar(r.body);
