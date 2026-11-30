@@ -222,7 +222,7 @@ const CLASSES_FAIXA =
 
         @if (store.somBloqueado()) {
           <!-- Autoplay: o navegador só deixa tocar depois de um clique na página. -->
-          <button type="button" class="ps-panel pointer-events-auto flex w-full items-center gap-2.5 px-4 py-3 text-left text-sm" (click)="store.ativarSom()"><span class="ps-dot ps-dot-warn ps-dot-pulse"></span>Clique para ativar o som do interfone</button>
+          <button type="button" class="ps-panel pointer-events-auto ml-auto flex w-auto max-w-full items-center gap-2 px-3 py-1.5 text-left text-xs opacity-80 hover:opacity-100" (click)="store.ativarSom()"><span class="ps-dot ps-dot-warn ps-dot-pulse"></span>Clique para ativar o som do interfone</button>
         }
 
         @if (store.aviso() || store.erro()) {
