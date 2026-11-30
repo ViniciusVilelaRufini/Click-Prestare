@@ -109,6 +109,33 @@ export async function fotosDaEntradaPeloInterfone(
         if (f && p.id_visita != null && !fotos.has(p.id_visita)) fotos.set(p.id_visita, f);
       }
     }
+    // Coluna tipada primeiro: o evento da visita com id_chamada aponta a chamada direto (sem janela).
+    const restantes = doInterfone.filter((v) => !fotos.has(v.id));
+    if (restantes.length && prisma.interfone_Chamadas) {
+      const porVisita = await prisma.acessos_Facial.findMany({
+        where: { id_visita: { in: restantes.map((v) => v.id) }, id_chamada: { not: null } },
+        select: { id_visita: true, id_chamada: true, timestamp: true },
+        orderBy: { timestamp: 'desc' },
+      });
+      const chamadaPorVisita = new Map<number, number>();
+      for (const e of porVisita) {
+        if (e?.id_visita != null && e?.id_chamada != null && !chamadaPorVisita.has(e.id_visita)) {
+          chamadaPorVisita.set(e.id_visita, e.id_chamada);
+        }
+      }
+      if (chamadaPorVisita.size) {
+        const chamadas = await prisma.interfone_Chamadas.findMany({
+          where: { id: { in: [...new Set(chamadaPorVisita.values())] } },
+          select: { id: true, foto: true },
+        });
+        const fotoPorChamada = new Map<number, string | null>(chamadas.map((c) => [c.id, fotoDaChamada(c.foto)]));
+        for (const [idVisita, idChamada] of chamadaPorVisita) {
+          const f = fotoPorChamada.get(idChamada);
+          if (f) fotos.set(idVisita, f);
+        }
+      }
+    }
+    // Só as visitas que sobraram: casamento por Pessoa + janela (linha antiga, sem coluna).
     const pelaChamada = doInterfone.filter((v) => !fotos.has(v.id) && v.id_pessoa != null);
     if (pelaChamada.length && prisma.interfone_Chamadas) {
       const tempos = pelaChamada.map((v) => new Date(v.data_entrada as Date).getTime());

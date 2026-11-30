@@ -413,17 +413,27 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       // portaria virtual) — com ou sem Pessoa: a foto é a do evento.
       const aberturas = await this.prisma.acessos_Facial.findMany({
         where: {
-          face_id: {
-            in: [
-              ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
-              ...pedidos.map((p: any) => marcaPedidoInterfone(Number(p.id))),
-            ],
-          },
+          OR: [
+            { id_chamada: { in: ids } },
+            { id_pedido: { in: pedidos.map((p: any) => Number(p.id)) } },
+            // Linha antiga (sem coluna tipada): o marcador no face_id.
+            {
+              origem: null,
+              face_id: {
+                in: [
+                  ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
+                  ...pedidos.map((p: any) => marcaPedidoInterfone(Number(p.id))),
+                ],
+              },
+            },
+          ],
         },
-        select: { face_id: true },
+        select: { id_chamada: true, id_pedido: true, face_id: true },
       });
       const vinculadas = new Set<number>(pedidos.filter((p: any) => p.id_visita != null).map((p: any) => Number(p.id_chamada)));
       for (const a of aberturas as any[]) {
+        if (a.id_chamada != null) { vinculadas.add(Number(a.id_chamada)); continue; }
+        if (a.id_pedido != null && chamadaDoPedido.has(Number(a.id_pedido))) { vinculadas.add(chamadaDoPedido.get(Number(a.id_pedido))!); continue; }
         const o = origemDoAcesso(a.face_id);
         if (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone') vinculadas.add(o.idChamada);
         if (o?.tipo === 'pedido_interfone' && chamadaDoPedido.has(o.idPedido)) vinculadas.add(chamadaDoPedido.get(o.idPedido)!);
