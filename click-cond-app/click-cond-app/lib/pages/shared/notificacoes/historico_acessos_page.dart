@@ -1,4 +1,7 @@
 import 'package:click/controllers/controller_condominio.dart';
+import 'package:click/pages/shared/notificacoes/detalhes_evento.dart';
+import 'package:click/pages/shared/visitantes/new_visitante.dart';
+import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/datas.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
@@ -139,212 +142,37 @@ class _HistoricoAcessosPageState extends State<HistoricoAcessosPage> {
   }
 
   void _showDetalhesEvento(dynamic e) {
-    final isEntrada = (e['evento'] ?? '').toString() == 'entrada';
-    final isVoce = (e['categoria'] ?? '').toString() == 'voce';
-    final tipoPessoa = (e['tipo_pessoa'] ?? '').toString();
-    final nome = (e['nome'] ?? '').toString();
-    final condominio = (e['condominio'] ?? '').toString();
-    final tipoDispositivo = e['tipo_dispositivo']?.toString();
-    final confianca = e['confianca'];
-    final timestamp = e['timestamp'];
-
-    final Color cor = isEntrada ? AppColors.success : AppColors.primary;
-    final IconData icon = isEntrada ? PhosphorIcons.signIn : PhosphorIcons.signOut;
-    final String tag = isVoce
-        ? 'Morador (Você)'
-        : (tipoPessoa == 'prestador' ? 'Prestador de Serviço' : 'Visitante');
-    final Color tagColor = isVoce ? AppColors.primary : AppColors.warning;
-    final metodo = _styleForMetodo(tipoDispositivo);
+    if (e is! Map) return;
+    final metodo = _styleForMetodo(e['tipo_dispositivo']?.toString());
+    final idCadastro = cadastroDoEvento(e, userType: getUserType());
 
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
-      builder: (ctx) {
-        return Container(
-          decoration: BoxDecoration(
-            color: AppColors.surface(ctx),
-            borderRadius: const BorderRadius.vertical(top: Radius.zero),
-            border: Border(top: BorderSide(color: AppColors.border(ctx))),
-          ),
-          padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.md, AppSpacing.xl, AppSpacing.xxl),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Indicador de arrasto
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 3,
-                  margin: const EdgeInsets.only(bottom: AppSpacing.lg),
-                  decoration: BoxDecoration(
-                    color: AppColors.textTertiary(ctx).withValues(alpha: 0.4)
-                  ),
-                ),
+      builder: (ctx) => DetalhesEvento(
+        evento: e,
+        dataHora: _formatDataHora(e['timestamp']),
+        metodoIcone: metodo.icon,
+        metodoRotulo: metodo.label,
+        idCadastro: idCadastro,
+        onFechar: () => Navigator.pop(ctx),
+        onVerCadastro: (id) {
+          Navigator.pop(ctx);
+          Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => NewVisitante(
+                isEdit: true,
+                myId: id,
+                defaultType:
+                    (e['tipo_pessoa'] ?? '').toString() == 'prestador' ? 'prestador' : null,
               ),
-
-              // Cabeçalho com Ícone do Acesso
-              Row(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: AppColors.accentGhost(context),
-                    ),
-                    child: Icon(icon, color: cor, size: 28),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          (isEntrada ? 'Entrada Registrada' : 'Saída Registrada').toUpperCase(),
-                          style: AppTypography.headline(ctx).copyWith(
-                            fontWeight: FontWeight.bold,
-                            color: cor,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          _formatDataHora(timestamp),
-                          style: AppTypography.caption(ctx).copyWith(
-                            color: AppColors.textSecondary(ctx),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: AppSpacing.xl),
-              Divider(height: 1, color: AppColors.border(ctx)),
-              const SizedBox(height: AppSpacing.lg),
-
-              // Informações da Pessoa e Local
-              _buildInfoRow(
-                ctx,
-                icon: PhosphorIcons.user,
-                titulo: 'Pessoa',
-                valor: nome.isNotEmpty ? nome : (isVoce ? 'Você' : 'Visitante'),
-                badge: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                  decoration: BoxDecoration(
-                    color: tagColor.withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                  child: Text(
-                    tag,
-                    style: AppTypography.tiny(ctx).copyWith(
-                      color: tagColor,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-
-              if (condominio.isNotEmpty) ...[
-                _buildInfoRow(
-                  ctx,
-                  icon: PhosphorIcons.buildings,
-                  titulo: 'Condomínio',
-                  valor: condominio,
-                ),
-                const SizedBox(height: AppSpacing.md),
-              ],
-
-              _buildInfoRow(
-                ctx,
-                icon: metodo.icon,
-                titulo: 'Método de Acesso',
-                valor: metodo.label,
-                extra: confianca != null
-                    ? Text(
-                        'Precisão: ${((confianca as num) * 100).toStringAsFixed(0)}%',
-                        style: AppTypography.tiny(ctx).copyWith(
-                          color: AppColors.textTertiary(ctx),
-                        ),
-                      )
-                    : null,
-              ),
-
-              const SizedBox(height: AppSpacing.xxl),
-
-              // Botão de Fechar
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.brand,
-                    foregroundColor: AppColors.onBrand,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.zero,
-                    ),
-                  ),
-                  onPressed: () => Navigator.pop(ctx),
-                  child: Text('Fechar'.toUpperCase(),
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildInfoRow(
-    BuildContext context, {
-    required IconData icon,
-    required String titulo,
-    required String valor,
-    Widget? badge,
-    Widget? extra,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.md),
-      decoration: BoxDecoration(
-        color: AppColors.surface(context),
-        borderRadius: BorderRadius.zero,
-        border: Border.all(color: AppColors.border(context)),
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Icon(icon, size: 20, color: AppColors.primary),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  titulo,
-                  style: AppTypography.tiny(context).copyWith(
-                    color: AppColors.textTertiary(context),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  valor,
-                  style: AppTypography.body(context).copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: AppColors.textPrimary(context),
-                  ),
-                ),
-                if (extra != null) ...[
-                  const SizedBox(height: 2),
-                  extra,
-                ],
-              ],
             ),
-          ),
-          if (badge != null) badge,
-        ],
+          ).then((_) {
+            if (mounted) _carregar();
+          });
+        },
       ),
     );
   }
