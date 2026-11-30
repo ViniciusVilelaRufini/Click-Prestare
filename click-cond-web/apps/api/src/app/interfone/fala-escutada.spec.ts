@@ -69,6 +69,15 @@ describe('fala-escutada', () => {
       expect(motivoNaFala('vim ver a ana cinco dois nove nove oito dois')).toBe('ver a ana');
       expect(motivoNaFala('vim ver a ana 52998224725')).toBe('ver a ana');
     });
+    it('dígitos do CPF com pontuação nunca vazam (o "." entre dígitos não corta a frase antes)', () => {
+      expect(motivoNaFala('vim visitar o 106 123.456.789-09')).toBe('visitar o 106');
+      expect(motivoNaFala('vim ver a ana 123.456.789-09')).toBe('ver a ana');
+      expect(motivoNaFala('vim ver a ana 123,456,789-09')).toBe('ver a ana');
+      expect(motivoNaFala('vim ver a ana 529.982')).toBe('ver a ana');
+      for (const f of ['vim visitar o 106 123.456.789-09', 'vim ver a ana 123.456.789-09', 'vim ver a ana 123,456,789-09']) {
+        expect(motivoNaFala(f)).not.toMatch(/123|456|789|09/);
+      }
+    });
     it('nada claro: null', () => {
       for (const f of ['oi, meu nome é érica', 'vim', 'vim aqui', 'vou.', '', 'apartamento 106']) expect(motivoNaFala(f)).toBeNull();
       expect(motivoNaFala(42 as any)).toBeNull();
