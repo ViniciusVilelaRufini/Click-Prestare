@@ -87,6 +87,24 @@ describe('entrada pelo interfone (onda DADOS, item 5)', () => {
       expect(fotos.get(400)).toBe('https://b.s3/interfone/rosto/r.jpg');
     });
 
+    it('foto da entrada pela id_chamada do evento com id_visita (sem janela)', async () => {
+      const prisma: any = {
+        acessos_Facial: {
+          findMany: jest.fn(async (a: any) =>
+            a.where.id_visita
+              ? [{ id_visita: 300, id_chamada: 64, timestamp: new Date(entrada.getTime() - 20 * 60_000) }]
+              : [],
+          ),
+        },
+        interfone_Chamadas: { findMany: jest.fn(async () => [{ id: 64, foto: 'https://b.s3/interfone/rosto/64.jpg' }]) },
+      };
+      const fotos = await fotosDaEntradaPeloInterfone(prisma, [
+        { id: 300, id_pessoa: 7, id_condominio: 1, data_entrada: entrada, categorias: 'Interfone (morador)' },
+      ]);
+      expect(fotos.get(300)).toBe('https://b.s3/interfone/rosto/64.jpg');
+      expect(prisma.acessos_Facial.findMany).toHaveBeenCalledTimes(1);
+    });
+
     it('abertura longe da entrada não casa', async () => {
       const prisma: any = {
         acessos_Facial: { findMany: jest.fn(async () => [{ id_pessoa: 7, id_condominio: 1, face_id: 'interfone:portaria:64', timestamp: new Date(entrada.getTime() - 10 * 60_000) }]) },

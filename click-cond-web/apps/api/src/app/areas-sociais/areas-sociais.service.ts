@@ -614,7 +614,9 @@ export class AreasSociaisService {
       SELECT sub.area AS area, COUNT(*) AS ocupacao
       FROM (
         SELECT d.id_area_social AS area,
-               COALESCE(CONCAT(af.tipo_pessoa, '#', af.id_pessoa), af.face_id) AS pessoa,
+               COALESCE(CONCAT('mor#', af.id_morador), CONCAT('pre#', af.id_prestador),
+                        CONCAT('pes#', af.id_pessoa_ref), CONCAT('vis#', af.id_visitante),
+                        CONCAT(af.tipo_pessoa, '#', af.id_pessoa), af.face_id) AS pessoa,
                SUBSTRING_INDEX(
                  GROUP_CONCAT(af.evento ORDER BY af.timestamp DESC, af.id DESC), ',', 1
                ) AS ultimo_evento
