@@ -29,9 +29,21 @@ describe('Consentimento declarado no próprio cadastro (Pessoas/Visitas)', () =>
       pessoas: {
         findFirst: jest.fn(async ({ where }: any) => {
           if (where.bloqueado === 1) return null;
-          return pessoas.find((p) => p.id_condominio === where.id_condominio && where.doc_identificacao && p.doc_identificacao === where.doc_identificacao) ?? null;
+          return (
+            pessoas.find(
+              (p) =>
+                p.id_condominio === where.id_condominio &&
+                where.doc_identificacao &&
+                p.doc_identificacao === where.doc_identificacao &&
+                (where.id?.not === undefined || p.id !== where.id.not),
+            ) ?? null
+          );
         }),
-        findUnique: jest.fn(async ({ where }: any) => pessoas.find((p) => p.id === where.id) ?? null),
+        // Cópia, como o Prisma: o update não pode reescrever a linha já lida.
+        findUnique: jest.fn(async ({ where }: any) => {
+          const p = pessoas.find((x) => x.id === where.id);
+          return p ? { ...p } : null;
+        }),
         create: jest.fn(async ({ data }: any) => {
           const novo = { id: pessoasSeq++, bloqueado: 0, ...data };
           pessoas.push(novo);
@@ -143,5 +155,18 @@ describe('Consentimento declarado no próprio cadastro (Pessoas/Visitas)', () =>
     );
     expect(facial.syncPessoa).toHaveBeenCalledWith(77);
     expect(ordem).toEqual(['consentimento', 'sync']);
+  });
+
+  // Onda DADOS item 6: a declaração é procurada pelo documento — trocar o documento reavalia o terminal.
+  it('trocar o documento dispara o re-sync; reenviar o mesmo não', async () => {
+    const { service, pessoas, facial } = build();
+    pessoas.push({ id: 78, id_condominio: 1, nome: 'Caio', doc_identificacao: '52998224725', tipo_pessoa: 'visitante', foto_pessoa: 'http://c.jpg', bloqueado: 0 });
+    pessoas.push({ id: 79, id_condominio: 1, nome: 'Duda', doc_identificacao: '11144477735', tipo_pessoa: 'visitante', foto_pessoa: 'http://d.jpg', bloqueado: 0 });
+
+    await service.atualizarPessoa(1, 78, { nome: 'Caio', doc_identificacao: '529.982.247-25' } as any, operador);
+    expect(facial.syncPessoa).not.toHaveBeenCalled();
+
+    await service.atualizarPessoa(1, 79, { doc_identificacao: '390.533.447-05' } as any, operador);
+    expect(facial.syncPessoa).toHaveBeenCalledWith(79);
   });
 });

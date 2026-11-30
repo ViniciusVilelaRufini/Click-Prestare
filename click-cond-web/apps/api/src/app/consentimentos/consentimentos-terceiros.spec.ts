@@ -22,10 +22,14 @@ describe('ConsentimentosTerceirosService', () => {
       isConnected: true,
       consentimentos_Terceiros: {
         findFirst: jest.fn(async ({ where }: any) => {
+          const casaUm = (r: any, w: any) => {
+            if (w.doc !== undefined) return r.doc === w.doc;
+            return r.tipo_pessoa === w.tipo_pessoa && r.id_pessoa === w.id_pessoa;
+          };
           const casa = (r: any) => {
             if (r.id_condominio !== where.id_condominio) return false;
-            if (where.doc !== undefined) return r.doc === where.doc;
-            return r.tipo_pessoa === where.tipo_pessoa && r.id_pessoa === where.id_pessoa;
+            if (where.OR) return where.OR.some((w: any) => casaUm(r, w));
+            return casaUm(r, where);
           };
           return (
             registros
@@ -152,6 +156,34 @@ describe('ConsentimentosTerceirosService', () => {
       expect(registros).toHaveLength(2);
       expect(prisma.consentimentos_Terceiros.update).toBeUndefined();
       expect(await svc.autorizouBiometria(alvo())).toBe(false);
+    });
+  });
+
+  /**
+   * Onda DADOS item 6: a declaração é procurada pelo documento E pelo (tipo, id) — fica a mais
+   * recente das duas. Antes, com documento, só o documento contava: a declaração gravada pelo id
+   * (cadastro sem documento) sumia quando o documento era preenchido depois.
+   */
+  describe('documento E id', () => {
+    it('declaração gravada pelo id (sem documento) continua valendo depois que o documento é informado', async () => {
+      const { svc } = build([linha({ doc: null })]);
+      expect(await svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(true);
+    });
+
+    it('fica a mais recente das duas buscas (revogação pelo documento vence aceite antigo pelo id)', async () => {
+      const antiga = new Date(Date.now() - 86400000);
+      const { svc } = build([
+        linha({ doc: null, registrado_em: antiga }),
+        linha({ id_pessoa: 99, doc: '12345678900', aceito: 0, registrado_em: new Date() }),
+      ]);
+      expect(await svc.autorizouBiometria(alvo())).toBe(false);
+    });
+
+    it('normalização única (a mesma da Pessoa): RGs que só diferem nas letras não se confundem', async () => {
+      expect(ConsentimentosTerceirosService.normalizarDoc('AB.123.456')).toBe('AB123456');
+      expect(ConsentimentosTerceirosService.normalizarDoc('123.456.789-00')).toBe('12345678900');
+      const { svc } = build([linha({ id_pessoa: 50, doc: 'AB123456' })]);
+      expect(await svc.autorizouBiometria(alvo({ idPessoa: 51, doc: 'CD123456' }))).toBe(false);
     });
   });
 });
