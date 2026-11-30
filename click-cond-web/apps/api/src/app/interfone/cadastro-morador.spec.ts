@@ -784,3 +784,58 @@ describe('rodada de correções 30/11 — rosto já cadastrado e nome do cadastr
     );
   });
 });
+
+describe('rodada de correções 30/11 — visita da semana que já saiu (PIN mantido) é reaproveitada', () => {
+  const PESSOA = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+  /** Fim em 29/11 23:59:59 (Brasília): passou a semana, ainda vale. */
+  const FIM_ANTIGO = new Date('2026-11-30T02:59:59.000Z');
+  const saiu = (o: Record<string, unknown> = {}) => ({
+    id: 310,
+    id_pessoa: 50,
+    id_condominio: 1,
+    id_apartamento: 100,
+    user: 7,
+    is_visitante: 1,
+    is_prestador: 0,
+    data_hora_inicio: new Date(AGORA - 2 * 86_400_000),
+    data_hora_termino: FIM_ANTIGO,
+    data_entrada: new Date(AGORA - 86_400_000),
+    data_saida: new Date(AGORA - 80_000_000),
+    liberado: 1,
+    bloqueado: 0,
+    codigo_acesso: '777777',
+    dias_semana: 'dom,seg,ter,qua,qui,sex,sab',
+    ...o,
+  });
+
+  it('semana: mesma visita e mesmo PIN, término estendido; a abertura marca a entrada e limpa a saída', async () => {
+    const m = montar({ pessoas: [PESSOA], visitas: [saiu()] });
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false, validade: 'semana' });
+    const fim = new Date('2026-12-04T02:59:59.000Z');
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(r).toMatchObject({ ok: true, aberto: true, id_visita: 310, pin: '777777', validade_ate: fim.toISOString() });
+    const v = m.tabelas['visitas'][0];
+    expect(v.data_hora_termino).toEqual(fim);
+    expect(v.data_saida ?? null).toBeNull();
+    expect(new Date(v.data_entrada).getTime()).toBeGreaterThanOrEqual(Math.floor(AGORA / 1000) * 1000);
+  });
+
+  it('hoje: reaproveita sem encurtar o término (vale até o fim que já tinha)', async () => {
+    const m = montar({ pessoas: [PESSOA], visitas: [saiu()] });
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false });
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(r).toMatchObject({ id_visita: 310, pin: '777777', validade_ate: FIM_ANTIGO.toISOString() });
+    expect(m.tabelas['visitas'][0].data_hora_termino).toEqual(FIM_ANTIGO);
+  });
+
+  it('não liberada, vencida, de outra unidade ou bloqueada: visita nova', async () => {
+    for (const extra of [{ liberado: 0 }, { data_hora_termino: new Date(AGORA - 60_000) }, { id_apartamento: 999 }, { bloqueado: 1 }]) {
+      const m = montar({ pessoas: [PESSOA], visitas: [saiu(extra)] });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false });
+      expect([extra, m.tabelas['visitas'].length, r.id_visita === 310]).toEqual([extra, 2, false]);
+    }
+  });
+});

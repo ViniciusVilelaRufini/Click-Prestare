@@ -593,8 +593,12 @@ export class InterfoneAcoesService {
     );
     if (!ab.ok) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
     // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
+    // Sem entrada, ou a visita que já tinha saído e foi reaproveitada (PIN mantido): a entrada é agora.
     await this.prisma.visitas
-      .updateMany({ where: { id: r.idVisita, data_entrada: null }, data: { data_entrada: segundoCheio(this.agora()) } })
+      .updateMany({
+        where: { id: r.idVisita, OR: [{ data_entrada: null }, { data_saida: { not: null } }] },
+        data: { data_entrada: segundoCheio(this.agora()), data_saida: null },
+      })
       .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
     return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: true };
   }
@@ -692,8 +696,12 @@ export class InterfoneAcoesService {
         return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...extras };
       }
       // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
+      // Sem entrada, ou a visita que já tinha saído e foi reaproveitada (PIN mantido): a entrada é agora.
       await this.prisma.visitas
-        .updateMany({ where: { id: r.idVisita, data_entrada: null }, data: { data_entrada: segundoCheio(this.agora()) } })
+        .updateMany({
+          where: { id: r.idVisita, OR: [{ data_entrada: null }, { data_saida: { not: null } }] },
+          data: { data_entrada: segundoCheio(this.agora()), data_saida: null },
+        })
         .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro do morador na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
       return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...extras };
     } finally {

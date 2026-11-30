@@ -1277,6 +1277,25 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     };
   }
 
+  it('rodada de correções 30/11: a visita da semana que já saiu (liberada, término futuro) é reaproveitada — mesmo PIN, término estendido', async () => {
+    const pessoa = { id: 50, id_condominio: 1, nome: 'Mariana Costa Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+    const fimAntigo = new Date(AGORA + 3_600_000);
+    const visita = {
+      id: 310, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0,
+      data_hora_inicio: new Date(AGORA - 2 * 86_400_000), data_hora_termino: fimAntigo,
+      data_entrada: new Date(AGORA - 86_400_000), data_saida: new Date(AGORA - 80_000_000),
+      liberado: 1, bloqueado: 0, codigo_acesso: '777777', dias_semana: 'dom,seg,ter,qua,qui,sex,sab',
+    };
+    const m = montar({ pessoas: [pessoa], visitas: [visita] });
+    const idChamada = await chamadaDoPorteiro(m);
+    const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { consentimentoRosto: false }));
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(r).toMatchObject({ ok: true, idVisita: 310, pin: '777777' });
+    // "Só hoje" (sem validade): até 23:59 de hoje, maior que o fim que ela tinha.
+    expect(m.tabelas['visitas'][0].data_hora_termino).toEqual(FIM_DO_DIA);
+    expect(r.validadeAte).toEqual(FIM_DO_DIA);
+  });
+
   it('Pessoa nova com o CPF, Visita até 23:59 sem morador, categoria Portaria (interfone), PIN', async () => {
     const m = montar();
     const criar = jest.spyOn((m.cadastro as any).visitas, 'criarVisita');

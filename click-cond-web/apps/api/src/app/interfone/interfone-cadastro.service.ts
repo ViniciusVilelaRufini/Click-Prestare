@@ -386,6 +386,50 @@ export class InterfoneCadastroService {
           validadeAte: vigente.data_hora_termino ? new Date(vigente.data_hora_termino) : null,
         };
       }
+
+      // Rodada de correções 30/11: a visita da Pessoa na unidade que já saiu mas guardou o PIN
+      // (liberada, término futuro: "Esta semana"/"Sempre que vier") e vale agora é ela — mesma
+      // visita, mesmo PIN; o término só cresce (nunca encurta) até a validade pedida. A abertura
+      // marca a entrada e limpa a saída (cadastrarEAbrir*), como o leitor do portão.
+      const jaSaiu = await this.prisma.visitas.findMany({
+        where: { id_pessoa: pessoa.id, id_apartamento: e.idApartamento, data_saida: { not: null }, liberado: 1, data_hora_termino: { gt: new Date(agora) } },
+        orderBy: { id: 'desc' },
+        take: ABERTAS_MAX,
+      });
+      const comPin = jaSaiu.find((v) => !!v.codigo_acesso && vigenteParaEntrada(v, ctx));
+      if (comPin) {
+        const terminoAntigo = new Date(comPin.data_hora_termino as Date);
+        const estende = janela.fim.getTime() > terminoAntigo.getTime();
+        if (estende) {
+          await this.prisma.visitas.update({
+            where: { id: comPin.id },
+            data: { data_hora_termino: janela.fim, ...(e.validade && e.validade !== 'hoje' ? { dias_semana: janela.diasSemana } : {}) },
+          });
+        }
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        else if (estende && nomeCompletoBate && pessoa.foto_pessoa) await this.syncRosto(pessoa.id);
+        this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita ${comPin.id} (PIN mantido)${estende ? ', término estendido' : ''}.`);
+        await this.auditoria?.registrar({
+          id_condominio: e.idCondominio,
+          usuario_nome: perfil.autor.nome,
+          autor_id: perfil.autor.uid,
+          autor_tipo: perfil.autorTipo,
+          acao: 'UPDATE',
+          modulo: 'visitantes',
+          entidade_id: comPin.id,
+          descricao: `Visita de "${pessoa.nome}" reaproveitada ${perfil.pelo} por ${perfil.autor.nome}${estende ? ` (${janela.rotulo})` : ''}`,
+          detalhes: { origem: perfil.origem, id_chamada: e.idChamada, id_pessoa: pessoa.id, reaproveitada: true, estendida: estende, ...detalhesFoto, ...detalhesMorador },
+        });
+        return {
+          ok: true,
+          idVisita: comPin.id,
+          idPessoa: pessoa.id,
+          nomePessoa: pessoa.nome,
+          tipoPessoa: comPin.is_prestador === 1 ? 'prestador' : 'visitante',
+          pin: comPin.codigo_acesso ?? null,
+          validadeAte: estende ? janela.fim : terminoAntigo,
+        };
+      }
     }
 
     // 5/6. Visita nova; Pessoa nova com o CPF só se nenhuma Pessoa do condomínio já o tem.
