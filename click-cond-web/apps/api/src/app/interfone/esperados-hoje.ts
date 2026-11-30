@@ -65,18 +65,21 @@ export function esperadosHojeParaConferir(prisma: PrismaEsperados, idApartamento
 async function consultar(prisma: PrismaEsperados, idApartamento: number, agoraMs: number, comDocumento: boolean): Promise<EsperadoParaConferir[]> {
   const { inicio, fim } = intervaloHojeBrasilia(new Date(agoraMs));
   const hoje = { diaSemana: diaSemanaBrt(agoraMs) };
-  const janela = {
+  const doDia = [
+    { data_hora_inicio: { gte: inicio, lte: fim } },
+    { data_hora_inicio: { lte: fim }, data_hora_termino: { gte: inicio } },
+  ];
+  const janela = { bloqueado: 0, liberado: 1, data_saida: null, OR: doDia };
+  // Visitas: a longa que já saiu e segue liberada com término no futuro (mesmo PIN, volta) também
+  // é esperada (onda DADOS, item 4) — `data_saida` preenchido não a tira da lista.
+  const janelaVisitas = {
     bloqueado: 0,
     liberado: 1,
-    data_saida: null,
-    OR: [
-      { data_hora_inicio: { gte: inicio, lte: fim } },
-      { data_hora_inicio: { lte: fim }, data_hora_termino: { gte: inicio } },
-    ],
+    AND: [{ OR: [{ data_saida: null }, { data_hora_termino: { gt: new Date(agoraMs) } }] }, { OR: doDia }],
   };
   const [visitas, antigos, entregas] = await Promise.all([
     prisma.visitas.findMany({
-      where: { id_apartamento: idApartamento, ...janela },
+      where: { id_apartamento: idApartamento, ...janelaVisitas },
       select: { data_hora_inicio: true, data_hora_termino: true, dias_semana: true, pessoa: { select: { nome: true, ...(comDocumento ? { doc_identificacao: true } : {}) } } },
       take: ESPERADOS_MAX,
     }),
