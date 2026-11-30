@@ -396,6 +396,25 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('sem vídeo: botões na base, abaixo do bloco do destino, e o estado aparece', (tester) async {
+    tipo = 'unidade_portaria';
+    await abrir(tester, jaConectado: DadosEntrada.fromJson(_entrada));
+    tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Chamando…'), findsOneWidget);
+    final titulo = tester.getBottomLeft(find.text('PORTARIA')).dy;
+    final encerrar = tester.getCenter(find.byKey(const Key('interfone-encerrar'))).dy;
+    expect(encerrar, greaterThan(844 * 0.7));
+    expect(encerrar, greaterThan(titulo));
+    expect(tester.getTopLeft(find.byKey(const Key('interfone-mudo'))).dy, greaterThan(titulo));
+    sessao.mudar('em_chamada');
+    await tester.pump();
+    expect(find.text('00:00'), findsWidgets);
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+  });
+
   testWidgets('faixa do visitante aparece só quando a chamada traz o nome', (tester) async {
     await abrir(tester);
     expect(find.byType(FaixaVisitante), findsNothing);

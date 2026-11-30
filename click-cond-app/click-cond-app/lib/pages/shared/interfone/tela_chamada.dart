@@ -274,6 +274,10 @@ class TelaChamadaState extends State<TelaChamada> {
   bool get _ehDoFacial => _tipo == 'facial_unidade';
   bool get _ligandoParaPortaria => _tipo == 'unidade_portaria';
 
+  /// Chamada só de voz (portaria <-> unidade): sem vídeo do facial, o layout
+  /// põe o bloco do destino no meio e os botões na base da tela.
+  bool get _semVideo => _tipo.isNotEmpty && !_ehDoFacial;
+
   @override
   void initState() {
     super.initState();
@@ -816,6 +820,7 @@ class TelaChamadaState extends State<TelaChamada> {
     final entrega = sugestao != null && _modoEntrega;
     final nomeDoCadastro = sugestao == null || entrega ? null : nomeDoCadastroAchado(sugestao);
     final liberar = nomeDoCadastro == null ? null : primeiroNome(nomeDoCadastro);
+    if (_semVideo) return _construirSemVideo(context, encerrada: encerrada, visitante: visitante);
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) _sessao?.encerrar();
@@ -851,40 +856,7 @@ class TelaChamadaState extends State<TelaChamada> {
                           FaixaVisitante(nome: _visitanteNome!, motivo: _visitanteMotivo),
                           AppSpacing.gapXl,
                         ],
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: BotaoRedondoChamada(
-                                key: const Key('interfone-mudo'),
-                                rotulo: 'Mudo',
-                                icone: _mudo ? PhosphorIcons.microphoneSlash : PhosphorIcons.microphone,
-                                alternavel: true,
-                                ligado: _mudo,
-                                aoTocar: encerrada ? null : _alternarMudo,
-                              ),
-                            ),
-                            Expanded(
-                              child: BotaoRedondoChamada(
-                                key: const Key('interfone-alto-falante'),
-                                rotulo: 'Alto-falante',
-                                icone: _altoFalante ? PhosphorIcons.speakerHigh : PhosphorIcons.speakerLow,
-                                alternavel: true,
-                                ligado: _altoFalante,
-                                aoTocar: encerrada ? null : _alternarAltoFalante,
-                              ),
-                            ),
-                            Expanded(
-                              child: BotaoRedondoChamada(
-                                key: const Key('interfone-encerrar'),
-                                rotulo: 'Encerrar',
-                                icone: PhosphorIcons.phoneDisconnect,
-                                perigo: true,
-                                aoTocar: _encerrarAgora,
-                              ),
-                            ),
-                          ],
-                        ),
+                        _linhaDeBotoes(encerrada),
                         // Visitante ouvido pela IA logo acima do deslizar que o
                         // cadastra; os botões da ligação ficam no alto, ao alcance.
                         if (sugestao != null) ...[
@@ -961,6 +933,158 @@ class TelaChamadaState extends State<TelaChamada> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Mudo / Alto-falante / Encerrar (iguais com e sem vídeo).
+  Widget _linhaDeBotoes(bool encerrada) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: BotaoRedondoChamada(
+            key: const Key('interfone-mudo'),
+            rotulo: 'Mudo',
+            icone: _mudo ? PhosphorIcons.microphoneSlash : PhosphorIcons.microphone,
+            alternavel: true,
+            ligado: _mudo,
+            aoTocar: encerrada ? null : _alternarMudo,
+          ),
+        ),
+        Expanded(
+          child: BotaoRedondoChamada(
+            key: const Key('interfone-alto-falante'),
+            rotulo: 'Alto-falante',
+            icone: _altoFalante ? PhosphorIcons.speakerHigh : PhosphorIcons.speakerLow,
+            alternavel: true,
+            ligado: _altoFalante,
+            aoTocar: encerrada ? null : _alternarAltoFalante,
+          ),
+        ),
+        Expanded(
+          child: BotaoRedondoChamada(
+            key: const Key('interfone-encerrar'),
+            rotulo: 'Encerrar',
+            icone: PhosphorIcons.phoneDisconnect,
+            perigo: true,
+            aoTocar: _encerrarAgora,
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Layout da chamada sem vídeo: selo no topo, bloco centralizado (ícone,
+  /// destino, unidade e estado) e os botões fixos na base, sem vazio morto.
+  Widget _construirSemVideo(BuildContext context, {required bool encerrada, required String? visitante}) {
+    final unidade = _estado?.unidade ?? widget.unidadeInicial ?? '';
+    final estado = switch (_fase) {
+      'em_chamada' => _rotuloFase,
+      'encerrada' => 'Encerrada',
+      _ => _ligandoParaPortaria ? 'Chamando…' : 'Conectando…',
+    };
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _sessao?.encerrar();
+      },
+      child: Scaffold(
+        backgroundColor: AppColors.bg(context),
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Align(alignment: Alignment.centerLeft, child: _seloDaFase(context)),
+              ),
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, limites) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: limites.maxHeight),
+                      child: Center(
+                        key: const Key('interfone-bloco-central'),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 96,
+                                height: 96,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: AppColors.darkBg100,
+                                  border: Border.all(color: AppColors.textTertiary(context).withValues(alpha: 0.3)),
+                                ),
+                                child: Icon(
+                                  _ligandoParaPortaria ? PhosphorIcons.phoneOutgoing : PhosphorIcons.phone,
+                                  size: 44,
+                                  color: AppColors.textTertiary(context),
+                                ),
+                              ),
+                              AppSpacing.gapXl,
+                              Text(
+                                _titulo.toUpperCase(),
+                                textAlign: TextAlign.center,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: AppTypography.title(context).copyWith(color: Colors.white),
+                              ),
+                              if (unidade.isNotEmpty) ...[
+                                AppSpacing.gapXs,
+                                Text(
+                                  unidade,
+                                  textAlign: TextAlign.center,
+                                  style: AppTypography.bodySecondary(context).copyWith(color: const Color(0xFFE0E0E0)),
+                                ),
+                              ],
+                              AppSpacing.gapLg,
+                              Text(
+                                estado,
+                                key: const Key('interfone-estado'),
+                                textAlign: TextAlign.center,
+                                style: AppTypography.numeral(context).copyWith(color: Colors.white, fontSize: 18),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (visitante != null) ...[
+                      FaixaVisitante(nome: _visitanteNome!, motivo: _visitanteMotivo),
+                      AppSpacing.gapXl,
+                    ],
+                    if (_mensagem != null) ...[
+                      _linhaDaMensagem(context),
+                      AppSpacing.gapLg,
+                    ],
+                    _linhaDeBotoes(encerrada),
+                    if (_textoDoPin != null && !encerrada) ...[
+                      AppSpacing.gapMd,
+                      AppButton(
+                        key: const Key('interfone-enviar-pin'),
+                        label: 'Enviar PIN',
+                        icon: PhosphorIcons.shareNetwork,
+                        variant: AppButtonVariant.secondary,
+                        onPressed: _enviarPin,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
