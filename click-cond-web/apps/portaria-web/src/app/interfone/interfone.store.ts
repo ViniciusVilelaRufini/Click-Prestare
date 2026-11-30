@@ -572,6 +572,9 @@ export class InterfoneStore {
 
   private ativar(): void {
     this.ativo.set(true);
+    // Socket que ainda não conectou: o primeiro 'connect' é a conexão inicial, não reconexão — a lista acabou de
+    // vir do iniciar(), refazer o GET seria duplicado. Com o socket já conectado, todo 'connect' é reconexão.
+    let conexaoInicial = !this.realtime.conectado();
     this.cancelamentos.push(
       this.realtime.on('interfone:chamada', (d) => this.aoChamar(d)),
       this.realtime.on('interfone:fim', (d) => this.aoFim(d)),
@@ -579,7 +582,10 @@ export class InterfoneStore {
       this.realtime.on('interfone:escuta', (d) => this.aoEscuta(d)),
       this.realtime.on('interfone:sugestao', (d) => this.aoSugestao(d)),
       // Reconectou (o socket.io emite 'connect' a cada reconexão): um 'interfone:fim' pode ter se perdido.
-      this.realtime.on('connect', () => this.recarregarHoje()),
+      this.realtime.on('connect', () => {
+        if (conexaoInicial) { conexaoInicial = false; return; }
+        this.recarregarHoje();
+      }),
     );
     this.carenciaConexao.set(true);
     this.timerCarencia = setTimeout(() => this.carenciaConexao.set(false), CARENCIA_CONEXAO_MS);

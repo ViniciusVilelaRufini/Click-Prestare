@@ -736,20 +736,57 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** Recarga da lista no ar: gatilhos que chegam enquanto ela não volta entram nela em vez de abrir outra. */
+  private carregando = false;
+  private depoisDaCarga: Array<(lista: Pessoa[]) => void> = [];
+  /** Pedido não silencioso (veio de uma ação) com outra carga no ar: roda de novo ao fim, com dado posterior à ação. */
+  private repetirCarga: { depois: Array<(lista: Pessoa[]) => void> } | null = null;
+
   carregar(silent = false, depois?: (lista: Pessoa[]) => void) {
+    // Carga inicial, timers e eventos do socket (autorizado + checkin chegam juntos) disparavam
+    // 5 GETs seguidos. Silenciosa com outra no ar: junta-se a ela. Vinda de ação: a carga em voo
+    // pode ser anterior à ação, então espera ela voltar e roda uma vez só.
+    if (this.carregando) {
+      if (silent) {
+        if (depois) this.depoisDaCarga.push(depois);
+      } else {
+        this.repetirCarga ??= { depois: [] };
+        if (depois) this.repetirCarga.depois.push(depois);
+        this.loading.set(true);
+        this.error.set(null);
+      }
+      return;
+    }
+    this.carregando = true;
+    if (depois) this.depoisDaCarga.push(depois);
     if (!silent) this.loading.set(true);
     // A recarga silenciosa (a cada 20 s) não apaga o erro que o porteiro ainda está lendo.
     if (!silent) this.error.set(null);
+    const terminar = (): Array<(lista: Pessoa[]) => void> => {
+      this.carregando = false;
+      const cbs = this.depoisDaCarga;
+      this.depoisDaCarga = [];
+      return cbs;
+    };
+    const repetirSeHouver = () => {
+      const r = this.repetirCarga;
+      this.repetirCarga = null;
+      if (r) this.carregar(false, r.depois.length ? (l) => r.depois.forEach((f) => f(l)) : undefined);
+    };
     // Lista agrupada por pessoa para a tabela principal
     this.service.listarPessoas().subscribe({
       next: (data) => {
         this.pessoas.set(data);
         this.loading.set(false);
-        depois?.(data);
+        const cbs = terminar();
+        cbs.forEach((f) => f(data));
+        repetirSeHouver();
       },
       error: (e) => {
         if (!silent) this.error.set(`Falha ao carregar: ${e?.error?.message ?? e?.message ?? e}`);
         this.loading.set(false);
+        terminar();
+        repetirSeHouver();
       },
     });
   }

@@ -570,11 +570,17 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   });
   readonly qtdNoLocal = computed(() => this.naPortaria().filter((p) => p.noLocal).length);
 
+  private carregandoNaPortaria = false;
+
   private carregarNaPortaria() {
+    if (this.carregandoNaPortaria) return;
+    this.carregandoNaPortaria = true;
     this.visitantesService.listarPessoas().subscribe({
-      next: (lista) =>
-        this.naPortaria.set(lista.filter((p) => p.noLocal || p.statusLabel === 'Liberado')),
-      error: () => {},
+      next: (lista) => {
+        this.carregandoNaPortaria = false;
+        this.naPortaria.set(lista.filter((p) => p.noLocal || p.statusLabel === 'Liberado'));
+      },
+      error: () => { this.carregandoNaPortaria = false; },
     });
   }
 
@@ -621,12 +627,17 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     }
   };
 
+  /** GET do painel no ar: timer de 4 s, volta da aba e carga inicial não empilham pedidos se a API demora. */
+  private carregandoPainel = false;
+
   private load() {
     // Alertas do Guarita vêm na mesma consulta periódica do painel (sem canal novo).
     this.guaritaPortaria()?.atualizarAlertas();
+    if (this.carregandoPainel) return;
+    this.carregandoPainel = true;
     this.api.get().subscribe({
-      next: (d) => { this.data.set(d); this.loading.set(false); },
-      error: () => this.loading.set(false),
+      next: (d) => { this.carregandoPainel = false; this.data.set(d); this.loading.set(false); },
+      error: () => { this.carregandoPainel = false; this.loading.set(false); },
     });
   }
 
