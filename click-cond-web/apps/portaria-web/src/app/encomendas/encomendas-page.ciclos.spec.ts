@@ -110,7 +110,7 @@ describe('EncomendasPageComponent — ciclos do porteiro', () => {
 
     it('cartão estreito mostra Notificar também quando já foi notificada', () => {
       const f = montar([enc({ id: 7, notificado: 1, notificado_em: '2026-10-05T15:00:00' })]);
-      const cartoes = f.nativeElement.querySelector('.lg\\:hidden') as HTMLElement;
+      const cartoes = f.nativeElement.querySelector('.xl\\:hidden') as HTMLElement;
       expect(botao(cartoes, 'Notificar')).toBeDefined();
     });
   });
