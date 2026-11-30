@@ -711,6 +711,11 @@ describe('rodada de correções 30/11 — rosto já cadastrado e nome do cadastr
   const CONSENTIU = [{ id: 1, id_condominio: 1, tipo_pessoa: 'visitante', id_pessoa: 50, doc: CPF, aceito: 1, maior_idade: 1, registrado_em: new Date(AGORA - 86_400_000) }];
   const SEM_CAIXA = { nome: 'Érica Vilela', usar_cpf_ouvido: true, consentimento_rosto: false };
 
+  it('estado do app traz o nome do condomínio da chamada (texto do "Enviar PIN")', async () => {
+    const m = montar();
+    await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ condominio: 'Residencial Boa Vista' });
+  });
+
   it('I1: Pessoa com rosto e consentimento já gravado ganha visita nova (semana) sem a caixa: o rosto vai ao sync pela validade nova, sem declaração nova', async () => {
     const m = montar({ pessoas: [PESSOA], consentimentos: CONSENTIU });
     await ouviu(m);

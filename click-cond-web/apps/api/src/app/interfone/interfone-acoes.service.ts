@@ -1199,6 +1199,9 @@ export class InterfoneAcoesService {
       estado: visao.estado,
       resultado: c.resultado ?? null,
       unidade: unidadeDaChamada(c),
+      // Rodada de correções 30/11: o app escreve o "Enviar PIN" com o condomínio DA CHAMADA (o
+      // morador pode ter unidade em mais de um).
+      condominio: c.condominio?.nome ?? null,
       portao: c.facial?.nome ?? 'Portaria',
       foto_url: await this.assinar(c.foto),
       atendida_por_mim: c.atendida_por_tipo === 'morador' && c.atendida_por_id === idUser,
