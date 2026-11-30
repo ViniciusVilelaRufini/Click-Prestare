@@ -47,7 +47,8 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
       // 401 de uma requisição COM sessão = sessão encerrada. Sem token (login com senha errada, pedido público),
       // não há sessão a encerrar: o logout apagaria o aparelho confiável do síndico a cada senha digitada errado.
       if (error.status === 401 && token) {
-        auth.logout();
+        // O token já não vale: nada a revogar na API (e nenhum POST extra a cada 401).
+        auth.logout({ avisarServidor: false });
       }
 
       // Notifica o serviço de status de rede em caso de status 0 (queda de conexão)
@@ -79,4 +80,4 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
 /** `/api/central/...` (relativa ou já com o domínio da API). */
 export function ehRotaDaCentral(url: string): boolean {
   return /(^|\/)api\/central(\/|\?|$)/.test(url);
-}
+}

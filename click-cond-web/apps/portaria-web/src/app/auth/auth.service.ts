@@ -1,7 +1,7 @@
 import { Injectable, inject, signal, computed } from '@angular/core';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpHeaders } from '@angular/common/http';
 import { Router } from '@angular/router';
-import { tap } from 'rxjs/operators';
+import { tap, timeout } from 'rxjs/operators';
 import { Subject } from 'rxjs';
 
 export interface CondominioVinculo {
@@ -36,6 +36,8 @@ const TOKEN_KEY = 'portaria_token';
 const INFO_KEY = 'portaria_info';
 /** Aparelho confiável do síndico (30 dias). Sai no logout: o PC da portaria é compartilhado. */
 const DEVICE_KEY = 'portaria_device_token';
+/** Quanto o aviso de "Sair" à API pode demorar antes de desistir (a tela não espera por ele). */
+const LOGOUT_TIMEOUT_MS = 3_000;
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -191,13 +193,31 @@ export class AuthService {
       );
   }
 
-  logout() {
+  /**
+   * Sai da sessão. `avisarServidor` (padrão) revoga o token na API (auth/logout-portaria): sem isso o mesmo token
+   * seguia valendo por 24 h em outra aba ou PC. A tela nunca espera a rede: sem internet sai do mesmo jeito.
+   * O 401 do interceptor passa `false`: o token já morreu e não há o que revogar.
+   */
+  logout(opcoes: { avisarServidor?: boolean } = {}) {
+    const token = this.token;
+    // O storage sai ANTES do POST, e o token vai no cabeçalho à mão: com o storage limpo o interceptor não põe
+    // token nem trata o 401 desta chamada como sessão encerrada — um 401 aqui não dispara outro logout.
+    this._limparSessao();
+    if (token && opcoes.avisarServidor !== false) {
+      this.http
+        .post('/api/auth/logout-portaria', {}, { headers: new HttpHeaders({ Authorization: `Bearer ${token}` }) })
+        .pipe(timeout(LOGOUT_TIMEOUT_MS))
+        .subscribe({ error: () => undefined });
+    }
+    this.router.navigate(['/login']);
+  }
+
+  private _limparSessao() {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(INFO_KEY);
     // Sem isto, o próximo a usar o PC da portaria pulava o código do síndico por 30 dias.
     localStorage.removeItem(DEVICE_KEY);
     this._info.set(null);
-    this.router.navigate(['/login']);
   }
 
   private _loadInfo(): Omit<PorteiroInfo, 'access_token'> | null {

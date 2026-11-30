@@ -7,12 +7,14 @@ import { ReqUser } from './req-user.decorator';
 import type { JwtPayload } from './jwt-payload.interface';
 import { extractClientIp } from '../common/context/request-context';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
+import { SessoesRevogadasService } from './sessoes-revogadas.service';
 
 @Controller('auth')
 export class AuthController {
   constructor(
     private readonly authService: AuthService,
     @Optional() private readonly mobileAuthService?: MobileAuthService,
+    @Optional() private readonly sessoes?: SessoesRevogadasService,
   ) {}
 
   @Public()
@@ -68,6 +70,20 @@ export class AuthController {
       userAgent: req?.headers?.['user-agent'],
       ip: extractClientIp(req) || req?.ip,
     });
+  }
+
+  // "Sair" do console: revoga a sessão do token atual (sid) até ele vencer. Antes o Sair só limpava o
+  // localStorage e o mesmo token seguia valendo por 24 h em outra aba ou PC. Autenticado: só encerra a
+  // própria sessão. Token sem sid (emitido antes de existir) não tem o que revogar e vence sozinho.
+  // Sem linha de auditoria automática: seria um "Criação em Autenticação" genérico a cada Sair.
+  @SkipAudit()
+  @Post('logout-portaria')
+  @HttpCode(200)
+  async logoutPortaria(@ReqUser() payload: JwtPayload & { exp?: number }) {
+    if (payload?.sid && typeof payload.exp === 'number') {
+      await this.sessoes?.revogar(payload.sid, payload.exp);
+    }
+    return { success: true };
   }
 
   // Só a portaria-web já logada usa (recupera o nome do próprio condomínio).

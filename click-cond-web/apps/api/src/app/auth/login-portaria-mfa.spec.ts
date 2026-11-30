@@ -77,7 +77,10 @@ describe('AuthService.loginPortaria — síndico passa pelo 2º fator', () => {
     const res: any = await svc.verificarMfaPortaria('mfa-1', '123456', true, { ip: '1.2.3.4' });
 
     expect(mfa.verifyChallenge).toHaveBeenCalledWith('mfa-1', '123456', true, { ip: '1.2.3.4' });
-    expect(assinados).toEqual([{ sub: 42, nome: 'Sindica', id_condominio: 7, turno: 'Síndico', typeAccess: 'Sindico' }]);
+    // sid: a sessão do console que o "Sair" revoga (logout-portaria); atravessa o desafio junto com o payload.
+    expect(assinados).toEqual([
+      { sub: 42, nome: 'Sindica', id_condominio: 7, turno: 'Síndico', typeAccess: 'Sindico', sid: expect.any(String) },
+    ]);
     expect(res).toMatchObject({
       access_token: 'token-portaria',
       id: 42,

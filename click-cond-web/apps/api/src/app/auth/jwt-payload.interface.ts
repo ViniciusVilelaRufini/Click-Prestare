@@ -18,6 +18,11 @@ export interface JwtPayload {
    * (credencial-portaria.util). O JwtStrategy recusa o token quando a credencial da linha mudou.
    */
   cred?: string;
+  /**
+   * Sessão do console (uma por login): o "Sair" revoga este id até o token vencer (SessoesRevogadasService) e a
+   * JwtStrategy recusa o token em qualquer aba ou PC. Token sem `sid` (emitido antes de existir) vale até vencer.
+   */
+  sid?: string;
   /** Operador da central de portaria (sem condomínio fixo): conecta só na sala `central`. */
   papel?: 'operador_central';
   /** Operador da central que ainda precisa trocar a senha temporária: só a rota central/auth/senha aceita. */

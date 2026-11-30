@@ -249,6 +249,9 @@ export class AuthService {
 
     const sindico = await this.sindicoDoLoginNoCondominio(login, funcionario.id_condominio);
 
+    // Uma sessão por login: o "Sair" revoga este id no servidor (logout-portaria). Vai no desafio do MFA junto
+    // com o payload, e a troca de condomínio/senha o preserva (é a mesma sessão).
+    const sid = randomUUID();
     const payload: JwtPayload = sindico
       ? {
           sub: sindico.id,
@@ -256,6 +259,7 @@ export class AuthService {
           id_condominio: funcionario.id_condominio,
           turno: 'Síndico',
           typeAccess: 'Sindico',
+          sid,
         }
       : {
           sub: funcionario.id,
@@ -266,6 +270,7 @@ export class AuthService {
           tipo_sub: 'funcionario_portaria',
           // Trocar o e-mail ou a senha mantém o id: o carimbo é o que derruba a sessão aberta (JwtStrategy).
           cred: carimboCredencialPortaria(funcionario),
+          sid,
         };
 
     const resposta = {
@@ -466,6 +471,8 @@ export class AuthService {
       id_condominio: vinculo.id_condominio,
       turno: 'Síndico',
       typeAccess: 'Sindico',
+      // Sessão do console: o "Sair" revoga por este id (ver montarSessaoPortaria).
+      sid: randomUUID(),
     };
 
     const resposta = {
@@ -970,6 +977,8 @@ export class AuthService {
       // qualquer alteração — o login por senha funcionava, o por QR não.
       // Vem do vínculo conferido no banco, não do token de origem.
       typeAccess: papelReal,
+      // Sessão do console aberta pelo QR: o "Sair" revoga por este id, como no login por senha.
+      sid: randomUUID(),
     };
 
     const accessToken = this.jwt.sign(portariaPayload, { expiresIn: this.portariaJwtExpiresIn });

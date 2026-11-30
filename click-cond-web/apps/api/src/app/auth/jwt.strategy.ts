@@ -9,6 +9,7 @@ import { tokenAnteriorATrocaDeSenha } from './senha-alterada.util';
 import { carimboCredencialPortaria } from './credencial-portaria.util';
 import { loginPortariaDesativadoNoCondominio } from './login-portaria-desativado.util';
 import { ehTokenDeOperadorCentral, tokenDeOperadorBemFormado } from '../central/operador.util';
+import { SessoesRevogadasService } from './sessoes-revogadas.service';
 
 /** Por quanto tempo a data da última troca de senha fica em cache por usuário. */
 const CACHE_TROCA_SENHA_MS = 30_000;
@@ -54,7 +55,10 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
   private readonly trocaSenhaCache = new Map<number, { valor: Date | null; expira: number }>();
   private readonly porteiroCache = new Map<string, { valor: boolean; expira: number }>();
 
-  constructor(@Optional() private readonly prisma?: PrismaService) {
+  constructor(
+    @Optional() private readonly prisma?: PrismaService,
+    @Optional() private readonly sessoes?: SessoesRevogadasService,
+  ) {
     super({
       jwtFromRequest: extrairJwtDaRequisicao,
       ignoreExpiration: false,
@@ -88,6 +92,12 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       if (ativo === null) throw new ConferenciaIndisponivelException();
       if (!ativo) throw new UnauthorizedException('Sessão da central encerrada. Entre novamente.');
       return payload;
+    }
+
+    // Sessão do console encerrada pelo "Sair" (logout-portaria): antes do atalho "sem banco aceita", porque não
+    // depende do banco. A mensagem é a chave do aviso "Sua sessão foi encerrada" no console.
+    if (payload.sid && this.sessoes && (await this.sessoes.estaRevogada(payload.sid))) {
+      throw new UnauthorizedException('Sessão encerrada.');
     }
 
     if (!this.prisma?.isConnected) return payload;

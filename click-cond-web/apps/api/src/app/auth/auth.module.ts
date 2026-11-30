@@ -6,6 +6,7 @@ import { AuthService } from './auth.service';
 import { JwtStrategy } from './jwt.strategy';
 import { MobileAuthService } from './mobile-auth.service';
 import { QrSessionStore } from './qr-session.store';
+import { SessoesRevogadasService } from './sessoes-revogadas.service';
 import { resolveJwtSecret } from './jwt-secret';
 import { MfaService } from './mfa/mfa.service';
 import { MfaController } from './mfa/mfa.controller';
@@ -77,7 +78,7 @@ import { GuaritaNucleoModule } from '../guarita/guarita-nucleo.module';
     NotificacoesMobileController,
     EquipePortariaController,
   ],
-  providers: [AuthService, MobileAuthService, MfaService, JwtStrategy, QrSessionStore],
+  providers: [AuthService, MobileAuthService, MfaService, JwtStrategy, QrSessionStore, SessoesRevogadasService],
   // MobileAuthService: o "Enviar Acesso" do console manda o mesmo link do "Esqueci a senha" do morador.
   exports: [AuthService, MfaService, QrSessionStore, MobileAuthService],
 })
