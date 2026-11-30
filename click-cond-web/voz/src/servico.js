@@ -214,13 +214,13 @@ export function criarServico({
     else if (sessoesIa.size >= confIa.maxSessoes) recusa = 'lotada';
     else if (modo !== 'emergencia' && confIa.maxSessoes >= 2 && sessoesIa.size >= confIa.maxSessoes - 1) recusa = 'reservada';
     if (recusa === 'lotada' || recusa === 'reservada') {
+      contadores.iaLotada += 1; // métrica de IA lotada (a reservada também conta: só sobrou a vaga da emergência)
       log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
       const acoes = modo === 'emergencia' ? [] : c.maquina.iaLotada();
       processar(c, acoes.length ? acoes : c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
       return;
     }
     if (recusa) {
-      if (recusa === 'lotada') contadores.iaLotada += 1;
       log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
       processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
       return;
