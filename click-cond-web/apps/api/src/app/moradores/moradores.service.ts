@@ -2205,11 +2205,9 @@ export class MoradoresService {
     const formatDoc = (doc?: string | null) => {
       if (!doc) return '';
       if (!deveMascarar) return doc;
-      const digits = doc.replace(/\D/g, '');
-      if (digits.length === 11) return `${digits.slice(0, 3)}.***.***-${digits.slice(9)}`;
-      if (digits.length === 14) return `${digits.slice(0, 2)}.***.***/${digits.slice(8, 12)}-${digits.slice(12)}`;
-      if (digits.length > 4) return `${digits.slice(0, 2)}.***.**-${digits.slice(-2)}`;
-      return doc;
+      // Mesma máscara da lista e da ficha: outra fórmula ("453.***.***-52") somada à da
+      // lista ("***.***.*88-52") entregava 7 dos 11 dígitos na planilha do porteiro.
+      return mascararDocumento(doc);
     };
 
     try {

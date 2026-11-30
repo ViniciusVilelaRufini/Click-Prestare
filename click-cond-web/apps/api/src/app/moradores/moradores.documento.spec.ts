@@ -231,3 +231,27 @@ describe('Ficha do morador (GET :id, POST, PUT) — documento mascarado', () => 
     expect(m.documento).toBe('45346648852');
   });
 });
+
+describe('Exportação mascarada — mesma máscara da lista', () => {
+  it('o CSV/planilha mascarado usa mascararDocumento (não expõe os 3 primeiros dígitos)', async () => {
+    const prisma: any = {
+      isConnected: true,
+      ...semVinculoFora,
+      moradores: { findMany: jest.fn().mockResolvedValue([linha]) },
+      apartamentos_Users: { findMany: jest.fn().mockResolvedValue([]) },
+    };
+    const { service } = novoServico(prisma);
+    const r: any = await service.exportExcel(1, { mascarar: true, finalidade: 'teste' });
+    const bytes = Buffer.from(r.base64, 'base64');
+    let texto: string;
+    try {
+      const XLSX = require('xlsx');
+      const wb = XLSX.read(bytes);
+      texto = JSON.stringify(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]]));
+    } catch {
+      texto = bytes.toString('utf8'); // sem a lib, a exportação sai em CSV
+    }
+    expect(texto).toContain('***.***.*88-52');
+    expect(texto).not.toContain('453');
+  });
+});
