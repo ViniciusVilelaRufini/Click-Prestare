@@ -857,7 +857,7 @@ export class InterfoneAcoesService {
       if (p && (p.foto || p.temRosto)) this.pararCacaDoRosto(c.id);
     }
     const fotoRostoUrl = await this.assinar(fotoRosto);
-    const rostoStatus: StatusRosto = fotoRostoUrl ? 'encontrado' : this.fotos?.statusDoRosto(c.id) === 'procurando' ? 'procurando' : 'sem_rosto';
+    const rostoStatus: StatusRosto = fotoRostoUrl ? 'encontrado' : (await this.fotos?.statusDoRosto(c.id)) === 'procurando' ? 'procurando' : 'sem_rosto';
     return {
       escuta: e.escuta,
       sugestao: {
