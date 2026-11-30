@@ -94,7 +94,8 @@ test('hook de renovação copia os certificados e recarrega nginx, asterisk, pre
   assert.match(h, /\/etc\/prestare-voz\/tls\/fullchain\.pem/);
   assert.match(h, /-g turnserver -m 640 .*\/etc\/prestare-voz\/tls\/privkey\.pem/);
   assert.match(h, /systemctl reload nginx/);
-  assert.match(h, /systemctl restart prestare-voz coturn/);
+  assert.match(h, /systemctl reload prestare-voz/);
+  assert.match(h, /systemctl restart coturn/);
   const i = ler('deploy/instalar.sh');
   assert.match(i, /\/etc\/letsencrypt\/renewal-hooks\/deploy\/prestare\.sh/);
   assert.match(i, /rm -f \/etc\/nginx\/sites-enabled\/default/, 'site padrão ocuparia a porta 80 do certbot');

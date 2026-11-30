@@ -5,8 +5,10 @@
  * CACA_INTERVALO_MS depois que a anterior terminou (nunca duas ao mesmo tempo), no máximo
  * CACA_MAX_TENTATIVAS por chamada (contador próprio, fora dos LIMITES_POR_CHAMADA da IA), e para no
  * primeiro rosto aprovado, no fim da escuta ou quando a tentativa diz `parar` (chamada encerrada,
- * facial sem câmera). Estado em memória desta réplica, por chamada. Nunca lança; nada de imagem
- * nem dado pessoal aqui (só o id da chamada).
+ * facial sem câmera). Os timers ficam na réplica que começou a caça; cada troca de status sai por
+ * `aoMudar` (o InterfoneFotoService a espelha no EstadoCompartilhado: o app lê em qualquer réplica e
+ * o parar de outra réplica é visto antes da próxima tentativa). Nunca lança; nada de imagem nem dado
+ * pessoal aqui (só o id da chamada).
  */
 
 /** Espera entre o fim de uma tentativa e o começo da próxima. */
@@ -37,7 +39,19 @@ export class CacadorDeRosto {
   agora: () => number = () => Date.now();
   intervaloMs = CACA_INTERVALO_MS;
   maxTentativas = CACA_MAX_TENTATIVAS;
+  /** Avisado a cada troca de status (espelho entre as réplicas). Nunca deve lançar. */
+  aoMudar: ((id: number, status: StatusRosto) => void) | null = null;
   private readonly cacas = new Map<number, Caca>();
+
+  private marcar(id: number, c: Caca, status: StatusRosto): void {
+    if (c.status === status) return;
+    c.status = status;
+    try {
+      this.aoMudar?.(id, status);
+    } catch {
+      /* o espelho nunca derruba a caça */
+    }
+  }
 
   constructor(private readonly tentar: (idChamada: number) => Promise<ResultadoTentativa>) {}
 
@@ -46,12 +60,12 @@ export class CacadorDeRosto {
     this.varrer();
     let c = this.cacas.get(id);
     if (!c) {
-      c = { tentativas: 0, status: 'procurando', ativa: false, emCurso: false, timer: null, desde: this.agora() };
+      c = { tentativas: 0, status: 'sem_rosto', ativa: false, emCurso: false, timer: null, desde: this.agora() };
       this.cacas.set(id, c);
     }
     if (c.status === 'encontrado' || c.tentativas >= this.maxTentativas || c.ativa) return;
     c.ativa = true;
-    c.status = 'procurando';
+    this.marcar(id, c, 'procurando');
     // A tentativa em curso (de antes do fim da escuta) agenda a próxima quando terminar.
     if (!c.emCurso) this.agendar(id, c, 0);
   }
@@ -61,18 +75,18 @@ export class CacadorDeRosto {
     const c = this.cacas.get(id);
     if (!c) return;
     this.desligar(c);
-    if (c.status === 'procurando') c.status = 'sem_rosto';
+    if (c.status === 'procurando') this.marcar(id, c, 'sem_rosto');
   }
 
   /** O rosto foi aprovado por fora (botão "Tirar foto agora"): para a caça. */
   achou(id: number): void {
     let c = this.cacas.get(id);
     if (!c) {
-      c = { tentativas: 0, status: 'encontrado', ativa: false, emCurso: false, timer: null, desde: this.agora() };
+      c = { tentativas: 0, status: 'sem_rosto', ativa: false, emCurso: false, timer: null, desde: this.agora() };
       this.cacas.set(id, c);
     }
     this.desligar(c);
-    c.status = 'encontrado';
+    this.marcar(id, c, 'encontrado');
   }
 
   /** Status da caça da chamada; null sem caça (ou já esquecida). */
@@ -110,12 +124,12 @@ export class CacadorDeRosto {
     if (c.status === 'encontrado') return;
     if (r === 'encontrado') {
       this.desligar(c);
-      c.status = 'encontrado';
+      this.marcar(id, c, 'encontrado');
       return;
     }
     if (r === 'parar' || c.tentativas >= this.maxTentativas) {
       this.desligar(c);
-      c.status = 'sem_rosto';
+      this.marcar(id, c, 'sem_rosto');
       return;
     }
     if (c.ativa) this.agendar(id, c, this.intervaloMs);

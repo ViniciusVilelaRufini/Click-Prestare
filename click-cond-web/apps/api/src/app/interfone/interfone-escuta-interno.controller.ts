@@ -4,6 +4,7 @@ import { Public } from '../auth/public.decorator';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { InterfoneEscutaService } from './interfone-escuta.service';
 import { assertVozToken } from './voz-token.util';
+import { emfEscutaFim, publicarEmf } from './voz-metricas';
 
 /**
  * Escuta da IA na chamada do porteiro: serviço de voz → API. Sem JWT: `x-voz-token` (VOZ_INTERNAL_TOKEN,
@@ -38,6 +39,7 @@ export class InterfoneEscutaInternoController {
   @HttpCode(200)
   fim(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number, @Body() body: { motivo?: unknown }) {
     assertVozToken(token);
+    publicarEmf(emfEscutaFim(body?.motivo, Date.now(), id)); // EscutaFimErro / EscutaLotada (alarme)
     return this.escuta.fim(id, body?.motivo);
   }
 }
