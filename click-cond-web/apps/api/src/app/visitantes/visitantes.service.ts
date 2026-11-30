@@ -35,6 +35,7 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { PessoasService, pessoaTemVisitaForaDosAptos } from '../pessoas/pessoas.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { CardAoVivoService, type QuemRespondeu } from '../card-ao-vivo/card-ao-vivo.service';
+import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
 
@@ -152,6 +153,14 @@ export interface CreateVisitanteDto {
    * vai ao morador da unidade. Só vale para operador (morador ignora).
    */
   pedir_autorizacao?: boolean;
+  /**
+   * Declaração de biometria do titular (caixa do console). Gravada no próprio
+   * cadastro, com o id da Pessoa, antes do sync. Só operador; ausente = não
+   * mexe na declaração existente. `consentimento_maior_idade` ausente segue
+   * `consentimento_biometria` (a tela usa uma caixa só para as duas).
+   */
+  consentimento_biometria?: boolean;
+  consentimento_maior_idade?: boolean;
 }
 
 export interface UpdateVisitanteDto extends Partial<CreateVisitanteDto> {
@@ -239,7 +248,41 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // Card ao vivo da portaria remota. Por último e opcional pelo mesmo motivo
     // do visitasService: specs antigos instanciam com a lista curta.
     @Optional() private readonly cardAoVivo?: CardAoVivoService,
+    // Declaração de biometria que vem no próprio cadastro (console). Opcional
+    // e por último pelo mesmo motivo dos dois acima.
+    @Optional() private readonly consentimentosTerceiros?: ConsentimentosTerceirosService,
   ) {}
+
+  /**
+   * Grava a declaração de biometria que o operador marcou no próprio
+   * cadastro/edição, com o id da PESSOA (o da Visita não casa com nada no
+   * sync). Chamado ANTES do sync facial: sem isso o enrolamento corria sem a
+   * declaração e o rosto só ia ao terminal na próxima edição.
+   *
+   * Só operador declara por terceiro (morador não tem a caixa). Campo ausente
+   * = nada a gravar (a declaração anterior continua valendo).
+   */
+  private async registrarConsentimentoDoCadastro(
+    dto: { consentimento_biometria?: boolean; consentimento_maior_idade?: boolean },
+    alvo: { idCondominio: number; idPessoa: number; tipoPessoa: 'visitante' | 'prestador'; doc?: string | null },
+    operador?: JwtPayload,
+  ): Promise<boolean> {
+    if (dto?.consentimento_biometria === undefined || dto?.consentimento_biometria === null) return false;
+    if (!this.consentimentosTerceiros || !operador || !isOperador(operador)) return false;
+    const biometria = dto.consentimento_biometria === true;
+    const maiorIdade = dto.consentimento_maior_idade === undefined ? biometria : dto.consentimento_maior_idade === true;
+    await this.consentimentosTerceiros.registrar({
+      idCondominio: Number(alvo.idCondominio),
+      tipoPessoa: alvo.tipoPessoa,
+      idPessoa: Number(alvo.idPessoa),
+      doc: alvo.doc ?? null,
+      biometria,
+      maiorIdade,
+      declaradoPorId: idUsuarioDoToken(operador),
+      declaradoPorNome: operador?.user?.name ?? (operador as any)?.nome ?? 'Operador Portaria',
+    });
+    return true;
+  }
 
   /**
    * Atualiza o card ao vivo sem esperar nem propagar erro: o card é acessório,
@@ -2248,6 +2291,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       is_visitante?: number;
       is_prestador?: number;
       tag_rfid?: string | null;
+      consentimento_biometria?: boolean;
+      consentimento_maior_idade?: boolean;
     },
     payload?: JwtPayload,
   ) {
@@ -2291,7 +2336,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           tabelaVisitas: 'visitas',
         });
       }
-      return this.atualizarPessoaViaPessoasVisitas(idCondominio, idPessoaRef, dto);
+      return this.atualizarPessoaViaPessoasVisitas(idCondominio, idPessoaRef, dto, payload);
     }
 
     const ref = await this.prisma.visitantes.findUnique({
@@ -2363,8 +2408,17 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // Re-sincroniza quando: foto tocada (nova OU removida), OU quando qualquer
     // campo que afeta autorização mudou (is_prestador, dias_semana, categorias,
     // tag_rfid, bloqueado) e a pessoa já está cadastrada no aparelho.
+    const declarou = await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: ref.id_condominio,
+      idPessoa: ref.id,
+      tipoPessoa: (dto.is_prestador ?? ref.is_prestador) === 1 ? 'prestador' : 'visitante',
+      doc: dto.doc_identificacao !== undefined ? dto.doc_identificacao : ref.doc_identificacao,
+    }, payload);
+
     const campoFacialMudou =
+      declarou ||
       fotoPes !== undefined ||
+      (dto.doc_identificacao !== undefined && (dto.doc_identificacao || null) !== (ref.doc_identificacao || null)) ||
       dto.is_prestador !== undefined ||
       (dto as any).dias_semana !== undefined ||
       (dto as any).categorias !== undefined ||
@@ -2571,6 +2625,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         operador,
       });
 
+      await this.registrarConsentimentoDoCadastro(dto, {
+        idCondominio: updated.id_condominio,
+        idPessoa: updated.id,
+        tipoPessoa: updated.is_prestador === 1 ? 'prestador' : 'visitante',
+        doc: updated.doc_identificacao,
+      }, operador);
+
       // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
       // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
       if (fotoPes) {
@@ -2631,6 +2692,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       inicio: visitante.data_hora_inicio,
       operador,
     });
+
+    await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: visitante.id_condominio,
+      idPessoa: visitante.id,
+      tipoPessoa: visitante.is_prestador === 1 ? 'prestador' : 'visitante',
+      doc: visitante.doc_identificacao,
+    }, operador);
 
     // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
     // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
@@ -2834,6 +2902,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         operador,
       });
     }
+
+    // Declaração de biometria marcada no cadastro: com o id da PESSOA e antes
+    // do sync, senão o enrolamento corre sem ela.
+    await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: visita.id_condominio,
+      idPessoa: visita.id_pessoa,
+      tipoPessoa: visita.pessoa?.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante',
+      doc: visita.pessoa?.doc_identificacao ?? null,
+    }, operador);
 
     // Sync facial por PESSOA (não mais por visita avulsa) — mesma condição de
     // `sem_facial` do caminho legado.
@@ -3064,6 +3141,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   private montarRespostaLegada(visita: any, p: any) {
     return {
       id: visita.id,
+      // Id da PESSOA (o `id` acima é da Visita). A tela usa este para tudo que
+      // é da identidade (consentimento, edição, remoção).
+      id_pessoa: visita.id_pessoa ?? p?.id ?? null,
       nome: p.nome,
       doc_identificacao: p.doc_identificacao,
       data_hora_inicio: visita.data_hora_inicio,
@@ -3449,7 +3529,10 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       dias_semana?: string;
       categorias?: string;
       bloqueado?: number;
+      consentimento_biometria?: boolean;
+      consentimento_maior_idade?: boolean;
     },
+    payload?: JwtPayload,
   ) {
     const pessoa = await this.resolverPessoaPorId(idCondominio, idPessoa);
     if (!pessoa) {
@@ -3570,7 +3653,23 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       descricao: `Cadastro da pessoa "${dto.nome || pessoa.nome}" atualizado com sucesso.`,
     });
 
+    // Declaração de biometria (caixa do console): gravada antes do re-sync,
+    // com o documento que vale DEPOIS desta edição.
+    const declarou = await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: pessoa.id_condominio,
+      idPessoa: pessoa.id,
+      tipoPessoa: (pessoaData.tipo_pessoa ?? pessoa.tipo_pessoa) === 'prestador' ? 'prestador' : 'visitante',
+      doc: pessoaData.doc_identificacao !== undefined ? pessoaData.doc_identificacao : pessoa.doc_identificacao,
+    }, payload);
+
+    // Documento mudou: a declaração é procurada pelo documento, então o
+    // terminal precisa ser reavaliado (pode ganhar ou perder o rosto).
+    const docMudou =
+      pessoaData.doc_identificacao !== undefined &&
+      (pessoaData.doc_identificacao ?? null) !== (pessoa.doc_identificacao ?? null);
     const campoFacialMudou =
+      declarou ||
+      docMudou ||
       fotoPes !== undefined ||
       dto.is_prestador !== undefined ||
       dto.dias_semana !== undefined ||

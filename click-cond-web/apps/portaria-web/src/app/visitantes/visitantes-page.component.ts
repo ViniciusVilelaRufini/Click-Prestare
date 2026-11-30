@@ -26,7 +26,6 @@ import { MaskDocPipe } from '../shared/mask-doc.pipe';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
 import { AuthService } from '../auth/auth.service';
-import { ConsentimentosApi } from '../core/consentimentos.service';
 import { erroDocumento } from '../shared/documento.util';
 import { ServerClockService } from '../core/server-clock.service';
 import { formatarSaoPauloLocal, instanteSaoPaulo } from '../core/sao-paulo-time';
@@ -55,7 +54,6 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   private sanitizer = inject(DomSanitizer);
   private realtime = inject(RealtimeService);
   private auth = inject(AuthService);
-  private consentimentosApi = inject(ConsentimentosApi);
   private relogio = inject(ServerClockService);
 
   readonly consentimentoBiometria = signal(false);
@@ -1034,6 +1032,12 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
    * liberada, com PIN e facial) ou 'pedir' (nasce sem liberação e o pedido
    * vai ao morador da unidade; a janela "ao vivo" do pedido abre em seguida).
    */
+  /** Declaração de biometria para o corpo do cadastro/edição; só quando há foto e a caixa foi tocada. */
+  private consentimentoNoCorpo(): { consentimento_biometria?: boolean } {
+    if (!this.novo.foto_pessoa || !this.consentimentoTocado()) return {};
+    return { consentimento_biometria: this.consentimentoBiometria() };
+  }
+
   salvar(modo: 'liberar' | 'pedir' = 'liberar') {
     this.novo.categorias = Array.from(this.categoriasSelecionadas()).join(';');
     this.erroForm.set(null);
@@ -1148,18 +1152,11 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
         ...(mudou(this.novo.dias_semana ?? '', o?.dias_semana) && { dias_semana: this.novo.dias_semana }),
         ...(mudou(this.novo.categorias ?? '', o?.categorias) && { categorias: this.novo.categorias }),
         ...(mudou(Number(this.novo.bloqueado ?? 0), o?.bloqueado) && { bloqueado: this.novo.bloqueado }),
+        // Declaração de biometria vai no próprio corpo: a API grava com o id da
+        // Pessoa ANTES do re-sync (o POST à parte corria depois do sync).
+        ...this.consentimentoNoCorpo(),
       }).subscribe({
         next: () => {
-          if (this.novo.foto_pessoa && this.editingId && this.consentimentoTocado()) {
-            this.consentimentosApi.registrarTerceiro({
-              tipoPessoa: this.novo.is_prestador ? 'prestador' : 'visitante',
-              // Mesmo id da Pessoa que o resto da edicao usa (o da visita so no caminho legado).
-              idPessoa: this.editingIdPessoa ?? this.editingId,
-              doc: this.novo.doc_identificacao || undefined,
-              biometria: this.consentimentoBiometria(),
-              maiorIdade: this.consentimentoBiometria(),
-            }).subscribe({ error: (err) => console.error('Erro ao registrar consentimento de terceiro:', err) });
-          }
           this.saving.set(false);
           this.cancelarForm();
           this.novo = this.estadoInicial();
@@ -1180,17 +1177,11 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     }
     this.saving.set(true);
     const pedir = modo === 'pedir';
-    this.service.create({ ...this.novo, ...(pedir && { pedir_autorizacao: true }) }).subscribe({
+    // Declaração de biometria no próprio corpo: a API grava com o id da PESSOA
+    // antes do sync (antes ia num POST à parte com `created.id`, que é o id da
+    // visita, e depois do sync).
+    this.service.create({ ...this.novo, ...(pedir && { pedir_autorizacao: true }), ...this.consentimentoNoCorpo() }).subscribe({
       next: (created) => {
-        if (this.novo.foto_pessoa && created?.id && this.consentimentoTocado()) {
-          this.consentimentosApi.registrarTerceiro({
-            tipoPessoa: this.novo.is_prestador ? 'prestador' : 'visitante',
-            idPessoa: created.id,
-            doc: created.doc_identificacao || undefined,
-            biometria: this.consentimentoBiometria(),
-            maiorIdade: this.consentimentoBiometria(),
-          }).subscribe({ error: (err) => console.error('Erro ao registrar consentimento de terceiro:', err) });
-        }
         if ((created as any)?.reaproveitado) {
           this.toast.warning('Já havia um agendamento sem entrada com este nome e unidade: ele foi religado com a nova janela (nenhum cadastro novo foi criado).');
         }
