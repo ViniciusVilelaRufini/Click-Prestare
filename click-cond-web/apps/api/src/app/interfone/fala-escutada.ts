@@ -138,12 +138,12 @@ function digitosDaPalavra(p: string): string | null {
  * desses, "pra") até o fim da frase; para antes do nome ("meu nome é"), do documento ("cpf", 5+
  * dígitos escritos ou falados). Curto (≤ 80). null se nada claro.
  */
-export function motivoNaFala(texto: unknown): string | null {
-  if (typeof texto !== 'string' || !texto.trim()) return null;
+export function motivoNaFala(fala: unknown): string | null {
+  if (typeof fala !== 'string' || !fala.trim()) return null;
   // Documento escrito com pontuação ("123.456.789-09", "123,456") ou 5+ dígitos seguidos vira uma
   // parada ANTES de cortar a frase: o "." entre dígitos não pode encerrar a frase e deixar "123" no
   // motivo. Número curto sem pontuação (a unidade "106") fica.
-  texto = texto.replace(/\d+(?:\s*[.,/-]\s*\d+)+|\d{5,}/g, (m) => (m.replace(/\D/g, '').length >= 5 ? ' cpf ' : m));
+  const texto = fala.replace(/\d+(?:\s*[.,/-]\s*\d+)+|\d{5,}/g, (m) => (m.replace(/\D/g, '').length >= 5 ? ' cpf ' : m));
   let melhor: RegExpExecArray | null = null;
   for (const g of GATILHOS_MOTIVO_FORTES) {
     const m = g.exec(texto);
