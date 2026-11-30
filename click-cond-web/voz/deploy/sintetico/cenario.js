@@ -7,7 +7,8 @@
 //   "cadastro": "_cadastro.json" | { ... },      // cadastro falso (api-falsa.js); string = arquivo ao lado
 //   "cadastro_extra": { "convites": [...], ... }, // listas somadas às do cadastro, campos trocados
 //   "chamada": { "tipo": "facial_portaria" | "facial_unidade", "unidade": "A 106", "motivo": "nao_atendeu" },
-//   "morador": { "decisao": "autorizar" | "negar" | "nenhuma", "apos_ms": 4000, "mensagem": "..." },
+//   "morador": { "decisao": "autorizar" | "negar" | "nenhuma", "apos_ms": 4000, "mensagem": "...",
+//                "atende_chamada": true, "recusa_chamada": true, "atende_apos_ms": 3000 }, // chamar_morador
 //   "voz": "Camila", "taxa": "100%", "ruido": 0.003, "tempo_max_s": 150,
 //   "abertura": "texto" | { "texto": ... },     // a primeira fala, depois da saudação da IA, antes de qualquer reação
 //   "falas": ["texto", { "texto": "...", "voz": "Thiago", "taxa": "85%" }, { "silencio_ms": 5000 }],

@@ -288,6 +288,45 @@ test('morador nega ou não responde; chamar sem atender avisa "não atendeu"', a
   assert.equal(textoAvisoIa({ estado: 'expirado' }), 'O pedido expirou sem resposta.');
 });
 
+test('bancada 29/11 (noite 2): chamar_morador — atende, não atende, recusa e bloqueio como na API', async () => {
+  // atende: moradorAtendeu depois de atende_apos_ms, sem aviso de não atendeu
+  const atendeu = [];
+  let m = montar({ morador: { atende_chamada: true, atende_apos_ms: 2000 }, moradorAtendeu: () => atendeu.push('sim') });
+  await m.api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await m.api.iaChamar(1), { ok: true, toque_s: 30 });
+  assert.equal(m.agenda.fila[0].ms, 2000);
+  m.agenda.rodar();
+  assert.deepEqual(atendeu, ['sim']);
+  assert.deepEqual(m.avisos, []);
+  // recusa: como no sistema real, dois avisos — a API na recusa (avaliarRecusasIa) e o serviço de
+  // voz no fim do toque (revisão 29f I1: o agente descarta o segundo)
+  m = montar({ morador: { recusa_chamada: true, atende_apos_ms: 3000 } });
+  await m.api.iaUnidade(1, 'bloco A 106');
+  await m.api.iaChamar(1);
+  assert.deepEqual(m.agenda.fila.map((x) => x.ms), [3000, 30_000]);
+  m.agenda.rodar();
+  assert.deepEqual(m.avisos, ['O morador não atendeu.', 'O morador não atendeu.']);
+  // não atende: o aviso no fim do toque do cadastro
+  m = montar({ cadastro: { ...CADASTRO, toque_s: 12 } });
+  await m.api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await m.api.iaChamar(1), { ok: true, toque_s: 12 });
+  assert.equal(m.agenda.fila[0].ms, 12_000);
+  // pedido negado por bloqueio: nao_permitido, sem toque (negadoPorBloqueio)
+  m = montar({ morador: { decisao: 'autorizar' } });
+  await m.api.iaUnidade(1, 'bloco A 106');
+  await m.api.iaPedido(1, { nome: 'Marcos Antônio Ruffini', tipo: 'visita', consentimento_rosto: false });
+  m.agenda.rodar();
+  assert.equal(m.api.estado.pedidos[0].bloqueado, true);
+  assert.deepEqual(await m.api.iaChamar(1), { ok: false, motivo: 'nao_permitido' });
+  assert.equal(m.agenda.fila.length, 0);
+  // negado pelo morador (sem bloqueio) não impede ligar
+  m = montar({ morador: { decisao: 'negar' } });
+  await m.api.iaUnidade(1, 'bloco A 106');
+  await m.api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', consentimento_rosto: false });
+  m.agenda.rodar();
+  assert.equal((await m.api.iaChamar(1)).ok, true);
+});
+
 test('pergunta pelas regras do cadastro, alerta e fim; limites como na API', async () => {
   const { api } = montar();
   assert.deepEqual(await api.iaPergunta(1, 'Que horas fecha a PISCINA?'), { resposta: 'A piscina fecha às 22 h.' });

@@ -239,3 +239,95 @@ test('foto do cenário: tirar_foto pelo agente real responde a sequência e vai 
   assert.deepEqual(r.fotos, ['rosto_pequeno', 'ok']);
   assert.match(montarRelatorio([r]), /tirar_foto na API falsa: rosto_pequeno → ok/);
 });
+
+/** IA de teste do "quero falar com o morador": unidade → nome → liga; não atendeu → oferece e avisa. */
+function cerebroFalar() {
+  return async (ev, ia) => {
+    if (ev.sistema?.includes('A chamada começou')) return ia.falar('Portaria virtual Prestare. Boa noite. Para qual unidade?');
+    if (ev.sistema?.startsWith('[sistema] O morador atendeu')) return ia.falar('Está aqui a Ana Lima.');
+    if (ev.sistema?.startsWith('[sistema] O morador não atendeu')) {
+      ia.st.orientacao = ev.sistema;
+      return ia.falar('Não consegui falar com o morador agora. Quer que eu avise pelo aplicativo?');
+    }
+    if (ev.sistema?.startsWith('[sistema] O morador autorizou')) {
+      ia.falar('O morador autorizou, pode entrar.');
+      return ia.ferramenta('encerrar', { resumo: 'Entrada autorizada.', classificacao: 'normal' });
+    }
+    const u = ev.usuario ?? '';
+    if (/falar com o morador/i.test(u)) {
+      ia.st = {};
+      await ia.ferramenta('identificar_unidade', { texto: 'bloco A 106' });
+      return ia.falar('Qual é o seu nome completo?');
+    }
+    if (/Ana Lima/.test(u)) return ia.falar('Ana Lima, para o A 106, certo?');
+    if (/Isso mesmo/.test(u)) {
+      const r = await ia.ferramenta('chamar_morador');
+      return ia.falar(r.ok ? 'Vou ligar para o morador, aguarde um instante.' : 'Não deu.');
+    }
+    if (/Pode avisar/.test(u)) {
+      const r = await ia.ferramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+      return ia.falar(r.ok ? 'Avisei o morador pelo aplicativo. Aguarde, por favor.' : 'Não consegui avisar.');
+    }
+    return undefined;
+  };
+}
+
+const CENARIO_FALAR = {
+  nome: 'falar com o morador (falso)',
+  cadastro: { ...CADASTRO, toque_s: 0.3 },
+  abertura: 'Quero falar com o morador do bloco A cento e seis.',
+  reacoes: [
+    { se: 'certo\?', diga: 'Isso mesmo.' },
+    { se: 'nome', diga: 'Ana Lima.' },
+    { se: 'aplicativo\?', diga: 'Pode avisar, sim.' },
+  ],
+};
+
+test('bancada 29/11 (noite 2): falar com o morador — ele atende: a IA apresenta e sai (motivo_fim morador), sem avisar_morador', async () => {
+  const motor = motorComCerebro(cerebroFalar());
+  const cenario = await prepararCenario({
+    ...CENARIO_FALAR,
+    morador: { atende_chamada: true, atende_apos_ms: 200 },
+    expectativas: [
+      { ferramenta: 'chamar_morador', resultado: { ok: true } },
+      { ferramenta: 'avisar_morador', nao: true },
+      { motivo_fim: 'morador' },
+    ],
+  });
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: pollyFalso().sintetizar });
+  assert.equal(r.erro, null);
+  assert.deepEqual(r.expectativas.filter((e) => !e.ok), []);
+  assert.ok(motor.textos.some((t) => t.startsWith('[sistema] O morador atendeu')));
+});
+
+test('bancada 29/11 (noite 2): falar com o morador — não atende: [sistema] com a orientação, a conversa segue e o aviso pelo app sai', async () => {
+  const motor = motorComCerebro(cerebroFalar());
+  const cenario = await prepararCenario({
+    ...CENARIO_FALAR,
+    morador: { decisao: 'autorizar', apos_ms: 300 },
+    expectativas: [
+      { ordem: ['chamar_morador', 'avisar_morador'] },
+      { pedido: { estado: 'autorizado' } },
+      { motivo_fim: 'ia' },
+    ],
+  });
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: pollyFalso().sintetizar });
+  assert.equal(r.erro, null);
+  assert.deepEqual(r.expectativas.filter((e) => !e.ok), []);
+  const aviso = motor.textos.find((t) => t.startsWith('[sistema] O morador não atendeu'));
+  assert.match(aviso, /ofereça avisar pelo aplicativo/);
+  assert.ok(r.falas.some((f) => f.texto === 'Pode avisar, sim.'));
+});
+
+test('revisão 29f I1: recusa no app pela API falsa (dois avisos, como no real) — a IA recebe um "não atendeu" só e o aviso pelo app sai', async () => {
+  const motor = motorComCerebro(cerebroFalar());
+  const cenario = await prepararCenario({
+    ...CENARIO_FALAR,
+    morador: { decisao: 'autorizar', apos_ms: 300, recusa_chamada: true, atende_apos_ms: 100 },
+    expectativas: [{ ordem: ['chamar_morador', 'avisar_morador'] }, { pedido: { estado: 'autorizado' } }],
+  });
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: pollyFalso().sintetizar });
+  assert.equal(r.erro, null);
+  assert.deepEqual(r.expectativas.filter((e) => !e.ok), []);
+  assert.equal(motor.textos.filter((t) => t.startsWith('[sistema] O morador não atendeu')).length, 1);
+});

@@ -89,7 +89,7 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'chamar_morador',
-    description: 'Liga para o morador da unidade para ele falar com a pessoa no portão. Use só quando a pessoa precisar falar com o morador.',
+    description: 'Liga no aplicativo do morador da unidade para ele falar com a pessoa no portão (áudio e vídeo pelo facial). Use quando a pessoa pedir para falar, ligar, chamar ou interfonar para o morador ou a unidade: basta a unidade identificada e o nome completo da pessoa confirmado, sem documento, foto nem motivo. ok com toque_s: o morador está sendo chamado; espere o aviso [sistema] de que ele atendeu ou não atendeu. ok falso com motivo sem_unidade (identifique a unidade), sem_contato (não dá para ligar agora; ofereça avisar pelo aplicativo) ou nao_permitido.',
     inputSchema: objeto(),
   },
   {

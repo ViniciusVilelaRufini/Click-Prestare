@@ -275,3 +275,21 @@ test('leva 3, R5: cenário 15 — a IA anota "happy" e o pedido da API falsa sai
     assert.ok(!c.expectativas.some((e) => e.ferramenta === 'esperados_hoje' && e.resultado?.esperado === 'convite'), filtro);
   }
 });
+
+test('bancada 29/11 (noite 2): 36 (morador atende o chamar_morador) e 37 (não atende → avisar_morador)', async () => {
+  const [c36] = await lerCenarios(PASTA, { filtro: '^36-' });
+  assert.ok(c36, '36');
+  assert.equal(c36.morador.atende_chamada, true);
+  assert.ok(c36.expectativas.some((e) => e.ferramenta === 'chamar_morador' && e.resultado?.ok === true));
+  assert.ok(c36.expectativas.some((e) => e.ferramenta === 'avisar_morador' && e.nao === true));
+  assert.ok(c36.expectativas.some((e) => e.motivo_fim === 'morador'));
+  const [c37] = await lerCenarios(PASTA, { filtro: '^37-' });
+  assert.ok(c37, '37');
+  assert.ok(!c37.morador.atende_chamada && !c37.morador.recusa_chamada);
+  assert.ok(c37.expectativas.some((e) => Array.isArray(e.ordem) && e.ordem.join() === 'chamar_morador,avisar_morador'));
+  assert.ok(c37.expectativas.some((e) => e.ferramenta === 'avisar_morador' && !e.nao && e.args?.tipo === 'visita'));
+  // Revisão 29f I2: cadastro completo do aviso depois do não atendeu.
+  assert.ok(c37.expectativas.some((e) => Array.isArray(e.ordem) && e.ordem.join() === 'chamar_morador,esperados_hoje,avisar_morador'));
+  assert.ok(c37.expectativas.some((e) => e.pedido?.estado === 'autorizado'));
+  assert.ok(c36.expectativas.some((e) => e.ferramenta === 'esperados_hoje' && e.nao === true));
+});

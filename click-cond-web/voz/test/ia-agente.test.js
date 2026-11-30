@@ -491,6 +491,16 @@ test('identificar_unidade aceita texto ou nome_morador (schema sem campo obrigat
   assert.match(f.description, /não revela a unidade/i);
 });
 
+test('bancada 29/11 (noite 2): a descrição de chamar_morador cobre o pedido de falar/ligar e diz o que basta', () => {
+  const f = FERRAMENTAS.find((x) => x.name === 'chamar_morador');
+  assert.match(f.description, /falar, ligar, chamar ou interfonar/);
+  assert.match(f.description, /nome completo/);
+  assert.match(f.description, /sem documento, foto nem motivo/);
+  assert.match(f.description, /\[sistema\]/);
+  assert.match(f.description, /sem_contato/);
+  assert.match(f.description, /nao_permitido/);
+});
+
 test('chamar_morador avisa o serviço com o toque', async () => {
   const t = await conversando();
   assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
@@ -584,6 +594,7 @@ test('aviso do serviço vira [sistema], entra na transcrição e encerra a esper
 
 test('o mesmo aviso repetido em seguida (recusa do morador e depois o fim do toque) vai uma vez só à IA', async () => {
   const t = await conversando();
+  await t.motor.chamarFerramenta('chamar_morador', {});
   const antes = t.motor.textos.length;
   t.agente.aviso('O morador não atendeu.');
   await t.tempo.avancar(4000);
@@ -597,9 +608,13 @@ test('o mesmo aviso repetido em seguida (recusa do morador e depois o fim do toq
   assert.equal(t.motor.textos.length, antes + 2);
   t.motor.falarUsuario('Ainda estou aqui.');
   await t.tempo.avancar(7000);
-  // 21 s depois do primeiro: passa de novo.
+  // 21 s depois do primeiro: o mesmo texto de outro aviso passa de novo; o "não atendeu" sem
+  // chamada ao morador em curso é cópia velha e não passa (revisão 29f I1).
   t.agente.aviso('O morador não atendeu.');
-  assert.equal(t.motor.textos.filter((x) => x === '[sistema] O morador não atendeu.').length, 2);
+  assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 1);
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 2);
 });
 
 test('aos 270 s avisa, aos 300 s encerra com motivo tempo mesmo com o motor travado (revisão final I5)', async () => {
@@ -1324,6 +1339,88 @@ test('leva 3, R2: emergência, pergunta ao condomínio, bloqueio, desistência e
   await comCadastro(t);
   await t.motor.chamarFerramenta('chamar_morador');
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+});
+
+test('bancada 29/11 (noite 2): o morador chamado não atendeu → a IA é orientada a oferecer o aviso e o encerrar sem avisar volta a ser barrado', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
+  t.agente.aviso('O morador não atendeu.');
+  const ultimo = t.motor.textos.at(-1);
+  assert.match(ultimo, /^\[sistema\] O morador não atendeu\./);
+  assert.match(ultimo, /ofereça avisar/i);
+  assert.match(ultimo, /avisar_morador/);
+  assert.match(ultimo, /pergunte o motivo/);
+  assert.match(ultimo, /esperados_hoje/);
+  await t.tempo.avancar(10_000);
+  assert.equal(t.terminos.length, 0, 'a conversa segue com a IA');
+  t.motor.falarUsuario('Ah, que pena.');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});
+
+test('revisão 29f I1: recusa no app (API) e, 32 s depois, o fim do toque (voz): a IA recebe um "não atendeu" só e a espera do aviso não é mexida', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.tempo.avancar(3000);
+  t.agente.aviso('O morador não atendeu.'); // recusa
+  t.motor.falarUsuario('Pode avisar.');
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  await t.tempo.avancar(27_000);
+  t.motor.falarUsuario('Ainda estou aqui.');
+  await t.tempo.avancar(5000);
+  t.agente.aviso('O morador não atendeu.'); // fim do toque + folga, 32 s depois da recusa
+  assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 1);
+  // Ainda esperando a resposta do avisar_morador: sem o aviso de silêncio dos 15 s.
+  await t.tempo.avancar(16_000);
+  assert.ok(!sistemas(t).some((x) => /silêncio/.test(x)), sistemas(t).join(' | '));
+});
+
+test('revisão 29f I2: depois da oferta do "não atendeu", a promessa "vou avisar o morador" não cobra (o cadastro do aviso está em curso); afirmar que avisou ainda cobra', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.agente.aviso('O morador não atendeu.');
+  t.motor.falarUsuario('Pode avisar, sim.');
+  t.motor.falarIa('Certo, vou avisar o morador. Qual o motivo da visita?');
+  await t.tempo.avancar(20_000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+  t.motor.falarIa('Pronto, já avisei o morador.');
+  await t.tempo.avancar(5000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 1);
+});
+
+test('revisão 29f I2: "não" à oferta do aviso depois do "não atendeu" é desistência — encerrar passa', async () => {
+  for (const fala of ['Não, obrigado.', 'Não precisa.', 'Eu ligo pra ele depois.', 'Deixa.', 'Tudo bem, não.']) {
+    const t = await conversando();
+    await comCadastro(t);
+    await t.motor.chamarFerramenta('chamar_morador', {});
+    t.agente.aviso('O morador não atendeu.');
+    t.motor.falarIa('Não consegui falar com o morador agora. Quer que eu avise pelo aplicativo?');
+    t.motor.falarUsuario(fala);
+    assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true }, fala);
+  }
+});
+
+test('revisão 29f I2: "não, obrigado" antes da oferta (ex.: ao rosto) não dispensa o aviso', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  t.motor.falarIa(PERGUNTA_ROSTO_T);
+  t.motor.falarUsuario('Não, obrigado.');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});
+
+test('bancada 29/11 (noite 2): "não atendeu" sem chamar_morador é descartado; depois de um avisar_morador já feito vai sem orientação', async () => {
+  let t = await conversando();
+  const antes = t.motor.textos.length;
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.length, antes);
+  t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador não atendeu.');
 });
 
 test('bancada 29/11 (chamada 52): convite reconhecido (no horário ou fora) não dispensa o aviso — encerrar sem avisar_morador é barrado', async () => {

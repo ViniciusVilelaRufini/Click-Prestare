@@ -123,7 +123,10 @@ export function lerSequenciaFoto(foto) {
  * }
  * chamada: { tipo: 'facial_portaria' | 'facial_unidade', unidade (a discada), motivo }
  * morador: { decisao: 'autorizar' | 'negar' | 'nenhuma', apos_ms, mensagem, portao_aberto,
- *            atende_chamada, atende_apos_ms }
+ *            atende_chamada, recusa_chamada, atende_apos_ms }
+ *          atende_chamada: o morador atende o chamar_morador (depois de atende_apos_ms); recusa_chamada:
+ *          recusa no app (o aviso "não atendeu" depois de atende_apos_ms e de novo no fim do toque); nenhum: não atende (o aviso
+ *          no fim do toque, cadastro.toque_s)
  * foto: ['rosto_pequeno', 'ok'] — a resposta de cada tirar_foto (padrão: sempre ok)
  */
 export function criarApiFalsa({
@@ -375,10 +378,18 @@ export function criarApiFalsa({
       contar('chamar');
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };
+      // negadoPorBloqueio: o último pedido da IA foi negado por bloqueio → não vira toque ao morador.
+      const ultimo = estado.pedidos[estado.pedidos.length - 1];
+      if (ultimo?.estado === 'negado' && ultimo.bloqueado) return { ok: false, motivo: 'nao_permitido' };
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
       const toque = Number(cadastro.toque_s) || 30;
       if (morador.atende_chamada) agendar(() => moradorAtendeu(), morador.atende_apos_ms ?? 3000);
-      else agendar(() => avisar(AVISO_NAO_ATENDEU), toque * 1000);
+      else {
+        // Recusa no app (avaliarRecusasIa): o aviso sai antes, e o fim do toque do serviço de voz
+        // repete o mesmo texto depois, como no sistema real (revisão 29f I1).
+        if (morador.recusa_chamada) agendar(() => avisar(AVISO_NAO_ATENDEU), morador.atende_apos_ms ?? 3000);
+        agendar(() => avisar(AVISO_NAO_ATENDEU), toque * 1000);
+      }
       return { ok: true, toque_s: toque };
     }),
 
