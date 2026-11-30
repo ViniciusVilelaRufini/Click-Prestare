@@ -126,3 +126,28 @@ describe('Controller — /pessoas/:idPessoa/documento', () => {
     expect(service.revelarDocumentoPessoa).toHaveBeenCalledWith(1, 20, porteiro);
   });
 });
+
+describe('Controller — lista de visitas e detalhes com documento mascarado', () => {
+  const porteiro: JwtPayload = { sub: 12, nome: 'Porteiro', id_condominio: 1 };
+
+  it('GET /visitantes devolve doc_identificacao mascarado', async () => {
+    const service: any = {
+      findAll: jest.fn(async () => [{ id: 1, nome: 'Bia', doc_identificacao: '45346648852', apartamento: null }]),
+    };
+    const ctrl = new VisitantesController(service);
+    const [v]: any[] = await ctrl.list(1, porteiro);
+    expect(v.doc_identificacao).toBe('***.***.*88-52');
+  });
+
+  it('GET /visitantes/:id/detalhes devolve doc_identificacao mascarado', async () => {
+    const service: any = {
+      detalhes: jest.fn(async () => ({ visitante: { id: 9, id_pessoa: 20, doc_identificacao: '45346648852' }, stats: {}, timeline: [] })),
+    };
+    const ctrl = new VisitantesController(service);
+    const r: any = await ctrl.detalhes(9, porteiro);
+    expect(r.visitante.doc_identificacao).toBe('***.***.*88-52');
+    expect(r.visitante.id_pessoa).toBe(20);
+    expect(JSON.stringify(r)).not.toContain('45346648852');
+  });
+});
+

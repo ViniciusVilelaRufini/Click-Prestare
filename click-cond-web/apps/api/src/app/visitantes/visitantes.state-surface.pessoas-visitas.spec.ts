@@ -399,6 +399,8 @@ describe('VisitantesService — ações de estado e leituras Pessoas/Visitas (Ta
       expect(res.visitante.id).toBe(50);
       expect(res.visitante.nome).toBe('Mariana Lima');
       expect(res.visitante.doc_identificacao).toBe('12345678900');
+      // O olho do modal pede o documento pela Pessoa (rota auditada), não pela visita.
+      expect((res.visitante as any).id_pessoa).toBe(10);
     });
 
     it('findAll() retorna lista mapeada com pessoa e apartamento', async () => {

@@ -12,6 +12,12 @@ import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { assertOperador } from '../auth/tenant.util';
 import { formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
+
+/** Documento das leituras do console (lista de visitas, detalhes) mascarado; o cheio vem só por /pessoas/:id/documento, auditado. */
+function docMascarado(doc: unknown) {
+  return doc ? mascararDocumento(String(doc)) : doc;
+}
 
 /**
  * Superfície do CONSOLE (portaria-web). Enxerga o condomínio inteiro: todas
@@ -57,7 +63,7 @@ export class VisitantesController {
   ) {
     assertOperador(payload, 'listar os visitantes do condomínio');
     const list = await this.service.findAll(idCondominio, search);
-    return list.map((v) => this.flatten(v));
+    return list.map((v) => ({ ...this.flatten(v), doc_identificacao: docMascarado((v as any).doc_identificacao) }));
   }
 
   /**
@@ -97,7 +103,9 @@ export class VisitantesController {
     // O service já confere o vínculo com o visitante; aqui é a camada de
     // papel — detalhes traz histórico completo, documento e fotos.
     assertOperador(payload, 'abrir os detalhes de um visitante');
-    return this.service.detalhes(id, payload);
+    return this.service.detalhes(id, payload).then((r: any) =>
+      r?.visitante ? { ...r, visitante: { ...r.visitante, doc_identificacao: docMascarado(r.visitante.doc_identificacao) } } : r,
+    );
   }
 
   @Get('buscar/pessoa')

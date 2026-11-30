@@ -188,3 +188,46 @@ describe('Edição do morador — documento mascarado reenviado não é gravado'
     for (const c of tx.moradores.update.mock.calls) expect(c[0].data).not.toHaveProperty('documento');
   });
 });
+
+describe('Ficha do morador (GET :id, POST, PUT) — documento mascarado', () => {
+  const porteiro: JwtPayload = { sub: 12, nome: 'Porteiro', id_condominio: 1 };
+  const sindico: JwtPayload = { sub: 11, nome: 'Síndico', typeAccess: 'Sindico' };
+  const ficha = { id: 43, id_condominio: 1, nome: 'Ana', documento: '45346648852' };
+
+  function build() {
+    const service: any = {
+      findOne: jest.fn(async () => ({ ...ficha })),
+      create: jest.fn(async () => ({ ...ficha, credenciais_enviadas: false })),
+      update: jest.fn(async () => ({ ...ficha })),
+    };
+    const tenant: any = { assertEntidade: jest.fn(async () => undefined) };
+    return { ctrl: new MoradoresController(service, tenant), service };
+  }
+
+  it.each([['porteiro', porteiro], ['síndico', sindico]])('GET :id devolve o CPF mascarado (%s)', async (_n, user) => {
+    const { ctrl } = build();
+    const r: any = await ctrl.get(43, user);
+    expect(r.documento).toBe('***.***.*88-52');
+    expect(JSON.stringify(r)).not.toContain('45346648852');
+  });
+
+  it('POST e PUT também respondem com o CPF mascarado', async () => {
+    const { ctrl } = build();
+    const criado: any = await ctrl.create(1, { nome: 'Ana', documento: '45346648852' } as any, porteiro);
+    expect(criado.documento).toBe('***.***.*88-52');
+    expect(criado.credenciais_enviadas).toBe(false);
+    const editado: any = await ctrl.update(43, { telefone: '1' } as any, porteiro);
+    expect(editado.documento).toBe('***.***.*88-52');
+  });
+
+  it('o service (uso interno: envio de credenciais grava Users.cpf) segue com o valor cheio', async () => {
+    const prisma: any = {
+      isConnected: true,
+      ...semVinculoFora,
+      moradores: { findUnique: jest.fn().mockResolvedValue({ ...linha }) },
+      apartamentos_Users: { count: jest.fn().mockResolvedValue(0) },
+    };
+    const m: any = await novoServico(prisma).service.findOne(43);
+    expect(m.documento).toBe('45346648852');
+  });
+});

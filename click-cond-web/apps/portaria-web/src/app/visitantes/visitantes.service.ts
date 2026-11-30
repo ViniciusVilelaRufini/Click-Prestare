@@ -29,6 +29,8 @@ export interface VisitanteTimelineEntry {
 export interface VisitanteDetalhes {
   visitante: {
     id: number;
+    /** Id da Pessoa (caminho Pessoas/Visitas); no legado não vem e a chave é o `id`. */
+    id_pessoa?: number | null;
     nome: string;
     doc_identificacao: string | null;
     foto_pessoa: string | null;

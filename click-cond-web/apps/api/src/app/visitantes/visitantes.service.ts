@@ -4562,6 +4562,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     return {
       visitante: {
         id: v.id,
+        // Chave da pessoa para o olho do modal (GET /pessoas/:id/documento): `id` é o da visita.
+        id_pessoa: v.id_pessoa,
         nome: v.pessoa.nome,
         doc_identificacao: v.pessoa.doc_identificacao,
         foto_pessoa: v.pessoa.foto_pessoa,

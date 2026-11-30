@@ -8,6 +8,19 @@ import { TenantAccessService } from '../auth/tenant-access.service';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { assertOperador, assertSindicoEstrito, assertStaff, isSindicoEstrito } from '../auth/tenant.util';
 import { autorDoToken } from '../auth/usuario-do-token.util';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
+
+/**
+ * Resposta da ficha (GET :id, POST, PUT) com o CPF mascarado, como a lista: a ficha
+ * em laço pelos ids da lista entregava o prédio inteiro sem auditoria. O valor cheio
+ * vem só por GET :id/documento. O service segue cheio (o envio de credenciais grava
+ * Users.cpf a partir dele).
+ */
+function fichaMascarada<T>(m: T): T {
+  if (!m || typeof m !== 'object') return m;
+  const doc = (m as any).documento;
+  return { ...m, documento: doc ? mascararDocumento(String(doc)) : doc };
+}
 
 /**
  * Superfície do CONSOLE (portaria-web). Enxerga o cadastro de moradores do
@@ -104,7 +117,7 @@ export class MoradoresController {
     assertOperador(user, 'abrir a ficha de um morador');
     const morador = await this.service.findOne(id);
     await this.tenant.assertEntidade((morador as any)?.id_condominio, user, `morador #${id}`);
-    return morador;
+    return fichaMascarada(morador);
   }
 
   /**
@@ -148,7 +161,7 @@ export class MoradoresController {
     @ReqUser() user: JwtPayload,
   ) {
     assertOperador(user, 'cadastrar morador');
-    return this.service.create({ ...body, id_condominio: idCondominio }, user);
+    return this.service.create({ ...body, id_condominio: idCondominio }, user).then(fichaMascarada);
   }
 
   // Vincula um usuário existente (síndico) a um apartamento como morador.
@@ -179,7 +192,7 @@ export class MoradoresController {
     assertOperador(user, 'editar morador');
     const morador = await this.service.findOne(id);
     await this.tenant.assertEntidade((morador as any)?.id_condominio, user, `morador #${id}`);
-    return this.service.update(id, body, user);
+    return fichaMascarada(await this.service.update(id, body, user));
   }
 
   @SkipAudit()

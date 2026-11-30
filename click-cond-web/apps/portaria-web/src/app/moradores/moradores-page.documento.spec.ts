@@ -120,8 +120,67 @@ describe('Edição do morador — não reenvia documento mascarado', () => {
   });
 });
 
-describe('maskDocument — documento que já veio mascarado', () => {
-  it('fica como veio', () => {
+describe('maskDocument — mesma máscara da API', () => {
+  it('documento que já veio mascarado fica como veio', () => {
     expect(maskDocument('***.***.*88-52')).toBe('***.***.*88-52');
+  });
+
+  it('valor cheio vira a máscara da API (nenhuma combinação expõe mais dígitos)', () => {
+    expect(maskDocument('45346648852')).toBe('***.***.*88-52');
+    expect(maskDocument('453.466.488-52')).toBe('***.***.*88-52');
+  });
+});
+
+describe('MoradoresPageComponent — painel e edição só com o CPF mascarado', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  const daLista = {
+    id: 5, nome: 'Bia Souza', email: null, documento: '***.***.*88-52', telefone: null, data_nascimento: null,
+    tipo: 'proprietario', bloco: 'A', apartamento: '101', id_apartamento: 7, id_condominio: 1,
+    photo: null, foto_pessoa: null, foto_documento: null, tem_conta_app: false,
+  } as any;
+  const ficha = { ...daLista, tag_rfid: null, qrcode_acesso: null, user: { photo: null } };
+
+  function build() {
+    const api = {
+      list: jest.fn(() => of([])),
+      get: jest.fn(() => of(ficha)),
+      update: jest.fn(() => of(ficha)),
+      revelarDocumento: jest.fn(() => of({ documento: '45346648852' })),
+      atividade: jest.fn(() => of({ visitas: [], encomendas: [], ocorrencias: [], acessos: [], stats: {} })),
+    };
+    TestBed.configureTestingModule({
+      imports: [MoradoresPageComponent],
+      providers: [
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: MoradoresApi, useValue: api },
+        { provide: VeiculosApi, useValue: { listByMorador: jest.fn(() => of([])), listTags: jest.fn(() => of([])) } },
+        { provide: ApartamentosApi, useValue: { list: jest.fn(() => of([])) } },
+        { provide: ConfirmService, useValue: { ask: jest.fn(() => Promise.resolve(true)) } },
+        { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1 }), token: '' } },
+        { provide: ToastService, useValue: { success: jest.fn(), error: jest.fn(), warning: jest.fn(), info: jest.fn() } },
+        { provide: ActivatedRoute, useValue: { queryParams: of({}) } },
+      ],
+    });
+    return { tela: TestBed.createComponent(MoradoresPageComponent).componentInstance, api };
+  }
+
+  it('abrir o painel não pede o documento cheio', () => {
+    const { tela, api } = build();
+    tela.abrirDetalhes(daLista);
+    expect(api.get).toHaveBeenCalledWith(5);
+    expect(api.revelarDocumento).not.toHaveBeenCalled();
+    expect(tela.selectedMorador()?.documento).toBe('***.***.*88-52');
+  });
+
+  it('editar sem tocar no CPF não reenvia documento (nem trava na validação)', async () => {
+    const { tela, api } = build();
+    tela.abrirEditar(daLista);
+    expect(api.revelarDocumento).not.toHaveBeenCalled();
+    tela.novo.telefone = '(11) 99999-8888';
+    await tela.salvar();
+    expect(api.update).toHaveBeenCalledTimes(1);
+    expect((api.update.mock.calls[0] as any[])[1]).not.toHaveProperty('documento');
   });
 });

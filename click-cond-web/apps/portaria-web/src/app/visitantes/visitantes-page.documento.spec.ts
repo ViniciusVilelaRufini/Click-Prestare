@@ -99,4 +99,12 @@ describe('VisitantesPageComponent — documento mascarado', () => {
     tela.salvar();
     expect(service.atualizarPessoa.mock.calls[0][1].doc_identificacao).toBe('453.466.488-52');
   });
+
+  it('o olho do modal de detalhes pede pela Pessoa (id_pessoa), não pela visita', () => {
+    const tela = build();
+    tela.toggleDoc(tela.chaveDetalhe({ id: 1000010, id_pessoa: 2000010 }), evento);
+    expect(service.revelarDocumento).toHaveBeenCalledWith(2000010);
+    // Legado: sem id_pessoa a chave é o id do registro (Visitantes.id).
+    expect(tela.chaveDetalhe({ id: 77 })).toBe(77);
+  });
 });

@@ -107,8 +107,10 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
    * mascarada da API: revelar pede o valor à rota auditada; esconder só tira daqui.
    */
   readonly docsRevelados = signal<Map<number, string>>(new Map());
-  /** Olho do modal de detalhes (por id da visita): o documento ali vem da rota de detalhes. */
-  readonly docsDetalheRevelados = signal<Set<number>>(new Set());
+  /** Chave da pessoa no modal de detalhes: `id` ali é o da visita; o olho pede pela Pessoa. */
+  chaveDetalhe(v: { id: number; id_pessoa?: number | null }): number {
+    return v.id_pessoa ?? v.id;
+  }
 
   readonly showValidationModal = signal(false);
 
@@ -1499,16 +1501,6 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     });
   }
 
-  toggleDocDetalhe(id: number, event: Event) {
-    event.stopPropagation();
-    const current = new Set(this.docsDetalheRevelados());
-    if (current.has(id)) {
-      current.delete(id);
-    } else {
-      current.add(id);
-    }
-    this.docsDetalheRevelados.set(current);
-  }
 
   duracao(v: Visitante | Pessoa): string {
     if (!v.data_entrada) {
