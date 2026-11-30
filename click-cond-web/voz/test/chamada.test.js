@@ -704,3 +704,109 @@ test('R-emerg: sem porteiro, a vaga reservada atende no modo emergência; sem el
   assert.deepEqual(fim[0], { acao: 'tocar_mensagem', som: 'portaria-virtual-indisponivel' });
   assert.equal(d.estado, 'encerrada');
 });
+
+// ------------------------------------------------- portaria_facial (console liga para o facial)
+
+function portariaFacial(extra = {}) {
+  const relogio = relogioFalso();
+  const c = criarChamada({ id: 5, tipo: 'portaria_facial', toqueS: 30, toquePortariaS: 45, canalOrigem: 'web',
+    contaFacial: 'fac12', uidOrigem: 3, relogio, ...extra });
+  return { c, relogio };
+}
+
+test('portaria_facial: iniciar toca de volta no console, agenda o toque e chama o facial', () => {
+  const { c } = portariaFacial();
+  assert.equal(c.estado, 'chamando');
+  assert.deepEqual(c.iniciar(), [
+    { acao: 'tocar_origem' },
+    { acao: 'agendar', nome: 'toque', s: 30 },
+    { acao: 'ligar_facial', conta: 'fac12' },
+  ]);
+});
+
+test('portaria_facial sem conta do facial: falha na hora', () => {
+  const { c } = portariaFacial({ contaFacial: null });
+  const acoes = c.iniciar();
+  assert.deepEqual(nomes(acoes), ['desligar_tudo', 'evento']);
+  assert.deepEqual(acoes.at(-1), { acao: 'evento', evento: 'encerrada', resultado: 'falha', duracao_s: 0 });
+  assert.equal(c.estado, 'encerrada');
+});
+
+test('portaria_facial: o facial atende → ponte console+facial, atendida pelo porteiro, sem escuta nem IA', () => {
+  const { c, relogio } = portariaFacial();
+  c.iniciar();
+  const acoes = c.facialAtendeu('fac-canal');
+  assert.deepEqual(acoes, [
+    { acao: 'atender_origem' },
+    { acao: 'ponte', canais: ['web', 'fac-canal'] },
+    { acao: 'cancelar_toques' },
+    { acao: 'evento', evento: 'atendida', papel: 'portaria', uid: 3 },
+    { acao: 'agendar', nome: 'aviso', s: 150 },
+    { acao: 'agendar', nome: 'fim', s: 180 },
+  ]);
+  assert.equal(c.estado, 'atendida');
+  assert.equal(c.canalAtendido, 'fac-canal');
+  assert.equal(c.canalFacial, 'fac-canal');
+  // Atendeu de novo (canal repetido) ou outro canal: recusado.
+  assert.deepEqual(c.facialAtendeu('outro'), [{ acao: 'recusar_canal', canal: 'outro' }]);
+  // O facial desliga: atendida pela portaria, com a duração.
+  relogio.avancar(12);
+  assert.deepEqual(c.participanteDesligou('fac-canal').at(-1), { acao: 'evento', evento: 'encerrada', resultado: 'atendida_portaria', duracao_s: 12 });
+});
+
+test('portaria_facial: ninguém do app/morador/porteiro entra pelo token', () => {
+  const { c } = portariaFacial();
+  c.iniciar();
+  assert.deepEqual(c.entrou({ papel: 'morador', uid: 7, canal: 'app' }), [{ acao: 'recusar_canal', canal: 'app' }]);
+  assert.deepEqual(c.entrou({ papel: 'portaria', uid: 3, canal: 'web2' }), [{ acao: 'recusar_canal', canal: 'web2' }]);
+  assert.equal(c.estado, 'chamando');
+});
+
+test('portaria_facial: o console desliga → falando = atendida_portaria; tocando = cancelada', () => {
+  const a = portariaFacial().c;
+  a.iniciar();
+  assert.deepEqual(a.origemDesligou().at(-1), { acao: 'evento', evento: 'encerrada', resultado: 'cancelada', duracao_s: 0 });
+  const b = portariaFacial().c;
+  b.iniciar();
+  b.facialAtendeu('f');
+  assert.equal(b.origemDesligou().at(-1).resultado, 'atendida_portaria');
+});
+
+test('portaria_facial: o facial recusa/cai tocando = não atendida (sem mensagem); falha ao originar = falha', () => {
+  const a = portariaFacial().c;
+  a.iniciar();
+  const acoes = a.facialNaoAtendeu();
+  assert.deepEqual(nomes(acoes), ['desligar_tudo', 'evento']);
+  assert.equal(acoes.at(-1).resultado, 'nao_atendida');
+  assert.deepEqual(a.facialNaoAtendeu(), [], 'depois de encerrada nada acontece');
+  const b = portariaFacial().c;
+  b.iniciar();
+  assert.equal(b.facialNaoAtendeu({ falha: true }).at(-1).resultado, 'falha');
+  const d = portariaFacial().c;
+  d.iniciar();
+  d.facialAtendeu('f');
+  assert.deepEqual(d.facialNaoAtendeu(), [], 'já atendida: quem cuida é o participanteDesligou');
+});
+
+test('portaria_facial: toque esgotado encerra como não atendida sem perguntar à API nem tocar mensagem', () => {
+  const { c } = portariaFacial();
+  c.iniciar();
+  const acoes = c.expirou('toque');
+  assert.deepEqual(nomes(acoes), ['desligar_tudo', 'evento']);
+  assert.equal(acoes.at(-1).resultado, 'nao_atendida');
+});
+
+test('portaria_facial: encerrar pelo console tocando = cancelada; nunca vai para a portaria nem para a IA', () => {
+  const { c } = portariaFacial();
+  c.iniciar();
+  assert.deepEqual(c.forcarPortaria(), []);
+  assert.deepEqual(c.forcarIa(), []);
+  assert.equal(c.encerrar().at(-1).resultado, 'cancelada');
+});
+
+test('canalFacial: nos tipos do facial é a origem; nos demais, null', () => {
+  assert.equal(facial().c.canalFacial, 'fac');
+  const p = criarChamada({ id: 2, tipo: 'portaria_unidade', toqueS: 30, canalOrigem: 'web', relogio: relogioFalso() });
+  assert.equal(p.canalFacial, null);
+  assert.equal(portariaFacial().c.canalFacial, null, 'antes de o facial atender');
+});
