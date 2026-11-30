@@ -318,7 +318,7 @@ export function criarAgente({
 
   function verificarEstrangeiro() {
     if (s.estrangeiro || emergencia || s.motivoFim) return;
-    if (!pareceLinguaEstrangeira(falasDoVisitante())) return;
+    if (!pareceLinguaEstrangeira(falasDoVisitante(), s.transcricao.filter((f) => f.papel === 'ia').map((f) => f.texto))) return;
     s.estrangeiro = true;
     log.warn(`${tag} visitante estrangeiro detectado pelas falas; a IA é mandada avisar o morador sem consentimento nem cadastro`);
     enviarSistema(INSTRUCAO_ESTRANGEIRO);

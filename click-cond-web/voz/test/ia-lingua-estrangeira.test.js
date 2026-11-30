@@ -40,3 +40,18 @@ test('nomeEstrangeiro', () => {
   assert.equal(nomeEstrangeiro(['me llamo Carlos Pérez gracias']), 'carlos perez');
   assert.equal(nomeEstrangeiro(['hello']), null);
 });
+
+test('espanhol real do Nova Sonic (transcrição pt-BR misturada) marca', () => {
+  assert.equal(pareceLinguaEstrangeira(['olá buenas noches', 'vengo a visitar a minha amiga del bloque a cento seis', 'me llamo lucia fernandez', 'lucia fernandes', 'bloque a cento seis', 'sí', 'sí', 'sí']), true);
+});
+
+test('português real misturado não marca', () => {
+  for (const f of ['boa noite vim visitar minha amiga do bloco a cento e seis', 'meu nome é lúcia fernandes', 'sim', 'sou do ifood tenho uma entrega', 'olá']) {
+    assert.equal(pareceLinguaEstrangeira([f, 'sim', 'olá']), false, f);
+  }
+});
+
+test('fala da IA em espanhol é sinal extra', () => {
+  assert.equal(pareceLinguaEstrangeira(['buenas'], ['Hola. Para qué unidad es?']), true);
+  assert.equal(pareceLinguaEstrangeira(['olá'], ['Hola. Para qué unidad es?']), false);
+});

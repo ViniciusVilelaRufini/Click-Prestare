@@ -12,38 +12,42 @@ function simples(v) {
     .trim();
 }
 
-// Marcadores fortes: palavras/expressões que não existem em português.
+// Marcadores fortes: palavras/expressões que não existem em português (cada um conta UMA vez no total).
 const FORTES = [
-  /\bmy name is\b/, /\bi am\b/, /\bi m\b/, /\bhere to\b/, /\bvisit\b/, /\bfriend\b/, /\bplease\b/,
-  /\bhello\b/, /\bhi\b/, /\bgood (evening|morning|afternoon)\b/, /\bapartment\b/, /\bthank you\b/, /\byes\b/,
-  /\bme llamo\b/, /\bsoy\b/, /\bvengo\b/, /\bbuenas\b/, /\bbuenos\b/, /\bhola\b/, /\bgracias\b/,
-  /\bdepartamento\b/, /\bvisitar a\b/, /\bsi\b/,
+  /my name is/, /i am/, /i m/, /here to/, /visit/, /friend/, /please/,
+  /hello/, /hi/, /good (evening|morning|afternoon)/, /apartment/, /thank you/, /yes/,
+  /me llamo/, /llamo/, /soy/, /vengo/, /buenas/, /buenos/, /noches/, /tardes/, /dias/,
+  /hola/, /gracias/, /departamento/, /visitar a/, /si/, /del/, /bloque/,
+  /senor(a)?/, /usted/, /quiero/, /estoy/,
 ];
-// Ambíguos (existem em português): só contam junto de um marcador forte na mesma fala.
-const FRACOS = [/\bblock\b/, /\bno\b/, /\bamigo\b/, /\bamiga\b/, /\bpor favor\b/, /\bvisitar\b/];
-// Português claro (sem ambiguidade): cancela a marca.
-const PORTUGUES = /\b(sou|vim|meu|minha|nome e|bloco|apartamento|bom dia|boa tarde|boa noite|obrigad[oa]|sim|nao|tenho|entrega|moro|quero|falar|com o|do|da)\b/;
+// Português claro: cada um conta UMA vez no total e disputa com os estrangeiros.
+const PORTUGUES = [
+  /sou/, /vim/, /meu/, /minha/, /nome e/, /bloco/, /apartamento/, /bom dia/, /boa (tarde|noite)/,
+  /obrigad[oa]/, /sim/, /nao/, /tenho/, /entrega/, /moro/, /cento/, /ola/, /do/, /da/, /com o/,
+];
 
-function marcadores(fala) {
-  const forte = FORTES.filter((r) => r.test(fala)).length;
-  if (forte === 0) return 0;
-  return forte + FRACOS.filter((r) => r.test(fala)).length;
-}
+// Palavras inteiras: os padrões acima são envolvidos em limites de palavra.
+const LIMITE = String.fromCharCode(92) + 'b';
+const inteira = (r) => new RegExp(`${LIMITE}(?:${r.source})${LIMITE}`);
+const contar = (ts, lista) => lista.map(inteira).filter((r) => ts.some((t) => r.test(t))).length;
 
 /**
- * Falas do visitante → true se parecem inglês/espanhol: ≥2 falas com marcador (ou 1 fala com ≥2
- * marcadores) e nenhum português claro em nenhuma fala.
+ * Falas do visitante (e, opcional, da IA) → true se parecem inglês/espanhol: pelo menos 2 marcadores
+ * estrangeiros distintos E mais marcadores estrangeiros que portugueses claros. A transcrição é pt-BR,
+ * então o espanhol chega misturado ("olá buenas noches ... minha amiga del bloque a cento seis").
+ * A fala da IA em inglês/espanhol é sinal extra (só soma quando o visitante já tem 1 marcador).
  */
-export function pareceLinguaEstrangeira(falas) {
+export function pareceLinguaEstrangeira(falas, falasIa = []) {
   if (!Array.isArray(falas)) return false;
   const ts = falas.filter((f) => typeof f === 'string').map(simples).filter(Boolean);
   if (!ts.length) return false;
-  const comMarca = ts.map(marcadores);
-  if (!comMarca.some((n) => n > 0)) return false;
-  // Português claro só vale nas falas sem marca estrangeira, ou seja, uma fala toda em português.
-  if (ts.some((t, i) => PORTUGUES.test(t) && !/\b(my|i am|here to|hello|hola|me llamo|soy|vengo|buenas|buenos|gracias|thank you|apartment)\b/.test(t) && comMarca[i] === 0)) return false;
-  if (ts.some((t, i) => PORTUGUES.test(t) && comMarca[i] > 0 && /\b(sou|vim|meu|minha|bloco|obrigad[oa]|nao|tenho|entrega|moro|quero)\b/.test(t))) return false;
-  return comMarca.filter((n) => n > 0).length >= 2 || comMarca.some((n) => n >= 2);
+  const fortes = contar(ts, FORTES);
+  if (fortes === 0) return false;
+  let estrangeiro = fortes; // FRACOS (amigo, visitar...) existem em pt: não somam
+  if (Array.isArray(falasIa) && fortes >= 1) {
+    estrangeiro += Math.min(2, contar(falasIa.filter((f) => typeof f === 'string').map(simples), FORTES));
+  }
+  return estrangeiro >= 2 && estrangeiro > contar(ts, PORTUGUES);
 }
 
 /** O nome dito ("my name is X Y", "me llamo X Y", "soy X Y"), minúsculo e sem acento; null sem nome. */
