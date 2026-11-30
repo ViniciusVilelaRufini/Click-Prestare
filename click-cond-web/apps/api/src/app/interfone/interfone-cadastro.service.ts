@@ -1,4 +1,4 @@
-import { Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -27,6 +27,29 @@ const JANELA_MIN_MS = 60_000;
 const ABERTAS_MAX = 20;
 /** Quem declara o consentimento biométrico do cadastro pela portaria virtual: o próprio visitante. */
 export const DECLARANTE_PORTARIA_VIRTUAL = 'Portaria virtual (o visitante, por voz)';
+
+/** Marca da visita cadastrada pelo porteiro durante a chamada do interfone (Visitas.categorias). */
+export const CATEGORIA_PORTARIA_INTERFONE = 'Portaria (interfone)';
+/** Quem declara o consentimento biométrico do cadastro pelo porteiro: o visitante, de viva voz, ao porteiro. */
+export const declarantePortaria = (nomePorteiro: string) => `Porteiro ${nomePorteiro} (o visitante, de viva voz)`;
+
+/** Cadastro do visitante pelo porteiro que atendeu a chamada (console). */
+export interface EntradaCadastroPortaria {
+  idChamada: number;
+  idCondominio: number;
+  idApartamento: number;
+  nome: string;
+  cpf: string | null;
+  tipo: 'visita' | 'servico';
+  consentimentoRosto: boolean;
+  porteiro: { uid: number; nome: string };
+  /** Campos que vieram da sugestão da IA (escuta) e o porteiro manteve. */
+  assistido: { nome: boolean; cpf: boolean };
+}
+
+export type ResultadoCadastroPortaria =
+  | { ok: true; idVisita: number; idPessoa: number; nomePessoa: string; tipoPessoa: 'visitante' | 'prestador'; pin: string | null }
+  | { ok: false; motivo: 'pessoa_bloqueada' };
 
 /** Pessoas bloqueadas do condomínio carregadas para comparar em memória (lista pequena). */
 const BLOQUEADOS_MAX = 1000;
@@ -119,6 +142,151 @@ export class InterfoneCadastroService {
     } finally {
       this.emAndamento.delete(idPedido);
     }
+  }
+
+  /**
+   * O porteiro que atendeu a chamada cadastra o visitante (console; nome/CPF digitados ou sugeridos
+   * pela escuta e conferidos por ele). Mesmas regras da portaria virtual — bloqueio antes de tudo,
+   * identidade por `pessoaPeloDocumento`, Pessoa reaproveitada nunca reescrita, rosto só com o
+   * consentimento E a foto aprovada da chamada, visita aberta e vigente reaproveitada — com três
+   * diferenças: a Visita nasce sem morador (`user = null`) e com a categoria "Portaria (interfone)";
+   * a Pessoa nova grava o CPF (válido) quando nenhuma Pessoa do condomínio já o tem; quem declara o
+   * consentimento é o porteiro, pelo visitante. Lança 503 `bloqueio_indisponivel` quando não consegue
+   * conferir o bloqueio (nada é criado). O CPF nunca vai a log nem à auditoria.
+   */
+  async cadastrarPelaPortaria(e: EntradaCadastroPortaria): Promise<ResultadoCadastroPortaria> {
+    if (!pessoasMigrationEnabled(this.prisma)) throw new ServiceUnavailableException('cadastro_indisponivel');
+    const nome = nomeProprio(e.nome);
+    if (!nome) throw new BadRequestException('nome_obrigatorio');
+    const rotulo = `chamada ${e.idChamada}`;
+    const servico = e.tipo === 'servico';
+    const agora = this.agora();
+
+    // 1. Bloqueio ANTES da identidade (falha fechada: sem conferir, nada é criado).
+    let bloqueio: BloqueioPedido | null;
+    try {
+      bloqueio = await this.semelhancaComBloqueado(e.idCondominio, nome, e.cpf);
+    } catch (err: any) {
+      this.logger.warn(`Interfone: bloqueio da ${rotulo} não conferido — cadastro pelo porteiro recusado: ${err?.message ?? err}`);
+      throw new ServiceUnavailableException('bloqueio_indisponivel');
+    }
+    if (bloqueio) {
+      this.logger.warn(`Interfone: ${rotulo} sem cadastro pelo porteiro — ${bloqueio.semelhanca} a uma pessoa bloqueada (${bloqueio.por}).`);
+      const apto = await this.prisma.apartamentos.findFirst({ where: { id: e.idApartamento, id_condominio: e.idCondominio }, select: { apto: true, bloco: true } });
+      await this.auditoria?.registrar({
+        id_condominio: e.idCondominio,
+        usuario_nome: e.porteiro.nome,
+        autor_id: e.porteiro.uid,
+        autor_tipo: 'funcionario_portaria',
+        acao: 'INTERFONE_CADASTRO_RECUSADO',
+        modulo: 'visitantes',
+        entidade_id: e.idChamada,
+        descricao: `Cadastro pela portaria (interfone) recusado: "${nome}" ${bloqueio.semelhanca === 'exato' ? 'está' : 'pode estar'} bloqueado no condomínio (${apto ? rotuloAptoBloco(apto.apto, apto.bloco) : 'unidade'}).`,
+        detalhes: { origem: 'portaria_interfone', id_chamada: e.idChamada, motivo: 'pessoa_bloqueada' },
+      });
+      return { ok: false, motivo: 'pessoa_bloqueada' };
+    }
+
+    // 2. Identidade (a mesma regra do pedido).
+    let { pessoa } = await this.pessoaPeloDocumento(e.idCondominio, e.cpf, nome, rotulo);
+
+    // 3. Foto: só a da chamada aprovada pela conferência do rosto; rosto só com o consentimento.
+    const chamada = await this.prisma.interfone_Chamadas.findFirst({ where: { id: e.idChamada, id_condominio: e.idCondominio }, select: { foto: true } });
+    const fotoAprovada = ehFotoDeRosto(chamada?.foto, this.storage) ? (chamada?.foto ?? null) : null;
+    const comRosto = e.consentimentoRosto === true && !!fotoAprovada;
+    const rostoNaReaproveitada = comRosto && !!pessoa && nomesBatem(pessoa.nome, nome);
+    if (rostoNaReaproveitada && pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
+      const foto = await this.subirFoto(fotoAprovada);
+      if (foto) {
+        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
+        if (w.count === 1) pessoa = { ...pessoa, foto_pessoa: foto };
+      }
+    }
+    const declarante = declarantePortaria(e.porteiro.nome);
+    const ctxConsentimento = { id: e.idChamada, id_condominio: e.idCondominio };
+
+    // 4. Visita aberta e vigente agora da Pessoa na unidade: é ela (nada novo).
+    if (pessoa) {
+      const abertas = await this.prisma.visitas.findMany({
+        where: { id_pessoa: pessoa.id, id_apartamento: e.idApartamento, data_saida: null },
+        orderBy: { id: 'desc' },
+        take: ABERTAS_MAX,
+      });
+      const ctx = contextoVisita(agora);
+      const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
+      if (vigente) {
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        this.logger.log(`Interfone: ${rotulo} — porteiro reaproveitou a visita aberta ${vigente.id}.`);
+        return {
+          ok: true,
+          idVisita: vigente.id,
+          idPessoa: pessoa.id,
+          nomePessoa: pessoa.nome,
+          tipoPessoa: vigente.is_prestador === 1 ? 'prestador' : 'visitante',
+          pin: vigente.codigo_acesso ?? null,
+        };
+      }
+    }
+
+    // 5/6. Visita nova; Pessoa nova com o CPF só se nenhuma Pessoa do condomínio já o tem.
+    const rostoNaVisita = pessoa ? rostoNaReaproveitada : comRosto;
+    if (!pessoa) {
+      const doc = documentoQueIdentifica(e.cpf);
+      const cpf = doc && /^\d{11}$/.test(doc) && cpfValido(doc) ? doc : null;
+      const jaTem = cpf ? await this.prisma.pessoas.findFirst({ where: { id_condominio: e.idCondominio, doc_identificacao: cpf }, select: { id: true } }) : null;
+      pessoa = await this.pessoaNova(e.idCondominio, nome, servico, comRosto ? fotoAprovada : null, jaTem ? null : cpf);
+    }
+    const { inicio, fim } = janelaAteOFimDoDia(agora);
+    const visita: any = await this.visitas.criarVisita(
+      {
+        id_condominio: e.idCondominio,
+        id_apartamento: e.idApartamento,
+        user: null,
+        pessoa: { id_pessoa: pessoa.id, nome: pessoa.nome },
+        is_visitante: servico ? 0 : 1,
+        is_prestador: servico ? 1 : 0,
+        data_hora_inicio: inicio,
+        data_hora_termino: fim,
+        codigo_acesso: await gerarPinUnicoVisita(this.prisma),
+        liberado: 1,
+        dias_semana: diaSemanaBrt(agora),
+        categorias: CATEGORIA_PORTARIA_INTERFONE,
+      } as any,
+    );
+    const pessoaVisita = visita.pessoa ?? pessoa;
+
+    // 7. Consentimento (declarado pelo porteiro) antes do sync.
+    if (rostoNaVisita && pessoaVisita?.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo);
+
+    // 8. Auditoria (nunca o CPF).
+    const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
+    const camposSugeridos = [...(e.assistido?.nome ? ['nome'] : []), ...(e.assistido?.cpf ? ['cpf'] : [])];
+    await this.auditoria?.registrar({
+      id_condominio: e.idCondominio,
+      usuario_nome: e.porteiro.nome,
+      autor_id: e.porteiro.uid,
+      autor_tipo: 'funcionario_portaria',
+      acao: 'CREATE',
+      modulo: 'visitantes',
+      entidade_id: visita.id,
+      descricao: `${servico ? 'Prestador' : 'Visitante'} "${pessoaVisita.nome ?? nome}" cadastrado pela portaria (interfone) para ${unidade} até 23:59 por ${e.porteiro.nome}`,
+      detalhes: {
+        origem: 'portaria_interfone',
+        id_chamada: e.idChamada,
+        id_pessoa: visita.id_pessoa,
+        consentimento_rosto: rostoNaVisita,
+        assistido_pela_ia: camposSugeridos.length > 0,
+        campos_sugeridos: camposSugeridos,
+      },
+    });
+    return {
+      ok: true,
+      idVisita: visita.id,
+      idPessoa: pessoaVisita.id,
+      nomePessoa: pessoaVisita.nome ?? nome,
+      tipoPessoa: servico ? 'prestador' : 'visitante',
+      pin: visita.codigo_acesso ?? null,
+    };
   }
 
   private async cadastrar(idPedido: number): Promise<number | null> {
@@ -344,13 +512,14 @@ export class InterfoneCadastroService {
    * acharia esta Pessoa, com o rosto de quem estava no portão. Ele fica só em Interfone_Pedidos.documento
    * (o morador vê no app) e na auditoria.
    */
-  private async pessoaNova(idCondominio: number, nome: string, servico: boolean, fotoChamada: string | null) {
+  private async pessoaNova(idCondominio: number, nome: string, servico: boolean, fotoChamada: string | null, documento: string | null = null) {
     const foto = await this.subirFoto(fotoChamada);
     return this.prisma.pessoas.create({
       data: {
         id_condominio: idCondominio,
         nome,
-        doc_identificacao: null,
+        // Só o cadastro pelo porteiro passa o CPF (ele conferiu com o visitante); a portaria virtual, nunca.
+        doc_identificacao: documento,
         foto_pessoa: foto,
         tipo_pessoa: servico ? 'prestador' : 'visitante',
       },
@@ -365,9 +534,11 @@ export class InterfoneCadastroService {
   private async consentirESincronizar(
     p: { id: number; id_condominio: number },
     pessoa: { id: number; doc_identificacao?: string | null; tipo_pessoa?: string | null },
+    declarante: string = DECLARANTE_PORTARIA_VIRTUAL,
+    rotulo = `pedido ${p.id}`,
   ): Promise<void> {
     if (!this.consentimentos) {
-      this.logger.warn(`Interfone: pedido ${p.id} sem o serviço de consentimentos — rosto não enviado ao facial.`);
+      this.logger.warn(`Interfone: ${rotulo} sem o serviço de consentimentos — rosto não enviado ao facial.`);
       return;
     }
     try {
@@ -379,10 +550,10 @@ export class InterfoneCadastroService {
         biometria: true,
         maiorIdade: true,
         declaradoPorId: null,
-        declaradoPorNome: DECLARANTE_PORTARIA_VIRTUAL,
+        declaradoPorNome: declarante,
       });
     } catch (e: any) {
-      this.logger.warn(`Interfone: consentimento do pedido ${p.id} não gravado — rosto não enviado ao facial: ${e?.message ?? e}`);
+      this.logger.warn(`Interfone: consentimento (${rotulo}) não gravado — rosto não enviado ao facial: ${e?.message ?? e}`);
       return;
     }
     await this.syncRosto(pessoa.id);
@@ -394,9 +565,18 @@ export class InterfoneCadastroService {
    * ouvir errado — bancada 29/11). Sem documento, ninguém: o nome sozinho não identifica.
    */
   private async pessoaDoPedido(p: { id: number; id_condominio: number; documento: string | null }, nome: string) {
-    const documento = documentoQueIdentifica(p.documento);
+    return this.pessoaPeloDocumento(p.id_condominio, p.documento, nome, `pedido ${p.id}`);
+  }
+
+  /**
+   * A regra de `pessoaDoPedido` para qualquer origem (pedido da IA ou chamada atendida pelo porteiro):
+   * documento + primeiro nome, ou CPF válido de uma única Pessoa + sobrenomes. `rotulo` só vai ao log
+   * (`pedido 7` / `chamada 9`).
+   */
+  private async pessoaPeloDocumento(idCondominio: number, documentoDito: string | null, nome: string, rotulo: string) {
+    const documento = documentoQueIdentifica(documentoDito);
     const comDocumento = documento
-      ? await this.prisma.pessoas.findMany({ where: { id_condominio: p.id_condominio, doc_identificacao: documento }, take: 2 })
+      ? await this.prisma.pessoas.findMany({ where: { id_condominio: idCondominio, doc_identificacao: documento }, take: 2 })
       : [];
     let pessoa: (typeof comDocumento)[number] | null = comDocumento[0] ?? null;
     // Bancada 29/11 (tarde, pedido 7): o CPF certo e os sobrenomes certos, mas o primeiro nome mal
@@ -409,7 +589,7 @@ export class InterfoneCadastroService {
     }
     if (porSobrenomes && pessoa) {
       // Sem nome nem documento no log.
-      this.logger.log(`Interfone: pedido ${p.id} vinculado à Pessoa ${pessoa.id} pelo documento e pelos sobrenomes; o primeiro nome dito era outro.`);
+      this.logger.log(`Interfone: ${rotulo} vinculado à Pessoa ${pessoa.id} pelo documento e pelos sobrenomes; o primeiro nome dito era outro.`);
     }
     return { pessoa, porSobrenomes };
   }

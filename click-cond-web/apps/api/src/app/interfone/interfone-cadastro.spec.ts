@@ -5,7 +5,13 @@ import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
 import { InterfoneIaService } from './interfone-ia.service';
-import { InterfoneCadastroService, CATEGORIA_PORTARIA_VIRTUAL } from './interfone-cadastro.service';
+import {
+  InterfoneCadastroService,
+  CATEGORIA_PORTARIA_VIRTUAL,
+  CATEGORIA_PORTARIA_INTERFONE,
+  declarantePortaria,
+  type EntradaCadastroPortaria,
+} from './interfone-cadastro.service';
 import { criarBancoFalso } from './banco-falso.spec';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 
@@ -1228,5 +1234,239 @@ describe('portaria virtual — bloqueio conferido ANTES de abrir, em todo tipo (
     await expect(m.pedidos.responder(idPedido, 7, 'negar')).resolves.toMatchObject({ estado: 'negado' });
     await m.esperar();
     expect(m.alertas.alertar).not.toHaveBeenCalled();
+  });
+});
+
+describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => {
+  const CPF = '52998224725';
+
+  /** Chamada atendida pelo porteiro (A·106), com a foto aprovada (ou outra). */
+  async function chamadaDoPorteiro(m: M, foto: string | null = FOTO_INTERFONE) {
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: 1,
+        tipo: 'facial_unidade',
+        estado: 'atendida',
+        id_facial: 12,
+        id_apartamento: 100,
+        atendida_por_tipo: 'portaria',
+        atendida_por_id: 5,
+        atendida_por_nome: 'Carlos',
+        foto,
+        created_at: new Date(AGORA - 60_000),
+      },
+    });
+    return c.id as number;
+  }
+
+  function entrada(idChamada: number, o: Partial<EntradaCadastroPortaria> = {}): EntradaCadastroPortaria {
+    return {
+      idChamada,
+      idCondominio: 1,
+      idApartamento: 100,
+      nome: 'mariana costa lima',
+      cpf: CPF,
+      tipo: 'visita',
+      consentimentoRosto: true,
+      porteiro: { uid: 5, nome: 'Carlos' },
+      assistido: { nome: true, cpf: false },
+      ...o,
+    };
+  }
+
+  it('Pessoa nova com o CPF, Visita até 23:59 sem morador, categoria Portaria (interfone), PIN', async () => {
+    const m = montar();
+    const criar = jest.spyOn((m.cadastro as any).visitas, 'criarVisita');
+    const idChamada = await chamadaDoPorteiro(m);
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    const pessoa = m.tabelas['pessoas'][0];
+    const visita = m.tabelas['visitas'][0];
+    expect(pessoa).toMatchObject({ id_condominio: 1, nome: 'Mariana Costa Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE });
+    expect(criar).toHaveBeenCalledWith(expect.objectContaining({ user: null, categorias: 'Portaria (interfone)', liberado: 1 }));
+    expect(visita).toMatchObject({
+      id_pessoa: pessoa.id,
+      id_apartamento: 100,
+      user: null,
+      is_visitante: 1,
+      is_prestador: 0,
+      liberado: 1,
+      data_hora_inicio: new Date(Math.floor(AGORA / 1000) * 1000),
+      data_hora_termino: FIM_DO_DIA,
+      categorias: CATEGORIA_PORTARIA_INTERFONE,
+      codigo_acesso: expect.stringMatching(/^\d{6}$/),
+      dias_semana: 'sex',
+      auth_status: null,
+    });
+    expect(r).toEqual({ ok: true, idVisita: visita.id, idPessoa: pessoa.id, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: visita.codigo_acesso });
+  });
+
+  it('serviço: prestador', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoPorteiro(m);
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { tipo: 'servico' }));
+    expect(r).toMatchObject({ ok: true, tipoPessoa: 'prestador' });
+    expect(m.tabelas['visitas'][0]).toMatchObject({ is_visitante: 0, is_prestador: 1 });
+    expect(m.tabelas['pessoas'][0].tipo_pessoa).toBe('prestador');
+  });
+
+  it('CPF já de outra Pessoa com primeiro nome diferente: Pessoa nova SEM documento', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Joana Silva', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null }] });
+    const idChamada = await chamadaDoPorteiro(m);
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    expect(m.tabelas['pessoas']).toHaveLength(2);
+    const nova = m.tabelas['pessoas'].find((p: any) => p.id !== 50);
+    expect(nova).toMatchObject({ nome: 'Mariana Costa Lima', doc_identificacao: null });
+    expect(r).toMatchObject({ ok: true, idPessoa: nova?.id });
+    expect(m.tabelas['pessoas'].find((p: any) => p.id === 50)).toMatchObject({ nome: 'Joana Silva', doc_identificacao: CPF, foto_pessoa: null });
+  });
+
+  it('CPF + primeiro nome batendo: reaproveita a Pessoa sem reescrever nome', async () => {
+    const m = montar({
+      pessoas: [{ id: 50, id_condominio: 1, nome: 'Mariana C. Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' }],
+    });
+    const idChamada = await chamadaDoPorteiro(m);
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Mariana C. Lima', doc_identificacao: CPF, foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' });
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(m.tabelas['visitas'][0]).toMatchObject({ id_pessoa: 50, user: null });
+    expect(r).toMatchObject({ ok: true, idPessoa: 50, nomePessoa: 'Mariana C. Lima' });
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+  });
+
+  it('visita aberta e vigente na unidade: reaproveita, sem visita nova', async () => {
+    const m = montar({
+      pessoas: [{ id: 50, id_condominio: 1, nome: 'Mariana Costa Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null }],
+      visitas: [
+        {
+          id: 60,
+          id_pessoa: 50,
+          id_condominio: 1,
+          id_apartamento: 100,
+          user: 7,
+          is_visitante: 1,
+          is_prestador: 0,
+          liberado: 1,
+          codigo_acesso: '654321',
+          data_hora_inicio: new Date(AGORA - 3_600_000),
+          data_hora_termino: new Date(AGORA + 3_600_000),
+        },
+      ],
+    });
+    const idChamada = await chamadaDoPorteiro(m);
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321' });
+    // Visita aberta: o rosto de quem está no portão não entra na Pessoa.
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['exato', { nome: 'Mariana Costa Lima', doc_identificacao: null }],
+    ['parecido', { nome: 'Outra Pessoa Qualquer', doc_identificacao: '52998224726' }],
+  ])('bloqueado (%s): nada criado, auditoria INTERFONE_CADASTRO_RECUSADO, { ok: false, motivo: "pessoa_bloqueada" }', async (_s, b) => {
+    const m = montar({ pessoas: [{ id: 90, id_condominio: 1, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 1, ...b }] });
+    const idChamada = await chamadaDoPorteiro(m);
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada))).resolves.toEqual({ ok: false, motivo: 'pessoa_bloqueada' });
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_CADASTRO_RECUSADO',
+        autor_tipo: 'funcionario_portaria',
+        autor_id: 5,
+        detalhes: { origem: 'portaria_interfone', id_chamada: idChamada, motivo: 'pessoa_bloqueada' },
+      }),
+    );
+    expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
+  });
+
+  it('bloqueio sem conferir (findMany rejeita): 503 bloqueio_indisponivel', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoPorteiro(m);
+    m.prisma.pessoas.findMany.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada))).rejects.toMatchObject({ status: 503, message: 'bloqueio_indisponivel' });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(m.tabelas['pessoas']).toHaveLength(0);
+  });
+
+  it('rosto só com consentimento E foto aprovada (interfone/rosto/); declarante é o porteiro', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoPorteiro(m);
+    const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    expect(m.tabelas['consentimentos_Terceiros']).toEqual([
+      expect.objectContaining({
+        id_pessoa: r.idPessoa,
+        doc: CPF,
+        aceito: 1,
+        maior_idade: 1,
+        declarado_por_id: null,
+        declarado_por_nome: 'Porteiro Carlos (o visitante, de viva voz)',
+      }),
+    ]);
+    expect(declarantePortaria('Carlos')).toBe('Porteiro Carlos (o visitante, de viva voz)');
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(r.idPessoa);
+  });
+
+  it.each([
+    ['sem consentimento', FOTO_INTERFONE, false],
+    ['com a foto do começo da chamada', SNAPSHOT_INICIO, true],
+    ['sem foto', null, true],
+  ])('%s: nem registrar nem syncPessoa (só PIN, sem foto)', async (_s, foto, consentimentoRosto) => {
+    const m = montar();
+    const registrar = jest.spyOn(m.consentimentos, 'registrar');
+    const idChamada = await chamadaDoPorteiro(m, foto as string | null);
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { consentimentoRosto: consentimentoRosto as boolean }));
+    expect(r).toMatchObject({ ok: true, pin: expect.stringMatching(/^\d{6}$/) });
+    expect(registrar).not.toHaveBeenCalled();
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBeNull();
+  });
+
+  it('auditoria marca assistido_pela_ia e nunca leva o CPF', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoPorteiro(m);
+    const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { assistido: { nome: false, cpf: true } }));
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'CREATE',
+        modulo: 'visitantes',
+        autor_tipo: 'funcionario_portaria',
+        autor_id: 5,
+        usuario_nome: 'Carlos',
+        entidade_id: r.idVisita,
+        descricao: 'Visitante "Mariana Costa Lima" cadastrado pela portaria (interfone) para Bloco A · Apto 106 até 23:59 por Carlos',
+        detalhes: {
+          origem: 'portaria_interfone',
+          id_chamada: idChamada,
+          id_pessoa: r.idPessoa,
+          consentimento_rosto: true,
+          assistido_pela_ia: true,
+          campos_sugeridos: ['cpf'],
+        },
+      }),
+    );
+    expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
+  });
+
+  it('digitado à mão: assistido_pela_ia false, sem campos sugeridos', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoPorteiro(m);
+    await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { assistido: { nome: false, cpf: false } }));
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ detalhes: expect.objectContaining({ assistido_pela_ia: false, campos_sugeridos: [] }) }));
+  });
+
+  it('pedido da portaria virtual continua igual (pessoaDoPedido delega)', async () => {
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Carlos E. Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: null }] });
+    const { idPedido } = await pedidoDaIa(m, { documento: 'mg 12.345.678' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['visitas'][0]).toMatchObject({ id_pessoa: 50, user: 7, categorias: CATEGORIA_PORTARIA_VIRTUAL });
   });
 });
