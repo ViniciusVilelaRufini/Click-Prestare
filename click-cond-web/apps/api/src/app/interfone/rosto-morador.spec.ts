@@ -204,11 +204,18 @@ describe('tirarFotoPeloMorador (POST interfone/app/chamadas/:id/tirar-foto)', ()
     expect(fotos.tirarFotoAgora).not.toHaveBeenCalled();
   });
 
-  it('fora do escopo do cadastro (sem IA no condomínio, IA na chamada, não é facial_unidade) ou sem o serviço de foto: indisponivel', async () => {
+  it('chamada que passou pela IA (facial_portaria + ia_iniciada_em) tira a foto como a direta', async () => {
+    const fotos = fotosFalsas();
+    const m = montar({ fotos, chamada: { tipo: 'facial_portaria', ia_iniciada_em: new Date(AGORA - 30_000) } });
+    const r = await m.acoes.tirarFotoPeloMorador(70, MORADOR);
+    expect(r).not.toEqual({ ok: false, motivo: 'indisponivel' });
+    expect(fotos.tirarFotoAgora).toHaveBeenCalled();
+  });
+
+  it('fora do escopo do cadastro (sem IA no condomínio, não é chamada de facial) ou sem o serviço de foto: indisponivel', async () => {
     const fotos = fotosFalsas();
     const casos = [
       montar({ fotos, semIa: true }),
-      montar({ fotos, chamada: { ia_iniciada_em: new Date(AGORA - 30_000) } }),
       montar({ fotos, chamada: { tipo: 'unidade_portaria' } }),
       montar(),
     ];

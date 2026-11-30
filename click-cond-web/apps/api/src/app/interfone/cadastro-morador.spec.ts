@@ -280,11 +280,17 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     expect(outro.tabelas['visitas']).toHaveLength(0);
   });
 
-  it('fora do escopo (condomínio sem IA, IA na chamada): cadastro_indisponivel', async () => {
-    for (const m of [montar({ semIa: true }), montar({ chamada: { ia_iniciada_em: new Date(AGORA - 50_000) } })]) {
+  it('fora do escopo (condomínio sem IA, ligação portaria_unidade): cadastro_indisponivel', async () => {
+    for (const m of [montar({ semIa: true }), montar({ chamada: { tipo: 'portaria_unidade' } })]) {
       await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toEqual({ ok: false, aberto: false, motivo: 'cadastro_indisponivel' });
       expect(m.tabelas['visitas']).toHaveLength(0);
     }
+  });
+
+  it('chamada que passou pela IA (morador chamado por chamar_morador, facial_portaria): cadastra e abre como na chamada direta', async () => {
+    const m = montar({ chamada: { tipo: 'facial_portaria', ia_iniciada_em: new Date(AGORA - 50_000) } });
+    const r = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(r.motivo).not.toBe('cadastro_indisponivel');
   });
 
   it('sem vínculo com a unidade: 403', async () => {

@@ -378,6 +378,11 @@ function moduloDesligado(): ForbiddenException {
  * exige chamada `atendida`, quem pede = quem atendeu, e abre o facial DA
  * chamada (o pedido não escolhe portão).
  */
+/** Facial atendido pelo morador: direto na unidade, ou chamado pela IA (facial_portaria com ia_iniciada_em). */
+function ehFacialDoMorador(c: { tipo: string; ia_iniciada_em?: Date | null }): boolean {
+  return c.tipo === 'facial_unidade' || (c.tipo === 'facial_portaria' && !!c.ia_iniciada_em);
+}
+
 @Injectable()
 export class InterfoneAcoesService {
   private readonly logger = new Logger(InterfoneAcoesService.name);
@@ -704,7 +709,7 @@ export class InterfoneAcoesService {
     // ainda faltar é tirada uma vez abaixo, sem disputar a câmera com a caça).
     this.pararCacaDoRosto(c.id);
     const entrega = corpo.tipo === 'entrega';
-    if (c.tipo !== 'facial_unidade' || c.ia_iniciada_em || !iaAtende(c) || !temPortao(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
+    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortao(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
       return falha('cadastro_indisponivel');
     }
     const nome = nomeProprio(typeof corpo.nome === 'string' ? corpo.nome : '');
@@ -844,7 +849,7 @@ export class InterfoneAcoesService {
     await this.assertModulo(c.id_condominio);
     if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
-    if (c.tipo !== 'facial_unidade' || c.ia_iniciada_em || !iaAtende(c) || !temPortao(c) || !this.fotos) return { ok: false, motivo: 'indisponivel' };
+    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortao(c) || !this.fotos) return { ok: false, motivo: 'indisponivel' };
     const r = await this.fotos.tirarFotoAgora(c.id);
     return r.ok ? { ok: true } : { ok: false, motivo: r.motivo };
   }
