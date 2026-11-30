@@ -137,6 +137,24 @@ describe('InterfoneFotoService.tickFotosSemVisita — colunas tipadas do evento'
     await expect(m.svc.tickFotosSemVisita()).resolves.toBe(1);
     expect(m.tabelas['interfone_Chamadas'].map((c: any) => c.foto)).toEqual(['https://b/interfone/a.jpg', null]);
   });
+
+  it('falha_acionamento com id_chamada NÃO protege a foto (o portão não abriu)', async () => {
+    const m = montar({
+      interfone_Chamadas: [chamada(1, 30 * HORA, 'https://b/interfone/a.jpg')],
+      acessos_Facial: [ev(1, { origem: 'interfone_direto', evento: 'falha_acionamento', id_chamada: 1, face_id: 'interfone' })],
+    });
+    await expect(m.svc.tickFotosSemVisita()).resolves.toBe(1);
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBeNull();
+  });
+
+  it('linha regravada após P2003 (origem presente, sem id_chamada) mantém a foto pelo marcador', async () => {
+    const m = montar({
+      interfone_Chamadas: [chamada(1, 30 * HORA, 'https://b/interfone/a.jpg'), chamada(2, 30 * HORA, 'https://b/interfone/b.jpg')],
+      acessos_Facial: [ev(1, { origem: 'portaria_interfone', id_chamada: null, face_id: 'interfone:portaria:1' })],
+    });
+    await expect(m.svc.tickFotosSemVisita()).resolves.toBe(1);
+    expect(m.tabelas['interfone_Chamadas'].map((c: any) => c.foto)).toEqual(['https://b/interfone/a.jpg', null]);
+  });
 });
 
 describe('InterfoneFotoService.tickTranscricao (30 dias)', () => {

@@ -414,11 +414,12 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       const aberturas = await this.prisma.acessos_Facial.findMany({
         where: {
           OR: [
-            { id_chamada: { in: ids } },
-            { id_pedido: { in: pedidos.map((p: any) => Number(p.id)) } },
-            // Linha antiga (sem coluna tipada): o marcador no face_id.
+            // Falha de acionamento não abriu o portão: não protege a foto (retenção LGPD).
+            { id_chamada: { in: ids }, evento: { not: 'falha_acionamento' } },
+            { id_pedido: { in: pedidos.map((p: any) => Number(p.id)) }, evento: { not: 'falha_acionamento' } },
+            // Linha antiga OU regravada após P2003 (perde id_chamada/id_pedido, mantém a origem): o
+            // marcador no face_id, sem exigir origem NULL.
             {
-              origem: null,
               face_id: {
                 in: [
                   ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
