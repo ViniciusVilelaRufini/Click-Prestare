@@ -685,7 +685,17 @@ export class DashboardService {
         ),
       );
 
-      const [moradoresInfo, visitanteById, funcionariosInfo, pedidosInfo] = await Promise.all([
+      // Abertura pelo cadastro do porteiro (face_id `interfone:portaria:<idChamada>`): quem atendeu.
+      const idsChamadaPortaria = Array.from(
+        new Set(
+          ultAcessosFacial
+            .map((a) => origemDoAcesso((a as any).face_id))
+            .flatMap((o) => (o?.tipo === 'portaria_interfone' ? [o.idChamada] : [])),
+        ),
+      );
+      type ChamadaPortaria = { id: number; atendida_por_nome: string | null; porta_aberta_por_nome: string | null };
+
+      const [moradoresInfo, visitanteById, funcionariosInfo, pedidosInfo, chamadasPortariaInfo] = await Promise.all([
         idsMorador.length > 0
           ? this.prisma.moradores.findMany({
               where: { id: { in: idsMorador } },
@@ -739,7 +749,20 @@ export class DashboardService {
               }),
             ).catch(() => [] as Array<{ id: number; respondido_por_nome: string | null; origem: string }>)
           : Promise.resolve([] as Array<{ id: number; respondido_por_nome: string | null; origem: string }>),
+        idsChamadaPortaria.length > 0 && (this.prisma as any).interfone_Chamadas
+          ? Promise.resolve(
+              (this.prisma as any).interfone_Chamadas.findMany({
+                where: { id: { in: idsChamadaPortaria }, id_condominio: idCondominio },
+                select: { id: true, atendida_por_nome: true, porta_aberta_por_nome: true },
+              }),
+            ).catch(() => [] as ChamadaPortaria[])
+          : Promise.resolve([] as ChamadaPortaria[]),
       ]);
+      const porteiroDaChamada = new Map<number, string>();
+      for (const ch of chamadasPortariaInfo as ChamadaPortaria[]) {
+        const nome = (ch.atendida_por_nome ?? '').trim() || (ch.porta_aberta_por_nome ?? '').trim();
+        if (nome) porteiroDaChamada.set(ch.id, nome);
+      }
 
       const moradorById = new Map(moradoresInfo.map((m) => [m.id, m]));
       const pedidoById = new Map<number, { id: number; respondido_por_nome: string | null; origem: string }>(
@@ -765,6 +788,9 @@ export class DashboardService {
         const pedido = origem?.tipo === 'pedido_interfone' ? pedidoById.get(origem.idPedido) ?? null : null;
         // "Liberado por" o morador só quando o portão abriu (revisão I1).
         const autorDoPedido = pedido && !naoAbriu(a.evento) ? autorizadoPorDoPedido(pedido) : null;
+        // Cadastro e abertura pelo porteiro: "Liberado por" o porteiro, só quando o portão abriu.
+        const porteiro =
+          origem?.tipo === 'portaria_interfone' && !naoAbriu(a.evento) ? porteiroDaChamada.get(origem.idChamada) ?? null : null;
         const abriu = a.evento === 'acionado_auto' || a.evento === 'acionado_manual';
 
         let foto: string | undefined;
@@ -830,6 +856,10 @@ export class DashboardService {
                 ? a.tipo_pessoa === 'entregador'
                   ? `${a.nome_pessoa} — entrega liberada · ${autorDoPedido ?? 'pelo morador'}`
                   : `${a.nome_pessoa} entrou — ${autorDoPedido ?? 'liberado pelo morador'}`
+                : origem?.tipo === 'portaria_interfone' && a.evento === 'acionado_auto'
+                  ? a.tipo_pessoa === 'entregador'
+                    ? `${a.nome_pessoa} — entrega liberada · pela portaria${porteiro ? ` (${porteiro})` : ''}`
+                    : `${a.nome_pessoa} entrou — liberado pela portaria${porteiro ? ` (${porteiro})` : ''}`
                 : origem?.tipo === 'interfone' && a.evento === 'acionado_auto'
                   ? `${a.nome_pessoa} — portão aberto pelo interfone`
                   : `${a.nome_pessoa} ${acao} pelo ${dispLabel}${confiancaPct}`,
@@ -847,7 +877,7 @@ export class DashboardService {
             status: statusDoEvento(a.evento, dispLabel, origem, a.tipo_pessoa),
             dataEntrada: a.evento === 'entrada' || abriu ? a.timestamp.toISOString() : undefined,
             dataSaida: a.evento === 'saida' ? a.timestamp.toISOString() : undefined,
-            autorizadoPor: autorDoPedido ?? terminalNome,
+            autorizadoPor: autorDoPedido ?? porteiro ?? terminalNome,
             descricao: a.confianca != null
               ? `Reconhecido com ${Math.round(a.confianca * 100)}% de confiança`
               : undefined,
@@ -856,7 +886,7 @@ export class DashboardService {
             metodoLabel: dispMetodoLabel,
             // Subtítulo do card: "Reconhecido pelo terminal facial" / "Lido pelo leitor de tag RFID" /
             // "Liberado pela portaria virtual · o morador autorizou" etc.
-            reconhecimentoLabel: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, pedido),
+            reconhecimentoLabel: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, pedido, porteiro),
             tipoDispositivo: a.tipo_dispositivo || 'facial',
             confianca: a.confianca ?? undefined,
             terminalNome,

@@ -47,7 +47,7 @@ export function statusDoEvento(evento: string, dispLabel: string, origem: Origem
     case 'entrada': return `Entrada via ${dispLabel}`;
     case 'saida': return `Saída via ${dispLabel}`;
     case 'acionado_auto':
-      if (origem?.tipo !== 'pedido_interfone') return 'Portão aberto';
+      if (origem?.tipo !== 'pedido_interfone' && origem?.tipo !== 'portaria_interfone') return 'Portão aberto';
       return tipoPessoa === 'entregador' ? 'Entrega liberada' : 'Entrada liberada';
     case 'acionado_manual': return 'Acionado manualmente';
     // Revisão I1: o relé da abertura interna não respondeu (não é um acesso negado pela regra).
@@ -70,9 +70,16 @@ export function reconhecimentoDoEvento(
   tipoDispositivo: string | null | undefined,
   origem: OrigemAcesso | null,
   pedido: { origem?: string | null } | null,
+  /** Abertura pelo cadastro do porteiro: quem atendeu a chamada. */
+  porteiro?: string | null,
 ): string {
   const falhou = naoAbriu(evento);
   switch (origem?.tipo) {
+    case 'portaria_interfone': {
+      if (falhou) return 'Falha ao abrir pela portaria';
+      const nome = (porteiro ?? '').trim();
+      return nome ? `Liberado pela portaria — ${nome}` : 'Liberado pela portaria';
+    }
     case 'pedido_interfone': {
       const canal = pedido?.origem === 'central' ? 'central' : 'portaria virtual';
       return falhou ? `Falha ao abrir pela ${canal}` : `Liberado pela ${canal} · o morador autorizou`;

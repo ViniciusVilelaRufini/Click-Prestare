@@ -14,7 +14,7 @@ import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditori
 import { StorageService } from '../common/storage/storage.service';
 import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { marcaPedidoInterfone } from '../common/origem-acesso.util';
+import { marcaPedidoInterfone, marcaPortariaInterfone } from '../common/origem-acesso.util';
 import { InterfoneService, moradorChamadoPelaIa, unidadeDaChamada, visaoDoApp } from './interfone.service';
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
@@ -118,9 +118,24 @@ export type RespostaCadastroPortaria =
       motivo: 'pessoa_bloqueada' | 'chamada_nao_atendida' | 'atendida_por_outro' | 'chamada_expirada' | 'sem_portao' | 'unidade_obrigatoria';
     };
 
-/** Nome no evento da abertura pelo cadastro do porteiro: "<visitante> (liberado por <porteiro>)". */
-function nomeLiberadoPor(nome: string, porteiro: string): string {
-  return `${nome} (liberado por ${(porteiro || '').trim() || 'Portaria'})`.slice(0, NOME_EVENTO_MAX);
+/**
+ * Evento da abertura pelo cadastro do porteiro (bancada 30/11, chamada 64: saía "<visitante>
+ * (liberado por <porteiro>)" como "portão aberto pelo interfone", sem a entrada do visitante): o nome
+ * do visitante (ou da entrega) só, com a marca `interfone:portaria:<idChamada>` para o dashboard
+ * mostrar a entrada e o porteiro que liberou.
+ */
+export function contextoAberturaDaPortaria(
+  idChamada: number,
+  p: { tipoPessoa: string; idPessoa: number | null; nome: string },
+): ContextoAbertura {
+  const padrao = p.tipoPessoa === 'entregador' ? 'Entregador' : 'Visitante';
+  return {
+    origem: 'interfone',
+    tipoPessoa: p.tipoPessoa,
+    idPessoa: p.idPessoa,
+    nomePessoa: ((p.nome ?? '').trim() || padrao).slice(0, NOME_EVENTO_MAX),
+    credencial: marcaPortariaInterfone(idChamada),
+  };
 }
 
 /**
@@ -340,14 +355,16 @@ export class InterfoneAcoesService {
    * qualquer consulta) e gravado na auditoria; morador e porteiro não mandam.
    */
   /**
-   * `ctx`: o evento de acesso usa ele (o porteiro abrindo pelo cadastro: o visitante "liberado por");
-   * sem ele, o nome da unidade.
+   * `ctx`: o evento de acesso usa ele (o porteiro abrindo pelo cadastro: o visitante, com a marca da
+   * portaria); sem ele, o nome da unidade. `unidade`: a unidade do cadastro (facial_portaria não tem
+   * unidade na chamada) para a auditoria.
    */
   async abrir(
     id: number,
     quem: Quem,
     motivo?: MotivoAberturaPedido | null,
     ctx?: ContextoAbertura,
+    unidadeDoCadastro?: string,
   ): Promise<{ ok: boolean; motivo?: string }> {
     const motivoCentral = quem.papel === 'central' ? validarMotivoAbertura(motivo) : null;
     // O módulo é reconferido a cada abertura, antes de acionar o portão: desligado
@@ -374,9 +391,13 @@ export class InterfoneAcoesService {
       for (const [k, v] of this.aberturas) if (agoraMs - v.ultima > ABRIR_JANELA_MS) this.aberturas.delete(k);
     }
 
-    const unidade = unidadeDaChamada(c);
+    const unidade = unidadeDoCadastro || unidadeDaChamada(c);
+    // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
+    const descricao = ctx
+      ? `Portão "${c.facial.nome}" aberto pelo interfone pela portaria — ${ctx.nomePessoa} (${unidade || 'sem unidade'})`
+      : `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`;
     const aberto = await this.abrirPortaoDaChamada(c, unidade, quem, {
-      descricao: `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`,
+      descricao,
       detalhes: motivoCentral ? { motivo: motivoCentral } : {},
     }, ctx);
     return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
@@ -406,12 +427,17 @@ export class InterfoneAcoesService {
     }
 
     let idApartamento: number | null;
+    let unidade = unidadeDaChamada(c);
     if (c.tipo === 'facial_unidade') idApartamento = c.id_apartamento ?? null;
     else {
       const apto = corpo.id_apartamento
-        ? await this.prisma.apartamentos.findFirst({ where: { id: corpo.id_apartamento, id_condominio: c.id_condominio }, select: { id: true } })
+        ? await this.prisma.apartamentos.findFirst({
+            where: { id: corpo.id_apartamento, id_condominio: c.id_condominio },
+            select: { id: true, apto: true, bloco: true },
+          })
         : null;
       idApartamento = apto?.id ?? null;
+      if (apto) unidade = rotuloAptoBloco(apto.apto, apto.bloco);
     }
     if (!idApartamento) return { ok: false, motivo: 'unidade_obrigatoria' };
 
@@ -419,7 +445,7 @@ export class InterfoneAcoesService {
     if (this.cadastrando.has(c.id)) throw conflito('cadastro_em_andamento', 'O cadastro desta chamada já está em andamento.');
     this.cadastrando.add(c.id);
     try {
-      const r = await this.cadastrarNaChamadaComTrava(c, idApartamento, quem, corpo);
+      const r = await this.cadastrarNaChamadaComTrava(c, idApartamento, unidade, quem, corpo);
       if (r.ok) this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
       return r;
     } finally {
@@ -430,17 +456,19 @@ export class InterfoneAcoesService {
   private async cadastrarNaChamadaComTrava(
     c: ChamadaComPortao,
     idApartamento: number,
+    unidade: string,
     quem: QuemPortaria,
     corpo: CadastroPortariaCorpo,
   ): Promise<RespostaCadastroPortaria> {
     if (corpo.tipo === 'entrega') {
       if (!corpo.abrir) return { ok: true, id_visita: null, pin: null, aberto: null };
-      const ab = await this.abrir(c.id, quem, null, {
-        origem: 'interfone',
-        tipoPessoa: 'entregador',
-        idPessoa: null,
-        nomePessoa: nomeLiberadoPor(corpo.nome, quem.nome),
-      });
+      const ab = await this.abrir(
+        c.id,
+        quem,
+        null,
+        contextoAberturaDaPortaria(c.id, { tipoPessoa: 'entregador', idPessoa: null, nome: corpo.nome }),
+        unidade,
+      );
       return ab.ok
         ? { ok: true, id_visita: null, pin: null, aberto: true }
         : { ok: true, id_visita: null, pin: null, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
@@ -461,12 +489,13 @@ export class InterfoneAcoesService {
     if (!r.ok) return { ok: false, motivo: r.motivo };
     if (!corpo.abrir) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: null };
 
-    const ab = await this.abrir(c.id, quem, null, {
-      origem: 'interfone',
-      tipoPessoa: r.tipoPessoa,
-      idPessoa: r.idPessoa,
-      nomePessoa: nomeLiberadoPor(r.nomePessoa, quem.nome),
-    });
+    const ab = await this.abrir(
+      c.id,
+      quem,
+      null,
+      contextoAberturaDaPortaria(c.id, { tipoPessoa: r.tipoPessoa, idPessoa: r.idPessoa, nome: r.nomePessoa }),
+      unidade,
+    );
     if (!ab.ok) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
     // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
     await this.prisma.visitas

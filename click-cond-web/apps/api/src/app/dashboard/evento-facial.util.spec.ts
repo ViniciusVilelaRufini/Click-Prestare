@@ -1,4 +1,4 @@
-import { marcaPedidoInterfone, origemDoAcesso } from '../common/origem-acesso.util';
+import { marcaPedidoInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
 import { autorizadoPorDoPedido, reconhecimentoDoEvento, statusDoEvento } from './evento-facial.util';
 
 /**
@@ -87,5 +87,33 @@ describe('autorizadoPorDoPedido', () => {
     expect(autorizadoPorDoPedido({ respondido_por_nome: 'Vinicius Família', origem: 'ia' })).toBe('Vinicius Família (morador) pela portaria virtual');
     expect(autorizadoPorDoPedido({ respondido_por_nome: ' Ana ', origem: 'central' })).toBe('Ana (morador) pela central');
     expect(autorizadoPorDoPedido({ respondido_por_nome: null, origem: 'ia' })).toBe('Morador pela portaria virtual');
+  });
+});
+
+/**
+ * Bancada 30/11 (chamada 64): o porteiro cadastrou e abriu pelo interfone; o evento saía como
+ * "Vinicius (liberado por João) — portão aberto pelo interfone", status "Portão aberto" e "Liberado
+ * por: facial principal", sem a entrada do visitante.
+ */
+describe('abertura pelo cadastro do porteiro (interfone:portaria:<idChamada>)', () => {
+  const o = { tipo: 'portaria_interfone' as const, idChamada: 64 };
+
+  it('origemDoAcesso reconhece a marca; marca malformada cai no interfone', () => {
+    expect(marcaPortariaInterfone(64)).toBe('interfone:portaria:64');
+    expect(origemDoAcesso('interfone:portaria:64')).toEqual(o);
+    expect(origemDoAcesso('interfone:portaria:x')).toEqual({ tipo: 'interfone' });
+    expect(origemDoAcesso('interfone:portaria:0')).toEqual({ tipo: 'interfone' });
+  });
+
+  it('status: "Entrada liberada" (entrega: "Entrega liberada"); falha: "Falha ao abrir o portão"', () => {
+    expect(statusDoEvento('acionado_auto', 'terminal facial', o, 'visitante')).toBe('Entrada liberada');
+    expect(statusDoEvento('acionado_auto', 'terminal facial', o, 'entregador')).toBe('Entrega liberada');
+    expect(statusDoEvento('falha_acionamento', 'terminal facial', o, 'visitante')).toBe('Falha ao abrir o portão');
+  });
+
+  it('subtítulo: "Liberado pela portaria — <porteiro>"; sem o nome, só a portaria; falha nunca diz liberado', () => {
+    expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null, 'João Junior')).toBe('Liberado pela portaria — João Junior');
+    expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null)).toBe('Liberado pela portaria');
+    expect(reconhecimentoDoEvento('falha_acionamento', 'facial', o, null, 'João Junior')).toBe('Falha ao abrir pela portaria');
   });
 });

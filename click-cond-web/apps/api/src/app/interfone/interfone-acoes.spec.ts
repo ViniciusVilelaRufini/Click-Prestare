@@ -1171,7 +1171,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     return id;
   }
 
-  it('cadastrar e abrir: cadastra, abre com o nome da Pessoa e "liberado por", marca a entrada e para a escuta', async () => {
+  it('cadastrar e abrir: cadastra, abre com o nome da Pessoa e a marca da portaria, marca a entrada e para a escuta', async () => {
     const m = montarCadastro();
     await m.prisma.visitas.create({ data: { id: 70, id_condominio: 1, id_apartamento: 100, data_entrada: null } });
     const id = await atendidaPeloPorteiro(m);
@@ -1191,8 +1191,13 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       origem: 'interfone',
       tipoPessoa: 'visitante',
       idPessoa: 5,
-      nomePessoa: 'Érica (liberado por Carlos)',
+      nomePessoa: 'Érica',
+      credencial: `interfone:portaria:${id}`,
     });
+    // Bancada 30/11 (chamada 64): a auditoria diz quem entrou e para qual unidade (não "sem unidade").
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'INTERFONE_ABRIR', descricao: 'Portão "Portão social" aberto pelo interfone pela portaria — Érica (Bloco A · Apto 106)' }),
+    );
     expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toEqual(new Date(AGORA));
     await m.esperar();
     expect(m.voz.pararEscuta).toHaveBeenCalledWith(id);
@@ -1292,6 +1297,10 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     expect(m.cadastro.cadastrarPelaPortaria).not.toHaveBeenCalled();
     await expect(m.acoes.cadastrarNaChamada(c.id, CARLOS, { ...CORPO, id_apartamento: 200 })).resolves.toMatchObject({ ok: true });
     expect(m.cadastro.cadastrarPelaPortaria).toHaveBeenCalledWith(expect.objectContaining({ idApartamento: 200 }));
+    // facial_portaria: a unidade escolhida pelo porteiro vai para a auditoria da abertura.
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'INTERFONE_ABRIR', descricao: 'Portão "Portão social" aberto pelo interfone pela portaria — Érica (Bloco A · Apto 201)' }),
+    );
   });
 
   it('facial_unidade ignora o id_apartamento do corpo e usa o da chamada', async () => {
@@ -1315,7 +1324,8 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       origem: 'interfone',
       tipoPessoa: 'entregador',
       idPessoa: null,
-      nomePessoa: 'João iFood (liberado por Carlos)',
+      nomePessoa: 'João iFood',
+      credencial: `interfone:portaria:${id}`,
     });
     m.acoes.agora = () => AGORA + 6_000;
     await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, tipo: 'entrega', abrir: false })).resolves.toEqual({

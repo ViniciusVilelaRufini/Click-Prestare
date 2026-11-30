@@ -5,12 +5,16 @@
  * - `interfone:pedido:<id>`: portão aberto porque o morador autorizou o pedido <id> do interfone
  *   (Interfone_Pedidos). O dashboard busca o pedido para mostrar quem autorizou; o cadastro da
  *   visita (InterfoneCadastroService) completa o `id_pessoa` do evento depois.
+ * - `interfone:portaria:<idChamada>`: o porteiro que atendeu a chamada <idChamada> cadastrou o
+ *   visitante (ou a entrega) e abriu ("Cadastrar e abrir portão"). O dashboard busca a chamada para
+ *   mostrar o porteiro que liberou (bancada 30/11, chamada 64).
  * - `interfone`: aberto pela chamada do interfone sem pedido (porteiro ou central abrindo direto).
  * - `credencial_qr` / `cred:<id>`: QR Code dinâmico ou PIN.
  * - `delivery_portao` / `delivery:<id>`: passe do entregador.
  */
 export type OrigemAcesso =
   | { tipo: 'pedido_interfone'; idPedido: number }
+  | { tipo: 'portaria_interfone'; idChamada: number }
   | { tipo: 'interfone' }
   | { tipo: 'credencial' }
   | { tipo: 'delivery' };
@@ -22,6 +26,13 @@ export function marcaPedidoInterfone(idPedido: number): string {
   return `${PREFIXO_PEDIDO}${idPedido}`;
 }
 
+const PREFIXO_PORTARIA = 'interfone:portaria:';
+
+/** `face_id` da abertura pelo cadastro do porteiro na chamada do interfone. */
+export function marcaPortariaInterfone(idChamada: number): string {
+  return `${PREFIXO_PORTARIA}${idChamada}`;
+}
+
 /** A origem pelo `face_id` do evento; null = reconhecimento/leitura de verdade (ou desconhecida). */
 export function origemDoAcesso(faceId: string | null | undefined): OrigemAcesso | null {
   const f = typeof faceId === 'string' ? faceId.trim() : '';
@@ -29,6 +40,10 @@ export function origemDoAcesso(faceId: string | null | undefined): OrigemAcesso 
   if (f.startsWith(PREFIXO_PEDIDO)) {
     const id = Number(f.slice(PREFIXO_PEDIDO.length));
     return Number.isInteger(id) && id > 0 ? { tipo: 'pedido_interfone', idPedido: id } : { tipo: 'interfone' };
+  }
+  if (f.startsWith(PREFIXO_PORTARIA)) {
+    const id = Number(f.slice(PREFIXO_PORTARIA.length));
+    return Number.isInteger(id) && id > 0 ? { tipo: 'portaria_interfone', idChamada: id } : { tipo: 'interfone' };
   }
   if (f === 'interfone') return { tipo: 'interfone' };
   if (f === 'credencial_qr' || f.startsWith('cred:')) return { tipo: 'credencial' };

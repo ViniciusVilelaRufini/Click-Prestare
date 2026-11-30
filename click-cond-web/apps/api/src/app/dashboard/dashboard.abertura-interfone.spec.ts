@@ -15,7 +15,7 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
 
   const QUANDO = new Date('2026-11-29T12:36:10Z');
 
-  function build(acessos: any[], o: { visitas?: any[]; pessoas?: any[]; pedidos?: any[] | null } = {}) {
+  function build(acessos: any[], o: { visitas?: any[]; pessoas?: any[]; pedidos?: any[] | null; chamadas?: any[] } = {}) {
     const prisma: any = {
       isConnected: true,
       visitantes: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
@@ -36,6 +36,11 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
     };
     if (o.pedidos !== null) {
       prisma.interfone_Pedidos = { findMany: jest.fn(async ({ where }: any) => (o.pedidos ?? []).filter((p) => where.id.in.includes(p.id))) };
+    }
+    if (o.chamadas) {
+      prisma.interfone_Chamadas = {
+        findMany: jest.fn(async ({ where }: any) => o.chamadas!.filter((c) => where.id.in.includes(c.id) && c.id_condominio === where.id_condominio)),
+      };
     }
     return { svc: new DashboardService(prisma), prisma };
   }
@@ -162,5 +167,47 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
     expect(card.detalhes.status).toBe('Entrega liberada');
     expect(card.descricao).toBe('José · iFood — entrega liberada · Vinicius Família (morador) pela portaria virtual');
     expect(card.descricao).not.toMatch(/entrou/);
+  });
+
+  it('bancada 30/11 (chamada 64): cadastro e abertura pelo porteiro → entrada do visitante, "Liberado por" = o porteiro', async () => {
+    const { svc, prisma } = build(
+      [evento({ face_id: 'interfone:portaria:64', nome_pessoa: 'Vinicius Vilela Rufini', id_pessoa: 2000002 })],
+      {
+        chamadas: [{ id: 64, id_condominio: 1, atendida_por_nome: 'João Junior porteiro', porta_aberta_por_nome: 'João Junior porteiro' }],
+        pessoas: [{ id: 2000002, foto_pessoa: 'https://b/foto.jpg', doc_identificacao: null, tipo_pessoa: 'visitante' }],
+      },
+    );
+    const card = (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
+    expect(card.direcao).toBe('entrada');
+    expect(card.descricao).toBe('Vinicius Vilela Rufini entrou — liberado pela portaria (João Junior porteiro)');
+    expect(card.detalhes).toMatchObject({
+      nome: 'Vinicius Vilela Rufini',
+      tipoPessoa: 'visitante',
+      status: 'Entrada liberada',
+      reconhecimentoLabel: 'Liberado pela portaria — João Junior porteiro',
+      autorizadoPor: 'João Junior porteiro',
+      dataEntrada: QUANDO.toISOString(),
+    });
+    expect(prisma.interfone_Chamadas.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [64] }, id_condominio: 1 } }));
+  });
+
+  it('cadastro pelo porteiro com a chamada de outro condomínio (ou apagada): entrada liberada, "Liberado por" = o terminal', async () => {
+    const { svc } = build([evento({ face_id: 'interfone:portaria:64', nome_pessoa: 'Vinicius' })], {
+      chamadas: [{ id: 64, id_condominio: 2, atendida_por_nome: 'Outro', porta_aberta_por_nome: 'Outro' }],
+    });
+    const card = (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
+    expect(card.detalhes.status).toBe('Entrada liberada');
+    expect(card.detalhes.reconhecimentoLabel).toBe('Liberado pela portaria');
+    expect(card.detalhes.autorizadoPor).toBe('facial principal');
+    expect(card.descricao).toBe('Vinicius entrou — liberado pela portaria');
+  });
+
+  it('entrega liberada pelo porteiro: "Entrega liberada", sem "entrou"', async () => {
+    const { svc } = build([evento({ face_id: 'interfone:portaria:64', tipo_pessoa: 'entregador', nome_pessoa: 'João iFood' })], {
+      chamadas: [{ id: 64, id_condominio: 1, atendida_por_nome: 'Carlos', porta_aberta_por_nome: 'Carlos' }],
+    });
+    const card = (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
+    expect(card.detalhes.status).toBe('Entrega liberada');
+    expect(card.descricao).toBe('João iFood — entrega liberada · pela portaria (Carlos)');
   });
 });
