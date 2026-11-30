@@ -405,6 +405,8 @@ export const JANELA_MESMA_PASSAGEM_MS = 120 * 1000;
 /** Visita aberta do visitante/prestador lida no webhook (ver `estadoDoVisitante`). */
 interface EstadoVisitante {
   idPessoa: number;
+  /** Id da Visita aberta (Visitantes no legado): é o que a passagem do facial grava. */
+  idRegistro: number | null;
   dentro: boolean;
   entrada: Date | null;
 }
@@ -2701,6 +2703,7 @@ export class FacialService {
       });
       return {
         idPessoa,
+        idRegistro: aberta?.id ?? null,
         dentro: !!aberta,
         entrada: aberta?.data_entrada ? new Date(aberta.data_entrada) : null,
       };
@@ -2713,9 +2716,37 @@ export class FacialService {
     const dentro = !!vAtual.data_entrada && !vAtual.data_saida;
     return {
       idPessoa,
+      idRegistro: idPessoa,
       dentro,
       entrada: dentro && vAtual.data_entrada ? new Date(vAtual.data_entrada) : null,
     };
+  }
+
+  /**
+   * A entrada da visita aberta foi uma passagem no facial/leitor (há evento
+   * 'entrada' em Acessos_Facial a ±5 s da data_entrada)? A passagem grava o id
+   * da Visita (ou de Visitantes, no legado); o id da Pessoa entra por garantia.
+   */
+  private async entradaVeioDePassagemNoLeitor(
+    idCondominio: number,
+    estado: EstadoVisitante,
+  ): Promise<boolean> {
+    if (!estado.entrada) return false;
+    const ids = Array.from(
+      new Set([estado.idPessoa, estado.idRegistro].filter((x): x is number => x != null)),
+    );
+    const ms = estado.entrada.getTime();
+    const passagem = await this.prisma.acessos_Facial.findFirst({
+      where: {
+        id_condominio: idCondominio,
+        tipo_pessoa: { in: ['visitante', 'prestador'] },
+        evento: 'entrada',
+        id_pessoa: { in: ids },
+        timestamp: { gte: new Date(ms - 5000), lte: new Date(ms + 5000) },
+      },
+      select: { id: true },
+    });
+    return !!passagem;
   }
 
   private async registrarEvento(
@@ -7068,12 +7099,19 @@ export class FacialService {
     }
 
     // Mesma passagem (varredura 30/11, item 3): o facial reconheceu o
-    // visitante até 2 min depois da entrada já registrada na visita aberta —
-    // a portaria/interfone abriu e ele passou pelo terminal, ou a rajada de
-    // reconhecimento da mesma aproximação. Não é saída (terminal `auto`) nem
-    // outra entrada: o registro é ignorado e o acesso segue (o facial abre
-    // sozinho; nada a acionar). Só terminal facial: leitor de tag/QR/LPR
-    // depende desta resposta para abrir e segue o fluxo de sempre.
+    // visitante até 2 min depois da entrada que a portaria/interfone/PIN/
+    // console registrou na visita aberta — abriram o portão e ele passou pelo
+    // terminal. Não é saída (terminal `auto`) nem outra entrada: o registro é
+    // ignorado e o acesso segue (o facial abre sozinho; nada a acionar).
+    //  - Só quando a entrada NÃO veio de uma passagem no próprio facial/leitor:
+    //    quem entrou pelo facial e sai pelo mesmo terminal 14 s depois (já
+    //    visto em produção) tem de ter a saída gravada, com a baixa da visita
+    //    e o re-sync que tira o rosto do aparelho.
+    //  - Hora do SERVIDOR no evento ao vivo: a entrada do interfone/console é
+    //    gravada com ela, e o relógio do aparelho pode estar minutos fora. O
+    //    backlog é julgado pela hora do evento.
+    //  - Só terminal facial: leitor de tag/QR/LPR depende desta resposta para
+    //    abrir e segue o fluxo de sempre.
     if (
       (tipoPessoa === 'visitante' || tipoPessoa === 'prestador') &&
       !leitorSemDirecao &&
@@ -7084,14 +7122,17 @@ export class FacialService {
         estadoVisitante = await this.estadoDoVisitante(device.id_condominio, idPessoa);
       }
       const entradaAberta = estadoVisitante?.dentro ? estadoVisitante.entrada : null;
+      const instante = isBacklog ? timestamp.getTime() : Date.now();
       if (
         entradaAberta &&
-        Math.abs(timestamp.getTime() - entradaAberta.getTime()) < JANELA_MESMA_PASSAGEM_MS
+        estadoVisitante &&
+        Math.abs(instante - entradaAberta.getTime()) < JANELA_MESMA_PASSAGEM_MS &&
+        !(await this.entradaVeioDePassagemNoLeitor(device.id_condominio, estadoVisitante))
       ) {
         this.logger.log(
           `Facial: ${tipoPessoa} #${idPessoa} reconhecido ${Math.round(
-            (timestamp.getTime() - entradaAberta.getTime()) / 1000,
-          )}s depois da entrada registrada no device ${device.id} — mesma passagem, registro ignorado`,
+            (instante - entradaAberta.getTime()) / 1000,
+          )}s depois da entrada registrada pela portaria no device ${device.id} — mesma passagem, registro ignorado`,
         );
         return { ok: true, deduped: true, mesmaPassagem: true };
       }

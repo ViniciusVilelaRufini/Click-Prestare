@@ -19,6 +19,15 @@ describe('FacialService — visitante no facial auto: sem entrada duplicada nem 
   const originalFlag = process.env['PESSOAS_MIGRATION_ENABLED'];
   const originalApb = process.env['ANTI_PASSBACK_MODE'];
 
+  beforeEach(() => {
+    // Só o relógio: a janela da mesma passagem usa a hora do servidor no evento ao vivo.
+    jest.useFakeTimers({
+      now: new Date('2026-11-30T15:00:00Z'),
+      doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'queueMicrotask'],
+    });
+  });
+  afterEach(() => jest.useRealTimers());
+
   beforeAll(() => {
     process.env.FACIAL_INTEGRATION_ENABLED = 'true';
     process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
@@ -78,6 +87,11 @@ describe('FacialService — visitante no facial auto: sem entrada duplicada nem 
       }
       return true;
     };
+    const casaValor = (valor: any, filtro: any) =>
+      filtro === undefined ||
+      (filtro && typeof filtro === 'object' && Array.isArray(filtro.in)
+        ? filtro.in.includes(valor)
+        : valor === filtro);
     const casaVisita = (where: any) =>
       (where.id === undefined || where.id === visita.id) &&
       (where.id_pessoa === undefined || where.id_pessoa === visita.id_pessoa) &&
@@ -120,9 +134,9 @@ describe('FacialService — visitante no facial auto: sem entrada duplicada nem 
             const lista = acessos
               .filter(
                 (a) =>
-                  (where.tipo_pessoa === undefined || a.tipo_pessoa === where.tipo_pessoa) &&
-                  (where.id_pessoa === undefined || a.id_pessoa === where.id_pessoa) &&
-                  (!where.evento?.in || where.evento.in.includes(a.evento)) &&
+                  casaValor(a.tipo_pessoa, where.tipo_pessoa) &&
+                  casaValor(a.id_pessoa, where.id_pessoa) &&
+                  casaValor(a.evento, where.evento) &&
                   (!where.timestamp || casaData(a.timestamp, where.timestamp)),
               )
               .sort((x, y) => y.timestamp.getTime() - x.timestamp.getTime());
@@ -186,16 +200,47 @@ describe('FacialService — visitante no facial auto: sem entrada duplicada nem 
   });
 
   it('a passagem seguinte (depois dos 120 s) é a saída, sem a marca de anti-passback', async () => {
-    const agora = Date.now();
-    const { visita, acessos, reconhecer } = montar({ data_entrada: new Date(agora - 30 * 60_000) });
+    const T = Date.now();
+    const { visita, acessos, reconhecer } = montar({ data_entrada: new Date(T - 20_000) });
 
-    await reconhecer(new Date(agora - 29 * 60_000 - 40_000)); // 20 s depois: descartada
-    await reconhecer(new Date(agora)); // 30 min depois: saída
+    await reconhecer(new Date(T)); // 20 s depois da entrada pelo interfone: descartada
+    jest.setSystemTime(T + 30 * 60_000);
+    await reconhecer(new Date(T + 30 * 60_000)); // 30 min depois: saída
 
     const passagens = acessos.filter((a) => a.evento === 'entrada' || a.evento === 'saida');
     expect(passagens.map((a) => a.evento)).toEqual(['saida']);
     expect(passagens[0].nome_pessoa).toBe('Vinicius Vilela Rufini');
     expect(visita.data_saida).not.toBeNull();
+  });
+
+  it('C1: entrou PELO FACIAL às T e passa no facial às T+60 s → saída gravada e baixa da visita', async () => {
+    const T = Date.now();
+    const { visita, acessos, prisma, reconhecer } = montar({});
+
+    await reconhecer(new Date(T)); // entrada
+    jest.setSystemTime(T + 60_000);
+    await reconhecer(new Date(T + 60_000)); // saída real, 60 s depois
+
+    const passagens = acessos.filter((a) => a.evento === 'entrada' || a.evento === 'saida');
+    expect(passagens.map((a) => a.evento)).toEqual(['entrada', 'saida']);
+    expect(visita.data_saida).toEqual(new Date(T + 60_000));
+    // Saída de visita avulsa revoga a liberação de uso único.
+    expect(visita.liberado).toBe(0);
+    expect(prisma.visitas.updateMany).toHaveBeenLastCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ data_saida: new Date(T + 60_000) }) }),
+    );
+  });
+
+  it('C1: a janela usa a hora do servidor — aparelho 5 min atrasado ainda é a mesma passagem do interfone', async () => {
+    const T = Date.now();
+    const entradaInterfone = new Date(T - 20_000);
+    const { visita, acessos, reconhecer } = montar({ data_entrada: entradaInterfone });
+
+    const r = await reconhecer(new Date(T - 5 * 60_000));
+
+    expect(r).toEqual(expect.objectContaining({ mesmaPassagem: true }));
+    expect(acessos.filter((a) => a.evento === 'entrada' || a.evento === 'saida')).toEqual([]);
+    expect(visita.data_saida).toBeNull();
   });
 
   it('visita que saiu com o PIN mantido: o facial reentra na mesma visita (entrada registrada)', async () => {

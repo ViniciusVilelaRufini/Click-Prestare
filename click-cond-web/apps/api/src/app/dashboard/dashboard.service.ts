@@ -360,7 +360,7 @@ export class DashboardService {
           evento: { in: [...EVENTOS_DE_ENTRADA] },
           timestamp: { gte: oitoDiasAtras },
         },
-        select: { id_pessoa: true, evento: true, timestamp: true },
+        select: { id_pessoa: true, evento: true, face_id: true, timestamp: true },
       }),
     ]);
     const entradasDeVisitantes = passagensDeEntradaDeVisitantes(
@@ -998,8 +998,17 @@ export class DashboardService {
   }
 }
 
-/** Eventos de `Acessos_Facial` que são uma entrada: a passagem e a abertura para a pessoa. */
-const EVENTOS_DE_ENTRADA = ['entrada', 'acionado_auto', 'acionado_manual'] as const;
+/**
+ * Eventos de `Acessos_Facial` candidatos a entrada: a passagem no facial/leitor e a abertura
+ * automática (só a do interfone conta; ver `passagensDeEntradaDeVisitantes`).
+ */
+const EVENTOS_DE_ENTRADA = ['entrada', 'acionado_auto'] as const;
+
+/** Abertura do portão pelo interfone (pedido, porteiro ou morador na chamada): é uma entrada. */
+function ehAberturaPeloInterfone(faceId: string | null | undefined): boolean {
+  const tipo = origemDoAcesso(faceId)?.tipo;
+  return tipo === 'pedido_interfone' || tipo === 'portaria_interfone' || tipo === 'morador_interfone' || tipo === 'interfone';
+}
 
 /**
  * Mesma passagem: eventos de entrada da mesma pessoa a menos de 2 min do primeiro (o facial
@@ -1021,9 +1030,16 @@ const JANELA_PASSAGEM_MS = 120 * 1000;
  * dois viram a mesma chave de pessoa pela visita; sem a flag, tudo é id de `Visitantes`. Eventos
  * da mesma pessoa a menos de 2 min contam uma vez (a entrada no leitor + a abertura da ponte, o
  * interfone + a data_entrada que ele marcou).
+ *
+ * Fica de fora (revisão da Task 8):
+ *  - evento sem `id_pessoa`: abertura do porteiro/central sem a pessoa identificada. Não dá para
+ *    juntar com a data_entrada que o porteiro registra depois (contaria a pessoa 2 vezes); a
+ *    abertura pelo pedido da IA ganha o id depois (`completarEvento`);
+ *  - `acionado_auto` que não veio do interfone: a ponte do leitor abre também na SAÍDA (leitor de
+ *    saída), e na entrada a passagem já está no evento 'entrada' do leitor.
  */
 export function passagensDeEntradaDeVisitantes(
-  acessos: { id_pessoa: number | null; evento: string; timestamp: Date }[],
+  acessos: { id_pessoa: number | null; evento: string; face_id?: string | null; timestamp: Date }[],
   visitas: { id: number; id_pessoa?: number | null; data_entrada: Date | null }[],
   migrado: boolean,
 ): Date[] {
@@ -1040,14 +1056,11 @@ export function passagensDeEntradaDeVisitantes(
     lista.push(new Date(d).getTime());
     instantesPorChave.set(chave, lista);
   };
-  let semPessoa = 0;
   for (const a of acessos) {
-    if (a.id_pessoa == null) {
-      // Abertura sem a pessoa identificada: uma passagem, sem como juntar com outra.
-      anotar(`?:${semPessoa++}`, a.timestamp);
-    } else if (a.evento === 'entrada') {
+    if (a.id_pessoa == null) continue;
+    if (a.evento === 'entrada') {
       anotar(chaveDaVisita(a.id_pessoa), a.timestamp);
-    } else {
+    } else if (a.evento === 'acionado_auto' && ehAberturaPeloInterfone(a.face_id)) {
       anotar(migrado ? `p:${a.id_pessoa}` : `v:${a.id_pessoa}`, a.timestamp);
     }
   }
