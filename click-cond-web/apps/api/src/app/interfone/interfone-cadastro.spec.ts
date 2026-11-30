@@ -1750,6 +1750,62 @@ describe('cadastrarPeloMorador (o morador que atendeu no app cadastra o visitant
     expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
   });
 
+  describe('revisão I1: Pessoa reaproveitada SEM foto ganha o recorte aprovado da chamada', () => {
+    const SEM_FOTO = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+
+    it('nome completo batendo, consentimento e recorte aprovado: a foto entra, o rosto vai ao facial e a resposta é "enviado"', async () => {
+      const m = montar({ pessoas: [SEM_FOTO] });
+      const idChamada = await chamadaDoMorador(m);
+      const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+      expect(r).toMatchObject({ ok: true, idPessoa: 50, rosto: 'enviado' });
+      expect(m.tabelas['pessoas']).toHaveLength(1);
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+      expect(m.tabelas['consentimentos_Terceiros']).toEqual([expect.objectContaining({ id_pessoa: 50 })]);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+    });
+
+    it('também quando a visita vigente da Pessoa é reaproveitada', async () => {
+      const vigente = {
+        id: 300,
+        id_pessoa: 50,
+        id_condominio: 1,
+        id_apartamento: 100,
+        is_visitante: 1,
+        is_prestador: 0,
+        data_hora_inicio: new Date(AGORA - 3_600_000),
+        data_hora_termino: FIM_DO_DIA,
+        data_saida: null,
+        liberado: 1,
+        bloqueado: 0,
+        codigo_acesso: '424242',
+        dias_semana: null,
+      };
+      const m = montar({ pessoas: [SEM_FOTO], visitas: [vigente] });
+      const idChamada = await chamadaDoMorador(m);
+      const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+      expect(r).toMatchObject({ ok: true, idVisita: 300, reaproveitada: true, rosto: 'enviado' });
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+    });
+
+    it('sem consentimento, sem recorte aprovado (só o snapshot) ou com outro primeiro nome: a Pessoa fica sem foto e sem rosto', async () => {
+      const casos: Array<[Partial<EntradaCadastroMorador>, string | null, string]> = [
+        [{ consentimentoRosto: false }, FOTO_INTERFONE, SEM_FOTO.nome],
+        [{}, SNAPSHOT_INICIO, SEM_FOTO.nome],
+        [{ nome: 'Ana Costa Vilela' }, FOTO_INTERFONE, 'Érica Costa Vilela'],
+      ];
+      for (const [o, foto, nomeDaPessoa] of casos) {
+        const m = montar({ pessoas: [{ ...SEM_FOTO, nome: nomeDaPessoa }] });
+        const idChamada = await chamadaDoMorador(m, foto);
+        const r: any = await m.cadastro.cadastrarPeloMorador(entrada(idChamada, o));
+        expect(r).toMatchObject({ ok: true, idPessoa: 50 });
+        expect(r.rosto).toBeNull();
+        expect(m.tabelas['pessoas'][0].foto_pessoa ?? null).toBeNull();
+        expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+      }
+    });
+  });
+
   it('bloqueado: nada criado, auditoria INTERFONE_CADASTRO_RECUSADO com autor morador', async () => {
     const m = montar({ pessoas: [{ id: 90, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: null, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 1 }] });
     const idChamada = await chamadaDoMorador(m);

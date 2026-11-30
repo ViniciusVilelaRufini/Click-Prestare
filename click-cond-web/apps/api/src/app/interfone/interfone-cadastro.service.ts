@@ -100,6 +100,12 @@ interface PerfilCadastroChamada {
   origem: 'portaria_interfone' | 'morador_interfone';
   /** "pela portaria (interfone)" / "pelo morador (interfone)". */
   pelo: string;
+  /**
+   * Revisão I1 (30/11, só o morador): a Pessoa reaproveitada SEM foto, com o nome completo batendo e
+   * o consentimento, ganha o recorte aprovado da chamada como foto (e o rosto vai ao facial). A que já
+   * tem foto nunca é trocada pelo morador.
+   */
+  fotoNaReaproveitadaSemFoto?: boolean;
 }
 
 export type ResultadoCadastroPortaria =
@@ -281,8 +287,9 @@ export class InterfoneCadastroService {
    * As mesmas regras do cadastro pelo porteiro (bloqueio antes de tudo, identidade por documento +
    * nome, visita vigente reaproveitada), com estas diferenças: a Visita nasce com `user` = o morador e
    * a categoria "Interfone (morador)"; quem declara o consentimento é o morador, pelo visitante; a
-   * foto de uma Pessoa reaproveitada nunca é trocada (só a Pessoa nova nasce com a foto aprovada da
-   * chamada). Autor da auditoria: o morador. O CPF nunca vai a log nem à auditoria.
+   * foto de uma Pessoa reaproveitada que já tem foto nunca é trocada (a Pessoa nova e, revisão I1, a
+   * reaproveitada SEM foto com o nome completo batendo ganham a foto aprovada da chamada). Autor da
+   * auditoria: o morador. O CPF nunca vai a log nem à auditoria.
    */
   async cadastrarPeloMorador(e: EntradaCadastroMorador): Promise<ResultadoCadastroMorador> {
     const r = await this.cadastrarNaChamada(
@@ -295,6 +302,7 @@ export class InterfoneCadastroService {
         declarante: declaranteMorador(e.morador.nome),
         origem: 'morador_interfone',
         pelo: 'pelo morador (interfone)',
+        fotoNaReaproveitadaSemFoto: true,
       },
     );
     if (!r.ok) return r;
@@ -367,7 +375,9 @@ export class InterfoneCadastroService {
     const confirmou = e.confirmouMesmaPessoa === true;
     let fotoSubstituida = false;
     let fotoAntiga: string | null = null;
-    if (comRosto && e.fotoNova === true && nomeCompletoBate && pessoa && (!pessoa.foto_pessoa || confirmou)) {
+    // Revisão I1 (só o morador): a reaproveitada SEM foto ganha o recorte aprovado desta chamada.
+    const fotoDoMorador = perfil.fotoNaReaproveitadaSemFoto === true && !!pessoa && !pessoa.foto_pessoa;
+    if (comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!pessoa.foto_pessoa || confirmou)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         await this.prisma.pessoas.update({ where: { id: pessoa.id }, data: { foto_pessoa: foto } });
