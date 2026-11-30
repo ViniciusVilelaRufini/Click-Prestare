@@ -29,6 +29,7 @@ export function criarEscuta({
   let sessao = null;
   let ponte = null;
   let hTeto = null;
+  let registrados = false;
   const criados = []; // canais pedidos (podem existir)
   const janela = [];
   const tag = () => `[escuta ${idChamada ?? id}]`;
@@ -45,6 +46,24 @@ export function criarEscuta({
     try { await prazo(fn, rotulo); } catch (e) { log.warn?.(`${tag()} ${rotulo} falhou: ${e.message}`); }
   }
 
+  const feito = new Set(); // recursos já liberados (cada um só uma vez)
+  const uma = (chave) => (feito.has(chave) ? false : (feito.add(chave), true));
+
+  /** Libera o que existe agora e ainda não foi liberado; pode rodar de novo (pega o que nasceu depois). */
+  async function limparRestos() {
+    if (sessao && uma('sessao')) await tentar(() => sessao.fechar(), 'fechar o transcritor');
+    if (ponte && uma('ponte')) await tentar(() => ari.destruirPonte(ponte), 'destruir a ponte da escuta');
+    for (const c of criados) {
+      if (uma(`hangup ${c}`)) await tentar(() => ari.hangup(c, 'normal'), `derrubar ${c}`);
+    }
+    if (midia && uma('midia')) await tentar(() => midia.fechar(), 'fechar a mídia');
+    for (const c of registrados ? [canalSnoop, canalEscuta] : []) {
+      if (uma(`registro ${c}`)) {
+        try { registrarCanal(c, null); } catch { /* sem efeito */ }
+      }
+    }
+  }
+
   /** Nunca lança; só a primeira chamada faz o trabalho. */
   function parar(motivo) {
     if (paradaPromessa) return paradaPromessa;
@@ -52,16 +71,18 @@ export function criarEscuta({
       encerrada = true;
       ativa = false;
       if (hTeto !== null) { temporizador.cancelar(hTeto); hTeto = null; }
-      if (sessao) await tentar(() => sessao.fechar(), 'fechar o transcritor');
-      if (ponte) await tentar(() => ari.destruirPonte(ponte), 'destruir a ponte da escuta');
-      for (const c of criados) await tentar(() => ari.hangup(c, 'normal'), `derrubar ${c}`);
-      if (midia) await tentar(() => midia.fechar(), 'fechar a mídia');
-      for (const c of criados) {
-        try { registrarCanal(c, null); } catch { /* sem efeito */ }
-      }
+      await limparRestos();
       if (idChamada !== null) await tentar(() => api.escutaFim(idChamada, motivo), 'avisar a API do fim');
     })();
     return paradaPromessa;
+  }
+
+  /** Parada no meio da montagem: espera a saída em curso e libera o que nasceu depois dela. */
+  async function abortou() {
+    if (!encerrada) return false;
+    await paradaPromessa;
+    await limparRestos();
+    return true;
   }
 
   function aoFinal(texto) {
@@ -92,24 +113,30 @@ export function criarEscuta({
         midia.aoAudio((pcm) => {
           try { sessao?.enviar(pcm); } catch { /* áudio perdido não derruba a escuta */ }
         });
+        if (await abortou()) return { ok: false, motivo: 'erro' };
         sessao = await transcritor.abrir({
           aoFinal,
-          aoFim: ({ motivo } = {}) => {
+          aoFim: ({ motivo, erro } = {}) => {
             if (encerrada) return;
-            log.warn?.(`${tag()} transcrição encerrada (${motivo ?? 'sem motivo'})`);
-            parar('erro');
+            if (erro) log.warn?.(`${tag()} transcrição caiu (${erro.message ?? 'erro'})`);
+            parar(erro ? 'erro' : motivo === 'tempo' ? 'tempo' : 'chamada');
           },
         });
+        if (await abortou()) return { ok: false, motivo: 'erro' };
         const aoCair = () => { parar('erro'); };
         registrarCanal(canalEscuta, aoCair);
         registrarCanal(canalSnoop, aoCair);
+        registrados = true;
         criados.push(canalEscuta);
         await prazo(() => ari.midiaExterna({ canal: canalEscuta, host: `127.0.0.1:${midia.porta}`, formato: 'ulaw' }), 'externalMedia da escuta');
+        if (await abortou()) return { ok: false, motivo: 'erro' };
         criados.push(canalSnoop);
         await prazo(() => ari.espiar({ canal: canalOrigem, espiao: canalSnoop }), 'snoop');
+        if (await abortou()) return { ok: false, motivo: 'erro' };
         ponte = await prazo(() => ari.criarPonte(), 'criar a ponte da escuta');
+        if (await abortou()) return { ok: false, motivo: 'erro' };
         await prazo(() => ari.adicionarNaPonte(ponte, [canalSnoop, canalEscuta]), 'juntar o snoop e a escuta');
-        if (encerrada) return { ok: false, motivo: 'erro' };
+        if (await abortou()) return { ok: false, motivo: 'erro' };
         ativa = true;
         hTeto = temporizador.agendar(() => { hTeto = null; parar('tempo'); }, tetoMs);
         return { ok: true };

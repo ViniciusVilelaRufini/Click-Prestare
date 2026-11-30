@@ -13,13 +13,13 @@ function temporizadorFalso() {
   };
 }
 
-function montar({ apiOk = true, apiErro = null, falhar = null, tetoMs = 300_000 } = {}) {
+function montar({ gancho = {}, apiOk = true, apiErro = null, falhar = null, tetoMs = 300_000 } = {}) {
   const ops = [];
   const logs = [];
   const ari = {
     midiaExterna: async (a) => { ops.push(['midiaExterna', a]); if (falhar === 'midiaExterna') throw new Error('x'); },
     espiar: async (a) => { ops.push(['espiar', a]); if (falhar === 'espiar') throw new Error('x'); },
-    criarPonte: async () => { ops.push(['criarPonte']); return 'pe1'; },
+    criarPonte: async () => { ops.push(['criarPonte']); await gancho.criarPonte?.(); return 'pe1'; },
     adicionarNaPonte: async (p, c) => { ops.push(['adicionarNaPonte', p, c]); },
     destruirPonte: async (p) => { ops.push(['destruirPonte', p]); },
     hangup: async (c, m) => { ops.push(['hangup', c, m]); },
@@ -38,13 +38,14 @@ function montar({ apiOk = true, apiErro = null, falhar = null, tetoMs = 300_000 
   const abrirMidia = async () => { ops.push(['abrirMidia']); return midia; };
   const sessao = { pcm: [], enviar: (b) => sessao.pcm.push(b), fechar: async () => { ops.push(['transcritor.fechar']); } };
   const cb = {};
-  const transcritor = { abrir: async (c) => { Object.assign(cb, c); ops.push(['transcritor.abrir']); return sessao; } };
-  const registrarCanal = (canal, aoCair) => { ops.push(['registrarCanal', canal, aoCair === null ? null : typeof aoCair]); };
+  const transcritor = { abrir: async (c) => { Object.assign(cb, c); ops.push(['transcritor.abrir']); gancho.abrir?.(c); return sessao; } };
+  const registrados = {};
+  const registrarCanal = (canal, aoCair) => { registrados[canal] = aoCair; ops.push(['registrarCanal', canal, aoCair === null ? null : typeof aoCair]); };
   const temporizador = temporizadorFalso();
   const log = {};
   for (const n of ['info', 'warn', 'error', 'debug', 'log']) log[n] = (...a) => logs.push(a);
   const escuta = criarEscuta({ ari, api, abrirMidia, transcritor, registrarCanal, tetoMs, temporizador, log, uuid: () => 'u1' });
-  return { escuta, ops, logs, midia, sessao, cb, temporizador };
+  return { escuta, ops, logs, midia, sessao, cb, temporizador, registrados };
 }
 const nomes = (ops) => ops.map((o) => o[0]);
 const espera = () => new Promise((r) => setImmediate(r));
@@ -140,6 +141,7 @@ test('falha no meio da montagem (espiar rejeita): o que já existe é derrubado 
   const { escuta, ops } = montar({ falhar: 'espiar' });
   assert.deepEqual(await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: false, motivo: 'erro' });
   assert.ok(ops.some((o) => o[0] === 'hangup' && o[1] === 'prestare-ia-escuta-u1'));
+  assert.ok(ops.some((o) => o[0] === 'hangup' && o[1] === 'prestare-ia-snoop-u1'));
   assert.ok(ops.some((o) => o[0] === 'midia.fechar'));
   assert.ok(ops.some((o) => o[0] === 'transcritor.fechar'));
   assert.equal(ops.filter((o) => o[0] === 'adicionarNaPonte').length, 0);
@@ -155,4 +157,52 @@ test('nenhum texto transcrito vai ao log', async () => {
   const tudo = JSON.stringify(logs);
   assert.ok(!tudo.includes('52998224725'));
   assert.ok(!/cpf/i.test(tudo));
+});
+
+test('aoFim sem erro é fim normal: "chamada" (ou "tempo" quando o motivo é tempo); só com erro vira "erro"', async () => {
+  for (const [fim, esperado] of [[{ motivo: 'fim' }, 'chamada'], [{}, 'chamada'], [{ motivo: 'tempo' }, 'tempo'], [{ motivo: 'erro', erro: new Error('x') }, 'erro']]) {
+    const { escuta, ops, cb } = montar();
+    await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+    cb.aoFim(fim);
+    await escuta.parar('porteiro');
+    assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, esperado]]);
+  }
+});
+
+test('canal da escuta ou do snoop cai (aoCair do registrarCanal): para com "erro"', async () => {
+  const { escuta, ops, registrados } = montar();
+  await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  registrados['prestare-ia-snoop-u1']();
+  await escuta.parar('porteiro');
+  assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'erro']]);
+});
+
+test('transcritor cai logo ao abrir: nada fica criado e só um escutaFim', async () => {
+  const { escuta, ops } = montar({ gancho: { abrir: (c) => c.aoFim({ motivo: 'erro', erro: new Error('cota') }) } });
+  assert.deepEqual(await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: false, motivo: 'erro' });
+  assert.equal(ops.some((o) => o[0] === 'midiaExterna' || o[0] === 'espiar' || o[0] === 'criarPonte'), false);
+  assert.ok(ops.some((o) => o[0] === 'transcritor.fechar'));
+  assert.ok(ops.some((o) => o[0] === 'midia.fechar'));
+  assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'erro']]);
+});
+
+test('parar no meio da montagem: o que nasce depois é derrubado (canais, ponte), sem escutaFim duplo', async () => {
+  let soltar;
+  const trava = new Promise((r) => { soltar = r; });
+  let chegou;
+  const naPonte = new Promise((r) => { chegou = r; });
+  const { escuta, ops, registrados } = montar({ gancho: { criarPonte: () => { chegou(); return trava; } } });
+  const p = escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  await naPonte;
+  const parada = escuta.parar('chamada');
+  await espera();
+  soltar();
+  assert.deepEqual(await p, { ok: false, motivo: 'erro' });
+  await parada;
+  assert.deepEqual(ops.filter((o) => o[0] === 'hangup').map((o) => o[1]).sort(), ['prestare-ia-escuta-u1', 'prestare-ia-snoop-u1']);
+  assert.deepEqual(ops.filter((o) => o[0] === 'destruirPonte'), [['destruirPonte', 'pe1']]);
+  assert.equal(ops.filter((o) => o[0] === 'adicionarNaPonte').length, 0);
+  assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'chamada']]);
+  assert.equal(escuta.ativa(), false);
+  assert.ok(registrados);
 });
