@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-bedrock-runtime": "^3.1179.0",
+    "@aws-sdk/client-transcribe-streaming": "^3.1180.0",
     "@smithy/node-http-handler": "^4.14.2",
     "ari-client": "^2.2.0",
     "jsonwebtoken": "^9.0.3"
