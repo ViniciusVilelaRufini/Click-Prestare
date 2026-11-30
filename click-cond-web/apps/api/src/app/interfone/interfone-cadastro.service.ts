@@ -735,7 +735,7 @@ export class InterfoneCadastroService {
           await this.prisma.visitas.updateMany({ where: { id: reaproveitada.id, data_entrada: null }, data: { data_entrada: aberta } });
         }
         const id = await this.vincular(p.id, reaproveitada.id);
-        await this.completarEvento(p, pessoa);
+        await this.completarEvento(p, pessoa, reaproveitada.id);
         return id;
       }
     }
@@ -796,7 +796,7 @@ export class InterfoneCadastroService {
       },
     });
     const id = await this.vincular(p.id, visita.id);
-    await this.completarEvento(p, visita.pessoa ?? pessoa);
+    await this.completarEvento(p, visita.pessoa ?? pessoa, visita.id);
     return id;
   }
 
@@ -808,11 +808,16 @@ export class InterfoneCadastroService {
   private async completarEvento(
     p: { id: number; id_condominio: number; nome_falado: string; tipo: string },
     pessoa: { id: number; nome?: string | null; tipo_pessoa?: string | null } | null | undefined,
+    idVisita?: number | null,
   ): Promise<void> {
     if (!pessoa?.id || p.tipo === 'entrega') return;
     try {
       const eventos = await this.prisma.acessos_Facial.findMany({
-        where: { id_condominio: p.id_condominio, face_id: marcaPedidoInterfone(p.id), id_pessoa: null },
+        where: {
+          id_condominio: p.id_condominio,
+          OR: [{ id_pedido: p.id }, { face_id: marcaPedidoInterfone(p.id) }],
+          id_pessoa: null,
+        },
         select: { id: true, nome_pessoa: true },
       });
       const falado = p.nome_falado.trim();
@@ -823,7 +828,7 @@ export class InterfoneCadastroService {
         const nomeEvento = nome && falado && e.nome_pessoa.startsWith(falado) ? `${nome}${e.nome_pessoa.slice(falado.length)}`.slice(0, 255) : e.nome_pessoa;
         await this.prisma.acessos_Facial.updateMany({
           where: { id: e.id, id_pessoa: null },
-          data: { id_pessoa: pessoa.id, nome_pessoa: nomeEvento, ...(tipo ? { tipo_pessoa: tipo } : {}) },
+          data: { id_pessoa: pessoa.id, id_pessoa_ref: pessoa.id, id_visita: idVisita ?? undefined, nome_pessoa: nomeEvento, ...(tipo ? { tipo_pessoa: tipo } : {}) },
         });
       }
     } catch (e: any) {

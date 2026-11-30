@@ -375,6 +375,22 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
       expect(m.tabelas['acessos_Facial'].find((a: any) => a.id === 999)).toMatchObject({ id_pessoa: null, nome_pessoa: 'Interfone Bloco A · Apto 106' });
     });
 
+    it('completarEvento acha o evento pelo id_pedido e grava id_pessoa_ref e id_visita sem tocar no face_id', async () => {
+      const m = montar();
+      portaoGravaEvento(m);
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Carlos Souza' });
+      // Evento só com a coluna tipada (face_id diferente do marcador do pedido).
+      m.tabelas['acessos_Facial'].push({ id: 888, id_condominio: 1, face_id: 'interfone', origem: 'portaria_virtual', id_pedido: idPedido, tipo_pessoa: 'visitante', id_pessoa: null, id_pessoa_ref: null, id_visita: null, nome_pessoa: 'Carlos Souza', evento: 'acionado_auto' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      const pessoa = m.tabelas['pessoas'][0];
+      const visita = m.tabelas['visitas'][0];
+      const porColuna = m.tabelas['acessos_Facial'].find((a: any) => a.id === 888);
+      expect(porColuna).toMatchObject({ id_pessoa: pessoa.id, id_pessoa_ref: pessoa.id, id_visita: visita.id, face_id: 'interfone' });
+      const porMarca = m.tabelas['acessos_Facial'].find((a: any) => a.face_id === `interfone:pedido:${idPedido}`);
+      expect(porMarca).toMatchObject({ id_pessoa_ref: pessoa.id, id_visita: visita.id });
+    });
+
     it('bancada 29/11 tarde: pedido já gravado em minúsculas → Pessoa nova, auditoria e evento com o nome próprio', async () => {
       const m = montar();
       portaoGravaEvento(m);
