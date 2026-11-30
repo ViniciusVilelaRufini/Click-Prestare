@@ -54,7 +54,7 @@ function criarBanco() {
     CREATE TABLE Encomendas (id INTEGER PRIMARY KEY, id_condominio INT, descricao TEXT, destinatario_apto TEXT, recebido_de TEXT, recebido_em TEXT);
     CREATE TABLE Ocorrencias (id INTEGER PRIMARY KEY, id_condominio INT, descricao TEXT, created_at TEXT);
     CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, id_condominio INT, modulo TEXT, descricao TEXT, created_at TEXT);
-    CREATE TABLE Acessos_Facial (id INTEGER PRIMARY KEY, id_condominio INT, id_pessoa INT, tipo_pessoa TEXT, nome_pessoa TEXT, evento TEXT, timestamp TEXT, face_id TEXT);
+    CREATE TABLE Acessos_Facial (id INTEGER PRIMARY KEY, id_condominio INT, id_pessoa INT, tipo_pessoa TEXT, nome_pessoa TEXT, evento TEXT, timestamp TEXT, face_id TEXT, origem TEXT, id_visita INT, id_pessoa_ref INT, id_visitante INT);
   `);
 
   const t = {
@@ -112,13 +112,14 @@ function criarBanco() {
       });
       ins('INSERT INTO audit_logs VALUES (?,?,?,?,?)', a.id, a.cond ?? 1, a.modulo ?? 'dispositivos', 'Terminal 1 ficou offline', d(a.quando));
     },
-    facial(a: { id: number; quando: Date; idPessoa?: number | null; tipo?: string; evento?: string; nome?: string; cond?: number; faceId?: string }) {
+    facial(a: { id: number; quando: Date; idPessoa?: number | null; tipo?: string; evento?: string; nome?: string; cond?: number; faceId?: string; origem?: string; idVisita?: number; idPessoaRef?: number; idVisitante?: number }) {
       t.acessos.push({
         id: a.id, id_condominio: a.cond ?? 1, id_pessoa: a.idPessoa ?? null, tipo_pessoa: a.tipo ?? 'morador',
         nome_pessoa: a.nome ?? 'Fulano', evento: a.evento ?? 'entrada', timestamp: a.quando,
         tipo_dispositivo: 'facial', confianca: 0.9, id_device: 1, face_id: a.faceId ?? null,
+        origem: a.origem ?? null, id_visita: a.idVisita ?? null, id_pessoa_ref: a.idPessoaRef ?? null, id_visitante: a.idVisitante ?? null,
       });
-      ins('INSERT INTO Acessos_Facial VALUES (?,?,?,?,?,?,?,?)', a.id, a.cond ?? 1, a.idPessoa ?? null, a.tipo ?? 'morador', a.nome ?? 'Fulano', a.evento ?? 'entrada', d(a.quando), a.faceId ?? null);
+      ins('INSERT INTO Acessos_Facial VALUES (?,?,?,?,?,?,?,?,?,?,?,?)', a.id, a.cond ?? 1, a.idPessoa ?? null, a.tipo ?? 'morador', a.nome ?? 'Fulano', a.evento ?? 'entrada', d(a.quando), a.faceId ?? null, a.origem ?? null, a.idVisita ?? null, a.idPessoaRef ?? null, a.idVisitante ?? null);
     },
   };
 

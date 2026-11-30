@@ -135,13 +135,18 @@ function semFacialEquivalente(
   evento: 'entrada' | 'saida',
   coluna: Prisma.Sql,
 ): Prisma.Sql {
+  // Coluna tipada primeiro (`id_visita` migrado, `id_visitante` legado); linha antiga com a coluna NULL
+  // cai na comparação de sempre (mesmo id E mesmo tipo).
+  const legado = Prisma.sql`af.id_pessoa = v.id AND af.tipo_pessoa = (CASE WHEN v.is_prestador = 1 THEN 'prestador' ELSE 'visitante' END)`;
+  const mesmaVisita = f.migrado
+    ? Prisma.sql`(af.id_visita = v.id OR (af.id_visita IS NULL AND ${legado}))`
+    : Prisma.sql`(af.id_visitante = v.id OR (af.id_visitante IS NULL AND ${legado}))`;
   return Prisma.sql`
       AND NOT EXISTS (
         SELECT 1
         FROM Acessos_Facial af
         WHERE af.id_condominio = ${f.idCondominio}
-          AND af.id_pessoa = v.id
-          AND af.tipo_pessoa = (CASE WHEN v.is_prestador = 1 THEN 'prestador' ELSE 'visitante' END)
+          AND ${mesmaVisita}
           AND af.evento = ${evento}
           AND af.timestamp >= (${coluna} - INTERVAL ${JANELA} SECOND)
           AND af.timestamp <= (${coluna} + INTERVAL ${JANELA} SECOND)${faixa(Prisma.sql`af.timestamp`, f)}${
@@ -164,9 +169,10 @@ function semAberturaDoInterfone(f: FiltroEspinha, like: string | null, coluna: P
         SELECT 1
         FROM Acessos_Facial af
         WHERE af.id_condominio = ${f.idCondominio}
-          AND af.id_pessoa = v.id_pessoa
+          AND (af.id_visita = v.id OR af.id_pessoa_ref = v.id_pessoa OR (af.id_pessoa_ref IS NULL AND af.id_pessoa = v.id_pessoa))
           AND af.evento = 'acionado_auto'
-          AND SUBSTRING(af.face_id, 1, 10) = 'interfone:'
+          AND (af.origem IN ('portaria_virtual', 'portaria_interfone', 'morador_interfone', 'interfone_direto')
+            OR (af.origem IS NULL AND SUBSTRING(af.face_id, 1, 10) = 'interfone:'))
           AND af.timestamp >= (${coluna} - INTERVAL ${JANELA_INTERFONE} SECOND)
           AND af.timestamp <= (${coluna} + INTERVAL ${JANELA_INTERFONE} SECOND)${faixa(Prisma.sql`af.timestamp`, f)}${
             like ? Prisma.sql` AND af.nome_pessoa LIKE ${like} ESCAPE '!'` : E

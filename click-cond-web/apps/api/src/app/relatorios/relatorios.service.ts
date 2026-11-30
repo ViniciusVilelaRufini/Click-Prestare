@@ -1368,16 +1368,27 @@ export class RelatoriosService {
 
     // 6. Acessos Faciais
     if (acessosFacial.length > 0) {
-      const idsPessoaDe = (...tipos: string[]): number[] => [
+      // Quem é a pessoa do evento: coluna tipada primeiro (um funcionário com `id_morador` sai com o
+      // apto do morador); sem coluna, o legado (`tipo_pessoa` + `id_pessoa`) como sempre.
+      const pessoaDe = (a: any): { espaco: 'morador' | 'funcionario' | 'visitante'; id: number } | null => {
+        const ok = (n: unknown): n is number => typeof n === 'number' && n > 0;
+        if (ok(a.id_morador)) return { espaco: 'morador', id: a.id_morador };
+        if (ok(a.id_prestador)) return { espaco: 'funcionario', id: a.id_prestador };
+        const idVis = migrado ? (ok(a.id_visita) ? a.id_visita : a.id_pessoa_ref) : a.id_visitante;
+        if (ok(idVis)) return { espaco: 'visitante', id: idVis };
+        if (a.id_pessoa == null) return null;
+        if (a.tipo_pessoa === 'morador') return { espaco: 'morador', id: a.id_pessoa };
+        if (a.tipo_pessoa === 'funcionario') return { espaco: 'funcionario', id: a.id_pessoa };
+        if (a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') return { espaco: 'visitante', id: a.id_pessoa };
+        return null;
+      };
+      const idsPessoaDe = (espaco: string): number[] => [
         ...new Set<number>(
-          acessosFacial
-            .filter((a) => tipos.includes(a.tipo_pessoa))
-            .map((a) => a.id_pessoa)
-            .filter((id) => id !== null && id !== undefined),
+          acessosFacial.map((a) => pessoaDe(a)).filter((p) => p?.espaco === espaco).map((p) => p!.id),
         ),
       ];
       const idsMorador = idsPessoaDe('morador');
-      const idsVisitante = idsPessoaDe('visitante', 'prestador');
+      const idsVisitante = idsPessoaDe('visitante');
       const idsFuncionario = idsPessoaDe('funcionario');
       const idsDevice = [...new Set<number>(acessosFacial.map((a) => a.id_device))];
 
@@ -1446,23 +1457,23 @@ export class RelatoriosService {
         let aptoStr = '';
         let documento: string | undefined;
 
-        // `id_pessoa` e opcional no registro de acesso; sem ele nao ha quem
-        // procurar nos mapas.
-        const idPessoa = a.id_pessoa ?? -1;
-        if (a.tipo_pessoa === 'morador') {
+        // Sem pessoa resolvida não há quem procurar nos mapas.
+        const pessoa = pessoaDe(a);
+        const idPessoa = pessoa?.id ?? -1;
+        if (pessoa?.espaco === 'morador') {
           const m = moradorById.get(idPessoa);
           foto = m?.foto_pessoa ?? m?.user?.photo ?? undefined;
           if (m?.bloco || m?.apartamento) {
             aptoStr = formatarApto(m?.apartamento, m?.bloco);
           }
-        } else if (a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') {
+        } else if (pessoa?.espaco === 'visitante') {
           const v = visitanteById.get(idPessoa);
           foto = v?.foto_pessoa ?? undefined;
           documento = doc(v?.doc_identificacao);
           if (v?.apartamento) {
             aptoStr = formatarApto(v.apartamento.apto, v.apartamento.bloco);
           }
-        } else if (a.tipo_pessoa === 'funcionario') {
+        } else if (pessoa?.espaco === 'funcionario') {
           const f = funcionarioById.get(idPessoa);
           foto = f?.foto_pessoa ?? undefined;
           if (f?.apartamento) {
