@@ -144,10 +144,20 @@ export class SipVoz {
     const anexarMidia = (pc: RTCPeerConnection | null | undefined) => {
       if (!pc || tratadas.has(pc)) return;
       tratadas.add(pc);
-      // Antes da oferta (o JsSIP emite 'peerconnection' antes do createOffer): um transceiver de vídeo
-      // sendrecv no lugar do recvonly do offerToReceiveVideo. O console não manda imagem (sem track).
-      if (opcoes.videoSendrecv && typeof pc.addTransceiver === 'function' && !pc.getTransceivers?.().some((t) => t.receiver?.track?.kind === 'video')) {
-        try { pc.addTransceiver('video', { direction: 'sendrecv' }); } catch { /* navegador sem suporte: fica o recvonly */ }
+      // Facial chamado pelo console: vídeo sendrecv no lugar do recvonly do offerToReceiveVideo (o console
+      // não manda imagem, sem track). Criado DENTRO do createOffer — depois de o JsSIP pôr o microfone — para
+      // a ordem continuar áudio, vídeo (o transceiver criado no 'peerconnection' vinha antes do áudio e o
+      // som do facial sumiu na bancada de 30/11).
+      if (opcoes.videoSendrecv && typeof pc.addTransceiver === 'function' && typeof pc.createOffer === 'function') {
+        const original = pc.createOffer.bind(pc) as (o?: RTCOfferOptions) => Promise<RTCSessionDescriptionInit>;
+        (pc as unknown as { createOffer: (o?: RTCOfferOptions) => Promise<RTCSessionDescriptionInit> }).createOffer = (o?: RTCOfferOptions) => {
+          const temVideo = pc.getTransceivers?.().some((t) => t.receiver?.track?.kind === 'video');
+          if (!temVideo) {
+            try { pc.addTransceiver('video', { direction: 'sendrecv' }); } catch { /* sem suporte: fica o recvonly */ }
+          }
+          const { offerToReceiveVideo: _ignorado, ...resto } = (o ?? {}) as RTCOfferOptions & { offerToReceiveVideo?: boolean };
+          return original(temVideo ? o : resto);
+        };
       }
       pc.addEventListener('track', (ev: RTCTrackEvent) => {
         const stream = ev.streams[0] ?? new MediaStream([ev.track]);
