@@ -120,6 +120,9 @@ test('aoFinal que lança não derruba a leitura', async () => {
   assert.deepEqual(finais, ['um', 'dois']);
 });
 
+/** O teto do fechar usa timer unref (em produção o serviço segura o processo); no teste isolado, segura aqui. */
+async function vivo(fn) { const h = setInterval(() => {}, 1000); try { return await fn(); } finally { clearInterval(h); } }
+
 test('fechar com stream que não termina: após o teto aborta o send e resolve', async () => {
   const f = clienteFalso();
   f.cliente.send = async (cmd, opts) => {
@@ -131,7 +134,7 @@ test('fechar com stream que não termina: após o teto aborta o send e resolve',
   const tr = criarTranscritor({ cliente: f.cliente, log: { warn() {} }, comando: (input) => ({ input }), esperaFecharMs: 20 });
   const s = tr.abrir({ aoFinal() {}, aoFim: (x) => fins.push(x) });
   await tick();
-  await s.fechar();
+  await vivo(() => s.fechar());
   assert.equal(f.sinal.aborted, true);
   assert.deepEqual(fins, [{ motivo: 'normal' }]);
 });
@@ -139,7 +142,7 @@ test('fechar com stream que não termina: após o teto aborta o send e resolve',
 test('conta blocos descartados e loga só o número, uma vez', async () => {
   const { sessao, logs } = montar();
   for (let i = 0; i < FILA_MAX_BLOCOS + 5; i++) sessao.enviar(Buffer.alloc(BLOCO_BYTES));
-  await sessao.fechar();
+  await vivo(() => sessao.fechar());
   const l = logs.filter((m) => m.includes('descartado'));
   assert.equal(l.length, 1);
   assert.match(l[0], /5 bloco/);
