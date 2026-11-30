@@ -29,6 +29,8 @@ function buildCreateHarness() {
       updateMany: jest.fn(),
     },
     pessoas: {
+      // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+      findMany: jest.fn(async () => []),
       findFirst: jest.fn(async ({ where }: any) => {
         if (where.bloqueado === 1) return null;
         return (
@@ -209,6 +211,8 @@ describe('VisitantesService — superfície de escrita Pessoas/Visitas (Task 4)'
       const prisma: any = {
         isConnected: true,
         pessoas: {
+          // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+          findMany: jest.fn(async () => []),
           findUnique: jest.fn(async ({ where }: any) =>
             where.id === 5
               ? { id: 5, id_condominio: 1, nome: 'Pessoa A (sem visita)', face_id: 'face-A' }

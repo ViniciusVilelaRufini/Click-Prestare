@@ -21,7 +21,7 @@ describe('create (Pessoas/Visitas) — Cadastrar e pedir autorização', () => {
   function montar() {
     const prisma: any = {
       isConnected: true,
-      pessoas: {},
+      pessoas: { findMany: jest.fn(async () => []) },
       visitas: {},
       users: { findMany: jest.fn(async () => [{ fcm_token: 'tok', name: 'Morador', phone: null }]) },
     };
@@ -47,7 +47,7 @@ describe('create (Pessoas/Visitas) — Cadastrar e pedir autorização', () => {
     );
     const s = svc as any;
     jest.spyOn(s, 'assertPodeUsarApartamento').mockResolvedValue(undefined);
-    jest.spyOn(s, 'verificarSeBloqueadoPessoa').mockResolvedValue(false);
+    jest.spyOn(s, 'bloqueioTolerante').mockResolvedValue(null);
     jest.spyOn(s, 'aptosDoMoradorMobile').mockResolvedValue(undefined);
     jest.spyOn(s, 'resolveFoto').mockImplementation(async (v: any) => v ?? null);
     jest.spyOn(s, 'gerarPinUnicoVisita').mockResolvedValue('123456');

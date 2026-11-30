@@ -75,4 +75,18 @@ describe('VisitantesPageComponent — consentimento no próprio cadastro', () =>
     expect(dto.consentimento_biometria).toBe(false);
     expect(consentimentos.registrarTerceiro).not.toHaveBeenCalled();
   });
+
+  // Onda DADOS item 9: nome/documento parecido com o de um bloqueado — a API cadastra e avisa.
+  it('aviso_bloqueio da API vira um aviso na tela', () => {
+    const tela = build();
+    const toast = (tela as any).toast;
+    const spy = jest.spyOn(toast, 'warning').mockImplementation(() => undefined);
+    service.create.mockReturnValueOnce(of({ id: 901, id_pessoa: 51, aviso_bloqueio: 'Atenção: pode estar bloqueada' }));
+    tela.abrirNovo();
+    tela.novo.nome = 'José Silva';
+    tela.novo.id_apartamento = 101;
+    tela.novo.data_hora_termino = '2099-01-01T10:00';
+    tela.salvar();
+    expect(spy).toHaveBeenCalledWith('Atenção: pode estar bloqueada');
+  });
 });

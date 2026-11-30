@@ -74,6 +74,8 @@ describe('Visita criada por morador não revela identidade de terceiros', () => 
         isConnected: true,
         visitantes: { findFirst: jest.fn(async () => null) },
         pessoas: {
+          // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+          findMany: jest.fn(async () => []),
           findFirst: jest.fn(async ({ where }: any) => {
             if (where.bloqueado === 1) return null;
             return (

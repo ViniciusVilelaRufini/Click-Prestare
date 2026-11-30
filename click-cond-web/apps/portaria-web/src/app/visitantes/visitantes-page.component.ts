@@ -1106,7 +1106,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
         data_hora_inicio: this.novo.data_hora_inicio,
         data_hora_termino: this.novo.data_hora_termino,
       }).subscribe({
-        next: () => {
+        next: (r) => {
+          if ((r as any)?.aviso_bloqueio) this.toast.warning((r as any).aviso_bloqueio);
           this.saving.set(false);
           this.cancelarForm();
           this.novo = this.estadoInicial();
@@ -1182,6 +1183,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     // visita, e depois do sync).
     this.service.create({ ...this.novo, ...(pedir && { pedir_autorizacao: true }), ...this.consentimentoNoCorpo() }).subscribe({
       next: (created) => {
+        // Nome/documento parecido com o de uma pessoa bloqueada: a API cadastrou e avisa.
+        if ((created as any)?.aviso_bloqueio) this.toast.warning((created as any).aviso_bloqueio);
         if ((created as any)?.reaproveitado) {
           this.toast.warning('Já havia um agendamento sem entrada com este nome e unidade: ele foi religado com a nova janela (nenhum cadastro novo foi criado).');
         }

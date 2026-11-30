@@ -61,6 +61,8 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
       isConnected: true,
       visitantes: { findFirst: jest.fn(async () => null) }, // unicidade de PIN
       pessoas: {
+        // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+        findMany: jest.fn(async () => []),
         findFirst: jest.fn(async ({ where }: any) => {
           if (where.bloqueado === 1) return null;
           return (

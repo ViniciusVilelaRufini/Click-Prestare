@@ -38,6 +38,14 @@ import { CardAoVivoService, type QuemRespondeu } from '../card-ao-vivo/card-ao-v
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { PASTA_FOTO_REGISTRO, ehFotoSoDeRegistro } from '../common/foto-registro.util';
 import {
+  AVISO_BLOQUEIO_PARECIDO,
+  BLOQUEADOS_COMPARADOS_MAX,
+  MSG_BLOQUEIO_MORADOR,
+  MSG_BLOQUEIO_OPERADOR,
+  compararComBloqueados,
+  type SemelhancaBloqueio,
+} from '../pessoas/bloqueio-tolerante.util';
+import {
   FOLGA_ENTRADA_INTERFONE_MS,
   eventoDaLinhaDoTempo,
   metodoDaCategoriaInterfone,
@@ -2078,14 +2086,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // confere `liberado`, nunca `bloqueado` (ver Important 4 do mesmo
     // review), então isso entregava uma credencial funcional pra alguém
     // bloqueado no condomínio.
-    const blocked = await this.verificarSeBloqueadoPessoa(
-      pessoa.id_condominio,
-      pessoa.nome,
-      pessoa.doc_identificacao,
-    );
-    if (blocked) {
-      throw new BadRequestException('Acesso negado: Este visitante/prestador está bloqueado no condomínio.');
-    }
+    //
+    // Onda DADOS item 9: a mesma comparação tolerante do cadastro (exato recusa; parecido avisa).
+    const bloqueio = await this.bloqueioTolerante(pessoa.id_condominio, pessoa.nome, pessoa.doc_identificacao, payload);
 
     // dias_semana/categorias não existem em `Pessoas` (são atributo de cada
     // `Visita`) — herda do registro mais recente que tiver, mesma regra de
@@ -2152,7 +2155,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       this.fireFacialSyncPessoa(visita.id_pessoa);
     }
 
-    return this.mapVisitaParaRespostaLegada(visita, { recortar: this.respostaParaMorador(payload) });
+    const resposta = this.mapVisitaParaRespostaLegada(visita, { recortar: this.respostaParaMorador(payload) });
+    return bloqueio && isOperador(payload) ? { ...resposta, aviso_bloqueio: AVISO_BLOQUEIO_PARECIDO } : resposta;
   }
 
   /**
@@ -2906,10 +2910,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     operador?: JwtPayload,
     opcoes: { arquivosDoServidor?: boolean } = {},
   ) {
-    const blocked = await this.verificarSeBloqueadoPessoa(dto.id_condominio, dto.nome, dto.doc_identificacao);
-    if (blocked) {
-      throw new BadRequestException('Acesso negado: Este visitante/prestador está bloqueado no condomínio.');
-    }
+    // Bloqueio tolerante (a mesma comparação do interfone): exato recusa, parecido avisa o operador.
+    const bloqueio = await this.bloqueioTolerante(dto.id_condominio, dto.nome, dto.doc_identificacao, operador);
 
     // Morador: a Pessoa (e o PIN) de outro apartamento não são dele — ver
     // OpcoesObterOuCriar e desativarOutrosCodigosVisita.
@@ -3021,32 +3023,37 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         ? { nome: dto.nome, doc_identificacao: dto.doc_identificacao ?? null, foto_pessoa: fotoPes ?? null }
         : undefined,
     });
+    // Nome/documento parecido com o de um bloqueado: o operador vê o aviso (o morador, nunca).
+    const comAviso = bloqueio && isOperador(operador) ? { ...resposta, aviso_bloqueio: AVISO_BLOQUEIO_PARECIDO } : resposta;
     // "Cadastrar e pedir": quantos moradores receberam o pedido (campo novo).
-    return avisados === undefined ? resposta : { ...resposta, avisados };
+    return avisados === undefined ? comAviso : { ...comAviso, avisados };
   }
 
   /**
-   * Mesma checagem de `verificarSeBloqueado`, mas em `Pessoas` — o caminho
-   * novo nunca escreve/lê `Visitantes`, então o bloqueio tem que morar onde a
-   * identidade mora agora.
+   * Bloqueio tolerante do console e do app (onda DADOS, item 9) — a mesma comparação do interfone
+   * (compararComBloqueados), em `Pessoas` (o caminho novo nunca lê `Visitantes`). `exato` recusa:
+   * o operador com o texto de sempre, o morador com o motivo genérico (R-cpf3: o app não revela o
+   * bloqueio). `parecido` devolve a semelhança para o chamador avisar o operador; o morador segue
+   * sem aviso (fica no log).
    */
-  private async verificarSeBloqueadoPessoa(
+  private async bloqueioTolerante(
     idCondominio: number,
     nome: string,
-    doc?: string | null,
-  ): Promise<boolean> {
-    const docNorm = PessoasService.normalizarDoc(doc);
-    const whereBlock: any = {
-      id_condominio: Number(idCondominio),
-      bloqueado: 1,
-    };
-    if (docNorm) {
-      whereBlock.OR = [{ doc_identificacao: docNorm }, { nome: { equals: nome?.trim() } }];
-    } else {
-      whereBlock.nome = { equals: nome?.trim() };
+    doc: string | null | undefined,
+    operador?: JwtPayload,
+  ): Promise<SemelhancaBloqueio | null> {
+    const bloqueados = await this.prisma.pessoas.findMany({
+      where: { id_condominio: Number(idCondominio), bloqueado: 1 },
+      select: { id: true, nome: true, doc_identificacao: true },
+      take: BLOQUEADOS_COMPARADOS_MAX,
+    });
+    const b = compararComBloqueados(bloqueados ?? [], nome, doc);
+    if (!b) return null;
+    if (b.semelhanca === 'exato') {
+      throw new BadRequestException(operador && !isOperador(operador) ? MSG_BLOQUEIO_MORADOR : MSG_BLOQUEIO_OPERADOR);
     }
-    const check = await this.prisma.pessoas.findFirst({ where: whereBlock });
-    return !!check;
+    this.logger.warn(`Cadastro com ${b.por} parecido com o de uma pessoa bloqueada (Pessoa ${b.idPessoa}, condomínio ${idCondominio}).`);
+    return b;
   }
 
   /**
