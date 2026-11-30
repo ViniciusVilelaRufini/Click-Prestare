@@ -773,13 +773,13 @@ describe('InterfoneService.fecharOrfas (serviço de voz reiniciou e perdeu o enc
 
   it('reserva vale só no estado em que foi feita e é liberada ao transferir', async () => {
     const { svc } = montar();
-    expect(svc.reservar(1, 'morador:7', 'chamando', AGORA)).toBe(true);
-    expect(svc.reservar(1, 'morador:8', 'chamando', AGORA)).toBe(false);
-    expect(svc.reservar(1, 'portaria:3', 'portaria', AGORA)).toBe(true);
-    svc.liberarReserva(1, 'morador:7'); // não é dele: nada
-    expect(svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(false);
-    svc.liberarReserva(1);
-    expect(svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(true);
+    expect(await svc.reservar(1, 'morador:7', 'chamando', AGORA)).toBe(true);
+    expect(await svc.reservar(1, 'morador:8', 'chamando', AGORA)).toBe(false);
+    expect(await svc.reservar(1, 'portaria:3', 'portaria', AGORA)).toBe(true);
+    await svc.liberarReserva(1, 'morador:7'); // não é dele: nada
+    expect(await svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(false);
+    await svc.liberarReserva(1);
+    expect(await svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(true);
   });
 
   it('grava em tocou_ids os usuários em que o toque saiu', async () => {
