@@ -3606,7 +3606,12 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     }
     // Pessoa dentro: recusa (duplo clique não reescreve a entrada). Visita
     // encerrada: nova visita, preservando a passagem anterior no histórico.
-    const idVisita = await this.visitaParaNovaPassagem(ref);
+    // A que saiu com o PIN mantido (liberada, término futuro: "Esta semana"/
+    // "Sempre que vier") volta na MESMA visita, como no leitor do portão: a
+    // entrada limpa a saída e o PIN continua o mesmo.
+    const mesmaVisita =
+      !!ref.data_entrada && !!ref.data_saida && pinSobreviveASaida(ref) && targetAptoId === ref.id_apartamento;
+    const idVisita = mesmaVisita ? Number(ref.id) : await this.visitaParaNovaPassagem(ref);
     const v = await this.gravarSemNegativaNova('visitas', idVisita, ref, esperado, payload, {
       data_entrada: new Date(),
       data_saida: null,
@@ -4147,8 +4152,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       where: {
         id_condominio: Number(idCondominio),
         codigo_acesso: codigo,
-        data_saida: null,
+        // Em aberto, ou a que já saiu mas guardou o PIN (liberada com término
+        // futuro: "Esta semana"/"Sempre que vier") — como o leitor do portão.
+        OR: [{ data_saida: null }, { liberado: 1, data_hora_termino: { gt: new Date() } }],
       },
+      orderBy: { id: 'desc' },
       include: {
         pessoa: true,
         apartamento: { select: { bloco: true, apto: true } },

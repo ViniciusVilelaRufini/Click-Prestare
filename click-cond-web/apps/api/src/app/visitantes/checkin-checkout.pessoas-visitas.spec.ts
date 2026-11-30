@@ -66,6 +66,23 @@ describe('check-in / check-out — integridade da visita', () => {
     expect(visitas.get(1000005).data_entrada).toBeInstanceOf(Date);
   });
 
+  // Rodada de correções 30/11: a visita "Esta semana"/"Sempre que vier" saiu e guardou o PIN
+  // (liberada, término futuro). A entrada pelo "Validar PIN" volta na MESMA visita — como no
+  // leitor do portão —, limpando a saída; nada de visita nova sem o PIN.
+  it('check-in na visita que saiu com o PIN mantido (liberada, término futuro): mesma visita, saída limpa', async () => {
+    const futuro = new Date(Date.now() + 6 * 86_400_000);
+    const { svc, prisma, visitas } = montar({
+      data_entrada: entrou, data_saida: saiu, liberado: 1, codigo_acesso: '123456', data_hora_termino: futuro,
+      dias_semana: 'dom,seg,ter,qua,qui,sex,sab',
+    });
+    await svc.checkIn(1000004, sindicoPortaria);
+    expect(prisma.visitas.create).not.toHaveBeenCalled();
+    const v = visitas.get(1000004);
+    expect(v.data_saida).toBeNull();
+    expect(v.data_entrada.getTime()).toBeGreaterThan(saiu.getTime());
+    expect(v.codigo_acesso).toBe('123456');
+  });
+
   it('check-in de quem já está dentro é recusado (duplo clique não reescreve a entrada)', async () => {
     const { svc, visitas } = montar({ data_entrada: entrou });
     await expect(svc.checkIn(1000004, sindicoPortaria)).rejects.toBeInstanceOf(BadRequestException);

@@ -84,4 +84,20 @@ describe('validar PIN — saída de quem está dentro', () => {
       await expect(svc({}).validarCodigo(1, '123456')).rejects.toThrow(/expirou/);
     });
   });
+  // Rodada de correções 30/11: o PIN mantido depois da saída ("Esta semana"/"Sempre que vier":
+  // liberada, término futuro) vale no "Validar PIN" como no leitor do portão.
+  it('Pessoas/Visitas: acha também a visita que saiu com o PIN mantido e oferece a entrada', async () => {
+    const svc = pessoasVisitas({
+      data_entrada: new Date(Date.now() - 20 * H),
+      data_saida: new Date(Date.now() - 19 * H),
+      data_hora_termino: new Date(Date.now() + 5 * 24 * H),
+      dias_semana: 'dom,seg,ter,qua,qui,sex,sab',
+    });
+    const r: any = await svc.validarCodigo(1, '123456');
+    expect(r).toMatchObject({ id: 1000009, status_vigencia: 'ATIVO', acao: 'entrada' });
+    const where = (svc as any).prisma.visitas.findFirst.mock.calls[0][0].where;
+    expect(where).toMatchObject({ id_condominio: 1, codigo_acesso: '123456' });
+    expect(where.data_saida).toBeUndefined();
+    expect(where.OR).toEqual([{ data_saida: null }, { liberado: 1, data_hora_termino: { gt: expect.any(Date) } }]);
+  });
 });
