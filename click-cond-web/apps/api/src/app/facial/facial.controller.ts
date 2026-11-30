@@ -60,13 +60,22 @@ function assertTokenInterno(token: string | undefined): void {
 const API_URL_PUBLICA_PADRAO = 'https://api.prestarecondominios.com.br';
 
 /**
- * O webhook_token vale como credencial do agente (resolveAgente, recortado ao próprio dispositivo nas rotas condo/*) e
- * api_user/api_password abrem o aparelho: operador que não é síndico recebe o
- * terminal sem esses campos.
+ * Segredos do dispositivo que não saem na listagem do console.
+ * - interfone_senha (senha SIP do terminal): para NENHUM papel, nem o síndico;
+ *   a tela só precisa saber se há uma gravada (`tem_interfone_senha`).
+ * - webhook_token vale como credencial do agente (resolveAgente, recortado ao
+ *   próprio dispositivo nas rotas condo/*), api_user/api_password abrem o
+ *   aparelho e token_entrega libera o QR de entregas: operador que não é
+ *   síndico recebe o terminal sem esses campos. O síndico mantém token_entrega
+ *   porque a tela de terminais usa o campo para o selo "Ligado" e para
+ *   imprimir o QR.
  */
-function semSegredosSeNaoSindico<T extends Record<string, any>>(d: T, user: JwtPayload): T {
-  if (isSindicoEstrito(user)) return semPalavraDoGuarita(d);
-  const { webhook_token: _t, api_password: _p, api_user: _u, ...resto } = d;
+export function semSegredosDoDispositivo<T extends Record<string, any>>(d: T, user: JwtPayload): T {
+  if (!d) return d;
+  const { interfone_senha: senhaSip, ...base } = d;
+  const comIndicador: Record<string, any> = { ...base, tem_interfone_senha: !!senhaSip };
+  if (isSindicoEstrito(user)) return semPalavraDoGuarita(comIndicador as unknown as T);
+  const { webhook_token: _t, api_password: _p, api_user: _u, token_entrega: _e, ...resto } = comIndicador;
   return semPalavraDoGuarita(resto as unknown as T);
 }
 
@@ -103,7 +112,7 @@ export class FacialController {
     );
     return this.service
       .listDevices(idCondominio)
-      .then((ds) => ds.map((d) => semSegredosSeNaoSindico(d, user)));
+      .then((ds) => ds.map((d) => semSegredosDoDispositivo(d, user)));
   }
 
   /**
@@ -141,7 +150,7 @@ export class FacialController {
   ) {
     const device = await this.service.getDevice(id);
     assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
-    return semSegredosSeNaoSindico(device, user);
+    return semSegredosDoDispositivo(device, user);
   }
 
   @SkipAudit()
@@ -149,7 +158,7 @@ export class FacialController {
   create(@Body() body: CreateDeviceDto, @ReqUser() user: JwtPayload) {
     assertTenantStrict(body.id_condominio, user, `criação de dispositivo`);
     assertSindicoEstrito(user, 'criar terminal');
-    return this.service.createDevice(body, user).then((d) => semPalavraDoGuarita(d));
+    return this.service.createDevice(body, user).then((d) => semSegredosDoDispositivo(d, user));
   }
 
   @SkipAudit()
@@ -162,7 +171,7 @@ export class FacialController {
     const device = await this.service.getDevice(id);
     assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
     assertSindicoEstrito(user, 'editar terminal');
-    return this.service.updateDevice(id, body, user).then((d) => semPalavraDoGuarita(d));
+    return this.service.updateDevice(id, body, user).then((d) => semSegredosDoDispositivo(d, user));
   }
 
   @SkipAudit()
