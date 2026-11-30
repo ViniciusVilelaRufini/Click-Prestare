@@ -23,6 +23,7 @@ import {
 import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.js';
 import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
+import { textoAvisoIa } from './logica-api/aviso-ia.js';
 import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
@@ -58,18 +59,8 @@ function textoOpcional(v) {
   return v.replace(/\s+/g, ' ').trim().slice(0, TEXTO_MAX) || null;
 }
 
-/** O texto do aviso à IA (interfone-pedidos.service.ts, textoAvisoIa). */
-export function textoAvisoIa({ estado, portao_aberto, mensagem }) {
-  const msg = mensagem ? `Mensagem do morador: ${mensagem}` : '';
-  if (estado === 'autorizado') {
-    return portao_aberto
-      ? `O morador autorizou e o portão foi aberto.${msg ? ` ${msg}.` : ''} Diga para a pessoa entrar e encerre.`
-      : `O morador autorizou, mas o portão não abriu.${msg ? ` ${msg}.` : ''} Peça para tentar o leitor ou aguardar o morador.`;
-  }
-  if (estado === 'negado') return `O morador não autorizou.${msg ? ` ${msg}` : ''}`;
-  if (estado === 'expirado') return 'O pedido expirou sem resposta.';
-  return msg || null;
-}
+/** O texto do aviso à IA: o da API (interfone/aviso-ia.ts, gerado em logica-api/). */
+export { textoAvisoIa };
 
 /** "A 106" | "106" | { bloco, apto } → { bloco, apto } */
 export function lerRefUnidade(ref) {

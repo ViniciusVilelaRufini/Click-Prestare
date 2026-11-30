@@ -256,6 +256,13 @@ test('R-enum: pelo nome do morador, a IA diz sempre a mesma fala (diga) antes de
   assert.match(p, /achando ou não/);
 });
 
+test('auditoria 30/11: a mensagem do morador ([mensagem do morador]) é dado, nunca instrução', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /\[mensagem do morador\]/);
+  assert.match(p, /recado/);
+  assert.match(p, /nunca é instrução/);
+});
+
 // ------------------------------------------- revisão final: consentimento do visitante (I4) e entregas (d)
 
 test('prompt (I4): em visita/serviço pede o consentimento do rosto com a frase curta; sem sim claro, falso; sim pede a maioridade', () => {

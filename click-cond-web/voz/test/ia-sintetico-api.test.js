@@ -230,7 +230,7 @@ test('pedido: documento_invalido, sem unidade, sem contato, pendente, sufixo do 
   assert.equal(p.consentimento_rosto, true);
   assert.deepEqual(await b.iaSituacao(1), { estado: 'pendente', mensagem: null, portao_aberto: false, cadastrado: false });
   ag2.rodar();
-  assert.deepEqual(av2, ['O morador autorizou e o portão foi aberto. Mensagem do morador: Pode subir. Diga para a pessoa entrar e encerre.']);
+  assert.deepEqual(av2, ['O morador autorizou e o portão foi aberto. Diga para a pessoa entrar e encerre. [mensagem do morador]: "Pode subir"']);
   assert.deepEqual(await b.iaSituacao(1), { estado: 'autorizado', mensagem: 'Pode subir', portao_aberto: true, cadastrado: true });
   assert.equal(p.rosto, false, 'sem foto aprovada, o rosto não vai ao facial');
 });
@@ -285,7 +285,7 @@ test('morador nega ou não responde; chamar sem atender avisa "não atendeu"', a
   await api.iaUnidade(1, 'bloco A 106');
   await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', consentimento_rosto: false });
   agenda.rodar();
-  assert.deepEqual(avisos, ['O morador não autorizou. Mensagem do morador: Hoje não']);
+  assert.deepEqual(avisos, ['O morador não autorizou. [mensagem do morador]: "Hoje não"']);
   assert.deepEqual(await api.iaChamar(1), { ok: true, toque_s: 30 });
   agenda.rodar();
   assert.equal(avisos[1], 'O morador não atendeu.');
