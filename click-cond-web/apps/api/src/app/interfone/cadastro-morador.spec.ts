@@ -36,7 +36,7 @@ afterAll(() => {
   }
 });
 
-function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, any>; semIa?: boolean; fotos?: any } = {}) {
+function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, any>; semIa?: boolean; fotos?: any; consentimentos?: any[] } = {}) {
   const banco = criarBancoFalso({
     condominios: [
       {
@@ -64,6 +64,7 @@ function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, 
     facial_Devices: [{ id: 12, id_condominio: 1, nome: 'Portão social', ativo: 1, fabricante: 'intelbras', interfone_habilitado: 1, interfone_dtmf: null }],
     pessoas: o.pessoas ?? [],
     visitas: o.visitas ?? [],
+    consentimentos_Terceiros: o.consentimentos ?? [],
     interfone_Chamadas: [
       {
         id: 70,
@@ -454,21 +455,50 @@ describe('melhorias 30/11 — estado: motivo, entrega, foto do rosto e cadastro 
     await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: null } });
   });
 
-  it('cadastro.tem_rosto: foto e rosto sincronizado ou enviado; erro, revogado ou sem foto não', async () => {
-    const casos: Array<[Record<string, unknown>, boolean]> = [
-      [{ face_sync_status: 'synced' }, true],
-      [{ face_sync_status: 'pending' }, true],
-      [{ face_sync_status: 'error' }, false],
-      [{ face_sync_status: 'revoked' }, false],
-      [{ face_sync_status: null }, false],
-      [{ face_sync_status: 'synced', foto_pessoa: null }, false],
+  it('cadastro.tem_rosto: foto, consentimento e rosto sincronizado ou entrando; remoção pendente, erro, revogado ou sem foto não', async () => {
+    const CONSENTIU = [{ id: 1, id_condominio: 1, tipo_pessoa: 'visitante', id_pessoa: 50, doc: CPF, aceito: 1, maior_idade: 1, registrado_em: new Date(AGORA - 86_400_000) }];
+    const ATIVA = {
+      id: 301,
+      id_pessoa: 50,
+      id_condominio: 1,
+      id_apartamento: 100,
+      is_visitante: 1,
+      is_prestador: 0,
+      data_hora_inicio: new Date(AGORA - 3_600_000),
+      data_hora_termino: FIM_HOJE,
+      data_saida: null,
+      liberado: 1,
+      bloqueado: 0,
+      codigo_acesso: '424242',
+      dias_semana: null,
+    };
+    const casos: Array<[string, Record<string, unknown>, any[], any[], boolean]> = [
+      ['synced', { face_sync_status: 'synced', face_id: 'pessoa_50' }, CONSENTIU, [], true],
+      ['pending sem face_id (o 1º envio)', { face_sync_status: 'pending', face_id: null }, CONSENTIU, [], true],
+      ['pending com visita ativa (reenvio)', { face_sync_status: 'pending', face_id: 'pessoa_50' }, CONSENTIU, [ATIVA], true],
+      ['pending sem visita ativa (remoção pendente)', { face_sync_status: 'pending', face_id: 'pessoa_50' }, CONSENTIU, [], false],
+      ['pending sem consentimento (remoção pendente)', { face_sync_status: 'pending', face_id: 'pessoa_50' }, [], [ATIVA], false],
+      ['pending sem face_id e sem consentimento', { face_sync_status: 'pending', face_id: null }, [], [], false],
+      ['error', { face_sync_status: 'error' }, CONSENTIU, [], false],
+      ['revoked', { face_sync_status: 'revoked' }, CONSENTIU, [], false],
+      ['null', { face_sync_status: null }, CONSENTIU, [], false],
+      ['synced sem foto', { face_sync_status: 'synced', foto_pessoa: null }, CONSENTIU, [], false],
     ];
-    for (const [extra, esperado] of casos) {
-      const m = montar({ pessoas: [{ ...PESSOA, ...extra }] });
+    for (const [nome, extra, consentimentos, visitas, esperado] of casos) {
+      const m = montar({ pessoas: [{ ...PESSOA, ...extra }], consentimentos, visitas });
       await ouviu(m);
       const r: any = await m.acoes.estadoParaApp(70, 7);
-      expect([extra, r.sugestao.cadastro.tem_rosto]).toEqual([extra, esperado]);
+      expect([nome, r.sugestao.cadastro.tem_rosto]).toEqual([nome, esperado]);
     }
+  });
+
+  it('foto_rosto_url: o cadastro achado com foto manda a foto do cadastro (é ela que vai ao facial); sem foto, a da chamada', async () => {
+    const com = montar({ pessoas: [PESSOA] });
+    await ouviu(com);
+    await expect(com.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: `${FOTO_VISITANTE}?assinada=1` } });
+    const sem = montar({ pessoas: [{ ...PESSOA, foto_pessoa: null }] });
+    await ouviu(sem);
+    await expect(sem.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: `${FOTO_INTERFONE}?assinada=1` } });
   });
 });
 
@@ -663,5 +693,89 @@ describe('melhorias 30/11 — controller: validade, tipo e motivo', () => {
       consentimento_rosto: false,
       tipo: 'entrega',
     });
+  });
+});
+
+describe('rodada de correções 30/11 — rosto já cadastrado e nome do cadastro', () => {
+  const PESSOA = {
+    id: 50,
+    id_condominio: 1,
+    nome: 'Érica Vilela',
+    doc_identificacao: CPF,
+    tipo_pessoa: 'visitante',
+    foto_pessoa: FOTO_VISITANTE,
+    bloqueado: 0,
+    face_sync_status: 'synced',
+    face_id: 'pessoa_50',
+  };
+  const CONSENTIU = [{ id: 1, id_condominio: 1, tipo_pessoa: 'visitante', id_pessoa: 50, doc: CPF, aceito: 1, maior_idade: 1, registrado_em: new Date(AGORA - 86_400_000) }];
+  const SEM_CAIXA = { nome: 'Érica Vilela', usar_cpf_ouvido: true, consentimento_rosto: false };
+
+  it('I1: Pessoa com rosto e consentimento já gravado ganha visita nova (semana) sem a caixa: o rosto vai ao sync pela validade nova, sem declaração nova', async () => {
+    const m = montar({ pessoas: [PESSOA], consentimentos: CONSENTIU });
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...SEM_CAIXA, validade: 'semana' });
+    expect(r).toMatchObject({ ok: true, aberto: true });
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+    expect(m.tabelas['consentimentos_Terceiros']).toHaveLength(1);
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+  });
+
+  it('I1: visita nova "só hoje" da Pessoa com rosto também sincroniza', async () => {
+    const m = montar({ pessoas: [PESSOA], consentimentos: CONSENTIU });
+    await ouviu(m);
+    await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, SEM_CAIXA);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+  });
+
+  it('I1: visita vigente reaproveitada (nada muda) e Pessoa sem foto: sem sync', async () => {
+    const vigente = {
+      id: 300,
+      id_pessoa: 50,
+      id_condominio: 1,
+      id_apartamento: 100,
+      is_visitante: 1,
+      is_prestador: 0,
+      data_hora_inicio: new Date(AGORA - 3_600_000),
+      data_hora_termino: FIM_HOJE,
+      data_saida: null,
+      liberado: 1,
+      bloqueado: 0,
+      codigo_acesso: '424242',
+      dias_semana: null,
+    };
+    const reaproveitada = montar({ pessoas: [PESSOA], consentimentos: CONSENTIU, visitas: [vigente] });
+    await ouviu(reaproveitada);
+    await expect(reaproveitada.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, SEM_CAIXA)).resolves.toMatchObject({ id_visita: 300 });
+    expect(reaproveitada.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    const semFoto = montar({ pessoas: [{ ...PESSOA, foto_pessoa: null }], consentimentos: CONSENTIU });
+    await ouviu(semFoto);
+    await semFoto.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, SEM_CAIXA);
+    expect(semFoto.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    // Achada só pelo CPF + sobrenomes (outro primeiro nome): o rosto dela não vai.
+    const outroNome = montar({ pessoas: [{ ...PESSOA, nome: 'Érica Costa Vilela' }], consentimentos: CONSENTIU });
+    await ouviu(outroNome);
+    await expect(outroNome.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...SEM_CAIXA, nome: 'Ana Costa Vilela' })).resolves.toMatchObject({ ok: true });
+    expect(outroNome.tabelas['visitas'][0].id_pessoa).toBe(50);
+    expect(outroNome.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+  });
+
+  it('auditoria: o nome do cadastro achado pelo CPF ouvido conta como sugerido (assistido.nome)', async () => {
+    const m = montar({ pessoas: [PESSOA], consentimentos: CONSENTIU });
+    await ouviu(m, 'meu nome é érica vilella souza, cpf 529.982.247-25');
+    await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, SEM_CAIXA);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ assistido_pela_ia: true, campos_sugeridos: ['nome', 'cpf'] }) }),
+    );
+  });
+
+  it('auditoria: nome digitado diferente do ouvido e do cadastro não conta como sugerido', async () => {
+    const m = montar({ pessoas: [PESSOA], consentimentos: CONSENTIU });
+    await ouviu(m, 'meu nome é érica vilella souza, cpf 529.982.247-25');
+    await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...SEM_CAIXA, nome: 'Érica Souza' });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ campos_sugeridos: ['cpf'] }) }),
+    );
   });
 });

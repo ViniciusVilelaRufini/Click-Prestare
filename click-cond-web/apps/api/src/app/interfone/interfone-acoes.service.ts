@@ -639,7 +639,10 @@ export class InterfoneAcoesService {
       const conferido = typeof corpo.cpf_mascarado !== 'string' || mascararCpf(ouvido?.cpf) === corpo.cpf_mascarado;
       const cpf = pediuCpf && conferido ? (ouvido?.cpf ?? null) : null;
       const cpfDescartado = pediuCpf && !cpf;
-      const nomeSugerido = !!ouvido?.nome && textoSimples(ouvido.nome) === textoSimples(nome);
+      // Sugerido pela IA: o nome ouvido ou o do cadastro achado pelo CPF ouvido (o app preenche com ele).
+      const cadastroOuvido = ouvido?.cpf ? await this.pessoaDoCpfOuvido(c.id, c.id_condominio, ouvido.cpf) : null;
+      const nomeSugerido =
+        (!!ouvido?.nome && textoSimples(ouvido.nome) === textoSimples(nome)) || (!!cadastroOuvido?.nome && textoSimples(cadastroOuvido.nome) === textoSimples(nome));
       // Revisão I2: com o consentimento, o rosto precisa da foto conferida (interfone/rosto/). Se a da
       // chamada é só o snapshot do começo, tira a do rosto agora; sem ela, cadastra sem rosto.
       let consentimentoRosto = corpo.consentimento_rosto === true;
@@ -738,11 +741,15 @@ export class InterfoneAcoesService {
     // Melhorias 30/11: a entrega vira sugestão mesmo sem nome; só o motivo, ainda não.
     if (!e.nome && !e.cpf && !e.entrega) return { escuta: e.escuta, sugestao: null };
     let cadastro: SugestaoParaApp['cadastro'] = null;
+    let fotoRosto = c.foto;
     if (e.cpf) {
       const p = await this.pessoaDoCpfOuvido(c.id, c.id_condominio, e.cpf);
       cadastro = p
         ? { encontrado: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, tem_rosto: p.temRosto }
         : { encontrado: false };
+      // Rodada de correções: o cadastro achado com foto manda a foto DELE (a do morador nunca troca a
+      // foto de uma Pessoa reaproveitada: é ela que vai ao facial); sem foto, a da chamada.
+      if (p?.foto) fotoRosto = p.foto;
     }
     return {
       escuta: e.escuta,
@@ -754,7 +761,7 @@ export class InterfoneAcoesService {
         motivo: e.motivo,
         tipo: e.entrega ? 'entrega' : 'visita',
         empresa: e.entrega ? e.empresa : null,
-        foto_rosto_url: await this.assinar(c.foto),
+        foto_rosto_url: await this.assinar(fotoRosto),
       },
     };
   }

@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialService } from '../facial/facial.service';
-import { contextoVisita, diaSemanaBrt, vigenteParaEntrada } from '../facial/escolha-visita.util';
+import { contextoVisita, diaSemanaBrt, vigenteParaEntrada, visitaAtiva } from '../facial/escolha-visita.util';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
@@ -107,9 +107,6 @@ export type ResultadoCadastroPortaria =
       validadeAte: Date | null;
     }
   | { ok: false; motivo: 'pessoa_bloqueada' };
-
-/** face_sync_status do rosto já sincronizado ('synced') ou enviado e esperando o aparelho ('pending'). */
-const ROSTO_ENVIADO = new Set(['synced', 'pending']);
 
 /** Pessoas bloqueadas do condomínio carregadas para comparar em memória (lista pequena). */
 const BLOQUEADOS_MAX = 1000;
@@ -393,6 +390,7 @@ export class InterfoneCadastroService {
 
     // 5/6. Visita nova; Pessoa nova com o CPF só se nenhuma Pessoa do condomínio já o tem.
     const rostoNaVisita = pessoa ? rostoNaReaproveitada : comRosto;
+    const pessoaJaExistia = !!pessoa;
     if (!pessoa) {
       const doc = documentoQueIdentifica(e.cpf);
       const cpf = doc && /^\d{11}$/.test(doc) && cpfValido(doc) ? doc : null;
@@ -420,6 +418,12 @@ export class InterfoneCadastroService {
 
     // 7. Consentimento (declarado pelo porteiro ou pelo morador) antes do sync.
     if (rostoNaVisita && pessoaVisita?.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo);
+    // Rodada de correções (I1): a Pessoa reaproveitada que já tem rosto ("Rosto já cadastrado" no app,
+    // sem a caixa) ganhou uma visita nova — o sync de sempre leva a validade nova ao facial agora, com
+    // a declaração que ela já tem (o syncPessoa confere; sem ela, nada vai). Nenhuma foto é trocada.
+    // Como todo rosto da reaproveitada, só com o nome completo batendo (nunca a achada só pelo CPF +
+    // sobrenomes, com outro primeiro nome).
+    else if (pessoaJaExistia && nomeCompletoBate && pessoaVisita?.foto_pessoa) await this.syncRosto(pessoaVisita.id);
 
     // 8. Auditoria (nunca o CPF).
     const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
@@ -754,7 +758,7 @@ export class InterfoneCadastroService {
     if (!/^\d{11}$/.test(cpf) || !cpfValido(cpf)) return null;
     const achadas = await this.prisma.pessoas.findMany({
       where: { id_condominio: idCondominio, doc_identificacao: cpf },
-      select: { id: true, nome: true, foto_pessoa: true, bloqueado: true, face_sync_status: true },
+      select: { id: true, nome: true, foto_pessoa: true, bloqueado: true, face_sync_status: true, face_id: true, tipo_pessoa: true, doc_identificacao: true },
       take: 2,
     });
     if (achadas.length !== 1) return null;
@@ -762,9 +766,43 @@ export class InterfoneCadastroService {
     // Revisão I3: com este nome o cadastro usaria o rosto da Pessoa? (a mesma regra: nomesBatem).
     const digitado = nomeProprio(nomeDigitado ?? '');
     const nomeBate = !!digitado && !!p.nome && nomesBatem(p.nome, digitado);
-    // Melhorias 30/11: rosto já cadastrado = foto e rosto sincronizado ou enviado ao facial.
-    const temRosto = !!p.foto_pessoa && ROSTO_ENVIADO.has(String(p.face_sync_status ?? ''));
+    const temRosto = await this.rostoCadastrado(idCondominio, p);
     return { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate, temRosto };
+  }
+
+  /**
+   * Melhorias 30/11 (rodada de correções): "Rosto já cadastrado" = foto e rosto sincronizado
+   * ('synced') ou ENTRANDO no facial ('pending' de envio). O 'pending' também marca a remoção que não
+   * chegou ao aparelho (syncPessoa: sem consentimento, bloqueada ou sem visita ativa, com o face_id
+   * mantido) — esse não conta. 'pending' de envio: com o consentimento gravado, não bloqueada e, já
+   * com face_id, com uma visita ativa no terminal (o reenvio); sem face_id, é o 1º envio.
+   */
+  private async rostoCadastrado(
+    idCondominio: number,
+    p: { id: number; foto_pessoa: string | null; bloqueado: number | null; face_sync_status: string | null; face_id: string | null; tipo_pessoa: string | null; doc_identificacao: string | null },
+  ): Promise<boolean> {
+    if (!p.foto_pessoa) return false;
+    const status = String(p.face_sync_status ?? '');
+    if (status === 'synced') return true;
+    if (status !== 'pending' || p.bloqueado === 1 || !this.consentimentos) return false;
+    const consentiu = await this.consentimentos.autorizouBiometria({
+      idCondominio,
+      tipoPessoa: p.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante',
+      idPessoa: p.id,
+      doc: p.doc_identificacao,
+    });
+    if (!consentiu) return false;
+    if (!p.face_id) return true;
+    // As que ainda podem valer no terminal (a mesma conta do syncPessoa): sem fim, fim no futuro ou
+    // ainda dentro (sem saída).
+    const agora = this.agora();
+    const visitas = await this.prisma.visitas.findMany({
+      where: { id_pessoa: p.id, OR: [{ data_hora_termino: null }, { data_hora_termino: { gte: new Date(agora) } }, { data_saida: null }] },
+      orderBy: { id: 'desc' },
+      take: ABERTAS_MAX,
+    });
+    const ctx = contextoVisita(agora);
+    return visitas.some((v) => visitaAtiva(v, ctx));
   }
 
   private async pessoaPeloDocumento(idCondominio: number, documentoDito: string | null, nome: string, rotulo: string) {
