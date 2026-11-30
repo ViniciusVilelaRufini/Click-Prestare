@@ -22,7 +22,7 @@ describe('getMeusEventos (morador) — só eventos do condomínio e da janela da
       apartamentos_Users: { findMany: jest.fn(async () => [{ id_apto: 101 }]) },
       visitas: { findMany: jest.fn(async () => visitas) },
       visitantes: { findMany: jest.fn(async () => visitantes) },
-      acessos_Facial: { findMany: jest.fn(async ({ where }: any) => (where.tipo_pessoa === 'morador' ? [] : acessos)) },
+      acessos_Facial: { findMany: jest.fn(async ({ where }: any) => (JSON.stringify(where).includes('"id_morador":{"in"') ? [] : acessos)) },
       condominios: { findMany: jest.fn(async () => [{ id: 1, nome: 'Cond A' }, { id: 2, nome: 'Cond B' }]) },
     };
     const svc = new MobileAuthService(
@@ -52,7 +52,7 @@ describe('getMeusEventos (morador) — só eventos do condomínio e da janela da
     expect(nomes).toContain('Dentro da visita');
     expect(nomes).not.toContain('Fora da visita');
     expect(nomes).not.toContain('Outro condominio');
-    const chamada = prisma.acessos_Facial.findMany.mock.calls.find(([a]: any) => a.where.tipo_pessoa?.in);
+    const chamada = prisma.acessos_Facial.findMany.mock.calls.find(([a]: any) => a.where.OR?.some((c: any) => c.tipo_pessoa?.in));
     expect(chamada[0].where.id_condominio).toEqual({ in: [1] });
   });
 

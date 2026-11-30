@@ -45,6 +45,7 @@ import { calcularIdade, temTermoResponsavel, validarBiometria, validarMaioridade
 import { POLITICA_VERSAO, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
 import { MfaService } from './mfa/mfa.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
+import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import { gerarPinUnicoVisita, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 import { parseLocalTimeToUTC } from '../visitantes/visitantes.service';
 import { vagaVencida, whereOutraVagaVigenteDoVisitante, whereVagaVigente } from '../vagas/vaga-vigente.util';
@@ -129,6 +130,28 @@ function mapaVisitaDoFeed<V extends { id: number; id_pessoa_alt?: number }>(
   }
   // O id da própria visita vale mais que o palpite pela Pessoa.
   return new Map([...porPessoa, ...porVisita]);
+}
+
+type PessoaDoEventoNoFeed = {
+  id_pessoa?: number | null; id_visita?: number | null; id_pessoa_ref?: number | null; id_visitante?: number | null; id_morador?: number | null;
+};
+
+/** O id do morador do evento: coluna tipada; sem ela, o legado (`tipo_pessoa='morador'` + `id_pessoa`). */
+function idMoradorDoEvento(e: PessoaDoEventoNoFeed & { tipo_pessoa?: string | null }): number | null {
+  if (e.id_morador != null) return e.id_morador;
+  return e.tipo_pessoa === 'morador' && e.id_pessoa != null ? e.id_pessoa : null;
+}
+
+/** Id que acha a visita/Pessoa do evento nos mapas do feed: coluna tipada primeiro, legado quando NULL. */
+function idVisitanteDoEvento(e: PessoaDoEventoNoFeed): number | undefined {
+  return e.id_visita ?? e.id_pessoa_ref ?? e.id_visitante ?? e.id_pessoa ?? undefined;
+}
+
+/** Ids do evento para o dedup com a entrada manual: os tipados; só sem nenhum, o `id_pessoa` legado. */
+function idsDoEventoParaDedup(e: PessoaDoEventoNoFeed): number[] {
+  const tipados = [e.id_visita, e.id_pessoa_ref, e.id_visitante].filter((n): n is number => n != null);
+  if (tipados.length) return tipados;
+  return e.id_pessoa != null ? [e.id_pessoa] : [];
 }
 
 export function linkDaFoto(...fotos: (string | null | undefined)[]): string | null {
@@ -1964,7 +1987,7 @@ export class MobileAuthService {
         if (v.id_pessoa_alt != null) fotoPorId.set(v.id_pessoa_alt, v.foto);
       }
       const idsMoradorNoFeed = [
-        ...new Set(facialEvents.filter((e) => e.tipo_pessoa === 'morador' && e.id_pessoa != null).map((e) => e.id_pessoa as number)),
+        ...new Set(facialEvents.map((e) => idMoradorDoEvento(e)).filter((id): id is number => id != null)),
       ];
       const fotoMorador = new Map<number, string | null>(
         idsMoradorNoFeed.length
@@ -1974,18 +1997,20 @@ export class MobileAuthService {
             })).map((m: any) => [m.id, linkDaFoto(m.foto_pessoa, m.user?.photo)])
           : [],
       );
-      const facialEventsAtualizados = facialEvents.map((e) => ({
-        ...e,
-        tipo_pessoa: (e.id_pessoa != null ? tipoAtualPorId.get(e.id_pessoa) : undefined) ?? e.tipo_pessoa,
-      }));
+      const facialEventsAtualizados = facialEvents.map((e) => {
+        const idVis = e.id_morador != null ? undefined : idVisitanteDoEvento(e);
+        return { ...e, tipo_pessoa: (idVis != null ? tipoAtualPorId.get(idVis) : undefined) ?? e.tipo_pessoa };
+      });
 
       const DEDUP_MS = 15_000;
       const facialBuckets = new Set<string>();
       for (const a of facialEventsAtualizados) {
         const b = Math.floor(a.timestamp.getTime() / DEDUP_MS);
-        facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b}`);
-        facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b - 1}`);
-        facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b + 1}`);
+        for (const id of idsDoEventoParaDedup(a)) {
+          facialBuckets.add(`${id}:${a.evento}:${b}`);
+          facialBuckets.add(`${id}:${a.evento}:${b - 1}`);
+          facialBuckets.add(`${id}:${a.evento}:${b + 1}`);
+        }
       }
       // `Acessos_Facial.id_pessoa` não tem um único espaço de id consistente
       // no caminho migrado — alguns tipos de evento gravam o id de `Visita`,
@@ -2053,7 +2078,10 @@ export class MobileAuthService {
         id: e.id,
         id_pessoa: e.id_pessoa,
         // Visita que o app abre (GET /visitantes/:id); morador e sem vínculo: null.
-        id_visita: e.tipo_pessoa === 'morador' ? null : (visitaPorIdFunc.get(e.id_pessoa as number) ?? null),
+        id_visita: idMoradorDoEvento(e) != null
+          ? null
+          // Coluna do evento (o escopo é o condomínio inteiro, que a busca já filtra); legado: o mapa.
+          : ((e as any).id_visita ?? visitaPorIdFunc.get(idVisitanteDoEvento(e as any) as number) ?? null),
         nome: (e.nome_pessoa || '').replace(/\s*\([^)]*\)\s*$/, '').trim(),
         evento: e.evento,
         tipo_pessoa: e.tipo_pessoa,
@@ -2063,7 +2091,9 @@ export class MobileAuthService {
         categoria,
         foto:
           (e as any).foto_evento ??
-          (e.tipo_pessoa === 'morador' ? fotoMorador : fotoPorId).get(e.id_pessoa as number) ??
+          (idMoradorDoEvento(e) != null
+            ? fotoMorador.get(idMoradorDoEvento(e) as number)
+            : fotoPorId.get(idVisitanteDoEvento(e as any) as number)) ??
           null,
         condominio: condNome,
         timestamp: e.timestamp,
@@ -2165,6 +2195,7 @@ export class MobileAuthService {
         }));
     // Morador: só as unidades DELE (a visita que ele criou para outra unidade aparece, mas não abre).
     const visitaPorId = mapaVisitaDoFeed(visitors, (v) => v.id_apartamento != null && aptoIds.includes(Number(v.id_apartamento)));
+    const idsVisitaNoEscopo = new Set(visitaPorId.values());
     const fotoEntrada = await fotosDaEntradaPeloInterfone(
       this.prisma as any,
       visitors.map((v) => ({ id: v.id, id_pessoa: v.id_pessoa_alt, id_condominio: v.id_condominio, data_entrada: v.data_entrada, categorias: v.categorias })),
@@ -2189,8 +2220,7 @@ export class MobileAuthService {
       moradorIds.length
         ? this.prisma.acessos_Facial.findMany({
             where: {
-              tipo_pessoa: 'morador',
-              id_pessoa: { in: moradorIds },
+              ...wherePessoaDoEvento('morador', moradorIds, ['morador']),
               evento: { in: ['entrada', 'saida'] },
               timestamp: { gte: cutoff },
             },
@@ -2201,10 +2231,19 @@ export class MobileAuthService {
       visEvIdFilter.length
         ? this.prisma.acessos_Facial.findMany({
             where: {
-              // id_pessoa é polimórfico (Visitantes/Visitas/Pessoas): sem o condomínio, casa evento alheio.
+              // Coluna tipada primeiro (visita / Pessoa / Visitantes legado); `id_pessoa` é polimórfico e só
+              // vale para a linha sem nenhuma coluna tipada, e ainda assim dentro do condomínio.
               id_condominio: { in: [...new Set(visitors.map((v) => v.id_condominio))] },
-              tipo_pessoa: { in: ['visitante', 'prestador'] },
-              id_pessoa: { in: visEvIdFilter },
+              OR: [
+                ...(flagMorador
+                  ? [{ id_visita: { in: visitorIds } }, ...(visitorPessoaIds.length ? [{ id_pessoa_ref: { in: visitorPessoaIds } }] : [])]
+                  : [{ id_visitante: { in: visitorIds } }]),
+                {
+                  id_visita: null, id_pessoa_ref: null, id_visitante: null, id_morador: null, id_prestador: null,
+                  tipo_pessoa: { in: ['visitante', 'prestador'] },
+                  id_pessoa: { in: visEvIdFilter },
+                },
+              ],
               evento: { in: ['entrada', 'saida'] },
               timestamp: { gte: cutoff },
             },
@@ -2259,21 +2298,26 @@ export class MobileAuthService {
     const visEvDoMorador = visEv
       .filter((e) => {
         const t = e.timestamp.getTime();
-        return janelas.some((j) => j.cond === e.id_condominio && j.ids.includes(e.id_pessoa as number) && t >= j.de && t <= j.ate);
+        // Evento com a visita gravada cai nela, sem olhar o horário; senão pela Pessoa/legado + janela.
+        if (e.id_visita != null) return janelas.some((j) => j.cond === e.id_condominio && j.ids[0] === e.id_visita);
+        const idPessoa = (e.id_pessoa_ref ?? e.id_visitante ?? e.id_pessoa) as number;
+        return janelas.some((j) => j.cond === e.id_condominio && j.ids.includes(idPessoa) && t >= j.de && t <= j.ate);
       })
       .slice(0, MAX_EVENTOS_VISITANTES_FEED);
-    const visEvAtualizados = visEvDoMorador.map((e) => ({
-      ...e,
-      tipo_pessoa: (e.id_pessoa != null ? tipoAtualPorId.get(e.id_pessoa) : undefined) ?? e.tipo_pessoa,
-    }));
+    const visEvAtualizados = visEvDoMorador.map((e) => {
+      const idVis = idVisitanteDoEvento(e);
+      return { ...e, tipo_pessoa: (idVis != null ? tipoAtualPorId.get(idVis) : undefined) ?? e.tipo_pessoa };
+    });
 
     const DEDUP_MS = 15_000;
     const facialBuckets = new Set<string>();
     for (const a of visEvAtualizados) {
       const b = Math.floor(a.timestamp.getTime() / DEDUP_MS);
-      facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b}`);
-      facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b - 1}`);
-      facialBuckets.add(`${a.id_pessoa}:${a.evento}:${b + 1}`);
+      for (const id of idsDoEventoParaDedup(a)) {
+        facialBuckets.add(`${id}:${a.evento}:${b}`);
+        facialBuckets.add(`${id}:${a.evento}:${b - 1}`);
+        facialBuckets.add(`${id}:${a.evento}:${b + 1}`);
+      }
     }
     // `Acessos_Facial.id_pessoa` não tem um único espaço de id consistente no
     // caminho migrado — alguns tipos de evento gravam o id de `Visita`,
@@ -2344,7 +2388,12 @@ export class MobileAuthService {
       id: e.id,
       id_pessoa: e.id_pessoa,
       // Visita que o app abre (GET /visitantes/:id); o próprio morador e fora da unidade: null.
-      id_visita: categoria === 'voce' ? null : (visitaPorId.get(e.id_pessoa as number) ?? null),
+      id_visita: categoria === 'voce'
+        ? null
+        // Coluna do evento (só se a visita está no escopo dele); legado: o mapa.
+        : ((e as any).id_visita != null
+          ? (idsVisitaNoEscopo.has((e as any).id_visita) ? (e as any).id_visita : null)
+          : (visitaPorId.get(idVisitanteDoEvento(e as any) as number) ?? null)),
       nome: (e.nome_pessoa || '').replace(/\s*\([^)]*\)\s*$/, '').trim(),
       evento: e.evento,
       tipo_pessoa: e.tipo_pessoa,
@@ -2354,7 +2403,9 @@ export class MobileAuthService {
       categoria,
       foto:
         (e as any).foto_evento ??
-        (categoria === 'voce' ? fotoMorador : fotoPorId).get(e.id_pessoa as number) ??
+        (categoria === 'voce'
+          ? fotoMorador.get((idMoradorDoEvento(e as any) ?? e.id_pessoa) as number)
+          : fotoPorId.get(idVisitanteDoEvento(e as any) as number)) ??
         null,
       condominio: condMap.get(e.id_condominio) || '',
       timestamp: e.timestamp,
