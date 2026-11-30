@@ -1227,6 +1227,32 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     expect(chamadas[0]).toMatchObject({ tipo: 'facial_portaria', estado: 'ia', destino: 'central', motivo_portaria: 'portaria' });
   });
 
+  it('R-emerg: ia_lotada com porteiro online → portaria (estado volta, sem ia_iniciada_em) e o console toca', async () => {
+    const { svc, realtime, chamadas } = montar(comIa(), true, { central: true });
+    await svc.novaChamadaFacial('fac-12', '106');
+    await svc.evento(1, { evento: 'toque_esgotado' });
+    await svc.evento(1, { evento: 'portaria_esgotada' });
+    expect(chamadas[0].estado).toBe('ia');
+    realtime.emitirPortaria.mockClear();
+    await expect(svc.evento(1, { evento: 'ia_lotada' } as any)).resolves.toEqual({ proximo: 'portaria' });
+    expect(chamadas[0]).toMatchObject({ estado: 'portaria', destino: 'local' });
+    expect(chamadas[0].ia_iniciada_em ?? null).toBeNull();
+    expect(eventos(realtime.emitirPortaria, 'interfone:chamada')).toHaveLength(1);
+    expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id: 1 });
+  });
+
+  it('R-emerg: ia_lotada sem porteiro online (ou fora de ia) → encerrar, nada muda', async () => {
+    const { svc, realtime, chamadas } = montar(comIa(), false, { central: true });
+    await svc.novaChamadaFacial('fac-12', '106');
+    await svc.evento(1, { evento: 'toque_esgotado' });
+    expect(chamadas[0].estado).toBe('ia');
+    await expect(svc.evento(1, { evento: 'ia_lotada' } as any)).resolves.toEqual({ proximo: 'encerrar' });
+    expect(chamadas[0].estado).toBe('ia');
+    realtime.porteirosOnline.mockResolvedValue(true);
+    await svc.evento(1, { evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 0 });
+    await expect(svc.evento(1, { evento: 'ia_lotada' } as any)).resolves.toEqual({ proximo: 'encerrar' });
+  });
+
   it('portaria_esgotada sem IA → encerrar (nada muda)', async () => {
     const semIa = [
       comIa({ ia_portao_ativa: 0 }),

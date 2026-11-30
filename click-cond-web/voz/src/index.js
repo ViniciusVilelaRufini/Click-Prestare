@@ -76,13 +76,14 @@ if (prova) {
 const ia = {
   ativa: cfg.ia.ativa,
   maxSessoes: cfg.ia.maxSessoes,
-  criarAgente: ({ registrarCanal }) => criarAgente({
+  // modo 'emergencia' (R-emerg): a vaga reservada, com a IA só para emergência.
+  criarAgente: ({ registrarCanal, modo }) => criarAgente({
     ari,
     api,
     motorPara,
     abrirMidia,
     log,
-    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos, vigia: cfg.ia.vigia },
+    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos, vigia: cfg.ia.vigia, modo },
     registrarCanal,
   }),
 };

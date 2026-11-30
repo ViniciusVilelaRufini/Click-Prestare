@@ -12,7 +12,7 @@
 // Quando o agente termina sem morador, o facial já está fora da ponte (o som de
 // indisponível toca nele direto); com o morador, fica na ponte com ele.
 import { randomUUID } from 'node:crypto';
-import { montarPrompt, abertura } from './prompt.js';
+import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
@@ -24,7 +24,6 @@ import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, re
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
 // idade e até 3 fotos, com a espera pelo morador contada junto, não cabiam em 3 min.
 const LIMITE_MS = 300_000;
-const AVISO_FIM_MS = LIMITE_MS - 30_000; // aviso meio minuto antes do corte
 const SILENCIO_MS = 15_000;
 const SILENCIO_ESPERANDO_MS = 45_000; // esperando a resposta ou o atendimento do morador
 // Auditoria 30/11: depois de a IA pedir para soletrar, a pessoa demora (letra por letra, idoso).
@@ -67,6 +66,10 @@ const CONTINUACAO_MS = 2_500;
 // Revisão r1: o encerrar só é barrado se o visitante falou nos últimos 10 s (senão ele já foi embora).
 const VISITANTE_PRESENTE_MS = 10_000;
 
+// R-emerg (30/11): a vaga reservada atende só emergência, com corte curto e duas ferramentas.
+const LIMITE_EMERGENCIA_MS = 90_000;
+const FERRAMENTAS_EMERGENCIA = new Set(['alertar_sindico', 'encerrar']);
+
 const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador', 'controle']);
 const DRENAR = new Set(['ia', 'tempo', 'silencio']);
 const ZERO_USO = () => ({ falaEntrada: 0, falaSaida: 0, textoEntrada: 0, textoSaida: 0 });
@@ -83,8 +86,9 @@ function percentil(valores, p) {
   return Math.round(ord[i]);
 }
 
-const ferramentasDoMotor = () =>
-  FERRAMENTAS.map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
+const ferramentasDoMotor = (emergencia = false) =>
+  FERRAMENTAS.filter((f) => !emergencia || FERRAMENTAS_EMERGENCIA.has(f.name))
+    .map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
 
 /** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
 const AVISO_REPETIDO_MS = 20_000;
@@ -109,6 +113,8 @@ export function criarAgente({
   const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
   const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
   const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
+  const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
+  const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
   let sinalizarFim;
   const fimSinal = new Promise((r) => { sinalizarFim = r; }); // resolve no primeiro encerrar
 
@@ -440,6 +446,8 @@ export function criarAgente({
     return async ({ nome, args }) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       marcarAtividade();
+      // R-emerg: na vaga reservada só a emergência (alertar_sindico) e o encerrar rodam.
+      if (emergencia && !FERRAMENTAS_EMERGENCIA.has(nome)) return { erro: 'ferramenta_desconhecida' };
       if (nome === 'encerrar' && faltaAvisoAoEncerrar()) {
         // Leva 3, R2 (cenário 19): sem resposta ao consentimento a IA encerrava sem avisar o morador.
         s.aviso.cobrouEncerrar = true;
@@ -582,6 +590,8 @@ export function criarAgente({
     }
     // O facial chamou uma unidade: ela já é conhecida (R2).
     s.aviso.unidade = ctx.tipo === 'facial_unidade' && !!ctx.unidade;
+    // R-emerg: a vaga reservada não avisa morador (as cobranças R1/R2 não valem).
+    if (emergencia) s.aviso.isento = true;
 
     s.canalIa = `prestare-ia-${uuid()}`;
     s.canalRalo = `${PREFIXO_RALO}${uuid()}`;
@@ -607,8 +617,8 @@ export function criarAgente({
     };
     registrarCanal(s.canalIa, aoCair('ia', 'canal IA'));
     registrarCanal(s.canalRalo, aoCair('ralo', 'canal de apoio'));
-    agendar(() => enviarSistema('Falta meio minuto. Conclua e encerre.'), AVISO_FIM_MS);
-    agendar(() => encerrarInterno('tempo'), LIMITE_MS);
+    agendar(() => enviarSistema('Falta meio minuto. Conclua e encerre.'), limiteMs - 30_000);
+    agendar(() => encerrarInterno('tempo'), limiteMs);
 
     // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem.
     const espera = comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
@@ -626,9 +636,9 @@ export function criarAgente({
 
       s.motor = motorPara(modelo);
       const sessao = Promise.resolve().then(() => s.motor.iniciar({
-        sistema: montarPrompt(ctx, relogio()),
+        sistema: emergencia ? montarPromptEmergencia(ctx, relogio()) : montarPrompt(ctx, relogio()),
         voz,
-        ferramentas: ferramentasDoMotor(),
+        ferramentas: ferramentasDoMotor(emergencia),
         sensibilidade,
         aoAudio,
         aoTexto,
@@ -656,7 +666,7 @@ export function criarAgente({
     s.conversando = true;
     s.ultimaAtividade = relogio();
     s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
-    enviarSistema(abertura(ctx, relogio()));
+    enviarSistema(emergencia ? aberturaEmergencia(ctx, relogio()) : abertura(ctx, relogio()));
     agendar(passo, PASSO_MS);
     if (vigia !== 'desligado') {
       // Sem áudio saindo para o facial com a IA falando: erro em ~5 s, em vez de 3 min mudos.

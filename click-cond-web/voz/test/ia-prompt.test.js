@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO } from '../src/ia/prompt.js';
+import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia } from '../src/ia/prompt.js';
 import { horaSaoPaulo } from '../src/ia/hora.js';
 
 const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
@@ -587,4 +587,17 @@ test('rodada 3 (sintético 13): o tipo sai do motivo; a IA não pergunta se é v
     assert.match(regra, /deixar documentos → visita/);
     assert.match(regra, /Não pergunte se é visita ou serviço: na dúvida, trate como visita/);
   }
+});
+
+test('R-emerg: prompt do modo emergência (vaga reservada) — lotada, só emergência, "Enviei um alerta ao síndico"', () => {
+  const p = montarPromptEmergencia(ctx(), Date.UTC(2026, 10, 30, 21, 0));
+  assert.match(p, /Todos os atendimentos da portaria virtual estão ocupados agora/);
+  assert.match(p, /alertar_sindico com urgente verdadeiro/);
+  assert.match(p, /Enviei um alerta ao síndico\./);
+  assert.match(p, /190/);
+  assert.match(p, /não abre o portão/i);
+  assert.doesNotMatch(p, /avisar_morador|identificar_unidade|tirar_foto/);
+  const a = aberturaEmergencia(ctx(), Date.UTC(2026, 10, 30, 21, 0));
+  assert.match(a, /Portaria virtual Prestare/);
+  assert.match(a, /Se for uma emergência, diga agora/);
 });

@@ -1525,3 +1525,34 @@ test('leva 3 r1: visitante calado há mais de 10 s → encerrar passa; acabou de
   t.motor.falarUsuario('é para visitar minha tia');
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
 });
+
+// ------------------------------------------------------------------ R-emerg (30/11): vaga reservada
+
+test('R-emerg: modo emergência — prompt e abertura só de emergência, só alertar_sindico e encerrar, corte em 90 s', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' } });
+  assert.deepEqual(t.motor.opcoes.ferramentas.map((f) => f.nome), ['alertar_sindico', 'encerrar']);
+  assert.match(t.motor.opcoes.sistema, /Todos os atendimentos da portaria virtual estão ocupados agora/);
+  assert.match(t.motor.textos[0], /Se for uma emergência, diga agora/);
+  // Ferramenta fora da lista não roda.
+  assert.deepEqual(await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false }), { erro: 'ferramenta_desconhecida' });
+  assert.equal(t.api.de('iaPedido').length, 0);
+  // A emergência funciona.
+  assert.deepEqual(await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'assalto', urgente: true }), { ok: true });
+  // O visitante segue falando (sem o corte por silêncio): o teto da vaga reservada é 90 s.
+  for (let i = 0; i < 8; i += 1) {
+    t.motor.falarUsuario('Socorro, um assalto!');
+    await t.tempo.avancar(11_000);
+  }
+  t.motor.falarUsuario('Socorro!');
+  await t.tempo.avancar(1_000);
+  assert.equal(t.terminos.length, 0);
+  await t.tempo.avancar(2_000);
+  assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+});
+
+test('R-emerg: modo emergência não cobra o aviso ao morador ao encerrar', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' } });
+  t.motor.falarUsuario('Não é emergência, obrigado.');
+  t.motor.falarIa('Use o aplicativo do morador ou o PIN do convite. Até logo.', 500);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Sem emergência.', classificacao: 'normal' }), { ok: true });
+});

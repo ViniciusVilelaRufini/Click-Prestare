@@ -179,12 +179,23 @@ export function criarServico({
 
   // ------------------------------------------------------- portaria virtual
 
-  /** Cria o agente da chamada e abre a conversa; recusa (desligada/lotada) = não atendida. */
-  function iniciarIa(c) {
+  /**
+   * Cria o agente da chamada e abre a conversa; desligada = não atendida. R-emerg (30/11): com 2+
+   * sessões, a última vaga fica reservada à emergência — lotada (ou só a reservada livre), a API decide
+   * (ia_lotada): porteiro online → portaria; senão a vaga reservada atende no modo emergência.
+   */
+  function iniciarIa(c, modo = 'normal') {
     if (c.agente) return;
     let recusa = null;
     if (!confIa.ativa) recusa = 'desligada';
     else if (sessoesIa.size >= confIa.maxSessoes) recusa = 'lotada';
+    else if (modo !== 'emergencia' && confIa.maxSessoes >= 2 && sessoesIa.size >= confIa.maxSessoes - 1) recusa = 'reservada';
+    if (recusa === 'lotada' || recusa === 'reservada') {
+      log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
+      const acoes = modo === 'emergencia' ? [] : c.maquina.iaLotada();
+      processar(c, acoes.length ? acoes : c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
+      return;
+    }
     if (recusa) {
       log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
       processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
@@ -192,7 +203,7 @@ export function criarServico({
     }
     let agente;
     try {
-      agente = confIa.criarAgente({ registrarCanal: registrarCanalIa });
+      agente = confIa.criarAgente({ registrarCanal: registrarCanalIa, modo });
     } catch (e) {
       log.warn(`[ia] agente não foi criado (chamada ${c.id}): ${e.message}`);
       processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
@@ -399,7 +410,7 @@ export function criarServico({
         if (c.ponte) rastrear(ari.tocarNaPonte(c.ponte, som(a.som)));
         return;
       case 'iniciar_ia':
-        iniciarIa(c);
+        iniciarIa(c, a.modo);
         return;
       case 'iniciar_escuta':
         iniciarEscuta(c);
@@ -440,6 +451,13 @@ export function criarServico({
   const PERGUNTAS = {
     toque_esgotado: { validos: ['portaria', 'ia'], aplicar: (c, p) => c.maquina.resposta(p) },
     portaria_esgotada: { validos: ['ia'], aplicar: (c, p) => c.maquina.respostaPortaria(p) },
+    // R-emerg: IA lotada → porteiro online (portaria); senão a vaga reservada no modo emergência.
+    ia_lotada: {
+      validos: ['portaria'],
+      aplicar: (c, p) => c.maquina.respostaIaLotada(
+        p === 'portaria' ? 'portaria' : confIa.ativa && sessoesIa.size < confIa.maxSessoes ? 'emergencia' : 'encerrar',
+      ),
+    },
   };
 
   function enviarEvento(c, a) {
