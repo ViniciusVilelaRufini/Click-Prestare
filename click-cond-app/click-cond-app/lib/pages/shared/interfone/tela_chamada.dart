@@ -229,6 +229,15 @@ class TelaChamadaState extends State<TelaChamada> {
   /// Texto do "Enviar PIN" depois do cadastro com PIN (null: sem botão).
   String? _textoDoPin;
 
+  /// Resumo do cadastro com PIN ("Visitante cadastrado · PIN … · vale …"):
+  /// com ele, a chamada que termina deixa a tela no resumo em vez de fechar.
+  String? _resumoDoPin;
+  bool _noResumo = false;
+  bool _nativaEncerrada = false;
+
+  /// O morador tocou "Não é entrega": nesta chamada a sugestão é visita.
+  bool _naoEhEntrega = false;
+
   /// Já cadastrou nesta chamada, ou a API disse que o cadastro não está
   /// disponível: o deslizar volta a só abrir.
   bool _cadastrado = false;
@@ -413,7 +422,7 @@ class TelaChamadaState extends State<TelaChamada> {
     unawaited(InterfoneApi.recusar(widget.id));
   }
 
-  /// Mostra a mensagem final e fecha a tela.
+  /// Mostra a mensagem final e fecha a tela (ou, com PIN, fica no resumo).
   void _terminar(String mensagem) {
     if (_saindo) return;
     _saindo = true;
@@ -422,12 +431,35 @@ class TelaChamadaState extends State<TelaChamada> {
     _pararConsulta();
     _sessao?.encerrar();
     if (!mounted) return;
+    if (_resumoDoPin != null) {
+      _mostrarResumo();
+      return;
+    }
     setState(() {
       _fase = 'encerrada';
       _mensagem = mensagem;
       _portaoAberto = false;
     });
     Future<void>.delayed(widget.esperaAoFechar, _fechar);
+  }
+
+  /// A ligação acabou depois de um cadastro com PIN: a tela não fecha
+  /// sozinha; fica o resumo com "Enviar PIN" e "Fechar".
+  void _mostrarResumo() {
+    _relogio?.cancel();
+    _pararConsulta();
+    if (!_nativaEncerrada) {
+      _nativaEncerrada = true;
+      // Antes do endCall: o ENDED que ele gera não volta para esta tela.
+      InterfoneChamadas.telaFechada(widget.id);
+      unawaited(widget.encerrarTelaNativa(_uuid).catchError((Object _) {}));
+    }
+    if (!mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _fase = 'encerrada';
+      _noResumo = true;
+    });
   }
 
   void _fechar() {
@@ -441,10 +473,15 @@ class TelaChamadaState extends State<TelaChamada> {
   }
 
   void _encerrarAgora() {
+    if (_noResumo) return;
     _saindo = true;
     _pararConsulta();
     _devolverReserva();
     _sessao?.encerrar();
+    if (_resumoDoPin != null) {
+      _mostrarResumo();
+      return;
+    }
     _fechar();
   }
 
@@ -472,11 +509,14 @@ class TelaChamadaState extends State<TelaChamada> {
     return s.ehEntrega || s.nomeSugerido != null;
   }
 
+  /// Entrega ouvida e o morador não disse "Não é entrega".
+  bool get _ehEntrega => _estado?.sugestao?.ehEntrega == true && !_naoEhEntrega;
+
   /// Com o visitante ouvido pela IA na tela, o deslizar abre e cadastra.
-  bool get _modoCadastro => _sugestaoAtiva && _estado?.sugestao?.ehEntrega != true;
+  bool get _modoCadastro => _sugestaoAtiva && !_ehEntrega;
 
   /// Com a entrega ouvida pela IA, o deslizar abre para a entrega (sem cadastro).
-  bool get _modoEntrega => _sugestaoAtiva && _estado?.sugestao?.ehEntrega == true;
+  bool get _modoEntrega => _sugestaoAtiva && _ehEntrega;
 
   /// "Só abrir, sem cadastrar": com o visitante ouvido na tela, menos quando
   /// ele está bloqueado (no cadastro achado ou na resposta da API).
@@ -598,6 +638,8 @@ class TelaChamadaState extends State<TelaChamada> {
           validade: validade,
           validadeAte: r.validadeAte,
         );
+        _resumoDoPin =
+            'Visitante cadastrado · PIN $pin · vale ${textoDaValidade(validade: validade, validadeAte: r.validadeAte)}';
       }
       if (!r.ok && r.motivo == 'pessoa_bloqueada') _bloqueadoPelaApi = true;
       if (!r.ok && !_recusasQueMantemOCadastro.contains(r.motivo)) _cadastroIndisponivel = true;
@@ -654,8 +696,10 @@ class TelaChamadaState extends State<TelaChamada> {
       unawaited(v.dispose().catchError((Object _) {}));
     }
     // Antes do endCall: o ENDED que ele gera não volta para esta tela.
-    InterfoneChamadas.telaFechada(widget.id);
-    unawaited(widget.encerrarTelaNativa(_uuid).catchError((Object _) {}));
+    if (!_nativaEncerrada) {
+      InterfoneChamadas.telaFechada(widget.id);
+      unawaited(widget.encerrarTelaNativa(_uuid).catchError((Object _) {}));
+    }
     super.dispose();
   }
 
@@ -706,6 +750,7 @@ class TelaChamadaState extends State<TelaChamada> {
   }
 
   Widget _construir(BuildContext context) {
+    if (_noResumo) return _construirResumo(context);
     final emChamada = _fase == 'em_chamada';
     final encerrada = _fase == 'encerrada';
     final visitante = textoDoVisitante(_visitanteNome, _visitanteMotivo);
@@ -786,7 +831,15 @@ class TelaChamadaState extends State<TelaChamada> {
                         if (sugestao != null) ...[
                           AppSpacing.gapXl,
                           if (entrega)
-                            BlocoEntregaOuvida(sugestao: sugestao)
+                            BlocoEntregaOuvida(
+                              sugestao: sugestao,
+                              aoNaoEhEntrega: emChamada && !_abrindo
+                                  ? () => setState(() {
+                                        _naoEhEntrega = true;
+                                        _mensagem = null;
+                                      })
+                                  : null,
+                            )
                           else
                             BlocoVisitanteOuvido(
                               sugestao: sugestao,
@@ -836,6 +889,59 @@ class TelaChamadaState extends State<TelaChamada> {
                   ),
                 ),
               ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Depois da ligação com cadastro e PIN: só o resumo, "Enviar PIN" e
+  /// "Fechar" (sem vídeo nem controles da chamada).
+  Widget _construirResumo(BuildContext context) {
+    return PopScope(
+      child: Scaffold(
+        backgroundColor: AppColors.bg(context),
+        body: SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(AppSpacing.xl),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Icon(PhosphorIcons.checkCircle, size: 48, color: AppColors.signalOk(context)),
+                  AppSpacing.gapLg,
+                  Semantics(
+                    liveRegion: true,
+                    child: Text(
+                      _resumoDoPin ?? '',
+                      key: const Key('interfone-resumo'),
+                      textAlign: TextAlign.center,
+                      style: AppTypography.strong(context),
+                    ),
+                  ),
+                  AppSpacing.gapSm,
+                  Text(
+                    'Chamada encerrada',
+                    textAlign: TextAlign.center,
+                    style: AppTypography.bodySecondary(context),
+                  ),
+                  AppSpacing.gapXl,
+                  AppButton(
+                    key: const Key('interfone-enviar-pin'),
+                    label: 'Enviar PIN',
+                    icon: PhosphorIcons.shareNetwork,
+                    onPressed: _enviarPin,
+                  ),
+                  AppSpacing.gapMd,
+                  AppButton(
+                    key: const Key('interfone-fechar'),
+                    label: 'Fechar',
+                    variant: AppButtonVariant.secondary,
+                    onPressed: _fechar,
+                  ),
+                ],
+              ),
             ),
           ),
         ),

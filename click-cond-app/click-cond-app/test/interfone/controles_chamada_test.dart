@@ -353,6 +353,20 @@ void main() {
       )));
       expect(find.textContaining('Ouvido:'), findsNothing);
 
+      // Acentos, caixa e espaços extras não contam.
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: '  ERICA   vilela',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela'),
+      )));
+      expect(find.textContaining('Ouvido:'), findsNothing);
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Joao Conceicao',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'João Conceição'),
+      )));
+      expect(find.textContaining('Ouvido:'), findsNothing);
+
       // Sem cadastro achado também não.
       await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Erika Vilella')));
       expect(find.textContaining('Ouvido:'), findsNothing);
@@ -453,9 +467,32 @@ void main() {
       expect(find.text('Só hoje'), findsNothing);
     });
 
+    testWidgets('"Não é entrega" aparece com o retorno e avisa quem chamou', (tester) async {
+      var toques = 0;
+      await tester.pumpWidget(_app(BlocoEntregaOuvida(
+        sugestao: const SugestaoVisitante(tipo: 'entrega', empresa: 'iFood'),
+        aoNaoEhEntrega: () => toques++,
+      )));
+      await tester.tap(find.text('Não é entrega'));
+      expect(toques, 1);
+
+      await tester.pumpWidget(_app(const BlocoEntregaOuvida(sugestao: SugestaoVisitante(tipo: 'entrega'))));
+      expect(find.text('Não é entrega'), findsNothing);
+    });
+
     testWidgets('sem empresa: ENTREGA · entregador', (tester) async {
       await tester.pumpWidget(_app(const BlocoEntregaOuvida(sugestao: SugestaoVisitante(tipo: 'entrega'))));
       expect(find.text('ENTREGA · entregador'), findsOneWidget);
+    });
+  });
+
+  group('textoDaValidade', () {
+    test('com data (ou sem resposta da API): hoje até 23:59, até dd/mm, por 1 ano', () {
+      expect(textoDaValidade(validade: 'hoje'), 'hoje até 23:59');
+      expect(textoDaValidade(validade: 'semana', validadeAte: DateTime(2026, 12, 6, 23, 59)), 'até 06/12');
+      // Sem validade_ate: 23:59 de hoje + 6 (7 dias contando hoje).
+      expect(textoDaValidade(validade: 'semana', agora: DateTime(2026, 12, 28, 9)), 'até 03/01');
+      expect(textoDaValidade(validade: 'sempre'), 'por 1 ano');
     });
   });
 

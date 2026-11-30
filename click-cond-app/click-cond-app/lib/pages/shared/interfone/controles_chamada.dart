@@ -439,7 +439,41 @@ bool cadastroJaTemRosto(SugestaoVisitante s) {
   return c != null && c.encontrado && c.temRosto;
 }
 
-String _normalizarNome(String? n) => (n ?? '').trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+const _semAcento = {
+  'á': 'a', 'à': 'a', 'â': 'a', 'ã': 'a', 'ä': 'a',
+  'é': 'e', 'è': 'e', 'ê': 'e', 'ë': 'e',
+  'í': 'i', 'ì': 'i', 'î': 'i', 'ï': 'i',
+  'ó': 'o', 'ò': 'o', 'ô': 'o', 'õ': 'o', 'ö': 'o',
+  'ú': 'u', 'ù': 'u', 'û': 'u', 'ü': 'u',
+  'ç': 'c', 'ñ': 'n', 'ý': 'y', 'ÿ': 'y',
+};
+
+/// Nome para comparar: sem acentos, sem caixa e com espaços simples.
+String _normalizarNome(String? n) {
+  final minusculo = (n ?? '').trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+  final b = StringBuffer();
+  for (final c in minusculo.split('')) {
+    b.write(_semAcento[c] ?? c);
+  }
+  return b.toString();
+}
+
+/// "Vale …" do PIN: `hoje até 23:59`, `até dd/mm` ou `por 1 ano`.
+///
+/// [validade] é a escolhida pelo morador; [validadeAte] vem da API. Sem ela, a
+/// semana vale até o dia hoje + 6 (7 dias contando hoje; [agora]).
+String textoDaValidade({required String validade, DateTime? validadeAte, DateTime? agora}) {
+  String dd(int n) => n.toString().padLeft(2, '0');
+  switch (validade) {
+    case 'semana':
+      final ate = validadeAte?.toLocal() ?? (agora ?? DateTime.now()).add(const Duration(days: 6));
+      return 'até ${dd(ate.day)}/${dd(ate.month)}';
+    case 'sempre':
+      return 'por 1 ano';
+    default:
+      return 'hoje até 23:59';
+  }
+}
 
 /// Mensagem do "Enviar PIN" (sem CPF): `Seu código de acesso ao {condomínio}
 /// é {PIN}. Vale {…}. Digite no leitor do portão.`
@@ -454,17 +488,7 @@ String textoDoPin({
   DateTime? agora,
 }) {
   final cond = condominio.trim().isEmpty ? 'condomínio' : condominio.trim();
-  String dd(int n) => n.toString().padLeft(2, '0');
-  final String vale;
-  switch (validade) {
-    case 'semana':
-      final ate = validadeAte?.toLocal() ?? (agora ?? DateTime.now()).add(const Duration(days: 6));
-      vale = 'até ${dd(ate.day)}/${dd(ate.month)}';
-    case 'sempre':
-      vale = 'por 1 ano';
-    default:
-      vale = 'hoje até 23:59';
-  }
+  final vale = textoDaValidade(validade: validade, validadeAte: validadeAte, agora: agora);
   return 'Seu código de acesso ao $cond é $pin. Vale $vale. Digite no leitor do portão.';
 }
 
@@ -756,7 +780,10 @@ class BlocoVisitanteOuvido extends StatelessWidget {
 class BlocoEntregaOuvida extends StatelessWidget {
   final SugestaoVisitante sugestao;
 
-  const BlocoEntregaOuvida({super.key, required this.sugestao});
+  /// "Não é entrega": a IA errou; volta ao modo visita nesta chamada.
+  final VoidCallback? aoNaoEhEntrega;
+
+  const BlocoEntregaOuvida({super.key, required this.sugestao, this.aoNaoEhEntrega});
 
   @override
   Widget build(BuildContext context) {
@@ -789,6 +816,16 @@ class BlocoEntregaOuvida extends StatelessWidget {
             AppSpacing.gapSm,
             _LinhaMotivo(motivo),
           ],
+          if (aoNaoEhEntrega != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                key: const Key('entrega-nao-e'),
+                onPressed: aoNaoEhEntrega,
+                style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                child: const Text('Não é entrega'),
+              ),
+            ),
         ],
       ),
     );
