@@ -14,6 +14,7 @@ import {
 import { temPortao } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
 import { ChamadaConsole, InterfoneStore } from './interfone.store';
+import { NgTemplateOutlet } from '@angular/common';
 import { CadastroChamadaComponent } from './cadastro-chamada.component';
 
 /** Texto do motivo da chamada que chegou à portaria. */
@@ -57,7 +58,7 @@ const CLASSES_FAIXA =
 @Component({
   selector: 'app-painel-chamada',
   standalone: true,
-  imports: [CadastroChamadaComponent],
+  imports: [CadastroChamadaComponent, NgTemplateOutlet],
   host: { class: 'contents' },
   template: `
     <!-- Sempre no DOM (fora do painel que some): o leitor de tela anuncia a chamada nova. -->
@@ -137,6 +138,14 @@ const CLASSES_FAIXA =
       </section>
 
       <!--
+        Sem chamada em andamento, o ATENDER de uma chamada nova vem antes do cadastro da que acabou (nunca embaixo de um
+        formulário velho). O cadastro fica sempre no mesmo lugar do DOM: o que o porteiro digitou não se perde.
+      -->
+      @if (!store.emChamada()) {
+        <ng-container [ngTemplateOutlet]="tocandoTpl" />
+      }
+
+      <!--
         Cadastro do visitante logo abaixo da chamada: fora da seção da chamada para continuar depois do fim (Cadastrar
         vale até 5 min). Escondido (não destruído) com a faixa recolhida: o que o porteiro digitou fica.
       -->
@@ -144,6 +153,15 @@ const CLASSES_FAIXA =
         <div [class.hidden]="recolhida()" data-teste="cadastro-no-painel"><app-cadastro-chamada /></div>
       }
 
+      <!-- Com chamada em andamento, o toque vem depois do cadastro dela; sem, antes do cadastro que ficou. -->
+      @if (store.emChamada()) {
+        <ng-container [ngTemplateOutlet]="tocandoTpl" />
+      }
+
+      <audio #audio autoplay class="hidden"></audio>
+    </div>
+
+    <ng-template #tocandoTpl>
       @if (store.ativo() && !recolhida()) {
         <div data-painel-interfone class="contents">
           @for (c of store.tocando(); track c.id) {
@@ -176,9 +194,7 @@ const CLASSES_FAIXA =
           }
         </div>
       }
-
-      <audio #audio autoplay class="hidden"></audio>
-    </div>
+    </ng-template>
 
     <!--
       Avisos soltos (som bloqueado, central/microfone, aviso e erro): pequenos, fixos no topo à direita, nos dois modos.

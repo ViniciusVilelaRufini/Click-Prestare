@@ -28,8 +28,9 @@ export interface ChamadaConsole extends EventoChamada {
 }
 
 /**
- * Cadastro do visitante na ligação (chamada de facial atendida por este console). Continua aberto depois do fim da
- * chamada: "Cadastrar" vale até 5 min depois do fim (`expirado`), "Cadastrar e abrir portão" só em conversa.
+ * Cadastro do visitante na ligação (chamada de facial atendida por este console). Com algo no formulário (digitado,
+ * sugerido pela IA ou foto), continua aberto depois do fim da chamada: "Cadastrar" vale até 5 min depois do fim (aí
+ * ele fecha sozinho), "Cadastrar e abrir portão" só em conversa. Intocado, fecha junto com a chamada.
  */
 export interface CadastroChamada {
   chamada: ChamadaConsole;
@@ -39,8 +40,6 @@ export interface CadastroChamada {
   sugestao: { nome?: string; cpf?: string };
   /** Hora (ms) em que a chamada terminou neste console (null: ainda em andamento). */
   fim: number | null;
-  /** Passaram 5 min do fim: a API recusa o cadastro (`chamada_expirada`). */
-  expirado: boolean;
   /** Resultado do último "Cadastrar"/"Tirar foto", mostrado dentro do formulário (nunca com o CPF). */
   mensagem: MensagemCadastro | null;
   /** Cadastrou: o formulário só mostra o resultado (com o PIN) e fecha sozinho. */
@@ -216,6 +215,8 @@ export class InterfoneStore {
   readonly fotografando = computed(() => this.emAndamento(this.fotografandoId()));
   private timerExpira: ReturnType<typeof setTimeout> | null = null;
   private timerConcluido: ReturnType<typeof setTimeout> | null = null;
+  /** O porteiro digitou no formulário aberto (nome/CPF) ou tirou a foto: o cadastro não some sozinho com chamada nova. */
+  private cadastroMexido = false;
   /** Escuta/sugestão que chegou antes de o cadastro da chamada abrir (id → último estado). */
   private readonly escutaPendente = new Map<number, EscutaPendente>();
 
@@ -517,6 +518,7 @@ export class InterfoneStore {
     try {
       const r = await firstValueFrom(this.api.foto(id).pipe(timeout(ESPERA_CADASTRO_MS)));
       if (!r?.ok) falha(textoDe(MOTIVOS_FOTO, r?.motivo, FALHA_FOTO));
+      else if (this.cadastro()?.chamada.id === id) this.cadastroMexido = true;
       return r ?? null;
     } catch (e) {
       falha(
@@ -528,6 +530,11 @@ export class InterfoneStore {
     } finally {
       if (this.fotografandoId() === id) this.fotografandoId.set(null);
     }
+  }
+
+  /** O porteiro digitou nome ou CPF no formulário aberto (chamado pelo componente do cadastro). */
+  marcarCadastroMexido(): void {
+    if (this.cadastro()) this.cadastroMexido = true;
   }
 
   /** Fecha o formulário. Em conversa (e sem cadastro feito), desliga a escuta da IA; depois do fim ela já parou. */
@@ -798,7 +805,6 @@ export class InterfoneStore {
       escuta: valida ? p!.escuta : null,
       sugestao: valida ? { ...p!.sugestao } : {},
       fim: null,
-      expirado: false,
       mensagem: null,
       concluido: false,
     });
@@ -808,6 +814,7 @@ export class InterfoneStore {
     for (const t of [this.timerExpira, this.timerConcluido]) if (t) clearTimeout(t);
     this.timerExpira = this.timerConcluido = null;
     this.cadastro.set(null);
+    this.cadastroMexido = false;
     this.cadastrandoId.set(null);
     this.fotografandoId.set(null);
   }
@@ -844,17 +851,36 @@ export class InterfoneStore {
     this.escutaPendente.set(id, p);
   }
 
-  /** A chamada do cadastro terminou: o formulário fica, e "Cadastrar" vale até 5 min depois. */
+  /**
+   * A chamada do cadastro terminou. Formulário intocado (nada digitado, nenhuma sugestão, nenhuma foto) fecha na hora:
+   * a coluna não fica aberta à toa. Com algo nele, fica, e "Cadastrar" vale até 5 min depois; passou o prazo, fecha
+   * com um aviso curto.
+   */
   private marcarFimDoCadastro(id: number): void {
     const cad = this.cadastro();
     if (!cad || cad.chamada.id !== id || cad.fim !== null) return;
+    if (!cad.concluido && !this.cadastroMexido && !cad.sugestao.nome && !cad.sugestao.cpf) {
+      this.zerarCadastro();
+      return;
+    }
     this.cadastro.set({ ...cad, fim: Date.now() });
+    if (cad.concluido) return; // o timer do concluído fecha
     if (this.timerExpira) clearTimeout(this.timerExpira);
     this.timerExpira = setTimeout(() => {
       this.timerExpira = null;
-      const atual = this.cadastro();
-      if (atual?.chamada.id === id) this.cadastro.set({ ...atual, expirado: true });
+      if (this.cadastro()?.chamada.id !== id) return;
+      this.zerarCadastro();
+      this.mostrarAviso('O prazo para cadastrar esta visita terminou.');
     }, JANELA_CADASTRO_MS);
+  }
+
+  /**
+   * Chamada nova tocando com o cadastro de uma que já acabou: sem digitação do porteiro (no máximo a sugestão da IA),
+   * ele sai, para o ATENDER não ficar escondido atrás de um formulário velho. Com digitação, fica (abaixo do toque).
+   */
+  private soltarCadastroVelho(): void {
+    const cad = this.cadastro();
+    if (cad && cad.fim !== null && !cad.concluido && !this.cadastroMexido) this.zerarCadastro();
   }
 
   private aoEscuta(d: unknown): void {
@@ -929,6 +955,7 @@ export class InterfoneStore {
   }
 
   private colocarNoToque(c: ChamadaConsole): void {
+    if (!this.tocando().some((x) => x.id === c.id)) this.soltarCadastroVelho();
     this.tocando.update((lista) => {
       const i = lista.findIndex((x) => x.id === c.id);
       if (i < 0) return [...lista, c];

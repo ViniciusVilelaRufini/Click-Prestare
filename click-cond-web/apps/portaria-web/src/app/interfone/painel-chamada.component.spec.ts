@@ -77,6 +77,7 @@ describe('PainelChamadaComponent', () => {
     const { fixture, el, painel } = render();
     await emConversa(fixture);
     expect(el.querySelector('[data-teste="cadastro-chamada"]')).not.toBeNull();
+    store.marcarCadastroMexido();
     sip.ultima!.acabar({ atendida: true });
     await fixture.whenStable();
     expect(store.emChamada()).toBeNull();
@@ -85,6 +86,67 @@ describe('PainelChamadaComponent', () => {
     store.fecharCadastro();
     await fixture.whenStable();
     expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+  });
+
+  describe('cadastro de uma chamada que acabou', () => {
+    it('chamada nova tocando: o ATENDER vem antes do formulário', async () => {
+      const { fixture, el, botao } = render(undefined, 1440);
+      await emConversa(fixture);
+      store.marcarCadastroMexido();
+      sip.ultima!.acabar({ atendida: true });
+      await fixture.whenStable();
+      rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 44 });
+      await fixture.whenStable();
+      const atender = botao('ATENDER')!;
+      const form = el.querySelector('[data-teste="cadastro-chamada"]')!;
+      expect(atender).not.toBeNull();
+      expect(form).not.toBeNull();
+      expect(atender.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('chamada nova tocando com o formulário só com sugestão da IA: o formulário sai', async () => {
+      const { fixture, el, botao } = render(undefined, 1440);
+      await emConversa(fixture);
+      rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
+      sip.ultima!.acabar({ atendida: true });
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).not.toBeNull();
+      rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 44 });
+      await fixture.whenStable();
+      expect(botao('ATENDER')).not.toBeNull();
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+    });
+
+    it('fim com o formulário intocado: a coluna fecha na hora', async () => {
+      const { fixture, painel } = render(undefined, 1440);
+      await emConversa(fixture);
+      expect(document.documentElement.style.getPropertyValue('--chamada-coluna')).toBe('380px');
+      sip.ultima!.acabar({ atendida: true });
+      await fixture.whenStable();
+      expect(painel().classList.contains('hidden')).toBe(true);
+      expect(document.documentElement.style.getPropertyValue('--chamada-coluna')).toBe('0px');
+    });
+
+    it('prazo de 5 min: a coluna fecha e fica o aviso pequeno', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      await emConversa(fixture);
+      store.marcarCadastroMexido();
+      jest.useFakeTimers();
+      try {
+        sip.ultima!.acabar({ atendida: true });
+        fixture.detectChanges();
+        expect(painel().classList.contains('hidden')).toBe(false);
+        jest.advanceTimersByTime(5 * 60_000);
+        fixture.detectChanges();
+        expect(painel().classList.contains('hidden')).toBe(true);
+        expect(document.documentElement.style.getPropertyValue('--chamada-coluna')).toBe('0px');
+        expect(el.querySelector('[data-teste="avisos-interfone"]')?.textContent).toContain(
+          'O prazo para cadastrar esta visita terminou.',
+        );
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   it('chamada do morador não mostra cadastro', async () => {

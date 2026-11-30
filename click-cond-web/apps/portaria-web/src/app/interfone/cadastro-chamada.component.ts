@@ -185,9 +185,7 @@ export function mascaraCpf(valor: string): string {
         @if (erroLocal() ?? cad.mensagem?.texto; as e) {
           <p class="text-sm text-[var(--ink-muted)] flex items-center gap-2" role="alert" data-teste="mensagem-cadastro"><span class="ps-dot ps-dot-danger"></span>{{ e }}</p>
         }
-        @if (cad.expirado) {
-          <p class="ps-cap" data-teste="prazo">O prazo para cadastrar esta chamada terminou.</p>
-        } @else if (cad.fim !== null) {
+        @if (cad.fim !== null) {
           <p class="ps-cap" data-teste="prazo">A chamada terminou. Dá para cadastrar até 5 min depois do fim, sem abrir o portão.</p>
         }
         @if (tipo() === 'entrega') {
@@ -204,7 +202,7 @@ export function mascaraCpf(valor: string): string {
           <button
             type="button"
             class="ps-btn ps-btn-sec disabled:opacity-40"
-            [disabled]="tipo() === 'entrega' || store.cadastrando() || cad.expirado"
+            [disabled]="tipo() === 'entrega' || store.cadastrando()"
             (click)="enviar(false)"
           >Cadastrar</button>
           <button type="button" class="ps-btn ps-btn-sec" (click)="store.fecharCadastro()">Fechar</button>
@@ -275,6 +273,7 @@ export class CadastroChamadaComponent {
   editarNome(valor: string): void {
     this.nome.set(valor);
     this.editadoNome = true;
+    this.store.marcarCadastroMexido();
     this.marcaNome.set(false);
     this.erroLocal.set(null);
   }
@@ -284,6 +283,7 @@ export class CadastroChamadaComponent {
     input.value = m;
     this.cpf.set(m);
     this.editadoCpf = true;
+    this.store.marcarCadastroMexido();
     this.marcaCpf.set(false);
     this.erroLocal.set(null);
   }
@@ -339,7 +339,7 @@ export class CadastroChamadaComponent {
     const cad = this.store.cadastro();
     if (!cad || cad.concluido || this.store.cadastrando()) return;
     const tipo = this.tipo();
-    if (abrir ? !this.podeAbrirAqui() : tipo === 'entrega' || cad.expirado) return;
+    if (abrir ? !this.podeAbrirAqui() : tipo === 'entrega') return;
     this.erroLocal.set(null);
 
     const nome = this.nome().trim();

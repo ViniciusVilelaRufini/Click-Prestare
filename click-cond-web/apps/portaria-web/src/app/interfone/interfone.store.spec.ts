@@ -845,8 +845,30 @@ describe('InterfoneStore', () => {
       expect(store.cadastro()).toBeNull();
     });
 
-    it('chamada termina: o cadastro continua aberto até fecharCadastro()', async () => {
+    it('chamada termina com o formulário intocado: o cadastro fecha na hora', async () => {
       await atenderFacial();
+      sip.ultima!.acabar({ atendida: true });
+      expect(store.emChamada()).toBeNull();
+      expect(store.cadastro()).toBeNull();
+    });
+
+    it('chamada termina com sugestão da IA ou foto tirada: o cadastro continua', async () => {
+      await atenderFacial();
+      rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' });
+      sip.ultima!.acabar({ atendida: true });
+      expect(store.cadastro()?.chamada.id).toBe(41);
+      store.fecharCadastro();
+
+      await atenderFacial({ ...CHAMADA_FACIAL, id: 44 });
+      api.foto.mockReturnValueOnce(of({ ok: true, foto_url: 'https://s3/nova.jpg' }) as never);
+      await store.tirarFoto();
+      sip.ultima!.acabar({ atendida: true });
+      expect(store.cadastro()?.chamada.id).toBe(44);
+    });
+
+    it('chamada termina: com nome/CPF digitado o cadastro continua aberto até fecharCadastro()', async () => {
+      await atenderFacial();
+      store.marcarCadastroMexido();
       sip.ultima!.acabar({ atendida: true });
       expect(store.emChamada()).toBeNull();
       expect(store.cadastro()?.chamada.id).toBe(41);
@@ -855,14 +877,32 @@ describe('InterfoneStore', () => {
       expect(store.cadastro()).toBeNull();
     });
 
-    it('5 min depois do fim o cadastro marca expirado', async () => {
+    it('chamada nova tocando com o cadastro de uma que acabou: sem digitação ele sai; com digitação, fica', async () => {
       await atenderFacial();
+      rt.emitir('interfone:sugestao', { id: 41, nome: 'Érica' }); // só sugestão: não é digitação do porteiro
+      sip.ultima!.acabar({ atendida: true });
+      expect(store.cadastro()?.chamada.id).toBe(41);
+      rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 44 });
+      expect(store.cadastro()).toBeNull();
+
+      await atenderFacial({ ...CHAMADA_FACIAL, id: 44 });
+      store.marcarCadastroMexido();
+      sip.ultima!.acabar({ atendida: true });
+      rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 45 });
+      expect(store.cadastro()?.chamada.id).toBe(44);
+    });
+
+    it('5 min depois do fim o cadastro fecha e avisa que o prazo terminou', async () => {
+      await atenderFacial();
+      store.marcarCadastroMexido();
       jest.useFakeTimers();
       try {
         store.encerrar();
-        expect(store.cadastro()?.expirado).toBe(false);
-        jest.advanceTimersByTime(5 * 60_000);
-        expect(store.cadastro()?.expirado).toBe(true);
+        jest.advanceTimersByTime(5 * 60_000 - 1);
+        expect(store.cadastro()).not.toBeNull();
+        jest.advanceTimersByTime(1);
+        expect(store.cadastro()).toBeNull();
+        expect(store.aviso()).toBe('O prazo para cadastrar esta visita terminou.');
       } finally {
         store.parar();
         jest.useRealTimers();
@@ -1039,6 +1079,7 @@ describe('InterfoneStore', () => {
 
       store.encerrar();
       await atenderFacial({ ...CHAMADA_FACIAL, id: 44 });
+      store.marcarCadastroMexido();
       sip.ultima!.acabar({ atendida: true });
       api.pararEscuta.mockClear();
       store.fecharCadastro();

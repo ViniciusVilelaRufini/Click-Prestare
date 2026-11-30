@@ -196,12 +196,20 @@ describe('CadastroChamadaComponent', () => {
     expect(api.cadastrar).toHaveBeenLastCalledWith(41, expect.objectContaining({ abrir: false, nome: 'Érica Lima' }));
   });
 
-  it('5 min depois do fim "Cadastrar" também desabilita', async () => {
-    const { botao, estavel } = await render();
+  it('sem nada digitado o formulário fecha no fim da chamada; com o CPF digitado, fica', async () => {
+    const r1 = await render();
     sip.ultima!.acabar({ atendida: true });
-    store.cadastro.update((c) => (c ? { ...c, expirado: true } : c));
+    await r1.estavel();
+    expect(store.cadastro()).toBeNull();
+    expect(r1.q('cadastro-chamada')).toBeNull();
+    store.parar();
+    TestBed.resetTestingModule();
+
+    const { q, digitar, estavel } = await render();
+    await digitar('campo-cpf', '529');
+    sip.ultima!.acabar({ atendida: true });
     await estavel();
-    expect(botao('Cadastrar')!.disabled).toBe(true);
+    expect(q('cadastro-chamada')).not.toBeNull();
   });
 
   it('facial_portaria exige unidade escolhida antes de enviar; facial_unidade mostra a unidade da chamada', async () => {
