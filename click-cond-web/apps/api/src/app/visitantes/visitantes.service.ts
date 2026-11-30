@@ -12,7 +12,8 @@ import {
   Optional,
 } from '@nestjs/common';
 import { randomInt } from 'crypto';
-import { erroDocumento, erroVisita } from '../common/documento.util';
+import { ehDocumentoMascarado, erroDocumento, erroVisita } from '../common/documento.util';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { validarCodigoTag } from '../common/tag-codigo.util';
 import { assertTagNaoEmUso } from '../common/tag-em-uso.util';
 import { PrismaService } from '../prisma/prisma.service';
@@ -1090,6 +1091,44 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
    * mostra pessoas e o card de detalhes (modal) mostra todas as visitas.
    */
   async listarPessoas(idCondominio: number, search?: string) {
+    // O documento sai mascarado (`***.***.*88-52`) para qualquer papel: a tela só o escondia
+    // com CSS e o GET entregava o de todos os visitantes. Busca e agrupamento rodam sobre o
+    // valor cheio (abaixo); o valor inteiro vem por `revelarDocumentoPessoa`, auditado.
+    const lista: any[] = await this.listarPessoasSemMascara(idCondominio, search);
+    return lista.map((p) => ({
+      ...p,
+      doc_identificacao: p.doc_identificacao ? mascararDocumento(String(p.doc_identificacao)) : p.doc_identificacao,
+    }));
+  }
+
+  /**
+   * Documento cheio de uma pessoa (o olho da lista). `idPessoaRef` é o mesmo de
+   * editar/remover: `Pessoas.id` com a migração ligada, `Visitantes.id` no legado.
+   * Pessoa de outro condomínio é 404; o acesso registra DOCUMENTO_REVELADO sem o valor.
+   */
+  async revelarDocumentoPessoa(
+    idCondominio: number,
+    idPessoaRef: number,
+    payload?: JwtPayload,
+  ): Promise<{ documento: string | null }> {
+    const ref: any = pessoasMigrationEnabled(this.prisma)
+      ? await this.prisma.pessoas.findUnique({ where: { id: Number(idPessoaRef) } })
+      : await this.prisma.visitantes.findUnique({ where: { id: Number(idPessoaRef) } });
+    if (!ref || Number(ref.id_condominio) !== Number(idCondominio)) {
+      throw new NotFoundException('Cadastro do visitante não encontrado.');
+    }
+    await this.auditoria.registrar({
+      id_condominio: Number(idCondominio),
+      usuario_nome: payload?.nome ?? 'Portaria',
+      acao: 'DOCUMENTO_REVELADO',
+      modulo: 'visitantes',
+      entidade_id: Number(idPessoaRef),
+      descricao: `Viu o documento completo de "${ref.nome}"`,
+    });
+    return { documento: ref.doc_identificacao ?? null };
+  }
+
+  private async listarPessoasSemMascara(idCondominio: number, search?: string) {
     if (!this.prisma.isConnected) {
       return [];
     }
@@ -2253,6 +2292,12 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   ) {
     // Mesma flag das escritas por visita; cobre também o `bloqueado` (desbloqueio) que o corpo pode trazer.
     await this.assertFlagCadastrarVisitante(idCondominio, payload);
+    // A lista devolve o documento mascarado e a tela reenvia o que recebeu: com `*` é "não mudou".
+    // Sem isto a máscara virava o documento gravado ("8852" depois da normalização).
+    if (ehDocumentoMascarado(dto.doc_identificacao)) {
+      const { doc_identificacao: _mascarado, ...semDocumento } = dto;
+      dto = semDocumento;
+    }
     const erroDoc = erroDocumento(dto.doc_identificacao);
     if (erroDoc) throw new BadRequestException(erroDoc);
 

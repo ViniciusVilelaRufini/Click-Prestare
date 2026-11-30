@@ -254,6 +254,14 @@ export class VisitantesService {
     return this.http.get<Pessoa[]>(`${this.base}/pessoas`, { params });
   }
 
+  /**
+   * Documento cheio da pessoa (`chavePessoa`: id da Pessoa, ou da visita no legado). A lista
+   * vem mascarada e esta rota registra a consulta na auditoria.
+   */
+  revelarDocumento(idPessoa: number): Observable<{ documento: string | null }> {
+    return this.http.get<{ documento: string | null }>(`${this.base}/pessoas/${idPessoa}/documento`);
+  }
+
   novaVisitaPessoa(
     idRef: number,
     dto: { id_apartamento: number; data_hora_inicio?: string; data_hora_termino?: string },

@@ -10,6 +10,7 @@ import { VisitantesService, Pessoa } from '../visitantes/visitantes.service';
 import { Visitante } from '../visitantes/visitante.model';
 import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
 import { compressImage } from '../shared/image-compress.util';
+import { documentoParaEnvio } from '../shared/mask-doc.pipe';
 import { ConsentimentosApi } from '../core/consentimentos.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { AuthService } from '../auth/auth.service';
@@ -191,7 +192,8 @@ export class PrestadoresPageComponent implements OnInit {
     // principal e é ambíguo para um endpoint que edita a pessoa inteira.
     this.visitantesApi.atualizarPessoa(this.chavePessoa(p), {
       nome: this.editAcessoForm.nome,
-      doc_identificacao: this.editAcessoForm.doc_identificacao,
+      // O documento que veio mascarado da lista não volta (a API também o ignoraria).
+      doc_identificacao: documentoParaEnvio(this.editAcessoForm.doc_identificacao),
       tag_rfid: (this.editAcessoForm.tag_rfid ?? '').trim() || null,
       is_prestador: 1,
       ...(this.editAcessoForm.foto_pessoa !== undefined && { foto_pessoa: this.editAcessoForm.foto_pessoa }),

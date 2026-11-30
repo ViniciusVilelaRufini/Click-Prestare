@@ -18,6 +18,8 @@ import { MSG_CONTA_DE_OUTRO_CONDOMINIO, ehVinculoUnidadeRepetido, usuarioTemVinc
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { contaOrfaAutocriada, contaTemVinculoEmOutroCondominioValido, invalidarPosseDaConta } from '../common/adocao-conta.util';
 import { randomBytes } from 'crypto';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
+import { ehDocumentoMascarado } from '../common/documento.util';
 import { calcularIdade, temTermoResponsavel, validarBiometria, validarMaioridade } from '../common/idade.util';
 
 import { chaveUnidade, normalizarBloco, rotuloBloco } from '../common/rotulo-bloco.util';
@@ -597,8 +599,54 @@ export class MoradoresService {
    * Para a portaria, listamos moradores diretamente filtrados por id_condominio
    * e juntamos foto via Users. Quando o app legado popular Apartamentos_Users
    * podemos cruzar pelo apartamento.
+   *
+   * O CPF sai mascarado (`***.***.*88-52`) para qualquer papel, síndico
+   * incluso: a tela só o escondia com CSS e o GET entregava o do prédio
+   * inteiro. O valor cheio vem por `revelarDocumento`, que fica auditado.
+   * `documentoCompleto` é só para quem já decide a máscara por conta própria
+   * (exportação do síndico) ou não é o console (CRM).
    */
-  async findAll(idCondominio: number, search?: string, idApto?: number) {
+  async findAll(
+    idCondominio: number,
+    search?: string,
+    idApto?: number,
+    opcoes?: { documentoCompleto?: boolean },
+  ) {
+    // A busca roda sobre o valor cheio (quem digita o CPF inteiro ainda acha); a máscara vem depois.
+    const lista = await this.listarSemMascara(idCondominio, search, idApto);
+    if (opcoes?.documentoCompleto) return lista;
+    return lista.map((m: any) => ({ ...m, documento: m.documento ? mascararDocumento(String(m.documento)) : m.documento }));
+  }
+
+  /**
+   * CPF cheio de um morador, para o olho da lista. Registra DOCUMENTO_REVELADO (sem o
+   * valor) e só responde para morador do condomínio da rota: o de outro prédio é 404.
+   */
+  async revelarDocumento(idCondominio: number, id: number, operador?: JwtPayload): Promise<{ documento: string | null }> {
+    const m = this.prisma.isConnected
+      ? await this.prisma.moradores.findUnique({ where: { id: Number(id) }, include: { user: { select: { cpf: true } } } })
+      : (MoradoresService.mockMoradores.find((x) => x.id === Number(id)) as any);
+    if (!m || Number(m.id_condominio) !== Number(idCondominio)) {
+      throw new NotFoundException(`Morador ${id} não encontrado`);
+    }
+    // Mesmo fallback da lista por unidade: sem CPF no cadastro, vale o da conta — se ela não for também de outro prédio.
+    let documento: string | null = m.documento ?? null;
+    if (!documento && m.user?.cpf && m.id_user != null) {
+      const deFora = await usuarioTemVinculoEmOutroCondominio(this.prisma as any, m.id_user, Number(idCondominio));
+      if (!deFora) documento = m.user.cpf;
+    }
+    await this.auditoria.registrar({
+      id_condominio: Number(idCondominio),
+      usuario_nome: operador?.nome ?? 'Portaria',
+      acao: 'DOCUMENTO_REVELADO',
+      modulo: 'moradores',
+      entidade_id: Number(id),
+      descricao: `Viu o documento completo do morador "${m.nome}"`,
+    });
+    return { documento };
+  }
+
+  private async listarSemMascara(idCondominio: number, search?: string, idApto?: number) {
     if (!this.prisma.isConnected) {
       return MoradoresService.mockMoradores.filter(m =>
         !search || m.nome.toLowerCase().includes(search.toLowerCase()) || (m.documento || '').includes(search)
@@ -1411,6 +1459,12 @@ export class MoradoresService {
   }
 
   async update(id: number, dto: Partial<CreateMoradorDto>, operador?: JwtPayload) {
+    // A lista devolve o CPF mascarado; a tela que reenvia o que recebeu não pode gravar a máscara
+    // por cima do documento real (nem no cadastro, nem no CPF da conta). Com `*` é "não mudou".
+    if (ehDocumentoMascarado(dto.documento)) {
+      const { documento: _mascarado, ...semDocumento } = dto;
+      dto = semDocumento;
+    }
     if (!this.prisma.isConnected) {
       const idx = MoradoresService.mockMoradores.findIndex(x => x.id === id);
       if (idx !== -1) {
@@ -2126,7 +2180,7 @@ export class MoradoresService {
       ip?: string;
     },
   ) {
-    const list = await this.findAll(idCondominio);
+    const list = await this.findAll(idCondominio, undefined, undefined, { documentoCompleto: true });
     const deveMascarar = options?.mascarar !== false; // padrão true para cumprir minimização LGPD
     const finalidade = options?.finalidade || 'Não informada';
 

@@ -22,7 +22,7 @@ import { InputMaskDirective } from '../shared/input-mask.directive';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { compressImage } from '../shared/image-compress.util';
 import { RealtimeService } from '../shared/realtime.service';
-import { MaskDocPipe } from '../shared/mask-doc.pipe';
+import { MaskDocPipe, documentoParaEnvio } from '../shared/mask-doc.pipe';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
 import { AuthService } from '../auth/auth.service';
@@ -102,7 +102,13 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   readonly search = signal('');
   readonly viewFilter = signal<'todos' | 'ativos' | 'liberados' | 'historico'>('todos');
   readonly pinsRevelados = signal<Set<number>>(new Set());
-  readonly docsRevelados = signal<Set<number>>(new Set());
+  /**
+   * Documentos revelados pelo olho da lista (chavePessoa → valor cheio). A lista vem
+   * mascarada da API: revelar pede o valor à rota auditada; esconder só tira daqui.
+   */
+  readonly docsRevelados = signal<Map<number, string>>(new Map());
+  /** Olho do modal de detalhes (por id da visita): o documento ali vem da rota de detalhes. */
+  readonly docsDetalheRevelados = signal<Set<number>>(new Set());
 
   readonly showValidationModal = signal(false);
 
@@ -1137,7 +1143,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       const mudou = <T>(atual: T, antes: T | undefined) => !o || atual !== antes;
       this.service.atualizarPessoa(this.editingIdPessoa ?? this.editingId, {
         nome: this.novo.nome,
-        doc_identificacao: this.novo.doc_identificacao,
+        // O documento que veio mascarado da lista não volta (a API também o ignoraria).
+        doc_identificacao: documentoParaEnvio(this.novo.doc_identificacao),
         foto_pessoa: this.novo.foto_pessoa ?? undefined,
         foto_documento: this.novo.foto_documento ?? undefined,
         ...(mudou(Number(this.novo.is_prestador ?? 0), o?.is_prestador) && {
@@ -1155,7 +1162,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
               tipoPessoa: this.novo.is_prestador ? 'prestador' : 'visitante',
               // Mesmo id da Pessoa que o resto da edicao usa (o da visita so no caminho legado).
               idPessoa: this.editingIdPessoa ?? this.editingId,
-              doc: this.novo.doc_identificacao || undefined,
+              doc: documentoParaEnvio(this.novo.doc_identificacao) || undefined,
               biometria: this.consentimentoBiometria(),
               maiorIdade: this.consentimentoBiometria(),
             }).subscribe({ error: (err) => console.error('Erro ao registrar consentimento de terceiro:', err) });
@@ -1474,15 +1481,33 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.pinsRevelados.set(current);
   }
 
-  toggleDoc(id: number, event: Event) {
+  toggleDoc(chave: number, event: Event) {
     event.stopPropagation();
-    const current = new Set(this.docsRevelados());
+    if (this.docsRevelados().has(chave)) {
+      const semEle = new Map(this.docsRevelados());
+      semEle.delete(chave);
+      this.docsRevelados.set(semEle);
+      return;
+    }
+    this.service.revelarDocumento(chave).subscribe({
+      next: (r) => {
+        const com = new Map(this.docsRevelados());
+        com.set(chave, r?.documento ?? '');
+        this.docsRevelados.set(com);
+      },
+      error: (e) => this.toast.error(e?.error?.message ?? 'Não foi possível mostrar o documento.'),
+    });
+  }
+
+  toggleDocDetalhe(id: number, event: Event) {
+    event.stopPropagation();
+    const current = new Set(this.docsDetalheRevelados());
     if (current.has(id)) {
       current.delete(id);
     } else {
       current.add(id);
     }
-    this.docsRevelados.set(current);
+    this.docsDetalheRevelados.set(current);
   }
 
   duracao(v: Visitante | Pessoa): string {

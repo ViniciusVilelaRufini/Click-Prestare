@@ -92,6 +92,8 @@ function chaveTipo(tipo: string | null | undefined): string {
 export function payloadEdicaoMorador(original: OriginalEdicaoMorador, novo: CreateMorador): Partial<CreateMorador> {
   const p: Partial<CreateMorador> = { ...novo };
   delete p.sendCredentials;
+  // CPF que veio mascarado (`***.***.*88-52`) não foi digitado: não vai no corpo.
+  if ((novo.documento ?? '').includes('*')) delete p.documento;
   const igual = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim() === (b ?? '').trim();
   if (igual(novo.email, original.email)) delete p.email;
   if (igual(novo.foto_pessoa, original.foto_pessoa)) delete p.foto_pessoa;

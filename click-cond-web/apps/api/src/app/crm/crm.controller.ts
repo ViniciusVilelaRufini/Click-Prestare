@@ -199,7 +199,8 @@ export class CrmController {
     @Param('id', ParseIntPipe) id: number,
     @Query('search') search?: string,
   ) {
-    return this.moradores.findAll(id, search);
+    // O CRM (crm_admin, fora do console) segue com o CPF cheio: o reenvio de credenciais o usa.
+    return this.moradores.findAll(id, search, undefined, { documentoCompleto: true });
   }
 
   @UseGuards(CrmAdminGuard)

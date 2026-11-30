@@ -87,6 +87,11 @@ export class MoradoresApi {
     return this.http.get<Morador>(`${this.base}/${id}`);
   }
 
+  /** CPF cheio do morador: a lista vem mascarada e esta rota registra a consulta na auditoria. */
+  revelarDocumento(id: number): Observable<{ documento: string | null }> {
+    return this.http.get<{ documento: string | null }>(`${this.base}/${id}/documento`);
+  }
+
   create(dto: CreateMorador): Observable<Morador & RespostaEnvioAcesso> {
     return this.http.post<Morador & RespostaEnvioAcesso>(this.base, dto);
   }

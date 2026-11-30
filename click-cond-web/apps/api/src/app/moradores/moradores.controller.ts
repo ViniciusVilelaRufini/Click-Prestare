@@ -112,6 +112,21 @@ export class MoradoresController {
    * que convidou, encomendas do apto, ocorrências que abriu, histórico
    * de acessos faciais. Tudo num único request paralelo.
    */
+  /**
+   * CPF cheio de um morador (o olho da lista). A lista sai mascarada; esta rota
+   * devolve o valor e registra DOCUMENTO_REVELADO. O TenantGuard confere o
+   * :idCondominio e o service recusa (404) morador de outro condomínio.
+   */
+  @Get(':id/documento')
+  async revelarDocumento(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    assertOperador(user, 'ver o documento de um morador');
+    return this.service.revelarDocumento(idCondominio, id, user);
+  }
+
   @Get(':id/atividade')
   async atividade(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
     // Dossiê do morador: visitas que convidou, encomendas, ocorrências e o

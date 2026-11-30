@@ -94,7 +94,7 @@ describe('VisitantesAdapter (Compatibilidade v75)', () => {
     expect(res[0]).toMatchObject({
       id: 77,
       nome: 'Carlos Visitante',
-      doc_identificacao: '12345678900',
+      doc_identificacao: '***.***.*89-00', // a lista sai mascarada (varredura 30/11)
       foto_pessoa: 'http://foto.jpg',
       // Sanitizado (LGPD Art. 46): a listagem nunca expõe o PIN em si, só se
       // existe um ativo — mesma regra do caminho legado (Visitantes).

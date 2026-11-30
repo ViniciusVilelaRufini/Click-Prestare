@@ -70,3 +70,12 @@ export function erroVisita(dto: { doc_identificacao?: string | null; data_hora_i
   }
   return null;
 }
+
+/**
+ * Documento como as listas do console o devolvem (`***.***.*88-52`): a tela de
+ * edição reenvia o que recebeu, e gravar isso apagaria o CPF de verdade. Valor
+ * com `*` nunca é documento digitado — quem edita trata como "não mudou".
+ */
+export function ehDocumentoMascarado(valor: unknown): boolean {
+  return typeof valor === 'string' && valor.includes('*');
+}

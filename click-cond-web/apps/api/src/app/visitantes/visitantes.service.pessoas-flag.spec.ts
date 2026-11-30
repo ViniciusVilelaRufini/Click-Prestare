@@ -105,7 +105,7 @@ describe('VisitantesService.listarPessoas — flag PESSOAS_MIGRATION_ENABLED', (
     expect(res[0]).toMatchObject({
       id: 501,
       nome: 'Visitante Legado',
-      doc_identificacao: '99988877766',
+      doc_identificacao: '***.***.*77-66', // a lista sai mascarada (varredura 30/11)
     });
   });
 

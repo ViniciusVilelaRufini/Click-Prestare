@@ -75,6 +75,20 @@ export class VisitantesController {
     return this.service.listarPessoas(idCondominio, search);
   }
 
+  /**
+   * Documento cheio de uma pessoa (o olho da lista, que agora vem mascarada).
+   * Registra DOCUMENTO_REVELADO; pessoa de outro condomínio é 404 no service.
+   */
+  @Get('pessoas/:idPessoa/documento')
+  revelarDocumentoPessoa(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('idPessoa', ParseIntPipe) idPessoa: number,
+    @ReqUser() payload: JwtPayload,
+  ) {
+    assertOperador(payload, 'ver o documento de um visitante');
+    return this.service.revelarDocumentoPessoa(idCondominio, idPessoa, payload);
+  }
+
   @Get(':id/detalhes')
   detalhes(
     @Param('id', ParseIntPipe) id: number,

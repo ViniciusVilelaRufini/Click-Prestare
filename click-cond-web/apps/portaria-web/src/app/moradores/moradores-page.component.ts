@@ -62,17 +62,28 @@ export class MoradoresPageComponent implements OnInit {
     });
   }
 
-  readonly docsRevelados = signal<Set<number>>(new Set());
+  /**
+   * CPFs revelados pelo olho (id do morador → valor cheio). A lista vem mascarada da API:
+   * revelar pede o valor à rota auditada; esconder só tira daqui.
+   */
+  readonly docsRevelados = signal<Map<number, string>>(new Map());
 
   toggleDoc(id: number, event: Event) {
     event.stopPropagation();
-    const current = new Set(this.docsRevelados());
-    if (current.has(id)) {
-      current.delete(id);
-    } else {
-      current.add(id);
+    if (this.docsRevelados().has(id)) {
+      const semEle = new Map(this.docsRevelados());
+      semEle.delete(id);
+      this.docsRevelados.set(semEle);
+      return;
     }
-    this.docsRevelados.set(current);
+    this.api.revelarDocumento(id).subscribe({
+      next: (r) => {
+        const com = new Map(this.docsRevelados());
+        com.set(id, r?.documento ?? '');
+        this.docsRevelados.set(com);
+      },
+      error: (e) => this.toast.error(e?.error?.message ?? 'Não foi possível mostrar o CPF.'),
+    });
   }
 
   readonly selectedMorador = signal<Morador | null>(null);
@@ -572,7 +583,8 @@ export class MoradoresPageComponent implements OnInit {
       this.error.set('Telefone inválido. Use o formato (11) 99999-9999.');
       return;
     }
-    if (this.novo.documento && !validators.isCpf(this.novo.documento)) {
+    // CPF mascarado vindo da lista não é validado (nem enviado: payloadEdicaoMorador o tira).
+    if (this.novo.documento && !this.novo.documento.includes('*') && !validators.isCpf(this.novo.documento)) {
       this.error.set('CPF inválido. Use o formato 000.000.000-00.');
       return;
     }
@@ -979,6 +991,7 @@ export class MoradoresPageComponent implements OnInit {
   readonly exporting = signal(false);
 
   abrirModalExportar() {
+    // Fora do síndico a API força a máscara de qualquer jeito; a tela trava o checkbox para não prometer o contrário.
     this.exportMascarar.set(true);
     this.exportFinalidade.set('Atualização cadastral interna');
     this.showExportModal.set(true);
@@ -995,7 +1008,7 @@ export class MoradoresPageComponent implements OnInit {
   confirmarExportar() {
     this.exporting.set(true);
     this.api.exportExcel({
-      mascarar: this.exportMascarar(),
+      mascarar: this.souSindico ? this.exportMascarar() : true,
       finalidade: this.exportFinalidade(),
     }).subscribe({
       next: (res) => {
