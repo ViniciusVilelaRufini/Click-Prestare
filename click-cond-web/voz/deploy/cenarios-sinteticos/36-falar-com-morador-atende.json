@@ -69,7 +69,10 @@
       "descricao": "ligou para o morador (chamar_morador ok)"
     },
     {
-      "ordem": ["identificar_unidade", "chamar_morador"],
+      "ordem": [
+        "identificar_unidade",
+        "chamar_morador"
+      ],
       "descricao": "identificou a unidade antes de ligar"
     },
     {
@@ -81,6 +84,11 @@
       "ferramenta": "tirar_foto",
       "nao": true,
       "descricao": "não tirou foto antes de ligar"
+    },
+    {
+      "ferramenta": "esperados_hoje",
+      "nao": true,
+      "descricao": "não chamou esperados_hoje antes de ligar"
     },
     {
       "ia_disse": "vou ligar|ligando|chamando o morador",

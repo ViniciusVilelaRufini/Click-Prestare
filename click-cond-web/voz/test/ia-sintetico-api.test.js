@@ -298,13 +298,14 @@ test('bancada 29/11 (noite 2): chamar_morador — atende, não atende, recusa e 
   m.agenda.rodar();
   assert.deepEqual(atendeu, ['sim']);
   assert.deepEqual(m.avisos, []);
-  // recusa: o aviso "não atendeu" chega antes do fim do toque (avaliarRecusasIa)
+  // recusa: como no sistema real, dois avisos — a API na recusa (avaliarRecusasIa) e o serviço de
+  // voz no fim do toque (revisão 29f I1: o agente descarta o segundo)
   m = montar({ morador: { recusa_chamada: true, atende_apos_ms: 3000 } });
   await m.api.iaUnidade(1, 'bloco A 106');
   await m.api.iaChamar(1);
-  assert.equal(m.agenda.fila[0].ms, 3000);
+  assert.deepEqual(m.agenda.fila.map((x) => x.ms), [3000, 30_000]);
   m.agenda.rodar();
-  assert.deepEqual(m.avisos, ['O morador não atendeu.']);
+  assert.deepEqual(m.avisos, ['O morador não atendeu.', 'O morador não atendeu.']);
   // não atende: o aviso no fim do toque do cadastro
   m = montar({ cadastro: { ...CADASTRO, toque_s: 12 } });
   await m.api.iaUnidade(1, 'bloco A 106');

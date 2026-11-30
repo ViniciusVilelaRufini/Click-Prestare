@@ -318,3 +318,16 @@ test('bancada 29/11 (noite 2): falar com o morador — não atende: [sistema] co
   assert.match(aviso, /ofereça avisar pelo aplicativo/);
   assert.ok(r.falas.some((f) => f.texto === 'Pode avisar, sim.'));
 });
+
+test('revisão 29f I1: recusa no app pela API falsa (dois avisos, como no real) — a IA recebe um "não atendeu" só e o aviso pelo app sai', async () => {
+  const motor = motorComCerebro(cerebroFalar());
+  const cenario = await prepararCenario({
+    ...CENARIO_FALAR,
+    morador: { decisao: 'autorizar', apos_ms: 300, recusa_chamada: true, atende_apos_ms: 100 },
+    expectativas: [{ ordem: ['chamar_morador', 'avisar_morador'] }, { pedido: { estado: 'autorizado' } }],
+  });
+  const r = await executarCenario(cenario, { ...RAPIDO, motorPara: () => motor.motor, sintetizar: pollyFalso().sintetizar });
+  assert.equal(r.erro, null);
+  assert.deepEqual(r.expectativas.filter((e) => !e.ok), []);
+  assert.equal(motor.textos.filter((t) => t.startsWith('[sistema] O morador não atendeu')).length, 1);
+});

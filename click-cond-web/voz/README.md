@@ -385,7 +385,7 @@ exemplo comum).
   "chamada": { "tipo": "facial_portaria" },// ou { "tipo": "facial_unidade", "unidade": "A 106", "motivo": "nao_atendeu" }
   "morador": { "decisao": "autorizar", "apos_ms": 5000, "mensagem": "opcional" }, // negar | nenhuma;
                                            // atende_chamada: true → atende o chamar_morador (atende_apos_ms);
-                                           // recusa_chamada: true → recusa no app ("não atendeu" em atende_apos_ms);
+                                           // recusa_chamada: true → recusa no app ("não atendeu" em atende_apos_ms e no fim do toque);
                                            // sem os dois, não atende: "não atendeu" no fim do toque (cadastro.toque_s)
   "voz": "Camila", "taxa": "100%", "ruido": 0, "tempo_max_s": 150,
   "abertura": "primeira fala, logo depois da saudação da IA",

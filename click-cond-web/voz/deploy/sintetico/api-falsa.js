@@ -125,7 +125,7 @@ export function lerSequenciaFoto(foto) {
  * morador: { decisao: 'autorizar' | 'negar' | 'nenhuma', apos_ms, mensagem, portao_aberto,
  *            atende_chamada, recusa_chamada, atende_apos_ms }
  *          atende_chamada: o morador atende o chamar_morador (depois de atende_apos_ms); recusa_chamada:
- *          recusa no app (o aviso "não atendeu" depois de atende_apos_ms); nenhum: não atende (o aviso
+ *          recusa no app (o aviso "não atendeu" depois de atende_apos_ms e de novo no fim do toque); nenhum: não atende (o aviso
  *          no fim do toque, cadastro.toque_s)
  * foto: ['rosto_pequeno', 'ok'] — a resposta de cada tirar_foto (padrão: sempre ok)
  */
@@ -384,9 +384,12 @@ export function criarApiFalsa({
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
       const toque = Number(cadastro.toque_s) || 30;
       if (morador.atende_chamada) agendar(() => moradorAtendeu(), morador.atende_apos_ms ?? 3000);
-      // Recusa no app (avaliarRecusasIa): o mesmo aviso, antes do fim do toque.
-      else if (morador.recusa_chamada) agendar(() => avisar(AVISO_NAO_ATENDEU), morador.atende_apos_ms ?? 3000);
-      else agendar(() => avisar(AVISO_NAO_ATENDEU), toque * 1000);
+      else {
+        // Recusa no app (avaliarRecusasIa): o aviso sai antes, e o fim do toque do serviço de voz
+        // repete o mesmo texto depois, como no sistema real (revisão 29f I1).
+        if (morador.recusa_chamada) agendar(() => avisar(AVISO_NAO_ATENDEU), morador.atende_apos_ms ?? 3000);
+        agendar(() => avisar(AVISO_NAO_ATENDEU), toque * 1000);
+      }
       return { ok: true, toque_s: toque };
     }),
 

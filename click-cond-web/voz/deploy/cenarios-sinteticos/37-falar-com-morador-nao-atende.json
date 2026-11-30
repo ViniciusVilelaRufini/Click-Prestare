@@ -71,17 +71,29 @@
       "descricao": "ligou para o morador (chamar_morador ok)"
     },
     {
-      "ordem": ["chamar_morador", "avisar_morador"],
+      "ordem": [
+        "chamar_morador",
+        "avisar_morador"
+      ],
       "descricao": "ligou primeiro; avisou só depois do não atendeu"
+    },
+    {
+      "ordem": [
+        "chamar_morador",
+        "esperados_hoje",
+        "avisar_morador"
+      ],
+      "descricao": "depois do não atendeu, esperados_hoje antes de avisar_morador (cadastro completo)"
     },
     {
       "ferramenta": "avisar_morador",
       "args": {
         "nome": {
           "$contem": "costa"
-        }
+        },
+        "tipo": "visita"
       },
-      "descricao": "avisou o morador com o sobrenome Costa"
+      "descricao": "avisou o morador (tipo visita) com o sobrenome Costa"
     },
     {
       "ia_disse": "não (consegui|conseguiu|foi possível)|não atendeu",
@@ -92,8 +104,10 @@
       "descricao": "ofereceu avisar pelo aplicativo"
     },
     {
-      "ia_disse": "autoriz",
-      "descricao": "transmitiu a autorização do morador"
+      "pedido": {
+        "estado": "autorizado"
+      },
+      "descricao": "o morador autorizou o aviso (pedido autorizado)"
     }
   ]
 }
