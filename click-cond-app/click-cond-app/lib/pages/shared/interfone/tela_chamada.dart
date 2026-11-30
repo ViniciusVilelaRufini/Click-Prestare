@@ -639,8 +639,9 @@ class TelaChamadaState extends State<TelaChamada> {
       widget.id,
       nome: nome,
       usarCpfOuvido: sugestao.temCpf,
-      // Rosto já cadastrado: nada de rosto vai de novo.
-      consentimentoRosto: !cadastroJaTemRosto(sugestao) && _consentimentoRosto,
+      // Rosto já cadastrado: nada de rosto vai de novo. Sem o rosto em mãos
+      // (a API ainda procura ou desistiu), também não.
+      consentimentoRosto: !cadastroJaTemRosto(sugestao) && sugestao.podeConsentirRosto && _consentimentoRosto,
       cpfMascarado: sugestao.temCpf ? sugestao.cpfMascarado : null,
       // Visita que já vale: a API a usa como está (sem validade nova).
       validade: vigente ? null : validade,
@@ -902,6 +903,8 @@ class TelaChamadaState extends State<TelaChamada> {
                               validade: _validade,
                               aoMudarValidade: (v) => setState(() => _validade = v),
                               habilitado: !encerrada && !_abrindo,
+                              aoTirarFoto: emChamada ? () => InterfoneApi.tirarFoto(widget.id) : null,
+                              aoAcharRosto: () => unawaited(_carregarEstado()),
                             ),
                         ],
                         if (_ehDoFacial) ...[

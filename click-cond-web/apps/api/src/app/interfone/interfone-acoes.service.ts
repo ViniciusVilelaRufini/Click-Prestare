@@ -28,6 +28,7 @@ import { iaAtende } from './ia-portao';
 import { nomeProprio } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { ehFotoDeRosto } from './foto-rosto';
+import type { StatusRosto } from './cacador-rosto';
 
 export { RESERVA_ATENDER_MS } from './interfone.service';
 /** Abrir só logo depois de atendida (toque + conversa máxima + folga): chamada órfã não abre. */
@@ -247,9 +248,20 @@ export interface SugestaoParaApp {
   tipo: 'visita' | 'entrega';
   /** Só em entrega (iFood...). */
   empresa: string | null;
-  /** A foto da chamada que iria ao facial (a aprovada ou o último snapshot), assinada; null sem foto. */
+  /**
+   * A foto que iria ao facial, assinada: SÓ o recorte aprovado da chamada (interfone/rosto/) ou a foto
+   * do cadastro achado pelo CPF — nunca o snapshot cru do facial (30/11). null sem nenhuma das duas.
+   */
   foto_rosto_url: string | null;
+  /**
+   * Rosto do visitante (30/11): `encontrado` com foto_rosto_url; sem ela, `procurando` enquanto a caça
+   * do rosto roda (escuta ligada) e `sem_rosto` depois que ela desistiu (ou sem caça).
+   */
+  rosto_status: StatusRosto;
 }
+
+/** Resposta do "Tirar foto agora" do morador: ok, ou o motivo (os de fotoDoRosto, `aguarde`, `limite`...). */
+export type RespostaTirarFotoMorador = { ok: true } | { ok: false; motivo: string };
 
 /** "***.***.**7-25": só os 3 últimos dígitos do CPF; null sem CPF de 11 dígitos. */
 export function mascararCpf(cpf: string | null | undefined): string | null {
@@ -761,6 +773,23 @@ export class InterfoneAcoesService {
   }
 
   /**
+   * "Tirar foto agora" (30/11): o morador que atendeu pede a foto do rosto já (InterfoneFotoService
+   * .tirarFotoAgora: espera curta entre toques, teto por chamada, nunca sobrepõe a caça). Mesmo escopo
+   * e vínculo do cadastrar-e-abrir (403 sem vínculo). Devolve só ok ou o motivo — nunca imagem.
+   */
+  async tirarFotoPeloMorador(id: number, quem: QuemMorador): Promise<RespostaTirarFotoMorador> {
+    const c = await this.nucleo.carregar(id);
+    if (!c) throw new NotFoundException({ statusCode: 404, motivo: 'chamada_nao_encontrada', message: 'Chamada não encontrada.' });
+    await this.assertPodeVer(c, quem);
+    await this.assertModulo(c.id_condominio);
+    if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
+    if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
+    if (c.tipo !== 'facial_unidade' || c.ia_iniciada_em || !iaAtende(c) || !temPortao(c) || !this.fotos) return { ok: false, motivo: 'indisponivel' };
+    const r = await this.fotos.tirarFotoAgora(c.id);
+    return r.ok ? { ok: true } : { ok: false, motivo: r.motivo };
+  }
+
+  /**
    * Escuta e sugestão da chamada para o estado do app — só o morador que atendeu; os demais recebem
    * null. Cadastro achado pelo CPF ouvido como na rota pessoa-pelo-cpf (foto assinada). Nunca o CPF.
    */
@@ -774,7 +803,8 @@ export class InterfoneAcoesService {
     // Melhorias 30/11: a entrega vira sugestão mesmo sem nome; só o motivo, ainda não.
     if (!e.nome && !e.cpf && !e.entrega) return { escuta: e.escuta, sugestao: null };
     let cadastro: SugestaoParaApp['cadastro'] = null;
-    let fotoRosto = c.foto;
+    // Foto centrada no rosto (30/11): só a aprovada; o snapshot cru (muitas vezes sem ninguém) não vai.
+    let fotoRosto = ehFotoDeRosto(c.foto, this.storage) ? c.foto : null;
     if (e.cpf) {
       const p = await this.pessoaDoCpfOuvido(c.id, c.id_condominio, e.cpf, c.id_apartamento);
       cadastro = p
@@ -788,9 +818,11 @@ export class InterfoneAcoesService {
           }
         : { encontrado: false };
       // Rodada de correções: o cadastro achado com foto manda a foto DELE (a do morador nunca troca a
-      // foto de uma Pessoa reaproveitada: é ela que vai ao facial); sem foto, a da chamada.
+      // foto de uma Pessoa reaproveitada: é ela que vai ao facial); sem foto, a aprovada da chamada.
       if (p?.foto) fotoRosto = p.foto;
     }
+    const fotoRostoUrl = await this.assinar(fotoRosto);
+    const rostoStatus: StatusRosto = fotoRostoUrl ? 'encontrado' : this.fotos?.statusDoRosto(c.id) === 'procurando' ? 'procurando' : 'sem_rosto';
     return {
       escuta: e.escuta,
       sugestao: {
@@ -801,7 +833,8 @@ export class InterfoneAcoesService {
         motivo: e.motivo,
         tipo: e.entrega ? 'entrega' : 'visita',
         empresa: e.entrega ? e.empresa : null,
-        foto_rosto_url: await this.assinar(fotoRosto),
+        foto_rosto_url: fotoRostoUrl,
+        rosto_status: rostoStatus,
       },
     };
   }

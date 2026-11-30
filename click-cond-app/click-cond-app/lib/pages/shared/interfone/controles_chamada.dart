@@ -1,3 +1,4 @@
+import 'package:click/pages/shared/interfone/rosto_visitante.dart';
 import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
@@ -637,6 +638,12 @@ class BlocoVisitanteOuvido extends StatelessWidget {
   final ValueChanged<String>? aoMudarValidade;
   final bool habilitado;
 
+  /// "Tirar foto agora" (foto centrada no rosto, 30/11); null: sem o botão.
+  final Future<ResultadoTirarFoto> Function()? aoTirarFoto;
+
+  /// O botão achou o rosto: quem chama relê o estado (a miniatura vem nele).
+  final VoidCallback? aoAcharRosto;
+
   const BlocoVisitanteOuvido({
     super.key,
     required this.sugestao,
@@ -647,6 +654,8 @@ class BlocoVisitanteOuvido extends StatelessWidget {
     this.validade = 'hoje',
     this.aoMudarValidade,
     this.habilitado = true,
+    this.aoTirarFoto,
+    this.aoAcharRosto,
   });
 
   @override
@@ -666,7 +675,6 @@ class BlocoVisitanteOuvido extends StatelessWidget {
     final nomeDoCadastro = nomeDoCadastroAchado(sugestao);
     final vigente = visitaVigenteDoCadastro(sugestao);
     final jaTemRosto = cadastroJaTemRosto(sugestao);
-    final fotoRosto = sugestao.fotoRostoUrl;
     final mudarValidade = aoMudarValidade;
     final perigo = AppColors.signalDanger(context);
     return Container(
@@ -786,44 +794,13 @@ class BlocoVisitanteOuvido extends StatelessWidget {
               ),
             )
           else
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (fotoRosto != null) ...[
-                  SizedBox(
-                    key: const Key('visitante-foto-rosto'),
-                    width: 48,
-                    height: 48,
-                    child: Image.network(
-                      fotoRosto,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => ColoredBox(
-                        color: AppColors.surfaceElevated(context),
-                        child: Icon(PhosphorIcons.user, color: AppColors.textTertiary(context)),
-                      ),
-                    ),
-                  ),
-                  AppSpacing.gapSm,
-                ],
-                Expanded(
-                  child: CheckboxListTile(
-                    key: const Key('visitante-consentimento'),
-                    value: consentimentoRosto,
-                    onChanged: habilitado ? (v) => aoMudarConsentimento(v ?? false) : null,
-                    controlAffinity: ListTileControlAffinity.leading,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text('Visitante autorizou o rosto', style: AppTypography.strong(context)),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Só marque se a pessoa tem 18 anos ou mais.', style: AppTypography.bodySecondary(context)),
-                        if (fotoRosto == null)
-                          Text('A foto será tirada ao cadastrar.', style: AppTypography.bodySecondary(context)),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
+            LinhaRostoVisitante(
+              sugestao: sugestao,
+              consentimentoRosto: consentimentoRosto,
+              aoMudarConsentimento: aoMudarConsentimento,
+              habilitado: habilitado,
+              aoTirarFoto: aoTirarFoto,
+              aoAcharRosto: aoAcharRosto,
             ),
           AppSpacing.gapMd,
           // Visita que já vale: é ela que libera (sem escolher validade).

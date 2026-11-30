@@ -146,8 +146,13 @@ class SugestaoVisitante {
   /// Empresa da entrega ("iFood"), só quando [tipo] é `entrega`.
   final String? empresa;
 
-  /// Foto da chamada que iria ao facial (URL assinada). Null: sem foto.
+  /// Foto que iria ao facial (URL assinada): o rosto aprovado da chamada ou a
+  /// do cadastro achado — nunca o snapshot cru (API de 30/11). Null: sem foto.
   final String? fotoRostoUrl;
+
+  /// Rosto do visitante: `procurando` (a API está tentando a foto do rosto),
+  /// `encontrado` ou `sem_rosto` (desistiu). Null: API antiga, sem o campo.
+  final String? rostoStatus;
 
   const SugestaoVisitante({
     this.nome,
@@ -158,9 +163,14 @@ class SugestaoVisitante {
     this.tipo,
     this.empresa,
     this.fotoRostoUrl,
+    this.rostoStatus,
   });
 
   bool get ehEntrega => tipo == 'entrega';
+
+  /// A caixa "Visitante autorizou o rosto" só vale com o rosto em mãos (a
+  /// foto aprovada ou a do cadastro). API antiga (sem [rostoStatus]): como antes.
+  bool get podeConsentirRosto => rostoStatus == null || fotoRostoUrl != null;
 
   /// Nome que vai para o campo: o do cadastro achado pelo CPF (o ouvido pode
   /// ter vindo com erro de transcrição) ou, sem cadastro, o ouvido.
@@ -181,8 +191,23 @@ class SugestaoVisitante {
       tipo: const {'visita', 'entrega'}.contains(tipo) ? tipo : null,
       empresa: _textoOuNull(j['empresa']),
       fotoRostoUrl: _textoOuNull(j['foto_rosto_url']),
+      rostoStatus: _rostoStatusOuNull(j['rosto_status']),
     );
   }
+}
+
+String? _rostoStatusOuNull(Object? v) {
+  final t = _textoOuNull(v);
+  return const {'procurando', 'encontrado', 'sem_rosto'}.contains(t) ? t : null;
+}
+
+/// Resposta do "Tirar foto agora": [ok] com o rosto aprovado; senão o [motivo]
+/// da API (`sem_rosto`, `de_lado`, `aguarde`...) ou `sem conexão`.
+class ResultadoTirarFoto {
+  final bool ok;
+  final String? motivo;
+
+  const ResultadoTirarFoto({required this.ok, this.motivo});
 }
 
 /// Cadastro do visitante no condomínio, achado pelo CPF ouvido.
@@ -589,6 +614,23 @@ class InterfoneApi {
     } catch (e) {
       logDebug('[Interfone] cadastrar e abrir: ${e.runtimeType}');
       return const ResultadoCadastroEAbrir(ok: false, aberto: false, motivo: 'sem conexão');
+    }
+  }
+
+  /// "Tirar foto agora": a API tira a foto do rosto do visitante já (só o
+  /// morador que atendeu). Nunca lança.
+  static Future<ResultadoTirarFoto> tirarFoto(int id) async {
+    try {
+      final r = await ApiClient.post(ApiConfig.buildUri('/interfone/app/chamadas/$id/tirar-foto'));
+      final j = _decodificar(r.body);
+      if (r.statusCode >= 200 && r.statusCode < 300 && j is Map) {
+        final ok = j['ok'] == true;
+        return ResultadoTirarFoto(ok: ok, motivo: ok ? null : _textoOuNull(j['motivo']));
+      }
+      return ResultadoTirarFoto(ok: false, motivo: _motivo(j));
+    } catch (e) {
+      logDebug('[Interfone] tirar foto: ${e.runtimeType}');
+      return const ResultadoTirarFoto(ok: false, motivo: 'sem conexão');
     }
   }
 
