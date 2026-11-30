@@ -261,7 +261,7 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
   it('inicio: { ok: true }, estado "ouvindo" em memória e NADA no socket', async () => {
     const { s, rt } = montar(doMorador());
     await expect(s.inicio(9)).resolves.toEqual({ ok: true });
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null });
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
@@ -276,13 +276,27 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     const { s, rt } = montar(doMorador());
     await s.inicio(9);
     await s.trecho(9, 'cpf 529.982.247-26');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null });
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
     await s.trecho(9, 'meu nome é érica');
     await s.trecho(9, 'meu nome é érica vilela, cpf 529.982.247-25');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: 'Érica Vilela', cpf: '52998224725' });
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'ouvindo', nome: 'Érica Vilela', cpf: '52998224725', motivo: null, entrega: false, empresa: null });
     // Trecho só com o nome não apaga o CPF já ouvido.
     await s.trecho(9, 'sou a érica vilela');
     expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', cpf: '52998224725' });
+    for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
+  });
+
+  it('trechos: guarda o motivo e a entrega (empresa); entrega não volta atrás e a empresa só troca por outra', async () => {
+    const { s, rt } = montar(doMorador());
+    await s.inicio(9);
+    await s.trecho(9, 'meu nome é érica, vim entregar um documento');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica', motivo: 'entregar um documento', entrega: false, empresa: null });
+    await s.trecho(9, 'é uma entrega');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: null, motivo: 'entregar um documento' });
+    await s.trecho(9, 'do ifood');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ entrega: true, empresa: 'iFood' });
+    await s.trecho(9, 'meu nome é érica vilela');
+    expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica Vilela', entrega: true, empresa: 'iFood' });
     for (const f of Object.values(rt)) expect(f).not.toHaveBeenCalled();
   });
 
@@ -293,7 +307,7 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     await s.inicio(9);
     await s.trecho(9, 'meu nome é érica, cpf 52998224725');
     await s.fim(9, 'chamada');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'encerrada', nome: 'Érica', cpf: null });
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'encerrada', nome: 'Érica', cpf: null, motivo: null, entrega: false, empresa: null });
     // Trecho atrasado depois do fim é ignorado.
     await s.trecho(9, 'meu nome é joana');
     expect(s.escutaDoMorador(9, 7)).toMatchObject({ nome: 'Érica' });
@@ -317,7 +331,7 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
   it('lotada (sem início): "indisponivel" para o morador', async () => {
     const { s } = montar(doMorador());
     await s.fim(9, 'lotada');
-    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'indisponivel', nome: null, cpf: null });
+    expect(s.escutaDoMorador(9, 7)).toEqual({ escuta: 'indisponivel', nome: null, cpf: null, motivo: null, entrega: false, empresa: null });
   });
 
   it('escuta que nunca recebeu o fim (serviço de voz caiu) some em até 30 min', async () => {

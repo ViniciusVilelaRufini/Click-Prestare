@@ -35,6 +35,12 @@ export interface EscutaDoMorador {
   escuta: EstadoEscuta;
   nome: string | null;
   cpf: string | null;
+  /** O que o visitante disse que veio fazer (curto, sem dígitos de documento). */
+  motivo: string | null;
+  /** A fala foi de entrega (fica marcado até o fim). */
+  entrega: boolean;
+  /** Empresa da entrega (iFood...), se dita. */
+  empresa: string | null;
 }
 
 interface EscutaMoradorGuardada extends EscutaDoMorador {
@@ -42,6 +48,10 @@ interface EscutaMoradorGuardada extends EscutaDoMorador {
   desde: number;
   /** Quando some (fim + 10 min); null enquanto ouve. */
   expira: number | null;
+}
+
+function escutaVazia(escuta: EstadoEscuta): EscutaDoMorador {
+  return { escuta, nome: null, cpf: null, motivo: null, entrega: false, empresa: null };
 }
 
 interface ChamadaEscuta {
@@ -83,7 +93,8 @@ export function escutaPermitida(c: ChamadaEscuta): boolean {
  * uma sugestão de nome/CPF emitida só na sala `porteiro:<atendida_por_id>`; nenhum trecho vai para log,
  * auditoria ou outra sala. Fora do escopo (escutaPermitida) nada é emitido.
  *
- * Morador que atendeu no app (30/11): sem socket. O estado e a última sugestão ficam em memória desta
+ * Morador que atendeu no app (30/11): sem socket. O estado e a última sugestão (nome, CPF, motivo e
+ * entrega/empresa, melhorias de 30/11) ficam em memória desta
  * réplica, por chamada, e o app os lê no estado da chamada (escutaDoMorador). O CPF completo só existe
  * aqui e some no fim da escuta (o resto, 10 min depois do fim; tudo 30 min depois do início, se o fim não chegar).
  */
@@ -109,7 +120,7 @@ export class InterfoneEscutaService {
     this.fins.delete(id);
     if (doMorador(c)) {
       this.varrerMoradores();
-      this.moradores.set(id, { uid: Number(c.atendida_por_id), escuta: 'ouvindo', nome: null, cpf: null, desde: this.agora(), expira: null });
+      this.moradores.set(id, { uid: Number(c.atendida_por_id), ...escutaVazia('ouvindo'), desde: this.agora(), expira: null });
       return { ok: true };
     }
     this.emitirEstado(c, id, 'ouvindo');
@@ -126,6 +137,11 @@ export class InterfoneEscutaService {
       if (m) {
         if (s.nome) m.nome = s.nome;
         if (s.cpf) m.cpf = s.cpf;
+        if (s.motivo) m.motivo = s.motivo;
+        if (s.entrega) {
+          m.entrega = true;
+          if (s.entrega.empresa) m.empresa = s.entrega.empresa;
+        }
       }
       return { ok: true };
     }
@@ -152,7 +168,7 @@ export class InterfoneEscutaService {
     if (c.estado !== 'atendida') estado = 'encerrada';
     if (doMorador(c)) {
       const uid = Number(c.atendida_por_id);
-      const m = this.moradorAtivo(id, uid) ?? { uid, escuta: estado, nome: null, cpf: null, desde: this.agora(), expira: null };
+      const m = this.moradorAtivo(id, uid) ?? { uid, ...escutaVazia(estado), desde: this.agora(), expira: null };
       m.escuta = estado;
       // Revisão M4: o CPF completo sai da memória já no fim da escuta (não só quando a guardada vence);
       // o nome fica para a tela do morador. Cadastrar depois disso vai sem CPF (cpf_descartado).
@@ -171,7 +187,7 @@ export class InterfoneEscutaService {
    */
   escutaDoMorador(id: number, uid: number): EscutaDoMorador | null {
     const m = this.moradorAtivo(id, uid);
-    return m ? { escuta: m.escuta, nome: m.nome, cpf: m.cpf } : null;
+    return m ? { escuta: m.escuta, nome: m.nome, cpf: m.cpf, motivo: m.motivo, entrega: m.entrega, empresa: m.empresa } : null;
   }
 
   /** A guardada da chamada, se é deste morador e ainda vale (a vencida é apagada aqui). */

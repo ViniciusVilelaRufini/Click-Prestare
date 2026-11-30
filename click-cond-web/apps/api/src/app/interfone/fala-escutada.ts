@@ -100,8 +100,8 @@ export const MOTIVO_MAX = 80;
  */
 export function limparMotivo(v: unknown): string | null {
   if (typeof v !== 'string') return null;
-  let t = v.replace(/\d[\d.\-\/ ]*\d/g, (m) => (m.replace(/\D/g, '').length >= 5 ? ' ' : m));
-  t = t.replace(/\s+/g, ' ').trim().replace(/[\s.,;:!?\-]+$/u, '').trim();
+  let t = v.replace(/\d[\d./ -]*\d/g, (m) => (m.replace(/\D/g, '').length >= 5 ? ' ' : m));
+  t = t.replace(/\s+/g, ' ').trim().replace(/[\s.,;:!?-]+$/u, '').trim();
   if (t.length > MOTIVO_MAX) {
     const corte = t.slice(0, MOTIVO_MAX + 1);
     const espaco = corte.lastIndexOf(' ');
