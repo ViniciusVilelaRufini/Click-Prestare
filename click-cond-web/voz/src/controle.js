@@ -1,13 +1,14 @@
 // Controle HTTPS do serviço (API → voz), em https://voz.prestarecondominios.com.br/controle
 //   POST /controle/chamadas/:id/portaria | /dtmf {digitos} | /encerrar   (x-voz-token)
 //   POST /controle/chamadas/:id/ia | /ia-aviso {texto}  (portaria virtual)  (x-voz-token)
+//   POST /controle/chamadas/:id/escuta-parar  (porteiro desliga a escuta da IA)  (x-voz-token)
 //   GET  /controle/saude                                                (sem token)
 import https from 'node:https';
 import { readFileSync } from 'node:fs';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 
-const ROTA = /^\/controle\/chamadas\/(\d{1,12})\/(portaria|dtmf|encerrar|ia|ia-aviso)$/;
+const ROTA = /^\/controle\/chamadas\/(\d{1,12})\/(portaria|dtmf|encerrar|ia|ia-aviso|escuta-parar)$/;
 const DIGITOS = /^[0-9*#]{1,10}$/;
 const MAX_AVISO_IA = 300;
 const LIMITE_CORPO = 4096;
@@ -84,6 +85,7 @@ export function criarControle({ vozToken, servico, saudeAri = () => false, log =
         req.resume();
         if (acao === 'portaria') ok = await servico.forcarPortaria(id);
         else if (acao === 'ia') ok = await servico.forcarIa(id);
+        else if (acao === 'escuta-parar') ok = await servico.pararEscuta(id);
         else ok = await servico.encerrar(id);
       }
       return responder(res, ok ? 200 : 404, { ok: Boolean(ok) });

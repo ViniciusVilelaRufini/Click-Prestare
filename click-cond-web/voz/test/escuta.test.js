@@ -17,12 +17,12 @@ function montar({ gancho = {}, apiOk = true, apiErro = null, falhar = null, teto
   const ops = [];
   const logs = [];
   const ari = {
-    midiaExterna: async (a) => { ops.push(['midiaExterna', a]); if (falhar === 'midiaExterna') throw new Error('x'); },
+    midiaExterna: async (a) => { ops.push(['midiaExterna', a]); await gancho.midiaExterna?.(); if (falhar === 'midiaExterna') throw new Error('x'); },
     espiar: async (a) => { ops.push(['espiar', a]); if (falhar === 'espiar') throw new Error('x'); },
     criarPonte: async () => { ops.push(['criarPonte']); await gancho.criarPonte?.(); return 'pe1'; },
     adicionarNaPonte: async (p, c) => { ops.push(['adicionarNaPonte', p, c]); },
     destruirPonte: async (p) => { ops.push(['destruirPonte', p]); },
-    hangup: async (c, m) => { ops.push(['hangup', c, m]); },
+    hangup: async (c, m) => { ops.push(['hangup', c, m]); await gancho.hangup?.(c); },
   };
   const api = {
     escutaInicio: async (id) => { ops.push(['escutaInicio', id]); if (apiErro) throw apiErro; return { ok: apiOk }; },
@@ -205,4 +205,30 @@ test('parar no meio da montagem: o que nasce depois é derrubado (canais, ponte)
   assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'chamada']]);
   assert.equal(escuta.ativa(), false);
   assert.ok(registrados);
+});
+
+test('parar com o externalMedia ainda nascendo: hangup que falhou (404) é repetido quando o canal nasce', async () => {
+  let soltar;
+  const trava = new Promise((r) => { soltar = r; });
+  let chegou;
+  const naMidia = new Promise((r) => { chegou = r; });
+  let existe = false;
+  const { escuta, ops } = montar({
+    gancho: {
+      midiaExterna: async () => { chegou(); await trava; existe = true; },
+      hangup: (c) => {
+        if (c === 'prestare-ia-escuta-u1' && !existe) throw Object.assign(new Error('Channel not found'), { status: 404 });
+      },
+    },
+  });
+  const p = escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  await naMidia;
+  const parada = escuta.parar('chamada');
+  await parada;
+  soltar();
+  assert.deepEqual(await p, { ok: false, motivo: 'erro' });
+  const hangups = ops.filter((o) => o[0] === 'hangup').map((o) => o[1]);
+  assert.deepEqual(hangups, ['prestare-ia-escuta-u1', 'prestare-ia-escuta-u1'], 'segunda tentativa depois de o canal nascer');
+  assert.equal(ops.filter((o) => o[0] === 'espiar').length, 0);
+  assert.deepEqual(ops.filter((o) => o[0] === 'escutaFim'), [['escutaFim', 77, 'chamada']]);
 });

@@ -184,3 +184,16 @@ test('portaria virtual: VOZ_IA_VIGIA padrão encerrar; log e desligado aceitos',
   assert.equal(lerConfig({ ...base, VOZ_IA_VIGIA: 'desligado' }).ia.vigia, 'desligado');
   assert.equal(lerConfig({ ...base, VOZ_IA_VIGIA: 'talvez' }).ia.vigia, 'encerrar');
 });
+
+test('escuta do porteiro: VOZ_ESCUTA_* com padrões (desligada, 5 escutas, 300 s, sa-east-1)', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.deepEqual(lerConfig(base).escuta, { ativa: false, max: 5, tetoS: 300, regiao: 'sa-east-1' });
+  assert.deepEqual(
+    lerConfig({ ...base, VOZ_ESCUTA_ATIVA: '1', VOZ_ESCUTA_MAX: '2', VOZ_ESCUTA_MAX_S: '120' }).escuta,
+    { ativa: true, max: 2, tetoS: 120, regiao: 'sa-east-1' },
+  );
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_MAX: '0' }).escuta.max, 5);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_ATIVA: 'true' }).escuta.ativa, true);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_ATIVA: '0' }).escuta.ativa, false);
+  assert.equal(lerConfig({ ...base, VOZ_ESCUTA_REGIAO: 'us-east-1' }).escuta.regiao, 'us-east-1');
+});

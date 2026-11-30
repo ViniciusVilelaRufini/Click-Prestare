@@ -26,11 +26,12 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
   }
 
   // Rotas da IA: id inteiro positivo, senão rejeita sem ir à rede.
-  function ia(id, metodo, rota, corpo, prazoMs) {
+  function porId(id, grupo, metodo, rota, corpo, prazoMs) {
     const n = Number(id);
     if (!Number.isSafeInteger(n) || n <= 0) return Promise.reject(new Error(`id de chamada inválido: ${id}`));
-    return pedir(metodo, `/interno/interfone/chamadas/${n}/ia/${rota}`, corpo, prazoMs);
+    return pedir(metodo, `/interno/interfone/chamadas/${n}/${grupo}/${rota}`, corpo, prazoMs);
   }
+  const ia = (id, metodo, rota, corpo, prazoMs) => porId(id, 'ia', metodo, rota, corpo, prazoMs);
 
   return {
     contas: () => pedir('GET', '/interno/interfone/contas'),
@@ -75,5 +76,10 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     // Foto do rosto conferida pela API; volta só { ok } ou { ok: false, motivo }.
     iaFoto: (id) => ia(id, 'POST', 'foto', {}, PRAZO_FOTO_MS),
     iaFim: (id, relatorio) => ia(id, 'POST', 'fim', relatorio),
+
+    // Escuta do porteiro: o texto vai só no corpo (nunca no caminho nem em log).
+    escutaInicio: (id) => porId(id, 'escuta', 'POST', 'inicio', {}),
+    escutaTrecho: (id, texto) => porId(id, 'escuta', 'POST', 'trecho', { texto }),
+    escutaFim: (id, motivo) => porId(id, 'escuta', 'POST', 'fim', { motivo }),
   };
 }

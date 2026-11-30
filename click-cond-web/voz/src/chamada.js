@@ -142,6 +142,11 @@ export function criarChamada({
       { acao: 'cancelar_toques' },
       { acao: 'desligar_monitores' },
       { acao: 'evento', evento: 'atendida', papel, uid },
+    );
+    // Escuta do porteiro (a IA transcreve a voz do visitante): só o porteiro num facial. Nunca com a
+    // central, o morador, o monitor ou a IA na ponte.
+    if (papel === 'portaria' && facialNoTerminal) acoes.push({ acao: 'iniciar_escuta' });
+    acoes.push(
       { acao: 'agendar', nome: 'aviso', s: maxConversaS - avisoAntesS },
       { acao: 'agendar', nome: 'fim', s: maxConversaS },
     );

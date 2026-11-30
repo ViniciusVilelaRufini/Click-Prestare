@@ -68,12 +68,12 @@ function temporizadorFalso() {
   };
 }
 
-function montar({ api = apiFalsa(), agora = 1_800_000_000_000 } = {}) {
+function montar({ api = apiFalsa(), agora = 1_800_000_000_000, escuta = null } = {}) {
   const ari = ariFalso();
   const temporizador = temporizadorFalso();
   const relogio = () => relogio.agora;
   relogio.agora = agora;
-  const servico = criarServico({ ari, api, segredo: SEGREDO, relogio, temporizador, log: silencio });
+  const servico = criarServico({ ari, api, segredo: SEGREDO, relogio, temporizador, log: silencio, escuta });
   return { ari, api, temporizador, relogio, servico };
 }
 
@@ -426,4 +426,184 @@ test('bancada 29/11 noite: 0 (IA) e 00 (console) chegam à API como discados —
   await servico.ocioso();
   const discados = api.chamadas.filter((c) => c[0] === 'novaChamada').map((c) => c[2]).sort();
   assert.deepEqual(discados, ['0', '00']);
+});
+
+// ------------------------------------------------- escuta do porteiro (Task 3)
+
+// Fábrica falsa: grava iniciar/parar; `ao.iniciar` muda a resposta (ok, recusa, exceção).
+function escutaFalsa({ ativa = true, max = 5, ao = {}, api = null } = {}) {
+  const f = {
+    ativa,
+    max,
+    iniciadas: [],
+    paradas: [],
+    criadas: 0,
+    registrarCanal: null,
+    eventosAntesDoInicio: [],
+    criarEscuta({ registrarCanal }) {
+      if (ao.criar) ao.criar();
+      f.criadas += 1;
+      f.registrarCanal = registrarCanal;
+      return {
+        async iniciar(o) {
+          f.iniciadas.push(o);
+          if (api) f.eventosAntesDoInicio.push(eventos(api).map((e) => e.evento));
+          return ao.iniciar ? ao.iniciar(o) : { ok: true };
+        },
+        async parar(m) { f.paradas.push(m); },
+        ativa: () => true,
+      };
+    },
+  };
+  return f;
+}
+
+// API com facial_portaria (nasce na portaria) e rotas de escuta gravadas; ids crescentes a partir de 77.
+function apiPortaria() {
+  let proximo = 77;
+  const api = apiFalsa({
+    async novaChamada(conta, numero) {
+      api.chamadas.push(['novaChamada', conta, numero]);
+      const id = proximo;
+      proximo += 1;
+      return { ok: true, id, tipo: 'facial_portaria', estado: 'portaria', toque_s: 0, monitores: [] };
+    },
+    async chamada(id) {
+      api.chamadas.push(['chamada', id]);
+      return { id, tipo: 'facial_portaria', estado: 'portaria', toque_s: 0, toque_portaria_s: 45, monitores: [] };
+    },
+    async escutaInicio(id) { api.chamadas.push(['escutaInicio', id]); return { ok: true }; },
+    async escutaTrecho(id, t) { api.chamadas.push(['escutaTrecho', id, t]); },
+    async escutaFim(id, m) { api.chamadas.push(['escutaFim', id, m]); },
+  });
+  return api;
+}
+const deEscuta = (api) => api.chamadas.filter((c) => /^escuta/.test(c[0]));
+
+async function porteiroAtende({ ari, servico }, { fac = 'fac1', web = 'web1', cid = 77 } = {}) {
+  ari.iniciar(fac, ['facial', 'fac-12', '0']);
+  await servico.ocioso();
+  ari.iniciar(web, ['entrar', token({ cid, papel: 'portaria', uid: 3 })]);
+  await servico.ocioso();
+}
+
+test('porteiro atende facial: a ponte da chamada fica com 2 canais e a escuta inicia depois do evento atendida', async () => {
+  const api = apiPortaria();
+  const escuta = escutaFalsa({ api });
+  const m = montar({ api, escuta });
+  await porteiroAtende(m);
+  assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'web1']]]);
+  assert.deepEqual(escuta.iniciadas, [{ idChamada: 77, canalOrigem: 'fac1' }]);
+  assert.deepEqual(escuta.eventosAntesDoInicio, [['atendida']], 'o atendida chegou à API antes do início da escuta');
+  assert.equal(typeof escuta.registrarCanal, 'function');
+  assert.equal(m.servico.ativasEscuta(), 1);
+  assert.equal(m.servico.ativas(), 1);
+});
+
+test('VOZ_ESCUTA_ATIVA desligada: nenhuma escuta e nenhuma chamada à API de escuta', async () => {
+  for (const conf of [escutaFalsa({ ativa: false }), null]) {
+    const api = apiPortaria();
+    const m = montar({ api, escuta: conf });
+    await porteiroAtende(m);
+    if (conf) assert.equal(conf.criadas, 0);
+    assert.deepEqual(deEscuta(api), []);
+    assert.equal(m.servico.ativasEscuta(), 0);
+    assert.deepEqual(eventos(api).at(-1), { evento: 'atendida', papel: 'portaria', uid: 3 });
+  }
+});
+
+test('teto de simultaneidade: a 6ª chamada com max 5 não cria escuta e manda escutaFim(id, "lotada")', async () => {
+  const api = apiPortaria();
+  const escuta = escutaFalsa({ max: 5 });
+  const m = montar({ api, escuta });
+  for (let i = 0; i < 6; i += 1) await porteiroAtende(m, { fac: `fac${i}`, web: `web${i}`, cid: 77 + i });
+  assert.equal(m.servico.ativas(), 6);
+  assert.equal(escuta.criadas, 5);
+  assert.equal(m.servico.ativasEscuta(), 5);
+  assert.deepEqual(deEscuta(api), [['escutaFim', 82, 'lotada']]);
+  assert.deepEqual(escuta.iniciadas.map((o) => o.idChamada), [77, 78, 79, 80, 81]);
+});
+
+test('fim da chamada (origem desliga): escuta.parar("chamada") e a vaga volta', async () => {
+  const api = apiPortaria();
+  const escuta = escutaFalsa();
+  const m = montar({ api, escuta });
+  const paradasNoHangup = [];
+  const hangupOrig = m.ari.hangup;
+  m.ari.hangup = async (c, mo) => { paradasNoHangup.push([c, escuta.paradas.length]); return hangupOrig(c, mo); };
+  await porteiroAtende(m);
+  m.ari.fim('fac1');
+  await m.servico.ocioso();
+  assert.deepEqual(escuta.paradas, ['chamada']);
+  assert.deepEqual(paradasNoHangup.find(([c]) => c === 'web1'), ['web1', 1], 'parar antes de desligar os canais');
+  assert.equal(m.servico.ativasEscuta(), 0);
+  assert.equal(m.servico.ativas(), 0);
+  // a vaga voltou: a próxima chamada tem escuta
+  await porteiroAtende(m, { fac: 'fac2', web: 'web2', cid: 78 });
+  assert.equal(escuta.criadas, 2);
+  assert.equal(m.servico.ativasEscuta(), 1);
+});
+
+test('pararEscuta(id) do controle: parar("porteiro"); id sem escuta → false', async () => {
+  const api = apiPortaria();
+  const escuta = escutaFalsa();
+  const m = montar({ api, escuta });
+  await porteiroAtende(m);
+  assert.equal(m.servico.pararEscuta(77), true);
+  await m.servico.ocioso();
+  assert.deepEqual(escuta.paradas, ['porteiro']);
+  assert.equal(m.servico.ativasEscuta(), 0);
+  assert.equal(m.servico.pararEscuta(77), false, 'já parada');
+  assert.equal(m.servico.pararEscuta(999), false, 'chamada desconhecida');
+  // a chamada segue: ponte intacta, ninguém desligado
+  assert.equal(m.servico.ativas(), 1);
+  assert.deepEqual(m.ari.de('destruirPonte'), []);
+  assert.deepEqual(m.ari.de('hangup'), []);
+  // fim da chamada não para de novo
+  m.ari.fim('fac1');
+  await m.servico.ocioso();
+  assert.deepEqual(escuta.paradas, ['porteiro']);
+});
+
+test('escuta que falha ao iniciar não derruba a chamada nem a ponte', async () => {
+  const casos = [
+    { iniciar: async () => ({ ok: false, motivo: 'recusada' }) },
+    { iniciar: async () => ({ ok: false, motivo: 'erro' }) },
+    { iniciar: async () => { throw new Error('boom'); } },
+    { criar: () => { throw new Error('fábrica'); } },
+  ];
+  for (const ao of casos) {
+    const api = apiPortaria();
+    const escuta = escutaFalsa({ ao });
+    const m = montar({ api, escuta });
+    await porteiroAtende(m);
+    assert.equal(m.servico.ativas(), 1);
+    assert.equal(m.servico.ativasEscuta(), 0, 'a vaga volta');
+    assert.deepEqual(m.ari.de('destruirPonte'), []);
+    assert.deepEqual(m.ari.de('hangup'), []);
+    assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['fac1', 'web1']]]);
+    assert.equal(m.servico.pararEscuta(77), false);
+    assert.deepEqual(eventos(api), [{ evento: 'atendida', papel: 'portaria', uid: 3 }]);
+  }
+});
+
+test('chamada encerra antes de o atendida chegar à API: a escuta não chega a iniciar e a vaga volta', async () => {
+  const api = apiPortaria();
+  let soltar;
+  const trava = new Promise((r) => { soltar = r; });
+  const evento = api.evento;
+  api.evento = async (id, ev) => { if (ev.evento === 'atendida') await trava; return evento(id, ev); };
+  const escuta = escutaFalsa();
+  const m = montar({ api, escuta });
+  m.ari.iniciar('fac1', ['facial', 'fac-12', '0']);
+  await m.servico.ocioso();
+  m.ari.iniciar('web1', ['entrar', token({ cid: 77, papel: 'portaria', uid: 3 })]);
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  m.ari.fim('fac1');
+  for (let i = 0; i < 5; i += 1) await new Promise((r) => setImmediate(r));
+  soltar();
+  await m.servico.ocioso();
+  assert.equal(escuta.criadas, 1);
+  assert.deepEqual(escuta.iniciadas, []);
+  assert.equal(m.servico.ativasEscuta(), 0);
 });

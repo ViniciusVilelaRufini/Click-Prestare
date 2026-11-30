@@ -13,6 +13,8 @@ import { abrirMidiaExterna } from './ia/midia-externa.js';
 import { criarMotorNovaSonic, criarClienteBedrock, aquecerCliente } from './ia/motor-nova-sonic.js';
 import { lerPrecos } from './ia/custo.js';
 import { criarAgente } from './ia/agente.js';
+import { criarEscuta } from './escuta/escuta.js';
+import { criarTranscritor, criarClienteTranscribe } from './escuta/transcribe.js';
 
 const CONTA = /^(fac|mon)-\d{1,10}$/;
 const log = console;
@@ -31,6 +33,7 @@ const controle = criarControle({
     encerrar: (id) => (servico ? servico.encerrar(id) : false),
     forcarIa: (id) => (servico ? servico.forcarIa(id) : false),
     avisoIa: (id, texto) => (servico ? servico.avisoIa(id, texto) : false),
+    pararEscuta: (id) => (servico ? servico.pararEscuta(id) : false),
   },
   saudeAri: () => ariConectada,
   log,
@@ -87,7 +90,27 @@ log.info(cfg.ia.ativa
   ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}, vigia de mídia ${cfg.ia.vigia}`
   : '[ia] portaria virtual desligada (VOZ_IA_ATIVA)');
 
-servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova, ia });
+// Escuta do porteiro (a IA transcreve a voz do visitante no painel): só com VOZ_ESCUTA_ATIVA=1.
+// Um cliente do Transcribe para todas as escutas; a sessão de streaming é aberta por escuta.
+const clienteTranscribe = criarClienteTranscribe(cfg.escuta.regiao);
+const escuta = {
+  ativa: cfg.escuta.ativa,
+  max: cfg.escuta.max,
+  criarEscuta: ({ registrarCanal }) => criarEscuta({
+    ari,
+    api,
+    abrirMidia: () => abrirMidiaExterna({ log, formato: 'ulaw' }),
+    transcritor: criarTranscritor({ cliente: clienteTranscribe, log }),
+    registrarCanal,
+    tetoMs: cfg.escuta.tetoS * 1000,
+    log,
+  }),
+};
+log.info(cfg.escuta.ativa
+  ? `[escuta] ligada: até ${cfg.escuta.max} escutas, teto ${cfg.escuta.tetoS} s, região ${cfg.escuta.regiao}`
+  : '[escuta] desligada (VOZ_ESCUTA_ATIVA)');
+
+servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova, ia, escuta });
 
 client.on('WebSocketConnected', async () => {
   ariConectada = true;

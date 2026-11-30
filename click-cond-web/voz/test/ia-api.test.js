@@ -104,3 +104,24 @@ test('iaFoto: POST ia/foto sem corpo útil e com prazo maior (snapshot pelo agen
   ]);
   assert.deepEqual(prazos, [12000]);
 });
+
+test('rotas da escuta: inicio, trecho e fim com x-voz-token; id inválido rejeita sem rede', async () => {
+  const { api, fetch, restaurar } = montar();
+  try {
+    await api.escutaInicio(77);
+    await api.escutaTrecho(77, 'x');
+    await api.escutaFim(77, 'tempo');
+    await assert.rejects(api.escutaInicio('abc'), /id de chamada inválido/);
+    await assert.rejects(api.escutaTrecho(0, 'x'), /id de chamada inválido/);
+    await assert.rejects(api.escutaFim(-3, 'erro'), /id de chamada inválido/);
+  } finally {
+    restaurar();
+  }
+  const base = 'https://api.teste/api/interno/interfone/chamadas/77/escuta';
+  assert.deepEqual(fetch.pedidos.map((p) => [p.op.method, p.url, p.corpo]), [
+    ['POST', `${base}/inicio`, {}],
+    ['POST', `${base}/trecho`, { texto: 'x' }],
+    ['POST', `${base}/fim`, { motivo: 'tempo' }],
+  ]);
+  for (const p of fetch.pedidos) assert.equal(p.op.headers['x-voz-token'], 'tok');
+});

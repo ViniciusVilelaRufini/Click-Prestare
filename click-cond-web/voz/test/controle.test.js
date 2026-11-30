@@ -12,6 +12,7 @@ const servico = {
   encerrar: (id) => { chamadas.push(['encerrar', id]); return id === 7; },
   forcarIa: (id) => { chamadas.push(['ia', id]); return id === 7; },
   avisoIa: (id, texto) => { chamadas.push(['ia-aviso', id, texto]); return id === 7; },
+  pararEscuta: (id) => { chamadas.push(['escuta-parar', id]); return id === 9; },
 };
 
 let servidor;
@@ -89,4 +90,13 @@ test('POST /ia e /ia-aviso exigem token; texto vazio ou > 300 → 400', async ()
   }
   assert.deepEqual(chamadas.map((c) => c.slice(0, 2)), [['ia', 7], ['ia', 8], ['ia-aviso', 7], ['ia-aviso', 8], ['ia-aviso', 7]]);
   assert.equal(chamadas[2][2], 'O morador não autorizou.');
+});
+
+test('POST /escuta-parar: com token chama pararEscuta(id); sem token 401; id sem escuta 404', async () => {
+  chamadas.length = 0;
+  assert.equal((await pedir('POST', '/controle/chamadas/9/escuta-parar', { token: null })).status, 401);
+  assert.equal(chamadas.length, 0);
+  assert.deepEqual(await pedir('POST', '/controle/chamadas/9/escuta-parar'), { status: 200, corpo: { ok: true } });
+  assert.deepEqual(await pedir('POST', '/controle/chamadas/8/escuta-parar'), { status: 404, corpo: { ok: false } });
+  assert.deepEqual(chamadas, [['escuta-parar', 9], ['escuta-parar', 8]]);
 });

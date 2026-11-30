@@ -280,6 +280,60 @@ típica (1 a 2 min) fica em **US$ 0,02–0,04**, mais ≈ US$ 0,01 por
   a API ainda mandar para a IA ouvem `portaria-virtual-indisponivel`; por isso
   desligue primeiro no CRM/API.
 
+## Escuta do porteiro
+
+Enquanto o porteiro conversa com o visitante no facial, a IA ouve só a voz do
+visitante e transcreve (Amazon Transcribe Streaming, `sa-east-1`, `pt-BR`) para
+o painel sugerir nome e CPF no cadastro. **Desligada por padrão.** Nada é
+gravado (nem áudio nem texto) e nada é cadastrado sem o clique do porteiro: o
+formulário manual funciona com a escuta desligada, recusada ou caída.
+
+### Fluxo
+
+1. O porteiro (`papel: portaria`) atende um `facial_unidade` ou
+   `facial_portaria`: a ponte da chamada fica com os 2 canais de sempre (facial
+   + console) e a máquina (`src/chamada.js`) emite `iniciar_escuta` logo depois
+   do evento `atendida`. Morador, monitor, central e a IA nunca têm escuta.
+2. O serviço (`src/servico.js`) espera o `atendida` chegar à API e chama
+   `POST /interno/interfone/chamadas/:id/escuta/inicio`; só com `ok: true` a
+   escuta (`src/escuta/escuta.js`) cria o snoop (`spy: in`) do facial e o
+   `externalMedia` (`prestare-ia-snoop-*` / `prestare-ia-escuta-*`) numa ponte
+   PRÓPRIA. A fila da chamada não espera por nada disso.
+3. Cada trecho final do Transcribe vai à API (`.../escuta/trecho { texto }`),
+   com a janela dos 3 últimos trechos (até 600 caracteres). Nenhum texto vai ao
+   log.
+4. Fim: a chamada acaba (`chamada`), o porteiro desliga no painel
+   (`POST /controle/chamadas/:id/escuta-parar` → `porteiro`), o teto de tempo
+   (`tempo`) ou queda do transcritor/canal (`erro`) → `.../escuta/fim { motivo }`.
+   Com `VOZ_ESCUTA_MAX` escutas abertas, a próxima não é criada e a API recebe
+   `escuta/fim` com `lotada` (painel: "escuta indisponível").
+
+### Variáveis do `voz` (SSM `/prestare/voz/*`, opcionais)
+
+| variável | padrão |
+|---|---|
+| `VOZ_ESCUTA_ATIVA` | vazio = desligada; `1` (ou `true`) liga |
+| `VOZ_ESCUTA_MAX` | `5` (escutas ao mesmo tempo) |
+| `VOZ_ESCUTA_MAX_S` | `300` (duração máxima de cada escuta, em segundos) |
+| `VOZ_ESCUTA_REGIAO` | `sa-east-1` (região do Transcribe) |
+
+O `instalar.sh` lê as quatro (lista da seção 1b); ausente = padrão. No boot o
+journal mostra `[escuta] ligada: até N escutas, teto S s, região R` ou
+`[escuta] desligada (VOZ_ESCUTA_ATIVA)`. A API tem a própria trava (só
+condomínio com a portaria virtual ligada).
+
+### IAM
+
+Papel `prestare-voz-ec2`: `transcribe:StartStreamTranscription` (em
+`sa-east-1`). Sem a permissão a escuta cai com `erro` e o formulário manual
+segue.
+
+### Como desligar
+
+`aws ssm delete-parameter --region sa-east-1 --name /prestare/voz/VOZ_ESCUTA_ATIVA`
+e `gh workflow run deploy-voz.yml --ref main`. As chamadas seguem normais; o
+painel não mostra "IA ouvindo".
+
 ## Visitante sintético (teste em lote da portaria virtual)
 
 `deploy/visitante-sintetico.mjs` roda cenários de conversa com o **agente real**

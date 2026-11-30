@@ -43,10 +43,12 @@ log "segredos lidos do SSM"
 # Sem VOZ_IA_ATIVA=1 a portaria virtual fica desligada (trava do voz); sem
 # VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS a prova fica desligada. Ausentes
 # usam o padrão do config.js (VOZ_IA_MAX_SESSOES=10, VOZ_IA_VIGIA=encerrar...).
+# Escuta do porteiro: sem VOZ_ESCUTA_ATIVA=1 fica desligada (VOZ_ESCUTA_MAX=5,
+# VOZ_ESCUTA_MAX_S=300, VOZ_ESCUTA_REGIAO=sa-east-1).
 OPCIONAIS=()
 for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_VIGIA \
             VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
-            VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS; do
+            VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS             VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO; do
   erro_ssm="$(mktemp)"
   valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome" \
     --with-decryption --query Parameter.Value --output text 2>"$erro_ssm" || true)"

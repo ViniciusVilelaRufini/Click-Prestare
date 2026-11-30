@@ -36,5 +36,12 @@ export function lerConfig(env) {
       provaContas: texto(env.VOZ_IA_PROVA_CONTAS),
       precos: texto(env.VOZ_IA_PRECOS),
     },
+    // Escuta do porteiro (Amazon Transcribe): só "1" (ou "true") em VOZ_ESCUTA_ATIVA liga.
+    escuta: {
+      ativa: ['1', 'true'].includes(texto(env.VOZ_ESCUTA_ATIVA).toLowerCase()),
+      max: inteiroPositivo(env.VOZ_ESCUTA_MAX) ?? 5, // escutas ao mesmo tempo
+      tetoS: inteiroPositivo(env.VOZ_ESCUTA_MAX_S) ?? 300, // duração máxima de cada escuta
+      regiao: texto(env.VOZ_ESCUTA_REGIAO) || 'sa-east-1',
+    },
   };
 }

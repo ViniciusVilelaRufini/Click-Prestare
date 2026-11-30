@@ -13,6 +13,11 @@
 // conversas ao mesmo tempo; recusada, a chamada fecha como não atendida com
 // o som de indisponível. Nada abre portão a partir da IA: o DTMF de abrir só
 // chega pelo controle (Autorizar do morador no pedido do portão).
+//
+// Escuta do porteiro (src/escuta/escuta.js): quando o porteiro atende um facial, uma escuta isolada
+// (snoop + externalMedia numa ponte própria) transcreve a voz do visitante para o painel. Desligada
+// sem `escuta.ativa` (VOZ_ESCUTA_ATIVA), limitada a `escuta.max` (VOZ_ESCUTA_MAX); termina com a
+// chamada ou pelo controle (escuta-parar). Falhar nunca derruba a chamada.
 import { randomUUID } from 'node:crypto';
 import { criarChamada } from './chamada.js';
 import { verificarTokenVoz } from './token.js';
@@ -50,12 +55,18 @@ export function criarServico({
   toquePortariaPadraoS = 45,
   prova = null, // portaria virtual em prova (src/ia/prova.js); null = desligada
   ia = null, // { ativa, maxSessoes, criarAgente({ registrarCanal }) }; null = desligada
+  escuta = null, // { ativa, max, criarEscuta({ registrarCanal }) }; null = desligada
 }) {
   if (!segredo) throw new Error('VOZ_TOKEN_SECRET ausente');
   const confIa = {
     ativa: Boolean(ia?.ativa) && typeof ia?.criarAgente === 'function',
     maxSessoes: Number.isInteger(ia?.maxSessoes) && ia.maxSessoes > 0 ? ia.maxSessoes : 10,
     criarAgente: ia?.criarAgente ?? null,
+  };
+  const confEscuta = {
+    ativa: Boolean(escuta?.ativa) && typeof escuta?.criarEscuta === 'function',
+    max: Number.isInteger(escuta?.max) && escuta.max > 0 ? escuta.max : 5,
+    criarEscuta: escuta?.criarEscuta ?? null,
   };
 
   const chamadas = new Map(); // id -> registro da chamada
@@ -71,6 +82,7 @@ export function criarServico({
   const emAndamento = new Set();
   const canaisIa = new Map(); // canal -> aoCair: canais cujo dono é a prova/agente de IA
   const sessoesIa = new Set(); // agentes da portaria virtual com sessão aberta (ativasIa)
+  const escutasAtivas = new Set(); // escutas do porteiro ocupando vaga (teto VOZ_ESCUTA_MAX)
 
   const esperar = (ms) => new Promise((r) => temporizador.agendar(r, ms));
 
@@ -112,6 +124,7 @@ export function criarServico({
       ponte: null,
       atendidoEm: null, // quando o facial (origem) foi atendido
       agente: null, // portaria virtual desta chamada (estado ia)
+      escuta: null, // escuta do porteiro desta chamada (só facial atendido pelo porteiro)
       timers: new Map(),
       atendidos: new Set(),
       fila: Promise.resolve(),
@@ -225,6 +238,60 @@ export function criarServico({
     })());
   }
 
+  // ------------------------------------------------------- escuta do porteiro
+
+  /** Cria a escuta e a inicia depois que o `atendida` chegou à API; não segura a fila da chamada. */
+  function iniciarEscuta(c) {
+    if (!confEscuta.ativa || c.escuta) return;
+    if (escutasAtivas.size >= confEscuta.max) {
+      log.warn(`[escuta] recusada: lotada (chamada ${c.id}; ${escutasAtivas.size}/${confEscuta.max})`);
+      rastrear(Promise.resolve()
+        .then(() => api.escutaFim(c.id, 'lotada'))
+        .catch((e) => log.warn(`[chamada ${c.id}] escuta lotada não chegou à API: ${e.message}`)));
+      return;
+    }
+    let e;
+    try {
+      e = confEscuta.criarEscuta({ registrarCanal: registrarCanalIa });
+    } catch (err) {
+      log.warn(`[escuta] não foi criada (chamada ${c.id}): ${err.message}`);
+      return;
+    }
+    c.escuta = e;
+    escutasAtivas.add(e);
+    // O `atendida` (c.eventos, com novas tentativas) chega à API antes do início da escuta.
+    rastrear(c.eventos.then(async () => {
+      if (c.escuta !== e) return; // parada (fim da chamada, porteiro) antes de começar: a vaga já voltou
+      let r = null;
+      try {
+        r = await e.iniciar({ idChamada: c.id, canalOrigem: c.origem });
+      } catch (err) {
+        log.warn(`[chamada ${c.id}] escuta não iniciou: ${err.message}`);
+      }
+      if (!r?.ok) {
+        if (c.escuta === e) c.escuta = null;
+        escutasAtivas.delete(e);
+      }
+    }));
+  }
+
+  /** Para a escuta da chamada (se houver); a vaga volta quando o parar termina. */
+  function pararEscutaDe(c, motivo) {
+    const e = c.escuta;
+    if (!e) return false;
+    c.escuta = null;
+    let parada;
+    try {
+      parada = e.parar(motivo); // chamado agora, no mesmo tique (antes de os canais da chamada caírem)
+    } catch (err) {
+      parada = Promise.reject(err);
+    }
+    rastrear(Promise.resolve(parada)
+      .catch((err) => log.warn(`[chamada ${c.id}] escuta não parou: ${err.message}`))
+      .finally(() => escutasAtivas.delete(e)));
+    return true;
+  }
+
   // ------------------------------------------------------------------ ações
 
   async function atender(c, canal) {
@@ -332,6 +399,9 @@ export function criarServico({
       case 'iniciar_ia':
         iniciarIa(c);
         return;
+      case 'iniciar_escuta':
+        iniciarEscuta(c);
+        return;
       case 'ia_aviso':
         c.agente?.aviso(a.texto);
         return;
@@ -346,6 +416,8 @@ export function criarServico({
         for (const h of c.timers.values()) temporizador.cancelar(h);
         c.timers.clear();
         desligarMonitores(c);
+        // A escuta para antes de os canais caírem (o snoop do facial sai primeiro).
+        pararEscutaDe(c, 'chamada');
         // Rede de segurança: o agente nunca sobrevive à chamada (encerrar é idempotente).
         if (c.agente) rastrear(c.agente.encerrar(c.maquina.papelAtendido ? 'morador' : 'erro'));
         const canais = [c.origem, c.maquina.canalAtendido].filter(Boolean);
@@ -718,6 +790,15 @@ export function criarServico({
 
     /** Conversas da portaria virtual abertas agora (teto VOZ_IA_MAX_SESSOES). */
     ativasIa: () => sessoesIa.size,
+
+    /** Controle (escuta-parar): o porteiro desliga a escuta; a chamada segue. */
+    pararEscuta(id) {
+      const c = chamadas.get(id);
+      return c ? pararEscutaDe(c, 'porteiro') : false;
+    },
+
+    /** Escutas do porteiro ocupando vaga agora (teto VOZ_ESCUTA_MAX). */
+    ativasEscuta: () => escutasAtivas.size,
 
     registrarCanalIa,
 

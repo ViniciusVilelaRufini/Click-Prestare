@@ -575,3 +575,52 @@ test('regressão: toque_portaria de unidade_portaria continua nao_atendida', () 
     { acao: 'evento', evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 0 },
   ]);
 });
+
+// ------------------------------------------------- escuta do porteiro (Task 3)
+
+const depoisDoAtendida = (acoes) => {
+  const n = nomes(acoes);
+  const i = n.indexOf('evento');
+  return i >= 0 && acoes[i].evento === 'atendida' && n[i + 1] === 'iniciar_escuta';
+};
+
+test('porteiro entra num facial: iniciar_escuta logo depois do evento atendida', () => {
+  const { c } = facial();
+  c.iniciar();
+  c.expirou('toque');
+  c.resposta('portaria');
+  const acoes = c.entrou({ papel: 'portaria', uid: 3, canal: 'web1' });
+  assert.ok(depoisDoAtendida(acoes), nomes(acoes).join(','));
+  assert.deepEqual(acoes.find((a) => a.acao === 'iniciar_escuta'), { acao: 'iniciar_escuta' });
+  assert.equal(nomes(acoes).filter((n) => n === 'iniciar_escuta').length, 1);
+
+  const p = facialPortaria();
+  p.iniciar();
+  assert.ok(depoisDoAtendida(p.entrou({ papel: 'portaria', uid: 8, canal: 'por1' })));
+});
+
+test('sem escuta para morador, monitor, central e para chamadas sem facial', () => {
+  const { c } = facial();
+  c.iniciar();
+  assert.ok(!nomes(c.entrou({ papel: 'morador', uid: 42, canal: 'app1' })).includes('iniciar_escuta'));
+
+  const m = facial().c;
+  m.iniciar();
+  assert.ok(!nomes(m.monitorAtendeu('mon-5', 'mon1')).includes('iniciar_escuta'));
+
+  const cen = facialPortaria();
+  cen.iniciar();
+  assert.ok(!nomes(cen.entrou({ papel: 'central', uid: 3, canal: 'cen1' })).includes('iniciar_escuta'));
+
+  const u = criarChamada({ id: 1, tipo: 'unidade_portaria', toqueS: 45, toquePortariaS: 45, canalOrigem: 'app', relogio: relogioFalso() });
+  u.iniciar();
+  const acoesU = u.entrou({ papel: 'portaria', uid: 3, canal: 'web' });
+  assert.ok(nomes(acoesU).includes('ponte'));
+  assert.ok(!nomes(acoesU).includes('iniciar_escuta'));
+
+  const { c: ia } = emIa();
+  ia.chamarMoradorIa(30);
+  const acoesIa = ia.entrou({ papel: 'morador', uid: 42, canal: 'app9' });
+  assert.ok(nomes(acoesIa).includes('ponte_adicionar'));
+  assert.ok(!nomes(acoesIa).includes('iniciar_escuta'));
+});

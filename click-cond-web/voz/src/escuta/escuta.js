@@ -42,8 +42,9 @@ export function criarEscuta({
     }).finally(() => temporizador.cancelar(h));
   }
 
+  /** true se deu certo; falha só vai ao log. */
   async function tentar(fn, rotulo) {
-    try { await prazo(fn, rotulo); } catch (e) { log.warn?.(`${tag()} ${rotulo} falhou: ${e.message}`); }
+    try { await prazo(fn, rotulo); return true; } catch (e) { log.warn?.(`${tag()} ${rotulo} falhou: ${e.message}`); return false; }
   }
 
   const feito = new Set(); // recursos já liberados (cada um só uma vez)
@@ -53,8 +54,10 @@ export function criarEscuta({
   async function limparRestos() {
     if (sessao && uma('sessao')) await tentar(() => sessao.fechar(), 'fechar o transcritor');
     if (ponte && uma('ponte')) await tentar(() => ari.destruirPonte(ponte), 'destruir a ponte da escuta');
+    // Hangup só conta como feito quando dá certo: o canal pedido pode ainda não existir (404 com o
+    // externalMedia/snoop nascendo); a limpeza de abortou() tenta de novo depois que ele nasce.
     for (const c of criados) {
-      if (uma(`hangup ${c}`)) await tentar(() => ari.hangup(c, 'normal'), `derrubar ${c}`);
+      if (!feito.has(`hangup ${c}`) && await tentar(() => ari.hangup(c, 'normal'), `derrubar ${c}`)) feito.add(`hangup ${c}`);
     }
     if (midia && uma('midia')) await tentar(() => midia.fechar(), 'fechar a mídia');
     for (const c of registrados ? [canalSnoop, canalEscuta] : []) {
