@@ -95,3 +95,15 @@ test('espiar: snoop só da voz que entra pelo canal, sem sussurro, no Stasis pre
   assert.deepEqual(c.chamadas.at(-1), ['channels.snoopChannel',
     { channelId: 'fac1', snoopId: 'prestare-ia-snoop-1', app: 'prestare', spy: 'in', whisper: 'none' }]);
 });
+
+test('originar: formatos vira o `formats` do originate (portaria_facial pede áudio e vídeo); sem formatos, não vai', async () => {
+  const c = clienteFalso();
+  c.channels.originate = async (arg) => { c.chamadas.push(['channels.originate', arg]); return { id: arg.channelId }; };
+  const ari = adaptarAri(c);
+  await ari.originar({ endpoint: 'PJSIP/fac12', appArgs: 'chamado,fac12,5', timeoutS: 30, canal: 'k1', callerId: 'Portaria', formatos: 'ulaw,alaw,h264' });
+  await ari.originar({ endpoint: 'PJSIP/mon2', appArgs: 'monitor,mon2,5', timeoutS: 30, canal: 'k2' });
+  assert.deepEqual(c.chamadas, [
+    ['channels.originate', { endpoint: 'PJSIP/fac12', app: 'prestare', appArgs: 'chamado,fac12,5', timeout: 30, channelId: 'k1', callerId: 'Portaria', formats: 'ulaw,alaw,h264' }],
+    ['channels.originate', { endpoint: 'PJSIP/mon2', app: 'prestare', appArgs: 'monitor,mon2,5', timeout: 30, channelId: 'k2', callerId: 'Interfone' }],
+  ]);
+});

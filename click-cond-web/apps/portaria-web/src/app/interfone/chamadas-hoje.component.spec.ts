@@ -134,6 +134,20 @@ describe('ChamadasHojeComponent', () => {
     expect(d.startsWith('M15.75 10.5')).toBe(true);
   });
 
+  it('portaria_facial: "Portaria → facial", o nome do facial, o ícone do portão e sem ligar de volta', () => {
+    const { f, linhas, store } = montar();
+    store.hoje.set([
+      ch(6, 'atendida_portaria', { tipo: 'portaria_facial', unidade: 'Facial principal', id_apartamento: null, atendida_por_nome: 'Carlos' }),
+    ]);
+    f.detectChanges();
+    const linha = linhas()[0];
+    expect(linha.textContent).toContain('Portaria → facial');
+    expect(linha.querySelector('p.text-sm')?.textContent?.trim()).toBe('Facial principal');
+    const d = linha.querySelector('.ps-avatar svg path')?.getAttribute('d') ?? '';
+    expect(d.startsWith('M15.75 10.5')).toBe(true);
+    expect(linha.querySelector('[data-teste="ligar-de-volta"]')).toBeNull();
+  });
+
   it('cartão filtra; clicar de novo volta para todas; filtro vazio tem mensagem própria', () => {
     const { f, el, cartao, linhas, store } = montar();
     cartao('falhas').click();

@@ -2354,7 +2354,8 @@ model Interfone_Monitores {
 model Interfone_Chamadas {
   id                    Int             @id @default(autoincrement())
   id_condominio         Int
-  /// 'facial_unidade' | 'portaria_unidade' | 'unidade_portaria' | 'facial_portaria'
+  /// 'facial_unidade' | 'portaria_unidade' | 'unidade_portaria' | 'facial_portaria' | 'portaria_facial'
+  /// (portaria_facial: o console liga para o facial; id_facial = o facial chamado, id_porteiro_origem = quem ligou)
   tipo                  String          @db.VarChar(20)
   /// 'chamando' | 'portaria' | 'ia' | 'atendida' | 'encerrada'
   estado                String          @db.VarChar(12)
