@@ -369,3 +369,48 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     }
   });
 });
+
+describe('InterfoneEscutaService — caça do rosto enquanto a escuta está ligada (30/11)', () => {
+  const doMorador = () => ({ ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7 });
+
+  function comFotos(chamada: any) {
+    const atual = { c: chamada as any };
+    const nucleo = { carregar: jest.fn(async (id: number) => (atual.c && atual.c.id === id ? atual.c : null)) };
+    const rt = { emitirPorteiro: jest.fn(), emitirPortaria: jest.fn(), emitToCondominio: jest.fn(), emitirCentral: jest.fn() };
+    const fotos = { iniciarCacaDoRosto: jest.fn(), pararCacaDoRosto: jest.fn() };
+    const s = new InterfoneEscutaService(nucleo as any, rt as any, fotos as any);
+    s.reconferirErroMs = 0;
+    return { s, fotos, atual };
+  }
+
+  it('inicio do porteiro e do morador começa a caça; fora do escopo não', async () => {
+    for (const c of [base(), doMorador()]) {
+      const m = comFotos(c);
+      await m.s.inicio(9);
+      expect(m.fotos.iniciarCacaDoRosto).toHaveBeenCalledWith(9);
+    }
+    const fora = comFotos({ ...base(), id_condominio: 2 });
+    await fora.s.inicio(9);
+    expect(fora.fotos.iniciarCacaDoRosto).not.toHaveBeenCalled();
+  });
+
+  it('fim da escuta (porteiro ou morador, qualquer motivo) para a caça', async () => {
+    for (const c of [base(), doMorador()]) {
+      const m = comFotos(c);
+      await m.s.inicio(9);
+      await m.s.fim(9, 'tempo');
+      expect(m.fotos.pararCacaDoRosto).toHaveBeenCalledWith(9);
+    }
+    const encerrada = comFotos(base());
+    await encerrada.s.inicio(9);
+    encerrada.atual.c = { ...base(), estado: 'encerrada', atendida_por_tipo: 'central' };
+    await encerrada.s.fim(9, 'chamada');
+    expect(encerrada.fotos.pararCacaDoRosto).toHaveBeenCalledWith(9);
+  });
+
+  it('sem o serviço de foto: escuta funciona igual', async () => {
+    const { s } = montar(doMorador());
+    await expect(s.inicio(9)).resolves.toEqual({ ok: true });
+    await expect(s.fim(9, 'tempo')).resolves.toEqual({ ok: true });
+  });
+});

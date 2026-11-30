@@ -399,3 +399,156 @@ describe('InterfoneFotoService.fotoDoRosto — Rodada 1 (fotos órfãs, prazo, l
     expect(avisos.join('\n')).not.toContain(imagem.slice(0, 40));
   });
 });
+
+describe('InterfoneFotoService — caça do rosto durante a escuta (30/11)', () => {
+  /** Chamada atendida (a caça só roda com a escuta ligada, isto é, chamada atendida). */
+  async function montarCaca(o: { foto?: string | null; estado?: string; fabricante?: string | null } = {}) {
+    const m = await montarRosto({ foto: o.foto, fabricante: o.fabricante });
+    m.tabelas['interfone_Chamadas'][0].estado = o.estado ?? 'atendida';
+    // O StorageService de verdade diz a chave do arquivo no bucket (ehFotoDeRosto).
+    (m.storage as any).chaveDoArquivo = (u: unknown) =>
+      typeof u === 'string' && u.startsWith('https://bucket.s3/') ? u.slice('https://bucket.s3/'.length) : null;
+    return m;
+  }
+
+  afterEach(() => jest.useRealTimers());
+
+  it('sem caça: status null', async () => {
+    const m = await montarCaca();
+    expect(m.svc.statusDoRosto(1)).toBeNull();
+  });
+
+  it('acha o rosto (fotoDoRosto de verdade): encontrado e a foto aprovada vira a da chamada', async () => {
+    const m = await montarCaca();
+    m.svc.iniciarCacaDoRosto(1);
+    expect(m.svc.statusDoRosto(1)).toBe('procurando');
+    for (let i = 0; i < 100 && m.svc.statusDoRosto(1) === 'procurando'; i++) await new Promise((r) => setTimeout(r, 20));
+    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+    expect(m.detector.detectar).toHaveBeenCalledTimes(1);
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+  });
+
+  it('rosto reprovado: tenta de novo a cada 3 s, no máximo 10; depois sem_rosto', async () => {
+    jest.useFakeTimers();
+    const m = await montarCaca();
+    const foto = jest.spyOn(m.svc, 'fotoDoRosto').mockResolvedValue({ ok: false, motivo: 'sem_rosto' });
+    m.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(10 * 60_000);
+    expect(foto).toHaveBeenCalledTimes(10);
+    expect(m.svc.statusDoRosto(1)).toBe('sem_rosto');
+  });
+
+  it('chamada que já tem a foto aprovada (IA ou porteiro tirou): encontrado sem snapshot nem Rekognition', async () => {
+    jest.useFakeTimers();
+    const m = await montarCaca({ foto: ROSTO_URL });
+    const foto = jest.spyOn(m.svc, 'fotoDoRosto');
+    m.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+    expect(foto).not.toHaveBeenCalled();
+  });
+
+  it('chamada encerrada ou facial sem câmera: para na hora (sem_rosto)', async () => {
+    jest.useFakeTimers();
+    const encerrada = await montarCaca({ estado: 'encerrada' });
+    const f1 = jest.spyOn(encerrada.svc, 'fotoDoRosto');
+    encerrada.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(f1).not.toHaveBeenCalled();
+    expect(encerrada.svc.statusDoRosto(1)).toBe('sem_rosto');
+
+    const semCamera = await montarCaca({ fabricante: 'control_id' });
+    const f2 = jest.spyOn(semCamera.svc, 'fotoDoRosto');
+    semCamera.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(f2).toHaveBeenCalledTimes(1);
+    expect(semCamera.svc.statusDoRosto(1)).toBe('sem_rosto');
+    expect(semCamera.agent.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('pararCacaDoRosto (fim da escuta): nenhuma tentativa nova', async () => {
+    jest.useFakeTimers();
+    const m = await montarCaca();
+    const foto = jest.spyOn(m.svc, 'fotoDoRosto').mockResolvedValue({ ok: false, motivo: 'de_lado' });
+    m.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(0);
+    m.svc.pararCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(foto).toHaveBeenCalledTimes(1);
+    expect(m.svc.statusDoRosto(1)).toBe('sem_rosto');
+  });
+});
+
+describe('InterfoneFotoService.tirarFotoAgora (botão "Tirar foto agora" do morador, 30/11)', () => {
+  async function montarBotao() {
+    const m = await montarRosto();
+    m.tabelas['interfone_Chamadas'][0].estado = 'atendida';
+    (m.storage as any).chaveDoArquivo = (u: unknown) =>
+      typeof u === 'string' && u.startsWith('https://bucket.s3/') ? u.slice('https://bucket.s3/'.length) : null;
+    let agora = AGORA;
+    m.svc.agora = () => agora;
+    return { ...m, passar: (ms: number) => (agora += ms) };
+  }
+
+  afterEach(() => jest.useRealTimers());
+
+  it('rosto aprovado: ok e a caça para (encontrado)', async () => {
+    const m = await montarBotao();
+    await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: true });
+    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+  });
+
+  it('reprovado: o motivo de fotoDoRosto', async () => {
+    const m = await montarBotao();
+    m.detector.detectar.mockResolvedValueOnce([]);
+    await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'sem_rosto' });
+  });
+
+  it('espera de 2 s entre dois toques: aguarde, sem snapshot novo', async () => {
+    const m = await montarBotao();
+    m.detector.detectar.mockResolvedValue([]);
+    await m.svc.tirarFotoAgora(1);
+    m.passar(1_999);
+    await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'aguarde' });
+    expect(m.agent.enqueue).toHaveBeenCalledTimes(1);
+    m.passar(1);
+    await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'sem_rosto' });
+    expect(m.agent.enqueue).toHaveBeenCalledTimes(2);
+  });
+
+  it('teto de fotos pelo botão por chamada: limite', async () => {
+    const m = await montarBotao();
+    const foto = jest.spyOn(m.svc, 'fotoDoRosto').mockResolvedValue({ ok: false, motivo: 'escuro' });
+    for (let i = 0; i < 10; i++) {
+      await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'escuro' });
+      m.passar(2_000);
+    }
+    await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'limite' });
+    expect(foto).toHaveBeenCalledTimes(10);
+  });
+
+  it('nunca sobrepõe a tentativa da caça em curso: o toque espera a mesma tentativa', async () => {
+    jest.useFakeTimers();
+    const m = await montarBotao();
+    let soltar: (v: any) => void = () => undefined;
+    const foto = jest.spyOn(m.svc, 'fotoDoRosto').mockImplementation(() => new Promise((r) => (soltar = r)));
+    m.svc.iniciarCacaDoRosto(1);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(foto).toHaveBeenCalledTimes(1);
+    const toque = m.svc.tirarFotoAgora(1);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(foto).toHaveBeenCalledTimes(1);
+    soltar({ ok: true });
+    await expect(toque).resolves.toEqual({ ok: true });
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(foto).toHaveBeenCalledTimes(1);
+    expect(m.svc.statusDoRosto(1)).toBe('encontrado');
+  });
+
+  it('nunca lança', async () => {
+    const m = await montarBotao();
+    jest.spyOn(m.svc, 'fotoDoRosto').mockRejectedValue(new Error('boom'));
+    await expect(m.svc.tirarFotoAgora(1)).resolves.toEqual({ ok: false, motivo: 'falhou' });
+  });
+});

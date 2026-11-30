@@ -5,11 +5,21 @@ import { executarComLock } from '../common/lock-distribuido';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { temCapacidade } from '../facial/fabricantes';
 import type { CapturadorFotoInterfone } from './interfone.service';
-import { DetectorRekognition, PASTA_FOTO_ROSTO, conferirFoto } from './foto-rosto';
+import { DetectorRekognition, PASTA_FOTO_ROSTO, conferirFoto, ehFotoDeRosto } from './foto-rosto';
 import type { DetectorRostos, MotivoRosto } from './foto-rosto';
+import { CACA_LEMBRADA_MS, CacadorDeRosto } from './cacador-rosto';
+import type { ResultadoTentativa, StatusRosto } from './cacador-rosto';
 
 /** Resposta de `tirar_foto` à IA: só ok ou o motivo (nunca imagem nem dados do rosto). */
 export type RespostaFotoRosto = { ok: true } | { ok: false; motivo: MotivoRosto | 'sem_camera' | 'falhou' };
+
+/** Botão "Tirar foto agora" do morador (30/11): espera mínima entre dois toques na mesma chamada. */
+export const TIRAR_FOTO_ESPERA_MS = 2_000;
+/** Teto de fotos pelo botão por chamada (cada uma é um snapshot + um DetectFaces), fora da caça e da IA. */
+export const TIRAR_FOTO_MAX_POR_CHAMADA = 10;
+
+/** Resposta do botão: a de fotoDoRosto, ou `aguarde` (toque cedo demais) / `limite` (teto da chamada). */
+export type RespostaTirarFotoAgora = RespostaFotoRosto | { ok: false; motivo: 'aguarde' | 'limite' };
 
 /** Foto do visitante: apagada depois disto (Global Constraints). */
 export const FOTO_INTERFONE_RETENCAO_DIAS = 90;
@@ -36,12 +46,20 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   agora: () => number = () => Date.now();
   /** Quem acha o rosto (Rekognition DetectFaces). Público para os testes. */
   detector: DetectorRostos = new DetectorRekognition();
+  /** Caça do rosto enquanto a escuta está ligada (cacador-rosto.ts). */
+  private readonly cacador = new CacadorDeRosto((id) => this.tentativaDaCaca(id));
+  /** fotoDoRosto em curso por chamada (caça e botão): nunca duas ao mesmo tempo na mesma chamada. */
+  private readonly rostoEmCurso = new Map<number, Promise<RespostaFotoRosto>>();
+  /** Toques no "Tirar foto agora" por chamada (memória desta réplica). */
+  private readonly toques = new Map<number, { n: number; ultimo: number; desde: number }>();
 
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly agent?: AgentBridgeService,
     @Optional() private readonly storage?: StorageService,
-  ) {}
+  ) {
+    this.cacador.agora = () => this.agora();
+  }
 
   onModuleInit() {
     if (process.env['NODE_ENV'] === 'test') return;
@@ -124,6 +142,75 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       this.logger.warn(`Interfone: tirar_foto da chamada ${idChamada} falhou: ${e?.message ?? e}`);
       return { ok: false, motivo: 'falhou' };
     }
+  }
+
+  // ─────────────────────────────────────────── caça do rosto e botão (30/11)
+
+  /**
+   * A escuta ligou na chamada (morador ou porteiro que atendeu o facial): tenta a foto do rosto em
+   * segundo plano até achar (cacador-rosto.ts). Nunca lança.
+   */
+  iniciarCacaDoRosto(idChamada: number): void {
+    try {
+      this.cacador.iniciar(idChamada);
+    } catch (e: any) {
+      this.logger.warn(`Interfone: caça do rosto da chamada ${idChamada} não começou: ${e?.name ?? 'Error'}`);
+    }
+  }
+
+  /** A escuta acabou: a caça para (a tentativa em curso ainda vale). Nunca lança. */
+  pararCacaDoRosto(idChamada: number): void {
+    try {
+      this.cacador.parar(idChamada);
+    } catch {
+      /* nada a fazer */
+    }
+  }
+
+  /** `procurando` / `encontrado` / `sem_rosto` da caça da chamada; null sem caça nesta réplica. */
+  statusDoRosto(idChamada: number): StatusRosto | null {
+    return this.cacador.status(idChamada);
+  }
+
+  /**
+   * "Tirar foto agora" do morador: fotoDoRosto já (ou a da caça em curso, sem sobrepor), com
+   * TIRAR_FOTO_ESPERA_MS entre toques e TIRAR_FOTO_MAX_POR_CHAMADA por chamada. Aprovada → a caça
+   * para. Nunca lança; só ok ou o motivo.
+   */
+  async tirarFotoAgora(idChamada: number): Promise<RespostaTirarFotoAgora> {
+    const agora = this.agora();
+    for (const [k, t] of this.toques) if (agora - t.desde >= CACA_LEMBRADA_MS) this.toques.delete(k);
+    const t = this.toques.get(idChamada);
+    if (t && agora - t.ultimo < TIRAR_FOTO_ESPERA_MS) return { ok: false, motivo: 'aguarde' };
+    if (t && t.n >= TIRAR_FOTO_MAX_POR_CHAMADA) return { ok: false, motivo: 'limite' };
+    this.toques.set(idChamada, { n: (t?.n ?? 0) + 1, ultimo: agora, desde: t?.desde ?? agora });
+    const r = await this.rostoSemSobrepor(idChamada);
+    if (r.ok) this.cacador.achou(idChamada);
+    return r;
+  }
+
+  /** Uma tentativa da caça: só com a chamada atendida; a foto já aprovada conta como achada. */
+  private async tentativaDaCaca(idChamada: number): Promise<ResultadoTentativa> {
+    const c = await this.prisma.interfone_Chamadas.findFirst({ where: { id: idChamada }, select: { estado: true, foto: true } });
+    if (!c || c.estado !== 'atendida') return 'parar';
+    if (ehFotoDeRosto(c.foto, this.storage)) return 'encontrado';
+    const r = await this.rostoSemSobrepor(idChamada);
+    if (r.ok) return 'encontrado';
+    return r.motivo === 'sem_camera' ? 'parar' : 'tentar_de_novo';
+  }
+
+  /** fotoDoRosto da chamada, reaproveitando a que já está em curso. Nunca lança. */
+  private rostoSemSobrepor(idChamada: number): Promise<RespostaFotoRosto> {
+    const emCurso = this.rostoEmCurso.get(idChamada);
+    if (emCurso) return emCurso;
+    const p: Promise<RespostaFotoRosto> = Promise.resolve()
+      .then(() => this.fotoDoRosto(idChamada))
+      .catch((): RespostaFotoRosto => ({ ok: false, motivo: 'falhou' }))
+      .finally(() => {
+        if (this.rostoEmCurso.get(idChamada) === p) this.rostoEmCurso.delete(idChamada);
+      });
+    this.rostoEmCurso.set(idChamada, p);
+    return p;
   }
 
   /** Tentativas da troca atômica da foto (cada uma relê a coluna). */

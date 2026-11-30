@@ -162,6 +162,7 @@ describe('estado da chamada no app: escuta e sugestão só para o morador que at
       tipo: 'visita',
       empresa: null,
       foto_rosto_url: `${FOTO_INTERFONE}?assinada=1`,
+      rosto_status: 'encontrado',
     });
     expect(JSON.stringify(r)).not.toContain(CPF);
   });
@@ -440,6 +441,7 @@ describe('melhorias 30/11 — estado: motivo, entrega, foto do rosto e cadastro 
       tipo: 'entrega',
       empresa: 'iFood',
       foto_rosto_url: `${FOTO_INTERFONE}?assinada=1`,
+      rosto_status: 'encontrado',
     });
   });
 

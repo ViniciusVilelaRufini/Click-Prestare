@@ -123,6 +123,17 @@ export class InterfoneAppController {
     });
   }
 
+  /**
+   * "Tirar foto agora" (30/11): só o morador que atendeu (vínculo e escopo conferidos no serviço, como
+   * no cadastrar-e-abrir). Tira a foto do rosto já, com espera curta entre toques. `{ ok, motivo? }`.
+   */
+  @SkipAudit()
+  @Post('app/chamadas/:id/tirar-foto')
+  @HttpCode(200)
+  tirarFoto(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.acoes.tirarFotoPeloMorador(id, this.quem(user));
+  }
+
   @SkipAudit()
   @Post('ligar-portaria')
   @HttpCode(200)

@@ -1,8 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { sugestoesDaFala } from './fala-escutada';
 import { iaAtende } from './ia-portao';
 import { InterfoneService } from './interfone.service';
+import { InterfoneFotoService } from './interfone-foto.service';
 
 /** Estado da escuta mostrado ao porteiro: "IA ouvindo", "escuta indisponível", "escuta encerrada". */
 export type EstadoEscuta = 'ouvindo' | 'indisponivel' | 'encerrada';
@@ -112,12 +113,15 @@ export class InterfoneEscutaService {
   constructor(
     private readonly nucleo: InterfoneService,
     private readonly realtime: RealtimeGateway,
+    /** Caça do rosto enquanto a escuta está ligada (30/11): começa no início, para no fim. */
+    @Optional() private readonly fotos?: InterfoneFotoService,
   ) {}
 
   async inicio(id: number): Promise<{ ok: true } | { ok: false; motivo: 'fora_do_escopo' }> {
     const c = await this.chamada(id);
     if (!escutaPermitida(c)) return { ok: false, motivo: 'fora_do_escopo' };
     this.fins.delete(id);
+    this.fotos?.iniciarCacaDoRosto(id);
     if (doMorador(c)) {
       this.varrerMoradores();
       this.moradores.set(id, { uid: Number(c.atendida_por_id), ...escutaVazia('ouvindo'), desde: this.agora(), expira: null });
@@ -156,6 +160,8 @@ export class InterfoneEscutaService {
     const mapeado = typeof motivo === 'string' && Object.prototype.hasOwnProperty.call(ESTADO_DO_FIM, motivo) ? ESTADO_DO_FIM[motivo] : null;
     if (!mapeado) throw new BadRequestException('Motivo inválido.');
     let c = await this.chamada(id);
+    // A caça do rosto para com a escuta, seja qual for o estado da chamada agora.
+    this.fotos?.pararCacaDoRosto(id);
     if (!noEscopo(c)) return { ok: true };
     this.lembrarFim(id);
     let estado: EstadoEscuta = mapeado;
