@@ -204,7 +204,7 @@ describe('na conversa com o facial', () => {
     expect(m.tabelas['interfone_Chamadas'][0]).toMatchObject({ estado: 'atendida', atendida_por_tipo: 'portaria', atendida_por_id: 3, atendida_por_nome: 'Carlos Porteiro' });
 
     await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
-    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: 'Interfone portaria' });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: 'Interfone portaria', refs: { origem: 'interfone_direto', id_chamada: id } });
     expect(m.tabelas['interfone_Chamadas'][0]).toMatchObject({ porta_aberta_por_nome: 'Carlos Porteiro', porta_aberta_como: 'agente' });
     expect(m.auditoria.registrar).toHaveBeenLastCalledWith(
       expect.objectContaining({
