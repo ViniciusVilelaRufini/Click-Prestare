@@ -17,6 +17,7 @@ import {
   ChamadaCentralEvento,
   InterfoneService,
   ORFA_APOS_MS,
+  resumoComUnidadeLegivel,
   unidadeDaChamada,
 } from '../interfone/interfone.service';
 import { InterfoneAcoesService } from '../interfone/interfone-acoes.service';
@@ -443,7 +444,7 @@ export class CentralService {
         condominio: c.condominio?.nome ?? '',
         portao: c.facial?.nome ?? null,
         passou_pela_ia: !!c.ia_iniciada_em,
-        ia_resumo: c.ia_resumo?.trim() || null,
+        ia_resumo: resumoComUnidadeLegivel(c.ia_resumo?.trim() || null, unidadeDaChamada(c)),
         ia_classificacao: CLASSIFICACOES_IA.includes(c.ia_classificacao ?? '') ? (c.ia_classificacao as ClassificacaoIa) : null,
         tem_transcricao: comTranscricao.has(c.id),
       })),

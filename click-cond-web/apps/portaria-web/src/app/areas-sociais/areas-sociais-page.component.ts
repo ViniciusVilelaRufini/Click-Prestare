@@ -681,8 +681,16 @@ export class AreasSociaisPageComponent implements OnInit {
   reservaValida(): boolean {
     const r = this.novaReserva;
     if (!r.id_apartamento || !r.data || !r.horaDe || !r.horaAte) return false;
+    if (this.convidadosAcimaDaCapacidade()) return false;
     // hora fim deve ser maior que hora início
     return this.minutos(r.horaAte) > this.minutos(r.horaDe) && !this.reservaNoPassado();
+  }
+
+  /** Mais convidados que a capacidade do espaço: a API recusaria depois, então o botão já nasce desabilitado. */
+  convidadosAcimaDaCapacidade(): boolean {
+    const cap = Number(this.areaReserva()?.capacidade) || 0;
+    const n = Number(this.novaReserva.convidados) || 0;
+    return cap > 0 && n > cap;
   }
 
   /** Data de hoje no formato do input (limite mínimo do calendário). */

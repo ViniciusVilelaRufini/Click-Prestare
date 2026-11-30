@@ -42,11 +42,15 @@ const MAX_RESULTADOS = 5;
         <div class="max-h-[11rem] overflow-y-auto" data-teste="resultados-ligar">
         @for (a of resultados(); track a.id) {
           <div class="flex items-center gap-3 py-1.5 border-b border-[var(--line-100)] last:border-b-0">
-            <p class="min-w-0 flex-1 text-sm font-medium truncate">{{ rotulo(a) }}</p>
+            <div class="min-w-0 flex-1">
+              <p class="text-sm font-medium truncate">{{ rotulo(a) }}</p>
+              @if (vaga(a)) { <p class="ps-cap" data-teste="unidade-vaga">sem morador com app</p> }
+            </div>
             <button
               type="button"
               class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40"
-              [disabled]="ocupado()"
+              [disabled]="ocupado() || vaga(a)"
+              [attr.title]="vaga(a) ? 'Unidade sem morador com app' : null"
               [attr.aria-label]="'Ligar para ' + rotulo(a)"
               (click)="ligar(a)"
             >Ligar</button>
@@ -124,6 +128,11 @@ export class LigarUnidadeComponent {
     this.termos.next(t);
   }
 
+  /** Unidade cadastrada sem nenhum morador: o interfone não teria em quem tocar. */
+  vaga(a: Apartamento): boolean {
+    return a.qtdMoradores === 0;
+  }
+
   rotulo(a: Apartamento): string {
     return rotuloUnidade(a.bloco, a.apto);
   }
@@ -133,6 +142,7 @@ export class LigarUnidadeComponent {
   }
 
   ligar(a: Apartamento): void {
+    if (this.vaga(a)) return;
     void this.store.ligar(a.id, this.rotulo(a));
   }
 }

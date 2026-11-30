@@ -135,3 +135,46 @@ describe('LigarUnidadeComponent', () => {
     expect(el.querySelector('[data-teste="dica-ligar"]')?.textContent).toContain('Digite o bloco');
   });
 });
+
+describe('LigarUnidadeComponent: unidade vaga', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('unidade sem morador mostra "sem morador com app" e o LIGAR desabilitado com tooltip; com morador segue ligando', () => {
+    jest.useFakeTimers();
+    try {
+      const store = storeFalso();
+      const aptos = {
+        list: jest.fn(() =>
+          of([
+            { id: 10, bloco: 'B', apto: '104', qtdMoradores: 0 },
+            { id: 11, bloco: 'B', apto: '105', qtdMoradores: 2 },
+          ]),
+        ),
+      };
+      TestBed.configureTestingModule({
+        imports: [LigarUnidadeComponent],
+        providers: [
+          { provide: InterfoneStore, useValue: store },
+          { provide: ApartamentosApi, useValue: aptos },
+        ],
+      });
+      const fixture = TestBed.createComponent(LigarUnidadeComponent);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      const input = el.querySelector('input') as HTMLInputElement;
+      input.value = 'B';
+      input.dispatchEvent(new Event('input'));
+      jest.advanceTimersByTime(300);
+      fixture.detectChanges();
+      const botoes = Array.from(el.querySelectorAll('button')).filter((b) => b.textContent?.trim() === 'Ligar');
+      expect(botoes[0].disabled).toBe(true);
+      expect(botoes[0].title).toBe('Unidade sem morador com app');
+      expect(el.textContent).toContain('sem morador com app');
+      expect(botoes[1].disabled).toBe(false);
+      botoes[0].click();
+      expect(store.ligar).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});

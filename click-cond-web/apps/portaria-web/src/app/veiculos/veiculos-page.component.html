@@ -419,8 +419,12 @@
           <div>
             <label class="ps-label block mb-1.5">Placa</label>
             <input
-              [(ngModel)]="novoVeiculo.placa"
+              [ngModel]="novoVeiculo.placa"
+              (ngModelChange)="digitarPlaca($event)"
+              name="placa"
               type="text"
+              maxlength="8"
+              autocapitalize="characters"
               placeholder="ABC1D23"
               class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm font-mono uppercase tracking-wider
                      focus:outline-none focus:border-accent transition placeholder:text-slate-600 placeholder:normal-case placeholder:tracking-normal placeholder:font-sans"

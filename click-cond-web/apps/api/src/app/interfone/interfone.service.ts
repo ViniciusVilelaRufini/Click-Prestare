@@ -160,6 +160,27 @@ export function unidadeDaChamada(c: { apartamento?: { apto: string | null; bloco
   return c.apartamento ? rotuloAptoBloco(c.apartamento.apto, c.apartamento.bloco) : '';
 }
 
+const NUM_EXT =
+  String.raw`(?:zero|uma|um|duas|dois|tr[eê]s|quatro|cinco|seis|meia|sete|oito|nove|dezesseis|dezessete|dezoito|dezenove|dez|onze|doze|treze|quatorze|catorze|quinze|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos|mil|\d+)`;
+const UNIDADE_FALADA = new RegExp(
+  String.raw`(?:\b(na|da|à)\s+)?\bunidade\s+(?:[A-Za-z]\s+)?${NUM_EXT}(?:\s+(?:e\s+)?${NUM_EXT})*`,
+  'gi',
+);
+const PREPOSICAO_SEM_ARTIGO: Record<string, string> = { na: 'em', da: 'de', à: 'a' };
+
+/**
+ * O resumo da IA é escrito para a voz ("unidade A cento e seis"). Na lista do console troca esse trecho
+ * pelo rótulo do cadastro ("Bloco A · Apto 106"), ajustando a preposição ("na unidade" vira "em").
+ * Sem unidade cadastrada na chamada, devolve o texto como veio.
+ */
+export function resumoComUnidadeLegivel(resumo: string | null | undefined, unidade: string): string | null {
+  if (!resumo) return resumo ?? null;
+  if (!unidade) return resumo;
+  return resumo.replace(UNIDADE_FALADA, (_t, prep: string | undefined) =>
+    prep ? `${PREPOSICAO_SEM_ARTIGO[prep.toLowerCase()]} ${unidade}` : unidade,
+  );
+}
+
 /** Instante no segundo cheio (coluna DATETIME(0)). */
 const noSegundo = (ms: number) => new Date(Math.floor(ms / 1000) * 1000);
 

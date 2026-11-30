@@ -181,8 +181,13 @@ export class VeiculosPageComponent implements OnInit {
     this.buscaMorador.set(m.nome);
   }
 
+  /** Placa sempre em maiúsculas já na digitação (o CSS só disfarçava; o valor ia minúsculo). */
+  digitarPlaca(valor: string | null) {
+    this.novoVeiculo.placa = (valor ?? '').toUpperCase().slice(0, 8);
+  }
+
   salvarVeiculo() {
-    const placa = this.novoVeiculo.placa.trim();
+    const placa = this.novoVeiculo.placa.trim().toUpperCase();
     if (!placa) { this.erroVeiculo.set('Placa é obrigatória.'); return; }
 
     const editando = this.editandoVeiculo();

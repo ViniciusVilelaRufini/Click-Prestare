@@ -265,6 +265,7 @@ export class MoradoresPageComponent implements OnInit {
   // Filtro combinado: tipo + busca textual (local, sem chamar API)
   readonly moradoresFiltrados = computed(() => {
     const q = this.search().toLowerCase().trim();
+    const digitosBusca = q.replace(/[^0-9]/g, '');
     let list = this.moradoresPorTipo();
     if (!q) return list;
     // Quem o servidor achou pelos dígitos do documento entra mesmo sem casar no filtro local
@@ -287,6 +288,8 @@ export class MoradoresPageComponent implements OnInit {
       (m.documento && m.documento.toLowerCase().includes(q)) ||
       (m.email && m.email.toLowerCase().includes(q)) ||
       (m.telefone && m.telefone.toLowerCase().includes(q)) ||
+      // Telefone: compara só os dígitos (com 4 ou mais), qualquer que seja a máscara digitada ou gravada.
+      (digitosBusca.length >= 4 && !!m.telefone && m.telefone.replace(/[^0-9]/g, '').includes(digitosBusca)) ||
       (m.apartamento && String(m.apartamento).toLowerCase().includes(q)) ||
       (m.bloco && m.bloco.toLowerCase().includes(q)) ||
       // "b 104", "b104" e "Bloco B 104": bloco + apartamento juntos.
@@ -397,7 +400,7 @@ export class MoradoresPageComponent implements OnInit {
   /** Contador do painel: com a API fora (lista não carregou) mostra "—", não "00". */
   contador(n: number): string {
     if (this.erroCarga() && this.moradores().length === 0) return '—';
-    return n < 10 ? '0' + n : String(n);
+    return String(n);
   }
 
   carregar() {

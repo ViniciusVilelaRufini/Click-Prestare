@@ -163,3 +163,29 @@ describe('AreasSociaisPageComponent — gestão de espaços e da fila', () => {
     });
   });
 });
+
+describe('AreasSociaisPageComponent — convidados acima da capacidade', () => {
+  function abrir(convidados: number) {
+    const r = build({ aptos: [{ id: 5, bloco: 'A', apto: '101' }] });
+    r.tela.abrirModalReserva({ ...AREA, capacidade: 20 } as AreaSocial);
+    r.tela.novaReserva = { id_apartamento: 5, data: '2099-06-20', horaDe: '10:00', horaAte: '12:00', convidados };
+    r.f.detectChanges();
+    const confirmar = Array.from(r.el.querySelectorAll('button')).find((b) => b.textContent?.includes('Confirmar Reserva')) as HTMLButtonElement;
+    return { ...r, confirmar };
+  }
+
+  it('acima da capacidade: erro no campo e "Confirmar Reserva" desabilitado', () => {
+    const { tela, el, confirmar } = abrir(50);
+    expect(tela.convidadosAcimaDaCapacidade()).toBe(true);
+    expect(tela.reservaValida()).toBe(false);
+    expect(el.querySelector('[data-teste="erro-convidados"]')?.textContent).toContain('capacidade do espaço é de 20');
+    expect(confirmar.disabled).toBe(true);
+  });
+
+  it('no limite da capacidade: sem erro e habilitado', () => {
+    const { tela, el, confirmar } = abrir(20);
+    expect(tela.reservaValida()).toBe(true);
+    expect(el.querySelector('[data-teste="erro-convidados"]')).toBeNull();
+    expect(confirmar.disabled).toBe(false);
+  });
+});

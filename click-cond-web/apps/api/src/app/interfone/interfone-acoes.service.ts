@@ -15,7 +15,7 @@ import { StorageService } from '../common/storage/storage.service';
 import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone } from '../common/origem-acesso.util';
-import { InterfoneService, moradorChamadoPelaIa, unidadeDaChamada, visaoDoApp } from './interfone.service';
+import { InterfoneService, moradorChamadoPelaIa, resumoComUnidadeLegivel, unidadeDaChamada, visaoDoApp } from './interfone.service';
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { DadosEntrada, PapelVoz, assinarTokenVoz, credencialTurn, montarDadosEntrada } from './token-voz';
@@ -1274,7 +1274,7 @@ export class InterfoneAcoesService {
         unidade: unidadeDaChamada(c),
         id_apartamento: c.id_apartamento ?? null,
         porta_aberta_por_nome: c.porta_aberta_por_nome ?? null,
-        ia_resumo: c.ia_resumo ?? null,
+        ia_resumo: resumoComUnidadeLegivel(c.ia_resumo, unidadeDaChamada(c)),
       })),
     );
   }

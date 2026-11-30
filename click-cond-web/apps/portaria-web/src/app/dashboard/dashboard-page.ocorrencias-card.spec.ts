@@ -41,7 +41,7 @@ describe('DashboardPageComponent — cartão de ocorrências e eventos de dispos
     const el = render({ ocorrenciasPendentes: 3, ocorrenciasUrgentes: 0 }).nativeElement as HTMLElement;
     const c = cartao(el);
     expect(c.textContent).toContain('Ocorrências abertas');
-    expect(c.textContent).toContain('03');
+    expect(c.textContent).toContain('3');
     expect(c.textContent).not.toContain('urgente');
     expect(c.classList.contains('ps-tone-danger')).toBe(false);
   });

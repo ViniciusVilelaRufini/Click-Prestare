@@ -12,7 +12,7 @@ import { AuthService } from '../auth/auth.service';
 import { ToastService } from '../shared/toast.service';
 
 /** Varredura 30/11: "Vincular síndico" é do síndico (a API recusa o porteiro), então o botão some para os demais. */
-describe('MoradoresPageComponent — botão Vincular síndico', () => {
+describe('MoradoresPageComponent — botão Síndico como morador', () => {
   afterEach(() => TestBed.resetTestingModule());
 
   function build(token: string | null) {
@@ -34,7 +34,7 @@ describe('MoradoresPageComponent — botão Vincular síndico', () => {
     fixture.detectChanges();
     return fixture.nativeElement as HTMLElement;
   }
-  const tem = (el: HTMLElement) => el.textContent?.includes('Vincular síndico') && !!el.querySelector('button[title^="Cadastrar um síndico"]');
+  const tem = (el: HTMLElement) => el.textContent?.includes('Síndico como morador') && !!el.querySelector('button[title^="Cadastrar um síndico"]');
 
   it('porteiro (mesmo com turno "Síndico", sem typeAccess no token) não vê o botão', () => {
     expect(tem(build(null))).toBe(false);

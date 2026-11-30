@@ -487,6 +487,18 @@ describe('consultas do app e do console', () => {
     for (const proibido of ['Entregador', 'cento e seis', 'custo_usd', 'ia_']) expect(json).not.toContain(proibido);
   });
 
+  it('hoje e dia: o resumo da IA troca a unidade por extenso pelo rótulo "Bloco A · Apto 106"', async () => {
+    const m = montar();
+    const id = await chamadaFacial(m);
+    Object.assign(m.tabelas['interfone_Chamadas'][0], {
+      created_at: new Date(AGORA),
+      ia_resumo: 'Vinícius de Lézbo Fini autorizado a entrar na unidade A cento e seis.',
+    });
+    const esperado = expect.objectContaining({ id, ia_resumo: 'Vinícius de Lézbo Fini autorizado a entrar em Bloco A · Apto 106.' });
+    expect(await m.acoes.hoje(1)).toEqual([esperado]);
+    expect(await m.acoes.dia(1, '2026-11-27')).toEqual([esperado]);
+  });
+
   it('hoje: chamadas do dia do condomínio, com a unidade', async () => {
     const m = montar();
     const id = await chamadaFacial(m);

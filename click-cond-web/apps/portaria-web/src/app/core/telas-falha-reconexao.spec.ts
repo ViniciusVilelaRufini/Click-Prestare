@@ -222,6 +222,6 @@ describe('Moradores — erro, contadores e reconexão', () => {
     expect(texto(f)).not.toContain('Sem conexão com o servidor');
     // Com a lista carregada de verdade (vazia), os contadores voltam a ser números.
     expect(Array.from(f.nativeElement.querySelectorAll('.ps-num') as NodeListOf<HTMLElement>).map((e) => e.textContent?.trim()))
-      .toEqual(['00', '00', '00', '00']);
+      .toEqual(['0', '0', '0', '0']);
   });
 });

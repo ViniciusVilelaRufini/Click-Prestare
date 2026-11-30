@@ -338,3 +338,27 @@ describe('VeiculosPageComponent — tag bloqueada na listagem de veículos', () 
     expect(tela.tagLabel(carroTagBloqueada as any)).toBe('ABC9');
   });
 });
+
+describe('VeiculosPageComponent — campo da placa', () => {
+  it('vira maiúscula ao digitar e limita a 8 caracteres', async () => {
+    const { f, tela, el } = build();
+    tela.abrirNovoVeiculo();
+    f.detectChanges();
+    const input = el.querySelector('.ps-drawer input[name="placa"]') as HTMLInputElement;
+    expect(input.maxLength).toBe(8);
+    input.value = 'a1';
+    input.dispatchEvent(new Event('input'));
+    f.detectChanges();
+    await f.whenStable();
+    expect(tela.novoVeiculo.placa).toBe('A1');
+    expect(input.value).toBe('A1');
+  });
+
+  it('salva a placa em maiúsculas mesmo quando o valor entrou minúsculo', () => {
+    const { tela, api } = build();
+    tela.abrirEditarVeiculo(carroSemTag as any);
+    tela.novoVeiculo.placa = ' abc1d23 ';
+    tela.salvarVeiculo();
+    expect(api.update).toHaveBeenCalledWith(102, expect.objectContaining({ placa: 'ABC1D23' }));
+  });
+});

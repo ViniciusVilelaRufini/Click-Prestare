@@ -161,6 +161,15 @@ describe('ChamadasHojeComponent', () => {
     expect(ligar.disabled).toBe(true);
   });
 
+  it('linha sem ícone de ligar reserva o espaço dele, para o selo alinhar com as outras', () => {
+    const { linhas } = montar();
+    const sem = linhas()[1];
+    expect(sem.querySelector('[data-teste="ligar-de-volta"]')).toBeNull();
+    const reserva = sem.querySelector('[data-teste="ligar-reserva"]') as HTMLElement;
+    expect(reserva).not.toBeNull();
+    expect(reserva.className).toContain('w-8');
+  });
+
   it('foto abre ampliada e fecha com Esc', () => {
     const { f, el } = montar();
     (el.querySelector('[data-teste="abrir-foto"]') as HTMLButtonElement).click();

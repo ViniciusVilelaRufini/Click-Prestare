@@ -90,6 +90,28 @@ export class ApartamentosPageComponent implements OnInit {
     });
   });
 
+  /**
+   * Soma das frações ideais (o condomínio inteiro deve fechar em 1 = 100%). Só com a lista completa (busca
+   * vazia) e ao menos uma fração preenchida; aceita "0,025" e "0.025". null = nada a avisar.
+   */
+  readonly somaFracoes = computed<number | null>(() => {
+    if (this.search().trim()) return null;
+    let soma = 0;
+    let algum = false;
+    for (const a of this.apartamentos()) {
+      const n = Number(String(a.fracao ?? '').trim().replace(',', '.'));
+      if (!String(a.fracao ?? '').trim() || !Number.isFinite(n)) continue;
+      soma += n;
+      algum = true;
+    }
+    return algum && Math.abs(soma - 1) > 0.001 ? soma : null;
+  });
+
+  /** "85" ou "85,5": percentual em pt-BR, sem zeros sobrando. */
+  percentualFracoes(soma: number): string {
+    return (Math.round(soma * 10000) / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+  }
+
   readonly totalMoradores = computed(() =>
     this.apartamentos().reduce((sum, a) => sum + (a.qtdMoradores ?? 0), 0),
   );
