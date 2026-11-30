@@ -54,7 +54,7 @@ import { subirAnexosOcorrencia } from '../ocorrencias/anexos-ocorrencia.util';
 import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { normalizarTipoVinculo } from '../common/tipo-vinculo.util';
-import { CATEGORIA_PORTARIA_VIRTUAL } from '../interfone/interfone-cadastro.service';
+import { fotosDaEntradaPeloInterfone, metodoDaCategoriaInterfone, rotuloMetodoInterfone, type MetodoInterfone } from '../common/entrada-interfone.util';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { promoverAparelhoMaisRecente } from '../notifications/aparelho-principal.util';
 
@@ -88,10 +88,6 @@ const FOTO_SIGNUP_MIME = /^data:image\/(jpeg|jpg|png|webp);base64,/i;
  * antigos guardam a imagem inteira em base64, pesada demais para ir em cada
  * item do feed.
  */
-/** A visita foi cadastrada pela portaria virtual (Visitas.categorias; InterfoneCadastroService). */
-function daPortariaVirtual(categorias: unknown): boolean {
-  return typeof categorias === 'string' && categorias.split(',').some((c) => c.trim() === CATEGORIA_PORTARIA_VIRTUAL);
-}
 
 /**
  * Método do evento sintético do feed (entrada/saída gravada na visita, sem evento do facial). A
@@ -99,8 +95,41 @@ function daPortariaVirtual(categorias: unknown): boolean {
  * "PIN / Manual"): 'portaria_virtual', que o app mostra como "Portaria" (valor fora da lista). A
  * saída e o resto continuam 'pin'.
  */
-function metodoDaEntradaManual(evento: 'entrada' | 'saida', portariaVirtual: boolean): string {
-  return evento === 'entrada' && portariaVirtual ? 'portaria_virtual' : 'pin';
+function metodoDaEntradaManual(evento: 'entrada' | 'saida', metodoInterfone: MetodoInterfone | null): string {
+  return evento === 'entrada' && metodoInterfone ? metodoInterfone : 'pin';
+}
+
+/**
+ * Rótulo do método para o app (onda DADOS item 5): a entrada pelo interfone diz "Portaria virtual",
+ * "Portaria" ou "Morador". Null nos demais (o app usa o próprio mapa de `tipo_dispositivo`).
+ */
+function rotuloDoMetodoNoFeed(tipoDispositivo: string | null | undefined): string | null {
+  return tipoDispositivo === 'portaria_virtual' || tipoDispositivo === 'portaria_interfone' || tipoDispositivo === 'morador_interfone'
+    ? rotuloMetodoInterfone(tipoDispositivo)
+    : null;
+}
+
+/**
+ * `id_visita` de cada item do feed: a visita que o app abre em GET /visitantes/:id. Só visitas
+ * DENTRO do escopo de quem consulta (`noEscopo`). Chave pelos dois espaços de id que o facial
+ * grava: o id da visita (ela mesma) e o id da Pessoa (a visita mais recente dela no escopo).
+ */
+function mapaVisitaDoFeed<V extends { id: number; id_pessoa_alt?: number }>(
+  visitors: V[],
+  noEscopo: (v: V) => boolean,
+): Map<number, number> {
+  const porPessoa = new Map<number, number>();
+  const porVisita = new Map<number, number>();
+  for (const v of visitors) {
+    if (!noEscopo(v)) continue;
+    porVisita.set(v.id, v.id);
+    if (v.id_pessoa_alt != null) {
+      const atual = porPessoa.get(v.id_pessoa_alt);
+      if (atual == null || v.id > atual) porPessoa.set(v.id_pessoa_alt, v.id);
+    }
+  }
+  // O id da própria visita vale mais que o palpite pela Pessoa.
+  return new Map([...porPessoa, ...porVisita]);
 }
 
 export function linkDaFoto(...fotos: (string | null | undefined)[]): string | null {
@@ -1855,6 +1884,7 @@ export class MobileAuthService {
                 id: true,
                 id_pessoa: true,
                 id_condominio: true,
+                id_apartamento: true,
                 is_prestador: true,
                 data_entrada: true,
                 data_saida: true,
@@ -1899,7 +1929,8 @@ export class MobileAuthService {
             data_entrada: v.data_entrada,
             data_saida: v.data_saida,
             foto: linkDaFoto(v.pessoa?.foto_pessoa),
-            portaria_virtual: daPortariaVirtual(v.categorias),
+            categorias: v.categorias as string | null,
+            metodo_interfone: metodoDaCategoriaInterfone(v.categorias),
           }))
         : (visitorsRaw as any[]).map((v) => ({
             id: v.id,
@@ -1911,8 +1942,15 @@ export class MobileAuthService {
             data_entrada: v.data_entrada,
             data_saida: v.data_saida,
             foto: linkDaFoto(v.foto_pessoa),
-            portaria_virtual: false,
+            categorias: null as string | null,
+            metodo_interfone: null as MetodoInterfone | null,
           }));
+      // Funcionário: o condomínio inteiro é o escopo.
+      const visitaPorIdFunc = mapaVisitaDoFeed(visitors, (v) => v.id_condominio === idCondominioFuncionario);
+      const fotoEntradaFunc = await fotosDaEntradaPeloInterfone(
+        this.prisma as any,
+        visitors.map((v) => ({ id: v.id, id_pessoa: v.id_pessoa_alt, id_condominio: v.id_condominio, data_entrada: v.data_entrada, categorias: v.categorias })),
+      );
 
       // Acesso facial pode guardar o tipo existente na hora da passagem.
       // A lista móvel usa a classificação vigente da Pessoa para não exibir
@@ -1985,9 +2023,11 @@ export class MobileAuthService {
             nome_pessoa: v.nome ?? '',
             evento,
             tipo_pessoa: v.tipo_pessoa,
-            tipo_dispositivo: metodoDaEntradaManual(evento, v.portaria_virtual),
+            tipo_dispositivo: metodoDaEntradaManual(evento, v.metodo_interfone),
             confianca: null,
             timestamp: ts,
+            // Entrada pelo interfone: a foto da chamada (recorte > snapshot), senão a da Pessoa.
+            foto_evento: evento === 'entrada' ? fotoEntradaFunc.get(v.id) ?? null : null,
           });
         }
       }
@@ -2013,13 +2053,19 @@ export class MobileAuthService {
       return merged.slice(0, lim).map(({ e, categoria }) => ({
         id: e.id,
         id_pessoa: e.id_pessoa,
+        // Visita que o app abre (GET /visitantes/:id); morador e sem vínculo: null.
+        id_visita: e.tipo_pessoa === 'morador' ? null : (visitaPorIdFunc.get(e.id_pessoa as number) ?? null),
         nome: (e.nome_pessoa || '').replace(/\s*\([^)]*\)\s*$/, '').trim(),
         evento: e.evento,
         tipo_pessoa: e.tipo_pessoa,
         tipo_dispositivo: e.tipo_dispositivo,
+        metodo_label: rotuloDoMetodoNoFeed(e.tipo_dispositivo),
         confianca: e.confianca,
         categoria,
-        foto: (e.tipo_pessoa === 'morador' ? fotoMorador : fotoPorId).get(e.id_pessoa as number) ?? null,
+        foto:
+          (e as any).foto_evento ??
+          (e.tipo_pessoa === 'morador' ? fotoMorador : fotoPorId).get(e.id_pessoa as number) ??
+          null,
         condominio: condNome,
         timestamp: e.timestamp,
       }));
@@ -2048,6 +2094,7 @@ export class MobileAuthService {
             id: true,
             id_pessoa: true,
             id_condominio: true,
+            id_apartamento: true,
             is_prestador: true,
             data_entrada: true,
             data_saida: true,
@@ -2069,6 +2116,7 @@ export class MobileAuthService {
             id: true,
             nome: true,
             id_condominio: true,
+            id_apartamento: true,
             is_prestador: true,
             data_entrada: true,
             data_saida: true,
@@ -2095,7 +2143,9 @@ export class MobileAuthService {
           data_hora_termino: v.data_hora_termino as Date | null | undefined,
           created_at: v.created_at as Date | null | undefined,
           foto: linkDaFoto(v.pessoa?.foto_pessoa),
-          portaria_virtual: daPortariaVirtual(v.categorias),
+          id_apartamento: v.id_apartamento as number | null | undefined,
+          categorias: v.categorias as string | null,
+          metodo_interfone: metodoDaCategoriaInterfone(v.categorias),
         }))
       : (visitorsRaw as any[]).map((v) => ({
           id: v.id,
@@ -2110,8 +2160,16 @@ export class MobileAuthService {
           data_hora_termino: v.data_hora_termino as Date | null | undefined,
           created_at: v.created_at as Date | null | undefined,
           foto: linkDaFoto(v.foto_pessoa),
-          portaria_virtual: false,
+          id_apartamento: v.id_apartamento as number | null | undefined,
+          categorias: null as string | null,
+          metodo_interfone: null as MetodoInterfone | null,
         }));
+    // Morador: só as unidades DELE (a visita que ele criou para outra unidade aparece, mas não abre).
+    const visitaPorId = mapaVisitaDoFeed(visitors, (v) => v.id_apartamento != null && aptoIds.includes(Number(v.id_apartamento)));
+    const fotoEntrada = await fotosDaEntradaPeloInterfone(
+      this.prisma as any,
+      visitors.map((v) => ({ id: v.id, id_pessoa: v.id_pessoa_alt, id_condominio: v.id_condominio, data_entrada: v.data_entrada, categorias: v.categorias })),
+    );
     const visitorIds = visitors.map((v) => v.id);
     // No caminho migrado, o filtro de `Acessos_Facial.id_pessoa` abaixo
     // precisa cobrir os dois espaços de id possíveis para estes visitantes —
@@ -2253,9 +2311,11 @@ export class MobileAuthService {
           nome_pessoa: v.nome ?? '',
           evento,
           tipo_pessoa: v.tipo_pessoa || (v.is_prestador === 1 ? 'prestador' : 'visitante'),
-          tipo_dispositivo: metodoDaEntradaManual(evento, v.portaria_virtual),
+          tipo_dispositivo: metodoDaEntradaManual(evento, v.metodo_interfone),
           confianca: null,
           timestamp: ts,
+          // Entrada pelo interfone: a foto da chamada (recorte > snapshot), senão a da Pessoa.
+          foto_evento: evento === 'entrada' ? fotoEntrada.get(v.id) ?? null : null,
         });
       }
     }
@@ -2284,13 +2344,19 @@ export class MobileAuthService {
     return merged.slice(0, lim).map(({ e, categoria }) => ({
       id: e.id,
       id_pessoa: e.id_pessoa,
+      // Visita que o app abre (GET /visitantes/:id); o próprio morador e fora da unidade: null.
+      id_visita: categoria === 'voce' ? null : (visitaPorId.get(e.id_pessoa as number) ?? null),
       nome: (e.nome_pessoa || '').replace(/\s*\([^)]*\)\s*$/, '').trim(),
       evento: e.evento,
       tipo_pessoa: e.tipo_pessoa,
       tipo_dispositivo: e.tipo_dispositivo,
+      metodo_label: rotuloDoMetodoNoFeed(e.tipo_dispositivo),
       confianca: e.confianca,
       categoria,
-      foto: (categoria === 'voce' ? fotoMorador : fotoPorId).get(e.id_pessoa as number) ?? null,
+      foto:
+        (e as any).foto_evento ??
+        (categoria === 'voce' ? fotoMorador : fotoPorId).get(e.id_pessoa as number) ??
+        null,
       condominio: condMap.get(e.id_condominio) || '',
       timestamp: e.timestamp,
     }));

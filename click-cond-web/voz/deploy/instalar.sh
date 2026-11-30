@@ -39,7 +39,7 @@ for nome in VOZ_TOKEN_SECRET VOZ_INTERNAL_TOKEN VOZ_TURN_SECRET VOZ_ARI_SENHA; d
 done
 log "segredos lidos do SSM"
 
-# 1b. Portaria virtual (opcionais): parâmetro ausente = vazio, sem falhar ----
+# 1b. Portaria virtual (opcionais): ausente = vazio; outro erro do SSM falha -
 # Sem VOZ_IA_ATIVA=1 a portaria virtual fica desligada (trava do voz); sem
 # VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS a prova fica desligada. Ausentes
 # usam o padrão do config.js (VOZ_IA_MAX_SESSOES=10, VOZ_IA_VIGIA=encerrar...).
@@ -48,12 +48,24 @@ log "segredos lidos do SSM"
 OPCIONAIS=()
 for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_VIGIA \
             VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
-            VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS             VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO; do
+            VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS \
+            VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO; do
   erro_ssm="$(mktemp)"
-  valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome" \
-    --with-decryption --query Parameter.Value --output text 2>"$erro_ssm" || true)"
-  if [ -s "$erro_ssm" ] && ! grep -q ParameterNotFound "$erro_ssm"; then
-    log "AVISO: /prestare/voz/$nome não lido ($(tr '\n' ' ' < "$erro_ssm" | cut -c1-200)); segue vazio"
+  # get-parameters (plural): nome inexistente sai com código 0 e vem em
+  # InvalidParameters (valor "None"); código ≠ 0 é erro de verdade (permissão,
+  # rede). O get-parameter do snap na EC2 saía ≠ 0 sem "ParameterNotFound" no
+  # stderr quando o parâmetro não existia (deploy de 30/11 falhou assim).
+  if valor="$("$AWS_BIN" ssm get-parameters --region "$REGIAO" --names "/prestare/voz/$nome" \
+    --with-decryption --query 'Parameters[0].Value' --output text 2>"$erro_ssm")"; then
+    codigo_ssm=0
+  else
+    codigo_ssm=$?
+  fi
+  # Só o código de saída decide: aviso no stderr com saída 0 (ex.: deprecação) não é falha.
+  if [ "$codigo_ssm" -ne 0 ] && ! grep -q ParameterNotFound "$erro_ssm"; then
+    detalhe="$(tr '\n' ' ' < "$erro_ssm" | cut -c1-200)"
+    rm -f "$erro_ssm"
+    falhar "/prestare/voz/$nome não lido do SSM ($detalhe)"
   fi
   rm -f "$erro_ssm"
   [ "$valor" = "None" ] && valor=""
@@ -142,7 +154,7 @@ chmod 640 /etc/asterisk/pjsip_prestare.conf
 for arq in /etc/asterisk/keys/voz.crt /etc/asterisk/keys/voz.key /etc/prestare-voz/tls/fullchain.pem /etc/prestare-voz/tls/privkey.pem; do
   [ -s "$arq" ] || falhar "certificado ausente: $arq (rodar o certbot e o hook de renovação)"
 done
-for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel; do
+for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel aviso-registro; do
   ls /usr/share/asterisk/sounds/prestare/"$som".* >/dev/null 2>&1 \
     || log "AVISO: som prestare/$som ausente (ver deploy/gerar-sons.sh)"
 done
@@ -191,7 +203,13 @@ systemctl enable --now prestare-rota-mtu.timer >/dev/null 2>&1 || log "AVISO: ti
 /usr/local/sbin/prestare-rota-mtu || log "AVISO: rota com MTU 1400 não aplicada"
 
 # 9. Reinícios (Asterisk só quando a configuração mudou: derruba chamadas) ----
+# O stop/restart do prestare-voz DRENA (SIGTERM: recusa chamadas novas e espera as em curso até
+# VOZ_DRENAR_MAX_S, padrão 180 s). Antes de reiniciar o Asterisk, drena o voz primeiro.
 if [ "$MUDOU_ASTERISK" = 1 ] || ! systemctl is-active --quiet asterisk; then
+  if systemctl is-active --quiet prestare-voz; then
+    log "drenando prestare-voz antes do asterisk (até ~3 min)"
+    systemctl stop prestare-voz || log "AVISO: prestare-voz não parou limpo"
+  fi
   log "reiniciando asterisk"
   systemctl restart asterisk
   for _ in $(seq 1 30); do
@@ -210,7 +228,7 @@ if systemctl is-active --quiet nginx; then
 else
   systemctl restart nginx
 fi
-log "reiniciando prestare-voz"
+log "reiniciando prestare-voz (drena as chamadas em curso, até ~3 min)"
 systemctl restart prestare-voz
 
 # 10. Conferência ------------------------------------------------------------
@@ -230,4 +248,6 @@ ARI_FORA="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 --resolve "$DOMI
   journalctl -u prestare-voz --no-pager -n 40 || true
   falhar "saúde do serviço não confirmou ARI: ${SAUDE:-sem resposta}"
 }
+# As travas que o serviço subiu (ia.ativa, escuta.ativa e máximos) têm de bater com o SSM lido acima.
+"$NODE_BIN" "$DEST/deploy/conferir-saude.mjs" "$SAUDE" || falhar "saúde diverge do SSM: $SAUDE"
 log "ok: $SAUDE"

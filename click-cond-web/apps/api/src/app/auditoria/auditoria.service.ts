@@ -46,7 +46,8 @@ export type AuditoriaAcao =
   | 'INTERFONE_CADASTRO_RECUSADO' // portaria virtual: o morador autorizou, mas o visitante está bloqueado (não foi cadastrado)
   | 'INTERFONE_PEDIDO_BLOQUEADO' // portaria virtual: o visitante parece uma pessoa bloqueada; o Autorizar virou negado e o portão não abriu
   | 'INTERFONE_CONFIG'  // síndico/CRM mudou a configuração do interfone (módulo, ramais, faciais, monitores)
-  | 'INTERFONE_TRANSCRICAO_VER'; // operador da central abriu a transcrição da conversa com a portaria virtual (IA)
+  | 'INTERFONE_TRANSCRICAO_VER' // operador da central abriu a transcrição da conversa com a portaria virtual (IA)
+  | 'INTERFONE_CPF_CONSULTA'; // porteiro consultou um CPF na chamada (detalhes: só o hash, nunca o CPF)
 
 /**
  * Em qual tabela `autor_id` vive (audit_logs.autor_tipo):

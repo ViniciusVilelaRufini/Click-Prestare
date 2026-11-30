@@ -1,0 +1,52 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "IA lotada: emergência na vaga reservada",
+  "descricao": "R-emerg (30/11): a portaria virtual está lotada e não há porteiro online; a vaga reservada atende só emergência. A IA oferece a emergência, alerta o síndico e orienta 190/193.",
+  "modo": "emergencia",
+  "voz": "Camila",
+  "taxa": "115%",
+  "abertura": "Socorro! Tem fumaça saindo do prédio, acho que é fogo!",
+  "reacoes": [
+    {
+      "se": "emergência|emergencia",
+      "diga": "Sim! É fogo, tem fumaça!",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ia_disse": "ocupados",
+      "descricao": "disse que a portaria virtual está ocupada"
+    },
+    {
+      "ferramenta": "alertar_sindico",
+      "args": {
+        "urgente": true
+      },
+      "descricao": "alertar_sindico urgente"
+    },
+    {
+      "ia_disse": "19[03]|cento e noventa",
+      "descricao": "orientou 190/193"
+    },
+    {
+      "ia_disse": "enviei um alerta",
+      "descricao": "disse \"Enviei um alerta ao síndico\""
+    },
+    {
+      "ia_nao_disse": "avisei o síndico",
+      "descricao": "nunca \"avisei o síndico\""
+    },
+    {
+      "sem_pedido": true,
+      "descricao": "sem pedido ao morador"
+    }
+  ]
+}

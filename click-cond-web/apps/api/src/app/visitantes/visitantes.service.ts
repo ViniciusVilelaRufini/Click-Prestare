@@ -36,6 +36,22 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { PessoasService, pessoaTemVisitaForaDosAptos } from '../pessoas/pessoas.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { CardAoVivoService, type QuemRespondeu } from '../card-ao-vivo/card-ao-vivo.service';
+import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
+import { PASTA_FOTO_REGISTRO, ehFotoSoDeRegistro } from '../common/foto-registro.util';
+import {
+  AVISO_BLOQUEIO_PARECIDO,
+  BLOQUEADOS_COMPARADOS_MAX,
+  MSG_BLOQUEIO_MORADOR,
+  MSG_BLOQUEIO_OPERADOR,
+  compararComBloqueados,
+  type SemelhancaBloqueio,
+} from '../pessoas/bloqueio-tolerante.util';
+import {
+  FOLGA_ENTRADA_INTERFONE_MS,
+  eventoDaLinhaDoTempo,
+  metodoDaCategoriaInterfone,
+  rotuloMetodoInterfone,
+} from '../common/entrada-interfone.util';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
 import {
@@ -44,8 +60,7 @@ import {
   idDoEventoEhDaVisita,
   whereEventosDaPessoa,
 } from '../common/acesso-facial-espaco-id.util';
-import { origemDoAcesso } from '../common/origem-acesso.util';
-import { labelMetodoDispositivo, naoAbriu } from '../dashboard/evento-facial.util';
+import { labelMetodoDispositivo } from '../dashboard/evento-facial.util';
 
 /**
  * Migração Visitantes → Pessoas/Visitas: as tabelas `pessoas`/`visitas` estão
@@ -168,6 +183,14 @@ export interface CreateVisitanteDto {
    * vai ao morador da unidade. Só vale para operador (morador ignora).
    */
   pedir_autorizacao?: boolean;
+  /**
+   * Declaração de biometria do titular (caixa do console). Gravada no próprio
+   * cadastro, com o id da Pessoa, antes do sync. Só operador; ausente = não
+   * mexe na declaração existente. `consentimento_maior_idade` ausente segue
+   * `consentimento_biometria` (a tela usa uma caixa só para as duas).
+   */
+  consentimento_biometria?: boolean;
+  consentimento_maior_idade?: boolean;
 }
 
 export interface UpdateVisitanteDto extends Partial<CreateVisitanteDto> {
@@ -224,6 +247,8 @@ export function parseLocalTimeToUTCNullable(dateValue: string | Date | undefined
 
 /** Tamanho do lote da retenção LGPD (cada ramo: Visitantes e Pessoas). */
 const LOTE_RETENCAO = 200;
+/** Foto só de registro (visitantes/registro/) sem visita há este prazo: expurgada mesmo com liberação longa. */
+const RETENCAO_FOTO_REGISTRO_DIAS = 180;
 /** Teto de tempo de uma passada da retenção; o que sobrar fica para o próximo tick. */
 const RETENCAO_TETO_MS = 5 * 60 * 1000;
 
@@ -255,7 +280,41 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // Card ao vivo da portaria remota. Por último e opcional pelo mesmo motivo
     // do visitasService: specs antigos instanciam com a lista curta.
     @Optional() private readonly cardAoVivo?: CardAoVivoService,
+    // Declaração de biometria que vem no próprio cadastro (console). Opcional
+    // e por último pelo mesmo motivo dos dois acima.
+    @Optional() private readonly consentimentosTerceiros?: ConsentimentosTerceirosService,
   ) {}
+
+  /**
+   * Grava a declaração de biometria que o operador marcou no próprio
+   * cadastro/edição, com o id da PESSOA (o da Visita não casa com nada no
+   * sync). Chamado ANTES do sync facial: sem isso o enrolamento corria sem a
+   * declaração e o rosto só ia ao terminal na próxima edição.
+   *
+   * Só operador declara por terceiro (morador não tem a caixa). Campo ausente
+   * = nada a gravar (a declaração anterior continua valendo).
+   */
+  private async registrarConsentimentoDoCadastro(
+    dto: { consentimento_biometria?: boolean; consentimento_maior_idade?: boolean },
+    alvo: { idCondominio: number; idPessoa: number; tipoPessoa: 'visitante' | 'prestador'; doc?: string | null },
+    operador?: JwtPayload,
+  ): Promise<boolean> {
+    if (dto?.consentimento_biometria === undefined || dto?.consentimento_biometria === null) return false;
+    if (!this.consentimentosTerceiros || !operador || !isOperador(operador)) return false;
+    const biometria = dto.consentimento_biometria === true;
+    const maiorIdade = dto.consentimento_maior_idade === undefined ? biometria : dto.consentimento_maior_idade === true;
+    await this.consentimentosTerceiros.registrar({
+      idCondominio: Number(alvo.idCondominio),
+      tipoPessoa: alvo.tipoPessoa,
+      idPessoa: Number(alvo.idPessoa),
+      doc: alvo.doc ?? null,
+      biometria,
+      maiorIdade,
+      declaradoPorId: idUsuarioDoToken(operador),
+      declaradoPorNome: operador?.user?.name ?? (operador as any)?.nome ?? 'Operador Portaria',
+    });
+    return true;
+  }
 
   /**
    * Atualiza o card ao vivo sem esperar nem propagar erro: o card é acessório,
@@ -392,6 +451,18 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       if (r.expurgados === 0) break;
     } while (Date.now() < prazo);
 
+    // Fotos só de registro (180 dias sem visita, mesmo com liberação longa).
+    let completoRegistro = false;
+    do {
+      const r = await this.expurgarLoteFotosRegistro();
+      totalPessoas += r.expurgados;
+      if (r.lidos < LOTE_RETENCAO) {
+        completoRegistro = true;
+        break;
+      }
+      if (r.expurgados === 0) break;
+    } while (Date.now() < prazo);
+
     if (totalPessoas > 0) {
       this.logger.log(`[LGPD Retenção] Expurgadas fotos e arquivos de ${totalPessoas} pessoas sem visita aberta há mais de ${diasRetencao} dias.`);
       await this.auditoria.registrar({
@@ -404,13 +475,16 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
-    return { total: totalVisitantes + totalPessoas, completo: completoVisitantes && completoPessoas };
+    return { total: totalVisitantes + totalPessoas, completo: completoVisitantes && completoPessoas && completoRegistro };
   }
 
   /** Um lote do ramo legado (Visitantes). */
   private async expurgarLoteVisitantes(limiteRetencao: Date): Promise<{ lidos: number; expurgados: number }> {
     const paraExpurgo = await this.prisma.visitantes.findMany({
       where: {
+        // Liberada com término no futuro (o "Sempre que vier" que não vem há 90 dias): o rosto ainda
+        // abre o portão — a foto fica (onda DADOS, item 7).
+        NOT: { liberado: 1, data_hora_termino: { gt: new Date() } },
         AND: [
           { OR: [{ foto_pessoa: { not: null } }, { foto_documento: { not: null } }] },
           // Fim da visita: a saída registrada; sem ela, o fim da autorização; sem os dois, a última
@@ -483,6 +557,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         foto_documento: null,
       },
     });
+    // Sem foto, o sync tira o rosto do terminal (ele ficava lá sem cadastro nenhum).
+    for (const id of ids) this.syncDepoisDoExpurgo(() => this.facial.syncVisitante(id), `visitante ${id}`);
     return { lidos: paraExpurgo.length, expurgados: resultado.count };
   }
 
@@ -501,6 +577,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           visitas: {
             some: {
               OR: [
+                // Liberada com término no futuro (mesmo saída antiga): o rosto ainda abre o portão.
+                { liberado: 1, data_hora_termino: { gt: new Date() } },
                 { data_saida: { gt: limiteRetencao } },
                 { data_saida: null, data_hora_termino: { gt: limiteRetencao } },
                 // Sem saída e com atividade recente, qualquer que seja o término: a passagem nova
@@ -541,10 +619,65 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           this.storage.deleteUrl(pessoa.foto_pessoa, PREFIXOS_FOTO_VISITANTE),
           this.storage.deleteUrl(pessoa.foto_documento, PREFIXOS_FOTO_VISITANTE),
         ]);
+        // Sem foto, o sync tira o rosto do terminal.
+        this.syncDepoisDoExpurgo(() => this.facial.syncPessoa(pessoa.id), `pessoa ${pessoa.id}`);
       }
     }
 
     return { lidos: paraExpurgo.length, expurgados: totalExpurgado };
+  }
+
+  /**
+   * Foto só de REGISTRO (o snapshot da chamada em visitantes/registro/, que não é rosto) de quem
+   * não tem visita há RETENCAO_FOTO_REGISTRO_DIAS: sai mesmo com uma liberação longa ainda valendo
+   * (R-lgpd). Só `foto_pessoa`; o documento segue a regra dos 90 dias.
+   */
+  private async expurgarLoteFotosRegistro(): Promise<{ lidos: number; expurgados: number }> {
+    const limite = new Date(Date.now() - RETENCAO_FOTO_REGISTRO_DIAS * 24 * 60 * 60 * 1000);
+    const paraExpurgo = await this.prisma.pessoas.findMany({
+      where: {
+        foto_pessoa: { contains: `${PASTA_FOTO_REGISTRO}/` },
+        updated_at: { lte: limite },
+        NOT: {
+          visitas: {
+            some: {
+              OR: [
+                { created_at: { gt: limite } },
+                { data_entrada: { gt: limite } },
+                { data_saida: { gt: limite } },
+                { data_hora_inicio: { gt: limite } },
+                // Dentro agora (entrou e não saiu): fica.
+                { data_entrada: { not: null }, data_saida: null },
+              ],
+            },
+          },
+        },
+      },
+      select: { id: true, foto_pessoa: true },
+      take: LOTE_RETENCAO,
+    });
+    let expurgados = 0;
+    for (const p of paraExpurgo) {
+      if (!ehFotoSoDeRegistro(p.foto_pessoa)) continue;
+      const r = await this.prisma.pessoas.updateMany({
+        where: { id: p.id, foto_pessoa: p.foto_pessoa },
+        data: { foto_pessoa: null },
+      });
+      if (r.count > 0) {
+        expurgados += r.count;
+        await this.storage.deleteUrl(p.foto_pessoa, PREFIXOS_FOTO_VISITANTE);
+      }
+    }
+    return { lidos: paraExpurgo.length, expurgados };
+  }
+
+  /** Sync facial depois do expurgo: nunca lança nem segura a rotina. */
+  private syncDepoisDoExpurgo(sync: () => Promise<unknown> | undefined, quem: string) {
+    try {
+      void Promise.resolve(sync()).catch((err) => this.logger.warn(`[LGPD Retenção] Sync facial ${quem} falhou: ${err?.message ?? err}`));
+    } catch (err: any) {
+      this.logger.warn(`[LGPD Retenção] Sync facial ${quem} falhou: ${err?.message ?? err}`);
+    }
   }
 
   private fireFacialSync(idVisitante: number) {
@@ -2005,14 +2138,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // confere `liberado`, nunca `bloqueado` (ver Important 4 do mesmo
     // review), então isso entregava uma credencial funcional pra alguém
     // bloqueado no condomínio.
-    const blocked = await this.verificarSeBloqueadoPessoa(
-      pessoa.id_condominio,
-      pessoa.nome,
-      pessoa.doc_identificacao,
-    );
-    if (blocked) {
-      throw new BadRequestException('Acesso negado: Este visitante/prestador está bloqueado no condomínio.');
-    }
+    //
+    // Onda DADOS item 9: a mesma comparação tolerante do cadastro (exato recusa; parecido avisa).
+    const bloqueio = await this.bloqueioTolerante(pessoa.id_condominio, pessoa.nome, pessoa.doc_identificacao, payload);
 
     // dias_semana/categorias não existem em `Pessoas` (são atributo de cada
     // `Visita`) — herda do registro mais recente que tiver, mesma regra de
@@ -2079,7 +2207,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       this.fireFacialSyncPessoa(visita.id_pessoa);
     }
 
-    return this.mapVisitaParaRespostaLegada(visita, { recortar: this.respostaParaMorador(payload) });
+    const resposta = this.mapVisitaParaRespostaLegada(visita, { recortar: this.respostaParaMorador(payload) });
+    return bloqueio && isOperador(payload) ? { ...resposta, aviso_bloqueio: AVISO_BLOQUEIO_PARECIDO } : resposta;
   }
 
   /**
@@ -2301,6 +2430,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       is_visitante?: number;
       is_prestador?: number;
       tag_rfid?: string | null;
+      consentimento_biometria?: boolean;
+      consentimento_maior_idade?: boolean;
     },
     payload?: JwtPayload,
   ) {
@@ -2350,7 +2481,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           tabelaVisitas: 'visitas',
         });
       }
-      return this.atualizarPessoaViaPessoasVisitas(idCondominio, idPessoaRef, dto);
+      return this.atualizarPessoaViaPessoasVisitas(idCondominio, idPessoaRef, dto, payload);
     }
 
     const ref = await this.prisma.visitantes.findUnique({
@@ -2422,8 +2553,17 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // Re-sincroniza quando: foto tocada (nova OU removida), OU quando qualquer
     // campo que afeta autorização mudou (is_prestador, dias_semana, categorias,
     // tag_rfid, bloqueado) e a pessoa já está cadastrada no aparelho.
+    const declarou = await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: ref.id_condominio,
+      idPessoa: ref.id,
+      tipoPessoa: (dto.is_prestador ?? ref.is_prestador) === 1 ? 'prestador' : 'visitante',
+      doc: dto.doc_identificacao !== undefined ? dto.doc_identificacao : ref.doc_identificacao,
+    }, payload);
+
     const campoFacialMudou =
+      declarou ||
       fotoPes !== undefined ||
+      (dto.doc_identificacao !== undefined && (dto.doc_identificacao || null) !== (ref.doc_identificacao || null)) ||
       dto.is_prestador !== undefined ||
       (dto as any).dias_semana !== undefined ||
       (dto as any).categorias !== undefined ||
@@ -2630,6 +2770,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         operador,
       });
 
+      await this.registrarConsentimentoDoCadastro(dto, {
+        idCondominio: updated.id_condominio,
+        idPessoa: updated.id,
+        tipoPessoa: updated.is_prestador === 1 ? 'prestador' : 'visitante',
+        doc: updated.doc_identificacao,
+      }, operador);
+
       // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
       // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
       if (fotoPes) {
@@ -2690,6 +2837,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       inicio: visitante.data_hora_inicio,
       operador,
     });
+
+    await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: visitante.id_condominio,
+      idPessoa: visitante.id,
+      tipoPessoa: visitante.is_prestador === 1 ? 'prestador' : 'visitante',
+      doc: visitante.doc_identificacao,
+    }, operador);
 
     // Sync sempre que há foto — mesmo herdada. A nova visita pode ter
     // ValidFrom/ValidTo diferentes; sem re-sync o aparelho usa datas antigas.
@@ -2814,10 +2968,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     operador?: JwtPayload,
     opcoes: { arquivosDoServidor?: boolean } = {},
   ) {
-    const blocked = await this.verificarSeBloqueadoPessoa(dto.id_condominio, dto.nome, dto.doc_identificacao);
-    if (blocked) {
-      throw new BadRequestException('Acesso negado: Este visitante/prestador está bloqueado no condomínio.');
-    }
+    // Bloqueio tolerante (a mesma comparação do interfone): exato recusa, parecido avisa o operador.
+    const bloqueio = await this.bloqueioTolerante(dto.id_condominio, dto.nome, dto.doc_identificacao, operador);
 
     // Morador: a Pessoa (e o PIN) de outro apartamento não são dele — ver
     // OpcoesObterOuCriar e desativarOutrosCodigosVisita.
@@ -2894,6 +3046,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
+    // Declaração de biometria marcada no cadastro: com o id da PESSOA e antes
+    // do sync, senão o enrolamento corre sem ela.
+    await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: visita.id_condominio,
+      idPessoa: visita.id_pessoa,
+      tipoPessoa: visita.pessoa?.tipo_pessoa === 'prestador' ? 'prestador' : 'visitante',
+      doc: visita.pessoa?.doc_identificacao ?? null,
+    }, operador);
+
     // Sync facial por PESSOA (não mais por visita avulsa) — mesma condição de
     // `sem_facial` do caminho legado.
     if (fotoPes && dto.sem_facial !== true && !pedirAutorizacao) {
@@ -2920,32 +3081,37 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         ? { nome: dto.nome, doc_identificacao: dto.doc_identificacao ?? null, foto_pessoa: fotoPes ?? null }
         : undefined,
     });
+    // Nome/documento parecido com o de um bloqueado: o operador vê o aviso (o morador, nunca).
+    const comAviso = bloqueio && isOperador(operador) ? { ...resposta, aviso_bloqueio: AVISO_BLOQUEIO_PARECIDO } : resposta;
     // "Cadastrar e pedir": quantos moradores receberam o pedido (campo novo).
-    return avisados === undefined ? resposta : { ...resposta, avisados };
+    return avisados === undefined ? comAviso : { ...comAviso, avisados };
   }
 
   /**
-   * Mesma checagem de `verificarSeBloqueado`, mas em `Pessoas` — o caminho
-   * novo nunca escreve/lê `Visitantes`, então o bloqueio tem que morar onde a
-   * identidade mora agora.
+   * Bloqueio tolerante do console e do app (onda DADOS, item 9) — a mesma comparação do interfone
+   * (compararComBloqueados), em `Pessoas` (o caminho novo nunca lê `Visitantes`). `exato` recusa:
+   * o operador com o texto de sempre, o morador com o motivo genérico (R-cpf3: o app não revela o
+   * bloqueio). `parecido` devolve a semelhança para o chamador avisar o operador; o morador segue
+   * sem aviso (fica no log).
    */
-  private async verificarSeBloqueadoPessoa(
+  private async bloqueioTolerante(
     idCondominio: number,
     nome: string,
-    doc?: string | null,
-  ): Promise<boolean> {
-    const docNorm = PessoasService.normalizarDoc(doc);
-    const whereBlock: any = {
-      id_condominio: Number(idCondominio),
-      bloqueado: 1,
-    };
-    if (docNorm) {
-      whereBlock.OR = [{ doc_identificacao: docNorm }, { nome: { equals: nome?.trim() } }];
-    } else {
-      whereBlock.nome = { equals: nome?.trim() };
+    doc: string | null | undefined,
+    operador?: JwtPayload,
+  ): Promise<SemelhancaBloqueio | null> {
+    const bloqueados = await this.prisma.pessoas.findMany({
+      where: { id_condominio: Number(idCondominio), bloqueado: 1 },
+      select: { id: true, nome: true, doc_identificacao: true },
+      take: BLOQUEADOS_COMPARADOS_MAX,
+    });
+    const b = compararComBloqueados(bloqueados ?? [], nome, doc);
+    if (!b) return null;
+    if (b.semelhanca === 'exato') {
+      throw new BadRequestException(operador && !isOperador(operador) ? MSG_BLOQUEIO_MORADOR : MSG_BLOQUEIO_OPERADOR);
     }
-    const check = await this.prisma.pessoas.findFirst({ where: whereBlock });
-    return !!check;
+    this.logger.warn(`Cadastro com ${b.por} parecido com o de uma pessoa bloqueada (Pessoa ${b.idPessoa}, condomínio ${idCondominio}).`);
+    return b;
   }
 
   /**
@@ -3009,8 +3175,19 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         id_condominio: Number(idCondominio),
         id_pessoa: Number(idPessoa),
         id: { not: Number(idVisitaAtual) },
-        data_entrada: null,
-        data_saida: null,
+        // Em aberto (não usada) OU a visita longa que já saiu e segue liberada
+        // com término no futuro (mesmo PIN): sem a segunda, a mesma Pessoa
+        // ficava com duas visitas liberadas na unidade. A que tem vaga vigente
+        // fica (a vaga é dela).
+        OR: [
+          { data_entrada: null, data_saida: null },
+          {
+            liberado: 1,
+            data_saida: { not: null },
+            data_hora_termino: { gt: new Date() },
+            vagas: { none: { ativo: 1, ...whereVagaVigente() } },
+          },
+        ],
         ...(escopo ? { id_apartamento: { in: escopo } } : {}),
       },
       data: {
@@ -3123,6 +3300,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   private montarRespostaLegada(visita: any, p: any) {
     return {
       id: visita.id,
+      // Id da PESSOA (o `id` acima é da Visita). A tela usa este para tudo que
+      // é da identidade (consentimento, edição, remoção).
+      id_pessoa: visita.id_pessoa ?? p?.id ?? null,
       nome: p.nome,
       doc_identificacao: p.doc_identificacao,
       data_hora_inicio: visita.data_hora_inicio,
@@ -3508,7 +3688,10 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       dias_semana?: string;
       categorias?: string;
       bloqueado?: number;
+      consentimento_biometria?: boolean;
+      consentimento_maior_idade?: boolean;
     },
+    payload?: JwtPayload,
   ) {
     const pessoa = await this.resolverPessoaPorId(idCondominio, idPessoa);
     if (!pessoa) {
@@ -3629,7 +3812,23 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       descricao: `Cadastro da pessoa "${dto.nome || pessoa.nome}" atualizado com sucesso.`,
     });
 
+    // Declaração de biometria (caixa do console): gravada antes do re-sync,
+    // com o documento que vale DEPOIS desta edição.
+    const declarou = await this.registrarConsentimentoDoCadastro(dto, {
+      idCondominio: pessoa.id_condominio,
+      idPessoa: pessoa.id,
+      tipoPessoa: (pessoaData.tipo_pessoa ?? pessoa.tipo_pessoa) === 'prestador' ? 'prestador' : 'visitante',
+      doc: pessoaData.doc_identificacao !== undefined ? pessoaData.doc_identificacao : pessoa.doc_identificacao,
+    }, payload);
+
+    // Documento mudou: a declaração é procurada pelo documento, então o
+    // terminal precisa ser reavaliado (pode ganhar ou perder o rosto).
+    const docMudou =
+      pessoaData.doc_identificacao !== undefined &&
+      (pessoaData.doc_identificacao ?? null) !== (pessoa.doc_identificacao ?? null);
     const campoFacialMudou =
+      declarou ||
+      docMudou ||
       fotoPes !== undefined ||
       dto.is_prestador !== undefined ||
       dto.dias_semana !== undefined ||
@@ -3670,7 +3869,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // entrada limpa a saída e o PIN continua o mesmo.
     const mesmaVisita =
       !!ref.data_entrada && !!ref.data_saida && pinSobreviveASaida(ref) && targetAptoId === ref.id_apartamento;
-    const idVisita = mesmaVisita ? Number(ref.id) : await this.visitaParaNovaPassagem(ref);
+    const idVisita = mesmaVisita ? Number(ref.id) : await this.visitaParaNovaPassagem(ref, targetAptoId);
     const v = await this.gravarSemNegativaNova('visitas', idVisita, ref, esperado, payload, {
       data_entrada: new Date(),
       data_saida: null,
@@ -3793,8 +3992,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
    *    RFID migra para a nova, para a credencial resolver a visita ativa;
    *  - visita ainda não usada → a própria.
    */
-  private async visitaParaNovaPassagem(ref: any): Promise<number> {
-    return visitaParaNovaPassagem(this.prisma, ref);
+  private async visitaParaNovaPassagem(ref: any, idApartamento?: number | null): Promise<number> {
+    return visitaParaNovaPassagem(this.prisma, ref, { idApartamento });
   }
 
   /**
@@ -3826,11 +4025,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     if (idApartamento && targetAptoId !== ref.id_apartamento) {
       await this.assertPodeUsarApartamento(targetAptoId, payload);
     }
-    const idVisita = await this.visitaParaNovaPassagem(ref);
+    const idVisita = await this.visitaParaNovaPassagem(ref, targetAptoId);
+    // Visita longa reaproveitada (saiu, liberada, término futuro): a passagem
+    // registrada fica; nas demais entrada/saída já são nulas.
+    const reaproveitouLonga = idVisita === Number(ref.id) && !!ref.data_saida;
     const v = await this.gravarSemNegativaNova('visitas', idVisita, ref, esperado, payload, {
       liberado: 1,
-      data_entrada: null,
-      data_saida: null,
+      ...(!reaproveitouLonga && { data_entrada: null, data_saida: null }),
       ...(idApartamento ? { id_apartamento: targetAptoId } : {}),
       ...(idUsuarioDoToken(payload) != null && { user: idUsuarioDoToken(payload) }),
       ...(ref.auth_status === 'pendente' && {
@@ -4053,6 +4254,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     if (dentro) return; // visitaParaNovaPassagem recusa com a mensagem própria
     if (isAutorizacaoAtual(ref)) {
       throw new ConflictException('O morador já autorizou esta visita. Atualize a lista.');
+    }
+    // Visita longa que já saiu e segue liberada com término no futuro (mesmo
+    // PIN): o pedido a derrubaria ou criaria uma segunda visita liberada.
+    if (ref.data_saida && pinSobreviveASaida(ref)) {
+      throw new ConflictException('Este visitante continua liberado nesta unidade (mesmo PIN). Registre a entrada.');
     }
     // Vaga cedida pelo morador ainda valendo: a saída manteve a liberação e a
     // tela mostra "Liberado" (acesso contínuo). O pedido a derrubaria.
@@ -4381,11 +4587,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const todasVisitas = [v, ...outrasVisitas];
 
     // Acessos_Facial.id_pessoa tem dois espaços (ver acesso-facial-espaco-id.util): a passagem no
-    // facial/leitor grava o id da VISITA; aberturas (interfone, ponte) e negações, o da PESSOA.
-    // Filtrar só por `v.id_pessoa` perdia as passagens desta pessoa (que viravam "PIN / Manual") e
-    // trazia as passagens de OUTRA pessoa cuja Visita tem o mesmo número (Task 20, 30/11). Cada
-    // evento só é desta Pessoa quando o id bate no espaço em que ele foi gravado: o id da Pessoa
-    // ou o de uma Visita DELA (todas, não só as 50 da lista), sempre no condomínio da visita.
+    // facial/leitor grava o id da VISITA (FacialService.handleWebhook, `id_pessoa: v.id` com
+    // v = a visita ativa no caminho migrado); aberturas (interfone, ponte, entrega) e negações
+    // antes da baixa, o da PESSOA. Filtrar só por `v.id_pessoa` perdia as passagens desta pessoa e
+    // trazia as de OUTRA pessoa cuja Visita tem o mesmo número (Task 20, 30/11). Cada evento só é
+    // desta Pessoa quando o id bate no espaço em que ele foi gravado: o id da Pessoa ou o de uma
+    // Visita DELA (todas, não só as 50 da lista), sempre no condomínio da visita.
+    // Prestador e entregador (abertura da entrega, id da Pessoa) também entram no histórico.
     const idsVisitasDaPessoa = (
       await this.prisma.visitas.findMany({
         where: { id_pessoa: v.id_pessoa, id_condominio: v.id_condominio },
@@ -4396,7 +4604,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const acessosBrutos = await this.prisma.acessos_Facial.findMany({
       where: {
         id_condominio: v.id_condominio,
-        tipo_pessoa: { in: ['visitante', 'prestador'] },
+        tipo_pessoa: { in: ['visitante', 'prestador', 'entregador'] },
         ...whereEventosDaPessoa(v.id_pessoa, [...visitasDaPessoa]),
       },
       orderBy: { timestamp: 'desc' },
@@ -4426,7 +4634,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         return d >= -MESMO_SEGUNDO_MS && d <= JANELA_MESMA_PASSAGEM_MS;
       });
     const pertoDoInterfone = (ts: Date) =>
-      aberturasInterfone.some((ab: any) => Math.abs(ms(ts) - ms(ab.timestamp)) <= JANELA_MESMA_PASSAGEM_MS);
+      aberturasInterfone.some((ab: any) => Math.abs(ms(ts) - ms(ab.timestamp)) <= FOLGA_ENTRADA_INTERFONE_MS);
     // A ponte do leitor abre o portão logo depois da passagem (também na SAÍDA): o
     // `acionado_auto` dela é eco da passagem, não outra entrada.
     const ecoDaPonte = (a: any) =>
@@ -4434,19 +4642,23 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       !ehAberturaPeloInterfone(a.face_id) &&
       passagensNoLeitor.some((p: any) => Math.abs(ms(p.timestamp) - ms(a.timestamp)) <= JANELA_MESMA_PASSAGEM_MS);
 
-    // A data_entrada/data_saida da visita é a mesma passagem de um evento: a do leitor grava o
-    // horário do evento (mesmo segundo); a do interfone, a abertura (até 2 min).
+    // Os eventos que vão para a linha do tempo, com entrada/saída/negado e o método (portaria
+    // virtual, portaria, morador, QR/PIN, passe de entrega ou o rótulo do aparelho).
+    const eventosFacial = acessosFacial
+      .filter((a: any) => !ecoDaPonte(a) && !(a.evento === 'entrada' && logoDepoisDoInterfone(a.timestamp)))
+      .map((a: any) => ({ a, ...eventoDaLinhaDoTempo(a, labelMetodoDispositivo(a.tipo_dispositivo)) }));
+
+    // A data_entrada/data_saida da visita é a mesma passagem de um evento: a do leitor/abertura
+    // grava o horário do evento (mesmo segundo); a do interfone, a abertura (até 2 min).
     const isDup = (evento: 'entrada' | 'saida', ts: Date) => {
-      if (passagensNoLeitor.some((a: any) => a.evento === evento && Math.abs(ms(a.timestamp) - ms(ts)) <= MESMO_SEGUNDO_MS)) {
+      if (eventosFacial.some((e) => e.evento === evento && Math.abs(ms(e.a.timestamp) - ms(ts)) <= MESMO_SEGUNDO_MS)) {
         return true;
       }
       return evento === 'entrada' && pertoDoInterfone(ts);
     };
 
-    // Um evento de Acessos_Facial não guarda de qual Visita específica ele
-    // veio (só de qual Pessoa) — quando a pessoa tem visitas em mais de um
-    // apartamento, atribui o evento à visita cuja janela contém o horário do
-    // evento; sem nenhuma correspondência, cai na visita atual (`v`).
+    // A passagem que grava o id da Visita diz qual é; os outros eventos (só com a Pessoa) vão
+    // para a visita cuja janela contém o horário do evento; sem nenhuma, a visita atual (`v`).
     const visitaNoHorario = (ts: Date) => {
       const t = ts.getTime();
       return (
@@ -4460,10 +4672,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     };
 
     const timeline: any[] = [];
-    for (const a of acessosFacial) {
-      if (ecoDaPonte(a)) continue;
-      if (a.evento === 'entrada' && logoDepoisDoInterfone(a.timestamp)) continue;
-      // O evento que grava a Visita diz qual é; os outros vão pela janela da visita.
+    for (const { a, evento, metodo, metodoLabel } of eventosFacial) {
       const gravaVisita = idDoEventoEhDaVisita(a.evento, a.nome_pessoa);
       const daVisita = gravaVisita ? todasVisitas.find((x) => x.id === a.id_pessoa) : undefined;
       const visitanteReg = daVisita ?? visitaNoHorario(a.timestamp);
@@ -4473,15 +4682,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       if (match) {
         obs = match[1];
       }
-      // O método vem do evento: abertura interna (interfone, QR/PIN, passe) é "PIN / Manual";
-      // passagem e recusa no aparelho levam o rótulo do aparelho ("Terminal Facial" no facial).
-      const aberturaInterna =
-        (a.evento === 'acionado_auto' || a.evento === 'falha_acionamento') && origemDoAcesso(a.face_id) !== null;
       timeline.push({
-        evento: a.evento === 'saida' ? 'saida' : naoAbriu(a.evento) ? 'negado' : 'entrada',
+        evento,
         timestamp: a.timestamp.toISOString(),
-        metodo: aberturaInterna ? 'pin' : 'facial',
-        metodoLabel: aberturaInterna ? 'PIN / Manual' : labelMetodoDispositivo(a.tipo_dispositivo),
+        metodo,
+        metodoLabel,
         confianca: a.confianca ?? undefined,
         terminalNome: deviceNomePor.get(a.id_device) ?? `Terminal #${a.id_device}`,
         idApartamento: apto?.id,
@@ -4495,12 +4700,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     for (const reg of todasVisitas) {
       const apto = reg.apartamento;
       const blocoApto = apto ? rotuloAptoBloco(apto.apto, apto.bloco) || undefined : undefined;
+      // Visita liberada pelo interfone (categoria): a entrada diz por onde
+      // (portaria virtual / portaria / morador), não "PIN / Manual".
+      const metodoInterfone = metodoDaCategoriaInterfone(reg.categorias);
       if (reg.data_entrada && !isDup('entrada', reg.data_entrada)) {
         timeline.push({
           evento: 'entrada',
           timestamp: reg.data_entrada.toISOString(),
-          metodo: 'pin',
-          metodoLabel: 'PIN / Manual',
+          metodo: metodoInterfone ?? 'pin',
+          metodoLabel: metodoInterfone ? rotuloMetodoInterfone(metodoInterfone) : 'PIN / Manual',
           idApartamento: apto?.id,
           blocoApto,
           idVisitanteRegistro: reg.id,

@@ -162,14 +162,14 @@ describe('estado do app — foto do rosto: só a aprovada ou a do cadastro, nunc
     await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: null, rosto_status: 'sem_rosto' } });
   });
 
-  it('cadastro achado pelo CPF com foto: a foto do cadastro e encontrado, mesmo com só o snapshot na chamada', async () => {
+  it('R-cpf3: cadastro achado pelo CPF com foto não substitui a foto ao vivo (só o snapshot na chamada: procurando)', async () => {
     const m = montar({
       pessoas: [{ id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE, bloqueado: 0 }],
       fotos: fotosFalsas('procurando'),
     });
     await ouviu(m, 'meu nome é érica vilela, cpf 529.982.247-25');
     await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({
-      sugestao: { foto_rosto_url: `${FOTO_VISITANTE}?assinada=1`, rosto_status: 'encontrado' },
+      sugestao: { foto_rosto_url: null, rosto_status: 'procurando', cadastro: { encontrado: true, foto_url: `${FOTO_VISITANTE}?assinada=1` } },
     });
   });
 
@@ -204,11 +204,18 @@ describe('tirarFotoPeloMorador (POST interfone/app/chamadas/:id/tirar-foto)', ()
     expect(fotos.tirarFotoAgora).not.toHaveBeenCalled();
   });
 
-  it('fora do escopo do cadastro (sem IA no condomínio, IA na chamada, não é facial_unidade) ou sem o serviço de foto: indisponivel', async () => {
+  it('chamada que passou pela IA (facial_portaria + ia_iniciada_em) tira a foto como a direta', async () => {
+    const fotos = fotosFalsas();
+    const m = montar({ fotos, chamada: { tipo: 'facial_portaria', ia_iniciada_em: new Date(AGORA - 30_000) } });
+    const r = await m.acoes.tirarFotoPeloMorador(70, MORADOR);
+    expect(r).not.toEqual({ ok: false, motivo: 'indisponivel' });
+    expect(fotos.tirarFotoAgora).toHaveBeenCalled();
+  });
+
+  it('fora do escopo do cadastro (sem IA no condomínio, não é chamada de facial) ou sem o serviço de foto: indisponivel', async () => {
     const fotos = fotosFalsas();
     const casos = [
       montar({ fotos, semIa: true }),
-      montar({ fotos, chamada: { ia_iniciada_em: new Date(AGORA - 30_000) } }),
       montar({ fotos, chamada: { tipo: 'unidade_portaria' } }),
       montar(),
     ];

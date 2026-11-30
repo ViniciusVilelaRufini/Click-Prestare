@@ -44,7 +44,8 @@ describe('VisitantesService.tickRetencaoDadosVisitantes — alcança Pessoas tam
 
     const total = await svc.tickRetencaoDadosVisitantes(90);
 
-    expect(prisma.pessoas.findMany).toHaveBeenCalledTimes(1);
+    // Lote dos 90 dias + lote das fotos só de registro (onda DADOS, item 7).
+    expect(prisma.pessoas.findMany).toHaveBeenCalledTimes(2);
     // Prova que o early-return do ramo Visitantes (legado, sem nada a
     // expurgar neste teste) não pulou o ramo Pessoas.
     expect(prisma.visitantes.updateMany).not.toHaveBeenCalled();

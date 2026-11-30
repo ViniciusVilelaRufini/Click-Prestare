@@ -246,7 +246,7 @@ describe('Varredura 25/11 — relatórios (tarefa C)', () => {
       const { svc } = exportService();
       const { buffer } = await svc.gerarPacoteExportacao(1);
       const csv = new AdmZip(buffer).getEntry('registros_acessos.csv').getData().toString('utf8');
-      expect(csv.slice(1).split('\n')[0]).toBe('Data/Hora;Pessoa;Tipo Pessoa;Ponto de Acesso;Evento;Confiança (%)');
+      expect(csv.slice(1).split('\n')[0]).toBe('Data/Hora (Brasília);Pessoa;Tipo Pessoa;Ponto de Acesso;Evento;Origem;Confiança (%)');
     });
 
     it('controllers passam o autor do token', async () => {

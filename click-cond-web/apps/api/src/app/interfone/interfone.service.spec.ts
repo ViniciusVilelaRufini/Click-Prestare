@@ -773,13 +773,13 @@ describe('InterfoneService.fecharOrfas (serviço de voz reiniciou e perdeu o enc
 
   it('reserva vale só no estado em que foi feita e é liberada ao transferir', async () => {
     const { svc } = montar();
-    expect(svc.reservar(1, 'morador:7', 'chamando', AGORA)).toBe(true);
-    expect(svc.reservar(1, 'morador:8', 'chamando', AGORA)).toBe(false);
-    expect(svc.reservar(1, 'portaria:3', 'portaria', AGORA)).toBe(true);
-    svc.liberarReserva(1, 'morador:7'); // não é dele: nada
-    expect(svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(false);
-    svc.liberarReserva(1);
-    expect(svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(true);
+    expect(await svc.reservar(1, 'morador:7', 'chamando', AGORA)).toBe(true);
+    expect(await svc.reservar(1, 'morador:8', 'chamando', AGORA)).toBe(false);
+    expect(await svc.reservar(1, 'portaria:3', 'portaria', AGORA)).toBe(true);
+    await svc.liberarReserva(1, 'morador:7'); // não é dele: nada
+    expect(await svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(false);
+    await svc.liberarReserva(1);
+    expect(await svc.reservar(1, 'portaria:4', 'portaria', AGORA)).toBe(true);
   });
 
   it('grava em tocou_ids os usuários em que o toque saiu', async () => {
@@ -1227,6 +1227,32 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     expect(chamadas[0]).toMatchObject({ tipo: 'facial_portaria', estado: 'ia', destino: 'central', motivo_portaria: 'portaria' });
   });
 
+  it('R-emerg: ia_lotada com porteiro online → portaria (estado volta, sem ia_iniciada_em) e o console toca', async () => {
+    const { svc, realtime, chamadas } = montar(comIa(), true, { central: true });
+    await svc.novaChamadaFacial('fac-12', '106');
+    await svc.evento(1, { evento: 'toque_esgotado' });
+    await svc.evento(1, { evento: 'portaria_esgotada' });
+    expect(chamadas[0].estado).toBe('ia');
+    realtime.emitirPortaria.mockClear();
+    await expect(svc.evento(1, { evento: 'ia_lotada' } as any)).resolves.toEqual({ proximo: 'portaria' });
+    expect(chamadas[0]).toMatchObject({ estado: 'portaria', destino: 'local' });
+    expect(chamadas[0].ia_iniciada_em ?? null).toBeNull();
+    expect(eventos(realtime.emitirPortaria, 'interfone:chamada')).toHaveLength(1);
+    expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:fim', { id: 1 });
+  });
+
+  it('R-emerg: ia_lotada sem porteiro online (ou fora de ia) → encerrar, nada muda', async () => {
+    const { svc, realtime, chamadas } = montar(comIa(), false, { central: true });
+    await svc.novaChamadaFacial('fac-12', '106');
+    await svc.evento(1, { evento: 'toque_esgotado' });
+    expect(chamadas[0].estado).toBe('ia');
+    await expect(svc.evento(1, { evento: 'ia_lotada' } as any)).resolves.toEqual({ proximo: 'encerrar' });
+    expect(chamadas[0].estado).toBe('ia');
+    realtime.porteirosOnline.mockResolvedValue(true);
+    await svc.evento(1, { evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 0 });
+    await expect(svc.evento(1, { evento: 'ia_lotada' } as any)).resolves.toEqual({ proximo: 'encerrar' });
+  });
+
   it('portaria_esgotada sem IA → encerrar (nada muda)', async () => {
     const semIa = [
       comIa({ ia_portao_ativa: 0 }),
@@ -1278,6 +1304,54 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     expect(eventos(realtime.emitirPortaria, 'interfone:chamada')).toHaveLength(0);
     expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:ia', { ...EVENTO_IA, tipo: 'facial_portaria', unidade: '', motivo: 'portaria' });
     await expect(svc.dadosParaServico(1)).resolves.toMatchObject({ tipo: 'facial_portaria', estado: 'ia', toque_s: 0 });
+  });
+
+  describe('cota diária de minutos da IA por condomínio (frente INFRA, 30/11)', () => {
+    it('cota estourada: o 0 não vai à IA — toca o porteiro online como sem a IA', async () => {
+      const { svc, chamadas } = montar(comIa({}, [FAIXA_LOCAL]), true, { central: true });
+      svc.cotaMinutosIa = 10;
+      jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      await expect(svc.somarMinutosIa(1, 600)).resolves.toBe(10);
+      (console.log as jest.Mock).mockRestore();
+      await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toMatchObject({ ok: true, estado: 'portaria' });
+      expect(chamadas[0].ia_iniciada_em ?? null).toBeNull();
+    });
+
+    it('cota estourada: portaria_esgotada encerra em vez de levar à IA; toque esgotado sem porteiro não vai à IA', async () => {
+      const m = montar(comIa(), true, { central: true });
+      m.svc.cotaMinutosIa = 1;
+      jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      await m.svc.somarMinutosIa(1, 60);
+      (console.log as jest.Mock).mockRestore();
+      await m.svc.novaChamadaFacial('fac-12', '106');
+      await m.svc.evento(1, { evento: 'toque_esgotado' });
+      await expect(m.svc.evento(1, { evento: 'portaria_esgotada' })).resolves.toEqual({ proximo: 'encerrar' });
+      expect(m.chamadas[0].ia_iniciada_em ?? null).toBeNull();
+    });
+
+    it('somarMinutosIa publica IaMinutosDia por condomínio e IaCotaEstourada quando passa do teto', async () => {
+      const { svc } = montar(comIa(), true);
+      svc.cotaMinutosIa = 2;
+      const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await svc.somarMinutosIa(1, 90);
+        await svc.somarMinutosIa(1, 45);
+        const linhas = log.mock.calls.map((c) => JSON.parse(String(c[0])));
+        expect(linhas.map((l) => [l.IaMinutosDia, l.IaCotaEstourada, l.condominio])).toEqual([
+          [1.5, 0, '1'],
+          [2.25, 1, '1'],
+        ]);
+      } finally {
+        log.mockRestore();
+      }
+      // Duração inválida não soma nem publica.
+      await expect(svc.somarMinutosIa(1, -3)).resolves.toBeNull();
+    });
+
+    it('dentro da cota: nada muda (o 0 vai à IA)', async () => {
+      const { svc } = montar(comIa({}, [FAIXA_LOCAL]), true, { central: true });
+      await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toMatchObject({ estado: 'ia' });
+    });
   });
 
   it('bancada 29/11 noite: com IA, discar 0 vai direto à IA MESMO com o console aberto (porteiro online)', async () => {

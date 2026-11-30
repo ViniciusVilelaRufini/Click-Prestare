@@ -5,6 +5,7 @@ import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { InterfoneService } from './interfone.service';
 import type { EventoServico } from './interfone.service';
 import { assertVozToken } from './voz-token.util';
+import { emfBatimentoVoz, publicarEmf, type BatimentoVoz } from './voz-metricas';
 
 /**
  * Rotas do serviço de voz (Asterisk + ARI) → API. Sem JWT: autenticadas pelo
@@ -59,5 +60,15 @@ export class InterfoneInternoController {
   registros(@Headers('x-voz-token') token: string | undefined, @Body() body: { contas?: { conta: string; registrado: boolean }[] }) {
     assertVozToken(token);
     return this.interfone.registros(body?.contas as any);
+  }
+
+  /** Batimento por minuto do voz (ativas, sessões de IA, escutas, ARI, IA lotada, escuta com erro) → EMF. */
+  @Header('Cache-Control', 'no-store')
+  @Post('voz/batimento')
+  @HttpCode(200)
+  batimento(@Headers('x-voz-token') token: string | undefined, @Body() body: BatimentoVoz) {
+    assertVozToken(token);
+    publicarEmf(emfBatimentoVoz(body ?? {}, Date.now()));
+    return { ok: true };
   }
 }

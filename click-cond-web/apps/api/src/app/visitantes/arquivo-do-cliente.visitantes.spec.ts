@@ -259,6 +259,8 @@ describe('visitantes — arquivos recebidos do cliente', () => {
         isConnected: true,
         visitantes: { create: jest.fn(), findFirst: jest.fn(), findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn() },
         pessoas: {
+          // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+          findMany: jest.fn(async () => []),
           findFirst: jest.fn(async ({ where }: any) => {
             if (where.bloqueado === 1) return null;
             return (

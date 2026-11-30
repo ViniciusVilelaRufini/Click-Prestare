@@ -105,8 +105,13 @@ test('limite e indisponível tocam a mensagem certa; API fora = indisponível', 
     [null, 'servico-indisponivel'],
   ]) {
     const api = apiFalsa({ async novaChamada() { if (!resposta) throw new Error('fora'); return resposta; } });
-    const { ari, servico } = montar({ api });
+    const { ari, servico, temporizador } = montar({ api });
     ari.iniciar('fac1', ['facial', 'fac-12', '106']);
+    // API fora: 2ª tentativa depois de 1,5 s (servico-infra.test.js); falhou de novo = indisponível.
+    if (!resposta) {
+      for (let i = 0; i < 4; i += 1) await new Promise((r) => setImmediate(r));
+      temporizador.disparar(1500);
+    }
     await servico.ocioso();
     assert.deepEqual(ari.de('tocar')[0], ['tocar', 'fac1', `sound:prestare/${som}`]);
     assert.equal(ari.de('hangup').length, 1);

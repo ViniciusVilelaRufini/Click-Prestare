@@ -7,6 +7,13 @@ export const PREFIXO_SNOOP = 'prestare-ia-snoop-';
 export const PREFIXO_ESCUTA = 'prestare-ia-escuta-';
 export const JANELA_TRECHOS = 3;
 export const JANELA_MAX_CARACTERES = 600;
+/**
+ * R-lgpd (auditoria 30/11): aviso curto de voz no início da escuta ("Esta chamada pode ser
+ * registrada."), tocado só no canal do visitante (deploy/gerar-sons.sh, aviso-registro).
+ */
+export const SOM_AVISO_REGISTRO = 'sound:prestare/aviso-registro';
+/** As falas da janela vão uma por linha: a API nunca junta o CPF de falas diferentes. */
+const SEPARADOR_FALAS = String.fromCharCode(10);
 const TETO_ARI_MS = 5_000;
 
 const TEMPORIZADOR_REAL = {
@@ -92,7 +99,7 @@ export function criarEscuta({
     if (encerrada || typeof texto !== 'string' || !texto.trim()) return;
     janela.push(texto.trim());
     while (janela.length > JANELA_TRECHOS) janela.shift();
-    const junto = janela.join(' ').slice(-JANELA_MAX_CARACTERES);
+    const junto = janela.join(SEPARADOR_FALAS).slice(-JANELA_MAX_CARACTERES);
     Promise.resolve()
       .then(() => api.escutaTrecho(idChamada, junto))
       .catch((e) => log.warn?.(`${tag()} trecho não chegou à API: ${e.message}`));
@@ -142,6 +149,9 @@ export function criarEscuta({
         if (await abortou()) return { ok: false, motivo: 'erro' };
         ativa = true;
         hTeto = temporizador.agendar(() => { hTeto = null; parar('tempo'); }, tetoMs);
+        // R-lgpd: o aviso toca no canal do visitante (na ponte, só ele ouve o playback do próprio
+        // canal; o snoop 'in' só ouve a voz dele). Sem o som, a escuta segue.
+        void tentar(() => ari.tocar(canalOrigem, SOM_AVISO_REGISTRO), 'aviso de registro');
         return { ok: true };
       } catch (e) {
         log.warn?.(`${tag()} montagem falhou: ${e.message}`);

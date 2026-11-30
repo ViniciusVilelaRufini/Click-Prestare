@@ -283,6 +283,8 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
         tipo,
         descricao,
         created_at: alerta.created_at,
+        // R-emerg (30/11): na emergência, a chamada e a marca para o console/central TOCAREM (não só listar).
+        ...(tipo === 'ia_urgente' ? { id_chamada: c.id, urgente: true, tocar: true } : {}),
       };
       this.realtime.emitirPortaria(c.id_condominio, 'alerta:novo', dados);
       if (c.condominio?.central_contratada === 1) this.realtime.emitirCentral('alerta:novo', dados);

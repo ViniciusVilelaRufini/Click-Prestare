@@ -662,7 +662,6 @@ class BlocoVisitanteOuvido extends StatelessWidget {
   Widget build(BuildContext context) {
     final cadastro = sugestao.cadastro;
     final achado = cadastro != null && cadastro.encontrado;
-    final bloqueado = achado && cadastro.bloqueado;
     final cpf = sugestao.temCpf ? sugestao.cpfMascarado : null;
     final foto = achado ? cadastro.fotoUrl : null;
     final ouvido = sugestao.nome;
@@ -676,12 +675,12 @@ class BlocoVisitanteOuvido extends StatelessWidget {
     final vigente = visitaVigenteDoCadastro(sugestao);
     final jaTemRosto = cadastroJaTemRosto(sugestao);
     final mudarValidade = aoMudarValidade;
-    final perigo = AppColors.signalDanger(context);
+    // R-cpf3 (30/11): bloqueio nunca é mostrado ao morador (a API recusa liberar com motivo genérico).
     return Container(
       padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: AppColors.surface(context),
-        border: Border.all(color: bloqueado ? perigo : AppColors.border(context)),
+        border: Border.all(color: AppColors.border(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -741,7 +740,7 @@ class BlocoVisitanteOuvido extends StatelessWidget {
                       AppSpacing.gapSm,
                       Text('CPF $cpf', style: AppTypography.bodySecondary(context)),
                     ],
-                    if (achado && !bloqueado && nomeDoCadastro == null) ...[
+                    if (achado && nomeDoCadastro == null) ...[
                       AppSpacing.gapXs,
                       Text(
                         'Já tem cadastro no condomínio',
@@ -753,29 +752,6 @@ class BlocoVisitanteOuvido extends StatelessWidget {
               ),
             ],
           ),
-          if (bloqueado) ...[
-            AppSpacing.gapMd,
-            Container(
-              key: const Key('visitante-bloqueado'),
-              padding: const EdgeInsets.all(AppSpacing.md),
-              color: perigo,
-              child: Semantics(
-                liveRegion: true,
-                child: Row(
-                  children: [
-                    Icon(PhosphorIcons.prohibit, size: 20, color: AppColors.on(perigo)),
-                    AppSpacing.gapSm,
-                    Expanded(
-                      child: Text(
-                        'Visitante BLOQUEADO no condomínio',
-                        style: AppTypography.strong(context).copyWith(color: AppColors.on(perigo)),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
           if (motivo != null) ...[
             AppSpacing.gapSm,
             _LinhaMotivo(motivo),
@@ -840,13 +816,28 @@ class BlocoVisitanteOuvido extends StatelessWidget {
 
 /// Entrega que a IA ouviu na chamada ("ENTREGA · iFood"): sem nome, CPF,
 /// rosto nem validade — o deslizar só abre o portão para a entrega.
+/// R-entrega (30/11): antes, o morador responde "Esperava uma entrega?" (o
+/// deslizar de entrega só vale depois do "Sim, esperava"); com um pedido do
+/// módulo Delivery esperado hoje, ele aparece aqui.
 class BlocoEntregaOuvida extends StatelessWidget {
   final SugestaoVisitante sugestao;
 
   /// "Não é entrega": a IA errou; volta ao modo visita nesta chamada.
   final VoidCallback? aoNaoEhEntrega;
 
-  const BlocoEntregaOuvida({super.key, required this.sugestao, this.aoNaoEhEntrega});
+  /// O morador já disse que esperava a entrega.
+  final bool esperavaConfirmado;
+
+  /// "Sim, esperava"; null: sem o botão.
+  final VoidCallback? aoConfirmarEsperava;
+
+  const BlocoEntregaOuvida({
+    super.key,
+    required this.sugestao,
+    this.aoNaoEhEntrega,
+    this.esperavaConfirmado = false,
+    this.aoConfirmarEsperava,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -878,6 +869,27 @@ class BlocoEntregaOuvida extends StatelessWidget {
           if (motivo != null) ...[
             AppSpacing.gapSm,
             _LinhaMotivo(motivo),
+          ],
+          if (sugestao.entregaEsperada != null) ...[
+            AppSpacing.gapSm,
+            Text(
+              'Pedido esperado no Delivery: ${sugestao.entregaEsperada}',
+              key: const Key('entrega-esperada'),
+              style: AppTypography.bodySecondary(context),
+            ),
+          ],
+          if (!esperavaConfirmado && aoConfirmarEsperava != null) ...[
+            AppSpacing.gapMd,
+            Text('Esperava uma entrega?', key: const Key('entrega-pergunta'), style: AppTypography.strong(context)),
+            AppSpacing.gapXs,
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton(
+                key: const Key('entrega-esperava'),
+                onPressed: aoConfirmarEsperava,
+                child: const Text('Sim, esperava'),
+              ),
+            ),
           ],
           if (aoNaoEhEntrega != null)
             Align(

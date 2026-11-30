@@ -16,6 +16,7 @@ import { documentoParecido, documentoQueIdentifica } from './documento-falado';
 import { ehFotoDeRosto } from './foto-rosto';
 import { marcaPedidoInterfone } from '../common/origem-acesso.util';
 import { cpfValido } from '../common/documento.util';
+import { PASTA_FOTO_REGISTRO, temFotoDeRosto } from '../common/foto-registro.util';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -135,6 +136,9 @@ type ResultadoCadastroInterno =
   | (Extract<ResultadoCadastroPortaria, { ok: true }> & { reaproveitada: boolean; rostoEnviado: boolean; rostoDaPessoa: boolean })
   | { ok: false; motivo: 'pessoa_bloqueada' };
 
+/** Foto da chamada a copiar para a ficha e a pasta de destino (o snapshot vai para a de registro). */
+type FotoDeRegistro = { foto: string; pasta: 'visitantes' | typeof PASTA_FOTO_REGISTRO };
+
 /** Pessoas bloqueadas do condomínio carregadas para comparar em memória (lista pequena). */
 const BLOQUEADOS_MAX = 1000;
 
@@ -211,8 +215,14 @@ export function janelaDaValidade(
  * Rosto (LGPD, revisão final I4): só com `consentimento_rosto = 1` — o próprio visitante autorizou,
  * por voz, e disse ter 18 anos ou mais — E com a foto aprovada pela conferência do rosto
  * (tirar_foto, foto-rosto.ts; bancada 29/11). Aí a declaração vai para Consentimentos_Terceiros (a mesma
- * que o FacialService.syncPessoa exige de todo visitante) e o rosto sai pelo sync. Sem ela: nenhuma
- * foto (nem na Pessoa nova, nem preenchendo a reaproveitada), nenhum sync — só o PIN.
+ * que o FacialService.syncPessoa exige de todo visitante) e o rosto sai pelo sync. Sem ela: nenhum
+ * rosto, nenhum sync — só o PIN.
+ *
+ * Foto de REGISTRO (decisão do dono, 30/11): a ficha é separada do rosto. A Pessoa nova, e a
+ * reaproveitada SEM foto com o nome completo batendo, guardam a foto da chamada mesmo sem o
+ * consentimento — o recorte aprovado (visitantes/), senão o snapshot (visitantes/registro/, que
+ * nunca vai ao facial por este cadastro). Uma foto que já existe nunca é trocada por isso. Auditoria:
+ * `foto_registro: true`. O enrolamento continua só pelo syncPessoa, que confere a declaração gravada.
  *
  * Visita nova: janela agora → 23:59:59, liberada, `user` = morador que autorizou, PIN, categoria
  * "Portaria virtual", foto da câmera do facial (copiada para `visitantes/`: a do interfone é apagada
@@ -358,9 +368,12 @@ export class InterfoneCadastroService {
     // 2. Identidade (a mesma regra do pedido).
     let { pessoa } = await this.pessoaPeloDocumento(e.idCondominio, e.cpf, nome, rotulo);
 
-    // 3. Foto: só a da chamada aprovada pela conferência do rosto; rosto só com o consentimento.
+    // 3. Foto: rosto só com o consentimento E a foto da chamada aprovada pela conferência do rosto.
+    // Decisão do dono (30/11): a FICHA guarda a foto da chamada mesmo sem o consentimento (o recorte
+    // aprovado, senão o snapshot) — foto de registro não é rosto (ver foto-registro.util).
     const chamada = await this.prisma.interfone_Chamadas.findFirst({ where: { id: e.idChamada, id_condominio: e.idCondominio }, select: { foto: true } });
     const fotoAprovada = ehFotoDeRosto(chamada?.foto, this.storage) ? (chamada?.foto ?? null) : null;
+    const registro = this.fotoParaRegistro([chamada?.foto]);
     const consentiu = e.consentimentoRosto === true;
     const comRosto = consentiu && !!fotoAprovada;
     // Pessoa reaproveitada: foto e rosto só com o nome completo batendo (nomesBatem) — a achada só
@@ -376,19 +389,40 @@ export class InterfoneCadastroService {
     let fotoSubstituida = false;
     let fotoAntiga: string | null = null;
     // Revisão I1 (só o morador): a reaproveitada SEM foto ganha o recorte aprovado desta chamada.
-    const fotoDoMorador = perfil.fotoNaReaproveitadaSemFoto === true && !!pessoa && !pessoa.foto_pessoa;
-    if (comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!pessoa.foto_pessoa || confirmou)) {
+    // O snapshot guardado só como registro conta como "sem foto" (o recorte aprovado entra no lugar).
+    const fotoDeRostoAntes = temFotoDeRosto(pessoa);
+    // Decisão do dono (30/11): no fluxo do MORADOR (que autorizou ao deslizar) a foto nova também
+    // SUBSTITUI a do cadastro quando a Pessoa foi achada pelo documento desta chamada com o nome
+    // completo batendo (as demais condições são as de `comRosto` e `nomeCompletoBate` abaixo).
+    const fotoDoMorador = perfil.fotoNaReaproveitadaSemFoto === true && !!pessoa;
+    if (comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!fotoDeRostoAntes || confirmou || fotoDoMorador)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
-        await this.prisma.pessoas.update({ where: { id: pessoa.id }, data: { foto_pessoa: foto } });
-        fotoAntiga = pessoa.foto_pessoa ?? null;
-        fotoSubstituida = !!fotoAntiga;
-        pessoa = { ...pessoa, foto_pessoa: foto };
+        // Escrita condicional: só troca se a foto continua a que lemos (sem correr com outra gravação).
+        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: pessoa.foto_pessoa ?? null }, data: { foto_pessoa: foto } });
+        if (w.count === 1) {
+          fotoAntiga = pessoa.foto_pessoa ?? null;
+          fotoSubstituida = !!fotoAntiga;
+          pessoa = { ...pessoa, foto_pessoa: foto };
+        }
       }
     }
+    // Decisão do dono (30/11): a reaproveitada SEM foto e com o nome completo batendo ganha a foto da
+    // chamada como REGISTRO (nunca troca uma foto que já existe) — sem rosto por causa disso.
+    let fotoRegistro = false;
+    if (pessoa && !pessoa.foto_pessoa && nomeCompletoBate && registro) {
+      const preenchida = await this.preencherFotoDeRegistro(pessoa.id, registro);
+      if (preenchida) {
+        pessoa = { ...pessoa, foto_pessoa: preenchida };
+        fotoRegistro = true;
+      }
+    }
+    // A foto que serve de rosto: a que ela já tinha (não só de registro) ou o recorte desta chamada
+    // gravado com o consentimento — nunca a gravada agora só como registro.
+    const fotoDeRosto = temFotoDeRosto(pessoa) && !fotoRegistro;
     const detalhesFoto = { foto_substituida: fotoSubstituida, confirmou_mesma_pessoa: confirmou, ...(fotoAntiga ? { foto_antiga: fotoAntiga } : {}) };
     // Rosto da reaproveitada: com o consentimento, a foto desta chamada ou a que ela já tem.
-    const rostoNaReaproveitada = consentiu && nomeCompletoBate && !!pessoa?.foto_pessoa;
+    const rostoNaReaproveitada = consentiu && nomeCompletoBate && fotoDeRosto;
     const declarante = perfil.declarante;
     const ctxConsentimento = { id: e.idChamada, id_condominio: e.idCondominio };
 
@@ -402,7 +436,7 @@ export class InterfoneCadastroService {
     const soReaproveitar = e.usarVisitaVigente === true;
     const cobreAValidade = (v: { data_hora_termino: Date | null }) =>
       soReaproveitar || !e.validade || e.validade === 'hoje' || !v.data_hora_termino || new Date(v.data_hora_termino).getTime() >= janela.fim.getTime();
-    const rostoDaPessoa = !!pessoa && nomeCompletoBate && !!pessoa.foto_pessoa;
+    const rostoDaPessoa = !!pessoa && nomeCompletoBate && fotoDeRosto;
     if (pessoa) {
       const achada = await this.visitaQueVale(pessoa.id, e.idApartamento, agora, cobreAValidade);
       const vigente = achada?.aberta ? achada.visita : null;
@@ -410,7 +444,7 @@ export class InterfoneCadastroService {
         let rostoEnviado = false;
         if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita aberta ${vigente.id}.`);
-        if (fotoSubstituida) {
+        if (fotoSubstituida || fotoRegistro) {
           await this.auditoria?.registrar({
             id_condominio: e.idCondominio,
             usuario_nome: perfil.autor.nome,
@@ -419,8 +453,10 @@ export class InterfoneCadastroService {
             acao: 'UPDATE',
             modulo: 'visitantes',
             entidade_id: pessoa.id,
-            descricao: `Foto de "${pessoa.nome}" substituída ${perfil.pelo} por ${perfil.autor.nome}`,
-            detalhes: { origem: perfil.origem, id_chamada: e.idChamada, id_visita: vigente.id, ...detalhesFoto },
+            descricao: fotoSubstituida
+              ? `Foto de "${pessoa.nome}" substituída ${perfil.pelo} por ${perfil.autor.nome}`
+              : `Foto de "${pessoa.nome}" guardada no cadastro ${perfil.pelo} por ${perfil.autor.nome}`,
+            detalhes: { origem: perfil.origem, id_chamada: e.idChamada, id_visita: vigente.id, ...detalhesFoto, ...(fotoRegistro ? { foto_registro: true } : {}) },
           });
         }
         return {
@@ -454,7 +490,7 @@ export class InterfoneCadastroService {
         }
         let rostoEnviado = false;
         if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
-        else if (estende && nomeCompletoBate && pessoa.foto_pessoa) await this.syncRosto(pessoa.id);
+        else if (estende && nomeCompletoBate && fotoDeRosto) await this.syncRosto(pessoa.id);
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita ${comPin.id} (PIN mantido)${estende ? ', término estendido' : ''}.`);
         await this.auditoria?.registrar({
           id_condominio: e.idCondominio,
@@ -465,7 +501,16 @@ export class InterfoneCadastroService {
           modulo: 'visitantes',
           entidade_id: comPin.id,
           descricao: `Visita de "${pessoa.nome}" reaproveitada ${perfil.pelo} por ${perfil.autor.nome}${estende ? ` (${janela.rotulo})` : ''}`,
-          detalhes: { origem: perfil.origem, id_chamada: e.idChamada, id_pessoa: pessoa.id, reaproveitada: true, estendida: estende, ...detalhesFoto, ...detalhesMorador },
+          detalhes: {
+            origem: perfil.origem,
+            id_chamada: e.idChamada,
+            id_pessoa: pessoa.id,
+            reaproveitada: true,
+            estendida: estende,
+            ...detalhesFoto,
+            ...(fotoRegistro ? { foto_registro: true } : {}),
+            ...detalhesMorador,
+          },
         });
         return {
           ok: true,
@@ -489,7 +534,9 @@ export class InterfoneCadastroService {
       const doc = documentoQueIdentifica(e.cpf);
       const cpf = doc && /^\d{11}$/.test(doc) && cpfValido(doc) ? doc : null;
       const jaTem = cpf ? await this.prisma.pessoas.findFirst({ where: { id_condominio: e.idCondominio, doc_identificacao: cpf }, select: { id: true } }) : null;
-      pessoa = await this.pessoaNova(e.idCondominio, nome, servico, comRosto ? fotoAprovada : null, jaTem ? null : cpf);
+      // A foto da chamada vai para a ficha sempre (decisão do dono, 30/11); o rosto, só com comRosto.
+      pessoa = await this.pessoaNova(e.idCondominio, nome, servico, registro, jaTem ? null : cpf);
+      fotoRegistro = !comRosto && !!pessoa.foto_pessoa;
     }
     const { inicio, fim } = janela;
     const visita: any = await this.visitas.criarVisita(
@@ -518,7 +565,7 @@ export class InterfoneCadastroService {
     // a declaração que ela já tem (o syncPessoa confere; sem ela, nada vai). Nenhuma foto é trocada.
     // Como todo rosto da reaproveitada, só com o nome completo batendo (nunca a achada só pelo CPF +
     // sobrenomes, com outro primeiro nome).
-    else if (pessoaJaExistia && nomeCompletoBate && pessoaVisita?.foto_pessoa) await this.syncRosto(pessoaVisita.id);
+    else if (pessoaJaExistia && nomeCompletoBate && fotoDeRosto && pessoaVisita?.foto_pessoa) await this.syncRosto(pessoaVisita.id);
 
     // 8. Auditoria (nunca o CPF).
     const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
@@ -538,6 +585,7 @@ export class InterfoneCadastroService {
         id_pessoa: visita.id_pessoa,
         consentimento_rosto: rostoNaVisita,
         ...detalhesFoto,
+        ...(fotoRegistro ? { foto_registro: true } : {}),
         assistido_pela_ia: camposSugeridos.length > 0,
         campos_sugeridos: camposSugeridos,
         ...detalhesMorador,
@@ -553,7 +601,7 @@ export class InterfoneCadastroService {
       validadeAte: visita.data_hora_termino ? new Date(visita.data_hora_termino) : fim,
       reaproveitada: false,
       rostoEnviado,
-      rostoDaPessoa: pessoaJaExistia && nomeCompletoBate && !!pessoaVisita?.foto_pessoa,
+      rostoDaPessoa: pessoaJaExistia && nomeCompletoBate && fotoDeRosto && !!pessoaVisita?.foto_pessoa,
     };
   }
 
@@ -578,6 +626,9 @@ export class InterfoneCadastroService {
     // Só a chave do NOSSO bucket na pasta interfone/rosto (outro host com o mesmo caminho não vale).
     const fotoAprovada = [p.chamada?.foto, p.foto].find((f) => ehFotoDeRosto(f, this.storage)) ?? null;
     const comRosto = p.consentimento_rosto === 1 && !!fotoAprovada;
+    // Decisão do dono (30/11): a FICHA guarda a foto da chamada mesmo sem o rosto (o recorte aprovado,
+    // senão o snapshot) — foto de registro não vai ao facial (ver foto-registro.util).
+    const registro = this.fotoParaRegistro([p.chamada?.foto, p.foto]);
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;
 
@@ -587,17 +638,64 @@ export class InterfoneCadastroService {
     // Revisão I1: só o primeiro nome batendo vincula a Visita, mas o rosto dela nunca é tocado (nem
     // foto nova, nem sync): quem disse o CPF de outra pessoa não grava o próprio rosto na Pessoa dela.
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
-    const rostoNaReaproveitada = comRosto && !!pessoa && nomesBatem(pessoa.nome, nome);
-    // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada) — só se
-    // ela não tiver nenhuma visita aberta: senão o rosto de quem está no portão passaria a valer
-    // nas visitas dela (de qualquer unidade). Nesse caso cadastra sem foto e sem rosto novo.
-    if (rostoNaReaproveitada && pessoa && !pessoa.foto_pessoa && !(await this.temVisitaAberta(pessoa.id, agora))) {
+    const nomeCompletoBate = !!pessoa && nomesBatem(pessoa.nome, nome);
+    // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada; o snapshot
+    // guardado só como registro conta como sem foto) — só se ela não tiver nenhuma visita aberta:
+    // senão o rosto de quem está no portão passaria a valer nas visitas dela (de qualquer unidade).
+    // Nesse caso cadastra sem foto nova e sem rosto novo. Com o consentimento e o recorte aprovado, é
+    // a foto do rosto; sem eles (decisão do dono, 30/11), a foto da chamada entra só como REGISTRO.
+    let fotoRegistro = false;
+    const podeGanharFoto =
+      !!pessoa &&
+      nomeCompletoBate &&
+      !temFotoDeRosto(pessoa) &&
+      (comRosto || (!pessoa.foto_pessoa && !!registro)) &&
+      !(await this.temVisitaAberta(pessoa.id, agora));
+    // Decisão do dono (30/11): o morador autorizou e a Pessoa foi achada pelo DOCUMENTO deste pedido com
+    // o nome completo batendo (nunca só por sobrenomes): a foto nova (consentimento + recorte aprovado)
+    // SUBSTITUI a do cadastro, mesmo com visita aberta (é a mesma pessoa confirmada) — o rosto é
+    // reenviado abaixo. A chave antiga vai na auditoria (limpeza futura do arquivo).
+    if (pessoa && nomeCompletoBate && !porSobrenomes && comRosto && temFotoDeRosto(pessoa)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
-        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: foto } });
-        if (w.count === 1) pessoa = { ...pessoa, foto_pessoa: foto };
+        const antiga = pessoa.foto_pessoa ?? null;
+        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: antiga }, data: { foto_pessoa: foto } });
+        if (w.count === 1) {
+          pessoa = { ...pessoa, foto_pessoa: foto };
+          const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
+          await this.auditoria?.registrar({
+            id_condominio: p.id_condominio,
+            usuario_nome: morador,
+            autor_id: p.respondido_por_id,
+            autor_tipo: 'user',
+            acao: 'UPDATE',
+            modulo: 'visitantes',
+            entidade_id: pessoa.id,
+            descricao: `Foto de "${pessoa.nome}" substituída pela portaria virtual, autorizada pelo morador ${morador}`,
+            detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, foto_substituida: true, ...(antiga ? { foto_antiga: antiga } : {}) },
+          });
+        }
       }
     }
+    if (podeGanharFoto && pessoa) {
+      if (comRosto) {
+        const foto = await this.subirFoto(fotoAprovada);
+        if (foto) {
+          const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: pessoa.foto_pessoa ?? null }, data: { foto_pessoa: foto } });
+          if (w.count === 1) pessoa = { ...pessoa, foto_pessoa: foto };
+        }
+      } else if (registro) {
+        const preenchida = await this.preencherFotoDeRegistro(pessoa.id, registro);
+        if (preenchida) {
+          pessoa = { ...pessoa, foto_pessoa: preenchida };
+          fotoRegistro = true;
+        }
+      }
+    }
+    // O rosto da reaproveitada: consentimento + recorte aprovado + nome completo + uma foto que serve
+    // de rosto (nunca a guardada agora só como registro, nem o snapshot de registro de antes).
+    const fotoDeRosto = temFotoDeRosto(pessoa) && !fotoRegistro;
+    const rostoNaReaproveitada = comRosto && nomeCompletoBate && fotoDeRosto;
 
     if (pessoa) {
       const abertas = await this.prisma.visitas.findMany({
@@ -630,7 +728,7 @@ export class InterfoneCadastroService {
         }
         if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
         // Rosto que já estava no aparelho com o início antigo: o sync de sempre (confere o consentimento).
-        else if (ressincronizar && pessoa.foto_pessoa) await this.syncRosto(pessoa.id);
+        else if (ressincronizar && fotoDeRosto) await this.syncRosto(pessoa.id);
         // Bancada 29/11 (chamada 43, convite): a visita reaproveitada também fica como "entrou".
         const aberta = p.chamada?.porta_aberta_em;
         if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
@@ -646,7 +744,11 @@ export class InterfoneCadastroService {
     const servico = p.tipo === 'servico';
     // Pessoa nova: o rosto é o de quem está no portão (com consentimento e foto aprovada).
     const rostoNaVisita = pessoa ? rostoNaReaproveitada : comRosto;
-    pessoa ??= await this.pessoaNova(p.id_condominio, nome, servico, comRosto ? fotoAprovada : null);
+    if (!pessoa) {
+      // A foto da chamada vai para a ficha sempre (decisão do dono, 30/11); o rosto, só com comRosto.
+      pessoa = await this.pessoaNova(p.id_condominio, nome, servico, registro);
+      fotoRegistro = !comRosto && !!pessoa.foto_pessoa;
+    }
     const visita: any = await this.visitas.criarVisita(
       {
         id_condominio: p.id_condominio,
@@ -688,6 +790,7 @@ export class InterfoneCadastroService {
         id_chamada: p.id_chamada,
         id_pessoa: visita.id_pessoa,
         consentimento_rosto: rostoNaVisita,
+        ...(fotoRegistro ? { foto_registro: true } : {}),
         // Vínculo pelo CPF + sobrenomes com o primeiro nome dito diferente (o CPF não entra aqui).
         ...(porSobrenomes ? { vinculo: 'documento_e_sobrenomes', primeiro_nome_divergente: true, nome_dito: nome } : {}),
       },
@@ -780,8 +883,8 @@ export class InterfoneCadastroService {
    * acharia esta Pessoa, com o rosto de quem estava no portão. Ele fica só em Interfone_Pedidos.documento
    * (o morador vê no app) e na auditoria.
    */
-  private async pessoaNova(idCondominio: number, nome: string, servico: boolean, fotoChamada: string | null, documento: string | null = null) {
-    const foto = await this.subirFoto(fotoChamada);
+  private async pessoaNova(idCondominio: number, nome: string, servico: boolean, fotoChamada: FotoDeRegistro | null, documento: string | null = null) {
+    const foto = fotoChamada ? await this.subirFoto(fotoChamada.foto, fotoChamada.pasta) : null;
     return this.prisma.pessoas.create({
       data: {
         id_condominio: idCondominio,
@@ -1085,14 +1188,40 @@ export class InterfoneCadastroService {
     }
   }
 
-  /** A foto do facial (no bucket) copiada para a pasta dos visitantes; null sem foto ou se falhar. */
-  private async subirFoto(foto: string | null): Promise<string | null> {
+  /**
+   * A foto da chamada para a FICHA da Pessoa (decisão do dono, 30/11): o recorte aprovado pela
+   * conferência do rosto (pasta `visitantes/`, como sempre), senão o snapshot do facial — só do
+   * NOSSO bucket, na pasta `interfone/` — que vai para a pasta de registro (não serve de rosto).
+   */
+  private fotoParaRegistro(candidatas: Array<string | null | undefined>): FotoDeRegistro | null {
+    const aprovada = candidatas.find((f): f is string => ehFotoDeRosto(f, this.storage));
+    if (aprovada) return { foto: aprovada, pasta: 'visitantes' };
+    const snapshot = candidatas.find((f): f is string => {
+      const chave = typeof f === 'string' ? this.storage?.chaveDoArquivo(f) : null;
+      return typeof chave === 'string' && chave.split(/[?#]/)[0].startsWith('interfone/');
+    });
+    return snapshot ? { foto: snapshot, pasta: PASTA_FOTO_REGISTRO } : null;
+  }
+
+  /**
+   * Preenche a foto VAZIA da Pessoa com a foto da chamada (só como registro). Nunca troca uma foto
+   * que já existe (escrita condicional: `foto_pessoa` nulo). A nova chave, ou null.
+   */
+  private async preencherFotoDeRegistro(idPessoa: number, registro: FotoDeRegistro): Promise<string | null> {
+    const foto = await this.subirFoto(registro.foto, registro.pasta);
+    if (!foto) return null;
+    const w = await this.prisma.pessoas.updateMany({ where: { id: idPessoa, foto_pessoa: null }, data: { foto_pessoa: foto } });
+    return w.count === 1 ? foto : null;
+  }
+
+  /** A foto do facial (no bucket) copiada para a pasta dos visitantes (ou a de registro); null sem foto ou se falhar. */
+  private async subirFoto(foto: string | null, pasta: FotoDeRegistro['pasta'] = 'visitantes'): Promise<string | null> {
     if (!foto || !this.storage) return null;
     try {
       const bytes = await this.storage.lerArquivoBytes(foto, FOTO_MAX_BYTES);
       const tipo = bytes?.length ? tipoDaImagem(bytes) : null;
       if (!bytes || !tipo) return null;
-      return (await this.storage.uploadDataUrl(`data:${tipo};base64,${bytes.toString('base64')}`, 'visitantes')) ?? null;
+      return (await this.storage.uploadDataUrl(`data:${tipo};base64,${bytes.toString('base64')}`, pasta)) ?? null;
     } catch (e: any) {
       this.logger.warn(`Interfone: foto do pedido não copiada para o cadastro: ${e?.message ?? e}`);
       return null;

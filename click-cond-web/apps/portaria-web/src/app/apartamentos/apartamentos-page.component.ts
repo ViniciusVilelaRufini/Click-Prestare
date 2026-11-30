@@ -18,7 +18,7 @@ import { chaveBloco, rotuloBloco, rotuloUnidade } from '../shared/bloco-label.ut
 import { InputMaskDirective } from '../shared/input-mask.directive';
 import { papelDoToken } from '../auth/papel';
 import { ServerClockService } from '../core/server-clock.service';
-import { formatarSaoPauloLocal, instanteSaoPaulo } from '../core/sao-paulo-time';
+import { formatarSaoPauloLocal, instanteSaoPaulo, diaMesSaoPaulo, horaSaoPaulo } from '../core/sao-paulo-time';
 
 declare var require: any;
 
@@ -109,7 +109,7 @@ export class ApartamentosPageComponent implements OnInit {
 
   /** "85" ou "85,5": percentual em pt-BR, sem zeros sobrando. */
   percentualFracoes(soma: number): string {
-    return (Math.round(soma * 10000) / 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+    return (Math.round(soma * 10000) / 100).toLocaleString('pt-BR', { style: 'decimal', maximumFractionDigits: 2 });
   }
 
   readonly totalMoradores = computed(() =>
@@ -683,12 +683,9 @@ export class ApartamentosPageComponent implements OnInit {
     });
   }
 
-  /** "dd/mm HH:mm" no relógio do navegador (o prazo da vaga vem em ISO). */
+  /** "dd/mm HH:mm" em Brasília (o prazo da vaga vem em ISO). */
   dataHoraCurta(iso: string | null): string {
     if (!iso) return '';
-    const d = new Date(iso);
-    if (isNaN(d.getTime())) return '';
-    const p = (n: number) => String(n).padStart(2, '0');
-    return `${p(d.getDate())}/${p(d.getMonth() + 1)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+    return iso ? `${diaMesSaoPaulo(iso)} ${horaSaoPaulo(iso)}`.trim() : '';
   }
 }

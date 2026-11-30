@@ -1,4 +1,4 @@
-import { cpfNaFala, entregaNaFala, limparMotivo, motivoNaFala, nomeNaFala, sugestoesDaFala } from './fala-escutada';
+import { cpfNaFala, entregaNaFala, juntarSugestao, limparMotivo, motivoNaFala, nomeNaFala, sugestoesDaFala } from './fala-escutada';
 
 describe('fala-escutada', () => {
   it('CPF por extenso com dígito válido', () => {
@@ -43,11 +43,36 @@ describe('fala-escutada', () => {
     expect(nomeNaFala('meu nome é érica dos santos')).toBe('Érica dos Santos');
     expect(nomeNaFala('meu nome é ana maria da silva souza lima')).toBe('Ana Maria da Silva');
   });
-  it('CPF: 11 exatos primeiro; janela só em sequência de até 22 dígitos', () => {
-    expect(cpfNaFala('52998224725 52998224725')).toBe('52998224725');
-    expect(cpfNaFala('5299822472552998224725')).toBe('52998224725');
+  it('auditoria 30/11: CPF só de uma sequência de exatamente 11 dígitos (sem janela deslizante em número longo)', () => {
+    expect(cpfNaFala('52998224725 52998224725')).toBeNull();
+    expect(cpfNaFala('5299822472552998224725')).toBeNull();
     expect(cpfNaFala('+55 17 99660 8148')).toBeNull();
     expect(cpfNaFala('1 ' + '52998224725'.repeat(3))).toBeNull();
+    expect(cpfNaFala('meu cpf é 52998224725, e o telefone 17 99660 8148')).toBe('52998224725');
+  });
+  it('auditoria 30/11: CPF só de UMA fala — trechos separados por quebra de linha (falas do voz) nunca se juntam', () => {
+    expect(cpfNaFala('meu cpf é cinco dois nove nove oito dois\ndois quatro sete dois cinco')).toBeNull();
+    expect(cpfNaFala('oi\nmeu cpf é 529.982.247-25\nobrigado')).toBe('52998224725');
+    // Duas vozes: cada uma diz um pedaço; nada se forma.
+    expect(cpfNaFala('529 982\n247 25')).toBeNull();
+  });
+  it('auditoria 30/11: "sou <profissão>" não vira nome', () => {
+    for (const f of ['sou pedreiro', 'sou o eletricista do 106', 'sou a diarista', 'sou encanador', 'sou motorista de aplicativo', 'sou jardineiro', 'sou a cuidadora da dona ana', 'sou personal', 'sou corretor']) {
+      expect({ f, nome: nomeNaFala(f) }).toEqual({ f, nome: null });
+    }
+    expect(nomeNaFala('sou o Pedro, eletricista')).toBe('Pedro');
+  });
+  it('auditoria 30/11: a primeira sugestão confirmada (ouvida em dois trechos) fica; antes disso, a nova troca', () => {
+    let g = juntarSugestao({ valor: null, confirmada: false }, 'João Silva');
+    expect(g).toEqual({ valor: 'João Silva', confirmada: false });
+    g = juntarSugestao(g, 'Pedro Souza');
+    expect(g).toEqual({ valor: 'Pedro Souza', confirmada: false });
+    g = juntarSugestao(g, 'pedro souza');
+    expect(g).toEqual({ valor: 'Pedro Souza', confirmada: true });
+    g = juntarSugestao(g, 'Mário Lima');
+    expect(g).toEqual({ valor: 'Pedro Souza', confirmada: true });
+    expect(juntarSugestao(g, undefined)).toEqual(g);
+    expect(juntarSugestao({ valor: '52998224725', confirmada: false }, '52998224725')).toEqual({ valor: '52998224725', confirmada: true });
   });
 
   describe('motivoNaFala (melhorias 30/11)', () => {
@@ -102,17 +127,21 @@ describe('fala-escutada', () => {
   });
 
   describe('entregaNaFala (melhorias 30/11)', () => {
-    it('empresa conhecida, sem acento e sem caixa', () => {
+    it('R-entrega: empresa conhecida + palavra de entrega na MESMA fala, sem acento e sem caixa', () => {
       expect(entregaNaFala('sou entregador do IFOOD')).toEqual({ empresa: 'iFood' });
       expect(entregaNaFala('entrega do mercado livre')).toEqual({ empresa: 'Mercado Livre' });
-      expect(entregaNaFala('é da shopee')).toEqual({ empresa: 'Shopee' });
+      expect(entregaNaFala('é uma encomenda da shopee')).toEqual({ empresa: 'Shopee' });
       expect(entregaNaFala('pedido da Amazon')).toEqual({ empresa: 'Amazon' });
-      expect(entregaNaFala('rappi')).toEqual({ empresa: 'Rappi' });
+      expect(entregaNaFala('sou do iFood, tenho uma entrega')).toEqual({ empresa: 'iFood' });
     });
-    it('palavra de entrega sem empresa: empresa null', () => {
-      for (const f of ['tenho uma entrega pro 106', 'encomenda para a ana', 'trouxe um pacote', 'delivery', 'sou o entregador', 'é o motoboy']) {
-        expect(entregaNaFala(f)).toEqual({ empresa: null });
+    it('R-entrega: palavra solta ou empresa solta não marca entrega', () => {
+      for (const f of ['tenho uma entrega pro 106', 'encomenda para a ana', 'trouxe um pacote', 'delivery', 'sou o entregador', 'é o motoboy', 'rappi', 'sou do iFood', 'é da shopee', 'zé delivery']) {
+        expect({ f, r: entregaNaFala(f) }).toEqual({ f, r: null });
       }
+    });
+    it('R-entrega: a empresa e a palavra em falas diferentes (quebra de linha) não marcam', () => {
+      expect(entregaNaFala('sou do ifood\ntenho uma entrega')).toBeNull();
+      expect(entregaNaFala('oi\nsou do ifood, tenho uma entrega')).toEqual({ empresa: 'iFood' });
     });
     it('"vim entregar um documento" é visita com motivo, não entrega; nada de entrega: null', () => {
       expect(entregaNaFala('vim entregar um documento')).toBeNull();
@@ -124,5 +153,6 @@ describe('fala-escutada', () => {
   it('sugestoesDaFala também traz motivo e entrega', () => {
     expect(sugestoesDaFala('meu nome é érica, vim entregar um documento')).toEqual({ nome: 'Érica', motivo: 'entregar um documento' });
     expect(sugestoesDaFala('sou entregador do ifood')).toEqual({ entrega: { empresa: 'iFood' } });
+    expect(sugestoesDaFala('sou do ifood')).toEqual({});
   });
 });

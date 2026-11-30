@@ -30,7 +30,7 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
       {
         id: 7,
         id_condominio: 1,
-        nome: 'Real',
+        nome: 'Rita Real',
         doc_identificacao: DOC,
         foto_pessoa: 'F1',
         foto_documento: null,
@@ -61,6 +61,8 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
       isConnected: true,
       visitantes: { findFirst: jest.fn(async () => null) }, // unicidade de PIN
       pessoas: {
+        // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+        findMany: jest.fn(async () => []),
         findFirst: jest.fn(async ({ where }: any) => {
           if (where.bloqueado === 1) return null;
           return (
@@ -156,13 +158,15 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
     return { service, prisma, pessoas, visitas };
   }
 
-  const novaVisita = { nome: 'Z', doc_identificacao: DOC, foto_pessoa: 'F2', id_apartamento: 100, id_condominio: 1 };
+  // Mesmo primeiro nome: com o documento, é a mesma Pessoa (nome diferente
+  // seria CPF de outra pessoa — 409, ver pessoas.identidade.spec).
+  const novaVisita = { nome: 'Rita Z', doc_identificacao: DOC, foto_pessoa: 'F2', id_apartamento: 100, id_condominio: 1 };
 
   it('morador do 100 não troca nome/foto da Pessoa que tem visita no 200', async () => {
     const { service, prisma, pessoas } = build({ aptoDaVisitaExistente: 200 });
     await service.create({ ...novaVisita } as any, moradorA);
     expect(prisma.pessoas.update).not.toHaveBeenCalled();
-    expect(pessoas[0].nome).toBe('Real');
+    expect(pessoas[0].nome).toBe('Rita Real');
     expect(pessoas[0].foto_pessoa).toBe('F1');
   });
 
@@ -177,7 +181,7 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
   it('Pessoa só do próprio apartamento: a correção de nome continua valendo e o PIN antigo cai', async () => {
     const { service, pessoas, visitas } = build({ aptoDaVisitaExistente: 100 });
     await service.create({ ...novaVisita } as any, moradorA);
-    expect(pessoas[0].nome).toBe('Z');
+    expect(pessoas[0].nome).toBe('Rita Z');
     const anterior = visitas.find((v) => v.id === 50);
     expect(anterior.liberado).toBe(0);
     expect(anterior.codigo_acesso).toBeNull();
@@ -188,7 +192,7 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
   it('operador corrige a identidade e não derruba a pré-autorização de outra unidade', async () => {
     const { service, pessoas, visitas } = build({ aptoDaVisitaExistente: 200 });
     await service.create({ ...novaVisita } as any, porteiro);
-    expect(pessoas[0].nome).toBe('Z');
+    expect(pessoas[0].nome).toBe('Rita Z');
     expect(visitas.find((v) => v.id === 50).liberado).toBe(1);
   });
 
@@ -211,8 +215,19 @@ describe('Pessoa compartilhada entre apartamentos — morador não reescreve ide
       data_saida: null,
       bloqueado: 0,
     });
-    await service.update({ id: 61, nome: 'Z', foto_pessoa: 'F2' } as any, moradorA);
+    await service.update({ id: 61, nome: 'Rita Z', foto_pessoa: 'F2' } as any, moradorA);
     expect(prisma.visitas.update).toHaveBeenCalled();
     expect(prisma.pessoas.update).not.toHaveBeenCalled();
+  });
+
+  // Ruling revisto (30/11): o 409 do CPF de outra pessoa não revela ao morador que o CPF existe.
+  it('CPF de outra pessoa: porteiro vê "CPF já cadastrado"; morador vê a mensagem genérica', async () => {
+    const { service } = build({ aptoDaVisitaExistente: 100 });
+    const outro = { ...novaVisita, nome: 'Pedro Almeida' };
+    await expect(service.create({ ...outro } as any, porteiro)).rejects.toMatchObject({ status: 409, message: 'CPF já cadastrado para outra pessoa' });
+    await expect(service.create({ ...outro } as any, moradorA)).rejects.toMatchObject({
+      status: 409,
+      message: 'Não foi possível cadastrar com este documento. Confira os dados ou fale com a portaria.',
+    });
   });
 });

@@ -56,6 +56,8 @@ export const DIAS_PERIODO_PADRAO_EVENTOS = 30;
 
 /** Janela (para cada lado) em que um evento facial "substitui" o manual. */
 export const JANELA_DEDUP_FACIAL_SEGUNDOS = 15;
+/** Abertura pelo interfone x entrada da visita: a entrada é gravada depois do relé (até ~2 min). */
+export const JANELA_DEDUP_INTERFONE_SEGUNDOS = 120;
 
 const FUSO = '-03:00';
 const DIA_MS = 24 * 60 * 60 * 1000;
@@ -148,6 +150,30 @@ function semFacialEquivalente(
       )`;
 }
 
+/**
+ * Entrada da visita liberada pelo interfone (onda DADOS, item 5): o facial grava a abertura
+ * (`acionado_auto`, `face_id` = `interfone:*`, `id_pessoa` = a PESSOA — o cadastro do interfone
+ * completa) e a visita grava `data_entrada` logo depois. A abertura fica na lista (com o método da
+ * portaria/morador); a entrada manual some. Aqui o id é sempre o da Pessoa (a marca `interfone:`
+ * só existe nas aberturas internas), então comparar com `v.id_pessoa` não mistura espaços de id.
+ */
+const JANELA_INTERFONE = Prisma.raw(String(JANELA_DEDUP_INTERFONE_SEGUNDOS));
+function semAberturaDoInterfone(f: FiltroEspinha, like: string | null, coluna: Prisma.Sql): Prisma.Sql {
+  return Prisma.sql`
+      AND NOT EXISTS (
+        SELECT 1
+        FROM Acessos_Facial af
+        WHERE af.id_condominio = ${f.idCondominio}
+          AND af.id_pessoa = v.id_pessoa
+          AND af.evento = 'acionado_auto'
+          AND SUBSTRING(af.face_id, 1, 10) = 'interfone:'
+          AND af.timestamp >= (${coluna} - INTERVAL ${JANELA_INTERFONE} SECOND)
+          AND af.timestamp <= (${coluna} + INTERVAL ${JANELA_INTERFONE} SECOND)${faixa(Prisma.sql`af.timestamp`, f)}${
+            like ? Prisma.sql` AND af.nome_pessoa LIKE ${like} ESCAPE '!'` : E
+          }
+      )`;
+}
+
 interface Ramo {
   fonte: FonteEvento;
   /** Desempate entre fontes quando a data é idêntica. */
@@ -172,7 +198,7 @@ function ramos(f: FiltroEspinha): Ramo[] {
           like
             ? Prisma.sql` AND (p.nome LIKE ${like} ESCAPE '!' OR p.doc_identificacao LIKE ${like} ESCAPE '!')`
             : E
-        }${semFacialEquivalente(f, like, evento, coluna)}`
+        }${semFacialEquivalente(f, like, evento, coluna)}${evento === 'entrada' ? semAberturaDoInterfone(f, like, coluna) : E}`
       : Prisma.sql`
       FROM Visitantes v
       WHERE v.id_condominio = ${f.idCondominio}

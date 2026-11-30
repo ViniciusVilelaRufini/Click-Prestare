@@ -7,7 +7,7 @@ import { ToastService } from './toast.service';
   standalone: true,
   imports: [CommonModule],
   template: `
-    <div class="fixed bottom-6 right-6 z-[10000] flex flex-col gap-3 w-[calc(100%-3rem)] max-w-md pointer-events-none items-end">
+    <div class="fixed right-6 z-[10000] flex flex-col gap-3 w-[calc(100%-3rem)] max-w-md pointer-events-none items-end" style="bottom: calc(1.5rem + var(--chamada-faixa, 0px))">
       @for (t of svc.toasts(); track t.id) {
         <div class="ps-toast on !static !max-w-full pointer-events-auto animate-slide-in" role="alert">
           <span class="ps-dot shrink-0 outline outline-1 outline-offset-0"

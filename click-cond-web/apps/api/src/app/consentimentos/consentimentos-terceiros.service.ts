@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { POLITICA_VERSAO } from './consentimentos.service';
+import { PessoasService } from '../pessoas/pessoas.service';
 
 export type TipoPessoaTerceiro = 'visitante' | 'prestador';
 
@@ -37,34 +38,39 @@ export class ConsentimentosTerceirosService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  /** Só dígitos. "123.456.789-00" e "12345678900" são a mesma pessoa. */
+  /**
+   * A MESMA normalização da Pessoa (PessoasService.normalizarDoc): letras e
+   * dígitos, sem pontuação, maiúsculas. "123.456.789-00" e "12345678900" são
+   * a mesma pessoa; "AB123456" e "CD123456" (RG com letra) não — só dígitos
+   * fundia os dois (onda DADOS, item 6). CPF continua igual ao que já está
+   * gravado (só dígitos).
+   */
   static normalizarDoc(doc?: string | null): string | null {
-    const limpo = (doc ?? '').replace(/\D/g, '');
-    return limpo.length > 0 ? limpo : null;
+    return PessoasService.normalizarDoc(doc);
   }
 
   /**
-   * A declaração mais recente sobre este titular.
+   * A declaração mais recente sobre este titular, procurada pelo DOCUMENTO e
+   * pelo par (tipo, id) — fica a mais recente das duas.
    *
-   * Busca pelo DOCUMENTO quando há um: `Visitantes` grava uma linha por
-   * visita, e a pessoa que volta na semana seguinte é a mesma pessoa — obrigá-la
-   * a declarar de novo a cada entrada transformaria a caixa em ruído que o
-   * porteiro marca no automático. Sem documento, cai no par (tipo, id).
+   * O documento junta as visitas: `Visitantes` grava uma linha por visita, e a
+   * pessoa que volta na semana seguinte é a mesma — obrigá-la a declarar de
+   * novo a cada entrada transformaria a caixa em ruído. O (tipo, id) cobre a
+   * declaração feita antes do documento existir (cadastro sem documento,
+   * completado depois): só pelo documento ela sumia.
    */
   private async ultima(alvo: AlvoTerceiro) {
     const doc = ConsentimentosTerceirosService.normalizarDoc(alvo.doc);
-
-    const where = doc
-      ? { id_condominio: alvo.idCondominio, doc }
-      : {
-          id_condominio: alvo.idCondominio,
-          tipo_pessoa: alvo.tipoPessoa,
-          id_pessoa: alvo.idPessoa,
-        };
+    const buscas: object[] = [];
+    if (doc) buscas.push({ doc });
+    // O par (tipo, id) só vale para linhas sem documento: com documento diferente é outra pessoa
+    // (ids de Visita, Pessoa e prestadores_servico se misturam) — revisão I2.
+    if (alvo.idPessoa) buscas.push({ tipo_pessoa: alvo.tipoPessoa, id_pessoa: alvo.idPessoa, ...(doc ? { doc: null } : {}) });
+    if (buscas.length === 0) return null;
 
     return this.prisma.consentimentos_Terceiros.findFirst({
-      where,
-      orderBy: { registrado_em: 'desc' },
+      where: { id_condominio: alvo.idCondominio, OR: buscas },
+      orderBy: [{ registrado_em: 'desc' }, { id: 'desc' }],
     });
   }
 

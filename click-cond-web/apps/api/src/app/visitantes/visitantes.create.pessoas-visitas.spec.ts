@@ -28,6 +28,8 @@ describe('VisitantesService.create — caminho novo (Pessoas/Visitas)', () => {
         updateMany: jest.fn(),
       },
       pessoas: {
+        // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+        findMany: jest.fn(async () => []),
         findFirst: jest.fn(async ({ where }: any) => {
           if (where.bloqueado === 1) return null; // ninguém bloqueado nestes testes
           return (

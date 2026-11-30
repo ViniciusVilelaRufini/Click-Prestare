@@ -1117,7 +1117,7 @@
                             }
                             <div>
                               <div class="text-sm font-bold text-slate-900 dark:text-white">{{ ev.detalhes.nome }}</div>
-                              <div class="text-[10px] uppercase text-slate-500 dark:text-slate-400 tracking-wider mt-0.5">{{ ev.detalhes.tipoPessoa === 'morador' ? 'Morador' : ev.detalhes.tipoPessoa === 'funcionario' ? 'Funcionário' : ev.detalhes.tipoPessoa }}</div>
+                              <div class="text-[10px] uppercase text-slate-500 dark:text-slate-400 tracking-wider mt-0.5">{{ rotuloPessoa(ev.detalhes.tipoPessoa) }}</div>
                             </div>
                           </div>
 

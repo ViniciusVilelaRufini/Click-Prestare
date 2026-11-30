@@ -483,6 +483,19 @@ test('identificar_unidade pelo nome do morador (bancada 29/11): vai à API com n
   assert.equal(api3.chamadas.length, 0);
 });
 
+test('R-enum: identificar_unidade pelo nome repassa a fala única (diga) da API, cortada', async () => {
+  const fala = 'Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.';
+  for (const r of [
+    { encontrada: true, rotulo: 'a unidade do morador informado', diga: fala },
+    { encontrada: false, orientacao: 'Peça o bloco e o número do apartamento para avisar o morador.', diga: fala },
+  ]) {
+    const ex = criarExecutor({ api: apiFalsa({ async iaUnidade() { return r; } }), idChamada: 1, log: silencio });
+    assert.equal((await ex('identificar_unidade', { nome_morador: 'Fulano de Tal' })).diga, fala);
+  }
+  const ex = criarExecutor({ api: apiFalsa({ async iaUnidade() { return { encontrada: false, diga: 'x'.repeat(500) }; } }), idChamada: 1, log: silencio });
+  assert.equal((await ex('identificar_unidade', { nome_morador: 'Fulano' })).diga.length, 160);
+});
+
 test('identificar_unidade aceita texto ou nome_morador (schema sem campo obrigatório, descrição cita o nome)', () => {
   const f = FERRAMENTAS.find((x) => x.name === 'identificar_unidade');
   assert.deepEqual(f.inputSchema.required, []);
@@ -556,6 +569,24 @@ test('15 s de silêncio → aviso de despedida → encerra em +8 s com motivo si
   assert.deepEqual(t.terminos, [{ motivo: 'silencio', resultado: 'atendida_ia' }]);
   await t.agente.ocioso();
   assert.equal(t.api.de('iaFim')[0][2].motivo_fim, 'silencio');
+});
+
+test('auditoria 30/11: depois de pedir para soletrar, o silêncio tolera 30 s (a pessoa está soletrando devagar)', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Pode soletrar o seu primeiro nome, letra por letra?', 2000);
+  await t.tempo.avancar(2000 + 20_000);
+  assert.equal(t.motor.textos.length, 1, 'sem aviso aos 20 s depois do pedido de soletrar');
+  await t.tempo.avancar(9_000);
+  assert.equal(t.motor.textos.length, 1, 'ainda sem aviso aos 29 s');
+  await t.tempo.avancar(2_000);
+  assert.match(t.motor.textos.at(-1), /silêncio/);
+  // Depois de outra fala da IA, volta o limite normal.
+  const t2 = await conversando();
+  t2.motor.falarIa('Pode soletrar o seu nome?', 1000);
+  t2.motor.falarUsuario('É, R, I, C, A.');
+  t2.motor.falarIa('Érica, certo?', 1000);
+  await t2.tempo.avancar(1000 + 16_000);
+  assert.match(t2.motor.textos.at(-1), /silêncio/);
 });
 
 test('fala do visitante zera o silêncio e cancela o corte', async () => {
@@ -1048,9 +1079,14 @@ test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalid
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { esperado: 'convite' });
   respostas.push({ esperado: 'documento_invalido' }, { esperado: 'documento_invalido' });
-  for (let i = 0; i < 2; i += 1) {
-    assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini', documento: ' 534 664 885 2 ', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
-  }
+  const dito = { nome_visitante: 'Vinicius Rufini', documento: ' 534 664 885 2 ', documento_tipo: 'cpf' };
+  assert.deepEqual(await ex('esperados_hoje', dito), { esperado: 'documento_invalido' });
+  // 2ª resposta documento_invalido na chamada: a IA desiste do documento (determinístico).
+  assert.deepEqual(await ex('esperados_hoje', dito), {
+    esperado: 'documento_invalido',
+    seguir_sem_documento: true,
+    instrucao: 'Não peça o documento de novo; siga sem documento e avise o morador.',
+  });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { erro: 'limite' });
   assert.deepEqual(api.de('iaEsperado'), [
     ['iaEsperado', 1, 'Vinicius Rufini', undefined],
@@ -1240,6 +1276,14 @@ test('leva 3, R1: avisar_morador chamado logo depois da fala (ou já ok antes) n
   t.motor.falarIa('Avisei o morador, aguardando a resposta.');
   await t.tempo.avancar(5000);
   assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+});
+
+test('R-enum/R-emerg: a fala única do nome do morador e "Enviei um alerta ao síndico" não acionam a cobrança do aviso', async () => {
+  const { afirmaAvisoAoMorador: afirma, prometeAvisoAoMorador: promete } = await import('../src/ia/cobranca-aviso.js');
+  for (const fala of ['Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.', 'Enviei um alerta ao síndico.']) {
+    assert.equal(afirma(fala), false, fala);
+    assert.equal(promete(fala), false, fala);
+  }
 });
 
 test('leva 3, R1: "avisei o síndico" e "vou avisar o morador" não são afirmação de aviso ao morador; chamar_morador ok também conta', async () => {
@@ -1485,4 +1529,133 @@ test('leva 3 r1: visitante calado há mais de 10 s → encerrar passa; acabou de
   await comCadastro(t);
   t.motor.falarUsuario('é para visitar minha tia');
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});
+
+// ------------------------------------------------------------------ R-emerg (30/11): vaga reservada
+
+test('R-emerg: modo emergência — prompt e abertura só de emergência, só alertar_sindico e encerrar, corte em 90 s', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' } });
+  assert.deepEqual(t.motor.opcoes.ferramentas.map((f) => f.nome), ['alertar_sindico', 'encerrar']);
+  assert.match(t.motor.opcoes.sistema, /Todos os atendimentos da portaria virtual estão ocupados agora/);
+  assert.match(t.motor.textos[0], /Se for uma emergência, diga agora/);
+  // Ferramenta fora da lista não roda.
+  assert.deepEqual(await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false }), { erro: 'ferramenta_desconhecida' });
+  assert.equal(t.api.de('iaPedido').length, 0);
+  // A emergência funciona.
+  assert.deepEqual(await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'assalto', urgente: true }), { ok: true });
+  // O visitante segue falando (sem o corte por silêncio): o teto da vaga reservada é 90 s.
+  for (let i = 0; i < 8; i += 1) {
+    t.motor.falarUsuario('Socorro, um assalto!');
+    await t.tempo.avancar(11_000);
+  }
+  t.motor.falarUsuario('Socorro!');
+  await t.tempo.avancar(1_000);
+  assert.equal(t.terminos.length, 0);
+  await t.tempo.avancar(2_000);
+  assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+});
+
+test('R-emerg: modo emergência não cobra o aviso ao morador ao encerrar', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' } });
+  t.motor.falarUsuario('Não é emergência, obrigado.');
+  t.motor.falarIa('Use o aplicativo do morador ou o PIN do convite. Até logo.', 500);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Sem emergência.', classificacao: 'normal' }), { ok: true });
+});
+
+test('esperados_hoje: contador de documento_invalido é por chamada (executor), só a partir da 2ª', async () => {
+  const api = apiFalsa({ async iaEsperado() { return { esperado: 'documento_invalido' }; } });
+  const a = criarExecutor({ api, idChamada: 1, log: silencio });
+  const b = criarExecutor({ api, idChamada: 2, log: silencio });
+  const dito = { nome_visitante: 'Ana Souza', documento: '11122233344', documento_tipo: 'cpf' };
+  assert.equal((await a('esperados_hoje', dito)).seguir_sem_documento, undefined);
+  assert.equal((await b('esperados_hoje', dito)).seguir_sem_documento, undefined);
+  assert.equal((await a('esperados_hoje', dito)).seguir_sem_documento, true);
+  assert.equal((await b('esperados_hoje', dito)).seguir_sem_documento, true);
+});
+
+test('avisar_morador: motivo "visitante estrangeiro" força consentimento_rosto=false (sem acento/caixa)', async () => {
+  const api = apiFalsa({ async iaPedido(id, p) { api.chamadas.push(['iaPedido', id, p]); return { ok: true, estado: 'pendente' }; } });
+  for (const motivo of ['visitante estrangeiro', 'Visitante Estrangeiro', 'VISITANTE ESTRANGEIRO.', 'visitante estrangeiro ']) {
+    const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+    await ex('avisar_morador', { nome: 'John Smith', motivo, tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  }
+  const ex2 = criarExecutor({ api, idChamada: 2, log: silencio });
+  await ex2('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  const pedidos = api.de('iaPedido').map((c) => c[2]);
+  for (const p of pedidos.slice(0, 4)) { assert.equal(p.consentimento_rosto, false); assert.equal('maior_idade' in p, false); }
+  assert.equal(pedidos[4].consentimento_rosto, true);
+});
+
+// ------------------------------------------------------------------ visitante estrangeiro (trava no código)
+const INSTRUCAO_ESTRANGEIRO = 'Visitante estrangeiro';
+const falarEstrangeiro = (t) => {
+  t.motor.falarUsuario('and good evening i am here to visit');
+  t.motor.falarUsuario('my friend in block a apartment one oh six');
+};
+
+test('estrangeiro: ao detectar, injeta UMA instrução de sistema imperativa', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  t.motor.falarUsuario('my name is john miller');
+  await t.tempo.avancar(100);
+  const n = sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length;
+  assert.equal(n, 1);
+  const txt = sistemas(t).find((x) => x.includes(INSTRUCAO_ESTRANGEIRO));
+  assert.match(txt, /avisar_morador/);
+  assert.match(txt, /sem pedir consentimento/i);
+});
+
+test('estrangeiro: português não dispara instrução', async () => {
+  const t = await conversando();
+  t.motor.falarUsuario('boa noite vim visitar meu amigo');
+  t.motor.falarUsuario('bloco a cento e seis');
+  await t.tempo.avancar(100);
+  assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 0);
+});
+
+test('estrangeiro: tirar_foto e esperados_hoje devolvem erro instrutivo e não chamam a API', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  const r = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r.erro, 'visitante_estrangeiro');
+  assert.match(r.orientacao, /avisar_morador/);
+  const r2 = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'John' });
+  assert.equal(r2.erro, 'visitante_estrangeiro');
+});
+
+test('estrangeiro: avisar_morador sai com motivo visitante estrangeiro e consentimento_rosto falso mesmo se o modelo mandar outro', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'John Miller', motivo: 'visita ao amigo', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  assert.deepEqual(t.api.de('iaPedido'), [['iaPedido', 42, { nome: 'John Miller', motivo: 'visitante estrangeiro', tipo: 'visita', consentimento_rosto: false }]]);
+});
+
+test('estrangeiro: encerrar com a unidade identificada e sem aviso avisa o morador antes (sem rosto) e encerra', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco A 106' });
+  falarEstrangeiro(t);
+  t.motor.falarUsuario('my name is john miller');
+  await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' });
+  assert.deepEqual(t.api.de('iaPedido'), [['iaPedido', 42, { nome: 'john miller', motivo: 'visitante estrangeiro', tipo: 'visita', consentimento_rosto: false }]]);
+});
+
+test('estrangeiro: fim por silêncio com a marca e sem aviso também avisa; sem unidade só encerra', async () => {
+  const a = await conversando();
+  await a.motor.chamarFerramenta('identificar_unidade', { texto: 'bloco A 106' });
+  falarEstrangeiro(a);
+  await a.agente.encerrar('silencio');
+  assert.equal(a.api.de('iaPedido').length, 1);
+  assert.equal(a.api.de('iaPedido')[0][2].motivo, 'visitante estrangeiro');
+  const b = await conversando({ api: apiFalsa({ async iaContexto() { return { ...CONTEXTO, tipo: 'facial_visitante', unidade: null }; } }) });
+  falarEstrangeiro(b);
+  await b.agente.encerrar('silencio');
+  assert.equal(b.api.de('iaPedido').length, 0);
+});
+
+test('estrangeiro: com avisar_morador já feito, o fim não avisa de novo', async () => {
+  const t = await conversando();
+  falarEstrangeiro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'John', motivo: 'visitante estrangeiro', tipo: 'visita', consentimento_rosto: false });
+  await t.agente.encerrar('silencio');
+  assert.equal(t.api.de('iaPedido').length, 1);
 });

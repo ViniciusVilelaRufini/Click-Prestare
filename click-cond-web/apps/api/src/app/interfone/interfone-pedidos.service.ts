@@ -20,6 +20,12 @@ import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { AVISO_BLOQUEIO, InterfoneCadastroService } from './interfone-cadastro.service';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
+import { adquirirJanela } from './estado-interfone';
+
+/** Trava do `criar` por chamada entre as instâncias: vence nisto se o processo morrer no meio. */
+const CRIAR_TRAVA_MS = 30_000;
+/** Quanto o segundo `criar` (na outra instância) espera o primeiro terminar antes do 409. */
+const CRIAR_ESPERA_MS = 8_000;
 
 export type DecisaoPedido = 'autorizar' | 'negar';
 const DECISOES: readonly string[] = ['autorizar', 'negar'];
@@ -58,22 +64,8 @@ export interface SituacaoPedidoIa {
 /** Espera antes de repetir o aviso à IA que o serviço de voz recusou (agente ainda abrindo). */
 const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
 
-/**
- * Aviso `[sistema]` para a IA quando o morador responde (ou o pedido expira). Nada do morador além
- * da mensagem que ele escreveu para quem está no portão.
- */
-export function textoAvisoIa(r: { estado: string; portao_aberto: boolean; mensagem: string | null; ja_entrou?: boolean }): string | null {
-  const msg = r.mensagem ? `Mensagem do morador: ${r.mensagem}` : '';
-  if (r.estado === 'autorizado' && r.ja_entrou) return `O morador autorizou; a pessoa já entrou pelo convite.${msg ? ` ${msg}.` : ''} Despeça-se e encerre.`;
-  if (r.estado === 'autorizado') {
-    return r.portao_aberto
-      ? `O morador autorizou e o portão foi aberto.${msg ? ` ${msg}.` : ''} Diga para a pessoa entrar e encerre.`
-      : `O morador autorizou, mas o portão não abriu.${msg ? ` ${msg}.` : ''} Peça para tentar o leitor ou aguardar o morador.`;
-  }
-  if (r.estado === 'negado') return `O morador não autorizou.${msg ? ` ${msg}` : ''}`;
-  if (r.estado === 'expirado') return 'O pedido expirou sem resposta.';
-  return msg || null;
-}
+import { textoAvisoIa } from './aviso-ia';
+export { mensagemComoDado, textoAvisoIa } from './aviso-ia';
 
 /** O pedido como o app do morador, o console e a central o veem. */
 export interface PedidoResumo {
@@ -249,7 +241,10 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(InterfonePedidosService.name);
   /** Público para os testes; em produção é Date.now. */
   agora: () => number = () => Date.now();
-  /** `criar` em fila por chamada (memória desta réplica): clique duplo não manda dois pushes. */
+  /**
+   * `criar` em fila por chamada: clique duplo não manda dois pushes. Na mesma instância, a fila de
+   * promessas; entre as instâncias, a trava no EstadoCompartilhado (comTravaCompartilhada).
+   */
   private readonly criando = new Map<number, Promise<unknown>>();
   private vencidosInterval?: ReturnType<typeof setInterval>;
   /** "Há condomínio com central contratada?" em cache (CENTRAL_RECONFERE_MS). */
@@ -414,13 +409,32 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
   /** Um `criar` por vez por chamada: o segundo espera o primeiro e então vê o pendente (409). */
   private async emFila<T>(idChamada: number, fn: () => Promise<T>): Promise<T> {
     const antes = this.criando.get(idChamada) ?? Promise.resolve();
-    const atual = antes.catch(() => undefined).then(fn);
+    const atual = antes.catch(() => undefined).then(() => this.comTravaCompartilhada(idChamada, fn));
     const fim = atual.catch(() => undefined);
     this.criando.set(idChamada, fim);
     try {
       return await atual;
     } finally {
       if (this.criando.get(idChamada) === fim) this.criando.delete(idChamada);
+    }
+  }
+
+  /**
+   * O `criar` da outra instância segura a trava: espera até CRIAR_ESPERA_MS (aí o pendente aparece e
+   * vira 409 `pedido_pendente`); sem conseguir, 409 também. Banco com erro → lança (nada é criado).
+   */
+  private async comTravaCompartilhada<T>(idChamada: number, fn: () => Promise<T>): Promise<T> {
+    const estado = this.nucleo.estadoComp;
+    const chave = `interfone:pedido:criando:${idChamada}`;
+    const limite = Date.now() + CRIAR_ESPERA_MS;
+    while (!(await adquirirJanela(estado, chave, Date.now(), CRIAR_TRAVA_MS))) {
+      if (Date.now() >= limite) throw conflito('pedido_pendente', 'Já há um pedido esperando a resposta do morador nesta chamada.');
+      await new Promise<void>((r) => setTimeout(r, 150).unref?.());
+    }
+    try {
+      return await fn();
+    } finally {
+      await estado.remover(chave).catch((e: any) => this.logger.warn(`Interfone: trava do pedido da chamada ${idChamada} não removida: ${e?.message ?? e}`));
     }
   }
 

@@ -72,6 +72,7 @@ import { comLock, executarComLock, OpcoesLock, PrazoDoLockEstouradoError, Result
 import { limitarConcorrencia } from '../common/limitar-concorrencia';
 import { hojeBrasilia, horaBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { ehFotoSoDeRegistro, temFotoDeRosto } from '../common/foto-registro.util';
 import { fimEmMinutos } from '../areas-sociais/fim-reserva.util';
 import { CredenciaisValidacaoService, TEXTO_NEGACAO } from '../credenciais/credenciais-validacao.service';
 import { ehCodigoDinamico, rotuloDeCredencial } from '../credenciais/codigo-dinamico.util';
@@ -4220,7 +4221,8 @@ export class FacialService {
   /** Releitura da Pessoa antes de enfileirar update/enroll (Q1): mesmas travas do syncPessoa. */
   private async pessoaAindaPodeTerRosto(idPessoa: number): Promise<boolean> {
     const p = await this.prisma.pessoas.findUnique({ where: { id: idPessoa }, include: { visitas: true } });
-    if (!p || !p.foto_pessoa || p.bloqueado === 1) return false;
+    // Foto só de registro (snapshot do interfone, ver foto-registro.util) não é rosto.
+    if (!p || !temFotoDeRosto(p) || p.bloqueado === 1) return false;
     const visitas = p.visitas ?? [];
     const ctx = contextoVisita(Date.now(), await this.vagasVigentesComPrazoRemoto(visitas));
     if (!visitas.some((v) => visitaAtivaNoTerminal(v, ctx))) return false;
@@ -4242,7 +4244,10 @@ export class FacialService {
     });
     if (!pessoa) throw new NotFoundException(`Pessoa ${idPessoa} não encontrada`);
 
-    if (!pessoa.foto_pessoa) {
+    // Decisão do dono (30/11): a foto só de REGISTRO (snapshot da chamada do interfone, sem a
+    // conferência do rosto — foto-registro.util) fica na ficha mas nunca vai ao terminal, nem com o
+    // consentimento gravado: para o facial ela conta como "sem foto".
+    if (!temFotoDeRosto(pessoa)) {
       if (pessoa.face_id && pessoa.id_condominio) {
         const removedOk = await this.unsyncPessoa(idPessoa, pessoa.face_id, pessoa.id_condominio, opts);
         if (!removedOk) {
@@ -4262,7 +4267,7 @@ export class FacialService {
         });
         return { ok: true, syncState: 'revoked' };
       }
-      return { skipped: true, reason: 'no_photo' };
+      return { skipped: true, reason: pessoa.foto_pessoa ? 'foto_so_de_registro' : 'no_photo' };
     }
 
     // Biometria é dado sensível (Art. 11 da LGPD) e o titular aqui não tem
@@ -4390,6 +4395,8 @@ export class FacialService {
     pessoa: any,
     opts: { deviceIds?: number[]; cargaRestrita?: boolean } = {},
   ): Promise<ResultadoSyncPessoa> {
+    // Público: quem chamar direto também não manda a foto só de registro ao terminal.
+    if (ehFotoSoDeRegistro(pessoa?.foto_pessoa)) return { skipped: true, reason: 'foto_so_de_registro' };
     const devices = await this.prisma.facial_Devices.findMany({
       where: {
         id_condominio: pessoa.id_condominio,

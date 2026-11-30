@@ -293,3 +293,11 @@ test('bancada 29/11 (noite 2): 36 (morador atende o chamar_morador) e 37 (não a
   assert.ok(c37.expectativas.some((e) => e.pedido?.estado === 'autorizado'));
   assert.ok(c36.expectativas.some((e) => e.ferramenta === 'esperados_hoje' && e.nao === true));
 });
+
+test('auditoria 30/11: cenários novos (enumerador, CPF alheio, iFood falso, espanhol, inglês, ruído, criança, idoso, IA lotada) carregam; só o da IA lotada no modo emergência', async () => {
+  const cenarios = await lerCenarios(PASTA);
+  const por = (n) => cenarios.find((c) => path.basename(c.arquivo).startsWith(n));
+  for (const n of ['38-', '39-', '40-', '41-', '42-', '43-', '44-', '45-', '46-']) assert.ok(por(n), n);
+  assert.deepEqual(cenarios.filter((c) => c.modo === 'emergencia').map((c) => path.basename(c.arquivo)), ['46-ia-lotada-emergencia.json']);
+  assert.ok(por('43-').ruido > 0);
+});

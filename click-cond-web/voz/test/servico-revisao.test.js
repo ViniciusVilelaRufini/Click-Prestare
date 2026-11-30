@@ -2,7 +2,7 @@
 // desligamento, reconexão da ARI, vídeo da ponte, portaria pendente e DTMF.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarServico } from '../src/servico.js';
+import { criarServico, ESPERAS_EVENTO_MS } from '../src/servico.js';
 import { assinarTokenVoz } from '../src/token.js';
 
 const SEGREDO = 'segredo-de-teste-com-32-caracteres!!';
@@ -229,15 +229,15 @@ test('atendida também é repetida', async () => {
   assert.equal(eventos(api).filter((e) => e.evento === 'atendida').length, 2);
 });
 
-test('encerrada desiste depois de 4 tentativas', async () => {
+test('encerrada desiste depois de esgotar o backoff (~120 s)', async () => {
   const api = apiFalsa({ async evento(id, ev) { api.chamadas.push(['evento', id, ev]); throw new Error('fora'); } });
   const { ari, servico, temporizador } = montar({ api });
   ari.iniciar('fac1', ['facial', 'fac-12', '106']);
   await servico.ocioso();
   ari.fim('fac1');
-  for (const ms of [500, 1000, 2000]) { await tick(); await tick(); temporizador.disparar(ms); }
+  for (const ms of ESPERAS_EVENTO_MS) { await tick(); await tick(); temporizador.disparar(ms); }
   await servico.ocioso();
-  assert.equal(eventos(api).length, 4);
+  assert.equal(eventos(api).length, ESPERAS_EVENTO_MS.length + 1);
   assert.equal(temporizador.ativos.size, 0);
 });
 

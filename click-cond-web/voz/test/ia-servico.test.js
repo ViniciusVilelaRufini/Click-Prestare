@@ -136,14 +136,15 @@ function apiFalsa(over = {}) {
   return api;
 }
 
-function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} } = {}) {
+function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {}, escuta = null } = {}) {
   const tempo = tempoFalso();
   const ari = ariFalso();
   const log = logFalso();
   const motores = [];
   const midias = [];
   let n = 0;
-  const criarAgenteIa = ({ registrarCanal }) => criarAgente({
+  const modos = [];
+  const criarAgenteIa = ({ registrarCanal, modo }) => (modos.push(modo ?? 'normal'), criarAgente({
     ari,
     api,
     motorPara: () => { const m = criarMotorFalso(roteiro); motores.push(m); return m; },
@@ -151,10 +152,10 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
     temporizador: tempo.temporizador,
     relogio: tempo.relogio,
     log,
-    config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM' },
+    config: { modelo: 'amazon.nova-2-5-sonic', voz: 'carolina', sensibilidade: 'MEDIUM', modo },
     registrarCanal,
     uuid: () => `u${++n}`,
-  });
+  }));
   const servico = criarServico({
     ari,
     api,
@@ -163,6 +164,7 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
     temporizador: tempo.temporizador,
     log,
     ia: { ativa, maxSessoes, criarAgente: criarAgenteIa },
+    escuta,
   });
   // Sessões abertas: motor, mídia e agentes ativos no serviço.
   const sessoesAbertas = () =>
@@ -170,7 +172,7 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {} 
     + midias.filter((m) => !m.fechada).length
     + servico.ativasIa();
   const token = (claims) => assinarTokenVoz({ nome: 'X', ...claims }, SEGREDO, Math.floor(tempo.relogio() / 1000));
-  return { tempo, ari, api, log, motores, midias, servico, sessoesAbertas, token };
+  return { tempo, ari, api, log, motores, midias, servico, sessoesAbertas, token, modos };
 }
 
 /** Facial disca, o toque esgota, a API manda para a IA e o facial entra na ponte (600 ms depois do answer). */
@@ -380,7 +382,15 @@ test('chamar morador → morador entra → IA sai da ponte, facial e morador seg
   assert.equal(t.sessoesAbertas(), 0, 'a IA saiu');
   assert.ok(!t.ari.desligados().includes('fac1'), 'facial segue');
   assert.ok(!t.ari.desligados().includes('app1'), 'morador segue');
-  assert.equal(t.ari.de('destruirPonte').length, 0);
+  // Troca de ponte: facial e morador vão para uma ponte nova de 2 (keyframe do vídeo) e a antiga é destruída.
+  assert.deepEqual(t.ari.de('criarPonte'), [['criarPonte', 'p1'], ['criarPonte', 'p2']]);
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'p2', ['fac1', 'app1']]);
+  assert.deepEqual(t.ari.de('definirVideo').at(-1), ['definirVideo', 'p2', 'fac1']);
+  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
+  const iSaida = t.ari.ops.findIndex((o) => o[0] === 'removerDaPonte');
+  const iNova = t.ari.ops.findIndex((o) => o[0] === 'criarPonte' && o[1] === 'p2');
+  assert.ok(iNova > iSaida, 'a ponte nova só depois de a IA e o canal mudo saírem');
+  assert.ok(t.log.linhas.some(([, m]) => m.includes('[chamada 77] morador da IA movido para ponte nova')));
   assert.equal(encerradas(t.api).length, 0, 'a conversa continua');
 
   await t.tempo.avancar(30_000);
@@ -390,8 +400,59 @@ test('chamar morador → morador entra → IA sai da ponte, facial e morador seg
   await t.servico.ocioso();
   assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
   assert.ok(t.ari.desligados().includes('fac1'));
-  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
+  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1'], ['destruirPonte', 'p2']]);
   assert.equal(t.servico.ativas(), 0);
+});
+
+test('IA chamou o morador e ele atende: a escuta do facial só inicia depois de a IA sair da ponte, e para ao fim', async () => {
+  const iniciadas = [];
+  const paradas = [];
+  const escuta = {
+    ativa: true,
+    max: 5,
+    criarEscuta: () => ({
+      async iniciar(o) { iniciadas.push([o, t.ari.de('removerDaPonte').length, t.ari.de('destruirPonte').length]); return { ok: true }; },
+      async parar(m) { paradas.push(m); },
+      ativa: () => true,
+    }),
+  };
+  const t = montar({ escuta });
+  await ateIa(t);
+  const m = t.motores[0];
+  await m.chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  assert.deepEqual(iniciadas, [], 'a IA ainda está na ponte: a escuta espera');
+  m.falarIa('Está aqui o Carlos, entregador. Até logo!', 2000);
+  await t.tempo.avancar(4000);
+  await assentar();
+  assert.equal(t.ari.de('removerDaPonte').length, 1, 'a IA saiu');
+  assert.deepEqual(iniciadas, [[{ idChamada: 77, canalOrigem: 'fac1' }, 1, 1]], 'escuta iniciou depois da saída da IA e da troca de ponte (a antiga já destruída)');
+  t.ari.fim('app1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.deepEqual(paradas, ['chamada']);
+});
+
+test('morador atende e a chamada acaba antes de a IA sair: a escuta nem inicia', async () => {
+  const iniciadas = [];
+  const escuta = {
+    ativa: true,
+    max: 5,
+    criarEscuta: () => ({ async iniciar(o) { iniciadas.push(o); return { ok: true }; }, async parar() {}, ativa: () => true }),
+  };
+  const t = montar({ escuta });
+  await ateIa(t);
+  await t.motores[0].chamarFerramenta('chamar_morador', {});
+  await assentar();
+  t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
+  await assentar();
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  await t.tempo.avancar(10_000);
+  assert.deepEqual(iniciadas, []);
 });
 
 test('morador chamado não atende: aviso à IA e evento ia_toque_esgotado; depois disso não entra', async () => {
@@ -787,4 +848,50 @@ test('morador aceito mas o ponte_adicionar não acontece: IA e canal mudo caem n
   assert.ok(!t.ari.desligados().some((c) => c.startsWith('prestare-ia-')));
   await t.tempo.avancar(2000);
   assert.equal(t.ari.desligados().filter((c) => c.startsWith('prestare-ia-')).length, 2);
+});
+
+// ------------------------------------------------------------------ R-emerg (30/11)
+
+test('R-emerg: com 2 sessões, a 2ª chamada não pega a vaga reservada — porteiro online: vai para a portaria', async () => {
+  const api = apiFalsa();
+  const original = api.evento;
+  api.evento = async (id, ev) => (ev.evento === 'ia_lotada' ? (await original(id, ev), { proximo: 'portaria' }) : original(id, ev));
+  const t = montar({ api, maxSessoes: 2 });
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '106']);
+  await assentar();
+  t.ari.iniciar('fac2', ['facial', 'fac-13', '107']);
+  await assentar();
+  await t.tempo.avancar(30_000);
+  await assentar();
+  assert.equal(t.motores.length, 1, 'só a primeira abre motor');
+  assert.ok(t.api.eventos().some((e) => e.evento === 'ia_lotada'));
+  assert.ok(t.log.linhas.some(([, l]) => l.includes('[ia] recusada: reservada')));
+  assert.equal(encerradas(t.api).length, 0, 'a 2ª segue tocando na portaria');
+  // O toque da portaria esgota: encerra sem voltar a perguntar pela IA.
+  await t.tempo.avancar(45_000);
+  await assentar();
+  assert.equal(t.api.eventos().filter((e) => e.evento === 'portaria_esgotada').length, 0);
+  const enc = t.api.chamadas.filter((c) => c[0] === 'evento' && c[2].evento === 'encerrada');
+  assert.deepEqual(enc.filter((c) => c[1] === 78).map((c) => c[2].resultado), ['nao_atendida']);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+});
+
+test('R-emerg: sem porteiro online, a vaga reservada atende no modo emergência', async () => {
+  const t = montar({ maxSessoes: 2 });
+  t.ari.iniciar('fac1', ['facial', 'fac-12', '106']);
+  await assentar();
+  t.ari.iniciar('fac2', ['facial', 'fac-13', '107']);
+  await assentar();
+  await t.tempo.avancar(30_000);
+  await assentar();
+  await t.tempo.avancar(1000);
+  assert.deepEqual(t.modos, ['normal', 'emergencia']);
+  assert.equal(t.motores.length, 2);
+  assert.match(t.motores[1].opcoes.sistema, /Todos os atendimentos da portaria virtual estão ocupados agora/);
+  t.ari.fim('fac1');
+  t.ari.fim('fac2');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
 });

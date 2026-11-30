@@ -48,8 +48,9 @@ export class InterfoneAppController {
   @SkipAudit()
   @Post('chamadas/:id/atender')
   @HttpCode(200)
-  atender(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
-    return this.acoes.atender(id, this.quem(user));
+  atender(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload, @Body() body?: { interfone_versao?: unknown }) {
+    // R-versao: o app novo manda a versão do interfone do aparelho (a escuta só liga a partir da 4).
+    return this.acoes.atender(id, this.quem(user), body?.interfone_versao);
   }
 
   @SkipAudit()

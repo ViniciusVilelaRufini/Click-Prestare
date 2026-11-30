@@ -29,7 +29,7 @@ export function limiteCota(nomeEnv: string, padrao: number): number {
 }
 
 /** Data (AAAA-MM-DD) e milissegundos até o fim do dia, ambos no fuso -03:00. */
-function diaAtual(agora = Date.now()) {
+export function diaAtual(agora = Date.now()) {
   const local = agora - FUSO_MS;
   const data = new Date(local).toISOString().slice(0, 10);
   const fimDoDia = Math.floor(local / DIA_MS) * DIA_MS + DIA_MS + FUSO_MS;

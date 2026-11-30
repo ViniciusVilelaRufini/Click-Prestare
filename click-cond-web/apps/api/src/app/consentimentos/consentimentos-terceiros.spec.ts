@@ -22,10 +22,13 @@ describe('ConsentimentosTerceirosService', () => {
       isConnected: true,
       consentimentos_Terceiros: {
         findFirst: jest.fn(async ({ where }: any) => {
+          const casaUm = (r: any, w: any) => {
+            return Object.keys(w).every((k) => r[k] === w[k]);
+          };
           const casa = (r: any) => {
             if (r.id_condominio !== where.id_condominio) return false;
-            if (where.doc !== undefined) return r.doc === where.doc;
-            return r.tipo_pessoa === where.tipo_pessoa && r.id_pessoa === where.id_pessoa;
+            if (where.OR) return where.OR.some((w: any) => casaUm(r, w));
+            return casaUm(r, where);
           };
           return (
             registros
@@ -152,6 +155,46 @@ describe('ConsentimentosTerceirosService', () => {
       expect(registros).toHaveLength(2);
       expect(prisma.consentimentos_Terceiros.update).toBeUndefined();
       expect(await svc.autorizouBiometria(alvo())).toBe(false);
+    });
+  });
+
+  /**
+   * Onda DADOS item 6: a declaração é procurada pelo documento E pelo (tipo, id) — fica a mais
+   * recente das duas. Antes, com documento, só o documento contava: a declaração gravada pelo id
+   * (cadastro sem documento) sumia quando o documento era preenchido depois.
+   */
+  describe('documento E id', () => {
+    it('declaração gravada pelo id (sem documento) continua valendo depois que o documento é informado', async () => {
+      const { svc } = build([linha({ doc: null })]);
+      expect(await svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(true);
+    });
+
+    it('revisão I2: linha do mesmo (tipo, id) com documento DIFERENTE não vale para o alvo; com doc nulo ou igual vale', async () => {
+      const outra = build([linha({ id_pessoa: 10, doc: '99999999999' })]);
+      expect(await outra.svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(false);
+      const nula = build([linha({ id_pessoa: 10, doc: null })]);
+      expect(await nula.svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(true);
+      const igual = build([linha({ id_pessoa: 77, doc: '52998224725' })]);
+      expect(await igual.svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(true);
+      // alvo sem documento: só o par (tipo, id)
+      const semDoc = build([linha({ id_pessoa: 10, doc: '99999999999' })]);
+      expect(await semDoc.svc.autorizouBiometria(alvo({ doc: null }))).toBe(true);
+    });
+
+    it('fica a mais recente das duas buscas (revogação pelo documento vence aceite antigo pelo id)', async () => {
+      const antiga = new Date(Date.now() - 86400000);
+      const { svc } = build([
+        linha({ doc: null, registrado_em: antiga }),
+        linha({ id_pessoa: 99, doc: '12345678900', aceito: 0, registrado_em: new Date() }),
+      ]);
+      expect(await svc.autorizouBiometria(alvo())).toBe(false);
+    });
+
+    it('normalização única (a mesma da Pessoa): RGs que só diferem nas letras não se confundem', async () => {
+      expect(ConsentimentosTerceirosService.normalizarDoc('AB.123.456')).toBe('AB123456');
+      expect(ConsentimentosTerceirosService.normalizarDoc('123.456.789-00')).toBe('12345678900');
+      const { svc } = build([linha({ id_pessoa: 50, doc: 'AB123456' })]);
+      expect(await svc.autorizouBiometria(alvo({ idPessoa: 51, doc: 'CD123456' }))).toBe(false);
     });
   });
 });

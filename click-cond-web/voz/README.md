@@ -38,9 +38,27 @@ bloqueia; ele só protege o SIP direto (5060). No WSS a proteção é o token de
 
 Quem atende pode chegar antes da chamada existir no serviço (o INVITE da origem
 ainda juntando ICE, ou a API ainda respondendo ao facial): o canal espera até
-10 s pelo id antes de ser desligado. No SIGTERM, cada chamada ativa vira
-`encerrada falha` na API (teto de 3 s); ao reconectar a ARI, as chamadas cujos
-canais sumiram também.
+10 s pelo id antes de ser desligado. No SIGTERM (deploy, `systemctl restart`) o
+serviço **drena**: recusa chamadas novas (o facial ouve `servico-indisponivel`)
+e espera as em curso terminarem até `VOZ_DRENAR_MAX_S` (padrão 180 s;
+`TimeoutStopSec=210` no systemd); o que sobrar vira `encerrada falha` na API
+(teto de 3 s). Erro não tratado (exceção ou promessa rejeitada) encerra as
+chamadas pelo mesmo caminho de falha e sai com 1 (o systemd reinicia). Ao
+reconectar a ARI, as chamadas cujos canais sumiram também viram falha.
+
+Eventos `atendida`/`encerrada` à API são repetidos com backoff por até ~120 s
+(o EB trocando de instância não perde o fim da chamada); o `novaChamada` tem uma
+2ª tentativa dentro do toque quando o pedido certamente não chegou à API (erro
+de conexão, 502/503).
+
+`GET /controle/saude` (sem token) responde `{ ok, ari, drenando, ia: { ativa,
+max }, escuta: { ativa, max } }`; o `instalar.sh` confere `ia`/`escuta` com o
+SSM no fim do deploy (`deploy/conferir-saude.mjs`). A cada minuto o serviço
+manda à API um batimento (`POST /interno/interfone/voz/batimento`: chamadas
+ativas, sessões de IA, escutas, ARI, IA lotada, escutas com erro, dias do
+certificado) que vira métrica EMF em `Prestare/Interfone`; alarmes em
+`deploy/alarmes-voz.sh` e reconstrução da EC2 em
+`docs/operacao/runbook-voz-reconstrucao.md`.
 
 App e console nunca ficam registrados: pedem um token à API e discam
 `sip:entrar@voz.prestarecondominios.com.br`. Quem liga (console/app) entra com
@@ -87,8 +105,9 @@ O hook de renovação do certbot fica em
 `/etc/letsencrypt/renewal-hooks/deploy/prestare.sh` e é **reescrito pelo
 instalar.sh a cada deploy** (`deploy/hook-renovacao.sh`). Ele copia o
 certificado para `/etc/asterisk/keys/voz.{crt,key}` (reserva) e
-`/etc/prestare-voz/tls/` (nginx e serviço), faz `systemctl reload nginx` e
-`reload asterisk`, e reinicia `prestare-voz` e `coturn`. O site padrão do nginx
+`/etc/prestare-voz/tls/` (nginx e serviço), faz `systemctl reload nginx`,
+`reload asterisk` e `reload prestare-voz` (SIGHUP: relê o TLS sem derrubar
+chamadas) e reinicia o `coturn` (derruba só os relays TURN abertos). O site padrão do nginx
 é removido porque ocuparia a porta 80 da renovação `--standalone`.
 
 ## Implantar
@@ -100,9 +119,10 @@ Automático: push na `main` mexendo em `click-cond-web/voz/**` dispara
 
 O `instalar.sh <sha>` (root, na EC2) lê os segredos do SSM, instala a release em
 `/opt/prestare-voz/releases/<sha>` (link `atual`), preenche as configurações,
-reinicia o Asterisk **só se a configuração mudou** (derruba chamadas em curso) e
-sempre reinicia o `prestare-voz` (chamadas em curso perdem o controle e são
-derrubadas como órfãs ao subir).
+reinicia o Asterisk **só se a configuração mudou** (antes drena o `prestare-voz`;
+o reinício do Asterisk ainda derruba o que sobrou) e sempre reinicia o
+`prestare-voz`, que drena antes de sair (até ~3 min). Erro do SSM que não seja
+`ParameterNotFound` falha o deploy.
 
 ## Testar
 

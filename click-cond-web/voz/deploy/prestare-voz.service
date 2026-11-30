@@ -14,9 +14,13 @@ EnvironmentFile=/etc/prestare-voz.env
 Environment=NODE_ENV=production
 WorkingDirectory=/opt/prestare-voz/atual
 ExecStart=__NODE__ src/index.js
+# Reload = relê o certificado TLS do controle sem derrubar chamadas (hook do certbot).
 ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=3
+# Stop/restart: o SIGTERM drena (recusa chamadas novas e espera as em curso até VOZ_DRENAR_MAX_S,
+# padrão 180 s). Este prazo precisa ser maior, senão o systemd mata no meio (SIGKILL).
+TimeoutStopSec=210
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes

@@ -156,7 +156,7 @@ describe('VisitantesService.detalhes — histórico pelo espaço de id certo (Ta
     const res: any = await svc.detalhes(900, payload);
     expect(res.timeline).toHaveLength(1);
     expect(res.timeline[0]).toEqual(
-      expect.objectContaining({ evento: 'entrada', metodo: 'pin', metodoLabel: 'PIN / Manual', timestamp: T('10:52:00').toISOString() }),
+      expect.objectContaining({ evento: 'entrada', metodo: 'portaria_virtual', metodoLabel: 'Portaria virtual', timestamp: T('10:52:00').toISOString() }),
     );
     expect(res.stats.totalEntradas).toBe(1);
   });
@@ -180,7 +180,7 @@ describe('VisitantesService.detalhes — histórico pelo espaço de id certo (Ta
     const { svc } = build(visitas, eventos);
     const res: any = await svc.detalhes(900, payload);
     expect(res.timeline).toHaveLength(1);
-    expect(res.timeline[0]).toEqual(expect.objectContaining({ evento: 'entrada', metodo: 'pin', metodoLabel: 'PIN / Manual' }));
+    expect(res.timeline[0]).toEqual(expect.objectContaining({ evento: 'entrada', metodo: 'portaria_virtual', metodoLabel: 'Portaria virtual' }));
   });
 
   it('passagem seguinte no facial depois da saída continua aparecendo (não é a mesma passagem)', async () => {
@@ -195,7 +195,7 @@ describe('VisitantesService.detalhes — histórico pelo espaço de id certo (Ta
     expect(res.timeline.map((t: any) => [t.evento, t.metodo])).toEqual([
       ['entrada', 'facial'],
       ['saida', 'facial'],
-      ['entrada', 'pin'],
+      ['entrada', 'portaria_virtual'],
     ]);
   });
 
@@ -219,6 +219,6 @@ describe('VisitantesService.detalhes — histórico pelo espaço de id certo (Ta
     await svc.detalhes(900, payload);
     const where = prisma.acessos_Facial.findMany.mock.calls[0][0].where;
     expect(where.id_condominio).toBe(1);
-    expect(where.tipo_pessoa).toEqual({ in: ['visitante', 'prestador'] });
+    expect(where.tipo_pessoa).toEqual({ in: ['visitante', 'prestador', 'entregador'] });
   });
 });

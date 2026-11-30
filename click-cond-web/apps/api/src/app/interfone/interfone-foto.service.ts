@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { executarComLock } from '../common/lock-distribuido';
+import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { temCapacidade } from '../facial/fabricantes';
 import type { CapturadorFotoInterfone } from './interfone.service';
@@ -9,6 +10,12 @@ import { DetectorRekognition, PASTA_FOTO_ROSTO, conferirFoto, ehFotoDeRosto } fr
 import type { DetectorRostos, MotivoRosto } from './foto-rosto';
 import { CACA_LEMBRADA_MS, CacadorDeRosto } from './cacador-rosto';
 import type { ResultadoTentativa, StatusRosto } from './cacador-rosto';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { adquirirJanela, contarComIntervalo } from './estado-interfone';
+
+/** Trava "foto do rosto em curso" entre as instâncias (snapshot + Rekognition levam até ~12 s). */
+const ROSTO_TRAVA_MS = 20_000;
+const chaveCaca = (id: number) => `interfone:caca:${id}`;
 
 /** Resposta de `tirar_foto` à IA: só ok ou o motivo (nunca imagem nem dados do rosto). */
 export type RespostaFotoRosto = { ok: true } | { ok: false; motivo: MotivoRosto | 'sem_camera' | 'falhou' };
@@ -25,6 +32,10 @@ export type RespostaTirarFotoAgora = RespostaFotoRosto | { ok: false; motivo: 'a
 export const FOTO_INTERFONE_RETENCAO_DIAS = 90;
 /** Resumo, transcrição e métricas da conversa com a IA no portão: apagados depois disto (LGPD). */
 export const IA_INTERFONE_RETENCAO_DIAS = 90;
+/** A transcrição (as falas) dura menos que o resumo: no máximo isto (R-lgpd, onda DADOS item 7). */
+export const IA_TRANSCRICAO_RETENCAO_DIAS = 30;
+/** Foto de chamada SEM visita vinculada: apagada depois disto (R-lgpd). Com visita: FOTO_INTERFONE_RETENCAO_DIAS. */
+export const FOTO_SEM_VISITA_RETENCAO_HORAS = 24;
 /** Só apaga objetos que o interfone gravou. */
 export const PREFIXOS_FOTO_INTERFONE: readonly string[] = ['interfone/'];
 const DIA_MS = 24 * 3_600_000;
@@ -48,10 +59,16 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   detector: DetectorRostos = new DetectorRekognition();
   /** Caça do rosto enquanto a escuta está ligada (cacador-rosto.ts). */
   private readonly cacador = new CacadorDeRosto((id) => this.tentativaDaCaca(id));
-  /** fotoDoRosto em curso por chamada (caça e botão): nunca duas ao mesmo tempo na mesma chamada. */
+  /**
+   * fotoDoRosto em curso por chamada (caça e botão): nunca duas ao mesmo tempo na mesma chamada. Na
+   * mesma instância, a promessa é reaproveitada; entre instâncias, trava no EstadoCompartilhado.
+   */
   private readonly rostoEmCurso = new Map<number, Promise<RespostaFotoRosto>>();
-  /** Toques no "Tirar foto agora" por chamada (memória desta réplica). */
-  private readonly toques = new Map<number, { n: number; ultimo: number; desde: number }>();
+  /** Toques no "Tirar foto agora", status da caça e a trava acima: entre as instâncias. */
+  private _estadoComp?: EstadoCompartilhado;
+  private get estadoComp(): EstadoCompartilhado {
+    return (this._estadoComp ??= new EstadoCompartilhado(this.prisma as any));
+  }
 
   constructor(
     private readonly prisma: PrismaService,
@@ -59,6 +76,23 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     @Optional() private readonly storage?: StorageService,
   ) {
     this.cacador.agora = () => this.agora();
+    // Espelho do status da caça (o app lê em qualquer instância; o parar de outra é visto aqui).
+    this.cacador.aoMudar = (id, status) => {
+      void this.espelharCaca(id, status);
+    };
+  }
+
+  /** Grava o status da caça no estado compartilhado; `sem_rosto` nunca apaga um `encontrado`. Nunca lança. */
+  private async espelharCaca(id: number, status: StatusRosto): Promise<void> {
+    try {
+      if (status === 'sem_rosto') {
+        const atual = await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(id));
+        if (atual?.valor.status === 'encontrado') return;
+      }
+      await this.estadoComp.definir(chaveCaca(id), { status }, CACA_LEMBRADA_MS);
+    } catch (e: any) {
+      this.logger.warn(`Interfone: status da caça da chamada ${id} não espelhado: ${e?.message ?? e}`);
+    }
   }
 
   onModuleInit() {
@@ -165,11 +199,22 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     } catch {
       /* nada a fazer */
     }
+    // A caça pode estar rodando em outra instância: ela confere isto antes da próxima tentativa.
+    void (async () => {
+      const atual = await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(idChamada));
+      if (atual?.valor.status === 'procurando') await this.estadoComp.substituirSe(chaveCaca(idChamada), atual.valor, { status: 'sem_rosto' });
+    })().catch(() => undefined);
   }
 
-  /** `procurando` / `encontrado` / `sem_rosto` da caça da chamada; null sem caça nesta réplica. */
-  statusDoRosto(idChamada: number): StatusRosto | null {
-    return this.cacador.status(idChamada);
+  /** `procurando` / `encontrado` / `sem_rosto` da caça da chamada (desta instância ou de outra); null sem caça. */
+  async statusDoRosto(idChamada: number): Promise<StatusRosto | null> {
+    const local = this.cacador.status(idChamada);
+    if (local) return local;
+    try {
+      return (await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(idChamada)))?.valor.status ?? null;
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -178,12 +223,17 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
    * para. Nunca lança; só ok ou o motivo.
    */
   async tirarFotoAgora(idChamada: number): Promise<RespostaTirarFotoAgora> {
-    const agora = this.agora();
-    for (const [k, t] of this.toques) if (agora - t.desde >= CACA_LEMBRADA_MS) this.toques.delete(k);
-    const t = this.toques.get(idChamada);
-    if (t && agora - t.ultimo < TIRAR_FOTO_ESPERA_MS) return { ok: false, motivo: 'aguarde' };
-    if (t && t.n >= TIRAR_FOTO_MAX_POR_CHAMADA) return { ok: false, motivo: 'limite' };
-    this.toques.set(idChamada, { n: (t?.n ?? 0) + 1, ultimo: agora, desde: t?.desde ?? agora });
+    let toque: 'ok' | 'aguarde' | 'limite';
+    try {
+      toque = await contarComIntervalo(this.estadoComp, `interfone:foto:toques:${idChamada}`, this.agora(), {
+        max: TIRAR_FOTO_MAX_POR_CHAMADA,
+        intervaloMs: TIRAR_FOTO_ESPERA_MS,
+        ttlMs: CACA_LEMBRADA_MS,
+      });
+    } catch {
+      return { ok: false, motivo: 'aguarde' }; // banco com erro: nega (nunca lança)
+    }
+    if (toque !== 'ok') return { ok: false, motivo: toque };
     const r = await this.rostoSemSobrepor(idChamada);
     if (r.ok) this.cacador.achou(idChamada);
     return r;
@@ -194,6 +244,10 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     const c = await this.prisma.interfone_Chamadas.findFirst({ where: { id: idChamada }, select: { estado: true, foto: true } });
     if (!c || c.estado !== 'atendida') return 'parar';
     if (ehFotoDeRosto(c.foto, this.storage)) return 'encontrado';
+    // Outra instância parou (fim da escuta, morador abriu) ou achou o rosto: não tenta de novo.
+    const espelho = (await this.estadoComp.obter<{ status: StatusRosto }>(chaveCaca(idChamada)))?.valor.status;
+    if (espelho === 'encontrado') return 'encontrado';
+    if (espelho === 'sem_rosto') return 'parar';
     const r = await this.rostoSemSobrepor(idChamada);
     if (r.ok) return 'encontrado';
     return r.motivo === 'sem_camera' ? 'parar' : 'tentar_de_novo';
@@ -204,13 +258,24 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     const emCurso = this.rostoEmCurso.get(idChamada);
     if (emCurso) return emCurso;
     const p: Promise<RespostaFotoRosto> = Promise.resolve()
-      .then(() => this.fotoDoRosto(idChamada))
+      .then(() => this.fotoDoRostoComTrava(idChamada))
       .catch((): RespostaFotoRosto => ({ ok: false, motivo: 'falhou' }))
       .finally(() => {
         if (this.rostoEmCurso.get(idChamada) === p) this.rostoEmCurso.delete(idChamada);
       });
     this.rostoEmCurso.set(idChamada, p);
     return p;
+  }
+
+  /** A outra instância tirando a foto desta chamada agora: `falhou` (a caça tenta de novo; o botão, o morador). */
+  private async fotoDoRostoComTrava(idChamada: number): Promise<RespostaFotoRosto> {
+    const chave = `interfone:foto:emcurso:${idChamada}`;
+    if (!(await adquirirJanela(this.estadoComp, chave, Date.now(), ROSTO_TRAVA_MS))) return { ok: false, motivo: 'falhou' };
+    try {
+      return await this.fotoDoRosto(idChamada);
+    } finally {
+      await this.estadoComp.remover(chave).catch(() => undefined);
+    }
   }
 
   /** Tentativas da troca atômica da foto (cada uma relê a coluna). */
@@ -279,6 +344,129 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       }
       if (lote.length < LOTE_FOTOS) break;
     }
+    // A foto também é copiada no pedido (fotoDoRosto grava as duas): sem isto ela ficava para sempre.
+    apagadas += await this.apagarFotosDosPedidos({ created_at: { lt: limite } });
+    return apagadas;
+  }
+
+  /**
+   * Fotos de pedidos que casam com `filtro` (e têm foto): apaga do bucket (só interfone/) e zera a
+   * coluna. A mesma URL da chamada já apagada não falha (deleteUrl de objeto ausente). Lotes por id.
+   */
+  private async apagarFotosDosPedidos(filtro: Record<string, unknown>): Promise<number> {
+    if (!this.storage) return 0;
+    let cursor = 0;
+    let apagadas = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Pedidos.findMany({
+        where: { id: { gt: cursor }, foto: { not: null }, ...filtro },
+        select: { id: true, foto: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_FOTOS,
+      });
+      if (!lote.length) break;
+      for (const p of lote) {
+        cursor = p.id;
+        try {
+          if (!(await this.storage.deleteUrl(p.foto, PREFIXOS_FOTO_INTERFONE))) continue;
+          await this.prisma.interfone_Pedidos.update({ where: { id: p.id }, data: { foto: null } });
+          apagadas++;
+        } catch (e: any) {
+          this.logger.warn(`Interfone: foto do pedido ${p.id} não apagada: ${e?.message ?? e}`);
+        }
+      }
+      if (lote.length < LOTE_FOTOS) break;
+    }
+    return apagadas;
+  }
+
+  /**
+   * Foto de chamada que NÃO abriu o portão e não tem visita vinculada, com mais de `horas` (R-lgpd,
+   * ruling revisto 30/11): ninguém entrou por ela. Fica a foto (retenção normal) da chamada que
+   * abriu — `porta_aberta_em`, ou um evento `interfone:portaria|morador:<id>` / `interfone:pedido:<id
+   * do pedido dela>` (entregador e morador inclusive, com ou sem Pessoa) — e da que tem um pedido
+   * com `id_visita`: o dono quer ver a foto no evento depois.
+   * Apaga a da chamada e as dos pedidos dela (sem visita). Devolve as fotos de chamada apagadas.
+   */
+  async tickFotosSemVisita(horas = FOTO_SEM_VISITA_RETENCAO_HORAS): Promise<number> {
+    if (!this.storage) return 0;
+    const limite = new Date(this.agora() - horas * 3_600_000);
+    let cursor = 0;
+    let apagadas = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Chamadas.findMany({
+        // A chamada que abriu o portão direto (porteiro/central) tem porta_aberta_em: fica.
+        where: { id: { gt: cursor }, created_at: { lt: limite }, foto: { not: null }, porta_aberta_em: null },
+        select: { id: true, foto: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_FOTOS,
+      });
+      if (!lote.length) break;
+      cursor = lote[lote.length - 1].id;
+      const ids = lote.map((c) => c.id);
+      const pedidos = await this.prisma.interfone_Pedidos.findMany({
+        where: { id_chamada: { in: ids } },
+        select: { id: true, id_chamada: true, id_visita: true },
+      });
+      const chamadaDoPedido = new Map<number, number>(pedidos.map((p: any) => [Number(p.id), Number(p.id_chamada)]));
+      // Abertura gravada para a chamada (portaria/morador) ou para um pedido dela (entregador,
+      // portaria virtual) — com ou sem Pessoa: a foto é a do evento.
+      const aberturas = await this.prisma.acessos_Facial.findMany({
+        where: {
+          face_id: {
+            in: [
+              ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
+              ...pedidos.map((p: any) => marcaPedidoInterfone(Number(p.id))),
+            ],
+          },
+        },
+        select: { face_id: true },
+      });
+      const vinculadas = new Set<number>(pedidos.filter((p: any) => p.id_visita != null).map((p: any) => Number(p.id_chamada)));
+      for (const a of aberturas as any[]) {
+        const o = origemDoAcesso(a.face_id);
+        if (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone') vinculadas.add(o.idChamada);
+        if (o?.tipo === 'pedido_interfone' && chamadaDoPedido.has(o.idPedido)) vinculadas.add(chamadaDoPedido.get(o.idPedido)!);
+      }
+      for (const c of lote) {
+        if (vinculadas.has(c.id)) continue;
+        try {
+          if (!(await this.storage.deleteUrl(c.foto, PREFIXOS_FOTO_INTERFONE))) continue;
+          await this.prisma.interfone_Chamadas.update({ where: { id: c.id }, data: { foto: null } });
+          apagadas++;
+          await this.apagarFotosDosPedidos({ id_chamada: c.id, id_visita: null });
+        } catch (e: any) {
+          this.logger.warn(`Interfone: foto da chamada ${c.id} (sem visita) não apagada: ${e?.message ?? e}`);
+        }
+      }
+      if (lote.length < LOTE_FOTOS) break;
+    }
+    if (apagadas) this.logger.log(`Interfone: ${apagadas} foto(s) de chamada sem visita apagada(s) depois de ${horas} h.`);
+    return apagadas;
+  }
+
+  /** Transcrição da conversa com a IA (as falas) com mais de `dias`: zerada (R-lgpd). Resumo e métricas ficam. */
+  async tickTranscricao(dias = IA_TRANSCRICAO_RETENCAO_DIAS): Promise<number> {
+    const limite = new Date(this.agora() - dias * DIA_MS);
+    let cursor = 0;
+    let apagadas = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Chamadas.findMany({
+        where: { id: { gt: cursor }, created_at: { lt: limite }, ia_transcricao: { not: null } },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_IA,
+      });
+      if (!lote.length) break;
+      cursor = lote[lote.length - 1].id;
+      const r = await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: { in: lote.map((c) => c.id) } },
+        data: { ia_transcricao: null },
+      });
+      apagadas += r.count;
+      if (lote.length < LOTE_IA) break;
+    }
+    if (apagadas) this.logger.log(`Interfone: transcrição da IA apagada em ${apagadas} chamada(s) com mais de ${dias} dias.`);
     return apagadas;
   }
 
@@ -355,7 +543,7 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
    */
   async tickRetencao(): Promise<void> {
     let erro: unknown = null;
-    for (const passo of [() => this.tickFotos(), () => this.tickIa()]) {
+    for (const passo of [() => this.tickFotos(), () => this.tickFotosSemVisita(), () => this.tickIa(), () => this.tickTranscricao()]) {
       try {
         await passo();
       } catch (e) {

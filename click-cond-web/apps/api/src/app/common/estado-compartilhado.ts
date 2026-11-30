@@ -227,23 +227,54 @@ export class EstadoCompartilhado {
   }
 
   /** UPDATE condicional: só troca se o valor ainda for `de` (e a chave não venceu). */
-  private async trocarContador(chave: string, de: number, para: number): Promise<boolean> {
+  private trocarContador(chave: string, de: number, para: number): Promise<boolean> {
+    return this.substituirSe(chave, de, para);
+  }
+
+  /**
+   * Troca atômica (compare-and-swap entre instâncias): grava `para` só se a chave ainda vale e o valor
+   * guardado ainda é `de` (o lido por quem chama). true = trocou. `ttlMs` renova o prazo junto.
+   * Base das travas com prazo do interfone (reserva do atender, aberturas, "ligar"...).
+   */
+  async substituirSe<T>(chave: string, de: T, para: T, ttlMs?: number): Promise<boolean> {
     const agora = new Date();
+    const jsonDe = JSON.stringify(de);
+    const jsonPara = JSON.stringify(para);
+    const expira = ttlMs === undefined ? undefined : new Date(agora.getTime() + ttlMs);
     return this.noBanco(
       async (db) => {
         const r = await db.updateMany({
-          where: { chave, valor: JSON.stringify(de), expira_em: { gt: agora } },
-          data: { valor: JSON.stringify(para) },
+          where: { chave, valor: jsonDe, expira_em: { gt: agora } },
+          data: { valor: jsonPara, ...(expira ? { expira_em: expira } : {}) },
         });
         return Number(r?.count ?? 0) === 1;
       },
       () => {
         const l = this.memoria.get(chave);
-        if (!l || l.expiraEm <= agora.getTime() || l.valor !== JSON.stringify(de)) return false;
-        l.valor = JSON.stringify(para);
+        if (!l || l.expiraEm <= agora.getTime() || l.valor !== jsonDe) return false;
+        l.valor = jsonPara;
+        if (expira) l.expiraEm = expira.getTime();
         return true;
       },
     );
+  }
+
+  /**
+   * Soma `delta` (pode ser fração) ao número em `chave`, atômico entre instâncias; sem a chave (ou
+   * vencida) cria com `delta` e prazo `ttlMs`. Devolve o total. Ex.: minutos de IA do dia.
+   */
+  async somar(chave: string, delta: number, ttlMs: number): Promise<number> {
+    const arred = (n: number) => Math.round(n * 1e6) / 1e6;
+    for (let tentativa = 0; tentativa < TENTATIVAS_CONTADOR; tentativa++) {
+      const atual = await this.obter<number>(chave);
+      if (!atual) {
+        if (await this.criarSeAusente(chave, arred(delta), ttlMs)) return arred(delta);
+        continue;
+      }
+      const total = arred((Number(atual.valor) || 0) + delta);
+      if (await this.substituirSe(chave, atual.valor, total)) return total;
+    }
+    throw new Error(`EstadoCompartilhado: somar em ${chave} não convergiu`);
   }
 
   /** Desfaz `reivindicar` (ex.: a execução falhou e o usuário pode tentar de novo). */

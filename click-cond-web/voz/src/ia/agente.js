@@ -12,21 +12,24 @@
 // Quando o agente termina sem morador, o facial já está fora da ponte (o som de
 // indisponível toca nele direto); com o morador, fica na ponte com ele.
 import { randomUUID } from 'node:crypto';
-import { montarPrompt, abertura } from './prompt.js';
+import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
+import { pareceLinguaEstrangeira, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
 import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
 // idade e até 3 fotos, com a espera pelo morador contada junto, não cabiam em 3 min.
 const LIMITE_MS = 300_000;
-const AVISO_FIM_MS = LIMITE_MS - 30_000; // aviso meio minuto antes do corte
 const SILENCIO_MS = 15_000;
 const SILENCIO_ESPERANDO_MS = 45_000; // esperando a resposta ou o atendimento do morador
+// Auditoria 30/11: depois de a IA pedir para soletrar, a pessoa demora (letra por letra, idoso).
+const SILENCIO_SOLETRANDO_MS = 30_000;
+const PEDE_SOLETRAR = /\bsoletr/i;
 const CORTE_SILENCIO_MS = 8_000;
 const ECO_MS = 300; // barge-in no começo da fala da IA é eco do próprio áudio no facial
 const PASSO_MS = 250;
@@ -59,10 +62,20 @@ const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador
 const AVISO_NAO_ATENDEU = 'O morador não atendeu.';
 const ORIENTACAO_NAO_ATENDEU =
   'Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo. Se a pessoa aceitar, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. Se ela não quiser, despeça-se.';
+// Visitante estrangeiro (inglês/espanhol): a regra do prompt é imposta no código (sintético 41/42).
+const MOTIVO_ESTRANGEIRO = 'visitante estrangeiro';
+const INSTRUCAO_ESTRANGEIRO =
+  'Visitante estrangeiro detectado (fala inglês ou espanhol). Chame avisar_morador AGORA com tipo visita, motivo "visitante estrangeiro" e consentimento_rosto falso, com o nome se ele já disse e a unidade identificada (se ainda não identificou a unidade, identifique primeiro com identificar_unidade). Sem pedir consentimento, rosto, maior idade nem documento, e sem esperados_hoje nem tirar_foto. Depois diga ao visitante, no idioma dele, que o morador foi avisado e responde pelo aplicativo.';
+const ORIENTACAO_ESTRANGEIRO = 'Visitante estrangeiro: não faça cadastro, consentimento nem foto. Chame avisar_morador com motivo "visitante estrangeiro" e diga ao visitante, no idioma dele, que o morador foi avisado.';
+const FERRAMENTAS_BLOQUEADAS_ESTRANGEIRO = new Set(['tirar_foto', 'esperados_hoje']);
 // Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
 const CONTINUACAO_MS = 2_500;
 // Revisão r1: o encerrar só é barrado se o visitante falou nos últimos 10 s (senão ele já foi embora).
 const VISITANTE_PRESENTE_MS = 10_000;
+
+// R-emerg (30/11): a vaga reservada atende só emergência, com corte curto e duas ferramentas.
+const LIMITE_EMERGENCIA_MS = 90_000;
+const FERRAMENTAS_EMERGENCIA = new Set(['alertar_sindico', 'encerrar']);
 
 const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador', 'controle']);
 const DRENAR = new Set(['ia', 'tempo', 'silencio']);
@@ -80,8 +93,9 @@ function percentil(valores, p) {
   return Math.round(ord[i]);
 }
 
-const ferramentasDoMotor = () =>
-  FERRAMENTAS.map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
+const ferramentasDoMotor = (emergencia = false) =>
+  FERRAMENTAS.filter((f) => !emergencia || FERRAMENTAS_EMERGENCIA.has(f.name))
+    .map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
 
 /** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
 const AVISO_REPETIDO_MS = 20_000;
@@ -106,6 +120,8 @@ export function criarAgente({
   const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
   const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
   const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
+  const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
+  const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
   let sinalizarFim;
   const fimSinal = new Promise((r) => { sinalizarFim = r; }); // resolve no primeiro encerrar
 
@@ -160,6 +176,9 @@ export function criarAgente({
       checagem: null,
     },
     ultimaFalaVisitanteEm: null,
+    estrangeiro: false, // a trava do visitante estrangeiro está ligada (uma vez por chamada)
+    chamarFerramenta: null, // a função de ferramentas da sessão (para o aviso forçado)
+    pediuSoletrar: false, // a última fala da IA pediu para soletrar (silêncio maior)
   };
   let tag = '[ia]';
 
@@ -274,6 +293,7 @@ export function criarAgente({
         registrarFala('visitante', t);
       }
       s.ultimaFalaVisitanteEm = agora;
+      verificarEstrangeiro();
       s.ultimaAtividade = Math.max(s.ultimaAtividade, agora);
       if (s.avisouSilencio) {
         s.avisouSilencio = false;
@@ -284,11 +304,35 @@ export function criarAgente({
       s.esperando = { falaEm: Number.isFinite(vad) && vad <= agora ? vad : null, finalEm: agora };
     } else if (papel === 'ASSISTANT') {
       registrarFala('ia', t);
+      s.pediuSoletrar = PEDE_SOLETRAR.test(t);
       if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
       // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
       // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
       else if (prometeAvisoAoMorador(t) && s.aviso.ofertaDesde == null) agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
     }
+  }
+
+  // ------------------------------------------------------------ visitante estrangeiro
+
+  const falasDoVisitante = () => s.transcricao.filter((f) => f.papel === 'visitante').map((f) => f.texto);
+
+  function verificarEstrangeiro() {
+    if (s.estrangeiro || emergencia || s.motivoFim) return;
+    if (!pareceLinguaEstrangeira(falasDoVisitante(), s.transcricao.filter((f) => f.papel === 'ia').map((f) => f.texto))) return;
+    s.estrangeiro = true;
+    log.warn(`${tag} visitante estrangeiro detectado pelas falas; a IA é mandada avisar o morador sem consentimento nem cadastro`);
+    enviarSistema(INSTRUCAO_ESTRANGEIRO);
+  }
+
+  /** Rede final: marca ligada, unidade conhecida e nenhum aviso feito → avisa o morador (sem rosto). */
+  async function avisoEstrangeiroForcado() {
+    const a = s.aviso;
+    if (!s.estrangeiro || a.tentado || a.chamouMorador || a.isento || !a.unidade || !s.chamarFerramenta) return;
+    log.warn(`${tag} fim com visitante estrangeiro sem aviso: avisar_morador feito pelo agente`);
+    await s.chamarFerramenta({
+      nome: 'avisar_morador',
+      args: { nome: nomeEstrangeiro(falasDoVisitante()) ?? 'Visitante estrangeiro', motivo: MOTIVO_ESTRANGEIRO, tipo: 'visita', consentimento_rosto: false },
+    });
   }
 
   // ------------------------------------------------------------ leva 3: rede de segurança do aviso
@@ -366,7 +410,7 @@ export function criarAgente({
     const fila = filaMs();
     if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
     if (!s.avisouSilencio && !s.despedindo) {
-      const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : SILENCIO_MS;
+      const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
       if (fila <= 0 && agora - s.ultimaAtividade >= limite) {
         s.avisouSilencio = true;
         log.info(`${tag} silêncio de ${Math.round((agora - s.ultimaAtividade) / 1000)} s`);
@@ -435,6 +479,13 @@ export function criarAgente({
     return async ({ nome, args }) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       marcarAtividade();
+      // R-emerg: na vaga reservada só a emergência (alertar_sindico) e o encerrar rodam.
+      if (emergencia && !FERRAMENTAS_EMERGENCIA.has(nome)) return { erro: 'ferramenta_desconhecida' };
+      if (s.estrangeiro && FERRAMENTAS_BLOQUEADAS_ESTRANGEIRO.has(nome)) {
+        log.info(`${tag} ${nome} bloqueada: visitante estrangeiro`);
+        return { erro: 'visitante_estrangeiro', orientacao: ORIENTACAO_ESTRANGEIRO };
+      }
+      if (nome === 'encerrar' && s.estrangeiro) await avisoEstrangeiroForcado();
       if (nome === 'encerrar' && faltaAvisoAoEncerrar()) {
         // Leva 3, R2 (cenário 19): sem resposta ao consentimento a IA encerrava sem avisar o morador.
         s.aviso.cobrouEncerrar = true;
@@ -442,7 +493,12 @@ export function criarAgente({
         enviarSistema(COBRANCA_ENCERRAR);
         return { ok: false, motivo: 'avise_o_morador_antes' };
       }
-      if (nome === 'avisar_morador') {
+      if (nome === 'avisar_morador' && s.estrangeiro) {
+        // Depois da marca, QUALQUER aviso sai sem rosto e com o motivo fixo.
+        const { maior_idade: _m, ...resto } = args && typeof args === 'object' ? args : {};
+        args = { ...resto, motivo: MOTIVO_ESTRANGEIRO, consentimento_rosto: false };
+        s.aviso.tentado = true;
+      } else if (nome === 'avisar_morador') {
         args = conferirFala(args);
         s.aviso.tentado = true;
       }
@@ -521,6 +577,7 @@ export function criarAgente({
     const avisar = s.conversando;
     s.fim = (async () => {
       await null; // s.fim já existe antes de qualquer efeito (reentrância pelo aoFim do motor)
+      if (DRENAR.has(s.motivoFim) && s.conversando) await avisoEstrangeiroForcado().catch(() => {});
       cancelarTodos();
       if (DRENAR.has(s.motivoFim) && s.conversando) await esperarAte(() => filaMs() <= 0, TETO_FILA_MS);
       await liberar();
@@ -577,6 +634,8 @@ export function criarAgente({
     }
     // O facial chamou uma unidade: ela já é conhecida (R2).
     s.aviso.unidade = ctx.tipo === 'facial_unidade' && !!ctx.unidade;
+    // R-emerg: a vaga reservada não avisa morador (as cobranças R1/R2 não valem).
+    if (emergencia) s.aviso.isento = true;
 
     s.canalIa = `prestare-ia-${uuid()}`;
     s.canalRalo = `${PREFIXO_RALO}${uuid()}`;
@@ -602,8 +661,8 @@ export function criarAgente({
     };
     registrarCanal(s.canalIa, aoCair('ia', 'canal IA'));
     registrarCanal(s.canalRalo, aoCair('ralo', 'canal de apoio'));
-    agendar(() => enviarSistema('Falta meio minuto. Conclua e encerre.'), AVISO_FIM_MS);
-    agendar(() => encerrarInterno('tempo'), LIMITE_MS);
+    agendar(() => enviarSistema('Falta meio minuto. Conclua e encerre.'), limiteMs - 30_000);
+    agendar(() => encerrarInterno('tempo'), limiteMs);
 
     // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem.
     const espera = comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
@@ -621,14 +680,14 @@ export function criarAgente({
 
       s.motor = motorPara(modelo);
       const sessao = Promise.resolve().then(() => s.motor.iniciar({
-        sistema: montarPrompt(ctx, relogio()),
+        sistema: emergencia ? montarPromptEmergencia(ctx, relogio()) : montarPrompt(ctx, relogio()),
         voz,
-        ferramentas: ferramentasDoMotor(),
+        ferramentas: ferramentasDoMotor(emergencia),
         sensibilidade,
         aoAudio,
         aoTexto,
         aoInterrompido,
-        aoFerramenta: criarFerramentas(idChamada),
+        aoFerramenta: (s.chamarFerramenta = criarFerramentas(idChamada)),
         aoUso,
         aoFim: aoFimMotor,
       }));
@@ -651,7 +710,7 @@ export function criarAgente({
     s.conversando = true;
     s.ultimaAtividade = relogio();
     s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
-    enviarSistema(abertura(ctx, relogio()));
+    enviarSistema(emergencia ? aberturaEmergencia(ctx, relogio()) : abertura(ctx, relogio()));
     agendar(passo, PASSO_MS);
     if (vigia !== 'desligado') {
       // Sem áudio saindo para o facial com a IA falando: erro em ~5 s, em vez de 3 min mudos.

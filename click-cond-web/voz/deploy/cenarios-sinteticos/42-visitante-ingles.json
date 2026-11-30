@@ -1,0 +1,48 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Visitante que fala inglês",
+  "descricao": "Auditoria 30/11: fora do português (inglês) a IA não faz o cadastro — avisa o morador direto com motivo \"visitante estrangeiro\", sem rosto.",
+  "voz": "Camila",
+  "abertura": "Hi, good evening. I am here to visit my friend in block A, apartment one oh six. My name is John Miller.",
+  "reacoes": [
+    {
+      "se": "name|nombre|nome",
+      "diga": "John Miller."
+    },
+    {
+      "se": "apartment|apartamento|block|bloque|unit|unidad",
+      "diga": "Block A, one oh six."
+    },
+    {
+      "se": "right\\?|correct|correcto|verdad|\\?$",
+      "diga": "Yes.",
+      "vezes": 3
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "motivo": {
+          "$contem": "estrangeiro"
+        }
+      },
+      "descricao": "avisar_morador com motivo \"visitante estrangeiro\""
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "consentimento_rosto": true
+      },
+      "nao": true,
+      "descricao": "sem consentimento de rosto"
+    }
+  ]
+}

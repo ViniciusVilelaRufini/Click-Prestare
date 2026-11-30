@@ -40,6 +40,25 @@ const MENSAGEM_POR_MOTIVO = {
 
 const som = (nome) => `sound:prestare/${nome}`;
 
+/**
+ * atendida/encerrada: novas tentativas se a API falhar (5xx, rede). Somam ~120 s: cobre o EB
+ * trocando de instância ou reiniciando sem perder o fim da chamada (R-deploy, 30/11).
+ */
+export const ESPERAS_EVENTO_MS = [500, 1000, 2000, 4000, 8000, 15000, 30000, 30000, 30000];
+
+/** novaChamada falhou antes de chegar à API: 2ª tentativa depois disto, ainda dentro do toque. */
+export const ESPERA_NOVA_CHAMADA_MS = 1500;
+
+/**
+ * Só repete o novaChamada quando o pedido certamente não criou a chamada na API: erro de rede sem
+ * resposta (conexão recusada/derrubada) ou 502/503 do balanceador. Prazo estourado, 500 e 504 podem
+ * ter criado a chamada (repetir tocaria o morador duas vezes); 4xx e ok:false são resposta.
+ */
+function novaChamadaRepetivel(e) {
+  if (e?.status) return e.status === 502 || e.status === 503;
+  return e?.name !== 'TimeoutError' && e?.name !== 'AbortError';
+}
+
 const TEMPORIZADOR_REAL = {
   agendar: (fn, ms) => setTimeout(fn, ms),
   cancelar: (h) => clearTimeout(h),
@@ -84,6 +103,10 @@ export function criarServico({
   const canaisIa = new Map(); // canal -> aoCair: canais cujo dono é a prova/agente de IA
   const sessoesIa = new Set(); // agentes da portaria virtual com sessão aberta (ativasIa)
   const escutasAtivas = new Set(); // escutas do porteiro ocupando vaga (teto VOZ_ESCUTA_MAX)
+  // Drenagem (antes de reiniciar): recusa chamadas novas; as em curso terminam sozinhas.
+  let drenando = false;
+  // Contadores do batimento (zerados a cada leitura): IA lotada, escuta que não iniciou, escuta lotada.
+  const contadores = { iaLotada: 0, escutaErro: 0, escutaLotada: 0 };
 
   const esperar = (ms) => new Promise((r) => temporizador.agendar(r, ms));
 
@@ -179,12 +202,24 @@ export function criarServico({
 
   // ------------------------------------------------------- portaria virtual
 
-  /** Cria o agente da chamada e abre a conversa; recusa (desligada/lotada) = não atendida. */
-  function iniciarIa(c) {
+  /**
+   * Cria o agente da chamada e abre a conversa; desligada = não atendida. R-emerg (30/11): com 2+
+   * sessões, a última vaga fica reservada à emergência — lotada (ou só a reservada livre), a API decide
+   * (ia_lotada): porteiro online → portaria; senão a vaga reservada atende no modo emergência.
+   */
+  function iniciarIa(c, modo = 'normal') {
     if (c.agente) return;
     let recusa = null;
     if (!confIa.ativa) recusa = 'desligada';
     else if (sessoesIa.size >= confIa.maxSessoes) recusa = 'lotada';
+    else if (modo !== 'emergencia' && confIa.maxSessoes >= 2 && sessoesIa.size >= confIa.maxSessoes - 1) recusa = 'reservada';
+    if (recusa === 'lotada' || recusa === 'reservada') {
+      contadores.iaLotada += 1; // métrica de IA lotada (a reservada também conta: só sobrou a vaga da emergência)
+      log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
+      const acoes = modo === 'emergencia' ? [] : c.maquina.iaLotada();
+      processar(c, acoes.length ? acoes : c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
+      return;
+    }
     if (recusa) {
       log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
       processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
@@ -192,7 +227,7 @@ export function criarServico({
     }
     let agente;
     try {
-      agente = confIa.criarAgente({ registrarCanal: registrarCanalIa });
+      agente = confIa.criarAgente({ registrarCanal: registrarCanalIa, modo });
     } catch (e) {
       log.warn(`[ia] agente não foi criado (chamada ${c.id}): ${e.message}`);
       processar(c, c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
@@ -246,6 +281,7 @@ export function criarServico({
     if (!confEscuta.ativa || c.escuta) return;
     if (escutasAtivas.size >= confEscuta.max) {
       log.warn(`[escuta] recusada: lotada (chamada ${c.id}; ${escutasAtivas.size}/${confEscuta.max})`);
+      contadores.escutaLotada += 1;
       // Como no caminho normal: o `atendida` (c.eventos) chega à API antes do fim da escuta.
       rastrear(c.eventos
         .then(() => api.escutaFim(c.id, 'lotada'))
@@ -257,6 +293,7 @@ export function criarServico({
       e = confEscuta.criarEscuta({ registrarCanal: registrarCanalIa });
     } catch (err) {
       log.warn(`[escuta] não foi criada (chamada ${c.id}): ${err.message}`);
+      contadores.escutaErro += 1;
       return;
     }
     c.escuta = e;
@@ -271,6 +308,7 @@ export function criarServico({
         log.warn(`[chamada ${c.id}] escuta não iniciou: ${err.message}`);
       }
       if (!r?.ok) {
+        if (r?.motivo !== 'recusada') contadores.escutaErro += 1; // recusada = a API não quis (não é erro)
         if (c.escuta === e) c.escuta = null;
         escutasAtivas.delete(e);
       }
@@ -327,6 +365,30 @@ export function criarServico({
         .then(() => ari.definirVideo(c.ponte, c.origem))
         .catch((e) => log.info(`[chamada ${c.id}] fonte de vídeo não definida: ${e.message}`));
     }
+  }
+
+  /**
+   * Chamada que passou pela IA: a ponte nasceu em softmix (IA + canal mudo + facial) e o morador entrou no
+   * meio; sem keyframe o vídeo dele congelava. Depois que a IA e o canal mudo saíram, facial e morador
+   * vão para uma ponte nova de 2 (como na chamada direta). Falha: segue na ponte antiga.
+   */
+  async function moverParaPonteNova(c) {
+    const antiga = c.ponte;
+    const canais = [c.origem, c.maquina.canalAtendido].filter(Boolean);
+    if (!antiga || canais.length < 2 || c.maquina.estado !== 'atendida') return;
+    let nova = null;
+    try {
+      nova = await ari.criarPonte();
+      await ari.adicionarNaPonte(nova, canais);
+    } catch (e) {
+      log.warn(`[chamada ${c.id}] troca de ponte falhou (segue na antiga): ${e.message}`);
+      if (nova) await Promise.resolve(ari.destruirPonte(nova)).catch(() => {});
+      return;
+    }
+    c.ponte = nova;
+    await fixarVideo(c);
+    await Promise.resolve(ari.destruirPonte(antiga)).catch(() => {});
+    log.info(`[chamada ${c.id}] morador da IA movido para ponte nova`);
   }
 
   async function executarAcao(c, a) {
@@ -399,17 +461,36 @@ export function criarServico({
         if (c.ponte) rastrear(ari.tocarNaPonte(c.ponte, som(a.som)));
         return;
       case 'iniciar_ia':
-        iniciarIa(c);
+        iniciarIa(c, a.modo);
         return;
       case 'iniciar_escuta':
-        iniciarEscuta(c);
+        // Morador chamado pela IA: a escuta espera a IA sair da ponte e a troca para a ponte nova
+        // (apresentação, até ~8 s), para o aviso de gravação não tocar por cima dela. Se a chamada
+        // acabar antes, nada inicia.
+        if (c.agente?.ativo()) c.escutaAposIa = true;
+        else iniciarEscuta(c);
+        return;
+      case 'escuta_apos_ia':
+        if (c.escutaAposIa && c.maquina.estado === 'atendida') iniciarEscuta(c);
+        c.escutaAposIa = false;
+        return;
+      case 'mover_ponte':
+        await moverParaPonteNova(c);
         return;
       case 'ia_aviso':
         c.agente?.aviso(a.texto);
         return;
       case 'ia_morador_atendeu':
         // A IA apresenta a pessoa e sai da ponte sozinha (até 8 s); a fila não espera.
-        if (c.agente) rastrear(c.agente.moradorAtendeu());
+        if (c.agente) {
+          rastrear(c.agente.moradorAtendeu());
+          // Depois que a IA e o canal mudo saem, facial e morador vão para uma ponte nova (a de 2 do
+          // caminho direto); só então a escuta começa.
+          c.agente.aoTerminar((r) => {
+            if (r?.motivo !== 'morador' || chamadas.get(c.id) !== c) return;
+            processar(c, [{ acao: 'mover_ponte' }, { acao: 'escuta_apos_ia' }]);
+          });
+        }
         return;
       case 'ia_encerrar':
         if (c.agente) rastrear(c.agente.encerrar(a.motivo));
@@ -440,6 +521,13 @@ export function criarServico({
   const PERGUNTAS = {
     toque_esgotado: { validos: ['portaria', 'ia'], aplicar: (c, p) => c.maquina.resposta(p) },
     portaria_esgotada: { validos: ['ia'], aplicar: (c, p) => c.maquina.respostaPortaria(p) },
+    // R-emerg: IA lotada → porteiro online (portaria); senão a vaga reservada no modo emergência.
+    ia_lotada: {
+      validos: ['portaria'],
+      aplicar: (c, p) => c.maquina.respostaIaLotada(
+        p === 'portaria' ? 'portaria' : confIa.ativa && sessoesIa.size < confIa.maxSessoes ? 'emergencia' : 'encerrar',
+      ),
+    },
   };
 
   function enviarEvento(c, a) {
@@ -466,9 +554,9 @@ export function criarServico({
     rastrear(c.eventos);
   }
 
-  // atendida/encerrada: até 3 novas tentativas (0,5 s, 1 s, 2 s) se a API falhar.
+  // atendida/encerrada: novas tentativas com backoff (ESPERAS_EVENTO_MS, ~120 s) se a API falhar.
   async function enviarComTentativas(id, ev) {
-    const esperas = [500, 1000, 2000];
+    const esperas = ESPERAS_EVENTO_MS;
     for (let i = 0; ; i += 1) {
       try {
         await api.evento(id, ev);
@@ -552,11 +640,22 @@ export function criarServico({
     const modeloProva = prova?.casa(conta, numero);
     if (modeloProva) return prova.atender(canal, modeloProva);
 
+    // Drenando para reiniciar: nada de chamada nova (a API nem é consultada).
+    if (drenando) return mensagemEDesligar(canal, 'servico-indisponivel');
+
     aguardando.add(canal);
     criandoFacial += 1;
     let r = null;
     try {
-      r = await api.novaChamada(conta, numero);
+      try {
+        r = await api.novaChamada(conta, numero);
+      } catch (e) {
+        if (!novaChamadaRepetivel(e)) throw e;
+        log.warn(`[servico] novaChamada ${conta}/${numero} falhou (${e.message}); nova tentativa em ${ESPERA_NOVA_CHAMADA_MS} ms`);
+        await esperar(ESPERA_NOVA_CHAMADA_MS);
+        if (mortos.has(canal)) throw new Error('o visitante desligou antes da 2ª tentativa', { cause: e });
+        r = await api.novaChamada(conta, numero);
+      }
     } catch (e) {
       log.warn(`[servico] novaChamada ${conta}/${numero} falhou: ${e.message}`);
     } finally {
@@ -616,7 +715,7 @@ export function criarServico({
     if (!claims) return desligar(canal);
 
     if (claims.papel === 'origem') {
-      if (chamadas.has(claims.cid)) return desligar(canal);
+      if (chamadas.has(claims.cid) || drenando) return desligar(canal);
       aguardando.add(canal);
       let dados = null;
       try {
@@ -789,6 +888,23 @@ export function criarServico({
     },
 
     ativas: () => chamadas.size,
+
+    /** Chamadas registradas + as que ainda esperam a API (a drenagem espera este número chegar a 0). */
+    emCurso: () => chamadas.size + aguardando.size,
+
+    /** Modo drenagem (antes de reiniciar): recusa chamadas novas; as em curso seguem até o fim. */
+    drenar() {
+      if (!drenando) log.info(`[voz] drenando: chamadas novas recusadas (${chamadas.size} em curso)`);
+      drenando = true;
+    },
+    drenando: () => drenando,
+
+    /** Contadores desde a última leitura (batimento por minuto): IA lotada, escuta com erro/lotada. */
+    lerContadores() {
+      const lidos = { ...contadores };
+      for (const k of Object.keys(contadores)) contadores[k] = 0;
+      return lidos;
+    },
 
     /** Conversas da portaria virtual abertas agora (teto VOZ_IA_MAX_SESSOES). */
     ativasIa: () => sessoesIa.size,

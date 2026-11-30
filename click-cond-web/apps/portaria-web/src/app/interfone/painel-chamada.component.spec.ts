@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { of, throwError } from 'rxjs';
@@ -469,6 +470,81 @@ describe('PainelChamadaComponent', () => {
       alca.click();
       await fixture.whenStable();
       expect(botao('EXPANDIR')!.getAttribute('aria-label')).toBe('Expandir chamada');
+    });
+  });
+
+  describe('alerta urgente da IA (R-emerg)', () => {
+    it('aparece destacado, persiste até fechar, leva à chamada e não abre a coluna', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      rt.emitir('alerta:novo', { id: 9, descricao: 'Emergência no Bloco A', urgente: true, tocar: true, id_chamada: 41 });
+      await fixture.whenStable();
+      const card = el.querySelector('[data-teste="alerta-urgente"]') as HTMLElement;
+      expect(card.textContent).toContain('Emergência no Bloco A');
+      expect(painel().classList).toContain('hidden');
+      const router = TestBed.inject(Router);
+      const ir = jest.spyOn(router, 'navigate').mockResolvedValue(true);
+      (el.querySelector('[data-teste="ver-chamada-alerta"]') as HTMLButtonElement).click();
+      expect(ir).toHaveBeenCalledWith(['/interfone'], { queryParams: { chamada: 41 } });
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="alerta-urgente"]')).not.toBeNull(); // continua até o porteiro fechar
+      (el.querySelector('[data-teste="fechar-alerta"]') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="alerta-urgente"]')).toBeNull();
+    });
+
+    it('sem id_chamada não há atalho', async () => {
+      const { fixture, el } = render(undefined, 1440);
+      rt.emitir('alerta:novo', { id: 9, descricao: 'Emergência', urgente: true });
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="ver-chamada-alerta"]')).toBeNull();
+    });
+  });
+
+  describe('faixa com modal ou gaveta aberto (1093 x 650)', () => {
+    afterEach(() => {
+      document.documentElement.style.removeProperty('--chamada-faixa');
+      document.documentElement.style.removeProperty('--chamada-coluna');
+      document.body.querySelectorAll('.ps-modal').forEach((n) => n.remove());
+    });
+
+    function abrirModal(): HTMLElement {
+      const m = document.createElement('div');
+      m.className = 'ps-modal';
+      document.body.appendChild(m);
+      m.classList.add('on');
+      return m;
+    }
+
+    it('chamada em andamento + modal aberto: recolhe na barra mínima e publica --chamada-faixa para subir o modal e os toasts', async () => {
+      const { fixture, el, painel } = render(undefined, 1093);
+      await emConversa(fixture);
+      const raiz = document.documentElement.style;
+      expect(el.querySelector('[data-teste="faixa-recolhida"]')).toBeNull();
+      abrirModal();
+      await new Promise((r) => setTimeout(r, 0));
+      await fixture.whenStable();
+      expect(painel().getAttribute('data-modo')).toBe('faixa');
+      expect(el.querySelector('[data-teste="faixa-recolhida"]')).not.toBeNull();
+      expect(parseInt(raiz.getPropertyValue('--chamada-faixa'), 10)).toBeGreaterThan(0);
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('0px');
+      fixture.destroy();
+      expect(raiz.getPropertyValue('--chamada-faixa')).toBe('');
+    });
+
+    it('sem chamada o --chamada-faixa é 0px e o modal não recolhe nada', async () => {
+      const { fixture } = render(undefined, 1093);
+      await fixture.whenStable();
+      abrirModal();
+      await new Promise((r) => setTimeout(r, 0));
+      await fixture.whenStable();
+      expect(document.documentElement.style.getPropertyValue('--chamada-faixa')).toBe('0px');
+    });
+
+    it('a coluna (>= 1100 px) não publica altura de faixa', async () => {
+      const { fixture } = render(undefined, 1440);
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(document.documentElement.style.getPropertyValue('--chamada-faixa')).toBe('0px');
     });
   });
 });

@@ -49,7 +49,7 @@ function montar(flag: 'true' | 'false') {
   process.env['PESSOAS_MIGRATION_ENABLED'] = flag;
   const prisma: any = {
     isConnected: true,
-    pessoas: {},
+    pessoas: { findMany: jest.fn(async () => []) },
     visitas: { findFirst: jest.fn(async () => null) },
     visitantes: {
       findFirst: jest.fn(async () => null),
@@ -83,7 +83,7 @@ function montar(flag: 'true' | 'false') {
   );
   const s = svc as any;
   jest.spyOn(s, 'assertPodeUsarApartamento').mockResolvedValue(undefined);
-  jest.spyOn(s, 'verificarSeBloqueadoPessoa').mockResolvedValue(false);
+  jest.spyOn(s, 'bloqueioTolerante').mockResolvedValue(null);
   jest.spyOn(s, 'verificarSeBloqueado').mockResolvedValue(false);
   jest.spyOn(s, 'aptosDoMoradorMobile').mockResolvedValue(undefined);
   jest.spyOn(s, 'resolveFoto').mockImplementation(async (v: any) => v ?? null);

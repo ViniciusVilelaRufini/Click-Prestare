@@ -40,6 +40,10 @@ function buildHarness() {
       updateMany: visitantesDelegate,
     },
     pessoas: {
+      // Bloqueio tolerante (onda DADOS item 9): a lista de bloqueados do condomínio.
+      findMany: jest.fn(async ({ where }: any) =>
+        pessoas.filter((p) => p.id_condominio === where.id_condominio && (where.bloqueado === undefined || p.bloqueado === where.bloqueado)),
+      ),
       findUnique: jest.fn(async ({ where }: any) => pessoas.find((p) => p.id === where.id) ?? null),
       findFirst: jest.fn(async ({ where }: any) => {
         if (where.id !== undefined) {

@@ -96,6 +96,26 @@ describe.each([
     expect(await e.criarSeAusente('bulk:2', true, 60_000)).toBe(true);
   });
 
+  it('substituirSe: troca só se o valor ainda for o lido (rajada: um ganha), e renova o prazo', async () => {
+    const e = criar();
+    await e.definir('trava:1', { em: 1 }, 60_000);
+    const [a, b] = await Promise.all([e.substituirSe('trava:1', { em: 1 }, { em: 2 }, 60_000), e.substituirSe('trava:1', { em: 1 }, { em: 3 }, 60_000)]);
+    expect([a, b].filter(Boolean)).toHaveLength(1);
+    expect([2, 3]).toContain((await e.obter<any>('trava:1'))?.valor.em);
+    expect(await e.substituirSe('trava:1', { em: 1 }, { em: 9 }, 60_000)).toBe(false);
+    expect(await e.substituirSe('nao-existe', { em: 1 }, { em: 9 }, 60_000)).toBe(false);
+    const atual = (await e.obter<any>('trava:1'))!;
+    expect(await e.substituirSe('trava:1', atual.valor, { em: 4 }, 120_000)).toBe(true);
+    expect((await e.obter<any>('trava:1'))!.expiraEm.getTime()).toBeGreaterThan(Date.now() + 100_000);
+  });
+
+  it('somar: acumula frações entre chamadores e cria a chave com o prazo', async () => {
+    const e = criar();
+    expect(await e.somar('min:1', 1.5, 60_000)).toBe(1.5);
+    await Promise.all([e.somar('min:1', 2, 60_000), e.somar('min:1', 0.25, 60_000)]);
+    expect((await e.obter<number>('min:1'))?.valor).toBeCloseTo(3.75);
+  });
+
   it('consumirUmaVez entrega uma vez só', async () => {
     const e = criar();
     await e.definir('pedido:5', true, 60_000);

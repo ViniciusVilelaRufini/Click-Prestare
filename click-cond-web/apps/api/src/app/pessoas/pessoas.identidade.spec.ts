@@ -84,4 +84,60 @@ describe('PessoasService.obterOuCriar — fusão de identidade', () => {
     expect(r.id).toBe(20);
     expect(prisma.pessoas.create).not.toHaveBeenCalled();
   });
+  /**
+   * Onda DADOS item 2: o documento sozinho não autoriza reescrever a Pessoa.
+   * Mesma regra do interfone: documento + primeiro nome, ou documento + 2
+   * sobrenomes. Fora disso é OUTRA pessoa usando o CPF de alguém: 409, e o
+   * nome/foto do cadastro existente ficam intactos.
+   */
+  describe('documento de outra pessoa', () => {
+    const cadastro = () => ({
+      id: 30, id_condominio: 1, nome: 'Vinicius Vilela Rufini', doc_identificacao: '52998224725',
+      foto_pessoa: 'visitantes/vini.jpg', face_id: 'face-vini',
+    });
+
+    it('nome diferente com o mesmo CPF: 409 e nada é reescrito', async () => {
+      const { svc, prisma } = build([cadastro()]);
+      await expect(
+        svc.obterOuCriar(1, { nome: 'Pedro Almeida', doc_identificacao: '529.982.247-25', foto_pessoa: 'visitantes/pedro.jpg' } as any),
+      ).rejects.toMatchObject({ status: 409, message: 'CPF já cadastrado para outra pessoa' });
+      expect(prisma.pessoas.update).not.toHaveBeenCalled();
+      expect(prisma.pessoas.create).not.toHaveBeenCalled();
+    });
+
+    it('morador do app (aptosDoChamador): mesmo 409, mas sem revelar que o CPF existe', async () => {
+      const { svc } = build([cadastro()]);
+      const erro: any = await svc
+        .obterOuCriar(1, { nome: 'Pedro Almeida', doc_identificacao: '52998224725' } as any, { aptosDoChamador: [100] })
+        .catch((e) => e);
+      expect(erro.status).toBe(409);
+      expect(erro.message).toBe('Não foi possível cadastrar com este documento. Confira os dados ou fale com a portaria.');
+      expect(erro.message).not.toMatch(/já cadastrado/i);
+    });
+
+    it('mesmo primeiro nome com o CPF: é ela (correção de nome e foto nova continuam valendo)', async () => {
+      const { svc, prisma } = build([cadastro()]);
+      const r = await svc.obterOuCriar(1, { nome: 'Vinícius Rufini', doc_identificacao: '52998224725', foto_pessoa: 'visitantes/nova.jpg' } as any);
+      expect(r.id).toBe(30);
+      expect(prisma.pessoas.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: 30 }, data: expect.objectContaining({ foto_pessoa: 'visitantes/nova.jpg' }) }),
+      );
+    });
+
+    it('primeiro nome mal escrito mas 2 sobrenomes batendo com o CPF: é ela', async () => {
+      const { svc } = build([cadastro()]);
+      const r = await svc.obterOuCriar(1, { nome: 'Nisio Vilela Rufini', doc_identificacao: '52998224725' } as any);
+      expect(r.id).toBe(30);
+    });
+
+    it('a corrida do índice único (P2002) segue a mesma regra', async () => {
+      const existente = cadastro();
+      const { svc, prisma } = build([]);
+      prisma.pessoas.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(existente);
+      prisma.pessoas.create.mockRejectedValueOnce(Object.assign(new Error('dup'), { code: 'P2002' }));
+      await expect(svc.obterOuCriar(1, { nome: 'Pedro Almeida', doc_identificacao: '52998224725' } as any)).rejects.toMatchObject({ status: 409 });
+    });
+  });
 });

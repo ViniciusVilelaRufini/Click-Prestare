@@ -126,6 +126,8 @@ export async function prepararCenario(bruto, { arquivo = '(memória)', lerArquiv
     expectativas,
     foto: lerFoto(bruto.foto, arquivo),
     persona,
+    // R-emerg (30/11): "emergencia" = a vaga reservada (portaria virtual lotada, sem porteiro online).
+    modo: bruto.modo === 'emergencia' ? 'emergencia' : 'normal',
   };
 }
 

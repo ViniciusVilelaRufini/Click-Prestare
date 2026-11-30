@@ -27,6 +27,7 @@ export const FONTES = {
   'interfone/morador-falado.ts': 'morador-falado.js',
   'interfone/documento-falado.ts': 'documento-falado.js',
   'interfone/empresa-falada.ts': 'empresa-falada.js',
+  'interfone/aviso-ia.ts': 'aviso-ia.js',
   'common/documento.util.ts': 'documento.util.js',
   'common/rotulo-bloco.util.ts': 'rotulo-bloco.util.js',
   'common/formatar-apto.util.ts': 'formatar-apto.util.js',

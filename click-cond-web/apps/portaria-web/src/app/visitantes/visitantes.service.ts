@@ -284,6 +284,7 @@ export class VisitantesService {
       dias_semana?: string | null;
       categorias?: string | null;
       bloqueado?: number;
+      consentimento_biometria?: boolean;
     }>,
   ): Observable<{ ok: boolean; atualizados: number }> {
     return this.http.put<{ ok: boolean; atualizados: number }>(`${this.base}/pessoa/${idRef}`, dto);

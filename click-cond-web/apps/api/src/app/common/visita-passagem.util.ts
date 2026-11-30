@@ -13,13 +13,23 @@ import { randomInt } from 'crypto';
  *    a visita ativa;
  *  - visita ainda não usada → a própria.
  */
-export async function visitaParaNovaPassagem(prisma: any, ref: any): Promise<number> {
+export async function visitaParaNovaPassagem(
+  prisma: any,
+  ref: any,
+  opts: { idApartamento?: number | null } = {},
+): Promise<number> {
   if (ref.data_entrada && !ref.data_saida) {
     throw new BadRequestException(
       'Este visitante já está no condomínio. Dê baixa antes de registrar uma nova passagem.',
     );
   }
   if (!ref.data_entrada && !ref.data_saida) return Number(ref.id);
+  // Visita longa (saiu, segue liberada com término no futuro, PIN mantido): é a
+  // própria — uma cópia deixaria DUAS visitas liberadas da mesma Pessoa na
+  // mesma unidade, cada uma com um PIN (onda DADOS, item 3). Para outra unidade
+  // não: a liberação é desta.
+  const mesmaUnidade = opts.idApartamento == null || Number(opts.idApartamento) === Number(ref.id_apartamento);
+  if (mesmaUnidade && pinSobreviveASaida(ref)) return Number(ref.id);
 
   const nova = await prisma.visitas.create({
     data: {

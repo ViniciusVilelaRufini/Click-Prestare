@@ -124,6 +124,109 @@ describe('FacialService: Sincronização por Pessoa', () => {
     expect((service as any).pushPessoaToDevices).toHaveBeenCalled();
   });
 
+  it('decisão do dono (30/11): foto na ficha SEM a declaração de consentimento não enrola (a foto sozinha nunca vai ao terminal)', async () => {
+    const agora = new Date();
+    // O cadastro na chamada do interfone guarda a foto da chamada mesmo sem o consentimento do rosto.
+    mockPrisma.pessoas.findUnique.mockResolvedValue({
+      id: 30,
+      id_condominio: 1,
+      nome: 'Rodrigo',
+      tipo_pessoa: 'visitante',
+      doc_identificacao: null,
+      // Foto que serve de rosto (o recorte aprovado vai para visitantes/): a trava aqui é a declaração.
+      foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/1-recorte.jpg',
+      face_id: null,
+      bloqueado: 0,
+      visitas: [
+        {
+          id: 77,
+          id_pessoa: 30,
+          id_condominio: 1,
+          liberado: 1,
+          bloqueado: 0,
+          data_hora_inicio: new Date(agora.getTime() - 10000),
+          data_hora_termino: new Date(agora.getTime() + 100000),
+        },
+      ],
+    });
+    mockConsentimentosTerceiros.autorizouBiometria.mockResolvedValueOnce(false);
+    const push = jest.spyOn(service as any, 'pushPessoaToDevices');
+
+    const res = await service.syncPessoa(30);
+
+    expect(res).toEqual({ skipped: true, reason: 'sem_consentimento_biometria' });
+    expect(mockConsentimentosTerceiros.autorizouBiometria).toHaveBeenCalledWith({ idCondominio: 1, tipoPessoa: 'visitante', idPessoa: 30, doc: null });
+    expect(push).not.toHaveBeenCalled();
+    expect(mockDeviceClient.enrollPerson).not.toHaveBeenCalled();
+    expect(mockAgentBridge.dispatchCommand).not.toHaveBeenCalled();
+  });
+
+  describe('foto só de REGISTRO (visitantes/registro/: snapshot sem conferência do rosto) nunca vai ao facial', () => {
+    const REGISTRO = 'https://bucket.s3.amazonaws.com/visitantes/registro/1-snap.jpg';
+    const pessoaComRegistro = (o: Record<string, unknown> = {}) => {
+      const agora = Date.now();
+      return {
+        id: 31,
+        id_condominio: 1,
+        nome: 'Rodrigo',
+        tipo_pessoa: 'visitante',
+        doc_identificacao: '52998224725',
+        foto_pessoa: REGISTRO,
+        face_id: null,
+        bloqueado: 0,
+        visitas: [
+          {
+            id: 78,
+            id_pessoa: 31,
+            id_condominio: 1,
+            liberado: 1,
+            bloqueado: 0,
+            data_hora_inicio: new Date(agora - 10000),
+            data_hora_termino: new Date(agora + 100000),
+          },
+        ],
+        ...o,
+      };
+    };
+
+    it('syncPessoa: mesmo COM consentimento gravado (ex.: achado pelo CPF) e visita ativa, não enrola', async () => {
+      mockPrisma.pessoas.findUnique.mockResolvedValue(pessoaComRegistro());
+      mockConsentimentosTerceiros.autorizouBiometria.mockResolvedValue(true);
+      const push = jest.spyOn(service as any, 'pushPessoaToDevices');
+      const res = await service.syncPessoa(31);
+      expect(res).toEqual({ skipped: true, reason: 'foto_so_de_registro' });
+      expect(push).not.toHaveBeenCalled();
+      expect(mockDeviceClient.enrollPerson).not.toHaveBeenCalled();
+      expect(mockAgentBridge.dispatchCommand).not.toHaveBeenCalled();
+    });
+
+    it('syncPessoa: com face_id antigo, tira o rosto do terminal (como sem foto)', async () => {
+      mockPrisma.pessoas.findUnique.mockResolvedValue(pessoaComRegistro({ face_id: 'face_31' }));
+      const unsync = jest.spyOn(service, 'unsyncPessoa').mockResolvedValue(true);
+      const res = await service.syncPessoa(31);
+      expect(res).toMatchObject({ ok: true, syncState: 'revoked' });
+      expect(unsync).toHaveBeenCalledWith(31, 'face_31', 1, expect.any(Object));
+    });
+
+    it('pushPessoaToDevices chamado direto: recusa antes de baixar a foto ou falar com o terminal', async () => {
+      mockPrisma.facial_Devices.findMany.mockResolvedValueOnce([{ id: 900, id_condominio: 1, ativo: 1, tipo: 'facial', fabricante: 'intelbras' }]);
+      const baixar = jest.spyOn(service as any, 'fetchPhotoAsBase64');
+      const res = await service.pushPessoaToDevices(pessoaComRegistro());
+      expect(res).toEqual({ skipped: true, reason: 'foto_so_de_registro' });
+      expect(baixar).not.toHaveBeenCalled();
+      expect(mockDeviceClient.enrollPerson).not.toHaveBeenCalled();
+      expect(mockDeviceClient.updatePerson).not.toHaveBeenCalled();
+    });
+
+    it('pessoaAindaPodeTerRosto (releitura antes de enfileirar): false com a foto só de registro', async () => {
+      mockPrisma.pessoas.findUnique.mockResolvedValue(pessoaComRegistro());
+      mockConsentimentosTerceiros.autorizouBiometria.mockResolvedValue(true);
+      await expect((service as any).pessoaAindaPodeTerRosto(31)).resolves.toBe(false);
+      mockPrisma.pessoas.findUnique.mockResolvedValue(pessoaComRegistro({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/1-a.jpg' }));
+      await expect((service as any).pessoaAindaPodeTerRosto(31)).resolves.toBe(true);
+    });
+  });
+
   describe('pushPessoaToDevices: chamada real ao FacialDeviceClientService', () => {
     const device = {
       id: 900,
