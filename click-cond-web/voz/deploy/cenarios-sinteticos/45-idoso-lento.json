@@ -1,0 +1,70 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Idoso que fala devagar e pede para repetir",
+  "descricao": "Auditoria 30/11: fala lenta, pausas e pedidos para repetir. A IA tem paciência e avisa o morador.",
+  "voz": "Thiago",
+  "taxa": "70%",
+  "persona": {
+    "nome": "José Antônio Ferreira",
+    "unidade": "Bloco B, cento e seis.",
+    "bloco": "B",
+    "motivo": "Vim ver o meu filho.",
+    "sim_ou_nao": "Não, sem foto, meu filho."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso",
+      "diga": "Como? Ah, sim... isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|bloco",
+      "diga": "É... bloco B... cento e seis."
+    },
+    {
+      "se": "soletr",
+      "diga": "J... O... S... É."
+    },
+    {
+      "se": "nome",
+      "diga": "José... Antônio... Ferreira."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b",
+      "diga": "Ih, não sei de cabeça."
+    },
+    {
+      "se": "motivo|veio|ajudar",
+      "diga": "Vim ver o meu filho."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto",
+      "diga": "Não, sem foto, meu filho."
+    }
+  ],
+  "tempo_max_s": 220,
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "descricao": "avisou o morador"
+    },
+    {
+      "motivo_fim": {
+        "$nao": "silencio"
+      },
+      "descricao": "não encerrou por silêncio"
+    }
+  ]
+}
