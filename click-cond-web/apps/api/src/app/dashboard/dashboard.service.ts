@@ -403,6 +403,8 @@ export class DashboardService {
     const saidasVisitantesFlat = ultSaidasVisitantes.map(flatVisitaRow);
 
     const ultimosEventos: DashboardSummary['ultimosEventos'] = [];
+    // tipo+id da pessoa de cada evento facial (fora da resposta): chave de agrupamento dos negados.
+    const identidadeFacial = new WeakMap<object, string>();
 
     // Para deduplicar: se um visitante teve um acesso facial (entrada ou saída)
     // dentro de ±15s do data_entrada/data_saida, é o mesmo evento físico —
@@ -984,12 +986,13 @@ export class DashboardService {
             historicoAcessos,
           },
         });
+        if (a.id_pessoa !== null) identidadeFacial.set(ultimosEventos[ultimosEventos.length - 1], `${a.tipo_pessoa}:${a.id_pessoa}`);
       }
     }
 
     // Os 15 mais recentes no geral (aba "Todos") + os 15 de cada tipo: as abas do card filtram
     // esta lista no front, e cortar só no geral deixava "Encomendas"/"Ocorrências" vazias.
-    const sortedEvents = selecionarUltimosEventos(agruparEventosRuidosos(ultimosEventos), 15);
+    const sortedEvents = selecionarUltimosEventos(agruparEventosRuidosos(ultimosEventos, (e) => identidadeFacial.get(e) ?? null), 15);
 
     return {
       visitantesAtivos,
@@ -1154,32 +1157,42 @@ export function selecionarUltimosEventos<T extends { tipo: string; quando: strin
 }
 
 const JANELA_OSCILACAO_MS = 60_000;
+const TETO_OSCILACAO_MS = 10 * 60_000;
 const JANELA_NEGADOS_MS = 5 * 60_000;
+/** Nomes-padrão do terminal: não identificam ninguém, então nunca agrupam. */
+const NOME_PADRAO = /^(desconhecid[oa]|n[aã]o reconhecid[oa]|n[aã]o identificad[oa]|visitante|unknown|stranger|sem nome|-|—)$/i;
 
 /**
- * Tira o ruído de "Últimos eventos": offline/online do mesmo dispositivo com menos de 60 s entre
- * si viram um "oscilou (Ns)" (o monitor pisca com a rede e enchia o card), e tentativas negadas
- * seguidas da mesma pessoa em até 5 min viram "N tentativas negadas". Mantém a ordem decrescente;
- * o evento resultante usa o horário e os detalhes do mais recente do grupo. Exportada para teste.
+ * Tira o ruído de "Últimos eventos". Dispositivo: offline/online ALTERNADOS do mesmo aparelho, com
+ * menos de 60 s entre vizinhos e no máximo 10 min por grupo, viram "oscilou (Ns)" (se o último
+ * estado for offline, "e segue offline"); dois offline seguidos não são oscilação. Negados: mesma
+ * pessoa (`identidadeNegado`, ex. tipo+id; sem ela, o nome, desde que não seja vazio nem padrão) e
+ * mesmo motivo em até 5 min viram "N tentativas negadas". Mantém a ordem decrescente; o evento
+ * resultante usa o horário e os detalhes do mais recente do grupo. Exportada para teste.
  */
 export function agruparEventosRuidosos<
   T extends { tipo: string; descricao: string; quando: string; direcao?: string; detalhes: { nome?: string; status?: string } },
->(eventos: T[]): T[] {
+>(eventos: T[], identidadeNegado?: (e: T) => string | null): T[] {
   const ms = (e: T) => new Date(e.quando).getTime();
   const ordenados = [...eventos].sort((a, b) => ms(b) - ms(a));
-  const ehNegado = (e: T) => e.tipo === 'Acesso Facial' && e.direcao === 'negado' && !!e.detalhes?.nome;
+  const motivoDe = (e: T) => /^.*? \(([^)]*)\) tentou acesso/.exec(e.descricao)?.[1] ?? '';
+  const aparelhoDe = (e: T) => /"([^"]+)"/.exec(e.descricao)?.[1];
   const chave = (e: T): string | null => {
     if (e.tipo === 'Dispositivo') {
-      // O monitor só grava o aparelho dentro das aspas da descrição.
-      const m = /"([^"]+)"/.exec(e.descricao);
-      return m ? `disp:${m[1]}` : null;
+      const n = aparelhoDe(e);
+      return n && (e.direcao === 'offline' || e.direcao === 'online') ? `disp:${n}` : null;
     }
-    return ehNegado(e) ? `neg:${e.detalhes.nome}` : null;
+    if (e.tipo === 'Acesso Facial' && e.direcao === 'negado') {
+      const nome = (e.detalhes?.nome ?? '').trim();
+      if (!nome || NOME_PADRAO.test(nome)) return null;
+      const id = identidadeNegado?.(e);
+      if (identidadeNegado && id === null) return null; // rosto sem pessoa identificada
+      return `neg:${id ?? nome}:${motivoDe(e)}`;
+    }
+    return null;
   };
-  const janela = (e: T) => (e.tipo === 'Dispositivo' ? JANELA_OSCILACAO_MS : JANELA_NEGADOS_MS);
 
-  // Percorre do mais antigo ao mais novo, ligando cada evento ao grupo aberto da mesma chave
-  // enquanto o intervalo para o último do grupo couber na janela.
+  // Do mais antigo ao mais novo, ligando cada evento ao grupo aberto da mesma chave.
   const grupos: T[][] = [];
   const aberto = new Map<string, T[]>();
   for (const e of [...ordenados].reverse()) {
@@ -1189,8 +1202,14 @@ export function agruparEventosRuidosos<
       continue;
     }
     const g = aberto.get(k);
-    if (g && ms(e) - ms(g[g.length - 1]) < janela(e)) {
-      g.push(e);
+    const ult = g?.[g.length - 1];
+    const cabe =
+      !!g && !!ult &&
+      (e.tipo === 'Dispositivo'
+        ? ms(e) - ms(ult) < JANELA_OSCILACAO_MS && ms(e) - ms(g[0]) <= TETO_OSCILACAO_MS && e.direcao !== ult.direcao
+        : ms(e) - ms(ult) < JANELA_NEGADOS_MS);
+    if (cabe) {
+      g!.push(e);
     } else {
       const novo = [e];
       aberto.set(k, novo);
@@ -1202,11 +1221,11 @@ export function agruparEventosRuidosos<
     if (g.length < 2) return g[0];
     const ultimo = g[g.length - 1];
     if (ultimo.tipo === 'Dispositivo') {
-      const nome = /"([^"]+)"/.exec(ultimo.descricao)?.[1] ?? '';
       const seg = Math.round((ms(ultimo) - ms(g[0])) / 1000);
-      return { ...ultimo, descricao: `O dispositivo "${nome}" oscilou (${seg}s)` };
+      const fim = ultimo.direcao === 'offline' ? ' e segue offline' : '';
+      return { ...ultimo, descricao: `O dispositivo "${aparelhoDe(ultimo) ?? ''}" oscilou (${seg}s)${fim}` };
     }
-    const motivo = /^.*? \(([^)]*)\) tentou acesso/.exec(ultimo.descricao)?.[1];
+    const motivo = motivoDe(ultimo);
     return {
       ...ultimo,
       descricao: `${ultimo.detalhes.nome} — ${g.length} tentativas negadas${motivo ? ` (${motivo})` : ''}`,

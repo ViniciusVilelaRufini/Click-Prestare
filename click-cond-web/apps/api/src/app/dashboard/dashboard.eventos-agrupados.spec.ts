@@ -62,3 +62,64 @@ describe('agruparEventosRuidosos', () => {
     expect(r.map((e) => e.quando)).toEqual([t('09:40:00'), t('09:31:00'), t('09:20:00')]);
   });
 });
+
+describe('agruparEventosRuidosos — oscilação (teto e último estado)', () => {
+  const t = (s: string) => new Date(`2026-11-30T${s}-03:00`).toISOString();
+  const disp = (id: number, on: boolean, seg: number) => ({
+    tipo: 'Dispositivo',
+    descricao: `O dispositivo "Portão" ${on ? 'voltou a ficar online' : 'ficou offline'}.`,
+    quando: t(`10:${String(Math.floor(seg / 60)).padStart(2, '0')}:${String(seg % 60).padStart(2, '0')}`),
+    direcao: on ? ('online' as const) : ('offline' as const),
+    detalhes: { id, nome: 'Dispositivos', status: on ? 'Online' : 'Offline' },
+  });
+
+  it('termina offline: "e segue offline", direção e status offline', () => {
+    const r = agruparEventosRuidosos([disp(3, false, 20), disp(2, true, 10), disp(1, false, 0)]);
+    expect(r).toHaveLength(1);
+    expect(r[0].descricao).toBe('O dispositivo "Portão" oscilou (20s) e segue offline');
+    expect(r[0].direcao).toBe('offline');
+    expect(r[0].detalhes.status).toBe('Offline');
+  });
+
+  it('dois offline seguidos não são oscilação', () => {
+    expect(agruparEventosRuidosos([disp(2, false, 10), disp(1, false, 0)])).toHaveLength(2);
+  });
+
+  it('rede ruim longa: cada grupo tem no máximo 10 min', () => {
+    const evs = Array.from({ length: 30 }, (_, i) => disp(i, i % 2 === 1, i * 50));
+    const r = agruparEventosRuidosos(evs.reverse());
+    expect(r.length).toBeGreaterThan(1);
+    for (const e of r) {
+      const m = /\((\d+)s\)/.exec(e.descricao);
+      if (m) expect(Number(m[1])).toBeLessThanOrEqual(600);
+    }
+  });
+});
+
+describe('agruparEventosRuidosos — negados por pessoa', () => {
+  const t = (s: string) => new Date(`2026-11-30T${s}-03:00`).toISOString();
+  const neg = (id: number, nome: string, hora: string, motivo = 'Sem visita') => ({
+    tipo: 'Acesso Facial',
+    descricao: `${nome} (${motivo}) tentou acesso (negado) pelo terminal facial`,
+    quando: t(hora),
+    direcao: 'negado' as const,
+    detalhes: { id, nome },
+  });
+  const pessoas: Record<number, string | null> = { 1: 'morador:10', 2: 'morador:10', 3: 'morador:11', 4: 'morador:11', 5: null, 6: null, 7: 'visitante:1', 8: 'visitante:1' };
+  const ident = (e: any) => pessoas[e.detalhes.id] ?? null;
+
+  it('homônimos com ids diferentes não se fundem', () => {
+    const r = agruparEventosRuidosos([neg(4, 'Ana Silva', '09:02:00'), neg(3, 'Ana Silva', '09:01:00'), neg(2, 'Ana Silva', '09:00:30'), neg(1, 'Ana Silva', '09:00:00')], ident);
+    expect(r).toHaveLength(2);
+    expect(r.every((e) => /2 tentativas negadas/.test(e.descricao))).toBe(true);
+  });
+
+  it('"Desconhecido" e rosto sem pessoa nunca agrupam', () => {
+    expect(agruparEventosRuidosos([neg(8, 'Desconhecido', '09:02:00'), neg(7, 'Desconhecido', '09:01:00')], ident)).toHaveLength(2);
+    expect(agruparEventosRuidosos([neg(6, 'Carlos', '09:02:00'), neg(5, 'Carlos', '09:01:00')], ident)).toHaveLength(2);
+  });
+
+  it('motivos diferentes não agrupam', () => {
+    expect(agruparEventosRuidosos([neg(2, 'Ana', '09:01:00', 'Fora do horário'), neg(1, 'Ana', '09:00:00', 'Sem visita')], ident)).toHaveLength(2);
+  });
+});
