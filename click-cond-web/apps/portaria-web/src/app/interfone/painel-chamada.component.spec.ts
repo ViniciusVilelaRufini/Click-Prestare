@@ -471,4 +471,52 @@ describe('PainelChamadaComponent', () => {
       expect(botao('EXPANDIR')!.getAttribute('aria-label')).toBe('Expandir chamada');
     });
   });
+
+  describe('faixa com modal ou gaveta aberto (1093 x 650)', () => {
+    afterEach(() => {
+      document.documentElement.style.removeProperty('--chamada-faixa');
+      document.documentElement.style.removeProperty('--chamada-coluna');
+      document.body.querySelectorAll('.ps-modal').forEach((n) => n.remove());
+    });
+
+    function abrirModal(): HTMLElement {
+      const m = document.createElement('div');
+      m.className = 'ps-modal';
+      document.body.appendChild(m);
+      m.classList.add('on');
+      return m;
+    }
+
+    it('chamada em andamento + modal aberto: recolhe na barra mínima e publica --chamada-faixa para subir o modal e os toasts', async () => {
+      const { fixture, el, painel } = render(undefined, 1093);
+      await emConversa(fixture);
+      const raiz = document.documentElement.style;
+      expect(el.querySelector('[data-teste="faixa-recolhida"]')).toBeNull();
+      abrirModal();
+      await new Promise((r) => setTimeout(r, 0));
+      await fixture.whenStable();
+      expect(painel().getAttribute('data-modo')).toBe('faixa');
+      expect(el.querySelector('[data-teste="faixa-recolhida"]')).not.toBeNull();
+      expect(parseInt(raiz.getPropertyValue('--chamada-faixa'), 10)).toBeGreaterThan(0);
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('0px');
+      fixture.destroy();
+      expect(raiz.getPropertyValue('--chamada-faixa')).toBe('');
+    });
+
+    it('sem chamada o --chamada-faixa é 0px e o modal não recolhe nada', async () => {
+      const { fixture } = render(undefined, 1093);
+      await fixture.whenStable();
+      abrirModal();
+      await new Promise((r) => setTimeout(r, 0));
+      await fixture.whenStable();
+      expect(document.documentElement.style.getPropertyValue('--chamada-faixa')).toBe('0px');
+    });
+
+    it('a coluna (>= 1100 px) não publica altura de faixa', async () => {
+      const { fixture } = render(undefined, 1440);
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(document.documentElement.style.getPropertyValue('--chamada-faixa')).toBe('0px');
+    });
+  });
 });

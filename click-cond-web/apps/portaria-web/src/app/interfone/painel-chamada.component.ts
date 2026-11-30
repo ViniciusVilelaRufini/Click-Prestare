@@ -42,6 +42,12 @@ const CONSULTA_COLUNA = `(min-width: ${LARGURA_COLUNA_PX}px)`;
 /** Largura da coluna; publicada em `--chamada-coluna` no <html> enquanto ela aparece. */
 const LARGURA_COLUNA_PAINEL_PX = 380;
 const VAR_COLUNA = '--chamada-coluna';
+/** Altura da faixa; publicada em `--chamada-faixa` no <html> para modais, gavetas e avisos subirem acima dela. */
+const VAR_FAIXA = '--chamada-faixa';
+/** Altura da barra mínima (portão, tempo, Abrir portão e Encerrar) quando a faixa está recolhida. */
+const ALTURA_FAIXA_RECOLHIDA_PX = 72;
+/** Modal ou gaveta de qualquer tela aberta (a classe `on` mostra o elemento). */
+const SELETOR_SOBREPOSICAO = '.ps-modal.on, .ps-drawer.on';
 
 const CLASSES_COLUNA = 'relative z-[200] w-[380px] shrink-0 h-screen overflow-y-auto border-l border-[var(--line-100)] bg-[var(--bg-100)] p-3';
 const CLASSES_FAIXA =
@@ -71,6 +77,7 @@ const CLASSES_FAIXA =
       [class.hidden]="!visivel()"
       [attr.data-modo]="modo()"
       data-teste="painel-interfone"
+      #painelRaiz
     >
       @if (modo() === 'faixa' && store.emChamada()) {
         <div class="flex justify-center -mb-1">
@@ -234,6 +241,7 @@ const CLASSES_FAIXA =
 export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly store = inject(InterfoneStore);
 
+  private readonly painelRaiz = viewChild<ElementRef<HTMLElement>>('painelRaiz');
   private readonly video = viewChild.required<ElementRef<HTMLVideoElement>>('video');
   private readonly audio = viewChild.required<ElementRef<HTMLAudioElement>>('audio');
 
@@ -299,8 +307,36 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
     return d >= AVISO_FIM_S ? `${texto} · encerra em ${Math.max(0, MAX_CONVERSA_S - d)} s` : texto;
   });
 
+  /** Há modal ou gaveta aberto (observado no <body>, fora de evento do Angular: grava no signal). */
+  readonly sobreposicaoAberta = signal(false);
+  private observador: MutationObserver | null = null;
+
+  /** Altura que a faixa ocupa embaixo; 0 na coluna ou sem painel visível. */
+  readonly alturaFaixaPx = computed(() => {
+    if (this.modo() !== 'faixa' || !this.visivel()) return 0;
+    if (this.recolhida()) return ALTURA_FAIXA_RECOLHIDA_PX;
+    const el = this.faixaEl();
+    return el && el.offsetHeight > 0 ? el.offsetHeight : ALTURA_FAIXA_RECOLHIDA_PX;
+  });
+  private readonly faixaEl = signal<HTMLElement | null>(null);
+
   constructor() {
     this.consulta?.addEventListener('change', this.aoVirar);
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined') {
+      const verificar = () => this.sobreposicaoAberta.set(!!document.querySelector(SELETOR_SOBREPOSICAO));
+      this.observador = new MutationObserver(verificar);
+      this.observador.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+      verificar();
+    }
+    // Faixa + chamada em andamento + modal/gaveta aberto: recolhe na barra mínima, para o modal não ficar escondido embaixo dela.
+    effect(() => {
+      if (this.modo() === 'faixa' && this.sobreposicaoAberta() && this.store.emChamada()) {
+        untracked(() => this.recolhido.set(true));
+      }
+    });
+    effect(() => {
+      document.documentElement.style.setProperty(VAR_FAIXA, `${this.alturaFaixaPx()}px`);
+    });
     effect(() => {
       const largura = this.colunaAberta() ? `${LARGURA_COLUNA_PAINEL_PX}px` : '0px';
       document.documentElement.style.setProperty(VAR_COLUNA, largura);
@@ -348,12 +384,15 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
 
   ngAfterViewInit(): void {
     this.store.registrarMidia(this.video().nativeElement, this.audio().nativeElement);
+    this.faixaEl.set(this.painelRaiz()?.nativeElement ?? null);
   }
 
   ngOnDestroy(): void {
     if (this.relogio) clearInterval(this.relogio);
     this.consulta?.removeEventListener('change', this.aoVirar);
     document.documentElement.style.removeProperty(VAR_COLUNA);
+    document.documentElement.style.removeProperty(VAR_FAIXA);
+    this.observador?.disconnect();
     this.store.registrarMidia(null, null);
     this.store.parar();
   }
