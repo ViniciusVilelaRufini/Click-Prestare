@@ -729,6 +729,8 @@ export class InterfoneIaService {
     if (classificacao === 'suspeita') this.alertar(c, { motivo: resumo ?? MOTIVO_SUSPEITA, tipo: 'ia_suspeita' });
     if (motivoFim === 'erro') this.alertar(c, { motivo: MOTIVO_FALHA, tipo: 'ia_indisponivel' });
     this.metricas(c, metricas, motivoFim === 'erro');
+    // Cota diária de minutos da IA por condomínio (frente INFRA): soma em segundo plano.
+    this.nucleo.emSegundoPlano(`minutos de IA da chamada ${c.id}`, () => this.nucleo.somarMinutosIa(c.id_condominio, metricas?.['duracao_s']));
     this.realtime?.emitirCentral('interfone:ia', { id: c.id, fim: true, resumo });
     return { ok: true };
   }

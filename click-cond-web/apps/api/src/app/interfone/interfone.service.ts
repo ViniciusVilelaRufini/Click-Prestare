@@ -6,6 +6,16 @@ import { StorageService } from '../common/storage/storage.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { donoDaReserva, liberarReservas, reservarChamada } from './estado-interfone';
+import { diaAtual, limiteCota } from '../common/cota-ia';
+import { emfMinutosIa, publicarEmf } from './voz-metricas';
+
+/**
+ * Cota diária de minutos da portaria virtual por condomínio (frente INFRA, 30/11): estourada, a chamada
+ * segue como sem a IA (porteiro online, senão o caminho de antes). Sobrescreve: IA_PORTAO_COTA_MINUTOS_DIA
+ * (o env do EB está no limite de 4096: o padrão daqui vale). Métricas IaMinutosDia / IaCotaEstourada.
+ */
+export const COTA_MINUTOS_IA_DIA = 240;
+const chaveMinutosIa = (idCondominio: number, data: string) => `interfone:ia:minutos:${idCondominio}:${data}`;
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { normalizarFabricante } from '../facial/fabricantes';
 import { DadosToque, InterfonePushService } from './interfone-push.service';
@@ -282,6 +292,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   private readonly erros = new Map<number, number[]>();
   /** Foto do visitante (InterfoneFotoService; público para os testes trocarem). */
   foto: CapturadorFotoInterfone | null = null;
+  /** Minutos de IA por condomínio por dia (público para os testes). */
+  cotaMinutosIa = limiteCota('IA_PORTAO_COTA_MINUTOS_DIA', COTA_MINUTOS_IA_DIA);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -409,6 +421,30 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** O condomínio ainda tem minutos de IA hoje? Banco com erro → true (a cota não derruba a IA). */
+  async iaDentroDaCota(idCondominio: number): Promise<boolean> {
+    try {
+      const { data } = diaAtual(this.agora());
+      const usado = Number((await this.estadoComp.obter<number>(chaveMinutosIa(idCondominio, data)))?.valor) || 0;
+      if (usado < this.cotaMinutosIa) return true;
+      this.logger.warn(`[ia] cota diária de minutos estourada no condomínio ${idCondominio} (${usado}/${this.cotaMinutosIa}): chamada sem a IA`);
+      return false;
+    } catch (e: any) {
+      this.logger.warn(`[ia] cota de minutos do condomínio ${idCondominio} não lida: ${e?.message ?? e}`);
+      return true;
+    }
+  }
+
+  /** Soma a duração de uma conversa da IA aos minutos do dia do condomínio e publica a métrica. Devolve o total. */
+  async somarMinutosIa(idCondominio: number, duracaoS: unknown): Promise<number | null> {
+    const s = typeof duracaoS === 'number' && Number.isFinite(duracaoS) && duracaoS > 0 ? duracaoS : null;
+    if (s === null) return null;
+    const { data, ttlMs } = diaAtual(this.agora());
+    const total = await this.estadoComp.somar(chaveMinutosIa(idCondominio, data), s / 60, ttlMs);
+    publicarEmf(emfMinutosIa({ condominio: idCondominio, minutosHoje: total, cotaMinutos: this.cotaMinutosIa }, this.agora()));
+    return total;
+  }
+
   private errosRecentes(idFacial: number, agora: number): number {
     const l = (this.erros.get(idFacial) ?? []).filter((t) => t > agora - MIN_MS);
     if (l.length) this.erros.set(idFacial, l);
@@ -492,7 +528,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       // Bancada 29/11 (noite): com a IA ligada, o 0 vai direto à IA, mesmo com o console aberto, e o
       // console é o 00 (o caminho de antes do 0: toca o porteiro e a IA entra se ele não atender).
       // Sem a IA, nada muda: o 0 é o de sempre e o 00 segue o caminho do ramal.
-      const ia = iaAtende({ id_condominio: facial.id_condominio, condominio: cond });
+      const ia = iaAtende({ id_condominio: facial.id_condominio, condominio: cond }) && (await this.iaDentroDaCota(facial.id_condominio));
       if (num === numPortaria) {
         return ia ? this.chamadaParaPortariaNaIa(facial, num, agora) : this.chamadaParaPortaria(facial, cond, num, agora);
       }
@@ -587,7 +623,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     agora: number,
   ): Promise<NovaChamadaFacial> {
     const idCondominio = facial.id_condominio;
-    const ia = iaAtende({ id_condominio: idCondominio, condominio: cond });
+    const ia = iaAtende({ id_condominio: idCondominio, condominio: cond }) && (await this.iaDentroDaCota(idCondominio));
     const d = await this.destinoDoCondominio(idCondominio, cond.central_contratada);
     const porteiro = d.porteiro ?? (await this.porteirosOnline(idCondominio));
     if (ia && !porteiro) return this.chamadaParaPortariaNaIa(facial, num, agora);
@@ -762,7 +798,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    */
   private async portariaEsgotada(c: ChamadaCarregada): Promise<{ proximo: 'ia' | 'encerrar' }> {
     if (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria') return { proximo: 'encerrar' };
-    if (c.estado !== 'portaria' || !iaAtende(c)) return { proximo: 'encerrar' };
+    if (c.estado !== 'portaria' || !iaAtende(c) || !(await this.iaDentroDaCota(c.id_condominio))) return { proximo: 'encerrar' };
     const iniciadaEm = noSegundo(this.agora());
     const r = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'portaria', atendida_em: null },
@@ -816,7 +852,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     opcoes: { registrarSemOperador?: boolean; emitirEmSegundoPlano?: boolean } = {},
   ): Promise<ProximoPasso> {
     const comCentral = c.condominio?.central_contratada === 1;
-    const ia = iaAtende(c);
+    const ia = iaAtende(c) && (await this.iaDentroDaCota(c.id_condominio));
     const d = await this.destinoDoCondominio(c.id_condominio, c.condominio?.central_contratada);
     let destino = d.destino;
     let porteiro: boolean;
