@@ -80,4 +80,22 @@ describe('esperados de hoje', () => {
     const lista = await esperadosHoje(banco().prisma, 100, AGORA);
     expect(JSON.stringify(lista)).not.toContain('no_horario');
   });
+  // Onda DADOS item 4: a visita longa que entrou e saiu hoje (liberada, término futuro, mesmo PIN)
+  // continua esperada — ela volta. A que saiu e terminou não.
+  it('visita liberada com término futuro conta mesmo com data_saida; terminada não', async () => {
+    const b = criarBancoFalso({
+      pessoas: [
+        { id: 1, id_condominio: 1, nome: 'Pedreiro Longo', doc_identificacao: null },
+        { id: 2, id_condominio: 1, nome: 'Visita Encerrada', doc_identificacao: null },
+      ],
+      visitas: [
+        { id: 1, id_pessoa: 1, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: HOJE_UTC(12), data_hora_inicio: HOJE_UTC(10), data_hora_termino: new Date(AGORA + 3 * 86400000) },
+        { id: 2, id_pessoa: 2, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: HOJE_UTC(12), data_hora_inicio: HOJE_UTC(10), data_hora_termino: HOJE_UTC(13) },
+      ],
+      visitantes: [],
+      deliveryAtendimentos: [],
+    });
+    const nomes = (await esperadosHoje(b.prisma, 100, AGORA)).map((e) => e.nome);
+    expect(nomes).toEqual(['Pedreiro Longo']);
+  });
 });

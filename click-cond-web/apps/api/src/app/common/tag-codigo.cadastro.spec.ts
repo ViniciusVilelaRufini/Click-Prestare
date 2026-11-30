@@ -223,6 +223,7 @@ describe('cadastro de tag — código normalizado em todos os pontos', () => {
         1,
         10,
         expect.objectContaining({ tag_rfid: 'BC614E' }),
+        undefined,
       );
     });
 

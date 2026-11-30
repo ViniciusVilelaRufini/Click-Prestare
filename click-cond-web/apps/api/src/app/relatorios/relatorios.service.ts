@@ -1,3 +1,4 @@
+import { eventoDaLinhaDoTempo, metodoDaCategoriaInterfone, rotuloMetodoInterfone } from '../common/entrada-interfone.util';
 import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import * as xlsx from 'xlsx';
@@ -1240,6 +1241,8 @@ export class RelatoriosService {
     // contra o facial já foi feita na espinha (ver eventos-espinha.ts).
     for (const v of visitasRaw.map(flatVisitaRow)) {
       const aptoStr = v.apartamento ? formatarApto(v.apartamento.apto, v.apartamento.bloco) : '';
+      // Visita liberada pelo interfone: a entrada diz por onde (não "PIN / Manual").
+      const metodoInterfone = metodoDaCategoriaInterfone(v.categorias);
       if (v.data_entrada) {
         porChave.set(`visita_entrada:${v.id}`, {
           id: `visitante-ent-${v.id}`,
@@ -1258,8 +1261,8 @@ export class RelatoriosService {
             status: v.data_saida ? 'Saída registrada' : 'No local',
             autorizadoPor: v.criadoPor?.name || 'Não informado',
             fotoPessoa: v.foto_pessoa || undefined,
-            metodoLiberacao: 'pin',
-            metodoLabel: 'PIN / Manual',
+            metodoLiberacao: metodoInterfone ?? 'pin',
+            metodoLabel: metodoInterfone ? rotuloMetodoInterfone(metodoInterfone) : 'PIN / Manual',
           },
         });
       }
@@ -1434,8 +1437,10 @@ export class RelatoriosService {
           a.evento === 'falha_acionamento' ? 'tentou acionar (falhou)' :
           'entrou';
 
+        // Abertura pelo interfone/QR/entrega: o método é a origem, não o terminal.
+        const pelaOrigem = eventoDaLinhaDoTempo(a, labelMetodoDispositivo(a.tipo_dispositivo));
         const dispLabel = labelDispositivo(a.tipo_dispositivo);
-        const dispMetodoLabel = labelMetodoDispositivo(a.tipo_dispositivo);
+        const dispMetodoLabel = pelaOrigem.metodoLabel;
 
         let foto: string | undefined;
         let aptoStr = '';
@@ -1481,7 +1486,7 @@ export class RelatoriosService {
             blocoApto: aptoStr,
             tipoPessoa: a.tipo_pessoa,
             fotoPessoa: foto,
-            metodoLiberacao: a.tipo_dispositivo,
+            metodoLiberacao: pelaOrigem.metodo === 'facial' ? a.tipo_dispositivo : pelaOrigem.metodo,
             metodoLabel: dispMetodoLabel,
             terminalNome,
             terminalIp,

@@ -1001,7 +1001,7 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     const { idPedido } = await pedidoDaIa(m);
     await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();
-    expect(m.tabelas['consentimentos_Terceiros']).toEqual([expect.objectContaining({ id_pessoa: 50, doc: '12345678', aceito: 1, maior_idade: 1 })]);
+    expect(m.tabelas['consentimentos_Terceiros']).toEqual([expect.objectContaining({ id_pessoa: 50, doc: 'MG12345678', aceito: 1, maior_idade: 1 })]);
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
   });
 

@@ -3,6 +3,56 @@ import { PrismaService } from '../prisma/prisma.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { linhaCsv } from '../common/csv.util';
 import type { AuditoriaAutorTipo } from '../auditoria/auditoria.service';
+import { formatarDataHoraSegundosBrasilia } from '../common/hora-brasilia.util';
+import { origemDoAcesso } from '../common/origem-acesso.util';
+
+/** Teto de linhas de acessos no pacote; acima disso o arquivo avisa que foi cortado. */
+export const EXPORT_ACESSOS_MAX = 10_000;
+
+/** Data/hora no horário de Brasília (dd/MM/aaaa HH:mm:ss); vazio sem data. */
+const quando = (d: Date | null | undefined): string => (d ? formatarDataHoraSegundosBrasilia(d) : '');
+
+const ROTULO_TIPO_PESSOA: Record<string, string> = {
+  morador: 'Morador',
+  visitante: 'Visitante',
+  prestador: 'Prestador',
+  entregador: 'Entregador',
+  funcionario: 'Funcionário',
+  operador: 'Operador (portaria)',
+  desconhecido: 'Desconhecido',
+};
+
+const ROTULO_EVENTO: Record<string, string> = {
+  entrada: 'Entrada',
+  saida: 'Saída',
+  negado: 'Negado',
+  autorizado: 'Autorizado',
+  acionado_auto: 'Portão aberto',
+  acionado_manual: 'Acionado manualmente',
+  falha_acionamento: 'Falha ao abrir',
+};
+
+/** De onde veio o acesso (Acessos_Facial.face_id), em português. */
+function origemDoRegistro(a: { face_id?: string | null; evento?: string | null }): string {
+  switch (origemDoAcesso(a.face_id)?.tipo) {
+    case 'pedido_interfone': return 'Portaria virtual';
+    case 'portaria_interfone': return 'Portaria (interfone)';
+    case 'morador_interfone': return 'Morador (interfone)';
+    case 'interfone': return 'Interfone';
+    case 'credencial': return 'QR Code / PIN';
+    case 'delivery': return 'Passe de entrega';
+  }
+  if (a.evento === 'acionado_manual') return 'Manual';
+  if (a.evento === 'acionado_auto' || a.evento === 'falha_acionamento') return 'Abertura pelo sistema';
+  return 'Reconhecimento';
+}
+
+/** Confiança em % com vírgula ("98,5"); aceita 0–1 ou 0–100. */
+function confiancaPct(c: number | null | undefined): string {
+  if (c == null || !Number.isFinite(Number(c))) return '';
+  const v = Number(c) <= 1 ? Number(c) * 100 : Number(c);
+  return String(Math.round(v * 10) / 10).replace('.', ',');
+}
 
 const AdmZip = require('adm-zip');
 
@@ -189,8 +239,8 @@ export class CondominiosExportService {
         v.doc_identificacao ?? '',
         v.is_prestador ? 'Prestador' : 'Visitante',
         unidade,
-        v.data_entrada ? v.data_entrada.toISOString() : '',
-        v.data_saida ? v.data_saida.toISOString() : '',
+        quando(v.data_entrada),
+        quando(v.data_saida),
         situacao,
       ]);
     }
@@ -236,8 +286,8 @@ export class CondominiosExportService {
       e.destinatario_bloco ?? '',
       e.destinatario_apto ?? '',
       e.descricao ?? '',
-      e.recebido_em ? e.recebido_em.toISOString() : '',
-      e.retirado_em ? e.retirado_em.toISOString() : '',
+      quando(e.recebido_em),
+      quando(e.retirado_em),
       e.retirado_por ?? '',
       e.status ?? '',
     ]);
@@ -276,7 +326,7 @@ export class CondominiosExportService {
       return [
         String(o.id),
         o.categoria?.nome ?? 'Geral',
-        o.created_at ? o.created_at.toISOString() : '',
+        quando(o.created_at),
         unidade,
         o.status ?? '',
         o.descricao ?? '',
@@ -288,29 +338,48 @@ export class CondominiosExportService {
   }
 
   private async gerarCsvRegistrosAcessos(idCondominio: number): Promise<string> {
-    const acessos = await this.prisma.acessos_Facial.findMany({
+    // Um a mais que o teto: é como se sabe que houve corte (e o arquivo avisa).
+    const lidos = await this.prisma.acessos_Facial.findMany({
       where: { id_condominio: idCondominio },
       orderBy: { timestamp: 'desc' },
-      take: 10_000,
+      take: EXPORT_ACESSOS_MAX + 1,
     });
+    const cortado = lidos.length > EXPORT_ACESSOS_MAX;
+    const acessos = cortado ? lidos.slice(0, EXPORT_ACESSOS_MAX) : lidos;
+
+    // Nome do ponto de acesso (o id não diz nada a quem abre a planilha).
+    const devices = this.prisma.facial_Devices?.findMany
+      ? await this.prisma.facial_Devices
+          .findMany({ where: { id_condominio: idCondominio }, select: { id: true, nome: true } })
+          .catch(() => [] as Array<{ id: number; nome: string }>)
+      : [];
+    const nomeDevice = new Map<number, string>((devices ?? []).map((d: any) => [d.id, d.nome]));
 
     const header = [
-      'Data/Hora',
+      'Data/Hora (Brasília)',
       'Pessoa',
       'Tipo Pessoa',
       'Ponto de Acesso',
       'Evento',
+      'Origem',
       'Confiança (%)',
     ];
 
-    const rows = acessos.map((a) => [
-      a.timestamp ? a.timestamp.toISOString() : '',
+    const rows = acessos.map((a: any) => [
+      quando(a.timestamp),
       a.nome_pessoa ?? '',
-      a.tipo_pessoa ?? '',
-      String(a.id_device),
-      a.evento ?? '',
-      a.confianca != null ? String(a.confianca) : '',
+      ROTULO_TIPO_PESSOA[a.tipo_pessoa ?? ''] ?? a.tipo_pessoa ?? '',
+      nomeDevice.get(a.id_device) ?? `Dispositivo #${a.id_device}`,
+      ROTULO_EVENTO[a.evento ?? ''] ?? a.evento ?? '',
+      origemDoRegistro(a),
+      confiancaPct(a.confianca),
     ]);
+    if (cortado) {
+      rows.push([
+        `Atenção: exportação limitada aos ${EXPORT_ACESSOS_MAX.toLocaleString('pt-BR')} registros mais recentes. Os mais antigos não estão neste arquivo.`,
+        '', '', '', '', '', '',
+      ]);
+    }
 
     return this.formatCsv(header, rows);
   }

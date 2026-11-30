@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { executarComLock } from '../common/lock-distribuido';
+import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { temCapacidade } from '../facial/fabricantes';
 import type { CapturadorFotoInterfone } from './interfone.service';
@@ -31,6 +32,10 @@ export type RespostaTirarFotoAgora = RespostaFotoRosto | { ok: false; motivo: 'a
 export const FOTO_INTERFONE_RETENCAO_DIAS = 90;
 /** Resumo, transcrição e métricas da conversa com a IA no portão: apagados depois disto (LGPD). */
 export const IA_INTERFONE_RETENCAO_DIAS = 90;
+/** A transcrição (as falas) dura menos que o resumo: no máximo isto (R-lgpd, onda DADOS item 7). */
+export const IA_TRANSCRICAO_RETENCAO_DIAS = 30;
+/** Foto de chamada SEM visita vinculada: apagada depois disto (R-lgpd). Com visita: FOTO_INTERFONE_RETENCAO_DIAS. */
+export const FOTO_SEM_VISITA_RETENCAO_HORAS = 24;
 /** Só apaga objetos que o interfone gravou. */
 export const PREFIXOS_FOTO_INTERFONE: readonly string[] = ['interfone/'];
 const DIA_MS = 24 * 3_600_000;
@@ -339,6 +344,129 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       }
       if (lote.length < LOTE_FOTOS) break;
     }
+    // A foto também é copiada no pedido (fotoDoRosto grava as duas): sem isto ela ficava para sempre.
+    apagadas += await this.apagarFotosDosPedidos({ created_at: { lt: limite } });
+    return apagadas;
+  }
+
+  /**
+   * Fotos de pedidos que casam com `filtro` (e têm foto): apaga do bucket (só interfone/) e zera a
+   * coluna. A mesma URL da chamada já apagada não falha (deleteUrl de objeto ausente). Lotes por id.
+   */
+  private async apagarFotosDosPedidos(filtro: Record<string, unknown>): Promise<number> {
+    if (!this.storage) return 0;
+    let cursor = 0;
+    let apagadas = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Pedidos.findMany({
+        where: { id: { gt: cursor }, foto: { not: null }, ...filtro },
+        select: { id: true, foto: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_FOTOS,
+      });
+      if (!lote.length) break;
+      for (const p of lote) {
+        cursor = p.id;
+        try {
+          if (!(await this.storage.deleteUrl(p.foto, PREFIXOS_FOTO_INTERFONE))) continue;
+          await this.prisma.interfone_Pedidos.update({ where: { id: p.id }, data: { foto: null } });
+          apagadas++;
+        } catch (e: any) {
+          this.logger.warn(`Interfone: foto do pedido ${p.id} não apagada: ${e?.message ?? e}`);
+        }
+      }
+      if (lote.length < LOTE_FOTOS) break;
+    }
+    return apagadas;
+  }
+
+  /**
+   * Foto de chamada que NÃO abriu o portão e não tem visita vinculada, com mais de `horas` (R-lgpd,
+   * ruling revisto 30/11): ninguém entrou por ela. Fica a foto (retenção normal) da chamada que
+   * abriu — `porta_aberta_em`, ou um evento `interfone:portaria|morador:<id>` / `interfone:pedido:<id
+   * do pedido dela>` (entregador e morador inclusive, com ou sem Pessoa) — e da que tem um pedido
+   * com `id_visita`: o dono quer ver a foto no evento depois.
+   * Apaga a da chamada e as dos pedidos dela (sem visita). Devolve as fotos de chamada apagadas.
+   */
+  async tickFotosSemVisita(horas = FOTO_SEM_VISITA_RETENCAO_HORAS): Promise<number> {
+    if (!this.storage) return 0;
+    const limite = new Date(this.agora() - horas * 3_600_000);
+    let cursor = 0;
+    let apagadas = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Chamadas.findMany({
+        // A chamada que abriu o portão direto (porteiro/central) tem porta_aberta_em: fica.
+        where: { id: { gt: cursor }, created_at: { lt: limite }, foto: { not: null }, porta_aberta_em: null },
+        select: { id: true, foto: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_FOTOS,
+      });
+      if (!lote.length) break;
+      cursor = lote[lote.length - 1].id;
+      const ids = lote.map((c) => c.id);
+      const pedidos = await this.prisma.interfone_Pedidos.findMany({
+        where: { id_chamada: { in: ids } },
+        select: { id: true, id_chamada: true, id_visita: true },
+      });
+      const chamadaDoPedido = new Map<number, number>(pedidos.map((p: any) => [Number(p.id), Number(p.id_chamada)]));
+      // Abertura gravada para a chamada (portaria/morador) ou para um pedido dela (entregador,
+      // portaria virtual) — com ou sem Pessoa: a foto é a do evento.
+      const aberturas = await this.prisma.acessos_Facial.findMany({
+        where: {
+          face_id: {
+            in: [
+              ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
+              ...pedidos.map((p: any) => marcaPedidoInterfone(Number(p.id))),
+            ],
+          },
+        },
+        select: { face_id: true },
+      });
+      const vinculadas = new Set<number>(pedidos.filter((p: any) => p.id_visita != null).map((p: any) => Number(p.id_chamada)));
+      for (const a of aberturas as any[]) {
+        const o = origemDoAcesso(a.face_id);
+        if (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone') vinculadas.add(o.idChamada);
+        if (o?.tipo === 'pedido_interfone' && chamadaDoPedido.has(o.idPedido)) vinculadas.add(chamadaDoPedido.get(o.idPedido)!);
+      }
+      for (const c of lote) {
+        if (vinculadas.has(c.id)) continue;
+        try {
+          if (!(await this.storage.deleteUrl(c.foto, PREFIXOS_FOTO_INTERFONE))) continue;
+          await this.prisma.interfone_Chamadas.update({ where: { id: c.id }, data: { foto: null } });
+          apagadas++;
+          await this.apagarFotosDosPedidos({ id_chamada: c.id, id_visita: null });
+        } catch (e: any) {
+          this.logger.warn(`Interfone: foto da chamada ${c.id} (sem visita) não apagada: ${e?.message ?? e}`);
+        }
+      }
+      if (lote.length < LOTE_FOTOS) break;
+    }
+    if (apagadas) this.logger.log(`Interfone: ${apagadas} foto(s) de chamada sem visita apagada(s) depois de ${horas} h.`);
+    return apagadas;
+  }
+
+  /** Transcrição da conversa com a IA (as falas) com mais de `dias`: zerada (R-lgpd). Resumo e métricas ficam. */
+  async tickTranscricao(dias = IA_TRANSCRICAO_RETENCAO_DIAS): Promise<number> {
+    const limite = new Date(this.agora() - dias * DIA_MS);
+    let cursor = 0;
+    let apagadas = 0;
+    for (;;) {
+      const lote = await this.prisma.interfone_Chamadas.findMany({
+        where: { id: { gt: cursor }, created_at: { lt: limite }, ia_transcricao: { not: null } },
+        select: { id: true },
+        orderBy: { id: 'asc' },
+        take: LOTE_IA,
+      });
+      if (!lote.length) break;
+      cursor = lote[lote.length - 1].id;
+      const r = await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: { in: lote.map((c) => c.id) } },
+        data: { ia_transcricao: null },
+      });
+      apagadas += r.count;
+      if (lote.length < LOTE_IA) break;
+    }
+    if (apagadas) this.logger.log(`Interfone: transcrição da IA apagada em ${apagadas} chamada(s) com mais de ${dias} dias.`);
     return apagadas;
   }
 
@@ -415,7 +543,7 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
    */
   async tickRetencao(): Promise<void> {
     let erro: unknown = null;
-    for (const passo of [() => this.tickFotos(), () => this.tickIa()]) {
+    for (const passo of [() => this.tickFotos(), () => this.tickFotosSemVisita(), () => this.tickIa(), () => this.tickTranscricao()]) {
       try {
         await passo();
       } catch (e) {

@@ -40,4 +40,6 @@ export interface CreateVisitante {
   bloqueado?: number;
   /** "Cadastrar e pedir autorização": nasce sem liberação e o pedido vai ao morador. */
   pedir_autorizacao?: boolean;
+  /** Declaração de biometria do titular (gravada pela API com o id da Pessoa, antes do sync). */
+  consentimento_biometria?: boolean;
 }

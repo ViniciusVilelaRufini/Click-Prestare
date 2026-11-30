@@ -22,7 +22,7 @@ describe('Visita criada por morador não revela identidade de terceiros', () => 
   const moradorA = { sub: 2, nome: 'Morador A', typeAccess: 'Morador' } as any;
   const porteiro = { sub: 3, nome: 'Porteiro', id_condominio: 1 } as any;
   const novaVisita = {
-    nome: 'Digitado',
+    nome: 'Rita Digitado',
     doc_identificacao: DOC,
     foto_pessoa: 'F2',
     id_apartamento: 100,
@@ -40,7 +40,7 @@ describe('Visita criada por morador não revela identidade de terceiros', () => 
         {
           id: 7,
           id_condominio: 1,
-          nome: 'Real',
+          nome: 'Rita Real',
           doc_identificacao: DOC,
           foto_pessoa: 'F1',
           foto_documento: 'DOC-REAL',
@@ -74,6 +74,8 @@ describe('Visita criada por morador não revela identidade de terceiros', () => 
         isConnected: true,
         visitantes: { findFirst: jest.fn(async () => null) },
         pessoas: {
+          // Bloqueio tolerante (onda DADOS item 9): lista de bloqueados.
+          findMany: jest.fn(async () => []),
           findFirst: jest.fn(async ({ where }: any) => {
             if (where.bloqueado === 1) return null;
             return (
@@ -165,7 +167,7 @@ describe('Visita criada por morador não revela identidade de terceiros', () => 
     it('morador com CPF de visitante do vizinho recebe o que digitou, sem foto de documento nem face_*', async () => {
       const { service } = build({ aptoDaVisitaExistente: 200 });
       const r: any = await service.create({ ...novaVisita } as any, moradorA);
-      expect(r.nome).toBe('Digitado');
+      expect(r.nome).toBe('Rita Digitado');
       expect(r.doc_identificacao).toBe(DOC);
       expect(r.foto_pessoa).toBe('F2');
       for (const k of SENSIVEIS) expect(r).not.toHaveProperty(k);
@@ -174,7 +176,7 @@ describe('Visita criada por morador não revela identidade de terceiros', () => 
     it('morador sem foto enviada não recebe a foto da Pessoa do vizinho', async () => {
       const { service } = build({ aptoDaVisitaExistente: 200 });
       const r: any = await service.create({ ...novaVisita, foto_pessoa: undefined } as any, moradorA);
-      expect(r.nome).toBe('Digitado');
+      expect(r.nome).toBe('Rita Digitado');
       expect(r.foto_pessoa ?? null).toBeNull();
       for (const k of SENSIVEIS) expect(r).not.toHaveProperty(k);
     });
