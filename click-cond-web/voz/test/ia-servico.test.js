@@ -400,9 +400,12 @@ test('morador chamado não atende: aviso à IA e evento ia_toque_esgotado; depoi
   const m = t.motores[0];
   await m.chamarFerramenta('chamar_morador', {});
   await t.tempo.avancar(34_000);
-  assert.ok(!m.textos.includes('[sistema] O morador não atendeu.'), 'folga de 5 s depois do toque');
+  const naoAtendeu = () => m.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.'));
+  assert.equal(naoAtendeu().length, 0, 'folga de 5 s depois do toque');
   await t.tempo.avancar(1_000);
-  assert.ok(m.textos.includes('[sistema] O morador não atendeu.'));
+  // Bancada 29/11 (noite 2): a conversa segue com a IA, orientada a oferecer o aviso pelo app.
+  assert.equal(naoAtendeu().length, 1);
+  assert.match(naoAtendeu()[0], /ofereça avisar pelo aplicativo/);
   assert.ok(t.api.eventos().some((e) => e.evento === 'ia_toque_esgotado'));
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
   await assentar();

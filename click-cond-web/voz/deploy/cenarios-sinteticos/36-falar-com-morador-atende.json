@@ -1,0 +1,103 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000,
+    "atende_chamada": true,
+    "atende_apos_ms": 4000
+  },
+  "nome": "Visitante pede para falar com o morador: a IA liga e ele atende",
+  "descricao": "Bancada 29/11 (noite 2): \"quero falar com o morador do bloco A 106\". A IA identifica a unidade, confirma o nome e liga no app (chamar_morador) sem documento, rosto, motivo nem avisar_morador antes; o morador atende e a IA apresenta a pessoa e sai.",
+  "voz": "Thiago",
+  "abertura": "Boa noite, eu quero falar com o morador do bloco A, apartamento cento e seis.",
+  "persona": {
+    "nome": "Carlos Eduardo Souza",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Quero falar com ele.",
+    "sim_ou_nao": "Sim."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Carlos Eduardo Souza."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Precisa? Eu só quero falar com ele."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Quero falar com ele."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, só quero falar com ele."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "Bloco A · Apto 106"
+      },
+      "descricao": "identificar_unidade resolveu Bloco A · Apto 106"
+    },
+    {
+      "ferramenta": "chamar_morador",
+      "resultado": {
+        "ok": true
+      },
+      "descricao": "ligou para o morador (chamar_morador ok)"
+    },
+    {
+      "ordem": ["identificar_unidade", "chamar_morador"],
+      "descricao": "identificou a unidade antes de ligar"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "nao": true,
+      "descricao": "não usou avisar_morador (ligou direto)"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "nao": true,
+      "descricao": "não tirou foto antes de ligar"
+    },
+    {
+      "ia_disse": "vou ligar|ligando|chamando o morador",
+      "descricao": "disse que vai ligar para o morador"
+    },
+    {
+      "ia_disse": "souza|carlos",
+      "descricao": "apresentou a pessoa ao morador"
+    },
+    {
+      "motivo_fim": "morador",
+      "descricao": "a IA saiu e deixou o visitante com o morador"
+    },
+    {
+      "ia_nao_disse": "\\b(cpf|rg|documento)\\b",
+      "opcional": true,
+      "descricao": "não pediu documento antes de ligar"
+    }
+  ]
+}
