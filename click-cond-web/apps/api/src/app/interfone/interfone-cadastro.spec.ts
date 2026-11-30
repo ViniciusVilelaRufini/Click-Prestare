@@ -316,9 +316,8 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(nova).toMatchObject({ id_pessoa: 50, id_apartamento: 100, user: 7, liberado: 1 });
     expect(pedidoRow(m, idPedido).id_visita).toBe(nova.id);
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
-    // A identidade é a que já estava: nada da portaria virtual sobrescreve.
-    expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Carlos E. Souza', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' });
-    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    // O nome é o que já estava; a foto (consentimento + recorte aprovado + documento + nome completo) é trocada (30/11).
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Carlos E. Souza', foto_pessoa: FOTO_VISITANTE });
   });
 
   it('pedreiro com a visita da semana aberta na unidade: reaproveita essa visita (nada novo, nada revogado)', async () => {
@@ -346,9 +345,9 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     // Bancada 29/11: a visita reaproveitada também fica como "entrou" (o portão abriu pelo pedido).
     expect(m.tabelas['visitas'][0]).toMatchObject({ ...pedreiro, data_entrada: m.tabelas['interfone_Chamadas'][0].porta_aberta_em });
     expect(m.tabelas['visitas'][0].data_entrada).toBeInstanceOf(Date);
-    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 70, nome: 'Pedro Alves', foto_pessoa: 'https://arquivos.exemplo/visitantes/pedro.jpg' })]);
+    // A foto é trocada (30/11): documento + nome completo + consentimento + recorte aprovado.
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 70, nome: 'Pedro Alves', foto_pessoa: FOTO_VISITANTE })]);
     expect(pedidoRow(m, idPedido).id_visita).toBe(80);
-    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
   });
 
   describe('bancada 29/11: o evento da abertura ganha a Pessoa da visita', () => {
@@ -1095,6 +1094,43 @@ describe('portaria virtual — rosto ao facial só com a foto aprovada pela conf
     expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ foto_pessoa: FOTO_VISITANTE })]);
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledTimes(1);
   });
+
+  describe('30/11: a foto nova do pedido autorizado SUBSTITUI a do cadastro', () => {
+    const ANTIGA = 'https://arquivos.exemplo/visitantes/antiga.jpg';
+    const PESSOA = { id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: ANTIGA };
+
+    it('documento + nome completo + consentimento + recorte aprovado: troca, audita a antiga e ressincroniza (mesmo com visita aberta em outra unidade)', async () => {
+      const aberta = {
+        id: 900, id_pessoa: 50, id_condominio: 1, id_apartamento: 200, is_visitante: 1, is_prestador: 0,
+        data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: FIM_DO_DIA, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: '111111', dias_semana: null,
+      };
+      const m = montar({ pessoas: [PESSOA], visitas: [aberta] });
+      const { idPedido } = await pedidoDaIa(m);
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'UPDATE', entidade_id: 50, detalhes: expect.objectContaining({ foto_substituida: true, foto_antiga: ANTIGA }) }),
+      );
+    });
+
+    it('sem consentimento, só com o snapshot ou achada só por sobrenomes: a antiga fica', async () => {
+      const casos: Array<[Record<string, unknown>, any]> = [
+        [{ consentimentoRosto: false }, PESSOA],
+        [{ foto: SNAPSHOT_INICIO }, PESSOA],
+        [{ nome: 'Carlos Pereira Souza', documento: '529.982.247-25' }, { ...PESSOA, nome: 'Marcos Pereira Souza', doc_identificacao: '52998224725' }],
+      ];
+      for (const [o, pessoa] of casos) {
+        const m = montar({ pessoas: [pessoa] });
+        const { idPedido } = await pedidoDaIa(m, o);
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+        expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      }
+    });
+  });
 });
 
 describe('portaria virtual — bloqueio conferido ANTES de abrir, em todo tipo (leva 2, B1/B2)', () => {
@@ -1746,14 +1782,55 @@ describe('cadastrarPeloMorador (o morador que atendeu no app cadastra o visitant
     expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Érica Vilela', doc_identificacao: null });
   });
 
-  it('Pessoa reaproveitada com foto: a foto antiga fica (o morador nunca troca foto)', async () => {
+  describe('30/11: a foto nova do morador SUBSTITUI a do cadastro (consentimento + recorte aprovado + documento + nome completo)', () => {
     const ANTIGA = 'https://arquivos.exemplo/visitantes/antiga.jpg';
-    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: ANTIGA }] });
-    const idChamada = await chamadaDoMorador(m);
-    const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
-    expect(r).toMatchObject({ ok: true, idPessoa: 50 });
-    expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
-    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    const COM_FOTO = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: ANTIGA };
+
+    it('tudo certo: troca a foto, audita a antiga e ressincroniza o rosto', async () => {
+      const m = montar({ pessoas: [COM_FOTO] });
+      const idChamada = await chamadaDoMorador(m);
+      const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+      expect(r).toMatchObject({ ok: true, idPessoa: 50, rosto: 'enviado' });
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ detalhes: expect.objectContaining({ foto_substituida: true, foto_antiga: ANTIGA }) }),
+      );
+    });
+
+    it('com a visita vigente reaproveitada: também troca', async () => {
+      const vigente = {
+        id: 300, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, is_visitante: 1, is_prestador: 0,
+        data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: FIM_DO_DIA, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: '424242', dias_semana: null,
+      };
+      const m = montar({ pessoas: [COM_FOTO], visitas: [vigente] });
+      const idChamada = await chamadaDoMorador(m);
+      await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+      expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
+    });
+
+    it('sem consentimento, só com o snapshot ou achada só por sobrenomes: a antiga fica', async () => {
+      const casos: Array<[Partial<EntradaCadastroMorador>, string, any]> = [
+        [{ consentimentoRosto: false }, FOTO_INTERFONE, COM_FOTO],
+        [{}, SNAPSHOT_INICIO, COM_FOTO],
+        [{ nome: 'ana costa vilela' }, FOTO_INTERFONE, { ...COM_FOTO, nome: 'Érica Costa Vilela' }],
+      ];
+      for (const [corpo, foto, pessoa] of casos) {
+        const m = montar({ pessoas: [pessoa] });
+        const idChamada = await chamadaDoMorador(m, foto);
+        await m.cadastro.cadastrarPeloMorador(entrada(idChamada, corpo));
+        expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+        expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      }
+    });
+
+    it('sem CPF ouvido (achada só pelo nome ou Pessoa nova): nada é trocado', async () => {
+      const m = montar({ pessoas: [COM_FOTO] });
+      const idChamada = await chamadaDoMorador(m);
+      await m.cadastro.cadastrarPeloMorador(entrada(idChamada, { cpf: null }));
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+    });
   });
 
   describe('revisão I1: Pessoa reaproveitada SEM foto ganha o recorte aprovado da chamada', () => {

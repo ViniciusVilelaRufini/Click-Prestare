@@ -391,14 +391,20 @@ export class InterfoneCadastroService {
     // Revisão I1 (só o morador): a reaproveitada SEM foto ganha o recorte aprovado desta chamada.
     // O snapshot guardado só como registro conta como "sem foto" (o recorte aprovado entra no lugar).
     const fotoDeRostoAntes = temFotoDeRosto(pessoa);
-    const fotoDoMorador = perfil.fotoNaReaproveitadaSemFoto === true && !!pessoa && !fotoDeRostoAntes;
-    if (comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!fotoDeRostoAntes || confirmou)) {
+    // Decisão do dono (30/11): no fluxo do MORADOR (que autorizou ao deslizar) a foto nova também
+    // SUBSTITUI a do cadastro quando a Pessoa foi achada pelo documento desta chamada com o nome
+    // completo batendo (as demais condições são as de `comRosto` e `nomeCompletoBate` abaixo).
+    const fotoDoMorador = perfil.fotoNaReaproveitadaSemFoto === true && !!pessoa;
+    if (comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!fotoDeRostoAntes || confirmou || fotoDoMorador)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
-        await this.prisma.pessoas.update({ where: { id: pessoa.id }, data: { foto_pessoa: foto } });
-        fotoAntiga = pessoa.foto_pessoa ?? null;
-        fotoSubstituida = !!fotoAntiga;
-        pessoa = { ...pessoa, foto_pessoa: foto };
+        // Escrita condicional: só troca se a foto continua a que lemos (sem correr com outra gravação).
+        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: pessoa.foto_pessoa ?? null }, data: { foto_pessoa: foto } });
+        if (w.count === 1) {
+          fotoAntiga = pessoa.foto_pessoa ?? null;
+          fotoSubstituida = !!fotoAntiga;
+          pessoa = { ...pessoa, foto_pessoa: foto };
+        }
       }
     }
     // Decisão do dono (30/11): a reaproveitada SEM foto e com o nome completo batendo ganha a foto da
@@ -645,6 +651,32 @@ export class InterfoneCadastroService {
       !temFotoDeRosto(pessoa) &&
       (comRosto || (!pessoa.foto_pessoa && !!registro)) &&
       !(await this.temVisitaAberta(pessoa.id, agora));
+    // Decisão do dono (30/11): o morador autorizou e a Pessoa foi achada pelo DOCUMENTO deste pedido com
+    // o nome completo batendo (nunca só por sobrenomes): a foto nova (consentimento + recorte aprovado)
+    // SUBSTITUI a do cadastro, mesmo com visita aberta (é a mesma pessoa confirmada) — o rosto é
+    // reenviado abaixo. A chave antiga vai na auditoria (limpeza futura do arquivo).
+    if (pessoa && nomeCompletoBate && !porSobrenomes && comRosto && temFotoDeRosto(pessoa)) {
+      const foto = await this.subirFoto(fotoAprovada);
+      if (foto) {
+        const antiga = pessoa.foto_pessoa ?? null;
+        const w = await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: antiga }, data: { foto_pessoa: foto } });
+        if (w.count === 1) {
+          pessoa = { ...pessoa, foto_pessoa: foto };
+          const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
+          await this.auditoria?.registrar({
+            id_condominio: p.id_condominio,
+            usuario_nome: morador,
+            autor_id: p.respondido_por_id,
+            autor_tipo: 'user',
+            acao: 'UPDATE',
+            modulo: 'visitantes',
+            entidade_id: pessoa.id,
+            descricao: `Foto de "${pessoa.nome}" substituída pela portaria virtual, autorizada pelo morador ${morador}`,
+            detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, foto_substituida: true, ...(antiga ? { foto_antiga: antiga } : {}) },
+          });
+        }
+      }
+    }
     if (podeGanharFoto && pessoa) {
       if (comRosto) {
         const foto = await this.subirFoto(fotoAprovada);
