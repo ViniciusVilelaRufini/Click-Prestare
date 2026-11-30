@@ -33,4 +33,20 @@ describe('fala-escutada', () => {
     expect(sugestoesDaFala(42)).toEqual({});
     expect(sugestoesDaFala('   ')).toEqual({});
   });
+  it('"sou" seguido de artigo, preposição ou papel não é nome', () => {
+    for (const f of ['sou um técnico', 'sou da empresa x', 'sou vizinho', 'sou funcionário', 'sou uma visita']) {
+      expect(nomeNaFala(f)).toBeNull();
+    }
+    expect(nomeNaFala('sou o João Silva')).toBe('João Silva');
+  });
+  it('nome acentuado sem vírgula e nome com 5+ palavras cortado em 4', () => {
+    expect(nomeNaFala('meu nome é érica dos santos')).toBe('Érica dos Santos');
+    expect(nomeNaFala('meu nome é ana maria da silva souza lima')).toBe('Ana Maria da Silva');
+  });
+  it('CPF: 11 exatos primeiro; janela só em sequência de até 22 dígitos', () => {
+    expect(cpfNaFala('52998224725 52998224725')).toBe('52998224725');
+    expect(cpfNaFala('5299822472552998224725')).toBe('52998224725');
+    expect(cpfNaFala('+55 17 99660 8148')).toBeNull();
+    expect(cpfNaFala('1 ' + '52998224725'.repeat(3))).toBeNull();
+  });
 });

@@ -32,7 +32,13 @@ export function cpfNaFala(texto: string): string | null {
     else if (!SEPARADORES_CPF.has(t)) fechar();
   }
   fechar();
+  // Primeiro as sequências de exatamente 11 dígitos; só sem nenhuma, a janela deslizante (DDI, CPF
+  // repetido), e só em sequências de até 22 dígitos: número longo não é CPF.
   for (const seq of sequencias) {
+    if (seq.length === 11 && cpfValido(seq)) return seq;
+  }
+  for (const seq of sequencias) {
+    if (seq.length <= 11 || seq.length > 22) continue;
     for (let i = 0; i + 11 <= seq.length; i++) {
       const janela = seq.slice(i, i + 11);
       if (cpfValido(janela)) return janela;
@@ -53,7 +59,8 @@ const PARADA_NOME = new Set(
 );
 const NAO_NOME = new Set(
   ('entregador entregadora prestador prestadora visita visitante eu morador moradora amigo amiga parente ' +
-    'tecnico tecnica motoboy ifood uber correio correios').split(' '),
+    'tecnico tecnica motoboy ifood uber correio correios um uma o a da de do das dos vizinho vizinha ' +
+    'funcionario funcionaria filho filha irmao irma novo nova').split(' '),
 );
 const semAcento = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 
