@@ -8,7 +8,12 @@ import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { origemDoAcesso } from '../common/origem-acesso.util';
 import {
+  ABERTURA_DIRETA_ANTES_MS,
+  ABERTURA_DIRETA_DEPOIS_MS,
   autorizadoPorDoPedido,
+  chamadaDaAberturaDireta,
+  fotoDaChamada,
+  fotoDoEvento,
   labelDispositivo,
   naoAbriu,
   labelMetodoDispositivo,
@@ -694,9 +699,22 @@ export class DashboardService {
             .flatMap((o) => (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone' ? [o.idChamada] : [])),
         ),
       );
-      type ChamadaPortaria = { id: number; atendida_por_nome: string | null; porta_aberta_por_nome: string | null };
+      type ChamadaPortaria = { id: number; atendida_por_nome: string | null; porta_aberta_por_nome: string | null; foto?: string | null };
+      type PedidoInfo = {
+        id: number;
+        respondido_por_nome: string | null;
+        origem: string;
+        foto?: string | null;
+        chamada?: { foto: string | null } | null;
+      };
+      type ChamadaAbertaDireto = { id: number; id_facial: number | null; porta_aberta_em: Date | null; foto: string | null };
 
-      const [moradoresInfo, visitanteById, funcionariosInfo, pedidosInfo, chamadasPortariaInfo] = await Promise.all([
+      // Abertura direta pelo interfone (marca `interfone`, sem id): a chamada é a do mesmo facial
+      // aberta naquele instante (ver chamadaDaAberturaDireta), só para a foto do card.
+      const abertosDireto = ultAcessosFacial.filter((a) => origemDoAcesso((a as any).face_id)?.tipo === 'interfone');
+      const tempos = abertosDireto.map((a) => a.timestamp.getTime());
+
+      const [moradoresInfo, visitanteById, funcionariosInfo, pedidosInfo, chamadasPortariaInfo, chamadasDiretoInfo] = await Promise.all([
         idsMorador.length > 0
           ? this.prisma.moradores.findMany({
               where: { id: { in: idsMorador } },
@@ -746,29 +764,62 @@ export class DashboardService {
           ? Promise.resolve(
               (this.prisma as any).interfone_Pedidos.findMany({
                 where: { id: { in: idsPedido }, id_condominio: idCondominio },
-                select: { id: true, respondido_por_nome: true, origem: true },
+                // A foto da chamada do pedido (o recorte aprovado, ou o snapshot) é a foto do card.
+                select: { id: true, respondido_por_nome: true, origem: true, foto: true, chamada: { select: { foto: true } } },
               }),
-            ).catch(() => [] as Array<{ id: number; respondido_por_nome: string | null; origem: string }>)
-          : Promise.resolve([] as Array<{ id: number; respondido_por_nome: string | null; origem: string }>),
+            ).catch(() => [] as PedidoInfo[])
+          : Promise.resolve([] as PedidoInfo[]),
         idsChamadaPortaria.length > 0 && (this.prisma as any).interfone_Chamadas
           ? Promise.resolve(
               (this.prisma as any).interfone_Chamadas.findMany({
                 where: { id: { in: idsChamadaPortaria }, id_condominio: idCondominio },
-                select: { id: true, atendida_por_nome: true, porta_aberta_por_nome: true },
+                select: { id: true, atendida_por_nome: true, porta_aberta_por_nome: true, foto: true },
               }),
             ).catch(() => [] as ChamadaPortaria[])
           : Promise.resolve([] as ChamadaPortaria[]),
+        abertosDireto.length > 0 && (this.prisma as any).interfone_Chamadas
+          ? Promise.resolve(
+              (this.prisma as any).interfone_Chamadas.findMany({
+                where: {
+                  id_condominio: idCondominio,
+                  id_facial: { in: Array.from(new Set(abertosDireto.map((a) => a.id_device))) },
+                  porta_aberta_em: {
+                    gte: new Date(Math.min(...tempos) - ABERTURA_DIRETA_ANTES_MS),
+                    lte: new Date(Math.max(...tempos) + ABERTURA_DIRETA_DEPOIS_MS),
+                  },
+                },
+                select: { id: true, id_facial: true, porta_aberta_em: true, foto: true },
+              }),
+            ).catch(() => [] as ChamadaAbertaDireto[])
+          : Promise.resolve([] as ChamadaAbertaDireto[]),
       ]);
       const porteiroDaChamada = new Map<number, string>();
+      const fotoPorChamada = new Map<number, string>();
       for (const ch of chamadasPortariaInfo as ChamadaPortaria[]) {
         const nome = (ch.atendida_por_nome ?? '').trim() || (ch.porta_aberta_por_nome ?? '').trim();
         if (nome) porteiroDaChamada.set(ch.id, nome);
+        const foto = fotoDaChamada(ch.foto);
+        if (foto) fotoPorChamada.set(ch.id, foto);
       }
 
       const moradorById = new Map(moradoresInfo.map((m) => [m.id, m]));
-      const pedidoById = new Map<number, { id: number; respondido_por_nome: string | null; origem: string }>(
-        (pedidosInfo as Array<{ id: number; respondido_por_nome: string | null; origem: string }>).map((p) => [p.id, p]),
-      );
+      const pedidoById = new Map<number, PedidoInfo>((pedidosInfo as PedidoInfo[]).map((p) => [p.id, p]));
+      // A foto que o facial tirou na chamada que abriu o portão (o recorte aprovado, se houver).
+      const fotoDaAbertura = (a: (typeof ultAcessosFacial)[number], origem: ReturnType<typeof origemDoAcesso>): string | null => {
+        switch (origem?.tipo) {
+          case 'portaria_interfone':
+          case 'morador_interfone':
+            return fotoPorChamada.get(origem.idChamada) ?? null;
+          case 'pedido_interfone': {
+            const p = pedidoById.get(origem.idPedido);
+            return p ? fotoDaChamada(p.chamada?.foto, p.foto) : null;
+          }
+          case 'interfone':
+            return fotoDaChamada(chamadaDaAberturaDireta(a, chamadasDiretoInfo as ChamadaAbertaDireto[])?.foto);
+          default:
+            return null;
+        }
+      };
       const funcionarioById = new Map(funcionariosInfo.map((f) => [f.id, f]));
 
       for (const a of ultAcessosFacial) {
@@ -825,6 +876,9 @@ export class DashboardService {
             aptoStr = formatarApto(f.apartamento.apto, f.apartamento.bloco);
           }
         }
+
+        // Abertura pelo interfone: o que a câmera captou naquela entrada; senão a foto da Pessoa.
+        foto = fotoDoEvento(fotoDaAbertura(a, origem), foto);
 
         const terminalNome = deviceById.get(a.id_device) ?? `Terminal #${a.id_device}`;
         // Se for visitante ou prestador, monta o histórico completo

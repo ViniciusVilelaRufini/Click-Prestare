@@ -39,7 +39,17 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
     }
     if (o.chamadas) {
       prisma.interfone_Chamadas = {
-        findMany: jest.fn(async ({ where }: any) => o.chamadas!.filter((c) => where.id.in.includes(c.id) && c.id_condominio === where.id_condominio)),
+        findMany: jest.fn(async ({ where }: any) =>
+          o.chamadas!.filter((c) =>
+            c.id_condominio === where.id_condominio &&
+            (where.id?.in
+              ? where.id.in.includes(c.id)
+              : where.id_facial.in.includes(c.id_facial) &&
+                !!c.porta_aberta_em &&
+                c.porta_aberta_em >= where.porta_aberta_em.gte &&
+                c.porta_aberta_em <= where.porta_aberta_em.lte),
+          ),
+        ),
       };
     }
     return { svc: new DashboardService(prisma), prisma };
@@ -239,5 +249,81 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
     expect(card.detalhes.reconhecimentoLabel).toBe('Liberado pelo morador');
     expect(card.detalhes.autorizadoPor).toBe('facial principal');
     expect(card.descricao).toBe('Érica entrou — liberado pelo morador');
+  });
+  describe('30/11: a foto do evento é a que o facial tirou na chamada', () => {
+    const RECORTE = 'https://bucket.s3.amazonaws.com/interfone/rosto/70.jpg';
+    const SNAPSHOT = 'https://bucket.s3.amazonaws.com/interfone/70-snap.jpg';
+    const cardDe = async (svc: DashboardService) => (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
+
+    it('cadastro pelo morador (interfone:morador:<id>) da Pessoa sem foto: a foto da chamada', async () => {
+      const { svc } = build([evento({ face_id: 'interfone:morador:70', nome_pessoa: 'Rodrigo', id_pessoa: 2000004 })], {
+        chamadas: [{ id: 70, id_condominio: 1, atendida_por_nome: 'Vinicius Família', porta_aberta_por_nome: 'Vinicius Família', foto: SNAPSHOT }],
+        pessoas: [{ id: 2000004, foto_pessoa: null, doc_identificacao: null, tipo_pessoa: 'visitante' }],
+      });
+      const card = await cardDe(svc);
+      expect(card.descricao).toBe('Rodrigo entrou — liberado pelo morador (Vinicius Família)');
+      expect(card.detalhes.fotoPessoa).toBe(SNAPSHOT);
+    });
+
+    it('com a foto da Pessoa: a da chamada vence (o que a câmera captou naquela entrada)', async () => {
+      const { svc } = build([evento({ face_id: 'interfone:portaria:64', nome_pessoa: 'Vinicius', id_pessoa: 2000002 })], {
+        chamadas: [{ id: 64, id_condominio: 1, atendida_por_nome: 'João', porta_aberta_por_nome: 'João', foto: RECORTE }],
+        pessoas: [{ id: 2000002, foto_pessoa: 'https://b/pessoa.jpg', doc_identificacao: null, tipo_pessoa: 'visitante' }],
+      });
+      expect((await cardDe(svc)).detalhes.fotoPessoa).toBe(RECORTE);
+    });
+
+    it('chamada sem foto (apagada em 90 dias) ou de outro condomínio: a foto da Pessoa', async () => {
+      const pessoas = [{ id: 2000002, foto_pessoa: 'https://b/pessoa.jpg', doc_identificacao: null, tipo_pessoa: 'visitante' }];
+      const semFoto = build([evento({ face_id: 'interfone:portaria:64', nome_pessoa: 'V', id_pessoa: 2000002 })], {
+        chamadas: [{ id: 64, id_condominio: 1, atendida_por_nome: 'João', porta_aberta_por_nome: 'João', foto: null }],
+        pessoas,
+      });
+      expect((await cardDe(semFoto.svc)).detalhes.fotoPessoa).toBe('https://b/pessoa.jpg');
+      const alheia = build([evento({ face_id: 'interfone:portaria:64', nome_pessoa: 'V', id_pessoa: 2000002 })], {
+        chamadas: [{ id: 64, id_condominio: 2, atendida_por_nome: 'X', porta_aberta_por_nome: 'X', foto: SNAPSHOT }],
+        pessoas,
+      });
+      expect((await cardDe(alheia.svc)).detalhes.fotoPessoa).toBe('https://b/pessoa.jpg');
+    });
+
+    it('pelo pedido (interfone:pedido:<id>): a foto da chamada do pedido, o recorte aprovado se houver', async () => {
+      const { svc, prisma } = build([evento({ face_id: 'interfone:pedido:5', nome_pessoa: 'Carlos', id_pessoa: null })], {
+        pedidos: [{ id: 5, id_condominio: 1, respondido_por_nome: 'Vinicius', origem: 'ia', id_chamada: 43, foto: RECORTE, chamada: { foto: SNAPSHOT } }],
+      });
+      expect((await cardDe(svc)).detalhes.fotoPessoa).toBe(RECORTE);
+      expect(prisma.interfone_Pedidos.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ select: expect.objectContaining({ foto: true, chamada: { select: { foto: true } } }) }),
+      );
+    });
+
+    it('pedido sem a chamada carregada: a foto do próprio pedido', async () => {
+      const { svc } = build([evento({ face_id: 'interfone:pedido:5', nome_pessoa: 'Carlos' })], {
+        pedidos: [{ id: 5, id_condominio: 1, respondido_por_nome: 'Vinicius', origem: 'ia', foto: SNAPSHOT, chamada: null }],
+      });
+      expect((await cardDe(svc)).detalhes.fotoPessoa).toBe(SNAPSHOT);
+    });
+
+    it('aberto direto pelo interfone ("interfone" sem id): a chamada do mesmo facial aberta naquele instante', async () => {
+      const { svc, prisma } = build([evento()], {
+        chamadas: [
+          { id: 90, id_condominio: 1, id_facial: 5, porta_aberta_em: new Date(QUANDO.getTime() + 1000), foto: SNAPSHOT },
+          { id: 91, id_condominio: 1, id_facial: 7, porta_aberta_em: new Date(QUANDO.getTime() + 1000), foto: RECORTE },
+        ],
+      });
+      expect((await cardDe(svc)).detalhes.fotoPessoa).toBe(SNAPSHOT);
+      expect(prisma.interfone_Chamadas.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ id_condominio: 1, id_facial: { in: [5] } }) }),
+      );
+    });
+
+    it('evento do próprio facial (reconhecimento): continua a foto da Pessoa, sem buscar chamada', async () => {
+      const { svc, prisma } = build([evento({ face_id: 'F2000002', evento: 'entrada', nome_pessoa: 'Ana', id_pessoa: 2000002, confianca: 0.9 })], {
+        chamadas: [{ id: 90, id_condominio: 1, id_facial: 5, porta_aberta_em: QUANDO, foto: SNAPSHOT }],
+        pessoas: [{ id: 2000002, foto_pessoa: 'https://b/pessoa.jpg', doc_identificacao: null, tipo_pessoa: 'visitante' }],
+      });
+      expect((await cardDe(svc)).detalhes.fotoPessoa).toBe('https://b/pessoa.jpg');
+      expect(prisma.interfone_Chamadas.findMany).not.toHaveBeenCalled();
+    });
   });
 });

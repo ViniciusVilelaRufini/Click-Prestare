@@ -1,5 +1,5 @@
 import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
-import { autorizadoPorDoPedido, reconhecimentoDoEvento, statusDoEvento } from './evento-facial.util';
+import { autorizadoPorDoPedido, chamadaDaAberturaDireta, fotoDaChamada, fotoDoEvento, reconhecimentoDoEvento, statusDoEvento } from './evento-facial.util';
 
 /**
  * Bancada 29/11 (chamada 43): o portão aberto pela autorização do morador aparecia no console como
@@ -137,5 +137,57 @@ describe('abertura pelo cadastro do morador no app (interfone:morador:<idChamada
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null, 'Joaquim Pereira')).toBe('Liberado pelo morador Joaquim Pereira');
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null)).toBe('Liberado pelo morador');
     expect(reconhecimentoDoEvento('falha_acionamento', 'facial', o, null, 'Joaquim')).toBe('Falha ao abrir pelo morador');
+  });
+});
+
+/**
+ * 30/11: "Rodrigo entrou — liberado pelo morador (Vinicius Família)" saía só com a inicial: a Pessoa
+ * nova (sem consentimento de rosto) não tem foto, mas a chamada tem a foto que o facial tirou.
+ */
+describe('foto do evento da abertura pelo interfone', () => {
+  const RECORTE = 'https://bucket.s3.amazonaws.com/interfone/rosto/70.jpg';
+  const SNAPSHOT = 'https://bucket.s3.amazonaws.com/interfone/70-snap.jpg';
+
+  it('fotoDaChamada: o recorte aprovado (interfone/rosto/) vence; senão a primeira foto que houver', () => {
+    expect(fotoDaChamada(SNAPSHOT, RECORTE)).toBe(RECORTE);
+    expect(fotoDaChamada(RECORTE, SNAPSHOT)).toBe(RECORTE);
+    expect(fotoDaChamada(null, SNAPSHOT)).toBe(SNAPSHOT);
+    expect(fotoDaChamada(' ', undefined, SNAPSHOT)).toBe(SNAPSHOT);
+    expect(fotoDaChamada(null, undefined)).toBeNull();
+  });
+
+  it('fotoDoEvento: o que a câmera captou naquela entrada (a chamada) vence a foto da Pessoa; sem ela, a da Pessoa', () => {
+    expect(fotoDoEvento(SNAPSHOT, 'https://b/pessoa.jpg')).toBe(SNAPSHOT);
+    expect(fotoDoEvento(null, 'https://b/pessoa.jpg')).toBe('https://b/pessoa.jpg');
+    expect(fotoDoEvento(undefined, null)).toBeUndefined();
+  });
+
+  describe('chamadaDaAberturaDireta (marca "interfone" sem id: casa pelo facial e pela hora da abertura)', () => {
+    const T = new Date('2026-11-30T15:39:10Z');
+    const chamada = (o: Record<string, any> = {}) => ({ id: 80, id_facial: 5, porta_aberta_em: new Date(T.getTime() + 1000), foto: SNAPSHOT, ...o });
+
+    it('a chamada do mesmo facial aberta logo depois do evento', () => {
+      expect(chamadaDaAberturaDireta({ id_device: 5, timestamp: T }, [chamada()])?.id).toBe(80);
+    });
+
+    it('a falha do agente antes do DTMF também é da chamada (abertura segundos depois)', () => {
+      const falha = { id_device: 5, timestamp: new Date(T.getTime() - 20_000) };
+      expect(chamadaDaAberturaDireta(falha, [chamada()])?.id).toBe(80);
+    });
+
+    it('outro facial, sem abertura ou longe no tempo: nenhuma', () => {
+      expect(chamadaDaAberturaDireta({ id_device: 6, timestamp: T }, [chamada()])).toBeNull();
+      expect(chamadaDaAberturaDireta({ id_device: 5, timestamp: T }, [chamada({ porta_aberta_em: null })])).toBeNull();
+      expect(chamadaDaAberturaDireta({ id_device: 5, timestamp: T }, [chamada({ porta_aberta_em: new Date(T.getTime() + 5 * 60_000) })])).toBeNull();
+      expect(chamadaDaAberturaDireta({ id_device: 5, timestamp: T }, [chamada({ porta_aberta_em: new Date(T.getTime() - 60_000) })])).toBeNull();
+    });
+
+    it('duas chamadas no mesmo facial: a mais próxima da abertura', () => {
+      const r = chamadaDaAberturaDireta({ id_device: 5, timestamp: T }, [
+        chamada({ id: 81, porta_aberta_em: new Date(T.getTime() + 40_000) }),
+        chamada({ id: 82, porta_aberta_em: new Date(T.getTime() + 1000) }),
+      ]);
+      expect(r?.id).toBe(82);
+    });
   });
 });
