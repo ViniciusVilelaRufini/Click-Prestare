@@ -2,7 +2,7 @@ import { Component, DestroyRef, computed, effect, inject, signal, untracked } fr
 import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
 import { rotuloUnidade as rotuloApartamento } from '../shared/bloco-label.util';
 import { cpfValido, soDigitos } from '../shared/documento.util';
-import { CorpoCadastro, EstadoEscuta } from './interfone.api';
+import { CorpoCadastro, EstadoEscuta, InterfoneApi } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
 import { CadastroChamada, InterfoneStore } from './interfone.store';
 
@@ -22,6 +22,16 @@ const TEXTO_ESCUTA: Record<EstadoEscuta, string> = {
 
 const MAX_RESULTADOS = 8;
 const ESPERA_BUSCA_MS = 300;
+/** Espera o CPF assentar (digitado ou sugerido) antes de procurar o cadastro. */
+const ESPERA_CPF_MS = 400;
+
+/** Pessoa do condomínio achada pelo CPF ("Cadastro encontrado"). */
+interface CadastroEncontrado {
+  cpf: string;
+  nome: string;
+  foto_url: string | null;
+  bloqueado: boolean;
+}
 
 /** CPF digitado ou sugerido em 000.000.000-00 (só os 11 primeiros dígitos). */
 export function mascaraCpf(valor: string): string {
@@ -118,6 +128,22 @@ export function mascaraCpf(valor: string): string {
               <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs" data-teste="confirmar-cpf" (click)="marcaCpf.set(false)">Confirmar</button>
             </div>
           }
+          @if (encontrado(); as enc) {
+            <div class="flex flex-col gap-1.5 border border-[var(--line-200)] px-3 py-2" role="status" data-teste="cadastro-encontrado">
+              <p class="text-sm flex items-center gap-2"><span class="ps-dot ps-dot-ok"></span>Cadastro encontrado: {{ enc.nome }}</p>
+              @if (enc.foto_url) {
+                <p class="ps-cap">Já tem foto. Tirar outra é opcional: a nova entra no lugar da antiga.</p>
+              }
+              @if (enc.nome && nome().trim() !== enc.nome) {
+                <div class="flex">
+                  <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs" data-teste="usar-nome-cadastro" (click)="usarNomeDoCadastro()">Usar o nome do cadastro</button>
+                </div>
+              }
+            </div>
+            @if (enc.bloqueado) {
+              <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-bloqueado"><span class="ps-dot ps-dot-danger"></span>Atenção: esta pessoa está bloqueada no condomínio. Fale com o síndico antes de liberar.</p>
+            }
+          }
         }
 
         <div class="flex flex-col gap-1">
@@ -161,8 +187,8 @@ export function mascaraCpf(valor: string): string {
               [disabled]="!emConversa() || store.fotografando()"
               (click)="tirarFoto()"
             >{{ store.fotografando() ? 'Tirando…' : 'Tirar foto' }}</button>
-            @if (previa(); as f) {
-              <img [src]="f" alt="Prévia da foto do visitante" class="w-14 h-14 object-cover border border-[var(--line-200)]" data-teste="previa-foto" />
+            @if (previa() ?? fotoDoCadastro(); as f) {
+              <img [src]="f" [alt]="previa() ? 'Prévia da foto do visitante' : 'Foto do cadastro do visitante'" class="w-14 h-14 object-cover border border-[var(--line-200)]" data-teste="previa-foto" />
             }
           </div>
 
@@ -215,6 +241,7 @@ export function mascaraCpf(valor: string): string {
 export class CadastroChamadaComponent {
   readonly store = inject(InterfoneStore);
   private readonly aptos = inject(ApartamentosApi);
+  private readonly api = inject(InterfoneApi);
 
   readonly tipos = TIPOS;
   readonly nome = signal('');
@@ -229,6 +256,10 @@ export class CadastroChamadaComponent {
   readonly unidade = signal<{ id: number; rotulo: string } | null>(null);
   readonly previa = signal<string | null>(null);
   readonly erroLocal = signal<string | null>(null);
+  /** Cadastro achado pelo CPF do campo (some quando o CPF muda). */
+  readonly encontrado = signal<CadastroEncontrado | null>(null);
+  /** Sem foto nova, a prévia é a foto do cadastro encontrado. */
+  readonly fotoDoCadastro = computed(() => this.encontrado()?.foto_url ?? null);
 
   /** O porteiro digitou no campo: a sugestão nunca mais o sobrescreve. */
   private editadoNome = false;
@@ -238,6 +269,8 @@ export class CadastroChamadaComponent {
   private idChamada: number | null = null;
   private pedidoBusca = 0;
   private timerBusca: ReturnType<typeof setTimeout> | null = null;
+  private pedidoCpf = 0;
+  private timerCpf: ReturnType<typeof setTimeout> | null = null;
 
   readonly textoEscuta = computed(() => {
     const e = this.store.cadastro()?.escuta;
@@ -255,6 +288,7 @@ export class CadastroChamadaComponent {
   constructor() {
     inject(DestroyRef).onDestroy(() => {
       if (this.timerBusca) clearTimeout(this.timerBusca);
+      if (this.timerCpf) clearTimeout(this.timerCpf);
     });
     effect(() => {
       const cad = this.store.cadastro();
@@ -286,6 +320,49 @@ export class CadastroChamadaComponent {
     this.store.marcarCadastroMexido();
     this.marcaCpf.set(false);
     this.erroLocal.set(null);
+    this.procurarCadastro();
+  }
+
+  /** "Usar o nome do cadastro": um clique do porteiro (nunca automático sobre um nome digitado). */
+  usarNomeDoCadastro(): void {
+    const enc = this.encontrado();
+    if (!enc?.nome) return;
+    this.nome.set(enc.nome);
+    this.marcaNome.set(false);
+    this.editadoNome = true;
+    this.store.marcarCadastroMexido();
+  }
+
+  /**
+   * Pedido do dono (30/11): CPF válido no campo (digitado ou sugerido), depois de assentar, procura o
+   * cadastro da Pessoa — com a foto, "Tirar foto" vira opcional. Resposta velha (outro CPF ou outra
+   * chamada) é ignorada. Nome vazio (ou só sugerido pela IA) recebe o do cadastro.
+   */
+  private procurarCadastro(): void {
+    const cpf = soDigitos(this.cpf());
+    const pedido = ++this.pedidoCpf;
+    if (this.timerCpf) clearTimeout(this.timerCpf);
+    this.timerCpf = null;
+    if (this.encontrado()?.cpf !== cpf) this.encontrado.set(null);
+    const id = this.idChamada;
+    if (id === null || cpf.length !== 11 || !cpfValido(cpf) || this.encontrado()) return;
+    this.timerCpf = setTimeout(() => {
+      this.timerCpf = null;
+      this.api.pessoaPeloCpf(id, cpf).subscribe({
+        next: (r) => {
+          if (pedido !== this.pedidoCpf || id !== this.idChamada) return;
+          if (!r?.encontrada) return this.encontrado.set(null);
+          this.encontrado.set({ cpf, nome: (r.nome ?? '').trim(), foto_url: r.foto_url ?? null, bloqueado: !!r.bloqueado });
+          if (r.nome && !this.editadoNome && (this.nome().trim() === '' || this.marcaNome())) {
+            this.nome.set(r.nome.trim());
+            this.marcaNome.set(false);
+          }
+        },
+        error: () => {
+          if (pedido === this.pedidoCpf) this.encontrado.set(null);
+        },
+      });
+    }, ESPERA_CPF_MS);
   }
 
   buscar(texto: string): void {
@@ -382,6 +459,7 @@ export class CadastroChamadaComponent {
       if (!this.editadoCpf && (this.cpf() === '' || this.marcaCpf())) {
         this.cpf.set(mascaraCpf(cpf));
         this.marcaCpf.set(true);
+        this.procurarCadastro();
       }
     }
   }
@@ -402,5 +480,9 @@ export class CadastroChamadaComponent {
     this.previa.set(null);
     this.erroLocal.set(null);
     this.pedidoBusca++;
+    this.encontrado.set(null);
+    this.pedidoCpf++;
+    if (this.timerCpf) clearTimeout(this.timerCpf);
+    this.timerCpf = null;
   }
 }

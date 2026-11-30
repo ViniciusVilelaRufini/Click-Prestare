@@ -368,4 +368,93 @@ describe('CadastroChamadaComponent', () => {
     expect(api.pararEscuta).toHaveBeenCalledWith(41);
     expect(store.cadastro()).toBeNull();
   });
+
+  describe('cadastro encontrado pelo CPF (pedido do dono, 30/11)', () => {
+    const ACHADA = { encontrada: true as const, nome: 'Vinicius Vilela Rufini', foto_url: 'https://s3/antiga.jpg?assinada=1', bloqueado: false };
+
+    it('CPF válido digitado: consulta depois de parar de digitar e mostra o cadastro com a foto como prévia', async () => {
+      const { q, digitar, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
+      await digitar('campo-cpf', '529.982.247-2');
+      await digitar('campo-cpf', '529.982.247-25');
+      expect(api.pessoaPeloCpf).not.toHaveBeenCalled();
+      await esperar(450);
+      await estavel();
+      expect(api.pessoaPeloCpf).toHaveBeenCalledTimes(1);
+      expect(api.pessoaPeloCpf).toHaveBeenCalledWith(41, '52998224725');
+      expect(q('cadastro-encontrado')!.textContent).toContain('Cadastro encontrado');
+      expect(q('cadastro-encontrado')!.textContent).toContain('Vinicius Vilela Rufini');
+      expect(q<HTMLImageElement>('previa-foto')!.src).toBe('https://s3/antiga.jpg?assinada=1');
+      // Nome vazio: recebe o nome do cadastro.
+      expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Vinicius Vilela Rufini');
+      expect(q('aviso-bloqueado')).toBeNull();
+    });
+
+    it('nome digitado pelo porteiro nunca é trocado; "Usar o nome do cadastro" troca com um clique', async () => {
+      const { q, digitar, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
+      await digitar('campo-nome', 'Vinicius Rufini');
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Vinicius Rufini');
+      q<HTMLButtonElement>('usar-nome-cadastro')!.click();
+      await estavel();
+      expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Vinicius Vilela Rufini');
+      expect(q('usar-nome-cadastro')).toBeNull();
+    });
+
+    it('CPF sugerido pela IA também consulta', async () => {
+      const { q, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
+      rt.emitir('interfone:sugestao', { id: 41, cpf: '52998224725' });
+      await estavel();
+      await esperar(450);
+      await estavel();
+      expect(api.pessoaPeloCpf).toHaveBeenCalledWith(41, '52998224725');
+      expect(q('cadastro-encontrado')).not.toBeNull();
+    });
+
+    it('bloqueado: aviso claro', async () => {
+      const { q, digitar, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of({ ...ACHADA, bloqueado: true }));
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      expect(q('aviso-bloqueado')!.textContent).toContain('bloqueada');
+    });
+
+    it('CPF inválido ou incompleto não consulta; não encontrado não mostra nada; apagar o CPF tira o cadastro', async () => {
+      const { q, digitar, estavel } = await render();
+      await digitar('campo-cpf', '52998224726');
+      await esperar(450);
+      expect(api.pessoaPeloCpf).not.toHaveBeenCalled();
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      expect(api.pessoaPeloCpf).toHaveBeenCalledTimes(1);
+      expect(q('cadastro-encontrado')).toBeNull();
+
+      api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
+      await digitar('campo-cpf', '11144477735');
+      await esperar(450);
+      await estavel();
+      expect(q('cadastro-encontrado')).not.toBeNull();
+      await digitar('campo-cpf', '111');
+      expect(q('cadastro-encontrado')).toBeNull();
+    });
+
+    it('foto nova tirada substitui a do cadastro na prévia', async () => {
+      const { q, digitar, botao, estavel } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of(ACHADA));
+      await digitar('campo-cpf', '52998224725');
+      await esperar(450);
+      await estavel();
+      botao('Tirar foto')!.click();
+      await estavel();
+      await esperar(0);
+      await estavel();
+      expect(q<HTMLImageElement>('previa-foto')!.src).toBe('https://s3/foto-nova.jpg');
+    });
+  });
 });

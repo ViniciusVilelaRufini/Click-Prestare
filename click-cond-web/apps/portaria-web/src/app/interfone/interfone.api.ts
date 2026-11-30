@@ -229,6 +229,11 @@ export interface RespostaFoto {
   foto_url?: string | null;
 }
 
+/** "Cadastro encontrado" pelo CPF (= resposta de POST portaria/chamadas/:id/pessoa-pelo-cpf). */
+export type RespostaPessoaCpf =
+  | { encontrada: false }
+  | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean };
+
 @Injectable({ providedIn: 'root' })
 export class InterfoneApi {
   private readonly http = inject(HttpClient);
@@ -260,6 +265,11 @@ export class InterfoneApi {
   /** Tira a foto do rosto pelo facial da chamada (atendida) e devolve a foto nova da chamada. */
   foto(id: number): Observable<RespostaFoto> {
     return this.http.post<RespostaFoto>(`${this.base}/portaria/chamadas/${id}/foto`, {});
+  }
+
+  /** "Cadastro encontrado": nome e foto da Pessoa do condomínio com esse CPF. */
+  pessoaPeloCpf(id: number, cpf: string): Observable<RespostaPessoaCpf> {
+    return this.http.post<RespostaPessoaCpf>(`${this.base}/portaria/chamadas/${id}/pessoa-pelo-cpf`, { cpf });
   }
 
   pararEscuta(id: number): Observable<{ ok: boolean }> {
