@@ -229,6 +229,8 @@ export class GuaritaEventosService {
         face_id: `G${e.receptorTipo}-${e.serialHex}`,
         tipo_pessoa: morador ? 'morador' : 'desconhecido',
         id_pessoa: morador?.id ?? null,
+        origem: 'guarita',
+        id_morador: morador?.id ?? null,
         nome_pessoa: morador?.nome ?? `Não identificado · unidade ${e.unidade} bloco ${e.bloco}`,
         evento,
         confianca: null,

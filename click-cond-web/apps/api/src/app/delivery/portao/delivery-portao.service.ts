@@ -846,6 +846,7 @@ export class DeliveryPortaoService implements GanchoPortao, OnModuleInit, OnModu
       idPessoa: null,
       nomePessoa: pedido.nome,
       credencial: `delivery:${pedido.id_atendimento}`,
+      refs: { origem: 'delivery_portao' as const },
     };
   }
 

@@ -97,6 +97,20 @@ describe('Guarita — eventos', () => {
     expect(db.linhas('guarita_Eventos')[0].id_acesso).toBe(db.linhas('acessos_Facial')[0].id);
   });
 
+  it('evento da tag do dono grava origem guarita e id_morador', async () => {
+    const { db, agente, device } = montar();
+    await agente.registrarEventos(device, lote([evt({ receptor: '11', f0: '10' })]));
+    expect(db.linhas('acessos_Facial')[0]).toMatchObject({ origem: 'guarita', id_morador: 50, tipo_pessoa: 'morador', id_pessoa: 50 });
+  });
+
+  it('tag não identificada grava origem guarita sem id_morador', async () => {
+    const { db, agente, device } = montar();
+    await agente.registrarEventos(device, lote([evt({ rf: '0000009', receptor: '13', unid: '09 17', bloco: '00' })]));
+    const l = db.linhas('acessos_Facial')[0];
+    expect(l.origem).toBe('guarita');
+    expect(l.id_morador).toBeNull();
+  });
+
   it('nibble 0x2 do evento casa com o portão de num_receptor 3 (CAN 3)', async () => {
     const { db, agente, device } = montar();
     db.semear('guarita_Portoes', [
