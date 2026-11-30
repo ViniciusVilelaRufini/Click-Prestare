@@ -6,6 +6,7 @@ import { FormsModule } from '@angular/forms';
 import { HttpResponse } from '@angular/common/http';
 import { EventosPeriodo, RelatoriosApi } from './relatorios.service';
 import { direcaoLabel as direcaoLabelUtil } from '../shared/direcao-label.util';
+import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { mascararDocumentoRelatorio, mascararTelefoneRelatorio } from './mascara-relatorios.util';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
@@ -647,6 +648,10 @@ export class RelatoriosPageComponent {
    * dispositivo (relatorios.service.ts#getEventos, AuditLog "dispositivos")
    * têm selo próprio Offline/Online — não são entrada/saída de ninguém.
    */
+  rotuloPessoa(tipo: string | null | undefined): string {
+    return rotuloTipoPessoa(tipo);
+  }
+
   direcaoLabel(direcao: string | undefined, tipo: string): string {
     return direcaoLabelUtil(direcao, tipo);
   }

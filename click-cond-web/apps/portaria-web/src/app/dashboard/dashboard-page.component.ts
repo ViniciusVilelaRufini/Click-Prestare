@@ -13,6 +13,7 @@ import { ServerClockService } from '../core/server-clock.service';
 import { statusVisitante } from '../core/status-visitante.util';
 import { NetworkStatusService } from '../core/network-status.service';
 import { direcaoLabel as direcaoLabelUtil } from '../shared/direcao-label.util';
+import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
 import { GuaritaPortariaComponent } from '../guarita/guarita-portaria.component';
@@ -675,6 +676,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
    * com a página de Relatórios em shared/direcao-label.util.ts — ver lá o
    * porquê de dispositivo (Offline/Online) não poder herdar Entrada/Saída.
    */
+  rotuloPessoa(tipo: string | null | undefined): string {
+    return rotuloTipoPessoa(tipo);
+  }
+
   direcaoLabel(direcao: string | undefined, tipo: string): string {
     return direcaoLabelUtil(direcao, tipo);
   }

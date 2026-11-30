@@ -1,4 +1,5 @@
 import { Component, ElementRef, OnDestroy, OnInit, ViewChild, computed, inject, signal, Input } from '@angular/core';
+import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { horaSaoPaulo, diaSaoPaulo, diaMesSaoPaulo } from '../core/sao-paulo-time';
 import { CommonModule } from '@angular/common';
 import { FormsModule } from '@angular/forms';
@@ -1269,11 +1270,7 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
 
   /** Label legível da categoria. */
   labelCategoria(cat: string): string {
-    return (
-      { morador: 'Morador', funcionario: 'Funcionário', visitante: 'Visitante', prestador: 'Prestador' }[
-        cat
-      ] ?? cat
-    );
+    return rotuloTipoPessoa(cat) || cat;
   }
 
   private emptyForm(): CreateTerminalFacial {
