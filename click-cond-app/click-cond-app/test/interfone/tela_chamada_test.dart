@@ -811,24 +811,24 @@ void main() {
       await encerrar(tester);
     });
 
-    testWidgets('bloqueado: aviso forte e a recusa em texto', (tester) async {
+    testWidgets('R-cpf3: a API recusa liberar a pessoa (nao_permitido): texto genérico, nunca "bloqueado"', (tester) async {
       visitanteNoEstado = {
         'escuta': 'ouvindo',
         'sugestao': {
           ...sugestaoErica,
-          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'foto_url': 'https://s3/p.jpg', 'bloqueado': true},
+          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'foto_url': 'https://s3/p.jpg'},
         },
       };
-      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'pessoa_bloqueada'};
+      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'nao_permitido', 'mensagem': 'Não é possível liberar esta pessoa pelo app.'};
       await abrir(tester);
       await emConversa(tester);
-      expect(find.text('Visitante BLOQUEADO no condomínio'), findsOneWidget);
+      expect(find.textContaining('BLOQUEADO'), findsNothing);
       expect(find.byKey(const Key('visitante-foto')), findsOneWidget);
       await tester.ensureVisible(find.byKey(const Key('deslizar-polegar')));
       await deslizarAteOFim(tester);
-      expect(find.text('Visitante bloqueado no condomínio. O portão não foi aberto.'), findsOneWidget);
+      expect(find.text('Não é possível liberar esta pessoa pelo app.'), findsOneWidget);
       expect(find.byIcon(PhosphorIcons.checkCircle), findsNothing);
-      expect(find.textContaining('pessoa_bloqueada'), findsNothing);
+      expect(find.textContaining('bloquead'), findsNothing);
       await encerrar(tester);
     });
 
@@ -867,6 +867,33 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('deslizar-polegar')));
       await deslizarAteOFim(tester);
     }
+
+    /// R-entrega: "Esperava uma entrega?" → "Sim, esperava" (libera o deslizar de entrega).
+    Future<void> confirmarEntrega(WidgetTester tester) async {
+      expect(find.text('Esperava uma entrega?'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('entrega-esperava')));
+      await tester.tap(find.byKey(const Key('entrega-esperava')));
+      await tester.pump();
+    }
+
+    testWidgets('R-entrega: sem o "Sim, esperava", o deslizar de entrega não abre', (tester) async {
+      visitanteNoEstado = {
+        'escuta': 'ouvindo',
+        'sugestao': {'nome': null, 'tem_cpf': false, 'tipo': 'entrega', 'empresa': 'iFood', 'entrega_esperada': {'estabelecimento': 'iFood'}},
+      };
+      respostaCadastro = {'ok': true, 'aberto': true};
+      await abrir(tester);
+      await emConversa(tester);
+      expect(find.text('Pedido esperado no Delivery: iFood'), findsOneWidget);
+      await deslizarComSugestao(tester);
+      expect(corposCadastro, isEmpty);
+      expect(rotas.where((r) => r.endsWith('/abrir')), isEmpty);
+      await confirmarEntrega(tester);
+      expect(find.text('Esperava uma entrega?'), findsNothing);
+      await deslizarComSugestao(tester);
+      expect(corposCadastro, hasLength(1));
+      await encerrar(tester);
+    });
 
     testWidgets('cadastro falhou por erro desconhecido (500): avisa e o próximo deslizar só abre', (tester) async {
       visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
@@ -928,28 +955,14 @@ void main() {
       await encerrar(tester);
     });
 
-    testWidgets('cadastro bloqueado na tela: sem o "Só abrir, sem cadastrar"', (tester) async {
-      visitanteNoEstado = {
-        'escuta': 'ouvindo',
-        'sugestao': {
-          ...sugestaoErica,
-          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'foto_url': null, 'bloqueado': true},
-        },
-      };
-      await abrir(tester);
-      await emConversa(tester);
-      expect(find.text('Só abrir, sem cadastrar'), findsNothing);
-      await encerrar(tester);
-    });
-
-    testWidgets('a API respondeu pessoa_bloqueada: some o "Só abrir, sem cadastrar" e fica só o motivo', (tester) async {
+    testWidgets('a API recusou liberar (nao_permitido): some o "Só abrir, sem cadastrar" e fica só o motivo', (tester) async {
       visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
-      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'pessoa_bloqueada'};
+      respostaCadastro = {'ok': false, 'aberto': false, 'motivo': 'nao_permitido'};
       await abrir(tester);
       await emConversa(tester);
       expect(find.text('Só abrir, sem cadastrar'), findsOneWidget);
       await deslizarComSugestao(tester);
-      expect(find.text('Visitante bloqueado no condomínio. O portão não foi aberto.'), findsOneWidget);
+      expect(find.text('Não é possível liberar esta pessoa pelo app.'), findsOneWidget);
       expect(find.text('Só abrir, sem cadastrar'), findsNothing);
       expect(rotas.where((r) => r.endsWith('/abrir')), isEmpty);
       await encerrar(tester);
@@ -1015,21 +1028,6 @@ void main() {
       expect((corposCadastro.single as Map)['nome'], 'Érica Vilela');
       expect((corposCadastro.single as Map).containsKey('usar_visita_vigente'), isFalse);
       expect(find.text('Portão aberto · Érica Vilela liberado(a)'), findsOneWidget);
-      await encerrar(tester);
-    });
-
-    testWidgets('cadastro achado bloqueado: o deslizar não diz "liberar <nome>" (texto neutro)', (tester) async {
-      visitanteNoEstado = {
-        'escuta': 'ouvindo',
-        'sugestao': {
-          ...sugestaoErica,
-          'cadastro': {'encontrado': true, 'nome': 'Érica Vilela', 'bloqueado': true},
-        },
-      };
-      await abrir(tester);
-      await emConversa(tester);
-      expect(find.text('Deslize para liberar Érica'), findsNothing);
-      expect(find.text('Deslize para abrir e cadastrar'), findsOneWidget);
       await encerrar(tester);
     });
 
@@ -1155,6 +1153,7 @@ void main() {
       expect(find.text('Só hoje'), findsNothing);
       expect(find.text('Só abrir, sem cadastrar'), findsNothing);
       expect(find.text('Deslize para abrir para a entrega'), findsOneWidget);
+      await confirmarEntrega(tester);
       await deslizarComSugestao(tester);
       expect(corposCadastro.single, {
         'nome': '',
@@ -1185,6 +1184,7 @@ void main() {
       await abrir(tester);
       await emConversa(tester);
       expect(find.text('ENTREGA · entregador'), findsOneWidget);
+      await confirmarEntrega(tester);
       await deslizarComSugestao(tester);
       expect(
         find.text('A chamada não está mais em conversa. Deslize de novo para só abrir o portão.'),
@@ -1202,6 +1202,7 @@ void main() {
       respostaCadastro = {'ok': true, 'aberto': false, 'motivo_abrir': 'aguarde'};
       await abrir(tester);
       await emConversa(tester);
+      await confirmarEntrega(tester);
       await deslizarComSugestao(tester);
       expect(
         find.text('O portão não abriu para a entrega: Aguarde alguns segundos para abrir de novo.'),
@@ -1564,7 +1565,8 @@ void main() {
   });
 
   test('mensagens do cadastro: todo motivo vira texto em pt-BR', () {
-    expect(mensagemDoCadastro('pessoa_bloqueada'), 'Visitante bloqueado no condomínio. O portão não foi aberto.');
+    expect(mensagemDoCadastro('pessoa_bloqueada'), 'Não é possível liberar esta pessoa pelo app.');
+    expect(mensagemDoCadastro('nao_permitido'), 'Não é possível liberar esta pessoa pelo app.');
     expect(mensagemDoCadastro('nome_obrigatorio'), 'Informe o nome do visitante.');
     expect(mensagemDoCadastro('cadastro_em_andamento'), 'Cadastro em andamento. Aguarde alguns segundos.');
     expect(mensagemDoCadastro('cadastro_indisponivel'), 'Cadastro indisponível agora. Deslize de novo para só abrir o portão.');

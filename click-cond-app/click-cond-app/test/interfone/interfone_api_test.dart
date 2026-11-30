@@ -287,6 +287,15 @@ void main() {
       expect(d?.token, 'tok.curto');
       expect(pedidos.single.method, 'POST');
       expect(pedidos.single.url.path, '/api/interfone/chamadas/41/atender');
+      // R-versao: a versão do interfone do aparelho vai no "atender" (a escuta só liga a partir da 4).
+      expect(jsonDecode(pedidos.single.body), {'interfone_versao': 4});
+      expect(kInterfoneVersaoApp, 4);
+    });
+
+    test('R-entrega: entrega_esperada vira entregaEsperada (o estabelecimento)', () {
+      final s = SugestaoVisitante.fromJson({'tipo': 'entrega', 'empresa': 'iFood', 'entrega_esperada': {'estabelecimento': 'iFood'}});
+      expect(s.entregaEsperada, 'iFood');
+      expect(SugestaoVisitante.fromJson({'tipo': 'entrega'}).entregaEsperada, isNull);
     });
 
     test('atender com 409 devolve null e o motivo', () async {
