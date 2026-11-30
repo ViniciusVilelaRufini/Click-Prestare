@@ -461,8 +461,17 @@ String _normalizarNome(String? n) {
 /// "Vale …" do PIN: `hoje até 23:59`, `até dd/mm` ou `por 1 ano`.
 ///
 /// [validade] é a escolhida pelo morador; [validadeAte] vem da API. Sem ela, a
-/// semana vale até o dia hoje + 6 (7 dias contando hoje; [agora]).
-String textoDaValidade({required String validade, DateTime? validadeAte, DateTime? agora}) {
+/// semana vale até o dia hoje + 6 (7 dias contando hoje; [agora]). Com
+/// [semData] (a API devolveu `validade_ate: null`), só a validade escolhida:
+/// `hoje`, `esta semana` ou `sempre que vier`.
+String textoDaValidade({required String validade, DateTime? validadeAte, DateTime? agora, bool semData = false}) {
+  if (semData) {
+    return switch (validade) {
+      'semana' => 'esta semana',
+      'sempre' => 'sempre que vier',
+      _ => 'hoje',
+    };
+  }
   String dd(int n) => n.toString().padLeft(2, '0');
   switch (validade) {
     case 'semana':
@@ -486,9 +495,10 @@ String textoDoPin({
   required String validade,
   DateTime? validadeAte,
   DateTime? agora,
+  bool semData = false,
 }) {
   final cond = condominio.trim().isEmpty ? 'condomínio' : condominio.trim();
-  final vale = textoDaValidade(validade: validade, validadeAte: validadeAte, agora: agora);
+  final vale = textoDaValidade(validade: validade, validadeAte: validadeAte, agora: agora, semData: semData);
   return 'Seu código de acesso ao $cond é $pin. Vale $vale. Digite no leitor do portão.';
 }
 

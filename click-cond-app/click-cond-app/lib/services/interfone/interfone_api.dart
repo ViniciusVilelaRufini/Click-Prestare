@@ -225,6 +225,10 @@ class ResultadoCadastroEAbrir {
   /// Até quando o PIN vale (fim da validade escolhida).
   final DateTime? validadeAte;
 
+  /// A API mandou `validade_ate: null` (visita reaproveitada sem fim): mostra
+  /// a validade escolhida sem data. Ausente (API antiga) não conta.
+  final bool validadeSemFim;
+
   const ResultadoCadastroEAbrir({
     required this.ok,
     required this.aberto,
@@ -235,6 +239,7 @@ class ResultadoCadastroEAbrir {
     this.cpfDescartado = false,
     this.rostoSemFoto = false,
     this.validadeAte,
+    this.validadeSemFim = false,
   });
 
   factory ResultadoCadastroEAbrir.fromJson(Map<String, dynamic> j) => ResultadoCadastroEAbrir(
@@ -247,6 +252,7 @@ class ResultadoCadastroEAbrir {
         cpfDescartado: j['cpf_descartado'] == true,
         rostoSemFoto: j['rosto'] == 'sem_foto',
         validadeAte: DateTime.tryParse('${j['validade_ate'] ?? ''}'),
+        validadeSemFim: j.containsKey('validade_ate') && j['validade_ate'] == null,
       );
 }
 

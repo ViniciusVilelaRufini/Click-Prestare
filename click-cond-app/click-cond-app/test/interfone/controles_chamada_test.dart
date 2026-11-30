@@ -496,6 +496,21 @@ void main() {
     });
   });
 
+  group('textoDaValidade sem data (API devolveu validade_ate null)', () {
+    test('mostra só a validade escolhida', () {
+      expect(textoDaValidade(validade: 'hoje', semData: true), 'hoje');
+      expect(textoDaValidade(validade: 'semana', semData: true), 'esta semana');
+      expect(textoDaValidade(validade: 'sempre', semData: true), 'sempre que vier');
+    });
+
+    test('no texto do PIN', () {
+      expect(
+        textoDoPin(condominio: 'Boa Vista', pin: '4821', validade: 'sempre', semData: true),
+        'Seu código de acesso ao Boa Vista é 4821. Vale sempre que vier. Digite no leitor do portão.',
+      );
+    });
+  });
+
   group('textoDoPin', () {
     test('só hoje', () {
       expect(

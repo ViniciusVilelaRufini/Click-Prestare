@@ -1277,6 +1277,31 @@ void main() {
       expect(find.byType(TelaChamada), findsNothing);
     });
 
+    testWidgets('validade_ate null: resumo e PIN mostram a validade escolhida sem data', (tester) async {
+      visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      respostaCadastro = {'ok': true, 'aberto': true, 'id_visita': 900, 'pin': '482193', 'validade_ate': null};
+      await abrir(tester);
+      await emConversa(tester);
+      await tester.ensureVisible(find.text('Sempre que vier'));
+      await tester.tap(find.text('Sempre que vier'));
+      await tester.pump();
+      await deslizarComSugestao(tester);
+      expect(find.text('Portão aberto · Érica Vilela cadastrado(a) · PIN 482193'), findsOneWidget);
+      sessao.mudar('encerrada');
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 10));
+      await tester.pumpAndSettle();
+      expect(find.text('Visitante cadastrado · PIN 482193 · vale sempre que vier'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('interfone-enviar-pin')));
+      await tester.pump();
+      expect(compartilhados, [
+        'Seu código de acesso ao Residencial Boa Vista é 482193. Vale sempre que vier. Digite no leitor do portão.',
+      ]);
+      await tester.tap(find.byKey(const Key('interfone-fechar')));
+      await tester.pumpAndSettle();
+      expect(find.byType(TelaChamada), findsNothing);
+    });
+
     testWidgets('sem PIN, a chamada termina e a tela fecha como antes', (tester) async {
       visitanteNoEstado = {'escuta': 'ouvindo', 'sugestao': sugestaoErica};
       await abrir(tester);

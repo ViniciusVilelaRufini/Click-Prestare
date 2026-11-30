@@ -637,9 +637,10 @@ class TelaChamadaState extends State<TelaChamada> {
           pin: pin,
           validade: validade,
           validadeAte: r.validadeAte,
+          semData: r.validadeSemFim,
         );
-        _resumoDoPin =
-            'Visitante cadastrado · PIN $pin · vale ${textoDaValidade(validade: validade, validadeAte: r.validadeAte)}';
+        final vale = textoDaValidade(validade: validade, validadeAte: r.validadeAte, semData: r.validadeSemFim);
+        _resumoDoPin = 'Visitante cadastrado · PIN $pin · vale $vale';
       }
       if (!r.ok && r.motivo == 'pessoa_bloqueada') _bloqueadoPelaApi = true;
       if (!r.ok && !_recusasQueMantemOCadastro.contains(r.motivo)) _cadastroIndisponivel = true;

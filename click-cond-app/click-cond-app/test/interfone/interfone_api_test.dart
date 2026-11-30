@@ -378,6 +378,17 @@ void main() {
       expect(r.validadeAte, DateTime.parse('2026-12-06T23:59:59-03:00'));
     });
 
+    test('validade_ate null (visita reaproveitada sem fim) é aceito e marcado; ausente ou inválido não', () {
+      final semFim = ResultadoCadastroEAbrir.fromJson({'ok': true, 'aberto': true, 'pin': '1', 'validade_ate': null});
+      expect(semFim.validadeAte, isNull);
+      expect(semFim.validadeSemFim, isTrue);
+      final ausente = ResultadoCadastroEAbrir.fromJson({'ok': true, 'aberto': true, 'pin': '1'});
+      expect(ausente.validadeSemFim, isFalse);
+      final lixo = ResultadoCadastroEAbrir.fromJson({'ok': true, 'aberto': true, 'validade_ate': 'amanhã'});
+      expect(lixo.validadeAte, isNull);
+      expect(lixo.validadeSemFim, isFalse);
+    });
+
     test('cadastrarEAbrir da entrega manda nome vazio e tipo entrega, sem validade', () async {
       responder((_) => http.Response(jsonEncode({'ok': true, 'aberto': true}), 201));
       final r = await InterfoneApi.cadastrarEAbrir(41,
