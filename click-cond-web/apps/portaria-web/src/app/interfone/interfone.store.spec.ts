@@ -588,6 +588,97 @@ describe('InterfoneStore', () => {
     });
   });
 
+  describe('ligar para o facial (portaria_facial)', () => {
+    beforeEach(() => {
+      montar();
+      store.iniciar();
+    });
+
+    it('pede a entrada à API e disca; o painel mostra o facial como saindo, com portão', async () => {
+      await store.ligarFacial(12, 'Facial principal');
+      expect(api.ligarFacial).toHaveBeenCalledWith(12);
+      expect(sip.entrar).toHaveBeenCalledWith({ ...DADOS_ENTRADA, id: 82 }, null, null);
+      expect(store.emChamada()).toMatchObject({
+        id: 82,
+        tipo: 'portaria_facial',
+        unidade: 'Facial principal',
+        portao: 'Facial principal',
+        saindo: true,
+      });
+      expect(store.estado()).toBe('conectando');
+      expect(store.cadastro()).toBeNull();
+    });
+
+    it('o facial atende: Abrir portão exige o motivo e o manda à API', async () => {
+      await store.ligarFacial(12, 'Facial principal');
+      expect(store.precisaMotivo()).toBe(true);
+      sip.ultima!.atender();
+      expect(store.podeAbrir()).toBe(true);
+      store.abrir();
+      expect(api.abrir).not.toHaveBeenCalled();
+      store.abrir({ codigo: 'outro' });
+      expect(api.abrir).not.toHaveBeenCalled();
+      store.abrir({ codigo: 'outro', detalhe: '  Técnico do elevador ' });
+      await tique();
+      expect(api.abrir).toHaveBeenCalledWith(82, { codigo: 'outro', detalhe: 'Técnico do elevador' });
+      expect(store.aviso()).toBe('Portão aberto.');
+    });
+
+    it('chamada que chegou (facial_unidade) continua abrindo sem motivo', async () => {
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await store.atender(41);
+      sip.ultima!.atender();
+      expect(store.precisaMotivo()).toBe(false);
+      store.abrir({ codigo: 'entrega' });
+      await tique();
+      expect(api.abrir).toHaveBeenCalledWith(41);
+    });
+
+    it('o facial não atendeu: "Ninguém atendeu."', async () => {
+      await store.ligarFacial(12, 'Facial principal');
+      sip.ultima!.acabar({ atendida: false, causa: 'Canceled' });
+      expect(store.emChamada()).toBeNull();
+      expect(store.aviso()).toBe('Ninguém atendeu.');
+    });
+
+    it.each([
+      ['facial_offline', 'O facial não está conectado à central agora.'],
+      ['facial_sem_interfone', 'Este facial não está configurado no interfone.'],
+      ['em_andamento', 'Já existe uma ligação em andamento.'],
+    ])('409 %s vira texto e não disca', async (motivo, texto) => {
+      api.ligarFacial.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 409, error: { motivo, message: 'x' } })) as never);
+      await store.ligarFacial(12, 'Facial principal');
+      expect(sip.entrar).not.toHaveBeenCalled();
+      expect(store.erro()).toBe(texto);
+      expect(store.discando()).toBe(false);
+    });
+
+    it('o SIP falhou: a API encerra a ligação (o facial para de tocar)', async () => {
+      sip.entrar.mockRejectedValueOnce(new Error('ws'));
+      await store.ligarFacial(12, 'Facial principal');
+      expect(api.encerrar).toHaveBeenCalledWith(82);
+      expect(store.emChamada()).toBeNull();
+    });
+
+    it('com outra chamada em andamento não liga', async () => {
+      await store.ligar(10, 'Bloco A · Apto 101');
+      await store.ligarFacial(12, 'Facial principal');
+      expect(api.ligarFacial).not.toHaveBeenCalled();
+    });
+
+    it('interfone:chamada de portaria_facial (a ligação de outro console) não toca aqui', () => {
+      rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 90, tipo: 'portaria_facial' });
+      expect(store.tocando()).toEqual([]);
+    });
+
+    it('a lista do dia com portaria_facial tocando não põe no toque', () => {
+      const agora = new Date().toISOString();
+      api.hoje.mockReturnValueOnce(of([{ ...HOJE[0], id: 91, tipo: 'portaria_facial', estado: 'chamando', inicio: agora, resultado: null }]) as never);
+      store.recarregarHoje();
+      expect(store.tocando()).toEqual([]);
+    });
+  });
+
   describe('varredura 28/11: chamadas que não tocavam, travas e mensagens', () => {
     const AGORA = new Date('2026-11-28T15:00:00Z');
     const haS = (s: number) => new Date(AGORA.getTime() - s * 1000).toISOString();

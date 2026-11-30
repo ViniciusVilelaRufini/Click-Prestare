@@ -1,6 +1,15 @@
 import { signal } from '@angular/core';
 import { of } from 'rxjs';
-import type { ChamadaHoje, CorpoCadastro, DadosEntrada, EventoChamada, RespostaCadastro, RespostaFoto, RespostaPessoaCpf } from './interfone.api';
+import type {
+  ChamadaHoje,
+  CorpoCadastro,
+  DadosEntrada,
+  EventoChamada,
+  FacialParaLigar,
+  RespostaCadastro,
+  RespostaFoto,
+  RespostaPessoaCpf,
+} from './interfone.api';
 import type { EstadoSessao, FimSessao, SessaoVoz } from './sip-voz';
 
 export const DADOS_ENTRADA: DadosEntrada = {
@@ -42,6 +51,12 @@ export const CHAMADA_PORTARIA: EventoChamada = {
   portao: 'Portaria',
 };
 
+/** Faciais do condomínio que o console pode chamar (GET interfone/portaria/faciais). */
+export const FACIAIS_LIGAR: FacialParaLigar[] = [
+  { id: 13, nome: 'Garagem', registrado: false },
+  { id: 12, nome: 'Facial principal', registrado: true },
+];
+
 export const HOJE: ChamadaHoje[] = [
   {
     id: 30, tipo: 'facial_unidade', inicio: '2026-11-27T13:00:00.000Z', resultado: 'atendida_morador',
@@ -53,6 +68,8 @@ export const HOJE: ChamadaHoje[] = [
 export class InterfoneApiStub {
   atender = jest.fn(() => of({ ...DADOS_ENTRADA }));
   ligar = jest.fn((id: number) => of({ ...DADOS_ENTRADA, id: 50 + id }));
+  ligarFacial = jest.fn((id: number) => of({ ...DADOS_ENTRADA, id: 70 + id }));
+  faciaisParaLigar = jest.fn(() => of([...FACIAIS_LIGAR]));
   abrir = jest.fn(() => of({ ok: true }));
   encerrar = jest.fn(() => of({ ok: true }));
   cadastrar = jest.fn((_id: number, _corpo: CorpoCadastro) => of({ ok: true, id_visita: 1, pin: null, aberto: null } as RespostaCadastro));
