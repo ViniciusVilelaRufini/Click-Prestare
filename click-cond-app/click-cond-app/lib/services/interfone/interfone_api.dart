@@ -75,6 +75,13 @@ class EstadoChamada {
   final String? visitanteNome;
   final String? visitanteMotivo;
 
+  /// Escuta da IA na chamada que o morador atendeu: `ouvindo`,
+  /// `indisponivel` ou `encerrada`. Null: sem escuta (ou não é quem atendeu).
+  final String? escuta;
+
+  /// O que a IA ouviu do visitante (só para o morador que atendeu).
+  final SugestaoVisitante? sugestao;
+
   const EstadoChamada({
     required this.id,
     required this.tipo,
@@ -86,6 +93,8 @@ class EstadoChamada {
     this.atendidaPorMim = false,
     this.visitanteNome,
     this.visitanteMotivo,
+    this.escuta,
+    this.sugestao,
   });
 
   /// Chamada que veio do facial do portão: só nela existe "Abrir portão".
@@ -102,6 +111,79 @@ class EstadoChamada {
         atendidaPorMim: j['atendida_por_mim'] == true,
         visitanteNome: _textoOuNull(j['visitante_nome']),
         visitanteMotivo: _textoOuNull(j['visitante_motivo']),
+        escuta: _escutaOuNull(j['escuta']),
+        sugestao: j['sugestao'] is Map ? SugestaoVisitante.fromJson(Map<String, dynamic>.from(j['sugestao'] as Map)) : null,
+      );
+}
+
+String? _escutaOuNull(Object? v) {
+  final t = _textoOuNull(v);
+  return const {'ouvindo', 'indisponivel', 'encerrada'}.contains(t) ? t : null;
+}
+
+/// Visitante que a IA ouviu na chamada (nome e CPF falados). O CPF nunca vem
+/// completo: só mascarado, e [temCpf] diz se a API guardou um para cadastrar.
+class SugestaoVisitante {
+  final String? nome;
+  final String? cpfMascarado;
+  final bool temCpf;
+
+  /// Pessoa do condomínio achada pelo CPF ouvido. Null: sem CPF ou sem busca.
+  final CadastroOuvido? cadastro;
+
+  const SugestaoVisitante({this.nome, this.cpfMascarado, this.temCpf = false, this.cadastro});
+
+  factory SugestaoVisitante.fromJson(Map<String, dynamic> j) => SugestaoVisitante(
+        nome: _textoOuNull(j['nome']),
+        cpfMascarado: _textoOuNull(j['cpf_mascarado']),
+        temCpf: j['tem_cpf'] == true,
+        cadastro: j['cadastro'] is Map ? CadastroOuvido.fromJson(Map<String, dynamic>.from(j['cadastro'] as Map)) : null,
+      );
+}
+
+/// Cadastro do visitante no condomínio, achado pelo CPF ouvido.
+class CadastroOuvido {
+  final bool encontrado;
+  final String? nome;
+  final String? fotoUrl;
+  final bool bloqueado;
+
+  const CadastroOuvido({required this.encontrado, this.nome, this.fotoUrl, this.bloqueado = false});
+
+  factory CadastroOuvido.fromJson(Map<String, dynamic> j) => CadastroOuvido(
+        encontrado: j['encontrado'] == true,
+        nome: _textoOuNull(j['nome']),
+        fotoUrl: _textoOuNull(j['foto_url']),
+        bloqueado: j['bloqueado'] == true,
+      );
+}
+
+/// Resposta do "abrir e cadastrar": [ok] diz se cadastrou, [aberto] se o
+/// portão abriu; [motivo] é a recusa do cadastro e [motivoAbrir] a do portão.
+class ResultadoCadastroEAbrir {
+  final bool ok;
+  final bool aberto;
+  final String? motivo;
+  final String? motivoAbrir;
+  final int? idVisita;
+  final String? pin;
+
+  const ResultadoCadastroEAbrir({
+    required this.ok,
+    required this.aberto,
+    this.motivo,
+    this.motivoAbrir,
+    this.idVisita,
+    this.pin,
+  });
+
+  factory ResultadoCadastroEAbrir.fromJson(Map<String, dynamic> j) => ResultadoCadastroEAbrir(
+        ok: j['ok'] == true,
+        aberto: j['aberto'] == true,
+        motivo: _textoOuNull(j['motivo']),
+        motivoAbrir: _textoOuNull(j['motivo_abrir']),
+        idVisita: _int(j['id_visita']),
+        pin: _textoOuNull(j['pin']),
       );
 }
 
@@ -360,6 +442,34 @@ class InterfoneApi {
     } catch (e) {
       logDebug('[Interfone] abrir: ${e.runtimeType}');
       return (ok: false, motivo: 'sem conexão');
+    }
+  }
+
+  /// Cadastra o visitante que a IA ouviu (com o [nome] conferido pelo
+  /// morador) e abre o portão. Nunca lança.
+  static Future<ResultadoCadastroEAbrir> cadastrarEAbrir(
+    int id, {
+    required String nome,
+    required bool usarCpfOuvido,
+    required bool consentimentoRosto,
+  }) async {
+    try {
+      final r = await ApiClient.post(
+        ApiConfig.buildUri('/interfone/app/chamadas/$id/cadastrar-e-abrir'),
+        body: jsonEncode({
+          'nome': nome.trim(),
+          'usar_cpf_ouvido': usarCpfOuvido,
+          'consentimento_rosto': consentimentoRosto,
+        }),
+      );
+      final j = _decodificar(r.body);
+      if (r.statusCode >= 200 && r.statusCode < 300 && j is Map) {
+        return ResultadoCadastroEAbrir.fromJson(Map<String, dynamic>.from(j));
+      }
+      return ResultadoCadastroEAbrir(ok: false, aberto: false, motivo: _motivo(j) ?? mensagemCurtaDaApi(r.body));
+    } catch (e) {
+      logDebug('[Interfone] cadastrar e abrir: ${e.runtimeType}');
+      return const ResultadoCadastroEAbrir(ok: false, aberto: false, motivo: 'sem conexão');
     }
   }
 
