@@ -255,9 +255,9 @@ describe('AuthService — sessão do console (rodada 3)', () => {
 
     it.each([
       [undefined, 'Nova#123', 'Informe a senha atual.'],
-      ['senha-antiga-da-portaria', undefined, 'A nova senha deve ter no mínimo 6 caracteres.'],
-      ['senha-antiga-da-portaria', '12345', 'A nova senha deve ter no mínimo 6 caracteres.'],
-      ['senha-antiga-da-portaria', { not: '' }, 'A nova senha deve ter no mínimo 6 caracteres.'],
+      ['senha-antiga-da-portaria', undefined, 'A senha precisa ter pelo menos 8 caracteres e não pode ser uma senha comum.'],
+      ['senha-antiga-da-portaria', '12345', 'A senha precisa ter pelo menos 8 caracteres e não pode ser uma senha comum.'],
+      ['senha-antiga-da-portaria', { not: '' }, 'A senha precisa ter pelo menos 8 caracteres e não pode ser uma senha comum.'],
     ])('senha atual %p / nova %p → 400 "%s", nada gravado', async (atual, nova, msg) => {
       const { svc, prisma } = build(null);
       const p = svc.changePassword(3, atual as any, nova as any, undefined, sessao);

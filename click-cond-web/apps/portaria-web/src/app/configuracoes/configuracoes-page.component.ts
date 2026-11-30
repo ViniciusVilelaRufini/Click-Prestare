@@ -217,14 +217,19 @@ export class ConfiguracoesPageComponent implements OnInit {
   /** Checklist ao vivo da nova senha (mesmas regras que alterarSenha() valida). */
   requisitosSenha(): { tamanho: boolean; confere: boolean } {
     return {
-      tamanho: this.novaSenha.length >= 6,
+      tamanho: this.novaSenha.length >= 8,
       confere: !!this.novaSenha && this.novaSenha === this.confirmarSenha,
     };
   }
 
   podeSalvarSenha(): boolean {
     const r = this.requisitosSenha();
-    return !this.loading() && !!this.senhaAtual && r.tamanho && r.confere;
+    return !this.loading() && !!this.senhaAtual && r.tamanho && r.confere && !this.senhaComum();
+  }
+
+  /** Senhas óbvias que o servidor também recusa (a igualdade com o login só ele confere). */
+  senhaComum(): boolean {
+    return ['admin123', '12345678', 'senha123', 'password', 'prestare123'].includes(this.novaSenha.trim().toLowerCase());
   }
 
   readonly loading = signal(false);
@@ -245,8 +250,8 @@ export class ConfiguracoesPageComponent implements OnInit {
       return;
     }
 
-    if (this.novaSenha.length < 6) {
-      this.errorMessage.set('A nova senha deve ter pelo menos 6 caracteres.');
+    if (this.novaSenha.length < 8 || this.senhaComum()) {
+      this.errorMessage.set('A senha precisa ter pelo menos 8 caracteres e não pode ser uma senha comum.');
       return;
     }
 

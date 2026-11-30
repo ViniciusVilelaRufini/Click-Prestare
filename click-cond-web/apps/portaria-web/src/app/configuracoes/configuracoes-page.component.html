@@ -147,7 +147,7 @@
             <label class="block space-y-1.5">
               <span class="block text-sm font-medium text-slate-300">Nova senha</span>
               <input [(ngModel)]="novaSenha" name="novaSenha" [type]="mostrarSenhas() ? 'text' : 'password'" autocomplete="new-password"
-                placeholder="Mínimo de 6 caracteres" required
+                placeholder="Mínimo de 8 caracteres" required
                 class="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-white/10 text-white text-sm placeholder-slate-600 focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20 transition" />
             </label>
             <label class="block space-y-1.5">
@@ -160,7 +160,7 @@
 
           <ul class="space-y-1.5 text-sm">
             @for (r of [
-              { ok: requisitosSenha().tamanho, texto: 'Pelo menos 6 caracteres' },
+              { ok: requisitosSenha().tamanho, texto: 'Pelo menos 8 caracteres' },
               { ok: requisitosSenha().confere, texto: 'A confirmação é igual à nova senha' }
             ]; track r.texto) {
               <li class="flex items-center gap-2" [class.text-green-400]="r.ok" [class.text-slate-500]="!r.ok">

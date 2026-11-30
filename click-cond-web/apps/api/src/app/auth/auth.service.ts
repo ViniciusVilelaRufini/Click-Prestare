@@ -13,6 +13,7 @@ import { MfaService } from './mfa/mfa.service';
 import { momentoTrocaSenha } from './senha-alterada.util';
 import { MSG_FUNCIONARIO_DESATIVADO, loginPortariaDesativadoNoCondominio } from './login-portaria-desativado.util';
 import { carimboCredencialPortaria } from './credencial-portaria.util';
+import { MSG_SENHA_FRACA, senhaFraca } from './senha-fraca.util';
 import { contaSoDaEquipeDoCondominio } from './conta-so-de-equipe.util';
 import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditoria.service';
 
@@ -28,6 +29,10 @@ import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditori
  * dá a janela deslizante. A trava é `login-trava:<hash>` (TTL = trava). O login
  * entra como hash, não em claro.
  */
+// Hash bcrypt (custo 12) de uma senha que ninguém tem. Login de conta inexistente confere a senha contra ele para
+// gastar o mesmo tempo de uma senha errada: sem isso, ~50 ms x ~300 ms revelava quais e-mails existem.
+const HASH_FICTICIO = '$2b$12$avha3UqJx4Ei.qSTWX2z8.WCH7f9pg90U0XnqVTOVG//Cz7XNBOha';
+
 @Injectable()
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
@@ -355,11 +360,13 @@ export class AuthService {
       ? !!(await this.sindicoDoLoginNoCondominio(login, funcionario.id_condominio))
       : false;
 
+    let bcryptJaRodou = false;
     if (funcionario && !linhaDoSindico) {
       const isBcrypt = funcionario.password.startsWith('$2');
       let isMatch = false;
 
       if (isBcrypt) {
+        bcryptJaRodou = true;
         isMatch = await bcrypt.compare(senha, funcionario.password);
       } else {
         const md5Password = createHash('md5').update(senha).digest('hex');
@@ -406,6 +413,8 @@ export class AuthService {
     });
 
     if (!user || !user.sindicos || user.sindicos.length === 0) {
+      // Só gasta o bcrypt fictício se nenhuma conferência real rodou neste login (evita tempo dobrado).
+      if (!bcryptJaRodou) await bcrypt.compare(senha, HASH_FICTICIO);
       const travou = await this.registrarFalha(login);
       auditarFalhas(travou);
       throw new UnauthorizedException('Credenciais inválidas.');
@@ -736,8 +745,8 @@ export class AuthService {
     if (typeof senhaAtual !== 'string' || !senhaAtual) {
       throw new BadRequestException('Informe a senha atual.');
     }
-    if (typeof novaSenha !== 'string' || novaSenha.trim().length < 6) {
-      throw new BadRequestException('A nova senha deve ter no mínimo 6 caracteres.');
+    if (typeof novaSenha !== 'string' || novaSenha.trim().length < 8) {
+      throw new BadRequestException(MSG_SENHA_FRACA);
     }
 
     // Síndicos logados via portaria-web têm sub = users.id e typeAccess = 'Sindico'.
@@ -751,6 +760,7 @@ export class AuthService {
         : stored === createHash('md5').update(senhaAtual).digest('hex');
 
       if (!isMatch) throw new BadRequestException('Senha atual incorreta.');
+      if (senhaFraca(novaSenha, user.email)) throw new BadRequestException(MSG_SENHA_FRACA);
 
       const newHash = await bcrypt.hash(novaSenha, 12);
       await this.prisma.users.update({ where: { id }, data: { password: newHash, senha_alterada_em: momentoTrocaSenha() } });
@@ -794,6 +804,7 @@ export class AuthService {
     if (!isMatch) {
       throw new BadRequestException('Senha atual incorreta.');
     }
+    if (senhaFraca(novaSenha, funcionario.login)) throw new BadRequestException(MSG_SENHA_FRACA);
 
     const newHash = await bcrypt.hash(novaSenha, 12);
     // Login de portaria e conta do app no mesmo ato. Sem a conta, a senha antiga seguia entrando no app e no QR.

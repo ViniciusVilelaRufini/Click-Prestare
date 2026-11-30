@@ -1249,8 +1249,10 @@ export class InterfoneAcoesService {
     const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(data ?? ''));
     const pedido = m ? Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : NaN;
     const valido = m && new Date(pedido).toISOString().slice(0, 10) === data;
+    // Formato ou dia que não existe (2026-13-45): mensagem de formato; a de intervalo é só para data válida.
+    if (!valido) throw new BadRequestException('Data inválida. Use AAAA-MM-DD.');
     const hoje = hojeBrasilia(new Date(this.agora())).getTime();
-    if (!valido || pedido > hoje || pedido < hoje - HISTORICO_DIAS * DIA_MS) {
+    if ( pedido > hoje || pedido < hoje - HISTORICO_DIAS * DIA_MS) {
       throw new BadRequestException(`Escolha uma data de hoje até ${HISTORICO_DIAS} dias atrás.`);
     }
     // Meio-dia UTC do dia pedido = 09h em Brasília: cai sempre dentro do dia civil pedido.

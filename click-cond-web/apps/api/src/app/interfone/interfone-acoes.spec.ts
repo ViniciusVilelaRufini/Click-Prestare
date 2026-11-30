@@ -522,6 +522,11 @@ describe('consultas do app e do console', () => {
       await expect(m.acoes.dia(1, '2026-11-26')).resolves.toEqual([]);
     });
 
+    it.each(['abc', '2026-13-45', '27/11/2026', ''])('data malformada %p é 400 com a mensagem de formato', async (data) => {
+      const { m } = await comChamada();
+      await expect(m.acoes.dia(1, data)).rejects.toThrow('Data inválida. Use AAAA-MM-DD.');
+    });
+
     it('aceita até 30 dias atrás', async () => {
       const { m } = await comChamada();
       await expect(m.acoes.dia(1, '2026-10-28')).resolves.toEqual([]);

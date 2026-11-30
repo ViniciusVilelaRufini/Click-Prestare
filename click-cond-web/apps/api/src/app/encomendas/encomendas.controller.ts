@@ -1,5 +1,5 @@
 import {
-  Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query,
+  BadRequestException, Body, Controller, Delete, Get, Param, ParseIntPipe, Patch, Post, Query,
 } from '@nestjs/common';
 import { CreateEncomendaDto, EncomendasService } from './encomendas.service';
 import { ReqUser } from '../auth/req-user.decorator';
@@ -28,10 +28,15 @@ export class EncomendasController {
     @Query('retiradas_dias') retiradasDias?: string,
   ) {
     assertOperador(user, 'listar as encomendas do condomínio');
-    const dias = Number(retiradasDias);
-    const retiradasDesde = Number.isInteger(dias) && dias >= 1 && dias <= 365
-      ? new Date(Date.now() - dias * 86_400_000)
-      : undefined;
+    let retiradasDesde: Date | undefined;
+    if (retiradasDias !== undefined && retiradasDias !== '') {
+      // Antes um valor fora da faixa era ignorado em silêncio e devolvia TODAS as retiradas.
+      const dias = Number(retiradasDias);
+      if (!Number.isInteger(dias) || dias < 0 || dias > 365) {
+        throw new BadRequestException('retiradas_dias deve ser um número inteiro de 0 a 365.');
+      }
+      retiradasDesde = new Date(Date.now() - dias * 86_400_000);
+    }
     return this.service.findAll(idCondominio, status, user, { leve: leve === '1' || leve === 'true', retiradasDesde });
   }
 

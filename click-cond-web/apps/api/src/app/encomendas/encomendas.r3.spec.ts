@@ -243,8 +243,23 @@ describe('Encomendas — rodada 3', () => {
       const dias = (antes - opcoes.retiradasDesde.getTime()) / 86_400_000;
       expect(dias).toBeGreaterThan(6.99);
       expect(dias).toBeLessThan(7.01);
-      await ctrl.list(1, undefined, porteiro, undefined, 'abc');
+      await ctrl.list(1, undefined, porteiro, undefined, undefined);
       expect(service.findAll.mock.calls[1][3]).toEqual({ leve: false, retiradasDesde: undefined });
+    });
+
+    it.each(['abc', '-1', '366', '1.5'])('controller: retiradas_dias=%s é 400, não silêncio', async (valor) => {
+      const service: any = { findAll: jest.fn(async () => []) };
+      const ctrl = new EncomendasController(service);
+      expect(() => ctrl.list(1, undefined, porteiro, undefined, valor)).toThrow(/retiradas_dias/);
+      expect(service.findAll).not.toHaveBeenCalled();
+    });
+
+    it('controller: retiradas_dias=0 e 365 passam', async () => {
+      const service: any = { findAll: jest.fn(async () => []) };
+      const ctrl = new EncomendasController(service);
+      await ctrl.list(1, undefined, porteiro, undefined, '0');
+      await ctrl.list(1, undefined, porteiro, undefined, '365');
+      expect(service.findAll).toHaveBeenCalledTimes(2);
     });
   });
 });
