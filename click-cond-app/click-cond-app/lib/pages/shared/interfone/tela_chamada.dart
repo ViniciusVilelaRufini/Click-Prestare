@@ -324,7 +324,8 @@ class TelaChamadaState extends State<TelaChamada> {
     // Sem escuta nesta chamada (fora do escopo da IA): não fica consultando à toa.
     if (_consultaEstado != null && _fase == 'em_chamada') {
       _leiturasSemEscuta = e.escuta == null ? _leiturasSemEscuta + 1 : 0;
-      if (_leiturasSemEscuta >= 2) _pararConsulta();
+      // A escuta leva alguns segundos para montar (snoop + Transcribe): ~20 s de folga.
+      if (_leiturasSemEscuta >= 7) _pararConsulta();
     }
   }
 

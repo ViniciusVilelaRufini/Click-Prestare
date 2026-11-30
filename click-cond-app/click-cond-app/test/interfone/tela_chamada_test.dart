@@ -944,15 +944,16 @@ void main() {
       await encerrar(tester);
     });
 
-    testWidgets('sem escuta, a consulta para depois de 2 leituras seguidas sem escuta na conversa', (tester) async {
+    testWidgets('sem escuta, a consulta para depois de 7 leituras seguidas sem escuta na conversa (~20 s: a escuta demora a montar)', (tester) async {
       await abrir(tester);
       await emConversa(tester);
+      for (var i = 0; i < 7; i++) {
+        await esperarConsulta(tester);
+      }
+      expect(consultasDoEstado(), 8);
       await esperarConsulta(tester);
       await esperarConsulta(tester);
-      expect(consultasDoEstado(), 3);
-      await esperarConsulta(tester);
-      await esperarConsulta(tester);
-      expect(consultasDoEstado(), 3);
+      expect(consultasDoEstado(), 8);
       await encerrar(tester);
     });
 
