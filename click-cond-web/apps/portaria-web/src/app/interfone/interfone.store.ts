@@ -433,6 +433,7 @@ export class InterfoneStore {
       motivo: ev.motivo ?? null,
       morador_nome: ev.morador_nome ?? null,
       foto_url: ev.foto_url ?? null,
+      portao: typeof ev.portao === 'string' ? ev.portao : null,
     });
   }
 

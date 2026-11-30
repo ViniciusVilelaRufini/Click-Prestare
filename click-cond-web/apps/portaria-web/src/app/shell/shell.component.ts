@@ -58,7 +58,8 @@ import { PainelChamadaComponent } from '../interfone/painel-chamada.component';
         <router-outlet />
       </main>
 
-      <!-- Interfone pelo app: painel fixo de chamada (só login de porteiro com o módulo ligado) -->
+      <!-- Interfone pelo app (só login de porteiro com o módulo ligado). Último filho do flex: a partir de 1100 px
+           vira coluna de 380 px que empurra o main (flex-1 min-w-0); abaixo, faixa presa embaixo. -->
       <app-painel-chamada />
     </div>
   `,

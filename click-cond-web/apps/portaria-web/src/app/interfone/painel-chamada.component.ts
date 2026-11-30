@@ -1,4 +1,16 @@
-import { AfterViewInit, Component, ElementRef, OnDestroy, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import {
+  AfterViewInit,
+  Component,
+  ElementRef,
+  OnDestroy,
+  OnInit,
+  computed,
+  effect,
+  inject,
+  signal,
+  untracked,
+  viewChild,
+} from '@angular/core';
 import { temPortao } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
 import { ChamadaConsole, InterfoneStore } from './interfone.store';
@@ -22,27 +34,66 @@ export function motivoDaChamada(c: Pick<ChamadaConsole, 'tipo' | 'motivo'>): str
 const AVISO_FIM_S = 150;
 const MAX_CONVERSA_S = 180;
 
+/** A partir desta largura o painel vira coluna ao lado do conteúdo; abaixo, faixa recolhível embaixo. */
+export const LARGURA_COLUNA_PX = 1100;
+const CONSULTA_COLUNA = `(min-width: ${LARGURA_COLUNA_PX}px)`;
+
+const CLASSES_COLUNA = 'w-[380px] shrink-0 h-screen overflow-y-auto border-l border-[var(--line-100)] bg-[var(--bg-100)] p-3';
+const CLASSES_FAIXA =
+  'fixed inset-x-0 bottom-0 z-[200] max-h-[75dvh] overflow-y-auto border-t border-[var(--line-100)] bg-[var(--bg-100)] p-3';
+
 /**
- * Painel fixo do interfone no console da portaria (montado no shell). Só aparece para login de porteiro com o
- * módulo ligado — quem decide é o InterfoneStore. Mostra as chamadas tocando (transferidas do apartamento ou do
- * morador ligando), a chamada em andamento com o vídeo do facial, e o aviso quando este console não vai tocar
- * (microfone negado, central desconectada).
+ * Painel do interfone no console da portaria (montado no shell). Encaixado na tela, sem cobrir o sistema: a partir
+ * de 1100 px é uma coluna de 380 px, filha do flex do shell, que empurra o conteúdo; abaixo disso é uma faixa presa
+ * embaixo (sem `top`: não cobre a barra do topo nem o menu) que, durante a ligação, recolhe numa barra com o portão,
+ * o tempo, "Abrir portão" e "Encerrar". Só aparece para login de porteiro com o módulo ligado — quem decide é o
+ * InterfoneStore. Mostra a chamada em andamento com o vídeo do facial, as chamadas tocando e o aviso quando este
+ * console não vai tocar (microfone negado, central desconectada).
  */
 @Component({
   selector: 'app-painel-chamada',
   standalone: true,
+  host: { class: 'contents' },
   template: `
     <!-- Sempre no DOM (fora do painel que some): o leitor de tela anuncia a chamada nova. -->
     <p class="sr-only" aria-live="assertive" data-teste="anuncio-interfone">{{ anuncio() }}</p>
-    <!-- z-[200]: acima das gavetas e modais das telas (z 50–150), abaixo do confirmar (9998) e dos avisos (10000).
-         Abaixo de 900 px começa sob a barra do topo (não cobre o menu). Rola quando não cabe na altura. -->
+    <!-- z-[200] na faixa: acima das gavetas e modais das telas (z 50–150), abaixo do confirmar (9998) e dos avisos (10000). -->
     <div
-      class="fixed top-[64px] min-[900px]:top-3 right-4 left-4 min-[900px]:left-auto min-[900px]:w-[380px] z-[200] flex flex-col gap-2 pointer-events-none max-h-[calc(100dvh-76px)] min-[900px]:max-h-[calc(100dvh-24px)] overflow-y-auto overscroll-contain"
+      class="flex flex-col gap-2 overscroll-contain"
+      [class]="classesModo()"
       [class.hidden]="!visivel()"
+      [attr.data-modo]="modo()"
       data-teste="painel-interfone"
     >
-      <section class="ps-panel pointer-events-auto" [class.hidden]="!store.emChamada()" aria-label="Chamada em andamento">
-        @if (store.emChamada(); as c) {
+      @if (modo() === 'faixa' && store.emChamada()) {
+        <div class="flex justify-center -mb-1">
+          <button
+            type="button"
+            class="ps-btn ps-btn-sec !py-1 !px-3 text-xs"
+            [attr.aria-expanded]="!recolhida()"
+            (click)="alternarRecolhido()"
+          >{{ recolhida() ? 'Expandir' : 'Recolher' }}</button>
+        </div>
+      }
+
+      @if (recolhida() && store.emChamada(); as c) {
+        <div class="ps-panel flex items-center gap-3 px-4 py-2.5" data-teste="faixa-recolhida">
+          <span class="ps-dot shrink-0" [class.ps-dot-ok]="store.estado() === 'em_chamada'" [class.ps-dot-warn]="store.estado() !== 'em_chamada'"></span>
+          <div class="min-w-0 flex-1">
+            <p class="text-sm truncate">{{ comPortao(c) ? portao() : unidadeDe(c) }}</p>
+            <p class="ps-cap tabular-nums">{{ situacao() }}</p>
+          </div>
+          @if (comPortao(c) && store.estado() === 'em_chamada') {
+            <button type="button" class="ps-btn disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
+              {{ store.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
+            </button>
+          }
+          <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
+        </div>
+      }
+
+      <section class="ps-panel" [class.hidden]="!store.emChamada() || recolhida()" aria-label="Chamada em andamento">
+        @if (!recolhida() && store.emChamada(); as c) {
           <div class="px-4 pt-4 pb-3">
             <p class="ps-label flex items-center gap-2">
               <span class="ps-dot" [class.ps-dot-ok]="store.estado() === 'em_chamada'" [class.ps-dot-warn]="store.estado() !== 'em_chamada'"></span>
@@ -55,13 +106,14 @@ const MAX_CONVERSA_S = 180;
             <p class="ps-cap mt-1 tabular-nums">{{ situacao() }}</p>
           </div>
         }
-        <div class="relative bg-[var(--bg-000)] border-y border-[var(--line-100)]" [class.hidden]="!mostraVideo()">
+        <!-- O <video> e o <audio> ficam sempre no DOM: o store registra os elementos uma vez (ngAfterViewInit). -->
+        <div class="relative bg-[var(--bg-000)] border-y border-[var(--line-100)]" [class.hidden]="!mostraVideo() || recolhida()">
           <video #video autoplay playsinline muted class="w-full aspect-video object-contain"></video>
           @if (fotoEnquantoConecta(); as foto) {
             <img [src]="foto" alt="Foto do visitante" class="absolute inset-0 w-full h-full object-contain" />
           }
         </div>
-        @if (store.emChamada(); as c) {
+        @if (!recolhida() && store.emChamada(); as c) {
           <div class="flex flex-wrap gap-2 px-4 py-4">
             @if (comPortao(c) && store.estado() === 'em_chamada') {
               <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
@@ -73,12 +125,14 @@ const MAX_CONVERSA_S = 180;
             </button>
             <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
           </div>
+          <!-- Task 9: o cadastro do visitante entra aqui, abaixo do vídeo e das ações. -->
         }
       </section>
-      @if (store.ativo()) {
+
+      @if (store.ativo() && !recolhida()) {
         <div data-painel-interfone class="contents">
           @if (store.semChamadas(); as motivo) {
-            <div role="alert" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3">
+            <div role="alert" class="ps-panel flex items-start gap-2.5 px-4 py-3">
               <span class="ps-dot ps-dot-danger mt-1.5"></span>
               <p class="text-sm text-[var(--ink-muted)]">{{ motivo }}</p>
             </div>
@@ -86,11 +140,11 @@ const MAX_CONVERSA_S = 180;
 
           @if (store.somBloqueado()) {
             <!-- Autoplay: o navegador só deixa tocar depois de um clique na página. -->
-            <button type="button" class="ps-panel pointer-events-auto flex w-full items-center gap-2.5 px-4 py-3 text-left text-sm" (click)="store.ativarSom()"><span class="ps-dot ps-dot-warn ps-dot-pulse"></span>Clique para ativar o som do interfone</button>
+            <button type="button" class="ps-panel flex w-full items-center gap-2.5 px-4 py-3 text-left text-sm" (click)="store.ativarSom()"><span class="ps-dot ps-dot-warn ps-dot-pulse"></span>Clique para ativar o som do interfone</button>
           }
 
           @for (c of store.tocando(); track c.id) {
-            <section class="ps-panel pointer-events-auto" [attr.aria-label]="'Chamada do interfone: ' + unidadeDe(c)">
+            <section class="ps-panel" [attr.aria-label]="'Chamada do interfone: ' + unidadeDe(c)">
               <div class="flex items-start gap-3 px-4 pt-4 pb-3">
                 @if (c.foto_url) {
                   <img [src]="c.foto_url" alt="Foto do visitante" class="w-16 h-16 object-cover border border-[var(--line-200)] shrink-0" />
@@ -120,9 +174,9 @@ const MAX_CONVERSA_S = 180;
         </div>
       }
 
-
+      <!-- Avisos e erros ficam visíveis mesmo com a faixa recolhida (ex.: o portão não abriu). -->
       @if (store.aviso() || store.erro()) {
-        <div role="status" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3">
+        <div role="status" class="ps-panel flex items-start gap-2.5 px-4 py-3">
           <span class="ps-dot mt-1.5" [class.ps-dot-danger]="!!store.erro() && !store.aviso()" [class.ps-dot-ink]="!!store.aviso()"></span>
           <p class="text-sm flex-1">{{ store.aviso() ?? store.erro() }}</p>
           <button type="button" class="ps-ibtn -mr-2 -mt-1" aria-label="Fechar aviso" (click)="fecharAviso()">
@@ -144,6 +198,20 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
   /** Relógio do contador (gravado por timer: zoneless). */
   private readonly agora = signal(Date.now());
   private relogio: ReturnType<typeof setInterval> | null = null;
+
+  /** Largura da janela: o callback do matchMedia (fora de evento do Angular, zoneless) grava no signal `modo`. */
+  private readonly consulta: MediaQueryList | null =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(CONSULTA_COLUNA) : null;
+  private readonly aoVirar = (e: { matches: boolean }) => this.modo.set(e.matches ? 'coluna' : 'faixa');
+
+  /** Sem matchMedia (ambiente sem janela): coluna, o layout de desktop. */
+  readonly modo = signal<'coluna' | 'faixa'>(this.consulta && !this.consulta.matches ? 'faixa' : 'coluna');
+  readonly recolhido = signal(false);
+  /** Recolher só vale na faixa e durante a ligação: o card de Atender nunca fica escondido. */
+  readonly recolhida = computed(() => this.modo() === 'faixa' && this.recolhido() && !!this.store.emChamada());
+  readonly classesModo = computed(() => (this.modo() === 'coluna' ? CLASSES_COLUNA : CLASSES_FAIXA));
+  /** Nome do facial que chamou (vem no `interfone:chamada`). */
+  readonly portao = computed(() => this.store.emChamada()?.portao || 'Portão');
 
   readonly visivel = computed(
     () =>
@@ -184,6 +252,18 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
     return d >= AVISO_FIM_S ? `${texto} · encerra em ${Math.max(0, MAX_CONVERSA_S - d)} s` : texto;
   });
 
+  constructor() {
+    this.consulta?.addEventListener('change', this.aoVirar);
+    // A próxima ligação começa expandida.
+    effect(() => {
+      if (!this.store.emChamada()) untracked(() => this.recolhido.set(false));
+    });
+  }
+
+  alternarRecolhido(): void {
+    this.recolhido.update((r) => !r);
+  }
+
   motivoDe(c: ChamadaConsole): string {
     return motivoDaChamada(c);
   }
@@ -221,6 +301,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
 
   ngOnDestroy(): void {
     if (this.relogio) clearInterval(this.relogio);
+    this.consulta?.removeEventListener('change', this.aoVirar);
     this.store.registrarMidia(null, null);
     this.store.parar();
   }

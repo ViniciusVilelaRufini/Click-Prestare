@@ -52,6 +52,8 @@ export interface EventoChamada {
   motivo: MotivoPortaria;
   morador_nome: string | null;
   foto_url: string | null;
+  /** Nome do facial que chamou (a faixa recolhida mostra); null/ausente em chamada sem portão. */
+  portao?: string | null;
 }
 
 /** Item de `GET /interfone/portaria/hoje` (o do histórico do app + a unidade). */

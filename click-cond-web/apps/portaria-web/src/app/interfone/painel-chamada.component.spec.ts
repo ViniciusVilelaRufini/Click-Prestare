@@ -17,6 +17,7 @@ import {
   RealtimeStub,
   SipVozFalso,
   ToqueFalso,
+  larguraFalsa,
 } from './interfone.testing';
 
 function jwt(payload: Record<string, unknown>): string {
@@ -32,8 +33,10 @@ describe('PainelChamadaComponent', () => {
   let rt: RealtimeStub;
   let sip: SipVozFalso;
   let store: InterfoneStore;
+  let tela: ReturnType<typeof larguraFalsa>;
 
-  function render(configurar?: () => void) {
+  function render(configurar?: () => void, largura = 1024) {
+    tela = larguraFalsa(largura);
     TestBed.configureTestingModule({
       imports: [PainelChamadaComponent],
       providers: [
@@ -54,7 +57,16 @@ describe('PainelChamadaComponent', () => {
     const el = fixture.nativeElement as HTMLElement;
     const botao = (texto: string) =>
       Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim().toUpperCase() === texto) ?? null;
-    return { fixture, el, botao };
+    const painel = () => el.querySelector('[data-teste="painel-interfone"]') as HTMLElement;
+    return { fixture, el, botao, painel };
+  }
+
+  async function emConversa(f: { whenStable(): Promise<unknown> }, chamada = CHAMADA_FACIAL) {
+    rt.emitir('interfone:chamada', chamada);
+    await f.whenStable();
+    await store.atender(chamada.id);
+    sip.ultima!.atender();
+    await f.whenStable();
   }
 
   afterEach(() => TestBed.resetTestingModule());
@@ -204,5 +216,103 @@ describe('PainelChamadaComponent', () => {
     await fixture.whenStable();
     expect(toque.desbloquear).toHaveBeenCalled();
     expect(botao('CLIQUE PARA ATIVAR O SOM DO INTERFONE')).toBeNull();
+  });
+
+  describe('encaixe na tela', () => {
+    it.each([[1440, 'coluna'], [1024, 'faixa'], [390, 'faixa']])('largura %i → modo %s', async (largura, modo) => {
+      const { fixture, painel } = render(undefined, largura);
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(painel().getAttribute('data-modo')).toBe(modo);
+    });
+
+    it('coluna: contêiner em fluxo (sem fixed) e escondido quando não há nada', async () => {
+      const { fixture, painel } = render(undefined, 1440);
+      await fixture.whenStable();
+      expect(painel().classList).toContain('w-[380px]');
+      expect(painel().classList).toContain('shrink-0');
+      expect(painel().classList).toContain('flex-col');
+      expect(painel().classList).not.toContain('fixed');
+      expect(painel().classList).toContain('hidden');
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(painel().classList).not.toContain('hidden');
+    });
+
+    it('faixa: fixed embaixo; recolher deixa só portão, tempo, Abrir portão e Encerrar', async () => {
+      const { fixture, el, botao, painel } = render(undefined, 1024);
+      await emConversa(fixture);
+      const p = painel();
+      expect(p.classList).toContain('fixed');
+      expect(p.classList).toContain('bottom-0');
+      expect(p.classList).toContain('flex-col');
+      expect(p.classList).toContain('z-[200]');
+      expect(p.className).not.toMatch(/(^|\s)top-/);
+      const alca = botao('RECOLHER')!;
+      expect(alca.getAttribute('aria-expanded')).toBe('true');
+      expect(botao('MUDO')).not.toBeNull();
+      alca.click();
+      await fixture.whenStable();
+      expect(el.querySelector('video')!.parentElement!.classList).toContain('hidden');
+      const barra = el.querySelector('[data-teste="faixa-recolhida"]') as HTMLElement;
+      expect(barra.textContent).toContain('Portão Social');
+      expect(barra.textContent).toContain('0:00');
+      expect(botao('ABRIR PORTÃO')).not.toBeNull();
+      expect(botao('ENCERRAR')).not.toBeNull();
+      expect(botao('MUDO')).toBeNull();
+      expect(botao('EXPANDIR')!.getAttribute('aria-expanded')).toBe('false');
+      botao('ABRIR PORTÃO')!.click();
+      expect(api.abrir).toHaveBeenCalledWith(41);
+      botao('EXPANDIR')!.click();
+      await fixture.whenStable();
+      expect(botao('MUDO')).not.toBeNull();
+      expect(el.querySelector('[data-teste="faixa-recolhida"]')).toBeNull();
+    });
+
+    it('coluna não tem alça de recolher', async () => {
+      const { fixture, botao } = render(undefined, 1440);
+      await emConversa(fixture);
+      expect(botao('RECOLHER')).toBeNull();
+    });
+
+    it('a próxima chamada abre expandida', async () => {
+      const { fixture, botao } = render(undefined, 1024);
+      await emConversa(fixture);
+      botao('RECOLHER')!.click();
+      await fixture.whenStable();
+      botao('ENCERRAR')!.click();
+      await fixture.whenStable();
+      await emConversa(fixture, CHAMADA_PORTARIA);
+      expect(botao('RECOLHER')).not.toBeNull();
+      expect(botao('MUDO')).not.toBeNull();
+    });
+
+    it('virar a largura com a página aberta troca o modo (callback do matchMedia grava em signal)', async () => {
+      const { fixture, painel } = render(undefined, 1440);
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(painel().getAttribute('data-modo')).toBe('coluna');
+      tela.virar(900);
+      await fixture.whenStable();
+      expect(painel().getAttribute('data-modo')).toBe('faixa');
+      expect(painel().classList).toContain('fixed');
+      tela.virar(1200);
+      await fixture.whenStable();
+      expect(painel().getAttribute('data-modo')).toBe('coluna');
+      fixture.destroy();
+      expect(tela.ouvintes()).toBe(0);
+    });
+
+    it('anúncio do leitor de tela continua no DOM com o painel escondido', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      await fixture.whenStable();
+      expect(painel().classList).toContain('hidden');
+      const anuncio = el.querySelector('[data-teste="anuncio-interfone"]') as HTMLElement;
+      expect(anuncio).not.toBeNull();
+      expect(painel().contains(anuncio)).toBe(false);
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await fixture.whenStable();
+      expect(anuncio.textContent).toContain('Interfone tocando');
+    });
   });
 });

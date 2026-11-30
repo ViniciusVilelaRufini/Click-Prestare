@@ -18,6 +18,7 @@ export const CHAMADA_FACIAL: EventoChamada = {
   motivo: 'nao_atendeu',
   morador_nome: null,
   foto_url: 'https://s3/foto.jpg',
+  portao: 'Portão Social',
 };
 
 export const CHAMADA_MORADOR: EventoChamada = {
@@ -27,6 +28,7 @@ export const CHAMADA_MORADOR: EventoChamada = {
   motivo: null,
   morador_nome: 'Ana Souza',
   foto_url: null,
+  portao: null,
 };
 
 /** Visitante discou a portaria no facial (portaria autônoma): sem unidade, com portão e vídeo. */
@@ -37,6 +39,7 @@ export const CHAMADA_PORTARIA: EventoChamada = {
   motivo: 'portaria',
   morador_nome: null,
   foto_url: 'https://s3/foto-portaria.jpg',
+  portao: 'Portaria',
 };
 
 export const HOJE: ChamadaHoje[] = [
@@ -124,4 +127,32 @@ export class ToqueFalso {
   preparar = jest.fn();
   desbloquear = jest.fn(() => this.bloqueado.set(false));
   descartar = jest.fn();
+}
+
+/**
+ * `window.matchMedia` falso pela largura da janela: `(min-width: Npx)` casa quando a largura é >= N. Guarda os
+ * ouvintes `change` para o teste virar a largura com a página aberta.
+ */
+export function larguraFalsa(largura: number) {
+  let atual = largura;
+  const consultas: { min: number; ouvintes: Set<(e: { matches: boolean }) => void> }[] = [];
+  const casa = (min: number) => atual >= min;
+  window.matchMedia = jest.fn((query: string) => {
+    const min = Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? Infinity);
+    const c = { min, ouvintes: new Set<(e: { matches: boolean }) => void>() };
+    consultas.push(c);
+    return {
+      media: query,
+      get matches() { return casa(min); },
+      addEventListener: (_: string, cb: (e: { matches: boolean }) => void) => c.ouvintes.add(cb),
+      removeEventListener: (_: string, cb: (e: { matches: boolean }) => void) => c.ouvintes.delete(cb),
+    };
+  }) as unknown as typeof window.matchMedia;
+  return {
+    virar(nova: number) {
+      atual = nova;
+      consultas.forEach((c) => c.ouvintes.forEach((cb) => cb({ matches: casa(c.min) })));
+    },
+    ouvintes: () => consultas.reduce((n, c) => n + c.ouvintes.size, 0),
+  };
 }
