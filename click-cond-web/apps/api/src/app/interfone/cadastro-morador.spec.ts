@@ -222,6 +222,7 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
       idPessoa: pessoa.id,
       nomePessoa: 'Érica Vilela',
       credencial: 'interfone:morador:70',
+      refs: { origem: 'morador_interfone', id_chamada: 70, id_pessoa_ref: pessoa.id, id_visita: expect.any(Number) },
     });
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -749,6 +750,7 @@ describe('melhorias 30/11 — cadastrar-e-abrir: validade, motivo e entrega', ()
         idPessoa: null,
         nomePessoa: 'Entrega · iFood',
         credencial: 'interfone:morador:70',
+        refs: { origem: 'morador_interfone', id_chamada: 70 },
       });
       expect(m.auditoria.registrar).toHaveBeenCalledWith(
         expect.objectContaining({

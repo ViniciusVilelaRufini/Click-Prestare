@@ -701,6 +701,7 @@ describe('pedido do portão — o evento da abertura leva o visitante e o morado
       idPessoa: null,
       nomePessoa: 'Carlos Souza',
       credencial: `interfone:pedido:${p.id}`,
+      refs: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: expect.any(Number) },
     });
   });
 

@@ -16,6 +16,7 @@ import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditori
 import { StorageService } from '../common/storage/storage.service';
 import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+import type { RefsEvento } from '../common/evento-acesso.util';
 import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone } from '../common/origem-acesso.util';
 import { InterfoneService, moradorChamadoPelaIa, unidadeDaChamada, visaoDoApp } from './interfone.service';
 import { InterfonePushService } from './interfone-push.service';
@@ -120,6 +121,8 @@ export interface ContextoAbertura {
   idPessoa?: number | null;
   nomePessoa: string;
   credencial?: string;
+  /** Origem e referências tipadas do evento (colunas de Acessos_Facial); o legado segue em `credencial`. */
+  refs?: RefsEvento;
 }
 
 const NOME_EVENTO_MAX = 200;
@@ -140,7 +143,7 @@ export type RespostaCadastroPortaria =
  */
 export function contextoAberturaDaPortaria(
   idChamada: number,
-  p: { tipoPessoa: string; idPessoa: number | null; nome: string },
+  p: { tipoPessoa: string; idPessoa: number | null; nome: string; idVisita?: number | null },
 ): ContextoAbertura {
   const padrao = p.tipoPessoa === 'entregador' ? 'Entregador' : 'Visitante';
   return {
@@ -149,6 +152,7 @@ export function contextoAberturaDaPortaria(
     idPessoa: p.idPessoa,
     nomePessoa: ((p.nome ?? '').trim() || padrao).slice(0, NOME_EVENTO_MAX),
     credencial: marcaPortariaInterfone(idChamada),
+    refs: { origem: 'portaria_interfone', id_chamada: idChamada, id_pessoa_ref: p.idPessoa, id_visita: p.idVisita },
   };
 }
 
@@ -160,15 +164,16 @@ export function contextoAberturaDaPortaria(
  * completar o id_pessoa depois.
  */
 export function contextoAberturaDoPedido(
-  p: { id: number; nome_falado: string | null; tipo: string | null; empresa?: string | null },
+  p: { id: number; nome_falado: string | null; tipo: string | null; empresa?: string | null; id_chamada: number },
   pessoa?: { id: number; nome: string | null; tipo_pessoa: string | null } | null,
+  idVisita?: number | null,
 ): ContextoAbertura {
   const falado = (p.nome_falado ?? '').trim();
   const credencial = marcaPedidoInterfone(p.id);
   if (p.tipo === 'entrega') {
     const empresa = (p.empresa ?? '').trim();
     const nome = [falado || 'Entregador', empresa].filter(Boolean).join(' · ');
-    return { origem: 'interfone', tipoPessoa: 'entregador', idPessoa: null, nomePessoa: nome.slice(0, NOME_EVENTO_MAX), credencial };
+    return { origem: 'interfone', tipoPessoa: 'entregador', idPessoa: null, nomePessoa: nome.slice(0, NOME_EVENTO_MAX), credencial, refs: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada } };
   }
   const tipoDaPessoa = pessoa?.tipo_pessoa === 'visitante' || pessoa?.tipo_pessoa === 'prestador' ? pessoa.tipo_pessoa : null;
   return {
@@ -177,6 +182,7 @@ export function contextoAberturaDoPedido(
     idPessoa: pessoa?.id ?? null,
     nomePessoa: ((pessoa?.nome ?? '').trim() || falado || 'Visitante').slice(0, NOME_EVENTO_MAX),
     credencial,
+    refs: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, id_pessoa_ref: pessoa?.id, id_visita: idVisita },
   };
 }
 
@@ -299,9 +305,10 @@ export function mascararCpf(cpf: string | null | undefined): string | null {
 /** Evento da abertura pelo cadastro do morador no app: o visitante e a marca `interfone:morador:<idChamada>`. */
 export function contextoAberturaDoMorador(
   idChamada: number,
-  p: { tipoPessoa: string; idPessoa: number | null; nome: string },
+  p: { tipoPessoa: string; idPessoa: number | null; nome: string; idVisita?: number | null },
 ): ContextoAbertura {
-  return { ...contextoAberturaDaPortaria(idChamada, p), credencial: marcaMoradorInterfone(idChamada) };
+  const base = contextoAberturaDaPortaria(idChamada, p);
+  return { ...base, credencial: marcaMoradorInterfone(idChamada), refs: { ...base.refs, origem: 'morador_interfone' } };
 }
 
 /** A Pessoa achada pelo CPF ouvido (para a tela do morador). */
@@ -672,7 +679,7 @@ export class InterfoneAcoesService {
       c.id,
       quem,
       null,
-      contextoAberturaDaPortaria(c.id, { tipoPessoa: r.tipoPessoa, idPessoa: r.idPessoa, nome: r.nomePessoa }),
+      contextoAberturaDaPortaria(c.id, { tipoPessoa: r.tipoPessoa, idPessoa: r.idPessoa, nome: r.nomePessoa, idVisita: r.idVisita }),
       unidade,
     );
     if (!ab.ok) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
@@ -779,7 +786,7 @@ export class InterfoneAcoesService {
         c.id,
         { ...quem, nome: quem.nome || c.atendida_por_nome || 'Morador' },
         null,
-        contextoAberturaDoMorador(c.id, { tipoPessoa: r.tipoPessoa, idPessoa: r.idPessoa, nome: r.nomePessoa }),
+        contextoAberturaDoMorador(c.id, { tipoPessoa: r.tipoPessoa, idPessoa: r.idPessoa, nome: r.nomePessoa, idVisita: r.idVisita }),
         unidade,
         { motivo },
       );
@@ -819,6 +826,7 @@ export class InterfoneAcoesService {
       idPessoa: null,
       nomePessoa: `Entrega · ${empresa || 'entregador'}`.slice(0, NOME_EVENTO_MAX),
       credencial: marcaMoradorInterfone(c.id),
+      refs: { origem: 'morador_interfone', id_chamada: c.id },
     };
     const ab = await this.abrir(c.id, { ...quem, nome: quem.nome || c.atendida_por_nome || 'Morador' }, null, ctx, unidadeDaChamada(c), {
       motivo,
@@ -1065,7 +1073,7 @@ export class InterfoneAcoesService {
     try {
       const p = await this.prisma.interfone_Pedidos.findFirst({
         where: { id: idPedido, id_chamada: c.id },
-        select: { id: true, nome_falado: true, tipo: true, empresa: true, id_visita: true },
+        select: { id: true, nome_falado: true, tipo: true, empresa: true, id_visita: true, id_chamada: true },
       });
       if (!p) return null;
       const visita = p.id_visita
@@ -1074,7 +1082,7 @@ export class InterfoneAcoesService {
             select: { id: true, pessoa: { select: { id: true, nome: true, tipo_pessoa: true } } },
           })
         : null;
-      return { ctx: contextoAberturaDoPedido(p, p.tipo === 'entrega' ? null : (visita?.pessoa ?? null)), idVisita: visita?.id ?? null };
+      return { ctx: contextoAberturaDoPedido(p, p.tipo === 'entrega' ? null : (visita?.pessoa ?? null), p.tipo === 'entrega' ? null : visita?.id), idVisita: visita?.id ?? null };
     } catch (e: any) {
       this.logger.warn(`Interfone: pedido ${idPedido} sem o visitante no evento da abertura: ${e?.message ?? e}`);
       return null;
@@ -1097,7 +1105,9 @@ export class InterfoneAcoesService {
     if (!this.facial) return false;
     // Sem pedido (porteiro/central abrindo direto): o nome da unidade. facial_portaria não tem
     // unidade: o visitante discou a portaria.
-    const ctx: ContextoAbertura = ctxPedido ?? { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: `Interfone ${unidade || 'portaria'}`.trim() };
+    const ctx: ContextoAbertura = ctxPedido
+      ? { ...ctxPedido, refs: { ...ctxPedido.refs, id_chamada: ctxPedido.refs?.id_chamada ?? c.id } }
+      : { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: `Interfone ${unidade || 'portaria'}`.trim(), refs: { origem: 'interfone_direto', id_chamada: c.id } };
     let como: 'agente' | 'dtmf' | null = null;
     const r = await this.facial.abrirDispositivoInterno(c.id_facial, ctx);
     if (r.ok) como = 'agente';

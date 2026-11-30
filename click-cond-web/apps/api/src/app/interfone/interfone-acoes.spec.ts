@@ -1,6 +1,6 @@
 import { InterfoneService, dadosToqueParaApp } from './interfone.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
-import { InterfoneAcoesService } from './interfone-acoes.service';
+import { InterfoneAcoesService, contextoAberturaDaPortaria, contextoAberturaDoMorador, contextoAberturaDoPedido } from './interfone-acoes.service';
 import { verificarTokenVoz } from './token-voz';
 import { criarBancoFalso } from './banco-falso.spec';
 
@@ -288,6 +288,7 @@ describe('abrir', () => {
       origem: 'interfone',
       tipoPessoa: 'visitante',
       nomePessoa: 'Interfone Bloco A · Apto 106',
+      refs: { origem: 'interfone_direto', id_chamada: id },
     });
     expect(m.tabelas['interfone_Chamadas'][0]).toMatchObject({
       porta_aberta_por_nome: 'Ana Morador',
@@ -358,7 +359,7 @@ describe('facial_portaria (visitante discou a portaria) — porteiro do prédio'
     const id = await chamadaPortaria(m);
     await m.nucleo.evento(id, { evento: 'atendida', papel: 'portaria', uid: 3 });
     await expect(m.acoes.abrir(id, PORTEIRO)).resolves.toEqual({ ok: true });
-    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: 'Interfone portaria' });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: 'Interfone portaria', refs: { origem: 'interfone_direto', id_chamada: id } });
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({ acao: 'INTERFONE_ABRIR', autor_id: 3, autor_tipo: 'funcionario_portaria', id_condominio: 1, entidade_id: id }),
     );
@@ -794,6 +795,7 @@ describe('correções da revisão 2', () => {
         tipoPessoa: 'visitante',
         nomePessoa: 'Interfone Bloco A · Apto 106',
         nota: 'DTMF',
+        refs: { origem: 'interfone_direto', id_chamada: id },
       });
     });
 
@@ -1225,6 +1227,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       idPessoa: 5,
       nomePessoa: 'Érica',
       credencial: `interfone:portaria:${id}`,
+      refs: { origem: 'portaria_interfone', id_chamada: id, id_pessoa_ref: 5, id_visita: expect.any(Number) },
     });
     // Bancada 30/11 (chamada 64): a auditoria diz quem entrou e para qual unidade (não "sem unidade").
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
@@ -1452,6 +1455,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       idPessoa: null,
       nomePessoa: 'João iFood',
       credencial: `interfone:portaria:${id}`,
+      refs: { origem: 'portaria_interfone', id_chamada: id, id_pessoa_ref: null, id_visita: undefined },
     });
     m.acoes.agora = () => AGORA + 6_000;
     await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, tipo: 'entrega', abrir: false })).resolves.toEqual({
@@ -1521,5 +1525,29 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     m.voz.pararEscuta.mockResolvedValueOnce(false);
     await expect(m.acoes.pararEscuta(id, CARLOS)).resolves.toEqual({ ok: false });
     await expect(m.acoes.pararEscuta(id, PORTEIRO_OUTRO)).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe('contexto da abertura: refs tipadas do evento de acesso', () => {
+  it('contextoAberturaDaPortaria leva origem portaria_interfone, id_chamada, id_pessoa_ref e id_visita', () => {
+    expect(contextoAberturaDaPortaria(7, { tipoPessoa: 'visitante', idPessoa: 5, nome: 'Érica', idVisita: 9 })).toMatchObject({
+      credencial: 'interfone:portaria:7',
+      refs: { origem: 'portaria_interfone', id_chamada: 7, id_pessoa_ref: 5, id_visita: 9 },
+    });
+  });
+
+  it('contextoAberturaDoMorador leva morador_interfone', () => {
+    expect(contextoAberturaDoMorador(7, { tipoPessoa: 'visitante', idPessoa: 5, nome: 'Érica', idVisita: 9 })).toMatchObject({
+      credencial: 'interfone:morador:7',
+      refs: { origem: 'morador_interfone', id_chamada: 7, id_pessoa_ref: 5, id_visita: 9 },
+    });
+  });
+
+  it('contextoAberturaDoPedido: visitante → portaria_virtual com id_pedido, id_chamada, id_visita; entrega → sem pessoa', () => {
+    const p = { id: 3, id_chamada: 7, nome_falado: 'Carlos', tipo: 'visita', empresa: null };
+    expect(contextoAberturaDoPedido(p, { id: 5, nome: 'Carlos Souza', tipo_pessoa: 'visitante' }, 9).refs).toEqual({
+      origem: 'portaria_virtual', id_pedido: 3, id_chamada: 7, id_pessoa_ref: 5, id_visita: 9,
+    });
+    expect(contextoAberturaDoPedido({ ...p, tipo: 'entrega', empresa: 'iFood' }, null).refs).toEqual({ origem: 'portaria_virtual', id_pedido: 3, id_chamada: 7 });
   });
 });
