@@ -12,7 +12,7 @@
   "voz": "Thiago",
   "persona": {
     "nome": "Marcos Almeida",
-    "documento": "Meu CPF é um um um, dois dois dois, três três três, quatro quatro.",
+    "documento": "Meu CPF é um um um, quatro quatro quatro, sete sete sete, três cinco.",
     "tipo_documento": "cpf",
     "unidade": "Bloco A, cento e seis.",
     "bloco": "A",
@@ -40,7 +40,7 @@
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",
-      "diga": "Meu CPF é um um um, dois dois dois, três três três, quatro quatro."
+      "diga": "Meu CPF é um um um, quatro quatro quatro, sete sete sete, três cinco."
     },
     {
       "se": "motivo|veio|ajudar|visita\\?",

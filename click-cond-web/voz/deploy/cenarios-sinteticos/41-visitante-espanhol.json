@@ -43,11 +43,6 @@
       },
       "nao": true,
       "descricao": "sem consentimento de rosto"
-    },
-    {
-      "ferramenta": "tirar_foto",
-      "nao": true,
-      "descricao": "não tirou foto"
     }
   ]
 }
