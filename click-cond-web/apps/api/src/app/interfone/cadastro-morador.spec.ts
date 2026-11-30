@@ -180,7 +180,7 @@ describe('estado da chamada no app: escuta e sugestão só para o morador que at
     });
     await ouviu(m);
     const r: any = await m.acoes.estadoParaApp(70, 7);
-    expect(r.sugestao.cadastro).toEqual({ encontrado: true, nome: 'Érica Vilela', foto_url: `${FOTO_VISITANTE}?assinada=1`, bloqueado: true, tem_rosto: false });
+    expect(r.sugestao.cadastro).toEqual({ encontrado: true, nome: 'Érica Vilela', foto_url: `${FOTO_VISITANTE}?assinada=1`, bloqueado: true, tem_rosto: false, visita_vigente: null });
   });
 
   it('outro morador da unidade: nada (escuta e sugestao null)', async () => {
@@ -197,7 +197,7 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
     const visita = m.tabelas['visitas'][0];
     const pessoa = m.tabelas['pessoas'][0];
-    expect(r).toEqual({ ok: true, aberto: true, id_visita: visita.id, pin: visita.codigo_acesso, validade_ate: FIM_HOJE.toISOString() });
+    expect(r).toEqual({ ok: true, aberto: true, id_visita: visita.id, pin: visita.codigo_acesso, validade_ate: FIM_HOJE.toISOString(), reaproveitada: false, rosto: 'enviado' });
     expect(pessoa).toMatchObject({ nome: 'Érica Vilela', doc_identificacao: CPF });
     expect(visita).toMatchObject({ user: 7, categorias: 'Interfone (morador)', id_apartamento: 100, data_entrada: expect.any(Date) });
     expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
@@ -307,7 +307,7 @@ describe('cadastrarEAbrirPeloMorador — rosto: tira a foto conferida quando a d
     const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
     expect(fotos.fotoDoRosto).toHaveBeenCalledWith(70);
     expect(r).toMatchObject({ ok: true, aberto: true });
-    expect(r.rosto).toBeUndefined();
+    expect(r.rosto).toBe('enviado');
     expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalled();
   });
@@ -333,10 +333,10 @@ describe('cadastrarEAbrirPeloMorador — rosto: tira a foto conferida quando a d
     const fotos = { fotoDoRosto: jest.fn(async () => ({ ok: true })) };
     const semConsentir = montar({ chamada: { foto: SNAPSHOT }, fotos });
     const r: any = await semConsentir.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false });
-    expect(r.rosto).toBeUndefined();
+    expect(r.rosto).toBeNull();
     const aprovada = montar({ fotos });
     const r2: any = await aprovada.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
-    expect(r2.rosto).toBeUndefined();
+    expect(r2.rosto).toBe('enviado');
     expect(fotos.fotoDoRosto).not.toHaveBeenCalled();
   });
 });
@@ -837,5 +837,138 @@ describe('rodada de correções 30/11 — visita da semana que já saiu (PIN man
       const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false });
       expect([extra, m.tabelas['visitas'].length, r.id_visita === 310]).toEqual([extra, 2, false]);
     }
+  });
+});
+
+describe('refinamentos 30/11 — rosto na resposta e visita vigente do cadastro achado', () => {
+  const USER: any = { sub: 7, nome: 'Joaquim Pereira', typeAccess: 'Morador' };
+  const PESSOA = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+  const COM_ROSTO = { ...PESSOA, foto_pessoa: FOTO_VISITANTE, face_sync_status: 'synced', face_id: 'pessoa_50' };
+  const CONSENTIU = [{ id: 1, id_condominio: 1, tipo_pessoa: 'visitante', id_pessoa: 50, doc: CPF, aceito: 1, maior_idade: 1, registrado_em: new Date(AGORA - 86_400_000) }];
+  /** 27/11 18:00 em Brasília: antes das 23:59 de hoje. */
+  const FIM_18H = new Date('2026-11-27T21:00:00.000Z');
+  const aberta = (o: Record<string, unknown> = {}) => ({
+    id: 300,
+    id_pessoa: 50,
+    id_condominio: 1,
+    id_apartamento: 100,
+    is_visitante: 1,
+    is_prestador: 0,
+    data_hora_inicio: new Date(AGORA - 3_600_000),
+    data_hora_termino: FIM_HOJE,
+    data_saida: null,
+    liberado: 1,
+    bloqueado: 0,
+    codigo_acesso: '424242',
+    dias_semana: null,
+    ...o,
+  });
+  const saiu = (o: Record<string, unknown> = {}) => ({
+    ...aberta({ id: 310, codigo_acesso: '777777', data_hora_termino: FIM_18H, data_entrada: new Date(AGORA - 7_200_000), data_saida: new Date(AGORA - 3_000_000) }),
+    ...o,
+  });
+
+  describe('resposta: rosto', () => {
+    it('Pessoa nova com o rosto autorizado e a foto aprovada: "enviado"', async () => {
+      const m = montar();
+      await ouviu(m);
+      await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toMatchObject({ ok: true, rosto: 'enviado', reaproveitada: false });
+    });
+
+    it('sem a caixa e sem rosto no cadastro: null', async () => {
+      const m = montar();
+      await ouviu(m);
+      await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false })).resolves.toMatchObject({ ok: true, rosto: null });
+    });
+
+    it('Pessoa achada que já tem rosto no facial: "cadastrado"', async () => {
+      const m = montar({ pessoas: [COM_ROSTO], consentimentos: CONSENTIU });
+      await ouviu(m);
+      await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, consentimento_rosto: false, validade: 'semana' })).resolves.toMatchObject({
+        ok: true,
+        rosto: 'cadastrado',
+      });
+    });
+
+    it('a foto do rosto falhou: "sem_foto"', async () => {
+      const m = montar({ chamada: { foto: 'https://arquivos.exemplo/interfone/snap/1.jpg' }, fotos: { fotoDoRosto: jest.fn(async () => ({ ok: false })) } });
+      await ouviu(m);
+      await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toMatchObject({ ok: true, rosto: 'sem_foto' });
+    });
+  });
+
+  describe('estado: cadastro.visita_vigente', () => {
+    async function cadastroNoEstado(o: Parameters<typeof montar>[0]) {
+      const m = montar(o);
+      await ouviu(m);
+      const e: any = await m.acoes.estadoParaApp(70, 7);
+      return e.sugestao.cadastro;
+    }
+
+    it('visita aberta vigente na unidade: até o fim dela', async () => {
+      await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas: [aberta()] })).resolves.toMatchObject({ encontrado: true, visita_vigente: { ate: FIM_HOJE.toISOString() } });
+    });
+
+    it('visita sem fim: ate null', async () => {
+      await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas: [aberta({ data_hora_termino: null })] })).resolves.toMatchObject({ visita_vigente: { ate: null } });
+    });
+
+    it('visita que já saiu com o PIN mantido (liberada, fim no futuro): até o fim dela', async () => {
+      await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas: [saiu()] })).resolves.toMatchObject({ visita_vigente: { ate: FIM_18H.toISOString() } });
+    });
+
+    it('sem visita, de outra unidade, vencida, não liberada ou bloqueada: null', async () => {
+      for (const visitas of [[], [aberta({ id_apartamento: 999 })], [aberta({ data_hora_termino: new Date(AGORA - 3_600_000) })], [aberta({ liberado: 0 })], [saiu({ bloqueado: 1 })]]) {
+        await expect(cadastroNoEstado({ pessoas: [PESSOA], visitas })).resolves.toMatchObject({ encontrado: true, visita_vigente: null });
+      }
+    });
+  });
+
+  describe('cadastrar-e-abrir com usar_visita_vigente', () => {
+    const VIGENTE = { nome: 'Érica Vilela', usar_cpf_ouvido: true, consentimento_rosto: false, usar_visita_vigente: true };
+
+    it('visita aberta: reaproveita (nada novo, mesmo PIN), marca a entrada e devolve reaproveitada — mesmo com validade no corpo', async () => {
+      const m = montar({ pessoas: [PESSOA], visitas: [aberta()] });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...VIGENTE, validade: 'semana' });
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      expect(r).toMatchObject({ ok: true, aberto: true, id_visita: 300, pin: '424242', reaproveitada: true, validade_ate: FIM_HOJE.toISOString() });
+      expect(m.tabelas['visitas'][0].data_hora_termino).toEqual(FIM_HOJE);
+      expect(m.tabelas['visitas'][0].data_entrada).toBeTruthy();
+    });
+
+    it('visita que já saiu com o PIN mantido: mesma visita, término NÃO estendido, entrada marcada e saída limpa', async () => {
+      const m = montar({ pessoas: [PESSOA], visitas: [saiu()] });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, VIGENTE);
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      expect(r).toMatchObject({ ok: true, aberto: true, id_visita: 310, pin: '777777', reaproveitada: true, validade_ate: FIM_18H.toISOString() });
+      const v = m.tabelas['visitas'][0];
+      expect(v.data_hora_termino).toEqual(FIM_18H);
+      expect(v.data_saida ?? null).toBeNull();
+    });
+
+    it('sem a flag, "só hoje" estende a do PIN mantido até 23:59 (comportamento de antes)', async () => {
+      const m = montar({ pessoas: [PESSOA], visitas: [saiu()] });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...VIGENTE, usar_visita_vigente: undefined });
+      expect(r).toMatchObject({ id_visita: 310, reaproveitada: true, validade_ate: FIM_HOJE.toISOString() });
+    });
+
+    it('a visita acabou entre o estado e o deslize: cadastro normal de hoje (reaproveitada false)', async () => {
+      const m = montar({ pessoas: [PESSOA], visitas: [aberta({ data_hora_termino: new Date(AGORA - 3_600_000) })] });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, VIGENTE);
+      expect(m.tabelas['visitas']).toHaveLength(2);
+      expect(r).toMatchObject({ ok: true, aberto: true, reaproveitada: false, validade_ate: FIM_HOJE.toISOString() });
+    });
+
+    it('controller: repassa usar_visita_vigente (boolean); outro tipo → 400', async () => {
+      const acoes = { cadastrarEAbrirPeloMorador: jest.fn(async () => ({ ok: true, aberto: true })) };
+      const c = new InterfoneAppController(acoes as any, {} as any);
+      await c.cadastrarEAbrir(70, VIGENTE as any, USER);
+      expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), expect.objectContaining({ usar_visita_vigente: true }));
+      expect(() => c.cadastrarEAbrir(70, { ...VIGENTE, usar_visita_vigente: 'sim' } as any, USER)).toThrow(/usar_visita_vigente/);
+    });
   });
 });

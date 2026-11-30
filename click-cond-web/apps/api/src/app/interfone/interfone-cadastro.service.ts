@@ -53,6 +53,11 @@ export interface EntradaCadastroPortaria {
   validade?: ValidadeCadastro;
   /** O que o visitante veio fazer (já limpo, sem CPF): só vai para a auditoria (Visitas não tem coluna). */
   motivo?: string | null;
+  /**
+   * Refinamentos 30/11 (só o morador): o app mostrou "Visita válida até ..." — reaproveita a visita
+   * que vale agora (a aberta ou a do PIN mantido) sem olhar a validade e sem estender o término.
+   */
+  usarVisitaVigente?: boolean;
 }
 
 /** Marca da visita cadastrada pelo morador que atendeu a chamada do interfone no app (Visitas.categorias). */
@@ -79,6 +84,8 @@ export interface EntradaCadastroMorador {
   validade?: ValidadeCadastro;
   /** Motivo da visita (limpo, sem CPF): só para a auditoria. */
   motivo?: string | null;
+  /** Reaproveitar a visita que vale agora, como o app mostrou (sem validade nova, sem estender). */
+  usarVisitaVigente?: boolean;
 }
 
 /** Quem cadastra durante a chamada: muda autor, categoria, morador da visita, declarante e textos. */
@@ -106,6 +113,20 @@ export type ResultadoCadastroPortaria =
       /** Fim da janela da visita (a nova ou a vigente reaproveitada); null se a vigente não tem fim. */
       validadeAte: Date | null;
     }
+  | { ok: false; motivo: 'pessoa_bloqueada' };
+
+/**
+ * O resultado para o morador (refinamentos 30/11): se a visita já existia (`reaproveitada`) e o rosto
+ * — `enviado` neste cadastro (consentimento + foto), `cadastrado` (a Pessoa já tinha rosto no
+ * facial) ou null. O app só oferece o "Enviar PIN" a quem fica sem rosto.
+ */
+export type ResultadoCadastroMorador =
+  | (Extract<ResultadoCadastroPortaria, { ok: true }> & { reaproveitada: boolean; rosto: 'enviado' | 'cadastrado' | null })
+  | { ok: false; motivo: 'pessoa_bloqueada' };
+
+/** O interno do cadastro na chamada: o resultado mais o que só o morador recebe. */
+type ResultadoCadastroInterno =
+  | (Extract<ResultadoCadastroPortaria, { ok: true }> & { reaproveitada: boolean; rostoEnviado: boolean; rostoDaPessoa: boolean })
   | { ok: false; motivo: 'pessoa_bloqueada' };
 
 /** Pessoas bloqueadas do condomínio carregadas para comparar em memória (lista pequena). */
@@ -241,7 +262,7 @@ export class InterfoneCadastroService {
    * conferir o bloqueio (nada é criado). O CPF nunca vai a log nem à auditoria.
    */
   async cadastrarPelaPortaria(e: EntradaCadastroPortaria): Promise<ResultadoCadastroPortaria> {
-    return this.cadastrarNaChamada(e, {
+    const r = await this.cadastrarNaChamada({ ...e, usarVisitaVigente: false }, {
       autorTipo: 'funcionario_portaria',
       autor: e.porteiro,
       user: null,
@@ -250,6 +271,9 @@ export class InterfoneCadastroService {
       origem: 'portaria_interfone',
       pelo: 'pela portaria (interfone)',
     });
+    if (!r.ok) return r;
+    const { reaproveitada: _r, rostoEnviado: _e, rostoDaPessoa: _p, ...resultado } = r;
+    return resultado;
   }
 
   /**
@@ -260,8 +284,8 @@ export class InterfoneCadastroService {
    * foto de uma Pessoa reaproveitada nunca é trocada (só a Pessoa nova nasce com a foto aprovada da
    * chamada). Autor da auditoria: o morador. O CPF nunca vai a log nem à auditoria.
    */
-  async cadastrarPeloMorador(e: EntradaCadastroMorador): Promise<ResultadoCadastroPortaria> {
-    return this.cadastrarNaChamada(
+  async cadastrarPeloMorador(e: EntradaCadastroMorador): Promise<ResultadoCadastroMorador> {
+    const r = await this.cadastrarNaChamada(
       { ...e, tipo: 'visita', porteiro: e.morador, fotoNova: false, confirmouMesmaPessoa: false },
       {
         autorTipo: 'user',
@@ -273,10 +297,24 @@ export class InterfoneCadastroService {
         pelo: 'pelo morador (interfone)',
       },
     );
+    if (!r.ok) return r;
+    const { rostoEnviado, rostoDaPessoa, ...resultado } = r;
+    let rosto: 'enviado' | 'cadastrado' | null = rostoEnviado ? 'enviado' : null;
+    if (!rosto && rostoDaPessoa) {
+      // "Rosto já cadastrado" (a mesma conta do estado do app, rostoCadastrado). Na dúvida, null.
+      const p = await this.prisma.pessoas
+        .findFirst({
+          where: { id: r.idPessoa, id_condominio: e.idCondominio },
+          select: { id: true, foto_pessoa: true, bloqueado: true, face_sync_status: true, face_id: true, tipo_pessoa: true, doc_identificacao: true },
+        })
+        .catch(() => null);
+      if (p && (await this.rostoCadastrado(e.idCondominio, p).catch(() => false))) rosto = 'cadastrado';
+    }
+    return { ...resultado, rosto };
   }
 
   /** O comum do cadastro durante a chamada (porteiro ou morador que atendeu). */
-  private async cadastrarNaChamada(e: EntradaCadastroPortaria, perfil: PerfilCadastroChamada): Promise<ResultadoCadastroPortaria> {
+  private async cadastrarNaChamada(e: EntradaCadastroPortaria, perfil: PerfilCadastroChamada): Promise<ResultadoCadastroInterno> {
     if (!pessoasMigrationEnabled(this.prisma)) throw new ServiceUnavailableException('cadastro_indisponivel');
     const nome = nomeProprio(e.nome);
     if (!nome) throw new BadRequestException('nome_obrigatorio');
@@ -350,18 +388,17 @@ export class InterfoneCadastroService {
     const janela = janelaDaValidade(agora, e.validade);
     const motivo = typeof e.motivo === 'string' && e.motivo.trim() ? e.motivo.trim() : null;
     const detalhesMorador = { ...(e.validade ? { validade: e.validade } : {}), ...(motivo ? { motivo } : {}) };
+    // Refinamentos 30/11: "Visita válida até ..." no app — a que vale agora, como está (sem validade).
+    const soReaproveitar = e.usarVisitaVigente === true;
     const cobreAValidade = (v: { data_hora_termino: Date | null }) =>
-      !e.validade || e.validade === 'hoje' || !v.data_hora_termino || new Date(v.data_hora_termino).getTime() >= janela.fim.getTime();
+      soReaproveitar || !e.validade || e.validade === 'hoje' || !v.data_hora_termino || new Date(v.data_hora_termino).getTime() >= janela.fim.getTime();
+    const rostoDaPessoa = !!pessoa && nomeCompletoBate && !!pessoa.foto_pessoa;
     if (pessoa) {
-      const abertas = await this.prisma.visitas.findMany({
-        where: { id_pessoa: pessoa.id, id_apartamento: e.idApartamento, data_saida: null },
-        orderBy: { id: 'desc' },
-        take: ABERTAS_MAX,
-      });
-      const ctx = contextoVisita(agora);
-      const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx) && cobreAValidade(v));
+      const achada = await this.visitaQueVale(pessoa.id, e.idApartamento, agora, cobreAValidade);
+      const vigente = achada?.aberta ? achada.visita : null;
       if (vigente) {
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        let rostoEnviado = false;
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita aberta ${vigente.id}.`);
         if (fotoSubstituida) {
           await this.auditoria?.registrar({
@@ -384,6 +421,9 @@ export class InterfoneCadastroService {
           tipoPessoa: vigente.is_prestador === 1 ? 'prestador' : 'visitante',
           pin: vigente.codigo_acesso ?? null,
           validadeAte: vigente.data_hora_termino ? new Date(vigente.data_hora_termino) : null,
+          reaproveitada: true,
+          rostoEnviado,
+          rostoDaPessoa,
         };
       }
 
@@ -391,22 +431,19 @@ export class InterfoneCadastroService {
       // (liberada, término futuro: "Esta semana"/"Sempre que vier") e vale agora é ela — mesma
       // visita, mesmo PIN; o término só cresce (nunca encurta) até a validade pedida. A abertura
       // marca a entrada e limpa a saída (cadastrarEAbrir*), como o leitor do portão.
-      const jaSaiu = await this.prisma.visitas.findMany({
-        where: { id_pessoa: pessoa.id, id_apartamento: e.idApartamento, data_saida: { not: null }, liberado: 1, data_hora_termino: { gt: new Date(agora) } },
-        orderBy: { id: 'desc' },
-        take: ABERTAS_MAX,
-      });
-      const comPin = jaSaiu.find((v) => !!v.codigo_acesso && vigenteParaEntrada(v, ctx));
+      // (Com `usarVisitaVigente`, o término fica como está: o app mostrou "válida até" ele.)
+      const comPin = achada && !achada.aberta ? achada.visita : null;
       if (comPin) {
         const terminoAntigo = new Date(comPin.data_hora_termino as Date);
-        const estende = janela.fim.getTime() > terminoAntigo.getTime();
+        const estende = !soReaproveitar && janela.fim.getTime() > terminoAntigo.getTime();
         if (estende) {
           await this.prisma.visitas.update({
             where: { id: comPin.id },
             data: { data_hora_termino: janela.fim, ...(e.validade && e.validade !== 'hoje' ? { dias_semana: janela.diasSemana } : {}) },
           });
         }
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        let rostoEnviado = false;
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
         else if (estende && nomeCompletoBate && pessoa.foto_pessoa) await this.syncRosto(pessoa.id);
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita ${comPin.id} (PIN mantido)${estende ? ', término estendido' : ''}.`);
         await this.auditoria?.registrar({
@@ -428,6 +465,9 @@ export class InterfoneCadastroService {
           tipoPessoa: comPin.is_prestador === 1 ? 'prestador' : 'visitante',
           pin: comPin.codigo_acesso ?? null,
           validadeAte: estende ? janela.fim : terminoAntigo,
+          reaproveitada: true,
+          rostoEnviado,
+          rostoDaPessoa,
         };
       }
     }
@@ -461,7 +501,8 @@ export class InterfoneCadastroService {
     const pessoaVisita = visita.pessoa ?? pessoa;
 
     // 7. Consentimento (declarado pelo porteiro ou pelo morador) antes do sync.
-    if (rostoNaVisita && pessoaVisita?.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo);
+    let rostoEnviado = false;
+    if (rostoNaVisita && pessoaVisita?.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo);
     // Rodada de correções (I1): a Pessoa reaproveitada que já tem rosto ("Rosto já cadastrado" no app,
     // sem a caixa) ganhou uma visita nova — o sync de sempre leva a validade nova ao facial agora, com
     // a declaração que ela já tem (o syncPessoa confere; sem ela, nada vai). Nenhuma foto é trocada.
@@ -500,6 +541,9 @@ export class InterfoneCadastroService {
       tipoPessoa: servico ? 'prestador' : 'visitante',
       pin: visita.codigo_acesso ?? null,
       validadeAte: visita.data_hora_termino ? new Date(visita.data_hora_termino) : fim,
+      reaproveitada: false,
+      rostoEnviado,
+      rostoDaPessoa: pessoaJaExistia && nomeCompletoBate && !!pessoaVisita?.foto_pessoa,
     };
   }
 
@@ -750,10 +794,10 @@ export class InterfoneCadastroService {
     pessoa: { id: number; doc_identificacao?: string | null; tipo_pessoa?: string | null },
     declarante: string = DECLARANTE_PORTARIA_VIRTUAL,
     rotulo = `pedido ${p.id}`,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (!this.consentimentos) {
       this.logger.warn(`Interfone: ${rotulo} sem o serviço de consentimentos — rosto não enviado ao facial.`);
-      return;
+      return false;
     }
     try {
       await this.consentimentos.registrar({
@@ -768,9 +812,38 @@ export class InterfoneCadastroService {
       });
     } catch (e: any) {
       this.logger.warn(`Interfone: consentimento (${rotulo}) não gravado — rosto não enviado ao facial: ${e?.message ?? e}`);
-      return;
+      return false;
     }
     await this.syncRosto(pessoa.id);
+    return true;
+  }
+
+  /**
+   * A visita da Pessoa na unidade que vale para entrar agora — a regra do cadastro na chamada para
+   * reaproveitar: primeiro a aberta (sem saída) vigente que passa em `cobre`; senão a que já saiu mas
+   * guardou o PIN (liberada, término no futuro, vigente agora). Também é o "Visita válida até" do app.
+   */
+  private async visitaQueVale(
+    idPessoa: number,
+    idApartamento: number,
+    agora: number,
+    cobre: (v: { data_hora_termino: Date | null }) => boolean = () => true,
+  ): Promise<{ visita: any; aberta: boolean } | null> {
+    const ctx = contextoVisita(agora);
+    const abertas = await this.prisma.visitas.findMany({
+      where: { id_pessoa: idPessoa, id_apartamento: idApartamento, data_saida: null },
+      orderBy: { id: 'desc' },
+      take: ABERTAS_MAX,
+    });
+    const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx) && cobre(v));
+    if (vigente) return { visita: vigente, aberta: true };
+    const jaSaiu = await this.prisma.visitas.findMany({
+      where: { id_pessoa: idPessoa, id_apartamento: idApartamento, data_saida: { not: null }, liberado: 1, data_hora_termino: { gt: new Date(agora) } },
+      orderBy: { id: 'desc' },
+      take: ABERTAS_MAX,
+    });
+    const comPin = jaSaiu.find((v) => !!v.codigo_acesso && vigenteParaEntrada(v, ctx));
+    return comPin ? { visita: comPin, aberta: false } : null;
   }
 
   /**
@@ -796,7 +869,8 @@ export class InterfoneCadastroService {
     idCondominio: number,
     cpfDito: string,
     nomeDigitado: string,
-  ): Promise<{ nome: string; foto: string | null; bloqueado: boolean; nomeBate: boolean; temRosto: boolean } | null> {
+    idApartamento?: number | null,
+  ): Promise<{ nome: string; foto: string | null; bloqueado: boolean; nomeBate: boolean; temRosto: boolean; visitaVigente?: { ate: Date | null } | null } | null> {
     if (!pessoasMigrationEnabled(this.prisma)) return null;
     const cpf = String(cpfDito ?? '').replace(/\D/g, '');
     if (!/^\d{11}$/.test(cpf) || !cpfValido(cpf)) return null;
@@ -811,7 +885,12 @@ export class InterfoneCadastroService {
     const digitado = nomeProprio(nomeDigitado ?? '');
     const nomeBate = !!digitado && !!p.nome && nomesBatem(p.nome, digitado);
     const temRosto = await this.rostoCadastrado(idCondominio, p);
-    return { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate, temRosto };
+    const base = { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate, temRosto };
+    if (!idApartamento) return base;
+    // Refinamentos 30/11: a visita dela nesta unidade que vale agora (a que o cadastro reaproveitaria).
+    const achada = await this.visitaQueVale(p.id, idApartamento, this.agora());
+    const fim = achada?.visita?.data_hora_termino;
+    return { ...base, visitaVigente: achada ? { ate: fim ? new Date(fim) : null } : null };
   }
 
   /**

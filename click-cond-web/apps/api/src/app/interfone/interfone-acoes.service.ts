@@ -185,6 +185,11 @@ export interface CadastroMoradorCorpo {
   tipo?: 'visita' | 'entrega';
   /** Melhorias 30/11: o motivo mostrado ao morador. Sem o campo, o ouvido; null, nenhum. */
   motivo?: string | null;
+  /**
+   * Refinamentos 30/11: o app mostrou "Visita válida até ..." (cadastro.visita_vigente) — reaproveita
+   * essa visita como está (nem visita nem PIN novos, término intacto) e marca a entrada.
+   */
+  usar_visita_vigente?: boolean;
 }
 
 export type MotivoCadastroMorador =
@@ -204,8 +209,14 @@ export type RespostaCadastroMorador =
       pin: string | null;
       /** Pediu o CPF ouvido, mas ele expirou ou não é mais o que o app mostrou: cadastrado só com o nome. */
       cpf_descartado?: true;
-      /** Consentiu o rosto, mas a foto do rosto não pôde ser tirada: cadastrado sem rosto. */
-      rosto?: 'sem_foto';
+      /**
+       * Refinamentos 30/11: `enviado` (consentimento + foto neste cadastro), `cadastrado` (a Pessoa já
+       * tinha rosto no facial), `sem_foto` (consentiu, mas a foto do rosto não pôde ser tirada) ou null.
+       * O app só oferece o "Enviar PIN" a quem fica sem rosto.
+       */
+      rosto: 'enviado' | 'cadastrado' | 'sem_foto' | null;
+      /** A visita já existia (a aberta vigente ou a do PIN mantido): nada novo foi criado. */
+      reaproveitada: boolean;
       /** Fim da validade da visita (ISO); null só se a visita vigente reaproveitada não tem fim. */
       validade_ate: string | null;
     }
@@ -219,7 +230,18 @@ export interface SugestaoParaApp {
   cpf_mascarado: string | null;
   tem_cpf: boolean;
   /** `tem_rosto`: a Pessoa já tem foto e rosto sincronizado/enviado ao facial (o app não oferece a caixa do rosto). */
-  cadastro: { encontrado: false } | { encontrado: true; nome: string; foto_url: string | null; bloqueado: boolean; tem_rosto: boolean } | null;
+  cadastro:
+    | { encontrado: false }
+    | {
+        encontrado: true;
+        nome: string;
+        foto_url: string | null;
+        bloqueado: boolean;
+        tem_rosto: boolean;
+        /** Refinamentos 30/11: a visita dela nesta unidade que vale agora (a que o cadastro reaproveita); `ate` ISO ou null sem fim. */
+        visita_vigente: { ate: string | null } | null;
+      }
+    | null;
   /** Melhorias 30/11: o que o visitante disse que veio fazer (≤ 80, sem dígitos de CPF). */
   motivo: string | null;
   tipo: 'visita' | 'entrega';
@@ -244,7 +266,7 @@ export function contextoAberturaDoMorador(
 }
 
 /** A Pessoa achada pelo CPF ouvido (para a tela do morador). */
-type PessoaOuvida = { nome: string; foto: string | null; bloqueado: boolean; temRosto: boolean };
+type PessoaOuvida = { nome: string; foto: string | null; bloqueado: boolean; temRosto: boolean; visitaVigente: { ate: Date | null } | null };
 
 /** Cadastro achado pelo CPF ouvido, lembrado alguns segundos (o app consulta o estado a cada ~3 s). */
 const CADASTRO_LEMBRADO_MS = 15_000;
@@ -644,7 +666,7 @@ export class InterfoneAcoesService {
       const cpf = pediuCpf && conferido ? (ouvido?.cpf ?? null) : null;
       const cpfDescartado = pediuCpf && !cpf;
       // Sugerido pela IA: o nome ouvido ou o do cadastro achado pelo CPF ouvido (o app preenche com ele).
-      const cadastroOuvido = ouvido?.cpf ? await this.pessoaDoCpfOuvido(c.id, c.id_condominio, ouvido.cpf) : null;
+      const cadastroOuvido = ouvido?.cpf ? await this.pessoaDoCpfOuvido(c.id, c.id_condominio, ouvido.cpf, c.id_apartamento) : null;
       const nomeSugerido =
         (!!ouvido?.nome && textoSimples(ouvido.nome) === textoSimples(nome)) || (!!cadastroOuvido?.nome && textoSimples(cadastroOuvido.nome) === textoSimples(nome));
       // Revisão I2: com o consentimento, o rosto precisa da foto conferida (interfone/rosto/). Se a da
@@ -658,7 +680,7 @@ export class InterfoneAcoesService {
           semFoto = true;
         }
       }
-      const extras = { ...(cpfDescartado ? { cpf_descartado: true as const } : {}), ...(semFoto ? { rosto: 'sem_foto' as const } : {}) };
+      const extras = cpfDescartado ? { cpf_descartado: true as const } : {};
       const validade: ValidadeCadastro = VALIDADES_CADASTRO.includes(corpo.validade as ValidadeCadastro) ? (corpo.validade as ValidadeCadastro) : 'hoje';
       let r: Awaited<ReturnType<InterfoneCadastroService['cadastrarPeloMorador']>>;
       try {
@@ -673,6 +695,7 @@ export class InterfoneAcoesService {
           assistido: { nome: nomeSugerido, cpf: !!cpf },
           validade,
           motivo,
+          usarVisitaVigente: corpo.usar_visita_vigente === true,
         });
       } catch (e: any) {
         if (e instanceof BadRequestException) return falha('nome_obrigatorio');
@@ -680,6 +703,8 @@ export class InterfoneAcoesService {
         throw e;
       }
       if (!r.ok) return falha('pessoa_bloqueada');
+      const rosto = r.rosto ?? (semFoto ? ('sem_foto' as const) : null);
+      const doCadastro = { reaproveitada: r.reaproveitada, rosto, ...extras };
 
       const unidade = unidadeDaChamada(c);
       const ab = await this.abrir(
@@ -693,7 +718,7 @@ export class InterfoneAcoesService {
       this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
       const validadeAte = r.validadeAte ? r.validadeAte.toISOString() : null;
       if (!ab.ok) {
-        return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...extras };
+        return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
       }
       // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
       // Sem entrada, ou a visita que já tinha saído e foi reaproveitada (PIN mantido): a entrada é agora.
@@ -703,7 +728,7 @@ export class InterfoneAcoesService {
           data: { data_entrada: segundoCheio(this.agora()), data_saida: null },
         })
         .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro do morador na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
-      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...extras };
+      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
     } finally {
       this.cadastrando.delete(c.id);
     }
@@ -751,9 +776,16 @@ export class InterfoneAcoesService {
     let cadastro: SugestaoParaApp['cadastro'] = null;
     let fotoRosto = c.foto;
     if (e.cpf) {
-      const p = await this.pessoaDoCpfOuvido(c.id, c.id_condominio, e.cpf);
+      const p = await this.pessoaDoCpfOuvido(c.id, c.id_condominio, e.cpf, c.id_apartamento);
       cadastro = p
-        ? { encontrado: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, tem_rosto: p.temRosto }
+        ? {
+            encontrado: true,
+            nome: p.nome,
+            foto_url: await this.assinar(p.foto),
+            bloqueado: p.bloqueado,
+            tem_rosto: p.temRosto,
+            visita_vigente: p.visitaVigente ? { ate: p.visitaVigente.ate ? p.visitaVigente.ate.toISOString() : null } : null,
+          }
         : { encontrado: false };
       // Rodada de correções: o cadastro achado com foto manda a foto DELE (a do morador nunca troca a
       // foto de uma Pessoa reaproveitada: é ela que vai ao facial); sem foto, a da chamada.
@@ -774,14 +806,16 @@ export class InterfoneAcoesService {
     };
   }
 
-  private async pessoaDoCpfOuvido(idChamada: number, idCondominio: number, cpf: string) {
+  private async pessoaDoCpfOuvido(idChamada: number, idCondominio: number, cpf: string, idApartamento: number | null) {
     const agora = this.agora();
     const lembrado = this.cadastroOuvido.get(idChamada);
     if (lembrado && lembrado.cpf === cpf && agora - lembrado.em < CADASTRO_LEMBRADO_MS) return lembrado.p;
     let p: PessoaOuvida | null = null;
     try {
-      const achada = this.cadastro ? await this.cadastro.pessoaPeloCpf(idCondominio, cpf, '') : null;
-      p = achada ? { nome: achada.nome, foto: achada.foto, bloqueado: achada.bloqueado, temRosto: achada.temRosto === true } : null;
+      const achada = this.cadastro ? await this.cadastro.pessoaPeloCpf(idCondominio, cpf, '', idApartamento) : null;
+      p = achada
+        ? { nome: achada.nome, foto: achada.foto, bloqueado: achada.bloqueado, temRosto: achada.temRosto === true, visitaVigente: achada.visitaVigente ?? null }
+        : null;
     } catch (e: any) {
       this.logger.warn(`Interfone: cadastro pelo CPF ouvido (chamada ${idChamada}) não consultado: ${e?.message ?? e}`);
       return null;

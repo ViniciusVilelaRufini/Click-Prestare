@@ -1702,7 +1702,17 @@ describe('cadastrarPeloMorador (o morador que atendeu no app cadastra o visitant
       categorias: 'Interfone (morador)',
       codigo_acesso: expect.stringMatching(/^\d{6}$/),
     });
-    expect(r).toEqual({ ok: true, idVisita: visita.id, idPessoa: pessoa.id, nomePessoa: 'Érica Vilela', tipoPessoa: 'visitante', pin: visita.codigo_acesso, validadeAte: visita.data_hora_termino });
+    expect(r).toEqual({
+      ok: true,
+      idVisita: visita.id,
+      idPessoa: pessoa.id,
+      nomePessoa: 'Érica Vilela',
+      tipoPessoa: 'visitante',
+      pin: visita.codigo_acesso,
+      validadeAte: visita.data_hora_termino,
+      reaproveitada: false,
+      rosto: 'enviado',
+    });
   });
 
   it('consentimento declarado pelo morador; rosto ao facial só com consentimento E foto aprovada', async () => {

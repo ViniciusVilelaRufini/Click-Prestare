@@ -68,8 +68,9 @@ export class InterfoneAppController {
 
   /**
    * "Deslize para abrir e cadastrar" (30/11): `{ nome, usar_cpf_ouvido, consentimento_rosto, cpf_mascarado?,
-   * validade?: 'hoje'|'semana'|'sempre', tipo?: 'visita'|'entrega', motivo?: string|null }` (os três
-   * últimos: melhorias 30/11; em entrega, nome e caixas podem faltar). Só o
+   * validade?: 'hoje'|'semana'|'sempre', tipo?: 'visita'|'entrega', motivo?: string|null,
+   * usar_visita_vigente?: boolean }` (validade/tipo/motivo: melhorias 30/11; em entrega, nome e caixas
+   * podem faltar; usar_visita_vigente: refinamentos 30/11, reaproveita a visita que o app mostrou). Só o
    * morador que atendeu (vínculo conferido no serviço). Caminho do contrato com o app:
    * `interfone/app/chamadas/:id/cadastrar-e-abrir`. Sem auditoria automática (o corpo não leva CPF,
    * mas a auditoria do cadastro e da abertura é feita no serviço).
@@ -89,6 +90,7 @@ export class InterfoneAppController {
           validade?: unknown;
           tipo?: unknown;
           motivo?: unknown;
+          usar_visita_vigente?: unknown;
         }
       | undefined,
     @ReqUser() user: JwtPayload,
@@ -112,6 +114,8 @@ export class InterfoneAppController {
     }
     const motivo = body?.motivo;
     if (motivo !== undefined && motivo !== null && typeof motivo !== 'string') throw new BadRequestException('motivo deve ser texto.');
+    const usarVigente = body?.usar_visita_vigente;
+    if (usarVigente !== undefined && typeof usarVigente !== 'boolean') throw new BadRequestException('usar_visita_vigente deve ser true ou false.');
     return this.acoes.cadastrarEAbrirPeloMorador(id, quem, {
       nome: nome.slice(0, 200),
       usar_cpf_ouvido: usarCpf,
@@ -120,6 +124,7 @@ export class InterfoneAppController {
       ...(validade !== undefined ? { validade } : {}),
       ...(tipo !== undefined ? { tipo } : {}),
       ...(motivo !== undefined ? { motivo: typeof motivo === 'string' ? motivo.slice(0, 200) : null } : {}),
+      ...(usarVigente !== undefined ? { usar_visita_vigente: usarVigente } : {}),
     });
   }
 
