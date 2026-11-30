@@ -55,7 +55,8 @@ describe('Política de acesso físico — exige operador', () => {
     it('PERMITE síndico e porteiro', () => {
       const { ctrl, service } = build();
       ctrl.list(1, sindico);
-      ctrl.create(1, {} as any, porteiro);
+      // varredura 30/11: criar regra passou a ser só do síndico (o porteiro só consulta).
+      ctrl.create(1, {} as any, sindico);
       expect(service.findAll).toHaveBeenCalled();
       expect(service.create).toHaveBeenCalled();
     });

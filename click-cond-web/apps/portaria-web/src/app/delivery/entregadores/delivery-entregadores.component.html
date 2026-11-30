@@ -55,6 +55,7 @@
         <button class="ps-btn w-full" type="submit">Salvar alterações</button>
       </form>
     } @else {
+      @if (store.podeGerenciarEntregadores()) {
       <form class="ps-panel space-y-3 p-5 lg:sticky lg:top-6" (ngSubmit)="store.criarEntregador()">
         <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Novo entregador</h2>
         <label class="block"><span class="ps-label mb-1.5 block">Nome *</span><input required [class]="campo" [(ngModel)]="store.novoEntregador.nome" name="novoNome"></label>
@@ -62,6 +63,9 @@
         <label class="block"><span class="ps-label mb-1.5 block">Placa</span><input [class]="campo" [(ngModel)]="store.novoEntregador.veiculo!.placa" name="novaPlaca" placeholder="ABC1D23"></label>
         <button class="ps-btn w-full" type="submit">Salvar entregador</button>
       </form>
+      } @else {
+        <p class="ps-panel p-5 text-sm text-slate-500">Cadastro de entregadores é feito pelo síndico.</p>
+      }
     }
   </div>
 </div>

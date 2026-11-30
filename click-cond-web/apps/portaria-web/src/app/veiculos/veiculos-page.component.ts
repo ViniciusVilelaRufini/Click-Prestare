@@ -9,6 +9,7 @@ import { ConfirmService } from '../shared/confirm.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { EnrollCaptureComponent } from '../shared/enroll-capture.component';
 import { AuthService } from '../auth/auth.service';
+import { ehSindicoDoToken } from '../auth/papel';
 import {
   CamposGuaritaDaTag,
   GuaritaDevice,
@@ -292,6 +293,9 @@ export class VeiculosPageComponent implements OnInit {
   }
 
   // ===== Tags: bloquear / reativar / excluir =====
+  /** Reativar tag bloqueada é do síndico (varredura 30/11); bloquear segue com a portaria. */
+  readonly souSindico = ehSindicoDoToken(this.auth.token);
+
   /** Id da tag com ação em andamento (desabilita os botões da linha). */
   readonly tagEmAcao = signal<number | null>(null);
   readonly erroAcaoTag = signal<string | null>(null);

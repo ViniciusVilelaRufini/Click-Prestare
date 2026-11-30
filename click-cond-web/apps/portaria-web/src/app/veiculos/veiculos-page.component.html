@@ -345,8 +345,10 @@
                           class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50 disabled:cursor-not-allowed">Desfazer vínculo</button>
                       }
                     } @else if (t.ativo === 0) {
-                      <button type="button" (click)="definirTagAtiva(t, true)" [disabled]="tagEmAcao() === t.id"
-                        class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50 disabled:cursor-not-allowed">Reativar</button>
+                      @if (souSindico) {
+                        <button type="button" (click)="definirTagAtiva(t, true)" [disabled]="tagEmAcao() === t.id"
+                          class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50 disabled:cursor-not-allowed">Reativar</button>
+                      }
                     } @else {
                       <button type="button" (click)="definirTagAtiva(t, false)" [disabled]="tagEmAcao() === t.id"
                         class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-50 disabled:cursor-not-allowed">Bloquear</button>

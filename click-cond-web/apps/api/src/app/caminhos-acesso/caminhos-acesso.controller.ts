@@ -14,7 +14,7 @@ import { CaminhosAcessoService } from './caminhos-acesso.service';
 import type { CreateCaminhoDto } from './caminhos-acesso.service';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { assertOperador } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito } from '../auth/tenant.util';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 
 /**
@@ -57,7 +57,7 @@ export class CaminhosAcessoController {
     @Body() dto: CreateCaminhoDto,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'criar caminho de leitores');
+    assertSindicoEstrito(user, 'criar caminho de leitores');
     return this.service.create(idCondominio, dto, user);
   }
 
@@ -69,7 +69,7 @@ export class CaminhosAcessoController {
     @Body() dto: Partial<CreateCaminhoDto>,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'editar caminho de leitores');
+    assertSindicoEstrito(user, 'editar caminho de leitores');
     return this.service.update(id, idCondominio, dto, user);
   }
 
@@ -80,7 +80,7 @@ export class CaminhosAcessoController {
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'remover caminho de leitores');
+    assertSindicoEstrito(user, 'remover caminho de leitores');
     return this.service.remove(id, idCondominio, user);
   }
 }

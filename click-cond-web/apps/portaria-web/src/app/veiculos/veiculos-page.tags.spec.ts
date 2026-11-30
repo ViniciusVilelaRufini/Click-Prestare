@@ -30,7 +30,10 @@ const carroSemTag = {
   id_tag: null, tag: null, morador,
 };
 
-function build(extra: Record<string, unknown> = {}, confirma = true) {
+/** JWT sem assinatura só com o payload que a tela lê (papelDoToken). */
+const tokenSindico = `x.${btoa(JSON.stringify({ typeAccess: 'Sindico' }))}.y`;
+
+function build(extra: Record<string, unknown> = {}, confirma = true, token: string | null = tokenSindico) {
   const api = {
     listAll: jest.fn(() => of([carroComTag, carroTagBloqueada, carroSemTag])),
     listTags: jest.fn(() => of([tagAtiva, tagBloqueada, tagSolta])),
@@ -49,7 +52,7 @@ function build(extra: Record<string, unknown> = {}, confirma = true) {
       { provide: VeiculosApi, useValue: api },
       { provide: MoradoresApi, useValue: { list: jest.fn(() => of([])) } },
       { provide: ConfirmService, useValue: confirm },
-      { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 3 }) } },
+      { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 3 }), token } },
       // Condomínio sem Módulo Guarita: a tela é a de sempre.
       { provide: GuaritaService, useValue: { listarGuaritas: () => of([]) } },
     ],
@@ -197,6 +200,16 @@ describe('VeiculosPageComponent — gestão de tags', () => {
     r.f.detectChanges();
     return r;
   }
+  // varredura 30/11: reativar tag bloqueada é do síndico; o porteiro continua podendo bloquear.
+  it('porteiro não vê Reativar na tag bloqueada, mas ainda vê Bloquear na ativa', () => {
+    const r = build({}, true, null);
+    r.tela.tab.set('tags');
+    r.f.detectChanges();
+    expect(botao(r.el, 'Reativar')).toBeUndefined();
+    expect(botao(r.el, 'Bloquear', linhaDe(r.el, '12345'))).toBeDefined();
+    expect(botao(r.el, 'Bloquear', linhaDe(r.el, 'ABC9'))).toBeUndefined();
+  });
+
   const linhaDe = (el: HTMLElement, codigo: string) =>
     Array.from(el.querySelectorAll('tbody tr')).find((tr) => tr.textContent?.includes(codigo)) as HTMLElement;
 

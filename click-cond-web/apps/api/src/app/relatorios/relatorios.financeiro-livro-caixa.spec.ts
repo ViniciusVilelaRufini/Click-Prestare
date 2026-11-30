@@ -247,12 +247,13 @@ describe('relatório financeiro = Livro Caixa', () => {
 
     it('repassa o interruptor', async () => {
       await (ctrl as any).download(1, res, sindico, 'financeiro', 'pdf', '2026-11-01', '2026-11-30', undefined, undefined, 'true');
-      expect(service.generate.mock.calls[0][7]).toEqual({ incluirTaxasCondominiais: true });
+      // varredura 30/11: o objeto ganhou `mascararDocumento` (síndico = false); aqui só interessa o interruptor.
+      expect(service.generate.mock.calls[0][7]).toMatchObject({ incluirTaxasCondominiais: true });
     });
 
     it('sem o parâmetro (app publicado): desligado', async () => {
       await ctrl.download(1, res, sindico, 'financeiro', 'pdf', '2026-11-01', '2026-11-30');
-      expect(service.generate.mock.calls[0][7]).toEqual({ incluirTaxasCondominiais: false });
+      expect(service.generate.mock.calls[0][7]).toMatchObject({ incluirTaxasCondominiais: false });
     });
   });
   describe('rodada 1: o documento explica o que conta', () => {

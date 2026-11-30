@@ -6,7 +6,7 @@ import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
-import { assertOperador, assertStaff, isSindicoEstrito } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito, assertStaff, isSindicoEstrito } from '../auth/tenant.util';
 import { autorDoToken } from '../auth/usuario-do-token.util';
 
 /**
@@ -150,7 +150,7 @@ export class MoradoresController {
     // vinculava a si mesmo a qualquer unidade do prédio e passava a enxergar
     // os visitantes, o financeiro e o histórico do vizinho. Era a chave-mestra
     // que anulava as demais regras.
-    assertOperador(user, 'vincular usuário a apartamento');
+    assertSindicoEstrito(user, 'vincular usuário a apartamento');
     return this.service.linkExistingUser(idCondominio, body, user);
   }
 

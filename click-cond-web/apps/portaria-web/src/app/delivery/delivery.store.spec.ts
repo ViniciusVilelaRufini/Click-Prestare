@@ -3,7 +3,7 @@ import { NEVER, Subject, of, throwError } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { DeliveryApi } from './delivery.service';
 import { DeliveryStore } from './delivery.store';
-import { ATENDIMENTOS, DeliveryApiStub } from './delivery.testing';
+import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO } from './delivery.testing';
 
 describe('DeliveryStore', () => {
   let store: DeliveryStore;
@@ -15,7 +15,7 @@ describe('DeliveryStore', () => {
     TestBed.configureTestingModule({
       providers: [
         DeliveryStore,
-        { provide: AuthService, useValue: { porteiroInfo: () => authInfo } },
+        { provide: AuthService, useValue: { porteiroInfo: () => authInfo, get token() { return authInfo.turno === 'Síndico' ? TOKEN_SINDICO : null; } } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
       ],
     });
@@ -284,6 +284,12 @@ describe('DeliveryStore', () => {
     api.atualizarEntregador.mockReturnValue(of({ ...entregador, veiculos: [{ id: 1, placa: 'XYZ9A87', tipo: 'Moto', modelo: 'CG', cor: 'Preta' }] }));
     store.salvarEntregador();
     expect(api.atualizarEntregador).toHaveBeenCalledWith(20, expect.objectContaining({ veiculo: { placa: 'XYZ9A87', tipo: 'Moto', modelo: 'CG', cor: 'Preta' } }));
+  });
+
+  // varredura 30/11: o turno é texto livre; um porteiro com turno "Síndico"/"Admin" e token sem typeAccess não gerencia.
+  it('porteiro com turno "Admin" (sem typeAccess no token) não gerencia entregadores', () => {
+    authInfo = { id_condominio: 1, nome: 'Porteiro', turno: 'Admin' };
+    expect(store.podeGerenciarEntregadores()).toBe(false);
   });
 
   it('porteiro não gerencia entregadores', () => {

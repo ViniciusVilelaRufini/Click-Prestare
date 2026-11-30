@@ -336,7 +336,7 @@ export class GuaritaController {
     @Param('deviceId', ParseIntPipe) deviceId: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'listar as cópias de segurança do Guarita');
+    assertSindicoEstrito(user, 'listar as cópias de segurança do Guarita');
     return this.importacao.listarBackups(idCondominio, deviceId);
   }
 
@@ -347,7 +347,7 @@ export class GuaritaController {
     @Param('idBackup', ParseIntPipe) idBackup: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'baixar cópia de segurança do Guarita');
+    assertSindicoEstrito(user, 'baixar cópia de segurança do Guarita');
     return this.importacao.baixarBackup(idCondominio, deviceId, idBackup);
   }
 }

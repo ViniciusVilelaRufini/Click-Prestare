@@ -13,6 +13,8 @@ import { rotuloBloco, rotuloUnidade } from '../shared/bloco-label.util';
 import { aplicarLeitura, reduzirImagem } from './foto-encomenda';
 import { Apartamento, ApartamentosApi } from '../apartamentos/apartamentos.service';
 import { ServerClockService } from '../core/server-clock.service';
+import { AuthService } from '../auth/auth.service';
+import { ehSindicoDoToken } from '../auth/papel';
 
 /**
  * Escapa texto para o HTML das etiquetas: document.write não passa pelo escape
@@ -70,6 +72,9 @@ export class EncomendasPageComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   /** Hora do SERVIDOR (o PC da portaria costuma estar com o relógio errado). */
   private relogio = inject(ServerClockService);
+  private auth = inject(AuthService);
+  /** Excluir encomenda é do síndico (a API recusa o porteiro, varredura 30/11): a lixeira some para os demais. */
+  readonly souSindico = ehSindicoDoToken(this.auth.token);
 
   constructor() {
     effect(() => {

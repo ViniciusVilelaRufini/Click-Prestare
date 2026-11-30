@@ -41,7 +41,8 @@ describe('Encomendas (console) — exige operador', () => {
     expect(service[metodo]).not.toHaveBeenCalled();
   });
 
-  it.each(chamadas)('porteiro continua podendo (%s)', async (metodo, chamar) => {
+  // varredura 30/11: excluir encomenda saiu do porteiro (só síndico; ver encomendas.remove-sindico.spec.ts).
+  it.each(chamadas.filter(([metodo]) => metodo !== 'remove'))('porteiro continua podendo (%s)', async (metodo, chamar) => {
     const { ctrl, service } = montar();
     await chamar(ctrl, porteiro);
     expect(service[metodo]).toHaveBeenCalled();

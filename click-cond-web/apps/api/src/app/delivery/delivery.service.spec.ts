@@ -9,7 +9,9 @@ describe('DeliveryService', () => {
   const morador = { sub: 10, typeAccess: 'Morador' } as any;
   const porteiro = { sub: 20, id_condominio: 1, nome: 'Portaria' } as any;
   const sindico = { sub: 30, id_condominio: 1, nome: 'Síndico', typeAccess: 'Sindico', turno: 'Síndico' } as any;
-  const administrador = { sub: 31, id_condominio: 1, nome: 'Administrador', turno: 'Administrador' } as any;
+  // varredura 30/11: o papel vem do typeAccess do token, nunca do turno (texto livre do porteiro).
+  const administrador = { sub: 31, id_condominio: 1, nome: 'Administrador', typeAccess: 'Admin', turno: 'Administrador' } as any;
+  const porteiroTurnoAdmin = { sub: 20, id_condominio: 1, nome: 'Portaria', turno: 'Admin' } as any;
 
   function montar(opcoes: {
     apartamentoDoMorador?: boolean;
@@ -508,6 +510,27 @@ describe('DeliveryService', () => {
       .rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  // varredura 30/11: o turno é texto livre do porteiro; só o papel do token vale.
+  it('porteiro com turno "Admin" não gere entregadores (editar nem cadastrar)', async () => {
+    const { service } = montar();
+
+    await expect(service.atualizarEntregador(7, { nome: 'X' }, porteiroTurnoAdmin))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.criarEntregador({ id_condominio: 1, nome: 'Novo' }, porteiroTurnoAdmin))
+      .rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('porteiro não lê o histórico de delivery; síndico lê', async () => {
+    const { service } = montar();
+
+    await expect(service.listarAtendimentos(1, undefined, porteiro, { escopo: 'historico' }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.listarAtendimentos(1, undefined, porteiroTurnoAdmin, { escopo: 'historico' }))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    await expect(service.listarAtendimentos(1, undefined, sindico, { escopo: 'historico' }))
+      .resolves.toBeDefined();
+  });
+
   it('permite ao síndico editar cadastro de entregador', async () => {
     const { service } = montar();
 
@@ -529,7 +552,7 @@ describe('DeliveryService', () => {
       id_condominio: 1,
       nome: 'Novo Motoboy',
       veiculo: { placa: 'ABC-1D23' },
-    }, porteiro)).rejects.toBeInstanceOf(ConflictException);
+    }, sindico)).rejects.toBeInstanceOf(ConflictException);
 
     expect(entregadores.map((entregador) => entregador.nome)).not.toContain('Novo Motoboy');
   });
@@ -541,7 +564,7 @@ describe('DeliveryService', () => {
       id_condominio: 1,
       nome: 'Novo Motoboy',
       veiculo: { placa: 'abc-1d23', tipo: 'Moto' },
-    }, porteiro);
+    }, sindico);
 
     expect(criado.veiculos).toEqual([
       expect.objectContaining({ placa: 'ABC1D23', tipo: 'Moto' }),
@@ -596,7 +619,7 @@ describe('DeliveryService', () => {
     it('escopo=historico usa últimos 30 dias, ate inclusivo e limite de 500', async () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-10-04T15:00:00Z'));
       const { service, prisma } = montar();
-      await service.listarAtendimentos(1, undefined, porteiro, { escopo: 'historico' });
+      await service.listarAtendimentos(1, undefined, sindico, { escopo: 'historico' });
       const args = prisma.deliveryAtendimentos.findMany.mock.calls[0][0];
       expect(args.where.AND).toEqual([{ status: { in: ['CONCLUIDA', 'CANCELADA', 'RECUSADA'] } }]);
       expect(args.where.created_at).toEqual({
@@ -619,16 +642,16 @@ describe('DeliveryService', () => {
       const { service } = montar();
       await expect(service.listarAtendimentos(1, undefined, porteiro, { escopo: 'tudo' }))
         .rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.listarAtendimentos(1, undefined, porteiro, { escopo: 'historico', de: '01/10/2026' }))
+      await expect(service.listarAtendimentos(1, undefined, sindico, { escopo: 'historico', de: '01/10/2026' }))
         .rejects.toBeInstanceOf(BadRequestException);
-      await expect(service.listarAtendimentos(1, undefined, porteiro, { escopo: 'historico', de: '2026-10-05', ate: '2026-10-01' }))
+      await expect(service.listarAtendimentos(1, undefined, sindico, { escopo: 'historico', de: '2026-10-05', ate: '2026-10-01' }))
         .rejects.toBeInstanceOf(BadRequestException);
     });
 
     it('rejeita datas de calendário inexistentes (sem 500)', async () => {
       const { service } = montar();
       for (const filtro of [{ ate: '2026-13-45' }, { ate: '2026-02-31' }, { de: '2026-02-31' }, { de: '2026-00-10' }]) {
-        await expect(service.listarAtendimentos(1, undefined, porteiro, { escopo: 'historico', ...filtro }))
+        await expect(service.listarAtendimentos(1, undefined, sindico, { escopo: 'historico', ...filtro }))
           .rejects.toBeInstanceOf(BadRequestException);
       }
     });
@@ -636,12 +659,12 @@ describe('DeliveryService', () => {
     it('aceita só de ou só ate válidos', async () => {
       jest.useFakeTimers().setSystemTime(new Date('2026-10-04T15:00:00Z'));
       const { service, prisma } = montar();
-      await service.listarAtendimentos(1, undefined, porteiro, { escopo: 'historico', de: '2026-10-01' });
+      await service.listarAtendimentos(1, undefined, sindico, { escopo: 'historico', de: '2026-10-01' });
       expect(prisma.deliveryAtendimentos.findMany.mock.calls[0][0].where.created_at).toEqual({
         gte: new Date('2026-10-01T00:00:00-03:00'),
         lte: new Date('2026-10-04T23:59:59.999-03:00'),
       });
-      await service.listarAtendimentos(1, undefined, porteiro, { escopo: 'historico', ate: '2026-10-02' });
+      await service.listarAtendimentos(1, undefined, sindico, { escopo: 'historico', ate: '2026-10-02' });
       expect(prisma.deliveryAtendimentos.findMany.mock.calls[1][0].where.created_at).toEqual({
         gte: new Date('2026-09-03T00:00:00-03:00'),
         lte: new Date('2026-10-02T23:59:59.999-03:00'),

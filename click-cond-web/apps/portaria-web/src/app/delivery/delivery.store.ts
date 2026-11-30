@@ -1,6 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
+import { papelDoToken } from '../auth/papel';
 import { ServerClockService } from '../core/server-clock.service';
 import { formatarTelefoneExibicao } from '../shared/input-mask.directive';
 import { rotuloUnidade } from '../shared/bloco-label.util';
@@ -243,8 +244,9 @@ export class DeliveryStore {
   }
 
   podeGerenciarEntregadores(): boolean {
-    const turno = this.normalizarPapel(this.auth.porteiroInfo()?.turno);
-    return ['SINDICO', 'ADMIN', 'ADMINISTRADOR', 'SUPERADMIN'].includes(turno);
+    // varredura 30/11: o papel vem do token (typeAccess); o turno é texto livre do porteiro e não prova nada.
+    const papel = this.normalizarPapel(papelDoToken(this.auth.token));
+    return ['SINDICO', 'ADMIN', 'ADMINISTRADOR', 'SUPERADMIN', 'CRM_ADMIN'].includes(papel);
   }
 
   /**

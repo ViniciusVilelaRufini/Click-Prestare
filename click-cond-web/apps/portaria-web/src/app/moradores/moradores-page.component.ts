@@ -15,6 +15,7 @@ import { InputMaskDirective, formatarTelefoneExibicao, validators } from '../sha
 import { EnrollCaptureComponent } from '../shared/enroll-capture.component';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { AuthService } from '../auth/auth.service';
+import { ehSindicoDoToken } from '../auth/papel';
 import { ToastService } from '../shared/toast.service';
 
 import { compressImage } from '../shared/image-compress.util';
@@ -45,6 +46,9 @@ export class MoradoresPageComponent implements OnInit {
   private toast = inject(ToastService);
   private cdr = inject(ChangeDetectorRef);
   private route = inject(ActivatedRoute);
+
+  /** Só o síndico vincula síndico (a API recusa o porteiro, varredura 30/11); o botão some para os demais. */
+  readonly souSindico = ehSindicoDoToken(this.auth.token);
 
   idCondominioAtual = () => this.auth.porteiroInfo()?.id_condominio ?? null;
 

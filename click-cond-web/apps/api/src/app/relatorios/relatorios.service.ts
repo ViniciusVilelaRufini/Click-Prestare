@@ -46,6 +46,11 @@ export interface SolicitanteExportAuditoria {
 export interface OpcoesRelatorioFinanceiro {
   /** Reinclui as taxas condominiais apto a apto (padrão: fora, como no Livro Caixa). */
   incluirTaxasCondominiais?: boolean;
+  /**
+   * Relatório de visitantes: sai com o documento mascarado (varredura 30/11). O porteiro
+   * baixa o relatório, mas o CPF inteiro de cada visitante do período é do síndico.
+   */
+  mascararDocumento?: boolean;
 }
 
 /**
@@ -307,9 +312,11 @@ export class RelatoriosService {
       );
 
       contagem.linhas = list.length;
+      const docDe = (v: any): string | null | undefined =>
+        v.doc_identificacao && opcoes.mascararDocumento ? mascararDocumento(v.doc_identificacao) : v.doc_identificacao;
       const excelData = list.map((v) => ({
         Nome: v.nome,
-        Documento: v.doc_identificacao || 'Não informado',
+        Documento: docDe(v) || 'Não informado',
         Apartamento: v.apartamento ? formatarApto(v.apartamento.apto, v.apartamento.bloco) || 'Não informado' : 'Não informado',
         Entrada: v.data_entrada ? formatDateTime(v.data_entrada) : 'Pendente',
         Saída: v.data_entrada ? (v.data_saida ? formatDateTime(v.data_saida) : 'No local') : '-',
@@ -342,7 +349,7 @@ export class RelatoriosService {
               })),
               ...list.map((v) => [
                 v.nome,
-                v.doc_identificacao || '-',
+                docDe(v) || '-',
                 v.apartamento ? formatarApto(v.apartamento.apto, v.apartamento.bloco) || '-' : '-',
                 v.data_entrada ? formatDateTime(v.data_entrada) : '-',
                 v.data_entrada ? (v.data_saida ? formatDateTime(v.data_saida) : 'No local') : '-',

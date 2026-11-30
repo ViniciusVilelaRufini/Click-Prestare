@@ -95,7 +95,8 @@ describe('Console de moradores — exige operador', () => {
     it('porteiro da portaria-web lista e vincula', async () => {
       const { ctrl, service } = build();
       await ctrl.list(1, porteiro);
-      ctrl.linkUser(1, { id_user: 10, id_apartamento: 3 }, porteiro);
+      // varredura 30/11: vincular usuário é do síndico (ver moradores.link-user-sindico.spec.ts); o porteiro só lista.
+      ctrl.linkUser(1, { id_user: 10, id_apartamento: 3 }, sindico);
       expect(service.findAll).toHaveBeenCalled();
       expect(service.linkExistingUser).toHaveBeenCalled();
     });

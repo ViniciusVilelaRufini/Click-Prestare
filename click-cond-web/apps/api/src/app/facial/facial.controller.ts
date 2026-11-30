@@ -211,6 +211,8 @@ export class FacialController {
   ) {
     const device = await this.service.getDevice(id);
     assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
+    // varredura 30/11: testar conexão dispara chamadas ao terminal com as credenciais dele; é gestão, do síndico.
+    assertSindicoEstrito(user, 'testar a conexão do terminal');
     return this.service.testDevice(id);
   }
 
@@ -262,6 +264,8 @@ export class FacialController {
       user,
       `sync facial do condomínio ${idCondominio}`,
     );
+    // varredura 30/11: ressincronizar todos os terminais reenvia a base inteira de rostos; é do síndico.
+    assertSindicoEstrito(user, 'sincronizar todos os terminais');
     // categorias=morador,visitante  |  deviceIds=5,7  (CSV; ausente = todos)
     const cats = (categorias ?? '')
       .split(',')

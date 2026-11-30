@@ -41,6 +41,14 @@ export function papelDoToken(token: string | null | undefined): string | null {
 }
 
 /**
+ * A sessão é de síndico? Lê o `typeAccess` do token (carimbado pela API a partir do banco), nunca o `turno`,
+ * que é texto livre do porteiro. Espelha o `isSindicoEstrito` da API: só esconde o que ela já recusaria.
+ */
+export function ehSindicoDoToken(token: string | null | undefined): boolean {
+  return papelDoToken(token) === 'sindico';
+}
+
+/**
  * Login de porteiro (`Funcionarios_Portaria`): o token traz `tipo_sub: 'funcionario_portaria'`. É o critério da API
  * para "a portaria" do interfone — o `turno` é texto livre e um porteiro pode ter "Síndico" escrito nele.
  */

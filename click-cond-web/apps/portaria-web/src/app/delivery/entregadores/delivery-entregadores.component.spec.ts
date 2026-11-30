@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../../auth/auth.service';
 import { DeliveryApi } from '../delivery.service';
 import { DeliveryStore } from '../delivery.store';
-import { ATENDIMENTOS, DeliveryApiStub } from '../delivery.testing';
+import { ATENDIMENTOS, DeliveryApiStub, TOKEN_SINDICO } from '../delivery.testing';
 import { DeliveryEntregadoresComponent } from './delivery-entregadores.component';
 
 describe('DeliveryEntregadoresComponent', () => {
@@ -12,7 +12,7 @@ describe('DeliveryEntregadoresComponent', () => {
       imports: [DeliveryEntregadoresComponent],
       providers: [
         DeliveryStore,
-        { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1, turno }) } },
+        { provide: AuthService, useValue: { porteiroInfo: () => ({ id_condominio: 1, turno }), token: turno === 'Síndico' ? TOKEN_SINDICO : null } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
       ],
     });
@@ -45,6 +45,13 @@ describe('DeliveryEntregadoresComponent', () => {
     expect(store.entregadorEmEdicao()?.id).toBe(20);
     expect(fixture.nativeElement.textContent).toContain('Editar entregador');
     expect(fixture.nativeElement.textContent).not.toContain('Novo entregador');
+  });
+
+  it('porteiro não vê o formulário Novo entregador e lê o motivo', () => {
+    const { fixture } = montar('Admin');
+    const texto = fixture.nativeElement.textContent;
+    expect(texto).not.toContain('Novo entregador');
+    expect(texto).toContain('Cadastro de entregadores é feito pelo síndico.');
   });
 
   it('porteiro não vê edição', () => {

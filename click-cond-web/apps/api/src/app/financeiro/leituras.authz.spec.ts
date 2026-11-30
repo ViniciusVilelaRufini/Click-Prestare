@@ -125,11 +125,13 @@ describe('FinanceiroService.getAll — a query não amplia o que o papel permite
     expect(nomes(res)).toContain('Apto 101 Bloco A - Taxa Condominial Ref. 08/2026');
   });
 
-  it('operador do console (token com id_condominio) também consegue', async () => {
+  // varredura 30/11: o porteiro (token do console, sem typeAccess) deixou de ver a taxa apto a apto;
+  // isso é do síndico. Antes este caso afirmava o contrário.
+  it('operador do console (token com id_condominio) NÃO reinclui a taxa dos vizinhos', async () => {
     const { svc } = buildService();
     const console: JwtPayload = { sub: 3, nome: 'Porteiro', id_condominio: 1 };
 
     const res: any = await svc.getAll(1, '8', '2026', false, console, true);
-    expect(nomes(res)).toContain('Apto 101 Bloco A - Taxa Condominial Ref. 08/2026');
+    expect(nomes(res)).toEqual(['Conta de luz da portaria']);
   });
 });

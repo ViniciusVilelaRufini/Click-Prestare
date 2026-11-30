@@ -1,6 +1,9 @@
 import { of } from 'rxjs';
 import { DeliveryAtendimento, DeliveryEntregador } from './delivery.model';
 
+/** JWT sem assinatura com `typeAccess: 'Sindico'`: é o que o papel.ts lê (varredura 30/11: o turno não prova papel). */
+export const TOKEN_SINDICO = `x.${btoa(JSON.stringify({ typeAccess: 'Sindico' }))}.y`;
+
 export const ATENDIMENTOS: DeliveryAtendimento[] = [
   {
     id: 1, status: 'CHEGOU', estabelecimento: 'Pizzaria Central', modo_entrega: 'UNIDADE',

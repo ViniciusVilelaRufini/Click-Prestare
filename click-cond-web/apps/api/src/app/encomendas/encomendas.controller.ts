@@ -5,7 +5,7 @@ import { CreateEncomendaDto, EncomendasService } from './encomendas.service';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
-import { assertOperador } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito } from '../auth/tenant.util';
 
 /**
  * Superfície da PORTARIA-WEB. O TenantGuard só confere o vínculo com o
@@ -124,7 +124,7 @@ export class EncomendasController {
   @SkipAudit()
   @Delete(':id')
   async remove(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
-    assertOperador(user, 'excluir encomenda');
+    assertSindicoEstrito(user, 'excluir encomenda');
     await this.service.remove(id, user);
     return { ok: true };
   }

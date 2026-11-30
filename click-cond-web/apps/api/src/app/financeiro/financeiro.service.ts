@@ -33,7 +33,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { TenantAccessService } from '../auth/tenant-access.service';
-import { isOperador, assertFinanceiroSomenteLeitura } from '../auth/tenant.util';
+import { isSindicoEstrito, assertFinanceiroSomenteLeitura } from '../auth/tenant.util';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FechamentoService } from './fechamento.service';
 import { SuperlogicaService } from '../superlogica/superlogica.service';
@@ -929,7 +929,8 @@ export class FinanceiroService implements OnModuleInit {
     // pedia e recebia quanto cada vizinho pagou e quando. Quem decide o
     // recorte é o servidor, pelo papel; a query só pode restringir, nunca
     // ampliar.
-    if (!isOperador(user)) incluirTaxasCondominiais = false;
+    // varredura 30/11: o porteiro também é operador e via o que cada vizinho pagou; só o síndico enxerga as taxas apto a apto.
+    if (!isSindicoEstrito(user)) incluirTaxasCondominiais = false;
     if (!this.prisma.isConnected) {
       return {
         lancamentos: {

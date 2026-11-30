@@ -48,6 +48,9 @@ describe('FacialController — gestão de terminais só para síndico', () => {
     ['POST sync/clean', (c, u) => c.unsyncAll(COND, u), 'unsyncAllForCondominio'],
     ['GET agent/info', (c, u) => c.agentInfo(COND, u), 'getAgentInfo'],
     ['GET agent/config', (c, u, res) => c.agentConfig(COND, u, {} as any, res), 'getAgentConfigFile'],
+    // varredura 30/11: testar conexão e ressincronizar todos os terminais passaram a ser do síndico.
+    ['POST devices/:id/test', (c, u) => c.test(5, u), 'testDevice'],
+    ['POST sync/all', (c, u) => c.syncAll(COND, u), 'syncAllForCondominio'],
   ];
 
   it.each(acoesDeSindico)('%s: porteiro recebe 403 e o service não é chamado', async (_n, chamar, metodo) => {
@@ -65,9 +68,8 @@ describe('FacialController — gestão de terminais só para síndico', () => {
   it('rotas operacionais seguem liberadas ao porteiro', async () => {
     const { ctrl, service, descoberta } = montar();
     await expect(ctrl.trigger(5, porteiro)).resolves.toBeDefined();
-    await expect(ctrl.test(5, porteiro)).resolves.toBeDefined();
+    // varredura 30/11: test e sync/all saíram desta lista (agora só síndico, ver acoesDeSindico).
     await expect(ctrl.list(COND, porteiro)).resolves.toBeDefined();
-    await expect(ctrl.syncAll(COND, porteiro)).resolves.toBeDefined();
     await expect(ctrl.procurarDescobertos(COND, porteiro)).resolves.toEqual({ ok: true });
     expect(service.triggerDevice).toHaveBeenCalled();
     expect(descoberta.pedirProcura).toHaveBeenCalledWith(COND);

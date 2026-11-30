@@ -8,24 +8,27 @@ import { InterfoneStore } from '../interfone/interfone.store';
 import { AuthService } from '../auth/auth.service';
 import { ThemeService } from '../shared/theme.service';
 import { DeliveryApi } from './delivery.service';
-import { DeliveryApiStub } from './delivery.testing';
+import { DeliveryApiStub, TOKEN_SINDICO } from './delivery.testing';
 import { DeliveryPageComponent } from './delivery-page.component';
 import { DeliveryStore } from './delivery.store';
 
 describe('DeliveryPageComponent', () => {
   let fixture: ComponentFixture<DeliveryPageComponent>;
   let authInfo: any;
+  // varredura 30/11: o papel vem do token (typeAccess), não do turno de authInfo.
+  let tokenAtual: string | null;
   let api: DeliveryApiStub;
 
   beforeEach(async () => {
     jest.useFakeTimers();
     authInfo = { id_condominio: 1, nome: 'Síndico', turno: 'Síndico' };
+    tokenAtual = TOKEN_SINDICO;
     await TestBed.configureTestingModule({
       imports: [DeliveryPageComponent],
       providers: [
         provideHttpClient(),
         provideRouter([]),
-        { provide: AuthService, useValue: { porteiroInfo: () => authInfo } },
+        { provide: AuthService, useValue: { porteiroInfo: () => authInfo, get token() { return tokenAtual; } } },
         { provide: ThemeService, useValue: { isLight: signal(false), toggleTheme: jest.fn() } },
         { provide: InterfoneStore, useValue: { ativo: signal(false) } },
         { provide: DeliveryApi, useClass: DeliveryApiStub },
@@ -65,6 +68,7 @@ describe('DeliveryPageComponent', () => {
 
   it('esconde histórico do porteiro', () => {
     authInfo = { id_condominio: 1, nome: 'Porteiro', turno: 'Noturno' };
+    tokenAtual = null;
     fixture.detectChanges();
     expect(aba('Histórico')).toBeUndefined();
   });
@@ -79,6 +83,11 @@ describe('DeliveryPageComponent', () => {
   });
 
   it('painel "Autoatendimento no portão" fica no topo da página e some para quem não é síndico', () => {
+    // Remonta a página com a sessão sem typeAccess: o papel é lido na criação do painel.
+    tokenAtual = null;
+    api.lerConfigEntrega.mockClear();
+    fixture = TestBed.createComponent(DeliveryPageComponent);
+    fixture.detectChanges();
     const painel = fixture.nativeElement.querySelector('app-delivery-autoatendimento') as HTMLElement;
     expect(painel).not.toBeNull();
     // Sessão sem typeAccess de síndico no token: nada aparece.

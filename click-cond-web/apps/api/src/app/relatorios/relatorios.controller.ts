@@ -101,7 +101,11 @@ export class RelatoriosController {
       fim,
       bloco,
       apto,
-      { incluirTaxasCondominiais: incluirTaxasCondominiais === 'true' },
+      {
+        incluirTaxasCondominiais: incluirTaxasCondominiais === 'true',
+        // varredura 30/11: só o síndico baixa o documento inteiro dos visitantes.
+        mascararDocumento: !isSindicoEstrito(payload),
+      },
       {
         nome: payload.nome || payload.email,
         email: payload.email,

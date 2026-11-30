@@ -12,7 +12,7 @@ import { RegrasAcessoService } from './regras-acesso.service';
 import type { CreateRegraAcessoDto } from './regras-acesso.service';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { assertOperador } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito } from '../auth/tenant.util';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 
 /**
@@ -55,7 +55,7 @@ export class RegrasAcessoController {
     @Body() dto: CreateRegraAcessoDto,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'criar regra de acesso');
+    assertSindicoEstrito(user, 'criar regra de acesso');
     return this.service.create(idCondominio, dto, user);
   }
 
@@ -67,7 +67,7 @@ export class RegrasAcessoController {
     @Body() dto: Partial<CreateRegraAcessoDto>,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'editar regra de acesso');
+    assertSindicoEstrito(user, 'editar regra de acesso');
     return this.service.update(id, dto, idCondominio, user);
   }
 
@@ -78,7 +78,7 @@ export class RegrasAcessoController {
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'remover regra de acesso');
+    assertSindicoEstrito(user, 'remover regra de acesso');
     return this.service.remove(id, idCondominio, user);
   }
 }

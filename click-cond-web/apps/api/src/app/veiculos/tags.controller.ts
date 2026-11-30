@@ -4,7 +4,7 @@ import type { TagDto } from './tags.service';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { assertOperador } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito } from '../auth/tenant.util';
 
 /**
  * Tags são credenciais físicas (RFID) do condomínio. O módulo não tinha
@@ -53,6 +53,10 @@ export class TagsController {
     @ReqUser() user: JwtPayload,
   ) {
     assertOperador(user, 'bloquear ou reativar tag de acesso');
+    // varredura 30/11: bloquear (tag perdida) é urgência da portaria; destravar uma tag
+    // bloqueada devolve a abertura do portão e é decisão do síndico.
+    const reativar = body?.ativo === true || body?.ativo === 1;
+    if (reativar) assertSindicoEstrito(user, 'reativar tag de acesso');
     return this.service.definirAtivo(idCondominio, id, body?.ativo);
   }
 

@@ -112,6 +112,7 @@ describe('FacialService.testDevice — diagnóstico da conexão', () => {
     };
     const ctrl = new FacialController(service, null as any, null as any, null as any);
 
-    await expect(ctrl.test(5, { sub: 3, id_condominio: 10 } as any)).resolves.toBe(resposta);
+    // varredura 30/11: testar conexão é do síndico, então o token do teste carrega typeAccess.
+    await expect(ctrl.test(5, { sub: 3, id_condominio: 10, typeAccess: 'Sindico' } as any)).resolves.toBe(resposta);
   });
 });

@@ -12,7 +12,7 @@ import { AtendimentoCard, MOTIVO_ENCERRADA_SEM_RETIRADA, dadosPushDelivery, mens
 import { NotificationsService } from '../notifications/notifications.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { isOperador } from '../auth/tenant.util';
+import { isOperador, isSindicoEstrito } from '../auth/tenant.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
@@ -358,6 +358,8 @@ export class DeliveryService {
           ],
         }];
       } else if (filtro.escopo === 'historico') {
+        // varredura 30/11: o histórico traz nome e telefone de entregadores de meses atrás; é do síndico, não do porteiro.
+        if (!isSindicoEstrito(user)) throw new ForbiddenException('Acesso negado: o histórico de delivery exige síndico.');
         const { gte, lte } = this.periodo(filtro.de, filtro.ate);
         where.AND = [{ status: { in: [...TERMINAIS] } }];
         where.created_at = { gte, lte };
@@ -1037,7 +1039,8 @@ export class DeliveryService {
   }
 
   async criarEntregador(dto: CriarEntregadorDto, user: JwtPayload) {
-    this.assertOperador(user, 'cadastrar entregador');
+    // varredura 30/11: cadastro de entregador é do síndico (o porteiro só consulta e atende).
+    this.assertGestorEntregadores(user);
     if (!dto.nome?.trim()) throw new BadRequestException('Nome do entregador é obrigatório.');
     await this.tenant.assertCondominio(Number(dto.id_condominio), user);
     // Entregador novo não tem foto gravada: URL do bucket nunca é dele.
@@ -1392,12 +1395,12 @@ export class DeliveryService {
   private idUsuario(user: JwtPayload) { const id = idUsuarioDoToken(user); if (!id) throw new ForbiddenException('Sessão sem usuário válido.'); return id; }
   private assertOperador(user: JwtPayload, contexto: string) { if (!isOperador(user)) throw new ForbiddenException(`Acesso negado: ${contexto} exige operador.`); }
   private assertGestorEntregadores(user: JwtPayload) {
+    // varredura 30/11: só o papel do token decide. O turno do porteiro é texto livre
+    // (alguém cadastrado com turno 'Admin' virava gestor de entregadores).
     const papel = String(user?.typeAccess ?? user?.user?.typeAccess ?? user?.role ?? '')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const turno = String(user?.turno ?? '')
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const papeisGestores = ['sindico', 'admin', 'administrador', 'superadmin', 'crm_admin'];
-    if (!papeisGestores.includes(papel) && !papeisGestores.includes(turno)) {
+    const papeisGestores = ['admin', 'administrador', 'superadmin', 'crm_admin'];
+    if (!isSindicoEstrito(user) && !papeisGestores.includes(papel)) {
       throw new ForbiddenException('Acesso negado: gerir entregadores exige síndico ou administrador.');
     }
   }
