@@ -38,7 +38,7 @@ describe('MobileAuthService.getMeusEventos — entradas pelo interfone e id_visi
       if (where?.face_id?.startsWith === 'interfone:') {
         return [{ id_pessoa: 7, id_condominio: 1, face_id: 'interfone:morador:64', timestamp: new Date(entrada.getTime() - 3000) }];
       }
-      if (where?.tipo_pessoa === 'morador') {
+      if (JSON.stringify(where).includes('"id_morador":{"in"')) {
         return [{ id: 50, id_pessoa: 1, id_condominio: 1, nome_pessoa: 'Eu Morador', evento: 'entrada', tipo_pessoa: 'morador', tipo_dispositivo: 'facial', confianca: 0.9, timestamp: new Date(entrada.getTime() - 120_000) }];
       }
       return [

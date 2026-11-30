@@ -161,7 +161,7 @@ describe('MobileAuthService — getMeusEventos() (Pessoas/Visitas)', () => {
     it('flag ON: o filtro de correlação encontra um evento pelo id de Pessoa e outro pelo id de Visita (merge dos dois espaços)', async () => {
       process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
       const acessosFacialFindMany = jest.fn(async ({ where }: any) => {
-        if (where.tipo_pessoa === 'morador') return [];
+        if (JSON.stringify(where).includes('"id_morador":{"in"')) return [];
         // ramo de visitantes/prestadores — dois eventos, um em cada espaço
         // de id: um com id_pessoa = Pessoa.id (500), outro com
         // id_pessoa = Visita.id (900) do MESMO visitante.
@@ -194,10 +194,10 @@ describe('MobileAuthService — getMeusEventos() (Pessoas/Visitas)', () => {
       // Prova que a query de acessos faciais foi filtrada pela união dos
       // dois espaços de id (900 = Visita.id, 500 = Pessoa.id).
       const chamadaVisEv = prisma.acessos_Facial.findMany.mock.calls.find(
-        ([args]: any) => args.where.tipo_pessoa?.in?.includes('visitante'),
+        ([args]: any) => args.where.OR?.some((c: any) => c.tipo_pessoa?.in?.includes('visitante')),
       );
       expect(chamadaVisEv).toBeDefined();
-      const idsFiltrados = chamadaVisEv[0].where.id_pessoa.in;
+      const idsFiltrados = chamadaVisEv[0].where.OR.find((c: any) => c.id_pessoa).id_pessoa.in;
       expect(idsFiltrados).toEqual(expect.arrayContaining([900, 500]));
 
       // Prova que os dois eventos (um em cada espaço) aparecem no feed.
