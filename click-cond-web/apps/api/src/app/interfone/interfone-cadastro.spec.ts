@@ -9,8 +9,11 @@ import {
   InterfoneCadastroService,
   CATEGORIA_PORTARIA_VIRTUAL,
   CATEGORIA_PORTARIA_INTERFONE,
+  CATEGORIA_MORADOR_INTERFONE,
   declarantePortaria,
+  declaranteMorador,
   type EntradaCadastroPortaria,
+  type EntradaCadastroMorador,
 } from './interfone-cadastro.service';
 import { criarBancoFalso } from './banco-falso.spec';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
@@ -1621,5 +1624,148 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     await m.esperar();
     expect(m.tabelas['pessoas']).toHaveLength(1);
     expect(m.tabelas['visitas'][0]).toMatchObject({ id_pessoa: 50, user: 7, categorias: CATEGORIA_PORTARIA_VIRTUAL });
+  });
+});
+
+describe('cadastrarPeloMorador (o morador que atendeu no app cadastra o visitante ouvido pela IA, 30/11)', () => {
+  const CPF = '52998224725';
+
+  /** facial_unidade (A·106) atendida pelo morador 7 no app, com a foto aprovada (ou outra). */
+  async function chamadaDoMorador(m: M, foto: string | null = FOTO_INTERFONE) {
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: 1,
+        tipo: 'facial_unidade',
+        estado: 'atendida',
+        id_facial: 12,
+        id_apartamento: 100,
+        atendida_por_tipo: 'morador',
+        atendida_por_id: 7,
+        atendida_por_nome: 'Joaquim Pereira',
+        foto,
+        created_at: new Date(AGORA - 60_000),
+      },
+    });
+    return c.id as number;
+  }
+
+  function entrada(idChamada: number, o: Partial<EntradaCadastroMorador> = {}): EntradaCadastroMorador {
+    return {
+      idChamada,
+      idCondominio: 1,
+      idApartamento: 100,
+      nome: 'érica vilela',
+      cpf: CPF,
+      consentimentoRosto: true,
+      morador: { uid: 7, nome: 'Joaquim Pereira' },
+      assistido: { nome: true, cpf: true },
+      ...o,
+    };
+  }
+
+  it('Pessoa nova (nome próprio + CPF ouvido), Visita até 23:59 com user = morador, categoria "Interfone (morador)", PIN', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoMorador(m);
+    const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+    const pessoa = m.tabelas['pessoas'][0];
+    const visita = m.tabelas['visitas'][0];
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(pessoa).toMatchObject({ nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE });
+    expect(CATEGORIA_MORADOR_INTERFONE).toBe('Interfone (morador)');
+    expect(visita).toMatchObject({
+      id_pessoa: pessoa.id,
+      id_apartamento: 100,
+      user: 7,
+      is_visitante: 1,
+      is_prestador: 0,
+      liberado: 1,
+      data_hora_termino: FIM_DO_DIA,
+      categorias: 'Interfone (morador)',
+      codigo_acesso: expect.stringMatching(/^\d{6}$/),
+    });
+    expect(r).toEqual({ ok: true, idVisita: visita.id, idPessoa: pessoa.id, nomePessoa: 'Érica Vilela', tipoPessoa: 'visitante', pin: visita.codigo_acesso });
+  });
+
+  it('consentimento declarado pelo morador; rosto ao facial só com consentimento E foto aprovada', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoMorador(m);
+    const r: any = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+    expect(declaranteMorador('Joaquim Pereira')).toBe('Morador Joaquim Pereira (o visitante, de viva voz)');
+    expect(m.tabelas['consentimentos_Terceiros']).toEqual([
+      expect.objectContaining({ id_pessoa: r.idPessoa, declarado_por_nome: 'Morador Joaquim Pereira (o visitante, de viva voz)' }),
+    ]);
+    expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(r.idPessoa);
+
+    const sem = montar();
+    const outra = await chamadaDoMorador(sem);
+    await sem.cadastro.cadastrarPeloMorador(entrada(outra, { consentimentoRosto: false }));
+    expect(sem.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+    expect(sem.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+    expect(sem.tabelas['pessoas'][0].foto_pessoa).toBeNull();
+  });
+
+  it('sem CPF (o morador não usou o ouvido): Pessoa nova sem documento', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoMorador(m);
+    await m.cadastro.cadastrarPeloMorador(entrada(idChamada, { cpf: null, assistido: { nome: true, cpf: false } }));
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Érica Vilela', doc_identificacao: null });
+  });
+
+  it('Pessoa reaproveitada com foto: a foto antiga fica (o morador nunca troca foto)', async () => {
+    const ANTIGA = 'https://arquivos.exemplo/visitantes/antiga.jpg';
+    const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: ANTIGA }] });
+    const idChamada = await chamadaDoMorador(m);
+    const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+    expect(r).toMatchObject({ ok: true, idPessoa: 50 });
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+    expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+  });
+
+  it('bloqueado: nada criado, auditoria INTERFONE_CADASTRO_RECUSADO com autor morador', async () => {
+    const m = montar({ pessoas: [{ id: 90, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: null, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 1 }] });
+    const idChamada = await chamadaDoMorador(m);
+    await expect(m.cadastro.cadastrarPeloMorador(entrada(idChamada))).resolves.toEqual({ ok: false, motivo: 'pessoa_bloqueada' });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_CADASTRO_RECUSADO',
+        autor_tipo: 'user',
+        autor_id: 7,
+        usuario_nome: 'Joaquim Pereira',
+        detalhes: { origem: 'morador_interfone', id_chamada: idChamada, motivo: 'pessoa_bloqueada' },
+      }),
+    );
+    expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
+  });
+
+  it('auditoria: autor morador (user), assistido_pela_ia, sem CPF', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoMorador(m);
+    const r: any = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'CREATE',
+        modulo: 'visitantes',
+        autor_tipo: 'user',
+        autor_id: 7,
+        usuario_nome: 'Joaquim Pereira',
+        entidade_id: r.idVisita,
+        descricao: 'Visitante "Érica Vilela" cadastrado pelo morador (interfone) para Bloco A · Apto 106 até 23:59 por Joaquim Pereira',
+        detalhes: expect.objectContaining({
+          origem: 'morador_interfone',
+          id_chamada: idChamada,
+          assistido_pela_ia: true,
+          campos_sugeridos: ['nome', 'cpf'],
+        }),
+      }),
+    );
+    expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
+  });
+
+  it('nome vazio: 400 nome_obrigatorio, nada criado', async () => {
+    const m = montar();
+    const idChamada = await chamadaDoMorador(m);
+    await expect(m.cadastro.cadastrarPeloMorador(entrada(idChamada, { nome: '   ' }))).rejects.toMatchObject({ status: 400, message: 'nome_obrigatorio' });
+    expect(m.tabelas['visitas']).toHaveLength(0);
   });
 });

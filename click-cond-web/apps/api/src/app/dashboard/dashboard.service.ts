@@ -690,7 +690,8 @@ export class DashboardService {
         new Set(
           ultAcessosFacial
             .map((a) => origemDoAcesso((a as any).face_id))
-            .flatMap((o) => (o?.tipo === 'portaria_interfone' ? [o.idChamada] : [])),
+            // E pelo cadastro do morador no app (`interfone:morador:<idChamada>`): o morador que atendeu.
+            .flatMap((o) => (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone' ? [o.idChamada] : [])),
         ),
       );
       type ChamadaPortaria = { id: number; atendida_por_nome: string | null; porta_aberta_por_nome: string | null };
@@ -791,6 +792,9 @@ export class DashboardService {
         // Cadastro e abertura pelo porteiro: "Liberado por" o porteiro, só quando o portão abriu.
         const porteiro =
           origem?.tipo === 'portaria_interfone' && !naoAbriu(a.evento) ? porteiroDaChamada.get(origem.idChamada) ?? null : null;
+        // Cadastro e abertura pelo morador no app: "Liberado por" o morador, só quando o portão abriu.
+        const moradorDaChamada =
+          origem?.tipo === 'morador_interfone' && !naoAbriu(a.evento) ? porteiroDaChamada.get(origem.idChamada) ?? null : null;
         const abriu = a.evento === 'acionado_auto' || a.evento === 'acionado_manual';
 
         let foto: string | undefined;
@@ -860,6 +864,8 @@ export class DashboardService {
                   ? a.tipo_pessoa === 'entregador'
                     ? `${a.nome_pessoa} — entrega liberada · pela portaria${porteiro ? ` (${porteiro})` : ''}`
                     : `${a.nome_pessoa} entrou — liberado pela portaria${porteiro ? ` (${porteiro})` : ''}`
+                : origem?.tipo === 'morador_interfone' && a.evento === 'acionado_auto'
+                  ? `${a.nome_pessoa} entrou — liberado pelo morador${moradorDaChamada ? ` (${moradorDaChamada})` : ''}`
                 : origem?.tipo === 'interfone' && a.evento === 'acionado_auto'
                   ? `${a.nome_pessoa} — portão aberto pelo interfone`
                   : `${a.nome_pessoa} ${acao} pelo ${dispLabel}${confiancaPct}`,
@@ -877,7 +883,7 @@ export class DashboardService {
             status: statusDoEvento(a.evento, dispLabel, origem, a.tipo_pessoa),
             dataEntrada: a.evento === 'entrada' || abriu ? a.timestamp.toISOString() : undefined,
             dataSaida: a.evento === 'saida' ? a.timestamp.toISOString() : undefined,
-            autorizadoPor: autorDoPedido ?? porteiro ?? terminalNome,
+            autorizadoPor: autorDoPedido ?? porteiro ?? (moradorDaChamada ? `${moradorDaChamada} (morador)` : null) ?? terminalNome,
             descricao: a.confianca != null
               ? `Reconhecido com ${Math.round(a.confianca * 100)}% de confiança`
               : undefined,
@@ -886,7 +892,7 @@ export class DashboardService {
             metodoLabel: dispMetodoLabel,
             // Subtítulo do card: "Reconhecido pelo terminal facial" / "Lido pelo leitor de tag RFID" /
             // "Liberado pela portaria virtual · o morador autorizou" etc.
-            reconhecimentoLabel: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, pedido, porteiro),
+            reconhecimentoLabel: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, pedido, porteiro ?? moradorDaChamada),
             tipoDispositivo: a.tipo_dispositivo || 'facial',
             confianca: a.confianca ?? undefined,
             terminalNome,

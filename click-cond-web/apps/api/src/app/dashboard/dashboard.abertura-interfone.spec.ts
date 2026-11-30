@@ -210,4 +210,34 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
     expect(card.detalhes.status).toBe('Entrega liberada');
     expect(card.descricao).toBe('João iFood — entrega liberada · pela portaria (Carlos)');
   });
+
+  it('30/11: cadastro e abertura pelo morador no app (interfone:morador:<id>) → "Entrada liberada", "Liberado pelo morador <nome>"', async () => {
+    const { svc, prisma } = build(
+      [evento({ face_id: 'interfone:morador:70', nome_pessoa: 'Érica Vilela', id_pessoa: 2000003 })],
+      {
+        chamadas: [{ id: 70, id_condominio: 1, atendida_por_nome: 'Joaquim Pereira', porta_aberta_por_nome: 'Joaquim Pereira' }],
+        pessoas: [{ id: 2000003, foto_pessoa: null, doc_identificacao: null, tipo_pessoa: 'visitante' }],
+      },
+    );
+    const card = (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
+    expect(card.direcao).toBe('entrada');
+    expect(card.descricao).toBe('Érica Vilela entrou — liberado pelo morador (Joaquim Pereira)');
+    expect(card.detalhes).toMatchObject({
+      nome: 'Érica Vilela',
+      status: 'Entrada liberada',
+      reconhecimentoLabel: 'Liberado pelo morador Joaquim Pereira',
+      autorizadoPor: 'Joaquim Pereira (morador)',
+      dataEntrada: QUANDO.toISOString(),
+    });
+    expect(prisma.interfone_Chamadas.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { id: { in: [70] }, id_condominio: 1 } }));
+  });
+
+  it('pelo morador sem a chamada (outro condomínio/apagada): "Liberado pelo morador", "Liberado por" = o terminal', async () => {
+    const { svc } = build([evento({ face_id: 'interfone:morador:70', nome_pessoa: 'Érica' })], { chamadas: [] });
+    const card = (await svc.summary(1)).ultimosEventos.find((e) => e.tipo === 'Acesso Facial')!;
+    expect(card.detalhes.status).toBe('Entrada liberada');
+    expect(card.detalhes.reconhecimentoLabel).toBe('Liberado pelo morador');
+    expect(card.detalhes.autorizadoPor).toBe('facial principal');
+    expect(card.descricao).toBe('Érica entrou — liberado pelo morador');
+  });
 });

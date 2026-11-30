@@ -51,6 +51,42 @@ export interface EntradaCadastroPortaria {
   confirmouMesmaPessoa?: boolean;
 }
 
+/** Marca da visita cadastrada pelo morador que atendeu a chamada do interfone no app (Visitas.categorias). */
+export const CATEGORIA_MORADOR_INTERFONE = 'Interfone (morador)';
+/** Quem declara o consentimento biométrico do cadastro pelo morador: o visitante, de viva voz, ao morador. */
+export const declaranteMorador = (nomeMorador: string) => `Morador ${nomeMorador} (o visitante, de viva voz)`;
+
+/**
+ * Cadastro do visitante pelo morador que atendeu a chamada do facial no app (30/11): nome conferido
+ * por ele e CPF ouvido pela IA (só a API o conhece). Sempre visita; a foto é a aprovada da chamada.
+ */
+export interface EntradaCadastroMorador {
+  idChamada: number;
+  idCondominio: number;
+  idApartamento: number;
+  nome: string;
+  cpf: string | null;
+  consentimentoRosto: boolean;
+  /** Users.id e nome do morador que atendeu. */
+  morador: { uid: number; nome: string };
+  /** Campos que vieram da sugestão da IA (escuta). */
+  assistido: { nome: boolean; cpf: boolean };
+}
+
+/** Quem cadastra durante a chamada: muda autor, categoria, morador da visita, declarante e textos. */
+interface PerfilCadastroChamada {
+  autorTipo: 'funcionario_portaria' | 'user';
+  autor: { uid: number; nome: string };
+  /** Visitas.user: null pelo porteiro; o morador que atendeu. */
+  user: number | null;
+  categoria: string;
+  declarante: string;
+  /** `detalhes.origem` da auditoria. */
+  origem: 'portaria_interfone' | 'morador_interfone';
+  /** "pela portaria (interfone)" / "pelo morador (interfone)". */
+  pelo: string;
+}
+
 export type ResultadoCadastroPortaria =
   | { ok: true; idVisita: number; idPessoa: number; nomePessoa: string; tipoPessoa: 'visitante' | 'prestador'; pin: string | null }
   | { ok: false; motivo: 'pessoa_bloqueada' };
@@ -160,6 +196,42 @@ export class InterfoneCadastroService {
    * conferir o bloqueio (nada é criado). O CPF nunca vai a log nem à auditoria.
    */
   async cadastrarPelaPortaria(e: EntradaCadastroPortaria): Promise<ResultadoCadastroPortaria> {
+    return this.cadastrarNaChamada(e, {
+      autorTipo: 'funcionario_portaria',
+      autor: e.porteiro,
+      user: null,
+      categoria: CATEGORIA_PORTARIA_INTERFONE,
+      declarante: declarantePortaria(e.porteiro.nome),
+      origem: 'portaria_interfone',
+      pelo: 'pela portaria (interfone)',
+    });
+  }
+
+  /**
+   * O morador que atendeu no app o facial da sua unidade cadastra o visitante que a IA ouviu (30/11).
+   * As mesmas regras do cadastro pelo porteiro (bloqueio antes de tudo, identidade por documento +
+   * nome, visita vigente reaproveitada), com estas diferenças: a Visita nasce com `user` = o morador e
+   * a categoria "Interfone (morador)"; quem declara o consentimento é o morador, pelo visitante; a
+   * foto de uma Pessoa reaproveitada nunca é trocada (só a Pessoa nova nasce com a foto aprovada da
+   * chamada). Autor da auditoria: o morador. O CPF nunca vai a log nem à auditoria.
+   */
+  async cadastrarPeloMorador(e: EntradaCadastroMorador): Promise<ResultadoCadastroPortaria> {
+    return this.cadastrarNaChamada(
+      { ...e, tipo: 'visita', porteiro: e.morador, fotoNova: false, confirmouMesmaPessoa: false },
+      {
+        autorTipo: 'user',
+        autor: e.morador,
+        user: e.morador.uid,
+        categoria: CATEGORIA_MORADOR_INTERFONE,
+        declarante: declaranteMorador(e.morador.nome),
+        origem: 'morador_interfone',
+        pelo: 'pelo morador (interfone)',
+      },
+    );
+  }
+
+  /** O comum do cadastro durante a chamada (porteiro ou morador que atendeu). */
+  private async cadastrarNaChamada(e: EntradaCadastroPortaria, perfil: PerfilCadastroChamada): Promise<ResultadoCadastroPortaria> {
     if (!pessoasMigrationEnabled(this.prisma)) throw new ServiceUnavailableException('cadastro_indisponivel');
     const nome = nomeProprio(e.nome);
     if (!nome) throw new BadRequestException('nome_obrigatorio');
@@ -172,22 +244,22 @@ export class InterfoneCadastroService {
     try {
       bloqueio = await this.semelhancaComBloqueado(e.idCondominio, nome, e.cpf);
     } catch (err: any) {
-      this.logger.warn(`Interfone: bloqueio da ${rotulo} não conferido — cadastro pelo porteiro recusado: ${err?.message ?? err}`);
+      this.logger.warn(`Interfone: bloqueio da ${rotulo} não conferido — cadastro ${perfil.pelo} recusado: ${err?.message ?? err}`);
       throw new ServiceUnavailableException('bloqueio_indisponivel');
     }
     if (bloqueio) {
-      this.logger.warn(`Interfone: ${rotulo} sem cadastro pelo porteiro — ${bloqueio.semelhanca} a uma pessoa bloqueada (${bloqueio.por}).`);
+      this.logger.warn(`Interfone: ${rotulo} sem cadastro ${perfil.pelo} — ${bloqueio.semelhanca} a uma pessoa bloqueada (${bloqueio.por}).`);
       const apto = await this.prisma.apartamentos.findFirst({ where: { id: e.idApartamento, id_condominio: e.idCondominio }, select: { apto: true, bloco: true } });
       await this.auditoria?.registrar({
         id_condominio: e.idCondominio,
-        usuario_nome: e.porteiro.nome,
-        autor_id: e.porteiro.uid,
-        autor_tipo: 'funcionario_portaria',
+        usuario_nome: perfil.autor.nome,
+        autor_id: perfil.autor.uid,
+        autor_tipo: perfil.autorTipo,
         acao: 'INTERFONE_CADASTRO_RECUSADO',
         modulo: 'visitantes',
         entidade_id: e.idChamada,
-        descricao: `Cadastro pela portaria (interfone) recusado: "${nome}" ${bloqueio.semelhanca === 'exato' ? 'está' : 'pode estar'} bloqueado no condomínio (${apto ? rotuloAptoBloco(apto.apto, apto.bloco) : 'unidade'}).`,
-        detalhes: { origem: 'portaria_interfone', id_chamada: e.idChamada, motivo: 'pessoa_bloqueada' },
+        descricao: `Cadastro ${perfil.pelo} recusado: "${nome}" ${bloqueio.semelhanca === 'exato' ? 'está' : 'pode estar'} bloqueado no condomínio (${apto ? rotuloAptoBloco(apto.apto, apto.bloco) : 'unidade'}).`,
+        detalhes: { origem: perfil.origem, id_chamada: e.idChamada, motivo: 'pessoa_bloqueada' },
       });
       return { ok: false, motivo: 'pessoa_bloqueada' };
     }
@@ -224,7 +296,7 @@ export class InterfoneCadastroService {
     const detalhesFoto = { foto_substituida: fotoSubstituida, confirmou_mesma_pessoa: confirmou, ...(fotoAntiga ? { foto_antiga: fotoAntiga } : {}) };
     // Rosto da reaproveitada: com o consentimento, a foto desta chamada ou a que ela já tem.
     const rostoNaReaproveitada = consentiu && nomeCompletoBate && !!pessoa?.foto_pessoa;
-    const declarante = declarantePortaria(e.porteiro.nome);
+    const declarante = perfil.declarante;
     const ctxConsentimento = { id: e.idChamada, id_condominio: e.idCondominio };
 
     // 4. Visita aberta e vigente agora da Pessoa na unidade: é ela (nada novo).
@@ -238,18 +310,18 @@ export class InterfoneCadastroService {
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
       if (vigente) {
         if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
-        this.logger.log(`Interfone: ${rotulo} — porteiro reaproveitou a visita aberta ${vigente.id}.`);
+        this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita aberta ${vigente.id}.`);
         if (fotoSubstituida) {
           await this.auditoria?.registrar({
             id_condominio: e.idCondominio,
-            usuario_nome: e.porteiro.nome,
-            autor_id: e.porteiro.uid,
-            autor_tipo: 'funcionario_portaria',
+            usuario_nome: perfil.autor.nome,
+            autor_id: perfil.autor.uid,
+            autor_tipo: perfil.autorTipo,
             acao: 'UPDATE',
             modulo: 'visitantes',
             entidade_id: pessoa.id,
-            descricao: `Foto de "${pessoa.nome}" substituída pela portaria (interfone) por ${e.porteiro.nome}`,
-            detalhes: { origem: 'portaria_interfone', id_chamada: e.idChamada, id_visita: vigente.id, ...detalhesFoto },
+            descricao: `Foto de "${pessoa.nome}" substituída ${perfil.pelo} por ${perfil.autor.nome}`,
+            detalhes: { origem: perfil.origem, id_chamada: e.idChamada, id_visita: vigente.id, ...detalhesFoto },
           });
         }
         return {
@@ -276,7 +348,7 @@ export class InterfoneCadastroService {
       {
         id_condominio: e.idCondominio,
         id_apartamento: e.idApartamento,
-        user: null,
+        user: perfil.user,
         pessoa: { id_pessoa: pessoa.id, nome: pessoa.nome },
         is_visitante: servico ? 0 : 1,
         is_prestador: servico ? 1 : 0,
@@ -285,12 +357,12 @@ export class InterfoneCadastroService {
         codigo_acesso: await gerarPinUnicoVisita(this.prisma),
         liberado: 1,
         dias_semana: diaSemanaBrt(agora),
-        categorias: CATEGORIA_PORTARIA_INTERFONE,
+        categorias: perfil.categoria,
       } as any,
     );
     const pessoaVisita = visita.pessoa ?? pessoa;
 
-    // 7. Consentimento (declarado pelo porteiro) antes do sync.
+    // 7. Consentimento (declarado pelo porteiro ou pelo morador) antes do sync.
     if (rostoNaVisita && pessoaVisita?.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo);
 
     // 8. Auditoria (nunca o CPF).
@@ -298,15 +370,15 @@ export class InterfoneCadastroService {
     const camposSugeridos = [...(e.assistido?.nome ? ['nome'] : []), ...(e.assistido?.cpf ? ['cpf'] : [])];
     await this.auditoria?.registrar({
       id_condominio: e.idCondominio,
-      usuario_nome: e.porteiro.nome,
-      autor_id: e.porteiro.uid,
-      autor_tipo: 'funcionario_portaria',
+      usuario_nome: perfil.autor.nome,
+      autor_id: perfil.autor.uid,
+      autor_tipo: perfil.autorTipo,
       acao: 'CREATE',
       modulo: 'visitantes',
       entidade_id: visita.id,
-      descricao: `${servico ? 'Prestador' : 'Visitante'} "${pessoaVisita.nome ?? nome}" cadastrado pela portaria (interfone) para ${unidade} até 23:59 por ${e.porteiro.nome}`,
+      descricao: `${servico ? 'Prestador' : 'Visitante'} "${pessoaVisita.nome ?? nome}" cadastrado ${perfil.pelo} para ${unidade} até 23:59 por ${perfil.autor.nome}`,
       detalhes: {
-        origem: 'portaria_interfone',
+        origem: perfil.origem,
         id_chamada: e.idChamada,
         id_pessoa: visita.id_pessoa,
         consentimento_rosto: rostoNaVisita,

@@ -1,4 +1,4 @@
-import { marcaPedidoInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
+import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
 import { autorizadoPorDoPedido, reconhecimentoDoEvento, statusDoEvento } from './evento-facial.util';
 
 /**
@@ -115,5 +115,27 @@ describe('abertura pelo cadastro do porteiro (interfone:portaria:<idChamada>)', 
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null, 'João Junior')).toBe('Liberado pela portaria — João Junior');
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null)).toBe('Liberado pela portaria');
     expect(reconhecimentoDoEvento('falha_acionamento', 'facial', o, null, 'João Junior')).toBe('Falha ao abrir pela portaria');
+  });
+});
+
+/** 30/11: o morador que atendeu no app cadastrou o visitante ouvido pela IA e abriu. */
+describe('abertura pelo cadastro do morador no app (interfone:morador:<idChamada>)', () => {
+  const o = { tipo: 'morador_interfone' as const, idChamada: 70 };
+
+  it('origemDoAcesso reconhece a marca; marca malformada cai no interfone', () => {
+    expect(marcaMoradorInterfone(70)).toBe('interfone:morador:70');
+    expect(origemDoAcesso('interfone:morador:70')).toEqual(o);
+    expect(origemDoAcesso('interfone:morador:x')).toEqual({ tipo: 'interfone' });
+  });
+
+  it('status "Entrada liberada"; falha "Falha ao abrir o portão"', () => {
+    expect(statusDoEvento('acionado_auto', 'terminal facial', o, 'visitante')).toBe('Entrada liberada');
+    expect(statusDoEvento('falha_acionamento', 'terminal facial', o, 'visitante')).toBe('Falha ao abrir o portão');
+  });
+
+  it('subtítulo: "Liberado pelo morador <nome>"; sem nome, só o morador; falha nunca diz liberado', () => {
+    expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null, 'Joaquim Pereira')).toBe('Liberado pelo morador Joaquim Pereira');
+    expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, null)).toBe('Liberado pelo morador');
+    expect(reconhecimentoDoEvento('falha_acionamento', 'facial', o, null, 'Joaquim')).toBe('Falha ao abrir pelo morador');
   });
 });
