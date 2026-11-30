@@ -51,11 +51,14 @@ for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_VIGIA \
             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS \
             VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO; do
   erro_ssm="$(mktemp)"
-  valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome" \
-    --with-decryption --query Parameter.Value --output text 2>"$erro_ssm" || true)"
-  # Ausente (ParameterNotFound) = padrão do config.js. Qualquer outro erro (permissão, throttling,
-  # rede) falha o deploy: seguir vazio desligaria a IA/escuta em silêncio.
-  if [ -s "$erro_ssm" ] && ! grep -q ParameterNotFound "$erro_ssm"; then
+  if valor="$("$AWS_BIN" ssm get-parameter --region "$REGIAO" --name "/prestare/voz/$nome" \
+    --with-decryption --query Parameter.Value --output text 2>"$erro_ssm")"; then
+    codigo_ssm=0
+  else
+    codigo_ssm=$?
+  fi
+  # Só o código de saída decide: aviso no stderr com saída 0 (ex.: deprecação) não é falha.
+  if [ "$codigo_ssm" -ne 0 ] && ! grep -q ParameterNotFound "$erro_ssm"; then
     detalhe="$(tr '\n' ' ' < "$erro_ssm" | cut -c1-200)"
     rm -f "$erro_ssm"
     falhar "/prestare/voz/$nome não lido do SSM ($detalhe)"
@@ -147,7 +150,7 @@ chmod 640 /etc/asterisk/pjsip_prestare.conf
 for arq in /etc/asterisk/keys/voz.crt /etc/asterisk/keys/voz.key /etc/prestare-voz/tls/fullchain.pem /etc/prestare-voz/tls/privkey.pem; do
   [ -s "$arq" ] || falhar "certificado ausente: $arq (rodar o certbot e o hook de renovação)"
 done
-for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel; do
+for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel aviso-registro; do
   ls /usr/share/asterisk/sounds/prestare/"$som".* >/dev/null 2>&1 \
     || log "AVISO: som prestare/$som ausente (ver deploy/gerar-sons.sh)"
 done
