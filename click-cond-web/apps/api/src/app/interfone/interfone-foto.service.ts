@@ -2,7 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { executarComLock } from '../common/lock-distribuido';
-import { marcaMoradorInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
+import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone, origemDoAcesso } from '../common/origem-acesso.util';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { temCapacidade } from '../facial/fabricantes';
 import type { CapturadorFotoInterfone } from './interfone.service';
@@ -381,9 +381,11 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   }
 
   /**
-   * Foto de chamada SEM visita vinculada com mais de `horas` (R-lgpd): ninguém foi cadastrado nem
-   * entrou por ela, então não há ficha que a use. "Com visita" = um pedido da chamada com
-   * `id_visita`, ou a abertura `interfone:portaria|morador:<id>` com a Pessoa gravada no evento.
+   * Foto de chamada que NÃO abriu o portão e não tem visita vinculada, com mais de `horas` (R-lgpd,
+   * ruling revisto 30/11): ninguém entrou por ela. Fica a foto (retenção normal) da chamada que
+   * abriu — `porta_aberta_em`, ou um evento `interfone:portaria|morador:<id>` / `interfone:pedido:<id
+   * do pedido dela>` (entregador e morador inclusive, com ou sem Pessoa) — e da que tem um pedido
+   * com `id_visita`: o dono quer ver a foto no evento depois.
    * Apaga a da chamada e as dos pedidos dela (sem visita). Devolve as fotos de chamada apagadas.
    */
   async tickFotosSemVisita(horas = FOTO_SEM_VISITA_RETENCAO_HORAS): Promise<number> {
@@ -393,7 +395,8 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     let apagadas = 0;
     for (;;) {
       const lote = await this.prisma.interfone_Chamadas.findMany({
-        where: { id: { gt: cursor }, created_at: { lt: limite }, foto: { not: null } },
+        // A chamada que abriu o portão direto (porteiro/central) tem porta_aberta_em: fica.
+        where: { id: { gt: cursor }, created_at: { lt: limite }, foto: { not: null }, porta_aberta_em: null },
         select: { id: true, foto: true },
         orderBy: { id: 'asc' },
         take: LOTE_FOTOS,
@@ -401,23 +404,29 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       if (!lote.length) break;
       cursor = lote[lote.length - 1].id;
       const ids = lote.map((c) => c.id);
-      const [comPedido, aberturas] = await Promise.all([
-        this.prisma.interfone_Pedidos.findMany({
-          where: { id_chamada: { in: ids }, id_visita: { not: null } },
-          select: { id_chamada: true },
-        }),
-        this.prisma.acessos_Facial.findMany({
-          where: {
-            face_id: { in: ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]) },
-            id_pessoa: { not: null },
+      const pedidos = await this.prisma.interfone_Pedidos.findMany({
+        where: { id_chamada: { in: ids } },
+        select: { id: true, id_chamada: true, id_visita: true },
+      });
+      const chamadaDoPedido = new Map<number, number>(pedidos.map((p: any) => [Number(p.id), Number(p.id_chamada)]));
+      // Abertura gravada para a chamada (portaria/morador) ou para um pedido dela (entregador,
+      // portaria virtual) — com ou sem Pessoa: a foto é a do evento.
+      const aberturas = await this.prisma.acessos_Facial.findMany({
+        where: {
+          face_id: {
+            in: [
+              ...ids.flatMap((id) => [marcaPortariaInterfone(id), marcaMoradorInterfone(id)]),
+              ...pedidos.map((p: any) => marcaPedidoInterfone(Number(p.id))),
+            ],
           },
-          select: { face_id: true },
-        }),
-      ]);
-      const vinculadas = new Set<number>(comPedido.map((p: any) => Number(p.id_chamada)));
+        },
+        select: { face_id: true },
+      });
+      const vinculadas = new Set<number>(pedidos.filter((p: any) => p.id_visita != null).map((p: any) => Number(p.id_chamada)));
       for (const a of aberturas as any[]) {
         const o = origemDoAcesso(a.face_id);
         if (o?.tipo === 'portaria_interfone' || o?.tipo === 'morador_interfone') vinculadas.add(o.idChamada);
+        if (o?.tipo === 'pedido_interfone' && chamadaDoPedido.has(o.idPedido)) vinculadas.add(chamadaDoPedido.get(o.idPedido)!);
       }
       for (const c of lote) {
         if (vinculadas.has(c.id)) continue;

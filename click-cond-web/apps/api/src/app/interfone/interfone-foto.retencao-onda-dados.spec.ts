@@ -75,6 +75,36 @@ describe('InterfoneFotoService.tickFotosSemVisita (24 h)', () => {
   });
 });
 
+/**
+ * Ruling revisto (30/11): só perde a foto em 24 h a chamada que NÃO abriu o portão. A que abriu
+ * (abertura direta, entregador, morador, portaria, pedido) mantém a foto pela retenção normal — o
+ * dono quer vê-la no evento depois.
+ */
+describe('InterfoneFotoService.tickFotosSemVisita — chamada que abriu o portão mantém a foto', () => {
+  it('abertura direta (porta_aberta_em), entregador pelo pedido e morador sem Pessoa: mantêm; sem abertura e sem visita: perde', async () => {
+    const m = montar({
+      interfone_Chamadas: [
+        chamada(1, 30 * HORA, 'https://b/interfone/direta.jpg', { porta_aberta_em: new Date(AGORA - 30 * HORA) }),
+        chamada(2, 30 * HORA, 'https://b/interfone/entrega.jpg'),
+        chamada(3, 30 * HORA, 'https://b/interfone/morador-sem-pessoa.jpg'),
+        chamada(4, 30 * HORA, 'https://b/interfone/nada.jpg'),
+      ],
+      interfone_Pedidos: [pedido(30, 2, 30 * HORA, null, { tipo: 'entrega' })],
+      acessos_Facial: [
+        { id: 1, id_condominio: 1, face_id: 'interfone:pedido:30', id_pessoa: null, evento: 'acionado_auto', timestamp: new Date(AGORA - 30 * HORA) },
+        { id: 2, id_condominio: 1, face_id: 'interfone:morador:3', id_pessoa: null, evento: 'acionado_auto', timestamp: new Date(AGORA - 30 * HORA) },
+      ],
+    });
+    await expect(m.svc.tickFotosSemVisita()).resolves.toBe(1);
+    expect(m.tabelas['interfone_Chamadas'].map((c: any) => c.foto)).toEqual([
+      'https://b/interfone/direta.jpg',
+      'https://b/interfone/entrega.jpg',
+      'https://b/interfone/morador-sem-pessoa.jpg',
+      null,
+    ]);
+  });
+});
+
 describe('InterfoneFotoService.tickTranscricao (30 dias)', () => {
   it('apaga só a transcrição com mais de 30 dias; resumo e métricas ficam para os 90', async () => {
     const m = montar({
