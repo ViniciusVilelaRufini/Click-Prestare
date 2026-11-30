@@ -19,7 +19,8 @@ import { InterfoneService, moradorChamadoPelaIa, unidadeDaChamada, visaoDoApp } 
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { DadosEntrada, PapelVoz, assinarTokenVoz, credencialTurn, montarDadosEntrada } from './token-voz';
-import { InterfoneCadastroService } from './interfone-cadastro.service';
+import { InterfoneCadastroService, VALIDADES_CADASTRO, type ValidadeCadastro } from './interfone-cadastro.service';
+import { limparMotivo } from './fala-escutada';
 import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
@@ -178,6 +179,12 @@ export interface CadastroMoradorCorpo {
   consentimento_rosto: boolean;
   /** O CPF mascarado que o app mostrou (revisão M3): o ouvido só vale se ainda é esse. Sem o campo, não confere. */
   cpf_mascarado?: string | null;
+  /** Melhorias 30/11: "Só hoje" (padrão), "Esta semana", "Sempre que vier". */
+  validade?: ValidadeCadastro;
+  /** Melhorias 30/11: `entrega` só abre (ninguém é cadastrado); padrão `visita`. */
+  tipo?: 'visita' | 'entrega';
+  /** Melhorias 30/11: o motivo mostrado ao morador. Sem o campo, o ouvido; null, nenhum. */
+  motivo?: string | null;
 }
 
 export type MotivoCadastroMorador =
@@ -199,7 +206,11 @@ export type RespostaCadastroMorador =
       cpf_descartado?: true;
       /** Consentiu o rosto, mas a foto do rosto não pôde ser tirada: cadastrado sem rosto. */
       rosto?: 'sem_foto';
+      /** Fim da validade da visita (ISO); null só se a visita vigente reaproveitada não tem fim. */
+      validade_ate: string | null;
     }
+  /** Entrega (melhorias 30/11): só abre, sem cadastro. */
+  | { ok: true; aberto: boolean; motivo_abrir?: string }
   | { ok: false; aberto: false; motivo: MotivoCadastroMorador };
 
 /** O que vai ao app na tela da chamada (só o morador que atendeu). Nunca o CPF completo. */
@@ -207,7 +218,15 @@ export interface SugestaoParaApp {
   nome: string | null;
   cpf_mascarado: string | null;
   tem_cpf: boolean;
-  cadastro: { encontrado: false } | { encontrado: true; nome: string; foto_url: string | null; bloqueado: boolean } | null;
+  /** `tem_rosto`: a Pessoa já tem foto e rosto sincronizado/enviado ao facial (o app não oferece a caixa do rosto). */
+  cadastro: { encontrado: false } | { encontrado: true; nome: string; foto_url: string | null; bloqueado: boolean; tem_rosto: boolean } | null;
+  /** Melhorias 30/11: o que o visitante disse que veio fazer (≤ 80, sem dígitos de CPF). */
+  motivo: string | null;
+  tipo: 'visita' | 'entrega';
+  /** Só em entrega (iFood...). */
+  empresa: string | null;
+  /** A foto da chamada que iria ao facial (a aprovada ou o último snapshot), assinada; null sem foto. */
+  foto_rosto_url: string | null;
 }
 
 /** "***.***.**7-25": só os 3 últimos dígitos do CPF; null sem CPF de 11 dígitos. */
@@ -223,6 +242,9 @@ export function contextoAberturaDoMorador(
 ): ContextoAbertura {
   return { ...contextoAberturaDaPortaria(idChamada, p), credencial: marcaMoradorInterfone(idChamada) };
 }
+
+/** A Pessoa achada pelo CPF ouvido (para a tela do morador). */
+type PessoaOuvida = { nome: string; foto: string | null; bloqueado: boolean; temRosto: boolean };
 
 /** Cadastro achado pelo CPF ouvido, lembrado alguns segundos (o app consulta o estado a cada ~3 s). */
 const CADASTRO_LEMBRADO_MS = 15_000;
@@ -307,7 +329,7 @@ export class InterfoneAcoesService {
   /** Cadastro do porteiro em andamento por chamada (memória desta réplica): clique duplo não cria duas Visitas. */
   private readonly cadastrando = new Set<number>();
   /** Cadastro achado pelo CPF ouvido, por chamada (memória desta réplica; o CPF fica só na chave). */
-  private readonly cadastroOuvido = new Map<number, { cpf: string; em: number; p: { nome: string; foto: string | null; bloqueado: boolean } | null }>();
+  private readonly cadastroOuvido = new Map<number, { cpf: string; em: number; p: PessoaOuvida | null }>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -429,6 +451,7 @@ export class InterfoneAcoesService {
     motivo?: MotivoAberturaPedido | null,
     ctx?: ContextoAbertura,
     unidadeDoCadastro?: string,
+    extra?: { motivo?: string | null; detalhes?: Record<string, unknown> },
   ): Promise<{ ok: boolean; motivo?: string }> {
     const motivoCentral = quem.papel === 'central' ? validarMotivoAbertura(motivo) : null;
     // O módulo é reconferido a cada abertura, antes de acionar o portão: desligado
@@ -457,12 +480,18 @@ export class InterfoneAcoesService {
 
     const unidade = unidadeDoCadastro || unidadeDaChamada(c);
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
+    // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
+    const motivoVisita = extra?.motivo ? extra.motivo : null;
     const descricao = ctx
-      ? `Portão "${c.facial.nome}" aberto pelo interfone ${quem.papel === 'morador' ? 'pelo morador' : 'pela portaria'} — ${ctx.nomePessoa} (${unidade || 'sem unidade'})`
+      ? `Portão "${c.facial.nome}" aberto pelo interfone ${quem.papel === 'morador' ? 'pelo morador' : 'pela portaria'} — ${ctx.nomePessoa} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`;
     const aberto = await this.abrirPortaoDaChamada(c, unidade, quem, {
       descricao,
-      detalhes: motivoCentral ? { motivo: motivoCentral } : {},
+      detalhes: {
+        ...(motivoCentral ? { motivo: motivoCentral } : {}),
+        ...(extra?.detalhes ?? {}),
+        ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
+      },
     }, ctx);
     return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
   }
@@ -588,17 +617,23 @@ export class InterfoneAcoesService {
     await this.assertModulo(c.id_condominio);
     if (c.estado !== 'atendida') return falha('chamada_nao_atendida');
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== quem.uid) return falha('atendida_por_outro');
-    if (c.tipo !== 'facial_unidade' || c.ia_iniciada_em || !iaAtende(c) || !temPortao(c) || !this.cadastro || !c.id_apartamento) {
+    const entrega = corpo.tipo === 'entrega';
+    if (c.tipo !== 'facial_unidade' || c.ia_iniciada_em || !iaAtende(c) || !temPortao(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
       return falha('cadastro_indisponivel');
     }
     const nome = nomeProprio(typeof corpo.nome === 'string' ? corpo.nome : '');
-    if (!nome) return falha('nome_obrigatorio');
+    if (!entrega && !nome) return falha('nome_obrigatorio');
 
     // Síncrono entre o has e o add (a mesma trava do cadastro do porteiro, por chamada).
     if (this.cadastrando.has(c.id)) return falha('cadastro_em_andamento');
     this.cadastrando.add(c.id);
     try {
       const ouvido = this.escuta?.escutaDoMorador(c.id, quem.uid) ?? null;
+      // Melhorias 30/11: o motivo que o app mostrou (sem o campo, o ouvido; null, nenhum), sem CPF.
+      const motivo = corpo.motivo === undefined ? (ouvido?.motivo ?? null) : limparMotivo(corpo.motivo);
+      if (entrega) return await this.abrirEntregaDoMorador(c, quem, ouvido?.empresa ?? null, motivo);
+      const cadastro = this.cadastro;
+      if (!cadastro) return falha('cadastro_indisponivel');
       // Revisões M3/M6: o CPF ouvido só entra se ainda existe e é o que o app mostrou ao morador.
       const pediuCpf = corpo.usar_cpf_ouvido === true;
       const conferido = typeof corpo.cpf_mascarado !== 'string' || mascararCpf(ouvido?.cpf) === corpo.cpf_mascarado;
@@ -617,9 +652,10 @@ export class InterfoneAcoesService {
         }
       }
       const extras = { ...(cpfDescartado ? { cpf_descartado: true as const } : {}), ...(semFoto ? { rosto: 'sem_foto' as const } : {}) };
+      const validade: ValidadeCadastro = VALIDADES_CADASTRO.includes(corpo.validade as ValidadeCadastro) ? (corpo.validade as ValidadeCadastro) : 'hoje';
       let r: Awaited<ReturnType<InterfoneCadastroService['cadastrarPeloMorador']>>;
       try {
-        r = await this.cadastro.cadastrarPeloMorador({
+        r = await cadastro.cadastrarPeloMorador({
           idChamada: c.id,
           idCondominio: c.id_condominio,
           idApartamento: c.id_apartamento,
@@ -628,6 +664,8 @@ export class InterfoneAcoesService {
           consentimentoRosto,
           morador: { uid: quem.uid, nome: quem.nome || c.atendida_por_nome || 'Morador' },
           assistido: { nome: nomeSugerido, cpf: !!cpf },
+          validade,
+          motivo,
         });
       } catch (e: any) {
         if (e instanceof BadRequestException) return falha('nome_obrigatorio');
@@ -643,17 +681,47 @@ export class InterfoneAcoesService {
         null,
         contextoAberturaDoMorador(c.id, { tipoPessoa: r.tipoPessoa, idPessoa: r.idPessoa, nome: r.nomePessoa }),
         unidade,
+        { motivo },
       );
       this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
-      if (!ab.ok) return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, ...extras };
+      const validadeAte = r.validadeAte ? r.validadeAte.toISOString() : null;
+      if (!ab.ok) {
+        return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...extras };
+      }
       // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
       await this.prisma.visitas
         .updateMany({ where: { id: r.idVisita, data_entrada: null }, data: { data_entrada: segundoCheio(this.agora()) } })
         .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro do morador na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
-      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, ...extras };
+      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...extras };
     } finally {
       this.cadastrando.delete(c.id);
     }
+  }
+
+  /**
+   * "Deslize para abrir para a entrega" (melhorias 30/11): ninguém é cadastrado; abre pelo `abrir`
+   * (mesma janela e limites) com o evento "Entrega · <empresa>" (ou "Entrega · entregador"), tipo
+   * `entregador` e a marca do morador. Motivo e empresa vão para a auditoria. Desliga a escuta.
+   */
+  private async abrirEntregaDoMorador(
+    c: ChamadaCarregada,
+    quem: QuemMorador,
+    empresa: string | null,
+    motivo: string | null,
+  ): Promise<RespostaCadastroMorador> {
+    const ctx: ContextoAbertura = {
+      origem: 'interfone',
+      tipoPessoa: 'entregador',
+      idPessoa: null,
+      nomePessoa: `Entrega · ${empresa || 'entregador'}`.slice(0, NOME_EVENTO_MAX),
+      credencial: marcaMoradorInterfone(c.id),
+    };
+    const ab = await this.abrir(c.id, { ...quem, nome: quem.nome || c.atendida_por_nome || 'Morador' }, null, ctx, unidadeDaChamada(c), {
+      motivo,
+      detalhes: { tipo: 'entrega', empresa },
+    });
+    this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
+    return ab.ok ? { ok: true, aberto: true } : { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
   }
 
   /**
@@ -667,23 +735,38 @@ export class InterfoneAcoesService {
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== idUser || !this.escuta) return { escuta: null, sugestao: null };
     const e = this.escuta.escutaDoMorador(c.id, idUser);
     if (!e) return { escuta: null, sugestao: null };
-    if (!e.nome && !e.cpf) return { escuta: e.escuta, sugestao: null };
+    // Melhorias 30/11: a entrega vira sugestão mesmo sem nome; só o motivo, ainda não.
+    if (!e.nome && !e.cpf && !e.entrega) return { escuta: e.escuta, sugestao: null };
     let cadastro: SugestaoParaApp['cadastro'] = null;
     if (e.cpf) {
       const p = await this.pessoaDoCpfOuvido(c.id, c.id_condominio, e.cpf);
-      cadastro = p ? { encontrado: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado } : { encontrado: false };
+      cadastro = p
+        ? { encontrado: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, tem_rosto: p.temRosto }
+        : { encontrado: false };
     }
-    return { escuta: e.escuta, sugestao: { nome: e.nome, cpf_mascarado: mascararCpf(e.cpf), tem_cpf: !!e.cpf, cadastro } };
+    return {
+      escuta: e.escuta,
+      sugestao: {
+        nome: e.nome,
+        cpf_mascarado: mascararCpf(e.cpf),
+        tem_cpf: !!e.cpf,
+        cadastro,
+        motivo: e.motivo,
+        tipo: e.entrega ? 'entrega' : 'visita',
+        empresa: e.entrega ? e.empresa : null,
+        foto_rosto_url: await this.assinar(c.foto),
+      },
+    };
   }
 
   private async pessoaDoCpfOuvido(idChamada: number, idCondominio: number, cpf: string) {
     const agora = this.agora();
     const lembrado = this.cadastroOuvido.get(idChamada);
     if (lembrado && lembrado.cpf === cpf && agora - lembrado.em < CADASTRO_LEMBRADO_MS) return lembrado.p;
-    let p: { nome: string; foto: string | null; bloqueado: boolean } | null = null;
+    let p: PessoaOuvida | null = null;
     try {
       const achada = this.cadastro ? await this.cadastro.pessoaPeloCpf(idCondominio, cpf, '') : null;
-      p = achada ? { nome: achada.nome, foto: achada.foto, bloqueado: achada.bloqueado } : null;
+      p = achada ? { nome: achada.nome, foto: achada.foto, bloqueado: achada.bloqueado, temRosto: achada.temRosto === true } : null;
     } catch (e: any) {
       this.logger.warn(`Interfone: cadastro pelo CPF ouvido (chamada ${idChamada}) não consultado: ${e?.message ?? e}`);
       return null;

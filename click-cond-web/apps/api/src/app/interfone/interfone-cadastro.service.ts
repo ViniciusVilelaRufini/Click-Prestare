@@ -49,6 +49,10 @@ export interface EntradaCadastroPortaria {
   fotoNova?: boolean;
   /** "Conferi: é a mesma pessoa da foto do cadastro" (revisão I1): exigido para trocar uma foto que já existe. */
   confirmouMesmaPessoa?: boolean;
+  /** Até quando a visita vale (melhorias 30/11, só o morador escolhe). Sem o campo: hoje até 23:59. */
+  validade?: ValidadeCadastro;
+  /** O que o visitante veio fazer (já limpo, sem CPF): só vai para a auditoria (Visitas não tem coluna). */
+  motivo?: string | null;
 }
 
 /** Marca da visita cadastrada pelo morador que atendeu a chamada do interfone no app (Visitas.categorias). */
@@ -71,6 +75,10 @@ export interface EntradaCadastroMorador {
   morador: { uid: number; nome: string };
   /** Campos que vieram da sugestão da IA (escuta). */
   assistido: { nome: boolean; cpf: boolean };
+  /** "Só hoje" (padrão), "Esta semana", "Sempre que vier". */
+  validade?: ValidadeCadastro;
+  /** Motivo da visita (limpo, sem CPF): só para a auditoria. */
+  motivo?: string | null;
 }
 
 /** Quem cadastra durante a chamada: muda autor, categoria, morador da visita, declarante e textos. */
@@ -88,8 +96,20 @@ interface PerfilCadastroChamada {
 }
 
 export type ResultadoCadastroPortaria =
-  | { ok: true; idVisita: number; idPessoa: number; nomePessoa: string; tipoPessoa: 'visitante' | 'prestador'; pin: string | null }
+  | {
+      ok: true;
+      idVisita: number;
+      idPessoa: number;
+      nomePessoa: string;
+      tipoPessoa: 'visitante' | 'prestador';
+      pin: string | null;
+      /** Fim da janela da visita (a nova ou a vigente reaproveitada); null se a vigente não tem fim. */
+      validadeAte: Date | null;
+    }
   | { ok: false; motivo: 'pessoa_bloqueada' };
+
+/** face_sync_status do rosto já sincronizado ('synced') ou enviado e esperando o aparelho ('pending'). */
+const ROSTO_ENVIADO = new Set(['synced', 'pending']);
 
 /** Pessoas bloqueadas do condomínio carregadas para comparar em memória (lista pequena). */
 const BLOQUEADOS_MAX = 1000;
@@ -116,6 +136,34 @@ export function janelaAteOFimDoDia(agoraMs: number): { inicio: Date; fim: Date }
   const fim = new Date(Math.floor(intervaloHojeBrasilia(new Date(agoraMs)).fim.getTime() / 1000) * 1000);
   const agora = Math.floor(agoraMs / 1000) * 1000;
   return { inicio: new Date(Math.min(agora, fim.getTime() - JANELA_MIN_MS)), fim };
+}
+
+/** Validade escolhida pelo morador ao cadastrar o visitante na chamada (melhorias 30/11). */
+export type ValidadeCadastro = 'hoje' | 'semana' | 'sempre';
+export const VALIDADES_CADASTRO: readonly ValidadeCadastro[] = ['hoje', 'semana', 'sempre'];
+/** Todos os dias da semana: sem restrição de dia E a liberação sobrevive à saída (mantemLiberadoNaSaida). */
+export const TODOS_OS_DIAS = 'dom,seg,ter,qua,qui,sex,sab';
+const DIA_MS = 86_400_000;
+const DIAS_DA_VALIDADE: Record<ValidadeCadastro, number> = { hoje: 0, semana: 6, sempre: 365 };
+
+/**
+ * Janela da visita pela validade (ruling do controlador, 30/11): `hoje` = agora → 23:59:59 de hoje,
+ * só o dia de hoje (como sempre foi); `semana` = até 23:59:59 do 7º dia contando hoje; `sempre` = até
+ * 23:59:59 de daqui a 365 dias. Semana e sempre valem todos os dias (`TODOS_OS_DIAS`): "sem
+ * dias_semana" no sentido de nenhum dia barrado — com a coluna vazia a visita perderia a liberação na
+ * primeira saída e o PIN não serviria na volta. `rotulo` vai para a auditoria.
+ */
+export function janelaDaValidade(
+  agoraMs: number,
+  validade: ValidadeCadastro = 'hoje',
+): { inicio: Date; fim: Date; diasSemana: string; rotulo: string } {
+  if (validade === 'hoje') {
+    return { ...janelaAteOFimDoDia(agoraMs), diasSemana: diaSemanaBrt(agoraMs), rotulo: 'até 23:59' };
+  }
+  const fim = janelaAteOFimDoDia(agoraMs + DIAS_DA_VALIDADE[validade] * DIA_MS).fim;
+  const inicio = new Date(Math.floor(agoraMs / 1000) * 1000);
+  const ddmm = fim.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' });
+  return { inicio, fim, diasSemana: TODOS_OS_DIAS, rotulo: validade === 'sempre' ? 'por 1 ano' : `até ${ddmm}` };
 }
 
 /**
@@ -299,7 +347,14 @@ export class InterfoneCadastroService {
     const declarante = perfil.declarante;
     const ctxConsentimento = { id: e.idChamada, id_condominio: e.idCondominio };
 
-    // 4. Visita aberta e vigente agora da Pessoa na unidade: é ela (nada novo).
+    // 4. Visita aberta e vigente agora da Pessoa na unidade: é ela (nada novo). Com "Esta semana" ou
+    // "Sempre que vier", só a vigente que já vale até lá; senão nasce uma visita nova com a validade
+    // pedida (a vigente fica como está: ela pode ser de outra pessoa da unidade).
+    const janela = janelaDaValidade(agora, e.validade);
+    const motivo = typeof e.motivo === 'string' && e.motivo.trim() ? e.motivo.trim() : null;
+    const detalhesMorador = { ...(e.validade ? { validade: e.validade } : {}), ...(motivo ? { motivo } : {}) };
+    const cobreAValidade = (v: { data_hora_termino: Date | null }) =>
+      !e.validade || e.validade === 'hoje' || !v.data_hora_termino || new Date(v.data_hora_termino).getTime() >= janela.fim.getTime();
     if (pessoa) {
       const abertas = await this.prisma.visitas.findMany({
         where: { id_pessoa: pessoa.id, id_apartamento: e.idApartamento, data_saida: null },
@@ -307,7 +362,7 @@ export class InterfoneCadastroService {
         take: ABERTAS_MAX,
       });
       const ctx = contextoVisita(agora);
-      const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
+      const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx) && cobreAValidade(v));
       if (vigente) {
         if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita aberta ${vigente.id}.`);
@@ -331,6 +386,7 @@ export class InterfoneCadastroService {
           nomePessoa: pessoa.nome,
           tipoPessoa: vigente.is_prestador === 1 ? 'prestador' : 'visitante',
           pin: vigente.codigo_acesso ?? null,
+          validadeAte: vigente.data_hora_termino ? new Date(vigente.data_hora_termino) : null,
         };
       }
     }
@@ -343,7 +399,7 @@ export class InterfoneCadastroService {
       const jaTem = cpf ? await this.prisma.pessoas.findFirst({ where: { id_condominio: e.idCondominio, doc_identificacao: cpf }, select: { id: true } }) : null;
       pessoa = await this.pessoaNova(e.idCondominio, nome, servico, comRosto ? fotoAprovada : null, jaTem ? null : cpf);
     }
-    const { inicio, fim } = janelaAteOFimDoDia(agora);
+    const { inicio, fim } = janela;
     const visita: any = await this.visitas.criarVisita(
       {
         id_condominio: e.idCondominio,
@@ -356,7 +412,7 @@ export class InterfoneCadastroService {
         data_hora_termino: fim,
         codigo_acesso: await gerarPinUnicoVisita(this.prisma),
         liberado: 1,
-        dias_semana: diaSemanaBrt(agora),
+        dias_semana: janela.diasSemana,
         categorias: perfil.categoria,
       } as any,
     );
@@ -376,7 +432,7 @@ export class InterfoneCadastroService {
       acao: 'CREATE',
       modulo: 'visitantes',
       entidade_id: visita.id,
-      descricao: `${servico ? 'Prestador' : 'Visitante'} "${pessoaVisita.nome ?? nome}" cadastrado ${perfil.pelo} para ${unidade} até 23:59 por ${perfil.autor.nome}`,
+      descricao: `${servico ? 'Prestador' : 'Visitante'} "${pessoaVisita.nome ?? nome}" cadastrado ${perfil.pelo} para ${unidade} ${janela.rotulo} por ${perfil.autor.nome}`,
       detalhes: {
         origem: perfil.origem,
         id_chamada: e.idChamada,
@@ -385,6 +441,7 @@ export class InterfoneCadastroService {
         ...detalhesFoto,
         assistido_pela_ia: camposSugeridos.length > 0,
         campos_sugeridos: camposSugeridos,
+        ...detalhesMorador,
       },
     });
     return {
@@ -394,6 +451,7 @@ export class InterfoneCadastroService {
       nomePessoa: pessoaVisita.nome ?? nome,
       tipoPessoa: servico ? 'prestador' : 'visitante',
       pin: visita.codigo_acesso ?? null,
+      validadeAte: visita.data_hora_termino ? new Date(visita.data_hora_termino) : fim,
     };
   }
 
@@ -690,13 +748,13 @@ export class InterfoneCadastroService {
     idCondominio: number,
     cpfDito: string,
     nomeDigitado: string,
-  ): Promise<{ nome: string; foto: string | null; bloqueado: boolean; nomeBate: boolean } | null> {
+  ): Promise<{ nome: string; foto: string | null; bloqueado: boolean; nomeBate: boolean; temRosto: boolean } | null> {
     if (!pessoasMigrationEnabled(this.prisma)) return null;
     const cpf = String(cpfDito ?? '').replace(/\D/g, '');
     if (!/^\d{11}$/.test(cpf) || !cpfValido(cpf)) return null;
     const achadas = await this.prisma.pessoas.findMany({
       where: { id_condominio: idCondominio, doc_identificacao: cpf },
-      select: { id: true, nome: true, foto_pessoa: true, bloqueado: true },
+      select: { id: true, nome: true, foto_pessoa: true, bloqueado: true, face_sync_status: true },
       take: 2,
     });
     if (achadas.length !== 1) return null;
@@ -704,7 +762,9 @@ export class InterfoneCadastroService {
     // Revisão I3: com este nome o cadastro usaria o rosto da Pessoa? (a mesma regra: nomesBatem).
     const digitado = nomeProprio(nomeDigitado ?? '');
     const nomeBate = !!digitado && !!p.nome && nomesBatem(p.nome, digitado);
-    return { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate };
+    // Melhorias 30/11: rosto já cadastrado = foto e rosto sincronizado ou enviado ao facial.
+    const temRosto = !!p.foto_pessoa && ROSTO_ENVIADO.has(String(p.face_sync_status ?? ''));
+    return { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate, temRosto };
   }
 
   private async pessoaPeloDocumento(idCondominio: number, documentoDito: string | null, nome: string, rotulo: string) {

@@ -1302,7 +1302,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
       dias_semana: 'sex',
       auth_status: null,
     });
-    expect(r).toEqual({ ok: true, idVisita: visita.id, idPessoa: pessoa.id, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: visita.codigo_acesso });
+    expect(r).toEqual({ ok: true, idVisita: visita.id, idPessoa: pessoa.id, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: visita.codigo_acesso, validadeAte: visita.data_hora_termino });
   });
 
   it('serviço: prestador', async () => {
@@ -1361,7 +1361,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     const idChamada = await chamadaDoPorteiro(m);
     const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { fotoNova: true }));
     expect(m.tabelas['visitas']).toHaveLength(1);
-    expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321' });
+    expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321', validadeAte: new Date(AGORA + 3_600_000) });
     // Pedido do dono (30/11): o porteiro viu a pessoa e tirou a foto com o consentimento — mesmo com a
     // visita aberta, a foto entra na Pessoa e o rosto vai ao facial.
     expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
@@ -1401,7 +1401,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
       const m = montar({ pessoas: [existente()], visitas: [{ ...vigente }] });
       const idChamada = await chamadaDoPorteiro(m);
       const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, TROCA));
-      expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321' });
+      expect(r).toEqual({ ok: true, idVisita: 60, idPessoa: 50, nomePessoa: 'Mariana Costa Lima', tipoPessoa: 'visitante', pin: '654321', validadeAte: new Date(AGORA + 3_600_000) });
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
       expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
       expect(m.auditoria.registrar).toHaveBeenCalledWith(
@@ -1589,7 +1589,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     it('CPF válido (com ou sem pontuação) de exatamente uma Pessoa do condomínio: nome, foto e bloqueio', async () => {
       const m = montar({ pessoas: [P] });
       await expect(m.cadastro.pessoaPeloCpf(1, '529.982.247-25', 'mariana lima')).resolves.toEqual({
-        nome: 'Mariana Costa Lima', foto: P.foto_pessoa, bloqueado: false, nomeBate: true,
+        nome: 'Mariana Costa Lima', foto: P.foto_pessoa, bloqueado: false, nomeBate: true, temRosto: false,
       });
       await expect(m.cadastro.pessoaPeloCpf(1, CPF, '')).resolves.toMatchObject({ nome: 'Mariana Costa Lima', nomeBate: false });
     });
@@ -1683,7 +1683,7 @@ describe('cadastrarPeloMorador (o morador que atendeu no app cadastra o visitant
       categorias: 'Interfone (morador)',
       codigo_acesso: expect.stringMatching(/^\d{6}$/),
     });
-    expect(r).toEqual({ ok: true, idVisita: visita.id, idPessoa: pessoa.id, nomePessoa: 'Érica Vilela', tipoPessoa: 'visitante', pin: visita.codigo_acesso });
+    expect(r).toEqual({ ok: true, idVisita: visita.id, idPessoa: pessoa.id, nomePessoa: 'Érica Vilela', tipoPessoa: 'visitante', pin: visita.codigo_acesso, validadeAte: visita.data_hora_termino });
   });
 
   it('consentimento declarado pelo morador; rosto ao facial só com consentimento E foto aprovada', async () => {

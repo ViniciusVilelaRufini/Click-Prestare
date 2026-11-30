@@ -20,6 +20,8 @@ const FOTO_INTERFONE = 'https://arquivos.exemplo/interfone/rosto/1-abc.jpg';
 const FOTO_VISITANTE = 'https://arquivos.exemplo/visitantes/2-def.jpg';
 const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
 const CPF = '52998224725';
+/** 23:59:59 de 27/11 em Brasília. */
+const FIM_HOJE = new Date('2026-11-28T02:59:59.000Z');
 const ENV = 'IA_PORTAO_CONDOMINIOS';
 
 const antes = { lista: process.env[ENV], pessoas: process.env['PESSOAS_MIGRATION_ENABLED'] };
@@ -150,7 +152,16 @@ describe('estado da chamada no app: escuta e sugestão só para o morador que at
     await ouviu(m);
     const r: any = await m.acoes.estadoParaApp(70, 7);
     expect(r.escuta).toBe('ouvindo');
-    expect(r.sugestao).toEqual({ nome: 'Érica Vilela', cpf_mascarado: '***.***.**7-25', tem_cpf: true, cadastro: { encontrado: false } });
+    expect(r.sugestao).toEqual({
+      nome: 'Érica Vilela',
+      cpf_mascarado: '***.***.**7-25',
+      tem_cpf: true,
+      cadastro: { encontrado: false },
+      motivo: null,
+      tipo: 'visita',
+      empresa: null,
+      foto_rosto_url: `${FOTO_INTERFONE}?assinada=1`,
+    });
     expect(JSON.stringify(r)).not.toContain(CPF);
   });
 
@@ -168,7 +179,7 @@ describe('estado da chamada no app: escuta e sugestão só para o morador que at
     });
     await ouviu(m);
     const r: any = await m.acoes.estadoParaApp(70, 7);
-    expect(r.sugestao.cadastro).toEqual({ encontrado: true, nome: 'Érica Vilela', foto_url: `${FOTO_VISITANTE}?assinada=1`, bloqueado: true });
+    expect(r.sugestao.cadastro).toEqual({ encontrado: true, nome: 'Érica Vilela', foto_url: `${FOTO_VISITANTE}?assinada=1`, bloqueado: true, tem_rosto: false });
   });
 
   it('outro morador da unidade: nada (escuta e sugestao null)', async () => {
@@ -185,7 +196,7 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
     const visita = m.tabelas['visitas'][0];
     const pessoa = m.tabelas['pessoas'][0];
-    expect(r).toEqual({ ok: true, aberto: true, id_visita: visita.id, pin: visita.codigo_acesso });
+    expect(r).toEqual({ ok: true, aberto: true, id_visita: visita.id, pin: visita.codigo_acesso, validade_ate: FIM_HOJE.toISOString() });
     expect(pessoa).toMatchObject({ nome: 'Érica Vilela', doc_identificacao: CPF });
     expect(visita).toMatchObject({ user: 7, categorias: 'Interfone (morador)', id_apartamento: 100, data_entrada: expect.any(Date) });
     expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
@@ -401,5 +412,256 @@ describe('InterfoneAppController — cadastrar-e-abrir', () => {
     await c.cadastrarEAbrir(70, { nome: 'Érica', usar_cpf_ouvido: false, consentimento_rosto: false, cpf_mascarado: null }, USER);
     expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), expect.objectContaining({ cpf_mascarado: null }));
     expect(() => c.cadastrarEAbrir(70, { nome: 'a', usar_cpf_ouvido: true, consentimento_rosto: true, cpf_mascarado: 5 } as any, USER)).toThrow(/cpf_mascarado/);
+  });
+});
+
+describe('melhorias 30/11 — estado: motivo, entrega, foto do rosto e cadastro com rosto', () => {
+  const PESSOA = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE, bloqueado: 0 };
+
+  it('motivo ouvido vai na sugestão (tipo visita)', async () => {
+    const m = montar();
+    await ouviu(m, 'meu nome é érica vilela, vim entregar um documento');
+    await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({
+      sugestao: { nome: 'Érica Vilela', motivo: 'entregar um documento', tipo: 'visita', empresa: null },
+    });
+  });
+
+  it('entrega sem nome: sugestão com tipo entrega e a empresa', async () => {
+    const m = montar();
+    await ouviu(m, 'boa tarde, sou entregador do ifood');
+    const r: any = await m.acoes.estadoParaApp(70, 7);
+    expect(r.sugestao).toEqual({
+      nome: null,
+      cpf_mascarado: null,
+      tem_cpf: false,
+      cadastro: null,
+      motivo: null,
+      tipo: 'entrega',
+      empresa: 'iFood',
+      foto_rosto_url: `${FOTO_INTERFONE}?assinada=1`,
+    });
+  });
+
+  it('só o motivo, sem nome nem CPF nem entrega: ainda sem sugestão', async () => {
+    const m = montar();
+    await ouviu(m, 'vim ver a ana');
+    await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ escuta: 'ouvindo', sugestao: null });
+  });
+
+  it('foto_rosto_url null sem foto na chamada', async () => {
+    const m = montar({ chamada: { foto: null } });
+    await ouviu(m);
+    await expect(m.acoes.estadoParaApp(70, 7)).resolves.toMatchObject({ sugestao: { foto_rosto_url: null } });
+  });
+
+  it('cadastro.tem_rosto: foto e rosto sincronizado ou enviado; erro, revogado ou sem foto não', async () => {
+    const casos: Array<[Record<string, unknown>, boolean]> = [
+      [{ face_sync_status: 'synced' }, true],
+      [{ face_sync_status: 'pending' }, true],
+      [{ face_sync_status: 'error' }, false],
+      [{ face_sync_status: 'revoked' }, false],
+      [{ face_sync_status: null }, false],
+      [{ face_sync_status: 'synced', foto_pessoa: null }, false],
+    ];
+    for (const [extra, esperado] of casos) {
+      const m = montar({ pessoas: [{ ...PESSOA, ...extra }] });
+      await ouviu(m);
+      const r: any = await m.acoes.estadoParaApp(70, 7);
+      expect([extra, r.sugestao.cadastro.tem_rosto]).toEqual([extra, esperado]);
+    }
+  });
+});
+
+describe('melhorias 30/11 — cadastrar-e-abrir: validade, motivo e entrega', () => {
+  const TODOS_OS_DIAS = 'dom,seg,ter,qua,qui,sex,sab';
+
+  it('validade padrão (hoje): até 23:59 de hoje, só o dia de hoje, validade_ate na resposta', async () => {
+    const m = montar();
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(m.tabelas['visitas'][0]).toMatchObject({ data_hora_termino: FIM_HOJE, dias_semana: 'sex' });
+    expect(r.validade_ate).toBe(FIM_HOJE.toISOString());
+  });
+
+  it('semana: até 23:59 do 7º dia (contando hoje), todos os dias; auditoria diz até quando', async () => {
+    const m = montar();
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, validade: 'semana' });
+    const fim = new Date('2026-12-04T02:59:59.000Z');
+    expect(m.tabelas['visitas'][0]).toMatchObject({ data_hora_termino: fim, dias_semana: TODOS_OS_DIAS, liberado: 1 });
+    expect(r).toMatchObject({ ok: true, aberto: true, validade_ate: fim.toISOString() });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'CREATE', descricao: expect.stringContaining('até 03/12'), detalhes: expect.objectContaining({ validade: 'semana' }) }),
+    );
+  });
+
+  it('sempre: 365 dias, mesmo PIN, todos os dias', async () => {
+    const m = montar();
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, validade: 'sempre' });
+    const fim = new Date('2027-11-28T02:59:59.000Z');
+    const v = m.tabelas['visitas'][0];
+    expect(v).toMatchObject({ data_hora_termino: fim, dias_semana: TODOS_OS_DIAS, liberado: 1 });
+    expect(r).toMatchObject({ pin: v.codigo_acesso, validade_ate: fim.toISOString() });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'CREATE', descricao: expect.stringContaining('por 1 ano') }));
+  });
+
+  describe('visita vigente da mesma Pessoa na unidade', () => {
+    const pessoa = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+    const vigente = {
+      id: 300,
+      id_pessoa: 50,
+      id_condominio: 1,
+      id_apartamento: 100,
+      is_visitante: 1,
+      is_prestador: 0,
+      data_hora_inicio: new Date(AGORA - 3_600_000),
+      data_hora_termino: FIM_HOJE,
+      data_saida: null,
+      liberado: 1,
+      bloqueado: 0,
+      codigo_acesso: '424242',
+      dias_semana: null,
+    };
+
+    it('hoje: reaproveita a vigente (o PIN e o fim dela)', async () => {
+      const m = montar({ pessoas: [pessoa], visitas: [vigente] });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      expect(r).toMatchObject({ id_visita: 300, pin: '424242', validade_ate: FIM_HOJE.toISOString() });
+    });
+
+    it('semana com a vigente acabando antes: visita nova com a validade pedida (a antiga fica como está)', async () => {
+      const m = montar({ pessoas: [pessoa], visitas: [vigente] });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, validade: 'semana' });
+      expect(m.tabelas['visitas']).toHaveLength(2);
+      expect(r.id_visita).not.toBe(300);
+      expect(r.validade_ate).toBe('2026-12-04T02:59:59.000Z');
+      expect(m.tabelas['visitas'].find((v: any) => v.id === 300).data_hora_termino).toEqual(FIM_HOJE);
+    });
+  });
+
+  it('motivo do corpo: na auditoria do cadastro e da abertura (sem CPF); o evento fica só com o nome', async () => {
+    const m = montar();
+    await ouviu(m);
+    await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, motivo: 'entregar um documento 529.982.247-25' });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ motivo: 'entregar um documento' }) }),
+    );
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        descricao: 'Portão "Portão social" aberto pelo interfone pelo morador — Érica Vilela (Bloco A · Apto 106) · motivo: entregar um documento',
+        detalhes: expect.objectContaining({ motivo_visita: 'entregar um documento' }),
+      }),
+    );
+    expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledWith(12, expect.objectContaining({ nomePessoa: 'Érica Vilela' }));
+    expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain('529');
+  });
+
+  it('sem motivo no corpo: o ouvido; motivo null: nenhum', async () => {
+    const a = montar();
+    await ouviu(a, 'meu nome é érica vilela, vim ver a ana');
+    await a.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(a.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ motivo: 'ver a ana' }) }));
+    const b = montar();
+    await ouviu(b, 'meu nome é érica vilela, vim ver a ana');
+    await b.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...CORPO, motivo: null });
+    const create: any = b.auditoria.registrar.mock.calls.map((c: any) => c[0]).find((x: any) => x.acao === 'CREATE');
+    expect(create.detalhes.motivo).toBeUndefined();
+  });
+
+  describe('entrega', () => {
+    const ENTREGA = { nome: '', usar_cpf_ouvido: false, consentimento_rosto: false, tipo: 'entrega' as const };
+
+    it('não cadastra ninguém; abre com o evento "Entrega · <empresa>" e a marca do morador; desliga a escuta', async () => {
+      const m = montar();
+      await ouviu(m, 'sou entregador do ifood, vim deixar um lanche');
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA);
+      expect(r).toEqual({ ok: true, aberto: true });
+      expect(m.tabelas['visitas']).toHaveLength(0);
+      expect(m.tabelas['pessoas']).toHaveLength(0);
+      expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+        origem: 'interfone',
+        tipoPessoa: 'entregador',
+        idPessoa: null,
+        nomePessoa: 'Entrega · iFood',
+        credencial: 'interfone:morador:70',
+      });
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'INTERFONE_ABRIR',
+          autor_tipo: 'user',
+          detalhes: expect.objectContaining({ tipo: 'entrega', empresa: 'iFood', motivo_visita: 'deixar um lanche' }),
+        }),
+      );
+      await m.esperar();
+      expect(m.voz.pararEscuta).toHaveBeenCalledWith(70);
+    });
+
+    it('sem empresa ouvida: "Entrega · entregador"', async () => {
+      const m = montar();
+      await ouviu(m, 'tenho uma encomenda');
+      await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA);
+      expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledWith(12, expect.objectContaining({ nomePessoa: 'Entrega · entregador' }));
+    });
+
+    it('portão não abriu: ok true, aberto false, motivo_abrir', async () => {
+      const m = montar();
+      m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+      await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA)).resolves.toEqual({ ok: true, aberto: false, motivo_abrir: 'falha_ao_abrir' });
+    });
+
+    it('mesmas travas: chamada encerrada, outro morador, fora do escopo', async () => {
+      await expect(montar({ chamada: { estado: 'encerrada' } }).acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA)).resolves.toEqual({
+        ok: false,
+        aberto: false,
+        motivo: 'chamada_nao_atendida',
+      });
+      await expect(montar().acoes.cadastrarEAbrirPeloMorador(70, { papel: 'morador', uid: 8, nome: 'Bruno' }, ENTREGA)).resolves.toMatchObject({
+        motivo: 'atendida_por_outro',
+      });
+      const semIa = montar({ semIa: true });
+      await expect(semIa.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA)).resolves.toMatchObject({ motivo: 'cadastro_indisponivel' });
+      expect(semIa.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe('melhorias 30/11 — controller: validade, tipo e motivo', () => {
+  const USER: any = { sub: 7, nome: 'Joaquim Pereira', typeAccess: 'Morador' };
+
+  it('repassa validade, tipo e motivo quando vêm; valores inválidos → 400', async () => {
+    const acoes = { cadastrarEAbrirPeloMorador: jest.fn(async () => ({ ok: true, aberto: true })) };
+    const c = new InterfoneAppController(acoes as any, {} as any);
+    await c.cadastrarEAbrir(70, { nome: 'Érica', usar_cpf_ouvido: true, consentimento_rosto: false, validade: 'semana', tipo: 'visita', motivo: 'ver a ana' } as any, USER);
+    expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), {
+      nome: 'Érica',
+      usar_cpf_ouvido: true,
+      consentimento_rosto: false,
+      validade: 'semana',
+      tipo: 'visita',
+      motivo: 'ver a ana',
+    });
+    await c.cadastrarEAbrir(70, { nome: 'Érica', usar_cpf_ouvido: true, consentimento_rosto: false, motivo: null } as any, USER);
+    expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), expect.objectContaining({ motivo: null }));
+    const base = { nome: 'a', usar_cpf_ouvido: true, consentimento_rosto: true };
+    expect(() => c.cadastrarEAbrir(70, { ...base, validade: 'mes' } as any, USER)).toThrow(/validade/);
+    expect(() => c.cadastrarEAbrir(70, { ...base, tipo: 'servico' } as any, USER)).toThrow(/tipo/);
+    expect(() => c.cadastrarEAbrir(70, { ...base, motivo: 5 } as any, USER)).toThrow(/motivo/);
+  });
+
+  it('entrega: nome e caixas podem faltar (vão vazio e false)', async () => {
+    const acoes = { cadastrarEAbrirPeloMorador: jest.fn(async () => ({ ok: true, aberto: true })) };
+    const c = new InterfoneAppController(acoes as any, {} as any);
+    await c.cadastrarEAbrir(70, { tipo: 'entrega' } as any, USER);
+    expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), {
+      nome: '',
+      usar_cpf_ouvido: false,
+      consentimento_rosto: false,
+      tipo: 'entrega',
+    });
   });
 });
