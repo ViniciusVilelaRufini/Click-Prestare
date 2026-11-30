@@ -1,3 +1,4 @@
+import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
@@ -102,11 +103,15 @@ class DeslizarParaAbrir extends StatefulWidget {
   final bool carregando;
   final VoidCallback aoConfirmar;
 
+  /// Abre e cadastra o visitante que a IA ouviu (muda só os textos).
+  final bool cadastrar;
+
   const DeslizarParaAbrir({
     super.key,
     required this.habilitado,
     required this.carregando,
     required this.aoConfirmar,
+    this.cadastrar = false,
   });
 
   static const double altura = 64;
@@ -184,7 +189,7 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
     final destaque = AppColors.brandOf(context);
     final noDestaque = AppColors.onBrand;
     return Semantics(
-      label: 'Abrir portão',
+      label: widget.cadastrar ? 'Abrir portão e cadastrar o visitante' : 'Abrir portão',
       hint: 'Deslize até o fim para abrir',
       enabled: widget.habilitado,
       child: ExcludeSemantics(
@@ -208,7 +213,9 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
                         child: Padding(
                           padding: const EdgeInsets.only(left: lado),
                           child: Text(
-                            widget.carregando ? 'Abrindo…' : 'Deslize para abrir',
+                            widget.carregando
+                                ? 'Abrindo…'
+                                : (widget.cadastrar ? 'Deslize para abrir e cadastrar' : 'Deslize para abrir'),
                             style: AppTypography.strong(context).copyWith(color: AppColors.brandInkOf(context)),
                           ),
                         ),
@@ -253,7 +260,9 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Abrir o portão agora?', textAlign: TextAlign.center, style: AppTypography.strong(context)),
+          Text(
+              widget.cadastrar ? 'Abrir o portão e cadastrar o visitante?' : 'Abrir o portão agora?',
+              textAlign: TextAlign.center, style: AppTypography.strong(context)),
           AppSpacing.gapSm,
           Row(
             children: [
@@ -284,7 +293,7 @@ class _DeslizarParaAbrirState extends State<DeslizarParaAbrir> with SingleTicker
     }
     return _botaoTexto(
       context,
-      widget.carregando ? 'Abrindo…' : 'Abrir portão',
+      widget.carregando ? 'Abrindo…' : (widget.cadastrar ? 'Abrir e cadastrar' : 'Abrir portão'),
       fundo: destaque,
       carregando: widget.carregando,
       aoTocar: _livre ? () => setState(() => _confirmando = true) : null,
@@ -365,6 +374,170 @@ class FaixaVisitante extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: AppTypography.captionMedium(context),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Selo discreto da escuta da IA na chamada (`ouvindo`, `indisponivel`,
+/// `encerrada`).
+class SeloEscuta extends StatelessWidget {
+  final String estado;
+
+  const SeloEscuta({super.key, required this.estado});
+
+  @override
+  Widget build(BuildContext context) {
+    final ouvindo = estado == 'ouvindo';
+    final texto = switch (estado) {
+      'ouvindo' => 'IA ouvindo',
+      'indisponivel' => 'Escuta indisponível',
+      _ => 'Escuta encerrada',
+    };
+    final cor = ouvindo ? AppColors.signalOk(context) : AppColors.textTertiary(context);
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(ouvindo ? PhosphorIcons.ear : PhosphorIcons.earSlash, size: 16, color: cor),
+          AppSpacing.gapXs,
+          Text(texto, style: AppTypography.captionMedium(context).copyWith(color: cor)),
+        ],
+      ),
+    );
+  }
+}
+
+/// Visitante que a IA ouviu na chamada, para o morador conferir antes de
+/// abrir e cadastrar: nome editável ([nome]), CPF mascarado, cadastro achado
+/// (foto, bloqueio) e o consentimento do rosto (desmarcado por padrão).
+class BlocoVisitanteOuvido extends StatelessWidget {
+  final SugestaoVisitante sugestao;
+  final TextEditingController nome;
+
+  /// O morador mexeu no nome: dali em diante a sugestão não o sobrescreve.
+  final VoidCallback aoEditarNome;
+  final bool consentimentoRosto;
+  final ValueChanged<bool> aoMudarConsentimento;
+  final bool habilitado;
+
+  const BlocoVisitanteOuvido({
+    super.key,
+    required this.sugestao,
+    required this.nome,
+    required this.aoEditarNome,
+    required this.consentimentoRosto,
+    required this.aoMudarConsentimento,
+    this.habilitado = true,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final cadastro = sugestao.cadastro;
+    final achado = cadastro != null && cadastro.encontrado;
+    final bloqueado = achado && cadastro.bloqueado;
+    final cpf = sugestao.temCpf ? sugestao.cpfMascarado : null;
+    final foto = achado ? cadastro.fotoUrl : null;
+    final perigo = AppColors.signalDanger(context);
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        color: AppColors.surface(context),
+        border: Border.all(color: bloqueado ? perigo : AppColors.border(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'VISITANTE (ouvido pela IA — confira)',
+            style: AppTypography.label(context).copyWith(color: AppColors.textSecondary(context)),
+          ),
+          AppSpacing.gapMd,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (foto != null) ...[
+                SizedBox(
+                  key: const Key('visitante-foto'),
+                  width: 56,
+                  height: 56,
+                  child: Image.network(
+                    foto,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => ColoredBox(
+                      color: AppColors.surfaceElevated(context),
+                      child: Icon(PhosphorIcons.user, color: AppColors.textTertiary(context)),
+                    ),
+                  ),
+                ),
+                AppSpacing.gapMd,
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextField(
+                      key: const Key('visitante-nome'),
+                      controller: nome,
+                      enabled: habilitado,
+                      textCapitalization: TextCapitalization.words,
+                      maxLength: 120,
+                      decoration: const InputDecoration(labelText: 'Nome do visitante', counterText: ''),
+                      onChanged: (_) => aoEditarNome(),
+                    ),
+                    if (cpf != null) ...[
+                      AppSpacing.gapSm,
+                      Text('CPF $cpf', style: AppTypography.bodySecondary(context)),
+                    ],
+                    if (achado && !bloqueado) ...[
+                      AppSpacing.gapXs,
+                      Text(
+                        cadastro.nome == null
+                            ? 'Já tem cadastro no condomínio'
+                            : 'Já tem cadastro no condomínio: ${cadastro.nome}',
+                        style: AppTypography.captionMedium(context).copyWith(color: AppColors.textSecondary(context)),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (bloqueado) ...[
+            AppSpacing.gapMd,
+            Container(
+              key: const Key('visitante-bloqueado'),
+              padding: const EdgeInsets.all(AppSpacing.md),
+              color: perigo,
+              child: Semantics(
+                liveRegion: true,
+                child: Row(
+                  children: [
+                    Icon(PhosphorIcons.prohibit, size: 20, color: AppColors.on(perigo)),
+                    AppSpacing.gapSm,
+                    Expanded(
+                      child: Text(
+                        'Visitante BLOQUEADO no condomínio',
+                        style: AppTypography.strong(context).copyWith(color: AppColors.on(perigo)),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          AppSpacing.gapSm,
+          CheckboxListTile(
+            key: const Key('visitante-consentimento'),
+            value: consentimentoRosto,
+            onChanged: habilitado ? (v) => aoMudarConsentimento(v ?? false) : null,
+            controlAffinity: ListTileControlAffinity.leading,
+            contentPadding: EdgeInsets.zero,
+            title: Text('Visitante autorizou o rosto', style: AppTypography.strong(context)),
+            subtitle: Text('Só marque se a pessoa tem 18 anos ou mais.', style: AppTypography.bodySecondary(context)),
           ),
         ],
       ),

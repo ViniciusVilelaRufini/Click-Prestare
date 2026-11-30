@@ -1,4 +1,5 @@
 import 'package:click/pages/shared/interfone/controles_chamada.dart';
+import 'package:click/services/interfone/interfone_api.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
@@ -179,6 +180,30 @@ void main() {
       expect(confirmacoes, 1);
     });
 
+    testWidgets('modo cadastrar: "Deslize para abrir e cadastrar" e botão acessível próprio', (tester) async {
+      await tester.pumpWidget(_app(DeslizarParaAbrir(
+        habilitado: true,
+        carregando: false,
+        cadastrar: true,
+        aoConfirmar: () => confirmacoes++,
+      )));
+      expect(find.text('Deslize para abrir e cadastrar'), findsOneWidget);
+      await tester.drag(find.byKey(const Key('deslizar-polegar')), const Offset(400, 0));
+      await tester.pumpAndSettle();
+      expect(confirmacoes, 1);
+
+      await tester.pumpWidget(_app(
+        DeslizarParaAbrir(habilitado: true, carregando: false, cadastrar: true, aoConfirmar: () => confirmacoes++),
+        leitorDeTela: true,
+      ));
+      await tester.tap(find.text('Abrir e cadastrar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Abrir o portão e cadastrar o visitante?'), findsOneWidget);
+      await tester.tap(find.text('Abrir'));
+      await tester.pumpAndSettle();
+      expect(confirmacoes, 2);
+    });
+
     testWidgets('controle de deslizar tem rótulo para o leitor de tela', (tester) async {
       final h = tester.ensureSemantics();
       await tester.pumpWidget(deslizar());
@@ -196,6 +221,91 @@ void main() {
     testWidgets('só o nome quando não há motivo', (tester) async {
       await tester.pumpWidget(_app(const FaixaVisitante(nome: 'Érica Vilela')));
       expect(find.text('Érica Vilela'), findsOneWidget);
+    });
+  });
+
+  group('SeloEscuta', () {
+    testWidgets('textos de cada estado', (tester) async {
+      for (final (estado, texto) in [
+        ('ouvindo', 'IA ouvindo'),
+        ('indisponivel', 'Escuta indisponível'),
+        ('encerrada', 'Escuta encerrada'),
+      ]) {
+        await tester.pumpWidget(_app(SeloEscuta(estado: estado)));
+        expect(find.text(texto), findsOneWidget);
+      }
+    });
+  });
+
+  group('BlocoVisitanteOuvido', () {
+    late TextEditingController nome;
+    late bool consentimento;
+    late int edicoes;
+
+    setUp(() {
+      nome = TextEditingController(text: 'Érica Vilela');
+      consentimento = false;
+      edicoes = 0;
+    });
+
+    Widget bloco(SugestaoVisitante s) => _app(StatefulBuilder(
+          builder: (context, setState) => SingleChildScrollView(
+            child: BlocoVisitanteOuvido(
+              sugestao: s,
+              nome: nome,
+              aoEditarNome: () => edicoes++,
+              consentimentoRosto: consentimento,
+              aoMudarConsentimento: (v) => setState(() => consentimento = v),
+            ),
+          ),
+        ));
+
+    testWidgets('título, nome editável, CPF mascarado e consentimento desmarcado', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Érica Vilela',
+        cpfMascarado: '***.***.**8-52',
+        temCpf: true,
+      )));
+      expect(find.text('VISITANTE (ouvido pela IA — confira)'), findsOneWidget);
+      expect(find.text('CPF ***.***.**8-52'), findsOneWidget);
+      expect(find.text('Visitante autorizou o rosto'), findsOneWidget);
+      expect(find.text('Só marque se a pessoa tem 18 anos ou mais.'), findsOneWidget);
+      expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+      expect(find.byKey(const Key('visitante-foto')), findsNothing);
+      expect(find.byKey(const Key('visitante-bloqueado')), findsNothing);
+
+      await tester.enterText(find.byKey(const Key('visitante-nome')), 'Érica V.');
+      expect(nome.text, 'Érica V.');
+      expect(edicoes, 1);
+
+      await tester.tap(find.text('Visitante autorizou o rosto'));
+      await tester.pump();
+      expect(consentimento, isTrue);
+    });
+
+    testWidgets('sem CPF não mostra a linha do CPF', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(nome: 'Érica Vilela')));
+      expect(find.textContaining('CPF'), findsNothing);
+    });
+
+    testWidgets('cadastro achado mostra a foto; bloqueado mostra o aviso', (tester) async {
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Érica Vilela',
+        cpfMascarado: '***.***.**8-52',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela', fotoUrl: 'https://s3/p.jpg'),
+      )));
+      expect(find.byKey(const Key('visitante-foto')), findsOneWidget);
+      expect(find.textContaining('Já tem cadastro'), findsOneWidget);
+      expect(find.byKey(const Key('visitante-bloqueado')), findsNothing);
+
+      await tester.pumpWidget(bloco(const SugestaoVisitante(
+        nome: 'Érica Vilela',
+        temCpf: true,
+        cadastro: CadastroOuvido(encontrado: true, nome: 'Érica Vilela', bloqueado: true),
+      )));
+      expect(find.byKey(const Key('visitante-bloqueado')), findsOneWidget);
+      expect(find.text('Visitante BLOQUEADO no condomínio'), findsOneWidget);
     });
   });
 
