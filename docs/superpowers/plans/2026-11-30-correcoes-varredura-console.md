@@ -320,6 +320,18 @@
 
 ---
 
+### Task 19: Modal da câmera abre atrás do drawer (relatado pelo usuário em 30/11)
+
+**Causa:** o modal da webcam (`visitantes-page.component.html` ~2568, `@if (activeCamera())`) fica dentro de `<div class="ps-scrim on">`, com `z-index: 50` (`styles.css:635`). O drawer `.ps-drawer` usa `z-index: 51` (`styles.css:656`), então a câmera aparece por baixo de "Registrar nova visita". Os outros modais dessa tela já usam `ps-scrim on !z-[60]`.
+
+**Files:**
+- `portaria-web/src/app/visitantes/visitantes-page.component.html`: modal da webcam.
+- Os modais de câmera e captura abertos de dentro de drawer em `moradores-page`, `prestadores-page` e `encomendas-page`: conferir cada um com `grep -n "getUserMedia\|webcam\|activeCamera"` e corrigir os que estiverem no mesmo z-index.
+- A correção usa `!z-[60]` no scrim do modal da câmera (padrão local). Avaliar também uma camada `.ps-scrim.ps-camada-modal { z-index: 60 }` em `styles.css` só se ela eliminar a repetição.
+- Test: spec de template em cada página corrigida verificando que o scrim do modal da câmera tem a classe de camada acima do drawer (ex.: `expect(scrim.className).toContain('z-[60]')`).
+
+- [ ] Steps: spec que falha → corrigir → specs verdes → tsc → commit `fix(console): câmera abre por cima do drawer de cadastro`.
+
 ## Fora deste plano (decisão ou ação manual, listar para o usuário)
 
 - **Trocar a senha SIP do facial do Boa Vista** depois do deploy da Task 1 (regerar pela tela de interfone do síndico ou por SQL no RDS).
