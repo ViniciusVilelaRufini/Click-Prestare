@@ -75,6 +75,7 @@ import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { fimEmMinutos } from '../areas-sociais/fim-reserva.util';
 import { CredenciaisValidacaoService, TEXTO_NEGACAO } from '../credenciais/credenciais-validacao.service';
 import { ehCodigoDinamico, rotuloDeCredencial } from '../credenciais/codigo-dinamico.util';
+import { MARCA_NEGADO_LIBERACAO_REVOGADA, MARCA_NEGADO_SAIDA_DUPLICADA } from '../common/acesso-facial-espaco-id.util';
 
 /**
  * Contenção de ruído do código dinâmico por leitor (em memória): negações
@@ -7818,7 +7819,8 @@ export class FacialService {
             face_id: faceIdSalvo,
             tipo_pessoa: v.is_prestador === 1 ? 'prestador' : 'visitante',
             id_pessoa: v.id,
-            nome_pessoa: `${nomePessoa} (Bloqueado por liberação revogada/concorrência)`,
+            // A marca diz ao histórico do visitante que este negado grava o id da Visita.
+            nome_pessoa: `${nomePessoa} (${MARCA_NEGADO_LIBERACAO_REVOGADA})`,
             evento: 'negado',
             confianca,
             timestamp,
@@ -7949,7 +7951,8 @@ export class FacialService {
             face_id: faceIdSalvo,
             tipo_pessoa: v.is_prestador === 1 ? 'prestador' : 'visitante',
             id_pessoa: v.id,
-            nome_pessoa: `${nomePessoa} (Bloqueado por saída duplicada/concorrência)`,
+            // A marca diz ao histórico do visitante que este negado grava o id da Visita.
+            nome_pessoa: `${nomePessoa} (${MARCA_NEGADO_SAIDA_DUPLICADA})`,
             evento: 'negado',
             confianca,
             timestamp,

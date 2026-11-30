@@ -38,6 +38,14 @@ import { VisitasService } from '../visitas/visitas.service';
 import { CardAoVivoService, type QuemRespondeu } from '../card-ao-vivo/card-ao-vivo.service';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
+import {
+  ehAberturaPeloInterfone,
+  eventoEhDaPessoa,
+  idDoEventoEhDaVisita,
+  whereEventosDaPessoa,
+} from '../common/acesso-facial-espaco-id.util';
+import { origemDoAcesso } from '../common/origem-acesso.util';
+import { labelMetodoDispositivo, naoAbriu } from '../dashboard/evento-facial.util';
 
 /**
  * Migração Visitantes → Pessoas/Visitas: as tabelas `pessoas`/`visitas` estão
@@ -70,6 +78,13 @@ export { TOLERANCIA_JANELA_MS };
 const VISITAS_POR_PESSOA_NA_LISTA = 20;
 /** Janela da visita aberta por um pedido de autorização: agora → +4 h. */
 const JANELA_PEDIDO_MS = 4 * 60 * 60 * 1000;
+/**
+ * Histórico do visitante: o facial descarta o reconhecimento até 2 min depois da entrada pelo
+ * interfone (a mesma passagem, Task 8); a data_entrada marcada pela abertura cai nessa janela.
+ */
+const JANELA_MESMA_PASSAGEM_MS = 120 * 1000;
+/** DATETIME(0) trunca o segundo: o evento do leitor e a data_entrada que ele marcou. */
+const MESMO_SEGUNDO_MS = 2000;
 
 // Movido para auth/ (financeiro também precisa); reexportado para os imports existentes.
 export { idUsuarioDoToken };
@@ -4365,22 +4380,30 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     const todasVisitas = [v, ...outrasVisitas];
 
-    // O webhook facial grava Acessos_Facial.id_pessoa com um id de Pessoas
-    // (prefixo `pessoa_X`) — NUNCA com um id de Visitas. O OR anterior
-    // ({id_pessoa: {in: todosVisIds}}, ids de Visitas) só podia casar por
-    // coincidência numérica com o id_pessoa de OUTRA pessoa (os dois
-    // autoincrement nascem do 1 e crescem em paralelo): a timeline de uma
-    // pessoa podia exibir horário/terminal/confiança de passagens de
-    // terceiros. Filtrar só por `v.id_pessoa` (o único valor que o webhook
-    // de fato grava para esta pessoa) fecha o vazamento.
-    const acessosFacial = await this.prisma.acessos_Facial.findMany({
+    // Acessos_Facial.id_pessoa tem dois espaços (ver acesso-facial-espaco-id.util): a passagem no
+    // facial/leitor grava o id da VISITA; aberturas (interfone, ponte) e negações, o da PESSOA.
+    // Filtrar só por `v.id_pessoa` perdia as passagens desta pessoa (que viravam "PIN / Manual") e
+    // trazia as passagens de OUTRA pessoa cuja Visita tem o mesmo número (Task 20, 30/11). Cada
+    // evento só é desta Pessoa quando o id bate no espaço em que ele foi gravado: o id da Pessoa
+    // ou o de uma Visita DELA (todas, não só as 50 da lista), sempre no condomínio da visita.
+    const idsVisitasDaPessoa = (
+      await this.prisma.visitas.findMany({
+        where: { id_pessoa: v.id_pessoa, id_condominio: v.id_condominio },
+        select: { id: true },
+      })
+    ).map((x: any) => x.id as number);
+    const visitasDaPessoa = new Set<number>([v.id, ...idsVisitasDaPessoa]);
+    const acessosBrutos = await this.prisma.acessos_Facial.findMany({
       where: {
-        tipo_pessoa: 'visitante',
-        id_pessoa: v.id_pessoa,
+        id_condominio: v.id_condominio,
+        tipo_pessoa: { in: ['visitante', 'prestador'] },
+        ...whereEventosDaPessoa(v.id_pessoa, [...visitasDaPessoa]),
       },
       orderBy: { timestamp: 'desc' },
       take: 100,
     });
+    // Rede de segurança na leitura: o mesmo critério do `where`, mais o rosto `pessoa_<id>`.
+    const acessosFacial = acessosBrutos.filter((a: any) => eventoEhDaPessoa(a, v.id_pessoa, visitasDaPessoa));
 
     const devices = await this.prisma.facial_Devices.findMany({
       where: { id_condominio: v.id_condominio },
@@ -4388,12 +4411,36 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     });
     const deviceNomePor = new Map(devices.map((d: any) => [d.id, d.nome]));
 
-    const isDup = (evento: string, ts: Date) => {
-      const ms = ts.getTime();
-      return acessosFacial.some((a: any) => {
-        if (a.evento !== evento) return false;
-        return Math.abs(a.timestamp.getTime() - ms) <= 2000;
+    const ms = (d: Date) => new Date(d).getTime();
+    // Abertura pelo interfone: a entrada da visita é marcada pela mesma abertura (até 2 min
+    // depois, quando o cadastro vem depois do portão), e o facial que reconhece a pessoa logo
+    // depois é a mesma passagem (o webhook descarta essa janela desde a Task 8; os dados antigos,
+    // não). É uma passagem só, pelo interfone.
+    const aberturasInterfone = acessosFacial.filter(
+      (a: any) => a.evento === 'acionado_auto' && ehAberturaPeloInterfone(a.face_id),
+    );
+    const passagensNoLeitor = acessosFacial.filter((a: any) => a.evento === 'entrada' || a.evento === 'saida');
+    const logoDepoisDoInterfone = (ts: Date) =>
+      aberturasInterfone.some((ab: any) => {
+        const d = ms(ts) - ms(ab.timestamp);
+        return d >= -MESMO_SEGUNDO_MS && d <= JANELA_MESMA_PASSAGEM_MS;
       });
+    const pertoDoInterfone = (ts: Date) =>
+      aberturasInterfone.some((ab: any) => Math.abs(ms(ts) - ms(ab.timestamp)) <= JANELA_MESMA_PASSAGEM_MS);
+    // A ponte do leitor abre o portão logo depois da passagem (também na SAÍDA): o
+    // `acionado_auto` dela é eco da passagem, não outra entrada.
+    const ecoDaPonte = (a: any) =>
+      a.evento === 'acionado_auto' &&
+      !ehAberturaPeloInterfone(a.face_id) &&
+      passagensNoLeitor.some((p: any) => Math.abs(ms(p.timestamp) - ms(a.timestamp)) <= JANELA_MESMA_PASSAGEM_MS);
+
+    // A data_entrada/data_saida da visita é a mesma passagem de um evento: a do leitor grava o
+    // horário do evento (mesmo segundo); a do interfone, a abertura (até 2 min).
+    const isDup = (evento: 'entrada' | 'saida', ts: Date) => {
+      if (passagensNoLeitor.some((a: any) => a.evento === evento && Math.abs(ms(a.timestamp) - ms(ts)) <= MESMO_SEGUNDO_MS)) {
+        return true;
+      }
+      return evento === 'entrada' && pertoDoInterfone(ts);
     };
 
     // Um evento de Acessos_Facial não guarda de qual Visita específica ele
@@ -4401,36 +4448,46 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // apartamento, atribui o evento à visita cuja janela contém o horário do
     // evento; sem nenhuma correspondência, cai na visita atual (`v`).
     const visitaNoHorario = (ts: Date) => {
-      const ms = ts.getTime();
+      const t = ts.getTime();
       return (
         todasVisitas.find((x) => {
           const inicio = (x.data_entrada ?? x.data_hora_inicio)?.getTime();
           const fim = (x.data_saida ?? x.data_hora_termino)?.getTime();
           if (inicio === undefined) return false;
-          return ms >= inicio && (fim === undefined || ms <= fim);
+          return t >= inicio && (fim === undefined || t <= fim);
         }) ?? v
       );
     };
 
     const timeline: any[] = [];
     for (const a of acessosFacial) {
-      const visitanteReg = visitaNoHorario(a.timestamp);
+      if (ecoDaPonte(a)) continue;
+      if (a.evento === 'entrada' && logoDepoisDoInterfone(a.timestamp)) continue;
+      // O evento que grava a Visita diz qual é; os outros vão pela janela da visita.
+      const gravaVisita = idDoEventoEhDaVisita(a.evento, a.nome_pessoa);
+      const daVisita = gravaVisita ? todasVisitas.find((x) => x.id === a.id_pessoa) : undefined;
+      const visitanteReg = daVisita ?? visitaNoHorario(a.timestamp);
       const apto = visitanteReg?.apartamento;
       let obs = undefined;
       const match = a.nome_pessoa?.match(/\(([^)]+)\)/);
       if (match) {
         obs = match[1];
       }
+      // O método vem do evento: abertura interna (interfone, QR/PIN, passe) é "PIN / Manual";
+      // passagem e recusa no aparelho levam o rótulo do aparelho ("Terminal Facial" no facial).
+      const aberturaInterna =
+        (a.evento === 'acionado_auto' || a.evento === 'falha_acionamento') && origemDoAcesso(a.face_id) !== null;
       timeline.push({
-        evento: a.evento === 'saida' ? 'saida' : a.evento === 'negado' ? 'negado' : 'entrada',
+        evento: a.evento === 'saida' ? 'saida' : naoAbriu(a.evento) ? 'negado' : 'entrada',
         timestamp: a.timestamp.toISOString(),
-        metodo: 'facial',
-        metodoLabel: 'Terminal Facial',
+        metodo: aberturaInterna ? 'pin' : 'facial',
+        metodoLabel: aberturaInterna ? 'PIN / Manual' : labelMetodoDispositivo(a.tipo_dispositivo),
         confianca: a.confianca ?? undefined,
         terminalNome: deviceNomePor.get(a.id_device) ?? `Terminal #${a.id_device}`,
         idApartamento: apto?.id,
         blocoApto: apto ? rotuloAptoBloco(apto.apto, apto.bloco) || undefined : undefined,
-        idVisitanteRegistro: a.id_pessoa,
+        // Visita fora das 50 da lista: o id do próprio evento ainda é o dela.
+        idVisitanteRegistro: daVisita?.id ?? (gravaVisita ? a.id_pessoa : visitanteReg.id),
         observacao: obs,
       });
     }

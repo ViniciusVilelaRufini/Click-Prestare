@@ -7,6 +7,7 @@ import { formatarApto } from '../common/formatar-apto.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { origemDoAcesso } from '../common/origem-acesso.util';
+import { ehAberturaPeloInterfone, eventoEhDaPessoa, mesmoDonoDoEvento } from '../common/acesso-facial-espaco-id.util';
 import {
   ABERTURA_DIRETA_ANTES_MS,
   ABERTURA_DIRETA_DEPOIS_MS,
@@ -489,16 +490,23 @@ export class DashboardService {
     // espaços de id possíveis (Visita.id e, no caminho migrado, Pessoa.id),
     // deduplicando por `a.id` (registro do Acessos_Facial) caso os dois
     // agrupamentos acidentalmente apontem pro mesmo evento.
+    //
+    // Task 20: o número sozinho não diz de quem é o evento — a Visita deste
+    // visitante pode ter o mesmo número da Pessoa de outro (e vice-versa).
+    // Com a Pessoa conhecida, só fica o evento cujo id bate no espaço em que
+    // ele foi gravado (acesso-facial-espaco-id.util): sem isso o histórico do
+    // card mostrava passagens de terceiros.
     const getFaciaisDoVisitante = (idVisita: number, idPessoaAlt?: number): AcessoFacialRow[] => {
       const porVisita = facialPorVisitante.get(idVisita) ?? [];
-      if (idPessoaAlt == null || idPessoaAlt === idVisita) return porVisita;
-      const porPessoa = facialPorVisitante.get(idPessoaAlt) ?? [];
-      if (porPessoa.length === 0) return porVisita;
+      if (idPessoaAlt == null) return porVisita;
+      const porPessoa = idPessoaAlt === idVisita ? [] : facialPorVisitante.get(idPessoaAlt) ?? [];
+      const daVisita = new Set([idVisita]);
       const vistos = new Set<number>();
       const combinados: AcessoFacialRow[] = [];
       for (const a of [...porVisita, ...porPessoa]) {
         if (vistos.has(a.id)) continue;
         vistos.add(a.id);
+        if (!eventoEhDaPessoa(a, idPessoaAlt, daVisita)) continue;
         combinados.push(a);
       }
       return combinados;
@@ -924,7 +932,14 @@ export class DashboardService {
             // Para usar buildHistoricoAcessos precisamos das datas do visitante;
             // visitanteInfo aqui não tem data_entrada/data_saida — vamos buscar
             // direto dos acessos faciais agrupados
-            const acessosV = facialPorVisitante.get(a.id_pessoa) ?? [];
+            // Task 20: o mesmo número pode ser a Visita de um e a Pessoa de
+            // outro — no caminho migrado, só os eventos gravados no MESMO
+            // espaço de id deste (acesso-facial-espaco-id.util) são da pessoa
+            // do card.
+            const migrado = pessoasMigrationEnabled(this.prisma);
+            const acessosV = (facialPorVisitante.get(a.id_pessoa) ?? []).filter(
+              (row) => !migrado || mesmoDonoDoEvento(a, row),
+            );
             historicoAcessos = acessosV
               .map((row) => ({
                 evento: eventoDoHistorico(row.evento),
@@ -1022,11 +1037,6 @@ export class DashboardService {
  */
 const EVENTOS_DE_ENTRADA = ['entrada', 'acionado_auto'] as const;
 
-/** Abertura do portão pelo interfone (pedido, porteiro ou morador na chamada): é uma entrada. */
-function ehAberturaPeloInterfone(faceId: string | null | undefined): boolean {
-  const tipo = origemDoAcesso(faceId)?.tipo;
-  return tipo === 'pedido_interfone' || tipo === 'portaria_interfone' || tipo === 'morador_interfone' || tipo === 'interfone';
-}
 
 /**
  * Mesma passagem: eventos de entrada da mesma pessoa a menos de 2 min do primeiro (o facial

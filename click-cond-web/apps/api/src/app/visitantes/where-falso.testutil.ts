@@ -1,7 +1,7 @@
 /**
  * `where` do Prisma avaliado sobre uma linha em memória, para os bancos falsos
  * dos specs de visitantes. Cobre o que as gravações condicionais usam:
- * igualdade, `{ not: x }` (NULL não casa, como no SQL), `OR`, `AND` e `NOT`.
+ * igualdade, `{ not: x }` (NULL não casa, como no SQL), `{ in }`, `{ contains }`, `OR`, `AND` e `NOT`.
  */
 export function casaWhere(linha: Record<string, any>, where: Record<string, any> | undefined): boolean {
   if (!where) return true;
@@ -13,6 +13,7 @@ export function casaWhere(linha: Record<string, any>, where: Record<string, any>
     if (cond !== null && typeof cond === 'object' && !(cond instanceof Date)) {
       if ('not' in cond) return valor !== null && valor !== cond.not;
       if ('in' in cond) return (cond.in as any[]).includes(valor);
+      if ('contains' in cond) return typeof valor === 'string' && valor.includes(cond.contains);
       return true;
     }
     return campo === 'id' ? Number(valor) === Number(cond) : valor === cond;
