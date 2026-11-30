@@ -87,12 +87,19 @@
     <div class="ps-panel p-3 text-sm text-red-400" role="alert">{{ error() }}</div>
   }
 
+  @if (erroLista()) {
+    <div class="ps-panel p-3 text-sm text-red-400 flex items-center justify-between gap-3" role="alert">
+      <span>{{ erroLista() }}</span>
+      <button type="button" (click)="carregar()" class="ps-btn ps-btn-sec ps-btn-sm" data-atualizar>Atualizar</button>
+    </div>
+  }
+
   <!-- Lista -->
   @if (loading()) {
     <div class="ps-panel p-12 text-center">
       <div class="inline-block w-6 h-6 border-2 border-slate-300 border-t-[var(--ink)] rounded-full animate-spin"></div>
     </div>
-  } @else if (comunicados().length === 0) {
+  } @else if (comunicados().length === 0 && !erroLista()) {
     <div class="ps-panel ps-empty">
       <div class="ps-ico mx-auto mb-1">
         <svg class="w-6 h-6 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">

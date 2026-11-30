@@ -7,6 +7,8 @@ import { Comunicado, ComunicadosApi, CreateComunicado } from './comunicados.serv
 import { ConfirmService } from '../shared/confirm.service';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
+import { NetworkStatusService } from '../core/network-status.service';
+import { recarregarAoReconectar } from '../core/recarregar-ao-reconectar';
 
 @Component({
   selector: 'app-comunicados-page',
@@ -20,10 +22,13 @@ export class ComunicadosPageComponent implements OnInit {
   private route = inject(ActivatedRoute);
   private auth = inject(AuthService);
   private relogio = inject(ServerClockService);
+  private network = inject(NetworkStatusService);
 
   readonly comunicados = signal<Comunicado[]>([]);
   readonly loading = signal(true);
   readonly error = signal<string | null>(null);
+  /** Erro da carga da lista (some o estado vazio; recarrega ao reconectar). */
+  readonly erroLista = signal<string | null>(null);
   readonly saving = signal(false);
 
   showForm = false;
@@ -65,6 +70,7 @@ export class ComunicadosPageComponent implements OnInit {
       this.idCondominio();
       untracked(() => this.carregarAcesso());
     });
+    recarregarAoReconectar(() => !!this.erroLista(), () => this.carregar());
   }
 
   readonly ultimo = computed(() => this.comunicados()[0] ?? null);
@@ -112,13 +118,14 @@ export class ComunicadosPageComponent implements OnInit {
 
   carregar() {
     this.loading.set(true);
+    this.erroLista.set(null);
     this.api.list().subscribe({
       next: (data) => {
         this.comunicados.set(data);
         this.loading.set(false);
       },
       error: (e) => {
-        this.error.set(e?.error?.message ?? 'Falha ao carregar comunicados.');
+        this.erroLista.set(this.network.getFriendlyErrorMessage(e, 'Não foi possível carregar os comunicados'));
         this.loading.set(false);
       },
     });

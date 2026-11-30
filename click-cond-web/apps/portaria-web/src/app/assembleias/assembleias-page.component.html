@@ -46,7 +46,12 @@
   </div>
 
   @if (erro()) {
-    <div class="ps-panel p-3 text-sm text-red-400" role="alert">{{ erro() }}</div>
+    <div class="ps-panel p-3 text-sm text-red-400 flex items-center justify-between gap-3" role="alert">
+      <span>{{ erro() }}</span>
+      @if (erroCarga()) {
+        <button type="button" (click)="carregarGeral()" class="ps-btn ps-btn-sec ps-btn-sm" data-atualizar>Atualizar</button>
+      }
+    </div>
   }
 
   <!-- CONTEÚDO -->
@@ -210,10 +215,14 @@
     } @else {
       <!-- Lista Geral de Assembleias -->
       @if (assembleias().length === 0) {
-        <div class="ps-panel ps-empty">
-          <p class="text-sm text-slate-300 font-medium">Nenhuma assembleia agendada</p>
-          <p class="text-xs text-slate-500 mt-1">Utilize o botão "Agendar Assembleia" para convocar os moradores</p>
-        </div>
+        @if (!erroCarga()) {
+          <div class="ps-panel ps-empty">
+            <p class="text-sm text-slate-300 font-medium">Nenhuma assembleia agendada</p>
+            @if (podeGerir()) {
+              <p class="text-xs text-slate-500 mt-1">Utilize o botão "Agendar Assembleia" para convocar os moradores</p>
+            }
+          </div>
+        }
       } @else {
         <h3 class="ps-label">Próximas</h3>
         @if (assembleiasProximas().length === 0) {
@@ -301,7 +310,9 @@
     }
   } @else {
     <!-- Grade de Enquetes -->
-    @if (enquetes().length === 0) {
+    @if (enquetes().length === 0 && erroCarga()) {
+      <!-- A carga falhou: o aviso de erro acima basta. -->
+    } @else if (enquetes().length === 0) {
       <div class="ps-panel ps-empty">
         <p class="text-sm text-slate-300 font-medium">Nenhuma enquete cadastrada</p>
         <p class="text-xs text-slate-500 mt-1">Faça perguntas rápidas para entender a preferência da vizinhança</p>

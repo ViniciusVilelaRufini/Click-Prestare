@@ -7,6 +7,8 @@ import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
 import { ServerClockService } from '../core/server-clock.service';
+import { NetworkStatusService } from '../core/network-status.service';
+import { recarregarAoReconectar } from '../core/recarregar-ao-reconectar';
 import {
   MapaVotacao,
   VotoDoMapa,
@@ -48,6 +50,11 @@ export class AssembleiasPageComponent implements OnInit {
   private auth = inject(AuthService);
   /** Hora do servidor: o PC da portaria costuma estar com o relógio errado. */
   private relogio = inject(ServerClockService);
+  private network = inject(NetworkStatusService);
+
+  constructor() {
+    recarregarAoReconectar(() => !!this.erroCarga(), () => this.carregarGeral());
+  }
 
   /** Hoje (relógio do servidor) como AAAA-MM-DD. */
   private hojeIso(): string {
@@ -68,6 +75,8 @@ export class AssembleiasPageComponent implements OnInit {
 
   /** Erro da página (lista, painel, excluir, encerrar). */
   readonly erro = signal<string | null>(null);
+  /** A carga da lista falhou: some o estado vazio (a lista não está vazia, não carregou) e recarrega ao reconectar. */
+  readonly erroCarga = signal(false);
   /** Erro dentro do drawer de agendar. */
   readonly erroAssembleia = signal<string | null>(null);
 
@@ -124,6 +133,7 @@ export class AssembleiasPageComponent implements OnInit {
   carregarGeral() {
     this.loading.set(true);
     this.erro.set(null);
+    this.erroCarga.set(false);
     this.api.listAssembleias().subscribe({
       next: (assemb) => {
         this.assembleias.set(assemb);
@@ -134,13 +144,15 @@ export class AssembleiasPageComponent implements OnInit {
           },
           error: (e) => {
             this.loading.set(false);
-            this.erro.set(msgErro(e, 'Falha ao carregar as enquetes.'));
+            this.erroCarga.set(true);
+            this.erro.set(this.network.getFriendlyErrorMessage(e, 'Não foi possível carregar as enquetes'));
           },
         });
       },
       error: (e) => {
         this.loading.set(false);
-        this.erro.set(msgErro(e, 'Falha ao carregar as assembleias.'));
+        this.erroCarga.set(true);
+        this.erro.set(this.network.getFriendlyErrorMessage(e, 'Não foi possível carregar as assembleias'));
       },
     });
   }

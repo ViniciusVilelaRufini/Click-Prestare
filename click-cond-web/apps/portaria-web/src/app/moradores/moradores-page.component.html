@@ -40,19 +40,19 @@
   <div class="ps-kpis">
     <div class="ps-kpi">
       <div class="ps-kpi-row1"><p class="ps-label">Total</p></div>
-      <div class="ps-kpi-row2"><p class="ps-num">{{ stats().total < 10 ? '0' + stats().total : stats().total }}</p></div>
+      <div class="ps-kpi-row2"><p class="ps-num">{{ contador(stats().total) }}</p></div>
     </div>
     <div class="ps-kpi">
       <div class="ps-kpi-row1"><p class="ps-label">Proprietários</p></div>
-      <div class="ps-kpi-row2"><p class="ps-num">{{ stats().proprietarios < 10 ? '0' + stats().proprietarios : stats().proprietarios }}</p></div>
+      <div class="ps-kpi-row2"><p class="ps-num">{{ contador(stats().proprietarios) }}</p></div>
     </div>
     <div class="ps-kpi">
       <div class="ps-kpi-row1"><p class="ps-label">Inquilinos</p></div>
-      <div class="ps-kpi-row2"><p class="ps-num">{{ stats().inquilinos < 10 ? '0' + stats().inquilinos : stats().inquilinos }}</p></div>
+      <div class="ps-kpi-row2"><p class="ps-num">{{ contador(stats().inquilinos) }}</p></div>
     </div>
     <div class="ps-kpi">
       <div class="ps-kpi-row1"><p class="ps-label">Dependentes</p></div>
-      <div class="ps-kpi-row2"><p class="ps-num">{{ stats().dependentes < 10 ? '0' + stats().dependentes : stats().dependentes }}</p></div>
+      <div class="ps-kpi-row2"><p class="ps-num">{{ contador(stats().dependentes) }}</p></div>
     </div>
   </div>
 
@@ -70,7 +70,7 @@
       <button (click)="filtroTipo.set(filtroSemNascimento)" [class.on]="filtroTipo() === filtroSemNascimento"
               data-filtro-sem-nascimento
               title="Moradores sem data de nascimento: não recebem o acesso ao app até ela ser preenchida">
-        Sem data de nascimento ({{ stats().semNascimento }})
+        Sem data de nascimento ({{ erroCarga() && !moradores().length ? '—' : stats().semNascimento }})
       </button>
     </div>
     </div>
@@ -672,6 +672,13 @@
   }
 
   <!-- Com o drawer aberto o erro aparece dentro dele, não na página atrás do scrim. -->
+  @if (erroCarga()) {
+    <div class="p-3 border border-[var(--line-200)] text-sm text-[var(--signal-danger)] flex items-center justify-between gap-3" role="alert">
+      <span>{{ erroCarga() }}</span>
+      <button type="button" (click)="carregar()" class="ps-btn ps-btn-sec ps-btn-sm" data-atualizar>Atualizar</button>
+    </div>
+  }
+
   @if (error() && !showForm) {
     <div class="p-3 border border-[var(--line-200)] text-sm text-[var(--signal-danger)]">{{ error() }}</div>
   }
@@ -682,6 +689,8 @@
       <div class="ps-empty">
         <div class="inline-block w-6 h-6 border-2 border-t-[var(--ink)] border-[var(--line-200)] rounded-full animate-spin"></div>
       </div>
+    } @else if (moradoresFiltrados().length === 0 && erroCarga()) {
+      <!-- A carga falhou: o aviso acima basta; "nenhum morador" seria falso. -->
     } @else if (moradoresFiltrados().length === 0) {
       <div class="ps-empty">
         <div class="ps-ico !w-12 !h-12">

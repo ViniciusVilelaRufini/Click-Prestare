@@ -11,7 +11,7 @@
       </div>
       <div class="ps-phead-t">
         <h1 class="ps-h1">Documentos Oficiais</h1>
-        <p class="text-sm">Publicação de Atas, Convenções, Regimentos e Balancetes</p>
+        <p class="text-sm">Normas, Regimentos e Atas de Assembleia</p>
       </div>
     </div>
 
@@ -44,7 +44,12 @@
   </div>
 
   @if (erro()) {
-    <div class="ps-panel p-3 text-sm text-red-400" role="alert">{{ erro() }}</div>
+    <div class="ps-panel p-3 text-sm text-red-400 flex items-center justify-between gap-3" role="alert">
+      <span>{{ erro() }}</span>
+      @if (erroCarga()) {
+        <button type="button" (click)="carregar()" class="ps-btn ps-btn-sec ps-btn-sm" data-atualizar>Atualizar</button>
+      }
+    </div>
   }
 
   <!-- Grid de Documentos -->
@@ -52,10 +57,12 @@
     <div class="ps-panel p-12 text-center">
       <div class="inline-block w-6 h-6 border-2 border-line-200 border-t-ink rounded-full animate-spin"></div>
     </div>
-  } @else if (documentos().length === 0 && !erro()) {
+  } @else if (documentos().length === 0 && !erroCarga()) {
     <div class="ps-panel p-12 text-center space-y-2 animate-fadeIn">
-      <p class="text-sm text-slate-300 font-medium">Nenhum documento publicado nesta categoria</p>
-      <p class="text-xs text-slate-500">Utilize o botão superior para disponibilizar arquivos PDF aos condôminos</p>
+      <p class="text-sm text-slate-300 font-medium">Nenhum documento publicado nesta categoria.</p>
+      @if (podeGerir()) {
+        <p class="text-xs text-slate-500">Utilize o botão superior para disponibilizar arquivos PDF aos condôminos</p>
+      }
     </div>
   } @else {
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 animate-fadeIn">

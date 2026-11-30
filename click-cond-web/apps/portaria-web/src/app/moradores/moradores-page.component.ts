@@ -18,6 +18,8 @@ import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { AuthService } from '../auth/auth.service';
 import { ehSindicoDoToken } from '../auth/papel';
 import { ToastService } from '../shared/toast.service';
+import { NetworkStatusService } from '../core/network-status.service';
+import { recarregarAoReconectar } from '../core/recarregar-ao-reconectar';
 
 import { compressImage } from '../shared/image-compress.util';
 import { MaskDocPipe } from '../shared/mask-doc.pipe';
@@ -45,6 +47,7 @@ export class MoradoresPageComponent implements OnInit {
   private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
   private toast = inject(ToastService);
+  private network = inject(NetworkStatusService);
   private cdr = inject(ChangeDetectorRef);
   private route = inject(ActivatedRoute);
 
@@ -54,6 +57,7 @@ export class MoradoresPageComponent implements OnInit {
   idCondominioAtual = () => this.auth.porteiroInfo()?.id_condominio ?? null;
 
   constructor() {
+    recarregarAoReconectar(() => !!this.erroCarga(), () => { this.carregar(); this.carregarApartamentos(); });
     effect(() => {
       this.filtroTipo();
       const termo = this.search();
@@ -159,6 +163,8 @@ export class MoradoresPageComponent implements OnInit {
   readonly apartamentos = signal<Apartamento[]>([]);
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
+  /** A carga da lista falhou (contadores viram "—", some o vazio; recarrega ao reconectar). */
+  readonly erroCarga = signal<string | null>(null);
   readonly search = signal('');
   readonly filtroTipo = signal<string>('');
 
@@ -323,9 +329,7 @@ export class MoradoresPageComponent implements OnInit {
 
   ngOnInit() {
     this.carregar();
-    this.aptApi.list().subscribe({
-      next: (data) => this.apartamentos.set(data),
-    });
+    this.carregarApartamentos();
     this.route.queryParams.subscribe((params) => {
       if (params['search']) {
         this.search.set(params['search']);
@@ -373,9 +377,24 @@ export class MoradoresPageComponent implements OnInit {
     });
   }
 
+  /** Sem `error`, a queda da API virava `Uncaught [object Object]` no console. */
+  private carregarApartamentos() {
+    this.aptApi.list().subscribe({
+      next: (data) => this.apartamentos.set(data),
+      error: () => undefined,
+    });
+  }
+
+  /** Contador do painel: com a API fora (lista não carregou) mostra "—", não "00". */
+  contador(n: number): string {
+    if (this.erroCarga() && this.moradores().length === 0) return '—';
+    return n < 10 ? '0' + n : String(n);
+  }
+
   carregar() {
     this.loading.set(true);
     this.error.set(null);
+    this.erroCarga.set(null);
     // Sempre carrega TODOS os moradores — filtro textual é feito localmente via computed
     this.api.list(undefined).subscribe({
       next: (data) => { 
@@ -383,7 +402,10 @@ export class MoradoresPageComponent implements OnInit {
         this.pagina.set(1);
         this.loading.set(false); 
       },
-      error: (e) => { this.error.set(e?.message ?? 'Erro'); this.loading.set(false); },
+      error: (e) => {
+        this.erroCarga.set(this.network.getFriendlyErrorMessage(e, 'Não foi possível carregar os moradores'));
+        this.loading.set(false);
+      },
     });
   }
 

@@ -85,7 +85,9 @@ describe('AssembleiasPageComponent — erros, papel e ATA', () => {
     });
     fixture.detectChanges();
     expect(comp.loading()).toBe(false);
-    expect(el.textContent).toContain('Http failure');
+    // Texto técnico do HttpClient nunca chega à tela: vira a mensagem amigável do NetworkStatusService.
+    expect(el.textContent).toContain('Não foi possível carregar as assembleias');
+    expect(el.textContent).not.toContain('Http failure');
   });
 
   it('enquetes com erro: sai do spinner e mostra a mensagem', () => {

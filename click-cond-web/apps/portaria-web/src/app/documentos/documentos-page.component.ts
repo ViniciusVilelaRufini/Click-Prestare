@@ -5,6 +5,8 @@ import { DocumentosApi, DocumentoItem } from './documentos.service';
 import { ConfirmService } from '../shared/confirm.service';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
+import { NetworkStatusService } from '../core/network-status.service';
+import { recarregarAoReconectar } from '../core/recarregar-ao-reconectar';
 
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 
@@ -24,12 +26,19 @@ export class DocumentosPageComponent implements OnInit {
   private api = inject(DocumentosApi);
   private confirm = inject(ConfirmService);
   private auth = inject(AuthService);
+  private network = inject(NetworkStatusService);
+
+  constructor() {
+    recarregarAoReconectar(() => !!this.erroCarga(), () => this.carregar());
+  }
 
   readonly loading = signal(true);
   readonly isAtaTab = signal(false);
   readonly documentos = signal<DocumentoItem[]>([]);
   /** Erro da lista ou da exclusão. */
   readonly erro = signal<string | null>(null);
+  /** A carga da lista falhou (some o estado vazio; recarrega ao reconectar). */
+  readonly erroCarga = signal(false);
 
   /**
    * Publicar e excluir são do síndico e do funcionário do app: a API recusa o
@@ -59,6 +68,7 @@ export class DocumentosPageComponent implements OnInit {
   carregar() {
     this.loading.set(true);
     this.erro.set(null);
+    this.erroCarga.set(false);
     this.api.listDocumentos(this.isAtaTab()).subscribe({
       next: (res) => {
         this.documentos.set(res || []);
@@ -67,7 +77,8 @@ export class DocumentosPageComponent implements OnInit {
       error: (e) => {
         this.documentos.set([]);
         this.loading.set(false);
-        this.erro.set(msgErro(e, 'Falha ao carregar os documentos.'));
+        this.erroCarga.set(true);
+        this.erro.set(this.network.getFriendlyErrorMessage(e, 'Não foi possível carregar os documentos'));
       },
     });
   }
