@@ -7,6 +7,7 @@ import { NetworkStatusService } from '../core/network-status.service';
 import { ThemeService } from '../shared/theme.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { InterfoneStore } from '../interfone/interfone.store';
+import { ConfirmService } from '../shared/confirm.service';
 
 interface NavItem {
   label: string;
@@ -70,12 +71,24 @@ interface NavGroup {
 export class SidebarComponent {
   readonly auth = inject(AuthService);
   private readonly router = inject(Router);
+  private readonly confirm = inject(ConfirmService);
   private theme = inject(ThemeService);
   private readonly rede = inject(NetworkStatusService);
   /** Estado real da conexão (navegador + última resposta da API). */
   readonly semConexao = this.rede.hasConnectionIssue;
   readonly isLight = this.theme.isLight;
   @Output() linkClicked = new EventEmitter<void>();
+
+  /** Sair pede confirmação: um clique sem querer derrubava o turno (e o aparelho confiável do síndico). */
+  async sair(): Promise<void> {
+    const ok = await this.confirm.ask({
+      title: 'Sair do console',
+      message: 'Encerrar o turno neste computador?',
+      confirmLabel: 'Sair',
+      variant: 'primary',
+    });
+    if (ok) this.auth.logout();
+  }
 
   readonly isPorteiro = computed(() => ehPorteiro(this.auth.porteiroInfo()));
   /** Interfone ligado para este login (porteiro de condomínio com o módulo contratado e ativo). */

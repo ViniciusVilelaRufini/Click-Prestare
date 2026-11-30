@@ -63,10 +63,13 @@ describe('RedefinirSenhaPageComponent — Web Reset (F2)', () => {
     const { component } = build({}, { token: 'token-123' });
     component.ngOnInit();
 
-    component.novaSenha.set('12345');
-    component.confirmarSenha.set('12345');
-    component.salvar();
-    expect(component.erro()).toContain('mínimo 6 caracteres');
+    // Mesma regra da troca de senha do console: 8+ e fora da lista de óbvias.
+    for (const fraca of ['12345', '1234567', 'admin123', 'Password']) {
+      component.novaSenha.set(fraca);
+      component.confirmarSenha.set(fraca);
+      component.salvar();
+      expect(component.erro()).toContain('pelo menos 8 caracteres');
+    }
 
     component.novaSenha.set('SenhaForte123');
     component.confirmarSenha.set('SenhaDiferente');

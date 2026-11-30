@@ -35,6 +35,7 @@ describe('ConvitePageComponent — token público', () => {
     };
   }
 
+  beforeEach(() => sessionStorage.clear());
   afterEach(() => TestBed.resetTestingModule());
 
   it('aceita o token vindo da query na raiz pública', () => {
@@ -44,6 +45,21 @@ describe('ConvitePageComponent — token público', () => {
 
     const request = http.expectOne(`${API_BASE}/convites/publico/token-query`);
     request.flush({ condominio: 'Edifício Demo', unidade: '101', is_prestador: false });
+  });
+
+  it('tira o token da barra de endereço depois de ler (o F5 segue abrindo o mesmo convite)', () => {
+    const troca = jest.spyOn(history, 'replaceState');
+    const { component, http } = build({ token: 'token-rota' }, {});
+    component.ngOnInit();
+    http.expectOne(`${API_BASE}/convites/publico/token-rota`).flush({ condominio: 'Edifício Demo', unidade: '101', is_prestador: false });
+    expect(troca).toHaveBeenCalledWith(history.state, '', '/convite');
+    troca.mockRestore();
+
+    // recarga: a rota já não traz o token, a cópia da aba traz
+    TestBed.resetTestingModule();
+    const recarga = build({}, {});
+    recarga.component.ngOnInit();
+    recarga.http.expectOne(`${API_BASE}/convites/publico/token-rota`).flush({ condominio: 'Edifício Demo', unidade: '101', is_prestador: false });
   });
 
   it('prioriza o token da rota quando rota e query existem', () => {

@@ -6,6 +6,7 @@ import { AuthService } from '../auth/auth.service';
 import { NetworkStatusService } from '../core/network-status.service';
 import { ThemeService } from '../shared/theme.service';
 import { InterfoneStore } from '../interfone/interfone.store';
+import { ConfirmService } from '../shared/confirm.service';
 
 describe('SidebarComponent — itens do menu por papel', () => {
   let info: any;
@@ -66,5 +67,35 @@ describe('SidebarComponent — estado de conexão', () => {
     expect(s.semConexao()).toBe(false);
     rede.hasConnectionIssue.set(true);
     expect(s.semConexao()).toBe(true);
+  });
+});
+
+describe('SidebarComponent — Sair pede confirmação', () => {
+  function montar(resposta: boolean) {
+    const logout = jest.fn();
+    const ask = jest.fn().mockResolvedValue(resposta);
+    TestBed.configureTestingModule({
+      providers: [
+        provideRouter([]),
+        { provide: AuthService, useValue: { porteiroInfo: () => ({ turno: 'Diurno' }), logout } },
+        { provide: ThemeService, useValue: { isLight: signal(false), toggleTheme: jest.fn() } },
+        { provide: InterfoneStore, useValue: { ativo: signal(false) } },
+        { provide: ConfirmService, useValue: { ask } },
+      ],
+    });
+    return { logout, ask, s: TestBed.runInInjectionContext(() => new SidebarComponent()) };
+  }
+
+  it('confirmando, encerra o turno', async () => {
+    const { s, logout, ask } = montar(true);
+    await s.sair();
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ message: 'Encerrar o turno neste computador?' }));
+    expect(logout).toHaveBeenCalled();
+  });
+
+  it('cancelando, a sessão segue aberta', async () => {
+    const { s, logout } = montar(false);
+    await s.sair();
+    expect(logout).not.toHaveBeenCalled();
   });
 });

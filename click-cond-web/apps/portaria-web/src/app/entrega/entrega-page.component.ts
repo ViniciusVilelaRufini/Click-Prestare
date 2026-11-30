@@ -53,6 +53,8 @@ const LIMITE_ACOMPANHAMENTO_MS = 40 * 60_000;
 /** Lado maior da selfie enviada. */
 const LADO_MAX_FOTO = 800;
 const QUALIDADE_FOTO = 0.8;
+/** Cópia do token do portão só nesta aba: com a URL limpa, o F5 não pode virar "QR indisponível". */
+const CHAVE_TOKEN_ABA = 'prestare.entrega.portao';
 
 const FINAIS: SituacaoEntrega[] = ['vou_buscar', 'recusado', 'expirado'];
 
@@ -366,6 +368,28 @@ export class EntregaPageComponent implements OnInit, OnDestroy {
   });
 
   private tokenPortao = '';
+
+  private lerTokenDaAba(): string {
+    try {
+      return (this.document.defaultView?.sessionStorage.getItem(CHAVE_TOKEN_ABA) ?? '').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  private tirarTokenDaUrl(token: string) {
+    try {
+      this.document.defaultView?.sessionStorage.setItem(CHAVE_TOKEN_ABA, token);
+    } catch {
+      /* sem storage: só não sobrevive a recarregar a aba */
+    }
+    try {
+      const w = this.document.defaultView;
+      w?.history.replaceState(w.history.state, '', '/entrega');
+    } catch {
+      /* navegador sem History API: o token só fica na barra */
+    }
+  }
   private pedido: string | null = null;
   private parado = false;
   private consulta: Subscription | null = null;
@@ -380,11 +404,14 @@ export class EntregaPageComponent implements OnInit, OnDestroy {
   };
 
   ngOnInit() {
-    this.tokenPortao = (
+    const daUrl = (
       this.route.snapshot.paramMap.get('token') ??
       this.route.snapshot.queryParamMap.get('entrega') ??
       ''
     ).trim();
+    // O token sai da barra de endereço; a cópia da aba cobre o F5 (a URL vira `/entrega`).
+    this.tokenPortao = daUrl || this.lerTokenDaAba();
+    if (daUrl) this.tirarTokenDaUrl(daUrl);
 
     if (!this.tokenPortao) {
       this.fase.set('indisponivel');

@@ -36,6 +36,7 @@ export const appRoutes: Route[] = [
     path: '',
     pathMatch: 'full',
     canMatch: [redefinirSenhaPorQueryCanMatch],
+    title: 'Redefinir senha',
     loadComponent: () =>
       import('./auth/redefinir-senha-page.component').then((m) => m.RedefinirSenhaPageComponent),
   },
@@ -46,6 +47,7 @@ export const appRoutes: Route[] = [
     path: '',
     pathMatch: 'full',
     canMatch: [convitePorQueryCanMatch],
+    title: 'Convite de visita',
     loadComponent: () =>
       import('./convite/convite-page.component').then((m) => m.ConvitePageComponent),
   },
@@ -56,6 +58,7 @@ export const appRoutes: Route[] = [
     path: '',
     pathMatch: 'full',
     canMatch: [passePorQueryCanMatch],
+    title: 'Passe do visitante',
     loadComponent: () =>
       import('./passe/passe-page.component').then((m) => m.PassePageComponent),
   },
@@ -66,11 +69,13 @@ export const appRoutes: Route[] = [
     path: '',
     pathMatch: 'full',
     canMatch: [entregaPorQueryCanMatch],
+    title: 'Entrega no portão',
     loadComponent: () =>
       import('./entrega/entrega-page.component').then((m) => m.EntregaPageComponent),
   },
   {
     path: 'login',
+    title: 'Entrar',
     loadComponent: () =>
       import('./auth/login-page.component').then((m) => m.LoginPageComponent),
   },
@@ -78,11 +83,13 @@ export const appRoutes: Route[] = [
     // Área Central (operadores da Prestare que atendem vários condomínios): login próprio, fora do shell do
     // condomínio. O token do operador fica em `central_token` e não abre nenhuma tela de condomínio.
     path: 'central/login',
+    title: 'Prestare Central',
     loadComponent: () =>
       import('./central/central-login-page.component').then((m) => m.CentralLoginPageComponent),
   },
   {
     path: 'central',
+    title: 'Prestare Central',
     canActivate: [centralGuard],
     loadComponent: () =>
       import('./central/central-page.component').then((m) => m.CentralPageComponent),
@@ -90,12 +97,14 @@ export const appRoutes: Route[] = [
   {
     // Pública: aberta pelo link enviado por e-mail para redefinir senha.
     path: 'redefinir-senha',
+    title: 'Redefinir senha',
     loadComponent: () =>
       import('./auth/redefinir-senha-page.component').then((m) => m.RedefinirSenhaPageComponent),
   },
   {
     // Fora do shell: é uma tela cheia, mostrada antes de entrar no console.
     path: 'selecionar-condominio',
+    title: 'Escolher condomínio',
     canActivate: [authGuard],
     loadComponent: () =>
       import('./auth/selecionar-condominio.component').then(
@@ -107,6 +116,7 @@ export const appRoutes: Route[] = [
     // ter conta. A trava não é guard, é o token — 32 bytes aleatórios, de uso
     // único e validade de 24h.
     path: 'convite/:token',
+    title: 'Convite de visita',
     loadComponent: () =>
       import('./convite/convite-page.component').then((m) => m.ConvitePageComponent),
   },
@@ -116,6 +126,7 @@ export const appRoutes: Route[] = [
     // tem rota curinga, então sem isto a tela fica BRANCA, que é a pior
     // resposta possível: parece defeito e não diz nada.
     path: 'convite',
+    title: 'Convite de visita',
     loadComponent: () =>
       import('./convite/convite-page.component').then((m) => m.ConvitePageComponent),
   },
@@ -124,12 +135,14 @@ export const appRoutes: Route[] = [
     // trocado quando o morador cancela o link). Mantida para quando a
     // hospedagem servir caminho profundo; o link gerado hoje usa `#passe=`.
     path: 'passe/:token',
+    title: 'Passe do visitante',
     loadComponent: () =>
       import('./passe/passe-page.component').then((m) => m.PassePageComponent),
   },
   {
     // Sem token: mesma tela de passe indisponível, em vez de tela branca.
     path: 'passe',
+    title: 'Passe do visitante',
     loadComponent: () =>
       import('./passe/passe-page.component').then((m) => m.PassePageComponent),
   },
@@ -138,32 +151,38 @@ export const appRoutes: Route[] = [
     // entregador; quem decide a entrada é o morador). Mantida para quando a
     // hospedagem servir caminho profundo; o QR gerado hoje usa `?entrega=`.
     path: 'entrega/:token',
+    title: 'Entrega no portão',
     loadComponent: () =>
       import('./entrega/entrega-page.component').then((m) => m.EntregaPageComponent),
   },
   {
     // Sem token: tela de QR indisponível, em vez de tela branca.
     path: 'entrega',
+    title: 'Entrega no portão',
     loadComponent: () =>
       import('./entrega/entrega-page.component').then((m) => m.EntregaPageComponent),
   },
   {
     path: 'politica-de-privacidade',
+    title: 'Política de privacidade',
     loadComponent: () =>
       import('./legal/politica-privacidade.component').then((m) => m.PoliticaPrivacidadeComponent),
   },
   {
     path: 'politica-privacidade',
+    title: 'Política de privacidade',
     loadComponent: () =>
       import('./legal/politica-privacidade.component').then((m) => m.PoliticaPrivacidadeComponent),
   },
   {
     path: 'exclusao-de-conta',
+    title: 'Exclusão de conta',
     loadComponent: () =>
       import('./legal/exclusao-conta.component').then((m) => m.ExclusaoContaComponent),
   },
   {
     path: 'exclusao-conta',
+    title: 'Exclusão de conta',
     loadComponent: () =>
       import('./legal/exclusao-conta.component').then((m) => m.ExclusaoContaComponent),
   },
@@ -177,6 +196,7 @@ export const appRoutes: Route[] = [
       { path: '', pathMatch: 'full', redirectTo: 'dashboard' },
       {
         path: 'dashboard',
+        title: 'Dashboard',
         loadComponent: () =>
           import('./dashboard/dashboard-page.component').then(
             (m) => m.DashboardPageComponent,
@@ -184,6 +204,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'interfone',
+        title: 'Interfone',
         loadComponent: () =>
           import('./interfone/interfone-page.component').then(
             (m) => m.InterfonePageComponent,
@@ -191,6 +212,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'visitantes',
+        title: 'Visitantes',
         data: { modo: 'visitante' },
         loadComponent: () =>
           import('./visitantes/visitantes-page.component').then(
@@ -200,6 +222,7 @@ export const appRoutes: Route[] = [
       {
         // Gestão de acesso de prestadores (mesma UI de Visitantes, is_prestador=1).
         path: 'prestadores',
+        title: 'Prestadores',
         data: { modo: 'prestador' },
         loadComponent: () =>
           import('./visitantes/visitantes-page.component').then(
@@ -209,6 +232,7 @@ export const appRoutes: Route[] = [
       {
         // Cadastro fixo de empresas/profissionais (Prestadores_servico).
         path: 'prestadores/cadastro',
+        title: 'Cadastro de prestadores',
         loadComponent: () =>
           import('./prestadores/prestadores-page.component').then(
             (m) => m.PrestadoresPageComponent,
@@ -216,6 +240,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'moradores',
+        title: 'Moradores',
         loadComponent: () =>
           import('./moradores/moradores-page.component').then(
             (m) => m.MoradoresPageComponent,
@@ -223,6 +248,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'apartamentos',
+        title: 'Apartamentos',
         loadComponent: () =>
           import('./apartamentos/apartamentos-page.component').then(
             (m) => m.ApartamentosPageComponent,
@@ -230,6 +256,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'veiculos',
+        title: 'Veículos',
         loadComponent: () =>
           import('./veiculos/veiculos-page.component').then(
             (m) => m.VeiculosPageComponent,
@@ -237,6 +264,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'ocorrencias',
+        title: 'Ocorrências',
         loadComponent: () =>
           import('./ocorrencias/ocorrencias-page.component').then(
             (m) => m.OcorrenciasPageComponent,
@@ -244,6 +272,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'comunicados',
+        title: 'Comunicados',
         loadComponent: () =>
           import('./comunicados/comunicados-page.component').then(
             (m) => m.ComunicadosPageComponent,
@@ -251,6 +280,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'encomendas',
+        title: 'Encomendas',
         loadComponent: () =>
           import('./encomendas/encomendas-page.component').then(
             (m) => m.EncomendasPageComponent,
@@ -258,6 +288,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'delivery',
+        title: 'Delivery',
         loadComponent: () =>
           import('./delivery/delivery-page.component').then(
             (m) => m.DeliveryPageComponent,
@@ -265,6 +296,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'areas-sociais',
+        title: 'Áreas sociais',
         loadComponent: () =>
           import('./areas-sociais/areas-sociais-page.component').then(
             (m) => m.AreasSociaisPageComponent,
@@ -272,6 +304,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'assembleias',
+        title: 'Assembleias',
         loadComponent: () =>
           import('./assembleias/assembleias-page.component').then(
             (m) => m.AssembleiasPageComponent,
@@ -279,6 +312,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'financeiro',
+        title: 'Financeiro',
         loadComponent: () =>
           import('./financeiro/financeiro-page.component').then(
             (m) => m.FinanceiroPageComponent,
@@ -286,6 +320,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'documentos',
+        title: 'Documentos',
         loadComponent: () =>
           import('./documentos/documentos-page.component').then(
             (m) => m.DocumentosPageComponent,
@@ -293,6 +328,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'configuracoes',
+        title: 'Configurações',
         loadComponent: () =>
           import('./configuracoes/configuracoes-page.component').then(
             (m) => m.ConfiguracoesPageComponent,
@@ -300,6 +336,7 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'terminais-faciais',
+        title: 'Terminais faciais',
         loadComponent: () =>
           import('./terminais-faciais/terminais-faciais-page.component').then(
             (m) => m.TerminaisFaciaisPageComponent,
@@ -307,11 +344,19 @@ export const appRoutes: Route[] = [
       },
       {
         path: 'relatorios',
+        title: 'Relatórios',
         loadComponent: () =>
           import('./relatorios/relatorios-page.component').then(
             (m) => m.RelatoriosPageComponent,
           ),
       },
     ],
+  },
+  {
+    // Endereço que não existe (digitado errado, link antigo). Sem isto a tela ficava em branco.
+    path: '**',
+    title: 'Página não encontrada',
+    loadComponent: () =>
+      import('./nao-encontrado/nao-encontrado-page.component').then((m) => m.NaoEncontradoPageComponent),
   },
 ];

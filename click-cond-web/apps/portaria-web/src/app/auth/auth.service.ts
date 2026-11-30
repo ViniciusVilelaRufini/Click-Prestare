@@ -38,6 +38,7 @@ const INFO_KEY = 'portaria_info';
 const DEVICE_KEY = 'portaria_device_token';
 /** Quanto o aviso de "Sair" à API pode demorar antes de desistir (a tela não espera por ele). */
 const LOGOUT_TIMEOUT_MS = 3_000;
+export const MSG_SESSAO_ENCERRADA = 'Sua sessão foi encerrada. Entre novamente.';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -63,6 +64,9 @@ export class AuthService {
    * token antigo — o socket do tempo real — reconecta com o novo: o antigo deixa de valer na API.
    */
   readonly tokenRenovado$ = new Subject<string>();
+
+  /** Aviso mostrado no login depois que a API encerrou a sessão (401 com token). A tela de login o apaga ao tentar entrar. */
+  readonly avisoLogin = signal<string | null>(null);
 
   get token(): string | null {
     return localStorage.getItem(TOKEN_KEY);
@@ -90,7 +94,7 @@ export class AuthService {
           this._info.set(updated);
         }
       },
-      error: () => this.condominioNome.set('Click Condomínio')
+      error: () => this.condominioNome.set('Condomínio')
     });
   }
 
@@ -203,6 +207,9 @@ export class AuthService {
     // O storage sai ANTES do POST, e o token vai no cabeçalho à mão: com o storage limpo o interceptor não põe
     // token nem trata o 401 desta chamada como sessão encerrada — um 401 aqui não dispara outro logout.
     this._limparSessao();
+    // `avisarServidor: false` é o 401 do interceptor: a API já não aceita o token (outra aba saiu, ou venceu).
+    // O login explica por que a pessoa voltou para ele, em vez de parecer um defeito.
+    this.avisoLogin.set(opcoes.avisarServidor === false && token ? MSG_SESSAO_ENCERRADA : null);
     if (token && opcoes.avisarServidor !== false) {
       this.http
         .post('/api/auth/logout-portaria', {}, { headers: new HttpHeaders({ Authorization: `Bearer ${token}` }) })

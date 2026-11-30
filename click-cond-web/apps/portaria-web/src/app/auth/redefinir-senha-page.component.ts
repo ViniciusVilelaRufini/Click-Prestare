@@ -6,6 +6,9 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { API_BASE } from '../shared/api.config';
 import { ThemeService } from '../shared/theme.service';
 
+/** Espelha a lista do servidor; o que ela deixar passar o servidor ainda confere. */
+const SENHAS_COMUNS = ['admin123', '12345678', 'senha123', 'password', 'prestare123'];
+
 @Component({
   selector: 'app-redefinir-senha-page',
   standalone: true,
@@ -81,7 +84,7 @@ import { ThemeService } from '../shared/theme.service';
             <div class="space-y-1">
               <h2 class="ps-h1">Crie sua Nova Senha</h2>
               <p class="text-xs text-slate-400">
-                Digite uma senha segura com no mínimo 6 caracteres. O link é de uso único e expira em 30 minutos.
+                Digite uma senha segura com no mínimo 8 caracteres. O link é de uso único e expira em 30 minutos.
               </p>
             </div>
 
@@ -101,7 +104,7 @@ import { ThemeService } from '../shared/theme.service';
                     [type]="mostrarNova() ? 'text' : 'password'"
                     [(ngModel)]="novaSenha"
                     name="novaSenha"
-                    placeholder="Mínimo 6 caracteres"
+                    placeholder="Mínimo 8 caracteres"
                     autocomplete="new-password"
                   />
                   <button
@@ -229,8 +232,9 @@ export class RedefinirSenhaPageComponent implements OnInit {
     const pass = this.novaSenha().trim();
     const conf = this.confirmarSenha().trim();
 
-    if (pass.length < 6) {
-      this.erro.set('A nova senha deve ter no mínimo 6 caracteres.');
+    // Mesma regra da troca de senha (API: senha-fraca.util): 8+ e fora da lista de óbvias.
+    if (pass.length < 8 || SENHAS_COMUNS.includes(pass.toLowerCase())) {
+      this.erro.set('A senha precisa ter pelo menos 8 caracteres e não pode ser uma senha comum.');
       return;
     }
 

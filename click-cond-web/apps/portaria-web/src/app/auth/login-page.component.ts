@@ -199,6 +199,14 @@ import { ThemeService } from '../shared/theme.service';
                 </div>
               </div>
 
+              <!-- Aviso de sessão encerrada (401 com a sessão revogada/expirada) -->
+              @if (auth.avisoLogin() && !erro()) {
+                <div class="flex items-center gap-2.5 text-xs border px-4 py-3 animate-fadeIn" style="border-color: var(--line-200); color: var(--ink-muted)" role="status">
+                  <span class="ps-dot ps-dot-warn"></span>
+                  <span>{{ auth.avisoLogin() }}</span>
+                </div>
+              }
+
               <!-- Erro de Login -->
               @if (erro()) {
                 <div class="flex items-center gap-2.5 text-xs text-rose-400 border px-4 py-3 animate-fadeIn" style="border-color: var(--line-200)" role="alert">
@@ -308,7 +316,7 @@ import { ThemeService } from '../shared/theme.service';
               <div class="space-y-2 text-left">
                 <h2 class="login-title">Entrar com QR Code</h2>
                 <p class="text-sm leading-relaxed" style="color: var(--ink-muted)">
-                  Escaneie o código abaixo com a câmera do seu celular através do aplicativo <strong>Click Condomínio</strong> para se conectar automaticamente.
+                  Escaneie o código abaixo com a câmera do seu celular através do aplicativo <strong>Prestare</strong> para se conectar automaticamente.
                 </p>
               </div>
 
@@ -435,7 +443,7 @@ import { ThemeService } from '../shared/theme.service';
   `],
 })
 export class LoginPageComponent implements OnDestroy {
-  private readonly auth = inject(AuthService);
+  readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly http = inject(HttpClient);
   private theme = inject(ThemeService);
@@ -476,7 +484,11 @@ export class LoginPageComponent implements OnDestroy {
   }
 
   onSubmit() {
-    if (!this.loginValue || !this.senhaValue) return;
+    if (!this.loginValue || !this.senhaValue) {
+      this.erro.set('Informe o usuário e a senha.');
+      return;
+    }
+    this.auth.avisoLogin.set(null);
     this.carregando.set(true);
     this.erro.set('');
 

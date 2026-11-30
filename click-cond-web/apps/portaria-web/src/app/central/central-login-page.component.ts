@@ -30,7 +30,7 @@ import { CentralAuthService } from './central-auth.service';
               <h1 id="titulo-central-login" class="ps-h2">Entrar na Central</h1>
               <p class="ps-cap mt-1">Use o e-mail cadastrado pela Prestare. Enviaremos um código para confirmar.</p>
             </div>
-            <form class="space-y-3" (submit)="$event.preventDefault(); entrar()">
+            <form class="space-y-3" novalidate (submit)="$event.preventDefault(); entrar()">
               <label class="block">
                 <span class="ps-label">E-mail</span>
                 <span class="ps-field mt-1.5">
@@ -48,7 +48,7 @@ import { CentralAuthService } from './central-auth.service';
               @if (erro()) {
                 <p role="alert" class="text-sm text-[var(--signal-danger)]">{{ erro() }}</p>
               }
-              <button type="submit" class="ps-btn w-full disabled:opacity-40" [disabled]="enviando() || !email().trim() || !senha()">
+              <button type="submit" class="ps-btn w-full disabled:opacity-40" [disabled]="enviando()">
                 {{ enviando() ? 'Entrando…' : 'Continuar' }}
               </button>
             </form>
@@ -98,7 +98,11 @@ export class CentralLoginPageComponent implements OnInit {
   }
 
   async entrar(): Promise<void> {
-    if (this.enviando() || !this.email().trim() || !this.senha()) return;
+    if (this.enviando()) return;
+    if (!this.email().trim() || !this.senha()) {
+      this.erro.set('Informe o usuário e a senha.');
+      return;
+    }
     this.enviando.set(true);
     this.erro.set(null);
     try {

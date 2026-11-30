@@ -160,6 +160,18 @@ describe('EntregaPageComponent — página do entregador no portão', () => {
     expect(texto()).toContain('Portão social');
   });
 
+  it('tira o token da barra de endereço; o F5 (URL sem token) segue abrindo o mesmo portão', () => {
+    const troca = jest.spyOn(history, 'replaceState');
+    montar({ token: PORTAO });
+    responderPortao();
+    expect(troca).toHaveBeenCalledWith(history.state, '', '/entrega');
+
+    TestBed.resetTestingModule();
+    montar({}, {});
+    responderPortao();
+    expect(texto()).toContain('Portão social');
+  });
+
   it('opção desligada: avisa e não mostra o formulário', () => {
     montar();
     responderPortao({ condominio: 'Residencial Demo', portao: 'Portão social', disponivel: false, motivo: 'desligado', unidades: [] });

@@ -6,6 +6,9 @@ import { ActivatedRoute } from '@angular/router';
 import { API_BASE } from '../shared/api.config';
 import { ThemeService } from '../shared/theme.service';
 
+/** Cópia do token só nesta aba: depois de tirá-lo da URL, recarregar a página não pode virar "convite inválido". */
+const CHAVE_ABA = 'prestare.convite.token';
+
 /**
  * Página que o VISITANTE abre pelo link do WhatsApp. Não exige conta.
  *
@@ -184,11 +187,35 @@ export class ConvitePageComponent implements OnInit {
 
   private token = '';
 
+  private lerTokenDaAba(): string {
+    try {
+      return sessionStorage.getItem(CHAVE_ABA) ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  private tirarTokenDaUrl(token: string) {
+    try {
+      sessionStorage.setItem(CHAVE_ABA, token);
+    } catch {
+      /* sem storage: só não sobrevive a recarregar a aba */
+    }
+    try {
+      history.replaceState(history.state, '', '/convite');
+    } catch {
+      /* navegador sem History API: o token só fica na barra */
+    }
+  }
+
   ngOnInit() {
-    this.token =
+    const daUrl =
       this.route.snapshot.paramMap.get('token') ??
       this.route.snapshot.queryParamMap.get('convite') ??
       '';
+    // O token sai da barra de endereço (não fica no histórico nem em print de tela); a cópia da aba cobre o F5.
+    this.token = daUrl.trim() ? daUrl : this.lerTokenDaAba();
+    if (daUrl.trim()) this.tirarTokenDaUrl(daUrl);
 
     // Link sem token (cortado ao copiar do WhatsApp, por exemplo) é um
     // convite inválido como qualquer outro. Mostra a mesma tela em vez de

@@ -2,14 +2,16 @@ import { TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
 import { authGuard } from './auth.guard';
 import { AuthService } from './auth.service';
+import { ToastService } from '../shared/toast.service';
 
 describe('authGuard — rotas restritas ao síndico', () => {
   const navigate = jest.fn();
 
-  function executar(info: { turno: string | null } | null, path: string, url = `/${path}`) {
+  function executar(info: { turno: string | null } | null, path: string, url = `/${path}`, warning = jest.fn()) {
     TestBed.configureTestingModule({
       providers: [
         { provide: Router, useValue: { navigate } },
+        { provide: ToastService, useValue: { warning } },
         { provide: AuthService, useValue: { isLoggedIn: () => !!info, porteiroInfo: () => info } },
       ],
     });
@@ -32,6 +34,18 @@ describe('authGuard — rotas restritas ao síndico', () => {
   it('porteiro entra em /configuracoes', () => {
     expect(executar({ turno: 'Diurno' }, 'configuracoes')).toBe(true);
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it('porteiro barrado recebe o aviso "Seu perfil não tem acesso a esta tela."', () => {
+    const aviso = jest.fn();
+    expect(executar({ turno: 'Diurno' }, 'financeiro', undefined, aviso)).toBe(false);
+    expect(aviso).toHaveBeenCalledWith('Seu perfil não tem acesso a esta tela.');
+  });
+
+  it('síndico não recebe aviso', () => {
+    const aviso = jest.fn();
+    expect(executar({ turno: 'Síndico' }, 'financeiro', undefined, aviso)).toBe(true);
+    expect(aviso).not.toHaveBeenCalled();
   });
 
   it('porteiro do app (QR) também é barrado', () => {

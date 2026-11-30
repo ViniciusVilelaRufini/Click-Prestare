@@ -327,7 +327,7 @@ describe('página inexistente', () => {
 
   it('toda rota do console entra na regra do SPA', () => {
     const rotas = readFileSync(join(process.cwd(), 'apps/portaria-web/src/app/app.routes.ts'), 'utf8');
-    const caminhos = [...rotas.matchAll(/path: '([^']+)'/g)].map((m) => m[1].replace(/:(\w+)/, 'x'));
+    const caminhos = [...rotas.matchAll(/path: '([^']+)'/g)].map((m) => m[1].replace(/:(\w+)/, 'x')).filter((c) => c !== '**'); // '**' é a página 404 do SPA, não um endereço
     expect(caminhos.length).toBeGreaterThan(20);
     caminhos.forEach((c) => expect([c, casa('/' + c)]).toEqual([c, true]));
   });
