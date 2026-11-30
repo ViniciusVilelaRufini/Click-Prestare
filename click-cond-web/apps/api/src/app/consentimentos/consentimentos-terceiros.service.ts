@@ -63,7 +63,9 @@ export class ConsentimentosTerceirosService {
     const doc = ConsentimentosTerceirosService.normalizarDoc(alvo.doc);
     const buscas: object[] = [];
     if (doc) buscas.push({ doc });
-    if (alvo.idPessoa) buscas.push({ tipo_pessoa: alvo.tipoPessoa, id_pessoa: alvo.idPessoa });
+    // O par (tipo, id) só vale para linhas sem documento: com documento diferente é outra pessoa
+    // (ids de Visita, Pessoa e prestadores_servico se misturam) — revisão I2.
+    if (alvo.idPessoa) buscas.push({ tipo_pessoa: alvo.tipoPessoa, id_pessoa: alvo.idPessoa, ...(doc ? { doc: null } : {}) });
     if (buscas.length === 0) return null;
 
     return this.prisma.consentimentos_Terceiros.findFirst({

@@ -23,8 +23,7 @@ describe('ConsentimentosTerceirosService', () => {
       consentimentos_Terceiros: {
         findFirst: jest.fn(async ({ where }: any) => {
           const casaUm = (r: any, w: any) => {
-            if (w.doc !== undefined) return r.doc === w.doc;
-            return r.tipo_pessoa === w.tipo_pessoa && r.id_pessoa === w.id_pessoa;
+            return Object.keys(w).every((k) => r[k] === w[k]);
           };
           const casa = (r: any) => {
             if (r.id_condominio !== where.id_condominio) return false;
@@ -168,6 +167,18 @@ describe('ConsentimentosTerceirosService', () => {
     it('declaração gravada pelo id (sem documento) continua valendo depois que o documento é informado', async () => {
       const { svc } = build([linha({ doc: null })]);
       expect(await svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(true);
+    });
+
+    it('revisão I2: linha do mesmo (tipo, id) com documento DIFERENTE não vale para o alvo; com doc nulo ou igual vale', async () => {
+      const outra = build([linha({ id_pessoa: 10, doc: '99999999999' })]);
+      expect(await outra.svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(false);
+      const nula = build([linha({ id_pessoa: 10, doc: null })]);
+      expect(await nula.svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(true);
+      const igual = build([linha({ id_pessoa: 77, doc: '52998224725' })]);
+      expect(await igual.svc.autorizouBiometria(alvo({ doc: '529.982.247-25' }))).toBe(true);
+      // alvo sem documento: só o par (tipo, id)
+      const semDoc = build([linha({ id_pessoa: 10, doc: '99999999999' })]);
+      expect(await semDoc.svc.autorizouBiometria(alvo({ doc: null }))).toBe(true);
     });
 
     it('fica a mais recente das duas buscas (revogação pelo documento vence aceite antigo pelo id)', async () => {
