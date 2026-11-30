@@ -36,6 +36,12 @@ import { PessoasService, pessoaTemVisitaForaDosAptos } from '../pessoas/pessoas.
 import { VisitasService } from '../visitas/visitas.service';
 import { CardAoVivoService, type QuemRespondeu } from '../card-ao-vivo/card-ao-vivo.service';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
+import {
+  FOLGA_ENTRADA_INTERFONE_MS,
+  eventoDaLinhaDoTempo,
+  metodoDaCategoriaInterfone,
+  rotuloMetodoInterfone,
+} from '../common/entrada-interfone.util';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
 
@@ -4446,9 +4452,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // pessoa podia exibir horário/terminal/confiança de passagens de
     // terceiros. Filtrar só por `v.id_pessoa` (o único valor que o webhook
     // de fato grava para esta pessoa) fecha o vazamento.
+    // Prestador (e o entregador cadastrado como Pessoa) também: o histórico
+    // era só de `tipo_pessoa: 'visitante'` e o prestador ficava sem passagens.
     const acessosFacial = await this.prisma.acessos_Facial.findMany({
       where: {
-        tipo_pessoa: 'visitante',
+        tipo_pessoa: { in: ['visitante', 'prestador', 'entregador'] },
         id_pessoa: v.id_pessoa,
       },
       orderBy: { timestamp: 'desc' },
@@ -4461,11 +4469,20 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     });
     const deviceNomePor = new Map(devices.map((d: any) => [d.id, d.nome]));
 
+    // Evento do facial já na linha do tempo (entrada/saída/negado + método).
+    // A abertura pelo interfone (`acionado_auto` com origem `interfone:*`) é a
+    // ENTRADA que a visita também grava: casa com folga maior (a entrada da
+    // visita é gravada depois do relé), senão a ficha mostrava duas entradas.
+    const eventosFacial = acessosFacial.map((a: any) => ({
+      a,
+      ...eventoDaLinhaDoTempo(a, 'Terminal Facial'),
+    }));
     const isDup = (evento: string, ts: Date) => {
       const ms = ts.getTime();
-      return acessosFacial.some((a: any) => {
-        if (a.evento !== evento) return false;
-        return Math.abs(a.timestamp.getTime() - ms) <= 2000;
+      return eventosFacial.some((e) => {
+        if (e.evento !== evento) return false;
+        const folga = e.interfone ? FOLGA_ENTRADA_INTERFONE_MS : 2000;
+        return Math.abs(e.a.timestamp.getTime() - ms) <= folga;
       });
     };
 
@@ -4486,7 +4503,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     };
 
     const timeline: any[] = [];
-    for (const a of acessosFacial) {
+    for (const { a, evento, metodo, metodoLabel } of eventosFacial) {
       const visitanteReg = visitaNoHorario(a.timestamp);
       const apto = visitanteReg?.apartamento;
       let obs = undefined;
@@ -4495,10 +4512,10 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         obs = match[1];
       }
       timeline.push({
-        evento: a.evento === 'saida' ? 'saida' : a.evento === 'negado' ? 'negado' : 'entrada',
+        evento,
         timestamp: a.timestamp.toISOString(),
-        metodo: 'facial',
-        metodoLabel: 'Terminal Facial',
+        metodo,
+        metodoLabel,
         confianca: a.confianca ?? undefined,
         terminalNome: deviceNomePor.get(a.id_device) ?? `Terminal #${a.id_device}`,
         idApartamento: apto?.id,
@@ -4511,12 +4528,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     for (const reg of todasVisitas) {
       const apto = reg.apartamento;
       const blocoApto = apto ? rotuloAptoBloco(apto.apto, apto.bloco) || undefined : undefined;
+      // Visita liberada pelo interfone (categoria): a entrada diz por onde
+      // (portaria virtual / portaria / morador), não "PIN / Manual".
+      const metodoInterfone = metodoDaCategoriaInterfone(reg.categorias);
       if (reg.data_entrada && !isDup('entrada', reg.data_entrada)) {
         timeline.push({
           evento: 'entrada',
           timestamp: reg.data_entrada.toISOString(),
-          metodo: 'pin',
-          metodoLabel: 'PIN / Manual',
+          metodo: metodoInterfone ?? 'pin',
+          metodoLabel: metodoInterfone ? rotuloMetodoInterfone(metodoInterfone) : 'PIN / Manual',
           idApartamento: apto?.id,
           blocoApto,
           idVisitanteRegistro: reg.id,

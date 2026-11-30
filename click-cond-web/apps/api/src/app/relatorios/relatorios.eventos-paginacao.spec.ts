@@ -54,7 +54,7 @@ function criarBanco() {
     CREATE TABLE Encomendas (id INTEGER PRIMARY KEY, id_condominio INT, descricao TEXT, destinatario_apto TEXT, recebido_de TEXT, recebido_em TEXT);
     CREATE TABLE Ocorrencias (id INTEGER PRIMARY KEY, id_condominio INT, descricao TEXT, created_at TEXT);
     CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, id_condominio INT, modulo TEXT, descricao TEXT, created_at TEXT);
-    CREATE TABLE Acessos_Facial (id INTEGER PRIMARY KEY, id_condominio INT, id_pessoa INT, tipo_pessoa TEXT, nome_pessoa TEXT, evento TEXT, timestamp TEXT);
+    CREATE TABLE Acessos_Facial (id INTEGER PRIMARY KEY, id_condominio INT, id_pessoa INT, tipo_pessoa TEXT, nome_pessoa TEXT, evento TEXT, timestamp TEXT, face_id TEXT);
   `);
 
   const t = {
@@ -74,10 +74,10 @@ function criarBanco() {
       t.pessoas.push({ id: p.id, nome: p.nome, doc_identificacao: p.doc ?? null, foto_pessoa: 'rosto.jpg', foto_documento: 'rg.jpg', tipo_pessoa: 'visitante' });
       ins('INSERT INTO pessoas VALUES (?,?,?,?)', p.id, p.cond ?? 1, p.nome, p.doc ?? null);
     },
-    visita(v: { id: number; idPessoa: number; entrada?: Date | null; saida?: Date | null; cond?: number; prestador?: boolean }) {
+    visita(v: { id: number; idPessoa: number; entrada?: Date | null; saida?: Date | null; cond?: number; prestador?: boolean; categorias?: string }) {
       const pessoa = t.pessoas.find((p) => p.id === v.idPessoa);
       t.visitas.push({
-        id: v.id, id_pessoa: v.idPessoa, id_condominio: v.cond ?? 1, is_prestador: v.prestador ? 1 : 0,
+        id: v.id, id_pessoa: v.idPessoa, id_condominio: v.cond ?? 1, is_prestador: v.prestador ? 1 : 0, categorias: v.categorias ?? null,
         data_entrada: v.entrada ?? null, data_saida: v.saida ?? null,
         apartamento: { apto: '101', bloco: 'A' }, criadoPor: { name: 'Morador' }, pessoa,
       });
@@ -112,13 +112,13 @@ function criarBanco() {
       });
       ins('INSERT INTO audit_logs VALUES (?,?,?,?,?)', a.id, a.cond ?? 1, a.modulo ?? 'dispositivos', 'Terminal 1 ficou offline', d(a.quando));
     },
-    facial(a: { id: number; quando: Date; idPessoa?: number | null; tipo?: string; evento?: string; nome?: string; cond?: number }) {
+    facial(a: { id: number; quando: Date; idPessoa?: number | null; tipo?: string; evento?: string; nome?: string; cond?: number; faceId?: string }) {
       t.acessos.push({
         id: a.id, id_condominio: a.cond ?? 1, id_pessoa: a.idPessoa ?? null, tipo_pessoa: a.tipo ?? 'morador',
         nome_pessoa: a.nome ?? 'Fulano', evento: a.evento ?? 'entrada', timestamp: a.quando,
-        tipo_dispositivo: 'facial', confianca: 0.9, id_device: 1,
+        tipo_dispositivo: 'facial', confianca: 0.9, id_device: 1, face_id: a.faceId ?? null,
       });
-      ins('INSERT INTO Acessos_Facial VALUES (?,?,?,?,?,?,?)', a.id, a.cond ?? 1, a.idPessoa ?? null, a.tipo ?? 'morador', a.nome ?? 'Fulano', a.evento ?? 'entrada', d(a.quando));
+      ins('INSERT INTO Acessos_Facial VALUES (?,?,?,?,?,?,?,?)', a.id, a.cond ?? 1, a.idPessoa ?? null, a.tipo ?? 'morador', a.nome ?? 'Fulano', a.evento ?? 'entrada', d(a.quando), a.faceId ?? null);
     },
   };
 
@@ -670,6 +670,49 @@ describe('eventos-espinha — montagem do SQL', () => {
     expect(padraoLike('50%_!')).toBe('%50!%!_!!%');
     expect(padraoLike('  ')).toBeNull();
     expect(padraoLike(undefined)).toBeNull();
+  });
+});
+
+/**
+ * Onda DADOS item 5: a visita liberada pelo interfone grava a entrada E o facial grava a abertura
+ * (`acionado_auto`, face_id `interfone:*`, id_pessoa = Pessoa). Eram duas linhas ("PIN / Manual" e
+ * "Terminal Facial"); agora fica a da abertura, com o método da portaria/morador. A entrada só da
+ * visita (sem abertura) diz o método pela categoria.
+ */
+describeSql('Log de Eventos — entrada pelo interfone', () => {
+  const flagOriginal = process.env['PESSOAS_MIGRATION_ENABLED'];
+  beforeEach(() => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    jest.useFakeTimers({
+      now: AGORA,
+      doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'clearImmediate', 'performance', 'hrtime'],
+    });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    if (flagOriginal === undefined) delete process.env['PESSOAS_MIGRATION_ENABLED'];
+    else process.env['PESSOAS_MIGRATION_ENABLED'] = flagOriginal;
+  });
+
+  it('abertura do morador pela chamada + entrada da visita = uma linha, método "Morador"', async () => {
+    const b = criarBanco();
+    const quando = atras(10 * MIN);
+    b.banco.pessoa({ id: 7, nome: 'Rodrigo' });
+    b.banco.visita({ id: 300, idPessoa: 7, entrada: quando, categorias: 'Interfone (morador)' });
+    b.banco.facial({ id: 1, quando: new Date(quando.getTime() - 40_000), idPessoa: 7, tipo: 'visitante', evento: 'acionado_auto', nome: 'Rodrigo', faceId: 'interfone:morador:64' });
+    const r: any = await b.svc.getEventos(1, undefined, undefined, 1, 50);
+    const doRodrigo = r.items.filter((e: any) => e.detalhes?.nome === 'Rodrigo');
+    expect(doRodrigo).toHaveLength(1);
+    expect(doRodrigo[0].detalhes.metodoLabel).toBe('Morador');
+    expect(doRodrigo[0].direcao).toBe('entrada');
+  });
+
+  it('entrada só da visita da portaria virtual: método "Portaria virtual"', async () => {
+    const b = criarBanco();
+    b.banco.pessoa({ id: 8, nome: 'Ana' });
+    b.banco.visita({ id: 301, idPessoa: 8, entrada: atras(20 * MIN), categorias: 'Portaria virtual' });
+    const r: any = await b.svc.getEventos(1, undefined, undefined, 1, 50);
+    expect(r.items.find((e: any) => e.detalhes?.nome === 'Ana').detalhes.metodoLabel).toBe('Portaria virtual');
   });
 });
 
