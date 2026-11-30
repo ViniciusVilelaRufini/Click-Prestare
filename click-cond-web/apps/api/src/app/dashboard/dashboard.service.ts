@@ -9,6 +9,7 @@ import {
 } from '../common/acesso-facial-visitante-lookup.util';
 import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
 import { formatarApto } from '../common/formatar-apto.util';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { origemDoAcesso } from '../common/origem-acesso.util';
@@ -87,6 +88,15 @@ export interface DashboardSummary {
       }[];
     };
   }[];
+}
+
+/**
+ * Documento como o card do painel mostra: sempre mascarado (`***.***.*47-25`),
+ * para qualquer papel. O CPF inteiro só sai pelas rotas auditadas de revelar.
+ */
+function documentoDoCard(doc: string | null | undefined): string | undefined {
+  const d = (doc ?? '').trim();
+  return d ? mascararDocumento(d) : undefined;
 }
 
 /**
@@ -598,7 +608,7 @@ export class DashboardService {
         detalhes: {
           id: v.id,
           nome: v.nome,
-          documento: v.doc_identificacao || 'Não informado',
+          documento: documentoDoCard(v.doc_identificacao) || 'Não informado',
           blocoApto: aptoStr || 'Não informado',
           tipoPessoa: v.is_prestador === 1 ? 'prestador' : 'visitante',
           dataEntrada: v.data_entrada ? v.data_entrada.toISOString() : undefined,
@@ -630,7 +640,7 @@ export class DashboardService {
         detalhes: {
           id: v.id,
           nome: v.nome,
-          documento: v.doc_identificacao || 'Não informado',
+          documento: documentoDoCard(v.doc_identificacao) || 'Não informado',
           blocoApto: aptoStr || 'Não informado',
           tipoPessoa: v.is_prestador === 1 ? 'prestador' : 'visitante',
           dataEntrada: v.data_entrada ? v.data_entrada.toISOString() : undefined,
@@ -908,7 +918,7 @@ export class DashboardService {
         } else if ((a.tipo_pessoa === 'visitante' || a.tipo_pessoa === 'prestador') && a.id_pessoa !== null) {
           const v = visitanteDoEvento(a);
           foto = v?.foto_pessoa ?? undefined;
-          documento = v?.doc_identificacao ?? undefined;
+          documento = documentoDoCard(v?.doc_identificacao);
           if (v?.tipo_pessoa === 'visitante' || v?.tipo_pessoa === 'prestador') {
             tipoPessoaAtual = v.tipo_pessoa;
           }

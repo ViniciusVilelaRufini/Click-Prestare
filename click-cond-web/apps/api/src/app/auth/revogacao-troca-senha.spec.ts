@@ -98,7 +98,7 @@ describe('troca de senha grava senha_alterada_em', () => {
       isConnected: true,
       users: { findUnique: jest.fn(async () => ({ id: 42, password: hash })), update: jest.fn(async () => ({})) },
     };
-    const jwt: any = { sign: jest.fn(() => 'token-novo') };
+    const jwt: any = { sign: jest.fn(() => 'token-novo'), decode: jest.fn(() => ({})) };
     const svc = new AuthService(prisma, jwt, {} as any);
     const sessao: any = { sub: 42, nome: 'S', id_condominio: 7, turno: 'Síndico', typeAccess: 'Sindico', iat: 1, exp: 2 };
 
@@ -108,10 +108,12 @@ describe('troca de senha grava senha_alterada_em', () => {
       where: { id: 42 },
       data: { password: expect.stringMatching(/^\$2/), senha_alterada_em: expect.any(Date) },
     });
+    // iat novo (o do token de origem não é reaproveitado); o exp é o do teto, limitado ao de origem (A6).
     expect(jwt.sign).toHaveBeenCalledWith(
-      { sub: 42, nome: 'S', id_condominio: 7, turno: 'Síndico', typeAccess: 'Sindico' },
+      { sub: 42, nome: 'S', id_condominio: 7, turno: 'Síndico', typeAccess: 'Sindico', iat: expect.any(Number) },
       expect.anything(),
     );
+    expect(jwt.sign.mock.calls[0][0].iat).not.toBe(1);
     expect(res.access_token).toBe('token-novo');
   });
 });

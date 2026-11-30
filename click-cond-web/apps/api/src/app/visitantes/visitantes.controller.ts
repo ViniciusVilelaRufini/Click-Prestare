@@ -13,6 +13,7 @@ import { assertOperador } from '../auth/tenant.util';
 import { formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
+import { ehDocumentoMascarado } from '../common/documento.util';
 
 /** Documento das leituras do console (lista de visitas, detalhes) mascarado; o cheio vem só por /pessoas/:id/documento, auditado. */
 function docMascarado(doc: unknown) {
@@ -197,6 +198,12 @@ export class VisitantesController {
     @Body() body: Omit<CreateVisitanteDto, 'id_condominio'>,
     @ReqUser() payload: JwtPayload,
   ) {
+    // A ficha vinda da lista traz o documento mascarado (`***.***.*88-52`): com `*` não é documento digitado
+    // e não pode ser gravado (como no PUT de pessoa). A visita nasce sem documento.
+    if (ehDocumentoMascarado(body?.doc_identificacao)) {
+      const { doc_identificacao: _mascarado, ...semDocumento } = body;
+      body = semDocumento;
+    }
     return this.service.create({ ...body, id_condominio: idCondominio }, payload);
   }
 

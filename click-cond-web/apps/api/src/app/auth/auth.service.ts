@@ -768,10 +768,7 @@ export class AuthService {
       // para o console que fez a troca seguir logado.
       let access_token: string | undefined;
       if (sessao) {
-        const novoPayload: any = { ...sessao };
-        delete novoPayload.iat;
-        delete novoPayload.exp;
-        access_token = this.jwt.sign(novoPayload, { expiresIn: this.portariaJwtExpiresIn });
+        access_token = this.assinarAteExpDeOrigem({ ...sessao }, sessao);
       }
       return { success: true, message: 'Senha atualizada com sucesso.', ...(access_token ? { access_token } : {}) };
     }
@@ -816,11 +813,31 @@ export class AuthService {
     // A senha nova muda o carimbo da credencial: as sessões abertas com a anterior caem (JwtStrategy). Esta, que
     // fez a troca, recebe um token novo com o mesmo escopo, como no síndico.
     const novoPayload: any = { ...sessao, cred: carimboCredencialPortaria({ login: funcionario.login, password: newHash }) };
-    delete novoPayload.iat;
-    delete novoPayload.exp;
-    const access_token = this.jwt.sign(novoPayload, { expiresIn: this.portariaJwtExpiresIn });
+    const access_token = this.assinarAteExpDeOrigem(novoPayload, sessao);
 
     return { success: true, message: 'Senha atualizada com sucesso.', access_token };
+  }
+
+  /**
+   * Token novo para a sessão que trocou a senha seguir logada, sem renovar a sessão: vence junto com o de
+   * origem (ou antes, pelo teto da portaria), como na troca de condomínio. Assinar com as 24 h cheias deixava
+   * a sessão viva para sempre trocando a senha de tempos em tempos.
+   */
+  private assinarAteExpDeOrigem(payload: Record<string, any>, origem: JwtPayload | undefined): string {
+    const novo: any = { ...payload };
+    delete novo.iat;
+    delete novo.exp;
+    const expOrigem = typeof (origem as any)?.exp === 'number' ? (origem as any).exp : null;
+    if (expOrigem === null) return this.jwt.sign(novo, { expiresIn: this.portariaJwtExpiresIn });
+    // iat fixado em `agora`: senão o jsonwebtoken lê o relógio de novo e o exp pode sair 1 s depois do de origem.
+    const agora = Math.floor(Date.now() / 1000);
+    const assinado = { ...novo, iat: agora };
+    const token = this.jwt.sign(assinado, { expiresIn: this.portariaJwtExpiresIn });
+    const expNovo = (this.jwt.decode(token) as any)?.exp;
+    if (typeof expNovo === 'number' && expNovo > expOrigem) {
+      return this.jwt.sign(assinado, { expiresIn: Math.max(1, expOrigem - agora) });
+    }
+    return token;
   }
 
   async getCondominioNome(id: number, payload: JwtPayload | undefined) {

@@ -86,7 +86,7 @@ describe('DashboardService — summary() (Pessoas/Visitas)', () => {
 
     const entrada = r.ultimosEventos.find((e) => e.detalhes.nome === 'Carlos Visitante');
     expect(entrada).toBeDefined();
-    expect(entrada!.detalhes.documento).toBe('999');
+    expect(entrada!.detalhes.documento).toBe('***'); // mascarado (W1)
   });
 
   it('flag ON: conta e lista contra Visitas+Pessoa, nunca toca Visitantes, e achata nome/doc corretamente', async () => {
@@ -105,7 +105,7 @@ describe('DashboardService — summary() (Pessoas/Visitas)', () => {
 
     const entrada = r.ultimosEventos.find((e) => e.detalhes.nome === 'Carlos Visitante');
     expect(entrada).toBeDefined();
-    expect(entrada!.detalhes.documento).toBe('999');
+    expect(entrada!.detalhes.documento).toBe('***'); // mascarado (W1)
     expect(entrada!.detalhes.blocoApto).toContain('101');
   });
 
@@ -184,7 +184,7 @@ describe('DashboardService — summary() (Pessoas/Visitas)', () => {
     const r = await svc.summary(1);
     const card = r.ultimosEventos.find((e) => e.tipo === 'Acesso Facial');
     expect(card).toBeDefined();
-    expect(card!.detalhes.documento).toBe('999');
+    expect(card!.detalhes.documento).toBe('***'); // mascarado (W1)
     expect(card!.detalhes.blocoApto).toContain('101');
     expect(prisma.visitantes.findMany).not.toHaveBeenCalled();
   });

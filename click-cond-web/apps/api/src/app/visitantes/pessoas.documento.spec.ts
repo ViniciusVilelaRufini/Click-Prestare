@@ -151,3 +151,24 @@ describe('Controller — lista de visitas e detalhes com documento mascarado', (
   });
 });
 
+// Revisão final A4: o PUT já ignorava o documento mascarado; o POST (nova visita com a ficha vinda da lista,
+// que traz `***.***.*88-52`) gravava a máscara como documento.
+describe('Controller — POST de visita com documento mascarado', () => {
+  const porteiro: JwtPayload = { sub: 12, nome: 'Porteiro', id_condominio: 1 };
+
+  it('documento com * não vai para o create', async () => {
+    const service: any = { create: jest.fn(async (dto: any) => ({ id: 1, ...dto })) };
+    const ctrl = new VisitantesController(service);
+    await ctrl.create(1, { nome: 'Bia', doc_identificacao: '***.***.*88-52', id_apartamento: 3 } as any, porteiro);
+    const [dto] = service.create.mock.calls[0];
+    expect(dto).not.toHaveProperty('doc_identificacao');
+    expect(dto).toMatchObject({ nome: 'Bia', id_apartamento: 3, id_condominio: 1 });
+  });
+
+  it('documento digitado vai', async () => {
+    const service: any = { create: jest.fn(async (dto: any) => ({ id: 1, ...dto })) };
+    const ctrl = new VisitantesController(service);
+    await ctrl.create(1, { nome: 'Bia', doc_identificacao: '453.466.488-52', id_apartamento: 3 } as any, porteiro);
+    expect(service.create.mock.calls[0][0].doc_identificacao).toBe('453.466.488-52');
+  });
+});

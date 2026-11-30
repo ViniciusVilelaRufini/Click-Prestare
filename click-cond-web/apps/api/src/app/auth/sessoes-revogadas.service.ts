@@ -40,13 +40,18 @@ export class SessoesRevogadasService implements OnModuleDestroy {
   /** sid → expira em (ms epoch). */
   private readonly memoria = new Map<string, number>();
   private conexao: Promise<ClienteSessoes | null> | null = null;
+  /** O que a `conexao` atual resolveu; `undefined` enquanto ela ainda está pendente. */
+  private conectado: ClienteSessoes | null | undefined = undefined;
   private falhouEm = 0;
 
   /**
    * @param cliente cliente pronto (testes), `null` para só memória, ausente para conectar no REDIS_URL.
    */
   constructor(@Optional() @Inject(CLIENTE_REDIS_SESSOES) cliente?: ClienteSessoes | null) {
-    if (cliente !== undefined) this.conexao = Promise.resolve(cliente);
+    if (cliente !== undefined) {
+      this.conexao = Promise.resolve(cliente);
+      this.conectado = cliente;
+    }
   }
 
   /** Revoga a sessão `sid` até `exp` (segundos epoch, o `exp` do JWT). Token já vencido não precisa de marca. */
@@ -72,7 +77,9 @@ export class SessoesRevogadasService implements OnModuleDestroy {
       if (local > Date.now()) return true;
       this.memoria.delete(sid);
     }
-    const redis = await this.redis();
+    // Não espera a conexão pendente (até CONEXAO_MS): isto roda em toda requisição autenticada, e com o Redis
+    // fora o console inteiro travava esse tempo a cada nova tentativa. Enquanto conecta, vale a memória.
+    const redis = this.redisSemEsperar();
     if (!redis) return false;
     try {
       return Number(await comTeto(redis.exists(chaveSessaoRevogada(sid)), COMANDO_MS)) > 0;
@@ -100,13 +107,32 @@ export class SessoesRevogadasService implements OnModuleDestroy {
     this.memoria.set(sid, expiraEm);
   }
 
-  /** Cliente pronto para comando, ou null (sem Redis, conectando de novo ou fora do ar). */
-  private async redis(): Promise<ClienteSessoes | null> {
+  /** A conexão atual, iniciando uma se não houver (e não estiver no intervalo depois de uma falha). */
+  private iniciarConexao(): Promise<ClienteSessoes | null> | null {
     if (!this.conexao) {
       if (Date.now() - this.falhouEm < NOVA_TENTATIVA_MS) return null;
-      this.conexao = this.conectar(process.env['REDIS_URL']);
+      this.conectado = undefined;
+      const p = this.conectar(process.env['REDIS_URL']);
+      this.conexao = p;
+      void p.then((c) => {
+        if (this.conexao === p) this.conectado = c;
+      });
     }
-    const c = await this.conexao;
+    return this.conexao;
+  }
+
+  /** Cliente pronto para comando, ou null (sem Redis, conectando de novo ou fora do ar). Espera a conexão. */
+  private async redis(): Promise<ClienteSessoes | null> {
+    const p = this.iniciarConexao();
+    if (!p) return null;
+    const c = await p;
+    return c && c.isReady ? c : null;
+  }
+
+  /** Como `redis()`, mas sem esperar: conexão ainda pendente vale null (e segue conectando por trás). */
+  private redisSemEsperar(): ClienteSessoes | null {
+    if (!this.iniciarConexao()) return null;
+    const c = this.conectado;
     return c && c.isReady ? c : null;
   }
 
