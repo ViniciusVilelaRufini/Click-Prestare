@@ -367,6 +367,30 @@ export function criarServico({
     }
   }
 
+  /**
+   * Chamada que passou pela IA: a ponte nasceu em softmix (IA + canal mudo + facial) e o morador entrou no
+   * meio; sem keyframe o vídeo dele congelava. Depois que a IA e o canal mudo saíram, facial e morador
+   * vão para uma ponte nova de 2 (como na chamada direta). Falha: segue na ponte antiga.
+   */
+  async function moverParaPonteNova(c) {
+    const antiga = c.ponte;
+    const canais = [c.origem, c.maquina.canalAtendido].filter(Boolean);
+    if (!antiga || canais.length < 2 || c.maquina.estado !== 'atendida') return;
+    let nova = null;
+    try {
+      nova = await ari.criarPonte();
+      await ari.adicionarNaPonte(nova, canais);
+    } catch (e) {
+      log.warn(`[chamada ${c.id}] troca de ponte falhou (segue na antiga): ${e.message}`);
+      if (nova) await Promise.resolve(ari.destruirPonte(nova)).catch(() => {});
+      return;
+    }
+    c.ponte = nova;
+    await fixarVideo(c);
+    await Promise.resolve(ari.destruirPonte(antiga)).catch(() => {});
+    log.info(`[chamada ${c.id}] morador da IA movido para ponte nova`);
+  }
+
   async function executarAcao(c, a) {
     switch (a.acao) {
       case 'tocar_origem':
@@ -440,22 +464,33 @@ export function criarServico({
         iniciarIa(c, a.modo);
         return;
       case 'iniciar_escuta':
-        // Morador chamado pela IA: a escuta espera a IA sair da ponte (apresentação, até ~8 s), para o
-        // aviso de gravação não tocar por cima dela. Se a chamada acabar antes, nada inicia.
-        if (c.agente?.ativo()) {
-          c.agente.aoTerminar(() => {
-            if (chamadas.get(c.id) === c && c.maquina.estado === 'atendida') iniciarEscuta(c);
-          });
-        } else {
-          iniciarEscuta(c);
-        }
+        // Morador chamado pela IA: a escuta espera a IA sair da ponte e a troca para a ponte nova
+        // (apresentação, até ~8 s), para o aviso de gravação não tocar por cima dela. Se a chamada
+        // acabar antes, nada inicia.
+        if (c.agente?.ativo()) c.escutaAposIa = true;
+        else iniciarEscuta(c);
+        return;
+      case 'escuta_apos_ia':
+        if (c.escutaAposIa && c.maquina.estado === 'atendida') iniciarEscuta(c);
+        c.escutaAposIa = false;
+        return;
+      case 'mover_ponte':
+        await moverParaPonteNova(c);
         return;
       case 'ia_aviso':
         c.agente?.aviso(a.texto);
         return;
       case 'ia_morador_atendeu':
         // A IA apresenta a pessoa e sai da ponte sozinha (até 8 s); a fila não espera.
-        if (c.agente) rastrear(c.agente.moradorAtendeu());
+        if (c.agente) {
+          rastrear(c.agente.moradorAtendeu());
+          // Depois que a IA e o canal mudo saem, facial e morador vão para uma ponte nova (a de 2 do
+          // caminho direto); só então a escuta começa.
+          c.agente.aoTerminar((r) => {
+            if (r?.motivo !== 'morador' || chamadas.get(c.id) !== c) return;
+            processar(c, [{ acao: 'mover_ponte' }, { acao: 'escuta_apos_ia' }]);
+          });
+        }
         return;
       case 'ia_encerrar':
         if (c.agente) rastrear(c.agente.encerrar(a.motivo));

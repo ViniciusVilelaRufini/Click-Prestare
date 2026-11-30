@@ -382,7 +382,15 @@ test('chamar morador → morador entra → IA sai da ponte, facial e morador seg
   assert.equal(t.sessoesAbertas(), 0, 'a IA saiu');
   assert.ok(!t.ari.desligados().includes('fac1'), 'facial segue');
   assert.ok(!t.ari.desligados().includes('app1'), 'morador segue');
-  assert.equal(t.ari.de('destruirPonte').length, 0);
+  // Troca de ponte: facial e morador vão para uma ponte nova de 2 (keyframe do vídeo) e a antiga é destruída.
+  assert.deepEqual(t.ari.de('criarPonte'), [['criarPonte', 'p1'], ['criarPonte', 'p2']]);
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'p2', ['fac1', 'app1']]);
+  assert.deepEqual(t.ari.de('definirVideo').at(-1), ['definirVideo', 'p2', 'fac1']);
+  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
+  const iSaida = t.ari.ops.findIndex((o) => o[0] === 'removerDaPonte');
+  const iNova = t.ari.ops.findIndex((o) => o[0] === 'criarPonte' && o[1] === 'p2');
+  assert.ok(iNova > iSaida, 'a ponte nova só depois de a IA e o canal mudo saírem');
+  assert.ok(t.log.linhas.some(([, m]) => m.includes('[chamada 77] morador da IA movido para ponte nova')));
   assert.equal(encerradas(t.api).length, 0, 'a conversa continua');
 
   await t.tempo.avancar(30_000);
@@ -392,7 +400,7 @@ test('chamar morador → morador entra → IA sai da ponte, facial e morador seg
   await t.servico.ocioso();
   assert.equal(encerradas(t.api)[0].resultado, 'atendida_morador');
   assert.ok(t.ari.desligados().includes('fac1'));
-  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
+  assert.deepEqual(t.ari.de('destruirPonte'), [['destruirPonte', 'p1'], ['destruirPonte', 'p2']]);
   assert.equal(t.servico.ativas(), 0);
 });
 
@@ -403,7 +411,7 @@ test('IA chamou o morador e ele atende: a escuta do facial só inicia depois de 
     ativa: true,
     max: 5,
     criarEscuta: () => ({
-      async iniciar(o) { iniciadas.push([o, t.ari.de('removerDaPonte').length]); return { ok: true }; },
+      async iniciar(o) { iniciadas.push([o, t.ari.de('removerDaPonte').length, t.ari.de('destruirPonte').length]); return { ok: true }; },
       async parar(m) { paradas.push(m); },
       ativa: () => true,
     }),
@@ -420,7 +428,7 @@ test('IA chamou o morador e ele atende: a escuta do facial só inicia depois de 
   await t.tempo.avancar(4000);
   await assentar();
   assert.equal(t.ari.de('removerDaPonte').length, 1, 'a IA saiu');
-  assert.deepEqual(iniciadas, [[{ idChamada: 77, canalOrigem: 'fac1' }, 1]], 'escuta iniciou depois da saída da IA');
+  assert.deepEqual(iniciadas, [[{ idChamada: 77, canalOrigem: 'fac1' }, 1, 1]], 'escuta iniciou depois da saída da IA e da troca de ponte (a antiga já destruída)');
   t.ari.fim('app1');
   await t.tempo.avancar(1000);
   await t.servico.ocioso();
