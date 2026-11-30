@@ -80,11 +80,12 @@ function doPorteiro(c: ChamadaEscuta): boolean {
 }
 
 /**
- * facial_unidade atendido pelo morador no app (30/11). Nunca com a IA na chamada (o morador chamado
- * pela IA — chamar_morador — fica para depois).
+ * Facial atendido pelo morador no app (30/11): facial_unidade tocando na unidade, ou a chamada que a IA da
+ * portaria virtual passou ao morador (chamar_morador; `ia_iniciada_em` preenchido, e o tipo pode ser
+ * facial_portaria). O mesmo POST /atender grava a versão do aparelho (R-versao) nos dois caminhos.
  */
 function doMorador(c: ChamadaEscuta): boolean {
-  return c.atendida_por_tipo === 'morador' && c.tipo === 'facial_unidade' && !c.ia_iniciada_em;
+  return c.atendida_por_tipo === 'morador' && (c.tipo === 'facial_unidade' || (c.tipo === 'facial_portaria' && !!c.ia_iniciada_em));
 }
 
 /** Porteiro ou morador que atendeu, em condomínio da portaria virtual — sem olhar o estado. */

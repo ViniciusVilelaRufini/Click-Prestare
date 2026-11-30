@@ -250,10 +250,12 @@ describe('InterfoneEscutaInternoController', () => {
 describe('InterfoneEscutaService — morador que atendeu no app', () => {
   const doMorador = () => ({ ...base(), tipo: 'facial_unidade', atendida_por_tipo: 'morador', atendida_por_id: 7 });
 
-  it('escutaPermitida: facial_unidade atendida pelo morador na IA; nunca facial_portaria, IA na chamada ou fora da lista', () => {
+  it('escutaPermitida: facial atendido pelo morador (inclusive o chamado pela IA); nunca portaria_unidade ou fora da lista', () => {
     expect(escutaPermitida(doMorador())).toBe(true);
-    expect(escutaPermitida({ ...doMorador(), tipo: 'facial_portaria' })).toBe(false);
-    expect(escutaPermitida({ ...doMorador(), ia_iniciada_em: new Date() })).toBe(false);
+    // O morador chamado pela IA (chamar_morador) também ouve: a chamada passou pela IA (ia_iniciada_em).
+    expect(escutaPermitida({ ...doMorador(), ia_iniciada_em: new Date() })).toBe(true);
+    expect(escutaPermitida({ ...doMorador(), tipo: 'facial_portaria', ia_iniciada_em: new Date() })).toBe(true);
+    expect(escutaPermitida({ ...doMorador(), tipo: 'portaria_unidade' })).toBe(false);
     expect(escutaPermitida({ ...doMorador(), id_condominio: 2 })).toBe(false);
     expect(escutaPermitida({ ...doMorador(), atendida_por_id: null })).toBe(false);
     expect(escutaPermitida({ ...doMorador(), estado: 'encerrada' })).toBe(false);
@@ -346,8 +348,8 @@ describe('InterfoneEscutaService — morador que atendeu no app', () => {
     expect(await s.escutaDoMorador(9, 7)).toBeNull();
   });
 
-  it('fora do escopo (IA na chamada, facial_portaria, condomínio sem IA): inicio recusado e nada guardado', async () => {
-    for (const c of [{ ...doMorador(), ia_iniciada_em: new Date() }, { ...doMorador(), tipo: 'facial_portaria' }, { ...doMorador(), id_condominio: 2 }]) {
+  it('fora do escopo (portaria_unidade, condomínio sem IA): inicio recusado e nada guardado', async () => {
+    for (const c of [{ ...doMorador(), tipo: 'portaria_unidade' }, { ...doMorador(), id_condominio: 2 }]) {
       const { s } = montar(c);
       await expect(s.inicio(9)).resolves.toEqual({ ok: false, motivo: 'fora_do_escopo' });
       await s.trecho(9, 'meu nome é érica, cpf 52998224725');
@@ -454,6 +456,19 @@ describe('InterfoneEscutaService — versão do aparelho do morador que atendeu 
     const m = comVersao(doMorador(), 4);
     await expect(m.s.inicio(9)).resolves.toEqual({ ok: true });
     expect(m.fotos.iniciarCacaDoRosto).toHaveBeenCalledWith(9);
+  });
+
+  it('morador chamado pela IA (facial_portaria/facial_unidade com ia_iniciada_em): versão ≥ 4 escuta; < 4 não', async () => {
+    for (const tipo of ['facial_portaria', 'facial_unidade']) {
+      const ia = { ...doMorador(), tipo, ia_iniciada_em: new Date() };
+      const novo = comVersao(ia, 4);
+      await expect(novo.s.inicio(9)).resolves.toEqual({ ok: true });
+      expect(novo.fotos.iniciarCacaDoRosto).toHaveBeenCalledWith(9);
+      await novo.s.trecho(9, 'meu nome é érica, cpf 529.982.247-25');
+      expect(await novo.s.escutaDoMorador(9, 7)).toMatchObject({ escuta: 'ouvindo' });
+      const antigo = comVersao(ia, 3);
+      await expect(antigo.s.inicio(9)).resolves.toEqual({ ok: false, motivo: 'fora_do_escopo' });
+    }
   });
 
   it('porteiro: a versão do app não conta', async () => {
