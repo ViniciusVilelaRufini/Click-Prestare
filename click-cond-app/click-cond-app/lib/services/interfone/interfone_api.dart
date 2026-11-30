@@ -70,6 +70,11 @@ class EstadoChamada {
   final String? fotoUrl;
   final bool atendidaPorMim;
 
+  /// Quem está no portão e por quê (portaria virtual). A API ainda não manda
+  /// (`visitante_nome`/`visitante_motivo`): a tela só mostra a faixa quando vier.
+  final String? visitanteNome;
+  final String? visitanteMotivo;
+
   const EstadoChamada({
     required this.id,
     required this.tipo,
@@ -79,6 +84,8 @@ class EstadoChamada {
     required this.portao,
     this.fotoUrl,
     this.atendidaPorMim = false,
+    this.visitanteNome,
+    this.visitanteMotivo,
   });
 
   /// Chamada que veio do facial do portão: só nela existe "Abrir portão".
@@ -93,6 +100,8 @@ class EstadoChamada {
         portao: '${j['portao'] ?? ''}',
         fotoUrl: _textoOuNull(j['foto_url']),
         atendidaPorMim: j['atendida_por_mim'] == true,
+        visitanteNome: _textoOuNull(j['visitante_nome']),
+        visitanteMotivo: _textoOuNull(j['visitante_motivo']),
       );
 }
 

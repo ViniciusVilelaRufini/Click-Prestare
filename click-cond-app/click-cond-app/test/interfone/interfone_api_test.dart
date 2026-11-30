@@ -90,6 +90,22 @@ void main() {
       expect(e.fotoUrl, 'https://s3/foto.jpg');
       expect(e.atendidaPorMim, isFalse);
       expect(e.ehDoFacial, isTrue);
+      expect(e.visitanteNome, isNull);
+      expect(e.visitanteMotivo, isNull);
+    });
+
+    test('lê o visitante quando a API mandar (portaria virtual)', () {
+      final e = EstadoChamada.fromJson({
+        'id': 41,
+        'tipo': 'facial_unidade',
+        'estado': 'chamando',
+        'unidade': 'Bloco A · Apto 106',
+        'portao': 'Portão social',
+        'visitante_nome': ' Érica Vilela ',
+        'visitante_motivo': 'amigo do morador',
+      });
+      expect(e.visitanteNome, 'Érica Vilela');
+      expect(e.visitanteMotivo, 'amigo do morador');
     });
   });
 
