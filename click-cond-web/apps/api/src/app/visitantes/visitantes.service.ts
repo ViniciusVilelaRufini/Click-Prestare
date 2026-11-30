@@ -36,6 +36,7 @@ import { PessoasService, pessoaTemVisitaForaDosAptos } from '../pessoas/pessoas.
 import { VisitasService } from '../visitas/visitas.service';
 import { CardAoVivoService, type QuemRespondeu } from '../card-ao-vivo/card-ao-vivo.service';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
+import { PASTA_FOTO_REGISTRO, ehFotoSoDeRegistro } from '../common/foto-registro.util';
 import {
   FOLGA_ENTRADA_INTERFONE_MS,
   eventoDaLinhaDoTempo,
@@ -223,6 +224,8 @@ export function parseLocalTimeToUTCNullable(dateValue: string | Date | undefined
 
 /** Tamanho do lote da retenção LGPD (cada ramo: Visitantes e Pessoas). */
 const LOTE_RETENCAO = 200;
+/** Foto só de registro (visitantes/registro/) sem visita há este prazo: expurgada mesmo com liberação longa. */
+const RETENCAO_FOTO_REGISTRO_DIAS = 180;
 /** Teto de tempo de uma passada da retenção; o que sobrar fica para o próximo tick. */
 const RETENCAO_TETO_MS = 5 * 60 * 1000;
 
@@ -425,6 +428,18 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       if (r.expurgados === 0) break;
     } while (Date.now() < prazo);
 
+    // Fotos só de registro (180 dias sem visita, mesmo com liberação longa).
+    let completoRegistro = false;
+    do {
+      const r = await this.expurgarLoteFotosRegistro();
+      totalPessoas += r.expurgados;
+      if (r.lidos < LOTE_RETENCAO) {
+        completoRegistro = true;
+        break;
+      }
+      if (r.expurgados === 0) break;
+    } while (Date.now() < prazo);
+
     if (totalPessoas > 0) {
       this.logger.log(`[LGPD Retenção] Expurgadas fotos e arquivos de ${totalPessoas} pessoas sem visita aberta há mais de ${diasRetencao} dias.`);
       await this.auditoria.registrar({
@@ -437,13 +452,16 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       });
     }
 
-    return { total: totalVisitantes + totalPessoas, completo: completoVisitantes && completoPessoas };
+    return { total: totalVisitantes + totalPessoas, completo: completoVisitantes && completoPessoas && completoRegistro };
   }
 
   /** Um lote do ramo legado (Visitantes). */
   private async expurgarLoteVisitantes(limiteRetencao: Date): Promise<{ lidos: number; expurgados: number }> {
     const paraExpurgo = await this.prisma.visitantes.findMany({
       where: {
+        // Liberada com término no futuro (o "Sempre que vier" que não vem há 90 dias): o rosto ainda
+        // abre o portão — a foto fica (onda DADOS, item 7).
+        NOT: { liberado: 1, data_hora_termino: { gt: new Date() } },
         AND: [
           { OR: [{ foto_pessoa: { not: null } }, { foto_documento: { not: null } }] },
           // Fim da visita: a saída registrada; sem ela, o fim da autorização; sem os dois, a última
@@ -516,6 +534,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         foto_documento: null,
       },
     });
+    // Sem foto, o sync tira o rosto do terminal (ele ficava lá sem cadastro nenhum).
+    for (const id of ids) this.syncDepoisDoExpurgo(() => this.facial.syncVisitante(id), `visitante ${id}`);
     return { lidos: paraExpurgo.length, expurgados: resultado.count };
   }
 
@@ -534,6 +554,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           visitas: {
             some: {
               OR: [
+                // Liberada com término no futuro (mesmo saída antiga): o rosto ainda abre o portão.
+                { liberado: 1, data_hora_termino: { gt: new Date() } },
                 { data_saida: { gt: limiteRetencao } },
                 { data_saida: null, data_hora_termino: { gt: limiteRetencao } },
                 // Sem saída e com atividade recente, qualquer que seja o término: a passagem nova
@@ -574,10 +596,65 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           this.storage.deleteUrl(pessoa.foto_pessoa, PREFIXOS_FOTO_VISITANTE),
           this.storage.deleteUrl(pessoa.foto_documento, PREFIXOS_FOTO_VISITANTE),
         ]);
+        // Sem foto, o sync tira o rosto do terminal.
+        this.syncDepoisDoExpurgo(() => this.facial.syncPessoa(pessoa.id), `pessoa ${pessoa.id}`);
       }
     }
 
     return { lidos: paraExpurgo.length, expurgados: totalExpurgado };
+  }
+
+  /**
+   * Foto só de REGISTRO (o snapshot da chamada em visitantes/registro/, que não é rosto) de quem
+   * não tem visita há RETENCAO_FOTO_REGISTRO_DIAS: sai mesmo com uma liberação longa ainda valendo
+   * (R-lgpd). Só `foto_pessoa`; o documento segue a regra dos 90 dias.
+   */
+  private async expurgarLoteFotosRegistro(): Promise<{ lidos: number; expurgados: number }> {
+    const limite = new Date(Date.now() - RETENCAO_FOTO_REGISTRO_DIAS * 24 * 60 * 60 * 1000);
+    const paraExpurgo = await this.prisma.pessoas.findMany({
+      where: {
+        foto_pessoa: { contains: `${PASTA_FOTO_REGISTRO}/` },
+        updated_at: { lte: limite },
+        NOT: {
+          visitas: {
+            some: {
+              OR: [
+                { created_at: { gt: limite } },
+                { data_entrada: { gt: limite } },
+                { data_saida: { gt: limite } },
+                { data_hora_inicio: { gt: limite } },
+                // Dentro agora (entrou e não saiu): fica.
+                { data_entrada: { not: null }, data_saida: null },
+              ],
+            },
+          },
+        },
+      },
+      select: { id: true, foto_pessoa: true },
+      take: LOTE_RETENCAO,
+    });
+    let expurgados = 0;
+    for (const p of paraExpurgo) {
+      if (!ehFotoSoDeRegistro(p.foto_pessoa)) continue;
+      const r = await this.prisma.pessoas.updateMany({
+        where: { id: p.id, foto_pessoa: p.foto_pessoa },
+        data: { foto_pessoa: null },
+      });
+      if (r.count > 0) {
+        expurgados += r.count;
+        await this.storage.deleteUrl(p.foto_pessoa, PREFIXOS_FOTO_VISITANTE);
+      }
+    }
+    return { lidos: paraExpurgo.length, expurgados };
+  }
+
+  /** Sync facial depois do expurgo: nunca lança nem segura a rotina. */
+  private syncDepoisDoExpurgo(sync: () => Promise<unknown> | undefined, quem: string) {
+    try {
+      void Promise.resolve(sync()).catch((err) => this.logger.warn(`[LGPD Retenção] Sync facial ${quem} falhou: ${err?.message ?? err}`));
+    } catch (err: any) {
+      this.logger.warn(`[LGPD Retenção] Sync facial ${quem} falhou: ${err?.message ?? err}`);
+    }
   }
 
   private fireFacialSync(idVisitante: number) {
