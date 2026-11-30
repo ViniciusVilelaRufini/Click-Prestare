@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarEscuta, PREFIXO_SNOOP, PREFIXO_ESCUTA, JANELA_MAX_CARACTERES } from '../src/escuta/escuta.js';
+import { criarEscuta, PREFIXO_SNOOP, PREFIXO_ESCUTA, JANELA_MAX_CARACTERES, SOM_AVISO_REGISTRO } from '../src/escuta/escuta.js';
 
 function temporizadorFalso() {
   let seq = 0;
@@ -23,6 +23,7 @@ function montar({ gancho = {}, apiOk = true, apiErro = null, falhar = null, teto
     adicionarNaPonte: async (p, c) => { ops.push(['adicionarNaPonte', p, c]); },
     destruirPonte: async (p) => { ops.push(['destruirPonte', p]); },
     hangup: async (c, m) => { ops.push(['hangup', c, m]); await gancho.hangup?.(c); },
+    tocar: async (c, m) => { ops.push(['tocar', c, m]); if (falhar === 'tocar') throw new Error('sem o som'); },
   };
   const api = {
     escutaInicio: async (id) => { ops.push(['escutaInicio', id]); if (apiErro) throw apiErro; return { ok: apiOk }; },
@@ -71,6 +72,28 @@ test('montagem: pergunta à API antes de criar canal; snoop e escuta numa ponte 
   assert.equal(escuta.ativa(), true);
 });
 
+test('R-lgpd: com a escuta montada, o aviso "Esta chamada pode ser registrada." toca só no canal do visitante', async () => {
+  const { escuta, ops } = montar();
+  assert.deepEqual(await escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: true });
+  await espera();
+  const tocados = ops.filter((o) => o[0] === 'tocar');
+  assert.deepEqual(tocados, [['tocar', 'fac1', 'sound:prestare/aviso-registro']]);
+  assert.equal(SOM_AVISO_REGISTRO, 'sound:prestare/aviso-registro');
+  // Depois da ponte da escuta (o snoop só ouve o visitante: o aviso não vira trecho).
+  assert.ok(ops.findIndex((o) => o[0] === 'tocar') > ops.findIndex((o) => o[0] === 'adicionarNaPonte'));
+});
+
+test('R-lgpd: o aviso não toca quando a API recusa a escuta, e a falha dele não derruba a escuta', async () => {
+  const recusada = montar({ apiOk: false });
+  await recusada.escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' });
+  await espera();
+  assert.equal(recusada.ops.some((o) => o[0] === 'tocar'), false);
+  const semSom = montar({ falhar: 'tocar' });
+  assert.deepEqual(await semSom.escuta.iniciar({ idChamada: 77, canalOrigem: 'fac1' }), { ok: true });
+  await espera();
+  assert.equal(semSom.escuta.ativa(), true);
+});
+
 for (const [rotulo, opcoes] of [['ok false', { apiOk: false }], ['404', { apiErro: Object.assign(new Error('nf'), { status: 404 }) }]]) {
   test(`API recusa (${rotulo}): nenhum canal, nenhuma mídia, recusada`, async () => {
     const { escuta, ops } = montar(opcoes);
@@ -90,11 +113,12 @@ test('áudio da mídia vai ao transcritor; trecho final sai com a janela dos 3 �
   cb.aoFinal('meu cpf é cinco dois nove nove oito dois');
   cb.aoFinal('dois quatro sete dois cinco');
   await espera();
-  assert.equal(trechos().at(-1), 'meu cpf é cinco dois nove nove oito dois dois quatro sete dois cinco');
+  // Auditoria 30/11: uma fala por linha (a API não junta o CPF de falas diferentes).
+  assert.equal(trechos().at(-1), 'meu cpf é cinco dois nove nove oito dois' + String.fromCharCode(10) + 'dois quatro sete dois cinco');
   cb.aoFinal('três');
   cb.aoFinal('quatro');
   await espera();
-  assert.equal(trechos().at(-1), 'dois quatro sete dois cinco três quatro');
+  assert.equal(trechos().at(-1), ['dois quatro sete dois cinco', 'três', 'quatro'].join(String.fromCharCode(10)));
   cb.aoFinal('x'.repeat(JANELA_MAX_CARACTERES + 50));
   await espera();
   const t = trechos().at(-1);
