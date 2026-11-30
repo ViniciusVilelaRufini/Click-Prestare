@@ -1731,8 +1731,9 @@
 
 <!-- Modal da Webcam para Captura -->
 @if (activeCamera()) {
-  <div class="ps-scrim on"></div>
-  <div class="ps-modal on !w-[min(560px,calc(100%-32px))] !p-0 !gap-0 overflow-hidden">
+  <!-- Abre de dentro do drawer (z-51): scrim e janela acima dele -->
+  <div class="ps-scrim on !z-[60]"></div>
+  <div class="ps-modal on !z-[61] !w-[min(560px,calc(100%-32px))] !p-0 !gap-0 overflow-hidden">
       <div class="ps-drawer-head">
         <h3 class="ps-h2">
           Capturando Foto - {{ activeCamera() === 'pessoa' ? 'Morador' : 'Documento (RG)' }}
