@@ -1,0 +1,51 @@
+import { BadRequestException } from '@nestjs/common';
+import { validarCadastroPortaria } from './cadastro-portaria';
+
+function motivo(fn: () => unknown): string | undefined {
+  try {
+    fn();
+  } catch (e) {
+    expect(e).toBeInstanceOf(BadRequestException);
+    return ((e as BadRequestException).getResponse() as { motivo?: string }).motivo;
+  }
+  throw new Error('não lançou');
+}
+
+describe('validarCadastroPortaria', () => {
+  it('aceita o corpo completo e normaliza o CPF para dígitos', () => {
+    expect(
+      validarCadastroPortaria({ nome: ' Érica ', cpf: '529.982.247-25', tipo: 'visita', consentimento_rosto: true, abrir: true, assistido: { nome: true } }),
+    ).toEqual({ nome: 'Érica', cpf: '52998224725', tipo: 'visita', id_apartamento: null, consentimento_rosto: true, abrir: true, assistido: { nome: true, cpf: false } });
+  });
+
+  it('mínimo: nome e tipo; booleanos ausentes → false; CPF vazio → null; unidade inteira positiva', () => {
+    expect(validarCadastroPortaria({ nome: 'Jo', tipo: 'entrega', cpf: '', id_apartamento: 100 })).toEqual({
+      nome: 'Jo',
+      cpf: null,
+      tipo: 'entrega',
+      id_apartamento: 100,
+      consentimento_rosto: false,
+      abrir: false,
+      assistido: { nome: false, cpf: false },
+    });
+    expect(validarCadastroPortaria({ nome: 'Ana Paula', tipo: 'servico', consentimento_rosto: 'sim', abrir: 1 })).toMatchObject({
+      tipo: 'servico',
+      consentimento_rosto: false,
+      abrir: false,
+    });
+  });
+
+  it('nome curto, CPF com dígito errado, tipo desconhecido e unidade não inteira → 400 com o motivo', () => {
+    expect(motivo(() => validarCadastroPortaria({ nome: ' A ', tipo: 'visita' }))).toBe('nome_obrigatorio');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'x'.repeat(121), tipo: 'visita' }))).toBe('nome_obrigatorio');
+    expect(motivo(() => validarCadastroPortaria({ tipo: 'visita' }))).toBe('nome_obrigatorio');
+    expect(motivo(() => validarCadastroPortaria(null))).toBe('nome_obrigatorio');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', cpf: '529.982.247-24', tipo: 'visita' }))).toBe('cpf_invalido');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', cpf: 12345, tipo: 'visita' }))).toBe('cpf_invalido');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', tipo: 'morador' }))).toBe('tipo_invalido');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Érica' }))).toBe('tipo_invalido');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', tipo: 'visita', id_apartamento: 1.5 }))).toBe('id_apartamento');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', tipo: 'visita', id_apartamento: 0 }))).toBe('id_apartamento');
+    expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', tipo: 'visita', id_apartamento: '12' }))).toBe('id_apartamento');
+  });
+});

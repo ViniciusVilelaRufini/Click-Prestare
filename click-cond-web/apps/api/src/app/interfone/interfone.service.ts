@@ -893,6 +893,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       motivo,
       morador_nome: null,
       foto_url: await this.fotoUrl(c.foto),
+      portao: c.facial?.nome ?? null,
     };
     if (destino === 'local' || porteiro) this.emitirParaPortaria(c.id_condominio, base);
     if (destino === 'central') {
@@ -938,13 +939,22 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       motivo,
       morador_nome: null,
       foto_url: await this.fotoUrl(c.foto),
+      portao: c.facial?.nome ?? null,
     });
   }
 
-  /** Payload do contrato de `interfone:chamada`. */
+  /** Payload do contrato de `interfone:chamada`. `portao`: o facial da chamada (o `ligarPortaria` do app não manda). */
   emitirParaPortaria(
     idCondominio: number,
-    dados: { id: number; tipo: string; unidade: string; motivo: string | null; morador_nome: string | null; foto_url: string | null },
+    dados: {
+      id: number;
+      tipo: string;
+      unidade: string;
+      motivo: string | null;
+      morador_nome: string | null;
+      foto_url: string | null;
+      portao?: string | null;
+    },
   ) {
     this.realtime?.emitirPortaria(idCondominio, 'interfone:chamada', dados);
   }

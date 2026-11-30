@@ -7,6 +7,7 @@ import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import type { QuemPortaria } from './interfone-acoes.service';
 import { idDoCorpo } from './interfone-app.controller';
+import { validarCadastroPortaria } from './cadastro-portaria';
 
 /**
  * Interfone no console da portaria. Só o porteiro (`tipo_sub ===
@@ -53,6 +54,29 @@ export class InterfonePortariaController {
   @HttpCode(200)
   encerrar(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
     return this.acoes.encerrarPortaria(id, this.porteiro(user));
+  }
+
+  /** "Cadastrar" / "Cadastrar e abrir portão" (corpo validado antes do serviço; CPF nunca auditado). */
+  @SkipAudit()
+  @Post('chamadas/:id/cadastro')
+  @HttpCode(200)
+  cadastro(@Param('id', ParseIntPipe) id: number, @Body() body: unknown, @ReqUser() user: JwtPayload) {
+    const quem = this.porteiro(user);
+    return this.acoes.cadastrarNaChamada(id, quem, validarCadastroPortaria(body));
+  }
+
+  @SkipAudit()
+  @Post('chamadas/:id/foto')
+  @HttpCode(200)
+  foto(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.acoes.fotoNaChamada(id, this.porteiro(user));
+  }
+
+  @SkipAudit()
+  @Post('chamadas/:id/escuta/parar')
+  @HttpCode(200)
+  pararEscuta(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.acoes.pararEscuta(id, this.porteiro(user));
   }
 
   @Get('hoje')

@@ -315,7 +315,16 @@ describe('InterfoneService.novaChamadaFacial', () => {
       motivo: 'sem_app',
       morador_nome: null,
       foto_url: null,
+      portao: 'Portão social',
     });
+  });
+
+  it('interfone:chamada do facial transferido para a portaria leva portao com o nome do facial', async () => {
+    const { svc, push, realtime } = montar();
+    push.tocar.mockResolvedValueOnce({ tocou: 0, semApp: 1 });
+    await svc.novaChamadaFacial('fac-12', '106');
+    await soltar();
+    expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:chamada', expect.objectContaining({ id: 1, portao: 'Portão social' }));
   });
 
   it('ninguém tocou e não há porteiro online → grava sem_app mas não transfere', async () => {
@@ -848,6 +857,7 @@ describe('InterfoneService — destino da portaria (local ou central)', () => {
       motivo: 'nao_atendeu',
       morador_nome: null,
       foto_url: null,
+      portao: 'Portão social',
     });
     expect(realtime.emitirCentral).toHaveBeenCalledWith('interfone:chamada', { ...EVENTO_CENTRAL, motivo: 'nao_atendeu' });
   });
@@ -985,6 +995,7 @@ describe('InterfoneService — destino da portaria (local ou central)', () => {
       motivo: 'portaria',
       morador_nome: null,
       foto_url: null,
+      portao: 'Portão social',
     });
     expect(realtime.emitirCentral).not.toHaveBeenCalled();
     await expect(svc.dadosParaServico(1)).resolves.toEqual({

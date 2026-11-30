@@ -19,6 +19,9 @@ import { InterfoneService, moradorChamadoPelaIa, unidadeDaChamada, visaoDoApp } 
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { DadosEntrada, PapelVoz, assinarTokenVoz, credencialTurn, montarDadosEntrada } from './token-voz';
+import { InterfoneCadastroService } from './interfone-cadastro.service';
+import { InterfoneFotoService } from './interfone-foto.service';
+import type { CadastroPortariaCorpo } from './cadastro-portaria';
 
 export { RESERVA_ATENDER_MS } from './interfone.service';
 /** Abrir só logo depois de atendida (toque + conversa máxima + folga): chamada órfã não abre. */
@@ -106,6 +109,19 @@ export interface ContextoAbertura {
 }
 
 const NOME_EVENTO_MAX = 200;
+
+/** Resposta do "Cadastrar" / "Cadastrar e abrir portão" do porteiro que atendeu (console). */
+export type RespostaCadastroPortaria =
+  | { ok: true; id_visita: number | null; pin: string | null; aberto: boolean | null; motivo_abrir?: string }
+  | {
+      ok: false;
+      motivo: 'pessoa_bloqueada' | 'chamada_nao_atendida' | 'atendida_por_outro' | 'chamada_expirada' | 'sem_portao' | 'unidade_obrigatoria';
+    };
+
+/** Nome no evento da abertura pelo cadastro do porteiro: "<visitante> (liberado por <porteiro>)". */
+function nomeLiberadoPor(nome: string, porteiro: string): string {
+  return `${nome} (liberado por ${(porteiro || '').trim() || 'Portaria'})`.slice(0, NOME_EVENTO_MAX);
+}
 
 /**
  * Evento da abertura pelo pedido (bancada 29/11, chamada 43: saía "Interfone Bloco A · Apto 106"
@@ -212,6 +228,8 @@ export class InterfoneAcoesService {
   private readonly aberturas = new Map<number, { n: number; ultima: number }>();
   /** "Ligar" em andamento por quem liga (memória desta réplica). */
   private readonly ligando = new Map<string, number>();
+  /** Cadastro do porteiro em andamento por chamada (memória desta réplica): clique duplo não cria duas Visitas. */
+  private readonly cadastrando = new Set<number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -221,6 +239,8 @@ export class InterfoneAcoesService {
     @Optional() private readonly facial?: FacialService,
     @Optional() private readonly auditoria?: AuditoriaService,
     @Optional() private readonly storage?: StorageService,
+    @Optional() private readonly cadastro?: InterfoneCadastroService,
+    @Optional() private readonly fotos?: InterfoneFotoService,
   ) {}
 
   // ─────────────────────────────────────────── atender / recusar / abrir
@@ -319,7 +339,16 @@ export class InterfoneAcoesService {
    * `motivo`: obrigatório para a central (400 `motivo_obrigatorio` / `motivo_invalido`, antes de
    * qualquer consulta) e gravado na auditoria; morador e porteiro não mandam.
    */
-  async abrir(id: number, quem: Quem, motivo?: MotivoAberturaPedido | null): Promise<{ ok: boolean; motivo?: string }> {
+  /**
+   * `ctx`: o evento de acesso usa ele (o porteiro abrindo pelo cadastro: o visitante "liberado por");
+   * sem ele, o nome da unidade.
+   */
+  async abrir(
+    id: number,
+    quem: Quem,
+    motivo?: MotivoAberturaPedido | null,
+    ctx?: ContextoAbertura,
+  ): Promise<{ ok: boolean; motivo?: string }> {
     const motivoCentral = quem.papel === 'central' ? validarMotivoAbertura(motivo) : null;
     // O módulo é reconferido a cada abertura, antes de acionar o portão: desligado
     // (ou condomínio desativado) no meio da conversa não abre, nem dentro dos 210 s.
@@ -349,8 +378,129 @@ export class InterfoneAcoesService {
     const aberto = await this.abrirPortaoDaChamada(c, unidade, quem, {
       descricao: `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`,
       detalhes: motivoCentral ? { motivo: motivoCentral } : {},
-    });
+    }, ctx);
     return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
+  }
+
+  // ─────────────────────────────────────────── cadastro pelo porteiro (console)
+
+  /**
+   * "Cadastrar" / "Cadastrar e abrir portão": o porteiro que atendeu a chamada do facial cadastra o
+   * visitante. Com `abrir`, só com a chamada ainda atendida (`chamada_nao_atendida`); sem `abrir`,
+   * também depois que o visitante desligou, até 5 min do fim (`chamadaNaJanelaDoPedido`). Visita e
+   * Pessoa pelo InterfoneCadastroService (bloqueio antes de tudo; 503 propaga); entrega não cria
+   * cadastro, só abre. Clique duplo: o segundo pedido da mesma chamada em andamento → 409
+   * `cadastro_em_andamento`. No fim (sucesso), a escuta da IA é desligada em segundo plano.
+   */
+  async cadastrarNaChamada(id: number, quem: QuemPortaria, corpo: CadastroPortariaCorpo): Promise<RespostaCadastroPortaria> {
+    await this.assertModulo(quem.idCondominio);
+    const c = await this.nucleo.carregar(id);
+    if (!c) throw new NotFoundException({ statusCode: 404, motivo: 'chamada_nao_encontrada', message: 'Chamada não encontrada.' });
+    await this.assertPodeVer(c, quem);
+    if (!temPortao(c)) return { ok: false, motivo: 'sem_portao' };
+    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
+    if (corpo.abrir) {
+      if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
+    } else if (c.estado !== 'atendida' && !chamadaNaJanelaDoPedido(c, this.agora())) {
+      return { ok: false, motivo: 'chamada_expirada' };
+    }
+
+    let idApartamento: number | null;
+    if (c.tipo === 'facial_unidade') idApartamento = c.id_apartamento ?? null;
+    else {
+      const apto = corpo.id_apartamento
+        ? await this.prisma.apartamentos.findFirst({ where: { id: corpo.id_apartamento, id_condominio: c.id_condominio }, select: { id: true } })
+        : null;
+      idApartamento = apto?.id ?? null;
+    }
+    if (!idApartamento) return { ok: false, motivo: 'unidade_obrigatoria' };
+
+    // Síncrono entre o has e o add: dois cliques ao mesmo tempo, só um segue (memória desta réplica).
+    if (this.cadastrando.has(c.id)) throw conflito('cadastro_em_andamento', 'O cadastro desta chamada já está em andamento.');
+    this.cadastrando.add(c.id);
+    try {
+      const r = await this.cadastrarNaChamadaComTrava(c, idApartamento, quem, corpo);
+      if (r.ok) this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
+      return r;
+    } finally {
+      this.cadastrando.delete(c.id);
+    }
+  }
+
+  private async cadastrarNaChamadaComTrava(
+    c: ChamadaComPortao,
+    idApartamento: number,
+    quem: QuemPortaria,
+    corpo: CadastroPortariaCorpo,
+  ): Promise<RespostaCadastroPortaria> {
+    if (corpo.tipo === 'entrega') {
+      if (!corpo.abrir) return { ok: true, id_visita: null, pin: null, aberto: null };
+      const ab = await this.abrir(c.id, quem, null, {
+        origem: 'interfone',
+        tipoPessoa: 'entregador',
+        idPessoa: null,
+        nomePessoa: nomeLiberadoPor(corpo.nome, quem.nome),
+      });
+      return ab.ok
+        ? { ok: true, id_visita: null, pin: null, aberto: true }
+        : { ok: true, id_visita: null, pin: null, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
+    }
+
+    if (!this.cadastro) throw new ServiceUnavailableException('cadastro_indisponivel');
+    const r = await this.cadastro.cadastrarPelaPortaria({
+      idChamada: c.id,
+      idCondominio: c.id_condominio,
+      idApartamento,
+      nome: corpo.nome,
+      cpf: corpo.cpf,
+      tipo: corpo.tipo,
+      consentimentoRosto: corpo.consentimento_rosto,
+      porteiro: { uid: quem.uid, nome: quem.nome },
+      assistido: corpo.assistido,
+    });
+    if (!r.ok) return { ok: false, motivo: r.motivo };
+    if (!corpo.abrir) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: null };
+
+    const ab = await this.abrir(c.id, quem, null, {
+      origem: 'interfone',
+      tipoPessoa: r.tipoPessoa,
+      idPessoa: r.idPessoa,
+      nomePessoa: nomeLiberadoPor(r.nomePessoa, quem.nome),
+    });
+    if (!ab.ok) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
+    // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
+    await this.prisma.visitas
+      .updateMany({ where: { id: r.idVisita, data_entrada: null }, data: { data_entrada: segundoCheio(this.agora()) } })
+      .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
+    return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: true };
+  }
+
+  /** "Foto": só o porteiro que atendeu, com a chamada atendida. Tira a foto do rosto e devolve a da chamada. */
+  async fotoNaChamada(id: number, quem: QuemPortaria): Promise<{ ok: true; foto_url: string | null } | { ok: false; motivo: string }> {
+    const c = await this.chamadaDoPorteiro(id, quem);
+    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
+    if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
+    if (!this.fotos) return { ok: false, motivo: 'indisponivel' };
+    const r = await this.fotos.fotoDoRosto(c.id);
+    if (!r.ok) return { ok: false, motivo: r.motivo };
+    const linha = await this.prisma.interfone_Chamadas.findFirst({ where: { id: c.id }, select: { foto: true } });
+    return { ok: true, foto_url: await this.assinar(linha?.foto ?? null) };
+  }
+
+  /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */
+  async pararEscuta(id: number, quem: QuemPortaria): Promise<{ ok: boolean }> {
+    const c = await this.chamadaDoPorteiro(id, quem);
+    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false };
+    return { ok: await this.voz.pararEscuta(c.id) };
+  }
+
+  /** Módulo ligado, chamada existe (404) e é do condomínio do porteiro (403). */
+  private async chamadaDoPorteiro(id: number, quem: QuemPortaria): Promise<ChamadaCarregada> {
+    await this.assertModulo(quem.idCondominio);
+    const c = await this.nucleo.carregar(id);
+    if (!c) throw new NotFoundException('Chamada não encontrada.');
+    await this.assertPodeVer(c, quem);
+    return c;
   }
 
   /**

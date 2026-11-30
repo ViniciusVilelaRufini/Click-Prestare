@@ -7,6 +7,7 @@ describe('controllers do interfone (app e portaria)', () => {
     return {
       disponivel: fn(), estadoParaApp: fn(), atender: fn(), recusar: fn(), abrir: fn(), ligarPortaria: fn(),
       historico: fn(), preferencia: fn(), definirPreferencia: fn(), ligarUnidade: fn(), encerrarPortaria: fn(), hoje: fn(), dia: fn(),
+      cadastrarNaChamada: fn(), fotoNaChamada: fn(), pararEscuta: fn(),
     };
   }
   const MORADOR: any = { sub: 7, nome: 'Ana', typeAccess: 'Morador' };
@@ -61,5 +62,32 @@ describe('controllers do interfone (app e portaria)', () => {
     expect(() => c.dia(MORADOR, '2026-11-27')).toThrow(/porteiro/);
     await c.dia(PORTEIRO, '2026-11-27');
     expect(a.dia).toHaveBeenCalledWith(1, '2026-11-27');
+  });
+  it('portaria: cadastro, foto e parar escuta repassam o porteiro do token; síndico e morador → 403; corpo inválido → 400 antes do serviço', async () => {
+    const a = acoesFalsas();
+    const c = new InterfonePortariaController(a as any);
+    const QUEM = { papel: 'portaria', uid: 3, nome: 'Carlos', idCondominio: 1 };
+    await c.cadastro(9, { nome: 'Érica', tipo: 'visita', abrir: true }, PORTEIRO);
+    expect(a.cadastrarNaChamada).toHaveBeenCalledWith(9, QUEM, expect.objectContaining({ nome: 'Érica', tipo: 'visita', abrir: true, cpf: null }));
+    await c.foto(9, PORTEIRO);
+    expect(a.fotoNaChamada).toHaveBeenCalledWith(9, QUEM);
+    await c.pararEscuta(9, PORTEIRO);
+    expect(a.pararEscuta).toHaveBeenCalledWith(9, QUEM);
+
+    for (const u of [SINDICO_CONSOLE, MORADOR]) {
+      expect(() => c.cadastro(9, { nome: 'Érica', tipo: 'visita' }, u)).toThrow(/porteiro/);
+      expect(() => c.foto(9, u)).toThrow(/porteiro/);
+      expect(() => c.pararEscuta(9, u)).toThrow(/porteiro/);
+    }
+    let status: number | undefined;
+    try {
+      c.cadastro(9, { nome: 'Érica', tipo: 'morador' }, PORTEIRO);
+    } catch (e: any) {
+      status = e.getStatus();
+    }
+    expect(status).toBe(400);
+    expect(a.cadastrarNaChamada).toHaveBeenCalledTimes(1);
+    expect(a.fotoNaChamada).toHaveBeenCalledTimes(1);
+    expect(a.pararEscuta).toHaveBeenCalledTimes(1);
   });
 });
