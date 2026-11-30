@@ -552,6 +552,8 @@ describe('consultas do app e do console', () => {
       portao: 'Portão social',
       foto_url: null,
       atendida_por_mim: true,
+      escuta: null,
+      sugestao: null,
     });
     await expect(m.acoes.estadoParaApp(id, 8)).resolves.toMatchObject({ atendida_por_mim: false });
     await expect(m.acoes.estadoParaApp(id, 9)).rejects.toMatchObject({ status: 403 });
@@ -1093,6 +1095,8 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
       portao: 'Portão social',
       foto_url: null,
       atendida_por_mim: false,
+      escuta: null,
+      sugestao: null,
     });
     // O push do toque mostra o mesmo tipo (o app atual só mostra "Abrir portão" em facial_unidade).
     expect(dadosToqueParaApp((await m.nucleo.carregar(c.id))!)).toEqual({
