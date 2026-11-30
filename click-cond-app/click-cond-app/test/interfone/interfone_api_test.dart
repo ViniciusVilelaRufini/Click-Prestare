@@ -107,6 +107,62 @@ void main() {
       expect(e.visitanteNome, 'Érica Vilela');
       expect(e.visitanteMotivo, 'amigo do morador');
     });
+
+    test('sem escuta nem sugestão (chamada de outro, API antiga): campos nulos', () {
+      final e = EstadoChamada.fromJson({'id': 41, 'tipo': 'facial_unidade', 'estado': 'atendida'});
+      expect(e.escuta, isNull);
+      expect(e.sugestao, isNull);
+    });
+
+    test('lê a escuta da IA e a sugestão (nome, CPF mascarado, cadastro achado)', () {
+      final e = EstadoChamada.fromJson({
+        'id': 41,
+        'tipo': 'facial_unidade',
+        'estado': 'atendida',
+        'escuta': 'ouvindo',
+        'sugestao': {
+          'nome': ' Érica Vilela ',
+          'cpf_mascarado': '***.***.**8-52',
+          'tem_cpf': true,
+          'cadastro': {
+            'encontrado': true,
+            'nome': 'Érica Vilela',
+            'foto_url': 'https://s3/pessoa.jpg',
+            'bloqueado': false,
+          },
+        },
+      });
+      expect(e.escuta, 'ouvindo');
+      final s = e.sugestao!;
+      expect(s.nome, 'Érica Vilela');
+      expect(s.cpfMascarado, '***.***.**8-52');
+      expect(s.temCpf, isTrue);
+      expect(s.cadastro!.encontrado, isTrue);
+      expect(s.cadastro!.nome, 'Érica Vilela');
+      expect(s.cadastro!.fotoUrl, 'https://s3/pessoa.jpg');
+      expect(s.cadastro!.bloqueado, isFalse);
+    });
+
+    test('sugestão sem CPF e sem cadastro; escuta desconhecida vira null', () {
+      final e = EstadoChamada.fromJson({
+        'id': 41,
+        'tipo': 'facial_unidade',
+        'estado': 'atendida',
+        'escuta': 'outra_coisa',
+        'sugestao': {'nome': 'Érica', 'cpf_mascarado': null, 'tem_cpf': false, 'cadastro': null},
+      });
+      expect(e.escuta, isNull);
+      expect(e.sugestao!.nome, 'Érica');
+      expect(e.sugestao!.temCpf, isFalse);
+      expect(e.sugestao!.cpfMascarado, isNull);
+      expect(e.sugestao!.cadastro, isNull);
+    });
+
+    test('escuta indisponível e encerrada', () {
+      for (final v in ['indisponivel', 'encerrada']) {
+        expect(EstadoChamada.fromJson({'id': 1, 'tipo': 'facial_unidade', 'estado': 'atendida', 'escuta': v}).escuta, v);
+      }
+    });
   });
 
   group('InterfoneApi', () {
@@ -188,6 +244,53 @@ void main() {
       expect(r.ok, isFalse);
       expect(r.motivo, 'Agente offline');
       expect(pedidos.single.url.path, '/api/interfone/chamadas/41/abrir');
+    });
+
+    test('cadastrarEAbrir manda nome, CPF ouvido e consentimento e lê a resposta', () async {
+      responder((_) => http.Response(
+          jsonEncode({'ok': true, 'aberto': true, 'id_visita': 900, 'pin': '4821'}), 201));
+      final r = await InterfoneApi.cadastrarEAbrir(41,
+          nome: ' Érica Vilela ', usarCpfOuvido: true, consentimentoRosto: false);
+      expect(pedidos.single.method, 'POST');
+      expect(pedidos.single.url.path, '/api/interfone/app/chamadas/41/cadastrar-e-abrir');
+      expect(jsonDecode(pedidos.single.body), {
+        'nome': 'Érica Vilela',
+        'usar_cpf_ouvido': true,
+        'consentimento_rosto': false,
+      });
+      expect(r.ok, isTrue);
+      expect(r.aberto, isTrue);
+      expect(r.idVisita, 900);
+      expect(r.pin, '4821');
+      expect(r.motivo, isNull);
+    });
+
+    test('cadastrarEAbrir recusado traz motivo e motivo_abrir', () async {
+      responder((_) => http.Response(
+          jsonEncode({'ok': true, 'aberto': false, 'motivo_abrir': 'aguarde', 'id_visita': 900}), 201));
+      final r = await InterfoneApi.cadastrarEAbrir(41, nome: 'Érica', usarCpfOuvido: false, consentimentoRosto: false);
+      expect(r.ok, isTrue);
+      expect(r.aberto, isFalse);
+      expect(r.motivoAbrir, 'aguarde');
+
+      responder((_) => http.Response(jsonEncode({'ok': false, 'aberto': false, 'motivo': 'pessoa_bloqueada'}), 201));
+      final b = await InterfoneApi.cadastrarEAbrir(41, nome: 'Érica', usarCpfOuvido: true, consentimentoRosto: false);
+      expect(b.ok, isFalse);
+      expect(b.motivo, 'pessoa_bloqueada');
+
+      responder((_) => http.Response(jsonEncode({'message': {'motivo': 'cadastro_em_andamento'}}), 409));
+      final c = await InterfoneApi.cadastrarEAbrir(41, nome: 'Érica', usarCpfOuvido: true, consentimentoRosto: false);
+      expect(c.ok, isFalse);
+      expect(c.aberto, isFalse);
+      expect(c.motivo, 'cadastro_em_andamento');
+    });
+
+    test('cadastrarEAbrir sem rede não lança', () async {
+      ApiClient.client = MockClient((_) async => throw http.ClientException('sem rede'));
+      final r = await InterfoneApi.cadastrarEAbrir(41, nome: 'Érica', usarCpfOuvido: true, consentimentoRosto: true);
+      expect(r.ok, isFalse);
+      expect(r.aberto, isFalse);
+      expect(r.motivo, 'sem conexão');
     });
 
     test('abrir sem rede não lança', () async {
