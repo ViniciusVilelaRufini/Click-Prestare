@@ -11,6 +11,7 @@ import {
   untracked,
   viewChild,
 } from '@angular/core';
+import { Router } from '@angular/router';
 import { temPortao } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
 import { ChamadaConsole, InterfoneStore } from './interfone.store';
@@ -213,6 +214,23 @@ const CLASSES_FAIXA =
         [style.right.px]="colunaAberta() ? 396 : null"
         data-teste="avisos-interfone"
       >
+        @for (al of store.alertasUrgentes(); track al.id) {
+          <!-- Emergência da portaria virtual: fica até o porteiro fechar; o som toca enquanto estiver aberta. -->
+          <div role="alert" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3 border-[var(--danger,#e5484d)]" data-teste="alerta-urgente">
+            <span class="ps-dot ps-dot-danger ps-dot-pulse mt-1.5"></span>
+            <div class="min-w-0 flex-1">
+              <p class="ps-label">Emergência</p>
+              <p class="text-sm">{{ al.descricao }}</p>
+              @if (al.id_chamada) {
+                <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs mt-2" data-teste="ver-chamada-alerta" (click)="verChamada(al.id_chamada)">Ver a chamada</button>
+              }
+            </div>
+            <button type="button" class="ps-ibtn -mr-2 -mt-1" aria-label="Fechar alerta" data-teste="fechar-alerta" (click)="store.fecharAlertaUrgente(al.id)">
+              <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+        }
+
         @if (store.semChamadas(); as motivo) {
           <div role="alert" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3">
             <span class="ps-dot ps-dot-danger mt-1.5"></span>
@@ -240,6 +258,7 @@ const CLASSES_FAIXA =
 })
 export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly store = inject(InterfoneStore);
+  private readonly router = inject(Router);
 
   private readonly painelRaiz = viewChild<ElementRef<HTMLElement>>('painelRaiz');
   private readonly video = viewChild.required<ElementRef<HTMLVideoElement>>('video');
@@ -273,7 +292,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
 
   /** Avisos que não abrem a coluna: ficam soltos no topo à direita. */
   readonly temAvisoSolto = computed(
-    () => !!this.store.semChamadas() || this.store.somBloqueado() || !!this.store.aviso() || !!this.store.erro(),
+    () => this.store.alertasUrgentes().length > 0 || !!this.store.semChamadas() || this.store.somBloqueado() || !!this.store.aviso() || !!this.store.erro(),
   );
 
   /** A coluna está ocupando os 380 px (as gavetas `.ps-drawer` abrem ao lado dela por `--chamada-coluna`). */
@@ -368,6 +387,11 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
     if (c.tipo === 'portaria_unidade') return 'Interfone · Ligando para';
     if (c.tipo === 'unidade_portaria') return 'Interfone · Morador';
     return 'Interfone · Portão';
+  }
+
+  /** Atalho do alerta: abre a área do interfone com a chamada da emergência. */
+  verChamada(id: number): void {
+    void this.router.navigate(['/interfone'], { queryParams: { chamada: id } });
   }
 
   fecharAviso(): void {

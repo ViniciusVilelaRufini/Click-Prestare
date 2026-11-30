@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { ToastService } from '../shared/toast.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { Subject, of, throwError } from 'rxjs';
@@ -155,6 +156,46 @@ describe('InterfoneStore', () => {
       rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, tipo: 'outro' });
       rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, tipo: undefined });
       expect(store.tocando()).toEqual([]);
+    });
+  });
+
+  describe('alerta:novo (R-emerg: emergência da IA toca no console da portaria)', () => {
+    const URGENTE = { id: 9, descricao: 'Emergência no Bloco A', urgente: true, tocar: true, id_chamada: 41 };
+
+    beforeEach(() => {
+      montar();
+      store.iniciar();
+    });
+
+    it('urgente: toca o som e mostra o alerta persistente até o porteiro fechar', () => {
+      rt.emitir('alerta:novo', URGENTE);
+      expect(store.alertasUrgentes()).toEqual([{ id: 9, descricao: 'Emergência no Bloco A', id_chamada: 41 }]);
+      expect(toque.tocando).toBe(true);
+      store.fecharAlertaUrgente(9);
+      expect(store.alertasUrgentes()).toEqual([]);
+      expect(toque.tocando).toBe(false);
+    });
+
+    it('o mesmo alerta repetido não duplica', () => {
+      rt.emitir('alerta:novo', URGENTE);
+      rt.emitir('alerta:novo', URGENTE);
+      expect(store.alertasUrgentes()).toHaveLength(1);
+    });
+
+    it('sem urgente/tocar: só toast, sem som e sem alerta persistente', () => {
+      const toast = TestBed.inject(ToastService);
+      const mostrar = jest.spyOn(toast, 'show');
+      rt.emitir('alerta:novo', { id: 10, descricao: 'Porta aberta' });
+      expect(store.alertasUrgentes()).toEqual([]);
+      expect(toque.tocando).toBe(false);
+      expect(mostrar).toHaveBeenCalledWith('Porta aberta', 'warning', expect.any(Number));
+    });
+
+    it('fim de chamada não cala o alerta urgente que continua aberto', () => {
+      rt.emitir('alerta:novo', URGENTE);
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      rt.emitir('interfone:fim', { id: 41 });
+      expect(toque.tocando).toBe(true);
     });
   });
 

@@ -1,4 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
+import { ToastService } from '../shared/toast.service';
 import { HttpErrorResponse } from '@angular/common/http';
 import { TimeoutError, firstValueFrom, timeout } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
@@ -178,6 +179,12 @@ export function mensagemDoAbrir(motivo: unknown): string {
  * central desliga o canal) ou pelo ENCERRAR — a API emite `interfone:fim` aos consoles também quando alguém atende,
  * inclusive quando quem atendeu foi este console.
  */
+export interface AlertaUrgente {
+  id: number;
+  descricao: string;
+  id_chamada: number | null;
+}
+
 @Injectable({ providedIn: 'root' })
 export class InterfoneStore {
   private readonly api = inject(InterfoneApi);
@@ -185,6 +192,7 @@ export class InterfoneStore {
   private readonly realtime = inject(RealtimeService);
   private readonly sip = inject(SipVoz);
   private readonly toque = inject(ToqueInterfone);
+  private readonly toast = inject(ToastService);
   /** Hora do servidor: o PC da portaria costuma rodar adiantado (131 s no do dono), o que erraria a meia-noite. */
   private readonly relogio = inject(ServerClockService);
 
@@ -203,6 +211,8 @@ export class InterfoneStore {
   /** Hora (ms) em que a conversa começou — o contador do painel. */
   readonly inicioConversa = signal<number | null>(null);
   /** Mensagem curta que some sozinha ("Portão aberto.", "Ninguém atendeu."). */
+  /** Emergências da IA (`alerta:novo` com urgente/tocar): ficam na tela e tocando até o porteiro fechar. */
+  readonly alertasUrgentes = signal<AlertaUrgente[]>([]);
   readonly aviso = signal<string | null>(null);
   readonly erro = signal<string | null>(null);
   readonly microfoneNegado = signal(false);
@@ -319,6 +329,7 @@ export class InterfoneStore {
     this.iniciado = false;
     this.ativo.set(false);
     this.tocando.set([]);
+    this.alertasUrgentes.set([]);
     this.limparChamada();
     this.zerarCadastro();
     this.escutaPendente.clear();
@@ -578,6 +589,7 @@ export class InterfoneStore {
       // Escuta da IA: só para este porteiro (sala porteiro:<id>) e só a chamada do cadastro aberto.
       this.realtime.on('interfone:escuta', (d) => this.aoEscuta(d)),
       this.realtime.on('interfone:sugestao', (d) => this.aoSugestao(d)),
+      this.realtime.on('alerta:novo', (d) => this.aoAlerta(d)),
       // Reconectou (o socket.io emite 'connect' a cada reconexão): um 'interfone:fim' pode ter se perdido.
       this.realtime.on('connect', () => this.recarregarHoje()),
     );
@@ -989,9 +1001,31 @@ export class InterfoneStore {
 
   /** Toca enquanto houver chamada esperando e o porteiro não estiver em conversa. */
   private atualizarToque(): void {
-    const tocar = this.tocando().length > 0 && !this.emChamada() && this.atendendo() === null;
+    const tocar =
+      (this.tocando().length > 0 && !this.emChamada() && this.atendendo() === null) ||
+      (this.alertasUrgentes().length > 0 && !this.emChamada());
     if (tocar) this.toque.tocar();
     else this.toque.parar();
+  }
+
+  /** `alerta:novo` do prédio: urgente toca e fica na tela; o resto vira só um toast. */
+  private aoAlerta(d: unknown): void {
+    const a = d as { id?: unknown; descricao?: unknown; urgente?: unknown; tocar?: unknown; id_chamada?: unknown } | null;
+    const id = Number(a?.id);
+    const descricao = typeof a?.descricao === 'string' && a.descricao.trim() ? a.descricao.trim() : 'Alerta no condomínio';
+    if (a?.urgente === true || a?.tocar === true) {
+      if (Number.isFinite(id) && this.alertasUrgentes().some((x) => x.id === id)) return;
+      const idChamada = Number(a?.id_chamada);
+      this.alertasUrgentes.update((l) => [...l, { id, descricao, id_chamada: Number.isFinite(idChamada) && idChamada > 0 ? idChamada : null }]);
+      this.atualizarToque();
+      return;
+    }
+    this.toast.show(descricao, 'warning', 8000);
+  }
+
+  fecharAlertaUrgente(id: number): void {
+    this.alertasUrgentes.update((l) => l.filter((x) => x.id !== id));
+    this.atualizarToque();
   }
 
   private mostrarAviso(texto: string): void {

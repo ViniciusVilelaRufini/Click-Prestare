@@ -1,4 +1,5 @@
 import { TestBed } from '@angular/core/testing';
+import { Router } from '@angular/router';
 import { HttpErrorResponse } from '@angular/common/http';
 import { signal } from '@angular/core';
 import { of, throwError } from 'rxjs';
@@ -469,6 +470,33 @@ describe('PainelChamadaComponent', () => {
       alca.click();
       await fixture.whenStable();
       expect(botao('EXPANDIR')!.getAttribute('aria-label')).toBe('Expandir chamada');
+    });
+  });
+
+  describe('alerta urgente da IA (R-emerg)', () => {
+    it('aparece destacado, persiste até fechar, leva à chamada e não abre a coluna', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      rt.emitir('alerta:novo', { id: 9, descricao: 'Emergência no Bloco A', urgente: true, tocar: true, id_chamada: 41 });
+      await fixture.whenStable();
+      const card = el.querySelector('[data-teste="alerta-urgente"]') as HTMLElement;
+      expect(card.textContent).toContain('Emergência no Bloco A');
+      expect(painel().classList).toContain('hidden');
+      const router = TestBed.inject(Router);
+      const ir = jest.spyOn(router, 'navigate').mockResolvedValue(true);
+      (el.querySelector('[data-teste="ver-chamada-alerta"]') as HTMLButtonElement).click();
+      expect(ir).toHaveBeenCalledWith(['/interfone'], { queryParams: { chamada: 41 } });
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="alerta-urgente"]')).not.toBeNull(); // continua até o porteiro fechar
+      (el.querySelector('[data-teste="fechar-alerta"]') as HTMLButtonElement).click();
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="alerta-urgente"]')).toBeNull();
+    });
+
+    it('sem id_chamada não há atalho', async () => {
+      const { fixture, el } = render(undefined, 1440);
+      rt.emitir('alerta:novo', { id: 9, descricao: 'Emergência', urgente: true });
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="ver-chamada-alerta"]')).toBeNull();
     });
   });
 
