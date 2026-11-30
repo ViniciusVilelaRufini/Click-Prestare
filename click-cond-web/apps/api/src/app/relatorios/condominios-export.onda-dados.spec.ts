@@ -67,6 +67,20 @@ describe('CondominiosExportService — onda DADOS', () => {
     expect(texto).toContain('98,5');
   });
 
+  it('CSV: Origem vem da coluna (interfone_direto → "Interfone", qrcode_dinamico → "QR Code / PIN")', async () => {
+    const texto = await csv(
+      [
+        acesso({ id: 1, origem: 'interfone_direto', evento: 'acionado_auto', face_id: null }),
+        acesso({ id: 2, origem: 'qrcode_dinamico', face_id: null, nome_pessoa: 'Bia' }),
+        acesso({ id: 3, origem: null, face_id: 'delivery:4', nome_pessoa: 'Caio' }),
+      ],
+      'registros_acessos.csv',
+    );
+    expect(texto).toContain('Interfone');
+    expect(texto).toContain('QR Code / PIN');
+    expect(texto).toContain('Passe de entrega');
+  });
+
   it('acima de 10 mil acessos: corta e avisa no arquivo', async () => {
     const muitos = Array.from({ length: 10_001 }, (_, i) => acesso({ id: i + 1 }));
     const texto = await csv(muitos, 'registros_acessos.csv');

@@ -4,7 +4,7 @@ import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { linhaCsv } from '../common/csv.util';
 import type { AuditoriaAutorTipo } from '../auditoria/auditoria.service';
 import { formatarDataHoraSegundosBrasilia } from '../common/hora-brasilia.util';
-import { origemDoAcesso } from '../common/origem-acesso.util';
+import { origemEfetiva } from '../common/evento-acesso.util';
 
 /** Teto de linhas de acessos no pacote; acima disso o arquivo avisa que foi cortado. */
 export const EXPORT_ACESSOS_MAX = 10_000;
@@ -33,8 +33,10 @@ const ROTULO_EVENTO: Record<string, string> = {
 };
 
 /** De onde veio o acesso (Acessos_Facial.face_id), em português. */
-function origemDoRegistro(a: { face_id?: string | null; evento?: string | null }): string {
-  switch (origemDoAcesso(a.face_id)?.tipo) {
+function origemDoRegistro(a: {
+  face_id?: string | null; evento?: string | null; origem?: string | null; id_chamada?: number | null; id_pedido?: number | null;
+}): string {
+  switch (origemEfetiva(a)?.tipo) {
     case 'pedido_interfone': return 'Portaria virtual';
     case 'portaria_interfone': return 'Portaria (interfone)';
     case 'morador_interfone': return 'Morador (interfone)';
