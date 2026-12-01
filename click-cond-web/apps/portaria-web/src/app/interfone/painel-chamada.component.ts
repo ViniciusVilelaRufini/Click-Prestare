@@ -278,10 +278,12 @@ const CLASSES_FAIXA =
       display: flex; align-items: center; gap: 14px;
       min-width: min(420px, 100%);
       padding: 16px 16px 16px 18px;
-      background: color-mix(in srgb, var(--tom) 16%, var(--surface, #141414));
-      border: 1px solid color-mix(in srgb, var(--tom) 55%, transparent);
+      /* Fundo do tema (--bg-000: preto no escuro, branco no claro) tingido de leve pela cor do tipo. */
+      background: color-mix(in srgb, var(--tom) 12%, var(--bg-000));
+      color: var(--ink);
+      border: 1px solid color-mix(in srgb, var(--tom) 45%, var(--line-100));
       border-left: 5px solid var(--tom);
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.2);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
       animation: avisoEntra 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), avisoPulsa 1.2s ease-out 0.35s 2;
     }
     .aviso-interfone[data-tom='ok'] { --tom: var(--signal-ok); }
@@ -289,7 +291,7 @@ const CLASSES_FAIXA =
     .aviso-icone {
       display: grid; place-items: center; flex: none;
       width: 40px; height: 40px;
-      background: var(--tom); color: #0b0b0b;
+      background: var(--tom); color: var(--bg-000);
     }
     .aviso-icone svg { width: 22px; height: 22px; }
     .aviso-rotulo {
@@ -299,9 +301,10 @@ const CLASSES_FAIXA =
     .aviso-texto { font-size: 17px; font-weight: 600; line-height: 1.3; margin: 0; }
     @keyframes avisoEntra { from { opacity: 0; transform: translateY(-10px) scale(0.98); } to { opacity: 1; transform: none; } }
     @keyframes avisoPulsa {
-      0% { box-shadow: 0 12px 32px rgba(0,0,0,0.45), 0 0 0 0 color-mix(in srgb, var(--tom) 70%, transparent); }
-      100% { box-shadow: 0 12px 32px rgba(0,0,0,0.45), 0 0 0 14px transparent; }
+      0% { outline: 0 solid color-mix(in srgb, var(--tom) 70%, transparent); outline-offset: 0; }
+      100% { outline: 10px solid transparent; outline-offset: 4px; }
     }
+    :host-context(html.light) .aviso-interfone { box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16); }
     @media (prefers-reduced-motion: reduce) { .aviso-interfone { animation: none; } }
   `],
 })
