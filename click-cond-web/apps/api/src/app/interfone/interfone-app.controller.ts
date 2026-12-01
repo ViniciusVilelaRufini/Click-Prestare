@@ -92,6 +92,7 @@ export class InterfoneAppController {
           tipo?: unknown;
           motivo?: unknown;
           usar_visita_vigente?: unknown;
+          confirmou_mesma_pessoa?: unknown;
         }
       | undefined,
     @ReqUser() user: JwtPayload,
@@ -117,6 +118,8 @@ export class InterfoneAppController {
     if (motivo !== undefined && motivo !== null && typeof motivo !== 'string') throw new BadRequestException('motivo deve ser texto.');
     const usarVigente = body?.usar_visita_vigente;
     if (usarVigente !== undefined && typeof usarVigente !== 'boolean') throw new BadRequestException('usar_visita_vigente deve ser true ou false.');
+    const confirmou = body?.confirmou_mesma_pessoa;
+    if (confirmou !== undefined && typeof confirmou !== 'boolean') throw new BadRequestException('confirmou_mesma_pessoa deve ser true ou false.');
     return this.acoes.cadastrarEAbrirPeloMorador(id, quem, {
       nome: nome.slice(0, 200),
       usar_cpf_ouvido: usarCpf,
@@ -126,6 +129,7 @@ export class InterfoneAppController {
       ...(tipo !== undefined ? { tipo } : {}),
       ...(motivo !== undefined ? { motivo: typeof motivo === 'string' ? motivo.slice(0, 200) : null } : {}),
       ...(usarVigente !== undefined ? { usar_visita_vigente: usarVigente } : {}),
+      ...(confirmou !== undefined ? { confirmou_mesma_pessoa: confirmou } : {}),
     });
   }
 

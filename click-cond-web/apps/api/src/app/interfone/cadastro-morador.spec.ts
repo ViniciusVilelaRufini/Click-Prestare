@@ -353,6 +353,42 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     expect(m.tabelas['visitas'][0].data_entrada).toEqual(new Date(AGORA + 6_000));
   });
 
+  it('produção 01/12 (chamada 185): deslizou e o portão abriu — o "Abrir" seguinte sai genérico e não remarca a entrada', async () => {
+    const m = montar();
+    await ouviu(m);
+    await expect(m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO)).resolves.toMatchObject({ ok: true, aberto: true });
+    expect(m.tabelas['interfone_Chamadas'][0].id_visita_cadastro).toBeNull();
+    expect(m.tabelas['visitas'][0].data_entrada).toEqual(new Date(AGORA));
+
+    m.acoes.agora = () => AGORA + 6_000;
+    await expect(m.acoes.abrir(70, MORADOR)).resolves.toEqual({ ok: true });
+    expect(m.portao.abrirDispositivoInterno).toHaveBeenLastCalledWith(12, {
+      origem: 'interfone',
+      tipoPessoa: 'visitante',
+      nomePessoa: 'Interfone Bloco A · Apto 106',
+      refs: { origem: 'interfone_direto', id_chamada: 70 },
+    });
+    expect(m.tabelas['visitas'][0].data_entrada).toEqual(new Date(AGORA));
+  });
+
+  it('produção 01/12 (chamada 185): CPF ouvido de OUTRA Pessoa com o nome que não bate — recusa sem reaproveitar, sem revelar o cadastro e sem abrir', async () => {
+    const outra = { id: 50, id_condominio: 1, nome: 'Vinicius Vilela Rufini', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+    const vigente = {
+      id: 1000090, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0, liberado: 1,
+      codigo_acesso: '654321', data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: new Date(AGORA + 3_600_000), data_entrada: null, data_saida: null,
+    };
+    const m = montar({ pessoas: [outra], visitas: [vigente] });
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(r).toEqual({ ok: false, aberto: false, motivo: 'cpf_de_outra_pessoa', mensagem: expect.any(String) });
+    expect(JSON.stringify(r)).not.toMatch(/Vinicius|V\*/);
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(m.tabelas['visitas'][0].data_entrada).toBeNull();
+    expect(m.tabelas['interfone_Chamadas'][0].id_visita_cadastro).toBeNull();
+    expect(m.portao.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
   it('sem cadastro na chamada, o "Abrir" do morador segue genérico ("Interfone <unidade>")', async () => {
     const m = montar();
     await expect(m.acoes.abrir(70, MORADOR)).resolves.toEqual({ ok: true });
@@ -435,7 +471,8 @@ describe('revisão I2: cadastro achado pelo CPF ouvido, com foto e o nome batend
   it('cadastro sem foto, outro primeiro nome ou sem usar o CPF ouvido: continua tentando o recorte da chamada', async () => {
     const casos: Array<[any, Record<string, unknown>]> = [
       [{ ...COM_FOTO, foto_pessoa: null }, {}],
-      [{ ...COM_FOTO, nome: 'Érica Costa Vilela' }, { nome: 'Ana Costa Vilela' }],
+      // Produção 01/12 (chamada 185): outro nome com o CPF dela só segue com o "é a mesma pessoa".
+      [{ ...COM_FOTO, nome: 'Érica Costa Vilela' }, { nome: 'Ana Costa Vilela', confirmou_mesma_pessoa: true }],
       [COM_FOTO, { usar_cpf_ouvido: false }],
     ];
     for (const [pessoa, corpo] of casos) {
@@ -980,10 +1017,11 @@ describe('rodada de correções 30/11 — rosto já cadastrado e nome do cadastr
     await ouviu(semFoto);
     await semFoto.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, SEM_CAIXA);
     expect(semFoto.facialCadastro.syncPessoa).not.toHaveBeenCalled();
-    // Achada só pelo CPF + sobrenomes (outro primeiro nome): o rosto dela não vai.
+    // Achada só pelo CPF + sobrenomes (outro primeiro nome): o rosto dela não vai. (Produção 01/12,
+    // chamada 185: outro nome com o CPF dela só segue com o "é a mesma pessoa".)
     const outroNome = montar({ pessoas: [{ ...PESSOA, nome: 'Érica Costa Vilela' }], consentimentos: CONSENTIU });
     await ouviu(outroNome);
-    await expect(outroNome.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...SEM_CAIXA, nome: 'Ana Costa Vilela' })).resolves.toMatchObject({ ok: true });
+    await expect(outroNome.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...SEM_CAIXA, nome: 'Ana Costa Vilela', confirmou_mesma_pessoa: true })).resolves.toMatchObject({ ok: true });
     expect(outroNome.tabelas['visitas'][0].id_pessoa).toBe(50);
     expect(outroNome.facialCadastro.syncPessoa).not.toHaveBeenCalled();
   });
@@ -1000,7 +1038,8 @@ describe('rodada de correções 30/11 — rosto já cadastrado e nome do cadastr
   it('auditoria: nome digitado diferente do ouvido e do cadastro não conta como sugerido', async () => {
     const m = montar({ pessoas: [PESSOA], consentimentos: CONSENTIU });
     await ouviu(m, 'meu nome é érica vilella souza, cpf 529.982.247-25');
-    await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...SEM_CAIXA, nome: 'Érica Souza' });
+    // Nome que bate com o cadastro (nomesBatem), mas não é o texto ouvido nem o do cadastro.
+    await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...SEM_CAIXA, nome: 'Érica Vilela Souza' });
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({ acao: 'CREATE', detalhes: expect.objectContaining({ campos_sugeridos: ['cpf'] }) }),
     );
@@ -1182,6 +1221,16 @@ describe('refinamentos 30/11 — rosto na resposta e visita vigente do cadastro 
       await c.cadastrarEAbrir(70, VIGENTE as any, USER);
       expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), expect.objectContaining({ usar_visita_vigente: true }));
       expect(() => c.cadastrarEAbrir(70, { ...VIGENTE, usar_visita_vigente: 'sim' } as any, USER)).toThrow(/usar_visita_vigente/);
+    });
+
+    it('controller (produção 01/12, chamada 185): repassa confirmou_mesma_pessoa (boolean); outro tipo → 400', async () => {
+      const acoes = { cadastrarEAbrirPeloMorador: jest.fn(async () => ({ ok: true, aberto: true })) };
+      const c = new InterfoneAppController(acoes as any, {} as any);
+      await c.cadastrarEAbrir(70, { ...VIGENTE, confirmou_mesma_pessoa: true } as any, USER);
+      expect(acoes.cadastrarEAbrirPeloMorador).toHaveBeenLastCalledWith(70, expect.anything(), expect.objectContaining({ confirmou_mesma_pessoa: true }));
+      await c.cadastrarEAbrir(70, VIGENTE as any, USER);
+      expect((acoes.cadastrarEAbrirPeloMorador.mock.calls as any[]).at(-1)[2]).not.toHaveProperty('confirmou_mesma_pessoa');
+      expect(() => c.cadastrarEAbrir(70, { ...VIGENTE, confirmou_mesma_pessoa: 'sim' } as any, USER)).toThrow(/confirmou_mesma_pessoa/);
     });
   });
 });

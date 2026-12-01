@@ -1446,15 +1446,80 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     expect(m.tabelas['pessoas'][0].tipo_pessoa).toBe('prestador');
   });
 
-  it('CPF já de outra Pessoa com primeiro nome diferente: Pessoa nova SEM documento', async () => {
+  it('CPF já de outra Pessoa com primeiro nome diferente: recusa cpf_de_outra_pessoa (nada criado, nada reaproveitado)', async () => {
     const m = montar({ pessoas: [{ id: 50, id_condominio: 1, nome: 'Joana Silva', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null }] });
     const idChamada = await chamadaDoPorteiro(m);
     const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
-    expect(m.tabelas['pessoas']).toHaveLength(2);
-    const nova = m.tabelas['pessoas'].find((p: any) => p.id !== 50);
-    expect(nova).toMatchObject({ nome: 'Mariana Costa Lima', doc_identificacao: null });
-    expect(r).toMatchObject({ ok: true, idPessoa: nova?.id });
-    expect(m.tabelas['pessoas'].find((p: any) => p.id === 50)).toMatchObject({ nome: 'Joana Silva', doc_identificacao: CPF, foto_pessoa: null });
+    expect(r).toEqual({ ok: false, motivo: 'cpf_de_outra_pessoa', dicaNome: 'J**** S.' });
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Joana Silva', doc_identificacao: CPF, foto_pessoa: null });
+  });
+
+  /**
+   * Produção 01/12 16:57 (Boa Vista, chamada 185, portaria_facial): o porteiro digitou um nome NOVO com o
+   * CPF de "Vinicius Vilela Rufini", que tinha uma visita vigente (criada pela tela Visitantes). O cadastro
+   * reaproveitou em silêncio a visita dele e o portão abriu com "Vinicius Vilela Rufini entrou".
+   */
+  describe('produção 01/12 (chamada 185): CPF de outra Pessoa com o nome que não bate', () => {
+    const VINICIUS = { id: 50, id_condominio: 1, nome: 'Vinicius Vilela Rufini', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+    const VIGENTE = {
+      id: 1000090, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0, liberado: 1,
+      codigo_acesso: '654321', data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: new Date(AGORA + 3_600_000),
+    };
+
+    it.each([
+      ['nome totalmente novo', 'joão junior batista'],
+      ['só o primeiro nome igual', 'vinicius souza'],
+      ['só os sobrenomes iguais', 'pedro vilela rufini'],
+    ])('%s: nada reaproveitado nem criado; motivo cpf_de_outra_pessoa com a dica mascarada (sem CPF)', async (_c, nome) => {
+      const m = montar({ pessoas: [VINICIUS], visitas: [VIGENTE] });
+      const idChamada = await chamadaDoPorteiro(m);
+      const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { nome, fotoNova: true }));
+      expect(r).toEqual({ ok: false, motivo: 'cpf_de_outra_pessoa', dicaNome: 'V******* V. R.' });
+      expect(m.tabelas['pessoas']).toHaveLength(1);
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      expect(m.tabelas['visitas'][0]).toMatchObject({ id: 1000090, data_hora_termino: VIGENTE.data_hora_termino });
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'INTERFONE_CADASTRO_RECUSADO',
+          detalhes: { origem: 'portaria_interfone', id_chamada: idChamada, motivo: 'cpf_de_outra_pessoa', id_pessoa: 50 },
+        }),
+      );
+      expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
+    });
+
+    it('"é a mesma pessoa" confirmado pelo porteiro: usa a Pessoa do CPF (a visita vigente), sem reescrever nome nem foto', async () => {
+      const m = montar({ pessoas: [VINICIUS], visitas: [VIGENTE] });
+      const idChamada = await chamadaDoPorteiro(m);
+      const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { nome: 'joão junior batista', fotoNova: true, confirmouMesmaPessoa: true }));
+      expect(r).toMatchObject({ ok: true, idVisita: 1000090, idPessoa: 50, nomePessoa: 'Vinicius Vilela Rufini' });
+      expect(m.tabelas['pessoas']).toHaveLength(1);
+      expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Vinicius Vilela Rufini', foto_pessoa: null });
+      expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();
+    });
+
+    it('nome batendo (nomesBatem): reaproveita como sempre, sem pedir confirmação', async () => {
+      const m = montar({ pessoas: [VINICIUS], visitas: [VIGENTE] });
+      const idChamada = await chamadaDoPorteiro(m);
+      const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { nome: 'vinicius rufini', consentimentoRosto: false }));
+      expect(r).toMatchObject({ ok: true, idVisita: 1000090, idPessoa: 50 });
+    });
+
+    it('morador no app: o mesmo — recusa sem reaproveitar; só com a confirmação usa a Pessoa do CPF', async () => {
+      const m = montar({ pessoas: [VINICIUS], visitas: [VIGENTE] });
+      const c = await m.prisma.interfone_Chamadas.create({
+        data: { id_condominio: 1, tipo: 'facial_unidade', estado: 'atendida', id_facial: 12, id_apartamento: 100, atendida_por_tipo: 'morador', atendida_por_id: 7, foto: FOTO_INTERFONE, created_at: new Date(AGORA - 60_000) },
+      });
+      const base = { idChamada: c.id as number, idCondominio: 1, idApartamento: 100, nome: 'joão junior batista', cpf: CPF, consentimentoRosto: true, morador: { uid: 7, nome: 'Joaquim' }, assistido: { nome: false, cpf: true } };
+      await expect(m.cadastro.cadastrarPeloMorador(base)).resolves.toEqual({ ok: false, motivo: 'cpf_de_outra_pessoa', dicaNome: 'V******* V. R.' });
+      expect(m.tabelas['pessoas']).toHaveLength(1);
+      expect(m.tabelas['visitas']).toHaveLength(1);
+      await expect(m.cadastro.cadastrarPeloMorador({ ...base, confirmouMesmaPessoa: true })).resolves.toMatchObject({ ok: true, idVisita: 1000090, idPessoa: 50 });
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBeNull();
+    });
   });
 
   it('CPF + primeiro nome batendo: reaproveita a Pessoa sem reescrever nome', async () => {
@@ -1609,6 +1674,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     it('Pessoa achada só pelo CPF + sobrenomes (primeiro nome diferente): a foto não é trocada nem o rosto enviado', async () => {
       const m = montar({ pessoas: [existente()] });
       const idChamada = await chamadaDoPorteiro(m);
+      // Produção 01/12 (chamada 185): sem o "é a mesma pessoa" seria recusado (cpf_de_outra_pessoa); TROCA o traz.
       const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { ...TROCA, nome: 'nisio costa lima' }));
       expect(r).toMatchObject({ ok: true, idPessoa: 50 });
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
@@ -1978,7 +2044,8 @@ describe('cadastrarPeloMorador (o morador que atendeu no app cadastra o visitant
       const casos: Array<[Partial<EntradaCadastroMorador>, string | null, string, boolean]> = [
         [{ consentimentoRosto: false }, FOTO_INTERFONE, SEM_FOTO.nome, true],
         [{}, SNAPSHOT_INICIO, SEM_FOTO.nome, true],
-        [{ nome: 'Ana Costa Vilela' }, FOTO_INTERFONE, 'Érica Costa Vilela', false],
+        // Produção 01/12 (chamada 185): outro nome com o CPF dela só segue com o "é a mesma pessoa".
+        [{ nome: 'Ana Costa Vilela', confirmouMesmaPessoa: true }, FOTO_INTERFONE, 'Érica Costa Vilela', false],
       ];
       for (const [o, foto, nomeDaPessoa, ganhaFoto] of casos) {
         const m = montar({ pessoas: [{ ...SEM_FOTO, nome: nomeDaPessoa }] });
@@ -2217,7 +2284,8 @@ describe('foto de REGISTRO separada do rosto (decisão do dono, 30/11): a ficha 
     it('Pessoa achada só pelo CPF + sobrenomes (outro primeiro nome): fica sem foto', async () => {
       const m = montarComPastas({ pessoas: [{ ...RODRIGO, nome: 'Nísio Rocha Alves' }] });
       const idChamada = await chamada(m, FOTO_INTERFONE);
-      const r: any = await m.cadastro.cadastrarPeloMorador(doMorador(idChamada, { nome: 'rodrigo rocha alves' }));
+      // Produção 01/12 (chamada 185): outro nome com o CPF dela só segue com o "é a mesma pessoa".
+      const r: any = await m.cadastro.cadastrarPeloMorador(doMorador(idChamada, { nome: 'rodrigo rocha alves', confirmouMesmaPessoa: true }));
       expect(r).toMatchObject({ ok: true, idPessoa: 50 });
       expect(m.tabelas['pessoas'][0].foto_pessoa ?? null).toBeNull();
       expect(m.storage.uploadDataUrl).not.toHaveBeenCalled();

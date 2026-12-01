@@ -89,6 +89,33 @@ export interface EntradaCadastroMorador {
   motivo?: string | null;
   /** Reaproveitar a visita que vale agora, como o app mostrou (sem validade nova, sem estender). */
   usarVisitaVigente?: boolean;
+  /**
+   * Produção 01/12 (chamada 185): o morador confirmou que o visitante é a Pessoa do CPF ouvido mesmo
+   * com o nome diferente. Sem ele, o CPF de outra Pessoa é recusado (`cpf_de_outra_pessoa`).
+   */
+  confirmouMesmaPessoa?: boolean;
+}
+
+/**
+ * Produção 01/12 (chamada 185): o CPF informado na chamada é de uma Pessoa do condomínio cujo nome não
+ * bate (nomesBatem) com o digitado, e ninguém confirmou que é a mesma pessoa. `dicaNome` é o nome do
+ * cadastro mascarado (`dicaDoNome`) — nunca o CPF.
+ */
+export type RecusaCpfDeOutraPessoa = { ok: false; motivo: 'cpf_de_outra_pessoa'; dicaNome: string };
+
+/** Partículas que não viram inicial na dica do nome. */
+const PARTICULAS_DICA = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
+
+/**
+ * Dica do nome do cadastro para quem digitou outro nome com o CPF dele: o primeiro nome só com a
+ * inicial e o resto em asteriscos, os demais só as iniciais ("Vinicius Vilela Rufini" → "V******* V. R.").
+ */
+export function dicaDoNome(nome: string | null | undefined): string {
+  const palavras = String(nome ?? '').trim().split(/\s+/).filter((p) => p && !PARTICULAS_DICA.has(p.toLowerCase()));
+  if (!palavras.length) return '';
+  const [primeiro, ...resto] = palavras.map((p) => Array.from(p));
+  const inicial = (letras: string[]) => letras[0].toLocaleUpperCase('pt-BR');
+  return [inicial(primeiro) + '*'.repeat(Math.max(primeiro.length - 1, 1)), ...resto.map((l) => `${inicial(l)}.`)].join(' ');
 }
 
 /** Quem cadastra durante a chamada: muda autor, categoria, morador da visita, declarante e textos. */
@@ -122,7 +149,8 @@ export type ResultadoCadastroPortaria =
       /** Fim da janela da visita (a nova ou a vigente reaproveitada); null se a vigente não tem fim. */
       validadeAte: Date | null;
     }
-  | { ok: false; motivo: 'pessoa_bloqueada' };
+  | { ok: false; motivo: 'pessoa_bloqueada' }
+  | RecusaCpfDeOutraPessoa;
 
 /**
  * O resultado para o morador (refinamentos 30/11): se a visita já existia (`reaproveitada`) e o rosto
@@ -131,12 +159,14 @@ export type ResultadoCadastroPortaria =
  */
 export type ResultadoCadastroMorador =
   | (Extract<ResultadoCadastroPortaria, { ok: true }> & { reaproveitada: boolean; rosto: 'enviado' | 'cadastrado' | null })
-  | { ok: false; motivo: 'pessoa_bloqueada' };
+  | { ok: false; motivo: 'pessoa_bloqueada' }
+  | RecusaCpfDeOutraPessoa;
 
 /** O interno do cadastro na chamada: o resultado mais o que só o morador recebe. */
 type ResultadoCadastroInterno =
   | (Extract<ResultadoCadastroPortaria, { ok: true }> & { reaproveitada: boolean; rostoEnviado: boolean; rostoDaPessoa: boolean })
-  | { ok: false; motivo: 'pessoa_bloqueada' };
+  | { ok: false; motivo: 'pessoa_bloqueada' }
+  | RecusaCpfDeOutraPessoa;
 
 /**
  * Auditoria M1 (01/12): por que a foto nova não entrou no lugar do rosto de uma Pessoa já cadastrada —
@@ -325,7 +355,7 @@ export class InterfoneCadastroService {
    */
   async cadastrarPeloMorador(e: EntradaCadastroMorador): Promise<ResultadoCadastroMorador> {
     const r = await this.cadastrarNaChamada(
-      { ...e, tipo: 'visita', porteiro: e.morador, fotoNova: false, confirmouMesmaPessoa: false },
+      { ...e, tipo: 'visita', porteiro: e.morador, fotoNova: false, confirmouMesmaPessoa: e.confirmouMesmaPessoa === true },
       {
         autorTipo: 'user',
         autor: e.morador,
@@ -351,6 +381,43 @@ export class InterfoneCadastroService {
       if (p && (await this.rostoCadastrado(e.idCondominio, p).catch(() => false))) rosto = 'cadastrado';
     }
     return { ...resultado, rosto };
+  }
+
+  /**
+   * Produção 01/12 (chamada 185): as Pessoas do condomínio com o documento informado na chamada. Uma
+   * com o nome batendo (nomesBatem) é ela; nenhuma batendo → sem a confirmação ("é a mesma pessoa"),
+   * a recusa `cpf_de_outra_pessoa` (auditada, sem CPF); com ela, a Pessoa do documento. Sem documento
+   * ou sem Pessoa com ele: null (segue a regra de sempre).
+   */
+  private async conferirCpfDeOutraPessoa(
+    e: EntradaCadastroPortaria,
+    perfil: PerfilCadastroChamada,
+    nome: string,
+  ): Promise<{ recusa: RecusaCpfDeOutraPessoa } | { pessoa: any } | null> {
+    const documento = documentoQueIdentifica(e.cpf);
+    if (!documento) return null;
+    const comDocumento = await this.prisma.pessoas.findMany({ where: { id_condominio: e.idCondominio, doc_identificacao: documento }, orderBy: { id: 'asc' }, take: 2 });
+    if (!comDocumento.length) return null;
+    const batendo = comDocumento.find((p) => !!p.nome && nomesBatem(p.nome, nome));
+    if (batendo) return { pessoa: batendo };
+    const dona = comDocumento[0];
+    if (e.confirmouMesmaPessoa === true) {
+      this.logger.log(`Interfone: chamada ${e.idChamada} — ${perfil.pelo} confirmou que o visitante é a Pessoa ${dona.id} do documento (nome digitado diferente).`);
+      return { pessoa: dona };
+    }
+    this.logger.warn(`Interfone: chamada ${e.idChamada} sem cadastro ${perfil.pelo} — o documento é da Pessoa ${dona.id}, com outro nome (sem confirmação).`);
+    await this.auditoria?.registrar({
+      id_condominio: e.idCondominio,
+      usuario_nome: perfil.autor.nome,
+      autor_id: perfil.autor.uid,
+      autor_tipo: perfil.autorTipo,
+      acao: 'INTERFONE_CADASTRO_RECUSADO',
+      modulo: 'visitantes',
+      entidade_id: e.idChamada,
+      descricao: `Cadastro ${perfil.pelo} recusado: o CPF informado para "${nome}" é de outra pessoa do condomínio (nome não confere).`,
+      detalhes: { origem: perfil.origem, id_chamada: e.idChamada, motivo: 'cpf_de_outra_pessoa', id_pessoa: dona.id },
+    });
+    return { recusa: { ok: false, motivo: 'cpf_de_outra_pessoa', dicaNome: dicaDoNome(dona.nome) } };
   }
 
   /** O comum do cadastro durante a chamada (porteiro ou morador que atendeu). */
@@ -389,6 +456,14 @@ export class InterfoneCadastroService {
 
     // 2. Identidade (a mesma regra do pedido).
     let { pessoa } = await this.pessoaPeloDocumento(e.idCondominio, e.cpf, nome, rotulo);
+    // Produção 01/12 (chamada 185): o porteiro digitou um nome NOVO com o CPF de outra Pessoa (com
+    // visita vigente) e o cadastro reaproveitou a visita dela em silêncio — o portão abriu com "<ela>
+    // entrou". Na chamada, quem cadastra confere o nome: CPF de uma Pessoa do condomínio cujo nome não
+    // bate (nomesBatem, a regra do "nome_bate" da consulta) só segue com a confirmação explícita de que
+    // é a mesma pessoa; sem ela, nada é criado nem reaproveitado (e o CPF nunca vai para uma Pessoa nova).
+    const recusaCpf = await this.conferirCpfDeOutraPessoa(e, perfil, nome);
+    if (recusaCpf && 'recusa' in recusaCpf) return recusaCpf.recusa;
+    if (recusaCpf) pessoa = recusaCpf.pessoa;
 
     // 3. Foto: rosto só com o consentimento E a foto da chamada aprovada pela conferência do rosto.
     // Decisão do dono (30/11): a FICHA guarda a foto da chamada mesmo sem o consentimento (o recorte

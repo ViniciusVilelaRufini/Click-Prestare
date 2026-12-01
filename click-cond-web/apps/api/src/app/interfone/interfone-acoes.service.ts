@@ -157,7 +157,12 @@ export type RespostaCadastroPortaria =
   | {
       ok: false;
       motivo: 'pessoa_bloqueada' | 'chamada_nao_atendida' | 'atendida_por_outro' | 'chamada_expirada' | 'sem_portao' | 'unidade_obrigatoria';
-    };
+    }
+  /**
+   * Produção 01/12 (chamada 185): o CPF é de outra Pessoa do condomínio, com outro nome. `dica_nome` é o
+   * nome dela mascarado ("V******* V. R."); reenviar com `confirmou_mesma_pessoa` usa essa Pessoa.
+   */
+  | { ok: false; motivo: 'cpf_de_outra_pessoa'; dica_nome: string };
 
 /**
  * Evento da abertura pelo cadastro do porteiro (bancada 30/11, chamada 64: saía "<visitante>
@@ -228,10 +233,14 @@ export interface CadastroMoradorCorpo {
    * essa visita como está (nem visita nem PIN novos, término intacto) e marca a entrada.
    */
   usar_visita_vigente?: boolean;
+  /** Produção 01/12 (chamada 185): "é a mesma pessoa" do CPF ouvido, mesmo com outro nome. */
+  confirmou_mesma_pessoa?: boolean;
 }
 
 export type MotivoCadastroMorador =
   | 'pessoa_bloqueada'
+  /** Produção 01/12 (chamada 185): o CPF ouvido é de outra Pessoa do condomínio (o nome não confere). */
+  | 'cpf_de_outra_pessoa'
   /** R-cpf3: recusa genérica ao morador (a pessoa está bloqueada, mas o app não diz isso). */
   | 'nao_permitido'
   | 'nome_obrigatorio'
@@ -266,6 +275,11 @@ export type RespostaCadastroMorador =
 
 /** R-cpf3: o texto que o app mostra quando a API recusa liberar a pessoa (nunca diz "bloqueado"). */
 export const MENSAGEM_NAO_PERMITIDO = 'Não é possível liberar esta pessoa pelo app.';
+/**
+ * Produção 01/12 (chamada 185): o CPF ouvido já é de outra pessoa cadastrada (o nome não confere). Ao
+ * morador não vai nenhuma dica do nome do cadastro (R-cpf3).
+ */
+export const MENSAGEM_CPF_DE_OUTRA_PESSOA = 'O CPF ouvido já está cadastrado com outro nome. Confira o nome ou cadastre sem o CPF.';
 
 /** O que vai ao app na tela da chamada (só o morador que atendeu). Nunca o CPF completo. */
 export interface SugestaoParaApp {
@@ -667,7 +681,10 @@ export class InterfoneAcoesService {
         ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
       },
     }, contexto);
-    if (aberto && doCadastro) await this.marcarEntradaDaVisita(doCadastro.idVisita, `abertura à parte na chamada ${c.id}`);
+    if (aberto && doCadastro) {
+      await this.marcarEntradaDaVisita(doCadastro.idVisita, `abertura à parte na chamada ${c.id}`);
+      await this.consumirCadastroDaChamada(c.id, doCadastro.idVisita);
+    }
     return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
   }
 
@@ -714,6 +731,19 @@ export class InterfoneAcoesService {
     await this.prisma.interfone_Chamadas
       .updateMany({ where: { id: idChamada }, data: { id_visita_cadastro: idVisita } })
       .catch((e: any) => this.logger.warn(`Interfone: cadastro (visita ${idVisita}) não gravado na chamada ${idChamada}: ${e?.message ?? e}`));
+  }
+
+  /**
+   * Produção 01/12 (chamada 185): o cadastro da chamada vale para UMA abertura. Depois que o portão abriu
+   * atribuído àquela visita (no "Cadastrar e abrir" ou no "Abrir portão" à parte), o campo é limpo — as
+   * aberturas seguintes na mesma chamada saem genéricas (sem repetir "<visitante> entrou" nem remarcar a
+   * entrada). Um cadastro novo na chamada volta a preencher. Condicional: não apaga um cadastro mais
+   * novo gravado nesse meio tempo. Nunca lança.
+   */
+  private async consumirCadastroDaChamada(idChamada: number, idVisita: number): Promise<void> {
+    await this.prisma.interfone_Chamadas
+      .updateMany({ where: { id: idChamada, id_visita_cadastro: idVisita }, data: { id_visita_cadastro: null } })
+      .catch((e: any) => this.logger.warn(`Interfone: cadastro (visita ${idVisita}) da chamada ${idChamada} não consumido: ${e?.message ?? e}`));
   }
 
   /**
@@ -837,7 +867,7 @@ export class InterfoneAcoesService {
       fotoNova: corpo.foto_nova === true,
       confirmouMesmaPessoa: corpo.confirmou_mesma_pessoa === true,
     });
-    if (!r.ok) return { ok: false, motivo: r.motivo };
+    if (!r.ok) return r.motivo === 'cpf_de_outra_pessoa' ? { ok: false, motivo: r.motivo, dica_nome: r.dicaNome } : { ok: false, motivo: r.motivo };
     // O "Abrir portão" à parte depois (sem abrir aqui, ou o portão que não abriu) sai com esta pessoa.
     await this.lembrarCadastroNaChamada(c.id, r.idVisita);
     if (!corpo.abrir) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: null };
@@ -851,6 +881,7 @@ export class InterfoneAcoesService {
     );
     if (!ab.ok) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
     await this.marcarEntradaDaVisita(r.idVisita, `cadastro na chamada ${c.id}`);
+    await this.consumirCadastroDaChamada(c.id, r.idVisita);
     return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: true };
   }
 
@@ -930,6 +961,7 @@ export class InterfoneAcoesService {
           validade,
           motivo,
           usarVisitaVigente: corpo.usar_visita_vigente === true,
+          confirmouMesmaPessoa: corpo.confirmou_mesma_pessoa === true,
         });
       } catch (e: any) {
         if (e instanceof BadRequestException) return falha('nome_obrigatorio');
@@ -937,6 +969,7 @@ export class InterfoneAcoesService {
         throw e;
       }
       // R-cpf3: o morador não fica sabendo que a pessoa está bloqueada.
+      if (!r.ok && r.motivo === 'cpf_de_outra_pessoa') return { ok: false, aberto: false, motivo: 'cpf_de_outra_pessoa', mensagem: MENSAGEM_CPF_DE_OUTRA_PESSOA };
       if (!r.ok) return { ok: false, aberto: false, motivo: 'nao_permitido', mensagem: MENSAGEM_NAO_PERMITIDO };
       const rosto = r.rosto ?? (semFoto ? ('sem_foto' as const) : null);
       const doCadastro = { reaproveitada: r.reaproveitada, rosto, ...extras };
@@ -958,6 +991,7 @@ export class InterfoneAcoesService {
         return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
       }
       await this.marcarEntradaDaVisita(r.idVisita, `cadastro do morador na chamada ${c.id}`);
+      await this.consumirCadastroDaChamada(c.id, r.idVisita);
       return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
     } finally {
       await this.destravarCadastro(c.id);
