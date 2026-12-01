@@ -99,3 +99,9 @@ test('M11: inglês e espanhol de verdade continuam marcando', () => {
   assert.equal(pareceLinguaEstrangeira(['buenas tardes', 'quiero visitar a mi amigo del bloque b'], ['Hola, cuál es su nombre?']), true);
   assert.equal(pareceLinguaEstrangeira(['hi my name is john', 'yes'], ['Hello John, which apartment?']), true);
 });
+
+test('M11 revisão: o "I" maiúsculo da IA em inglês não vira palavra de nome', () => {
+  // "I" no meio da frase da IA não pode apagar o "i" de "i am" do visitante
+  assert.equal(pareceLinguaEstrangeira(['I am Carlos', 'apartment 106'], ['Thank you Carlos, I will call the resident.']), true);
+  assert.equal(pareceLinguaEstrangeira(['yes I am', 'apartment 106'], ['Okay, I will call apartment 106.']), true);
+});

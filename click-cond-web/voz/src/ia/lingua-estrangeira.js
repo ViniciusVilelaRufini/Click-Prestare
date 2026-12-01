@@ -51,7 +51,8 @@ function palavrasDeNome(falas, falasIa) {
       const palavras = frase.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
       for (const p of palavras.slice(1)) {
         const w = simples(p);
-        if (/^\p{Lu}/u.test(p) && ditas.has(w)) nome.add(w);
+        // 2+ letras: o "I" da IA em inglês ("Thank you, I will call") não é nome e apagaria o "i am"
+        if (w.length >= 2 && /^\p{Lu}/u.test(p) && ditas.has(w)) nome.add(w);
       }
     }
   }
