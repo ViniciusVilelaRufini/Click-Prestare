@@ -57,6 +57,47 @@ export interface DashboardSummary {
   }[];
 }
 
+export type CategoriaMovimento = 'visitante' | 'prestador' | 'entregador' | 'morador';
+export type MetodoMovimento = 'facial' | 'pin' | 'qr' | 'interfone' | 'manual' | 'tag' | 'placa' | 'entrega';
+export type PorCategoria = Record<CategoriaMovimento, number[]>;
+
+/** Uma passagem de hoje (GET dashboard/movimento-hoje). */
+export interface EventoMovimento {
+  chave: string;
+  quando: string;
+  direcao: 'entrada' | 'saida';
+  categoria: CategoriaMovimento;
+  metodo: MetodoMovimento;
+  metodoLabel: string;
+  nome: string;
+  /** Chave em `MovimentoHoje.fotos`. */
+  foto?: string;
+  unidade?: string;
+  idApartamento?: number;
+  idVisita?: number;
+  terminal?: string;
+  confianca?: number;
+  status?: string;
+  subtitulo?: string;
+  autorizadoPor?: string;
+}
+
+/** Painel expandido "Movimento de hoje": tudo em horário de Brasília. */
+export interface MovimentoHoje {
+  dia: string;
+  horaAtual: number;
+  entradas: PorCategoria;
+  saidas: PorCategoria;
+  /** Entradas de ontem por hora. */
+  ontem: PorCategoria;
+  /** Média das entradas dos 7 dias anteriores por hora. */
+  media7d: PorCategoria;
+  eventos: EventoMovimento[];
+  truncado: boolean;
+  fotos: Record<string, string>;
+  topUnidades: { idApartamento: number | null; unidade: string; total: number }[];
+}
+
 @Injectable({ providedIn: 'root' })
 export class DashboardApi {
   private http = inject(HttpClient);
@@ -69,5 +110,9 @@ export class DashboardApi {
 
   get(): Observable<DashboardSummary> {
     return this.http.get<DashboardSummary>(this.base);
+  }
+
+  movimentoHoje(): Observable<MovimentoHoje> {
+    return this.http.get<MovimentoHoje>(`${this.base}/movimento-hoje`);
   }
 }

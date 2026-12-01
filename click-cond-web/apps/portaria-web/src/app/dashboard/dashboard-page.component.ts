@@ -17,11 +17,13 @@ import { rotuloTipoPessoa } from '../shared/rotulos-pessoa.util';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
 import { GuaritaPortariaComponent } from '../guarita/guarita-portaria.component';
+import { MovimentoExpandidoComponent } from './movimento-expandido.component';
+import { NaPortariaExpandidaComponent } from './na-portaria-expandida.component';
 
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, BlocoLabelPipe, UnidadeLabelPipe],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, BlocoLabelPipe, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed()'
@@ -419,6 +421,19 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   onEscapePressed() {
+    // A ficha aberta de dentro de um painel expandido fecha primeiro; o painel, no próximo Esc.
+    if (this.eventoSelecionado() && (this.movimentoAberto() || this.portariaAberta())) {
+      this.fecharDetalhes();
+      return;
+    }
+    if (this.movimentoAberto()) {
+      this.movimentoAberto.set(false);
+      return;
+    }
+    if (this.portariaAberta()) {
+      this.portariaAberta.set(false);
+      return;
+    }
     if (this.eventosMaximizados()) {
       this.toggleMaximizacao();
     }
@@ -577,6 +592,45 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
         this.naPortaria.set(lista.filter((p) => p.noLocal || p.statusLabel === 'Liberado')),
       error: () => {},
     });
+  }
+
+  /** Painéis expandidos dos cartões "Movimento de hoje" e "Na portaria agora" (01/12). */
+  readonly movimentoAberto = signal(false);
+  readonly portariaAberta = signal(false);
+
+  abrirMovimento() {
+    this.portariaAberta.set(false);
+    this.movimentoAberto.set(true);
+  }
+
+  abrirPortaria() {
+    this.movimentoAberto.set(false);
+    this.portariaAberta.set(true);
+  }
+
+  /** Item clicado dentro de um painel expandido: abre a mesma ficha (gaveta) de "Últimos eventos". */
+  abrirFichaDoExpandido(evento: any) {
+    this.eventoSelecionado.set(evento);
+  }
+
+  /** Saída registrada pelo painel expandido: atualiza os números e o cartão. */
+  aoAlterarPortaria() {
+    this.load();
+    this.carregarNaPortaria();
+  }
+
+  /** Ficha completa da visita (tela de Visitantes/Prestadores abre o detalhe com `?ficha=`). */
+  rotaFichaCompleta(ev: any): { rota: string; ficha: number } | null {
+    const id = ev?.detalhes?.idVisita;
+    if (typeof id !== 'number') return null;
+    const prestador = ev.detalhes.categoria === 'prestador' || ev.detalhes.tipoPessoa === 'prestador';
+    return { rota: prestador ? '/prestadores' : '/visitantes', ficha: id };
+  }
+
+  fecharTudoParaNavegar() {
+    this.fecharDetalhes();
+    this.movimentoAberto.set(false);
+    this.portariaAberta.set(false);
   }
 
   abrirBaixaDe(p: Pessoa) {

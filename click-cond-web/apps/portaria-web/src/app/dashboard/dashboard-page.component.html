@@ -425,10 +425,15 @@
 
         <!-- Movimento de hoje -->
         @if (movimento(); as m) {
-          <div class="ps-panel">
+          <div class="ps-panel cursor-pointer transition-colors hover:bg-[var(--bg-300)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] focus-visible:outline-offset-2" data-teste="abrir-movimento"
+               role="button" tabindex="0" aria-haspopup="dialog"
+               aria-label="Movimento de hoje: abrir o painel com gráfico detalhado, comparação e linha do tempo"
+               title="Clique para ver o movimento detalhado"
+               (click)="abrirMovimento()" (keydown.enter)="abrirMovimento()"
+               (keydown.space)="$event.preventDefault(); abrirMovimento()">
             <div class="ps-panel-head">
               <h2 class="ps-h2">Movimento de hoje</h2>
-              <span class="ps-cap">Entradas de visitantes por hora</span>
+              <span class="ps-cap flex items-center gap-2">Entradas de visitantes por hora <svg class="w-4 h-4 text-[var(--ink-subtle)]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M20.25 20.25v-4.5m0 4.5h-4.5m4.5 0L15 15"/></svg></span>
             </div>
             <div class="px-5 pt-3.5 pb-1">
               <svg [attr.viewBox]="m.viewBox" width="100%" role="img"
@@ -456,10 +461,16 @@
         }
 
         <!-- Na portaria agora -->
-        <div class="ps-panel">
-          <div class="ps-panel-head">
+        <div class="ps-panel cursor-pointer" (click)="abrirPortaria()" title="Clique para ver todos no local">
+          <div class="ps-panel-head cursor-pointer transition-colors hover:bg-[var(--bg-300)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--brand)] focus-visible:outline-offset-2" data-teste="abrir-portaria"
+               role="button" tabindex="0" aria-haspopup="dialog"
+               aria-label="Na portaria agora: abrir a lista completa de quem está no local"
+               (keydown.enter)="abrirPortaria()" (keydown.space)="$event.preventDefault(); abrirPortaria()">
             <h2 class="ps-h2">Na portaria agora</h2>
-            <span class="ps-tag"><span class="ps-dot ps-dot-ok ps-dot-pulse"></span>{{ qtdNoLocal() }} no local</span>
+            <span class="flex items-center gap-2">
+              <span class="ps-tag"><span class="ps-dot ps-dot-ok ps-dot-pulse"></span>{{ qtdNoLocal() }} no local</span>
+              <svg class="w-4 h-4 text-[var(--ink-subtle)]" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M20.25 20.25v-4.5m0 4.5h-4.5m4.5 0L15 15"/></svg>
+            </span>
           </div>
           @for (p of naPortariaDentro(); track p.id) {
             <div class="flex items-center gap-3.5 px-5 py-3 border-b border-[var(--line-100)] last:border-b-0">
@@ -468,7 +479,7 @@
                 <p class="text-sm font-medium truncate">{{ p.nome }}</p>
                 <p class="ps-cap truncate">No local</p>
               </div>
-              <button type="button" (click)="abrirBaixaDe(p)" class="ps-btn ps-btn-sec ps-btn-sm">Baixa</button>
+              <button type="button" data-teste="baixa-rapida" (click)="$event.stopPropagation(); abrirBaixaDe(p)" class="ps-btn ps-btn-sec ps-btn-sm">Baixa</button>
             </div>
           } @empty {
             <p class="px-5 py-6 text-center text-sm text-[var(--ink-muted)]">Ninguém no local agora.</p>
@@ -482,7 +493,7 @@
                   <p class="text-sm font-medium truncate">{{ p.nome }}</p>
                   <p class="ps-cap truncate">Liberado, ainda não chegou</p>
                 </div>
-                <a routerLink="/visitantes" class="ps-btn ps-btn-sm">Abrir</a>
+                <a routerLink="/visitantes" (click)="$event.stopPropagation()" class="ps-btn ps-btn-sm">Abrir</a>
               </div>
             }
           }
@@ -502,6 +513,15 @@
 
   }
 
+
+  <!-- Painéis expandidos dos cartões (01/12) -->
+  @if (movimentoAberto()) {
+    <app-movimento-expandido (fechar)="movimentoAberto.set(false)" (abrirFicha)="abrirFichaDoExpandido($event)" />
+  }
+  @if (portariaAberta()) {
+    <app-na-portaria-expandida [agora]="agora()" (fechar)="portariaAberta.set(false)"
+                               (abrirFicha)="abrirFichaDoExpandido($event)" (alterou)="aoAlterarPortaria()" />
+  }
 
   <!-- Modal de Detalhes do Evento -->
   @if (eventoSelecionado(); as ev) {
@@ -837,11 +857,17 @@
         </div>
 
         <!-- Footer Actions -->
-        <div class="ps-drawer-foot">
+        <div class="ps-drawer-foot flex-wrap">
           <button (click)="fecharDetalhes()"
                   class="ps-btn ps-btn-sec ps-btn-sm">
             Fechar
           </button>
+          @if (rotaFichaCompleta(ev); as fc) {
+            <a [routerLink]="fc.rota" [queryParams]="{ ficha: fc.ficha }" (click)="fecharTudoParaNavegar()"
+               class="ps-btn ps-btn-sm">
+              Ficha completa
+            </a>
+          }
           
           @if (ev.tipo === 'Visitante') {
             <a routerLink="/visitantes" (click)="fecharDetalhes()"
