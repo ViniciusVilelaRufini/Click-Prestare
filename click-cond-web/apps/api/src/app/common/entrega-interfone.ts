@@ -57,6 +57,19 @@ export const EMPRESAS_ENTREGA: ReadonlyArray<{ re: RegExp; nome: string; categor
   { re: /\brapp?i\b/, nome: 'Rappi', categoria: 'comida' },
   { re: /\buber ?eats\b/, nome: 'Uber Eats', categoria: 'comida' },
   { re: /\b99 ?food\b/, nome: '99Food', categoria: 'comida' },
+  // Serviços de PACOTE das mesmas marcas: antes do "Uber"/"99" sozinhos.
+  { re: /\buber ?flash\b/, nome: 'Uber Flash', categoria: 'pacote' },
+  { re: /\buber ?envios?\b/, nome: 'Uber Envios', categoria: 'pacote' },
+  { re: /\b99 ?(?:entregas?|envios?)\b/, nome: '99 Entrega', categoria: 'pacote' },
+  // Dono 01/12: "Uber" e "99" sozinhos contam como comida (Delivery).
+  { re: /\buber\b/, nome: 'Uber', categoria: 'comida' },
+  // "99" só como nome do app: o campo inteiro ("99", "noventa e nove") ou com contexto de app
+  // ("entregador do 99", "app 99", "99 app"). Número solto (apto 99, R$ 99, telefone) não casa.
+  {
+    re: /^(?:99|noventa e nove)$|\b(?:app|aplicativo|motorista|entregador|entregadora|motoboy)(?: d[oa]| pel[oa])? (?:99|noventa e nove)\b|\b99 (?:app|aplicativo)\b/,
+    nome: '99',
+    categoria: 'comida',
+  },
   { re: /\bkeeta\b/, nome: 'Keeta', categoria: 'comida' },
   { re: /\baiq ?fome\b/, nome: 'Aiqfome', categoria: 'comida' },
   { re: /\banota ?ai\b/, nome: 'Anota Aí', categoria: 'comida' },
