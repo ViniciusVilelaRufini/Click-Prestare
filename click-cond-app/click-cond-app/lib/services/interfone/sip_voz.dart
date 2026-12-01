@@ -61,6 +61,13 @@ class SipVoz {
             },
       ];
 
+  /// Só os TURN por TCP do contrato, no formato do sip_ua (vazio se não houver).
+  @visibleForTesting
+  static List<Map<String, String>> iceSoTurnTcp(List<ServidorIce> ice) => [
+        for (final m in iceDoSipUa(ice))
+          if ((m['urls'] ?? '').startsWith('turn:') && (m['urls'] ?? '').contains('transport=tcp')) m,
+      ];
+
   /// Opções da chamada: microfone sim, câmera não, e oferta pedindo para
   /// receber o vídeo do facial.
   ///
@@ -209,8 +216,20 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
       ..sessionTimers = false
       // Espera os candidatos do TURN antes do INVITE (o padrão de 500 ms
       // perde o relay em rede móvel).
-      ..iceGatheringTimeout = 2000
-      ..iceServers = SipVoz.iceDoSipUa(_dados.ice);
+      ..iceGatheringTimeout = 2000;
+    // Só o relay por TCP quando o contrato traz TURN em TCP (bancada 01/12): o vídeo do
+    // facial chega em pacotes de ~1470 bytes que a central repassa sem reempacotar; viram
+    // fragmentos IP que a rede móvel só IPv6 (464XLAT) não entrega, e no iPhone o vídeo
+    // ficava preto com o áudio normal. No TCP não há fragmento. Sem TURN em TCP no
+    // contrato, segue com todos os candidatos, como antes.
+    final turnTcp = SipVoz.iceSoTurnTcp(_dados.ice);
+    if (turnTcp.isNotEmpty) {
+      settings
+        ..iceServers = turnTcp
+        ..iceTransportPolicy = IceTransportPolicy.RELAY;
+    } else {
+      settings.iceServers = SipVoz.iceDoSipUa(_dados.ice);
+    }
     _helper.addSipUaHelperListener(this);
     try {
       await _helper.start(settings);

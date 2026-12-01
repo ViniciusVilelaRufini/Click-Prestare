@@ -115,6 +115,27 @@ final _dados = DadosEntrada.fromJson({
   ],
 });
 
+// O contrato real da API (token-voz.ts): STUN + TURN por UDP e por TCP.
+final _dadosComTcp = DadosEntrada.fromJson({
+  'id': 42,
+  'token': 'tok.curto',
+  'wss': 'wss://voz.prestarecondominios.com.br:8089/ws',
+  'sip_uri': 'sip:entrar@voz.prestarecondominios.com.br',
+  'ice': [
+    {
+      'urls': ['stun:voz.prestarecondominios.com.br:3478'],
+    },
+    {
+      'urls': [
+        'turn:voz.prestarecondominios.com.br:3478?transport=udp',
+        'turn:voz.prestarecondominios.com.br:3478?transport=tcp',
+      ],
+      'username': 'u',
+      'credential': 'c',
+    },
+  ],
+});
+
 void main() {
   late _HelperFalso helper;
   late _Stream microfone;
@@ -130,6 +151,26 @@ void main() {
         restricoes.add(r);
         return microfone;
       });
+
+  // Bancada 01/12: o vídeo do facial vem em pacotes de ~1470 bytes que a central repassa
+  // sem reempacotar; viram fragmentos IP e a rede móvel só IPv6 (464XLAT) do iPhone não os
+  // entrega (o iPhone pedia de novo mais da metade dos pacotes; o áudio, pequeno, passava).
+  // Pelo TURN em TCP a mídia vai num fluxo TCP, sem fragmento: só o relay por TCP.
+  test('com TURN por TCP no contrato, a mídia vai só pelo relay TCP (sem UDP direto)', () async {
+    await SipVoz.entrar(_dadosComTcp, video: null, helper: helper, obterMicrofone: (r) async => microfone);
+    final cfg = helper.settings!;
+    expect(cfg.iceTransportPolicy, IceTransportPolicy.RELAY);
+    expect(cfg.iceServers.map((e) => e['urls']), ['turn:voz.prestarecondominios.com.br:3478?transport=tcp']);
+    expect(cfg.iceServers.single['username'], 'u');
+    expect(cfg.iceServers.single['credential'], 'c');
+  });
+
+  test('sem TURN por TCP no contrato, segue como antes (todos os candidatos)', () async {
+    await entrar();
+    final cfg = helper.settings!;
+    expect(cfg.iceTransportPolicy ?? IceTransportPolicy.ALL, IceTransportPolicy.ALL);
+    expect(cfg.iceServers.single['urls'], 'turn:voz.prestarecondominios.com.br:3478?transport=udp');
+  });
 
   test('sobe sem registro e liga para sip:entrar com o token, sem câmera', () async {
     final s = await entrar();
