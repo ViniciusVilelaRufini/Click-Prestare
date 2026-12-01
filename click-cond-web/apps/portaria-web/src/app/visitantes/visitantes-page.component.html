@@ -1202,7 +1202,7 @@
               <th class="text-left">Pessoa</th>
               <th class="text-left">Documento</th>
               <th class="text-left">Tipo</th>
-              <th class="text-left">Última entrada</th>
+              <th class="text-left !whitespace-normal">Última entrada</th>
               <th class="text-left">Apartamentos</th>
               <th class="text-left">Status</th>
               <th class="text-right ps-col-acoes">Ações</th>
@@ -1244,7 +1244,7 @@
                     <div class="flex flex-col min-w-0">
                       <div class="flex items-center gap-1.5 flex-wrap">
                         <span
-                          class="ps-person-name truncate"
+                          class="ps-person-name"
                           title="Clique na linha para ver detalhes"
                           >{{ v.nome }}</span
                         >
@@ -1390,7 +1390,7 @@
                   }
                 </td>
                 <!-- Status: mesma regra de rotuloStatusVisita (rotulo-status-visita.util), conferida em spec. -->
-                <td data-status-visita>
+                <td class="!whitespace-normal" data-status-visita>
                   @if (!temVisita(v)) {
                     <span class="ps-tag" title="Nenhuma visita ativa. Use Nova Visita.">
                       <span class="ps-dot ps-dot-ink"></span>

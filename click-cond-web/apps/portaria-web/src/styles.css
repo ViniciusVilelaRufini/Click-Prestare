@@ -1340,6 +1340,20 @@ tbody tr:hover {
 .ps-foto-linha > .ps-ev-foto[role="button"] {
   cursor: zoom-in;
 }
+/* Na tabela (Visitantes/Prestadores) o bloco é um pouco mais estreito e a
+   célula quebra linha: em 1440 px a tabela precisa caber sem rolar de lado,
+   senão a coluna de Ações (fixa) cobre o selo de status. */
+.ps-tablewrap td.ps-foto-linha {
+  padding-left: 104px !important;
+  white-space: normal;
+  min-width: 196px;
+}
+.ps-tablewrap td.ps-foto-linha > .ps-ev-foto {
+  width: 124px;
+}
+.ps-tablewrap td.ps-foto-linha > .ps-ev-foto .ps-ev-ini {
+  padding-left: 18px;
+}
 @media (max-width: 520px) {
   .ps-foto-linha {
     padding-left: 88px !important;
