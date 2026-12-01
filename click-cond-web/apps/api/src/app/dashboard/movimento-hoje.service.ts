@@ -85,14 +85,24 @@ function vazio(agora: Date): MovimentoHoje {
   return { ...base, eventos: [], truncado: false, fotos: {}, topUnidades: [] };
 }
 
+/** Colunas de `Acessos_Facial` que a regra das passagens usa (o cartão do dashboard). */
+const COLUNAS_DA_REGRA = {
+  id: true, timestamp: true, evento: true, tipo_pessoa: true, id_pessoa: true, face_id: true, origem: true,
+  id_chamada: true, id_pedido: true, id_morador: true, id_pessoa_ref: true, id_visita: true, id_visitante: true, id_prestador: true,
+};
+/** O painel mostra também o nome, o terminal e a confiança. */
+const COLUNAS_DO_PAINEL = { ...COLUNAS_DA_REGRA, nome_pessoa: true, tipo_dispositivo: true, id_device: true, confianca: true };
+
 /** Tipos de evento que podem ser de visita (o cartão do dashboard só precisa destes). */
 const TIPOS_DE_VISITA = ['visitante', 'prestador', 'entregador'];
 
 /**
  * Passagens dos 8 dias (hoje e os 7 anteriores, calendário de Brasília) pela regra única de
  * `passagensDoMovimento`: a mesma fonte do cartão "Movimento de hoje" do dashboard (as entradas de
- * visitante) e do painel expandido. `soDeVisita`: só os eventos de visitante/prestador/entregador
- * (o cartão não precisa dos moradores; as passagens de visitante saem iguais).
+ * visitante) e do painel expandido. `soDeVisita` (o cartão, consultado a cada 4 s): só os eventos
+ * de visitante/prestador/entregador, só as colunas da regra (sem foto, unidade, autor) e só as
+ * entradas das visitas — as entradas de visitante saem iguais às do painel. As saídas no leitor
+ * continuam: o eco da ponte na saída depende delas.
  */
 export async function consultarPassagensDoMovimento(
   prisma: any,
@@ -112,31 +122,37 @@ export async function consultarPassagensDoMovimento(
         evento: { in: EVENTOS_DE_PASSAGEM },
         ...(opts.soDeVisita ? { tipo_pessoa: { in: TIPOS_DE_VISITA } } : {}),
       },
-      select: {
-        id: true, timestamp: true, evento: true, tipo_pessoa: true, id_pessoa: true, nome_pessoa: true, face_id: true,
-        origem: true, tipo_dispositivo: true, id_device: true, confianca: true, id_chamada: true, id_pedido: true,
-        id_morador: true, id_pessoa_ref: true, id_visita: true, id_visitante: true, id_prestador: true,
-      },
+      select: opts.soDeVisita ? COLUNAS_DA_REGRA : COLUNAS_DO_PAINEL,
       orderBy: { timestamp: 'desc' },
     }) as Promise<Facial[]>,
-    migrado
-      ? prisma.visitas.findMany({
-          where: janelaVisita,
-          select: {
-            id: true, id_pessoa: true, id_apartamento: true, is_prestador: true, data_entrada: true, data_saida: true,
-            pessoa: { select: { id: true, nome: true, foto_pessoa: true, tipo_pessoa: true } },
-            apartamento: { select: { bloco: true, apto: true } },
-            criadoPor: { select: { name: true } },
-          },
-        })
-      : prisma.visitantes.findMany({
-          where: janelaVisita,
-          select: {
-            id: true, nome: true, foto_pessoa: true, id_apartamento: true, is_prestador: true, data_entrada: true, data_saida: true,
-            apartamento: { select: { bloco: true, apto: true } },
-            criadoPor: { select: { name: true } },
-          },
-        }),
+    opts.soDeVisita
+      ? migrado
+        ? prisma.visitas.findMany({
+            where: { id_condominio: idCondominio, data_entrada: { gte: inicio } },
+            select: { id: true, id_pessoa: true, is_prestador: true, data_entrada: true, pessoa: { select: { tipo_pessoa: true } } },
+          })
+        : prisma.visitantes.findMany({
+            where: { id_condominio: idCondominio, data_entrada: { gte: inicio } },
+            select: { id: true, is_prestador: true, data_entrada: true },
+          })
+      : migrado
+        ? prisma.visitas.findMany({
+            where: janelaVisita,
+            select: {
+              id: true, id_pessoa: true, id_apartamento: true, is_prestador: true, data_entrada: true, data_saida: true,
+              pessoa: { select: { id: true, nome: true, foto_pessoa: true, tipo_pessoa: true } },
+              apartamento: { select: { bloco: true, apto: true } },
+              criadoPor: { select: { name: true } },
+            },
+          })
+        : prisma.visitantes.findMany({
+            where: janelaVisita,
+            select: {
+              id: true, nome: true, foto_pessoa: true, id_apartamento: true, is_prestador: true, data_entrada: true, data_saida: true,
+              apartamento: { select: { bloco: true, apto: true } },
+              criadoPor: { select: { name: true } },
+            },
+          }),
   ]);
 
   const visitas: VisitaLinha[] = ((visitasBrutas as any[]) ?? []).map((v) => ({

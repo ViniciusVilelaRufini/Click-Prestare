@@ -121,6 +121,9 @@ export function chavePessoaLegado(v: { doc_identificacao?: string | null; nome?:
   return doc || `nome:${(v.nome ?? '').trim().toLowerCase()}`;
 }
 
+/** Quanto tempo a consulta das passagens do cartão "Movimento de hoje" fica em memória. */
+const CACHE_DO_CARTAO_MS = 3000;
+
 @Injectable()
 export class DashboardService {
   constructor(
@@ -132,6 +135,27 @@ export class DashboardService {
   /** Cartão e painel "Dispositivos" do console: ver dispositivos-dashboard.ts. */
   dispositivos(idCondominio: number, agora: Date = new Date()): Promise<DispositivosDashboard> {
     return consultarDispositivos(this.prisma, this.agente, idCondominio, agora);
+  }
+
+  /**
+   * Entradas de visitante do cartão "Movimento de hoje" (o summary é consultado a cada 4 s por
+   * console aberto): a consulta das passagens fica 3 s em memória por condomínio. Só a promessa
+   * vai para o cache; se falhar, sai dele e a próxima consulta tenta de novo.
+   */
+  private readonly cacheDoCartao = new Map<number, { expira: number; passagens: ReturnType<typeof consultarPassagensDoMovimento> }>();
+
+  private passagensDoCartao(idCondominio: number, agora: Date): ReturnType<typeof consultarPassagensDoMovimento> {
+    const t = agora.getTime();
+    const atual = this.cacheDoCartao.get(idCondominio);
+    if (atual && atual.expira > t) return atual.passagens;
+    for (const [id, c] of this.cacheDoCartao) if (c.expira <= t) this.cacheDoCartao.delete(id);
+    const passagens = consultarPassagensDoMovimento(this.prisma, idCondominio, agora, { soDeVisita: true });
+    const entrada = { expira: t + CACHE_DO_CARTAO_MS, passagens };
+    this.cacheDoCartao.set(idCondominio, entrada);
+    passagens.catch(() => {
+      if (this.cacheDoCartao.get(idCondominio) === entrada) this.cacheDoCartao.delete(idCondominio);
+    });
+    return passagens;
   }
 
   /** Painel expandido "Movimento de hoje" do console: ver movimento-hoje.service.ts. */
@@ -379,7 +403,7 @@ export class DashboardService {
       }),
       // Entradas de visitante (o cartão "Movimento de hoje" e a tendência de 7 dias): a mesma regra
       // e a mesma fonte do painel expandido (movimento-hoje.service), para os dois números baterem.
-      consultarPassagensDoMovimento(this.prisma, idCondominio, agora, { soDeVisita: true }),
+      this.passagensDoCartao(idCondominio, agora),
       this.prisma.encomendas.findMany({
         // `Esperando` é só o aviso do morador: não chegou à portaria.
         where: { id_condominio: idCondominio, recebido_em: { gte: oitoDiasAtras }, status: { not: 'Esperando' } },

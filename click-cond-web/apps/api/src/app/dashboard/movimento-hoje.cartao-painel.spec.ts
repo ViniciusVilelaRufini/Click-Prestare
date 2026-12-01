@@ -130,6 +130,34 @@ describe('Movimento de hoje — cartão e painel contam igual', () => {
     expect(soma(painel.entradas.entregador)).toBe(1);
   });
 
+  it('o cartão (consultado a cada 4 s) pede só as colunas da regra e reaproveita a consulta por 3 s', async () => {
+    const svc = build();
+    const prisma = (svc as any).prisma;
+    const daRegra = (m: jest.Mock) => m.mock.calls.filter(([args]: any[]) => args?.where?.evento?.in?.includes('saida'));
+    const visitasDaRegra = (m: jest.Mock) =>
+      m.mock.calls.filter(([args]: any[]) => args?.where?.data_entrada?.gte && !args?.where?.pessoa && !args?.where?.data_saida);
+
+    const primeiro = await svc.summary(1);
+    const [[acessos]] = daRegra(prisma.acessos_Facial.findMany);
+    expect(acessos.select).not.toHaveProperty('nome_pessoa');
+    expect(acessos.select).not.toHaveProperty('confianca');
+    expect(acessos.select).not.toHaveProperty('id_device');
+    const [[visitas]] = visitasDaRegra(prisma.visitas.findMany);
+    expect(visitas.where.OR).toBeUndefined();
+    expect(visitas.select).not.toHaveProperty('apartamento');
+    expect(visitas.select).not.toHaveProperty('criadoPor');
+    expect(visitas.select.pessoa).toEqual({ select: { tipo_pessoa: true } });
+
+    jest.advanceTimersByTime(2000);
+    const segundo = await svc.summary(1);
+    expect(daRegra(prisma.acessos_Facial.findMany)).toHaveLength(1);
+    expect(segundo.movimentoHoje).toEqual(primeiro.movimentoHoje);
+
+    jest.advanceTimersByTime(2000);
+    await svc.summary(1);
+    expect(daRegra(prisma.acessos_Facial.findMany)).toHaveLength(2);
+  });
+
   it('a linha do tempo mostra as mesmas passagens que os números (sem eco, sem duplicata)', async () => {
     const painel = await build().movimentoHoje(1, AGORA);
     const linhas = painel.eventos.map((e) => `${e.quando.slice(11, 16)} ${e.direcao} ${e.categoria}`);

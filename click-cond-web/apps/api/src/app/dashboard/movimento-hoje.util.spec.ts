@@ -191,5 +191,23 @@ describe('movimento-hoje.util', () => {
       );
       expect(r.map((p) => p.categoria)).toEqual(['entregador']);
     });
+
+    it('abertura do interfone com a pessoa + check-in da visita até 10 min depois é uma entrada; depois disso, duas', () => {
+      const interfone = ev({ id_pessoa: 800, id_pessoa_ref: 800, evento: 'acionado_auto', face_id: 'interfone:portaria:9', timestamp: t(0) });
+      expect(passagensDoMovimento([interfone], [{ ...visita, data_entrada: t(180) }], true)).toHaveLength(1);
+      expect(passagensDoMovimento([interfone], [{ ...visita, data_entrada: t(900) }], true)).toHaveLength(2);
+    });
+
+    it('abertura do interfone marcada só na coluna origem não é eco da ponte', () => {
+      const r = passagensDoMovimento(
+        [
+          ev({ id_visita: 501, id_pessoa_ref: 800, evento: 'saida', timestamp: t(0) }),
+          ev({ id_pessoa_ref: 800, evento: 'acionado_auto', origem: 'morador_interfone', id_chamada: 64, face_id: null, timestamp: t(30) }),
+        ],
+        [{ ...visita, data_entrada: null }],
+        true,
+      );
+      expect(r.map((p) => p.direcao)).toEqual(['saida', 'entrada']);
+    });
   });
 });

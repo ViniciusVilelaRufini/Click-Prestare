@@ -50,23 +50,33 @@ describe('MovimentoExpandidoComponent', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it('carrega ao abrir; moradores ficam fora por padrão (o chip aparece porque há dado)', () => {
+  it('carrega ao abrir só com visitantes (o número do topo é o do cartão); o chip de moradores aparece porque há dado', () => {
     const f = build();
     const c = f.componentInstance;
     expect(api.movimentoHoje).toHaveBeenCalledTimes(1);
     expect(c.temMoradores()).toBe(true);
-    expect(c.categorias()).toEqual(['visitante', 'prestador', 'entregador']);
+    expect(c.categorias()).toEqual(['visitante']);
+    expect(c.comparacao()?.entradas).toBe(2);
+    expect(c.eventosFiltrados().map((e) => e.chave)).toEqual(['f:5', 'vs:9']);
+    expect(f.nativeElement.textContent).toContain('Ana');
+    expect(f.nativeElement.textContent).toContain('entradas de visitantes');
+  });
+
+  it('o porteiro amplia os tipos pelos chips e o rótulo diz quais estão somados', () => {
+    const f = build();
+    const c = f.componentInstance;
+    c.alternarCategoria('prestador');
+    c.alternarCategoria('entregador');
+    f.detectChanges();
     expect(c.comparacao()?.entradas).toBe(4);
     expect(c.eventosFiltrados().map((e) => e.chave)).toEqual(['f:5', 've:7', 'f:6', 'vs:9']);
-    expect(f.nativeElement.textContent).toContain('Ana');
-    // O número do topo soma mais que visitantes: o rótulo diz quais (o cartão conta só visitantes).
     expect(f.nativeElement.textContent).toContain('entradas de visitantes, prestadores e entregadores');
   });
 
   it('ligar o tipo morador soma no gráfico, na comparação e na linha do tempo', () => {
     const c = build().componentInstance;
     c.alternarCategoria('morador');
-    expect(c.comparacao()?.entradas).toBe(9);
+    expect(c.comparacao()?.entradas).toBe(7);
     expect(c.eventosFiltrados().map((e) => e.chave)).toContain('f:8');
     // Não deixa ficar sem nenhum tipo.
     for (const t of ['visitante', 'prestador', 'entregador', 'morador'] as const) c.alternarCategoria(t);
@@ -75,6 +85,7 @@ describe('MovimentoExpandidoComponent', () => {
 
   it('filtros de direção, método e busca', () => {
     const c = build().componentInstance;
+    c.categorias.set(['visitante', 'prestador', 'entregador']);
     c.direcao.set('saida');
     expect(c.eventosFiltrados().map((e) => e.chave)).toEqual(['vs:9']);
     c.direcao.set('todas');

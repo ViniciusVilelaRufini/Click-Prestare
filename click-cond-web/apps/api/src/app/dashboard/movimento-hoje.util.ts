@@ -1,6 +1,5 @@
 import { origemEfetiva } from '../common/evento-acesso.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
-import { ehAberturaPeloInterfone } from '../common/acesso-facial-espaco-id.util';
 import { type EventoComIdPolimorfico, espacoDoEvento } from '../common/acesso-facial-visitante-lookup.util';
 import { alvoMorador, alvoPrestador } from './alvo-evento.util';
 
@@ -164,11 +163,29 @@ export function topUnidades(
  */
 export const JANELA_PASSAGEM_MS = 120 * 1000;
 
+/**
+ * Check-in da visita depois da abertura do interfone para a mesma pessoa: o porteiro registra a
+ * entrada depois de abrir (às vezes minutos depois). Até 10 min, é a mesma entrada.
+ */
+export const JANELA_CHECKIN_DEPOIS_DO_INTERFONE_MS = 10 * 60_000;
+
+const ORIGENS_DO_INTERFONE = ['pedido_interfone', 'portaria_interfone', 'morador_interfone', 'interfone'];
+
+/** Abertura pelo interfone: a coluna `origem` (com o marcador do `face_id` no evento antigo). */
+export function aberturaPeloInterfone(a: {
+  origem?: string | null; face_id?: string | null; id_chamada?: number | null; id_pedido?: number | null;
+}): boolean {
+  return ORIGENS_DO_INTERFONE.includes(origemEfetiva(a)?.tipo ?? '');
+}
+
 /** Evento de `Acessos_Facial` que pode ser uma passagem (as colunas que a regra usa). */
 export type EventoDePassagem = EventoComIdPolimorfico & {
   timestamp: Date;
   tipo_pessoa: string | null;
   face_id?: string | null;
+  origem?: string | null;
+  id_chamada?: number | null;
+  id_pedido?: number | null;
 };
 
 /** Visita com a categoria da Pessoa (visitante, prestador ou entregador). */
@@ -214,6 +231,8 @@ const CATEGORIAS_DE_VISITA: readonly CategoriaMovimento[] = ['visitante', 'prest
  *  - a mesma pessoa na mesma direção a menos de 2 min do primeiro registro é uma passagem (dois
  *    terminais, facial + leitor, interfone + a data_entrada que ele marcou); a reentrada na mesma
  *    visita, depois, é outra;
+ *  - a data_entrada da visita registrada até 10 min depois de uma abertura pelo interfone da
+ *    mesma pessoa é o check-in daquela abertura (uma entrada só);
  *  - a categoria do evento de visita é a da Pessoa da visita (o facial grava 'visitante' também
  *    para o entregador cadastrado).
  *
@@ -263,7 +282,15 @@ export function passagensDoMovimento<A extends EventoDePassagem, V extends Visit
     direcao: direcaoDoEvento(a.evento),
     base: categoriaDoEvento(a.tipo_pessoa),
   }));
-  const noLeitor = doEvento.filter((x) => x.chave != null && (x.a.evento === 'entrada' || x.a.evento === 'saida'));
+  // Passagens no leitor e aberturas do interfone, por pessoa (instantes em ms).
+  const leitorPorChave = new Map<string, number[]>();
+  const interfonePorChave = new Map<string, number[]>();
+  const guardar = (m: Map<string, number[]>, chave: string, t: number) => m.set(chave, [...(m.get(chave) ?? []), t]);
+  for (const { a, chave } of doEvento) {
+    if (chave == null) continue;
+    if (a.evento === 'entrada' || a.evento === 'saida') guardar(leitorPorChave, chave, ms(a.timestamp));
+    else if (a.evento === 'acionado_auto' && aberturaPeloInterfone(a)) guardar(interfonePorChave, chave, ms(a.timestamp));
+  }
 
   for (const { a, chave, direcao, base } of doEvento) {
     if (!direcao || !base) continue;
@@ -272,8 +299,8 @@ export function passagensDoMovimento<A extends EventoDePassagem, V extends Visit
     const ecoDaPonte =
       a.evento === 'acionado_auto' &&
       chave != null &&
-      !ehAberturaPeloInterfone(a.face_id) &&
-      noLeitor.some((p) => p.chave === chave && Math.abs(ms(p.a.timestamp) - ms(a.timestamp)) <= JANELA_PASSAGEM_MS);
+      !aberturaPeloInterfone(a) &&
+      (leitorPorChave.get(chave) ?? []).some((t) => Math.abs(t - ms(a.timestamp)) <= JANELA_PASSAGEM_MS);
     if (ecoDaPonte) continue;
     const categoria = (CATEGORIAS_DE_VISITA.includes(base) && chave != null && categoriaDaChave.get(chave)) || base;
     const p: Passagem<A, V> = { fonte: 'evento', a, quando: a.timestamp, direcao, categoria };
@@ -281,8 +308,16 @@ export function passagensDoMovimento<A extends EventoDePassagem, V extends Visit
     else anotar(chave, p);
   }
   for (const v of visitas) {
+    const chave = chaveDaVisita(v.id);
     for (const [direcao, quando] of [['entrada', v.data_entrada], ['saida', v.data_saida ?? null]] as const) {
-      if (quando) anotar(chaveDaVisita(v.id), { fonte: 'visita', v, quando, direcao, categoria: v.categoria });
+      if (!quando) continue;
+      const checkinDoInterfone =
+        direcao === 'entrada' &&
+        (interfonePorChave.get(chave) ?? []).some((t) => {
+          const d = ms(quando) - t;
+          return d >= 0 && d <= JANELA_CHECKIN_DEPOIS_DO_INTERFONE_MS;
+        });
+      if (!checkinDoInterfone) anotar(chave, { fonte: 'visita', v, quando, direcao, categoria: v.categoria });
     }
   }
 

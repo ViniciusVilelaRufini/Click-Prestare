@@ -249,8 +249,11 @@ export class MovimentoExpandidoComponent implements OnInit, OnDestroy {
   readonly dados = signal<MovimentoHoje | null>(null);
   readonly carregando = signal(true);
   readonly erro = signal<string | null>(null);
-  /** Moradores ficam fora por padrão: com eles o gráfico vira o movimento dos moradores. */
-  readonly categorias = signal<CategoriaMovimento[]>(['visitante', 'prestador', 'entregador']);
+  /**
+   * Abre só com visitantes: o painel abre do cartão "Movimento de hoje", que conta visitantes, e o
+   * número do topo bate com ele. O porteiro amplia pelos chips (o rótulo diz os tipos somados).
+   */
+  readonly categorias = signal<CategoriaMovimento[]>(['visitante']);
   readonly direcao = signal<'todas' | 'entrada' | 'saida'>('todas');
   readonly metodo = signal<'todos' | MetodoMovimento>('todos');
   readonly busca = signal('');

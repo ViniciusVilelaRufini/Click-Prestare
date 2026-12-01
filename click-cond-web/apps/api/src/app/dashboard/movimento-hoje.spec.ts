@@ -34,9 +34,9 @@ describe('DashboardService — Movimento de hoje conta cada passagem de entrada'
       visitantes: vazio,
       visitas: {
         count: jest.fn(async () => 0),
-        // A janela de 8 dias das passagens (data_entrada/data_saida); as outras consultas, vazias.
+        // As entradas dos 8 dias das passagens; as outras consultas (ativos etc.), vazias.
         findMany: jest.fn(async ({ where }: any) =>
-          where?.OR?.some((o: any) => o.data_entrada?.gte) ? visitas : [],
+          where?.data_entrada?.gte && !where?.pessoa && !where?.data_saida ? visitas : [],
         ),
       },
       pessoas: vazio,
