@@ -22,6 +22,7 @@ import { ChatIaService } from '../chat-ia/chat-ia.service';
 import { InterfoneFotoService } from './interfone-foto.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import type { RespostaFotoRosto } from './interfone-foto.service';
+import { mascararDocumentosNoTexto } from './documento-no-texto';
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
 
@@ -600,6 +601,9 @@ export class InterfoneIaService {
     let motivo = textoOpcional(b?.motivo);
     if (tipo === 'entrega') motivo = empresaFalada(motivo);
     if (await this.temConviteHoje(c.id_apartamento, nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+    // Auditoria 01/12 B13: o motivo (app do morador, console, central) sem o documento inteiro; ele
+    // fica só no campo `documento` do pedido.
+    motivo = mascararDocumentosNoTexto(motivo);
     try {
       await this.pedidos.criar({
         idChamada: c.id,

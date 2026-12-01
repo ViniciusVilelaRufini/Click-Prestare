@@ -22,6 +22,16 @@ import { AVISO_BLOQUEIO, InterfoneCadastroService } from './interfone-cadastro.s
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { adquirirJanela } from './estado-interfone';
 import { pedeDeixarNaPortaria } from '../common/entrega-interfone';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
+import { mascararDocumentosNoTexto } from './documento-no-texto';
+
+/**
+ * Auditoria 01/12 (B13): o documento dito pelo visitante vai ao celular do morador mascarado
+ * (CPF "***.***.*XX-XX", outro "***" + últimos dígitos). O inteiro fica só no servidor (cadastro ao autorizar).
+ */
+export function documentoParaOApp(doc: string | null | undefined): string | null {
+  return doc ? mascararDocumento(doc) : null;
+}
 
 /** Trava do `criar` por chamada entre as instâncias: vence nisto se o processo morrer no meio. */
 const CRIAR_TRAVA_MS = 30_000;
@@ -123,7 +133,8 @@ export interface EntradaPedido {
   /**
    * Portaria virtual (decisão do dono de 28/11): documento dito pelo visitante (opcional,
    * confirmado em voz), empresa/serviço e se autorizar também cadastra a visita (Pessoas + Visitas
-   * até 23:59 — feito ao autorizar). Só ficam no pedido: não saem no resumo, no push nem nas salas.
+   * até 23:59 — feito ao autorizar). Inteiro, só no pedido (servidor); ao celular do morador (push e
+   * resumo do app) vai mascarado (auditoria 01/12 B13); não sai no resumo das salas nem para a IA.
    */
   documento?: string | null;
   empresa?: string | null;
@@ -373,7 +384,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         foto_url: await this.assinar(foto),
         // O morador sabe, antes de autorizar, que autorizar também cadastra (só ele recebe isto).
         cadastrar: e.cadastrar,
-        documento: e.documento,
+        documento: documentoParaOApp(e.documento),
         empresa: e.empresa,
         consentimento_rosto: e.consentimentoRosto,
       });
@@ -710,10 +721,13 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
 
   /** App do morador da unidade: o resumo e, do pedido da portaria virtual, se cadastra, o documento e a empresa. */
   private resumoApp(p: LinhaPedido, c: ChamadaDoPedido | null | undefined): PedidoResumo {
+    const r = this.resumo(p, c);
     return {
-      ...this.resumo(p, c),
+      ...r,
+      // B13: motivo digitado pela central (ou gravado antes da máscara) também sai sem o documento inteiro.
+      motivo: mascararDocumentosNoTexto(r.motivo),
       cadastrar: p.cadastrar === 1,
-      documento: p.documento ?? null,
+      documento: documentoParaOApp(p.documento),
       empresa: p.empresa ?? null,
       consentimento_rosto: p.consentimento_rosto == null ? null : p.consentimento_rosto === 1,
     };

@@ -296,6 +296,16 @@ describe('pedido do portão — criar', () => {
     expect(m.push.pedido).not.toHaveBeenCalled();
   });
 
+  it('B13: motivo com CPF (pedido da central ou gravado antes da máscara) chega mascarado ao app do morador', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const r = await m.pedidos.criar(entrada(idChamada, { origem: 'central', motivo: 'visita, CPF 529.982.247-25' }));
+    await m.esperar();
+    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
+    const resposta = await m.pedidos.responder(r.id, 7, 'negar');
+    expect(resposta).toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
+  });
+
   it('pedido da IA guarda documento, empresa e cadastrar; só os moradores da unidade veem (push e GET do app), nunca as salas', async () => {
     const m = montar();
     const idChamada = await chamada(m);
@@ -318,12 +328,14 @@ describe('pedido do portão — criar', () => {
     expect(m.push.pedido).toHaveBeenCalledWith(
       r.id,
       [7, 8],
-      expect.objectContaining({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' }),
+      // Auditoria 01/12 B13: ao celular vai o documento mascarado; o inteiro fica só no servidor.
+      expect.objectContaining({ cadastrar: true, documento: '***6789', empresa: 'Mercado Livre' }),
     );
-    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' });
-    // Resposta do morador (app) também traz; a central, o console e a IA não.
+    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ cadastrar: true, documento: '***6789', empresa: 'Mercado Livre' });
+    // Resposta do morador (app) também traz (mascarado); a central, o console e a IA não.
     const resposta = await m.pedidos.responder(r.id, 7, 'negar');
-    expect(resposta).toMatchObject({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' });
+    expect(resposta).toMatchObject({ cadastrar: true, documento: '***6789', empresa: 'Mercado Livre' });
+    expect(JSON.stringify([m.push.pedido.mock.calls, resposta])).not.toContain('12.345');
     await m.esperar();
     for (const saida of [
       r,

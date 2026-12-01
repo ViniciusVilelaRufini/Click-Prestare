@@ -1,4 +1,10 @@
-import { entradaDoAlertaDaIa, InterfoneIaAlertaService, LIMITE_ALERTAS_POR_TIPO } from './interfone-ia-alerta.service';
+import {
+  entradaDoAlertaDaIa,
+  InterfoneIaAlertaService,
+  JANELA_REPETIDO_MS,
+  LIMITE_ALERTAS_POR_TIPO,
+  TETO_ALERTAS_POR_HORA,
+} from './interfone-ia-alerta.service';
 
 /**
  * `alertar_sindico` da portaria virtual (a central é operada só pela IA, sem humano): o alerta
@@ -7,7 +13,40 @@ import { entradaDoAlertaDaIa, InterfoneIaAlertaService, LIMITE_ALERTAS_POR_TIPO 
  */
 type Usuario = { id: number; name: string; email: string | null; fcm_token: string | null; is_sindico: number; conds: number[] };
 
-function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean } = {}) {
+/** Delegate Prisma falso de `estado_Compartilhado` (o mesmo de estado-interfone.spec): duas instâncias, uma tabela. */
+function estadoFalso() {
+  const linhas = new Map<string, any>();
+  const casa = (l: any, where: any) => {
+    if (typeof where.chave === 'string' && l.chave !== where.chave) return false;
+    if (typeof where.valor === 'string' && l.valor !== where.valor) return false;
+    if (where.expira_em?.lte && !(l.expira_em <= where.expira_em.lte)) return false;
+    if (where.expira_em?.gt && !(l.expira_em > where.expira_em.gt)) return false;
+    return true;
+  };
+  return {
+    upsert: async ({ where, create, update }: any) => {
+      const atual = linhas.get(where.chave);
+      linhas.set(where.chave, atual ? { ...atual, ...update } : { ...create });
+    },
+    findUnique: async ({ where }: any) => linhas.get(where.chave) ?? null,
+    create: async ({ data }: any) => {
+      if (linhas.has(data.chave)) throw Object.assign(new Error('dup'), { code: 'P2002' });
+      linhas.set(data.chave, { ...data });
+    },
+    deleteMany: async ({ where }: any) => {
+      let count = 0;
+      for (const l of [...linhas.values()]) if (casa(l, where)) (linhas.delete(l.chave), count++);
+      return { count };
+    },
+    updateMany: async ({ where, data }: any) => {
+      let count = 0;
+      for (const l of linhas.values()) if (casa(l, where)) (Object.assign(l, data), count++);
+      return { count };
+    },
+  };
+}
+
+function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean; estado?: any } = {}) {
   const alertas: any[] = opcoes.alertas ?? [];
   const usuarios: Usuario[] = opcoes.usuarios ?? [
     { id: 1, name: 'Síndica Ana', email: 'ana@boavista.test', fcm_token: 'tok-ana', is_sindico: 1, conds: [1] },
@@ -22,8 +61,10 @@ function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: b
     (w.id_device === undefined || a.id_device === w.id_device) &&
     (w.tipo === undefined || (typeof w.tipo === 'string' ? a.tipo === w.tipo : w.tipo.in.includes(a.tipo))) &&
     (!w.created_at?.gte || a.created_at.getTime() >= w.created_at.gte.getTime()) &&
-    (!w.dados?.startsWith || String(a.dados ?? '').startsWith(w.dados.startsWith));
+    (!w.dados?.startsWith || String(a.dados ?? '').startsWith(w.dados.startsWith)) &&
+    (w.descricao === undefined || a.descricao === w.descricao);
   const prisma: any = {
+    ...(opcoes.estado ? { isConnected: true, estado_Compartilhado: opcoes.estado } : {}),
     guarita_Alertas: {
       create: jest.fn(async ({ data }: any) => {
         const linha = { id: alertas.length + 100, created_at: new Date(), visto_em: null, ...data };
@@ -440,6 +481,133 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(await alertarEsperando(svc, chamada(), { motivo: 'x', tipo: 'panico' as any })).toEqual({ entregue: false, motivo: 'tipo_invalido' });
     expect(alertas).toHaveLength(0);
     expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+  });
+});
+
+describe('auditoria 01/12 B14: máscara do motivo, teto por hora e alerta repetido', () => {
+  it('CPF no motivo sai mascarado no console, no push e no e-mail; o telefone de retorno fica', async () => {
+    const { svc, alertas, notifications, mail } = montar();
+    await alertarEsperando(svc, chamada(), { motivo: 'Assalto, CPF 529.982.247-25 do suspeito, retorno (17) 99660-8148', tipo: 'ia_urgente' });
+    const descricao = 'Portaria virtual: Assalto, CPF ***.***.*47-25 do suspeito, retorno (17) 99660-8148 — Portão social (Bloco A · Apto 106)';
+    expect(alertas[0].descricao).toBe(descricao);
+    expect(notifications.sendPushNotification.mock.calls[0][2]).toBe(descricao);
+    expect(mail.sendAlertaPortariaVirtual.mock.calls[0][3]).toBe(descricao);
+  });
+
+  it('o primeiro alerta sempre passa', async () => {
+    expect(TETO_ALERTAS_POR_HORA.facial.ia_urgente).toBeGreaterThanOrEqual(1);
+    expect(TETO_ALERTAS_POR_HORA.condominio.ia_urgente).toBeGreaterThanOrEqual(TETO_ALERTAS_POR_HORA.facial.ia_urgente);
+    const { svc, notifications } = montar();
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(notifications.sendPushNotification).toHaveBeenCalled();
+  });
+
+  it('teto por facial/hora: passado o teto, o alerta fica só no console (sem push nem e-mail) e a IA ouve limite', async () => {
+    const { svc, alertas, notifications, mail, realtime } = montar();
+    const teto = TETO_ALERTAS_POR_HORA.facial.ia_urgente;
+    for (let i = 0; i < teto; i++) {
+      expect(await alertarEsperando(svc, chamada({ id: 60 + i }), { motivo: `trote ${i}`, tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    }
+    notifications.sendPushNotification.mockClear();
+    mail.sendAlertaPortariaVirtual.mockClear();
+    realtime.emitirPortaria.mockClear();
+    expect(await alertarEsperando(svc, chamada({ id: 99 }), { motivo: 'mais um', tipo: 'ia_urgente' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+    expect(mail.sendAlertaPortariaVirtual).not.toHaveBeenCalled();
+    // Fica registrado (e toca) no console: nada se perde, só não repete no celular do síndico.
+    expect(alertas).toHaveLength(teto + 1);
+    expect(realtime.emitirPortaria).toHaveBeenCalledTimes(1);
+    // Outro facial do mesmo condomínio tem o seu teto.
+    const garagem = chamada({ id: 100, id_facial: 4, facial: { id: 4, nome: 'Garagem' } });
+    expect(await alertarEsperando(svc, garagem, { motivo: 'fogo', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+  });
+
+  it('teto por facial/hora vale entre as instâncias (estado compartilhado); depois de 1 h, libera', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'nextTick', 'queueMicrotask'] });
+    try {
+      const inicio = new Date('2026-12-01T12:00:00Z').getTime();
+      jest.setSystemTime(inicio);
+      const estado = estadoFalso();
+      const a = montar({ estado });
+      const b = montar({ estado });
+      const teto = TETO_ALERTAS_POR_HORA.facial.ia_urgente;
+      for (let i = 0; i < teto; i++) {
+        expect(await alertarEsperando(a.svc, chamada({ id: 60 + i }), { motivo: `trote ${i}`, tipo: 'ia_urgente' })).toEqual({ entregue: true });
+      }
+      expect(await alertarEsperando(b.svc, chamada({ id: 90 }), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: false, motivo: 'limite' });
+      expect(b.notifications.sendPushNotification).not.toHaveBeenCalled();
+
+      jest.setSystemTime(inicio + 61 * 60_000);
+      expect(await alertarEsperando(b.svc, chamada({ id: 91 }), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('teto por condomínio/hora: vários portões do mesmo prédio somam; outro condomínio não é afetado', async () => {
+    const { svc, notifications } = montar();
+    const teto = TETO_ALERTAS_POR_HORA.condominio.ia_urgente;
+    // Um por portão: nenhum chega ao próprio teto.
+    for (let i = 0; i < teto; i++) {
+      const c = chamada({ id: 200 + i, id_facial: 10 + i, facial: { id: 10 + i, nome: `Portão ${i}` } });
+      expect(await alertarEsperando(svc, c, { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    }
+    notifications.sendPushNotification.mockClear();
+    expect(await alertarEsperando(svc, chamada({ id: 300 }), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+    expect(await alertarEsperando(svc, chamada({ id: 301, id_condominio: 7 }), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+  });
+
+  it('suspeitas não gastam o teto por hora da emergência', async () => {
+    const { svc } = montar();
+    const teto = TETO_ALERTAS_POR_HORA.facial.ia_suspeita;
+    for (let i = 0; i < teto; i++) {
+      expect(await alertarEsperando(svc, chamada({ id: 400 + i }), { motivo: `estranho ${i}`, tipo: 'ia_suspeita' })).toEqual({ entregue: true });
+    }
+    expect(await alertarEsperando(svc, chamada({ id: 450 }), { motivo: 'outro', tipo: 'ia_suspeita' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(await alertarEsperando(svc, chamada({ id: 450 }), { motivo: 'fogo', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+  });
+
+  it('alerta igual do mesmo portão em pouco tempo (outra chamada, outra instância) não sai de novo; depois do intervalo, sai', async () => {
+    jest.useFakeTimers({ doNotFake: ['setTimeout', 'clearTimeout', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'nextTick', 'queueMicrotask'] });
+    try {
+      const inicio = new Date('2026-12-01T12:00:00Z').getTime();
+      jest.setSystemTime(inicio);
+      const estado = estadoFalso();
+      const a = montar({ estado });
+      const b = montar({ estado });
+      expect(await alertarEsperando(a.svc, chamada({ id: 80 }), { motivo: 'Socorro, assalto!', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+      expect(await alertarEsperando(b.svc, chamada({ id: 81 }), { motivo: 'socorro,   ASSALTO!', tipo: 'ia_urgente' })).toEqual({
+        entregue: false,
+        motivo: 'limite',
+      });
+      expect(b.notifications.sendPushNotification).not.toHaveBeenCalled();
+      expect(b.alertas).toHaveLength(0);
+      // Motivo diferente passa; outro portão também.
+      expect(await alertarEsperando(b.svc, chamada({ id: 82 }), { motivo: 'Fogo no hall', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+      const garagem = chamada({ id: 83, id_facial: 4, facial: { id: 4, nome: 'Portão social' } });
+      expect(await alertarEsperando(b.svc, garagem, { motivo: 'Socorro, assalto!', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+
+      jest.setSystemTime(inicio + JANELA_REPETIDO_MS + 1000);
+      expect(await alertarEsperando(b.svc, chamada({ id: 84 }), { motivo: 'Socorro, assalto!', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('o alerta repetido não gasta a cota da chamada', async () => {
+    const { svc } = montar();
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'assalto', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'assalto', tipo: 'ia_urgente' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'agora atiraram', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+  });
+
+  it('banco fora: teto e repetição pela memória desta instância, e a emergência ainda chega', async () => {
+    const { svc, prisma, notifications } = montar();
+    prisma.guarita_Alertas.count.mockRejectedValue(new Error('banco fora'));
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(await alertarEsperando(svc, chamada({ id: 51 }), { motivo: 'socorro', tipo: 'ia_urgente' })).toEqual({ entregue: false, motivo: 'limite' });
+    expect(notifications.sendPushNotification).toHaveBeenCalledTimes(2);
   });
 });
 

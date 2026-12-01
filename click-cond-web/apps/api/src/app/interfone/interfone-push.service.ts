@@ -4,6 +4,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { StorageService } from '../common/storage/storage.service';
 import { APNS_TOPICO_VOIP, ApnsClient, tokenMorto } from '../card-ao-vivo/apns.client';
 import { carregarChaveApns } from '../card-ao-vivo/apns-chave';
+import { mascararDocumentosNoTexto } from './documento-no-texto';
 
 /** Versão mínima do interfone no app para receber o toque (VoIP/dados). */
 export const INTERFONE_VERSAO_APP = 1;
@@ -273,6 +274,8 @@ export class InterfonePushService {
     const alcance = { apps: 0, antigos: 0 };
     try {
       const alvos = await this.aparelhos(idsUsuarios, true);
+      // Auditoria 01/12 B13: documento dito no motivo não vai inteiro ao celular (o telefone fica).
+      const motivo = mascararDocumentosNoTexto(dados.motivo) ?? '';
       const conteudo: Record<string, string> = {
         type: 'interfone_pedido',
         id: String(idPedido),
@@ -281,7 +284,7 @@ export class InterfonePushService {
         condominio: dados.condominio ?? '',
         portao: dados.portao ?? '',
         nome: dados.nome ?? '',
-        motivo: dados.motivo ?? '',
+        motivo,
         tipo: dados.tipo ?? '',
         foto_url: dados.foto_url ?? '',
         // Dados do FCM são texto: 'true' | 'false'.
@@ -291,7 +294,7 @@ export class InterfonePushService {
         consentimento_rosto: typeof dados.consentimento_rosto === 'boolean' ? String(dados.consentimento_rosto) : '',
       };
       const titulo = TITULO_PEDIDO[dados.tipo] ?? TITULO_PEDIDO['outro'];
-      const texto = `${dados.nome} pede para entrar${dados.motivo ? ` (${dados.motivo})` : ''}. Toque para responder.`;
+      const texto = `${dados.nome} pede para entrar${motivo ? ` (${motivo})` : ''}. Toque para responder.`;
       const antigo = `Visitante no portão: ${dados.nome}. Atualize o app Prestare para responder.`;
       await Promise.all(
         alvos.map(async (a) => {

@@ -318,6 +318,15 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     );
   });
 
+  it('auditoria 01/12 B13: CPF no motivo sai mascarado nos dados e no texto do alerta; telefone fica', async () => {
+    const { svc, notifications } = montar(usuarios, aparelhos);
+    await svc.pedido(77, [2], { ...PEDIDO, motivo: 'visita, CPF 529.982.247-25, fone (17) 99660-8148' });
+    const [, , texto, dados] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
+    expect(dados.motivo).toBe('visita, CPF ***.***.*47-25, fone (17) 99660-8148');
+    expect(texto).toContain('CPF ***.***.*47-25');
+    expect(JSON.stringify(notifications.enviarParaAparelho.mock.calls)).not.toContain('529.982');
+  });
+
   it('consentimento_rosto do visitante vai nos dados como texto (true/false; vazio quando não perguntado)', async () => {
     const { svc, notifications } = montar(usuarios, aparelhos);
     await svc.pedido(77, [2], { ...PEDIDO, cadastrar: true, consentimento_rosto: false });
