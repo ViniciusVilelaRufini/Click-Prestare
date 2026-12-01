@@ -169,3 +169,46 @@ int _rankH264(String? fmtp) {
   }
   return (linhas: out, midRecusado: mid);
 }
+
+/// Ligação do morador para o facial (`unidade_facial`): o vídeo da oferta vai
+/// em sendrecv, não recvonly. Na bancada de 30/11 o VTO Dahua só mandou vídeo
+/// com o re-INVITE em áudio, depois vídeo, e o vídeo sendrecv (o app não manda
+/// imagem: não há track de câmera). Rede de segurança do transceiver em
+/// sendrecv ([SipVoz]): troca a direção só na seção m=video; o resto e a ordem
+/// das mídias ficam iguais. Sem direção na seção, põe a=sendrecv.
+String videoSendrecvNoSdp(String sdp) {
+  final quebra = sdp.contains('\r\n') ? '\r\n' : '\n';
+  final linhas = sdp.split(quebra);
+  final saida = <String>[];
+  var noVideo = false;
+  var temDirecao = false;
+  void fecharVideo() {
+    if (noVideo && !temDirecao) {
+      // Depois das linhas da seção, antes de uma linha vazia final.
+      var i = saida.length;
+      while (i > 0 && saida[i - 1].isEmpty) {
+        i--;
+      }
+      saida.insert(i, 'a=sendrecv');
+    }
+  }
+
+  const direcoes = {'a=recvonly', 'a=sendonly', 'a=inactive', 'a=sendrecv'};
+  for (final l in linhas) {
+    if (l.startsWith('m=')) {
+      fecharVideo();
+      noVideo = l.startsWith('m=video') && !l.startsWith('m=video 0 ');
+      temDirecao = false;
+      saida.add(l);
+      continue;
+    }
+    if (noVideo && direcoes.contains(l)) {
+      temDirecao = true;
+      saida.add('a=sendrecv');
+      continue;
+    }
+    saida.add(l);
+  }
+  fecharVideo();
+  return saida.join(quebra);
+}

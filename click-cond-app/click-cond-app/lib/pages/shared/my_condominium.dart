@@ -119,10 +119,27 @@ class _MyCondominiumState extends State<MyCondominium> {
     // Microfone (e tela cheia no Android 14+) antes da primeira chamada: na
     // tela bloqueada não dá para pedir.
     if (ativo) {
+      unawaited(_atualizarSeloInterfone());
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) PermissoesInterfone.preparar(context);
       });
     }
+  }
+
+  /// Chamadas não atendidas desde a última visita à tela do interfone (selo
+  /// do item "Interfone"). Sem a API nova (painel), fica sem selo.
+  int _naoAtendidasInterfone = 0;
+
+  Future<void> _atualizarSeloInterfone() async {
+    final id = Singleton.instance.id_apartamento;
+    if (!_mostraInterfone || id is! int) return;
+    final painel = await InterfoneApi.painel(id);
+    final n = painel?.naoAtendidasNovas ?? 0;
+    if (!mounted || n == _naoAtendidasInterfone) return;
+    setState(() {
+      _naoAtendidasInterfone = n;
+      _menu = _buildMenu();
+    });
   }
 
   /// Pedido de ligação em curso: trava o botão contra toque duplo.
@@ -263,7 +280,8 @@ class _MyCondominiumState extends State<MyCondominium> {
     // Interfone pelo app: histórico da unidade e "Ligar para a portaria".
     if (_mostraInterfone) {
       final id = Singleton.instance.id_apartamento as int;
-      all.add(_MenuItem('Interfone', PhosphorIcons.phoneCall, HistoricoInterfonePage(idApartamento: id, unidade: _unidadeAtual)));
+      all.add(_MenuItem('Interfone', PhosphorIcons.phoneCall, HistoricoInterfonePage(idApartamento: id, unidade: _unidadeAtual),
+          selo: _naoAtendidasInterfone));
     }
     if (getUserType() == 'sindico') {
       all.add(_MenuItem('Moradores', PhosphorIcons.usersThree, const ListMoradoresGeral(), asset: 'assets/images/modulos/moradores.png'));
@@ -402,8 +420,10 @@ class _MyCondominiumState extends State<MyCondominium> {
   void _navigate(Widget page) {
     // Na volta de um módulo é recarga: mantém a tela se falhar e não busca o
     // clima de novo (eram 2 chamadas externas a cada volta).
-    Navigator.push(context, MaterialPageRoute(builder: (_) => page))
-        .then((_) => _loadCond(recarga: true));
+    Navigator.push(context, MaterialPageRoute(builder: (_) => page)).then((_) {
+      _loadCond(recarga: true);
+      unawaited(_atualizarSeloInterfone());
+    });
   }
 
   /// Abre o fluxo de auto-vínculo do síndico como morador. Em sucesso, popula o
@@ -1281,7 +1301,10 @@ class _MenuItem {
   /// Ícone em PNG com o degradê da marca (assets/images/modulos). Sem ele a
   /// linha cai no ícone Phosphor.
   final String? asset;
-  _MenuItem(this.label, this.icon, this.page, {this.asset});
+
+  /// Contador ao lado do nome (ex.: chamadas não atendidas). 0: sem selo.
+  final int selo;
+  _MenuItem(this.label, this.icon, this.page, {this.asset, this.selo = 0});
 }
 
 class _MenuRow extends StatelessWidget {
@@ -1333,8 +1356,22 @@ class _MenuRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (item.selo > 0)
+                Container(
+                  key: const Key('menu-selo'),
+                  constraints: const BoxConstraints(minWidth: 22),
+                  height: 22,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  margin: const EdgeInsets.only(left: AppSpacing.sm),
+                  alignment: Alignment.center,
+                  color: AppColors.error,
+                  child: Text(
+                    item.selo > 99 ? '99+' : '${item.selo}',
+                    style: AppTypography.label(context).copyWith(color: Colors.white),
+                  ),
+                ),
               Padding(
-                padding: const EdgeInsets.only(right: AppSpacing.lg),
+                padding: const EdgeInsets.only(right: AppSpacing.lg, left: AppSpacing.sm),
                 child: Icon(PhosphorIcons.caretRight, size: 16, color: AppColors.textTertiary(context)),
               ),
             ],

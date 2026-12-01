@@ -148,4 +148,29 @@ void main() {
     expect(_secao(s, 'video').first, 'm=video 0 UDP/TLS/RTP/SAVPF 96');
     expect(filtrarSdpParaCentral(s), s);
   });
+
+  group('videoSendrecvNoSdp (ligar para o portão, bancada 30/11)', () {
+    test('troca o recvonly do vídeo por sendrecv e mantém o áudio e a ordem', () {
+      final s = videoSendrecvNoSdp(ofertaChrome);
+      final video = _secao(s, 'video');
+      expect(video, contains('a=sendrecv'));
+      expect(video, isNot(contains('a=recvonly')));
+      expect(_secao(s, 'audio'), contains('a=sendrecv'));
+      expect(s.indexOf('m=audio'), lessThan(s.indexOf('m=video')));
+      expect(s.contains('\r\n'), isTrue);
+    });
+
+    test('vídeo já sendrecv ou sem vídeo: igual', () {
+      final uma = videoSendrecvNoSdp(ofertaChrome);
+      expect(videoSendrecvNoSdp(uma), uma);
+      const soAudio = 'v=0\r\nm=audio 9 RTP/AVP 0\r\na=sendrecv\r\n';
+      expect(videoSendrecvNoSdp(soAudio), soAudio);
+    });
+
+    test('vídeo sem atributo de direção ganha sendrecv explícito', () {
+      const sdp = 'v=0\r\nm=audio 9 RTP/AVP 0\r\na=sendrecv\r\nm=video 9 RTP/AVP 96\r\na=rtpmap:96 H264/90000';
+      final s = videoSendrecvNoSdp(sdp);
+      expect(_secao(s, 'video'), contains('a=sendrecv'));
+    });
+  });
 }
