@@ -63,7 +63,7 @@ const TIPOS: TipoChamada[] = ['facial_unidade', 'facial_portaria', 'portaria_uni
 const SAINDO_DA_PORTARIA: readonly TipoChamada[] = ['portaria_unidade', 'portaria_facial'];
 /** Depois de iniciar, quanto esperar o socket conectar antes de avisar que caiu (evita o aviso piscar ao abrir). */
 const CARENCIA_CONEXAO_MS = 5_000;
-const AVISO_MS = 6_000;
+const AVISO_MS = 10_000; // 01/12: 6 s era pouco para o porteiro notar
 /** Módulo desligado: confere de novo de tempos em tempos (o síndico pode ligar com a portaria aberta). */
 const RECONFERIR_DESLIGADO_MS = 10 * 60_000;
 const NOVA_TENTATIVA_MS = 60_000;
