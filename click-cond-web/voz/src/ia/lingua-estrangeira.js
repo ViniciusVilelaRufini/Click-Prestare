@@ -212,8 +212,21 @@ export function pareceLinguaEstrangeira(falas, falasIa = [], opcoes = {}) {
 export function nomeEstrangeiro(falas) {
   if (!Array.isArray(falas)) return null;
   for (const f of falas) {
-    const m = /\b(?:my name is|me llamo|i am|soy)\s+([a-z]+(?: [a-z]+)?)/.exec(simples(f));
+    // "llamo" sozinho: o reconhecimento cola o "me" no número antes ("cento seisme llamo", sintético 41)
+    const m = /\b(?:my name is|me llamo|llamo|i am|soy)\s+([a-z]+(?: [a-z]+)?)/.exec(simples(f));
     if (m && !/^(here|a|the|from|an?)\b/.test(m[1])) return m[1].replace(/ (gracias|yes|please|and|from|here)$/, '');
   }
   return null;
+}
+
+/**
+ * O nome é o que o próprio visitante disse de si ("me llamo Lucía Fernández")? Todas as palavras do
+ * nome (2+ letras) estão no nome dito. Sintético 41: a IA mandou o nome da visitante como nome_morador.
+ */
+export function ehNomeDoVisitante(nome, falas) {
+  const proprio = nomeEstrangeiro(falas);
+  const palavras = simples(nome).split(' ').filter((w) => w.length >= 2);
+  if (!proprio || !palavras.length) return false;
+  const dele = new Set(proprio.split(' '));
+  return palavras.every((w) => dele.has(w));
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { avaliarLingua, identificar, NOMES_BRASIL, pareceLinguaEstrangeira, nomeEstrangeiro } from '../src/ia/lingua-estrangeira.js';
+import { avaliarLingua, ehNomeDoVisitante, identificar, NOMES_BRASIL, pareceLinguaEstrangeira, nomeEstrangeiro } from '../src/ia/lingua-estrangeira.js';
 import { createRequire } from 'node:module';
 
 test('inglês do sintético 42 marca', () => {
@@ -200,4 +200,15 @@ test('estrangeiro de verdade: idioma devolvido', () => {
 
 test('avaliarLingua: entradas inválidas são português', () => {
   for (const x of [null, undefined, [], [null, 3], 'texto']) assert.equal(avaliarLingua(x).decisao, 'portugues');
+});
+
+test('sintético 41: nome dito com "llamo" colado no número ("seisme llamo") e ehNomeDoVisitante', () => {
+  assert.equal(nomeEstrangeiro(['bloque a cento seisme llamo lucia fernandez']), 'lucia fernandez');
+  const falas = ['olá buenas noches', 'vengo a visitar a minha amiga del bloque a cento seisme llamo lucia fernandez'];
+  assert.equal(ehNomeDoVisitante('lucia fernandez', falas), true);
+  assert.equal(ehNomeDoVisitante('Lúcia Fernández', falas), true);
+  assert.equal(ehNomeDoVisitante('lucia', falas), true);
+  assert.equal(ehNomeDoVisitante('Maria Souza', falas), false);
+  assert.equal(ehNomeDoVisitante('lucia', ['bloque a']), false);
+  assert.equal(ehNomeDoVisitante('', falas), false);
 });

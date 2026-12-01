@@ -401,3 +401,12 @@ test('nomes: tokens de nome do cadastro (moradores, convidados, bloqueados) como
   assert.ok(!JSON.stringify(r).includes('529'));
   assert.equal(api.de('nomes').length, 1);
 });
+
+test('sintético 41: a API falsa acha a unidade dita em espanhol, inglês e com palavra colada no número', async () => {
+  for (const texto of ['bloque a ciento seis', 'bloco a cento seisme', 'block a, one oh six', 'uno cero seis bloque a']) {
+    const { api } = montar();
+    const r = await api.iaUnidade(1, texto);
+    assert.equal(r.encontrada, true, texto);
+    assert.match(r.rotulo, /A.*106/, texto);
+  }
+});

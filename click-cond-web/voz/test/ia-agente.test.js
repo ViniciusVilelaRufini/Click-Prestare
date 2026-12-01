@@ -1752,3 +1752,85 @@ test('língua: ia/nomes com erro não atrapalha a conversa; emergência não ped
   await conversando({ api: api2, config: { modo: 'emergencia' } });
   assert.equal(api2.de('iaNomes').length, 0);
 });
+
+// ------------------------------------------------------------------ sintético 41 (01/12): estrangeiro sem a unidade
+const falarEspanhol = async (t) => {
+  t.motor.falarUsuario('olá buenas noches');
+  await t.tempo.avancar(3000);
+  t.motor.falarUsuario('vengo a visitar a minha amiga del bloque a cento seisme llamo lucia fernandez');
+  await t.tempo.avancar(100);
+};
+const naoAchou = (over = {}) => apiFalsa({
+  async iaContexto() { return { ...CONTEXTO, tipo: 'facial_portaria', unidade: null }; },
+  async iaUnidade(id, texto, nome) {
+    this.chamadas.push(['iaUnidade', id, texto, ...(nome === undefined ? [] : [nome])]);
+    return { encontrada: false, orientacao: 'Peça o nome completo do morador.', diga: 'Qual o nome completo do morador?' };
+  },
+  ...over,
+});
+
+test('41: detectado estrangeiro, a instrução manda falar na língua da pessoa e diz que o nome dela não é o do morador', async () => {
+  const t = await conversando({ api: naoAchou() });
+  await falarEspanhol(t);
+  const txt = sistemas(t).find((x) => x.includes(INSTRUCAO_ESTRANGEIRO)) ?? '';
+  assert.match(txt, /espanhol/);
+  assert.match(txt, /nome_morador/);
+  assert.match(txt, /dígito a dígito/);
+});
+
+test('41: identificar_unidade com o nome da própria visitante como nome_morador não vai à API e pede a unidade na língua dela', async () => {
+  const t = await conversando({ api: naoAchou() });
+  await falarEspanhol(t);
+  const r = await t.motor.chamarFerramenta('identificar_unidade', { nome_morador: 'lucia fernandez' });
+  assert.equal(t.api.de('iaUnidade').length, 0);
+  assert.equal(r.encontrada, false);
+  assert.equal(r.diga, undefined);
+  assert.match(r.orientacao, /bloque/i);
+  assert.match(r.orientacao, /número por número/);
+  // com o texto junto, vai só o texto
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloque a ciento seis', nome_morador: 'Lucía Fernández' });
+  assert.deepEqual(t.api.de('iaUnidade'), [['iaUnidade', 42, 'bloque a ciento seis']]);
+});
+
+test('41: estrangeiro e unidade não achada: sem o "diga" em português; na 2ª falha, orientação de despedida na língua dela', async () => {
+  const t = await conversando({ api: naoAchou() });
+  await falarEspanhol(t);
+  const r1 = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloque zeta' });
+  assert.equal(r1.diga, undefined);
+  assert.doesNotMatch(r1.orientacao, /nome completo do morador/);
+  assert.match(r1.orientacao, /número por número/);
+  const r2 = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'bloque zeta otra vez' });
+  assert.match(r2.orientacao, /No pude identificar/);
+  assert.match(r2.orientacao, /encerrar/);
+});
+
+test('41: inglês recebe a orientação em inglês; português (sem a marca) segue a resposta da API como veio', async () => {
+  const t = await conversando({ api: naoAchou() });
+  t.motor.falarUsuario('and good evening i am here to visit');
+  t.motor.falarUsuario('my friend, my name is john miller');
+  await t.tempo.avancar(100);
+  const r = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'block zed' });
+  assert.match(r.orientacao, /digit by digit/);
+
+  const pt = await conversando({ api: naoAchou() });
+  pt.motor.falarUsuario('boa noite vim visitar meu amigo');
+  await pt.tempo.avancar(100);
+  const r3 = await pt.motor.chamarFerramenta('identificar_unidade', { nome_morador: 'Joaquim Pereira' });
+  assert.equal(r3.diga, 'Qual o nome completo do morador?');
+  assert.equal(pt.api.de('iaUnidade').length, 1);
+});
+
+test('41: blocos possíveis não contam como falha; erro de limite vai direto à despedida', async () => {
+  const api = naoAchou({ async iaUnidade() { return { encontrada: false, blocos: ['Bloco A', 'Bloco B'] }; } });
+  const t = await conversando({ api });
+  await falarEspanhol(t);
+  for (let i = 0; i < 3; i++) {
+    const r = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'ciento seis' });
+    assert.deepEqual(r.blocos, ['Bloco A', 'Bloco B']);
+    assert.doesNotMatch(r.orientacao, /No pude/);
+  }
+  const t2 = await conversando({ api: naoAchou({ async iaUnidade() { throw Object.assign(new Error('API 429'), { status: 429 }); } }) });
+  await falarEspanhol(t2);
+  const r2 = await t2.motor.chamarFerramenta('identificar_unidade', { texto: 'ciento seis' });
+  assert.match(r2.orientacao, /No pude identificar/);
+});
