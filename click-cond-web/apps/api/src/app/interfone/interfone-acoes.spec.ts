@@ -473,6 +473,18 @@ describe('consultas do app e do console', () => {
         atendida_por_nome: 'Ana Morador',
         foto_url: 'https://bucket/interfone/x.jpg?assinada=1',
         porta_aberta: true,
+        // Redesenho 30/11 (contrato do app): campos novos, todos opcionais para o app antigo.
+        titulo: 'Portão',
+        origem: 'facial',
+        estado_rotulo: 'Em andamento',
+        estado_tom: 'neutro',
+        nao_atendida: false,
+        porta_aberta_em: new Date(AGORA).toISOString(),
+        motivo: null,
+        empresa: null,
+        id_visita: null,
+        pode_cadastrar: false,
+        duracao_s: null,
       },
     ]);
     await expect(m.acoes.historico(9, 100)).rejects.toMatchObject({ status: 403 });
@@ -504,7 +516,9 @@ describe('consultas do app e do console', () => {
     expect(app).toEqual([expect.objectContaining({ id, resultado: 'atendida_ia' })]);
     expect(app[0]).not.toHaveProperty('ia_resumo');
     const json = JSON.stringify(app);
-    for (const proibido of ['Entregador', 'cento e seis', 'custo_usd', 'ia_']) expect(json).not.toContain(proibido);
+    for (const proibido of ['Entregador', 'cento e seis', 'custo_usd']) expect(json).not.toContain(proibido);
+    // Nenhum campo da IA (a origem 'portaria_virtual' do redesenho 30/11 contém "ia_", por isso por chave).
+    for (const chave of Object.keys(app[0])) expect(chave.startsWith('ia_')).toBe(false);
   });
 
   it('hoje: chamadas do dia do condomínio, com a unidade', async () => {
