@@ -2469,6 +2469,10 @@ model Interfone_Chamadas {
   /// 1 = o facial tinha porteiros escolhidos, nenhum estava com o console aberto e a chamada
   /// tocou para todos os porteiros online (salvaguarda).
   porteiros_salvaguarda Int             @default(0) @db.TinyInt
+  /// Visitas.id do cadastro feito NESTA chamada (porteiro, morador no app, "Ver portão", ligação do console
+  /// para o facial); o mais recente vence. O "Abrir portão" à parte depois sai com a Pessoa dessa visita e
+  /// marca a entrada dela (produção 01/12, chamada 182). Sem FK: a leitura confere o condomínio.
+  id_visita_cadastro    Int?
   created_at            DateTime        @default(now()) @db.DateTime(0)
   pedidos               Interfone_Pedidos[]
   condominio            Condominios     @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_ifc_cond")

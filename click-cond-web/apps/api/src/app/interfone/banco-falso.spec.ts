@@ -82,6 +82,7 @@ const PADROES: Record<string, Row> = {
     ia_metricas: null,
     porteiros_ids: null,
     porteiros_salvaguarda: 0,
+    id_visita_cadastro: null,
   },
   interfone_Monitores: { ativo: 1 },
   // Defaults do schema que o cadastro da visita (VisitasService.criarVisita) não preenche.
