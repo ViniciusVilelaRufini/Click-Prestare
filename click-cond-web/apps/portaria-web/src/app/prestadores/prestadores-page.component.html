@@ -828,10 +828,11 @@
 </div>
 
 <!-- Modal da Webcam para Captura -->
+<!-- Acima das gavetas (z 51) e arrastável pelo título (psArrastavel + data-arrastar), pedido do dono 01/12. -->
 @if (activeCamera()) {
-  <div class="ps-scrim on"></div>
-  <div class="ps-modal on !w-[min(560px,calc(100%-32px))] !p-0 !gap-0 overflow-hidden">
-      <div class="ps-drawer-head">
+  <div class="ps-scrim on !z-[60]"></div>
+  <div psArrastavel class="ps-modal on !z-[61] !w-[min(560px,calc(100%-32px))] !p-0 !gap-0 overflow-hidden">
+      <div class="ps-drawer-head cursor-move select-none" data-arrastar title="Arraste para mover">
         <h3 class="ps-h2">
           Capturando Foto - {{ activeCamera() === 'pessoa' ? 'Funcionário' : 'Documento (RG)' }}
         </h3>

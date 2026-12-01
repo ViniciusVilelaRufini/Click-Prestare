@@ -12,13 +12,14 @@ import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.servi
 import { compressImage } from '../shared/image-compress.util';
 import { ConsentimentosApi } from '../core/consentimentos.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
+import { ArrastavelDirective } from '../shared/arrastavel.directive';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
 
 @Component({
   selector: 'app-prestadores-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, UnidadeLabelPipe],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe],
   templateUrl: './prestadores-page.component.html',
 })
 export class PrestadoresPageComponent implements OnInit {

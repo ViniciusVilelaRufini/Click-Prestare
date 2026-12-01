@@ -25,6 +25,7 @@ import { compressImage } from '../shared/image-compress.util';
 import { RealtimeService } from '../shared/realtime.service';
 import { MaskDocPipe } from '../shared/mask-doc.pipe';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
+import { ArrastavelDirective } from '../shared/arrastavel.directive';
 import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
 import { AuthService } from '../auth/auth.service';
 import { erroDocumento } from '../shared/documento.util';
@@ -42,7 +43,7 @@ import { rotuloStatusVisita, RotuloStatusVisita, TomStatusVisita } from './rotul
 @Component({
   selector: 'app-visitantes-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, MaskDocPipe, SlideIndicatorDirective, BlocoLabelPipe, UnidadeLabelPipe],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe],
   templateUrl: './visitantes-page.component.html',
   styleUrl: './visitantes-page.component.css',
 })
