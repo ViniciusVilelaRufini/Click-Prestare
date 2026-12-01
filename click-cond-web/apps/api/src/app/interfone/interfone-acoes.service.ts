@@ -429,8 +429,17 @@ function moduloDesligado(): ForbiddenException {
  * exige chamada `atendida`, quem pede = quem atendeu, e abre o facial DA
  * chamada (o pedido não escolhe portão).
  */
-/** Facial atendido pelo morador: direto na unidade, ou chamado pela IA (facial_portaria com ia_iniciada_em). */
-function ehFacialDoMorador(c: { tipo: string; ia_iniciada_em?: Date | null }): boolean {
+/**
+ * Facial atendido pelo morador: direto na unidade, ou chamado pela IA (facial_portaria com ia_iniciada_em). "Ver
+ * portão" (unidade_facial, 01/12): o morador que ligou do app para o facial — e só ele (atendeu = quem ligou).
+ */
+function ehFacialDoMorador(c: {
+  tipo: string;
+  ia_iniciada_em?: Date | null;
+  atendida_por_id?: number | null;
+  id_user_origem?: number | null;
+}): boolean {
+  if (c.tipo === 'unidade_facial') return c.id_user_origem != null && c.id_user_origem === c.atendida_por_id;
   return c.tipo === 'facial_unidade' || (c.tipo === 'facial_portaria' && !!c.ia_iniciada_em);
 }
 
@@ -611,7 +620,7 @@ export class InterfoneAcoesService {
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
     const descricao = c.tipo === TIPO_UNIDADE_FACIAL
-      ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial (${unidade || 'sem unidade'})`
+      ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${ctx ? ` — ${ctx.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : ligacaoParaFacial
       ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial${ctx ? ` — ${ctx.nomePessoa} (${unidade || 'sem unidade'})` : ''}`
       : ctx
@@ -768,7 +777,7 @@ export class InterfoneAcoesService {
     // ainda faltar é tirada uma vez abaixo, sem disputar a câmera com a caça).
     this.pararCacaDoRosto(c.id);
     const entrega = corpo.tipo === 'entrega';
-    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortao(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
+    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortaoDoMorador(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
       return falha('cadastro_indisponivel');
     }
     const nome = nomeProprio(typeof corpo.nome === 'string' ? corpo.nome : '');
@@ -909,7 +918,7 @@ export class InterfoneAcoesService {
     await this.assertModulo(c.id_condominio);
     if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
-    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortao(c) || !this.fotos) return { ok: false, motivo: 'indisponivel' };
+    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortaoDoMorador(c) || !this.fotos) return { ok: false, motivo: 'indisponivel' };
     const r = await this.fotos.tirarFotoAgora(c.id);
     return r.ok ? { ok: true } : { ok: false, motivo: r.motivo };
   }
@@ -1396,11 +1405,11 @@ export class InterfoneAcoesService {
    * 404 (facial inexistente ou de outro condomínio), 409 `facial_sem_interfone`, `facial_offline`
    * e `em_andamento`.
    */
-  async ligarPortao(quem: QuemMorador, idApartamento: number, idFacial: number): Promise<DadosEntrada> {
-    return this.comTrava(`morador:${quem.uid}`, () => this.ligarPortaoSemTrava(quem, idApartamento, idFacial));
+  async ligarPortao(quem: QuemMorador, idApartamento: number, idFacial: number, versaoApp?: unknown): Promise<DadosEntrada> {
+    return this.comTrava(`morador:${quem.uid}`, () => this.ligarPortaoSemTrava(quem, idApartamento, idFacial, versaoApp));
   }
 
-  private async ligarPortaoSemTrava(quem: QuemMorador, idApartamento: number, idFacial: number): Promise<DadosEntrada> {
+  private async ligarPortaoSemTrava(quem: QuemMorador, idApartamento: number, idFacial: number, versaoApp?: unknown): Promise<DadosEntrada> {
     await this.assertVinculo(quem.uid, idApartamento);
     const apto = await this.aptoComModulo(idApartamento);
     if (!apto) throw moduloDesligado();
@@ -1437,6 +1446,9 @@ export class InterfoneAcoesService {
         created_at: segundoCheio(agora), // DATETIME(0): o MySQL arredondaria 23:59:59.6 para o dia seguinte
       },
     });
+    // R-versao ("Ver portão", 01/12): quem atende é quem ligou, então a versão do aparelho vem aqui (não há
+    // "atender"); a escuta da IA (e o cadastro rápido) só liga para o app que a mostra.
+    await this.versoes?.gravar(c.id, quem.uid, versaoApp);
     const unidade = rotuloAptoBloco(apto.apto, apto.bloco);
     await this.auditoria?.registrar({
       id_condominio: apto.id_condominio,
@@ -1961,6 +1973,13 @@ function atendeuNaPortaria(
 ): boolean {
   if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== uid) return false;
   return c.tipo !== TIPO_PORTARIA_FACIAL || c.id_porteiro_origem === uid;
+}
+/**
+ * Portão do cadastro/foto do morador: o da chamada do facial, ou, no "Ver portão" (unidade_facial, 01/12), o do
+ * próprio facial que o morador chamou (o mesmo que o `abrir` dessa ligação aciona).
+ */
+function temPortaoDoMorador(c: ChamadaCarregada): c is ChamadaComPortao {
+  return temPortao(c) || (c.tipo === TIPO_UNIDADE_FACIAL && temFacial(c));
 }
 /** O facial da chamada ainda está cadastrado (o portão que o `abrir` aciona). */
 function temFacial(c: ChamadaCarregada): c is ChamadaComPortao {

@@ -73,6 +73,8 @@ interface ChamadaEscuta {
   ia_iniciada_em?: Date | null;
   /** portaria_facial: o porteiro que ligou do console. */
   id_porteiro_origem?: number | null;
+  /** unidade_facial ("Ver portão"): o morador que ligou do app. */
+  id_user_origem?: number | null;
   condominio?: { central_contratada?: number | null; ia_portao_ativa?: number | null } | null;
 }
 
@@ -90,9 +92,13 @@ function doPorteiro(c: ChamadaEscuta): boolean {
  * Facial atendido pelo morador no app (30/11): facial_unidade tocando na unidade, ou a chamada que a IA da
  * portaria virtual passou ao morador (chamar_morador; `ia_iniciada_em` preenchido, e o tipo pode ser
  * facial_portaria). O mesmo POST /atender grava a versão do aparelho (R-versao) nos dois caminhos.
+ * "Ver portão" (unidade_facial, 01/12): o morador ligou do app para o facial; quem "atendeu" é quem ligou (e só
+ * ele: o da origem). A versão do aparelho vem no ligar-portao.
  */
 function doMorador(c: ChamadaEscuta): boolean {
-  return c.atendida_por_tipo === 'morador' && (c.tipo === 'facial_unidade' || (c.tipo === 'facial_portaria' && !!c.ia_iniciada_em));
+  if (c.atendida_por_tipo !== 'morador') return false;
+  if (c.tipo === 'unidade_facial') return c.id_user_origem != null && c.id_user_origem === c.atendida_por_id;
+  return c.tipo === 'facial_unidade' || (c.tipo === 'facial_portaria' && !!c.ia_iniciada_em);
 }
 
 /** Porteiro ou morador que atendeu, em condomínio da portaria virtual — sem olhar o estado. */

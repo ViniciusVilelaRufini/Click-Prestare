@@ -393,7 +393,8 @@ describe('controller do app (rotas novas)', () => {
     expect(() => c.ligarPortao({ id_apartamento: 100 } as any, user)).toThrow(/id_facial/);
     expect(() => c.ligarPortao({ id_facial: 12 } as any, user)).toThrow(/id_apartamento/);
     await c.ligarPortao({ id_apartamento: 100, id_facial: 12 }, user);
-    expect(acoes.ligarPortao).toHaveBeenCalledWith(expect.objectContaining({ papel: 'morador' }), 100, 12);
+    // Sem `interfone_versao` no corpo (app antigo): a versão vai undefined (= 0, sem a escuta do "Ver portão").
+    expect(acoes.ligarPortao).toHaveBeenCalledWith(expect.objectContaining({ papel: 'morador' }), 100, 12, undefined);
   });
 
   it('detalhe, painel e visto repassam a unidade da query', async () => {

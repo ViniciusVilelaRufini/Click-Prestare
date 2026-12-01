@@ -52,14 +52,16 @@ describe('escutaPermitida', () => {
     expect(escutaPermitida({ ...base(), atendida_por_tipo: 'morador' })).toBe(false);
   });
 
-  it('ligação do console para o facial (portaria_facial, 01/12): só o porteiro que ligou; a do morador (unidade_facial), não', () => {
+  it('ligação do console para o facial (portaria_facial, 01/12): só o porteiro que ligou; a do morador (unidade_facial) sem a origem gravada, não', () => {
     const lig = { ...base(), tipo: 'portaria_facial', id_porteiro_origem: 3 };
     expect(escutaPermitida(lig)).toBe(true);
     expect(escutaPermitida({ ...lig, id_porteiro_origem: 5 })).toBe(false);
     expect(escutaPermitida({ ...lig, id_porteiro_origem: null })).toBe(false);
     expect(escutaPermitida({ ...lig, condominio: { central_contratada: 1, ia_portao_ativa: 0 } })).toBe(false);
     expect(escutaPermitida({ ...lig, estado: 'chamando' })).toBe(false);
+    // "Ver portão" (unidade_facial) só com o morador que ligou (id_user_origem) — escuta-ver-portao.spec.ts.
     expect(escutaPermitida({ ...base(), tipo: 'unidade_facial', atendida_por_tipo: 'morador', atendida_por_id: 7 })).toBe(false);
+    expect(escutaPermitida({ ...base(), tipo: 'unidade_facial', atendida_por_tipo: 'morador', atendida_por_id: 7, id_user_origem: 7 })).toBe(true);
   });
 });
 

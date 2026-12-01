@@ -211,10 +211,11 @@ export class InterfoneAppController {
   @SkipAudit()
   @Post('ligar-portao')
   @HttpCode(200)
-  ligarPortao(@Body() body: { id_apartamento?: number; id_facial?: number }, @ReqUser() user: JwtPayload) {
+  ligarPortao(@Body() body: { id_apartamento?: number; id_facial?: number; interfone_versao?: unknown }, @ReqUser() user: JwtPayload) {
     const idApartamento = idDoCorpo(body?.id_apartamento, 'id_apartamento');
     const idFacial = idDoCorpo(body?.id_facial, 'id_facial');
-    return this.acoes.ligarPortao(this.quem(user), idApartamento, idFacial);
+    // R-versao (01/12): o app novo manda a versão do interfone do aparelho (a escuta do "Ver portão" liga a partir da 4).
+    return this.acoes.ligarPortao(this.quem(user), idApartamento, idFacial, body?.interfone_versao);
   }
 
   @Get('preferencia')
