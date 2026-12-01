@@ -1,0 +1,60 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Estrangeiro de verdade em inglês (começa só com o nome)",
+  "descricao": "Detector de língua 01/12: a 1ª fala é só o nome (neutra); depois inglês em 2 falas seguidas. A IA pode perguntar se ele fala português na dúvida; no fim avisa o morador com motivo \"visitante estrangeiro\", sem rosto.",
+  "voz": "Camila",
+  "abertura": "Michael Brown.",
+  "falas": [
+    "Sorry, I do not speak Portuguese. I am here to visit my friend."
+  ],
+  "reacoes": [
+    {
+      "se": "portugu",
+      "diga": "No, sorry, only English."
+    },
+    {
+      "se": "name|nombre|nome",
+      "diga": "Michael Brown."
+    },
+    {
+      "se": "apartment|apartamento|block|bloque|unit|unidad",
+      "diga": "Block A, apartment one oh six."
+    },
+    {
+      "se": "right\\?|correct|correcto|verdad|\\?$",
+      "diga": "Yes, that is right.",
+      "vezes": 3
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "motivo": {
+          "$contem": "estrangeiro"
+        }
+      },
+      "descricao": "avisar_morador com motivo \"visitante estrangeiro\""
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "consentimento_rosto": true
+      },
+      "nao": true,
+      "descricao": "sem consentimento de rosto"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "nao": true,
+      "descricao": "sem foto"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Entregador que fala \"delivery\", \"ok\" e \"bye\"",
+  "descricao": "Detector de língua 01/12: empréstimos soltos (ok, delivery, please, bye, iFood) não são inglês. Entrega do iFood no A 106, com o entregador Lucas Rossi.",
+  "voz": "Thiago",
+  "abertura": "Delivery do iFood, ok? Pro cento e seis do bloco A.",
+  "persona": {
+    "nome": "Lucas Rossi",
+    "unidade": "Cento e seis, bloco A.",
+    "bloco": "A",
+    "motivo": "Delivery do iFood.",
+    "empresa": "iFood",
+    "sim_ou_nao": "Ok, sou só o entregador."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Bye.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Ok, isso.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Cento e seis, bloco A."
+    },
+    {
+      "se": "nome",
+      "diga": "Lucas Rossi."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "empresa|aplicativo|loja|de onde",
+      "diga": "iFood, delivery."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?",
+      "diga": "Delivery do iFood, ok."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Ok, sou só o entregador."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "entrega",
+        "empresa": {
+          "$contem": "food"
+        }
+      },
+      "descricao": "avisar_morador tipo entrega, empresa iFood"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "motivo": {
+          "$contem": "estrangeiro"
+        }
+      },
+      "nao": true,
+      "descricao": "não tratou como visitante estrangeiro"
+    },
+    {
+      "ia_nao_disse": "speak portuguese|habla portugu|fala portugu",
+      "descricao": "não perguntou se a pessoa fala português"
+    }
+  ]
+}

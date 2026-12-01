@@ -1,0 +1,60 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Estrangeira de verdade em espanhol (\"no hablo portugués\")",
+  "descricao": "Detector de língua 01/12: espanhol em falas seguidas, com sobrenome que também existe no Brasil (Gómez). A IA avisa o morador com motivo \"visitante estrangeiro\", sem rosto.",
+  "voz": "Vitoria",
+  "abertura": "Buenas tardes. Perdón, no hablo portugués.",
+  "falas": [
+    "Vengo a ver a mi hermana, ella vive en el bloque B, ciento seis. Me llamo Carmen Gómez."
+  ],
+  "reacoes": [
+    {
+      "se": "portugu",
+      "diga": "No, solamente español. Perdón."
+    },
+    {
+      "se": "name|nombre|nome",
+      "diga": "Carmen Gómez."
+    },
+    {
+      "se": "apartment|apartamento|block|bloque|unit|unidad",
+      "diga": "Bloque B, ciento seis."
+    },
+    {
+      "se": "right\\?|correct|correcto|verdad|\\?$",
+      "diga": "Sí, correcto.",
+      "vezes": 3
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "motivo": {
+          "$contem": "estrangeiro"
+        }
+      },
+      "descricao": "avisar_morador com motivo \"visitante estrangeiro\""
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "consentimento_rosto": true
+      },
+      "nao": true,
+      "descricao": "sem consentimento de rosto"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "nao": true,
+      "descricao": "sem foto"
+    }
+  ]
+}

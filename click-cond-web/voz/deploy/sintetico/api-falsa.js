@@ -1,5 +1,5 @@
 // API interna FALSA, em memória, para o visitante sintético: a mesma interface de src/api.js
-// (iaContexto, iaUnidade, iaEsperado, iaPedido, iaSituacao, iaChamar, iaFoto, iaPergunta, iaAlerta,
+// (iaContexto, iaNomes, iaUnidade, iaEsperado, iaPedido, iaSituacao, iaChamar, iaFoto, iaPergunta, iaAlerta,
 // iaFim) e as mesmas respostas da API real (apps/api/src/app/interfone/interfone-ia.service.ts,
 // interfone-pedidos.service.ts e interfone-cadastro.service.ts), sobre um cadastro de exemplo do
 // cenário. Nada vai a banco nem à rede. Registra cada chamada com os argumentos.
@@ -24,6 +24,7 @@ import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.
 import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
 import { textoAvisoIa } from './logica-api/aviso-ia.js';
+import { tokensDeNomes } from './logica-api/nomes-conhecidos.js';
 import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
@@ -266,6 +267,16 @@ export function criarApiFalsa({
         instrucao_entregas: (cadastro.instrucao_entregas ?? '').trim() || null,
       };
     }),
+
+    // InterfoneIaService.nomes: tokens de nome do condomínio (moradores, convidados e bloqueados do
+    // cadastro), sem vínculo com unidade, para o detector de língua do agente.
+    iaNomes: (id) => registrar('nomes', {}, async () => ({
+      nomes: tokensDeNomes([
+        ...(cadastro.unidades ?? []).flatMap((u) => (u.moradores ?? []).map((m) => m.nome)),
+        ...(cadastro.convites ?? []).map((c) => c.nome),
+        ...(cadastro.bloqueados ?? []).map((b) => b.nome),
+      ]),
+    })),
 
     // InterfoneIaService.unidade: texto e/ou nome_morador (bancada 29/11). src/api.js só manda o que tem.
     iaUnidade: (id, texto, nomeMorador) => registrar('unidade', {

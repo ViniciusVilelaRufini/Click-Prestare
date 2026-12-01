@@ -392,3 +392,12 @@ test('leva 3 r1: fora da entrega a empresa fica como foi dita; "apê" não vira 
   await b.iaPedido(1, { nome: 'Zé', tipo: 'entrega', motivo: 'entrega no apê 106' });
   assert.equal(b.estado.pedidos[0].motivo, 'entrega no apê 106');
 });
+
+test('nomes: tokens de nome do cadastro (moradores, convidados, bloqueados) como a API, sem unidade nem documento', async () => {
+  const { api } = montar();
+  const r = await api.iaNomes(1);
+  // 'M1'...'M4' viram só a letra m (curta demais): saem
+  assert.deepEqual(r, { nomes: ['antonio', 'marcos', 'ruffini', 'vinicius'] });
+  assert.ok(!JSON.stringify(r).includes('529'));
+  assert.equal(api.de('nomes').length, 1);
+});
