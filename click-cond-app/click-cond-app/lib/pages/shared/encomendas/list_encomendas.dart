@@ -479,7 +479,8 @@ class ListEncomendasState extends State<ListEncomendas> {
     final txtDescricao = TextEditingController();
     final txtCodigo = TextEditingController();
     final txtValidacao = TextEditingController();
-    String selectedCarrier = 'Correios';
+    // Dono 01/12: nada pré-selecionado — sem escolha, a loja vai vazia (lojaDoAviso).
+    String? selectedCarrier;
     _salvandoRastreio = false;
 
     showDialog(
@@ -515,23 +516,24 @@ class ListEncomendasState extends State<ListEncomendas> {
                         validator: (value) => value == null || value.isEmpty ? 'Campo obrigatório' : null,
                       ),
                       const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
+                      DropdownButtonFormField<String?>(
                         value: selectedCarrier,
                         isExpanded: true,
+                        hint: Text('Não informar', style: AppTypography.caption(context)),
                         decoration: InputDecoration(
-                          labelText: 'Transportadora',
+                          labelText: 'Loja ou transportadora (opcional)',
                           labelStyle: AppTypography.caption(context),
                           border: OutlineInputBorder(borderRadius: BorderRadius.zero),
                           contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                         ),
                         dropdownColor: AppColors.surface(context),
                         icon: const Icon(PhosphorIcons.caretDown, size: 18),
-                        items: ['Correios', 'iFood', 'Mercado Livre', 'Amazon', 'Loggi', 'Outro']
-                            .map((c) => DropdownMenuItem<String>(value: c, child: Text(c)))
-                            .toList(),
-                        onChanged: (val) {
-                          if (val != null) setState(() => selectedCarrier = val);
-                        },
+                        items: [
+                          const DropdownMenuItem<String?>(value: null, child: Text('Não informar')),
+                          ...['Correios', 'iFood', 'Mercado Livre', 'Amazon', 'Loggi', 'Outro']
+                              .map((c) => DropdownMenuItem<String?>(value: c, child: Text(c))),
+                        ],
+                        onChanged: (val) => setState(() => selectedCarrier = val),
                       ),
                       const SizedBox(height: 12),
                       if (_isDeliveryCarrier(selectedCarrier))
@@ -620,8 +622,8 @@ class ListEncomendasState extends State<ListEncomendas> {
     );
   }
 
-  bool _isDeliveryCarrier(String carrier) {
-    final c = carrier.toLowerCase();
+  bool _isDeliveryCarrier(String? carrier) {
+    final c = (carrier ?? '').toLowerCase();
     return c.contains('ifood') || c.contains('food') || c.contains('delivery');
   }
 }
