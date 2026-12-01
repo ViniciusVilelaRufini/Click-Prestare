@@ -652,6 +652,61 @@ describe('InterfoneStore', () => {
       expect(api.ligarFacial).not.toHaveBeenCalled();
     });
 
+    describe('"Iniciar cadastro" (pedido do dono, 01/12)', () => {
+      it('só com o facial atendido e sem cadastro aberto; abre o cadastro da ligação', async () => {
+        await store.ligarFacial(12, 'Facial principal');
+        expect(store.podeIniciarCadastro()).toBe(false);
+        sip.ultima!.atender();
+        expect(store.podeIniciarCadastro()).toBe(true);
+        expect(store.cadastro()).toBeNull();
+        store.iniciarCadastro();
+        expect(store.cadastro()).toMatchObject({ chamada: { id: 82, tipo: 'portaria_facial' }, escuta: null, sugestao: {}, fim: null, concluido: false });
+        expect(store.podeIniciarCadastro()).toBe(false);
+        // Fechar: o botão volta.
+        store.fecharCadastro();
+        expect(store.cadastro()).toBeNull();
+        expect(store.podeIniciarCadastro()).toBe(true);
+      });
+
+      it('a escuta que começou antes do botão (mesmo há mais de 10 s) aparece ao abrir: "IA ouvindo" e o nome/CPF ouvidos', async () => {
+        const agora = jest.spyOn(Date, 'now');
+        try {
+          await store.ligarFacial(12, 'Facial principal');
+          sip.ultima!.atender();
+          agora.mockReturnValue(1_000_000);
+          rt.emitir('interfone:escuta', { id: 82, estado: 'ouvindo' });
+          rt.emitir('interfone:sugestao', { id: 82, nome: 'Érica', cpf: '52998224725' });
+          agora.mockReturnValue(1_060_000);
+          // Evento de outra chamada no meio não apaga o da ligação em andamento.
+          rt.emitir('interfone:escuta', { id: 99, estado: 'ouvindo' });
+          store.iniciarCadastro();
+          expect(store.cadastro()).toMatchObject({ escuta: 'ouvindo', sugestao: { nome: 'Érica', cpf: '52998224725' } });
+        } finally {
+          agora.mockRestore();
+        }
+      });
+
+      it('não abre em chamada que não é a ligação para o facial', async () => {
+        await store.ligar(10, 'Bloco A · Apto 101');
+        sip.ultima!.atender();
+        expect(store.podeIniciarCadastro()).toBe(false);
+        store.iniciarCadastro();
+        expect(store.cadastro()).toBeNull();
+      });
+
+      it('Cadastrar e abrir portão manda o corpo para a API na ligação', async () => {
+        await store.ligarFacial(12, 'Facial principal');
+        sip.ultima!.atender();
+        store.iniciarCadastro();
+        const corpo = {
+          nome: 'Érica', cpf: null, tipo: 'visita' as const, id_apartamento: 10, consentimento_rosto: false, abrir: true,
+          assistido: { nome: false, cpf: false }, foto_nova: false, confirmou_mesma_pessoa: false,
+        };
+        await store.cadastrar(corpo as never);
+        expect(api.cadastrar).toHaveBeenCalledWith(82, corpo);
+      });
+    });
+
     it('interfone:chamada de portaria_facial (a ligação de outro console) não toca aqui', () => {
       rt.emitir('interfone:chamada', { ...CHAMADA_FACIAL, id: 90, tipo: 'portaria_facial' });
       expect(store.tocando()).toEqual([]);

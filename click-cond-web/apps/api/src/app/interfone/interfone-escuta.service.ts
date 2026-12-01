@@ -71,12 +71,19 @@ interface ChamadaEscuta {
   atendida_por_tipo?: string | null;
   atendida_por_id?: number | null;
   ia_iniciada_em?: Date | null;
+  /** portaria_facial: o porteiro que ligou do console. */
+  id_porteiro_origem?: number | null;
   condominio?: { central_contratada?: number | null; ia_portao_ativa?: number | null } | null;
 }
 
-/** Facial atendido pelo porteiro — sem olhar o estado. */
+/**
+ * Facial atendido pelo porteiro — sem olhar o estado. Inclui a ligação do console para o facial (portaria_facial,
+ * 01/12), em que quem "atendeu" é o porteiro que ligou (e só ele: o da origem).
+ */
 function doPorteiro(c: ChamadaEscuta): boolean {
-  return c.atendida_por_tipo === 'portaria' && ['facial_unidade', 'facial_portaria'].includes(c.tipo);
+  if (c.atendida_por_tipo !== 'portaria') return false;
+  if (c.tipo === 'portaria_facial') return c.id_porteiro_origem != null && c.id_porteiro_origem === c.atendida_por_id;
+  return ['facial_unidade', 'facial_portaria'].includes(c.tipo);
 }
 
 /**
