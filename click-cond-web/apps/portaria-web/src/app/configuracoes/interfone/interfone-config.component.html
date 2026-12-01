@@ -129,10 +129,51 @@
                   [value]="edFacial()[f.id]?.dtmf ?? ''" (input)="editarFacial(f.id, 'dtmf', $any($event.target).value)" />
               </span>
             </label>
-            <button type="button" class="ps-btn disabled:opacity-40" [disabled]="salvandoFacial() !== null" (click)="salvarFacial(f)">
+            <button type="button" class="ps-btn disabled:opacity-40" [attr.data-salvar-facial]="f.id" [disabled]="salvandoFacial() !== null" (click)="salvarFacial(f)">
               {{ salvandoFacial() === f.id ? 'Salvando…' : 'Salvar' }}
             </button>
           </div>
+
+          @if (edFacial()[f.id]?.habilitado) {
+            <!-- Toca para: condomínio com duas portarias liga cada facial ao login do porteiro daquela portaria. -->
+            <fieldset class="space-y-2" [attr.data-toca-para]="f.id">
+              <legend class="ps-label mb-1.5 block">Toca para (console da portaria)</legend>
+              <div class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                <label class="flex cursor-pointer items-center gap-2">
+                  <input type="radio" class="h-4 w-4" style="accent-color: var(--brand)" [attr.name]="'facial-toca-para-' + f.id" value="todos"
+                    [checked]="edFacial()[f.id]?.modoPorteiros !== 'escolhidos'" (change)="definirModoPorteiros(f.id, 'todos')" />
+                  Todos os porteiros
+                </label>
+                <label class="flex items-center gap-2" [class.cursor-pointer]="podeEscolherPorteiros()" [class.opacity-50]="!podeEscolherPorteiros()">
+                  <input type="radio" class="h-4 w-4" style="accent-color: var(--brand)" [attr.name]="'facial-toca-para-' + f.id" value="escolhidos"
+                    [checked]="edFacial()[f.id]?.modoPorteiros === 'escolhidos'" [disabled]="!podeEscolherPorteiros()"
+                    (change)="definirModoPorteiros(f.id, 'escolhidos')" />
+                  Porteiros escolhidos
+                </label>
+              </div>
+              @if (erroPorteiros()) {
+                <p class="ps-cap flex items-start gap-2"><span class="ps-dot ps-dot-danger mt-1.5 shrink-0"></span>Não foi possível carregar os logins de portaria. Recarregue a página para escolher.</p>
+              } @else if (porteiros()?.length === 0) {
+                <p class="ps-cap">Nenhum login de portaria ativo neste condomínio. Crie ou ative em Equipe da portaria para escolher.</p>
+              }
+              @if (edFacial()[f.id]?.modoPorteiros === 'escolhidos' && podeEscolherPorteiros()) {
+                <div class="flex flex-wrap gap-x-5 gap-y-2 text-sm">
+                  @for (p of porteiros() ?? []; track p.id) {
+                    <label class="flex cursor-pointer items-center gap-2 min-w-0">
+                      <input type="checkbox" class="h-4 w-4" style="accent-color: var(--brand)" [attr.data-porteiro-facial]="f.id + '-' + p.id"
+                        [checked]="edFacial()[f.id]?.porteiros?.includes(p.id)" (change)="marcarPorteiro(f.id, p.id, $any($event.target).checked)" />
+                      <span class="truncate">{{ p.nome }}</span>
+                      <span class="ps-cap truncate">{{ p.login }}</span>
+                    </label>
+                  }
+                </div>
+              }
+              <p class="ps-cap">
+                Com porteiros escolhidos, a chamada deste facial toca só no console deles e os outros porteiros não veem nem atendem.
+                Se nenhum deles estiver com o console aberto, a chamada toca para todos os porteiros online, para o visitante não ficar sem atendimento.
+              </p>
+            </fieldset>
+          }
 
           @if (f.habilitado) {
             <div class="border border-[var(--line-100)] bg-[var(--bg-100)] p-3 space-y-2">

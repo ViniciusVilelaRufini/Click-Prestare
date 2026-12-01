@@ -147,6 +147,18 @@ export interface FacialInterfone {
   registrado_em: string | null;
   /** Intelbras: dá para mandar o Agente Local gravar conta SIP e lista telefônica no aparelho. */
   config_automatica?: boolean;
+  /**
+   * Toca para: ids dos logins de portaria que recebem as chamadas deste facial no console; null/ausente = todos.
+   * A API já tira quem foi excluído ou desativado.
+   */
+  porteiros?: number[] | null;
+}
+
+/** Login de portaria ativo do condomínio (`GET /interfone/porteiros`), para o "Toca para" de cada facial. */
+export interface PorteiroInterfone {
+  id: number;
+  nome: string;
+  login: string;
 }
 
 /**
@@ -169,6 +181,8 @@ export interface FacialInterfoneEdicao {
   habilitado: boolean;
   blocos: string[] | null;
   dtmf: string | null;
+  /** null = todos os porteiros; lista = só esses logins (salvaguarda: nenhum online → todos). */
+  porteiros?: number[] | null;
 }
 
 /**
@@ -330,6 +344,11 @@ export class InterfoneApi {
 
   faciais(): Observable<FacialInterfone[]> {
     return this.http.get<FacialInterfone[]>(`${this.base}/faciais`);
+  }
+
+  /** Logins de portaria ativos do condomínio (para escolher para quem cada facial toca). */
+  porteiros(): Observable<PorteiroInterfone[]> {
+    return this.http.get<PorteiroInterfone[]>(`${this.base}/porteiros`);
   }
 
   salvarFacial(id: number, dto: FacialInterfoneEdicao): Observable<FacialInterfone> {
