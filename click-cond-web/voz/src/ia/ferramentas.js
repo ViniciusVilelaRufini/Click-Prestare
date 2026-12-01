@@ -61,7 +61,7 @@ const tipoDocumento = () => ({
 export const FERRAMENTAS = Object.freeze([
   {
     name: 'identificar_unidade',
-    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"), ou, se a pessoa não sabe a unidade, pelo nome do morador (nome_morador). Pela unidade: devolve o rótulo, ou os blocos possíveis quando o número existe em mais de um. Pelo nome: encontrada verdadeiro com um rótulo que não revela a unidade (avisar_morador e chamar_morador vão para ela), ou encontrada falso com uma orientacao para pedir o bloco e o apartamento; pelo nome vem sempre diga, a frase que você fala primeiro, achando ou não. Não diz se há morador. Mande texto ou nome_morador (pelo menos um).',
+    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"), ou, se a pessoa não sabe a unidade, pelo nome do morador (nome_morador). Pela unidade: devolve o rótulo, ou os blocos possíveis quando o número existe em mais de um. Pelo nome: encontrada verdadeiro com um rótulo que não revela a unidade (avisar_morador e chamar_morador vão para ela), ou encontrada falso com uma orientacao: pedir o nome completo do morador e chamar de novo (enquanto restar consulta) ou pedir o bloco e o apartamento; pelo nome vem sempre diga, a frase que você fala primeiro, achando ou não. Não diz se há morador. Mande texto ou nome_morador (pelo menos um).',
     inputSchema: objeto(
       {
         texto: texto('O que a pessoa disse sobre a unidade.'),

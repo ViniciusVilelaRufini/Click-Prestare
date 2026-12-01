@@ -24,7 +24,7 @@ import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.
 import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
 import { textoAvisoIa } from './logica-api/aviso-ia.js';
-import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
+import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 export const SUFIXO_ESPERADO = '(esperado hoje)';
@@ -295,7 +295,10 @@ export function criarApiFalsa({
       if (estado.consultas_pelo_nome >= LIMITES_NOME_MORADOR.chamada) return neutra;
       estado.consultas_pelo_nome += 1;
       const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades());
-      if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) return neutra;
+      if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) {
+        // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
+        return estado.consultas_pelo_nome < LIMITES_NOME_MORADOR.chamada ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO } : neutra;
+      }
       estado.unidade_pelo_nome = true;
       return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
     }),

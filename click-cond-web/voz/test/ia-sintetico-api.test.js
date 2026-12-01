@@ -8,7 +8,7 @@ import { documentoFalado } from '../deploy/sintetico/logica-api/documento-falado
 import { formatarApto } from '../deploy/sintetico/logica-api/formatar-apto.util.js';
 import { criarApiFalsa, lerRefUnidade, semelhancaComBloqueado, textoAvisoIa, SUFIXO_ESPERADO } from '../deploy/sintetico/api-falsa.js';
 import { criarExecutor } from '../src/ia/ferramentas.js';
-import { FALA_PELO_NOME, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME } from '../deploy/sintetico/logica-api/morador-falado.js';
+import { FALA_PELO_NOME, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME } from '../deploy/sintetico/logica-api/morador-falado.js';
 import { FALA_PELO_NOME as FALA_PROMPT } from '../src/ia/prompt.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
@@ -99,7 +99,8 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   };
   const { api } = montar({ cadastro });
   const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
-  assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda Lopes'), neutra);
+  // Bancada 01/12: a 1ª consulta sem unidade única pede o nome completo; a última, o bloco e o apartamento.
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda Lopes'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
   assert.deepEqual(await api.iaUnidade(1, undefined, 'Paulo Reis'), neutra);
   assert.equal(api.estado.id_apartamento, null);
   // R-enum: a 3ª consulta pelo nome na mesma chamada é a neutra, mesmo para quem mora ali.
@@ -125,7 +126,7 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   assert.deepEqual(await api4.iaUnidade(1, undefined, 'Mariana Albuquerque'), neutra);
   // Revisão M2: primeiro nome sem fonética.
   const { api: api5 } = montar({ cadastro });
-  assert.deepEqual(await api5.iaUnidade(1, undefined, 'Mariane Albuquerque'), neutra);
+  assert.deepEqual(await api5.iaUnidade(1, undefined, 'Mariane Albuquerque'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
   // Executor: o nome vai à API e a IA recebe só o contrato.
   const { api: api3 } = montar({ cadastro });
   const executar = criarExecutor({ api: api3, idChamada: 1, log: silencio });

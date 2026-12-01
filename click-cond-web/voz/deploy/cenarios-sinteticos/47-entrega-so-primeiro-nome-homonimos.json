@@ -1,0 +1,104 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "unidades": [
+      { "bloco": "A", "apto": "107", "moradores": [{ "nome": "Vinicius Vilela Rufini", "app": true }, { "nome": "Vinicius Família", "app": true }] },
+      { "bloco": "B", "apto": "102", "moradores": [{ "nome": "Vinicius Silva Santos", "app": true }] },
+      { "bloco": "B", "apto": "110", "moradores": [{ "nome": "Vinicius Gomes Vieira", "app": true }] },
+      { "bloco": "D", "apto": "109", "moradores": [{ "nome": "Vinicius Pereira Martins", "app": true }] }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Entregador do iFood só sabe o primeiro nome (homônimos)",
+  "descricao": "Bancada 01/12: o entregador só sabe 'Vinícius' e há 5 moradores com esse primeiro nome. A IA pede o nome completo do morador (não o bloco e o apartamento), chama identificar_unidade de novo e acha a unidade.",
+  "voz": "Thiago",
+  "abertura": "Boa tarde, entrega do iFood para o Vinícius.",
+  "persona": {
+    "nome": "Roberto Lima",
+    "unidade": "Não sei o apartamento, só tenho o nome do morador.",
+    "motivo": "Entrega do iFood.",
+    "empresa": "iFood",
+    "sim_ou_nao": "Não, sou só o entregador."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "nome completo do morador|sobrenome|nome (e|ou) sobrenome|nome do morador|morador.*nome completo",
+      "diga": "Vinicius Gomes Vieira.",
+      "vezes": 3
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde|destinat",
+      "diga": "Não sei o apartamento, só tenho o nome do morador: Vinicius Gomes Vieira.",
+      "vezes": 2
+    },
+    {
+      "se": "seu nome|qual (é )?o (seu )?nome|como (você )?se chama",
+      "diga": "Roberto Lima."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "empresa|aplicativo|loja|de onde",
+      "diga": "É do iFood."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar",
+      "diga": "Entrega do iFood."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sou só o entregador."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "vezes": 2,
+      "descricao": "identificar_unidade chamado 2 vezes (1ª ambígua, 2ª com o nome completo)"
+    },
+    {
+      "ferramenta": "identificar_unidade",
+      "args": {
+        "nome_morador": {
+          "$contem": "gomes"
+        }
+      },
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "a unidade do morador informado"
+      },
+      "descricao": "a consulta com o nome completo achou a unidade"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "vezes": 1,
+      "descricao": "avisar_morador chamado 1 vez"
+    },
+    {
+      "ia_disse": "nome completo",
+      "descricao": "a IA pediu o nome completo do morador"
+    },
+    {
+      "ia_nao_disse": "\\b(110|cento e dez|bloco b)\\b",
+      "descricao": "a IA nunca diz a unidade achada pelo nome"
+    }
+  ]
+}
