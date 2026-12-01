@@ -149,7 +149,7 @@ export function mascaraCpf(valor: string): string {
               }
             </div>
             @if (!enc.nomeBate && enc.nome && nome().trim()) {
-              <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-nome"><span class="ps-dot ps-dot-danger"></span>Com este nome o rosto não vai para o cadastro encontrado. Use o nome do cadastro.</p>
+              <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-nome"><span class="ps-dot ps-dot-danger"></span>Este CPF é de outra pessoa do cadastro: com este nome o cadastro pede confirmação. Use o nome do cadastro ou confira o CPF.</p>
             }
             @if (enc.bloqueado) {
               <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-bloqueado"><span class="ps-dot ps-dot-danger"></span>Atenção: esta pessoa está bloqueada no condomínio. Fale com o síndico antes de liberar.</p>
@@ -238,6 +238,20 @@ export function mascaraCpf(valor: string): string {
         @if (erroLocal() ?? cad.mensagem?.texto; as e) {
           <p class="text-sm text-[var(--ink-muted)] flex items-center gap-2" role="alert" data-teste="mensagem-cadastro"><span class="ps-dot ps-dot-danger"></span>{{ e }}</p>
         }
+        @if (cpfDeOutra(); as c) {
+          <div class="flex flex-col gap-1.5 border border-[var(--line-200)] px-3 py-2" data-teste="cpf-de-outra-pessoa">
+            <p class="ps-cap">Só confirme se conferiu o documento: o visitante entra como a pessoa do cadastro{{ c.dica ? ' (' + c.dica + ')' : '' }}, não com o nome digitado.</p>
+            <div class="flex">
+              <button
+                type="button"
+                class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs disabled:opacity-40"
+                data-teste="confirmar-cpf-outra-pessoa"
+                [disabled]="store.cadastrando() || (c.abrir && !podeAbrirAqui())"
+                (click)="confirmarCpfDeOutraPessoa()"
+              >É a mesma pessoa — {{ c.abrir ? 'cadastrar e abrir' : 'cadastrar' }}</button>
+            </div>
+          </div>
+        }
         @if (cad.fim !== null) {
           <p class="ps-cap" data-teste="prazo">A chamada terminou. Dá para cadastrar até 5 min depois do fim, sem abrir o portão.</p>
         }
@@ -290,6 +304,11 @@ export class CadastroChamadaComponent {
   /** "Conferi: é a mesma pessoa" (revisão I1): só com foto no cadastro E foto tirada neste formulário. */
   readonly confirmouMesma = signal(false);
   readonly pedeConfirmacao = computed(() => !!this.encontrado()?.foto_url && !!this.previa());
+  /**
+   * Produção 01/12 (chamada 185): a API recusou porque o CPF é de outra Pessoa, com outro nome (`dica` = nome dela
+   * mascarado). "É a mesma pessoa" reenvia o mesmo nome/CPF/abrir com a confirmação; mexer no nome ou no CPF some.
+   */
+  readonly cpfDeOutra = signal<{ dica: string; abrir: boolean } | null>(null);
 
   /** O porteiro digitou no campo: a sugestão nunca mais o sobrescreve. */
   private editadoNome = false;
@@ -342,6 +361,7 @@ export class CadastroChamadaComponent {
     this.store.marcarCadastroMexido();
     this.marcaNome.set(false);
     this.erroLocal.set(null);
+    this.cpfDeOutra.set(null);
     this.procurarCadastro();
   }
 
@@ -353,6 +373,7 @@ export class CadastroChamadaComponent {
     this.store.marcarCadastroMexido();
     this.marcaCpf.set(false);
     this.erroLocal.set(null);
+    this.cpfDeOutra.set(null);
     this.procurarCadastro();
   }
 
@@ -362,6 +383,7 @@ export class CadastroChamadaComponent {
     if (!enc?.nome) return;
     this.nome.set(enc.nome);
     this.marcaNome.set(false);
+    this.cpfDeOutra.set(null);
     this.editadoNome = true;
     this.store.marcarCadastroMexido();
     this.nomeDoCadastroNoCampo(enc);
@@ -474,12 +496,19 @@ export class CadastroChamadaComponent {
     }
   }
 
-  async enviar(abrir: boolean): Promise<void> {
+  /** "É a mesma pessoa" depois da recusa `cpf_de_outra_pessoa`: o mesmo envio, com a confirmação explícita. */
+  confirmarCpfDeOutraPessoa(): Promise<void> {
+    const c = this.cpfDeOutra();
+    return c ? this.enviar(c.abrir, true) : Promise.resolve();
+  }
+
+  async enviar(abrir: boolean, confirmouCpf = false): Promise<void> {
     const cad = this.store.cadastro();
     if (!cad || cad.concluido || this.store.cadastrando()) return;
     const tipo = this.tipo();
     if (abrir ? !this.podeAbrirAqui() : tipo === 'entrega') return;
     this.erroLocal.set(null);
+    this.cpfDeOutra.set(null);
 
     const nome = this.nome().trim();
     if (nome.length < 2) return this.erroLocal.set('Informe o nome do visitante.');
@@ -493,7 +522,7 @@ export class CadastroChamadaComponent {
     }
 
     const sug = cad.sugestao;
-    await this.store.cadastrar({
+    const r = await this.store.cadastrar({
       nome,
       cpf: cpf || null,
       tipo,
@@ -503,8 +532,12 @@ export class CadastroChamadaComponent {
       assistido: { nome: !!sug.nome && nome === sug.nome, cpf: !!cpf && cpf === sug.cpf },
       // Revisão I2: só a foto tirada neste formulário pode entrar no cadastro encontrado.
       foto_nova: tipo !== 'entrega' && !!this.previa(),
-      confirmou_mesma_pessoa: tipo !== 'entrega' && this.pedeConfirmacao() && this.confirmouMesma(),
+      // Produção 01/12 (chamada 185): também o "É a mesma pessoa" do CPF de outra Pessoa (só por clique).
+      confirmou_mesma_pessoa: tipo !== 'entrega' && (confirmouCpf || (this.pedeConfirmacao() && this.confirmouMesma())),
     });
+    if (r && !r.ok && r.motivo === 'cpf_de_outra_pessoa' && this.store.cadastro()?.chamada.id === cad.chamada.id) {
+      this.cpfDeOutra.set({ dica: typeof r.dica_nome === 'string' ? r.dica_nome : '', abrir });
+    }
   }
 
   /** Cadastro novo (outra chamada) zera o formulário; sugestão nova só entra nos campos que o porteiro não editou. */
@@ -548,6 +581,7 @@ export class CadastroChamadaComponent {
     this.pedidoBusca++;
     this.encontrado.set(null);
     this.confirmouMesma.set(false);
+    this.cpfDeOutra.set(null);
     this.consultado = '';
     this.pedidoCpf++;
     if (this.timerCpf) clearTimeout(this.timerCpf);

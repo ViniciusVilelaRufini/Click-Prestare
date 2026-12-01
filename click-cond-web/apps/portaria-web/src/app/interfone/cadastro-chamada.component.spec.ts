@@ -497,7 +497,7 @@ describe('CadastroChamadaComponent', () => {
       await esperar(450);
       await estavel();
       expect(api.pessoaPeloCpf).toHaveBeenLastCalledWith(41, '52998224725', 'Nisio');
-      expect(q('aviso-nome')!.textContent).toContain('Com este nome o rosto não vai para o cadastro encontrado. Use o nome do cadastro.');
+      expect(q('aviso-nome')!.textContent).toContain('Este CPF é de outra pessoa do cadastro: com este nome o cadastro pede confirmação. Use o nome do cadastro ou confira o CPF.');
       await digitar('campo-nome', 'Vinicius Rufini');
       // O cadastro continua na tela enquanto confere de novo.
       expect(q('cadastro-encontrado')).not.toBeNull();
@@ -513,6 +513,47 @@ describe('CadastroChamadaComponent', () => {
       q<HTMLButtonElement>('usar-nome-cadastro')!.click();
       await estavel();
       expect(q('aviso-nome')).toBeNull();
+    });
+
+    /**
+     * Produção 01/12 (chamada 185): o porteiro digitou um nome novo com o CPF de outra Pessoa e o cadastro
+     * reaproveitou a visita dela em silêncio. Agora a API recusa (cpf_de_outra_pessoa) e só segue com o
+     * "é a mesma pessoa" explícito.
+     */
+    it('produção 01/12 (chamada 185): CPF de outra pessoa — mostra a recusa com a dica e "É a mesma pessoa", que reenvia com a confirmação e o mesmo abrir', async () => {
+      const { q, digitar, botao, estavel, el } = await render();
+      api.pessoaPeloCpf.mockReturnValue(of({ ...ACHADA, nome_bate: false }));
+      api.cadastrar.mockReturnValueOnce(of({ ok: false, motivo: 'cpf_de_outra_pessoa', dica_nome: 'V******* V. R.' }) as never);
+      await digitar('campo-nome', 'João Junior');
+      await digitar('campo-cpf', '529.982.247-25');
+      expect(q('confirmar-cpf-outra-pessoa')).toBeNull();
+      botao('Cadastrar e abrir portão')!.click();
+      await estavel();
+      expect(api.cadastrar.mock.calls[0][1]).toMatchObject({ nome: 'João Junior', abrir: true, confirmou_mesma_pessoa: false });
+      expect(q('mensagem-cadastro')!.textContent).toContain('Este CPF já está no cadastro de outra pessoa (V******* V. R.)');
+      expect(el.textContent).not.toContain('529');
+      const confirmar = q<HTMLButtonElement>('confirmar-cpf-outra-pessoa')!;
+      expect(confirmar.textContent).toContain('É a mesma pessoa');
+
+      api.cadastrar.mockReturnValueOnce(of({ ok: true, id_visita: 9, pin: null, aberto: true }) as never);
+      confirmar.click();
+      await estavel();
+      expect(api.cadastrar).toHaveBeenCalledTimes(2);
+      expect(api.cadastrar.mock.calls[1][1]).toMatchObject({ nome: 'João Junior', cpf: '52998224725', abrir: true, confirmou_mesma_pessoa: true });
+    });
+
+    it('produção 01/12 (chamada 185): mexer no nome ou no CPF depois da recusa tira o "É a mesma pessoa" (nunca confirma outro par)', async () => {
+      const { q, digitar, botao, estavel } = await render();
+      for (const campo of ['campo-nome', 'campo-cpf'] as const) {
+        api.cadastrar.mockReturnValueOnce(of({ ok: false, motivo: 'cpf_de_outra_pessoa', dica_nome: 'V******* V. R.' }) as never);
+        await digitar('campo-nome', 'João Junior');
+        await digitar('campo-cpf', '529.982.247-25');
+        botao('Cadastrar')!.click();
+        await estavel();
+        expect(q('confirmar-cpf-outra-pessoa')).not.toBeNull();
+        await digitar(campo, campo === 'campo-nome' ? 'João Junior Silva' : '111.444.777-35');
+        expect(q('confirmar-cpf-outra-pessoa')).toBeNull();
+      }
     });
 
     it('revisão I1/I2: a confirmação só aparece com foto do cadastro E foto tirada aqui; o corpo leva foto_nova e a confirmação', async () => {

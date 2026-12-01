@@ -239,7 +239,10 @@ export interface CorpoCadastro {
   assistido: { nome: boolean; cpf: boolean };
   /** A foto foi tirada neste formulário (só ela pode entrar no cadastro encontrado). */
   foto_nova: boolean;
-  /** "Conferi: é a mesma pessoa da foto do cadastro" (para trocar a foto existente). */
+  /**
+   * "Conferi: é a mesma pessoa da foto do cadastro" (para trocar a foto existente) ou, depois da recusa
+   * `cpf_de_outra_pessoa`, o "É a mesma pessoa" do CPF digitado (produção 01/12, chamada 185).
+   */
   confirmou_mesma_pessoa: boolean;
 }
 
@@ -249,7 +252,12 @@ export type RespostaCadastro =
   | {
       ok: false;
       motivo: 'pessoa_bloqueada' | 'chamada_nao_atendida' | 'atendida_por_outro' | 'chamada_expirada' | 'sem_portao' | 'unidade_obrigatoria';
-    };
+    }
+  /**
+   * Produção 01/12 (chamada 185): o CPF é de outra Pessoa do condomínio, com outro nome. `dica_nome` é o nome dela
+   * mascarado ("V******* V. R."); reenviar com `confirmou_mesma_pessoa: true` usa essa Pessoa.
+   */
+  | { ok: false; motivo: 'cpf_de_outra_pessoa'; dica_nome: string };
 
 export interface RespostaFoto {
   ok: boolean;

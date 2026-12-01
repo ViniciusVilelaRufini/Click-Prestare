@@ -1125,6 +1125,18 @@ describe('InterfoneStore', () => {
       expect(msg()?.texto).toBe('Visitante cadastrado, mas o portão não abriu: Não foi possível abrir o portão.');
     });
 
+    it('produção 01/12 (chamada 185): cpf_de_outra_pessoa → erro com a dica mascarada do nome (nunca o CPF) e o formulário fica aberto', async () => {
+      await atenderFacial();
+      api.cadastrar.mockReturnValueOnce(of({ ok: false, motivo: 'cpf_de_outra_pessoa', dica_nome: 'V******* V. R.' }) as never);
+      const r = await store.cadastrar(CORPO);
+      expect(r).toEqual({ ok: false, motivo: 'cpf_de_outra_pessoa', dica_nome: 'V******* V. R.' });
+      expect(msg()).toEqual({
+        tipo: 'erro',
+        texto: 'Este CPF já está no cadastro de outra pessoa (V******* V. R.). Confira o CPF e o nome. Se for mesmo essa pessoa, confirme abaixo.',
+      });
+      expect(store.cadastro()?.concluido).toBe(false);
+    });
+
     it('pessoa_bloqueada → erro "Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico." no formulário, que fica aberto', async () => {
       await atenderFacial();
       // Aviso do painel de antes (abriu o portão): o erro do cadastro aparece do mesmo jeito, no formulário.

@@ -119,6 +119,7 @@ const FALHA_CADASTRO = 'Não foi possível cadastrar o visitante. Tente de novo.
 /** Motivos do cadastro (`{ ok: false, motivo }` e erros HTTP com `motivo`) em texto para o porteiro. Nunca com o CPF. */
 const MOTIVOS_CADASTRO: Record<string, string> = {
   pessoa_bloqueada: 'Esta pessoa pode estar bloqueada no condomínio. Fale com o síndico.',
+  cpf_de_outra_pessoa: 'Este CPF já está no cadastro de outra pessoa. Confira o CPF e o nome.',
   chamada_nao_atendida: 'A chamada não está mais em conversa: use "Cadastrar" (sem abrir o portão).',
   atendida_por_outro: 'Outra pessoa atendeu esta chamada.',
   chamada_expirada: 'O prazo para cadastrar esta chamada terminou (5 min depois do fim).',
@@ -150,6 +151,15 @@ const MOTIVOS_FOTO: Record<string, string> = {
   chamada_nao_atendida: 'A chamada não está mais em conversa.',
   atendida_por_outro: 'Outra pessoa atendeu esta chamada.',
 };
+
+/**
+ * Produção 01/12 (chamada 185): o CPF digitado é de outra Pessoa, com outro nome. A dica é o nome do cadastro
+ * mascarado pela API (nunca o CPF); o formulário oferece "É a mesma pessoa".
+ */
+function textoCpfDeOutraPessoa(dica: unknown): string {
+  const d = typeof dica === 'string' ? dica.trim() : '';
+  return `Este CPF já está no cadastro de outra pessoa${d ? ` (${d})` : ''}. Confira o CPF e o nome. Se for mesmo essa pessoa, confirme abaixo.`;
+}
 
 function textoDe(tabela: Record<string, string>, motivo: unknown, padrao: string): string {
   return typeof motivo === 'string' && Object.hasOwn(tabela, motivo) ? tabela[motivo] : padrao;
@@ -539,7 +549,7 @@ export class InterfoneStore {
       return null;
     }
     if (!r.ok) {
-      falha(textoDe(MOTIVOS_CADASTRO, r.motivo, FALHA_CADASTRO));
+      falha(r.motivo === 'cpf_de_outra_pessoa' ? textoCpfDeOutraPessoa(r.dica_nome) : textoDe(MOTIVOS_CADASTRO, r.motivo, FALHA_CADASTRO));
       return r;
     }
     const entrega = corpo.tipo === 'entrega';
