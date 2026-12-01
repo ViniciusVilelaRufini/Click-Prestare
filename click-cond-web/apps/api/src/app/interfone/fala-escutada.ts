@@ -217,6 +217,19 @@ const EMPRESAS_ENTREGA: ReadonlyArray<readonly [RegExp, string]> = [
   [/\bjadlog\b/, 'Jadlog'],
   [/\btotal express\b/, 'Total Express'],
 ];
+/**
+ * A empresa de entrega conhecida citada no texto ("João iFood" → iFood, "Rappi" → Rappi), sem exigir a
+ * palavra de entrega; null sem nenhuma. Usado pelo Delivery (empresa digitada pelo porteiro e
+ * estabelecimento do aviso do morador).
+ */
+export function empresaDeEntregaNoTexto(texto: unknown): string | null {
+  if (typeof texto !== 'string') return null;
+  const t = textoSimples(texto);
+  if (!t) return null;
+  for (const [re, empresa] of EMPRESAS_ENTREGA) if (re.test(t)) return empresa;
+  return null;
+}
+
 /** Palavras de entrega ("vim entregar um documento" NÃO é entrega: é visita com motivo). */
 const PALAVRAS_ENTREGA = /\b(?:entregas?|entregador(?:a|es)?|encomendas?|pacotes?|pedidos?|delivery|motoboy)\b/;
 

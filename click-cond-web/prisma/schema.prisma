@@ -1263,12 +1263,17 @@ model DeliveryAtendimentos {
   /// até o primeiro morador responder (ele vira o dono).
   id_morador_user    Int?
   id_entregador      Int?
-  /// 'portaria' (aviso do morador ou registro da portaria) ou 'autoatendimento'
-  /// (entregador leu o QR do portão).
+  /// 'portaria' (aviso do morador ou registro da portaria), 'autoatendimento'
+  /// (entregador leu o QR do portão) ou 'interfone' (entrega liberada numa chamada
+  /// do interfone, sem aviso antes; o aviso reaproveitado mantém a origem dele).
   origem             String                @default("portaria") @db.VarChar(20)
   /// Pedido de portão ativo (DeliveryPedidosPortao.id). Sem relação nem FK de
   /// propósito: evita a referência circular entre as duas tabelas.
   id_pedido_portao   Int?
+  /// Interfone_Chamadas.id da chamada em que a entrega foi liberada (portaria virtual, morador na
+  /// chamada ou porteiro no cadastro rápido). Único: a mesma chamada nunca vira dois atendimentos.
+  /// Sem relação nem FK de propósito (a retenção apaga a chamada; o atendimento fica).
+  id_chamada_interfone Int?              @unique(map: "un_delivery_atendimento_chamada")
   estabelecimento    String?               @db.VarChar(255)
   previsao_em        DateTime?             @db.DateTime(0)
   observacao_morador String?               @db.Text

@@ -1194,6 +1194,8 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       pessoaPeloCpf: jest.fn(async (): Promise<any> => ({ nome: 'Vinicius Vilela Rufini', foto: 'https://arquivos.exemplo/visitantes/v.jpg', bloqueado: false, nomeBate: true })),
     };
     const fotos = { fotoDoRosto: jest.fn(async (): Promise<any> => ({ ok: true })) };
+    // Bancada 01/12: a entrega liberada vai para o Delivery (DeliveryService tem spec própria).
+    const delivery = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criado: true })) };
     const acoes = new InterfoneAcoesService(
       m.prisma,
       m.nucleo,
@@ -1204,9 +1206,12 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       m.storage as any,
       cadastro as any,
       fotos as any,
+      undefined,
+      undefined,
+      delivery as any,
     );
     acoes.agora = () => AGORA;
-    return { ...m, acoes, cadastro, fotos };
+    return { ...m, acoes, cadastro, fotos, delivery };
   }
 
   /** facial_unidade que foi para a portaria e o porteiro (uid 3) atendeu. */
@@ -1479,6 +1484,39 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       aberto: null,
     });
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+  });
+
+  it('bancada 01/12: entrega aberta pelo porteiro vai para o Delivery (unidade da chamada, o porteiro que liberou); sem abrir, não', async () => {
+    const m = montarCadastro();
+    const id = await atendidaPeloPorteiro(m);
+    await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega', abrir: false });
+    await m.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega' });
+    await m.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledTimes(1);
+    expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith({
+      idChamada: id,
+      idCondominio: 1,
+      idApartamento: 100,
+      empresa: null,
+      nomeEntregador: 'João iFood',
+      canal: 'chamada_portaria',
+      liberadoPor: { tipo: 'portaria', nome: 'Carlos' },
+    });
+  });
+
+  it('bancada 01/12: entrega cujo portão não abriu não vai para o Delivery; visita nunca vai', async () => {
+    const m = montarCadastro();
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    const id = await atendidaPeloPorteiro(m);
+    await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega' })).resolves.toMatchObject({ aberto: false });
+    const v = montarCadastro();
+    await v.acoes.cadastrarNaChamada(await atendidaPeloPorteiro(v), CARLOS, CORPO);
+    await m.nucleo.ociosos();
+    await v.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    expect(v.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
   });
 
   it('portão não abriu (agente fora): cadastro fica, aberto false e motivo_abrir', async () => {

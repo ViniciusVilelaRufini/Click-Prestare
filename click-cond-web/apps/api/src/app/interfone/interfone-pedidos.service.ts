@@ -505,6 +505,18 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
           unidade: p.apartamento ? rotuloAptoBloco(p.apartamento.apto, p.apartamento.bloco) : undefined,
         });
         if (!r.ok) this.logger.warn(`Interfone: pedido ${p.id} autorizado, portão não abriu (${r.motivo ?? 'sem motivo'}).`);
+        // Bancada 01/12: a entrega liberada (iFood...) aparece na tela Delivery — nunca em Encomendas.
+        else if (p.tipo === 'entrega') {
+          this.acoes.registrarEntregaNoDelivery({
+            idChamada: p.id_chamada,
+            idCondominio: p.id_condominio,
+            idApartamento: p.id_apartamento,
+            empresa: p.empresa ?? null,
+            nomeEntregador: p.nome_falado ?? null,
+            canal: p.origem === 'ia' ? 'portaria_virtual' : 'central',
+            liberadoPor: { tipo: 'morador', idUser, nome },
+          });
+        }
       } catch (e: any) {
         // A autorização fica gravada; o operador vê "autorizado" sem portão aberto e pode abrir.
         this.logger.warn(`Interfone: pedido ${p.id} autorizado, abrir falhou: ${e?.message ?? e}`);

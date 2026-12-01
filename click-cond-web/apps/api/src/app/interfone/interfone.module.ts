@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { FacialModule } from '../facial/facial.module';
 import { VisitasModule } from '../visitas/visitas.module';
 import { ChatIaModule } from '../chat-ia/chat-ia.module';
+import { DeliveryModule } from '../delivery/delivery.module';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfoneAppController } from './interfone-app.controller';
 import { InterfoneConfigService } from './interfone-config.service';
@@ -28,8 +29,10 @@ import { VozControleClient } from './voz-controle.client';
 // (InterfoneCadastroService → VisitasService.criarVisita; o rosto pelo FacialService.syncPessoa).
 // ChatIaModule: a portaria virtual responde dúvidas pelos documentos (ChatIaService.responderPortaria).
 // Mail é global (alerta ao síndico por e-mail, InterfoneIaAlertaService).
+// DeliveryModule: a entrega liberada na chamada vai para a tela Delivery (DeliveryService,
+// bancada 01/12). O DeliveryModule não importa este módulo: sem ciclo.
 @Module({
-  imports: [FacialModule, VisitasModule, ChatIaModule],
+  imports: [FacialModule, VisitasModule, ChatIaModule, DeliveryModule],
   controllers: [
     InterfoneInternoController,
     InterfoneIaInternoController,

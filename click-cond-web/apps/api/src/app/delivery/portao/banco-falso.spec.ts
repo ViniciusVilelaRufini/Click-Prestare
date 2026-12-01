@@ -35,6 +35,15 @@ const RELACOES: Record<string, Record<string, Rel>> = {
   deliveryEntregadores: {
     veiculos: { modelo: 'deliveryVeiculos', local: 'id', remoto: 'id_entregador', muitos: true },
   },
+  interfone_Chamadas: {
+    facial: { modelo: 'facial_Devices', local: 'id_facial', remoto: 'id', muitos: false },
+  },
+};
+
+/** Colunas únicas (valores não nulos), como os índices UNIQUE do MySQL. */
+const UNICOS: Record<string, readonly string[]> = {
+  deliveryPedidosPortao: ['token_hash'],
+  deliveryAtendimentos: ['id_chamada_interfone'],
 };
 
 const PADROES: Record<string, (agora: Date) => Row> = {
@@ -50,6 +59,7 @@ const PADROES: Record<string, (agora: Date) => Row> = {
     modo_entrega: 'UNIDADE',
     origem: 'portaria',
     id_pedido_portao: null,
+    id_chamada_interfone: null,
     chegou_em: null,
     autorizado_em: null,
     concluido_em: null,
@@ -205,6 +215,16 @@ export function criarBancoFalso(inicial: Record<string, Row[]> = {}, relogio: ()
       if (args.take !== undefined) rows = rows.slice(0, args.take);
       return rows;
     };
+    /** P2002 quando o valor novo de uma coluna única já está em outra linha (fora das `proprias`). */
+    const conferirUnicos = (data: Row, proprias: Row[]) => {
+      for (const u of UNICOS[modelo] ?? []) {
+        const v = data?.[u];
+        if (v === undefined || v === null) continue;
+        if (proprias.length > 1 || tabela(modelo).some((r) => !proprias.includes(r) && r[u] === v)) {
+          throw Object.assign(new Error(`Unique constraint ${u}`), { code: 'P2002' });
+        }
+      }
+    };
     return {
       findMany: jest.fn(async (args: any = {}) => achar(args).map((r) => projetar(modelo, r, args))),
       findFirst: jest.fn(async (args: any = {}) => {
@@ -218,12 +238,7 @@ export function criarBancoFalso(inicial: Record<string, Row[]> = {}, relogio: ()
       count: jest.fn(async (args: any = {}) => achar(args).length),
       create: jest.fn(async (args: any) => {
         const agora = relogio();
-        const unicos = modelo === 'deliveryPedidosPortao' ? ['token_hash'] : [];
-        for (const u of unicos) {
-          if (tabela(modelo).some((r) => r[u] === args.data[u])) {
-            throw Object.assign(new Error(`Unique constraint ${u}`), { code: 'P2002' });
-          }
-        }
+        conferirUnicos(args.data, []);
         const row: Row = { ...(PADROES[modelo]?.(agora) ?? {}), ...args.data, id: (seq[modelo] = (seq[modelo] ?? 0) + 1) };
         tabela(modelo).push(row);
         return projetar(modelo, row, args);
@@ -236,6 +251,7 @@ export function criarBancoFalso(inicial: Record<string, Row[]> = {}, relogio: ()
       }),
       updateMany: jest.fn(async (args: any) => {
         const rows = achar({ where: args.where });
+        conferirUnicos(args.data, rows);
         for (const r of rows) Object.assign(r, args.data, 'updated_at' in r ? { updated_at: relogio() } : {});
         return { count: rows.length };
       }),
@@ -306,6 +322,7 @@ export function criarBancoFalso(inicial: Record<string, Row[]> = {}, relogio: ()
     'users',
     'facial_Devices',
     'condominios',
+    'interfone_Chamadas',
   ]) {
     prisma[modelo] = delegado(modelo);
   }

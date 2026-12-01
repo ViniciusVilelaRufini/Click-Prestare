@@ -28,6 +28,7 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
+import { DeliveryService, type EntregaDoInterfone } from '../delivery/delivery.service';
 import { iaAtende } from './ia-portao';
 import { porteiroPodeVer } from './porteiros-facial';
 import { nomeProprio, nomesBatem } from './nome-falado';
@@ -472,7 +473,22 @@ export class InterfoneAcoesService {
     @Optional() private readonly fotos?: InterfoneFotoService,
     @Optional() private readonly escuta?: InterfoneEscutaService,
     @Optional() private readonly versoes?: InterfoneVersaoAtendeuService,
+    /** Bancada 01/12: a entrega liberada na chamada aparece na tela Delivery. */
+    @Optional() private readonly delivery?: DeliveryService,
   ) {}
+
+  /**
+   * Bancada 01/12 (Boa Vista): entrega (iFood...) liberada na chamada — pedido autorizado pelo morador
+   * (portaria virtual/central), o morador na chamada ou o porteiro no cadastro rápido — vira (ou
+   * atualiza) um atendimento do Delivery (DeliveryService.registrarEntregaDoInterfone: idempotente pela
+   * chamada, nunca Encomendas). Só depois do portão aberto, em segundo plano: não atrasa nem desfaz a
+   * abertura.
+   */
+  registrarEntregaNoDelivery(d: EntregaDoInterfone): void {
+    const delivery = this.delivery;
+    if (!delivery) return;
+    this.nucleo.emSegundoPlano(`entrega da chamada ${d.idChamada} no Delivery`, () => delivery.registrarEntregaDoInterfone(d));
+  }
 
   // ─────────────────────────────────────────── atender / recusar / abrir
 
@@ -714,6 +730,18 @@ export class InterfoneAcoesService {
         contextoAberturaDaPortaria(c.id, { tipoPessoa: 'entregador', idPessoa: null, nome: corpo.nome }),
         unidade,
       );
+      if (ab.ok) {
+        // A empresa sai do nome digitado ("João iFood") no Delivery.
+        this.registrarEntregaNoDelivery({
+          idChamada: c.id,
+          idCondominio: c.id_condominio,
+          idApartamento,
+          empresa: null,
+          nomeEntregador: corpo.nome,
+          canal: 'chamada_portaria',
+          liberadoPor: { tipo: 'portaria', nome: quem.nome },
+        });
+      }
       return ab.ok
         ? { ok: true, id_visita: null, pin: null, aberto: true }
         : { ok: true, id_visita: null, pin: null, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
@@ -789,7 +817,7 @@ export class InterfoneAcoesService {
       const ouvido = (await this.escuta?.escutaDoMorador(c.id, quem.uid)) ?? null;
       // Melhorias 30/11: o motivo que o app mostrou (sem o campo, o ouvido; null, nenhum), sem CPF.
       const motivo = corpo.motivo === undefined ? (ouvido?.motivo ?? null) : limparMotivo(corpo.motivo);
-      if (entrega) return await this.abrirEntregaDoMorador(c, quem, ouvido?.empresa ?? null, motivo);
+      if (entrega) return await this.abrirEntregaDoMorador(c, quem, ouvido?.empresa ?? null, motivo, nome || ouvido?.nome || null);
       const cadastro = this.cadastro;
       if (!cadastro) return falha('cadastro_indisponivel');
       // Revisões M3/M6: o CPF ouvido só entra se ainda existe e é o que o app mostrou ao morador.
@@ -874,12 +902,15 @@ export class InterfoneAcoesService {
    * "Deslize para abrir para a entrega" (melhorias 30/11): ninguém é cadastrado; abre pelo `abrir`
    * (mesma janela e limites) com o evento "Entrega · <empresa>" (ou "Entrega · entregador"), tipo
    * `entregador` e a marca do morador. Motivo e empresa vão para a auditoria. Desliga a escuta.
+   * Aberto: a entrega vai para a tela Delivery (bancada 01/12).
    */
   private async abrirEntregaDoMorador(
     c: ChamadaCarregada,
     quem: QuemMorador,
     empresa: string | null,
     motivo: string | null,
+    /** O nome do entregador (o que o app mandou ou o ouvido pela IA); só vai para o Delivery. */
+    nomeEntregador: string | null = null,
   ): Promise<RespostaCadastroMorador> {
     const ctx: ContextoAbertura = {
       origem: 'interfone',
@@ -894,6 +925,17 @@ export class InterfoneAcoesService {
       detalhes: { tipo: 'entrega', empresa },
     });
     this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
+    if (ab.ok && c.id_apartamento) {
+      this.registrarEntregaNoDelivery({
+        idChamada: c.id,
+        idCondominio: c.id_condominio,
+        idApartamento: c.id_apartamento,
+        empresa,
+        nomeEntregador,
+        canal: 'chamada_morador',
+        liberadoPor: { tipo: 'morador', idUser: quem.uid, nome: quem.nome || c.atendida_por_nome || 'Morador' },
+      });
+    }
     return ab.ok ? { ok: true, aberto: true } : { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
   }
 

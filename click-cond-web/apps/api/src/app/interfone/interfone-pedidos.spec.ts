@@ -89,7 +89,22 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
   const nucleo = new InterfoneService(banco.prisma, push as any, voz as any, realtime as any);
   nucleo.agora = () => relogio.t;
   nucleo.dormir = async () => undefined;
-  const acoes = new InterfoneAcoesService(banco.prisma, nucleo, push as any, voz as any, facial as any, auditoria as any, storage as any);
+  // Bancada 01/12: a entrega liberada vai para o Delivery (DeliveryService tem spec própria).
+  const delivery = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criado: true })) };
+  const acoes = new InterfoneAcoesService(
+    banco.prisma,
+    nucleo,
+    push as any,
+    voz as any,
+    facial as any,
+    auditoria as any,
+    storage as any,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    delivery as any,
+  );
   acoes.agora = () => relogio.t;
   // O cadastro da visita (Pessoas + Visitas) tem spec própria; aqui só conta quando é pedido.
   const cadastro = {
@@ -112,7 +127,7 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
   pedidos.agora = () => relogio.t;
   const esperar = () => nucleo.ociosos();
   comoDateTime0(banco.prisma);
-  return { ...banco, push, voz, realtime, facial, storage, auditoria, cadastro, nucleo, acoes, pedidos, relogio, esperar };
+  return { ...banco, push, voz, realtime, facial, storage, auditoria, cadastro, delivery, nucleo, acoes, pedidos, relogio, esperar };
 }
 
 /**
@@ -990,5 +1005,61 @@ describe('pedido do portão — datas com milissegundo (DATETIME(0))', () => {
       expect(r.respondido_em).toBe(new Date(AGORA + 30_000).toISOString());
       await expect(m.pedidos.paraApp(p.id, 7)).resolves.toMatchObject({ portao_aberto: true });
     }
+  });
+});
+
+describe('pedido do portão — entrega liberada vai para o Delivery (bancada 01/12)', () => {
+  const IFOOD = { origem: 'ia', tipo: 'entrega', nome: 'João Garcia', empresa: 'iFood', motivo: 'iFood' };
+
+  it('portaria virtual: entrega do iFood autorizada e portão aberto → um atendimento no Delivery, com o morador que autorizou', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const p = await m.pedidos.criar(entrada(idChamada, IFOOD));
+    await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ portao_aberto: true });
+    await m.esperar();
+    expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledTimes(1);
+    expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith({
+      idChamada,
+      idCondominio: 1,
+      idApartamento: 100,
+      empresa: 'iFood',
+      nomeEntregador: 'João Garcia',
+      canal: 'portaria_virtual',
+      liberadoPor: { tipo: 'morador', idUser: 7, nome: 'Ana Morador' },
+    });
+  });
+
+  it('pedido da central: canal central; facial_portaria: a unidade do pedido e o morador dela', async () => {
+    const m = montar();
+    const idChamada = await chamada(m, { tipo: 'facial_portaria', apto: null });
+    const p = await m.pedidos.criar(entrada(idChamada, { idApartamento: 200, nome: 'Rodrigo', empresa: null }));
+    await m.pedidos.responder(p.id, 9, 'autorizar');
+    await m.esperar();
+    expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith(
+      expect.objectContaining({ idChamada, idApartamento: 200, empresa: null, nomeEntregador: 'Rodrigo', canal: 'central', liberadoPor: { tipo: 'morador', idUser: 9, nome: 'Carla Vizinha' } }),
+    );
+  });
+
+  it('não vai para o Delivery: visita/serviço, negado, ou portão que não abriu', async () => {
+    const m = montar();
+    const v = await m.pedidos.criar(entrada(await chamada(m), { tipo: 'visita', nome: 'Carlos' }));
+    await m.pedidos.responder(v.id, 7, 'autorizar');
+    const s = await m.pedidos.criar(entrada(await chamada(m), { tipo: 'servico', nome: 'Paulo' }));
+    await m.pedidos.responder(s.id, 7, 'autorizar');
+    const n = await m.pedidos.criar(entrada(await chamada(m), IFOOD));
+    await m.pedidos.responder(n.id, 7, 'negar');
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    const f = await m.pedidos.criar(entrada(await chamada(m), IFOOD));
+    await expect(m.pedidos.responder(f.id, 7, 'autorizar')).resolves.toMatchObject({ portao_aberto: false });
+    await m.esperar();
+    expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+  });
+
+  it('o Delivery fora do ar não atrapalha a resposta ao morador nem a abertura', async () => {
+    const m = montar();
+    m.delivery.registrarEntregaDoInterfone.mockRejectedValueOnce(new Error('banco fora'));
+    const p = await m.pedidos.criar(entrada(await chamada(m), IFOOD));
+    await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: true });
+    await m.esperar();
   });
 });
