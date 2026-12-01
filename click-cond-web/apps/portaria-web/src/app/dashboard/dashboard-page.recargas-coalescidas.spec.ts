@@ -19,13 +19,14 @@ registerLocaleData(ɵfindLocaleData('en'), 'pt');
 describe('DashboardPageComponent — recargas coalescidas', () => {
   let dash: Subject<any>[];
   let pessoas: Subject<any[]>[];
-  let api: { get: jest.Mock };
+  let api: { get: jest.Mock; dispositivos: jest.Mock };
   let visitantes: { listarPessoas: jest.Mock };
 
   function montar(): DashboardPageComponent {
     dash = [];
     pessoas = [];
-    api = { get: jest.fn(() => { const s = new Subject<any>(); dash.push(s); return s; }) };
+    // O cartão "Dispositivos" (01/12) tem GET próprio, fora da coalescência do dashboard.
+    api = { get: jest.fn(() => { const s = new Subject<any>(); dash.push(s); return s; }), dispositivos: jest.fn(() => new Subject<any>()) };
     visitantes = { listarPessoas: jest.fn(() => { const s = new Subject<any[]>(); pessoas.push(s); return s; }) };
     TestBed.configureTestingModule({
       imports: [DashboardPageComponent],

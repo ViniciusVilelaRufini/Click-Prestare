@@ -55,6 +55,7 @@ import { subirAnexosOcorrencia } from '../ocorrencias/anexos-ocorrencia.util';
 import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { normalizarTipoVinculo } from '../common/tipo-vinculo.util';
+import { fotoDoEvento } from '../dashboard/evento-facial.util';
 import { fotosDaEntradaPeloInterfone, metodoDaCategoriaInterfone, rotuloMetodoInterfone, type MetodoInterfone } from '../common/entrada-interfone.util';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { promoverAparelhoMaisRecente } from '../notifications/aparelho-principal.util';
@@ -2090,12 +2091,14 @@ export class MobileAuthService {
         metodo_label: rotuloDoMetodoNoFeed(e.tipo_dispositivo),
         confianca: e.confianca,
         categoria,
+        // 01/12: o snapshot da chamada sem rosto não cobre a foto do cadastro (fotoDoEvento).
         foto:
-          (e as any).foto_evento ??
-          (idMoradorDoEvento(e) != null
-            ? fotoMorador.get(idMoradorDoEvento(e) as number)
-            : fotoPorId.get(idVisitanteDoEvento(e as any) as number)) ??
-          null,
+          fotoDoEvento(
+            (e as any).foto_evento,
+            idMoradorDoEvento(e) != null
+              ? fotoMorador.get(idMoradorDoEvento(e) as number)
+              : fotoPorId.get(idVisitanteDoEvento(e as any) as number),
+          ) ?? null,
         condominio: condNome,
         timestamp: e.timestamp,
       }));
@@ -2402,12 +2405,14 @@ export class MobileAuthService {
       metodo_label: rotuloDoMetodoNoFeed(e.tipo_dispositivo),
       confianca: e.confianca,
       categoria,
+      // 01/12: o snapshot da chamada sem rosto não cobre a foto do cadastro (fotoDoEvento).
       foto:
-        (e as any).foto_evento ??
-        (categoria === 'voce'
-          ? fotoMorador.get((idMoradorDoEvento(e as any) ?? e.id_pessoa) as number)
-          : fotoPorId.get(idVisitanteDoEvento(e as any) as number)) ??
-        null,
+        fotoDoEvento(
+          (e as any).foto_evento,
+          categoria === 'voce'
+            ? fotoMorador.get((idMoradorDoEvento(e as any) ?? e.id_pessoa) as number)
+            : fotoPorId.get(idVisitanteDoEvento(e as any) as number),
+        ) ?? null,
       condominio: condMap.get(e.id_condominio) || '',
       timestamp: e.timestamp,
     }));

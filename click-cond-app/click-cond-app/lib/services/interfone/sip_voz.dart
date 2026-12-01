@@ -61,6 +61,13 @@ class SipVoz {
             },
       ];
 
+  /// Só os TURN por TCP do contrato, no formato do sip_ua (vazio se não houver).
+  @visibleForTesting
+  static List<Map<String, String>> iceSoTurnTcp(List<ServidorIce> ice) => [
+        for (final m in iceDoSipUa(ice))
+          if ((m['urls'] ?? '').startsWith('turn:') && (m['urls'] ?? '').contains('transport=tcp')) m,
+      ];
+
   /// Opções da chamada: microfone sim, câmera não, e oferta pedindo para
   /// receber o vídeo do facial.
   ///
@@ -75,19 +82,84 @@ class SipVoz {
   /// codecs. `setCodecPreferences` ficou de fora: o transceiver de vídeo só
   /// de recebimento nasce dentro do `createOffer` (OfferToReceiveVideo), sem
   /// ponto para preferir codecs antes da oferta.
+  ///
+  /// [videoSendrecv] (ligação do morador para o facial, `unidade_facial`): o
+  /// vídeo vai em sendrecv. O transceiver de vídeo nasce recvonly dentro do
+  /// `createOffer` (depois do áudio do microfone, então a ordem já é áudio,
+  /// vídeo); o modificador o passa para sendrecv e refaz a oferta com a
+  /// [conexao] — o mesmo que o console faz dentro do createOffer. Sem a
+  /// conexão (ou se falhar), a direção é trocada no SDP ([videoSendrecvNoSdp]).
   @visibleForTesting
-  static Map<String, dynamic> opcoesDaChamada() => <String, dynamic>{
-        'mediaConstraints': <String, dynamic>{'audio': true, 'video': false},
-        'rtcOfferConstraints': <String, dynamic>{
-          'mandatory': <String, dynamic>{
-            'OfferToReceiveAudio': true,
-            'OfferToReceiveVideo': true,
-          },
-          'optional': <dynamic>[],
-          // Tipo exato: o sip_ua atribui a uma lista tipada (List<dynamic> quebra).
-          'offerModifiers': <Future<RTCSessionDescription> Function(RTCSessionDescription)>[_ofertaParaCentral],
-        },
-      };
+  static Map<String, dynamic> opcoesDaChamada({
+    bool videoSendrecv = false,
+    RTCPeerConnection? Function()? conexao,
+  }) {
+    final mandatory = <String, dynamic>{
+      'OfferToReceiveAudio': true,
+      'OfferToReceiveVideo': true,
+    };
+    Future<RTCSessionDescription> modificar(RTCSessionDescription d) async {
+      var oferta = d;
+      if (videoSendrecv) {
+        oferta = await _comVideoSendrecv(oferta, conexao?.call(), mandatory);
+      }
+      return _ofertaParaCentral(oferta);
+    }
+
+    return <String, dynamic>{
+      'mediaConstraints': <String, dynamic>{'audio': true, 'video': false},
+      'rtcOfferConstraints': <String, dynamic>{
+        'mandatory': mandatory,
+        'optional': <dynamic>[],
+        // Tipo exato: o sip_ua atribui a uma lista tipada (List<dynamic> quebra).
+        'offerModifiers': <Future<RTCSessionDescription> Function(RTCSessionDescription)>[
+          videoSendrecv ? modificar : _ofertaParaCentral,
+        ],
+      },
+    };
+  }
+
+  static Future<RTCSessionDescription> _comVideoSendrecv(
+    RTCSessionDescription d,
+    RTCPeerConnection? pc,
+    Map<String, dynamic> mandatory,
+  ) async {
+    // Bancada 30/11: o VTO Dahua só manda vídeo se a perna do app for sendrecv DE VERDADE (a ponte do
+    // Asterisk espelha a topologia do app no facial). Trocar só o texto não serve (o libwebrtc recusa a
+    // resposta: "Incompatible send direction"). Passa o transceiver para sendrecv e refaz a oferta; se o
+    // aparelho não tiver codificador H.264 (ex.: emulador), a oferta refeita perde o H.264 — então volta
+    // para recvonly e a chamada segue só com áudio em vez de cair.
+    if (pc == null) return d;
+    final videos = <RTCRtpTransceiver>[];
+    try {
+      for (final t in await pc.getTransceivers()) {
+        if (t.receiver.track?.kind == 'video') videos.add(t);
+      }
+      if (videos.isEmpty) return d;
+      for (final t in videos) {
+        await t.setDirection(TransceiverDirection.SendRecv);
+      }
+      final refeita = await pc.createOffer(<String, dynamic>{'mandatory': mandatory, 'optional': <dynamic>[]});
+      if (_videoTemH264(refeita.sdp ?? '')) return refeita;
+      logDebug('[Interfone] sem codificador H.264: portão só com áudio');
+      for (final t in videos) {
+        await t.setDirection(TransceiverDirection.RecvOnly);
+      }
+      return await pc.createOffer(<String, dynamic>{'mandatory': mandatory, 'optional': <dynamic>[]});
+    } catch (e) {
+      logDebug('[Interfone] vídeo sendrecv: ${e.runtimeType}');
+      return d;
+    }
+  }
+
+  /// A seção m=video da oferta (porta ≠ 0) oferece H.264?
+  static bool _videoTemH264(String sdp) {
+    final i = sdp.indexOf('m=video ');
+    if (i < 0 || sdp.startsWith('m=video 0 ', i)) return false;
+    final fim = sdp.indexOf('m=', i + 2);
+    final secao = fim < 0 ? sdp.substring(i) : sdp.substring(i, fim);
+    return secao.toUpperCase().contains('H264/90000');
+  }
 
   static Future<RTCSessionDescription> _ofertaParaCentral(RTCSessionDescription d) async =>
       RTCSessionDescription(filtrarSdpParaCentral(d.sdp ?? ''), d.type);
@@ -144,8 +216,20 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
       ..sessionTimers = false
       // Espera os candidatos do TURN antes do INVITE (o padrão de 500 ms
       // perde o relay em rede móvel).
-      ..iceGatheringTimeout = 2000
-      ..iceServers = SipVoz.iceDoSipUa(_dados.ice);
+      ..iceGatheringTimeout = 2000;
+    // Só o relay por TCP quando o contrato traz TURN em TCP (bancada 01/12): o vídeo do
+    // facial chega em pacotes de ~1470 bytes que a central repassa sem reempacotar; viram
+    // fragmentos IP que a rede móvel só IPv6 (464XLAT) não entrega, e no iPhone o vídeo
+    // ficava preto com o áudio normal. No TCP não há fragmento. Sem TURN em TCP no
+    // contrato, segue com todos os candidatos, como antes.
+    final turnTcp = SipVoz.iceSoTurnTcp(_dados.ice);
+    if (turnTcp.isNotEmpty) {
+      settings
+        ..iceServers = turnTcp
+        ..iceTransportPolicy = IceTransportPolicy.RELAY;
+    } else {
+      settings.iceServers = SipVoz.iceDoSipUa(_dados.ice);
+    }
     _helper.addSipUaHelperListener(this);
     try {
       await _helper.start(settings);
@@ -163,7 +247,11 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
       voiceOnly: false,
       mediaStream: _local,
       headers: ['X-Prestare-Token: ${_dados.token}'],
-      customOptions: SipVoz.opcoesDaChamada(),
+      customOptions: SipVoz.opcoesDaChamada(
+        videoSendrecv: _dados.videoSendrecv,
+        // O Call chega no CALL_INITIATION, antes de o sip_ua montar a oferta.
+        conexao: () => _call?.peerConnection,
+      ),
     );
     if (!ok) encerrar();
   }
@@ -254,6 +342,22 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
   @override
   Future<void> altoFalante(bool ligado) async {
     try {
+      // iPhone (bancada 01/12): no modo voiceChat o alto-falante fica baixo (o iOS atenua para a
+      // chamada de voz). No alto-falante usa o modo videoChat, que é o de chamada com vídeo e sai mais alto;
+      // no fone volta ao voiceChat. No Android não faz nada (WebRTC.platformIsIOS).
+      await Helper.setAppleAudioConfiguration(AppleAudioConfiguration(
+        appleAudioCategory: AppleAudioCategory.playAndRecord,
+        appleAudioCategoryOptions: <AppleAudioCategoryOption>{
+          AppleAudioCategoryOption.allowBluetooth,
+          AppleAudioCategoryOption.allowBluetoothA2DP,
+          if (ligado) AppleAudioCategoryOption.defaultToSpeaker,
+        },
+        appleAudioMode: ligado ? AppleAudioMode.videoChat : AppleAudioMode.voiceChat,
+      ));
+    } catch (e) {
+      logDebug('[Interfone] áudio do iPhone: ${e.runtimeType}');
+    }
+    try {
       await Helper.setSpeakerphoneOn(ligado);
     } catch (e) {
       logDebug('[Interfone] alto-falante: ${e.runtimeType}');
@@ -269,6 +373,17 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
   @override
   void onNewNotify(Notify ntf) {}
 
+  /// Renegociação vinda da central (re-INVITE): o sip_ua 1.1.0 NÃO responde
+  /// sozinho — espera o `accept`. Sem ele a resposta fica em "100 Trying" e o
+  /// vídeo do facial nunca chega (bancada 30/11, iPhone: só áudio). Aceita
+  /// sempre, como um telefone SIP comum.
   @override
-  void onNewReinvite(ReInvite event) {}
+  void onNewReinvite(ReInvite event) {
+    final aceitar = event.accept;
+    if (aceitar == null) return;
+    unawaited(aceitar(<String, dynamic>{}).catchError((Object e) {
+      logDebug('[Interfone] re-INVITE: ${e.runtimeType}');
+      return false;
+    }));
+  }
 }

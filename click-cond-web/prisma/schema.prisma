@@ -1201,6 +1201,11 @@ model Encomendas {
   notificado_em       DateTime?   @db.DateTime(0)
   codigo_rastreio     String?     @db.VarChar(255)
   codigo_validacao    String?     @db.VarChar(50)
+  /// Interfone_Chamadas.id da chamada em que o pacote foi liberado (portaria virtual, morador na chamada
+  /// ou porteiro no cadastro rápido). Único: a mesma chamada nunca vira duas encomendas. Sem FK.
+  id_chamada_interfone Int?       @unique(map: "un_enc_chamada_interfone")
+  /// Observação do registro ("Entregue na unidade — liberado pelo interfone: Portão social. Autorizado por …").
+  observacao          String?     @db.VarChar(255)
   id_condominio       Int
   recebido_por_user   Int?
   entregue_por_user   Int?
@@ -1263,12 +1268,17 @@ model DeliveryAtendimentos {
   /// até o primeiro morador responder (ele vira o dono).
   id_morador_user    Int?
   id_entregador      Int?
-  /// 'portaria' (aviso do morador ou registro da portaria) ou 'autoatendimento'
-  /// (entregador leu o QR do portão).
+  /// 'portaria' (aviso do morador ou registro da portaria), 'autoatendimento'
+  /// (entregador leu o QR do portão) ou 'interfone' (entrega liberada numa chamada
+  /// do interfone, sem aviso antes; o aviso reaproveitado mantém a origem dele).
   origem             String                @default("portaria") @db.VarChar(20)
   /// Pedido de portão ativo (DeliveryPedidosPortao.id). Sem relação nem FK de
   /// propósito: evita a referência circular entre as duas tabelas.
   id_pedido_portao   Int?
+  /// Interfone_Chamadas.id da chamada em que a entrega foi liberada (portaria virtual, morador na
+  /// chamada ou porteiro no cadastro rápido). Único: a mesma chamada nunca vira dois atendimentos.
+  /// Sem relação nem FK de propósito (a retenção apaga a chamada; o atendimento fica).
+  id_chamada_interfone Int?              @unique(map: "un_delivery_atendimento_chamada")
   estabelecimento    String?               @db.VarChar(255)
   previsao_em        DateTime?             @db.DateTime(0)
   observacao_morador String?               @db.Text
@@ -1654,6 +1664,10 @@ model Facial_Devices {
   interfone_registrado    Int       @default(0) @db.TinyInt
   /// Quando o registro passou a 1 pela última vez.
   interfone_registrado_em DateTime? @db.DateTime(0)
+  /// Porteiros que recebem as chamadas deste facial no console (JSON array de
+  /// Funcionarios_Portaria.id). null = todos os porteiros do condomínio (padrão).
+  /// Porteiro excluído/desativado é ignorado na hora da chamada.
+  interfone_porteiros     String?   @db.Text
   created_at         DateTime              @default(now()) @db.DateTime(0)
   updated_at         DateTime              @default(now()) @updatedAt @db.DateTime(0)
   condominio         Condominios           @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_facdev_cond")
@@ -2449,6 +2463,12 @@ model Interfone_Chamadas {
   ia_classificacao      String?         @db.VarChar(10)
   /// JSON do RelatorioIa.metricas (modelo, duração, latências, uso, custo).
   ia_metricas           String?         @db.Text
+  /// Porteiros que podem ver/atender a chamada no console (JSON array de Funcionarios_Portaria.id),
+  /// copiado do facial (interfone_porteiros) quando a chamada vai para a portaria. null = todos.
+  porteiros_ids         String?         @db.Text
+  /// 1 = o facial tinha porteiros escolhidos, nenhum estava com o console aberto e a chamada
+  /// tocou para todos os porteiros online (salvaguarda).
+  porteiros_salvaguarda Int             @default(0) @db.TinyInt
   created_at            DateTime        @default(now()) @db.DateTime(0)
   pedidos               Interfone_Pedidos[]
   condominio            Condominios     @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_ifc_cond")

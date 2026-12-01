@@ -103,9 +103,11 @@ export class InterfonePortariaController {
     return this.acoes.pararEscuta(id, this.porteiro(user));
   }
 
+  /** Sem a chamada em andamento direcionada a outro porteiro (facial com porteiros escolhidos). */
   @Get('hoje')
   hoje(@ReqUser() user: JwtPayload) {
-    return this.acoes.hoje(this.porteiro(user).idCondominio);
+    const quem = this.porteiro(user);
+    return this.acoes.hoje(quem.idCondominio, quem.uid);
   }
 
   /** Chamadas de um dia anterior (`?data=AAAA-MM-DD`, até 30 dias atrás). */

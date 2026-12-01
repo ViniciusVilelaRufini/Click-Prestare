@@ -201,6 +201,21 @@ systemctl daemon-reload
 systemctl enable asterisk coturn nginx prestare-voz >/dev/null 2>&1
 systemctl enable --now prestare-rota-mtu.timer >/dev/null 2>&1 || log "AVISO: timer do MTU não ativou"
 /usr/local/sbin/prestare-rota-mtu || log "AVISO: rota com MTU 1400 não aplicada"
+# A placa também no systemd-networkd (vale a partir do próximo boot, sem recarregar a
+# rede agora): sem isso o DHCP da AWS (MTU 9001) devolve a placa a 9001 e o vídeo
+# para celular no 4G volta a sair preto até o timer corrigir (bancada 01/12).
+DEV_MTU=$(ip route show default | sed -nE '1s/.* dev ([^ ]+).*//p')
+if [ -n "$DEV_MTU" ] && [ -f "/run/systemd/network/10-netplan-$DEV_MTU.network" ]; then
+  install -d -m 755 "/etc/systemd/network/10-netplan-$DEV_MTU.network.d"
+  printf '[Link]
+MTUBytes=1400
+
+[DHCPv4]
+UseMTU=no
+' > "/etc/systemd/network/10-netplan-$DEV_MTU.network.d/prestare-mtu.conf"
+else
+  log "AVISO: rede da placa sem arquivo do netplan; MTU fica só pelo timer"
+fi
 
 # 9. Reinícios (Asterisk só quando a configuração mudou: derruba chamadas) ----
 # O stop/restart do prestare-voz DRENA (SIGTERM: recusa chamadas novas e espera as em curso até

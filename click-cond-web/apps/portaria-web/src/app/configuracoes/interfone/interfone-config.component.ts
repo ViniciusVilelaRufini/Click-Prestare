@@ -8,6 +8,7 @@ import {
   FaixaAgendaPortaria,
   InterfoneApi,
   MonitorInterfone,
+  PorteiroInterfone,
   RamalUnidade,
   ResultadoConfigFacial,
 } from '../../interfone/interfone.api';
@@ -59,10 +60,15 @@ export function agendaPorDia(agenda: FaixaAgendaPortaria[] | null | undefined): 
   })).filter((g) => g.faixas.length > 0);
 }
 
+/** Toca para: todos os porteiros (padrão) ou só os logins escolhidos (condomínio com duas portarias). */
+export type ModoPorteiros = 'todos' | 'escolhidos';
+
 interface EdicaoFacial {
   habilitado: boolean;
   blocos: string;
   dtmf: string;
+  modoPorteiros: ModoPorteiros;
+  porteiros: number[];
 }
 
 const MSG_PROBLEMA: Record<Exclude<ProblemaRamal, null>, string> = {
@@ -111,6 +117,11 @@ export class InterfoneConfigComponent implements OnInit {
   /** "Configurar automaticamente" (Intelbras): qual facial está rodando e o último resultado de cada um. */
   readonly configurando = signal<number | null>(null);
   readonly resultadoConfig = signal<Record<number, { ok: boolean; texto: string }>>({});
+  /** Logins de portaria ativos (o "Toca para"); null = ainda carregando; erro = não carregou. */
+  readonly porteiros = signal<PorteiroInterfone[] | null>(null);
+  readonly erroPorteiros = signal(false);
+  /** "Porteiros escolhidos" só com a lista carregada e ao menos um login ativo. */
+  readonly podeEscolherPorteiros = computed(() => !this.erroPorteiros() && (this.porteiros()?.length ?? 0) > 0);
 
   // ===== Ramais =====
   readonly ramais = signal<RamalUnidade[]>([]);
@@ -158,6 +169,14 @@ export class InterfoneConfigComponent implements OnInit {
       this.ramais.set(Array.isArray(ramais) ? ramais : []);
       this.monitores.set(Array.isArray(monitores) ? monitores : []);
       this.carregado.set(true);
+    });
+    // À parte do forkJoin: sem a lista de logins o resto da tela carrega (o facial só não deixa escolher).
+    this.api.porteiros().subscribe({
+      next: (lista) => this.porteiros.set(Array.isArray(lista) ? lista : []),
+      error: () => {
+        this.porteiros.set([]);
+        this.erroPorteiros.set(true);
+      },
     });
   }
 
@@ -219,11 +238,31 @@ export class InterfoneConfigComponent implements OnInit {
   }
 
   private edicaoDe(f: FacialInterfone): EdicaoFacial {
-    return { habilitado: !!f.habilitado, blocos: (f.blocos ?? []).join(', '), dtmf: f.dtmf ?? '' };
+    const porteiros = Array.isArray(f.porteiros) ? f.porteiros.filter((id) => Number.isInteger(id)) : [];
+    return {
+      habilitado: !!f.habilitado,
+      blocos: (f.blocos ?? []).join(', '),
+      dtmf: f.dtmf ?? '',
+      modoPorteiros: porteiros.length ? 'escolhidos' : 'todos',
+      porteiros,
+    };
   }
 
-  editarFacial(id: number, campo: keyof EdicaoFacial, valor: string | boolean): void {
+  editarFacial(id: number, campo: 'habilitado' | 'blocos' | 'dtmf', valor: string | boolean): void {
     this.edFacial.update((ed) => ({ ...ed, [id]: { ...ed[id], [campo]: valor } }));
+  }
+
+  /** Toca para: "Todos os porteiros" ou "Porteiros escolhidos" (a escolha anterior fica guardada na tela). */
+  definirModoPorteiros(id: number, modo: ModoPorteiros): void {
+    this.edFacial.update((ed) => ({ ...ed, [id]: { ...ed[id], modoPorteiros: modo } }));
+  }
+
+  marcarPorteiro(idFacial: number, idPorteiro: number, marcado: boolean): void {
+    this.edFacial.update((ed) => {
+      const atual = ed[idFacial]?.porteiros ?? [];
+      const porteiros = marcado ? [...new Set([...atual, idPorteiro])] : atual.filter((id) => id !== idPorteiro);
+      return { ...ed, [idFacial]: { ...ed[idFacial], porteiros } };
+    });
   }
 
   salvarFacial(f: FacialInterfone): void {
@@ -235,11 +274,21 @@ export class InterfoneConfigComponent implements OnInit {
       this.toast.error('Comando DTMF: só números, * e # (até 10).');
       return;
     }
+    // Só os logins que a lista ainda mostra (excluído/desativado sai sozinho). Lista fora (carregando ou com
+    // erro): manda a escolha como veio da API, que confere de novo.
+    const lista = this.porteiros();
+    const ativos = new Set((lista ?? []).map((p) => p.id));
+    const escolhidos = lista && !this.erroPorteiros() ? ed.porteiros.filter((id) => ativos.has(id)) : ed.porteiros;
+    if (ed.modoPorteiros === 'escolhidos' && escolhidos.length === 0) {
+      this.toast.error('Marque ao menos um porteiro ou escolha "Todos os porteiros".');
+      return;
+    }
+    const porteiros = ed.modoPorteiros === 'escolhidos' ? escolhidos : null;
     this.salvandoFacial.set(f.id);
-    this.api.salvarFacial(f.id, { habilitado: ed.habilitado, blocos: blocos.length ? blocos : null, dtmf: dtmf || null }).subscribe({
+    this.api.salvarFacial(f.id, { habilitado: ed.habilitado, blocos: blocos.length ? blocos : null, dtmf: dtmf || null, porteiros }).subscribe({
       next: (novo) => {
         this.salvandoFacial.set(null);
-        this.trocarFacial(novo ?? { ...f, habilitado: ed.habilitado, blocos: blocos.length ? blocos : null, dtmf: dtmf || null });
+        this.trocarFacial(novo ?? { ...f, habilitado: ed.habilitado, blocos: blocos.length ? blocos : null, dtmf: dtmf || null, porteiros });
         this.toast.success(`${f.nome}: salvo.`);
       },
       error: (e: HttpErrorResponse) => {

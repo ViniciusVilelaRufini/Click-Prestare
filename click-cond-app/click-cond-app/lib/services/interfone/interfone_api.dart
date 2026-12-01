@@ -35,13 +35,22 @@ class DadosEntrada {
   final String sipUri;
   final List<ServidorIce> ice;
 
+  /// A oferta WebRTC sai com o vídeo em sendrecv (não recvonly), na ordem
+  /// áudio, vídeo. Só na ligação do morador para o facial (`unidade_facial`):
+  /// o VTO Dahua só manda vídeo assim (bancada de 30/11).
+  final bool videoSendrecv;
+
   const DadosEntrada({
     required this.id,
     required this.token,
     required this.wss,
     required this.sipUri,
     required this.ice,
+    this.videoSendrecv = false,
   });
+
+  DadosEntrada comVideoSendrecv() =>
+      DadosEntrada(id: id, token: token, wss: wss, sipUri: sipUri, ice: ice, videoSendrecv: true);
 
   factory DadosEntrada.fromJson(Map<String, dynamic> j) => DadosEntrada(
         id: _int(j['id']) ?? 0,
@@ -337,6 +346,36 @@ class ItemHistoricoInterfone {
   final String? fotoUrl;
   final bool portaAberta;
 
+  // Campos de 30/11 (todos opcionais: API antiga não manda).
+
+  /// Nome do visitante quando identificado; senão o rótulo do tipo.
+  final String? titulo;
+
+  /// `facial`, `portaria_virtual`, `portaria`, `voce_portaria`,
+  /// `voce_portao` ou `entrega`.
+  final String? origem;
+
+  /// Frase pronta do estado ("Você abriu", "Não atendida"...).
+  final String? estadoRotulo;
+
+  /// `ok`, `alerta` ou `neutro`.
+  final String? estadoTom;
+  final bool naoAtendida;
+  final DateTime? portaAbertaEm;
+  final String? motivo;
+  final String? empresa;
+
+  /// Cadastro da visita (só da unidade) para "Ver cadastro".
+  final int? idVisita;
+
+  /// Tem nome/foto, mas não tem cadastro: oferece "Cadastrar visitante".
+  final bool podeCadastrar;
+  final int? duracaoS;
+
+  // Só no detalhe (GET /interfone/chamadas/:id/detalhe).
+  final String? portaAbertaPorNome;
+  final String? facialNome;
+
   const ItemHistoricoInterfone({
     required this.id,
     required this.tipo,
@@ -345,17 +384,126 @@ class ItemHistoricoInterfone {
     this.atendidaPorNome,
     this.fotoUrl,
     this.portaAberta = false,
+    this.titulo,
+    this.origem,
+    this.estadoRotulo,
+    this.estadoTom,
+    this.naoAtendida = false,
+    this.portaAbertaEm,
+    this.motivo,
+    this.empresa,
+    this.idVisita,
+    this.podeCadastrar = false,
+    this.duracaoS,
+    this.portaAbertaPorNome,
+    this.facialNome,
   });
 
-  factory ItemHistoricoInterfone.fromJson(Map<String, dynamic> j) => ItemHistoricoInterfone(
+  static const Set<String> origens = {'facial', 'portaria_virtual', 'portaria', 'voce_portaria', 'voce_portao', 'entrega'};
+
+  factory ItemHistoricoInterfone.fromJson(Map<String, dynamic> j) {
+    final origem = _textoOuNull(j['origem']);
+    final tom = _textoOuNull(j['estado_tom']);
+    final idVisita = _int(j['id_visita']);
+    return ItemHistoricoInterfone(
+      id: _int(j['id']) ?? 0,
+      tipo: '${j['tipo'] ?? ''}',
+      inicio: DateTime.tryParse('${j['inicio'] ?? ''}'),
+      resultado: j['resultado']?.toString(),
+      atendidaPorNome: _textoOuNull(j['atendida_por_nome']),
+      fotoUrl: _textoOuNull(j['foto_url']),
+      portaAberta: j['porta_aberta'] == true,
+      titulo: _textoOuNull(j['titulo']),
+      origem: origens.contains(origem) ? origem : null,
+      estadoRotulo: _textoOuNull(j['estado_rotulo']),
+      estadoTom: const {'ok', 'alerta', 'neutro'}.contains(tom) ? tom : null,
+      naoAtendida: j['nao_atendida'] == true,
+      portaAbertaEm: DateTime.tryParse('${j['porta_aberta_em'] ?? ''}'),
+      motivo: _textoOuNull(j['motivo']),
+      empresa: _textoOuNull(j['empresa']),
+      idVisita: idVisita != null && idVisita > 0 ? idVisita : null,
+      podeCadastrar: j['pode_cadastrar'] == true,
+      duracaoS: _int(j['duracao_s']),
+      portaAbertaPorNome: _textoOuNull(j['porta_aberta_por_nome']),
+      facialNome: _textoOuNull(j['facial_nome']),
+    );
+  }
+}
+
+/// Facial do condomínio com interfone, no topo ao vivo.
+class FacialPainel {
+  final int id;
+  final String nome;
+  final bool conectado;
+
+  const FacialPainel({required this.id, required this.nome, this.conectado = false});
+
+  factory FacialPainel.fromJson(Map<String, dynamic> j) => FacialPainel(
         id: _int(j['id']) ?? 0,
-        tipo: '${j['tipo'] ?? ''}',
-        inicio: DateTime.tryParse('${j['inicio'] ?? ''}'),
-        resultado: j['resultado']?.toString(),
-        atendidaPorNome: _textoOuNull(j['atendida_por_nome']),
-        fotoUrl: _textoOuNull(j['foto_url']),
-        portaAberta: j['porta_aberta'] == true,
+        nome: _textoOuNull(j['nome']) ?? 'Facial',
+        conectado: j['conectado'] == true,
       );
+}
+
+/// Pedido pendente da unidade (o mesmo que o app autoriza/nega).
+class PendentePainel {
+  final int idPedido;
+  final int? idChamada;
+  final String? nome;
+  final String? fotoUrl;
+  final String? tipo;
+  final String? empresa;
+  final DateTime? criadoEm;
+
+  const PendentePainel({
+    required this.idPedido,
+    this.idChamada,
+    this.nome,
+    this.fotoUrl,
+    this.tipo,
+    this.empresa,
+    this.criadoEm,
+  });
+
+  factory PendentePainel.fromJson(Map<String, dynamic> j) => PendentePainel(
+        idPedido: _int(j['id_pedido']) ?? 0,
+        idChamada: _int(j['id_chamada']),
+        nome: _textoOuNull(j['nome']),
+        fotoUrl: _textoOuNull(j['foto_url']),
+        tipo: _textoOuNull(j['tipo']),
+        empresa: _textoOuNull(j['empresa']),
+        criadoEm: DateTime.tryParse('${j['criado_em'] ?? ''}'),
+      );
+
+  /// Para a tela do pedido existente.
+  PedidoPortao comoPedido() =>
+      PedidoPortao(id: idPedido, nome: nome, tipo: tipo, empresa: empresa, fotoUrl: fotoUrl);
+}
+
+/// Topo ao vivo do interfone (GET /interfone/painel).
+class PainelInterfone {
+  final List<FacialPainel> faciais;
+  final bool portariaOnline;
+  final List<PendentePainel> pendentes;
+  final int naoAtendidasNovas;
+
+  const PainelInterfone({
+    this.faciais = const [],
+    this.portariaOnline = true,
+    this.pendentes = const [],
+    this.naoAtendidasNovas = 0,
+  });
+
+  factory PainelInterfone.fromJson(Map<String, dynamic> j) {
+    List<Map<String, dynamic>> mapas(Object? v) =>
+        (v is List ? v : const []).whereType<Map>().map((m) => Map<String, dynamic>.from(m)).toList();
+    return PainelInterfone(
+      faciais: mapas(j['faciais']).map(FacialPainel.fromJson).where((f) => f.id > 0).toList(),
+      portariaOnline: j['portaria_online'] != false,
+      pendentes: mapas(j['pendentes']).map(PendentePainel.fromJson).where((p) => p.idPedido > 0).toList(),
+      naoAtendidasNovas: _int(j['nao_atendidas_novas']) ?? 0,
+    );
+  }
 }
 
 /// Pedido de abertura do portão da portaria autônoma, como o morador o vê.
@@ -503,6 +651,24 @@ class InterfoneApi {
   static Future<bool> disponivel() async {
     final j = await _getJson('/interfone/disponivel');
     return j is Map && j['ativo'] == true;
+  }
+
+  /// O mesmo GET com as unidades do usuário (API de 30/11; antes, lista vazia).
+  static Future<({bool ativo, List<UnidadeInterfone> unidades})> disponivelComUnidades() async {
+    final j = await _getJson('/interfone/disponivel');
+    if (j is! Map) return (ativo: false, unidades: const <UnidadeInterfone>[]);
+    final lista = j['unidades'] is List ? j['unidades'] as List : const [];
+    final unidades = <UnidadeInterfone>[
+      for (final u in lista)
+        if (u is Map && _int(u['id_apartamento']) != null)
+          UnidadeInterfone(
+            idApartamento: _int(u['id_apartamento'])!,
+            idCondominio: _int(u['id_condominio']) ?? 0,
+            bloco: '${u['bloco'] ?? ''}',
+            apto: '${u['apto'] ?? ''}',
+          ),
+    ];
+    return (ativo: j['ativo'] == true, unidades: unidades);
   }
 
   static Future<EstadoChamada?> estado(int id) async {
@@ -662,6 +828,42 @@ class InterfoneApi {
         .toList();
   }
 
+  /// Detalhe de uma chamada da unidade. Null em erro (404 fora da unidade,
+  /// API antiga sem a rota).
+  static Future<ItemHistoricoInterfone?> detalhe(int idChamada, int idApartamento) async {
+    final j = await _getJson('/interfone/chamadas/$idChamada/detalhe', {'id_apartamento': '$idApartamento'});
+    if (j is! Map) return null;
+    return ItemHistoricoInterfone.fromJson(Map<String, dynamic>.from(j));
+  }
+
+  /// Topo ao vivo (faciais, portaria, pendentes, não atendidas). Null em erro
+  /// ou com a API antiga: a tela esconde o topo.
+  static Future<PainelInterfone?> painel(int idApartamento) async {
+    final j = await _getJson('/interfone/painel', {'id_apartamento': '$idApartamento'});
+    if (j is! Map) return null;
+    return PainelInterfone.fromJson(Map<String, dynamic>.from(j));
+  }
+
+  /// Zera o selo de não atendidas. Nunca lança.
+  static Future<bool> marcarVisto(int idApartamento) async {
+    try {
+      final r = await ApiClient.post(
+        ApiConfig.buildUri('/interfone/historico/visto', {'id_apartamento': '$idApartamento'}),
+      );
+      return r.statusCode >= 200 && r.statusCode < 300;
+    } catch (e) {
+      logDebug('[Interfone] visto: ${e.runtimeType}');
+      return false;
+    }
+  }
+
+  /// Morador liga para o facial do condomínio (`unidade_facial`). 409 traz o
+  /// motivo (`facial_offline`, `em_andamento`...).
+  static Future<ResultadoEntrada> ligarPortaoComMotivo(int idApartamento, int idFacial) =>
+      // R-versao (01/12): a versão do interfone do aparelho — no "Ver portão" quem atende é quem liga (não há
+      // "atender"), e a API só liga a escuta da IA para o app que a mostra.
+      _entrada('/interfone/ligar-portao', {'id_apartamento': idApartamento, 'id_facial': idFacial, 'interfone_versao': kInterfoneVersaoApp});
+
   /// "Receber chamadas do portão". Null quando não deu para ler.
   static Future<bool?> preferencia() async {
     final j = await _getJson('/interfone/preferencia');
@@ -752,4 +954,14 @@ String? _textoOuNull(Object? v) {
   if (v == null) return null;
   final t = '$v'.trim();
   return t.isEmpty ? null : t;
+}
+
+/// Unidade do usuário com o interfone ligado (GET /interfone/disponivel).
+class UnidadeInterfone {
+  final int idApartamento;
+  final int idCondominio;
+  final String bloco;
+  final String apto;
+
+  const UnidadeInterfone({required this.idApartamento, required this.idCondominio, required this.bloco, required this.apto});
 }

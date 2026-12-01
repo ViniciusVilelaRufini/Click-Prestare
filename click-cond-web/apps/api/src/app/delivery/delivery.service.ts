@@ -17,6 +17,9 @@ import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { parseLocalTimeToUTCNullable } from '../visitantes/visitantes.service';
+import { empresaDeEntregaNoTexto, type EntregaDoInterfone } from '../common/entrega-interfone';
+import { textoSimples } from '../interfone/unidade-falada';
+import { AUTOR_DO_CANAL, MSG_LIBERADA, MSG_NA_PORTARIA, compatibilidadeComAviso } from './entrega-interfone';
 import {
   AtualizarEntregadorDto,
   AtualizarStatusDeliveryDto,
@@ -117,6 +120,17 @@ const DESTINO_PARADO_PORTARIA: Partial<Record<DeliveryStatus, { status: Delivery
 };
 /** Autorizada com modo PORTARIA parada 24 h: ninguém retirou — não é "concluída". */
 const DESTINO_AUTORIZADA_RETIRAR = { status: 'CANCELADA' as DeliveryStatus, mensagem: MOTIVO_ENCERRADA_SEM_RETIRADA };
+/**
+ * Entrega liberada pelo interfone (o portão já abriu): fica AUTORIZADA na fila este tempo e é
+ * concluída pela rotina, como a do QR do portão depois da entrada (SAIDA_MS).
+ */
+export const CONCLUI_ENTREGA_INTERFONE_MS = 30 * 60_000;
+export const MSG_CONCLUIDA_APOS_ENTRADA = 'Concluído automaticamente após a entrada';
+const ORIGEM_INTERFONE = 'interfone';
+
+/** Entrada de registrarEntregaDoInterfone (o tipo mora em common/entrega-interfone.ts). */
+export type { EntregaDoInterfone };
+
 const MSG_JA_TEM_PEDIDO = 'Este atendimento já tem um pedido de portão.';
 const MSG_ENTREGADOR_SAIU = 'O entregador não está mais no portão.';
 const AUTOR_AUTOATENDIMENTO = 'Autoatendimento';
@@ -372,15 +386,18 @@ export class DeliveryService {
         include: {
           apartamento: { select: { id: true, bloco: true, apto: true } },
           entregador: { include: { veiculos: true } },
-          eventos: { orderBy: { created_at: 'asc' } },
+          // Eventos gravados no mesmo segundo (chegada e liberação pelo interfone) na ordem em que foram gravados.
+          eventos: { orderBy: [{ created_at: 'asc' }, { id: 'asc' }] },
           pedidosPortao: PEDIDO_PORTAO_NA_LISTA,
         },
         orderBy: { created_at: 'desc' },
         ...(take ? { take } : {}),
       });
+      const chamadas = await this.chamadasDasEntregas(linhas as any[]);
       return (await this.comPapelNosEventos(linhas as any[])).map(({ pedidosPortao, ...a }) => ({
         ...a,
         pedido_portao: pedidoNaLista(pedidosPortao),
+        entrada_interfone: a.id_chamada_interfone ? (chamadas.get(Number(a.id_chamada_interfone)) ?? { foto: null, portao: null }) : null,
       }));
     }
     const lista = await (this.prisma as any).deliveryAtendimentos.findMany({
@@ -408,7 +425,7 @@ export class DeliveryService {
         entregador: { select: { nome: true, telefone: true, plataforma: true } },
         eventos: {
           select: { status_novo: true, mensagem: true, created_at: true },
-          orderBy: { created_at: 'asc' },
+          orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
         },
         pedidosPortao: PEDIDO_PORTAO_NA_LISTA,
       },
@@ -619,6 +636,27 @@ export class DeliveryService {
     return comEventos;
   }
 
+  /**
+   * Foto e portão das chamadas do interfone dos atendimentos (uma consulta). A foto é a da chamada:
+   * some com a retenção dela (24 h sem visita). `foto` sai sob a chave que o interceptor assina.
+   * Falha na consulta: a lista sai sem a foto (nunca 500).
+   */
+  private async chamadasDasEntregas(linhas: any[]): Promise<Map<number, { foto: string | null; portao: string | null }>> {
+    const ids = [...new Set(linhas.map((a) => Number(a.id_chamada_interfone)).filter((id) => id > 0))];
+    const mapa = new Map<number, { foto: string | null; portao: string | null }>();
+    if (!ids.length) return mapa;
+    try {
+      const chamadas = (await (this.prisma as any).interfone_Chamadas.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, foto: true, facial: { select: { nome: true } } },
+      })) as any[];
+      for (const c of chamadas) mapa.set(Number(c.id), { foto: c.foto ?? null, portao: c.facial?.nome ?? null });
+    } catch (e: any) {
+      this.logger.warn(`Delivery: fotos das chamadas do interfone não lidas: ${e?.message ?? e}`);
+    }
+    return mapa;
+  }
+
   /** Acrescenta `autor_papel` a cada evento dos atendimentos (ver papelDoAutor). */
   private async comPapelNosEventos(linhas: any[]) {
     const vinculos = await this.vinculosDosAutores(linhas);
@@ -740,6 +778,217 @@ export class DeliveryService {
       select: { id: true },
     });
     if (atendendo) throw new ConflictException(MSG_PORTARIA_ATENDENDO);
+  }
+
+  // ─────────────────────────── entrega liberada pelo interfone
+
+  /**
+   * Bancada 01/12: entrega (iFood...) liberada numa chamada do interfone — portaria virtual ou
+   * central (o morador autorizou o pedido no app), o morador na chamada ou o porteiro no cadastro
+   * rápido — com o portão já aberto. Entra no Delivery (nunca em Encomendas):
+   * 1. aviso aberto da unidade e compatível (AGENDADA recente, como o QR do portão reaproveita, ou
+   *    CHEGOU/AGUARDANDO_AUTORIZACAO da portaria sem QR; o que cita outro aplicativo não serve) vira
+   *    AUTORIZADA, com o entregador, a empresa (se o aviso não tinha) e a chamada;
+   * 2. senão, um atendimento novo (origem 'interfone') já AUTORIZADA.
+   * A linha do tempo mostra a chegada, o pedido ao morador (quando foi ele quem autorizou) e quem
+   * liberou. A rotina conclui depois de CONCLUI_ENTREGA_INTERFONE_MS. Idempotente pela chamada
+   * (índice único). Não avisa o morador (ele mesmo liberou, ou está na chamada); só fecha o card
+   * aberto do atendimento que a portaria já atendia. Nunca lança: falha → null (o portão já abriu).
+   */
+  async registrarEntregaDoInterfone(d: EntregaDoInterfone): Promise<{ id: number; criado: boolean } | null> {
+    const idChamada = Number(d?.idChamada);
+    const idCondominio = Number(d?.idCondominio);
+    const idApartamento = Number(d?.idApartamento);
+    if (!(idChamada > 0) || !(idCondominio > 0) || !(idApartamento > 0)) return null;
+    try {
+      return await this.registrarEntregaDoInterfoneOuLanca({ ...d, idChamada, idCondominio, idApartamento });
+    } catch (e: any) {
+      this.logger.warn(`Delivery: entrega da chamada ${idChamada} do interfone não registrada: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  private async registrarEntregaDoInterfoneOuLanca(d: EntregaDoInterfone): Promise<{ id: number; criado: boolean } | null> {
+    const db = (this.prisma as any).deliveryAtendimentos;
+    const jaRegistrada = async () => {
+      const a = await db.findFirst({ where: { id_chamada_interfone: d.idChamada }, select: { id: true } });
+      return a ? { id: Number(a.id), criado: false } : null;
+    };
+    const unico = (e: any) => e?.code === 'P2002';
+    const existente = await jaRegistrada();
+    if (existente) return existente;
+
+    const nome = (d.nomeEntregador ?? '').trim().slice(0, 255) || null;
+    const empresa = (d.empresa ?? '').trim().slice(0, 255) || empresaDeEntregaNoTexto(nome) || null;
+    const agoraMs = this.agora();
+    const agora = new Date(agoraMs);
+
+    // Corrida com a portaria/morador mudando o mesmo atendimento: relê e tenta de novo.
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      const candidatos = (await db.findMany({
+        where: {
+          id_condominio: d.idCondominio,
+          id_apartamento: d.idApartamento,
+          id_chamada_interfone: null,
+          // Atendimento do QR do portão é do autoatendimento (tem a página do entregador).
+          id_pedido_portao: null,
+          pedidosPortao: { none: {} },
+          OR: [
+            { status: { in: [...EM_ATENDIMENTO] } },
+            {
+              status: { in: [...REAPROVEITA_NA_CHEGADA] },
+              // As mesmas janelas do aviso reaproveitado pelo QR do portão.
+              created_at: { gte: new Date(agoraMs - AVISO_REAPROVEITA_MS) },
+              OR: [
+                { previsao_em: null },
+                { previsao_em: { gte: new Date(agoraMs - PREVISAO_TOLERANCIA_MS), lte: new Date(agoraMs + PREVISAO_TOLERANCIA_MS) } },
+              ],
+            },
+          ],
+        },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        take: 20,
+      })) as any[];
+      // Mesma empresa primeiro, depois o que a portaria já atende, depois o mais recente.
+      const escolhido = candidatos
+        .map((a) => ({ a, nota: compatibilidadeComAviso(a.estabelecimento, empresa) }))
+        .filter((x) => x.nota > 0)
+        .sort((x, y) => y.nota - x.nota || Number(EM_ATENDIMENTO.includes(y.a.status)) - Number(EM_ATENDIMENTO.includes(x.a.status)))[0]?.a;
+      if (!escolhido) break;
+      const atual = escolhido.status as DeliveryStatus;
+      let gravou: boolean;
+      try {
+        gravou = await (this.prisma as any).$transaction(async (tx: any) => {
+          const r = await tx.deliveryAtendimentos.updateMany({
+            where: { id: escolhido.id, status: atual, id_chamada_interfone: null, id_pedido_portao: null },
+            data: {
+              status: 'AUTORIZADA',
+              id_chamada_interfone: d.idChamada,
+              chegou_em: escolhido.chegou_em ?? agora,
+              autorizado_em: agora,
+              // A instrução do aviso ("deixe na portaria") fica: abrir o portão não a reescreve (dono, 01/12).
+              // Só a resposta do morador a ESTA entrega pedindo a portaria muda para lá.
+              ...(d.instrucao === 'portaria' ? { modo_entrega: 'PORTARIA' } : {}),
+              ...(!escolhido.nome_entregador && nome ? { nome_entregador: nome } : {}),
+              ...(!escolhido.estabelecimento && empresa ? { estabelecimento: empresa } : {}),
+            },
+          });
+          if (r.count !== 1) return false;
+          const naPortaria = d.instrucao === 'portaria' || escolhido.modo_entrega === 'PORTARIA';
+          await this.gravarEventosDaEntregaInterfone(tx, escolhido.id, atual, d, nome, empresa, naPortaria);
+          return true;
+        });
+      } catch (e: any) {
+        if (unico(e)) return jaRegistrada();
+        throw e;
+      }
+      if (!gravou) continue;
+      // A portaria já atendia (o card do morador pode estar aberto pedindo a resposta): fecha.
+      if (EM_ATENDIMENTO.includes(atual) && this.cardAoVivo) {
+        this.cardAoVivo
+          .encerrarDeOutros('delivery', escolhido.id, 0)
+          .catch((e: any) => this.logger.warn(`Card ao vivo do delivery ${escolhido.id} (interfone): ${e?.message ?? e}`));
+      }
+      return { id: Number(escolhido.id), criado: false };
+    }
+
+    try {
+      const criado = await (this.prisma as any).$transaction(async (tx: any) => {
+        const a = await tx.deliveryAtendimentos.create({
+          data: {
+            id_condominio: d.idCondominio,
+            id_apartamento: d.idApartamento,
+            // Quem autorizou pelo app vira o dono (vê no app como dele); pela portaria, sem dono.
+            id_morador_user: d.liberadoPor.tipo === 'morador' ? d.liberadoPor.idUser : null,
+            origem: ORIGEM_INTERFONE,
+            estabelecimento: empresa,
+            nome_entregador: nome,
+            // Sem aviso antes: a instrução de quem liberou, senão o entregador sobe.
+            modo_entrega: d.instrucao === 'portaria' ? 'PORTARIA' : 'UNIDADE',
+            status: 'AUTORIZADA',
+            chegou_em: agora,
+            autorizado_em: agora,
+            id_chamada_interfone: d.idChamada,
+          },
+        });
+        await this.gravarEventosDaEntregaInterfone(tx, a.id, null, d, nome, empresa, d.instrucao === 'portaria');
+        return a;
+      });
+      return { id: Number(criado.id), criado: true };
+    } catch (e: any) {
+      if (unico(e)) return jaRegistrada();
+      throw e;
+    }
+  }
+
+  /**
+   * Linha do tempo da entrega do interfone, de `anterior` até AUTORIZADA: a chegada (quando ainda não
+   * havia), o pedido ao morador (quando foi ele quem autorizou) e a liberação.
+   */
+  private async gravarEventosDaEntregaInterfone(
+    tx: any,
+    idAtendimento: number,
+    anterior: DeliveryStatus | null,
+    d: EntregaDoInterfone,
+    nome: string | null,
+    empresa: string | null,
+    /** Fica na portaria (instrução do aviso ou da resposta): a mensagem diz. */
+    naPortaria = false,
+  ): Promise<void> {
+    const porMorador = d.liberadoPor.tipo === 'morador';
+    const quemPede = d.canal === 'chamada_portaria' ? d.liberadoPor.nome : AUTOR_DO_CANAL[d.canal];
+    const quemLibera = {
+      id_usuario_autor: d.liberadoPor.tipo === 'morador' ? d.liberadoPor.idUser : null,
+      autor_nome: (d.liberadoPor.nome || '').trim().slice(0, 255) || (porMorador ? 'Morador' : 'Portaria'),
+    };
+    const quem = [nome, empresa && !(nome && textoSimples(nome).includes(textoSimples(empresa))) ? empresa : null].filter(Boolean).join(' · ');
+    const eventos: { status_anterior: DeliveryStatus | null; status_novo: DeliveryStatus; id_usuario_autor: number | null; autor_nome: string; mensagem: string | null }[] = [];
+    let status = anterior;
+    if (status === null || status === 'AGENDADA') {
+      eventos.push({ status_anterior: status, status_novo: 'CHEGOU', id_usuario_autor: null, autor_nome: quemPede, mensagem: `Entregador no portão (interfone): ${quem || 'entregador'}` });
+      status = 'CHEGOU';
+    }
+    if (status === 'CHEGOU' && porMorador) {
+      eventos.push({ status_anterior: 'CHEGOU', status_novo: 'AGUARDANDO_AUTORIZACAO', id_usuario_autor: null, autor_nome: quemPede, mensagem: null });
+      status = 'AGUARDANDO_AUTORIZACAO';
+    }
+    eventos.push({
+      status_anterior: status,
+      status_novo: 'AUTORIZADA',
+      ...quemLibera,
+      mensagem: naPortaria ? `${MSG_LIBERADA[d.canal]} ${MSG_NA_PORTARIA}` : MSG_LIBERADA[d.canal],
+    });
+    for (const e of eventos) await tx.deliveryEventos.create({ data: { id_atendimento: idAtendimento, ...e } });
+  }
+
+  /**
+   * Rotina (DeliveryPortaoService.tick): entrega do interfone AUTORIZADA há CONCLUI_ENTREGA_INTERFONE_MS
+   * → CONCLUIDA ("Concluído automaticamente após a entrada"), pelo sistema, sem a notificação comum.
+   * Devolve quantas concluiu; uma que falha não impede as outras.
+   */
+  async concluirEntregasDoInterfone(): Promise<number> {
+    const corte = new Date(this.agora() - CONCLUI_ENTREGA_INTERFONE_MS);
+    const lista = (await (this.prisma as any).deliveryAtendimentos.findMany({
+      // Deixada na portaria espera a retirada (a rotina das 24 h encerra a que ninguém retirou).
+      where: { status: 'AUTORIZADA', id_chamada_interfone: { not: null }, modo_entrega: { not: 'PORTARIA' }, autorizado_em: { lte: corte } },
+      select: { id: true },
+      orderBy: { id: 'asc' },
+      take: LOTE_SEM_CHEGADA,
+    })) as { id: number }[];
+    let concluidas = 0;
+    for (const a of lista) {
+      try {
+        const ok = await this.transicionarPeloSistema(a.id, 'CONCLUIDA', MSG_CONCLUIDA_APOS_ENTRADA, {
+          somenteDe: 'AUTORIZADA',
+          semEsperarAviso: true,
+          semNotificacaoComum: true,
+        });
+        if (ok) concluidas++;
+      } catch (e: any) {
+        this.logger.warn(`Delivery ${a.id} do interfone (conclusão): ${e?.message ?? e}`);
+      }
+    }
+    return concluidas;
   }
 
   /** Cria o pedido (se pedido) e o liga ao atendimento, só se ele ainda não tiver um. */

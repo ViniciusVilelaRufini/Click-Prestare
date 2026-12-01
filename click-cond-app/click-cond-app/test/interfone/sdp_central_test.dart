@@ -42,7 +42,8 @@ void main() {
 
     test('vídeo fica só com os H264 e os rtx que apontam para eles', () {
       final v = _secao(saida, 'video');
-      expect(_pts(v.first), ['102', '103', '104', '105']);
+      // Constrained Baseline (42e01f) primeiro: a central fica com o primeiro do m=.
+      expect(_pts(v.first), ['104', '105', '102', '103']);
       expect(_comPayload(v), ['102', '103', '104', '105']);
       expect(v, contains('a=fmtp:103 apt=102'));
       expect(v, contains('a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f'));
@@ -99,7 +100,8 @@ void main() {
     final v = _secao(s, 'video');
 
     test('mantém no máximo 2 H264, preferindo packetization-mode=1 com 42e01f e depois 42001f', () {
-      expect(_pts(v.first), ['106', '107', '108', '109']);
+      // O preferido primeiro (a central fica com o primeiro do m=).
+      expect(_pts(v.first), ['108', '109', '106', '107']);
       expect(
         v.where((l) => RegExp(r'^a=rtpmap:\d+ H264/').hasMatch(l)).toList(),
         ['a=rtpmap:106 H264/90000', 'a=rtpmap:108 H264/90000'],
@@ -147,5 +149,30 @@ void main() {
     expect(s, contains('a=group:BUNDLE 0\r\n'));
     expect(_secao(s, 'video').first, 'm=video 0 UDP/TLS/RTP/SAVPF 96');
     expect(filtrarSdpParaCentral(s), s);
+  });
+
+  group('videoSendrecvNoSdp (ligar para o portão, bancada 30/11)', () {
+    test('troca o recvonly do vídeo por sendrecv e mantém o áudio e a ordem', () {
+      final s = videoSendrecvNoSdp(ofertaChrome);
+      final video = _secao(s, 'video');
+      expect(video, contains('a=sendrecv'));
+      expect(video, isNot(contains('a=recvonly')));
+      expect(_secao(s, 'audio'), contains('a=sendrecv'));
+      expect(s.indexOf('m=audio'), lessThan(s.indexOf('m=video')));
+      expect(s.contains('\r\n'), isTrue);
+    });
+
+    test('vídeo já sendrecv ou sem vídeo: igual', () {
+      final uma = videoSendrecvNoSdp(ofertaChrome);
+      expect(videoSendrecvNoSdp(uma), uma);
+      const soAudio = 'v=0\r\nm=audio 9 RTP/AVP 0\r\na=sendrecv\r\n';
+      expect(videoSendrecvNoSdp(soAudio), soAudio);
+    });
+
+    test('vídeo sem atributo de direção ganha sendrecv explícito', () {
+      const sdp = 'v=0\r\nm=audio 9 RTP/AVP 0\r\na=sendrecv\r\nm=video 9 RTP/AVP 96\r\na=rtpmap:96 H264/90000';
+      final s = videoSendrecvNoSdp(sdp);
+      expect(_secao(s, 'video'), contains('a=sendrecv'));
+    });
   });
 }

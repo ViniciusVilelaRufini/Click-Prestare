@@ -114,11 +114,15 @@ function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, 
   cadastro.agora = () => AGORA;
   const escuta = new InterfoneEscutaService(nucleo, realtime as any);
   escuta.agora = () => AGORA;
+  // Bancada 01/12: a entrega liberada vai para o Delivery (DeliveryService tem spec própria).
+  const delivery = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criado: true })) };
+  const encomendas = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criada: true })) };
   const acoes = new InterfoneAcoesService(
-    banco.prisma, nucleo, push as any, voz as any, portao as any, auditoria as any, storage as any, cadastro, o.fotos, escuta,
+    banco.prisma, nucleo, push as any, voz as any, portao as any, auditoria as any, storage as any, cadastro, o.fotos, escuta, undefined, delivery as any,
+    encomendas as any,
   );
   acoes.agora = () => AGORA;
-  return { ...banco, acoes, escuta, cadastro, portao, voz, auditoria, realtime, facialCadastro, esperar: () => nucleo.ociosos() };
+  return { ...banco, acoes, escuta, cadastro, portao, voz, auditoria, realtime, facialCadastro, delivery, encomendas, esperar: () => nucleo.ociosos() };
 }
 
 const MORADOR = { papel: 'morador' as const, uid: 7, nome: 'Joaquim Pereira' };
@@ -761,6 +765,50 @@ describe('melhorias 30/11 — cadastrar-e-abrir: validade, motivo e entrega', ()
       );
       await m.esperar();
       expect(m.voz.pararEscuta).toHaveBeenCalledWith(70);
+    });
+
+    it('bancada 01/12: aberta, a entrega vai para o Delivery (empresa e nome ouvidos, o morador que liberou)', async () => {
+      const m = montar();
+      await ouviu(m, 'meu nome é joão garcia, sou entregador do ifood, vim deixar um lanche');
+      await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA);
+      await m.esperar();
+      expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledTimes(1);
+      expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith({
+        idChamada: 70,
+        idCondominio: 1,
+        idApartamento: 100,
+        empresa: 'iFood',
+        nomeEntregador: 'João Garcia',
+        motivo: 'deixar um lanche',
+        canal: 'chamada_morador',
+        liberadoPor: { tipo: 'morador', idUser: 7, nome: 'Joaquim Pereira' },
+      });
+      // Nunca uma encomenda.
+      expect(m.tabelas['encomendas'] ?? []).toHaveLength(0);
+    });
+
+    it('bancada 01/12: o nome que o app mandou vale mais que o ouvido; portão que não abriu não vai para o Delivery', async () => {
+      const m = montar();
+      await ouviu(m, 'sou entregador do ifood, vim deixar um lanche');
+      await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, { ...ENTREGA, nome: 'carlos souza' });
+      await m.esperar();
+      expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith(expect.objectContaining({ nomeEntregador: 'Carlos Souza' }));
+      const f = montar();
+      f.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+      await f.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA);
+      await f.esperar();
+      expect(f.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    });
+
+    it('dono 01/12: pacote ouvido (Mercado Livre) ou sem empresa vai para Encomendas', async () => {
+      const m = montar();
+      await ouviu(m, 'sou entregador do mercado livre, tenho um pacote');
+      await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, ENTREGA);
+      await m.esperar();
+      expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+      expect(m.encomendas.registrarEntregaDoInterfone).toHaveBeenCalledWith(
+        expect.objectContaining({ idChamada: 70, idApartamento: 100, empresa: 'Mercado Livre', canal: 'chamada_morador' }),
+      );
     });
 
     it('sem empresa ouvida: "Entrega · entregador"', async () => {

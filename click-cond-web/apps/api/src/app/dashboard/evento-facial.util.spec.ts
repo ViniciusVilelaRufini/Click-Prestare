@@ -156,8 +156,9 @@ describe('foto do evento da abertura pelo interfone', () => {
     expect(fotoDaChamada(null, undefined)).toBeNull();
   });
 
-  it('fotoDoEvento: o que a câmera captou naquela entrada (a chamada) vence a foto da Pessoa; sem ela, a da Pessoa', () => {
-    expect(fotoDoEvento(SNAPSHOT, 'https://b/pessoa.jpg')).toBe(SNAPSHOT);
+  it('fotoDoEvento: o snapshot sem conferência NÃO cobre a foto da Pessoa (01/12); sem foto da Pessoa, o snapshot', () => {
+    expect(fotoDoEvento(SNAPSHOT, 'https://b/pessoa.jpg')).toBe('https://b/pessoa.jpg');
+    expect(fotoDoEvento(SNAPSHOT, null)).toBe(SNAPSHOT);
     expect(fotoDoEvento(null, 'https://b/pessoa.jpg')).toBe('https://b/pessoa.jpg');
     expect(fotoDoEvento(undefined, null)).toBeUndefined();
   });

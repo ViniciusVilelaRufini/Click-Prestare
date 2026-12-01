@@ -1,9 +1,9 @@
 [Unit]
-Description=Prestare Voz - reaplica o MTU 1400 da rota da internet
+Description=Prestare Voz - reaplica o MTU 1400 da saída para a internet
 
 [Timer]
 OnBootSec=30s
-OnUnitActiveSec=5min
+OnUnitActiveSec=1min
 
 [Install]
 WantedBy=timers.target

@@ -141,6 +141,12 @@ const CLASSES_FAIXA =
               {{ store.mudo() ? 'Tirar mudo' : 'Mudo' }}
             </button>
             <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
+            <!-- Ligação para o facial (01/12): o cadastro rápido fica atrás deste botão (não abre sozinho). -->
+            @if (store.podeIniciarCadastro()) {
+              <button type="button" class="ps-btn ps-btn-sec w-full" data-teste="iniciar-cadastro" (click)="store.iniciarCadastro()">
+                Iniciar cadastro
+              </button>
+            }
           </div>
         }
       </section>
@@ -244,10 +250,27 @@ const CLASSES_FAIXA =
         }
 
         @if (store.aviso() || store.erro()) {
-          <div role="status" class="ps-panel pointer-events-auto flex items-start gap-2.5 px-4 py-3">
-            <span class="ps-dot mt-1.5" [class.ps-dot-danger]="!!store.erro() && !store.aviso()" [class.ps-dot-ink]="!!store.aviso()"></span>
-            <p class="text-sm flex-1">{{ store.aviso() ?? store.erro() }}</p>
-            <button type="button" class="ps-ibtn -mr-2 -mt-1" aria-label="Fechar aviso" (click)="fecharAviso()">
+          <!-- Aviso do interfone bem visível (01/12: o dono achou o anterior "invisível para o porteiro"):
+               barra e fundo na cor do tipo, ícone, rótulo e texto grande; entra com destaque. -->
+          <div role="alert" class="aviso-interfone pointer-events-auto" [attr.data-tom]="tomDoAviso()">
+            <span class="aviso-icone" aria-hidden="true">
+              @switch (tomDoAviso()) {
+                @case ('ok') {
+                  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M5 13l4 4L19 7"/></svg>
+                }
+                @case ('erro') {
+                  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.2" d="M12 9v4m0 4h.01M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+                }
+                @default {
+                  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 8l6-6m0 6l-6-6M5 4h4l2 5-2.5 1.5a11 11 0 005 5L15 13l5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/></svg>
+                }
+              }
+            </span>
+            <div class="flex-1 min-w-0">
+              <p class="aviso-rotulo">Interfone</p>
+              <p class="aviso-texto">{{ store.aviso() ?? store.erro() }}</p>
+            </div>
+            <button type="button" class="ps-ibtn shrink-0" aria-label="Fechar aviso" (click)="fecharAviso()">
               <svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M6 18L18 6M6 6l12 12"/></svg>
             </button>
           </div>
@@ -255,6 +278,41 @@ const CLASSES_FAIXA =
       </div>
     }
   `,
+  styles: [`
+    .aviso-interfone {
+      --tom: var(--signal-warn);
+      display: flex; align-items: center; gap: 14px;
+      min-width: min(420px, 100%);
+      padding: 16px 16px 16px 18px;
+      /* Fundo do tema (--bg-000: preto no escuro, branco no claro) tingido de leve pela cor do tipo. */
+      background: color-mix(in srgb, var(--tom) 12%, var(--bg-000));
+      color: var(--ink);
+      border: 1px solid color-mix(in srgb, var(--tom) 45%, var(--line-100));
+      border-left: 5px solid var(--tom);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      animation: avisoEntra 0.35s cubic-bezier(0.2, 0.8, 0.2, 1), avisoPulsa 1.2s ease-out 0.35s 2;
+    }
+    .aviso-interfone[data-tom='ok'] { --tom: var(--signal-ok); }
+    .aviso-interfone[data-tom='erro'] { --tom: var(--signal-danger); }
+    .aviso-icone {
+      display: grid; place-items: center; flex: none;
+      width: 40px; height: 40px;
+      background: var(--tom); color: var(--bg-000);
+    }
+    .aviso-icone svg { width: 22px; height: 22px; }
+    .aviso-rotulo {
+      font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--tom); margin: 0 0 2px;
+    }
+    .aviso-texto { font-size: 17px; font-weight: 600; line-height: 1.3; margin: 0; }
+    @keyframes avisoEntra { from { opacity: 0; transform: translateY(-10px) scale(0.98); } to { opacity: 1; transform: none; } }
+    @keyframes avisoPulsa {
+      0% { outline: 0 solid color-mix(in srgb, var(--tom) 70%, transparent); outline-offset: 0; }
+      100% { outline: 10px solid transparent; outline-offset: 4px; }
+    }
+    :host-context(html.light) .aviso-interfone { box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16); }
+    @media (prefers-reduced-motion: reduce) { .aviso-interfone { animation: none; } }
+  `],
 })
 export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly store = inject(InterfoneStore);
@@ -376,6 +434,15 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
 
   unidadeDe(c: ChamadaConsole): string {
     return rotuloUnidade(c);
+  }
+
+  /** Cor do aviso: verde no que deu certo (portão aberto, cadastro), vermelho em erro, âmbar no resto (não atendeu, caiu). */
+  tomDoAviso(): 'ok' | 'alerta' | 'erro' {
+    const aviso = this.store.aviso();
+    if (!aviso) return 'erro';
+    if (/aberto|cadastrad|liberad|autorizad/i.test(aviso)) return 'ok';
+    if (/falha|erro|não foi possível/i.test(aviso)) return 'erro';
+    return 'alerta';
   }
 
   /** Chamada de facial (unidade ou portaria): tem portão para abrir. */

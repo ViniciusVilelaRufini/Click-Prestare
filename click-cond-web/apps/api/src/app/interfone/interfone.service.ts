@@ -23,6 +23,7 @@ import { VozControleClient } from './voz-controle.client';
 import { InterfoneFotoService } from './interfone-foto.service';
 import { facialAtendeBloco, ramalValido } from './regras';
 import { iaAtende, numeroConsole } from './ia-portao';
+import { ROTA_TODOS, dadosDaRota, lerPorteiros, type RotaPortaria } from './porteiros-facial';
 
 /** Anti-trote (Global Constraints do plano). */
 export const LIMITE_POR_FACIAL_MIN = 6;
@@ -166,7 +167,7 @@ const INCLUDE_CHAMADA = {
     },
   },
   apartamento: { select: { id: true, apto: true, bloco: true } },
-  facial: { select: { id: true, nome: true, interfone_dtmf: true } },
+  facial: { select: { id: true, nome: true, interfone_dtmf: true, interfone_porteiros: true } },
 } as const;
 
 /** Rótulo da unidade da chamada ("Bloco A · Apto 106"); '' sem unidade. */
@@ -360,7 +361,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
             })),
             // Originadas ainda tocando: o prazo depende do toque do condomínio (filtro abaixo).
             {
-              tipo: { in: ['portaria_unidade', 'unidade_portaria', 'portaria_facial'] },
+              tipo: { in: ['portaria_unidade', 'unidade_portaria', 'portaria_facial', 'unidade_facial'] },
               estado: { in: ['chamando', 'portaria'] },
               created_at: { lt: new Date(agora - TOQUE_APTO_S[0] * 1000 - ORIGINADA_FOLGA_MS) },
             },
@@ -377,7 +378,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
         const geral = (ORFA_APOS_MS as Record<string, number>)[c.estado];
         if (geral !== undefined && idade > geral) return true;
         // Console ligando para a unidade ou para o facial: o mesmo toque (o da unidade).
-        if ((c.tipo === 'portaria_unidade' || c.tipo === 'portaria_facial') && c.estado === 'chamando') {
+        if ((c.tipo === 'portaria_unidade' || c.tipo === 'portaria_facial' || c.tipo === 'unidade_facial') && c.estado === 'chamando') {
           return idade > limitar(c.condominio?.interfone_toque_apto_s, TOQUE_APTO_S) * 1000 + ORIGINADA_FOLGA_MS;
         }
         if (c.tipo === 'unidade_portaria' && c.estado === 'portaria') {
@@ -391,7 +392,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
           if (await this.fecharComo(c, 'falha', null, true)) {
             fechadas++;
             // Originada fechada pelo relógio: o serviço pode ainda ter a origem tocando.
-            if (c.tipo === 'portaria_unidade' || c.tipo === 'unidade_portaria' || c.tipo === 'portaria_facial') {
+            if (c.tipo === 'portaria_unidade' || c.tipo === 'unidade_portaria' || c.tipo === 'portaria_facial' || c.tipo === 'unidade_facial') {
               this.emSegundoPlano(`encerrar ligação ${c.id} no serviço`, () => this.voz.encerrar(c.id));
             }
           }
@@ -508,6 +509,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
         porta: true,
         interfone_habilitado: true,
         interfone_blocos: true,
+        interfone_porteiros: true,
         condominio: {
           select: {
             nome: true,
@@ -658,6 +660,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       // Rediscar a portaria sem ninguém também é trote: conta para o limite por facial.
       return this.tentativaPerdida(facial.id, agora, 'indisponivel');
     }
+    // Facial direcionado a porteiros escolhidos: só eles recebem (salvaguarda: nenhum online → todos).
+    const rota = destino === 'local' || porteiro ? await this.rotaPortaria(idCondominio, facial['interfone_porteiros']) : ROTA_TODOS;
 
     const chamada = await this.prisma.interfone_Chamadas.create({
       data: {
@@ -669,6 +673,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
         motivo_portaria: 'portaria',
         // Para onde foi encaminhada: a central só vê e age nas 'central'.
         destino,
+        ...dadosDaRota(rota),
         created_at: new Date(Math.floor(agora / 1000) * 1000), // DATETIME(0): sem o ms, 23:59:59.6 não vira o dia seguinte
       },
     });
@@ -678,7 +683,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     if (foto) this.emSegundoPlano(`foto da chamada ${chamada.id}`, () => foto.capturar(chamada.id, facial));
     this.emSegundoPlano(`aviso da chamada ${chamada.id} na portaria`, async () => {
       const c = await this.carregar(chamada.id);
-      if (c) await this.emitirEncaminhada(c, 'portaria', destino, porteiro);
+      if (c) await this.emitirEncaminhada(c, 'portaria', destino, porteiro, rota);
     });
 
     return { ok: true, id: chamada.id, tipo: 'facial_portaria', estado: 'portaria', toque_s: 0, monitores: [] };
@@ -847,15 +852,16 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   private async iaLotada(c: ChamadaCarregada): Promise<{ proximo: 'portaria' | 'encerrar' }> {
     if (c.estado !== 'ia' || (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria')) return { proximo: 'encerrar' };
     if (!(await this.porteirosOnline(c.id_condominio))) return { proximo: 'encerrar' };
+    const rota = await this.rotaPortaria(c.id_condominio, c.facial?.interfone_porteiros);
     const r = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'ia', atendida_em: null },
-      data: { estado: 'portaria', destino: 'local', ia_iniciada_em: null },
+      data: { estado: 'portaria', destino: 'local', ia_iniciada_em: null, ...dadosDaRota(rota) },
     });
     if (r.count === 0) return { proximo: 'encerrar' };
     // O card da IA sai da central; o console do prédio toca.
     if (c.condominio?.central_contratada === 1) this.realtime?.emitirCentral('interfone:fim', { id: c.id });
     const motivo = (c.motivo_portaria as MotivoPortaria | null) ?? 'nao_atendeu';
-    this.emSegundoPlano(`aviso da chamada ${c.id} na portaria (IA lotada)`, () => this.emitirEncaminhada(c, motivo, 'local', true));
+    this.emSegundoPlano(`aviso da chamada ${c.id} na portaria (IA lotada)`, () => this.emitirEncaminhada(c, motivo, 'local', true, rota));
     return { proximo: 'portaria' };
   }
 
@@ -915,14 +921,16 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
         return 'encerrar';
       }
     }
+    // Facial direcionado a porteiros escolhidos: só eles recebem (salvaguarda: nenhum online → todos).
+    const rota = destino === 'local' || porteiro ? await this.rotaPortaria(c.id_condominio, c.facial?.interfone_porteiros) : ROTA_TODOS;
     const r = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'chamando' },
       // `destino`: a central só vê e age nas 'central' (com porteiro online toca nos dois e segue 'central').
-      data: { estado: 'portaria', motivo_portaria: motivo, destino },
+      data: { estado: 'portaria', motivo_portaria: motivo, destino, ...dadosDaRota(rota) },
     });
     if (r.count === 0) return 'encerrar';
     await this.liberarReserva(c.id);
-    const emitir = () => this.emitirEncaminhada(c, motivo, destino, porteiro);
+    const emitir = () => this.emitirEncaminhada(c, motivo, destino, porteiro, rota);
     if (opcoes.emitirEmSegundoPlano) this.emSegundoPlano(`aviso da chamada ${c.id} na portaria`, emitir);
     else await emitir();
     return 'portaria';
@@ -969,7 +977,13 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    * Avisa quem atende: console do prédio (destino local, ou central com
    * porteiro conectado) e, no destino central, a sala `central`.
    */
-  private async emitirEncaminhada(c: ChamadaCarregada, motivo: MotivoPortaria, destino: DestinoPortaria, porteiro: boolean): Promise<void> {
+  private async emitirEncaminhada(
+    c: ChamadaCarregada,
+    motivo: MotivoPortaria,
+    destino: DestinoPortaria,
+    porteiro: boolean,
+    rota: RotaPortaria = ROTA_TODOS,
+  ): Promise<void> {
     const base = {
       id: c.id,
       tipo: c.tipo,
@@ -979,7 +993,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       foto_url: await this.fotoUrl(c.foto),
       portao: c.facial?.nome ?? null,
     };
-    if (destino === 'local' || porteiro) this.emitirParaPortaria(c.id_condominio, base);
+    if (destino === 'local' || porteiro) this.emitirParaPortaria(c.id_condominio, base, rota.ids);
     if (destino === 'central') {
       const evento: ChamadaCentralEvento = {
         ...base,
@@ -1016,18 +1030,25 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
 
   /** `interfone:chamada` para os porteiros do condomínio (chamada do facial transferida). */
   async emitirChamadaPortaria(c: ChamadaCarregada, motivo: MotivoPortaria | string): Promise<void> {
-    this.emitirParaPortaria(c.id_condominio, {
-      id: c.id,
-      tipo: c.tipo,
-      unidade: unidadeDaChamada(c),
-      motivo,
-      morador_nome: null,
-      foto_url: await this.fotoUrl(c.foto),
-      portao: c.facial?.nome ?? null,
-    });
+    this.emitirParaPortaria(
+      c.id_condominio,
+      {
+        id: c.id,
+        tipo: c.tipo,
+        unidade: unidadeDaChamada(c),
+        motivo,
+        morador_nome: null,
+        foto_url: await this.fotoUrl(c.foto),
+        portao: c.facial?.nome ?? null,
+      },
+      lerPorteiros(c.porteiros_ids),
+    );
   }
 
-  /** Payload do contrato de `interfone:chamada`. `portao`: o facial da chamada (o `ligarPortaria` do app não manda). */
+  /**
+   * Payload do contrato de `interfone:chamada`. `portao`: o facial da chamada (o `ligarPortaria` do app não manda).
+   * `porteiros`: a chamada do facial direcionada a porteiros escolhidos toca só nas salas deles; sem lista, todos.
+   */
   emitirParaPortaria(
     idCondominio: number,
     dados: {
@@ -1039,8 +1060,10 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       foto_url: string | null;
       portao?: string | null;
     },
+    porteiros?: number[] | null,
   ) {
-    this.realtime?.emitirPortaria(idCondominio, 'interfone:chamada', dados);
+    if (porteiros?.length) this.realtime?.emitirPorteiros(porteiros, 'interfone:chamada', dados);
+    else this.realtime?.emitirPortaria(idCondominio, 'interfone:chamada', dados);
   }
 
   private async encerrada(c: ChamadaCarregada, ev: { resultado: string; duracao_s: number }): Promise<{ ok: true }> {
@@ -1091,7 +1114,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     const c = await this.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     // Monitor IP toca quando alguém chama a unidade (facial ou portaria).
-    const comMonitor = c.tipo !== 'unidade_portaria' && c.id_apartamento;
+    // A unidade que liga (para a portaria ou para o facial) não toca o próprio monitor.
+    const comMonitor = c.tipo !== 'unidade_portaria' && c.tipo !== 'unidade_facial' && c.id_apartamento;
     return {
       id: c.id,
       tipo: c.tipo,
@@ -1101,7 +1125,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       toque_portaria_s: limitar(c.condominio?.interfone_toque_portaria_s, TOQUE_PORTARIA_S),
       monitores: comMonitor ? await this.monitoresDaUnidade(c.id_apartamento as number) : [],
       // Console ligando para o facial: a conta SIP que o serviço de voz chama (PJSIP/fac<id>).
-      ...(c.tipo === 'portaria_facial' && c.id_facial ? { conta_facial: contaFacial(c.id_facial) } : {}),
+      // Morador ligando para o facial pelo app (unidade_facial): o mesmo.
+      ...((c.tipo === 'portaria_facial' || c.tipo === 'unidade_facial') && c.id_facial ? { conta_facial: contaFacial(c.id_facial) } : {}),
     };
   }
 
@@ -1177,6 +1202,33 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   /** Há porteiro com o console aberto? Sem gateway (testes, boot) = não. */
   async porteirosOnline(idCondominio: number): Promise<boolean> {
     return (await this.realtime?.porteirosOnline(idCondominio)) ?? false;
+  }
+
+  /**
+   * Para quem a chamada do facial toca no console (`interfone_porteiros` do facial). Sem lista = todos (sem
+   * consulta nenhuma). Com lista: só os porteiros ainda ativos do condomínio (excluído, desativado ou de outro
+   * condomínio sai sozinho; nenhum sobrou = todos, como sem configuração); algum deles com o console aberto →
+   * só eles; nenhum → salvaguarda: todos os porteiros online e a chamada marcada. Banco com erro → todos.
+   * Nunca lança: a rota nunca derruba a chamada.
+   */
+  async rotaPortaria(idCondominio: number, porteirosDoFacial: unknown): Promise<RotaPortaria> {
+    const escolhidos = lerPorteiros(typeof porteirosDoFacial === 'string' ? porteirosDoFacial : null);
+    if (!escolhidos) return ROTA_TODOS;
+    try {
+      const ativos = await this.prisma.funcionarios_Portaria.findMany({
+        where: { id: { in: escolhidos }, id_condominio: idCondominio, ativo: 1 },
+        select: { id: true },
+      });
+      const validos = escolhidos.filter((id) => ativos.some((a) => a.id === id));
+      if (!validos.length) return ROTA_TODOS;
+      const online = await Promise.all(validos.map((id) => this.realtime?.porteiroOnline(id) ?? Promise.resolve(false)));
+      if (online.some(Boolean)) return { ids: validos, salvaguarda: false };
+      this.logger.warn(`Interfone: nenhum porteiro escolhido online no condomínio ${idCondominio}; chamada para todos (salvaguarda).`);
+      return { ids: null, salvaguarda: true };
+    } catch (e) {
+      this.logger.warn(`Interfone: porteiros do facial não lidos no condomínio ${idCondominio}: ${(e as Error)?.message ?? e}`);
+      return ROTA_TODOS;
+    }
   }
 
   /** Há operador da central conectado? Sem gateway = não. */
@@ -1301,7 +1353,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
 
   /** Quem tocou nesta chamada: os moradores da unidade (chamada para a unidade). */
   private async tocadosDaChamada(c: ChamadaCarregada): Promise<number[]> {
-    if (c.tipo === 'unidade_portaria' || !c.id_apartamento) return [];
+    // A unidade que ligou (portaria ou facial) não tocou em ninguém: nada de push de fim aos moradores.
+    if (c.tipo === 'unidade_portaria' || c.tipo === 'unidade_facial' || !c.id_apartamento) return [];
     return this.moradoresDaUnidade(c.id_apartamento);
   }
 

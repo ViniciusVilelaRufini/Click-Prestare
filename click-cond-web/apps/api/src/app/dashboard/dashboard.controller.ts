@@ -31,6 +31,26 @@ export class DashboardController {
     );
   }
 
+  /**
+   * Painel expandido "Movimento de hoje": todas as entradas e saídas de hoje (linha do tempo, por hora,
+   * tipo e método), ontem, média de 7 dias e as unidades que mais receberam gente. Mesmo papel do painel.
+   */
+  @Get('movimento-hoje')
+  movimentoHoje(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload) {
+    assertOperador(user, 'abrir o painel da portaria');
+    return this.service.movimentoHoje(idCondominio);
+  }
+
+  /**
+   * Cartão e painel "Dispositivos" (01/12): faciais, antenas e interfone do condomínio, com o estado
+   * online/offline que a tela de Terminais já usa. Mesmo papel do painel.
+   */
+  @Get('dispositivos')
+  dispositivos(@Param('idCondominio', ParseIntPipe) idCondominio: number, @ReqUser() user: JwtPayload) {
+    assertOperador(user, 'abrir o painel da portaria');
+    return this.service.dispositivos(idCondominio);
+  }
+
   private async recorteOcorrencias(idCondominio: number, user: JwtPayload): Promise<number | null> {
     if (!ehFuncionarioDoApp(user)) return null;
     if (!this.tenant) throw new ForbiddenException('Acesso negado.');

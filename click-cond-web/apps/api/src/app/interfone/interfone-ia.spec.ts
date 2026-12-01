@@ -2,7 +2,7 @@ import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
-import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
+import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
 import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
@@ -447,11 +447,68 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m.ia.limites = { ...m.ia.limites, unidade: 10 };
     const id = await portaria(m);
     const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim' })).resolves.toEqual(neutra);
     expect(chamadaRow(m, id).id_apartamento).toBeNull();
     expect(ORIENTACAO_PEDIR_UNIDADE).toMatch(/bloco/i);
+  });
+
+  describe('bancada 01/12: homônimos pedem o nome completo antes do bloco e do apartamento', () => {
+    function comHomonimos(m: M) {
+      comMaisMoradores(m);
+      m.tabelas['users'].push({ id: 11, name: 'Carla Vieira', fcm_token: null, interfone_receber: 1 });
+      m.tabelas['apartamentos_Users'].push({ id: 5, id_apto: 101, id_user: 11, vencimento: null });
+      m.tabelas['users'].push({ id: 12, name: 'Carla Pereira Lima', fcm_token: null, interfone_receber: 1 });
+      m.tabelas['apartamentos_Users'].push({ id: 6, id_apto: 101, id_user: 12, vencimento: null });
+      m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    }
+    const pedeNome = { encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME };
+
+    it('1ª consulta com homônimos → orientação de nome completo (sem bloco/apto como primeiro pedido)', async () => {
+      const m = montar();
+      comHomonimos(m);
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla' })).resolves.toEqual(pedeNome);
+      expect(ORIENTACAO_PEDIR_NOME_COMPLETO).toMatch(/nome completo/i);
+      expect(chamadaRow(m, id).id_apartamento).toBeNull();
+    });
+
+    it('2ª consulta com o nome completo → encontrada', async () => {
+      const m = montar();
+      comHomonimos(m);
+      const id = await portaria(m);
+      await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla' });
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Pereira Lima' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+      expect(chamadaRow(m, id).id_apartamento).toBe(101);
+    });
+
+    it('2ª consulta ainda ambígua → orientação de bloco e apartamento', async () => {
+      const m = montar();
+      comHomonimos(m);
+      m.tabelas['users'].push({ id: 13, name: 'Carla Vieira', fcm_token: null, interfone_receber: 1 });
+      m.tabelas['apartamentos_Users'].push({ id: 7, id_apto: 100, id_user: 13, vencimento: null });
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla' })).resolves.toEqual(pedeNome);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Vieira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME });
+      expect(chamadaRow(m, id).id_apartamento).toBeNull();
+    });
+
+    it('sobrenome só como inicial é ausente: com homônimos pede o nome completo; sem homônimos acha', async () => {
+      const m = montar();
+      comHomonimos(m);
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla L.' })).resolves.toEqual(pedeNome);
+      const id2 = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id2, { nome_morador: 'Joaquim P.' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+    });
+
+    it('nome que ninguém tem na 1ª consulta também pede o nome completo (mesma resposta de "vários")', async () => {
+      const m = montar();
+      comHomonimos(m);
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda' })).resolves.toEqual(pedeNome);
+    });
   });
 
   it('revisão C1: facial_unidade nunca consulta o nome — a mesma neutra para quem mora na discada e para quem não mora', async () => {
@@ -523,13 +580,13 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m.tabelas['users'].push({ id: 11, name: 'Carla Vieira', fcm_token: null, interfone_receber: 1 });
     m.tabelas['apartamentos_Users'].push({ id: 5, id_apto: 101, id_user: 11, vencimento: null });
     const id = await portaria(m);
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Vieira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME });
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Vieira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME });
   });
 
   it('facial que só chama o bloco B não acha morador do bloco A', async () => {
     const m = montar({ blocosFacial: '["B"]' });
     const id = await portaria(m);
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME });
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME });
   });
 
   it('com texto e nome: a unidade dita vale; sem unidade reconhecida, o nome decide', async () => {
@@ -573,7 +630,7 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m.ia.limites = { ...m.ia.limites, unidade: 10 };
     const id = await portaria(m);
     const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Marcos Dias' })).resolves.toEqual(neutra);
     const lidas = m.prisma.apartamentos_Users.findMany.mock.calls.length;
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);

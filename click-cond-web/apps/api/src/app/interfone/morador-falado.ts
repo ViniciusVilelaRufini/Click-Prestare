@@ -14,6 +14,13 @@ export const ROTULO_PELO_NOME = 'a unidade do morador informado';
 /** Pelo nome, nenhuma ou mais de uma unidade: a mesma resposta nos dois casos (não confirma nem nega). */
 export const ORIENTACAO_PEDIR_UNIDADE = 'Peça o bloco e o número do apartamento para avisar o morador.';
 /**
+ * Bancada 01/12: o entregador só sabe o nome do morador, não o bloco e o apartamento. Enquanto ainda
+ * resta consulta pelo nome na chamada, o primeiro passo é o nome completo; só na última (ou sem
+ * consulta restante) vem ORIENTACAO_PEDIR_UNIDADE. Igual para "ninguém" e "vários" (R-enum).
+ */
+export const ORIENTACAO_PEDIR_NOME_COMPLETO =
+  'Peça o nome completo do morador (nome e sobrenome) e procure de novo; se ainda não achar, peça o bloco e o número do apartamento.';
+/**
  * R-enum (auditoria 30/11): a fala da IA depois de procurar pelo nome do morador é a MESMA quando o
  * nome acha uma unidade, nenhuma ou várias — só depois ela segue ou pede o bloco e o apartamento.
  * Quem testa nomes não ouve, na primeira resposta, se a pessoa mora ali.
@@ -43,6 +50,12 @@ function primeiroNome(nome: string): string {
   return textoSimples(nome).split(' ').find((p) => p && !PARTICULAS.has(p) && !/\d/.test(p)) ?? '';
 }
 
+/** Sobrenome dito só como inicial ("L.", "V") conta como ausente (bancada 01/12: o nome foi mal ouvido). */
+function semInicial(dito: string): string {
+  const partes = dito.trim().split(/\s+/);
+  return partes.filter((p, i) => i === 0 || p.replace(/[^\p{L}\p{N}]/gu, '').length > 1).join(' ');
+}
+
 /**
  * A unidade do morador dito, entre TODOS os moradores do condomínio (homônimos e "nome único" contam
  * no condomínio inteiro, revisão M2). O primeiro nome tem de ser igual (sem fonética); com sobrenome,
@@ -57,8 +70,9 @@ export function acharUnidadeDoMorador(
   moradores: readonly MoradorDaUnidade[],
   unidadesAtendidas?: ReadonlySet<number>,
 ): ResultadoMoradorFalado {
-  const chave = chaveDoNome(String(dito ?? ''));
-  const primeiro = primeiroNome(String(dito ?? ''));
+  dito = semInicial(String(dito ?? ''));
+  const chave = chaveDoNome(dito);
+  const primeiro = primeiroNome(dito);
   if (!chave || !primeiro) return { tipo: 'nao' };
   const completo = chave.includes(' ');
   const batem = moradores.filter((m) => primeiroNome(m.nome) === primeiro && (!completo || nomesBatem(dito, m.nome)));

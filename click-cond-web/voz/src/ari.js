@@ -50,9 +50,15 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
       });
     },
 
-    async criarPonte() {
+    async criarPonte({ videoUnico = false, sfu = false } = {}) {
       // proxy_media: sem ponte nativa entre o WebRTC (DTLS-SRTP/ICE) e o RTP puro do facial.
-      const ponte = await client.bridges.create({ type: 'mixing,proxy_media' });
+      // videoUnico (chamada que NÓS fazemos ao facial: portaria_facial/unidade_facial): mistura com fonte única de
+      // vídeo. Na ponte simples o Asterisk espelha a topologia do app/console (vídeo recvonly) num re-INVITE ao
+      // facial e o VTO Dahua derruba o vídeo (bancada 30/11); na mistura cada perna fica com a sua negociação.
+      // sfu (unidade_facial): softmix em modo SFU — o facial mantém a negociação original (sem re-INVITE espelhado) e o
+      // app recebe o vídeo do facial como stream novo; funciona com app recvonly (aparelho sem codificador H.264).
+      const tipo = sfu ? 'mixing,proxy_media,video_sfu' : videoUnico ? 'mixing,proxy_media,video_single' : 'mixing,proxy_media';
+      const ponte = await client.bridges.create({ type: tipo });
       return ponte.id;
     },
     adicionarNaPonte: (ponte, canais) => client.bridges.addChannel({ bridgeId: ponte, channel: canais.join(',') }),

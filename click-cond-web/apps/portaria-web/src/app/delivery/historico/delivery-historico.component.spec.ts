@@ -49,6 +49,30 @@ describe('DeliveryHistoricoComponent', () => {
     expect(texto).not.toContain('Bloco Bloco');
   });
 
+  it('bancada 01/12: entrega do interfone — selo e miniatura na lista; foto e portão no painel', () => {
+    const foto = 'https://s3.example/interfone/500.jpg?X-Amz-Signature=1';
+    api.listHistorico.mockReturnValue(of([
+      terminado,
+      {
+        ...terminado, id: 5, estabelecimento: 'iFood', nome_entregador: 'João Garcia', origem: 'interfone',
+        entrada_interfone: { foto, portao: 'Portão social' },
+      } as DeliveryAtendimento,
+    ]));
+    const fixture = TestBed.createComponent(DeliveryHistoricoComponent);
+    fixture.detectChanges();
+    const linhas = Array.from(fixture.nativeElement.querySelectorAll('section button')) as HTMLButtonElement[];
+    const linha = linhas.find((l) => l.textContent?.includes('João Garcia'))!;
+    const comum = linhas.find((l) => l.textContent?.includes('Farmácia Histórica'))!;
+    expect(linha.textContent).toContain('Interfone');
+    expect(linha.querySelector('img')?.getAttribute('src')).toBe(foto);
+    expect(comum.textContent).not.toContain('Interfone');
+    linha.click();
+    fixture.detectChanges();
+    const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
+    expect(painel.querySelector('img[alt="Foto do entregador"]')?.getAttribute('src')).toBe(foto);
+    expect(painel.textContent).toContain('Liberado pelo interfone: Portão social');
+  });
+
   it('autoatendimento: selo e miniatura na lista; selfie e portão no painel', () => {
     const foto = 'https://s3.example/delivery-portao/x.jpg?X-Amz-Signature=1';
     api.listHistorico.mockReturnValue(of([

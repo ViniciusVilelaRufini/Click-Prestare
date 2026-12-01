@@ -228,6 +228,8 @@ export class DeliveryPortaoService implements GanchoPortao, OnModuleInit, OnModu
    * 3. AUTORIZADA com o portão aberto há 30 min → CONCLUIDA;
    * 4. com pedido de portão, AUTORIZADA sem abertura ou RETIRADA_NA_PORTARIA, parado há 2 h → CONCLUIDA.
    * "Com pedido de portão" inclui o aviso AGENDADA do morador reaproveitado pelo portão.
+   * 4b. entrega liberada pelo interfone (id_chamada_interfone), AUTORIZADA há 30 min → CONCLUIDA
+   *    — DeliveryService.concluirEntregasDoInterfone.
    * 5. aviso AGENDADA sem chegada 24 h depois da previsão (ou da criação) → CANCELADA ("Sem chegada")
    *    — DeliveryService.cancelarAvisosSemChegada; vale com ou sem autoatendimento.
    * 6. sem pedido de portão (atendimento da portaria), parado há 24 h: AUTORIZADA ou
@@ -289,6 +291,8 @@ export class DeliveryPortaoService implements GanchoPortao, OnModuleInit, OnModu
       });
     });
 
+    // Entrega liberada pelo interfone (portão já aberto): AUTORIZADA há 30 min → CONCLUIDA.
+    await this.etapa('concluir entregas do interfone', () => this.delivery.concluirEntregasDoInterfone());
     await this.etapa('cancelar aviso sem chegada', () => this.delivery.cancelarAvisosSemChegada());
     await this.etapa('encerrar parados da portaria', () => this.delivery.encerrarParadosDaPortaria());
   }

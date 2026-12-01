@@ -15,8 +15,9 @@
 // o som de indisponível. Nada abre portão a partir da IA: o DTMF de abrir só
 // chega pelo controle (Autorizar do morador no pedido do portão).
 //
-// Escuta (src/escuta/escuta.js): quando o porteiro atende um facial (ou o morador atende no app um
-// facial_unidade), uma escuta isolada
+// Escuta (src/escuta/escuta.js): quando o porteiro atende um facial, liga do console para um facial
+// (portaria_facial, 01/12: snoop no canal do facial), o morador liga do app para o facial (unidade_facial,
+// "Ver portão", 01/12: idem) ou o morador atende no app um facial_unidade, uma escuta isolada
 // (snoop + externalMedia numa ponte própria) transcreve a voz do visitante para o painel/app. Desligada
 // sem `escuta.ativa` (VOZ_ESCUTA_ATIVA), limitada a `escuta.max` (VOZ_ESCUTA_MAX); termina com a
 // chamada ou pelo controle (escuta-parar). Falhar nunca derruba a chamada.
@@ -28,7 +29,9 @@ const CONTA_FACIAL = /^fac-?\d{1,10}$/;
 const CONTA_MONITOR = /^mon-?\d{1,10}$/;
 const NUMERO = /^\d{1,10}$/;
 const TIPOS_FACIAL = new Set(['facial_unidade', 'facial_portaria']);
-const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria', 'portaria_facial']);
+/** Chamadas que o serviço origina ao facial (console ou app do morador liga para o portão). */
+const TIPOS_CHAMA_FACIAL = new Set(['portaria_facial', 'unidade_facial']);
+const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria', 'portaria_facial', 'unidade_facial']);
 /** portaria_facial: o facial é chamado com áudio e vídeo (sem isto o originate pode sair só com áudio). */
 const FORMATOS_FACIAL = 'ulaw,alaw,h264';
 const TOQUES = ['toque', 'toque_portaria', 'toque_morador_ia', 'ia_fim'];
@@ -307,7 +310,12 @@ export function criarServico({
       if (c.escuta !== e) return; // parada (fim da chamada, porteiro) antes de começar: a vaga já voltou
       let r = null;
       try {
-        r = await e.iniciar({ idChamada: c.id, canalOrigem: c.origem });
+        // O snoop ouve quem está no facial (canalFacial): a origem nos tipos do facial; na portaria_facial e na
+        // unidade_facial (01/12: o console ou o app ligou para o facial), o canal do facial que atendeu — nunca a
+        // origem (ouviria o porteiro ou o morador, e o aviso de gravação tocaria para ele).
+        const canalOuvido = c.maquina.canalFacial;
+        if (!canalOuvido) throw new Error('sem o canal do facial');
+        r = await e.iniciar({ idChamada: c.id, canalOrigem: canalOuvido });
       } catch (err) {
         log.warn(`[chamada ${c.id}] escuta não iniciou: ${err.message}`);
       }
@@ -418,6 +426,7 @@ export function criarServico({
         await atender(c, a.canal);
         return;
       case 'ponte':
+        // Chamada que nós fazemos ao facial: ponte de mistura com vídeo de fonte única (ver ari.criarPonte).
         if (!c.ponte) c.ponte = await ari.criarPonte();
         await ari.adicionarNaPonte(c.ponte, a.canais);
         await fixarVideo(c);
@@ -476,7 +485,8 @@ export function criarServico({
             appArgs: `chamado,${a.conta},${c.id}`,
             timeoutS: c.maquina.toqueS,
             canal,
-            callerId: 'Portaria',
+            // unidade_facial: quem liga é o morador pelo app (o facial mostra "Morador").
+            callerId: c.maquina.tipo === 'unidade_facial' ? 'Morador' : 'Portaria',
             formatos: FORMATOS_FACIAL,
           });
         } catch (e) {

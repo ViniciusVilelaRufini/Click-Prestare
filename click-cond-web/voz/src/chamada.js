@@ -16,9 +16,13 @@
 // facial_portaria: visitante no facial chamando direto a portaria/central
 // (sem tocar morador): nasce em `portaria`, com vídeo como o facial_unidade.
 // portaria_facial: o console liga PARA o facial (o porteiro fala com quem está no portão). A origem é
-// o console (WebRTC); o facial é chamado por nós (ligar_facial) e entra por facialAtendeu. Sem IA,
-// sem escuta, sem transferência: tocou sem resposta = não atendida.
-const TIPOS = new Set(['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria', 'portaria_facial']);
+// o console (WebRTC); o facial é chamado por nós (ligar_facial) e entra por facialAtendeu. Sem IA e
+// sem transferência: tocou sem resposta = não atendida. Escuta (01/12): sim, como na facial_portaria
+// atendida pelo porteiro (cadastro rápido no console), no canal do facial (canalFacial), não na origem.
+// unidade_facial (30/11): o mesmo, com a origem no app do MORADOR (ele liga para o facial do
+// condomínio, "Ver portão"). Para a API quem atende é o próprio morador (abrir segue a regra do morador).
+// Escuta (01/12): sim, como na portaria_facial — no canal do facial (canalFacial), nunca no app (a origem).
+const TIPOS = new Set(['facial_unidade', 'facial_portaria', 'portaria_unidade', 'unidade_portaria', 'portaria_facial', 'unidade_facial']);
 
 const RESULTADO_POR_PAPEL = {
   // portaria_facial: quem conversa é o porteiro que ligou.
@@ -44,8 +48,8 @@ export function criarChamada({
   avisoAntesS = 30,
   canalOrigem,
   monitores = [],
-  contaFacial = null, // portaria_facial: conta SIP do facial chamado (fac<id>)
-  uidOrigem = null, // portaria_facial: o porteiro que ligou (vai no `atendida`)
+  contaFacial = null, // portaria_facial/unidade_facial: conta SIP do facial chamado (fac<id>)
+  uidOrigem = null, // portaria_facial/unidade_facial: o porteiro ou o morador que ligou (vai no `atendida`)
   relogio = Date.now,
 }) {
   if (!TIPOS.has(tipo)) throw new Error(`Tipo de chamada desconhecido: ${tipo}`);
@@ -53,7 +57,9 @@ export function criarChamada({
 
   const nasceNaPortaria = tipo === 'unidade_portaria' || tipo === 'facial_portaria';
   const facialNoTerminal = tipo === 'facial_unidade' || tipo === 'facial_portaria';
-  const ligaParaFacial = tipo === 'portaria_facial';
+  const ligaParaFacial = tipo === 'portaria_facial' || tipo === 'unidade_facial';
+  // Quem conversa com o facial: o porteiro (portaria_facial) ou o morador (unidade_facial).
+  const papelDeQuemLigou = tipo === 'unidade_facial' ? 'morador' : 'portaria';
   let estado = nasceNaPortaria ? 'portaria' : 'chamando';
   let iniciada = false;
   let aguardandoResposta = false; // toque_esgotado enviado, esperando a API
@@ -88,7 +94,8 @@ export function criarChamada({
   // Ninguém atendeu: só o visitante no facial ouve a mensagem; console e app
   // mostram o próprio aviso quando a chamada cai sem ter sido atendida.
   const naoAtendida = () => fechar('nao_atendida', { mensagem: facialNoTerminal });
-  const fecharAtendida = () => fechar(RESULTADO_POR_PAPEL[atendida.papel] ?? 'atendida_morador');
+  const fecharAtendida = () =>
+    fechar(atendida.papel === 'facial' ? RESULTADO_POR_PAPEL[papelDeQuemLigou] : (RESULTADO_POR_PAPEL[atendida.papel] ?? 'atendida_morador'));
   // Saída do estado ia por fora do agente: o agente fecha primeiro (ia/fim leva o motivo).
   const fecharIa = (motivo, resultado) => [{ acao: 'ia_encerrar', motivo }, ...fechar(resultado)];
 
@@ -144,20 +151,30 @@ export function criarChamada({
     return acoes;
   }
 
-  /** portaria_facial: o facial que nós chamamos atendeu (o canal originado já chega atendido). */
+  /** portaria_facial/unidade_facial: o facial que nós chamamos atendeu (o canal originado já chega atendido). */
   function facialAtendeu(canal) {
     if (!ligaParaFacial || estado !== 'chamando') return [{ acao: 'recusar_canal', canal }];
     atendida = { papel: 'facial', uid: uidOrigem, canal, em: relogio() };
     estado = 'atendida';
-    return [
+    const acoes = [
       { acao: 'atender_origem' },
-      { acao: 'ponte', canais: [canalOrigem, canal] },
+      // O FACIAL entra primeiro na ponte (bancada 30/11): com o app/console primeiro, o Asterisk espelha no facial a
+      // topologia de quem entrou antes (vídeo recvonly) e o VTO Dahua corta o vídeo. Com o facial primeiro é o
+      // mesmo arranjo da chamada que o facial faz (facial_unidade), em que o vídeo funciona.
+      { acao: 'ponte', canais: [canal, canalOrigem] },
       { acao: 'cancelar_toques' },
-      // Para a API quem atendeu é o porteiro que ligou: abrir o portão segue a regra de quem atendeu.
-      { acao: 'evento', evento: 'atendida', papel: 'portaria', uid: uidOrigem },
+      // Para a API quem atendeu é quem ligou (porteiro ou morador): abrir o portão segue a regra de quem atendeu.
+      { acao: 'evento', evento: 'atendida', papel: papelDeQuemLigou, uid: uidOrigem },
+    ];
+    // Pedido do dono (01/12): quem ligou (o porteiro no console ou o morador no app, "Ver portão") também tem o
+    // cadastro rápido com o nome/CPF ouvidos. A escuta ouve o canal do facial (canalFacial), nunca a origem; a API
+    // decide se vale (condomínio da portaria virtual, quem ligou).
+    acoes.push({ acao: 'iniciar_escuta' });
+    acoes.push(
       { acao: 'agendar', nome: 'aviso', s: maxConversaS - avisoAntesS },
       { acao: 'agendar', nome: 'fim', s: maxConversaS },
-    ];
+    );
+    return acoes;
   }
 
   function entrou({ papel, uid, canal }) {

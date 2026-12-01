@@ -63,7 +63,7 @@ const TIPOS: TipoChamada[] = ['facial_unidade', 'facial_portaria', 'portaria_uni
 const SAINDO_DA_PORTARIA: readonly TipoChamada[] = ['portaria_unidade', 'portaria_facial'];
 /** Depois de iniciar, quanto esperar o socket conectar antes de avisar que caiu (evita o aviso piscar ao abrir). */
 const CARENCIA_CONEXAO_MS = 5_000;
-const AVISO_MS = 6_000;
+const AVISO_MS = 10_000; // 01/12: 6 s era pouco para o porteiro notar
 /** Módulo desligado: confere de novo de tempos em tempos (o síndico pode ligar com a portaria aberta). */
 const RECONFERIR_DESLIGADO_MS = 10 * 60_000;
 const NOVA_TENTATIVA_MS = 60_000;
@@ -246,6 +246,15 @@ export class InterfoneStore {
   readonly podeAbrir = computed(() => {
     const c = this.emChamada();
     return !!c && temPortao(c.tipo) && this.estado() === 'em_chamada' && !this.abrindo();
+  });
+
+  /**
+   * "Iniciar cadastro" (pedido do dono, 01/12): na ligação do console para o facial (portaria_facial), já atendida,
+   * o cadastro fica atrás do botão (não abre sozinho como nas chamadas que o facial faz para a portaria).
+   */
+  readonly podeIniciarCadastro = computed(() => {
+    const c = this.emChamada();
+    return !!c && c.tipo === 'portaria_facial' && this.estado() === 'em_chamada' && this.cadastro()?.chamada.id !== c.id;
   });
 
   /** Por que este console não vai tocar agora (null = tudo certo). */
@@ -584,6 +593,16 @@ export class InterfoneStore {
     this.zerarCadastro();
   }
 
+  /**
+   * "Iniciar cadastro" na ligação do console para o facial (01/12): abre o mesmo cadastro das chamadas do facial, com a
+   * escuta e o nome/CPF que a IA já ouviu nesta ligação (sem o limite de 10 s: o porteiro pode clicar a qualquer hora).
+   */
+  iniciarCadastro(): void {
+    const c = this.emChamada();
+    if (!c || !this.podeIniciarCadastro()) return;
+    this.abrirCadastro(c);
+  }
+
   recarregarHoje(): void {
     if (!this.ativo()) return;
     // Foto do momento do disparo: só essas chamadas podem ser reconciliadas com a resposta.
@@ -697,7 +716,9 @@ export class InterfoneStore {
   private async conectar(d: DadosEntrada, chamada: ChamadaConsole, aoFalhar: () => void): Promise<void> {
     let sessao: SessaoVoz;
     try {
-      sessao = await this.sip.entrar(d, this.video, this.audio);
+      // Facial chamado pelo console (Dahua VTO): o vídeo vai como sendrecv — com recvonly o re-INVITE da
+      // central ao facial sai recvonly e o VTO responde sem vídeo (bancada 30/11, tela preta).
+      sessao = await this.sip.entrar(d, this.video, this.audio, { videoSendrecv: false } /* facial primeiro na ponte (voz): a oferta normal (recvonly) traz o vídeo; sendrecv deixava preto */);
     } catch (e) {
       // Encerrou (ou saiu do console) enquanto conectava: a falha que chega depois não é erro para mostrar.
       const atual = this.emChamada()?.id === chamada.id;
@@ -838,12 +859,21 @@ export class InterfoneStore {
     }
   }
 
-  /** Abre o cadastro já com a escuta e a sugestão que chegaram antes (evento mais rápido que o atender, até 10 s). */
+  /** `id` é a ligação do console para o facial em andamento aqui. */
+  private ehLigacaoParaFacialAtual(id: number): boolean {
+    const c = this.emChamada();
+    return !!c && c.id === id && c.tipo === 'portaria_facial';
+  }
+
+  /**
+   * Abre o cadastro já com a escuta e a sugestão que chegaram antes (evento mais rápido que o atender, até 10 s). Na
+   * ligação em andamento deste console (o "Iniciar cadastro"), vale o que chegou desde o começo dela.
+   */
   private abrirCadastro(chamada: ChamadaConsole): void {
     this.zerarCadastro();
     const p = this.escutaPendente.get(chamada.id);
     this.escutaPendente.delete(chamada.id);
-    const valida = !!p && Date.now() - p.t <= PENDENTE_MS;
+    const valida = !!p && (Date.now() - p.t <= PENDENTE_MS || this.ehLigacaoParaFacialAtual(chamada.id));
     this.cadastro.set({
       chamada,
       escuta: valida ? p!.escuta : null,
@@ -884,11 +914,16 @@ export class InterfoneStore {
     }, CONCLUIDO_MS);
   }
 
-  /** Evento de escuta de uma chamada sem cadastro aberto (o atender ainda não voltou): guarda o último por 10 s. */
+  /**
+   * Evento de escuta de uma chamada sem cadastro aberto (o atender ainda não voltou): guarda o último por 10 s. O da
+   * ligação para o facial em andamento fica enquanto ela dura (o cadastro abre só no "Iniciar cadastro").
+   */
   private guardarPendente(id: number, mudar: (p: EscutaPendente) => void): void {
     if (!Number.isFinite(id) || id <= 0) return;
     const agora = Date.now();
-    for (const [k, v] of this.escutaPendente) if (agora - v.t > PENDENTE_MS) this.escutaPendente.delete(k);
+    for (const [k, v] of this.escutaPendente) {
+      if (agora - v.t > PENDENTE_MS && !this.ehLigacaoParaFacialAtual(k)) this.escutaPendente.delete(k);
+    }
     const p = this.escutaPendente.get(id) ?? { escuta: null, sugestao: {}, t: agora };
     mudar(p);
     p.t = agora;

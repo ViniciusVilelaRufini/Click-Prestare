@@ -24,6 +24,14 @@ describe('acharUnidadeDoMorador', () => {
     expect(acharUnidadeDoMorador('Carla Souza', moradores)).toEqual({ tipo: 'unica', idApartamento: 200 });
   });
 
+  it('sobrenome dito só como inicial ("L.", "V") conta como ausente: busca pelo primeiro nome', () => {
+    expect(acharUnidadeDoMorador('Bruno L.', moradores)).toEqual({ tipo: 'unica', idApartamento: 100 });
+    expect(acharUnidadeDoMorador('Bruno L', moradores)).toEqual({ tipo: 'unica', idApartamento: 100 });
+    expect(acharUnidadeDoMorador('Ana V.', moradores)).toEqual({ tipo: 'nao' });
+    // Inicial errada de um morador único não pode descartá-lo nem achar outro.
+    expect(acharUnidadeDoMorador('Carla Z', moradores)).toEqual({ tipo: 'unica', idApartamento: 200 });
+  });
+
   it('só o primeiro nome: vale se for único no condomínio', () => {
     expect(acharUnidadeDoMorador('Bruno', moradores)).toEqual({ tipo: 'unica', idApartamento: 100 });
     expect(acharUnidadeDoMorador('Ana', moradores)).toEqual({ tipo: 'nao' });

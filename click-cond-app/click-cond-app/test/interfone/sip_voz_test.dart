@@ -115,6 +115,27 @@ final _dados = DadosEntrada.fromJson({
   ],
 });
 
+// O contrato real da API (token-voz.ts): STUN + TURN por UDP e por TCP.
+final _dadosComTcp = DadosEntrada.fromJson({
+  'id': 42,
+  'token': 'tok.curto',
+  'wss': 'wss://voz.prestarecondominios.com.br:8089/ws',
+  'sip_uri': 'sip:entrar@voz.prestarecondominios.com.br',
+  'ice': [
+    {
+      'urls': ['stun:voz.prestarecondominios.com.br:3478'],
+    },
+    {
+      'urls': [
+        'turn:voz.prestarecondominios.com.br:3478?transport=udp',
+        'turn:voz.prestarecondominios.com.br:3478?transport=tcp',
+      ],
+      'username': 'u',
+      'credential': 'c',
+    },
+  ],
+});
+
 void main() {
   late _HelperFalso helper;
   late _Stream microfone;
@@ -130,6 +151,26 @@ void main() {
         restricoes.add(r);
         return microfone;
       });
+
+  // Bancada 01/12: o vídeo do facial vem em pacotes de ~1470 bytes que a central repassa
+  // sem reempacotar; viram fragmentos IP e a rede móvel só IPv6 (464XLAT) do iPhone não os
+  // entrega (o iPhone pedia de novo mais da metade dos pacotes; o áudio, pequeno, passava).
+  // Pelo TURN em TCP a mídia vai num fluxo TCP, sem fragmento: só o relay por TCP.
+  test('com TURN por TCP no contrato, a mídia vai só pelo relay TCP (sem UDP direto)', () async {
+    await SipVoz.entrar(_dadosComTcp, video: null, helper: helper, obterMicrofone: (r) async => microfone);
+    final cfg = helper.settings!;
+    expect(cfg.iceTransportPolicy, IceTransportPolicy.RELAY);
+    expect(cfg.iceServers.map((e) => e['urls']), ['turn:voz.prestarecondominios.com.br:3478?transport=tcp']);
+    expect(cfg.iceServers.single['username'], 'u');
+    expect(cfg.iceServers.single['credential'], 'c');
+  });
+
+  test('sem TURN por TCP no contrato, segue como antes (todos os candidatos)', () async {
+    await entrar();
+    final cfg = helper.settings!;
+    expect(cfg.iceTransportPolicy ?? IceTransportPolicy.ALL, IceTransportPolicy.ALL);
+    expect(cfg.iceServers.single['urls'], 'turn:voz.prestarecondominios.com.br:3478?transport=udp');
+  });
 
   test('sobe sem registro e liga para sip:entrar com o token, sem câmera', () async {
     final s = await entrar();
@@ -195,6 +236,20 @@ void main() {
     expect(saida.sdp, isNot(contains('VP8')));
   });
 
+  test('re-INVITE da central é aceito (sem isso o iPhone fica em "100 Trying" e o vídeo não chega)', () async {
+    final s = await SipVoz.entrar(_dados, video: null, helper: helper, obterMicrofone: (_) async => microfone);
+    var aceitos = 0;
+    for (final o in List.of(helper.ouvintes)) {
+      o.onNewReinvite(ReInvite(hasAudio: true, hasVideo: true, accept: (_) async {
+        aceitos++;
+        return true;
+      }));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(aceitos, 1);
+    s.encerrar();
+  });
+
   test('socket cai antes de ligar: encerra', () async {
     final s = await entrar();
     helper.transporte(TransportStateEnum.DISCONNECTED);
@@ -247,4 +302,89 @@ void main() {
     expect(s.estadoAtual, 'encerrada');
     expect(helper.settings, isNull);
   });
+
+  group('ligar para o portão (unidade_facial): vídeo sendrecv, áudio primeiro', () {
+    Future<RTCSessionDescription> modificar(Map<String, dynamic> opcoes, String sdp) {
+      final r = opcoes['rtcOfferConstraints'] as Map<String, dynamic>;
+      final lista = r['offerModifiers'] as List<Future<RTCSessionDescription> Function(RTCSessionDescription)>;
+      return lista.single(RTCSessionDescription(sdp, 'offer'));
+    }
+
+    test('sem conexão à mão: a oferta fica como veio (recvonly, filtrada) — trocar só o texto quebra a resposta', () async {
+      final saida = await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true), ofertaChrome);
+      final video = saida.sdp!.substring(saida.sdp!.indexOf('m=video'));
+      expect(video, contains('a=recvonly'));
+      expect(saida.sdp!.indexOf('m=audio'), lessThan(saida.sdp!.indexOf('m=video')));
+      expect(saida.sdp, isNot(contains('VP8')));
+    });
+
+    test('com a conexão e H.264 para enviar: transceiver em sendrecv e oferta refeita (sendrecv de verdade)', () async {
+      final video = _Transceiver('video');
+      final audio = _Transceiver('audio');
+      final pc = _Conexao([audio, video], ofertaRefeita: ofertaChrome.replaceFirst('a=recvonly', 'a=sendrecv'));
+      final saida = await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true, conexao: () => pc), ofertaChrome);
+      expect(video.direcao, TransceiverDirection.SendRecv);
+      expect(audio.direcao, isNull);
+      expect(pc.ofertas, 1);
+      final v = saida.sdp!.substring(saida.sdp!.indexOf('m=video'));
+      expect(v, contains('a=sendrecv'));
+      expect(saida.sdp!.indexOf('m=audio'), lessThan(saida.sdp!.indexOf('m=video')));
+    });
+
+    test('sem codificador H.264 (emulador): volta o transceiver para recvonly e refaz — só áudio, sem cair', () async {
+      final video = _Transceiver('video');
+      final audio = _Transceiver('audio');
+      // A oferta refeita em sendrecv sai só com VP8 (sem codificador H.264).
+      final semH264 = ofertaChrome.replaceAll(RegExp(r'H264/90000', caseSensitive: false), 'XXXX/90000');
+      final pc = _Conexao([audio, video], ofertaRefeita: semH264);
+      await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true, conexao: () => pc), ofertaChrome);
+      expect(video.direcao, TransceiverDirection.RecvOnly);
+      expect(pc.ofertas, 2);
+    });
+
+    test('chamada comum (facial tocando, portaria): vídeo continua recvonly', () async {
+      final saida = await modificar(SipVoz.opcoesDaChamada(), ofertaChrome);
+      expect(saida.sdp!.substring(saida.sdp!.indexOf('m=video')), contains('a=recvonly'));
+    });
+
+    test('a sessão com sendrecv pedido entra sem erro (sem conexão no fake, a oferta segue recvonly)', () async {
+      final s = await SipVoz.entrar(_dados.comVideoSendrecv(), video: null, helper: helper, obterMicrofone: (_) async => microfone);
+      helper.transporte(TransportStateEnum.CONNECTED);
+      await Future<void>.delayed(Duration.zero);
+      final saida = await modificar(helper.ligacoes.single.opcoes!, ofertaChrome);
+      expect(saida.sdp, contains('m=video'));
+      s.encerrar();
+    });
+  });
 }
+
+class _Receptor extends Fake implements RTCRtpReceiver {
+  _Receptor(this.kind);
+  final String kind;
+  @override
+  MediaStreamTrack? get track => _Faixa(kind);
+}
+
+class _Transceiver extends Fake implements RTCRtpTransceiver {
+  _Transceiver(String kind) : receiver = _Receptor(kind);
+  @override
+  final RTCRtpReceiver receiver;
+  TransceiverDirection? direcao;
+  @override
+  Future<void> setDirection(TransceiverDirection d) async => direcao = d;
+}
+
+class _Conexao extends Fake implements RTCPeerConnection {
+  _Conexao(this.lista, {required this.ofertaRefeita});
+  final List<RTCRtpTransceiver> lista;
+  final String ofertaRefeita;
+  int ofertas = 0;
+  @override
+  Future<List<RTCRtpTransceiver>> getTransceivers() async => lista;
+  @override
+  Future<RTCSessionDescription> createOffer([Map<String, dynamic>? constraints]) async {
+    ofertas++;
+    return RTCSessionDescription(ofertaRefeita, 'offer');
+  }
+}
+

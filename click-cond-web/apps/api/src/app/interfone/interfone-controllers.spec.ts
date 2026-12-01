@@ -39,7 +39,8 @@ describe('controllers do interfone (app e portaria)', () => {
     expect(() => c.atender(5, SINDICO_CONSOLE)).toThrow(/porteiro/);
     expect(() => c.hoje(MORADOR)).toThrow(/porteiro/);
     await c.hoje(PORTEIRO);
-    expect(a.hoje).toHaveBeenCalledWith(1);
+    // O id do porteiro vai junto: a chamada direcionada a outro porteiro fica fora da lista dele.
+    expect(a.hoje).toHaveBeenCalledWith(1, 3);
   });
 
   it('app: pedido do portão — GET e responder repassam o morador do token; decisão inválida → 400', async () => {

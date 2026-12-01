@@ -14,6 +14,8 @@ import 'package:click/controllers/controller_generic.dart';
 import 'package:click/controllers/controller_notificacoes.dart';
 import 'package:click/pages/shared/chat_ia/chat_ia_page.dart';
 import 'package:click/pages/shared/encomendas/list_encomendas.dart';
+import 'package:click/pages/shared/interfone/historico_interfone.dart';
+import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/pages/shared/notificacoes/notificacoes_page.dart';
 import 'package:click/widgets/app/evento_linha.dart';
 import 'package:click/pages/shared/notificacoes/historico_acessos_page.dart';
@@ -70,14 +72,71 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     super.initState();
     _atualizacoes = ouvirAtualizacoes(DominioApp.values.toSet(), () {
       if (!mounted) return;
-      _loadList(recarga: true);
+      _loadList(recarga: true).whenComplete(_carregarInterfone);
       _carregarNaoLidas();
       _carregarPendentes();
     });
-    _loadList();
+    _loadList().whenComplete(_carregarInterfone);
     _carregarNaoLidas();
     _carregarPendentes();
   }
+
+  /// Interfone ligado para o morador (GET /interfone/disponivel): o atalho
+  /// INTERFONE toma o lugar do ENCOMENDAS na grade (Encomendas segue na barra
+  /// de baixo). [_painelInterfone] dá o subtítulo; sem a API nova, null.
+  bool _interfoneAtivo = false;
+  PainelInterfone? _painelInterfone;
+
+  /// Unidades do usuário com o interfone ligado (GET /interfone/disponivel). A tela do síndico lista
+  /// condomínios, não aptos: o síndico que também mora usa a dele no atalho INTERFONE.
+  List<UnidadeInterfone> _unidadesInterfone = const [];
+
+  /// Primeira unidade do morador na lista (a do painel e da tela); no perfil síndico, a unidade dele
+  /// num dos condomínios da lista (marcada `sintetico`: abre a área direto, sem o fluxo do condomínio).
+  dynamic get _condDoInterfone {
+    for (final c in _list) {
+      final apto = c is Map ? c['apto_id'] : null;
+      if (apto is int && apto > 0) return c;
+    }
+    if (_unidadesInterfone.isEmpty) return null;
+    final condsDaLista = {for (final c in _list) if (c is Map) c['id']};
+    final u = _unidadesInterfone.firstWhere(
+      (u) => condsDaLista.contains(u.idCondominio),
+      orElse: () => _unidadesInterfone.first,
+    );
+    return <String, dynamic>{'apto_id': u.idApartamento, 'apto_bloco': u.bloco, 'apto': u.apto, 'sintetico': true};
+  }
+
+  Future<void> _carregarInterfone() async {
+    if (!mounted || !temSessao()) return;
+    final disp = await InterfoneApi.disponivelComUnidades();
+    if (!mounted) return;
+    _unidadesInterfone = disp.unidades;
+    final cond = _condDoInterfone;
+    final painel = disp.ativo && cond != null ? await InterfoneApi.painel(cond['apto_id'] as int) : null;
+    if (!mounted) return;
+    setState(() {
+      _interfoneAtivo = disp.ativo;
+      _painelInterfone = painel;
+    });
+  }
+
+  bool get _mostraAtalhoInterfone => _interfoneAtivo && _condDoInterfone != null;
+
+  /// Subtítulo do atalho INTERFONE.
+  String get _apoioInterfone {
+    final p = _painelInterfone;
+    if (p == null) return 'Chamadas e portão';
+    final n = p.naoAtendidasNovas;
+    if (n > 0) return n == 1 ? '1 não atendida' : '$n não atendidas';
+    if (p.faciais.any((f) => f.conectado)) return 'Facial conectado';
+    return 'Ligar para o portão';
+  }
+
+  Widget _paginaDoInterfone(dynamic cond) => HistoricoInterfonePage(
+        idApartamento: cond['apto_id'] as int,
+        unidade: rotuloUnidadeCard(cond['apto_bloco']?.toString() ?? '', cond['apto']?.toString() ?? ''),
+      );
 
   @override
   void dispose() {
@@ -225,7 +284,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     if (directPage != null) {
       Navigator.push(context, MaterialPageRoute(builder: (_) => directPage))
           .then((_) {
-        if (mounted) _loadList();
+        if (mounted) _loadList().whenComplete(_carregarInterfone);
       });
       return;
     }
@@ -262,7 +321,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
             initialTab: initialTab,
           ),
         )).then((_) {
-      if (mounted) _loadList();
+      if (mounted) _loadList().whenComplete(_carregarInterfone);
     });
   }
 
@@ -291,6 +350,24 @@ class _ListCondomiumsState extends State<ListCondomiums> {
       page = ListEncomendas(allCondos: _list.isEmpty);
     } else if (module == 'areas') {
       page = ListAreasSociais();
+    } else if (module == 'interfone') {
+      final cond = _condDoInterfone;
+      if (cond == null) return;
+      // Síndico: a unidade dele (não está na lista de condomínios) — abre a área direto.
+      if (cond is Map && cond['sintetico'] == true) {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => _paginaDoInterfone(cond)));
+        return;
+      }
+      // Uma unidade só: direto. Várias: escolhe o condomínio e abre a dele.
+      if (_list.length > 1) {
+        _showCondominiumSelectionSheet(context, null, construirPagina: (c) {
+          final apto = c is Map ? c['apto_id'] : null;
+          return apto is int && apto > 0 ? _paginaDoInterfone(c) : null;
+        });
+        return;
+      }
+      _goToNext(cond, directPage: _paginaDoInterfone(cond));
+      return;
     }
 
     if (page == null) return;
@@ -309,7 +386,8 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     }
   }
 
-  void _showCondominiumSelectionSheet(BuildContext context, Widget? targetPage, {int aba = 0}) {
+  void _showCondominiumSelectionSheet(BuildContext context, Widget? targetPage,
+      {int aba = 0, Widget? Function(dynamic cond)? construirPagina}) {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -355,7 +433,7 @@ class _ListCondomiumsState extends State<ListCondomiums> {
                       child: InkWell(
                         onTap: () {
                           Navigator.pop(context);
-                          _goToNext(cond, directPage: targetPage, aba: aba);
+                          _goToNext(cond, directPage: construirPagina?.call(cond) ?? targetPage, aba: aba);
                         },
                         child: Padding(
                           padding: const EdgeInsets.all(AppSpacing.md),
@@ -1052,6 +1130,14 @@ class _ListCondomiumsState extends State<ListCondomiums> {
               destaque: true,
             ),
             const SizedBox(width: 8),
+            if (_mostraAtalhoInterfone)
+              atalho(
+                icone: PhosphorIcons.phoneCall,
+                titulo: 'Interfone',
+                apoio: _apoioInterfone,
+                modulo: 'interfone',
+              )
+            else
             atalho(
               icone: PhosphorIcons.package,
               titulo: 'Encomendas',

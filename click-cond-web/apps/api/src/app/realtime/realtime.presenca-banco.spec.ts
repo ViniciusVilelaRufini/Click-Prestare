@@ -81,11 +81,15 @@ describe('RealtimeGateway — presença pelo banco quando o Redis não responde'
     const d = delegateFalso();
     const { gw, server } = gateway({ isConnected: true, estado_Compartilhado: d });
     server.rooms.set('central', new Set(['s1']));
-    server.rooms.set('porteiro:3', new Set(['s1'])); // não vigiada: não vai ao banco
+    server.rooms.set('condominio:7', new Set(['s1'])); // não vigiada: não vai ao banco
+    // Sala do porteiro: vigiada (facial direcionado a porteiros escolhidos decide a salvaguarda por ela).
+    server.rooms.set('porteiro:3', new Set(['s1']));
     await gw.batimentoNoBanco();
     expect([...d.linhas.keys()].filter((k) => k.startsWith('rt:presenca:central:'))).toHaveLength(1);
-    expect([...d.linhas.keys()].some((k) => k.includes('porteiro:3'))).toBe(false);
+    expect([...d.linhas.keys()].filter((k) => k.startsWith('rt:presenca:porteiro:3:'))).toHaveLength(1);
+    expect([...d.linhas.keys()].some((k) => k.includes('condominio:7'))).toBe(false);
     server.rooms.delete('central');
+    server.rooms.delete('porteiro:3');
     await gw.batimentoNoBanco();
     expect([...d.linhas.keys()].filter((k) => k.startsWith('rt:presenca:'))).toHaveLength(0);
   });

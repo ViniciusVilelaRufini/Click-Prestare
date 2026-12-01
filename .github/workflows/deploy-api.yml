@@ -150,7 +150,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for i in {1..12}; do
+          # Até 8 min: na troca com lote extra (RollingWithAdditionalBatch) o ambiente fica Red/Degraded
+          # por 1-2 min enquanto a máquina antiga sai ("Incorrect application version"); 12x5 s acusava falha à toa.
+          for i in {1..48}; do
             HEALTH="$(aws elasticbeanstalk describe-environments \
               --environment-names "$ENVIRONMENT_NAME" \
               --query 'Environments[0].Health' \
@@ -163,7 +165,7 @@ jobs:
             if [ "$STATUS" = "Ready" ] && [ "$HEALTH" != "Red" ]; then
               break
             fi
-            sleep 5
+            sleep 10
           done
           test "$STATUS" = "Ready"
           test "$HEALTH" != "Red"

@@ -473,6 +473,18 @@ describe('consultas do app e do console', () => {
         atendida_por_nome: 'Ana Morador',
         foto_url: 'https://bucket/interfone/x.jpg?assinada=1',
         porta_aberta: true,
+        // Redesenho 30/11 (contrato do app): campos novos, todos opcionais para o app antigo.
+        titulo: 'Portão',
+        origem: 'facial',
+        estado_rotulo: 'Em andamento',
+        estado_tom: 'neutro',
+        nao_atendida: false,
+        porta_aberta_em: new Date(AGORA).toISOString(),
+        motivo: null,
+        empresa: null,
+        id_visita: null,
+        pode_cadastrar: false,
+        duracao_s: null,
       },
     ]);
     await expect(m.acoes.historico(9, 100)).rejects.toMatchObject({ status: 403 });
@@ -504,7 +516,9 @@ describe('consultas do app e do console', () => {
     expect(app).toEqual([expect.objectContaining({ id, resultado: 'atendida_ia' })]);
     expect(app[0]).not.toHaveProperty('ia_resumo');
     const json = JSON.stringify(app);
-    for (const proibido of ['Entregador', 'cento e seis', 'custo_usd', 'ia_']) expect(json).not.toContain(proibido);
+    for (const proibido of ['Entregador', 'cento e seis', 'custo_usd']) expect(json).not.toContain(proibido);
+    // Nenhum campo da IA (a origem 'portaria_virtual' do redesenho 30/11 contém "ia_", por isso por chave).
+    for (const chave of Object.keys(app[0])) expect(chave.startsWith('ia_')).toBe(false);
   });
 
   it('hoje e dia: o resumo da IA troca a unidade por extenso pelo rótulo "Bloco A · Apto 106"', async () => {
@@ -606,9 +620,9 @@ describe('consultas do app e do console', () => {
 
   it('disponivel: vínculo em condomínio com o módulo ligado', async () => {
     const m = montar();
-    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: true });
+    await expect(m.acoes.disponivel(7)).resolves.toMatchObject({ ativo: true, unidades: [expect.objectContaining({ id_apartamento: 100 })] });
     const m2 = montar({ cond: { interfone_contratado: 0 } });
-    await expect(m2.acoes.disponivel(7)).resolves.toEqual({ ativo: false });
+    await expect(m2.acoes.disponivel(7)).resolves.toEqual({ ativo: false, unidades: [] });
   });
 
   it('encerrar pela portaria: só do próprio condomínio', async () => {
@@ -738,7 +752,7 @@ describe('correções da revisão 2', () => {
   it('vínculo com vencimento passado: atende, abre, vê histórico, liga para a portaria e vê o interfone', async () => {
     const m = montar();
     for (const v of m.tabelas['apartamentos_Users']) v.vencimento = new Date(Date.UTC(2026, 8, 1));
-    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: true });
+    await expect(m.acoes.disponivel(7)).resolves.toMatchObject({ ativo: true, unidades: [expect.objectContaining({ id_apartamento: 100 })] });
     const id = await chamadaFacial(m);
     await m.esperar();
     expect((m.push.tocar.mock.calls as any[])[0][1]).toEqual([7, 8]);
@@ -929,7 +943,7 @@ describe('C1: módulo desligado no condomínio → 403 em todas as rotas', () =>
     await expect(m.acoes.ligarPortaria(ANA, 100)).rejects.toMatchObject(recusado);
     await expect(m.acoes.abrir(id, ANA)).rejects.toMatchObject(recusado);
     await expect(m.acoes.historico(7, 100)).rejects.toMatchObject(recusado);
-    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: false });
+    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: false, unidades: [] });
     expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
   });
 
@@ -1197,6 +1211,9 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       pessoaPeloCpf: jest.fn(async (): Promise<any> => ({ nome: 'Vinicius Vilela Rufini', foto: 'https://arquivos.exemplo/visitantes/v.jpg', bloqueado: false, nomeBate: true })),
     };
     const fotos = { fotoDoRosto: jest.fn(async (): Promise<any> => ({ ok: true })) };
+    // Bancada 01/12: a entrega liberada vai para o Delivery (DeliveryService tem spec própria).
+    const delivery = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criado: true })) };
+    const encomendas = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criada: true })) };
     const acoes = new InterfoneAcoesService(
       m.prisma,
       m.nucleo,
@@ -1207,9 +1224,13 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       m.storage as any,
       cadastro as any,
       fotos as any,
+      undefined,
+      undefined,
+      delivery as any,
+      encomendas as any,
     );
     acoes.agora = () => AGORA;
-    return { ...m, acoes, cadastro, fotos };
+    return { ...m, acoes, cadastro, fotos, delivery, encomendas };
   }
 
   /** facial_unidade que foi para a portaria e o porteiro (uid 3) atendeu. */
@@ -1482,6 +1503,50 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       aberto: null,
     });
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+  });
+
+  it('bancada 01/12: entrega aberta pelo porteiro vai para o Delivery (unidade da chamada, o porteiro que liberou); sem abrir, não', async () => {
+    const m = montarCadastro();
+    const id = await atendidaPeloPorteiro(m);
+    await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega', abrir: false });
+    await m.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega' });
+    await m.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledTimes(1);
+    expect(m.delivery.registrarEntregaDoInterfone).toHaveBeenCalledWith({
+      idChamada: id,
+      idCondominio: 1,
+      idApartamento: 100,
+      empresa: null,
+      nomeEntregador: 'João iFood',
+      canal: 'chamada_portaria',
+      liberadoPor: { tipo: 'portaria', nome: 'Carlos' },
+    });
+  });
+
+  it('dono 01/12: o porteiro libera "Rodrigo Correios" → Encomendas, não Delivery', async () => {
+    const m = montarCadastro();
+    const id = await atendidaPeloPorteiro(m);
+    await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'Rodrigo Correios', tipo: 'entrega' });
+    await m.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    expect(m.encomendas.registrarEntregaDoInterfone).toHaveBeenCalledWith(
+      expect.objectContaining({ idChamada: id, nomeEntregador: 'Rodrigo Correios', canal: 'chamada_portaria', liberadoPor: { tipo: 'portaria', nome: 'Carlos' } }),
+    );
+  });
+
+  it('bancada 01/12: entrega cujo portão não abriu não vai para o Delivery; visita nunca vai', async () => {
+    const m = montarCadastro();
+    m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+    const id = await atendidaPeloPorteiro(m);
+    await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega' })).resolves.toMatchObject({ aberto: false });
+    const v = montarCadastro();
+    await v.acoes.cadastrarNaChamada(await atendidaPeloPorteiro(v), CARLOS, CORPO);
+    await m.nucleo.ociosos();
+    await v.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    expect(v.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
   });
 
   it('portão não abriu (agente fora): cadastro fica, aberto false e motivo_abrir', async () => {

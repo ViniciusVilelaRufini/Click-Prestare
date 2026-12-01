@@ -190,8 +190,74 @@ describe('faciais', () => {
         registrado: false,
         registrado_em: null,
         config_automatica: false,
+        // Toca para: null = todos os porteiros (padrão).
+        porteiros: null,
       },
     ]);
+  });
+
+  describe('toca para: porteiros escolhidos (condomínio com duas portarias, 01/12)', () => {
+    const comPorteiros = () => {
+      const m = montar();
+      m.tabelas['funcionarios_Portaria'].push(
+        { id: 3, nome: 'Carlos Porteiro', login: 'carlos', id_condominio: 1, ativo: 1 },
+        { id: 4, nome: 'Ana Porteira', login: 'ana', id_condominio: 1, ativo: 1 },
+        { id: 5, nome: 'Ex Porteiro', login: 'ex', id_condominio: 1, ativo: 0 },
+        { id: 6, nome: 'De outro prédio', login: 'outro', id_condominio: 2, ativo: 1 },
+      );
+      return m;
+    };
+
+    it('lista os logins ativos de portaria do condomínio (para o síndico escolher), por nome', async () => {
+      const m = comPorteiros();
+      await expect(m.svc.porteiros(1)).resolves.toEqual([
+        { id: 4, nome: 'Ana Porteira', login: 'ana' },
+        { id: 3, nome: 'Carlos Porteiro', login: 'carlos' },
+      ]);
+    });
+
+    it('salvar porteiros escolhidos grava a lista e audita com os nomes; null ou [] volta a todos', async () => {
+      const m = comPorteiros();
+      const f = await m.svc.salvarFacial(1, 12, { porteiros: [3, 4] }, ATOR);
+      expect(f.porteiros).toEqual([3, 4]);
+      expect(m.tabelas['facial_Devices'][0].interfone_porteiros).toBe('[3,4]');
+      expect(m.auditoria.registrar).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          acao: 'INTERFONE_CONFIG',
+          detalhes: expect.objectContaining({ id_facial: 12, porteiros: ['Carlos Porteiro', 'Ana Porteira'] }),
+        }),
+      );
+      const todos = await m.svc.salvarFacial(1, 12, { porteiros: [] }, ATOR);
+      expect(todos.porteiros).toBeNull();
+      expect(m.tabelas['facial_Devices'][0].interfone_porteiros).toBeNull();
+      await m.svc.salvarFacial(1, 12, { porteiros: [3] }, ATOR);
+      await expect(m.svc.salvarFacial(1, 12, { porteiros: null }, ATOR)).resolves.toMatchObject({ porteiros: null });
+    });
+
+    it('porteiro desativado, de outro condomínio ou inexistente → 400 (nada gravado)', async () => {
+      const m = comPorteiros();
+      for (const ids of [[5], [6], [99], [3, 6]]) {
+        await expect(m.svc.salvarFacial(1, 12, { porteiros: ids }, ATOR)).rejects.toMatchObject({ status: 400 });
+      }
+      await expect(m.svc.salvarFacial(1, 12, { porteiros: 'todos' as any }, ATOR)).rejects.toMatchObject({ status: 400 });
+      expect(m.tabelas['facial_Devices'][0].interfone_porteiros ?? null).toBeNull();
+    });
+
+    it('porteiro desativado/excluído depois sai da lista mostrada; nenhum sobrou → todos', async () => {
+      const m = comPorteiros();
+      await m.svc.salvarFacial(1, 12, { porteiros: [3, 4] }, ATOR);
+      m.tabelas['funcionarios_Portaria'].find((p: any) => p.id === 4).ativo = 0;
+      expect((await m.svc.faciais(1))[0].porteiros).toEqual([3]);
+      m.tabelas['funcionarios_Portaria'].splice(m.tabelas['funcionarios_Portaria'].findIndex((p: any) => p.id === 3), 1);
+      expect((await m.svc.faciais(1))[0].porteiros).toBeNull();
+    });
+
+    it('salvar sem mexer nos porteiros não apaga a escolha', async () => {
+      const m = comPorteiros();
+      await m.svc.salvarFacial(1, 12, { porteiros: [3] }, ATOR);
+      await m.svc.salvarFacial(1, 12, { habilitado: true, blocos: null, dtmf: null }, ATOR);
+      expect(m.tabelas['facial_Devices'][0].interfone_porteiros).toBe('[3]');
+    });
   });
 
   it('habilitar pela primeira vez gera a senha; blocos inexistentes e DTMF inválido → 400', async () => {
@@ -483,6 +549,15 @@ describe('controller do síndico', () => {
     await c.configurarFacial(12, { forcar: 'sim' } as any, SINDICO);
     expect(svc.configurarFacialAutomatico).toHaveBeenLastCalledWith(1, 12, expect.anything(), { forcar: false });
     expect(Reflect.getMetadata('__httpCode__', (InterfoneSindicoController.prototype as any).configurarFacial)).toBe(200);
+  });
+
+  it('GET porteiros (toca para): só síndico, condomínio do token', async () => {
+    const svc: any = { porteiros: jest.fn(async () => []) };
+    const c = new InterfoneSindicoController(svc);
+    expect(() => c.porteiros(PORTEIRO)).toThrow();
+    expect(() => c.porteiros(MORADOR_APP)).toThrow();
+    await c.porteiros(SINDICO);
+    expect(svc.porteiros).toHaveBeenCalledWith(1);
   });
 
   it('rotas que devolvem senha SIP respondem com Cache-Control: no-store', () => {

@@ -56,6 +56,13 @@ export interface DeliveryPedidoPortao {
   saida_aberta_em?: string | null;
 }
 
+/** Chamada do interfone em que a entrega foi liberada (bancada 01/12). */
+export interface DeliveryEntradaInterfone {
+  foto?: string | null;
+  /** Nome do facial da chamada. */
+  portao?: string | null;
+}
+
 /** Configuração do autoatendimento de entregas do condomínio. */
 export interface ConfigAutoatendimento {
   habilitado: boolean;
@@ -87,9 +94,14 @@ export interface DeliveryAtendimento {
   updated_at?: string | null;
   /** Só na resposta do "Pedir autorização": quantos da unidade podem receber o pedido. */
   avisados?: number;
-  /** De onde veio o atendimento: a portaria/o aviso do morador, ou o QR do portão. */
-  origem?: 'portaria' | 'autoatendimento';
+  /** De onde veio o atendimento: a portaria/o aviso do morador, o QR do portão ou uma chamada do interfone. */
+  origem?: 'portaria' | 'autoatendimento' | 'interfone';
   pedido_portao?: DeliveryPedidoPortao | null;
+  /**
+   * Entrega liberada numa chamada do interfone (portaria virtual, morador ou porteiro na chamada):
+   * a foto da chamada (link assinado; some com a retenção) e o portão. null nos demais.
+   */
+  entrada_interfone?: DeliveryEntradaInterfone | null;
 }
 
 export interface CriarEntregadorDelivery {

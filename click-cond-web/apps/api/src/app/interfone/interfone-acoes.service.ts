@@ -28,13 +28,25 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
+import { DeliveryService } from '../delivery/delivery.service';
+import { EncomendasService } from '../encomendas/encomendas.service';
+import { categoriaDaEntrega, type EntregaDoInterfone } from '../common/entrega-interfone';
 import { iaAtende } from './ia-portao';
+import { porteiroPodeVer } from './porteiros-facial';
 import { nomeProprio, nomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { ehFotoDeRosto } from './foto-rosto';
 import type { StatusRosto } from './cacador-rosto';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela, contarComIntervalo, renovarJanela } from './estado-interfone';
+import {
+  TIPO_UNIDADE_FACIAL,
+  enriquecerChamada,
+  type AcessoHistorico,
+  type ExtrasHistorico,
+  type PedidoHistorico,
+  type VisitaHistorico,
+} from './historico-app';
 
 export { RESERVA_ATENDER_MS } from './interfone.service';
 /** Abrir só logo depois de atendida (toque + conversa máxima + folga): chamada órfã não abre. */
@@ -89,9 +101,16 @@ const TIPOS_NA_PORTARIA: readonly string[] = ['facial_unidade', 'facial_portaria
 const TIPOS_COM_PORTAO: readonly string[] = ['facial_unidade', 'facial_portaria'];
 /**
  * Console liga para o facial (30/11): o porteiro chama o terminal do portão. Tem portão para abrir (o
- * do próprio facial), mas não tem cadastro, escuta nem pedido: só o `abrir` (sem motivo, como nas outras do porteiro).
+ * do próprio facial), sem motivo, como nas outras do porteiro. Desde 01/12 tem também o cadastro rápido, a foto,
+ * a consulta de CPF e a escuta, como na facial_portaria atendida — só para o porteiro que ligou. Pedido, não.
  */
 const TIPO_PORTARIA_FACIAL = 'portaria_facial';
+/** Selo de não atendidas (app): quando o morador viu o histórico da unidade (EstadoCompartilhado, sem SQL). */
+const chaveVisto = (uid: number, idApartamento: number) => `interfone:visto:${uid}:${idApartamento}`;
+/** O "visto" é lembrado bem além da janela do histórico (30 dias). */
+const VISTO_TTL_MS = 60 * 86_400_000;
+/** Pendentes no topo ao vivo do app (só os não expirados; na prática 1 ou 2). */
+const PAINEL_PENDENTES_MAX = 10;
 
 /**
  * Pedido do portão: autorizar só abre com a chamada ativa ou encerrada há até 5 min (conta do
@@ -340,6 +359,29 @@ export interface ItemHistorico {
   porta_aberta: boolean;
 }
 
+/** Item do histórico do app (contrato 30/11): os campos antigos + título, origem, estado... Sem nada da IA. */
+export type ItemHistoricoApp = ItemHistorico & ExtrasHistorico;
+
+/** Detalhe de uma chamada no app: o item + quem abriu e o facial. */
+export type DetalheChamadaApp = ItemHistoricoApp & { porta_aberta_por_nome: string | null; facial_nome: string | null };
+
+/** Topo ao vivo do interfone no app. */
+export interface PainelApp {
+  faciais: { id: number; nome: string; conectado: boolean }[];
+  portaria_online: boolean;
+  pendentes: {
+    id_pedido: number;
+    id_chamada: number;
+    nome: string;
+    foto_url: string | null;
+    tipo: string;
+    empresa: string | null;
+    /** ISO 8601 UTC. */
+    criado_em: string;
+  }[];
+  nao_atendidas_novas: number;
+}
+
 /** Item da lista de chamadas do console (hoje ou um dia anterior). */
 export type ItemConsole = ItemHistorico & {
   unidade: string;
@@ -390,8 +432,17 @@ function moduloDesligado(): ForbiddenException {
  * exige chamada `atendida`, quem pede = quem atendeu, e abre o facial DA
  * chamada (o pedido não escolhe portão).
  */
-/** Facial atendido pelo morador: direto na unidade, ou chamado pela IA (facial_portaria com ia_iniciada_em). */
-function ehFacialDoMorador(c: { tipo: string; ia_iniciada_em?: Date | null }): boolean {
+/**
+ * Facial atendido pelo morador: direto na unidade, ou chamado pela IA (facial_portaria com ia_iniciada_em). "Ver
+ * portão" (unidade_facial, 01/12): o morador que ligou do app para o facial — e só ele (atendeu = quem ligou).
+ */
+function ehFacialDoMorador(c: {
+  tipo: string;
+  ia_iniciada_em?: Date | null;
+  atendida_por_id?: number | null;
+  id_user_origem?: number | null;
+}): boolean {
+  if (c.tipo === 'unidade_facial') return c.id_user_origem != null && c.id_user_origem === c.atendida_por_id;
   return c.tipo === 'facial_unidade' || (c.tipo === 'facial_portaria' && !!c.ia_iniciada_em);
 }
 
@@ -424,7 +475,31 @@ export class InterfoneAcoesService {
     @Optional() private readonly fotos?: InterfoneFotoService,
     @Optional() private readonly escuta?: InterfoneEscutaService,
     @Optional() private readonly versoes?: InterfoneVersaoAtendeuService,
+    /** Bancada 01/12: a entrega liberada na chamada aparece na tela Delivery. */
+    @Optional() private readonly delivery?: DeliveryService,
+    /** Dono 01/12: o pacote (Mercado Livre, Correios... e empresa desconhecida) vai para Encomendas. */
+    @Optional() private readonly encomendas?: EncomendasService,
   ) {}
+
+  /**
+   * Entrega liberada na chamada — pedido autorizado pelo morador (portaria virtual/central), o morador
+   * na chamada ou o porteiro no cadastro rápido. Decisão do dono (01/12): comida (iFood, Rappi... ou
+   * "lanche"/"pizza" sem app) vai para a tela Delivery (DeliveryService.registrarEntregaDoInterfone);
+   * todo o resto — Mercado Livre, Amazon, Correios, transportadoras e empresa desconhecida — vai para
+   * Encomendas (EncomendasService.registrarEntregaDoInterfone). Os dois são idempotentes pela chamada.
+   * Só depois do portão aberto, em segundo plano: não atrasa nem desfaz a abertura.
+   */
+  registrarEntregaLiberada(d: EntregaDoInterfone): void {
+    if (categoriaDaEntrega(d) === 'comida') {
+      const delivery = this.delivery;
+      if (!delivery) return;
+      this.nucleo.emSegundoPlano(`entrega da chamada ${d.idChamada} no Delivery`, () => delivery.registrarEntregaDoInterfone(d));
+      return;
+    }
+    const encomendas = this.encomendas;
+    if (!encomendas) return;
+    this.nucleo.emSegundoPlano(`pacote da chamada ${d.idChamada} nas Encomendas`, () => encomendas.registrarEntregaDoInterfone(d));
+  }
 
   // ─────────────────────────────────────────── atender / recusar / abrir
 
@@ -547,7 +622,8 @@ export class InterfoneAcoesService {
     await this.assertPodeVer(c, quem);
     if (quem.papel !== 'portaria') await this.assertModulo(c.id_condominio);
     // Ligação do console para o facial: abre o portão do próprio facial, como nas outras do porteiro (sem motivo).
-    const ligacaoParaFacial = c.tipo === TIPO_PORTARIA_FACIAL;
+    // Morador ligando para o facial (unidade_facial): o mesmo, e só ele (quem atendeu = quem ligou).
+    const ligacaoParaFacial = c.tipo === TIPO_PORTARIA_FACIAL || c.tipo === TIPO_UNIDADE_FACIAL;
     if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     if (c.atendida_por_tipo !== quem.papel || c.atendida_por_id !== quem.uid) {
       return { ok: false, motivo: 'atendida_por_outro' };
@@ -570,8 +646,10 @@ export class InterfoneAcoesService {
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
-    const descricao = ligacaoParaFacial
-      ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial`
+    const descricao = c.tipo === TIPO_UNIDADE_FACIAL
+      ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${ctx ? ` — ${ctx.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
+      : ligacaoParaFacial
+      ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial${ctx ? ` — ${ctx.nomePessoa} (${unidade || 'sem unidade'})` : ''}`
       : ctx
       ? `Portão "${c.facial.nome}" aberto pelo interfone ${quem.papel === 'morador' ? 'pelo morador' : 'pela portaria'} — ${ctx.nomePessoa} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`;
@@ -601,8 +679,9 @@ export class InterfoneAcoesService {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException({ statusCode: 404, motivo: 'chamada_nao_encontrada', message: 'Chamada não encontrada.' });
     await this.assertPodeVer(c, quem);
-    if (!temPortao(c)) return { ok: false, motivo: 'sem_portao' };
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
+    // Ligação do console para o facial (01/12): o portão é o do próprio facial chamado.
+    if (!temPortao(c) && !(c.tipo === TIPO_PORTARIA_FACIAL && temFacial(c))) return { ok: false, motivo: 'sem_portao' };
+    if (!atendeuNaPortaria(c, quem.uid)) return { ok: false, motivo: 'atendida_por_outro' };
     if (corpo.abrir) {
       if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     } else if (!chamadaNaJanelaDoPedido(c, this.agora())) {
@@ -662,6 +741,18 @@ export class InterfoneAcoesService {
         contextoAberturaDaPortaria(c.id, { tipoPessoa: 'entregador', idPessoa: null, nome: corpo.nome }),
         unidade,
       );
+      if (ab.ok) {
+        // A empresa sai do nome digitado ("João iFood"); sem ela, Encomendas.
+        this.registrarEntregaLiberada({
+          idChamada: c.id,
+          idCondominio: c.id_condominio,
+          idApartamento,
+          empresa: null,
+          nomeEntregador: corpo.nome,
+          canal: 'chamada_portaria',
+          liberadoPor: { tipo: 'portaria', nome: quem.nome },
+        });
+      }
       return ab.ok
         ? { ok: true, id_visita: null, pin: null, aberto: true }
         : { ok: true, id_visita: null, pin: null, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
@@ -725,7 +816,7 @@ export class InterfoneAcoesService {
     // ainda faltar é tirada uma vez abaixo, sem disputar a câmera com a caça).
     this.pararCacaDoRosto(c.id);
     const entrega = corpo.tipo === 'entrega';
-    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortao(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
+    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortaoDoMorador(c) || (!entrega && !this.cadastro) || !c.id_apartamento) {
       return falha('cadastro_indisponivel');
     }
     const nome = nomeProprio(typeof corpo.nome === 'string' ? corpo.nome : '');
@@ -737,7 +828,7 @@ export class InterfoneAcoesService {
       const ouvido = (await this.escuta?.escutaDoMorador(c.id, quem.uid)) ?? null;
       // Melhorias 30/11: o motivo que o app mostrou (sem o campo, o ouvido; null, nenhum), sem CPF.
       const motivo = corpo.motivo === undefined ? (ouvido?.motivo ?? null) : limparMotivo(corpo.motivo);
-      if (entrega) return await this.abrirEntregaDoMorador(c, quem, ouvido?.empresa ?? null, motivo);
+      if (entrega) return await this.abrirEntregaDoMorador(c, quem, ouvido?.empresa ?? null, motivo, nome || ouvido?.nome || null);
       const cadastro = this.cadastro;
       if (!cadastro) return falha('cadastro_indisponivel');
       // Revisões M3/M6: o CPF ouvido só entra se ainda existe e é o que o app mostrou ao morador.
@@ -822,12 +913,15 @@ export class InterfoneAcoesService {
    * "Deslize para abrir para a entrega" (melhorias 30/11): ninguém é cadastrado; abre pelo `abrir`
    * (mesma janela e limites) com o evento "Entrega · <empresa>" (ou "Entrega · entregador"), tipo
    * `entregador` e a marca do morador. Motivo e empresa vão para a auditoria. Desliga a escuta.
+   * Aberto: a entrega vai para a tela Delivery (bancada 01/12).
    */
   private async abrirEntregaDoMorador(
     c: ChamadaCarregada,
     quem: QuemMorador,
     empresa: string | null,
     motivo: string | null,
+    /** O nome do entregador (o que o app mandou ou o ouvido pela IA); só vai para o Delivery. */
+    nomeEntregador: string | null = null,
   ): Promise<RespostaCadastroMorador> {
     const ctx: ContextoAbertura = {
       origem: 'interfone',
@@ -842,6 +936,18 @@ export class InterfoneAcoesService {
       detalhes: { tipo: 'entrega', empresa },
     });
     this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
+    if (ab.ok && c.id_apartamento) {
+      this.registrarEntregaLiberada({
+        idChamada: c.id,
+        idCondominio: c.id_condominio,
+        idApartamento: c.id_apartamento,
+        empresa,
+        nomeEntregador,
+        motivo,
+        canal: 'chamada_morador',
+        liberadoPor: { tipo: 'morador', idUser: quem.uid, nome: quem.nome || c.atendida_por_nome || 'Morador' },
+      });
+    }
     return ab.ok ? { ok: true, aberto: true } : { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
   }
 
@@ -866,7 +972,7 @@ export class InterfoneAcoesService {
     await this.assertModulo(c.id_condominio);
     if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     if (c.atendida_por_tipo !== 'morador' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
-    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortao(c) || !this.fotos) return { ok: false, motivo: 'indisponivel' };
+    if (!ehFacialDoMorador(c) || !iaAtende(c) || !temPortaoDoMorador(c) || !this.fotos) return { ok: false, motivo: 'indisponivel' };
     const r = await this.fotos.tirarFotoAgora(c.id);
     return r.ok ? { ok: true } : { ok: false, motivo: r.motivo };
   }
@@ -950,7 +1056,7 @@ export class InterfoneAcoesService {
   /** "Foto": só o porteiro que atendeu, com a chamada atendida. Tira a foto do rosto e devolve a da chamada. */
   async fotoNaChamada(id: number, quem: QuemPortaria): Promise<{ ok: true; foto_url: string | null } | { ok: false; motivo: string }> {
     const c = await this.chamadaDoPorteiro(id, quem);
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
+    if (!atendeuNaPortaria(c, quem.uid)) return { ok: false, motivo: 'atendida_por_outro' };
     if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     if (!this.fotos) return { ok: false, motivo: 'indisponivel' };
     const r = await this.fotos.fotoDoRosto(c.id);
@@ -972,7 +1078,7 @@ export class InterfoneAcoesService {
     nome: string,
   ): Promise<{ encontrada: false } | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean; nome_bate: boolean }> {
     const c = await this.chamadaDoPorteiro(id, quem);
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
+    if (!atendeuNaPortaria(c, quem.uid)) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
     if (!chamadaNaJanelaDoPedido(c, this.agora())) return { encontrada: false };
     const p = this.cadastro ? await this.cadastro.pessoaPeloCpf(c.id_condominio, cpf, nome) : null;
     // R-cpf3: toda consulta fica na auditoria, com um hash do CPF (nunca o CPF; sem segredo, só a ação).
@@ -997,7 +1103,7 @@ export class InterfoneAcoesService {
   /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */
   async pararEscuta(id: number, quem: QuemPortaria): Promise<{ ok: boolean }> {
     const c = await this.chamadaDoPorteiro(id, quem);
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false };
+    if (!atendeuNaPortaria(c, quem.uid)) return { ok: false };
     return { ok: await this.voz.pararEscuta(c.id) };
   }
 
@@ -1344,6 +1450,74 @@ export class InterfoneAcoesService {
     return this.dadosEntrada(c.id, 'origem', quem.uid, quem.nome, segredos, agora);
   }
 
+  /**
+   * App (contrato 30/11, item 5): o morador liga para um facial do condomínio da unidade
+   * (unidade_facial) para ver e falar com quem está no portão. Mesma trava e limite do ligar-portaria
+   * (um "ligar" por vez; uma ligação ao portão aberta por vez). O serviço de voz origina PJSIP/fac<id>
+   * como na portaria_facial; quem atende para a API é o próprio morador, então só ele abre o portão
+   * (o `abrir` de sempre: janela, limites e auditoria do morador). Recusas: 403 (vínculo, módulo),
+   * 404 (facial inexistente ou de outro condomínio), 409 `facial_sem_interfone`, `facial_offline`
+   * e `em_andamento`.
+   */
+  async ligarPortao(quem: QuemMorador, idApartamento: number, idFacial: number, versaoApp?: unknown): Promise<DadosEntrada> {
+    return this.comTrava(`morador:${quem.uid}`, () => this.ligarPortaoSemTrava(quem, idApartamento, idFacial, versaoApp));
+  }
+
+  private async ligarPortaoSemTrava(quem: QuemMorador, idApartamento: number, idFacial: number, versaoApp?: unknown): Promise<DadosEntrada> {
+    await this.assertVinculo(quem.uid, idApartamento);
+    const apto = await this.aptoComModulo(idApartamento);
+    if (!apto) throw moduloDesligado();
+    const f = await this.prisma.facial_Devices.findFirst({
+      where: { id: idFacial },
+      select: { id: true, id_condominio: true, nome: true, ativo: true, interfone_habilitado: true, interfone_senha: true, interfone_registrado: true },
+    });
+    // Facial de outro condomínio: o mesmo 404 do inexistente (não confirma que existe).
+    if (!f || f.id_condominio !== apto.id_condominio) throw new NotFoundException('Facial não encontrado.');
+    if (f.ativo !== 1 || f.interfone_habilitado !== 1 || !f.interfone_senha) {
+      throw conflito('facial_sem_interfone', 'Este facial não está configurado no interfone.');
+    }
+    if (f.interfone_registrado !== 1) throw conflito('facial_offline', 'O facial não está conectado à central agora.');
+    const segredos = this.segredos();
+    const agora = this.agora();
+    const ativa = await this.prisma.interfone_Chamadas.count({
+      where: {
+        tipo: TIPO_UNIDADE_FACIAL,
+        id_user_origem: quem.uid,
+        estado: { not: 'encerrada' },
+        created_at: { gte: new Date(agora - ORIGEM_ATIVA_MS) },
+      },
+    });
+    if (ativa > 0) throw conflito('em_andamento', 'Você já tem uma ligação para o portão em andamento.');
+
+    const c = await this.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: apto.id_condominio,
+        tipo: TIPO_UNIDADE_FACIAL,
+        estado: 'chamando',
+        id_facial: f.id,
+        id_apartamento: apto.id,
+        id_user_origem: quem.uid,
+        created_at: segundoCheio(agora), // DATETIME(0): o MySQL arredondaria 23:59:59.6 para o dia seguinte
+      },
+    });
+    // R-versao ("Ver portão", 01/12): quem atende é quem ligou, então a versão do aparelho vem aqui (não há
+    // "atender"); a escuta da IA (e o cadastro rápido) só liga para o app que a mostra.
+    await this.versoes?.gravar(c.id, quem.uid, versaoApp);
+    const unidade = rotuloAptoBloco(apto.apto, apto.bloco);
+    await this.auditoria?.registrar({
+      id_condominio: apto.id_condominio,
+      usuario_nome: quem.nome || ROTULO_AUTOR.morador,
+      autor_id: quem.uid,
+      autor_tipo: AUTOR_TIPO.morador,
+      acao: 'INTERFONE_LIGAR_FACIAL',
+      modulo: 'interfone',
+      entidade_id: c.id,
+      descricao: `Morador ligou pelo app para o facial "${f.nome}" (${unidade})`,
+      detalhes: { id_facial: f.id, id_apartamento: apto.id },
+    });
+    return this.dadosEntrada(c.id, 'origem', quem.uid, quem.nome, segredos, agora);
+  }
+
   /** Um "ligar" por vez por quem liga (toque duplo não cria duas chamadas). */
   private async comTrava<T>(chave: string, fn: () => Promise<T>): Promise<T> {
     const k = `interfone:ligando:${chave}`;
@@ -1364,24 +1538,204 @@ export class InterfoneAcoesService {
 
   // ─────────────────────────────────────────── consultas
 
-  async historico(idUser: number, idApartamento: number): Promise<ItemHistorico[]> {
+  async historico(idUser: number, idApartamento: number): Promise<ItemHistoricoApp[]> {
     const vinculo = await this.assertVinculo(idUser, idApartamento);
     if (!(await this.aptoComModulo(idApartamento))) throw moduloDesligado();
-    // 30 dias, mas nunca de antes de o morador entrar na unidade (created_at ou, se o vínculo mudou de unidade, updated_at).
-    let desde = this.agora() - HISTORICO_DIAS * DIA_MS;
-    for (const d of [vinculo.created_at, vinculo.updated_at]) if (d instanceof Date) desde = Math.max(desde, d.getTime());
     const lista = await this.prisma.interfone_Chamadas.findMany({
-      where: { id_apartamento: idApartamento, created_at: { gte: new Date(desde) } },
+      where: { id_apartamento: idApartamento, created_at: { gte: new Date(this.desdeDoVinculo(vinculo)) } },
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       take: HISTORICO_MAX,
     });
-    return Promise.all(lista.map((c) => this.item(c)));
+    return this.itensDoApp(lista, idUser, idApartamento);
   }
 
-  /** Console: chamadas de hoje (Brasília) do condomínio. */
-  async hoje(idCondominio: number): Promise<ItemConsole[]> {
+  /** 30 dias, mas nunca de antes de o morador entrar na unidade (created_at ou, se o vínculo mudou de unidade, updated_at). */
+  private desdeDoVinculo(vinculo: { created_at: Date | null; updated_at: Date | null }): number {
+    let desde = this.agora() - HISTORICO_DIAS * DIA_MS;
+    for (const d of [vinculo.created_at, vinculo.updated_at]) if (d instanceof Date) desde = Math.max(desde, d.getTime());
+    return desde;
+  }
+
+  /**
+   * Itens do histórico do app com os campos do contrato 30/11: junta o último pedido do portão da
+   * chamada (da unidade), as aberturas gravadas com ela (Acessos_Facial.id_chamada) e a visita DA
+   * UNIDADE ligada a uma delas. Se essa junção falhar, os itens saem com o que a chamada tem.
+   */
+  private async itensDoApp(lista: ChamadaDoHistorico[], idUser: number, idApartamento: number): Promise<ItemHistoricoApp[]> {
+    const ctx = await this.contextoDoHistorico(lista.map((c) => c.id), idApartamento).catch((e: any): ContextoHistorico => {
+      this.logger.warn(`Interfone: contexto do histórico da unidade ${idApartamento} falhou: ${e?.message ?? e}`);
+      return { pedidos: new Map(), acessos: new Map(), visitas: new Map() };
+    });
+    return Promise.all(
+      lista.map(async (c) => {
+        const pedido = ctx.pedidos.get(c.id) ?? null;
+        const acessos = ctx.acessos.get(c.id) ?? [];
+        const idVisita = [pedido?.id_visita, ...acessos.map((a) => a.id_visita)].find((v): v is number => v != null && ctx.visitas.has(v));
+        const v = idVisita != null ? ctx.visitas.get(idVisita) : undefined;
+        const visita: VisitaHistorico | null = v
+          ? {
+              id: v.id,
+              nome: v.nome,
+              // Autorizado com o convidado já dentro pelo PIN/rosto do convite (entrada depois do pedido).
+              entrou_pelo_convite:
+                !!pedido && pedido.id_visita === v.id && !!v.data_entrada && v.data_entrada.getTime() >= pedido.created_at.getTime(),
+            }
+          : null;
+        return { ...(await this.item(c)), ...enriquecerChamada(c, idUser, { pedido, acessos, visita }) };
+      }),
+    );
+  }
+
+  private async contextoDoHistorico(ids: number[], idApartamento: number): Promise<ContextoHistorico> {
+    const ctx: ContextoHistorico = { pedidos: new Map(), acessos: new Map(), visitas: new Map() };
+    if (!ids.length) return ctx;
+    const [pedidos, acessos] = await Promise.all([
+      this.prisma.interfone_Pedidos.findMany({
+        where: { id_chamada: { in: ids }, id_apartamento: idApartamento },
+        select: {
+          id: true,
+          id_chamada: true,
+          nome_falado: true,
+          motivo: true,
+          tipo: true,
+          empresa: true,
+          estado: true,
+          respondido_por_id: true,
+          respondido_por_nome: true,
+          id_visita: true,
+          created_at: true,
+        },
+        orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+      }),
+      this.prisma.acessos_Facial.findMany({
+        where: { id_chamada: { in: ids } },
+        select: { id_chamada: true, tipo_pessoa: true, id_visita: true },
+      }),
+    ]);
+    // O último pedido da chamada vale.
+    for (const p of pedidos) ctx.pedidos.set(p.id_chamada, p);
+    for (const a of acessos) {
+      if (a.id_chamada == null) continue;
+      const l = ctx.acessos.get(a.id_chamada) ?? [];
+      l.push({ tipo_pessoa: a.tipo_pessoa ?? null, id_visita: a.id_visita ?? null });
+      ctx.acessos.set(a.id_chamada, l);
+    }
+    const idsVisita = [...new Set([...pedidos.map((p) => p.id_visita), ...acessos.map((a) => a.id_visita)].filter((v): v is number => v != null))];
+    if (idsVisita.length) {
+      const visitas = await this.prisma.visitas.findMany({
+        // Só visita da unidade: "Ver cadastro" nunca abre cadastro de outra unidade.
+        where: { id: { in: idsVisita }, id_apartamento: idApartamento },
+        select: { id: true, data_entrada: true, pessoa: { select: { nome: true } } },
+      });
+      for (const v of visitas) ctx.visitas.set(v.id, { id: v.id, nome: v.pessoa?.nome ?? null, data_entrada: v.data_entrada ?? null });
+    }
+    return ctx;
+  }
+
+  /**
+   * App (contrato 30/11, item 2): uma chamada da unidade com o item do histórico, a foto, quem
+   * atendeu, quem abriu e o facial. Mesmo escopo do histórico (vínculo, módulo, 30 dias e nunca de
+   * antes do vínculo); 404 fora disso. Nada da IA (resumo/transcrição) sai daqui.
+   */
+  async detalheParaApp(id: number, idUser: number, idApartamento: number): Promise<DetalheChamadaApp> {
+    const vinculo = await this.assertVinculo(idUser, idApartamento);
+    if (!(await this.aptoComModulo(idApartamento))) throw moduloDesligado();
+    const c = await this.prisma.interfone_Chamadas.findFirst({
+      where: { id, id_apartamento: idApartamento },
+      include: { facial: { select: { nome: true } } },
+    });
+    if (!c || c.created_at.getTime() < this.desdeDoVinculo(vinculo)) throw new NotFoundException('Chamada não encontrada.');
+    const [item] = await this.itensDoApp([c], idUser, idApartamento);
+    return { ...item, porta_aberta_por_nome: c.porta_aberta_por_nome ?? null, facial_nome: c.facial?.nome ?? null };
+  }
+
+  /**
+   * App (contrato 30/11, item 3): topo ao vivo do interfone. Faciais do condomínio com interfone (e
+   * se a conta está na central agora), portaria online (o mesmo critério do ligar-portaria: porteiro
+   * com o console aberto), pedidos do portão pendentes da unidade dentro da janela e quantas não
+   * atendidas chegaram desde o último "visto" deste morador nesta unidade.
+   */
+  async painel(idUser: number, idApartamento: number): Promise<PainelApp> {
+    const vinculo = await this.assertVinculo(idUser, idApartamento);
+    const apto = await this.aptoComModulo(idApartamento);
+    if (!apto) throw moduloDesligado();
+    const agora = this.agora();
+    const [faciais, portariaOnline, pedidos, naoAtendidas] = await Promise.all([
+      this.prisma.facial_Devices.findMany({
+        where: { id_condominio: apto.id_condominio, ...FACIAL_COM_SIP },
+        select: { id: true, nome: true, interfone_registrado: true },
+        orderBy: { nome: 'asc' },
+      }),
+      this.nucleo.porteirosOnline(apto.id_condominio),
+      this.prisma.interfone_Pedidos.findMany({
+        where: { id_apartamento: idApartamento, estado: 'pendente', created_at: { gte: new Date(agora - PEDIDO_TETO_MS) } },
+        include: { chamada: { select: { estado: true, encerrada_em: true, created_at: true, foto: true } } },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        take: PAINEL_PENDENTES_MAX,
+      }),
+      this.naoAtendidasNovas(idUser, idApartamento, this.desdeDoVinculo(vinculo)),
+    ]);
+    const pendentes = await Promise.all(
+      pedidos
+        .filter((p) => !!p.chamada && chamadaNaJanelaDoPedido(p.chamada, agora))
+        .map(async (p) => ({
+          id_pedido: p.id,
+          id_chamada: p.id_chamada,
+          nome: nomeProprio(p.nome_falado ?? '') || (p.tipo === 'entrega' ? 'Entregador' : 'Visitante'),
+          foto_url: await this.assinar(p.foto || p.chamada?.foto),
+          tipo: p.tipo,
+          empresa: p.empresa ?? null,
+          criado_em: p.created_at.toISOString(),
+        })),
+    );
+    return {
+      faciais: faciais.map((f) => ({ id: f.id, nome: f.nome, conectado: f.interfone_registrado === 1 })),
+      portaria_online: portariaOnline,
+      pendentes,
+      nao_atendidas_novas: naoAtendidas,
+    };
+  }
+
+  /** App (contrato 30/11, item 4): o morador viu o histórico da unidade — o selo de não atendidas zera. */
+  async marcarVisto(idUser: number, idApartamento: number): Promise<{ ok: true; visto_em: string }> {
+    await this.assertVinculo(idUser, idApartamento);
+    if (!(await this.aptoComModulo(idApartamento))) throw moduloDesligado();
+    const agora = this.agora();
+    await this.estadoComp.definir(chaveVisto(idUser, idApartamento), agora, VISTO_TTL_MS);
+    return { ok: true, visto_em: new Date(agora).toISOString() };
+  }
+
+  /** Não atendidas (regra do histórico) criadas depois do último "visto" (sem visto: a janela do histórico). */
+  private async naoAtendidasNovas(idUser: number, idApartamento: number, desdeVinculo: number): Promise<number> {
+    const visto = (await this.estadoComp.obter<number>(chaveVisto(idUser, idApartamento)).catch(() => null))?.valor;
+    const desde = typeof visto === 'number' && visto > desdeVinculo ? visto : desdeVinculo;
+    // Só as candidatas: encerradas sem portão aberto e sem atender (o resto nunca é "não atendida").
+    const lista = await this.prisma.interfone_Chamadas.findMany({
+      where: {
+        id_apartamento: idApartamento,
+        created_at: { gte: new Date(desde) },
+        estado: 'encerrada',
+        porta_aberta_em: null,
+        resultado: { in: ['nao_atendida', 'atendida_ia'] },
+        tipo: { in: ['facial_unidade', 'facial_portaria', 'portaria_unidade'] },
+      },
+      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      take: HISTORICO_MAX,
+    });
+    // Visto no mesmo segundo da chamada: já vista.
+    const novas = lista.filter((c) => !(typeof visto === 'number' && c.created_at.getTime() <= visto));
+    const itens = await this.itensDoApp(novas, idUser, idApartamento);
+    return itens.filter((i) => i.nao_atendida).length;
+  }
+
+  /**
+   * Console: chamadas de hoje (Brasília) do condomínio. `idPorteiro` (o porteiro do console): a chamada do facial
+   * direcionada a outros porteiros fica fora enquanto não terminou — a lista põe no toque o que está na portaria
+   * (F5, socket que reconectou). Terminada, entra no histórico do dia de todos.
+   */
+  async hoje(idCondominio: number, idPorteiro?: number): Promise<ItemConsole[]> {
     await this.assertModulo(idCondominio);
-    return this.chamadasDoDia(idCondominio, new Date(this.agora()));
+    return this.chamadasDoDia(idCondominio, new Date(this.agora()), idPorteiro);
   }
 
   /**
@@ -1411,7 +1765,7 @@ export class InterfoneAcoesService {
     return new Date(pedido + 12 * 3_600_000);
   }
 
-  private async chamadasDoDia(idCondominio: number, instante: Date): Promise<ItemConsole[]> {
+  private async chamadasDoDia(idCondominio: number, instante: Date, idPorteiro?: number): Promise<ItemConsole[]> {
     const { inicio, fim } = intervaloHojeBrasilia(instante);
     const lista = await this.prisma.interfone_Chamadas.findMany({
       where: { id_condominio: idCondominio, created_at: { gte: inicio, lte: fim } },
@@ -1419,8 +1773,10 @@ export class InterfoneAcoesService {
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       take: HOJE_MAX,
     });
+    const visiveis =
+      idPorteiro === undefined ? lista : lista.filter((c) => c.estado === 'encerrada' || porteiroPodeVer(c, idPorteiro));
     return Promise.all(
-      lista.map(async (c) => ({
+      visiveis.map(async (c) => ({
         ...(await this.item(c)),
         estado: c.estado,
         // Ligação do console para o facial: sem unidade; a linha mostra o facial chamado.
@@ -1474,15 +1830,26 @@ export class InterfoneAcoesService {
    * O app mostra o interfone? Vínculo com a unidade (existir a linha em Apartamentos_Users; o vencimento é só
    * exibição no resto do sistema) em condomínio com o módulo contratado e ligado.
    */
-  async disponivel(idUser: number): Promise<{ ativo: boolean }> {
-    const v = await this.prisma.apartamentos_Users.findFirst({
+  /**
+   * Interfone ligado para o usuário. `unidades` (30/11): as unidades dele com o módulo ligado — o síndico que também
+   * mora no condomínio usa a dele no atalho INTERFONE da tela inicial (a tela do síndico lista condomínios, não aptos).
+   */
+  async disponivel(
+    idUser: number,
+  ): Promise<{ ativo: boolean; unidades: { id_apartamento: number; id_condominio: number; bloco: string; apto: string }[] }> {
+    const vs = await this.prisma.apartamentos_Users.findMany({
       where: {
         id_user: idUser,
         apartamento: { condominio: { ativo: 1, interfone_contratado: 1, interfone_ativo: 1 } },
       },
-      select: { id: true },
+      select: { apartamento: { select: { id: true, id_condominio: true, bloco: true, apto: true } } },
+      take: 20,
     });
-    return { ativo: !!v };
+    const unidades = vs
+      .map((v) => v.apartamento)
+      .filter((a): a is NonNullable<typeof a> => !!a)
+      .map((a) => ({ id_apartamento: a.id, id_condominio: a.id_condominio, bloco: String(a.bloco ?? ''), apto: String(a.apto ?? '') }));
+    return { ativo: unidades.length > 0, unidades };
   }
 
   // ─────────────────────────────────────────── apoio
@@ -1540,10 +1907,16 @@ export class InterfoneAcoesService {
     return montarDadosEntrada(id, token, credencialTurn(uid, segredos.turn, seg));
   }
 
-  /** Morador: vínculo com a unidade da chamada. Porteiro: mesmo condomínio. Central: condomínio com a central. */
+  /**
+   * Morador: vínculo com a unidade da chamada. Porteiro: mesmo condomínio e, na chamada do facial direcionada a
+   * porteiros escolhidos (`porteiros_ids`), ser um deles — vale para atender, abrir, encerrar, cadastro, foto,
+   * CPF e escuta. Central: condomínio com a central.
+   */
   private async assertPodeVer(c: ChamadaParaVer, quem: Quem) {
-    if (quem.papel === 'portaria') this.assertMesmoCondominio(c.id_condominio, quem);
-    else if (quem.papel === 'central') this.assertChamadaDaCentral(c, quem.uid);
+    if (quem.papel === 'portaria') {
+      this.assertMesmoCondominio(c.id_condominio, quem);
+      if (!porteiroPodeVer(c, quem.uid)) throw new ForbiddenException('Esta chamada foi direcionada a outro porteiro.');
+    } else if (quem.papel === 'central') this.assertChamadaDaCentral(c, quem.uid);
     else await this.assertVinculo(quem.uid, c.id_apartamento);
   }
 
@@ -1629,10 +2002,40 @@ export class InterfoneAcoesService {
 }
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
+
+/** Colunas da chamada que o histórico do app lê. */
+type ChamadaDoHistorico = Parameters<typeof enriquecerChamada>[0] & {
+  foto: string | null;
+  atendida_por_nome: string | null;
+  porta_aberta_em: Date | null;
+};
+interface ContextoHistorico {
+  pedidos: Map<number, PedidoHistorico & { created_at: Date }>;
+  acessos: Map<number, AcessoHistorico[]>;
+  visitas: Map<number, { id: number; nome: string | null; data_entrada: Date | null }>;
+}
 /** Chamada de facial (facial_unidade, facial_portaria) com o facial ainda cadastrado: tem portão para abrir. */
 type ChamadaComPortao = ChamadaCarregada & { id_facial: number; facial: NonNullable<ChamadaCarregada['facial']> };
 function temPortao(c: ChamadaCarregada): c is ChamadaComPortao {
   return TIPOS_COM_PORTAO.includes(c.tipo) && temFacial(c);
+}
+/**
+ * O porteiro `uid` atendeu esta chamada (cadastro, foto, CPF e escuta do console). Na ligação do console para
+ * o facial (portaria_facial) quem "atendeu" é quem ligou: além do atendida_por, o porteiro da origem.
+ */
+function atendeuNaPortaria(
+  c: { tipo: string; atendida_por_tipo: string | null; atendida_por_id: number | null; id_porteiro_origem?: number | null },
+  uid: number,
+): boolean {
+  if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== uid) return false;
+  return c.tipo !== TIPO_PORTARIA_FACIAL || c.id_porteiro_origem === uid;
+}
+/**
+ * Portão do cadastro/foto do morador: o da chamada do facial, ou, no "Ver portão" (unidade_facial, 01/12), o do
+ * próprio facial que o morador chamou (o mesmo que o `abrir` dessa ligação aciona).
+ */
+function temPortaoDoMorador(c: ChamadaCarregada): c is ChamadaComPortao {
+  return temPortao(c) || (c.tipo === TIPO_UNIDADE_FACIAL && temFacial(c));
 }
 /** O facial da chamada ainda está cadastrado (o portão que o `abrir` aciona). */
 function temFacial(c: ChamadaCarregada): c is ChamadaComPortao {
@@ -1646,6 +2049,8 @@ const FACIAL_COM_SIP = { ativo: 1, interfone_habilitado: 1, interfone_senha: { n
 type ChamadaParaVer = {
   id_condominio: number;
   id_apartamento: number | null;
+  /** Porteiros escolhidos do facial (JSON); null = todos. */
+  porteiros_ids?: string | null;
   destino?: string | null;
   id_operador_central?: number | null;
   condominio?: { central_contratada?: number | null } | null;

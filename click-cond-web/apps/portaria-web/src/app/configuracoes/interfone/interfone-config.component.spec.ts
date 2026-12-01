@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 import { signal } from '@angular/core';
 import { AuthService } from '../../auth/auth.service';
 import { ConfirmService } from '../../shared/confirm.service';
+import { ToastService } from '../../shared/toast.service';
 import { API_BASE } from '../../shared/api.config';
 import { ConfiguracoesPageComponent } from '../configuracoes-page.component';
 import { InterfoneConfigComponent, analisarRamais, bloqueiaSalvar } from './interfone-config.component';
@@ -287,6 +288,87 @@ describe('InterfoneConfigComponent', () => {
     fixture.detectChanges();
     expect((el.querySelector('input[data-ramal="3"]') as HTMLInputElement).value).toBe('201');
     expect((el.querySelector('input[data-ramal="1"]') as HTMLInputElement).value).toBe('');
+  });
+
+  describe('toca para: porteiros escolhidos (condomínio com duas portarias)', () => {
+    const PORTEIROS = [
+      { id: 4, nome: 'Ana Porteira', login: 'ana' },
+      { id: 3, nome: 'Carlos Porteiro', login: 'carlos' },
+    ];
+    function renderComPorteiros(faciais: FacialInterfone[] = [FACIAL], porteiros: unknown = PORTEIROS) {
+      const r = render(faciais);
+      const req = http.expectOne({ method: 'GET', url: `${URL}/porteiros` });
+      if (porteiros instanceof Error) req.flush({}, { status: 500, statusText: 'Erro' });
+      else req.flush(porteiros);
+      r.fixture.detectChanges();
+      const radio = (valor: 'todos' | 'escolhidos') =>
+        r.el.querySelector(`input[name="facial-toca-para-9"][value="${valor}"]`) as HTMLInputElement;
+      const caixa = (id: number) => r.el.querySelector(`input[data-porteiro-facial="9-${id}"]`) as HTMLInputElement | null;
+      const salvar = () => r.el.querySelector('button[data-salvar-facial="9"]') as HTMLButtonElement;
+      return { ...r, radio, caixa, salvar };
+    }
+
+    it('sem configuração: "Todos os porteiros" marcado, sem lista de logins, e explica a salvaguarda', () => {
+      const { el, radio, caixa } = renderComPorteiros();
+      expect(radio('todos').checked).toBe(true);
+      expect(radio('escolhidos').checked).toBe(false);
+      expect(caixa(3)).toBeNull();
+      expect(el.textContent).toContain('Toca para');
+      expect(el.textContent).toContain('nenhum deles estiver com o console aberto');
+    });
+
+    it('escolher porteiros e salvar manda a lista no PUT do facial', () => {
+      const { fixture, radio, caixa, salvar } = renderComPorteiros();
+      radio('escolhidos').click();
+      fixture.detectChanges();
+      expect(caixa(4)).not.toBeNull();
+      caixa(3)!.click();
+      fixture.detectChanges();
+      salvar().click();
+      const req = http.expectOne({ method: 'PUT', url: `${URL}/faciais/9` });
+      expect(req.request.body).toEqual({ habilitado: true, blocos: ['A'], dtmf: '#1', porteiros: [3] });
+      req.flush({ ...FACIAL, porteiros: [3] });
+      fixture.detectChanges();
+      expect(radio('escolhidos').checked).toBe(true);
+      expect(caixa(3)!.checked).toBe(true);
+      expect(caixa(4)!.checked).toBe(false);
+    });
+
+    it('"Porteiros escolhidos" sem nenhum marcado não salva', () => {
+      const { fixture, radio, salvar } = renderComPorteiros();
+      const toast = TestBed.inject(ToastService);
+      const erro = jest.spyOn(toast, 'error');
+      radio('escolhidos').click();
+      fixture.detectChanges();
+      salvar().click();
+      http.expectNone({ method: 'PUT', url: `${URL}/faciais/9` });
+      expect(erro).toHaveBeenCalledWith(expect.stringContaining('porteiro'));
+    });
+
+    it('facial já direcionado: mostra os marcados; voltar para "Todos" manda porteiros null', () => {
+      const { fixture, radio, caixa, salvar } = renderComPorteiros([{ ...FACIAL, porteiros: [4] }]);
+      expect(radio('escolhidos').checked).toBe(true);
+      expect(caixa(4)!.checked).toBe(true);
+      expect(caixa(3)!.checked).toBe(false);
+      radio('todos').click();
+      fixture.detectChanges();
+      salvar().click();
+      const req = http.expectOne({ method: 'PUT', url: `${URL}/faciais/9` });
+      expect(req.request.body.porteiros).toBeNull();
+      req.flush({ ...FACIAL, porteiros: null });
+    });
+
+    it('sem logins de portaria ativos: "Porteiros escolhidos" fica desligado e a tela diz por quê', () => {
+      const { el, radio } = renderComPorteiros([FACIAL], []);
+      expect(radio('escolhidos').disabled).toBe(true);
+      expect(el.textContent).toContain('Nenhum login de portaria ativo');
+    });
+
+    it('lista de logins não carregou: avisa e não deixa escolher (o facial segue para todos)', () => {
+      const { el, radio } = renderComPorteiros([FACIAL], new Error('x'));
+      expect(radio('escolhidos').disabled).toBe(true);
+      expect(el.textContent).toContain('Não foi possível carregar os logins de portaria');
+    });
   });
 
   it('facial mostra status e dados do instalador', () => {

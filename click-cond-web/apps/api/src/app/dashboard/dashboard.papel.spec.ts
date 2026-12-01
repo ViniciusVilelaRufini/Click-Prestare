@@ -23,3 +23,19 @@ describe('Dashboard do console — exige operador', () => {
     expect(service.summary).toHaveBeenCalledWith(1, { incluirFotoDocumento: false });
   });
 });
+
+describe('Movimento de hoje (painel expandido) — exige operador', () => {
+  it('morador é recusado', () => {
+    const service: any = { movimentoHoje: jest.fn(async () => ({})) };
+    const ctrl = new DashboardController(service);
+    expect(() => ctrl.movimentoHoje(1, { sub: 50, nome: 'QA morador', typeAccess: 'Morador' } as any)).toThrow(ForbiddenException);
+    expect(service.movimentoHoje).not.toHaveBeenCalled();
+  });
+
+  it('porteiro vê o movimento do condomínio da rota', async () => {
+    const service: any = { movimentoHoje: jest.fn(async () => ({ eventos: [] })) };
+    const ctrl = new DashboardController(service);
+    await ctrl.movimentoHoje(4, { sub: 3, nome: 'QA porteiro', id_condominio: 4 } as any);
+    expect(service.movimentoHoje).toHaveBeenCalledWith(4);
+  });
+});

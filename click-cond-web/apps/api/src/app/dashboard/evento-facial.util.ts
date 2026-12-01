@@ -122,12 +122,16 @@ export function fotoDaChamada(...candidatas: Array<string | null | undefined>): 
 }
 
 /**
- * A foto do card do evento (30/11: "Rodrigo entrou — liberado pelo morador" saía só com a inicial,
- * a Pessoa nova sem consentimento de rosto não tem foto): o que a câmera captou naquela entrada (a
- * foto da chamada) quando houver; senão a foto da Pessoa.
+ * A foto do card do evento. 30/11: a Pessoa nova sem consentimento de rosto não tem foto — a da chamada
+ * preenche. 01/12 (bancada): o snapshot automático do começo da chamada sai sem critério (quadro vazio) e
+ * cobria a foto boa do cadastro. Ordem: o recorte APROVADO do rosto da chamada; senão a foto da Pessoa;
+ * só sem nenhuma das duas, o snapshot da chamada.
  */
 export function fotoDoEvento(fotoChamada: string | null | undefined, fotoPessoa: string | null | undefined): string | undefined {
-  return fotoChamada || fotoPessoa || undefined;
+  const chamada = typeof fotoChamada === 'string' ? fotoChamada.trim() : '';
+  const pessoa = typeof fotoPessoa === 'string' ? fotoPessoa.trim() : '';
+  if (chamada && ehFotoDeRosto(chamada)) return chamada;
+  return pessoa || chamada || undefined;
 }
 
 /** Folga antes do evento: DATETIME(0) trunca o segundo do evento e o da abertura. */

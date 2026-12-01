@@ -732,15 +732,17 @@ test('portaria_facial sem conta do facial: falha na hora', () => {
   assert.equal(c.estado, 'encerrada');
 });
 
-test('portaria_facial: o facial atende → ponte console+facial, atendida pelo porteiro, sem escuta nem IA', () => {
+test('portaria_facial: o facial atende → ponte console+facial, atendida pelo porteiro, escuta (01/12) sem IA', () => {
   const { c, relogio } = portariaFacial();
   c.iniciar();
   const acoes = c.facialAtendeu('fac-canal');
   assert.deepEqual(acoes, [
     { acao: 'atender_origem' },
-    { acao: 'ponte', canais: ['web', 'fac-canal'] },
+    { acao: 'ponte', canais: ['fac-canal', 'web'] },
     { acao: 'cancelar_toques' },
     { acao: 'evento', evento: 'atendida', papel: 'portaria', uid: 3 },
+    // Pedido do dono (01/12): a escuta (nome/CPF ouvidos para o cadastro) também quando o porteiro liga para o facial.
+    { acao: 'iniciar_escuta' },
     { acao: 'agendar', nome: 'aviso', s: 150 },
     { acao: 'agendar', nome: 'fim', s: 180 },
   ]);
@@ -752,6 +754,19 @@ test('portaria_facial: o facial atende → ponte console+facial, atendida pelo p
   // O facial desliga: atendida pela portaria, com a duração.
   relogio.avancar(12);
   assert.deepEqual(c.participanteDesligou('fac-canal').at(-1), { acao: 'evento', evento: 'encerrada', resultado: 'atendida_portaria', duracao_s: 12 });
+});
+
+test('unidade_facial: o facial atende → atendida pelo morador que ligou, com escuta (01/12, "Ver portão") e sem IA', () => {
+  const c = criarChamada({ id: 6, tipo: 'unidade_facial', toqueS: 30, canalOrigem: 'app', contaFacial: 'fac12', uidOrigem: 7, relogio: relogioFalso() });
+  c.iniciar();
+  const acoes = c.facialAtendeu('fac-canal');
+  assert.deepEqual(acoes.find((a) => a.acao === 'evento'), { acao: 'evento', evento: 'atendida', papel: 'morador', uid: 7 });
+  // Pedido do dono (01/12): o morador que liga para o portão também tem a escuta (nome/CPF ouvidos para o cadastro).
+  assert.ok(nomes(acoes).includes('iniciar_escuta'));
+  assert.ok(nomes(acoes).indexOf('iniciar_escuta') > nomes(acoes).indexOf('evento'), 'a escuta vem depois do atendida');
+  assert.ok(!nomes(acoes).includes('iniciar_ia'));
+  // O canal ouvido é o do facial que atendeu, nunca a origem (o app do morador).
+  assert.equal(c.canalFacial, 'fac-canal');
 });
 
 test('portaria_facial: ninguém do app/morador/porteiro entra pelo token', () => {

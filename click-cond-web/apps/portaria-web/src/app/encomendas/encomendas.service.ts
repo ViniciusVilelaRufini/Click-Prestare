@@ -29,6 +29,11 @@ export interface Encomenda {
   avisados?: number;
   /** Lista leve: a retirada tem assinatura ou foto (abertas por GET :id). */
   tem_comprovante?: boolean;
+  /** Pacote liberado numa chamada do interfone (dono, 01/12): a chamada, a observação e a foto da chamada. */
+  id_chamada_interfone?: number | null;
+  observacao?: string | null;
+  /** Foto da chamada (link assinado; some com a retenção) e o portão. null nas demais. */
+  entrada_interfone?: { foto?: string | null; portao?: string | null } | null;
 }
 
 export interface CreateEncomenda {

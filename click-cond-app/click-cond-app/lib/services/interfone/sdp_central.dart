@@ -67,13 +67,21 @@ final RegExp _reSsrc = RegExp(r'^a=ssrc:(\d+) ');
 final RegExp _reMid = RegExp(r'^a=mid:(\S+)');
 final RegExp _rePm1 = RegExp(r'(^|[;\s])packetization-mode=1(;|$)');
 
-/// Posição do H264 na preferência (menor = melhor).
+final RegExp _rePerfil = RegExp(r'profile-level-id=([0-9a-f]{4})');
+
+/// Posição do H264 na preferência (menor = melhor), pelo PERFIL (não pelo nível): o facial manda
+/// Constrained Baseline. Bancada 01/12: o iPhone oferece `640c34` (High) antes de `42e034` e só o nível
+/// 3.1 exato (42e01f) era reconhecido — a central ficava com o High e o vídeo do facial saía preto no
+/// iPhone (o Android oferece 42e0xx e funcionava).
 int _rankH264(String? fmtp) {
   final f = (fmtp ?? '').toLowerCase();
-  if (!_rePm1.hasMatch(f)) return 3;
-  if (f.contains('profile-level-id=42e01f')) return 0;
-  if (f.contains('profile-level-id=42001f')) return 1;
-  return 2;
+  if (!_rePm1.hasMatch(f)) return 5;
+  final perfil = _rePerfil.firstMatch(f)?.group(1) ?? '';
+  if (perfil.startsWith('42e0')) return 0; // Constrained Baseline
+  if (perfil.startsWith('4200') || perfil.startsWith('4240')) return 1; // Baseline
+  if (perfil.startsWith('4d')) return 2; // Main
+  if (perfil.isEmpty) return 3;
+  return 4; // High e outros
 }
 
 ({List<String> linhas, String? midRecusado}) _filtrarMidia(List<String> s) {
@@ -121,7 +129,13 @@ int _rankH264(String? fmtp) {
   final List<String> cabecalho;
   var soRtpmap = false;
   if (manter.isNotEmpty) {
-    cabecalho = <String>[...m.sublist(0, 3), ...formatos.where(manter.contains)];
+    // Vídeo: a ordem da preferência (a central fica com o primeiro), cada rtx logo depois do seu.
+    final ordemFinal = tipo == 'video'
+        ? <String>[
+            for (final pt in candidatos) ...[pt, ...rtxMantidos.where((r) => apt[r] == pt)],
+          ]
+        : formatos.where(manter.contains).toList();
+    cabecalho = <String>[...m.sublist(0, 3), ...ordemFinal];
   } else {
     // Nada aceito: recusa a mídia (porta 0). O m= precisa de ao menos um
     // formato, e o pjmedia exige o rtpmap dele.
@@ -168,4 +182,47 @@ int _rankH264(String? fmtp) {
     }
   }
   return (linhas: out, midRecusado: mid);
+}
+
+/// Ligação do morador para o facial (`unidade_facial`): o vídeo da oferta vai
+/// em sendrecv, não recvonly. Na bancada de 30/11 o VTO Dahua só mandou vídeo
+/// com o re-INVITE em áudio, depois vídeo, e o vídeo sendrecv (o app não manda
+/// imagem: não há track de câmera). Rede de segurança do transceiver em
+/// sendrecv ([SipVoz]): troca a direção só na seção m=video; o resto e a ordem
+/// das mídias ficam iguais. Sem direção na seção, põe a=sendrecv.
+String videoSendrecvNoSdp(String sdp) {
+  final quebra = sdp.contains('\r\n') ? '\r\n' : '\n';
+  final linhas = sdp.split(quebra);
+  final saida = <String>[];
+  var noVideo = false;
+  var temDirecao = false;
+  void fecharVideo() {
+    if (noVideo && !temDirecao) {
+      // Depois das linhas da seção, antes de uma linha vazia final.
+      var i = saida.length;
+      while (i > 0 && saida[i - 1].isEmpty) {
+        i--;
+      }
+      saida.insert(i, 'a=sendrecv');
+    }
+  }
+
+  const direcoes = {'a=recvonly', 'a=sendonly', 'a=inactive', 'a=sendrecv'};
+  for (final l in linhas) {
+    if (l.startsWith('m=')) {
+      fecharVideo();
+      noVideo = l.startsWith('m=video') && !l.startsWith('m=video 0 ');
+      temDirecao = false;
+      saida.add(l);
+      continue;
+    }
+    if (noVideo && direcoes.contains(l)) {
+      temDirecao = true;
+      saida.add('a=sendrecv');
+      continue;
+    }
+    saida.add(l);
+  }
+  fecharVideo();
+  return saida.join(quebra);
 }

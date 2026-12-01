@@ -2,6 +2,7 @@ import { cpfValido } from '../common/documento.util';
 import { DIGITO_FALADO } from './documento-falado';
 import { nomeProprio } from './nome-falado';
 import { textoSimples } from './unidade-falada';
+import { EMPRESAS_ENTREGA, empresaDeEntregaNoTexto } from '../common/entrega-interfone';
 
 /** Sugestões tiradas da fala do visitante (a portaria confirma; nada é gravado sozinho). */
 export interface SugestoesFala {
@@ -198,25 +199,12 @@ export function motivoNaFala(fala: unknown): string | null {
   return /\p{L}{2,}/u.test(motivo) ? motivo : null;
 }
 
-/** Empresas de entrega (texto sem acento, minúsculo) → como mostrar. A mais específica antes. */
-const EMPRESAS_ENTREGA: ReadonlyArray<readonly [RegExp, string]> = [
-  [/\bze delivery\b/, 'Zé Delivery'],
-  [/\b(?:ifood|i food)\b/, 'iFood'],
-  [/\brapp?i\b/, 'Rappi'],
-  [/\bmercado ?livre\b/, 'Mercado Livre'],
-  [/\bshop?pee?\b/, 'Shopee'],
-  [/\bamazon\b/, 'Amazon'],
-  [/\b(?:correios?|sedex)\b/, 'Correios'],
-  [/\bloggi\b/, 'Loggi'],
-  [/\bali ?express\b/, 'AliExpress'],
-  [/\bshein\b/, 'Shein'],
-  [/\b(?:magalu|magazine luiza)\b/, 'Magalu'],
-  [/\buber ?eats\b/, 'Uber Eats'],
-  [/\b99 ?food\b/, '99Food'],
-  [/\bkeeta\b/, 'Keeta'],
-  [/\bjadlog\b/, 'Jadlog'],
-  [/\btotal express\b/, 'Total Express'],
-];
+/**
+ * Empresas de entrega: a lista única fica em common/entrega-interfone.ts (comida x pacote, decisão do
+ * dono de 01/12). Reexportada aqui para quem já a importava deste arquivo.
+ */
+export { empresaDeEntregaNoTexto };
+
 /** Palavras de entrega ("vim entregar um documento" NÃO é entrega: é visita com motivo). */
 const PALAVRAS_ENTREGA = /\b(?:entregas?|entregador(?:a|es)?|encomendas?|pacotes?|pedidos?|delivery|motoboy)\b/;
 
@@ -230,7 +218,7 @@ export function entregaNaFala(texto: unknown): { empresa: string | null } | null
   for (const fala of falasDoTrecho(texto)) {
     const t = textoSimples(fala);
     if (!t) continue;
-    for (const [re, empresa] of EMPRESAS_ENTREGA) {
+    for (const { re, nome: empresa } of EMPRESAS_ENTREGA) {
       if (!re.test(t)) continue;
       if (PALAVRAS_ENTREGA.test(t.replace(new RegExp(re.source, 'g'), ' '))) return { empresa };
     }

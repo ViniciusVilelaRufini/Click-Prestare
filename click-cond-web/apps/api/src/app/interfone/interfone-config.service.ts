@@ -16,6 +16,7 @@ import { normalizarFabricante } from '../facial/fabricantes';
 import { validarAgenda } from './destino-portaria';
 import type { FaixaAgenda } from './destino-portaria';
 import { condominiosComIa } from './ia-portao';
+import { lerPorteiros, validarPorteirosFacial } from './porteiros-facial';
 
 /**
  * Facial pelo tipo: cadastros antigos têm `tipo` vazio e contam como facial,
@@ -285,18 +286,42 @@ export class InterfoneConfigService {
       orderBy: { id: 'asc' },
     });
     const auto = await this.configAutomaticaDisponivel(idCondominio);
-    return lista.map((f) => this.paraFacial(f, auto));
+    const ativos = await this.idsPorteirosAtivos(idCondominio);
+    return lista.map((f) => this.paraFacial(f, auto, ativos));
+  }
+
+  /**
+   * Logins de portaria ativos do condomínio, para o síndico escolher para quem cada facial toca no console
+   * (condomínio com duas portarias). Sem senha, e-mail nem telefone: só o que a escolha precisa.
+   */
+  async porteiros(idCondominio: number): Promise<{ id: number; nome: string; login: string }[]> {
+    await this.assertContratado(idCondominio);
+    return this.porteirosAtivos(idCondominio);
+  }
+
+  private porteirosAtivos(idCondominio: number): Promise<{ id: number; nome: string; login: string }[]> {
+    return this.prisma.funcionarios_Portaria.findMany({
+      where: { id_condominio: idCondominio, ativo: 1 },
+      select: { id: true, nome: true, login: true },
+      orderBy: [{ nome: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  private async idsPorteirosAtivos(idCondominio: number): Promise<Set<number>> {
+    return new Set((await this.porteirosAtivos(idCondominio)).map((p) => p.id));
   }
 
   async salvarFacial(
     idCondominio: number,
     idFacial: number,
-    body: { habilitado?: boolean; blocos?: string[] | null; dtmf?: string | null },
+    body: { habilitado?: boolean; blocos?: string[] | null; dtmf?: string | null; porteiros?: number[] | null },
     ator: AtorConfig,
   ) {
     await this.assertContratado(idCondominio);
     const f = await this.facialDoCondominio(idCondominio, idFacial);
     const data: Record<string, unknown> = {};
+    /** Nomes dos porteiros escolhidos para a auditoria ('todos' = voltou ao padrão); undefined = não mexeu. */
+    let porteirosAuditoria: string[] | 'todos' | undefined;
 
     if (body?.habilitado !== undefined) {
       if (typeof body.habilitado !== 'boolean') throw new BadRequestException('habilitado deve ser true ou false.');
@@ -320,6 +345,22 @@ export class InterfoneConfigService {
       if (d && !/^[0-9*#]{1,10}$/.test(d)) throw new BadRequestException('dtmf: só dígitos, * e #, até 10.');
       data['interfone_dtmf'] = d || null;
     }
+    // Toca para: null/[] = todos os porteiros; lista = só esses logins (ativos e deste condomínio).
+    if (body?.porteiros !== undefined) {
+      const ids = validarPorteirosFacial(body.porteiros);
+      if (!ids) {
+        data['interfone_porteiros'] = null;
+        porteirosAuditoria = 'todos';
+      } else {
+        const ativos = await this.porteirosAtivos(idCondominio);
+        const faltam = ids.filter((id) => !ativos.some((p) => p.id === id));
+        if (faltam.length) {
+          throw new BadRequestException({ statusCode: 400, message: 'Porteiro inexistente, desativado ou de outro condomínio.', porteiros: faltam });
+        }
+        data['interfone_porteiros'] = JSON.stringify(ids);
+        porteirosAuditoria = ids.map((id) => ativos.find((p) => p.id === id)?.nome ?? String(id));
+      }
+    }
 
     if (Object.keys(data).length) {
       await this.prisma.facial_Devices.update({ where: { id: f.id }, data });
@@ -328,9 +369,14 @@ export class InterfoneConfigService {
         id_facial: f.id,
         alteracoes: semSenha,
         senha_gerada: _senha !== undefined,
+        ...(porteirosAuditoria !== undefined ? { porteiros: porteirosAuditoria } : {}),
       });
     }
-    return this.paraFacial(await this.facialDoCondominio(idCondominio, idFacial), await this.configAutomaticaDisponivel(idCondominio));
+    return this.paraFacial(
+      await this.facialDoCondominio(idCondominio, idFacial),
+      await this.configAutomaticaDisponivel(idCondominio),
+      await this.idsPorteirosAtivos(idCondominio),
+    );
   }
 
   async novaSenha(idCondominio: number, idFacial: number, ator: AtorConfig): Promise<{ senha: string }> {
@@ -772,7 +818,10 @@ export class InterfoneConfigService {
     interfone_senha: string | null;
     interfone_registrado: number;
     interfone_registrado_em: Date | null;
-  }, configAutomatica = false) {
+    interfone_porteiros?: string | null;
+  }, configAutomatica = false, porteirosAtivos: Set<number> = new Set()) {
+    // Só os escolhidos ainda ativos neste condomínio; nenhum sobrou = todos (o mesmo que a chamada faz).
+    const porteiros = (lerPorteiros(f.interfone_porteiros) ?? []).filter((id) => porteirosAtivos.has(id));
     return {
       id: f.id,
       nome: f.nome,
@@ -788,6 +837,8 @@ export class InterfoneConfigService {
       registrado_em: f.interfone_registrado_em ?? null,
       /** Intelbras: o console oferece "Configurar automaticamente" (G1). */
       config_automatica: configAutomatica && f.ativo === 1 && temConfigAutomatica(f.fabricante),
+      /** Toca para: ids dos porteiros escolhidos; null = todos os porteiros do condomínio. */
+      porteiros: porteiros.length ? porteiros : null,
     };
   }
 
