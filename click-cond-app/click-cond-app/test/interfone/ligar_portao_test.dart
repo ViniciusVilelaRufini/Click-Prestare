@@ -80,7 +80,7 @@ void main() {
     ChamadaNaTela.redefinirParaTeste();
   });
 
-  testWidgets('ligar para o portão: tela com vídeo, oferta sendrecv, alto-falante e deslizar para abrir', (tester) async {
+  testWidgets('ligar para o portão: tela com vídeo, oferta normal (recvonly), alto-falante e deslizar para abrir', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.reset);
@@ -105,9 +105,9 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    // Entra direto (sem atender) e com o vídeo em sendrecv.
+    // Entra direto (sem atender) e com a oferta normal (o servidor não renegocia o facial).
     expect(rotas.where((r) => r.endsWith('/atender')), isEmpty);
-    expect(conectados.single.videoSendrecv, isTrue);
+    expect(conectados.single.videoSendrecv, isFalse);
     // Layout com vídeo do facial (não o de voz da portaria).
     expect(find.byKey(const Key('interfone-video')), findsOneWidget);
     expect(find.text('FACIAL PRINCIPAL'), findsOneWidget);
@@ -158,7 +158,7 @@ void main() {
       return ctx;
     }
 
-    testWidgets('dá certo: a chamada vai para a tela como unidade_facial com vídeo sendrecv', (tester) async {
+    testWidgets('dá certo: a chamada vai para a tela como unidade_facial com a oferta normal', (tester) async {
       final ctx = await montar(tester);
       resposta.complete(http.Response(jsonEncode(_entrada), 201));
       await tester.runAsync(() => ligarParaPortao(ctx, 7,
@@ -168,7 +168,7 @@ void main() {
       expect(p.id, 41);
       expect(p.tipo, 'unidade_facial');
       expect(p.portao, 'Facial principal');
-      expect(p.jaConectado!.videoSendrecv, isTrue);
+      expect(p.jaConectado!.videoSendrecv, isFalse);
     });
 
     testWidgets('facial desconectado (409): avisa e não abre a tela', (tester) async {

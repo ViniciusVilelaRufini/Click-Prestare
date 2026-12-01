@@ -28,6 +28,8 @@ const CONTA_FACIAL = /^fac-?\d{1,10}$/;
 const CONTA_MONITOR = /^mon-?\d{1,10}$/;
 const NUMERO = /^\d{1,10}$/;
 const TIPOS_FACIAL = new Set(['facial_unidade', 'facial_portaria']);
+/** Chamadas que o serviço origina ao facial (console ou app do morador liga para o portão). */
+const TIPOS_CHAMA_FACIAL = new Set(['portaria_facial', 'unidade_facial']);
 const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria', 'portaria_facial', 'unidade_facial']);
 /** portaria_facial: o facial é chamado com áudio e vídeo (sem isto o originate pode sair só com áudio). */
 const FORMATOS_FACIAL = 'ulaw,alaw,h264';
@@ -418,7 +420,8 @@ export function criarServico({
         await atender(c, a.canal);
         return;
       case 'ponte':
-        if (!c.ponte) c.ponte = await ari.criarPonte();
+        // Chamada que nós fazemos ao facial: ponte de mistura com vídeo de fonte única (ver ari.criarPonte).
+        if (!c.ponte) c.ponte = await ari.criarPonte(TIPOS_CHAMA_FACIAL.has(c.maquina.tipo) ? { videoUnico: true } : undefined);
         await ari.adicionarNaPonte(c.ponte, a.canais);
         await fixarVideo(c);
         return;

@@ -50,9 +50,12 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
       });
     },
 
-    async criarPonte() {
+    async criarPonte({ videoUnico = false } = {}) {
       // proxy_media: sem ponte nativa entre o WebRTC (DTLS-SRTP/ICE) e o RTP puro do facial.
-      const ponte = await client.bridges.create({ type: 'mixing,proxy_media' });
+      // videoUnico (chamada que NÓS fazemos ao facial: portaria_facial/unidade_facial): mistura com fonte única de
+      // vídeo. Na ponte simples o Asterisk espelha a topologia do app/console (vídeo recvonly) num re-INVITE ao
+      // facial e o VTO Dahua derruba o vídeo (bancada 30/11); na mistura cada perna fica com a sua negociação.
+      const ponte = await client.bridges.create({ type: videoUnico ? 'mixing,proxy_media,video_single' : 'mixing,proxy_media' });
       return ponte.id;
     },
     adicionarNaPonte: (ponte, canais) => client.bridges.addChannel({ bridgeId: ponte, channel: canais.join(',') }),
