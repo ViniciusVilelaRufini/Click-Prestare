@@ -247,4 +247,78 @@ void main() {
     expect(s.estadoAtual, 'encerrada');
     expect(helper.settings, isNull);
   });
+
+  group('ligar para o portão (unidade_facial): vídeo sendrecv, áudio primeiro', () {
+    Future<RTCSessionDescription> modificar(Map<String, dynamic> opcoes, String sdp) {
+      final r = opcoes['rtcOfferConstraints'] as Map<String, dynamic>;
+      final lista = r['offerModifiers'] as List<Future<RTCSessionDescription> Function(RTCSessionDescription)>;
+      return lista.single(RTCSessionDescription(sdp, 'offer'));
+    }
+
+    test('sem conexão à mão: a oferta sai com o vídeo sendrecv (e filtrada)', () async {
+      final saida = await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true), ofertaChrome);
+      final video = saida.sdp!.substring(saida.sdp!.indexOf('m=video'));
+      expect(video, contains('a=sendrecv'));
+      expect(video, isNot(contains('a=recvonly')));
+      expect(saida.sdp!.indexOf('m=audio'), lessThan(saida.sdp!.indexOf('m=video')));
+      expect(saida.sdp, isNot(contains('VP8')));
+    });
+
+    test('com a conexão: põe o transceiver de vídeo em sendrecv e refaz a oferta', () async {
+      final video = _Transceiver('video');
+      final audio = _Transceiver('audio');
+      final pc = _Conexao([audio, video], ofertaRefeita: ofertaChrome.replaceFirst('a=recvonly', 'a=sendrecv'));
+      final saida = await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true, conexao: () => pc), ofertaChrome);
+      expect(video.direcao, TransceiverDirection.SendRecv);
+      expect(audio.direcao, isNull);
+      expect(pc.ofertas, 1);
+      final v = saida.sdp!.substring(saida.sdp!.indexOf('m=video'));
+      expect(v, contains('a=sendrecv'));
+    });
+
+    test('chamada comum (facial tocando, portaria): vídeo continua recvonly', () async {
+      final saida = await modificar(SipVoz.opcoesDaChamada(), ofertaChrome);
+      expect(saida.sdp!.substring(saida.sdp!.indexOf('m=video')), contains('a=recvonly'));
+    });
+
+    test('a sessão usa o sendrecv só quando os dados pedem', () async {
+      final s = await SipVoz.entrar(_dados.comVideoSendrecv(), video: null, helper: helper, obterMicrofone: (_) async => microfone);
+      helper.transporte(TransportStateEnum.CONNECTED);
+      await Future<void>.delayed(Duration.zero);
+      final saida = await modificar(helper.ligacoes.single.opcoes!, ofertaChrome);
+      expect(saida.sdp!.substring(saida.sdp!.indexOf('m=video')), contains('a=sendrecv'));
+      s.encerrar();
+    });
+  });
 }
+
+class _Receptor extends Fake implements RTCRtpReceiver {
+  _Receptor(this.kind);
+  final String kind;
+  @override
+  MediaStreamTrack? get track => _Faixa(kind);
+}
+
+class _Transceiver extends Fake implements RTCRtpTransceiver {
+  _Transceiver(String kind) : receiver = _Receptor(kind);
+  @override
+  final RTCRtpReceiver receiver;
+  TransceiverDirection? direcao;
+  @override
+  Future<void> setDirection(TransceiverDirection d) async => direcao = d;
+}
+
+class _Conexao extends Fake implements RTCPeerConnection {
+  _Conexao(this.lista, {required this.ofertaRefeita});
+  final List<RTCRtpTransceiver> lista;
+  final String ofertaRefeita;
+  int ofertas = 0;
+  @override
+  Future<List<RTCRtpTransceiver>> getTransceivers() async => lista;
+  @override
+  Future<RTCSessionDescription> createOffer([Map<String, dynamic>? constraints]) async {
+    ofertas++;
+    return RTCSessionDescription(ofertaRefeita, 'offer');
+  }
+}
+

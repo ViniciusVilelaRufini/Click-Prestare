@@ -75,19 +75,67 @@ class SipVoz {
   /// codecs. `setCodecPreferences` ficou de fora: o transceiver de vídeo só
   /// de recebimento nasce dentro do `createOffer` (OfferToReceiveVideo), sem
   /// ponto para preferir codecs antes da oferta.
+  ///
+  /// [videoSendrecv] (ligação do morador para o facial, `unidade_facial`): o
+  /// vídeo vai em sendrecv. O transceiver de vídeo nasce recvonly dentro do
+  /// `createOffer` (depois do áudio do microfone, então a ordem já é áudio,
+  /// vídeo); o modificador o passa para sendrecv e refaz a oferta com a
+  /// [conexao] — o mesmo que o console faz dentro do createOffer. Sem a
+  /// conexão (ou se falhar), a direção é trocada no SDP ([videoSendrecvNoSdp]).
   @visibleForTesting
-  static Map<String, dynamic> opcoesDaChamada() => <String, dynamic>{
-        'mediaConstraints': <String, dynamic>{'audio': true, 'video': false},
-        'rtcOfferConstraints': <String, dynamic>{
-          'mandatory': <String, dynamic>{
-            'OfferToReceiveAudio': true,
-            'OfferToReceiveVideo': true,
-          },
-          'optional': <dynamic>[],
-          // Tipo exato: o sip_ua atribui a uma lista tipada (List<dynamic> quebra).
-          'offerModifiers': <Future<RTCSessionDescription> Function(RTCSessionDescription)>[_ofertaParaCentral],
-        },
-      };
+  static Map<String, dynamic> opcoesDaChamada({
+    bool videoSendrecv = false,
+    RTCPeerConnection? Function()? conexao,
+  }) {
+    final mandatory = <String, dynamic>{
+      'OfferToReceiveAudio': true,
+      'OfferToReceiveVideo': true,
+    };
+    Future<RTCSessionDescription> modificar(RTCSessionDescription d) async {
+      var oferta = d;
+      if (videoSendrecv) {
+        oferta = await _comVideoSendrecv(oferta, conexao?.call(), mandatory);
+      }
+      return _ofertaParaCentral(oferta);
+    }
+
+    return <String, dynamic>{
+      'mediaConstraints': <String, dynamic>{'audio': true, 'video': false},
+      'rtcOfferConstraints': <String, dynamic>{
+        'mandatory': mandatory,
+        'optional': <dynamic>[],
+        // Tipo exato: o sip_ua atribui a uma lista tipada (List<dynamic> quebra).
+        'offerModifiers': <Future<RTCSessionDescription> Function(RTCSessionDescription)>[
+          videoSendrecv ? modificar : _ofertaParaCentral,
+        ],
+      },
+    };
+  }
+
+  static Future<RTCSessionDescription> _comVideoSendrecv(
+    RTCSessionDescription d,
+    RTCPeerConnection? pc,
+    Map<String, dynamic> mandatory,
+  ) async {
+    var oferta = d;
+    if (pc != null) {
+      try {
+        var mudou = false;
+        for (final t in await pc.getTransceivers()) {
+          if (t.receiver.track?.kind == 'video') {
+            await t.setDirection(TransceiverDirection.SendRecv);
+            mudou = true;
+          }
+        }
+        if (mudou) {
+          oferta = await pc.createOffer(<String, dynamic>{'mandatory': mandatory, 'optional': <dynamic>[]});
+        }
+      } catch (e) {
+        logDebug('[Interfone] vídeo sendrecv: ${e.runtimeType}');
+      }
+    }
+    return RTCSessionDescription(videoSendrecvNoSdp(oferta.sdp ?? ''), oferta.type);
+  }
 
   static Future<RTCSessionDescription> _ofertaParaCentral(RTCSessionDescription d) async =>
       RTCSessionDescription(filtrarSdpParaCentral(d.sdp ?? ''), d.type);
@@ -163,7 +211,11 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
       voiceOnly: false,
       mediaStream: _local,
       headers: ['X-Prestare-Token: ${_dados.token}'],
-      customOptions: SipVoz.opcoesDaChamada(),
+      customOptions: SipVoz.opcoesDaChamada(
+        videoSendrecv: _dados.videoSendrecv,
+        // O Call chega no CALL_INITIATION, antes de o sip_ua montar a oferta.
+        conexao: () => _call?.peerConnection,
+      ),
     );
     if (!ok) encerrar();
   }
