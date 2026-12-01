@@ -97,7 +97,8 @@ const TIPOS_NA_PORTARIA: readonly string[] = ['facial_unidade', 'facial_portaria
 const TIPOS_COM_PORTAO: readonly string[] = ['facial_unidade', 'facial_portaria'];
 /**
  * Console liga para o facial (30/11): o porteiro chama o terminal do portão. Tem portão para abrir (o
- * do próprio facial), mas não tem cadastro, escuta nem pedido: só o `abrir` (sem motivo, como nas outras do porteiro).
+ * do próprio facial), sem motivo, como nas outras do porteiro. Desde 01/12 tem também o cadastro rápido, a foto,
+ * a consulta de CPF e a escuta, como na facial_portaria atendida — só para o porteiro que ligou. Pedido, não.
  */
 const TIPO_PORTARIA_FACIAL = 'portaria_facial';
 /** Selo de não atendidas (app): quando o morador viu o histórico da unidade (EstadoCompartilhado, sem SQL). */
@@ -611,7 +612,7 @@ export class InterfoneAcoesService {
     const descricao = c.tipo === TIPO_UNIDADE_FACIAL
       ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial (${unidade || 'sem unidade'})`
       : ligacaoParaFacial
-      ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial`
+      ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial${ctx ? ` — ${ctx.nomePessoa} (${unidade || 'sem unidade'})` : ''}`
       : ctx
       ? `Portão "${c.facial.nome}" aberto pelo interfone ${quem.papel === 'morador' ? 'pelo morador' : 'pela portaria'} — ${ctx.nomePessoa} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`;
@@ -641,8 +642,9 @@ export class InterfoneAcoesService {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException({ statusCode: 404, motivo: 'chamada_nao_encontrada', message: 'Chamada não encontrada.' });
     await this.assertPodeVer(c, quem);
-    if (!temPortao(c)) return { ok: false, motivo: 'sem_portao' };
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
+    // Ligação do console para o facial (01/12): o portão é o do próprio facial chamado.
+    if (!temPortao(c) && !(c.tipo === TIPO_PORTARIA_FACIAL && temFacial(c))) return { ok: false, motivo: 'sem_portao' };
+    if (!atendeuNaPortaria(c, quem.uid)) return { ok: false, motivo: 'atendida_por_outro' };
     if (corpo.abrir) {
       if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     } else if (!chamadaNaJanelaDoPedido(c, this.agora())) {
@@ -990,7 +992,7 @@ export class InterfoneAcoesService {
   /** "Foto": só o porteiro que atendeu, com a chamada atendida. Tira a foto do rosto e devolve a da chamada. */
   async fotoNaChamada(id: number, quem: QuemPortaria): Promise<{ ok: true; foto_url: string | null } | { ok: false; motivo: string }> {
     const c = await this.chamadaDoPorteiro(id, quem);
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false, motivo: 'atendida_por_outro' };
+    if (!atendeuNaPortaria(c, quem.uid)) return { ok: false, motivo: 'atendida_por_outro' };
     if (c.estado !== 'atendida') return { ok: false, motivo: 'chamada_nao_atendida' };
     if (!this.fotos) return { ok: false, motivo: 'indisponivel' };
     const r = await this.fotos.fotoDoRosto(c.id);
@@ -1012,7 +1014,7 @@ export class InterfoneAcoesService {
     nome: string,
   ): Promise<{ encontrada: false } | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean; nome_bate: boolean }> {
     const c = await this.chamadaDoPorteiro(id, quem);
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
+    if (!atendeuNaPortaria(c, quem.uid)) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
     if (!chamadaNaJanelaDoPedido(c, this.agora())) return { encontrada: false };
     const p = this.cadastro ? await this.cadastro.pessoaPeloCpf(c.id_condominio, cpf, nome) : null;
     // R-cpf3: toda consulta fica na auditoria, com um hash do CPF (nunca o CPF; sem segredo, só a ação).
@@ -1037,7 +1039,7 @@ export class InterfoneAcoesService {
   /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */
   async pararEscuta(id: number, quem: QuemPortaria): Promise<{ ok: boolean }> {
     const c = await this.chamadaDoPorteiro(id, quem);
-    if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== quem.uid) return { ok: false };
+    if (!atendeuNaPortaria(c, quem.uid)) return { ok: false };
     return { ok: await this.voz.pararEscuta(c.id) };
   }
 
@@ -1935,6 +1937,17 @@ interface ContextoHistorico {
 type ChamadaComPortao = ChamadaCarregada & { id_facial: number; facial: NonNullable<ChamadaCarregada['facial']> };
 function temPortao(c: ChamadaCarregada): c is ChamadaComPortao {
   return TIPOS_COM_PORTAO.includes(c.tipo) && temFacial(c);
+}
+/**
+ * O porteiro `uid` atendeu esta chamada (cadastro, foto, CPF e escuta do console). Na ligação do console para
+ * o facial (portaria_facial) quem "atendeu" é quem ligou: além do atendida_por, o porteiro da origem.
+ */
+function atendeuNaPortaria(
+  c: { tipo: string; atendida_por_tipo: string | null; atendida_por_id: number | null; id_porteiro_origem?: number | null },
+  uid: number,
+): boolean {
+  if (c.atendida_por_tipo !== 'portaria' || c.atendida_por_id !== uid) return false;
+  return c.tipo !== TIPO_PORTARIA_FACIAL || c.id_porteiro_origem === uid;
 }
 /** O facial da chamada ainda está cadastrado (o portão que o `abrir` aciona). */
 function temFacial(c: ChamadaCarregada): c is ChamadaComPortao {

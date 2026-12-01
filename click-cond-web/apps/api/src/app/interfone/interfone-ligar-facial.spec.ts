@@ -237,16 +237,6 @@ describe('na conversa com o facial', () => {
     expect(m.voz.dtmf).toHaveBeenCalledWith(id, '#1');
   });
 
-  it('o cadastro do visitante (fluxo da chamada que chegou) não vale na ligação para o facial', async () => {
-    const m = montar();
-    const id = await atendida(m);
-    const r = await m.acoes.cadastrarNaChamada(id, CARLOS, {
-      nome: 'Érica', cpf: null, tipo: 'visita', id_apartamento: 100, consentimento_rosto: false, abrir: true,
-      assistido: { nome: false, cpf: false }, foto_nova: false, confirmou_mesma_pessoa: false,
-    } as any);
-    expect(r).toEqual({ ok: false, motivo: 'sem_portao' });
-  });
-
   it('ninguém "atende" a ligação para o facial pela rota de atender (morador nem porteiro)', async () => {
     const m = montar();
     const d = await m.acoes.ligarFacial(CARLOS, 12);
@@ -261,6 +251,158 @@ describe('na conversa com o facial', () => {
     await m.nucleo.evento(d.id, { evento: 'atendida', papel: 'portaria', uid: 3 });
     await expect(m.acoes.encerrarPortaria(d.id, CARLOS)).resolves.toEqual({ ok: true });
     expect(m.voz.encerrar).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('cadastro na ligação para o facial (pedido do dono, 01/12: "Iniciar cadastro")', () => {
+  const CORPO = {
+    nome: 'Érica',
+    cpf: null,
+    tipo: 'visita' as const,
+    id_apartamento: 100,
+    consentimento_rosto: false,
+    abrir: true,
+    assistido: { nome: true, cpf: false },
+    foto_nova: false,
+    confirmou_mesma_pessoa: false,
+  };
+  const OK_CADASTRO = { ok: true as const, idVisita: 70, idPessoa: 5, nomePessoa: 'Érica', tipoPessoa: 'visitante' as const, pin: '123456' };
+
+  function montarCadastro() {
+    const m = montar();
+    const cadastro = {
+      cadastrarPelaPortaria: jest.fn(async (): Promise<any> => OK_CADASTRO),
+      pessoaPeloCpf: jest.fn(async (): Promise<any> => ({ nome: 'Érica Souza', foto: 'https://arquivos.exemplo/visitantes/e.jpg', bloqueado: false, nomeBate: true })),
+    };
+    const fotos = { fotoDoRosto: jest.fn(async (): Promise<any> => ({ ok: true })), pararCacaDoRosto: jest.fn() };
+    const storage = { assinarUrl: jest.fn(async (u: string) => `${u}?assinada=1`) };
+    const acoes = new InterfoneAcoesService(
+      m.prisma,
+      m.nucleo,
+      m.push as any,
+      m.voz as any,
+      m.facial as any,
+      m.auditoria as any,
+      storage as any,
+      cadastro as any,
+      fotos as any,
+    );
+    acoes.agora = () => AGORA;
+    return { ...m, acoes, cadastro, fotos, storage };
+  }
+
+  /** Carlos liga para o Portão social (12) e o facial atende: para a API quem atendeu é ele. */
+  async function atendida(m: ReturnType<typeof montarCadastro>) {
+    const d = await m.acoes.ligarFacial(CARLOS, 12);
+    await m.nucleo.evento(d.id, { evento: 'atendida', papel: 'portaria', uid: 3 });
+    return d.id;
+  }
+
+  it('cadastrar e abrir: cadastra na unidade escolhida, abre o portão do PRÓPRIO facial chamado com o visitante, marca a entrada e para a escuta', async () => {
+    const m = montarCadastro();
+    await m.prisma.visitas.create({ data: { id: 70, id_condominio: 1, id_apartamento: 100, data_entrada: null } });
+    const id = await atendida(m);
+    await expect(m.acoes.cadastrarNaChamada(id, CARLOS, CORPO)).resolves.toEqual({ ok: true, id_visita: 70, pin: '123456', aberto: true });
+    expect(m.cadastro.cadastrarPelaPortaria).toHaveBeenCalledWith(
+      expect.objectContaining({ idChamada: id, idCondominio: 1, idApartamento: 100, nome: 'Érica', porteiro: { uid: 3, nome: 'Carlos Porteiro' } }),
+    );
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+      origem: 'interfone',
+      tipoPessoa: 'visitante',
+      idPessoa: 5,
+      nomePessoa: 'Érica',
+      credencial: `interfone:portaria:${id}`,
+      refs: { origem: 'portaria_interfone', id_chamada: id, id_pessoa_ref: 5, id_visita: 70 },
+    });
+    expect(m.auditoria.registrar).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        autor_id: 3,
+        descricao: 'Portão "Portão social" aberto pela portaria na ligação do console para o facial — Érica (Bloco A · Apto 106)',
+        detalhes: expect.objectContaining({ papel: 'portaria', id_facial: 12 }),
+      }),
+    );
+    expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toEqual(new Date(AGORA));
+    await m.nucleo.ociosos();
+    expect(m.voz.pararEscuta).toHaveBeenCalledWith(id);
+  });
+
+  it('só cadastrar (sem abrir): cadastra e não aciona o portão', async () => {
+    const m = montarCadastro();
+    const id = await atendida(m);
+    await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, abrir: false })).resolves.toEqual({ ok: true, id_visita: 70, pin: '123456', aberto: null });
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('entrega: só abre o portão do facial chamado, sem cadastro', async () => {
+    const m = montarCadastro();
+    const id = await atendida(m);
+    await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, tipo: 'entrega', nome: 'iFood' })).resolves.toEqual({
+      ok: true,
+      id_visita: null,
+      pin: null,
+      aberto: true,
+    });
+    expect(m.cadastro.cadastrarPelaPortaria).not.toHaveBeenCalled();
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, expect.objectContaining({ tipoPessoa: 'entregador', nomePessoa: 'iFood' }));
+  });
+
+  it('sem unidade → unidade_obrigatoria (a ligação para o facial não tem unidade)', async () => {
+    const m = montarCadastro();
+    const id = await atendida(m);
+    await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, id_apartamento: null } as any)).resolves.toEqual({ ok: false, motivo: 'unidade_obrigatoria' });
+    expect(m.cadastro.cadastrarPelaPortaria).not.toHaveBeenCalled();
+  });
+
+  it('outro porteiro do prédio → atendida_por_outro; porteiro de outro condomínio → 403; nada cadastrado nem aberto', async () => {
+    const m = montarCadastro();
+    const id = await atendida(m);
+    await expect(m.acoes.cadastrarNaChamada(id, PAULO, CORPO)).resolves.toEqual({ ok: false, motivo: 'atendida_por_outro' });
+    await expect(m.acoes.cadastrarNaChamada(id, OUTRO_PREDIO, CORPO)).rejects.toMatchObject({ status: 403 });
+    expect(m.cadastro.cadastrarPelaPortaria).not.toHaveBeenCalled();
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('só quem ligou: "atendida" gravada com outro porteiro que não o da origem é recusada', async () => {
+    const m = montarCadastro();
+    const d = await m.acoes.ligarFacial(CARLOS, 12);
+    await m.nucleo.evento(d.id, { evento: 'atendida', papel: 'portaria', uid: 5 });
+    await expect(m.acoes.cadastrarNaChamada(d.id, PAULO, CORPO)).resolves.toEqual({ ok: false, motivo: 'atendida_por_outro' });
+    await expect(m.acoes.fotoNaChamada(d.id, PAULO)).resolves.toEqual({ ok: false, motivo: 'atendida_por_outro' });
+    expect(m.cadastro.cadastrarPelaPortaria).not.toHaveBeenCalled();
+    expect(m.fotos.fotoDoRosto).not.toHaveBeenCalled();
+  });
+
+  it('tocando (o facial ainda não atendeu): nada cadastrado nem aberto', async () => {
+    const m = montarCadastro();
+    const d = await m.acoes.ligarFacial(CARLOS, 12);
+    await expect(m.acoes.cadastrarNaChamada(d.id, CARLOS, CORPO)).resolves.toMatchObject({ ok: false });
+    expect(m.cadastro.cadastrarPelaPortaria).not.toHaveBeenCalled();
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('tirar foto: o facial chamado tira a foto do rosto e volta a foto da chamada (assinada); outro porteiro não', async () => {
+    const m = montarCadastro();
+    const id = await atendida(m);
+    m.fotos.fotoDoRosto.mockImplementationOnce(async () => {
+      await m.prisma.interfone_Chamadas.update({ where: { id }, data: { foto: 'https://arquivos.exemplo/interfone/rosto/1.jpg' } });
+      return { ok: true };
+    });
+    await expect(m.acoes.fotoNaChamada(id, CARLOS)).resolves.toEqual({ ok: true, foto_url: 'https://arquivos.exemplo/interfone/rosto/1.jpg?assinada=1' });
+    expect(m.fotos.fotoDoRosto).toHaveBeenCalledWith(id);
+    await expect(m.acoes.fotoNaChamada(id, PAULO)).resolves.toEqual({ ok: false, motivo: 'atendida_por_outro' });
+    await expect(m.acoes.fotoNaChamada(id, OUTRO_PREDIO)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('CPF digitado: mostra o cadastro existente e audita a consulta (sem o CPF); outro porteiro → 403', async () => {
+    const m = montarCadastro();
+    const id = await atendida(m);
+    await expect(m.acoes.pessoaPeloCpf(id, CARLOS, '529.982.247-25', 'érica')).resolves.toMatchObject({ encontrada: true, nome: 'Érica Souza' });
+    const consulta = m.auditoria.registrar.mock.calls.map((c: any) => c[0]).find((a: any) => a.acao === 'INTERFONE_CPF_CONSULTA');
+    expect(consulta).toMatchObject({ entidade_id: id, autor_id: 3 });
+    expect(JSON.stringify(consulta)).not.toContain('52998224725');
+    await expect(m.acoes.pessoaPeloCpf(id, PAULO, '529.982.247-25', 'érica')).rejects.toMatchObject({ status: 403 });
   });
 });
 
