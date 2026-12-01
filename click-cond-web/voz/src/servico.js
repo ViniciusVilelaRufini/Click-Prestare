@@ -28,7 +28,7 @@ const CONTA_FACIAL = /^fac-?\d{1,10}$/;
 const CONTA_MONITOR = /^mon-?\d{1,10}$/;
 const NUMERO = /^\d{1,10}$/;
 const TIPOS_FACIAL = new Set(['facial_unidade', 'facial_portaria']);
-const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria', 'portaria_facial']);
+const TIPOS_DE_ORIGEM = new Set(['portaria_unidade', 'unidade_portaria', 'portaria_facial', 'unidade_facial']);
 /** portaria_facial: o facial é chamado com áudio e vídeo (sem isto o originate pode sair só com áudio). */
 const FORMATOS_FACIAL = 'ulaw,alaw,h264';
 const TOQUES = ['toque', 'toque_portaria', 'toque_morador_ia', 'ia_fim'];
@@ -476,7 +476,8 @@ export function criarServico({
             appArgs: `chamado,${a.conta},${c.id}`,
             timeoutS: c.maquina.toqueS,
             canal,
-            callerId: 'Portaria',
+            // unidade_facial: quem liga é o morador pelo app (o facial mostra "Morador").
+            callerId: c.maquina.tipo === 'unidade_facial' ? 'Morador' : 'Portaria',
             formatos: FORMATOS_FACIAL,
           });
         } catch (e) {
