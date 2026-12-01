@@ -1,5 +1,5 @@
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
-import { infoDoEvento, resolverInfoVisitantesPorIdAcessoFacial } from '../common/acesso-facial-visitante-lookup.util';
+import { espacoDoEvento, infoDoEvento, resolverInfoVisitantesPorIdAcessoFacial } from '../common/acesso-facial-visitante-lookup.util';
 import { formatarApto } from '../common/formatar-apto.util';
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { origemEfetiva } from '../common/evento-acesso.util';
@@ -10,13 +10,12 @@ import {
   DirecaoMovimento,
   MetodoMovimento,
   PorCategoria,
-  PontoMovimento,
+  Passagem,
   agregarMovimento,
-  categoriaDoEvento,
-  direcaoDoEvento,
+  categoriaDaVisita,
   metodoDoEvento,
+  passagensDoMovimento,
   topUnidades,
-  visitaJaTemEvento,
 } from './movimento-hoje.util';
 
 /** Uma passagem de hoje na linha do tempo do painel expandido. */
@@ -68,16 +67,16 @@ export const MAX_EVENTOS = 1500;
 
 const EVENTOS_DE_PASSAGEM = ['entrada', 'saida', 'acionado_auto', 'acionado_manual'];
 
-type Facial = {
+export type Facial = {
   id: number; timestamp: Date; evento: string; tipo_pessoa: string; id_pessoa: number | null; nome_pessoa: string;
   face_id: string | null; origem: string | null; tipo_dispositivo: string | null; id_device: number; confianca: number | null;
   id_chamada: number | null; id_pedido: number | null; id_morador: number | null; id_pessoa_ref: number | null;
   id_visita: number | null; id_visitante: number | null; id_prestador: number | null;
 };
 
-type VisitaLinha = {
+export type VisitaLinha = {
   id: number; id_pessoa?: number | null; id_apartamento: number | null; is_prestador: number | null;
-  data_entrada: Date | null; data_saida: Date | null;
+  data_entrada: Date | null; data_saida: Date | null; categoria: CategoriaMovimento;
   nome: string; foto: string | null; tipo: string | null; unidade: string; autor: string | null;
 };
 
@@ -86,30 +85,33 @@ function vazio(agora: Date): MovimentoHoje {
   return { ...base, eventos: [], truncado: false, fotos: {}, topUnidades: [] };
 }
 
-/** Chaves da pessoa do evento para casar com a visita (ids de espaços diferentes nunca se misturam). */
-function chavesDoFacial(a: Facial): string[] {
-  const c: string[] = [];
-  if (a.id_visita != null) c.push(`visita:${a.id_visita}`);
-  if (a.id_pessoa_ref != null) c.push(`pessoa:${a.id_pessoa_ref}`);
-  if (a.id_visitante != null) c.push(`visitante:${a.id_visitante}`);
-  if (!c.length && a.id_morador == null && a.id_prestador == null && a.id_pessoa != null) {
-    // Linha antiga: `id_pessoa` pode ser de qualquer um dos três espaços.
-    c.push(`visita:${a.id_pessoa}`, `pessoa:${a.id_pessoa}`, `visitante:${a.id_pessoa}`);
-  }
-  return c;
-}
+/** Tipos de evento que podem ser de visita (o cartão do dashboard só precisa destes). */
+const TIPOS_DE_VISITA = ['visitante', 'prestador', 'entregador'];
 
-export async function consultarMovimentoHoje(prisma: any, idCondominio: number, agora: Date = new Date()): Promise<MovimentoHoje> {
-  if (!prisma?.isConnected) return vazio(agora);
-
-  const { inicio: inicioHoje } = intervaloHojeBrasilia(agora);
+/**
+ * Passagens dos 8 dias (hoje e os 7 anteriores, calendário de Brasília) pela regra única de
+ * `passagensDoMovimento`: a mesma fonte do cartão "Movimento de hoje" do dashboard (as entradas de
+ * visitante) e do painel expandido. `soDeVisita`: só os eventos de visitante/prestador/entregador
+ * (o cartão não precisa dos moradores; as passagens de visitante saem iguais).
+ */
+export async function consultarPassagensDoMovimento(
+  prisma: any,
+  idCondominio: number,
+  agora: Date,
+  opts: { soDeVisita?: boolean } = {},
+): Promise<{ migrado: boolean; passagens: Passagem<Facial, VisitaLinha>[] }> {
   const { inicio } = intervaloHojeBrasilia(new Date(agora.getTime() - 7 * 86400_000));
   const migrado = pessoasMigrationEnabled(prisma);
   const janelaVisita = { id_condominio: idCondominio, OR: [{ data_entrada: { gte: inicio } }, { data_saida: { gte: inicio } }] };
 
   const [faciais, visitasBrutas] = await Promise.all([
     prisma.acessos_Facial.findMany({
-      where: { id_condominio: idCondominio, timestamp: { gte: inicio }, evento: { in: EVENTOS_DE_PASSAGEM } },
+      where: {
+        id_condominio: idCondominio,
+        timestamp: { gte: inicio },
+        evento: { in: EVENTOS_DE_PASSAGEM },
+        ...(opts.soDeVisita ? { tipo_pessoa: { in: TIPOS_DE_VISITA } } : {}),
+      },
       select: {
         id: true, timestamp: true, evento: true, tipo_pessoa: true, id_pessoa: true, nome_pessoa: true, face_id: true,
         origem: true, tipo_dispositivo: true, id_device: true, confianca: true, id_chamada: true, id_pedido: true,
@@ -137,13 +139,14 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
         }),
   ]);
 
-  const visitas: VisitaLinha[] = (visitasBrutas as any[]).map((v) => ({
+  const visitas: VisitaLinha[] = ((visitasBrutas as any[]) ?? []).map((v) => ({
     id: v.id,
     id_pessoa: v.id_pessoa ?? v.pessoa?.id ?? null,
     id_apartamento: v.id_apartamento ?? null,
     is_prestador: v.is_prestador ?? null,
     data_entrada: v.data_entrada ?? null,
     data_saida: v.data_saida ?? null,
+    categoria: categoriaDaVisita(v.pessoa?.tipo_pessoa, v.is_prestador),
     nome: v.pessoa?.nome ?? v.nome ?? '',
     foto: v.pessoa?.foto_pessoa ?? v.foto_pessoa ?? null,
     tipo: v.pessoa?.tipo_pessoa ?? null,
@@ -151,31 +154,30 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
     autor: v.criadoPor?.name ?? null,
   }));
 
-  // Passagens do dispositivo (8 dias): as que são de pessoa entram nos agregados.
-  const pontos: PontoMovimento[] = [];
-  const passagensFacial: { chaves: string[]; direcao: DirecaoMovimento; ms: number }[] = [];
-  const faciaisHoje: { a: Facial; direcao: DirecaoMovimento; categoria: CategoriaMovimento }[] = [];
-  for (const a of faciais) {
-    const direcao = direcaoDoEvento(a.evento);
-    const categoria = categoriaDoEvento(a.tipo_pessoa);
-    if (!direcao || !categoria) continue;
-    pontos.push({ quando: a.timestamp, direcao, categoria });
-    passagensFacial.push({ chaves: chavesDoFacial(a), direcao, ms: a.timestamp.getTime() });
-    if (a.timestamp >= inicioHoje) faciaisHoje.push({ a, direcao, categoria });
-  }
+  // Só o que cai na janela (a visita aberta há dias tem a data_entrada antiga).
+  const naJanela = (d: Date | null) => (d && d >= inicio ? d : null);
+  const visitasNaJanela = visitas.map((v) => ({ ...v, data_entrada: naJanela(v.data_entrada), data_saida: naJanela(v.data_saida) }));
+  return { migrado, passagens: passagensDoMovimento((faciais as Facial[]) ?? [], visitasNaJanela, migrado) };
+}
 
-  // Passagens gravadas só na visita (check-in/baixa na portaria): as que o dispositivo não registrou.
+/** Instantes das entradas de visitante (o cartão "Movimento de hoje" e a tendência de 7 dias). */
+export function entradasDeVisitante(passagens: Passagem<unknown, unknown>[]): Date[] {
+  return passagens.filter((p) => p.categoria === 'visitante' && p.direcao === 'entrada').map((p) => p.quando);
+}
+
+export async function consultarMovimentoHoje(prisma: any, idCondominio: number, agora: Date = new Date()): Promise<MovimentoHoje> {
+  if (!prisma?.isConnected) return vazio(agora);
+
+  const { inicio: inicioHoje } = intervaloHojeBrasilia(agora);
+  const { migrado, passagens } = await consultarPassagensDoMovimento(prisma, idCondominio, agora);
+
+  // Os números e a linha do tempo são as mesmas passagens (sem o eco da ponte, sem duplicata).
+  const faciaisHoje: { a: Facial; direcao: DirecaoMovimento; categoria: CategoriaMovimento }[] = [];
   const visitasHoje: { v: VisitaLinha; direcao: DirecaoMovimento; quando: Date; categoria: CategoriaMovimento }[] = [];
-  for (const v of visitas) {
-    const categoria: CategoriaMovimento =
-      v.tipo === 'prestador' || (v.tipo == null && v.is_prestador === 1) ? 'prestador' : 'visitante';
-    const chaves = migrado ? [`visita:${v.id}`, ...(v.id_pessoa != null ? [`pessoa:${v.id_pessoa}`] : [])] : [`visitante:${v.id}`];
-    for (const [direcao, quando] of [['entrada', v.data_entrada], ['saida', v.data_saida]] as const) {
-      if (!quando || quando < inicio) continue;
-      if (visitaJaTemEvento(passagensFacial, chaves, direcao, quando.getTime())) continue;
-      pontos.push({ quando, direcao, categoria });
-      if (quando >= inicioHoje) visitasHoje.push({ v, direcao, quando, categoria });
-    }
+  for (const p of passagens) {
+    if (p.quando < inicioHoje) continue;
+    if (p.fonte === 'evento') faciaisHoje.push({ a: p.a, direcao: p.direcao, categoria: p.categoria });
+    else visitasHoje.push({ v: p.v, direcao: p.direcao, quando: p.quando, categoria: p.categoria });
   }
 
   // Quem é cada passagem do dispositivo de hoje: foto e unidade.
@@ -219,7 +221,7 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
         ? // Por evento (Task 20): o id do evento só casa no espaço em que foi gravado (Pessoa x Visita).
           resolverInfoVisitantesPorIdAcessoFacial(
             prisma,
-            faciaisHoje.filter(({ a }) => a.id_visita == null).map(({ a }) => a),
+            faciaisHoje.filter(({ a }) => a.id_visita == null && alvoVisitante(a) != null).map(({ a }) => a),
             idCondominio,
           ).then((r) => (a: any) => infoDoEvento(r, a))
         : prisma.visitantes
@@ -288,7 +290,6 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
     let foto: string | null | undefined;
     let unidade = '';
     let idApartamento: number | undefined;
-    let categoriaAtual = categoria;
     let idVisita: number | undefined;
 
     const idMor = alvoMorador(a);
@@ -308,17 +309,15 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
       foto = v.pessoa?.foto_pessoa;
       idApartamento = v.id_apartamento ?? undefined;
       unidade = v.apartamento ? formatarApto(v.apartamento.apto, v.apartamento.bloco) : '';
-      const c = categoriaDoEvento(v.pessoa?.tipo_pessoa);
-      if (c === 'visitante' || c === 'prestador') categoriaAtual = c;
       idVisita = a.id_visita;
     } else if (idVis != null) {
       const v = visitanteDoEvento(a);
       foto = v?.foto_pessoa;
       idApartamento = v?.id_apartamento ?? undefined;
       unidade = v?.apartamento ? formatarApto(v.apartamento.apto, v.apartamento.bloco) : '';
-      const c = categoriaDoEvento(v?.tipo_pessoa);
-      if (c === 'visitante' || c === 'prestador') categoriaAtual = c;
       if (a.id_visita != null) idVisita = a.id_visita;
+      // Linha antiga no espaço da Visita (passagem no leitor): a ficha abre pela visita.
+      else if (migrado && espacoDoEvento(a)?.espaco === 'visita') idVisita = espacoDoEvento(a)!.id;
       else if (!migrado && (a.id_visitante ?? a.id_pessoa) != null) idVisita = (a.id_visitante ?? a.id_pessoa) as number;
     }
     // Sem unidade pela pessoa (entregador, visitante do interfone): a unidade da chamada/pedido que abriu.
@@ -337,7 +336,7 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
       chave: `f:${a.id}`,
       quando: a.timestamp.toISOString(),
       direcao,
-      categoria: categoriaAtual,
+      categoria,
       metodo,
       metodoLabel: label,
       nome: a.nome_pessoa || '—',
@@ -372,7 +371,10 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
   }
 
   eventos.sort((x, y) => y.quando.localeCompare(x.quando));
-  const agregados = agregarMovimento(pontos, agora);
+  const agregados = agregarMovimento(
+    passagens.map((p) => ({ quando: p.quando, direcao: p.direcao, categoria: p.categoria })),
+    agora,
+  );
   return {
     ...agregados,
     eventos: eventos.slice(0, MAX_EVENTOS),

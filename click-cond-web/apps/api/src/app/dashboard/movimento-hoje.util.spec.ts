@@ -3,8 +3,8 @@ import {
   categoriaDoEvento,
   direcaoDoEvento,
   metodoDoEvento,
+  passagensDoMovimento,
   topUnidades,
-  visitaJaTemEvento,
 } from './movimento-hoje.util';
 
 /** Painel expandido "Movimento de hoje" (01/12): agregados por hora, tipo e método, no calendário de Brasília. */
@@ -135,22 +135,61 @@ describe('movimento-hoje.util', () => {
     });
   });
 
-  describe('visitaJaTemEvento', () => {
-    const t = Date.parse('2026-12-01T12:00:00Z');
-    const facial = [
-      { chaves: ['visita:501', 'pessoa:800'], direcao: 'entrada' as const, ms: t + 40_000 },
-      { chaves: ['legado:9'], direcao: 'saida' as const, ms: t },
-    ];
+  describe('passagensDoMovimento', () => {
+    const t = (s: number) => new Date(Date.parse('2026-12-01T12:00:00Z') + s * 1000);
+    const ev = (extra: Record<string, unknown>) => ({ evento: 'entrada', tipo_pessoa: 'visitante', id_pessoa: null, ...extra }) as any;
+    const visita = { id: 501, id_pessoa: 800, data_entrada: t(0), data_saida: null, categoria: 'visitante' as const };
 
-    it('a entrada da visita casada com o evento do facial da mesma pessoa (até 2 min) não duplica', () => {
-      expect(visitaJaTemEvento(facial, ['visita:501'], 'entrada', t)).toBe(true);
-      expect(visitaJaTemEvento(facial, ['visita:999', 'pessoa:800'], 'entrada', t)).toBe(true);
+    it('a entrada da visita casada com o evento do facial da mesma pessoa (até 2 min) é uma passagem, a do dispositivo', () => {
+      const r = passagensDoMovimento([ev({ id_visita: 501, id_pessoa_ref: 800, timestamp: t(40) })], [visita], true);
+      expect(r).toHaveLength(1);
+      expect(r[0].fonte).toBe('evento');
     });
 
     it('outra direção, outra pessoa ou longe no tempo: é outro acesso', () => {
-      expect(visitaJaTemEvento(facial, ['visita:501'], 'saida', t)).toBe(false);
-      expect(visitaJaTemEvento(facial, ['visita:7'], 'entrada', t)).toBe(false);
-      expect(visitaJaTemEvento(facial, ['visita:501'], 'entrada', t + 10 * 60_000)).toBe(false);
+      const r = passagensDoMovimento(
+        [
+          ev({ id_visita: 501, id_pessoa_ref: 800, evento: 'saida', timestamp: t(10) }),
+          ev({ id_visita: 7, id_pessoa_ref: 9, timestamp: t(20) }),
+          ev({ id_visita: 501, id_pessoa_ref: 800, timestamp: t(600) }),
+        ],
+        [visita],
+        true,
+      );
+      expect(r).toHaveLength(4);
+    });
+
+    it('eco da ponte do leitor de saída: 1 saída, nenhuma entrada', () => {
+      const r = passagensDoMovimento(
+        [
+          ev({ id_pessoa: 501, evento: 'saida', face_id: 'cred:1', timestamp: t(0) }),
+          ev({ id_pessoa: 800, evento: 'acionado_auto', face_id: 'cred:1', timestamp: t(1) }),
+        ],
+        [{ ...visita, data_entrada: null }],
+        true,
+      );
+      expect(r.map((p) => p.direcao)).toEqual(['saida']);
+    });
+
+    it('entregador sem pessoa (interfone, passe de entrega) conta; visitante sem pessoa, não', () => {
+      const r = passagensDoMovimento(
+        [
+          ev({ tipo_pessoa: 'entregador', evento: 'acionado_auto', face_id: 'interfone', timestamp: t(0) }),
+          ev({ evento: 'acionado_auto', face_id: 'interfone', timestamp: t(300) }),
+        ],
+        [],
+        true,
+      );
+      expect(r.map((p) => p.categoria)).toEqual(['entregador']);
+    });
+
+    it('a categoria do evento de visita é a da Pessoa da visita (entregador)', () => {
+      const r = passagensDoMovimento(
+        [ev({ id_visita: 501, id_pessoa_ref: 800, timestamp: t(0) })],
+        [{ ...visita, categoria: 'entregador' as const }],
+        true,
+      );
+      expect(r.map((p) => p.categoria)).toEqual(['entregador']);
     });
   });
 });

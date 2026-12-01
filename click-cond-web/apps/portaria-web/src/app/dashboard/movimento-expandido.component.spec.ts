@@ -59,6 +59,8 @@ describe('MovimentoExpandidoComponent', () => {
     expect(c.comparacao()?.entradas).toBe(4);
     expect(c.eventosFiltrados().map((e) => e.chave)).toEqual(['f:5', 've:7', 'f:6', 'vs:9']);
     expect(f.nativeElement.textContent).toContain('Ana');
+    // O número do topo soma mais que visitantes: o rótulo diz quais (o cartão conta só visitantes).
+    expect(f.nativeElement.textContent).toContain('entradas de visitantes, prestadores e entregadores');
   });
 
   it('ligar o tipo morador soma no gráfico, na comparação e na linha do tempo', () => {

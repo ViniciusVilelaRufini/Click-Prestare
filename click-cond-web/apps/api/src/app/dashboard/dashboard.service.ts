@@ -13,12 +13,16 @@ import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { origemEfetiva } from '../common/evento-acesso.util';
-import { consultarMovimentoHoje, type MovimentoHoje } from './movimento-hoje.service';
+import {
+  consultarMovimentoHoje,
+  consultarPassagensDoMovimento,
+  entradasDeVisitante,
+  type MovimentoHoje,
+} from './movimento-hoje.service';
 import { consultarDispositivos, type DispositivosDashboard } from './dispositivos-dashboard';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { alvoMorador, alvoPrestador, alvoVisitante, type EventoPessoa } from './alvo-evento.util';
 import {
-  ehAberturaPeloInterfone,
   eventoEhDaPessoa,
   idDoEventoEhDaVisita,
   mesmoDonoDoEvento,
@@ -215,10 +219,9 @@ export class DashboardService {
       ultOcorrencias,
       ultAcessosFacial,
       ultAuditLogs,
-      entradasRecentes,
+      passagensDoMovimento,
       encomendasSemana,
       ocorrenciasSemana,
-      passagensFacialSemana,
     ] = await Promise.all([
       // Visitantes ainda no condomínio: entrada registrada mas sem saída registrada, e is_visitante = 1 (ou is_prestador = 0)
       // Conta PESSOAS, não visitas: a mesma pessoa com duas visitas abertas
@@ -374,25 +377,9 @@ export class DashboardService {
         orderBy: { created_at: 'desc' },
         take: 15,
       }),
-      // 8 dias cobrem hoje e os 6 anteriores no calendário de Brasília; o gráfico
-      // de hoje e as tendências descartam o que fica de fora.
-      pessoasMigrationEnabled(this.prisma)
-        ? this.prisma.visitas.findMany({
-            where: {
-              id_condominio: idCondominio,
-              pessoa: { tipo_pessoa: 'visitante' },
-              data_entrada: { gte: oitoDiasAtras },
-            },
-            select: { id: true, id_pessoa: true, data_entrada: true },
-          })
-        : this.prisma.visitantes.findMany({
-            where: {
-              id_condominio: idCondominio,
-              is_prestador: { not: 1 },
-              data_entrada: { gte: oitoDiasAtras },
-            },
-            select: { id: true, data_entrada: true },
-          }),
+      // Entradas de visitante (o cartão "Movimento de hoje" e a tendência de 7 dias): a mesma regra
+      // e a mesma fonte do painel expandido (movimento-hoje.service), para os dois números baterem.
+      consultarPassagensDoMovimento(this.prisma, idCondominio, agora, { soDeVisita: true }),
       this.prisma.encomendas.findMany({
         // `Esperando` é só o aviso do morador: não chegou à portaria.
         where: { id_condominio: idCondominio, recebido_em: { gte: oitoDiasAtras }, status: { not: 'Esperando' } },
@@ -402,24 +389,8 @@ export class DashboardService {
         where: { id_condominio: idCondominio, created_at: { gte: oitoDiasAtras } },
         select: { created_at: true },
       }),
-      // Passagens de entrada de visitante no facial/leitor e aberturas para ele (interfone,
-      // ponte do leitor): a mesma fonte do "Histórico de entradas, saídas e recusas" do
-      // visitante. A reentrada na mesma visita só existe aqui (a data_entrada é sobrescrita).
-      this.prisma.acessos_Facial.findMany({
-        where: {
-          id_condominio: idCondominio,
-          tipo_pessoa: 'visitante',
-          evento: { in: [...EVENTOS_DE_ENTRADA] },
-          timestamp: { gte: oitoDiasAtras },
-        },
-        select: { id_pessoa: true, id_pessoa_ref: true, evento: true, face_id: true, timestamp: true },
-      }),
     ]);
-    const entradasDeVisitantes = passagensDeEntradaDeVisitantes(
-      passagensFacialSemana,
-      entradasRecentes,
-      pessoasMigrationEnabled(this.prisma),
-    );
+    const entradasDeVisitantes = entradasDeVisitante(passagensDoMovimento.passagens);
 
     // No caminho migrado, `ultEntradasVisitantes`/`ultSaidasVisitantes` vêm
     // de `Visitas` com a `Pessoa` incluída — achata de volta pro mesmo
@@ -1111,91 +1082,6 @@ export class DashboardService {
       ultimosEventos: sortedEvents,
     };
   }
-}
-
-/**
- * Eventos de `Acessos_Facial` candidatos a entrada: a passagem no facial/leitor e a abertura
- * automática (só a do interfone conta; ver `passagensDeEntradaDeVisitantes`).
- */
-const EVENTOS_DE_ENTRADA = ['entrada', 'acionado_auto'] as const;
-
-
-/**
- * Mesma passagem: eventos de entrada da mesma pessoa a menos de 2 min do primeiro (o facial
- * descarta o reconhecimento nessa janela — JANELA_MESMA_PASSAGEM_MS em facial.service).
- */
-const JANELA_PASSAGEM_MS = 120 * 1000;
-
-/**
- * Instantes de entrada de visitantes (uma por passagem), para o "Movimento de hoje" e a tendência.
- * Exportada para teste.
- *
- * Fontes, as mesmas do histórico do visitante: os eventos de entrada em `Acessos_Facial` e a
- * data_entrada atual da visita (entrada pelo console/PIN sem evento no facial). A visita com PIN
- * mantido reaproveita a mesma linha na reentrada e sobrescreve a data_entrada: só os eventos
- * guardam as passagens anteriores.
- *
- * Os ids de `Acessos_Facial.id_pessoa` vêm em dois espaços (migrado): a passagem do
- * facial/leitor grava o id da Visita, e a abertura (interfone, ponte do leitor) o da Pessoa. Os
- * dois viram a mesma chave de pessoa pela visita; sem a flag, tudo é id de `Visitantes`. Eventos
- * da mesma pessoa a menos de 2 min contam uma vez (a entrada no leitor + a abertura da ponte, o
- * interfone + a data_entrada que ele marcou).
- *
- * Fica de fora (revisão da Task 8):
- *  - evento sem `id_pessoa`: abertura do porteiro/central sem a pessoa identificada. Não dá para
- *    juntar com a data_entrada que o porteiro registra depois (contaria a pessoa 2 vezes); a
- *    abertura pelo pedido da IA ganha o id depois (`completarEvento`);
- *  - `acionado_auto` que não veio do interfone: a ponte do leitor abre também na SAÍDA (leitor de
- *    saída), e na entrada a passagem já está no evento 'entrada' do leitor.
- */
-export function passagensDeEntradaDeVisitantes(
-  acessos: { id_pessoa: number | null; id_pessoa_ref?: number | null; evento: string; face_id?: string | null; timestamp: Date }[],
-  visitas: { id: number; id_pessoa?: number | null; data_entrada: Date | null }[],
-  migrado: boolean,
-): Date[] {
-  const pessoaDaVisita = new Map<number, number>();
-  if (migrado) {
-    for (const v of visitas) if (v.id_pessoa != null) pessoaDaVisita.set(v.id, v.id_pessoa);
-  }
-  const chaveDaVisita = (id: number) =>
-    migrado ? (pessoaDaVisita.has(id) ? `p:${pessoaDaVisita.get(id)}` : `v:${id}`) : `v:${id}`;
-
-  const instantesPorChave = new Map<string, number[]>();
-  const anotar = (chave: string, d: Date) => {
-    const lista = instantesPorChave.get(chave) ?? [];
-    lista.push(new Date(d).getTime());
-    instantesPorChave.set(chave, lista);
-  };
-  for (const a of acessos) {
-    // Coluna tipada da Pessoa (eventos-origem-pessoa): a chave sem adivinhar o espaço do `id_pessoa`.
-    const ref = migrado ? a.id_pessoa_ref : null;
-    if (ref != null && (a.evento === 'entrada' || (a.evento === 'acionado_auto' && ehAberturaPeloInterfone(a.face_id)))) {
-      anotar(`p:${ref}`, a.timestamp);
-      continue;
-    }
-    if (a.id_pessoa == null) continue;
-    if (a.evento === 'entrada') {
-      anotar(chaveDaVisita(a.id_pessoa), a.timestamp);
-    } else if (a.evento === 'acionado_auto' && ehAberturaPeloInterfone(a.face_id)) {
-      anotar(migrado ? `p:${a.id_pessoa}` : `v:${a.id_pessoa}`, a.timestamp);
-    }
-  }
-  for (const v of visitas) {
-    if (v.data_entrada) anotar(chaveDaVisita(v.id), v.data_entrada);
-  }
-
-  const passagens: Date[] = [];
-  for (const instantes of instantesPorChave.values()) {
-    instantes.sort((x, y) => x - y);
-    let inicio: number | null = null;
-    for (const t of instantes) {
-      if (inicio === null || t - inicio >= JANELA_PASSAGEM_MS) {
-        inicio = t;
-        passagens.push(new Date(t));
-      }
-    }
-  }
-  return passagens.sort((x, y) => x.getTime() - y.getTime());
 }
 
 /** Totais por dia dos últimos `dias` dias (o último é hoje), no calendário de Brasília. */

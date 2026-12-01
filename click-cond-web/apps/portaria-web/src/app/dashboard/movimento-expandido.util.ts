@@ -52,6 +52,15 @@ const ate = (serie: number[], hora: number) => serie.slice(0, hora + 1).reduce((
 const arred1 = (v: number) => Math.round(v * 10) / 10;
 const variacao = (hoje: number, base: number): number | null => (base > 0 ? Math.round(((hoje - base) / base) * 100) : null);
 
+/**
+ * Os tipos que os números somam, por extenso ("visitantes, prestadores e entregadores"): o cartão
+ * "Movimento de hoje" do dashboard conta só visitantes, e o topo do painel diz o que está somando.
+ */
+export function rotuloDosTipos(categorias: readonly CategoriaMovimento[]): string {
+  const nomes = CATEGORIAS.filter((c) => categorias.includes(c)).map((c) => ROTULO_CATEGORIA[c].toLowerCase());
+  return nomes.length > 1 ? `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}` : (nomes[0] ?? '');
+}
+
 /** Hoje até a hora atual × ontem e × média de 7 dias no mesmo horário, e o pico de hoje. */
 export function comparacaoMovimento(d: MovimentoHoje, categorias: readonly CategoriaMovimento[]) {
   const entradasH = somarCategorias(d.entradas, categorias);
@@ -62,6 +71,7 @@ export function comparacaoMovimento(d: MovimentoHoje, categorias: readonly Categ
   const maxH = Math.max(...entradasH);
   return {
     entradas,
+    tipos: rotuloDosTipos(categorias),
     saidas: saidasH.reduce((s, v) => s + v, 0),
     ontemAteAgora,
     mediaAteAgora,

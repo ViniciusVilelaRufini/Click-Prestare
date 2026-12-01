@@ -82,7 +82,7 @@ const PAGINA = 150;
             @if (comparacao(); as k) {
               <div class="mx-5 mt-4 grid grid-cols-2 min-[700px]:grid-cols-5 gap-px bg-[var(--line-100)] border border-[var(--line-100)]">
                 <div class="bg-[var(--bg-200)] px-4 py-3">
-                  <b class="block font-display font-medium text-2xl tabular-nums">{{ k.entradas }}</b><span class="ps-cap">entradas</span>
+                  <b class="block font-display font-medium text-2xl tabular-nums">{{ k.entradas }}</b><span class="ps-cap">entradas de {{ k.tipos }}</span>
                 </div>
                 <div class="bg-[var(--bg-200)] px-4 py-3">
                   <b class="block font-display font-medium text-2xl tabular-nums">{{ k.saidas }}</b><span class="ps-cap">saídas</span>

@@ -1,4 +1,5 @@
-import { DashboardService, passagensDeEntradaDeVisitantes } from './dashboard.service';
+import { DashboardService } from './dashboard.service';
+import { passagensDoMovimento } from './movimento-hoje.util';
 
 /**
  * Varredura 30/11 (item 3): o "Movimento de hoje" e a tendência de 7 dias contavam
@@ -33,8 +34,9 @@ describe('DashboardService — Movimento de hoje conta cada passagem de entrada'
       visitantes: vazio,
       visitas: {
         count: jest.fn(async () => 0),
+        // A janela de 8 dias das passagens (data_entrada/data_saida); as outras consultas, vazias.
         findMany: jest.fn(async ({ where }: any) =>
-          where?.data_entrada?.gte ? visitas : [],
+          where?.OR?.some((o: any) => o.data_entrada?.gte) ? visitas : [],
         ),
       },
       pessoas: vazio,
@@ -49,7 +51,7 @@ describe('DashboardService — Movimento de hoje conta cada passagem de entrada'
           if (!where?.timestamp?.gte) return [];
           return acessos.filter(
             (a) =>
-              a.tipo_pessoa === where.tipo_pessoa &&
+              (where.tipo_pessoa?.in ?? [where.tipo_pessoa]).includes(a.tipo_pessoa) &&
               where.evento.in.includes(a.evento) &&
               a.timestamp >= where.timestamp.gte,
           );
@@ -134,15 +136,15 @@ describe('DashboardService — Movimento de hoje conta cada passagem de entrada'
   });
 
   it('legado (flag desligada): o evento e a data_entrada estão no espaço de Visitantes', () => {
-    const passagens = passagensDeEntradaDeVisitantes(
+    const passagens = passagensDoMovimento(
       [
-        { id_pessoa: 7, evento: 'entrada', timestamp: em('08:00:00') },
-        { id_pessoa: 7, evento: 'entrada', timestamp: em('13:00:00') },
+        { id_pessoa: 7, tipo_pessoa: 'visitante', evento: 'entrada', timestamp: em('08:00:00') },
+        { id_pessoa: 7, tipo_pessoa: 'visitante', evento: 'entrada', timestamp: em('13:00:00') },
       ],
-      [{ id: 7, data_entrada: em('13:00:00') }],
+      [{ id: 7, data_entrada: em('13:00:00'), categoria: 'visitante' as const }],
       false,
     );
-    expect(passagens.map((d: Date) => d.toISOString())).toEqual([
+    expect(passagens.map((p) => p.quando.toISOString())).toEqual([
       em('08:00:00').toISOString(),
       em('13:00:00').toISOString(),
     ]);

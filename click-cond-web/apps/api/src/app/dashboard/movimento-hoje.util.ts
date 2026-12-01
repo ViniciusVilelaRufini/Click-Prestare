@@ -1,5 +1,8 @@
 import { origemEfetiva } from '../common/evento-acesso.util';
 import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
+import { ehAberturaPeloInterfone } from '../common/acesso-facial-espaco-id.util';
+import { type EventoComIdPolimorfico, espacoDoEvento } from '../common/acesso-facial-visitante-lookup.util';
+import { alvoMorador, alvoPrestador } from './alvo-evento.util';
 
 /**
  * Painel expandido "Movimento de hoje" do console (01/12): quem entrou e saiu hoje, por hora, tipo e
@@ -155,23 +158,150 @@ export function topUnidades(
     .slice(0, n);
 }
 
-/** Janela para casar a entrada/saída gravada na visita com o evento do dispositivo da mesma pessoa. */
-export const JANELA_VISITA_EVENTO_MS = 2 * 60_000;
+/**
+ * Mesma passagem: a mesma pessoa, na mesma direção, a menos de 2 min do primeiro registro (o facial
+ * descarta o reconhecimento nessa janela — JANELA_MESMA_PASSAGEM_MS em facial.service).
+ */
+export const JANELA_PASSAGEM_MS = 120 * 1000;
+
+/** Evento de `Acessos_Facial` que pode ser uma passagem (as colunas que a regra usa). */
+export type EventoDePassagem = EventoComIdPolimorfico & {
+  timestamp: Date;
+  tipo_pessoa: string | null;
+  face_id?: string | null;
+};
+
+/** Visita com a categoria da Pessoa (visitante, prestador ou entregador). */
+export interface VisitaDePassagem {
+  id: number;
+  id_pessoa?: number | null;
+  data_entrada: Date | null;
+  data_saida?: Date | null;
+  categoria: CategoriaMovimento;
+}
+
+/** Uma passagem contada: o registro que a representa (o do dispositivo, se houver) e o instante dele. */
+export type Passagem<A, V> = { quando: Date; direcao: DirecaoMovimento; categoria: CategoriaMovimento } & (
+  | { fonte: 'evento'; a: A }
+  | { fonte: 'visita'; v: V }
+);
+
+/** Categoria da visita: o tipo da Pessoa (migrado) ou `is_prestador` (legado). */
+export function categoriaDaVisita(tipoPessoa: string | null | undefined, isPrestador: number | null | undefined): CategoriaMovimento {
+  if (tipoPessoa === 'prestador' || tipoPessoa === 'entregador') return tipoPessoa;
+  if (tipoPessoa == null && isPrestador === 1) return 'prestador';
+  return 'visitante';
+}
+
+/** Tipos que têm visita (a data_entrada/data_saida que o porteiro registra). */
+const CATEGORIAS_DE_VISITA: readonly CategoriaMovimento[] = ['visitante', 'prestador'];
 
 /**
- * A passagem gravada na visita já aparece como evento do dispositivo (mesma pessoa — alguma chave em
- * comum —, mesma direção, até 2 min de diferença)? Então a linha da visita não entra de novo.
+ * Passagens (entradas e saídas) por pessoa: a regra única do cartão "Movimento de hoje" do
+ * dashboard e do painel expandido (revisão 01/12 — os dois mostravam números diferentes). Fontes,
+ * as mesmas do "Histórico de entradas, saídas e recusas" do visitante: os eventos de
+ * `Acessos_Facial` e a data_entrada/data_saida atual da visita (a do PIN mantido sobrescreve a
+ * data_entrada na reentrada: só os eventos guardam as passagens anteriores).
+ *
+ * Regras (Task 8):
+ *  - eco da ponte do leitor: o `acionado_auto` que não veio do interfone a até 2 min de uma
+ *    passagem no leitor da mesma pessoa é a mesma passagem — na entrada e também na SAÍDA (leitor
+ *    de saída), onde contaria uma entrada a mais;
+ *  - abertura (interfone, porteiro) sem a pessoa identificada, de visitante/prestador: não conta.
+ *    A visita tem a data_entrada que o porteiro registra depois (às vezes minutos depois), e não
+ *    dá para juntar as duas. Entregador sem pessoa (pedido do interfone, passe de entrega) não tem
+ *    visita: conta;
+ *  - a mesma pessoa na mesma direção a menos de 2 min do primeiro registro é uma passagem (dois
+ *    terminais, facial + leitor, interfone + a data_entrada que ele marcou); a reentrada na mesma
+ *    visita, depois, é outra;
+ *  - a categoria do evento de visita é a da Pessoa da visita (o facial grava 'visitante' também
+ *    para o entregador cadastrado).
+ *
+ * Os ids de `id_pessoa` vêm em dois espaços (migrado; ver acesso-facial-espaco-id.util): os dois
+ * viram a mesma chave de pessoa pela visita (`p:<Pessoa>`); sem a flag, tudo é id de `Visitantes`.
  */
-export function visitaJaTemEvento(
-  eventos: { chaves: string[]; direcao: DirecaoMovimento; ms: number }[],
-  chavesDaVisita: string[],
-  direcao: DirecaoMovimento,
-  ms: number,
-): boolean {
-  return eventos.some(
-    (e) =>
-      e.direcao === direcao &&
-      Math.abs(e.ms - ms) <= JANELA_VISITA_EVENTO_MS &&
-      e.chaves.some((c) => chavesDaVisita.includes(c)),
-  );
+export function passagensDoMovimento<A extends EventoDePassagem, V extends VisitaDePassagem>(
+  eventos: readonly A[],
+  visitas: readonly V[],
+  migrado: boolean,
+): Passagem<A, V>[] {
+  const pessoaDaVisita = new Map<number, number>();
+  if (migrado) for (const v of visitas) if (v.id_pessoa != null) pessoaDaVisita.set(v.id, v.id_pessoa);
+  const chaveDaVisita = (id: number) => (migrado && pessoaDaVisita.has(id) ? `p:${pessoaDaVisita.get(id)}` : `v:${id}`);
+
+  const chaveDoEvento = (a: A): string | null => {
+    const idMor = alvoMorador(a);
+    if (idMor != null) return `m:${idMor}`;
+    const idPre = alvoPrestador(a);
+    if (idPre != null) return `s:${idPre}`;
+    if (migrado) {
+      const alvo = espacoDoEvento(a);
+      if (alvo) return alvo.espaco === 'visita' ? chaveDaVisita(alvo.id) : `p:${alvo.id}`;
+      return a.id_visitante != null ? `t:${a.id_visitante}` : null;
+    }
+    const id = a.id_visitante ?? (a.id_visita == null && a.id_pessoa_ref == null ? a.id_pessoa : null);
+    return id != null ? `v:${id}` : null;
+  };
+
+  const categoriaDaChave = new Map<string, CategoriaMovimento>();
+  for (const v of visitas) categoriaDaChave.set(chaveDaVisita(v.id), v.categoria);
+
+  const ms = (d: Date) => new Date(d).getTime();
+  type Candidato = { ms: number; p: Passagem<A, V> };
+  const porChave = new Map<string, Candidato[]>();
+  const anotar = (chave: string, p: Passagem<A, V>) => {
+    const k = `${chave}|${p.direcao}`;
+    const lista = porChave.get(k) ?? [];
+    lista.push({ ms: ms(p.quando), p });
+    porChave.set(k, lista);
+  };
+  const passagens: Passagem<A, V>[] = [];
+
+  const doEvento = eventos.map((a) => ({
+    a,
+    chave: chaveDoEvento(a),
+    direcao: direcaoDoEvento(a.evento),
+    base: categoriaDoEvento(a.tipo_pessoa),
+  }));
+  const noLeitor = doEvento.filter((x) => x.chave != null && (x.a.evento === 'entrada' || x.a.evento === 'saida'));
+
+  for (const { a, chave, direcao, base } of doEvento) {
+    if (!direcao || !base) continue;
+    const abertura = a.evento === 'acionado_auto' || a.evento === 'acionado_manual';
+    if (abertura && chave == null && CATEGORIAS_DE_VISITA.includes(base)) continue;
+    const ecoDaPonte =
+      a.evento === 'acionado_auto' &&
+      chave != null &&
+      !ehAberturaPeloInterfone(a.face_id) &&
+      noLeitor.some((p) => p.chave === chave && Math.abs(ms(p.a.timestamp) - ms(a.timestamp)) <= JANELA_PASSAGEM_MS);
+    if (ecoDaPonte) continue;
+    const categoria = (CATEGORIAS_DE_VISITA.includes(base) && chave != null && categoriaDaChave.get(chave)) || base;
+    const p: Passagem<A, V> = { fonte: 'evento', a, quando: a.timestamp, direcao, categoria };
+    if (chave == null) passagens.push(p);
+    else anotar(chave, p);
+  }
+  for (const v of visitas) {
+    for (const [direcao, quando] of [['entrada', v.data_entrada], ['saida', v.data_saida ?? null]] as const) {
+      if (quando) anotar(chaveDaVisita(v.id), { fonte: 'visita', v, quando, direcao, categoria: v.categoria });
+    }
+  }
+
+  // Uma passagem por janela de 2 min a partir do primeiro registro; quem a representa é o primeiro
+  // registro do dispositivo (método, terminal, foto), senão a linha da visita.
+  for (const lista of porChave.values()) {
+    lista.sort((x, y) => x.ms - y.ms || (x.p.fonte === 'evento' ? -1 : 1));
+    let grupo: Candidato[] = [];
+    const fechar = () => {
+      if (grupo.length) passagens.push((grupo.find((c) => c.p.fonte === 'evento') ?? grupo[0]).p);
+    };
+    for (const c of lista) {
+      if (grupo.length && c.ms - grupo[0].ms >= JANELA_PASSAGEM_MS) {
+        fechar();
+        grupo = [];
+      }
+      grupo.push(c);
+    }
+    fechar();
+  }
+  return passagens.sort((x, y) => ms(x.quando) - ms(y.quando));
 }

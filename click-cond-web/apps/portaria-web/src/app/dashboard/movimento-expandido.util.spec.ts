@@ -39,6 +39,14 @@ describe('movimento-expandido.util', () => {
       expect(c.pico).toEqual({ hora: 9, total: 6 });
     });
 
+    it('diz quais tipos a soma inclui (o cartão do dashboard conta só visitantes)', () => {
+      expect(comparacaoMovimento(dados, ['visitante']).tipos).toBe('visitantes');
+      expect(comparacaoMovimento(dados, ['visitante', 'prestador', 'entregador']).tipos).toBe(
+        'visitantes, prestadores e entregadores',
+      );
+      expect(comparacaoMovimento(dados, ['prestador', 'morador']).tipos).toBe('prestadores e moradores');
+    });
+
     it('sem base de comparação não inventa porcentagem; sem entradas, sem pico', () => {
       const c = comparacaoMovimento(dados, ['entregador']);
       expect(c.variacaoOntem).toBeNull();
