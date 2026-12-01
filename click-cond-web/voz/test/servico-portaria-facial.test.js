@@ -1,6 +1,6 @@
 // portaria_facial (30/11): o console da portaria liga PARA o facial do portão. A origem é o console
 // (WebRTC, token `origem`); o serviço origina PJSIP/<conta do facial>; quando o facial atende, ponte
-// nova [console, facial] com o vídeo vindo do facial. Sem IA e sem escuta.
+// nova [console, facial] com o vídeo vindo do facial. Sem IA; com escuta no canal do facial (01/12).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criarServico } from '../src/servico.js';
@@ -104,14 +104,16 @@ test('console liga: toca de volta no console e origina o facial com a conta da A
   assert.equal(m.ari.de('answer').length, 0, 'o console só é atendido quando o facial atende');
 });
 
-test('o facial atende: ponte nova [console, facial], vídeo do facial, atendida pelo porteiro; sem escuta', async () => {
+test('o facial atende: ponte nova [console, facial], vídeo do facial, atendida pelo porteiro; escuta no canal do FACIAL (01/12)', async () => {
   const escutas = [];
+  const paradas = [];
   const escuta = {
     ativa: true,
     max: 5,
     criarEscuta: () => {
-      escutas.push(1);
-      return { iniciar: async () => ({ ok: true }), parar: async () => {} };
+      const e = { inicios: [], iniciar: async (o) => { e.inicios.push(o); return { ok: true }; }, parar: async (motivo) => { paradas.push(motivo); } };
+      escutas.push(e);
+      return e;
     },
   };
   const m = montar({ escuta });
@@ -122,7 +124,11 @@ test('o facial atende: ponte nova [console, facial], vídeo do facial, atendida 
   assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', [canal, 'web1']]]);
   assert.deepEqual(m.ari.de('definirVideo'), [['definirVideo', 'p1', canal]]);
   assert.deepEqual(eventos(m.api), [{ evento: 'atendida', papel: 'portaria', uid: 3 }]);
-  assert.equal(escutas.length, 0, 'sem escuta na ligação para o facial');
+  // Pedido do dono (01/12): a escuta (nome/CPF para o cadastro) ouve quem está no FACIAL — o canal atendido,
+  // não a origem (o console): o snoop no console ouviria o porteiro.
+  assert.equal(escutas.length, 1, 'uma escuta na ligação para o facial');
+  assert.deepEqual(escutas[0].inicios, [{ idChamada: 50, canalOrigem: canal }]);
+  assert.equal(m.servico.ativasEscuta(), 1);
   assert.equal(m.temporizador.tem(30_000), false, 'toque cancelado');
 
   // DTMF de abrir vai ao canal do facial (não ao console).
@@ -137,6 +143,9 @@ test('o facial atende: ponte nova [console, facial], vídeo do facial, atendida 
   assert.ok(desligados(m.ari).includes('web1'));
   assert.deepEqual(m.ari.de('destruirPonte'), [['destruirPonte', 'p1']]);
   assert.equal(m.servico.ativas(), 0);
+  // A escuta para com a chamada (antes de os canais caírem) e a vaga volta.
+  assert.deepEqual(paradas, ['chamada']);
+  assert.equal(m.servico.ativasEscuta(), 0);
 });
 
 test('o console desliga em conversa: derruba o facial e encerra atendida_portaria', async () => {
