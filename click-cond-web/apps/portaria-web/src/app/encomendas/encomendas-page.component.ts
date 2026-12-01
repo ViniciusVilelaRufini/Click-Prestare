@@ -870,6 +870,11 @@ export class EncomendasPageComponent implements OnInit {
     return d >= 7 ? 'critico' : d >= 3 ? 'atencao' : 'ok';
   }
 
+  /** Foto do volume; no pacote liberado pelo interfone sem ela, a foto da chamada. */
+  fotoDaEncomenda(e: Pick<Encomenda, 'foto_volume' | 'entrada_interfone'>): string | null {
+    return e.foto_volume || e.entrada_interfone?.foto || null;
+  }
+
   /** "Bloco A · Apto 101" (o bloco pode vir "A" ou "Bloco A"). */
   rotuloDestino(e: Pick<Encomenda, 'destinatario_bloco' | 'destinatario_apto'>): string {
     return rotuloUnidade(e.destinatario_bloco, e.destinatario_apto);
