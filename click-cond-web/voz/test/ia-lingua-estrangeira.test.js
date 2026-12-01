@@ -51,7 +51,57 @@ test('português real misturado não marca', () => {
   }
 });
 
-test('fala da IA em espanhol é sinal extra', () => {
-  assert.equal(pareceLinguaEstrangeira(['buenas'], ['Hola. Para qué unidad es?']), true);
+test('fala da IA em espanhol é sinal extra (visitante já com 2 marcadores)', () => {
+  // espanhol misturado com pt: sem a IA empata no português; a IA em espanhol desempata
+  assert.equal(pareceLinguaEstrangeira(['buenas noches', 'minha amiga do bloco']), false);
+  assert.equal(pareceLinguaEstrangeira(['buenas noches', 'minha amiga do bloco'], ['Hola. Para qué unidad es? Gracias.']), true);
   assert.equal(pareceLinguaEstrangeira(['olá'], ['Hola. Para qué unidad es?']), false);
+});
+
+// Auditoria 01/12 M11: brasileiro marcado como estrangeiro por sobrenome ("Dias", "Del"), "isso" e o
+// nome repetido pela IA. Falas reais de portaria, com a resposta da IA que repete o nome.
+test('M11: sobrenomes e confirmações curtas do português não marcam', () => {
+  const casos = [
+    [['106', 'Pedro Dias', 'Isso.'], ['Para qual unidade?', 'Qual o seu nome?', 'Pedro Dias, certo?']],
+    [['31', 'Rafael Del Nero', 'Isso aí'], ['Qual o seu nome?', 'Rafael Del Nero, certo?']],
+    [['Entrega no 106', 'Pedro Dias', 'Isso, iFood'], ['Qual o seu nome?', 'Pedro Dias, certo? É de qual empresa?']],
+    [['Entrega no 106', 'Pedro Dias', 'Sim'], ['Pedro Dias, certo?']],
+    [['meu nome é Vinicius Dias', 'é isso aí'], ['Vinicius Dias, certo?']],
+    [['Vinicius Dias'], ['Vinicius Dias, correto?']],
+    [['é isso aí', 'Del Rey'], ['Del Rey, certo?']],
+    [['sou o Carlos Del Rey', 'vim visitar a Ana'], ['Carlos Del Rey, certo? Vou avisar a Ana.']],
+    [['Maria de Souza dos Santos', 'isso'], ['Maria de Souza dos Santos, certo?']],
+    [['João da Silva Dias', 'exato'], ['João da Silva Dias, certo?']],
+    [['Ana Del Pino Dias', 'correto, isso mesmo'], ['Ana Del Pino Dias, certo?']],
+    [['vim visitar a minha tia', 'Joana Dias'], ['Joana Dias, certo?']],
+    [['si', 'isso'], ['Certo.']],
+    [['Hilda Dias', 'Ok'], ['Hilda Dias, certo?']],
+  ];
+  for (const [visitante, ia] of casos) {
+    assert.equal(pareceLinguaEstrangeira(visitante, ia), false, visitante.join(' / '));
+    assert.equal(pareceLinguaEstrangeira(visitante), false, visitante.join(' / '));
+  }
+});
+
+test('M11: o nome dito e repetido pela IA não conta, mesmo com palavra estrangeira', () => {
+  // "Soy" e "Hi" como parte de nome repetido pela IA no meio da frase
+  assert.equal(pareceLinguaEstrangeira(['Pedro Hi Dias', 'isso'], ['Pedro Hi Dias, certo?']), false);
+});
+
+test('M11: a fala da IA sozinha não leva um marcador do visitante a marcar', () => {
+  assert.equal(pareceLinguaEstrangeira(['buenas'], ['Hola. Para qué unidad es?']), false);
+  assert.equal(pareceLinguaEstrangeira(['buenas', 'vengo a ver a mi amiga'], ['Hola. Para qué unidad es?']), true);
+});
+
+test('M11: inglês e espanhol de verdade continuam marcando', () => {
+  assert.equal(pareceLinguaEstrangeira(['hello good evening', 'apartment one oh six please']), true);
+  assert.equal(pareceLinguaEstrangeira(['buenos dias', 'me llamo Pedro Dias']), true);
+  assert.equal(pareceLinguaEstrangeira(['buenas tardes', 'quiero visitar a mi amigo del bloque b'], ['Hola, cuál es su nombre?']), true);
+  assert.equal(pareceLinguaEstrangeira(['hi my name is john', 'yes'], ['Hello John, which apartment?']), true);
+});
+
+test('M11 revisão: o "I" maiúsculo da IA em inglês não vira palavra de nome', () => {
+  // "I" no meio da frase da IA não pode apagar o "i" de "i am" do visitante
+  assert.equal(pareceLinguaEstrangeira(['I am Carlos', 'apartment 106'], ['Thank you Carlos, I will call the resident.']), true);
+  assert.equal(pareceLinguaEstrangeira(['yes I am', 'apartment 106'], ['Okay, I will call apartment 106.']), true);
 });
