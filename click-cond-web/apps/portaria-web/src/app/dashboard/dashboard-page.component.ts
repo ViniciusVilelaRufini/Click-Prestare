@@ -465,7 +465,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.limiteEventos.set(15);
   }
 
-  onEscapePressed(ev?: KeyboardEvent) {
+  onEscapePressed(ev?: Event) {
     // Esc já tratado (a confirmação por cima marca com preventDefault): não fecha o modal junto.
     if (ev?.defaultPrevented) return;
     // A ficha aberta de dentro de um painel expandido fecha primeiro; o painel, no próximo Esc.
