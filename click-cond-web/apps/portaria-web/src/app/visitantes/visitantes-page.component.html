@@ -872,24 +872,18 @@
                (keydown.enter)="abrirDetalhes(v)"
                (keydown.space)="$event.preventDefault(); abrirDetalhes(v)"
             (click)="abrirDetalhes(v)"
-            class="p-4 hover:bg-white/[0.03] transition cursor-pointer"
+            class="ps-foto-linha p-4 hover:bg-white/[0.03] transition cursor-pointer"
+            [style.--tom]="tomPessoa(v)"
+            data-foto-linha
           >
+            <!-- Foto em degradê no padrão dos Últimos eventos (a inicial fica por baixo). -->
+            <div class="ps-ev-foto" aria-hidden="true">
+              <span class="ps-ev-ini">{{ inicial(v.nome) }}</span>
+              @if (v.foto_pessoa) {
+                <img [src]="v.foto_pessoa" alt="" (error)="$any($event.target).hidden = true" />
+              }
+            </div>
             <div class="flex items-start gap-3">
-              <div
-                class="ps-avatar overflow-hidden"
-              >
-                @if (v.foto_pessoa) {
-                  <img
-                    [src]="v.foto_pessoa"
-                    [alt]="'Foto de ' + v.nome"
-                    class="w-full h-full object-cover"
-                  />
-                } @else {
-                  <span>{{
-                    iniciais(v.nome)
-                  }}</span>
-                }
-              </div>
               <div class="flex-1 min-w-0">
                 <div class="flex items-center gap-1.5 flex-wrap">
                   <span class="font-medium text-white truncate">{{
@@ -1224,33 +1218,29 @@
                 (click)="abrirDetalhes(v)"
                 class="transition group cursor-pointer"
               >
-                <td class="ps-mor-celula">
-                  <div class="ps-person">
+                <td class="ps-foto-linha" [style.--tom]="tomPessoa(v)" data-foto-linha>
+                  <!-- Foto em degradê no padrão dos Últimos eventos do Dashboard.
+                       A inicial fica por baixo: se a foto não carregar, ela aparece. -->
+                  @if (v.foto_pessoa) {
                     <div
-                         role="button"
-                         tabindex="0"
-                         (keydown.enter)="v.foto_pessoa
-                          ? abrirAmpliarFoto(v.foto_pessoa, v.nome, $event)
-                          : $event.stopPropagation()"
-                         (keydown.space)="$event.preventDefault(); v.foto_pessoa
-                          ? abrirAmpliarFoto(v.foto_pessoa, v.nome, $event)
-                          : $event.stopPropagation()"
-                      class="ps-mor-foto ps-mor-foto--redonda"
-                      [class.cursor-pointer]="v.foto_pessoa"
-                      [title]="v.foto_pessoa ? 'Clique para ampliar foto' : ''"
-                      (click)="
-                        v.foto_pessoa
-                          ? abrirAmpliarFoto(v.foto_pessoa, v.nome, $event)
-                          : $event.stopPropagation()
-                      "
+                      class="ps-ev-foto"
+                      role="button"
+                      tabindex="0"
+                      title="Clique para ampliar foto"
+                      [attr.aria-label]="'Ampliar foto de ' + v.nome"
+                      (click)="abrirAmpliarFoto(v.foto_pessoa, v.nome, $event)"
+                      (keydown.enter)="abrirAmpliarFoto(v.foto_pessoa, v.nome, $event)"
+                      (keydown.space)="$event.preventDefault(); abrirAmpliarFoto(v.foto_pessoa, v.nome, $event)"
                     >
-                      @if (v.foto_pessoa) {
-                        <img [src]="v.foto_pessoa" [alt]="'Foto de ' + v.nome" (error)="$any($event.target).hidden = true" />
-                      }
-                      <span class="ps-mor-ini">{{
-                          iniciais(v.nome)
-                        }}</span>
+                      <span class="ps-ev-ini">{{ inicial(v.nome) }}</span>
+                      <img [src]="v.foto_pessoa" [alt]="'Foto de ' + v.nome" (error)="$any($event.target).hidden = true" />
                     </div>
+                  } @else {
+                    <div class="ps-ev-foto" aria-hidden="true">
+                      <span class="ps-ev-ini">{{ inicial(v.nome) }}</span>
+                    </div>
+                  }
+                  <div class="ps-person">
                     <div class="flex flex-col min-w-0">
                       <div class="flex items-center gap-1.5 flex-wrap">
                         <span

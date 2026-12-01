@@ -616,6 +616,11 @@ export class PrestadoresPageComponent implements OnInit {
     return (p.categorias ?? '').split(';').map((c) => c.trim()).filter(Boolean);
   }
 
+  /** Letra do bloco de foto do cartão (mesmo placeholder dos Últimos eventos do Dashboard). */
+  inicial(nome: string | null | undefined): string {
+    return (nome?.trim() || 'P').substring(0, 1).toUpperCase();
+  }
+
   iniciais(nome: string): string {
     return nome.trim().split(/\s+/).slice(0, 2).map((s) => s[0]?.toUpperCase() ?? '').join('');
   }

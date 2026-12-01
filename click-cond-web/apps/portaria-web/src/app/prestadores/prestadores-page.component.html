@@ -497,12 +497,13 @@
              (keydown.enter)="detalhesPrestador.set(p)"
              (keydown.space)="$event.preventDefault(); detalhesPrestador.set(p)" (click)="detalhesPrestador.set(p)"
              class="ps-panel group relative p-5 hover:bg-[var(--bg-300)] cursor-pointer transition select-none">
-          <div class="flex items-start gap-3">
-            <div class="ps-avatar !w-11 !h-11 overflow-hidden">
+          <!-- Cabeçalho com a foto em degradê no padrão dos Últimos eventos do
+               Dashboard (encosta nas bordas do cartão; a inicial fica por baixo). -->
+          <div class="ps-foto-linha -mx-5 -mt-5 pr-5 py-4 min-h-[76px] flex items-center gap-3" data-foto-linha>
+            <div class="ps-ev-foto" aria-hidden="true">
+              <span class="ps-ev-ini">{{ inicial(p.nome) }}</span>
               @if (p.foto_pessoa) {
-                <img [src]="p.foto_pessoa" [alt]="'Foto de ' + p.nome" class="w-full h-full object-cover" />
-              } @else {
-                <span>{{ iniciais(p.nome) }}</span>
+                <img [src]="p.foto_pessoa" alt="" (error)="$any($event.target).hidden = true" />
               }
             </div>
             <div class="flex-1 min-w-0">

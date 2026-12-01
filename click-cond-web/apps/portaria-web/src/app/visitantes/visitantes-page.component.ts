@@ -1669,6 +1669,27 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** Letra do bloco de foto da lista (mesmo placeholder dos Últimos eventos do Dashboard). */
+  inicial(nome: string | null | undefined): string {
+    return (nome?.trim() || 'V').substring(0, 1).toUpperCase();
+  }
+
+  /**
+   * Tom (--tom) do degradê da linha, como nos Últimos eventos: verde dentro do
+   * condomínio, âmbar aguardando o morador, vermelho bloqueado/negado e neutro
+   * no resto. Segue a mesma ordem do selo de status da linha.
+   */
+  tomPessoa(v: Visitante | Pessoa): string {
+    if (v.bloqueado === 1) return 'var(--signal-danger)';
+    if (!this.temVisita(v)) return 'var(--ink-subtle)';
+    if (this.getStatusVisitante(v) === 'presente') return 'var(--signal-ok)';
+    if (!this.autorizacaoExpirada(v)) {
+      if ((v as Pessoa).auth_status === 'pendente') return 'var(--signal-warn)';
+      if ((v as Pessoa).auth_status === 'negado') return 'var(--signal-danger)';
+    }
+    return 'var(--ink-subtle)';
+  }
+
   iniciais(nome: string): string {
     return nome.trim().split(/\s+/).slice(0, 2).map((s) => s[0]?.toUpperCase() ?? '').join('');
   }

@@ -211,9 +211,37 @@ describe('VisitantesPageComponent — validação, duplicado e Esc no cadastro',
       expect(celula.querySelector('[data-detalhe-status]')?.textContent).toMatch(/Saiu hoje às \d{2}:\d{2}/);
     });
 
-    it('a foto da linha usa o avatar redondo (variante .ps-mor-foto--redonda)', async () => {
-      await montar([{ ...base, foto_pessoa: 'data:image/jpeg;base64,AAAA' } as unknown as Pessoa]);
-      expect(fixture.nativeElement.querySelector('td .ps-mor-foto.ps-mor-foto--redonda img')).toBeTruthy();
+    it('a foto da linha usa o bloco em degradê dos Últimos eventos (.ps-ev-foto), clicável para ampliar', async () => {
+      const tela = await montar([{ ...base, foto_pessoa: 'data:image/jpeg;base64,AAAA' } as unknown as Pessoa]);
+      const td = fixture.nativeElement.querySelector('td.ps-foto-linha') as HTMLElement;
+      expect(td).toBeTruthy();
+      expect(fixture.nativeElement.querySelector('.ps-avatar, .ps-mor-foto')).toBeNull();
+      const bloco = td.querySelector('.ps-ev-foto[role="button"]') as HTMLElement;
+      expect(bloco.querySelector('img')).toBeTruthy();
+      expect(bloco.querySelector('.ps-ev-ini')?.textContent?.trim()).toBe(base.nome.trim()[0].toUpperCase());
+      const abrirDetalhes = jest.spyOn(tela, 'abrirDetalhes');
+      bloco.click();
+      expect(tela.fotoAmpliadaUrl()).toBe('data:image/jpeg;base64,AAAA');
+      expect(abrirDetalhes).not.toHaveBeenCalled();
+    });
+
+    it('sem foto: bloco com a inicial (placeholder dos eventos) e o clique abre os detalhes', async () => {
+      const tela = await montar([{ ...base, foto_pessoa: null } as unknown as Pessoa]);
+      const td = fixture.nativeElement.querySelector('td.ps-foto-linha') as HTMLElement;
+      const bloco = td.querySelector('.ps-ev-foto') as HTMLElement;
+      expect(bloco.getAttribute('role')).toBeNull();
+      expect(bloco.querySelector('img')).toBeNull();
+      expect(bloco.querySelector('.ps-ev-ini')?.textContent?.trim()).toBe(base.nome.trim()[0].toUpperCase());
+      const abrirDetalhes = jest.spyOn(tela, 'abrirDetalhes').mockImplementation(() => undefined);
+      bloco.click();
+      expect(abrirDetalhes).toHaveBeenCalled();
+    });
+
+    it('tom do degradê segue o status: bloqueado vermelho; inicial com reserva', async () => {
+      const tela = await montar([]);
+      expect(tela.tomPessoa({ ...base, bloqueado: 1 } as unknown as Pessoa)).toBe('var(--signal-danger)');
+      expect(tela.inicial('  ana souza')).toBe('A');
+      expect(tela.inicial('')).toBe('V');
     });
   });
 });

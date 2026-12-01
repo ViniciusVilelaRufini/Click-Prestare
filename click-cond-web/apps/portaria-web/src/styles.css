@@ -1311,6 +1311,41 @@ tbody tr:hover {
   }
 }
 
+/* Foto da linha no padrão dos Últimos eventos, fora do .ps-ev: Visitantes e
+   Prestadores (célula da tabela e card do celular) e o cartão do Cadastro de
+   prestadores. Reaproveita .ps-ev-foto/.ps-ev-ini; este container dá o
+   contexto (isolation), o fundo tingido em degradê (--tom) e o recuo do texto.
+   O degradê termina na borda do container (100%), não em 55% como na linha
+   larga dos eventos: numa célula estreita os 55% cairiam antes dos 150px. */
+.ps-foto-linha {
+  --tom: var(--ink-subtle);
+  position: relative;
+  isolation: isolate;
+  padding-left: 124px !important;
+}
+.ps-foto-linha::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 70px,
+    color-mix(in srgb, var(--tom) 26%, transparent) 150px,
+    color-mix(in srgb, var(--tom) 8%, transparent) min(300px, 75%),
+    transparent 100%
+  );
+}
+.ps-foto-linha > .ps-ev-foto[role="button"] {
+  cursor: zoom-in;
+}
+@media (max-width: 520px) {
+  .ps-foto-linha {
+    padding-left: 88px !important;
+  }
+}
+
 /* Detalhe do evento: capa com foto em degradê e faixa na cor do evento (--tom) */
 .ps-ev-hero {
   position: relative;
@@ -1536,7 +1571,7 @@ tbody tr:hover {
   background: color-mix(in srgb, var(--tom) 14%, transparent);
 }
 
-/* Moradores e Visitantes: foto da linha em degradê; sem foto, avatar redondo */
+/* Moradores: foto da linha em degradê; sem foto, avatar redondo */
 .ps-mor-celula {
   position: relative;
   isolation: isolate;
@@ -1560,18 +1595,6 @@ tbody tr:hover {
   object-fit: cover;
   -webkit-mask-image: linear-gradient(90deg, #000 35%, transparent);
   mask-image: linear-gradient(90deg, #000 35%, transparent);
-}
-/* Variante redonda (Visitantes): a foto vira avatar igual ao das iniciais, sem sangrar pela célula. */
-.ps-mor-foto--redonda img {
-  position: static;
-  inset: auto;
-  width: 36px;
-  height: 36px;
-  flex: none;
-  border-radius: 999px;
-  border: 1px solid var(--line-200);
-  -webkit-mask-image: none;
-  mask-image: none;
 }
 .ps-mor-foto img:not([hidden]) + .ps-mor-ini {
   display: none;
