@@ -16,7 +16,8 @@
 // chega pelo controle (Autorizar do morador no pedido do portão).
 //
 // Escuta (src/escuta/escuta.js): quando o porteiro atende um facial, liga do console para um facial
-// (portaria_facial, 01/12: snoop no canal do facial) ou o morador atende no app um facial_unidade, uma escuta isolada
+// (portaria_facial, 01/12: snoop no canal do facial), o morador liga do app para o facial (unidade_facial,
+// "Ver portão", 01/12: idem) ou o morador atende no app um facial_unidade, uma escuta isolada
 // (snoop + externalMedia numa ponte própria) transcreve a voz do visitante para o painel/app. Desligada
 // sem `escuta.ativa` (VOZ_ESCUTA_ATIVA), limitada a `escuta.max` (VOZ_ESCUTA_MAX); termina com a
 // chamada ou pelo controle (escuta-parar). Falhar nunca derruba a chamada.
@@ -309,9 +310,10 @@ export function criarServico({
       if (c.escuta !== e) return; // parada (fim da chamada, porteiro) antes de começar: a vaga já voltou
       let r = null;
       try {
-        // O snoop ouve quem está no facial: a origem nos tipos do facial; na portaria_facial (o console ligou
-        // para o facial, 01/12), o canal do facial que atendeu — nunca o console (ouviria o porteiro).
-        const canalOuvido = c.maquina.tipo === 'portaria_facial' ? c.maquina.canalFacial : c.origem;
+        // O snoop ouve quem está no facial (canalFacial): a origem nos tipos do facial; na portaria_facial e na
+        // unidade_facial (01/12: o console ou o app ligou para o facial), o canal do facial que atendeu — nunca a
+        // origem (ouviria o porteiro ou o morador, e o aviso de gravação tocaria para ele).
+        const canalOuvido = c.maquina.canalFacial;
         if (!canalOuvido) throw new Error('sem o canal do facial');
         r = await e.iniciar({ idChamada: c.id, canalOrigem: canalOuvido });
       } catch (err) {

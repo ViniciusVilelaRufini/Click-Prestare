@@ -756,13 +756,17 @@ test('portaria_facial: o facial atende → ponte console+facial, atendida pelo p
   assert.deepEqual(c.participanteDesligou('fac-canal').at(-1), { acao: 'evento', evento: 'encerrada', resultado: 'atendida_portaria', duracao_s: 12 });
 });
 
-test('unidade_facial: o facial atende → sem escuta (a do morador que liga para o portão não existe)', () => {
+test('unidade_facial: o facial atende → atendida pelo morador que ligou, com escuta (01/12, "Ver portão") e sem IA', () => {
   const c = criarChamada({ id: 6, tipo: 'unidade_facial', toqueS: 30, canalOrigem: 'app', contaFacial: 'fac12', uidOrigem: 7, relogio: relogioFalso() });
   c.iniciar();
   const acoes = c.facialAtendeu('fac-canal');
   assert.deepEqual(acoes.find((a) => a.acao === 'evento'), { acao: 'evento', evento: 'atendida', papel: 'morador', uid: 7 });
-  assert.ok(!nomes(acoes).includes('iniciar_escuta'));
+  // Pedido do dono (01/12): o morador que liga para o portão também tem a escuta (nome/CPF ouvidos para o cadastro).
+  assert.ok(nomes(acoes).includes('iniciar_escuta'));
+  assert.ok(nomes(acoes).indexOf('iniciar_escuta') > nomes(acoes).indexOf('evento'), 'a escuta vem depois do atendida');
   assert.ok(!nomes(acoes).includes('iniciar_ia'));
+  // O canal ouvido é o do facial que atendeu, nunca a origem (o app do morador).
+  assert.equal(c.canalFacial, 'fac-canal');
 });
 
 test('portaria_facial: ninguém do app/morador/porteiro entra pelo token', () => {

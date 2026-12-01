@@ -1,7 +1,8 @@
 // unidade_facial (30/11, contrato do app): o MORADOR liga pelo app para o facial do condomínio. Igual à
 // portaria_facial (origem WebRTC com token `origem`; o serviço origina PJSIP/<conta do facial> com áudio
-// e vídeo; ponte nova [app, facial]; vídeo do facial; sem IA e sem escuta), mas quem atende para a API
-// é o morador que ligou — o `abrir` do portão segue a regra do morador.
+// e vídeo; ponte nova [app, facial]; vídeo do facial; sem IA), mas quem atende para a API é o morador que
+// ligou — o `abrir` do portão segue a regra do morador. Escuta (01/12, "Ver portão"): snoop no canal do
+// FACIAL que atendeu, nunca no app (ouviria o morador).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criarServico } from '../src/servico.js';
@@ -96,16 +97,30 @@ test('morador liga para o portão: origina o facial com áudio e vídeo, callerI
   assert.match(canal, /^prestare-fac-60-/);
 });
 
-test('o facial atende: ponte [app, facial], vídeo do facial, atendida pelo MORADOR que ligou; sem escuta; fim = atendida_morador', async () => {
+test('o facial atende: ponte [app, facial], vídeo do facial, atendida pelo MORADOR que ligou; escuta no FACIAL; fim = atendida_morador', async () => {
   const escutas = [];
-  const escuta = { ativa: true, max: 5, criarEscuta: () => { escutas.push(1); return { iniciar: async () => ({ ok: true }), parar: async () => {} }; } };
+  const paradas = [];
+  const escuta = {
+    ativa: true,
+    max: 5,
+    criarEscuta: () => {
+      const e = { inicios: [], iniciar: async (o) => { e.inicios.push(o); return { ok: true }; }, parar: async (motivo) => { paradas.push(motivo); } };
+      escutas.push(e);
+      return e;
+    },
+  };
   const m = montar({ escuta });
   const canal = await moradorLiga(m);
   m.ari.iniciar(canal, ['chamado', 'fac12', '60']);
   await m.servico.ocioso();
   assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', [canal, 'app1']]]);
   assert.deepEqual(eventos(m.api), [{ evento: 'atendida', papel: 'morador', uid: 7 }]);
-  assert.equal(escutas.length, 0);
+  // Pedido do dono (01/12): a escuta ouve quem está no portão — o canal do facial que atendeu. Nunca o app
+  // (a origem): o snoop no app transcreveria o morador (e o aviso de gravação tocaria para ele).
+  assert.equal(escutas.length, 1);
+  assert.deepEqual(escutas[0].inicios, [{ idChamada: 60, canalOrigem: canal }]);
+  assert.notEqual(escutas[0].inicios[0].canalOrigem, 'app1');
+  assert.equal(m.servico.ativasEscuta(), 1);
   // DTMF de abrir (fallback do agente) vai ao facial.
   assert.equal(await m.servico.dtmf(60, '#1'), true);
   assert.deepEqual(m.ari.de('enviarDtmf'), [['enviarDtmf', canal, '#1']]);
@@ -114,6 +129,9 @@ test('o facial atende: ponte [app, facial], vídeo do facial, atendida pelo MORA
   await m.servico.ocioso();
   assert.deepEqual(eventos(m.api).at(-1), { evento: 'encerrada', resultado: 'atendida_morador', duracao_s: 15 });
   assert.ok(desligados(m.ari).includes(canal));
+  // A escuta para com a chamada e a vaga volta.
+  assert.deepEqual(paradas, ['chamada']);
+  assert.equal(m.servico.ativasEscuta(), 0);
 });
 
 test('outro token (morador, porteiro) não entra na ligação do morador para o portão', async () => {
