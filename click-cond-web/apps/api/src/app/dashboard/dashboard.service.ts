@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { resolverInfoVisitantesPorIdAcessoFacial } from '../common/acesso-facial-visitante-lookup.util';
@@ -8,6 +8,8 @@ import { formatarDataHoraBrasilia, horaBrasilia } from '../common/hora-brasilia.
 import { STATUS_SOLUCIONADO } from '../common/status-ocorrencia.util';
 import { origemEfetiva } from '../common/evento-acesso.util';
 import { consultarMovimentoHoje, type MovimentoHoje } from './movimento-hoje.service';
+import { consultarDispositivos, type DispositivosDashboard } from './dispositivos-dashboard';
+import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { alvoMorador, alvoPrestador, alvoVisitante, idOuNull, type EventoPessoa } from './alvo-evento.util';
 import {
   ABERTURA_DIRETA_ANTES_MS,
@@ -92,7 +94,16 @@ export function chavePessoaLegado(v: { doc_identificacao?: string | null; nome?:
 
 @Injectable()
 export class DashboardService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // Estado online/offline dos aparelhos (o mesmo da tela de Terminais). Opcional só pelos specs.
+    @Optional() private readonly agente?: AgentBridgeService,
+  ) {}
+
+  /** Cartão e painel "Dispositivos" do console: ver dispositivos-dashboard.ts. */
+  dispositivos(idCondominio: number, agora: Date = new Date()): Promise<DispositivosDashboard> {
+    return consultarDispositivos(this.prisma, this.agente, idCondominio, agora);
+  }
 
   /** Painel expandido "Movimento de hoje" do console: ver movimento-hoje.service.ts. */
   movimentoHoje(idCondominio: number, agora: Date = new Date()): Promise<MovimentoHoje> {
