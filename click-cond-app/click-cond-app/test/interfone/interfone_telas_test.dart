@@ -132,8 +132,8 @@ void main() {
     expect(rotas, contains('GET /api/interfone/historico'));
     expect(find.text('LIGAR PARA A PORTARIA'), findsOneWidget);
     expect(find.text('Interfone do portão'), findsOneWidget);
-    expect(find.text('Atendida por Ana'), findsOneWidget);
-    expect(find.text('PORTÃO ABERTO'), findsOneWidget);
+    expect(find.text('ATENDIDA POR ANA'), findsOneWidget);
+    expect(find.text('Portão aberto'), findsOneWidget);
   });
 
   test('rótulos do histórico', () {
