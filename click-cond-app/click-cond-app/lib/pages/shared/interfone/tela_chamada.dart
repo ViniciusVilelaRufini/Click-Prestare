@@ -36,6 +36,8 @@ String mensagemDaRecusa(String? motivo) {
       return 'Interfone indisponível no momento.';
     case 'modulo_desligado':
       return 'O interfone não está ligado neste condomínio.';
+    case 'facial_offline':
+      return 'O portão está desconectado agora.';
     default:
       return 'Não foi possível entrar na chamada';
   }
@@ -274,9 +276,16 @@ class TelaChamadaState extends State<TelaChamada> {
   bool get _ehDoFacial => _tipo == 'facial_unidade';
   bool get _ligandoParaPortaria => _tipo == 'unidade_portaria';
 
+  /// O morador ligou para o facial do condomínio ("Ver portão"): vídeo do
+  /// facial e abrir portão, sem a escuta da IA nem cadastro.
+  bool get _ligandoParaPortao => _tipo == 'unidade_facial';
+
+  /// Chamada com o vídeo do facial (tocou do portão ou o morador ligou).
+  bool get _comVideoDoFacial => _ehDoFacial || _ligandoParaPortao;
+
   /// Chamada só de voz (portaria <-> unidade): sem vídeo do facial, o layout
   /// põe o bloco do destino no meio e os botões na base da tela.
-  bool get _semVideo => _tipo.isNotEmpty && !_ehDoFacial;
+  bool get _semVideo => _tipo.isNotEmpty && !_comVideoDoFacial;
 
   @override
   void initState() {
@@ -324,6 +333,9 @@ class TelaChamadaState extends State<TelaChamada> {
       _devolverReserva();
       return;
     }
+    // Ligação para o facial: oferta com o vídeo sendrecv (o VTO só manda
+    // vídeo assim).
+    if (_ligandoParaPortao && !dados.videoSendrecv) dados = dados.comVideoSendrecv();
 
     try {
       _video = await widget.criarVideo();
@@ -414,12 +426,14 @@ class TelaChamadaState extends State<TelaChamada> {
       if (_ehDoFacial || _tipo.isEmpty) _iniciarConsulta();
       // Chamada com vídeo: o morador olha a tela, então o som sai no
       // alto-falante (ele pode desligar).
-      if (_ehDoFacial && !_altoFalante) _alternarAltoFalante();
+      if (_comVideoDoFacial && !_altoFalante) _alternarAltoFalante();
     } else if (fase == 'encerrada') {
       final semConversa = _conectadaEm == null;
       _terminar(semConversa && _ligandoParaPortaria
           ? 'A portaria não atendeu'
-          : (semConversa ? 'Não foi possível conectar a chamada' : 'Chamada encerrada'));
+          : semConversa && _ligandoParaPortao
+              ? 'O portão não atendeu'
+              : (semConversa ? 'Não foi possível conectar a chamada' : 'Chamada encerrada'));
     } else {
       setState(() => _fase = fase);
     }
@@ -780,7 +794,9 @@ class TelaChamadaState extends State<TelaChamada> {
       case 'encerrada':
         return 'Encerrada';
       default:
-        return _ligandoParaPortaria ? 'Chamando a portaria…' : 'Conectando…';
+        return _ligandoParaPortaria
+            ? 'Chamando a portaria…'
+            : (_ligandoParaPortao ? 'Chamando o portão…' : 'Conectando…');
     }
   }
 
@@ -892,7 +908,7 @@ class TelaChamadaState extends State<TelaChamada> {
                               aoAcharRosto: () => unawaited(_carregarEstado()),
                             ),
                         ],
-                        if (_ehDoFacial) ...[
+                        if (_comVideoDoFacial) ...[
                           AppSpacing.gapXl,
                           DeslizarParaAbrir(
                             // R-entrega: o deslizar de entrega só depois do "Sim, esperava".
@@ -1244,7 +1260,7 @@ class TelaChamadaState extends State<TelaChamada> {
                   children: [
                     _seloDaFase(context),
                     const Spacer(),
-                    if (_ehDoFacial) _botaoAjuste(context),
+                    if (_comVideoDoFacial) _botaoAjuste(context),
                   ],
                 ),
               ),
@@ -1271,7 +1287,7 @@ class TelaChamadaState extends State<TelaChamada> {
           ),
           AppSpacing.gapSm,
           if (aoVivo) ...[
-            Text(_ehDoFacial ? 'AO VIVO' : 'EM CHAMADA', style: estilo),
+            Text(_comVideoDoFacial ? 'AO VIVO' : 'EM CHAMADA', style: estilo),
             AppSpacing.gapSm,
             Text(_rotuloFase, style: AppTypography.numeral(context).copyWith(color: Colors.white, fontSize: 13)),
           ] else
@@ -1312,7 +1328,7 @@ class TelaChamadaState extends State<TelaChamada> {
 
   Widget _semImagem(BuildContext context) {
     final cor = AppColors.textTertiary(context);
-    if (!_ehDoFacial) {
+    if (!_comVideoDoFacial) {
       return Center(
         child: Icon(
           _ligandoParaPortaria ? PhosphorIcons.phoneOutgoing : PhosphorIcons.phone,
@@ -1575,4 +1591,64 @@ Future<void> _ligarParaPortaria(
     portao: 'Portaria',
     unidade: unidade,
   ));
+}
+
+/// "Ver portão": o morador liga para o facial do condomínio
+/// (`unidade_facial`). Pede o microfone, pede a ligação à API e abre a tela
+/// com o vídeo do facial já conectando. Facial desconectado (409
+/// `facial_offline`) avisa sem ligar. Mesma trava do [ligarParaPortaria].
+Future<void> ligarParaPortao(
+  BuildContext context,
+  int idApartamento, {
+  required int idFacial,
+  String? nomeFacial,
+  String? unidade,
+  @visibleForTesting Future<bool> Function() pedirMicrofone = _pedirMicrofonePadrao,
+}) async {
+  if (_pedindoLigacao || ChamadaNaTela.ativa) return;
+  _pedindoLigacao = true;
+  try {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    void avisar(String texto) => messenger?.showSnackBar(SnackBar(content: Text(texto)));
+    if (!await pedirMicrofone()) {
+      avisar('Sem acesso ao microfone. Libere o microfone do Prestare nas configurações do celular.');
+      return;
+    }
+    final r = await InterfoneApi.ligarPortaoComMotivo(idApartamento, idFacial);
+    final dados = r.dados;
+    if (dados == null) {
+      avisar(r.motivo == null ? 'Não foi possível ligar para o portão' : mensagemDaRecusa(r.motivo));
+      return;
+    }
+    final titulo = nomeFacial ?? 'Portão';
+    try {
+      await FlutterCallkitIncoming.startCall(CallKitParams(
+        id: uuidDaChamada(dados.id),
+        nameCaller: titulo,
+        appName: 'Prestare',
+        handle: unidade ?? '',
+        type: 1,
+        extra: {'id': '${dados.id}', 'tipo': 'unidade_facial'},
+        ios: const IOSParams(handleType: 'generic', supportsVideo: true, includesCallsInRecents: false, normalHandle: 1),
+        callingNotification: const NotificationParams(
+          showNotification: true,
+          isShowCallback: true,
+          subtitle: 'Ligando para o portão',
+          callbackText: 'Encerrar',
+        ),
+        android: const AndroidParams(isCustomNotification: true, isShowCallID: true),
+      ));
+    } catch (e) {
+      logDebug('[Interfone] startCall: ${e.runtimeType}');
+    }
+    ChamadaNaTela.mostrar(PedidoChamada(
+      id: dados.id,
+      jaConectado: dados.comVideoSendrecv(),
+      tipo: 'unidade_facial',
+      portao: titulo,
+      unidade: unidade,
+    ));
+  } finally {
+    _pedindoLigacao = false;
+  }
 }
