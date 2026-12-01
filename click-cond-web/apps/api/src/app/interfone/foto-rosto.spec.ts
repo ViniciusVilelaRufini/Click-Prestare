@@ -5,7 +5,9 @@ import {
   CLAREAR_ABAIXO_DE,
   CLAREAR_FATOR_MAX,
   CONFIANCA_MIN,
+  ComparadorRekognition,
   DetectorRekognition,
+  SEMELHANCA_MIN_MESMA_PESSOA,
   LADO_MAX_RECORTE,
   LARGURA_MIN_ROSTO,
   NITIDEZ_MIN,
@@ -276,6 +278,26 @@ describe('DetectorRekognition', () => {
   it('sem FaceDetails: lista vazia', async () => {
     const d = new DetectorRekognition({ send: async () => ({}) } as any);
     await expect(d.detectar(Buffer.from([1]))).resolves.toEqual([]);
+  });
+});
+
+describe('ComparadorRekognition (auditoria M1)', () => {
+  it('manda CompareFaces com as duas fotos e o limiar da mesma pessoa; devolve a maior semelhança', async () => {
+    const send = jest.fn(async (_cmd: any, _op?: any) => ({ FaceMatches: [{ Similarity: 91.5 }, { Similarity: 97.2 }] }));
+    const c = new ComparadorRekognition({ send } as any);
+    const a = Buffer.from([1]);
+    const b = Buffer.from([2]);
+    await expect(c.semelhanca(a, b)).resolves.toBe(97.2);
+    const cmd = send.mock.calls[0][0];
+    expect(cmd.constructor.name).toBe('CompareFacesCommand');
+    expect(cmd.input).toEqual({ SourceImage: { Bytes: a }, TargetImage: { Bytes: b }, SimilarityThreshold: SEMELHANCA_MIN_MESMA_PESSOA });
+    expect(SEMELHANCA_MIN_MESMA_PESSOA).toBe(90);
+  });
+
+  it('sem par: 0; estourou o prazo: rejeita', async () => {
+    await expect(new ComparadorRekognition({ send: async () => ({}) } as any).semelhanca(Buffer.from([1]), Buffer.from([2]))).resolves.toBe(0);
+    const presa = new ComparadorRekognition({ send: () => new Promise(() => undefined) } as any, 20);
+    await expect(presa.semelhanca(Buffer.from([1]), Buffer.from([2]))).rejects.toThrow(/prazo/i);
   });
 });
 

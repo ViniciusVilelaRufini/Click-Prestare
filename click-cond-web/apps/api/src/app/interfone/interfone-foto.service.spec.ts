@@ -104,8 +104,18 @@ async function montarRosto(o: { foto?: string | null; fabricante?: string | null
 }
 
 describe('InterfoneFotoService.fotoDoRosto (tirar_foto da portaria virtual)', () => {
-  it('rosto aprovado: sobe o recorte em interfone/rosto, vira a foto da chamada e do pedido, apaga o snapshot antigo', async () => {
+  it('auditoria M2: a foto do pedido fica congelada — a aprovada depois vira só a da chamada, e a do pedido não é apagada', async () => {
+    const A = 'https://bucket.s3/interfone/rosto/A.jpg';
+    const m = await montarRosto({ foto: A });
+    await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: true });
+    expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
+    expect(m.tabelas['interfone_Pedidos'][0].foto).toBe(A);
+    expect(m.storage.deleteUrl).not.toHaveBeenCalledWith(A, expect.anything());
+  });
+
+  it('rosto aprovado: sobe o recorte em interfone/rosto e vira a foto da chamada; a antiga sem pedido é apagada', async () => {
     const m = await montarRosto();
+    m.tabelas['interfone_Pedidos'].length = 0;
     await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: true });
     expect(m.agent.enqueue).toHaveBeenCalledWith(12, { type: 'snapshot' });
     expect(m.detector.detectar).toHaveBeenCalledTimes(1);
@@ -116,7 +126,6 @@ describe('InterfoneFotoService.fotoDoRosto (tirar_foto da portaria virtual)', ()
     const recorte = await sharp(Buffer.from(dataUrl.split(',')[1], 'base64')).metadata();
     expect(recorte.width).toBe(422);
     expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(ROSTO_URL);
-    expect(m.tabelas['interfone_Pedidos'][0].foto).toBe(ROSTO_URL);
     expect(m.storage.deleteUrl).toHaveBeenCalledWith(SNAPSHOT_URL, PREFIXOS_FOTO_INTERFONE);
   });
 
@@ -152,8 +161,9 @@ describe('InterfoneFotoService.fotoDoRosto (tirar_foto da portaria virtual)', ()
     expect(m.tabelas['interfone_Chamadas'][0].foto).toBe(SNAPSHOT_URL);
   });
 
-  it('segunda foto aprovada substitui a primeira (a melhor é a última aprovada) e apaga a anterior', async () => {
+  it('segunda foto aprovada (antes do pedido) substitui a primeira (a melhor é a última aprovada) e apaga a anterior', async () => {
     const m = await montarRosto({ foto: ROSTO_URL });
+    m.tabelas['interfone_Pedidos'].length = 0;
     m.storage.uploadDataUrl.mockResolvedValueOnce('https://bucket.s3/interfone/rosto/2-r.jpg');
     await expect(m.svc.fotoDoRosto(1)).resolves.toEqual({ ok: true });
     expect(m.tabelas['interfone_Chamadas'][0].foto).toBe('https://bucket.s3/interfone/rosto/2-r.jpg');
@@ -366,9 +376,11 @@ describe('InterfoneFotoService.fotoDoRosto — Rodada 1 (fotos órfãs, prazo, l
     const r = await Promise.all([m.svc.fotoDoRosto(1), m.svc.fotoDoRosto(1)]);
     expect(r).toEqual([{ ok: true }, { ok: true }]);
     expect(urls).toContain(m.tabelas['interfone_Chamadas'][0].foto);
-    semOrfaos(m, [SNAPSHOT_URL, ...urls]);
-    // O pedido acompanha a foto da coluna.
-    expect(m.tabelas['interfone_Pedidos'][0].foto).toBe(m.tabelas['interfone_Chamadas'][0].foto);
+    // O snapshot ainda é a foto do pedido (auditoria M2): fica no bucket até a retenção do pedido.
+    semOrfaos(m, urls);
+    expect(m.storage.deleteUrl).not.toHaveBeenCalledWith(SNAPSHOT_URL, expect.anything());
+    // Auditoria M2: o pedido nunca acompanha a foto da coluna (fica com a que o morador recebeu).
+    expect(m.tabelas['interfone_Pedidos'][0].foto).toBe(SNAPSHOT_URL);
   });
 
   it('URL com mais de 255 caracteres: falhou e o objeto que subiu é apagado', async () => {

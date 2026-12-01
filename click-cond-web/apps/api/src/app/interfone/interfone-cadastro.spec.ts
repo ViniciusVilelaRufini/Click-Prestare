@@ -103,7 +103,9 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
     exigirArquivoDoRegistro: jest.fn(async () => undefined),
     ehArquivoDoBucket: () => false,
     normalizarUrl: (v: unknown) => v,
-    lerArquivoBytes: jest.fn(async (u: string) => (u === FOTO_INTERFONE || u === SNAPSHOT_INICIO || u === FOTO_OUTRO_HOST ? JPEG : null)),
+    lerArquivoBytes: jest.fn(async (u: string) =>
+      u === FOTO_INTERFONE || u === SNAPSHOT_INICIO || u === FOTO_OUTRO_HOST || String(u).startsWith('https://arquivos.exemplo/visitantes/') ? JPEG : null,
+    ),
     // Chave no NOSSO bucket (o host do storage); de outro host → null.
     chaveDoArquivo: (u: string) => (typeof u === 'string' && u.startsWith('https://arquivos.exemplo/') ? u.slice('https://arquivos.exemplo/'.length) : null),
   };
@@ -118,13 +120,16 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
   const pessoasService = new PessoasService(banco.prisma);
   const visitasService = new VisitasService(banco.prisma, pessoasService);
   const consentimentos = new ConsentimentosTerceirosService(banco.prisma);
-  const cadastro = new InterfoneCadastroService(banco.prisma, visitasService, facialCadastro as any, auditoria as any, storage as any, consentimentos);
+  const alertas = { alertar: jest.fn(async (..._a: any[]) => ({ entregue: true as const })) };
+  const cadastro = new InterfoneCadastroService(banco.prisma, visitasService, facialCadastro as any, auditoria as any, storage as any, consentimentos, alertas as any);
   cadastro.agora = () => relogio.t;
-  const alertas = { alertar: jest.fn(async () => ({ entregue: true as const })) };
+  // Auditoria M1: a troca do rosto de uma Pessoa existente exige o CompareFaces (padrão: a mesma pessoa).
+  const comparador = { semelhanca: jest.fn(async (_a: Buffer, _b: Buffer): Promise<number> => 99) };
+  cadastro.comparador = comparador;
   const pedidos = new InterfonePedidosService(banco.prisma, nucleo, acoes, push as any, realtime as any, storage as any, voz as any, cadastro, alertas as any);
   pedidos.agora = () => relogio.t;
   const esperar = () => nucleo.ociosos();
-  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, consentimentos, nucleo, acoes, cadastro, pedidos, alertas, relogio, esperar };
+  return { ...banco, push, voz, portao, facialCadastro, storage, auditoria, consentimentos, nucleo, acoes, cadastro, pedidos, alertas, comparador, relogio, esperar };
 }
 
 type M = ReturnType<typeof montar>;
@@ -1098,16 +1103,28 @@ describe('portaria virtual — rosto ao facial só com a foto aprovada pela conf
     expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
   });
 
-  it('foto aprovada depois do pedido (a chamada tem a aprovada, o pedido ainda o snapshot): vale a aprovada', async () => {
+  it('auditoria M2: foto aprovada depois do pedido (a chamada tem outra, o pedido o snapshot que o morador viu): vale só a do pedido', async () => {
     const m = montar();
     const { idChamada, idPedido } = await pedidoDaIa(m, { foto: SNAPSHOT_INICIO });
     m.tabelas['interfone_Chamadas'].find((c: any) => c.id === idChamada).foto = FOTO_INTERFONE;
     expect(pedidoRow(m, idPedido).foto).toBe(SNAPSHOT_INICIO);
     await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();
+    expect(m.storage.lerArquivoBytes).not.toHaveBeenCalledWith(FOTO_INTERFONE, expect.any(Number));
+    // O snapshot do pedido entra só como registro: sem rosto ao facial.
+    expect(m.storage.uploadDataUrl).toHaveBeenCalledWith(expect.any(String), 'visitantes/registro');
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+  });
+
+  it('auditoria M2: o pedido com a aprovada A e a chamada com outra aprovada B: o rosto cadastrado é o A', async () => {
+    const B = 'https://arquivos.exemplo/interfone/rosto/2-B.jpg';
+    const m = montar();
+    const { idChamada, idPedido } = await pedidoDaIa(m);
+    m.tabelas['interfone_Chamadas'].find((c: any) => c.id === idChamada).foto = B;
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
     expect(m.storage.lerArquivoBytes).toHaveBeenCalledWith(FOTO_INTERFONE, expect.any(Number));
-    expect(m.storage.lerArquivoBytes).not.toHaveBeenCalledWith(SNAPSHOT_INICIO, expect.any(Number));
-    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ foto_pessoa: FOTO_VISITANTE })]);
+    expect(m.storage.lerArquivoBytes).not.toHaveBeenCalledWith(B, expect.any(Number));
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledTimes(1);
   });
 
@@ -1115,20 +1132,65 @@ describe('portaria virtual — rosto ao facial só com a foto aprovada pela conf
     const ANTIGA = 'https://arquivos.exemplo/visitantes/antiga.jpg';
     const PESSOA = { id: 50, id_condominio: 1, nome: 'Carlos Souza', doc_identificacao: 'MG12345678', tipo_pessoa: 'visitante', foto_pessoa: ANTIGA };
 
-    it('documento + nome completo + consentimento + recorte aprovado: troca, audita a antiga e ressincroniza (mesmo com visita aberta em outra unidade)', async () => {
-      const aberta = {
-        id: 900, id_pessoa: 50, id_condominio: 1, id_apartamento: 200, is_visitante: 1, is_prestador: 0,
-        data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: FIM_DO_DIA, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: '111111', dias_semana: null,
-      };
-      const m = montar({ pessoas: [PESSOA], visitas: [aberta] });
+    const abertaEm = (idApartamento: number) => ({
+      id: 900, id_pessoa: 50, id_condominio: 1, id_apartamento: idApartamento, is_visitante: 1, is_prestador: 0,
+      data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: FIM_DO_DIA, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: '111111', dias_semana: null,
+    });
+
+    it('documento + nome completo + consentimento + recorte aprovado + CompareFaces da mesma pessoa: troca, audita a antiga e ressincroniza', async () => {
+      const m = montar({ pessoas: [PESSOA], visitas: [abertaEm(100)] });
       const { idPedido } = await pedidoDaIa(m);
       await m.pedidos.responder(idPedido, 7, 'autorizar');
       await m.esperar();
+      expect(m.comparador.semelhanca).toHaveBeenCalledTimes(1);
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
       expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
       expect(m.auditoria.registrar).toHaveBeenCalledWith(
         expect.objectContaining({ acao: 'UPDATE', entidade_id: 50, detalhes: expect.objectContaining({ foto_substituida: true, foto_antiga: ANTIGA }) }),
       );
+      expect(m.alertas.alertar).not.toHaveBeenCalled();
+    });
+
+    it('auditoria M1: visita aberta em OUTRA unidade — a foto antiga fica, nada vai ao facial, recusa auditada e síndico alertado', async () => {
+      const m = montar({ pessoas: [PESSOA], visitas: [abertaEm(200)] });
+      const { idPedido } = await pedidoDaIa(m);
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+      expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+      expect(m.tabelas['consentimentos_Terceiros'] ?? []).toHaveLength(0);
+      // A visita desta unidade sai do mesmo jeito (entra pelo PIN), sem tocar na Pessoa.
+      expect(m.tabelas['visitas']).toEqual(expect.arrayContaining([expect.objectContaining({ id_pessoa: 50, id_apartamento: 100 })]));
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'INTERFONE_FOTO_RECUSADA',
+          entidade_id: 50,
+          detalhes: expect.objectContaining({ motivo: 'visita_em_outra_unidade', id_pedido: idPedido, foto_recusada: FOTO_INTERFONE }),
+        }),
+      );
+      expect(m.alertas.alertar).toHaveBeenCalledWith(expect.objectContaining({ id: expect.any(Number) }), expect.objectContaining({ tipo: 'ia_suspeita' }));
+    });
+
+    it('auditoria M1: CompareFaces diz outro rosto, falha ou não há comparador — a foto antiga fica e nada vai ao facial', async () => {
+      const casos: Array<[string, (m: M) => void]> = [
+        ['rosto_diferente', (m) => m.comparador.semelhanca.mockResolvedValueOnce(42)],
+        ['sem_comparacao', (m) => m.comparador.semelhanca.mockRejectedValueOnce(new Error('AccessDenied'))],
+        ['sem_comparacao', (m) => (m.cadastro.comparador = null)],
+      ];
+      for (const [motivo, preparar] of casos) {
+        const m = montar({ pessoas: [PESSOA] });
+        preparar(m);
+        const { idPedido } = await pedidoDaIa(m);
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+        expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+        expect(m.tabelas['visitas']).toHaveLength(1);
+        expect(m.auditoria.registrar).toHaveBeenCalledWith(
+          expect.objectContaining({ acao: 'INTERFONE_FOTO_RECUSADA', detalhes: expect.objectContaining({ motivo }) }),
+        );
+        expect(m.alertas.alertar).toHaveBeenCalledTimes(1);
+      }
     });
 
     it('sem consentimento, só com o snapshot ou achada só por sobrenomes: a antiga fica', async () => {
@@ -1802,10 +1864,35 @@ describe('cadastrarPeloMorador (o morador que atendeu no app cadastra o visitant
     const ANTIGA = 'https://arquivos.exemplo/visitantes/antiga.jpg';
     const COM_FOTO = { id: 50, id_condominio: 1, nome: 'Érica Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: ANTIGA };
 
+    it('auditoria M1: CompareFaces diz outro rosto ou visita aberta em outra unidade — a antiga fica, sem rosto, recusa auditada', async () => {
+      const outra = {
+        id: 901, id_pessoa: 50, id_condominio: 1, id_apartamento: 200, is_visitante: 1, is_prestador: 0,
+        data_hora_inicio: new Date(AGORA - 3_600_000), data_hora_termino: FIM_DO_DIA, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: '515151', dias_semana: null,
+      };
+      const casos: Array<[string, (m: M) => void, any[]]> = [
+        ['rosto_diferente', (m) => m.comparador.semelhanca.mockResolvedValueOnce(30), []],
+        ['visita_em_outra_unidade', () => undefined, [outra]],
+      ];
+      for (const [motivo, preparar, visitas] of casos) {
+        const m = montar({ pessoas: [COM_FOTO], visitas });
+        preparar(m);
+        const idChamada = await chamadaDoMorador(m);
+        const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+        expect(r).toMatchObject({ ok: true, idPessoa: 50, rosto: null });
+        expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(ANTIGA);
+        expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+        expect(m.auditoria.registrar).toHaveBeenCalledWith(
+          expect.objectContaining({ acao: 'INTERFONE_FOTO_RECUSADA', detalhes: expect.objectContaining({ motivo, id_chamada: idChamada }) }),
+        );
+        expect(m.alertas.alertar).toHaveBeenCalledTimes(1);
+      }
+    });
+
     it('tudo certo: troca a foto, audita a antiga e ressincroniza o rosto', async () => {
       const m = montar({ pessoas: [COM_FOTO] });
       const idChamada = await chamadaDoMorador(m);
       const r = await m.cadastro.cadastrarPeloMorador(entrada(idChamada));
+      expect(m.comparador.semelhanca).toHaveBeenCalledTimes(1);
       expect(r).toMatchObject({ ok: true, idPessoa: 50, rosto: 'enviado' });
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
       expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);

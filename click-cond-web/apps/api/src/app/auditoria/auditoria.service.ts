@@ -45,6 +45,7 @@ export type AuditoriaAcao =
   | 'INTERFONE_ABRIR'   // morador, porteiro ou operador da central abriu o portão durante a chamada do interfone
   | 'INTERFONE_LIGAR_FACIAL' // porteiro ligou do console para um facial (detalhes: id_facial)
   | 'INTERFONE_CADASTRO_RECUSADO' // portaria virtual: o morador autorizou, mas o visitante está bloqueado (não foi cadastrado)
+  | 'INTERFONE_FOTO_RECUSADA' // auditoria M1 (01/12): a foto da chamada não substituiu o rosto de uma Pessoa já cadastrada (outro rosto, sem comparação ou visita em outra unidade)
   | 'INTERFONE_PEDIDO_BLOQUEADO' // portaria virtual: o visitante parece uma pessoa bloqueada; o Autorizar virou negado e o portão não abriu
   | 'INTERFONE_CONFIG'  // síndico/CRM mudou a configuração do interfone (módulo, ramais, faciais, monitores)
   | 'INTERFONE_TRANSCRICAO_VER' // operador da central abriu a transcrição da conversa com a portaria virtual (IA)

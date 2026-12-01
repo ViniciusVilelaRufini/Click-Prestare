@@ -13,7 +13,9 @@ import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem, sobrenomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { documentoParecido, documentoQueIdentifica } from './documento-falado';
-import { ehFotoDeRosto } from './foto-rosto';
+import { ComparadorRekognition, SEMELHANCA_MIN_MESMA_PESSOA, ehFotoDeRosto } from './foto-rosto';
+import type { ComparadorRostos } from './foto-rosto';
+import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { marcaPedidoInterfone } from '../common/origem-acesso.util';
 import { cpfValido } from '../common/documento.util';
 import { PASTA_FOTO_REGISTRO, temFotoDeRosto } from '../common/foto-registro.util';
@@ -136,6 +138,18 @@ type ResultadoCadastroInterno =
   | (Extract<ResultadoCadastroPortaria, { ok: true }> & { reaproveitada: boolean; rostoEnviado: boolean; rostoDaPessoa: boolean })
   | { ok: false; motivo: 'pessoa_bloqueada' };
 
+/**
+ * Auditoria M1 (01/12): por que a foto nova não entrou no lugar do rosto de uma Pessoa já cadastrada —
+ * ela tem visita aberta em outra unidade, o CompareFaces disse outro rosto, ou não deu para comparar.
+ */
+export type MotivoTrocaRostoRecusada = 'visita_em_outra_unidade' | 'rosto_diferente' | 'sem_comparacao';
+
+const TEXTO_TROCA_RECUSADA: Record<MotivoTrocaRostoRecusada, string> = {
+  visita_em_outra_unidade: 'a pessoa tem visita aberta em outra unidade',
+  rosto_diferente: 'o rosto da chamada não é o do cadastro',
+  sem_comparacao: 'não foi possível comparar o rosto da chamada com o do cadastro',
+};
+
 /** Foto da chamada a copiar para a ficha e a pasta de destino (o snapshot vai para a de registro). */
 type FotoDeRegistro = { foto: string; pasta: 'visitantes' | typeof PASTA_FOTO_REGISTRO };
 
@@ -250,7 +264,14 @@ export class InterfoneCadastroService {
     @Optional() private readonly auditoria?: AuditoriaService,
     @Optional() private readonly storage?: StorageService,
     @Optional() private readonly consentimentos?: ConsentimentosTerceirosService,
+    @Optional() private readonly alertas?: InterfoneIaAlertaService,
   ) {}
+
+  /**
+   * Auditoria M1: quem compara o rosto novo com o do cadastro antes de trocar (Rekognition
+   * CompareFaces). null = sem comparação: a troca é recusada. Público para os testes.
+   */
+  comparador: ComparadorRostos | null = new ComparadorRekognition();
 
   async cadastrarDoPedido(idPedido: number): Promise<number | null> {
     if (!Number.isInteger(idPedido) || idPedido <= 0 || this.emAndamento.has(idPedido)) return null;
@@ -395,7 +416,26 @@ export class InterfoneCadastroService {
     // SUBSTITUI a do cadastro quando a Pessoa foi achada pelo documento desta chamada com o nome
     // completo batendo (as demais condições são as de `comRosto` e `nomeCompletoBate` abaixo).
     const fotoDoMorador = perfil.fotoNaReaproveitadaSemFoto === true && !!pessoa;
-    if (comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!fotoDeRostoAntes || confirmou || fotoDoMorador)) {
+    // Auditoria M1 (01/12): o morador não confere o cadastro antigo — antes de escrever o rosto numa
+    // Pessoa existente, nenhuma visita aberta dela em outra unidade e, se ela já tem rosto, o
+    // CompareFaces dizendo que é a mesma pessoa. Recusado: a foto antiga fica e nada vai ao facial.
+    let rostoRecusado = false;
+    if (comRosto && fotoDoMorador && nomeCompletoBate && pessoa && fotoAprovada) {
+      const conferencia = await this.conferirTrocaDeRosto(pessoa, fotoAprovada, e.idApartamento, agora, fotoDeRostoAntes);
+      if (!conferencia.ok) {
+        rostoRecusado = true;
+        await this.recusarTrocaDeRosto({
+          idCondominio: e.idCondominio,
+          idChamada: e.idChamada,
+          pessoa,
+          autor: { nome: perfil.autor.nome, uid: perfil.autor.uid, tipo: perfil.autorTipo },
+          origem: perfil.origem,
+          fotoRecusada: fotoAprovada,
+          ...conferencia,
+        });
+      }
+    }
+    if (!rostoRecusado && comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!fotoDeRostoAntes || confirmou || fotoDoMorador)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         // Escrita condicional: só troca se a foto continua a que lemos (sem correr com outra gravação).
@@ -410,7 +450,7 @@ export class InterfoneCadastroService {
     // Decisão do dono (30/11): a reaproveitada SEM foto e com o nome completo batendo ganha a foto da
     // chamada como REGISTRO (nunca troca uma foto que já existe) — sem rosto por causa disso.
     let fotoRegistro = false;
-    if (pessoa && !pessoa.foto_pessoa && nomeCompletoBate && registro) {
+    if (pessoa && !pessoa.foto_pessoa && nomeCompletoBate && registro && !rostoRecusado) {
       const preenchida = await this.preencherFotoDeRegistro(pessoa.id, registro);
       if (preenchida) {
         pessoa = { ...pessoa, foto_pessoa: preenchida };
@@ -419,7 +459,7 @@ export class InterfoneCadastroService {
     }
     // A foto que serve de rosto: a que ela já tinha (não só de registro) ou o recorte desta chamada
     // gravado com o consentimento — nunca a gravada agora só como registro.
-    const fotoDeRosto = temFotoDeRosto(pessoa) && !fotoRegistro;
+    const fotoDeRosto = temFotoDeRosto(pessoa) && !fotoRegistro && !rostoRecusado;
     const detalhesFoto = { foto_substituida: fotoSubstituida, confirmou_mesma_pessoa: confirmou, ...(fotoAntiga ? { foto_antiga: fotoAntiga } : {}) };
     // Rosto da reaproveitada: com o consentimento, a foto desta chamada ou a que ela já tem.
     const rostoNaReaproveitada = consentiu && nomeCompletoBate && fotoDeRosto;
@@ -621,14 +661,15 @@ export class InterfoneCadastroService {
     // Pedidos gravados antes do nome próprio no pedido (bancada 29/11 tarde) vêm em minúsculas.
     const nome = nomeProprio(p.nome_falado);
     // Rosto ao facial (bancada 29/11): o consentimento E uma foto aprovada pela conferência do rosto
-    // (tirar_foto). A da chamada é a mais nova (tirar_foto depois do pedido); o snapshot do começo
-    // da chamada nunca vale. Sem foto aprovada: cadastro sem foto e sem sync, como sem consentimento.
-    // Só a chave do NOSSO bucket na pasta interfone/rosto (outro host com o mesmo caminho não vale).
-    const fotoAprovada = [p.chamada?.foto, p.foto].find((f) => ehFotoDeRosto(f, this.storage)) ?? null;
+    // (tirar_foto); o snapshot do começo da chamada nunca vale. Auditoria M2 (01/12): só a foto DO
+    // PEDIDO — a que o morador recebeu no push e aprovou; uma foto da chamada tirada depois (outra
+    // pessoa na câmera) nunca entra. Sem foto aprovada: cadastro sem foto e sem sync, como sem
+    // consentimento. Só a chave do NOSSO bucket na pasta interfone/rosto (outro host não vale).
+    const fotoAprovada = ehFotoDeRosto(p.foto, this.storage) ? (p.foto ?? null) : null;
     const comRosto = p.consentimento_rosto === 1 && !!fotoAprovada;
-    // Decisão do dono (30/11): a FICHA guarda a foto da chamada mesmo sem o rosto (o recorte aprovado,
+    // Decisão do dono (30/11): a FICHA guarda a foto do pedido mesmo sem o rosto (o recorte aprovado,
     // senão o snapshot) — foto de registro não vai ao facial (ver foto-registro.util).
-    const registro = this.fotoParaRegistro([p.chamada?.foto, p.foto]);
+    const registro = this.fotoParaRegistro([p.foto]);
     // Bloqueio ANTES da identidade: pelo documento dito (mesmo com outro nome) ou pelo nome.
     if (await this.recusar(p)) return null;
 
@@ -653,9 +694,29 @@ export class InterfoneCadastroService {
       !(await this.temVisitaAberta(pessoa.id, agora));
     // Decisão do dono (30/11): o morador autorizou e a Pessoa foi achada pelo DOCUMENTO deste pedido com
     // o nome completo batendo (nunca só por sobrenomes): a foto nova (consentimento + recorte aprovado)
-    // SUBSTITUI a do cadastro, mesmo com visita aberta (é a mesma pessoa confirmada) — o rosto é
-    // reenviado abaixo. A chave antiga vai na auditoria (limpeza futura do arquivo).
-    if (pessoa && nomeCompletoBate && !porSobrenomes && comRosto && temFotoDeRosto(pessoa)) {
+    // SUBSTITUI a do cadastro — o rosto é reenviado abaixo. A chave antiga vai na auditoria (limpeza
+    // futura do arquivo). Auditoria M1 (01/12): o documento foi só DITO — a troca exige que a Pessoa
+    // não tenha visita aberta em outra unidade e que o CompareFaces diga que é a mesma pessoa; senão
+    // a foto antiga fica, nada vai ao facial (a visita desta unidade sai, só com o PIN), a recusa é
+    // auditada e o síndico é alertado.
+    let rostoRecusado = false;
+    if (pessoa && nomeCompletoBate && !porSobrenomes && comRosto && temFotoDeRosto(pessoa) && fotoAprovada) {
+      const conferencia = await this.conferirTrocaDeRosto(pessoa, fotoAprovada, p.id_apartamento, agora, true);
+      if (!conferencia.ok) {
+        rostoRecusado = true;
+        await this.recusarTrocaDeRosto({
+          idCondominio: p.id_condominio,
+          idChamada: p.id_chamada,
+          idPedido: p.id,
+          pessoa,
+          autor: { nome: (p.respondido_por_nome ?? '').trim() || 'Morador', uid: p.respondido_por_id, tipo: 'user' },
+          origem: 'portaria_virtual',
+          fotoRecusada: fotoAprovada,
+          ...conferencia,
+        });
+      }
+    }
+    if (!rostoRecusado && pessoa && nomeCompletoBate && !porSobrenomes && comRosto && temFotoDeRosto(pessoa)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         const antiga = pessoa.foto_pessoa ?? null;
@@ -694,7 +755,7 @@ export class InterfoneCadastroService {
     }
     // O rosto da reaproveitada: consentimento + recorte aprovado + nome completo + uma foto que serve
     // de rosto (nunca a guardada agora só como registro, nem o snapshot de registro de antes).
-    const fotoDeRosto = temFotoDeRosto(pessoa) && !fotoRegistro;
+    const fotoDeRosto = temFotoDeRosto(pessoa) && !fotoRegistro && !rostoRecusado;
     const rostoNaReaproveitada = comRosto && nomeCompletoBate && fotoDeRosto;
 
     if (pessoa) {
@@ -1173,14 +1234,110 @@ export class InterfoneCadastroService {
   }
 
   /**
-   * A Pessoa tem visita aberta (sem saída) que ainda não acabou — vigente agora ou futura,
-   * recorrente inclusive — em qualquer unidade? Falha do banco conta como sim (na dúvida, sem foto).
+   * Auditoria M1 (01/12): o rosto novo pode ser escrito numa Pessoa que já existe? Nunca com visita
+   * aberta dela em OUTRA unidade (o rosto passaria a abrir visitas de outra casa); e, se ela já tem
+   * rosto (`compararComAntiga`), só com o CompareFaces da foto antiga com a nova a partir de
+   * SEMELHANCA_MIN_MESMA_PESSOA. Sem comparador, sem bytes ou com erro: recusa (na dúvida, não troca).
    */
-  private async temVisitaAberta(idPessoa: number, agoraMs: number): Promise<boolean> {
+  private async conferirTrocaDeRosto(
+    pessoa: { id: number; foto_pessoa?: string | null },
+    fotoNova: string,
+    idApartamento: number,
+    agoraMs: number,
+    compararComAntiga: boolean,
+  ): Promise<{ ok: true } | { ok: false; motivo: MotivoTrocaRostoRecusada; semelhanca?: number }> {
+    if (await this.temVisitaAberta(pessoa.id, agoraMs, idApartamento)) return { ok: false, motivo: 'visita_em_outra_unidade' };
+    if (!compararComAntiga) return { ok: true };
+    const comparador = this.comparador;
+    if (!comparador || !this.storage || !pessoa.foto_pessoa) return { ok: false, motivo: 'sem_comparacao' };
+    try {
+      const [antiga, nova] = await Promise.all([
+        this.storage.lerArquivoBytes(pessoa.foto_pessoa, FOTO_MAX_BYTES),
+        this.storage.lerArquivoBytes(fotoNova, FOTO_MAX_BYTES),
+      ]);
+      if (!antiga?.length || !nova?.length) return { ok: false, motivo: 'sem_comparacao' };
+      const semelhanca = await comparador.semelhanca(antiga, nova);
+      if (typeof semelhanca !== 'number' || !Number.isFinite(semelhanca)) return { ok: false, motivo: 'sem_comparacao' };
+      return semelhanca >= SEMELHANCA_MIN_MESMA_PESSOA ? { ok: true } : { ok: false, motivo: 'rosto_diferente', semelhanca: Math.round(semelhanca) };
+    } catch (err: any) {
+      // Só o nome do erro (ex.: InvalidParameterException): nunca a imagem.
+      this.logger.warn(`Interfone: rosto da pessoa ${pessoa.id} não comparado: ${err?.name ?? 'Error'}`);
+      return { ok: false, motivo: 'sem_comparacao' };
+    }
+  }
+
+  /**
+   * A troca recusada: a foto antiga fica e a nova só fica na chamada/pedido (retenção de sempre).
+   * Auditoria (sem CPF) e alerta ao síndico (`ia_suspeita`, sem nomes). Nunca lança.
+   */
+  private async recusarTrocaDeRosto(r: {
+    idCondominio: number;
+    idChamada: number;
+    idPedido?: number;
+    pessoa: { id: number; nome: string };
+    autor: { nome: string; uid: number | null; tipo: 'user' | 'funcionario_portaria' };
+    origem: string;
+    fotoRecusada: string;
+    motivo: MotivoTrocaRostoRecusada;
+    semelhanca?: number;
+  }): Promise<void> {
+    const texto = TEXTO_TROCA_RECUSADA[r.motivo];
+    this.logger.warn(`Interfone: chamada ${r.idChamada} — rosto da pessoa ${r.pessoa.id} não substituído (${r.motivo}).`);
+    try {
+      await this.auditoria?.registrar({
+        id_condominio: r.idCondominio,
+        usuario_nome: r.autor.nome,
+        autor_id: r.autor.uid,
+        autor_tipo: r.autor.tipo,
+        acao: 'INTERFONE_FOTO_RECUSADA',
+        modulo: 'visitantes',
+        entidade_id: r.pessoa.id,
+        descricao: `Foto de "${r.pessoa.nome}" não substituída pela foto da chamada: ${texto}. A foto do cadastro foi mantida e o rosto não foi enviado ao facial.`,
+        detalhes: {
+          origem: r.origem,
+          id_chamada: r.idChamada,
+          ...(r.idPedido ? { id_pedido: r.idPedido } : {}),
+          motivo: r.motivo,
+          foto_recusada: r.fotoRecusada,
+          ...(r.semelhanca !== undefined ? { semelhanca: r.semelhanca } : {}),
+        },
+      });
+    } catch (err: any) {
+      this.logger.warn(`Interfone: recusa da troca de rosto da chamada ${r.idChamada} não auditada: ${err?.message ?? err}`);
+    }
+    const alertas = this.alertas;
+    if (!alertas) return;
+    try {
+      const c = await this.prisma.interfone_Chamadas.findFirst({
+        where: { id: r.idChamada, id_condominio: r.idCondominio },
+        include: {
+          condominio: { select: { nome: true, central_contratada: true } },
+          apartamento: { select: { apto: true, bloco: true } },
+          facial: { select: { nome: true } },
+        },
+      });
+      if (c) {
+        await alertas.alertar(c as any, {
+          motivo: `documento dito no portão é de uma pessoa já cadastrada, mas a foto não foi trocada (${texto}); confira o cadastro`,
+          tipo: 'ia_suspeita',
+        });
+      }
+    } catch (err: any) {
+      this.logger.warn(`Interfone: alerta da troca de rosto recusada da chamada ${r.idChamada} falhou: ${err?.message ?? err}`);
+    }
+  }
+
+  /**
+   * A Pessoa tem visita aberta (sem saída) que ainda não acabou — vigente agora ou futura,
+   * recorrente inclusive — em qualquer unidade (ou, com `foraDaUnidade`, em outra unidade que não
+   * essa)? Falha do banco conta como sim (na dúvida, sem foto).
+   */
+  private async temVisitaAberta(idPessoa: number, agoraMs: number, foraDaUnidade?: number): Promise<boolean> {
     try {
       const v = await this.prisma.visitas.findFirst({
         where: {
           id_pessoa: idPessoa,
+          ...(foraDaUnidade !== undefined ? { id_apartamento: { not: foraDaUnidade } } : {}),
           data_saida: null,
           OR: [{ data_hora_termino: null }, { data_hora_termino: { gte: new Date(agoraMs) } }],
         },

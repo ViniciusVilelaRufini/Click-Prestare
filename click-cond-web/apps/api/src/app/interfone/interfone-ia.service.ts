@@ -116,6 +116,9 @@ const MOTIVOS_FOTO: ReadonlySet<string> = new Set([
   'falhou',
 ]);
 
+/** Resposta de `ia/foto`: a da conferência ou `pedido_em_andamento` (auditoria M2: a foto do pedido não muda). */
+export type RespostaFotoIa = RespostaFotoRosto | { ok: false; motivo: 'pedido_em_andamento' };
+
 /** Resposta de `ia/alerta`: a IA só diz que avisou o síndico com `ok: true`. */
 export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 'tipo_invalido' | 'sem_destino' | 'falha' };
 
@@ -679,9 +682,15 @@ export class InterfoneIaService {
    * snapshot do facial, conferido; aprovado vira a foto da chamada). À IA só volta `ok` ou o motivo
    * — nunca imagem, caixa ou erro técnico.
    */
-  async foto(id: number): Promise<RespostaFotoRosto> {
+  async foto(id: number): Promise<RespostaFotoIa> {
     const c = await this.naIa(id);
     await this.contar(c.id, 'foto');
+    // Auditoria M2 (01/12): depois do aviso ao morador, a foto do pedido é a que ele viu e vai aprovar —
+    // nenhuma foto nova (outra pessoa pode estar na frente da câmera). Pedido negado ou expirado libera.
+    if (await this.pedidoEmAndamento(c.id)) {
+      this.logger.warn(`Interfone: tirar_foto recusado na chamada ${c.id} — pedido ao morador em andamento (a foto do pedido fica).`);
+      return { ok: false, motivo: 'pedido_em_andamento' };
+    }
     if (!this.fotos) return { ok: false, motivo: 'sem_camera' };
     try {
       const r = await this.fotos.fotoDoRosto(c.id);
@@ -691,6 +700,20 @@ export class InterfoneIaService {
     } catch (e: any) {
       this.logger.warn(`Interfone: tirar_foto da chamada ${c.id} falhou: ${e?.message ?? e}`);
       return { ok: false, motivo: 'falhou' };
+    }
+  }
+
+  /** Pedido pendente ou autorizado na chamada? Banco com erro: sim (na dúvida, nenhuma foto nova). */
+  private async pedidoEmAndamento(idChamada: number): Promise<boolean> {
+    try {
+      const p = await this.prisma.interfone_Pedidos.findFirst({
+        where: { id_chamada: idChamada, estado: { in: ['pendente', 'autorizado'] } },
+        select: { id: true },
+      });
+      return !!p;
+    } catch (e: any) {
+      this.logger.warn(`Interfone: pedidos da chamada ${idChamada} não conferidos antes do tirar_foto: ${e?.message ?? e}`);
+      return true;
     }
   }
 

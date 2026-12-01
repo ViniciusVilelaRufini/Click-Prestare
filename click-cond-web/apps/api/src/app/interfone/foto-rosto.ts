@@ -286,6 +286,61 @@ export class DetectorRekognition implements DetectorRostos {
   }
 }
 
+/**
+ * Auditoria M1 (01/12): semelhança mínima (%) do `CompareFaces` para a foto nova de uma Pessoa que já
+ * tem rosto ser tratada como "a mesma pessoa" e entrar no lugar da antiga.
+ */
+export const SEMELHANCA_MIN_MESMA_PESSOA = 90;
+
+/** Quem compara dois rostos: a maior semelhança (0–100) do rosto de `origem` em `alvo`; 0 sem par. Pode lançar. */
+export interface ComparadorRostos {
+  semelhanca(origem: Buffer, alvo: Buffer): Promise<number>;
+}
+
+type ClienteCompareFaces = {
+  send(cmd: unknown, op?: { abortSignal?: AbortSignal }): Promise<{ FaceMatches?: Array<{ Similarity?: number }> }>;
+};
+
+/**
+ * `CompareFaces` do Rekognition (o mesmo cliente, região, credencial e prazo do DetectorRekognition).
+ * Só devolve pares a partir de SEMELHANCA_MIN_MESMA_PESSOA; sem rosto numa das fotos o SDK lança
+ * (InvalidParameterException) e quem chama trata como "não deu para comparar".
+ */
+export class ComparadorRekognition implements ComparadorRostos {
+  private cliente: ClienteCompareFaces | null;
+
+  constructor(
+    cliente?: ClienteCompareFaces,
+    private readonly prazoMs = PRAZO_REKOGNITION_MS,
+  ) {
+    this.cliente = cliente ?? null;
+  }
+
+  async semelhanca(origem: Buffer, alvo: Buffer): Promise<number> {
+    const sdk = await import('@aws-sdk/client-rekognition');
+    this.cliente ??= new sdk.RekognitionClient(opcoesClienteRekognition()) as unknown as ClienteCompareFaces;
+    const controle = new AbortController();
+    let relogio: ReturnType<typeof setTimeout> | undefined;
+    const prazo = new Promise<never>((_, rejeitar) => {
+      relogio = setTimeout(() => {
+        controle.abort();
+        rejeitar(Object.assign(new Error('Rekognition fora do prazo'), { name: 'PrazoRekognition' }));
+      }, this.prazoMs);
+    });
+    try {
+      const envio = this.cliente.send(
+        new sdk.CompareFacesCommand({ SourceImage: { Bytes: origem }, TargetImage: { Bytes: alvo }, SimilarityThreshold: SEMELHANCA_MIN_MESMA_PESSOA }),
+        { abortSignal: controle.signal },
+      );
+      const r = await Promise.race([envio, prazo]);
+      const notas = (Array.isArray(r?.FaceMatches) ? r.FaceMatches : []).map((f) => num(f?.Similarity) ?? 0);
+      return notas.length ? Math.max(...notas) : 0;
+    } finally {
+      clearTimeout(relogio);
+    }
+  }
+}
+
 /** O pedaço do StorageService que diz se a URL é do nosso bucket (e devolve a chave). */
 export interface ChaveDoBucket {
   chaveDoArquivo(valor: unknown): string | null;

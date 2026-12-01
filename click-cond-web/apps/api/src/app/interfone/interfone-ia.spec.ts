@@ -1088,6 +1088,22 @@ describe('portaria virtual — tirar_foto (foto do rosto conferida)', () => {
     await expect(m.ia.foto(id)).resolves.toEqual({ ok: false, motivo: 'falhou' });
   });
 
+  it('auditoria M2: com pedido pendente ou autorizado na chamada, nenhuma foto nova (a do pedido fica congelada)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    const [p] = pedidosDa(m, id);
+    for (const estado of ['pendente', 'autorizado']) {
+      p.estado = estado;
+      await expect(m.ia.foto(id)).resolves.toEqual({ ok: false, motivo: 'pedido_em_andamento' });
+    }
+    expect(m.fotos.fotoDoRosto).not.toHaveBeenCalled();
+    // Pedido encerrado (negado/expirado): a IA pode recomeçar o cadastro com foto nova.
+    p.estado = 'expirado';
+    m.fotos.fotoDoRosto.mockResolvedValueOnce({ ok: true });
+    await expect(m.ia.foto(id)).resolves.toEqual({ ok: true });
+  });
+
   it('sem o serviço de foto: sem_camera', async () => {
     const m = montar();
     const id = await chamada(m);

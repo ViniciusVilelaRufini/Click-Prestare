@@ -139,8 +139,8 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   /**
    * `tirar_foto` da portaria virtual: novo snapshot do facial da chamada, conferido
    * (foto-rosto.ts: um rosto só, grande, no centro, de frente, claro e nítido). Aprovado → o
-   * recorte centralizado sobe em `interfone/rosto/` e passa a ser a foto da chamada (e dos pedidos
-   * dela que tinham a anterior); a anterior é apagada do bucket. A pasta é a marca da foto
+   * recorte centralizado sobe em `interfone/rosto/` e passa a ser a foto da chamada (nunca a de um
+   * pedido: auditoria M2); a anterior é apagada do bucket se nenhum pedido a usa. A pasta é a marca da foto
    * aprovada que o cadastro exige para mandar o rosto ao facial (ehFotoDeRosto). Nunca lança e
    * nunca devolve imagem nem detalhe técnico: só ok ou o motivo.
    */
@@ -284,8 +284,8 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
   /**
    * Troca atômica da foto da chamada pela aprovada `url`: lê a coluna e grava só se ela ainda for a
    * lida (`updateMany where foto = atual`); se outro escritor (o snapshot do começo, outro
-   * tirar_foto) mexeu no meio, relê e tenta de novo. Quem sai da coluna é apagado do bucket e os
-   * pedidos da chamada que a tinham passam para a nova. Sem conseguir, apaga a própria `url` (nada
+   * tirar_foto) mexeu no meio, relê e tenta de novo. Quem sai da coluna é apagado do bucket, menos
+   * se um pedido da chamada ainda a usa (o pedido nunca muda de foto). Sem conseguir, apaga a própria `url` (nada
    * fica órfão fora da retenção) e devolve false.
    */
   private async trocarFoto(idChamada: number, url: string): Promise<boolean> {
@@ -294,15 +294,24 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
       if (atual === url) return true;
       const w = await this.prisma.interfone_Chamadas.updateMany({ where: { id: idChamada, foto: atual }, data: { foto: url } });
       if (w.count !== 1) continue;
-      if (atual) {
-        await this.prisma.interfone_Pedidos.updateMany({ where: { id_chamada: idChamada, foto: atual }, data: { foto: url } });
-        await this.apagar(atual);
-      }
+      // Auditoria M2 (01/12): a foto do pedido é a que o morador recebeu e aprovou — nunca é trocada
+      // (nem por tirar_foto, nem pela caça, nem pelo botão). Ainda usada por um pedido, a antiga fica no
+      // bucket (a retenção dos pedidos a apaga); só a que ninguém mais usa é apagada agora.
+      if (atual && !(await this.usadaEmPedido(idChamada, atual))) await this.apagar(atual);
       return true;
     }
     this.logger.warn(`Interfone: foto aprovada da chamada ${idChamada} não gravada (coluna mudando sem parar).`);
     await this.apagar(url);
     return false;
+  }
+
+  /** A foto ainda é a de algum pedido da chamada? Na dúvida (banco com erro), sim: não apaga. */
+  private async usadaEmPedido(idChamada: number, url: string): Promise<boolean> {
+    try {
+      return !!(await this.prisma.interfone_Pedidos.findFirst({ where: { id_chamada: idChamada, foto: url }, select: { id: true } }));
+    } catch {
+      return true;
+    }
   }
 
   /** Apaga do bucket (só dentro de interfone/); nunca lança. */
