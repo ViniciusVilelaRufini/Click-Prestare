@@ -98,6 +98,48 @@ export interface MovimentoHoje {
   topUnidades: { idApartamento: number | null; unidade: string; total: number }[];
 }
 
+export type EstadoDispositivo = 'online' | 'offline' | 'sem_sinal' | 'desativado';
+
+export interface ResumoDispositivos {
+  /** Aparelhos ativos (denominador do "4/5 online"). */
+  total: number;
+  online: number;
+  offline: number;
+  semSinal: number;
+}
+
+/** Um aparelho no painel "Dispositivos" (GET dashboard/dispositivos). */
+export interface DispositivoPainel {
+  id: number;
+  nome: string;
+  tipo: string;
+  tipoRotulo: string;
+  fabricante: string | null;
+  modelo: string | null;
+  estado: EstadoDispositivo;
+  /** Última vez que o aparelho respondeu (ISO); null = nunca reportado. */
+  ultimoSinal: string | null;
+  offlineDesde: string | null;
+  agenteConectado: boolean;
+  ultimoEvento: { quando: string; evento: string; nome: string | null } | null;
+}
+
+/** Cartão e painel "Dispositivos" do dashboard (01/12). */
+export interface DispositivosDashboard {
+  geradoEm: string;
+  resumo: ResumoDispositivos;
+  agente: { conectado: boolean; ultimoSinal: string | null };
+  faciais: DispositivoPainel[];
+  antenas: DispositivoPainel[];
+  interfone: {
+    moduloAtivo: boolean;
+    faciais: { id: number; nome: string; conectado: boolean; conectadoEm: string | null }[];
+    /** A API não guarda o batimento da central de voz: hoje sempre `monitorada: false`. */
+    central: { monitorada: boolean };
+    portariaVirtual: { ativa: boolean };
+  };
+}
+
 @Injectable({ providedIn: 'root' })
 export class DashboardApi {
   private http = inject(HttpClient);
@@ -114,5 +156,9 @@ export class DashboardApi {
 
   movimentoHoje(): Observable<MovimentoHoje> {
     return this.http.get<MovimentoHoje>(`${this.base}/movimento-hoje`);
+  }
+
+  dispositivos(): Observable<DispositivosDashboard> {
+    return this.http.get<DispositivosDashboard>(`${this.base}/dispositivos`);
   }
 }
