@@ -200,6 +200,53 @@
     </div>
   </div>
 
+  <!-- Seletor de dias da semana: o mesmo no prestador, no visitante recorrente e na Nova visita.
+       Nenhum dia marcado = todos os dias (dias_semana vazio). -->
+  <ng-template #seletorDias>
+    <div data-dias-semana>
+      <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
+        <span class="ps-label">
+          Dias de Acesso Autorizados
+        </span>
+        <div class="flex items-center gap-1.5 flex-wrap">
+          <span class="ps-label">Atalhos:</span>
+          <button type="button" (click)="aplicarPresetDias('semana')" class="ps-btn ps-btn-sec ps-btn-sm">
+            Seg a Sex
+          </button>
+          <button type="button" (click)="aplicarPresetDias('fim-semana')" class="ps-btn ps-btn-sec ps-btn-sm">
+            Fim de Semana
+          </button>
+          <button type="button" (click)="aplicarPresetDias('todos')" class="ps-btn ps-btn-sec ps-btn-sm">
+            Todos
+          </button>
+          <button type="button" (click)="aplicarPresetDias('nenhum')" class="ps-btn ps-btn-sec ps-btn-sm">
+            Limpar
+          </button>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap gap-1.5">
+        @for (dia of [{ key: 'seg', label: 'Seg' }, { key: 'ter', label: 'Ter' }, { key: 'qua', label: 'Qua' }, { key: 'qui', label: 'Qui' }, { key: 'sex', label: 'Sex' }, { key: 'sab', label: 'Sáb' }, { key: 'dom', label: 'Dom' }]; track dia.key) {
+          <button
+            type="button"
+            (click)="toggleDiaSemana(dia.key)"
+            class="ps-dia-chip"
+            [attr.aria-pressed]="isDiaSelecionado(dia.key)"
+          >
+            {{ dia.label }}
+          </button>
+        }
+      </div>
+      <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 block" data-dias-resumo>
+        @if (diasSemanaSelecionados().length) {
+          Vale só em: {{ formatarDiasSemanaExtenso(novo.dias_semana) }}.
+        } @else {
+          Nenhum dia marcado = todos os dias.
+        }
+      </span>
+    </div>
+  </ng-template>
+
   <!-- Form -->
   @if (showForm) {
     <div class="ps-scrim on"></div>
@@ -268,6 +315,7 @@
               </span>
               <input
                 [(ngModel)]="novo.nome"
+                [readonly]="!!novaVisitaPara()"
                 data-campo="nome"
                 [attr.aria-invalid]="erroCampo()?.campo === 'nome' ? 'true' : null"
                 [style.border-color]="erroCampo()?.campo === 'nome' ? 'var(--signal-danger)' : null"
@@ -284,16 +332,31 @@
               <span class="ps-label mb-1.5 block">
                 Documento (CPF/CNPJ)
               </span>
-              <input
-                [(ngModel)]="novo.doc_identificacao"
-                data-campo="doc"
-                [attr.aria-invalid]="erroCampo()?.campo === 'doc' ? 'true' : null"
-                [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : null"
-                appMask="cpfCnpj"
-                placeholder="000.000.000-00"
-                (blur)="verificarPessoaExistente()"
-                class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition font-mono"
-              />
+              @if (novaVisitaPara(); as p) {
+                <!-- Nova visita: o documento é o do cadastro (a lista só tem o mascarado). Somente
+                     leitura e fora da máscara de digitação, que transformava "***.***.*46-87" em "468.7". -->
+                <input
+                  [value]="p.doc_identificacao ? (p.doc_identificacao | maskDoc) : ''"
+                  data-campo="doc"
+                  readonly
+                  aria-readonly="true"
+                  placeholder="Sem documento no cadastro"
+                  title="Documento já cadastrado (não muda nesta visita)"
+                  class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-slate-400 placeholder-slate-500 focus:outline-none cursor-default font-mono"
+                />
+                <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1 block">Já cadastrado — mantido nesta visita.</span>
+              } @else {
+                <input
+                  [(ngModel)]="novo.doc_identificacao"
+                  data-campo="doc"
+                  [attr.aria-invalid]="erroCampo()?.campo === 'doc' ? 'true' : null"
+                  [style.border-color]="erroCampo()?.campo === 'doc' ? 'var(--signal-danger)' : null"
+                  appMask="cpfCnpj"
+                  placeholder="000.000.000-00"
+                  (blur)="verificarPessoaExistente()"
+                  class="w-full h-10 px-3 text-sm bg-graphite-50 border border-slate-300 text-white placeholder-slate-500 focus:outline-none focus:border-[var(--ink)] transition font-mono"
+                />
+              }
               @if (erroCampo()?.campo === 'doc') {
                 <span class="text-[11px] font-semibold mt-1 block" style="color: var(--signal-danger)" role="alert" data-erro-campo="doc">{{ erroCampo()?.msg }}</span>
               }
@@ -440,6 +503,13 @@
               </p>
             }
 
+            <!-- Dias da semana do visitante (recorrente); prestador tem o mesmo seletor no painel dele. -->
+            @if (!novo.is_prestador) {
+              <div class="sm:col-span-2 pt-2 border-t border-slate-300">
+                <ng-container *ngTemplateOutlet="seletorDias" />
+              </div>
+            }
+
             <!-- Restrição / Bloqueio -->
             <div class="block">
               <span class="ps-label mb-1.5 block">
@@ -536,41 +606,9 @@
               }
             </div>
 
-            <!-- Dias da Semana -->
+            <!-- Dias da Semana (mesmo seletor do visitante: ver #seletorDias) -->
             <div class="pt-2 border-t border-slate-300">
-              <div class="flex items-center justify-between gap-2 mb-2 flex-wrap">
-                <span class="ps-label">
-                  Dias de Acesso Autorizados
-                </span>
-                <div class="flex items-center gap-1.5 flex-wrap">
-                  <span class="ps-label">Atalhos:</span>
-                  <button type="button" (click)="aplicarPresetDias('semana')" class="ps-btn ps-btn-sec ps-btn-sm">
-                    Seg a Sex
-                  </button>
-                  <button type="button" (click)="aplicarPresetDias('fim-semana')" class="ps-btn ps-btn-sec ps-btn-sm">
-                    Fim de Semana
-                  </button>
-                  <button type="button" (click)="aplicarPresetDias('todos')" class="ps-btn ps-btn-sec ps-btn-sm">
-                    Todos
-                  </button>
-                  <button type="button" (click)="aplicarPresetDias('nenhum')" class="ps-btn ps-btn-sec ps-btn-sm">
-                    Limpar
-                  </button>
-                </div>
-              </div>
-
-              <div class="flex flex-wrap gap-1.5">
-                @for (dia of [{ key: 'seg', label: 'Seg' }, { key: 'ter', label: 'Ter' }, { key: 'qua', label: 'Qua' }, { key: 'qui', label: 'Qui' }, { key: 'sex', label: 'Sex' }, { key: 'sab', label: 'Sáb' }, { key: 'dom', label: 'Dom' }]; track dia.key) {
-                  <button
-                    type="button"
-                    (click)="toggleDiaSemana(dia.key)"
-                    class="ps-dia-chip"
-                    [attr.aria-pressed]="isDiaSelecionado(dia.key)"
-                  >
-                    {{ dia.label }}
-                  </button>
-                }
-              </div>
+              <ng-container *ngTemplateOutlet="seletorDias" />
             </div>
           </div>
         }

@@ -46,7 +46,7 @@ export class InputMaskDirective implements ControlValueAccessor, OnInit {
     // Formata valor inicial, se já vier preenchido (ex.: edição).
     const initial = this.el.nativeElement.value;
     if (initial) {
-      this.el.nativeElement.value = this.format(initial);
+      this.el.nativeElement.value = this.exibir(initial);
     }
   }
 
@@ -54,6 +54,13 @@ export class InputMaskDirective implements ControlValueAccessor, OnInit {
   onInput(event: Event) {
     const input = event.target as HTMLInputElement;
     const value = input.value;
+    // Valor mascarado pela API (`***.***.*46-87`) editado sem apagar a máscara: segue com
+    // os `*` (quem envia descarta). Formatar tirava os `*` e o resto virava um CPF pela
+    // metade ("468.7") que podia ser salvo por cima do documento certo.
+    if (value.includes('*')) {
+      this.onChange(value);
+      return;
+    }
     const formatted = this.format(value);
     if (formatted !== value) {
       input.value = formatted;
@@ -68,7 +75,12 @@ export class InputMaskDirective implements ControlValueAccessor, OnInit {
 
   writeValue(value: any): void {
     const v = value == null ? '' : String(value);
-    this.el.nativeElement.value = v ? this.format(v) : '';
+    this.el.nativeElement.value = v ? this.exibir(v) : '';
+  }
+
+  /** Valor mascarado (com `*`) aparece como veio; o resto ganha a máscara. */
+  private exibir(v: string): string {
+    return v.includes('*') ? v : this.format(v);
   }
 
   registerOnChange(fn: any): void {

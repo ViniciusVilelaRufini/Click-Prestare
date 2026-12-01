@@ -276,6 +276,72 @@ describe('VisitantesService.novaVisitaParaPessoa — Pessoas/Visitas (Lote B, Cr
     });
   });
 
+  describe('dias da semana escolhidos na gaveta "Nova visita" (flag ON)', () => {
+    beforeEach(() => {
+      process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    });
+
+    function comPessoa() {
+      const h = buildHarness();
+      h.pessoas.push({
+        id: 5,
+        id_condominio: 1,
+        nome: 'Caio Garcia',
+        doc_identificacao: '52998224725',
+        foto_pessoa: null,
+        foto_documento: null,
+        tipo_pessoa: 'visitante',
+        face_id: null,
+      });
+      // Visita anterior recorrente (seg,ter,qua): é o que a nova herdava sempre.
+      h.visitas.push({ id: 900, id_pessoa: 5, id_condominio: 1, dias_semana: 'seg,ter,qua', categorias: null });
+      return h;
+    }
+    const payload = { sub: 1, nome: 'Porteiro', id_condominio: 1 } as any;
+    const janela = { id_apartamento: 101, data_hora_inicio: '2026-12-01T08:00', data_hora_termino: '2026-12-31T18:00' };
+
+    it('grava os dias marcados (normalizados na ordem da semana) em vez de herdar', async () => {
+      const { service, visitas } = comPessoa();
+      const r: any = await service.novaVisitaParaPessoa(5, { ...janela, dias_semana: 'sex, SEG,qua,seg' } as any, payload);
+      expect(visitas.find((v) => v.id === r.id).dias_semana).toBe('seg,qua,sex');
+    });
+
+    it('nenhum dia marcado (string vazia) = todos os dias: grava null, sem herdar os da visita anterior', async () => {
+      const { service, visitas } = comPessoa();
+      const r: any = await service.novaVisitaParaPessoa(5, { ...janela, dias_semana: '' } as any, payload);
+      expect(visitas.find((v) => v.id === r.id).dias_semana).toBeNull();
+    });
+
+    it('sem o campo (cliente antigo) continua herdando os dias da última visita', async () => {
+      const { service, visitas } = comPessoa();
+      const r: any = await service.novaVisitaParaPessoa(5, janela, payload);
+      expect(visitas.find((v) => v.id === r.id).dias_semana).toBe('seg,ter,qua');
+    });
+
+    it('dia desconhecido é recusado antes de criar a visita', async () => {
+      const { service, visitas } = comPessoa();
+      await expect(
+        service.novaVisitaParaPessoa(5, { ...janela, dias_semana: 'seg,feriado' } as any, payload),
+      ).rejects.toThrow(/dia da semana/i);
+      expect(visitas.length).toBe(1);
+    });
+
+    it('salvar a nova visita não altera o CPF da pessoa (nem com um pedaço mascarado no corpo)', async () => {
+      const { service, pessoas, prisma } = comPessoa();
+      const r: any = await service.novaVisitaParaPessoa(
+        5,
+        { ...janela, dias_semana: 'seg', doc_identificacao: '468.7', nome: 'Outro' } as any,
+        payload,
+      );
+      expect(pessoas[0].doc_identificacao).toBe('52998224725');
+      expect(pessoas[0].nome).toBe('Caio Garcia');
+      expect(r.doc_identificacao).toBe('52998224725');
+      for (const [arg] of prisma.pessoas.update.mock.calls) {
+        expect(arg.data.doc_identificacao).toBeUndefined();
+      }
+    });
+  });
+
   describe('flag OFF (default) — comportamento legado preservado', () => {
     beforeEach(() => {
       delete process.env['PESSOAS_MIGRATION_ENABLED'];
@@ -349,6 +415,9 @@ describe('VisitantesService.novaVisitaParaPessoa — Pessoas/Visitas (Lote B, Cr
       await service.novaVisitaParaPessoa(10, { id_apartamento: 101 }, payload);
 
       expect(visitantesFindUnique).toHaveBeenCalledWith({ where: { id: 10 } });
+      expect(visitantesCreate.mock.calls[0][0].data.dias_semana ?? null).toBeNull();
+      await service.novaVisitaParaPessoa(10, { id_apartamento: 101, dias_semana: 'ter,qui' } as any, payload);
+      expect(visitantesCreate.mock.calls[1][0].data.dias_semana).toBe('ter,qui');
       expect(visitantesCreate).toHaveBeenCalled();
       expect(pessoasDelegate).not.toHaveBeenCalled();
       expect(visitasDelegate).not.toHaveBeenCalled();

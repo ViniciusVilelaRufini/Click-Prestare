@@ -133,6 +133,8 @@ export class VisitantesController {
       id_apartamento: number;
       data_hora_inicio?: string;
       data_hora_termino?: string;
+      /** Dias da semana marcados ('seg,qua'); vazio = todos; ausente = herda da última visita. */
+      dias_semana?: string | null;
     },
     @ReqUser() payload: JwtPayload,
   ) {

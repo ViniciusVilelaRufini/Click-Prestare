@@ -149,6 +149,26 @@ export function mantemLiberadoNaSaida(
   return new Date(v.data_hora_termino).getTime() > agora;
 }
 
+/** Ordem da semana usada em `dias_semana` (mesmas chaves do facial: `diaPermitido`). */
+const DIAS_SEMANA_ORDEM = ['seg', 'ter', 'qua', 'qui', 'sex', 'sab', 'dom'] as const;
+
+/**
+ * Dias escolhidos na "Nova visita": `undefined` = o cliente não mandou (herda
+ * os da última visita, comportamento antigo); vazio = todos os dias (`null`);
+ * senão as chaves sem repetição, na ordem da semana. Dia desconhecido é 400.
+ */
+export function normalizarDiasSemana(valor: string | null | undefined): string | null | undefined {
+  if (valor === undefined) return undefined;
+  const dias = String(valor ?? '')
+    .split(',')
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean);
+  const invalido = dias.find((d) => !(DIAS_SEMANA_ORDEM as readonly string[]).includes(d));
+  if (invalido) throw new BadRequestException(`Dia da semana inválido: "${invalido}".`);
+  const marcados = DIAS_SEMANA_ORDEM.filter((d) => dias.includes(d));
+  return marcados.length ? marcados.join(',') : null;
+}
+
 export interface CreateVisitanteDto {
   nome: string;
   doc_identificacao?: string;
@@ -2060,10 +2080,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       id_apartamento: number;
       data_hora_inicio?: string;
       data_hora_termino?: string;
+      /** Dias marcados na gaveta; ausente = herda os da última visita; vazio = todos os dias. */
+      dias_semana?: string | null;
     },
     payload?: JwtPayload,
   ) {
     const erroDados = erroVisita(dto);
+    // Só apto, janela e dias vêm do cliente: identidade (nome, documento, fotos) é a do
+    // cadastro no servidor — um documento mascarado/parcial no corpo nunca é gravado.
+    const diasEscolhidos = normalizarDiasSemana(dto.dias_semana);
     if (erroDados) throw new BadRequestException(erroDados);
     if (!dto.id_apartamento) {
       throw new BadRequestException('Informe o apartamento da nova visita');
@@ -2077,7 +2102,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // uma pessoa completamente diferente para a visita nova — autorizando a
     // porta para o rosto errado.
     if (pessoasMigrationEnabled(this.prisma)) {
-      return this.novaVisitaParaPessoaViaPessoasVisitas(idPessoaRef, dto, payload);
+      return this.novaVisitaParaPessoaViaPessoasVisitas(idPessoaRef, dto, payload, diasEscolhidos);
     }
 
     // Valida tenant da pessoa de referência: sem isso, dá pra criar visita
@@ -2094,7 +2119,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       id_condominio: ref.id_condominio,
       data_hora_inicio: dto.data_hora_inicio,
       data_hora_termino: dto.data_hora_termino,
-      dias_semana: ref.dias_semana ?? undefined,
+      dias_semana: diasEscolhidos !== undefined ? (diasEscolhidos ?? undefined) : (ref.dias_semana ?? undefined),
       categorias: ref.categorias ?? undefined,
       // Fotos copiadas aqui, pelo servidor, do registro já autorizado acima —
       // não vêm do cliente (a busca de reaproveitáveis pararia em 20 registros).
@@ -2119,6 +2144,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       data_hora_termino?: string;
     },
     payload?: JwtPayload,
+    diasEscolhidos?: string | null,
   ) {
     const pessoa = await this.assertPodeAcessarPessoa(idPessoaRef, payload);
 
@@ -2172,7 +2198,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       data_hora_termino: parseLocalTimeToUTCNullable(dto.data_hora_termino),
       codigo_acesso: pin,
       liberado: 1,
-      dias_semana: ultimaVisita?.dias_semana ?? null,
+      // Dias marcados na gaveta valem; sem o campo (cliente antigo), herda os da última visita.
+      dias_semana: diasEscolhidos !== undefined ? diasEscolhidos : (ultimaVisita?.dias_semana ?? null),
       categorias: ultimaVisita?.categorias ?? null,
     } as any);
 

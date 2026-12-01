@@ -266,7 +266,8 @@ export class VisitantesService {
 
   novaVisitaPessoa(
     idRef: number,
-    dto: { id_apartamento: number; data_hora_inicio?: string; data_hora_termino?: string },
+    /** `dias_semana`: 'seg,qua' (vazio = todos os dias; ausente = a API herda os da última visita). */
+    dto: { id_apartamento: number; data_hora_inicio?: string; data_hora_termino?: string; dias_semana?: string },
   ): Observable<Visitante> {
     return this.http.post<Visitante>(`${this.base}/pessoa/${idRef}/nova-visita`, dto);
   }

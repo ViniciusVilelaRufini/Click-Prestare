@@ -428,8 +428,9 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       this.pessoaEncontrada.set(null);
       return;
     }
-    // Não busca se estiver editando (já é o registro principal)
-    if (this.editingId) {
+    // Não busca se estiver editando (já é o registro principal), na Nova visita (a pessoa já
+    // é conhecida) nem com o documento mascarado da lista (iria ao servidor como termo).
+    if (this.editingId || this.novaVisitaPara() || doc.includes('*')) {
       this.pessoaEncontrada.set(null);
       return;
     }
@@ -1320,6 +1321,9 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
         id_apartamento: this.novo.id_apartamento,
         data_hora_inicio: this.novo.data_hora_inicio,
         data_hora_termino: this.novo.data_hora_termino,
+        // Dias da visita recorrente escolhidos na gaveta; vazio = todos os dias.
+        // Nome e documento não vão: a identidade é a do cadastro (a tela só tem o mascarado).
+        dias_semana: this.novo.dias_semana ?? '',
       }).subscribe({
         next: (r) => {
           if ((r as any)?.aviso_bloqueio) this.toast.warning((r as any).aviso_bloqueio);
