@@ -377,8 +377,6 @@ export function criarServico({
     // Vídeo só vem do facial (a origem; na portaria_facial, o facial que atendeu); se o Asterisk cair
     // no softmix, fixa a fonte.
     const fonte = c.maquina.canalFacial;
-    // unidade_facial usa ponte SFU: fixar a fonte trocaria o modo para fonte única (ver ari.criarPonte).
-    if (c.maquina.tipo === 'unidade_facial') return;
     if (fonte && ari.definirVideo) {
       await Promise.resolve()
         .then(() => ari.definirVideo(c.ponte, fonte))
@@ -423,7 +421,7 @@ export function criarServico({
         return;
       case 'ponte':
         // Chamada que nós fazemos ao facial: ponte de mistura com vídeo de fonte única (ver ari.criarPonte).
-        if (!c.ponte) c.ponte = await ari.criarPonte(c.maquina.tipo === 'unidade_facial' ? { sfu: true } : TIPOS_CHAMA_FACIAL.has(c.maquina.tipo) ? { videoUnico: true } : undefined);
+        if (!c.ponte) c.ponte = await ari.criarPonte();
         await ari.adicionarNaPonte(c.ponte, a.canais);
         await fixarVideo(c);
         return;

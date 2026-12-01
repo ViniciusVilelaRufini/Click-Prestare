@@ -738,7 +738,7 @@ test('portaria_facial: o facial atende → ponte console+facial, atendida pelo p
   const acoes = c.facialAtendeu('fac-canal');
   assert.deepEqual(acoes, [
     { acao: 'atender_origem' },
-    { acao: 'ponte', canais: ['web', 'fac-canal'] },
+    { acao: 'ponte', canais: ['fac-canal', 'web'] },
     { acao: 'cancelar_toques' },
     { acao: 'evento', evento: 'atendida', papel: 'portaria', uid: 3 },
     { acao: 'agendar', nome: 'aviso', s: 150 },

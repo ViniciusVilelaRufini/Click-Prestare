@@ -119,7 +119,7 @@ test('o facial atende: ponte nova [console, facial], vídeo do facial, atendida 
   m.ari.iniciar(canal, ['chamado', 'fac12', '50']);
   await m.servico.ocioso();
   assert.deepEqual(m.ari.de('answer'), [['answer', 'web1']], 'só o console é atendido (o canal originado já veio atendido)');
-  assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['web1', canal]]]);
+  assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', [canal, 'web1']]]);
   assert.deepEqual(m.ari.de('definirVideo'), [['definirVideo', 'p1', canal]]);
   assert.deepEqual(eventos(m.api), [{ evento: 'atendida', papel: 'portaria', uid: 3 }]);
   assert.equal(escutas.length, 0, 'sem escuta na ligação para o facial');

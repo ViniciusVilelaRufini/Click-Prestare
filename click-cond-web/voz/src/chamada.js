@@ -156,7 +156,10 @@ export function criarChamada({
     estado = 'atendida';
     return [
       { acao: 'atender_origem' },
-      { acao: 'ponte', canais: [canalOrigem, canal] },
+      // O FACIAL entra primeiro na ponte (bancada 30/11): com o app/console primeiro, o Asterisk espelha no facial a
+      // topologia de quem entrou antes (vídeo recvonly) e o VTO Dahua corta o vídeo. Com o facial primeiro é o
+      // mesmo arranjo da chamada que o facial faz (facial_unidade), em que o vídeo funciona.
+      { acao: 'ponte', canais: [canal, canalOrigem] },
       { acao: 'cancelar_toques' },
       // Para a API quem atendeu é quem ligou (porteiro ou morador): abrir o portão segue a regra de quem atendeu.
       { acao: 'evento', evento: 'atendida', papel: papelDeQuemLigou, uid: uidOrigem },
