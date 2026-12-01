@@ -6483,7 +6483,7 @@ export class MobileAuthService {
     idUser: number,
     dto: {
       descricao: string;
-      recebido_de?: string;
+      recebido_de?: string | null;
       codigo_rastreio?: string;
       codigo_validacao?: string;
       id_condominio?: number;
@@ -6547,7 +6547,9 @@ export class MobileAuthService {
         descricao: dto.descricao,
         destinatario_apto: apto,
         destinatario_bloco: bloco || null,
-        recebido_de: dto.recebido_de ?? 'iFood',
+        // Dono 01/12: sem loja informada fica vazio (antes virava "iFood" e o aviso nunca casava com o
+        // pacote liberado pelo interfone).
+        recebido_de: (typeof dto.recebido_de === 'string' ? dto.recebido_de.trim() : '') || null,
         codigo_rastreio: dto.codigo_rastreio?.trim() || null,
         codigo_validacao: dto.codigo_validacao?.trim() || null,
         status: 'Esperando',

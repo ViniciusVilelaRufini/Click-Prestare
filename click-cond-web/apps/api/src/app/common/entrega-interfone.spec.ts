@@ -38,7 +38,30 @@ describe('entrega do interfone — comida x pacote', () => {
   it('empresa desconhecida ou não dita → pacote (Encomendas)', () => {
     expect(categoriaDaEntrega({ empresa: null })).toBe('pacote');
     expect(categoriaDaEntrega({ empresa: 'Transportadora Xis', nomeEntregador: 'Rodrigo', motivo: 'Entrega de móveis' })).toBe('pacote');
-    expect(categoriaDaEntrega({ empresa: 'Uber' })).toBe('pacote');
+  });
+
+  it('dono 01/12: "Uber" e "99" sozinhos são comida (Delivery); Uber Flash/Envios e 99 Entrega são pacote', () => {
+    expect(categoriaDaEntrega({ empresa: 'Uber' })).toBe('comida');
+    expect(empresaDeEntregaNoTexto('Uber')).toBe('Uber');
+    expect(categoriaDaEntrega({ empresa: '99' })).toBe('comida');
+    expect(empresaDeEntregaNoTexto('99')).toBe('99');
+    expect(categoriaDaEntrega({ empresa: 'noventa e nove' })).toBe('comida');
+    expect(categoriaDaEntrega({ empresa: null, motivo: 'sou entregador do 99' })).toBe('comida');
+    expect(categoriaDaEntrega({ empresa: null, motivo: 'pedido pelo app 99' })).toBe('comida');
+    expect(categoriaDaEntrega({ empresa: 'Uber Flash' })).toBe('pacote');
+    expect(empresaDeEntregaNoTexto('uber flash')).toBe('Uber Flash');
+    expect(categoriaDaEntrega({ empresa: 'Uber Envios' })).toBe('pacote');
+    expect(empresaDeEntregaNoTexto('Uber Envios')).toBe('Uber Envios');
+    expect(categoriaDaEntrega({ empresa: '99 Entrega' })).toBe('pacote');
+    expect(empresaDeEntregaNoTexto('99Entrega')).toBe('99 Entrega');
+    expect(categoriaDaEntrega({ empresa: 'Uber Eats' })).toBe('comida');
+  });
+
+  it('"99" não casa com número qualquer (apto, valor, telefone, documento)', () => {
+    for (const t of ['apto 99', 'R$ 99', 'Bloco A 99', '(17) 99660-8148', '99 caixas', 'casa 99', 'João 99']) {
+      expect(empresaDeEntregaNoTexto(t)).toBeNull();
+    }
+    expect(categoriaDaEntrega({ empresa: null, nomeEntregador: 'Rodrigo', motivo: 'entregar no apto 99' })).toBe('pacote');
   });
 
   it('empresa citada no nome digitado pelo porteiro ou no motivo', () => {

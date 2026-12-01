@@ -700,7 +700,7 @@ export class EncomendasMobileController {
     @Body()
     body: {
       descricao: string;
-      recebido_de?: string;
+      recebido_de?: string | null;
       codigo_rastreio?: string;
       codigo_validacao?: string;
       id_condominio?: number;

@@ -2588,15 +2588,20 @@
   }
 
   <!-- Modal da Webcam para Captura -->
+  <!-- Acima da gaveta do cadastro (z 51): com a camada 50 o modal inteiro ficava atrás dela (bancada 01/12).
+       Arrastável pelo título (psArrastavel + data-arrastar), pedido do dono. -->
   @if (activeCamera()) {
     <div
       class="ps-scrim on !z-[60]"
     >
       <div
+        psArrastavel
         class="ps-modal on !p-0 !gap-0 overflow-y-auto max-h-[90vh] !w-[min(512px,calc(100%-32px))]"
       >
         <div
-          class="px-6 py-4 border-b border-slate-300 flex items-center justify-between"
+          data-arrastar
+          title="Arraste para mover"
+          class="px-6 py-4 border-b border-slate-300 flex items-center justify-between cursor-move select-none"
         >
           <h3 class="text-sm font-semibold text-white">
             Capturando Foto -

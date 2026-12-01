@@ -13,6 +13,7 @@ import { compressImage } from '../shared/image-compress.util';
 import { documentoParaEnvio } from '../shared/mask-doc.pipe';
 import { ConsentimentosApi } from '../core/consentimentos.service';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
+import { ArrastavelDirective } from '../shared/arrastavel.directive';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
 import { fecharComEsc } from '../shared/fechar-com-esc';
@@ -21,7 +22,7 @@ import { BuscaDocumentoNoServidor } from '../shared/busca-documento-servidor';
 @Component({
   selector: 'app-prestadores-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, UnidadeLabelPipe],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, SlideIndicatorDirective, ArrastavelDirective, UnidadeLabelPipe],
   templateUrl: './prestadores-page.component.html',
 })
 export class PrestadoresPageComponent implements OnInit {

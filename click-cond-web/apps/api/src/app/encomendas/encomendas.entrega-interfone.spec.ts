@@ -60,11 +60,12 @@ describe('Encomendas — pacote liberado pelo interfone', () => {
       descricao: 'Entrega pelo interfone — Mercado Livre',
       recebido_de: 'Mercado Livre',
       status: 'Retirada',
-      retirado_por: 'Ana Lima',
-      entregue_por_user: 7,
+      // Quem recebeu foi a unidade, pelas mãos do entregador; quem autorizou fica na observação.
+      retirado_por: 'Entregador Rodrigo Alves — entregue na unidade',
+      entregue_por_user: null,
       recebido_por_user: null,
       id_chamada_interfone: 500,
-      observacao: 'Entregue na unidade — liberado pelo interfone: Portão social. Autorizado por Ana Lima (morador). Entregador: Rodrigo Alves.',
+      observacao: 'Entregue na unidade — liberado pelo interfone: Portão social. Autorizado por Ana Lima (morador) pela portaria virtual. Entregador: Rodrigo Alves.',
     });
     expect(e.recebido_em).toEqual(AGORA);
     expect(e.retirado_em).toEqual(AGORA);
@@ -80,7 +81,7 @@ describe('Encomendas — pacote liberado pelo interfone', () => {
     const [e] = m.tabela('encomendas');
     expect(e).toMatchObject({ status: 'Aguardando', notificado: 1 });
     expect(e.retirado_em ?? null).toBeNull();
-    expect(e.observacao).toBe('Deixada na portaria — liberado pelo interfone: Portão social. Autorizado por Ana Lima (morador). Entregador: Rodrigo Alves.');
+    expect(e.observacao).toBe('Deixada na portaria — liberado pelo interfone: Portão social. Autorizado por Ana Lima (morador) pela portaria virtual. Entregador: Rodrigo Alves.');
     expect(m.notifications.sendPushNotification).toHaveBeenCalledTimes(1);
     expect(m.notifications.sendPushNotification).toHaveBeenCalledWith('f7', 'Nova Encomenda!', expect.any(String), expect.objectContaining({ type: 'encomenda' }));
   });
@@ -119,7 +120,7 @@ describe('Encomendas — pacote liberado pelo interfone', () => {
     expect(m.tabela('encomendas').filter((e: any) => e.status === 'Esperando')).toHaveLength(4);
   });
 
-  it('pelo porteiro, empresa desconhecida: retirado pelo "Morador da unidade", portaria na observação, sem Users.id', async () => {
+  it('dono 01/12: pelo porteiro, entregue na unidade PELO ENTREGADOR, liberado pelo porteiro — nenhum morador como quem retirou', async () => {
     const m = montar();
     await m.svc.registrarEntregaDoInterfone(
       ml({ idChamada: 501, idApartamento: 200, empresa: null, nomeEntregador: 'Rodrigo', canal: 'chamada_portaria', liberadoPor: { tipo: 'portaria', nome: 'Carlos' } }),
@@ -130,10 +131,20 @@ describe('Encomendas — pacote liberado pelo interfone', () => {
       destinatario_bloco: '',
       descricao: 'Entrega pelo interfone',
       recebido_de: 'Rodrigo',
-      retirado_por: 'Morador da unidade',
+      retirado_por: 'Entregador Rodrigo — entregue na unidade',
       entregue_por_user: null,
-      observacao: 'Entregue na unidade — liberado pelo interfone: Portão social. Autorizado por Carlos (portaria). Entregador: Rodrigo.',
+      observacao: 'Entregue na unidade — liberado pelo interfone: Portão social. Liberado pelo porteiro Carlos. Entregador: Rodrigo.',
     });
+  });
+
+  it('sem nome do entregador: "Entregador — entregue na unidade"; morador na chamada e central aparecem como canal', async () => {
+    const m = montar();
+    await m.svc.registrarEntregaDoInterfone(ml({ nomeEntregador: null, canal: 'chamada_morador' }));
+    await m.svc.registrarEntregaDoInterfone(ml({ idChamada: 501, canal: 'central' }));
+    const [a, b] = m.tabela('encomendas');
+    expect(a.retirado_por).toBe('Entregador — entregue na unidade');
+    expect(a.observacao).toBe('Entregue na unidade — liberado pelo interfone: Portão social. Autorizado por Ana Lima (morador) na chamada.');
+    expect(b.observacao).toContain('Autorizado por Ana Lima (morador) pela central.');
   });
 
   it('nunca lança; unidade de outro condomínio ou entrada inválida não grava', async () => {

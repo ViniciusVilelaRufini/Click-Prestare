@@ -147,12 +147,22 @@ apiRemoveEncomenda(int id) async {
   }
 }
 
+/// Loja/transportadora do aviso "a chegar": sem escolha, "Não informar" ou
+/// "Outro" vão vazios (null). Dono 01/12: antes ia "Correios" (padrão do
+/// seletor) ou a API gravava "iFood", e o aviso não casava com a entrega.
+String? lojaDoAviso(String? escolhida) {
+  final loja = (escolhida ?? '').trim();
+  if (loja.isEmpty || loja == 'Não informar' || loja == 'Outro') return null;
+  return loja;
+}
+
 /// Pré-registro pelo morador de uma encomenda que vai chegar (ex.: iFood).
+/// [recebidoDe] é a loja/transportadora (null = não informada).
 /// [codigoRastreio] é para transportadoras (rastreio); [codigoValidacao] é o
 /// código que o entregador pede (iFood) — ambos opcionais.
 apiCadastrarRastreio(
   String descricao,
-  String recebidoDe, {
+  String? recebidoDe, {
   String? codigoRastreio,
   String? codigoValidacao,
 }) async {
@@ -166,7 +176,7 @@ apiCadastrarRastreio(
       },
       body: jsonEncode({
         "descricao": descricao,
-        "recebido_de": recebidoDe,
+        "recebido_de": lojaDoAviso(recebidoDe),
         "id_condominio": Singleton.instance.id_condominio,
         "destinatario_apto": Singleton.instance.apartamento,
         "destinatario_bloco": Singleton.instance.bloco,

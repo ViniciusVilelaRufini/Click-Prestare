@@ -102,6 +102,12 @@ const JANELA_LOTE_RETIRADA_MS = 15 * 60_000;
 const RASTREIO_IDADE_MAXIMA_MS = 30 * 24 * 60 * 60 * 1000;
 /** Rastreio: teto de consultas por passada (5 s de timeout cada). */
 const RASTREIO_LOTE = 200;
+/** Pacote do interfone: como o morador autorizou, na observação. */
+const CANAL_DO_MORADOR: Partial<Record<EntregaDoInterfone['canal'], string>> = {
+  portaria_virtual: ' pela portaria virtual',
+  central: ' pela central',
+  chamada_morador: ' na chamada',
+};
 /** Pacote do interfone: a encomenda esperada ("a chegar") da unidade só casa se registrada há até isto. */
 const ESPERADA_INTERFONE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -129,8 +135,8 @@ export class EncomendasService implements OnModuleInit {
    * numa chamada do interfone — pedido autorizado pelo morador (portaria virtual/central), o morador na
    * chamada ou o porteiro no cadastro rápido — com o portão já aberto. Vira (ou completa) uma encomenda:
    * - a esperada ("a chegar", status Esperando) da unidade, compatível e recente, se houver; senão nova;
-   * - portão aberto para o entregador subir → já entregue na unidade (Retirada, retirado por quem
-   *   autorizou, sem push: ninguém precisa buscar nada); "Deixe na portaria" → Aguardando, com o aviso
+   * - portão aberto para o entregador subir → já entregue na unidade (Retirada, "Entregador <nome> —
+   *   entregue na unidade", sem push: ninguém precisa buscar nada); "Deixe na portaria" → Aguardando, com o aviso
    *   padrão do módulo;
    * - `observacao` diz onde ficou, o portão, quem autorizou e o entregador; a foto é a da chamada (lista).
    * Idempotente pela chamada (índice único). Nunca lança: falha → null (o portão já abriu).
@@ -172,7 +178,8 @@ export class EncomendasService implements OnModuleInit {
     const quemNome = (d.liberadoPor.nome || '').trim() || (porMorador ? 'Morador' : 'Portaria');
     const observacao = [
       `${naPortaria ? 'Deixada na portaria' : 'Entregue na unidade'} — liberado pelo interfone${portao ? `: ${portao}` : ''}.`,
-      `Autorizado por ${quemNome} (${porMorador ? 'morador' : 'portaria'}).`,
+      // Quem liberou, como foi (dono, 01/12): o porteiro "liberou"; o morador "autorizou" pelo canal.
+      porMorador ? `Autorizado por ${quemNome} (morador)${CANAL_DO_MORADOR[d.canal] ?? ''}.` : `Liberado pelo porteiro ${quemNome}.`,
       nomeEntregador ? `Entregador: ${nomeEntregador}.` : '',
     ]
       .filter(Boolean)
@@ -185,9 +192,10 @@ export class EncomendasService implements OnModuleInit {
       : {
           status: 'Retirada',
           retirado_em: agora,
-          // Quem recebeu na unidade: o morador que autorizou; pela portaria, não se sabe quem.
-          retirado_por: porMorador ? quemNome.slice(0, 255) : 'Morador da unidade',
-          entregue_por_user: d.liberadoPor.tipo === 'morador' ? d.liberadoPor.idUser : null,
+          // Dono 01/12: quem levou até a unidade foi o entregador — nenhum morador vira "quem retirou" nem
+          // a equipe "quem entregou" (entregue_por_user). Quem autorizou/liberou fica na observação.
+          retirado_por: `Entregador${nomeEntregador ? ` ${nomeEntregador}` : ''} — entregue na unidade`.slice(0, 255),
+          entregue_por_user: null,
         };
 
     let resultado: { id: number; criada: boolean } | null = null;
