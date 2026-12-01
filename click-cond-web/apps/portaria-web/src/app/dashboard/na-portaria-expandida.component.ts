@@ -1,0 +1,335 @@
+import { Component, OnDestroy, OnInit, computed, inject, input, output, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import { VisitantesService, Pessoa } from '../visitantes/visitantes.service';
+import { InterfoneStore } from '../interfone/interfone.store';
+import { NetworkStatusService } from '../core/network-status.service';
+import { dataHoraSaoPaulo, diaSaoPaulo, horaSaoPaulo } from '../core/sao-paulo-time';
+import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
+import { LinhaNaPortaria, TipoNaPortaria, duracaoCurta, filtrarNaPortaria, linhasNaPortaria, pessoaParaFicha } from './portaria-agora.util';
+
+/** Recarga da lista com o painel aberto (a mesma cadência do card do dashboard). */
+const RECARGA_MS = 30_000;
+
+/**
+ * Painel expandido "Na portaria agora" (01/12): todos no local, com foto, tipo, unidade de destino, hora
+ * de entrada, tempo dentro e validade; destaque para quem passou do horário. Ações por pessoa (dar
+ * baixa, ver ficha, ligar para a unidade) e "Dar baixa nos atrasados" em lote, com confirmação.
+ * Sem zone.js: tudo que chega por callback grava em signal.
+ */
+@Component({
+  selector: 'app-na-portaria-expandida',
+  standalone: true,
+  imports: [SlideIndicatorDirective],
+  template: `
+    <div class="ps-scrim on z-[80]" (click)="fechar.emit()">
+      <aside class="ps-drawer on !w-[min(880px,100%)]" role="dialog" aria-modal="true" aria-labelledby="titulo-na-portaria-exp"
+             (click)="$event.stopPropagation()">
+        <div class="ps-drawer-head !px-5 !py-4 gap-3">
+          <div class="min-w-0">
+            <h2 id="titulo-na-portaria-exp" class="ps-h2">Na portaria agora</h2>
+            <p class="ps-cap mt-1">
+              {{ linhas().length }} no local
+              @if (atrasados().length) { · <span class="text-[var(--signal-danger)]">{{ atrasados().length }} passaram do horário</span> }
+            </p>
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="carregar()" [disabled]="carregando()">Atualizar</button>
+            <button type="button" class="ps-ibtn" aria-label="Fechar" (click)="fechar.emit()">
+              <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Filtros -->
+        <div class="px-5 py-3 border-b border-[var(--line-100)] flex flex-wrap items-center gap-2">
+          <label class="ps-field flex-1 min-w-[200px] !h-[36px]">
+            <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input type="search" placeholder="Nome, documento ou unidade" aria-label="Buscar quem está no local"
+                   [value]="busca()" (input)="busca.set($any($event.target).value)" />
+          </label>
+          <div class="ps-seg" role="group" aria-label="Tipo" [psSlideIndicator]="'x'" psSlideInd=".ps-seg-pill">
+            <span class="ps-seg-pill" aria-hidden="true"></span>
+            @for (t of tipos; track t.valor) {
+              <button type="button" class="!h-[34px] !px-3" [class.on]="tipo() === t.valor" [attr.aria-pressed]="tipo() === t.valor"
+                      (click)="tipo.set(t.valor)">{{ t.rotulo }}</button>
+            }
+          </div>
+          @if (unidades().length > 1) {
+            <label class="ps-field !h-[36px] min-w-[150px]">
+              <select aria-label="Unidade" [value]="unidade()" (change)="unidade.set($any($event.target).value)">
+                <option value="">Todas as unidades</option>
+                @for (u of unidades(); track u) { <option [value]="u">{{ u }}</option> }
+              </select>
+            </label>
+          }
+          <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!soAtrasados()" [attr.aria-pressed]="soAtrasados()"
+                  (click)="soAtrasados.set(!soAtrasados())">Só atrasados</button>
+        </div>
+
+        <!-- Baixa em lote dos atrasados -->
+        @if (atrasados().length && !carregando()) {
+          <div class="px-5 py-3 border-b border-[var(--line-100)] flex flex-wrap items-center gap-3"
+               [style.background]="'color-mix(in srgb, var(--signal-danger) 8%, transparent)'">
+            @if (confirmandoLote()) {
+              <p class="text-sm flex-1 min-w-[220px]" role="alert">
+                Registrar a saída de <b>{{ atrasados().length }} {{ atrasados().length === 1 ? 'pessoa' : 'pessoas' }}</b> que
+                {{ atrasados().length === 1 ? 'passou' : 'passaram' }} do horário liberado?
+              </p>
+              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="confirmandoLote.set(false)" [disabled]="processando() !== null">Cancelar</button>
+              <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="confirmarBaixaLote()" [disabled]="processando() !== null">
+                {{ processando() === 'lote' ? 'Registrando…' : 'Confirmar baixa (' + atrasados().length + ')' }}
+              </button>
+            } @else {
+              <p class="text-sm flex-1 min-w-[220px]">
+                <span class="ps-dot ps-dot-danger inline-block mr-1.5 align-middle"></span>
+                {{ atrasados().length }} {{ atrasados().length === 1 ? 'pessoa passou' : 'pessoas passaram' }} do horário liberado.
+              </p>
+              <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="pedirBaixaLote()" [disabled]="processando() !== null">
+                Dar baixa nos atrasados ({{ atrasados().length }})
+              </button>
+            }
+          </div>
+        }
+
+        @if (mensagem(); as m) {
+          <p class="px-5 py-2.5 text-sm border-b border-[var(--line-100)]" role="status"
+             [style.color]="m.tipo === 'ok' ? 'var(--signal-ok)' : 'var(--signal-danger)'">{{ m.texto }}</p>
+        }
+
+        <div class="ps-drawer-body !p-0 !gap-0 custom-scrollbar">
+          @if (carregando() && !linhas().length) {
+            <div class="ps-empty"><p class="text-sm">Carregando quem está no local…</p></div>
+          } @else if (erro() && !linhas().length) {
+            <div class="ps-empty">
+              <p class="text-sm">{{ erro() }}</p>
+              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="carregar()">Tentar de novo</button>
+            </div>
+          } @else if (!linhas().length) {
+            <div class="ps-empty"><p class="text-sm font-medium">Ninguém está no condomínio agora.</p></div>
+          } @else if (!filtradas().length) {
+            <div class="ps-empty"><p class="text-sm">Ninguém encontrado com estes filtros.</p></div>
+          } @else {
+            <ul>
+              @for (l of filtradas(); track l.pessoa.id) {
+                <li class="flex flex-wrap items-center gap-x-3.5 gap-y-2 px-5 py-3 border-b border-[var(--line-100)]"
+                    [style.box-shadow]="l.atrasado ? 'inset 3px 0 0 var(--signal-danger)' : null"
+                    [style.background]="l.atrasado ? 'color-mix(in srgb, var(--signal-danger) 5%, transparent)' : null">
+                  <span class="ps-avatar shrink-0 !w-11 !h-11 overflow-hidden relative">
+                    {{ iniciais(l.pessoa.nome) }}
+                    @if (l.pessoa.foto_pessoa) {
+                      <img [src]="l.pessoa.foto_pessoa" alt="" class="absolute inset-0 w-full h-full object-cover" (error)="$any($event.target).hidden = true" />
+                    }
+                  </span>
+                  <div class="min-w-0 flex-1 basis-[220px]">
+                    <p class="text-sm font-medium truncate flex items-center gap-2">
+                      <span class="truncate">{{ l.pessoa.nome }}</span>
+                      <span class="ps-tag !h-[18px] shrink-0">{{ l.tipo === 'prestador' ? 'Prestador' : 'Visitante' }}</span>
+                      @if (l.atrasado) {
+                        <span class="ps-tag !h-[18px] shrink-0" [style.color]="'var(--signal-danger)'" [style.border-color]="'var(--signal-danger)'">
+                          Passou {{ duracao(l.atrasoMs) }}
+                        </span>
+                      }
+                    </p>
+                    <p class="ps-cap truncate mt-0.5">
+                      {{ l.unidade || 'Unidade não informada' }}
+                      · entrou {{ l.entrouEm ? horaOuData(l.entrouEm) : '—' }}
+                      · há {{ duracao(l.dentroMs) }}
+                      · {{ l.validadeAte ? 'liberado até ' + horaOuData(l.validadeAte) : 'sem horário de saída' }}
+                    </p>
+                  </div>
+                  <div class="flex items-center gap-1.5 flex-wrap justify-end ml-auto">
+                    @if (confirmandoBaixa() === l.pessoa.id) {
+                      <span class="ps-cap">Registrar a saída?</span>
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="confirmandoBaixa.set(null)" [disabled]="processando() !== null">Cancelar</button>
+                      <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" (click)="confirmarBaixa(l)" [disabled]="processando() !== null">
+                        {{ processando() === l.pessoa.id ? 'Registrando…' : 'Confirmar' }}
+                      </button>
+                    } @else {
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="verFicha(l)" [attr.aria-label]="'Ver ficha de ' + l.pessoa.nome">Ficha</button>
+                      @if (podeLigar(l)) {
+                        <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="ligar(l)" [attr.aria-label]="'Ligar para ' + l.unidade">Ligar</button>
+                      }
+                      <button type="button" class="ps-btn ps-btn-sm" (click)="pedirBaixa(l)" [disabled]="processando() !== null || l.pessoa.id == null"
+                              [attr.aria-label]="'Dar baixa de ' + l.pessoa.nome">Dar baixa</button>
+                    }
+                  </div>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+
+        <div class="ps-drawer-foot !justify-between !py-3 ps-cap">
+          <span>{{ filtradas().length }} de {{ linhas().length }}</span>
+          <span class="hidden sm:inline">Esc ou clique fora para fechar</span>
+        </div>
+      </aside>
+    </div>
+  `,
+})
+export class NaPortariaExpandidaComponent implements OnInit, OnDestroy {
+  private readonly visitantes = inject(VisitantesService);
+  private readonly interfone = inject(InterfoneStore);
+  private readonly network = inject(NetworkStatusService, { optional: true });
+
+  /** Hora do servidor (o relógio do dashboard). */
+  readonly agora = input.required<Date>();
+  readonly fechar = output<void>();
+  /** Evento no formato da ficha do dashboard (a mesma gaveta de "Últimos eventos"). */
+  readonly abrirFicha = output<any>();
+  /** Registrou alguma saída: o dashboard recarrega os números. */
+  readonly alterou = output<void>();
+
+  readonly pessoas = signal<Pessoa[]>([]);
+  readonly carregando = signal(true);
+  readonly erro = signal<string | null>(null);
+  readonly busca = signal('');
+  readonly tipo = signal<'todos' | TipoNaPortaria>('todos');
+  readonly unidade = signal('');
+  readonly soAtrasados = signal(false);
+  readonly confirmandoBaixa = signal<number | null>(null);
+  readonly confirmandoLote = signal(false);
+  readonly processando = signal<number | 'lote' | null>(null);
+  readonly mensagem = signal<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
+
+  readonly tipos: { valor: 'todos' | TipoNaPortaria; rotulo: string }[] = [
+    { valor: 'todos', rotulo: 'Todos' },
+    { valor: 'visitante', rotulo: 'Visitantes' },
+    { valor: 'prestador', rotulo: 'Prestadores' },
+  ];
+
+  readonly linhas = computed<LinhaNaPortaria[]>(() => linhasNaPortaria(this.pessoas(), this.agora().getTime()));
+  readonly atrasados = computed(() => this.linhas().filter((l) => l.atrasado && l.pessoa.id != null));
+  readonly unidades = computed(() =>
+    [...new Set(this.linhas().map((l) => l.unidade).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt', { numeric: true })),
+  );
+  readonly filtradas = computed(() =>
+    filtrarNaPortaria(this.linhas(), { busca: this.busca(), tipo: this.tipo(), unidade: this.unidade(), soAtrasados: this.soAtrasados() }),
+  );
+
+  private recarga?: ReturnType<typeof setInterval>;
+  private timerMensagem?: ReturnType<typeof setTimeout>;
+
+  ngOnInit(): void {
+    this.carregar();
+    this.recarga = setInterval(() => {
+      if (this.processando() === null) this.carregar();
+    }, RECARGA_MS);
+  }
+
+  ngOnDestroy(): void {
+    if (this.recarga) clearInterval(this.recarga);
+    if (this.timerMensagem) clearTimeout(this.timerMensagem);
+  }
+
+  carregar(): void {
+    this.carregando.set(true);
+    this.visitantes.listarPessoas().subscribe({
+      next: (lista) => {
+        this.pessoas.set((Array.isArray(lista) ? lista : []).filter((p) => p.noLocal));
+        this.erro.set(null);
+        this.carregando.set(false);
+      },
+      error: (e) => {
+        this.erro.set(this.network?.getFriendlyErrorMessage(e, 'Falha ao carregar quem está no local') ?? 'Falha ao carregar quem está no local');
+        this.carregando.set(false);
+      },
+    });
+  }
+
+  iniciais(nome: string): string {
+    const partes = (nome ?? '').trim().split(/\s+/).filter(Boolean);
+    if (!partes.length) return '';
+    if (partes.length === 1) return partes[0].substring(0, 2).toUpperCase();
+    return (partes[0][0] + partes[partes.length - 1][0]).toUpperCase();
+  }
+
+  duracao(ms: number): string {
+    return duracaoCurta(ms);
+  }
+
+  /** "14:05" hoje; "30/11 14:05" em outro dia (Brasília). */
+  horaOuData(iso: string): string {
+    if (diaSaoPaulo(iso) === diaSaoPaulo(this.agora())) return horaSaoPaulo(iso);
+    return dataHoraSaoPaulo(iso, true).replace(/\/\d{2} /, ' ');
+  }
+
+  verFicha(l: LinhaNaPortaria): void {
+    this.abrirFicha.emit(pessoaParaFicha(l));
+  }
+
+  podeLigar(l: LinhaNaPortaria): boolean {
+    return this.interfone.ativo() && l.idApartamento != null;
+  }
+
+  ligar(l: LinhaNaPortaria): void {
+    if (!this.podeLigar(l) || l.idApartamento == null) return;
+    void this.interfone.ligar(l.idApartamento, l.unidade || 'Unidade');
+  }
+
+  pedirBaixa(l: LinhaNaPortaria): void {
+    if (l.pessoa.id == null) return;
+    this.confirmandoLote.set(false);
+    this.confirmandoBaixa.set(l.pessoa.id);
+  }
+
+  /** A mesma ação do botão "Baixa" de hoje: registra a saída da visita (check-out). */
+  confirmarBaixa(l: LinhaNaPortaria): void {
+    const id = l.pessoa.id;
+    if (id == null || this.processando() !== null) return;
+    this.processando.set(id);
+    this.visitantes.checkOut(id).subscribe({
+      next: () => {
+        this.processando.set(null);
+        this.confirmandoBaixa.set(null);
+        this.pessoas.update((lista) => lista.filter((p) => p.id !== id));
+        this.avisar('ok', `Saída de ${l.pessoa.nome} registrada.`);
+        this.alterou.emit();
+      },
+      error: (e) => {
+        this.processando.set(null);
+        this.avisar('erro', this.network?.getFriendlyErrorMessage(e, 'Falha ao registrar a saída') ?? 'Falha ao registrar a saída');
+      },
+    });
+  }
+
+  pedirBaixaLote(): void {
+    if (!this.atrasados().length) return;
+    this.confirmandoBaixa.set(null);
+    this.confirmandoLote.set(true);
+  }
+
+  /** Baixa de todos os atrasados, um de cada vez (a API registra cada saída como no botão individual). */
+  async confirmarBaixaLote(): Promise<void> {
+    const alvo = this.atrasados();
+    if (!alvo.length || this.processando() !== null) return;
+    this.processando.set('lote');
+    const ok: number[] = [];
+    let falhas = 0;
+    for (const l of alvo) {
+      try {
+        await firstValueFrom(this.visitantes.checkOut(l.pessoa.id as number));
+        ok.push(l.pessoa.id as number);
+      } catch {
+        falhas++;
+      }
+    }
+    this.processando.set(null);
+    this.confirmandoLote.set(false);
+    if (ok.length) {
+      this.pessoas.update((lista) => lista.filter((p) => p.id == null || !ok.includes(p.id)));
+      this.alterou.emit();
+    }
+    if (falhas) {
+      this.avisar('erro', `${ok.length} ${ok.length === 1 ? 'saída registrada' : 'saídas registradas'}; ${falhas} ${falhas === 1 ? 'falhou' : 'falharam'}. Tente de novo.`);
+    } else {
+      this.avisar('ok', `${ok.length} ${ok.length === 1 ? 'saída registrada' : 'saídas registradas'}.`);
+    }
+  }
+
+  private avisar(tipo: 'ok' | 'erro', texto: string): void {
+    this.mensagem.set({ tipo, texto });
+    if (this.timerMensagem) clearTimeout(this.timerMensagem);
+    this.timerMensagem = setTimeout(() => this.mensagem.set(null), 6_000);
+  }
+}
