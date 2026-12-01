@@ -203,10 +203,25 @@ test('rota da internet com MTU 1400: vídeo do facial cabe em link PPPoE (bancad
   assert.match(svc, /^ExecStart=\/usr\/local\/sbin\/prestare-rota-mtu$/m);
   const tm = ler('deploy/prestare-rota-mtu.timer');
   assert.match(tm, /^OnBootSec=/m);
-  assert.match(tm, /^OnUnitActiveSec=5min$/m);
+  assert.match(tm, /^OnUnitActiveSec=1min$/m);
   const i = ler('deploy/instalar.sh');
   assert.match(i, /install -m 755 "\$DEST\/deploy\/rota-mtu\.sh" \/usr\/local\/sbin\/prestare-rota-mtu/);
   assert.match(i, /systemctl enable --now prestare-rota-mtu\.timer/);
+});
+
+test('MTU 1400 vai na placa: a rota que o DHCP recria sem MTU não escapa (bancada 01/12, iPhone no 4G)', () => {
+  const r = ler('deploy/rota-mtu.sh');
+  assert.match(r, /ip link set dev "\$DEV" mtu "\$MTU"/);
+  // Só baixa: nunca sobe uma placa que já esteja menor.
+  assert.match(r, /if \[ "\$ATUAL" -gt "\$MTU" \]/);
+  // A checagem da rota não pode sair antes de acertar a placa.
+  assert.ok(r.indexOf('ip link set') < r.indexOf('*" mtu $MTU"*) exit 0'));
+  const i = ler('deploy/instalar.sh');
+  assert.match(i, /MTUBytes=1400/);
+  assert.match(i, /UseMTU=no/);
+  assert.match(i, /10-netplan-\$DEV_MTU\.network\.d\/prestare-mtu\.conf/);
+  // Não recarrega a rede no deploy (vale no próximo boot).
+  assert.doesNotMatch(i, /networkctl (reload|reconfigure)/);
 });
 
 // ----------------------------------------------------- portaria virtual (Task 10)
