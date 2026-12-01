@@ -784,6 +784,29 @@ describe('correções da revisão 2', () => {
     await expect(m.acoes.historico(8, 100)).resolves.toEqual([]);
   });
 
+  it('M5: chamada de antes do vínculo (morador novo da unidade) → 404 no GET chamadas/:id; o morador antigo segue vendo', async () => {
+    const m = montar();
+    const id = await chamadaFacial(m);
+    m.tabelas['interfone_Chamadas'][0].created_at = new Date(AGORA - 86_400_000);
+    m.tabelas['apartamentos_Users'].find((v: any) => v.id_user === 8).created_at = new Date(AGORA - 3_600_000);
+    await expect(m.acoes.estadoParaApp(id, 8)).rejects.toMatchObject({ status: 404 });
+    await expect(m.acoes.estadoParaApp(id, 7)).resolves.toMatchObject({ id });
+    await expect(m.acoes.estadoParaApp(id, 9)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('M5: vínculo que mudou de unidade (updated_at) depois da chamada → 404; vencimento não conta', async () => {
+    const m = montar();
+    const id = await chamadaFacial(m);
+    m.tabelas['interfone_Chamadas'][0].created_at = new Date(AGORA - 5 * 86_400_000);
+    const v = m.tabelas['apartamentos_Users'].find((x: any) => x.id_user === 8);
+    v.created_at = new Date(AGORA - 20 * 86_400_000);
+    v.updated_at = new Date(AGORA - 2 * 86_400_000);
+    v.vencimento = new Date(AGORA - 10 * 86_400_000);
+    await expect(m.acoes.estadoParaApp(id, 8)).rejects.toMatchObject({ status: 404 });
+    v.updated_at = null;
+    await expect(m.acoes.estadoParaApp(id, 8)).resolves.toMatchObject({ id });
+  });
+
   describe('abrir', () => {
     async function atendidaPorAna(m: ReturnType<typeof montar>) {
       const id = await chamadaFacial(m);

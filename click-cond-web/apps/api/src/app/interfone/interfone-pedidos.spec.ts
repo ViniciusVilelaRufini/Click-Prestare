@@ -784,6 +784,29 @@ describe('pedido do portão — consultas', () => {
     await expect(m.pedidos.paraApp(999, 7)).rejects.toMatchObject({ status: 404 });
   });
 
+  it('M5: pedido de antes do vínculo (morador novo da unidade) → 404; o morador antigo segue vendo', async () => {
+    const m = montar();
+    const p = await m.pedidos.criar(entrada(await chamada(m), { origem: 'ia', documento: '12.345.678-9', cadastrar: true, tipo: 'visita' }));
+    pedidoRow(m, p.id).created_at = new Date(AGORA - 86_400_000);
+    m.tabelas['apartamentos_Users'].find((v: any) => v.id_user === 8).created_at = new Date(AGORA - 3_600_000);
+    await expect(m.pedidos.paraApp(p.id, 8)).rejects.toMatchObject({ status: 404 });
+    await expect(m.pedidos.paraApp(p.id, 7)).resolves.toMatchObject({ id: p.id });
+    await expect(m.pedidos.paraApp(p.id, 9)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('M5: vínculo atualizado (mudou de unidade) depois do pedido → 404; vencimento passado não corta', async () => {
+    const m = montar();
+    const p = await m.pedidos.criar(entrada(await chamada(m)));
+    pedidoRow(m, p.id).created_at = new Date(AGORA - 5 * 86_400_000);
+    const v = m.tabelas['apartamentos_Users'].find((x: any) => x.id_user === 8);
+    v.created_at = new Date(AGORA - 20 * 86_400_000);
+    v.updated_at = new Date(AGORA - 2 * 86_400_000);
+    await expect(m.pedidos.paraApp(p.id, 8)).rejects.toMatchObject({ status: 404 });
+    v.updated_at = null;
+    v.vencimento = new Date(AGORA - 10 * 86_400_000);
+    await expect(m.pedidos.paraApp(p.id, 8)).resolves.toMatchObject({ id: p.id });
+  });
+
   it('GET do app: pendente com a chamada encerrada há mais de 5 min aparece expirado', async () => {
     const m = montar();
     const idChamada = await chamada(m);

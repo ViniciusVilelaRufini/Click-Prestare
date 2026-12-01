@@ -1606,9 +1606,16 @@ export class InterfoneAcoesService {
 
   /** 30 dias, mas nunca de antes de o morador entrar na unidade (created_at ou, se o vínculo mudou de unidade, updated_at). */
   private desdeDoVinculo(vinculo: { created_at: Date | null; updated_at: Date | null }): number {
-    let desde = this.agora() - HISTORICO_DIAS * DIA_MS;
-    for (const d of [vinculo.created_at, vinculo.updated_at]) if (d instanceof Date) desde = Math.max(desde, d.getTime());
-    return desde;
+    return Math.max(this.agora() - HISTORICO_DIAS * DIA_MS, inicioDoVinculo(vinculo));
+  }
+
+  /**
+   * Auditoria 01/12 (M5): o GET por id do app (chamada ou pedido) também não mostra o que é de antes
+   * de o morador entrar na unidade — o morador novo não lê nome, documento e foto do anterior. 404,
+   * como no detalhe do histórico. O vencimento do vínculo não conta (é só exibição).
+   */
+  assertDesdeDoVinculo(vinculo: { created_at: Date | null; updated_at: Date | null }, criadoEm: Date | null | undefined, mensagem: string): void {
+    if (criadoEm instanceof Date && criadoEm.getTime() < inicioDoVinculo(vinculo)) throw new NotFoundException(mensagem);
   }
 
   /**
@@ -1851,7 +1858,8 @@ export class InterfoneAcoesService {
   async estadoParaApp(id: number, idUser: number) {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
-    await this.assertVinculo(idUser, c.id_apartamento);
+    const vinculo = await this.assertVinculo(idUser, c.id_apartamento);
+    this.assertDesdeDoVinculo(vinculo, c.created_at, 'Chamada não encontrada.');
     const visao = visaoDoApp(c, this.agora());
     return {
       id: c.id,
@@ -2115,4 +2123,11 @@ function moduloLigado(
   c: { ativo: number | null; interfone_contratado: number | null; interfone_ativo: number | null } | null | undefined,
 ): boolean {
   return !!c && c.ativo === 1 && c.interfone_contratado === 1 && c.interfone_ativo === 1;
+}
+
+/** Quando o morador entrou na unidade: o mais recente entre created_at e updated_at do vínculo (0 sem data). */
+function inicioDoVinculo(vinculo: { created_at: Date | null; updated_at: Date | null }): number {
+  let desde = 0;
+  for (const d of [vinculo.created_at, vinculo.updated_at]) if (d instanceof Date) desde = Math.max(desde, d.getTime());
+  return desde;
 }
