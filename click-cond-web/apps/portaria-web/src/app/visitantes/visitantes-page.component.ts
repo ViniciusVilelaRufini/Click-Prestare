@@ -677,7 +677,32 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       if (params['search']) {
         this.search.set(params['search']);
       }
+      // "Ficha completa" do dashboard: abre o detalhe da visita assim que a lista chegar.
+      if (params['ficha']) {
+        this.pedirFicha(Number(params['ficha']));
+      }
     });
+  }
+
+  /** Visita pedida por `?ficha=` (dashboard) esperando a lista; a lista já chegou alguma vez. */
+  private fichaPedida: number | null = null;
+  private listaCarregada = false;
+
+  /** Abre o detalhe (a ficha) da pessoa desta visita; com a lista ainda a caminho, abre quando ela chegar. */
+  pedirFicha(idVisita: number) {
+    if (!Number.isInteger(idVisita) || idVisita <= 0) return;
+    this.fichaPedida = idVisita;
+    if (this.listaCarregada) this.abrirFichaPedida(this.pessoas());
+  }
+
+  private abrirFichaPedida(lista: Pessoa[]) {
+    const id = this.fichaPedida;
+    if (id == null) return;
+    this.fichaPedida = null;
+    const p =
+      lista.find((x) => x.id === id) ??
+      lista.find((x) => (x.apartamentosVisitados ?? []).some((a) => a.visitanteId === id));
+    if (p) this.abrirDetalhes(p);
   }
 
   carregar(silent = false, depois?: (lista: Pessoa[]) => void) {
@@ -689,6 +714,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       next: (data) => {
         this.pessoas.set(data);
         this.loading.set(false);
+        this.listaCarregada = true;
+        this.abrirFichaPedida(data);
         depois?.(data);
       },
       error: (e) => {
