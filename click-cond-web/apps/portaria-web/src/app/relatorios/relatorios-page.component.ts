@@ -530,6 +530,7 @@ export class RelatoriosPageComponent {
       DOCUMENTO_REVELADO: 'text-sky-400 bg-sky-400/10 border-sky-400/20',
       INTERFONE_CADASTRO_RECUSADO: 'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_PEDIDO_BLOQUEADO: 'text-red-300 bg-red-500/15 border-red-500/30',
+      INTERFONE_FOTO_RECUSADA: 'text-red-300 bg-red-500/15 border-red-500/30',
     };
     return colors[acao] ?? 'text-slate-400 bg-slate-400/10 border-slate-400/20';
   }
@@ -569,6 +570,7 @@ export class RelatoriosPageComponent {
       DOCUMENTO_REVELADO: 'Documento completo visto',
       INTERFONE_CADASTRO_RECUSADO: 'Cadastro pela portaria virtual recusado',
       INTERFONE_PEDIDO_BLOQUEADO: 'Pessoa bloqueada no portão (portaria virtual)',
+      INTERFONE_FOTO_RECUSADA: 'Troca de rosto recusada (interfone)',
     };
     return labels[acao] ?? acao;
   }
