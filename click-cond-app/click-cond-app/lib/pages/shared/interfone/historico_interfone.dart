@@ -375,17 +375,22 @@ class _HistoricoInterfonePageState extends State<HistoricoInterfonePage> {
       FiltroInterfone.entregas: 'Entregas',
       FiltroInterfone.portaria: 'Portaria',
     };
-    return Wrap(
-      spacing: AppSpacing.sm,
-      runSpacing: AppSpacing.sm,
-      children: [
-        for (final e in rotulos.entries)
-          AppFiltroChip(
-            label: e.value,
-            selected: _filtro == e.key,
-            onTap: () => setState(() => _filtro = e.key),
-          ),
-      ],
+    // Uma linha que rola na horizontal, como em Eventos de Acesso (no Wrap o chip esticava e os
+    // quatro filtros ficavam empilhados, ocupando meia tela).
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final e in rotulos.entries) ...[
+            if (e.key != FiltroInterfone.todas) const SizedBox(width: AppSpacing.sm),
+            AppFiltroChip(
+              label: e.value,
+              selected: _filtro == e.key,
+              onTap: () => setState(() => _filtro = e.key),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
