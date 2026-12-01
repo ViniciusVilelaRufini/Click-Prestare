@@ -179,6 +179,44 @@ export class InterfoneAppController {
     return this.acoes.historico(this.quem(user).uid, idApartamento);
   }
 
+  /** Redesenho 30/11: o morador zera o selo de não atendidas desta unidade (ao abrir a tela). */
+  @SkipAudit()
+  @Post('historico/visto')
+  @HttpCode(200)
+  visto(@Query('id_apartamento', ParseIntPipe) idApartamento: number, @ReqUser() user: JwtPayload) {
+    return this.acoes.marcarVisto(this.quem(user).uid, idApartamento);
+  }
+
+  /** Redesenho 30/11: detalhe de uma chamada da unidade (mesmo escopo do histórico; 404 fora dela). */
+  @Get('chamadas/:id/detalhe')
+  detalhe(
+    @Param('id', ParseIntPipe) id: number,
+    @Query('id_apartamento', ParseIntPipe) idApartamento: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    return this.acoes.detalheParaApp(id, this.quem(user).uid, idApartamento);
+  }
+
+  /** Redesenho 30/11: topo ao vivo (faciais, portaria online, pedidos pendentes, não atendidas novas). */
+  @Get('painel')
+  painel(@Query('id_apartamento', ParseIntPipe) idApartamento: number, @ReqUser() user: JwtPayload) {
+    return this.acoes.painel(this.quem(user).uid, idApartamento);
+  }
+
+  /**
+   * Redesenho 30/11: `{ id_apartamento, id_facial }` — o morador liga para o facial do condomínio
+   * (unidade_facial). Resposta = a do ligar-portaria (entrada WebRTC). Abrir o portão nessa chamada
+   * é o `chamadas/:id/abrir` de sempre (só quem ligou).
+   */
+  @SkipAudit()
+  @Post('ligar-portao')
+  @HttpCode(200)
+  ligarPortao(@Body() body: { id_apartamento?: number; id_facial?: number }, @ReqUser() user: JwtPayload) {
+    const idApartamento = idDoCorpo(body?.id_apartamento, 'id_apartamento');
+    const idFacial = idDoCorpo(body?.id_facial, 'id_facial');
+    return this.acoes.ligarPortao(this.quem(user), idApartamento, idFacial);
+  }
+
   @Get('preferencia')
   preferencia(@ReqUser() user: JwtPayload) {
     return this.acoes.preferencia(this.quem(user).uid);

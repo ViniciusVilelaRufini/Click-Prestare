@@ -339,7 +339,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
             })),
             // Originadas ainda tocando: o prazo depende do toque do condomínio (filtro abaixo).
             {
-              tipo: { in: ['portaria_unidade', 'unidade_portaria', 'portaria_facial'] },
+              tipo: { in: ['portaria_unidade', 'unidade_portaria', 'portaria_facial', 'unidade_facial'] },
               estado: { in: ['chamando', 'portaria'] },
               created_at: { lt: new Date(agora - TOQUE_APTO_S[0] * 1000 - ORIGINADA_FOLGA_MS) },
             },
@@ -356,7 +356,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
         const geral = (ORFA_APOS_MS as Record<string, number>)[c.estado];
         if (geral !== undefined && idade > geral) return true;
         // Console ligando para a unidade ou para o facial: o mesmo toque (o da unidade).
-        if ((c.tipo === 'portaria_unidade' || c.tipo === 'portaria_facial') && c.estado === 'chamando') {
+        if ((c.tipo === 'portaria_unidade' || c.tipo === 'portaria_facial' || c.tipo === 'unidade_facial') && c.estado === 'chamando') {
           return idade > limitar(c.condominio?.interfone_toque_apto_s, TOQUE_APTO_S) * 1000 + ORIGINADA_FOLGA_MS;
         }
         if (c.tipo === 'unidade_portaria' && c.estado === 'portaria') {
@@ -370,7 +370,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
           if (await this.fecharComo(c, 'falha', null, true)) {
             fechadas++;
             // Originada fechada pelo relógio: o serviço pode ainda ter a origem tocando.
-            if (c.tipo === 'portaria_unidade' || c.tipo === 'unidade_portaria' || c.tipo === 'portaria_facial') {
+            if (c.tipo === 'portaria_unidade' || c.tipo === 'unidade_portaria' || c.tipo === 'portaria_facial' || c.tipo === 'unidade_facial') {
               this.emSegundoPlano(`encerrar ligação ${c.id} no serviço`, () => this.voz.encerrar(c.id));
             }
           }
@@ -1070,7 +1070,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     const c = await this.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     // Monitor IP toca quando alguém chama a unidade (facial ou portaria).
-    const comMonitor = c.tipo !== 'unidade_portaria' && c.id_apartamento;
+    // A unidade que liga (para a portaria ou para o facial) não toca o próprio monitor.
+    const comMonitor = c.tipo !== 'unidade_portaria' && c.tipo !== 'unidade_facial' && c.id_apartamento;
     return {
       id: c.id,
       tipo: c.tipo,
@@ -1080,7 +1081,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       toque_portaria_s: limitar(c.condominio?.interfone_toque_portaria_s, TOQUE_PORTARIA_S),
       monitores: comMonitor ? await this.monitoresDaUnidade(c.id_apartamento as number) : [],
       // Console ligando para o facial: a conta SIP que o serviço de voz chama (PJSIP/fac<id>).
-      ...(c.tipo === 'portaria_facial' && c.id_facial ? { conta_facial: contaFacial(c.id_facial) } : {}),
+      // Morador ligando para o facial pelo app (unidade_facial): o mesmo.
+      ...((c.tipo === 'portaria_facial' || c.tipo === 'unidade_facial') && c.id_facial ? { conta_facial: contaFacial(c.id_facial) } : {}),
     };
   }
 
@@ -1280,7 +1282,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
 
   /** Quem tocou nesta chamada: os moradores da unidade (chamada para a unidade). */
   private async tocadosDaChamada(c: ChamadaCarregada): Promise<number[]> {
-    if (c.tipo === 'unidade_portaria' || !c.id_apartamento) return [];
+    // A unidade que ligou (portaria ou facial) não tocou em ninguém: nada de push de fim aos moradores.
+    if (c.tipo === 'unidade_portaria' || c.tipo === 'unidade_facial' || !c.id_apartamento) return [];
     return this.moradoresDaUnidade(c.id_apartamento);
   }
 
