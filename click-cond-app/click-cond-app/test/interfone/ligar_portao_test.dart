@@ -107,7 +107,7 @@ void main() {
     await tester.pumpAndSettle();
     // Entra direto (sem atender) e com a oferta normal (o servidor não renegocia o facial).
     expect(rotas.where((r) => r.endsWith('/atender')), isEmpty);
-    expect(conectados.single.videoSendrecv, isFalse);
+    expect(conectados.single.videoSendrecv, isTrue);
     // Layout com vídeo do facial (não o de voz da portaria).
     expect(find.byKey(const Key('interfone-video')), findsOneWidget);
     expect(find.text('FACIAL PRINCIPAL'), findsOneWidget);
@@ -168,7 +168,7 @@ void main() {
       expect(p.id, 41);
       expect(p.tipo, 'unidade_facial');
       expect(p.portao, 'Facial principal');
-      expect(p.jaConectado!.videoSendrecv, isFalse);
+      expect(p.jaConectado!.videoSendrecv, isTrue);
     });
 
     testWidgets('facial desconectado (409): avisa e não abre a tela', (tester) async {

@@ -255,28 +255,36 @@ void main() {
       return lista.single(RTCSessionDescription(sdp, 'offer'));
     }
 
-    test('sem conexão à mão: a oferta sai com o vídeo sendrecv (e filtrada)', () async {
+    test('sem conexão à mão: a oferta fica como veio (recvonly, filtrada) — trocar só o texto quebra a resposta', () async {
       final saida = await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true), ofertaChrome);
       final video = saida.sdp!.substring(saida.sdp!.indexOf('m=video'));
-      expect(video, contains('a=sendrecv'));
-      expect(video, isNot(contains('a=recvonly')));
+      expect(video, contains('a=recvonly'));
       expect(saida.sdp!.indexOf('m=audio'), lessThan(saida.sdp!.indexOf('m=video')));
       expect(saida.sdp, isNot(contains('VP8')));
     });
 
-    test('com a conexão: NÃO mexe no transceiver nem refaz a oferta — só troca a direção no texto (bancada 30/11)', () async {
-      // Refazer a oferta com o vídeo sendrecv tirava o H.264 num aparelho sem codificador (emulador): o filtro
-      // zerava o vídeo e a sessão caía. A oferta original (recvonly) já tem o H.264.
+    test('com a conexão e H.264 para enviar: transceiver em sendrecv e oferta refeita (sendrecv de verdade)', () async {
       final video = _Transceiver('video');
       final audio = _Transceiver('audio');
       final pc = _Conexao([audio, video], ofertaRefeita: ofertaChrome.replaceFirst('a=recvonly', 'a=sendrecv'));
       final saida = await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true, conexao: () => pc), ofertaChrome);
-      expect(video.direcao, isNull);
-      expect(pc.ofertas, 0);
+      expect(video.direcao, TransceiverDirection.SendRecv);
+      expect(audio.direcao, isNull);
+      expect(pc.ofertas, 1);
       final v = saida.sdp!.substring(saida.sdp!.indexOf('m=video'));
       expect(v, contains('a=sendrecv'));
-      expect(v, isNot(contains('a=recvonly')));
       expect(saida.sdp!.indexOf('m=audio'), lessThan(saida.sdp!.indexOf('m=video')));
+    });
+
+    test('sem codificador H.264 (emulador): volta o transceiver para recvonly e refaz — só áudio, sem cair', () async {
+      final video = _Transceiver('video');
+      final audio = _Transceiver('audio');
+      // A oferta refeita em sendrecv sai só com VP8 (sem codificador H.264).
+      final semH264 = ofertaChrome.replaceAll(RegExp(r'H264/90000', caseSensitive: false), 'XXXX/90000');
+      final pc = _Conexao([audio, video], ofertaRefeita: semH264);
+      await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true, conexao: () => pc), ofertaChrome);
+      expect(video.direcao, TransceiverDirection.RecvOnly);
+      expect(pc.ofertas, 2);
     });
 
     test('chamada comum (facial tocando, portaria): vídeo continua recvonly', () async {
@@ -284,12 +292,12 @@ void main() {
       expect(saida.sdp!.substring(saida.sdp!.indexOf('m=video')), contains('a=recvonly'));
     });
 
-    test('a sessão usa o sendrecv só quando os dados pedem', () async {
+    test('a sessão com sendrecv pedido entra sem erro (sem conexão no fake, a oferta segue recvonly)', () async {
       final s = await SipVoz.entrar(_dados.comVideoSendrecv(), video: null, helper: helper, obterMicrofone: (_) async => microfone);
       helper.transporte(TransportStateEnum.CONNECTED);
       await Future<void>.delayed(Duration.zero);
       final saida = await modificar(helper.ligacoes.single.opcoes!, ofertaChrome);
-      expect(saida.sdp!.substring(saida.sdp!.indexOf('m=video')), contains('a=sendrecv'));
+      expect(saida.sdp, contains('m=video'));
       s.encerrar();
     });
   });

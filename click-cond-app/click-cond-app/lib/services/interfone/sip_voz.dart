@@ -117,12 +117,41 @@ class SipVoz {
     RTCPeerConnection? pc,
     Map<String, dynamic> mandatory,
   ) async {
-    // Bancada 30/11 (emulador): passar o transceiver para sendrecv e refazer a oferta tirava o H.264 (sem
-    // codificador H.264 o aparelho só oferece VP8 para enviar), o filtro da central zerava o vídeo
-    // (m=video 0) e a sessão caía logo depois do 200 OK. O app nunca manda imagem: basta trocar a direção
-    // no texto da oferta original (recvonly, que tem o H.264 de decodificação). `pc`/`mandatory` ficam
-    // na assinatura para não mexer em quem chama.
-    return RTCSessionDescription(videoSendrecvNoSdp(d.sdp ?? ''), d.type);
+    // Bancada 30/11: o VTO Dahua só manda vídeo se a perna do app for sendrecv DE VERDADE (a ponte do
+    // Asterisk espelha a topologia do app no facial). Trocar só o texto não serve (o libwebrtc recusa a
+    // resposta: "Incompatible send direction"). Passa o transceiver para sendrecv e refaz a oferta; se o
+    // aparelho não tiver codificador H.264 (ex.: emulador), a oferta refeita perde o H.264 — então volta
+    // para recvonly e a chamada segue só com áudio em vez de cair.
+    if (pc == null) return d;
+    final videos = <RTCRtpTransceiver>[];
+    try {
+      for (final t in await pc.getTransceivers()) {
+        if (t.receiver.track?.kind == 'video') videos.add(t);
+      }
+      if (videos.isEmpty) return d;
+      for (final t in videos) {
+        await t.setDirection(TransceiverDirection.SendRecv);
+      }
+      final refeita = await pc.createOffer(<String, dynamic>{'mandatory': mandatory, 'optional': <dynamic>[]});
+      if (_videoTemH264(refeita.sdp ?? '')) return refeita;
+      logDebug('[Interfone] sem codificador H.264: portão só com áudio');
+      for (final t in videos) {
+        await t.setDirection(TransceiverDirection.RecvOnly);
+      }
+      return await pc.createOffer(<String, dynamic>{'mandatory': mandatory, 'optional': <dynamic>[]});
+    } catch (e) {
+      logDebug('[Interfone] vídeo sendrecv: ${e.runtimeType}');
+      return d;
+    }
+  }
+
+  /// A seção m=video da oferta (porta ≠ 0) oferece H.264?
+  static bool _videoTemH264(String sdp) {
+    final i = sdp.indexOf('m=video ');
+    if (i < 0 || sdp.startsWith('m=video 0 ', i)) return false;
+    final fim = sdp.indexOf('m=', i + 2);
+    final secao = fim < 0 ? sdp.substring(i) : sdp.substring(i, fim);
+    return secao.toUpperCase().contains('H264/90000');
   }
 
   static Future<RTCSessionDescription> _ofertaParaCentral(RTCSessionDescription d) async =>

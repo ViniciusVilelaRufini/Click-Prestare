@@ -333,10 +333,9 @@ class TelaChamadaState extends State<TelaChamada> {
       _devolverReserva();
       return;
     }
-    // Ligação para o facial: oferta normal (vídeo só recebendo). O sendrecv no
-    // app quebrava a sessão (sem codificador H.264 / "Incompatible send
-    // direction", bancada 30/11); o servidor agora usa ponte de mistura com
-    // vídeo de fonte única e não renegocia o facial.
+    // Ligação para o facial: vídeo sendrecv de verdade (o VTO só manda vídeo
+    // assim). Aparelho sem codificador H.264 cai para só áudio (SipVoz).
+    if (_ligandoParaPortao && !dados.videoSendrecv) dados = dados.comVideoSendrecv();
 
     try {
       _video = await widget.criarVideo();
@@ -1644,7 +1643,7 @@ Future<void> ligarParaPortao(
     }
     ChamadaNaTela.mostrar(PedidoChamada(
       id: dados.id,
-      jaConectado: dados, // oferta normal (vídeo só recebendo): o servidor usa ponte com vídeo de fonte única
+      jaConectado: dados.comVideoSendrecv(),
       tipo: 'unidade_facial',
       portao: titulo,
       unidade: unidade,
