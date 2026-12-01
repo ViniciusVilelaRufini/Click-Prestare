@@ -50,6 +50,12 @@ export class InterfoneSindicoController {
     return this.svc.salvarRamais(this.condominio(user), body, this.ator(user));
   }
 
+  /** Logins de portaria ativos do condomínio: o "Toca para" de cada facial (condomínio com duas portarias). */
+  @Get('porteiros')
+  porteiros(@ReqUser() user: JwtPayload) {
+    return this.svc.porteiros(this.condominio(user));
+  }
+
   @Header('Cache-Control', 'no-store')
   @Get('faciais')
   faciais(@ReqUser() user: JwtPayload) {

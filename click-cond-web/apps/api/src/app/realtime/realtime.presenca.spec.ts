@@ -108,6 +108,41 @@ describe('RealtimeGateway — presença entre réplicas', () => {
     await expect(gw.centralOnline()).resolves.toBe(false);
   });
 
+  describe('porteiro a porteiro (facial direcionado a porteiros escolhidos, 01/12)', () => {
+    it('porteiroOnline: sala do porteiro local → true; senão a presença das outras réplicas', async () => {
+      const { gw, server, presenca } = build(servidor(), presencaFalsa(false));
+      await expect(gw.porteiroOnline(3)).resolves.toBe(false);
+      expect(presenca!.outrasReplicasNaSala).toHaveBeenCalledWith('porteiro:3');
+      server.rooms.set('porteiro:3', new Set(['a']));
+      await expect(gw.porteiroOnline(3)).resolves.toBe(true);
+      await expect(gw.porteiroOnline(0)).resolves.toBe(false);
+    });
+
+    it('porteiro em outra réplica → true', async () => {
+      const { gw } = build(servidor(), presencaFalsa(true));
+      await expect(gw.porteiroOnline(3)).resolves.toBe(true);
+    });
+
+    it('porteiro que entra anuncia também a sala dele; ao sair, retira', async () => {
+      const { gw, server, presenca } = build();
+      const s = socket(server, tokenPorteiro);
+      await gw.handleConnection(s);
+      expect(presenca!.anunciar).toHaveBeenCalledWith('porteiro:3', true);
+      s.sair();
+      await gw.handleDisconnect(s);
+      expect(presenca!.anunciar).toHaveBeenCalledWith('porteiro:3', false);
+    });
+
+    it('emitirPorteiros: uma emissão para as salas dos escolhidos (ids inválidos fora; lista vazia não emite)', () => {
+      const { gw, server } = build();
+      gw.emitirPorteiros([3, 4, 0, 3], 'interfone:chamada', { id: 1 });
+      expect(server.to).toHaveBeenCalledWith(['porteiro:3', 'porteiro:4']);
+      server.to.mockClear();
+      gw.emitirPorteiros([], 'interfone:chamada', { id: 1 });
+      expect(server.to).not.toHaveBeenCalled();
+    });
+  });
+
   it('sem Redis (presença desligada) → só a contagem local, como antes', async () => {
     const { gw, server } = build(servidor(), null);
     await expect(gw.porteirosOnline(7)).resolves.toBe(false);
@@ -143,7 +178,9 @@ describe('RealtimeGateway — presença entre réplicas', () => {
     s2.sair();
     await gw.handleDisconnect(s2);
     expect(presenca!.anunciar).toHaveBeenCalledWith('portaria:7', false);
-    expect(presenca!.anunciar).toHaveBeenCalledTimes(1);
+    // A sala do próprio porteiro também é vigiada (facial direcionado a porteiros escolhidos).
+    expect(presenca!.anunciar).toHaveBeenCalledWith('porteiro:3', false);
+    expect(presenca!.anunciar).toHaveBeenCalledTimes(2);
   });
 
   it('sem Redis, conexão e disconnect não tentam anunciar nada', async () => {
@@ -173,8 +210,9 @@ describe('RealtimeGateway — presença entre réplicas', () => {
     // A sala retirada não é retirada de novo.
     presenca!.anunciar.mockClear();
     await gw.renovarPresenca();
-    expect(presenca!.anunciar).toHaveBeenCalledTimes(1);
+    expect(presenca!.anunciar).toHaveBeenCalledTimes(2);
     expect(presenca!.anunciar).toHaveBeenCalledWith('portaria:7', true);
+    expect(presenca!.anunciar).toHaveBeenCalledWith('porteiro:3', true);
   });
 
   it('renovação também pega sala com socket local que nunca foi anunciada', async () => {
@@ -235,8 +273,9 @@ describe('RealtimeGateway — presença entre réplicas', () => {
     presenca!.anunciar.mockImplementation(() => new Promise<undefined>((r) => pendentes.push(() => r(undefined))));
     const fim = gw.handleDisconnect(a);
     await Promise.resolve();
-    expect(presenca!.anunciar).toHaveBeenCalledTimes(2);
+    expect(presenca!.anunciar).toHaveBeenCalledTimes(3);
     expect(presenca!.anunciar).toHaveBeenCalledWith('portaria:7', false);
+    expect(presenca!.anunciar).toHaveBeenCalledWith('porteiro:3', false);
     expect(presenca!.anunciar).toHaveBeenCalledWith(SALA_CENTRAL, false);
     pendentes.forEach((f) => f());
     await fim;
@@ -248,7 +287,7 @@ describe('RealtimeGateway — presença entre réplicas', () => {
     await gw.handleConnection(socket(server, tokenOperador));
     await gw.onModuleDestroy();
     expect(presenca!.encerrar).toHaveBeenCalledTimes(1);
-    expect([...presenca!.encerrar.mock.calls[0][0]].sort()).toEqual([SALA_CENTRAL, 'portaria:7'].sort());
+    expect([...presenca!.encerrar.mock.calls[0][0]].sort()).toEqual([SALA_CENTRAL, 'portaria:7', 'porteiro:3'].sort());
     expect((gw as any).presenca).toBeNull();
     // Depois do destroy, nada mais vai ao Redis.
     await gw.renovarPresenca();

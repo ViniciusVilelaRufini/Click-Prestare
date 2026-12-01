@@ -1654,6 +1654,10 @@ model Facial_Devices {
   interfone_registrado    Int       @default(0) @db.TinyInt
   /// Quando o registro passou a 1 pela última vez.
   interfone_registrado_em DateTime? @db.DateTime(0)
+  /// Porteiros que recebem as chamadas deste facial no console (JSON array de
+  /// Funcionarios_Portaria.id). null = todos os porteiros do condomínio (padrão).
+  /// Porteiro excluído/desativado é ignorado na hora da chamada.
+  interfone_porteiros     String?   @db.Text
   created_at         DateTime              @default(now()) @db.DateTime(0)
   updated_at         DateTime              @default(now()) @updatedAt @db.DateTime(0)
   condominio         Condominios           @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_facdev_cond")
@@ -2449,6 +2453,12 @@ model Interfone_Chamadas {
   ia_classificacao      String?         @db.VarChar(10)
   /// JSON do RelatorioIa.metricas (modelo, duração, latências, uso, custo).
   ia_metricas           String?         @db.Text
+  /// Porteiros que podem ver/atender a chamada no console (JSON array de Funcionarios_Portaria.id),
+  /// copiado do facial (interfone_porteiros) quando a chamada vai para a portaria. null = todos.
+  porteiros_ids         String?         @db.Text
+  /// 1 = o facial tinha porteiros escolhidos, nenhum estava com o console aberto e a chamada
+  /// tocou para todos os porteiros online (salvaguarda).
+  porteiros_salvaguarda Int             @default(0) @db.TinyInt
   created_at            DateTime        @default(now()) @db.DateTime(0)
   pedidos               Interfone_Pedidos[]
   condominio            Condominios     @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_ifc_cond")

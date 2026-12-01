@@ -29,6 +29,7 @@ import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { iaAtende } from './ia-portao';
+import { porteiroPodeVer } from './porteiros-facial';
 import { nomeProprio, nomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { ehFotoDeRosto } from './foto-rosto';
@@ -1661,10 +1662,14 @@ export class InterfoneAcoesService {
     return itens.filter((i) => i.nao_atendida).length;
   }
 
-  /** Console: chamadas de hoje (Brasília) do condomínio. */
-  async hoje(idCondominio: number): Promise<ItemConsole[]> {
+  /**
+   * Console: chamadas de hoje (Brasília) do condomínio. `idPorteiro` (o porteiro do console): a chamada do facial
+   * direcionada a outros porteiros fica fora enquanto não terminou — a lista põe no toque o que está na portaria
+   * (F5, socket que reconectou). Terminada, entra no histórico do dia de todos.
+   */
+  async hoje(idCondominio: number, idPorteiro?: number): Promise<ItemConsole[]> {
     await this.assertModulo(idCondominio);
-    return this.chamadasDoDia(idCondominio, new Date(this.agora()));
+    return this.chamadasDoDia(idCondominio, new Date(this.agora()), idPorteiro);
   }
 
   /**
@@ -1692,7 +1697,7 @@ export class InterfoneAcoesService {
     return new Date(pedido + 12 * 3_600_000);
   }
 
-  private async chamadasDoDia(idCondominio: number, instante: Date): Promise<ItemConsole[]> {
+  private async chamadasDoDia(idCondominio: number, instante: Date, idPorteiro?: number): Promise<ItemConsole[]> {
     const { inicio, fim } = intervaloHojeBrasilia(instante);
     const lista = await this.prisma.interfone_Chamadas.findMany({
       where: { id_condominio: idCondominio, created_at: { gte: inicio, lte: fim } },
@@ -1700,8 +1705,10 @@ export class InterfoneAcoesService {
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
       take: HOJE_MAX,
     });
+    const visiveis =
+      idPorteiro === undefined ? lista : lista.filter((c) => c.estado === 'encerrada' || porteiroPodeVer(c, idPorteiro));
     return Promise.all(
-      lista.map(async (c) => ({
+      visiveis.map(async (c) => ({
         ...(await this.item(c)),
         estado: c.estado,
         // Ligação do console para o facial: sem unidade; a linha mostra o facial chamado.
@@ -1832,10 +1839,16 @@ export class InterfoneAcoesService {
     return montarDadosEntrada(id, token, credencialTurn(uid, segredos.turn, seg));
   }
 
-  /** Morador: vínculo com a unidade da chamada. Porteiro: mesmo condomínio. Central: condomínio com a central. */
+  /**
+   * Morador: vínculo com a unidade da chamada. Porteiro: mesmo condomínio e, na chamada do facial direcionada a
+   * porteiros escolhidos (`porteiros_ids`), ser um deles — vale para atender, abrir, encerrar, cadastro, foto,
+   * CPF e escuta. Central: condomínio com a central.
+   */
   private async assertPodeVer(c: ChamadaParaVer, quem: Quem) {
-    if (quem.papel === 'portaria') this.assertMesmoCondominio(c.id_condominio, quem);
-    else if (quem.papel === 'central') this.assertChamadaDaCentral(c, quem.uid);
+    if (quem.papel === 'portaria') {
+      this.assertMesmoCondominio(c.id_condominio, quem);
+      if (!porteiroPodeVer(c, quem.uid)) throw new ForbiddenException('Esta chamada foi direcionada a outro porteiro.');
+    } else if (quem.papel === 'central') this.assertChamadaDaCentral(c, quem.uid);
     else await this.assertVinculo(quem.uid, c.id_apartamento);
   }
 
@@ -1961,6 +1974,8 @@ const FACIAL_COM_SIP = { ativo: 1, interfone_habilitado: 1, interfone_senha: { n
 type ChamadaParaVer = {
   id_condominio: number;
   id_apartamento: number | null;
+  /** Porteiros escolhidos do facial (JSON); null = todos. */
+  porteiros_ids?: string | null;
   destino?: string | null;
   id_operador_central?: number | null;
   condominio?: { central_contratada?: number | null } | null;

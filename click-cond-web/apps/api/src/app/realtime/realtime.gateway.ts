@@ -23,11 +23,15 @@ const PREFIXO_PORTARIA = 'portaria:';
 /** Sala dos porteiros do condomínio (só tokens `tipo_sub === 'funcionario_portaria'`). */
 export const salaPortaria = (idCondominio: number) => `${PREFIXO_PORTARIA}${idCondominio}`;
 
+/** Prefixo das salas de um porteiro só (vigiadas pela presença: facial direcionado a porteiros escolhidos). */
+const PREFIXO_PORTEIRO = 'porteiro:';
+
 /**
  * Sala de um porteiro só (Funcionarios_Portaria.id, o `sub` do token `funcionario_portaria`): sugestões e
- * estado da escuta da IA, que vão apenas para quem atendeu a chamada. Não é vigiada pela presença.
+ * estado da escuta da IA, que vão apenas para quem atendeu a chamada, e o toque do facial direcionado a
+ * porteiros escolhidos. Vigiada pela presença (porteiroOnline decide a salvaguarda entre réplicas).
  */
-export const salaPorteiro = (idFuncionario: number) => `porteiro:${idFuncionario}`;
+export const salaPorteiro = (idFuncionario: number) => `${PREFIXO_PORTEIRO}${idFuncionario}`;
 
 /** Sala dos operadores da central (token com `papel === 'operador_central'`, sem condomínio). */
 export const SALA_CENTRAL = 'central';
@@ -41,8 +45,8 @@ const RECONFERIR_MS = 60_000;
  */
 const ESPERA_ADAPTADOR_MS = 6_000;
 
-/** Salas cuja ocupação a outra réplica precisa saber (porteirosOnline / centralOnline). */
-const salaVigiada = (sala: string) => sala === SALA_CENTRAL || sala.startsWith(PREFIXO_PORTARIA);
+/** Salas cuja ocupação a outra réplica precisa saber (porteirosOnline / porteiroOnline / centralOnline). */
+const salaVigiada = (sala: string) => sala === SALA_CENTRAL || sala.startsWith(PREFIXO_PORTARIA) || sala.startsWith(PREFIXO_PORTEIRO);
 
 /**
  * Batimento da presença no banco (Redis caído): cada réplica grava, a cada BATIMENTO_BANCO_MS, uma linha por
@@ -341,6 +345,7 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
         const idPorteiro = idFuncionarioPortariaDoToken(payload);
         if (idPorteiro) client.join(salaPorteiro(idPorteiro));
         await this.anunciarEntrada(sala);
+        if (idPorteiro) await this.anunciarEntrada(salaPorteiro(idPorteiro));
       }
     } catch (err: any) {
       this.logger.warn(`Conexão WS recusada: ${err?.message ?? err}`);
@@ -416,9 +421,25 @@ export class RealtimeGateway implements OnGatewayConnection, OnGatewayDisconnect
     this.server?.to(salaPorteiro(idFuncionario)).emit(evento, dados);
   }
 
+  /**
+   * Evento só para os porteiros escolhidos (todas as abas de cada um), numa emissão só: o toque do facial
+   * direcionado. Ids inválidos ficam de fora; lista vazia não emite (quem chama decide o "todos").
+   */
+  emitirPorteiros(idsFuncionarios: number[], evento: string, dados: unknown): void {
+    const salas = [...new Set((idsFuncionarios ?? []).filter((id) => Number.isInteger(id) && id > 0))].map(salaPorteiro);
+    if (!salas.length) return;
+    this.server?.to(salas).emit(evento, dados);
+  }
+
   /** Há ao menos um porteiro com o console aberto neste condomínio (em qualquer réplica)? Nunca lança. */
   async porteirosOnline(idCondominio: number): Promise<boolean> {
     return this.alguemNaSala(salaPortaria(idCondominio));
+  }
+
+  /** Este porteiro está com o console aberto (em qualquer réplica)? Nunca lança. */
+  async porteiroOnline(idFuncionario: number): Promise<boolean> {
+    if (!Number.isInteger(idFuncionario) || idFuncionario <= 0) return false;
+    return this.alguemNaSala(salaPorteiro(idFuncionario));
   }
 
   /** Evento só para os operadores da central conectados. */
