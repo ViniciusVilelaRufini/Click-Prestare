@@ -1753,15 +1753,26 @@ export class InterfoneAcoesService {
    * O app mostra o interfone? Vínculo com a unidade (existir a linha em Apartamentos_Users; o vencimento é só
    * exibição no resto do sistema) em condomínio com o módulo contratado e ligado.
    */
-  async disponivel(idUser: number): Promise<{ ativo: boolean }> {
-    const v = await this.prisma.apartamentos_Users.findFirst({
+  /**
+   * Interfone ligado para o usuário. `unidades` (30/11): as unidades dele com o módulo ligado — o síndico que também
+   * mora no condomínio usa a dele no atalho INTERFONE da tela inicial (a tela do síndico lista condomínios, não aptos).
+   */
+  async disponivel(
+    idUser: number,
+  ): Promise<{ ativo: boolean; unidades: { id_apartamento: number; id_condominio: number; bloco: string; apto: string }[] }> {
+    const vs = await this.prisma.apartamentos_Users.findMany({
       where: {
         id_user: idUser,
         apartamento: { condominio: { ativo: 1, interfone_contratado: 1, interfone_ativo: 1 } },
       },
-      select: { id: true },
+      select: { apartamento: { select: { id: true, id_condominio: true, bloco: true, apto: true } } },
+      take: 20,
     });
-    return { ativo: !!v };
+    const unidades = vs
+      .map((v) => v.apartamento)
+      .filter((a): a is NonNullable<typeof a> => !!a)
+      .map((a) => ({ id_apartamento: a.id, id_condominio: a.id_condominio, bloco: String(a.bloco ?? ''), apto: String(a.apto ?? '') }));
+    return { ativo: unidades.length > 0, unidades };
   }
 
   // ─────────────────────────────────────────── apoio

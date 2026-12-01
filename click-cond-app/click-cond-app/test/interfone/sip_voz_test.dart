@@ -195,6 +195,20 @@ void main() {
     expect(saida.sdp, isNot(contains('VP8')));
   });
 
+  test('re-INVITE da central é aceito (sem isso o iPhone fica em "100 Trying" e o vídeo não chega)', () async {
+    final s = await SipVoz.entrar(_dados, video: null, helper: helper, obterMicrofone: (_) async => microfone);
+    var aceitos = 0;
+    for (final o in List.of(helper.ouvintes)) {
+      o.onNewReinvite(ReInvite(hasAudio: true, hasVideo: true, accept: (_) async {
+        aceitos++;
+        return true;
+      }));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(aceitos, 1);
+    s.encerrar();
+  });
+
   test('socket cai antes de ligar: encerra', () async {
     final s = await entrar();
     helper.transporte(TransportStateEnum.DISCONNECTED);

@@ -597,7 +597,7 @@ describe('InterfoneStore', () => {
     it('pede a entrada à API e disca; o painel mostra o facial como saindo, com portão', async () => {
       await store.ligarFacial(12, 'Facial principal');
       expect(api.ligarFacial).toHaveBeenCalledWith(12);
-      expect(sip.entrar).toHaveBeenCalledWith({ ...DADOS_ENTRADA, id: 82 }, null, null, { videoSendrecv: true });
+      expect(sip.entrar).toHaveBeenCalledWith({ ...DADOS_ENTRADA, id: 82 }, null, null, { videoSendrecv: false });
       expect(store.emChamada()).toMatchObject({
         id: 82,
         tipo: 'portaria_facial',

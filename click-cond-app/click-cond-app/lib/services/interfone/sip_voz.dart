@@ -338,6 +338,17 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
   @override
   void onNewNotify(Notify ntf) {}
 
+  /// Renegociação vinda da central (re-INVITE): o sip_ua 1.1.0 NÃO responde
+  /// sozinho — espera o `accept`. Sem ele a resposta fica em "100 Trying" e o
+  /// vídeo do facial nunca chega (bancada 30/11, iPhone: só áudio). Aceita
+  /// sempre, como um telefone SIP comum.
   @override
-  void onNewReinvite(ReInvite event) {}
+  void onNewReinvite(ReInvite event) {
+    final aceitar = event.accept;
+    if (aceitar == null) return;
+    unawaited(aceitar(<String, dynamic>{}).catchError((Object e) {
+      logDebug('[Interfone] re-INVITE: ${e.runtimeType}');
+      return false;
+    }));
+  }
 }

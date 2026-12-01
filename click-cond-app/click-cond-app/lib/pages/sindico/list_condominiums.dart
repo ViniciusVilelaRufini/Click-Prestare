@@ -87,29 +87,41 @@ class _ListCondomiumsState extends State<ListCondomiums> {
   bool _interfoneAtivo = false;
   PainelInterfone? _painelInterfone;
 
-  /// Primeira unidade do morador na lista (a do painel e da tela).
+  /// Unidades do usuário com o interfone ligado (GET /interfone/disponivel). A tela do síndico lista
+  /// condomínios, não aptos: o síndico que também mora usa a dele no atalho INTERFONE.
+  List<UnidadeInterfone> _unidadesInterfone = const [];
+
+  /// Primeira unidade do morador na lista (a do painel e da tela); no perfil síndico, a unidade dele
+  /// num dos condomínios da lista (marcada `sintetico`: abre a área direto, sem o fluxo do condomínio).
   dynamic get _condDoInterfone {
     for (final c in _list) {
       final apto = c is Map ? c['apto_id'] : null;
       if (apto is int && apto > 0) return c;
     }
-    return null;
+    if (_unidadesInterfone.isEmpty) return null;
+    final condsDaLista = {for (final c in _list) if (c is Map) c['id']};
+    final u = _unidadesInterfone.firstWhere(
+      (u) => condsDaLista.contains(u.idCondominio),
+      orElse: () => _unidadesInterfone.first,
+    );
+    return <String, dynamic>{'apto_id': u.idApartamento, 'apto_bloco': u.bloco, 'apto': u.apto, 'sintetico': true};
   }
 
   Future<void> _carregarInterfone() async {
-    if (!mounted || getUserType() != 'morador' || !temSessao()) return;
-    final ativo = await InterfoneApi.disponivel();
+    if (!mounted || !temSessao()) return;
+    final disp = await InterfoneApi.disponivelComUnidades();
     if (!mounted) return;
+    _unidadesInterfone = disp.unidades;
     final cond = _condDoInterfone;
-    final painel = ativo && cond != null ? await InterfoneApi.painel(cond['apto_id'] as int) : null;
+    final painel = disp.ativo && cond != null ? await InterfoneApi.painel(cond['apto_id'] as int) : null;
     if (!mounted) return;
     setState(() {
-      _interfoneAtivo = ativo;
+      _interfoneAtivo = disp.ativo;
       _painelInterfone = painel;
     });
   }
 
-  bool get _mostraAtalhoInterfone => _interfoneAtivo && getUserType() == 'morador' && _condDoInterfone != null;
+  bool get _mostraAtalhoInterfone => _interfoneAtivo && _condDoInterfone != null;
 
   /// Subtítulo do atalho INTERFONE.
   String get _apoioInterfone {
@@ -341,6 +353,11 @@ class _ListCondomiumsState extends State<ListCondomiums> {
     } else if (module == 'interfone') {
       final cond = _condDoInterfone;
       if (cond == null) return;
+      // Síndico: a unidade dele (não está na lista de condomínios) — abre a área direto.
+      if (cond is Map && cond['sintetico'] == true) {
+        Navigator.push(context, MaterialPageRoute(builder: (_) => _paginaDoInterfone(cond)));
+        return;
+      }
       // Uma unidade só: direto. Várias: escolhe o condomínio e abre a dele.
       if (_list.length > 1) {
         _showCondominiumSelectionSheet(context, null, construirPagina: (c) {

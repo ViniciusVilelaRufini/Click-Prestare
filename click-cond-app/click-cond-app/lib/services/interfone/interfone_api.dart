@@ -653,6 +653,24 @@ class InterfoneApi {
     return j is Map && j['ativo'] == true;
   }
 
+  /// O mesmo GET com as unidades do usuário (API de 30/11; antes, lista vazia).
+  static Future<({bool ativo, List<UnidadeInterfone> unidades})> disponivelComUnidades() async {
+    final j = await _getJson('/interfone/disponivel');
+    if (j is! Map) return (ativo: false, unidades: const <UnidadeInterfone>[]);
+    final lista = j['unidades'] is List ? j['unidades'] as List : const [];
+    final unidades = <UnidadeInterfone>[
+      for (final u in lista)
+        if (u is Map && _int(u['id_apartamento']) != null)
+          UnidadeInterfone(
+            idApartamento: _int(u['id_apartamento'])!,
+            idCondominio: _int(u['id_condominio']) ?? 0,
+            bloco: '${u['bloco'] ?? ''}',
+            apto: '${u['apto'] ?? ''}',
+          ),
+    ];
+    return (ativo: j['ativo'] == true, unidades: unidades);
+  }
+
   static Future<EstadoChamada?> estado(int id) async {
     final j = await _getJson('/interfone/chamadas/$id');
     if (j is! Map) return null;
@@ -934,4 +952,14 @@ String? _textoOuNull(Object? v) {
   if (v == null) return null;
   final t = '$v'.trim();
   return t.isEmpty ? null : t;
+}
+
+/// Unidade do usuário com o interfone ligado (GET /interfone/disponivel).
+class UnidadeInterfone {
+  final int idApartamento;
+  final int idCondominio;
+  final String bloco;
+  final String apto;
+
+  const UnidadeInterfone({required this.idApartamento, required this.idCondominio, required this.bloco, required this.apto});
 }

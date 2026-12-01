@@ -693,7 +693,7 @@ export class InterfoneStore {
     try {
       // Facial chamado pelo console (Dahua VTO): o vídeo vai como sendrecv — com recvonly o re-INVITE da
       // central ao facial sai recvonly e o VTO responde sem vídeo (bancada 30/11, tela preta).
-      sessao = await this.sip.entrar(d, this.video, this.audio, { videoSendrecv: chamada.tipo === 'portaria_facial' });
+      sessao = await this.sip.entrar(d, this.video, this.audio, { videoSendrecv: false } /* facial primeiro na ponte (voz): a oferta normal (recvonly) traz o vídeo; sendrecv deixava preto */);
     } catch (e) {
       // Encerrou (ou saiu do console) enquanto conectava: a falha que chega depois não é erro para mostrar.
       const atual = this.emChamada()?.id === chamada.id;

@@ -603,9 +603,9 @@ describe('consultas do app e do console', () => {
 
   it('disponivel: vínculo em condomínio com o módulo ligado', async () => {
     const m = montar();
-    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: true });
+    await expect(m.acoes.disponivel(7)).resolves.toMatchObject({ ativo: true, unidades: [expect.objectContaining({ id_apartamento: 100 })] });
     const m2 = montar({ cond: { interfone_contratado: 0 } });
-    await expect(m2.acoes.disponivel(7)).resolves.toEqual({ ativo: false });
+    await expect(m2.acoes.disponivel(7)).resolves.toEqual({ ativo: false, unidades: [] });
   });
 
   it('encerrar pela portaria: só do próprio condomínio', async () => {
@@ -735,7 +735,7 @@ describe('correções da revisão 2', () => {
   it('vínculo com vencimento passado: atende, abre, vê histórico, liga para a portaria e vê o interfone', async () => {
     const m = montar();
     for (const v of m.tabelas['apartamentos_Users']) v.vencimento = new Date(Date.UTC(2026, 8, 1));
-    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: true });
+    await expect(m.acoes.disponivel(7)).resolves.toMatchObject({ ativo: true, unidades: [expect.objectContaining({ id_apartamento: 100 })] });
     const id = await chamadaFacial(m);
     await m.esperar();
     expect((m.push.tocar.mock.calls as any[])[0][1]).toEqual([7, 8]);
@@ -926,7 +926,7 @@ describe('C1: módulo desligado no condomínio → 403 em todas as rotas', () =>
     await expect(m.acoes.ligarPortaria(ANA, 100)).rejects.toMatchObject(recusado);
     await expect(m.acoes.abrir(id, ANA)).rejects.toMatchObject(recusado);
     await expect(m.acoes.historico(7, 100)).rejects.toMatchObject(recusado);
-    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: false });
+    await expect(m.acoes.disponivel(7)).resolves.toEqual({ ativo: false, unidades: [] });
     expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
   });
 

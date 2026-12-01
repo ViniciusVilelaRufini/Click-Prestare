@@ -335,7 +335,8 @@ class TelaChamadaState extends State<TelaChamada> {
     }
     // Ligação para o facial: vídeo sendrecv de verdade (o VTO só manda vídeo
     // assim). Aparelho sem codificador H.264 cai para só áudio (SipVoz).
-    if (_ligandoParaPortao && !dados.videoSendrecv) dados = dados.comVideoSendrecv();
+    // Bancada 30/11 (iPhone x emulador): com o facial primeiro na ponte, o vídeo só vem com a oferta normal
+    // (recvonly), igual à chamada que o facial faz ao app; o sendrecv deixava o vídeo preto no iPhone.
 
     try {
       _video = await widget.criarVideo();
@@ -1643,7 +1644,7 @@ Future<void> ligarParaPortao(
     }
     ChamadaNaTela.mostrar(PedidoChamada(
       id: dados.id,
-      jaConectado: dados.comVideoSendrecv(),
+      jaConectado: dados,
       tipo: 'unidade_facial',
       portao: titulo,
       unidade: unidade,
