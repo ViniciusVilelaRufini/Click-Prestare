@@ -7,28 +7,55 @@ import { normalizarApto, normalizarBloco, rotuloBloco } from '../common/rotulo-b
  * prédio, não dado pessoal).
  */
 
+// Português, espanhol e inglês (sintético 41, 01/12: visitante estrangeiro dizendo a unidade).
 const UNIDADES: Record<string, number> = {
   zero: 0, um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, meia: 6, sete: 7, oito: 8, nove: 9,
+  cero: 0, uno: 1, dos: 2, cuatro: 4, siete: 7, ocho: 8, nueve: 9,
+  oh: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9,
 };
 const DEZ_A_DEZENOVE: Record<string, number> = {
   dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15,
   dezesseis: 16, dezasseis: 16, dezessete: 17, dezasete: 17, dezoito: 18, dezenove: 19, dezanove: 19,
+  diez: 10, once: 11, doce: 12, trece: 13, dieciseis: 16, diecisiete: 17, dieciocho: 18, diecinueve: 19,
+  ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19,
 };
 const DEZENAS: Record<string, number> = {
   vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90,
+  veinte: 20, treinta: 30, cuarenta: 40, cincuenta: 50, sesenta: 60, ochenta: 80,
+  twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
 };
 const CENTENAS: Record<string, number> = {
   cem: 100, cento: 100, duzentos: 200, duzentas: 200, trezentos: 300, trezentas: 300, quatrocentos: 400, quatrocentas: 400,
   quinhentos: 500, quinhentas: 500, seiscentos: 600, seiscentas: 600, setecentos: 700, setecentas: 700,
   oitocentos: 800, oitocentas: 800, novecentos: 900, novecentas: 900,
+  cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300, cuatrocientos: 400,
+  cuatrocientas: 400, quinientos: 500, quinientas: 500, setecientos: 700, setecientas: 700, ochocientos: 800,
+  ochocientas: 800, novecientos: 900, novecientas: 900,
 };
 const NUMERO_MAX = 9999;
+/** "one hundred six": multiplica o que veio antes. */
+const CEM_EN = 'hundred';
+/** Ligam partes do mesmo número: "cento e seis", "treinta y uno", "four hundred and one". */
+const LIGACOES = new Set(['e', 'y', 'and']);
+/**
+ * Palavras que também são outra coisa ("dos fundos", "doce", "oh", "once"): só valem como número
+ * junto de outro número ou logo depois de apartamento/bloco.
+ */
+const AMBIGUAS = new Set(['dos', 'doce', 'oh', 'once']);
+/**
+ * O reconhecimento cola a palavra seguinte no fim do número ("cento seisme llamo"): estas, coladas
+ * num número logo depois de outro número, são separadas. Fora disso, nada é adivinhado.
+ */
+const COLADAS = new Set([
+  'me', 'mi', 'my', 'i', 'im', 'e', 'y', 'and', 'el', 'la', 'lo', 'por', 'please', 'si', 'sim', 'no', 'nao', 'ok', 'yes',
+  'gracias', 'obrigado', 'llamo',
+]);
 
 /** Só as chaves do próprio dicionário ("constructor" não é número). */
 const de = (m: Record<string, number>, p: string): number | undefined => (Object.hasOwn(m, p) ? m[p] : undefined);
 
 function valorDaPalavra(p: string): number | null {
-  return de(UNIDADES, p) ?? de(DEZ_A_DEZENOVE, p) ?? de(DEZENAS, p) ?? de(CENTENAS, p) ?? (p === 'mil' ? 1000 : null);
+  return de(UNIDADES, p) ?? de(DEZ_A_DEZENOVE, p) ?? de(DEZENAS, p) ?? de(CENTENAS, p) ?? (p === 'mil' ? 1000 : p === CEM_EN ? 100 : null);
 }
 
 /** Minúsculas, sem acento, só letras, números e espaços. */
@@ -41,16 +68,20 @@ export function textoSimples(v: string): string {
     .trim();
 }
 
-const PALAVRAS_BLOCO = new Set(['bloco', 'bl', 'blc', 'torre', 'edificio', 'predio', 'quadra', 'ala']);
-const PALAVRAS_APTO = new Set(['apto', 'apartamento', 'ap', 'apt', 'apart', 'casa', 'unidade', 'sala', 'lote', 'numero', 'num', 'n', 'no']);
+const PALAVRAS_BLOCO = new Set(['bloco', 'bl', 'blc', 'torre', 'edificio', 'predio', 'quadra', 'ala', 'bloque', 'block', 'tower', 'building']);
+const PALAVRAS_APTO = new Set([
+  'apto', 'apartamento', 'ap', 'apt', 'apart', 'casa', 'unidade', 'sala', 'lote', 'numero', 'num', 'n', 'no',
+  'departamento', 'depto', 'unidad', 'apartment', 'unit', 'number', 'flat', 'house',
+]);
 
-type Classe = 'u' | 'd1' | 'd' | 'c' | 'm';
+type Classe = 'u' | 'd1' | 'd' | 'c' | 'm' | 'h';
 
 function classe(p: string): Classe {
   if (Object.hasOwn(UNIDADES, p)) return 'u';
   if (Object.hasOwn(DEZ_A_DEZENOVE, p)) return 'd1';
   if (Object.hasOwn(DEZENAS, p)) return 'd';
   if (Object.hasOwn(CENTENAS, p)) return 'c';
+  if (p === CEM_EN) return 'h';
   return 'm';
 }
 
@@ -58,7 +89,9 @@ function classe(p: string): Classe {
  * O que pode vir depois de cada palavra no mesmo número ("trinta e um", "cento e seis", "dois mil
  * e cem"). Fora disso começa outro número: "torre dois, trinta e um" é 2 e 31, não 33.
  */
-const SEGUE: Record<Classe, Classe[]> = { u: ['m'], d1: ['m'], d: ['u', 'm'], c: ['d', 'd1', 'u', 'm'], m: ['c', 'd', 'd1', 'u'] };
+const SEGUE: Record<Classe, Classe[]> = {
+  u: ['m', 'h'], d1: ['m'], d: ['u', 'm'], c: ['d', 'd1', 'u', 'm'], m: ['c', 'd', 'd1', 'u'], h: ['d', 'd1', 'u', 'm'],
+};
 
 /** Valor das palavras de um número; null se passar de 9999. */
 function valorDoTrecho(palavras: string[]): string | null {
@@ -66,7 +99,9 @@ function valorDoTrecho(palavras: string[]): string | null {
   let atual = 0;
   for (const p of palavras) {
     const v = valorDaPalavra(p) as number;
-    if (v === 1000) {
+    if (p === CEM_EN) {
+      atual = (atual || 1) * 100;
+    } else if (v === 1000) {
       total += (atual || 1) * 1000;
       atual = 0;
     } else {
@@ -77,10 +112,38 @@ function valorDoTrecho(palavras: string[]): string | null {
   return n <= NUMERO_MAX ? String(n) : null;
 }
 
+/** "seisme" logo depois de "cento" → "seis", "me" (só com uma palavra de COLADAS no fim). */
+function separarColadas(palavras: string[]): string[] {
+  const numeroCerto = (p: string | undefined) => p !== undefined && (/^\d+$/.test(p) || (valorDaPalavra(p) !== null && !AMBIGUAS.has(p)));
+  const saida: string[] = [];
+  for (const p of palavras) {
+    if (numeroCerto(saida[saida.length - 1]) && valorDaPalavra(p) === null) {
+      let n = p.length - 1;
+      while (n >= 3 && !(numeroCerto(p.slice(0, n)) && COLADAS.has(p.slice(n)))) n--;
+      if (n >= 3) {
+        saida.push(p.slice(0, n), p.slice(n));
+        continue;
+      }
+    }
+    saida.push(p);
+  }
+  return saida;
+}
+
 /** "bloco a cento e seis" → "bloco a 106"; "dois mil trezentos e quatro" → "2304"; "um zero meia" → "106". Até 9999. */
 export function trocarNumerosPorExtenso(texto: string): string {
-  const palavras = textoSimples(texto).split(' ').filter(Boolean);
-  const ehNumero = (k: number) => k < palavras.length && valorDaPalavra(palavras[k]) !== null;
+  const palavras = separarColadas(textoSimples(texto).split(' ').filter(Boolean));
+  const certo = (k: number) =>
+    k >= 0 && k < palavras.length && (/^\d+$/.test(palavras[k]) || (valorDaPalavra(palavras[k]) !== null && !AMBIGUAS.has(palavras[k])));
+  const ehNumero = (k: number) => {
+    if (k >= palavras.length || valorDaPalavra(palavras[k]) === null) return false;
+    if (!AMBIGUAS.has(palavras[k])) return true;
+    const antes = palavras[k - 1] ?? '';
+    if (certo(k - 1) || certo(k + 1) || (LIGACOES.has(antes) && certo(k - 2))) return true;
+    // logo depois de apartamento/bloco, só quando o que segue não é outra palavra ("apartamento dos fundos")
+    const depois = palavras[k + 1];
+    return (PALAVRAS_APTO.has(antes) || PALAVRAS_BLOCO.has(antes)) && (depois === undefined || PALAVRAS_BLOCO.has(depois) || PALAVRAS_APTO.has(depois));
+  };
   const saida: string[] = [];
   let i = 0;
   while (i < palavras.length) {
@@ -108,7 +171,7 @@ export function trocarNumerosPorExtenso(texto: string): string {
     const trecho = [palavras[i]];
     let j = i + 1;
     for (;;) {
-      const k = palavras[j] === 'e' ? j + 1 : j;
+      const k = LIGACOES.has(palavras[j]) ? j + 1 : j;
       if (!ehNumero(k) || !SEGUE[classe(trecho[trecho.length - 1])].includes(classe(palavras[k]))) break;
       trecho.push(palavras[k]);
       j = k + 1;
@@ -143,6 +206,7 @@ const ARTIGOS = new Set(['a', 'o', 'e']);
  */
 const LETRA_FALADA: Readonly<Record<string, string>> = {
   a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', efe: 'f', ge: 'g', aga: 'h', i: 'i', jota: 'j',
+  bee: 'b', cee: 'c', dee: 'd',
 };
 
 function letraDoBloco(t: string[], i: number): string {
