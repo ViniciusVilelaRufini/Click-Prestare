@@ -23,6 +23,7 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import type { RespostaFotoRosto } from './interfone-foto.service';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
+import { tokensDeNomes } from './nomes-conhecidos';
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
 
@@ -47,6 +48,9 @@ export { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, O
 const HORA_MS = 60 * 60_000;
 const CHAMADA_TTL_MS = 15 * 60_000;
 const MORADORES_LIDOS_MAX = 20000;
+/** Nomes do condomínio para o detector de língua do serviço de voz (ia/nomes): 10 min por condomínio. */
+const NOMES_TTL_MS = 10 * 60_000;
+const NOMES_CACHE_MAX = 500;
 export type RespostaEsperado = { esperado: 'convite' | 'convite_fora_do_horario' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade' };
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente' }
@@ -336,6 +340,8 @@ export class InterfoneIaService {
   }
   /** Teto de vínculos (e cadastros de morador) lidos no caminho pelo nome; bateu → neutra (revisão M1). Público para os testes. */
   moradoresLidosMax = MORADORES_LIDOS_MAX;
+  /** Tokens de nome por condomínio (rota ia/nomes), com o prazo. */
+  private readonly cacheNomes = new Map<number, { ate: number; nomes: string[] }>();
   /** Tetos das consultas pelo nome do morador (R-enum). Público para os testes. */
   limitesNomeMorador: { chamada: number; facial: number; condominio: number } = { ...LIMITES_NOME_MORADOR };
 
@@ -384,6 +390,34 @@ export class InterfoneIaService {
       motivo: c.motivo_portaria ?? (portaria ? 'portaria' : 'nao_atendeu'),
       instrucao_entregas: cond?.instrucao_entregas?.trim() || null,
     };
+  }
+
+  // ─────────────────────────────────────────── nomes do condomínio
+
+  /**
+   * Tokens de nome do condomínio (moradores, pessoas cadastradas, visitantes e prestadores) para o
+   * detector de língua do serviço de voz: nome não conta como evidência de outra língua. Só palavras
+   * soltas, sem vínculo com pessoa ou unidade (tokensDeNomes); o serviço de voz nunca as passa à IA.
+   * Cache por condomínio (NOMES_TTL_MS) nesta instância: uma leitura por condomínio, não por chamada.
+   */
+  async nomes(id: number): Promise<{ nomes: string[] }> {
+    const c = await this.naIa(id);
+    const agora = this.agora();
+    const guardado = this.cacheNomes.get(c.id_condominio);
+    if (guardado && guardado.ate > agora) return { nomes: guardado.nomes };
+    const onde = { where: { id_condominio: c.id_condominio }, select: { nome: true }, take: this.moradoresLidosMax };
+    const listas = await Promise.all([
+      this.prisma.moradores.findMany(onde),
+      this.prisma.pessoas.findMany(onde),
+      this.prisma.visitantes.findMany(onde),
+      this.prisma.prestadores_servico.findMany(onde),
+    ]);
+    const nomes = tokensDeNomes(listas.flat().map((p) => p.nome));
+    this.cacheNomes.delete(c.id_condominio);
+    this.cacheNomes.set(c.id_condominio, { ate: agora + NOMES_TTL_MS, nomes });
+    // Teto de condomínios em memória: sai o mais antigo (o Map guarda a ordem de inserção).
+    while (this.cacheNomes.size > NOMES_CACHE_MAX) this.cacheNomes.delete(this.cacheNomes.keys().next().value as number);
+    return { nomes };
   }
 
   // ─────────────────────────────────────────── identificar_unidade

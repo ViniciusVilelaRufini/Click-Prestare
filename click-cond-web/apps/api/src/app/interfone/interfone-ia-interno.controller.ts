@@ -29,6 +29,17 @@ export class InterfoneIaInternoController {
     return this.ia.contexto(id);
   }
 
+  /**
+   * Tokens de nome do condomínio (sem vínculo com pessoa ou unidade) para o detector de língua do
+   * serviço de voz: um sobrenome estrangeiro do condomínio não conta como outra língua. Nunca vão à IA.
+   */
+  @Header('Cache-Control', 'no-store')
+  @Get('nomes')
+  nomes(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number) {
+    assertVozToken(token);
+    return this.ia.nomes(id);
+  }
+
   @Header('Cache-Control', 'no-store')
   @Post('unidade')
   @HttpCode(200)

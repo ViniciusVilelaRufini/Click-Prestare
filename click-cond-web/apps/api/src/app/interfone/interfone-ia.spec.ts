@@ -172,6 +172,7 @@ const pedidosDa = (m: M, id: number) => m.tabelas['interfone_Pedidos'].filter((p
 function rotas(m: M, token: string | undefined, id: number) {
   return {
     contexto: () => m.ctrl.contexto(token, id),
+    nomes: () => m.ctrl.nomes(token, id),
     unidade: () => m.ctrl.unidade(token, id, { texto: 'bloco A 106' }),
     esperado: () => m.ctrl.esperado(token, id, { nome: 'Carlos Souza' }),
     pedido: () => m.ctrl.pedido(token, id, { nome: 'Carlos Souza', motivo: 'visita', tipo: 'visita' }),
@@ -208,7 +209,7 @@ afterAll(() => {
 describe('portaria virtual — acesso às rotas internas', () => {
   it('é pública (sem JWT: a autorização é o x-voz-token) e toda rota responde com no-store', () => {
     expect(Reflect.getMetadata(IS_PUBLIC_KEY, InterfoneIaInternoController)).toBe(true);
-    for (const r of ['contexto', 'unidade', 'esperado', 'pedido', 'situacao', 'chamar', 'pergunta', 'alerta', 'foto', 'fim']) {
+    for (const r of ['contexto', 'nomes', 'unidade', 'esperado', 'pedido', 'situacao', 'chamar', 'pergunta', 'alerta', 'foto', 'fim']) {
       const h = Reflect.getMetadata('__headers__', (InterfoneIaInternoController.prototype as any)[r]) ?? [];
       expect({ r, h }).toEqual({ r, h: expect.arrayContaining([{ name: 'Cache-Control', value: 'no-store' }]) });
     }
@@ -299,6 +300,51 @@ describe('portaria virtual — contexto', () => {
       motivo: 'portaria',
       instrucao_entregas: null,
     });
+  });
+});
+
+describe('portaria virtual — nomes do condomínio (detector de língua do serviço de voz)', () => {
+  function comPessoas(m: M) {
+    m.tabelas['moradores'].push({ id: 2, id_user: 8, id_condominio: 1, nome: 'Rafael Del Nero' }, { id: 3, id_user: 9, id_condominio: 2, nome: 'Outro Condominio' });
+    m.tabelas['visitantes'].push({ id: 1, id_condominio: 1, nome: 'Hiro Yamamoto', documento: '12345678900' }, { id: 2, id_condominio: 2, nome: 'Fora Daqui' });
+    m.tabelas['prestadores_servico'].push({ id: 1, id_condominio: 1, nome: 'Ana Schmidt', empresa: 'Reformas JK' });
+  }
+
+  it('só tokens de nome (minúsculos, sem acento, ordenados) de moradores, pessoas, visitantes e prestadores do condomínio da chamada', async () => {
+    const m = montar();
+    comPessoas(m);
+    const id = await chamada(m);
+    const r = await m.ctrl.nomes(TOKEN, id);
+    expect(Object.keys(r)).toEqual(['nomes']);
+    expect(r.nomes).toEqual(['ana', 'carlos', 'del', 'eduardo', 'hiro', 'joaquim', 'marina', 'nero', 'ontem', 'pereira', 'rafael', 'schmidt', 'souza', 'yamamoto']);
+    // nada de outro condomínio, documento, telefone, e-mail ou unidade
+    const texto = JSON.stringify(r);
+    for (const x of ['outro', 'fora', '12345678900', '17991234567', 'exemplo', 'reformas', '106']) expect(texto).not.toContain(x);
+  });
+
+  it('cache por condomínio de 10 min (uma leitura por condomínio, não por chamada)', async () => {
+    const m = montar();
+    comPessoas(m);
+    const a = await chamada(m);
+    const b = await chamada(m);
+    m.prisma.moradores.findMany.mockClear();
+    await m.ctrl.nomes(TOKEN, a);
+    await m.ctrl.nomes(TOKEN, b);
+    expect(m.prisma.moradores.findMany).toHaveBeenCalledTimes(1);
+    m.tabelas['moradores'].push({ id: 4, id_user: 10, id_condominio: 1, nome: 'Novo Kowalski' });
+    m.relogio.t += 9 * 60_000;
+    expect((await m.ctrl.nomes(TOKEN, a)).nomes).not.toContain('kowalski');
+    m.relogio.t += 2 * 60_000;
+    expect((await m.ctrl.nomes(TOKEN, a)).nomes).toContain('kowalski');
+    expect(m.prisma.moradores.findMany).toHaveBeenCalledTimes(2);
+  });
+
+  it('não conta no limite das ferramentas e não muda a chamada', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const antes = JSON.stringify(chamadaRow(m, id));
+    for (let i = 0; i < 5; i++) await expect(m.ctrl.nomes(TOKEN, id)).resolves.toBeDefined();
+    expect(JSON.stringify(chamadaRow(m, id))).toBe(antes);
   });
 });
 

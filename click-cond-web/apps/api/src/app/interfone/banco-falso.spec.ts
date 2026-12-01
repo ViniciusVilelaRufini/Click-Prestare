@@ -124,6 +124,8 @@ const MODELOS = [
   'visitas',
   'pessoas',
   'visitantes',
+  // Nomes do condomínio para o detector de língua da portaria virtual (ia/nomes).
+  'prestadores_servico',
   'deliveryAtendimentos',
   'guarita_Alertas',
   // Pedido do portão (morador autoriza pelo app).
