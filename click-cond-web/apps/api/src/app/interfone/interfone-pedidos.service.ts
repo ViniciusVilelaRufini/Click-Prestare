@@ -558,11 +558,12 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** App: o pedido para a tela do morador (só morador vinculado à unidade do pedido). */
+  /** App: o pedido para a tela do morador (só morador vinculado à unidade do pedido, e nunca de antes do vínculo: 404). */
   async paraApp(idPedido: number, idUser: number): Promise<PedidoResumo> {
     const p = await this.carregar(idPedido);
     if (!p) throw new NotFoundException('Pedido não encontrado.');
-    await this.acoes.assertVinculo(idUser, p.id_apartamento);
+    const vinculo = await this.acoes.assertVinculo(idUser, p.id_apartamento);
+    this.acoes.assertDesdeDoVinculo(vinculo, p.created_at, 'Pedido não encontrado.');
     await this.acoes.assertModulo(p.id_condominio);
     return this.resumoApp(p, p.chamada);
   }
