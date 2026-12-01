@@ -259,6 +259,9 @@ void main() {
     expect(find.text('Entregador'), findsOneWidget);
     expect(find.text('Carlos Souza'), findsNothing);
     expect(find.text('Portaria'), findsNothing);
+    // Os filtros ficam numa linha que rola na horizontal: rola até o chip antes de tocar.
+    await tester.ensureVisible(find.text('PORTARIA'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('PORTARIA'));
     await tester.pumpAndSettle();
     expect(find.text('Portaria'), findsOneWidget);
