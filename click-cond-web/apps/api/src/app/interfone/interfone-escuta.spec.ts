@@ -51,6 +51,39 @@ describe('escutaPermitida', () => {
     expect(escutaPermitida({ ...base(), estado: 'portaria' })).toBe(false);
     expect(escutaPermitida({ ...base(), atendida_por_tipo: 'morador' })).toBe(false);
   });
+
+  it('ligação do console para o facial (portaria_facial, 01/12): só o porteiro que ligou; a do morador (unidade_facial), não', () => {
+    const lig = { ...base(), tipo: 'portaria_facial', id_porteiro_origem: 3 };
+    expect(escutaPermitida(lig)).toBe(true);
+    expect(escutaPermitida({ ...lig, id_porteiro_origem: 5 })).toBe(false);
+    expect(escutaPermitida({ ...lig, id_porteiro_origem: null })).toBe(false);
+    expect(escutaPermitida({ ...lig, condominio: { central_contratada: 1, ia_portao_ativa: 0 } })).toBe(false);
+    expect(escutaPermitida({ ...lig, estado: 'chamando' })).toBe(false);
+    expect(escutaPermitida({ ...base(), tipo: 'unidade_facial', atendida_por_tipo: 'morador', atendida_por_id: 7 })).toBe(false);
+  });
+});
+
+describe('escuta na ligação do console para o facial (portaria_facial, 01/12)', () => {
+  const lig = () => ({ ...base(), tipo: 'portaria_facial', id_porteiro_origem: 3 });
+
+  it('inicio: "IA ouvindo" só para o porteiro que ligou; trecho vira sugestão só para ele; fim mostra "escuta encerrada"', async () => {
+    const { s, rt } = montar(lig());
+    await expect(s.inicio(9)).resolves.toEqual({ ok: true });
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:escuta', { id: 9, estado: 'ouvindo' });
+    await s.trecho(9, 'meu nome é érica, cpf 529.982.247-25');
+    expect(rt.emitirPorteiro).toHaveBeenCalledWith(3, 'interfone:sugestao', { id: 9, nome: 'Érica', cpf: '52998224725' });
+    await s.fim(9, 'porteiro');
+    expect(rt.emitirPorteiro).toHaveBeenLastCalledWith(3, 'interfone:escuta', { id: 9, estado: 'encerrada' });
+    expect(rt.emitirPortaria).not.toHaveBeenCalled();
+    expect(rt.emitToCondominio).not.toHaveBeenCalled();
+  });
+
+  it('condomínio sem a portaria virtual (sem IA): fora do escopo, nada emitido', async () => {
+    const { s, rt } = montar({ ...lig(), condominio: { central_contratada: 1, ia_portao_ativa: 0 } });
+    await expect(s.inicio(9)).resolves.toEqual({ ok: false, motivo: 'fora_do_escopo' });
+    await s.trecho(9, 'meu nome é érica');
+    expect(rt.emitirPorteiro).not.toHaveBeenCalled();
+  });
 });
 
 describe('InterfoneEscutaService', () => {
