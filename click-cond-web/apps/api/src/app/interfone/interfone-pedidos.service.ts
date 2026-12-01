@@ -23,6 +23,7 @@ import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { adquirirJanela } from './estado-interfone';
 import { pedeDeixarNaPortaria } from '../common/entrega-interfone';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
+import { mascararDocumentosNoTexto } from './documento-no-texto';
 
 /**
  * Auditoria 01/12 (B13): o documento dito pelo visitante vai ao celular do morador mascarado
@@ -719,8 +720,11 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
 
   /** App do morador da unidade: o resumo e, do pedido da portaria virtual, se cadastra, o documento e a empresa. */
   private resumoApp(p: LinhaPedido, c: ChamadaDoPedido | null | undefined): PedidoResumo {
+    const r = this.resumo(p, c);
     return {
-      ...this.resumo(p, c),
+      ...r,
+      // B13: motivo digitado pela central (ou gravado antes da máscara) também sai sem o documento inteiro.
+      motivo: mascararDocumentosNoTexto(r.motivo),
       cadastrar: p.cadastrar === 1,
       documento: documentoParaOApp(p.documento),
       empresa: p.empresa ?? null,

@@ -296,6 +296,16 @@ describe('pedido do portão — criar', () => {
     expect(m.push.pedido).not.toHaveBeenCalled();
   });
 
+  it('B13: motivo com CPF (pedido da central ou gravado antes da máscara) chega mascarado ao app do morador', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const r = await m.pedidos.criar(entrada(idChamada, { origem: 'central', motivo: 'visita, CPF 529.982.247-25' }));
+    await m.esperar();
+    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
+    const resposta = await m.pedidos.responder(r.id, 7, 'negar');
+    expect(resposta).toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
+  });
+
   it('pedido da IA guarda documento, empresa e cadastrar; só os moradores da unidade veem (push e GET do app), nunca as salas', async () => {
     const m = montar();
     const idChamada = await chamada(m);
