@@ -230,6 +230,50 @@ describe('DeliveryFilaComponent', () => {
     });
   });
 
+  describe('entrega liberada pelo interfone (bancada 01/12)', () => {
+    const FOTO = 'https://s3.example/interfone/500.jpg?X-Amz-Signature=1';
+    const doInterfone = {
+      ...ATENDIMENTOS[1], id: 8, status: 'AUTORIZADA' as const, origem: 'interfone' as const, modo_entrega: 'UNIDADE' as const,
+      estabelecimento: 'iFood', nome_entregador: 'João Garcia', telefone_entregador: null, entregador: null, pedido_portao: null,
+      autorizado_em: '2026-09-27T16:55:00.000Z',
+      entrada_interfone: { foto: FOTO, portao: 'Portão social' },
+    };
+
+    it('fila mostra o selo "Interfone" e a miniatura da foto da chamada', () => {
+      const fixture = montar();
+      store.ativos.set([doInterfone, ATENDIMENTOS[0]]);
+      fixture.detectChanges();
+      const linhas = Array.from(fixture.nativeElement.querySelectorAll('section button')) as HTMLElement[];
+      const linha = linhas.find((l) => l.textContent?.includes('João Garcia'))!;
+      const comum = linhas.find((l) => l.textContent?.includes('Pizzaria Central'))!;
+      expect(linha.textContent).toContain('Interfone');
+      expect(linha.textContent).not.toContain('Autoatendimento');
+      expect(linha.querySelector('img')?.getAttribute('src')).toBe(FOTO);
+      expect(comum.textContent).not.toContain('Interfone');
+    });
+
+    it('detalhe mostra a foto da chamada, a empresa e o portão do interfone, sem o aviso do autoatendimento', () => {
+      const fixture = montar();
+      store.selecionar(doInterfone);
+      fixture.detectChanges();
+      const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
+      expect(painel.querySelector('img[alt="Foto do entregador"]')?.getAttribute('src')).toBe(FOTO);
+      expect(painel.textContent).toContain('João Garcia');
+      expect(painel.textContent).toContain('Liberado pelo interfone: Portão social');
+      expect(painel.textContent).not.toContain('Autorizar aqui não abre o portão');
+      expect(botaoCom(painel, 'Concluir')).toBeTruthy();
+    });
+
+    it('sem foto (retenção): sem imagem, o resto aparece', () => {
+      const fixture = montar();
+      store.selecionar({ ...doInterfone, entrada_interfone: { foto: null, portao: null } });
+      fixture.detectChanges();
+      const painel = fixture.nativeElement.querySelector('aside') as HTMLElement;
+      expect(painel.querySelector('img[alt="Foto do entregador"]')).toBeNull();
+      expect(painel.textContent).toContain('Liberado pelo interfone');
+    });
+  });
+
   it('não mostra "Nenhuma entrega na fila" enquanto a primeira carga está em andamento', () => {
     const fixture = montar();
     store.ativos.set([]);

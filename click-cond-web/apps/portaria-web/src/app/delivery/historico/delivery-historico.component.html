@@ -45,7 +45,7 @@
         @for (a of filtrados(); track a.id) {
           <button type="button" (click)="selecionado.set(a)"
             [class]="'flex w-full items-start gap-3 border-b border-slate-200 px-4 py-3 text-left transition last:border-b-0 hover:bg-graphite-300 ' + (selecionado()?.id === a.id ? 'bg-graphite-300' : '')">
-            @if (a.pedido_portao?.foto; as foto) {
+            @if (store.fotoEntregador(a); as foto) {
               <img [src]="foto" alt="" class="h-10 w-10 shrink-0 border border-slate-200 object-cover" />
             }
             <span class="block min-w-0 flex-1">
@@ -56,6 +56,8 @@
               <span class="mt-1 block text-sm text-slate-300">{{ store.unidade(a) }} · {{ store.nomeEntregador(a) }}</span>
               @if (store.veioDoPortao(a)) {
                 <span class="ps-tag mt-1 inline-block">Autoatendimento</span>
+              } @else if (store.veioDoInterfone(a)) {
+                <span class="ps-tag mt-1 inline-block">Interfone</span>
               }
               <span class="mt-1 block text-xs text-slate-500">{{ a.created_at | date: 'dd/MM/yyyy HH:mm' }}</span>
             </span>
@@ -88,6 +90,19 @@
               <p class="text-xs text-slate-400">No portão: {{ pp.portao }}</p>
               @if (pp.aberto_em) { <p class="text-xs text-slate-400">Entrou às {{ pp.aberto_em | date: 'HH:mm' }}</p> }
               @if (pp.saida_aberta_em) { <p class="text-xs text-slate-400">Saiu às {{ pp.saida_aberta_em | date: 'HH:mm' }}</p> }
+            </div>
+          </div>
+        } @else if (a.entrada_interfone; as ei) {
+          <div class="mb-4 flex items-start gap-3 border border-slate-200 bg-graphite-300 p-3">
+            @if (ei.foto) {
+              <img [src]="ei.foto" alt="Foto do entregador" width="120" height="120"
+                class="h-[120px] w-[120px] shrink-0 border border-slate-200 object-cover" />
+            }
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-sm font-medium text-white">{{ store.nomeEntregador(a) }}</p>
+              @if (a.estabelecimento) { <p class="text-xs text-slate-400">{{ a.estabelecimento }}</p> }
+              <p class="text-xs text-slate-400">Liberado pelo interfone{{ ei.portao ? ': ' + ei.portao : '' }}</p>
+              @if (a.autorizado_em) { <p class="text-xs text-slate-400">Entrou às {{ a.autorizado_em | date: 'HH:mm' }}</p> }
             </div>
           </div>
         }

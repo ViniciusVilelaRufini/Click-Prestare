@@ -91,6 +91,17 @@ describe('DeliveryStore', () => {
       expect(store.nomeEntregador({ ...auto, entregador: { id: 9, nome: 'Cadastrado', status: 'ATIVO', veiculos: [] } })).toBe('Cadastrado');
     });
 
+    it('bancada 01/12: veioDoInterfone e fotoEntregador (selfie do portão, senão a foto da chamada)', () => {
+      const doInterfone = { ...ATENDIMENTOS[0], origem: 'interfone' as const, entrada_interfone: { foto: 'f.jpg', portao: 'Portão social' } };
+      expect(store.veioDoInterfone(doInterfone)).toBe(true);
+      expect(store.veioDoInterfone({ ...ATENDIMENTOS[0], entrada_interfone: { foto: null, portao: null } })).toBe(true);
+      expect(store.veioDoInterfone(ATENDIMENTOS[0])).toBe(false);
+      expect(store.veioDoPortao(doInterfone)).toBe(false);
+      expect(store.fotoEntregador(doInterfone)).toBe('f.jpg');
+      expect(store.fotoEntregador(auto)).toBe(auto.pedido_portao!.foto);
+      expect(store.fotoEntregador(ATENDIMENTOS[0])).toBeNull();
+    });
+
     it('veioDoPortao: origem autoatendimento ou pedido do portão', () => {
       expect(store.veioDoPortao(auto)).toBe(true);
       expect(store.veioDoPortao({ ...auto, origem: 'portaria' })).toBe(true);

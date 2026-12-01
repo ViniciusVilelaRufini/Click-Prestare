@@ -35,6 +35,19 @@
               @if (pp.saida_aberta_em) { <p class="text-xs text-slate-400">Saiu às {{ pp.saida_aberta_em | date: 'HH:mm' }}</p> }
             </div>
           </div>
+        } @else if (a.entrada_interfone; as ei) {
+          <div class="mt-2 flex items-start gap-3">
+            @if (ei.foto) {
+              <img [src]="ei.foto" alt="Foto do entregador" width="120" height="120"
+                class="h-[120px] w-[120px] shrink-0 border border-slate-200 object-cover" />
+            }
+            <div class="min-w-0 space-y-0.5">
+              <p class="text-sm font-medium text-white">{{ store.nomeEntregador(a) }}</p>
+              @if (a.estabelecimento) { <p class="text-xs text-slate-400">{{ a.estabelecimento }}</p> }
+              <p class="text-xs text-slate-400">Liberado pelo interfone{{ ei.portao ? ': ' + ei.portao : '' }}</p>
+              @if (a.autorizado_em) { <p class="text-xs text-slate-400">Entrou às {{ a.autorizado_em | date: 'HH:mm' }}</p> }
+            </div>
+          </div>
         } @else {
           <p class="text-sm font-medium text-white">{{ store.nomeEntregador(a) }}</p>
         }

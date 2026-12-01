@@ -203,6 +203,16 @@ export class DeliveryStore {
     return a.origem === 'autoatendimento' || !!a.pedido_portao;
   }
 
+  /** Entrega liberada numa chamada do interfone (portaria virtual, morador ou porteiro na chamada). */
+  veioDoInterfone(a: DeliveryAtendimento): boolean {
+    return a.origem === 'interfone' || !!a.entrada_interfone;
+  }
+
+  /** Selfie do QR do portão; senão a foto da chamada do interfone; senão nenhuma. */
+  fotoEntregador(a: DeliveryAtendimento): string | null {
+    return a.pedido_portao?.foto || a.entrada_interfone?.foto || null;
+  }
+
   telefoneEntregador(a: DeliveryAtendimento): string | null {
     const bruto = a.entregador?.telefone?.trim() || a.telefone_entregador?.trim();
     return bruto ? formatarTelefoneExibicao(bruto) : null;
