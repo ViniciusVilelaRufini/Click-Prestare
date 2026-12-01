@@ -160,6 +160,7 @@ export function criarAgente({
     falaInicio: null,
     ultimaAtividade: 0,
     avisouSilencio: false,
+    pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
     corteSilencio: null,
     aguardandoMorador: false,
     despedindo: false,
@@ -485,6 +486,12 @@ export function criarAgente({
         log.info(`${tag} ${nome} bloqueada: visitante estrangeiro`);
         return { erro: 'visitante_estrangeiro', orientacao: ORIENTACAO_ESTRANGEIRO };
       }
+      // Auditoria M2 (01/12): depois do aviso com ok, a foto do pedido é a que o morador recebeu —
+      // nenhuma foto nova (a API também recusa; aqui nem chega a ela).
+      if (nome === 'tirar_foto' && s.pedidoAvisado) {
+        log.warn(`${tag} tirar_foto bloqueada: pedido ao morador já enviado (a foto do pedido fica)`);
+        return { ok: false, motivo: 'pedido_em_andamento' };
+      }
       if (nome === 'encerrar' && s.estrangeiro) await avisoEstrangeiroForcado();
       if (nome === 'encerrar' && faltaAvisoAoEncerrar()) {
         // Leva 3, R2 (cenário 19): sem resposta ao consentimento a IA encerrava sem avisar o morador.
@@ -505,7 +512,10 @@ export function criarAgente({
       const r = await executar(nome, args);
       anotarAviso(nome, r);
       marcarAtividade();
-      if (nome === 'avisar_morador' && r?.ok === true) s.aguardandoMorador = true;
+      if (nome === 'avisar_morador' && r?.ok === true) {
+        s.aguardandoMorador = true;
+        s.pedidoAvisado = true;
+      }
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
       if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
       return r;

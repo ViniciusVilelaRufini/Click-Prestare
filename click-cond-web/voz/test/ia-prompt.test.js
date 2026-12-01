@@ -343,6 +343,12 @@ test('prompt: pede nome e documento ANTES de esperados_hoje e passa os dois', ()
   assert.match(p, /esperados_hoje com o nome e o documento/);
 });
 
+test('prompt (auditoria M2): nunca tirar_foto depois do aviso com ok; pedido_em_andamento mantém a foto enviada', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /Depois que avisar_morador der ok, nunca chame tirar_foto/);
+  assert.match(p, /pedido_em_andamento/);
+});
+
 test('prompt (foto 29/11): com consentimento e maioridade, tirar_foto antes de avisar_morador', () => {
   const p = montarPrompt(ctx());
   assert.match(p, /tirar_foto/);

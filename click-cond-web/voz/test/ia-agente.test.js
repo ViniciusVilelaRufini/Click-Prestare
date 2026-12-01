@@ -1586,6 +1586,16 @@ test('avisar_morador: motivo "visitante estrangeiro" força consentimento_rosto=
   assert.equal(pedidos[4].consentimento_rosto, true);
 });
 
+// ------------------------------------------------------------------ auditoria M2: foto congelada depois do aviso
+test('auditoria M2: depois de avisar_morador com ok, tirar_foto não chama a API e devolve pedido_em_andamento', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('tirar_foto', {});
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  const r = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.deepEqual(r, { ok: false, motivo: 'pedido_em_andamento' });
+  assert.equal(t.api.de('iaFoto').length, 1);
+});
+
 // ------------------------------------------------------------------ visitante estrangeiro (trava no código)
 const INSTRUCAO_ESTRANGEIRO = 'Visitante estrangeiro';
 const falarEstrangeiro = (t) => {
