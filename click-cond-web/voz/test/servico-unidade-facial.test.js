@@ -104,7 +104,8 @@ test('o facial atende: ponte [app, facial], vídeo do facial, atendida pelo MORA
   m.ari.iniciar(canal, ['chamado', 'fac12', '60']);
   await m.servico.ocioso();
   assert.deepEqual(m.ari.de('adicionarNaPonte'), [['adicionarNaPonte', 'p1', ['app1', canal]]]);
-  assert.deepEqual(m.ari.de('definirVideo'), [['definirVideo', 'p1', canal]]);
+  // Ponte SFU (unidade_facial): fixar a fonte trocaria o modo para fonte única — não fixa.
+  assert.deepEqual(m.ari.de('definirVideo'), []);
   assert.deepEqual(eventos(m.api), [{ evento: 'atendida', papel: 'morador', uid: 7 }]);
   assert.equal(escutas.length, 0);
   // DTMF de abrir (fallback do agente) vai ao facial.
