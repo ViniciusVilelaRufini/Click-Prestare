@@ -130,7 +130,7 @@ const RECARGA_MS = 30_000;
                         </span>
                       }
                     </p>
-                    <p class="ps-cap truncate mt-0.5">
+                    <p class="ps-cap truncate max-[640px]:whitespace-normal mt-0.5">
                       {{ l.unidade || 'Unidade não informada' }}
                       · entrou {{ l.entrouEm ? horaOuData(l.entrouEm) : '—' }}
                       · há {{ duracao(l.dentroMs) }}

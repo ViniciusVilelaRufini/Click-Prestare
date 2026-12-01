@@ -68,9 +68,11 @@ const PAGINA = 150;
             <!-- Tipos (valem para o gráfico, a comparação e a linha do tempo) -->
             <div class="px-5 pt-4 flex flex-wrap items-center gap-2" role="group" aria-label="Tipos de pessoa">
               @for (c of categoriasVisiveis(); track c) {
-                <button type="button" class="ps-btn ps-btn-sm" [class.ps-btn-sec]="!categorias().includes(c)"
+                <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" [class.opacity-50]="!categorias().includes(c)"
+                        [style.border-color]="categorias().includes(c) ? 'var(--ink)' : null"
                         [attr.aria-pressed]="categorias().includes(c)" (click)="alternarCategoria(c)">
-                  <span class="inline-block w-2.5 h-2.5 mr-1.5 align-middle border border-[var(--line-200)]" [style.background]="cor[c]"></span>
+                  <span class="inline-block w-2.5 h-2.5 mr-1.5 align-middle border border-[var(--line-200)]"
+                        [style.background]="categorias().includes(c) ? cor[c] : 'transparent'"></span>
                   {{ rotuloCategoria[c] }}
                 </button>
               }
@@ -103,7 +105,9 @@ const PAGINA = 150;
             <!-- Gráfico -->
             @if (grafico(); as g) {
               <div class="px-5 pt-4">
-                <svg [attr.viewBox]="g.viewBox" width="100%" role="img" class="block"
+                <!-- No celular o gráfico rola dentro do quadro (a página não ganha rolagem lateral). -->
+                <div class="overflow-x-auto">
+                <svg [attr.viewBox]="g.viewBox" width="100%" role="img" class="block min-w-[560px]"
                      [attr.aria-label]="'Entradas e saídas por hora hoje: ' + (comparacao()?.entradas ?? 0) + ' entradas e ' + (comparacao()?.saidas ?? 0) + ' saídas'">
                   <line x1="0" [attr.x2]="g.largura" [attr.y1]="g.topo" [attr.y2]="g.topo" stroke="var(--line-100)" />
                   <line x1="0" [attr.x2]="g.largura" [attr.y1]="g.base" [attr.y2]="g.base" stroke="var(--line-100)" />
@@ -115,7 +119,7 @@ const PAGINA = 150;
                       <rect [attr.x]="b.xEntrada" [attr.y]="s.y" [attr.width]="g.larguraBarra" [attr.height]="s.altura" [attr.fill]="cor[s.categoria]" />
                     }
                     @for (s of b.saidas; track s.categoria) {
-                      <rect [attr.x]="b.xSaida" [attr.y]="s.y" [attr.width]="g.larguraBarra" [attr.height]="s.altura" [attr.fill]="cor[s.categoria]" fill-opacity="0.35" />
+                      <rect [attr.x]="b.xSaida" [attr.y]="s.y" [attr.width]="g.larguraBarra" [attr.height]="s.altura" [attr.fill]="cor[s.categoria]" fill-opacity="0.3" [attr.stroke]="cor[s.categoria]" stroke-width="1" />
                     }
                     @if (b.rotulo) {
                       <text [attr.x]="b.meio" [attr.y]="g.base + 16" text-anchor="middle" font-size="11" fill="var(--ink-subtle)">{{ b.h }}h</text>
@@ -127,6 +131,7 @@ const PAGINA = 150;
                   <path [attr.d]="g.linhaMedia" fill="none" stroke="var(--ink-muted)" stroke-width="1.5" stroke-dasharray="2 3" />
                   <path [attr.d]="g.linhaOntem" fill="none" stroke="var(--ink-subtle)" stroke-width="1.5" stroke-dasharray="6 4" />
                 </svg>
+                </div>
                 <div class="flex flex-wrap gap-x-4 gap-y-1 mt-2 ps-cap">
                   <span><span class="inline-block w-3 h-2.5 mr-1 align-middle bg-[var(--ink-muted)]"></span>Entradas</span>
                   <span><span class="inline-block w-3 h-2.5 mr-1 align-middle bg-[var(--ink-muted)] opacity-40"></span>Saídas</span>
