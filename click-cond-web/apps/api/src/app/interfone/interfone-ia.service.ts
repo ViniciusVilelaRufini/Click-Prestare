@@ -10,7 +10,7 @@ import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
 import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
-import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
+import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
@@ -42,7 +42,7 @@ export type RespostaUnidade =
   | { encontrada: false; blocos?: string[] }
   | { encontrada: false; orientacao: string; diga?: string };
 
-export { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME };
+export { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME };
 const HORA_MS = 60 * 60_000;
 const CHAMADA_TTL_MS = 15 * 60_000;
 const MORADORES_LIDOS_MAX = 20000;
@@ -431,9 +431,23 @@ export class InterfoneIaService {
     const moradores = await this.moradoresDasUnidades(c.id_condominio, todos.map((a) => a.id));
     if (!moradores) return neutra;
     const achado = acharUnidadeDoMorador(nome ?? '', moradores, new Set(aptos.map((a) => a.id)));
-    if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) return neutra;
+    if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) {
+      // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
+      // A mesma resposta para "ninguém" e "vários" (R-enum).
+      return (await this.restaConsultaPeloNome(c)) ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO } : neutra;
+    }
     await this.estadoComp.definir(`interfone:ia:pelo_nome:${c.id}`, true, USOS_VALIDADE_MS);
     return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+  }
+
+  /** Sobra ao menos mais uma consulta pelo nome nesta chamada? Estado indisponível: não (pede a unidade). */
+  private async restaConsultaPeloNome(c: ChamadaCarregada): Promise<boolean> {
+    try {
+      const usado = Number((await this.estadoComp.obter<number>(`ia:nome-morador:chamada:${c.id}`))?.valor) || 0;
+      return usado < this.limitesNomeMorador.chamada;
+    } catch {
+      return false;
+    }
   }
 
   /**
