@@ -860,7 +860,9 @@ class InterfoneApi {
   /// Morador liga para o facial do condomínio (`unidade_facial`). 409 traz o
   /// motivo (`facial_offline`, `em_andamento`...).
   static Future<ResultadoEntrada> ligarPortaoComMotivo(int idApartamento, int idFacial) =>
-      _entrada('/interfone/ligar-portao', {'id_apartamento': idApartamento, 'id_facial': idFacial});
+      // R-versao (01/12): a versão do interfone do aparelho — no "Ver portão" quem atende é quem liga (não há
+      // "atender"), e a API só liga a escuta da IA para o app que a mostra.
+      _entrada('/interfone/ligar-portao', {'id_apartamento': idApartamento, 'id_facial': idFacial, 'interfone_versao': kInterfoneVersaoApp});
 
   /// "Receber chamadas do portão". Null quando não deu para ler.
   static Future<bool?> preferencia() async {

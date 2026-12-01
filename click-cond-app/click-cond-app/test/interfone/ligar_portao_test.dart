@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:click/pages/shared/interfone/controles_chamada.dart';
 import 'package:click/pages/shared/interfone/tela_chamada.dart';
 import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/interfone_chamadas.dart';
@@ -54,12 +55,22 @@ void main() {
   late List<String> rotas;
   late _Sessao sessao;
 
+  /// Campos a mais no estado da chamada (escuta e sugestão da IA).
+  late Map<String, dynamic> estadoExtra;
+  late List<Object?> corposCadastro;
+
   setUp(() {
     rotas = [];
     sessao = _Sessao();
+    estadoExtra = {};
+    corposCadastro = [];
     ApiClient.tokenProvider = () => 's';
     ApiClient.client = MockClient((r) async {
       rotas.add('${r.method} ${r.url.path}');
+      if (r.url.path.endsWith('/cadastrar-e-abrir')) {
+        corposCadastro.add(jsonDecode(r.body));
+        return http.Response(jsonEncode({'ok': true, 'aberto': true, 'id_visita': 3, 'pin': null, 'reaproveitada': false, 'rosto': null}), 201);
+      }
       if (r.url.path.endsWith('/abrir')) return http.Response(jsonEncode({'ok': true}), 201);
       return http.Response(
           jsonEncode({
@@ -68,6 +79,7 @@ void main() {
             'estado': 'chamando',
             'unidade': 'Bloco A · Apto 106',
             'portao': 'Facial principal',
+            ...estadoExtra,
           }),
           200);
     });
@@ -129,6 +141,109 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  Future<void> abrirVerPortao(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(MaterialApp(
+      home: TelaChamada(
+        id: 41,
+        jaConectado: DadosEntrada.fromJson(_entrada),
+        tipoInicial: 'unidade_facial',
+        tituloInicial: 'Facial principal',
+        conectar: (DadosEntrada d, RTCVideoRenderer? v) async => sessao,
+        pedirMicrofone: () async => true,
+        criarVideo: () async => null,
+        encerrarTelaNativa: (_) async {},
+        marcarConectada: (_) async {},
+        sincronizarMudo: (_, __) async {},
+        prepararSessao: () async {},
+        esperaAoFechar: const Duration(milliseconds: 10),
+      ),
+    ));
+    await tester.pumpAndSettle();
+  }
+
+  int consultasDoEstado() => rotas.where((r) => r == 'GET /api/interfone/chamadas/41').length;
+
+  Future<void> encerrar(WidgetTester tester) async {
+    await tester.ensureVisible(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Encerrar'));
+    await tester.pumpAndSettle();
+  }
+
+  group('"Ver portão" com a escuta da IA (01/12)', () {
+    const sugestaoErica = {
+      'nome': 'Érica Vilela',
+      'cpf_mascarado': '***.***.**8-52',
+      'tem_cpf': true,
+      'cadastro': null,
+      'motivo': 'visitar a Ana',
+      'tipo': 'visita',
+    };
+
+    testWidgets('em conversa consulta o estado; com a escuta ouvindo aparece o selo "IA ouvindo"', (tester) async {
+      estadoExtra = {'estado': 'atendida', 'escuta': 'ouvindo'};
+      await abrirVerPortao(tester);
+      expect(consultasDoEstado(), 1);
+      expect(find.text('IA ouvindo'), findsOneWidget);
+      // Sem nome ouvido, o deslizar é o de sempre (só abrir).
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      expect(find.byType(BlocoVisitanteOuvido), findsNothing);
+
+      sessao.mudar('em_chamada');
+      await tester.pump();
+      await tester.pump();
+      estadoExtra = {'estado': 'atendida', 'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      await tester.pump();
+      expect(consultasDoEstado(), 2);
+      expect(find.text('IA ouvindo'), findsOneWidget);
+      expect(find.byType(BlocoVisitanteOuvido), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(const Key('visitante-nome'))).controller!.text, 'Érica Vilela');
+      expect(find.text('Deslize para abrir e cadastrar'), findsOneWidget);
+      await encerrar(tester);
+    });
+
+    testWidgets('deslizar com o visitante ouvido cadastra e abre (cadastrar-e-abrir), não o abrir simples', (tester) async {
+      estadoExtra = {'estado': 'atendida', 'escuta': 'ouvindo', 'sugestao': sugestaoErica};
+      await abrirVerPortao(tester);
+      sessao.mudar('em_chamada');
+      await tester.pump();
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('deslizar-polegar')));
+      await tester.pumpAndSettle();
+      await tester.drag(find.byKey(const Key('deslizar-polegar')), const Offset(1000, 0));
+      await tester.pumpAndSettle();
+      expect(rotas, contains('POST /api/interfone/app/chamadas/41/cadastrar-e-abrir'));
+      expect(rotas.where((r) => r == 'POST /api/interfone/chamadas/41/abrir'), isEmpty);
+      expect(corposCadastro.single, containsPair('nome', 'Érica Vilela'));
+      expect(find.textContaining('Portão aberto · Érica Vilela cadastrado(a)'), findsOneWidget);
+      await encerrar(tester);
+    });
+
+    testWidgets('fora do escopo da IA (sem escuta): sem selo e a consulta para sozinha', (tester) async {
+      estadoExtra = {'estado': 'atendida'};
+      await abrirVerPortao(tester);
+      expect(find.byType(SeloEscuta), findsNothing);
+      sessao.mudar('em_chamada');
+      await tester.pump();
+      await tester.pump();
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(seconds: 3));
+        await tester.pump();
+      }
+      final depois = consultasDoEstado();
+      await tester.pump(const Duration(seconds: 9));
+      await tester.pump();
+      expect(consultasDoEstado(), depois);
+      expect(find.text('Deslize para abrir'), findsOneWidget);
+      await encerrar(tester);
+    });
+  });
+
   test('facial_offline vira texto legível', () {
     expect(mensagemDaRecusa('facial_offline'), 'O portão está desconectado agora.');
   });
@@ -163,7 +278,8 @@ void main() {
       resposta.complete(http.Response(jsonEncode(_entrada), 201));
       await tester.runAsync(() => ligarParaPortao(ctx, 7,
           idFacial: 5, nomeFacial: 'Facial principal', unidade: 'Bloco A · Apto 106', pedirMicrofone: () async => true));
-      expect(corpos.single, {'id_apartamento': 7, 'id_facial': 5});
+      // R-versao (01/12): a versão do interfone do aparelho vai junto (a escuta do "Ver portão" liga a partir da 4).
+      expect(corpos.single, {'id_apartamento': 7, 'id_facial': 5, 'interfone_versao': kInterfoneVersaoApp});
       final p = ChamadaNaTela.atual.value!;
       expect(p.id, 41);
       expect(p.tipo, 'unidade_facial');

@@ -277,11 +277,18 @@ class TelaChamadaState extends State<TelaChamada> {
   bool get _ligandoParaPortaria => _tipo == 'unidade_portaria';
 
   /// O morador ligou para o facial do condomínio ("Ver portão"): vídeo do
-  /// facial e abrir portão, sem a escuta da IA nem cadastro.
+  /// facial e abrir portão; desde 01/12 também a escuta da IA e o cadastro
+  /// rápido do visitante (a API só liga a escuta para quem ligou, no
+  /// condomínio da portaria virtual).
   bool get _ligandoParaPortao => _tipo == 'unidade_facial';
 
   /// Chamada com o vídeo do facial (tocou do portão ou o morador ligou).
   bool get _comVideoDoFacial => _ehDoFacial || _ligandoParaPortao;
+
+  /// Chamada em que a IA pode ouvir quem está no portão (selo, consulta do
+  /// estado e cadastro do visitante ouvido): o facial que tocou na unidade ou
+  /// o "Ver portão".
+  bool get _comEscuta => _ehDoFacial || _ligandoParaPortao;
 
   /// Chamada só de voz (portaria <-> unidade): sem vídeo do facial, o layout
   /// põe o bloco do destino no meio e os botões na base da tela.
@@ -392,7 +399,7 @@ class TelaChamadaState extends State<TelaChamada> {
   void _iniciarConsulta() {
     _consultaEstado?.cancel();
     _consultaEstado = Timer.periodic(widget.intervaloEstado, (_) {
-      if (!mounted || _saindo || (_tipo.isNotEmpty && !_ehDoFacial)) {
+      if (!mounted || _saindo || (_tipo.isNotEmpty && !_comEscuta)) {
         _pararConsulta();
         return;
       }
@@ -424,7 +431,7 @@ class TelaChamadaState extends State<TelaChamada> {
       unawaited(widget.marcarConectada(_uuid).catchError((Object _) {}));
       setState(() => _fase = fase);
       // Tipo ainda desconhecido (estado não chegou): consulta e decide depois.
-      if (_ehDoFacial || _tipo.isEmpty) _iniciarConsulta();
+      if (_comEscuta || _tipo.isEmpty) _iniciarConsulta();
       // Chamada com vídeo: o morador olha a tela, então o som sai no
       // alto-falante (ele pode desligar).
       if (_comVideoDoFacial && !_altoFalante) _alternarAltoFalante();
@@ -534,7 +541,7 @@ class TelaChamadaState extends State<TelaChamada> {
   /// entrega), e ainda não foi usado nem recusado nesta chamada.
   bool get _sugestaoAtiva {
     final s = _estado?.sugestao;
-    if (!_ehDoFacial || _cadastrado || _cadastroIndisponivel || _soAbrir || s == null) return false;
+    if (!_comEscuta || _cadastrado || _cadastroIndisponivel || _soAbrir || s == null) return false;
     return s.ehEntrega || s.nomeSugerido != null;
   }
 
@@ -832,7 +839,7 @@ class TelaChamadaState extends State<TelaChamada> {
     final emChamada = _fase == 'em_chamada';
     final encerrada = _fase == 'encerrada';
     final visitante = textoDoVisitante(_visitanteNome, _visitanteMotivo);
-    final escuta = _ehDoFacial ? _estado?.escuta : null;
+    final escuta = _comEscuta ? _estado?.escuta : null;
     final sugestao = _sugestaoAtiva ? _estado?.sugestao : null;
     final entrega = sugestao != null && _modoEntrega;
     final nomeDoCadastro = sugestao == null || entrega ? null : nomeDoCadastroAchado(sugestao);

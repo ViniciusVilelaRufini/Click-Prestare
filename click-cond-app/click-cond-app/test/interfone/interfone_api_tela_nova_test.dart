@@ -178,7 +178,8 @@ void main() {
       responder((_) => http.Response(jsonEncode(_entrada), 200, headers: _json));
       final r = await InterfoneApi.ligarPortaoComMotivo(7, 5);
       expect(pedidos.single.url.path, endsWith('/interfone/ligar-portao'));
-      expect(jsonDecode(pedidos.single.body), {'id_apartamento': 7, 'id_facial': 5});
+      // R-versao (01/12): com a versão do interfone do aparelho (a escuta do "Ver portão" liga a partir da 4).
+      expect(jsonDecode(pedidos.single.body), {'id_apartamento': 7, 'id_facial': 5, 'interfone_versao': kInterfoneVersaoApp});
       expect(r.dados!.id, 77);
     });
 
