@@ -44,6 +44,7 @@ const RELACOES: Record<string, Record<string, Rel>> = {
 const UNICOS: Record<string, readonly string[]> = {
   deliveryPedidosPortao: ['token_hash'],
   deliveryAtendimentos: ['id_chamada_interfone'],
+  encomendas: ['id_chamada_interfone'],
 };
 
 const PADROES: Record<string, (agora: Date) => Row> = {
@@ -323,6 +324,7 @@ export function criarBancoFalso(inicial: Record<string, Row[]> = {}, relogio: ()
     'facial_Devices',
     'condominios',
     'interfone_Chamadas',
+    'encomendas',
   ]) {
     prisma[modelo] = delegado(modelo);
   }

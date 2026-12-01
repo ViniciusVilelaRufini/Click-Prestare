@@ -26,6 +26,8 @@ import { ChatIaService } from '../chat-ia/chat-ia.service';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { DeliveryModule } from '../delivery/delivery.module';
 import { DeliveryService } from '../delivery/delivery.service';
+import { EncomendasModule } from '../encomendas/encomendas.module';
+import { EncomendasService } from '../encomendas/encomendas.service';
 @Global()
 @Module({ providers: [
   { provide: PrismaService, useValue: {} }, { provide: NotificationsService, useValue: {} }, { provide: AuditoriaService, useValue: { registrar: async () => 1 } },
@@ -45,6 +47,8 @@ class FakeChatIa {}
 // O DeliveryModule de verdade traz o card ao vivo, o tenant e o portão: aqui só o serviço.
 @Module({ providers: [{ provide: DeliveryService, useValue: { registrarEntregaDoInterfone: async () => null } }], exports: [DeliveryService] })
 class FakeDelivery {}
+@Module({ providers: [{ provide: EncomendasService, useValue: { registrarEntregaDoInterfone: async () => null } }], exports: [EncomendasService] })
+class FakeEncomendas {}
 it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)', async () => {
   const m = await Test.createTestingModule({ imports: [G, InterfoneModule] })
     .overrideModule(FacialModule)
@@ -55,11 +59,15 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
     .useModule(FakeChatIa)
     .overrideModule(DeliveryModule)
     .useModule(FakeDelivery)
+    .overrideModule(EncomendasModule)
+    .useModule(FakeEncomendas)
     .compile();
   const s: any = m.get(InterfoneAcoesService);
   expect(s.facial).toEqual({ x: 1 });
   // Bancada 01/12: a entrega liberada vai para o Delivery.
   expect(s.delivery).toBe(m.get(DeliveryService));
+  // Dono 01/12: o pacote vai para Encomendas.
+  expect(s.encomendas).toBe(m.get(EncomendasService));
   expect(s.auditoria).toBeDefined();
   // A foto do visitante vem ligada no núcleo.
   expect(m.get(InterfoneService).foto).toBeInstanceOf(InterfoneFotoService);

@@ -15,6 +15,8 @@ import { COTA_ETIQUETA_CONDOMINIO_DIA, consumirCotaDiaria, limiteCota } from '..
 
 import { rotuloBloco } from '../common/rotulo-bloco.util';
 import { saudacao } from '../common/saudacao.util';
+import { empresaDeEntregaNoTexto, type EntregaDoInterfone } from '../common/entrega-interfone';
+import { compatibilidadeComPacote } from '../delivery/entrega-interfone';
 export interface CreateEncomendaDto {
   descricao: string;
   destinatario_apto: string;
@@ -79,6 +81,8 @@ const SELECT_ENCOMENDA_LEVE = {
   notificado_em: true,
   codigo_rastreio: true,
   codigo_validacao: true,
+  id_chamada_interfone: true,
+  observacao: true,
   id_condominio: true,
   recebido_por_user: true,
   entregue_por_user: true,
@@ -98,6 +102,8 @@ const JANELA_LOTE_RETIRADA_MS = 15 * 60_000;
 const RASTREIO_IDADE_MAXIMA_MS = 30 * 24 * 60 * 60 * 1000;
 /** Rastreio: teto de consultas por passada (5 s de timeout cada). */
 const RASTREIO_LOTE = 200;
+/** Pacote do interfone: a encomenda esperada ("a chegar") da unidade só casa se registrada há até isto. */
+const ESPERADA_INTERFONE_MS = 30 * 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class EncomendasService implements OnModuleInit {
@@ -113,6 +119,200 @@ export class EncomendasService implements OnModuleInit {
   }
 
   private readonly estado: EstadoCompartilhado;
+  /** Público para os testes; em produção é Date.now (pacote liberado pelo interfone). */
+  agora: () => number = () => Date.now();
+
+  // ─────────────────────────── pacote liberado pelo interfone
+
+  /**
+   * Decisão do dono (01/12): pacote (Mercado Livre, Amazon, Correios... e empresa desconhecida) liberado
+   * numa chamada do interfone — pedido autorizado pelo morador (portaria virtual/central), o morador na
+   * chamada ou o porteiro no cadastro rápido — com o portão já aberto. Vira (ou completa) uma encomenda:
+   * - a esperada ("a chegar", status Esperando) da unidade, compatível e recente, se houver; senão nova;
+   * - portão aberto para o entregador subir → já entregue na unidade (Retirada, retirado por quem
+   *   autorizou, sem push: ninguém precisa buscar nada); "Deixe na portaria" → Aguardando, com o aviso
+   *   padrão do módulo;
+   * - `observacao` diz onde ficou, o portão, quem autorizou e o entregador; a foto é a da chamada (lista).
+   * Idempotente pela chamada (índice único). Nunca lança: falha → null (o portão já abriu).
+   */
+  async registrarEntregaDoInterfone(d: EntregaDoInterfone): Promise<{ id: number; criada: boolean } | null> {
+    const idChamada = Number(d?.idChamada);
+    const idCondominio = Number(d?.idCondominio);
+    const idApartamento = Number(d?.idApartamento);
+    if (!(idChamada > 0) || !(idCondominio > 0) || !(idApartamento > 0)) return null;
+    try {
+      return await this.registrarEntregaDoInterfoneOuLanca({ ...d, idChamada, idCondominio, idApartamento });
+    } catch (e: any) {
+      console.warn(`Encomendas: pacote da chamada ${idChamada} do interfone não registrado: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  private async registrarEntregaDoInterfoneOuLanca(d: EntregaDoInterfone): Promise<{ id: number; criada: boolean } | null> {
+    const db = this.prisma.encomendas as any;
+    const jaRegistrada = async () => {
+      const e = await db.findFirst({ where: { id_chamada_interfone: d.idChamada }, select: { id: true } });
+      return e ? { id: Number(e.id), criada: false } : null;
+    };
+    const unico = (e: any) => e?.code === 'P2002';
+    const existente = await jaRegistrada();
+    if (existente) return existente;
+
+    const apto = await this.prisma.apartamentos.findFirst({
+      where: { id: d.idApartamento, id_condominio: d.idCondominio },
+      select: { apto: true, bloco: true },
+    });
+    if (!apto?.apto) return null;
+    const portao = await this.portaoDaChamada(d.idChamada);
+    const nomeEntregador = (d.nomeEntregador ?? '').trim().slice(0, 120) || null;
+    const empresa =
+      (d.empresa ?? '').trim().slice(0, 120) || empresaDeEntregaNoTexto(nomeEntregador) || empresaDeEntregaNoTexto(d.motivo) || null;
+    const naPortaria = d.instrucao === 'portaria';
+    const porMorador = d.liberadoPor.tipo === 'morador';
+    const quemNome = (d.liberadoPor.nome || '').trim() || (porMorador ? 'Morador' : 'Portaria');
+    const observacao = [
+      `${naPortaria ? 'Deixada na portaria' : 'Entregue na unidade'} — liberado pelo interfone${portao ? `: ${portao}` : ''}.`,
+      `Autorizado por ${quemNome} (${porMorador ? 'morador' : 'portaria'}).`,
+      nomeEntregador ? `Entregador: ${nomeEntregador}.` : '',
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .slice(0, 255);
+    const agora = new Date(this.agora());
+    const bloco = blocoGravavel(apto.bloco);
+    const desfecho = naPortaria
+      ? { status: 'Aguardando', notificado: 0, notificado_em: null }
+      : {
+          status: 'Retirada',
+          retirado_em: agora,
+          // Quem recebeu na unidade: o morador que autorizou; pela portaria, não se sabe quem.
+          retirado_por: porMorador ? quemNome.slice(0, 255) : 'Morador da unidade',
+          entregue_por_user: d.liberadoPor.tipo === 'morador' ? d.liberadoPor.idUser : null,
+        };
+
+    let resultado: { id: number; criada: boolean } | null = null;
+    // Corrida com a baixa/recebimento da mesma esperada: relê e tenta de novo.
+    for (let tentativa = 0; tentativa < 3 && !resultado; tentativa++) {
+      const esperadas = (await db.findMany({
+        where: {
+          id_condominio: d.idCondominio,
+          status: 'Esperando',
+          id_chamada_interfone: null,
+          destinatario_apto: apto.apto,
+          OR: [{ destinatario_bloco: bloco }, { destinatario_bloco: '' }, { destinatario_bloco: null }],
+          created_at: { gte: new Date(agora.getTime() - ESPERADA_INTERFONE_MS) },
+        },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        take: 20,
+      })) as any[];
+      const escolhida = esperadas
+        .map((e) => ({ e, nota: compatibilidadeComPacote(e.recebido_de, empresa) }))
+        .filter((x) => x.nota > 0)
+        .sort((x, y) => y.nota - x.nota)[0]?.e;
+      if (!escolhida) break;
+      try {
+        const r = await db.updateMany({
+          where: { id: escolhida.id, status: 'Esperando', id_chamada_interfone: null },
+          data: {
+            ...desfecho,
+            id_chamada_interfone: d.idChamada,
+            observacao,
+            recebido_em: agora,
+            destinatario_bloco: bloco,
+            ...(!escolhida.recebido_de && (empresa || nomeEntregador) ? { recebido_de: empresa ?? nomeEntregador } : {}),
+          },
+        });
+        if (r.count === 1) resultado = { id: Number(escolhida.id), criada: false };
+      } catch (e: any) {
+        if (unico(e)) return jaRegistrada();
+        throw e;
+      }
+    }
+    if (!resultado) {
+      try {
+        const criada = await db.create({
+          data: {
+            descricao: `Entrega pelo interfone${empresa ? ` — ${empresa}` : ''}`,
+            destinatario_apto: apto.apto,
+            destinatario_bloco: bloco,
+            recebido_de: empresa ?? nomeEntregador,
+            recebido_em: agora,
+            id_condominio: d.idCondominio,
+            recebido_por_user: null,
+            id_chamada_interfone: d.idChamada,
+            observacao,
+            notificado: 0,
+            ...desfecho,
+          },
+        });
+        resultado = { id: Number(criada.id), criada: true };
+      } catch (e: any) {
+        if (unico(e)) return jaRegistrada();
+        throw e;
+      }
+    }
+
+    const encomenda = await this.prisma.encomendas.findUnique({ where: { id: resultado.id } });
+    if (encomenda) {
+      // Na portaria: o aviso de sempre ("chegou na portaria"). Na unidade: nada (o morador já recebeu).
+      if (naPortaria) {
+        const avisados = await this.avisarUnidade(
+          encomenda,
+          'Nova Encomenda!',
+          `Uma encomenda (${encomenda.descricao}) chegou para o seu apartamento.`,
+          (nome) => `${saudacao(nome)} Uma nova encomenda (${encomenda.descricao}) chegou na portaria para o seu apartamento. Retire quando puder!`,
+          'notificar moradores (interfone)',
+        );
+        await this.marcarNotificada(encomenda, avisados);
+      }
+      const ctx = await this.carregarContextoEncomenda(encomenda.id).catch(() => null);
+      await Promise.resolve(
+        this.auditoria.registrar({
+          id_condominio: encomenda.id_condominio,
+          usuario_nome: quemNome,
+          acao: 'CREATE',
+          modulo: 'encomendas',
+          entidade_id: encomenda.id,
+          descricao: `Encomenda ${naPortaria ? 'deixada na portaria' : 'entregue na unidade'} pelo interfone (${ctx?.destinatario.label ?? 'apto'}): "${encomenda.descricao}"`,
+          detalhes: { ...(ctx ?? {}), observacao, id_chamada_interfone: d.idChamada, canal: d.canal },
+        }),
+      ).catch((e: any) => console.warn(`Encomendas: auditoria do pacote da chamada ${d.idChamada}: ${e?.message ?? e}`));
+    }
+    return resultado;
+  }
+
+  /** Nome do facial da chamada (o portão); null se não achar. Nunca lança. */
+  private async portaoDaChamada(idChamada: number): Promise<string | null> {
+    try {
+      const c = await (this.prisma as any).interfone_Chamadas.findUnique({
+        where: { id: idChamada },
+        select: { facial: { select: { nome: true } } },
+      });
+      return c?.facial?.nome ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Foto e portão das chamadas do interfone das encomendas (uma consulta). A foto é a da chamada: some
+   * com a retenção dela. Falha na consulta: a lista sai sem a foto.
+   */
+  private async chamadasDasEncomendas(linhas: any[]): Promise<Map<number, { foto: string | null; portao: string | null }>> {
+    const ids = [...new Set(linhas.map((e) => Number(e.id_chamada_interfone)).filter((id) => id > 0))];
+    const mapa = new Map<number, { foto: string | null; portao: string | null }>();
+    if (!ids.length) return mapa;
+    try {
+      const chamadas = (await (this.prisma as any).interfone_Chamadas.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, foto: true, facial: { select: { nome: true } } },
+      })) as any[];
+      for (const c of chamadas) mapa.set(Number(c.id), { foto: c.foto ?? null, portao: c.facial?.nome ?? null });
+    } catch (e: any) {
+      console.warn(`Encomendas: fotos das chamadas do interfone não lidas: ${e?.message ?? e}`);
+    }
+    return mapa;
+  }
 
   /**
    * Lê a foto da etiqueta com IA e tenta casar o destinatário com os moradores
@@ -334,7 +534,13 @@ export class EncomendasService implements OnModuleInit {
         })
       : [];
     const ids = new Set(comComprovante.map((e) => e.id));
-    return lista.map((e) => ({ ...e, tem_comprovante: ids.has(e.id) }));
+    const chamadas = await this.chamadasDasEncomendas(lista);
+    return lista.map((e) => ({
+      ...e,
+      tem_comprovante: ids.has(e.id),
+      // Pacote liberado pelo interfone: a foto da chamada (`foto` é assinada pelo interceptor) e o portão.
+      entrada_interfone: e.id_chamada_interfone ? (chamadas.get(Number(e.id_chamada_interfone)) ?? { foto: null, portao: null }) : null,
+    }));
   }
 
   async findOne(id: number, operador?: JwtPayload) {

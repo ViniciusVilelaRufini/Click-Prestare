@@ -92,7 +92,7 @@ describe('delivery — entrega liberada pelo interfone', () => {
   });
 
   it('aviso AGENDADA da unidade (morador avisou no app): é ele que vira AUTORIZADA, sem atendimento novo', async () => {
-    const k = montarPortao({ atendimentos: [aviso(1, { estabelecimento: null, modo_entrega: 'PORTARIA' })] });
+    const k = montarPortao({ atendimentos: [aviso(1, { estabelecimento: null })] });
     const r = await k.delivery.registrarEntregaDoInterfone(pelaIa());
     expect(r).toEqual({ id: 1, criado: false });
     expect(k.tabela('deliveryAtendimentos')).toHaveLength(1);
@@ -103,7 +103,6 @@ describe('delivery — entrega liberada pelo interfone', () => {
       id_chamada_interfone: 500,
       nome_entregador: 'João Garcia',
       estabelecimento: 'iFood',
-      // O portão abriu para o entregador: ele sobe (não fica "na portaria").
       modo_entrega: 'UNIDADE',
     });
     expect(k.tabela('deliveryEventos').map((e: any) => [e.status_anterior, e.status_novo])).toEqual([
@@ -111,6 +110,33 @@ describe('delivery — entrega liberada pelo interfone', () => {
       ['CHEGOU', 'AGUARDANDO_AUTORIZACAO'],
       ['AGUARDANDO_AUTORIZACAO', 'AUTORIZADA'],
     ]);
+  });
+
+  it('dono 01/12: aviso "deixe na portaria" + interfone libera → a instrução continua "na portaria"', async () => {
+    const k = montarPortao({ atendimentos: [aviso(1, { modo_entrega: 'PORTARIA' })] });
+    await k.delivery.registrarEntregaDoInterfone(pelaIa());
+    const [a] = k.tabela('deliveryAtendimentos');
+    expect(a).toMatchObject({ status: 'AUTORIZADA', modo_entrega: 'PORTARIA', nome_entregador: 'João Garcia', id_chamada_interfone: 500 });
+    expect(k.tabela('deliveryEventos').at(-1).mensagem).toBe(
+      'Entrega liberada pela portaria virtual: o morador autorizou no app. Instrução: deixar na portaria.',
+    );
+    // Na portaria espera a retirada: a conclusão automática dos 30 min não vale para ela.
+    k.avancar(31 * MIN);
+    expect(await k.delivery.concluirEntregasDoInterfone()).toBe(0);
+    expect(k.tabela('deliveryAtendimentos')[0].status).toBe('AUTORIZADA');
+  });
+
+  it('sem aviso: o "Deixe na portaria" do morador nesta entrega vale; sem instrução nenhuma, o padrão (sobe)', async () => {
+    const k = montarPortao();
+    await k.delivery.registrarEntregaDoInterfone(pelaIa({ instrucao: 'portaria' }));
+    await k.delivery.registrarEntregaDoInterfone(pelaIa({ idChamada: 501 }));
+    expect(k.tabela('deliveryAtendimentos').map((a: any) => a.modo_entrega)).toEqual(['PORTARIA', 'UNIDADE']);
+  });
+
+  it('aviso "na unidade" e o morador responde "Deixe na portaria" nesta entrega: vale a resposta, a mais nova', async () => {
+    const k = montarPortao({ atendimentos: [aviso(1)] });
+    await k.delivery.registrarEntregaDoInterfone(pelaIa({ instrucao: 'portaria' }));
+    expect(k.tabela('deliveryAtendimentos')[0].modo_entrega).toBe('PORTARIA');
   });
 
   it('aviso com estabelecimento do morador (restaurante) é compatível; o estabelecimento dele fica', async () => {

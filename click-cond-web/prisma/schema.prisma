@@ -1201,6 +1201,11 @@ model Encomendas {
   notificado_em       DateTime?   @db.DateTime(0)
   codigo_rastreio     String?     @db.VarChar(255)
   codigo_validacao    String?     @db.VarChar(50)
+  /// Interfone_Chamadas.id da chamada em que o pacote foi liberado (portaria virtual, morador na chamada
+  /// ou porteiro no cadastro rápido). Único: a mesma chamada nunca vira duas encomendas. Sem FK.
+  id_chamada_interfone Int?       @unique(map: "un_enc_chamada_interfone")
+  /// Observação do registro ("Entregue na unidade — liberado pelo interfone: Portão social. Autorizado por …").
+  observacao          String?     @db.VarChar(255)
   id_condominio       Int
   recebido_por_user   Int?
   entregue_por_user   Int?

@@ -28,7 +28,9 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
 import { InterfoneEscutaService, type EstadoEscuta } from './interfone-escuta.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
-import { DeliveryService, type EntregaDoInterfone } from '../delivery/delivery.service';
+import { DeliveryService } from '../delivery/delivery.service';
+import { EncomendasService } from '../encomendas/encomendas.service';
+import { categoriaDaEntrega, type EntregaDoInterfone } from '../common/entrega-interfone';
 import { iaAtende } from './ia-portao';
 import { porteiroPodeVer } from './porteiros-facial';
 import { nomeProprio, nomesBatem } from './nome-falado';
@@ -475,19 +477,28 @@ export class InterfoneAcoesService {
     @Optional() private readonly versoes?: InterfoneVersaoAtendeuService,
     /** Bancada 01/12: a entrega liberada na chamada aparece na tela Delivery. */
     @Optional() private readonly delivery?: DeliveryService,
+    /** Dono 01/12: o pacote (Mercado Livre, Correios... e empresa desconhecida) vai para Encomendas. */
+    @Optional() private readonly encomendas?: EncomendasService,
   ) {}
 
   /**
-   * Bancada 01/12 (Boa Vista): entrega (iFood...) liberada na chamada — pedido autorizado pelo morador
-   * (portaria virtual/central), o morador na chamada ou o porteiro no cadastro rápido — vira (ou
-   * atualiza) um atendimento do Delivery (DeliveryService.registrarEntregaDoInterfone: idempotente pela
-   * chamada, nunca Encomendas). Só depois do portão aberto, em segundo plano: não atrasa nem desfaz a
-   * abertura.
+   * Entrega liberada na chamada — pedido autorizado pelo morador (portaria virtual/central), o morador
+   * na chamada ou o porteiro no cadastro rápido. Decisão do dono (01/12): comida (iFood, Rappi... ou
+   * "lanche"/"pizza" sem app) vai para a tela Delivery (DeliveryService.registrarEntregaDoInterfone);
+   * todo o resto — Mercado Livre, Amazon, Correios, transportadoras e empresa desconhecida — vai para
+   * Encomendas (EncomendasService.registrarEntregaDoInterfone). Os dois são idempotentes pela chamada.
+   * Só depois do portão aberto, em segundo plano: não atrasa nem desfaz a abertura.
    */
-  registrarEntregaNoDelivery(d: EntregaDoInterfone): void {
-    const delivery = this.delivery;
-    if (!delivery) return;
-    this.nucleo.emSegundoPlano(`entrega da chamada ${d.idChamada} no Delivery`, () => delivery.registrarEntregaDoInterfone(d));
+  registrarEntregaLiberada(d: EntregaDoInterfone): void {
+    if (categoriaDaEntrega(d) === 'comida') {
+      const delivery = this.delivery;
+      if (!delivery) return;
+      this.nucleo.emSegundoPlano(`entrega da chamada ${d.idChamada} no Delivery`, () => delivery.registrarEntregaDoInterfone(d));
+      return;
+    }
+    const encomendas = this.encomendas;
+    if (!encomendas) return;
+    this.nucleo.emSegundoPlano(`pacote da chamada ${d.idChamada} nas Encomendas`, () => encomendas.registrarEntregaDoInterfone(d));
   }
 
   // ─────────────────────────────────────────── atender / recusar / abrir
@@ -731,8 +742,8 @@ export class InterfoneAcoesService {
         unidade,
       );
       if (ab.ok) {
-        // A empresa sai do nome digitado ("João iFood") no Delivery.
-        this.registrarEntregaNoDelivery({
+        // A empresa sai do nome digitado ("João iFood"); sem ela, Encomendas.
+        this.registrarEntregaLiberada({
           idChamada: c.id,
           idCondominio: c.id_condominio,
           idApartamento,
@@ -926,12 +937,13 @@ export class InterfoneAcoesService {
     });
     this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
     if (ab.ok && c.id_apartamento) {
-      this.registrarEntregaNoDelivery({
+      this.registrarEntregaLiberada({
         idChamada: c.id,
         idCondominio: c.id_condominio,
         idApartamento: c.id_apartamento,
         empresa,
         nomeEntregador,
+        motivo,
         canal: 'chamada_morador',
         liberadoPor: { tipo: 'morador', idUser: quem.uid, nome: quem.nome || c.atendida_por_nome || 'Morador' },
       });

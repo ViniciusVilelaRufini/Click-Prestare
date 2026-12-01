@@ -17,9 +17,9 @@ import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { parseLocalTimeToUTCNullable } from '../visitantes/visitantes.service';
-import { empresaDeEntregaNoTexto } from '../interfone/fala-escutada';
+import { empresaDeEntregaNoTexto, type EntregaDoInterfone } from '../common/entrega-interfone';
 import { textoSimples } from '../interfone/unidade-falada';
-import { AUTOR_DO_CANAL, CanalEntregaInterfone, MSG_LIBERADA, compatibilidadeComAviso } from './entrega-interfone';
+import { AUTOR_DO_CANAL, MSG_LIBERADA, MSG_NA_PORTARIA, compatibilidadeComAviso } from './entrega-interfone';
 import {
   AtualizarEntregadorDto,
   AtualizarStatusDeliveryDto,
@@ -128,21 +128,8 @@ export const CONCLUI_ENTREGA_INTERFONE_MS = 30 * 60_000;
 export const MSG_CONCLUIDA_APOS_ENTRADA = 'Concluído automaticamente após a entrada';
 const ORIGEM_INTERFONE = 'interfone';
 
-/**
- * Entrega liberada numa chamada do interfone (portaria virtual, central, morador na chamada ou
- * porteiro no cadastro rápido), já com o portão aberto. Ver registrarEntregaDoInterfone.
- */
-export interface EntregaDoInterfone {
-  /** Interfone_Chamadas.id: a mesma chamada nunca vira dois atendimentos. */
-  idChamada: number;
-  idCondominio: number;
-  idApartamento: number;
-  /** Aplicativo/empresa dita (iFood...); sem ela, a citada no nome do entregador. */
-  empresa: string | null;
-  nomeEntregador: string | null;
-  canal: CanalEntregaInterfone;
-  liberadoPor: { tipo: 'morador'; idUser: number; nome: string } | { tipo: 'portaria'; nome: string };
-}
+/** Entrada de registrarEntregaDoInterfone (o tipo mora em common/entrega-interfone.ts). */
+export type { EntregaDoInterfone };
 
 const MSG_JA_TEM_PEDIDO = 'Este atendimento já tem um pedido de portão.';
 const MSG_ENTREGADOR_SAIU = 'O entregador não está mais no portão.';
@@ -877,14 +864,16 @@ export class DeliveryService {
               id_chamada_interfone: d.idChamada,
               chegou_em: escolhido.chegou_em ?? agora,
               autorizado_em: agora,
-              // O portão abriu para o entregador: ele sobe (o "deixe na portaria" não vale mais).
-              modo_entrega: 'UNIDADE',
+              // A instrução do aviso ("deixe na portaria") fica: abrir o portão não a reescreve (dono, 01/12).
+              // Só a resposta do morador a ESTA entrega pedindo a portaria muda para lá.
+              ...(d.instrucao === 'portaria' ? { modo_entrega: 'PORTARIA' } : {}),
               ...(!escolhido.nome_entregador && nome ? { nome_entregador: nome } : {}),
               ...(!escolhido.estabelecimento && empresa ? { estabelecimento: empresa } : {}),
             },
           });
           if (r.count !== 1) return false;
-          await this.gravarEventosDaEntregaInterfone(tx, escolhido.id, atual, d, nome, empresa);
+          const naPortaria = d.instrucao === 'portaria' || escolhido.modo_entrega === 'PORTARIA';
+          await this.gravarEventosDaEntregaInterfone(tx, escolhido.id, atual, d, nome, empresa, naPortaria);
           return true;
         });
       } catch (e: any) {
@@ -912,14 +901,15 @@ export class DeliveryService {
             origem: ORIGEM_INTERFONE,
             estabelecimento: empresa,
             nome_entregador: nome,
-            modo_entrega: 'UNIDADE',
+            // Sem aviso antes: a instrução de quem liberou, senão o entregador sobe.
+            modo_entrega: d.instrucao === 'portaria' ? 'PORTARIA' : 'UNIDADE',
             status: 'AUTORIZADA',
             chegou_em: agora,
             autorizado_em: agora,
             id_chamada_interfone: d.idChamada,
           },
         });
-        await this.gravarEventosDaEntregaInterfone(tx, a.id, null, d, nome, empresa);
+        await this.gravarEventosDaEntregaInterfone(tx, a.id, null, d, nome, empresa, d.instrucao === 'portaria');
         return a;
       });
       return { id: Number(criado.id), criado: true };
@@ -940,6 +930,8 @@ export class DeliveryService {
     d: EntregaDoInterfone,
     nome: string | null,
     empresa: string | null,
+    /** Fica na portaria (instrução do aviso ou da resposta): a mensagem diz. */
+    naPortaria = false,
   ): Promise<void> {
     const porMorador = d.liberadoPor.tipo === 'morador';
     const quemPede = d.canal === 'chamada_portaria' ? d.liberadoPor.nome : AUTOR_DO_CANAL[d.canal];
@@ -958,7 +950,12 @@ export class DeliveryService {
       eventos.push({ status_anterior: 'CHEGOU', status_novo: 'AGUARDANDO_AUTORIZACAO', id_usuario_autor: null, autor_nome: quemPede, mensagem: null });
       status = 'AGUARDANDO_AUTORIZACAO';
     }
-    eventos.push({ status_anterior: status, status_novo: 'AUTORIZADA', ...quemLibera, mensagem: MSG_LIBERADA[d.canal] });
+    eventos.push({
+      status_anterior: status,
+      status_novo: 'AUTORIZADA',
+      ...quemLibera,
+      mensagem: naPortaria ? `${MSG_LIBERADA[d.canal]} ${MSG_NA_PORTARIA}` : MSG_LIBERADA[d.canal],
+    });
     for (const e of eventos) await tx.deliveryEventos.create({ data: { id_atendimento: idAtendimento, ...e } });
   }
 
@@ -970,7 +967,8 @@ export class DeliveryService {
   async concluirEntregasDoInterfone(): Promise<number> {
     const corte = new Date(this.agora() - CONCLUI_ENTREGA_INTERFONE_MS);
     const lista = (await (this.prisma as any).deliveryAtendimentos.findMany({
-      where: { status: 'AUTORIZADA', id_chamada_interfone: { not: null }, autorizado_em: { lte: corte } },
+      // Deixada na portaria espera a retirada (a rotina das 24 h encerra a que ninguém retirou).
+      where: { status: 'AUTORIZADA', id_chamada_interfone: { not: null }, modo_entrega: { not: 'PORTARIA' }, autorizado_em: { lte: corte } },
       select: { id: true },
       orderBy: { id: 'asc' },
       take: LOTE_SEM_CHEGADA,

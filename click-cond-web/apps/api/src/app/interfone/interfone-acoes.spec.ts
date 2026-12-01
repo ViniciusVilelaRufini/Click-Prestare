@@ -1196,6 +1196,7 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     const fotos = { fotoDoRosto: jest.fn(async (): Promise<any> => ({ ok: true })) };
     // Bancada 01/12: a entrega liberada vai para o Delivery (DeliveryService tem spec própria).
     const delivery = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criado: true })) };
+    const encomendas = { registrarEntregaDoInterfone: jest.fn(async () => ({ id: 1, criada: true })) };
     const acoes = new InterfoneAcoesService(
       m.prisma,
       m.nucleo,
@@ -1209,9 +1210,10 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       undefined,
       undefined,
       delivery as any,
+      encomendas as any,
     );
     acoes.agora = () => AGORA;
-    return { ...m, acoes, cadastro, fotos, delivery };
+    return { ...m, acoes, cadastro, fotos, delivery, encomendas };
   }
 
   /** facial_unidade que foi para a portaria e o porteiro (uid 3) atendeu. */
@@ -1504,6 +1506,17 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
       canal: 'chamada_portaria',
       liberadoPor: { tipo: 'portaria', nome: 'Carlos' },
     });
+  });
+
+  it('dono 01/12: o porteiro libera "Rodrigo Correios" → Encomendas, não Delivery', async () => {
+    const m = montarCadastro();
+    const id = await atendidaPeloPorteiro(m);
+    await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'Rodrigo Correios', tipo: 'entrega' });
+    await m.nucleo.ociosos();
+    expect(m.delivery.registrarEntregaDoInterfone).not.toHaveBeenCalled();
+    expect(m.encomendas.registrarEntregaDoInterfone).toHaveBeenCalledWith(
+      expect.objectContaining({ idChamada: id, nomeEntregador: 'Rodrigo Correios', canal: 'chamada_portaria', liberadoPor: { tipo: 'portaria', nome: 'Carlos' } }),
+    );
   });
 
   it('bancada 01/12: entrega cujo portão não abriu não vai para o Delivery; visita nunca vai', async () => {

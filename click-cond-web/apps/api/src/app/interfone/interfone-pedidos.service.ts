@@ -21,6 +21,7 @@ import { VozControleClient } from './voz-controle.client';
 import { AVISO_BLOQUEIO, InterfoneCadastroService } from './interfone-cadastro.service';
 import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { adquirirJanela } from './estado-interfone';
+import { pedeDeixarNaPortaria } from '../common/entrega-interfone';
 
 /** Trava do `criar` por chamada entre as instâncias: vence nisto se o processo morrer no meio. */
 const CRIAR_TRAVA_MS = 30_000;
@@ -505,14 +506,17 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
           unidade: p.apartamento ? rotuloAptoBloco(p.apartamento.apto, p.apartamento.bloco) : undefined,
         });
         if (!r.ok) this.logger.warn(`Interfone: pedido ${p.id} autorizado, portão não abriu (${r.motivo ?? 'sem motivo'}).`);
-        // Bancada 01/12: a entrega liberada (iFood...) aparece na tela Delivery — nunca em Encomendas.
+        // Entrega liberada: comida na tela Delivery, o resto (pacotes, empresa desconhecida) em Encomendas
+        // (dono, 01/12). "Deixe na portaria" na resposta do morador é a instrução desta entrega.
         else if (p.tipo === 'entrega') {
-          this.acoes.registrarEntregaNoDelivery({
+          this.acoes.registrarEntregaLiberada({
             idChamada: p.id_chamada,
             idCondominio: p.id_condominio,
             idApartamento: p.id_apartamento,
             empresa: p.empresa ?? null,
             nomeEntregador: p.nome_falado ?? null,
+            motivo: p.motivo ?? null,
+            instrucao: pedeDeixarNaPortaria(msg) ? 'portaria' : null,
             canal: p.origem === 'ia' ? 'portaria_virtual' : 'central',
             liberadoPor: { tipo: 'morador', idUser, nome },
           });
