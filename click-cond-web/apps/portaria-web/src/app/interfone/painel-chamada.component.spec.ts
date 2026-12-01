@@ -273,6 +273,28 @@ describe('PainelChamadaComponent', () => {
       expect(api.abrir).toHaveBeenCalledWith(82);
     });
 
+    it('"Iniciar cadastro" (01/12): aparece só com o facial atendido e abre o mesmo cadastro da chamada; com a escuta ativa, "IA ouvindo"', async () => {
+      const { fixture, el, botao } = render();
+      await ligadoAoFacial(fixture);
+      expect(botao('INICIAR CADASTRO')).toBeNull();
+
+      sip.ultima!.atender();
+      rt.emitir('interfone:escuta', { id: 82, estado: 'ouvindo' });
+      rt.emitir('interfone:sugestao', { id: 82, nome: 'Érica' });
+      await fixture.whenStable();
+      // Atrás do botão: o painel da ligação não ganha o formulário sozinho.
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+      const iniciar = botao('INICIAR CADASTRO') as HTMLButtonElement;
+      expect(iniciar).not.toBeNull();
+
+      iniciar.click();
+      await fixture.whenStable();
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).not.toBeNull();
+      expect(el.querySelector('[data-teste="escuta"]')?.textContent).toContain('IA ouvindo');
+      expect(botao('CADASTRAR E ABRIR PORTÃO')).not.toBeNull();
+      expect(botao('INICIAR CADASTRO')).toBeNull();
+    });
+
     it('faixa recolhida: o facial chamado e Abrir portão direto', async () => {
       const { fixture, el, botao } = render(undefined, 1024);
       await ligadoAoFacial(fixture);

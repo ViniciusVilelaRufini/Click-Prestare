@@ -141,6 +141,12 @@ const CLASSES_FAIXA =
               {{ store.mudo() ? 'Tirar mudo' : 'Mudo' }}
             </button>
             <button type="button" class="ps-btn ps-btn-danger" (click)="store.encerrar()">Encerrar</button>
+            <!-- Ligação para o facial (01/12): o cadastro rápido fica atrás deste botão (não abre sozinho). -->
+            @if (store.podeIniciarCadastro()) {
+              <button type="button" class="ps-btn ps-btn-sec w-full" data-teste="iniciar-cadastro" (click)="store.iniciarCadastro()">
+                Iniciar cadastro
+              </button>
+            }
           </div>
         }
       </section>
