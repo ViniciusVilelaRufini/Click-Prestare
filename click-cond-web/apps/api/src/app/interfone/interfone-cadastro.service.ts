@@ -106,7 +106,7 @@ interface PerfilCadastroChamada {
   /**
    * Revisão I1 (30/11, só o morador): a Pessoa reaproveitada SEM foto, com o nome completo batendo e
    * o consentimento, ganha o recorte aprovado da chamada como foto (e o rosto vai ao facial). A que já
-   * tem foto nunca é trocada pelo morador.
+   * tem rosto só é trocada com o CompareFaces da mesma pessoa e sem visita em outra unidade (auditoria M1).
    */
   fotoNaReaproveitadaSemFoto?: boolean;
 }
@@ -318,9 +318,10 @@ export class InterfoneCadastroService {
    * As mesmas regras do cadastro pelo porteiro (bloqueio antes de tudo, identidade por documento +
    * nome, visita vigente reaproveitada), com estas diferenças: a Visita nasce com `user` = o morador e
    * a categoria "Interfone (morador)"; quem declara o consentimento é o morador, pelo visitante; a
-   * foto de uma Pessoa reaproveitada que já tem foto nunca é trocada (a Pessoa nova e, revisão I1, a
-   * reaproveitada SEM foto com o nome completo batendo ganham a foto aprovada da chamada). Autor da
-   * auditoria: o morador. O CPF nunca vai a log nem à auditoria.
+   * Pessoa nova e a reaproveitada com o nome completo batendo ganham a foto aprovada da chamada (a que
+   * já tem rosto, decisão do dono 30/11, só se o CompareFaces disser que é a mesma pessoa e, em
+   * qualquer caso, nunca com visita aberta em outra unidade — auditoria M1). Autor da auditoria: o
+   * morador. O CPF nunca vai a log nem à auditoria.
    */
   async cadastrarPeloMorador(e: EntradaCadastroMorador): Promise<ResultadoCadastroMorador> {
     const r = await this.cadastrarNaChamada(
