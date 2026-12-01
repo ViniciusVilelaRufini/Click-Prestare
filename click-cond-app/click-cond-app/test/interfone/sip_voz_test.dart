@@ -264,16 +264,19 @@ void main() {
       expect(saida.sdp, isNot(contains('VP8')));
     });
 
-    test('com a conexão: põe o transceiver de vídeo em sendrecv e refaz a oferta', () async {
+    test('com a conexão: NÃO mexe no transceiver nem refaz a oferta — só troca a direção no texto (bancada 30/11)', () async {
+      // Refazer a oferta com o vídeo sendrecv tirava o H.264 num aparelho sem codificador (emulador): o filtro
+      // zerava o vídeo e a sessão caía. A oferta original (recvonly) já tem o H.264.
       final video = _Transceiver('video');
       final audio = _Transceiver('audio');
       final pc = _Conexao([audio, video], ofertaRefeita: ofertaChrome.replaceFirst('a=recvonly', 'a=sendrecv'));
       final saida = await modificar(SipVoz.opcoesDaChamada(videoSendrecv: true, conexao: () => pc), ofertaChrome);
-      expect(video.direcao, TransceiverDirection.SendRecv);
-      expect(audio.direcao, isNull);
-      expect(pc.ofertas, 1);
+      expect(video.direcao, isNull);
+      expect(pc.ofertas, 0);
       final v = saida.sdp!.substring(saida.sdp!.indexOf('m=video'));
       expect(v, contains('a=sendrecv'));
+      expect(v, isNot(contains('a=recvonly')));
+      expect(saida.sdp!.indexOf('m=audio'), lessThan(saida.sdp!.indexOf('m=video')));
     });
 
     test('chamada comum (facial tocando, portaria): vídeo continua recvonly', () async {
