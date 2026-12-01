@@ -18,11 +18,13 @@ void main() {
 
   late bool ativo;
   late List<String> rotas;
+  late int naoAtendidas;
 
   setUp(() async {
     await ensureStorageReady();
     ativo = true;
     rotas = [];
+    naoAtendidas = 0;
     ApiClient.client = MockClient((r) async {
       final path = r.url.path;
       rotas.add('${r.method} $path');
@@ -31,6 +33,12 @@ void main() {
       }
       if (path.endsWith('/interfone/preferencia')) {
         return http.Response(jsonEncode({'receber': r.method == 'GET' ? true : jsonDecode(r.body)['receber']}), 200,
+            headers: _json);
+      }
+      if (path.endsWith('/interfone/painel')) {
+        return http.Response(
+            jsonEncode({'faciais': [], 'portaria_online': true, 'pendentes': [], 'nao_atendidas_novas': naoAtendidas}),
+            200,
             headers: _json);
       }
       if (path.endsWith('/interfone/historico')) {
@@ -115,6 +123,22 @@ void main() {
       await tester.scrollUntilVisible(item, 200, scrollable: find.byType(Scrollable).first);
       await tester.pumpAndSettle();
       expect(item, findsOneWidget);
+    });
+
+    testWidgets('item "Interfone" com o selo de não atendidas', (tester) async {
+      naoAtendidas = 3;
+      await abrir(tester);
+      final item = find.text('Interfone');
+      await tester.scrollUntilVisible(item, 200, scrollable: find.byType(Scrollable).first);
+      await tester.pumpAndSettle();
+      final selo = find.byKey(const Key('menu-selo'));
+      expect(selo, findsOneWidget);
+      expect(find.descendant(of: selo, matching: find.text('3')), findsOneWidget);
+    });
+
+    testWidgets('sem não atendidas: sem selo', (tester) async {
+      await abrir(tester);
+      expect(find.byKey(const Key('menu-selo')), findsNothing);
     });
 
     testWidgets('módulo desligado: nada do interfone', (tester) async {
