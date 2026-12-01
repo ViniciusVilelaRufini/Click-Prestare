@@ -323,6 +323,22 @@ class _SessaoSip implements SipUaHelperListener, SessaoVoz {
   @override
   Future<void> altoFalante(bool ligado) async {
     try {
+      // iPhone (bancada 01/12): no modo voiceChat o alto-falante fica baixo (o iOS atenua para a
+      // chamada de voz). No alto-falante usa o modo videoChat, que é o de chamada com vídeo e sai mais alto;
+      // no fone volta ao voiceChat. No Android não faz nada (WebRTC.platformIsIOS).
+      await Helper.setAppleAudioConfiguration(AppleAudioConfiguration(
+        appleAudioCategory: AppleAudioCategory.playAndRecord,
+        appleAudioCategoryOptions: <AppleAudioCategoryOption>{
+          AppleAudioCategoryOption.allowBluetooth,
+          AppleAudioCategoryOption.allowBluetoothA2DP,
+          if (ligado) AppleAudioCategoryOption.defaultToSpeaker,
+        },
+        appleAudioMode: ligado ? AppleAudioMode.videoChat : AppleAudioMode.voiceChat,
+      ));
+    } catch (e) {
+      logDebug('[Interfone] áudio do iPhone: ${e.runtimeType}');
+    }
+    try {
       await Helper.setSpeakerphoneOn(ligado);
     } catch (e) {
       logDebug('[Interfone] alto-falante: ${e.runtimeType}');
