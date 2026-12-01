@@ -5,7 +5,7 @@ import { Component, OnInit, OnDestroy, inject, signal, computed, viewChild } fro
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
-import { DashboardApi, DashboardSummary } from './dashboard.service';
+import { DashboardApi, DashboardSummary, DispositivosDashboard } from './dashboard.service';
 import { AuthService } from '../auth/auth.service';
 import { VisitantesService, Pessoa } from '../visitantes/visitantes.service';
 import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
@@ -19,11 +19,13 @@ import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
 import { GuaritaPortariaComponent } from '../guarita/guarita-portaria.component';
 import { MovimentoExpandidoComponent } from './movimento-expandido.component';
 import { NaPortariaExpandidaComponent } from './na-portaria-expandida.component';
+import { DispositivosExpandidoComponent } from './dispositivos-expandido.component';
+import { seloDoResumo, tomDoResumo } from './dispositivos.util';
 
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, BlocoLabelPipe, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, BlocoLabelPipe, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed()'
@@ -434,6 +436,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       this.portariaAberta.set(false);
       return;
     }
+    if (this.dispositivosAberto()) {
+      this.dispositivosAberto.set(false);
+      return;
+    }
     if (this.eventosMaximizados()) {
       this.toggleMaximizacao();
     }
@@ -600,12 +606,50 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
   abrirMovimento() {
     this.portariaAberta.set(false);
+    this.dispositivosAberto.set(false);
     this.movimentoAberto.set(true);
   }
 
   abrirPortaria() {
     this.movimentoAberto.set(false);
+    this.dispositivosAberto.set(false);
     this.portariaAberta.set(true);
+  }
+
+  /**
+   * Cartão "Dispositivos" (01/12, no lugar de "Funcionários cadastrados"): X/Y online e o painel com
+   * faciais, antenas e interfone. null = ainda carregando.
+   */
+  readonly dispositivos = signal<DispositivosDashboard | null>(null);
+  readonly erroDispositivos = signal(false);
+  readonly dispositivosAberto = signal(false);
+  readonly tomDispositivos = computed(() => {
+    const d = this.dispositivos();
+    return d ? tomDoResumo(d.resumo) : null;
+  });
+  readonly seloDispositivos = computed(() => {
+    const d = this.dispositivos();
+    return d ? seloDoResumo(d.resumo) : null;
+  });
+
+  abrirDispositivos() {
+    this.movimentoAberto.set(false);
+    this.portariaAberta.set(false);
+    this.dispositivosAberto.set(true);
+  }
+
+  /** O painel aberto carregou: o cartão acompanha sem esperar a própria recarga. */
+  aoCarregarDispositivos(d: DispositivosDashboard) {
+    this.dispositivos.set(d);
+    this.erroDispositivos.set(false);
+  }
+
+  private carregarDispositivos() {
+    this.api.dispositivos().subscribe({
+      next: (d) => this.aoCarregarDispositivos(d),
+      // Mantém o último número conhecido; só sem nenhum o cartão mostra a falha.
+      error: () => this.erroDispositivos.set(this.dispositivos() === null),
+    });
   }
 
   /** Item clicado dentro de um painel expandido: abre a mesma ficha (gaveta) de "Últimos eventos". */
@@ -631,6 +675,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.fecharDetalhes();
     this.movimentoAberto.set(false);
     this.portariaAberta.set(false);
+    this.dispositivosAberto.set(false);
   }
 
   abrirBaixaDe(p: Pessoa) {
@@ -641,6 +686,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   private clockInterval?: ReturnType<typeof setInterval>;
   private portariaInterval?: ReturnType<typeof setInterval>;
   private refreshInterval?: ReturnType<typeof setInterval>;
+  private dispositivosInterval?: ReturnType<typeof setInterval>;
 
   ngOnInit() {
     this.load();
@@ -658,6 +704,9 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     // Lista pesada: não acompanha os 4s dos eventos.
     this.carregarNaPortaria();
     this.portariaInterval = setInterval(() => this.carregarNaPortaria(), 30_000);
+    // O estado dos aparelhos vem do heartbeat do agente (janela de 45–60 s): 30 s basta.
+    this.carregarDispositivos();
+    this.dispositivosInterval = setInterval(() => this.carregarDispositivos(), 30_000);
 
     // Também recarrega quando a aba volta a ficar visível
     document.addEventListener('visibilitychange', this.onVisibilityChange);
@@ -665,6 +714,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
   ngOnDestroy() {
     if (this.portariaInterval) clearInterval(this.portariaInterval);
+    if (this.dispositivosInterval) clearInterval(this.dispositivosInterval);
     clearInterval(this.clockInterval);
     clearInterval(this.refreshInterval);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
