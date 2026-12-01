@@ -117,24 +117,12 @@ class SipVoz {
     RTCPeerConnection? pc,
     Map<String, dynamic> mandatory,
   ) async {
-    var oferta = d;
-    if (pc != null) {
-      try {
-        var mudou = false;
-        for (final t in await pc.getTransceivers()) {
-          if (t.receiver.track?.kind == 'video') {
-            await t.setDirection(TransceiverDirection.SendRecv);
-            mudou = true;
-          }
-        }
-        if (mudou) {
-          oferta = await pc.createOffer(<String, dynamic>{'mandatory': mandatory, 'optional': <dynamic>[]});
-        }
-      } catch (e) {
-        logDebug('[Interfone] vídeo sendrecv: ${e.runtimeType}');
-      }
-    }
-    return RTCSessionDescription(videoSendrecvNoSdp(oferta.sdp ?? ''), oferta.type);
+    // Bancada 30/11 (emulador): passar o transceiver para sendrecv e refazer a oferta tirava o H.264 (sem
+    // codificador H.264 o aparelho só oferece VP8 para enviar), o filtro da central zerava o vídeo
+    // (m=video 0) e a sessão caía logo depois do 200 OK. O app nunca manda imagem: basta trocar a direção
+    // no texto da oferta original (recvonly, que tem o H.264 de decodificação). `pc`/`mandatory` ficam
+    // na assinatura para não mexer em quem chama.
+    return RTCSessionDescription(videoSendrecvNoSdp(d.sdp ?? ''), d.type);
   }
 
   static Future<RTCSessionDescription> _ofertaParaCentral(RTCSessionDescription d) async =>
