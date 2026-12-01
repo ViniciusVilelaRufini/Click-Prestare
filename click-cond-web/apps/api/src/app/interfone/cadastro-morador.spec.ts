@@ -321,6 +321,48 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     expect(r).toMatchObject({ ok: true, aberto: false, motivo_abrir: 'falha_ao_abrir', id_visita: expect.any(Number) });
     expect(m.tabelas['visitas'][0].data_entrada ?? null).toBeNull();
   });
+
+  it('produção 01/12 (chamada 182): cadastrou sem o portão abrir e depois tocou em "Abrir": o evento sai com o visitante, a marca do morador e a entrada', async () => {
+    const m = montar();
+    await ouviu(m);
+    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(r).toMatchObject({ ok: true, aberto: false });
+    const visita = m.tabelas['visitas'][0];
+    const pessoa = m.tabelas['pessoas'][0];
+    expect(m.tabelas['interfone_Chamadas'][0].id_visita_cadastro).toBe(visita.id);
+
+    m.acoes.agora = () => AGORA + 6_000;
+    await expect(m.acoes.abrir(70, MORADOR)).resolves.toEqual({ ok: true });
+    expect(m.portao.abrirDispositivoInterno).toHaveBeenLastCalledWith(12, {
+      origem: 'interfone',
+      tipoPessoa: 'visitante',
+      idPessoa: pessoa.id,
+      nomePessoa: 'Érica Vilela',
+      credencial: 'interfone:morador:70',
+      refs: { origem: 'morador_interfone', id_chamada: 70, id_pessoa_ref: pessoa.id, id_visita: visita.id },
+    });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        autor_tipo: 'user',
+        autor_id: 7,
+        descricao: 'Portão "Portão social" aberto pelo interfone pelo morador — Érica Vilela (Bloco A · Apto 106)',
+      }),
+    );
+    expect(m.tabelas['visitas'][0].data_entrada).toEqual(new Date(AGORA + 6_000));
+  });
+
+  it('sem cadastro na chamada, o "Abrir" do morador segue genérico ("Interfone <unidade>")', async () => {
+    const m = montar();
+    await expect(m.acoes.abrir(70, MORADOR)).resolves.toEqual({ ok: true });
+    expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+      origem: 'interfone',
+      tipoPessoa: 'visitante',
+      nomePessoa: 'Interfone Bloco A · Apto 106',
+      refs: { origem: 'interfone_direto', id_chamada: 70 },
+    });
+  });
 });
 
 describe('cadastrarEAbrirPeloMorador — rosto: tira a foto conferida quando a da chamada é só o snapshot (revisão I2)', () => {

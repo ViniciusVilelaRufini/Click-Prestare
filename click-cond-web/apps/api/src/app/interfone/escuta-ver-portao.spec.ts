@@ -231,6 +231,31 @@ describe('cadastro rápido do morador na unidade_facial', () => {
     expect(m.voz.pararEscuta).toHaveBeenCalledWith(id);
   });
 
+  it('produção 01/12 (chamada 182): cadastrou e o portão não abriu; o "Abrir" seguinte sai com o visitante e marca a entrada', async () => {
+    const m = montar();
+    const id = await verPortaoAtendido(m);
+    await ouviu(m, id);
+    m.portao.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false } as any);
+    await expect(m.acoes.cadastrarEAbrirPeloMorador(id, ANA, CORPO)).resolves.toMatchObject({ ok: true, aberto: false });
+    const visita = m.tabelas['visitas'][0];
+    expect(m.tabelas['interfone_Chamadas'].find((c) => c.id === id)?.id_visita_cadastro).toBe(visita.id);
+
+    m.acoes.agora = () => AGORA + 6_000;
+    await expect(m.acoes.abrir(id, ANA)).resolves.toEqual({ ok: true });
+    expect(m.portao.abrirDispositivoInterno).toHaveBeenLastCalledWith(
+      12,
+      expect.objectContaining({
+        nomePessoa: 'Érica Vilela',
+        credencial: `interfone:morador:${id}`,
+        refs: expect.objectContaining({ origem: 'morador_interfone', id_chamada: id, id_visita: visita.id }),
+      }),
+    );
+    expect(m.auditoria.registrar).toHaveBeenLastCalledWith(
+      expect.objectContaining({ acao: 'INTERFONE_ABRIR', autor_id: 7, descricao: expect.stringContaining('Érica Vilela') }),
+    );
+    expect(m.tabelas['visitas'][0].data_entrada).toEqual(new Date(AGORA + 6_000));
+  });
+
   it('entrega: abre o facial chamado sem cadastrar ninguém', async () => {
     const m = montar();
     const id = await verPortaoAtendido(m);

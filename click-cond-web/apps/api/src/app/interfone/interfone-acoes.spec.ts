@@ -1608,6 +1608,140 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     await expect(m.acoes.pararEscuta(id, CARLOS)).resolves.toEqual({ ok: false });
     await expect(m.acoes.pararEscuta(id, PORTEIRO_OUTRO)).rejects.toMatchObject({ status: 403 });
   });
+
+  /**
+   * Produção 01/12 15:55 (Boa Vista, chamada 182): o porteiro atendeu a facial_portaria, clicou "Cadastrar"
+   * (sem abrir) e 4 s depois "Abrir portão" à parte. O evento saiu "Interfone portaria" (interfone_direto,
+   * sem pessoa nem visita) e a auditoria "sem unidade". A abertura à parte agora sai com a Pessoa da visita
+   * cadastrada NESTA chamada, a unidade dela e a entrada marcada.
+   */
+  describe('produção 01/12 (chamada 182): "Cadastrar" sem abrir e o "Abrir portão" à parte depois', () => {
+    const JOAO = { ok: true as const, idVisita: 70, idPessoa: 5, nomePessoa: 'João Cléber', tipoPessoa: 'prestador' as const, pin: '123456' };
+    const PRESTADOR = { ...CORPO, nome: 'João Cléber', tipo: 'servico' as const, id_apartamento: 100, abrir: false };
+
+    async function comJoao(m: ReturnType<typeof montarCadastro>) {
+      await m.prisma.pessoas.create({ data: { id: 5, id_condominio: 1, nome: 'João Cléber', tipo_pessoa: 'prestador' } });
+      await m.prisma.visitas.create({ data: { id: 70, id_condominio: 1, id_apartamento: 100, id_pessoa: 5, is_prestador: 1, data_entrada: null } });
+      m.cadastro.cadastrarPelaPortaria.mockResolvedValue(JOAO);
+    }
+
+    /** facial_portaria (o visitante discou a portaria: a chamada não tem unidade) atendida pelo porteiro 3. */
+    async function facialPortaria(m: ReturnType<typeof montarCadastro>) {
+      const c = await m.prisma.interfone_Chamadas.create({
+        data: { id_condominio: 1, tipo: 'facial_portaria', estado: 'portaria', id_facial: 12, motivo_portaria: 'portaria', created_at: new Date(AGORA - 10_000) },
+      });
+      await m.nucleo.evento(c.id, { evento: 'atendida', papel: 'portaria', uid: 3 });
+      return c.id as number;
+    }
+
+    it('facial_portaria: o cadastro fica na chamada; o abrir depois sai com o prestador, a marca da portaria, a unidade da visita e marca a entrada', async () => {
+      const m = montarCadastro();
+      await comJoao(m);
+      const id = await facialPortaria(m);
+      await expect(m.acoes.cadastrarNaChamada(id, CARLOS, PRESTADOR)).resolves.toEqual({ ok: true, id_visita: 70, pin: '123456', aberto: null });
+      expect(m.tabelas['interfone_Chamadas'].find((c) => c.id === id)?.id_visita_cadastro).toBe(70);
+      expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+
+      m.acoes.agora = () => AGORA + 4_000;
+      await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
+      expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+        origem: 'interfone',
+        tipoPessoa: 'prestador',
+        idPessoa: 5,
+        nomePessoa: 'João Cléber',
+        credencial: `interfone:portaria:${id}`,
+        refs: { origem: 'portaria_interfone', id_chamada: id, id_pessoa_ref: 5, id_visita: 70 },
+      });
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({
+          acao: 'INTERFONE_ABRIR',
+          autor_id: 3,
+          autor_tipo: 'funcionario_portaria',
+          descricao: 'Portão "Portão social" aberto pelo interfone pela portaria — João Cléber (Bloco A · Apto 106)',
+          detalhes: expect.objectContaining({ id_visita: 70 }),
+        }),
+      );
+      expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toEqual(new Date(AGORA + 4_000));
+    });
+
+    it('cadastrar e abrir cujo portão não abriu (agente fora): o "Abrir portão" seguinte sai com a pessoa e marca a entrada', async () => {
+      const m = montarCadastro();
+      await comJoao(m);
+      m.facial.abrirDispositivoInterno.mockResolvedValueOnce({ ok: false, erro: 'agente offline' } as any);
+      const id = await atendidaPeloPorteiro(m);
+      await expect(m.acoes.cadastrarNaChamada(id, CARLOS, { ...PRESTADOR, abrir: true })).resolves.toMatchObject({ aberto: false });
+      expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toBeNull();
+
+      m.acoes.agora = () => AGORA + 6_000;
+      await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
+      expect(m.facial.abrirDispositivoInterno).toHaveBeenLastCalledWith(12, expect.objectContaining({
+        tipoPessoa: 'prestador',
+        nomePessoa: 'João Cléber',
+        refs: { origem: 'portaria_interfone', id_chamada: id, id_pessoa_ref: 5, id_visita: 70 },
+      }));
+      expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toEqual(new Date(AGORA + 6_000));
+    });
+
+    it('dois cadastros na mesma chamada: o mais recente vence', async () => {
+      const m = montarCadastro();
+      await comJoao(m);
+      await m.prisma.pessoas.create({ data: { id: 6, id_condominio: 1, nome: 'Maria Souza', tipo_pessoa: 'visitante' } });
+      await m.prisma.visitas.create({ data: { id: 71, id_condominio: 1, id_apartamento: 200, id_pessoa: 6, is_prestador: 0, data_entrada: null } });
+      const id = await facialPortaria(m);
+      await m.acoes.cadastrarNaChamada(id, CARLOS, PRESTADOR);
+      m.cadastro.cadastrarPelaPortaria.mockResolvedValueOnce({ ...JOAO, idVisita: 71, idPessoa: 6, nomePessoa: 'Maria Souza', tipoPessoa: 'visitante' });
+      await m.acoes.cadastrarNaChamada(id, CARLOS, { ...PRESTADOR, nome: 'Maria Souza', tipo: 'visita', id_apartamento: 200 });
+      expect(m.tabelas['interfone_Chamadas'].find((c) => c.id === id)?.id_visita_cadastro).toBe(71);
+
+      await m.acoes.abrir(id, CARLOS);
+      expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, expect.objectContaining({ tipoPessoa: 'visitante', idPessoa: 6, nomePessoa: 'Maria Souza' }));
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'INTERFONE_ABRIR', descricao: 'Portão "Portão social" aberto pelo interfone pela portaria — Maria Souza (Bloco A · Apto 201)' }),
+      );
+      expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toBeNull();
+    });
+
+    it('visita de outro condomínio na chamada: nunca usada — abertura genérica, como sem cadastro, e nada marcado', async () => {
+      const m = montarCadastro();
+      await m.prisma.pessoas.create({ data: { id: 9, id_condominio: 2, nome: 'Fulano de Outro', tipo_pessoa: 'visitante' } });
+      await m.prisma.visitas.create({ data: { id: 90, id_condominio: 2, id_apartamento: 900, id_pessoa: 9, is_prestador: 0, data_entrada: null } });
+      const id = await facialPortaria(m);
+      await m.prisma.interfone_Chamadas.updateMany({ where: { id }, data: { id_visita_cadastro: 90 } });
+      await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
+      expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+        origem: 'interfone',
+        tipoPessoa: 'visitante',
+        nomePessoa: 'Interfone portaria',
+        refs: { origem: 'interfone_direto', id_chamada: id },
+      });
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'INTERFONE_ABRIR', descricao: 'Portão "Portão social" aberto pelo interfone (sem unidade)' }),
+      );
+      expect(m.tabelas['visitas'].find((v) => v.id === 90)?.data_entrada).toBeNull();
+    });
+
+    it('sem cadastro na chamada: abertura genérica, como hoje', async () => {
+      const m = montarCadastro();
+      const id = await facialPortaria(m);
+      await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
+      expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+        origem: 'interfone',
+        tipoPessoa: 'visitante',
+        nomePessoa: 'Interfone portaria',
+        refs: { origem: 'interfone_direto', id_chamada: id },
+      });
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'INTERFONE_ABRIR', descricao: 'Portão "Portão social" aberto pelo interfone (sem unidade)' }),
+      );
+    });
+
+    it('entrega (ninguém cadastrado) não grava cadastro na chamada', async () => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m);
+      await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, nome: 'João iFood', tipo: 'entrega', abrir: false });
+      expect(m.tabelas['interfone_Chamadas'].find((c) => c.id === id)?.id_visita_cadastro).toBeNull();
+    });
+  });
 });
 
 describe('contexto da abertura: refs tipadas do evento de acesso', () => {

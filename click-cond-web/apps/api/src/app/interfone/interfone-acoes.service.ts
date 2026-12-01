@@ -601,8 +601,9 @@ export class InterfoneAcoesService {
    */
   /**
    * `ctx`: o evento de acesso usa ele (o porteiro abrindo pelo cadastro: o visitante, com a marca da
-   * portaria); sem ele, o nome da unidade. `unidade`: a unidade do cadastro (facial_portaria não tem
-   * unidade na chamada) para a auditoria.
+   * portaria); sem ele, a pessoa do cadastro feito nesta chamada (`cadastroDaChamada`, produção 01/12) e,
+   * sem cadastro, o nome da unidade. `unidade`: a unidade do cadastro (facial_portaria não tem unidade na
+   * chamada) para a auditoria.
    */
   async abrir(
     id: number,
@@ -642,16 +643,20 @@ export class InterfoneAcoesService {
     });
     if (ab !== 'ok') return { ok: false, motivo: 'aguarde' };
 
-    const unidade = unidadeDoCadastro || unidadeDaChamada(c);
+    // Produção 01/12 (chamada 182): sem contexto (o "Abrir portão" à parte), mas com um cadastro feito NESTA
+    // chamada — a pessoa dele no evento, a unidade da visita (a facial_portaria não tem) e a entrada marcada.
+    const doCadastro = ctx ? null : await this.cadastroDaChamada(c, quem.papel);
+    const contexto = ctx ?? doCadastro?.ctx;
+    const unidade = unidadeDoCadastro || unidadeDaChamada(c) || doCadastro?.unidade || '';
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
     const descricao = c.tipo === TIPO_UNIDADE_FACIAL
-      ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${ctx ? ` — ${ctx.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
+      ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${contexto ? ` — ${contexto.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : ligacaoParaFacial
-      ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial${ctx ? ` — ${ctx.nomePessoa} (${unidade || 'sem unidade'})` : ''}`
-      : ctx
-      ? `Portão "${c.facial.nome}" aberto pelo interfone ${quem.papel === 'morador' ? 'pelo morador' : 'pela portaria'} — ${ctx.nomePessoa} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
+      ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial${contexto ? ` — ${contexto.nomePessoa} (${unidade || 'sem unidade'})` : ''}`
+      : contexto
+      ? `Portão "${c.facial.nome}" aberto pelo interfone ${quem.papel === 'morador' ? 'pelo morador' : 'pela portaria'} — ${contexto.nomePessoa} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : `Portão "${c.facial.nome}" aberto pelo interfone${quem.papel === 'central' ? ' pela central' : ''} (${unidade || 'sem unidade'})`;
     const aberto = await this.abrirPortaoDaChamada(c, unidade, quem, {
       descricao,
@@ -659,9 +664,69 @@ export class InterfoneAcoesService {
         ...(motivoCentral ? { motivo: motivoCentral } : {}),
         ...(extra?.detalhes ?? {}),
         ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
+        ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
       },
-    }, ctx);
+    }, contexto);
+    if (aberto && doCadastro) await this.marcarEntradaDaVisita(doCadastro.idVisita, `abertura à parte na chamada ${c.id}`);
     return aberto ? { ok: true } : { ok: false, motivo: 'falha_ao_abrir' };
+  }
+
+  /**
+   * Produção 01/12 (Boa Vista, chamada 182): o porteiro clicou "Cadastrar" (sem abrir) e, 4 s depois,
+   * "Abrir portão" à parte — o evento saiu "Interfone portaria" (interfone_direto, sem pessoa nem visita)
+   * e a auditoria "sem unidade". O cadastro feito na chamada (porteiro, morador no app, "Ver portão" e a
+   * ligação do console para o facial) fica gravado nela (`id_visita_cadastro`, o mais recente vence) e o
+   * `abrir` sem contexto usa a Pessoa dessa visita: a marca da portaria (porteiro e central) ou a do
+   * morador, como no "Cadastrar e abrir". Só a visita do condomínio da chamada. Nunca lança: sem saber,
+   * null (a abertura segue genérica, como sempre).
+   */
+  private async cadastroDaChamada(
+    c: ChamadaCarregada,
+    papel: Quem['papel'],
+  ): Promise<{ ctx: ContextoAbertura; idVisita: number; unidade: string } | null> {
+    const idVisita = c.id_visita_cadastro;
+    if (!idVisita) return null;
+    try {
+      const v = await this.prisma.visitas.findFirst({
+        where: { id: idVisita, id_condominio: c.id_condominio },
+        select: {
+          id: true,
+          is_prestador: true,
+          pessoa: { select: { id: true, nome: true } },
+          apartamento: { select: { apto: true, bloco: true } },
+        },
+      });
+      if (!v?.pessoa) return null;
+      const pessoa = { tipoPessoa: v.is_prestador === 1 ? 'prestador' : 'visitante', idPessoa: v.pessoa.id, nome: v.pessoa.nome ?? '', idVisita: v.id };
+      return {
+        ctx: papel === 'morador' ? contextoAberturaDoMorador(c.id, pessoa) : contextoAberturaDaPortaria(c.id, pessoa),
+        idVisita: v.id,
+        unidade: v.apartamento ? rotuloAptoBloco(v.apartamento.apto, v.apartamento.bloco) : '',
+      };
+    } catch (e: any) {
+      this.logger.warn(`Interfone: cadastro da chamada ${c.id} (visita ${idVisita}) não lido para a abertura: ${e?.message ?? e}`);
+      return null;
+    }
+  }
+
+  /** Grava na chamada a visita do cadastro feito nela (o mais recente vence). Nunca lança: o cadastro já valeu. */
+  private async lembrarCadastroNaChamada(idChamada: number, idVisita: number): Promise<void> {
+    await this.prisma.interfone_Chamadas
+      .updateMany({ where: { id: idChamada }, data: { id_visita_cadastro: idVisita } })
+      .catch((e: any) => this.logger.warn(`Interfone: cadastro (visita ${idVisita}) não gravado na chamada ${idChamada}: ${e?.message ?? e}`));
+  }
+
+  /**
+   * A visita aparece como "entrou" depois que o portão abriu: sem entrada, ou a que já tinha saído e foi
+   * reaproveitada (PIN mantido) — a entrada é agora. Falhar aqui não desfaz a abertura.
+   */
+  private async marcarEntradaDaVisita(idVisita: number, rotulo: string): Promise<void> {
+    await this.prisma.visitas
+      .updateMany({
+        where: { id: idVisita, OR: [{ data_entrada: null }, { data_saida: { not: null } }] },
+        data: { data_entrada: segundoCheio(this.agora()), data_saida: null },
+      })
+      .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${idVisita} (${rotulo}) não gravada: ${e?.message ?? e}`));
   }
 
   // ─────────────────────────────────────────── cadastro pelo porteiro (console)
@@ -773,6 +838,8 @@ export class InterfoneAcoesService {
       confirmouMesmaPessoa: corpo.confirmou_mesma_pessoa === true,
     });
     if (!r.ok) return { ok: false, motivo: r.motivo };
+    // O "Abrir portão" à parte depois (sem abrir aqui, ou o portão que não abriu) sai com esta pessoa.
+    await this.lembrarCadastroNaChamada(c.id, r.idVisita);
     if (!corpo.abrir) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: null };
 
     const ab = await this.abrir(
@@ -783,14 +850,7 @@ export class InterfoneAcoesService {
       unidade,
     );
     if (!ab.ok) return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir' };
-    // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
-    // Sem entrada, ou a visita que já tinha saído e foi reaproveitada (PIN mantido): a entrada é agora.
-    await this.prisma.visitas
-      .updateMany({
-        where: { id: r.idVisita, OR: [{ data_entrada: null }, { data_saida: { not: null } }] },
-        data: { data_entrada: segundoCheio(this.agora()), data_saida: null },
-      })
-      .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
+    await this.marcarEntradaDaVisita(r.idVisita, `cadastro na chamada ${c.id}`);
     return { ok: true, id_visita: r.idVisita, pin: r.pin, aberto: true };
   }
 
@@ -880,6 +940,8 @@ export class InterfoneAcoesService {
       if (!r.ok) return { ok: false, aberto: false, motivo: 'nao_permitido', mensagem: MENSAGEM_NAO_PERMITIDO };
       const rosto = r.rosto ?? (semFoto ? ('sem_foto' as const) : null);
       const doCadastro = { reaproveitada: r.reaproveitada, rosto, ...extras };
+      // O "Abrir" à parte depois (o portão que não abriu aqui) sai com esta pessoa.
+      await this.lembrarCadastroNaChamada(c.id, r.idVisita);
 
       const unidade = unidadeDaChamada(c);
       const ab = await this.abrir(
@@ -895,14 +957,7 @@ export class InterfoneAcoesService {
       if (!ab.ok) {
         return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
       }
-      // A visita aparece como "entrou" (só se ainda sem entrada). Falhar aqui não desfaz a abertura.
-      // Sem entrada, ou a visita que já tinha saído e foi reaproveitada (PIN mantido): a entrada é agora.
-      await this.prisma.visitas
-        .updateMany({
-          where: { id: r.idVisita, OR: [{ data_entrada: null }, { data_saida: { not: null } }] },
-          data: { data_entrada: segundoCheio(this.agora()), data_saida: null },
-        })
-        .catch((e: any) => this.logger.warn(`Interfone: entrada da visita ${r.idVisita} (cadastro do morador na chamada ${c.id}) não gravada: ${e?.message ?? e}`));
+      await this.marcarEntradaDaVisita(r.idVisita, `cadastro do morador na chamada ${c.id}`);
       return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
     } finally {
       await this.destravarCadastro(c.id);
@@ -1218,8 +1273,8 @@ export class InterfoneAcoesService {
     ctxPedido?: ContextoAbertura,
   ): Promise<boolean> {
     if (!this.facial) return false;
-    // Sem pedido (porteiro/central abrindo direto): o nome da unidade. facial_portaria não tem
-    // unidade: o visitante discou a portaria.
+    // Sem pedido nem cadastro na chamada (porteiro/central abrindo direto): o nome da unidade.
+    // facial_portaria não tem unidade: o visitante discou a portaria.
     const ctx: ContextoAbertura = ctxPedido
       ? { ...ctxPedido, refs: { ...ctxPedido.refs, id_chamada: ctxPedido.refs?.id_chamada ?? c.id } }
       : { origem: 'interfone', tipoPessoa: 'visitante', nomePessoa: `Interfone ${unidade || 'portaria'}`.trim(), refs: { origem: 'interfone_direto', id_chamada: c.id } };

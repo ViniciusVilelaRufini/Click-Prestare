@@ -335,6 +335,30 @@ describe('cadastro na ligação para o facial (pedido do dono, 01/12: "Iniciar c
     expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
   });
 
+  it('produção 01/12 (chamada 182): só cadastrar e depois "Abrir portão" à parte → o evento sai com o visitante, a unidade da visita e a entrada', async () => {
+    const m = montarCadastro();
+    await m.prisma.pessoas.create({ data: { id: 5, id_condominio: 1, nome: 'Érica Souza', tipo_pessoa: 'visitante' } });
+    await m.prisma.visitas.create({ data: { id: 70, id_condominio: 1, id_apartamento: 100, id_pessoa: 5, is_prestador: 0, data_entrada: null } });
+    const id = await atendida(m);
+    await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, abrir: false });
+    await expect(m.acoes.abrir(id, CARLOS)).resolves.toEqual({ ok: true });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
+      origem: 'interfone',
+      tipoPessoa: 'visitante',
+      idPessoa: 5,
+      nomePessoa: 'Érica Souza',
+      credencial: `interfone:portaria:${id}`,
+      refs: { origem: 'portaria_interfone', id_chamada: id, id_pessoa_ref: 5, id_visita: 70 },
+    });
+    expect(m.auditoria.registrar).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        descricao: 'Portão "Portão social" aberto pela portaria na ligação do console para o facial — Érica Souza (Bloco A · Apto 106)',
+      }),
+    );
+    expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toEqual(new Date(AGORA));
+  });
+
   it('entrega: só abre o portão do facial chamado, sem cadastro', async () => {
     const m = montarCadastro();
     const id = await atendida(m);
