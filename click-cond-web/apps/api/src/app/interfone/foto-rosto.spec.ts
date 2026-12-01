@@ -294,6 +294,17 @@ describe('ComparadorRekognition (auditoria M1)', () => {
     expect(SEMELHANCA_MIN_MESMA_PESSOA).toBe(90);
   });
 
+  it('foto do cadastro em WebP (convite/app aceitam; o Rekognition não): vai como JPEG — o JPEG vai como está', async () => {
+    const send = jest.fn(async (_cmd: any, _op?: any) => ({ FaceMatches: [{ Similarity: 95 }] }));
+    const c = new ComparadorRekognition({ send } as any);
+    const webp = await sharp({ create: { width: 40, height: 40, channels: 3, background: { r: 120, g: 110, b: 100 } } }).webp().toBuffer();
+    const jpeg = await sharp({ create: { width: 40, height: 40, channels: 3, background: { r: 120, g: 110, b: 100 } } }).jpeg().toBuffer();
+    await expect(c.semelhanca(webp, jpeg)).resolves.toBe(95);
+    const { SourceImage, TargetImage } = send.mock.calls[0][0].input;
+    expect((await sharp(SourceImage.Bytes).metadata()).format).toBe('jpeg');
+    expect(TargetImage.Bytes).toBe(jpeg);
+  });
+
   it('sem par: 0; estourou o prazo: rejeita', async () => {
     await expect(new ComparadorRekognition({ send: async () => ({}) } as any).semelhanca(Buffer.from([1]), Buffer.from([2]))).resolves.toBe(0);
     const presa = new ComparadorRekognition({ send: () => new Promise(() => undefined) } as any, 20);

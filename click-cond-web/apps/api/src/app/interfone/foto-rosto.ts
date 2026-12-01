@@ -297,6 +297,18 @@ export interface ComparadorRostos {
   semelhanca(origem: Buffer, alvo: Buffer): Promise<number>;
 }
 
+/**
+ * O Rekognition só aceita JPEG e PNG; a foto do cadastro pode ser WebP (convite e app aceitam). WebP
+ * vira JPEG (sem a lib, lança: "não deu para comparar"); o resto vai como está.
+ */
+async function paraJpegSeWebp(b: Buffer): Promise<Buffer> {
+  const webp = b.length >= 12 && b.toString('ascii', 0, 4) === 'RIFF' && b.toString('ascii', 8, 12) === 'WEBP';
+  if (!webp) return b;
+  const sharp = await carregarSharp();
+  if (!sharp) throw new Error('sharp indisponível');
+  return sharp(b).rotate().jpeg({ quality: QUALIDADE_RECORTE }).toBuffer();
+}
+
 type ClienteCompareFaces = {
   send(cmd: unknown, op?: { abortSignal?: AbortSignal }): Promise<{ FaceMatches?: Array<{ Similarity?: number }> }>;
 };
@@ -317,6 +329,7 @@ export class ComparadorRekognition implements ComparadorRostos {
   }
 
   async semelhanca(origem: Buffer, alvo: Buffer): Promise<number> {
+    [origem, alvo] = await Promise.all([paraJpegSeWebp(origem), paraJpegSeWebp(alvo)]);
     const sdk = await import('@aws-sdk/client-rekognition');
     this.cliente ??= new sdk.RekognitionClient(opcoesClienteRekognition()) as unknown as ClienteCompareFaces;
     const controle = new AbortController();
