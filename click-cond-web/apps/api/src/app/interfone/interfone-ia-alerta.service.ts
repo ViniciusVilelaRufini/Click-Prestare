@@ -1,9 +1,13 @@
+import { createHash } from 'crypto';
 import { Injectable, Logger, OnModuleDestroy, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MailService } from '../common/mail/mail.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { unidadeDaChamada } from './interfone.service';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { adquirirJanela } from './estado-interfone';
+import { mascararDocumentosNoTexto } from './documento-no-texto';
 
 /** Tipos de alerta da portaria virtual em `Guarita_Alertas.tipo`. */
 export const TIPOS_ALERTA_IA = ['ia_urgente', 'ia_suspeita', 'ia_indisponivel'] as const;
@@ -16,6 +20,19 @@ export type TipoAlertaIa = (typeof TIPOS_ALERTA_IA)[number];
 export const LIMITE_ALERTAS_POR_TIPO = { ia_urgente: 2, ia_suspeita: 2 } as const;
 type TipoComCota = keyof typeof LIMITE_ALERTAS_POR_TIPO;
 export const JANELA_ALERTAS_MS = 5 * 60_000;
+/**
+ * Auditoria 01/12 (B14): teto por hora entre chamadas (trote em série, "Socorro, assalto!" chamada
+ * após chamada). Por tipo, então a suspeita nunca gasta a vaga da emergência. Passado o teto, o
+ * alerta fica só no console (registro e `alerta:novo`), sem push nem e-mail ao síndico, e a IA ouve
+ * `limite`. O primeiro alerta sempre passa (teto >= 1).
+ */
+export const TETO_ALERTAS_POR_HORA = {
+  facial: { ia_urgente: 4, ia_suspeita: 4 },
+  condominio: { ia_urgente: 10, ia_suspeita: 10 },
+} as const;
+export const JANELA_HORA_MS = 60 * 60_000;
+/** Alerta igual (mesma descrição, já mascarada) do mesmo portão e tipo neste intervalo não sai de novo. */
+export const JANELA_REPETIDO_MS = 2 * 60_000;
 /** Sem registro no console, espera até isto o primeiro push/e-mail confirmado para dizer se entregou. */
 const PRAZO_CONFIRMA_MS = 3000;
 
@@ -118,7 +135,11 @@ function umaLinha(v: unknown): string {
  *    `ia_urgente` e `ia_suspeita`, e-mail em `ia_urgente` e `ia_indisponivel`;
  *  - cotas por chamada e por tipo (LIMITE_ALERTAS_POR_TIPO: 2 urgentes e 2 suspeitas, separadas):
  *    memória desta instância (cobre pedidos simultâneos) + contagem em Guarita_Alertas da chamada
- *    nos últimos 5 min (cobre a outra instância). `ia_indisponivel` não tem cota.
+ *    nos últimos 5 min (cobre a outra instância). `ia_indisponivel` não tem cota;
+ *  - entre chamadas (auditoria 01/12 B14): o mesmo alerta do mesmo portão em JANELA_REPETIDO_MS
+ *    não sai de novo, e o teto por hora (TETO_ALERTAS_POR_HORA, portão e condomínio) deixa o
+ *    excedente só no console; os dois no estado_compartilhado (memória sem a tabela);
+ *  - o documento no motivo sai mascarado (o telefone de retorno fica).
  *
  * `alertar` devolve `{ entregue }`: na emergência, no primeiro envio confirmado ao síndico (até
  * 3 s); nos outros tipos, logo depois do registro (ou do primeiro envio, sem registro). O resto do
@@ -131,13 +152,17 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
   /** Instantes dos alertas da IA por chamada e tipo (`<id>:<tipo>`, só a janela de 5 min). */
   private readonly recentes = new Map<string, number[]>();
   private readonly avisos = new Set<Promise<void>>();
+  /** Teto por hora e repetição: tabela estado_compartilhado (vale entre as instâncias); sem ela, memória. */
+  private readonly estado: EstadoCompartilhado;
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
     @Optional() private readonly realtime?: RealtimeGateway,
-  ) {}
+  ) {
+    this.estado = new EstadoCompartilhado(prisma as any);
+  }
 
   async alertar(c: ChamadaDoAlerta, entrada: EntradaAlertaIa): Promise<ResultadoAlertaIa> {
     try {
@@ -147,8 +172,15 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
         return { entregue: false, motivo: 'tipo_invalido' };
       }
       const agora = Date.now();
+      const descricao = this.descricao(c, entrada.motivo, tipo);
+      let soConsole = false;
       if (tipo !== 'ia_indisponivel') {
-        // Reserva na memória antes do primeiro await: dois pedidos ao mesmo tempo não passam juntos.
+        // B14: o mesmo alerta de novo em pouco tempo não sai (nem gasta a cota da chamada).
+        if (await this.repetido(c, tipo, descricao, agora)) {
+          this.logger.warn(`portaria virtual: alerta ${tipo} repetido ignorado (chamada ${c.id})`);
+          return { entregue: false, motivo: 'limite' };
+        }
+        // Reserva na memória (síncrona): dois pedidos ao mesmo tempo não passam juntos.
         if (!this.reservar(c.id, tipo, agora)) {
           this.logger.warn(`portaria virtual: alerta ${tipo} ignorado, limite da chamada ${c.id}`);
           return { entregue: false, motivo: 'limite' };
@@ -157,8 +189,14 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
           this.logger.warn(`portaria virtual: alerta ${tipo} ignorado, limite da chamada ${c.id} (banco)`);
           return { entregue: false, motivo: 'limite' };
         }
+        soConsole = !(await this.dentroDoTetoPorHora(c, tipo));
       }
-      const descricao = this.descricao(c, entrada.motivo, tipo);
+      if (soConsole) {
+        // B14: passado o teto por hora, fica no console (nada se perde) sem repetir no celular do síndico.
+        this.logger.warn(`portaria virtual: alerta ${tipo} da chamada ${c.id} só no console (teto por hora do portão/condomínio)`);
+        await this.registrar(c, tipo, descricao);
+        return { entregue: false, motivo: 'limite' };
+      }
       // Síndicos e envios começam junto com o registro (não esperam o banco gravar).
       const aviso = this.avisarSindicos(c, tipo, descricao, new Date(agora));
       this.emSegundoPlano(aviso.todos);
@@ -215,6 +253,40 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     return true;
   }
 
+  /**
+   * Mesmo alerta (descrição mascarada igual, sem diferença de caixa) do mesmo portão e tipo nos
+   * últimos JANELA_REPETIDO_MS, de qualquer instância. Falha do estado conta "não": na dúvida, avisa.
+   */
+  private async repetido(c: ChamadaDoAlerta, tipo: TipoComCota, descricao: string, agora: number): Promise<boolean> {
+    const hash = createHash('sha256').update(descricao.toLowerCase()).digest('hex').slice(0, 32);
+    const chave = `interfone:ia-alerta:repetido:${c.id_condominio}:${c.id_facial ?? '-'}:${tipo}:${hash}`;
+    try {
+      return !(await adquirirJanela(this.estado, chave, agora, JANELA_REPETIDO_MS));
+    } catch (e) {
+      this.logger.warn(`portaria virtual: conferência de alerta repetido falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`);
+      return false;
+    }
+  }
+
+  /**
+   * Soma 1 no teto por hora do condomínio e do portão (TETO_ALERTAS_POR_HORA). false = passou de
+   * algum (o do condomínio volta, se foi o do portão). Falha do estado conta "dentro": na dúvida, avisa.
+   */
+  private async dentroDoTetoPorHora(c: ChamadaDoAlerta, tipo: TipoComCota): Promise<boolean> {
+    const chaveCond = `interfone:ia-alerta:hora:c:${c.id_condominio}:${tipo}`;
+    try {
+      if (!(await this.estado.incrementarSeAbaixo(chaveCond, TETO_ALERTAS_POR_HORA.condominio[tipo], JANELA_HORA_MS))) return false;
+      if (!c.id_facial) return true;
+      const chaveFacial = `interfone:ia-alerta:hora:f:${c.id_facial}:${tipo}`;
+      if (await this.estado.incrementarSeAbaixo(chaveFacial, TETO_ALERTAS_POR_HORA.facial[tipo], JANELA_HORA_MS)) return true;
+      await this.estado.decrementar(chaveCond).catch(() => undefined);
+      return false;
+    } catch (e) {
+      this.logger.warn(`portaria virtual: teto por hora dos alertas falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`);
+      return true;
+    }
+  }
+
   /** Alertas deste tipo desta chamada nos últimos 5 min (de qualquer instância). Falha conta 0: na dúvida, avisa. */
   private async contarNoBanco(c: ChamadaDoAlerta, tipo: TipoComCota, agora: number): Promise<number> {
     if (!c.id_facial) return 0;
@@ -241,9 +313,12 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
 
   // ---------------------------------------------------------------- registro
 
-  /** "Portaria virtual: <motivo> — <portão> (<unidade>)", até 255; corta o motivo, nunca o portão. */
+  /**
+   * "Portaria virtual: <motivo> — <portão> (<unidade>)", até 255; corta o motivo, nunca o portão.
+   * O documento no motivo sai mascarado (B14: vai a push, e-mail e Guarita_Alertas); o telefone fica.
+   */
   private descricao(c: ChamadaDoAlerta, motivo: string, tipo: TipoAlertaIa): string {
-    const texto = umaLinha(motivo) || MOTIVO_PADRAO[tipo];
+    const texto = mascararDocumentosNoTexto(umaLinha(motivo)) || MOTIVO_PADRAO[tipo];
     const portao = umaLinha(c.facial?.nome);
     const unidade = umaLinha(unidadeDaChamada(c));
     const sufixo = `${portao ? ` — ${portao}` : ''}${unidade ? ` (${unidade})` : ''}`;

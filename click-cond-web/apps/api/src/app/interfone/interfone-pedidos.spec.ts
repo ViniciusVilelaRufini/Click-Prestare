@@ -318,12 +318,14 @@ describe('pedido do portão — criar', () => {
     expect(m.push.pedido).toHaveBeenCalledWith(
       r.id,
       [7, 8],
-      expect.objectContaining({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' }),
+      // Auditoria 01/12 B13: ao celular vai o documento mascarado; o inteiro fica só no servidor.
+      expect.objectContaining({ cadastrar: true, documento: '***6789', empresa: 'Mercado Livre' }),
     );
-    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' });
-    // Resposta do morador (app) também traz; a central, o console e a IA não.
+    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ cadastrar: true, documento: '***6789', empresa: 'Mercado Livre' });
+    // Resposta do morador (app) também traz (mascarado); a central, o console e a IA não.
     const resposta = await m.pedidos.responder(r.id, 7, 'negar');
-    expect(resposta).toMatchObject({ cadastrar: true, documento: '12.345.678-9', empresa: 'Mercado Livre' });
+    expect(resposta).toMatchObject({ cadastrar: true, documento: '***6789', empresa: 'Mercado Livre' });
+    expect(JSON.stringify([m.push.pedido.mock.calls, resposta])).not.toContain('12.345');
     await m.esperar();
     for (const saida of [
       r,

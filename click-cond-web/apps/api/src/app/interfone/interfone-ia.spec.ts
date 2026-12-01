@@ -915,6 +915,21 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     }
   });
 
+  it('auditoria 01/12 B13: documento no motivo sai mascarado do pedido (o campo documento fica inteiro só no servidor)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, {
+      nome: 'Rodrigo Alves',
+      motivo: 'Visita, CPF 529.982.247-25, me liga no (17) 99660-8148',
+      tipo: 'visita',
+      documento: '529.982.247-25',
+      documento_tipo: 'cpf',
+    });
+    const [p] = pedidosDa(m, id);
+    expect(p.motivo).toBe('Visita, CPF ***.***.*47-25, me liga no (17) 99660-8148');
+    expect(p.documento).toMatch(/52998224725|529\.982\.247-25/);
+  });
+
   it('bancada 29/11 tarde: o nome dito vira nome próprio no pedido (visita e entregador)', async () => {
     const m = montar();
     const id = await chamada(m);
