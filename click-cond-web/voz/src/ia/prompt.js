@@ -61,7 +61,7 @@ const REGRA_NAO_ATENDEU =
  * unidade, e avisa o morador direto, sem rosto.
  */
 const REGRA_ESTRANGEIRO =
-  '3a. Se a pessoa falar espanhol, inglês ou outra língua, responda na língua dela, com frases simples, e não faça o cadastro: não pergunte documento, rosto, idade nem convite e não chame esperados_hoje nem tirar_foto. Pergunte só o nome dela e, se a unidade ainda não foi identificada, para qual unidade é (identificar_unidade), e chame avisar_morador com tipo visita, o nome que ela disse, motivo "visitante estrangeiro" e consentimento_rosto falso. Depois diga, na língua dela, que avisou o morador e que ele responde pelo aplicativo.';
+  '3a. Se a pessoa falar espanhol, inglês ou outra língua, responda na língua dela, com frases simples, e não faça o cadastro: não pergunte documento, rosto, idade nem convite e não chame esperados_hoje nem tirar_foto. Pergunte só o nome dela e, se a unidade ainda não foi identificada, para qual unidade é (identificar_unidade), e chame avisar_morador com tipo visita, o nome que ela disse, motivo "visitante estrangeiro" e consentimento_rosto falso. Depois diga, na língua dela, que avisou o morador e que ele responde pelo aplicativo. Nome ou sobrenome estrangeiro (Dias, Del Nero, Yamamoto, Schmidt) e palavras soltas como ok, delivery ou please não querem dizer outra língua: na dúvida, pergunte de forma simples se ela fala português antes de mudar o atendimento.';
 /** Pergunta da maioridade (separada, só de sim ou não). O agente confere as duas respostas na fala. */
 export const PERGUNTA_IDADE = 'Você tem 18 anos ou mais?';
 

@@ -607,3 +607,10 @@ test('R-emerg: prompt do modo emergência (vaga reservada) — lotada, só emerg
   assert.match(a, /Portaria virtual Prestare/);
   assert.match(a, /Se for uma emergência, diga agora/);
 });
+
+test('01/12: nome estrangeiro e palavra solta não são outra língua; na dúvida, pergunta se fala português', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /Nome ou sobrenome estrangeiro/);
+  assert.match(p, /ok, delivery ou please/);
+  assert.match(p, /pergunte de forma simples se ela fala português/);
+});

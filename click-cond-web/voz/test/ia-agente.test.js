@@ -1669,3 +1669,86 @@ test('estrangeiro: com avisar_morador já feito, o fim não avisa de novo', asyn
   await t.agente.encerrar('silencio');
   assert.equal(t.api.de('iaPedido').length, 1);
 });
+
+// ------------------------------------------------------------------ 01/12: língua na dúvida e nomes do condomínio
+const DUVIDA_LINGUA = 'Talvez o visitante não fale português';
+
+test('língua: uma fala estrangeira só → a IA pergunta (uma vez) se fala português; não trava o cadastro', async () => {
+  const t = await conversando();
+  t.motor.falarUsuario('Hi, good evening, I am here to visit my friend');
+  await t.tempo.avancar(100);
+  const duvidas = sistemas(t).filter((x) => x.includes(DUVIDA_LINGUA));
+  assert.equal(duvidas.length, 1);
+  assert.match(duvidas[0], /Você fala português\?/);
+  assert.match(duvidas[0], /Do you speak Portuguese\?/);
+  assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 0);
+  // ainda não é estrangeiro: tirar_foto não é bloqueada
+  const r = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.notEqual(r.erro, 'visitante_estrangeiro');
+  // a 2ª fala estrangeira confirma; a dúvida não se repete
+  t.motor.falarUsuario('No, sorry, I do not speak Portuguese');
+  await t.tempo.avancar(100);
+  assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 1);
+  assert.equal(sistemas(t).filter((x) => x.includes(DUVIDA_LINGUA)).length, 1);
+});
+
+test('língua: espanhol na dúvida pergunta também em espanhol', async () => {
+  const t = await conversando();
+  t.motor.falarUsuario('Buenas noches, vengo a visitar a mi amiga');
+  await t.tempo.avancar(100);
+  assert.match(sistemas(t).find((x) => x.includes(DUVIDA_LINGUA)) ?? '', /¿Habla portugués\?/);
+});
+
+test('língua: brasileiro com sobrenome estrangeiro e entregador com "ok/delivery" não disparam nada', async () => {
+  for (const falas of [
+    ['Pedro Dias', 'Pedro Dias', 'isso'],
+    ['Rafael Del Nero', 'cento e seis'],
+    ['Hiro Yamamoto', 'Hiro Yamamoto'],
+    ['Ana Schmidt', 'Ana Schmidt'],
+    ['ok, delivery do iFood', 'ok', 'Lucas Rossi', 'bye'],
+  ]) {
+    const t = await conversando();
+    for (const f of falas) {
+      t.motor.falarUsuario(f);
+      await t.tempo.avancar(3000); // falas separadas (sem a junção R3)
+    }
+    assert.equal(sistemas(t).filter((x) => x.includes(DUVIDA_LINGUA) || x.includes(INSTRUCAO_ESTRANGEIRO)).length, 0, falas.join(' / '));
+  }
+});
+
+test('língua: os nomes do condomínio (ia/nomes) entram no detector e nunca vão à IA', async () => {
+  const sem = await conversando();
+  // falas curtas seguidas viram uma só (R3): 3 s entre elas
+  sem.motor.falarUsuario('Whitworth Thornberry');
+  await sem.tempo.avancar(3000);
+  sem.motor.falarUsuario('Whitworth Thornberry');
+  await sem.tempo.avancar(100);
+  assert.equal(sistemas(sem).filter((x) => x.includes(DUVIDA_LINGUA)).length, 1);
+
+  const api = apiFalsa({ async iaNomes(id) { api.chamadas.push(['iaNomes', id]); return { nomes: ['whitworth', 'thornberry', 7] }; } });
+  const t = await conversando({ api });
+  assert.deepEqual(api.de('iaNomes'), [['iaNomes', 42]]);
+  t.motor.falarUsuario('Whitworth Thornberry');
+  await t.tempo.avancar(3000);
+  t.motor.falarUsuario('Whitworth Thornberry');
+  await t.tempo.avancar(100);
+  assert.equal(sistemas(t).filter((x) => x.includes(DUVIDA_LINGUA)).length, 0);
+  // nem no prompt nem em texto ao motor
+  const tudo = [t.motor.opcoes.sistema, ...t.motor.textos].join('\n').toLowerCase();
+  assert.ok(!tudo.includes('thornberry'));
+});
+
+test('língua: ia/nomes com erro não atrapalha a conversa; emergência não pede os nomes', async () => {
+  const avisos = [];
+  const log = { info() {}, warn: (m) => avisos.push(m), error() {} };
+  const api = apiFalsa({ async iaNomes() { throw new Error('API GET ia/nomes respondeu 404'); } });
+  const t = await conversando({ api, log });
+  t.motor.falarUsuario('boa noite vim visitar meu amigo');
+  await t.tempo.avancar(100);
+  assert.ok(avisos.some((m) => /nomes do condomínio/.test(m)));
+  assert.equal(t.agente.estado?.().erro ?? null, null);
+
+  const api2 = apiFalsa({ async iaNomes(id) { api2.chamadas.push(['iaNomes', id]); return { nomes: [] }; } });
+  await conversando({ api: api2, config: { modo: 'emergencia' } });
+  assert.equal(api2.de('iaNomes').length, 0);
+});

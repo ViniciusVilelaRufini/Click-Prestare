@@ -18,7 +18,7 @@ import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
-import { pareceLinguaEstrangeira, nomeEstrangeiro } from './lingua-estrangeira.js';
+import { avaliarLingua, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
 import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
@@ -68,6 +68,13 @@ const INSTRUCAO_ESTRANGEIRO =
   'Visitante estrangeiro detectado (fala inglês ou espanhol). Chame avisar_morador AGORA com tipo visita, motivo "visitante estrangeiro" e consentimento_rosto falso, com o nome se ele já disse e a unidade identificada (se ainda não identificou a unidade, identifique primeiro com identificar_unidade). Sem pedir consentimento, rosto, maior idade nem documento, e sem esperados_hoje nem tirar_foto. Depois diga ao visitante, no idioma dele, que o morador foi avisado e responde pelo aplicativo.';
 const ORIENTACAO_ESTRANGEIRO = 'Visitante estrangeiro: não faça cadastro, consentimento nem foto. Chame avisar_morador com motivo "visitante estrangeiro" e diga ao visitante, no idioma dele, que o morador foi avisado.';
 const FERRAMENTAS_BLOQUEADAS_ESTRANGEIRO = new Set(['tirar_foto', 'esperados_hoje']);
+// 01/12 (dono): uma fala com cara de outra língua ainda não troca o atendimento (são precisas 2
+// seguidas, lingua-estrangeira.js); na dúvida a IA pergunta, uma vez, se a pessoa fala português.
+const PERGUNTA_PORTUGUES = { en: 'Do you speak Portuguese?', es: '¿Habla portugués?' };
+const instrucaoDuvidaLingua = (idioma) =>
+  `Talvez o visitante não fale português, mas ainda não é certo (nome ou sobrenome estrangeiro e palavras soltas como ok, delivery ou please não contam). Pergunte de forma simples se ele fala português ("Você fala português?"${PERGUNTA_PORTUGUES[idioma] ? ` / "${PERGUNTA_PORTUGUES[idioma]}"` : ''}) e continue o atendimento normal; não trate como visitante estrangeiro só por isso.`;
+// Nomes do condomínio para o detector (ia/nomes): só tokens, ficam no agente e nunca vão à IA.
+const MAX_NOMES_CONHECIDOS = 50_000;
 // Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
 const CONTINUACAO_MS = 2_500;
 // Revisão r1: o encerrar só é barrado se o visitante falou nos últimos 10 s (senão ele já foi embora).
@@ -178,6 +185,8 @@ export function criarAgente({
     },
     ultimaFalaVisitanteEm: null,
     estrangeiro: false, // a trava do visitante estrangeiro está ligada (uma vez por chamada)
+    duvidaLingua: false, // a IA já foi mandada perguntar se o visitante fala português
+    nomesConhecidos: null, // tokens de nome do condomínio (ia/nomes); null até chegar ou sem a rota
     chamarFerramenta: null, // a função de ferramentas da sessão (para o aviso forçado)
     pediuSoletrar: false, // a última fala da IA pediu para soletrar (silêncio maior)
   };
@@ -319,7 +328,17 @@ export function criarAgente({
 
   function verificarEstrangeiro() {
     if (s.estrangeiro || emergencia || s.motivoFim) return;
-    if (!pareceLinguaEstrangeira(falasDoVisitante(), s.transcricao.filter((f) => f.papel === 'ia').map((f) => f.texto))) return;
+    const { decisao, idioma } = avaliarLingua(
+      falasDoVisitante(),
+      s.transcricao.filter((f) => f.papel === 'ia').map((f) => f.texto),
+      { conhecidos: s.nomesConhecidos ?? [] },
+    );
+    if (decisao === 'duvida' && !s.duvidaLingua) {
+      s.duvidaLingua = true;
+      log.info(`${tag} talvez o visitante não fale português (${idioma ?? '?'}): a IA pergunta`);
+      enviarSistema(instrucaoDuvidaLingua(idioma));
+    }
+    if (decisao !== 'estrangeiro') return;
     s.estrangeiro = true;
     log.warn(`${tag} visitante estrangeiro detectado pelas falas; a IA é mandada avisar o morador sem consentimento nem cadastro`);
     enviarSistema(INSTRUCAO_ESTRANGEIRO);
@@ -641,6 +660,17 @@ export function criarAgente({
     if (s.motivoFim) {
       await s.fim;
       return { ok: false };
+    }
+    // Nomes do condomínio para o detector de língua, em segundo plano (não atrasa a abertura; sem a
+    // rota ou com erro, o detector usa só o dicionário). Ficam no agente: nunca vão ao prompt nem a log.
+    if (!emergencia && typeof api.iaNomes === 'function') {
+      Promise.resolve()
+        .then(() => api.iaNomes(idChamada))
+        .then((r) => {
+          const nomes = Array.isArray(r?.nomes) ? r.nomes.filter((n) => typeof n === 'string').slice(0, MAX_NOMES_CONHECIDOS) : [];
+          s.nomesConhecidos = new Set(nomes);
+        })
+        .catch((e) => log.warn(`${tag} sem os nomes do condomínio para o detector de língua: ${e.message}`));
     }
     // O facial chamou uma unidade: ela já é conhecida (R2).
     s.aviso.unidade = ctx.tipo === 'facial_unidade' && !!ctx.unidade;

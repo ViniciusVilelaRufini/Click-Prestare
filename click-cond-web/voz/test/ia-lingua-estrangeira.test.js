@@ -1,14 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { pareceLinguaEstrangeira, nomeEstrangeiro } from '../src/ia/lingua-estrangeira.js';
+import { avaliarLingua, identificar, NOMES_BRASIL, pareceLinguaEstrangeira, nomeEstrangeiro } from '../src/ia/lingua-estrangeira.js';
+import { createRequire } from 'node:module';
 
 test('inglês do sintético 42 marca', () => {
   assert.equal(pareceLinguaEstrangeira(['and good evening i am here to visit', 'my friend in block a apartment one oh six']), true);
   assert.equal(pareceLinguaEstrangeira(['and good evening i am here to visit', 'my friend in block a apartment one oh six', 'my name is john miller', 'yes']), true);
 });
 
-test('uma fala com dois marcadores marca; um marcador só não', () => {
-  assert.equal(pareceLinguaEstrangeira(['Hello, I am here to visit my friend']), true);
+test('uma fala só nunca marca (01/12: 2 falas seguidas); um marcador só também não', () => {
+  assert.equal(pareceLinguaEstrangeira(['Hello, I am here to visit my friend']), false);
+  assert.equal(avaliarLingua(['Hello, I am here to visit my friend']).decisao, 'duvida');
   assert.equal(pareceLinguaEstrangeira(['hello']), false);
   assert.equal(pareceLinguaEstrangeira(['yes']), false);
   assert.equal(pareceLinguaEstrangeira(['yes', 'no']), false);
@@ -16,7 +18,9 @@ test('uma fala com dois marcadores marca; um marcador só não', () => {
 
 test('espanhol marca', () => {
   assert.equal(pareceLinguaEstrangeira(['Buenas noches, vengo a visitar a mi amigo', 'me llamo Carlos Pérez']), true);
-  assert.equal(pareceLinguaEstrangeira(['hola', 'gracias']), true);
+  // palavras soltas são fracas: 2 fracas sem uma forte ficam na dúvida
+  assert.equal(pareceLinguaEstrangeira(['hola', 'gracias']), false);
+  assert.equal(avaliarLingua(['hola', 'gracias']).decisao, 'duvida');
 });
 
 test('português real do sistema nunca marca', () => {
@@ -51,10 +55,10 @@ test('português real misturado não marca', () => {
   }
 });
 
-test('fala da IA em espanhol é sinal extra (visitante já com 2 marcadores)', () => {
-  // espanhol misturado com pt: sem a IA empata no português; a IA em espanhol desempata
+test('01/12: a fala da IA não é evidência de língua (só ajuda a achar o nome repetido)', () => {
+  // espanhol misturado com pt: a fala em pt zera a sequência; a IA em espanhol não desempata mais
   assert.equal(pareceLinguaEstrangeira(['buenas noches', 'minha amiga do bloco']), false);
-  assert.equal(pareceLinguaEstrangeira(['buenas noches', 'minha amiga do bloco'], ['Hola. Para qué unidad es? Gracias.']), true);
+  assert.equal(pareceLinguaEstrangeira(['buenas noches', 'minha amiga do bloco'], ['Hola. Para qué unidad es? Gracias.']), false);
   assert.equal(pareceLinguaEstrangeira(['olá'], ['Hola. Para qué unidad es?']), false);
 });
 
@@ -97,11 +101,103 @@ test('M11: inglês e espanhol de verdade continuam marcando', () => {
   assert.equal(pareceLinguaEstrangeira(['hello good evening', 'apartment one oh six please']), true);
   assert.equal(pareceLinguaEstrangeira(['buenos dias', 'me llamo Pedro Dias']), true);
   assert.equal(pareceLinguaEstrangeira(['buenas tardes', 'quiero visitar a mi amigo del bloque b'], ['Hola, cuál es su nombre?']), true);
-  assert.equal(pareceLinguaEstrangeira(['hi my name is john', 'yes'], ['Hello John, which apartment?']), true);
+  // "yes" é empréstimo solto: uma fala estrangeira só → dúvida (a IA pergunta se fala português)
+  assert.equal(pareceLinguaEstrangeira(['hi my name is john', 'yes'], ['Hello John, which apartment?']), false);
+  assert.equal(avaliarLingua(['hi my name is john', 'yes'], ['Hello John, which apartment?']).decisao, 'duvida');
+  assert.equal(pareceLinguaEstrangeira(['hi my name is john', 'no, i do not speak portuguese'], ['Hello John. Do you speak Portuguese?']), true);
 });
 
 test('M11 revisão: o "I" maiúsculo da IA em inglês não vira palavra de nome', () => {
   // "I" no meio da frase da IA não pode apagar o "i" de "i am" do visitante
-  assert.equal(pareceLinguaEstrangeira(['I am Carlos', 'apartment 106'], ['Thank you Carlos, I will call the resident.']), true);
-  assert.equal(pareceLinguaEstrangeira(['yes I am', 'apartment 106'], ['Okay, I will call apartment 106.']), true);
+  assert.equal(pareceLinguaEstrangeira(['I am Carlos, here to visit my friend', 'apartment 106 please'], ['Thank you Carlos, I will call the resident.']), true);
+  assert.equal(pareceLinguaEstrangeira(['yes I am here to visit', 'apartment 106, I am waiting'], ['Okay, I will call apartment 106.']), true);
+  // "i am" e "apartment" sozinhos são fracos: dúvida, não troca
+  assert.equal(avaliarLingua(['I am Carlos', 'apartment 106'], ['Thank you Carlos, I will call the resident.']).decisao, 'duvida');
+});
+
+// ------------------------------------------------------------------ 01/12: detector inteligente
+// Pedido do dono: o mais inteligente possível, sem nunca confundir brasileiro com sobrenome
+// estrangeiro. Dicionário de nomes (IBGE + TSE), nomes do condomínio, identificador estatístico (eld)
+// e 2 falas seguidas.
+
+const lerDicionario = () => createRequire(import.meta.url)('../src/ia/dados/nomes-brasil.json');
+
+test('dicionário: ≥ 1.500 prenomes e ≥ 2.000 sobrenomes, com fonte, e os de origem estrangeira', () => {
+  const d = lerDicionario();
+  assert.ok(d.prenomes.length >= 1500, `prenomes ${d.prenomes.length}`);
+  assert.ok(d.sobrenomes.length >= 2000, `sobrenomes ${d.sobrenomes.length}`);
+  assert.ok(d.fontes.some((f) => /IBGE/.test(f)) && d.fontes.some((f) => /TSE/.test(f)));
+  for (const w of ['dias', 'del', 'rossi', 'schmidt', 'yamamoto', 'haddad', 'oliveira', 'da', 'de', 'dos', 'van', 'von', 'nero', 'tanaka', 'muller']) {
+    assert.ok(NOMES_BRASIL.has(w), w);
+  }
+  // palavras de função do inglês/espanhol nunca valem como nome
+  for (const w of ['la', 'el', 'los', 'my', 'the', 'soy', 'hola', 'will', 'may']) assert.ok(!NOMES_BRASIL.has(w), w);
+});
+
+test('identificar: inglês e espanhol com confiança; texto curto não decide', () => {
+  assert.deepEqual(identificar('i am here to visit my friend'), { lingua: 'en', confiavel: true });
+  assert.deepEqual(identificar('vengo a visitar a mi amigo'), { lingua: 'es', confiavel: true });
+  assert.equal(identificar('tenho uma entrega para o cento e seis').lingua, 'pt');
+  assert.deepEqual(identificar('ok'), { lingua: null, confiavel: false });
+  assert.deepEqual(identificar('i am'), { lingua: null, confiavel: false });
+});
+
+test('brasileiros com sobrenome estrangeiro, sem a IA repetir o nome, nunca marcam nem ficam em dúvida', () => {
+  const casos = [
+    ['Pedro Dias'],
+    ['Pedro Dias', 'Pedro Dias'],
+    ['Rafael Del Nero', 'Rafael Del Nero', 'isso'],
+    ['Hiro Yamamoto', 'Hiro Yamamoto'],
+    ['Ana Schmidt', 'Ana Schmidt'],
+    ['Hans Schmidt', 'Hans Schmidt', 'trezentos e dois bloco dê'],
+    ['meu nome é Giuseppe Rossi', 'Giuseppe Rossi'],
+    ['Yuki Tanaka Nakamura', 'Abdala Haddad Salomão', 'Klaus Müller Weber'],
+    ['Wellington Washington', 'Kelly Christine Johnson'],
+    ['John Miller', 'John Miller', 'cento e seis'],
+    ['Lucas Van Der Berg', 'Maria Von Kruger'],
+  ];
+  for (const falas of casos) assert.equal(avaliarLingua(falas).decisao, 'portugues', falas.join(' / '));
+});
+
+test('empréstimos soltos (ok, delivery, please, bye, iFood) não contam', () => {
+  const casos = [
+    ['ok', 'delivery do iFood', 'ok please', 'bye'],
+    ['hello', 'yes', 'ok', 'bye', 'thank you'],
+    ['Pedro Dias', 'delivery', 'ok'],
+    ['Lucas Rossi delivery', 'ok bye'],
+    ['delivery', 'delivery do rappi pro cento e seis', 'ok obrigado'],
+  ];
+  for (const falas of casos) assert.equal(avaliarLingua(falas).decisao, 'portugues', falas.join(' / '));
+});
+
+test('nomes do condomínio (conhecidos) também saem do texto', () => {
+  // sobrenome raro, fora do dicionário, com cara de inglês: sem o contexto fica na dúvida (nunca troca)
+  const falas = ['Whitworth Thornberry', 'Whitworth Thornberry'];
+  assert.equal(avaliarLingua(falas).decisao, 'duvida');
+  assert.equal(pareceLinguaEstrangeira(falas), false);
+  assert.equal(avaliarLingua(falas, [], { conhecidos: ['whitworth', 'thornberry'] }).decisao, 'portugues');
+  // acento e caixa do token não importam; token inválido é ignorado
+  assert.equal(avaliarLingua(falas, [], { conhecidos: ['Whitworth', 'THORNBERRY', null, 3] }).decisao, 'portugues');
+  // palavra protegida não vira nome nem pelo condomínio
+  assert.equal(pareceLinguaEstrangeira(['hello my name is', 'i am here to visit my friend'], [], { conhecidos: ['my', 'friend'] }), true);
+});
+
+test('2 falas seguidas: fala em português no meio zera; fala neutra no meio não', () => {
+  assert.equal(avaliarLingua(['hello good evening', 'boa noite, vim visitar meu amigo', 'apartment one oh six please']).decisao, 'duvida');
+  assert.equal(avaliarLingua(['hello good evening', '106', 'apartment one oh six please']).decisao, 'estrangeiro');
+  // português vence no total: mais falas em pt que estrangeiras não marca
+  assert.equal(avaliarLingua(['sim', 'isso', 'boa noite', 'hello good evening', 'i am here to visit my friend']).decisao, 'duvida');
+});
+
+test('estrangeiro de verdade: idioma devolvido', () => {
+  const en = avaliarLingua(['Hi, good evening. I am here to visit my friend', 'block A, apartment one oh six', 'my name is John Miller']);
+  assert.deepEqual([en.decisao, en.idioma], ['estrangeiro', 'en']);
+  const es = avaliarLingua(['Hola, buenas noches. Vengo a visitar a mi amiga', 'me llamo Lucía Fernández']);
+  assert.deepEqual([es.decisao, es.idioma], ['estrangeiro', 'es']);
+  const nao = avaliarLingua(['no, english', 'sorry, i do not speak portuguese']);
+  assert.deepEqual([nao.decisao, nao.idioma], ['estrangeiro', 'en']);
+});
+
+test('avaliarLingua: entradas inválidas são português', () => {
+  for (const x of [null, undefined, [], [null, 3], 'texto']) assert.equal(avaliarLingua(x).decisao, 'portugues');
 });

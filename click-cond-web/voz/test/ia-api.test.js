@@ -125,3 +125,16 @@ test('rotas da escuta: inicio, trecho e fim com x-voz-token; id inválido rejeit
   ]);
   for (const p of fetch.pedidos) assert.equal(p.op.headers['x-voz-token'], 'tok');
 });
+
+test('iaNomes: GET ia/nomes com x-voz-token (tokens de nome do condomínio para o detector de língua)', async () => {
+  const { api, fetch, restaurar } = montar({ nomes: ['dias', 'rossi'] });
+  try {
+    assert.deepEqual(await api.iaNomes(7), { nomes: ['dias', 'rossi'] });
+    await assert.rejects(api.iaNomes('7/../x'), /id de chamada inválido/);
+  } finally {
+    restaurar();
+  }
+  assert.deepEqual(fetch.pedidos.map((p) => [p.op.method, p.url, p.corpo, p.op.headers['x-voz-token']]), [
+    ['GET', 'https://api.teste/api/interno/interfone/chamadas/7/ia/nomes', undefined, 'tok'],
+  ]);
+});

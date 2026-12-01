@@ -18,6 +18,7 @@
     "@aws-sdk/client-transcribe-streaming": "^3.1180.0",
     "@smithy/node-http-handler": "^4.14.2",
     "ari-client": "^2.2.0",
+    "eld": "^2.1.1",
     "jsonwebtoken": "^9.0.3"
   }
 }

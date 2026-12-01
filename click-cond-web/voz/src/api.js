@@ -43,6 +43,9 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     batimento: (dados) => pedir('POST', '/interno/interfone/voz/batimento', dados),
 
     iaContexto: (id) => ia(id, 'GET', 'contexto'),
+    // Tokens de nome do condomínio (minúsculos, sem vínculo com unidade): só para o detector de língua
+    // (lingua-estrangeira.js) não contar nome como evidência; nunca vão à IA.
+    iaNomes: (id) => ia(id, 'GET', 'nomes'),
     // nome_morador (bancada 29/11): quem não sabe a unidade diz o nome do morador; sem texto, só ele.
     iaUnidade: (id, texto, nomeMorador) =>
       ia(id, 'POST', 'unidade', {
