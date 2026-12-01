@@ -261,3 +261,20 @@ Chamadas duplicadas:
 - **Celular (390 px):** menu hambúrguer e tabelas em cards.
 - **Interfone:** histórico por data funciona.
 - **Telas bem resolvidas:** detalhe do visitante, modal de exportação LGPD e importação em massa.
+
+---
+
+## Status das correções (01/12/2026)
+
+Todos os achados e melhorias deste relatório foram corrigidos no branch `fix/varredura-console-2026-11-30` (plano `docs/superpowers/plans/2026-11-30-correcoes-varredura-console.md`, Tasks 1–20), com revisão por tarefa, revisão final do branch inteiro (API e console) e uma onda final de correções.
+
+- Segredos e CPF: `interfone_senha` não sai mais para ninguém; `token_entrega` só para o síndico; CPF mascarado em listas, fichas, painel (card "Acesso Facial", entradas/saídas) e exportação; valor cheio só pelas rotas auditadas (`DOCUMENTO_REVELADO`); busca por documento feita no servidor.
+- Autorização: rotas de síndico (regras/caminhos de acesso, relatório de visitantes, taxas no livro caixa, link-user, backup do Guarita, ações do facial) não aceitam mais o porteiro.
+- Sessão: logout revoga o token (Redis com fallback em memória, sem travar quando o Redis cai); aviso "Sua sessão foi encerrada"; Sair em uma aba derruba as outras; aviso de versão nova; token fora da URL em /entrega e /convite; senha 8+ e fora da lista de comuns também na redefinição.
+- Histórico facial: foto/documento/apto pelo espaço certo do id (Pessoa × Visita) e pelas colunas tipadas de eventos; sem dados de terceiros.
+- Movimento de hoje: cartão e painel expandido contam pela mesma regra (eco da ponte, mesma pessoa em 2 min, interfone + check-in, reentrada).
+- Busca de unidade ("b104", "Bloco B 1", "104"), tabelas a 1366×768 (coluna Ações fixa), câmera acima da gaveta, títulos por rota, 404, confirmação ao sair, marca Prestare.
+
+SQL aplicado no RDS antes do deploy: `UPDATE Ocorrencias_Categorias SET sla_horas = 4 WHERE nome = 'Dispositivos' AND sla_horas IS NULL;` (1 linha).
+
+Fora do escopo / decisões abertas: `meus-eventos` do app mistura espaços de id; `GET /visitantes/validar/:codigo` devolve o CPF cheio ao porteiro (mantido: conferência no portão); `buscar/pessoa`, `vagas/beneficiarios` e `moradores/:id/atividade` ainda devolvem documento cheio; trocar a senha SIP do facial do Boa Vista; telas do app ainda dizem "mínimo 6" na redefinição do síndico.
