@@ -42,7 +42,8 @@ void main() {
 
     test('vídeo fica só com os H264 e os rtx que apontam para eles', () {
       final v = _secao(saida, 'video');
-      expect(_pts(v.first), ['102', '103', '104', '105']);
+      // Constrained Baseline (42e01f) primeiro: a central fica com o primeiro do m=.
+      expect(_pts(v.first), ['104', '105', '102', '103']);
       expect(_comPayload(v), ['102', '103', '104', '105']);
       expect(v, contains('a=fmtp:103 apt=102'));
       expect(v, contains('a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=42e01f'));
@@ -99,7 +100,8 @@ void main() {
     final v = _secao(s, 'video');
 
     test('mantém no máximo 2 H264, preferindo packetization-mode=1 com 42e01f e depois 42001f', () {
-      expect(_pts(v.first), ['106', '107', '108', '109']);
+      // O preferido primeiro (a central fica com o primeiro do m=).
+      expect(_pts(v.first), ['108', '109', '106', '107']);
       expect(
         v.where((l) => RegExp(r'^a=rtpmap:\d+ H264/').hasMatch(l)).toList(),
         ['a=rtpmap:106 H264/90000', 'a=rtpmap:108 H264/90000'],
