@@ -324,7 +324,9 @@ const expirado = (id) => ({ id, ok: false, error: 'expirado na fila do agente' }
 test('prazoDoComando(): padrão por tipo ABAIXO do da nuvem; ttl_ms da nuvem manda; open_door tem teto rígido de 10 s', () => {
   assert.equal(ERRO_EXPIRADO, 'expirado na fila do agente');
   for (const type of ['open_door', 'ping', 'snapshot', 'remove']) assert.equal(prazoDoComando({ type }), 10000, type);
-  for (const type of ['enroll', 'update', 'list_users', 'remove_users', 'interfone_config']) assert.equal(prazoDoComando({ type }), 20000, type);
+  for (const type of ['enroll', 'update', 'list_users', 'remove_users', 'interfone_config', 'interfone_copia', 'interfone_restaurar']) {
+    assert.equal(prazoDoComando({ type }), 20000, type);
+  }
   assert.equal(prazoDoComando({ type: 'novidade' }), 10000);
   assert.equal(prazoDoComando({ type: 'toString' }), 10000, 'nome herdado de Object não vira prazo');
   // ttl_ms vindo da nuvem: vale para mais e para menos...
@@ -680,4 +682,23 @@ test('interfone_config enxerga um open_door que chegou depois na fila do mesmo a
   segura.resolver();
   await Promise.all([p1, p2]);
   assert.deepEqual(ordem, ['interfone_config', 'open_door']);
+});
+
+test('interfone_copia e interfone_restaurar também recebem _prazoRestanteMs e _haUrgenteNaFila', async () => {
+  for (const type of ['interfone_copia', 'interfone_restaurar']) {
+    let visto = null;
+    const d = criarDespachante({
+      executar: async (device, cmd) => {
+        visto = cmd;
+        return { ok: true };
+      },
+      postarResultado: async () => {},
+      log: logMudo,
+      agora: () => 0,
+    });
+    await d.despachar([{ device: PORTA, commands: [{ id: type, type, ttl_ms: 20000 }] }]);
+    assert.equal(typeof visto._prazoRestanteMs, 'function', type);
+    assert.equal(visto._prazoRestanteMs(), 20000, type);
+    assert.equal(typeof visto._haUrgenteNaFila, 'function', type);
+  }
 });

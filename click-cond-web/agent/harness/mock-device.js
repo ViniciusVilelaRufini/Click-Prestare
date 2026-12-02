@@ -406,12 +406,41 @@ function sipDeFabrica() {
     UserEnable: 'false',
     UserID: '',
     UserType: '2',
+    // Campos que o SS 3530 (fw IB009) mostra e a bancada de 28/11 ajustou.
+    DirectCall: 'true',
+    RouteEnable: 'true',
+    'Route[0]': 'sip:10.30.1.2:5060;lr',
+    OutboundProxy: '',
+    OutboundProxyPort: '5060',
+  };
+}
+
+/** Vídeo de fábrica (configManager name=Encode): principal em High, 2 Mbit/s, 30 fps. */
+function encodeDeFabrica() {
+  return {
+    'Encode[0].MainFormat[0].Video.Compression': 'H.264',
+    'Encode[0].MainFormat[0].Video.Profile': 'High',
+    'Encode[0].MainFormat[0].Video.BitRate': '2048',
+    'Encode[0].MainFormat[0].Video.BitRateControl': 'CBR',
+    'Encode[0].MainFormat[0].Video.FPS': '30',
+    'Encode[0].MainFormat[0].Video.GOP': '60',
+    'Encode[0].MainFormat[0].Video.Width': '1280',
+    'Encode[0].MainFormat[0].Video.Height': '720',
+    'Encode[0].ExtraFormat[0].Video.BitRate': '1024',
+    'Encode[0].ExtraFormat[0].Video.FPS': '30',
   };
 }
 
 /** Volta o interfone do aparelho falso ao estado de fábrica (e desliga as falhas simuladas). */
 function reiniciarInterfoneDahua() {
   estado.dahua.sip = sipDeFabrica();
+  estado.dahua.encode = encodeDeFabrica();
+  // Firmware sem a configuração Encode por configManager; ou que recusa o setConfig dela.
+  estado.dahua.semEncode = false;
+  estado.dahua.encodeRecusa = false;
+  estado.dahua.gravacoesEncode = 0;
+  // Firmware sem os campos da bancada (só a conta SIP básica da doc).
+  estado.dahua.sipBasico = false;
   estado.dahua.contatos = []; // registros VideoTalkContact (com RecNo)
   estado.dahua.proximoRecNo = 1;
   // Simulações: firmware que esconde a senha na leitura; firmware sem a
@@ -479,8 +508,10 @@ function responderConfigSip(url, acao, texto) {
       texto('Error\r\nBad Request!\r\n', 400);
       return true;
     }
+    const BASICOS = ['AccoutName', 'AuthID', 'AuthPassword', 'LocalRTPPort', 'LocalSIPPort', 'RegisterRealm', 'SIPServer', 'SIPServerPort', 'UserEnable', 'UserID', 'UserType'];
     const linhas = Object.entries(estado.dahua.sip)
       .filter(([k]) => !(k === 'AuthID' && estado.dahua.sipSemAuthID))
+      .filter(([k]) => !estado.dahua.sipBasico || BASICOS.includes(k))
       .map(([k, v]) => {
         let valor = v;
         if (k === 'AuthPassword' && estado.dahua.mascararSenhaSip) valor = '******';
@@ -504,6 +535,25 @@ function responderConfigSip(url, acao, texto) {
     }
     estado.dahua.gravacoesSip++;
     estado.dahua.ultimoSetSip = [...p.keys()].join('&');
+    texto('OK\r\n');
+    return true;
+  }
+  // Vídeo (configManager name=Encode): linhas `table.Encode[0].MainFormat[0].Video.<Campo>=<valor>`.
+  if (acao === 'getConfig' && p.get('name') === 'Encode') {
+    if (estado.dahua.semEncode) {
+      texto('Error\r\nBad Request!\r\n', 400);
+      return true;
+    }
+    texto(Object.entries(estado.dahua.encode).map(([k, v]) => `table.${k}=${v}`).join('\r\n') + '\r\n');
+    return true;
+  }
+  if (acao === 'setConfig' && [...p.keys()].some((k) => k.startsWith('Encode['))) {
+    if (estado.dahua.semEncode || estado.dahua.encodeRecusa) {
+      texto('Error\r\nBad Request!\r\n', 400);
+      return true;
+    }
+    for (const [k, v] of p) if (k.startsWith('Encode[')) estado.dahua.encode[k] = v;
+    estado.dahua.gravacoesEncode++;
     texto('OK\r\n');
     return true;
   }

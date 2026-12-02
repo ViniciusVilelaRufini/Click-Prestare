@@ -28,6 +28,21 @@
  *     mostra, servidor normalizado (domínio ou IP), senha não comparada;
  *     divergência vira aviso;
  *   - a senha SIP não aparece em log, resultado nem mensagem de erro.
+ *
+ * Ajustes da bancada (28/11, SS 3530 fw IB009, interfone funcionando ponta a
+ * ponta), aplicados junto com a conta e SÓ nos campos que o aparelho mostra:
+ *   - SIP.LocalSIPPort=5070 (roteadores redirecionam 5062/5064/5065 e o SIP
+ *     ALG mexe na 5060), SIP.RouteEnable=false (rota de fábrica 10.30.1.2),
+ *     SIP.DirectCall=false (o botão abre o teclado e o visitante digita o
+ *     ramal) e o proxy de saída na central (SIP.OutboundProxy/Port);
+ *   - vídeo principal (configManager name=Encode, Encode[0].MainFormat[0].Video):
+ *     H.264 Baseline, 768 kbit/s, 15 fps, GOP 30. Falha no vídeo vira aviso.
+ *   - O MTU do facial é ignorado pelo aparelho (a central resolve): não mexe.
+ *
+ * "Usar como interfone" (02/12): antes de aplicar, a nuvem pede
+ * `interfone_copia` (lê SIP e Encode inteiros, não escreve nada) e guarda a
+ * cópia; "Desfazer" manda `interfone_restaurar` com ela: volta os campos que
+ * a configuração mexe e tira os contatos do Prestare (os manuais ficam).
  */
 
 const crypto = require('crypto');
@@ -37,8 +52,37 @@ const { parseDahuaINI } = require('../lib/dahua-formato');
 const { lerJson, gravarJsonAtomico } = require('../core/estado');
 const { sleep } = require('../lib/http');
 
-/** Campos da conta SIP que o agente administra (o resto fica como está no aparelho). */
-const CAMPOS_SIP = ['SIPServer', 'SIPServerPort', 'UserID', 'AuthID', 'UserEnable'];
+/**
+ * Campos da conta SIP que o agente administra (o resto fica como está no
+ * aparelho): a conta e os ajustes da bancada de 28/11.
+ */
+const CAMPOS_SIP = [
+  'SIPServer',
+  'SIPServerPort',
+  'UserID',
+  'AuthID',
+  'UserEnable',
+  'LocalSIPPort',
+  'RouteEnable',
+  'DirectCall',
+  'OutboundProxy',
+  'OutboundProxyPort',
+];
+/** Porta SIP local do facial (bancada 28/11: 5062/5064/5065 redirecionadas no roteador, 5060 com SIP ALG). */
+const PORTA_SIP_LOCAL = '5070';
+/** Campos verdadeiro/falso (o firmware mostra "true"/"false" ou "1"/"0"). */
+const CAMPOS_BOOLEANOS = new Set(['UserEnable', 'RouteEnable', 'DirectCall']);
+/** Campos com endereço de servidor (comparados normalizados: domínio ou IP do domínio). */
+const CAMPOS_SERVIDOR = new Set(['SIPServer', 'OutboundProxy']);
+/** Stream principal do vídeo (configManager name=Encode). */
+const PREFIXO_VIDEO = 'Encode[0].MainFormat[0].Video.';
+/** Vídeo leve que a bancada validou (vinha High, 2 Mbit/s, 30 fps). */
+const VIDEO = { Profile: 'Baseline', BitRate: '768', FPS: '15', GOP: '30' };
+const AVISO_VIDEO_MANUAL = 'vídeo: ajuste à mão o stream principal do facial (H.264 Baseline, 768 kbit/s, 15 fps, GOP 30)';
+/** Teto de campos por seção na cópia de segurança (tabela maior que isso não é a que conhecemos). */
+const MAX_CAMPOS_COPIA = 3000;
+/** Nome de campo aceito na cópia (o que o configManager devolve: letras, números, _, [], .). */
+const CAMPO_COPIA = /^[A-Za-z0-9_.[\]]{1,120}$/;
 /** Sem estes na leitura, não é a tabela que conhecemos: não grava nada. */
 const CAMPOS_SIP_OBRIGATORIOS = ['SIPServer', 'UserID'];
 /** Marca dos contatos gravados pelo agente: só esses são alterados ou removidos. */
@@ -165,7 +209,7 @@ async function mesmoServidor(doAparelho, nosso) {
 }
 
 function mesmoValor(campo, lido, desejado) {
-  if (campo === 'UserEnable') {
+  if (CAMPOS_BOOLEANOS.has(campo)) {
     const v = String(lido ?? '').trim().toLowerCase();
     return (v === 'true' || v === '1') === (desejado === 'true');
   }
@@ -261,8 +305,7 @@ async function camposDiferentes(tabela, desejado, cfg, anterior) {
   const avisos = [];
   for (const k of Object.keys(desejado)) {
     const lido = tabela[k];
-    const igual =
-      k === 'SIPServer' ? await mesmoServidor(lido, desejado[k]) : mesmoValor(k, lido, desejado[k]);
+    const igual = CAMPOS_SERVIDOR.has(k) ? await mesmoServidor(lido, desejado[k]) : mesmoValor(k, lido, desejado[k]);
     if (igual) continue;
     if (anterior && anterior.lidoDepois && anterior.lidoDepois[k] === lido) {
       avisos.push(`conta SIP: o aparelho mostra ${k}="${lido}" (enviado "${desejado[k]}")`);
@@ -307,6 +350,12 @@ async function configurarContaSip(req, relogio, device, cfg, portaEsperando = ()
     UserID: cfg.conta,
     AuthID: cfg.conta,
     UserEnable: 'true',
+    // Ajustes da bancada de 28/11 (ver o cabeçalho).
+    LocalSIPPort: PORTA_SIP_LOCAL,
+    RouteEnable: 'false',
+    DirectCall: 'false',
+    OutboundProxy: cfg.servidor,
+    OutboundProxyPort: String(cfg.porta),
   };
   const desejado = Object.fromEntries(CAMPOS_SIP.filter((k) => k in tabela).map((k) => [k, todos[k]]));
   const anterior = mem().get(String(device.id)) || null;
@@ -345,14 +394,65 @@ async function configurarContaSip(req, relogio, device, cfg, portaEsperando = ()
   } else {
     for (const k of Object.keys(desejado)) {
       lidoDepois[k] = depois.tabela[k];
-      const igual =
-        k === 'SIPServer' ? await mesmoServidor(depois.tabela[k], desejado[k]) : mesmoValor(k, depois.tabela[k], desejado[k]);
+      const igual = CAMPOS_SERVIDOR.has(k)
+        ? await mesmoServidor(depois.tabela[k], desejado[k])
+        : mesmoValor(k, depois.tabela[k], desejado[k]);
       if (!igual) avisosDepois.push(`conta SIP: o aparelho mostra ${k}="${depois.tabela[k] ?? ''}" (enviado "${desejado[k]}")`);
     }
     if (senhaLegivel(depois.tabela.AuthPassword)) senhaLida = sha(depois.tabela.AuthPassword);
   }
   lembrar(device.id, { impressao: impressaoDe(cfg), senhaLida, lidoDepois });
   return { alterado: true, campos: senhaMudou ? [...diferentes, 'AuthPassword'] : diferentes, avisos: avisosDepois };
+}
+
+// ---------- Vídeo (stream principal) ----------
+
+/** Linhas `table.<chave>=<valor>` do configManager → { <chave>: valor } (chave sem o "table."). */
+function lerLinhasTable(raw) {
+  const out = {};
+  for (const linha of String(raw || '').split(/\r?\n/)) {
+    if (!linha.startsWith('table.')) continue;
+    const i = linha.indexOf('=');
+    if (i < 0) continue;
+    out[linha.slice('table.'.length, i)] = linha.slice(i + 1).trim();
+  }
+  return out;
+}
+
+async function lerEncode(req) {
+  const res = await req('GET', '/cgi-bin/configManager.cgi?action=getConfig&name=Encode');
+  const tabela = lerLinhasTable(res.raw);
+  if (!ok2xx(res) || !Object.keys(tabela).some((k) => k.startsWith('Encode['))) {
+    return { erro: `o aparelho não devolveu a configuração de vídeo (configManager name=Encode, HTTP ${res.status})` };
+  }
+  return { tabela };
+}
+
+function mesmoVideo(campo, lido, desejado) {
+  const a = String(lido ?? '').trim();
+  return campo === 'Profile' ? a.toLowerCase() === desejado.toLowerCase() : a === desejado;
+}
+
+/**
+ * Stream principal leve (bancada 28/11). Só os campos que o aparelho mostra;
+ * qualquer falha vira aviso (a conta SIP já vale sem isto).
+ */
+async function configurarVideo(req, relogio, portaEsperando = () => false) {
+  const nada = (aviso) => ({ alterado: false, campos: [], avisos: aviso ? [aviso] : [] });
+  if (!relogio.temTempo()) return nada(`${AVISO_VIDEO_MANUAL} (não coube no prazo; clique de novo)`);
+  const lido = await lerEncode(req);
+  if (lido.erro) return nada(`${AVISO_VIDEO_MANUAL} — ${lido.erro}`);
+  const presentes = Object.keys(VIDEO).filter((k) => `${PREFIXO_VIDEO}${k}` in lido.tabela);
+  if (presentes.length === 0) return nada(`${AVISO_VIDEO_MANUAL} — o aparelho não mostra o stream principal`);
+  const campos = presentes.filter((k) => !mesmoVideo(k, lido.tabela[`${PREFIXO_VIDEO}${k}`], VIDEO[k]));
+  if (campos.length === 0) return nada(null);
+  if (portaEsperando()) return { pausado: true };
+  const query = campos.map((k) => `${PREFIXO_VIDEO}${k}=${encodeURIComponent(VIDEO[k])}`).join('&');
+  const res = await req('GET', `/cgi-bin/configManager.cgi?action=setConfig&${query}`);
+  if (!ok2xx(res) || !/^\s*OK\b/i.test(String(res.raw || ''))) {
+    return nada(`${AVISO_VIDEO_MANUAL} — o aparelho recusou (HTTP ${res.status}): ${trecho(res)}`);
+  }
+  return { alterado: true, campos, avisos: [] };
 }
 
 // ---------- Lista telefônica ----------
@@ -597,6 +697,7 @@ async function executar(device, entrada, { lanRequest, lanTimeoutMs = 8000, rest
   };
 
   const contatos = { inseridos: 0, atualizados: 0, removidos: 0, iguais: 0 };
+  let videoResumo = { alterado: false, campos: [] };
   // Porta esperando (antes de começar, antes do setConfig, entre as páginas
   // da lista, entre gravações): devolve parcial na hora; repetir continua.
   const pausado = (sipResumo, avisos = []) => ({
@@ -604,6 +705,7 @@ async function executar(device, entrada, { lanRequest, lanTimeoutMs = 8000, rest
     parcial: true,
     restantes: null,
     sip: sipResumo,
+    video: videoResumo,
     contatos,
     conflitos: [],
     avisos: [...avisos, AVISO_PORTA_ESPERANDO],
@@ -622,6 +724,12 @@ async function executar(device, entrada, { lanRequest, lanTimeoutMs = 8000, rest
   const sipResumo = { alterado: sip.alterado, campos: sip.campos };
   const avisos = [...sip.avisos];
   const estado = sip.alterado ? 'gravada' : 'já estava certa';
+
+  if (portaEsperando()) return pausado(sipResumo, avisos);
+  const video = await configurarVideo(req, relogio, portaEsperando);
+  if (video.pausado) return pausado(sipResumo, avisos);
+  videoResumo = { alterado: video.alterado, campos: video.campos };
+  avisos.push(...video.avisos);
 
   if (portaEsperando()) return pausado(sipResumo, avisos);
   const lido = await lerContatos(req, relogio, portaEsperando);
@@ -698,15 +806,197 @@ async function executar(device, entrada, { lanRequest, lanTimeoutMs = 8000, rest
     parcial: restantes > 0 || cedeu,
     restantes,
     sip: sipResumo,
+    video: videoResumo,
     contatos,
     conflitos: plano.conflitos,
     avisos,
   };
 }
 
+// ---------- Cópia de segurança e Desfazer ("Usar como interfone") ----------
+
+/** Só a parte de uma seção: { 'SIP.UserID': 'x' } → { UserID: 'x' } (prefixo 'SIP.'). */
+function secao(tabela, prefixo) {
+  const out = {};
+  for (const [k, v] of Object.entries(tabela)) if (k.startsWith(prefixo)) out[k.slice(prefixo.length)] = v;
+  return out;
+}
+
+/**
+ * `interfone_copia`: lê a configuração SIP e a de vídeo inteiras e devolve
+ * para a nuvem guardar. NÃO escreve nada no aparelho. Sem a SIP não há cópia
+ * (e a nuvem não aplica nada). A cópia leva a senha SIP que estiver no
+ * aparelho (para o Desfazer); ela não vai para log nem para erro.
+ */
+async function copiarInterfone(device, ctx) {
+  let senhaLida = '';
+  try {
+    const r = await executarCopia(device, ctx, (s) => {
+      senhaLida = s;
+    });
+    if (r.error) r.error = semSenha(r.error, senhaLida);
+    if (Array.isArray(r.avisos)) r.avisos = r.avisos.map((a) => semSenha(a, senhaLida));
+    return r;
+  } catch (e) {
+    return { ok: false, error: `interfone: cópia de segurança não feita: ${semSenha((e && e.message) || e, senhaLida)}` };
+  }
+}
+
+async function executarCopia(device, { lanRequest, lanTimeoutMs = 8000, restanteDoPrazo } = {}, guardarSenha = () => {}) {
+  const relogio = criarRelogio(restanteDoPrazo, lanTimeoutMs);
+  const req = (method, path, opts = {}) => lanRequest(device, method, path, { ...opts, timeout: relogio.timeout() });
+  const resSip = await req('GET', '/cgi-bin/configManager.cgi?action=getConfig&name=SIP');
+  const sip = secao(lerLinhasTable(resSip.raw), 'SIP.');
+  if (typeof sip.AuthPassword === 'string') guardarSenha(sip.AuthPassword);
+  const faltam = CAMPOS_SIP_OBRIGATORIOS.filter((k) => !(k in sip));
+  if (!ok2xx(resSip) || faltam.length) {
+    return {
+      ok: false,
+      error: `interfone: cópia de segurança não feita — o aparelho não devolveu a configuração SIP (HTTP ${
+        resSip.status
+      }): ${trecho(resSip)}; nada foi alterado`,
+    };
+  }
+  if (Object.keys(sip).length > MAX_CAMPOS_COPIA) {
+    return { ok: false, error: 'interfone: cópia de segurança não feita — configuração SIP grande demais; nada foi alterado' };
+  }
+  const avisos = [];
+  let encode = null;
+  if (relogio.temTempo()) {
+    const lido = await lerEncode(req);
+    if (lido.erro) avisos.push(`vídeo: ${lido.erro}; o Desfazer não volta o vídeo`);
+    else {
+      encode = Object.fromEntries(
+        Object.entries(lido.tabela)
+          .filter(([k]) => k.startsWith('Encode['))
+          .slice(0, MAX_CAMPOS_COPIA),
+      );
+    }
+  } else {
+    avisos.push('vídeo: a cópia do vídeo não coube no prazo; o Desfazer não volta o vídeo');
+  }
+  console.log(`[agente] ${device.nome}: cópia de segurança do interfone lida (SIP${encode ? ' + vídeo' : ''})`);
+  return { ok: true, copia: { formato: 1, lido_em: new Date().toISOString(), secoes: { SIP: sip, Encode: encode } }, avisos };
+}
+
+/** Cópia que veio da nuvem: objeto de texto → texto, nomes de campo conhecidos. */
+function validarCopia(copia) {
+  const tabelaOk = (t) =>
+    !!t &&
+    typeof t === 'object' &&
+    !Array.isArray(t) &&
+    Object.keys(t).length <= MAX_CAMPOS_COPIA &&
+    Object.entries(t).every(([k, v]) => CAMPO_COPIA.test(k) && typeof v === 'string');
+  const secoes = copia && typeof copia === 'object' ? copia.secoes : null;
+  if (!secoes || typeof secoes !== 'object') return { erro: 'cópia de segurança ausente' };
+  const { SIP: sip, Encode: encode } = secoes;
+  if (!tabelaOk(sip) || Object.keys(sip).length === 0) return { erro: 'cópia de segurança sem a configuração SIP' };
+  if (encode !== null && encode !== undefined && !tabelaOk(encode)) {
+    return { erro: 'cópia de segurança com a configuração de vídeo ilegível' };
+  }
+  return { sip, encode: encode || null };
+}
+
+/**
+ * `interfone_restaurar` ("Desfazer"): volta, da cópia, os campos que a
+ * configuração automática mexe (conta SIP + ajustes, e o vídeo principal) e
+ * tira os contatos do Prestare (Notes=prestare); os manuais ficam. Senha
+ * escondida na cópia ("******") não é gravada (vira aviso). Muitos contatos:
+ * `parcial` — repetir continua (regravar a conta é inofensivo).
+ */
+async function restaurarInterfone(device, copia, ctx) {
+  const sipDaCopia = copia && copia.secoes && copia.secoes.SIP;
+  const senhaAntiga = sipDaCopia && typeof sipDaCopia.AuthPassword === 'string' ? sipDaCopia.AuthPassword : '';
+  try {
+    const r = await executarRestauro(device, copia, ctx);
+    if (r.error) r.error = semSenha(r.error, senhaAntiga);
+    if (Array.isArray(r.avisos)) r.avisos = r.avisos.map((a) => semSenha(a, senhaAntiga));
+    return r;
+  } catch (e) {
+    return { ok: false, error: `interfone: desfazer: ${semSenha((e && e.message) || e, senhaAntiga)}` };
+  }
+}
+
+async function executarRestauro(device, copia, { lanRequest, lanTimeoutMs = 8000, restanteDoPrazo, haUrgenteNaFila } = {}) {
+  const v = validarCopia(copia);
+  if (v.erro) return { ok: false, error: `interfone: ${v.erro} — nada foi enviado ao aparelho` };
+  const relogio = criarRelogio(restanteDoPrazo, lanTimeoutMs);
+  const req = (method, path, opts = {}) => lanRequest(device, method, path, { ...opts, timeout: relogio.timeout() });
+  const portaEsperando = () => {
+    try {
+      return typeof haUrgenteNaFila === 'function' && haUrgenteNaFila() === true;
+    } catch {
+      return false;
+    }
+  };
+  const avisos = [];
+
+  // Conta SIP e ajustes, como estavam na cópia.
+  const sipCampos = [...CAMPOS_SIP, 'AuthPassword'].filter((k) => {
+    if (!(k in v.sip)) return false;
+    if (k !== 'AuthPassword' || senhaLegivel(v.sip[k])) return true;
+    avisos.push('a senha SIP antiga não foi copiada (o aparelho a esconde): confira a senha da conta SIP à mão');
+    return false;
+  });
+  const query = sipCampos.map((k) => `SIP.${k}=${encodeURIComponent(v.sip[k])}`).join('&');
+  const resSip = await req('GET', `/cgi-bin/configManager.cgi?action=setConfig&${query}`);
+  if (!ok2xx(resSip) || !/^\s*OK\b/i.test(String(resSip.raw || ''))) {
+    return { ok: false, error: `interfone: o aparelho recusou voltar a conta SIP (HTTP ${resSip.status}): ${trecho(resSip)}` };
+  }
+  // O que o agente lembrava de ter gravado não vale mais: a próxima configuração grava tudo de novo.
+  mem().delete(String(device.id));
+  mem().delete(`contatos:${device.id}`);
+  if (arquivoSip) {
+    try {
+      gravarJsonAtomico(arquivoSip, Object.fromEntries(mem()));
+    } catch (e) {
+      console.error(`[agente] falha ao salvar ${arquivoSip}: ${e.message || e}`);
+    }
+  }
+
+  // Vídeo, como estava (falha vira aviso).
+  const video = { restaurado: false, campos: [] };
+  const camposVideo = v.encode ? Object.keys(VIDEO).filter((k) => `${PREFIXO_VIDEO}${k}` in v.encode) : [];
+  if (!v.encode) avisos.push('vídeo: a cópia não tem o vídeo; confira o stream principal à mão');
+  else if (camposVideo.length && relogio.temTempo()) {
+    const q = camposVideo.map((k) => `${PREFIXO_VIDEO}${k}=${encodeURIComponent(v.encode[`${PREFIXO_VIDEO}${k}`])}`).join('&');
+    const res = await req('GET', `/cgi-bin/configManager.cgi?action=setConfig&${q}`);
+    if (ok2xx(res) && /^\s*OK\b/i.test(String(res.raw || ''))) Object.assign(video, { restaurado: true, campos: camposVideo });
+    else avisos.push(`vídeo: o aparelho recusou voltar o vídeo (HTTP ${res.status}); confira o stream principal à mão`);
+  }
+
+  // Contatos do Prestare saem; os manuais ficam.
+  const contatos = { removidos: 0 };
+  const sipResumo = { restaurado: true, campos: sipCampos };
+  const resumo = (extra) => ({ ok: true, sip: sipResumo, video, contatos, avisos, ...extra });
+  if (portaEsperando()) return resumo({ parcial: true, restantes: null, avisos: [...avisos, AVISO_PORTA_ESPERANDO] });
+  const lido = await lerContatos(req, relogio, portaEsperando);
+  if (lido.pausado || lido.semTempo) return resumo({ parcial: true, restantes: null });
+  if (lido.erro) return { ok: false, error: `interfone: conta SIP e vídeo voltaram; ${lido.erro}`, sip: sipResumo };
+  const nossos = lido.registros.filter(
+    (r) => String(r.Notes ?? '').trim() === MARCA_CONTATO && /^\d+$/.test(String(r.RecNo ?? '')),
+  );
+  let feitos = 0;
+  for (const r of nossos) {
+    if (feitos >= LOTE_MAX || !relogio.temTempo() || portaEsperando()) break;
+    const g = await gravarContato(req, { tipo: 'remove', params: { recno: r.RecNo } }, null);
+    if (g.erro) return { ok: false, error: `interfone: conta SIP e vídeo voltaram; ${g.erro}`, sip: sipResumo };
+    contatos.removidos++;
+    feitos++;
+  }
+  const restantes = nossos.length - feitos;
+  console.log(
+    `[agente] ${device.nome}: interfone desfeito pela cópia (vídeo ${video.restaurado ? 'da cópia' : 'sem mudança'}; ` +
+      `contatos -${contatos.removidos}${restantes ? `; faltam ${restantes}` : ''})`,
+  );
+  return resumo({ parcial: restantes > 0, restantes });
+}
+
 module.exports = {
   configurar,
   configurarInterfone,
+  copiarInterfone,
+  restaurarInterfone,
   // Expostos para teste.
   nomeParaAparelho,
   normalizarServidor,

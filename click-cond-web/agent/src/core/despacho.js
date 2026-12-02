@@ -52,6 +52,9 @@ const PRAZO_POR_TIPO = {
   // Interfone: lê a conta SIP e a lista telefônica e grava só o que mudou
   // (várias chamadas em sequência, como o cadastro).
   interfone_config: PRAZO_LONGO_MS,
+  // "Usar como interfone": cópia de segurança (só leitura) e "Desfazer" (volta a cópia).
+  interfone_copia: PRAZO_LONGO_MS,
+  interfone_restaurar: PRAZO_LONGO_MS,
   // Relé do Módulo Guarita: validade de 10 s, igual a abrir porta.
   guarita_rele: PRAZO_CURTO_MS,
 };
@@ -59,6 +62,8 @@ const PRAZO_POR_TIPO = {
 const TETO_OPEN_DOOR_MS = PRAZO_CURTO_MS;
 // O relé do Módulo Guarita abre portão do mesmo jeito: mesmo teto.
 const TIPOS_COM_TETO = new Set(['open_door', 'guarita_rele']);
+// Comandos do interfone: o driver para antes de a nuvem desistir e cede à porta.
+const TIPOS_INTERFONE = new Set(['interfone_config', 'interfone_copia', 'interfone_restaurar']);
 const ERRO_EXPIRADO = 'expirado na fila do agente';
 const ERRO_PRAZO_ABRIR = 'prazo do comando acabou antes de acionar a porta (nada foi enviado ao aparelho)';
 const ERRO_FORA_DA_LISTA = 'aparelho não está mais na lista da nuvem';
@@ -130,7 +135,7 @@ function criarDespachante({ executar, postarResultado, log = console, agora = ()
     if (cmd.type === 'guarita_rele') cmd._restanteMs = Math.max(0, prazo - (agora() - item.chegouEm));
     // Interfone: o driver para de gravar antes de a nuvem desistir e devolve
     // "parcial" (repetir o comando continua de onde parou).
-    if (cmd.type === 'interfone_config') {
+    if (TIPOS_INTERFONE.has(cmd.type)) {
       const fim = item.chegouEm + prazo;
       cmd._prazoRestanteMs = () => Math.max(0, fim - agora());
       // Abrir porta que chegar enquanto o interfone grava não pode esperar o

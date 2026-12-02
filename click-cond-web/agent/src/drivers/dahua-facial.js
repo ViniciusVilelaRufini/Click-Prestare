@@ -165,6 +165,11 @@ async function executar(device, cmd) {
       return removerUsuarios(device, cmd);
     case 'interfone_config':
       return configurarInterfone(device, cmd.interfone, cmd);
+    // "Usar como interfone": cópia de segurança antes de aplicar e "Desfazer".
+    case 'interfone_copia':
+      return interfone.copiarInterfone(device, contextoInterfone(cmd));
+    case 'interfone_restaurar':
+      return interfone.restaurarInterfone(device, cmd.copia, contextoInterfone(cmd));
     default:
       return { ok: false, error: `comando desconhecido: ${cmd.type}` };
   }
@@ -520,14 +525,18 @@ function snapshotComDigest(device, st) {
 // O protocolo e as regras moram em ./dahua-interfone.js (NÃO validado em
 // aparelho). Aqui só entram o lanRequest deste driver e o prazo do comando.
 
-function configurarInterfone(device, entrada, cmd) {
-  return interfone.configurarInterfone(device, entrada, {
+function contextoInterfone(cmd) {
+  return {
     lanRequest,
     lanTimeoutMs,
     restanteDoPrazo: () => restanteDoPrazo(cmd),
     // Abrir porta esperando atrás deste comando (ver core/despacho.js): cede entre as gravações.
     haUrgenteNaFila: () => !!(cmd && typeof cmd._haUrgenteNaFila === 'function' && cmd._haUrgenteNaFila()),
-  });
+  };
+}
+
+function configurarInterfone(device, entrada, cmd) {
+  return interfone.configurarInterfone(device, entrada, contextoInterfone(cmd));
 }
 
 // ---------- Contrato: escutar (stream de eventos de acesso) ----------

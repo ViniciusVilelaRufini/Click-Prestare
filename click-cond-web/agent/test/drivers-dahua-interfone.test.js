@@ -179,7 +179,9 @@ test('conta SIP de outro servidor (do instalador): não sobrescreve sem forcar',
 
 test('servidor normalizado: o aparelho com o IP do nosso domínio (ou maiúsculas, "sip:", ":5060") conta como o nosso', async () => {
   aparelhoNovo();
-  Object.assign(estado.dahua.sip, { SIPServer: '127.0.0.1', UserID: 'fac12', AuthID: 'fac12', UserEnable: 'true', AuthPassword: SENHA });
+  // Os ajustes da bancada (porta local, rota, chamada direta, proxy) já como a configuração deixa.
+  const ajustes = (proxy, porta) => ({ LocalSIPPort: '5070', RouteEnable: 'false', DirectCall: 'false', OutboundProxy: proxy, OutboundProxyPort: porta });
+  Object.assign(estado.dahua.sip, { SIPServer: '127.0.0.1', UserID: 'fac12', AuthID: 'fac12', UserEnable: 'true', AuthPassword: SENHA, ...ajustes('127.0.0.1', '5060') });
   const r = await configurar(cfg({ servidor: 'localhost', contatos: [] }));
   assert.equal(r.ok, true, JSON.stringify(r));
   assert.equal(r.sip.alterado, false);
@@ -191,6 +193,7 @@ test('servidor normalizado: o aparelho com o IP do nosso domínio (ou maiúscula
     AuthID: 'fac12',
     UserEnable: 'true',
     AuthPassword: SENHA,
+    ...ajustes('SIP:voz.prestarecondominios.com.br.', '5060'),
   });
   const r2 = await configurar(cfg({ contatos: [] }));
   assert.equal(r2.ok, true, JSON.stringify(r2));
