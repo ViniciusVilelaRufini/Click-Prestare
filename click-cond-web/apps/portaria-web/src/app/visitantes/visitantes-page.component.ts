@@ -43,6 +43,7 @@ import {
   VisitaParaStatus,
 } from '../core/status-visitante.util';
 import { rotuloStatusVisita, RotuloStatusVisita, TomStatusVisita } from './rotulo-status-visita.util';
+import { avisoVisitaDeUmDia, ComDiasSemana, ehVisitaRecorrente } from './recorrencia-visita.util';
 
 @Component({
   selector: 'app-visitantes-page',
@@ -401,9 +402,33 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     return dias.map((d) => mapa[d] || d).join(', ');
   }
 
-  tipoPessoa(pessoa: Pick<Pessoa, 'is_prestador' | 'dias_semana'>): string {
+  /**
+   * "Recorrente" só quando a visita vale por mais de um dia (ehVisitaRecorrente): a visita de hoje
+   * do interfone tem o dia de hoje em `dias_semana` só para sobreviver à saída até 23:59.
+   */
+  tipoPessoa(pessoa: Pick<Pessoa, 'is_prestador'> & ComDiasSemana): string {
     if (pessoa.is_prestador === 1) return rotuloTipoPessoa('prestador');
-    return pessoa.dias_semana?.trim() ? `${rotuloTipoPessoa('visitante')} recorrente` : rotuloTipoPessoa('visitante');
+    return ehVisitaRecorrente(pessoa) ? `${rotuloTipoPessoa('visitante')} recorrente` : rotuloTipoPessoa('visitante');
+  }
+
+  /** `dias_semana` para exibir como recorrência; null na visita de um dia só (ou sem dias). */
+  diasRecorrentes(p: ComDiasSemana | null | undefined): string | null {
+    return p && ehVisitaRecorrente(p) ? (p.dias_semana ?? null) : null;
+  }
+
+  /** "Visita de hoje (até 23:59) — sem recorrência" para a visita de um dia com dias gravados. */
+  avisoDiasDeUmDia(p: ComDiasSemana | null | undefined): string | null {
+    return p ? avisoVisitaDeUmDia(p, this.agoraMs()) : null;
+  }
+
+  /**
+   * Aviso no seletor de dias do "Editar pessoa" quando a visita é de um dia só: o seletor abre
+   * sem dias marcados e, sem o operador mexer, o save não envia `dias_semana` (o gravado fica —
+   * é ele que mantém a liberação na saída até 23:59). Marcou dias: vale como recorrência.
+   */
+  private readonly avisoUmDiaAoAbrir = signal<string | null>(null);
+  avisoVisitaUmDia(): string | null {
+    return this.diasSemanaSelecionados().length ? null : this.avisoUmDiaAoAbrir();
   }
 
   // Modos do formulário:
@@ -1059,6 +1084,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.error.set(null);
     this.erroForm.set(null);
     this.dicaRecorrente.set(null);
+    this.avisoUmDiaAoAbrir.set(null);
     this.showForm = true;
   }
 
@@ -1080,7 +1106,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       is_prestador: p.is_prestador ?? 0,
       foto_pessoa: p.foto_pessoa ?? undefined,
       foto_documento: p.foto_documento ?? undefined,
-      dias_semana: p.dias_semana ?? '',
+      // Visita de um dia só (interfone "hoje"): o dia gravado não é recorrência a herdar.
+      dias_semana: ehVisitaRecorrente(p) ? (p.dias_semana ?? '') : '',
       categorias: p.categorias ?? '',
     } as CreateVisitante;
     const cats = (p.categorias ?? '').split(';').map((x) => x.trim()).filter(Boolean);
@@ -1091,6 +1118,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.error.set(null);
     this.erroForm.set(null);
     this.dicaRecorrente.set(null);
+    this.avisoUmDiaAoAbrir.set(null);
     // Pessoa recorrente: a nova visita nasce com o término em 30 dias em vez das
     // 4 h padrão, que o salvar recusaria para quem tem dias marcados.
     this.ajustarTerminoRecorrente(false);
@@ -1145,6 +1173,8 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     // cai para `v.id` no caminho legado (onde já é o id certo).
     this.editingIdPessoa = (v as Pessoa).id_pessoa ?? v.id;
     this.editandoIdentidade.set(true);
+    const avisoUmDia = (v as any).is_prestador === 1 ? null : this.avisoDiasDeUmDia(v as ComDiasSemana);
+    this.avisoUmDiaAoAbrir.set(avisoUmDia);
     this.novo = {
       nome: v.nome,
       doc_identificacao: v.doc_identificacao ?? '',
@@ -1154,7 +1184,9 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       foto_pessoa: v.foto_pessoa ?? undefined,
       foto_documento: v.foto_documento ?? undefined,
       tag_rfid: (v as any).tag_rfid ?? '',
-      dias_semana: (v as any).dias_semana ?? '',
+      // Visita de um dia só: o seletor abre vazio (com o aviso) e editOriginal também fica vazio,
+      // então salvar sem mexer não envia `dias_semana` e o dia gravado continua valendo.
+      dias_semana: avisoUmDia ? '' : ((v as any).dias_semana ?? ''),
       categorias: (v as any).categorias ?? '',
       bloqueado: (v as any).bloqueado ?? 0,
       // Sem janela: a edição da pessoa não altera a visita (os campos ficam
@@ -1209,6 +1241,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     this.erroCampo.set(null);
     this.duplicadoIgnorado = null;
     this.dicaRecorrente.set(null);
+    this.avisoUmDiaAoAbrir.set(null);
   }
 
   /**

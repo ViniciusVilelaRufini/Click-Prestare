@@ -237,6 +237,13 @@
           </button>
         }
       </div>
+      @if (avisoVisitaUmDia(); as aviso) {
+        <!-- Visita de um dia só (ex.: interfone "hoje"): o dia gravado só mantém a liberação na saída até o fim do dia.
+             Sem mexer, o dia gravado fica; marcar dias aqui vira recorrência. -->
+        <span class="text-[10px] text-amber-600 dark:text-amber-400 mt-1.5 block" role="status" data-aviso-visita-um-dia>
+          {{ aviso }}. Marque dias só se a pessoa deve voltar em outros dias.
+        </span>
+      } @else {
       <span class="text-[10px] text-slate-500 dark:text-slate-400 mt-1.5 block" data-dias-resumo>
         @if (diasSemanaSelecionados().length) {
           Vale só em: {{ formatarDiasSemanaExtenso(novo.dias_semana) }}.
@@ -244,6 +251,7 @@
           Nenhum dia marcado = todos os dias.
         }
       </span>
+      }
     </div>
   </ng-template>
 
@@ -1082,7 +1090,7 @@
                     </span>
                   }
                 </div>
-                @if (v.categorias || v.dias_semana) {
+                @if (v.categorias || diasRecorrentes(v)) {
                   <div
                     class="mt-1.5 text-[10px] text-amber-700 dark:text-amber-400 font-medium flex flex-wrap gap-1 items-center"
                   >
@@ -1093,12 +1101,12 @@
                         >{{ v.categorias.split(';').join(', ') }}</span
                       >
                     }
-                    @if (v.dias_semana) {
+                    @if (diasRecorrentes(v); as dias) {
                       @if (v.categorias) {
                         <span class="text-slate-400">·</span>
                       }
                       <span class="text-slate-400">{{
-                        formatarDiasSemanaExtenso(v.dias_semana)
+                        formatarDiasSemanaExtenso(dias)
                       }}</span>
                     }
                   </div>
@@ -1328,7 +1336,7 @@
                             · {{ $any(v).visitasAnteriores }} {{ $any(v).visitasAnteriores === 1 ? 'visita' : 'visitas' }}
                           </span>
                         }
-                        @if (v.categorias || v.dias_semana) {
+                        @if (v.categorias || diasRecorrentes(v)) {
                           <!-- "·" só separa: sem nada antes na sub-linha, saía "· Seg, Ter, Qua". -->
                           @if (v.temPinAtivo || v.codigo_acesso || v.face_sync_status === 'synced' || v.face_sync_status === 'pending' || v.tag_rfid || $any(v).visitasAnteriores > 0) {
                             <span class="text-slate-300 dark:text-slate-650 select-none">·</span>
@@ -1340,9 +1348,9 @@
                               >{{ v.categorias.split(';').join(', ') }}</span
                             >
                           }
-                          @if (v.dias_semana) {
+                          @if (diasRecorrentes(v); as dias) {
                             <span class="text-slate-500 dark:text-slate-400 text-[10px]">{{
-                              formatarDiasSemanaExtenso(v.dias_semana)
+                              formatarDiasSemanaExtenso(dias)
                             }}</span>
                           }
                         }
@@ -2972,7 +2980,7 @@
                   </button>
                 }
               </div>
-              @if (d.visitante.categorias || d.visitante.dias_semana) {
+              @if (d.visitante.categorias || diasRecorrentes(d.visitante)) {
                 <div class="mt-2.5 flex flex-col gap-1 text-xs">
                   @if (d.visitante.categorias) {
                     <div>
@@ -2987,7 +2995,7 @@
                       >
                     </div>
                   }
-                  @if (d.visitante.dias_semana) {
+                  @if (diasRecorrentes(d.visitante); as dias) {
                     <div>
                       <span class="text-slate-500 dark:text-slate-400"
                         >Dias permitidos:
@@ -2995,7 +3003,7 @@
                       <span
                         class="font-semibold text-slate-800 dark:text-white"
                         >{{
-                          formatarDiasSemanaExtenso(d.visitante.dias_semana)
+                          formatarDiasSemanaExtenso(dias)
                         }}</span
                       >
                     </div>
@@ -3307,14 +3315,19 @@
                   </div>
                 }
 
-                <!-- Dias permitidos na semana (se houver restrição) -->
-                @if (d.visitante.dias_semana) {
+                <!-- Dias permitidos na semana (se houver restrição). Visita de um dia só com o dia gravado
+                     (interfone "hoje") mostra o aviso em vez de "Dias permitidos: Ter". -->
+                @if (avisoDiasDeUmDia(d.visitante); as aviso) {
+                  <div class="pt-1.5 border-t border-slate-200/40 dark:border-white/5 text-[11px] text-amber-600 dark:text-amber-400" data-aviso-visita-um-dia>
+                    {{ aviso }}
+                  </div>
+                } @else if (diasRecorrentes(d.visitante)) {
                   <div class="pt-1.5 border-t border-slate-200/40 dark:border-white/5 flex items-center gap-2 flex-wrap text-xs">
                     <span class="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       Dias permitidos:
                     </span>
                     <span class="font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 px-2 py-0.5 rounded border border-slate-200/60 dark:border-white/10 text-[11px]">
-                      {{ formatarDiasSemanaExtenso(d.visitante.dias_semana) }}
+                      {{ formatarDiasSemanaExtenso(diasRecorrentes(d.visitante)) }}
                     </span>
                   </div>
                 }

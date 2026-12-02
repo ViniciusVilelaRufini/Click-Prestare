@@ -19,6 +19,9 @@ export interface Visitante {
   face_sync_status?: string | null;
   tag_rfid?: string | null;
   dias_semana?: string | null;
+  /** Janela da visita de onde vieram os dias_semana (só para o rótulo "recorrente"). */
+  dias_semana_inicio?: string | null;
+  dias_semana_termino?: string | null;
   categorias?: string | null;
   bloqueado?: number;
   created_at: string;

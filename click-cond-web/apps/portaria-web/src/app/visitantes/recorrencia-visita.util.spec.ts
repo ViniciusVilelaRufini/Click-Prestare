@@ -1,0 +1,84 @@
+import { avisoVisitaDeUmDia, ehVisitaRecorrente } from './recorrencia-visita.util';
+
+/**
+ * "Visitante recorrente" só quando a visita vale por mais de um dia. O cadastro pelo interfone com
+ * validade "hoje" grava `dias_semana` = o dia de hoje (truque para a liberação sobreviver à saída
+ * até 23:59): sem este critério a visita de um dia só aparecia como recorrente, com só "Ter" marcado.
+ */
+describe('ehVisitaRecorrente', () => {
+  // 01/12/2026 10:00 e 23:59:59 em Brasília (UTC-3).
+  const ini = '2026-12-01T13:00:00.000Z';
+  const fimDoDia = '2026-12-02T02:59:59.000Z';
+
+  it('sem dias_semana não é recorrente', () => {
+    expect(ehVisitaRecorrente({ dias_semana: null, data_hora_inicio: ini, data_hora_termino: null })).toBe(false);
+    expect(ehVisitaRecorrente({ dias_semana: '  ', dias_semana_inicio: ini, dias_semana_termino: null })).toBe(false);
+  });
+
+  it('visita de hoje até 23:59 (interfone "hoje") NÃO é recorrente', () => {
+    expect(ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: ini, dias_semana_termino: fimDoDia })).toBe(false);
+  });
+
+  it('término depois do fim do dia (Brasília) do início é recorrente', () => {
+    expect(
+      ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: ini, dias_semana_termino: '2026-12-02T03:00:00.000Z' }),
+    ).toBe(true);
+    expect(
+      ehVisitaRecorrente({ dias_semana: 'seg,ter,qua,qui,sex', dias_semana_inicio: ini, dias_semana_termino: '2026-12-31T02:59:59.000Z' }),
+    ).toBe(true);
+  });
+
+  it('término nulo (contínuo) com dias marcados é recorrente', () => {
+    expect(ehVisitaRecorrente({ dias_semana: 'seg', dias_semana_inicio: ini, dias_semana_termino: null })).toBe(true);
+  });
+
+  it('usa a janela da visita dos dias (dias_semana_*) antes da janela da principal', () => {
+    expect(
+      ehVisitaRecorrente({
+        dias_semana: 'ter',
+        dias_semana_inicio: ini,
+        dias_semana_termino: fimDoDia,
+        data_hora_inicio: ini,
+        data_hora_termino: null,
+      }),
+    ).toBe(false);
+  });
+
+  it('API antiga (sem dias_semana_*): cai na janela da principal', () => {
+    expect(ehVisitaRecorrente({ dias_semana: 'ter', data_hora_inicio: ini, data_hora_termino: fimDoDia })).toBe(false);
+    expect(ehVisitaRecorrente({ dias_semana: 'ter', data_hora_inicio: ini, data_hora_termino: null })).toBe(true);
+  });
+
+  it('sem início conhecido mantém o comportamento antigo (recorrente)', () => {
+    expect(ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: null, dias_semana_termino: fimDoDia })).toBe(true);
+  });
+});
+
+describe('avisoVisitaDeUmDia', () => {
+  const agora = Date.parse('2026-12-01T18:00:00.000Z');
+
+  it('visita de hoje: "Visita de hoje (até 23:59) — sem recorrência"', () => {
+    expect(
+      avisoVisitaDeUmDia(
+        { dias_semana: 'ter', dias_semana_inicio: '2026-12-01T13:00:00.000Z', dias_semana_termino: '2026-12-02T02:59:59.000Z' },
+        agora,
+      ),
+    ).toBe('Visita de hoje (até 23:59) — sem recorrência');
+  });
+
+  it('visita de um dia que já passou diz o dia', () => {
+    expect(
+      avisoVisitaDeUmDia(
+        { dias_semana: 'sex', dias_semana_inicio: '2026-11-27T13:00:00.000Z', dias_semana_termino: '2026-11-28T02:59:59.000Z' },
+        agora,
+      ),
+    ).toBe('Visita de um dia só (27/11, até 23:59) — sem recorrência');
+  });
+
+  it('recorrente ou sem dias: null', () => {
+    expect(
+      avisoVisitaDeUmDia({ dias_semana: 'seg', dias_semana_inicio: '2026-12-01T13:00:00.000Z', dias_semana_termino: null }, agora),
+    ).toBeNull();
+    expect(avisoVisitaDeUmDia({ dias_semana: null }, agora)).toBeNull();
+  });
+});

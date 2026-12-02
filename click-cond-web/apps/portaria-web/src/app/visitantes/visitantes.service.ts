@@ -62,6 +62,9 @@ export interface VisitanteDetalhes {
     data_saida: string | null;
     tag_rfid: string | null;
     dias_semana?: string | null;
+    /** Janela da visita de onde vieram os dias_semana (só para o rótulo "recorrente"). */
+    dias_semana_inicio?: string | null;
+    dias_semana_termino?: string | null;
     categorias?: string | null;
     bloqueado?: number;
     created_at: string;
@@ -171,6 +174,9 @@ export interface Pessoa {
   // tag_rfid herdada do registro principal (não é alias — é dado real)
   tag_rfid?: string | null;
   dias_semana?: string | null;
+  /** Janela da visita de onde vieram os dias_semana (só para o rótulo "recorrente"). */
+  dias_semana_inicio?: string | null;
+  dias_semana_termino?: string | null;
   categorias?: string | null;
 
   ultEntrada: string | null;
