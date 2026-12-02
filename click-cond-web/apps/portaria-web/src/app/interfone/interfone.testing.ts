@@ -8,6 +8,7 @@ import type {
   FacialParaLigar,
   RespostaCadastro,
   RespostaFoto,
+  PessoaParaCadastro,
   RespostaPessoaCpf,
 } from './interfone.api';
 import type { EstadoSessao, FimSessao, SessaoVoz } from './sip-voz';
@@ -76,6 +77,7 @@ export class InterfoneApiStub {
   foto = jest.fn((_id: number) => of({ ok: true, foto_url: 'https://s3/foto-nova.jpg' } as RespostaFoto));
   pararEscuta = jest.fn((_id: number) => of({ ok: true }));
   pessoaPeloCpf = jest.fn((_id: number, _cpf: string, _nome: string) => of({ encontrada: false } as RespostaPessoaCpf));
+  pessoasParaCadastro = jest.fn((_id: number, _q: string) => of([] as PessoaParaCadastro[]));
   hoje = jest.fn(() => of([...HOJE]));
   dia = jest.fn(() => of([] as ChamadaHoje[]));
   config = jest.fn();

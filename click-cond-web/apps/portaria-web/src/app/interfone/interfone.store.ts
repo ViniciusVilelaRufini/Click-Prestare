@@ -134,6 +134,11 @@ const MOTIVOS_CADASTRO: Record<string, string> = {
   bloqueio_indisponivel: 'Não foi possível conferir o bloqueio agora. Tente de novo em instantes.',
   cadastro_indisponivel: 'Cadastro indisponível agora. Tente de novo em instantes.',
   modulo_desligado: 'O interfone não está ligado neste condomínio.',
+  // Pessoa escolhida na lista de cadastrados (pedido do dono, 02/12).
+  id_pessoa: 'Cadastro escolhido inválido. Escolha a pessoa de novo.',
+  pessoa_de_outro_condominio: 'O cadastro escolhido não é deste condomínio. Escolha a pessoa de novo.',
+  nome_da_pessoa_escolhida: 'O nome não é o do cadastro escolhido. Escolha a pessoa de novo ou limpe a seleção.',
+  cpf_da_pessoa_escolhida: 'O CPF não é o do cadastro escolhido. Limpe a seleção para cadastrar outra pessoa.',
 };
 
 const FALHA_FOTO = 'Não foi possível tirar a foto. Tente de novo.';

@@ -275,6 +275,11 @@ export interface CorpoCadastro {
    * `cpf_de_outra_pessoa`, o "É a mesma pessoa" do CPF digitado (produção 01/12, chamada 185).
    */
   confirmou_mesma_pessoa: boolean;
+  /**
+   * Pedido do dono (02/12): a Pessoa já cadastrada escolhida na lista do nome — a API reaproveita ESSA Pessoa.
+   * Só vai quando há escolha (com ela, `cpf` vai null: o mascarado nunca é enviado).
+   */
+  id_pessoa?: number;
 }
 
 /** Resposta do cadastro (= `RespostaCadastroPortaria` da API). */
@@ -300,6 +305,18 @@ export interface RespostaFoto {
 export type RespostaPessoaCpf =
   | { encontrada: false }
   | { encontrada: true; nome: string; foto_url: string | null; bloqueado: boolean; nome_bate: boolean };
+
+/** Pessoa já cadastrada no condomínio (= GET portaria/chamadas/:id/pessoas?q=): o CPF só vem mascarado. */
+export interface PessoaParaCadastro {
+  id: number;
+  nome: string;
+  tipo: 'visitante' | 'prestador';
+  foto_url: string | null;
+  cpf_mascarado: string | null;
+  bloqueado: boolean;
+  /** Unidade da visita mais recente (sugestão para o porteiro). */
+  ultima_unidade: { id: number; rotulo: string } | null;
+}
 
 @Injectable({ providedIn: 'root' })
 export class InterfoneApi {
@@ -347,6 +364,11 @@ export class InterfoneApi {
   /** "Cadastro encontrado": nome e foto da Pessoa do condomínio com esse CPF. */
   pessoaPeloCpf(id: number, cpf: string, nome: string): Observable<RespostaPessoaCpf> {
     return this.http.post<RespostaPessoaCpf>(`${this.base}/portaria/chamadas/${id}/pessoa-pelo-cpf`, { cpf, nome });
+  }
+
+  /** Pessoas já cadastradas cujo nome casa com `q` (até 6), para o porteiro escolher no cadastro da chamada. */
+  pessoasParaCadastro(id: number, q: string): Observable<PessoaParaCadastro[]> {
+    return this.http.get<PessoaParaCadastro[]>(`${this.base}/portaria/chamadas/${id}/pessoas`, { params: { q } });
   }
 
   pararEscuta(id: number): Observable<{ ok: boolean }> {

@@ -4,7 +4,7 @@ import { Subject, of } from 'rxjs';
 import { AuthService } from '../auth/auth.service';
 import { RealtimeService } from '../shared/realtime.service';
 import { ApartamentosApi } from '../apartamentos/apartamentos.service';
-import { EventoChamada, InterfoneApi } from './interfone.api';
+import { EventoChamada, InterfoneApi, PessoaParaCadastro } from './interfone.api';
 import { InterfoneStore } from './interfone.store';
 import { CadastroChamadaComponent, mascaraCpf } from './cadastro-chamada.component';
 import { SipVoz } from './sip-voz';
@@ -600,5 +600,248 @@ describe('CadastroChamadaComponent', () => {
       await estavel();
       expect(q<HTMLImageElement>('previa-foto')!.src).toBe('https://s3/foto-nova.jpg');
     });
+  });
+});
+
+/**
+ * Pedido do dono (02/12): ao digitar o nome, a lista das pessoas JÁ cadastradas no condomínio (visitantes e
+ * prestadores) para o porteiro escolher em vez de criar outro cadastro.
+ */
+describe('CadastroChamadaComponent — lista de cadastrados no nome', () => {
+  let api: InterfoneApiStub;
+  let rt: RealtimeStub;
+  let sip: SipVozFalso;
+  let store: InterfoneStore;
+
+  const ERIKA: PessoaParaCadastro = {
+    id: 2000022,
+    nome: 'Erika Vilela',
+    tipo: 'visitante',
+    foto_url: 'https://s3/erika.jpg',
+    cpf_mascarado: '***.***.*47-25',
+    bloqueado: false,
+    ultima_unidade: { id: 101, rotulo: 'Bloco A · Apto 107' },
+  };
+  const ERIKA_PRESTADORA: PessoaParaCadastro = {
+    id: 2000030,
+    nome: 'Erika Souza',
+    tipo: 'prestador',
+    foto_url: null,
+    cpf_mascarado: null,
+    bloqueado: false,
+    ultima_unidade: null,
+  };
+
+  async function render(chamada: EventoChamada = CHAMADA_PORTARIA) {
+    TestBed.configureTestingModule({
+      imports: [CadastroChamadaComponent],
+      providers: [
+        { provide: AuthService, useValue: { token: PORTEIRO, porteiroInfo: signal({ nome: 'João', turno: 'Manhã', id_condominio: 1 }) } },
+        { provide: InterfoneApi, useClass: InterfoneApiStub },
+        { provide: RealtimeService, useClass: RealtimeStub },
+        { provide: SipVoz, useClass: SipVozFalso },
+        { provide: ToqueInterfone, useClass: ToqueFalso },
+        { provide: ApartamentosApi, useValue: { list: jest.fn(() => of(APTOS)) } },
+      ],
+    });
+    api = TestBed.inject(InterfoneApi) as unknown as InterfoneApiStub;
+    rt = TestBed.inject(RealtimeService) as unknown as RealtimeStub;
+    sip = TestBed.inject(SipVoz) as unknown as SipVozFalso;
+    store = TestBed.inject(InterfoneStore);
+    api.pessoasParaCadastro.mockReturnValue(of([ERIKA, ERIKA_PRESTADORA]));
+    store.iniciar();
+    rt.emitir('interfone:chamada', chamada);
+    await store.atender(chamada.id);
+    sip.ultima!.atender();
+    const fixture = TestBed.createComponent(CadastroChamadaComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    const q = <T extends HTMLElement>(teste: string) => el.querySelector(`[data-teste="${teste}"]`) as T | null;
+    const todos = (teste: string) => Array.from(el.querySelectorAll(`[data-teste="${teste}"]`)) as HTMLElement[];
+    const botao = (texto: string) =>
+      (Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim().toUpperCase() === texto.toUpperCase()) ??
+        null) as HTMLButtonElement | null;
+    const estavel = () => fixture.whenStable();
+    const digitar = async (teste: string, valor: string) => {
+      const i = q<HTMLInputElement>(teste)!;
+      i.value = valor;
+      i.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+    };
+    const tecla = async (key: string) => {
+      q<HTMLInputElement>('campo-nome')!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+      await fixture.whenStable();
+    };
+    /** Digita o nome e espera o debounce da busca (~250 ms). */
+    const buscarNome = async (valor: string) => {
+      await digitar('campo-nome', valor);
+      await esperar(300);
+      await fixture.whenStable();
+    };
+    return { fixture, el, q, todos, botao, estavel, digitar, tecla, buscarNome };
+  }
+
+  afterEach(() => {
+    store?.parar();
+    TestBed.resetTestingModule();
+  });
+
+  it('a partir de 2 letras (sem acento/sinais), depois de ~250 ms: busca no condomínio da chamada', async () => {
+    const { digitar, estavel } = await render();
+    await digitar('campo-nome', 'É');
+    await esperar(300);
+    await estavel();
+    expect(api.pessoasParaCadastro).not.toHaveBeenCalled();
+    await digitar('campo-nome', 'Er');
+    await digitar('campo-nome', 'Eri');
+    expect(api.pessoasParaCadastro).not.toHaveBeenCalled(); // um pedido por pausa, não por tecla
+    await esperar(300);
+    await estavel();
+    expect(api.pessoasParaCadastro).toHaveBeenCalledTimes(1);
+    expect(api.pessoasParaCadastro).toHaveBeenCalledWith(43, 'Eri');
+  });
+
+  it('lista acessível: foto ou inicial, nome, tipo, última unidade e CPF mascarado; até 6 itens', async () => {
+    const { q, todos, buscarNome } = await render();
+    api.pessoasParaCadastro.mockReturnValue(
+      of([ERIKA, ERIKA_PRESTADORA, ...Array.from({ length: 6 }, (_, i) => ({ ...ERIKA_PRESTADORA, id: 10 + i, nome: `Erika ${i}` }))]),
+    );
+    await buscarNome('Erika');
+    const lista = q('lista-pessoas')!;
+    expect(lista.getAttribute('role')).toBe('listbox');
+    const itens = todos('pessoa-sugerida');
+    expect(itens).toHaveLength(6);
+    expect(itens[0].getAttribute('role')).toBe('option');
+    expect(itens[0].textContent).toContain('Erika Vilela');
+    expect(itens[0].textContent).toContain('Visitante');
+    expect(itens[0].textContent).toContain('Bloco A · Apto 107');
+    expect(itens[0].textContent).toContain('***.***.*47-25');
+    expect(itens[0].querySelector('img')!.getAttribute('src')).toBe('https://s3/erika.jpg');
+    expect(itens[1].textContent).toContain('Prestador');
+    expect(itens[1].querySelector('img')).toBeNull();
+    expect(itens[1].textContent).toContain('E'); // inicial
+    const campo = q<HTMLInputElement>('campo-nome')!;
+    expect(campo.getAttribute('role')).toBe('combobox');
+    expect(campo.getAttribute('aria-expanded')).toBe('true');
+    expect(campo.getAttribute('aria-controls')).toBe(lista.id);
+  });
+
+  it('teclado: ↓/↑ marcam a opção (aria-activedescendant), Enter escolhe, Esc fecha', async () => {
+    const { q, todos, tecla, buscarNome } = await render();
+    await buscarNome('Erika');
+    const campo = q<HTMLInputElement>('campo-nome')!;
+    await tecla('ArrowDown');
+    await tecla('ArrowDown');
+    let itens = todos('pessoa-sugerida');
+    expect(itens[1].getAttribute('aria-selected')).toBe('true');
+    expect(campo.getAttribute('aria-activedescendant')).toBe(itens[1].id);
+    await tecla('ArrowUp');
+    itens = todos('pessoa-sugerida');
+    expect(itens[0].getAttribute('aria-selected')).toBe('true');
+    await tecla('Escape');
+    expect(q('lista-pessoas')).toBeNull();
+    expect(campo.getAttribute('aria-expanded')).toBe('false');
+    // ↓ reabre a mesma lista; Enter escolhe a marcada.
+    await tecla('ArrowDown');
+    expect(q('lista-pessoas')).not.toBeNull();
+    await tecla('Enter');
+    expect(q('lista-pessoas')).toBeNull();
+    expect(q('pessoa-escolhida')!.textContent).toContain('Erika Vilela');
+  });
+
+  it('escolher: nome preenchido, CPF mascarado somente leitura ("Já cadastrado — documento mantido"), tipo e unidade da última visita', async () => {
+    const { q, todos, el, buscarNome, estavel } = await render();
+    await buscarNome('Erika');
+    todos('pessoa-sugerida')[1].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Erika Souza');
+    expect(el.querySelector('[role="radio"][aria-checked="true"]')!.textContent?.trim()).toBe('Prestador');
+    todos('pessoa-sugerida'); // a lista fechou
+    expect(q('lista-pessoas')).toBeNull();
+
+    // Troca para a Erika (visitante, com CPF e última unidade).
+    q<HTMLButtonElement>('limpar-escolha')!.click();
+    await estavel();
+    await buscarNome('Erika V');
+    todos('pessoa-sugerida')[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await estavel();
+    const cpf = q<HTMLInputElement>('campo-cpf')!;
+    expect(cpf.readOnly).toBe(true);
+    expect(cpf.value).toBe('***.***.*47-25');
+    expect(el.textContent).toContain('Já cadastrado — documento mantido');
+    expect(el.querySelector('[role="radio"][aria-checked="true"]')!.textContent?.trim()).toBe('Visita');
+    expect(q('unidade-escolhida')!.textContent).toContain('Bloco A · Apto 107');
+    expect(q<HTMLImageElement>('previa-foto')!.src).toBe('https://s3/erika.jpg');
+  });
+
+  it('cadastrar com a escolha: manda id_pessoa e NÃO manda o CPF mascarado; a unidade sugerida pode ser trocada', async () => {
+    const { todos, botao, buscarNome, estavel } = await render();
+    await buscarNome('Erika');
+    todos('pessoa-sugerida')[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await estavel();
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar).toHaveBeenCalledWith(43, expect.objectContaining({ nome: 'Erika Vilela', cpf: null, tipo: 'visita', id_apartamento: 101, id_pessoa: 2000022 }));
+    expect(JSON.stringify(api.cadastrar.mock.calls[0][1])).not.toContain('***');
+  });
+
+  it('editar o nome depois de escolher derruba a escolha: CPF volta a ser editável e o envio sai sem id_pessoa', async () => {
+    const { q, todos, botao, digitar, buscarNome, estavel, el } = await render(CHAMADA_FACIAL);
+    await buscarNome('Erika');
+    todos('pessoa-sugerida')[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await estavel();
+    await digitar('campo-nome', 'Erika Vilela Santos');
+    expect(q('pessoa-escolhida')).toBeNull();
+    expect(q<HTMLInputElement>('campo-cpf')!.readOnly).toBe(false);
+    expect(q<HTMLInputElement>('campo-cpf')!.value).toBe('');
+    expect(el.textContent).not.toContain('Já cadastrado — documento mantido');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar.mock.calls[0][1]).not.toHaveProperty('id_pessoa');
+  });
+
+  it('"Limpar seleção" volta ao cadastro novo (sem id_pessoa, CPF editável, unidade sugerida sai)', async () => {
+    const { q, todos, botao, buscarNome, estavel } = await render();
+    await buscarNome('Erika');
+    todos('pessoa-sugerida')[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await estavel();
+    q<HTMLButtonElement>('limpar-escolha')!.click();
+    await estavel();
+    expect(q('pessoa-escolhida')).toBeNull();
+    expect(q<HTMLInputElement>('campo-cpf')!.readOnly).toBe(false);
+    expect(q('unidade-escolhida')).toBeNull();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Erika Vilela');
+    botao('Cadastrar')!.click();
+    await estavel();
+    expect(api.cadastrar).not.toHaveBeenCalled(); // falta a unidade de novo
+  });
+
+  it('nome ouvido pela IA também abre a lista (e a marca "ouvido pela IA" continua)', async () => {
+    const { q, todos, estavel } = await render();
+    rt.emitir('interfone:sugestao', { id: 43, nome: 'Erika Vilela' });
+    await estavel();
+    expect(q('marca-nome')).not.toBeNull();
+    await esperar(300);
+    await estavel();
+    expect(api.pessoasParaCadastro).toHaveBeenCalledWith(43, 'Erika Vilela');
+    expect(todos('pessoa-sugerida')).toHaveLength(2);
+  });
+
+  it('pessoa bloqueada na lista: avisa ao escolher', async () => {
+    const { q, todos, buscarNome, estavel } = await render();
+    api.pessoasParaCadastro.mockReturnValue(of([{ ...ERIKA, bloqueado: true }]));
+    await buscarNome('Erika');
+    expect(todos('pessoa-sugerida')[0].textContent).toContain('Bloqueado');
+    todos('pessoa-sugerida')[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await estavel();
+    expect(q('aviso-bloqueado')).not.toBeNull();
+  });
+
+  it('nada achado: sem lista', async () => {
+    const { q, buscarNome } = await render();
+    api.pessoasParaCadastro.mockReturnValue(of([]));
+    await buscarNome('Zzz');
+    expect(q('lista-pessoas')).toBeNull();
   });
 });

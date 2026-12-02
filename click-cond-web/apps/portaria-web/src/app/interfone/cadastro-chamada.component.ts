@@ -2,7 +2,7 @@ import { Component, DestroyRef, computed, effect, inject, signal, untracked } fr
 import { ApartamentosApi, Apartamento } from '../apartamentos/apartamentos.service';
 import { rotuloUnidade as rotuloApartamento } from '../shared/bloco-label.util';
 import { cpfValido, soDigitos } from '../shared/documento.util';
-import { CorpoCadastro, EstadoEscuta, InterfoneApi } from './interfone.api';
+import { CorpoCadastro, EstadoEscuta, InterfoneApi, PessoaParaCadastro } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
 import { CadastroChamada, InterfoneStore } from './interfone.store';
 
@@ -24,6 +24,17 @@ const MAX_RESULTADOS = 8;
 const ESPERA_BUSCA_MS = 300;
 /** Espera o CPF assentar (digitado ou sugerido) antes de procurar o cadastro. */
 const ESPERA_CPF_MS = 400;
+/** Lista de pessoas já cadastradas no nome (pedido do dono, 02/12): até 6, a partir de 2 letras, ~250 ms sem digitar. */
+const MAX_PESSOAS = 6;
+const MIN_LETRAS_PESSOAS = 2;
+const ESPERA_PESSOAS_MS = 250;
+/** Ids únicos do combobox do nome (acessibilidade) quando há mais de um formulário na página. */
+let instancias = 0;
+
+/** Letras e números do termo, sem acento nem sinais ("É." → 1). */
+function letrasDoTermo(t: string): number {
+  return t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').length;
+}
 
 /** Pessoa do condomínio achada pelo CPF ("Cadastro encontrado"). */
 interface CadastroEncontrado {
@@ -50,6 +61,9 @@ export function mascaraCpf(valor: string): string {
  *
  * Regras da sugestão: campo vazio ou ainda marcado recebe a sugestão nova e fica marcado; campo que o porteiro
  * editou nunca é sobrescrito (nem volta a marca); "Confirmar" tira a marca e o campo deixa de receber sugestões.
+ *
+ * Pedido do dono (02/12): o nome (digitado ou ouvido) lista as pessoas JÁ cadastradas no condomínio; escolher uma
+ * reaproveita ESSA Pessoa (id_pessoa) com o documento dela; mexer no nome ou "Limpar seleção" volta ao cadastro novo.
  *
  * Zoneless: os eventos do socket chegam pelo store (signals); as respostas da busca de unidade gravam em signal.
  */
@@ -87,19 +101,72 @@ export function mascaraCpf(valor: string): string {
           }
         </div>
 
-        <label class="flex flex-col gap-1">
-          <span class="ps-cap">Nome</span>
+        <div class="flex flex-col gap-1">
+          <label class="ps-cap" [attr.for]="idCampoNome">Nome</label>
           <div class="ps-field">
             <input
               type="text"
               maxlength="120"
               autocomplete="off"
               data-teste="campo-nome"
+              role="combobox"
+              aria-autocomplete="list"
+              [id]="idCampoNome"
+              [attr.aria-expanded]="listaAberta()"
+              [attr.aria-controls]="idLista"
+              [attr.aria-activedescendant]="listaAberta() && ativo() >= 0 ? idOpcao(ativo()) : null"
               [value]="nome()"
               (input)="editarNome($any($event.target).value)"
+              (keydown)="teclaNoNome($event)"
+              (focus)="reabrirLista()"
+              (blur)="listaAberta.set(false)"
             />
           </div>
-        </label>
+          <!-- Pedido do dono (02/12): pessoas JÁ cadastradas no condomínio com esse nome, para não criar outra. -->
+          @if (listaAberta()) {
+            <ul
+              [id]="idLista"
+              role="listbox"
+              aria-label="Pessoas já cadastradas"
+              class="flex flex-col border border-[var(--line-200)] bg-[var(--bg-100)]"
+              data-teste="lista-pessoas"
+            >
+              @for (p of pessoas(); track p.id; let i = $index) {
+                <li
+                  role="option"
+                  class="flex items-center gap-2 px-2 py-1.5 cursor-pointer border-b border-[var(--line-100)] last:border-b-0"
+                  data-teste="pessoa-sugerida"
+                  [id]="idOpcao(i)"
+                  [attr.aria-selected]="i === ativo()"
+                  [style.background]="i === ativo() ? 'var(--bg-300)' : null"
+                  (mousedown)="$event.preventDefault(); escolherPessoa(p)"
+                  (mouseenter)="ativo.set(i)"
+                >
+                  @if (p.foto_url) {
+                    <img [src]="p.foto_url" alt="" class="w-9 h-9 shrink-0 object-cover border border-[var(--line-200)]" />
+                  } @else {
+                    <span aria-hidden="true" class="w-9 h-9 shrink-0 grid place-items-center border border-[var(--line-200)] text-sm">{{ inicial(p.nome) }}</span>
+                  }
+                  <span class="flex flex-col min-w-0">
+                    <span class="text-sm truncate">{{ p.nome }}</span>
+                    <span class="ps-cap truncate text-[var(--ink-muted)]">
+                      {{ p.tipo === 'prestador' ? 'Prestador' : 'Visitante' }}{{ p.ultima_unidade ? ' · ' + p.ultima_unidade.rotulo : '' }}{{ p.cpf_mascarado ? ' · CPF ' + p.cpf_mascarado : '' }}{{ p.bloqueado ? ' · Bloqueado' : '' }}
+                    </span>
+                  </span>
+                </li>
+              }
+            </ul>
+          }
+        </div>
+        @if (escolhida(); as esc) {
+          <div class="flex items-center justify-between gap-2 border border-[var(--line-200)] px-3 py-2 -mt-1" role="status" data-teste="pessoa-escolhida">
+            <p class="text-sm flex items-center gap-2 min-w-0"><span class="ps-dot ps-dot-ok"></span><span class="truncate">Cadastro escolhido: {{ esc.nome }}</span></p>
+            <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs shrink-0" data-teste="limpar-escolha" (click)="limparEscolha()">Limpar seleção</button>
+          </div>
+          @if (esc.bloqueado) {
+            <p class="text-sm flex items-center gap-2" role="alert" data-teste="aviso-bloqueado"><span class="ps-dot ps-dot-danger"></span>Atenção: esta pessoa está bloqueada no condomínio. Fale com o síndico antes de liberar.</p>
+          }
+        }
         @if (marcaNome()) {
           <div class="flex items-center justify-between gap-2 -mt-2">
             <p class="ps-cap text-[var(--ink-muted)]" data-teste="marca-nome">ouvido pela IA — confira</p>
@@ -115,15 +182,20 @@ export function mascaraCpf(valor: string): string {
                 type="text"
                 inputmode="numeric"
                 class="tabular-nums"
-                placeholder="000.000.000-00"
                 maxlength="14"
                 autocomplete="off"
                 data-teste="campo-cpf"
-                [value]="cpf()"
+                [attr.placeholder]="escolhida() ? 'sem CPF no cadastro' : '000.000.000-00'"
+                [readOnly]="!!escolhida()"
+                [attr.aria-readonly]="escolhida() ? 'true' : null"
+                [value]="escolhida() ? (escolhida()?.cpf_mascarado ?? '') : cpf()"
                 (input)="editarCpf($any($event.target))"
               />
             </div>
           </label>
+          @if (escolhida()) {
+            <p class="ps-cap text-[var(--ink-muted)] -mt-2" data-teste="documento-mantido">Já cadastrado — documento mantido</p>
+          }
           @if (marcaCpf()) {
             <div class="flex items-center justify-between gap-2 -mt-2">
               <p class="ps-cap text-[var(--ink-muted)]" data-teste="marca-cpf">ouvido pela IA — confira</p>
@@ -167,6 +239,9 @@ export function mascaraCpf(valor: string): string {
                 <p class="text-sm" data-teste="unidade-escolhida">{{ u.rotulo }}</p>
                 <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs" (click)="trocarUnidade()">Trocar</button>
               </div>
+              @if (unidadeSugerida() === u.id) {
+                <p class="ps-cap text-[var(--ink-muted)]" data-teste="unidade-sugerida">Unidade da última visita — confira com o visitante.</p>
+              }
             } @else {
               <div class="ps-field">
                 <input
@@ -299,11 +374,19 @@ export class CadastroChamadaComponent {
   readonly erroLocal = signal<string | null>(null);
   /** Cadastro achado pelo CPF do campo (some quando o CPF muda). */
   readonly encontrado = signal<CadastroEncontrado | null>(null);
-  /** Sem foto nova, a prévia é a foto do cadastro encontrado. */
-  readonly fotoDoCadastro = computed(() => this.encontrado()?.foto_url ?? null);
+  /** Pessoa já cadastrada escolhida na lista do nome (pedido do dono, 02/12): o cadastro reaproveita ESSA Pessoa. */
+  readonly escolhida = signal<PessoaParaCadastro | null>(null);
+  /** Lista de pessoas já cadastradas que casam com o nome; `ativo` = opção marcada pelo teclado (-1: nenhuma). */
+  readonly pessoas = signal<PessoaParaCadastro[]>([]);
+  readonly listaAberta = signal(false);
+  readonly ativo = signal(-1);
+  /** Unidade preenchida pela última visita da pessoa escolhida (o porteiro pode trocar). */
+  readonly unidadeSugerida = signal<number | null>(null);
+  /** Sem foto nova, a prévia é a foto do cadastro encontrado (pelo CPF) ou escolhido (na lista). */
+  readonly fotoDoCadastro = computed(() => this.encontrado()?.foto_url ?? this.escolhida()?.foto_url ?? null);
   /** "Conferi: é a mesma pessoa" (revisão I1): só com foto no cadastro E foto tirada neste formulário. */
   readonly confirmouMesma = signal(false);
-  readonly pedeConfirmacao = computed(() => !!this.encontrado()?.foto_url && !!this.previa());
+  readonly pedeConfirmacao = computed(() => !!this.fotoDoCadastro() && !!this.previa());
   /**
    * Produção 01/12 (chamada 185): a API recusou porque o CPF é de outra Pessoa, com outro nome (`dica` = nome dela
    * mascarado). "É a mesma pessoa" reenvia o mesmo nome/CPF/abrir com a confirmação; mexer no nome ou no CPF some.
@@ -322,6 +405,11 @@ export class CadastroChamadaComponent {
   private timerCpf: ReturnType<typeof setTimeout> | null = null;
   /** CPF|nome da última consulta (o mesmo par não é consultado de novo). */
   private consultado = '';
+  private pedidoPessoas = 0;
+  private timerPessoas: ReturnType<typeof setTimeout> | null = null;
+  private readonly instancia = ++instancias;
+  readonly idCampoNome = `cadastro-nome-${this.instancia}`;
+  readonly idLista = `cadastro-pessoas-${this.instancia}`;
 
   readonly textoEscuta = computed(() => {
     const e = this.store.cadastro()?.escuta;
@@ -340,6 +428,7 @@ export class CadastroChamadaComponent {
     inject(DestroyRef).onDestroy(() => {
       if (this.timerBusca) clearTimeout(this.timerBusca);
       if (this.timerCpf) clearTimeout(this.timerCpf);
+      if (this.timerPessoas) clearTimeout(this.timerPessoas);
     });
     effect(() => {
       const cad = this.store.cadastro();
@@ -356,6 +445,8 @@ export class CadastroChamadaComponent {
   }
 
   editarNome(valor: string): void {
+    // Mexer no nome depois de escolher um cadastro derruba a escolha (o nome passa a ser de outra pessoa).
+    if (this.escolhida()) this.soltarEscolha();
     this.nome.set(valor);
     this.editadoNome = true;
     this.store.marcarCadastroMexido();
@@ -363,6 +454,146 @@ export class CadastroChamadaComponent {
     this.erroLocal.set(null);
     this.cpfDeOutra.set(null);
     this.procurarCadastro();
+    this.procurarPessoas(valor);
+  }
+
+  idOpcao(i: number): string {
+    return `${this.idLista}-${i}`;
+  }
+
+  inicial(nome: string): string {
+    return (nome.trim()[0] ?? '?').toUpperCase();
+  }
+
+  /**
+   * Pedido do dono (02/12): o nome digitado (ou ouvido pela IA) com 2+ letras procura, depois de assentar, as pessoas
+   * já cadastradas no condomínio. Resposta velha (outro termo, outra chamada ou já escolhida) é ignorada.
+   */
+  private procurarPessoas(texto: string): void {
+    const termo = texto.trim();
+    const pedido = ++this.pedidoPessoas;
+    if (this.timerPessoas) clearTimeout(this.timerPessoas);
+    this.timerPessoas = null;
+    const id = this.idChamada;
+    if (id === null || this.escolhida() || letrasDoTermo(termo) < MIN_LETRAS_PESSOAS) {
+      this.fecharLista(true);
+      return;
+    }
+    this.timerPessoas = setTimeout(() => {
+      this.timerPessoas = null;
+      this.api.pessoasParaCadastro(id, termo).subscribe({
+        next: (lista) => {
+          if (pedido !== this.pedidoPessoas || id !== this.idChamada || this.escolhida()) return;
+          const l = Array.isArray(lista) ? lista.slice(0, MAX_PESSOAS) : [];
+          this.pessoas.set(l);
+          this.ativo.set(-1);
+          this.listaAberta.set(l.length > 0);
+        },
+        error: () => {
+          if (pedido === this.pedidoPessoas) this.fecharLista(true);
+        },
+      });
+    }, ESPERA_PESSOAS_MS);
+  }
+
+  private fecharLista(esvaziar = false): void {
+    this.listaAberta.set(false);
+    if (esvaziar) {
+      this.pessoas.set([]);
+      this.ativo.set(-1);
+    }
+  }
+
+  /** Voltar ao campo com a lista ainda valendo (sem escolha) mostra de novo. */
+  reabrirLista(): void {
+    if (!this.escolhida() && this.pessoas().length) this.listaAberta.set(true);
+  }
+
+  /** ↑/↓ marcam a opção, Enter escolhe a marcada, Esc fecha a lista (sem fechar o painel). */
+  teclaNoNome(ev: KeyboardEvent): void {
+    const n = this.pessoas().length;
+    if (!n || this.escolhida()) return;
+    const aberta = this.listaAberta();
+    switch (ev.key) {
+      case 'ArrowDown':
+        ev.preventDefault();
+        if (!aberta) {
+          this.listaAberta.set(true);
+          if (this.ativo() < 0) this.ativo.set(0);
+        } else this.ativo.set(Math.min(this.ativo() + 1, n - 1));
+        break;
+      case 'ArrowUp':
+        if (!aberta) return;
+        ev.preventDefault();
+        this.ativo.set(Math.max(this.ativo() - 1, 0));
+        break;
+      case 'Enter': {
+        const p = aberta ? this.pessoas()[this.ativo()] : undefined;
+        if (!p) return;
+        ev.preventDefault();
+        this.escolherPessoa(p);
+        break;
+      }
+      case 'Escape':
+        if (!aberta) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        this.listaAberta.set(false);
+        break;
+    }
+  }
+
+  /**
+   * Escolher na lista: o nome é o do cadastro, o CPF fica o dele (mascarado, só leitura, nunca reenviado), o tipo
+   * vem do cadastro e, sem unidade escolhida, a da última visita vira sugestão. O envio leva o id da Pessoa.
+   */
+  escolherPessoa(p: PessoaParaCadastro): void {
+    const cad = this.store.cadastro();
+    if (!cad || cad.concluido) return;
+    this.pedidoPessoas++;
+    if (this.timerPessoas) clearTimeout(this.timerPessoas);
+    this.timerPessoas = null;
+    this.escolhida.set(p);
+    this.fecharLista(true);
+    this.nome.set(p.nome);
+    this.editadoNome = true;
+    this.marcaNome.set(false);
+    // O CPF digitado/sugerido sai: vale o documento do cadastro escolhido.
+    this.cpf.set('');
+    this.marcaCpf.set(false);
+    this.pedidoCpf++;
+    if (this.timerCpf) clearTimeout(this.timerCpf);
+    this.timerCpf = null;
+    this.consultado = '';
+    this.encontrado.set(null);
+    this.cpfDeOutra.set(null);
+    this.erroLocal.set(null);
+    this.confirmouMesma.set(false);
+    this.tipo.set(p.tipo === 'prestador' ? 'servico' : 'visita');
+    if (cad.chamada.tipo !== 'facial_unidade' && p.ultima_unidade && !this.unidade()) {
+      this.unidade.set({ id: p.ultima_unidade.id, rotulo: p.ultima_unidade.rotulo });
+      this.unidadeSugerida.set(p.ultima_unidade.id);
+      this.busca.set('');
+      this.resultados.set([]);
+    }
+    this.store.marcarCadastroMexido();
+  }
+
+  /** "Limpar seleção": volta ao cadastro novo (o nome fica para o porteiro conferir; o CPF volta a ser digitável). */
+  limparEscolha(): void {
+    this.soltarEscolha();
+    this.fecharLista(true);
+    this.erroLocal.set(null);
+    this.cpfDeOutra.set(null);
+    this.confirmouMesma.set(false);
+    this.store.marcarCadastroMexido();
+  }
+
+  private soltarEscolha(): void {
+    this.escolhida.set(null);
+    const sugerida = this.unidadeSugerida();
+    if (sugerida !== null && this.unidade()?.id === sugerida) this.unidade.set(null);
+    this.unidadeSugerida.set(null);
   }
 
   editarCpf(input: HTMLInputElement): void {
@@ -483,6 +714,7 @@ export class CadastroChamadaComponent {
 
   trocarUnidade(): void {
     this.unidade.set(null);
+    this.unidadeSugerida.set(null);
   }
 
   async tirarFoto(): Promise<void> {
@@ -512,7 +744,9 @@ export class CadastroChamadaComponent {
 
     const nome = this.nome().trim();
     if (nome.length < 2) return this.erroLocal.set('Informe o nome do visitante.');
-    const cpf = tipo === 'entrega' ? '' : soDigitos(this.cpf());
+    // Cadastro escolhido na lista: o documento dele fica (o mascarado nunca vai por cima).
+    const escolhida = tipo === 'entrega' ? null : this.escolhida();
+    const cpf = tipo === 'entrega' || escolhida ? '' : soDigitos(this.cpf());
     if (cpf && !cpfValido(cpf)) return this.erroLocal.set('CPF inválido. Confira os 11 números.');
     let idApartamento: number | null = null;
     if (cad.chamada.tipo !== 'facial_unidade') {
@@ -534,6 +768,7 @@ export class CadastroChamadaComponent {
       foto_nova: tipo !== 'entrega' && !!this.previa(),
       // Produção 01/12 (chamada 185): também o "É a mesma pessoa" do CPF de outra Pessoa (só por clique).
       confirmou_mesma_pessoa: tipo !== 'entrega' && (confirmouCpf || (this.pedeConfirmacao() && this.confirmouMesma())),
+      ...(escolhida ? { id_pessoa: escolhida.id } : {}),
     });
     if (r && !r.ok && r.motivo === 'cpf_de_outra_pessoa' && this.store.cadastro()?.chamada.id === cad.chamada.id) {
       this.cpfDeOutra.set({ dica: typeof r.dica_nome === 'string' ? r.dica_nome : '', abrir });
@@ -551,11 +786,13 @@ export class CadastroChamadaComponent {
         this.nome.set(nome);
         this.marcaNome.set(true);
         this.procurarCadastro();
+        // O nome ouvido pela IA também mostra os cadastros com esse nome.
+        this.procurarPessoas(nome);
       }
     }
     if (cpf && cpf !== this.tratado.cpf) {
       this.tratado.cpf = cpf;
-      if (!this.editadoCpf && (this.cpf() === '' || this.marcaCpf())) {
+      if (!this.editadoCpf && !this.escolhida() && (this.cpf() === '' || this.marcaCpf())) {
         this.cpf.set(mascaraCpf(cpf));
         this.marcaCpf.set(true);
         this.procurarCadastro();
@@ -586,5 +823,11 @@ export class CadastroChamadaComponent {
     this.pedidoCpf++;
     if (this.timerCpf) clearTimeout(this.timerCpf);
     this.timerCpf = null;
+    this.escolhida.set(null);
+    this.unidadeSugerida.set(null);
+    this.pedidoPessoas++;
+    if (this.timerPessoas) clearTimeout(this.timerPessoas);
+    this.timerPessoas = null;
+    this.fecharLista(true);
   }
 }
