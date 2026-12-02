@@ -1,4 +1,7 @@
 import { iaAtende } from '../interfone/ia-portao';
+import { lerEstadoCentralVoz, estadoCentralVoz, type CentralVoz } from '../interfone/batimento-voz';
+import type { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { fotoDaChamada, fotoDoEvento } from './evento-facial.util';
 
 /**
  * Cartão e painel "Dispositivos" do dashboard do console (01/12): faciais, antenas (todo aparelho de
@@ -12,8 +15,9 @@ import { iaAtende } from '../interfone/ia-portao';
  *    quando caiu).
  *  - último evento: o acesso mais recente gravado em `Acessos_Facial` para o aparelho.
  *  - interfone: `Facial_Devices.interfone_registrado(_em)`, informado pelo serviço de voz.
- *  - central de voz: a API não guarda o batimento do voz (vira só métrica EMF), então fica
- *    "não monitorada".
+ *  - central de voz: o último batimento do serviço de voz (interfone/batimento-voz.ts, no
+ *    EstadoCompartilhado): ok, sem sinal (> 2 min) ou desconhecido (nunca chegou).
+ *  - foto do último acesso: o rosto aprovado da chamada que abriu; senão a foto da pessoa.
  *  - portaria virtual: `iaAtende` (lista IA_PORTAO_CONDOMINIOS + central contratada + chave do CRM).
  */
 
@@ -33,7 +37,7 @@ export interface DispositivoPainel {
   offlineDesde: string | null;
   /** O Agente Local está fazendo polling deste aparelho agora. */
   agenteConectado: boolean;
-  ultimoEvento: { quando: string; evento: string; nome: string | null } | null;
+  ultimoEvento: { quando: string; evento: string; nome: string | null; foto: string | null } | null;
 }
 
 export interface DispositivosDashboard {
@@ -47,7 +51,7 @@ export interface DispositivosDashboard {
     /** Interfone contratado e ligado pelo síndico. */
     moduloAtivo: boolean;
     faciais: { id: number; nome: string; conectado: boolean; conectadoEm: string | null }[];
-    central: { monitorada: false };
+    central: CentralVoz;
     portariaVirtual: { ativa: boolean };
   };
 }
@@ -79,6 +83,24 @@ const iso = (d: Date | string | null | undefined): string | null => (d ? new Dat
 
 const porNome = (a: { nome: string }, b: { nome: string }) => a.nome.localeCompare(b.nome, 'pt', { numeric: true });
 
+type UltimoAcesso = {
+  timestamp: Date;
+  evento: string;
+  nome_pessoa: string | null;
+  morador?: { foto_pessoa: string | null } | null;
+  visitante?: { foto_pessoa: string | null } | null;
+  prestador?: { foto_pessoa: string | null } | null;
+  chamada?: { foto: string | null } | null;
+};
+
+/** O rosto aprovado da chamada que abriu; senão a foto da pessoa (a mesma ordem do card do evento). */
+function fotoDoUltimo(u: UltimoAcesso): string | null {
+  const pessoa = [u.morador?.foto_pessoa, u.visitante?.foto_pessoa, u.prestador?.foto_pessoa]
+    .map((f) => (typeof f === 'string' ? f.trim() : ''))
+    .find(Boolean);
+  return fotoDoEvento(fotoDaChamada(u.chamada?.foto), pessoa) ?? null;
+}
+
 function vazio(agora: Date): DispositivosDashboard {
   return {
     geradoEm: agora.toISOString(),
@@ -86,7 +108,7 @@ function vazio(agora: Date): DispositivosDashboard {
     agente: { conectado: false, ultimoSinal: null },
     faciais: [],
     antenas: [],
-    interfone: { moduloAtivo: false, faciais: [], central: { monitorada: false }, portariaVirtual: { ativa: false } },
+    interfone: { moduloAtivo: false, faciais: [], central: estadoCentralVoz(null, agora.getTime()), portariaVirtual: { ativa: false } },
   };
 }
 
@@ -96,11 +118,13 @@ export async function consultarDispositivos(
   idCondominio: number,
   agora: Date = new Date(),
   env: Record<string, string | undefined> = process.env,
+  /** Onde o batimento da central de voz é gravado; sem ele a central fica "desconhecido". */
+  estado?: Pick<EstadoCompartilhado, 'obter'>,
 ): Promise<DispositivosDashboard> {
   if (!prisma?.isConnected) return vazio(agora);
   const agoraMs = agora.getTime();
 
-  const [devices, sip, condominio] = await Promise.all([
+  const [devices, sip, condominio, central] = await Promise.all([
     prisma.facial_Devices.findMany({
       where: { id_condominio: idCondominio },
       // Nunca as credenciais do aparelho (api_password, webhook_token, senha SIP).
@@ -121,6 +145,7 @@ export async function consultarDispositivos(
       where: { id: idCondominio },
       select: { interfone_contratado: true, interfone_ativo: true, central_contratada: true, ia_portao_ativa: true },
     }) as Promise<{ interfone_contratado: number; interfone_ativo: number; central_contratada: number; ia_portao_ativa: number } | null>,
+    lerEstadoCentralVoz(estado, agoraMs),
   ]);
 
   const ids = devices.map((d) => d.id);
@@ -134,8 +159,17 @@ export async function consultarDispositivos(
         prisma.acessos_Facial.findFirst({
           where: { id_device: id, id_condominio: idCondominio },
           orderBy: { id: 'desc' },
-          select: { timestamp: true, evento: true, nome_pessoa: true },
-        }) as Promise<{ timestamp: Date; evento: string; nome_pessoa: string | null } | null>,
+          select: {
+            timestamp: true,
+            evento: true,
+            nome_pessoa: true,
+            // Só a foto: a miniatura do último acesso no painel.
+            morador: { select: { foto_pessoa: true } },
+            visitante: { select: { foto_pessoa: true } },
+            prestador: { select: { foto_pessoa: true } },
+            chamada: { select: { foto: true } },
+          },
+        }) as Promise<UltimoAcesso | null>,
       ),
     ),
   ]);
@@ -174,7 +208,9 @@ export async function consultarDispositivos(
       ultimoSinal,
       offlineDesde: estado === 'offline' ? iso(linha?.offline_desde) : null,
       agenteConectado: d.ativo === 1 && agenteConectado(d.id, linha),
-      ultimoEvento: ultimo ? { quando: iso(ultimo.timestamp) as string, evento: ultimo.evento, nome: ultimo.nome_pessoa ?? null } : null,
+      ultimoEvento: ultimo
+        ? { quando: iso(ultimo.timestamp) as string, evento: ultimo.evento, nome: ultimo.nome_pessoa ?? null, foto: fotoDoUltimo(ultimo) }
+        : null,
     };
   });
 
@@ -204,7 +240,7 @@ export async function consultarDispositivos(
       faciais: sip
         .map((f) => ({ id: f.id, nome: f.nome, conectado: f.interfone_registrado === 1, conectadoEm: iso(f.interfone_registrado_em) }))
         .sort(porNome),
-      central: { monitorada: false },
+      central,
       portariaVirtual: { ativa: iaAtende({ id_condominio: idCondominio, condominio: c }, env) },
     },
   };

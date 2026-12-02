@@ -20,6 +20,7 @@ import {
   type MovimentoHoje,
 } from './movimento-hoje.service';
 import { consultarDispositivos, type DispositivosDashboard } from './dispositivos-dashboard';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { AgentBridgeService } from '../facial/agent-bridge.service';
 import { alvoMorador, alvoPrestador, alvoVisitante, type EventoPessoa } from './alvo-evento.util';
 import {
@@ -134,7 +135,13 @@ export class DashboardService {
 
   /** Cartão e painel "Dispositivos" do console: ver dispositivos-dashboard.ts. */
   dispositivos(idCondominio: number, agora: Date = new Date()): Promise<DispositivosDashboard> {
-    return consultarDispositivos(this.prisma, this.agente, idCondominio, agora);
+    return consultarDispositivos(this.prisma, this.agente, idCondominio, agora, process.env, this.estadoComp);
+  }
+
+  /** Onde o serviço de voz grava o último batimento (central de voz no painel "Dispositivos"). */
+  private _estadoComp?: EstadoCompartilhado;
+  private get estadoComp(): EstadoCompartilhado {
+    return (this._estadoComp ??= new EstadoCompartilhado(this.prisma as any));
   }
 
   /**

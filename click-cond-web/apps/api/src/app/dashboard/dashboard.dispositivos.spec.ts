@@ -1,6 +1,8 @@
 import { ForbiddenException } from '@nestjs/common';
 import { DashboardController } from './dashboard.controller';
 import { consultarDispositivos } from './dispositivos-dashboard';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { registrarBatimentoVoz } from '../interfone/batimento-voz';
 
 /**
  * GET /condominios/:id/dashboard/dispositivos (01/12): o cartão "Dispositivos" do console troca o antigo
@@ -66,7 +68,7 @@ describe('consultarDispositivos()', () => {
     expect(r.resumo).toEqual({ total: 0, online: 0, offline: 0, semSinal: 0 });
     expect(r.faciais).toEqual([]);
     expect(r.antenas).toEqual([]);
-    expect(r.interfone.central.monitorada).toBe(false);
+    expect(r.interfone.central).toEqual({ estado: 'desconhecido', ultimoEm: null });
   });
 
   it('separa faciais de antenas, só do condomínio da rota, e conta online/offline/sem sinal dos ativos', async () => {
@@ -118,7 +120,7 @@ describe('consultarDispositivos()', () => {
       },
     });
     const r = await consultarDispositivos(prisma, agente({}), 1, AGORA, {});
-    expect(r.faciais[0].ultimoEvento).toEqual({ quando: '2026-12-01T17:30:00.000Z', evento: 'entrada', nome: 'Ana' });
+    expect(r.faciais[0].ultimoEvento).toEqual({ quando: '2026-12-01T17:30:00.000Z', evento: 'entrada', nome: 'Ana', foto: null });
     expect(r.antenas[0].ultimoEvento).toBeNull();
     const args = prisma.acessos_Facial.findFirst.mock.calls[0][0];
     expect(args.where).toEqual({ id_device: 1, id_condominio: 1 });
@@ -140,7 +142,45 @@ describe('consultarDispositivos()', () => {
     ]);
   });
 
-  it('interfone: faciais com conta SIP (conectado/desconectado), central não monitorada, IA pelo condomínio', async () => {
+  it('central de voz: lê o último batimento do estado compartilhado (ok / sem sinal > 2 min / desconhecido)', async () => {
+    const estado = new EstadoCompartilhado(null);
+    const semBatimento = await consultarDispositivos(build(), agente({}), 1, AGORA, {}, estado);
+    expect(semBatimento.interfone.central).toEqual({ estado: 'desconhecido', ultimoEm: null });
+
+    await registrarBatimentoVoz(estado, AGORA.getTime() - 40_000);
+    const ok = await consultarDispositivos(build(), agente({}), 1, AGORA, {}, estado);
+    expect(ok.interfone.central).toEqual({ estado: 'ok', ultimoEm: '2026-12-01T17:59:20.000Z' });
+
+    await registrarBatimentoVoz(estado, AGORA.getTime() - 5 * 60_000);
+    const parado = await consultarDispositivos(build(), agente({}), 1, AGORA, {}, estado);
+    expect(parado.interfone.central).toEqual({ estado: 'sem_sinal', ultimoEm: '2026-12-01T17:55:00.000Z' });
+
+    // Sem banco, nada é lido.
+    const semBanco = await consultarDispositivos({ isConnected: false } as any, undefined, 1, AGORA, {}, estado);
+    expect(semBanco.interfone.central.estado).toBe('desconhecido');
+  });
+
+  it('último acesso traz a foto: o rosto aprovado da chamada; senão a foto da pessoa', async () => {
+    const prisma = build({
+      devices: [device({ id: 1, nome: 'A' }), device({ id: 2, nome: 'B' }), device({ id: 3, nome: 'C' })],
+      ultimos: {
+        1: { timestamp: new Date('2026-12-01T17:30:00Z'), evento: 'entrada', nome_pessoa: 'Ana', morador: { foto_pessoa: 'https://f/ana.jpg' } },
+        2: { timestamp: new Date('2026-12-01T17:31:00Z'), evento: 'entrada', nome_pessoa: 'Bia', visitante: { foto_pessoa: ' ' }, chamada: { foto: 'https://f/cham.jpg' } },
+        3: { timestamp: new Date('2026-12-01T17:32:00Z'), evento: 'negado', nome_pessoa: 'Desconhecido' },
+      },
+    });
+    const r = await consultarDispositivos(prisma, agente({}), 1, AGORA, {});
+    expect(r.faciais.map((d) => d.ultimoEvento?.foto)).toEqual(['https://f/ana.jpg', 'https://f/cham.jpg', null]);
+    const sel = prisma.acessos_Facial.findFirst.mock.calls[0][0].select;
+    expect(sel).toEqual(expect.objectContaining({
+      morador: { select: { foto_pessoa: true } },
+      visitante: { select: { foto_pessoa: true } },
+      prestador: { select: { foto_pessoa: true } },
+      chamada: { select: { foto: true } },
+    }));
+  });
+
+  it('interfone: faciais com conta SIP (conectado/desconectado), central sem batimento, IA pelo condomínio', async () => {
     const prisma = build({
       sip: [
         { id: 1, nome: 'Portão social', interfone_registrado: 1, interfone_registrado_em: new Date('2026-12-01T10:00:00Z') },
@@ -157,7 +197,7 @@ describe('consultarDispositivos()', () => {
       { id: 2, nome: 'Garagem', conectado: false, conectadoEm: null },
       { id: 1, nome: 'Portão social', conectado: true, conectadoEm: '2026-12-01T10:00:00.000Z' },
     ]);
-    expect(r.interfone.central).toEqual({ monitorada: false });
+    expect(r.interfone.central).toEqual({ estado: 'desconhecido', ultimoEm: null });
     expect(r.interfone.portariaVirtual).toEqual({ ativa: true });
   });
 

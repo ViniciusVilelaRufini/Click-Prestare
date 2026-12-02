@@ -6,6 +6,7 @@ import { InterfoneService } from './interfone.service';
 import type { EventoServico } from './interfone.service';
 import { assertVozToken } from './voz-token.util';
 import { emfBatimentoVoz, publicarEmf, type BatimentoVoz } from './voz-metricas';
+import { registrarBatimentoVoz } from './batimento-voz';
 
 /**
  * Rotas do serviço de voz (Asterisk + ARI) → API. Sem JWT: autenticadas pelo
@@ -68,7 +69,16 @@ export class InterfoneInternoController {
   @HttpCode(200)
   batimento(@Headers('x-voz-token') token: string | undefined, @Body() body: BatimentoVoz) {
     assertVozToken(token);
-    publicarEmf(emfBatimentoVoz(body ?? {}, Date.now()));
+    const agora = Date.now();
+    publicarEmf(emfBatimentoVoz(body ?? {}, agora));
+    // Último batimento para o painel "Dispositivos" (central de voz monitorada). Sem esperar: a
+    // resposta ao voz não depende do banco, e falha aqui só deixa o painel em "sem sinal".
+    const estado = this.interfone?.estadoComp;
+    if (estado) {
+      void registrarBatimentoVoz(estado, agora).catch((err: any) =>
+        console.warn(`[voz] batimento não gravado no estado compartilhado: ${err?.message ?? err}`),
+      );
+    }
     return { ok: true };
   }
 }

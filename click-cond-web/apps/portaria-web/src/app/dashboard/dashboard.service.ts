@@ -112,6 +112,14 @@ export interface ResumoDispositivos {
   semSinal: number;
 }
 
+export type EstadoCentralVoz = 'ok' | 'sem_sinal' | 'desconhecido';
+
+export interface CentralVoz {
+  estado: EstadoCentralVoz;
+  /** Último batimento recebido (ISO); null = nunca chegou. */
+  ultimoEm: string | null;
+}
+
 /** Um aparelho no painel "Dispositivos" (GET dashboard/dispositivos). */
 export interface DispositivoPainel {
   id: number;
@@ -125,7 +133,8 @@ export interface DispositivoPainel {
   ultimoSinal: string | null;
   offlineDesde: string | null;
   agenteConectado: boolean;
-  ultimoEvento: { quando: string; evento: string; nome: string | null } | null;
+  /** `foto`: miniatura do último acesso (rosto aprovado da chamada ou foto da pessoa); null = sem foto. */
+  ultimoEvento: { quando: string; evento: string; nome: string | null; foto?: string | null } | null;
 }
 
 /** Cartão e painel "Dispositivos" do dashboard (01/12). */
@@ -138,8 +147,8 @@ export interface DispositivosDashboard {
   interfone: {
     moduloAtivo: boolean;
     faciais: { id: number; nome: string; conectado: boolean; conectadoEm: string | null }[];
-    /** A API não guarda o batimento da central de voz: hoje sempre `monitorada: false`. */
-    central: { monitorada: boolean };
+    /** Último batimento do serviço de voz: ok, sem sinal (> 2 min) ou desconhecido (nunca chegou). */
+    central: CentralVoz;
     portariaVirtual: { ativa: boolean };
   };
 }

@@ -1,4 +1,6 @@
 import { TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
+import { AuthService } from '../auth/auth.service';
 import { of, throwError, Subject } from 'rxjs';
 import { DispositivosExpandidoComponent } from './dispositivos-expandido.component';
 import { DashboardApi, DispositivosDashboard, DispositivoPainel } from './dashboard.service';
@@ -28,7 +30,7 @@ describe('DispositivosExpandidoComponent', () => {
         { id: 1, nome: 'Portão social', conectado: true, conectadoEm: '2026-12-01T10:00:00.000Z' },
         { id: 2, nome: 'Garagem', conectado: false, conectadoEm: null },
       ],
-      central: { monitorada: false },
+      central: { estado: 'ok', ultimoEm: '2026-12-01T17:59:20.000Z' },
       portariaVirtual: { ativa: true },
     },
     ...extra,
@@ -36,11 +38,18 @@ describe('DispositivosExpandidoComponent', () => {
 
   let api: any;
 
-  function build(resposta: any) {
+  /** JWT sem assinatura só com o `typeAccess` (o componente só lê o payload). */
+  const tokenDe = (typeAccess: string) => `x.${btoa(JSON.stringify({ typeAccess }))}.y`;
+
+  function build(resposta: any, papel = 'Funcionario') {
     api = { dispositivos: jest.fn(() => resposta) };
     TestBed.configureTestingModule({
       imports: [DispositivosExpandidoComponent],
-      providers: [{ provide: DashboardApi, useValue: api }],
+      providers: [
+        { provide: DashboardApi, useValue: api },
+        { provide: AuthService, useValue: { token: tokenDe(papel) } },
+        provideRouter([]),
+      ],
     });
     const f = TestBed.createComponent(DispositivosExpandidoComponent);
     f.componentRef.setInput('agora', AGORA);
@@ -52,35 +61,95 @@ describe('DispositivosExpandidoComponent', () => {
 
   afterEach(() => TestBed.resetTestingModule());
 
-  it('mostra os 3 grupos: faciais (modelo, estado, último sinal, último evento), antenas e interfone', () => {
+  it('mostra resumo, faciais (modelo, estado, último sinal relativo, último acesso), antenas e serviços', () => {
     const f = build(of(dados()));
     const t = texto(f);
     expect(f.nativeElement.querySelector('[role="dialog"]')).not.toBeNull();
     expect(t).toContain('2/3 online');
-    expect(t).toContain('Faciais');
+    // Resumo: faciais 1/2 (vermelho), antenas 1/1, interfone 1/2.
+    const blocos = [...f.nativeElement.querySelectorAll('[data-teste="resumo-dispositivos"] [role="group"]')].map((b: any) => b.getAttribute('aria-label'));
+    expect(blocos).toEqual(['Faciais online: 1 de 2', 'Antenas online: 1 de 1', 'Interfone conectado: 1 de 2']);
     expect(t).toContain('Portão social');
-    expect(t).toContain('SS 3530');
-    expect(t).toContain('14:57 · há 3 min');
-    expect(t).toContain('Entrada · Ana · 14:30');
+    expect(t).toContain('Intelbras · SS 3530');
+    expect(t).toContain('Último sinal há 3 min');
+    expect(t).toContain('Último acesso');
+    expect(t).toContain('Entrada');
+    expect(t).toContain('Ana');
+    expect(t).toContain('14:30');
     expect(t).toContain('Offline');
-    expect(t).toContain('offline desde 14:20');
+    expect(t).toContain('Offline há 40 min · desde 14:20');
     expect(t).toContain('Antenas');
     expect(t).toContain('Antena UHF');
     expect(t).toContain('Leitor de tag (RFID/UHF)');
-    expect(t).toContain('Interfone');
-    expect(t).toContain('Conectado à central');
+    expect(t).toContain('Serviços');
+    expect(t).toContain('Interfone · Portão social');
+    expect(t).toContain('Conectado à central desde 07:00');
     expect(t).toContain('Desconectado');
     expect(t).toContain('Central de voz');
-    expect(t).toContain('Não monitorada');
+    expect(t).toContain('Conectada');
     expect(t).toContain('Portaria virtual (IA)');
     expect(t).toContain('Ativa');
+    expect(f.nativeElement.querySelectorAll('[data-teste="dispositivo"]').length).toBe(3);
+  });
+
+  it('último acesso com foto mostra a miniatura; sem foto, as iniciais', () => {
+    const f = build(of(dados({
+      faciais: [
+        disp(1, { nome: 'A', ultimoEvento: { quando: '2026-12-01T17:30:00.000Z', evento: 'acionado_auto', nome: 'Vinicius Vilela Rufini', foto: 'https://f/v.jpg' } }),
+        disp(2, { nome: 'B', ultimoEvento: { quando: '2026-12-01T17:31:00.000Z', evento: 'entrada', nome: 'Bia Souza', foto: null } }),
+      ],
+    })));
+    const cards = f.nativeElement.querySelectorAll('[data-teste="dispositivo"]');
+    expect(cards[0].querySelector('img')?.getAttribute('src')).toBe('https://f/v.jpg');
+    expect(cards[0].textContent).toContain('Portão acionado');
+    expect(cards[1].querySelector('img')).toBeNull();
+    expect(cards[1].textContent).toContain('BS');
+  });
+
+  it('o "há X" acompanha o relógio do dashboard', () => {
+    const f = build(of(dados()));
+    expect(texto(f)).toContain('Último sinal há 3 min');
+    f.componentRef.setInput('agora', new Date(AGORA.getTime() + 10 * 60_000));
+    f.detectChanges();
+    expect(texto(f)).toContain('Último sinal há 13 min');
+  });
+
+  it('central de voz: sem sinal há mais de 2 min em vermelho; sem batimento = sem informação', () => {
+    const semSinal = build(of(dados({
+      interfone: { ...dados().interfone, central: { estado: 'sem_sinal', ultimoEm: '2026-12-01T17:50:00.000Z' } },
+    })));
+    const linha = [...semSinal.nativeElement.querySelectorAll('[data-teste="servico"]')]
+      .find((l: any) => l.textContent.includes('Central de voz')) as HTMLElement;
+    expect(linha.textContent!.replace(/\s+/g, ' ')).toContain('Sem sinal há 10 min');
+    expect(linha.getAttribute('style')).toContain('var(--signal-danger)');
+    TestBed.resetTestingModule();
+    const nunca = build(of(dados({
+      interfone: { ...dados().interfone, central: { estado: 'desconhecido', ultimoEm: null } },
+    })));
+    expect(texto(nunca)).toContain('Nenhum sinal recebido da central');
+  });
+
+  it('vazio de antenas: síndico ganha o atalho para Terminais (e o painel fecha); porteiro não', () => {
+    const semAntena = () => of(dados({ antenas: [] }));
+    const f = build(semAntena(), 'Sindico');
+    const fechou = jest.fn();
+    f.componentInstance.fechar.subscribe(fechou);
+    const link = f.nativeElement.querySelector('a[href="/terminais-faciais"]') as HTMLAnchorElement;
+    expect(link).not.toBeNull();
+    expect(link.textContent).toContain('Cadastrar em Terminais');
+    link.click();
+    expect(fechou).toHaveBeenCalled();
+    TestBed.resetTestingModule();
+    const p = build(semAntena(), 'Funcionario');
+    expect(p.nativeElement.querySelector('a[href="/terminais-faciais"]')).toBeNull();
+    expect(texto(p)).toContain('O cadastro é feito pelo síndico em Terminais');
   });
 
   it('grupos vazios dizem que não há aparelho; interfone não contratado avisa', () => {
     const f = build(of(dados({
       resumo: { total: 0, online: 0, offline: 0, semSinal: 0 },
       faciais: [], antenas: [],
-      interfone: { moduloAtivo: false, faciais: [], central: { monitorada: false }, portariaVirtual: { ativa: false } },
+      interfone: { moduloAtivo: false, faciais: [], central: { estado: 'desconhecido', ultimoEm: null }, portariaVirtual: { ativa: false } },
     })));
     const t = texto(f);
     expect(t).toContain('Nenhum facial cadastrado');
