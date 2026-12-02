@@ -139,6 +139,7 @@ export function mascaraCpf(valor: string): string {
                   [id]="idOpcao(i)"
                   [attr.aria-selected]="i === ativo()"
                   [style.background]="i === ativo() ? 'var(--bg-300)' : null"
+                  [style.box-shadow]="i === ativo() ? 'inset 3px 0 0 var(--brand)' : null"
                   (mousedown)="$event.preventDefault(); escolherPessoa(p)"
                   (mouseenter)="ativo.set(i)"
                 >
@@ -159,8 +160,8 @@ export function mascaraCpf(valor: string): string {
           }
         </div>
         @if (escolhida(); as esc) {
-          <div class="flex items-center justify-between gap-2 border border-[var(--line-200)] px-3 py-2 -mt-1" role="status" data-teste="pessoa-escolhida">
-            <p class="text-sm flex items-center gap-2 min-w-0"><span class="ps-dot ps-dot-ok"></span><span class="truncate">Cadastro escolhido: {{ esc.nome }}</span></p>
+          <div class="flex flex-wrap items-center justify-between gap-2 border border-[var(--line-200)] px-3 py-2 -mt-1" role="status" data-teste="pessoa-escolhida">
+            <p class="text-sm flex items-center gap-2 min-w-0"><span class="ps-dot ps-dot-ok"></span><span>Já cadastrado: {{ esc.nome }}</span></p>
             <button type="button" class="ps-btn ps-btn-sec !py-0.5 !px-2 text-xs shrink-0" data-teste="limpar-escolha" (click)="limparEscolha()">Limpar seleção</button>
           </div>
           @if (esc.bloqueado) {
