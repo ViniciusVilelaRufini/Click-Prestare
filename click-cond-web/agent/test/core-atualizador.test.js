@@ -773,7 +773,7 @@ test('verificar(): versão MENOR OU IGUAL à rejeitada continua bloqueada; MAIS 
     if (req.url.endsWith('/versao')) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       // 2026.12.01 é maior que a rejeitada (2000.01.01) — tem que passar.
-      res.end(JSON.stringify({ versao: '2026.12.01', url: `${urlHttps}/click-agent.exe`, sha256: shaCorreto }));
+      res.end(JSON.stringify({ versao: '2099.12.01', url: `${urlHttps}/click-agent.exe`, sha256: shaCorreto }));
       return;
     }
     if (req.url === '/click-agent.exe') {
