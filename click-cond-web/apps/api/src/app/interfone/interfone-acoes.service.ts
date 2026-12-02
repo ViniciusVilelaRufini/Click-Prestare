@@ -22,7 +22,7 @@ import { InterfoneService, moradorChamadoPelaIa, resumoComUnidadeLegivel, unidad
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { DadosEntrada, PapelVoz, assinarTokenVoz, credencialTurn, montarDadosEntrada } from './token-voz';
-import { InterfoneCadastroService, VALIDADES_CADASTRO, type ValidadeCadastro } from './interfone-cadastro.service';
+import { InterfoneCadastroService, VALIDADES_CADASTRO, type ValidadeCadastro, type PessoaCadastradaDaBusca } from './interfone-cadastro.service';
 import { limparMotivo } from './fala-escutada';
 import { InterfoneFotoService } from './interfone-foto.service';
 import type { CadastroPortariaCorpo } from './cadastro-portaria';
@@ -47,6 +47,9 @@ import {
   type PedidoHistorico,
   type VisitaHistorico,
 } from './historico-app';
+
+/** Pessoa já cadastrada na lista do cadastro da chamada (console), com a foto assinada. */
+export type PessoaParaCadastro = Omit<PessoaCadastradaDaBusca, 'foto'> & { foto_url: string | null };
 
 export { RESERVA_ATENDER_MS } from './interfone.service';
 /** Abrir só logo depois de atendida (toque + conversa máxima + folga): chamada órfã não abre. */
@@ -866,6 +869,8 @@ export class InterfoneAcoesService {
       assistido: corpo.assistido,
       fotoNova: corpo.foto_nova === true,
       confirmouMesmaPessoa: corpo.confirmou_mesma_pessoa === true,
+      // Pedido do dono (02/12): a Pessoa escolhida na lista (validada no serviço: mesmo condomínio, nome e CPF dela).
+      ...(corpo.id_pessoa ? { idPessoa: corpo.id_pessoa } : {}),
     });
     if (!r.ok) return r.motivo === 'cpf_de_outra_pessoa' ? { ok: false, motivo: r.motivo, dica_nome: r.dicaNome } : { ok: false, motivo: r.motivo };
     // O "Abrir portão" à parte depois (sem abrir aqui, ou o portão que não abriu) sai com esta pessoa.
@@ -1187,6 +1192,19 @@ export class InterfoneAcoesService {
     // Ruling I4: o porteiro já tem acesso aos cadastros e a consulta fica auditada — vê nome e foto
     // mesmo sem nome informado/batendo. (O morador, no app, segue a R-cpf3: só com o nome batendo.)
     return { encontrada: true, nome: p.nome, foto_url: await this.assinar(p.foto), bloqueado: p.bloqueado, nome_bate: p.nomeBate };
+  }
+
+  /**
+   * Pedido do dono (02/12): ao digitar o nome no cadastro da chamada, as Pessoas JÁ cadastradas no condomínio da
+   * chamada (visitantes e prestadores, até 6) para o porteiro escolher em vez de criar outra. Só o porteiro que
+   * atendeu (403), na janela do "Cadastrar" (fora dela: lista vazia). CPF só mascarado; foto assinada.
+   */
+  async pessoasParaCadastro(id: number, quem: QuemPortaria, termo: string): Promise<PessoaParaCadastro[]> {
+    const c = await this.chamadaDoPorteiro(id, quem);
+    if (!atendeuNaPortaria(c, quem.uid)) throw new ForbiddenException('Outra pessoa atendeu esta chamada.');
+    if (!chamadaNaJanelaDoPedido(c, this.agora()) || !this.cadastro) return [];
+    const lista = await this.cadastro.buscarPessoasParaCadastro(c.id_condominio, termo);
+    return Promise.all(lista.map(async ({ foto, ...p }) => ({ ...p, foto_url: await this.assinar(foto) })));
   }
 
   /** "Parar escuta": só o porteiro que atendeu; repassa ao serviço de voz. */

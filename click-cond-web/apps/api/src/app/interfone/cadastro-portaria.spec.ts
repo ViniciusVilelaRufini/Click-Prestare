@@ -52,4 +52,11 @@ describe('validarCadastroPortaria', () => {
     expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', tipo: 'visita', id_apartamento: 0 }))).toBe('id_apartamento');
     expect(motivo(() => validarCadastroPortaria({ nome: 'Érica', tipo: 'visita', id_apartamento: '12' }))).toBe('id_apartamento');
   });
+
+  it('pedido do dono (02/12): id_pessoa da lista de cadastrados vai junto (inteiro positivo); ausente/null → sem o campo; inválido → 400 id_pessoa', () => {
+    expect(validarCadastroPortaria({ nome: 'Erika Vilela', tipo: 'visita', id_pessoa: 2000022 })).toMatchObject({ nome: 'Erika Vilela', cpf: null, id_pessoa: 2000022 });
+    expect(validarCadastroPortaria({ nome: 'Erika Vilela', tipo: 'visita' })).not.toHaveProperty('id_pessoa');
+    expect(validarCadastroPortaria({ nome: 'Erika Vilela', tipo: 'visita', id_pessoa: null })).not.toHaveProperty('id_pessoa');
+    for (const id of [0, -3, 1.5, '12', true]) expect(motivo(() => validarCadastroPortaria({ nome: 'Erika Vilela', tipo: 'visita', id_pessoa: id }))).toBe('id_pessoa');
+  });
 });

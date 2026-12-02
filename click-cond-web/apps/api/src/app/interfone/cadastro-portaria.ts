@@ -18,6 +18,11 @@ export interface CadastroPortariaCorpo {
   foto_nova: boolean;
   /** "Conferi: é a mesma pessoa da foto do cadastro" (exigido para trocar a foto existente). */
   confirmou_mesma_pessoa: boolean;
+  /**
+   * Pedido do dono (02/12): a Pessoa JÁ cadastrada que o porteiro escolheu na lista do nome. O cadastro reaproveita
+   * ESSA Pessoa (do mesmo condomínio, senão 403) e o CPF dela fica como está (o console não reenvia o mascarado).
+   */
+  id_pessoa?: number;
 }
 
 const TIPOS: readonly string[] = ['visita', 'servico', 'entrega'];
@@ -52,6 +57,13 @@ export function validarCadastroPortaria(body: unknown): CadastroPortariaCorpo {
     idApartamento = apto;
   }
 
+  let idPessoa: number | null = null;
+  const pessoa = o['id_pessoa'];
+  if (pessoa !== undefined && pessoa !== null) {
+    if (typeof pessoa !== 'number' || !Number.isInteger(pessoa) || pessoa <= 0) throw erro('id_pessoa', 'Cadastro escolhido inválido.');
+    idPessoa = pessoa;
+  }
+
   const assistido = (o['assistido'] && typeof o['assistido'] === 'object' ? o['assistido'] : {}) as Record<string, unknown>;
   return {
     nome,
@@ -63,5 +75,6 @@ export function validarCadastroPortaria(body: unknown): CadastroPortariaCorpo {
     assistido: { nome: assistido['nome'] === true, cpf: assistido['cpf'] === true },
     foto_nova: o['foto_nova'] === true,
     confirmou_mesma_pessoa: o['confirmou_mesma_pessoa'] === true,
+    ...(idPessoa ? { id_pessoa: idPessoa } : {}),
   };
 }

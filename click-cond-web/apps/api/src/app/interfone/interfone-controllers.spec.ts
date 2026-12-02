@@ -7,7 +7,7 @@ describe('controllers do interfone (app e portaria)', () => {
     return {
       disponivel: fn(), estadoParaApp: fn(), atender: fn(), recusar: fn(), abrir: fn(), ligarPortaria: fn(),
       historico: fn(), preferencia: fn(), definirPreferencia: fn(), ligarUnidade: fn(), encerrarPortaria: fn(), hoje: fn(), dia: fn(),
-      cadastrarNaChamada: fn(), fotoNaChamada: fn(), pararEscuta: fn(), pessoaPeloCpf: fn(),
+      cadastrarNaChamada: fn(), fotoNaChamada: fn(), pararEscuta: fn(), pessoaPeloCpf: fn(), pessoasParaCadastro: fn(),
     };
   }
   const MORADOR: any = { sub: 7, nome: 'Ana', typeAccess: 'Morador' };
@@ -106,5 +106,17 @@ describe('controllers do interfone (app e portaria)', () => {
     expect(a.pessoaPeloCpf).toHaveBeenCalledTimes(2);
     const { SKIP_AUDIT_KEY } = await import('../common/interceptors/skip-audit.decorator');
     expect(Reflect.getMetadata(SKIP_AUDIT_KEY, InterfonePortariaController.prototype.pessoaPeloCpf)).toBe(true);
+  });
+
+  it('portaria: pessoas para o cadastro (pedido do dono, 02/12) repassa o porteiro do token e o termo (até 60 letras); síndico e morador → 403', async () => {
+    const a = acoesFalsas();
+    const c = new InterfonePortariaController(a as any);
+    await c.pessoasParaCadastro(9, 'Erika', PORTEIRO);
+    expect(a.pessoasParaCadastro).toHaveBeenCalledWith(9, { papel: 'portaria', uid: 3, nome: 'Carlos', idCondominio: 1 }, 'Erika');
+    await c.pessoasParaCadastro(9, 'x'.repeat(200), PORTEIRO);
+    expect(a.pessoasParaCadastro).toHaveBeenLastCalledWith(9, expect.anything(), 'x'.repeat(60));
+    await c.pessoasParaCadastro(9, undefined as any, PORTEIRO);
+    expect(a.pessoasParaCadastro).toHaveBeenLastCalledWith(9, expect.anything(), '');
+    for (const u of [SINDICO_CONSOLE, MORADOR]) expect(() => c.pessoasParaCadastro(9, 'Erika', u)).toThrow(/porteiro/);
   });
 });

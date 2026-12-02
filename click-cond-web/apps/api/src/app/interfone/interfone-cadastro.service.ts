@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { StorageService } from '../common/storage/storage.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
@@ -20,6 +20,7 @@ import { marcaPedidoInterfone } from '../common/origem-acesso.util';
 import { cpfValido } from '../common/documento.util';
 import { PASTA_FOTO_REGISTRO, temFotoDeRosto } from '../common/foto-registro.util';
 import { pessoaHomonimaNaUnidade } from '../pessoas/pessoa-homonima';
+import { mascararDocumento } from '../common/auditoria-redacao.util';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -62,6 +63,46 @@ export interface EntradaCadastroPortaria {
    * que vale agora (a aberta ou a do PIN mantido) sem olhar a validade e sem estender o término.
    */
   usarVisitaVigente?: boolean;
+  /**
+   * Pedido do dono (02/12, só o porteiro): a Pessoa JÁ cadastrada que ele escolheu na lista do nome. O cadastro usa
+   * ESSA Pessoa (mesmo condomínio, senão 403; nome e CPF, se vier, os dela, senão 400) em vez de procurar pelo
+   * documento ou pelo nome — o rosto segue as regras de sempre (foto nova + consentimento + "é a mesma pessoa").
+   */
+  idPessoa?: number;
+}
+
+/** Pessoa já cadastrada achada pelo nome para o porteiro escolher no cadastro da chamada (CPF só mascarado). */
+export interface PessoaCadastradaDaBusca {
+  id: number;
+  nome: string;
+  tipo: 'visitante' | 'prestador';
+  /** Foto da ficha como está no banco (quem responde ao console assina). */
+  foto: string | null;
+  cpf_mascarado: string | null;
+  bloqueado: boolean;
+  /** Unidade da visita mais recente dela no condomínio (sugestão; o porteiro pode trocar). */
+  ultima_unidade: { id: number; rotulo: string } | null;
+}
+
+/** Itens da lista de cadastrados no cadastro da chamada (pedido do dono: até 6). */
+export const BUSCA_PESSOAS_MAX = 6;
+/** Candidatas lidas do banco por consulta (o filtro fino por palavra é em memória). */
+const BUSCA_PESSOAS_CANDIDATAS = 40;
+/** Letras mínimas (sem acento e sinais) para buscar. */
+const BUSCA_PESSOAS_MIN = 2;
+
+/**
+ * O nome casa com o que o porteiro digitou? Cada palavra digitada começa uma palavra do nome, sem acento e sem caixa
+ * ("eri vil" → "Érika Vilela"). 2 = o nome começa com o termo inteiro (vem primeiro na lista); 1 = casa; 0 = não.
+ */
+export function casaNomeComBusca(nome: string, termo: string): 0 | 1 | 2 {
+  const busca = textoSimples(termo);
+  const alvo = textoSimples(nome);
+  if (!busca || !alvo) return 0;
+  const palavras = alvo.split(' ');
+  const ok = busca.split(' ').every((t) => palavras.some((p) => p.startsWith(t)));
+  if (!ok) return 0;
+  return alvo.startsWith(busca) ? 2 : 1;
 }
 
 /** Marca da visita cadastrada pelo morador que atendeu a chamada do interfone no app (Visitas.categorias). */
@@ -385,6 +426,25 @@ export class InterfoneCadastroService {
   }
 
   /**
+   * Pedido do dono (02/12): a Pessoa que o porteiro escolheu na lista do nome. De outro condomínio (ou inexistente):
+   * 403. Nome que não bate com o dela (o console derruba a escolha quando o porteiro edita o nome) ou CPF diferente
+   * do dela: 400 — nada é criado nem reaproveitado.
+   */
+  private async pessoaEscolhida(e: EntradaCadastroPortaria, nome: string) {
+    const p = await this.prisma.pessoas.findFirst({ where: { id: e.idPessoa, id_condominio: e.idCondominio } });
+    if (!p) throw new ForbiddenException({ statusCode: 403, motivo: 'pessoa_de_outro_condominio', message: 'O cadastro escolhido não é deste condomínio.' });
+    if (!p.nome || !nomesBatem(p.nome, nome)) {
+      throw new BadRequestException({ statusCode: 400, motivo: 'nome_da_pessoa_escolhida', message: 'O nome não é o do cadastro escolhido.' });
+    }
+    const doc = String(p.doc_identificacao ?? '').replace(/\D/g, '');
+    if (e.cpf && e.cpf !== doc) {
+      throw new BadRequestException({ statusCode: 400, motivo: 'cpf_da_pessoa_escolhida', message: 'O CPF não é o do cadastro escolhido.' });
+    }
+    this.logger.log(`Interfone: chamada ${e.idChamada} — o porteiro escolheu a Pessoa ${p.id} na lista de cadastrados.`);
+    return p;
+  }
+
+  /**
    * Produção 01/12 (chamada 185): as Pessoas do condomínio com o documento informado na chamada. Uma
    * com o nome batendo (nomesBatem) é ela; nenhuma batendo → sem a confirmação ("é a mesma pessoa"),
    * a recusa `cpf_de_outra_pessoa` (auditada, sem CPF); com ela, a Pessoa do documento. Sem documento
@@ -429,11 +489,16 @@ export class InterfoneCadastroService {
     const rotulo = `chamada ${e.idChamada}`;
     const servico = e.tipo === 'servico';
     const agora = this.agora();
+    // Pedido do dono (02/12): a Pessoa escolhida na lista do console — do condomínio, com o nome (e o CPF, se veio) dela.
+    const escolhida = e.idPessoa ? await this.pessoaEscolhida(e, nome) : null;
 
     // 1. Bloqueio ANTES da identidade (falha fechada: sem conferir, nada é criado).
     let bloqueio: BloqueioPedido | null;
     try {
-      bloqueio = await this.semelhancaComBloqueado(e.idCondominio, nome, e.cpf);
+      bloqueio =
+        escolhida?.bloqueado === 1
+          ? { semelhanca: 'exato', por: 'nome' }
+          : await this.semelhancaComBloqueado(e.idCondominio, nome, e.cpf ?? escolhida?.doc_identificacao ?? null);
     } catch (err: any) {
       this.logger.warn(`Interfone: bloqueio da ${rotulo} não conferido — cadastro ${perfil.pelo} recusado: ${err?.message ?? err}`);
       throw new ServiceUnavailableException('bloqueio_indisponivel');
@@ -455,22 +520,26 @@ export class InterfoneCadastroService {
       return { ok: false, motivo: 'pessoa_bloqueada' };
     }
 
-    // 2. Identidade (a mesma regra do pedido).
-    let { pessoa } = await this.pessoaPeloDocumento(e.idCondominio, e.cpf, nome, rotulo);
-    // Produção 01/12 (chamada 185): o porteiro digitou um nome NOVO com o CPF de outra Pessoa (com
-    // visita vigente) e o cadastro reaproveitou a visita dela em silêncio — o portão abriu com "<ela>
-    // entrou". Na chamada, quem cadastra confere o nome: CPF de uma Pessoa do condomínio cujo nome não
-    // bate (nomesBatem, a regra do "nome_bate" da consulta) só segue com a confirmação explícita de que
-    // é a mesma pessoa; sem ela, nada é criado nem reaproveitado (e o CPF nunca vai para uma Pessoa nova).
-    const recusaCpf = await this.conferirCpfDeOutraPessoa(e, perfil, nome);
-    if (recusaCpf && 'recusa' in recusaCpf) return recusaCpf.recusa;
-    if (recusaCpf) pessoa = recusaCpf.pessoa;
-    // Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa nova nasceria SEM documento (sem
-    // CPF válido) — antes, a sem documento desta unidade com o mesmo nome é ela (homonimaDaUnidade).
-    const docDaChamada = documentoQueIdentifica(e.cpf);
-    const cpfDaPessoaNova = !!docDaChamada && /^\d{11}$/.test(docDaChamada) && cpfValido(docDaChamada);
-    const homonima = !pessoa && !cpfDaPessoaNova ? await this.homonimaDaUnidade(e.idCondominio, e.idApartamento, nome, rotulo) : null;
-    if (homonima?.pessoa) pessoa = homonima.pessoa;
+    // 2. Identidade (a mesma regra do pedido) — ou a Pessoa que o porteiro escolheu na lista.
+    let pessoa: any = escolhida;
+    let homonima: Awaited<ReturnType<InterfoneCadastroService['homonimaDaUnidade']>> = null;
+    if (!escolhida) {
+      ({ pessoa } = await this.pessoaPeloDocumento(e.idCondominio, e.cpf, nome, rotulo));
+      // Produção 01/12 (chamada 185): o porteiro digitou um nome NOVO com o CPF de outra Pessoa (com
+      // visita vigente) e o cadastro reaproveitou a visita dela em silêncio — o portão abriu com "<ela>
+      // entrou". Na chamada, quem cadastra confere o nome: CPF de uma Pessoa do condomínio cujo nome não
+      // bate (nomesBatem, a regra do "nome_bate" da consulta) só segue com a confirmação explícita de que
+      // é a mesma pessoa; sem ela, nada é criado nem reaproveitado (e o CPF nunca vai para uma Pessoa nova).
+      const recusaCpf = await this.conferirCpfDeOutraPessoa(e, perfil, nome);
+      if (recusaCpf && 'recusa' in recusaCpf) return recusaCpf.recusa;
+      if (recusaCpf) pessoa = recusaCpf.pessoa;
+      // Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa nova nasceria SEM documento (sem
+      // CPF válido) — antes, a sem documento desta unidade com o mesmo nome é ela (homonimaDaUnidade).
+      const docDaChamada = documentoQueIdentifica(e.cpf);
+      const cpfDaPessoaNova = !!docDaChamada && /^\d{11}$/.test(docDaChamada) && cpfValido(docDaChamada);
+      homonima = !pessoa && !cpfDaPessoaNova ? await this.homonimaDaUnidade(e.idCondominio, e.idApartamento, nome, rotulo) : null;
+      if (homonima?.pessoa) pessoa = homonima.pessoa;
+    }
     const porHomonimo = !!homonima?.pessoa;
 
     // 3. Foto: rosto só com o consentimento E a foto da chamada aprovada pela conferência do rosto.
@@ -718,6 +787,7 @@ export class InterfoneCadastroService {
         campos_sugeridos: camposSugeridos,
         ...detalhesMorador,
         ...this.detalhesHomonima(homonima),
+        ...(escolhida ? { pessoa_escolhida: true } : {}),
       },
     });
     return {
@@ -1171,6 +1241,58 @@ export class InterfoneCadastroService {
    * documento + primeiro nome, ou CPF válido de uma única Pessoa + sobrenomes. `rotulo` só vai ao log
    * (`pedido 7` / `chamada 9`).
    */
+  /**
+   * Pedido do dono (02/12): Pessoas do condomínio cujo nome casa com o termo (casaNomeComBusca) para o porteiro
+   * escolher no cadastro da chamada — até BUSCA_PESSOAS_MAX, quem começa com o termo primeiro, depois as mais novas.
+   * Menos de 2 letras: nada (sem consulta). O banco filtra pela palavra mais longa (a collation do MySQL ignora
+   * acento e caixa); o resto é em memória. O CPF só sai mascarado; nada vai a log.
+   */
+  async buscarPessoasParaCadastro(idCondominio: number, termo: string): Promise<PessoaCadastradaDaBusca[]> {
+    if (!pessoasMigrationEnabled(this.prisma)) return [];
+    const texto = String(termo ?? '').slice(0, 60);
+    if (textoSimples(texto).replace(/ /g, '').length < BUSCA_PESSOAS_MIN) return [];
+    const palavras = texto
+      .split(/\s+/)
+      .map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''))
+      .filter((w) => textoSimples(w));
+    if (!palavras.length) return [];
+    const chave = palavras.reduce((a, b) => (textoSimples(b).length > textoSimples(a).length ? b : a));
+    const candidatas = await this.prisma.pessoas.findMany({
+      where: { id_condominio: idCondominio, nome: { contains: chave } },
+      select: { id: true, nome: true, doc_identificacao: true, tipo_pessoa: true, foto_pessoa: true, bloqueado: true },
+      orderBy: { id: 'desc' },
+      take: BUSCA_PESSOAS_CANDIDATAS,
+    });
+    const escolhidas = candidatas
+      .map((p, i) => ({ p, i, nota: casaNomeComBusca(p.nome ?? '', texto) }))
+      .filter((x) => x.nota > 0)
+      .sort((a, b) => b.nota - a.nota || a.i - b.i)
+      .slice(0, BUSCA_PESSOAS_MAX)
+      .map((x) => x.p);
+    return Promise.all(
+      escolhidas.map(async (p) => {
+        const ultima = await this.prisma.visitas.findFirst({
+          where: { id_pessoa: p.id, id_condominio: idCondominio },
+          orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+          select: { id_apartamento: true, apartamento: { select: { apto: true, bloco: true } } },
+        });
+        const doc = String(p.doc_identificacao ?? '').trim();
+        return {
+          id: p.id,
+          nome: (p.nome ?? '').trim(),
+          tipo: p.tipo_pessoa === 'prestador' ? ('prestador' as const) : ('visitante' as const),
+          foto: p.foto_pessoa ?? null,
+          cpf_mascarado: doc ? mascararDocumento(doc) : null,
+          bloqueado: p.bloqueado === 1,
+          ultima_unidade:
+            ultima?.id_apartamento && ultima.apartamento
+              ? { id: ultima.id_apartamento, rotulo: rotuloAptoBloco(ultima.apartamento.apto, ultima.apartamento.bloco) }
+              : null,
+        };
+      }),
+    );
+  }
+
   /**
    * Console (pedido do dono, 30/11: "se o visitante já possui uma imagem cadastrada, já tem que
    * puxar pelo CPF"): a Pessoa do condomínio com esse CPF (dígito válido, exatamente uma). Só lê;

@@ -1232,6 +1232,10 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     const cadastro = {
       cadastrarPelaPortaria: jest.fn(async (): Promise<any> => OK_CADASTRO),
       pessoaPeloCpf: jest.fn(async (): Promise<any> => ({ nome: 'Vinicius Vilela Rufini', foto: 'https://arquivos.exemplo/visitantes/v.jpg', bloqueado: false, nomeBate: true })),
+      buscarPessoasParaCadastro: jest.fn(async (): Promise<any[]> => [
+        { id: 2000022, nome: 'Erika Vilela', tipo: 'visitante', foto: 'https://arquivos.exemplo/visitantes/e.jpg', cpf_mascarado: '***.***.*47-25', bloqueado: false, ultima_unidade: { id: 100, rotulo: 'Bloco A · Apto 106' } },
+        { id: 2000030, nome: 'Erika Souza', tipo: 'prestador', foto: null, cpf_mascarado: null, bloqueado: false, ultima_unidade: null },
+      ]),
     };
     const fotos = { fotoDoRosto: jest.fn(async (): Promise<any> => ({ ok: true })) };
     // Bancada 01/12: a entrega liberada vai para o Delivery (DeliveryService tem spec própria).
@@ -1297,6 +1301,44 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     expect(m.tabelas['visitas'].find((v) => v.id === 70)?.data_entrada).toEqual(new Date(AGORA));
     await m.esperar();
     expect(m.voz.pararEscuta).toHaveBeenCalledWith(id);
+  });
+
+  describe('pessoas já cadastradas para o porteiro escolher (pedido do dono, 02/12)', () => {
+    it('porteiro que atendeu: repassa o condomínio da chamada e o termo; fotos assinadas; CPF só mascarado', async () => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m);
+      await expect(m.acoes.pessoasParaCadastro(id, CARLOS, 'Erika')).resolves.toEqual([
+        { id: 2000022, nome: 'Erika Vilela', tipo: 'visitante', foto_url: 'https://arquivos.exemplo/visitantes/e.jpg?assinada=1', cpf_mascarado: '***.***.*47-25', bloqueado: false, ultima_unidade: { id: 100, rotulo: 'Bloco A · Apto 106' } },
+        { id: 2000030, nome: 'Erika Souza', tipo: 'prestador', foto_url: null, cpf_mascarado: null, bloqueado: false, ultima_unidade: null },
+      ]);
+      expect(m.cadastro.buscarPessoasParaCadastro).toHaveBeenCalledWith(1, 'Erika');
+    });
+
+    it('outro porteiro atendeu → 403; porteiro de outro condomínio → 403; chamada inexistente → 404; nada consultado', async () => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m, 5);
+      await expect(m.acoes.pessoasParaCadastro(id, CARLOS, 'Erika')).rejects.toMatchObject({ status: 403 });
+      await expect(m.acoes.pessoasParaCadastro(id, PORTEIRO_OUTRO, 'Erika')).rejects.toMatchObject({ status: 403 });
+      await expect(m.acoes.pessoasParaCadastro(999, CARLOS, 'Erika')).rejects.toMatchObject({ status: 404 });
+      expect(m.cadastro.buscarPessoasParaCadastro).not.toHaveBeenCalled();
+    });
+
+    it('fora da janela do cadastro (5 min depois do fim): lista vazia sem consultar', async () => {
+      const m = montarCadastro();
+      const id = await atendidaPeloPorteiro(m);
+      await m.nucleo.evento(id, { evento: 'encerrada', resultado: 'atendida_portaria', duracao_s: 30 });
+      m.acoes.agora = () => AGORA + 6 * 60_000;
+      await expect(m.acoes.pessoasParaCadastro(id, CARLOS, 'Erika')).resolves.toEqual([]);
+      expect(m.cadastro.buscarPessoasParaCadastro).not.toHaveBeenCalled();
+    });
+
+    it('cadastrar com id_pessoa: repassa a Pessoa escolhida ao cadastro', async () => {
+      const m = montarCadastro();
+      await m.prisma.visitas.create({ data: { id: 70, id_condominio: 1, id_apartamento: 100, data_entrada: null } });
+      const id = await atendidaPeloPorteiro(m);
+      await m.acoes.cadastrarNaChamada(id, CARLOS, { ...CORPO, abrir: false, id_pessoa: 2000022 });
+      expect(m.cadastro.cadastrarPelaPortaria).toHaveBeenCalledWith(expect.objectContaining({ idPessoa: 2000022, cpf: null }));
+    });
   });
 
   describe('pessoa pelo CPF (pedido do dono, 30/11: quem já tem foto não precisa tirar outra)', () => {

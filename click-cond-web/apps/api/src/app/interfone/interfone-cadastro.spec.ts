@@ -2590,3 +2590,124 @@ describe('visita duplicada e Pessoa sem documento duplicada (produção 02/12)',
     });
   });
 });
+
+/**
+ * Pedido do dono (02/12): ao digitar o nome no cadastro da chamada, o console lista as Pessoas JÁ cadastradas no
+ * condomínio (visitantes e prestadores) e o porteiro escolhe uma — o cadastro reaproveita AQUELA Pessoa (id_pessoa),
+ * sem criar outra e sem trocar o rosto fora das regras de sempre.
+ */
+describe('pessoa escolhida na lista do cadastro da chamada (pedido do dono, 02/12)', () => {
+  const CPF = '52998224725';
+  const ERIKA = { id: 2000022, id_condominio: 1, nome: 'Erika Vilela', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE, bloqueado: 0 };
+  const JOAO = { id: 2000030, id_condominio: 1, nome: 'João Prestes', doc_identificacao: null, tipo_pessoa: 'prestador', foto_pessoa: null, bloqueado: 0 };
+  const DE_OUTRO = { id: 2000040, id_condominio: 2, nome: 'Erika Vilela', doc_identificacao: '11144477735', tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+
+  async function chamadaDoPorteiro(m: M, foto: string | null = FOTO_INTERFONE) {
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: 1, tipo: 'facial_portaria', estado: 'atendida', id_facial: 12, id_apartamento: null,
+        atendida_por_tipo: 'portaria', atendida_por_id: 5, atendida_por_nome: 'Carlos', foto, created_at: new Date(AGORA - 60_000),
+      },
+    });
+    return c.id as number;
+  }
+
+  function entrada(idChamada: number, o: Partial<EntradaCadastroPortaria> = {}): EntradaCadastroPortaria {
+    return {
+      idChamada, idCondominio: 1, idApartamento: 200, nome: 'Erika Vilela', cpf: null, tipo: 'visita',
+      consentimentoRosto: false, porteiro: { uid: 5, nome: 'Carlos' }, assistido: { nome: false, cpf: false }, ...o,
+    };
+  }
+
+  describe('buscarPessoasParaCadastro', () => {
+    const VISITAS = [
+      { id: 900, id_pessoa: ERIKA.id, id_condominio: 1, id_apartamento: 200, is_visitante: 1, is_prestador: 0, created_at: new Date(AGORA - 5 * 86_400_000) },
+      { id: 901, id_pessoa: ERIKA.id, id_condominio: 1, id_apartamento: 100, is_visitante: 1, is_prestador: 0, created_at: new Date(AGORA - 86_400_000) },
+    ];
+
+    it('nome com 2+ letras: visitantes e prestadores do condomínio, CPF mascarado, tipo e a última unidade visitada', async () => {
+      const m = montar({ pessoas: [ERIKA, JOAO, DE_OUTRO], visitas: VISITAS });
+      const r = await m.cadastro.buscarPessoasParaCadastro(1, 'Eri');
+      expect(r).toEqual([
+        { id: ERIKA.id, nome: 'Erika Vilela', tipo: 'visitante', foto: FOTO_VISITANTE, cpf_mascarado: '***.***.*47-25', bloqueado: false, ultima_unidade: { id: 100, rotulo: 'Bloco A · Apto 106' } },
+      ]);
+      const p = await m.cadastro.buscarPessoasParaCadastro(1, 'Jo');
+      expect(p).toEqual([{ id: JOAO.id, nome: 'João Prestes', tipo: 'prestador', foto: null, cpf_mascarado: null, bloqueado: false, ultima_unidade: null }]);
+      // O CPF cheio nunca sai.
+      expect(JSON.stringify(r)).not.toContain(CPF);
+    });
+
+    it('menos de 2 letras (ou só espaços/sinais): lista vazia sem consultar', async () => {
+      const m = montar({ pessoas: [ERIKA] });
+      const achar = jest.spyOn(m.prisma.pessoas, 'findMany');
+      expect(await m.cadastro.buscarPessoasParaCadastro(1, 'E')).toEqual([]);
+      expect(await m.cadastro.buscarPessoasParaCadastro(1, '  .  ')).toEqual([]);
+      expect(achar).not.toHaveBeenCalled();
+    });
+
+    it('várias palavras: cada uma começa uma palavra do nome; no máximo 6, quem começa com o termo primeiro', async () => {
+      const muitas = Array.from({ length: 9 }, (_, i) => ({ id: 3000 + i, id_condominio: 1, nome: `Maria Erika ${i}`, doc_identificacao: null, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 }));
+      const m = montar({ pessoas: [...muitas, ERIKA] });
+      const r = await m.cadastro.buscarPessoasParaCadastro(1, 'Erika');
+      expect(r).toHaveLength(6);
+      expect(r[0].id).toBe(ERIKA.id);
+      expect((await m.cadastro.buscarPessoasParaCadastro(1, 'Erika Vil')).map((p) => p.id)).toEqual([ERIKA.id]);
+      expect(await m.cadastro.buscarPessoasParaCadastro(1, 'Erika Xyz')).toEqual([]);
+    });
+  });
+
+  it('cadastrar com a Pessoa escolhida: reaproveita ESSA Pessoa (sem CPF no corpo), nada de Pessoa nova, documento mantido', async () => {
+    const m = montar({ pessoas: [ERIKA] });
+    const idChamada = await chamadaDoPorteiro(m);
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: ERIKA.id }));
+    expect(r).toMatchObject({ ok: true, idPessoa: ERIKA.id, nomePessoa: 'Erika Vilela' });
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ id: ERIKA.id, doc_identificacao: CPF, foto_pessoa: FOTO_VISITANTE });
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    expect(m.tabelas['visitas'][0]).toMatchObject({ id_pessoa: ERIKA.id, id_apartamento: 200 });
+    const criado = (m.auditoria.registrar.mock.calls as any[]).map((c) => c[0]).find((a) => a.acao === 'CREATE');
+    expect(criado.detalhes).toMatchObject({ id_pessoa: ERIKA.id, pessoa_escolhida: true });
+  });
+
+  it('sem a escolha, o mesmo nome sem CPF numa unidade nova cria outra Pessoa (é o que a lista evita)', async () => {
+    const m = montar({ pessoas: [ERIKA] });
+    const idChamada = await chamadaDoPorteiro(m);
+    const r: any = await m.cadastro.cadastrarPelaPortaria(entrada(idChamada));
+    expect(r.idPessoa).not.toBe(ERIKA.id);
+    expect(m.tabelas['pessoas']).toHaveLength(2);
+  });
+
+  it('Pessoa de outro condomínio (ou inexistente): 403, nada criado', async () => {
+    const m = montar({ pessoas: [ERIKA, DE_OUTRO] });
+    const idChamada = await chamadaDoPorteiro(m);
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: DE_OUTRO.id }))).rejects.toMatchObject({ status: 403 });
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: 999 }))).rejects.toMatchObject({ status: 403 });
+    expect(m.tabelas['pessoas']).toHaveLength(2);
+    expect(m.tabelas['visitas']).toHaveLength(0);
+  });
+
+  it('nome ou CPF que não são os da Pessoa escolhida: 400, nada criado', async () => {
+    const m = montar({ pessoas: [ERIKA] });
+    const idChamada = await chamadaDoPorteiro(m);
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: ERIKA.id, nome: 'Joana Souza' }))).rejects.toMatchObject({ status: 400 });
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: ERIKA.id, cpf: '11144477735' }))).rejects.toMatchObject({ status: 400 });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    // O próprio CPF dela pode ir junto.
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: ERIKA.id, cpf: CPF }))).resolves.toMatchObject({ ok: true, idPessoa: ERIKA.id });
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+  });
+
+  it('Pessoa escolhida bloqueada: pessoa_bloqueada, nada criado', async () => {
+    const m = montar({ pessoas: [{ ...ERIKA, bloqueado: 1 }] });
+    const idChamada = await chamadaDoPorteiro(m);
+    await expect(m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: ERIKA.id }))).resolves.toEqual({ ok: false, motivo: 'pessoa_bloqueada' });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+  });
+
+  it('rosto: a foto que ela já tem só é trocada com foto nova + consentimento + "é a mesma pessoa" (regras de sempre)', async () => {
+    const m = montar({ pessoas: [ERIKA] });
+    const idChamada = await chamadaDoPorteiro(m);
+    await m.cadastro.cadastrarPelaPortaria(entrada(idChamada, { idPessoa: ERIKA.id, consentimentoRosto: true, fotoNova: true, confirmouMesmaPessoa: false }));
+    expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(FOTO_VISITANTE);
+  });
+});

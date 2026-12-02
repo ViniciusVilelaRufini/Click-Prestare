@@ -96,6 +96,16 @@ export class InterfonePortariaController {
     return this.acoes.pessoaPeloCpf(id, quem, texto(body?.cpf), texto(body?.nome).slice(0, 120));
   }
 
+  /**
+   * Pedido do dono (02/12): Pessoas JÁ cadastradas no condomínio (visitantes e prestadores) cujo nome casa com o que o
+   * porteiro digitou no cadastro da chamada — até 6, com o CPF só mascarado. Só o porteiro que atendeu.
+   */
+  @Get('chamadas/:id/pessoas')
+  pessoasParaCadastro(@Param('id', ParseIntPipe) id: number, @Query('q') q: string, @ReqUser() user: JwtPayload) {
+    const quem = this.porteiro(user);
+    return this.acoes.pessoasParaCadastro(id, quem, (typeof q === 'string' ? q : '').slice(0, 60));
+  }
+
   @SkipAudit()
   @Post('chamadas/:id/escuta/parar')
   @HttpCode(200)
