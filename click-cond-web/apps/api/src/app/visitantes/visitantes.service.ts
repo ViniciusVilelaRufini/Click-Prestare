@@ -17,6 +17,7 @@ import { ehDocumentoMascarado, erroDocumento, erroVisita, termosBuscaDocumento }
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { validarCodigoTag } from '../common/tag-codigo.util';
 import { assertTagNaoEmUso } from '../common/tag-em-uso.util';
+import { origemDiasSemana } from './dias-semana-origem';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -1465,8 +1466,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           const apto = principal?.apartamento;
           const aptoStr = apto ? rotuloAptoBloco(apto.apto, apto.bloco) || null : null;
 
-          const diasSemanaPessoa =
-            arr.map((r) => r.dias_semana).find((d) => d && String(d).trim()) ?? null;
+          const origemDias = origemDiasSemana(arr);
+          const diasSemanaPessoa = origemDias.dias_semana;
           const categoriasPessoa =
             arr.map((r) => r.categorias).find((c) => c && String(c).trim()) ?? null;
 
@@ -1704,6 +1705,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
             })(),
             autorizacao_expirada: apartamentosVisitados.some((a) => a.autorizacao_expirada),
             dias_semana: diasSemanaPessoa,
+            // Janela da visita que deu os dias: o console só chama de "recorrente" a que passa do dia.
+            dias_semana_inicio: origemDias.dias_semana_inicio,
+            dias_semana_termino: origemDias.dias_semana_termino,
             categorias: categoriasPessoa,
             vagaMorador: principal ? (vagaPorVisita.get(principal.id) ?? null) : null,
             // Alguma visita da pessoa com vaga vigente (mesmo campo do legado):
@@ -1830,8 +1834,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       const porRecencia = [...arr].sort(
         (a, b) => (b.created_at?.getTime() ?? 0) - (a.created_at?.getTime() ?? 0),
       );
-      const diasSemanaPessoa =
-        porRecencia.map((r) => r.dias_semana).find((d) => d && String(d).trim()) ?? null;
+      const origemDias = origemDiasSemana(porRecencia);
+      const diasSemanaPessoa = origemDias.dias_semana;
       const categoriasPessoa =
         porRecencia.map((r) => r.categorias).find((c) => c && String(c).trim()) ?? null;
 
@@ -2052,6 +2056,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         // sem esses campos — então pegamos o valor do registro mais recente que
         // tenha, para o modal/lista mostrar os dias configurados no último cadastro.
         dias_semana: diasSemanaPessoa,
+        dias_semana_inicio: origemDias.dias_semana_inicio,
+        dias_semana_termino: origemDias.dias_semana_termino,
         categorias: categoriasPessoa,
       });
     }
@@ -4843,8 +4849,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const porRecencia = [...todasVisitas].sort(
       (a, b) => (b.created_at?.getTime() ?? 0) - (a.created_at?.getTime() ?? 0),
     );
-    const diasSemanaPessoa =
-      porRecencia.map((r) => r.dias_semana).find((d) => d && String(d).trim()) ?? null;
+    const origemDias = origemDiasSemana(porRecencia);
+    const diasSemanaPessoa = origemDias.dias_semana;
     const categoriasPessoa =
       porRecencia.map((r) => r.categorias).find((c) => c && String(c).trim()) ?? null;
 
@@ -4897,6 +4903,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         data_saida: v.data_saida?.toISOString() ?? null,
         created_at: v.created_at.toISOString(),
         dias_semana: diasSemanaPessoa,
+        dias_semana_inicio: origemDias.dias_semana_inicio,
+        dias_semana_termino: origemDias.dias_semana_termino,
         categorias: categoriasPessoa,
         bloqueado: v.bloqueado ?? (v.pessoa.bloqueado ?? 0),
         vaga,
@@ -5603,8 +5611,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const porRecencia = [...todasVisitas].sort(
       (a, b) => (b.created_at?.getTime() ?? 0) - (a.created_at?.getTime() ?? 0),
     );
-    const diasSemanaPessoa =
-      porRecencia.map((r) => r.dias_semana).find((d) => d && String(d).trim()) ?? null;
+    const origemDias = origemDiasSemana(porRecencia);
+    const diasSemanaPessoa = origemDias.dias_semana;
     const categoriasPessoa =
       porRecencia.map((r) => r.categorias).find((c) => c && String(c).trim()) ?? null;
 
@@ -5649,6 +5657,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         data_saida: v.data_saida?.toISOString() ?? null,
         created_at: v.created_at.toISOString(),
         dias_semana: diasSemanaPessoa,
+        dias_semana_inicio: origemDias.dias_semana_inicio,
+        dias_semana_termino: origemDias.dias_semana_termino,
         categorias: categoriasPessoa,
         bloqueado: v.bloqueado ?? 0,
         vaga,

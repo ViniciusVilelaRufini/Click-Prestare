@@ -170,4 +170,24 @@ describe('listarPessoas (Pessoas/Visitas) — mesmo contrato do legado', () => {
     expect(p.statusLabel).toBe('Histórico');
     expect(p.is_prestador).toBe(0);
   });
+
+  it('janela da visita que deu os dias_semana: dias_semana_inicio/termino (o console decide "recorrente")', async () => {
+    const ini = new Date('2026-12-01T13:00:00Z');
+    const fim = new Date('2026-12-02T02:59:59Z');
+    const [p]: any[] = await servico([
+      // A principal (liberada, mais nova) não tem dias; os dias vêm de outra visita.
+      visita(11, 5 * MIN, { liberado: 1 }),
+      visita(10, 2 * H, { dias_semana: 'ter', data_hora_inicio: ini, data_hora_termino: fim }),
+    ]).listarPessoas(1);
+    expect(p.dias_semana).toBe('ter');
+    expect(p.dias_semana_inicio).toBe(ini.toISOString());
+    expect(p.dias_semana_termino).toBe(fim.toISOString());
+  });
+
+  it('sem dias_semana: dias_semana_inicio/termino nulos', async () => {
+    const [p]: any[] = await servico([visita(10, 5 * MIN)]).listarPessoas(1);
+    expect(p.dias_semana).toBeNull();
+    expect(p.dias_semana_inicio).toBeNull();
+    expect(p.dias_semana_termino).toBeNull();
+  });
 });
