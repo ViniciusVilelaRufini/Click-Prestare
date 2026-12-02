@@ -4,6 +4,7 @@ import { Observable } from 'rxjs';
 import { API_BASE } from '../shared/api.config';
 import { AuthService } from '../auth/auth.service';
 import { papelDoToken } from '../auth/papel';
+import type { EstadoFaciaisInterfone } from '../interfone/interfone.api';
 
 export interface TerminalFacial {
   id: number;
@@ -430,6 +431,11 @@ export class TerminaisFaciaisApi {
    */
   souSindico(): boolean {
     return papelDoToken(this.auth.token) === 'sindico';
+  }
+
+  /** "Usar como interfone": estado de cada facial (só síndico; a senha SIP nunca vem aqui). */
+  estadoInterfone(): Observable<EstadoFaciaisInterfone> {
+    return this.http.get<EstadoFaciaisInterfone>(`${API_BASE}/interfone/faciais/estado`);
   }
 
   /** Nome do condomínio da sessão, para a folha impressa. */

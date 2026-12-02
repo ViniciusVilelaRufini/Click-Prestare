@@ -334,20 +334,30 @@ export class InterfoneConfigComponent implements OnInit {
       this.configurando.set(null);
       this.resultadoConfig.update((r) => ({ ...r, [f.id]: { ok, texto } }));
     };
-    this.api.configurarFacial(f.id, forcar).subscribe({
-      next: (r: ResultadoConfigFacial | null) => {
-        if (r?.ok) {
-          fim(true, textoDoResultado(r));
-          return;
-        }
-        if (r?.erro === 'sip_de_outro_servidor' && !forcar) {
-          this.configurando.set(null);
-          void this.perguntarSubstituir(f, r.servidor_atual || 'outro servidor');
-          return;
-        }
-        fim(false, r?.erro?.trim() || 'O agente não conseguiu configurar o facial.');
-      },
-      error: (e: HttpErrorResponse) => fim(false, mensagem(e) ?? 'Não foi possível configurar o facial agora.'),
+    const aplicar = () =>
+      this.api.configurarFacial(f.id, forcar).subscribe({
+        next: (r: ResultadoConfigFacial | null) => {
+          if (r?.ok) {
+            fim(true, textoDoResultado(r));
+            return;
+          }
+          if (r?.erro === 'sip_de_outro_servidor' && !forcar) {
+            this.configurando.set(null);
+            void this.perguntarSubstituir(f, r.servidor_atual || 'outro servidor');
+            return;
+          }
+          fim(false, r?.erro?.trim() || 'O agente não conseguiu configurar o facial.');
+        },
+        error: (e: HttpErrorResponse) => fim(false, mensagem(e) ?? 'Não foi possível configurar o facial agora.'),
+      });
+    // Com `forcar` a cópia já foi feita no primeiro clique (a API não aplica nada sem cópia de segurança).
+    if (forcar) {
+      aplicar();
+      return;
+    }
+    this.api.copiaFacial(f.id).subscribe({
+      next: (c) => (c?.ok ? aplicar() : fim(false, c?.erro?.trim() || 'Cópia de segurança não feita: nada foi aplicado.')),
+      error: (e: HttpErrorResponse) => fim(false, mensagem(e) ?? 'Não foi possível fazer a cópia de segurança: nada foi aplicado.'),
     });
   }
 

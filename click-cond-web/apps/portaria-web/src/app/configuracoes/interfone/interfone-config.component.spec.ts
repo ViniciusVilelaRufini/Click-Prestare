@@ -381,6 +381,9 @@ describe('InterfoneConfigComponent', () => {
 
   describe('configurar automaticamente (Intelbras)', () => {
     const botaoConfigurar = (el: HTMLElement) => el.querySelector('button[data-configurar-facial="9"]') as HTMLButtonElement | null;
+    /** Antes de aplicar, a cópia de segurança do aparelho (sem ela a API não aplica nada). */
+    const copiaOk = () =>
+      http.expectOne({ method: 'POST', url: `${URL}/faciais/9/copia` }).flush({ ok: true, copia_em: '2026-12-02T12:00:00Z', mantida: false, avisos: [] });
 
     it('só aparece para facial com config_automatica (Intelbras) habilitado', () => {
       expect(botaoConfigurar(render().el)).toBeNull();
@@ -394,6 +397,7 @@ describe('InterfoneConfigComponent', () => {
       const { fixture, el } = render([{ ...FACIAL, config_automatica: true }]);
       botaoConfigurar(el)!.click();
       fixture.detectChanges();
+      copiaOk();
       const req = http.expectOne({ method: 'POST', url: `${URL}/faciais/9/configurar` });
       expect(req.request.body).toEqual({ forcar: false });
       expect(botaoConfigurar(el)!.disabled).toBe(true);
@@ -407,6 +411,7 @@ describe('InterfoneConfigComponent', () => {
     it('falha do aparelho ({ok:false, erro}) e erro HTTP aparecem no card, com os dados manuais ainda na tela', () => {
       const { fixture, el } = render([{ ...FACIAL, config_automatica: true }]);
       botaoConfigurar(el)!.click();
+      copiaOk();
       http.expectOne(`${URL}/faciais/9/configurar`).flush({ ok: false, erro: 'interfone: o aparelho não devolveu a configuração SIP' });
       fixture.detectChanges();
       const res = () => el.querySelector('[data-resultado-config="9"]')?.textContent ?? '';
@@ -414,6 +419,7 @@ describe('InterfoneConfigComponent', () => {
       expect(el.textContent).toContain('fac9');
 
       botaoConfigurar(el)!.click();
+      copiaOk();
       http.expectOne(`${URL}/faciais/9/configurar`).flush(null, { status: 502, statusText: 'Bad Gateway' });
       fixture.detectChanges();
       expect(res()).toContain('Não foi possível configurar');
@@ -422,6 +428,7 @@ describe('InterfoneConfigComponent', () => {
     it('parcial: avisa para clicar de novo; conflitos aparecem no card', () => {
       const { fixture, el } = render([{ ...FACIAL, config_automatica: true }]);
       botaoConfigurar(el)!.click();
+      copiaOk();
       http.expectOne(`${URL}/faciais/9/configurar`).flush({ ok: true, parcial: true, restantes: 15, conflitos: ['301'], avisos: [] });
       fixture.detectChanges();
       const res = el.querySelector('[data-resultado-config="9"]')?.textContent ?? '';
@@ -433,6 +440,7 @@ describe('InterfoneConfigComponent', () => {
     it('sucesso com avisos ou conflitos: "Configurado com ressalvas"', () => {
       const { fixture, el } = render([{ ...FACIAL, config_automatica: true }]);
       botaoConfigurar(el)!.click();
+      copiaOk();
       http.expectOne(`${URL}/faciais/9/configurar`).flush({
         ok: true, parcial: false, restantes: 0, conflitos: ['301'], avisos: ['contato 106: o aparelho mostra "Bloco A"'],
       });
@@ -448,6 +456,7 @@ describe('InterfoneConfigComponent', () => {
       const { fixture, el } = render([{ ...FACIAL, config_automatica: true }]);
       const confirm = TestBed.inject(ConfirmService) as unknown as { ask: jest.Mock };
       botaoConfigurar(el)!.click();
+      copiaOk();
       http.expectOne(`${URL}/faciais/9/configurar`).flush({ ok: false, erro: 'sip_de_outro_servidor', servidor_atual: '10.0.0.5' });
       await fixture.whenStable();
       expect(confirm.ask).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('10.0.0.5') }));
@@ -463,6 +472,7 @@ describe('InterfoneConfigComponent', () => {
       const confirm = TestBed.inject(ConfirmService) as unknown as { ask: jest.Mock };
       confirm.ask.mockResolvedValueOnce(false);
       botaoConfigurar(el)!.click();
+      copiaOk();
       http.expectOne(`${URL}/faciais/9/configurar`).flush({ ok: false, erro: 'sip_de_outro_servidor', servidor_atual: '10.0.0.5' });
       await fixture.whenStable();
       http.expectNone(`${URL}/faciais/9/configurar`);
@@ -470,6 +480,16 @@ describe('InterfoneConfigComponent', () => {
       const res = el.querySelector('[data-resultado-config="9"]')?.textContent ?? '';
       expect(res).toContain('10.0.0.5');
       expect(res).toContain('nada foi alterado');
+    });
+  
+    it('cópia de segurança falha: mostra o motivo e NÃO aplica nada', () => {
+      const { fixture, el } = render([{ ...FACIAL, config_automatica: true }]);
+      botaoConfigurar(el)!.click();
+      http.expectOne(`${URL}/faciais/9/copia`).flush({ ok: false, erro: 'Cópia de segurança não feita: o aparelho não respondeu. Nada foi aplicado.' });
+      http.expectNone(`${URL}/faciais/9/configurar`);
+      fixture.detectChanges();
+      expect(el.querySelector('[data-resultado-config="9"]')?.textContent).toContain('Cópia de segurança não feita');
+      expect(botaoConfigurar(el)!.disabled).toBe(false);
     });
   });
 

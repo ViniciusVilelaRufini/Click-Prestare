@@ -177,6 +177,37 @@ export interface ResultadoConfigFacial {
   avisos?: string[];
 }
 
+/** Estado do facial no cartão de Terminais ("Usar como interfone"). A senha SIP nunca vem aqui. */
+export interface EstadoInterfoneFacial {
+  id: number;
+  nome: string;
+  interfone: boolean;
+  conectado: boolean;
+  conectado_em: string | null;
+  /** O aparelho pode ser configurado sozinho pelo Agente Local (flag do condomínio + agente novo + Intelbras/Dahua). */
+  config_automatica: boolean;
+  /** Quando a cópia de segurança foi guardada; null = sem cópia (sem "Desfazer"). */
+  copia_em: string | null;
+  conta: string;
+  servidor: string;
+  porta: number;
+  tem_senha: boolean;
+}
+
+export interface EstadoFaciaisInterfone {
+  contratado: boolean;
+  config_automatica: boolean;
+  faciais: EstadoInterfoneFacial[];
+}
+
+export type ResultadoCopiaFacial =
+  | { ok: true; copia_em: string; mantida: boolean; avisos: string[] }
+  | { ok: false; erro: string };
+
+export type ResultadoDesfazerFacial =
+  | { ok: true; parcial: boolean; restantes: number; avisos: string[] }
+  | { ok: false; erro: string };
+
 export interface FacialInterfoneEdicao {
   habilitado: boolean;
   blocos: string[] | null;
@@ -371,6 +402,38 @@ export class InterfoneApi {
   /** Agente Local grava a conta SIP e a lista telefônica no facial Intelbras. */
   configurarFacial(id: number, forcar = false): Observable<ResultadoConfigFacial> {
     return this.http.post<ResultadoConfigFacial>(`${this.base}/faciais/${id}/configurar`, { forcar });
+  }
+
+  // ===== "Usar como interfone" (cartão do facial em Configurações → Terminais) =====
+
+  /** Estado de cada facial (interfone, conectado, cópia, configuração automática). Sem a senha SIP. */
+  estadoFaciais(): Observable<EstadoFaciaisInterfone> {
+    return this.http.get<EstadoFaciaisInterfone>(`${this.base}/faciais/estado`);
+  }
+
+  /** Passo 1: marca o facial como interfone e cria a conta SIP. */
+  usarFacial(id: number): Observable<EstadoInterfoneFacial> {
+    return this.http.post<EstadoInterfoneFacial>(`${this.base}/faciais/${id}/usar`, {});
+  }
+
+  /** Passo 2a: cópia de segurança da configuração do aparelho (sem ela a API não aplica nada). */
+  copiaFacial(id: number): Observable<ResultadoCopiaFacial> {
+    return this.http.post<ResultadoCopiaFacial>(`${this.base}/faciais/${id}/copia`, {});
+  }
+
+  /** "Desfazer": reaplica a cópia no aparelho; `parcial` = clique de novo (o console repete sozinho). */
+  desfazerFacial(id: number): Observable<ResultadoDesfazerFacial> {
+    return this.http.post<ResultadoDesfazerFacial>(`${this.base}/faciais/${id}/desfazer`, {});
+  }
+
+  /** "Remover do interfone": só desmarca (não mexe no aparelho). */
+  removerDoInterfone(id: number): Observable<EstadoInterfoneFacial> {
+    return this.http.post<EstadoInterfoneFacial>(`${this.base}/faciais/${id}/remover-interfone`, {});
+  }
+
+  /** Senha SIP só para a área de transferência (nunca mostrada na tela). */
+  senhaFacial(id: number): Observable<{ senha: string }> {
+    return this.http.post<{ senha: string }>(`${this.base}/faciais/${id}/senha`, {});
   }
 
   /** CSV no modelo da Intelbras. Vem como blob: a rota exige o token, então não dá para abrir por link. */

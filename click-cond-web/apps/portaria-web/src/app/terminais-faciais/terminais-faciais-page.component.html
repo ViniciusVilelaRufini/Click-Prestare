@@ -1020,6 +1020,11 @@
             </div>
           }
 
+          <!-- "Usar como interfone": só síndico, só facial, só com o módulo do interfone contratado -->
+          @if (souSindico && (t.tipo === 'facial' || !t.tipo) && interfonePorId()[t.id]; as estadoInterfone) {
+            <app-usar-como-interfone [estado]="estadoInterfone" (mudou)="atualizarInterfone($event)" />
+          }
+
           <!-- Ações -->
           <div
             class="flex items-center gap-2 pt-3 border-t border-slate-200/60 dark:border-white/5 flex-wrap"

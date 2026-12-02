@@ -22,6 +22,8 @@ import { AreaSocial, AreasSociaisApi } from '../areas-sociais/areas-sociais.serv
 import { ConfirmService } from '../shared/confirm.service';
 import { htmlDaFolha, svgDoQr } from './folha-qr-entregas';
 import { GuaritaConfigComponent } from '../guarita/guarita-config.component';
+import { UsarComoInterfoneComponent } from './usar-como-interfone.component';
+import type { EstadoInterfoneFacial } from '../interfone/interfone.api';
 import {
   FABRICANTE_GUARITA,
   PORTA_PADRAO_GUARITA,
@@ -222,7 +224,7 @@ export const AVISO_QR_ENTREGAS_TROCA = 'O QR impresso deixa de valer. Continuar?
 @Component({
   selector: 'app-terminais-faciais-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, GuaritaConfigComponent],
+  imports: [CommonModule, FormsModule, GuaritaConfigComponent, UsarComoInterfoneComponent],
   templateUrl: './terminais-faciais-page.component.html',
 })
 export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
@@ -252,6 +254,11 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
 
   readonly loading = signal(false);
   readonly terminais = signal<TerminalFacial[]>([]);
+  /**
+   * "Usar como interfone" (síndico): estado de cada facial (interfone, conectado à central, cópia de segurança).
+   * Vazio sem o módulo contratado (o cartão não mostra nada).
+   */
+  readonly interfonePorId = signal<Record<number, EstadoInterfoneFacial>>({});
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
   readonly testingId = signal<number | null>(null);
@@ -636,6 +643,23 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
     });
   }
 
+  /** Estado do interfone de cada facial (só síndico). `?.`: os testes antigos usam um dublê da API sem o método. */
+  loadInterfone() {
+    if (!this.souSindico) return;
+    this.api.estadoInterfone?.()?.subscribe({
+      next: (r) => {
+        if (this.destruido) return;
+        this.interfonePorId.set(r?.contratado ? Object.fromEntries((r.faciais ?? []).map((f) => [f.id, f])) : {});
+      },
+      // Sem o módulo ou sem rede: o cartão só não mostra o interfone.
+      error: () => undefined,
+    });
+  }
+
+  atualizarInterfone(e: EstadoInterfoneFacial) {
+    this.interfonePorId.update((m) => ({ ...m, [e.id]: e }));
+  }
+
   loadAgentTelemetria() {
     this.api.agentSaude().subscribe({
       next: (t) => {
@@ -961,6 +985,7 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
     this.loadHealth();
     this.loadAgentTelemetria();
     this.loadDescobertos();
+    this.loadInterfone();
     // Atualiza o status online/offline dos aparelhos a cada 15s (silencioso),
     // refletindo o heartbeat do agente sem o operador clicar "Testar Conexão".
     this.statusInterval = setInterval(() => {
@@ -969,6 +994,7 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
       this.loadHealth();
       this.loadAgentTelemetria();
       this.loadDescobertos();
+      this.loadInterfone();
     }, 15_000);
   }
 
