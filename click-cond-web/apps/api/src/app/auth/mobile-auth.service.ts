@@ -7146,7 +7146,7 @@ export class MobileAuthService {
         }
         // Visita encerrada vira uma nova e pessoa dentro é recusada: zerar
         // entrada/saída aqui apagava a passagem do histórico da portaria.
-        idVisita = await visitaParaNovaPassagem(this.prisma, visitaEncontrada);
+        idVisita = await visitaParaNovaPassagem(this.prisma, visitaEncontrada, { auditoria: this.auditoria });
         const pin =
           (idVisita === visitaEncontrada.id && visitaEncontrada.codigo_acesso) ||
           (await gerarPinUnicoVisita(this.prisma));

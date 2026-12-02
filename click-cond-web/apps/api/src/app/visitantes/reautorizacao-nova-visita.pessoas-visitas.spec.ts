@@ -110,10 +110,25 @@ describe('Solicitar/Liberar não apagam o histórico de uma visita usada', () =>
   it.each([['solicitarAutorizacao'], ['liberarAcesso']])(
     '%s com a pessoa dentro do condomínio é recusado sem apagar a entrada',
     async (acao) => {
-      const { svc, prisma, visitas } = montar({ data_entrada: entrou, data_saida: null, liberado: 1 });
+      // Janela ainda valendo: está dentro de verdade (a vencida é fechada — teste abaixo).
+      const { svc, prisma, visitas } = montar({ data_entrada: entrou, data_saida: null, liberado: 1, data_hora_termino: new Date(Date.now() + 3600_000) });
       await expect((svc as any)[acao](1000004, operador)).rejects.toBeInstanceOf(BadRequestException);
       expect(visitas.get(1000004).data_entrada).toEqual(entrou);
       expect(prisma.visitas.create).not.toHaveBeenCalled();
+    },
+  );
+
+  // Produção 02/12 (visita 1000092): a de ontem que ficou com entrada e sem saída, janela vencida, não
+  // é "pessoa dentro" para sempre — fecha no fim da janela (auditada) e a passagem nova nasce.
+  it.each([['solicitarAutorizacao'], ['liberarAcesso']])(
+    '%s com a visita vencida com entrada e sem saída: fecha no fim da janela e cria a passagem nova',
+    async (acao) => {
+      const { svc, prisma, visitas } = montar({ data_entrada: entrou, data_saida: null, liberado: 1 });
+      await (svc as any)[acao](1000004, operador);
+      const antiga = visitas.get(1000004);
+      expect(antiga.data_entrada).toEqual(entrou);
+      expect(antiga.data_saida).toEqual(new Date('2026-09-24T04:39:00Z'));
+      expect(prisma.visitas.create).toHaveBeenCalledTimes(1);
     },
   );
 

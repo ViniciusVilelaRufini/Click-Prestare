@@ -1,5 +1,116 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, Logger } from '@nestjs/common';
 import { randomInt } from 'crypto';
+import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+
+const logger = new Logger('VisitaPassagem');
+
+/** O mínimo da AuditoriaService que o encerramento automático usa (opcional nos chamadores). */
+export type AuditoriaDoEncerramento = { registrar(d: any): Promise<unknown> } | null | undefined;
+
+/** Vencidas fechadas de uma vez (a Pessoa na unidade raramente tem mais de uma). */
+const VENCIDAS_MAX = 20;
+
+/** A janela da visita já acabou (término no passado)? Sem término, nunca vence. */
+export function janelaVencida(v: { data_hora_termino?: Date | string | null }, agora = Date.now()): boolean {
+  return !!v.data_hora_termino && new Date(v.data_hora_termino).getTime() < agora;
+}
+
+/** Entrou, não saiu e a janela já acabou: a visita "esquecida aberta" (produção 02/12, visita 1000092). */
+function vencidaComEntrada(v: any, agora: number): boolean {
+  return !!v?.data_entrada && !v.data_saida && janelaVencida(v, agora);
+}
+
+/**
+ * Fecha UMA visita vencida com entrada e sem saída: saída = fim da janela dela (nunca antes da
+ * entrada), sem liberação, PIN nem autorização remota — o estado da baixa de uma visita avulsa.
+ * Escrita condicional (só se continua sem saída). Auditoria "encerrada automaticamente — nova
+ * visita", autor 'sistema'. true se fechou.
+ */
+async function encerrarVisitaVencida(prisma: any, v: any, auditoria: AuditoriaDoEncerramento): Promise<boolean> {
+  const fim = new Date(v.data_hora_termino);
+  const entrada = v.data_entrada ? new Date(v.data_entrada) : null;
+  const saida = entrada && entrada.getTime() > fim.getTime() ? entrada : fim;
+  const w = await prisma.visitas.updateMany({
+    where: { id: Number(v.id), data_saida: null },
+    data: {
+      data_saida: saida,
+      liberado: 0,
+      codigo_acesso: null,
+      auth_status: null,
+      auth_solicitado_em: null,
+      auth_respondido_em: null,
+      auth_respondido_por: null,
+    },
+  });
+  if (w?.count !== 1) return false;
+  const nome = v.pessoa?.nome ? `"${v.pessoa.nome}"` : `#${v.id}`;
+  const unidade = v.apartamento ? ` (${rotuloAptoBloco(v.apartamento.apto, v.apartamento.bloco)})` : '';
+  const quando = saida.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', dateStyle: 'short', timeStyle: 'short' });
+  logger.log(`Visita ${v.id} (pessoa ${v.id_pessoa}) encerrada automaticamente — nova visita na unidade ${v.id_apartamento}.`);
+  try {
+    await auditoria?.registrar({
+      id_condominio: v.id_condominio,
+      usuario_nome: 'Sistema',
+      manterNome: true,
+      autor_id: null,
+      autor_tipo: 'sistema',
+      acao: 'CHECK_OUT',
+      modulo: 'visitas',
+      entidade_id: Number(v.id),
+      descricao: `Visita de ${nome}${unidade} encerrada automaticamente — nova visita. Saída registrada no fim da janela (${quando}).`,
+      detalhes: {
+        origem: 'encerramento_automatico',
+        motivo: 'nova_visita',
+        id_pessoa: v.id_pessoa,
+        id_apartamento: v.id_apartamento,
+        data_entrada: entrada ? entrada.toISOString() : null,
+        data_saida: saida.toISOString(),
+      },
+    });
+  } catch (e: any) {
+    logger.warn(`Encerramento automático da visita ${v.id} não auditado: ${e?.message ?? e}`);
+  }
+  return true;
+}
+
+/**
+ * Produção 02/12 (Vinícius, visitas 1000092 e 1000096): a visita da portaria virtual de ontem (janela
+ * até 23:59, entrou, nunca saiu) ficava aberta para sempre e a de hoje nascia ao lado — dois cards
+ * "No local" no app. Antes de criar a visita nova da Pessoa na unidade, as visitas DELA NESTA
+ * UNIDADE já vencidas, com entrada e sem saída, são fechadas no fim da janela (com auditoria). Outras
+ * unidades, a vencida sem entrada (não há saída a registrar), a vigente e a sem término ficam.
+ * Nunca lança (na falha, só o log): a visita nova não pode depender disto. Ids fechadas.
+ */
+export async function encerrarVencidasComEntrada(
+  prisma: any,
+  alvo: { idPessoa: number; idApartamento: number; agoraMs?: number; exceto?: number },
+  auditoria?: AuditoriaDoEncerramento,
+): Promise<number[]> {
+  const agora = alvo.agoraMs ?? Date.now();
+  try {
+    const vencidas = await prisma.visitas.findMany({
+      where: {
+        id_pessoa: Number(alvo.idPessoa),
+        id_apartamento: Number(alvo.idApartamento),
+        data_entrada: { not: null },
+        data_saida: null,
+        data_hora_termino: { lt: new Date(agora) },
+        ...(alvo.exceto != null ? { id: { not: Number(alvo.exceto) } } : {}),
+      },
+      include: { pessoa: { select: { nome: true } }, apartamento: { select: { apto: true, bloco: true } } },
+      orderBy: { id: 'asc' },
+      take: VENCIDAS_MAX,
+    });
+    const fechadas: number[] = [];
+    for (const v of vencidas ?? []) {
+      if (await encerrarVisitaVencida(prisma, v, auditoria)) fechadas.push(Number(v.id));
+    }
+    return fechadas;
+  } catch (e: any) {
+    logger.warn(`Visitas vencidas da pessoa ${alvo.idPessoa} na unidade ${alvo.idApartamento} não encerradas: ${e?.message ?? e}`);
+    return [];
+  }
+}
 
 /**
  * Visita sobre a qual uma nova liberação (Solicitar, Liberar, vaga) vai agir,
@@ -16,8 +127,13 @@ import { randomInt } from 'crypto';
 export async function visitaParaNovaPassagem(
   prisma: any,
   ref: any,
-  opts: { idApartamento?: number | null } = {},
+  opts: { idApartamento?: number | null; auditoria?: AuditoriaDoEncerramento } = {},
 ): Promise<number> {
+  // Produção 02/12: a de ontem que ficou com entrada e sem saída (janela vencida) não é "pessoa
+  // dentro" para sempre — fecha no fim da janela e a passagem nova nasce como de uma encerrada.
+  if (vencidaComEntrada(ref, Date.now()) && (await encerrarVisitaVencida(prisma, ref, opts.auditoria))) {
+    ref = { ...ref, data_saida: new Date(ref.data_hora_termino), liberado: 0, codigo_acesso: null };
+  }
   if (ref.data_entrada && !ref.data_saida) {
     throw new BadRequestException(
       'Este visitante já está no condomínio. Dê baixa antes de registrar uma nova passagem.',

@@ -1,16 +1,62 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { OpcoesObterOuCriar, PessoasService } from '../pessoas/pessoas.service';
+import { OpcoesObterOuCriar, PessoasService, pessoaTemVisitaForaDosAptos } from '../pessoas/pessoas.service';
+import { pessoaHomonimaNaUnidade } from '../pessoas/pessoa-homonima';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { encerrarVencidasComEntrada } from '../common/visita-passagem.util';
 import { CriarVisitaDto } from './dto/criar-visita.dto';
 import { validarCodigoTag } from '../common/tag-codigo.util';
 import { assertTagNaoEmUso } from '../common/tag-em-uso.util';
 
+/** Extras de `criarVisita` que não são do DTO. */
+export interface ExtrasCriarVisita {
+  /** Relógio de quem chama (o interfone usa o dele); padrão Date.now. */
+  agoraMs?: number;
+}
+
 @Injectable()
 export class VisitasService {
+  private readonly logger = new Logger(VisitasService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly pessoasService: PessoasService,
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
+
+  /**
+   * Produção 02/12 (Erika Vilela, pessoas 2000022 e 2000032): Pessoa sem documento, sem face_id e
+   * sem id é a que `obterOuCriar` sempre CRIA. Antes, a Pessoa sem documento com visita nesta
+   * unidade e o mesmo nome normalizado (`pessoaHomonimaNaUnidade`) é a do cadastro: o id vai no DTO
+   * e o `obterOuCriar` a devolve como está — nome e rosto dela não são trocados. Só a foto VAZIA é
+   * preenchida com a deste cadastro (escrita condicional), e nunca na Pessoa com visita fora dos
+   * apartamentos do morador que cadastra. Mais de uma candidata: cria como antes e registra o aviso.
+   * Nunca lança (na dúvida, cria como antes).
+   */
+  private async pessoaDoCadastroSemDocumento(dto: CriarVisitaDto, opts?: OpcoesObterOuCriar): Promise<CriarVisitaDto['pessoa']> {
+    const p: any = dto.pessoa;
+    if (!p || p.id_pessoa || PessoasService.normalizarDoc(p.doc_identificacao) || p.face_id) return dto.pessoa;
+    try {
+      const achada = await pessoaHomonimaNaUnidade(this.prisma, Number(dto.id_condominio), Number(dto.id_apartamento), p.nome);
+      if (!achada) return dto.pessoa;
+      if ('varias' in achada) {
+        this.logger.warn(
+          `Cadastro sem documento na unidade ${dto.id_apartamento}: ${achada.varias.length} Pessoas sem documento com o mesmo nome (${achada.varias.join(', ')}) — Pessoa nova, sem fundir.`,
+        );
+        return dto.pessoa;
+      }
+      const pessoa = achada.pessoa;
+      this.logger.log(`Cadastro sem documento na unidade ${dto.id_apartamento}: reaproveitada a Pessoa ${pessoa.id} (mesmo nome, sem documento).`);
+      const alheia = !!opts?.aptosDoChamador && (await pessoaTemVisitaForaDosAptos(this.prisma, pessoa.id, opts.aptosDoChamador));
+      if (!pessoa.foto_pessoa && p.foto_pessoa && !alheia) {
+        await this.prisma.pessoas.updateMany({ where: { id: pessoa.id, foto_pessoa: null }, data: { foto_pessoa: p.foto_pessoa } });
+      }
+      return { ...p, id_pessoa: pessoa.id };
+    } catch (e: any) {
+      this.logger.warn(`Homônima sem documento na unidade ${dto.id_apartamento} não conferida: ${e?.message ?? e}`);
+      return dto.pessoa;
+    }
+  }
 
   /**
    * Confere que o apartamento pertence ao condomínio da rota antes de
@@ -40,7 +86,7 @@ export class VisitasService {
     }
   }
 
-  async criarVisita(dto: CriarVisitaDto, opts?: OpcoesObterOuCriar) {
+  async criarVisita(dto: CriarVisitaDto, opts?: OpcoesObterOuCriar, extras?: ExtrasCriarVisita) {
     await this.assertApartamentoDoCondominio(Number(dto.id_apartamento), Number(dto.id_condominio));
 
     // Tag RFID gravada NORMALIZADA (ver tag-codigo.util) — é a forma comparada
@@ -74,9 +120,10 @@ export class VisitasService {
     // `opts` só chega quando quem registra é morador (VisitantesService). Sem
     // ele a chamada fica idêntica à anterior (visitas.service.spec confere os
     // argumentos exatos).
+    const dtoPessoa = await this.pessoaDoCadastroSemDocumento(dto, opts);
     const pessoa = opts
-      ? await this.pessoasService.obterOuCriar(Number(dto.id_condominio), dto.pessoa, opts)
-      : await this.pessoasService.obterOuCriar(Number(dto.id_condominio), dto.pessoa);
+      ? await this.pessoasService.obterOuCriar(Number(dto.id_condominio), dtoPessoa, opts)
+      : await this.pessoasService.obterOuCriar(Number(dto.id_condominio), dtoPessoa);
 
     if (tagDigitada && tagRfid) {
       const jaDaPessoa = await this.prisma.visitas.findFirst({
@@ -102,6 +149,15 @@ export class VisitasService {
 
     const inicio = dto.data_hora_inicio ? new Date(dto.data_hora_inicio) : null;
     const termino = dto.data_hora_termino ? new Date(dto.data_hora_termino) : null;
+
+    // Produção 02/12 (visitas 1000092 e 1000096): uma visita aberta por Pessoa e unidade — a vencida
+    // com entrada e sem saída desta Pessoa NESTA unidade é fechada no fim da janela antes da nova
+    // (auditada). Nunca lança. Reaproveitar a vigente é decisão de quem chama (o interfone já faz).
+    await encerrarVencidasComEntrada(
+      this.prisma,
+      { idPessoa: pessoa.id, idApartamento: Number(dto.id_apartamento), agoraMs: extras?.agoraMs },
+      this.auditoria,
+    );
 
     return this.prisma.visitas.create({
       data: {

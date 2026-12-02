@@ -4027,7 +4027,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
    *  - visita ainda não usada → a própria.
    */
   private async visitaParaNovaPassagem(ref: any, idApartamento?: number | null): Promise<number> {
-    return visitaParaNovaPassagem(this.prisma, ref, { idApartamento });
+    return visitaParaNovaPassagem(this.prisma, ref, { idApartamento, auditoria: this.auditoria });
   }
 
   /**

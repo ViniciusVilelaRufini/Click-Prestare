@@ -19,6 +19,7 @@ import { InterfoneIaAlertaService } from './interfone-ia-alerta.service';
 import { marcaPedidoInterfone } from '../common/origem-acesso.util';
 import { cpfValido } from '../common/documento.util';
 import { PASTA_FOTO_REGISTRO, temFotoDeRosto } from '../common/foto-registro.util';
+import { pessoaHomonimaNaUnidade } from '../pessoas/pessoa-homonima';
 
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
@@ -464,6 +465,13 @@ export class InterfoneCadastroService {
     const recusaCpf = await this.conferirCpfDeOutraPessoa(e, perfil, nome);
     if (recusaCpf && 'recusa' in recusaCpf) return recusaCpf.recusa;
     if (recusaCpf) pessoa = recusaCpf.pessoa;
+    // Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa nova nasceria SEM documento (sem
+    // CPF válido) — antes, a sem documento desta unidade com o mesmo nome é ela (homonimaDaUnidade).
+    const docDaChamada = documentoQueIdentifica(e.cpf);
+    const cpfDaPessoaNova = !!docDaChamada && /^\d{11}$/.test(docDaChamada) && cpfValido(docDaChamada);
+    const homonima = !pessoa && !cpfDaPessoaNova ? await this.homonimaDaUnidade(e.idCondominio, e.idApartamento, nome, rotulo) : null;
+    if (homonima?.pessoa) pessoa = homonima.pessoa;
+    const porHomonimo = !!homonima?.pessoa;
 
     // 3. Foto: rosto só com o consentimento E a foto da chamada aprovada pela conferência do rosto.
     // Decisão do dono (30/11): a FICHA guarda a foto da chamada mesmo sem o consentimento (o recorte
@@ -496,7 +504,9 @@ export class InterfoneCadastroService {
     // Pessoa existente, nenhuma visita aberta dela em outra unidade e, se ela já tem rosto, o
     // CompareFaces dizendo que é a mesma pessoa. Recusado: a foto antiga fica e nada vai ao facial.
     let rostoRecusado = false;
-    if (comRosto && fotoDoMorador && nomeCompletoBate && pessoa && fotoAprovada) {
+    // A achada só pelo nome (sem documento) nunca tem o rosto TROCADO: só a sem foto de rosto ganha.
+    const trocaVedada = porHomonimo && fotoDeRostoAntes;
+    if (!trocaVedada && comRosto && fotoDoMorador && nomeCompletoBate && pessoa && fotoAprovada) {
       const conferencia = await this.conferirTrocaDeRosto(pessoa, fotoAprovada, e.idApartamento, agora, fotoDeRostoAntes);
       if (!conferencia.ok) {
         rostoRecusado = true;
@@ -511,7 +521,7 @@ export class InterfoneCadastroService {
         });
       }
     }
-    if (!rostoRecusado && comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!fotoDeRostoAntes || confirmou || fotoDoMorador)) {
+    if (!trocaVedada && !rostoRecusado && comRosto && (e.fotoNova === true || fotoDoMorador) && nomeCompletoBate && pessoa && (!fotoDeRostoAntes || confirmou || fotoDoMorador)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         // Escrita condicional: só troca se a foto continua a que lemos (sem correr com outra gravação).
@@ -670,6 +680,8 @@ export class InterfoneCadastroService {
         dias_semana: janela.diasSemana,
         categorias: perfil.categoria,
       } as any,
+      undefined,
+      { agoraMs: agora },
     );
     const pessoaVisita = visita.pessoa ?? pessoa;
 
@@ -705,6 +717,7 @@ export class InterfoneCadastroService {
         assistido_pela_ia: camposSugeridos.length > 0,
         campos_sugeridos: camposSugeridos,
         ...detalhesMorador,
+        ...this.detalhesHomonima(homonima),
       },
     });
     return {
@@ -752,6 +765,12 @@ export class InterfoneCadastroService {
     const identidade = await this.pessoaDoPedido(p, nome);
     let pessoa = identidade.pessoa;
     const porSobrenomes = identidade.porSobrenomes;
+    // Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa nova da portaria virtual nasce SEMPRE
+    // sem documento, então nunca mais era achada — cada visita criava outra. Antes de criar: a sem
+    // documento desta unidade com o mesmo nome (homonimaDaUnidade). O rosto dela nunca é trocado.
+    const homonima = pessoa ? null : await this.homonimaDaUnidade(p.id_condominio, p.id_apartamento, nome, `pedido ${p.id}`);
+    if (homonima?.pessoa) pessoa = homonima.pessoa;
+    const porHomonimo = !!homonima?.pessoa;
     // Revisão I1: só o primeiro nome batendo vincula a Visita, mas o rosto dela nunca é tocado (nem
     // foto nova, nem sync): quem disse o CPF de outra pessoa não grava o próprio rosto na Pessoa dela.
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
@@ -776,7 +795,7 @@ export class InterfoneCadastroService {
     // a foto antiga fica, nada vai ao facial (a visita desta unidade sai, só com o PIN), a recusa é
     // auditada e o síndico é alertado.
     let rostoRecusado = false;
-    if (pessoa && nomeCompletoBate && !porSobrenomes && comRosto && temFotoDeRosto(pessoa) && fotoAprovada) {
+    if (pessoa && nomeCompletoBate && !porSobrenomes && !porHomonimo && comRosto && temFotoDeRosto(pessoa) && fotoAprovada) {
       const conferencia = await this.conferirTrocaDeRosto(pessoa, fotoAprovada, p.id_apartamento, agora, true);
       if (!conferencia.ok) {
         rostoRecusado = true;
@@ -792,7 +811,7 @@ export class InterfoneCadastroService {
         });
       }
     }
-    if (!rostoRecusado && pessoa && nomeCompletoBate && !porSobrenomes && comRosto && temFotoDeRosto(pessoa)) {
+    if (!rostoRecusado && pessoa && nomeCompletoBate && !porSobrenomes && !porHomonimo && comRosto && temFotoDeRosto(pessoa)) {
       const foto = await this.subirFoto(fotoAprovada);
       if (foto) {
         const antiga = pessoa.foto_pessoa ?? null;
@@ -902,6 +921,8 @@ export class InterfoneCadastroService {
         dias_semana: diaSemanaBrt(agora),
         categorias: CATEGORIA_PORTARIA_VIRTUAL,
       } as any,
+      undefined,
+      { agoraMs: agora },
     );
 
     // A pessoa entrou pelo pedido: a entrada é quando o portão abriu depois da autorização.
@@ -930,6 +951,7 @@ export class InterfoneCadastroService {
         ...(fotoRegistro ? { foto_registro: true } : {}),
         // Vínculo pelo CPF + sobrenomes com o primeiro nome dito diferente (o CPF não entra aqui).
         ...(porSobrenomes ? { vinculo: 'documento_e_sobrenomes', primeiro_nome_divergente: true, nome_dito: nome } : {}),
+        ...this.detalhesHomonima(homonima),
       },
     });
     const id = await this.vincular(p.id, visita.id);
@@ -1017,6 +1039,40 @@ export class InterfoneCadastroService {
       detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, motivo: 'pessoa_bloqueada' },
     });
     return true;
+  }
+
+  /**
+   * Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa sem documento com visita nesta
+   * unidade e o mesmo nome normalizado (pessoaHomonimaNaUnidade). Uma → `pessoa`; mais de uma →
+   * `varias` (não funde: a Pessoa nova é criada como antes e o aviso vai ao log e à auditoria).
+   * Nunca lança (na falha, null: cria como antes). Sem nome nem documento no log.
+   */
+  private async homonimaDaUnidade(
+    idCondominio: number,
+    idApartamento: number,
+    nome: string,
+    rotulo: string,
+  ): Promise<{ pessoa: any } | { pessoa?: undefined; varias: number[] } | null> {
+    try {
+      const achada = await pessoaHomonimaNaUnidade(this.prisma, idCondominio, idApartamento, nome);
+      if (!achada) return null;
+      if ('varias' in achada) {
+        this.logger.warn(`Interfone: ${rotulo} — ${achada.varias.length} Pessoas sem documento com o mesmo nome na unidade (${achada.varias.join(', ')}): Pessoa nova, sem fundir.`);
+        return { varias: achada.varias };
+      }
+      this.logger.log(`Interfone: ${rotulo} vinculado à Pessoa ${achada.pessoa.id} (sem documento, mesmo nome, visita na unidade).`);
+      return { pessoa: achada.pessoa };
+    } catch (err: any) {
+      this.logger.warn(`Interfone: ${rotulo} — homônima na unidade não conferida: ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
+  /** O vínculo pelo nome (ou o aviso das homônimas) no `detalhes` da auditoria do cadastro. */
+  private detalhesHomonima(h: { pessoa?: any; varias?: number[] } | null): Record<string, unknown> {
+    if (h?.pessoa) return { vinculo: 'nome_na_unidade' };
+    if (h?.varias?.length) return { homonimos_na_unidade: h.varias };
+    return {};
   }
 
   /**

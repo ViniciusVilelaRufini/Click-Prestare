@@ -118,7 +118,7 @@ function montar(o: { pessoas?: any[]; visitas?: any[] } = {}) {
   const acoes = new InterfoneAcoesService(banco.prisma, nucleo, push as any, voz as any, portao as any, auditoria as any, storage as any);
   acoes.agora = () => relogio.t;
   const pessoasService = new PessoasService(banco.prisma);
-  const visitasService = new VisitasService(banco.prisma, pessoasService);
+  const visitasService = new VisitasService(banco.prisma, pessoasService, auditoria as any);
   const consentimentos = new ConsentimentosTerceirosService(banco.prisma);
   const alertas = { alertar: jest.fn(async (..._a: any[]) => ({ entregue: true as const })) };
   const cadastro = new InterfoneCadastroService(banco.prisma, visitasService, facialCadastro as any, auditoria as any, storage as any, consentimentos, alertas as any);
@@ -1419,7 +1419,7 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     const pessoa = m.tabelas['pessoas'][0];
     const visita = m.tabelas['visitas'][0];
     expect(pessoa).toMatchObject({ id_condominio: 1, nome: 'Mariana Costa Lima', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: FOTO_VISITANTE });
-    expect(criar).toHaveBeenCalledWith(expect.objectContaining({ user: null, categorias: 'Portaria (interfone)', liberado: 1 }));
+    expect(criar).toHaveBeenCalledWith(expect.objectContaining({ user: null, categorias: 'Portaria (interfone)', liberado: 1 }), undefined, { agoraMs: AGORA });
     expect(visita).toMatchObject({
       id_pessoa: pessoa.id,
       id_apartamento: 100,
@@ -2419,6 +2419,174 @@ describe('foto de REGISTRO separada do rosto (decisão do dono, 30/11): a ficha 
       await m.esperar();
       expect(m.tabelas['pessoas'][0].foto_pessoa).toBe(NOVA_REGISTRO);
       semRosto(m);
+    });
+  });
+});
+
+/**
+ * Produção 02/12 (Boa Vista, A·106):
+ *  - Vinícius (CPF): a visita da portaria virtual de ontem (até 23:59, entrou, nunca saiu) ficou aberta
+ *    e a de hoje nasceu ao lado — dois cards "No local" no app. A nova visita da mesma Pessoa na mesma
+ *    unidade fecha a vencida com entrada e sem saída no fim da janela dela (auditoria "encerrada
+ *    automaticamente — nova visita"); a vigente segue reaproveitada como antes; outra unidade, nunca.
+ *  - Erika (sem CPF): cada cadastro sem documento criava uma Pessoa nova (2000022 e 2000032). Antes de
+ *    criar, a Pessoa sem documento com visita na unidade e o mesmo nome normalizado é reaproveitada —
+ *    sem trocar o rosto dela; com mais de uma candidata, cria como antes e registra o aviso.
+ */
+describe('visita duplicada e Pessoa sem documento duplicada (produção 02/12)', () => {
+  const CPF_V = '11144477735';
+  /** Ontem 23:59:59 em Brasília (26/11). */
+  const FIM_ONTEM = new Date(Date.UTC(2026, 10, 27, 2, 59, 59));
+  const ENTRADA_ONTEM = new Date(Date.UTC(2026, 10, 26, 23, 24, 0));
+  const vinicius = { id: 29, id_condominio: 1, nome: 'Vinícius Vilela', doc_identificacao: CPF_V, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+  const ontem = (o: Record<string, any> = {}) => ({
+    id: 92, id_pessoa: 29, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0,
+    data_hora_inicio: new Date(Date.UTC(2026, 10, 26, 20, 1)), data_hora_termino: FIM_ONTEM,
+    data_entrada: ENTRADA_ONTEM, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: '111111', dias_semana: 'qui',
+    categorias: CATEGORIA_PORTARIA_VIRTUAL,
+    ...o,
+  });
+  const visita = (m: M, id: number): any => m.tabelas['visitas']!.find((v: any) => v.id === id);
+  const encerrouAuto = (m: M, id: number) =>
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({ acao: 'CHECK_OUT', entidade_id: id, autor_tipo: 'sistema', descricao: expect.stringContaining('encerrada automaticamente — nova visita') }),
+    );
+
+  async function chamadaAtendida(m: M, por: 'portaria' | 'morador') {
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: {
+        id_condominio: 1, tipo: 'facial_unidade', estado: 'atendida', id_facial: 12, id_apartamento: 100,
+        atendida_por_tipo: por, atendida_por_id: por === 'portaria' ? 5 : 7, atendida_por_nome: por === 'portaria' ? 'Carlos' : 'Joaquim Pereira',
+        foto: FOTO_INTERFONE, created_at: new Date(AGORA - 60_000),
+      },
+    });
+    return c.id as number;
+  }
+
+  it('portaria virtual: a visita de ontem com entrada e sem saída é fechada no fim da janela e a de hoje nasce sozinha', async () => {
+    const m = montar({
+      pessoas: [vinicius],
+      // A mesma situação em OUTRA unidade fica como está.
+      visitas: [ontem(), ontem({ id: 91, id_apartamento: 200, codigo_acesso: '222222' })],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Vinicius Vilela', documento: CPF_V });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+
+    const nova = pedidoRow(m, idPedido)!.id_visita;
+    expect(nova).toBeGreaterThan(92);
+    expect(visita(m, nova)).toMatchObject({ id_pessoa: 29, id_apartamento: 100, data_saida: null });
+    expect(visita(m, 92)).toMatchObject({ data_saida: FIM_ONTEM, liberado: 0, codigo_acesso: null });
+    expect(visita(m, 91).data_saida).toBeNull();
+    encerrouAuto(m, 92);
+    // Uma só aberta da Pessoa na unidade.
+    expect(m.tabelas['visitas']!.filter((v: any) => v.id_apartamento === 100 && v.data_saida === null)).toHaveLength(1);
+  });
+
+  it('portaria virtual: a vigente com entrada (está dentro) segue reaproveitada, sem visita nova nem encerramento', async () => {
+    const m = montar({ pessoas: [vinicius], visitas: [ontem({ data_hora_termino: FIM_DO_DIA, data_entrada: new Date(AGORA - 600_000), dias_semana: 'sex' })] });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Vinicius Vilela', documento: CPF_V });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas']!).toHaveLength(1);
+    expect(pedidoRow(m, idPedido)!.id_visita).toBe(92);
+    expect(visita(m, 92).data_saida).toBeNull();
+  });
+
+  it('porteiro na chamada: também fecha a vencida com entrada da Pessoa na unidade', async () => {
+    const m = montar({ pessoas: [vinicius], visitas: [ontem()] });
+    const idChamada = await chamadaAtendida(m, 'portaria');
+    const r: any = await m.cadastro.cadastrarPelaPortaria({
+      idChamada, idCondominio: 1, idApartamento: 100, nome: 'vinicius vilela', cpf: CPF_V, tipo: 'visita',
+      consentimentoRosto: false, porteiro: { uid: 5, nome: 'Carlos' }, assistido: { nome: false, cpf: false },
+    });
+    expect(r).toMatchObject({ ok: true, idPessoa: 29 });
+    expect(r.idVisita).not.toBe(92);
+    expect(visita(m, 92).data_saida).toEqual(FIM_ONTEM);
+    encerrouAuto(m, 92);
+  });
+
+  describe('Pessoa sem documento', () => {
+    const erika = { id: 22, id_condominio: 1, nome: 'Erika Vilela', doc_identificacao: null, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+    /** A visita de 29/11 que expirou sem entrada. */
+    const expirada = (o: Record<string, any> = {}) => ({
+      id: 89, id_pessoa: 22, id_condominio: 1, id_apartamento: 100, user: 7, is_visitante: 1, is_prestador: 0,
+      data_hora_inicio: new Date(AGORA - 3 * 86_400_000), data_hora_termino: new Date(AGORA - 2 * 86_400_000),
+      data_entrada: null, data_saida: null, liberado: 1, bloqueado: 0, codigo_acesso: null,
+      ...o,
+    });
+
+    it('portaria virtual sem documento: reaproveita a Erika da unidade (nome sem acento/caixa) em vez de criar outra Pessoa', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'érika  VILELA', documento: null });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']!).toHaveLength(1);
+      const nova: any = visita(m, pedidoRow(m, idPedido)!.id_visita);
+      expect(nova).toMatchObject({ id_pessoa: 22, id_apartamento: 100 });
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'CREATE', entidade_id: nova.id, detalhes: expect.objectContaining({ id_pessoa: 22, vinculo: 'nome_na_unidade' }) }),
+      );
+    });
+
+    it('a reaproveitada pelo nome que já tem rosto NÃO tem o rosto trocado (nem passa pelo CompareFaces)', async () => {
+      const comRosto = { ...erika, foto_pessoa: 'https://arquivos.exemplo/visitantes/erika-antiga.jpg', face_sync_status: 'synced' };
+      const m = montar({ pessoas: [comRosto], visitas: [expirada()] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Erika Vilela', documento: null });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']!).toHaveLength(1);
+      expect(m.tabelas['pessoas']![0].foto_pessoa).toBe('https://arquivos.exemplo/visitantes/erika-antiga.jpg');
+      expect(m.comparador.semelhanca).not.toHaveBeenCalled();
+      expect(visita(m, pedidoRow(m, idPedido)!.id_visita).id_pessoa).toBe(22);
+    });
+
+    it('homônima só em OUTRA unidade ou com documento: Pessoa nova, como antes', async () => {
+      const m = montar({
+        pessoas: [erika, { ...erika, id: 23, doc_identificacao: '52998224725' }],
+        visitas: [expirada({ id_apartamento: 200 }), expirada({ id: 90, id_pessoa: 23 })],
+      });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Erika Vilela', documento: null });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']!).toHaveLength(3);
+      expect(visita(m, pedidoRow(m, idPedido)!.id_visita).id_pessoa).not.toBe(22);
+    });
+
+    it('mais de uma homônima na unidade: não funde — Pessoa nova e o aviso na auditoria', async () => {
+      const m = montar({ pessoas: [erika, { ...erika, id: 32 }], visitas: [expirada(), expirada({ id: 93, id_pessoa: 32 })] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Erika Vilela', documento: null });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']!).toHaveLength(3);
+      const nova: any = visita(m, pedidoRow(m, idPedido)!.id_visita);
+      expect([22, 32]).not.toContain(nova.id_pessoa);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(
+        expect.objectContaining({ acao: 'CREATE', entidade_id: nova.id, detalhes: expect.objectContaining({ homonimos_na_unidade: [22, 32] }) }),
+      );
+    });
+
+    it('morador na chamada sem CPF: reaproveita a Erika da unidade', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      const idChamada = await chamadaAtendida(m, 'morador');
+      const r: any = await m.cadastro.cadastrarPeloMorador({
+        idChamada, idCondominio: 1, idApartamento: 100, nome: 'erika vilela', cpf: null, consentimentoRosto: false,
+        morador: { uid: 7, nome: 'Joaquim Pereira' }, assistido: { nome: true, cpf: false },
+      });
+      expect(r).toMatchObject({ ok: true, idPessoa: 22 });
+      expect(m.tabelas['pessoas']!).toHaveLength(1);
+    });
+
+    it('porteiro na chamada com CPF válido novo: Pessoa nova com o CPF (o nome sozinho não puxa a sem documento)', async () => {
+      const m = montar({ pessoas: [erika], visitas: [expirada()] });
+      const idChamada = await chamadaAtendida(m, 'portaria');
+      const r: any = await m.cadastro.cadastrarPelaPortaria({
+        idChamada, idCondominio: 1, idApartamento: 100, nome: 'erika vilela', cpf: '52998224725', tipo: 'visita',
+        consentimentoRosto: false, porteiro: { uid: 5, nome: 'Carlos' }, assistido: { nome: false, cpf: false },
+      });
+      expect(r.ok).toBe(true);
+      expect(r.idPessoa).not.toBe(22);
+      expect(m.tabelas['pessoas']!.find((p: any) => p.id === r.idPessoa)!.doc_identificacao).toBe('52998224725');
     });
   });
 });

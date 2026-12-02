@@ -1,7 +1,8 @@
 import {
-  BadRequestException, Injectable, NotFoundException, ServiceUnavailableException,
+  BadRequestException, Injectable, NotFoundException, Optional, ServiceUnavailableException,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialService } from '../facial/facial.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita, visitaParaNovaPassagem } from '../common/visita-passagem.util';
@@ -19,6 +20,8 @@ export class VagasService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly facial: FacialService,
+    // Auditoria do encerramento automático da visita vencida (visitaParaNovaPassagem). Global.
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {}
 
   private async resolveApartamento(idCondominio: number, idApartamento: number) {
@@ -318,7 +321,7 @@ export class VagasService {
         }
         // Visita encerrada vira uma nova e pessoa dentro é recusada: zerar
         // entrada/saída aqui apagava a passagem do histórico da portaria.
-        idVisita = await visitaParaNovaPassagem(this.prisma, visitaEncontrada);
+        idVisita = await visitaParaNovaPassagem(this.prisma, visitaEncontrada, { auditoria: this.auditoria });
         const pin =
           (idVisita === visitaEncontrada.id && visitaEncontrada.codigo_acesso) ||
           (await gerarPinUnicoVisita(this.prisma));
