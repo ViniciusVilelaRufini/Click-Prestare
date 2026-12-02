@@ -24,6 +24,12 @@ bool estaNoLocal(Map<dynamic, dynamic> item) {
   return item['data_entrada'] != null && item['data_saida'] == null;
 }
 
+/// "Dar baixa na visita" (registrar a saída): só para quem está no local —
+/// entrou e não saiu. A visita que expirou sem entrada não tem saída a
+/// registrar: a API recusa com "Este visitante não está no condomínio"
+/// (produção 02/12, visita 1000089).
+bool podeDarBaixaNaVisita(Map<dynamic, dynamic> item) => estaNoLocal(item);
+
 /// Resultado da validação campo a campo do cadastro de visitante/prestador.
 class ValidacaoVisitanteResult {
   final String? erroNome;

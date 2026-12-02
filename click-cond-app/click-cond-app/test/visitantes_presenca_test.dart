@@ -36,4 +36,35 @@ void main() {
       expect(estaNoLocal({'vaga': 3, 'data_entrada': null, 'data_saida': null}), isFalse);
     });
   });
+
+  // Produção 02/12 (visita 1000089): a visita que expirou SEM entrada mostrava
+  // "Dar baixa na visita" e a API respondia 400 "Este visitante não está no
+  // condomínio". Baixa é só para quem entrou e não saiu.
+  group('podeDarBaixaNaVisita', () {
+    test('entrou e não saiu: pode', () {
+      expect(podeDarBaixaNaVisita({'data_entrada': '2026-12-01T23:24:00', 'data_saida': null}), isTrue);
+    });
+
+    test('expirou sem entrada: não pode', () {
+      expect(
+        podeDarBaixaNaVisita({
+          'data_entrada': null,
+          'data_saida': null,
+          'data_hora_termino': '2026-11-30T02:59:59',
+        }),
+        isFalse,
+      );
+    });
+
+    test('ainda não entrou (vigente): não pode', () {
+      expect(podeDarBaixaNaVisita({'liberado': 1, 'data_entrada': null, 'data_saida': null}), isFalse);
+    });
+
+    test('já saiu: não pode', () {
+      expect(
+        podeDarBaixaNaVisita({'data_entrada': '2026-12-01T20:00:00', 'data_saida': '2026-12-01T21:00:00'}),
+        isFalse,
+      );
+    });
+  });
 }

@@ -14,6 +14,7 @@ import 'package:click/widgets/app/app_filtro_chip.dart';
 import 'package:click/widgets/app/app_skeleton.dart';
 import 'package:click/utils/datas.dart';
 import 'package:click/utils/status_visita.dart';
+import 'package:click/utils/visitantes_presenca.dart';
 import 'package:click/widgets/app/cabecalho_pessoa.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -394,7 +395,8 @@ class _ListPrestadoresPageState extends State<ListPrestadores> {
 
               
               const SizedBox(height: AppSpacing.xl),
-              if (canAdd && item['data_saida'] == null) ...[
+              // Baixa só para quem entrou e não saiu (a expirada sem entrada não tem saída).
+              if (canAdd && podeDarBaixaNaVisita(item)) ...[
                 SizedBox(
                   width: double.infinity,
                   height: 48,

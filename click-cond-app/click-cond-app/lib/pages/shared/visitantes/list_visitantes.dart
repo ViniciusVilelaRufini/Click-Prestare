@@ -885,8 +885,8 @@ class ListVisitantesPageState extends State<ListVisitantes> {
                                 ),
                                 const SizedBox(height: 12),
                               ] else if (canAdd &&
-                                  item['data_saida'] == null) ...[
-                                // Botão DAR BAIXA NA VISITA (REGISTRAR SAÍDA): quando o visitante já entrou ou a visita está em andamento
+                                  podeDarBaixaNaVisita(item)) ...[
+                                // Botão DAR BAIXA NA VISITA (REGISTRAR SAÍDA): só quem entrou e não saiu (a expirada sem entrada não tem saída a registrar)
                                 SizedBox(
                                   width: double.infinity,
                                   height: 48,
