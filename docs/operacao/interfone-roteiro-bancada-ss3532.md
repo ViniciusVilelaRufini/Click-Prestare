@@ -64,3 +64,16 @@ Para o teste de 28/11/2026 no condomínio de teste **Boa Vista** (único com o m
 ## Depois: configuração automática pelo agente (opcional)
 
 Está preparada no branch `feat/interfone-agente` (não publicada). Antes de usar, siga o roteiro com `curl` em `.superpowers/sdd/2026-11-27-interfone-pelo-app/g1-preparatorio-report.md` para confirmar, no próprio SS 3532, os nomes de configuração (`configManager … name=SIP` e `VideoTalkContact`). Faça um backup da configuração do facial antes.
+
+## "Usar como interfone" (02/12): configuração automática com cópia de segurança
+
+Branch `feat/usar-como-interfone`. Em Configurações → Terminais de dispositivos, o cartão de cada facial Intelbras/Dahua ganha o botão **Usar como interfone** (só síndico). Um clique: marca o facial e cria a conta `fac<id>` → o agente lê e a API guarda a configuração atual do aparelho (SIP e vídeo) → só então aplica a conta SIP, os ajustes desta bancada (porta local 5070, RouteEnable e DirectCall desligados, proxy de saída na central, vídeo principal Baseline 768 kbit/s 15 fps GOP 30) e a lista telefônica → o cartão espera o registro na central (até 3 min). Falha em qualquer passo mostra o passo a passo manual; **Desfazer** reaplica a cópia; **Remover do interfone** só desmarca.
+
+Pré-requisitos para aparecer:
+1. SQL `click-cond-web/prisma/sql/2026-12-02-interfone-copia-facial.sql` aplicado no RDS (e a verificação com tudo OK) antes do deploy.
+2. Agente Local `2026.12.02` ou mais novo no condomínio (a telemetria mostra a versão).
+3. Variável do EB `INTERFONE_CONFIG_AUTOMATICA`:
+   - só o Boa Vista: `INTERFONE_CONFIG_AUTOMATICA=1` (lista de ids de condomínio; ex.: `1,7` = dois);
+   - todos: `INTERFONE_CONFIG_AUTOMATICA=todos`;
+   - vazia, `0` ou qualquer valor inválido: desligado (padrão).
+   Lembrete: o ambiente do EB está perto do limite de 4096 caracteres; conferir que a variável entrou.
