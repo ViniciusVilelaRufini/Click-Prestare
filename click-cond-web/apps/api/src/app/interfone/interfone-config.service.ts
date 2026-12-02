@@ -8,11 +8,11 @@ import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { facialAtendeBloco, ramalValido, sugerirRamais } from './regras';
 import { TOQUE_APTO_S, TOQUE_PORTARIA_S } from './interfone.service';
 import { VOZ_HOST } from './token-voz';
-import { AgentBridgeService, VERSAO_AGENTE_COM_INTERFONE_CONFIG } from '../facial/agent-bridge.service';
+import { AgentBridgeService, VERSAO_AGENTE_COM_INTERFONE_COPIA } from '../facial/agent-bridge.service';
 import { compararVersoesAgente } from '../facial/agent-version.service';
 import { contaFacial } from './interfone.service';
-import type { ContatoInterfoneAgente } from '../facial/agent-bridge.service';
-import { normalizarFabricante } from '../facial/fabricantes';
+import type { ContatoInterfoneAgente, CopiaInterfoneAgente } from '../facial/agent-bridge.service';
+import { familiaDoFabricante } from '../facial/fabricantes';
 import { validarAgenda } from './destino-portaria';
 import type { FaixaAgenda } from './destino-portaria';
 import { condominiosComIa } from './ia-portao';
@@ -36,15 +36,70 @@ export const CABECALHO_LISTA_INTELBRAS =
 /** Folga do "Tempo de ring" do facial sobre o toque da unidade + portaria (o facial não pode desligar antes da transferência). */
 const FOLGA_RING_S = 10;
 
-/** Só o Intelbras (família Dahua) tem o comando `interfone_config` no agente. */
+/**
+ * Só a família Dahua (Intelbras é OEM da Dahua: "intelbras", "dahua" em qualquer grafia) tem os comandos de
+ * interfone no agente — é o driver `dahua-facial` que o agente escolhe para essas marcas (agent/src/lib/fabricante.js).
+ */
 function temConfigAutomatica(fabricante: unknown): boolean {
-  return normalizarFabricante(fabricante) === 'intelbras';
+  return familiaDoFabricante(fabricante) === 'dahua';
 }
 
-/** Liga a configuração automática (G1). Desligada até a bancada aprovar. */
-function flagConfigAutomatica(): boolean {
-  return process.env['INTERFONE_CONFIG_AUTOMATICA'] === '1';
+/**
+ * Condomínios com a configuração automática do facial ("Usar como interfone"), pela variável
+ * `INTERFONE_CONFIG_AUTOMATICA` do EB: `todos` = todos; `1` ou `1,7` = só esses ids (ex.: `1` = Boa Vista);
+ * vazia, `0` ou qualquer item inválido = ninguém (falha fechado). Desligada por padrão.
+ */
+export function condominiosComConfigAutomatica(env: Record<string, string | undefined> = process.env): 'todos' | Set<number> {
+  const bruto = String(env['INTERFONE_CONFIG_AUTOMATICA'] ?? '').trim();
+  if (bruto.toLowerCase() === 'todos') return 'todos';
+  const ids = new Set<number>();
+  for (const parte of bruto.split(',')) {
+    const t = parte.trim();
+    if (!t) continue;
+    if (!/^\d{1,10}$/.test(t) || Number(t) <= 0) return new Set();
+    ids.add(Number(t));
+  }
+  return ids;
 }
+
+function flagConfigAutomatica(idCondominio: number): boolean {
+  const lista = condominiosComConfigAutomatica();
+  return lista === 'todos' || lista.has(idCondominio);
+}
+
+/** Teto do JSON da cópia de segurança (a seção SIP + a de vídeo têm poucos KB). */
+const COPIA_MAX_BYTES = 1_000_000;
+
+/** Cópia que o agente devolveu: seção SIP (texto → texto, com UserID) e, se houver, a de vídeo. */
+function copiaValida(c: unknown): c is CopiaInterfoneAgente {
+  const tabela = (t: unknown) =>
+    !!t && typeof t === 'object' && !Array.isArray(t) && Object.values(t as object).every((v) => typeof v === 'string');
+  const secoes = (c as any)?.secoes;
+  if (!secoes || typeof secoes !== 'object' || !tabela(secoes.SIP) || typeof secoes.SIP.UserID !== 'string') return false;
+  return secoes.Encode === null || secoes.Encode === undefined || tabela(secoes.Encode);
+}
+
+/** Estado do facial no cartão de Terminais ("Usar como interfone"). Sem a senha SIP. */
+export interface EstadoInterfoneFacial {
+  id: number;
+  nome: string;
+  /** Marcado como interfone (o mesmo "Faz chamadas" da aba Interfone). */
+  interfone: boolean;
+  /** Conta SIP registrada na central agora (o serviço de voz informa a cada 60 s). */
+  conectado: boolean;
+  conectado_em: Date | null;
+  /** Dá para configurar o aparelho sozinho (flag do condomínio + agente novo + família Dahua + ativo). */
+  config_automatica: boolean;
+  /** Quando a cópia de segurança do aparelho foi guardada; null = sem cópia (sem "Desfazer"). */
+  copia_em: Date | null;
+  conta: string;
+  servidor: string;
+  porta: number;
+  /** A conta já tem senha (o botão "Copiar senha" busca o valor à parte). */
+  tem_senha: boolean;
+}
+
+const ERRO_SO_DAHUA = 'A configuração automática existe só para facial Intelbras/Dahua. Use os dados para o instalador.';
 
 /** Resposta de "Configurar automaticamente" ao console. */
 export interface ResultadoConfigFacial {
@@ -416,9 +471,16 @@ export class InterfoneConfigService {
       return { ok: false, erro: 'Facial sem interfone habilitado: marque "Faz chamadas" e salve antes de configurar.' };
     }
     if (!temConfigAutomatica(f.fabricante)) {
-      return { ok: false, erro: 'A configuração automática existe só para facial Intelbras. Use os dados para o instalador.' };
+      return { ok: false, erro: ERRO_SO_DAHUA };
     }
     if (!this.agent) return { ok: false, erro: 'Agente Local indisponível.' };
+    // Sem cópia de segurança guardada, nada é aplicado no aparelho (o "Desfazer" depende dela).
+    if (!(await this.copiaDo(f.id))) {
+      return {
+        ok: false,
+        erro: 'Sem cópia de segurança da configuração do facial: nada foi aplicado. Faça a cópia antes (botão "Usar como interfone").',
+      };
+    }
     const forcar = opcoes.forcar === true;
 
     const contatos: ContatoInterfoneAgente[] = (await this.aptos(idCondominio))
@@ -465,13 +527,254 @@ export class InterfoneConfigService {
   }
 
   /**
-   * Botão e rota só com a flag `INTERFONE_CONFIG_AUTOMATICA=1` E o Agente
-   * Local do condomínio numa versão que tem o comando (pela telemetria).
+   * Botão e rotas só com o condomínio na flag `INTERFONE_CONFIG_AUTOMATICA` (ver
+   * condominiosComConfigAutomatica) E o Agente Local numa versão com a cópia de
+   * segurança e o Desfazer (pela telemetria).
    */
   private async configAutomaticaDisponivel(idCondominio: number): Promise<boolean> {
-    if (!flagConfigAutomatica() || !this.agent) return false;
+    if (!flagConfigAutomatica(idCondominio) || !this.agent) return false;
     const versao = (await this.agent.getTelemetria(idCondominio).catch(() => null))?.versao;
-    return !!versao && compararVersoesAgente(versao, VERSAO_AGENTE_COM_INTERFONE_CONFIG) >= 0;
+    return !!versao && compararVersoesAgente(versao, VERSAO_AGENTE_COM_INTERFONE_COPIA) >= 0;
+  }
+
+  private async assertConfigAutomatica(idCondominio: number): Promise<void> {
+    if (!(await this.configAutomaticaDisponivel(idCondominio))) {
+      throw new ConflictException({
+        statusCode: 409,
+        motivo: 'indisponivel',
+        message: 'Configuração automática indisponível (desligada ou Agente Local desatualizado). Use os dados para o instalador.',
+      });
+    }
+  }
+
+  // ─────────────────────────────────────────── "Usar como interfone" (cartão do facial em Terminais)
+
+  /**
+   * Estado de cada facial para o cartão de Terminais. Sem a senha SIP. Sem o
+   * módulo contratado responde 200 com `contratado:false` (o cartão só não mostra nada).
+   */
+  async estadoFaciais(idCondominio: number): Promise<{ contratado: boolean; config_automatica: boolean; faciais: EstadoInterfoneFacial[] }> {
+    const c = await this.condominio(idCondominio);
+    if (c.interfone_contratado !== 1) return { contratado: false, config_automatica: false, faciais: [] };
+    const lista = await this.prisma.facial_Devices.findMany({
+      where: { id_condominio: idCondominio, ...TIPO_FACIAL },
+      orderBy: { id: 'asc' },
+    });
+    const auto = await this.configAutomaticaDisponivel(idCondominio);
+    const copias = lista.length
+      ? await this.prisma.interfone_Facial_Copias.findMany({
+          where: { id_device: { in: lista.map((f) => f.id) } },
+          select: { id_device: true, criado_em: true },
+        })
+      : [];
+    const copiaEm = new Map(copias.map((x) => [x.id_device, x.criado_em]));
+    return {
+      contratado: true,
+      config_automatica: auto,
+      faciais: lista.map((f) => this.paraEstado(f, auto, copiaEm.get(f.id) ?? null)),
+    };
+  }
+
+  /**
+   * Passo 1: marca o facial como interfone (o mesmo "Faz chamadas" da aba
+   * Interfone) e cria a conta SIP `fac<id>` (senha gerada só se ainda não há:
+   * o aparelho pode já estar com ela). A central lê a conta do banco.
+   */
+  async usarComoInterfone(idCondominio: number, idFacial: number, ator: AtorConfig): Promise<EstadoInterfoneFacial> {
+    await this.assertContratado(idCondominio);
+    const f = await this.facialDoCondominio(idCondominio, idFacial);
+    if (f.ativo !== 1) throw new BadRequestException('Facial desativado: ative o dispositivo antes de usar como interfone.');
+    const data: Record<string, unknown> = {};
+    if (f.interfone_habilitado !== 1) data['interfone_habilitado'] = 1;
+    if (!f.interfone_senha) data['interfone_senha'] = gerarSenhaSip();
+    if (Object.keys(data).length) await this.prisma.facial_Devices.update({ where: { id: f.id }, data });
+    await this.auditar(idCondominio, ator, `Facial "${f.nome}": Usar como interfone (marcado, conta SIP ${contaFacial(f.id)})`, {
+      id_facial: f.id,
+      marcado_agora: data['interfone_habilitado'] !== undefined,
+      senha_gerada: data['interfone_senha'] !== undefined,
+    });
+    return this.estadoDe(idCondominio, idFacial);
+  }
+
+  /**
+   * Passo 2a: o Agente Local lê a configuração atual do aparelho (SIP e vídeo,
+   * sem escrever nada) e a API guarda. Se o aparelho já está na conta do
+   * Prestare (`UserID = fac<id>`, um 2º clique), a cópia de antes é mantida —
+   * ela é a configuração de antes do Prestare. Falha = `{ok:false}` e nada
+   * guardado (e o passo 2b não aplica nada sem cópia).
+   */
+  async copiarConfigFacial(
+    idCondominio: number,
+    idFacial: number,
+    ator: AtorConfig,
+  ): Promise<{ ok: true; copia_em: Date; mantida: boolean; avisos: string[] } | { ok: false; erro: string }> {
+    await this.assertContratado(idCondominio);
+    const f = await this.facialDoCondominio(idCondominio, idFacial);
+    await this.assertConfigAutomatica(idCondominio);
+    if (f.ativo !== 1) return { ok: false, erro: 'Facial desativado: ative o dispositivo antes de configurar.' };
+    if (!temConfigAutomatica(f.fabricante)) return { ok: false, erro: ERRO_SO_DAHUA };
+    if (!this.agent) return { ok: false, erro: 'Agente Local indisponível.' };
+    const r = await this.agent.enqueue(f.id, { type: 'interfone_copia' });
+    const conteudo = r.ok && copiaValida(r.copia) ? JSON.stringify(r.copia) : null;
+    if (!conteudo || conteudo.length > COPIA_MAX_BYTES) {
+      const motivo = r.ok
+        ? 'Cópia de segurança não feita: o agente devolveu uma cópia ilegível. Nada foi aplicado.'
+        : String(r.error || '').replace(/^interfone:\s*/, '');
+      const erro = /cópia/i.test(motivo) ? motivo : `Cópia de segurança não feita: ${motivo || 'o agente não respondeu'}. Nada foi aplicado.`;
+      await this.auditar(idCondominio, ator, `Cópia de segurança do facial "${f.nome}" falhou`, { id_facial: f.id, erro });
+      return { ok: false, erro };
+    }
+    const copia = r.copia as CopiaInterfoneAgente;
+    const lidoEm = copia.lido_em && !Number.isNaN(Date.parse(copia.lido_em)) ? new Date(copia.lido_em) : null;
+    const existente = await this.prisma.interfone_Facial_Copias.findFirst({ where: { id_device: f.id } });
+    const jaNossa = copia.secoes.SIP['UserID'] === contaFacial(f.id);
+    const avisos = Array.isArray(r.avisos) ? r.avisos.filter((a) => typeof a === 'string') : [];
+    const mantida = !!existente && jaNossa;
+    let copiaEm: Date;
+    if (existente && mantida) {
+      copiaEm = existente.criado_em;
+    } else if (existente) {
+      copiaEm = new Date();
+      await this.prisma.interfone_Facial_Copias.update({
+        where: { id: existente.id },
+        data: { conteudo, lido_em: lidoEm, criado_em: copiaEm },
+      });
+    } else {
+      copiaEm = new Date();
+      await this.prisma.interfone_Facial_Copias.create({
+        data: { id_condominio: idCondominio, id_device: f.id, conteudo, lido_em: lidoEm, criado_em: copiaEm },
+      });
+    }
+    await this.auditar(
+      idCondominio,
+      ator,
+      mantida
+        ? `Cópia de segurança do facial "${f.nome}" mantida (o aparelho já usa a conta do Prestare)`
+        : `Cópia de segurança do facial "${f.nome}" guardada`,
+      // Só o formato da cópia: o conteúdo leva a senha SIP que estava no aparelho.
+      {
+        id_facial: f.id,
+        secoes: Object.entries(copia.secoes)
+          .filter(([, v]) => !!v)
+          .map(([k]) => k),
+        campos_sip: Object.keys(copia.secoes.SIP).length,
+        mantida,
+      },
+    );
+    return { ok: true, copia_em: copiaEm, mantida, avisos };
+  }
+
+  /**
+   * "Desfazer": o agente reaplica a cópia (conta SIP, ajustes e vídeo como
+   * estavam) e tira os contatos do Prestare. Só quando termina (`parcial`
+   * false) o facial deixa de ser interfone. A cópia fica guardada.
+   */
+  async desfazerFacial(
+    idCondominio: number,
+    idFacial: number,
+    ator: AtorConfig,
+  ): Promise<{ ok: true; parcial: boolean; restantes: number; avisos: string[] } | { ok: false; erro: string }> {
+    await this.assertContratado(idCondominio);
+    const f = await this.facialDoCondominio(idCondominio, idFacial);
+    await this.assertConfigAutomatica(idCondominio);
+    if (f.ativo !== 1) return { ok: false, erro: 'Facial desativado: ative o dispositivo antes de desfazer.' };
+    if (!temConfigAutomatica(f.fabricante)) return { ok: false, erro: ERRO_SO_DAHUA };
+    if (!this.agent) return { ok: false, erro: 'Agente Local indisponível.' };
+    const guardada = await this.prisma.interfone_Facial_Copias.findFirst({ where: { id_device: f.id } });
+    let copia: unknown = null;
+    try {
+      copia = guardada ? JSON.parse(guardada.conteudo) : null;
+    } catch {
+      copia = null;
+    }
+    if (!copiaValida(copia)) {
+      return { ok: false, erro: 'Não há cópia de segurança deste facial: nada a desfazer. Volte a configuração à mão.' };
+    }
+    const r = await this.agent.enqueue(f.id, { type: 'interfone_restaurar', copia });
+    const avisos = Array.isArray(r.avisos) ? r.avisos.filter((a) => typeof a === 'string') : [];
+    if (!r.ok) {
+      const erro = String(r.error || 'O agente não conseguiu desfazer.').replace(/^interfone:\s*/, '');
+      await this.auditar(idCondominio, ator, `Desfazer no facial "${f.nome}" falhou`, { id_facial: f.id, erro });
+      return { ok: false, erro };
+    }
+    const parcial = !!r.parcial;
+    const restantes = Number(r.restantes) || 0;
+    if (!parcial) await this.prisma.facial_Devices.update({ where: { id: f.id }, data: { interfone_habilitado: 0 } });
+    await this.auditar(
+      idCondominio,
+      ator,
+      parcial
+        ? `Desfazer no facial "${f.nome}" em andamento (parcial)`
+        : `Interfone do facial "${f.nome}" desfeito (configuração de antes reaplicada)`,
+      { id_facial: f.id, parcial, restantes, avisos: avisos.length },
+    );
+    return { ok: true, parcial, restantes, avisos };
+  }
+
+  /** "Remover do interfone": só desmarca (senha e cópia ficam; o aparelho não é tocado). */
+  async removerDoInterfone(idCondominio: number, idFacial: number, ator: AtorConfig): Promise<EstadoInterfoneFacial> {
+    await this.assertContratado(idCondominio);
+    const f = await this.facialDoCondominio(idCondominio, idFacial);
+    if (f.interfone_habilitado === 1) {
+      await this.prisma.facial_Devices.update({ where: { id: f.id }, data: { interfone_habilitado: 0 } });
+    }
+    await this.auditar(idCondominio, ator, `Facial "${f.nome}" removido do interfone (a cópia de segurança foi mantida)`, {
+      id_facial: f.id,
+    });
+    return this.estadoDe(idCondominio, idFacial);
+  }
+
+  /**
+   * Senha SIP para o botão "Copiar senha" do passo a passo manual: vai direto
+   * para a área de transferência, nunca é mostrada. Auditada sem o valor.
+   */
+  async senhaParaCopiar(idCondominio: number, idFacial: number, ator: AtorConfig): Promise<{ senha: string }> {
+    await this.assertContratado(idCondominio);
+    const f = await this.facialDoCondominio(idCondominio, idFacial);
+    if (f.interfone_habilitado !== 1 || !f.interfone_senha) {
+      throw new BadRequestException('Use o facial como interfone antes de copiar a senha.');
+    }
+    await this.auditar(idCondominio, ator, `Senha SIP copiada para o instalador (facial "${f.nome}")`, { id_facial: f.id });
+    return { senha: f.interfone_senha };
+  }
+
+  private copiaDo(idFacial: number) {
+    return this.prisma.interfone_Facial_Copias.findFirst({ where: { id_device: idFacial }, select: { id: true, criado_em: true } });
+  }
+
+  private async estadoDe(idCondominio: number, idFacial: number): Promise<EstadoInterfoneFacial> {
+    const f = await this.facialDoCondominio(idCondominio, idFacial);
+    const copia = await this.copiaDo(f.id);
+    return this.paraEstado(f, await this.configAutomaticaDisponivel(idCondominio), copia?.criado_em ?? null);
+  }
+
+  private paraEstado(
+    f: {
+      id: number;
+      nome: string;
+      fabricante?: string | null;
+      ativo?: number;
+      interfone_habilitado: number;
+      interfone_senha?: string | null;
+      interfone_registrado: number;
+      interfone_registrado_em?: Date | null;
+    },
+    auto: boolean,
+    copiaEm: Date | null,
+  ): EstadoInterfoneFacial {
+    return {
+      id: f.id,
+      nome: f.nome,
+      interfone: f.interfone_habilitado === 1,
+      conectado: f.interfone_habilitado === 1 && f.interfone_registrado === 1,
+      conectado_em: f.interfone_registrado_em ?? null,
+      config_automatica: auto && f.ativo === 1 && temConfigAutomatica(f.fabricante),
+      copia_em: copiaEm,
+      conta: contaFacial(f.id),
+      servidor: VOZ_HOST,
+      porta: VOZ_SIP_PORTA,
+      tem_senha: !!f.interfone_senha,
+    };
   }
 
   /**

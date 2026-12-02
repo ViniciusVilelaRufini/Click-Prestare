@@ -216,6 +216,12 @@ export function normalizarFabricante(bruto: unknown): ChaveFabricante | null {
   return INDICE.get(semAcento(bruto)) ?? null;
 }
 
+/** Família de protocolo da marca (em qualquer grafia aceita), ou null se não for do registro. */
+export function familiaDoFabricante(bruto: unknown): FamiliaFabricante | null {
+  const chave = normalizarFabricante(bruto);
+  return chave === null ? null : info(chave).familia;
+}
+
 /** A marca (em qualquer grafia aceita) tem a capacidade? Desconhecida = false. */
 export function temCapacidade(fabricante: unknown, cap: CapacidadeFabricante): boolean {
   const chave = normalizarFabricante(fabricante);

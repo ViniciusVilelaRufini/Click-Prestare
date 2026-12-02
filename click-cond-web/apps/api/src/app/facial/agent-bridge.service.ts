@@ -66,6 +66,13 @@ export const VERSAO_AGENTE_COM_ATUALIZAR_AGORA = '2026.11.11.1';
  */
 export const VERSAO_AGENTE_COM_INTERFONE_CONFIG = '2026.11.28';
 /**
+ * Primeira versão do agente com `interfone_copia`/`interfone_restaurar` e os
+ * ajustes da bancada de 28/11 no `interfone_config` ("Usar como interfone").
+ * A configuração automática só é oferecida a partir dela: sem cópia de
+ * segurança, nada é aplicado no aparelho.
+ */
+export const VERSAO_AGENTE_COM_INTERFONE_COPIA = '2026.12.02';
+/**
  * Folga descontada do `ttl_ms` entregue ao agente: o trajeto do poll até o
  * agente e do resultado de volta. Sem ela o agente poderia executar um
  * comando no último instante e o resultado chegar com a nuvem já desistida.
@@ -743,7 +750,10 @@ export type AgentCommandType =
   | 'guarita_rele'
   // Interfone (G1): grava a conta SIP e a lista telefônica no facial Intelbras.
   // NÃO validado em aparelho — só pela rota manual do síndico até a bancada.
-  | 'interfone_config';
+  | 'interfone_config'
+  // "Usar como interfone": cópia de segurança (só leitura) e "Desfazer" (reaplica a cópia).
+  | 'interfone_copia'
+  | 'interfone_restaurar';
 
 /**
  * Fator sobre a base (AGENT_COMMAND_TIMEOUT_MS) por tipo de comando.
@@ -780,6 +790,8 @@ const FATOR_TIMEOUT_POR_TIPO: Record<AgentCommandType, number> = {
   remove_users: 5 / 3,
   guarita_rele: 2 / 3,
   interfone_config: 5 / 3,
+  interfone_copia: 5 / 3,
+  interfone_restaurar: 5 / 3,
 };
 
 /** Contato da lista telefônica do facial (comando `interfone_config`). */
@@ -805,6 +817,18 @@ export interface InterfoneConfigAgente {
   remover?: boolean;
 }
 
+/**
+ * Cópia de segurança do facial (resultado de `interfone_copia`, argumento de
+ * `interfone_restaurar`): seções do configManager como o aparelho mostrou.
+ * Leva a senha SIP que estava no aparelho — nunca vai para log, auditoria ou
+ * resposta ao console.
+ */
+export interface CopiaInterfoneAgente {
+  formato?: number;
+  lido_em?: string;
+  secoes: { SIP: Record<string, string>; Encode?: Record<string, string> | null };
+}
+
 export interface AgentCommandInput {
   type: AgentCommandType;
   externalId?: string;
@@ -825,6 +849,8 @@ export interface AgentCommandInput {
   payload?: { tipo_receptor: number; num_receptor: number; rele: number };
   /** `interfone_config`: conta SIP e lista telefônica a gravar no facial. */
   interfone?: InterfoneConfigAgente;
+  /** `interfone_restaurar`: a cópia guardada antes do Prestare. */
+  copia?: CopiaInterfoneAgente;
 }
 
 export interface AgentCommand extends AgentCommandInput {
@@ -864,6 +890,10 @@ export interface AgentResult {
   avisos?: string[];
   /** `interfone_config` com `error:'sip_de_outro_servidor'`: o servidor que está no aparelho. */
   servidor_atual?: string;
+  /** `interfone_config`: o vídeo principal foi ajustado? */
+  video?: { alterado?: boolean; restaurado?: boolean; campos?: string[] };
+  /** `interfone_copia`: a configuração lida do aparelho (com a senha antiga: não logar). */
+  copia?: CopiaInterfoneAgente;
 }
 
 interface PendingCommand {

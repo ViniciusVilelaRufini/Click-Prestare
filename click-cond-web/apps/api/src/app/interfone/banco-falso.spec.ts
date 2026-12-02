@@ -134,6 +134,8 @@ const MODELOS = [
   'consentimentos_Terceiros',
   // Evento da abertura pelo pedido (o cadastro completa o id_pessoa).
   'acessos_Facial',
+  // "Usar como interfone": cópia da configuração do facial antes do Prestare.
+  'interfone_Facial_Copias',
 ];
 
 const ehOperador = (v: any) =>

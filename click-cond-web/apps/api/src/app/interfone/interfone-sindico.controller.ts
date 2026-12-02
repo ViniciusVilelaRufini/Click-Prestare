@@ -93,6 +93,60 @@ export class InterfoneSindicoController {
     return this.svc.configurarFacialAutomatico(this.condominio(user), id, this.ator(user), { forcar: body?.forcar === true });
   }
 
+  // ───── "Usar como interfone" (cartão do facial em Configurações → Terminais)
+
+  /** Estado de cada facial para o cartão (interfone, conectado, cópia, configuração automática). Sem a senha. */
+  @Header('Cache-Control', 'no-store')
+  @Get('faciais/estado')
+  estadoFaciais(@ReqUser() user: JwtPayload) {
+    return this.svc.estadoFaciais(this.condominio(user));
+  }
+
+  /** Passo 1: marca o facial como interfone e cria a conta SIP (a senha não volta na resposta). */
+  @Header('Cache-Control', 'no-store')
+  @SkipAudit()
+  @Post('faciais/:id/usar')
+  @HttpCode(200)
+  usarFacial(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.svc.usarComoInterfone(this.condominio(user), id, this.ator(user));
+  }
+
+  /** Passo 2a: cópia de segurança da configuração do aparelho pelo Agente Local (sem ela nada é aplicado). */
+  @Header('Cache-Control', 'no-store')
+  @SkipAudit()
+  @Post('faciais/:id/copia')
+  @HttpCode(200)
+  copiaFacial(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.svc.copiarConfigFacial(this.condominio(user), id, this.ator(user));
+  }
+
+  /** "Desfazer": reaplica a cópia no aparelho e, terminado, desmarca o facial. */
+  @Header('Cache-Control', 'no-store')
+  @SkipAudit()
+  @Post('faciais/:id/desfazer')
+  @HttpCode(200)
+  desfazerFacial(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.svc.desfazerFacial(this.condominio(user), id, this.ator(user));
+  }
+
+  /** "Remover do interfone": só desmarca (não mexe no aparelho; a cópia fica). */
+  @Header('Cache-Control', 'no-store')
+  @SkipAudit()
+  @Post('faciais/:id/remover-interfone')
+  @HttpCode(200)
+  removerDoInterfone(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.svc.removerDoInterfone(this.condominio(user), id, this.ator(user));
+  }
+
+  /** Senha SIP para o "Copiar senha" do passo a passo manual (vai para a área de transferência; auditada sem o valor). */
+  @Header('Cache-Control', 'no-store')
+  @SkipAudit()
+  @Post('faciais/:id/senha')
+  @HttpCode(200)
+  senhaFacial(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+    return this.svc.senhaParaCopiar(this.condominio(user), id, this.ator(user));
+  }
+
   @Header('Content-Type', 'text/csv; charset=utf-8')
   @Header('Content-Disposition', 'attachment; filename="lista-telefonica.csv"')
   @Header('Cache-Control', 'no-store')

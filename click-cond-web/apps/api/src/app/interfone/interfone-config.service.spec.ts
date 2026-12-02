@@ -322,12 +322,14 @@ describe('configurar o facial automaticamente (G1, só pela rota manual)', () =>
   });
 
   const OK = { ok: true, parcial: false, restantes: 0, conflitos: [], avisos: [] };
-  const agente = (resultado: Record<string, unknown> = OK, versao: string | null = '2026.11.28') => ({
+  const agente = (resultado: Record<string, unknown> = OK, versao: string | null = '2026.12.02') => ({
     enqueue: jest.fn(async () => resultado),
     getTelemetria: jest.fn(async () => (versao ? { versao } : null)),
   });
 
+  /** Facial com interfone habilitado e cópia de segurança guardada (sem cópia, nada é aplicado). */
   async function habilitado(m: ReturnType<typeof montar>, blocos: string[] | null = null) {
+    m.tabelas['interfone_Facial_Copias'].push({ id: 1, id_condominio: 1, id_device: 12, conteudo: '{"secoes":{"SIP":{"UserID":""}}}', criado_em: new Date() });
     return m.svc.salvarFacial(1, 12, { habilitado: true, blocos }, ATOR);
   }
 
@@ -396,9 +398,11 @@ describe('configurar o facial automaticamente (G1, só pela rota manual)', () =>
 
   it('sem a flag, com agente antigo ou sem telemetria: 409 indisponivel, sem enfileirar; GET /faciais sem config_automatica', async () => {
     const casos: [string | undefined, string | null][] = [
-      [undefined, '2026.11.28'],
-      ['0', '2026.11.28'],
+      [undefined, '2026.12.02'],
+      ['0', '2026.12.02'],
+      ['2', '2026.12.02'], // lista de condomínios sem o 1
       ['1', '2026.11.24'],
+      ['1', '2026.11.28'], // G1 sem cópia de segurança: não basta
       ['1', null],
     ];
     for (const [flag, versao] of casos) {

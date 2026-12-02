@@ -1688,6 +1688,8 @@ model Facial_Devices {
   guaritaAlertas     Guarita_Alertas[]
   /// Interfone: chamadas feitas por este facial.
   interfoneChamadas  Interfone_Chamadas[]
+  /// "Usar como interfone": cópia da configuração do aparelho antes do Prestare (Desfazer).
+  interfoneCopia     Interfone_Facial_Copias?
 
   @@index([id_condominio], map: "idx_facdev_cond")
   @@index([id_area_social], map: "idx_facdev_area")
@@ -2569,4 +2571,22 @@ model Interfone_Pedidos {
   @@index([id_condominio], map: "idx_ipd_cond")
   @@index([id_visita], map: "idx_ipd_visita")
   acessosFacial Acessos_Facial[] @relation("AcessoPedido")
+}
+
+/// "Usar como interfone" (02/12): cópia da configuração do facial (seções SIP e
+/// Encode do configManager) lida pelo Agente Local ANTES de aplicar a do
+/// Prestare; "Desfazer" no console reaplica. Uma por facial: enquanto o
+/// aparelho já usa a conta do Prestare (fac<id>), a cópia de antes é mantida.
+/// `conteudo` (JSON) leva a senha SIP que estava no aparelho: nunca sai na API
+/// nem na auditoria.
+model Interfone_Facial_Copias {
+  id            Int            @id @default(autoincrement())
+  id_condominio Int
+  id_device     Int            @unique(map: "un_ifcopia_device")
+  conteudo      String         @db.MediumText
+  lido_em       DateTime?      @db.DateTime(0)
+  criado_em     DateTime       @default(now()) @db.DateTime(0)
+  device        Facial_Devices @relation(fields: [id_device], references: [id], onDelete: Cascade, map: "fk_ifcopia_device")
+
+  @@index([id_condominio], map: "idx_ifcopia_cond")
 }
