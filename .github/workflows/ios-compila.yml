@@ -29,7 +29,7 @@ jobs:
         working-directory: click-cond-app/click-cond-app/ios
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # Mesmo critério do ios-release.yml: Xcode 26+ (SDK do iOS 26).
       - name: Selecionar Xcode 26+
