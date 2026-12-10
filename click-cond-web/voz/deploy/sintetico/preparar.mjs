@@ -25,6 +25,12 @@ export const FONTES = {
   'interfone/unidade-falada.ts': 'unidade-falada.js',
   'interfone/nome-falado.ts': 'nome-falado.js',
   'interfone/morador-falado.ts': 'morador-falado.js',
+  // Análise de 10/12: a busca tolerante do nome falado e o dicionário IBGE + TSE que ela usa.
+  'interfone/nome-tolerante.ts': 'nome-tolerante.js',
+  'interfone/dados/nomes-brasil.dados.ts': 'nomes-brasil.dados.js',
+  // Pedido do dono (10/12): repertório de sobrenomes estrangeiros e a chave de pronúncia por origem.
+  'interfone/pronuncia-estrangeira.ts': 'pronuncia-estrangeira.js',
+  'interfone/dados/sobrenomes-estrangeiros.dados.ts': 'sobrenomes-estrangeiros.dados.js',
   'interfone/documento-falado.ts': 'documento-falado.js',
   'interfone/empresa-falada.ts': 'empresa-falada.js',
   'interfone/aviso-ia.ts': 'aviso-ia.js',
@@ -33,6 +39,14 @@ export const FONTES = {
   'common/rotulo-bloco.util.ts': 'rotulo-bloco.util.js',
   'common/formatar-apto.util.ts': 'formatar-apto.util.js',
 };
+/**
+ * Gerados que a VOZ de produção também usa (a conferência do nome, src/ia/nome-suspeito.js, sugere a
+ * grafia do sobrenome estrangeiro com a MESMA chave da API): copiados para src/ia/gerado/, que vai na
+ * release da EC2. O teste de paridade confere as cópias como confere a logica-api.
+ */
+export const COPIAS_VOZ = ['pronuncia-estrangeira.js', 'sobrenomes-estrangeiros.dados.js'];
+export const DESTINO_VOZ = path.resolve(AQUI, '..', '..', 'src', 'ia', 'gerado');
+
 /** O documento-falado usa só PessoasService.normalizarDoc: sai só esse método (o serviço é Nest/Prisma). */
 const PESSOAS = { fonte: 'pessoas/pessoas.service.ts', classe: 'PessoasService', metodo: 'normalizarDoc', gerado: 'pessoas.service.js' };
 
@@ -107,6 +121,19 @@ export async function gerarLogica(ts = carregarTypescript()) {
   return saida;
 }
 
+/** As cópias de COPIAS_VOZ que estão em src/ia/gerado/ (para o teste de paridade). */
+export async function lerCopiasVoz() {
+  const saida = {};
+  for (const n of COPIAS_VOZ) {
+    try {
+      saida[n] = (await readFile(path.join(DESTINO_VOZ, n), 'utf8')).replace(/\r\n/g, '\n');
+    } catch {
+      saida[n] = null;
+    }
+  }
+  return saida;
+}
+
 /** Arquivos gerados que estão no disco (para o teste de paridade). */
 export async function lerGerados() {
   const saida = {};
@@ -121,6 +148,8 @@ async function principal() {
   await rm(DESTINO, { recursive: true, force: true });
   await mkdir(DESTINO, { recursive: true });
   for (const [n, c] of Object.entries(arquivos)) await writeFile(path.join(DESTINO, n), c);
+  await mkdir(DESTINO_VOZ, { recursive: true });
+  for (const n of COPIAS_VOZ) await writeFile(path.join(DESTINO_VOZ, n), arquivos[n]);
   console.log(`logica-api: ${Object.keys(arquivos).length} arquivos gerados em ${path.relative(process.cwd(), DESTINO) || DESTINO}`);
 }
 

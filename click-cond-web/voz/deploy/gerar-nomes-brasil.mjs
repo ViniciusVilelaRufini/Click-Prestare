@@ -16,10 +16,15 @@
 //      italianos, alemães, árabes, espanhóis, poloneses) que a amostra pode ter deixado abaixo do corte.
 //
 //   node deploy/gerar-nomes-brasil.mjs <nomes.csv.gz> <consulta_cand_2024_BRASIL.csv>
+//
+// Depois do JSON, gera também apps/api/src/app/interfone/dados/nomes-brasil.dados.ts (o mesmo
+// dicionário para a busca tolerante do nome falado da API, análise de 10/12) por
+// deploy/gerar-nomes-brasil-api.mjs.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { escreverDadosApi } from './gerar-nomes-brasil-api.mjs';
 
 const PRENOME_MIN = 500;
 const SOBRENOME_MIN = 5;
@@ -120,6 +125,7 @@ function main() {
   const json = JSON.stringify(saida, null, 1).replace(/\n {2,}"/g, '\n"');
   writeFileSync(DESTINO, `${json}\n`);
   console.log(`prenomes ${saida.prenomes.length}, sobrenomes ${saida.sobrenomes.length} → ${DESTINO}`);
+  console.log(`dicionário da API → ${escreverDadosApi(DESTINO)}`);
 }
 
 main();

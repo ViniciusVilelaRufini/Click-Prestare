@@ -1,6 +1,7 @@
 // GERADO por deploy/sintetico/preparar.mjs a partir de apps/api/src/app/interfone/morador-falado.ts.
 // Não edite: mude a API e rode `npm run sintetico:preparar`.
 import { chaveDoNome, nomesBatem } from './nome-falado.js';
+import { casarNomeFalado, rotuloDaRegra } from './nome-tolerante.js';
 import { textoSimples } from './unidade-falada.js';
 /**
  * identificar_unidade pelo nome do morador (bancada 29/11: "a maioria das entregas só tem o nome dos
@@ -49,8 +50,11 @@ function semInicial(dito) {
  * `unidadesAtendidas` (as que o facial chama), quando dadas. Mais de uma unidade possível, ninguém,
  * fora do facial ou nome vazio → `nao` (o mesmo em todos os casos: quem chama não confirma nem nega
  * quem mora onde).
+ *
+ * `opcoes.tolerante` (análise de 10/12): com nome e sobrenome e NINGUÉM batendo na regra estrita, a
+ * busca tolerante (acharPelaTolerancia) — a mesma resposta, sem consulta a mais.
  */
-export function acharUnidadeDoMorador(dito, moradores, unidadesAtendidas) {
+export function acharUnidadeDoMorador(dito, moradores, unidadesAtendidas, opcoes = {}) {
     dito = semInicial(String(dito ?? ''));
     const chave = chaveDoNome(dito);
     const primeiro = primeiroNome(dito);
@@ -58,6 +62,8 @@ export function acharUnidadeDoMorador(dito, moradores, unidadesAtendidas) {
         return { tipo: 'nao' };
     const completo = chave.includes(' ');
     const batem = moradores.filter((m) => primeiroNome(m.nome) === primeiro && (!completo || nomesBatem(dito, m.nome)));
+    if (!batem.length && completo && opcoes.tolerante)
+        return acharPelaTolerancia(dito, moradores, unidadesAtendidas);
     if (!completo && new Set(batem.map((m) => m.idPessoa)).size !== 1)
         return { tipo: 'nao' };
     const unidades = new Set(batem.map((m) => m.idApartamento));
@@ -67,4 +73,22 @@ export function acharUnidadeDoMorador(dito, moradores, unidadesAtendidas) {
     if (unidadesAtendidas && !unidadesAtendidas.has(idApartamento))
         return { tipo: 'nao' };
     return { tipo: 'unica', idApartamento };
+}
+/**
+ * Análise de 10/12: a busca tolerante do nome do morador (nome-tolerante.ts, uso 'morador': homófonos,
+ * início ou sobrenome cortado com a trava do dicionário, um afrouxamento por vez, sem l↔r). Só roda
+ * quando a estrita não achou ninguém. O casamento tem de dar UMA pessoa e UMA unidade no condomínio
+ * inteiro (o N1 conta nos dois sentidos: "inícius vilela ruffini" também casa com um "Vinícius Vilela"
+ * de outra unidade, e aí é `nao`), e a unidade tem de estar entre as atendidas pelo facial.
+ */
+function acharPelaTolerancia(dito, moradores, unidadesAtendidas) {
+    const casados = moradores.map((m) => ({ m, c: casarNomeFalado(dito, m.nome, 'morador') })).filter((h) => !!h.c);
+    const pessoas = new Set(casados.map((h) => h.m.idPessoa));
+    const unidades = new Set(casados.map((h) => h.m.idApartamento));
+    if (pessoas.size !== 1 || unidades.size !== 1)
+        return { tipo: 'nao' };
+    const idApartamento = [...unidades][0];
+    if (unidadesAtendidas && !unidadesAtendidas.has(idApartamento))
+        return { tipo: 'nao' };
+    return { tipo: 'unica', idApartamento, tolerante: rotuloDaRegra(casados[0].c?.regras ?? []) };
 }

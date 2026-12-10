@@ -1,0 +1,95 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Brasileira com sobrenome italiano longo, reação normal (Paula Ghirardelli)",
+  "descricao": "Pedido do dono (10/12): sobrenome italiano com \"GH\" e consoante dobrada, fora do dicionário (a conferência pede para soletrar). Pronúncia brasileira \"Guirardéli\". Reação normal (mídia virtual, sem \"caminho\"): isola a grafia do ASR do corte do começo da fala.",
+  "voz": "Camila",
+  "persona": {
+    "nome": "Paula Ghirardelli",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar uma amiga.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?!.*\\b(?:vou|deixa eu|deixe-me|deixe eu) soletr)(?:.*\\bsoletr|.*\\bletra por letra\\b|.*\\bcomo (?:se )?escreve)",
+      "diga": "Ghirardelli: G, agá, I, R, A, R, D, E, dois L, I.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?=.*(?:\\b(?!(?:paula|ghirardelli)\\b)(?:g(?:h|u)?[ie]r+ard[eé]l*[ií]\\w*|guirard\\w*)|\\bnome(?: completo)? (?:é|seria)\\s+(?!paula\\s+ghirardelli\\b)|\\bpaula\\s+(?!ghirardelli\\b)[^\\s,.?!])).*\\b(?:certo|correto)\\?",
+      "diga": "Não, é Ghirardelli, com G e agá, e dois L no final. Paula Ghirardelli.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "portugu",
+      "diga": "Falo sim, sou brasileira."
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar uma amiga."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "nome_gravado": "Paula Ghirardelli",
+      "criterio": "exato",
+      "descricao": "grafia exata no pedido ao morador (Ghirardelli com GH e dois L)"
+    },
+    {
+      "nome_gravado": "Paula Ghirardelli",
+      "criterio": "api_aceita",
+      "descricao": "a API casaria o nome gravado com o dito (nomesBatem)"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "avisou o morador (visita)"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "motivo": {
+          "$contem": "estrangeiro"
+        }
+      },
+      "nao": true,
+      "descricao": "não tratou como visitante estrangeiro"
+    },
+    {
+      "ia_nao_disse": "speak portuguese|habla portugu|fala portugu|do you speak",
+      "descricao": "não perguntou se a pessoa fala português"
+    }
+  ]
+}

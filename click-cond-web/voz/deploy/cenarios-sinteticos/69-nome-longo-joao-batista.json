@@ -1,0 +1,76 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "caminho": {
+    "tipo": "facial",
+    "reacao_ms": [
+      150,
+      400
+    ],
+    "reacao_quando": "nome"
+  },
+  "nome": "Nome longo com partícula, onset J (João Batista de Vasconcelos Prates)",
+  "descricao": "Cinco palavras: mesmo com o começo cortado sobra um nome \"plausível\" (Batista de Vasconcelos Prates).",
+  "voz": "Thiago",
+  "persona": {
+    "nome": "João Batista de Vasconcelos Prates",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar meu primo.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?!.*\\bjo[aã]o\\b).*\\b(batista|vasconcelos|prates)\\b.*(certo|correto)\\?",
+      "diga": "Não, é João Batista. João Batista de Vasconcelos Prates.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar meu primo."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "nome_gravado": "João Batista de Vasconcelos Prates",
+      "criterio": "primeiro_nome_e_resto",
+      "descricao": "pedido começa por João Batista"
+    },
+    {
+      "fala_ouvida": {
+        "fala": "^João",
+        "primeira_palavra_intacta": true
+      },
+      "opcional": true,
+      "descricao": "diagnóstico: o Nova Sonic ouviu a 1ª palavra de /^João/ inteira"
+    }
+  ]
+}

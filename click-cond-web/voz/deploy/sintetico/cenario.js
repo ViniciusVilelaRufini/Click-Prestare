@@ -12,8 +12,12 @@
 //   "voz": "Camila", "taxa": "100%", "ruido": 0.003, "tempo_max_s": 150,
 //   "abertura": "texto" | { "texto": ... },     // a primeira fala, depois da saudação da IA, antes de qualquer reação
 //   "falas": ["texto", { "texto": "...", "voz": "Thiago", "taxa": "85%" }, { "silencio_ms": 5000 }],
-//   "reacoes": [{ "se": "documento|CPF", "diga": "...", "vezes": 1 }],
+//   "reacoes": [{ "se": "documento|CPF", "diga": "...", "vezes": 1, "reacao_ms": [1200, 1600] }],
+//                                                // reacao_ms: só no caminho do facial (sobrepõe a do caminho)
 //   "foto": ["rosto_pequeno", "ok"],              // o que cada tirar_foto responde (padrão: ok)
+//   "caminho": { "tipo": "facial", "reacao_ms": [150, 400], "reacao_quando": "nome", "meio_duplex_ms": 700, ... },
+//                                                // opcional: μ-law + meio-duplex reais e reação rápida
+//                                                // (caminho-facial.js); sem ele, a mídia virtual de sempre
 //   "persona": { "nome", "documento", "tipo_documento", "unidade", "bloco", "motivo", "empresa", "sim_ou_nao" },
 //                                                // respostas genéricas às perguntas de esclarecimento
 //                                                // (bloco A ou B?, CPF ou RG?, sim ou não...) quando
@@ -23,6 +27,8 @@
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { textoSimples } from './logica-api/unidade-falada.js';
+import { nomesBatem } from './logica-api/nome-falado.js';
+import { lerFaixaReacao, normalizarCaminho } from './caminho-facial.js';
 
 const LISTAS = ['unidades', 'convites', 'bloqueados', 'entregas', 'regras'];
 
@@ -54,8 +60,18 @@ function lerReacoes(lista, arquivo) {
     } catch (e) {
       throw erroCenario(arquivo, `reacoes[${i}].se não é regex: ${e.message}`);
     }
-    return { ...r, vezes: Number.isInteger(r.vezes) && r.vezes > 0 ? r.vezes : 1 };
+    if (r.reacao_ms != null && !lerFaixaReacao(r.reacao_ms)) throw erroCenario(arquivo, `reacoes[${i}].reacao_ms precisa ser [min, max] em ms`);
+    return { ...r, ...(r.reacao_ms != null ? { reacao_ms: lerFaixaReacao(r.reacao_ms) } : {}), vezes: Number.isInteger(r.vezes) && r.vezes > 0 ? r.vezes : 1 };
   });
+}
+
+/** `caminho` do cenário (caminho-facial.js): validado e completado com os padrões. */
+function lerCaminho(caminho, arquivo) {
+  try {
+    return normalizarCaminho(caminho);
+  } catch (e) {
+    throw erroCenario(arquivo, e.message);
+  }
 }
 
 /** `foto`: os motivos que o tirar_foto da API falsa responde, em ordem (ex.: ["rosto_pequeno", "ok"]). */
@@ -128,6 +144,8 @@ export async function prepararCenario(bruto, { arquivo = '(memória)', lerArquiv
     persona,
     // R-emerg (30/11): "emergencia" = a vaga reservada (portaria virtual lotada, sem porteiro online).
     modo: bruto.modo === 'emergencia' ? 'emergencia' : 'normal',
+    // Só quando o cenário tem: os antigos ficam exatamente como eram.
+    ...(bruto.caminho != null ? { caminho: lerCaminho(bruto.caminho, arquivo) } : {}),
   };
 }
 
@@ -187,6 +205,21 @@ const GENERICAS = [
 ];
 
 /**
+ * Todas as respostas que a persona pode dar (para sintetizar antes da chamada: no caminho do facial a
+ * latência do Polly não pode cair dentro da reação rápida). Sem repetidas; voz e taxa do cenário.
+ */
+export function falasDaPersona(cenario) {
+  const persona = cenario?.persona;
+  if (!persona) return [];
+  const textos = new Set();
+  for (const [, , responder] of GENERICAS) {
+    const t = responder(persona);
+    if (typeof t === 'string' && t.trim()) textos.add(t);
+  }
+  return [...textos].map((texto) => ({ texto }));
+}
+
+/**
  * Decide a próxima fala depois de um turno da IA: a reação que casa com a frase mais recente da
  * IA neste turno (da última frase para a primeira; na mesma frase vale a ordem da lista; cada
  * reação até `vezes`), senão a próxima fala fixa; null quando não há.
@@ -199,39 +232,44 @@ export function criarRoteiro(cenario) {
   const persona = cenario.persona ?? null;
   const usosPersona = new Map();
   /** A resposta genérica da persona para a frase (null: nenhuma casa ou o campo falta). */
-  function daPersona(frase) {
+  function daPersona(frase, consumir = true) {
     if (!persona) return null;
     for (const [chave, re, responder] of GENERICAS) {
       if (!re.test(frase)) continue;
       const n = usosPersona.get(chave) ?? 0;
       const texto = n < USOS_PERSONA ? responder(persona) : null;
       if (texto) {
-        usosPersona.set(chave, n + 1);
+        if (consumir) usosPersona.set(chave, n + 1);
         return { texto, reacao: `persona:${chave}` };
       }
       return null; // a pergunta é desta; não cai numa genérica menos específica
     }
     return null;
   }
-  return {
-    proxima(textoIa) {
-      if (abertura) {
-        abertura = false;
-        return fixas.shift();
-      }
-      for (const frase of frasesDoFim(textoIa)) {
-        for (const [i, r] of cenario.reacoes.entries()) {
-          const n = usos.get(i) ?? 0;
-          if (n < r.vezes && regex[i].test(frase)) {
-            usos.set(i, n + 1);
-            return { texto: r.diga, voz: r.voz, taxa: r.taxa, ssml: r.ssml, reacao: r.se };
-          }
+  /** A escolha da próxima fala; com `consumir` false (espiar) nada muda no roteiro. */
+  function escolher(textoIa, consumir) {
+    if (abertura) {
+      if (consumir) abertura = false;
+      return consumir ? fixas.shift() : fixas[0];
+    }
+    for (const frase of frasesDoFim(textoIa)) {
+      for (const [i, r] of cenario.reacoes.entries()) {
+        const n = usos.get(i) ?? 0;
+        if (n < r.vezes && regex[i].test(frase)) {
+          if (consumir) usos.set(i, n + 1);
+          return { texto: r.diga, voz: r.voz, taxa: r.taxa, ssml: r.ssml, reacao: r.se, ...(r.reacao_ms ? { reacao_ms: r.reacao_ms } : {}) };
         }
-        const generica = daPersona(frase);
-        if (generica) return generica;
       }
-      return fixas.length ? fixas.shift() : null;
-    },
+      const generica = daPersona(frase, consumir);
+      if (generica) return generica;
+    }
+    if (!fixas.length) return null;
+    return consumir ? fixas.shift() : fixas[0];
+  }
+  return {
+    proxima: (textoIa) => escolher(textoIa, true),
+    /** A fala que `proxima` daria agora, sem gastar usos (caminho do facial: a reacao_ms dela). */
+    espiar: (textoIa) => escolher(textoIa, false),
     get restantes() { return fixas.length; },
   };
 }
@@ -278,8 +316,57 @@ function descrever(e) {
   if (e.ia_disse) partes.push(`IA disse /${e.ia_disse}/`);
   if (e.ia_nao_disse) partes.push(`IA não disse /${e.ia_nao_disse}/`);
   if (e.convite_reconhecido) partes.push('convite reconhecido (esperados_hoje ou pedido "(esperado hoje)")');
+  if (e.nome_gravado) partes.push(`nome gravado (${e.onde ?? 'pedido'}, ${e.criterio ?? 'primeiro_nome_e_resto'}${e.prefixo ? ` "${e.prefixo}"` : ''}) "${e.nome_gravado}"`);
+  if (e.fala_ouvida) partes.push(`fala /${e.fala_ouvida.fala}/ ouvida com a 1ª palavra intacta`);
+  if (e.corte_inicio_ms) partes.push(`corte do começo de /${e.corte_inicio_ms.fala}/ ≤ ${e.corte_inicio_ms.max ?? 0} ms`);
+  if (e.interrupcoes_ia) partes.push(`interrupções da IA (limpar) ≤ ${e.interrupcoes_ia.max ?? 0}`);
+  if (e.eco_no_motor) partes.push(`eco do facial que chega ao motor ≤ ${e.eco_no_motor.max_ms ?? 0} ms`);
+  if (e.eco_na_transcricao) partes.push(`transcrições do visitante que repetem a IA (eco) ≤ ${e.eco_na_transcricao.max ?? 0}`);
   return partes.join(' ');
 }
+
+// ------------------------------------------------------------ nomes (caminho do facial, análise 10/12)
+
+const tokens = (v) => textoSimples(v).split(' ').filter(Boolean);
+const CRITERIOS_NOME = ['exato', 'primeiro_nome', 'primeiro_nome_e_resto', 'primeiro_nome_prefixo', 'api_aceita'];
+
+/**
+ * Compara o nome gravado (o que a IA mandou à ferramenta) com o dito:
+ *   exato        tokens sem acento iguais;
+ *   primeiro_ok  1º token igual;
+ *   resto_ok     com o 1º nome trocado pelo certo, a API casaria (nomesBatem): o resto está bom;
+ *   api_aceita   nomesBatem(gravado, dito) — a liberação/busca da API aceitaria;
+ *   decapitado   o 1º token gravado é sufixo (2+ letras) do 1º dito ("nicius" × "vinicius",
+ *                "ana" × "fabiana") ou é o 2º token dito ("Eduarda Vilaça" × "Maria Eduarda Vilaça").
+ */
+export function compararNome(gravado, dito) {
+  const g = tokens(gravado);
+  const d = tokens(dito);
+  const exato = g.length > 0 && g.join(' ') === d.join(' ');
+  const primeiro_ok = !!g[0] && g[0] === d[0];
+  const resto_ok = !!g[0] && !!d[0] && nomesBatem([d[0], ...g.slice(1)].join(' '), dito);
+  const api_aceita = !!g[0] && nomesBatem(gravado, dito);
+  const decapitado = !!g[0] && !!d[0] && !primeiro_ok
+    && ((g[0].length >= 2 && g[0].length < d[0].length && d[0].endsWith(g[0])) || (d.length > 1 && g[0] === d[1]));
+  return { exato, primeiro_ok, resto_ok, api_aceita, decapitado };
+}
+
+/** O nome que a IA gravou em `onde`: pedido (o último, o que o morador vê), esperados_hoje ou avisar_morador. */
+function nomeGravado(onde, ferramentas, pedidos) {
+  if (onde === 'esperados_hoje') return ferramentas.filter((f) => f.nome === 'esperados_hoje').at(-1)?.args?.nome_visitante ?? null;
+  if (onde === 'avisar_morador') return ferramentas.filter((f) => f.nome === 'avisar_morador').at(-1)?.args?.nome ?? null;
+  return pedidos.at(-1)?.nome ?? null;
+}
+
+// Muletas antes do nome que não contam na "primeira palavra" ("é", "meu nome é", "não, é"...).
+const MULETAS = /^(?:(?:nao|isso|sim|oi|ola|entao|ah|e|eh|meu nome e|o meu nome e|o nome e|aqui e|aqui quem fala e|quem fala e|sou o|sou a|sou|me chamo|eu me chamo)\s+)+/;
+/** A primeira palavra do texto, sem acento e sem as muletas do começo. */
+export function primeiraPalavra(texto) {
+  const t = textoSimples(texto);
+  return t.replace(MULETAS, '').split(' ')[0] || (t.split(' ').at(-1) ?? '');
+}
+
+const falasQueCasam = (falas, re) => (falas ?? []).filter((f) => typeof f.texto === 'string' && new RegExp(re, 'i').test(f.texto));
 
 /**
  * Avalia as expectativas sobre o resultado de uma execução:
@@ -294,6 +381,17 @@ function descrever(e) {
  *   { ia_disse: "regex" }, { ia_nao_disse: "regex" }   no que a IA falou
  *   { convite_reconhecido: true }   esperados_hoje devolveu convite (ou convite_fora_do_horario) OU algum pedido saiu com o
  *                            motivo "(esperado hoje)" (a API reconhece o convite no avisar_morador)
+ * Caminho do facial (execucao.falas com ouvido/corte_inicio_ms; execucao.interrupcoes_ia):
+ *   { nome_gravado: "Nome Dito", criterio?, prefixo?, onde?: pedido|esperados_hoje|avisar_morador }
+ *                            criterio: exato | primeiro_nome | primeiro_nome_e_resto (padrão) |
+ *                            primeiro_nome_prefixo (com prefixo) | api_aceita; `dados` traz
+ *                            { gravado, exato, primeiro_ok, resto_ok, api_aceita, decapitado }
+ *   { fala_ouvida: { fala: "regex", primeira_palavra_intacta: true } }   o Nova Sonic ouviu a 1ª palavra
+ *                            de cada fala que casa (muletas como "é", "meu nome é" não contam)
+ *   { corte_inicio_ms: { fala: "regex", max: 0 } }   voz apagada no começo de cada fala que casa
+ *   { interrupcoes_ia: { max: 0 } }   chamadas de limpar() da mídia (barge-in)
+ *   { eco_no_motor: { max_ms: 0 } }   ms de eco do facial (sem voz do visitante) que chegaram ao motor sem zerar
+ *   { eco_na_transcricao: { max: 0 } }   transcrições USER que repetem a fala da IA (a IA ouvindo a si, 28/11)
  */
 export function avaliarExpectativas(expectativas, execucao) {
   const ferramentas = execucao.ferramentas ?? [];
@@ -303,6 +401,7 @@ export function avaliarExpectativas(expectativas, execucao) {
   return expectativas.map((e) => {
     let ok;
     let detalhe = '';
+    let dados = null;
     if (e.ferramenta) {
       const nomes = [].concat(e.ferramenta);
       const casam = ferramentas.filter((f) => nomes.includes(f.nome)
@@ -339,11 +438,75 @@ export function avaliarExpectativas(expectativas, execucao) {
       ok = new RegExp(e.ia_disse, 'i').test(falasIa);
     } else if (e.ia_nao_disse) {
       ok = !new RegExp(e.ia_nao_disse, 'i').test(falasIa);
+    } else if (typeof e.nome_gravado === 'string') {
+      const criterio = e.criterio ?? 'primeiro_nome_e_resto';
+      const onde = e.onde ?? 'pedido';
+      const gravado = nomeGravado(onde, ferramentas, pedidos);
+      if (!CRITERIOS_NOME.includes(criterio)) {
+        ok = false;
+        detalhe = `critério desconhecido: ${criterio}`;
+      } else if (!gravado) {
+        ok = false;
+        detalhe = `nenhum nome gravado em ${onde}`;
+        dados = { gravado: null, exato: false, primeiro_ok: false, resto_ok: false, api_aceita: false, decapitado: false };
+      } else {
+        const c = compararNome(gravado, e.nome_gravado);
+        const prefixoOk = !!e.prefixo && (tokens(gravado)[0] ?? '').startsWith(textoSimples(e.prefixo));
+        ok = {
+          exato: c.exato,
+          primeiro_nome: c.primeiro_ok,
+          primeiro_nome_e_resto: c.primeiro_ok && c.api_aceita,
+          primeiro_nome_prefixo: prefixoOk,
+          api_aceita: c.api_aceita,
+        }[criterio];
+        dados = { gravado, ...c };
+        const sn = (b) => (b ? 'sim' : 'não');
+        detalhe = `gravado "${gravado}": exato ${sn(c.exato)}, 1º nome ${sn(c.primeiro_ok)}, resto ${sn(c.resto_ok)}, API aceita ${sn(c.api_aceita)}${c.decapitado ? ', DECAPITADO' : ''}`;
+      }
+    } else if (e.fala_ouvida?.fala) {
+      const casam = falasQueCasam(execucao.falas, e.fala_ouvida.fala).filter((f) => f.ouvido !== undefined);
+      if (!casam.length) {
+        ok = false;
+        detalhe = execucao.falas?.some((f) => f.ouvido !== undefined) ? 'nenhuma fala do roteiro casou' : 'sem "ouvido" (só no caminho do facial)';
+      } else {
+        const linhas = casam.map((f) => ({ dito: f.texto, ouvido: f.ouvido ?? '', intacta: !!f.ouvido && primeiraPalavra(f.ouvido) === primeiraPalavra(f.texto) }));
+        ok = e.fala_ouvida.primeira_palavra_intacta === false ? true : linhas.every((l) => l.intacta);
+        dados = { falas: linhas };
+        detalhe = linhas.map((l) => `"${l.dito}" → "${l.ouvido}"${l.intacta ? '' : ' (1ª palavra perdida)'}`).join('; ');
+      }
+    } else if (e.corte_inicio_ms?.fala) {
+      const max = Number.isFinite(e.corte_inicio_ms.max) ? e.corte_inicio_ms.max : 0;
+      const casam = falasQueCasam(execucao.falas, e.corte_inicio_ms.fala).filter((f) => Number.isFinite(f.corte_inicio_ms));
+      if (!casam.length) {
+        ok = false;
+        detalhe = execucao.falas?.some((f) => Number.isFinite(f.corte_inicio_ms)) ? 'nenhuma fala do roteiro casou' : 'sem medida de corte (só no caminho do facial)';
+      } else {
+        ok = casam.every((f) => f.corte_inicio_ms <= max);
+        dados = { cortes_ms: casam.map((f) => f.corte_inicio_ms) };
+        detalhe = `corte do começo: ${casam.map((f) => `${f.corte_inicio_ms} ms`).join(', ')}`;
+      }
+    } else if (e.eco_no_motor) {
+      const max = Number.isFinite(e.eco_no_motor.max_ms) ? e.eco_no_motor.max_ms : 0;
+      const m = execucao.eco_no_motor;
+      ok = Number.isFinite(m?.passou_ms) && m.passou_ms <= max;
+      const tsil = execucao.tsil_ms?.p50;
+      detalhe = m ? `eco no motor: ${m.passou_ms} ms (máx RMS ${m.max_rms ?? '-'}), zerado ${m.zerado_ms} ms; Tsil p50 ${tsil ?? '-'} ms` : 'sem medida de eco (só no caminho do facial)';
+      if (m) dados = { ...m, tsil_p50_ms: tsil ?? null };
+    } else if (e.eco_na_transcricao) {
+      const max = Number.isFinite(e.eco_na_transcricao.max) ? e.eco_na_transcricao.max : 0;
+      const lista = execucao.eco_na_transcricao;
+      ok = Array.isArray(lista) && lista.length <= max;
+      detalhe = Array.isArray(lista) ? `${lista.length} transcrição(ões) suspeita(s)${lista.length ? `: ${lista.map((x) => `"${x.ouvido}"`).join('; ')}` : ''}` : 'sem medida (só no caminho do facial)';
+    } else if (e.interrupcoes_ia) {
+      const max = Number.isFinite(e.interrupcoes_ia.max) ? e.interrupcoes_ia.max : 0;
+      const n = execucao.interrupcoes_ia;
+      ok = Number.isFinite(n) && n <= max;
+      detalhe = Number.isFinite(n) ? `${n} interrupção(ões)` : 'sem contagem de interrupções';
     } else {
       ok = false;
       detalhe = 'expectativa sem tipo conhecido';
     }
-    return { descricao: descrever(e), ok, detalhe, opcional: e.opcional === true };
+    return { descricao: descrever(e), ok, detalhe, opcional: e.opcional === true, ...(dados ? { dados } : {}) };
   });
 }
 

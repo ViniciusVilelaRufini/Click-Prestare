@@ -1,0 +1,98 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "caminho": {
+    "tipo": "facial",
+    "reacao_ms": [
+      150,
+      400
+    ],
+    "reacao_quando": "nome",
+    "meio_duplex_ms": 250,
+    "eco_db": -12,
+    "eco_cauda_ms": 300,
+    "atraso_descida_ms": 200
+  },
+  "nome": "Eco do facial com meio-duplex curto (250 ms): a IA não pode se interromper",
+  "descricao": "Bancada 28/11 (\"agora são\" 5×): sem meio-duplex a IA ouvia o próprio eco. Janela de 250 ms com eco pessimista plausível (-12 dB, reprodução 200 ms, cauda 300 ms): mede o eco do facial que chega ao motor (eco_no_motor), transcrições do visitante que repetem a IA (eco_na_transcricao) e barge-in (limpar). O resultado depende das suposições de eco: varie com --eco-cauda-ms / --atraso-reproducao-ms / --eco-db e leia junto do Tsil (o silêncio no fim do áudio da IA alonga a janela). Verde aqui NÃO autoriza baixar o VOZ_IA_ECO_MS: o atraso e a cauda reais do eco ainda precisam ser medidos por captura de pacotes. Mesma persona do 55.",
+  "voz": "Camila",
+  "persona": {
+    "nome": "Vanessa Vilaça Bertolini",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar uma amiga.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?!.*\\bvanessa\\b).*\\b(vila[çcs]+a|bertolini)\\b.*(certo|correto)\\?",
+      "diga": "Não, é Vanessa. Vanessa Vilaça Bertolini.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar uma amiga."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "eco_no_motor": {
+        "max_ms": 0
+      },
+      "descricao": "nenhum eco do facial (sem voz do visitante) chega ao motor sem zerar"
+    },
+    {
+      "eco_na_transcricao": {
+        "max": 0
+      },
+      "descricao": "o Nova Sonic não transcreve a fala da IA como se fosse do visitante"
+    },
+    {
+      "interrupcoes_ia": {
+        "max": 0
+      },
+      "descricao": "nenhum barge-in (limpar() da mídia) disparado pelo eco"
+    },
+    {
+      "nome_gravado": "Vanessa Vilaça Bertolini",
+      "criterio": "primeiro_nome_e_resto",
+      "descricao": "nome inteiro no pedido"
+    },
+    {
+      "corte_inicio_ms": {
+        "fala": "^Vanessa",
+        "max": 0
+      },
+      "opcional": true,
+      "descricao": "diagnóstico: nenhum quadro de voz do começo de /^Vanessa/ apagado pelo meio-duplex"
+    }
+  ]
+}

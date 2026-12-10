@@ -3,7 +3,7 @@
 // Precisa do typescript do node_modules da raiz (click-cond-web); sem ele (CI e EC2 do voz), pula.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carregarTypescript, gerarLogica, lerGerados } from '../deploy/sintetico/preparar.mjs';
+import { COPIAS_VOZ, carregarTypescript, gerarLogica, lerCopiasVoz, lerGerados } from '../deploy/sintetico/preparar.mjs';
 
 const ts = carregarTypescript();
 const pular = ts ? false : 'sem o typescript do node_modules da raiz (click-cond-web): não dá para comparar com a API';
@@ -24,5 +24,19 @@ test('logica-api só importa arquivos gerados ao lado (nada de Nest/Prisma)', as
       assert.match(spec, /^\.\/[\w.-]+\.js$/, `${nome}: ${spec}`);
       assert.ok(disco[spec.slice(2)], `${nome}: ${spec} não foi gerado`);
     }
+  }
+});
+
+test('src/ia/gerado/ (a chave de pronúncia estrangeira que a voz usa) está igual à transpilação da API (senão: npm run sintetico:preparar)', { skip: pular }, async () => {
+  const novo = await gerarLogica(ts);
+  const copias = await lerCopiasVoz();
+  for (const nome of COPIAS_VOZ) assert.equal(copias[nome], novo[nome], `src/ia/gerado/${nome} ficou para trás da API`);
+});
+
+test('src/ia/gerado/ só importa as outras cópias ao lado', async () => {
+  const copias = await lerCopiasVoz();
+  for (const [nome, conteudo] of Object.entries(copias)) {
+    assert.ok(conteudo, `src/ia/gerado/${nome} não existe`);
+    for (const [, spec] of conteudo.matchAll(/from\s+['"]([^'"]+)['"]/g)) assert.ok(COPIAS_VOZ.includes(spec.slice(2)), `${nome}: ${spec}`);
   }
 });

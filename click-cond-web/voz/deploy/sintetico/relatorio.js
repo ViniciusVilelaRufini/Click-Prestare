@@ -10,6 +10,39 @@ function custoTotal(r) {
   return (r.custo.nova_usd ?? 0) + (r.custo.polly_usd ?? 0);
 }
 
+const pct = (n, total) => (total ? `${Math.round((100 * n) / total)}%` : '-');
+const media = (v) => (v.length ? Math.round(v.reduce((s, x) => s + x, 0) / v.length) : null);
+
+/** Caminho do facial: uma linha por arquivo de cenário (as repetições juntas). */
+function tabelaCaminho(resultados) {
+  const grupos = new Map();
+  for (const r of resultados) {
+    if (!r.caminho) continue;
+    const k = r.cenario.arquivo ?? r.cenario.nome;
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(r);
+  }
+  if (!grupos.size) return [];
+  const out = ['## Caminho do facial (por cenário)', ''];
+  out.push('Nome: o 1º `nome_gravado` do cenário. Corte: voz do começo apagada pelo meio-duplex nas falas com reação rápida.', '');
+  out.push('| Cenário | Rodadas | Janela | Nome exato | 1º nome intacto | Decapitado | API aceita | Falas rápidas cortadas | Corte médio | Reações atrasadas | Tsil p50 | Eco no motor | Interrupções |');
+  out.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+  for (const [arquivo, rs] of grupos) {
+    const nomes = rs.map((r) => r.expectativas.find((e) => e.dados && 'decapitado' in e.dados)?.dados).filter(Boolean);
+    const conta = (k) => nomes.filter((d) => d[k]).length;
+    const rapidas = rs.flatMap((r) => r.falas.filter((f) => f.rapida && Number.isFinite(f.corte_inicio_ms)));
+    const cortadas = rapidas.filter((f) => f.corte_inicio_ms > 0);
+    const tsil = rs.map((r) => r.tsil_ms?.p50).filter(Number.isFinite);
+    const janelas = [...new Set(rs.map((r) => r.caminho.meio_duplex_ms))].join('/');
+    const interrupcoes = rs.reduce((s, r) => s + (r.interrupcoes_ia ?? 0), 0);
+    const atrasadas = rapidas.filter((f) => f.reacao_atrasada).length;
+    const eco = rs.reduce((s, r) => s + (r.eco_no_motor?.passou_ms ?? 0), 0);
+    out.push(`| ${celula(arquivo)} | ${rs.length} | ${janelas} ms | ${pct(conta('exato'), nomes.length)} | ${pct(conta('primeiro_ok'), nomes.length)} | ${pct(conta('decapitado'), nomes.length)} | ${pct(conta('api_aceita'), nomes.length)} | ${cortadas.length} de ${rapidas.length} | ${media(rapidas.map((f) => f.corte_inicio_ms)) ?? '-'} ms | ${atrasadas} | ${tsil.length ? `${media(tsil)} ms` : '-'} | ${eco} ms | ${interrupcoes} |`);
+  }
+  out.push('');
+  return out;
+}
+
 export function montarRelatorio(resultados, { titulo = 'Visitante sintético', quando = new Date(), modelo = '', vozIa = '' } = {}) {
   const passaram = resultados.filter((r) => r.passou).length;
   const total = resultados.reduce((s, r) => s + custoTotal(r), 0);
@@ -27,6 +60,7 @@ export function montarRelatorio(resultados, { titulo = 'Visitante sintético', q
     out.push(`| ${i + 1} | ${celula(r.cenario.nome)} | ${r.passou ? 'PASSOU' : '**FALHOU**'} | ${celula(r.motivo_fim ?? r.fim_por)} | ${r.duracao_s} s | ${celula(nomes)} | ${usd(custoTotal(r))} |`);
   });
   out.push('');
+  out.push(...tabelaCaminho(resultados));
 
   resultados.forEach((r, i) => {
     out.push(`## ${i + 1}. ${r.cenario.nome} — ${r.passou ? 'PASSOU' : 'FALHOU'}`, '');
@@ -38,13 +72,23 @@ export function montarRelatorio(resultados, { titulo = 'Visitante sintético', q
     if (r.relatorio?.resumo) out.push(`- Resumo da IA: ${celula(mascararTexto(r.relatorio.resumo))} (classificação: ${r.relatorio.classificacao ?? '-'})`);
     out.push(`- Custo: Nova ${usd(r.custo.nova_usd)} (tokens: fala ${r.uso.falaEntrada}/${r.uso.falaSaida}, texto ${r.uso.textoEntrada}/${r.uso.textoSaida}); Polly ${usd(r.custo.polly_usd)} (${r.custo.polly_caracteres} caracteres)`);
     if (r.erro) out.push(`- **Erro:** ${celula(r.erro)}`);
+    if (r.caminho) {
+      const c = r.caminho;
+      out.push(`- Caminho do facial: meio-duplex ${c.meio_duplex_ms} ms; reação ${c.reacao_ms.join('–')} ms quando "${c.reacao_quando}"; descida ${c.atraso_descida_ms} ± ${c.jitter_ms} ms; subida ${c.atraso_subida_ms} ms; eco ${c.eco_db == null ? 'nenhum' : `${c.eco_db} dB`} (cauda ${c.eco_cauda_ms} ms)`);
+      out.push(`- Tsil (silêncio no fim do áudio da IA): p50 ${r.tsil_ms?.p50 ?? '-'} ms, máx ${r.tsil_ms?.max ?? '-'} ms (${r.tsil_ms?.n ?? 0} rajadas); interrupções da IA (limpar): ${r.interrupcoes_ia ?? 0}`);
+      if (r.eco) out.push(`- Meio-duplex (estatisticasEco): caudas ${r.eco.caudas}, cortes ${r.eco.cortes}, cortado ${r.eco.cortado_ms} ms (máx ${r.eco.max_corte_ms} ms), energia na cauda ${r.eco.energia_cauda_ms} ms, janela ${r.eco.cauda_ms} ms`);
+      if (r.eco_no_motor) out.push(`- Eco do facial no motor: passou ${r.eco_no_motor.passou_ms} ms (máx RMS ${r.eco_no_motor.max_rms ?? '-'}), zerado ${r.eco_no_motor.zerado_ms} ms`);
+      if (r.eco_na_transcricao?.length) out.push(`- **Eco na transcrição** (o visitante "disse" a fala da IA): ${r.eco_na_transcricao.map((x) => `${x.t_s} s "${celula(mascararTexto(x.ouvido))}"`).join('; ')}`);
+      if (r.reacoes_atrasadas) out.push(`- **${r.reacoes_atrasadas} reação(ões) rápida(s) atrasada(s) pelo executor** (efetiva mais de 60 ms acima do alvo: o corte medido sai menor que o real)`);
+      if (r.temporizador) out.push(`- Temporizador do microfone: p95 do atraso ${r.temporizador.p95_atraso_ms ?? '-'} ms${r.temporizador.suspeito ? ' — **SUSPEITO** (cadência distorcida: rode com menos --paralelo)' : ''}`);
+    }
     out.push('');
 
     out.push('### Expectativas', '');
     if (!r.expectativas.length) out.push('(nenhuma)');
     for (const e of r.expectativas) {
       const marca = e.ok ? 'ok' : e.opcional ? 'falhou (opcional)' : '**FALHOU**';
-      out.push(`- [${marca}] ${celula(mascararTexto(e.descricao))}${e.detalhe ? ` — ${celula(e.detalhe)}` : ''}`);
+      out.push(`- [${marca}] ${celula(mascararTexto(e.descricao))}${e.detalhe ? ` — ${celula(mascararTexto(e.detalhe))}` : ''}`);
     }
     out.push('');
 
@@ -73,7 +117,10 @@ export function montarRelatorio(resultados, { titulo = 'Visitante sintético', q
       if (f.silencio_ms != null) out.push(`- ${f.t_s} s — (silêncio de ${f.silencio_ms} ms)`);
       else {
         const extra = [f.voz, f.taxa, f.reacao ? `reação a /${f.reacao}/` : null, f.sem_resposta_da_ia ? 'IA não tinha terminado/respondido' : null].filter(Boolean).join(', ');
-        out.push(`- ${f.t_s} s — ${celula(mascararTexto(f.texto))} _(${celula(extra)})_`);
+        const facial = f.ouvido !== undefined
+          ? ` → ouvido: "${celula(mascararTexto(f.ouvido))}" · corte ${f.corte_inicio_ms ?? '-'} ms (total ${f.cortado_ms ?? '-'} ms) · reação ${f.reacao_efetiva_ms ?? '-'} ms${f.rapida ? ` (rápida, alvo ${f.reacao_alvo_ms ?? '-'} ms${f.reacao_atrasada ? ', **ATRASADA**' : ''})` : ''}${f.sintese_espera_ms ? ` · esperou ${f.sintese_espera_ms} ms pelo Polly` : ''}`
+          : '';
+        out.push(`- ${f.t_s} s — ${celula(mascararTexto(f.texto))}${facial} _(${celula(extra)})_`);
       }
     }
     out.push('');

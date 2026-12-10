@@ -26,6 +26,7 @@ import { empresaFalada } from './logica-api/empresa-falada.js';
 import { textoAvisoIa } from './logica-api/aviso-ia.js';
 import { tokensDeNomes } from './logica-api/nomes-conhecidos.js';
 import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
+import { unicoPeloNomeFalado } from './logica-api/nome-tolerante.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 export const SUFIXO_ESPERADO = '(esperado hoje)';
@@ -212,10 +213,15 @@ export function criarApiFalsa({
     ...(cadastro.entregas ?? []).filter((e) => mesmaUnidade(u, e.unidade)).map((e) => ({ tipo: 'entrega', nome: e.estabelecimento, documento: null })),
   ];
 
-  /** convitesQueBatem (interfone-ia.service.ts): o nome, ou o documento que identifica + o primeiro nome. */
+  /**
+   * convitesQueBatem (interfone-ia.service.ts): o nome, ou o documento que identifica + o primeiro nome;
+   * nenhum assim, a busca tolerante só no nome com um único convidado (análise de 10/12).
+   */
   function convitesQueBatem(lista, nome, documento, documentoTipo) {
     const doc = documentoQueIdentifica(documento, documentoTipo);
-    return lista.filter((e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))));
+    const convites = lista.filter((e) => e.tipo === 'convite');
+    const estritos = convites.filter((e) => nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome)));
+    return estritos.length ? estritos : unicoPeloNomeFalado(convites, nome, 'convite').itens;
   }
   /** temConviteHoje (R-enum): o sufixo só com o DOCUMENTO do convite de hoje + o primeiro nome. */
   function conviteBatePeloDocumento(lista, nome, documento, documentoTipo) {
@@ -305,7 +311,8 @@ export function criarApiFalsa({
       // chamadas: o cenário de uma chamada só não chega neles).
       if (estado.consultas_pelo_nome >= LIMITES_NOME_MORADOR.chamada) return neutra;
       estado.consultas_pelo_nome += 1;
-      const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades());
+      // Análise de 10/12: ninguém pela regra estrita → a busca tolerante, como a API.
+      const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades(), undefined, { tolerante: true });
       if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) {
         // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
         return estado.consultas_pelo_nome < LIMITES_NOME_MORADOR.chamada ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO } : neutra;

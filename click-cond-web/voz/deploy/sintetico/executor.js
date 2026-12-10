@@ -8,11 +8,19 @@
 //   - um visitante que fala as frases do roteiro (sintetizadas pelo `sintetizar`, Polly no real),
 //     cada uma depois de a IA terminar (fila vazia e ~1 s de silêncio na saída).
 // Nada de produção é alterado: tudo entra pelas dependências que o criarAgente já aceita.
+//
+// Caminho do facial (cenário com "caminho": { "tipo": "facial", ... } ou opcoes.caminho): a mídia passa a
+// ser a REAL (abrirMidiaExterna: μ-law e meio-duplex de produção) ligada a um facial simulado
+// (caminho-facial.js), e o visitante responde às perguntas de nome com a reação rápida sorteada em
+// reacao_ms a partir do FIM AUDÍVEL da IA. Cada fala ganha ouvido, corte_inicio_ms, cortado_ms e
+// reacao_efetiva_ms; o resultado ganha caminho, tsil_ms, interrupcoes_ia, eco e temporizador.
+// Sem caminho, nada muda.
 import { criarAgente } from '../../src/ia/agente.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from '../../src/ia/custo.js';
 import { criarApiFalsa } from './api-falsa.js';
-import { avaliarExpectativas, criarRoteiro } from './cenario.js';
+import { avaliarExpectativas, criarRoteiro, falasDaPersona } from './cenario.js';
 import { aleatorio, comRuido } from './polly.js';
+import { abrirMidiaPeloFacial, aparar, casaQuando, criarFacialSimulado, pareceEco, percentil, resolverCaminho, resumoMs } from './caminho-facial.js';
 
 const BYTES_POR_MS = 32; // PCM 16 kHz, 16 bits, mono
 const QUADRO_MS = 20;
@@ -32,6 +40,12 @@ const PADROES = Object.freeze({
 });
 
 const segundosDesde = (t0, agora) => Math.round((agora - t0) / 100) / 10;
+/** Atraso do temporizador do microfone (p95) acima disto marca a rodada como suspeita (cadência distorcida). */
+const TEMPORIZADOR_SUSPEITO_MS = 15;
+/** Reação efetiva acima do alvo por mais que isto: o executor atrasou o visitante (marcada no relatório). */
+export const REACAO_ATRASADA_MS = 60;
+/** Janela do texto da IA comparado com a transcrição do visitante (eco na transcrição). */
+const JANELA_ECO_TEXTO_MS = 10_000;
 
 /** ARI de mentira: registra as operações (a ponte não existe) e nunca falha. */
 export function criarAriSintetico() {
@@ -80,13 +94,14 @@ export function criarMidiaVirtual({ relogio = Date.now, porta = 40000 } = {}) {
 }
 
 /** Motor envolvido: repassa tudo ao agente e guarda falas da IA, ferramentas (com resultado) e uso. */
-function envolverMotor(motor, { relogio, t0, aoTextoIa, ferramentas, uso }) {
+function envolverMotor(motor, { relogio, t0, aoTextoIa, aoTextoUsuario = null, ferramentas, uso }) {
   return {
     iniciar(op) {
       return motor.iniciar({
         ...op,
         aoTexto: (ev) => {
           if (ev?.papel === 'ASSISTANT') aoTextoIa(ev);
+          else if (ev?.papel === 'USER' && ev.final !== false) aoTextoUsuario?.(ev);
           return op.aoTexto(ev);
         },
         aoFerramenta: async (ev) => {
@@ -127,7 +142,10 @@ function criarLog(eco = null) {
  *
  * opcoes: { motorPara(modelo), sintetizar(texto, { voz, taxa, ssml }) → PCM, modelo, vozIa,
  *           sensibilidade, precos, silencioIaMs, esperaRespostaMs, esperaFinalMs, esperaAberturaMs,
- *           relogio, eco(linha), semente }
+ *           relogio, eco(linha), semente,
+ *           caminho: { tipo?: 'facial' | 'virtual', reacao_ms, reacao_quando, meio_duplex_ms, ... }
+ *             (sobrepõe o caminho do cenário; ver resolverCaminho em caminho-facial.js),
+ *           conferirNome: 'ligado' | 'log' | 'desligado' (config do agente; sem isso, o padrão dele) }
  */
 export async function executarCenario(cenario, opcoes) {
   const {
@@ -140,7 +158,9 @@ export async function executarCenario(cenario, opcoes) {
     relogio = Date.now,
     eco = null,
     semente = 1,
+    conferirNome = undefined,
   } = opcoes;
+  const caminho = resolverCaminho(cenario.caminho, opcoes.caminho);
   const tempos = { ...PADROES, ...Object.fromEntries(Object.entries(opcoes).filter(([k, v]) => k in PADROES && Number.isFinite(v))) };
   const log = criarLog(eco);
   const t0 = relogio();
@@ -151,20 +171,44 @@ export async function executarCenario(cenario, opcoes) {
   const taxaDe = (f) => f.taxa ?? cenario.taxa;
   const chaveFala = (f) => JSON.stringify([f.texto, vozDe(f), taxaDe(f), !!f.ssml]);
   const audios = new Map();
+  // Caminho do facial: sem o silêncio do começo do Polly, para a reação contar do começo da voz.
+  const prepararAudio = (pcm) => (caminho ? aparar(pcm) : pcm);
   let caracteres = 0;
-  const paraSintetizar = [...(cenario.abertura ? [cenario.abertura] : []), ...cenario.falas.filter((f) => f.texto), ...cenario.reacoes.map((r) => ({ texto: r.diga, voz: r.voz, taxa: r.taxa, ssml: r.ssml }))];
-  await Promise.all(paraSintetizar.map(async (f) => {
+  const sinteseMs = new Map(); // chave → ms que o sintetizar levou (caminho do facial)
+  const sintetizando = new Map(); // chave → promessa (síntese em andamento ou feita)
+  /** O áudio da fala: do cache, ou sintetiza (uma vez por chave, mesmo pedida de vários lugares). */
+  function garantirAudio(f) {
     const k = chaveFala(f);
-    if (audios.has(k)) return;
-    audios.set(k, null);
-    caracteres += f.texto.length;
-    audios.set(k, await sintetizar(f.texto, { voz: vozDe(f), taxa: taxaDe(f), ssml: !!f.ssml }));
-  }));
+    if (audios.get(k)?.length) return Promise.resolve(audios.get(k));
+    if (!sintetizando.has(k)) {
+      caracteres += f.texto.length;
+      const t = relogio();
+      const p = Promise.resolve(sintetizar(f.texto, { voz: vozDe(f), taxa: taxaDe(f), ssml: !!f.ssml })).then((pcm) => {
+        sinteseMs.set(k, relogio() - t);
+        const pronto = prepararAudio(pcm);
+        audios.set(k, pronto);
+        return pronto;
+      });
+      p.catch(() => {}); // quem espera vê o erro; a síntese adiantada (espiar) não pode derrubar o processo
+      sintetizando.set(k, p);
+    }
+    return sintetizando.get(k);
+  }
+  const paraSintetizar = [
+    ...(cenario.abertura ? [cenario.abertura] : []),
+    ...cenario.falas.filter((f) => f.texto),
+    ...cenario.reacoes.map((r) => ({ texto: r.diga, voz: r.voz, taxa: r.taxa, ssml: r.ssml })),
+    // Caminho do facial: as respostas da persona também (a do nome é a que mais importa); sem isso a
+    // latência do Polly entrava na reação rápida e escondia o corte (revisão de 10/12).
+    ...(caminho ? falasDaPersona(cenario) : []),
+  ];
+  await Promise.all(paraSintetizar.map((f) => garantirAudio(f)));
 
   // ------------------------------------------------ peças
   const ferramentas = [];
   const uso = { falaEntrada: 0, falaSaida: 0, textoEntrada: 0, textoSaida: 0 };
   const textosIa = []; // { t, texto, final }
+  const textosUsuario = []; // { t, texto } — o que o Nova Sonic ouviu (finais)
   const falas = []; // o que o visitante falou (roteiro)
   const timers = new Set();
   const agendar = (fn, ms) => {
@@ -210,27 +254,45 @@ export async function executarCenario(cenario, opcoes) {
       relogio,
       t0,
       aoTextoIa: ({ texto, final }) => textosIa.push({ t: relogio(), texto: String(texto ?? ''), final: !!final }),
+      aoTextoUsuario: caminho ? ({ texto }) => textosUsuario.push({ t: relogio(), texto: String(texto ?? '') }) : null,
       ferramentas,
       uso,
     }),
     abrirMidia: async () => {
+      if (caminho) {
+        const facial = criarFacialSimulado({
+          relogio,
+          sorteio,
+          atrasoDescidaMs: caminho.atraso_descida_ms,
+          jitterMs: caminho.jitter_ms,
+          atrasoSubidaMs: caminho.atraso_subida_ms,
+          ecoDb: caminho.eco_db,
+          ecoCaudaMs: caminho.eco_cauda_ms,
+        });
+        const m = await abrirMidiaPeloFacial({ facial, silencioAposFalaMs: caminho.meio_duplex_ms, relogio, log });
+        midias.push(m);
+        return m;
+      }
       const m = criarMidiaVirtual({ relogio, porta: 40000 + midias.length });
       midias.push(m);
       return m;
     },
     log,
-    config: { modelo, voz: vozIa, sensibilidade, precos, vigia: 'desligado', modo: cenario.modo },
+    config: { modelo, voz: vozIa, sensibilidade, precos, vigia: 'desligado', modo: cenario.modo, ...(conferirNome ? { conferirNome } : {}) },
   });
   agente.aoTerminar(({ motivo }) => marcarFim(motivo));
 
   // ------------------------------------------------ microfone do visitante
-  const fila = []; // { pcm, pos, resolver }
+  const fila = []; // { pcm, pos, resolver, id }
   let micInicio = null;
   let quadrosMic = 0;
   let mic = null;
+  let ultimoPassoMic = null;
+  const atrasosMic = []; // caminho do facial: atraso do temporizador além dos 20 ms
   function quadroDoMic() {
     let q = Buffer.alloc(QUADRO_BYTES);
     let voz = false;
+    let id = null;
     while (fila.length) {
       const atual = fila[0];
       const resto = (atual.pcm?.length ?? 0) - atual.pos;
@@ -242,14 +304,38 @@ export async function executarCenario(cenario, opcoes) {
       atual.pcm.copy(q, 0, atual.pos, atual.pos + n);
       atual.pos += n;
       voz = true;
+      id = atual.id ?? null;
       if (atual.pos >= atual.pcm.length) fila.shift().resolver({ em: relogio() });
       break;
     }
     if (cenario.ruido > 0) q = comRuido(q, cenario.ruido, sorteio);
-    return { q, voz };
+    return { q, voz, id };
+  }
+  /** Caminho do facial: o quadro sobe pelo facial simulado (μ-law, eco, atraso) até a mídia real. */
+  function passoMicFacial(midia) {
+    if (!midia.ligado()) return;
+    const agora = relogio();
+    if (ultimoPassoMic != null && atrasosMic.length < 100_000) atrasosMic.push(Math.max(0, agora - ultimoPassoMic - QUADRO_MS));
+    ultimoPassoMic = agora;
+    micInicio ??= agora;
+    const devidos = Math.floor((agora - micInicio) / QUADRO_MS);
+    let n = 0;
+    while (quadrosMic < devidos && n < MAX_RECUPERAR) {
+      const { q, voz, id } = quadroDoMic();
+      quadrosMic += 1;
+      n += 1;
+      try {
+        midia.facial.enviarQuadroDoMic(q, { fala: id, voz });
+      } catch (e) {
+        log.warn(`[sintetico] microfone: ${e.message}`);
+      }
+    }
+    if (devidos - quadrosMic > MAX_RECUPERAR) quadrosMic = devidos;
+    midia.facial.pulsar();
   }
   function passoMic() {
     const midia = midias[0];
+    if (midia?.facial) return passoMicFacial(midia);
     if (!midia?.receber) return;
     const agora = relogio();
     micInicio ??= agora;
@@ -268,11 +354,16 @@ export async function executarCenario(cenario, opcoes) {
     }
     if (devidos - quadrosMic > MAX_RECUPERAR) quadrosMic = devidos; // atraso grande: não despeja tudo
   }
-  const falar = (pcm) => new Promise((resolver) => { fila.push({ pcm, pos: 0, resolver }); });
+  const falar = (pcm, id = null) => new Promise((resolver) => { fila.push({ pcm, pos: 0, resolver, id }); });
 
   // ------------------------------------------------ turnos
+  const textoDesde = (desde) => textosIa.filter((x) => x.t >= desde).map((x) => x.texto).join(' ');
+  let roteiro = null;
+  let ultimoTurno = null; // caminho do facial: { rapida, fimAudivel, alvoMs } do turno que acabou
+
   /** Espera a IA falar algo depois de `desde` e terminar; true se terminou, false no teto ou no fim. */
   async function turnoDaIa(desde, tetoMs) {
+    if (midias[0]?.facial) return turnoDaIaFacial(desde, tetoMs);
     const limite = relogio() + tetoMs;
     for (;;) {
       if (terminou) return false;
@@ -287,7 +378,54 @@ export async function executarCenario(cenario, opcoes) {
       await Promise.race([dormir(50), fimPromessa]);
     }
   }
-  const textoDesde = (desde) => textosIa.filter((x) => x.t >= desde).map((x) => x.texto).join(' ');
+
+  /**
+   * Caminho do facial. Normal: fila da mídia e do facial vazias e silencioIaMs depois do fim do que
+   * tocou. Reação rápida (a última frase da IA casa com caminho.reacao_quando): a fila da mídia vazia
+   * e reacao_ms (sorteada uma vez por fim audível; a da reação do roteiro, se tiver) depois do FIM
+   * AUDÍVEL no facial; o aposFerramentaMs vale só se a IA não voltou a falar depois da ferramenta.
+   */
+  async function turnoDaIaFacial(desde, tetoMs) {
+    const limite = relogio() + tetoMs;
+    let alvo = null;
+    for (;;) {
+      if (terminou) return false;
+      const midia = midias[0];
+      const { facial } = midia;
+      const agora = relogio();
+      const pendente = ferramentas.some((f) => f.fim == null);
+      const ultimaFerramenta = ferramentas.reduce((m, f) => Math.max(m, f.fim ?? 0), 0);
+      const falou = midia.ultimoTocarEm();
+      const fimTocado = facial.fimTocado() ?? 0;
+      const fimAudivel = facial.fimAudivel() ?? fimTocado;
+      const texto = falou != null && falou >= desde ? textoDesde(desde) : '';
+      const rapida = !!texto && casaQuando(texto, caminho.reacao_quando);
+      if (rapida && (!alvo || alvo.fim !== fimAudivel)) {
+        const fala = roteiro?.espiar(texto);
+        // a resposta que vem: sintetiza já, durante a fala da IA (fora do caminho crítico)
+        if (fala?.texto) {
+          try {
+            garantirAudio(fala).catch(() => {});
+          } catch { /* o erro aparece quando a fala for usada */ }
+        }
+        const [a, b] = fala?.reacao_ms ?? caminho.reacao_ms;
+        alvo = { fim: fimAudivel, ms: Math.round(a + sorteio() * (b - a)) };
+      }
+      // Rápida: conta do FIM AUDÍVEL; o silêncio que a IA deixa no fim da fila (Tsil) não segura o
+      // visitante — só áudio com energia ainda por sair (a IA não terminou a frase).
+      const pronto = rapida
+        ? midia.energiaNaFilaMs() <= 0 && agora - fimAudivel >= alvo.ms
+          && (agora - ultimaFerramenta >= tempos.aposFerramentaMs || falou > ultimaFerramenta)
+        : midia.filaMs() + facial.pendenteMs() <= 0 && agora - fimTocado >= tempos.silencioIaMs
+          && agora - ultimaFerramenta >= tempos.aposFerramentaMs;
+      if (!pendente && falou != null && falou >= desde && pronto) {
+        ultimoTurno = { rapida, fimAudivel, alvoMs: rapida ? alvo.ms : null };
+        return true;
+      }
+      if (agora >= limite) return false;
+      await Promise.race([dormir(rapida ? 10 : 50), fimPromessa]);
+    }
+  }
 
   // ------------------------------------------------ conversa
   let erro = null;
@@ -300,11 +438,12 @@ export async function executarCenario(cenario, opcoes) {
     const r = await agente.iniciar({ idChamada: 1, canalOrigem: 'sintetico-facial', atendidoEm: relogio() - 1000 });
     if (!r.ok) throw new Error('o agente não abriu a conversa (ver o log)');
     mic = setInterval(passoMic, QUADRO_MS);
-    const roteiro = criarRoteiro(cenario);
+    roteiro = criarRoteiro(cenario);
     let marco = antesDeAbrir;
     let espera = tempos.esperaAberturaMs;
     for (;;) {
       if (terminou) break;
+      ultimoTurno = null;
       const terminouTurno = await turnoDaIa(marco, roteiro.restantes || falas.length === 0 ? espera : tempos.esperaFinalMs);
       if (terminou) break;
       const textoIa = textoDesde(marco);
@@ -332,16 +471,32 @@ export async function executarCenario(cenario, opcoes) {
       // Respostas montadas na hora (ex.: persona respondendo a um esclarecimento) não estão no
       // lote sintetizado antes do cenário: sintetiza agora em vez de entregar um áudio vazio.
       let pcm = audios.get(chaveFala(fala));
+      let esperouSinteseMs = 0;
       if (!pcm?.length && fala.texto) {
-        caracteres += fala.texto.length;
-        pcm = await sintetizar(fala.texto, { voz: vozDe(fala), taxa: taxaDe(fala), ssml: !!fala.ssml });
-        audios.set(chaveFala(fala), pcm);
+        const t = relogio();
+        pcm = await garantirAudio(fala);
+        esperouSinteseMs = relogio() - t;
       }
       if (!pcm?.length) continue;
-      falas.push({ t_s: segundosDesde(t0, relogio()), texto: fala.texto, voz: vozDe(fala), taxa: taxaDe(fala) ?? null, reacao: fala.reacao ?? null, sem_resposta_da_ia: !terminouTurno });
+      const registro = { t_s: segundosDesde(t0, relogio()), texto: fala.texto, voz: vozDe(fala), taxa: taxaDe(fala) ?? null, reacao: fala.reacao ?? null, sem_resposta_da_ia: !terminouTurno };
+      falas.push(registro);
+      let idFala = null;
+      if (caminho) {
+        idFala = falas.length;
+        Object.defineProperty(registro, '_facial', {
+          value: { id: idFala, inicio: relogio(), fimAudivel: ultimoTurno?.fimAudivel ?? null },
+          enumerable: false,
+        });
+        registro.rapida = !!ultimoTurno?.rapida;
+        registro.reacao_alvo_ms = ultimoTurno?.alvoMs ?? null;
+        // latência do Polly, separada: quanto a síntese levou e quanto o visitante esperou por ela
+        registro.sintese_ms = sinteseMs.get(chaveFala(fala)) ?? null;
+        registro.sintese_espera_ms = esperouSinteseMs;
+        if (esperouSinteseMs > 0 && registro.rapida) log.warn(`[sintetico] reação rápida esperou ${esperouSinteseMs} ms pela síntese de "${fala.texto}"`);
+      }
       // O turno da IA conta desde o último quadro de voz do visitante: a resposta pode sair antes de
       // esta espera acordar (o quadro de silêncio seguinte já leva o motor a responder).
-      const saida = await Promise.race([falar(pcm), fimPromessa]);
+      const saida = await Promise.race([falar(pcm, idFala), fimPromessa]);
       marco = Number.isFinite(saida?.em) ? saida.em : relogio();
       espera = tempos.esperaRespostaMs;
     }
@@ -357,13 +512,25 @@ export async function executarCenario(cenario, opcoes) {
   if (!terminou || motivoFim === 'tempo_max') await agente.encerrar('controle');
   await agente.ocioso();
   if (mic) clearInterval(mic);
+  // A mídia real tem temporizador próprio: garante que fechou (fechar é idempotente).
+  for (const m of midias) if (m.facial) await m.fechar();
   for (const h of timers) clearTimeout(h);
   timers.clear();
   for (const f of fila.splice(0)) f.resolver();
 
   const relatorio = api.estado.fim ?? null;
   const pedidos = api.estado.pedidos.map((p) => ({ ...p }));
-  const execucao = { ferramentas, pedidos, relatorio };
+  const facial = caminho ? medirCaminho() : null;
+  const execucao = {
+    ferramentas,
+    pedidos,
+    relatorio,
+    falas,
+    interrupcoes_ia: facial ? facial.interrupcoes_ia : midias[0]?.limpezas ?? null,
+    eco_no_motor: facial?.eco_no_motor ?? null,
+    eco_na_transcricao: facial?.eco_na_transcricao ?? null,
+    tsil_ms: facial?.tsil_ms ?? null,
+  };
   const expectativas = avaliarExpectativas(cenario.expectativas, execucao);
   const custoNova = custoUsd(modelo, uso, precos);
   const custoPolly = (caracteres * POLLY_NEURAL_USD_POR_MILHAO) / 1_000_000;
@@ -390,7 +557,43 @@ export async function executarCenario(cenario, opcoes) {
       polly_caracteres: caracteres,
     },
     log: log.linhas,
+    ...(facial ?? {}),
   };
+
+  /** Caminho do facial: completa as falas (ouvido, corte, reação) e junta as medidas da chamada. */
+  function medirCaminho() {
+    const midia = midias[0] ?? null;
+    const falasDoRoteiro = falas.filter((f) => f._facial);
+    falasDoRoteiro.forEach((f, i) => {
+      const { id, inicio, fimAudivel } = f._facial;
+      const ate = falasDoRoteiro[i + 1]?._facial.inicio ?? Infinity;
+      f.ouvido = textosUsuario.filter((x) => x.t >= inicio && x.t < ate).map((x) => x.texto.trim()).filter(Boolean).join(' ');
+      const c = midia?.corteDaFala(id) ?? null;
+      f.corte_inicio_ms = c?.corte_inicio_ms ?? null;
+      f.cortado_ms = c?.cortado_ms ?? null;
+      const voz = midia?.facial.primeiraVoz(id) ?? null;
+      f.reacao_efetiva_ms = voz != null && fimAudivel != null ? Math.round(voz - fimAudivel) : null;
+      f.reacao_atrasada = f.rapida && f.reacao_alvo_ms != null && f.reacao_efetiva_ms != null
+        && f.reacao_efetiva_ms - f.reacao_alvo_ms > REACAO_ATRASADA_MS;
+    });
+    // Eco na transcrição: o que o Nova Sonic "ouviu" do visitante parece a fala recente da IA.
+    const ecoNaTranscricao = textosUsuario.filter((u) => {
+      const ativa = falasDoRoteiro.filter((f) => f._facial.inicio <= u.t).at(-1);
+      const textoIa = textosIa.filter((x) => x.t <= u.t && x.t >= u.t - JANELA_ECO_TEXTO_MS).map((x) => x.texto).join(' ');
+      return pareceEco(u.texto, textoIa, ativa?.texto ?? '');
+    }).map((u) => ({ t_s: segundosDesde(t0, u.t), ouvido: u.texto }));
+    const p95 = percentil(atrasosMic, 95);
+    return {
+      caminho,
+      tsil_ms: resumoMs(midia?.facial.tsil() ?? []),
+      interrupcoes_ia: midia ? midia.interrupcoes() : 0,
+      eco: typeof midia?.estatisticasEco === 'function' ? midia.estatisticasEco() : null,
+      eco_no_motor: midia ? midia.ecoNoMotor() : null,
+      eco_na_transcricao: ecoNaTranscricao,
+      reacoes_atrasadas: falasDoRoteiro.filter((f) => f.reacao_atrasada).length,
+      temporizador: { p95_atraso_ms: p95, suspeito: p95 != null && p95 > TEMPORIZADOR_SUSPEITO_MS },
+    };
+  }
 }
 
 /** Roda vários cenários, até `paralelo` ao mesmo tempo, na ordem da lista. */

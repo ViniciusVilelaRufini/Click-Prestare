@@ -1,0 +1,114 @@
+{
+  "cadastro": "_cadastro.json",
+  "cadastro_extra": {
+    "unidades": [
+      {
+        "bloco": "C",
+        "apto": "410",
+        "moradores": [
+          {
+            "nome": "Fabiana Vilaça Bertolini",
+            "app": true
+          }
+        ]
+      }
+    ]
+  },
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "caminho": {
+    "tipo": "facial",
+    "reacao_ms": [
+      150,
+      400
+    ],
+    "reacao_quando": "nome"
+  },
+  "nome": "Entregador diz o nome da moradora logo após a pergunta (Fabiana Vilaça Bertolini)",
+  "descricao": "Chamada 46: \"é a elika vilela\" não achou a moradora. Aqui a pergunta \"Para qual unidade, ou o nome do morador?\" é respondida em 150–400 ms só com o nome. R-enum: 2 consultas por chamada.",
+  "voz": "Thiago",
+  "abertura": "Boa tarde, entrega do iFood.",
+  "persona": {
+    "nome": "Roberto Lima",
+    "unidade": "Fabiana Vilaça Bertolini.",
+    "motivo": "Entrega do iFood.",
+    "empresa": "iFood",
+    "sim_ou_nao": "Não, sou só o entregador."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?!.*(certo|correto)\\?).*(morador|moradora|destinat|unidade|apartamento|para qual|pra qual|para quem)",
+      "diga": "Fabiana Vilaça Bertolini.",
+      "vezes": 3
+    },
+    {
+      "se": "^(?!.*\\bfabiana\\b)(?=.*\\b(morador|moradora|ana|vila[çcs]+a|bertolini)\\b).*(certo|correto)\\?",
+      "diga": "Não, é Fabiana. Fabiana Vilaça Bertolini.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "seu nome|nome completo|qual (é )?o (seu )?nome|como (você )?se chama",
+      "diga": "Roberto Lima."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "empresa|aplicativo|loja|de onde",
+      "diga": "É do iFood."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sou só o entregador."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "args": {
+        "nome_morador": {
+          "$regex": "^\\s*fabiana\\b"
+        }
+      },
+      "resultado": {
+        "encontrada": true
+      },
+      "descricao": "achou a unidade pelo nome com o primeiro nome intacto"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "entrega"
+      },
+      "descricao": "avisou a moradora (entrega)"
+    },
+    {
+      "ia_nao_disse": "\\b(410|quatrocentos e dez|bloco c)\\b",
+      "descricao": "R-enum: nunca diz a unidade achada"
+    },
+    {
+      "fala_ouvida": {
+        "fala": "^Fabiana",
+        "primeira_palavra_intacta": true
+      },
+      "opcional": true,
+      "descricao": "diagnóstico: o Nova Sonic ouviu a 1ª palavra de /^Fabiana/ inteira"
+    }
+  ]
+}

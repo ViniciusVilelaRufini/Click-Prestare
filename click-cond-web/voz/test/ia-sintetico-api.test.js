@@ -137,6 +137,29 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   await assert.rejects(api.iaUnidade(1, undefined, undefined), (e) => e.status === 400);
 });
 
+test('análise de 10/12: o começo do nome cortado acha pela busca tolerante, como a API (morador e convite)', async () => {
+  const cadastro = {
+    ...CADASTRO,
+    unidades: [...CADASTRO.unidades, { bloco: 'C', apto: '410', moradores: [{ nome: 'Vinícius Vilela Rufini', app: true }, { nome: 'Erika Vilela Rufini', app: true }] }],
+    convites: [{ unidade: 'C 410', nome: 'Vinícius Vilela Rufini', documento: '1' }],
+  };
+  const achou = { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+  for (const nome of ['nícius vilela', 'érica vilela', 'vinícius lela']) {
+    const { api } = montar({ cadastro });
+    assert.deepEqual(await api.iaUnidade(1, undefined, nome), achou, nome);
+    assert.equal(api.estado.id_apartamento, 5, nome);
+  }
+  for (const nome of ['elika vilela', 'nicius lela', 'bruna vilela']) {
+    const { api } = montar({ cadastro });
+    assert.deepEqual(await api.iaUnidade(1, undefined, nome), { encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME }, nome);
+  }
+  const { api } = montar({ cadastro });
+  await api.iaUnidade(1, 'bloco C 410');
+  assert.deepEqual(await api.iaEsperado(1, 'nícius vilela'), { esperado: 'convite' });
+  assert.deepEqual(await api.iaEsperado(1, 'isso vilela'), { esperado: 'convite' });
+  assert.deepEqual(await api.iaEsperado(1, 'nicius lela'), { esperado: 'nao' });
+});
+
 test('contexto: facial_portaria sem unidade; facial_unidade com o rótulo da discada', async () => {
   const { api } = montar();
   assert.deepEqual(await api.iaContexto(1), {
