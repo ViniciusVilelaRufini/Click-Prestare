@@ -1456,6 +1456,17 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Joana Silva', doc_identificacao: CPF, foto_pessoa: null });
   });
 
+  it('N4 (análise de 10/12): o pai com o CPF do Júnior cai no cpf_de_outra_pessoa (agnome estrito); "Jr" é o mesmo agnome', async () => {
+    const JUNIOR = { id: 50, id_condominio: 1, nome: 'José Carlos Pereira Júnior', doc_identificacao: CPF, tipo_pessoa: 'visitante', foto_pessoa: null, bloqueado: 0 };
+    const m = montar({ pessoas: [JUNIOR] });
+    const r = await m.cadastro.cadastrarPelaPortaria(entrada(await chamadaDoPorteiro(m), { nome: 'José Carlos Pereira' }));
+    expect(r).toMatchObject({ ok: false, motivo: 'cpf_de_outra_pessoa' });
+    expect(m.tabelas['visitas']).toHaveLength(0);
+    const m2 = montar({ pessoas: [JUNIOR] });
+    const r2 = await m2.cadastro.cadastrarPelaPortaria(entrada(await chamadaDoPorteiro(m2), { nome: 'José Carlos Pereira Jr' }));
+    expect(r2).toMatchObject({ ok: true, idPessoa: 50 });
+  });
+
   /**
    * Produção 01/12 16:57 (Boa Vista, chamada 185, portaria_facial): o porteiro digitou um nome NOVO com o
    * CPF de "Vinicius Vilela Rufini", que tinha uma visita vigente (criada pela tela Visitantes). O cadastro
@@ -2587,6 +2598,109 @@ describe('visita duplicada e Pessoa sem documento duplicada (produção 02/12)',
       expect(r.ok).toBe(true);
       expect(r.idPessoa).not.toBe(22);
       expect(m.tabelas['pessoas']!.find((p: any) => p.id === r.idPessoa)!.doc_identificacao).toBe('52998224725');
+    });
+
+    describe('análise de 10/12: o nome OUVIDO pela IA acha a Pessoa pela busca tolerante', () => {
+      it('"Érica Vilela" (homófono) reaproveita a Erika; a auditoria leva só a regra', async () => {
+        const m = montar({ pessoas: [erika], visitas: [expirada()] });
+        const { idPedido } = await pedidoDaIa(m, { nome: 'érica vilela', documento: null });
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        expect(m.tabelas['pessoas']!).toHaveLength(1);
+        const nova: any = visita(m, pedidoRow(m, idPedido)!.id_visita);
+        expect(nova).toMatchObject({ id_pessoa: 22, id_apartamento: 100 });
+        expect(m.auditoria.registrar).toHaveBeenCalledWith(
+          expect.objectContaining({ acao: 'CREATE', entidade_id: nova.id, detalhes: expect.objectContaining({ id_pessoa: 22, vinculo: 'nome_tolerante:homofono' }) }),
+        );
+      });
+
+      it('a ligada só pela tolerante não ganha foto nem rosto (o rosto segue preso a nomesBatem)', async () => {
+        const m = montar({ pessoas: [erika], visitas: [expirada()] });
+        const { idPedido } = await pedidoDaIa(m, { nome: 'érica vilela', documento: null });
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        expect(m.tabelas['pessoas']![0]).toMatchObject({ id: 22, nome: 'Erika Vilela', foto_pessoa: null });
+        expect(m.comparador.semelhanca).not.toHaveBeenCalled();
+        // Contraste: com o nome igual (nomesBatem), a mesma Pessoa sem foto ganha a da chamada.
+        const m2 = montar({ pessoas: [erika], visitas: [expirada()] });
+        const outro = await pedidoDaIa(m2, { nome: 'Erika Vilela', documento: null });
+        await m2.pedidos.responder(outro.idPedido, 7, 'autorizar');
+        await m2.esperar();
+        expect(m2.tabelas['pessoas']![0].foto_pessoa).not.toBeNull();
+      });
+
+      it('nome composto, l/r ou falso positivo: Pessoa nova, como antes', async () => {
+        for (const nome of ['Elika Vilela', 'Mica Vilela', 'Erika Clara Vilela']) {
+          const m = montar({ pessoas: [erika], visitas: [expirada()] });
+          const { idPedido } = await pedidoDaIa(m, { nome, documento: null });
+          await m.pedidos.responder(idPedido, 7, 'autorizar');
+          await m.esperar();
+          expect([nome, m.tabelas['pessoas']!.length]).toEqual([nome, 2]);
+        }
+      });
+
+      it('revisão de 10/12: "Marcos Silva Sobrinho" ligado ao tio "Marcos Silva" (sobrenome a mais) não leva rosto de um para o outro', async () => {
+        const tio = { ...erika, nome: 'Marcos Silva' };
+        // Tio sem foto: a foto do sobrinho NÃO vai para a ficha do tio.
+        const m = montar({ pessoas: [tio], visitas: [expirada()] });
+        const { idPedido } = await pedidoDaIa(m, { nome: 'Marcos Silva Sobrinho', documento: null });
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        const nova: any = visita(m, pedidoRow(m, idPedido)!.id_visita);
+        expect(nova).toMatchObject({ id_pessoa: 22 });
+        expect(m.tabelas['pessoas']![0]).toMatchObject({ id: 22, nome: 'Marcos Silva', foto_pessoa: null });
+        expect((m.tabelas['consentimentos_Terceiros'] ?? []).filter((c: any) => c.id_pessoa === 22)).toHaveLength(0);
+        expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+        expect(m.auditoria.registrar).toHaveBeenCalledWith(
+          expect.objectContaining({ acao: 'CREATE', entidade_id: nova.id, detalhes: expect.objectContaining({ vinculo: 'nome_tolerante:sobrenome-a-mais-no-fim' }) }),
+        );
+        // Tio com foto de rosto: a ficha dele não ganha o consentimento do sobrinho e o rosto dele não vai ao facial.
+        const comFoto = { ...tio, foto_pessoa: 'https://arquivos.exemplo/visitantes/tio.jpg' };
+        const m2 = montar({ pessoas: [comFoto], visitas: [expirada()] });
+        const outro = await pedidoDaIa(m2, { nome: 'Marcos Silva Sobrinho', documento: null });
+        await m2.pedidos.responder(outro.idPedido, 7, 'autorizar');
+        await m2.esperar();
+        expect(visita(m2, pedidoRow(m2, outro.idPedido)!.id_visita)).toMatchObject({ id_pessoa: 22 });
+        expect(m2.tabelas['pessoas']![0].foto_pessoa).toBe('https://arquivos.exemplo/visitantes/tio.jpg');
+        expect((m2.tabelas['consentimentos_Terceiros'] ?? []).filter((c: any) => c.id_pessoa === 22)).toHaveLength(0);
+        expect(m2.facialCadastro.syncPessoa).not.toHaveBeenCalled();
+      });
+
+      it('revisão de 10/12: a Pessoa BLOQUEADA nunca é achada pela tolerante — Pessoa nova', async () => {
+        const bloqueada = { ...erika, nome: 'Vinícius Vilela', bloqueado: 1 };
+        const m = montar({ pessoas: [bloqueada], visitas: [expirada()] });
+        const { idPedido } = await pedidoDaIa(m, { nome: 'Nícius Vilela', documento: null });
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        const id = pedidoRow(m, idPedido)!.id_visita;
+        expect(id).toBeTruthy();
+        expect(visita(m, id).id_pessoa).not.toBe(22);
+        expect(m.tabelas['pessoas']!).toHaveLength(2);
+      });
+
+      it('revisão de 10/12: várias só PARECIDAS na unidade vão à auditoria como parecidas, não como homônimas', async () => {
+        const m = montar({ pessoas: [erika, { ...erika, id: 32, nome: 'Erica Vilela' }], visitas: [expirada(), expirada({ id: 93, id_pessoa: 32 })] });
+        const { idPedido } = await pedidoDaIa(m, { nome: 'Herica Vilela', documento: null });
+        await m.pedidos.responder(idPedido, 7, 'autorizar');
+        await m.esperar();
+        const nova: any = visita(m, pedidoRow(m, idPedido)!.id_visita);
+        expect([22, 32]).not.toContain(nova.id_pessoa);
+        const detalhes = (m.auditoria.registrar as jest.Mock).mock.calls.map((c: any[]) => c[0]).find((a: any) => a.acao === 'CREATE' && a.entidade_id === nova.id)?.detalhes;
+        expect(detalhes).toMatchObject({ parecidos_na_unidade: [22, 32], regra: 'nome_tolerante:homofono' });
+        expect(detalhes).not.toHaveProperty('homonimos_na_unidade');
+      });
+
+      it('o nome DIGITADO (morador na chamada) continua exato: "érica vilela" não puxa a Erika', async () => {
+        const m = montar({ pessoas: [erika], visitas: [expirada()] });
+        const idChamada = await chamadaAtendida(m, 'morador');
+        const r: any = await m.cadastro.cadastrarPeloMorador({
+          idChamada, idCondominio: 1, idApartamento: 100, nome: 'érica vilela', cpf: null, consentimentoRosto: false,
+          morador: { uid: 7, nome: 'Joaquim Pereira' }, assistido: { nome: true, cpf: false },
+        });
+        expect(r.ok).toBe(true);
+        expect(r.idPessoa).not.toBe(22);
+        expect(m.tabelas['pessoas']!).toHaveLength(2);
+      });
     });
   });
 });

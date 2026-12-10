@@ -1,4 +1,5 @@
 import { chaveDoNome, nomesBatem } from './nome-falado';
+import { casarNomeFalado, rotuloDaRegra } from './nome-tolerante';
 import { textoSimples } from './unidade-falada';
 
 /**
@@ -41,7 +42,20 @@ export interface MoradorDaUnidade {
   idApartamento: number;
 }
 
-export type ResultadoMoradorFalado = { tipo: 'unica'; idApartamento: number } | { tipo: 'nao' };
+/**
+ * `tolerante` (só quando achou pela busca tolerante, análise de 10/12): a regra usada, para o log e a
+ * auditoria — nunca vai para a IA (a fala e o rótulo são os mesmos dos dois caminhos, R-enum).
+ */
+export type ResultadoMoradorFalado = { tipo: 'unica'; idApartamento: number; tolerante?: string } | { tipo: 'nao' };
+
+export interface OpcoesMoradorFalado {
+  /**
+   * Análise de 10/12 (o começo do nome some no meio-duplex: "nícius vilela", "vinícius lela", "érica"
+   * × "Erika"): quando a regra estrita não acha NINGUÉM no condomínio, tenta a busca tolerante
+   * (nome-tolerante.ts, uso 'morador'). Estrita com mais de um → `nao`, sem afrouxar.
+   */
+  tolerante?: boolean;
+}
 
 const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
 
@@ -64,11 +78,15 @@ function semInicial(dito: string): string {
  * `unidadesAtendidas` (as que o facial chama), quando dadas. Mais de uma unidade possível, ninguém,
  * fora do facial ou nome vazio → `nao` (o mesmo em todos os casos: quem chama não confirma nem nega
  * quem mora onde).
+ *
+ * `opcoes.tolerante` (análise de 10/12): com nome e sobrenome e NINGUÉM batendo na regra estrita, a
+ * busca tolerante (acharPelaTolerancia) — a mesma resposta, sem consulta a mais.
  */
 export function acharUnidadeDoMorador(
   dito: string,
   moradores: readonly MoradorDaUnidade[],
   unidadesAtendidas?: ReadonlySet<number>,
+  opcoes: OpcoesMoradorFalado = {},
 ): ResultadoMoradorFalado {
   dito = semInicial(String(dito ?? ''));
   const chave = chaveDoNome(dito);
@@ -76,10 +94,32 @@ export function acharUnidadeDoMorador(
   if (!chave || !primeiro) return { tipo: 'nao' };
   const completo = chave.includes(' ');
   const batem = moradores.filter((m) => primeiroNome(m.nome) === primeiro && (!completo || nomesBatem(dito, m.nome)));
+  if (!batem.length && completo && opcoes.tolerante) return acharPelaTolerancia(dito, moradores, unidadesAtendidas);
   if (!completo && new Set(batem.map((m) => m.idPessoa)).size !== 1) return { tipo: 'nao' };
   const unidades = new Set(batem.map((m) => m.idApartamento));
   if (unidades.size !== 1) return { tipo: 'nao' };
   const idApartamento = [...unidades][0];
   if (unidadesAtendidas && !unidadesAtendidas.has(idApartamento)) return { tipo: 'nao' };
   return { tipo: 'unica', idApartamento };
+}
+
+/**
+ * Análise de 10/12: a busca tolerante do nome do morador (nome-tolerante.ts, uso 'morador': homófonos,
+ * início ou sobrenome cortado com a trava do dicionário, um afrouxamento por vez, sem l↔r). Só roda
+ * quando a estrita não achou ninguém. O casamento tem de dar UMA pessoa e UMA unidade no condomínio
+ * inteiro (o N1 conta nos dois sentidos: "inícius vilela ruffini" também casa com um "Vinícius Vilela"
+ * de outra unidade, e aí é `nao`), e a unidade tem de estar entre as atendidas pelo facial.
+ */
+function acharPelaTolerancia(
+  dito: string,
+  moradores: readonly MoradorDaUnidade[],
+  unidadesAtendidas?: ReadonlySet<number>,
+): ResultadoMoradorFalado {
+  const casados = moradores.map((m) => ({ m, c: casarNomeFalado(dito, m.nome, 'morador') })).filter((h) => !!h.c);
+  const pessoas = new Set(casados.map((h) => h.m.idPessoa));
+  const unidades = new Set(casados.map((h) => h.m.idApartamento));
+  if (pessoas.size !== 1 || unidades.size !== 1) return { tipo: 'nao' };
+  const idApartamento = [...unidades][0];
+  if (unidadesAtendidas && !unidadesAtendidas.has(idApartamento)) return { tipo: 'nao' };
+  return { tipo: 'unica', idApartamento, tolerante: rotuloDaRegra(casados[0].c?.regras ?? []) };
 }

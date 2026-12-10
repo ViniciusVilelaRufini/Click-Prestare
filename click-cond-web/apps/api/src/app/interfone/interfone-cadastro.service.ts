@@ -22,6 +22,9 @@ import { PASTA_FOTO_REGISTRO, temFotoDeRosto } from '../common/foto-registro.uti
 import { pessoaHomonimaNaUnidade } from '../pessoas/pessoa-homonima';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 
+/** N4 (análise de 10/12): onde há custo de identidade (CPF, foto e rosto), o agnome de um lado só também separa. */
+const AGNOME_ESTRITO = { agnome: 'estrito' } as const;
+
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
 /** Teto da foto do facial copiada para o cadastro (o snapshot tem poucas centenas de KB). */
@@ -459,7 +462,8 @@ export class InterfoneCadastroService {
     if (!documento) return null;
     const comDocumento = await this.prisma.pessoas.findMany({ where: { id_condominio: e.idCondominio, doc_identificacao: documento }, orderBy: { id: 'asc' }, take: 2 });
     if (!comDocumento.length) return null;
-    const batendo = comDocumento.find((p) => !!p.nome && nomesBatem(p.nome, nome));
+    // N4 (análise de 10/12): agnome estrito — "José Carlos Pereira" com o CPF do "…Júnior" cai na confirmação.
+    const batendo = comDocumento.find((p) => !!p.nome && nomesBatem(p.nome, nome, AGNOME_ESTRITO));
     if (batendo) return { pessoa: batendo };
     const dona = comDocumento[0];
     if (e.confirmouMesmaPessoa === true) {
@@ -552,7 +556,8 @@ export class InterfoneCadastroService {
     const comRosto = consentiu && !!fotoAprovada;
     // Pessoa reaproveitada: foto e rosto só com o nome completo batendo (nomesBatem) — a achada só
     // pelo CPF + sobrenomes, com outro primeiro nome, fica sem foto nova e sem rosto.
-    const nomeCompletoBate = !!pessoa && nomesBatem(pessoa.nome, nome);
+    // N4 (análise de 10/12): agnome estrito — o pai não ganha a foto/rosto do Júnior (nem o contrário).
+    const nomeCompletoBate = !!pessoa && nomesBatem(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pedido do dono (30/11): o porteiro viu a pessoa ao vivo, tirou a foto (aprovada) e ela autorizou
     // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
     // a foto de uma Pessoa existente). Só a foto tirada neste formulário (`fotoNova`, revisão I2: nunca
@@ -838,13 +843,21 @@ export class InterfoneCadastroService {
     // Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa nova da portaria virtual nasce SEMPRE
     // sem documento, então nunca mais era achada — cada visita criava outra. Antes de criar: a sem
     // documento desta unidade com o mesmo nome (homonimaDaUnidade). O rosto dela nunca é trocado.
-    const homonima = pessoa ? null : await this.homonimaDaUnidade(p.id_condominio, p.id_apartamento, nome, `pedido ${p.id}`);
+    // Análise de 10/12: aqui o nome foi OUVIDO pela IA ("Érica" × Pessoa "Erika", "Nícius Vilela"):
+    // a busca tolerante do nome falado entra só neste caminho; o digitado (cadastro na chamada, app)
+    // continua exato.
+    const homonima = pessoa ? null : await this.homonimaDaUnidade(p.id_condominio, p.id_apartamento, nome, `pedido ${p.id}`, 'fala');
     if (homonima?.pessoa) pessoa = homonima.pessoa;
     const porHomonimo = !!homonima?.pessoa;
+    // Revisão de 10/12: a Pessoa achada SÓ pela tolerância (nome parecido, não igual) recebe a Visita e
+    // o PIN, mas nunca foto nem rosto nesta chamada — nem pelo nomesBatem: "Marcos Silva Sobrinho"
+    // ligado ao tio "Marcos Silva" bate pelo N1 e levaria o rosto de um para o outro.
+    const porTolerancia = !!homonima?.pessoa && !!homonima.vinculo;
     // Revisão I1: só o primeiro nome batendo vincula a Visita, mas o rosto dela nunca é tocado (nem
     // foto nova, nem sync): quem disse o CPF de outra pessoa não grava o próprio rosto na Pessoa dela.
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
-    const nomeCompletoBate = !!pessoa && nomesBatem(pessoa.nome, nome);
+    // N4 (análise de 10/12): agnome estrito, como no cadastro na chamada.
+    const nomeCompletoBate = !!pessoa && !porTolerancia && nomesBatem(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada; o snapshot
     // guardado só como registro conta como sem foto) — só se ela não tiver nenhuma visita aberta:
     // senão o rosto de quem está no portão passaria a valer nas visitas dela (de qualquer unidade).
@@ -954,7 +967,8 @@ export class InterfoneCadastroService {
         }
         if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
         // Rosto que já estava no aparelho com o início antigo: o sync de sempre (confere o consentimento).
-        else if (ressincronizar && fotoDeRosto) await this.syncRosto(pessoa.id);
+        // Ligada só pela tolerância: o rosto dela não é reenviado (quem está no portão pode ser outro).
+        else if (ressincronizar && fotoDeRosto && !porTolerancia) await this.syncRosto(pessoa.id);
         // Bancada 29/11 (chamada 43, convite): a visita reaproveitada também fica como "entrou".
         const aberta = p.chamada?.porta_aberta_em;
         if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
@@ -1115,20 +1129,28 @@ export class InterfoneCadastroService {
    * Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa sem documento com visita nesta
    * unidade e o mesmo nome normalizado (pessoaHomonimaNaUnidade). Uma → `pessoa`; mais de uma →
    * `varias` (não funde: a Pessoa nova é criada como antes e o aviso vai ao log e à auditoria).
-   * Nunca lança (na falha, null: cria como antes). Sem nome nem documento no log.
+   * Nunca lança (na falha, null: cria como antes). Sem nome nem documento no log. `tolerancia: 'fala'`
+   * só no caminho da IA (análise de 10/12); o nome digitado fica exato.
    */
   private async homonimaDaUnidade(
     idCondominio: number,
     idApartamento: number,
     nome: string,
     rotulo: string,
-  ): Promise<{ pessoa: any } | { pessoa?: undefined; varias: number[] } | null> {
+    tolerancia: 'exata' | 'fala' = 'exata',
+  ): Promise<{ pessoa: any; vinculo?: string } | { pessoa?: undefined; varias: number[]; vinculo?: string } | null> {
     try {
-      const achada = await pessoaHomonimaNaUnidade(this.prisma, idCondominio, idApartamento, nome);
+      const achada = await pessoaHomonimaNaUnidade(this.prisma, idCondominio, idApartamento, nome, { tolerancia });
       if (!achada) return null;
       if ('varias' in achada) {
-        this.logger.warn(`Interfone: ${rotulo} — ${achada.varias.length} Pessoas sem documento com o mesmo nome na unidade (${achada.varias.join(', ')}): Pessoa nova, sem fundir.`);
-        return { varias: achada.varias };
+        // Revisão de 10/12: pela busca tolerante são nomes PARECIDOS, não iguais — o log diz qual.
+        const como = achada.vinculo ? `com nome parecido (${achada.vinculo})` : 'com o mesmo nome';
+        this.logger.warn(`Interfone: ${rotulo} — ${achada.varias.length} Pessoas sem documento ${como} na unidade (${achada.varias.join(', ')}): Pessoa nova, sem fundir.`);
+        return achada.vinculo ? { varias: achada.varias, vinculo: achada.vinculo } : { varias: achada.varias };
+      }
+      if (achada.vinculo) {
+        this.logger.log(`Interfone: ${rotulo} vinculado à Pessoa ${achada.pessoa.id} (sem documento, ${achada.vinculo}, visita na unidade).`);
+        return { pessoa: achada.pessoa, vinculo: achada.vinculo };
       }
       this.logger.log(`Interfone: ${rotulo} vinculado à Pessoa ${achada.pessoa.id} (sem documento, mesmo nome, visita na unidade).`);
       return { pessoa: achada.pessoa };
@@ -1139,8 +1161,11 @@ export class InterfoneCadastroService {
   }
 
   /** O vínculo pelo nome (ou o aviso das homônimas) no `detalhes` da auditoria do cadastro. */
-  private detalhesHomonima(h: { pessoa?: any; varias?: number[] } | null): Record<string, unknown> {
-    if (h?.pessoa) return { vinculo: 'nome_na_unidade' };
+  private detalhesHomonima(h: { pessoa?: any; vinculo?: string; varias?: number[] } | null): Record<string, unknown> {
+    // Análise de 10/12: pela busca tolerante, 'nome_tolerante:<regra>' (a regra, nunca o nome).
+    if (h?.pessoa) return { vinculo: h.vinculo ?? 'nome_na_unidade' };
+    // Revisão de 10/12: várias só PARECIDAS (tolerante) não são homônimas: outro campo, com a regra.
+    if (h?.varias?.length && h.vinculo) return { parecidos_na_unidade: h.varias, regra: h.vinculo };
     if (h?.varias?.length) return { homonimos_na_unidade: h.varias };
     return {};
   }
@@ -1316,7 +1341,7 @@ export class InterfoneCadastroService {
     const p = achadas[0];
     // Revisão I3: com este nome o cadastro usaria o rosto da Pessoa? (a mesma regra: nomesBatem).
     const digitado = nomeProprio(nomeDigitado ?? '');
-    const nomeBate = !!digitado && !!p.nome && nomesBatem(p.nome, digitado);
+    const nomeBate = !!digitado && !!p.nome && nomesBatem(p.nome, digitado, AGNOME_ESTRITO);
     const temRosto = await this.rostoCadastrado(idCondominio, p);
     const base = { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate, temRosto };
     if (!idApartamento) return base;

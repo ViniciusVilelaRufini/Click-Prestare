@@ -704,6 +704,61 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     await m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Fernanda Lopes' });
     await expect(m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
   });
+
+  describe('análise de 10/12: o começo do nome cortado acha pela busca tolerante', () => {
+    /** Vinícius Vilela Rufini e Erika Vilela Rufini na A·201. */
+    function comVilela(m: M) {
+      m.tabelas['users'].push({ id: 20, name: 'Vinícius Vilela Rufini', fcm_token: 'f20', interfone_receber: 1 });
+      m.tabelas['users'].push({ id: 21, name: 'Erika Vilela Rufini', fcm_token: 'f21', interfone_receber: 1 });
+      m.tabelas['apartamentos_Users'].push({ id: 20, id_apto: 200, id_user: 20, vencimento: null });
+      m.tabelas['apartamentos_Users'].push({ id: 21, id_apto: 200, id_user: 21, vencimento: null });
+    }
+
+    it('"nícius vilela" e "érica vilela" → a unidade, com a MESMA fala e o mesmo rótulo do caminho estrito', async () => {
+      const m = montar();
+      comVilela(m);
+      const constante = { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+      for (const nome of ['nícius vilela', 'érica vilela', 'vinícius lela', 'Vinícius Vilela']) {
+        const id = await portaria(m);
+        const r = await m.ctrl.unidade(TOKEN, id, { nome_morador: nome });
+        expect([nome, r]).toEqual([nome, constante]);
+        expect(JSON.stringify(r)).not.toMatch(/201|Bloco A|Apto|Vin[ií]cius|Erika|Vilela/i);
+        expect(chamadaRow(m, id).id_apartamento).toBe(200);
+      }
+    });
+
+    it('sem consulta a mais: lê os moradores uma vez e gasta uma consulta do teto, como a estrita', async () => {
+      const m = montar();
+      comVilela(m);
+      m.ia.limites = { ...m.ia.limites, unidade: 10 };
+      const id = await portaria(m);
+      const antes = m.prisma.apartamentos_Users.findMany.mock.calls.length;
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({
+        encontrada: false,
+        orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO,
+        diga: FALA_PELO_NOME,
+      });
+      const porConsulta = m.prisma.apartamentos_Users.findMany.mock.calls.length - antes;
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'nícius vilela' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+      expect(m.prisma.apartamentos_Users.findMany.mock.calls.length - antes).toBe(2 * porConsulta);
+      // Os tetos não mudaram (chamada 2 / facial 8 / condomínio 30).
+      expect(m.ia.limitesNomeMorador).toEqual({ chamada: 2, facial: 8, condominio: 30 });
+    });
+
+    it('ambíguo, l/r ou falso positivo: a mesma resposta neutra e nada gravado', async () => {
+      const m = montar();
+      comVilela(m);
+      // Outro "Vinícius Vilela" na B·106: "nícius vilela" casa com dois.
+      m.tabelas['users'].push({ id: 22, name: 'Vinícius Vilela', fcm_token: null, interfone_receber: 1 });
+      m.tabelas['apartamentos_Users'].push({ id: 22, id_apto: 101, id_user: 22, vencimento: null });
+      const pedeNome = { encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME };
+      for (const nome of ['nícius vilela', 'elika vilela', 'bruna lima', 'nicius lela']) {
+        const id = await portaria(m);
+        await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: nome })).resolves.toEqual(pedeNome);
+        expect(chamadaRow(m, id).id_apartamento).toBeNull();
+      }
+    });
+  });
 });
 
 describe('portaria virtual — esperados_hoje', () => {
@@ -792,6 +847,32 @@ describe('portaria virtual — esperados_hoje', () => {
     comConviteDoVinicius(m);
     const id = await chamada(m);
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'vinícius vilela ruffini' })).resolves.toEqual({ esperado: 'convite' });
+  });
+
+  it('análise de 10/12: o começo do nome cortado acha o convite pela busca tolerante (só no nome, resultado único)', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    m.ia.limites = { ...m.ia.limites, esperado: 20 };
+    const id = await chamada(m);
+    for (const nome of ['nícius vilela', 'inícius vilela ruffini', 'nisio villela ruffini', 'vinícius ela', 'isso vilela']) {
+      const r = await m.ctrl.esperado(TOKEN, id, { nome });
+      expect([nome, r]).toEqual([nome, { esperado: 'convite' }]);
+      expect(JSON.stringify(r)).not.toMatch(/Vinicius|Rufini|Vilela/);
+    }
+    // Falsos positivos e dois afrouxamentos continuam nao.
+    for (const nome of ['carla souza', 'nicius lela', 'ela']) await expect(m.ctrl.esperado(TOKEN, id, { nome })).resolves.toEqual({ esperado: 'nao' });
+  });
+
+  it('análise de 10/12: dois convidados casando pela tolerante → nao (ambíguo)', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    m.tabelas['pessoas'].push({ id: 4, id_condominio: 1, nome: 'Erika Vilela Rufini', doc_identificacao: null });
+    m.tabelas['visitas'].push({ ...m.tabelas['visitas'].find((v: any) => v.id === 3), id: 4, id_pessoa: 4 });
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'isso vilela' })).resolves.toEqual({ esperado: 'nao' });
+    // O estrito continua achando cada um.
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Erika Vilela' })).resolves.toEqual({ esperado: 'convite' });
   });
 });
 
@@ -1064,6 +1145,19 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     expect(pedidosDa(m, id2)[0].motivo).toBe('Visita');
   });
 
+  it('análise de 10/12: o nome cortado que acha o convite pela tolerante NÃO ganha o "(esperado hoje)" sem o documento', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'nícius vilela' })).resolves.toEqual({ esperado: 'convite' });
+    await m.ctrl.pedido(TOKEN, id, { nome: 'nícius vilela', motivo: 'Visita', tipo: 'visita' });
+    expect(pedidosDa(m, id)[0].motivo).toBe('Visita');
+    // Com o CPF do convite, o selo continua exigindo o mesmo primeiro nome (regra de hoje).
+    const id2 = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id2, { nome: 'nícius vilela', motivo: 'Visita', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' });
+    expect(pedidosDa(m, id2)[0].motivo).toBe('Visita');
+  });
+
   it('documento_tipo cpf sem 11 dígitos ou com dígito errado → documento_invalido, sem pedido nem push', async () => {
     const m = montar();
     const id = await chamada(m);
@@ -1333,7 +1427,7 @@ describe('portaria virtual — fim', () => {
       { papel: 'visitante', texto: 'Entrega para o 106.', t_s: 3.5 },
     ],
     motivo_fim: 'ia',
-    metricas: { modelo: 'amazon.nova-2-5-sonic', duracao_s: 90, turnos: 6, latencia_ms: { p50: 900, p90: 1400, max: 2000 }, uso: { falaEntrada: 1000, falaSaida: 800, textoEntrada: 50, textoSaida: 40 }, custo_usd: 0.03, ferramentas: { avisar_morador: 1 } },
+    metricas: { modelo: 'amazon.nova-2-5-sonic', duracao_s: 90, turnos: 6, latencia_ms: { p50: 900, p90: 1400, max: 2000 }, uso: { falaEntrada: 1000, falaSaida: 800, textoEntrada: 50, textoSaida: 40 }, custo_usd: 0.03, ferramentas: { avisar_morador: 1 }, eco: { caudas: 8, cortes: 2, cortado_ms: 340, energia_cauda_ms: 400, max_corte_ms: 200, cauda_ms: 700 } },
     ...o,
   });
 

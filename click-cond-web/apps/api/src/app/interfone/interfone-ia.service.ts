@@ -10,6 +10,7 @@ import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
 import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { unicoPeloNomeFalado } from './nome-tolerante';
 import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
@@ -279,7 +280,8 @@ function limparMetricas(v: unknown): Record<string, unknown> | null {
   const out: Record<string, unknown> = {};
   if (typeof m['modelo'] === 'string') out['modelo'] = m['modelo'].slice(0, 80);
   for (const k of ['duracao_s', 'turnos', 'custo_usd']) if (numero(m[k]) !== null) out[k] = m[k];
-  for (const k of ['latencia_ms', 'latencia_modelo_ms', 'uso', 'ferramentas']) {
+  // eco: telemetria do meio-duplex do voz (caudas, cortes, cortado_ms...), análise de 10/12.
+  for (const k of ['latencia_ms', 'latencia_modelo_ms', 'uso', 'ferramentas', 'eco']) {
     const sub = m[k];
     if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
     const limpo: Record<string, number> = {};
@@ -297,12 +299,17 @@ export { nomesBatem };
  * O visitante é um dos convites de hoje? Pelo nome (nomesBatem) ou pelo documento dito — válido
  * (documentoDoPedido: CPF/CNPJ com dígito certo ou outro documento) — igual ao do convite, com o
  * mesmo primeiro nome (o sobrenome a IA ouve errado; o documento sozinho não basta).
+ *
+ * Análise de 10/12 (o começo do nome some: "nícius vilela", "mica vilela" por Érica): nenhum convite
+ * batendo assim, a busca tolerante SÓ NO NOME (nome-tolerante.ts, uso 'convite'), e só quando dá um
+ * único nome na lista (dois convidados casando → nenhum). O convite não abre o portão: a IA orienta
+ * QR Code/PIN e segue para o aviso. O selo "(esperado hoje)" (temConviteHoje) continua exigindo o documento.
  */
 function convitesQueBatem(lista: EsperadoParaConferir[], nome: string, documento: string | null, documentoTipo?: unknown): EsperadoParaConferir[] {
   const doc = documentoQueIdentifica(documento, documentoTipo);
-  return lista.filter(
-    (e) => e.tipo === 'convite' && (nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome))),
-  );
+  const convites = lista.filter((e) => e.tipo === 'convite');
+  const estritos = convites.filter((e) => nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome)));
+  return estritos.length ? estritos : unicoPeloNomeFalado(convites, nome, 'convite').itens;
 }
 
 /**
@@ -468,13 +475,17 @@ export class InterfoneIaService {
     if (!(await this.dentroDosLimitesDoNome(c))) return neutra;
     const moradores = await this.moradoresDasUnidades(c.id_condominio, todos.map((a) => a.id));
     if (!moradores) return neutra;
-    const achado = acharUnidadeDoMorador(nome ?? '', moradores, new Set(aptos.map((a) => a.id)));
+    // Análise de 10/12: ninguém pela regra estrita → a busca tolerante (homófono, início cortado),
+    // com a mesma resposta e sem consulta a mais (R-enum).
+    const achado = acharUnidadeDoMorador(nome ?? '', moradores, new Set(aptos.map((a) => a.id)), { tolerante: true });
     if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) {
       // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
       // A mesma resposta para "ninguém" e "vários" (R-enum).
       return (await this.restaConsultaPeloNome(c)) ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO } : neutra;
     }
     await this.estadoComp.definir(`interfone:ia:pelo_nome:${c.id}`, true, USOS_VALIDADE_MS);
+    // Só a regra no log (nunca o nome nem a unidade): quanto a busca tolerante acha em produção.
+    if (achado.tolerante) this.logger.log(`[ia] chamada ${c.id}: unidade pelo nome tolerante (${achado.tolerante}).`);
     return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
   }
 

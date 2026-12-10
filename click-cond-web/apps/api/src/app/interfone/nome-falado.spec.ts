@@ -115,6 +115,13 @@ describe('nome falado', () => {
       expect({ dito, bloqueado, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, bloqueado, r: false });
     }
   });
+
+  it('análise de 10/12: o bloqueio NÃO usa a busca tolerante (o começo cortado não barra)', () => {
+    expect(nomeParecidoComBloqueado('nícius vilela', 'Vinícius Vilela')).toBe(false);
+    expect(nomeParecidoComBloqueado('vinícius lela', 'Vinícius Vilela')).toBe(false);
+    // O que já barrava continua barrando (k→c no primeiro nome).
+    expect(nomeParecidoComBloqueado('erica vilela', 'Erika Vilela')).toBe(true);
+  });
 });
 
 describe('nomeProprio (bancada 29/11 tarde: o pedido saía "nisio villela ruffini")', () => {
@@ -159,5 +166,85 @@ describe('sobrenomesBatem (bancada 29/11 tarde: o mesmo CPF com o primeiro nome 
     expect(sobrenomesBatem('nisio de', 'Vinicius Vilela Rufini')).toBe(false);
     expect(sobrenomesBatem('nisio rufini', 'Vinicius')).toBe(false);
     expect(sobrenomesBatem('José Ferreira', 'José Pereira')).toBe(false);
+  });
+});
+
+/**
+ * N4 (análise de 10/12, com o ajuste do verificador): família no mesmo condomínio. O 2º nome que
+ * contradiz (fonética larga só para achar a contradição) e os agnomes presentes e diferentes separam
+ * pessoas; grafia variante e sílaba perdida no 2º nome continuam batendo.
+ */
+describe('N4: família no mesmo condomínio (2º nome e agnome)', () => {
+  const IRMAOS: [string, string][] = [
+    ['Ana Paula Souza', 'Ana Beatriz Souza'],
+    ['João Pedro Alves', 'João Paulo Alves'],
+    ['Maria Aparecida Santos', 'Maria José Santos'],
+    ['Carlos Silva Junior', 'Carlos Souza Junior'],
+    ['Maria A. Silva', 'Maria Beatriz Silva'],
+    ['Carlos Pereira Filho', 'Carlos Pereira Neto'],
+    ['Pedro Henrique Lima', 'Pedro Lucas Lima'],
+    ['Ana Clara Rocha', 'Ana Luiza Rocha'],
+    ['Maria Eduarda Costa', 'Maria Fernanda Costa'],
+    ['Ana Luiza Souza', 'Ana Luana Souza'],
+    ['Ana Clara Souza', 'Ana Clarice Souza'],
+  ];
+  const MESMA: [string, string][] = [
+    ['João Silva Jr', 'João Silva Júnior'],
+    ['Maria Silva', 'Maria Aparecida Silva'],
+    ['Joana Santos Silva', 'Joana Silva Santos'],
+    ['Maria A. Silva', 'Maria Aparecida Silva'],
+    ['Ana Neto', 'Ana Maria Neto'],
+    // As 13 grafias variantes e o erro de reconhecimento no 2º nome (o ajuste do verificador).
+    ['João Vitor Silva', 'João Victor Silva'],
+    ['Ana Luísa Souza', 'Ana Luiza Souza'],
+    ['Pedro Luis Souza', 'Pedro Luiz Souza'],
+    ['Maria Eloísa Santos', 'Maria Heloísa Santos'],
+    ['Ana Cátia Lima', 'Ana Kátia Lima'],
+    ['Ana Carolina Reis', 'Ana Karolina Reis'],
+    ['Pedro Enrique Silva', 'Pedro Henrique Silva'],
+    ['Lucas Caique Souza', 'Lucas Kaique Souza'],
+    ['João Uelinton Silva', 'João Wellington Silva'],
+    ['Ana Elen Costa', 'Ana Hellen Costa'],
+    ['Vinicius Gomez Vieira', 'Vinicius Gomes Vieira'],
+    ['Ana Sousa Lima', 'Ana Souza Lima'],
+    ['Maria Parecida Santos', 'Maria Aparecida Santos'],
+    ['Pedro Jonatan Lima', 'Pedro Jhonatan Lima'],
+    ['Ana Taís Souza', 'Ana Thaís Souza'],
+    ['Maria Iasmin Rocha', 'Maria Yasmin Rocha'],
+    ['Vinicius Vilela Rufini', 'Vinicius Vilela Ruffini'],
+  ];
+
+  it.each(IRMAOS)('pessoas diferentes não batem (nem no bloqueio): %s × %s', (a, b) => {
+    expect(nomesBatem(a, b)).toBe(false);
+    expect(nomesBatem(b, a)).toBe(false);
+    expect(nomeParecidoComBloqueado(a, b)).toBe(false);
+  });
+
+  it.each(MESMA)('mesma pessoa continua batendo: %s × %s', (a, b) => {
+    expect(nomesBatem(a, b)).toBe(true);
+    expect(nomesBatem(b, a)).toBe(true);
+    expect(nomesBatem(a, b, { agnome: 'estrito' })).toBe(true);
+  });
+
+  it('agnome de um lado só: tolerante por padrão e no bloqueio; separa só na variante estrita', () => {
+    for (const [a, b] of [
+      ['José Carlos Pereira', 'José Carlos Pereira Júnior'],
+      ['João Pedro dos Santos', 'João Pedro dos Santos Neto'],
+      ['Raoni Metuktire', 'Raoni Metuktire Junior'],
+    ]) {
+      expect([a, b, nomesBatem(a, b)]).toEqual([a, b, true]);
+      expect([a, b, nomeParecidoComBloqueado(a, b)]).toEqual([a, b, true]);
+      expect([a, b, nomesBatem(a, b, { agnome: 'estrito' })]).toEqual([a, b, false]);
+      expect([a, b, nomesBatem(b, a, { agnome: 'estrito' })]).toEqual([a, b, false]);
+    }
+    // "II"/"III" lidos antes da grafia de fala (que juntaria "ii" em "i").
+    expect(nomesBatem('Pedro Alves Lima II', 'Pedro Alves Lima III')).toBe(false);
+    expect(nomesBatem('Pedro Alves Lima II', 'Pedro Alves Lima II')).toBe(true);
+  });
+
+  it('chaveDoNome ignora o agnome (3+ palavras); "Ana Neto" fica com o Neto (sobrenome)', () => {
+    expect(chaveDoNome('José Carlos Pereira Júnior')).toBe('jose pereira');
+    expect(chaveDoNome('João Silva Jr')).toBe('joao silva');
+    expect(chaveDoNome('Ana Neto')).toBe('ana neto');
   });
 });

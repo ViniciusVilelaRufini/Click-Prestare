@@ -54,5 +54,83 @@ describe('pessoaHomonimaNaUnidade', () => {
   it('nome vazio: ninguém', async () => {
     const { prisma } = base();
     await expect(pessoaHomonimaNaUnidade(prisma, 1, 100, '  ')).resolves.toBeNull();
+    await expect(pessoaHomonimaNaUnidade(prisma, 1, 100, '  ', { tolerancia: 'fala' })).resolves.toBeNull();
+  });
+});
+
+/**
+ * Análise de 10/12: com `tolerancia: 'fala'` (só o caminho da IA), sem nenhuma igual, a busca
+ * tolerante do nome falado entre as mesmas candidatas. As Pessoas como estão em produção: 2000029
+ * "Vinícius Vilela" e 2000022 "Erika Vilela", ambas sem documento e com visita na unidade.
+ */
+describe('pessoaHomonimaNaUnidade com tolerancia "fala" (análise de 10/12)', () => {
+  const sem = (id: number, nome: string) => ({ id, id_condominio: 1, nome, doc_identificacao: null });
+  const naUnidade = (pessoas: { id: number }[]) => pessoas.map((p, i) => ({ id: 100 + i, id_pessoa: p.id, id_condominio: 1, id_apartamento: 106 }));
+  const producao = [sem(2000029, 'Vinícius Vilela'), sem(2000022, 'Erika Vilela')];
+  const banco = (pessoas = producao) => criarBancoFalso({ pessoas, visitas: naUnidade(pessoas) }).prisma;
+  const quem = async (nome: string, pessoas = producao, tolerancia: 'exata' | 'fala' = 'fala') => {
+    const r = await pessoaHomonimaNaUnidade(banco(pessoas), 1, 106, nome, { tolerancia });
+    if (!r) return 'Pessoa NOVA';
+    return 'pessoa' in r ? `${r.pessoa.id}${r.vinculo ? ` (${r.vinculo})` : ''}` : `varias ${r.varias.join(',')}`;
+  };
+
+  it.each([
+    // dito, antes (exata), depois (fala)
+    ['Vinícius Vilela Ruffini', 'Pessoa NOVA', '2000029 (nome_tolerante:sobrenome-a-mais-no-fim)'],
+    ['Nícius Vilela', 'Pessoa NOVA', '2000029 (nome_tolerante:inicio-cortado)'],
+    ['Érica Vilela', 'Pessoa NOVA', '2000022 (nome_tolerante:homofono)'],
+    ['Erika Vilela Rufini', 'Pessoa NOVA', '2000022 (nome_tolerante:sobrenome-a-mais-no-fim)'],
+    ['Vinícius Vilela Rufino', 'Pessoa NOVA', 'Pessoa NOVA'], // "rufino" é prenome
+    ['Mica Vilela', 'Pessoa NOVA', 'Pessoa NOVA'],
+    ['Vinícius Ela', 'Pessoa NOVA', 'Pessoa NOVA'],
+    ['Nisio Villela Ruffini', 'Pessoa NOVA', 'Pessoa NOVA'],
+    ['Elika Vilela Rufini', 'Pessoa NOVA', 'Pessoa NOVA'],
+    ['erika  VILELA', '2000022', '2000022'], // igual: a regra de sempre, sem a marca
+  ])('%s: antes %s → depois %s', async (dito, antes, depois) => {
+    await expect(quem(dito, producao, 'exata')).resolves.toBe(antes);
+    await expect(quem(dito)).resolves.toBe(depois);
+  });
+
+  it('o caminho do nome digitado (padrão, visitas.service e cadastro na chamada) fica exato', async () => {
+    await expect(pessoaHomonimaNaUnidade(banco(), 1, 106, 'Érica Vilela')).resolves.toBeNull();
+    await expect(pessoaHomonimaNaUnidade(banco(), 1, 106, 'Nícius Vilela')).resolves.toBeNull();
+  });
+
+  it('nome composto não liga: "Maria Silva" × "Maria Clara Silva" / "Maria Silva Santos"', async () => {
+    const compostos = [sem(5, 'Maria Clara Silva'), sem(6, 'Maria Silva Santos'), sem(7, 'Ana Paula Souza')];
+    await expect(quem('Maria Silva', compostos)).resolves.toBe('Pessoa NOVA');
+    await expect(quem('Ana Souza', compostos)).resolves.toBe('Pessoa NOVA');
+    await expect(quem('Paula Souza', compostos)).resolves.toBe('Pessoa NOVA');
+    await expect(quem('Maria Silva Santos', compostos)).resolves.toBe('6');
+  });
+
+  it('falsos positivos: Pessoa nova', async () => {
+    const outras = [sem(1, 'Bruno Souza'), sem(2, 'Daniel Costa'), sem(3, 'Paulo Ferreira'), sem(4, 'Mário Santos')];
+    for (const dito of ['Bruna Souza', 'Daniela Costa', 'Paulo Pereira', 'Paula Ferreira', 'Maria Santos']) {
+      await expect(quem(dito, outras)).resolves.toBe('Pessoa NOVA');
+    }
+  });
+
+  it('duas casando pela tolerante: `varias`, sem fundir', async () => {
+    const duas = [sem(1, 'Erika Vilela'), sem(2, 'Erica Vilela')];
+    // "Érika Vilela" é igual (normalizado) à 1: a exata decide.
+    await expect(quem('Érika Vilela', duas)).resolves.toBe('1');
+    await expect(quem('Herica Vilela', duas)).resolves.toBe('varias 1,2');
+    // Revisão de 10/12: as só parecidas vêm marcadas (o log e a auditoria não dizem "mesmo nome").
+    await expect(pessoaHomonimaNaUnidade(banco(duas), 1, 106, 'Herica Vilela', { tolerancia: 'fala' })).resolves.toEqual({
+      varias: [1, 2],
+      vinculo: 'nome_tolerante:homofono',
+    });
+    // As iguais seguem sem a marca.
+    const iguais = [sem(1, 'Erika Vilela'), sem(2, 'ERIKA VILELA')];
+    await expect(pessoaHomonimaNaUnidade(banco(iguais), 1, 106, 'Erika Vilela', { tolerancia: 'fala' })).resolves.toEqual({ varias: [1, 2] });
+  });
+
+  it('revisão de 10/12: a Pessoa BLOQUEADA nunca é candidata da tolerante (o bloqueio cuida dela)', async () => {
+    const bloqueada = [{ ...sem(9, 'Vinícius Vilela'), bloqueado: 1 }];
+    await expect(quem('Nícius Vilela', bloqueada)).resolves.toBe('Pessoa NOVA');
+    // A bloqueada fora; a outra parecida, sozinha, é achada.
+    const comOutra = [{ ...sem(9, 'Erika Vilela'), bloqueado: 1 }, sem(10, 'Erica Vilela Rufini')];
+    await expect(quem('Herica Vilela', comOutra)).resolves.toBe('10 (nome_tolerante:homofono+sobrenome-a-mais-no-fim)');
   });
 });
