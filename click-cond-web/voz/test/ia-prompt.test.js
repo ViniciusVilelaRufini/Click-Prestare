@@ -614,3 +614,9 @@ test('01/12: nome estrangeiro e palavra solta não são outra língua; na dúvid
   assert.match(p, /ok, delivery ou please/);
   assert.match(p, /pergunte de forma simples se ela fala português/);
 });
+
+test('regra do confirmar_nome só entra com a conferência do nome ligada (revisão 10/12)', () => {
+  assert.doesNotMatch(montarPrompt(ctx()), /confirmar_nome/);
+  assert.doesNotMatch(montarPrompt(ctx(), Date.now(), { conferirNome: 'log' }), /confirmar_nome/);
+  assert.match(montarPrompt(ctx(), Date.now(), { conferirNome: 'ligado' }), /confirmar_nome/);
+});

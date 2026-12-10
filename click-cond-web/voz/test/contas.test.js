@@ -185,6 +185,22 @@ test('portaria virtual: VOZ_IA_VIGIA padrão encerrar; log e desligado aceitos',
   assert.equal(lerConfig({ ...base, VOZ_IA_VIGIA: 'talvez' }).ia.vigia, 'encerrar');
 });
 
+test('portaria virtual: VOZ_IA_ECO_MS padrão 700; aceita 50–2000', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig(base).ia.ecoMs, 700);
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: '300' }).ia.ecoMs, 300);
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: '10' }).ia.ecoMs, 700);
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: 'x' }).ia.ecoMs, 700);
+});
+
+test('portaria virtual: VOZ_IA_CONFERIR_NOME padrão log; ligado e desligado aceitos', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig(base).ia.conferirNome, 'log');
+  assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: ' Ligado ' }).ia.conferirNome, 'ligado');
+  assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: 'desligado' }).ia.conferirNome, 'desligado');
+  assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: 'talvez' }).ia.conferirNome, 'log');
+});
+
 test('escuta do porteiro: VOZ_ESCUTA_* com padrões (desligada, 5 escutas, 300 s, sa-east-1)', () => {
   const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
   assert.deepEqual(lerConfig(base).escuta, { ativa: false, max: 5, tetoS: 300, regiao: 'sa-east-1' });

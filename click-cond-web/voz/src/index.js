@@ -55,7 +55,7 @@ const ari = adaptarAri(client);
 // abre a própria conexão HTTP/2 por sessão: isso o handler do SDK não deixa reaproveitar.)
 const clienteBedrock = criarClienteBedrock(cfg.ia.regiao);
 const motorPara = (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, cliente: clienteBedrock, log });
-const abrirMidia = () => abrirMidiaExterna({ log, formato: 'ulaw', silencioAposFalaMs: 700 });
+const abrirMidia = () => abrirMidiaExterna({ log, formato: 'ulaw', silencioAposFalaMs: cfg.ia.ecoMs });
 const precos = lerPrecos(cfg.ia.precos, log);
 
 // Prova da portaria virtual: só com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.
@@ -90,12 +90,12 @@ const ia = {
     motorPara,
     abrirMidia,
     log,
-    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos, vigia: cfg.ia.vigia, modo },
+    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos, vigia: cfg.ia.vigia, conferirNome: cfg.ia.conferirNome, modo },
     registrarCanal,
   }),
 };
 log.info(cfg.ia.ativa
-  ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}, vigia de mídia ${cfg.ia.vigia}`
+  ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}, vigia de mídia ${cfg.ia.vigia}, conferência do nome ${cfg.ia.conferirNome}`
   : '[ia] portaria virtual desligada (VOZ_IA_ATIVA)');
 
 // Escuta do porteiro (a IA transcreve a voz do visitante no painel): só com VOZ_ESCUTA_ATIVA=1.

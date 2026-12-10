@@ -35,6 +35,18 @@ export function lerConfig(env) {
         : 'MEDIUM',
       // Vigia de mídia (ia/vigia-midia.js): 'encerrar' (padrão), 'log' (só registra) ou 'desligado'.
       vigia: ['log', 'desligado'].includes(texto(env.VOZ_IA_VIGIA).toLowerCase()) ? texto(env.VOZ_IA_VIGIA).toLowerCase() : 'encerrar',
+      // Meio-duplex contra eco (ia/midia-externa.js): ms de microfone zerado depois do último quadro da
+      // IA enviado. 700 desde a bancada de 28/11; a análise de 10/12 mostrou que corta o começo de quem
+      // responde rápido. Ajustável sem deploy para medir (A/B); 50–2000, fora disso fica 700.
+      ecoMs: (() => {
+        const v = inteiroPositivo(env.VOZ_IA_ECO_MS);
+        return v != null && v >= 50 && v <= 2000 ? v : 700;
+      })(),
+      // Conferência do nome pelo dicionário IBGE+TSE (ia/nome-suspeito.js): 'log' (padrão: só registra
+      // quando dispararia), 'ligado' (a IA pede para repetir/soletrar uma vez) ou 'desligado'.
+      conferirNome: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase())
+        ? texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase()
+        : 'log',
       provaNumeros: texto(env.VOZ_IA_PROVA_NUMEROS),
       provaContas: texto(env.VOZ_IA_PROVA_CONTAS),
       precos: texto(env.VOZ_IA_PRECOS),

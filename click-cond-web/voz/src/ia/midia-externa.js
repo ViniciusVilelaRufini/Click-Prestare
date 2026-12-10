@@ -72,6 +72,46 @@ export async function abrirMidiaExterna({
   let ultimoEnvio = null; // relógio do último quadro de voz enviado ao Asterisk
   let enviados = 0; // quadros de voz que saíram para o Asterisk (vigia de mídia do agente)
 
+  // Telemetria do meio-duplex (análise 10/12: o começo da fala de quem responde logo depois da IA
+  // some — "nícius", "dois anos", CPF com 10 dígitos). Só números; o que vai ao motor não muda.
+  // Na cauda (a IA já parou de enviar, o microfone ainda zerado), conta os quadros com energia de
+  // fala. Se, no quadro em que o microfone volta, a energia vem contínua desde dentro da cauda, é
+  // fala do visitante cortada (o eco do facial acaba bem antes): conta um corte e quanto foi zerado.
+  // Ruído alto e constante no portão (acima do limiar) também conta como corte: é uma estimativa.
+  const eco = { caudas: 0, cortes: 0, cortado_ms: 0, energia_cauda_ms: 0, max_corte_ms: 0 };
+  let emCauda = false;
+  let energiaDesde = null; // início da sequência atual de quadros com energia, dentro da cauda
+  function medirCauda(comFila, naCauda, comEnergia, agora) {
+    if (comFila) {
+      emCauda = false;
+      energiaDesde = null;
+      return;
+    }
+    if (naCauda) {
+      if (!emCauda) {
+        emCauda = true;
+        eco.caudas += 1;
+        energiaDesde = null;
+      }
+      if (comEnergia) {
+        eco.energia_cauda_ms += QUADRO_MS;
+        if (energiaDesde == null) energiaDesde = agora;
+      } else {
+        energiaDesde = null;
+      }
+      return;
+    }
+    if (!emCauda) return;
+    emCauda = false;
+    if (comEnergia && energiaDesde != null) {
+      const ms = Math.max(QUADRO_MS, agora - energiaDesde);
+      eco.cortes += 1;
+      eco.cortado_ms += ms;
+      eco.max_corte_ms = Math.max(eco.max_corte_ms, ms);
+    }
+    energiaDesde = null;
+  }
+
   socket.on('message', (msg, rinfo) => {
     if (fechado) return;
     const p = lerRtp(msg);
@@ -80,10 +120,14 @@ export async function abrirMidiaExterna({
     if (pt == null) pt = p.pt;
     if (p.pt !== pt) return;
     let pcm = ulaw ? conversor.paraPcm16k(p.carga) : trocarBytes16(p.carga);
-    const iaFalando = silencioAposFalaMs > 0 && (fila.length > 0 || resto.length > 0
-      || (ultimoEnvio != null && relogio() - ultimoEnvio < silencioAposFalaMs));
+    const agora = relogio();
+    const comFila = fila.length > 0 || resto.length > 0;
+    const naCauda = !comFila && ultimoEnvio != null && agora - ultimoEnvio < silencioAposFalaMs;
+    const iaFalando = silencioAposFalaMs > 0 && (comFila || naCauda);
+    const rms = rmsLe(pcm);
+    if (silencioAposFalaMs > 0) medirCauda(comFila, naCauda, rms >= LIMIAR_FALA_RMS, agora);
     if (iaFalando) pcm = Buffer.alloc(pcm.length);
-    else if (rmsLe(pcm) >= LIMIAR_FALA_RMS) ultimaFala = relogio();
+    else if (rms >= LIMIAR_FALA_RMS) ultimaFala = agora;
     if (aoAudioFn) {
       try {
         aoAudioFn(pcm);
@@ -170,6 +214,8 @@ export async function abrirMidiaExterna({
     filaMs: () => fila.length * QUADRO_MS + resto.length / BYTES_POR_MS,
     ultimaFalaEm: () => ultimaFala,
     quadrosEnviados: () => enviados,
+    /** Telemetria do meio-duplex (só números): caudas, cortes, ms zerados de fala, energia na cauda. */
+    estatisticasEco: () => ({ ...eco, cauda_ms: silencioAposFalaMs }),
 
     async fechar() {
       if (fechado) return;

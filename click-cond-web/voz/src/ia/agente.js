@@ -20,6 +20,7 @@ import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
+import { palavrasSuspeitas, orientacaoSoletrar } from './nome-suspeito.js';
 import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
@@ -148,6 +149,7 @@ export function criarAgente({
   const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
   const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
   const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
+  const conferirNome = config.conferirNome ?? 'desligado'; // conferência do nome: ligado | log | desligado
   const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
   const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
   let sinalizarFim;
@@ -212,6 +214,7 @@ export function criarAgente({
     nomesConhecidos: null, // tokens de nome do condomínio (ia/nomes); null até chegar ou sem a rota
     chamarFerramenta: null, // a função de ferramentas da sessão (para o aviso forçado)
     pediuSoletrar: false, // a última fala da IA pediu para soletrar (silêncio maior)
+    nomeConferido: false, // o nome do visitante já passou pela conferência do dicionário (uma vez por chamada)
   };
   let tag = '[ia]';
 
@@ -327,6 +330,17 @@ export function criarAgente({
       }
       s.ultimaFalaVisitanteEm = agora;
       verificarEstrangeiro();
+      // A cobrança R1 suspensa pela conferência do nome volta a cada resposta do visitante (o prazo
+      // recomeça enquanto ele repete ou soletra) até a IA chamar avisar_morador.
+      if (s.aviso.rearmarAposNome) {
+        if (!avisoFaltando()) {
+          s.aviso.rearmarAposNome = false;
+        } else {
+          cancelar(s.aviso.checagem);
+          s.aviso.checagem = null;
+          agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
+        }
+      }
       s.ultimaAtividade = Math.max(s.ultimaAtividade, agora);
       if (s.avisouSilencio) {
         s.avisouSilencio = false;
@@ -507,6 +521,51 @@ export function criarAgente({
     return saida;
   }
 
+  /** Ferramentas que levam o nome do visitante (o argumento de cada uma). chamar_morador não leva nome. */
+  const NOME_DO_VISITANTE = { esperados_hoje: 'nome_visitante', avisar_morador: 'nome' };
+  /**
+   * Fala da IA que já pediu o nome de novo (o teto do prompt: no máximo 2 pedidos). Precisa falar de
+   * nome: "repita o CPF devagar" não conta (revisão 10/12).
+   */
+  const pediuNomeDeNovo = (t) => /\b(nome|sobrenome)\b/i.test(t) && /\bsoletr|\brepet|\bdevagar\b/i.test(t);
+
+  /**
+   * Conferência do nome pelo dicionário (nome-suspeito.js), uma vez por chamada: devolve a resposta
+   * da ferramenta (sem executar) quando o nome parece mal ouvido; null para seguir. Entrega e
+   * "outro" ficam de fora (ninguém é cadastrado); estrangeiro e emergência também; e se a IA já
+   * pediu o nome de novo 2 vezes. Modo 'log' só registra (implantação: medir antes de ligar).
+   * O log não leva a palavra (resumirResultado não mascara nome).
+   */
+  function conferirNomeDito(ferramenta, args) {
+    const campo = NOME_DO_VISITANTE[ferramenta];
+    if (!campo || conferirNome === 'desligado' || s.nomeConferido || s.estrangeiro || emergencia) return null;
+    const a = args && typeof args === 'object' ? args : {};
+    if (a.tipo === 'entrega' || a.tipo === 'outro' || typeof a[campo] !== 'string' || !a[campo].trim()) return null;
+    const pedidos = s.transcricao.filter((f) => f.papel === 'ia' && pediuNomeDeNovo(f.texto)).length;
+    if (pedidos >= 2) return null;
+    const suspeitas = palavrasSuspeitas(a[campo]);
+    if (!suspeitas.length) return null;
+    // Sobrenome estrangeiro com grafia provável: o log leva a origem (árabe/italiano/anglo), nunca a palavra.
+    const motivos = suspeitas.map((x) => `${x.motivo}${x.sugestao ? `:${x.sugestao.origem}` : ''}/${x.posicao === 0 ? 'primeiro' : 'sobrenome'}`).join(', ');
+    // Modo 'log': uma linha por chamada (a mesma regra do 'ligado', que só dispara uma vez), senão a
+    // contagem de disparos sai inflada (revisão 10/12).
+    if (conferirNome === 'log') {
+      if (!s.nomeConferidoLog) log.info(`${tag} conferência do nome dispararia (${ferramenta}: ${motivos})`);
+      s.nomeConferidoLog = true;
+      return null;
+    }
+    log.info(`${tag} conferência do nome disparou (${ferramenta}: ${motivos})`);
+    s.nomeConferido = true;
+    // A R1 não cobra o aviso no meio do repetir/soletrar, mas volta depois da resposta do visitante
+    // (revisão 10/12: cancelar de vez deixava "já avisei" sem aviso nenhum se a IA não chamasse de novo).
+    if (s.aviso.checagem != null) {
+      cancelar(s.aviso.checagem);
+      s.aviso.checagem = null;
+      s.aviso.rearmarAposNome = true;
+    }
+    return { ok: false, motivo: 'confirmar_nome', orientacao: orientacaoSoletrar(a[campo], suspeitas) };
+  }
+
   function criarFerramentas(idChamada) {
     const executar = criarExecutor({
       api,
@@ -535,6 +594,11 @@ export function criarAgente({
         log.warn(`${tag} tirar_foto bloqueada: pedido ao morador já enviado (a foto do pedido fica)`);
         return { ok: false, motivo: 'pedido_em_andamento' };
       }
+      // Análise 10/12 (40 chamadas reais): o começo do nome some ("nícius", "Mica", "isso, vilela") e a
+      // confirmação falada não pega. Uma vez por chamada, um nome com palavra fora do dicionário IBGE+TSE
+      // volta para a IA pedir de novo ("meu nome é…") e soletrar; na segunda vez segue como vier.
+      const conferida = conferirNomeDito(nome, args);
+      if (conferida) return conferida;
       if (nome === 'encerrar' && s.estrangeiro) await avisoEstrangeiroForcado();
       if (nome === 'encerrar' && faltaAvisoAoEncerrar()) {
         // Leva 3, R2 (cenário 19): sem resposta ao consentimento a IA encerrava sem avisar o morador.
@@ -628,6 +692,8 @@ export function criarAgente({
         uso: { ...s.uso },
         custo_usd: Number((custo ?? 0).toFixed(6)),
         ferramentas: { ...s.ferramentas },
+        // Telemetria do meio-duplex (midia-externa.js): quanto da fala do visitante a cauda zerou.
+        ...(typeof s.midia?.estatisticasEco === 'function' ? { eco: s.midia.estatisticasEco() } : {}),
       },
     };
   }
@@ -770,7 +836,7 @@ export function criarAgente({
 
       s.motor = motorPara(modelo);
       const sessao = Promise.resolve().then(() => s.motor.iniciar({
-        sistema: emergencia ? montarPromptEmergencia(ctx, relogio()) : montarPrompt(ctx, relogio()),
+        sistema: emergencia ? montarPromptEmergencia(ctx, relogio()) : montarPrompt(ctx, relogio(), { conferirNome }),
         voz,
         ferramentas: ferramentasDoMotor(emergencia),
         sensibilidade,

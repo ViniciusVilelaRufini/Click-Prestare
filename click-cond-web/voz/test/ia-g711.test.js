@@ -106,3 +106,39 @@ test('meio-duplex: enquanto a IA fala e 700 ms depois, o motor recebe silêncio 
   assert.equal(recebidos.at(-1).length, 640);
   await midia.fechar();
 });
+
+test('telemetria do meio-duplex: fala que atravessa o fim da cauda conta como corte; eco curto não (análise 10/12)', async () => {
+  const dgram = dgramFalso();
+  const relogio = () => relogio.agora;
+  relogio.agora = 3_000_000;
+  const pendentes = [];
+  const agendar = (fn) => { pendentes.push(fn); };
+  const passo = (ms = 20) => { relogio.agora += ms; for (const fn of pendentes.splice(0)) fn(); };
+  const midia = await abrirMidiaExterna({ dgram, relogio, agendar, formato: 'ulaw', silencioAposFalaMs: 700 });
+  const socket = dgram.sockets[0];
+  midia.aoAudio(() => {});
+  const voz = Buffer.alloc(160, amostraParaUlaw(8000));
+  const quieto = Buffer.alloc(160, amostraParaUlaw(0));
+  let seq = 1;
+  const chega = (carga) => socket.receber(montarRtp({ pt: 0, seq: seq++, ts: seq * 160, ssrc: 9, carga }));
+
+  chega(quieto); // o endereço do facial vem do 1º pacote
+  // 1ª fala da IA; eco de 100 ms logo depois e silêncio até o microfone voltar: nenhum corte.
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { chega(t < 100 ? voz : quieto); passo(20); }
+  chega(quieto);
+  assert.deepEqual({ ...midia.estatisticasEco(), energia_cauda_ms: undefined }, { caudas: 1, cortes: 0, cortado_ms: 0, max_corte_ms: 0, energia_cauda_ms: undefined, cauda_ms: 700 });
+
+  // 2ª fala da IA; o visitante começa a responder 300 ms depois do envio e segue falando.
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { chega(t < 300 ? quieto : voz); passo(20); }
+  chega(voz); // o microfone volta no meio da fala
+  const e = midia.estatisticasEco();
+  assert.equal(e.caudas, 2);
+  assert.equal(e.cortes, 1);
+  assert.ok(e.cortado_ms >= 380 && e.cortado_ms <= 420, `cortado_ms ${e.cortado_ms}`);
+  assert.equal(e.max_corte_ms, e.cortado_ms);
+  await midia.fechar();
+});

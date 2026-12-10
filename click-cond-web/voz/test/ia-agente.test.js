@@ -1834,3 +1834,111 @@ test('41: blocos possíveis não contam como falha; erro de limite vai direto à
   const r2 = await t2.motor.chamarFerramenta('identificar_unidade', { texto: 'ciento seis' });
   assert.match(r2.orientacao, /No pude identificar/);
 });
+
+// ------------------------------------------------------------------ nome suspeito (análise 10/12)
+
+const LIGADO = { conferirNome: 'ligado' };
+
+test('conferência do nome: começo cortado volta uma vez para a IA pedir de novo; na 2ª vez segue', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: LIGADO });
+  const r1 = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Nícius Vilela', tipo: 'visita' });
+  assert.equal(r1.ok, false);
+  assert.equal(r1.motivo, 'confirmar_nome');
+  assert.match(r1.orientacao, /meu nome é/);
+  assert.equal(api.de('iaEsperado').length, 0, 'não consulta a API com o nome suspeito');
+  const r2 = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Nícius Vilela', tipo: 'visita' });
+  assert.equal(r2.esperado, 'convite', 'na 2ª vez segue com o nome como veio');
+});
+
+test('conferência do nome: sobrenome raro pede para soletrar só ele', async () => {
+  const t = await conversando({ config: LIGADO });
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Vinícius Vilela Ruffini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r.motivo, 'confirmar_nome');
+  assert.match(r.orientacao, /soletrar a palavra "Ruffini"/);
+});
+
+test('conferência do nome: sobrenome estrangeiro ouvido à brasileira → a IA confirma a grafia provável soletrando (pedido do dono, 10/12)', async () => {
+  const api = apiFalsa();
+  const linhas = [];
+  const log = { info: (m) => linhas.push(m), warn: () => {}, error: () => {} };
+  const t = await conversando({ api, config: LIGADO, log });
+  const r1 = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Rafael Hadade', tipo: 'visita' });
+  assert.equal(r1.motivo, 'confirmar_nome');
+  assert.match(r1.orientacao, /"O seu sobrenome se escreve H, A, D, D, A, D\?"/);
+  assert.equal(api.de('iaEsperado').length, 0);
+  const disparo = linhas.find((l) => l.includes('conferência do nome disparou'));
+  assert.match(disparo, /estrangeira:arabe\/sobrenome/);
+  assert.doesNotMatch(disparo, /hadade|haddad/i, 'o log não leva a palavra nem a grafia');
+  // Uma vez por chamada: a IA chama de novo com a grafia confirmada e segue.
+  const r2 = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Rafael Haddad', tipo: 'visita' });
+  assert.notEqual(r2.motivo, 'confirmar_nome');
+  // Bem escrito desde o começo: passa calado.
+  const t2 = await conversando({ config: LIGADO });
+  const r3 = await t2.motor.chamarFerramenta('avisar_morador', { nome: 'Rafael Haddad Nassif', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.notEqual(r3.motivo, 'confirmar_nome');
+});
+
+test('conferência do nome: nome comum passa e não gasta a conferência', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: LIGADO });
+  assert.equal((await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Érica Vilela', tipo: 'visita' })).esperado, 'convite');
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Mica Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r.motivo, 'confirmar_nome', 'o nome trocado depois ainda é conferido');
+});
+
+test('conferência do nome: entrega e "outro" ficam de fora', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: LIGADO });
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Gostado Rolimão', motivo: 'iFood', tipo: 'entrega', empresa: 'iFood' })).ok, true);
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Gostado Rolimão', motivo: 'documentos', tipo: 'outro' })).ok, true);
+});
+
+test('conferência do nome: modo log só registra e o padrão do agente é desligado', async () => {
+  const linhas = [];
+  const log = { info: (m) => linhas.push(m), warn: () => {}, error: () => {} };
+  const t = await conversando({ config: { conferirNome: 'log' }, log });
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Nícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r.ok, true);
+  const disparo = linhas.find((l) => l.includes('conferência do nome dispararia'));
+  assert.ok(disparo, 'registra que dispararia');
+  assert.doesNotMatch(disparo, /n[ií]cius/i, 'o log não leva a palavra');
+  const t2 = await conversando({});
+  assert.equal((await t2.motor.chamarFerramenta('avisar_morador', { nome: 'Nícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
+});
+
+test('conferência do nome não apaga a R1: "já avisei" + confirmar_nome + IA que não chama de novo → cobrança depois da resposta (revisão 10/12)', async () => {
+  const t = await conversando({ config: LIGADO });
+  t.motor.falarIa('Pronto, já avisei o morador.');
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Nícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r.motivo, 'confirmar_nome');
+  await t.tempo.avancar(4000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0, 'não cobra no meio do repetir');
+  t.motor.falarUsuario('Meu nome é Vinícius Vilela.');
+  t.motor.falarIa('Obrigado, aguarde um instante.');
+  await t.tempo.avancar(9000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 1, 'a R1 volta depois da resposta do visitante');
+});
+
+test('conferência do nome: com a IA chamando de novo depois da resposta, nenhuma cobrança', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: LIGADO });
+  t.motor.falarIa('Vou avisar o morador.');
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Nícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  t.motor.falarUsuario('Meu nome é Vinícius Vilela.');
+  await t.tempo.avancar(1000);
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Vinícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
+  await t.tempo.avancar(10000);
+  assert.equal(cobrancas(t, NUDGE_AVISO), 0);
+  assert.equal(api.de('iaPedido').length, 1);
+});
+
+test('conferência do nome: pedido de CPF "devagar" não conta no teto de pedidos do nome; modo log registra uma vez só', async () => {
+  const { linhas, log } = comLog();
+  const t = await conversando({ config: { conferirNome: 'log' }, log });
+  t.motor.falarIa('Pode repetir o CPF devagar?');
+  t.motor.falarIa('Repita o documento devagar, por favor.');
+  await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Nícius Vilela', tipo: 'visita' });
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Nícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(linhas.filter((l) => l.includes('conferência do nome dispararia')).length, 1);
+});
