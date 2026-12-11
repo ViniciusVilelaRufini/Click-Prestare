@@ -1,3 +1,4 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { BadRequestException, Logger } from '@nestjs/common';
 import { criarBancoFalso } from './guarita-banco-falso.testutil';
 import { GuaritaOperacoesService, nomeCurto } from './guarita-operacoes.service';
@@ -354,6 +355,10 @@ describe('Guarita — tag vinculada pelo morador no app (payloads do app 1.2.49)
     svc.prisma = db;
     svc.guarita = ops;
     svc.logger = new Logger('teste');
+    // F3-1: o morador 500 tem vínculo atual com a unidade 1 (placa/tag pelo app exigem vínculo).
+    if (!(db.linhas('apartamentos_Users') ?? []).length) {
+      db.semear('apartamentos_Users', [{ id: 1, id_apto: 1, id_user: 500 }, { id: 2, id_apto: 1, id_user: 501 }]);
+    }
     // O banco falso não faz `include`: anexa a tag como o Prisma faria.
     const findMany = db.veiculos.findMany;
     if (!(findMany as any).comTag) {
@@ -459,7 +464,7 @@ describe('Guarita — tag vinculada pelo morador no app (payloads do app 1.2.49)
     const { db, ops } = montar();
     const svc = app(db, ops);
     await svc.criarVeiculoMorador(500, 7, { placa: 'ABC1D23', tag_codigo: '015 02158' });
-    const ctrl = new GuaritaController(new GuaritaImportacaoService(db as any), ops, {} as any, {} as any, {} as any);
+    const ctrl = new GuaritaController(new GuaritaImportacaoService(db as any), ops, {} as any, {} as any, {} as any, operadorComFake() as any);
     const [t1] = db.linhas('tags');
     await expect(ctrl.aprovar(7, 10, t1.id, {}, OPERADOR)).rejects.toThrow(/Informe o tipo/);
     await expect(ctrl.aprovar(7, 10, t1.id, { tipo: 6 }, OPERADOR)).rejects.toThrow('Código inválido. Use o formato impresso no cartão: 015 02158.');
@@ -478,7 +483,7 @@ describe('Guarita — tag vinculada pelo morador no app (payloads do app 1.2.49)
     const { db, ops } = montar();
     const svc = app(db, ops);
     const v = await svc.criarVeiculoMorador(501, 7, { placa: 'XYZ9A87', tag_codigo: 'ABCDEF12' });
-    const ctrl = new GuaritaController(new GuaritaImportacaoService(db as any), ops, {} as any, {} as any, {} as any);
+    const ctrl = new GuaritaController(new GuaritaImportacaoService(db as any), ops, {} as any, {} as any, {} as any, operadorComFake() as any);
     const t2 = db.linhas('tags')[0];
     await expect(ctrl.recusar(7, 10, t2.id, OPERADOR)).resolves.toEqual({ id_tag: t2.id, estado: 'recusada' });
     // O morador corrige a cor no app (o app reenvia o código).

@@ -68,6 +68,8 @@ export class ContatosService {
   async insert(idCondominio: number, contato: ContatoDto, user?: JwtPayload) {
     assertStaff(user, 'cadastrar contato útil');
     await this.tenant.assertCondominio(idCondominio, user);
+    // M3 (11/12): documentos e contatos são comunicação do condomínio — funcionário do app só com a flag `comunicados`.
+    await this.tenant.assertPermissaoFuncionario(idCondominio, 'comunicados', user);
     if (!this.prisma.isConnected) return { success: true };
     const data = this.normalizar(contato);
     await this.prisma.contatos_Uteis.create({
@@ -90,6 +92,7 @@ export class ContatosService {
     });
     if (!atual) throw new NotFoundException('Contato não encontrado.');
     await this.tenant.assertEntidade(atual.id_condominio, user, `contato #${id}`);
+    await this.tenant.assertPermissaoFuncionario(atual.id_condominio, 'comunicados', user);
     const data = this.normalizar(contato);
     await this.prisma.contatos_Uteis.update({ where: { id }, data });
     return { success: true };
@@ -104,6 +107,7 @@ export class ContatosService {
     });
     if (!atual) throw new NotFoundException('Contato não encontrado.');
     await this.tenant.assertEntidade(atual.id_condominio, user, `contato #${id}`);
+    await this.tenant.assertPermissaoFuncionario(atual.id_condominio, 'comunicados', user);
     await this.prisma.contatos_Uteis.delete({ where: { id: Number(id) } });
     return { success: true };
   }

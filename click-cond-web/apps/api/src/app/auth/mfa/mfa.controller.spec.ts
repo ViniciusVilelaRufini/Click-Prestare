@@ -1,6 +1,7 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { MfaController } from './mfa.controller';
 import { MfaService } from './mfa.service';
+import { PrismaService } from '../../prisma/prisma.service';
 
 describe('MfaController', () => {
   let controller: MfaController;
@@ -20,7 +21,8 @@ describe('MfaController', () => {
 
     const module: TestingModule = await Test.createTestingModule({
       controllers: [MfaController],
-      providers: [{ provide: MfaService, useValue: service }],
+      // M2: a rota health usa CrmAdminGuard, que depende do PrismaService.
+      providers: [{ provide: MfaService, useValue: service }, { provide: PrismaService, useValue: { isConnected: false } }],
     }).compile();
 
     controller = module.get<MfaController>(MfaController);

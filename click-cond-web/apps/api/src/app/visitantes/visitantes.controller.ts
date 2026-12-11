@@ -9,7 +9,11 @@ import { Throttle } from '@nestjs/throttler';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
-import { assertOperador } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito, isSindicoEstrito } from '../auth/tenant.util';
+import { Optional, ForbiddenException } from '@nestjs/common';
+import { TenantAccessService, ehFuncionarioDoApp } from '../auth/tenant-access.service';
+import { PrismaService } from '../prisma/prisma.service';
+import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
@@ -38,7 +42,21 @@ function docMascarado(doc: unknown) {
  */
 @Controller('condominios/:idCondominio/visitantes')
 export class VisitantesController {
-  constructor(private readonly service: VisitantesService) {}
+  constructor(
+    private readonly service: VisitantesService,
+    // F1-3 (11/12): só para saber se a pessoa está bloqueada antes de deixar desbloquear (@Optional: specs antigos).
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
+
+  /** F1-3: a pessoa (ou, sem a migração, o cadastro legado) está bloqueada hoje? Sem banco → trata como bloqueada. */
+  private async pessoaBloqueada(idCondominio: number, idRef: number): Promise<boolean> {
+    if (!this.prisma) return true;
+    const db: any = this.prisma;
+    const linha = pessoasMigrationEnabled(db)
+      ? await db.pessoas.findUnique({ where: { id: Number(idRef) }, select: { bloqueado: true, id_condominio: true } })
+      : await db.visitantes.findUnique({ where: { id: Number(idRef) }, select: { bloqueado: true, id_condominio: true } });
+    return !!linha && Number(linha.id_condominio) === Number(idCondominio) && Number(linha.bloqueado ?? 0) === 1;
+  }
 
   /** Achata a relação `apartamento` em `apto` / `apto_bloco` (compatível com o frontend antigo). */
   private flatten<T extends { apartamento?: { bloco: string | null; apto: string | null } | null }>(v: T) {
@@ -153,7 +171,7 @@ export class VisitantesController {
    */
   @SkipAudit()
   @Put('pessoa/:idRef')
-  atualizarPessoa(
+  async atualizarPessoa(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('idRef', ParseIntPipe) idRef: number,
     @Body() body: {
@@ -173,6 +191,14 @@ export class VisitantesController {
     // TODAS as visitas dela. Sem checagem de papel, um morador reescrevia o
     // cadastro de qualquer visitante do prédio — incluindo a tag de acesso.
     assertOperador(payload, 'editar o cadastro de uma pessoa');
+    // F1-3 (11/12): desbloquear quem está bloqueado devolve o acesso (e o service regrava tag_rfid/PIN): é do
+    // síndico, como reativar tag. Bloquear continua com a portaria; reenviar `bloqueado: 0` de quem já está
+    // desbloqueado (o formulário manda o objeto inteiro) não muda nada e segue liberado.
+    const pedeDesbloqueio =
+      body != null && (body as any).bloqueado !== undefined && (body as any).bloqueado !== null && Number((body as any).bloqueado) === 0;
+    if (pedeDesbloqueio && !isSindicoEstrito(payload) && (await this.pessoaBloqueada(idCondominio, idRef))) {
+      assertSindicoEstrito(payload, 'desbloquear pessoa bloqueada');
+    }
     return this.service.atualizarPessoa(idCondominio, idRef, body, payload);
   }
 
@@ -218,7 +244,44 @@ export class VisitantesController {
 
 @Controller('visitantes')
 export class VisitantesGlobalController {
-  constructor(private readonly service: VisitantesService) {}
+  constructor(
+    private readonly service: VisitantesService,
+    // F1-1 (11/12): só para a trava do funcionário do app abaixo. @Optional para os specs antigos, que instanciam só
+    // com o service; em produção o Nest sempre injeta (PrismaModule e TenantAccessModule são globais).
+    @Optional() private readonly tenant?: TenantAccessService,
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
+
+  /**
+   * F1-1 (11/12): a flag `cadastrar_visitante` não cobria as ações que ABREM acesso — o service só confere o
+   * condomínio para funcionário. Aqui, antes do service (que não foi tocado): funcionário do app (inclusive no
+   * console pelo QR) precisa da flag para check-in/liberar/solicitar; e `autorizar`/`negar` — a resposta do
+   * MORADOR — exigem dele vínculo atual com a unidade da visita. Síndico, console de portaria e morador: nada muda.
+   */
+  private async travaFuncionarioDoApp(id: number, payload: JwtPayload | undefined, modo: 'flag' | 'morador') {
+    if (!ehFuncionarioDoApp(payload)) return;
+    if (!this.prisma || !this.tenant) throw new ForbiddenException('Acesso negado: não foi possível conferir seu perfil.');
+    const db: any = this.prisma;
+    const alvo: { id_condominio: number | null; id_apartamento: number | null } | null = pessoasMigrationEnabled(db)
+      ? await db.visitas.findUnique({ where: { id: Number(id) }, select: { id_condominio: true, id_apartamento: true } })
+      : await db.visitantes.findUnique({ where: { id: Number(id) }, select: { id_condominio: true, id_apartamento: true } });
+    if (!alvo) return; // o service devolve o 404 de sempre
+    if (modo === 'flag') {
+      await this.tenant.assertOperadorCom(alvo.id_condominio, 'cadastrar_visitante', payload, 'liberar acesso de visitante');
+      return;
+    }
+    const idUser = idUsuarioDoToken(payload);
+    const vinculo =
+      idUser && alvo.id_apartamento
+        ? await db.apartamentos_Users.findFirst({
+            where: { id_user: idUser, id_apto: Number(alvo.id_apartamento) },
+            select: { id_apto: true },
+          })
+        : null;
+    if (!vinculo) {
+      throw new ForbiddenException('Acesso negado: só o morador da unidade responde a esta autorização.');
+    }
+  }
 
   private flatten<T extends { apartamento?: { bloco: string | null; apto: string | null } | null }>(v: T) {
     const { apartamento, ...rest } = v;
@@ -264,6 +327,7 @@ export class VisitantesGlobalController {
     // auth_status que a tela viu ao abrir o modal (opcional; o app não manda).
     @Body('esperado') esperado?: string | null,
   ) {
+    await this.travaFuncionarioDoApp(id, payload, 'flag');
     return this.service.checkIn(id, payload, idApartamento ? Number(idApartamento) : undefined, esperado);
   }
 
@@ -276,6 +340,7 @@ export class VisitantesGlobalController {
     // auth_status que a tela viu (o console manda; ver assertNegativaConhecida).
     @Body('esperado') esperado?: string | null,
   ) {
+    await this.travaFuncionarioDoApp(id, payload, 'flag');
     return this.service.liberarAcesso(id, payload, idApartamento ? Number(idApartamento) : undefined, esperado);
   }
 
@@ -298,6 +363,7 @@ export class VisitantesGlobalController {
     @Body('id_apartamento') idApartamento: number | string | undefined,
     @ReqUser() payload: JwtPayload,
   ) {
+    await this.travaFuncionarioDoApp(id, payload, 'flag');
     return this.service.solicitarAutorizacao(
       id,
       payload,
@@ -313,6 +379,7 @@ export class VisitantesGlobalController {
     @Body('darEntrada') darEntrada: boolean | undefined,
     @ReqUser() payload: JwtPayload,
   ) {
+    await this.travaFuncionarioDoApp(id, payload, 'morador');
     return this.service.autorizar(id, payload, darEntrada);
   }
 
@@ -323,6 +390,7 @@ export class VisitantesGlobalController {
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() payload: JwtPayload,
   ) {
+    await this.travaFuncionarioDoApp(id, payload, 'morador');
     return this.service.negar(id, payload);
   }
 

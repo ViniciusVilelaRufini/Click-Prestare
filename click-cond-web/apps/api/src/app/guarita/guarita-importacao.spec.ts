@@ -1,3 +1,4 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { ConflictException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { criarBancoFalso } from './guarita-banco-falso.testutil';
 import { GuaritaImportacaoService } from './guarita-importacao.service';
@@ -58,7 +59,7 @@ function montar() {
   const agente = new GuaritaAgenteService(db as any, facial);
   const importacao = new GuaritaImportacaoService(db as any);
   (agente as any).importacao = importacao;
-  const ctrl = new GuaritaController(importacao, new GuaritaOperacoesService(db as any));
+  const ctrl = new GuaritaController(importacao, new GuaritaOperacoesService(db as any), {} as any, {} as any, {} as any, operadorComFake() as any);
   const device = { id: 10, id_condominio: 7, nome: 'Guarita' };
   return { db, agente, importacao, ctrl, device };
 }

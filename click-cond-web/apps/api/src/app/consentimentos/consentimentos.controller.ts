@@ -4,7 +4,7 @@ import { ConsentimentosService } from './consentimentos.service';
 import { ConsentimentosTerceirosService, TipoPessoaTerceiro } from './consentimentos-terceiros.service';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { assertOperador } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito } from '../auth/tenant.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 
 // Rotas do app: o `sub` só é Users.id em token de usuário do app. O do
@@ -101,7 +101,7 @@ export class ConsentimentosCondominioController {
   }
 
   /**
-   * Síndico ou portaria revoga a biometria de um morador a pedido deste.
+   * Síndico revoga a biometria de um morador a pedido deste (M5: o porteiro não).
    */
   @Post('moradores/:idMorador/revogar-biometria')
   @HttpCode(200)
@@ -110,7 +110,8 @@ export class ConsentimentosCondominioController {
     @Param('idMorador', ParseIntPipe) idMorador: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'revogar biometria do morador');
+    // M5 (11/12): tirar o rosto do morador de todos os terminais é decisão do síndico, não do porteiro.
+    assertSindicoEstrito(user, 'revogar biometria do morador');
     const morador = await this.service.prismaClient.moradores.findUnique({
       where: { id: idMorador },
     });

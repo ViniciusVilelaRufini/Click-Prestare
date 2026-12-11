@@ -43,7 +43,7 @@ import {
 } from '../guarita/guarita.constantes';
 import { temaValido } from '../card-ao-vivo/conteudo';
 import { camposDoAlarme } from './alarme-aparelho.util';
-import { assertStaff, assertSindico, assertSindicoEstrito, assertOperador, isOperador } from './tenant.util';
+import { assertStaff, assertSindico, assertSindicoEstrito, assertOperador, isOperador, isSindicoEstrito } from './tenant.util';
 import { ApartamentosService } from '../apartamentos/apartamentos.service';
 import { calcularIdade, temTermoResponsavel, validarBiometria, validarMaioridade } from '../common/idade.util';
 import { POLITICA_VERSAO, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
@@ -4988,7 +4988,9 @@ export class MobileAuthService {
     // nascimento e unidade. A tela que consome (Moradores) so aparece para o
     // sindico, mas a restricao vivia so no app: qualquer morador chamava a
     // rota e levava a lista completa com os documentos.
-    assertOperador(user, 'listar os moradores do condominio');
+    // F3-4 (11/12): CPF, telefone, e-mail e nascimento do prédio inteiro — funcionário do app só com a flag
+    // `apartamentos` (a mesma que libera editar o cadastro).
+    await this.tenant.assertOperadorCom(idCond, 'apartamentos', user, 'listar os moradores do condominio');
     if (!this.prisma.isConnected) {
       throw new ServiceUnavailableException('Banco indisponível.');
     }
@@ -5288,6 +5290,16 @@ export class MobileAuthService {
         // (o app reenvia o Moradores.email, que pode diferir de Users).
         const trocaDaConta = emailMudou && this.ehTrocaDoEmailDaConta(mor.email, atual.user);
         const autoedicao = !!atual.id_user && atual.id_user === callerId;
+        // F3-2 (11/12): o morador trocava o PRÓPRIO `tipo` (ex.: "funcionario") e passava a entrar nas áreas sociais
+        // sem reserva; e uma edição sem `tipo` regravava o default 'proprietario' (inquilino virava proprietário).
+        // Na edição o tipo só muda quando vem no corpo, nunca na autoedição (salvo o síndico), e "funcionario" só
+        // pelo síndico.
+        const tipoInformado = mor.tipo != null || mor.vinculo != null;
+        let tipoEdicao: string | undefined = tipoInformado ? tipo : undefined;
+        if (tipoEdicao && autoedicao && !isSindicoEstrito(user)) tipoEdicao = undefined;
+        if (tipoEdicao && tipoEdicao !== String(atual.tipo ?? '').toLowerCase() && tipoEdicao === 'funcionario') {
+          assertSindicoEstrito(user, 'marcar morador como funcionário');
+        }
 
         // Autoedição do e-mail de acesso: prova de posse com a senha atual —
         // ANTES do conflito, para e-mail em uso e livre terem a mesma resposta.
@@ -5346,7 +5358,7 @@ export class MobileAuthService {
               ...(mor.email !== undefined && { email: mor.email }),
               ...(mor.telefone !== undefined && { telefone: mor.telefone }),
               ...(mor.data_nascimento && { data_nascimento: this.parseDate(mor.data_nascimento) }),
-              ...(tipo && { tipo }),
+              ...(tipoEdicao && { tipo: tipoEdicao }),
               ...(photoUrl !== null && { foto_pessoa: photoUrl }),
               ...(mor.extra1 !== undefined && { extra1: mor.extra1 || null }),
               ...(mor.extra2 !== undefined && { extra2: mor.extra2 || null }),
@@ -5733,6 +5745,28 @@ export class MobileAuthService {
       );
     }
 
+    // F3-5 (11/12): o e-mail de uma conta que já é morador de OUTRA unidade ligava essa conta como "membro" desta
+    // unidade (e trocava a foto dela) sem ela saber. Familiar pelo app só cria conta nova ou liga conta sem unidade;
+    // juntar contas de unidades diferentes é com o síndico.
+    const emailFamiliar = typeof mor.email === 'string' ? mor.email.trim().toLowerCase() : '';
+    if (emailFamiliar) {
+      const conta = await this.prisma.users.findFirst({
+        where: { OR: [{ email: emailFamiliar }, { login: emailFamiliar }] },
+        select: { id: true },
+      });
+      if (conta && conta.id !== callerId) {
+        const outraUnidade = await this.prisma.apartamentos_Users.findFirst({
+          where: { id_user: conta.id, id_apto: { not: idApto } },
+          select: { id_apto: true },
+        });
+        if (outraUnidade) {
+          throw new ForbiddenException(
+            'Este e-mail já é de um morador de outra unidade. Para vinculá-lo a esta unidade, fale com o síndico.',
+          );
+        }
+      }
+    }
+
     return this.saveMorador(
       { ...body, morador: { ...mor, id_apto: idApto, tipo: 'membro' } },
       false,
@@ -5878,6 +5912,17 @@ export class MobileAuthService {
     // A tela que usa isto e a "meu apartamento" — morador ve so a unidade
     // dele; portaria e sindico seguem vendo qualquer uma.
     await this.assertAptoDoMorador(Number(idApto), user);
+    // F3-4 (11/12): funcionário do app vê os moradores (com CPF/telefone/e-mail) de unidade que não é a dele só com a
+    // flag `apartamentos`.
+    if (ehFuncionarioDoApp(user)) {
+      const idUserFunc = Number(user.user?.id ?? user.sub);
+      const daUnidade = idUserFunc
+        ? await this.prisma.apartamentos_Users.findFirst({ where: { id_user: idUserFunc, id_apto: Number(idApto) }, select: { id_apto: true } })
+        : null;
+      if (!daUnidade) {
+        await this.tenant.assertOperadorCom(apto.id_condominio, 'apartamentos', user, 'ver os moradores de outra unidade');
+      }
+    }
     // Filtro de tipo opcional, comparado de forma robusta (normalizado x normalizado),
     // pois o banco tem valores legados/sujos ('Proprietário'/'morador'/null/'dependente').
     const tipoFiltro = tipo ? this.normalizeTipo(tipo) : undefined;
@@ -6575,6 +6620,25 @@ export class MobileAuthService {
     // id_condominio do body: exige vínculo do chamador com ele (evita cadastrar/rastrear em outro condomínio).
     await this.tenant.assertCondominio(Number(idCondominio), payload);
 
+    // F3-6 (11/12): o morador só pré-registra encomenda para unidade com que tem vínculo atual — bloco/apto do corpo
+    // eram aceitos como vinham, e o aviso podia casar com o pacote real de outra unidade. A equipe segue como antes.
+    if (!isOperador(payload)) {
+      const vinculos = await this.prisma.apartamentos_Users.findMany({
+        where: { id_user: idUser, apartamento: { id_condominio: Number(idCondominio) } },
+        select: { apartamento: { select: { bloco: true, apto: true } } },
+      });
+      const norm = (v: unknown) => (v == null ? '' : String(v).trim().toLowerCase());
+      const unidades = (vinculos ?? []).map((v: any) => v.apartamento).filter(Boolean);
+      const escolhida = dto.destinatario_apto
+        ? unidades.find((u: any) => norm(u.apto) === norm(apto) && (dto.destinatario_bloco == null || norm(u.bloco) === norm(bloco)))
+        : unidades.find((u: any) => norm(u.apto) === norm(apto) && norm(u.bloco) === norm(bloco)) ?? unidades[0];
+      if (!escolhida) {
+        throw new ForbiddenException('Você só pode registrar encomendas para a sua unidade.');
+      }
+      apto = String(escolhida.apto ?? '');
+      bloco = escolhida.bloco ?? null;
+    }
+
     if (!apto) {
       apto = 'Portaria';
     }
@@ -6657,6 +6721,26 @@ export class MobileAuthService {
     throw new ForbiddenException('Você não está vinculado a esta unidade.');
   }
 
+  /**
+   * F3-1 (11/12): placa e tag abrem o portão, então cadastrar/editar veículo pelo app exige vínculo ATUAL com uma
+   * unidade (Apartamentos_Users) — a linha de Moradores sozinha não basta: o morador marcado "Sem unidade" (saiu)
+   * continua com ela e cadastrava placa/tag com o token do app. Com a unidade escolhida, o vínculo tem de ser com ela.
+   */
+  private async exigirVinculoAtualParaVeiculo(idUser: number, m: { id_condominio: number; apto?: any }) {
+    // (resolveMoradorId já exige condomínio ativo.) Duas consultas simples em vez do filtro pela relação.
+    const vincs = await this.prisma.apartamentos_Users.findMany({
+      where: { id_user: idUser, ...(m.apto?.id ? { id_apto: Number(m.apto.id) } : {}) },
+      select: { id_apto: true },
+    });
+    const idsAptos = [...new Set((vincs ?? []).map((v: any) => Number(v.id_apto)))];
+    const noCondominio = idsAptos.length
+      ? await this.prisma.apartamentos.count({ where: { id: { in: idsAptos }, id_condominio: Number(m.id_condominio) } })
+      : 0;
+    if (!noCondominio) {
+      throw new ForbiddenException('Você não está vinculado a uma unidade deste condomínio. Fale com o síndico.');
+    }
+  }
+
   /** Normaliza e valida (padrão antigo ou Mercosul); lança 400 se inválida. */
   private normalizarPlaca(v: any) {
     return validarPlaca((v?.placa ?? '').toString());
@@ -6691,6 +6775,7 @@ export class MobileAuthService {
     if (!placa) throw new BadRequestException('Placa é obrigatória.');
     const m = await this.resolveMoradorId(idUser, idCondominio, idApartamento);
     if (!m) throw new BadRequestException('Você não é morador deste condomínio.');
+    await this.exigirVinculoAtualParaVeiculo(idUser, m);
     try {
       const criado = await this.prisma.veiculos.create({
         data: {
@@ -6848,6 +6933,7 @@ export class MobileAuthService {
     if (!placa) throw new BadRequestException('Placa é obrigatória.');
     const m = await this.resolveMoradorId(idUser, idCondominio, idApartamento);
     if (!m) throw new BadRequestException('Acesso negado.');
+    await this.exigirVinculoAtualParaVeiculo(idUser, m);
     try {
       // updateMany escopado ao morador — não deixa editar carro de outro.
       const r = await this.prisma.veiculos.updateMany({

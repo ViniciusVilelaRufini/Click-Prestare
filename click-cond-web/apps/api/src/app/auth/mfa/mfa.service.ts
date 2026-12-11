@@ -330,8 +330,17 @@ export class MfaService {
     return { success: true, message: 'Novo código enviado com sucesso!', expires_in_seconds: expiresInSeconds };
   }
 
-  async checkMailHealth() {
-    return this.mail.getHealth();
+  async checkMailHealth(): Promise<{ configured: boolean; provider: string; from: string; error?: string }> {
+    const h = await this.mail.getHealth();
+    if (h.configured) return { configured: true, provider: h.provider, from: h.from };
+    // M2: o detalhe (mensagem crua do servidor SMTP: host, usuário, código) fica só no log do servidor.
+    if (h.error) this.logger.warn(`Saúde do e-mail: falha no provedor ${h.provider}: ${h.error}`);
+    return {
+      configured: false,
+      provider: h.provider,
+      from: h.from,
+      error: h.provider === 'none' ? 'Nenhum provedor configurado' : 'Falha ao conectar ao provedor de e-mail (detalhes no log do servidor).',
+    };
   }
 
   async isDeviceTrusted(userId: number, deviceToken?: string): Promise<boolean> {

@@ -115,9 +115,6 @@ export function isOperador(user: JwtPayload | undefined): boolean {
   const ehStaffApp =
     tipo === 'sindico' ||
     tipo === 'funcionario' ||
-    tipo === 'admin' ||
-    tipo === 'superadmin' ||
-    tipo === 'administrador' ||
     tipo === 'porteiro' ||
     tipo === 'operador' ||
     (user as any).is_sindico === 1 ||

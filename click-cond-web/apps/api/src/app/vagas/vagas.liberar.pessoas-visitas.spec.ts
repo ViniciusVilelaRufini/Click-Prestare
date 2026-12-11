@@ -44,6 +44,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
         findMany: jest.fn(async () => []),
       },
       moradores: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => MORADORES) },
+      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
       apartamentos: { findFirst: jest.fn(async () => APTO) },
       $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
     };
@@ -90,6 +91,8 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
         codigo_acesso: '123456',
       }),
     });
+    // F1-4: liberar vaga não apaga bloqueio.
+    expect((prisma.visitas.update.mock.calls[0] as any)[0].data).not.toHaveProperty('bloqueado');
 
     expect(prisma.vagas.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
@@ -291,5 +294,19 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
     ).rejects.toThrow(BadRequestException);
 
     expect(prisma.visitas.update).not.toHaveBeenCalled();
+  });
+
+  it('F1-4: rejeita quando a PESSOA está bloqueada (visita sem bloqueio) e não grava nada', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { svc, prisma } = build();
+    prisma.visitas.findFirst.mockResolvedValueOnce({
+      id: 1000222, id_pessoa: 2000044, id_apartamento: APTO.id, codigo_acesso: '778899', bloqueado: 0,
+    });
+    prisma.pessoas.findUnique.mockResolvedValueOnce({ bloqueado: 1 });
+    await expect(
+      svc.liberar(1, APTO.id, { id_morador_titular: 5, tipo: 'visitante', id_visitante: 2000044, fim: '2099-09-22T18:00:00.000Z' }),
+    ).rejects.toThrow(BadRequestException);
+    expect(prisma.visitas.update).not.toHaveBeenCalled();
+    expect(prisma.vagas.create).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { ForbiddenException } from '@nestjs/common';
 import { GuaritaController } from './guarita.controller';
 
@@ -10,7 +11,7 @@ const sindico = { sub: 1, nome: 'Síndico', id_condominio: 1, typeAccess: 'Sindi
       listarBackups: jest.fn(async () => []),
       baixarBackup: jest.fn(async () => ({})),
     };
-    const ctrl = new GuaritaController(importacao, {} as any, {} as any, {} as any, {} as any);
+    const ctrl = new GuaritaController(importacao, {} as any, {} as any, {} as any, {} as any, operadorComFake() as any);
     return { importacao, ctrl };
   }
   const acoes: Array<[string, (c: GuaritaController, u: any) => unknown]> = [

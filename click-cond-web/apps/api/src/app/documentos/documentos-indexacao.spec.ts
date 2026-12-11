@@ -28,6 +28,7 @@ describe('DocumentosService — indexação para o assistente', () => {
     const storage: any = { isDataUrl: () => false, uploadDataUrl: jest.fn(), exigirArquivoDoRegistro: jest.fn(async () => undefined) };
     const tenant: any = {
       assertCondominio: jest.fn(async () => undefined),
+      assertPermissaoFuncionario: jest.fn(async () => undefined),
       assertEntidade: jest.fn(async () => undefined),
     };
     const chatIa: any = {

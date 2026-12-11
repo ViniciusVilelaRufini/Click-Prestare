@@ -1,3 +1,4 @@
+import { operadorComFake } from './testing/operador-com.fake';
 import { MobileAuthService } from './mobile-auth.service';
 import { MoradoresService } from '../moradores/moradores.service';
 
@@ -53,7 +54,7 @@ describe('Listas de morador — conta com vínculo em outro condomínio', () => 
       },
       apartamentos_Users: { findMany: jest.fn(async () => []) },
     });
-    const svc = new MobileAuthService(prisma, {} as any, {} as any, {} as any, {} as any, { assertCondominio: jest.fn(async () => undefined) } as any);
+    const svc = new MobileAuthService(prisma, {} as any, {} as any, {} as any, {} as any, { assertCondominio: jest.fn(async () => undefined), ...operadorComFake() } as any);
     const lista = await svc.getAllMoradores(1, sindico);
     expect(lista[0]).toMatchObject({ photo: 'https://s3/m500.jpg', foto_pessoa: 'https://s3/m500.jpg' });
     expect(lista[1]).toMatchObject({ photo: 'https://s3/u71.jpg' });

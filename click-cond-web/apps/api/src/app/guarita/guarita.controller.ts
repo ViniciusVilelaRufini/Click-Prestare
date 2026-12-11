@@ -9,6 +9,7 @@ import { GuaritaCapturaService } from './guarita-captura.service';
 import { GuaritaImportacaoService } from './guarita-importacao.service';
 import { GuaritaOperacoesService } from './guarita-operacoes.service';
 import { autorDoUsuario } from './guarita-comum.util';
+import { TenantAccessService } from '../auth/tenant-access.service';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 
 /**
@@ -18,6 +19,9 @@ import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
  * permissão que protege Veículos/Tags (assertOperador: síndico, funcionário ou
  * operador da portaria). Guarita de outro condomínio → 404. As rotas sem
  * `:deviceId` (alertas) são declaradas ANTES das com `:deviceId`.
+ *
+ * G1 (11/12): toda mutação (portões, captura, cadastro, vínculo, aprovação, regravação…) exige do funcionário do
+ * app — inclusive no console pelo QR — a flag `apartamentos` da ficha; síndico e console de portaria como antes.
  *
  * Nenhuma resposta daqui contém a palavra de autorização do Guarita.
  */
@@ -29,6 +33,7 @@ export class GuaritaController {
     private readonly eventos: GuaritaEventosService,
     private readonly portoes: GuaritaPortoesService,
     private readonly captura: GuaritaCapturaService,
+    private readonly tenant: TenantAccessService,
   ) {}
 
   // ------------------------------------------- alertas (ANTES de :deviceId)
@@ -85,7 +90,7 @@ export class GuaritaController {
     @Body() body: PortaoDto,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'cadastrar portão do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'cadastrar portão do Guarita');
     assertSindicoEstrito(user, 'cadastrar portão do Guarita');
     return this.portoes.criar(idCondominio, deviceId, body);
   }
@@ -98,7 +103,7 @@ export class GuaritaController {
     @Body() body: PortaoDto,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'editar portão do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'editar portão do Guarita');
     assertSindicoEstrito(user, 'editar portão do Guarita');
     return this.portoes.atualizar(idCondominio, deviceId, idPortao, body);
   }
@@ -110,7 +115,7 @@ export class GuaritaController {
     @Param('idPortao', ParseIntPipe) idPortao: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'remover portão do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'remover portão do Guarita');
     assertSindicoEstrito(user, 'remover portão do Guarita');
     return this.portoes.remover(idCondominio, deviceId, idPortao);
   }
@@ -141,7 +146,7 @@ export class GuaritaController {
     @Body() body: { id_veiculo?: number },
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'cadastrar controle/tag no Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'cadastrar controle/tag no Guarita');
     return this.captura.abrir(idCondominio, deviceId, body?.id_veiculo, autorDoUsuario(user));
   }
 
@@ -162,7 +167,7 @@ export class GuaritaController {
     @Body() body: { tipo?: number; serial_hex?: string; id_veiculo?: number },
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'cadastrar controle/tag no Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'cadastrar controle/tag no Guarita');
     return this.captura.confirmar(idCondominio, deviceId, body, autorDoUsuario(user));
   }
 
@@ -173,7 +178,7 @@ export class GuaritaController {
     @Body() body: { id_veiculo?: number; tipo?: number; codigo_impresso?: string },
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'cadastrar tag/cartão no Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'cadastrar tag/cartão no Guarita');
     return this.captura.cadastrarDigitado(idCondominio, deviceId, body, autorDoUsuario(user));
   }
 
@@ -185,7 +190,7 @@ export class GuaritaController {
     @Param('deviceId', ParseIntPipe) deviceId: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'importar o cadastro do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'importar o cadastro do Guarita');
     assertSindicoEstrito(user, 'importar o cadastro do Guarita');
     return this.importacao.solicitar(idCondominio, deviceId, 'importar', autorDoUsuario(user));
   }
@@ -196,7 +201,7 @@ export class GuaritaController {
     @Param('deviceId', ParseIntPipe) deviceId: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'conferir o cadastro do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'conferir o cadastro do Guarita');
     assertSindicoEstrito(user, 'conferir o cadastro do Guarita');
     return this.importacao.solicitar(idCondominio, deviceId, 'conferir', autorDoUsuario(user));
   }
@@ -247,7 +252,7 @@ export class GuaritaController {
     @Param('deviceId', ParseIntPipe) deviceId: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'atualizar os receptores do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'atualizar os receptores do Guarita');
     assertSindicoEstrito(user, 'atualizar os receptores do Guarita');
     return this.operacoes.solicitarAtualizarReceptores(idCondominio, deviceId, autorDoUsuario(user));
   }
@@ -260,7 +265,7 @@ export class GuaritaController {
     @Body() body: { id_veiculo?: number },
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'vincular dispositivo do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'vincular dispositivo do Guarita');
     return this.importacao.vincular(idCondominio, deviceId, idTag, body?.id_veiculo);
   }
 
@@ -273,7 +278,7 @@ export class GuaritaController {
     @Body() body: { tipo?: number; codigo_impresso?: string } | undefined,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'aprovar tag no Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'aprovar tag no Guarita');
     return this.operacoes.aprovar(idCondominio, deviceId, idTag, body, autorDoUsuario(user));
   }
 
@@ -285,7 +290,7 @@ export class GuaritaController {
     @Param('idTag', ParseIntPipe) idTag: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'remover dispositivo do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'remover dispositivo do Guarita');
     return this.operacoes.removerDeNovo(idCondominio, deviceId, idTag, autorDoUsuario(user));
   }
 
@@ -297,7 +302,7 @@ export class GuaritaController {
     @Param('idTag', ParseIntPipe) idTag: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'regravar dispositivo no Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'regravar dispositivo no Guarita');
     return this.operacoes.regravar(idCondominio, deviceId, idTag, autorDoUsuario(user));
   }
 
@@ -312,7 +317,7 @@ export class GuaritaController {
     @Param('idTag', ParseIntPipe) idTag: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'desfazer vínculo de dispositivo do Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'desfazer vínculo de dispositivo do Guarita');
     return this.operacoes.desfazer(idCondominio, deviceId, idTag, autorDoUsuario(user));
   }
 
@@ -324,7 +329,7 @@ export class GuaritaController {
     @Param('idTag', ParseIntPipe) idTag: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'recusar tag no Guarita');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'recusar tag no Guarita');
     return this.operacoes.recusar(idCondominio, deviceId, idTag);
   }
 

@@ -205,7 +205,7 @@ export class AreasSociaisService {
       .toLowerCase();
     if (tipo === 'morador') return false;
     if (
-      ['sindico', 'funcionario', 'admin', 'superadmin', 'administrador', 'porteiro', 'operador'].includes(tipo)
+      ['sindico', 'funcionario', 'porteiro', 'operador'].includes(tipo)
     ) {
       return true;
     }
@@ -934,6 +934,30 @@ export class AreasSociaisService {
     // Operador sem Users.id (porteiro do console) só reserva "em nome do apartamento".
     if (!donoReservaId) {
       throw new BadRequestException('Escolha o apartamento e reserve em nome dele.');
+    }
+    if (!peloSindico && typeAccess !== 'Morador') {
+      // F4-2 (11/12): síndico/funcionário pelo app SEM agendarPeloSindico aceitava qualquer id_apartamento — de
+      // outro condomínio inclusive — e, em área sem aprovação, a reserva nascia aprovada e enrolava os moradores
+      // dessa unidade no terminal, contornando a flag `areas_sociais`. Agora: unidade do condomínio da área e, se
+      // não for a do próprio usuário, a flag (síndico e console passam).
+      const aptoAlvo = agendamento.id_apartamento
+        ? await this.prisma.apartamentos.findUnique({
+            where: { id: Number(agendamento.id_apartamento) },
+            select: { id_condominio: true },
+          })
+        : null;
+      if (!aptoAlvo || aptoAlvo.id_condominio !== areaAlvo.id_condominio) {
+        throw new BadRequestException('Apartamento inválido para esta área.');
+      }
+      const daPropriaUnidade = userId
+        ? await this.prisma.apartamentos_Users.findFirst({
+            where: { id_user: Number(userId), id_apto: Number(agendamento.id_apartamento) },
+            select: { id_apto: true },
+          })
+        : null;
+      if (!daPropriaUnidade) {
+        await this.tenant.assertOperadorCom(areaAlvo.id_condominio, 'areas_sociais', user, 'reservar área para outra unidade');
+      }
     }
 
     // Converter string DD/MM/YYYY para Date

@@ -2,6 +2,7 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { JwtPayload } from './jwt-payload.interface';
 import { idUsuarioDoToken } from './usuario-do-token.util';
+import { assertOperador, isOperador } from './tenant.util';
 import { MSG_FUNCIONARIO_DESATIVADO, loginPortariaDesativadoNoCondominio } from './login-portaria-desativado.util';
 
 /**
@@ -93,15 +94,8 @@ export class TenantAccessService {
     // `condominio.ativo = 1`, o mesmo corte que a web faz no login.
     const tipo = (payload.typeAccess ?? payload.user?.typeAccess ?? (payload as any).role ?? '').toString().toLowerCase();
 
-    if (
-      tipo === 'admin' ||
-      tipo === 'superadmin' ||
-      tipo === 'administrador' ||
-      (payload as any).role === 'admin' ||
-      (payload.user as any)?.role === 'admin'
-    ) {
-      return;
-    }
+    // M1 (11/12): não há papel "admin/superadmin/administrador" que libere todos os condomínios. Nenhum emissor de
+    // token gera esses valores; o bypass era código morto que daria poder total a qualquer token futuro com eles.
 
     if (tipo === 'sindico' || (payload as any).is_sindico === 1 || payload.user?.is_sindico === 1) {
       const vinc = await this.prisma.sindicos_Condominios.findFirst({
@@ -223,6 +217,50 @@ export class TenantAccessService {
       throw new ForbiddenException(
         'Acesso negado: seu perfil não tem permissão para esta área. Fale com o síndico.',
       );
+    }
+  }
+
+  /**
+   * `assertOperador` + a flag da ficha (auditoria IDOR 11/12, causa comum).
+   *
+   * `assertOperador` aceita qualquer funcionário do app como se fosse o console; as flags de `Funcionarios` eram
+   * cobradas rota a rota e esquecidas em várias. Aqui as duas coisas andam juntas:
+   *  - síndico e operador do console com login de portaria (sem typeAccess de funcionário) passam como hoje;
+   *  - funcionário do app (inclusive a sessão de console aberta pelo QR, que carrega typeAccess 'Funcionario')
+   *    só passa com a flag ligada na ficha daquele condomínio;
+   *  - morador e sessão sem papel de operador: 403.
+   * Diferente de `assertPermissaoFuncionario`, banco indisponível NEGA o funcionário (falha fechada).
+   */
+  async assertOperadorCom(
+    idCondominio: number | null | undefined,
+    permissao: PermissaoFuncionario,
+    payload: JwtPayload | undefined,
+    contexto = 'ação',
+  ): Promise<void> {
+    assertOperador(payload, contexto);
+    if (!ehFuncionarioDoApp(payload)) return;
+    if (!this.prisma.isConnected) {
+      throw new ForbiddenException('Acesso negado: não foi possível conferir a permissão do seu perfil.');
+    }
+    if (idCondominio == null || !Number(idCondominio)) {
+      throw new ForbiddenException(`Acesso negado: ${contexto} sem condomínio definido.`);
+    }
+    await this.assertPermissaoFuncionario(Number(idCondominio), permissao, payload);
+  }
+
+  /** Versão booleana de `assertOperadorCom`, para recortar dado pessoal em vez de recusar a leitura. */
+  async podeOperadorCom(
+    idCondominio: number | null | undefined,
+    permissao: PermissaoFuncionario,
+    payload: JwtPayload | undefined,
+  ): Promise<boolean> {
+    if (!isOperador(payload)) return false;
+    try {
+      await this.assertOperadorCom(idCondominio, permissao, payload);
+      return true;
+    } catch (e) {
+      if (e instanceof ForbiddenException) return false;
+      throw e;
     }
   }
 

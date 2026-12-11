@@ -9,10 +9,10 @@ import { DashboardController } from './dashboard.controller';
  * /dashboard/summary e /dashboard/meus-eventos, já recortados por usuário.
  */
 describe('Dashboard do console — exige operador', () => {
-  it('morador é recusado', () => {
+  it('morador é recusado', async () => {
     const service: any = { summary: jest.fn(async () => ({})) };
     const ctrl = new DashboardController(service);
-    expect(() => ctrl.get(1, { sub: 50, nome: 'QA morador', typeAccess: 'Morador' } as any)).toThrow(ForbiddenException);
+    await expect(ctrl.get(1, { sub: 50, nome: 'QA morador', typeAccess: 'Morador' } as any)).rejects.toBeInstanceOf(ForbiddenException);
     expect(service.summary).not.toHaveBeenCalled();
   });
 
@@ -25,10 +25,10 @@ describe('Dashboard do console — exige operador', () => {
 });
 
 describe('Movimento de hoje (painel expandido) — exige operador', () => {
-  it('morador é recusado', () => {
+  it('morador é recusado', async () => {
     const service: any = { movimentoHoje: jest.fn(async () => ({})) };
     const ctrl = new DashboardController(service);
-    expect(() => ctrl.movimentoHoje(1, { sub: 50, nome: 'QA morador', typeAccess: 'Morador' } as any)).toThrow(ForbiddenException);
+    await expect(ctrl.movimentoHoje(1, { sub: 50, nome: 'QA morador', typeAccess: 'Morador' } as any)).rejects.toBeInstanceOf(ForbiddenException);
     expect(service.movimentoHoje).not.toHaveBeenCalled();
   });
 

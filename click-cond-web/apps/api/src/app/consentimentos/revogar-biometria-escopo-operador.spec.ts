@@ -1,3 +1,4 @@
+import { ForbiddenException } from '@nestjs/common';
 import { ConsentimentosService, REVOGADO_PELO_OPERADOR } from './consentimentos.service';
 import { ConsentimentosCondominioController } from './consentimentos.controller';
 
@@ -153,8 +154,19 @@ describe('Revogação de biometria pelo operador — só no condomínio dele', (
       revogarBiometria: jest.fn(async () => ({ ok: true })),
     };
     const ctrl = new ConsentimentosCondominioController(service, {} as any);
-    await ctrl.revogarBiometriaMorador(1, 1, { sub: 3, nome: 'Porteiro', id_condominio: 1 } as any);
-    expect(service.revogarBiometria).toHaveBeenCalledWith(7, 'Porteiro', 1);
+    await ctrl.revogarBiometriaMorador(1, 1, { sub: 3, nome: 'Síndica', id_condominio: 1, typeAccess: 'Sindico' } as any);
+    expect(service.revogarBiometria).toHaveBeenCalledWith(7, 'Síndica', 1);
+  });
+
+  it('M5: porteiro não revoga a biometria de morador (403)', async () => {
+    const service: any = {
+      prismaClient: { moradores: { findUnique: jest.fn(async () => ({ id: 1, id_user: 7, id_condominio: 1 })) } },
+      revogarBiometria: jest.fn(async () => ({ ok: true })),
+    };
+    const ctrl = new ConsentimentosCondominioController(service, {} as any);
+    await expect(ctrl.revogarBiometriaMorador(1, 1, { sub: 3, nome: 'Porteiro', id_condominio: 1, turno: 'Síndico' } as any))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.revogarBiometria).not.toHaveBeenCalled();
   });
 
   // Cada linha pode esperar até 30 s pelo lock do morador; em sequência, 2–3 linhas passavam dos 60 s do

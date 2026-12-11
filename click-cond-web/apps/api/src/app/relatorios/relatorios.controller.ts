@@ -89,6 +89,11 @@ export class RelatoriosController {
     }
     // Exporta TODAS as ocorrências (descrição, resposta, autor): o funcionário do app sem a flag
     // `ocorrencias` não lê as privadas em lugar nenhum, então não baixa o relatório.
+    // M4 (11/12): o relatório de visitantes (nome, documento, unidade, fotos) é da área de visitantes.
+    if (tipo === 'visitantes' && ehFuncionarioDoApp(payload)) {
+      if (!this.tenant) throw new ForbiddenException('Acesso negado.');
+      await this.tenant.assertOperadorCom(idCondominio, 'cadastrar_visitante', payload, 'baixar o relatório de visitantes');
+    }
     if (tipo === 'ocorrencias' && ehFuncionarioDoApp(payload)) {
       if (!this.tenant) throw new ForbiddenException('Acesso negado.');
       await this.tenant.assertPermissaoFuncionario(idCondominio, 'ocorrencias', payload);
@@ -183,7 +188,7 @@ export class RelatoriosController {
     assertOperador(payload, 'consultar o histórico de eventos');
     const inicio = dataIsoOuErro(dataInicio, 'dataInicio');
     const fim = dataIsoOuErro(dataFim, 'dataFim');
-    return this.service.getEventos(
+    const r = await this.service.getEventos(
       idCondominio,
       inicio,
       fim,
@@ -193,6 +198,21 @@ export class RelatoriosController {
       // Documento sempre com os 4 últimos dígitos, para qualquer papel: a tela não tem "revelar".
       await this.recorteOcorrencias(idCondominio, payload),
     );
+    // M4 (11/12): funcionário do app sem `cadastrar_visitante` vê o histórico sem o rosto das pessoas.
+    if (ehFuncionarioDoApp(payload)) {
+      const pode = this.tenant ? await this.tenant.podeOperadorCom(idCondominio, 'cadastrar_visitante', payload) : false;
+      if (!pode && r && Array.isArray((r as any).items)) {
+        return {
+          ...r,
+          items: (r as any).items.map((e: any) => {
+            if (!e?.detalhes) return e;
+            const { fotoPessoa: _f, fotoDocumento: _d, ...resto } = e.detalhes;
+            return { ...e, detalhes: resto };
+          }),
+        };
+      }
+    }
+    return r;
   }
 }
 
