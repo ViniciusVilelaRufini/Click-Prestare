@@ -15,7 +15,9 @@ class MainActivity: FlutterFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createNotificationChannel()
-        sobreBloqueioSeForAlarme(intent)
+        // Activity recriada (processo morto, rotação): não é uma tela cheia
+        // nova; o Dart religa se houver alarme tocando.
+        if (savedInstanceState == null) sobreBloqueioSeForAlarme(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -31,7 +33,10 @@ class MainActivity: FlutterFragmentActivity() {
      * notificação continua pedindo o desbloqueio do sistema (D3).
      */
     private fun sobreBloqueioSeForAlarme(intent: Intent?) {
-        if (intent?.action != "SELECT_NOTIFICATION") return
+        if (intent == null || intent.action != "SELECT_NOTIFICATION") return
+        // Reaberto pelos Recentes com o intent antigo do alarme: o plugin
+        // também ignora (launchedActivityFromHistory).
+        if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return
         val payload = intent.getStringExtra("payload") ?: return
         if (payload.contains("\"plantao_alarme\"")) sobreBloqueio(true)
     }
@@ -79,7 +84,12 @@ class MainActivity: FlutterFragmentActivity() {
             @Suppress("DEPRECATION")
             val flags = WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
                 WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-            if (ligar) window.addFlags(flags) else window.clearFlags(flags)
+            if (ligar) {
+                window.addFlags(flags)
+            } else {
+                @Suppress("DEPRECATION")
+                window.clearFlags(flags or WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD)
+            }
         }
         if (ligar) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -96,6 +106,10 @@ class MainActivity: FlutterFragmentActivity() {
             return
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            // Android 7: sem callback; a flag antiga pede o desbloqueio e o
+            // próximo toque no Ciente já encontra o celular desbloqueado.
+            @Suppress("DEPRECATION")
+            window.addFlags(WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD)
             result.success(false)
             return
         }
