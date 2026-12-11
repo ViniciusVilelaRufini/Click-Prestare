@@ -22,6 +22,7 @@ import { InterfonePortariaController } from './interfone-portaria.controller';
 import { InterfonePushService } from './interfone-push.service';
 import { InterfoneService } from './interfone.service';
 import { PlantaoModule } from '../plantao/plantao.module';
+import { QualidadeIaService } from './qualidade-ia.service';
 import { VozControleClient } from './voz-controle.client';
 
 // Prisma, Notifications, Storage, Auditoria e Realtime são módulos globais.
@@ -57,9 +58,19 @@ import { VozControleClient } from './voz-controle.client';
     InterfoneIaAlertaService,
     InterfoneEscutaService,
     InterfoneVersaoAtendeuService,
+    QualidadeIaService,
   ],
   // InterfoneConfigService: o CRM liga o módulo (crm/crm-interfone.controller.ts).
   // InterfonePedidosService: a central pede a autorização ao morador (central/central.service.ts).
-  exports: [InterfoneService, InterfoneAcoesService, InterfoneConfigService, InterfonePushService, InterfonePedidosService, VozControleClient],
+  // QualidadeIaService: painel de qualidade da IA no CRM (crm/crm-interfone.controller.ts).
+  exports: [
+    InterfoneService,
+    InterfoneAcoesService,
+    InterfoneConfigService,
+    InterfonePushService,
+    InterfonePedidosService,
+    VozControleClient,
+    QualidadeIaService,
+  ],
 })
 export class InterfoneModule {}

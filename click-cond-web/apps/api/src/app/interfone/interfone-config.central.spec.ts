@@ -101,7 +101,7 @@ describe('CRM: lista de clientes com a central', () => {
   it('devolve central_contratada, ia_portao_ativa, ia_liberada, numero_portaria e instrucao_entregas', async () => {
     process.env['IA_PORTAO_CONDOMINIOS'] = '1';
     const m = montar({ central_contratada: 1, ia_portao_ativa: 1, interfone_numero_portaria: '9', instrucao_entregas: 'Deixe no armário.' });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     const lista = await c.clientes();
     expect(lista).toEqual(
       expect.arrayContaining([
@@ -131,7 +131,7 @@ describe('CRM: lista de clientes com a central', () => {
 
   it('ia_liberada segue a lista IA_PORTAO_CONDOMINIOS: vazia ou inválida → ninguém', async () => {
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     const liberados = async () => (await c.clientes()).filter((x) => x.ia_liberada).map((x) => x.id);
     await expect(liberados()).resolves.toEqual([]);
     process.env['IA_PORTAO_CONDOMINIOS'] = '2, 7';
@@ -144,7 +144,7 @@ describe('CRM: lista de clientes com a central', () => {
 describe('CRM: central contratada', () => {
   it('central exige interfone contratado (400 interfone_nao_contratado)', async () => {
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.central(2, true, ADMIN)).rejects.toMatchObject({
       status: 400,
       response: expect.objectContaining({ motivo: 'interfone_nao_contratado' }),
@@ -154,7 +154,7 @@ describe('CRM: central contratada', () => {
 
   it('liga e desliga com auditoria; desligar não exige interfone contratado', async () => {
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.central(1, true, ADMIN)).resolves.toEqual({ id: 1, central_contratada: true, ia_portao_ativa: false });
     expect(m.cond1().central_contratada).toBe(1);
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
@@ -167,7 +167,7 @@ describe('CRM: central contratada', () => {
 
   it('ligar a central com um ramal igual ao número da portaria → 400 ramal_conflita_portaria, citando a unidade', async () => {
     const m = montar({ interfone_numero_portaria: '201' });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     const erro: any = await c.central(1, true, ADMIN).catch((e) => e);
     expect(erro).toMatchObject({ status: 400, response: expect.objectContaining({ motivo: 'ramal_conflita_portaria' }) });
     expect(erro.response.message).toContain('Bloco A · Apto 201');
@@ -180,7 +180,7 @@ describe('CRM: central contratada', () => {
   it('desligar a central desliga a IA no portão (e audita as duas)', async () => {
     process.env['IA_PORTAO_CONDOMINIOS'] = '1';
     const m = montar({ central_contratada: 1, ia_portao_ativa: 1 });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.central(1, false, ADMIN)).resolves.toEqual({ id: 1, central_contratada: false, ia_portao_ativa: false });
     expect(m.cond1()).toMatchObject({ central_contratada: 0, ia_portao_ativa: 0 });
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
@@ -196,7 +196,7 @@ describe('CRM: central contratada', () => {
   it('ligar a central não liga a IA no portão', async () => {
     process.env['IA_PORTAO_CONDOMINIOS'] = '1';
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.central(1, true, ADMIN)).resolves.toEqual({ id: 1, central_contratada: true, ia_portao_ativa: false });
     expect(m.cond1().ia_portao_ativa).toBe(0);
   });
@@ -207,7 +207,7 @@ describe('CRM: IA no portão (teste)', () => {
 
   it('ligar IA fora da lista → 400 ia_nao_liberada, sem gravar nem auditar', async () => {
     const m = montar({ central_contratada: 1 });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     // Lista vazia (padrão) = ninguém.
     await expect(c.ia(1, true, ADMIN)).rejects.toMatchObject({
       status: 400,
@@ -229,7 +229,7 @@ describe('CRM: IA no portão (teste)', () => {
   it('ligar sem central contratada → 400 central_nao_contratada (mesmo na lista)', async () => {
     process.env['IA_PORTAO_CONDOMINIOS'] = '1';
     const m = montar({ central_contratada: 0 });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.ia(1, true, ADMIN)).rejects.toMatchObject({
       status: 400,
       response: expect.objectContaining({ motivo: 'central_nao_contratada' }),
@@ -241,7 +241,7 @@ describe('CRM: IA no portão (teste)', () => {
   it('na lista e com central: liga e audita', async () => {
     process.env['IA_PORTAO_CONDOMINIOS'] = '1';
     const m = montar({ central_contratada: 1 });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.ia(1, true, ADMIN)).resolves.toEqual({ id: 1, ia_portao_ativa: true });
     expect(m.cond1().ia_portao_ativa).toBe(1);
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
@@ -251,7 +251,7 @@ describe('CRM: IA no portão (teste)', () => {
 
   it('desligar sempre pode (fora da lista e sem central)', async () => {
     const m = montar({ central_contratada: 0, ia_portao_ativa: 1 });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.ia(1, false, ADMIN)).resolves.toEqual({ id: 1, ia_portao_ativa: false });
     expect(m.cond1().ia_portao_ativa).toBe(0);
   });
@@ -259,7 +259,7 @@ describe('CRM: IA no portão (teste)', () => {
   it('valor que não é booleano → 400; condomínio inexistente → 404', async () => {
     process.env['IA_PORTAO_CONDOMINIOS'] = '1,999';
     const m = montar({ central_contratada: 1 });
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.ia(1, 1 as any, ADMIN)).rejects.toMatchObject({ status: 400 });
     await expect(c.ia(999, true, ADMIN)).rejects.toMatchObject({ status: 404 });
     await expect(c.ia(999, false, ADMIN)).rejects.toMatchObject({ status: 404 });
@@ -269,7 +269,7 @@ describe('CRM: IA no portão (teste)', () => {
 describe('CRM: número da portaria e instruções de entrega', () => {
   it('grava número (1–8 dígitos) e instruções; vazio limpa as instruções', async () => {
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.portaria(1, { numero_portaria: '9000', instrucao_entregas: '  O morador vai descer. ' }, ADMIN)).resolves.toEqual({
       id: 1,
       numero_portaria: '9000',
@@ -282,7 +282,7 @@ describe('CRM: número da portaria e instruções de entrega', () => {
 
   it('numero_portaria igual a um ramal é recusado (400 numero_conflita_ramal)', async () => {
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.portaria(1, { numero_portaria: '106' }, ADMIN)).rejects.toMatchObject({
       status: 400,
       response: expect.objectContaining({ motivo: 'numero_conflita_ramal' }),
@@ -292,7 +292,7 @@ describe('CRM: número da portaria e instruções de entrega', () => {
 
   it('número fora do formato → 400', async () => {
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     for (const n of ['', '123456789', '12a', ' ', 5 as any]) {
       await expect(c.portaria(1, { numero_portaria: n }, ADMIN)).rejects.toMatchObject({ status: 400 });
     }
@@ -308,14 +308,14 @@ describe('CRM: agenda da portaria', () => {
       { id_condominio: 1, ...SEG_CENTRAL },
       { id_condominio: 2, dia_semana: 0, inicio: '00:00', fim: '24:00', destino: 'central' },
     ]);
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.agenda(1)).resolves.toEqual([SEG_CENTRAL, SEG_LOCAL]);
     await expect(c.agenda(999)).rejects.toMatchObject({ status: 404 });
   });
 
   it('PUT troca a agenda inteira e audita', async () => {
     const m = montar({}, [{ id_condominio: 1, dia_semana: 3, inicio: '10:00', fim: '11:00', destino: 'central' }]);
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(c.salvarAgenda(1, [SEG_LOCAL, SEG_CENTRAL], ADMIN)).resolves.toEqual([SEG_CENTRAL, SEG_LOCAL]);
     expect(m.agenda.linhas().filter((l) => l.id_condominio === 1)).toHaveLength(2);
     expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'INTERFONE_CONFIG', id_condominio: 1 }));
@@ -325,7 +325,7 @@ describe('CRM: agenda da portaria', () => {
 
   it('agenda sobreposta é recusada (400 agenda_invalida) e nada muda', async () => {
     const m = montar({}, [{ id_condominio: 1, ...SEG_CENTRAL }]);
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     await expect(
       c.salvarAgenda(1, [SEG_CENTRAL, { dia_semana: 1, inicio: '06:00', fim: '08:00', destino: 'local' }], ADMIN),
     ).rejects.toMatchObject({ status: 400, response: expect.objectContaining({ motivo: 'agenda_invalida' }) });

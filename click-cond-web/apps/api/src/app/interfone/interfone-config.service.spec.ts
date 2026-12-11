@@ -579,7 +579,7 @@ describe('CRM: contratado', () => {
 
   it('lista clientes e liga/desliga o contratado com auditoria', async () => {
     const m = montar();
-    const c = new CrmInterfoneController(m.svc);
+    const c = new CrmInterfoneController(m.svc, {} as any);
     const lista = await c.clientes();
     expect(lista).toEqual(expect.arrayContaining([expect.objectContaining({ id: 1, nome: 'Residencial Teste', contratado: true })]));
     await expect(c.contratado(1, false, { sub: 1, nome: 'Admin', role: 'crm_admin' } as any)).resolves.toEqual({ id: 1, contratado: false });
