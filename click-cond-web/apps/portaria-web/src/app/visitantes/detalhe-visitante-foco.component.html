@@ -1,0 +1,125 @@
+<div class="flex items-center gap-3 mb-4">
+  <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" aria-label="Voltar para o resumo" (click)="voltar.emit()">← Voltar</button>
+  <div class="text-sm" style="color: var(--ink-muted)">
+    {{ dados().visitante.nome }} › <span style="color: var(--ink)">{{ titulo() }}</span>
+  </div>
+</div>
+
+<ng-template #linha let-e>
+  <li data-evento class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2" style="border-bottom: 1px solid var(--line-100)">
+    <span class="font-semibold" style="color: var(--ink)">{{ e.timestamp | date: 'dd/MM/yyyy HH:mm' }}</span>
+    <span class="ps-tag">{{ e.metodoLabel }}</span>
+    @if (e.terminalNome) { <span style="color: var(--ink-muted)">{{ e.terminalNome }}</span> }
+    @if (e.confianca != null) { <span style="color: var(--ink-muted)">{{ e.confianca }}%</span> }
+    @if (e.blocoApto) { <span style="color: var(--ink-muted)">{{ e.blocoApto }}</span> }
+    @if (e.observacao) { <span style="color: var(--signal-warn)">{{ e.observacao }}</span> }
+  </li>
+</ng-template>
+
+@switch (foco().tipo) {
+  @case ('permanencia') {
+    <div class="ps-pessoa-kpi mb-4" style="--tom: var(--signal-ok)">
+      <span class="ps-label">Permanência média</span>
+      <strong>{{ formatarDuracao(dados().stats.tempoMedioMs) }}</strong>
+    </div>
+    @if (pares().length === 0) {
+      <p style="color: var(--ink-muted)">Nenhum registro.</p>
+    } @else {
+      <ul>
+        @for (p of pares(); track p.entrada.timestamp) {
+          <li data-evento class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2" style="border-bottom: 1px solid var(--line-100)">
+            <span style="color: var(--ink)">{{ p.entrada.timestamp | date: 'dd/MM/yyyy HH:mm' }}</span>
+            <span style="color: var(--ink-muted)">→</span>
+            @if (p.saida) {
+              <span style="color: var(--ink)">{{ p.saida.timestamp | date: 'dd/MM/yyyy HH:mm' }}</span>
+              <span class="ps-tag">{{ formatarDuracao(p.duracaoMs) }}</span>
+            } @else {
+              <span class="ps-tag" style="color: var(--signal-warn)">Em aberto</span>
+            }
+          </li>
+        }
+      </ul>
+    }
+  }
+  @case ('metodo') {
+    <div class="grid gap-4 md:grid-cols-2">
+      <section>
+        <div class="ps-label mb-2">Facial ({{ metodos().facial.length }})</div>
+        <ul>
+          @for (e of metodos().facial; track e.timestamp + e.evento) {
+            <ng-container *ngTemplateOutlet="linha; context: { $implicit: e }" />
+          } @empty { <li style="color: var(--ink-muted)">Nenhum registro.</li> }
+        </ul>
+      </section>
+      <section>
+        <div class="ps-label mb-2">PIN ({{ metodos().pin.length }})</div>
+        <ul>
+          @for (e of metodos().pin; track e.timestamp + e.evento) {
+            <ng-container *ngTemplateOutlet="linha; context: { $implicit: e }" />
+          } @empty { <li style="color: var(--ink-muted)">Nenhum registro.</li> }
+        </ul>
+      </section>
+    </div>
+  }
+  @case ('autorizacao') {
+    <dl class="grid gap-3" style="color: var(--ink)">
+      <div><dt class="ps-label">Autorizado por</dt><dd>{{ dados().visitante.criadoPor || 'Portaria / Condomínio' }}</dd></div>
+      <div><dt class="ps-label">Unidade</dt><dd>{{ dados().visitante.blocoAptoAtual || '—' }}</dd></div>
+      <div>
+        <dt class="ps-label">Janela</dt>
+        <dd>
+          {{ dados().visitante.data_hora_inicio ? (dados().visitante.data_hora_inicio | date: 'dd/MM/yyyy HH:mm') : '—' }}
+          até
+          {{ dados().visitante.data_hora_termino ? (dados().visitante.data_hora_termino | date: 'dd/MM/yyyy HH:mm') : 'Sem horário limite' }}
+        </dd>
+      </div>
+      <div><dt class="ps-label">Dias permitidos</dt><dd>{{ dados().visitante.dias_semana || 'Todos os dias' }}</dd></div>
+      <div><dt class="ps-label">PIN</dt><dd>{{ dados().visitante.temPinAtivo ? 'PIN ativo' : 'Sem PIN ativo' }}</dd></div>
+    </dl>
+  }
+  @case ('janela') {
+    <dl class="grid gap-3" style="color: var(--ink)">
+      <div><dt class="ps-label">Início</dt><dd>{{ dados().visitante.data_hora_inicio ? (dados().visitante.data_hora_inicio | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
+      <div><dt class="ps-label">Término</dt><dd>{{ dados().visitante.data_hora_termino ? (dados().visitante.data_hora_termino | date: 'dd/MM/yyyy HH:mm') : 'Sem horário limite' }}</dd></div>
+      <div><dt class="ps-label">Dias permitidos</dt><dd>{{ dados().visitante.dias_semana || 'Todos os dias' }}</dd></div>
+      <div><dt class="ps-label">Entrada registrada</dt><dd>{{ dados().visitante.data_entrada ? (dados().visitante.data_entrada | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
+      <div><dt class="ps-label">Saída registrada</dt><dd>{{ dados().visitante.data_saida ? (dados().visitante.data_saida | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
+      @if (dados().visitante.vaga; as v) {
+        <div>
+          <dt class="ps-label">Vaga</dt>
+          <dd>
+            {{ v.placa || 'Sem placa' }}@if (v.morador) { · {{ v.morador }} }
+            @if (v.inicio) { · {{ v.inicio | date: 'dd/MM/yyyy HH:mm' }} }
+            @if (v.fim) { até {{ v.fim | date: 'dd/MM/yyyy HH:mm' }} }
+          </dd>
+        </div>
+      }
+    </dl>
+  }
+  @default {
+    @if (apto(); as a) {
+      <dl class="grid gap-3 mb-4" style="color: var(--ink)">
+        <div><dt class="ps-label">Unidade</dt><dd>{{ a.blocoApto }}</dd></div>
+        <div><dt class="ps-label">Morador</dt><dd>{{ a.autorizadoPor || '—' }}</dd></div>
+        <div><dt class="ps-label">Primeira visita</dt><dd>{{ a.primeiraVisita ? (a.primeiraVisita | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
+        <div><dt class="ps-label">Última visita</dt><dd>{{ a.ultimaVisita ? (a.ultimaVisita | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
+        <div><dt class="ps-label">Registros</dt><dd>{{ lista().length }}</dd></div>
+      </dl>
+    }
+    @if (foco().tipo === 'unidade') {
+      <dl class="grid gap-3 mb-4" style="color: var(--ink)">
+        <div><dt class="ps-label">Unidade atual</dt><dd>{{ dados().visitante.blocoAptoAtual || '—' }}</dd></div>
+        <div><dt class="ps-label">Cadastrado por</dt><dd>{{ dados().visitante.criadoPor || 'Portaria / Condomínio' }}</dd></div>
+      </dl>
+    }
+    @if (lista().length === 0) {
+      <p style="color: var(--ink-muted)">{{ vazio() }}</p>
+    } @else {
+      <ul>
+        @for (e of lista(); track e.timestamp + e.evento) {
+          <ng-container *ngTemplateOutlet="linha; context: { $implicit: e }" />
+        }
+      </ul>
+    }
+  }
+}
