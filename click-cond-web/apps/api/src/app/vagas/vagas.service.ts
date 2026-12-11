@@ -319,6 +319,19 @@ export class VagasService {
             'Este visitante está bloqueado pela portaria. Fale com a portaria antes de liberar a vaga.',
           );
         }
+        // F1-4 (11/12): o bloqueio da PESSOA (síndico/portaria bloqueou a pessoa, não só esta visita) também vale.
+        // Antes só a visita era olhada e o update abaixo ainda gravava `bloqueado: 0`, gerando PIN para bloqueado.
+        if (visitaEncontrada.id_pessoa) {
+          const pessoa = await this.prisma.pessoas.findUnique({
+            where: { id: Number(visitaEncontrada.id_pessoa) },
+            select: { bloqueado: true },
+          });
+          if (Number(pessoa?.bloqueado ?? 0) === 1) {
+            throw new BadRequestException(
+              'Este visitante está bloqueado pela portaria. Fale com a portaria antes de liberar a vaga.',
+            );
+          }
+        }
         // Visita encerrada vira uma nova e pessoa dentro é recusada: zerar
         // entrada/saída aqui apagava a passagem do histórico da portaria.
         idVisita = await visitaParaNovaPassagem(this.prisma, visitaEncontrada, { auditoria: this.auditoria });
@@ -329,7 +342,6 @@ export class VagasService {
           where: { id: idVisita },
           data: {
             liberado: 1,
-            bloqueado: 0,
             codigo_acesso: pin,
             ...(inicio ? { data_hora_inicio: inicio } : {}),
             ...(fim ? { data_hora_termino: fim } : {}),

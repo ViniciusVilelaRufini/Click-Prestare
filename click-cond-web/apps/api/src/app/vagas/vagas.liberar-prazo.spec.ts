@@ -19,6 +19,7 @@ function build() {
       create: jest.fn(async ({ data }: any) => ({ id: 99, ...data })),
     },
     veiculos: { count: jest.fn(async () => 0) },
+    pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
     visitas: {
       findFirst: jest.fn(async () => ({ id: 60, id_pessoa: 6, id_apartamento: 10, codigo_acesso: '123456' })),
       findMany: jest.fn(async () => []),

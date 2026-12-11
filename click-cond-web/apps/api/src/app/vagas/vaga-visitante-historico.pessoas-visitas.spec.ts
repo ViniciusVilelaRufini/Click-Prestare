@@ -48,7 +48,7 @@ describe('Vaga de visitante — histórico e fuso', () => {
     let seq = 1000051;
     const prisma: any = {
       isConnected: true,
-      pessoas: {},
+      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
       vagas: {
         count: jest.fn(async () => 0),
         create: jest.fn(async ({ data }: any) => ({
