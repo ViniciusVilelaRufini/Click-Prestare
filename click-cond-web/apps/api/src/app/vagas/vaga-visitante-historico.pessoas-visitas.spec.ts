@@ -131,6 +131,17 @@ describe('Vaga de visitante — histórico e fuso', () => {
       expect(prisma.vagas.create).not.toHaveBeenCalled();
     });
 
+    // Junções 11/12: o visitante legado (tabela Visitantes) bloqueado também é recusado.
+    it('visitante legado bloqueado: nega sem gravar nem criar vaga', async () => {
+      const { prisma, liberar } = montar({});
+      prisma.visitas.findFirst = jest.fn(async () => null);
+      prisma.visitantes.findFirst = jest.fn(async () => ({ id: 2000010, id_apartamento: 10, bloqueado: 1, codigo_acesso: null }));
+      prisma.visitantes.update = jest.fn(async () => ({}));
+      await expect(liberar()).rejects.toThrow(/bloquead/i);
+      expect(prisma.visitantes.update).not.toHaveBeenCalled();
+      expect(prisma.vagas.create).not.toHaveBeenCalled();
+    });
+
     it('a liberação não grava bloqueado: 0 na visita', async () => {
       const { prisma, liberar } = montar({});
       await liberar();

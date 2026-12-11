@@ -7349,6 +7349,12 @@ export class MobileAuthService {
           },
         });
       } else if (visitanteLegado) {
+        // Junções 11/12: o visitante legado bloqueado também é recusado (antes só o caminho Pessoas/Visitas barrava).
+        if (Number(visitanteLegado.bloqueado ?? 0) === 1) {
+          throw new BadRequestException(
+            'Este visitante está bloqueado pela portaria. Fale com a portaria antes de liberar a vaga.',
+          );
+        }
         idVisitante = visitanteLegado.id;
         // Segurança 11/12 (E7/A4): CSPRNG e sem colisão com outra visita aberta (era Math.random sem conferir).
         const pin = visitanteLegado.codigo_acesso || (await gerarPinUnicoVisita(this.prisma));

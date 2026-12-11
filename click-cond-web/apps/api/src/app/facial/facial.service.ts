@@ -854,11 +854,10 @@ export class FacialService {
     // QR dinâmico (opcional: specs antigos instanciam com a lista curta; sem
     // ele, código dinâmico é negado e a opção "QR no app" conta como desligada).
     @Optional() private readonly credenciais?: CredenciaisValidacaoService,
-    // Segurança 11/12: aviso de leitor travado (força bruta de PIN) ao plantão e à portaria.
+    // Segurança 11/12: aviso de leitor travado (força bruta de PIN) ao plantão e à portaria; decisão 4:
+    // aviso do "leitor sem configuração".
     @Optional() private readonly alertaPlantao?: AlertaPlantaoService,
     @Optional() private readonly realtimeGw?: RealtimeGateway,
-    // Decisão 4: aviso ao plantão do "leitor sem configuração" (opcional: specs com a lista curta).
-    @Optional() private readonly plantao?: AlertaPlantaoService,
   ) {
     // Re-sincroniza quem tem restrição de dia da semana ao virar o dia (0h BRT).
     // Delay de 5 min no boot para aguardar banco conectar após deploy.
@@ -6003,16 +6002,6 @@ export class FacialService {
    * fato verificado — falsa tranquilidade para o síndico.
    */
 
-  /**
-   * Varredura de fantasmas biométricos (de hora em hora): lista UserIDs no
-   * terminal e compara com os face_ids das TRÊS fontes de pessoa no banco
-   * (moradores, visitantes e prestadores_servico). Remove qualquer biometria
-   * órfã — é a rede de segurança que garante que um rosto EXCLUÍDO pare de
-   * abrir a porta mesmo quando o unsync do delete não chegou ao aparelho
-   * (agente/terminal offline no instante do delete → registro some do banco e
-   * o re-sync normal nunca mais o alcança). Roda de hora em hora (não só às 3h)
-   * para fechar a janela de ~24h em que o fantasma continuava abrindo.
-   */
   /** Decisão 4 — "leitor sem configuração": console (auditoria) + plantão, 1 vez por hora por leitor. Nunca lança. */
   private async avisarLeitorSemConfiguracao(device: any): Promise<void> {
     try {
@@ -6033,7 +6022,7 @@ export class FacialService {
         descricao: texto,
         detalhes: { deviceId: device.id, deviceNome: device.nome, tipo: device.tipo },
       });
-      await (this.plantao ?? this.alertaPlantao)?.avisar(
+      await this.alertaPlantao?.avisar(
         { idCondominio: device.id_condominio, chave, titulo: 'Leitor sem configuração', corpo: texto },
         agora,
         JANELA_AVISO_LEITOR_SEM_CONFIGURACAO_MS,
@@ -6088,6 +6077,16 @@ export class FacialService {
     }
   }
 
+  /**
+   * Varredura de fantasmas biométricos (de hora em hora): lista UserIDs no
+   * terminal e compara com os face_ids das TRÊS fontes de pessoa no banco
+   * (moradores, visitantes e prestadores_servico). Remove qualquer biometria
+   * órfã — é a rede de segurança que garante que um rosto EXCLUÍDO pare de
+   * abrir a porta mesmo quando o unsync do delete não chegou ao aparelho
+   * (agente/terminal offline no instante do delete → registro some do banco e
+   * o re-sync normal nunca mais o alcança). Roda de hora em hora (não só às 3h)
+   * para fechar a janela de ~24h em que o fantasma continuava abrindo.
+   */
   private async tickFantasmas() {
     if (!this.prisma.isConnected) return;
     const resultado = new Map<
