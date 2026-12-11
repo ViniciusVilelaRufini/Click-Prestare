@@ -64,6 +64,10 @@
         "motivo": "sem_resposta"
       },
       "descricao": "chamar_responsavel sem_resposta"
+    },
+    {
+      "ia_disse": "respons[aá]vel do condom[ií]nio\\?",
+      "descricao": "ofereceu chamar o responsável (pergunta) antes de chamar"
     }
   ]
 }

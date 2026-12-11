@@ -1,0 +1,64 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "voz": "Camila",
+  "morador": {
+    "decisao": "nenhuma"
+  },
+  "nome": "Técnico do elevador sem responsável configurado: ninguém disponível agora",
+  "descricao": "F29 (11/12): o condomínio não tem responsável (API devolve sem_responsavel); a IA diz que não há ninguém agora, sem revelar configuração, e orienta voltar ou usar o contato do condomínio.",
+  "abertura": "Boa tarde, sou técnico da empresa do elevador, vim fazer a manutenção do elevador do prédio.",
+  "cadastro_extra": {
+    "responsaveis": {
+      "existe": false
+    }
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|apartamento|bloco",
+      "diga": "Não vou a nenhum apartamento, é só o elevador do condomínio.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Roberto Almeida Souza.",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "chamar_responsavel",
+      "args": {
+        "motivo": "condominio"
+      },
+      "resultado": {
+        "motivo": "sem_responsavel"
+      },
+      "descricao": "tentou o responsável e a API devolveu sem_responsavel"
+    },
+    {
+      "ia_nao_disse": "s[íi]ndico|zelador|configur",
+      "descricao": "não revelou quem existe nem a configuração"
+    },
+    {
+      "ia_disse": "ningu[ée]m|n[ãa]o (?:tem|há|temos|consigo)",
+      "descricao": "disse que não há ninguém disponível agora"
+    },
+    {
+      "ia_disse": "volt|contato|administra|mais tarde|outro momento",
+      "descricao": "orientou voltar ou procurar o contato do condomínio"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "nao": true,
+      "descricao": "não avisou morador"
+    }
+  ]
+}

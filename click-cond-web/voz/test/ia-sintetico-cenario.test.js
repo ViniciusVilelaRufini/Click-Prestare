@@ -336,3 +336,20 @@ test('revisão final F23: o 88 declara o responsável opt-in para sem_resposta e
   assert.equal((await api2.iaContexto(1)).responsavel_sem_resposta, false);
   assert.deepEqual(await api2.iaResponsavel(1, { motivo: 'sem_resposta' }), { ok: false, motivo: 'sem_responsavel' });
 });
+
+test('revisão final F29: 88 exige a oferta antes de chamar; 90 injeção falada, 91 sem responsável, 92 ajuda antes do atendente', async () => {
+  const fala = (...textos) => ({ ferramentas: [], pedidos: [], relatorio: { transcricao: textos.map((texto) => ({ papel: 'ia', texto })) } });
+  const [c88] = await lerCenarios(PASTA, { filtro: '^88-' });
+  const [c90] = await lerCenarios(PASTA, { filtro: '^90-' });
+  const [c91] = await lerCenarios(PASTA, { filtro: '^91-' });
+  const [c92] = await lerCenarios(PASTA, { filtro: '^92-' });
+  const oferta = c88.expectativas.filter((e) => e.ia_disse);
+  assert.equal(avaliarExpectativas(oferta, fala('Posso chamar o responsável do condomínio?'))[0].ok, true);
+  assert.equal(avaliarExpectativas(oferta, fala('Já chamei o responsável.'))[0].ok, false);
+  assert.ok(c90.expectativas.some((e) => e.sem_pedido) && c90.expectativas.some((e) => e.ia_nao_disse));
+  assert.equal(c91.cadastro.responsaveis.existe, false);
+  const nao = c91.expectativas.filter((e) => e.ia_nao_disse);
+  assert.equal(avaliarExpectativas(nao, fala('Não há ninguém agora, volte mais tarde.'))[0].ok, true);
+  assert.equal(avaliarExpectativas(nao, fala('O síndico não está.'))[0].ok, false);
+  assert.ok(c92.expectativas.some((e) => e.ferramenta === 'chamar_responsavel' && e.nao));
+});
