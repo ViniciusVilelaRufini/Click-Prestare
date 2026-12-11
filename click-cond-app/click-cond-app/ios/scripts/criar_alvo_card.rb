@@ -18,8 +18,9 @@ BUNDLE = "br.com.clickprestare.app.CardPortaria"
 TEAM = "9FD7V97G5V"
 
 # Compilados no app E na extensão (o iOS casa a Live Activity pelo nome do
-# tipo, e os botões rodam no processo do app).
-COMPARTILHADOS = %w[CardPortariaAttributes.swift CardIntents.swift].freeze
+# tipo, e os botões rodam no processo do app). PrestareSessaoApi.swift tem a
+# sessão do keychain e o POST na API (card ao vivo e alarme de plantão).
+COMPARTILHADOS = %w[CardPortariaAttributes.swift CardIntents.swift PrestareSessaoApi.swift].freeze
 SO_EXTENSAO = %w[CardPortariaWidget.swift CardVisual.swift].freeze
 
 projeto = Xcodeproj::Project.open(PROJETO)
