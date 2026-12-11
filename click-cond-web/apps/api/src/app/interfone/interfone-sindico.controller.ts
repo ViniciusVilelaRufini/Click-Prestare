@@ -6,6 +6,7 @@ import { autorDoToken } from '../auth/usuario-do-token.util';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { InterfoneConfigService } from './interfone-config.service';
 import type { AtorConfig } from './interfone-config.service';
+import { ResponsaveisService } from '../plantao/responsaveis.service';
 
 /**
  * Configuração do interfone pelo síndico no console. `assertSindicoEstrito`
@@ -16,7 +17,10 @@ import type { AtorConfig } from './interfone-config.service';
  */
 @Controller('interfone')
 export class InterfoneSindicoController {
-  constructor(private readonly svc: InterfoneConfigService) {}
+  constructor(
+    private readonly svc: InterfoneConfigService,
+    private readonly responsaveis: ResponsaveisService,
+  ) {}
 
   private condominio(user: JwtPayload | undefined): number {
     assertSindicoEstrito(user, 'configuração do interfone');
@@ -31,6 +35,22 @@ export class InterfoneSindicoController {
   @Get('config')
   config(@ReqUser() user: JwtPayload) {
     return this.svc.config(this.condominio(user));
+  }
+
+  @Get('config/responsaveis')
+  responsaveisConfig(@ReqUser() user: JwtPayload) {
+    return this.responsaveis.listar(this.condominio(user));
+  }
+
+  @Get('config/responsaveis/candidatos')
+  responsaveisCandidatos(@ReqUser() user: JwtPayload) {
+    return this.responsaveis.candidatos(this.condominio(user));
+  }
+
+  @SkipAudit()
+  @Put('config/responsaveis')
+  salvarResponsaveis(@Body() body: any, @ReqUser() user: JwtPayload) {
+    return this.responsaveis.salvar(this.condominio(user), body, this.ator(user));
   }
 
   @SkipAudit()

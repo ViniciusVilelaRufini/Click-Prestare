@@ -332,7 +332,7 @@ describe('controller: só síndico, condomínio do token, no-store e sem auditor
       removerDoInterfone: jest.fn(async () => ({})),
       senhaParaCopiar: jest.fn(async () => ({})),
     };
-    const c = new InterfoneSindicoController(svc);
+    const c = new InterfoneSindicoController(svc, {} as any);
     expect(() => c.estadoFaciais(PORTEIRO)).toThrow();
     await c.estadoFaciais(SINDICO);
     expect(svc.estadoFaciais).toHaveBeenCalledWith(1);

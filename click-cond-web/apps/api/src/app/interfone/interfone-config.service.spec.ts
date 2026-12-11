@@ -535,7 +535,7 @@ describe('controller do síndico', () => {
 
   it('porteiro (mesmo com turno "Síndico") e morador → 403; síndico passa com o condomínio do token', async () => {
     const svc: any = { config: jest.fn(async () => ({})) };
-    const c = new InterfoneSindicoController(svc);
+    const c = new InterfoneSindicoController(svc, {} as any);
     expect(() => c.config(PORTEIRO)).toThrow();
     expect(() => c.config(MORADOR_APP)).toThrow();
     await c.config(SINDICO);
@@ -544,7 +544,7 @@ describe('controller do síndico', () => {
 
   it('POST faciais/:id/configurar: só síndico, condomínio do token, responde 200 com {ok, erro?}', async () => {
     const svc: any = { configurarFacialAutomatico: jest.fn(async () => ({ ok: true })) };
-    const c = new InterfoneSindicoController(svc);
+    const c = new InterfoneSindicoController(svc, {} as any);
     expect(() => c.configurarFacial(12, {}, PORTEIRO)).toThrow();
     await expect(c.configurarFacial(12, {}, SINDICO)).resolves.toEqual({ ok: true });
     expect(svc.configurarFacialAutomatico).toHaveBeenCalledWith(1, 12, expect.objectContaining({ nome: 'Síndica Sara' }), { forcar: false });
@@ -557,7 +557,7 @@ describe('controller do síndico', () => {
 
   it('GET porteiros (toca para): só síndico, condomínio do token', async () => {
     const svc: any = { porteiros: jest.fn(async () => []) };
-    const c = new InterfoneSindicoController(svc);
+    const c = new InterfoneSindicoController(svc, {} as any);
     expect(() => c.porteiros(PORTEIRO)).toThrow();
     expect(() => c.porteiros(MORADOR_APP)).toThrow();
     await c.porteiros(SINDICO);
@@ -589,5 +589,30 @@ describe('CRM: contratado', () => {
     );
     await expect(c.contratado(999, true, { sub: 1, role: 'crm_admin' } as any)).rejects.toMatchObject({ status: 404 });
     await expect(c.contratado(1, 'sim' as any, { sub: 1, role: 'crm_admin' } as any)).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+describe('InterfoneSindicoController: rotas de responsáveis', () => {
+  const SINDICO: any = { sub: 50, nome: 'Síndica Sara', id_condominio: 1, typeAccess: 'Sindico' };
+  const PORTEIRO: any = { sub: 3, nome: 'Carlos', id_condominio: 1, tipo_sub: 'funcionario_portaria', turno: 'Síndico' };
+  const MORADOR_APP: any = { sub: 7, nome: 'Ana', typeAccess: 'Morador' };
+  it('porteiro e morador → throw nas 3 rotas; síndico chama o serviço com o condomínio do token', async () => {
+    const r: any = {
+      listar: jest.fn(async () => ({})),
+      candidatos: jest.fn(async () => []),
+      salvar: jest.fn(async () => ({})),
+    };
+    const c = new InterfoneSindicoController({} as any, r);
+    for (const u of [PORTEIRO, MORADOR_APP]) {
+      expect(() => c.responsaveisConfig(u)).toThrow();
+      expect(() => c.responsaveisCandidatos(u)).toThrow();
+      expect(() => c.salvarResponsaveis([], u)).toThrow();
+    }
+    await c.responsaveisConfig(SINDICO);
+    await c.responsaveisCandidatos(SINDICO);
+    await c.salvarResponsaveis([], SINDICO);
+    expect(r.listar).toHaveBeenCalledWith(1);
+    expect(r.candidatos).toHaveBeenCalledWith(1);
+    expect(r.salvar).toHaveBeenCalledWith(1, [], expect.objectContaining({ autor_id: 50 }));
   });
 });
