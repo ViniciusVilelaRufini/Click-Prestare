@@ -5743,6 +5743,28 @@ export class MobileAuthService {
       );
     }
 
+    // F3-5 (11/12): o e-mail de uma conta que já é morador de OUTRA unidade ligava essa conta como "membro" desta
+    // unidade (e trocava a foto dela) sem ela saber. Familiar pelo app só cria conta nova ou liga conta sem unidade;
+    // juntar contas de unidades diferentes é com o síndico.
+    const emailFamiliar = typeof mor.email === 'string' ? mor.email.trim().toLowerCase() : '';
+    if (emailFamiliar) {
+      const conta = await this.prisma.users.findFirst({
+        where: { OR: [{ email: emailFamiliar }, { login: emailFamiliar }] },
+        select: { id: true },
+      });
+      if (conta && conta.id !== callerId) {
+        const outraUnidade = await this.prisma.apartamentos_Users.findFirst({
+          where: { id_user: conta.id, id_apto: { not: idApto } },
+          select: { id_apto: true },
+        });
+        if (outraUnidade) {
+          throw new ForbiddenException(
+            'Este e-mail já é de um morador de outra unidade. Para vinculá-lo a esta unidade, fale com o síndico.',
+          );
+        }
+      }
+    }
+
     return this.saveMorador(
       { ...body, morador: { ...mor, id_apto: idApto, tipo: 'membro' } },
       false,
@@ -6584,6 +6606,25 @@ export class MobileAuthService {
     }
     // id_condominio do body: exige vínculo do chamador com ele (evita cadastrar/rastrear em outro condomínio).
     await this.tenant.assertCondominio(Number(idCondominio), payload);
+
+    // F3-6 (11/12): o morador só pré-registra encomenda para unidade com que tem vínculo atual — bloco/apto do corpo
+    // eram aceitos como vinham, e o aviso podia casar com o pacote real de outra unidade. A equipe segue como antes.
+    if (!isOperador(payload)) {
+      const vinculos = await this.prisma.apartamentos_Users.findMany({
+        where: { id_user: idUser, apartamento: { id_condominio: Number(idCondominio) } },
+        select: { apartamento: { select: { bloco: true, apto: true } } },
+      });
+      const norm = (v: unknown) => (v == null ? '' : String(v).trim().toLowerCase());
+      const unidades = (vinculos ?? []).map((v: any) => v.apartamento).filter(Boolean);
+      const escolhida = dto.destinatario_apto
+        ? unidades.find((u: any) => norm(u.apto) === norm(apto) && (dto.destinatario_bloco == null || norm(u.bloco) === norm(bloco)))
+        : unidades.find((u: any) => norm(u.apto) === norm(apto) && norm(u.bloco) === norm(bloco)) ?? unidades[0];
+      if (!escolhida) {
+        throw new ForbiddenException('Você só pode registrar encomendas para a sua unidade.');
+      }
+      apto = String(escolhida.apto ?? '');
+      bloco = escolhida.bloco ?? null;
+    }
 
     if (!apto) {
       apto = 'Portaria';
