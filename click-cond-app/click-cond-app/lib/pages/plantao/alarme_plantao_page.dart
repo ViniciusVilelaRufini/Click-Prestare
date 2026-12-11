@@ -23,11 +23,24 @@ class PedidoAlarme {
   final String motivo;
   final DateTime? criadoEm;
 
+  /// Passo do push (100 = "todos"). Null: aberto pelo toque, sem push.
+  final int? passo;
+
+  /// Veio de um push `plantao_alarme` (o alarme está tocando agora).
+  final bool doPush;
+
   /// Aberto pelo Ciente da notificação: a tela confirma sozinha ao abrir.
   final bool cienteAoAbrir;
 
-  /// Chegou o `plantao_alarme_fim`: o texto que substitui os botões.
+  /// Chegou um fim definitivo: o texto que substitui os botões.
   final String? textoFim;
+
+  /// Chegou o `passou`: não é mais a minha vez (sem "Não posso"), mas o
+  /// Ciente continua valendo e o alarme pode voltar no "todos".
+  final bool passou;
+
+  /// Geração na tela: muda quando o mesmo alarme volta a tocar (State novo).
+  final int geracao;
 
   const PedidoAlarme({
     required this.id,
@@ -35,27 +48,47 @@ class PedidoAlarme {
     this.corpo = '',
     this.motivo = 'alarme',
     this.criadoEm,
+    this.passo,
+    this.doPush = false,
     this.cienteAoAbrir = false,
     this.textoFim,
+    this.passou = false,
+    this.geracao = 0,
   });
 
-  PedidoAlarme comFim(String texto) => PedidoAlarme(
+  /// O alarme ainda toca para mim (a tela pode ficar sobre o bloqueio).
+  bool get tocando => textoFim == null && !passou;
+
+  PedidoAlarme copiar({bool? cienteAoAbrir, String? textoFim, bool? passou, int? geracao}) => PedidoAlarme(
         id: id,
         titulo: titulo,
         corpo: corpo,
         motivo: motivo,
         criadoEm: criadoEm,
-        cienteAoAbrir: false,
-        textoFim: texto,
+        passo: passo,
+        doPush: doPush,
+        cienteAoAbrir: cienteAoAbrir ?? this.cienteAoAbrir,
+        textoFim: textoFim ?? this.textoFim,
+        passou: passou ?? this.passou,
+        geracao: geracao ?? this.geracao,
       );
 }
 
 /// O alarme em curso, desenhado ACIMA do Navigator ([PainelAlarme] no
 /// `MaterialApp.builder`), no molde de [ChamadaNaTela].
+///
+/// Também é o dono do "sobre a tela de bloqueio" (Android): ligado só com um
+/// alarme TOCANDO em tela cheia; desliga quando ele sai do estado tocando
+/// (ciente, encerrado, passou), quando fecha e quando vira faixa. Não depende
+/// do ciclo de vida da página (trocar de alarme não desliga o do novo).
 class AlarmeNaTela {
   AlarmeNaTela._();
 
   static final ValueNotifier<PedidoAlarme?> atual = ValueNotifier<PedidoAlarme?>(null);
+
+  /// Segundo alarme enquanto um já está na tela: faixa "Outro alarme — Ver"
+  /// (ele toca pela notificação).
+  static final ValueNotifier<PedidoAlarme?> outro = ValueNotifier<PedidoAlarme?>(null);
 
   /// Com uma chamada do interfone na tela o alarme fica numa faixa no topo;
   /// "Ver" o abre por cima da chamada.
@@ -63,29 +96,116 @@ class AlarmeNaTela {
 
   static bool get ativo => atual.value != null;
 
-  static void mostrar(PedidoAlarme p) {
-    final agora = atual.value;
-    // O mesmo alarme de novo (re-toque, toque na notificação): fica a tela
-    // que já está, a não ser que venha o Ciente da notificação.
-    if (agora?.id == p.id && !p.cienteAoAbrir) return;
-    try {
-      FocusManager.instance.primaryFocus?.unfocus();
-    } catch (_) {}
-    expandido.value = false;
-    atual.value = p;
+  static int _geracao = 0;
+
+  /// Liga/desliga o "sobre o bloqueio" no nativo (trocado no teste).
+  static Future<void> Function(bool ligar) sobreBloqueio = AlarmeNativo.sobreBloqueio;
+
+  /// Fim definitivo registrado na tela (o [AlarmePlantao] lembra o id para
+  /// não tocar de novo com um push atrasado).
+  static void Function(int id)? aoTerminal;
+
+  static bool? _bloqueioEnviado;
+  static bool _escutando = false;
+
+  static void _escutar() {
+    if (_escutando) return;
+    _escutando = true;
+    atual.addListener(sincronizarBloqueio);
+    expandido.addListener(sincronizarBloqueio);
+    ChamadaNaTela.atual.addListener(sincronizarBloqueio);
   }
 
-  /// Chegou o fim do alarme [id]: a tela aberta troca os botões pelo texto.
-  static void encerrar(int id, String texto) {
+  static bool get _bloqueioDesejado {
     final p = atual.value;
-    if (p == null || p.id != id) return;
-    atual.value = p.comFim(texto);
+    if (p == null || !p.tocando) return false;
+    return !ChamadaNaTela.ativa || expandido.value;
+  }
+
+  /// Manda ao nativo o estado desejado. [forcar]: manda mesmo sem mudança
+  /// (rede de segurança: o MainActivity pode ter ligado sozinho na abertura).
+  static void sincronizarBloqueio({bool forcar = false}) {
+    final quero = _bloqueioDesejado;
+    if (!forcar && _bloqueioEnviado == quero) return;
+    _bloqueioEnviado = quero;
+    unawaited(sobreBloqueio(quero).catchError((Object _) {}));
+  }
+
+  static void _nova(PedidoAlarme p) {
+    _geracao++;
+    expandido.value = false;
+    atual.value = p.copiar(geracao: _geracao);
+  }
+
+  static void mostrar(PedidoAlarme p) {
+    _escutar();
+    final agora = atual.value;
+    if (agora == null) {
+      try {
+        FocusManager.instance.primaryFocus?.unfocus();
+      } catch (_) {}
+      _nova(p);
+      return;
+    }
+    if (agora.id == p.id) {
+      // O mesmo alarme voltou a tocar (fase "todos" depois do passou, ou
+      // push novo depois de um fim local): tela limpa, com Ciente.
+      if (p.doPush && !agora.tocando) {
+        _nova(p);
+      } else if (p.cienteAoAbrir && !agora.cienteAoAbrir) {
+        // Ciente da notificação com a tela aberta: a mesma página confirma.
+        atual.value = agora.copiar(cienteAoAbrir: true);
+      }
+      return;
+    }
+    // Outro alarme: o que está na tela fica (um Ciente em curso não se
+    // perde); o novo vira faixa. Ciente tocado na notificação do outro o traz
+    // para a frente.
+    if (p.cienteAoAbrir) {
+      outro.value = agora.tocando ? agora : null;
+      _nova(p);
+      return;
+    }
+    if (outro.value?.id == p.id && !p.doPush) return;
+    outro.value = p;
+  }
+
+  /// "Ver" na faixa do outro alarme: troca os dois de lugar.
+  static void verOutro() {
+    final o = outro.value;
+    if (o == null) return;
+    final a = atual.value;
+    outro.value = (a != null && a.tocando) ? a : null;
+    _nova(o);
+  }
+
+  /// Fim definitivo do alarme [id]: a tela troca os botões pelo texto.
+  static void encerrar(int id, String texto) {
+    aoTerminal?.call(id);
+    final p = atual.value;
+    if (p != null && p.id == id) {
+      atual.value = p.copiar(textoFim: texto);
+    } else if (outro.value?.id == id) {
+      outro.value = null;
+    }
+  }
+
+  /// `passou`: não é mais a minha vez, mas o alarme segue (Ciente vale).
+  static void passou(int id) {
+    final p = atual.value;
+    if (p != null && p.id == id && p.textoFim == null) atual.value = p.copiar(passou: true);
   }
 
   static void fechar(int id) {
     if (atual.value?.id != id) return;
-    atual.value = null;
+    final o = outro.value;
+    outro.value = null;
     expandido.value = false;
+    if (o != null) {
+      _nova(o);
+    } else {
+      atual.value = null;
+    }
   }
 
   static void expandir() => expandido.value = true;
@@ -103,9 +223,13 @@ class AlarmeNaTela {
   }
 
   @visibleForTesting
-  static void redefinirParaTeste() {
+  static void redefinirParaTeste({Future<void> Function(bool ligar)? sobreBloqueio}) {
     atual.value = null;
+    outro.value = null;
     expandido.value = false;
+    _bloqueioEnviado = null;
+    aoTerminal = null;
+    AlarmeNaTela.sobreBloqueio = sobreBloqueio ?? (bool _) async {};
   }
 }
 
@@ -120,14 +244,15 @@ class PainelAlarme extends StatelessWidget {
   const PainelAlarme({super.key, required this.child, this.construir = _construirPadrao});
 
   static Widget _construirPadrao(PedidoAlarme p, VoidCallback fechar) =>
-      AlarmePlantaoPage(key: ValueKey<int>(p.id), pedido: p, aoFechar: fechar);
+      AlarmePlantaoPage(key: ValueKey<String>('${p.id}-${p.geracao}'), pedido: p, aoFechar: fechar);
 
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: Listenable.merge([AlarmeNaTela.atual, AlarmeNaTela.expandido, ChamadaNaTela.atual]),
+      animation: Listenable.merge([AlarmeNaTela.atual, AlarmeNaTela.outro, AlarmeNaTela.expandido, ChamadaNaTela.atual]),
       builder: (context, _) {
         final p = AlarmeNaTela.atual.value;
+        final o = AlarmeNaTela.outro.value;
         final faixa = p != null && ChamadaNaTela.ativa && !AlarmeNaTela.expandido.value;
         final telaCheia = p != null && !faixa;
         return Stack(
@@ -137,16 +262,31 @@ class PainelAlarme extends StatelessWidget {
               excluding: telaCheia,
               child: TickerMode(enabled: !telaCheia, child: child ?? const SizedBox.shrink()),
             ),
-            if (faixa)
-              Positioned(top: 0, left: 0, right: 0, child: FaixaAlarme(pedido: p)),
             if (telaCheia)
               Positioned.fill(
                 child: FocusScope(
                   autofocus: true,
                   child: Overlay.wrap(
-                    key: ValueKey<String>('alarme-${p.id}'),
+                    key: ValueKey<String>('alarme-${p.id}-${p.geracao}'),
                     child: construir(p, () => AlarmeNaTela.fechar(p.id)),
                   ),
+                ),
+              ),
+            if (faixa)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: FaixaAlarme(texto: p.titulo.isEmpty ? 'Alarme do condomínio' : p.titulo, aoVer: AlarmeNaTela.expandir),
+              )
+            else if (telaCheia && o != null)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: FaixaAlarme(
+                  texto: 'Outro alarme: ${o.titulo.isEmpty ? 'Alarme do condomínio' : o.titulo}',
+                  aoVer: AlarmeNaTela.verOutro,
                 ),
               ),
           ],
@@ -156,10 +296,12 @@ class PainelAlarme extends StatelessWidget {
   }
 }
 
-/// Faixa no topo enquanto uma chamada do interfone está na tela.
+/// Faixa no topo: alarme recolhido durante uma chamada do interfone, ou um
+/// segundo alarme enquanto outro está na tela.
 class FaixaAlarme extends StatelessWidget {
-  final PedidoAlarme pedido;
-  const FaixaAlarme({super.key, required this.pedido});
+  final String texto;
+  final VoidCallback aoVer;
+  const FaixaAlarme({super.key, required this.texto, required this.aoVer});
 
   @override
   Widget build(BuildContext context) {
@@ -175,14 +317,14 @@ class FaixaAlarme extends StatelessWidget {
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  pedido.titulo.isEmpty ? 'Alarme do condomínio' : pedido.titulo,
+                  texto,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: _fundo, fontWeight: FontWeight.w700, fontSize: 15),
                 ),
               ),
               TextButton(
-                onPressed: AlarmeNaTela.expandir,
+                onPressed: aoVer,
                 style: TextButton.styleFrom(foregroundColor: _fundo),
                 child: const Text('Ver', style: TextStyle(fontWeight: FontWeight.w700)),
               ),
@@ -193,6 +335,13 @@ class FaixaAlarme extends StatelessWidget {
     );
   }
 }
+
+const textoPassouNaTela = 'O alarme passou para o próximo responsável. Você ainda pode confirmar.';
+
+/// Texto depois do "Não posso" aceito: no "todos" (passo 100) não há próximo.
+String textoDoNaoPosso(int? passo) => (passo ?? 0) >= 100
+    ? 'Você saiu deste alarme; os outros responsáveis continuam sendo chamados.'
+    : 'Você passou o alarme para o próximo responsável.';
 
 /// Ícone por motivo: pânico, porta, central de voz, emergência, teste.
 IconData iconeDoAlarme(String motivo, String titulo) {
@@ -237,7 +386,6 @@ class AlarmePlantaoPage extends StatefulWidget {
   final Future<ResultadoAlarme> Function(int id) ciente;
   final Future<ResultadoAlarme> Function(int id) naoPosso;
   final Future<bool> Function() desbloquear;
-  final Future<void> Function(bool ligar) sobreBloqueio;
   final Future<void> Function(int id) pararSom;
   final Future<void> Function(int id, String texto) avisar;
   final Duration intervalo;
@@ -253,7 +401,6 @@ class AlarmePlantaoPage extends StatefulWidget {
     this.ciente = AlarmePlantaoApi.ciente,
     this.naoPosso = AlarmePlantaoApi.naoPosso,
     this.desbloquear = AlarmeNativo.pedirDesbloqueio,
-    this.sobreBloqueio = AlarmeNativo.sobreBloqueio,
     this.pararSom = AlarmeAndroid.cancelar,
     this.avisar = _avisarPadrao,
     this.intervalo = const Duration(seconds: 2),
@@ -296,7 +443,6 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
     super.initState();
     _inicio = DateTime.now();
     _final = widget.pedido.textoFim;
-    unawaited(widget.sobreBloqueio(true));
     unawaited(_consultar());
     _vigia = Timer.periodic(widget.intervalo, (_) => _consultar());
     if (widget.pedido.cienteAoAbrir) WidgetsBinding.instance.addPostFrameCallback((_) => _ciente());
@@ -306,14 +452,16 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
   void didUpdateWidget(AlarmePlantaoPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     final fim = widget.pedido.textoFim;
-    if (fim != null && _final == null) _encerrar(fim, pararSom: false);
+    if (fim != null && _final == null) {
+      _vigia?.cancel();
+      setState(() => _final = fim);
+    }
     if (widget.pedido.cienteAoAbrir && !oldWidget.pedido.cienteAoAbrir) _ciente();
   }
 
   @override
   void dispose() {
     _vigia?.cancel();
-    unawaited(widget.sobreBloqueio(false));
     super.dispose();
   }
 
@@ -336,9 +484,13 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
     }
   }
 
-  void _encerrar(String texto, {bool pararSom = true}) {
+  /// O alarme já não toca para mim. Para o som e registra o fim no estado
+  /// global (que desliga o "sobre o bloqueio") mesmo com a página já fora da
+  /// árvore: um Ciente aceito nunca deixa o celular tocando.
+  void _encerrar(String texto) {
     _vigia?.cancel();
-    if (pararSom) unawaited(widget.pararSom(widget.pedido.id));
+    unawaited(widget.pararSom(widget.pedido.id));
+    AlarmeNaTela.encerrar(widget.pedido.id, texto);
     if (mounted) setState(() => _final = texto);
   }
 
@@ -359,6 +511,17 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
       return;
     }
     final r = await widget.ciente(widget.pedido.id);
+    switch (r.tipo) {
+      case TipoResultadoAlarme.ok:
+      case TipoResultadoAlarme.jaCiente:
+      case TipoResultadoAlarme.encerrado:
+      case TipoResultadoAlarme.naoExiste:
+      case TipoResultadoAlarme.proibido:
+        // Antes do `mounted`: a página pode ter saído no meio (outro alarme).
+        _encerrar(textoDoResultado(r));
+      default:
+        break;
+    }
     if (!mounted) return;
     setState(() => _enviando = false);
     switch (r.tipo) {
@@ -367,7 +530,7 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
       case TipoResultadoAlarme.encerrado:
       case TipoResultadoAlarme.naoExiste:
       case TipoResultadoAlarme.proibido:
-        _encerrar(textoDoResultado(r));
+        break;
       case TipoResultadoAlarme.semSessao:
         // Acordado e sem sessão: o som para aqui; a cascata segue no servidor.
         unawaited(widget.avisar(widget.pedido.id, textoDoResultado(r)));
@@ -388,7 +551,7 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
     setState(() => _enviando = false);
     switch (r.tipo) {
       case TipoResultadoAlarme.ok:
-        _encerrar('Você passou o alarme para o próximo responsável.');
+        _encerrar(textoDoNaoPosso(widget.pedido.passo));
       case TipoResultadoAlarme.naoEAVez:
         setState(() {
           _naoPossoEscondido = true;
@@ -413,7 +576,7 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
     final condominio = d?.condominio ?? '';
     final hora = _hora(d?.criadoEm ?? p.criadoEm);
     final repeticoes = d?.repeticoes ?? 0;
-    final mostraNaoPosso = (d?.souAlvoAgora ?? false) && !_naoPossoEscondido;
+    final mostraNaoPosso = (d?.souAlvoAgora ?? false) && !_naoPossoEscondido && !p.passou;
     final linha = [condominio, hora].where((s) => s.isNotEmpty).join(' · ');
 
     return Material(
@@ -473,6 +636,15 @@ class AlarmePlantaoPageState extends State<AlarmePlantaoPage> {
                 if (mostraNaoPosso) ...[
                   const SizedBox(height: 12),
                   _botao('Não posso agora', _enviando ? null : _naoPosso, principal: false),
+                ],
+                if (p.passou && _aviso == null) ...[
+                  const SizedBox(height: 16),
+                  const Text(
+                    textoPassouNaTela,
+                    key: Key('alarme-passou'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: _tintaSuave, fontSize: 15),
+                  ),
                 ],
                 if (_aviso != null) ...[
                   const SizedBox(height: 16),

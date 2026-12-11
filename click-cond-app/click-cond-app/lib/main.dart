@@ -47,6 +47,7 @@ void main() async {
   WidgetsBinding.instance.addObserver(ObservadorVoltaAoApp());
   // Alarme de plantão: toque/Ciente na notificação abre a tela do alarme.
   AlarmePlantao.iniciar();
+  unawaited(AlarmePlantao.tratarAberturaAFrio());
   FirebaseService.instance.init();
 
   // Interfone pelo app: Atender/Recusar da tela de ligação nativa e a chamada
@@ -164,6 +165,15 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
   /// antes do do Navigator).
   @override
   Future<bool> didPopRoute() async => AlarmeNaTela.consumirVoltar() || ChamadaNaTela.consumirVoltar();
+
+  /// Volta ao app: o "sobre o bloqueio" segue só com alarme tocando, e a
+  /// prontidão do alarme (tela cheia liberada nos Ajustes) vai ao servidor.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) return;
+    AlarmeNaTela.sincronizarBloqueio(forcar: true);
+    unawaited(FirebaseService.instance.conferirProntidaoDoAlarme());
+  }
 
   @override
   void didChangePlatformBrightness() {

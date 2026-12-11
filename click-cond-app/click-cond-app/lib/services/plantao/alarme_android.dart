@@ -85,11 +85,12 @@ class AlarmeAndroid {
         additionalFlags: Int32List.fromList([flagInsistente]),
         timeoutAfter: duracaoDoToque(passo),
         color: const Color(0xFFFF6B6B),
-        actions: const [
+        actions: [
           // Ciente abre o app: com a tela de bloqueio segura, o Android pede o
           // desbloqueio antes (decisão D3).
-          AndroidNotificationAction(acaoCiente, 'Ciente', showsUserInterface: true),
-          AndroidNotificationAction(acaoNaoPosso, 'Não posso'),
+          const AndroidNotificationAction(acaoCiente, 'Ciente', showsUserInterface: true),
+          // No "todos" não há próximo: sem "Não posso".
+          if (passo < passoTodos) const AndroidNotificationAction(acaoNaoPosso, 'Não posso'),
         ],
       );
 

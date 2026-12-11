@@ -100,6 +100,9 @@ class CardAndroid {
       return;
     }
     final r = detalhes?.notificationResponse;
+    // A abertura pelo alarme de plantão já foi tratada no main
+    // (AlarmePlantao.tratarAberturaAFrio): sem isto o Ciente sairia duas vezes.
+    if (AlarmeAndroid.idDoPayload(r?.payload) != null) return;
     if (detalhes?.didNotificationLaunchApp == true && r != null) _respostaEmPrimeiroPlano(r);
   }
 

@@ -58,6 +58,11 @@ void main() {
       expect(acoes[1].showsUserInterface, isFalse);
     });
 
+    test('no "todos" (passo 100) só Ciente: não há próximo', () {
+      final acoes = AlarmeAndroid.detalhesDoAlarme(passo: 100).actions!;
+      expect(acoes.map((a) => a.id), [AlarmeAndroid.acaoCiente]);
+    });
+
     test('para sozinha no fim do passo: 1 min no individual, 3 min no "todos"', () {
       expect(AlarmeAndroid.detalhesDoAlarme(passo: 0).timeoutAfter, 65 * 1000);
       expect(AlarmeAndroid.detalhesDoAlarme(passo: 2).timeoutAfter, 65 * 1000);

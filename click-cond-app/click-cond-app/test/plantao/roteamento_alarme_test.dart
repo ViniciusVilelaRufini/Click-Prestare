@@ -3,6 +3,7 @@ import 'package:click/services/firebase_service.dart';
 import 'package:click/services/plantao/alarme_plantao.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -10,12 +11,20 @@ void main() {
 
   late List<String> tocados;
   late List<String> avisos;
+  late Map<String, dynamic> vistos;
+  late DateTime agora;
 
   setUp(() {
     tocados = [];
     avisos = [];
+    vistos = {};
+    agora = DateTime(2026, 12, 11, 3);
     AlarmeNaTela.redefinirParaTeste();
     AlarmePlantao.redefinirParaTeste(
+      lerVistos: () => vistos,
+      gravarVistos: (v) => vistos = v,
+      agora: () => agora,
+      meuId: () => '55',
       tocar: ({required int id, required String titulo, required String corpo, int passo = 0}) async =>
           tocados.add('$id|$titulo|$corpo|$passo'),
       avisar: ({required int id, required String titulo, required String corpo}) async => avisos.add('$id|$corpo'),
@@ -162,6 +171,86 @@ void main() {
       await AlarmePlantao.abrirPendenteIos();
       expect(chamadas, isEmpty);
       expect(AlarmeNaTela.atual.value, isNull);
+    });
+  });
+
+  group('ordem dos pushes (G2/G3)', () {
+    test('fim definitivo e depois o push atrasado do mesmo id: não toca (30 min)', () async {
+      await tratarPushDoInterfone({'type': 'plantao_alarme_fim', 'id': '123', 'motivo': 'ciente', 'ciente_nome': 'Bia'});
+      await tratarPushDoInterfone(Map<String, dynamic>.from(push));
+      expect(tocados, isEmpty);
+      expect(AlarmeNaTela.atual.value, isNull);
+
+      agora = agora.add(const Duration(minutes: 31));
+      await tratarPushDoInterfone(Map<String, dynamic>.from(push));
+      expect(tocados, hasLength(1));
+    });
+
+    test('passou não é fim: o "todos" do mesmo id volta a tocar', () async {
+      await tratarPushDoInterfone(Map<String, dynamic>.from(push));
+      await tratarPushDoInterfone({'type': 'plantao_alarme_fim', 'id': '123', 'motivo': 'passou'});
+      expect(AlarmeNaTela.atual.value!.passou, isTrue);
+      expect(AlarmeNaTela.atual.value!.textoFim, isNull);
+      await tratarPushDoInterfone({...push, 'passo': '100'});
+      expect(tocados, hasLength(2));
+      expect(AlarmeNaTela.atual.value!.tocando, isTrue);
+    });
+
+    test('passou que chega depois do "todos" não silencia o "todos"', () async {
+      await tratarPushDoInterfone({...push, 'passo': '100'});
+      await tratarPushDoInterfone({'type': 'plantao_alarme_fim', 'id': '123', 'motivo': 'passou'});
+      expect(avisos, isEmpty);
+      expect(AlarmeNaTela.atual.value!.tocando, isTrue);
+    });
+
+    test('fim com ciente_por = eu: "Você está cuidando deste alarme"', () async {
+      await tratarPushDoInterfone(Map<String, dynamic>.from(push));
+      await tratarPushDoInterfone(
+          {'type': 'plantao_alarme_fim', 'id': '123', 'motivo': 'ciente', 'ciente_nome': 'Ana', 'ciente_por': '55'});
+      expect(avisos, ['123|$textoVoceCuidando']);
+      expect(AlarmeNaTela.atual.value!.textoFim, textoVoceCuidando);
+    });
+
+    test('Ciente aceito na tela também bloqueia o push atrasado', () async {
+      AlarmePlantao.iniciar();
+      AlarmeNaTela.redefinirParaTeste();
+      AlarmeNaTela.aoTerminal = AlarmePlantao.registrarFim;
+      AlarmeNaTela.encerrar(123, 'Ciente registrado');
+      await tratarPushDoInterfone(Map<String, dynamic>.from(push));
+      expect(tocados, isEmpty);
+    });
+  });
+
+  group('partida a frio (G1)', () {
+    late List<bool> bloqueio;
+    setUp(() {
+      bloqueio = [];
+      AlarmeNaTela.redefinirParaTeste(sobreBloqueio: (l) async => bloqueio.add(l));
+    });
+
+    test('aberto pela tela cheia do alarme: abre a tela antes do FCM', () async {
+      await AlarmePlantao.tratarAberturaAFrio(
+        lerAbertura: () async => const NotificationAppLaunchDetails(
+          true,
+          notificationResponse: NotificationResponse(
+            notificationResponseType: NotificationResponseType.selectedNotification,
+            payload: '{"plantao_alarme":5}',
+          ),
+        ),
+      );
+      expect(AlarmeNaTela.atual.value!.id, 5);
+      expect(bloqueio.last, isTrue);
+    });
+
+    test('sem alarme na abertura: desliga o "sobre o bloqueio" (rede de segurança)', () async {
+      await AlarmePlantao.tratarAberturaAFrio(lerAbertura: () async => const NotificationAppLaunchDetails(false));
+      expect(AlarmeNaTela.atual.value, isNull);
+      expect(bloqueio, [false]);
+    });
+
+    test('falha ao ler a abertura também desliga', () async {
+      await AlarmePlantao.tratarAberturaAFrio(lerAbertura: () async => throw Exception('plugin'));
+      expect(bloqueio, [false]);
     });
   });
 }
