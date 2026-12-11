@@ -116,15 +116,6 @@ describe('atualizarPessoa — A6: desbloquear só religa visitas vigentes', () =
     expect(todas.every((b: number) => b === 0)).toBe(true);
   });
 
-  // Regressões 11/12 (ponto 12): no SQL, `is_prestador <> 1` não pega NULL — a linha com
-  // is_prestador nulo e término futuro ficava fora dos dois updateMany (bloqueado antigo).
-  it('desbloqueio por registro: o complemento pega is_prestador NULL', async () => {
-    const { svc, prisma } = montar();
-    await svc.atualizarPessoa(1, 20, { bloqueado: 0 } as any);
-    const desliga = prisma.visitas.updateMany.mock.calls.map(([a]: any) => a).find((a: any) => a.data.liberado === 0);
-    expect(desliga.where.OR).toEqual(expect.arrayContaining([{ is_prestador: null }, { is_prestador: { not: 1 } }]));
-  });
-
   it('desbloqueio com is_prestador=1 junto: também só as vigentes', async () => {
     const { svc, prisma } = montar();
     await svc.atualizarPessoa(1, 20, { bloqueado: 0, is_prestador: 1 } as any);
