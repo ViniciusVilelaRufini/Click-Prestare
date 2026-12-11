@@ -1093,13 +1093,21 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     };
   }
 
-  /** Pode ver/confirmar: foi alcançado por este alarme ou é síndico atual do condomínio. */
+  /**
+   * Pode ver/confirmar: é síndico atual do condomínio, ou foi alcançado por este alarme E ainda é responsável
+   * vigente (linha ativa na lista + vínculo atual). Seg-pessoas (11/12): ter estado na fila não basta — quem
+   * foi removido durante a cascata não encerra o alarme de todos nem abre alarmes antigos pelo id.
+   */
   private async podeVer(a: LinhaAlarme, idUser: number): Promise<boolean> {
     if (!Number.isInteger(idUser) || idUser <= 0) return false;
-    if (lerFila(a.fila).includes(idUser)) return true;
-    const n = await this.db.plantao_Alarmes_Toques.count({ where: { id_alarme: a.id, id_user: idUser } });
-    if (n > 0) return true;
-    return (await this.condominiosComoSindico(idUser)).includes(a.id_condominio);
+    if ((await this.condominiosComoSindico(idUser)).includes(a.id_condominio)) return true;
+    let alcancado = lerFila(a.fila).includes(idUser);
+    if (!alcancado) {
+      const n = await this.db.plantao_Alarmes_Toques.count({ where: { id_alarme: a.id, id_user: idUser } });
+      alcancado = n > 0;
+    }
+    if (!alcancado) return false;
+    return this.responsaveis.ehResponsavelVigente(a.id_condominio, idUser).catch(() => false);
   }
 
   private async condominiosComoSindico(idUser: number): Promise<number[]> {

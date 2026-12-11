@@ -8,6 +8,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ResponsaveisService } from '../plantao/responsaveis.service';
 import { createHmac } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { esperadosHojeParaConferir } from './esperados-hoje';
@@ -506,6 +507,8 @@ export class InterfoneAcoesService {
     @Optional() private readonly delivery?: DeliveryService,
     /** Dono 01/12: o pacote (Mercado Livre, Correios... e empresa desconhecida) vai para Encomendas. */
     @Optional() private readonly encomendas?: EncomendasService,
+    /** Seg-pessoas (11/12): o responsável tocado pela IA só atende/abre com o vínculo vigente. */
+    @Optional() private readonly responsaveis?: ResponsaveisService,
   ) {}
 
   /**
@@ -2094,7 +2097,13 @@ export class InterfoneAcoesService {
     try {
       return await this.assertVinculo(uid, c.id_apartamento);
     } catch (e) {
-      if (aceitaResponsavel && e instanceof ForbiddenException && ehResponsavelDaChamada(c, uid)) return null;
+      if (aceitaResponsavel && e instanceof ForbiddenException && ehResponsavelDaChamada(c, uid)) {
+        // Seg-pessoas (11/12): o toque não é passe — perdeu o vínculo depois (removido da equipe,
+        // desativado, saiu do condomínio), não atende nem abre. Erro na conferência: recusa.
+        if (!this.responsaveis) return null;
+        const vigente = await this.responsaveis.temVinculo(c.id_condominio, uid).catch(() => false);
+        if (vigente) return null;
+      }
       throw e;
     }
   }

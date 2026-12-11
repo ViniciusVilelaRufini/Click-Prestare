@@ -1210,6 +1210,23 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
     return r;
   }
 
+  // Seg-pessoas (11/12), achado 6: o vínculo do responsável é reconferido no atender/abrir.
+  it('responsável que perdeu o vínculo depois do toque não atende nem abre', async () => {
+    const { m, id } = await responsavelChamado();
+    const temVinculo = jest.fn(async () => false);
+    (m.acoes as any).responsaveis = { temVinculo };
+    await expect(m.acoes.atender(id, CARLA)).rejects.toThrow();
+    await expect(m.acoes.abrir(id, CARLA)).rejects.toThrow();
+    expect(temVinculo).toHaveBeenCalledWith(1, 9);
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('responsável com vínculo vigente segue atendendo', async () => {
+    const { m, id } = await responsavelChamado();
+    (m.acoes as any).responsaveis = { temVinculo: jest.fn(async () => true) };
+    await expect(m.acoes.atender(id, CARLA)).resolves.toBeTruthy();
+  });
+
   it('responsável de plantão: atende, vê a tela do portão (sem escuta) e abre; auditoria diz "responsável de plantão"', async () => {
     const { m, id } = await responsavelChamado();
     const d = await m.acoes.atender(id, CARLA);
