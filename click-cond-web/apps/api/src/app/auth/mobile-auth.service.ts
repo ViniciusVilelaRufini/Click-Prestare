@@ -47,7 +47,7 @@ import { assertStaff, assertSindico, assertSindicoEstrito, assertOperador, isOpe
 import { ApartamentosService } from '../apartamentos/apartamentos.service';
 import { calcularIdade, temTermoResponsavel, validarBiometria, validarMaioridade } from '../common/idade.util';
 import { POLITICA_VERSAO, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
-import { MfaService } from './mfa/mfa.service';
+import { MfaService, MSG_CONFIRME_EMAIL, emailNaoConfirmado } from './mfa/mfa.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import { gerarPinUnicoVisita, visitaParaNovaPassagem } from '../common/visita-passagem.util';
@@ -472,6 +472,14 @@ export class MobileAuthService {
 
     this.recusarSeSoCondominiosInativos(user.sindicosCondominios);
 
+    // Conta do signup público que ainda não confirmou o e-mail: nunca token; só um código novo
+    // (decisão do dono 11/12). Aparelho "confiável" não pula: a confirmação é da conta, não do aparelho.
+    if (emailNaoConfirmado(user)) {
+      const emailConta = this.emailDoSindico(user);
+      if (!this.mfa || !emailConta) throw new UnauthorizedException(MSG_CONFIRME_EMAIL);
+      return this.mfa.desafioConfirmacaoEmail({ id: user.id, email: emailConta, name: user.sindicos[0]?.name || 'Síndico' });
+    }
+
     // Se o serviço de MFA estiver ativo, valida se o aparelho é confiável
     if (this.mfa) {
       const isTrusted = await this.mfa.isDeviceTrusted(user.id, deviceToken);
@@ -548,6 +556,15 @@ export class MobileAuthService {
     return url;
   }
 
+  /** E-mail para o código do síndico: o do perfil, senão o da conta, senão o login (mesma ordem do MFA). */
+  private emailDoSindico(user: { email?: string | null; login?: string | null; sindicos?: Array<{ email?: string | null }> }): string {
+    const sindico = user.sindicos?.[0];
+    if (sindico?.email?.trim() && sindico.email.includes('@')) return sindico.email.trim();
+    if (user.email?.trim() && user.email.includes('@')) return user.email.trim();
+    if (user.login?.trim() && user.login.includes('@')) return user.login.trim();
+    return '';
+  }
+
   async signupSindico(body: {
     nome: string;
     email: string;
@@ -613,6 +630,13 @@ export class MobileAuthService {
       } catch (e) {}
     }
 
+    // A conta nasce inativa e só vira sessão com o código do e-mail (decisão do dono 11/12, prof-4 A10).
+    // Sem o serviço de código não há como confirmar: recusa antes de gravar qualquer coisa.
+    const mfa = this.mfa;
+    if (!mfa) {
+      throw new ServiceUnavailableException('Cadastro indisponível no momento. Tente novamente em instantes.');
+    }
+
     // 1. Criar Usuário (sem foto: ela só sobe depois que a conta existe)
     const user = await this.prisma.users.create({
       data: {
@@ -624,6 +648,8 @@ export class MobileAuthService {
         phone: phone,
         photo: null,
         cpf: docId,
+        // Inativa até o código do e-mail (MfaService.verifyChallenge grava a data).
+        email_confirmado_em: null,
       }
     });
 
@@ -642,20 +668,27 @@ export class MobileAuthService {
     // 3. Foto: só agora, com a conta criada. Pedido recusado acima (e-mail ou
     // CPF repetido, sem senha) não grava nada no storage. Falha no upload não
     // derruba o cadastro: a conta fica sem foto e o síndico troca no perfil.
-    let photo = user.photo ?? '';
     if (fotoSignup) {
       // fotoDoSignup só deixa passar data URL; conta nova não tem foto gravada.
       const fotoUrl = await this.normalizarFoto(fotoSignup, 'sindicos', []);
       if (fotoUrl) {
         await this.prisma.users.update({ where: { id: user.id }, data: { photo: fotoUrl } });
-        photo = fotoUrl;
       }
     }
 
-    const userObj = { id: user.id, name: sindico.name, photo };
-    const payload = { sub: user.id, nome: sindico.name, typeAccess: 'Sindico', user: userObj };
-
-    return { token: this.jwt.sign(payload, { expiresIn: '365d' }), user: userObj };
+    // Sem token: o app abre a tela do código (mesmo desafio do MFA); o POST /auth/mfa/verify confirma o
+    // e-mail e só então emite a sessão. Falha no envio não desfaz a conta: o login manda um código novo.
+    try {
+      return await mfa.desafioConfirmacaoEmail({ id: user.id, email: emailNormalized, name: sindico.name || 'Síndico' });
+    } catch (err: any) {
+      this.logger.warn(`Código de confirmação do signup não enviado (conta ${user.id}): ${err?.message ?? err}`);
+      return {
+        mfa_required: false,
+        email_nao_confirmado: true,
+        message:
+          'Conta criada, mas não conseguimos enviar o código agora. Entre com seu e-mail e senha para receber um novo código.',
+      };
+    }
   }
 
   async getSindicoByIdUser(idUser: number) {
@@ -3965,6 +3998,15 @@ export class MobileAuthService {
         where: { id: registro.id_conta },
         data: { password: hash, senha_alterada_em: momentoTrocaSenha() },
       });
+      // O código/link chegou no e-mail da conta: a posse está provada (ativa conta do signup não confirmada).
+      try {
+        await this.prisma.users.updateMany({
+          where: { id: registro.id_conta, email_confirmado_em: null },
+          data: { email_confirmado_em: new Date() },
+        });
+      } catch (err: any) {
+        this.logger.warn(`Confirmação do e-mail na redefinição não gravada: ${err?.message ?? err}`);
+      }
       await this.revogarCredenciaisAposTrocaDeSenha(registro.id_conta);
       try {
         const user = await this.prisma.users.findUnique({

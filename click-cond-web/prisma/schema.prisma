@@ -93,6 +93,9 @@ model Users {
   updated_at          DateTime                     @default(now()) @updatedAt @db.DateTime(0)
   /// Última troca/redefinição de senha: tokens com iat anterior são recusados (JwtStrategy).
   senha_alterada_em   DateTime?                    @db.DateTime(0)
+  /// Posse do e-mail provada por código (cadastro público de síndico). NULL = conta do /sindico/signup ainda não
+  /// confirmada: login não emite token, só novo código. Contas anteriores a 11/12/2026 marcadas pelo SQL manual.
+  email_confirmado_em DateTime?                    @db.DateTime(0)
   fcm_token           String?                      @db.VarChar(500)
   notif_comunicados   Int                          @default(1) @db.TinyInt
   notif_encomendas    Int                          @default(1) @db.TinyInt

@@ -32,6 +32,19 @@ const MFA_TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 const MAX_TENTATIVAS = 5;
 const MAX_REENVIOS = 3;
 const MSG_ENVIO_FALHOU = 'Não foi possível enviar o código agora. Tente novamente em instantes.';
+/** Códigos de confirmação de e-mail ainda válidos por conta: cada login de conta não confirmada pede um. */
+const MAX_DESAFIOS_CONFIRMACAO_VIVOS = 3;
+export const MSG_CONFIRME_EMAIL =
+  'Confirme seu e-mail para ativar a conta: enviamos um código de 6 dígitos para o seu e-mail.';
+
+/**
+ * Conta do cadastro público de síndico que ainda não provou a posse do e-mail (decisão do dono 11/12,
+ * prof-4 A10). Só `null` conta: a coluna sempre vem nos findFirst/include de Users; `undefined` (select
+ * parcial) não é tratado como pendente para não trancar contas por engano.
+ */
+export function emailNaoConfirmado(user: { email_confirmado_em?: Date | null } | null | undefined): boolean {
+  return !!user && user.email_confirmado_em === null;
+}
 
 @Injectable()
 export class MfaService {
@@ -132,6 +145,27 @@ export class MfaService {
     };
   }
 
+  /**
+   * Desafio de confirmação do e-mail (signup e login de conta não confirmada): o mesmo desafio do MFA,
+   * com teto de códigos válidos ao mesmo tempo por conta (o reenvio do próprio desafio já tem o seu).
+   */
+  async desafioConfirmacaoEmail(user: { id: number; email: string; name: string }) {
+    if (!this.prisma.isConnected) {
+      throw new ServiceUnavailableException('Banco de dados indisponível.');
+    }
+    const vivos = await this.prisma.mfa_Challenges.count({
+      where: { id_user: user.id, expires_at: { gt: new Date() } },
+    });
+    if (vivos >= MAX_DESAFIOS_CONFIRMACAO_VIVOS) {
+      throw new HttpException(
+        'Você já pediu vários códigos. Use o último que chegou no seu e-mail ou tente de novo em 10 minutos.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+    const desafio = await this.createChallenge(user);
+    return { ...desafio, email_nao_confirmado: true as const, message: MSG_CONFIRME_EMAIL };
+  }
+
   async verifyChallenge(
     mfaToken: string,
     code: string,
@@ -202,6 +236,16 @@ export class MfaService {
     const consumido = await this.prisma.mfa_Challenges.deleteMany({ where: { id: challenge.id } });
     if (Number(consumido?.count ?? 0) !== 1) {
       throw new BadRequestException('Código expirado ou inválido. Solicite um novo.');
+    }
+
+    // Código certo = posse do e-mail provada: ativa a conta do signup público (só se ainda não estava).
+    try {
+      await this.prisma.users.updateMany({
+        where: { id: challenge.id_user, email_confirmado_em: null },
+        data: { email_confirmado_em: new Date() },
+      });
+    } catch (err: any) {
+      this.logger.warn(`Confirmação do e-mail não gravada: ${err?.message ?? err}`);
     }
 
     let deviceToken: string | undefined;

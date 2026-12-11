@@ -43,7 +43,9 @@ function montar(opts: { emailExiste?: boolean; upload?: string | null } = {}) {
     }),
   };
   const jwt: any = { sign: jest.fn(() => 'tok') };
-  const svc = new MobileAuthService(prisma, jwt, {} as any, storage, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+  // Conta nasce inativa: o signup devolve o desafio do código (signup-sindico-confirmacao-email.spec.ts).
+  const mfa: any = { desafioConfirmacaoEmail: jest.fn(async () => ({ mfa_required: true, mfa_token: 'm' })) };
+  const svc = new MobileAuthService(prisma, jwt, {} as any, storage, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, mfa);
   return { svc, prisma, storage, ordem };
 }
 
@@ -53,14 +55,13 @@ const fotoPng = `data:image/png;base64,${Buffer.alloc(1000, 1).toString('base64'
 describe('signupSindico — foto (P-09)', () => {
   it('sobe a foto só depois de criar a conta e grava a URL no usuário', async () => {
     const { svc, prisma, ordem } = montar();
-    const r = await svc.signupSindico({ ...base, photo: fotoPng });
+    await svc.signupSindico({ ...base, photo: fotoPng });
     expect(ordem).toEqual(['users.create', 'sindicos.create', 'upload', 'users.update']);
     expect(prisma.users.create.mock.calls[0][0].data.photo).toBeNull();
     expect(prisma.users.update.mock.calls[0][0]).toMatchObject({
       where: { id: 77 },
       data: { photo: 'https://bucket.example/sindicos/a.png' },
     });
-    expect(r.user.photo).toBe('https://bucket.example/sindicos/a.png');
   });
 
   it('e-mail já usado: recusa sem tocar no storage', async () => {
@@ -98,9 +99,8 @@ describe('signupSindico — foto (P-09)', () => {
 
   it('falha no upload não derruba o cadastro: conta criada sem foto', async () => {
     const { svc, prisma } = montar({ upload: null });
-    const r = await svc.signupSindico({ ...base, photo: fotoPng });
-    expect(r.token).toBe('tok');
-    expect(r.user.photo).toBe('');
+    const r: any = await svc.signupSindico({ ...base, photo: fotoPng });
+    expect(r.mfa_required).toBe(true);
     expect(prisma.users.update).not.toHaveBeenCalled();
   });
 
