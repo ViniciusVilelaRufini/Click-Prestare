@@ -54,6 +54,15 @@ const { criarAvisoDeQueda } = require('./comum/queda');
 const { idDoCadastro } = require('./comum/cadastro');
 const interfone = require('./dahua-interfone');
 const { prazoParaAbrir, restanteDoPrazo } = require('../core/despacho');
+const {
+  impressaoDoCadastro,
+  useTimeAGravar,
+  lerUsuarioDahua,
+  criarMemoriaDeCadastros,
+} = require('../lib/dahua-usos');
+
+// A10: última impressão gravada por aparelho/usuário (ver lib/dahua-usos.js).
+const memoriaCadastros = criarMemoriaDeCadastros();
 
 // lib/http.js não conhece o timeout da LAN — é config injetada por quem monta
 // o agente (index.js lê LAN_TIMEOUT_MS do .env). Guardamos aqui um valor com
@@ -221,6 +230,17 @@ async function dahuaEnroll(device, cmd) {
       },
     ],
   };
+  // A10/N5 (lib/dahua-usos.js): não devolver usos já gastos. Nada mudou → não
+  // recria; mesma janela → grava o menor entre o pedido e o que resta no aparelho.
+  const novo = userBody.UserList[0];
+  const impressao = impressaoDoCadastro(novo, cmd.fotoBase64);
+  const leitura = await lerUsuarioDahua(lanRequest, device, userId);
+  const aindaLa = !leitura.lido || !!leitura.usuario;
+  if (aindaLa && memoriaCadastros.obter(device.id, userId) === impressao) {
+    return { ok: true, faceId: userId, semMudanca: true };
+  }
+  if (leitura.lido && leitura.usuario) novo.UseTime = useTimeAGravar(novo, leitura.usuario);
+
   // REPLACE LIMPO: remove antes (idempotente). Sem isso, re-sincronizar um rosto
   // que já existe dá "Bad Request" no insertMulti (duplicado) e o cadastro trava
   // em "pendente" para sempre (0 enviados). Remover o usuário leva o rosto junto.
@@ -272,11 +292,13 @@ async function dahuaEnroll(device, cmd) {
       };
     }
   }
+  memoriaCadastros.gravar(device.id, userId, impressao);
   return { ok: true, faceId: userId };
 }
 
 /** VALIDADO ao vivo: array vai como query-param (?UserIDList[0]=id), não JSON. */
 async function removerUsuario(device, cmd) {
+  memoriaCadastros.esquecer(device.id, String(cmd.faceId));
   const res = await lanRequest(
     device,
     'GET',
@@ -394,6 +416,7 @@ async function removerUsuarios(device, cmd) {
   if (userIds.length === 0) {
     return { ok: true };
   }
+  for (const id of userIds) memoriaCadastros.esquecer(device.id, String(id));
   const res = await lanRequest(
     device,
     'POST',
