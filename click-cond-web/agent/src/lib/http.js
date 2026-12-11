@@ -19,6 +19,23 @@ function okFrom(res) {
   return { ok: res.status >= 200 && res.status < 300, statusCode: res.status };
 }
 
+/**
+ * Como okFrom, mas para o CGI da Dahua/Intelbras: ele responde HTTP 200 com
+ * "OK" no corpo no sucesso e "Error"/"Bad Request" no corpo quando recusa.
+ * Só o status deixava a recusa passar como feita (A8, auditoria 11/12).
+ */
+function okFromCgi(res) {
+  const base = okFrom(res);
+  if (!base.ok) return base;
+  const corpo = String((res && res.raw) || '');
+  // Mesmo critério do cadastro (facial-device-client.service.ts): qualquer
+  // "error" no corpo é recusa — inclusive "ErrorCode=...".
+  if (/error|bad request/i.test(corpo)) {
+    return { ok: false, statusCode: res.status, error: `aparelho recusou: ${corpo.trim().slice(0, 120)}` };
+  }
+  return base;
+}
+
 // O RPC2 da Dahua responde JSON SEM header Content-Type, então o request()
 // genérico não desserializa — parseamos o corpo cru aqui.
 function parseJson(res) {
@@ -247,4 +264,4 @@ function classificarFalha(resOuErr) {
   return status === undefined ? 'protocolo_inesperado' : motivoPorStatus(status);
 }
 
-module.exports = { request, lanRequest, okFrom, parseJson, sleep, classificarFalha, semSegredos };
+module.exports = { request, lanRequest, okFrom, okFromCgi, parseJson, sleep, classificarFalha, semSegredos };

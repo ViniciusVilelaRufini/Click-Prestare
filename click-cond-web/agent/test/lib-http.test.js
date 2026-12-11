@@ -400,3 +400,14 @@ test('URL inválida: o erro não traz a query (pode ter senha) nem credencial', 
     return true;
   });
 });
+
+test('okFromCgi(): 200 "OK" é ok; 200 com "Error"/"Bad Request" no corpo é falha (CGI da Dahua); não-2xx segue falha', () => {
+  const { okFromCgi } = require('../src/lib/http');
+  assert.deepEqual(okFromCgi({ status: 200, raw: 'OK\r\n' }), { ok: true, statusCode: 200 });
+  const erro = okFromCgi({ status: 200, raw: 'Error\r\n' });
+  assert.equal(erro.ok, false);
+  assert.match(erro.error, /Error/);
+  assert.equal(okFromCgi({ status: 200, raw: 'Error\r\nBad Request!\r\n' }).ok, false);
+  assert.equal(okFromCgi({ status: 200, raw: 'Bad Request' }).ok, false);
+  assert.deepEqual(okFromCgi({ status: 401, raw: '' }), { ok: false, statusCode: 401 });
+});

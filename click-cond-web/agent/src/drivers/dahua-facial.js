@@ -44,6 +44,7 @@ const {
   request,
   lanRequest: lanRequestComTimeout,
   okFrom,
+  okFromCgi,
   parseJson,
   sleep,
 } = require('../lib/http');
@@ -281,7 +282,9 @@ async function removerUsuario(device, cmd) {
     'GET',
     `/cgi-bin/AccessUser.cgi?action=removeMulti&UserIDList[0]=${encodeURIComponent(cmd.faceId)}`,
   );
-  return okFrom(res);
+  // 200 com "Error" no corpo é recusa: não pode contar como removido, senão
+  // a nuvem dá o acesso por encerrado com o rosto ainda no aparelho.
+  return okFromCgi(res);
 }
 
 async function capturarSnapshot(device) {
