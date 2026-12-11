@@ -1,3 +1,4 @@
+import { moradorSemUnidade } from '../facial/morador-sem-unidade.util';
 import {
   BadRequestException,
   Injectable,
@@ -767,6 +768,16 @@ export class GuaritaOperacoesService implements OnModuleInit, OnModuleDestroy {
     });
     if (aberta > 0) return false;
     if (String(tag.guarita_erro ?? '').startsWith(MARCA_REMOCAO_NAO_ENFILEIRADA)) {
+      // Regressões 11/12 (ponto 14): a tag pode ter sido reativada depois da marca (o "reativar" não
+      // limpa o guarita_erro) — antes de apagar, reconfere se ela ainda deve sair.
+      if (!(await this.aindaDeveSair(tag.id))) {
+        await this.prisma.tags.updateMany({
+          where: { id: tag.id, guarita_erro: { startsWith: MARCA_REMOCAO_NAO_ENFILEIRADA } },
+          data: { guarita_erro: null },
+        });
+        this.logger.warn(`Remoção pendente da tag ${tag.id} no Guarita cancelada: a tag foi reativada (ativa, com dono que mora no condomínio).`);
+        return false;
+      }
       const entrou = await this.enfileirarRemocao(tag.id, AUTOR_RETENTATIVA);
       // Entrou (criarGravacao limpa o texto) ou a regra decidiu não apagar: a marca sai.
       await this.prisma.tags.updateMany({
@@ -791,6 +802,29 @@ export class GuaritaOperacoesService implements OnModuleInit, OnModuleDestroy {
     if (tag.guarita_tipo == null || !tag.guarita_serial) return false;
     const frame = ultimo?.frame_hex ?? (await this.frameDoApagar(tag));
     await this.criarGravacao(tag, 'apagar', frame, `${AUTOR_RETENTATIVA} (${falhas + 1})`, ESTADO_TAG.removendo);
+    return true;
+  }
+
+  /**
+   * A tag ainda deve sair do Guarita? Sai se foi desativada (bloqueio), se não está em nenhum veículo
+   * (desvinculada, veículo ou morador excluído) ou se nenhum veículo dela é de morador que ainda mora
+   * no condomínio (sem unidade). Veículo sem morador: dono desconhecido — fica (não tranca ninguém às
+   * cegas). Releitura fresca da tag.
+   */
+  private async aindaDeveSair(idTag: number): Promise<boolean> {
+    const tag = await this.prisma.tags.findUnique({ where: { id: Number(idTag) } });
+    if (!tag) return false;
+    if (tag.ativo === 0) return true;
+    const veiculos = await this.prisma.veiculos.findMany({ where: { id_tag: tag.id }, select: { id_morador: true } });
+    if (!veiculos.length) return true;
+    for (const v of veiculos) {
+      if (v.id_morador == null) return false;
+      const morador = await this.prisma.moradores.findFirst({
+        where: { id: Number(v.id_morador) },
+        select: { id_user: true, id_condominio: true, apartamento: true },
+      });
+      if (morador && !(await moradorSemUnidade(this.prisma as any, morador))) return false;
+    }
     return true;
   }
 
