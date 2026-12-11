@@ -23,6 +23,8 @@ export class DetalheVisitanteFocoComponent {
   readonly dados = input.required<VisitanteDetalhes>();
   readonly foco = input.required<DetalheFoco>();
   readonly prestador = input(false);
+  /** Dias permitidos já formatados pela página (ex.: 'Segunda a Sexta'); null = todos os dias. */
+  readonly diasPermitidos = input<string | null>(null);
   readonly voltar = output<void>();
 
   protected readonly formatarDuracao = formatarDuracao;

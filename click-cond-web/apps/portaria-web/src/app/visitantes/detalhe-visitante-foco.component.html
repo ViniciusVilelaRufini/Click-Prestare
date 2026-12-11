@@ -73,7 +73,7 @@
           {{ dados().visitante.data_hora_termino ? (dados().visitante.data_hora_termino | date: 'dd/MM/yyyy HH:mm') : 'Sem horário limite' }}
         </dd>
       </div>
-      <div><dt class="ps-label">Dias permitidos</dt><dd>{{ dados().visitante.dias_semana || 'Todos os dias' }}</dd></div>
+      <div><dt class="ps-label">Dias permitidos</dt><dd>{{ diasPermitidos() ?? 'Todos os dias' }}</dd></div>
       <div><dt class="ps-label">PIN</dt><dd>{{ dados().visitante.temPinAtivo ? 'PIN ativo' : 'Sem PIN ativo' }}</dd></div>
     </dl>
   }
@@ -81,7 +81,7 @@
     <dl class="grid gap-3" style="color: var(--ink)">
       <div><dt class="ps-label">Início</dt><dd>{{ dados().visitante.data_hora_inicio ? (dados().visitante.data_hora_inicio | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
       <div><dt class="ps-label">Término</dt><dd>{{ dados().visitante.data_hora_termino ? (dados().visitante.data_hora_termino | date: 'dd/MM/yyyy HH:mm') : 'Sem horário limite' }}</dd></div>
-      <div><dt class="ps-label">Dias permitidos</dt><dd>{{ dados().visitante.dias_semana || 'Todos os dias' }}</dd></div>
+      <div><dt class="ps-label">Dias permitidos</dt><dd>{{ diasPermitidos() ?? 'Todos os dias' }}</dd></div>
       <div><dt class="ps-label">Entrada registrada</dt><dd>{{ dados().visitante.data_entrada ? (dados().visitante.data_entrada | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
       <div><dt class="ps-label">Saída registrada</dt><dd>{{ dados().visitante.data_saida ? (dados().visitante.data_saida | date: 'dd/MM/yyyy HH:mm') : '—' }}</dd></div>
       @if (dados().visitante.vaga; as v) {

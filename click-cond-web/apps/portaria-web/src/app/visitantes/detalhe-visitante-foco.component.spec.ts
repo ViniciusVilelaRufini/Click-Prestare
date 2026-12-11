@@ -27,12 +27,13 @@ describe('DetalheVisitanteFocoComponent', () => {
     ],
   } as unknown as VisitanteDetalhes;
 
-  function build(foco: DetalheFoco, dados: VisitanteDetalhes = D, prestador = false) {
+  function build(foco: DetalheFoco, dados: VisitanteDetalhes = D, prestador = false, dias: string | null = null) {
     TestBed.configureTestingModule({ imports: [DetalheVisitanteFocoComponent] });
     const f = TestBed.createComponent(DetalheVisitanteFocoComponent);
     f.componentRef.setInput('dados', dados);
     f.componentRef.setInput('foco', foco);
     f.componentRef.setInput('prestador', prestador);
+    f.componentRef.setInput('diasPermitidos', dias);
     f.detectChanges();
     return f;
   }
@@ -75,5 +76,17 @@ describe('DetalheVisitanteFocoComponent', () => {
   it('prestador sem recusas diz prestador', () => {
     const f = build({ tipo: 'recusas' }, { ...D, timeline: [] } as VisitanteDetalhes, true);
     expect(txt(f)).toContain('prestador');
+  });
+
+  it('mostra os dias já formatados e nunca o dias_semana cru', () => {
+    for (const tipo of ['autorizacao', 'janela'] as const) {
+      const f = build({ tipo }, D, false, 'Segunda a Sexta');
+      expect(txt(f)).toContain('Segunda a Sexta');
+      expect(txt(f)).not.toContain('seg,ter');
+      TestBed.resetTestingModule();
+    }
+    const f = build({ tipo: 'janela' });
+    expect(txt(f)).toContain('Todos os dias');
+    expect(txt(f)).not.toContain('seg,ter');
   });
 });
