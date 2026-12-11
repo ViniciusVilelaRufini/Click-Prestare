@@ -2,6 +2,13 @@ import { normalizarFotoParaTerminal } from './foto-terminal.util';
 import { rostosQueNaoDeviamEstar, type FonteRosto, type LinhaComRosto } from './revogados-no-aparelho.util';
 import { deveAlertarReentrada, limitePosEntradaAuto } from './leitor-auto.util';
 import { moradorComVinculoAtual, motivoPlacaParecida } from './lpr-vinculo.util';
+import {
+  aberturasDoFallback,
+  chaveAvisoLeitorSemConfiguracao,
+  JANELA_AVISO_LEITOR_SEM_CONFIGURACAO_MS,
+} from './leitor-sem-configuracao.util';
+import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
+import { adquirirJanela } from '../interfone/estado-interfone';
 import { moradorSemUnidade } from './morador-sem-unidade.util';
 import {
   BadRequestException,
@@ -812,6 +819,8 @@ export class FacialService {
     // QR dinâmico (opcional: specs antigos instanciam com a lista curta; sem
     // ele, código dinâmico é negado e a opção "QR no app" conta como desligada).
     @Optional() private readonly credenciais?: CredenciaisValidacaoService,
+    // Decisão 4: aviso ao plantão do "leitor sem configuração" (opcional: specs com a lista curta).
+    @Optional() private readonly plantao?: AlertaPlantaoService,
   ) {
     // Re-sincroniza quem tem restrição de dia da semana ao virar o dia (0h BRT).
     // Delay de 5 min no boot para aguardar banco conectar após deploy.
@@ -5901,6 +5910,36 @@ export class FacialService {
    * o re-sync normal nunca mais o alcança). Roda de hora em hora (não só às 3h)
    * para fechar a janela de ~24h em que o fantasma continuava abrindo.
    */
+  /** Decisão 4 — "leitor sem configuração": console (auditoria) + plantão, 1 vez por hora por leitor. Nunca lança. */
+  private async avisarLeitorSemConfiguracao(device: any): Promise<void> {
+    try {
+      const chave = chaveAvisoLeitorSemConfiguracao(device.id);
+      const agora = new Date();
+      if (!(await adquirirJanela(this.estado, `facial:${chave}`, agora.getTime(), JANELA_AVISO_LEITOR_SEM_CONFIGURACAO_MS))) {
+        return;
+      }
+      const texto =
+        `O leitor "${device.nome}" não tem caminho nem regra que diga qual portão abrir, e o condomínio ` +
+        'tem mais de uma abertura: as leituras dele não acionam nada. Configure um caminho ou uma regra.';
+      await this.auditoria.registrar({
+        id_condominio: device.id_condominio,
+        usuario_nome: 'Sistema (ponte de leitores)',
+        acao: 'LEITOR_SEM_CONFIGURACAO',
+        modulo: 'facial',
+        entidade_id: device.id,
+        descricao: texto,
+        detalhes: { deviceId: device.id, deviceNome: device.nome, tipo: device.tipo },
+      });
+      await this.plantao?.avisar(
+        { idCondominio: device.id_condominio, chave, titulo: 'Leitor sem configuração', corpo: texto },
+        agora,
+        JANELA_AVISO_LEITOR_SEM_CONFIGURACAO_MS,
+      );
+    } catch (e: any) {
+      this.logger.warn(`aviso de leitor sem configuração falhou: ${e?.message ?? e}`);
+    }
+  }
+
   /** N3 — alerta "possível reentrada" no console (auditoria). Nunca lança. */
   private async alertarPossivelReentrada(device: any, idPessoa: number | null, entrada: Date | null): Promise<void> {
     try {
@@ -8452,23 +8491,39 @@ export class FacialService {
           }
         }
 
-        aberturasParaAcionar =
-          aberturasMapeadas.size > 0
-            ? Array.from(aberturasMapeadas.values())
-            : ehSaida
-              ? []
-              : await this.prisma.facial_Devices.findMany({
-                  where: {
-                    id_condominio: device.id_condominio,
-                    ativo: 1,
-                    tipo: { in: ['botoeira', 'catraca'] },
-                  },
-                });
-
-        if (aberturasMapeadas.size === 0 && !ehSaida) {
-          this.logger.warn(
-            `Ponte usando FALLBACK (sem mapeamento): leitor ${device.id} acionando todas as aberturas do condomínio`,
+        if (aberturasMapeadas.size > 0) {
+          aberturasParaAcionar = Array.from(aberturasMapeadas.values());
+        } else if (ehSaida) {
+          aberturasParaAcionar = [];
+        } else {
+          // Decisão 4: o fallback só aciona com exatamente UMA abertura ativa; com mais de
+          // uma, falha fechado e avisa (leitor-sem-configuracao.util).
+          const fallback = aberturasDoFallback(
+            await this.prisma.facial_Devices.findMany({
+              where: {
+                id_condominio: device.id_condominio,
+                ativo: 1,
+                tipo: { in: ['botoeira', 'catraca'] },
+              },
+            }),
           );
+          aberturasParaAcionar = fallback.acionar;
+          if (fallback.semConfiguracao) {
+            this.logger.warn(
+              `Leitor ${device.id} sem caminho e sem regra, com várias aberturas no condomínio: nada acionado`,
+            );
+            await this.registrarEvento(device, {
+              face_id: faceIdSalvo || 'ponte_auto',
+              tipo_pessoa: tipoPessoa,
+              id_pessoa: idPessoa,
+              nome_pessoa: `${nomePessoa} (Leitor sem configuração: nenhuma abertura acionada)`,
+              evento: 'falha_acionamento',
+              refs: refsDaLeitura(),
+            });
+            void this.avisarLeitorSemConfiguracao(device);
+          } else if (aberturasParaAcionar.length > 0) {
+            this.logger.log(`Ponte: leitor ${device.id} sem mapeamento aciona a única abertura do condomínio`);
+          }
         }
       }
 

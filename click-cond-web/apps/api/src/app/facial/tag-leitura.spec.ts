@@ -69,7 +69,8 @@ describe('FacialService — leitura de tag', () => {
       isConnected: true,
       facial_Devices: {
         findFirst: jest.fn(async () => device),
-        findMany: jest.fn(async () => [PORTAO, PORTAO_2]),
+        // Uma abertura só: o fallback sem mapeamento aciona (decisão 4 — com duas, não aciona).
+        findMany: jest.fn(async () => [PORTAO]),
       },
       moradores: {
         findFirst: jest.fn(async (args: any) => filtraMoradores(args)[0] ?? null),
@@ -574,12 +575,15 @@ describe('FacialService — leitura de tag', () => {
       expect(prisma.facial_Devices.findMany).not.toHaveBeenCalled();
     });
 
-    it('entrada sem mapeamento mantém o fallback que aciona todas as aberturas', async () => {
-      const { svc, client } = build({ moradores });
+    it('entrada sem mapeamento: com UMA abertura o fallback aciona; com duas, não aciona nada (decisão 4)', async () => {
+      const um = build({ moradores });
+      await um.svc.processWebhook('tok-tag', leitura('ABC999'));
+      expect(um.client.triggerRelay).toHaveBeenCalledTimes(1);
 
-      await svc.processWebhook('tok-tag', leitura('ABC999'));
-
-      expect(client.triggerRelay).toHaveBeenCalledTimes(2);
+      const dois = build({ moradores });
+      dois.prisma.facial_Devices.findMany.mockResolvedValue([PORTAO, PORTAO_2]);
+      await dois.svc.processWebhook('tok-tag', leitura('ABC999'));
+      expect(dois.client.triggerRelay).not.toHaveBeenCalled();
     });
 
     it('saída vinda do backlog não aciona abertura', async () => {
