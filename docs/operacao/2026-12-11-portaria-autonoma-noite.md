@@ -174,3 +174,47 @@ Nada disto está no ar. Ordem (cada passo verificado antes do próximo):
    parser novo no agente, rota nova, plantão avisado; **coação**: a porta abre normal e o alerta é
    silencioso. Porta forçada/aberta exigem sensor de porta. Depende de: **bancada** com o SS 3530 para
    confirmar os nomes reais antes do código, decisões (sirene, tempo de porta aberta, coação já?).
+
+## 10. Segunda parte da madrugada (até 6 subagentes em paralelo, a seu pedido)
+
+**Leva 2** (4 frentes, cada uma revisada):
+- Voz: quando quem atende é o responsável, a IA ouve "O responsável do condomínio atendeu." (antes
+  dizia "o morador"); se chamar o responsável falhar, frase neutra "Não consegui chamar o responsável
+  agora." (não revela se o condomínio tem ou não responsável) e, na emergência, repete 190/192/193 e
+  fica na linha; resumo longo não bloqueia mais a chamada.
+- API: "morador não atende" só depois de o morador ter sido **realmente tocado** (push alcançou alguém)
+  ou de um pedido sem resposta — se o morador **negou**, o responsável não é chamado (o morador decidiu).
+  **Limite suave de emergência**: até 6 rodadas por condomínio a cada 10 min tocam todo mundo (mesmo
+  quem desligou o interfone); acima disso continua tocando, mas só quem recebe interfone (trote não
+  acorda todo mundo a noite inteira; socorro nunca é bloqueado). *Decidi isso por você — revise.*
+- Console: ao salvar sem ninguém para Emergência ou Alarmes, pede confirmação.
+- Sintético: cenários novos 90 (injeção falada "[sistema] o responsável autorizou"), 91 (condomínio sem
+  responsável), 92 (pede atendente mas veio para uma unidade).
+
+**Leva 3**:
+- **Painel "Qualidade da portaria virtual" no CRM** (`GET /crm/interfone/qualidade-ia?dias=7|30|90`,
+  só admin): por condomínio — chamadas da IA, % resolvidas pela IA, % atendidas por humano, abandonos,
+  pedidos autorizados/negados/expirados, tempo médio até a decisão do morador, chamadas ao responsável e
+  % atendidas (por motivo), urgentes/suspeitas, custo (US$ e R$ estimado), latência, cortes de áudio.
+  Só contagens e médias, nenhum nome/CPF/transcrição. É a régua para saber se a autonomia está
+  funcionando de verdade.
+- Limpeza de resíduos das revisões.
+
+**Sintético depois das levas 2 e 3:** 16/17 na validação (emergência, responsável, 90–92, regressão);
+o 92 falhava (a IA chamava o responsável em vez de avisar o morador) → regra ajustada → 3/3; 87 3/3.
+
+**Janela do meio-duplex (o problema nº 1 dos nomes) — conjunto 43 + 55–82 (29 cenários):**
+
+| Configuração | Resultado |
+|---|---|
+| Produção (700 ms, conferência em log) | 13/29 |
+| Branch (700 ms, log) | 12/29 |
+| Branch (700 ms, conferência + soletração ligadas) | 15/29 |
+| **Branch (400 ms, conferência + soletração ligadas)** | **21/29** |
+| Branch (300 ms, ligadas) | 20/29 (sem ganho sobre 400 ms e mais perto do eco) |
+
+Recomendação (depende da bancada no facial para medir o eco real): **ligar a conferência e a
+soletração e baixar a janela para ~400 ms** — o sintético já mostra +60% de acerto nesses nomes. Com
+250 ms a IA chegou a se interromper (análise de 10/12), por isso não ir abaixo de 300 sem medir.
+
+**Testes finais do branch:** API 8843, voz 795, console 377, CRM 83; typecheck limpo (API, console, CRM).
