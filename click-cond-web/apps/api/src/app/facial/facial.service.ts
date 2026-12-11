@@ -7513,11 +7513,12 @@ export class FacialService {
       if (
         eventoAlternado === 'saida' &&
         tipoPessoa &&
+        // F13: horário de Brasília, como a checagem de entrada (servidor em UTC).
         bloqueadoPorRegrasAcesso(
           regrasDispositivo as unknown as RegraAcessoLike[],
           'saida',
           tipoPessoa as CategoriaPessoa,
-          timestamp.toTimeString().substring(0, 5),
+          horaMinutoBrasilia(timestamp),
         )
       ) {
         evento = 'entrada';
