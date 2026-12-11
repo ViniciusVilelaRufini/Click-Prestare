@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrestadoresService, terminoDoPrestador } from './prestadores.service';
 import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { FacialService } from '../facial/facial.service';
+import { tetoTermino } from '../common/visita-passagem.util';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 
 /**
@@ -39,13 +40,13 @@ function build(existente: any = null) {
 }
 
 describe('E3: término do prestador de serviço', () => {
-  it('morador sem término informado: grava fim de hoje e o autor', async () => {
+  it('morador sem término informado (app não manda): grava 365 dias (fim do dia) e o autor', async () => {
     const { svc, prisma } = build();
     await svc.create({ nome: 'X', id_condominio: 1, id_apartamento: MEU_APTO }, morador);
     const data = prisma.prestadores_servico.create.mock.calls[0][0].data;
     expect(data.data_hora_termino).toBeInstanceOf(Date);
-    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now());
-    expect(data.data_hora_termino.getTime()).toBeLessThanOrEqual(Date.now() + 2 * DIA);
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now() + 364 * DIA);
+    expect(data.data_hora_termino.getTime()).toBeLessThanOrEqual(Date.now() + 366 * DIA);
     expect(data.id_user).toBe(50);
     expect(data.bloqueado).toBe(0);
   });
@@ -72,11 +73,27 @@ describe('E3: término do prestador de serviço', () => {
     expect(data.id_user).toBeNull();
   });
 
-  it('morador não apaga o prazo na edição: vazio vira fim de hoje', async () => {
+  it('morador não apaga o prazo na edição: vazio vira 365 dias', async () => {
     const { svc, prisma } = build();
     await svc.update(102, { data_hora_termino: null }, undefined, morador);
     const data = prisma.prestadores_servico.update.mock.calls[0][0].data;
     expect(data.data_hora_termino).toBeInstanceOf(Date);
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now() + 364 * DIA);
+  });
+
+  it('recadastro pelo nome de prestador antigo sem prazo: não encurta para "só hoje" (365 dias)', async () => {
+    const antigo = { id: 102, id_condominio: 1, id_apartamento: MEU_APTO, email: null, nome: 'Diarista', telefone: null, data_hora_termino: null };
+    const { svc, prisma } = build(antigo);
+    await svc.create({ nome: 'Diarista', id_condominio: 1, id_apartamento: MEU_APTO, dias_semana: '2' }, morador);
+    const data = prisma.prestadores_servico.update.mock.calls[0][0].data;
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now() + 364 * DIA);
+  });
+
+  it('padrão do morador nunca passa do teto de 365 dias', () => {
+    const agora = Date.now();
+    const t = terminoDoPrestador(null, true, agora)!;
+    expect(t.getTime()).toBeLessThanOrEqual(tetoTermino(agora).getTime());
+    expect(t.getTime()).toBeGreaterThan(agora + 364 * DIA);
   });
 
   it('edição com término acima do teto: 400', async () => {
