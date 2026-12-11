@@ -7,12 +7,6 @@ import { contextoVisita, diaSemanaBrt, vigenteParaEntrada, visitaAtiva } from '.
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
-
-/**
- * Segurança 11/12 (A4): no portão, a visita de um dia já usada para entrar serve só para sair. Aqui
- * o morador (ou a portaria) acabou de autorizar a chamada: a visita aberta é reaproveitada como antes.
- */
-const REENTRADA_AUTORIZADA = { reentradaAutorizada: true } as const;
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
@@ -584,7 +578,10 @@ export class InterfoneCadastroService {
     // pelo CPF + sobrenomes, com outro primeiro nome, fica sem foto nova e sem rosto.
     // N4 (análise de 10/12): agnome estrito — o pai não ganha a foto/rosto do Júnior (nem o contrário).
     // N7 (10/12): achada pelo documento, a grafia variante (Kaique × Caique) também conta.
-    const nomeCompletoBate = !!pessoa && (porDocumento ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
+    // Regressões 11/12 (ponto 7): no fluxo do MORADOR o documento é o que a IA ouviu — a Pessoa cujo
+    // documento também só foi dito à IA não ganha foto nem rosto por ele (o porteiro confere ao vivo).
+    const docSoDaIa = perfil.origem === 'morador_interfone' && porDocumento && pessoa?.doc_origem === 'ia';
+    const nomeCompletoBate = !!pessoa && !docSoDaIa && (porDocumento ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pedido do dono (30/11): o porteiro viu a pessoa ao vivo, tirou a foto (aprovada) e ela autorizou
     // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
     // a foto de uma Pessoa existente). Só a foto tirada neste formulário (`fotoNova`, revisão I2: nunca
@@ -887,7 +884,12 @@ export class InterfoneCadastroService {
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
     // N4 (análise de 10/12): agnome estrito, como no cadastro na chamada.
     // N7 (10/12): achada pelo documento do pedido, a grafia variante também conta.
-    const nomeCompletoBate = !!pessoa && !porTolerancia && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
+    // Regressões 11/12 (ponto 7): a Pessoa cujo documento só foi DITO à IA (`doc_origem = 'ia'`) não é
+    // conferida por outro pedido da IA — reaproveita (visita, PIN) sem trocar a foto nem levar o rosto
+    // dela ao facial: quem ligou agora pode não ser quem a criou. O selo só sai com gente conferindo.
+    const docSoDaIa = pessoa?.doc_origem === 'ia';
+    const nomeCompletoBate =
+      !!pessoa && !porTolerancia && !docSoDaIa && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada; o snapshot
     // guardado só como registro conta como sem foto) — só se ela não tiver nenhuma visita aberta:
     // senão o rosto de quem está no portão passaria a valer nas visitas dela (de qualquer unidade).
@@ -972,7 +974,7 @@ export class InterfoneCadastroService {
         orderBy: { id: 'desc' },
         take: ABERTAS_MAX,
       });
-      const ctx = contextoVisita(agora, undefined, REENTRADA_AUTORIZADA);
+      const ctx = contextoVisita(agora);
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
       // Rodada 1 (bancada 29/11, chamada 52): o convite de hoje da mesma Pessoa e unidade que ainda
       // não começou também é reaproveitado (mesma Visita, mesmo PIN), sem uma segunda Visita: é o que
@@ -982,7 +984,7 @@ export class InterfoneCadastroService {
         ? null
         : abertas.find((v) => {
             const inicio = v.data_hora_inicio ? new Date(v.data_hora_inicio).getTime() : null;
-            return inicio !== null && inicio > agora && inicio <= fimHoje.getTime() && !v.data_entrada && vigenteParaEntrada(v, contextoVisita(inicio, undefined, REENTRADA_AUTORIZADA));
+            return inicio !== null && inicio > agora && inicio <= fimHoje.getTime() && !v.data_entrada && vigenteParaEntrada(v, contextoVisita(inicio));
           });
       const reaproveitada = vigente ?? doDia;
       if (reaproveitada) {
@@ -1000,9 +1002,15 @@ export class InterfoneCadastroService {
         // Ligada só pela tolerância: o rosto dela não é reenviado (quem está no portão pode ser outro).
         else if (ressincronizar && fotoDeRosto && !porTolerancia) await this.syncRosto(pessoa.id);
         // Bancada 29/11 (chamada 43, convite): a visita reaproveitada também fica como "entrou".
+        // Regressões 11/12 (ponto 2): também quando já tinha uma entrada antiga sem saída (reentrada
+        // autorizada agora) — a entrada passa a ser esta abertura; nenhuma saída é inventada. Só
+        // avança no tempo (a mesma abertura gravada duas vezes não volta atrás).
         const aberta = p.chamada?.porta_aberta_em;
         if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
-          await this.prisma.visitas.updateMany({ where: { id: reaproveitada.id, data_entrada: null }, data: { data_entrada: aberta } });
+          await this.prisma.visitas.updateMany({
+            where: { id: reaproveitada.id, data_saida: null, OR: [{ data_entrada: null }, { data_entrada: { lt: aberta } }] },
+            data: { data_entrada: aberta },
+          });
         }
         const id = await this.vincular(p.id, reaproveitada.id);
         await this.completarEvento(p, pessoa, reaproveitada.id);
@@ -1289,7 +1297,7 @@ export class InterfoneCadastroService {
     agora: number,
     cobre: (v: { data_hora_termino: Date | null }) => boolean = () => true,
   ): Promise<{ visita: any; aberta: boolean } | null> {
-    const ctx = contextoVisita(agora, undefined, REENTRADA_AUTORIZADA);
+    const ctx = contextoVisita(agora);
     const abertas = await this.prisma.visitas.findMany({
       where: { id_pessoa: idPessoa, id_apartamento: idApartamento, data_saida: null },
       orderBy: { id: 'desc' },
@@ -1436,7 +1444,7 @@ export class InterfoneCadastroService {
       orderBy: { id: 'desc' },
       take: ABERTAS_MAX,
     });
-    const ctx = contextoVisita(agora, undefined, REENTRADA_AUTORIZADA);
+    const ctx = contextoVisita(agora);
     return visitas.some((v) => visitaAtiva(v, ctx));
   }
 

@@ -314,7 +314,14 @@ export class VagasService {
       }
 
       if (visitaEncontrada) {
-        if (visitaEncontrada.bloqueado === 1) {
+        // Regressões 11/12 (ponto 15): o bloqueio da Pessoa também barra (o portão negaria).
+        const pessoaDaVisita = visitaEncontrada.id_pessoa
+          ? await this.prisma.pessoas.findUnique({
+              where: { id: Number(visitaEncontrada.id_pessoa) },
+              select: { bloqueado: true },
+            })
+          : null;
+        if (visitaEncontrada.bloqueado === 1 || pessoaDaVisita?.bloqueado === 1) {
           throw new BadRequestException(
             'Este visitante está bloqueado pela portaria. Fale com a portaria antes de liberar a vaga.',
           );
@@ -329,7 +336,6 @@ export class VagasService {
           where: { id: idVisita },
           data: {
             liberado: 1,
-            bloqueado: 0,
             codigo_acesso: pin,
             ...(inicio ? { data_hora_inicio: inicio } : {}),
             ...(fim ? { data_hora_termino: fim } : {}),

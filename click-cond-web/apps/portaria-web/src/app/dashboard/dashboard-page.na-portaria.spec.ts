@@ -63,8 +63,9 @@ describe('DashboardPageComponent — "Na portaria agora"', () => {
     expect(statusVisitante(pessoa(3, { data_hora_inicio: h(1) }), t)).toBe('agendado');
     expect(statusVisitante(pessoa(4, { autorizacao_expirada: true }), t)).toBe('expirado');
     expect(statusVisitante(pessoa(5, { data_entrada: h(-1) }), t)).toBe('presente');
-    // Prestador continua liberado depois de sair.
-    expect(statusVisitante(pessoa(6, { is_prestador: 1, data_entrada: h(-3), data_saida: h(-2) }), t)).toBe('liberado');
+    // Prestador que vale além de hoje continua liberado depois de sair; o de um dia perde (regra do portão).
+    expect(statusVisitante(pessoa(6, { is_prestador: 1, data_entrada: h(-3), data_saida: h(-2), data_hora_termino: h(30 * 24) }), t)).toBe('liberado');
+    expect(statusVisitante(pessoa(10, { is_prestador: 1, data_entrada: h(-3), data_saida: h(-2), data_hora_termino: h(-10 / 60) }), t)).toBe('saiu');
     // Tolerância do terminal/PIN: até 15 min depois do fim ainda abre.
     expect(statusVisitante(pessoa(7, { data_hora_termino: h(-10 / 60) }), t)).toBe('liberado');
     expect(statusVisitante(pessoa(8, { data_hora_termino: h(-20 / 60) }), t)).toBe('saiu');

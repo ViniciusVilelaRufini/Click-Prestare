@@ -254,9 +254,7 @@ describe('FacialService — várias visitas vivas: desempate determinístico', (
       expect(categoria.mock.calls[0][1]).toBe('visitante');
     });
 
-    // Segurança 11/12 (A4): a visita de um dia que já entrou serve só para sair — antes o leitor de
-    // ENTRADA recebia a janela dela (userTimes 1) e o rosto reentrava; agora sai desse leitor.
-    it('recorrente + pessoa dentro por outra visita (de um dia): vale a de quem está dentro, só para sair — o leitor de entrada tira o rosto', async () => {
+    it('recorrente + pessoa dentro por outra visita: vai a janela de quem está dentro, não a do recorrente', async () => {
       jest.setSystemTime(z('15:00'));
       const agora = Date.now();
       const dentro = visita202({
@@ -272,9 +270,10 @@ describe('FacialService — várias visitas vivas: desempate determinístico', (
       const { svc, client } = montar([recorrente, dentro]);
       await svc.syncPessoa(ID_PESSOA);
       const fmt = (d: Date) => (svc as any).formatDahuaTime(d);
-      void fmt;
-      expect(client.updatePerson).not.toHaveBeenCalled();
-      expect(client.removePerson).toHaveBeenCalled();
+      expect(client.updatePerson).toHaveBeenCalledWith(
+        expect.anything(), 'face_joao',
+        expect.objectContaining({ validFrom: fmt(dentro.data_hora_inicio), validTo: fmt(dentro.data_hora_termino), userTimes: 1 }),
+      );
     });
   });
 

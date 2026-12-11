@@ -1,5 +1,4 @@
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
-import { valeAlemDeHoje } from '../common/visita-passagem.util';
 
 /**
  * Qual visita da pessoa vale no terminal agora, e qual delas recebe a
@@ -21,11 +20,6 @@ export interface ContextoVisita {
   diaSemana: string;
   /** Visitas com vaga vigente cedida pelo morador: a vaga tem janela própria. */
   comVagaVigente?: ReadonlySet<number>;
-  /**
-   * A reentrada acabou de ser autorizada por quem responde pela unidade (interfone: o morador ou a
-   * portaria autorizou a chamada agora): a visita de um dia já usada (A4) volta a valer.
-   */
-  reentradaAutorizada?: boolean;
 }
 
 const ms = (d: Date | string | null | undefined): number | null => (d ? new Date(d).getTime() : null);
@@ -35,12 +29,8 @@ export function diaSemanaBrt(agora: number): string {
   return DIAS_SEMANA[brt.getDay()];
 }
 
-export function contextoVisita(
-  agora = Date.now(),
-  comVagaVigente?: ReadonlySet<number>,
-  opts: { reentradaAutorizada?: boolean } = {},
-): ContextoVisita {
-  return { agora, diaSemana: diaSemanaBrt(agora), comVagaVigente, reentradaAutorizada: opts.reentradaAutorizada };
+export function contextoVisita(agora = Date.now(), comVagaVigente?: ReadonlySet<number>): ContextoVisita {
+  return { agora, diaSemana: diaSemanaBrt(agora), comVagaVigente };
 }
 
 /** Entrou e não saiu, há menos de 24 h (proteção contra estado órfão). */
@@ -65,19 +55,11 @@ export function remotaConsumida(v: any, ctx: Pick<ContextoVisita, 'comVagaVigent
   return ehAutorizacaoRemota(v) && !!v.data_entrada;
 }
 
-/**
- * Segurança 11/12 (A4): visita de UM dia (não vale além de hoje), sem vaga vigente, que já teve a
- * entrada registrada serve só para SAIR — o visitante que saiu por um portão sem leitor (saída não
- * registrada) não reentra com o mesmo PIN/rosto. Recorrente (visitante ou prestador) e vaga seguem.
+/*
+ * Regressões 11/12: a regra "visita de um dia entra uma vez" (A4) foi DESFEITA — trancava o visitante
+ * entre dois leitores de entrada (portão e torre) e no portão aberto pelo interfone. "Depois de sair,
+ * não entra de novo" é garantido pela revogação na SAÍDA (liberado=0, PIN apagado, rosto removido).
  */
-export function umDiaConsumida(
-  v: any,
-  ctx: Pick<ContextoVisita, 'comVagaVigente' | 'agora'> & { reentradaAutorizada?: boolean },
-): boolean {
-  if (ctx.reentradaAutorizada) return false;
-  if (ctx.comVagaVigente?.has(v.id)) return false;
-  return !!v.data_entrada && !valeAlemDeHoje(v.data_hora_termino, ctx.agora);
-}
 
 /** Visita ou Pessoa bloqueada (segurança 11/12, A3: o bloqueio da Pessoa também barra). */
 export function visitaBloqueada(v: any): boolean {
@@ -94,14 +76,12 @@ export function diaPermitido(v: { dias_semana?: string | null }, ctx: Pick<Conte
 
 /**
  * Libera a entrada em `agora`, com `antecedenciaMs` antes do início: sem
- * bloqueio (visita e Pessoa), liberada, autorização remota não consumida, visita
- * de um dia ainda sem entrada, com término e até 15 min depois do
+ * bloqueio (visita e Pessoa), liberada, autorização remota não consumida, com término e até 15 min depois do
  * término (a tolerância só vale DEPOIS do fim), dentro do prazo remoto e no dia.
  */
 function liberaEntrada(v: any, ctx: ContextoVisita, antecedenciaMs: number): boolean {
   if (!v || visitaBloqueada(v) || v.liberado !== 1) return false;
   if (remotaConsumida(v, ctx)) return false;
-  if (umDiaConsumida(v, ctx)) return false;
   const inicio = ms(v.data_hora_inicio);
   const termino = ms(v.data_hora_termino);
   const prazo = prazoRemotoEfetivoMs(v, ctx);

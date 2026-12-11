@@ -129,6 +129,45 @@ describe('A7 — remoção do Guarita sem teto de tentativas', () => {
     expect(String(tag(m.db).guarita_erro ?? '')).not.toMatch(new RegExp(`^${MARCA_REMOCAO_NAO_ENFILEIRADA}`));
   });
 
+  // Regressões 11/12 (ponto 14): antes de cada nova tentativa o tick reconfere se a tag ainda deve
+  // sair — reativada (ativa e no veículo de um morador com unidade), a remoção é cancelada.
+  async function comMarca() {
+    const m = montar();
+    const original = m.ops.enfileirarRemocao.bind(m.ops);
+    const quebrada = jest.spyOn(m.ops, 'enfileirarRemocao').mockRejectedValue(new Error('banco fora'));
+    await m.ops.enfileirarRemocoes([1], 'Portaria');
+    quebrada.mockImplementation(original);
+    expect(tag(m.db).guarita_erro).toMatch(new RegExp(`^${MARCA_REMOCAO_NAO_ENFILEIRADA}`));
+    return m;
+  }
+
+  it('tag reativada depois da marca (ativa, no veículo de morador com unidade): o tick NÃO apaga e limpa a marca', async () => {
+    const m = await comMarca();
+    tag(m.db).ativo = 1;
+    m.db.semear('veiculos', [{ id: 900, id_condominio: 7, id_morador: 50, id_tag: 1, placa: 'ABC1D23' }]);
+    expect(await m.ops.retentarRemocoesPendentes(new Date())).toBe(0);
+    expect(apagar(m.db, 'pendente')).toHaveLength(0);
+    expect(tag(m.db).guarita_estado).toBe('ativo');
+    expect(String(tag(m.db).guarita_erro ?? '')).not.toMatch(new RegExp(`^${MARCA_REMOCAO_NAO_ENFILEIRADA}`));
+  });
+
+  it('tag inativa (bloqueada) com dono que ainda mora: o tick segue removendo', async () => {
+    const m = await comMarca();
+    tag(m.db).ativo = 0;
+    m.db.semear('veiculos', [{ id: 901, id_condominio: 7, id_morador: 50, id_tag: 1, placa: 'ABC1D23' }]);
+    expect(await m.ops.retentarRemocoesPendentes(new Date())).toBe(1);
+    expect(apagar(m.db, 'pendente')).toHaveLength(1);
+  });
+
+  it('dono sem unidade: o tick segue removendo', async () => {
+    const m = await comMarca();
+    tag(m.db).ativo = 1;
+    m.db.semear('moradores', [{ id: 51, id_condominio: 7, nome: 'Ex Morador', bloco: '', apartamento: '', id_user: null }]);
+    m.db.semear('veiculos', [{ id: 902, id_condominio: 7, id_morador: 51, id_tag: 1, placa: 'XYZ9A88' }]);
+    expect(await m.ops.retentarRemocoesPendentes(new Date())).toBe(1);
+    expect(apagar(m.db, 'pendente')).toHaveLength(1);
+  });
+
   it('falha só na 1ª tentativa de enfileirar: entra na 2ª, sem marca e sem plantão', async () => {
     const m = montar();
     const original = m.ops.enfileirarRemocao.bind(m.ops);

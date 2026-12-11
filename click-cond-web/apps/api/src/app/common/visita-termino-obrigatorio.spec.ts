@@ -33,6 +33,18 @@ describe('terminoPadraoVisita', () => {
     expect(terminoPadraoVisita(null, 0, agora, amanha)).toEqual(intervaloHojeBrasilia(amanha).fim);
     expect(terminoPadraoVisita(null, 0, agora, new Date(agora - 60_000))).toEqual(intervaloHojeBrasilia(new Date(agora)).fim);
   });
+  // Regressões 11/12 (ponto 8): criada perto da meia-noite, o "fim de hoje" durava minutos.
+  it('visitante criado depois das 22:00 (Brasília): término no fim do dia seguinte', () => {
+    const as2230 = new Date('2026-12-12T01:30:00Z').getTime(); // 11/12 22:30 em Brasília
+    const fimAmanha = intervaloHojeBrasilia(new Date('2026-12-12T15:00:00Z')).fim;
+    expect(terminoPadraoVisita(null, 0, as2230)).toEqual(fimAmanha);
+    const as2159 = new Date('2026-12-12T00:59:00Z').getTime(); // 21:59: ainda fim de hoje
+    expect(terminoPadraoVisita(null, 0, as2159)).toEqual(intervaloHojeBrasilia(new Date(as2159)).fim);
+  });
+  it('início agendado para depois das 22:00: término no fim do dia seguinte ao início', () => {
+    const inicio = new Date('2026-12-13T01:15:00Z'); // 12/12 22:15 em Brasília
+    expect(terminoPadraoVisita(null, 0, agora, inicio)).toEqual(intervaloHojeBrasilia(new Date('2026-12-13T15:00:00Z')).fim);
+  });
   it('prestador sem término: fim do dia daqui a 365 dias', () => {
     const esperado = intervaloHojeBrasilia(new Date(agora + 365 * 24 * 60 * 60 * 1000)).fim;
     expect(terminoPadraoVisita(null, 1, agora)).toEqual(esperado);

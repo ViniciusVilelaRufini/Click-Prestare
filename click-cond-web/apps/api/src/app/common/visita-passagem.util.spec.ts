@@ -1,4 +1,4 @@
-import { encerrarVencidasComEntrada, gerarPinUnicoVisita, visitaParaNovaPassagem } from './visita-passagem.util';
+import { encerrarVencidasComEntrada, gerarPinUnicoVisita, terminoPadraoVisita, visitaParaNovaPassagem } from './visita-passagem.util';
 import { criarBancoFalso } from '../interfone/banco-falso.spec';
 
 /**
@@ -61,6 +61,75 @@ describe('visitaParaNovaPassagem — visita longa', () => {
     const p = prisma();
     expect(await visitaParaNovaPassagem(p, { ...longa, data_hora_termino: new Date(Date.now() - 1000) })).toBe(99);
     expect(await visitaParaNovaPassagem(p, { ...longa, liberado: 0 })).toBe(99);
+  });
+});
+
+/**
+ * Regressões 11/12 (ponto 4): "Liberar"/check-in/vaga para quem volta copiava a janela de ontem — a
+ * passagem nova nascia vencida e o portão negava. Com término no passado (ou sem término), a nova
+ * passagem recebe a janela padrão a partir de agora (`terminoPadraoVisita`).
+ */
+describe('visitaParaNovaPassagem — janela vencida não é copiada', () => {
+  const ontem = new Date(Date.now() - 86400000);
+  const usada = {
+    id: 20, id_pessoa: 5, id_condominio: 1, id_apartamento: 101, liberado: 0, codigo_acesso: null,
+    is_prestador: 0, is_visitante: 1,
+    data_hora_inicio: new Date(ontem.getTime() - 3600000), data_hora_termino: ontem,
+    data_entrada: new Date(ontem.getTime() - 1800000), data_saida: new Date(ontem.getTime() - 600000),
+  };
+  const prisma = () => ({ visitas: { create: jest.fn(async () => ({ id: 99 })), update: jest.fn(async () => ({})) } });
+
+  it('visitante: a cópia nasce com início agora e término no fim de hoje (não o de ontem)', async () => {
+    const p = prisma();
+    const antes = Date.now();
+    expect(await visitaParaNovaPassagem(p, usada)).toBe(99);
+    const data = (p.visitas.create.mock.calls[0] as any)[0].data;
+    expect(data.data_hora_inicio.getTime()).toBeGreaterThanOrEqual(antes);
+    expect(data.data_hora_termino.getTime()).toBe(terminoPadraoVisita(null, 0, antes).getTime());
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('prestador: término padrão de prestador (365 dias)', async () => {
+    const p = prisma();
+    await visitaParaNovaPassagem(p, { ...usada, is_prestador: 1, is_visitante: 0 });
+    const data = (p.visitas.create.mock.calls[0] as any)[0].data;
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now() + 360 * 86400000);
+  });
+
+  it('sem término (legado): também recebe a janela padrão', async () => {
+    const p = prisma();
+    await visitaParaNovaPassagem(p, { ...usada, data_hora_termino: null });
+    const data = (p.visitas.create.mock.calls[0] as any)[0].data;
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('janela ainda vigente: copiada como antes', async () => {
+    const p = prisma();
+    const fim = new Date(Date.now() + 3600000);
+    const ini = new Date(Date.now() - 7200000);
+    await visitaParaNovaPassagem(p, { ...usada, data_hora_inicio: ini, data_hora_termino: fim });
+    const data = (p.visitas.create.mock.calls[0] as any)[0].data;
+    expect(data.data_hora_termino).toEqual(fim);
+    expect(data.data_hora_inicio).toEqual(ini);
+  });
+
+  it('a própria (nunca usada) com janela vencida: a janela é renovada nela', async () => {
+    const p = prisma();
+    const nunca = { ...usada, data_entrada: null, data_saida: null };
+    expect(await visitaParaNovaPassagem(p, nunca)).toBe(20);
+    expect(p.visitas.update).toHaveBeenCalledWith({
+      where: { id: 20 },
+      data: { data_hora_inicio: expect.any(Date), data_hora_termino: expect.any(Date) },
+    });
+    const data = (p.visitas.update.mock.calls[0] as any)[0].data;
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('a própria (nunca usada) agendada/vigente: não mexe na janela', async () => {
+    const p = prisma();
+    const futura = { ...usada, data_entrada: null, data_saida: null, data_hora_inicio: new Date(Date.now() + 86400000), data_hora_termino: new Date(Date.now() + 2 * 86400000) };
+    expect(await visitaParaNovaPassagem(p, futura)).toBe(20);
+    expect(p.visitas.update).not.toHaveBeenCalled();
   });
 });
 

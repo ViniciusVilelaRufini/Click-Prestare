@@ -12,7 +12,7 @@ describe('VisitantesPageComponent.getStatusVisitante', () => {
   const saidaAntiga = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
 
   it('liberado de novo depois de uma visita antiga continua "liberado"', () => {
-    const v: any = { liberado: 1, data_entrada: null, data_saida: null, ultSaida: saidaAntiga };
+    const v: any = { liberado: 1, data_entrada: null, data_saida: null, ultSaida: saidaAntiga, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() };
     expect(tela.getStatusVisitante(v)).toBe('liberado');
   });
 
@@ -65,13 +65,14 @@ describe('VisitantesPageComponent.getStatusVisitante', () => {
   });
 
   // M4 / M2: prestador e visitante recorrente mantêm a liberação depois da saída.
+  // Regressões 11/12: "continua liberado" = vale além de hoje (a regra do portão).
   it('prestador que saiu e continua liberado é "liberado" (não "Saiu" + Solicitar)', () => {
-    const v: any = { liberado: 1, is_prestador: 1, data_entrada: saidaAntiga, data_saida: saidaAntiga };
+    const v: any = { liberado: 1, is_prestador: 1, data_entrada: saidaAntiga, data_saida: saidaAntiga, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() };
     expect(tela.getStatusVisitante(v)).toBe('liberado');
   });
 
   it('visitante recorrente que saiu e continua liberado é "liberado"', () => {
-    const v: any = { liberado: 1, is_prestador: 0, dias_semana: 'seg,qua', data_entrada: saidaAntiga, data_saida: saidaAntiga };
+    const v: any = { liberado: 1, is_prestador: 0, dias_semana: 'seg,qua', data_entrada: saidaAntiga, data_saida: saidaAntiga, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() };
     expect(tela.getStatusVisitante(v)).toBe('liberado');
   });
 

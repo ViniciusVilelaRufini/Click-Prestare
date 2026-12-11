@@ -326,6 +326,24 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Carlos E. Souza', foto_pessoa: FOTO_VISITANTE });
   });
 
+  // Regressões 11/12 (ponto 7): a Pessoa cujo documento só foi DITO à IA (doc_origem='ia') não é
+  // conferida por outro pedido da IA: reaproveita a Pessoa (visita e PIN), sem zerar o selo, sem trocar
+  // a foto e sem levar o rosto dela ao facial (quem ligou pode não ser quem a criou).
+  it('Pessoa com documento só da IA: o pedido da IA reaproveita sem zerar o selo, sem trocar nem sincronizar o rosto', async () => {
+    const m = montar({
+      pessoas: [{ id: 52, id_condominio: 1, nome: 'Carlos E. Souza', doc_identificacao: 'MG12345678', doc_origem: 'ia', tipo_pessoa: 'visitante', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg', face_sync_status: 'synced' }],
+      visitas: [{ id: 62, id_pessoa: 52, id_condominio: 1, id_apartamento: 100, liberado: 0, data_saida: new Date(AGORA - 86_400_000), data_entrada: new Date(AGORA - 90_000_000) }],
+    });
+    const { idPedido } = await pedidoDaIa(m, { documento: 'mg 12.345.678' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    const nova = m.tabelas['visitas'].find((v: any) => v.id !== 62);
+    expect(nova).toMatchObject({ id_pessoa: 52, liberado: 1 });
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ doc_origem: 'ia', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' });
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalledWith(52);
+  });
+
   it('pedreiro com a visita da semana aberta na unidade: reaproveita essa visita (nada novo, nada revogado)', async () => {
     const pedreiro = {
       id: 80,
@@ -354,6 +372,34 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     // A foto é trocada (30/11): documento + nome completo + consentimento + recorte aprovado.
     expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 70, nome: 'Pedro Alves', foto_pessoa: FOTO_VISITANTE })]);
     expect(pedidoRow(m, idPedido).id_visita).toBe(80);
+  });
+
+  // Regressões 11/12 (ponto 2): a reentrada autorizada pelo interfone (a visita aberta já tinha uma
+  // entrada antiga e ninguém registrou a saída) grava a NOVA entrada — a janela da mesma passagem do
+  // facial parte dela. Sem saída inventada.
+  it('reentrada pelo interfone com a visita já "dentro": data_entrada vira a da nova abertura, sem saída', async () => {
+    const entradaAntiga = new Date(AGORA - 2 * 3600_000);
+    const pedreiro = {
+      id: 81, id_pessoa: 71, id_condominio: 1, id_apartamento: 100, user: 8,
+      is_visitante: 0, is_prestador: 1, liberado: 1, codigo_acesso: '223344',
+      data_hora_inicio: new Date(Date.UTC(2026, 10, 23, 11)),
+      data_hora_termino: new Date(Date.UTC(2026, 10, 28, 21)),
+      data_entrada: entradaAntiga, data_saida: null,
+    };
+    const m = montar({
+      pessoas: [{ id: 71, id_condominio: 1, nome: 'Pedro Alves', doc_identificacao: 'RJ1234567', tipo_pessoa: 'prestador', foto_pessoa: 'https://arquivos.exemplo/visitantes/pedro.jpg' }],
+      visitas: [pedreiro],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Pedro Henrique Alves', documento: 'RJ 123.4567', tipo: 'servico' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    const aberta = m.tabelas['interfone_Chamadas'][0].porta_aberta_em;
+    expect(aberta).toBeInstanceOf(Date);
+    expect(m.tabelas['visitas'][0].data_entrada).toEqual(aberta);
+    expect(m.tabelas['visitas'][0].data_entrada.getTime()).toBeGreaterThan(entradaAntiga.getTime());
+    expect(m.tabelas['visitas'][0].data_saida ?? null).toBeNull();
+    expect(pedidoRow(m, idPedido).id_visita).toBe(81);
   });
 
   describe('bancada 29/11: o evento da abertura ganha a Pessoa da visita', () => {
@@ -1875,6 +1921,17 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
     it('bloqueada: encontrada com bloqueado = true', async () => {
       const m = montar({ pessoas: [{ ...P, bloqueado: 1 }] });
       await expect(m.cadastro.pessoaPeloCpf(1, CPF, '')).resolves.toMatchObject({ bloqueado: true });
+    });
+
+    // Regressões 11/12 (ponto 13): a visita que o app/console mostra como "válida" é a que o portão
+    // aceita — sem término é vencida; a de um dia já usada (sem saída registrada) segue valendo.
+    it('visitaVigente pela regra do portão: sem término não vale; a de hoje já usada (sem saída) vale', async () => {
+      const semTermino = { id: 300, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, liberado: 1, bloqueado: 0, data_hora_inicio: new Date(AGORA - 3600_000), data_hora_termino: null, data_entrada: null, data_saida: null };
+      const m = montar({ pessoas: [P], visitas: [semTermino] });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF, 'mariana lima', 100)).resolves.toMatchObject({ visitaVigente: null });
+      const usada = { ...semTermino, id: 301, data_hora_termino: new Date(AGORA + 2 * 3600_000), data_entrada: new Date(AGORA - 1800_000) };
+      const m2 = montar({ pessoas: [P], visitas: [usada] });
+      await expect(m2.cadastro.pessoaPeloCpf(1, CPF, 'mariana lima', 100)).resolves.toMatchObject({ visitaVigente: { ate: usada.data_hora_termino } });
     });
 
     it('CPF inválido, de outro condomínio, sem Pessoa ou em duas Pessoas: null', async () => {

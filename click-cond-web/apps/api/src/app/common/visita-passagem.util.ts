@@ -1,7 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { randomInt } from 'crypto';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { intervaloHojeBrasilia } from './hora-brasilia.util';
+import { horaBrasilia, intervaloHojeBrasilia } from './hora-brasilia.util';
 
 const logger = new Logger('VisitaPassagem');
 
@@ -20,13 +20,15 @@ export function janelaVencida(v: { data_hora_termino?: Date | string | null }, a
 }
 
 const DIA_MS = 24 * 60 * 60 * 1000;
+/** Visita sem término criada a partir desta hora (Brasília) vale até o fim do dia seguinte. */
+const HORA_CORTE_FIM_DO_DIA = 22;
 /** Validade padrão do prestador sem término (a mesma "sempre" = 1 ano do interfone: `janelaDaValidade`). */
 export const DIAS_PADRAO_PRESTADOR = 365;
 
 /**
  * Término a gravar numa visita (Visitas ou a legada Visitantes). Segurança 11/12 (A1): término nulo
  * deixava PIN, rosto e `liberado=1` valendo para sempre. Sem término informado: visitante → fim de
- * hoje em Brasília; prestador → fim do dia daqui a 365 dias. Com início no futuro (agendada para
+ * hoje em Brasília (a partir das 22:00, fim de amanhã); prestador → fim do dia daqui a 365 dias. Com início no futuro (agendada para
  * outro dia), a conta parte do início — senão a janela nasceria terminando antes de começar.
  */
 export function terminoPadraoVisita(
@@ -38,7 +40,11 @@ export function terminoPadraoVisita(
   if (termino) return new Date(termino);
   const prestador = isPrestador === 1 || isPrestador === true;
   const base = Math.max(agora, inicio ? new Date(inicio).getTime() || 0 : 0);
-  return intervaloHojeBrasilia(new Date(prestador ? base + DIAS_PADRAO_PRESTADOR * DIA_MS : base)).fim;
+  if (prestador) return intervaloHojeBrasilia(new Date(base + DIAS_PADRAO_PRESTADOR * DIA_MS)).fim;
+  // Regressões 11/12 (ponto 8): a partir das 22:00 (Brasília) o "fim de hoje" duraria minutos — o
+  // convidado que chega depois da meia-noite seria negado. Vale até o fim do dia seguinte.
+  const dias = horaBrasilia(new Date(base)) >= HORA_CORTE_FIM_DO_DIA ? 1 : 0;
+  return intervaloHojeBrasilia(new Date(base + dias * DIA_MS)).fim;
 }
 
 /** Entrou, não saiu e a janela já acabou: a visita "esquecida aberta" (produção 02/12, visita 1000092). */
@@ -169,7 +175,16 @@ export async function visitaParaNovaPassagem(
       'Este visitante já está no condomínio. Dê baixa antes de registrar uma nova passagem.',
     );
   }
-  if (!ref.data_entrada && !ref.data_saida) return Number(ref.id);
+  // Regressões 11/12 (ponto 4): a janela de ontem não é copiada/reaproveitada — com término no
+  // passado (ou sem término), a passagem nova vale a janela padrão a partir de agora.
+  const agoraMs = Date.now();
+  const janelaNova = janelaVencida(ref, agoraMs)
+    ? { data_hora_inicio: new Date(agoraMs), data_hora_termino: terminoPadraoVisita(null, ref.is_prestador, agoraMs) }
+    : null;
+  if (!ref.data_entrada && !ref.data_saida) {
+    if (janelaNova) await prisma.visitas.update({ where: { id: Number(ref.id) }, data: janelaNova });
+    return Number(ref.id);
+  }
   // Visita longa (saiu, segue liberada com término no futuro, PIN mantido): é a
   // própria — uma cópia deixaria DUAS visitas liberadas da mesma Pessoa na
   // mesma unidade, cada uma com um PIN (onda DADOS, item 3). Para outra unidade
@@ -185,8 +200,8 @@ export async function visitaParaNovaPassagem(
       user: ref.user ?? null,
       is_visitante: ref.is_visitante,
       is_prestador: ref.is_prestador,
-      data_hora_inicio: ref.data_hora_inicio,
-      data_hora_termino: ref.data_hora_termino,
+      data_hora_inicio: janelaNova?.data_hora_inicio ?? ref.data_hora_inicio,
+      data_hora_termino: janelaNova?.data_hora_termino ?? ref.data_hora_termino,
       data_entrada: null,
       data_saida: null,
       codigo_acesso: null,

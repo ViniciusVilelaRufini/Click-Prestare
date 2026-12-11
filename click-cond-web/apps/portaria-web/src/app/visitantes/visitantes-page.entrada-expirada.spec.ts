@@ -45,6 +45,8 @@ describe('VisitantesPageComponent — entrada com autorização expirada', () =>
       data_entrada: null,
       data_saida: null,
       autorizacao_expirada: expirada,
+      // Regressões 11/12: sem término a linha é vencida (regra do portão).
+      data_hora_termino: new Date(Date.now() + 4 * 3600_000).toISOString(),
       id_apartamento: 106,
       apartamentosVisitados: [
         { id: 106, label: '106/Bloco A', visitanteId: 1000005, liberado: false, auth_status: null, autorizacao_expirada: expirada },

@@ -16,6 +16,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
     const facial = { syncVisitante: jest.fn(async () => ({ ok: true })) };
     const prisma: any = {
       isConnected: true,
+      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
       vagas: {
         count: jest.fn(async () => 0),
         create: jest.fn(async ({ data }: any) => ({
@@ -86,7 +87,6 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
       where: { id: 1000050 },
       data: expect.objectContaining({
         liberado: 1,
-        bloqueado: 0,
         codigo_acesso: '123456',
       }),
     });

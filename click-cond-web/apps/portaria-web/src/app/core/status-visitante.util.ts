@@ -56,8 +56,33 @@ export function autorizacaoExpirada(p: VisitaParaStatus | null | undefined, agor
 /** Liberado, mas a janela da visita já terminou: o terminal recusa a entrada. */
 export function janelaEncerrada(v: VisitaParaStatus, agoraMs: number): boolean {
   if (v.liberado !== 1 || (v.data_entrada && !v.data_saida)) return false;
+  // Sem término = vencida (regra do portão, segurança 11/12): o terminal e o PIN negam.
+  if (!v.data_hora_termino) return true;
   // Com a tolerância do terminal/PIN: até 15 min depois do fim ele ainda abre.
-  return !!v.data_hora_termino && new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS < agoraMs;
+  return new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS < agoraMs;
+}
+
+/** Brasília é UTC-3 fixo (sem horário de verão): o último milissegundo do dia de `agoraMs`. */
+function fimDeHojeBrasiliaMs(agoraMs: number): number {
+  const BRT_MS = 3 * 3600_000;
+  const d = new Date(agoraMs - BRT_MS);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) + BRT_MS - 1;
+}
+
+/** Vale além de hoje (Brasília) — a regra `valeAlemDeHoje` da API. */
+function valeAlemDeHoje(termino: string | null | undefined, agoraMs: number): boolean {
+  return !!termino && new Date(termino).getTime() > fimDeHojeBrasiliaMs(agoraMs);
+}
+
+/**
+ * A saída mantém a liberação? A regra do portão (`mantemLiberadoNaSaida` da API): vaga vigente
+ * mantém; prestador e recorrente (dias da semana) só quando valem além de hoje — o de um dia perde.
+ */
+function mantemNaSaida(v: VisitaParaStatus, agoraMs: number): boolean {
+  if (v.temVaga === true) return true;
+  if (v.is_prestador === 1) return valeAlemDeHoje(v.data_hora_termino, agoraMs);
+  if (!String(v.dias_semana ?? '').trim()) return false;
+  return valeAlemDeHoje(v.data_hora_termino, agoraMs);
 }
 
 export function statusVisitante(v: VisitaParaStatus, agoraMs: number): StatusVisitante {
@@ -65,8 +90,8 @@ export function statusVisitante(v: VisitaParaStatus, agoraMs: number): StatusVis
   if (v.data_entrada && !v.data_saida) return 'presente';
   // Saída registrada NA VISITA ATUAL. Prestador, visitante recorrente (dias da
   // semana) e visitante com vaga vigente mantêm a liberação depois da saída.
-  const acessoContinuo =
-    liberado && (v.is_prestador === 1 || !!String(v.dias_semana ?? '').trim() || v.temVaga === true);
+  // Regra do portão (regressões 11/12, ponto 13): só vale além de hoje ou com vaga.
+  const acessoContinuo = liberado && mantemNaSaida(v, agoraMs);
   if (v.data_saida && !acessoContinuo) return 'saiu';
   // Autorização do morador vencida numa visita não usada: o check-in seria recusado.
   if (v.autorizacao_expirada) return 'expirado';
@@ -90,14 +115,22 @@ export function statusVisitante(v: VisitaParaStatus, agoraMs: number): StatusVis
  * saída só enquanto o término da visita está no futuro (commits 156ed2be/078286f3); com o
  * término vencido (mais a tolerância do terminal, que ainda aceita o PIN) ele não abre mais
  * nada, e o selo "Ativo (Protegido)" ao lado de "Janela expirada" contradizia a tela.
- * Sem PIN, null. Sem término, o acesso é contínuo e o PIN segue ativo.
+ * Sem PIN, null. Sem término, vencido (a regra do portão), salvo para quem está dentro (sair).
  */
 export function seloPin(
-  v: { temPinAtivo?: boolean | null; codigo_acesso?: string | null; data_hora_termino?: string | null },
+  v: {
+    temPinAtivo?: boolean | null;
+    codigo_acesso?: string | null;
+    data_hora_termino?: string | null;
+    data_entrada?: string | null;
+    data_saida?: string | null;
+  },
   agoraMs: number,
 ): 'ativo' | 'expirado' | null {
   if (!v.temPinAtivo && !v.codigo_acesso) return null;
-  const fim = v.data_hora_termino ? new Date(v.data_hora_termino).getTime() : NaN;
+  // Sem término = vencido no portão (segurança 11/12); só quem está dentro usa o PIN para sair.
+  if (!v.data_hora_termino) return v.data_entrada && !v.data_saida ? 'ativo' : 'expirado';
+  const fim = new Date(v.data_hora_termino).getTime();
   if (!Number.isNaN(fim) && fim + TOLERANCIA_JANELA_MS < agoraMs) return 'expirado';
   return 'ativo';
 }
