@@ -87,7 +87,10 @@ export class AlertaPlantaoService {
         envios.push(
           Promise.resolve()
             .then(() => this.notifications.sendPushNotification(token, titulo, e.corpo, dados))
-            .then(() => entregues++)
+            // null = Firebase desligado ou token morto: não foi entregue (mesma regra do alerta da IA).
+            .then((id) => {
+              if (id != null) entregues++;
+            })
             .catch((err) => this.logger.warn(`plantão: push falhou (${e.chave}): ${err?.message ?? err}`)),
         );
       }

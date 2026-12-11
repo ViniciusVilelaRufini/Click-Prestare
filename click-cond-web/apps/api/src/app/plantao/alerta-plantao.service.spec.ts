@@ -4,7 +4,7 @@ import { AlertaPlantaoService } from './alerta-plantao.service';
 
 const AGORA = new Date('2026-12-09T13:00:00Z');
 
-function montar(opcoes: { sindicos?: boolean; pushFalha?: boolean; mailFalha?: boolean; receber?: number } = {}) {
+function montar(opcoes: { sindicos?: boolean; pushFalha?: boolean; pushNulo?: boolean; mailFalha?: boolean; receber?: number } = {}) {
   const { prisma, tabelas } = criarBancoFalso({
     condominios: [{ id: 1, nome: 'Boa Vista' }],
     users: [
@@ -20,7 +20,7 @@ function montar(opcoes: { sindicos?: boolean; pushFalha?: boolean; mailFalha?: b
   const notifications: any = {
     sendPushNotification: jest.fn(async () => {
       if (opcoes.pushFalha) throw new Error('fcm fora');
-      return 'id';
+      return opcoes.pushNulo ? null : 'id';
     }),
   };
   const mail: any = {
@@ -70,6 +70,13 @@ describe('AlertaPlantaoService', () => {
     const { svc, mail } = montar({ pushFalha: true });
     await expect(svc.avisar(alerta, AGORA)).resolves.toEqual({ avisados: 2 });
     expect(mail.sendAlertaPlantao).toHaveBeenCalledTimes(2);
+  });
+
+  it('push que volta null (Firebase desligado, token morto) não conta como entregue nem gasta a janela', async () => {
+    const { svc } = montar({ pushNulo: true, mailFalha: true });
+    expect(await svc.avisar(alerta, AGORA)).toEqual(expect.objectContaining({ avisados: 0 }));
+    // Nada saiu: o mesmo alarme 1 min depois tenta de novo (não é "repetido").
+    expect((await svc.avisar(alerta, new Date(AGORA.getTime() + 60_000))).motivo).not.toBe('repetido');
   });
 
   it('não repete o mesmo token', async () => {
