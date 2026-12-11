@@ -77,9 +77,10 @@ export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo
 /** Por que a IA chama o responsável de plantão (`pedido_do_visitante` usa a lista de `condominio`). */
 export type MotivoChamadaResponsavel = 'emergencia' | 'condominio' | 'sem_resposta' | 'pedido_do_visitante';
 const MOTIVOS_CHAMADA_RESPONSAVEL: ReadonlySet<string> = new Set(['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante']);
-/** Resposta de `ia/responsavel`: nunca nome, papel ou contato de quem foi chamado (R-enum). */
+/** Resposta de `ia/responsavel`: nunca nome, papel ou contato de quem foi chamado (R-enum). `ids` só serve à voz
+ *  (M2: saber quem atendeu); a voz não o repassa ao modelo. */
 export type RespostaResponsavel =
-  | { ok: true; destino: 'responsavel'; chamando: number; toque_s: number }
+  | { ok: true; destino: 'responsavel'; chamando: number; toque_s: number; ids: number[] }
   | { ok: false; motivo: 'motivo_invalido' | 'sem_responsavel' | 'nao_permitido' };
 
 export interface PedidoIaEntrada {
@@ -901,7 +902,7 @@ export class InterfoneIaService {
       await this.nucleo.avaliarRecusas(chamada.id);
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque do responsável na chamada ${chamada.id} não saiu em nenhum aparelho.`);
     });
-    return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c) };
+    return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c), ids: rodada };
   }
 
   /**

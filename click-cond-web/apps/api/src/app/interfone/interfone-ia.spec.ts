@@ -1399,7 +1399,7 @@ describe('portaria virtual — chamar_responsavel', () => {
     const id = await portaria(m, { recusas: '[7]', tocou_ids: '[7]' });
     m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
     const r = await m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', resumo: 'Técnico do elevador.' });
-    expect(r).toEqual({ ok: true, destino: 'responsavel', chamando: 1, toque_s: 30 });
+    expect(r).toEqual({ ok: true, destino: 'responsavel', chamando: 1, toque_s: 30, ids: [9] });
     expect(JSON.stringify(r)).not.toMatch(/Zé|Zelador|Sílvia|zelador|sindico/);
     const c = chamadaRow(m, id);
     expect(c).toMatchObject({ ia_responsavel_motivo: 'condominio', ia_responsaveis_tocados: '[9]', recusas: null, ia_chamando_em: new Date(AGORA) });
@@ -1437,7 +1437,7 @@ describe('portaria virtual — chamar_responsavel', () => {
     const m = montar({ plantao: true });
     const id = await portaria(m);
     m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
-    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toEqual({ ok: true, destino: 'responsavel', chamando: 2, toque_s: 30 });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toEqual({ ok: true, destino: 'responsavel', chamando: 2, toque_s: 30, ids: [9, 50] });
     expect(m.push.podemTocar).toHaveBeenCalledWith([9, 50], { ignorarPreferencia: true });
     await m.esperar();
     expect(m.push.tocar).toHaveBeenCalledWith(id, [9, 50], TOQUE_PLANTAO, { ignorarPreferencia: true });

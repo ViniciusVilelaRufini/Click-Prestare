@@ -324,7 +324,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const toque = Number(r?.toque_s);
       if (r?.ok === true && Number.isFinite(toque) && toque > 0) {
         // 2º argumento: o aviso de toque esgotado diz "responsável", não "morador".
-        try { aoChamarMorador?.(toque, 'responsavel'); } catch (e) { log.warn(`${tag} aviso de responsável chamado falhou: ${e.message}`); }
+        try { aoChamarMorador?.(toque, 'responsavel', Array.isArray(r.ids) ? r.ids : null); } catch (e) { log.warn(`${tag} aviso de responsável chamado falhou: ${e.message}`); }
         return { ok: true, toque_s: toque };
       }
       return MOTIVOS_RESPONSAVEL.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };

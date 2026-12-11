@@ -240,6 +240,7 @@ export function criarAgente({
     // F24 (11/12): quem a IA chamou por último ('morador' | 'responsavel'): o aviso de "atendeu" nomeia
     // quem de fato atendeu (o responsável nunca vira "o morador" na fala da IA).
     ultimoChamado: null,
+    responsaveisIds: new Set(), // M2: uids tocados como responsável (a API devolve a rodada; nunca vai ao modelo)
     // F21: corte por tempo (instante absoluto), se o aviso de meio minuto já foi e se está adiado pelo toque.
     tempo: { corteEm: null, avisado: false, adiado: false, h: null },
     responsavelSemResposta: false, // o contexto diz que há responsável opt-in para sem_resposta (F23)
@@ -789,9 +790,11 @@ export function criarAgente({
       limites,
       log,
       aoEncerrar: despedir,
-      aoChamarMorador: (toqueS, quem) => {
+      aoChamarMorador: (toqueS, quem, ids) => {
         s.aguardandoMorador = true;
         s.ultimoChamado = quem === 'responsavel' ? 'responsavel' : 'morador';
+        // M2 (11/12): quem de fato atende é conferido pelo uid contra os responsáveis tocados.
+        if (quem === 'responsavel' && Array.isArray(ids)) for (const u of ids) s.responsaveisIds.add(u);
         s.toqueAte = relogio() + toqueS * 1000 + FOLGA_JANELA_TOQUE_MS;
         marcarAtividade();
         emitir(aoChamarMoradorFns, toqueS, quem);
@@ -1167,14 +1170,17 @@ export function criarAgente({
    * ponte com o canal mudo e encerra. Daqui em diante, aconteça o que acontecer, o facial fica na ponte
    * com o morador (ponte de 2, a do interfone normal).
    */
-  async function moradorAtendeu() {
+  async function moradorAtendeu(uid = null) {
     if (!s.conversando || s.motivoFim) return;
     s.ponteIa.moradorNaPonte(); // o serviço só chama isto depois do ponte_adicionar
     s.aguardandoMorador = false;
     s.toqueAte = null;
     s.despedindo = true; // sem aviso de silêncio enquanto apresenta
     const antes = s.blocosAudio;
-    enviarSistema(s.ultimoChamado === 'responsavel' ? ATENDEU_RESPONSAVEL : ATENDEU_MORADOR);
+    // M2: com o uid de quem entrou e a lista de responsáveis tocados, vale quem atendeu de verdade (o morador
+    // que ainda tocava pode atender depois de o responsável ser chamado); sem a lista, vale o último chamado.
+    const responsavel = uid != null && s.responsaveisIds.size ? s.responsaveisIds.has(uid) : s.ultimoChamado === 'responsavel';
+    enviarSistema(responsavel ? ATENDEU_RESPONSAVEL : ATENDEU_MORADOR);
     await esperarAte(
       () => s.motivoFim || (s.blocosAudio > antes && filaMs() <= 0 && relogio() - s.audioAte >= QUIETO_MS),
       TETO_FALA_MS,
