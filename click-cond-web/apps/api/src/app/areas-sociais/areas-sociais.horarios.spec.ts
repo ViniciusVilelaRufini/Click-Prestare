@@ -56,6 +56,9 @@ describe('AreasSociaisService — horários livres (hoje, status, manutenção)'
       facial_Devices: {
         count: jest.fn(async () => 0),
       },
+      // F4-2: a unidade é do condomínio da área e é a do próprio funcionário (reserva dele).
+      apartamentos: { findUnique: jest.fn(async () => ({ id_condominio: 2 })) },
+      apartamentos_Users: { findFirst: jest.fn(async () => ({ id_apto: 100 })) },
       $queryRaw: jest.fn(async () => []),
     };
     const notifications: any = { sendPushNotification: jest.fn() };
