@@ -355,6 +355,10 @@ describe('Guarita — tag vinculada pelo morador no app (payloads do app 1.2.49)
     svc.prisma = db;
     svc.guarita = ops;
     svc.logger = new Logger('teste');
+    // F3-1: o morador 500 tem vínculo atual com a unidade 1 (placa/tag pelo app exigem vínculo).
+    if (!(db.linhas('apartamentos_Users') ?? []).length) {
+      db.semear('apartamentos_Users', [{ id: 1, id_apto: 1, id_user: 500 }, { id: 2, id_apto: 1, id_user: 501 }]);
+    }
     // O banco falso não faz `include`: anexa a tag como o Prisma faria.
     const findMany = db.veiculos.findMany;
     if (!(findMany as any).comTag) {

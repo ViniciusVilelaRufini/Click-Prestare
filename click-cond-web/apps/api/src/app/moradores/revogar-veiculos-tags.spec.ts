@@ -61,7 +61,8 @@ describe('F3-1 — app: placa/tag só com vínculo atual com a unidade', () => {
     const prisma: any = {
       isConnected: true,
       moradores: { findFirst: jest.fn(async () => ({ id: 43, id_condominio: 1 })) },
-      apartamentos_Users: { findFirst: jest.fn(async () => (vinculo ? { id_apto: 7 } : null)) },
+      apartamentos_Users: { findMany: jest.fn(async () => (vinculo ? [{ id_apto: 7 }] : [])) },
+      apartamentos: { count: jest.fn(async () => (vinculo ? 1 : 0)) },
       veiculos: { create: jest.fn(async ({ data }: any) => ({ id: 1, ...data })), updateMany: jest.fn(async () => ({ count: 1 })) },
       tags: { findFirst: jest.fn(async () => null) },
     };

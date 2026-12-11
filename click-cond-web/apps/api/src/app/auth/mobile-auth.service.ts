@@ -6727,15 +6727,16 @@ export class MobileAuthService {
    * continua com ela e cadastrava placa/tag com o token do app. Com a unidade escolhida, o vínculo tem de ser com ela.
    */
   private async exigirVinculoAtualParaVeiculo(idUser: number, m: { id_condominio: number; apto?: any }) {
-    const vinc = await this.prisma.apartamentos_Users.findFirst({
-      where: {
-        id_user: idUser,
-        ...(m.apto?.id ? { id_apto: Number(m.apto.id) } : {}),
-        apartamento: { id_condominio: m.id_condominio, condominio: { ativo: 1 } },
-      },
+    // (resolveMoradorId já exige condomínio ativo.) Duas consultas simples em vez do filtro pela relação.
+    const vincs = await this.prisma.apartamentos_Users.findMany({
+      where: { id_user: idUser, ...(m.apto?.id ? { id_apto: Number(m.apto.id) } : {}) },
       select: { id_apto: true },
     });
-    if (!vinc) {
+    const idsAptos = [...new Set((vincs ?? []).map((v: any) => Number(v.id_apto)))];
+    const noCondominio = idsAptos.length
+      ? await this.prisma.apartamentos.count({ where: { id: { in: idsAptos }, id_condominio: Number(m.id_condominio) } })
+      : 0;
+    if (!noCondominio) {
       throw new ForbiddenException('Você não está vinculado a uma unidade deste condomínio. Fale com o síndico.');
     }
   }
