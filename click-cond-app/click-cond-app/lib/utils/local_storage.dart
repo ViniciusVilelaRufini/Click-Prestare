@@ -335,3 +335,11 @@ DateTime? interfonePermissoesAdiadasAte() =>
 
 void adiarInterfonePermissoes(DateTime ate) =>
     _guardar('interfone_permissoes_adiadas_ate', ate.toUtc().toIso8601String());
+
+/// Alarme de plantão: o responsável respondeu "Agora não" ao pedido de
+/// permissões; a home só pergunta de novo depois desta data.
+DateTime? plantaoPermissoesAdiadasAte() =>
+    DateTime.tryParse('${_storage.getItem('plantao_permissoes_adiadas_ate') ?? ''}');
+
+void adiarPlantaoPermissoes(DateTime ate) =>
+    _guardar('plantao_permissoes_adiadas_ate', ate.toUtc().toIso8601String());

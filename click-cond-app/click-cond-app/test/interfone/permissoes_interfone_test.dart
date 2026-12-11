@@ -4,6 +4,7 @@ import 'package:click/pages/settings/notification_settings.dart';
 import 'package:click/pages/shared/my_condominium.dart';
 import 'package:click/pages/singleton.dart';
 import 'package:click/services/interfone/permissoes_interfone.dart';
+import 'package:click/services/plantao/alarme_plantao_api.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:flutter/material.dart';
@@ -202,6 +203,104 @@ void main() {
       await tester.tap(find.text('CONTINUAR'));
       await tester.pumpAndSettle();
       expect(pedidos, ['microfone']);
+    });
+  });
+
+  group('alarme de plantão', () {
+    late MeuPlantao? plantao;
+    late bool notificacoes;
+    late DateTime? alarmeAdiado;
+
+    setUp(() {
+      plantao = const MeuPlantao(responsavel: true, alarmes: true);
+      notificacoes = true;
+      alarmeAdiado = null;
+      PermissoesInterfone.redefinirParaTeste(
+        agora: () => agora,
+        statusMicrofone: () async => mic,
+        podeTelaCheia: () async => podeTelaCheia,
+        pedirTelaCheia: () async => pedidos.add('tela_cheia'),
+        ehAndroid: () => android,
+        meuPlantao: () async => plantao,
+        notificacoesLiberadas: () async => notificacoes,
+        pedirNotificacoes: () async => pedidos.add('notificacoes'),
+        alarmeAdiadoAte: () => alarmeAdiado,
+        adiarAlarme: (ate) => alarmeAdiado = ate,
+      );
+    });
+
+    Future<bool> prepararAlarme(WidgetTester tester, BuildContext ctx, {String botao = 'CONTINUAR'}) async {
+      final f = PermissoesInterfone.prepararAlarme(ctx);
+      await tester.pumpAndSettle();
+      if (find.text(botao).evaluate().isNotEmpty) {
+        await tester.tap(find.text(botao));
+        await tester.pumpAndSettle();
+      }
+      return f;
+    }
+
+    testWidgets('responsável no Android 14 sem tela cheia: explica o plantão e pede', (tester) async {
+      android = true;
+      podeTelaCheia = false;
+      final ctx = await montar(tester);
+      final f = PermissoesInterfone.prepararAlarme(ctx);
+      await tester.pumpAndSettle();
+      expect(find.text('ALARME DE PLANTÃO'), findsOneWidget);
+      expect(find.textContaining('Você está no plantão do condomínio'), findsOneWidget);
+      expect(find.textContaining('tela cheia'), findsOneWidget);
+      await tester.tap(find.text('CONTINUAR'));
+      await tester.pumpAndSettle();
+      expect(await f, isTrue);
+      expect(pedidos, ['tela_cheia']);
+    });
+
+    testWidgets('quem não é responsável não é perguntado', (tester) async {
+      android = true;
+      podeTelaCheia = false;
+      plantao = const MeuPlantao(responsavel: false, alarmes: false);
+      final ctx = await montar(tester);
+      expect(await prepararAlarme(tester, ctx), isFalse);
+      expect(find.byType(Dialog), findsNothing);
+      expect(pedidos, isEmpty);
+    });
+
+    testWidgets('API sem a rota (app novo, API velha): não pergunta', (tester) async {
+      android = true;
+      podeTelaCheia = false;
+      plantao = null;
+      final ctx = await montar(tester);
+      expect(await prepararAlarme(tester, ctx), isFalse);
+      expect(pedidos, isEmpty);
+    });
+
+    testWidgets('notificações negadas: pede; tudo liberado: nada', (tester) async {
+      notificacoes = false;
+      final ctx = await montar(tester);
+      expect(await prepararAlarme(tester, ctx), isTrue);
+      expect(pedidos, ['notificacoes']);
+
+      PermissoesInterfone.esquecerSessao();
+      notificacoes = true;
+      pedidos.clear();
+      expect(await prepararAlarme(tester, ctx), isFalse);
+      expect(pedidos, isEmpty);
+    });
+
+    testWidgets('"Agora não" adia um dia', (tester) async {
+      notificacoes = false;
+      final ctx = await montar(tester);
+      expect(await prepararAlarme(tester, ctx, botao: 'AGORA NÃO'), isFalse);
+      expect(alarmeAdiado, DateTime(2026, 11, 28, 10));
+      expect(pedidos, isEmpty);
+    });
+
+    test('textos do pedido', () {
+      final t = PermissoesInterfone.textoDoPedidoAlarme(notificacoes: true, telaCheia: true);
+      expect(t, contains('Você está no plantão do condomínio'));
+      expect(t, contains('permita as notificações do Prestare'));
+      expect(t, contains('notificações em tela cheia'));
+      expect(PermissoesInterfone.textoDoPedidoAlarme(notificacoes: false, telaCheia: false),
+          isNot(contains('permita')));
     });
   });
 }

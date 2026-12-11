@@ -21,6 +21,7 @@ class ProntidaoAlarme {
 const textoFaltaNotificacoes = 'Notificações do Prestare desligadas';
 const textoFaltaTelaCheia = 'Tela cheia desligada: libere "notificações em tela cheia" para o Prestare';
 const textoFaltaCanal = 'Canal "Alarmes do condomínio" silenciado nas notificações do Prestare';
+const textoFaltaAlertaSom = 'iPhone: alertas ou sons do Prestare desligados em Ajustes > Notificações';
 const textoFaltaTimeSensitive = 'iPhone: Time Sensitive desligado em Ajustes > Notificações > Prestare';
 const textoSilencioTotalAndroid = 'Em "silêncio total" (Não Perturbe sem alarmes) nada toca.';
 const textoBateriaAndroid =
@@ -37,13 +38,19 @@ ProntidaoAlarme prontidaoAndroid(EstadoAlarmeAndroid e) => ProntidaoAlarme(
       observacoes: const [textoSilencioTotalAndroid, textoBateriaAndroid],
     );
 
-/// iPhone: notificações liberadas e Time Sensitive não desligado pelo
-/// usuário (sem o entitlement o iOS informa "não suportado": conta como ok,
-/// a entrega vira `active`).
-ProntidaoAlarme prontidaoIos({required bool autorizado, required bool timeSensitiveDesligado}) => ProntidaoAlarme(
-      pronto: autorizado && !timeSensitiveDesligado,
+/// iPhone: notificações liberadas com alerta e som, e Time Sensitive não
+/// desligado pelo usuário (sem o entitlement o iOS informa "não suportado":
+/// conta como ok, a entrega vira `active` — decisão do controlador).
+ProntidaoAlarme prontidaoIos({
+  required bool autorizado,
+  bool alertaESom = true,
+  required bool timeSensitiveDesligado,
+}) =>
+    ProntidaoAlarme(
+      pronto: autorizado && alertaESom && !timeSensitiveDesligado,
       faltas: [
         if (!autorizado) textoFaltaNotificacoes,
+        if (autorizado && !alertaESom) textoFaltaAlertaSom,
         if (timeSensitiveDesligado) textoFaltaTimeSensitive,
       ],
       observacoes: const [textoChaveSilencioIos],
@@ -59,6 +66,7 @@ Future<ProntidaoAlarme> prontidaoDoAlarme() async {
       return prontidaoIos(
         autorizado: s.authorizationStatus == AuthorizationStatus.authorized ||
             s.authorizationStatus == AuthorizationStatus.provisional,
+        alertaESom: s.alert != AppleNotificationSetting.disabled && s.sound != AppleNotificationSetting.disabled,
         timeSensitiveDesligado: s.timeSensitive == AppleNotificationSetting.disabled,
       );
     }

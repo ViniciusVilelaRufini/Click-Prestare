@@ -221,6 +221,10 @@ class FirebaseService {
 
     // App aberto pela notificação do card (AUTORIZAR ou toque) estando fechado.
     CardAndroid.tratarAbertura();
+
+    // iPhone: alarme de plantão tocado com o app fechado (o AppDelegate
+    // guarda o id); só com sessão, a tela precisa da API.
+    if (getToken().isNotEmpty) unawaited(AlarmePlantao.abrirPendenteIos());
   }
 
   /// Push do card da portaria com o app aberto: `aguardando` abre o diálogo;

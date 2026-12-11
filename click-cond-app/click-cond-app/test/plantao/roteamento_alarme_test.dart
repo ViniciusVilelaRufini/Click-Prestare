@@ -2,6 +2,7 @@ import 'package:click/pages/plantao/alarme_plantao_page.dart';
 import 'package:click/services/firebase_service.dart';
 import 'package:click/services/plantao/alarme_plantao.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -106,5 +107,61 @@ void main() {
     FirebaseService.instance
         .handleNotificationNavigation(const RemoteMessage(data: {'type': 'plantao_alarme', 'id': '8'}));
     expect(AlarmeNaTela.atual.value!.id, 8);
+  });
+
+  group('canal do iPhone prestare/alarme_ios', () {
+    late List<String> chamadas;
+    late Object? pendente;
+
+    setUp(() {
+      chamadas = [];
+      pendente = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AlarmePlantao.canalIos, (c) async {
+        chamadas.add(c.method);
+        return c.method == 'pendente' ? pendente : null;
+      });
+    });
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(AlarmePlantao.canalIos, null);
+    });
+
+    test('nativo chama abrir {id} → a tela do alarme abre', () async {
+      await AlarmePlantao.tratarChamadaIos(const MethodCall('abrir', {'id': 31}));
+      expect(AlarmeNaTela.atual.value!.id, 31);
+    });
+
+    test('abrir pelo canal registrado no iniciar (mensagem do nativo)', () async {
+      AlarmePlantao.redefinirParaTeste(ehIos: () => true);
+      AlarmePlantao.iniciar();
+      const codec = StandardMethodCodec();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.handlePlatformMessage(
+        'prestare/alarme_ios',
+        codec.encodeMethodCall(const MethodCall('abrir', {'id': 44})),
+        (_) {},
+      );
+      expect(AlarmeNaTela.atual.value!.id, 44);
+      AlarmePlantao.canalIos.setMethodCallHandler(null);
+    });
+
+    test('pendente com id abre a tela; null não faz nada', () async {
+      AlarmePlantao.redefinirParaTeste(ehIos: () => true);
+      await AlarmePlantao.abrirPendenteIos();
+      expect(chamadas, ['pendente']);
+      expect(AlarmeNaTela.atual.value, isNull);
+      pendente = 12;
+      await AlarmePlantao.abrirPendenteIos();
+      expect(AlarmeNaTela.atual.value!.id, 12);
+    });
+
+    test('Android: não pergunta ao canal do iPhone', () async {
+      AlarmePlantao.redefinirParaTeste(ehIos: () => false);
+      pendente = 12;
+      await AlarmePlantao.abrirPendenteIos();
+      expect(chamadas, isEmpty);
+      expect(AlarmeNaTela.atual.value, isNull);
+    });
   });
 }

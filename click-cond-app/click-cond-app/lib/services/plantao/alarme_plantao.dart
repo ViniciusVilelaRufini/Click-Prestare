@@ -1,6 +1,7 @@
 import 'package:click/pages/plantao/alarme_plantao_page.dart';
 import 'package:click/services/plantao/alarme_android.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 
 /// Texto do aviso que substitui o alarme quando chega o `plantao_alarme_fim`.
 /// O servidor pode mandar o próprio `corpo`; sem ele, o texto sai do motivo.
@@ -33,10 +34,41 @@ class AlarmePlantao {
   static Future<void> Function({required int id, required String titulo, required String corpo}) _avisar =
       AlarmeAndroid.avisoSilencioso;
 
-  /// Liga as respostas da notificação do Android à tela (app principal).
+  /// Ponte com o AppDelegate do iPhone (frente iOS): o nativo chama `abrir`
+  /// ({"id": int}) quando o usuário toca num aviso local do alarme, e o Dart
+  /// pergunta `pendente` (id ou null) quando a sessão está pronta.
+  static const MethodChannel canalIos = MethodChannel('prestare/alarme_ios');
+
+  static bool Function() _ehIos = _ehIosPadrao;
+  static bool _ehIosPadrao() => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+
+  /// Liga as respostas da notificação do Android e o canal do iPhone à tela
+  /// (app principal).
   static void iniciar() {
     AlarmeAndroid.aoResponderEmPrimeiroPlano =
         (id, acao) => abrir(id, cienteAoAbrir: acao == AlarmeAndroid.acaoCiente);
+    if (_ehIos()) canalIos.setMethodCallHandler(tratarChamadaIos);
+  }
+
+  @visibleForTesting
+  static Future<void> tratarChamadaIos(MethodCall c) async {
+    if (c.method != 'abrir') return;
+    final a = c.arguments;
+    final id = a is Map ? int.tryParse('${a['id'] ?? ''}') : int.tryParse('${a ?? ''}');
+    if (id != null) abrir(id);
+  }
+
+  /// Alarme tocado no iPhone com o app fechado: o nativo guarda o id até o
+  /// Dart perguntar (sessão pronta). Nunca lança; fora do iPhone não faz nada.
+  static Future<void> abrirPendenteIos() async {
+    if (!_ehIos()) return;
+    try {
+      final v = await canalIos.invokeMethod<Object?>('pendente');
+      final id = v is int ? v : int.tryParse('${v ?? ''}');
+      if (id != null) abrir(id);
+    } catch (e) {
+      debugPrint('[Plantão] pendente iOS: ${e.runtimeType}');
+    }
   }
 
   /// Push `plantao_alarme`: toca e mostra a tela. Nunca lança.
@@ -96,7 +128,9 @@ class AlarmePlantao {
   static void redefinirParaTeste({
     Future<void> Function({required int id, required String titulo, required String corpo, int passo})? tocar,
     Future<void> Function({required int id, required String titulo, required String corpo})? avisar,
+    bool Function()? ehIos,
   }) {
+    _ehIos = ehIos ?? _ehIosPadrao;
     _tocar = tocar ?? AlarmeAndroid.mostrar;
     _avisar = avisar ?? AlarmeAndroid.avisoSilencioso;
   }

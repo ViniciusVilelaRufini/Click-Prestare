@@ -24,4 +24,12 @@ void main() {
     expect(p.observacoes, [textoChaveSilencioIos]);
     expect(prontidaoIos(autorizado: false, timeSensitiveDesligado: false).faltas, [textoFaltaNotificacoes]);
   });
+
+  test('iPhone: alerta ou som desligado não está pronto; Time Sensitive "não suportado" não é falta', () {
+    final p = prontidaoIos(autorizado: true, alertaESom: false, timeSensitiveDesligado: false);
+    expect(p.pronto, isFalse);
+    expect(p.faltas, [textoFaltaAlertaSom]);
+    // Sem o entitlement o iOS responde notSupported: quem chama passa false.
+    expect(prontidaoIos(autorizado: true, alertaESom: true, timeSensitiveDesligado: false).pronto, isTrue);
+  });
 }
