@@ -194,7 +194,11 @@ export class TenantAccessService {
     payload?: JwtPayload,
   ): Promise<void> {
     if (!ehFuncionarioDoApp(payload)) return;
-    if (!this.prisma.isConnected) return;
+    // F14 (11/12): banco fora NEGA o funcionário (falha fechada), como o assertOperadorCom.
+    // Síndico e console saíram na linha de cima e não dependem disto.
+    if (!this.prisma.isConnected) {
+      throw new ForbiddenException('Acesso negado: não foi possível conferir a permissão do seu perfil.');
+    }
 
     const userId = Number(payload.user?.id ?? payload.sub);
     if (!userId) throw new ForbiddenException('Acesso negado: sessão sem usuário válido.');

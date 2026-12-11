@@ -21,6 +21,7 @@ describe('Agente de condomínio desativado: só remoções (A4)', () => {
         throw new UnauthorizedException('Token do agente inválido');
       }),
       getActiveDevices: jest.fn(async () => devices.map((d) => ({ ...d }))),
+      getDevicesCondominioInativo: jest.fn(async () => devices.map((d) => ({ ...d }))),
       syncAllForCondominio: jest.fn(async () => undefined),
       processAgentEvent: jest.fn(async (t: string) => service.resolveAgente(t)),
     };

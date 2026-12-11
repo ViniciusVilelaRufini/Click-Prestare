@@ -315,7 +315,8 @@ export class AgentController {
    * Sem Guarita, descoberta, atualização nem back-fill de inclusões.
    */
   private async pollCondominioInativo(idCondominio: number, soDispositivo: number | null) {
-    const todos = (await this.service.getActiveDevices(idCondominio)).filter((d) => d.tipo !== 'guarita');
+    // F1: o CRM grava ativo = 0 nos dispositivos do condomínio desativado; o poll de remoção precisa deles.
+    const todos = (await this.service.getDevicesCondominioInativo(idCondominio)).filter((d) => d.tipo !== 'guarita');
     const devices = soDispositivo == null ? todos : todos.filter((d) => d.id === soDispositivo);
     const comandos = await this.bridge.pollVarios(devices.map((d) => d.id));
     const ids = devices.map((d) => d.id);

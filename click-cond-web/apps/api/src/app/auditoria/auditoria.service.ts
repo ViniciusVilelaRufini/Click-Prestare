@@ -55,6 +55,7 @@ export type AuditoriaAcao =
   | 'INTERFONE_CPF_CONSULTA' // porteiro consultou um CPF na chamada (detalhes: só o hash, nunca o CPF)
   | 'PESSOA_DOC_IA_TRANSFERIDO' // o dono verdadeiro do CPF dito à IA foi cadastrado com outro nome: a Pessoa da IA perdeu o documento (detalhes: ids, nunca o CPF)
   | 'MORADOR_SAIU_ACESSOS_REVOGADOS' // morador perdeu a unidade: visitas/vagas/convites que ELE cadastrou nela foram revogados (detalhes: só contagens)
+  | 'VINCULO_VENCIDO_REVOGACAO' // F5: vínculo da conta com a unidade venceu (Apartamentos_Users.vencimento); acessos dela na unidade revogados pelo tick
   | 'PLANTAO_ALARME_CIENTE'; // responsável de plantão deu "Ciente" no alarme que acorda (ou atendeu a emergência)
 
 /**

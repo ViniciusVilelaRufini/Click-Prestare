@@ -7,6 +7,7 @@
  * (entrada/saida), o horário e a categoria da pessoa. Se nenhuma cobrir, NEGA.
  * Terminal SEM regras ativas = liberado (não restrito).
  */
+import { horaMinutoBrasilia } from '../common/hora-brasilia.util';
 
 export type CategoriaPessoa =
   | 'morador'
@@ -91,4 +92,18 @@ export function bloqueadoPorRegrasAcesso(
 ): boolean {
   if (regras.length === 0) return false;
   return !algumaRegraPermite(regras, evento, tipoPessoa, horaMinuto);
+}
+
+/**
+ * F13 (11/12) — mesma regra, mas a partir do instante do evento, sempre no horário de
+ * Brasília (o servidor roda em UTC; `toTimeString` errava a janela em 3 h).
+ */
+
+export function bloqueadoPorRegrasAcessoNoInstante(
+  regras: RegraAcessoLike[],
+  evento: string,
+  tipoPessoa: CategoriaPessoa,
+  instante: Date,
+): boolean {
+  return bloqueadoPorRegrasAcesso(regras, evento, tipoPessoa, horaMinutoBrasilia(instante));
 }

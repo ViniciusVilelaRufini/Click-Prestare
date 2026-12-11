@@ -920,6 +920,9 @@ export class MobileAuthService {
           ...(phone !== undefined && { phone }),
           ...(docId !== undefined && { cpf: docId }),
           photo: fotoUrl !== undefined ? fotoUrl : user.photo,
+          // F17 (11/12): e-mail novo sem prova de posse. Volta a "não confirmado"; o próximo
+          // login (loginSindico → emailNaoConfirmado) só sai com o código mandado a ele.
+          ...(trocaEmail && { email_confirmado_em: null }),
         }
       });
       // Síndico com login de portaria próprio: ele muda junto (senão fica órfão).
@@ -945,7 +948,19 @@ export class MobileAuthService {
     // "NoSuchMethodError: [] called on null" ao tentar ler parsed.user.
     const userObj = { id: idUser, name: nomeAtualizado, photo: fotoAtualizada };
     const payload = { sub: idUser, nome: nomeAtualizado, typeAccess: 'Sindico', user: userObj };
-    return { token: this.jwt.sign(payload, { expiresIn: '365d' }), user: userObj };
+    const resposta = { token: this.jwt.sign(payload, { expiresIn: '365d' }), user: userObj };
+    if (!trocaEmail) return resposta;
+    // F17: código de confirmação para o e-mail NOVO. Falha no envio não desfaz a troca: o próximo
+    // login manda um código novo (mesmo critério do signup).
+    let confirmacao: Record<string, unknown> | null = null;
+    try {
+      if (this.mfa) {
+        confirmacao = (await this.mfa.desafioConfirmacaoEmail({ id: idUser, email: emailNormalized!, name: nomeAtualizado || 'Síndico' })) as any;
+      }
+    } catch (err: any) {
+      this.logger.warn(`Código de confirmação do e-mail novo não enviado (conta ${idUser}): ${err?.message ?? err}`);
+    }
+    return { ...resposta, email_nao_confirmado: true, ...(confirmacao && { confirmacao_email: confirmacao }) };
   }
 
 

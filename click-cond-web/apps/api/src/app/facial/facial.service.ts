@@ -1,3 +1,4 @@
+import { DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO } from './dispositivo-remocao.util';
 import { normalizarFotoParaTerminal } from './foto-terminal.util';
 import { rostosQueNaoDeviamEstar, type FonteRosto, type LinhaComRosto } from './revogados-no-aparelho.util';
 import { deveAlertarReentrada, limitePosEntradaAuto } from './leitor-auto.util';
@@ -1422,6 +1423,20 @@ export class FacialService {
   async getActiveDevices(idCondominio: number) {
     const devices = await this.prisma.facial_Devices.findMany({
       where: { id_condominio: idCondominio, ativo: 1 },
+    });
+    return devices.map((d) => ({
+      ...d,
+      api_password: decryptSecret(d.api_password),
+    }));
+  }
+
+  /**
+   * F1 — dispositivos do condomínio DESATIVADO para o poll só-de-remoção: o CRM grava
+   * `ativo = 0` neles, então getActiveDevices voltaria vazio e a remoção nunca sairia.
+   */
+  async getDevicesCondominioInativo(idCondominio: number) {
+    const devices = await this.prisma.facial_Devices.findMany({
+      where: { id_condominio: idCondominio, condominio: { ativo: 0 } },
     });
     return devices.map((d) => ({
       ...d,
@@ -4218,7 +4233,7 @@ export class FacialService {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {
           id_condominio: idCondominio,
-          ativo: 1,
+          ...DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO,
           tipo: 'facial',
           ...(opts.deviceIds?.length ? { id: { in: opts.deviceIds } } : {}),
         },
@@ -4292,7 +4307,7 @@ export class FacialService {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {
           id_condominio: idCondominio,
-          ativo: 1,
+          ...DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO,
           tipo: 'facial',
           ...(opts.deviceIds?.length ? { id: { in: opts.deviceIds } } : {}),
         },
@@ -4329,7 +4344,7 @@ export class FacialService {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {
           id_condominio: idCondominio,
-          ativo: 1,
+          ...DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO,
           tipo: 'facial',
           ...(opts.deviceIds?.length ? { id: { in: opts.deviceIds } } : {}),
         },
@@ -5034,7 +5049,7 @@ export class FacialService {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {
           id_condominio: idCondominio,
-          ativo: 1,
+          ...DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO,
           tipo: 'facial',
           ...(opts.deviceIds?.length ? { id: { in: opts.deviceIds } } : {}),
         },
@@ -6920,6 +6935,10 @@ export class FacialService {
     const placaLida =
       placaNormalizada && placaValida(placaNormalizada) ? placaNormalizada : '';
     const externalId = payload.external_id ?? payload.person_id ?? '';
+    // F10 (11/12): leitor de tag/QR/LPR identifica SÓ pela credencial lida. `morador_N`/`pessoa_N`
+    // em person_id/external_id (quem tem o webhook_token varria N e abria como o morador) não
+    // resolve pessoa; só o facial (rosto) aceita o id que o próprio aparelho grava.
+    const leitorDeCredencial = (TIPOS_LEITOR_SEM_DIRECAO as readonly string[]).includes(device.tipo);
 
     // Câmera LPR lê o tempo todo, inclusive carro passando na rua e placa suja.
     // Leitura que não forma uma placa válida é descartada em silêncio: virar
@@ -7152,7 +7171,7 @@ export class FacialService {
         espacoPessoa = resolvido.espaco;
         idVisitaDaLeitura = resolvido.idVisita ?? null;
       }
-    } else if (externalId) {
+    } else if (externalId && !leitorDeCredencial) {
       const parsed = this.parseExternalId(externalId);
       // findFirst + id_condominio do dispositivo em vez de findUnique só por id:
       // sem o escopo de tenant, um device do condomínio A relatando
@@ -7505,11 +7524,12 @@ export class FacialService {
       if (
         eventoAlternado === 'saida' &&
         tipoPessoa &&
+        // F13: horário de Brasília, como a checagem de entrada (servidor em UTC).
         bloqueadoPorRegrasAcesso(
           regrasDispositivo as unknown as RegraAcessoLike[],
           'saida',
           tipoPessoa as CategoriaPessoa,
-          timestamp.toTimeString().substring(0, 5),
+          horaMinutoBrasilia(timestamp),
         )
       ) {
         evento = 'entrada';

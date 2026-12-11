@@ -91,7 +91,43 @@ export class RevogarAcessosDoMoradorService {
       return plano;
     } catch (err: any) {
       this.logger.error(`[revogar-acessos] conta ${idUser} cond ${idCondominio} (${origem}): ${err?.message ?? err}`);
+      // F5 (11/12): a falha fica registrada para o tick (RevogacoesPendentesService) refazer.
+      await this.registrarPendente('saida', idUser, idCondominio, aptosAntes, origem, err);
       return null;
+    }
+  }
+
+  /**
+   * F5 (11/12): grava a revogação que falhou em Revogacoes_Pendentes. O tick horário refaz para as
+   * unidades em que a conta não tem mais vínculo vigente. Nunca lança.
+   */
+  async registrarPendente(
+    tipo: string,
+    idUser: number,
+    idCondominio: number,
+    aptos: number[],
+    origem: string,
+    erro?: unknown,
+  ): Promise<boolean> {
+    try {
+      const p: any = this.prisma;
+      if (!p.revogacoes_Pendentes) return false;
+      const lista = [...new Set(aptos.map(Number))].sort((x, y) => x - y);
+      await p.revogacoes_Pendentes.create({
+        data: {
+          chave: `${tipo}:${idUser}:${idCondominio}:${lista.join(',')}:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`.slice(0, 191),
+          tipo,
+          id_user: idUser,
+          id_condominio: idCondominio,
+          aptos: lista.join(',').slice(0, 500),
+          origem: String(origem).slice(0, 150),
+          ultimo_erro: erro ? String((erro as any)?.message ?? erro).slice(0, 500) : null,
+        },
+      });
+      return true;
+    } catch (err: any) {
+      this.logger.error(`[revogar-acessos] não registrou a pendência da conta ${idUser}: ${err?.message ?? err}`);
+      return false;
     }
   }
 

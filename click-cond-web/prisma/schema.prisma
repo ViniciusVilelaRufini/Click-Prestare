@@ -2707,3 +2707,22 @@ model Interfone_Facial_Copias {
 
   @@index([id_condominio], map: "idx_ifcopia_cond")
 }
+
+/// F5 (11/12): revogação de acessos do morador que falhou (retentativa) ou de vínculo vencido (uma vez por chave).
+/// prisma/sql/2026-12-11-revogacoes-pendentes.sql
+model Revogacoes_Pendentes {
+  id            Int       @id @default(autoincrement())
+  chave         String    @unique(map: "uq_revogacao_chave") @db.VarChar(191)
+  tipo          String    @db.VarChar(30)
+  id_user       Int
+  id_condominio Int
+  aptos         String    @db.VarChar(500)
+  origem        String    @db.VarChar(150)
+  status        String    @default("pendente") @db.VarChar(20)
+  tentativas    Int       @default(0)
+  ultimo_erro   String?   @db.VarChar(500)
+  criado_em     DateTime  @default(now()) @db.DateTime(0)
+  feito_em      DateTime? @db.DateTime(0)
+
+  @@index([status], map: "idx_revogacao_status")
+}
