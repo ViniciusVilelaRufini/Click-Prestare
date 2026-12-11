@@ -28,6 +28,11 @@ describe('terminoPadraoVisita', () => {
     expect(terminoPadraoVisita(null, 0, agora)).toEqual(intervaloHojeBrasilia(new Date(agora)).fim);
     expect(terminoPadraoVisita(undefined, null, agora)).toEqual(intervaloHojeBrasilia(new Date(agora)).fim);
   });
+  it('início no futuro: a conta parte do início', () => {
+    const amanha = new Date(agora + 24 * 60 * 60 * 1000);
+    expect(terminoPadraoVisita(null, 0, agora, amanha)).toEqual(intervaloHojeBrasilia(amanha).fim);
+    expect(terminoPadraoVisita(null, 0, agora, new Date(agora - 60_000))).toEqual(intervaloHojeBrasilia(new Date(agora)).fim);
+  });
   it('prestador sem término: fim do dia daqui a 365 dias', () => {
     const esperado = intervaloHojeBrasilia(new Date(agora + 365 * 24 * 60 * 60 * 1000)).fim;
     expect(terminoPadraoVisita(null, 1, agora)).toEqual(esperado);

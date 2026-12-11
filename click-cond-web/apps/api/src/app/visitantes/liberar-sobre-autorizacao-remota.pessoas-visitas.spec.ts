@@ -127,6 +127,13 @@ describe('Liberar (Pessoas/Visitas) sobre autorização remota do morador', () =
       expect(prisma.visitas.update.mock.calls[0][0].data).toEqual(expect.objectContaining({ auth_status: null }));
     });
 
+    // Segurança 11/12 (A1): apagar o término na edição não deixa a visita valendo para sempre.
+    it('término apagado na edição: grava o padrão (visitante: fim do dia)', async () => {
+      const { svc, prisma } = montarEdicao();
+      await svc.update({ id: 1000004, id_apartamento: 106, data_hora_termino: '' } as any, morador);
+      expect(prisma.visitas.update.mock.calls[0][0].data.data_hora_termino).toBeInstanceOf(Date);
+    });
+
     it('sem mudar a janela (o app manda o formulário inteiro): continua remota', async () => {
       const { svc, prisma } = montarEdicao();
       await svc.update({ id: 1000004, id_apartamento: 106, categorias: 'Amigo' } as any, morador);

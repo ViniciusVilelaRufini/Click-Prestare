@@ -75,6 +75,31 @@ describe('VisitasService', () => {
     });
   });
 
+  // Segurança 11/12 (A1): visita sem término nunca mais vale para sempre.
+  describe('término padrão na criação', () => {
+    const { intervaloHojeBrasilia } = require('../common/hora-brasilia.util');
+    beforeEach(() => {
+      mockPessoasService.obterOuCriar.mockResolvedValue({ id: 50, nome: 'V' });
+      mockPrisma.visitas.create.mockResolvedValue({ id: 100 });
+      (mockPrisma.visitas as any).findMany = jest.fn().mockResolvedValue([]);
+    });
+    const gravado = () => mockPrisma.visitas.create.mock.calls[0][0].data.data_hora_termino;
+
+    it('visitante sem término: fim de hoje em Brasília', async () => {
+      await service.criarVisita({ id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'V' } });
+      expect(gravado()).toEqual(intervaloHojeBrasilia(new Date()).fim);
+    });
+    it('prestador sem término: 365 dias (fim do dia)', async () => {
+      await service.criarVisita({ id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'V' }, is_prestador: 1 });
+      expect(gravado()).toEqual(intervaloHojeBrasilia(new Date(Date.now() + 365 * 86_400_000)).fim);
+    });
+    it('término informado: mantido', async () => {
+      const t = new Date(Date.now() + 3 * 86_400_000);
+      await service.criarVisita({ id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'V' }, data_hora_termino: t });
+      expect(gravado()).toEqual(t);
+    });
+  });
+
   describe('tag_rfid normalizada no cadastro da visita', () => {
     const base = { id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'Visitante Teste' } };
     beforeEach(() => {

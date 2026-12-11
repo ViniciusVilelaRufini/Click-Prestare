@@ -26,16 +26,19 @@ export const DIAS_PADRAO_PRESTADOR = 365;
 /**
  * Término a gravar numa visita (Visitas ou a legada Visitantes). Segurança 11/12 (A1): término nulo
  * deixava PIN, rosto e `liberado=1` valendo para sempre. Sem término informado: visitante → fim de
- * hoje em Brasília; prestador → fim do dia daqui a 365 dias.
+ * hoje em Brasília; prestador → fim do dia daqui a 365 dias. Com início no futuro (agendada para
+ * outro dia), a conta parte do início — senão a janela nasceria terminando antes de começar.
  */
 export function terminoPadraoVisita(
   termino: Date | string | null | undefined,
   isPrestador: number | boolean | null | undefined,
   agora = Date.now(),
+  inicio?: Date | string | null,
 ): Date {
   if (termino) return new Date(termino);
   const prestador = isPrestador === 1 || isPrestador === true;
-  return intervaloHojeBrasilia(new Date(prestador ? agora + DIAS_PADRAO_PRESTADOR * DIA_MS : agora)).fim;
+  const base = Math.max(agora, inicio ? new Date(inicio).getTime() || 0 : 0);
+  return intervaloHojeBrasilia(new Date(prestador ? base + DIAS_PADRAO_PRESTADOR * DIA_MS : base)).fim;
 }
 
 /** Entrou, não saiu e a janela já acabou: a visita "esquecida aberta" (produção 02/12, visita 1000092). */

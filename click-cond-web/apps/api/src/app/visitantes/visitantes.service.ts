@@ -29,7 +29,7 @@ import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { isOperador } from '../auth/tenant.util';
 import { descricaoCriacaoVisita, tipoAvisoCriacaoVisita } from './aviso-criacao-visita.util';
 import { saudacao } from '../common/saudacao.util';
-import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, pinSobreviveASaida, valeAlemDeHoje, visitaParaNovaPassagem } from '../common/visita-passagem.util';
+import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, pinSobreviveASaida, terminoPadraoVisita, valeAlemDeHoje, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 // Vaga de visitante com `fim` no passado não vale: sem isso a lista mostrava "Liberado" + selo de vaga
 // para quem o terminal já tinha deixado de liberar.
 import { whereVagaVigente } from '../vagas/vaga-vigente.util';
@@ -2835,7 +2835,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         nome: dto.nome,
         doc_identificacao: dto.doc_identificacao ?? null,
         data_hora_inicio: parseLocalTimeToUTC(dto.data_hora_inicio),
-        data_hora_termino: parseLocalTimeToUTCNullable(dto.data_hora_termino),
+        // Segurança 11/12 (A1): sem término, o padrão (visitante: fim do dia; prestador: 365 dias).
+        data_hora_termino: terminoPadraoVisita(
+          parseLocalTimeToUTCNullable(dto.data_hora_termino),
+          dto.is_prestador,
+          Date.now(),
+          parseLocalTimeToUTC(dto.data_hora_inicio),
+        ),
         is_visitante: dto.is_visitante ?? 1,
         is_prestador: dto.is_prestador ?? 0,
         id_apartamento: dto.id_apartamento,
@@ -3525,7 +3531,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     const visitaData: any = {};
     if (dto.data_hora_inicio !== undefined) visitaData.data_hora_inicio = parseLocalTimeToUTC(dto.data_hora_inicio);
-    if (dto.data_hora_termino !== undefined) visitaData.data_hora_termino = parseLocalTimeToUTCNullable(dto.data_hora_termino);
+    // Segurança 11/12 (A1): término apagado na edição vira o padrão (nunca "para sempre").
+    if (dto.data_hora_termino !== undefined) {
+      visitaData.data_hora_termino = terminoPadraoVisita(
+        parseLocalTimeToUTCNullable(dto.data_hora_termino),
+        dto.is_prestador ?? ref.is_prestador,
+        Date.now(),
+        visitaData.data_hora_inicio ?? ref.data_hora_inicio,
+      );
+    }
     if (dto.is_visitante !== undefined) visitaData.is_visitante = dto.is_visitante;
     if (dto.is_prestador !== undefined) visitaData.is_prestador = dto.is_prestador;
     if (dto.id_apartamento !== undefined) visitaData.id_apartamento = dto.id_apartamento;
@@ -5139,7 +5153,12 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
             data_hora_inicio: parseLocalTimeToUTC(dto.data_hora_inicio),
           }),
           ...(dto.data_hora_termino !== undefined && {
-            data_hora_termino: parseLocalTimeToUTCNullable(dto.data_hora_termino),
+            data_hora_termino: terminoPadraoVisita(
+              parseLocalTimeToUTCNullable(dto.data_hora_termino),
+              dto.is_prestador ?? refLegado.is_prestador,
+              Date.now(),
+              dto.data_hora_inicio !== undefined ? parseLocalTimeToUTC(dto.data_hora_inicio) : refLegado.data_hora_inicio,
+            ),
           }),
           ...(dto.is_visitante !== undefined && { is_visitante: dto.is_visitante }),
           ...(dto.is_prestador !== undefined && { is_prestador: dto.is_prestador }),
