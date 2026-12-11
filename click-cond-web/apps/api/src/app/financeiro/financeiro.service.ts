@@ -819,7 +819,7 @@ export class FinanceiroService implements OnModuleInit {
     // nem cobranças/inadimplências individuais de apartamentos (LGPD Art. 6º, III).
     const typeAccess = user?.typeAccess ?? user?.user?.typeAccess;
     const isMorador = typeAccess === 'Morador';
-    const isSindico = typeAccess === 'Sindico' || typeAccess === 'Admin' || typeAccess === 'Administradora';
+    const isSindico = typeAccess === 'Sindico';
     // Users.id real: porteiro do console (sub = Funcionarios_Portaria.id) e CRM não são dono de nada.
     const userId = idUsuarioDoToken(user);
 

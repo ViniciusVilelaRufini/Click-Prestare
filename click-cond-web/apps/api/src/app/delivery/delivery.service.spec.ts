@@ -10,7 +10,7 @@ describe('DeliveryService', () => {
   const porteiro = { sub: 20, id_condominio: 1, nome: 'Portaria' } as any;
   const sindico = { sub: 30, id_condominio: 1, nome: 'Síndico', typeAccess: 'Sindico', turno: 'Síndico' } as any;
   // varredura 30/11: o papel vem do typeAccess do token, nunca do turno (texto livre do porteiro).
-  const administrador = { sub: 31, id_condominio: 1, nome: 'Administrador', typeAccess: 'Admin', turno: 'Administrador' } as any;
+  const administrador = { sub: 31, nome: 'Administrador', role: 'crm_admin' } as any;
   const porteiroTurnoAdmin = { sub: 20, id_condominio: 1, nome: 'Portaria', turno: 'Admin' } as any;
 
   function montar(opcoes: {

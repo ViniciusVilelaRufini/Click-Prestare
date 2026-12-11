@@ -1650,7 +1650,8 @@ export class DeliveryService {
     // (alguém cadastrado com turno 'Admin' virava gestor de entregadores).
     const papel = String(user?.typeAccess ?? user?.user?.typeAccess ?? user?.role ?? '')
       .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const papeisGestores = ['admin', 'administrador', 'superadmin', 'crm_admin'];
+    // M1: só papéis que algum emissor gera de verdade (o CRM assina role 'crm_admin').
+    const papeisGestores = ['crm_admin'];
     if (!isSindicoEstrito(user) && !papeisGestores.includes(papel)) {
       throw new ForbiddenException('Acesso negado: gerir entregadores exige síndico ou administrador.');
     }

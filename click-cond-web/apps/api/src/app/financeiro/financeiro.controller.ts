@@ -215,7 +215,7 @@ export class FinanceiroController {
   @Get('get-by-user')
   getByUser(@Query('id_user') idUser: string, @Query('id_condominio') idCondominio: string, @ReqUser() payload: JwtPayload) {
     const typeAccess = payload?.typeAccess ?? payload?.user?.typeAccess;
-    const isSindico = typeAccess === 'Sindico' || typeAccess === 'Admin' || typeAccess === 'Administradora';
+    const isSindico = typeAccess === 'Sindico';
     const currentUserId = usuarioDaSessao(payload);
     // Somente Síndico/Admin pode consultar o extrato financeiro de outro usuário.
     // Para qualquer outro papel (Morador, Porteiro, Funcionário), força o id_user
@@ -296,8 +296,9 @@ export class FinanceiroController {
     // Limpeza destrutiva de dados — só o administrador da operadora. O
     // síndico saiu da lista junto com o resto da escrita: com o financeiro
     // somente leitura, apagar cobrança em massa virou operação de suporte.
-    const typeAccess = payload?.typeAccess ?? payload?.user?.typeAccess;
-    if (typeAccess !== 'Admin') {
+    // M1 (11/12): o papel 'Admin' não é emitido por nenhum login; aceitar o texto dava a limpeza a qualquer token
+    // futuro que o carregasse. Fica fechada para todos até existir um papel real de suporte.
+    if (payload) {
       throw new ForbiddenException('Apenas o administrador pode executar a limpeza de dados.');
     }
     const operatorName = payload?.user?.name ?? payload?.user?.nome ?? payload?.nome ?? 'Administrador';

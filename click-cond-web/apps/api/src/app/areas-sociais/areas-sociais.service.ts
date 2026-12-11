@@ -205,7 +205,7 @@ export class AreasSociaisService {
       .toLowerCase();
     if (tipo === 'morador') return false;
     if (
-      ['sindico', 'funcionario', 'admin', 'superadmin', 'administrador', 'porteiro', 'operador'].includes(tipo)
+      ['sindico', 'funcionario', 'porteiro', 'operador'].includes(tipo)
     ) {
       return true;
     }
