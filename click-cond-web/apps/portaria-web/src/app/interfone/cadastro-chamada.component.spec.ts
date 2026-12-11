@@ -5,7 +5,7 @@ import { AuthService } from '../auth/auth.service';
 import { RealtimeService } from '../shared/realtime.service';
 import { ApartamentosApi } from '../apartamentos/apartamentos.service';
 import { EventoChamada, InterfoneApi, PessoaParaCadastro } from './interfone.api';
-import { InterfoneStore } from './interfone.store';
+import { InterfoneStore, PreCadastroChamada } from './interfone.store';
 import { CadastroChamadaComponent, mascaraCpf } from './cadastro-chamada.component';
 import { SipVoz } from './sip-voz';
 import { ToqueInterfone } from './toque';
@@ -845,3 +845,164 @@ describe('CadastroChamadaComponent — lista de cadastrados no nome', () => {
     expect(q('lista-pessoas')).toBeNull();
   });
 });
+
+/**
+ * Adendo 11/12: "Ligar para o facial" do painel Liberar. O formulário já está na tela (o shell o renderiza sempre);
+ * quando a ligação conecta, o cadastro abre sozinho com o que o porteiro digitou no painel, como se digitado aqui.
+ */
+describe('CadastroChamadaComponent — pré-preenchido pelo painel Liberar', () => {
+  let api: InterfoneApiStub;
+  let rt: RealtimeStub;
+  let sip: SipVozFalso;
+  let store: InterfoneStore;
+  let aptos: { list: jest.Mock };
+
+  const PRE: PreCadastroChamada = {
+    nome: 'Érica Lima', cpf: '52998224725', id_apartamento: 100, tipo: 'servico', rotulo_apartamento: 'Bloco A · Apto 106',
+  };
+
+  async function ligar(pre: PreCadastroChamada = PRE) {
+    aptos = { list: jest.fn(() => of(APTOS)) };
+    TestBed.configureTestingModule({
+      imports: [CadastroChamadaComponent],
+      providers: [
+        { provide: AuthService, useValue: { token: PORTEIRO, porteiroInfo: signal({ nome: 'João', turno: 'Manhã', id_condominio: 1 }) } },
+        { provide: InterfoneApi, useClass: InterfoneApiStub },
+        { provide: RealtimeService, useClass: RealtimeStub },
+        { provide: SipVoz, useClass: SipVozFalso },
+        { provide: ToqueInterfone, useClass: ToqueFalso },
+        { provide: ApartamentosApi, useValue: aptos },
+      ],
+    });
+    api = TestBed.inject(InterfoneApi) as unknown as InterfoneApiStub;
+    rt = TestBed.inject(RealtimeService) as unknown as RealtimeStub;
+    sip = TestBed.inject(SipVoz) as unknown as SipVozFalso;
+    store = TestBed.inject(InterfoneStore);
+    store.iniciar();
+    const fixture = TestBed.createComponent(CadastroChamadaComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const el = fixture.nativeElement as HTMLElement;
+    const q = <T extends HTMLElement>(teste: string) => el.querySelector(`[data-teste="${teste}"]`) as T | null;
+    const estavel = () => fixture.whenStable();
+    await store.ligarFacialComCadastro(12, 'Facial principal', pre);
+    await estavel();
+    expect(q('cadastro-chamada')).toBeNull(); // ainda conectando
+    sip.ultima!.atender();
+    await estavel();
+    return { fixture, el, q, estavel };
+  }
+
+  afterEach(() => {
+    store?.parar();
+    TestBed.resetTestingModule();
+  });
+
+  it('conectou: abre sozinho com nome, CPF, tipo e unidade como digitados (sem marca da IA) e consome o pré-cadastro', async () => {
+    const { el, q } = await ligar();
+    expect(q('cadastro-chamada')).not.toBeNull();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Érica Lima');
+    expect(q<HTMLInputElement>('campo-cpf')!.value).toBe('529.982.247-25');
+    expect(q('marca-nome')).toBeNull();
+    expect(q('marca-cpf')).toBeNull();
+    const prestador = Array.from(el.querySelectorAll('[role="radio"]')).find((b) => b.textContent?.trim() === 'Prestador')!;
+    expect(prestador.getAttribute('aria-checked')).toBe('true');
+    expect(q('unidade-escolhida')!.textContent).toContain('Bloco A · Apto 106');
+    expect(store.preCadastro()).toBeNull();
+  });
+
+  it('a sugestão da IA não sobrescreve o que veio do painel', async () => {
+    const { q, estavel } = await ligar();
+    rt.emitir('interfone:sugestao', { id: 82, nome: 'Érica Souza', cpf: '11144477735' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Érica Lima');
+    expect(q<HTMLInputElement>('campo-cpf')!.value).toBe('529.982.247-25');
+    expect(q('marca-nome')).toBeNull();
+    expect(q('marca-cpf')).toBeNull();
+  });
+
+  it('campo vazio no painel continua recebendo a sugestão da IA (com a marca)', async () => {
+    const { q, estavel } = await ligar({ ...PRE, cpf: null });
+    expect(q<HTMLInputElement>('campo-cpf')!.value).toBe('');
+    rt.emitir('interfone:sugestao', { id: 82, nome: 'Érica Souza', cpf: '11144477735' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Érica Lima');
+    expect(q<HTMLInputElement>('campo-cpf')!.value).toBe('111.444.777-35');
+    expect(q('marca-cpf')).not.toBeNull();
+  });
+
+  it('nome vazio no painel: a IA preenche o nome', async () => {
+    const { q, estavel } = await ligar({ ...PRE, nome: '  ' });
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('');
+    rt.emitir('interfone:sugestao', { id: 82, nome: 'Érica Souza' });
+    await estavel();
+    expect(q<HTMLInputElement>('campo-nome')!.value).toBe('Érica Souza');
+    expect(q('marca-nome')).not.toBeNull();
+  });
+
+  it('o CPF do painel consulta o cadastro como o digitado ("Cadastro encontrado")', async () => {
+    const { q, estavel } = await ligar();
+    api.pessoaPeloCpf.mockReturnValue(of({ encontrada: true as const, nome: 'Érica Lima', foto_url: null, bloqueado: false, nome_bate: true }));
+    await esperar(450);
+    await estavel();
+    expect(api.pessoaPeloCpf).toHaveBeenCalledWith(82, '52998224725', 'Érica Lima');
+    expect(q('cadastro-encontrado')!.textContent).toContain('Cadastro encontrado: Érica Lima');
+  });
+
+  it('sem o rótulo da unidade: procura a unidade pelo id e mostra o rótulo', async () => {
+    const { q, estavel } = await ligar({ ...PRE, rotulo_apartamento: undefined });
+    await estavel();
+    expect(aptos.list).toHaveBeenCalled();
+    expect(q('unidade-escolhida')!.textContent).toContain('Bloco A · Apto 106');
+  });
+
+  it('enviar leva o que veio do painel (id_apartamento e tipo servico)', async () => {
+    const { el, estavel } = await ligar();
+    const cadastrar = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cadastrar')!;
+    cadastrar.click();
+    await estavel();
+    expect(api.cadastrar).toHaveBeenCalledWith(82, expect.objectContaining({
+      nome: 'Érica Lima', cpf: '52998224725', tipo: 'servico', id_apartamento: 100, assistido: { nome: false, cpf: false },
+    }));
+  });
+
+  it('como digitado: no fim da chamada o formulário fica (prazo de 5 min)', async () => {
+    const { q, estavel } = await ligar();
+    sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });
+    await estavel();
+    expect(q('cadastro-chamada')).not.toBeNull();
+    expect(q('prazo')).not.toBeNull();
+  });
+
+  describe('Task 7b: rascunho para devolver ao painel global', () => {
+    it('rascunho() traz o que está no formulário (nome, CPF, tipo, unidade, caixa do rosto e foto tirada)', async () => {
+      const { fixture, q, estavel } = await ligar();
+      const comp = fixture.componentInstance;
+      q<HTMLInputElement>('consentimento')!.click();
+      await comp.tirarFoto();
+      await estavel();
+      expect(comp.rascunho()).toEqual({
+        nome: 'Érica Lima', cpf: '52998224725', id_apartamento: 100, tipo: 'servico', rotulo_apartamento: 'Bloco A · Apto 106',
+        consentimento: true, previa: 'https://s3/foto-nova.jpg',
+      });
+    });
+
+    it('sem cadastro aberto ou já concluído: rascunho() é null', async () => {
+      const { fixture, el, estavel } = await ligar();
+      const comp = fixture.componentInstance;
+      Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cadastrar')!.click();
+      await estavel();
+      expect(store.cadastro()?.concluido).toBe(true);
+      expect(comp.rascunho()).toBeNull();
+      store.fecharCadastro();
+      expect(comp.rascunho()).toBeNull();
+    });
+
+    it('pré-cadastro com caixa do rosto e foto: o formulário volta com as duas', async () => {
+      const { q } = await ligar({ ...PRE, consentimento: true, previa: 'https://s3/foto-nova.jpg' });
+      expect(q<HTMLInputElement>('consentimento')!.checked).toBe(true);
+      expect(q<HTMLImageElement>('previa-foto')!.src).toBe('https://s3/foto-nova.jpg');
+    });
+  });
+});
+

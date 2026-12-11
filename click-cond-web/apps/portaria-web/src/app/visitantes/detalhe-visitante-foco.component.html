@@ -1,0 +1,244 @@
+<!-- Sub-tela do detalhe: mesma linguagem do resumo (KPIs com faixa colorida, cartões com ícone, histórico). -->
+<div class="space-y-4">
+  <div class="flex items-center justify-between gap-3 flex-wrap pb-4 border-b border-[var(--line-100)]">
+    <div class="flex items-center gap-3 min-w-0">
+      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm shrink-0" aria-label="Voltar para o resumo" (click)="voltar.emit()">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+        Voltar
+      </button>
+      <div class="ps-pessoa-visita-ico" [style.--tom]="tomCabecalho()" aria-hidden="true">
+        <ng-container *ngTemplateOutlet="icone; context: { $implicit: foco().tipo }" />
+      </div>
+      <div class="min-w-0">
+        <p class="ps-cap truncate">{{ dados().visitante.nome }}</p>
+        <h3 class="text-xs font-bold uppercase tracking-wider" style="color: var(--ink)">{{ titulo() }}</h3>
+      </div>
+    </div>
+    @if (contagem(); as c) {
+      <span class="ps-tag">{{ c }}</span>
+    }
+  </div>
+
+  @switch (foco().tipo) {
+    @case ('entradas') { <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Entradas', itens: lista() }" /> }
+    @case ('saidas') { <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Saídas', itens: lista() }" /> }
+    @case ('recusas') { <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Recusas', itens: lista() }" /> }
+
+    @case ('permanencia') {
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="ps-pessoa-kpi" style="--tom: var(--signal-ok)">
+          <div class="ps-label mb-2">Média</div>
+          <div class="ps-pessoa-num !text-[28px] !leading-[32px]">{{ formatarDuracao(dados().stats.tempoMedioMs) }}</div>
+        </div>
+        <div class="ps-pessoa-kpi" style="--tom: var(--ink-subtle)">
+          <div class="ps-label mb-2">Com saída</div>
+          <div class="ps-pessoa-num">{{ paresFechados() }}</div>
+        </div>
+        <div class="ps-pessoa-kpi" style="--tom: var(--signal-warn)">
+          <div class="ps-label mb-2">Em aberto</div>
+          <div class="ps-pessoa-num">{{ pares().length - paresFechados() }}</div>
+        </div>
+      </div>
+      <section class="ps-pessoa-kpi !p-0">
+        <h4 class="ps-label px-4 pt-4 pb-3">Cada visita · entrada → saída ({{ pares().length }})</h4>
+        @if (pares().length === 0) {
+          <p class="ps-cap px-4 pb-4">Nenhum registro.</p>
+        } @else {
+          <ul>
+            @for (p of pares(); track $index) {
+              <li data-evento class="flex items-center gap-4 px-4 py-3 border-t border-[var(--line-100)]">
+                <div class="min-w-0 flex-1 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
+                  <div>
+                    <div class="ps-cap">Entrada</div>
+                    <div class="text-sm font-semibold tabular-nums" style="color: var(--ink)">{{ p.entrada.timestamp | date: 'dd/MM/yyyy HH:mm' }}</div>
+                  </div>
+                  <svg class="w-4 h-4" style="color: var(--ink-muted)" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7l5 5-5 5M6 12h12"/></svg>
+                  <div>
+                    <div class="ps-cap">Saída</div>
+                    <div class="text-sm font-semibold tabular-nums" [style.color]="p.saida ? 'var(--ink)' : 'var(--ink-muted)'">
+                      {{ p.saida ? (p.saida.timestamp | date: 'dd/MM/yyyy HH:mm') : '—' }}
+                    </div>
+                  </div>
+                </div>
+                @if (p.saida) {
+                  <span class="ps-tag shrink-0">{{ formatarDuracao(p.duracaoMs) }}</span>
+                } @else {
+                  <span class="ps-tag shrink-0"><span class="ps-dot ps-dot-warn"></span>Em aberto</span>
+                }
+              </li>
+            }
+          </ul>
+        }
+      </section>
+    }
+
+    @case ('metodo') {
+      <div class="grid grid-cols-2 gap-3">
+        <div class="ps-pessoa-kpi" style="--tom: var(--signal-ok)">
+          <div class="ps-label mb-2">Facial</div>
+          <div class="ps-pessoa-num">{{ metodos().facial.length }}</div>
+        </div>
+        <div class="ps-pessoa-kpi" style="--tom: var(--signal-warn)">
+          <div class="ps-label mb-2">PIN</div>
+          <div class="ps-pessoa-num">{{ metodos().pin.length }}</div>
+        </div>
+      </div>
+      <div class="grid gap-3 md:grid-cols-2">
+        <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Entradas e saídas pelo facial', itens: metodos().facial }" />
+        <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Entradas e saídas pelo PIN', itens: metodos().pin }" />
+      </div>
+    }
+
+    @case ('autorizacao') {
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <ng-container *ngTemplateOutlet="cartao; context: { rotulo: 'Autorizado por', valor: dados().visitante.criadoPor || 'Portaria / Condomínio', icone: 'pessoa' }" />
+        <ng-container *ngTemplateOutlet="cartao; context: { rotulo: 'Unidade', valor: dados().visitante.blocoAptoAtual || '—', icone: 'predio' }" />
+        <ng-container *ngTemplateOutlet="cartao; context: { rotulo: 'Dias permitidos', valor: diasPermitidos() ?? 'Todos os dias', icone: 'calendario' }" />
+        <div class="ps-pessoa-kpi flex items-center gap-3">
+          <div class="ps-ico !w-9 !h-9 shrink-0" aria-hidden="true"><ng-container *ngTemplateOutlet="icone; context: { $implicit: 'cadeado' }" /></div>
+          <div class="min-w-0">
+            <div class="ps-label mb-1">PIN</div>
+            <span class="ps-tag">
+              <span class="ps-dot" [class.ps-dot-ok]="dados().visitante.temPinAtivo" [class.ps-dot-ink]="!dados().visitante.temPinAtivo"></span>
+              {{ dados().visitante.temPinAtivo ? 'PIN ativo' : 'Sem PIN ativo' }}
+            </span>
+          </div>
+        </div>
+      </div>
+      <ng-container *ngTemplateOutlet="blocoJanela" />
+    }
+
+    @case ('janela') {
+      <ng-container *ngTemplateOutlet="blocoJanela" />
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <ng-container *ngTemplateOutlet="cartao; context: { rotulo: 'Dias permitidos', valor: diasPermitidos() ?? 'Todos os dias', icone: 'calendario' }" />
+        <ng-container *ngTemplateOutlet="cartao; context: { rotulo: 'Entrada registrada', valor: dados().visitante.data_entrada ? (dados().visitante.data_entrada | date: 'dd/MM/yyyy HH:mm') : 'Ainda não entrou', icone: 'entrada' }" />
+        <ng-container *ngTemplateOutlet="cartao; context: { rotulo: 'Saída registrada', valor: dados().visitante.data_saida ? (dados().visitante.data_saida | date: 'dd/MM/yyyy HH:mm') : 'Ainda não saiu', icone: 'saida' }" />
+        @if (dados().visitante.vaga; as v) {
+          <ng-container *ngTemplateOutlet="cartao; context: { rotulo: 'Vaga vinculada', valor: (v.placa || 'Sem placa') + (v.morador ? ' · ' + v.morador : ''), icone: 'carro' }" />
+        }
+      </div>
+    }
+
+    @default {
+      <!-- Apartamento visitado / Unidade de destino -->
+      <div class="ps-pessoa-visita flex items-center gap-4" style="--tom: var(--signal-ok)">
+        <div class="ps-pessoa-visita-ico" aria-hidden="true"><ng-container *ngTemplateOutlet="icone; context: { $implicit: 'predio' }" /></div>
+        <div class="min-w-0 flex-1">
+          <div class="ps-label">{{ foco().tipo === 'unidade' ? 'Unidade de destino' : 'Unidade visitada' }}</div>
+          <div class="text-lg font-bold truncate" style="color: var(--ink)">{{ apto()?.blocoApto || dados().visitante.blocoAptoAtual || '—' }}</div>
+          <div class="ps-cap truncate">
+            {{ foco().tipo === 'unidade' ? 'Autorizado por' : 'Morador' }}:
+            <span class="font-semibold" style="color: var(--ink)">{{ (foco().tipo === 'unidade' ? dados().visitante.criadoPor : apto()?.autorizadoPor) || '—' }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="ps-pessoa-kpi" style="--tom: var(--ink-subtle)">
+          <div class="ps-label mb-2">Primeira vez</div>
+          <div class="text-sm font-bold tabular-nums" style="color: var(--ink)">{{ primeiraNaUnidade() ? (primeiraNaUnidade() | date: 'dd/MM/yyyy HH:mm') : '—' }}</div>
+        </div>
+        <div class="ps-pessoa-kpi" style="--tom: var(--ink-subtle)">
+          <div class="ps-label mb-2">Última vez</div>
+          <div class="text-sm font-bold tabular-nums" style="color: var(--ink)">{{ ultimaNaUnidade() ? (ultimaNaUnidade() | date: 'dd/MM/yyyy HH:mm') : '—' }}</div>
+        </div>
+        <div class="ps-pessoa-kpi" style="--tom: var(--signal-ok)">
+          <div class="ps-label mb-2">{{ apto() ? 'Registros de visita' : 'Eventos aqui' }}</div>
+          <div class="ps-pessoa-num">{{ apto()?.visitas ?? lista().length }}</div>
+        </div>
+      </div>
+      <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Entradas, saídas e recusas nesta unidade', itens: lista() }" />
+    }
+  }
+</div>
+
+<!-- Painel de eventos, no estilo do histórico do resumo. -->
+<ng-template #painelEventos let-titulo="titulo" let-itens="itens">
+  <section class="ps-pessoa-kpi !p-0">
+    <h4 class="ps-label px-4 pt-4 pb-3">{{ titulo }} ({{ itens.length }})</h4>
+    @if (itens.length === 0) {
+      <p class="ps-cap px-4 pb-4">{{ vazio() }}</p>
+    } @else {
+      <ul class="max-h-[420px] overflow-y-auto">
+        @for (e of itens; track $index) {
+          <li data-evento class="flex items-start gap-3 px-4 py-3 border-t border-[var(--line-100)]" [style.--tom]="tomEvento(e)">
+            <span class="w-8 h-8 rounded-full shrink-0 grid place-items-center"
+              style="color: var(--tom); background: color-mix(in srgb, var(--tom) 14%, transparent); border: 1px solid color-mix(in srgb, var(--tom) 35%, transparent)"
+              aria-hidden="true">
+              <ng-container *ngTemplateOutlet="icone; context: { $implicit: e.evento === 'negado' ? 'negado' : e.evento === 'saida' ? 'saida' : 'entrada' }" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-sm font-semibold" style="color: var(--ink)">{{ rotuloEvento(e) }}</span>
+                <span class="ps-cap tabular-nums">{{ e.timestamp | date: 'dd/MM/yyyy HH:mm' }}</span>
+              </div>
+              <div class="flex items-center gap-x-2 gap-y-1 flex-wrap mt-1.5 text-xs" style="color: var(--ink-muted)">
+                <span class="ps-tag">{{ e.metodoLabel }}</span>
+                @if (e.terminalNome) { <span>{{ e.terminalNome }}</span> }
+                @if (e.blocoApto) { <span>· {{ e.blocoApto }}</span> }
+                @if (e.confianca != null) { <span>· {{ e.confianca }}% de confiança</span> }
+              </div>
+              @if (e.observacao) {
+                <p class="text-xs mt-1" style="color: var(--signal-danger)">{{ e.observacao }}</p>
+              }
+            </div>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+</ng-template>
+
+<!-- Cartão rótulo/valor com ícone (mesmo desenho de "Unidade de destino" no resumo). -->
+<ng-template #cartao let-rotulo="rotulo" let-valor="valor" let-ico="icone">
+  <div class="ps-pessoa-kpi flex items-center gap-3">
+    <div class="ps-ico !w-9 !h-9 shrink-0" aria-hidden="true"><ng-container *ngTemplateOutlet="icone; context: { $implicit: ico }" /></div>
+    <div class="min-w-0">
+      <div class="ps-label mb-0.5">{{ rotulo }}</div>
+      <div class="text-sm font-bold truncate" style="color: var(--ink)">{{ valor }}</div>
+    </div>
+  </div>
+</ng-template>
+
+<!-- Início e término da janela (mesmo desenho do resumo). -->
+<ng-template #blocoJanela>
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+    <div class="ps-pessoa-kpi flex items-start gap-3" style="--tom: var(--signal-ok)">
+      <span class="w-2 h-2 rounded-full mt-1.5 shrink-0" style="background: var(--signal-ok)"></span>
+      <div>
+        <div class="ps-label">Liberado a partir de</div>
+        <div class="text-sm font-bold tabular-nums mt-0.5" style="color: var(--ink)">{{ dados().visitante.data_hora_inicio ? (dados().visitante.data_hora_inicio | date: 'dd/MM/yyyy HH:mm') : 'Sem início definido' }}</div>
+      </div>
+    </div>
+    <div class="ps-pessoa-kpi flex items-start gap-3" style="--tom: var(--signal-warn)">
+      <span class="w-2 h-2 rounded-full mt-1.5 shrink-0" style="background: var(--signal-warn)"></span>
+      <div>
+        <div class="ps-label">Válido até</div>
+        <div class="text-sm font-bold tabular-nums mt-0.5" style="color: var(--ink)">{{ dados().visitante.data_hora_termino ? (dados().visitante.data_hora_termino | date: 'dd/MM/yyyy HH:mm') : 'Sem horário limite' }}</div>
+      </div>
+    </div>
+  </div>
+</ng-template>
+
+<!-- Ícones (traço 2, 16px). -->
+<ng-template #icone let-nome>
+  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    @switch (nome) {
+      @case ('entrada') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 16l-4-4m0 0l4-4m-4 4h14"/> }
+      @case ('entradas') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 16l-4-4m0 0l4-4m-4 4h14"/> }
+      @case ('saida') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7"/> }
+      @case ('saidas') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7"/> }
+      @case ('negado') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/> }
+      @case ('recusas') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/> }
+      @case ('permanencia') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/> }
+      @case ('janela') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/> }
+      @case ('metodo') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/> }
+      @case ('pessoa') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/> }
+      @case ('autorizacao') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/> }
+      @case ('calendario') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/> }
+      @case ('cadeado') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/> }
+      @case ('carro') { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 11l1.5-4.5A2 2 0 018.4 5h7.2a2 2 0 011.9 1.5L19 11m-14 0h14m-14 0v5a1 1 0 001 1h1a1 1 0 001-1v-1h8v1a1 1 0 001 1h1a1 1 0 001-1v-5"/> }
+      @default { <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/> }
+    }
+  </svg>
+</ng-template>

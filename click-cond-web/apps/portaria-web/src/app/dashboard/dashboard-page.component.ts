@@ -1,9 +1,16 @@
-import { MaskDocPipe } from '../shared/mask-doc.pipe';
+import { FacialCaptureComponent } from '../shared/facial-capture.component';
+import { MaskDocPipe, documentoParaEnvio } from '../shared/mask-doc.pipe';
+import { ConfirmService } from '../shared/confirm.service';
+import { ToastService } from '../shared/toast.service';
+import { compressImage } from '../shared/image-compress.util';
+import { normalizarBusca } from '../shared/busca-unidade';
+import { erroDocumento } from '../shared/documento.util';
 import { formatarSaoPauloLocal, diaSaoPaulo, horaSaoPaulo, somarDiasSaoPaulo, dataHoraSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
-import { Component, OnInit, OnDestroy, inject, signal, computed, viewChild } from '@angular/core';
+import { Component, ElementRef, OnInit, OnDestroy, effect, inject, signal, computed, untracked, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { FormsModule } from '@angular/forms';
 import { DashboardApi, DashboardSummary, DispositivosDashboard } from './dashboard.service';
 import { AuthService } from '../auth/auth.service';
@@ -21,11 +28,17 @@ import { MovimentoExpandidoComponent } from './movimento-expandido.component';
 import { NaPortariaExpandidaComponent } from './na-portaria-expandida.component';
 import { DispositivosExpandidoComponent } from './dispositivos-expandido.component';
 import { seloDoResumo, tomDoResumo } from './dispositivos.util';
+import { HttpErrorResponse } from '@angular/common/http';
+import { InterfoneStore, PreCadastroChamada } from '../interfone/interfone.store';
+import { FacialParaLigar, InterfoneApi } from '../interfone/interfone.api';
+import { soDigitos } from '../shared/documento.util';
+import { rotuloUnidade } from '../shared/bloco-label.util';
+import { CadastroChamadaComponent } from '../interfone/cadastro-chamada.component';
 
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent, CadastroChamadaComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed($event)'
@@ -38,6 +51,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   private aptosService = inject(ApartamentosApi);
   private relogio = inject(ServerClockService);
   readonly network = inject(NetworkStatusService);
+  private confirm = inject(ConfirmService);
+  private toast = inject(ToastService);
+  readonly interfone = inject(InterfoneStore);
+  private interfoneApi = inject(InterfoneApi);
 
   readonly data = signal<DashboardSummary | null>(null);
   /** Bloco do Módulo Guarita (só desenha algo se o condomínio tiver um). */
@@ -70,6 +87,59 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly aptoAmbiguo = signal(false);
   private visitaCriadaParaRetry: { chave: string; id: number } | null = null;
   readonly carregandoPessoas = signal(false);
+
+  // Cadastro de visitante/prestador NOVO direto da gaveta "Liberar acesso".
+  readonly abaLiberar = signal<'cadastrado' | 'novo'>('cadastrado');
+  readonly novoNome = signal('');
+  readonly novoDoc = signal('');
+  readonly novoPrestador = signal(false);
+  readonly novoFoto = signal<string | null>(null);
+  readonly novoConsentimento = signal(false);
+  readonly novoConsentimentoTocado = signal(false);
+  readonly novoIdApto = signal<number | null>(null);
+  readonly novoInicio = signal('');
+  readonly novoTermino = signal('');
+  readonly salvandoNovo = signal(false);
+  readonly cameraNovoAberta = signal(false);
+  readonly modoNovo = signal<'liberar' | 'pedir'>('liberar');
+  /** Nome (normalizado) que o operador disse ser outra pessoa: não pergunta duplicado de novo. */
+  private duplicadoIgnoradoNovo: string | null = null;
+  private fecharNovoTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** "Ligar para o facial" na aba Novo (adendo 11/12): faciais que o console pode chamar. */
+  readonly faciaisLigar = signal<FacialParaLigar[]>([]);
+  readonly carregandoFaciais = signal(false);
+  readonly erroFaciais = signal<string | null>(null);
+  /** Número do último pedido da lista de faciais: resposta mais velha é ignorada. */
+  private pedidoFaciais = 0;
+  /**
+   * Sessão da gaveta Liberar (muda ao abrir e ao fechar): resposta que chega depois de fechar/reabrir é de outra
+   * sessão e é ignorada (não mostra sucesso nem fecha a gaveta nova).
+   */
+  private sessaoLiberar = 0;
+
+  /**
+   * Task 7b (dono, 11/12): a ligação com o facial fica DENTRO da gaveta ("modo ligação"): vídeo do portão, Abrir
+   * portão / Mudo / Encerrar e o cadastro da chamada. Fechar a gaveta devolve a ligação ao painel global (não encerra).
+   */
+  readonly facialEmLigacao = signal('');
+  private readonly cadastroLigacao = viewChild(CadastroChamadaComponent);
+  private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
+  private fecharLigacaoTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    // O <video> da gaveta mostra o mesmo stream do <video> do painel global (o áudio continua lá).
+    effect(() => {
+      const el = this.videoLigacao()?.nativeElement ?? null;
+      untracked(() => this.interfone.espelharVideo(el));
+    });
+    // Cadastro concluído na ligação: a gaveta fecha sozinha.
+    effect(() => {
+      this.modoLigacao();
+      this.interfone.cadastro();
+      untracked(() => this.verificarCadastroConcluidoNaLigacao());
+    });
+  }
 
   /** "YYYY-MM-DDTHH:mm" em hora local (formato do input datetime-local). */
   private localDateTime(horas = 0): string {
@@ -240,6 +310,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   abrirModalLiberar() {
+    this.sessaoLiberar++;
     this.showLiberarModal.set(true);
     this.buscaPessoa.set('');
     this.pessoasEncontradas.set([]);
@@ -252,6 +323,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.liberarTermino.set(this.localDateTime(4)); // +4h
     this.erroLiberar.set(null);
     this.sucessoLiberar.set(null);
+    this.zerarNovo();
 
     // Carrega a lista de apartamentos se estiver vazia
     if (this.apartamentos().length === 0) {
@@ -260,6 +332,11 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   fecharModalLiberar() {
+    // Task 7b: com a ligação dentro da gaveta, fechar devolve a ligação ao painel global (nunca encerra).
+    if (this.interfone.chamadaNoPainelLiberar()) this.devolverLigacao();
+    if (this.fecharLigacaoTimer) clearTimeout(this.fecharLigacaoTimer);
+    this.fecharLigacaoTimer = null;
+    this.sessaoLiberar++;
     this.showLiberarModal.set(false);
     this.buscaPessoa.set('');
     this.pessoasEncontradas.set([]);
@@ -267,6 +344,285 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.idApartamentoSelecionado.set(null);
     this.erroLiberar.set(null);
     this.sucessoLiberar.set(null);
+    this.zerarNovo();
+  }
+
+  private zerarNovo() {
+    if (this.fecharNovoTimer) clearTimeout(this.fecharNovoTimer);
+    this.fecharNovoTimer = null;
+    this.abaLiberar.set('cadastrado');
+    this.novoNome.set('');
+    this.novoDoc.set('');
+    this.novoPrestador.set(false);
+    this.novoFoto.set(null);
+    this.novoConsentimento.set(false);
+    this.novoConsentimentoTocado.set(false);
+    this.novoIdApto.set(null);
+    this.novoInicio.set('');
+    this.novoTermino.set('');
+    this.salvandoNovo.set(false);
+    this.cameraNovoAberta.set(false);
+    this.duplicadoIgnoradoNovo = null;
+  }
+
+  /**
+   * Fix wave B2: trocar de aba não apaga o Novo (só abrir/fechar a gaveta zera) nem destrava um salvamento no ar. A
+   * busca pré-preenche só com nome e documento vazios; a janela, só na primeira entrada (o "até" vazio é de propósito).
+   */
+  irParaNovo() {
+    if (this.abaLiberar() === 'novo') return;
+    const busca = this.buscaPessoa().trim();
+    this.abaLiberar.set('novo');
+    this.erroLiberar.set(null);
+    this.sucessoLiberar.set(null);
+    if (!this.novoInicio()) {
+      this.novoInicio.set(this.localDateTime(0));
+      this.novoTermino.set(this.localDateTime(4));
+    }
+    if (!this.novoNome().trim() && !this.novoDoc().trim()) {
+      const pareceDoc = /^[\d.\-/ ]+$/.test(busca) && busca.replace(/\D/g, '').length >= 5;
+      if (pareceDoc) this.novoDoc.set(busca);
+      else this.novoNome.set(busca);
+    }
+    this.carregarFaciaisLigar();
+  }
+
+  /**
+   * Faciais para "Ligar para o facial" (mesma fonte da tela Interfone). Só com o interfone ativo neste console; 403/404
+   * é o módulo desligado (o bloco some, sem mensagem).
+   */
+  carregarFaciaisLigar(): void {
+    const pedido = ++this.pedidoFaciais;
+    this.erroFaciais.set(null);
+    if (!this.interfone.ativo()) {
+      this.carregandoFaciais.set(false);
+      this.faciaisLigar.set([]);
+      return;
+    }
+    this.carregandoFaciais.set(true);
+    this.interfoneApi.faciaisParaLigar().subscribe({
+      next: (lista) => {
+        if (pedido !== this.pedidoFaciais) return;
+        this.carregandoFaciais.set(false);
+        this.faciaisLigar.set(Array.isArray(lista) ? lista : []);
+      },
+      error: (e: HttpErrorResponse) => {
+        if (pedido !== this.pedidoFaciais) return;
+        this.carregandoFaciais.set(false);
+        this.faciaisLigar.set([]);
+        if (e?.status !== 403 && e?.status !== 404) this.erroFaciais.set('Não foi possível carregar os faciais.');
+      },
+    });
+  }
+
+  /** Mesma regra da tela Interfone: com chamada, discagem ou atendimento em andamento, não liga. */
+  interfoneOcupado(): boolean {
+    return !!this.interfone.emChamada() || this.interfone.discando() || this.interfone.atendendo() !== null;
+  }
+
+  /**
+   * Liga para o facial: a gaveta fecha, o painel da chamada assume e, quando conecta, o cadastro da chamada abre já
+   * com o que foi digitado aqui (como digitado pelo porteiro: a IA só sugere o que ficou vazio).
+   */
+  ligarFacialDoPainel(f: FacialParaLigar): void {
+    if (!f.registrado || this.interfoneOcupado()) return;
+    const doc = this.novoDoc();
+    const digitos = soDigitos(doc);
+    const idApto = this.novoIdApto();
+    const apto = idApto === null ? undefined : this.apartamentos().find((a) => a.id === idApto);
+    const pre: PreCadastroChamada = {
+      nome: this.novoNome().trim(),
+      // O cadastro da chamada só tem CPF: documento com outro tamanho (RG) não vai.
+      cpf: digitos.length === 11 && !doc.includes('*') ? digitos : null,
+      id_apartamento: idApto,
+      tipo: this.novoPrestador() ? 'servico' : 'visita',
+      rotulo_apartamento: apto ? rotuloUnidade(apto.bloco, apto.apto) : null,
+    };
+    // Task 7b: a gaveta fica aberta e entra no modo ligação; o formulário dela continua para quando a ligação acabar.
+    this.facialEmLigacao.set(f.nome);
+    void this.interfone.ligarFacialComCadastro(f.id, f.nome, pre);
+  }
+
+  /** A gaveta está hospedando a ligação com o facial (Task 7b). */
+  modoLigacao(): boolean {
+    return this.showLiberarModal() && this.interfone.chamadaNoPainelLiberar();
+  }
+
+  /** Cabeçalho do modo ligação: ligando, chamando, em conversa (com o tempo) ou encerrada. */
+  estadoLigacao(): string {
+    this.agora(); // o relógio da tela (1 s) atualiza o tempo
+    const i = this.interfone;
+    if (i.discando()) return 'Ligando…';
+    // Fix wave A1: só a ligação hospedada (e o cadastro dela) conta; o cadastro de outra chamada não.
+    if (!i.chamadaHospedada()) return i.cadastroHospedado() ? 'Ligação encerrada' : '';
+    if (i.estado() !== 'em_chamada') return 'Chamando o facial…';
+    const inicio = i.inicioConversa();
+    const d = inicio ? Math.max(0, Math.floor((Date.now() - inicio) / 1000)) : 0;
+    return `Em conversa · ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}`;
+  }
+
+  /** Devolve a ligação ao painel global com o que já foi digitado no cadastro da gaveta. */
+  private devolverLigacao(): void {
+    this.interfone.devolverAoPainelGlobal(this.cadastroLigacao()?.rascunho() ?? null);
+  }
+
+  /**
+   * Cadastro concluído na ligação: o resultado aparece e a gaveta fecha sozinha 2 s depois — também se o porteiro
+   * clicou "Fechar" no resultado antes (Fix wave A2: a gaveta não fica no Novo com o visitante que acabou de cadastrar).
+   */
+  verificarCadastroConcluidoNaLigacao(): void {
+    if (this.fecharLigacaoTimer || !this.modoLigacao() || !this.interfone.cadastroHospedado()?.concluido) return;
+    this.fecharLigacaoTimer = setTimeout(() => {
+      this.fecharLigacaoTimer = null;
+      if (this.showLiberarModal()) this.fecharModalLiberar();
+    }, 2000);
+  }
+
+  irParaCadastrado() {
+    this.abaLiberar.set('cadastrado');
+    this.erroLiberar.set(null);
+  }
+
+  aoCapturarFotoNovo(foto: string) {
+    this.cameraNovoAberta.set(false);
+    this.novoFoto.set(foto);
+  }
+
+  async aoEscolherArquivoNovo(ev: Event): Promise<void> {
+    const input = ev.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
+    if (!file) return;
+    try {
+      await this.lerArquivoNovo(file);
+    } finally {
+      // Permite escolher o mesmo arquivo de novo depois de "Remover".
+      input.value = '';
+    }
+  }
+
+  private async lerArquivoNovo(file: File): Promise<void> {
+    try {
+      this.novoFoto.set(await compressImage(file));
+    } catch {
+      await new Promise<void>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          this.novoFoto.set(String(reader.result));
+          resolve();
+        };
+        reader.onerror = () => resolve();
+        reader.readAsDataURL(file);
+      });
+    }
+  }
+
+  async cadastrarNovo(modo: 'liberar' | 'pedir'): Promise<void> {
+    if (this.salvandoNovo()) return;
+    const nome = this.novoNome().trim();
+    const idApto = this.novoIdApto();
+    const inicio = this.novoInicio();
+    const termino = this.novoTermino();
+    this.erroLiberar.set(null);
+    if (!nome) return this.erroLiberar.set('Informe o nome completo.');
+    if (!idApto) return this.erroLiberar.set('Selecione o apartamento de destino.');
+    const erroDoc = erroDocumento(this.novoDoc());
+    if (erroDoc) return this.erroLiberar.set(erroDoc);
+    if (inicio && termino && termino <= inicio) {
+      return this.erroLiberar.set('"Liberado até" precisa ser depois de "Liberado a partir de".');
+    }
+
+    this.salvandoNovo.set(true);
+    try {
+      // Pessoa nova com o nome de alguém já cadastrado: oferece o cadastro existente.
+      const chave = normalizarBusca(nome);
+      if (this.duplicadoIgnoradoNovo !== chave) {
+        let achadas: Pessoa[] = [];
+        try {
+          achadas = (await firstValueFrom(this.visitantesService.listarPessoas(nome))) ?? [];
+        } catch {
+          achadas = []; // a checagem de duplicado não bloqueia o cadastro
+        }
+        if (!this.showLiberarModal()) return; // gaveta fechada durante a busca
+        const existente = achadas.find((p) => normalizarBusca(p.nome) === chave);
+        if (existente) {
+          const usar = await this.confirm.ask({
+            title: 'Possível duplicado',
+            message: `Já existe ${existente.nome} cadastrado. Usar o cadastro existente?`,
+            confirmLabel: 'Usar o cadastro existente',
+            cancelLabel: 'Não, é outra pessoa',
+            variant: 'primary',
+          });
+          if (!this.showLiberarModal()) return; // gaveta fechada durante a pergunta
+          if (usar) {
+            this.abaLiberar.set('cadastrado');
+            this.selecionarPessoa(existente);
+            // O apartamento veio do formulário: não há o que escolher (Fix wave C3).
+            this.idApartamentoSelecionado.set(idApto);
+            this.aptoAmbiguo.set(false);
+            this.liberarInicio.set(inicio);
+            this.liberarTermino.set(termino);
+            this.salvandoNovo.set(false);
+            return;
+          }
+          this.duplicadoIgnoradoNovo = chave;
+        }
+      }
+
+      if (modo === 'liberar' && !termino) {
+        const ok = await this.confirm.ask({
+          title: 'Acesso sem prazo',
+          message: 'O campo "Liberado até" está em branco: o acesso ficará permanente (sem prazo) até alguém revogar. Deseja continuar?',
+          confirmLabel: 'Liberar sem prazo',
+        });
+        if (!this.showLiberarModal()) return;
+        if (!ok) {
+          this.salvandoNovo.set(false);
+          return;
+        }
+      }
+    } catch {
+      this.salvandoNovo.set(false);
+      return;
+    }
+
+    const prestador = this.novoPrestador();
+    const foto = this.novoFoto();
+    const sessao = this.sessaoLiberar;
+    this.visitantesService
+      .create({
+        nome,
+        doc_identificacao: documentoParaEnvio(this.novoDoc()),
+        id_apartamento: idApto,
+        is_visitante: prestador ? 0 : 1,
+        is_prestador: prestador ? 1 : 0,
+        foto_pessoa: foto ?? undefined,
+        data_hora_inicio: inicio,
+        data_hora_termino: termino || undefined,
+        ...(modo === 'pedir' && { pedir_autorizacao: true }),
+        ...(foto && this.novoConsentimentoTocado() && { consentimento_biometria: this.novoConsentimento() }),
+      })
+      .subscribe({
+        next: (r: any) => {
+          if (sessao !== this.sessaoLiberar) return; // gaveta fechada/reaberta: outra sessão
+          this.salvandoNovo.set(false);
+          if (r?.aviso_bloqueio) this.toast.warning(r.aviso_bloqueio);
+          if (r?.reaproveitado) {
+            this.toast.warning('Já havia um agendamento sem entrada com este nome e unidade: ele foi religado com a nova janela (nenhum cadastro novo foi criado).');
+          }
+          this.sucessoLiberar.set(
+            modo === 'pedir'
+              ? `${nome} cadastrado. Pedido de autorização enviado ao morador.`
+              : `${nome} cadastrado e liberado.`,
+          );
+          this.load(true);
+          this.fecharNovoTimer = setTimeout(() => this.fecharModalLiberar(), 2000);
+        },
+        error: (e) => {
+          if (sessao !== this.sessaoLiberar) return;
+          this.salvandoNovo.set(false);
+          this.erroLiberar.set(this.network.getFriendlyErrorMessage(e, 'Falha ao cadastrar o visitante'));
+        },
+      });
   }
 
   onPesquisarPessoa() {
@@ -316,6 +672,9 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
     this.liberandoVisitante.set(true);
     this.erroLiberar.set(null);
+    // Fix wave C1: resposta que chega depois de fechar/reabrir a gaveta é de outra sessão.
+    const sessao = this.sessaoLiberar;
+    const outraSessao = () => sessao !== this.sessaoLiberar;
 
     // `id` da lista de pessoas é o da VISITA principal; a rota quer o da
     // pessoa. Mesmo critério de chavePessoa() na tela de Visitantes.
@@ -324,14 +683,16 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       this.visitantesService.liberar(idVisita).subscribe({
         next: () => {
           this.liberandoVisitante.set(false);
+          if (outraSessao()) return;
           this.sucessoLiberar.set(`Acesso de ${p.nome} liberado com sucesso!`);
           this.load(true);
           setTimeout(() => {
-            this.fecharModalLiberar();
+            if (!outraSessao()) this.fecharModalLiberar();
           }, 2000);
         },
         error: (e) => {
           this.liberandoVisitante.set(false);
+          if (outraSessao()) return;
           this.erroLiberar.set(this.network.getFriendlyErrorMessage(e, 'A visita foi cadastrada, mas falhou ao liberar o acesso'));
         },
       });
@@ -355,6 +716,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       },
       error: (e) => {
         this.liberandoVisitante.set(false);
+        if (outraSessao()) return;
         this.erroLiberar.set(this.network.getFriendlyErrorMessage(e, 'Falha ao criar visita'));
       },
     });
@@ -468,6 +830,11 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   onEscapePressed(ev?: Event) {
     // Esc já tratado (a confirmação por cima marca com preventDefault): não fecha o modal junto.
     if (ev?.defaultPrevented) return;
+    // Câmera do cadastro novo aberta: o Esc fecha só ela, sem perder o formulário.
+    if (this.cameraNovoAberta()) {
+      this.cameraNovoAberta.set(false);
+      return;
+    }
     // A ficha aberta de dentro de um painel expandido fecha primeiro; o painel, no próximo Esc.
     if (this.eventoSelecionado() && (this.movimentoAberto() || this.portariaAberta())) {
       this.fecharDetalhes();
@@ -765,6 +1132,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    // Task 7b: saiu do dashboard com a ligação na gaveta: ela volta ao painel global.
+    if (this.interfone.chamadaNoPainelLiberar()) this.devolverLigacao();
+    this.interfone.espelharVideo(null);
+    if (this.fecharLigacaoTimer) clearTimeout(this.fecharLigacaoTimer);
     if (this.portariaInterval) clearInterval(this.portariaInterval);
     if (this.dispositivosInterval) clearInterval(this.dispositivosInterval);
     clearInterval(this.clockInterval);

@@ -27,6 +27,9 @@ function aoApertarEsc(ev: KeyboardEvent) {
   }
   if (!alvo) return;
   alvo.fechar();
+  // Esc tratado: o (window:keydown.escape) das telas (que roda depois, no window) não fecha outra camada junto —
+  // a câmera aberta sobre o painel Liberar fechava a gaveta e apagava o formulário (revisão final, B1).
+  ev.preventDefault();
   // Sem zone.js o listener solto no document não agenda a renderização sozinho
   // (e várias telas guardam o "aberto" em campo comum, não em signal).
   alvo.cdr?.markForCheck();
