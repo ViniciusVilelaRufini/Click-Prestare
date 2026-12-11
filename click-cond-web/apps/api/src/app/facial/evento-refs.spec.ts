@@ -258,9 +258,9 @@ describe('FacialService — evento grava origem e pessoa tipadas', () => {
     it('QR estático do morador: origem qrcode', async () => {
       const { svc, prisma } = build({
         device: QR,
-        moradores: [{ id: 12, id_condominio: 1, nome: 'Ana', tipo: 'morador', qrcode_acesso: 'QR-ANA' }],
+        moradores: [{ id: 12, id_condominio: 1, nome: 'Ana', tipo: 'morador', qrcode_acesso: 'QR-ANA-FORTE-0001' }],
       });
-      await svc.processWebhook('tok', ler({ qrcode: 'QR-ANA' }));
+      await svc.processWebhook('tok', ler({ qrcode: 'QR-ANA-FORTE-0001' }));
       expect(gravado(prisma)).toEqual(expect.objectContaining({ origem: 'qrcode', id_morador: 12, id_pessoa: 12 }));
     });
 

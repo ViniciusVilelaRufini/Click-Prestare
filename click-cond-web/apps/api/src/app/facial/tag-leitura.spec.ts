@@ -13,6 +13,8 @@ let FacialService: any;
 describe('FacialService — leitura de tag', () => {
   beforeAll(() => {
     jest.useFakeTimers();
+    // Segurança 11/12 (P2): o horário do evento só vale a até 10 min da hora do servidor.
+    jest.setSystemTime(new Date('2026-07-20T10:00:00.000Z'));
     process.env.FACIAL_INTEGRATION_ENABLED = 'true';
     process.env.PESSOAS_MIGRATION_ENABLED = 'false';
     jest.isolateModules(() => {

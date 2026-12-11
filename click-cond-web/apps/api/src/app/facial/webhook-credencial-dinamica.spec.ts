@@ -38,7 +38,7 @@ describe('FacialService — webhook com código dinâmico', () => {
     delete process.env.PESSOAS_MIGRATION_ENABLED;
   });
 
-  const ANA = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, tag_rfid: null, qrcode_acesso: 'QR-ANA' };
+  const ANA = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, tag_rfid: null, qrcode_acesso: 'QR-ANA-FORTE-0001' };
   const PORTAO = { id: 20, id_condominio: 1, tipo: 'botoeira', ativo: 1, nome: 'Portão' };
   const LEITOR = {
     id: 42,
@@ -328,15 +328,72 @@ describe('FacialService — webhook com código dinâmico', () => {
     expect(client.triggerRelay).toHaveBeenCalledTimes(1);
   });
 
-  it('Moradores.qrcode_acesso estático continua abrindo com a opção ligada', async () => {
+  it('segurança 11/12: Moradores.qrcode_acesso estático NÃO abre com "QR no app" ligado', async () => {
     const { svc, client, acessos, validacao } = build({ opcao: true });
 
-    const res = await svc.processWebhook('tok', { qrcode: 'QR-ANA' });
+    await expect(svc.processWebhook('tok', { qrcode: 'QR-ANA-FORTE-0001' })).rejects.toThrow(/QR fixo do morador desativado/);
 
-    expect(res).toEqual(expect.objectContaining({ ok: true, tipo: 'morador', id: 11, evento: 'entrada' }));
-    expect(semAcionamento(acessos)[0].face_id).toBe('QR-ANA');
+    expect(semAcionamento(acessos)).toEqual([expect.objectContaining({ evento: 'negado', id_pessoa: null })]);
     expect(validacao.validarLeitura).not.toHaveBeenCalled();
+    expect(client.triggerRelay).not.toHaveBeenCalled();
+  });
+
+  it('segurança 11/12: QR fixo forte abre com "QR no app" desligado', async () => {
+    const { svc, client } = build({ opcao: false });
+    await expect(svc.processWebhook('tok', { qrcode: 'QR-ANA-FORTE-0001' })).resolves.toEqual(
+      expect.objectContaining({ ok: true, tipo: 'morador', id: 11 }),
+    );
     expect(client.triggerRelay).toHaveBeenCalledTimes(1);
+  });
+
+  it('segurança 11/12: QR fixo curto (cadastrado antes da regra) não abre e o motivo diz "gere outro"', async () => {
+    const curto = { ...ANA, qrcode_acesso: '101' };
+    const { svc, prisma, client, acessos } = build({ opcao: false });
+    prisma.moradores.findFirst = jest.fn(async ({ where }: any) => (where.qrcode_acesso === '101' ? curto : null));
+
+    await expect(svc.processWebhook('tok', { qrcode: '101' })).rejects.toThrow(/fraco/);
+    expect(semAcionamento(acessos)[0]).toEqual(expect.objectContaining({ evento: 'negado', nome_pessoa: expect.stringMatching(/gere outro/) }));
+    expect(client.triggerRelay).not.toHaveBeenCalled();
+  });
+
+  it('segurança 11/12 (E8): QR fixo curto igual a um PIN de visita — o PIN segue valendo para o visitante', async () => {
+    const curto = { ...ANA, qrcode_acesso: '482913' };
+    const { svc, prisma } = build({ opcao: false, visitante: visitante() });
+    prisma.moradores.findFirst = jest.fn(async ({ where }: any) => (where.qrcode_acesso === '482913' ? curto : null));
+    await expect(svc.processWebhook('tok', { qrcode: '482913' })).resolves.toEqual(expect.objectContaining({ tipo: 'visitante', id: 30 }));
+  });
+
+  it('segurança 11/12 (A1): 5 PINs desconhecidos em sequência travam o leitor — o PIN válido é negado e o plantão é avisado', async () => {
+    const { svc, client, acessos } = build({ opcao: false, visitante: visitante() });
+    const plantao = { avisar: jest.fn(async () => ({ avisados: 1 })) };
+    const realtime = { emitirPortaria: jest.fn() };
+    (svc as any).alertaPlantao = plantao;
+    (svc as any).realtimeGw = realtime;
+
+    for (const palpite of ['100001', '100002', '100003', '100004']) {
+      await expect(svc.processWebhook('tok', { qrcode: palpite })).rejects.toThrow(/não encontrada/);
+    }
+    // Antes da 5ª, o PIN válido ainda abre.
+    await expect(svc.processWebhook('tok', { qrcode: '482913' })).resolves.toEqual(expect.objectContaining({ tipo: 'visitante' }));
+    await expect(svc.processWebhook('tok', { qrcode: '100005' })).rejects.toThrow();
+    expect(acessos.some((a) => a.face_id === 'leitor_travado')).toBe(true);
+    expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'alerta:novo', expect.objectContaining({ tipo: 'leitor_travado' }));
+    await Promise.resolve();
+    expect(plantao.avisar).toHaveBeenCalledTimes(1);
+
+    client.triggerRelay.mockClear();
+    await expect(svc.processWebhook('tok', { qrcode: '482913' })).rejects.toThrow(/travado/);
+    expect(client.triggerRelay).not.toHaveBeenCalled();
+
+    // 5 min depois o leitor volta.
+    jest.setSystemTime(new Date(AGORA.getTime() + 6 * 60_000));
+    await expect(svc.processWebhook('tok', { qrcode: '482913' })).resolves.toEqual(expect.objectContaining({ tipo: 'visitante' }));
+  });
+
+  it('segurança 11/12 (P2): horário forjado no passado não vale — a decisão usa a hora do servidor', async () => {
+    const { svc, acessos } = build({ opcao: false, visitante: visitante() });
+    await svc.processWebhook('tok', { qrcode: '482913', timestamp: '2026-07-01T10:00:00.000Z' });
+    expect(semAcionamento(acessos)[0].timestamp).toEqual(AGORA);
   });
 
   it('código dinâmico em evento de backlog é negado com motivo próprio, sem validar nem mexer na visita', async () => {
