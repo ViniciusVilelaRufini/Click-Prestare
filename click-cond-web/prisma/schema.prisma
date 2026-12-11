@@ -1005,6 +1005,8 @@ model Pessoas {
   id_condominio     Int
   nome              String       @db.VarChar(255)
   doc_identificacao String?      @db.VarChar(50)
+  /// null = documento digitado/conferido por gente; 'ia' = dito à portaria virtual (IA), não conferido.
+  doc_origem        String?      @db.VarChar(10)
   telefone          String?      @db.VarChar(50)
   foto_pessoa       String?      @db.LongText
   foto_documento    String?      @db.LongText
