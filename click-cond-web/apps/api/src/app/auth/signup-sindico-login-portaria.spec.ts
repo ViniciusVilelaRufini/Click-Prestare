@@ -25,7 +25,9 @@ describe('signupSindico — e-mail igual a um login de portaria', () => {
       },
     };
     const storage: any = { isDataUrl: () => false, uploadDataUrl: jest.fn() };
-    const svc = new MobileAuthService(prisma, { sign: jest.fn(() => 'tok') } as any, {} as any, storage, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const svc = new MobileAuthService(prisma, { sign: jest.fn(() => 'tok') } as any, {} as any, storage, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {
+      desafioConfirmacaoEmail: jest.fn(async () => ({ mfa_required: true, mfa_token: 'm' })),
+    } as any);
     return { svc, prisma };
   }
   const base = { nome: 'Ana', email: '  Porteiro@X.com ', password: 'Senha@123' };
@@ -41,7 +43,7 @@ describe('signupSindico — e-mail igual a um login de portaria', () => {
 
   it('e-mail livre na portaria continua criando a conta', async () => {
     const { svc, prisma } = montar([{ login: 'outro@x.com', email: 'outro@x.com' }]);
-    await expect(svc.signupSindico(base)).resolves.toMatchObject({ token: 'tok' });
+    await expect(svc.signupSindico(base)).resolves.toMatchObject({ mfa_required: true });
     expect(prisma.users.create).toHaveBeenCalled();
   });
 });

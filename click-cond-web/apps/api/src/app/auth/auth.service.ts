@@ -10,7 +10,7 @@ import { QrSessionStore } from './qr-session.store';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { autorDoToken, idUsuarioDoToken } from './usuario-do-token.util';
 import { TenantAccessService } from './tenant-access.service';
-import { MfaService } from './mfa/mfa.service';
+import { MfaService, MSG_CONFIRME_EMAIL, emailNaoConfirmado } from './mfa/mfa.service';
 import { momentoTrocaSenha } from './senha-alterada.util';
 import { MSG_FUNCIONARIO_DESATIVADO, loginPortariaDesativadoNoCondominio } from './login-portaria-desativado.util';
 import { carimboCredencialPortaria } from './credencial-portaria.util';
@@ -499,7 +499,9 @@ export class AuthService {
       })),
     };
 
-    const desafio = await this.exigirMfaSindico(user.id, deviceToken, sindicoPayload, resposta, login);
+    const desafio = await this.exigirMfaSindico(
+      user.id, deviceToken, sindicoPayload, resposta, login, emailNaoConfirmado(user),
+    );
     if (desafio) return desafio;
 
     const access_token = this.jwt.sign(sindicoPayload, { expiresIn: this.portariaJwtExpiresIn });
@@ -526,9 +528,15 @@ export class AuthService {
     payload: JwtPayload,
     resposta: Record<string, unknown>,
     login?: string,
+    contaPendente = false,
   ) {
-    if (!this.mfa) return null;
-    if (await this.mfa.isDeviceTrusted(idUser, deviceToken)) return null;
+    // Conta do signup público sem e-mail confirmado (decisão do dono 11/12): nunca entra direto, nem em
+    // aparelho confiável nem sem o serviço de código.
+    if (!this.mfa) {
+      if (contaPendente) throw new UnauthorizedException(MSG_CONFIRME_EMAIL);
+      return null;
+    }
+    if (!contaPendente && (await this.mfa.isDeviceTrusted(idUser, deviceToken))) return null;
 
     const user = await this.prisma.users.findUnique({ where: { id: idUser }, include: { sindicos: true } });
     const sindico = user?.sindicos?.[0];

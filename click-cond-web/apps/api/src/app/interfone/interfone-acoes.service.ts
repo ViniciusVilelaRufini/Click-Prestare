@@ -1,3 +1,4 @@
+import { normalizarBloco } from '../common/rotulo-bloco.util';
 import {
   BadRequestException,
   ConflictException,
@@ -458,6 +459,37 @@ export function validarMotivoAbertura(m: unknown): MotivoAberturaPedido {
 }
 
 /** 403 do módulo desligado: o console e o app tratam como "interfone não existe aqui". */
+/**
+ * Decisão do dono (11/12, prof-3 G3): pelo app o morador só liga para o facial da portaria geral
+ * (`interfone_blocos` vazio = atende todos os blocos) ou para o do bloco de uma unidade dele com vínculo
+ * atual (`blocos`, já normalizados). Facial de área social nunca. JSON de blocos inválido falha fechado.
+ */
+export function facialPermitidoAoMorador(
+  f: { id_area_social?: number | null; interfone_blocos?: string | null },
+  blocos: ReadonlySet<string>,
+): boolean {
+  if (f.id_area_social != null) return false;
+  const bruto = f.interfone_blocos;
+  if (bruto == null || bruto.trim() === '') return true;
+  let lista: unknown;
+  try {
+    lista = JSON.parse(bruto);
+  } catch {
+    return false;
+  }
+  if (!Array.isArray(lista)) return false;
+  if (lista.length === 0) return true;
+  return lista.some((b) => typeof b === 'string' && blocos.has(normalizarBloco(b)));
+}
+
+function facialForaDoEscopo(): ForbiddenException {
+  return new ForbiddenException({
+    statusCode: 403,
+    motivo: 'facial_fora_do_escopo',
+    message: 'Pelo app você só pode ligar para a portaria geral e para o facial do seu bloco.',
+  });
+}
+
 function moduloDesligado(): ForbiddenException {
   return new ForbiddenException({
     statusCode: 403,
@@ -1630,10 +1662,16 @@ export class InterfoneAcoesService {
     if (!apto) throw moduloDesligado();
     const f = await this.prisma.facial_Devices.findFirst({
       where: { id: idFacial },
-      select: { id: true, id_condominio: true, nome: true, ativo: true, interfone_habilitado: true, interfone_senha: true, interfone_registrado: true },
+      select: {
+        id: true, id_condominio: true, nome: true, ativo: true, interfone_habilitado: true, interfone_senha: true,
+        interfone_registrado: true, interfone_blocos: true, id_area_social: true,
+      },
     });
     // Facial de outro condomínio: o mesmo 404 do inexistente (não confirma que existe).
     if (!f || f.id_condominio !== apto.id_condominio) throw new NotFoundException('Facial não encontrado.');
+    // G3 (dono 11/12): só portaria geral e o bloco do morador, com vínculo atual; nunca área social.
+    const escopo = await this.escopoDoMorador(quem.uid, apto.id_condominio);
+    if (!escopo.aptos.has(apto.id) || !facialPermitidoAoMorador(f, escopo.blocos)) throw facialForaDoEscopo();
     if (f.ativo !== 1 || f.interfone_habilitado !== 1 || !f.interfone_senha) {
       throw conflito('facial_sem_interfone', 'Este facial não está configurado no interfone.');
     }
@@ -1677,6 +1715,30 @@ export class InterfoneAcoesService {
       detalhes: { id_facial: f.id, id_apartamento: apto.id },
     });
     return this.dadosEntrada(c.id, 'origem', quem.uid, quem.nome, segredos, agora);
+  }
+
+  /**
+   * Unidades do morador no condomínio com vínculo atual (sem vencimento ou vencendo hoje ou depois) e os
+   * blocos delas, normalizados ("Bloco A" = "A"). Base do G3: a que faciais o app deixa ligar.
+   */
+  private async escopoDoMorador(uid: number, idCondominio: number): Promise<{ aptos: Set<number>; blocos: Set<string> }> {
+    const hoje = hojeBrasilia(new Date(this.agora())).getTime();
+    const vinculos = await this.prisma.apartamentos_Users.findMany({
+      where: { id_user: uid },
+      select: { id_apto: true, vencimento: true },
+    });
+    const ids = vinculos
+      .filter((v) => !v.vencimento || new Date(v.vencimento).getTime() >= hoje)
+      .map((v) => v.id_apto);
+    if (ids.length === 0) return { aptos: new Set(), blocos: new Set() };
+    const aptos = await this.prisma.apartamentos.findMany({
+      where: { id: { in: ids }, id_condominio: idCondominio },
+      select: { id: true, bloco: true },
+    });
+    return {
+      aptos: new Set(aptos.map((a) => a.id)),
+      blocos: new Set(aptos.map((a) => normalizarBloco(a.bloco)).filter(Boolean)),
+    };
   }
 
   /** Um "ligar" por vez por quem liga (toque duplo não cria duas chamadas). */
@@ -1831,7 +1893,7 @@ export class InterfoneAcoesService {
     const [faciais, portariaOnline, pedidos, naoAtendidas] = await Promise.all([
       this.prisma.facial_Devices.findMany({
         where: { id_condominio: apto.id_condominio, ...FACIAL_COM_SIP },
-        select: { id: true, nome: true, interfone_registrado: true },
+        select: { id: true, nome: true, interfone_registrado: true, interfone_blocos: true, id_area_social: true },
         orderBy: { nome: 'asc' },
       }),
       this.nucleo.porteirosOnline(apto.id_condominio),
@@ -1856,8 +1918,11 @@ export class InterfoneAcoesService {
           criado_em: p.created_at.toISOString(),
         })),
     );
+    // G3 (dono 11/12): o app só oferece os faciais que o ligar-portao aceita.
+    const escopo = await this.escopoDoMorador(idUser, apto.id_condominio);
+    const permitidos = escopo.aptos.has(apto.id) ? faciais.filter((f) => facialPermitidoAoMorador(f, escopo.blocos)) : [];
     return {
-      faciais: faciais.map((f) => ({ id: f.id, nome: f.nome, conectado: f.interfone_registrado === 1 })),
+      faciais: permitidos.map((f) => ({ id: f.id, nome: f.nome, conectado: f.interfone_registrado === 1 })),
       portaria_online: portariaOnline,
       pendentes,
       nao_atendidas_novas: naoAtendidas,

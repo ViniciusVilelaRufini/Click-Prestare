@@ -33,6 +33,7 @@ import {
 import { buscarGuaritaDoCondominio, unidadeGuaritaDoTexto, violouChaveDoGuarita } from './guarita-comum.util';
 import { MSG_CODIGO_IMPRESSO_INVALIDO } from './guarita.constantes';
 import { wiegandParaSerial } from './guarita-frame.util';
+import { TIPOS_ALERTA_SEGURANCA, registrarAlertaSegurancaGuarita } from './guarita-alerta-seguranca';
 
 /** Mensagens das respostas do comando 67 (o agente pode mandar o próprio texto em `erro`). */
 export const MENSAGENS_67: Record<number, string> = {
@@ -146,6 +147,9 @@ export function intervaloDeRetentativaRemocao(falhas: number): number {
   const expoente = Math.min(falhas - 1, 20);
   return Math.min(BACKOFF_REMOCAO_TETO_MS, BACKOFF_REMOCAO_BASE_MS * 2 ** expoente);
 }
+
+/** Nome do dispositivo no alerta de cadastro digitado (RF nunca é digitado). */
+const ROTULO_DIGITADO: Record<number, string> = { 2: 'TAG ativo', 3: 'Cartão', 6: 'TAG passivo' };
 
 @Injectable()
 export class GuaritaOperacoesService implements OnModuleInit, OnModuleDestroy {
@@ -1051,7 +1055,34 @@ export class GuaritaOperacoesService implements OnModuleInit, OnModuleDestroy {
       throw err;
     }
     const { id_operacao } = await this.enfileirarCadastro(tag.id, autor);
+    // N6a (dono 11/12): o código veio digitado (do app e conferido na portaria), não lido no aparelho.
+    await this.alertarCadastroDigitado(device, { id: tag.id, tipo, serial });
     return { id_tag: tag.id, estado: ESTADO_TAG.pendente, id_operacao };
+  }
+
+  /**
+   * N6a (decisão do dono 11/12, prof-5): TAG/cartão cadastrado pelo código digitado (não lido no
+   * aparelho) avisa o plantão e fica na lista de alertas do console — TAG passivo e cartão são
+   * copiáveis. Texto sem dado pessoal. Nunca lança.
+   */
+  async alertarCadastroDigitado(
+    device: { id: number; id_condominio: number; nome: string },
+    tag: { id: number; tipo: number; serial: string },
+  ): Promise<void> {
+    const rotulo = ROTULO_DIGITADO[tag.tipo] ?? 'Dispositivo';
+    await registrarAlertaSegurancaGuarita(
+      { prisma: this.prisma, logger: this.logger, plantao: this.plantao },
+      device,
+      {
+        tipo: TIPOS_ALERTA_SEGURANCA.tagDigitada,
+        titulo: `${rotulo} cadastrado pelo código digitado`,
+        descricao:
+          `${rotulo} cadastrado no ${device.nome} pelo código digitado, sem leitura no aparelho. ` +
+          'Confira se é o dispositivo entregue ao morador: TAG e cartão podem ser copiados.',
+        chave: `guarita:${TIPOS_ALERTA_SEGURANCA.tagDigitada}:tag:${tag.id}`,
+        dados: { id_tag: tag.id, receptor_tipo: tag.tipo, serial: tag.serial },
+      },
+    );
   }
 
   /**

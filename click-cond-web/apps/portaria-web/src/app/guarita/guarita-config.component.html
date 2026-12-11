@@ -32,6 +32,15 @@
     </div>
   }
 
+  <!-- Dono 11/12 (prof-5 N6): sem palavra, qualquer computador da rede alcança a porta 9000 do Guarita. -->
+  @if (device.tem_palavra === false) {
+    <div data-guarita-sem-palavra role="note" class="p-3 rounded-xl bg-amber-500/5 border border-amber-500/20 text-[11px] text-amber-700 dark:text-amber-400">
+      <span class="font-semibold">Recomendado: ligue a palavra de autorização.</span>
+      Sem ela, qualquer computador na rede do condomínio pode cadastrar controles e TAGs direto no Guarita.
+      Programe a palavra no próprio Guarita e grave a mesma em "Editar".
+    </div>
+  }
+
   <!-- Estado -->
   @if (estadoIndisponivel()) {
     <p data-guarita-estado-indisponivel class="text-xs text-slate-500 dark:text-slate-400">O servidor ainda não informa o estado do Guarita.</p>

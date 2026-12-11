@@ -171,6 +171,64 @@ describe('ligarPortao (unidade_facial: o morador liga para o facial do condomín
   });
 });
 
+/**
+ * Decisão do dono (11/12, prof-3 G3): pelo app o morador só liga para os faciais da portaria geral
+ * (interfone_blocos vazio = atende todos os blocos) e para os do bloco de uma unidade dele com vínculo
+ * atual. Nunca facial de área social nem de outro bloco (403 claro). O painel oferece a mesma lista.
+ */
+describe('ligarPortao — só portaria geral e o bloco do morador', () => {
+  function comEscopo() {
+    const m = montar();
+    m.tabelas['apartamentos'].push({ id: 300, id_condominio: 1, apto: '301', bloco: 'Bloco B', interfone_ramal: '301' });
+    m.tabelas['facial_Devices'].push(
+      facial({ id: 30, nome: 'Torre A', interfone_blocos: JSON.stringify(['Bloco A']) }),
+      facial({ id: 31, nome: 'Torre B', interfone_blocos: JSON.stringify(['B']) }),
+      facial({ id: 32, nome: 'Piscina', id_area_social: 5 }),
+      facial({ id: 33, nome: 'Torre A da churrasqueira', interfone_blocos: JSON.stringify(['A']), id_area_social: 6 }),
+    );
+    return m;
+  }
+  const FORA = { status: 403, response: { motivo: 'facial_fora_do_escopo' } };
+
+  it('portaria geral e facial do próprio bloco: liga', async () => {
+    await expect(comEscopo().acoes.ligarPortao(ANA, 100, 12)).resolves.toMatchObject({ id: expect.any(Number) });
+    await expect(comEscopo().acoes.ligarPortao(ANA, 100, 30)).resolves.toMatchObject({ id: expect.any(Number) });
+  });
+
+  it('facial de outro bloco: 403 com mensagem clara e nenhuma chamada criada', async () => {
+    const m = comEscopo();
+    const r = m.acoes.ligarPortao(ANA, 100, 31);
+    await expect(r).rejects.toMatchObject(FORA);
+    await expect(r).rejects.toThrow(/portaria geral.*seu bloco/i);
+    expect(m.tabelas['interfone_Chamadas']).toHaveLength(0);
+  });
+
+  it('facial de área social: 403 (mesmo com o bloco do morador)', async () => {
+    await expect(comEscopo().acoes.ligarPortao(ANA, 100, 32)).rejects.toMatchObject(FORA);
+    await expect(comEscopo().acoes.ligarPortao(ANA, 100, 33)).rejects.toMatchObject(FORA);
+  });
+
+  it('outra unidade do morador (vínculo atual) no bloco B libera o facial do bloco B', async () => {
+    const m = comEscopo();
+    m.tabelas['apartamentos_Users'].push({ id: 9, id_apto: 300, id_user: 7, vencimento: null, created_at: new Date(AGORA - 86_400_000), updated_at: null });
+    await expect(m.acoes.ligarPortao(ANA, 100, 31)).resolves.toMatchObject({ id: expect.any(Number) });
+  });
+
+  it('vínculo vencido não conta: nem a unidade da ligação, nem o bloco de outra unidade', async () => {
+    const m = comEscopo();
+    m.tabelas['apartamentos_Users'].push({ id: 9, id_apto: 300, id_user: 7, vencimento: new Date(Date.UTC(2020, 0, 1)), created_at: new Date(AGORA - 86_400_000), updated_at: null });
+    await expect(m.acoes.ligarPortao(ANA, 100, 31)).rejects.toMatchObject(FORA);
+    const m2 = comEscopo();
+    m2.tabelas['apartamentos_Users'].find((v: any) => v.id_user === 7 && v.id_apto === 100).vencimento = new Date(Date.UTC(2020, 0, 1));
+    await expect(m2.acoes.ligarPortao(ANA, 100, 12)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('painel oferece só os faciais que o morador pode chamar', async () => {
+    const p = await comEscopo().acoes.painel(7, 100);
+    expect(p.faciais.map((f) => f.id).sort((a, b) => a - b)).toEqual([12, 13, 30]);
+  });
+});
+
 describe('abrir na unidade_facial', () => {
   async function atendida(m: ReturnType<typeof montar>) {
     const d = await m.acoes.ligarPortao(ANA, 100, 12);

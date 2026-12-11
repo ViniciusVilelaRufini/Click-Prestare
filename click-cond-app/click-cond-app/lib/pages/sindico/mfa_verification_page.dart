@@ -15,12 +15,18 @@ class MfaVerificationPage extends StatefulWidget {
   final String mfaToken;
   final String emailMasked;
   final int expiresInSeconds;
+  /// Cadastro novo: o código confirma o e-mail e ativa a conta (sem ele não há sessão).
+  final bool confirmacaoCadastro;
+  /// Tela aberta depois do código certo; sem ela, a Porta de Entrada (login).
+  final Widget Function()? destinoAposVerificar;
 
   const MfaVerificationPage({
     super.key,
     required this.mfaToken,
     required this.emailMasked,
     this.expiresInSeconds = 600,
+    this.confirmacaoCadastro = false,
+    this.destinoAposVerificar,
   });
 
   @override
@@ -165,7 +171,7 @@ class _MfaVerificationPageState extends State<MfaVerificationPage> {
 
         Navigator.pushAndRemoveUntil(
           context,
-          MaterialPageRoute(builder: (_) => const PortaDeEntrada()),
+          MaterialPageRoute(builder: (_) => widget.destinoAposVerificar?.call() ?? const PortaDeEntrada()),
           (route) => false,
         );
       } else {
@@ -363,7 +369,7 @@ class _MfaVerificationPageState extends State<MfaVerificationPage> {
         ),
         const SizedBox(height: AppSpacing.lg),
         Text(
-          'Autenticação em 2 Etapas'.toUpperCase(),
+          (widget.confirmacaoCadastro ? 'Confirme seu e-mail' : 'Autenticação em 2 Etapas').toUpperCase(),
           style: AppTypography.title(context),
           textAlign: TextAlign.center,
         ),
