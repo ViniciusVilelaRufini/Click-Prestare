@@ -317,6 +317,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   irParaNovo() {
+    if (this.abaLiberar() === 'novo') return;
     const busca = this.buscaPessoa().trim();
     this.zerarNovo();
     this.abaLiberar.set('novo');
@@ -340,8 +341,18 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   async aoEscolherArquivoNovo(ev: Event): Promise<void> {
-    const file = (ev.target as HTMLInputElement | null)?.files?.[0];
+    const input = ev.target as HTMLInputElement | null;
+    const file = input?.files?.[0];
     if (!file) return;
+    try {
+      await this.lerArquivoNovo(file);
+    } finally {
+      // Permite escolher o mesmo arquivo de novo depois de "Remover".
+      input.value = '';
+    }
+  }
+
+  private async lerArquivoNovo(file: File): Promise<void> {
     try {
       this.novoFoto.set(await compressImage(file));
     } catch {
@@ -660,6 +671,11 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   onEscapePressed(ev?: Event) {
     // Esc já tratado (a confirmação por cima marca com preventDefault): não fecha o modal junto.
     if (ev?.defaultPrevented) return;
+    // Câmera do cadastro novo aberta: o Esc fecha só ela, sem perder o formulário.
+    if (this.cameraNovoAberta()) {
+      this.cameraNovoAberta.set(false);
+      return;
+    }
     // A ficha aberta de dentro de um painel expandido fecha primeiro; o painel, no próximo Esc.
     if (this.eventoSelecionado() && (this.movimentoAberto() || this.portariaAberta())) {
       this.fecharDetalhes();

@@ -64,6 +64,14 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
     expect(b.tela.abaLiberar()).toBe('cadastrado');
   });
 
+  it('irParaNovo com a aba já ativa não apaga o formulário', () => {
+    const a = nova();
+    a.tela.irParaNovo();
+    a.tela.novoNome.set('Maria Souza');
+    a.tela.irParaNovo();
+    expect(a.tela.novoNome()).toBe('Maria Souza');
+  });
+
   it('sem nome: erro e sem create', async () => {
     const { tela, service } = nova();
     tela.novoNome.set('  ');

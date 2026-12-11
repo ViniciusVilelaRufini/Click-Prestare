@@ -1277,7 +1277,7 @@
         <!-- Footer -->
         <div class="ps-drawer-foot">
           <button (click)="fecharModalLiberar()"
-                  [disabled]="liberandoVisitante()"
+                  [disabled]="liberandoVisitante() || salvandoNovo()"
                   class="ps-btn ps-btn-sec ps-btn-sm">
             Cancelar
           </button>
