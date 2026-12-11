@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MailService } from '../common/mail/mail.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { ResponsaveisService } from '../plantao/responsaveis.service';
 import { unidadeDaChamada } from './interfone.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela } from './estado-interfone';
@@ -160,6 +161,8 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
     @Optional() private readonly realtime?: RealtimeGateway,
+    /** Emergência também toca os responsáveis de plantão (não só os síndicos). */
+    @Optional() private readonly responsaveis?: ResponsaveisService,
   ) {
     this.estado = new EstadoCompartilhado(prisma as any);
   }
@@ -400,6 +403,26 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     return { primeiro, todos };
   }
 
+  /**
+   * Responsáveis de plantão de emergência que ainda não são síndicos da lista. Emergência ignora
+   * `Users.interfone_receber` (quem está de plantão atende mesmo com os avisos do app desligados).
+   * Falha aqui nunca tira o aviso aos síndicos.
+   */
+  private async responsaveisDeEmergencia(idCondominio: number, agora: Date, jaTem: number[]) {
+    if (!this.responsaveis) return [];
+    try {
+      const ids = (await this.responsaveis.daHora(idCondominio, 'emergencia', agora)).map((r) => r.idUser).filter((id) => !jaTem.includes(id));
+      if (ids.length === 0) return [];
+      return await this.prisma.users.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, name: true, email: true, fcm_token: true },
+      });
+    } catch (e) {
+      this.logger.warn(`portaria virtual: responsáveis de emergência indisponíveis (condomínio ${idCondominio}): ${(e as Error)?.message ?? e}`);
+      return [];
+    }
+  }
+
   private async enviarAosSindicos(
     c: ChamadaDoAlerta,
     tipo: TipoAlertaIa,
@@ -413,6 +436,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
       where: { is_sindico: 1, sindicosCondominios: { some: { id_condominio: c.id_condominio } } },
       select: { id: true, name: true, email: true, fcm_token: true },
     });
+    if (tipo === 'ia_urgente') sindicos.push(...(await this.responsaveisDeEmergencia(c.id_condominio, quando, sindicos.map((s) => s.id))));
     const condominio = umaLinha(c.condominio?.nome);
     const envios: Promise<unknown>[] = [];
 

@@ -27,6 +27,9 @@ import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos
 import { DeliveryModule } from '../delivery/delivery.module';
 import { DeliveryService } from '../delivery/delivery.service';
 import { EncomendasModule } from '../encomendas/encomendas.module';
+import { ResponsaveisService } from '../plantao/responsaveis.service';
+import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
+import { VigiaVozService } from '../plantao/vigia-voz.service';
 import { EncomendasService } from '../encomendas/encomendas.service';
 @Global()
 @Module({ providers: [
@@ -91,6 +94,10 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   // Portaria virtual: alerta ao síndico (push + e-mail) e a dúvida pelos documentos (ChatIaModule).
   const alerta: any = m.get(InterfoneIaAlertaService);
   expect(alerta.mail).toEqual({ z: 1 });
+  // Plantão: emergência toca os responsáveis; o vigia da voz e o aviso de alarmes saem do PlantaoModule.
+  expect(alerta.responsaveis).toBeInstanceOf(ResponsaveisService);
+  expect(m.get(VigiaVozService, { strict: false })).toBeDefined();
+  expect(m.get(AlertaPlantaoService, { strict: false })).toBeDefined();
   expect(alerta.notifications).toBeDefined();
   expect(m.get(ChatIaService, { strict: false })).toBeDefined();
   // Escuta da IA: lê a chamada pelo núcleo e emite só para o porteiro (RealtimeGateway).

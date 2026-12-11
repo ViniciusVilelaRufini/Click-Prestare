@@ -328,6 +328,41 @@ export class MailService implements OnModuleInit {
     await this.send(email, subject, html, text);
   }
 
+  /**
+   * Alerta ao responsável de plantão do condomínio (alarme do Guarita, central fora do ar). O texto
+   * de `descricao` pode vir de equipamento ou de IA: escapado no HTML e sem quebra de linha no assunto.
+   */
+  async sendAlertaPlantao(
+    email: string,
+    nome: string,
+    condominio: string,
+    titulo: string,
+    descricao: string,
+    quando: string,
+  ): Promise<void> {
+    const cond = String(condominio ?? '').replace(/\s+/g, ' ').trim();
+    const tit = String(titulo ?? '').replace(/\s+/g, ' ').trim();
+    const subject = `Alerta do condomínio — ${cond}: ${tit}`;
+    const text = `Olá, ${nome}!\n\nO condomínio ${cond} registrou um alerta:\n\n${tit}\n${descricao}\nQuando: ${quando}\n\nO alerta também aparece no console da portaria.\n\nEquipe PRESTARE Condomínios\nhttps://www.prestarecondominios.com.br`;
+    const html = layoutEmail({
+      assunto: subject,
+      preheader: `${tit} — ${cond}`,
+      eyebrow: 'Plantão',
+      titulo: 'Alerta do condomínio',
+      corpo: `
+        ${paragrafo(`Olá, ${forte(esc(nome))}!`)}
+        ${paragrafo(`O condomínio ${forte(esc(cond))} registrou um alerta:`)}
+        ${painelDados([
+          { label: 'Alerta', valor: esc(tit), cor: '#ff6b6b' },
+          { label: 'Detalhe', valor: esc(descricao) },
+          { label: 'Quando', valor: esc(quando) },
+        ])}
+        ${paragrafo('O alerta também aparece no console da portaria.')}
+      `,
+    });
+    await this.send(email, subject, html, text);
+  }
+
   private async send(to: string, subject: string, html: string, text?: string): Promise<void> {
     // O log (CloudWatch) leva o destinatário mascarado, nunca o e-mail completo.
     const destinoLog = mascararLogin(to);

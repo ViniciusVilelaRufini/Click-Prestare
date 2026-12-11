@@ -7,6 +7,7 @@ import { GuaritaImportacaoService } from './guarita-importacao.service';
 import { GuaritaNucleoModule } from './guarita-nucleo.module';
 import { GuaritaEventosService } from './guarita-eventos.service';
 import { GuaritaPortoesService } from './guarita-portoes.service';
+import { PlantaoModule } from '../plantao/plantao.module';
 import { GuaritaCapturaService } from './guarita-captura.service';
 
 /**
@@ -19,7 +20,7 @@ import { GuaritaCapturaService } from './guarita-captura.service';
  * ponte de comandos (AgentBridgeService) para o relé.
  */
 @Module({
-  imports: [FacialModule, GuaritaNucleoModule],
+  imports: [FacialModule, GuaritaNucleoModule, PlantaoModule],
   controllers: [GuaritaAgenteController, GuaritaController],
   providers: [
     GuaritaAgenteService,

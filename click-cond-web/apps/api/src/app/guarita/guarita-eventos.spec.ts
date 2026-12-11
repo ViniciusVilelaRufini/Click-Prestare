@@ -273,3 +273,40 @@ describe('Guarita — alerta:novo em tempo real (portaria autônoma)', () => {
     expect(db2.linhas('guarita_Alertas')).toHaveLength(1);
   });
 });
+
+describe('Guarita — aviso aos responsáveis de plantão', () => {
+  function comPlantao(comRealtime = true) {
+    const base = montar();
+    base.db.semear('condominios', [{ id: 7, nome: 'Residencial Sete', central_contratada: 0 }]);
+    const plantao = { avisar: jest.fn(async () => ({ avisados: 1 })) };
+    const realtime = { emitirPortaria: jest.fn(), emitirCentral: jest.fn() };
+    const eventos = new GuaritaEventosService(base.db as any, (comRealtime ? realtime : undefined) as any, plantao as any);
+    const agente = new GuaritaAgenteService(base.db as any, {} as any, undefined, undefined, eventos);
+    return { ...base, plantao, agente };
+  }
+
+  it.each([
+    ['pânico', { tipo: 9 }, 'panico', 'Pânico acionado'],
+    ['porta violada', { tipo: 0xc, f1: 'F9' }, 'porta_violada', 'Porta violada'],
+    ['porta aberta', { tipo: 0xc, f1: 'FF' }, 'porta_aberta', 'Porta aberta'],
+  ])('%s avisa o plantão', async (_n, ev, tipo, titulo) => {
+    const { agente, device, plantao } = comPlantao();
+    await agente.registrarEventos(device, lote([evt(ev)]));
+    expect(plantao.avisar).toHaveBeenCalledWith(
+      expect.objectContaining({ idCondominio: 7, chave: `alarme:${tipo}:device:10`, titulo, corpo: expect.stringContaining(titulo) }),
+    );
+  });
+
+  it('sem realtime o plantão ainda é avisado', async () => {
+    const { agente, device, plantao } = comPlantao(false);
+    await agente.registrarEventos(device, lote([evt({ tipo: 9 })]));
+    expect(plantao.avisar).toHaveBeenCalledTimes(1);
+  });
+
+  it('clonagem e bateria fraca não avisam o plantão', async () => {
+    const { agente, device, plantao, db } = comPlantao();
+    await agente.registrarEventos(device, lote([evt({ tipo: 0x8 }), evt({ tipo: 0x1, f0: '30' })]));
+    expect(db.linhas('guarita_Alertas').length).toBeGreaterThan(0);
+    expect(plantao.avisar).not.toHaveBeenCalled();
+  });
+});

@@ -46,7 +46,7 @@ function estadoFalso() {
   };
 }
 
-function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean; estado?: any } = {}) {
+function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean; estado?: any; responsaveis?: any } = {}) {
   const alertas: any[] = opcoes.alertas ?? [];
   const usuarios: Usuario[] = opcoes.usuarios ?? [
     { id: 1, name: 'Síndica Ana', email: 'ana@boavista.test', fcm_token: 'tok-ana', is_sindico: 1, conds: [1] },
@@ -76,8 +76,9 @@ function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: b
     users: {
       findMany: jest.fn(async ({ where, select }: any) =>
         usuarios
+          .filter((u) => where.id?.in === undefined || where.id.in.includes(u.id))
           .filter((u) => where.is_sindico === undefined || u.is_sindico === where.is_sindico)
-          .filter((u) => u.conds.includes(where.sindicosCondominios.some.id_condominio))
+          .filter((u) => !where.sindicosCondominios || u.conds.includes(where.sindicosCondominios.some.id_condominio))
           .map((u) => Object.fromEntries(Object.keys(select).map((k) => [k, (u as any)[k]]))),
       ),
     },
@@ -85,7 +86,7 @@ function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: b
   const notifications: any = { sendPushNotification: jest.fn(async () => 'msg-id') };
   const mail: any = { sendAlertaPortariaVirtual: jest.fn(async () => undefined) };
   const realtime: any = opcoes.semRealtime ? undefined : { emitirPortaria: jest.fn(), emitirCentral: jest.fn() };
-  const svc = new InterfoneIaAlertaService(prisma, notifications, mail, realtime);
+  const svc = new InterfoneIaAlertaService(prisma, notifications, mail, realtime, opcoes.responsaveis);
   const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
   (svc as any).logger = logger;
   return { svc, prisma, notifications, mail, realtime, alertas, logger };
@@ -153,6 +154,30 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(ana[2]).toBe('Boa Vista');
     expect(ana[3]).toBe(descricao);
     expect(ana[4]).toMatch(/^\d{2}\/\d{2}\/\d{4} \d{2}:\d{2}$/);
+  });
+
+  it('urgente também toca o responsável de emergência (sem repetir síndico) e suspeita não', async () => {
+    const usuarios: Usuario[] = [
+      { id: 1, name: 'Síndica Ana', email: 'ana@boavista.test', fcm_token: 'tok-ana', is_sindico: 1, conds: [1] },
+      { id: 9, name: 'Zé Zelador', email: 'ze@boavista.test', fcm_token: 'tok-ze', is_sindico: 0, conds: [] },
+    ];
+    const responsaveis = { daHora: jest.fn(async () => [{ idUser: 9, nome: 'Zé', papel: 'zelador' }, { idUser: 1, nome: 'Ana', papel: 'sindico' }]) };
+    const u = montar({ usuarios, responsaveis });
+    await alertarEsperando(u.svc, chamada(), { motivo: 'Pessoa passando mal', tipo: 'ia_urgente' });
+    expect(responsaveis.daHora).toHaveBeenCalledWith(1, 'emergencia', expect.any(Date));
+    expect(u.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['tok-ana', 'tok-ze']);
+    expect(u.mail.sendAlertaPortariaVirtual.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['ana@boavista.test', 'ze@boavista.test']);
+
+    const s = montar({ usuarios, responsaveis: { daHora: jest.fn(async () => [{ idUser: 9, nome: 'Zé', papel: 'zelador' }]) } });
+    await alertarEsperando(s.svc, chamada(), { motivo: 'Gente estranha', tipo: 'ia_suspeita' });
+    expect(s.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-ana']);
+  });
+
+  it('responsáveis fora do ar não tiram o aviso dos síndicos', async () => {
+    const u = montar({ responsaveis: { daHora: jest.fn(async () => { throw new Error('banco'); }) } });
+    const r = await alertarEsperando(u.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' });
+    expect(r).toEqual({ entregue: true });
+    expect(u.notifications.sendPushNotification).toHaveBeenCalledTimes(2);
   });
 
   it('suspeita: push sem e-mail', async () => {

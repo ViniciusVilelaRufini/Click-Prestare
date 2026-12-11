@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
@@ -70,6 +71,13 @@ function alertaDoEvento(e: EventoGuarita): { tipo: string; titulo: string } | nu
  *
  * NÃO validado em aparelho.
  */
+/** Alertas que também vão ao celular dos responsáveis de plantão. */
+const TITULO_PLANTAO: Record<string, string> = {
+  [TIPOS_ALERTA.panico]: 'Pânico acionado',
+  [TIPOS_ALERTA.portaViolada]: 'Porta violada',
+  [TIPOS_ALERTA.portaAberta]: 'Porta aberta',
+};
+
 @Injectable()
 export class GuaritaEventosService {
   private readonly logger = new Logger(GuaritaEventosService.name);
@@ -79,6 +87,8 @@ export class GuaritaEventosService {
     private readonly prisma: PrismaService,
     /** Aviso `alerta:novo` no console do prédio e na central (RealtimeModule é global; sem ele, só grava). */
     @Optional() private readonly realtime?: RealtimeGateway,
+    /** Avisa os responsáveis de plantão (push e e-mail) dos alarmes que pedem gente. */
+    @Optional() private readonly plantao?: AlertaPlantaoService,
   ) {
     this.estado = new EstadoCompartilhado(prisma);
   }
@@ -302,6 +312,24 @@ export class GuaritaEventosService {
       },
     });
     await this.avisarAlerta(alerta);
+    // Fora do avisarAlerta: sem realtime (nenhum console aberto) o responsável ainda precisa saber.
+    await this.avisarPlantao(device, tipo, alerta.descricao);
+  }
+
+  /** Pânico e porta violada/aberta chegam ao celular do responsável; os demais tipos ficam no console. */
+  private async avisarPlantao(device: GuaritaDoAgente, tipo: string, descricao: string) {
+    const titulo = TITULO_PLANTAO[tipo];
+    if (!titulo || !this.plantao) return;
+    try {
+      await this.plantao.avisar({
+        idCondominio: device.id_condominio,
+        chave: `alarme:${tipo}:device:${device.id}`,
+        titulo,
+        corpo: descricao,
+      });
+    } catch (e) {
+      this.logger.warn(`Guarita: aviso de plantão do alerta ${tipo} falhou: ${(e as Error)?.message ?? e}`);
+    }
   }
 
   /**
