@@ -23,15 +23,20 @@ void main() {
 
   late List<String> tocados;
   late List<String> avisos;
+  var vistos = <String, dynamic>{};
 
   setUp(() {
     tocados = [];
     avisos = [];
+    vistos = <String, dynamic>{};
     AlarmeNaTela.redefinirParaTeste();
     AlarmePlantao.redefinirParaTeste(
       tocar: ({required int id, required String titulo, required String corpo, int passo = 0}) async =>
           tocados.add('$id|$titulo|$corpo|$passo'),
       avisar: ({required int id, required String titulo, required String corpo}) async => avisos.add('$id|$corpo'),
+      // Memória de fins por id (G3) isolada por teste: todos usam o alarme 123.
+      lerVistos: () => vistos,
+      gravarVistos: (m) => vistos = Map<String, dynamic>.from(m),
     );
   });
 
@@ -117,7 +122,7 @@ void main() {
     }
 
     // 'passou' tratado como terminal: corrigido pelo implementador no branch feat/alarme-app.
-    test('passou não encerra a tela: o alarme segue tocando no servidor e volta no "todos"', skip: 'corrigido em feat/alarme-app', () async {
+    test('passou não encerra a tela: o alarme segue tocando no servidor e volta no "todos"', () async {
       await tratarPushDoInterfone(_dados('push_alarme_android.json'));
       await tratarPushDoInterfone(_dados('push_fim_passou_android.json'));
       // O som para (aviso silencioso), mas a tela continua com o Ciente.
