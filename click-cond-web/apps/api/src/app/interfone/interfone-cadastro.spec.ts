@@ -795,6 +795,7 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     await m.esperar();
     expect(m.tabelas['visitas']).toHaveLength(1);
     expect(m.tabelas['pessoas'][0].doc_identificacao).toBeNull();
+    expect(m.tabelas['pessoas'][0].doc_origem ?? null).toBeNull();
   });
 
   it('serviço vira prestador; sem foto da câmera cadastra sem rosto', async () => {
@@ -991,22 +992,39 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.facialCadastro.syncPessoa).toHaveBeenCalledWith(50);
   });
 
-  it('X diz o CPF de Y (sem Pessoa com ele): a Pessoa nova de X nasce sem documento; depois cadastrar Y pelo app não acha a Pessoa de X', async () => {
+  it('X diz o CPF de Y (sem Pessoa com ele): a Pessoa nova de X nasce com o CPF e o selo ia; depois cadastrar Y pelo app tira o documento de X (o dono verdadeiro ganha)', async () => {
     const m = montar();
     const { idPedido } = await pedidoDaIa(m, { nome: 'Xavier Rocha', documento: '529.982.247-25' });
     await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();
+    // Decisão do dono (11/12): o CPF dito (válido, de ninguém do condomínio) fica na Pessoa, com o selo.
     expect(m.tabelas['pessoas']).toEqual([
-      expect.objectContaining({ nome: 'Xavier Rocha', doc_identificacao: null, foto_pessoa: FOTO_VISITANTE }),
+      expect.objectContaining({ nome: 'Xavier Rocha', doc_identificacao: '52998224725', doc_origem: 'ia', foto_pessoa: FOTO_VISITANTE }),
     ]);
-    // O documento dito fica só no pedido (o morador vê no app).
     expect(pedidoRow(m, idPedido).documento).toBe('529.982.247-25');
     const x = m.tabelas['pessoas'][0];
-    // Outro morador cadastra Y pelo app, só com nome e CPF: Pessoa nova, sem o rosto de X.
+    // Outro morador cadastra Y pelo app, só com nome e CPF: Pessoa nova, sem o rosto de X; X perde o CPF.
     const y = await new PessoasService(m.prisma).obterOuCriar(1, { nome: 'Yara Souza', doc_identificacao: '52998224725' } as any);
     expect(y.id).not.toBe(x.id);
     expect(y).toMatchObject({ nome: 'Yara Souza', doc_identificacao: '52998224725', foto_pessoa: null });
-    expect(m.tabelas['pessoas'].find((p: any) => p.id === x.id)).toMatchObject({ nome: 'Xavier Rocha', doc_identificacao: null });
+    expect(m.tabelas['pessoas'].find((p: any) => p.id === x.id)).toMatchObject({ nome: 'Xavier Rocha', doc_identificacao: null, doc_origem: null });
+  });
+
+  it('CPF dito válido e de ninguém: a Pessoa nova grava o CPF com doc_origem ia', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m, { documento: '529.982.247-25' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ nome: 'Carlos Eduardo Souza', doc_identificacao: '52998224725', doc_origem: 'ia' })]);
+  });
+
+  it('outro documento (não CPF) dito: a Pessoa nova nasce sem documento e sem selo', async () => {
+    const m = montar();
+    const { idPedido } = await pedidoDaIa(m, { documento: 'MG12345678' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ doc_identificacao: null });
+    expect(m.tabelas['pessoas'][0].doc_origem ?? null).toBeNull();
   });
 
   it('visitante NÃO autorizou o rosto (I4): visita com PIN e a foto só na ficha (decisão do dono, 30/11) — sem rosto no facial, sem consentimento', async () => {

@@ -141,3 +141,70 @@ describe('PessoasService.obterOuCriar — fusão de identidade', () => {
     });
   });
 });
+
+describe('PessoasService.obterOuCriar — CPF dito à IA (doc_origem = ia)', () => {
+  function build(existentes: any[]) {
+    const prisma: any = {
+      pessoas: {
+        findFirst: jest.fn(async ({ where }: any) =>
+          existentes.find((p) => p.id_condominio === where.id_condominio && where.doc_identificacao && p.doc_identificacao === where.doc_identificacao) ?? null,
+        ),
+        create: jest.fn(async ({ data }: any) => ({ id: 500, ...data })),
+        update: jest.fn(async ({ where, data }: any) => {
+          const p = existentes.find((x) => x.id === where.id);
+          Object.assign(p, data);
+          return p;
+        }),
+      },
+    };
+    const auditoria = { registrar: jest.fn(async () => undefined) };
+    return { svc: new PessoasService(prisma, auditoria as any), prisma, auditoria };
+  }
+  const CPF = '52998224725';
+
+  it('mesmo nome: reaproveita a Pessoa da IA e zera o selo (agora digitado por gente)', async () => {
+    const ia = { id: 9, id_condominio: 1, nome: 'Vinicius Rufini', doc_identificacao: CPF, doc_origem: 'ia' };
+    const { svc, prisma } = build([ia]);
+    const r = await svc.obterOuCriar(1, { nome: 'Vinicius Rufini', doc_identificacao: CPF } as any);
+    expect(r.id).toBe(9);
+    expect(prisma.pessoas.create).not.toHaveBeenCalled();
+    expect(prisma.pessoas.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 9 }, data: expect.objectContaining({ doc_origem: null }) }));
+  });
+
+  it('outro nome: o dono verdadeiro ganha — a Pessoa da IA perde o documento, auditado, sem 409', async () => {
+    const ia = { id: 9, id_condominio: 1, nome: 'Fulano Ouvido', doc_identificacao: CPF, doc_origem: 'ia' };
+    const { svc, prisma, auditoria } = build([ia]);
+    const r = await svc.obterOuCriar(1, { nome: 'Maria Souza', doc_identificacao: CPF } as any);
+    expect(prisma.pessoas.update).toHaveBeenCalledWith({ where: { id: 9 }, data: { doc_identificacao: null, doc_origem: null } });
+    expect(prisma.pessoas.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ nome: 'Maria Souza', doc_identificacao: CPF, doc_origem: null }) }));
+    expect(r.id).toBe(500);
+    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'PESSOA_DOC_IA_TRANSFERIDO', id_condominio: 1, entidade_id: 9 }));
+    const reg = (auditoria.registrar.mock.calls[0] as any[])[0];
+    expect(JSON.stringify(reg)).not.toContain(CPF);
+  });
+
+  it('Pessoa sem selo + outro nome: 409 como antes', async () => {
+    const gente = { id: 9, id_condominio: 1, nome: 'Fulano Silva', doc_identificacao: CPF, doc_origem: null };
+    const { svc, prisma } = build([gente]);
+    await expect(svc.obterOuCriar(1, { nome: 'Maria Souza', doc_identificacao: CPF } as any)).rejects.toMatchObject({ status: 409 });
+    expect(prisma.pessoas.update).not.toHaveBeenCalled();
+  });
+
+  it('P2002 na criação com a Pessoa da IA de outro nome: transfere e cria de novo', async () => {
+    const existentes: any[] = [];
+    const { svc, prisma, auditoria } = build(existentes);
+    let tentativas = 0;
+    prisma.pessoas.create.mockImplementation(async ({ data }: any) => {
+      tentativas++;
+      if (tentativas === 1) {
+        existentes.push({ id: 9, id_condominio: 1, nome: 'Fulano Ouvido', doc_identificacao: CPF, doc_origem: 'ia' });
+        throw Object.assign(new Error('dup'), { code: 'P2002' });
+      }
+      return { id: 501, ...data };
+    });
+    const r = await svc.obterOuCriar(1, { nome: 'Maria Souza', doc_identificacao: CPF } as any);
+    expect(r.id).toBe(501);
+    expect(existentes[0].doc_identificacao).toBeNull();
+    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'PESSOA_DOC_IA_TRANSFERIDO' }));
+  });
+});

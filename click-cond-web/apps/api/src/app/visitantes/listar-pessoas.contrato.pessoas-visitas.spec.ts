@@ -91,6 +91,14 @@ describe('listarPessoas (Pessoas/Visitas) — mesmo contrato do legado', () => {
     expect(p.statusLabel).toBe('Liberado');
   });
 
+  it('doc_origem: o selo do CPF dito à IA chega à lista (null quando digitado por gente)', async () => {
+    const [ia]: any[] = await servico([visita(10, 5 * MIN)], { doc_identificacao: '52998224725', doc_origem: 'ia' }).listarPessoas(1);
+    expect(ia.doc_origem).toBe('ia');
+    expect(ia.doc_identificacao).not.toBe('52998224725');
+    const [gente]: any[] = await servico([visita(10, 5 * MIN)], { doc_identificacao: '52998224725' }).listarPessoas(1);
+    expect(gente.doc_origem).toBeNull();
+  });
+
   it('tag de uma visita que não é a principal ainda aparece na pessoa', async () => {
     const [p]: any[] = await servico([
       visita(10, 2 * H, { tag_rfid: 'TAG-ANTIGA', data_entrada: new Date(Date.now() - H), data_saida: new Date(Date.now() - 30 * MIN) }),

@@ -305,7 +305,12 @@ export function janelaDaValidade(
  * - Bancada 29/11 (tarde): primeiro nome mal ouvido ("nisio" × "Vinicius") com um CPF válido que
  *   acha exatamente uma Pessoa do condomínio e os sobrenomes batendo (sobrenomesBatem) também é
  *   ela — fica no log e na auditoria. O rosto segue a regra da Pessoa existente (nome completo).
- * - Pessoa nova nasce SEM documento (revisão final, I1): o dito fica só no pedido.
+ * - Pessoa nova (decisão do dono 11/12, substitui a regra I1 de "nasce sem documento"): grava o CPF
+ *   dito quando ele tem 11 dígitos com dígito verificador válido E nenhuma Pessoa do condomínio já o tem,
+ *   com o selo `doc_origem = 'ia'` ("CPF informado à IA", não conferido). Outro documento (não CPF) não
+ *   é gravado — fica só no pedido. Se o dono verdadeiro do CPF for cadastrado depois com outro nome,
+ *   PessoasService.obterOuCriar tira o documento desta Pessoa (auditado). Pessoa existente nunca ganha
+ *   nem perde documento por aqui.
  * - Pessoa existente nunca tem nome nem foto reescritos a partir da portaria virtual.
  * - Visita aberta e vigente agora dessa Pessoa na unidade (o pedreiro da semana): é ela — nada novo
  *   é criado e nenhuma outra visita é revogada (nunca há `desativarOutrosCodigos` aqui).
@@ -747,11 +752,11 @@ export class InterfoneCadastroService {
     const rostoNaVisita = pessoa ? rostoNaReaproveitada : comRosto;
     const pessoaJaExistia = !!pessoa;
     if (!pessoa) {
-      const doc = documentoQueIdentifica(e.cpf);
-      const cpf = doc && /^\d{11}$/.test(doc) && cpfValido(doc) ? doc : null;
-      const jaTem = cpf ? await this.prisma.pessoas.findFirst({ where: { id_condominio: e.idCondominio, doc_identificacao: cpf }, select: { id: true } }) : null;
+      const cpf = await this.cpfParaPessoaNova(e.idCondominio, e.cpf);
       // A foto da chamada vai para a ficha sempre (decisão do dono, 30/11); o rosto, só com comRosto.
-      pessoa = await this.pessoaNova(e.idCondominio, nome, servico, registro, jaTem ? null : cpf);
+      // O porteiro conferiu o CPF com o visitante (sem selo); o morador do app usou o que a IA ouviu ('ia').
+      const origem = cpf && perfil.origem === 'morador_interfone' ? 'ia' : null;
+      pessoa = await this.pessoaNova(e.idCondominio, nome, servico, registro, cpf, origem);
       fotoRegistro = !comRosto && !!pessoa.foto_pessoa;
     }
     const { inicio, fim } = janela;
@@ -1005,7 +1010,9 @@ export class InterfoneCadastroService {
     const rostoNaVisita = pessoa ? rostoNaReaproveitada : comRosto;
     if (!pessoa) {
       // A foto da chamada vai para a ficha sempre (decisão do dono, 30/11); o rosto, só com comRosto.
-      pessoa = await this.pessoaNova(p.id_condominio, nome, servico, registro);
+      // CPF dito à IA (válido e de ninguém do condomínio) com o selo 'ia' (decisão do dono 11/12).
+      const cpf = await this.cpfParaPessoaNova(p.id_condominio, p.documento);
+      pessoa = await this.pessoaNova(p.id_condominio, nome, servico, registro, cpf, cpf ? 'ia' : null);
       fotoRegistro = !comRosto && !!pessoa.foto_pessoa;
     }
     const visita: any = await this.visitas.criarVisita(
@@ -1191,19 +1198,40 @@ export class InterfoneCadastroService {
   }
 
   /**
-   * Pessoa nova da portaria virtual: SEMPRE sem documento (revisão final, I1). O documento foi dito,
-   * não conferido — gravado aqui, o próximo cadastro desse CPF pelo app (PessoasService.obterOuCriar)
-   * acharia esta Pessoa, com o rosto de quem estava no portão. Ele fica só em Interfone_Pedidos.documento
-   * (o morador vê no app) e na auditoria.
+   * O CPF dito que a Pessoa NOVA pode receber: 11 dígitos com dígito verificador válido e de nenhuma
+   * Pessoa do condomínio. Outro documento (RG, passaporte) ou CPF inválido/já de alguém: null.
    */
-  private async pessoaNova(idCondominio: number, nome: string, servico: boolean, fotoChamada: FotoDeRegistro | null, documento: string | null = null) {
+  private async cpfParaPessoaNova(idCondominio: number, dito: string | null | undefined): Promise<string | null> {
+    const doc = documentoQueIdentifica(dito ?? null);
+    const cpf = doc && /^\d{11}$/.test(doc) && cpfValido(doc) ? doc : null;
+    if (!cpf) return null;
+    const jaTem = await this.prisma.pessoas.findFirst({ where: { id_condominio: idCondominio, doc_identificacao: cpf }, select: { id: true } });
+    return jaTem ? null : cpf;
+  }
+
+  /**
+   * Pessoa nova da portaria virtual. Decisão do dono (11/12, substitui a regra I1 "sempre sem
+   * documento"): o CPF dito à IA entra com `doc_origem = 'ia'` (cpfParaPessoaNova decide se pode). O
+   * próximo cadastro desse CPF por gente (PessoasService.obterOuCriar) com o mesmo nome confirma o
+   * documento (zera o selo); com outro nome, o dono verdadeiro ganha e esta Pessoa perde o documento —
+   * o rosto de quem estava no portão nunca vai para o dono do CPF.
+   */
+  private async pessoaNova(
+    idCondominio: number,
+    nome: string,
+    servico: boolean,
+    fotoChamada: FotoDeRegistro | null,
+    documento: string | null = null,
+    docOrigem: 'ia' | null = null,
+  ) {
     const foto = fotoChamada ? await this.subirFoto(fotoChamada.foto, fotoChamada.pasta) : null;
     return this.prisma.pessoas.create({
       data: {
         id_condominio: idCondominio,
         nome,
-        // Só o cadastro pelo porteiro passa o CPF (ele conferiu com o visitante); a portaria virtual, nunca.
+        // Porteiro: CPF conferido com o visitante (sem selo). Portaria virtual/morador: dito à IA ('ia').
         doc_identificacao: documento,
+        doc_origem: documento ? docOrigem : null,
         foto_pessoa: foto,
         tipo_pessoa: servico ? 'prestador' : 'visitante',
       },

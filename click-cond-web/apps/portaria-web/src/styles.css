@@ -250,6 +250,14 @@ html.light {
     color: var(--on-accent);
     border-color: var(--accent);
   }
+  /* Selo discreto do CPF dito à portaria virtual (IA), não conferido. */
+  .ps-tag-ia {
+    height: 18px;
+    padding: 0 6px;
+    font-size: 9px;
+    letter-spacing: 0.12em;
+    vertical-align: middle;
+  }
   /* Chip de dia da semana (Prestador e Funcionário): um padrão só. Marcado = preenchido; desmarcado = vazado, sem "•". */
   .ps-dia-chip {
     height: 30px;
