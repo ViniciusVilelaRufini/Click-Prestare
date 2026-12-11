@@ -119,3 +119,36 @@ export function lerFila(texto: string | null | undefined): number[] {
 export function isentoDoTetoPorHora(motivo: string, chave: string): boolean {
   return motivo === 'emergencia' || chave.startsWith('alarme:panico:') || chave.startsWith('alarme:porta_violada:');
 }
+
+/**
+ * Chave do fato de um alerta do Guarita (o mesmo tipo no mesmo aparelho): cada repetição grava outro
+ * Guarita_Alertas, mas é o mesmo alarme. O visto do console em QUALQUER alerta do fato o resolve.
+ */
+export function chaveDoAlertaGuarita(tipo: string, idDevice: number): string {
+  return `alarme:${tipo}:device:${idDevice}`;
+}
+
+/** W1: rodada de emergência começada sem toque saído segura a espera só por este tempo (o push.tocar termina). */
+export const ESPERA_TOQUE_RODADA_MS = 5_000;
+/** W1: sem rodada de emergência começada até este tempo depois do alerta da IA, o alarme entra no "todos". */
+export const SAIR_DA_ESPERA_MS = 1_500;
+
+/**
+ * W1: a rodada do responsável de EMERGÊNCIA na chamada (chamar_responsavel):
+ *  - `tocando`: começou dentro da janela e já tocou alguém (tocou_ids não vazio);
+ *  - `comecando`: começou há menos de 5 s e ainda não tocou ninguém (o push.tocar está saindo);
+ *  - `muda`: começou há 5 s ou mais e não tocou ninguém (Firebase/APNs recusaram);
+ *  - `nenhuma`: sem rodada de emergência, ou a rodada já passou da janela.
+ */
+export type RodadaEmergencia = 'tocando' | 'comecando' | 'muda' | 'nenhuma';
+export function rodadaDaEmergencia(
+  c: { ia_responsavel_motivo?: string | null; ia_chamando_em?: Date | string | null; tocou_ids?: string | null } | null | undefined,
+  agoraMs: number,
+  janelaMs: number,
+): RodadaEmergencia {
+  if (!c || c.ia_responsavel_motivo !== 'emergencia' || !c.ia_chamando_em) return 'nenhuma';
+  const desde = agoraMs - new Date(c.ia_chamando_em).getTime();
+  if (desde >= janelaMs) return 'nenhuma';
+  if (lerFila(c.tocou_ids).length > 0) return 'tocando';
+  return desde < ESPERA_TOQUE_RODADA_MS ? 'comecando' : 'muda';
+}

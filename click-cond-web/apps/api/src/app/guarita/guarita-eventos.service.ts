@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
 import { AlarmePlantaoService } from '../plantao/alarme-plantao.service';
+import { chaveDoAlertaGuarita } from '../plantao/alarme-regras';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
@@ -345,7 +346,7 @@ export class GuaritaEventosService {
       .then(() =>
         this.plantao!.avisar({
           idCondominio: device.id_condominio,
-          chave: `alarme:${tipo}:device:${device.id}`,
+          chave: chaveDoAlertaGuarita(tipo, device.id),
           titulo,
           corpo: descricao,
           ...(ocorrido ? { quando: ocorrido } : {}),

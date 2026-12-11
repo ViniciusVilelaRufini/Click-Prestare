@@ -56,12 +56,15 @@ const CANAL_TOQUE: Record<string, string> = {
   push: 'aviso comum',
   email: 'e-mail',
   fim: 'aviso de encerramento',
+  retoque: 'toque repetido',
 };
 const RESULTADO_TOQUE: Record<string, string> = {
   ok: '',
   falha: 'falhou',
   sem_app: 'sem app',
-  teto: 'não tocou (limite de toques)',
+  // O teto por pessoa manda o aviso comum de hoje no lugar do alarme (R2).
+  teto: 'limite atingido — aviso comum',
+  enviando: 'enviando',
 };
 const FIM_ALARME: Record<string, string> = {
   ciente: 'Ciente',

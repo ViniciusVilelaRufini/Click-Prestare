@@ -106,7 +106,7 @@ describe('AlarmePlantaoService.acionar', () => {
 
   it('emergência com a chamada do responsável tocando → espera (sem tocar) e confere a chamada', async () => {
     const { svc, notifications, linha } = montar({
-      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-5) }] },
+      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-5), tocou_ids: '[51]' }] },
     });
     const r = await svc.acionar({ ...panico, motivo: 'emergencia', chave: 'emergencia:chamada:900', origem: { tipo: 'chamada', id: 900 } }, em(0));
     expect(r).toBe('tocando');
@@ -122,7 +122,7 @@ describe('AlarmePlantaoService.acionar', () => {
 
   it('ia_urgente com chamada atendida por um responsável → ciente automático com o nome dele', async () => {
     const { svc, tabelas, linha, alarmesPara, auditoria } = montar({
-      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-5) }] },
+      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-5), tocou_ids: '[51]' }] },
     });
     await svc.acionar({ ...panico, motivo: 'emergencia', chave: 'emergencia:chamada:900', origem: { tipo: 'chamada', id: 900 } }, em(0));
     Object.assign(tabelas['interfone_Chamadas'][0], { atendida_por_tipo: 'morador', atendida_por_id: 51, atendida_por_nome: 'Beto' });
@@ -533,7 +533,7 @@ describe('AlarmePlantaoService — onda de correção', () => {
 
     const com = montar({ extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia' }] } });
     await com.svc.acionar(emergencia900, em(0));
-    Object.assign(com.tabelas['interfone_Chamadas'][0], { ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(3) });
+    Object.assign(com.tabelas['interfone_Chamadas'][0], { ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(3), tocou_ids: '[51]' });
     await com.svc.rodada(em(10));
     await com.svc.rodada(em(30));
     expect(com.linha().passo).toBe(PASSO_ESPERA);

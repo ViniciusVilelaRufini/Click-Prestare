@@ -6,6 +6,8 @@ import { MailService } from '../common/mail/mail.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
 import { AlarmePlantaoService } from '../plantao/alarme-plantao.service';
+import { PASSO_ESPERA, SAIR_DA_ESPERA_MS, rodadaDaEmergencia } from '../plantao/alarme-regras';
+import type { RodadaEmergencia } from '../plantao/alarme-regras';
 import { unidadeDaChamada } from './interfone.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela } from './estado-interfone';
@@ -125,16 +127,6 @@ const dormir = (ms: number) =>
     const t = setTimeout(ok, ms);
     t.unref?.();
   });
-
-/** `tocou_ids` (JSON de ids) tem alguém? Texto inválido conta vazio. */
-function tocouAlguem(v: unknown): boolean {
-  try {
-    const l = JSON.parse(String(v ?? '[]'));
-    return Array.isArray(l) && l.length > 0;
-  } catch {
-    return false;
-  }
-}
 
 type Destinatario = { id: number; name: string | null; email: string | null; fcm_token: string | null };
 
@@ -521,49 +513,69 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
   }
 
   /**
-   * E2 (11/12): enquanto corre o prazo da IA, confere se a cascata entregou de verdade — algum toque do
-   * alarme, e-mail ou push comum (teto por pessoa) desta emergência com resultado 'ok' — ou se a rodada do responsável de emergência
-   * desta chamada já tocou alguém (a espera do alarme). Para no primeiro sim, no fim do prazo, ou quando
-   * o acionar terminou e a última conferência deu não. Falha de consulta conta "não".
+   * E2 + W1 (11/12): enquanto corre o prazo da IA, confere se a cascata entregou de verdade — algum
+   * toque do alarme, e-mail ou push comum (teto por pessoa) desta emergência com resultado 'ok' — ou se
+   * a rodada do responsável de emergência desta chamada já tocou alguém (tocou_ids).
+   * W1: ~1,5 s depois do alerta, sem rodada de emergência começada e com o alarme em espera, tira o
+   * alarme da espera (toca todos na hora) e segue conferindo o Toque 'ok' até o prazo. Com rodada
+   * começada ou alarme em espera, não para quando o acionar termina: confere até o prazo. Sem rodada e
+   * sem espera, para logo que o acionar termina e a última conferência deu não. Falha de consulta conta "não".
    */
   private async vigiarEntrega(c: ChamadaDoAlerta, ate: number, confirmou: () => void, parar: () => boolean, acionarTerminou: () => boolean): Promise<void> {
     const chave = chaveDaEmergencia(c.id);
-    while (!parar()) {
+    const sairEm = ate - PRAZO_CONFIRMA_MS + SAIR_DA_ESPERA_MS;
+    let tirouDaEspera = false;
+    for (;;) {
+      // Já confirmado (ex.: o push comum de outro síndico): o vigia continua só para tirar o alarme da
+      // espera sem rodada (W1) — senão os do alarme só tocariam no tick de 10–15 s.
+      const jaConfirmado = parar();
       const terminou = acionarTerminou();
-      if (await this.entregouPelaCascata(c, chave)) {
-        confirmou();
+      const v = await this.conferirCascata(c, chave);
+      // A própria cascata entregou (rodada tocando ou Toque 'ok'): nada mais a vigiar.
+      if (v.entregou) {
+        if (!jaConfirmado) confirmou();
         return;
       }
-      if (terminou || Date.now() + VIGIA_ENTREGA_MS > ate) return;
+      const confirmado = jaConfirmado;
+      const podeTirar = !tirouDaEspera && v.emEspera && v.rodada === 'nenhuma' && !!this.alarmes;
+      if (podeTirar && Date.now() >= sairEm) {
+        tirouDaEspera = true;
+        await this.alarmes!.sairDaEspera(c.id_condominio, chave);
+        continue;
+      }
+      if (confirmado && terminou && !podeTirar) return;
+      const aguardando = v.emEspera || v.rodada === 'comecando';
+      if (!confirmado && terminou && !aguardando) return;
+      if (Date.now() + VIGIA_ENTREGA_MS > ate) return;
       await dormir(VIGIA_ENTREGA_MS);
     }
   }
 
-  private async entregouPelaCascata(c: ChamadaDoAlerta, chave: string): Promise<boolean> {
+  private async conferirCascata(c: ChamadaDoAlerta, chave: string): Promise<{ entregou: boolean; rodada: RodadaEmergencia; emEspera: boolean }> {
+    let rodada: RodadaEmergencia = 'nenhuma';
     try {
       const ch = await this.prisma.interfone_Chamadas.findUnique({
         where: { id: c.id },
         select: { ia_responsavel_motivo: true, ia_chamando_em: true, tocou_ids: true },
       });
-      if (
-        ch?.ia_responsavel_motivo === 'emergencia' &&
-        ch.ia_chamando_em &&
-        Date.now() - new Date(ch.ia_chamando_em).getTime() < JANELA_RODADA_RESPONSAVEL_MS &&
-        tocouAlguem(ch.tocou_ids)
-      ) {
-        return true;
-      }
+      rodada = rodadaDaEmergencia(ch, Date.now(), JANELA_RODADA_RESPONSAVEL_MS);
+      if (rodada === 'tocando') return { entregou: true, rodada, emEspera: false };
     } catch (e) {
       this.logger.warn(`portaria virtual: rodada do responsável da chamada ${c.id} não conferiu: ${(e as Error)?.message ?? e}`);
     }
     try {
-      const alarme = await this.prisma.plantao_Alarmes.findFirst({ where: { id_condominio: c.id_condominio, chave }, orderBy: { id: 'desc' }, select: { id: true } });
-      if (!alarme) return false;
+      const alarme = await this.prisma.plantao_Alarmes.findFirst({
+        where: { id_condominio: c.id_condominio, chave },
+        orderBy: { id: 'desc' },
+        select: { id: true, passo: true, encerrado_em: true },
+      });
+      if (!alarme) return { entregou: false, rodada, emEspera: false };
+      const emEspera = alarme.passo === PASSO_ESPERA && !alarme.encerrado_em;
       const ok = await this.prisma.plantao_Alarmes_Toques.count({ where: { id_alarme: alarme.id, resultado: 'ok', canal: { in: ['alarme', 'email', 'push'] } } });
-      return ok > 0;
+      return { entregou: ok > 0, rodada, emEspera };
     } catch (e) {
       this.logger.warn(`portaria virtual: toques do alarme da chamada ${c.id} não conferiram: ${(e as Error)?.message ?? e}`);
-      return false;
+      return { entregou: false, rodada, emEspera: false };
     }
   }
 

@@ -28,8 +28,11 @@ import {
   TOQUE_MIN_INTERVALO_PESSOA_MS,
   FASE_TODOS_MS,
   ESPERA_CURTA_MS,
+  ESPERA_TOQUE_RODADA_MS,
   LIMITE_EMERGENCIA,
   isentoDoTetoPorHora,
+  chaveDoAlertaGuarita,
+  rodadaDaEmergencia,
   duracaoDoPasso,
   ehPassoIndividual,
   esperaEmergenciaMs,
@@ -264,9 +267,12 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     let passo = 0;
     if (emergencia) passo = (await this.deveEsperarChamada(e, agora)) ? PASSO_ESPERA : PASSO_TODOS;
     const linha = await this.criar(e, alarmaveis.map((p) => p.id), passo, agora, {});
-    const entregues = !emergencia ? await this.legadoComJanela(linha.id, passo, legado, e, nomeCond, agora) : 0;
-    // Toque na hora: o laço só age de novo no re-toque ou no fim do passo.
-    if (passo !== PASSO_ESPERA) await this.entrarNoPasso(linha, passo, agora, alarmaveis, nomeCond);
+    // Toque na hora (o laço só age de novo no re-toque ou no fim do passo), junto com o aviso comum de
+    // quem tem app antigo: o SMTP lento desse aviso não pode atrasar o alarme.
+    const [entregues] = await Promise.all([
+      !emergencia ? this.legadoComJanela(linha.id, passo, legado, e, nomeCond, agora) : Promise.resolve(0),
+      passo !== PASSO_ESPERA ? this.entrarNoPasso(linha, passo, agora, alarmaveis, nomeCond) : Promise.resolve(),
+    ]);
     this.logger.log(`plantão: alarme #${linha.id} "${e.titulo}" (${e.chave}) tocando no condomínio ${e.idCondominio} (${alarmaveis.length} com alarme, ${legado.length} aviso comum)`);
     return R('tocando', entregues);
   }
@@ -364,42 +370,58 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   }
 
   /**
-   * R7 (17): emergência que nasce de uma chamada espera antes de tocar como alarme — a chamada do
-   * responsável já toca (`ia_responsavel_motivo = 'emergencia'` dentro da janela de toque) ou a chamada
-   * ainda está com a IA (ela pode chamar o responsável logo depois; espera curta de 10 s).
+   * W1 (substitui a espera curta do R7 17): a emergência que nasce de uma chamada só fica em silêncio
+   * (PASSO_ESPERA) enquanto a rodada do responsável de emergência está começando (< 5 s, push.tocar
+   * saindo) ou já tocou alguém (tocou_ids) dentro da janela do toque. Rodada que não tocou ninguém em
+   * 5 s → "todos". Sem rodada e chamada ainda na IA → espera curta: o alerta da IA tira da espera
+   * (`sairDaEspera`) ~1,5 s depois se nenhuma rodada começar; o tick, aos 10–15 s, é a rede de segurança.
    */
   private async deveEsperarChamada(e: EntradaAlarme, agora: Date): Promise<boolean> {
     if (e.origem?.tipo !== 'chamada') return false;
-    const c = await this.db.interfone_Chamadas.findUnique({
-      where: { id: e.origem.id },
-      select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true },
-    });
+    const c = await this.chamadaDaEmergencia(e.origem.id);
     if (!c) return false;
-    if (c.ia_responsavel_motivo === 'emergencia' && c.ia_chamando_em) {
-      const espera = await this.esperaDoCondominio(e.idCondominio);
-      if (agora.getTime() - new Date(c.ia_chamando_em).getTime() < espera) return true;
-    }
+    const rodada = rodadaDaEmergencia(c, agora.getTime(), await this.esperaDoCondominio(e.idCondominio));
+    if (rodada === 'tocando' || rodada === 'comecando') return true;
+    if (rodada === 'muda') return false;
     return c.estado === 'ia';
   }
 
-  /**
-   * Até quando a emergência espera a chamada (R7 17/22): rodada de responsável de emergência tocando →
-   * `ia_chamando_em` + janela de toque (mín. 10 s do início); sem rodada → 10 s; chamada fora da IA
-   * (encerrada ou atendida por outro) → já.
-   */
+  /** Até quando a emergência espera a chamada (W1): fora da IA ou rodada muda → já. */
   private async fimDaEspera(a: LinhaAlarme, ini: number, t: number): Promise<number> {
-    const c = a.origem_id
-      ? await this.db.interfone_Chamadas.findUnique({
-          where: { id: a.origem_id },
-          select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true },
-        })
-      : null;
+    const c = a.origem_id ? await this.chamadaDaEmergencia(a.origem_id) : null;
     if (!c || c.estado !== 'ia') return t;
-    if (c.ia_responsavel_motivo === 'emergencia' && c.ia_chamando_em) {
-      const espera = await this.esperaDoCondominio(a.id_condominio);
-      return Math.max(ini + ESPERA_CURTA_MS, new Date(c.ia_chamando_em).getTime() + espera);
-    }
+    const espera = await this.esperaDoCondominio(a.id_condominio);
+    const rodada = rodadaDaEmergencia(c, t, espera);
+    const chamandoEm = c.ia_chamando_em ? new Date(c.ia_chamando_em).getTime() : 0;
+    if (rodada === 'tocando') return Math.max(ini + ESPERA_CURTA_MS, chamandoEm + espera);
+    if (rodada === 'comecando') return chamandoEm + ESPERA_TOQUE_RODADA_MS;
+    if (rodada === 'muda') return t;
     return ini + ESPERA_CURTA_MS;
+  }
+
+  private chamadaDaEmergencia(id: number): Promise<{ estado: string; ia_responsavel_motivo: string | null; ia_chamando_em: Date | null; tocou_ids: string | null } | null> {
+    return this.db.interfone_Chamadas.findUnique({
+      where: { id },
+      select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true, tocou_ids: true },
+    });
+  }
+
+  /**
+   * W1: o alerta da IA viu que nenhuma rodada de responsável começou (~1,5 s): o alarme da emergência
+   * sai da espera e toca todos na hora (escrita condicional -1 → 100). true = saiu agora. Nunca lança.
+   */
+  async sairDaEspera(idCondominio: number, chave: string): Promise<boolean> {
+    try {
+      const a: LinhaAlarme | null = await this.db.plantao_Alarmes.findFirst({
+        where: { id_condominio: idCondominio, chave, encerrado_em: null, ciente_em: null, passo: PASSO_ESPERA },
+        orderBy: { id: 'desc' },
+      });
+      if (!a) return false;
+      return await this.mudarPasso(a, PASSO_TODOS, new Date());
+    } catch (err: any) {
+      this.logger.warn(`plantão: tirar da espera o alarme ${chave} falhou: ${err?.message ?? err}`);
+      return false;
+    }
   }
 
   // ─────────────────────────────────────────── laço
@@ -468,6 +490,9 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
       return;
     }
 
+    // W3: a entrada no passo falhou (ex.: banco passageiro) → refaz o toque de entrada (sem o e-mail).
+    if (await this.entradaPerdida(a, t)) await this.entrarNoPasso(a, a.passo, agora, undefined, undefined, { refazendo: true });
+
     if (ehPassoIndividual(a.passo)) {
       if (t >= ini + PASSO_INDIVIDUAL_MS) {
         if (a.motivo === 'teste') {
@@ -497,6 +522,20 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     }
   }
 
+  /**
+   * W3: passo individual ou "todos" iniciado há ~5 s ou mais sem nenhum Toque de entrada (canal 'alarme',
+   * qualquer resultado, inclusive 'teto'/'falha') neste passo. Teste e passo vencido não refazem.
+   */
+  private async entradaPerdida(a: LinhaAlarme, t: number): Promise<boolean> {
+    if (!(ehPassoIndividual(a.passo) || a.passo === PASSO_TODOS)) return false;
+    const ini = new Date(a.passo_iniciado_em).getTime();
+    if (t - ini < TICK_MS || t >= ini + duracaoDoPasso(a.passo, 0)) return false;
+    const n = await this.db.plantao_Alarmes_Toques.count({ where: { id_alarme: a.id, passo: a.passo, canal: 'alarme' } });
+    if (n > 0) return false;
+    // Ninguém para tocar (todos disseram "Não posso", sem aparelho com o alarme): nada a refazer.
+    return (await this.alvos(a, a.passo)).some((p) => p.aparelhos.length > 0);
+  }
+
   /** Re-agenda sem mudar o passo; só uma rodada consegue (escrita condicional). */
   private async adiar(a: LinhaAlarme, quando: Date): Promise<boolean> {
     const w = await this.db.plantao_Alarmes.updateMany({
@@ -521,13 +560,22 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   }
 
   /** Toque de entrada no passo (+ e-mail uma vez no "todos"). */
-  private async entrarNoPasso(a: LinhaAlarme, passo: number, agora: Date, pessoas?: Pessoa[], nomeCond?: string): Promise<void> {
-    const r = await this.tocar(a, passo, agora, { pessoas, nomeCond });
-    if (passo === PASSO_TODOS) {
-      // R6: o e-mail sai em segundo plano, fora do lock do laço (e do prazo da IA).
-      this.emSegundoPlano(`e-mail do alarme #${a.id}`, () => this.emailDoTodos(a, pessoas, nomeCond, agora));
-      return;
+  private async entrarNoPasso(a: LinhaAlarme, passo: number, agora: Date, pessoas?: Pessoa[], nomeCond?: string, o: { refazendo?: boolean } = {}): Promise<void> {
+    let r: { mortos: boolean };
+    try {
+      r = await this.tocar(a, passo, agora, { pessoas, nomeCond });
+    } catch (err) {
+      // W3: o laço refaz a entrada no próximo tick (processar → entradaPerdida), não no re-toque de 30 s.
+      await this.db.plantao_Alarmes
+        .updateMany({ where: { id: a.id, passo, ciente_em: null, encerrado_em: null }, data: { proximo_em: new Date(agora.getTime() + TICK_MS) } })
+        .catch(() => undefined);
+      throw err;
+    } finally {
+      // R6: o e-mail sai em segundo plano, fora do lock do laço (e do prazo da IA). W3: num finally, para
+      // uma falha no toque não perder o único e-mail do "todos" (a entrada refeita não reenvia).
+      if (passo === PASSO_TODOS && !o.refazendo) this.emSegundoPlano(`e-mail do alarme #${a.id}`, () => this.emailDoTodos(a, pessoas, nomeCond, agora));
     }
+    if (passo === PASSO_TODOS) return;
     // Token morto: a pessoa não foi alcançada e a cascata não espera por ela (passo encurtado para 0).
     if (ehPassoIndividual(passo) && r.mortos && a.motivo !== 'teste') {
       await this.db.plantao_Alarmes.updateMany({
@@ -550,7 +598,7 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   /**
    * Manda o push de alarme aos alvos do passo. Re-toque: só iPhone (o Android segue tocando sozinho).
    * R2: o toque de ENTRADA sempre sai; acima de 20 entradas/hora a pessoa recebe o push comum + e-mail
-   * (Toque `teto`). Re-toque e reenvio: no máximo 1 a cada 20 s por pessoa, somando os alarmes.
+   * (Toque `teto`). Re-toque: no máximo 1 a cada 20 s por pessoa, somando os alarmes (o reenvio do texto novo sempre sai).
    * R5: o Toque nasce `enviando` antes do envio; depois, se o alarme foi encerrado no meio, o fim vai
    * a quem acabou de ser tocado.
    */
@@ -584,15 +632,20 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
         mortos = false;
         continue;
       }
-      if (!entrada && (await this.tocadoHaPouco(p.id, agora))) {
+      // W4: só o re-toque passa pelo limite de 20 s; o reenvio do texto novo da emergência sempre sai.
+      if (o.retoque && (await this.tocadoHaPouco(p.id, agora))) {
         mortos = false;
         continue;
       }
       if (entrada && (await this.passouDoTetoHora(p.id, agora))) {
         mortos = false;
         await this.registrarToque(a.id, p.id, passo, 'alarme', 'teto', agora);
-        // Nunca silêncio: acima do teto, o aviso comum de hoje.
-        await this.avisarLegado(a.id, passo, [p], this.entradaDaLinha(a), nomeCond, agora);
+        // Nunca silêncio: acima do teto, o aviso comum de hoje — em segundo plano (W2: o SMTP não segura
+        // o lock do laço). No "todos" só o push (o e-mail é o do "todos"); o teste só registra o teto.
+        if (a.motivo !== 'teste') {
+          const semEmail = passo === PASSO_TODOS;
+          this.emSegundoPlano(`teto do alarme #${a.id}`, () => this.avisarLegado(a.id, passo, [p], this.entradaDaLinha(a), nomeCond, agora, { semEmail }));
+        }
         continue;
       }
       const idToque = await this.registrarToque(a.id, p.id, passo, entrada ? 'alarme' : 'retoque', 'enviando', agora);
@@ -659,26 +712,35 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
 
   /** Entrada no "todos": e-mail uma vez a quem está na fila e tem e-mail ("ninguém confirmou ainda"). */
   private async emailDoTodos(a: LinhaAlarme, pessoas?: Pessoa[], nomeCond?: string, agora: Date = new Date()): Promise<void> {
+    // W4: o e-mail roda em segundo plano; se o alarme foi encerrado nesse meio-tempo (Ciente, visto), não sai.
+    if (!(await this.aberto(a.id))) return;
     const fila = lerFila(a.fila);
     const lista = pessoas ?? (await this.pessoas(fila));
     const cond = nomeCond ?? (await this.nomeDoCondominio(a.id_condominio));
     const quando = FMT_QUANDO.format(new Date(a.created_at ?? agora)).replace(', ', ' ');
     const vistos = new Set<string>();
     let saiu = 0;
+    const envios: Promise<void>[] = [];
     for (const p of lista) {
       const destino = (p.email ?? '').trim();
       if (!destino || vistos.has(destino.toLowerCase())) continue;
       vistos.add(destino.toLowerCase());
-      const ok = await Promise.resolve()
-        .then(() => this.mail.sendAlertaPlantao(destino, p.name?.trim() || 'responsável', cond, a.titulo, `${a.corpo} Ninguém confirmou ainda.`, quando))
-        .then(() => true)
-        .catch((err) => {
-          this.logger.warn(`plantão: e-mail do alarme #${a.id} ao usuário #${p.id} falhou: ${err?.message ?? err}`);
-          return false;
-        });
-      if (ok) saiu++;
-      await this.registrarToque(a.id, p.id, PASSO_TODOS, 'email', ok ? 'ok' : 'falha', agora);
+      // W4: em paralelo — um SMTP pendurado não segura os outros e-mails.
+      envios.push(
+        Promise.resolve()
+          .then(() => this.mail.sendAlertaPlantao(destino, p.name?.trim() || 'responsável', cond, a.titulo, `${a.corpo} Ninguém confirmou ainda.`, quando))
+          .then(() => true)
+          .catch((err) => {
+            this.logger.warn(`plantão: e-mail do alarme #${a.id} ao usuário #${p.id} falhou: ${err?.message ?? err}`);
+            return false;
+          })
+          .then(async (ok) => {
+            if (ok) saiu++;
+            await this.registrarToque(a.id, p.id, PASSO_TODOS, 'email', ok ? 'ok' : 'falha', agora);
+          }),
+      );
     }
+    await Promise.allSettled(envios);
     if (!saiu) this.logger.warn(`plantão: alarme #${a.id} chegou ao "todos" sem e-mail enviado`);
   }
 
@@ -921,7 +983,18 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   /** Console ou central deram visto no alerta do Guarita: encerra `resolvido`. Nunca lança. */
   async resolverPorOrigem(tipo: 'guarita_alerta', id: number, quem: string): Promise<void> {
     try {
-      const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({ where: { origem_tipo: tipo, origem_id: id, encerrado_em: null } });
+      // O alarme nasce do 1º alerta do fato; as repetições (pânico apertado de novo) são outros alertas
+      // no console. O visto em qualquer um deles resolve o alarme do mesmo fato (mesma chave).
+      const alerta = await this.db.guarita_Alertas.findUnique({ where: { id }, select: { id_condominio: true, id_device: true, tipo: true, created_at: true } });
+      // Só alarme que já existia quando este alerta chegou (o alerta antigo do mesmo aparelho, de antes do
+      // alarme, não resolve o fato de agora). Folga de 1 min: o alarme nasce logo depois do 1º alerta.
+      const mesmoFato =
+        alerta?.id_device && alerta.created_at
+          ? [{ id_condominio: alerta.id_condominio, chave: chaveDoAlertaGuarita(alerta.tipo, alerta.id_device), created_at: { lte: new Date(new Date(alerta.created_at).getTime() + 60_000) } }]
+          : [];
+      const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({
+        where: { encerrado_em: null, OR: [{ origem_tipo: tipo, origem_id: id }, ...mesmoFato] },
+      });
       for (const a of linhas) await this.encerrar(a, 'resolvido', new Date(), `Visto no console por ${umaLinha(quem) || 'alguém'}`, true);
     } catch (err: any) {
       this.logger.warn(`plantão: resolver o alarme do alerta ${id} falhou: ${err?.message ?? err}`);
@@ -1082,7 +1155,15 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
    * O caminho de hoje (alerta-plantao.service.ts antes do alarme): push comum `plantao_alerta` +
    * e-mail, na hora, a quem tem app antigo. Registra em Toques (`push` / `email`).
    */
-  private async avisarLegado(idAlarme: number, passo: number, pessoas: Pessoa[], e: EntradaAlarme, nomeCond: string, agora: Date): Promise<number> {
+  private async avisarLegado(
+    idAlarme: number,
+    passo: number,
+    pessoas: Pessoa[],
+    e: EntradaAlarme,
+    nomeCond: string,
+    agora: Date,
+    o: { semEmail?: boolean } = {},
+  ): Promise<number> {
     const titulo = this.tituloComCondominio(e.titulo, nomeCond);
     const quando = FMT_QUANDO.format(e.quando ?? agora).replace(', ', ' ');
     const dados = { type: 'plantao_alerta', id_condominio: String(e.idCondominio) };
@@ -1108,7 +1189,7 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
             }),
         );
       }
-      const destino = (p.email ?? '').trim();
+      const destino = o.semEmail ? '' : (p.email ?? '').trim();
       if (destino && !emails.has(destino.toLowerCase())) {
         emails.add(destino.toLowerCase());
         envios.push(
