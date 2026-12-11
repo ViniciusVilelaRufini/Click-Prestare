@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Logger, Optional, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Logger, Optional, Post, Req, UseGuards } from '@nestjs/common';
+import { CrmAdminGuard } from '../../crm/crm-admin.guard';
 import { Throttle } from '@nestjs/throttler';
 import { MfaService } from './mfa.service';
 import { Public } from '../public.decorator';
@@ -91,6 +92,9 @@ export class MfaController {
 
   // Não é pública (pentest 04/11): cada chamada abre uma conexão SMTP (transporter.verify) e, em
   // falha, devolvia a mensagem crua do servidor de e-mail. Nenhum front-end a usa.
+  // M2 (11/12): era aberta a qualquer sessão (até morador). Agora só o admin do CRM (role + crm_Admins.ativo), e o
+  // service não devolve mais o erro cru do SMTP.
+  @UseGuards(CrmAdminGuard)
   @Get('health')
   async health() {
     return this.mfaService.checkMailHealth();
