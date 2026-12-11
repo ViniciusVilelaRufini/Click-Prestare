@@ -1,4 +1,5 @@
 import { signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { of, throwError } from 'rxjs';
 import { DashboardPageComponent } from './dashboard-page.component';
 
@@ -40,6 +41,23 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
       relogio: { agora: () => new Date('2026-12-11T13:00:00Z') },
       load: jest.fn(),
       fecharModalLiberar: jest.fn(),
+      apartamentos: signal([{ id: 10, bloco: 'A', apto: '106', fracao: null, id_condominio: 1 }]),
+      faciaisLigar: signal([]),
+      carregandoFaciais: signal(false),
+      erroFaciais: signal<string | null>(null),
+      interfone: {
+        ativo: signal(true),
+        emChamada: signal(null),
+        discando: signal(false),
+        atendendo: signal<number | null>(null),
+        ligarFacialComCadastro: jest.fn(() => Promise.resolve()),
+      },
+      interfoneApi: {
+        faciaisParaLigar: jest.fn(() => of([
+          { id: 13, nome: 'Garagem', registrado: false },
+          { id: 12, nome: 'Facial principal', registrado: true },
+        ])),
+      },
       ...over,
     });
     return { tela, service };
@@ -249,5 +267,85 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
     jest.advanceTimersByTime(2500);
     expect(tela.showLiberarModal()).toBe(true);
     jest.useRealTimers();
+  });
+
+  describe('"Ligar para o facial" na aba Novo (adendo 11/12)', () => {
+    const PRINCIPAL = { id: 12, nome: 'Facial principal', registrado: true };
+
+    it('abrir a aba Novo carrega os faciais (só com o interfone ativo)', () => {
+      const { tela } = nova();
+      expect(tela.interfoneApi.faciaisParaLigar).not.toHaveBeenCalled();
+      tela.irParaNovo();
+      expect(tela.interfoneApi.faciaisParaLigar).toHaveBeenCalledTimes(1);
+      expect(tela.faciaisLigar()).toEqual([{ id: 13, nome: 'Garagem', registrado: false }, PRINCIPAL]);
+      expect(tela.carregandoFaciais()).toBe(false);
+
+      const desligado = nova();
+      desligado.tela.interfone.ativo.set(false);
+      desligado.tela.irParaNovo();
+      expect(desligado.tela.interfoneApi.faciaisParaLigar).not.toHaveBeenCalled();
+      expect(desligado.tela.faciaisLigar()).toEqual([]);
+    });
+
+    it('erro ao carregar: mensagem e "Tentar de novo" recarrega; 403/404 = interfone desligado, sem mensagem', () => {
+      const { tela } = nova();
+      tela.interfoneApi.faciaisParaLigar.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 500 })));
+      tela.irParaNovo();
+      expect(tela.erroFaciais()).toBe('Não foi possível carregar os faciais.');
+      expect(tela.faciaisLigar()).toEqual([]);
+      tela.carregarFaciaisLigar();
+      expect(tela.erroFaciais()).toBeNull();
+      expect(tela.faciaisLigar()).toHaveLength(2);
+
+      const fora = nova();
+      fora.tela.interfoneApi.faciaisParaLigar.mockReturnValueOnce(throwError(() => new HttpErrorResponse({ status: 403 })));
+      fora.tela.irParaNovo();
+      expect(fora.tela.erroFaciais()).toBeNull();
+      expect(fora.tela.faciaisLigar()).toEqual([]);
+    });
+
+    it('Ligar: monta o pré-cadastro com o que foi digitado, liga pelo store e fecha a gaveta', () => {
+      const { tela } = nova();
+      tela.novoNome.set('  Lucas Vilela ');
+      tela.novoDoc.set('529.982.247-25');
+      tela.novoPrestador.set(true);
+      tela.novoIdApto.set(10);
+      tela.ligarFacialDoPainel(PRINCIPAL);
+      expect(tela.interfone.ligarFacialComCadastro).toHaveBeenCalledWith(12, 'Facial principal', {
+        nome: 'Lucas Vilela', cpf: '52998224725', id_apartamento: 10, tipo: 'servico', rotulo_apartamento: 'Bloco A · Apto 106',
+      });
+      expect(tela.fecharModalLiberar).toHaveBeenCalled();
+    });
+
+    it('Ligar com documento que não é CPF (RG) e sem apartamento: cpf e unidade vazios, tipo visita', () => {
+      const { tela } = nova();
+      tela.novoNome.set('');
+      tela.novoDoc.set('12.345.678-9');
+      tela.novoIdApto.set(null);
+      tela.ligarFacialDoPainel(PRINCIPAL);
+      expect(tela.interfone.ligarFacialComCadastro).toHaveBeenCalledWith(12, 'Facial principal', {
+        nome: '', cpf: null, id_apartamento: null, tipo: 'visita', rotulo_apartamento: null,
+      });
+    });
+
+    it('facial desconectado não liga e a gaveta fica', () => {
+      const { tela } = nova();
+      tela.ligarFacialDoPainel({ id: 13, nome: 'Garagem', registrado: false });
+      expect(tela.interfone.ligarFacialComCadastro).not.toHaveBeenCalled();
+      expect(tela.fecharModalLiberar).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['em chamada', (t: any) => t.interfone.emChamada.set({ id: 1 })],
+      ['discando', (t: any) => t.interfone.discando.set(true)],
+      ['atendendo', (t: any) => t.interfone.atendendo.set(5)],
+    ])('interfone ocupado (%s): não liga', (_nome, ocupar) => {
+      const { tela } = nova();
+      ocupar(tela);
+      expect(tela.interfoneOcupado()).toBe(true);
+      tela.ligarFacialDoPainel(PRINCIPAL);
+      expect(tela.interfone.ligarFacialComCadastro).not.toHaveBeenCalled();
+      expect(tela.fecharModalLiberar).not.toHaveBeenCalled();
+    });
   });
 });

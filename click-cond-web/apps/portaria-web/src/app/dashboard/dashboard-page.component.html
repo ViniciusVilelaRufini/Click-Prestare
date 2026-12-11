@@ -1106,6 +1106,39 @@
           <!-- ABA: Novo visitante -->
           @if (!pessoaSelecionada() && abaLiberar() === 'novo') {
             <div role="tabpanel" aria-labelledby="liberar-aba-novo" class="space-y-4">
+              <!-- Adendo 11/12: liga para o facial; ao conectar, o cadastro da chamada abre já com o que foi digitado aqui. -->
+              @if (interfone.ativo() && (faciaisLigar().length > 0 || erroFaciais())) {
+                <section class="ps-panel" aria-labelledby="novo-ligar-facial-titulo" data-teste="novo-ligar-facial">
+                  <div class="px-3 py-2 border-b border-[var(--line-100)]">
+                    <span class="ps-label block" id="novo-ligar-facial-titulo">Ligar para o facial</span>
+                    <span class="ps-cap">A IA ouve a conversa e sugere nome e CPF</span>
+                  </div>
+                  @if (erroFaciais(); as e) {
+                    <div class="flex items-center justify-between gap-2 px-3 py-2">
+                      <p role="alert" class="text-xs text-[var(--ink-muted)]">{{ e }}</p>
+                      <button type="button" class="ps-btn ps-btn-sec ps-btn-sm shrink-0" (click)="carregarFaciaisLigar()">Tentar de novo</button>
+                    </div>
+                  }
+                  @for (f of faciaisLigar(); track f.id) {
+                    <div class="flex items-center gap-3 px-3 py-2 border-b border-[var(--line-100)] last:border-b-0" data-teste="novo-facial-ligar">
+                      <span class="ps-dot shrink-0" [class.ps-dot-ok]="f.registrado" [class.ps-dot-danger]="!f.registrado" aria-hidden="true"></span>
+                      <div class="min-w-0 flex-1">
+                        <p class="text-sm font-medium truncate">{{ f.nome }}</p>
+                        <p class="ps-cap">{{ f.registrado ? 'Conectado' : 'Desconectado' }}</p>
+                      </div>
+                      <button
+                        type="button"
+                        class="ps-btn ps-btn-sec ps-btn-sm shrink-0 disabled:opacity-40"
+                        [disabled]="interfoneOcupado() || !f.registrado"
+                        [attr.title]="f.registrado ? null : 'O facial não está conectado à central agora.'"
+                        [attr.aria-label]="'Ligar para ' + f.nome"
+                        (click)="ligarFacialDoPainel(f)"
+                      >Ligar</button>
+                    </div>
+                  }
+                </section>
+              }
+
               <div>
                 <span class="ps-label block mb-1.5" id="novo-tipo-label">Tipo</span>
                 <div class="flex border border-[var(--line-200)]" role="group" aria-labelledby="novo-tipo-label">

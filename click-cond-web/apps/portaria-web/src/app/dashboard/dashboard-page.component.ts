@@ -28,6 +28,11 @@ import { MovimentoExpandidoComponent } from './movimento-expandido.component';
 import { NaPortariaExpandidaComponent } from './na-portaria-expandida.component';
 import { DispositivosExpandidoComponent } from './dispositivos-expandido.component';
 import { seloDoResumo, tomDoResumo } from './dispositivos.util';
+import { HttpErrorResponse } from '@angular/common/http';
+import { InterfoneStore, PreCadastroChamada } from '../interfone/interfone.store';
+import { FacialParaLigar, InterfoneApi } from '../interfone/interfone.api';
+import { soDigitos } from '../shared/documento.util';
+import { rotuloUnidade } from '../shared/bloco-label.util';
 
 @Component({
   selector: 'app-dashboard-page',
@@ -47,6 +52,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly network = inject(NetworkStatusService);
   private confirm = inject(ConfirmService);
   private toast = inject(ToastService);
+  readonly interfone = inject(InterfoneStore);
+  private interfoneApi = inject(InterfoneApi);
 
   readonly data = signal<DashboardSummary | null>(null);
   /** Bloco do Módulo Guarita (só desenha algo se o condomínio tiver um). */
@@ -97,6 +104,11 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   /** Nome (normalizado) que o operador disse ser outra pessoa: não pergunta duplicado de novo. */
   private duplicadoIgnoradoNovo: string | null = null;
   private fecharNovoTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** "Ligar para o facial" na aba Novo (adendo 11/12): faciais que o console pode chamar. */
+  readonly faciaisLigar = signal<FacialParaLigar[]>([]);
+  readonly carregandoFaciais = signal(false);
+  readonly erroFaciais = signal<string | null>(null);
 
   /** "YYYY-MM-DDTHH:mm" em hora local (formato do input datetime-local). */
   private localDateTime(horas = 0): string {
@@ -328,6 +340,58 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     const pareceDoc = /^[\d.\-/ ]+$/.test(busca) && busca.replace(/\D/g, '').length >= 5;
     if (pareceDoc) this.novoDoc.set(busca);
     else this.novoNome.set(busca);
+    this.carregarFaciaisLigar();
+  }
+
+  /**
+   * Faciais para "Ligar para o facial" (mesma fonte da tela Interfone). Só com o interfone ativo neste console; 403/404
+   * é o módulo desligado (o bloco some, sem mensagem).
+   */
+  carregarFaciaisLigar(): void {
+    this.erroFaciais.set(null);
+    if (!this.interfone.ativo()) {
+      this.faciaisLigar.set([]);
+      return;
+    }
+    this.carregandoFaciais.set(true);
+    this.interfoneApi.faciaisParaLigar().subscribe({
+      next: (lista) => {
+        this.carregandoFaciais.set(false);
+        this.faciaisLigar.set(Array.isArray(lista) ? lista : []);
+      },
+      error: (e: HttpErrorResponse) => {
+        this.carregandoFaciais.set(false);
+        this.faciaisLigar.set([]);
+        if (e?.status !== 403 && e?.status !== 404) this.erroFaciais.set('Não foi possível carregar os faciais.');
+      },
+    });
+  }
+
+  /** Mesma regra da tela Interfone: com chamada, discagem ou atendimento em andamento, não liga. */
+  interfoneOcupado(): boolean {
+    return !!this.interfone.emChamada() || this.interfone.discando() || this.interfone.atendendo() !== null;
+  }
+
+  /**
+   * Liga para o facial: a gaveta fecha, o painel da chamada assume e, quando conecta, o cadastro da chamada abre já
+   * com o que foi digitado aqui (como digitado pelo porteiro: a IA só sugere o que ficou vazio).
+   */
+  ligarFacialDoPainel(f: FacialParaLigar): void {
+    if (!f.registrado || this.interfoneOcupado()) return;
+    const doc = this.novoDoc();
+    const digitos = soDigitos(doc);
+    const idApto = this.novoIdApto();
+    const apto = idApto === null ? undefined : this.apartamentos().find((a) => a.id === idApto);
+    const pre: PreCadastroChamada = {
+      nome: this.novoNome().trim(),
+      // O cadastro da chamada só tem CPF: documento com outro tamanho (RG) não vai.
+      cpf: digitos.length === 11 && !doc.includes('*') ? digitos : null,
+      id_apartamento: idApto,
+      tipo: this.novoPrestador() ? 'servico' : 'visita',
+      rotulo_apartamento: apto ? rotuloUnidade(apto.bloco, apto.apto) : null,
+    };
+    void this.interfone.ligarFacialComCadastro(f.id, f.nome, pre);
+    this.fecharModalLiberar();
   }
 
   irParaCadastrado() {

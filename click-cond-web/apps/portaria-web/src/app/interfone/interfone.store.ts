@@ -52,6 +52,19 @@ export interface MensagemCadastro {
   texto: string;
 }
 
+/**
+ * Adendo 11/12 ("Ligar para o facial" no painel Liberar): o que o porteiro já digitou na aba Novo visitante. Entra no
+ * cadastro da chamada como digitado por ele (a sugestão da IA não sobrescreve). `rotulo_apartamento` é opcional: só
+ * evita procurar o rótulo da unidade de novo.
+ */
+export interface PreCadastroChamada {
+  nome: string;
+  cpf: string | null;
+  id_apartamento: number | null;
+  tipo: 'visita' | 'servico';
+  rotulo_apartamento?: string | null;
+}
+
 interface EscutaPendente {
   escuta: EstadoEscuta | null;
   sugestao: { nome?: string; cpf?: string };
@@ -238,6 +251,11 @@ export class InterfoneStore {
   readonly microfoneNegado = signal(false);
   /** Cadastro do visitante da chamada de facial atendida aqui (null: nenhum aberto). */
   readonly cadastro = signal<CadastroChamada | null>(null);
+  /**
+   * Pré-cadastro da ligação pedida pelo painel Liberar (adendo 11/12): ao conectar, o cadastro da chamada abre sozinho
+   * e o formulário consome isto. Não conectou ou acabou: some.
+   */
+  readonly preCadastro = signal<{ idChamada: number; dados: PreCadastroChamada } | null>(null);
   /** Chamada com o "Cadastrar" no ar: a resposta atrasada de uma chamada não solta (nem trava) a de outra. */
   private readonly cadastrandoId = signal<number | null>(null);
   private readonly fotografandoId = signal<number | null>(null);
@@ -361,6 +379,7 @@ export class InterfoneStore {
     this.alertasUrgentes.set([]);
     this.limparChamada();
     this.zerarCadastro();
+    this.preCadastro.set(null);
     this.escutaPendente.clear();
     this.atendendo.set(null);
     this.discando.set(false);
@@ -440,16 +459,45 @@ export class InterfoneStore {
 
   /** Liga do console para o facial do portão: o porteiro fala com quem está lá, vendo o vídeo, e pode abrir o portão. */
   async ligarFacial(idFacial: number, nome: string): Promise<void> {
-    await this.discar(() => this.api.ligarFacial(idFacial), 'Não foi possível ligar para o facial.', (id) => ({
-      id,
-      tipo: 'portaria_facial',
-      unidade: nome,
-      motivo: null,
-      morador_nome: null,
-      foto_url: null,
-      portao: nome,
-      saindo: true,
-    }));
+    await this.ligarParaFacial(idFacial, nome, null);
+  }
+
+  /**
+   * "Ligar para o facial" do painel Liberar (adendo 11/12): a mesma ligação, mas quando conecta o cadastro da chamada
+   * abre sozinho (o mesmo do "Iniciar cadastro") com o que o porteiro já digitou no painel.
+   */
+  async ligarFacialComCadastro(idFacial: number, nome: string, pre: PreCadastroChamada): Promise<void> {
+    await this.ligarParaFacial(idFacial, nome, pre);
+  }
+
+  /** O formulário do cadastro pega o pré-cadastro da chamada `idChamada` (uma vez só). */
+  consumirPreCadastro(idChamada: number): PreCadastroChamada | null {
+    const p = this.preCadastro();
+    if (!p || p.idChamada !== idChamada) return null;
+    this.preCadastro.set(null);
+    return p.dados;
+  }
+
+  private async ligarParaFacial(idFacial: number, nome: string, pre: PreCadastroChamada | null): Promise<void> {
+    await this.discar(() => this.api.ligarFacial(idFacial), 'Não foi possível ligar para o facial.', (id) => {
+      this.preCadastro.set(pre ? { idChamada: id, dados: { ...pre } } : null);
+      return {
+        id,
+        tipo: 'portaria_facial',
+        unidade: nome,
+        motivo: null,
+        morador_nome: null,
+        foto_url: null,
+        portao: nome,
+        saindo: true,
+      };
+    });
+  }
+
+  /** A ligação pedida pelo painel Liberar conectou: abre o cadastro dela pelo mesmo caminho do "Iniciar cadastro". */
+  private abrirCadastroPedido(chamada: ChamadaConsole): void {
+    if (this.preCadastro()?.idChamada !== chamada.id || this.estado() !== 'em_chamada') return;
+    this.iniciarCadastro();
   }
 
   /** Ligação que sai da portaria (para a unidade ou para o facial): pede a entrada à API e disca. */
@@ -756,10 +804,12 @@ export class InterfoneStore {
     this.sessao = sessao;
     this.estado.set(sessao.estado === 'encerrada' ? 'conectando' : sessao.estado);
     if (sessao.estado === 'em_chamada') this.inicioConversa.set(Date.now());
+    this.abrirCadastroPedido(chamada);
     sessao.aoEstado((e) => {
       if (this.sessao !== sessao || e === 'encerrada') return;
       this.estado.set(e);
       if (e === 'em_chamada' && this.inicioConversa() === null) this.inicioConversa.set(Date.now());
+      if (e === 'em_chamada') this.abrirCadastroPedido(chamada);
     });
     sessao.aoEncerrar((fim) => this.aoSessaoEncerrar(sessao, chamada, fim));
   }
@@ -1013,6 +1063,8 @@ export class InterfoneStore {
   private limparChamada(): void {
     const atual = this.emChamada();
     if (atual) this.marcarFimDoCadastro(atual.id);
+    // Não conectou (ou acabou antes de o formulário pegar): o pré-cadastro do painel Liberar sai junto.
+    if (atual && this.preCadastro()?.idChamada === atual.id) this.preCadastro.set(null);
     this.emChamada.set(null);
     this.estado.set(null);
     this.mudo.set(false);
