@@ -982,6 +982,13 @@ model Prestadores_servico {
   foto_documento   String?       @db.LongText
   foto_pessoa      String?       @db.LongText
   dias_semana      String?       @db.VarChar(100)
+  /// Fim do acesso (E3, 11/12). NULL = sem prazo (cadastro da administração). Morador no app: obrigatório,
+  /// padrão fim de hoje, teto 365 dias. Vencido sai do facial. SQL: prisma/sql/2026-12-11-prestadores-servico-termino.sql
+  data_hora_termino DateTime?    @db.DateTime(0)
+  /// 1 = não vai ao facial (sai se estiver).
+  bloqueado        Int           @default(0) @db.TinyInt
+  /// Conta do morador que cadastrou pelo app (revogado quando ele sai da unidade). NULL = administração.
+  id_user          Int?
   face_id          String?       @db.VarChar(100)
   face_enrolled_at DateTime?     @db.DateTime(0)
   face_sync_status String?       @db.VarChar(20)
@@ -997,6 +1004,7 @@ model Prestadores_servico {
 
   @@index([id_condominio])
   @@index([id_apartamento])
+  @@index([id_user])
   acessosFacial Acessos_Facial[] @relation("AcessoPrestador")
 }
 

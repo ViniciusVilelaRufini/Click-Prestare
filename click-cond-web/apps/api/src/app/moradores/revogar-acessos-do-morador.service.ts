@@ -136,6 +136,8 @@ export class RevogarAcessosDoMoradorService {
 
   /** Grava a revogação, dispara a remoção do rosto e audita (contagens, sem nomes). */
   async aplicar(plano: PlanoRevogacao, origem: string): Promise<void> {
+    // Segurança 11/12 (E3): os prestadores de serviço que ele cadastrou no app para a unidade também.
+    await this.revogarPrestadoresDoMorador(plano.idUser, plano.unidades, origem);
     const total = plano.visitas.length + plano.visitantes.length + plano.vagas.length + plano.convites.length;
     if (total === 0) return;
     const agora = new Date();
@@ -209,6 +211,60 @@ export class RevogarAcessosDoMoradorService {
           },
         });
       }
+    }
+  }
+
+  /**
+   * Segurança 11/12 (E3): `Prestadores_servico` que a conta cadastrou pelo app (id_user = ela) nas unidades
+   * que perdeu e ainda valem: término = agora e o rosto sai pelo sync (vencido não vai ao facial). Cadastro da
+   * administração (id_user nulo) não é tocado. Nunca lança; devolve quantos revogou.
+   */
+  async revogarPrestadoresDoMorador(idUser: number, unidades: UnidadePerdida[], origem: string): Promise<number> {
+    if (!idUser || unidades.length === 0) return 0;
+    try {
+      const p: any = this.prisma;
+      if (!p.prestadores_servico) return 0;
+      const agora = new Date();
+      const alvo = await p.prestadores_servico.findMany({
+        where: {
+          id_user: idUser,
+          id_apartamento: { in: unidades.map((u) => u.idApto) },
+          OR: [{ data_hora_termino: null }, { data_hora_termino: { gt: agora } }],
+        },
+        select: { id: true, id_condominio: true },
+      });
+      if (!alvo?.length) return 0;
+      // Status `pending` na mesma escrita (N1): se o processo cair antes do sync, o retry de pendentes refaz.
+      await p.prestadores_servico.updateMany({
+        where: { id: { in: alvo.map((a: any) => a.id) } },
+        data: { data_hora_termino: agora, face_sync_status: 'pending' },
+      });
+      if (this.facial) {
+        for (const a of alvo) {
+          this.facial.syncPrestadorServico(a.id).catch((err: any) =>
+            this.logger.warn(`[revogar-acessos] sync facial prestador ${a.id}: ${err?.message ?? err}`),
+          );
+        }
+      }
+      if (this.auditoria) {
+        for (const idCond of new Set<number>(alvo.map((a: any) => Number(a.id_condominio)))) {
+          const qtd = alvo.filter((a: any) => Number(a.id_condominio) === idCond).length;
+          await this.auditoria.registrar({
+            id_condominio: idCond,
+            usuario_nome: 'Sistema',
+            autor_tipo: 'sistema',
+            acao: 'MORADOR_SAIU_PRESTADORES_REVOGADOS',
+            modulo: 'moradores',
+            entidade_id: idUser,
+            descricao: `Morador saiu da unidade (${origem}): ${qtd} prestador(es) de serviço dele revogado(s).`,
+            detalhes: { id_user: idUser, origem, prestadores: qtd },
+          });
+        }
+      }
+      return alvo.length;
+    } catch (err: any) {
+      this.logger.error(`[revogar-acessos] prestadores da conta ${idUser} (${origem}): ${err?.message ?? err}`);
+      return 0;
     }
   }
 

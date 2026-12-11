@@ -4709,7 +4709,14 @@ export class FacialService {
    * Restrição de dia da semana do prestador de serviço (horário de Brasília p/ bater com o
    * aparelho). Vazio = NENHUM dia permitido (semântica da tela de cadastro).
    */
-  private prestadorNoDiaAutorizado(prest: { dias_semana: string | null }): boolean {
+  private prestadorNoDiaAutorizado(prest: {
+    dias_semana: string | null;
+    bloqueado?: number | null;
+    data_hora_termino?: Date | string | null;
+  }): boolean {
+    // Segurança 11/12 (E3): bloqueado ou com término vencido nunca vai ao facial (e sai se estiver).
+    if (Number(prest.bloqueado ?? 0) === 1) return false;
+    if (prest.data_hora_termino && new Date(prest.data_hora_termino).getTime() <= Date.now()) return false;
     const mapDiasSemana = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
     const agoraBRT = new Date(
       new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }),
@@ -4854,7 +4861,10 @@ export class FacialService {
         // de validade no fim do dia faz o aparelho negar sozinho após a
         // meia-noite, mesmo offline; o tick da virada re-estende nos dias
         // autorizados.
-        const validTo = this.fimDoDiaBRT();
+        // E3: término no meio do dia corta a validade no aparelho (nega sozinho, mesmo offline).
+        const fimDoDia = this.fimDoDiaBRT();
+        const fimDoPrazo = prest.data_hora_termino ? this.formatDahuaTime(new Date(prest.data_hora_termino)) : null;
+        const validTo = fimDoPrazo && fimDoPrazo < fimDoDia ? fimDoPrazo : fimDoDia;
         if (!(await this.prestadorAindaPodeTerRosto(idPrestador))) {
           revogadoNoMeio = true;
           break;
