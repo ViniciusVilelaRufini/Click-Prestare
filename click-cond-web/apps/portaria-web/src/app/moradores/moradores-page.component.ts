@@ -28,6 +28,7 @@ import { MaskDocPipe } from '../shared/mask-doc.pipe';
 import { SlideIndicatorDirective } from '../shared/slide-indicator.directive';
 import { ArrastavelDirective } from '../shared/arrastavel.directive';
 import { BlocoLabelPipe } from '../shared/bloco-label.pipe';
+import { gerarQrFixo, qrFixoFraco } from './qr-fixo';
 
 declare var require: any;
 
@@ -43,6 +44,11 @@ const FILTRO_SEM_NASCIMENTO = 'sem_nascimento';
 export class MoradoresPageComponent implements OnInit {
   /** Telefone sempre formatado na lista e na ficha (cadastro antigo guarda cru). */
   readonly telefoneExibicao = formatarTelefoneExibicao;
+  /** Segurança 11/12: QR fixo curto não abre mais no leitor; a ficha pede para gerar outro. */
+  readonly qrFixoFraco = qrFixoFraco;
+  gerarQrFixo(): void {
+    this.novo.qrcode_acesso = gerarQrFixo();
+  }
 
   private api = inject(MoradoresApi);
   private veiculosApi = inject(VeiculosApi);
