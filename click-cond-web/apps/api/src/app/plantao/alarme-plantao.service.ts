@@ -7,6 +7,7 @@ import { comLock, executarComLock } from '../common/lock-distribuido';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela } from '../interfone/estado-interfone';
 import { ResponsaveisService } from './responsaveis.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { CargaAlarme, CargaFimAlarme, MotivoFimAlarme, ehIos } from './alarme-cargas';
 import {
   AlarmeDetalhe,
@@ -137,6 +138,8 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
     @Optional() private readonly auditoria?: AuditoriaService,
+    /** Ciente: avisa a central (`alerta:visto`) para a sirene dos operadores parar. */
+    @Optional() private readonly realtime?: RealtimeGateway,
   ) {
     this.estado = new EstadoCompartilhado(prisma as any);
   }
@@ -744,6 +747,36 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     if (!saiu) this.logger.warn(`plantão: alarme #${a.id} chegou ao "todos" sem e-mail enviado`);
   }
 
+  /**
+   * Ciente (app ou automático): marca vistos TODOS os Guarita_Alertas pendentes do mesmo fato (o mesmo
+   * tipo no mesmo aparelho do condomínio) criados desde 1 min antes do nascimento do alarme até agora,
+   * e emite `alerta:visto` à central (como o visto da central) para a sirene dos operadores parar. Nunca lança.
+   */
+  private async vistoDoFato(a: LinhaAlarme, nome: string, agora: Date): Promise<void> {
+    try {
+      const origem = await this.db.guarita_Alertas.findUnique({ where: { id: a.origem_id }, select: { id_device: true, tipo: true } });
+      const visto_por = cortar(`Plantão: ${nome}`, 120);
+      const mesmoFato = origem?.id_device
+        ? [{ id_condominio: a.id_condominio, id_device: origem.id_device, tipo: origem.tipo, created_at: { gte: new Date(new Date(a.created_at).getTime() - 60_000), lte: agora } }]
+        : [];
+      const pendentes: Array<{ id: number; id_condominio: number }> = await this.db.guarita_Alertas.findMany({
+        where: { visto_em: null, OR: [{ id: a.origem_id }, ...mesmoFato] },
+        select: { id: true, id_condominio: true },
+      });
+      for (const al of pendentes) {
+        const w = await this.db.guarita_Alertas.updateMany({ where: { id: al.id, visto_em: null }, data: { visto_em: agora, visto_por } });
+        if (w.count !== 1) continue; // outro visto chegou antes: quem viu primeiro fica
+        try {
+          this.realtime?.emitirCentral('alerta:visto', { id: al.id, id_condominio: al.id_condominio, visto_por, visto_em: agora.toISOString() });
+        } catch (err: any) {
+          this.logger.warn(`plantão: alerta:visto ${al.id} não emitido: ${err?.message ?? err}`);
+        }
+      }
+    } catch (err: any) {
+      this.logger.warn(`plantão: visto dos alertas do alarme #${a.id} não gravou: ${err?.message ?? err}`);
+    }
+  }
+
   private async esgotar(a: LinhaAlarme, agora: Date): Promise<void> {
     const ok = await this.encerrar(a, 'esgotado', agora, 'Ninguém confirmou o alarme. Confira o console.');
     // D7: depois de esgotado, só o log de erro (o mesmo padrão de "não chegou a ninguém").
@@ -826,11 +859,7 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
       },
     });
     if (w.count !== 1) return false;
-    if (a.origem_tipo === 'guarita_alerta' && a.origem_id) {
-      await this.db.guarita_Alertas
-        .updateMany({ where: { id: a.origem_id, visto_em: null }, data: { visto_em: agora, visto_por: cortar(`Plantão: ${nome}`, 120) } })
-        .catch((err: any) => this.logger.warn(`plantão: visto do alerta ${a.origem_id} não gravou: ${err?.message ?? err}`));
-    }
+    if (a.origem_tipo === 'guarita_alerta' && a.origem_id) await this.vistoDoFato(a, nome, agora);
     await this.auditoria
       ?.registrar({
         id_condominio: a.id_condominio,

@@ -81,10 +81,11 @@ function bancada(o: { sindicos: number[]; devices: Dev[]; replicas?: number; ext
   };
   const mail: any = { sendAlertaPlantao: jest.fn(async () => undefined) };
   const auditoria: any = { registrar: jest.fn(async () => undefined) };
+  const realtime: any = { emitirCentral: jest.fn(), emitirPortaria: jest.fn() };
   const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
   const replicas = Array.from({ length: o.replicas ?? 1 }, () => {
     const resp = new ResponsaveisService(prisma as any);
-    const alarmes = new AlarmePlantaoService(prisma as any, resp, notifications, mail, auditoria);
+    const alarmes = new AlarmePlantaoService(prisma as any, resp, notifications, mail, auditoria, realtime);
     (alarmes as any).logger = logger;
     const alerta = new AlertaPlantaoService(prisma as any, resp, notifications, mail, alarmes);
     (alerta as any).logger = logger;
@@ -113,7 +114,7 @@ function bancada(o: { sindicos: number[]; devices: Dev[]; replicas?: number; ext
       await Promise.all(replicas.map((r) => r.alarmes.ociosos()));
     }
   }
-  return { prisma, tabelas, notifications, mail, auditoria, logger, replicas, r: replicas[0], para, fins, linha, user, ate };
+  return { prisma, tabelas, notifications, mail, auditoria, realtime, logger, replicas, r: replicas[0], para, fins, linha, user, ate };
 }
 
 const panico = {
@@ -264,6 +265,32 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     expect((await b.r.app.abertos(undefined, b.user(50))).map((a: any) => a.id)).toEqual([1]);
     expect(await status(b.r.app.ciente(1, b.user(50)))).toBe(200);
     expect(b.fins('tok-51')).toEqual(['ciente']);
+  });
+
+  it('Ciente marca vistos TODOS os alertas pendentes do mesmo fato (não os antigos nem de outro aparelho) e avisa a central', async () => {
+    const b = bancada({
+      sindicos: [50],
+      devices: [ANDROID(50)],
+      extra: {
+        guarita_Alertas: [
+          { id: 5, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico de ontem', created_at: new Date(T - 24 * 3600_000) },
+          { id: 7, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico no Portão 1', created_at: em(-1) },
+          { id: 8, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico no Portão 1', created_at: em(4) },
+          { id: 9, id_condominio: 1, id_device: 4, tipo: 'panico', descricao: 'Pânico no Portão 2', created_at: em(4) },
+          { id: 10, id_condominio: 1, id_device: 3, tipo: 'porta_violada', descricao: 'Porta violada', created_at: em(4) },
+        ],
+      },
+    });
+    await b.r.alerta.avisar(panico);
+    await b.ate(10);
+    expect(await status(b.r.app.ciente(1, b.user(50)))).toBe(200);
+    const visto = (id: number) => b.tabelas['guarita_Alertas'].find((a) => a.id === id)!;
+    expect(visto(7)).toMatchObject({ visto_por: 'Plantão: Ana' });
+    expect(visto(8)).toMatchObject({ visto_por: 'Plantão: Ana' });
+    for (const id of [5, 9, 10]) expect(visto(id).visto_em).toBeNull();
+    const emitidos = b.realtime.emitirCentral.mock.calls.filter((c: any[]) => c[0] === 'alerta:visto').map((c: any[]) => c[1].id).sort();
+    expect(emitidos).toEqual([7, 8]);
+    expect(b.realtime.emitirCentral.mock.calls[0][1]).toMatchObject({ id_condominio: 1, visto_por: 'Plantão: Ana' });
   });
 
   it('visto num alerta ANTIGO do mesmo aparelho (de antes do alarme) não resolve o alarme de agora', async () => {
