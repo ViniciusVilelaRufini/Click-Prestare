@@ -470,6 +470,37 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(3);
   });
 
+  describe('W4: menores', () => {
+    it('e-mails do "todos" em paralelo: um SMTP pendurado não segura os outros', async () => {
+      const b = bancada({ sindicos: [50, 51, 52], devices: [ANDROID(50), ANDROID(51), ANDROID(52)] });
+      b.mail.sendAlertaPlantao.mockImplementationOnce(() => new Promise<void>(() => undefined));
+      await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:x', titulo: 'Emergência', corpo: 'SAMU' });
+      for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+      expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(3);
+    });
+
+    it('e-mail do "todos" não sai se o alarme já foi encerrado antes de ele rodar', async () => {
+      const b = bancada({ sindicos: [50], devices: [ANDROID(50)] });
+      await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:x', titulo: 'Emergência', corpo: 'SAMU' });
+      await b.r.alarmes.ociosos();
+      b.mail.sendAlertaPlantao.mockClear();
+      const linhaNaHoraDoAgendamento = { ...b.linha() };
+      expect(await b.r.alarmes.ciente(1, 50)).toEqual({ ok: true });
+      // O e-mail agendado com a linha ainda aberta roda depois do Ciente.
+      await (b.r.alarmes as any).emailDoTodos(linhaNaHoraDoAgendamento);
+      expect(b.mail.sendAlertaPlantao).not.toHaveBeenCalled();
+    });
+
+    it('2ª descrição da emergência 10 s depois chega também ao Android (o reenvio de texto não passa pelo limite de 20 s)', async () => {
+      const b = bancada({ sindicos: [50], devices: [ANDROID(50)] });
+      const e = { idCondominio: 1, motivo: 'emergencia' as const, chave: 'emergencia:x', titulo: 'Emergência', corpo: 'SAMU' };
+      await b.r.alarmes.acionar(e);
+      await b.ate(10);
+      await b.r.alarmes.acionar({ ...e, corpo: 'SAMU: paciente no bloco B' });
+      expect(b.para('tok-50').map((c: any[]) => c[2].corpo)).toEqual(['SAMU', 'SAMU: paciente no bloco B']);
+    });
+  });
+
   it('duas réplicas: o mesmo pânico chegando nas duas ao mesmo tempo vira 1 alarme; os ticks das duas não duplicam toque nem e-mail', async () => {
     const b = bancada({ sindicos: [50, 51, 52], devices: [ANDROID(50), IOS(51), ANDROID(52)], replicas: 2 });
     const [x, y] = await Promise.all([b.replicas[0].alerta.avisar(panico), b.replicas[1].alerta.avisar(panico)]);

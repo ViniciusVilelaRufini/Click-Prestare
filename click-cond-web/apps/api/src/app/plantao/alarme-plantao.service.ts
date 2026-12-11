@@ -598,7 +598,7 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   /**
    * Manda o push de alarme aos alvos do passo. Re-toque: só iPhone (o Android segue tocando sozinho).
    * R2: o toque de ENTRADA sempre sai; acima de 20 entradas/hora a pessoa recebe o push comum + e-mail
-   * (Toque `teto`). Re-toque e reenvio: no máximo 1 a cada 20 s por pessoa, somando os alarmes.
+   * (Toque `teto`). Re-toque: no máximo 1 a cada 20 s por pessoa, somando os alarmes (o reenvio do texto novo sempre sai).
    * R5: o Toque nasce `enviando` antes do envio; depois, se o alarme foi encerrado no meio, o fim vai
    * a quem acabou de ser tocado.
    */
@@ -632,7 +632,8 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
         mortos = false;
         continue;
       }
-      if (!entrada && (await this.tocadoHaPouco(p.id, agora))) {
+      // W4: só o re-toque passa pelo limite de 20 s; o reenvio do texto novo da emergência sempre sai.
+      if (o.retoque && (await this.tocadoHaPouco(p.id, agora))) {
         mortos = false;
         continue;
       }
@@ -711,26 +712,35 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
 
   /** Entrada no "todos": e-mail uma vez a quem está na fila e tem e-mail ("ninguém confirmou ainda"). */
   private async emailDoTodos(a: LinhaAlarme, pessoas?: Pessoa[], nomeCond?: string, agora: Date = new Date()): Promise<void> {
+    // W4: o e-mail roda em segundo plano; se o alarme foi encerrado nesse meio-tempo (Ciente, visto), não sai.
+    if (!(await this.aberto(a.id))) return;
     const fila = lerFila(a.fila);
     const lista = pessoas ?? (await this.pessoas(fila));
     const cond = nomeCond ?? (await this.nomeDoCondominio(a.id_condominio));
     const quando = FMT_QUANDO.format(new Date(a.created_at ?? agora)).replace(', ', ' ');
     const vistos = new Set<string>();
     let saiu = 0;
+    const envios: Promise<void>[] = [];
     for (const p of lista) {
       const destino = (p.email ?? '').trim();
       if (!destino || vistos.has(destino.toLowerCase())) continue;
       vistos.add(destino.toLowerCase());
-      const ok = await Promise.resolve()
-        .then(() => this.mail.sendAlertaPlantao(destino, p.name?.trim() || 'responsável', cond, a.titulo, `${a.corpo} Ninguém confirmou ainda.`, quando))
-        .then(() => true)
-        .catch((err) => {
-          this.logger.warn(`plantão: e-mail do alarme #${a.id} ao usuário #${p.id} falhou: ${err?.message ?? err}`);
-          return false;
-        });
-      if (ok) saiu++;
-      await this.registrarToque(a.id, p.id, PASSO_TODOS, 'email', ok ? 'ok' : 'falha', agora);
+      // W4: em paralelo — um SMTP pendurado não segura os outros e-mails.
+      envios.push(
+        Promise.resolve()
+          .then(() => this.mail.sendAlertaPlantao(destino, p.name?.trim() || 'responsável', cond, a.titulo, `${a.corpo} Ninguém confirmou ainda.`, quando))
+          .then(() => true)
+          .catch((err) => {
+            this.logger.warn(`plantão: e-mail do alarme #${a.id} ao usuário #${p.id} falhou: ${err?.message ?? err}`);
+            return false;
+          })
+          .then(async (ok) => {
+            if (ok) saiu++;
+            await this.registrarToque(a.id, p.id, PASSO_TODOS, 'email', ok ? 'ok' : 'falha', agora);
+          }),
+      );
     }
+    await Promise.allSettled(envios);
     if (!saiu) this.logger.warn(`plantão: alarme #${a.id} chegou ao "todos" sem e-mail enviado`);
   }
 
