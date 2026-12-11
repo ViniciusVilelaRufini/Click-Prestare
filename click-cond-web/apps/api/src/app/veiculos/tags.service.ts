@@ -141,6 +141,12 @@ export class TagsService {
     });
   }
 
+  /** G2: a tag está bloqueada (ativo = 0)? Tag de outro condomínio ou inexistente → 404, como nas demais rotas. */
+  async estaBloqueada(idCondominio: number, id: number): Promise<boolean> {
+    const tag = await this.tagDoCondominio(idCondominio, id);
+    return Number(tag.ativo) === 0;
+  }
+
   /** Exclui a tag, desvinculando-a antes dos veículos que a usam. */
   async remove(idCondominio: number, id: number, autor = 'Portaria') {
     const tag = await this.tagDoCondominio(idCondominio, id);

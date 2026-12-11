@@ -1,3 +1,4 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { criarBancoFalso } from './guarita-banco-falso.testutil';
 import { GuaritaPortoesService } from './guarita-portoes.service';
 import { GuaritaAgenteService } from './guarita-agente.service';
@@ -30,6 +31,7 @@ export function montarConsole(fn: (impl?: (...a: any[]) => any) => any, opts: { 
     new GuaritaEventosService(db as any),
     portoes,
     captura,
+    operadorComFake() as any,
   );
   return { db, bridge, auditoria, agente, operacoes, portoes, captura, ctrl };
 }

@@ -7,13 +7,18 @@ import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { assertOperador } from '../auth/tenant.util';
+import { TenantAccessService } from '../auth/tenant-access.service';
 
 // Rotas protegidas pelo TenantGuard global (valida acesso ao :idCondominio).
 // assertOperador exige síndico/funcionário (app) ou operador logado na
 // portaria-web — ver o mesmo padrão em TagsController.
+// G1 (11/12): as mutações exigem do funcionário do app a flag `apartamentos` (veículo + tag abre a garagem).
 @Controller('condominios/:idCondominio')
 export class VeiculosController {
-  constructor(private readonly service: VeiculosService) {}
+  constructor(
+    private readonly service: VeiculosService,
+    private readonly tenant: TenantAccessService,
+  ) {}
 
   @Get('veiculos')
   listAll(
@@ -36,36 +41,36 @@ export class VeiculosController {
 
   @SkipAudit()
   @Post('moradores/:idMorador/veiculos')
-  create(
+  async create(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('idMorador', ParseIntPipe) idMorador: number,
     @Body() body: VeiculoDto,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'cadastrar veículo');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'cadastrar veículo');
     return this.service.create(idCondominio, idMorador, body);
   }
 
   @SkipAudit()
   @Put('veiculos/:id')
-  update(
+  async update(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: VeiculoDto,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'editar veículo');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'editar veículo');
     return this.service.update(idCondominio, id, body);
   }
 
   @SkipAudit()
   @Delete('veiculos/:id')
-  remove(
+  async remove(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'remover veículo');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'remover veículo');
     return this.service.remove(idCondominio, id, user?.nome ?? 'Portaria');
   }
 }

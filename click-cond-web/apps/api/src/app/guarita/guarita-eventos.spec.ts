@@ -1,3 +1,4 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { criarBancoFalso } from './guarita-banco-falso.testutil';
 import { GuaritaEventosService } from './guarita-eventos.service';
@@ -37,7 +38,7 @@ function montar() {
   db.semear('veiculos', [{ id: 70, id_condominio: 7, id_morador: 50, placa: 'ABC1D23', id_tag: 1, ativo: 1 }]);
   const eventos = new GuaritaEventosService(db as any);
   const agente = new GuaritaAgenteService(db as any, {} as any, undefined, undefined, eventos);
-  const ctrl = new GuaritaController(new GuaritaImportacaoService(db as any), new GuaritaOperacoesService(db as any), eventos);
+  const ctrl = new GuaritaController(new GuaritaImportacaoService(db as any), new GuaritaOperacoesService(db as any), eventos, {} as any, {} as any, operadorComFake() as any);
   const device = { id: 10, id_condominio: 7, nome: 'Guarita Garagem' };
   return { db, eventos, agente, ctrl, device };
 }

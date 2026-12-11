@@ -1,6 +1,8 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { TagsService } from './tags.service';
 import { TagsController } from './tags.controller';
+import { VeiculosController } from './veiculos.controller';
 import { VeiculosService } from './veiculos.service';
 
 /**
@@ -158,15 +160,16 @@ describe('TagsController — bloquear/excluir exigem operador', () => {
       findAll: jest.fn(async () => []),
       definirAtivo: jest.fn(async () => ({ id: 70, ativo: 0 })),
       remove: jest.fn(async () => ({ ok: true })),
+      estaBloqueada: jest.fn(async () => false),
     };
-    return { ctrl: new TagsController(service), service };
+    return { ctrl: new TagsController(service, operadorComFake() as any), service };
   }
 
-  it('morador não bloqueia nem exclui', () => {
+  it('morador não bloqueia nem exclui', async () => {
     const { ctrl, service } = montar();
 
-    expect(() => ctrl.update(1, 70, { ativo: false }, morador)).toThrow(ForbiddenException);
-    expect(() => ctrl.remove(1, 70, morador)).toThrow(ForbiddenException);
+    await expect(ctrl.update(1, 70, { ativo: false }, morador)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(ctrl.remove(1, 70, morador)).rejects.toBeInstanceOf(ForbiddenException);
 
     expect(service.definirAtivo).not.toHaveBeenCalled();
     expect(service.remove).not.toHaveBeenCalled();
@@ -249,5 +252,72 @@ describe('VeiculosService — tag já vinculada a outro veículo ativo', () => {
     await svc.create(1, 10, { placa: 'AAA0A00', id_tag: 70 });
 
     expect(prisma.veiculos.create).toHaveBeenCalled();
+  });
+});
+
+describe('G1: funcionário do app só mexe em tag/veículo com a flag apartamentos', () => {
+  const funcApp = { sub: 20, nome: 'Faxineira', typeAccess: 'Funcionario' } as any;
+  function montar(flags: Parameters<typeof operadorComFake>[0]) {
+    const tagsSvc: any = {
+      upsert: jest.fn(async () => ({ id: 1 })),
+      definirAtivo: jest.fn(async () => ({})),
+      remove: jest.fn(async () => ({ ok: true })),
+      estaBloqueada: jest.fn(async () => false),
+    };
+    const veicSvc: any = {
+      create: jest.fn(async () => ({})),
+      update: jest.fn(async () => ({})),
+      remove: jest.fn(async () => ({})),
+    };
+    const tenant = operadorComFake(flags) as any;
+    return { tags: new TagsController(tagsSvc, tenant), veic: new VeiculosController(veicSvc, tenant), tagsSvc, veicSvc };
+  }
+
+  it('SEM a flag: 403 em cadastrar/bloquear/excluir tag e cadastrar/editar/remover veículo', async () => {
+    const { tags, veic, tagsSvc, veicSvc } = montar({});
+    await expect(tags.create(1, { codigo: 'ABC' }, funcApp)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(tags.update(1, 70, { ativo: false }, funcApp)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(tags.remove(1, 70, funcApp)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(veic.create(1, 10, { placa: 'ABC1D23' } as any, funcApp)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(veic.update(1, 5, { id_tag: 70 } as any, funcApp)).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(veic.remove(1, 5, funcApp)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(tagsSvc.upsert).not.toHaveBeenCalled();
+    expect(veicSvc.update).not.toHaveBeenCalled();
+  });
+
+  it('COM a flag: passa', async () => {
+    const { tags, veic, tagsSvc, veicSvc } = montar({ apartamentos: true });
+    await tags.create(1, { codigo: 'ABC' }, funcApp);
+    await veic.update(1, 5, { id_tag: 70 } as any, funcApp);
+    expect(tagsSvc.upsert).toHaveBeenCalled();
+    expect(veicSvc.update).toHaveBeenCalled();
+  });
+});
+
+describe('G2: excluir tag BLOQUEADA é do síndico (excluir + recadastrar = reativar)', () => {
+  const porteiro = { sub: 3, nome: 'Porteiro', id_condominio: 1, turno: 'Diurno' } as any;
+  const sindico = { sub: 1, nome: 'Síndico', id_condominio: 1, typeAccess: 'Sindico' } as any;
+  function montar(bloqueada: boolean) {
+    const service: any = { remove: jest.fn(async () => ({ ok: true })), estaBloqueada: jest.fn(async () => bloqueada) };
+    return { ctrl: new TagsController(service, operadorComFake() as any), service };
+  }
+  it('porteiro não exclui tag bloqueada', async () => {
+    const { ctrl, service } = montar(true);
+    await expect(ctrl.remove(1, 70, porteiro)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.remove).not.toHaveBeenCalled();
+  });
+  it('porteiro exclui tag ativa', async () => {
+    const { ctrl, service } = montar(false);
+    await ctrl.remove(1, 70, porteiro);
+    expect(service.remove).toHaveBeenCalledWith(1, 70);
+  });
+  it('síndico exclui tag bloqueada', async () => {
+    const { ctrl, service } = montar(true);
+    await ctrl.remove(1, 70, sindico);
+    expect(service.remove).toHaveBeenCalledWith(1, 70);
+  });
+  it('service.estaBloqueada lê ativo da tag do condomínio', async () => {
+    const prisma: any = { tags: { findFirst: jest.fn(async () => ({ id: 70, id_condominio: 1, ativo: 0 })) } };
+    await expect(new TagsService(prisma).estaBloqueada(1, 70)).resolves.toBe(true);
   });
 });

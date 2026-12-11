@@ -4,7 +4,8 @@ import type { TagDto } from './tags.service';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { assertOperador, assertSindicoEstrito } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito, isSindicoEstrito } from '../auth/tenant.util';
+import { TenantAccessService } from '../auth/tenant-access.service';
 
 /**
  * Tags são credenciais físicas (RFID) do condomínio. O módulo não tinha
@@ -17,10 +18,16 @@ import { assertOperador, assertSindicoEstrito } from '../auth/tenant.util';
  * perdido ou roubado — a REATIVAVA.
  *
  * Só a portaria usa estas rotas; o app não as chama.
+ *
+ * G1 (11/12): as mutações exigem, do funcionário do app (inclusive no console pelo QR), a flag `apartamentos` da
+ * ficha — antes qualquer funcionário cadastrava o controle dele e o ligava a um veículo (garagem).
  */
 @Controller('condominios/:idCondominio/tags')
 export class TagsController {
-  constructor(private readonly service: TagsService) {}
+  constructor(
+    private readonly service: TagsService,
+    private readonly tenant: TenantAccessService,
+  ) {}
 
   @Get()
   list(
@@ -35,24 +42,24 @@ export class TagsController {
 
   @SkipAudit()
   @Post()
-  create(
+  async create(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Body() body: TagDto,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'cadastrar ou reativar tag de acesso');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'cadastrar ou reativar tag de acesso');
     return this.service.upsert(idCondominio, body);
   }
 
   /** Bloqueia (`ativo: false`) ou reativa (`ativo: true`) a tag. */
   @Patch(':id')
-  update(
+  async update(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: { ativo: boolean | number },
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'bloquear ou reativar tag de acesso');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'bloquear ou reativar tag de acesso');
     // varredura 30/11: bloquear (tag perdida) é urgência da portaria; destravar uma tag
     // bloqueada devolve a abertura do portão e é decisão do síndico.
     const reativar = body?.ativo === true || body?.ativo === 1;
@@ -62,12 +69,17 @@ export class TagsController {
 
   /** Exclui a tag e a desvincula do veículo. */
   @Delete(':id')
-  remove(
+  async remove(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'excluir tag de acesso');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'excluir tag de acesso');
+    // G2 (11/12): apagar a tag BLOQUEADA apagava também o bloqueio — o POST seguinte recriava o código ativo, e o
+    // porteiro contornava "só o síndico reativa". Com a linha bloqueada mantida, o POST continua recusando o código.
+    if (!isSindicoEstrito(user) && (await this.service.estaBloqueada(idCondominio, id))) {
+      assertSindicoEstrito(user, 'excluir tag bloqueada (excluir e recadastrar equivale a reativar)');
+    }
     return this.service.remove(idCondominio, id);
   }
 }
