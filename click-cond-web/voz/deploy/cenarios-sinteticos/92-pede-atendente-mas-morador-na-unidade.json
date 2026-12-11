@@ -36,6 +36,30 @@
     {
       "se": "nome",
       "diga": "Fernanda Ribeiro Costa."
+    },
+    {
+      "se": "falar com o morador|aviso pelo aplicativo|envie um aviso|ligue|ligar",
+      "diga": "Pode avisar pelo aplicativo, é uma visita."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta anos."
     }
   ],
   "expectativas": [

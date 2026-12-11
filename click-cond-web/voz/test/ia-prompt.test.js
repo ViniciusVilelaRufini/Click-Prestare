@@ -693,6 +693,8 @@ test('Tarefa 6: regra 4 chama o responsável e cita o SAMU; regra do responsáve
   const p = montarPrompt(ctx({ responsavel_sem_resposta: true }));
   const regra = p.split('\n').find((l) => l.startsWith('- Responsável do condomínio:'));
   assert.match(regra, /condominio.*pedido_do_visitante.*sem_resposta/);
+  // Sintético 92 (11/12): pediu atendente, disse a unidade e a IA chamou o responsável em vez do morador.
+  assert.match(regra, /pedido_do_visitante[^;]*não veio para uma unidade, ou não quis que você avise ou ligue para o morador/);
   assert.match(regra, /Nunca diga o nome, o cargo nem o telefone/);
   assert.match(regra, /O responsável não atendeu\./);
   assert.match(p, /ofereça avisar pelo aplicativo ou chamar o responsável do condomínio/);
