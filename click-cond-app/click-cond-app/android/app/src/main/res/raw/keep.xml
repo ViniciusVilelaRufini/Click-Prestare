@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Som do alarme de plantão: referenciado só pelo nome (canal plantao_alarme_v1). -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@raw/alarme_plantao" />
