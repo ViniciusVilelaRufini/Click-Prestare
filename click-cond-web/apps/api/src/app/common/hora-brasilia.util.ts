@@ -44,6 +44,12 @@ export function formatarDataHoraSegundosBrasilia(d: Date | null | undefined): st
   return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
 }
 
+/** "HH:MM" no horário de Brasília (regras de horário dos leitores; o servidor roda em UTC). */
+export function horaMinutoBrasilia(d: Date = new Date()): string {
+  const p = partes(d);
+  return `${p.hour}:${p.minute}`;
+}
+
 /** Hora (0–23) no horário de Brasília. */
 export function horaBrasilia(d: Date = new Date()): number {
   return Number(partes(d).hour);

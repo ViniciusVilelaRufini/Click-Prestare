@@ -72,7 +72,7 @@ import { StorageService } from '../common/storage/storage.service';
 import { AsyncLocalStorage } from 'async_hooks';
 import { comLock, executarComLock, OpcoesLock, PrazoDoLockEstouradoError, ResultadoLock } from '../common/lock-distribuido';
 import { limitarConcorrencia } from '../common/limitar-concorrencia';
-import { hojeBrasilia, horaBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
+import { hojeBrasilia, horaBrasilia, horaMinutoBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { ehFotoSoDeRegistro, temFotoDeRosto } from '../common/foto-registro.util';
 import { fimEmMinutos } from '../areas-sociais/fim-reserva.util';
@@ -7795,7 +7795,8 @@ export class FacialService {
       // Modelo WHITELIST (engine extraída em access-rules.util.ts, testada
       // exaustivamente). Se o terminal tem regras ativas, só passa se alguma
       // cobrir simultaneamente sentido + horário + categoria; senão, NEGA.
-      const horaMinutoAtual = timestamp.toTimeString().substring(0, 5); // "HH:MM"
+      // Brasília, não a hora do servidor (UTC): a regra "08:00–17:00" é do relógio do condomínio.
+      const horaMinutoAtual = horaMinutoBrasilia(timestamp); // "HH:MM"
 
       if (
         bloqueadoPorRegrasAcesso(
