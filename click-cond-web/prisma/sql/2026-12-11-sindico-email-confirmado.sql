@@ -22,7 +22,7 @@ SET SESSION lock_wait_timeout = 10;
 SET @sql = IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'Users' AND COLUMN_NAME = 'email_confirmado_em') = 0,
-  'ALTER TABLE `Users` ADD COLUMN `email_confirmado_em` DATETIME NULL DEFAULT NULL AFTER `senha_alterada_em`',
+  'ALTER TABLE `Users` ADD COLUMN `email_confirmado_em` DATETIME NULL DEFAULT CURRENT_TIMESTAMP AFTER `senha_alterada_em`',
   'SELECT ''Users.email_confirmado_em: ja existe'' AS passo_1');
 PREPARE stmt FROM @sql;
 EXECUTE stmt;
