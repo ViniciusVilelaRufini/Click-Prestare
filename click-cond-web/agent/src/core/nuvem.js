@@ -51,11 +51,30 @@ function agoraDaNuvem() {
   return new Date(Date.now() - cloudClockSkewMs);
 }
 
+/**
+ * Segurança 11/12 (A2/P2): o token do agente viaja também no cabeçalho
+ * `X-Prestare-Token` (a API dá preferência a ele). O caminho continua com o
+ * token por compatibilidade com a API anterior; quando a API com o cabeçalho
+ * estiver em produção, a próxima versão pode trocar o token do caminho por um
+ * marcador (`_`) e ele sai dos logs de acesso.
+ */
+const CABECALHO_TOKEN = 'X-Prestare-Token';
+function tokenDoCaminho(pathname) {
+  const p = String(pathname || '').split('?')[0];
+  const condo = /^\/api\/facial\/agent\/condo\/([^/]+)\//.exec(p);
+  if (condo) return decodeURIComponent(condo[1]);
+  const device = /^\/api\/facial\/agent\/([^/]+)\/(?:poll|result)$/.exec(p);
+  if (device && device[1] !== 'condo') return decodeURIComponent(device[1]);
+  return null;
+}
+
 async function cloudRequest(method, pathname, jsonBody) {
   const enviadoEm = Date.now();
+  const token = tokenDoCaminho(pathname);
   const res = await request(apiUrl + pathname, {
     method,
     json: jsonBody,
+    ...(token ? { headers: { [CABECALHO_TOKEN]: token } } : {}),
     timeout: 15000,
     // Explícito (revisão de segurança da tarefa 8): a nuvem valida TLS de
     // verdade — diferente do device na LAN (self-signed), é aqui que
@@ -68,4 +87,4 @@ async function cloudRequest(method, pathname, jsonBody) {
   return res;
 }
 
-module.exports = { configurar, cloudRequest, registrarSkewDaNuvem, agoraDaNuvem };
+module.exports = { configurar, cloudRequest, registrarSkewDaNuvem, agoraDaNuvem, tokenDoCaminho };

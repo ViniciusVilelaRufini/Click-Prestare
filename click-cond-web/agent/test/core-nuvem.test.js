@@ -112,3 +112,26 @@ test('cloudRequest(): chamada real contra servidor local atualiza o skew pelo he
     await fechar();
   }
 });
+
+test('segurança 11/12: o token do agente vai também no cabeçalho X-Prestare-Token (caminho mantido)', async () => {
+  const nuvem = carregarNuvemLimpo();
+  const recebidos = [];
+  const { url, fechar } = await comServidor((req, res) => {
+    recebidos.push({ path: req.url, token: req.headers['x-prestare-token'] });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end('{}');
+  });
+  try {
+    nuvem.configurar({ apiUrl: url });
+    await nuvem.cloudRequest('GET', '/api/facial/agent/condo/tokcondo/poll?capacidades=guarita');
+    await nuvem.cloudRequest('GET', '/api/facial/agent/tokdevice/poll');
+    await nuvem.cloudRequest('GET', '/api/outra/rota');
+    assert.deepEqual(recebidos, [
+      { path: '/api/facial/agent/condo/tokcondo/poll?capacidades=guarita', token: 'tokcondo' },
+      { path: '/api/facial/agent/tokdevice/poll', token: 'tokdevice' },
+      { path: '/api/outra/rota', token: undefined },
+    ]);
+  } finally {
+    await fechar();
+  }
+});
