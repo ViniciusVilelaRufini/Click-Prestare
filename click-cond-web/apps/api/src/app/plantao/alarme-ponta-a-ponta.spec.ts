@@ -349,7 +349,7 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     expect(b.notifications.enviarAlarme.mock.calls.filter((c: any[]) => c[2].id === 2 && c[2].tipo === 'alarme')).toHaveLength(0);
   });
 
-  it('emergência pela IA (Sou do SAMU) com a chamada na IA: app antigo recebe o aviso comum na hora; o do alarme não recebe o comum, espera 10 s e toca no "todos"', async () => {
+  it('emergência pela IA (Sou do SAMU) com a chamada na IA: app antigo recebe o aviso comum na hora; o do alarme não recebe o comum e, sem rodada do responsável, toca no "todos" em ~1,5 s (W1, mesmo com a IA já confirmada pelo push comum)', async () => {
     const b = bancada({
       sindicos: [50, 51],
       devices: [ANDROID(51)],
@@ -365,10 +365,6 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     await ia.aguardarAvisos();
     expect(r).toEqual({ entregue: true });
     expect(b.notifications.sendPushNotification.mock.calls.map((x: any[]) => x[0])).toEqual(['tok-50']);
-    expect(b.linha().passo).toBe(PASSO_ESPERA);
-    expect(b.para('tok-51')).toHaveLength(0);
-    const ini = new Date(b.linha().passo_iniciado_em).getTime();
-    await b.r.alarmes.rodada(new Date(ini + 10_000));
     expect(b.linha().passo).toBe(PASSO_TODOS);
     expect(b.para('tok-51')).toHaveLength(1);
   });

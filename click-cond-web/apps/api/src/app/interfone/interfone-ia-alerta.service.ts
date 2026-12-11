@@ -525,20 +525,28 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     const chave = chaveDaEmergencia(c.id);
     const sairEm = ate - PRAZO_CONFIRMA_MS + SAIR_DA_ESPERA_MS;
     let tirouDaEspera = false;
-    while (!parar()) {
+    for (;;) {
+      // Já confirmado (ex.: o push comum de outro síndico): o vigia continua só para tirar o alarme da
+      // espera sem rodada (W1) — senão os do alarme só tocariam no tick de 10–15 s.
+      const jaConfirmado = parar();
       const terminou = acionarTerminou();
       const v = await this.conferirCascata(c, chave);
+      // A própria cascata entregou (rodada tocando ou Toque 'ok'): nada mais a vigiar.
       if (v.entregou) {
-        confirmou();
+        if (!jaConfirmado) confirmou();
         return;
       }
-      if (!tirouDaEspera && v.emEspera && v.rodada === 'nenhuma' && Date.now() >= sairEm && this.alarmes) {
+      const confirmado = jaConfirmado;
+      const podeTirar = !tirouDaEspera && v.emEspera && v.rodada === 'nenhuma' && !!this.alarmes;
+      if (podeTirar && Date.now() >= sairEm) {
         tirouDaEspera = true;
-        await this.alarmes.sairDaEspera(c.id_condominio, chave);
+        await this.alarmes!.sairDaEspera(c.id_condominio, chave);
         continue;
       }
+      if (confirmado && terminou && !podeTirar) return;
       const aguardando = v.emEspera || v.rodada === 'comecando';
-      if ((terminou && !aguardando) || Date.now() + VIGIA_ENTREGA_MS > ate) return;
+      if (!confirmado && terminou && !aguardando) return;
+      if (Date.now() + VIGIA_ENTREGA_MS > ate) return;
       await dormir(VIGIA_ENTREGA_MS);
     }
   }
