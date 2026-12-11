@@ -40,6 +40,7 @@
 const http = require('http');
 const { md5, buildDigestHeader, parseChallengeInto, computeDigest } = require('../lib/digest');
 const { formatDahuaTime, parseDahuaINI, dahuaEpochToISO } = require('../lib/dahua-formato');
+const { lerHoraSP, avaliarDesvio, registrarDesvio, textoAlertaDesvio } = require('../lib/relogio-sp');
 const {
   request,
   lanRequest: lanRequestComTimeout,
@@ -993,6 +994,22 @@ async function advanceBaselineWhileOnline(device, force = false) {
 const lastClockSyncAt = new Map(); // deviceId -> epoch ms
 const CLOCK_SYNC_INTERVAL_MS = 60 * 60 * 1000;
 
+/** N2: lê a hora do aparelho (Brasília) e registra o desvio contra a nuvem. */
+async function medirDesvioDoRelogio(device) {
+  try {
+    const r = await lanRequest(device, 'GET', '/cgi-bin/global.cgi?action=getCurrentTime');
+    if (!(r.status >= 200 && r.status < 300)) return null;
+    const hora = lerHoraSP(r.raw);
+    if (!hora) return null;
+    const info = avaliarDesvio(hora, agoraDaNuvem());
+    registrarDesvio(device.id, info);
+    if (info.alerta) console.warn(`[agente] ${device.nome}: ${textoAlertaDesvio(info)}`);
+    return info;
+  } catch {
+    return null;
+  }
+}
+
 async function acertarRelogio(device, force = false) {
   const agora = Date.now();
   if (!force && agora - (lastClockSyncAt.get(device.id) || 0) < CLOCK_SYNC_INTERVAL_MS)
@@ -1003,6 +1020,9 @@ async function acertarRelogio(device, force = false) {
     // livre no CMOS e erra por minutos; gravar essa hora no terminal fazia os
     // acessos serem carimbados no futuro e aparecerem fora de ordem no
     // histórico. Ver `agoraDaNuvem`.
+    // N2: antes de acertar, mede o desvio do aparelho em relação à nuvem
+    // (telemetria; alerta > 2 min). Falha na leitura não impede o acerto.
+    await medirDesvioDoRelogio(device);
     const t = formatDahuaTime(agoraDaNuvem());
     const res = await lanRequest(
       device,

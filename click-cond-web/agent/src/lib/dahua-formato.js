@@ -1,8 +1,10 @@
 'use strict';
 
+const { formatarHoraSP, isoComOffsetSP } = require('./relogio-sp');
+
+// N2: hora de parede de Brasília, não do fuso do Windows (ver lib/relogio-sp.js).
 function formatDahuaTime(date) {
-  const p = (n) => String(n).padStart(2, '0');
-  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
+  return formatarHoraSP(date);
 }
 
 function parseDahuaINI(text) {
@@ -41,13 +43,7 @@ function dahuaEpochToISO(createTime) {
  * ISAPI exige em startTime/endTime — firmwares recusam o sufixo "Z".
  */
 function hikIsoComOffset(date) {
-  const off = -date.getTimezoneOffset();
-  const sinal = off >= 0 ? '+' : '-';
-  const pad = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-  return (
-    local.toISOString().slice(0, 19) + sinal + pad(off / 60) + ':' + pad(off % 60)
-  );
+  return isoComOffsetSP(date);
 }
 
 module.exports = { formatDahuaTime, parseDahuaINI, dahuaEpochToISO, hikIsoComOffset };

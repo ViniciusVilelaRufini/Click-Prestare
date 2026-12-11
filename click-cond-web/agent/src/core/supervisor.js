@@ -28,6 +28,8 @@
  * Supervisor passa AO DRIVER em `escutar(device, aoEvento, { aoConectar })`.
  */
 
+const { desvioDo, textoAlertaDesvio } = require('../lib/relogio-sp');
+
 const BACKOFF_INICIAL_MS = 1000;
 const BACKOFF_MAX_MS = 60000;
 const CLOCK_SYNC_INTERVAL_MS = 60 * 60 * 1000; // 1h
@@ -194,13 +196,21 @@ class SupervisorDispositivo {
    *  está online": isso vem do heartbeat (ping) de index.js, que a
    *  telemetria anexa por conta própria (ver core/telemetria.js). */
   saude() {
-    return {
+    const s = {
       id: this.device.id,
       driver: this.driver ? this.driver.id : null,
       ouvinte_ativo: this._ouvinteAtivo,
       ultimo_evento_em: this._ultimoEventoEm,
       ultimo_erro: this._ultimoErro,
     };
+    // N2: desvio do relógio do aparelho contra a nuvem (só quando medido).
+    // Acima de 2 min vira o `ultimo_erro` mostrado no console, se não houver outro.
+    const desvio = desvioDo(this.device.id);
+    if (desvio) {
+      s.relogio_desvio_s = desvio.desvio_s;
+      if (desvio.alerta && !s.ultimo_erro) s.ultimo_erro = textoAlertaDesvio(desvio);
+    }
+    return s;
   }
 }
 
