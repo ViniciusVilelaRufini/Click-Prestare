@@ -1373,6 +1373,24 @@ describe('portaria virtual — chamar_morador', () => {
   });
 });
 
+describe('portaria virtual — chamar_morador: marca do toque (M1, 11/12)', () => {
+  it('a marca que não grava não impede gravar quem tocou nem conferir as recusas', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const estado = (m.ia as any).estadoComp;
+    const definir = estado.definir.bind(estado);
+    jest.spyOn(estado, 'definir').mockImplementation(async (chave: any, ...r: any[]) => {
+      if (String(chave).startsWith('interfone:ia:morador_')) throw new Error('banco fora');
+      return definir(chave, ...r);
+    });
+    const avaliar = jest.spyOn(m.nucleo, 'avaliarRecusas');
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(chamadaRow(m, id).tocou_ids).toBe('[7,8]');
+    expect(avaliar).toHaveBeenCalledWith(id);
+  });
+});
+
 describe('portaria virtual — chamar_responsavel', () => {
   const TOQUE_PLANTAO = { tipo: 'facial_unidade', unidade: 'Portaria — plantão', portao: 'Portão social', condominio: 'Residencial Boa Vista' };
 
@@ -1516,7 +1534,7 @@ describe('portaria virtual — chamar_responsavel', () => {
     const pedido = (m: M, id: number, estado: string, criadoHaMs: number) =>
       m.tabelas['interfone_Pedidos'].push({ id: 900 + id, id_chamada: id, id_condominio: 1, estado, origem: 'ia', created_at: new Date(AGORA - criadoHaMs) });
 
-    it('(a) chamar que tocou o morador habilita; chamar sem unidade ou sem contato não', async () => {
+    it('(a) chamar que tocou o morador habilita; chamar sem unidade não', async () => {
       const m = montar({ plantao: true });
       const ok = await chamada(m);
       await expect(m.ctrl.chamar(TOKEN, ok)).resolves.toMatchObject({ ok: true });
@@ -1526,19 +1544,45 @@ describe('portaria virtual — chamar_responsavel', () => {
       const semUnidade = await portaria(m);
       await expect(m.ctrl.chamar(TOKEN, semUnidade)).resolves.toEqual({ ok: false, motivo: 'sem_unidade' });
       await expect(semResposta(m, semUnidade)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
-
-      const semContato = await chamada(m);
-      m.push.podemTocar.mockResolvedValueOnce([]);
-      await expect(m.ctrl.chamar(TOKEN, semContato)).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
-      await expect(semResposta(m, semContato)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
     });
 
-    it('(a) chamar cujo push não alcançou ninguém (tocou 0) não habilita', async () => {
+    // Ruling 11/12 (I2): não conseguir falar com o morador (sem app, push que não sai) também é "não atende".
+    it('(c) chamar sem contato habilita (morador sem app)', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      m.push.podemTocar.mockResolvedValueOnce([]);
+      await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await expect(semResposta(m, id)).resolves.toMatchObject({ ok: true, chamando: 1 });
+    });
+
+    it('(c) chamar cujo push não alcançou ninguém (tocou 0) habilita', async () => {
       const m = montar({ plantao: true });
       const id = await chamada(m);
       m.push.tocar.mockResolvedValueOnce({ tocou: 0, semApp: 1, ids: [] });
       await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
       await m.esperar();
+      await expect(semResposta(m, id)).resolves.toMatchObject({ ok: true, chamando: 1 });
+    });
+
+    it('(c) avisar_morador sem contato habilita; sem unidade não', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      m.push.podemReceberPedido.mockResolvedValueOnce([]);
+      await expect(m.ctrl.pedido(TOKEN, id, { nome: 'A B', tipo: 'visita' })).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
+      await expect(semResposta(m, id)).resolves.toMatchObject({ ok: true, chamando: 1 });
+
+      const semUnidade = await portaria(m);
+      await expect(m.ctrl.pedido(TOKEN, semUnidade, { nome: 'A B', tipo: 'visita' })).resolves.toEqual({ ok: false, motivo: 'sem_unidade' });
+      await expect(semResposta(m, semUnidade)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    });
+
+    it('(c) sem contato não passa por cima de um pedido NEGADO', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      pedido(m, id, 'negado', 60_000);
+      m.push.podemTocar.mockResolvedValueOnce([]);
+      await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
       await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
     });
 
@@ -1575,26 +1619,48 @@ describe('portaria virtual — chamar_responsavel', () => {
       await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
       expect(m.push.tocar).toHaveBeenCalledTimes(1); // só o toque do morador
     });
+
+    // Ruling 11/12 (I1): negado pelo morador veta o plantão em QUALQUER motivo fora da emergência.
+    it('pedido NEGADO veta condominio e pedido_do_visitante sem gastar uso; emergência passa', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      pedido(m, id, 'negado', 60_000);
+      for (let i = 0; i < 4; i++) {
+        for (const motivo of ['condominio', 'pedido_do_visitante', 'sem_resposta']) {
+          await expect(m.ctrl.responsavel(TOKEN, id, { motivo })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+        }
+      }
+      expect(m.push.tocar).not.toHaveBeenCalled();
+      expect(chamadaRow(m, id).ia_responsavel_motivo).toBeNull();
+      // Nenhum uso gasto: a emergência (limite 3 por chamada) ainda toca.
+      m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
+    });
   });
 
-  describe('limite suave de emergência por condomínio (11/12)', () => {
+  describe('limite suave de emergência por condomínio: conta CHAMADAS (11/12)', () => {
     const MIN = 60_000;
-    const emergencia = async (m: M) => m.ctrl.responsavel(TOKEN, await portaria(m), { motivo: 'emergencia' });
-
-    it('6 rodadas em 10 min ignoram a preferência; a 7ª toca só quem não desligou, com warn sem nomes', async () => {
-      const m = montar({ plantao: true });
-      const warn = jest.spyOn((m.ia as any).logger, 'warn');
-      for (let i = 0; i < 6; i++) {
-        m.relogio.t = AGORA + i * MIN;
-        await expect(emergencia(m)).resolves.toMatchObject({ ok: true, chamando: 2 });
-      }
-      expect(m.push.podemTocar.mock.calls.every((c: any[]) => (c as any[])[1]?.ignorarPreferencia === true)).toBe(true);
-      // Zelador desligou o "receber interfone": na 7ª rodada não é tocado.
+    const emergenciaEm = (m: M, id: number) => m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' });
+    // Zelador (9) desligou o "receber interfone": só a emergência dentro do limite o toca.
+    const zeladorDesligou = (m: M) =>
       m.push.podemTocar.mockImplementation(async (ids: number[], o?: any) => (o?.ignorarPreferencia ? ids : ids.filter((u) => u !== 9)));
-      m.relogio.t = AGORA + 9 * MIN;
+
+    it('3 chamadas × 3 rodadas ignoram a preferência; a 4ª chamada respeita, com warn sem nomes', async () => {
+      const m = montar({ plantao: true });
+      zeladorDesligou(m);
+      const warn = jest.spyOn((m.ia as any).logger, 'warn');
+      for (let c = 0; c < 3; c++) {
+        const id = await portaria(m);
+        for (let r = 0; r < 3; r++) {
+          m.relogio.t = AGORA + (c * 3 + r) * 30_000;
+          await expect(emergenciaEm(m, id)).resolves.toMatchObject({ ok: true, chamando: 2 });
+        }
+      }
       await m.esperar();
+      expect(m.push.tocar.mock.calls.every((c: any[]) => c[3]?.ignorarPreferencia === true)).toBe(true);
       m.push.tocar.mockClear();
-      await expect(emergencia(m)).resolves.toMatchObject({ ok: true, chamando: 1 });
+      m.relogio.t = AGORA + 9 * MIN;
+      await expect(emergenciaEm(m, await portaria(m))).resolves.toMatchObject({ ok: true, chamando: 1 });
       await m.esperar();
       expect(m.push.tocar).toHaveBeenCalledWith(expect.any(Number), [50], TOQUE_PLANTAO, { ignorarPreferencia: false });
       const avisos = warn.mock.calls.map((c: any[]) => String(c[0])).filter((t) => t.includes('emergência'));
@@ -1602,20 +1668,40 @@ describe('portaria virtual — chamar_responsavel', () => {
       for (const nome of ['Zé', 'Zelador', 'Sílvia', 'Síndica']) expect(avisos[0]).not.toContain(nome);
     });
 
-    it('acima do limite, sem ninguém com a preferência ligada → sem_responsavel (caminho normal); passados 10 min volta a ignorar', async () => {
+    it('rodada sem ninguém (sem_responsavel) não gasta a cota', async () => {
       const m = montar({ plantao: true });
-      for (let i = 0; i < 6; i++) await emergencia(m);
+      m.push.podemTocar.mockResolvedValue([]);
+      for (let i = 0; i < 4; i++) await expect(emergenciaEm(m, await portaria(m))).resolves.toEqual({ ok: false, motivo: 'sem_responsavel' });
+      m.push.podemTocar.mockReset();
+      zeladorDesligou(m);
+      for (let i = 0; i < 3; i++) await expect(emergenciaEm(m, await portaria(m))).resolves.toMatchObject({ ok: true, chamando: 2 });
+    });
+
+    it('rodada que não grava (a chamada saiu da IA) não gasta a cota', async () => {
+      const m = montar({ plantao: true });
+      zeladorDesligou(m);
+      const atrasada = await portaria(m);
+      const updateMany = m.prisma.interfone_Chamadas.updateMany as jest.Mock;
+      const original = updateMany.getMockImplementation()!;
+      updateMany.mockImplementation(async (a: any) => (a?.where?.id === atrasada && a?.data?.ia_responsavel_motivo ? { count: 0 } : original(a)));
+      await expect(emergenciaEm(m, atrasada)).rejects.toBeDefined();
+      for (let i = 0; i < 3; i++) await expect(emergenciaEm(m, await portaria(m))).resolves.toMatchObject({ ok: true, chamando: 2 });
+    });
+
+    it('acima do limite, sem ninguém com a preferência ligada → sem_responsavel; passados 10 min volta a ignorar', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 3; i++) await emergenciaEm(m, await portaria(m));
       m.push.podemTocar.mockImplementation(async (ids: number[], o?: any) => (o?.ignorarPreferencia ? ids : []));
-      await expect(emergencia(m)).resolves.toEqual({ ok: false, motivo: 'sem_responsavel' });
-      m.relogio.t = AGORA + 10 * 60_000;
-      await expect(emergencia(m)).resolves.toMatchObject({ ok: true, chamando: 2 });
+      await expect(emergenciaEm(m, await portaria(m))).resolves.toEqual({ ok: false, motivo: 'sem_responsavel' });
+      m.relogio.t = AGORA + 10 * MIN;
+      await expect(emergenciaEm(m, await portaria(m))).resolves.toMatchObject({ ok: true, chamando: 2 });
     });
 
     it('é por condomínio: o limite de um não gasta o do outro', async () => {
       const m = montar({ plantao: true });
-      for (let i = 0; i < 7; i++) await emergencia(m);
-      await expect((m.ia as any).emergenciaDentroDoLimite(1)).resolves.toBe(false);
-      await expect((m.ia as any).emergenciaDentroDoLimite(2)).resolves.toBe(true);
+      for (let i = 0; i < 3; i++) await emergenciaEm(m, await portaria(m));
+      await expect((m.ia as any).emergenciaDentroDoLimite(1, 999)).resolves.toBe(false);
+      await expect((m.ia as any).emergenciaDentroDoLimite(2, 999)).resolves.toBe(true);
     });
   });
 

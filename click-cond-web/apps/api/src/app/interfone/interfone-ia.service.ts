@@ -176,11 +176,12 @@ export type RotaLimitada = keyof typeof LIMITES_POR_CHAMADA;
 /** Conta de uso esquecida depois disto (a chamada mais longa com IA não passa de 10 min). */
 const USOS_VALIDADE_MS = 15 * 60_000;
 /**
- * Limite suave de emergência (11/12): por condomínio, até tantas rodadas na janela tocam mesmo quem
- * desligou o "receber interfone"; acima disso a rodada continua, respeitando a preferência. Socorro
- * nunca é bloqueado; só o trote repetido deixa de acordar quem pediu para não ser tocado.
+ * Limite suave de emergência (11/12): por condomínio, até tantas CHAMADAS distintas na janela tocam
+ * mesmo quem desligou o "receber interfone" (repetir a rodada na mesma chamada não gasta); acima disso
+ * a rodada continua, respeitando a preferência. Socorro nunca é bloqueado; só o trote repetido deixa
+ * de acordar quem pediu para não ser tocado.
  */
-export const LIMITE_EMERGENCIA_SEM_PREFERENCIA = { rodadas: 6, janelaMs: 10 * 60_000 } as const;
+export const LIMITE_EMERGENCIA_SEM_PREFERENCIA = { chamadas: 3, janelaMs: 10 * 60_000 } as const;
 
 
 export function foraDaIa(): ConflictException {
@@ -686,7 +687,10 @@ export class InterfoneIaService {
     if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
-    if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };
+    if (!(await this.push.podemReceberPedido(moradores)).length) {
+      await this.marcarMorador(c.id, 'sem_contato');
+      return { ok: false, motivo: 'sem_contato' };
+    }
     // Pedido do dono (10/12): com o documento de quem já está cadastrado e o nome ouvido sendo o dela,
     // o pedido leva a grafia do cadastro ("Guinardelli" → "Ghirardelli"). Entrega fica como foi dita.
     const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, b?.documento_tipo);
@@ -784,7 +788,10 @@ export class InterfoneIaService {
     // não confere bloqueio). A IA só sabe que não é permitido; o síndico já foi alertado.
     if (await this.pedidos.negadoPorBloqueio(c.id)) return { ok: false, motivo: 'nao_permitido' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
-    if (!(await this.push.podemTocar(moradores)).length) return { ok: false, motivo: 'sem_contato' };
+    if (!(await this.push.podemTocar(moradores)).length) {
+      await this.marcarMorador(c.id, 'sem_contato');
+      return { ok: false, motivo: 'sem_contato' };
+    }
     const w = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'ia' },
       // Sem o motivo, quem tocou como responsável numa rodada anterior deixa de atender esta chamada.
@@ -801,9 +808,8 @@ export class InterfoneIaService {
     }
     this.nucleo.emSegundoPlano(`toque da IA na chamada ${c.id}`, async () => {
       const r = await this.push.tocar(c.id, moradores, dadosToqueParaApp(c));
-      // 11/12: só o toque que alcançou um aparelho conta como "tentou o morador" no sem_resposta
-      // (sem_unidade/sem_contato/nao_permitido e push que não saiu gastam uso, mas ninguém foi chamado).
-      if (r.tocou > 0) await this.estadoComp.definir(`interfone:ia:morador_tocado:${c.id}`, true, USOS_VALIDADE_MS);
+      // 11/12: tocou alguém ou o push não alcançou ninguém — os dois liberam o sem_resposta (I2).
+      await this.marcarMorador(c.id, r.tocou > 0 ? 'tocado' : 'sem_contato');
       await this.nucleo.gravarTocou(c.id, r.ids);
       await this.nucleo.avaliarRecusas(c.id);
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
@@ -816,9 +822,12 @@ export class InterfoneIaService {
   /**
    * Toca nos responsáveis de plantão do motivo (ResponsaveisService.daHora; sem configuração, os
    * síndicos), com a mesma janela do `chamar` do morador. Emergência toca todos de uma vez, mesmo com
-   * o interfone desligado, até o limite suave (LIMITE_EMERGENCIA_SEM_PREFERENCIA: passou dele, só quem
-   * recebe interfone); os demais motivos tocam o próximo da ordem que ainda não tocou. `sem_resposta`
-   * só vale depois de o morador ter sido tentado de verdade (tentouMorador). Não exige unidade. `ia_responsaveis_tocados` acumula as rodadas: é a lista de quem pode atender e abrir.
+   * o interfone desligado, até o limite suave (LIMITE_EMERGENCIA_SEM_PREFERENCIA: passou de 3 chamadas
+   * no condomínio em 10 min, só quem recebe interfone); os demais motivos tocam o próximo da ordem que
+   * ainda não tocou. Fora da emergência, pedido NEGADO pelo morador nesta chamada → `nao_permitido` em
+   * qualquer motivo, sem gastar uso. `sem_resposta` só vale depois de o morador ter sido tentado ou de
+   * não ter sido possível falar com ele (tentouMorador). Não exige unidade. `ia_responsaveis_tocados`
+   * acumula as rodadas: é a lista de quem pode atender e abrir.
    * Nunca devolve quem foi chamado (R-enum); só quantos.
    */
   async responsavel(id: number, b: { motivo?: unknown; resumo?: unknown } | null | undefined): Promise<RespostaResponsavel> {
@@ -826,11 +835,14 @@ export class InterfoneIaService {
     const motivo = b?.motivo;
     if (typeof motivo !== 'string' || !MOTIVOS_CHAMADA_RESPONSAVEL.has(motivo)) return { ok: false, motivo: 'motivo_invalido' };
     const m = motivo as MotivoChamadaResponsavel;
+    const emergencia = m === 'emergencia';
+    // Ruling 11/12 (I1): o morador negou nesta chamada → o plantão não vira o caminho para entrar
+    // contra a vontade dele, em nenhum motivo. Emergência passa (é a vida de alguém). Antes de contar.
+    if (!emergencia && (await this.moradorNegou(c.id))) return { ok: false, motivo: 'nao_permitido' };
     // Revisão final F6/F19/F35: "morador não atende" só depois de tentar o morador nesta chamada
     // (chamar_morador ou um aviso pelo app). Antes de contar: a IA pode tentar de novo depois.
     if (m === 'sem_resposta' && !(await this.tentouMorador(c))) return { ok: false, motivo: 'nao_permitido' };
     await this.contar(c.id, 'responsavel');
-    const emergencia = m === 'emergencia';
     // Pedido negado por bloqueio não vira toque; emergência passa (é a vida de alguém, não a visita),
     // mas com a marca "pessoa bloqueada" para o responsável decidir informado (revisão final F3).
     const bloqueado = await this.pedidos.negadoPorBloqueio(c.id);
@@ -838,9 +850,9 @@ export class InterfoneIaService {
     if (!this.responsaveis) return { ok: false, motivo: 'sem_responsavel' };
     const flag = m === 'pedido_do_visitante' ? 'condominio' : m;
     const lista = (await this.responsaveis.daHora(c.id_condominio, flag, new Date(this.agora()))).map((r) => r.idUser);
-    // Limite suave (11/12): passou de 6 rodadas de emergência em 10 min no condomínio → esta toca só
+    // Limite suave (11/12): passou de 3 chamadas de emergência em 10 min no condomínio → esta toca só
     // quem não desligou o interfone; ninguém → sem_responsavel, como os outros motivos.
-    const semPreferencia = emergencia && lista.length > 0 && (await this.emergenciaDentroDoLimite(c.id_condominio));
+    const semPreferencia = emergencia && lista.length > 0 && (await this.emergenciaDentroDoLimite(c.id_condominio, c.id));
     if (emergencia && lista.length > 0 && !semPreferencia) {
       this.logger.warn(`[ia] chamada ${c.id}: limite suave de emergência do condomínio ${c.id_condominio} — rodada respeita "receber interfone"`);
     }
@@ -871,6 +883,8 @@ export class InterfoneIaService {
       if (tentativa >= 1) throw foraDaIa();
       c = await this.naIa(id);
     }
+    // Só a rodada gravada gasta a cota (sem_responsavel e fora da IA não contam).
+    if (semPreferencia) await this.contarEmergencia(c.id_condominio, c.id);
     if (bloqueado) {
       // Antes do toque: o primeiro GET do app do responsável já vê a marca. Falhou → o rótulo do push ainda avisa.
       await marcarResponsavelBloqueado(this.estadoComp, c.id).catch((e) =>
@@ -892,47 +906,84 @@ export class InterfoneIaService {
 
   /**
    * A IA tentou o morador nesta chamada e ele não respondeu (Ruling 40 refinado, 11/12): um chamar que
-   * tocou alguém, ou um pedido expirado / pendente há mais que o toque. Pedido NEGADO veta: o morador
-   * decidiu, e o plantão não pode virar o caminho para entrar contra a vontade dele.
+   * tocou alguém, ou um pedido expirado / pendente há mais que o toque. Também vale quando não deu para
+   * falar com ele (Ruling 11/12, I2: chamar/avisar sem_contato ou push que não alcançou ninguém —
+   * o morador sem app). sem_unidade e nao_permitido não contam. Pedido NEGADO veta (ver moradorNegou).
    */
   private async tentouMorador(c: ChamadaCarregada): Promise<boolean> {
+    if (await this.estadoComp.obter(`interfone:ia:morador_tocado:${c.id}`)) return true;
+    if (await this.estadoComp.obter(`interfone:ia:morador_sem_contato:${c.id}`)) return true;
     const pedidos: Array<{ estado: string; created_at: Date }> = await this.prisma.interfone_Pedidos.findMany({
       where: { id_chamada: c.id },
       select: { estado: true, created_at: true },
     });
-    if (pedidos.some((p) => p.estado === 'negado')) return false;
-    if (await this.estadoComp.obter(`interfone:ia:morador_tocado:${c.id}`)) return true;
     const limite = this.agora() - toqueAptoDaChamada(c) * 1000;
     return pedidos.some((p) => p.estado === 'expirado' || (p.estado === 'pendente' && new Date(p.created_at).getTime() <= limite));
   }
 
+  /** Algum pedido desta chamada foi negado pelo morador (Ruling 11/12, I1). */
+  private async moradorNegou(idChamada: number): Promise<boolean> {
+    const negado = await this.prisma.interfone_Pedidos.findFirst({ where: { id_chamada: idChamada, estado: 'negado' }, select: { id: true } });
+    return !!negado;
+  }
+
   /**
-   * Conta uma rodada de emergência do condomínio na janela (LIMITE_EMERGENCIA_SEM_PREFERENCIA). true =
-   * ainda dentro: ignora a preferência. Janela fixa a partir da 1ª rodada, no relógio do serviço.
-   * Estado com erro ou disputa sem fim → true (na dúvida, o socorro toca todos).
+   * Marca, para o sem_resposta, que o morador foi tocado ou que não deu para falar com ele. Falha só
+   * loga: a marca não pode impedir o toque, gravar quem tocou nem conferir as recusas (M1, 11/12).
    */
-  private async emergenciaDentroDoLimite(idCondominio: number): Promise<boolean> {
-    const { rodadas, janelaMs } = LIMITE_EMERGENCIA_SEM_PREFERENCIA;
+  private async marcarMorador(idChamada: number, marca: 'tocado' | 'sem_contato'): Promise<void> {
+    await this.estadoComp
+      .definir(`interfone:ia:morador_${marca}:${idChamada}`, true, USOS_VALIDADE_MS)
+      .catch((e) => this.logger.warn(`[ia] chamada ${idChamada}: marca morador_${marca} não gravou: ${(e as Error)?.message ?? e}`));
+  }
+
+  /**
+   * Esta chamada de emergência ainda ignora a preferência (LIMITE_EMERGENCIA_SEM_PREFERENCIA): já é uma
+   * das chamadas contadas na janela do condomínio, ou ainda cabe uma. Só confere; quem conta é
+   * contarEmergencia, depois da rodada gravada. Janela fixa a partir da 1ª chamada, no relógio do
+   * serviço. Estado com erro → true (na dúvida, o socorro toca todos).
+   */
+  private async emergenciaDentroDoLimite(idCondominio: number, idChamada: number): Promise<boolean> {
+    try {
+      const e = await this.estadoComp.obter<{ em: number; ids: number[] }>(`interfone:ia:emergencia:${idCondominio}`);
+      const ids = this.chamadasDaJanela(e?.valor);
+      return ids.includes(idChamada) || ids.length < LIMITE_EMERGENCIA_SEM_PREFERENCIA.chamadas;
+    } catch (err) {
+      this.logger.warn(`[ia] limite de emergência do condomínio ${idCondominio} não conferiu: ${(err as Error)?.message ?? err}`);
+      return true;
+    }
+  }
+
+  /**
+   * Põe a chamada na janela do condomínio (uma vez por chamada). Duas chamadas ao mesmo tempo podem
+   * passar do limite por uma — é suave: nunca bloqueia o socorro. Falha só loga.
+   */
+  private async contarEmergencia(idCondominio: number, idChamada: number): Promise<void> {
     const chave = `interfone:ia:emergencia:${idCondominio}`;
+    const { janelaMs } = LIMITE_EMERGENCIA_SEM_PREFERENCIA;
     const ttl = janelaMs + 60_000;
     const agora = this.agora();
     try {
       for (let i = 0; i < 5; i++) {
-        const e = await this.estadoComp.obter<{ em: number; n: number }>(chave);
+        const e = await this.estadoComp.obter<{ em: number; ids: number[] }>(chave);
         if (!e) {
-          if (await this.estadoComp.criarSeAusente(chave, { em: agora, n: 1 }, ttl)) return true;
+          if (await this.estadoComp.criarSeAusente(chave, { em: agora, ids: [idChamada] }, ttl)) return;
           continue;
         }
-        const nova = agora - Number(e.valor?.em) >= janelaMs;
-        const n = nova ? 0 : Number(e.valor?.n) || 0;
-        if (n >= rodadas) return false;
-        const para = { em: nova ? agora : Number(e.valor.em), n: n + 1 };
-        if (await this.estadoComp.substituirSe(chave, e.valor, para, ttl)) return true;
+        const ids = this.chamadasDaJanela(e.valor);
+        if (ids.includes(idChamada)) return;
+        const para = ids.length ? { em: Number(e.valor.em), ids: [...ids, idChamada] } : { em: agora, ids: [idChamada] };
+        if (await this.estadoComp.substituirSe(chave, e.valor, para, ttl)) return;
       }
-    } catch (e) {
-      this.logger.warn(`[ia] limite de emergência do condomínio ${idCondominio} não conferiu: ${(e as Error)?.message ?? e}`);
+    } catch (err) {
+      this.logger.warn(`[ia] limite de emergência do condomínio ${idCondominio} não contou: ${(err as Error)?.message ?? err}`);
     }
-    return true;
+  }
+
+  /** As chamadas contadas na janela ainda aberta (janela vencida → nenhuma). */
+  private chamadasDaJanela(v: { em: number; ids: number[] } | undefined): number[] {
+    if (!v || this.agora() - Number(v.em) >= LIMITE_EMERGENCIA_SEM_PREFERENCIA.janelaMs) return [];
+    return Array.isArray(v.ids) ? v.ids : [];
   }
 
   // ─────────────────────────────────────────── tirar_foto

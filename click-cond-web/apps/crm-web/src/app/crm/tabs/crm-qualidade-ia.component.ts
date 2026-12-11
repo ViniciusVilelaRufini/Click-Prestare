@@ -1,4 +1,5 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { Subscription } from 'rxjs';
 import {
   InterfoneCrmApi,
   ClienteInterfone,
@@ -148,6 +149,8 @@ export function brl(v: number): string {
 export class CrmQualidadeIaComponent implements OnInit {
   private readonly api = inject(QualidadeIaApi);
   private readonly interfone = inject(InterfoneCrmApi);
+  /** Consulta em andamento: a nova cancela a anterior (M6, 11/12). */
+  private consulta?: Subscription;
 
   readonly periodos = [7, 30, 90];
   readonly pct = pct;
@@ -159,6 +162,10 @@ export class CrmQualidadeIaComponent implements OnInit {
   readonly carregando = signal(true);
   readonly erro = signal<string | null>(null);
   readonly dados = signal<QualidadeIaResposta | null>(null);
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => this.consulta?.unsubscribe());
+  }
 
   ngOnInit(): void {
     // O seletor é conveniência: se a lista falhar, o painel segue com "todos".
@@ -182,7 +189,10 @@ export class CrmQualidadeIaComponent implements OnInit {
   carregar(): void {
     this.carregando.set(true);
     this.erro.set(null);
-    this.api.consultar(this.dias(), this.idCondominio()).subscribe({
+    // Revisão do conjunto M6 (11/12): a resposta antiga que chegasse por último ficaria por cima do
+    // período/condomínio escolhido agora; cancelar a anterior descarta essa resposta.
+    this.consulta?.unsubscribe();
+    this.consulta = this.api.consultar(this.dias(), this.idCondominio()).subscribe({
       next: (r) => {
         this.dados.set(r);
         this.carregando.set(false);

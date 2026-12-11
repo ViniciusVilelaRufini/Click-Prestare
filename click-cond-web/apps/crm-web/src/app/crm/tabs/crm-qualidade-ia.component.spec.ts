@@ -1,5 +1,5 @@
 import { TestBed } from '@angular/core/testing';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { InterfoneCrmApi, QualidadeIaApi, QualidadeIaResumo } from '../interfone.service';
 import { CrmQualidadeIaComponent } from './crm-qualidade-ia.component';
 
@@ -65,6 +65,22 @@ describe('CrmQualidadeIaComponent', () => {
     sel.dispatchEvent(new Event('change'));
     fixture.detectChanges();
     expect(api.consultar).toHaveBeenLastCalledWith(30, 3);
+  });
+
+  // Revisão do conjunto M6 (11/12): trocar de período rápido não deixa a resposta antiga por cima da nova.
+  it('resposta antiga que chega depois da nova é descartada', () => {
+    const lento = new Subject<typeof RESPOSTA>();
+    const rapido = new Subject<typeof RESPOSTA>();
+    const consultar = jest.fn().mockReturnValueOnce(of(RESPOSTA)).mockReturnValueOnce(lento).mockReturnValueOnce(rapido);
+    const { fixture, q } = render(consultar);
+    q<HTMLButtonElement>('[data-periodo="30"]').click();
+    q<HTMLButtonElement>('[data-periodo="90"]').click();
+    const novo = { ...RESPOSTA, periodo: { ...RESPOSTA.periodo, dias: 90 }, total: { ...RESUMO, chamadas_ia: 90 } };
+    rapido.next(novo);
+    lento.next({ ...RESPOSTA, periodo: { ...RESPOSTA.periodo, dias: 30 }, total: { ...RESUMO, chamadas_ia: 30 } });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.dados()).toBe(novo);
+    expect(q('[data-cartao="chamadas"]').textContent).toContain('90');
   });
 
   it('sem chamadas mostra o estado vazio', () => {
