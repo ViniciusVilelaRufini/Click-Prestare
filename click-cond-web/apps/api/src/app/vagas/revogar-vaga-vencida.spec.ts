@@ -51,6 +51,7 @@ function cenario(ref: Ref, comOutraVigente: boolean) {
     },
     visitas: { update: jest.fn(async () => ({})) },
     visitantes: { update: jest.fn(async () => ({})) },
+    pessoas: { updateMany: jest.fn(async () => ({ count: 1 })) },
     $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
   };
   const facial = { syncVisitante: jest.fn(async () => ({})) };
@@ -113,7 +114,7 @@ describe.each(servicos)('%s — vaga vencida com outra vaga vigente do mesmo vis
       expect(vagas[0].ativo).toBe(0);
       const tabela = ref.id_visita ? prisma.visitas : prisma.visitantes;
       expect(tabela.update).toHaveBeenCalledWith(
-        expect.objectContaining({ data: { liberado: 0, codigo_acesso: null } }),
+        expect.objectContaining({ data: expect.objectContaining({ liberado: 0, codigo_acesso: null }) }),
       );
       expect(facial.syncVisitante).toHaveBeenCalledWith(ref.id_visita ?? ref.id_visitante);
     });

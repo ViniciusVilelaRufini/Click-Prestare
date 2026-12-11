@@ -21,7 +21,7 @@ describe('MobileAuthService.liberarVaga e revogarVaga — migração Pessoas + V
     const facial = { syncVisitante: jest.fn(async () => ({ ok: true })) };
     const prisma: any = {
       isConnected: true,
-      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
+      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })), updateMany: jest.fn(async () => ({ count: 1 })) },
       vagas: {
         count: jest.fn(async () => 0),
         create: jest.fn(async ({ data }: any) => ({
@@ -146,7 +146,7 @@ describe('MobileAuthService.liberarVaga e revogarVaga — migração Pessoas + V
 
     expect(prisma.visitas.update).toHaveBeenCalledWith({
       where: { id: 1000066 },
-      data: { liberado: 0, codigo_acesso: null },
+      data: expect.objectContaining({ liberado: 0, codigo_acesso: null }),
     });
     expect(prisma.$transaction).toHaveBeenCalled();
   });
@@ -166,7 +166,7 @@ describe('MobileAuthService.liberarVaga e revogarVaga — migração Pessoas + V
 
     expect(prisma.visitantes.update).toHaveBeenCalledWith({
       where: { id: 555 },
-      data: { liberado: 0, codigo_acesso: null },
+      data: expect.objectContaining({ liberado: 0, codigo_acesso: null }),
     });
   });
 

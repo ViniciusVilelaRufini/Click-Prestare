@@ -4159,6 +4159,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         auth_solicitado_em: null,
         auth_respondido_em: null,
         auth_respondido_por: null,
+        // N1 (11/12): a saída que revoga marca o rosto pending na mesma escrita (o retry refaz se o
+        // processo cair antes do sync).
+        ...(!manterLiberado && { pessoa: { update: { face_sync_status: 'pending' } } }),
       },
       include: {
         pessoa: true,

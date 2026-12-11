@@ -425,12 +425,17 @@ export class VagasService {
           where: { id: vaga.id_visita },
           data: { liberado: 0, codigo_acesso: null },
         }),
+        // N1 (11/12): rosto a reconciliar marcado na mesma transação (o retry de pendentes refaz).
+        this.prisma.pessoas.updateMany({
+          where: { face_id: { not: null }, visitas: { some: { id: vaga.id_visita } } },
+          data: { face_sync_status: 'pending' },
+        }),
       );
     } else if (mexeNoVisitante && vaga.id_visitante) {
       updates.push(
         this.prisma.visitantes.update({
           where: { id: vaga.id_visitante },
-          data: { liberado: 0, codigo_acesso: null },
+          data: { liberado: 0, codigo_acesso: null, face_sync_status: 'pending' },
         }),
       );
     }

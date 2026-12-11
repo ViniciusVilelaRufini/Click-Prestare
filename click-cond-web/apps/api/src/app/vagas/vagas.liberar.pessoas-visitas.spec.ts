@@ -21,7 +21,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
     const facial = { syncVisitante: jest.fn(async () => ({ ok: true })) };
     const prisma: any = {
       isConnected: true,
-      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
+      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })), updateMany: jest.fn(async () => ({ count: 1 })) },
       vagas: {
         count: jest.fn(async () => 0),
         create: jest.fn(async ({ data }: any) => ({
@@ -230,9 +230,15 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
 
     expect(prisma.visitas.update).toHaveBeenCalledWith({
       where: { id: 1000099 },
-      data: { liberado: 0, codigo_acesso: null },
+      data: expect.objectContaining({ liberado: 0, codigo_acesso: null }),
     });
     expect(prisma.$transaction).toHaveBeenCalled();
+    // N1 (11/12): rosto marcado pending na mesma transação da revogação.
+    expect(prisma.pessoas.updateMany).toHaveBeenCalledWith({
+      where: { face_id: { not: null }, visitas: { some: { id: 1000099 } } },
+      data: { face_sync_status: 'pending' },
+    });
+    expect(prisma.$transaction.mock.calls[0][0]).toHaveLength(3);
   });
 
   it('revogar zera liberado e codigo_acesso do Visitante legado quando não há id_visita', async () => {
@@ -250,7 +256,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
 
     expect(prisma.visitantes.update).toHaveBeenCalledWith({
       where: { id: 777 },
-      data: { liberado: 0, codigo_acesso: null },
+      data: expect.objectContaining({ liberado: 0, codigo_acesso: null }),
     });
   });
 

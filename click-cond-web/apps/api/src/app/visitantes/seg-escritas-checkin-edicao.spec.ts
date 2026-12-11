@@ -124,3 +124,46 @@ describe('E9: bloqueio/desbloqueio legado (Visitantes) só mexe em bloqueado', (
     expect(data).toEqual({ bloqueado: 1, face_sync_status: 'pending' });
   });
 });
+
+describe('N1: saída pelo console que revoga marca o rosto pending na mesma escrita', () => {
+  const original = process.env['PESSOAS_MIGRATION_ENABLED'];
+  afterEach(() => {
+    if (original === undefined) delete process.env['PESSOAS_MIGRATION_ENABLED'];
+    else process.env['PESSOAS_MIGRATION_ENABLED'] = original;
+  });
+  function montar(extra: Record<string, unknown>) {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const visita: any = {
+      id: 9, id_pessoa: 3, id_condominio: 1, id_apartamento: 106, is_prestador: 0, liberado: 1,
+      data_entrada: new Date(Date.now() - 3600_000), data_saida: null, data_hora_termino: new Date(Date.now() + 3600_000),
+      dias_semana: null, ...extra,
+    };
+    const prisma: any = {
+      isConnected: true,
+      vagas: { findFirst: jest.fn(async () => null), updateMany: jest.fn(async () => ({ count: 0 })) },
+      visitas: { update: jest.fn(async ({ data }: any) => ({ ...visita, ...data, pessoa: { nome: 'V' }, apartamento: {} })) },
+    };
+    const svc = new VisitantesService(
+      prisma, {} as any, {} as any, {} as any, { registrar: jest.fn() } as any, {} as any,
+      { emitToCondominio: jest.fn() } as any,
+    );
+    const s = svc as any;
+    jest.spyOn(s, 'assertPodeAcessarVisita').mockResolvedValue(visita);
+    jest.spyOn(s, 'fireFacialSyncPessoa').mockImplementation(() => undefined);
+    return { svc, prisma };
+  }
+  it('visitante avulso: liberado=0 e pessoa.face_sync_status=pending no mesmo update', async () => {
+    const { svc, prisma } = montar({});
+    await svc.checkOut(9, porteiro).catch(() => undefined);
+    const data = prisma.visitas.update.mock.calls[0][0].data;
+    expect(data.liberado).toBe(0);
+    expect(data.pessoa).toEqual({ update: { face_sync_status: 'pending' } });
+  });
+  it('prestador que mantém a liberação: não marca', async () => {
+    const { svc, prisma } = montar({ is_prestador: 1, data_hora_termino: new Date(Date.now() + 30 * DIA) });
+    await svc.checkOut(9, porteiro).catch(() => undefined);
+    const data = prisma.visitas.update.mock.calls[0][0].data;
+    expect(data.liberado).toBe(1);
+    expect(data.pessoa).toBeUndefined();
+  });
+});

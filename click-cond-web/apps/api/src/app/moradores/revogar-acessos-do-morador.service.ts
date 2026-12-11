@@ -146,6 +146,16 @@ export class RevogarAcessosDoMoradorService {
     const ops: any[] = [];
     if (plano.visitas.length) {
       ops.push(p.visitas.updateMany({ where: { id: { in: plano.visitas.map((v) => v.id) } }, data: revogar }));
+      // N1 (11/12): rosto a reconciliar marcado na mesma transação — se o processo cair antes do sync,
+      // o retry de pendentes refaz a remoção.
+      if (p.pessoas) {
+        ops.push(
+          p.pessoas.updateMany({
+            where: { face_id: { not: null }, visitas: { some: { id: { in: plano.visitas.map((v) => v.id) } } } },
+            data: { face_sync_status: 'pending' },
+          }),
+        );
+      }
     }
     if (plano.visitantes.length) {
       ops.push(p.visitantes.updateMany({ where: { id: { in: plano.visitantes.map((v) => v.id) } }, data: revogar }));

@@ -145,3 +145,23 @@ describe('E3: saída do morador revoga os prestadores que ele cadastrou', () => 
     await expect(svc.revogarPrestadoresDoMorador(41, [{ idApto: 7, idCondominio: 1 }], 'x')).resolves.toBe(0);
   });
 });
+
+describe('N1: saída do morador marca o rosto das visitas revogadas como pending na mesma transação', () => {
+  it('pessoas.updateMany pending vai no mesmo $transaction das visitas', async () => {
+    const p: any = {
+      visitas: { updateMany: jest.fn(async () => ({ count: 1 })) },
+      pessoas: { updateMany: jest.fn(async () => ({ count: 1 })) },
+      $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
+    };
+    const svc = new RevogarAcessosDoMoradorService(p, { syncVisitante: jest.fn(async () => ({})) } as any, undefined);
+    await svc.aplicar(
+      { idUser: 41, unidades: [{ idApto: 7, idCondominio: 1 }], visitas: [{ id: 501, id_condominio: 1 }], visitantes: [], vagas: [], convites: [] },
+      'teste',
+    );
+    expect(p.$transaction.mock.calls[0][0]).toHaveLength(2);
+    expect(p.pessoas.updateMany).toHaveBeenCalledWith({
+      where: { face_id: { not: null }, visitas: { some: { id: { in: [501] } } } },
+      data: { face_sync_status: 'pending' },
+    });
+  });
+});
