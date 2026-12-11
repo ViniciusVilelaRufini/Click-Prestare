@@ -169,7 +169,16 @@ export async function visitaParaNovaPassagem(
       'Este visitante já está no condomínio. Dê baixa antes de registrar uma nova passagem.',
     );
   }
-  if (!ref.data_entrada && !ref.data_saida) return Number(ref.id);
+  // Regressões 11/12 (ponto 4): a janela de ontem não é copiada/reaproveitada — com término no
+  // passado (ou sem término), a passagem nova vale a janela padrão a partir de agora.
+  const agoraMs = Date.now();
+  const janelaNova = janelaVencida(ref, agoraMs)
+    ? { data_hora_inicio: new Date(agoraMs), data_hora_termino: terminoPadraoVisita(null, ref.is_prestador, agoraMs) }
+    : null;
+  if (!ref.data_entrada && !ref.data_saida) {
+    if (janelaNova) await prisma.visitas.update({ where: { id: Number(ref.id) }, data: janelaNova });
+    return Number(ref.id);
+  }
   // Visita longa (saiu, segue liberada com término no futuro, PIN mantido): é a
   // própria — uma cópia deixaria DUAS visitas liberadas da mesma Pessoa na
   // mesma unidade, cada uma com um PIN (onda DADOS, item 3). Para outra unidade
@@ -185,8 +194,8 @@ export async function visitaParaNovaPassagem(
       user: ref.user ?? null,
       is_visitante: ref.is_visitante,
       is_prestador: ref.is_prestador,
-      data_hora_inicio: ref.data_hora_inicio,
-      data_hora_termino: ref.data_hora_termino,
+      data_hora_inicio: janelaNova?.data_hora_inicio ?? ref.data_hora_inicio,
+      data_hora_termino: janelaNova?.data_hora_termino ?? ref.data_hora_termino,
       data_entrada: null,
       data_saida: null,
       codigo_acesso: null,
