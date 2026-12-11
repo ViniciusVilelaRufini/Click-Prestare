@@ -104,3 +104,18 @@ regras e desliga o cadastro da chamada) e C (painel mostra o formulário da cham
   para campo editado). Campo vazio continua recebendo a sugestão da IA. Tipo Prestador → tipo `servico`.
 - Chamada que não conecta: nada abre, o pré-preenchimento é descartado.
 - Cadastro, foto do facial, consentimento e "Cadastrar e abrir portão" seguem o fluxo atual da chamada (sem mudança de API).
+
+### Revisão do adendo (11/12, dono testou como porteiro): a ligação fica DENTRO do painel Liberar
+
+O dono testou a opção A e não quer sair do painel: "quero que essa área se otimize para o processo de ligação com
+facial". Substitui o "painel Liberar fecha" acima:
+
+- Ao clicar Ligar no bloco do facial, o painel Liberar **continua aberto** e entra em **modo ligação** (pode alargar,
+  p.ex. 520 px): cabeçalho com o facial e o tempo; **vídeo do portão**; **Abrir portão / Mudo / Encerrar**; e o
+  **cadastro da chamada** (o mesmo `app-cadastro-chamada`, com pré-preenchimento + sugestões da IA + foto do facial +
+  "Cadastrar e abrir portão"). As abas e o formulário próprio do painel somem enquanto durar o modo ligação.
+- Enquanto a ligação está hospedada no painel, o painel global da chamada (shell) **não mostra** a ligação nem o
+  cadastro (um formulário só na tela; um `app-cadastro-chamada` só montado).
+- Fechar o painel (X, Esc, scrim) durante a ligação **não encerra a chamada**: ela volta para o painel global, com o
+  que já foi digitado preservado se possível. Depois que a chamada termina, o painel mostra o cadastro na janela de
+  5 min como hoje; Cadastrar concluído → painel fecha (ou volta à aba Já cadastrado).
