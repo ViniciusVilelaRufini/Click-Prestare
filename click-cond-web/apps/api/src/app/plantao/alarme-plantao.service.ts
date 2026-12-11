@@ -28,9 +28,11 @@ import {
   TOQUE_MIN_INTERVALO_PESSOA_MS,
   FASE_TODOS_MS,
   ESPERA_CURTA_MS,
+  ESPERA_TOQUE_RODADA_MS,
   LIMITE_EMERGENCIA,
   isentoDoTetoPorHora,
   chaveDoAlertaGuarita,
+  rodadaDaEmergencia,
   duracaoDoPasso,
   ehPassoIndividual,
   esperaEmergenciaMs,
@@ -368,42 +370,58 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   }
 
   /**
-   * R7 (17): emergência que nasce de uma chamada espera antes de tocar como alarme — a chamada do
-   * responsável já toca (`ia_responsavel_motivo = 'emergencia'` dentro da janela de toque) ou a chamada
-   * ainda está com a IA (ela pode chamar o responsável logo depois; espera curta de 10 s).
+   * W1 (substitui a espera curta do R7 17): a emergência que nasce de uma chamada só fica em silêncio
+   * (PASSO_ESPERA) enquanto a rodada do responsável de emergência está começando (< 5 s, push.tocar
+   * saindo) ou já tocou alguém (tocou_ids) dentro da janela do toque. Rodada que não tocou ninguém em
+   * 5 s → "todos". Sem rodada e chamada ainda na IA → espera curta: o alerta da IA tira da espera
+   * (`sairDaEspera`) ~1,5 s depois se nenhuma rodada começar; o tick, aos 10–15 s, é a rede de segurança.
    */
   private async deveEsperarChamada(e: EntradaAlarme, agora: Date): Promise<boolean> {
     if (e.origem?.tipo !== 'chamada') return false;
-    const c = await this.db.interfone_Chamadas.findUnique({
-      where: { id: e.origem.id },
-      select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true },
-    });
+    const c = await this.chamadaDaEmergencia(e.origem.id);
     if (!c) return false;
-    if (c.ia_responsavel_motivo === 'emergencia' && c.ia_chamando_em) {
-      const espera = await this.esperaDoCondominio(e.idCondominio);
-      if (agora.getTime() - new Date(c.ia_chamando_em).getTime() < espera) return true;
-    }
+    const rodada = rodadaDaEmergencia(c, agora.getTime(), await this.esperaDoCondominio(e.idCondominio));
+    if (rodada === 'tocando' || rodada === 'comecando') return true;
+    if (rodada === 'muda') return false;
     return c.estado === 'ia';
   }
 
-  /**
-   * Até quando a emergência espera a chamada (R7 17/22): rodada de responsável de emergência tocando →
-   * `ia_chamando_em` + janela de toque (mín. 10 s do início); sem rodada → 10 s; chamada fora da IA
-   * (encerrada ou atendida por outro) → já.
-   */
+  /** Até quando a emergência espera a chamada (W1): fora da IA ou rodada muda → já. */
   private async fimDaEspera(a: LinhaAlarme, ini: number, t: number): Promise<number> {
-    const c = a.origem_id
-      ? await this.db.interfone_Chamadas.findUnique({
-          where: { id: a.origem_id },
-          select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true },
-        })
-      : null;
+    const c = a.origem_id ? await this.chamadaDaEmergencia(a.origem_id) : null;
     if (!c || c.estado !== 'ia') return t;
-    if (c.ia_responsavel_motivo === 'emergencia' && c.ia_chamando_em) {
-      const espera = await this.esperaDoCondominio(a.id_condominio);
-      return Math.max(ini + ESPERA_CURTA_MS, new Date(c.ia_chamando_em).getTime() + espera);
-    }
+    const espera = await this.esperaDoCondominio(a.id_condominio);
+    const rodada = rodadaDaEmergencia(c, t, espera);
+    const chamandoEm = c.ia_chamando_em ? new Date(c.ia_chamando_em).getTime() : 0;
+    if (rodada === 'tocando') return Math.max(ini + ESPERA_CURTA_MS, chamandoEm + espera);
+    if (rodada === 'comecando') return chamandoEm + ESPERA_TOQUE_RODADA_MS;
+    if (rodada === 'muda') return t;
     return ini + ESPERA_CURTA_MS;
+  }
+
+  private chamadaDaEmergencia(id: number): Promise<{ estado: string; ia_responsavel_motivo: string | null; ia_chamando_em: Date | null; tocou_ids: string | null } | null> {
+    return this.db.interfone_Chamadas.findUnique({
+      where: { id },
+      select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true, tocou_ids: true },
+    });
+  }
+
+  /**
+   * W1: o alerta da IA viu que nenhuma rodada de responsável começou (~1,5 s): o alarme da emergência
+   * sai da espera e toca todos na hora (escrita condicional -1 → 100). true = saiu agora. Nunca lança.
+   */
+  async sairDaEspera(idCondominio: number, chave: string): Promise<boolean> {
+    try {
+      const a: LinhaAlarme | null = await this.db.plantao_Alarmes.findFirst({
+        where: { id_condominio: idCondominio, chave, encerrado_em: null, ciente_em: null, passo: PASSO_ESPERA },
+        orderBy: { id: 'desc' },
+      });
+      if (!a) return false;
+      return await this.mudarPasso(a, PASSO_TODOS, new Date());
+    } catch (err: any) {
+      this.logger.warn(`plantão: tirar da espera o alarme ${chave} falhou: ${err?.message ?? err}`);
+      return false;
+    }
   }
 
   // ─────────────────────────────────────────── laço

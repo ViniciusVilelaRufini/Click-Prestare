@@ -315,7 +315,7 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     const b = bancada({
       sindicos: [50, 51],
       devices: [ANDROID(50), ANDROID(51)],
-      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-2) }] },
+      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-2), tocou_ids: '[51]' }] },
     });
     const sem = await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:chamada:800', titulo: 'Emergência', corpo: 'SAMU' });
     expect(sem).toBe('tocando');
@@ -354,6 +354,65 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     await b.r.alarmes.rodada(new Date(ini + 10_000));
     expect(b.linha().passo).toBe(PASSO_TODOS);
     expect(b.para('tok-51')).toHaveLength(1);
+  });
+
+  describe('W1: emergência da IA com o AlarmePlantaoService real (junção)', () => {
+    function comIa(extraChamada: Record<string, unknown> = {}) {
+      const b = bancada({
+        sindicos: [51],
+        devices: [ANDROID(51)],
+        extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', tocou_ids: '[]', ...extraChamada }] },
+      });
+      const ia = new InterfoneIaAlertaService(b.prisma, b.notifications, { sendAlertaPortariaVirtual: jest.fn(async () => undefined) } as any, undefined, new ResponsaveisService(b.prisma), b.r.alarmes);
+      (ia as any).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+      const c: any = { id: 900, id_condominio: 1, id_facial: 3, condominio: { nome: 'Boa Vista', central_contratada: 1 }, apartamento: null, facial: { nome: 'Portão' } };
+      const alertar = () => ia.alertar(c, { tipo: 'ia_urgente', motivo: 'Sou do SAMU' } as any);
+      return { b, ia, alertar, chamada: () => b.tabelas['interfone_Chamadas'][0] };
+    }
+
+    it('sem rodada do responsável e todos com o alarme: o alarme entra no "todos" dentro do prazo e a IA ouve "entregue"', async () => {
+      jest.useRealTimers();
+      const { b, ia, alertar } = comIa();
+      const t0 = Date.now();
+      const r = await alertar();
+      const ms = Date.now() - t0;
+      await ia.aguardarAvisos();
+      expect(r).toEqual({ entregue: true });
+      expect(ms).toBeLessThan(3000);
+      expect(b.linha().passo).toBe(PASSO_TODOS);
+      expect(b.para('tok-51')).toHaveLength(1);
+    });
+
+    it('rodada do responsável começa aos 0,5 s e toca aos 0,8 s: "entregue", o alarme segue em espera e não toca', async () => {
+      jest.useRealTimers();
+      const { b, ia, alertar, chamada } = comIa();
+      setTimeout(() => Object.assign(chamada(), { ia_responsavel_motivo: 'emergencia', ia_chamando_em: new Date() }), 500);
+      setTimeout(() => Object.assign(chamada(), { tocou_ids: '[51]' }), 800);
+      const r = await alertar();
+      await ia.aguardarAvisos();
+      expect(r).toEqual({ entregue: true });
+      expect(b.linha().passo).toBe(PASSO_ESPERA);
+      expect(b.notifications.enviarAlarme).not.toHaveBeenCalled();
+    });
+
+    it('rodada começada que não tocou ninguém não segura a espera: "todos" até ~10 s', async () => {
+      const { b } = comIa({ ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(1) });
+      jest.setSystemTime(em(1));
+      await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:chamada:900', titulo: 'Emergência', corpo: 'SAMU', origem: { tipo: 'chamada', id: 900 } });
+      expect(b.linha().passo).toBe(PASSO_ESPERA);
+      await b.ate(10);
+      expect(b.linha().passo).toBe(PASSO_TODOS);
+      expect(b.para('tok-51')).toHaveLength(1);
+    });
+
+    it('rodada que tocou alguém segura a espera até a janela do toque (+5 s)', async () => {
+      const { b } = comIa({ ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(0), tocou_ids: '[51]' });
+      await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:chamada:900', titulo: 'Emergência', corpo: 'SAMU', origem: { tipo: 'chamada', id: 900 } });
+      await b.ate(30);
+      expect(b.linha().passo).toBe(PASSO_ESPERA);
+      await b.ate(40);
+      expect(b.linha().passo).toBe(PASSO_TODOS);
+    });
   });
 
   it('duas réplicas: o mesmo pânico chegando nas duas ao mesmo tempo vira 1 alarme; os ticks das duas não duplicam toque nem e-mail', async () => {
