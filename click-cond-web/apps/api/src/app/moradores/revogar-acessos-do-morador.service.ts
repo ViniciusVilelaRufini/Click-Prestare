@@ -1,0 +1,237 @@
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
+import { FacialService } from '../facial/facial.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
+import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
+
+/** Unidade que a conta deixou de ter (Apartamentos_Users apagado ou trocado). */
+export interface UnidadePerdida {
+  idApto: number;
+  idCondominio: number;
+}
+
+/**
+ * O que a conta deixou valendo nas unidades que perdeu. Lido ANTES de qualquer DELETE de Users
+ * (a FK fk_visita_user vira NULL na exclusão da conta e o autor some) e aplicado depois.
+ */
+export interface PlanoRevogacao {
+  idUser: number;
+  unidades: UnidadePerdida[];
+  visitas: Array<{ id: number; id_condominio: number }>;
+  visitantes: Array<{ id: number; id_condominio: number; face_id: string | null }>;
+  vagas: Array<{ id: number; id_condominio: number }>;
+  convites: Array<{ id: number; id_condominio: number }>;
+}
+
+/**
+ * Princípio do dono: nenhum acesso pode continuar valendo depois que deveria acabar.
+ *
+ * Quando o morador perde o vínculo com uma unidade (unidade tirada ou trocada no console, morador
+ * removido, conta excluída), tudo que ELE cadastrou para AQUELA unidade e ainda vale é revogado:
+ * visitas (Visitas e o legado Visitantes) com `user` = ele, vagas cedidas por ele, convites/links
+ * públicos dele. O rosto sai pelo mesmo sync da revogação normal (`facial.syncVisitante`, que
+ * reconcilia a pessoa com a visita já sem liberação). Best-effort fora do banco: falha de terminal
+ * não desfaz a revogação gravada (o tick de fantasmas é a rede de segurança).
+ */
+@Injectable()
+export class RevogarAcessosDoMoradorService {
+  private readonly logger = new Logger(RevogarAcessosDoMoradorService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly facial?: FacialService,
+    @Optional() private readonly auditoria?: AuditoriaService,
+  ) {}
+
+  /** Unidades (id_apto) que a conta tem neste condomínio agora. */
+  async unidadesNoCondominio(idUser: number, idCondominio: number): Promise<number[]> {
+    const vs = await this.prisma.apartamentos_Users.findMany({
+      where: { id_user: idUser, apartamento: { id_condominio: idCondominio } },
+      select: { id_apto: true },
+    });
+    return [...new Set((vs ?? []).map((v: any) => Number(v.id_apto)))];
+  }
+
+  /** Todas as unidades da conta, em qualquer condomínio (exclusão da conta). */
+  async todasAsUnidades(idUser: number): Promise<UnidadePerdida[]> {
+    const vs = await this.prisma.apartamentos_Users.findMany({
+      where: { id_user: idUser },
+      select: { id_apto: true, apartamento: { select: { id_condominio: true } } },
+    });
+    const out = new Map<number, UnidadePerdida>();
+    for (const v of vs ?? []) {
+      const idCond = (v as any).apartamento?.id_condominio;
+      if (idCond != null) out.set(Number(v.id_apto), { idApto: Number(v.id_apto), idCondominio: Number(idCond) });
+    }
+    return [...out.values()];
+  }
+
+  /**
+   * Compara as unidades de antes com as de agora e revoga o que a conta deixou nas que saíram.
+   * Nunca lança (a edição/remoção já foi gravada); devolve o plano aplicado.
+   */
+  async revogarUnidadesPerdidas(
+    idUser: number | null | undefined,
+    idCondominio: number | null | undefined,
+    aptosAntes: number[],
+    origem: string,
+  ): Promise<PlanoRevogacao | null> {
+    if (!idUser || idCondominio == null || aptosAntes.length === 0) return null;
+    try {
+      const agora = new Set(await this.unidadesNoCondominio(idUser, idCondominio));
+      const perdidas = [...new Set(aptosAntes)].filter((a) => !agora.has(a));
+      if (perdidas.length === 0) return null;
+      const plano = await this.coletar(idUser, perdidas.map((idApto) => ({ idApto, idCondominio })));
+      await this.aplicar(plano, origem);
+      return plano;
+    } catch (err: any) {
+      this.logger.error(`[revogar-acessos] conta ${idUser} cond ${idCondominio} (${origem}): ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
+  /** Lê o que ainda vale e foi cadastrado pela conta nas unidades informadas. */
+  async coletar(idUser: number, unidades: UnidadePerdida[]): Promise<PlanoRevogacao> {
+    const plano: PlanoRevogacao = { idUser, unidades, visitas: [], visitantes: [], vagas: [], convites: [] };
+    if (!idUser || unidades.length === 0) return plano;
+    const aptos = unidades.map((u) => u.idApto);
+    const agora = new Date();
+    const aindaVale = { OR: [{ data_hora_termino: null }, { data_hora_termino: { gt: agora } }] };
+
+    const p: any = this.prisma;
+    if (p.visitas) {
+      plano.visitas = await p.visitas.findMany({
+        where: { user: idUser, id_apartamento: { in: aptos }, ...aindaVale },
+        select: { id: true, id_condominio: true },
+      });
+    }
+    if (p.visitantes) {
+      plano.visitantes = await p.visitantes.findMany({
+        where: { user: idUser, id_apartamento: { in: aptos }, ...aindaVale },
+        select: { id: true, id_condominio: true, face_id: true },
+      });
+    }
+    // Vagas: o titular é a linha de Moradores da conta. Cedida por ele na unidade que saiu.
+    const linhas = await p.moradores.findMany({ where: { id_user: idUser }, select: { id: true } });
+    const idsMorador = (linhas ?? []).map((l: any) => l.id);
+    if (idsMorador.length > 0 && p.vagas) {
+      plano.vagas = await p.vagas.findMany({
+        where: { id_morador_titular: { in: idsMorador }, id_apartamento: { in: aptos }, ativo: 1 },
+        select: { id: true, id_condominio: true },
+      });
+    }
+    if (p.convites_Visita) {
+      plano.convites = await p.convites_Visita.findMany({
+        where: {
+          id_usuario: idUser,
+          id_apartamento: { in: aptos },
+          status: { in: ['aguardando', 'preenchido'] },
+          expira_em: { gt: agora },
+        },
+        select: { id: true, id_condominio: true },
+      });
+    }
+    return plano;
+  }
+
+  /** Grava a revogação, dispara a remoção do rosto e audita (contagens, sem nomes). */
+  async aplicar(plano: PlanoRevogacao, origem: string): Promise<void> {
+    const total = plano.visitas.length + plano.visitantes.length + plano.vagas.length + plano.convites.length;
+    if (total === 0) return;
+    const agora = new Date();
+    const p: any = this.prisma;
+    const revogar = { liberado: 0, codigo_acesso: null, data_hora_termino: agora };
+    const ops: any[] = [];
+    if (plano.visitas.length) {
+      ops.push(p.visitas.updateMany({ where: { id: { in: plano.visitas.map((v) => v.id) } }, data: revogar }));
+    }
+    if (plano.visitantes.length) {
+      ops.push(p.visitantes.updateMany({ where: { id: { in: plano.visitantes.map((v) => v.id) } }, data: revogar }));
+    }
+    if (plano.vagas.length) {
+      ops.push(p.vagas.updateMany({ where: { id: { in: plano.vagas.map((v) => v.id) } }, data: { ativo: 0, fim: agora } }));
+    }
+    if (plano.convites.length) {
+      ops.push(
+        p.convites_Visita.updateMany({
+          where: { id: { in: plano.convites.map((c) => c.id) } },
+          data: { status: 'recusado', respondido_em: agora, expira_em: agora },
+        }),
+      );
+    }
+    await p.$transaction(ops);
+
+    // Rosto: o mesmo sync da revogação normal (vagas.revogar, visitantes): com a visita sem
+    // liberação, o sync tira a pessoa dos terminais (ou mantém, se ela tem outra visita válida).
+    if (this.facial) {
+      for (const v of plano.visitas) {
+        this.facial.syncVisitante(v.id).catch((err: any) =>
+          this.logger.warn(`[revogar-acessos] sync facial visita ${v.id}: ${err?.message ?? err}`),
+        );
+      }
+      const migrado = pessoasMigrationEnabled(this.prisma);
+      for (const v of plano.visitantes) {
+        const tarefa = migrado
+          ? v.face_id
+            ? this.facial.unsyncVisitante(v.id, v.face_id, v.id_condominio)
+            : Promise.resolve(true)
+          : this.facial.syncVisitante(v.id);
+        Promise.resolve(tarefa).catch((err: any) =>
+          this.logger.warn(`[revogar-acessos] sync facial visitante ${v.id}: ${err?.message ?? err}`),
+        );
+      }
+    }
+
+    if (this.auditoria) {
+      const conds = new Set<number>(plano.unidades.map((u) => u.idCondominio));
+      for (const idCond of conds) {
+        const doCond = <T extends { id_condominio: number }>(xs: T[]) => xs.filter((x) => Number(x.id_condominio) === idCond).length;
+        const contagens = {
+          visitas: doCond(plano.visitas),
+          visitantes: doCond(plano.visitantes),
+          vagas: doCond(plano.vagas),
+          convites: doCond(plano.convites),
+        };
+        if (contagens.visitas + contagens.visitantes + contagens.vagas + contagens.convites === 0) continue;
+        await this.auditoria.registrar({
+          id_condominio: idCond,
+          usuario_nome: 'Sistema',
+          autor_tipo: 'sistema',
+          acao: 'MORADOR_SAIU_ACESSOS_REVOGADOS',
+          modulo: 'moradores',
+          entidade_id: plano.idUser,
+          descricao: `Morador saiu da unidade (${origem}): ${contagens.visitas + contagens.visitantes} visita(s), ${contagens.vagas} vaga(s) e ${contagens.convites} convite(s) dele revogados.`,
+          detalhes: {
+            id_user: plano.idUser,
+            origem,
+            unidades: plano.unidades.filter((u) => u.idCondominio === idCond).map((u) => u.idApto),
+            ...contagens,
+          },
+        });
+      }
+    }
+  }
+
+  /**
+   * Aparelhos (FCM/VoIP) da conta: saem quando ela não tem mais nenhum vínculo (unidade, síndico,
+   * equipe) em lugar nenhum. Os tokens são da conta, não do condomínio: com vínculo em outro
+   * condomínio/unidade, ficam. Nunca lança.
+   */
+  async limparAparelhosSemVinculo(idUser: number | null | undefined): Promise<boolean> {
+    if (!idUser) return false;
+    try {
+      const p: any = this.prisma;
+      const [unidades, sindico, equipe] = await Promise.all([
+        p.apartamentos_Users.count({ where: { id_user: idUser } }),
+        p.sindicos_Condominios ? p.sindicos_Condominios.count({ where: { id_user: idUser } }) : 0,
+        p.funcionarios ? p.funcionarios.count({ where: { id_user: idUser } }) : 0,
+      ]);
+      if (unidades > 0 || sindico > 0 || equipe > 0) return false;
+      await p.users_Devices.deleteMany({ where: { id_user: idUser } });
+      return true;
+    } catch (err: any) {
+      this.logger.warn(`[revogar-acessos] aparelhos da conta ${idUser}: ${err?.message ?? err}`);
+      return false;
+    }
+  }
+}

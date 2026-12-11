@@ -1,3 +1,4 @@
+import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { Module } from '@nestjs/common';
 import { JwtModule } from '@nestjs/jwt';
 import { PassportModule } from '@nestjs/passport';
@@ -78,8 +79,8 @@ import { GuaritaNucleoModule } from '../guarita/guarita-nucleo.module';
     NotificacoesMobileController,
     EquipePortariaController,
   ],
-  providers: [AuthService, MobileAuthService, MfaService, JwtStrategy, QrSessionStore, SessoesRevogadasService],
+  providers: [AuthService, MobileAuthService, MfaService, JwtStrategy, QrSessionStore, SessoesRevogadasService, RevogarAcessosDoMoradorService],
   // MobileAuthService: o "Enviar Acesso" do console manda o mesmo link do "Esqueci a senha" do morador.
-  exports: [AuthService, MfaService, QrSessionStore, MobileAuthService],
+  exports: [AuthService, MfaService, QrSessionStore, MobileAuthService, RevogarAcessosDoMoradorService],
 })
 export class AuthModule {}
