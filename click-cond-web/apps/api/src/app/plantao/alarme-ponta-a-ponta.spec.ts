@@ -266,6 +266,23 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     expect(b.fins('tok-51')).toEqual(['ciente']);
   });
 
+  it('visto num alerta ANTIGO do mesmo aparelho (de antes do alarme) não resolve o alarme de agora', async () => {
+    const b = bancada({
+      sindicos: [50],
+      devices: [IOS(50)],
+      extra: {
+        guarita_Alertas: [
+          { id: 5, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico de ontem', created_at: new Date(T - 24 * 3600_000) },
+          { id: 7, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico no Portão 1', created_at: em(-1) },
+        ],
+      },
+    });
+    await b.r.alerta.avisar(panico);
+    await b.r.guarita.marcarVisto(1, 5, 'Portaria: Zé');
+    await b.r.alarmes.ociosos();
+    expect(b.linha().encerrado_em).toBeNull();
+  });
+
   it('fila mista com SMTP lento: o alarme toca sem esperar o e-mail do app antigo', async () => {
     const b = bancada({ sindicos: [50, 51], devices: [ANDROID(51)] });
     let soltar!: () => void;

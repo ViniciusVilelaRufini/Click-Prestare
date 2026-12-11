@@ -985,8 +985,13 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     try {
       // O alarme nasce do 1º alerta do fato; as repetições (pânico apertado de novo) são outros alertas
       // no console. O visto em qualquer um deles resolve o alarme do mesmo fato (mesma chave).
-      const alerta = await this.db.guarita_Alertas.findUnique({ where: { id }, select: { id_condominio: true, id_device: true, tipo: true } });
-      const mesmoFato = alerta?.id_device ? [{ id_condominio: alerta.id_condominio, chave: chaveDoAlertaGuarita(alerta.tipo, alerta.id_device) }] : [];
+      const alerta = await this.db.guarita_Alertas.findUnique({ where: { id }, select: { id_condominio: true, id_device: true, tipo: true, created_at: true } });
+      // Só alarme que já existia quando este alerta chegou (o alerta antigo do mesmo aparelho, de antes do
+      // alarme, não resolve o fato de agora). Folga de 1 min: o alarme nasce logo depois do 1º alerta.
+      const mesmoFato =
+        alerta?.id_device && alerta.created_at
+          ? [{ id_condominio: alerta.id_condominio, chave: chaveDoAlertaGuarita(alerta.tipo, alerta.id_device), created_at: { lte: new Date(new Date(alerta.created_at).getTime() + 60_000) } }]
+          : [];
       const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({
         where: { encerrado_em: null, OR: [{ origem_tipo: tipo, origem_id: id }, ...mesmoFato] },
       });
