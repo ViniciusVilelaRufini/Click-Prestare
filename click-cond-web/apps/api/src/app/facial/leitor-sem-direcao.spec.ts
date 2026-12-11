@@ -41,7 +41,7 @@ describe('FacialService — leitor sem direção e anti-passback', () => {
     delete process.env.PESSOAS_MIGRATION_ENABLED;
   });
 
-  const ANA = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, tag_rfid: 'ABC999', qrcode_acesso: 'QR-ANA' };
+  const ANA = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, tag_rfid: 'ABC999', qrcode_acesso: 'QR-ANA-FORTE-0001' };
   const PORTAO = { id: 20, id_condominio: 1, tipo: 'botoeira', ativo: 1, nome: 'Portão' };
   const dispositivo = (tipo: string, sentido: string) => ({
     id: 42,
@@ -162,10 +162,15 @@ describe('FacialService — leitor sem direção e anti-passback', () => {
     acessos.map((a) => a.evento).filter((e) => e !== 'acionado_auto');
 
   const TS = ['2026-07-20T10:00:00.000Z', '2026-07-20T18:00:00.000Z', '2026-07-21T10:00:00.000Z'];
-  const tag = (i: number, extra: any = {}) => ({ card_uid: 'ABC999', timestamp: TS[i], ...extra });
-  const placa = (i: number) => ({ placa: 'ABC1D23', event: 'recognized', timestamp: TS[i] });
-  const qr = (i: number) => ({ qrcode: 'QR-ANA', timestamp: TS[i] });
-  const rosto = (i: number) => ({ external_id: 'morador_11', timestamp: TS[i] });
+  // Segurança 11/12 (P2): o horário do evento só vale a até 10 min da hora do servidor — o relógio acompanha.
+  const noHorario = (i: number) => {
+    jest.setSystemTime(new Date(TS[i]));
+    return TS[i];
+  };
+  const tag = (i: number, extra: any = {}) => ({ card_uid: 'ABC999', timestamp: noHorario(i), ...extra });
+  const placa = (i: number) => ({ placa: 'ABC1D23', event: 'recognized', timestamp: noHorario(i) });
+  const qr = (i: number) => ({ qrcode: 'QR-ANA-FORTE-0001', timestamp: noHorario(i) });
+  const rosto = (i: number) => ({ external_id: 'morador_11', timestamp: noHorario(i) });
 
   /** Visitante com autorização vigente em todos os TS; FORA por padrão. */
   const visitante = (extra: any = {}) => ({
@@ -185,8 +190,8 @@ describe('FacialService — leitor sem direção e anti-passback', () => {
     dias_semana: null,
     ...extra,
   });
-  const tagVisitante = (i: number) => ({ card_uid: 'VIS777', timestamp: TS[i] });
-  const qrVisitante = (i: number) => ({ qrcode: 'QR-VIS', timestamp: TS[i] });
+  const tagVisitante = (i: number) => ({ card_uid: 'VIS777', timestamp: noHorario(i) });
+  const qrVisitante = (i: number) => ({ qrcode: 'QR-VIS', timestamp: noHorario(i) });
 
   // ------------------------------------------------------------ leitores
   describe.each([

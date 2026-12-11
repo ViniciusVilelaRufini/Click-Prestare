@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, HttpException, Injectable, Logg
 import { limitarConcorrencia } from '../common/limitar-concorrencia';
 import { assertEmailNaoReservado } from '../common/email-reservado.util';
 import { PrismaService } from '../prisma/prisma.service';
+import { erroCadastroQrEstatico } from '../facial/credencial-estatica.util';
 import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import { MailService } from '../common/mail/mail.service';
 import { type Gravados, PREFIXOS_FOTO_MORADOR, StorageService } from '../common/storage/storage.service';
@@ -340,6 +341,10 @@ export class MoradoresService {
     qr: string | undefined | null,
     excluirMoradorId: number | null,
   ): Promise<void> {
+    // Segurança 11/12 (A3/P7/E8): QR fixo com pelo menos 12 caracteres (nunca colide com o PIN de 6
+    // dígitos de uma visita; os curtos não abrem mais no leitor).
+    const erroQr = erroCadastroQrEstatico(qr);
+    if (erroQr) throw new BadRequestException(erroQr);
     if (!this.prisma.isConnected) return;
 
     const checks: Array<Promise<void>> = [];
@@ -379,6 +384,12 @@ export class MoradoresService {
               `QR Code já em uso pelo visitante "${conflitoVisitante.nome}"`,
             );
           }
+          // E8: o PIN das visitas novas mora em `Visitas` (antes só `Visitantes` era conferido).
+          const conflitoVisita = await this.prisma.visitas.findFirst({
+            where: { id_condominio: idCondominio, codigo_acesso: qr },
+            select: { id: true },
+          });
+          if (conflitoVisita) throw new BadRequestException('QR Code já em uso por uma visita');
         })(),
       );
     }

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Logger, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Logger, NotFoundException, Post, Query } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import {
@@ -9,6 +9,7 @@ import {
 import { AgentBridgeService, AgentResult } from './agent-bridge.service';
 import { AgentVersionService } from './agent-version.service';
 import { DescobertaService } from './descoberta.service';
+import { TokenAgente } from '../common/token-agente.decorator';
 
 /**
  * Endpoints consumidos pelo Agente Local (ver agent/ e AgentBridgeService).
@@ -38,7 +39,7 @@ export class AgentController {
 
   @Public()
   @Get(':token/poll')
-  async poll(@Param('token') token: string) {
+  async poll(@TokenAgente() token: string) {
     const device = await this.service.findDeviceByToken(token);
     // Módulo Guarita nunca vai pelo modo legado (sem declaração de capacidade):
     // um agente antigo falaria HTTP na porta única do Guarita.
@@ -87,7 +88,7 @@ export class AgentController {
   @Public()
   @Post(':token/result')
   async result(
-    @Param('token') token: string,
+    @TokenAgente() token: string,
     @Body() body: { commandId: string } & AgentResult,
   ) {
     // Valida o token (lança se inválido) antes de aceitar o resultado.
@@ -107,7 +108,7 @@ export class AgentController {
 
   @Public()
   @Get('condo/:token/poll')
-  async condoPoll(@Param('token') token: string, @Query('capacidades') capacidades?: string) {
+  async condoPoll(@TokenAgente() token: string, @Query('capacidades') capacidades?: string) {
     const { idCondominio, soDispositivo, semAgentToken } = await this.escopo(token);
     const todos = await this.service.getActiveDevices(idCondominio);
     // Módulo Guarita: só vai para o agente que declara falar com ele
@@ -183,7 +184,7 @@ export class AgentController {
   @Public()
   @Post('condo/:token/result')
   async condoResult(
-    @Param('token') token: string,
+    @TokenAgente() token: string,
     @Body() body: { commandId: string } & AgentResult,
   ) {
     const { idCondominio, soDispositivo } = await this.escopo(token);
@@ -206,7 +207,7 @@ export class AgentController {
   @Public()
   @Post('condo/:token/event')
   async condoEvent(
-    @Param('token') token: string,
+    @TokenAgente() token: string,
     @Body() body: { deviceId: number } & WebhookEventDto,
   ) {
     const { deviceId, ...payload } = body ?? ({} as any);
@@ -221,7 +222,7 @@ export class AgentController {
   @Public()
   @Post('condo/:token/device-status')
   async condoDeviceStatus(
-    @Param('token') token: string,
+    @TokenAgente() token: string,
     @Body() body: { statuses?: { deviceId: number; online: boolean }[] },
   ) {
     const { idCondominio, soDispositivo } = await this.escopo(token);
@@ -245,7 +246,7 @@ export class AgentController {
    */
   @Public()
   @Post('condo/:token/telemetria')
-  async condoTelemetria(@Param('token') token: string, @Body() body: unknown) {
+  async condoTelemetria(@TokenAgente() token: string, @Body() body: unknown) {
     const { idCondominio, soDispositivo } = await this.escopo(token);
     // Telemetria é do agente do condomínio: token de um dispositivo não sobrescreve.
     if (soDispositivo == null) await this.bridge.setTelemetria(idCondominio, body);
@@ -259,7 +260,7 @@ export class AgentController {
    */
   @Public()
   @Post('condo/:token/descobertos')
-  async condoDescobertos(@Param('token') token: string, @Body() body: unknown) {
+  async condoDescobertos(@TokenAgente() token: string, @Body() body: unknown) {
     const { idCondominio, soDispositivo } = await this.escopo(token);
     // Reescreve MAC/IP de qualquer aparelho do condomínio: só com o agent_token.
     if (soDispositivo != null) return { ok: true as const, ips_corrigidos: 0, macs_aprendidos: 0 };
@@ -275,7 +276,7 @@ export class AgentController {
    */
   @Public()
   @Get('condo/:token/versao')
-  async condoVersao(@Param('token') token: string) {
+  async condoVersao(@TokenAgente() token: string) {
     // Aceita os dois tokens: mantém a auto-atualização do agente antigo.
     await this.service.resolveAgente(token);
     return this.agentVersion.getLatest();

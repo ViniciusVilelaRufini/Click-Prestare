@@ -343,10 +343,8 @@ export class VagasService {
         });
       } else if (visitanteLegado) {
         idVisitante = visitanteLegado.id;
-        let pin = visitanteLegado.codigo_acesso;
-        if (!pin) {
-          pin = Math.floor(100000 + Math.random() * 900000).toString();
-        }
+        // Segurança 11/12 (E7/A4): CSPRNG e sem colisão com outra visita aberta (era Math.random sem conferir).
+        const pin = visitanteLegado.codigo_acesso || (await gerarPinUnicoVisita(this.prisma));
         await this.prisma.visitantes.update({
           where: { id: visitanteLegado.id },
           data: {

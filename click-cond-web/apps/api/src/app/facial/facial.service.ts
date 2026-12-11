@@ -78,6 +78,12 @@ import { fimEmMinutos } from '../areas-sociais/fim-reserva.util';
 import { CredenciaisValidacaoService, TEXTO_NEGACAO } from '../credenciais/credenciais-validacao.service';
 import { ehCodigoDinamico, rotuloDeCredencial } from '../credenciais/codigo-dinamico.util';
 import { MARCA_NEGADO_LIBERACAO_REVOGADA, MARCA_NEGADO_SAIDA_DUPLICADA } from '../common/acesso-facial-espaco-id.util';
+// Segurança 11/12 (seg-credenciais): QR fixo do morador, trava de força bruta no leitor e hora do evento.
+import { recusaQrEstatico } from './credencial-estatica.util';
+import { TEXTO_LEITOR_TRAVADO, TEXTO_TRAVOU, TravaForcaBrutaLeitor } from './trava-forca-bruta-leitor';
+import { horaDoEvento } from './hora-do-evento.util';
+import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import {
   limparRefs,
   origemDaLeitura,
@@ -766,6 +772,11 @@ export class FacialService {
   private get estado(): EstadoCompartilhado {
     return (this._estado ??= new EstadoCompartilhado(this.prisma));
   }
+  /** Segurança 11/12 (A1/P7): trava do leitor após rajada de códigos desconhecidos. */
+  private _travaLeitor?: TravaForcaBrutaLeitor;
+  private get travaLeitor(): TravaForcaBrutaLeitor {
+    return (this._travaLeitor ??= new TravaForcaBrutaLeitor(this.estado, () => ({ plantao: this.alertaPlantao, realtime: this.realtimeGw })));
+  }
 
   /**
    * Tick agendado que roda UMA vez no cluster: a instância que pegar o lock
@@ -807,6 +818,9 @@ export class FacialService {
     // QR dinâmico (opcional: specs antigos instanciam com a lista curta; sem
     // ele, código dinâmico é negado e a opção "QR no app" conta como desligada).
     @Optional() private readonly credenciais?: CredenciaisValidacaoService,
+    // Segurança 11/12: aviso de leitor travado (força bruta de PIN) ao plantão e à portaria.
+    @Optional() private readonly alertaPlantao?: AlertaPlantaoService,
+    @Optional() private readonly realtimeGw?: RealtimeGateway,
   ) {
     // Re-sincroniza quem tem restrição de dia da semana ao virar o dia (0h BRT).
     // Delay de 5 min no boot para aguardar banco conectar após deploy.
@@ -6665,13 +6679,11 @@ export class FacialService {
     // Data ilegível no payload vira a hora de chegada (mesmo critério do
     // `isoValido` dos conversores nativos) — `Invalid Date` quebrava a gravação
     // do acesso e as comparações de janela mais abaixo.
-    const timestampInformado = payload.timestamp
-      ? new Date(payload.timestamp)
-      : null;
-    const timestamp =
-      timestampInformado && !Number.isNaN(timestampInformado.getTime())
-        ? timestampInformado
-        : new Date();
+    // Segurança 11/12 (P2): evento ao vivo com horário a mais de 10 min da hora do servidor decide
+    // (e grava) pela hora do servidor; o replay offline (`backlog`) mantém o horário original.
+    const horaEvento = horaDoEvento(payload.timestamp, payload.backlog === true);
+    if (horaEvento.descartado) this.logger.warn(`Webhook do device ${device.id}: horário do evento fora da tolerância — usada a hora do servidor`);
+    const timestamp = horaEvento.timestamp;
     let evento = this.resolveEvento(device.sentido, payload);
 
     const qrCodeLido =
@@ -6763,6 +6775,14 @@ export class FacialService {
       return { ok: true, debounced: true };
     }
 
+    // Segurança 11/12 (A1/P7): leitor travado por rajada de códigos desconhecidos nega TUDO.
+    if (!isBacklog && (qrCodeLido || tagRfidLida) && (await this.travaLeitor.travado(device.id))) {
+      if (this.travaLeitor.gravarEventoTravado(device.id)) {
+        await this.registrarEvento(device, { face_id: rotuloDeCredencial(qrCodeLido ?? tagRfidLida), tipo_pessoa: 'desconhecido', id_pessoa: null, nome_pessoa: TEXTO_LEITOR_TRAVADO, evento: 'negado', confianca, timestamp });
+      }
+      throw new BadRequestException(`Acesso negado: ${TEXTO_LEITOR_TRAVADO}`);
+    }
+
     if (qrCodeLido && leituraDinamica) {
       const negarDinamico = async (rotulo: string, motivo: keyof typeof TEXTO_NEGACAO): Promise<never> => {
         const texto = TEXTO_NEGACAO[motivo];
@@ -6827,12 +6847,16 @@ export class FacialService {
         }
       }
     } else if (qrCodeLido) {
-      const morador = await this.prisma.moradores.findFirst({
+      const moradorDoQr = await this.prisma.moradores.findFirst({
         where: {
           qrcode_acesso: qrCodeLido,
           id_condominio: device.id_condominio,
         },
       });
+      // Segurança 11/12 (A3/P7/E8): QR fixo curto ou com "QR no app" ligado não abre (falha fechado).
+      const recusaQrFixo = moradorDoQr ? recusaQrEstatico(moradorDoQr.qrcode_acesso, await this.qrAppHabilitado(device.id_condominio)) : null;
+      if (recusaQrFixo) tagNegadaMotivo = recusaQrFixo;
+      const morador = recusaQrFixo ? null : moradorDoQr;
       if (morador) {
         tipoPessoa =
           morador.tipo?.toLowerCase() === 'funcionario'
@@ -7108,6 +7132,10 @@ export class FacialService {
         timestamp,
         refs: { origem: origemLeitura },
       });
+      // Segurança 11/12 (A1/P7): QR/PIN desconhecido conta para a trava do leitor (5 em 2 min → 5 min travado).
+      if (!isBacklog && qrCodeLido && !tagNegadaMotivo && (await this.travaLeitor.registrarDesconhecida(device))) {
+        await this.registrarEvento(device, { face_id: 'leitor_travado', tipo_pessoa: 'desconhecido', id_pessoa: null, nome_pessoa: TEXTO_TRAVOU, evento: 'negado', confianca, timestamp });
+      }
       if (tagAmbigua) {
         this.logger.warn(
           `Tag ambígua no device ${device.id}: "${rotuloDeCredencial(tagRfidLida)}" casa com mais de um cadastro — acesso negado`,

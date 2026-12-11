@@ -152,6 +152,21 @@ export function chamadaNaJanelaDoPedido(
   return !!c.encerrada_em && agoraMs - c.encerrada_em.getTime() <= PEDIDO_JANELA_MS;
 }
 
+/**
+ * Segurança 11/12 (P4): o portão só ABRE pelo Autorizar com a chamada ativa ou encerrada há até
+ * 60 s. Depois disso (e dentro da janela do pedido, 5 min) o Autorizar fica gravado e libera o
+ * cadastro da visita, mas não aciona o relé: ninguém está mais na frente da câmera.
+ */
+export const PEDIDO_JANELA_ABRIR_MS = 60_000;
+export function chamadaNaJanelaDeAbrirPorPedido(
+  c: { estado: string; encerrada_em: Date | null; created_at: Date },
+  agoraMs: number,
+): boolean {
+  if (!chamadaNaJanelaDoPedido(c, agoraMs)) return false;
+  if (c.estado !== 'encerrada') return true;
+  return !!c.encerrada_em && agoraMs - c.encerrada_em.getTime() <= PEDIDO_JANELA_ABRIR_MS;
+}
+
 /** O que vai para o evento da abertura (Acessos_Facial) via FacialService.abrirDispositivoInterno. */
 export interface ContextoAbertura {
   origem: 'interfone';
@@ -1284,7 +1299,7 @@ export class InterfoneAcoesService {
     } catch {
       return { ok: false, motivo: 'modulo_desligado' };
     }
-    if (!chamadaNaJanelaDoPedido(c, this.agora())) return { ok: false, motivo: 'chamada_expirada' };
+    if (!chamadaNaJanelaDeAbrirPorPedido(c, this.agora())) return { ok: false, motivo: 'chamada_expirada' };
     if (!temPortao(c)) return { ok: false, motivo: 'sem_portao' };
     if (!this.facial) return { ok: false, motivo: 'indisponivel' };
     // Uma abertura por pedido por chamada: marca antes de acionar (só quem marcou segue).

@@ -32,6 +32,7 @@ import { AgentVersionService, compararVersoesAgente } from './agent-version.serv
 import { DescobertaService } from './descoberta.service';
 import { listarFabricantes } from './fabricantes';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
+import { TokenAgente } from '../common/token-agente.decorator';
 
 /**
  * Confere o token compartilhado das rotas server-to-server (`internal/*`).
@@ -632,7 +633,7 @@ export class FacialWebhookController {
 
   @Public()
   @Post(':token')
-  receive(@Param('token') token: string, @Body() payload: WebhookEventDto) {
+  receive(@TokenAgente() token: string, @Body() payload: WebhookEventDto) {
     return this.service.processWebhook(token, payload);
   }
 }
@@ -647,7 +648,7 @@ export class FacialSimulatorController {
 
   @Public()
   @Get(':token/persons')
-  async listPersons(@Param('token') token: string) {
+  async listPersons(@TokenAgente() token: string) {
     const device = await this.service.findDeviceByToken(token);
     return this.service.listPersonsForDevice(device.id);
   }

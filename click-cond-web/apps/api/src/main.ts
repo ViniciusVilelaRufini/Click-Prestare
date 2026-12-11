@@ -29,6 +29,7 @@ import { caminhoEstaticoBloqueado } from './app/common/assets-estaticos.util';
 import { paginaSimuladorBloqueada } from './app/common/simulador-estatico.util';
 import { ROTAS_HARDWARE, origensConfiaveis } from './app/common/cors-origins';
 import { instalarXRay } from './app/common/xray';
+import { filtroIpInterno } from './app/common/ip-interno.middleware';
 
 // Rede de segurança: uma promessa rejeitada e esquecida (sem await) derruba o
 // processo Node (padrão do Node 15+) e, com ele, todos os condomínios.
@@ -58,6 +59,10 @@ async function bootstrap() {
   // juntava clientes diferentes. Os SGs só deixam o CloudFront chegar no ALB e o
   // ALB nas instâncias, então o XFF à esquerda desses 3 saltos não é forjável.
   app.set('trust proxy', 3);
+
+  // Segurança 11/12 (A5/P9): /api/interno/* (voz) e /api/facial/internal/* só dos IPs de
+  // VOZ_IPS_PERMITIDOS (vazia = sem filtro), além do token de sempre.
+  app.use(filtroIpInterno());
 
   // Armazena o IP da máquina do cliente e a referência do `req` no AsyncLocalStorage para os logs de
   // auditoria: o passport preenche req.user depois, no mesmo objeto, e AuditoriaService.registrar

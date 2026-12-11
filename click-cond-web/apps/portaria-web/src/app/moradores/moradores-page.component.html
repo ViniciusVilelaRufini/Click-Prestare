@@ -332,17 +332,23 @@
                 <span class="text-xs font-semibold text-slate-700 dark:text-slate-300">
                   Código QR Code (Acesso Físico)
                 </span>
-                <app-enroll-capture
-                  tipoLeitor="qrcode_reader"
-                  [idCondominio]="idCondominioAtual()"
-                  (captured)="novo.qrcode_acesso = $event"
-                ></app-enroll-capture>
+                <span class="flex items-center gap-2">
+                  <button type="button" (click)="gerarQrFixo()" class="text-[11px] font-semibold text-accent hover:underline">Gerar</button>
+                  <app-enroll-capture
+                    tipoLeitor="qrcode_reader"
+                    [idCondominio]="idCondominioAtual()"
+                    (captured)="novo.qrcode_acesso = $event"
+                  ></app-enroll-capture>
+                </span>
               </div>
               <input
                 [(ngModel)]="novo.qrcode_acesso"
-                placeholder="Ex: QR_MORADOR_99827"
+                placeholder="Mínimo 12 caracteres — use Gerar"
                 class="w-full px-3 py-2 text-sm rounded-lg bg-white dark:bg-graphite border border-slate-300 dark:border-white/10 text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent transition shadow-2xs font-mono"
               />
+              @if (qrFixoFraco(novo.qrcode_acesso)) {
+                <span class="mt-1 block text-[11px] text-amber-600 dark:text-amber-400">QR fraco — gere outro (mínimo 12 caracteres).</span>
+              }
             </label>
           </div>
         </div>
@@ -1490,6 +1496,9 @@
             </div>
             @if (selectedMorador()!.qrcode_acesso) {
               <span class="font-mono text-sm text-slate-900 dark:text-white block truncate">{{ selectedMorador()!.qrcode_acesso }}</span>
+              @if (qrFixoFraco(selectedMorador()!.qrcode_acesso)) {
+                <span class="block text-[11px] font-semibold text-amber-600 dark:text-amber-400" data-teste="qr-fraco">QR fraco — gere outro. Não abre mais o portão.</span>
+              }
             } @else {
               <span class="text-[11px] text-slate-500 dark:text-slate-500">Não cadastrado</span>
             }

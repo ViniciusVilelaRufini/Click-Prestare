@@ -27,7 +27,7 @@ describe('FacialService — negado do aparelho não é reclassificado pela alter
     delete process.env.PESSOAS_MIGRATION_ENABLED;
   });
 
-  const ANA = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, tag_rfid: 'ABC999', qrcode_acesso: 'QR-ANA' };
+  const ANA = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, tag_rfid: 'ABC999', qrcode_acesso: 'QR-ANA-FORTE-0001' };
   const PORTAO = { id: 20, id_condominio: 1, tipo: 'botoeira', ativo: 1, nome: 'Portão' };
   const dispositivo = (tipo: string, sentido: string) => ({
     id: 42,
