@@ -26,12 +26,10 @@ describe('F15 — autorizar/negar exige vínculo VIGENTE do funcionário-morador
     return { ctrl, service };
   }
 
-  it('vínculo vencido: 403 em autorizar e negar', async () => {
+  it('vínculo com vencimento no passado passa: o vencimento é só exibição (decisão do dono 28/11)', async () => {
     const { ctrl, service } = build([{ vencimento: new Date('2020-01-01') }]);
-    await expect(ctrl.autorizar(5, undefined, funcionario)).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(ctrl.negar(5, funcionario)).rejects.toBeInstanceOf(ForbiddenException);
-    expect(service.autorizar).not.toHaveBeenCalled();
-    expect(service.negar).not.toHaveBeenCalled();
+    await ctrl.autorizar(5, undefined, funcionario);
+    expect(service.autorizar).toHaveBeenCalled();
   });
 
   it('vínculo sem vencimento ou futuro: passa', async () => {

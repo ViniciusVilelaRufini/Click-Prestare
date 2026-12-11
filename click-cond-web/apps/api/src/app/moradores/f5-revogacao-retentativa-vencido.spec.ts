@@ -75,23 +75,12 @@ describe('F5 — revogação com retentativa, vínculo vencido e exclusão de un
     return { svc, t, revogador, auditoria };
   }
 
-  it('vínculo vencido: revoga uma vez, audita, e não repete no tick seguinte', async () => {
+  it('o tick NÃO revoga por vínculo vencido (desligado: o vínculo não depende do vencimento)', async () => {
     const venc = new Date('2026-11-30T00:00:00Z');
-    const { svc, t, revogador, auditoria } = montarTick([
-      { id_user: 7, id_apto: 30, vencimento: venc, apartamento: { id_condominio: 1 } },
-      { id_user: 8, id_apto: 31, vencimento: null, apartamento: { id_condominio: 1 } },
-    ]);
+    const { svc, t, revogador } = montarTick([{ id_user: 7, id_apto: 30, vencimento: venc, apartamento: { id_condominio: 1 } }]);
     await svc.rodarTick();
-    expect(t.linhas).toHaveLength(1);
-    expect(t.linhas[0]).toMatchObject({ chave: 'vencido:7:30:2026-11-30', status: 'feito' });
-    expect(revogador.coletar).toHaveBeenCalledWith(7, [{ idApto: 30, idCondominio: 1 }]);
-    expect(revogador.aplicar).toHaveBeenCalledTimes(1);
-    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'VINCULO_VENCIDO_REVOGACAO', id_condominio: 1 }));
-
-    await svc.rodarTick();
-    expect(t.linhas).toHaveLength(1);
-    expect(revogador.aplicar).toHaveBeenCalledTimes(1);
-    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+    expect(t.linhas).toHaveLength(0);
+    expect(revogador.aplicar).not.toHaveBeenCalled();
   });
 
   it('pendência de quem renovou o vínculo é concluída sem revogar', async () => {

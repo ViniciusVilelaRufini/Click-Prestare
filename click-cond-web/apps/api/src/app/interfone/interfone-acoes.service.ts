@@ -1718,18 +1718,16 @@ export class InterfoneAcoesService {
   }
 
   /**
-   * Unidades do morador no condomínio com vínculo atual (sem vencimento ou vencendo hoje ou depois) e os
-   * blocos delas, normalizados ("Bloco A" = "A"). Base do G3: a que faciais o app deixa ligar.
+   * Unidades do morador no condomínio (vínculo = existir a linha em Apartamentos_Users; o vencimento é só
+   * exibição, nunca filtra acesso) e os blocos delas, normalizados ("Bloco A" = "A"). Base do G3: a que
+   * faciais o app deixa ligar.
    */
   private async escopoDoMorador(uid: number, idCondominio: number): Promise<{ aptos: Set<number>; blocos: Set<string> }> {
-    const hoje = hojeBrasilia(new Date(this.agora())).getTime();
     const vinculos = await this.prisma.apartamentos_Users.findMany({
       where: { id_user: uid },
-      select: { id_apto: true, vencimento: true },
+      select: { id_apto: true },
     });
-    const ids = vinculos
-      .filter((v) => !v.vencimento || new Date(v.vencimento).getTime() >= hoje)
-      .map((v) => v.id_apto);
+    const ids = vinculos.map((v) => v.id_apto);
     if (ids.length === 0) return { aptos: new Set(), blocos: new Set() };
     const aptos = await this.prisma.apartamentos.findMany({
       where: { id: { in: ids }, id_condominio: idCondominio },

@@ -2,9 +2,8 @@
  * Decisão do dono 3 (LPR, prof-2 P3): a placa continua credencial, mas só abre para
  * veículo ATIVO de morador com vínculo ATUAL com a unidade (o veículo não tem unidade
  * própria: vale a do morador dono). Antes bastava `veiculos.ativo = 1` — morador que
- * saiu da unidade, ou com o vínculo vencido, seguia abrindo o portão pela placa.
+ * saiu da unidade seguia abrindo o portão pela placa. (O vencimento do vínculo é só exibição.)
  */
-import { hojeBrasilia } from '../common/hora-brasilia.util';
 
 type PrismaVinculos = {
   apartamentos_Users?: { findMany: (a: any) => Promise<Array<{ vencimento: Date | null }>> };
@@ -17,15 +16,12 @@ export interface MoradorDaPlaca {
   apartamento?: string | null;
 }
 
-/** "YYYY-MM-DD" de uma coluna DATE (o Prisma devolve meia-noite UTC). */
-function diaDaColuna(d: Date): string {
-  return new Date(d).toISOString().slice(0, 10);
-}
-
-/** Vínculo vale hoje: sem vencimento, ou vencendo hoje ou depois (dia de Brasília). */
-export function vinculoVigente(v: { vencimento: Date | null }, quando: Date = new Date()): boolean {
-  if (!v.vencimento) return true;
-  return diaDaColuna(v.vencimento) >= diaDaColuna(hojeBrasilia(quando));
+/**
+ * Vínculo vale enquanto a linha de Apartamentos_Users existe. `vencimento` é só exibição (todo vínculo do app
+ * nasce com +45 dias — decisão do dono, 28/11): nunca filtrar acesso por ele. Os parâmetros ficam pela assinatura.
+ */
+export function vinculoVigente(_v: { vencimento: Date | null }, _quando: Date = new Date()): boolean {
+  return true;
 }
 
 export async function moradorComVinculoAtual(

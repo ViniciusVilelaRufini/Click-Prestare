@@ -59,15 +59,12 @@ describe('LPR — segurança da placa (decisão 3)', () => {
       expect(gravados(prisma)).toEqual(expect.arrayContaining([expect.objectContaining({ id_pessoa: 11, evento: 'entrada' })]));
     });
 
-    it('vínculo vencido: não abre e registra o motivo', async () => {
-      const { svc, prisma } = build({
+    it('vínculo com vencimento no passado ainda vale (o vencimento é só exibição)', async () => {
+      const { svc } = build({
         veiculo: { id: 5, placa: 'ABC1D23', ativo: 1, morador: MORADOR },
         vinculos: [{ vencimento: new Date('2026-07-19T00:00:00Z') }],
       });
-      await expect(svc.processWebhook('tok-lpr', evento('ABC1D23'))).rejects.toThrow(/vínculo/);
-      const g = gravados(prisma);
-      expect(g.some((x: any) => x.evento === 'entrada')).toBe(false);
-      expect(g).toEqual(expect.arrayContaining([expect.objectContaining({ evento: 'negado', nome_pessoa: expect.stringMatching(/vínculo atual/) })]));
+      await expect(svc.processWebhook('tok-lpr', evento('ABC1D23'))).resolves.toBeDefined();
     });
 
     it('morador sem unidade (ficha vazia, conta sem vínculo): não abre', async () => {
@@ -108,9 +105,9 @@ describe('LPR — segurança da placa (decisão 3)', () => {
 
   describe('moradorComVinculoAtual / vinculoVigente', () => {
     const quando = new Date('2026-07-20T13:00:00Z');
-    it('vence hoje ainda vale; ontem não', () => {
+    it('o vencimento não tira o vínculo (é só exibição)', () => {
       expect(vinculoVigente({ vencimento: new Date('2026-07-20T00:00:00Z') }, quando)).toBe(true);
-      expect(vinculoVigente({ vencimento: new Date('2026-07-19T00:00:00Z') }, quando)).toBe(false);
+      expect(vinculoVigente({ vencimento: new Date('2026-07-19T00:00:00Z') }, quando)).toBe(true);
     });
     it('outro condomínio não vale', async () => {
       await expect(moradorComVinculoAtual({}, { id: 1, id_condominio: 2, apartamento: '1' }, 1, quando)).resolves.toBe(false);

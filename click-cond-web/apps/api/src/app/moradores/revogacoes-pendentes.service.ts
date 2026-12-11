@@ -28,6 +28,9 @@ function dia(d: Date): string {
  * Em qualquer caso a revogação só vale para as unidades em que a conta NÃO tem vínculo vigente agora
  * (renovou ou voltou: nada a fazer).
  */
+/** Desligado: o vínculo do morador não depende do vencimento (decisão do dono). */
+export const REVOGAR_VINCULO_VENCIDO = false;
+
 @Injectable()
 export class RevogacoesPendentesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(RevogacoesPendentesService.name);
@@ -60,7 +63,9 @@ export class RevogacoesPendentesService implements OnModuleInit, OnModuleDestroy
   async rodarTick(): Promise<boolean> {
     if (!this.prisma.isConnected) return false;
     try {
-      await this.registrarVinculosVencidos();
+      // Vínculo vencido NÃO revoga (decisão do dono: o vínculo não depende do vencimento — em 11/12 havia
+      // 35 vínculos "vencidos" de moradores ativos). Ligar só com aval do dono: REVOGAR_VINCULO_VENCIDO.
+      if (REVOGAR_VINCULO_VENCIDO) await this.registrarVinculosVencidos();
       await this.processarPendentes();
       return true;
     } catch (err: any) {

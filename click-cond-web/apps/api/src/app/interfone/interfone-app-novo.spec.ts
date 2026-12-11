@@ -214,13 +214,10 @@ describe('ligarPortao — só portaria geral e o bloco do morador', () => {
     await expect(m.acoes.ligarPortao(ANA, 100, 31)).resolves.toMatchObject({ id: expect.any(Number) });
   });
 
-  it('vínculo vencido não conta: nem a unidade da ligação, nem o bloco de outra unidade', async () => {
-    const m = comEscopo();
-    m.tabelas['apartamentos_Users'].push({ id: 9, id_apto: 300, id_user: 7, vencimento: new Date(Date.UTC(2020, 0, 1)), created_at: new Date(AGORA - 86_400_000), updated_at: null });
-    await expect(m.acoes.ligarPortao(ANA, 100, 31)).rejects.toMatchObject(FORA);
+  it('vínculo com vencimento no passado continua valendo (o vencimento é só exibição — todo vínculo nasce +45 dias)', async () => {
     const m2 = comEscopo();
     m2.tabelas['apartamentos_Users'].find((v: any) => v.id_user === 7 && v.id_apto === 100).vencimento = new Date(Date.UTC(2020, 0, 1));
-    await expect(m2.acoes.ligarPortao(ANA, 100, 12)).rejects.toMatchObject({ status: 403 });
+    await expect(m2.acoes.ligarPortao(ANA, 100, 12)).resolves.toBeTruthy();
   });
 
   it('painel oferece só os faciais que o morador pode chamar', async () => {
