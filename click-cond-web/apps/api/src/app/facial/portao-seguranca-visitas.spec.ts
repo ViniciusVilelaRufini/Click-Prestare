@@ -3,7 +3,8 @@
  *  - A1: visita sem término é vencida no portão (QR/PIN e rosto).
  *  - A2: prestador de um dia perde a liberação (e o PIN) na saída; o que vale além de hoje mantém.
  *  - A3: visita OU Pessoa bloqueada: o portão nega a entrada.
- *  - A4: visita de um dia que já entrou: o PIN/rosto só serve para sair.
+ *  - A4 DESFEITO (regressões 11/12): a visita de um dia que já entrou NÃO tranca a reentrada (dois
+ *    leitores de entrada, portão aberto pelo interfone). "Saiu, não entra" vale pela revogação na saída.
  *  - A5: a saída pelo leitor FACIAL também apaga o PIN quando a liberação acaba.
  *  - A7: autorização remota de prestador recorrente: a saída pelo facial não mantém a liberação.
  */
@@ -49,9 +50,9 @@ describe('escolha-visita — regras do portão (segurança 11/12)', () => {
     expect(vigenteParaEntrada(v, ctx())).toBe(false);
   });
 
-  it('A4: visita de um dia que já entrou não libera nova entrada (só a saída)', () => {
+  it('sem A4: visita de um dia que já entrou (sem saída registrada) segue liberando a entrada até o término', () => {
     const v = visitaBase({ data_entrada: new Date(Date.now() - 10 * MIN) });
-    expect(vigenteParaEntrada(v, ctx())).toBe(false);
+    expect(vigenteParaEntrada(v, ctx())).toBe(true);
     expect(visitaAtiva(v, ctx())).toBe(true);
     expect(escolherVisita([v], ctx(), 'saida')?.id).toBe(v.id);
   });
@@ -202,12 +203,21 @@ describe('FacialService — portão (segurança 11/12)', () => {
     expect(entradaGravada(prisma, v.id)).toBe(false);
   });
 
-  it('A4: visita de um dia que já entrou (saída não registrada): nova entrada pelo PIN negada', async () => {
+  it('sem A4: visita de um dia que já entrou (segundo leitor de entrada): entra, sem negado', async () => {
     const v = visitaBase({ data_entrada: new Date(Date.now() - 30 * MIN) });
     const { svc, prisma } = montar(v);
     jest.spyOn(svc as any, 'findVisitaByCredencial').mockResolvedValue(v);
-    await expect(lerQr(svc)).rejects.toThrow();
-    expect(negados(prisma).length).toBeGreaterThan(0);
+    await lerQr(svc);
+    expect(negados(prisma)).toHaveLength(0);
+  });
+
+  it('sem "prestador de um dia uma entrada só": a entrada do prestador de hoje não tira o rosto do leitor (sem re-sync)', async () => {
+    const v = visitaBase({ is_prestador: 1, is_visitante: 0 });
+    const { svc, prisma } = montar(v);
+    await lerQr(svc);
+    expect(negados(prisma)).toHaveLength(0);
+    expect(entradaGravada(prisma, v.id)).toBe(true);
+    expect((svc as any).syncPessoa).not.toHaveBeenCalled();
   });
 
   it('A4: recorrente que já entrou e saiu: entra de novo', async () => {

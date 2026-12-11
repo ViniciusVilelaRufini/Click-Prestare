@@ -56,7 +56,6 @@ import {
   dentroDoCondominio as estaDentroDoCondominio,
   escolherVisita,
   liberaNoTerminal,
-  umDiaConsumida,
   prazoRemotoEfetivoMs,
   remotaConsumida,
   vigentesParaEntrada,
@@ -4429,10 +4428,8 @@ export class FacialService {
    * = sem vaga (vale a regra curta — erra para o lado de fechar).
    */
   private async vagasVigentesComPrazoRemoto(visitas: any[]): Promise<Set<number>> {
-    // Também a visita de um dia que já entrou (segurança 11/12, A4): com vaga vigente ela segue
-    // liberando a reentrada (janela própria da vaga); sem vaga, só a saída.
     const ids = (visitas ?? [])
-      .filter((v) => ehAutorizacaoRemota(v) || (!!v?.data_entrada && !valeAlemDeHoje(v.data_hora_termino)))
+      .filter((v) => ehAutorizacaoRemota(v))
       .map((v) => Number(v.id));
     if (ids.length === 0) return new Set();
     try {
@@ -7641,42 +7638,6 @@ export class FacialService {
           }
         }
 
-        // Segurança 11/12 (A4): visita de um dia que já entrou serve só para SAIR (o visitante que
-        // saiu por um portão sem leitor não reentra com o mesmo PIN/rosto). Recorrente, prestador
-        // recorrente e vaga vigente seguem. O eco da própria entrada no backlog não é reentrada.
-        if (v.data_entrada && !valeAlemDeHoje(v.data_hora_termino, timestamp.getTime())) {
-          const ecoDaPropriaEntrada =
-            isBacklog && timestamp.getTime() <= new Date(v.data_entrada).getTime();
-          const comVaga = visitaAtivaMigrada
-            ? await this.vagasVigentesComPrazoRemoto([v])
-            : new Set<number>(
-                (await this.prisma.vagas.count({
-                  where: { id_visitante: v.id, ativo: 1, ...whereVagaVigente() },
-                })) > 0
-                  ? [v.id]
-                  : [],
-              );
-          if (!ecoDaPropriaEntrada && umDiaConsumida(v, { agora: timestamp.getTime(), comVagaVigente: comVaga })) {
-            // Rede de segurança: tira a entrada do aparelho (o rosto fica só para a saída).
-            void (visitaAtivaMigrada ? this.syncPessoa(idPessoa) : this.syncVisitante(v.id)).catch((err: any) =>
-              this.logger.warn(`Re-sync pós-uso da visita de um dia ${v.id} falhou: ${err?.message ?? err}`),
-            );
-            await this.registrarEvento(device, {
-              face_id: faceIdSalvo || qrCodeLido || tagRfidLida || externalId || 'desconhecido',
-              tipo_pessoa: tipoPessoa,
-              id_pessoa: idPessoa,
-              nome_pessoa: `${nomePessoa} (Bloqueado: visita de um dia já usada para entrar)`,
-              evento: 'negado',
-              confianca,
-              timestamp,
-              refs: refsDaLeitura(),
-            });
-            throw new BadRequestException(
-              'Acesso negado: esta visita já foi usada para entrar hoje; o código serve só para a saída. Peça nova liberação na portaria.',
-            );
-          }
-        }
-
         // Validação de dias da semana autorizados
         if (v.dias_semana) {
           const diasPermitidos: string[] = String(v.dias_semana)
@@ -8079,12 +8040,7 @@ export class FacialService {
         // que a saída libera UMA única vez mesmo com o aparelho offline.
         // Prestador também quando entrou por autorização remota: ela valia uma
         // entrada, e o rosto tem de sair do leitor de entrada.
-        // Prestador de um dia (segurança 11/12, A2/A4) também: vale uma entrada.
-        if (
-          v.is_prestador !== 1 ||
-          !valeAlemDeHoje(v.data_hora_termino) ||
-          (visitaAtivaMigrada && ehAutorizacaoRemota(v))
-        ) {
+        if (v.is_prestador !== 1 || (visitaAtivaMigrada && ehAutorizacaoRemota(v))) {
           if (visitaAtivaMigrada) {
             void this.syncPessoa(idPessoa).catch((err) =>
               this.logger.warn(
