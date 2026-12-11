@@ -3,6 +3,7 @@ import Flutter
 import PushKit
 import CallKit
 import AVFAudio
+import UserNotifications
 import flutter_callkit_incoming
 #if canImport(WebRTC)
 import WebRTC
@@ -17,6 +18,13 @@ import WebRTC
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    // Este AppDelegate vira o delegate das notificações ANTES dos plugins: o
+    // firebase_messaging vê um FlutterAppLifeCycleProvider e não se põe no
+    // lugar; o FlutterAppDelegate repassa a ele (e ao flutter_local_notifications)
+    // pelo super. Assim o CIENTE/NÃO POSSO do alarme de plantão passa por aqui.
+    UNUserNotificationCenter.current().delegate = self as? UNUserNotificationCenterDelegate
+    AlarmePlantao.registrarCategoria()
+
     GeneratedPluginRegistrant.register(with: self)
     // Card ao vivo da portaria remota: canal com o Flutter e observação dos
     // cards abertos por push (também quando o iOS acorda o app em segundo plano).
@@ -24,6 +32,10 @@ import WebRTC
       CardAoVivoBridge.shared.registrar(messenger: registrar.messenger())
     } else {
       CardAoVivoBridge.shared.iniciarObservacao()
+    }
+    // Alarme de plantão: canal prestare/alarme_ios (toque no aviso local → tela do alarme).
+    if let registrar = self.registrar(forPlugin: "AlarmePlantao") {
+      AlarmePlantaoCanal.shared.registrar(messenger: registrar.messenger())
     }
     // Botão nativo "Adicionar à Carteira Apple" (PKAddPassButton) da tela Meu acesso.
     if let registrar = self.registrar(forPlugin: "BotaoCarteiraApple") {
@@ -46,6 +58,20 @@ import WebRTC
     #endif
 
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  // MARK: - Notificações (alarme de plantão)
+
+  /// CIENTE e NÃO POSSO do alarme de plantão são tratados em Swift (sem subir o
+  /// Flutter). Todo o resto, inclusive o toque no corpo do alarme, segue para o
+  /// super: firebase_messaging (onMessageOpenedApp) e flutter_local_notifications.
+  override func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    if AlarmePlantao.tratar(response, concluir: completionHandler) { return }
+    super.userNotificationCenter(center, didReceive: response, withCompletionHandler: completionHandler)
   }
 
   // MARK: - PushKit
