@@ -81,6 +81,7 @@ const storage: any = {
 const tenant: any = {
   assertCondominio: jest.fn(async () => undefined),
   assertEntidade: jest.fn(async () => undefined),
+  assertPermissaoFuncionario: jest.fn(async () => undefined),
 };
 
 function assembleias(opts: { falha?: boolean; prisma?: any; chatIa?: any } = {}) {

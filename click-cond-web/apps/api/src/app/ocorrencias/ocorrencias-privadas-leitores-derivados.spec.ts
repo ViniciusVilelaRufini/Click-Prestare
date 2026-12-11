@@ -115,8 +115,9 @@ describe('relatórios — exportação e linha do tempo', () => {
   });
 
   it('funcionário sem a flag NÃO perde os outros relatórios operacionais', async () => {
+    // Visitantes exige a flag própria desde 11/12 (M4); encomendas segue só com operador.
     const { c, service, res } = ctrl(0);
-    await c.download(1, res, funcionario, 'visitantes', 'xlsx');
+    await c.download(1, res, funcionario, 'encomendas', 'xlsx');
     expect(service.generate).toHaveBeenCalled();
   });
 
