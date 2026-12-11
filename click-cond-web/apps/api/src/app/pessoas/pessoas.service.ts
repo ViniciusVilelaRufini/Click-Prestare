@@ -175,7 +175,7 @@ export class PessoasService {
    *   CPF no texto) e devolve null — quem chama segue criando a Pessoa com o documento. Nunca 409.
    * Documento digitado por gente (`doc_origem` null): 409 quando o nome não confere, como sempre.
    */
-  private async pessoaDoDocumento(existente: any, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar) {
+  private async pessoaDoDocumento(existente: any, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar): Promise<any> {
     if (existente?.doc_origem === 'ia') {
       if (nomeConfereComDocumento(existente.nome, dto?.nome)) {
         const conferida = await this.prisma.pessoas.update({ where: { id: existente.id }, data: { doc_origem: null } });
@@ -197,7 +197,7 @@ export class PessoasService {
     return this.atualizarSeNecessario(existente, dto, opts);
   }
 
-  async obterOuCriar(idCondominio: number, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar) {
+  async obterOuCriar(idCondominio: number, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar): Promise<any> {
     if (dto.id_pessoa) {
       const existente = await this.prisma.pessoas.findFirst({
         where: { id: Number(dto.id_pessoa), id_condominio: Number(idCondominio) },
