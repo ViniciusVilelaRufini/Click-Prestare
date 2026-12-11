@@ -91,6 +91,19 @@ const PADROES: Record<string, Row> = {
   visitas: { bloqueado: 0, data_entrada: null, data_saida: null, auth_status: null, auth_respondido_em: null, auth_respondido_por: null },
   pessoas: { bloqueado: 0, face_id: null },
   guarita_Alertas: { visto_em: null, visto_por: null, dados: null },
+  plantao_Alarmes: {
+    origem_tipo: null,
+    origem_id: null,
+    passo: 0,
+    repeticoes: 0,
+    ultimo_evento_em: null,
+    ciente_em: null,
+    ciente_por: null,
+    ciente_nome: null,
+    ciente_origem: null,
+    encerrado_em: null,
+    encerrado_motivo: null,
+  },
   interfone_Pedidos: {
     motivo: null,
     foto: null,
@@ -142,6 +155,9 @@ const MODELOS = [
   'portaria_Responsaveis',
   'sindicos_Condominios',
   'funcionarios',
+  // Alarme de plantão que acorda (cascata e toques).
+  'plantao_Alarmes',
+  'plantao_Alarmes_Toques',
 ];
 
 const ehOperador = (v: any) =>
