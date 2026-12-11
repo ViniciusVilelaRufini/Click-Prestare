@@ -36,7 +36,7 @@ describe('DocumentosService — ATA de assembleia finalizada', () => {
       uploadDataUrl: jest.fn(async () => 'https://bucket/documentos/x.pdf'),
       exigirArquivoDoRegistro: jest.fn(async () => undefined),
     };
-    const tenant: any = { assertCondominio: jest.fn(async () => undefined), assertEntidade: jest.fn(async () => undefined) };
+    const tenant: any = { assertCondominio: jest.fn(async () => undefined), assertEntidade: jest.fn(async () => undefined), assertPermissaoFuncionario: jest.fn(async () => undefined) };
     const chatIa: any = {
       indexarDocumentoPorId: jest.fn(async () => ({ indexed: 1 })),
       removerIndiceDocumento: jest.fn(async () => undefined),

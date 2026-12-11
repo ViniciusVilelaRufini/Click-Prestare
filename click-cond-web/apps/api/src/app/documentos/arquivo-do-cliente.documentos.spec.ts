@@ -39,6 +39,7 @@ describe('documentos e assembleias — arquivos recebidos do cliente', () => {
 
   const tenant: any = {
     assertCondominio: jest.fn(async () => undefined),
+    assertPermissaoFuncionario: jest.fn(async () => undefined),
     assertEntidade: jest.fn(async () => undefined),
   };
 

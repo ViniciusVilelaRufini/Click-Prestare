@@ -26,6 +26,8 @@ export class DocumentosService {
   async insert(idCondominio: number, documento: any, user?: JwtPayload) {
     assertStaff(user, 'publicar documento');
     await this.tenant.assertCondominio(idCondominio, user);
+    // M3 (11/12): documentos e contatos são comunicação do condomínio — funcionário do app só com a flag `comunicados`.
+    await this.tenant.assertPermissaoFuncionario(idCondominio, 'comunicados', user);
     // A ATA nasce só ao finalizar a assembleia (com a apuração e o código de
     // integridade). Por aqui qualquer síndico ou funcionário publicava uma
     // "ATA" avulsa, com push "ATA publicada" para todos os moradores.
@@ -129,6 +131,7 @@ export class DocumentosService {
     });
     if (!atual) throw new NotFoundException('Documento não encontrado.');
     await this.tenant.assertEntidade(atual.id_condominio, user, `documento #${id}`);
+    await this.tenant.assertPermissaoFuncionario(atual.id_condominio, 'comunicados', user);
     if (atual.is_ata === 1 && (await this.ehDocumentoDeAssembleiaFinalizada(Number(id), atual))) {
       throw new BadRequestException(MSG_ATA_IMUTAVEL);
     }
