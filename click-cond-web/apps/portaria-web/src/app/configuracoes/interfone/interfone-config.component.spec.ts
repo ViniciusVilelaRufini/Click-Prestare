@@ -813,6 +813,30 @@ describe('InterfoneConfigComponent', () => {
         expect(linhas[2]).toContain('sem app');
       });
 
+      it('"Não posso" vira evento próprio, teto diz que não tocou e valor desconhecido não aparece cru', () => {
+        const r = renderResp();
+        http.expectOne({ method: 'GET', url: ALARMES }).flush([{
+          ...ALARME,
+          toques: [
+            { id_user: 9, nome: 'Zé Zelador', passo: 0, canal: 'nao_posso', resultado: 'ok', criado_em: '2026-12-11T05:02:30.000Z' },
+            { id_user: 70, nome: 'Bia', passo: 1, canal: 'alarme', resultado: 'teto', criado_em: '2026-12-11T05:03:00.000Z' },
+            { id_user: 71, nome: 'Caio', passo: 2, canal: 'pombo_correio', resultado: 'talvez', criado_em: '2026-12-11T05:04:00.000Z' },
+          ],
+        }]);
+        r.fixture.detectChanges();
+        const linhas = Array.from(r.el.querySelectorAll('[data-alarme="31"] [data-toque]')).map((x) => x.textContent?.replace(/\s+/g, ' ').trim() ?? '');
+        expect(linhas[0]).toContain('Zé Zelador disse que não pode');
+        expect(linhas[0]).not.toContain('nao_posso');
+        expect(linhas[0]).not.toContain('·');
+        expect(linhas[1]).toContain('Bia');
+        expect(linhas[1]).toContain('não tocou (limite de toques)');
+        expect(linhas[1]).not.toContain('teto');
+        expect(linhas[2]).toContain('Caio');
+        expect(linhas[2]).not.toContain('pombo_correio');
+        expect(linhas[2]).not.toContain('talvez');
+        expect(linhas[2]).toContain('aviso');
+      });
+
       it('alarme tocando aparece como tocando; nenhum alarme mostra o vazio; falha avisa só ali', () => {
         const r = renderResp();
         http.expectOne({ method: 'GET', url: ALARMES }).flush([{ ...ALARME, estado: 'tocando', ciente_nome: null, encerrado_motivo: null, repeticoes: 0 }]);

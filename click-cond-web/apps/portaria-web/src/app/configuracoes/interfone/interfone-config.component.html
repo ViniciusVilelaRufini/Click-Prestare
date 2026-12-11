@@ -475,10 +475,14 @@
                   @for (t of toquesNaTela(a); track $index) {
                     <li class="text-sm" data-toque>
                       <span class="ps-cap tabular-nums">{{ t.hora }}</span>
-                      <span class="font-medium">{{ t.nome }}</span>
-                      <span class="text-[var(--ink-muted)]">· {{ t.canal }}</span>
-                      @if (t.resultado) {
-                        <span class="text-[var(--ink-muted)]">· {{ t.resultado }}</span>
+                      @if (t.evento) {
+                        <span class="font-medium">{{ t.evento }}</span>
+                      } @else {
+                        <span class="font-medium">{{ t.nome }}</span>
+                        <span class="text-[var(--ink-muted)]">· {{ t.canal }}</span>
+                        @if (t.resultado) {
+                          <span class="text-[var(--ink-muted)]">· {{ t.resultado }}</span>
+                        }
                       }
                     </li>
                   }

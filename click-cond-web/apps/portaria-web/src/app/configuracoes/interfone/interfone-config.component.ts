@@ -57,7 +57,12 @@ const CANAL_TOQUE: Record<string, string> = {
   email: 'e-mail',
   fim: 'aviso de encerramento',
 };
-const RESULTADO_TOQUE: Record<string, string> = { ok: '', falha: 'falhou', sem_app: 'sem app' };
+const RESULTADO_TOQUE: Record<string, string> = {
+  ok: '',
+  falha: 'falhou',
+  sem_app: 'sem app',
+  teto: 'não tocou (limite de toques)',
+};
 const FIM_ALARME: Record<string, string> = {
   ciente: 'Ciente',
   esgotado: 'Ninguém confirmou',
@@ -69,6 +74,8 @@ const FIM_ALARME: Record<string, string> = {
 export interface ToqueNaTela {
   hora: string;
   nome: string;
+  /** Evento da pessoa (ex.: "Fulano disse que não pode"): a linha mostra só ele, sem canal nem resultado. */
+  evento: string | null;
   canal: string;
   resultado: string;
 }
@@ -85,12 +92,20 @@ export function toquesNaTela(a: Pick<AlarmeDoDia, 'toques'>): ToqueNaTela[] {
   return (Array.isArray(a.toques) ? a.toques : [])
     .slice()
     .sort((x, y) => Date.parse(x.criado_em) - Date.parse(y.criado_em))
-    .map((t) => ({
-      hora: horaSaoPaulo(t.criado_em),
-      nome: t.nome?.trim() || 'Responsável',
-      canal: CANAL_TOQUE[t.canal] ?? t.canal,
-      resultado: RESULTADO_TOQUE[t.resultado] ?? t.resultado,
-    }));
+    .map((t) => {
+      const nome = t.nome?.trim() || 'Responsável';
+      const hora = horaSaoPaulo(t.criado_em);
+      // "Não posso" não é um toque: é a resposta da pessoa (o núcleo grava canal 'nao_posso').
+      if (t.canal === 'nao_posso') return { hora, nome, evento: `${nome} disse que não pode`, canal: '', resultado: '' };
+      // Valor que o console ainda não conhece não aparece cru: rótulo neutro.
+      return {
+        hora,
+        nome,
+        evento: null,
+        canal: CANAL_TOQUE[t.canal] ?? 'aviso',
+        resultado: RESULTADO_TOQUE[t.resultado] ?? 'outro resultado',
+      };
+    });
 }
 
 export const PAPEIS_RESPONSAVEL: { valor: string; rotulo: string }[] = [
