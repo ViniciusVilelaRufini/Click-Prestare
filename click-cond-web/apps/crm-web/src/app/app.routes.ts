@@ -69,6 +69,10 @@ export const appRoutes: Route[] = [
             loadComponent: () => import('./crm/tabs/crm-interfone.component').then((m) => m.CrmInterfoneComponent),
           },
           {
+            path: 'qualidade-ia',
+            loadComponent: () => import('./crm/tabs/crm-qualidade-ia.component').then((m) => m.CrmQualidadeIaComponent),
+          },
+          {
             path: 'central-operadores',
             loadComponent: () =>
               import('./crm/tabs/crm-central-operadores.component').then((m) => m.CrmCentralOperadoresComponent),

@@ -1,0 +1,85 @@
+import { TestBed } from '@angular/core/testing';
+import { of, throwError } from 'rxjs';
+import { InterfoneCrmApi, QualidadeIaApi, QualidadeIaResumo } from '../interfone.service';
+import { CrmQualidadeIaComponent } from './crm-qualidade-ia.component';
+
+const RESUMO: QualidadeIaResumo = {
+  chamadas_ia: 20,
+  resolvidas_ia: 15,
+  atendidas_por_humano: 3,
+  abandonos: 2,
+  pedidos: { total: 10, autorizados: 6, negados: 2, expirados: 1, pendentes: 1 },
+  tempo_medio_decisao_s: 75,
+  responsavel: { chamadas: 4, atendidas: 3, por_motivo: { emergencia: 1, condominio: 1, sem_resposta: 1, pedido_do_visitante: 1 } },
+  urgentes: 1,
+  suspeitas: 2,
+  custo_usd: 2,
+  latencia_p50_ms_media: 800,
+  eco: { chamadas_com_corte: 5, cortado_ms_medio: 300 },
+};
+const RESPOSTA = {
+  periodo: { inicio: '2026-12-04T00:00:00Z', fim: '2026-12-11T00:00:00Z', dias: 7 },
+  condominios: [{ id_condominio: 3, nome: 'Boa Vista', ...RESUMO }],
+  total: RESUMO,
+};
+
+describe('CrmQualidadeIaComponent', () => {
+  let api: { consultar: jest.Mock };
+
+  function render(consultar: jest.Mock) {
+    api = { consultar };
+    TestBed.configureTestingModule({
+      imports: [CrmQualidadeIaComponent],
+      providers: [
+        { provide: QualidadeIaApi, useValue: api },
+        { provide: InterfoneCrmApi, useValue: { clientes: () => of([{ id: 3, nome: 'Boa Vista' }]) } },
+      ],
+    });
+    const fixture = TestBed.createComponent(CrmQualidadeIaComponent);
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    return { fixture, el, q: <T extends Element>(s: string) => el.querySelector(s) as T };
+  }
+
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('mostra cartões, percentuais, R$ estimado e a tabela por condomínio', () => {
+    const { el, q } = render(jest.fn(() => of(RESPOSTA)));
+    expect(api.consultar).toHaveBeenCalledWith(7, null);
+    expect(q('[data-cartao="resolvidas"]').textContent).toContain('75%');
+    expect(q('[data-cartao="humano"]').textContent).toContain('15%');
+    expect(q('[data-cartao="decisao"]').textContent).toContain('1 min 15 s');
+    expect(q('[data-cartao="custo"]').textContent).toContain('US$ 2.00');
+    expect(q('[data-cartao="custo"]').textContent).toContain('R$ 11,00');
+    expect(el.textContent).toContain('estimativa');
+    expect(q('[data-linha="3"]').textContent).toContain('Boa Vista');
+  });
+
+  it('troca de período e de condomínio refaz a consulta', () => {
+    const { fixture, q } = render(jest.fn(() => of(RESPOSTA)));
+    q<HTMLButtonElement>('[data-periodo="30"]').click();
+    fixture.detectChanges();
+    expect(api.consultar).toHaveBeenLastCalledWith(30, null);
+    const sel = q<HTMLSelectElement>('select[data-condominio]');
+    sel.value = '3';
+    sel.dispatchEvent(new Event('change'));
+    fixture.detectChanges();
+    expect(api.consultar).toHaveBeenLastCalledWith(30, 3);
+  });
+
+  it('sem chamadas mostra o estado vazio', () => {
+    const vazio = { ...RESPOSTA, condominios: [], total: { ...RESUMO, chamadas_ia: 0 } };
+    const { q } = render(jest.fn(() => of(vazio)));
+    expect(q('[data-vazio]')).toBeTruthy();
+    expect(q('[data-cartoes]')).toBeNull();
+  });
+
+  it('erro mostra aviso e permite tentar de novo', () => {
+    const consultar = jest.fn().mockReturnValueOnce(throwError(() => new Error('x'))).mockReturnValue(of(RESPOSTA));
+    const { fixture, q } = render(consultar);
+    expect(q('[data-erro]').textContent).toContain('Não foi possível');
+    q<HTMLButtonElement>('[data-erro] button').click();
+    fixture.detectChanges();
+    expect(q('[data-cartoes]')).toBeTruthy();
+  });
+});

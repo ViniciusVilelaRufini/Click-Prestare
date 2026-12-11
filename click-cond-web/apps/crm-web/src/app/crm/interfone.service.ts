@@ -117,3 +117,43 @@ export class CentralOperadoresApi {
     return this.http.post<{ senha_temporaria: string }>(`${this.base}/${id}/nova-senha`, {});
   }
 }
+
+/** Contadores de qualidade da portaria virtual (só agregados: nada de visitante, transcrição ou responsável). */
+export interface QualidadeIaResumo {
+  chamadas_ia: number;
+  resolvidas_ia: number;
+  atendidas_por_humano: number;
+  abandonos: number;
+  pedidos: { total: number; autorizados: number; negados: number; expirados: number; pendentes: number };
+  tempo_medio_decisao_s: number | null;
+  responsavel: {
+    chamadas: number;
+    atendidas: number;
+    por_motivo: { emergencia: number; condominio: number; sem_resposta: number; pedido_do_visitante: number };
+  };
+  urgentes: number;
+  suspeitas: number;
+  custo_usd: number;
+  latencia_p50_ms_media: number | null;
+  eco: { chamadas_com_corte: number; cortado_ms_medio: number | null };
+}
+
+export type QualidadeIaCondominio = { id_condominio: number; nome: string } & QualidadeIaResumo;
+
+export interface QualidadeIaResposta {
+  periodo: { inicio: string; fim: string; dias: number };
+  condominios: QualidadeIaCondominio[];
+  total: QualidadeIaResumo;
+}
+
+/** Painel "Qualidade da portaria virtual" (GET /crm/interfone/qualidade-ia). */
+@Injectable({ providedIn: 'root' })
+export class QualidadeIaApi {
+  private readonly http = inject(HttpClient);
+
+  consultar(dias: number, idCondominio?: number | null): Observable<QualidadeIaResposta> {
+    const params: Record<string, string> = { dias: String(dias) };
+    if (idCondominio) params['id_condominio'] = String(idCondominio);
+    return this.http.get<QualidadeIaResposta>(`${API_BASE}/crm/interfone/qualidade-ia`, { params });
+  }
+}
