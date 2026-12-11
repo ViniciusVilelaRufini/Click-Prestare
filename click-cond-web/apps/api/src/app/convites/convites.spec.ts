@@ -331,6 +331,14 @@ describe('ConvitesService', () => {
       expect(dto.dias_semana).toBe('1,2,3');
     });
 
+    it('E2 (11/12): término acima de 365 dias é 400 e o convite não é consumido', async () => {
+      const { svc, visitantes, convites } = build({ convite: preenchido({ is_prestador: 1 }) });
+      const longe = new Date(Date.now() + 400 * 86400000).toISOString().slice(0, 19);
+      await expect(svc.confirmar(1, MORADOR, { data_hora_termino: longe })).rejects.toBeInstanceOf(BadRequestException);
+      expect(visitantes.create).not.toHaveBeenCalled();
+      expect(convites[0].status).toBe('preenchido');
+    });
+
     it('ignora dias_semana quando não é prestador', async () => {
       const { svc, visitantes } = build({ convite: preenchido() });
       await svc.confirmar(1, MORADOR, { dias_semana: '1,2,3' });
