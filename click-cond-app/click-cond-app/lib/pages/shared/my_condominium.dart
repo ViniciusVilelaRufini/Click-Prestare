@@ -201,8 +201,9 @@ class _MyCondominiumState extends State<MyCondominium> {
       },
     );
     _loadCond();
-    _verificarInterfone();
-    _verificarPlantao();
+    // O pedido do plantão espera o do interfone ser agendado (os dois
+    // diálogos não abrem juntos; o postFrame do interfone vem antes).
+    _verificarInterfone().whenComplete(_verificarPlantao);
   }
 
   /// Responsável de plantão (GET /plantao/meu-plantao): notificações e tela

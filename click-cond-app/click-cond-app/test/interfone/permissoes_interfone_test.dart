@@ -226,6 +226,14 @@ void main() {
         pedirNotificacoes: () async => pedidos.add('notificacoes'),
         alarmeAdiadoAte: () => alarmeAdiado,
         adiarAlarme: (ate) => alarmeAdiado = ate,
+        telaCheiaJaPedida: () => telaCheiaPedida,
+        marcarTelaCheiaPedida: () => telaCheiaPedida = true,
+        pedirMicrofone: () async {
+          pedidos.add('microfone');
+          return true;
+        },
+        adiadoAte: () => adiadoAte,
+        adiar: (ate) => adiadoAte = ate,
       );
     });
 
@@ -252,6 +260,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(await f, isTrue);
       expect(pedidos, ['tela_cheia']);
+      expect(telaCheiaPedida, isTrue, reason: 'o interfone não manda de novo para a tela cheia');
+    });
+
+    testWidgets('com o pedido do interfone aberto, o do plantão espera', (tester) async {
+      android = true;
+      podeTelaCheia = false;
+      final ctx = await montar(tester);
+      final interfone = PermissoesInterfone.preparar(ctx);
+      final alarme = PermissoesInterfone.prepararAlarme(ctx);
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(find.textContaining('microfone'), findsOneWidget);
+      await tester.tap(find.text('CONTINUAR'));
+      await tester.pumpAndSettle();
+      await interfone;
+      // A tela cheia já foi pedida pelo interfone: o plantão não pergunta.
+      expect(await alarme, isFalse);
     });
 
     testWidgets('quem não é responsável não é perguntado', (tester) async {

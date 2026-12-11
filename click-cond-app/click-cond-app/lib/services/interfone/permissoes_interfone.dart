@@ -103,6 +103,7 @@ class PermissoesInterfone {
     }
     if (precisaTelaCheia) {
       _marcarTelaCheiaPedida();
+      _telaCheiaPedidaNestaSessao = true;
       try {
         await _pedirTelaCheia();
       } catch (e) {
@@ -122,6 +123,10 @@ class PermissoesInterfone {
   static DateTime? Function() _alarmeAdiadoAte = plantaoPermissoesAdiadasAte;
   static void Function(DateTime ate) _adiarAlarme = adiarPlantaoPermissoes;
   static bool _perguntouAlarmeNestaSessao = false;
+
+  /// A tela cheia já foi pedida nesta sessão (interfone ou plantão): não
+  /// manda a pessoa duas vezes aos Ajustes.
+  static bool _telaCheiaPedidaNestaSessao = false;
 
   /// Pergunta do interfone em curso: a do alarme espera por ela (dois
   /// diálogos ao mesmo tempo na home).
@@ -152,7 +157,7 @@ class PermissoesInterfone {
         logDebug('[Plantão] notificações: ${e.runtimeType}');
       }
       var precisaTelaCheia = false;
-      if (_ehAndroid()) {
+      if (_ehAndroid() && !_telaCheiaPedidaNestaSessao) {
         try {
           precisaTelaCheia = !await _podeTelaCheia();
         } catch (e) {
@@ -182,6 +187,9 @@ class PermissoesInterfone {
         }
       }
       if (precisaTelaCheia) {
+        // O interfone não pergunta a tela cheia de novo depois desta.
+        _marcarTelaCheiaPedida();
+        _telaCheiaPedidaNestaSessao = true;
         try {
           await _pedirTelaCheia();
         } catch (e) {
@@ -238,6 +246,7 @@ class PermissoesInterfone {
   }) {
     _perguntouNestaSessao = false;
     _perguntouAlarmeNestaSessao = false;
+    _telaCheiaPedidaNestaSessao = false;
     _interfoneEmCurso = null;
     _meuPlantao = meuPlantao ?? AlarmePlantaoApi.meuPlantao;
     _notificacoesLiberadas = notificacoesLiberadas ?? _notificacoesLiberadasPadrao;
@@ -261,6 +270,7 @@ class PermissoesInterfone {
   static void esquecerSessao() {
     _perguntouNestaSessao = false;
     _perguntouAlarmeNestaSessao = false;
+    _telaCheiaPedidaNestaSessao = false;
   }
 }
 
