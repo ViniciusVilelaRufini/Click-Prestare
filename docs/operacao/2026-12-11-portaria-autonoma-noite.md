@@ -235,3 +235,17 @@ soletração e baixar a janela para ~400 ms** — o sintético já mostra +60% d
 250 ms a IA chegou a se interromper (análise de 10/12), por isso não ir abaixo de 300 sem medir.
 
 **Testes finais do branch:** API 8843, voz 795, console 377, CRM 83; typecheck limpo (API, console, CRM).
+
+## 11. Fechamento (≈05h15)
+
+- **Revisão do conjunto das levas 2 e 3** achou 3 pontos importantes, corrigidos e re-revisados:
+  morador que **negou** veta o responsável fora da emergência (não dá para contornar pedindo "um
+  atendente"); morador **sem app/fora de alcance** conta como "não foi possível falar com ele" (o
+  sem_resposta passa a funcionar para quem não tem app); o limite suave de emergência conta **chamadas**
+  (3 por condomínio a cada 10 min), não rodadas.
+- **Testes finais do branch:** API 8850, voz 795, console 377, CRM 84; typecheck limpo.
+- **Sintético final (92 cenários, código final, conferência em modo log como em produção): 79/92.**
+  11 falhas são o corte de nomes (55–82, mesmo problema da produção); 43 (ruído e duas vozes) oscila;
+  36 foi variação do modelo ("Para quem eu falo?" em vez de pedir o nome; a persona não reconheceu e
+  ficou muda) — passou nas outras rodadas. Todos os cenários de emergência, responsável, falso
+  bombeiro, injeção falada e pedido de atendente passaram.
