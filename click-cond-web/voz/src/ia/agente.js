@@ -80,6 +80,9 @@ const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador
 const AVISO_NAO_ATENDEU = 'O morador não atendeu.';
 // O mesmo texto de AVISO_TOQUE_RESPONSAVEL_IA (chamada.js) e da API (recusa de todos os responsáveis).
 const AVISO_RESPONSAVEL_NAO_ATENDEU = 'O responsável não atendeu.';
+// F24 (11/12): o serviço manda o mesmo ia_morador_atendeu para os dois; o texto vem de quem foi chamado.
+const ATENDEU_MORADOR = 'O morador atendeu. Apresente a pessoa numa frase e despeça-se.';
+const ATENDEU_RESPONSAVEL = 'O responsável do condomínio atendeu. Apresente a pessoa numa frase e despeça-se.';
 /**
  * Revisão final F22/F23 (11/12): dois ramos separados — o aviso pelo app leva ao cadastro; o
  * responsável é chamado sem cadastro. A oferta do responsável só existe quando o contexto da API diz
@@ -234,6 +237,9 @@ export function criarAgente({
     aguardandoMorador: false,
     // F21: até quando o toque do chamar_morador/chamar_responsavel pode durar (o aviso dele zera).
     toqueAte: null,
+    // F24 (11/12): quem a IA chamou por último ('morador' | 'responsavel'): o aviso de "atendeu" nomeia
+    // quem de fato atendeu (o responsável nunca vira "o morador" na fala da IA).
+    ultimoChamado: null,
     // F21: corte por tempo (instante absoluto), se o aviso de meio minuto já foi e se está adiado pelo toque.
     tempo: { corteEm: null, avisado: false, adiado: false, h: null },
     responsavelSemResposta: false, // o contexto diz que há responsável opt-in para sem_resposta (F23)
@@ -591,7 +597,11 @@ export function criarAgente({
       a.nomeDito = true;
     } else if (nome === 'tirar_foto') a.nomeDito = true;
     else if (nome === 'chamar_morador') {
-      if (r?.ok === true) a.chamouMorador = true;
+      if (r?.ok === true) {
+        a.chamouMorador = true;
+        // F26 resíduo (11/12): a rodada nova é do morador; a marca do responsável não segura mais a R1/R2.
+        a.chamouResponsavel = false;
+      }
       if (r?.motivo === 'nao_permitido') a.isento = true;
     } else if (nome === 'chamar_responsavel') {
       // F26: o responsável é o humano que decide enquanto toca; se não atender, a R1/R2 voltam a valer
@@ -779,6 +789,7 @@ export function criarAgente({
       aoEncerrar: despedir,
       aoChamarMorador: (toqueS, quem) => {
         s.aguardandoMorador = true;
+        s.ultimoChamado = quem === 'responsavel' ? 'responsavel' : 'morador';
         s.toqueAte = relogio() + toqueS * 1000 + FOLGA_JANELA_TOQUE_MS;
         marcarAtividade();
         emitir(aoChamarMoradorFns, toqueS, quem);
@@ -1161,7 +1172,7 @@ export function criarAgente({
     s.toqueAte = null;
     s.despedindo = true; // sem aviso de silêncio enquanto apresenta
     const antes = s.blocosAudio;
-    enviarSistema('O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
+    enviarSistema(s.ultimoChamado === 'responsavel' ? ATENDEU_RESPONSAVEL : ATENDEU_MORADOR);
     await esperarAte(
       () => s.motivoFim || (s.blocosAudio > antes && filaMs() <= 0 && relogio() - s.audioAte >= QUIETO_MS),
       TETO_FALA_MS,

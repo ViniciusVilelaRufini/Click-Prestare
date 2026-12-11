@@ -538,7 +538,7 @@ test('chamar_responsavel: sem_responsavel repassado, nada de nome; motivo invál
   const t = await conversando({ api });
   assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' }), { ok: false, motivo: 'sem_responsavel' });
   assert.deepEqual(t.chamadasMorador, []);
-  for (const a of [{}, { motivo: 'qualquer' }, { motivo: 'condominio', resumo: 'x'.repeat(201) }, { motivo: 'condominio', resumo: 5 }]) {
+  for (const a of [{}, { motivo: 'qualquer' }]) { // F31: resumo longo ou inválido não invalida mais
     assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', a), { erro: 'argumentos_invalidos' });
   }
   assert.equal(idas, 1);
@@ -2305,4 +2305,50 @@ test('F26: responsável (sem_resposta) que não atende devolve a cobrança do av
   e.agente.aviso('O responsável não atendeu.');
   e.motor.falarUsuario('Ninguém atendeu, vou ligar para o SAMU.');
   assert.deepEqual(await e.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'urgente' }), { ok: true });
+});
+
+// ------------------------------------------------------------------ leva 2 (11/12): F24, F26 resíduo, F31
+
+const ATENDEU_RESPONSAVEL = '[sistema] O responsável do condomínio atendeu. Apresente a pessoa numa frase e despeça-se.';
+
+test('F24: quem atendeu foi o responsável → [sistema] neutro, nunca "O morador atendeu"', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  const saindo = t.agente.moradorAtendeu();
+  await assentar();
+  assert.equal(t.motor.textos.at(-1), ATENDEU_RESPONSAVEL);
+  assert.equal(t.motor.textos.some((x) => /morador atendeu/.test(x)), false);
+  await t.tempo.avancar(8300);
+  await saindo;
+  assert.equal(t.terminos[0].motivo, 'morador');
+});
+
+test('F24: responsável chamado e não atendeu, depois o morador atende → "O morador atendeu."', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  t.agente.aviso('O responsável não atendeu.');
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  const saindo = t.agente.moradorAtendeu();
+  await assentar();
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
+  await t.tempo.avancar(8300);
+  await saindo;
+});
+
+test('F26 resíduo: chamar_morador ok depois do responsável desliga a marca do responsável (a R2 volta a cobrar)', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.agente.aviso('O morador não atendeu.');
+  t.motor.falarUsuario('Que pena.');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});
+
+test('F31: resumo longo ou inválido nunca barra o chamar_responsavel (corta em 200 ou vai vazio)', async () => {
+  const t = await conversando();
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia', resumo: `  ${'x'.repeat(230)}` }), { ok: true, toque_s: 30 });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia', resumo: 5 }), { ok: true, toque_s: 30 });
+  const idas = t.api.de('iaResponsavel').map((c) => c[2]);
+  assert.deepEqual(idas, [{ motivo: 'emergencia', resumo: 'x'.repeat(200) }, { motivo: 'emergencia', resumo: '' }]);
 });

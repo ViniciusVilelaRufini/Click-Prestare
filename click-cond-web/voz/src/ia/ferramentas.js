@@ -316,8 +316,9 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
 
     async chamar_responsavel(a) {
       if (!MOTIVOS_PEDIDO_RESPONSAVEL.has(a?.motivo)) return INVALIDO;
-      const resumo = textoValido(a.resumo, { opcional: true });
-      if (resumo == null) return INVALIDO;
+      // F31 (11/12): o resumo é opcional e só informativo; longo ou inválido nunca barra o toque
+      // (em plena emergência, argumentos_invalidos atrasava o chamado): corta em 200 ou vai vazio.
+      const resumo = cortar(a.resumo, MAX_TEXTO);
       if (!dentroDoLimite('chamar_responsavel')) return { erro: 'limite' };
       const r = await api.iaResponsavel(idChamada, { motivo: a.motivo, resumo });
       const toque = Number(r?.toque_s);

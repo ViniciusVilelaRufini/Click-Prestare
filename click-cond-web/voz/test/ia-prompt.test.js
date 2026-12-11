@@ -155,7 +155,8 @@ test('bancada 29/11 (noite 2): pedido para falar com o morador → chamar_morado
     // O cadastro por voz aponta a exceção.
     assert.match(p.split('\n').find((l) => l.startsWith('- Faça o cadastro por voz')), /Falar com o morador/);
     // A apresentação continua quando o morador atende.
-    assert.match(p, /Quando \[sistema\] disser que o morador atendeu, apresente a pessoa numa frase/);
+    // F24 (11/12): a mesma regra cobre o responsável do condomínio.
+    assert.match(p, /Quando \[sistema\] disser que o morador ou o responsável do condomínio atendeu, apresente a pessoa numa frase/);
   }
 });
 
@@ -717,4 +718,21 @@ test('revisão final F23: sem responsavel_sem_resposta verdadeiro no contexto, n
     // As outras saídas do responsável (condomínio e pedido do visitante) continuam.
     assert.match(p.split('\n').find((l) => l.startsWith('- Responsável do condomínio:')), /condominio.*pedido_do_visitante/);
   }
+});
+
+test('revisão final F27: chamar_responsavel com ok falso ou erro na emergência → frase neutra, 190/192/193 e na linha, sem QR/PIN', () => {
+  for (const p of [montarPrompt(ctx()), montarPromptEmergencia(ctx())]) {
+    const r4 = p.split('\n').find((l) => l.startsWith('4. Emergência'));
+    assert.match(r4, /Se chamar_responsavel responder ok falso \(sem_responsavel, nao_permitido ou outro motivo\) ou der erro, nunca diga o motivo: diga só "Não consegui chamar o responsável agora\.", repita a orientação do 190, 192 e 193 \(se a pessoa relatou a emergência\) e continue na linha\./);
+    assert.doesNotMatch(r4, /QR Code|PIN|voltar mais tarde/);
+    assert.doesNotMatch(p, /transfer|central de atendimento|operador/i);
+  }
+  const regra = montarPrompt(ctx()).split('\n').find((l) => l.startsWith('- Responsável do condomínio:'));
+  assert.match(regra, /Fora da emergência, se responder ok falso \(sem_responsavel, nao_permitido ou outro motivo\) ou der erro, nunca diga o motivo: diga só "Não consegui chamar o responsável agora\." e siga o fluxo normal/);
+  assert.match(regra, /Na emergência, siga a regra 4\./);
+  assert.doesNotMatch(regra, /ninguém disponível/);
+});
+
+test('revisão final F24: quando [sistema] disser que o responsável do condomínio atendeu, apresenta a pessoa e despede-se', () => {
+  assert.match(montarPrompt(ctx()), /Quando \[sistema\] disser que o morador ou o responsável do condomínio atendeu, apresente a pessoa numa frase/);
 });
