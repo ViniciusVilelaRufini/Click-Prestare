@@ -1,4 +1,5 @@
 import { normalizarFotoParaTerminal } from './foto-terminal.util';
+import { rostosQueNaoDeviamEstar, type FonteRosto, type LinhaComRosto } from './revogados-no-aparelho.util';
 import { moradorSemUnidade } from './morador-sem-unidade.util';
 import {
   BadRequestException,
@@ -5878,6 +5879,31 @@ export class FacialService {
    * o re-sync normal nunca mais o alcança). Roda de hora em hora (não só às 3h)
    * para fechar a janela de ~24h em que o fantasma continuava abrindo.
    */
+  /** A6 — ver revogados-no-aparelho.util. Falha aqui não derruba a varredura de fantasmas. */
+  private async revogarRostosIndevidos(idDevice: number, linhas: LinhaComRosto[]): Promise<void> {
+    try {
+      const pode = (fonte: FonteRosto, id: number): Promise<boolean> =>
+        fonte === 'morador' ? this.moradorAindaPodeTerRosto(id)
+        : fonte === 'visitante' ? this.visitanteAindaPodeTerRosto(id)
+        : fonte === 'prestador' ? this.prestadorAindaPodeTerRosto(id)
+        : this.pessoaAindaPodeTerRosto(id);
+      for (const l of await rostosQueNaoDeviamEstar(linhas, pode)) {
+        const opts = { deviceIds: [idDevice] };
+        try {
+          if (l.fonte === 'morador') await this.syncMorador(l.id, opts);
+          else if (l.fonte === 'visitante') await this.syncVisitante(l.id, opts);
+          else if (l.fonte === 'prestador') await this.syncPrestadorServico(l.id, opts);
+          else await this.syncPessoa(l.id, opts);
+          this.logger.log(`tickFantasmas device ${idDevice}: ${l.face_id} sem direito ao rosto — revogação disparada`);
+        } catch (e: any) {
+          this.logger.warn(`tickFantasmas device ${idDevice}: revogar ${l.face_id} falhou: ${e?.message ?? e}`);
+        }
+      }
+    } catch (e: any) {
+      this.logger.warn(`tickFantasmas device ${idDevice}: varredura de revogados falhou: ${e?.message ?? e}`);
+    }
+  }
+
   private async tickFantasmas() {
     if (!this.prisma.isConnected) return;
     const resultado = new Map<
@@ -5928,14 +5954,14 @@ export class FacialService {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
             this.prisma.moradores.findMany({
               where: {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
             // Sem esta fonte, TODO funcionário legítimo (Prestadores_servico)
             // seria tratado como fantasma e removido — e um funcionário
@@ -5945,7 +5971,7 @@ export class FacialService {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
             // Sem esta fonte, toda Pessoa da nova modelagem Pessoas/Visitas
             // seria tratada como fantasma e apagada do terminal ao virar a flag.
@@ -5954,7 +5980,7 @@ export class FacialService {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
           ]);
 
@@ -5963,6 +5989,15 @@ export class FacialService {
             ...moradoresNoBanco.map((m) => m.face_id!),
             ...prestadoresNoBanco.map((p) => p.face_id!),
             ...(pessoasNoBanco ?? []).map((pes) => pes.face_id!),
+          ]);
+
+          // A6: quem ainda existe no banco mas não pode mais ter rosto
+          // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.
+          await this.revogarRostosIndevidos(device.id, [
+            ...visitantesNoBanco.map((v: any) => ({ fonte: 'visitante' as const, id: v.id, face_id: v.face_id })),
+            ...moradoresNoBanco.map((m: any) => ({ fonte: 'morador' as const, id: m.id, face_id: m.face_id })),
+            ...prestadoresNoBanco.map((p: any) => ({ fonte: 'prestador' as const, id: p.id, face_id: p.face_id })),
+            ...(pessoasNoBanco ?? []).map((pes: any) => ({ fonte: 'pessoa' as const, id: pes.id, face_id: pes.face_id })),
           ]);
 
           const fantasmas = idsNoAparelho.filter((id) => !idsNoBanco.has(id));
