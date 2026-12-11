@@ -15,9 +15,10 @@ function montar(env: string | null) {
     $queryRaw: jest.fn(async () => [{ ok: 1 }]),
   };
   const alerta: any = { avisar: jest.fn(async () => ({ avisados: 1 })) };
-  const svc = new VigiaVozService(prisma, alerta);
+  const alarmes: any = { cancelarPorChave: jest.fn(async () => undefined) };
+  const svc = new VigiaVozService(prisma, alerta, alarmes);
   (svc as any).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
-  return { svc, alerta, prisma, escrever: (ms: number) => registrarBatimentoVoz((svc as any).estado, ms) };
+  return { svc, alerta, alarmes, prisma, escrever: (ms: number) => registrarBatimentoVoz((svc as any).estado, ms) };
 }
 
 describe('VigiaVozService', () => {
@@ -30,17 +31,26 @@ describe('VigiaVozService', () => {
     await svc.avisarSeFora(new Date(AGORA));
     expect(alerta.avisar).toHaveBeenCalledTimes(1);
     expect(alerta.avisar).toHaveBeenCalledWith(
-      expect.objectContaining({ idCondominio: 1, chave: 'voz_fora', titulo: 'Portaria virtual fora do ar' }),
+      expect.objectContaining({ idCondominio: 1, chave: 'voz_fora', titulo: 'Portaria virtual fora do ar', alarme: 'voz_fora' }),
       expect.any(Date),
       60 * 60_000,
     );
   });
 
-  it('batimento de 30 s não avisa', async () => {
-    const { svc, alerta, escrever } = montar('1');
+  it('batimento de 30 s não avisa e cancela o alarme "voz fora" aberto (a causa sumiu)', async () => {
+    const { svc, alerta, alarmes, escrever } = montar('1');
     await escrever(AGORA - 30_000);
     await svc.avisarSeFora(new Date(AGORA));
     expect(alerta.avisar).not.toHaveBeenCalled();
+    expect(alarmes.cancelarPorChave).toHaveBeenCalledWith(1, 'voz_fora', 'A portaria virtual voltou ao ar.');
+  });
+
+  it('sem sinal ou desconhecido não cancela', async () => {
+    const { svc, alarmes, escrever } = montar('1');
+    await svc.avisarSeFora(new Date(AGORA));
+    await escrever(AGORA - 3 * 60_000);
+    await svc.avisarSeFora(new Date(AGORA));
+    expect(alarmes.cancelarPorChave).not.toHaveBeenCalled();
   });
 
   it('sem batimento (desconhecido) não avisa', async () => {

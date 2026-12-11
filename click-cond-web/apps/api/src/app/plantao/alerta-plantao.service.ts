@@ -1,10 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { MailService } from '../common/mail/mail.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela } from '../interfone/estado-interfone';
 import { ResponsaveisService } from './responsaveis.service';
+import { AlarmePlantaoService } from './alarme-plantao.service';
 
 export interface AlertaDePlantao {
   idCondominio: number;
@@ -15,7 +16,16 @@ export interface AlertaDePlantao {
   dados?: Record<string, string>;
   /** Hora do fato (ex.: o evento do Guarita), para o "Quando" do e-mail; sem ela, `agora`. */
   quando?: Date;
+  /**
+   * Toca como alarme que acorda, com "Ciente" (pânico, porta violada, voz fora). Sem ele, o aviso
+   * comum de sempre (decisão D5: "porta aberta" continua aviso comum).
+   */
+  alarme?: 'alarme' | 'voz_fora';
+  /** O alerta do Guarita que originou o fato (o "Ciente" grava o visto nele). */
+  origem?: { tipo: 'guarita_alerta'; id: number };
 }
+
+type ResultadoAviso = { avisados: number; motivo?: 'repetido' | 'sem_responsavel' };
 
 export const JANELA_PADRAO_PLANTAO_MS = 10 * 60_000;
 
@@ -42,15 +52,61 @@ export class AlertaPlantaoService {
     private readonly responsaveis: ResponsaveisService,
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
+    /** O alarme que acorda (cascata com "Ciente"). Sem ele, tudo segue como aviso comum. */
+    @Optional() private readonly alarmes?: AlarmePlantaoService,
   ) {
     this.estado = new EstadoCompartilhado(prisma as any);
   }
 
-  async avisar(
-    e: AlertaDePlantao,
-    agora: Date = new Date(),
-    janelaMs: number = JANELA_PADRAO_PLANTAO_MS,
-  ): Promise<{ avisados: number; motivo?: 'repetido' | 'sem_responsavel' }> {
+  /**
+   * Fachada: os motivos de alarme vão para a cascata (`AlarmePlantaoService.acionar`, que avisa na hora
+   * quem tem app antigo); o resto, ou qualquer falha do alarme, segue o aviso comum de hoje. Nunca lança.
+   */
+  async avisar(e: AlertaDePlantao, agora: Date = new Date(), janelaMs: number = JANELA_PADRAO_PLANTAO_MS): Promise<ResultadoAviso> {
+    if (e.alarme && this.alarmes) {
+      const r = await this.viaAlarme(e, agora, janelaMs);
+      if (r) return r;
+    }
+    return this.avisarComum(e, agora, janelaMs);
+  }
+
+  /** null = o alarme falhou: o chamador cai no aviso comum. */
+  private async viaAlarme(e: AlertaDePlantao, agora: Date, janelaMs: number): Promise<ResultadoAviso | null> {
+    const chaveJanela = `plantao:${e.idCondominio}:${e.chave}`;
+    let pegouJanela = false;
+    try {
+      // Janela maior que a padrão (voz fora: no máximo 1 por hora) continua sendo a 1ª barreira. Na
+      // padrão, o anti-flood da cascata (mesma chave aberta / pós-Ciente) faz esse papel e conta as repetições.
+      if (janelaMs > JANELA_PADRAO_PLANTAO_MS) {
+        if (!(await adquirirJanela(this.estado, chaveJanela, agora.getTime(), janelaMs))) return { avisados: 0, motivo: 'repetido' };
+        pegouJanela = true;
+      }
+      const r = await this.alarmes!.acionar(
+        {
+          idCondominio: e.idCondominio,
+          motivo: e.alarme!,
+          chave: e.chave,
+          titulo: e.titulo,
+          corpo: e.corpo,
+          ...(e.origem ? { origem: e.origem } : {}),
+          ...(e.quando ? { quando: e.quando } : {}),
+        },
+        agora,
+      );
+      if (r === 'tocando' || r === 'legado') return { avisados: 1 };
+      if (r === 'absorvido') return { avisados: 0, motivo: 'repetido' };
+      if (pegouJanela) await this.liberarJanela(chaveJanela);
+      if (r === 'sem_responsavel') return { avisados: 0, motivo: 'sem_responsavel' };
+      return null;
+    } catch (err: any) {
+      if (pegouJanela) await this.liberarJanela(chaveJanela);
+      this.logger.error(`plantão: alarme "${e.titulo}" (${e.chave}) falhou, vai como aviso comum: ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
+  /** O aviso de hoje: push comum + e-mail a todos os responsáveis de alarmes, com janela de repetição. */
+  private async avisarComum(e: AlertaDePlantao, agora: Date, janelaMs: number): Promise<ResultadoAviso> {
     const chaveJanela = `plantao:${e.idCondominio}:${e.chave}`;
     let pegouJanela = false;
     try {

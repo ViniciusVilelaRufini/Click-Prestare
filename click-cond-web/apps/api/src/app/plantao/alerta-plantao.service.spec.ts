@@ -119,3 +119,66 @@ describe('AlertaPlantaoService', () => {
     expect(mail.sendAlertaPlantao.mock.calls[0][5]).toBe('09/12/2026 09:58');
   });
 });
+
+describe('AlertaPlantaoService como fachada do alarme que acorda', () => {
+  function comAlarme(resposta: string | Error) {
+    const m = montar();
+    const alarmes: any = {
+      acionar: jest.fn(async () => {
+        if (resposta instanceof Error) throw resposta;
+        return resposta;
+      }),
+    };
+    (m.svc as any).alarmes = alarmes;
+    return { ...m, alarmes };
+  }
+  const panico = { ...alerta, alarme: 'alarme' as const, origem: { tipo: 'guarita_alerta' as const, id: 7 }, quando: new Date('2026-12-09T12:58:00Z') };
+
+  it('motivo de alarme vai para a cascata (acionar), sem o aviso comum duplicado', async () => {
+    const { svc, alarmes, notifications, mail } = comAlarme('tocando');
+    expect(await svc.avisar(panico, AGORA)).toEqual({ avisados: 1 });
+    expect(alarmes.acionar).toHaveBeenCalledWith(
+      {
+        idCondominio: 1,
+        motivo: 'alarme',
+        chave: 'alarme:panico:device:10',
+        titulo: 'Pânico acionado',
+        corpo: 'Pânico no Guarita',
+        origem: { tipo: 'guarita_alerta', id: 7 },
+        quando: new Date('2026-12-09T12:58:00Z'),
+      },
+      AGORA,
+    );
+    expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+    expect(mail.sendAlertaPlantao).not.toHaveBeenCalled();
+  });
+
+  it('D5: sem `alarme` (porta aberta) continua o aviso comum de hoje', async () => {
+    const { svc, alarmes, notifications } = comAlarme('tocando');
+    expect(await svc.avisar({ ...alerta, chave: 'alarme:porta_aberta:device:10', titulo: 'Porta aberta' }, AGORA)).toEqual({ avisados: 2 });
+    expect(alarmes.acionar).not.toHaveBeenCalled();
+    expect(notifications.sendPushNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it('acionar com erro ou que lança → cai no aviso comum, nunca lança', async () => {
+    for (const r of ['erro', new Error('banco fora')]) {
+      const { svc, notifications, mail } = comAlarme(r);
+      await expect(svc.avisar(panico, AGORA)).resolves.toEqual({ avisados: 2 });
+      expect(notifications.sendPushNotification).toHaveBeenCalledTimes(2);
+      expect(mail.sendAlertaPlantao).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('absorvido → repetido; sem_responsavel → sem_responsavel', async () => {
+    expect(await comAlarme('absorvido').svc.avisar(panico, AGORA)).toEqual({ avisados: 0, motivo: 'repetido' });
+    expect(await comAlarme('sem_responsavel').svc.avisar(panico, AGORA)).toEqual({ avisados: 0, motivo: 'sem_responsavel' });
+  });
+
+  it('janela maior (voz fora, 1 por hora) continua como 1ª barreira antes da cascata', async () => {
+    const { svc, alarmes } = comAlarme('tocando');
+    const voz = { ...alerta, chave: 'voz_fora', alarme: 'voz_fora' as const };
+    expect(await svc.avisar(voz, AGORA, 60 * 60_000)).toEqual({ avisados: 1 });
+    expect(await svc.avisar(voz, new Date(AGORA.getTime() + 30 * 60_000), 60 * 60_000)).toEqual({ avisados: 0, motivo: 'repetido' });
+    expect(alarmes.acionar).toHaveBeenCalledTimes(1);
+  });
+});
