@@ -18,7 +18,7 @@ import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.uti
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import type { RefsEvento } from '../common/evento-acesso.util';
 import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone } from '../common/origem-acesso.util';
-import { InterfoneService, moradorChamadoPelaIa, resumoComUnidadeLegivel, unidadeDaChamada, visaoDoApp } from './interfone.service';
+import { InterfoneService, UNIDADE_PLANTAO, ehResponsavelDaChamada, moradorChamadoPelaIa, resumoComUnidadeLegivel, unidadeDaChamada, visaoDoApp } from './interfone.service';
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { DadosEntrada, PapelVoz, assinarTokenVoz, credencialTurn, montarDadosEntrada } from './token-voz';
@@ -529,7 +529,7 @@ export class InterfoneAcoesService {
     if (quem.papel === 'portaria') await this.assertModulo(quem.idCondominio);
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
-    await this.assertPodeVer(c, quem);
+    const { responsavel } = await this.assertPodeVer(c, quem, { responsavel: true });
     if (quem.papel !== 'portaria') await this.assertModulo(c.id_condominio);
     if (c.estado === 'encerrada') throw conflito('encerrada', 'A chamada já terminou.');
     if (c.estado === 'atendida') {
@@ -543,10 +543,13 @@ export class InterfoneAcoesService {
 
     // Morador: a chamada tocando na unidade, ou a portaria virtual chamando o morador (dentro do
     // toque). Na `ia` porteiro e central não entram: a central é só da IA.
+    // O responsável de plantão só atende o toque da IA (nunca o toque da unidade).
     const pode =
       quem.papel === 'morador'
-        ? (c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade')) ||
-          moradorChamadoPelaIa(c, this.agora())
+        ? responsavel
+          ? moradorChamadoPelaIa(c, this.agora())
+          : (c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade')) ||
+            moradorChamadoPelaIa(c, this.agora())
         : c.estado === 'portaria' && TIPOS_NA_PORTARIA.includes(c.tipo);
     if (!pode) throw conflito('ja_atendida', 'A chamada não está disponível para você.');
 
@@ -560,7 +563,8 @@ export class InterfoneAcoesService {
       throw conflito('ja_atendida', 'Já atendida em outro aparelho.');
     }
     // R-versao: a versão do aparelho do morador que atendeu decide se a escuta liga para ele.
-    if (quem.papel === 'morador') await this.versoes?.gravar(c.id, quem.uid, versaoApp);
+    // O responsável não grava: sem versão, a escuta fica fora do escopo (ele não vê escuta).
+    if (quem.papel === 'morador' && !responsavel) await this.versoes?.gravar(c.id, quem.uid, versaoApp);
     if (quem.papel === 'central') {
       // Operador que pegou a chamada. Condicional: quem já entrou na mídia não é sobrescrito; se
       // outro papel entrar depois (a reserva venceu), o "atendida" do núcleo limpa o campo.
@@ -576,7 +580,7 @@ export class InterfoneAcoesService {
   async recusar(id: number, idUser: number): Promise<{ ok: true }> {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
-    await this.assertVinculo(idUser, c.id_apartamento);
+    await this.vinculoOuResponsavel(c, idUser, true);
     // Quem reservou e desistiu (ex.: "Conectando…" e recusou) libera a chamada.
     await this.nucleo.liberarReserva(c.id, `morador:${idUser}`);
     const tocando = c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade');
@@ -637,7 +641,7 @@ export class InterfoneAcoesService {
     if (quem.papel === 'portaria') await this.assertModulo(quem.idCondominio);
     const c = await this.nucleo.carregar(id);
     if (!c) return { ok: false, motivo: 'chamada_nao_encontrada' };
-    await this.assertPodeVer(c, quem);
+    const { responsavel } = await this.assertPodeVer(c, quem, { responsavel: true });
     if (quem.papel !== 'portaria') await this.assertModulo(c.id_condominio);
     // Ligação do console para o facial: abre o portão do próprio facial, como nas outras do porteiro (sem motivo).
     // Morador ligando para o facial (unidade_facial): o mesmo, e só ele (quem atendeu = quem ligou).
@@ -668,7 +672,11 @@ export class InterfoneAcoesService {
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
-    const descricao = c.tipo === TIPO_UNIDADE_FACIAL
+    // Responsável de plantão: quem abriu e por que a IA o chamou (sem unidade, o rótulo do plantão).
+    const motivoResponsavel = responsavel ? (c.ia_responsavel_motivo ?? '') : '';
+    const descricao = responsavel
+      ? `Portão "${c.facial.nome}" aberto por ${c.atendida_por_nome || quem.nome || 'responsável'} (responsável de plantão, motivo ${motivoResponsavel})`
+      : c.tipo === TIPO_UNIDADE_FACIAL
       ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${contexto ? ` — ${contexto.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : ligacaoParaFacial
       ? `Portão "${c.facial.nome}" aberto pela portaria na ligação do console para o facial${contexto ? ` — ${contexto.nomePessoa} (${unidade || 'sem unidade'})` : ''}`
@@ -679,6 +687,7 @@ export class InterfoneAcoesService {
       descricao,
       detalhes: {
         ...(motivoCentral ? { motivo: motivoCentral } : {}),
+        ...(responsavel ? { responsavel_motivo: motivoResponsavel } : {}),
         ...(extra?.detalhes ?? {}),
         ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
         ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
@@ -1911,23 +1920,25 @@ export class InterfoneAcoesService {
   async estadoParaApp(id: number, idUser: number) {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
-    const vinculo = await this.assertVinculo(idUser, c.id_apartamento);
-    this.assertDesdeDoVinculo(vinculo, c.created_at, 'Chamada não encontrada.');
-    const visao = visaoDoApp(c, this.agora());
+    // null = responsável de plantão chamado pela IA (sem vínculo com a unidade).
+    const vinculo = await this.vinculoOuResponsavel(c, idUser, true);
+    const responsavel = vinculo === null;
+    if (vinculo) this.assertDesdeDoVinculo(vinculo, c.created_at, 'Chamada não encontrada.');
+    const visao = visaoDoApp(c, this.agora(), { responsavel });
     return {
       id: c.id,
       tipo: visao.tipo,
       estado: visao.estado,
       resultado: c.resultado ?? null,
-      unidade: unidadeDaChamada(c),
+      unidade: responsavel ? unidadeDaChamada(c) || UNIDADE_PLANTAO : unidadeDaChamada(c),
       // Rodada de correções 30/11: o app escreve o "Enviar PIN" com o condomínio DA CHAMADA (o
       // morador pode ter unidade em mais de um).
       condominio: c.condominio?.nome ?? null,
       portao: c.facial?.nome ?? 'Portaria',
       foto_url: await this.assinar(c.foto),
       atendida_por_mim: c.atendida_por_tipo === 'morador' && c.atendida_por_id === idUser,
-      // Escuta da IA (30/11): só para o morador que atendeu.
-      ...(await this.escutaParaApp(c, idUser)),
+      // Escuta da IA (30/11): só para o morador que atendeu; o responsável nunca vê escuta.
+      ...(responsavel ? { escuta: null, sugestao: null } : await this.escutaParaApp(c, idUser)),
     };
   }
 
@@ -2028,12 +2039,32 @@ export class InterfoneAcoesService {
    * porteiros escolhidos (`porteiros_ids`), ser um deles — vale para atender, abrir, encerrar, cadastro, foto,
    * CPF e escuta. Central: condomínio com a central.
    */
-  private async assertPodeVer(c: ChamadaParaVer, quem: Quem) {
+  private async assertPodeVer(c: ChamadaParaVer, quem: Quem, opcoes?: { responsavel?: boolean }): Promise<{ responsavel: boolean }> {
     if (quem.papel === 'portaria') {
       this.assertMesmoCondominio(c.id_condominio, quem);
       if (!porteiroPodeVer(c, quem.uid)) throw new ForbiddenException('Esta chamada foi direcionada a outro porteiro.');
     } else if (quem.papel === 'central') this.assertChamadaDaCentral(c, quem.uid);
-    else await this.assertVinculo(quem.uid, c.id_apartamento);
+    else return { responsavel: (await this.vinculoOuResponsavel(c, quem.uid, !!opcoes?.responsavel)) === null };
+    return { responsavel: false };
+  }
+
+  /**
+   * Vínculo do usuário com a unidade da chamada. Sem vínculo, e só nas rotas que aceitam
+   * (`aceitaResponsavel`: atender, recusar, abrir e estado), o responsável de plantão que a IA tocou
+   * nesta chamada passa: devolve null. Cadastro, foto, escuta e detalhe seguem exigindo o vínculo
+   * (o responsável só atende e abre). Quem tem vínculo segue como morador, mesmo estando na lista.
+   */
+  private async vinculoOuResponsavel(
+    c: ChamadaParaVer,
+    uid: number,
+    aceitaResponsavel: boolean,
+  ): Promise<{ id: number; created_at: Date | null; updated_at: Date | null } | null> {
+    try {
+      return await this.assertVinculo(uid, c.id_apartamento);
+    } catch (e) {
+      if (aceitaResponsavel && e instanceof ForbiddenException && ehResponsavelDaChamada(c, uid)) return null;
+      throw e;
+    }
   }
 
   /**
@@ -2170,6 +2201,11 @@ type ChamadaParaVer = {
   destino?: string | null;
   id_operador_central?: number | null;
   condominio?: { central_contratada?: number | null } | null;
+  /** Responsável de plantão (chamar_responsavel): opcionais porque a central confere sem eles. */
+  tipo?: string;
+  estado?: string;
+  ia_responsavel_motivo?: string | null;
+  ia_responsaveis_tocados?: string | null;
 };
 
 function moduloLigado(

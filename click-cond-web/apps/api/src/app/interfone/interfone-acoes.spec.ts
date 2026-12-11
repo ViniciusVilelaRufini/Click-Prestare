@@ -1198,6 +1198,89 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
     await expect(m.acoes.estadoParaApp(id, 7)).resolves.toMatchObject({ estado: 'atendida', atendida_por_mim: true });
   });
 
+  /** A IA chamou o responsável de plantão (Carla, sem vínculo com a unidade) numa chamada da portaria sem unidade. */
+  async function responsavelChamado(o: { semUnidade?: boolean } = { semUnidade: true }) {
+    const r = await naIa();
+    Object.assign(r.linha, {
+      ...(o.semUnidade ? { id_apartamento: null, tipo: 'facial_portaria' } : {}),
+      ia_responsavel_motivo: 'condominio',
+      ia_responsaveis_tocados: '[9]',
+    });
+    iaChamou(r.linha, AGORA, [9]);
+    return r;
+  }
+
+  it('responsável de plantão: atende, vê a tela do portão (sem escuta) e abre; auditoria diz "responsável de plantão"', async () => {
+    const { m, id } = await responsavelChamado();
+    const d = await m.acoes.atender(id, CARLA);
+    expect(verificarTokenVoz(d.token, SEGREDO, AGORA / 1000)).toEqual({ cid: id, papel: 'morador', uid: 9, nome: 'Carla Vizinha' });
+    await expect(m.acoes.estadoParaApp(id, 9)).resolves.toMatchObject({
+      tipo: 'facial_unidade',
+      estado: 'chamando',
+      unidade: 'Portaria — plantão',
+      portao: 'Portão social',
+      escuta: null,
+      sugestao: null,
+    });
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.estadoParaApp(id, 9)).resolves.toMatchObject({ estado: 'atendida', atendida_por_mim: true, escuta: null, sugestao: null });
+    await expect(m.acoes.abrir(id, CARLA)).resolves.toEqual({ ok: true });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        autor_id: 9,
+        descricao: 'Portão "Portão social" aberto por Carla Vizinha (responsável de plantão, motivo condominio)',
+        detalhes: expect.objectContaining({ responsavel_motivo: 'condominio' }),
+      }),
+    );
+  });
+
+  it('responsável não cadastra nem tira foto (403); quem não foi tocado como responsável → 403 no atender e no estado', async () => {
+    const { m, id } = await responsavelChamado();
+    await m.acoes.atender(id, CARLA);
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.cadastrarEAbrirPeloMorador(id, CARLA, {} as any)).rejects.toMatchObject({ status: 403 });
+    await expect(m.acoes.tirarFotoPeloMorador(id, CARLA)).rejects.toMatchObject({ status: 403 });
+
+    const outro = await responsavelChamado();
+    await expect(outro.m.acoes.atender(outro.id, ANA)).rejects.toMatchObject({ status: 403 });
+    await expect(outro.m.acoes.estadoParaApp(outro.id, 7)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('sem o motivo gravado (o chamar do morador zerou), a lista de tocados não dá acesso', async () => {
+    const { m, id, linha } = await responsavelChamado();
+    linha.ia_responsavel_motivo = null;
+    await expect(m.acoes.atender(id, CARLA)).rejects.toMatchObject({ status: 403 });
+    await expect(m.acoes.estadoParaApp(id, 9)).rejects.toMatchObject({ status: 403 });
+  });
+
+  it('responsável só atende o toque da IA: fora da janela → 409', async () => {
+    const { m, id } = await responsavelChamado();
+    m.acoes.agora = () => AGORA + 35_001;
+    await expect(m.acoes.atender(id, CARLA)).rejects.toMatchObject({ status: 409 });
+  });
+
+  it('recusa da rodada de responsáveis avisa a IA com "O responsável não atendeu."', async () => {
+    const { m, id } = await responsavelChamado();
+    await expect(m.acoes.recusar(id, 9)).resolves.toEqual({ ok: true });
+    expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O responsável não atendeu.');
+    expect(m.voz.avisoIa).not.toHaveBeenCalledWith(id, AVISO_RECUSA);
+  });
+
+  it('fim do toque da IA para o responsável (push.fim); chamada perdida vai só aos moradores da unidade', async () => {
+    const semUnidade = await responsavelChamado();
+    await semUnidade.m.nucleo.evento(semUnidade.id, { evento: 'ia_toque_esgotado' });
+    await semUnidade.m.esperar();
+    expect(semUnidade.m.push.fim).toHaveBeenLastCalledWith(semUnidade.id, [9]);
+
+    const { m, id } = await responsavelChamado({ semUnidade: false });
+    await m.nucleo.evento(id, { evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 0 });
+    await m.esperar();
+    expect(m.push.fim).toHaveBeenLastCalledWith(id, expect.arrayContaining([7, 8, 9]));
+    expect(m.push.perdida).toHaveBeenCalledWith(id, [7, 8], expect.any(String));
+  });
+
   it('visão do app sem IA: facial_portaria sem unidade e chamadas comuns ficam como estão', async () => {
     const m = montar();
     const id = await chamadaFacial(m);

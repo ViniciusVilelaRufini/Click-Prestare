@@ -83,6 +83,19 @@ export class InterfoneIaInternoController {
     return this.ia.chamar(id);
   }
 
+  /** chamar_responsavel: toca o responsável de plantão do motivo. A resposta nunca diz quem. */
+  @Header('Cache-Control', 'no-store')
+  @Post('responsavel')
+  @HttpCode(200)
+  responsavel(
+    @Headers('x-voz-token') token: string | undefined,
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { motivo?: unknown; resumo?: unknown },
+  ) {
+    assertVozToken(token);
+    return this.ia.responsavel(id, body);
+  }
+
   @Header('Cache-Control', 'no-store')
   @Post('pergunta')
   @HttpCode(200)

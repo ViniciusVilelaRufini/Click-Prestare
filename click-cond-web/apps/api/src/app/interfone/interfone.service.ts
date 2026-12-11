@@ -50,6 +50,10 @@ export const IA_TOQUE_FOLGA_MS = 5_000;
  * ao visitante) — a recusa nunca é dita.
  */
 export const AVISO_RECUSA_IA = 'O morador não atendeu.';
+/** Mesmo aviso quando a rodada recusada era de responsáveis de plantão: nunca nome nem papel (R-enum). */
+export const AVISO_RECUSA_RESPONSAVEL = 'O responsável não atendeu.';
+/** Rótulo da chamada sem unidade no aparelho do responsável (o app mostra no lugar da unidade). */
+export const UNIDADE_PLANTAO = 'Portaria — plantão';
 /**
  * Ligação originada (portaria → unidade, unidade → portaria) não atendida em
  * toque + isto é dada como `falha`: a origem pode nunca conectar (microfone
@@ -226,7 +230,9 @@ export function moradorChamadoPelaIa(
  * `facial_unidade`): a `facial_portaria` com a unidade que a IA identificou é, para o morador,
  * o interfone do portão chamando a unidade dele.
  */
-function tipoParaApp(c: { tipo: string; id_apartamento?: number | null }): string {
+function tipoParaApp(c: { tipo: string; id_apartamento?: number | null }, opts?: { responsavel?: boolean }): string {
+  // O responsável chamado pela IA precisa da tela com vídeo e "Abrir" mesmo sem unidade.
+  if (opts?.responsavel) return 'facial_unidade';
   return c.tipo === 'facial_portaria' && c.id_apartamento ? 'facial_unidade' : c.tipo;
 }
 
@@ -243,8 +249,9 @@ export function visaoDoApp(
     condominio?: { interfone_toque_apto_s?: number | null } | null;
   },
   agoraMs: number,
+  opts?: { responsavel?: boolean },
 ): { tipo: string; estado: string } {
-  return { tipo: tipoParaApp(c), estado: moradorChamadoPelaIa(c, agoraMs) ? 'chamando' : c.estado };
+  return { tipo: tipoParaApp(c, opts), estado: moradorChamadoPelaIa(c, agoraMs) ? 'chamando' : c.estado };
 }
 
 /** O que o push do toque leva (o toque da IA no morador usa isto, com o tipo da visão do app). */
@@ -263,8 +270,33 @@ export function dadosToqueParaApp(c: {
   };
 }
 
+/** O toque do responsável: sempre a tela do portão (vídeo e Abrir); sem unidade, "Portaria — plantão". */
+export function dadosToqueResponsavel(c: {
+  apartamento?: { apto: string | null; bloco: string | null } | null;
+  facial?: { nome: string } | null;
+  condominio?: { nome?: string | null } | null;
+}): DadosToque {
+  return {
+    tipo: 'facial_unidade',
+    unidade: unidadeDaChamada(c) || UNIDADE_PLANTAO,
+    portao: c.facial?.nome ?? 'Portaria',
+    condominio: c.condominio?.nome ?? '',
+  };
+}
+
+/**
+ * O usuário foi tocado como responsável de plantão nesta chamada? Só vale com o motivo gravado
+ * (o `chamar` do morador zera o motivo e encerra o papel de responsável na chamada).
+ */
+export function ehResponsavelDaChamada(
+  c: { ia_responsavel_motivo?: string | null; ia_responsaveis_tocados?: string | null },
+  uid: number,
+): boolean {
+  return !!c.ia_responsavel_motivo && (lerIds(c.ia_responsaveis_tocados) ?? []).includes(uid);
+}
+
 /** JSON array de ids inteiros (recusas, tocou_ids); null se vazio ou inválido. */
-function lerIds(json: string | null | undefined): number[] | null {
+export function lerIds(json: string | null | undefined): number[] | null {
   if (!json) return null;
   try {
     const v = JSON.parse(json);
@@ -1099,10 +1131,10 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     await this.liberarReserva(c.id);
     this.emitirFim(c);
     this.emSegundoPlano(`fim da chamada ${c.id}`, async () => {
-      const tocados = await this.tocadosDaChamada(c);
-      await this.push.fim(c.id, tocados);
-      if (resultado === 'nao_atendida' && c.tipo === 'facial_unidade') {
-        await this.push.perdida(c.id, tocados, horaBrasiliaHHMM(c.created_at));
+      await this.push.fim(c.id, await this.tocadosDaChamada(c));
+      // "Chamada perdida" é da unidade: o responsável de plantão não recebe.
+      if (resultado === 'nao_atendida' && c.tipo === 'facial_unidade' && c.id_apartamento) {
+        await this.push.perdida(c.id, await this.moradoresDaUnidade(c.id_apartamento), horaBrasiliaHHMM(c.created_at));
       }
     });
     return true;
@@ -1336,7 +1368,9 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       data: { ia_chamando_em: null },
     });
     if (r.count !== 1) return;
-    if (!(await this.voz.avisoIa(c.id, AVISO_RECUSA_IA))) {
+    const tocaram = lerIds(c.tocou_ids) ?? [];
+    const rodadaDeResponsaveis = !!c.ia_responsavel_motivo && tocaram.every((u) => ehResponsavelDaChamada(c, u));
+    if (!(await this.voz.avisoIa(c.id, rodadaDeResponsaveis ? AVISO_RECUSA_RESPONSAVEL : AVISO_RECUSA_IA))) {
       this.logger.warn(`Interfone: aviso de recusa não chegou à IA da chamada ${c.id}.`);
     }
   }
@@ -1351,11 +1385,15 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     return lerIds(c.tocou_ids);
   }
 
-  /** Quem tocou nesta chamada: os moradores da unidade (chamada para a unidade). */
+  /** Quem tocou nesta chamada: os moradores da unidade e os responsáveis de plantão chamados pela IA. */
   private async tocadosDaChamada(c: ChamadaCarregada): Promise<number[]> {
     // A unidade que ligou (portaria ou facial) não tocou em ninguém: nada de push de fim aos moradores.
-    if (c.tipo === 'unidade_portaria' || c.tipo === 'unidade_facial' || !c.id_apartamento) return [];
-    return this.moradoresDaUnidade(c.id_apartamento);
+    if (c.tipo === 'unidade_portaria' || c.tipo === 'unidade_facial') return [];
+    // Antes do retorno sem unidade: a chamada da portaria sem unidade pode ter tocado só responsáveis.
+    const responsaveis = lerIds(c.ia_responsaveis_tocados) ?? [];
+    if (!c.id_apartamento) return responsaveis;
+    const moradores = await this.moradoresDaUnidade(c.id_apartamento);
+    return [...new Set([...moradores, ...responsaveis])];
   }
 
   /** Nome de quem atendeu pelo banco, ou null (sem cadastro, nome em branco ou banco falhando). */

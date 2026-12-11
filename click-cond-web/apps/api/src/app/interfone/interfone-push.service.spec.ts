@@ -80,6 +80,18 @@ describe('InterfonePushService.tocar', () => {
     expect(notifications.enviarDados).toHaveBeenCalledTimes(1);
   });
 
+  it('ignorarPreferencia (emergência do responsável): toca mesmo com interfone_receber=0; sem a opção, não toca', async () => {
+    const desligado = [{ id: 1, fcm_token: 'f-ios', interfone_receber: 0 }, usuarios[1]];
+    const sem = montar(desligado, aparelhos);
+    await expect(sem.svc.tocar(42, [1, 2], DADOS, { ignorarPreferencia: false })).resolves.toEqual({ tocou: 1, semApp: 0, ids: [2] });
+    await expect(sem.svc.podemTocar([1, 2])).resolves.toEqual([2]);
+
+    const com = montar(desligado, aparelhos);
+    await expect(com.svc.tocar(42, [1, 2], DADOS, { ignorarPreferencia: true })).resolves.toEqual({ tocou: 2, semApp: 0, ids: [1, 2] });
+    expect(com.apns.enviar).toHaveBeenCalledTimes(1);
+    await expect(com.svc.podemTocar([1, 2], { ignorarPreferencia: true })).resolves.toEqual([1, 2]);
+  });
+
   it('usuário deslogado (Users.fcm_token null) não recebe nada', async () => {
     const { svc, notifications } = montar([{ id: 2, fcm_token: null, interfone_receber: 1 }], aparelhos);
     expect(await svc.tocar(42, [2], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [] });

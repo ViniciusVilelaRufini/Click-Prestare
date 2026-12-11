@@ -2,7 +2,7 @@ import { BadRequestException, ConflictException, HttpException, HttpStatus, Inje
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { InterfoneService, dadosToqueParaApp, toqueAptoDaChamada, unidadeDaChamada } from './interfone.service';
+import { InterfoneService, dadosToqueParaApp, dadosToqueResponsavel, lerIds, toqueAptoDaChamada, unidadeDaChamada } from './interfone.service';
 import { InterfonePedidosService, TIPOS_PEDIDO } from './interfone-pedidos.service';
 import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
 import { InterfonePushService } from './interfone-push.service';
@@ -27,6 +27,7 @@ import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import type { RespostaFotoRosto } from './interfone-foto.service';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
 import { tokensDeNomes } from './nomes-conhecidos';
+import { ResponsaveisService } from '../plantao/responsaveis.service';
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
 
@@ -59,6 +60,14 @@ export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente' }
   | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
 export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'nao_permitido' };
+
+/** Por que a IA chama o responsável de plantão (`pedido_do_visitante` usa a lista de `condominio`). */
+export type MotivoChamadaResponsavel = 'emergencia' | 'condominio' | 'sem_resposta' | 'pedido_do_visitante';
+const MOTIVOS_CHAMADA_RESPONSAVEL: ReadonlySet<string> = new Set(['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante']);
+/** Resposta de `ia/responsavel`: nunca nome, papel ou contato de quem foi chamado (R-enum). */
+export type RespostaResponsavel =
+  | { ok: true; destino: 'responsavel'; chamando: number; toque_s: number }
+  | { ok: false; motivo: 'motivo_invalido' | 'sem_responsavel' | 'nao_permitido' };
 
 export interface PedidoIaEntrada {
   nome?: unknown;
@@ -149,7 +158,7 @@ const MOTIVO_SUSPEITA = 'Atendimento classificado como suspeito.';
  * Limites por chamada do plano (o agente do serviço de voz já os aplica; a API confere de novo, na
  * memória desta réplica). Os pedidos têm o limite próprio (3 por chamada, InterfonePedidosService).
  */
-export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, foto: 4 };
+export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, foto: 4, responsavel: 3 };
 export type RotaLimitada = keyof typeof LIMITES_POR_CHAMADA;
 /** Conta de uso esquecida depois disto (a chamada mais longa com IA não passa de 10 min). */
 const USOS_VALIDADE_MS = 15 * 60_000;
@@ -337,6 +346,8 @@ export class InterfoneIaService {
   perguntas: PerguntasIa | null;
   /** Foto do rosto conferida (tirar_foto). Sem ele, `sem_camera`. Público para os testes. */
   fotos: FotosIa | null;
+  /** Responsáveis de plantão (chamar_responsavel). Sem ele, `sem_responsavel`. Público para os testes. */
+  responsaveis: Pick<ResponsaveisService, 'daHora'> | null;
   /** Público para os testes. */
   limites: Record<RotaLimitada, number> = { ...LIMITES_POR_CHAMADA };
   /**
@@ -363,10 +374,12 @@ export class InterfoneIaService {
     @Optional() alertas?: InterfoneIaAlertaService,
     @Optional() chatIa?: ChatIaService,
     @Optional() fotos?: InterfoneFotoService,
+    @Optional() responsaveis?: ResponsaveisService,
   ) {
     this.alertas = alertas ?? null;
     this.perguntas = chatIa ?? null;
     this.fotos = fotos ?? null;
+    this.responsaveis = responsaveis ?? null;
   }
 
   /** A chamada em `ia` de condomínio liberado; senão 404 / 409 `fora_da_ia`. */
@@ -743,7 +756,8 @@ export class InterfoneIaService {
     if (!(await this.push.podemTocar(moradores)).length) return { ok: false, motivo: 'sem_contato' };
     const w = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'ia' },
-      data: { ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000), recusas: null, tocou_ids: '[]' },
+      // Sem o motivo, quem tocou como responsável numa rodada anterior deixa de atender esta chamada.
+      data: { ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000), recusas: null, tocou_ids: '[]', ia_responsavel_motivo: null },
     });
     if (w.count !== 1) throw foraDaIa();
     this.nucleo.emSegundoPlano(`toque da IA na chamada ${c.id}`, async () => {
@@ -753,6 +767,57 @@ export class InterfoneIaService {
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
     });
     return { ok: true, toque_s: toqueAptoDaChamada(c) };
+  }
+
+  // ─────────────────────────────────────────── chamar_responsavel
+
+  /**
+   * Toca nos responsáveis de plantão do motivo (ResponsaveisService.daHora; sem configuração, os
+   * síndicos), com a mesma janela do `chamar` do morador. Emergência toca todos de uma vez, mesmo com
+   * o interfone desligado; os demais motivos tocam o próximo da ordem que ainda não tocou. Não exige
+   * unidade. `ia_responsaveis_tocados` acumula as rodadas: é a lista de quem pode atender e abrir.
+   * Nunca devolve quem foi chamado (R-enum); só quantos.
+   */
+  async responsavel(id: number, b: { motivo?: unknown; resumo?: unknown } | null | undefined): Promise<RespostaResponsavel> {
+    const c = await this.naIa(id);
+    const motivo = b?.motivo;
+    if (typeof motivo !== 'string' || !MOTIVOS_CHAMADA_RESPONSAVEL.has(motivo)) return { ok: false, motivo: 'motivo_invalido' };
+    await this.contar(c.id, 'responsavel');
+    const m = motivo as MotivoChamadaResponsavel;
+    const emergencia = m === 'emergencia';
+    // Pedido negado por bloqueio não vira toque; emergência passa (é a vida de alguém, não a visita).
+    if (!emergencia && (await this.pedidos.negadoPorBloqueio(c.id))) return { ok: false, motivo: 'nao_permitido' };
+    if (!this.responsaveis) return { ok: false, motivo: 'sem_responsavel' };
+    const flag = m === 'pedido_do_visitante' ? 'condominio' : m;
+    const lista = (await this.responsaveis.daHora(c.id_condominio, flag, new Date(this.agora()))).map((r) => r.idUser);
+    const ja = lerIds(c.ia_responsaveis_tocados) ?? [];
+    const opcoes = { ignorarPreferencia: emergencia };
+    const candidatos = emergencia ? lista : lista.filter((u) => !ja.includes(u));
+    const alcancaveis = candidatos.length ? await this.push.podemTocar(candidatos, opcoes) : [];
+    // Fora da emergência, o próximo da ordem que o toque alcança: quem está sem app não trava a fila.
+    const proximo = candidatos.find((u) => alcancaveis.includes(u));
+    const rodada = emergencia ? lista : proximo !== undefined ? [proximo] : [];
+    if (!alcancaveis.length || !rodada.length) return { ok: false, motivo: 'sem_responsavel' };
+    const w = await this.prisma.interfone_Chamadas.updateMany({
+      where: { id: c.id, estado: 'ia' },
+      data: {
+        ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000),
+        recusas: null,
+        tocou_ids: '[]',
+        ia_responsavel_motivo: m,
+        ia_responsaveis_tocados: JSON.stringify([...new Set([...ja, ...rodada])]),
+      },
+    });
+    if (w.count !== 1) throw foraDaIa();
+    // Sem nomes no log: só o motivo e quantos.
+    this.logger.log(`[ia] chamada ${c.id}: responsável chamado (${m}, ${rodada.length})`);
+    this.nucleo.emSegundoPlano(`toque do responsável na chamada ${c.id}`, async () => {
+      const r = await this.push.tocar(c.id, rodada, dadosToqueResponsavel(c), opcoes);
+      await this.nucleo.gravarTocou(c.id, r.ids);
+      await this.nucleo.avaliarRecusas(c.id);
+      if (r.tocou === 0) this.logger.warn(`Interfone: o toque do responsável na chamada ${c.id} não saiu em nenhum aparelho.`);
+    });
+    return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c) };
   }
 
   // ─────────────────────────────────────────── tirar_foto

@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, NotFoundException, Optional } from '@n
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { juntarSugestao, sugestoesDaFala } from './fala-escutada';
 import { iaAtende } from './ia-portao';
-import { InterfoneService } from './interfone.service';
+import { InterfoneService, ehResponsavelDaChamada } from './interfone.service';
 import { InterfoneFotoService } from './interfone-foto.service';
 import { INTERFONE_VERSAO_ESCUTA } from './interfone-push.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
@@ -76,6 +76,9 @@ interface ChamadaEscuta {
   /** unidade_facial ("Ver portão"): o morador que ligou do app. */
   id_user_origem?: number | null;
   condominio?: { central_contratada?: number | null; ia_portao_ativa?: number | null } | null;
+  ia_responsavel_motivo?: string | null;
+  ia_responsaveis_tocados?: string | null;
+  id_apartamento?: number | null;
 }
 
 /**
@@ -150,6 +153,8 @@ export class InterfoneEscutaService {
   async inicio(id: number): Promise<{ ok: true } | { ok: false; motivo: 'fora_do_escopo' }> {
     const c = await this.chamada(id);
     if (!escutaPermitida(c)) return { ok: false, motivo: 'fora_do_escopo' };
+    // Defesa a mais: o responsável de plantão (sem vínculo com a unidade) nunca tem escuta, só atende e abre.
+    if (doMorador(c) && (await this.responsavelSemVinculo(c))) return { ok: false, motivo: 'fora_do_escopo' };
     // R-versao (auditoria 30/11): o app antigo do morador fica sem escuta (nem caça do rosto, nem sugestão).
     if (doMorador(c) && this.versoes && (await this.versoes.daChamada(id, Number(c.atendida_por_id))) < INTERFONE_VERSAO_ESCUTA) {
       return { ok: false, motivo: 'fora_do_escopo' };
@@ -255,6 +260,18 @@ export class InterfoneEscutaService {
   private venceu(m: EscutaMoradorGuardada): boolean {
     const agora = this.agora();
     return (m.expira !== null && agora >= m.expira) || agora - m.desde >= MORADOR_TETO_MS;
+  }
+
+  /** Quem atendeu foi tocado como responsável e não mora na unidade da chamada? Banco com erro: sim. */
+  private async responsavelSemVinculo(c: ChamadaEscuta): Promise<boolean> {
+    const uid = Number(c.atendida_por_id);
+    if (!ehResponsavelDaChamada(c, uid)) return false;
+    if (!c.id_apartamento) return true;
+    try {
+      return !(await this.nucleo.moradoresDaUnidade(c.id_apartamento)).includes(uid);
+    } catch {
+      return true;
+    }
   }
 
   private async chamada(id: number) {

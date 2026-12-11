@@ -39,6 +39,11 @@ export interface DadosToque {
   condominio: string;
 }
 
+/** Emergência toca o responsável mesmo com o interfone desligado (ele aceitou estar na lista). */
+export interface OpcoesToque {
+  ignorarPreferencia?: boolean;
+}
+
 /** O que o push `interfone_pedido` leva (o app mostra sem consultar a API). */
 export interface DadosPedidoPush {
   id_chamada: number;
@@ -111,12 +116,13 @@ export class InterfonePushService {
     idChamada: number,
     idsUsuarios: number[],
     dados: DadosToque,
+    opcoes?: OpcoesToque,
   ): Promise<{ tocou: number; semApp: number; ids: number[] }> {
     let tocou = 0;
     let semApp = 0;
     const tocaram = new Set<number>();
     try {
-      const alvos = await this.aparelhos(idsUsuarios, true);
+      const alvos = await this.aparelhos(idsUsuarios, !opcoes?.ignorarPreferencia);
       const id = String(idChamada);
       const conteudo = { type: 'interfone_chamada', id, ...dados };
       const expiracao = Math.floor(this.agora() / 1000) + VOIP_EXPIRACAO_S;
@@ -185,9 +191,9 @@ export class InterfonePushService {
    * v1+, iPhone v1+ com token VoIP ou, sem ele, pelo alerta), sem mandar nada. Serve para decidir "sem
    * app" sem esperar o APNs.
    */
-  async podemTocar(idsUsuarios: number[]): Promise<number[]> {
+  async podemTocar(idsUsuarios: number[], opcoes?: OpcoesToque): Promise<number[]> {
     try {
-      const alvos = await this.aparelhos(idsUsuarios, true);
+      const alvos = await this.aparelhos(idsUsuarios, !opcoes?.ignorarPreferencia);
       const ok = new Set<number>();
       for (const a of alvos) {
         const plataforma = (a.plataforma ?? '').toLowerCase();
