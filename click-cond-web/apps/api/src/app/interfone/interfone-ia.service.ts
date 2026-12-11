@@ -650,7 +650,7 @@ export class InterfoneIaService {
     // empresa e no motivo; em serviço e visita fica como foi dito ("Americano Pinturas": revisão r1).
     let motivo = textoOpcional(b?.motivo);
     if (tipo === 'entrega') motivo = empresaFalada(motivo);
-    if (await this.temConviteHoje(c.id_apartamento, nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+    if (await this.temConviteHoje(c.id_apartamento, nomeOuvido, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
     // Auditoria 01/12 B13: o motivo (app do morador, console, central) sem o documento inteiro; ele
     // fica só no campo `documento` do pedido.
     motivo = mascararDocumentosNoTexto(motivo);
@@ -659,6 +659,8 @@ export class InterfoneIaService {
         idChamada: c.id,
         idApartamento: c.id_apartamento,
         nome,
+        // Revisão 10/12: bloqueio, vínculo e rosto conferem o nome OUVIDO, nunca a grafia do cadastro.
+        nomeOuvido: nome !== nomeOuvido ? nomeOuvido : null,
         motivo,
         tipo: tipo as TipoPedido,
         origem: 'ia',

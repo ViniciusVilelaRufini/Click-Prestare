@@ -1,16 +1,19 @@
-import { agnomeDoNome, distancia, nomesBatem, palavrasSemAgnome, primeirosNomesBatem, segundoNomeContradiz, sobrenomesBatem } from './nome-falado';
+import { agnomeDoNome, distancia, nomesBatem, palavrasSemAgnome, primeirosNomesBatem, segundoNomeContradiz } from './nome-falado';
 import { casarNomeFalado } from './nome-tolerante';
 
 /**
  * Grafia do cadastro pelo documento (pedido do dono, 10/12): a IA anota o nome como ouviu ("Paula
  * Guinardelli", "Vinícius Vilela Rufino"), mas quem já visitou e deu o CPF tem o nome certo gravado na
- * Pessoa. Quando o documento dito acha UMA Pessoa do condomínio e o nome ouvido é o dela pela mesma
- * régua do vínculo (nomesBatem, sobrenomes com CPF, ou a tolerante de vínculo), o pedido leva a grafia
- * do cadastro — que é a que o morador já conhece e a que vai continuar no facial.
+ * Pessoa. Quando o documento dito acha UMA Pessoa do condomínio e o nome ouvido é o dela (nomesBatem,
+ * sobrenome raro perto com o mesmo primeiro nome, ou a tolerante de vínculo), o pedido MOSTRA a grafia do
+ * cadastro — a que o morador já conhece.
  *
- * Nunca revela nada que o visitante não disse: só troca quando o nome ouvido já é o do cadastro
- * (R-cpf3: o CPF pode ser de outra pessoa). Pessoa bloqueada fica de fora (o bloqueio tem o próprio
- * caminho, silencioso). Mais de uma Pessoa com o documento, nenhuma ou nome que não bate → null.
+ * Revisão 10/12 (fraude/família): só corrige a grafia do que foi dito — nunca mostra um primeiro nome que
+ * ninguém disse. "Pedro Vilela Rufini" ou só "Vilela Rufini" com o CPF do irmão Vinícius ficam como foram
+ * ouvidos (o morador veria "Vinícius" e autorizaria o irmão, até um bloqueado). Primeiro nome cortado é
+ * resolvido na conversa (conferência do nome), não aqui. O pedido guarda o nome ouvido à parte
+ * (nome_ouvido): bloqueio, vínculo e rosto conferem o ouvido. Pessoa bloqueada fica de fora; mais de uma
+ * Pessoa com o documento, nenhuma ou nome que não bate → null.
  */
 export interface PessoaDoDocumento {
   id: number;
@@ -22,7 +25,7 @@ export interface NomeDoCadastro {
   nome: string;
   idPessoa: number;
   /** Qual régua bateu (só para o log; nunca o nome). */
-  regra: 'nome' | 'sobrenomes' | 'cpf-sobrenome-proximo' | `tolerante:${string}`;
+  regra: 'nome' | 'cpf-sobrenome-proximo' | `tolerante:${string}`;
 }
 
 /**
@@ -59,7 +62,6 @@ export function nomePeloCadastro(
   const cadastro = String(p.nome ?? '').trim();
   if (!cadastro || p.bloqueado === 1 || p.bloqueado === true) return null;
   if (nomesBatem(dito, cadastro)) return { nome: cadastro, idPessoa: p.id, regra: 'nome' };
-  if (opcoes.cpfValido && sobrenomesBatem(dito, cadastro)) return { nome: cadastro, idPessoa: p.id, regra: 'sobrenomes' };
   if (opcoes.cpfValido && sobrenomeProximo(dito, cadastro)) return { nome: cadastro, idPessoa: p.id, regra: 'cpf-sobrenome-proximo' };
   const tolerante = casarNomeFalado(dito, cadastro, 'vinculo');
   if (tolerante) return { nome: cadastro, idPessoa: p.id, regra: `tolerante:${tolerante.regras.join('+')}` };

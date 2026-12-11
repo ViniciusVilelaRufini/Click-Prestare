@@ -1755,6 +1755,19 @@ describe('portaria virtual — grafia do cadastro pelo CPF (10/12)', () => {
     const id = await chamada(m);
     await expect(m.ctrl.pedido(TOKEN, id, { nome: 'vinícius vilela rufino', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toMatchObject({ ok: true });
     expect(pedidosDa(m, id)[0].nome_falado).toBe('Vinicius Vilela Rufini');
+    // Revisão 10/12: o ouvido fica guardado para o bloqueio, o vínculo e o rosto.
+    expect(pedidosDa(m, id)[0].nome_ouvido).toBe('Vinícius Vilela Rufino');
+  });
+
+  it('primeiro nome cortado ("isso, vilela ruffini", chamada 220) ou outro primeiro nome com o CPF → fica como foi ouvido', async () => {
+    for (const nome of ['Vilela Ruffini', 'Pedro Vilela Rufini']) {
+      const m = montar();
+      comConviteDoVinicius(m);
+      const id = await chamada(m);
+      await expect(m.ctrl.pedido(TOKEN, id, { nome, tipo: 'servico', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toMatchObject({ ok: true });
+      expect(pedidosDa(m, id)[0].nome_falado).toBe(nome);
+      expect(pedidosDa(m, id)[0].nome_ouvido ?? null).toBeNull();
+    }
   });
 
   it('CPF de outra pessoa, sem CPF ou entrega → o nome fica como foi ouvido (nada é revelado)', async () => {

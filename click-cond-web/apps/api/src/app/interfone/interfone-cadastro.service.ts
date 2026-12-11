@@ -25,6 +25,15 @@ import { mascararDocumento } from '../common/auditoria-redacao.util';
 /** N4 (análise de 10/12): onde há custo de identidade (CPF, foto e rosto), o agnome de um lado só também separa. */
 const AGNOME_ESTRITO = { agnome: 'estrito' } as const;
 
+/**
+ * O nome que o visitante DISSE (revisão 10/12): nome_ouvido quando o pedido mostra a grafia do cadastro
+ * achado pelo CPF, senão nome_falado. Bloqueio, vínculo da Pessoa, rosto e convite conferem este —
+ * nunca o nome trocado (quem diz o CPF de outra pessoa não herda a identidade nem escapa do bloqueio).
+ */
+export function nomeDito(p: { nome_falado: string | null; nome_ouvido?: string | null }): string {
+  return (p.nome_ouvido ?? '').trim() || (p.nome_falado ?? '').trim();
+}
+
 /** Marca da visita cadastrada pela portaria virtual (Visitas.categorias; o app mostra como etiqueta). */
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
 /** Teto da foto do facial copiada para o cadastro (o snapshot tem poucas centenas de KB). */
@@ -830,7 +839,9 @@ export class InterfoneCadastroService {
     }
     const agora = this.agora();
     // Pedidos gravados antes do nome próprio no pedido (bancada 29/11 tarde) vêm em minúsculas.
-    const nome = nomeProprio(p.nome_falado);
+    // Revisão 10/12: a identidade (vínculo, rosto, bloqueio) usa o nome OUVIDO — nome_falado pode ser
+    // a grafia do cadastro achado pelo CPF, que é só o que o morador vê.
+    const nome = nomeProprio(nomeDito(p));
     // Rosto ao facial (bancada 29/11): o consentimento E uma foto aprovada pela conferência do rosto
     // (tirar_foto); o snapshot do começo da chamada nunca vale. Auditoria M2 (01/12): só a foto DO
     // PEDIDO — a que o morador recebeu no push e aprovou; uma foto da chamada tirada depois (outra
@@ -1111,11 +1122,12 @@ export class InterfoneCadastroService {
     id_condominio: number;
     id_apartamento: number;
     nome_falado: string;
+    nome_ouvido?: string | null;
     documento: string | null;
     respondido_por_id: number | null;
     respondido_por_nome: string | null;
   }): Promise<boolean> {
-    const nome = nomeProprio(p.nome_falado);
+    const nome = nomeProprio(nomeDito(p));
     if (!(await this.semelhancaComBloqueado(p.id_condominio, nome, p.documento))) return false;
     this.logger.warn(`Interfone: pedido ${p.id} autorizado sem cadastro — visitante bloqueado no condomínio.`);
     const apto = await this.prisma.apartamentos.findUnique({ where: { id: p.id_apartamento }, select: { apto: true, bloco: true } });
@@ -1428,7 +1440,7 @@ export class InterfoneCadastroService {
     try {
       const p = await this.prisma.interfone_Pedidos.findUnique({ where: { id: idPedido } });
       if (!p || p.origem !== 'ia' || p.tipo === 'entrega') return false;
-      const { pessoa } = await this.pessoaDoPedido(p, nomeProprio(p.nome_falado));
+      const { pessoa } = await this.pessoaDoPedido(p, nomeProprio(nomeDito(p)));
       if (!pessoa) return false;
       const desde = new Date(Math.floor(new Date(p.created_at).getTime() / 1000) * 1000);
       const v = await this.prisma.visitas.findFirst({
@@ -1466,7 +1478,7 @@ export class InterfoneCadastroService {
     try {
       const p = await this.prisma.interfone_Pedidos.findUnique({ where: { id: idPedido } });
       if (!p || p.origem !== 'ia') return null;
-      return await this.semelhancaComBloqueado(p.id_condominio, p.nome_falado.trim(), p.documento);
+      return await this.semelhancaComBloqueado(p.id_condominio, nomeDito(p), p.documento);
     } catch (e: any) {
       this.logger.warn(`Interfone: bloqueio do pedido ${idPedido} não conferido — portão não abre, pedido segue pendente: ${e?.message ?? e}`);
       throw new ServiceUnavailableException('bloqueio_indisponivel');
@@ -1489,7 +1501,7 @@ export class InterfoneCadastroService {
         acao: 'INTERFONE_PEDIDO_BLOQUEADO',
         modulo: 'visitantes',
         entidade_id: p.id,
-        descricao: `Pedido da portaria virtual negado sem abrir o portão: "${p.nome_falado.trim()}" ${b.semelhanca === 'exato' ? 'está' : 'pode estar'} bloqueado no condomínio (${b.semelhanca === 'exato' ? 'mesmo' : 'parecido pelo'} ${b.por}; ${apto ? rotuloAptoBloco(apto.apto, apto.bloco) : 'unidade'}).`,
+        descricao: `Pedido da portaria virtual negado sem abrir o portão: "${nomeDito(p)}" ${b.semelhanca === 'exato' ? 'está' : 'pode estar'} bloqueado no condomínio (${b.semelhanca === 'exato' ? 'mesmo' : 'parecido pelo'} ${b.por}; ${apto ? rotuloAptoBloco(apto.apto, apto.bloco) : 'unidade'}).`,
         detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, motivo: 'pessoa_bloqueada', semelhanca: b.semelhanca, por: b.por },
       });
     } catch (e: any) {

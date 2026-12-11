@@ -10,9 +10,12 @@ describe('nomePeloCadastro (grafia do cadastro pelo documento, 10/12)', () => {
     expect(nomePeloCadastro('Érica Vilela', um('Erika Vilela'), CPF)?.nome).toBe('Erika Vilela');
   });
 
-  it('primeiro nome mal ouvido com o CPF e os sobrenomes certos (bancada 29/11, "nisio")', () => {
-    expect(nomePeloCadastro('Nisio Villela Ruffini', um('Vinícius Vilela Rufini'), CPF)).toMatchObject({ nome: 'Vinícius Vilela Rufini', regra: 'sobrenomes' });
-    expect(nomePeloCadastro('Nisio Villela Ruffini', um('Vinícius Vilela Rufini'), { cpfValido: false })?.regra).not.toBe('sobrenomes');
+  it('primeiro nome diferente nunca vira o do cadastro, mesmo com os sobrenomes certos e o CPF (revisão 10/12)', () => {
+    // "nisio" (bancada 29/11) é resolvido pela conferência do nome na conversa; aqui, o irmão com o CPF do
+    // Vinícius veria o card dizer "Vinícius" — não troca.
+    expect(nomePeloCadastro('Nisio Villela Ruffini', um('Vinícius Vilela Rufini'), CPF)).toBeNull();
+    expect(nomePeloCadastro('Pedro Vilela Rufini', um('Vinícius Vilela Rufini'), CPF)).toBeNull();
+    expect(nomePeloCadastro('Maria Vilela Rufini', um('Vinícius Vilela Rufini'), CPF)).toBeNull();
   });
 
   it('nunca revela o nome de quem não foi dito: outra pessoa com o mesmo CPF (dito errado ou alheio) → null', () => {
@@ -40,6 +43,19 @@ describe('nomePeloCadastro: sobrenome raro ouvido torto, só com CPF válido', (
     expect(nomePeloCadastro('Paula Souza', um('Paula Ghirardelli'), CPF)).toBeNull();
     expect(nomePeloCadastro('Ana Lima', um('Ana Lins'), CPF)).toBeNull();
     expect(nomePeloCadastro('Carla Ghirardelli', um('Paula Ghirardelli'), CPF)).toBeNull();
+  });
+});
+
+describe('nomePeloCadastro: primeiro nome cortado (bancada 10/12 noite, chamada 220) — não troca', () => {
+  it('sem o primeiro nome, o card fica como foi ouvido (a conversa pergunta de novo)', () => {
+    expect(nomePeloCadastro('Vilela Ruffini', um('Vinícius Vilela Rufini'), CPF)).toBeNull();
+    expect(nomePeloCadastro('Vilela Ruffini', um('Vinícius Vilela'), CPF)).toBeNull();
+    expect(nomePeloCadastro('Rufini', um('Vinícius Vilela Rufini'), CPF)).toBeNull();
+  });
+  it('nome composto: parente dizendo o PRÓPRIO nome não vira a dona do CPF', () => {
+    expect(nomePeloCadastro('Maria Souza', um('Ana Maria Souza'), CPF)).toBeNull();
+    expect(nomePeloCadastro('Carlos Pereira', um('José Carlos Pereira'), CPF)).toBeNull();
+    expect(nomePeloCadastro('Dhiovana Vilela Rufini', um('Ana Dhiovana Vilela Rufini'), CPF)).toBeNull();
   });
 });
 

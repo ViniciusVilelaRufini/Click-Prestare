@@ -145,6 +145,11 @@ export interface EntradaPedido {
    * Não perguntado (central, entrega, outro) → null.
    */
   consentimentoRosto?: boolean | null;
+  /**
+   * Portaria virtual (10/12): o nome como foi ouvido, quando `nome` é a grafia do cadastro achado pelo
+   * CPF. Só o servidor usa (bloqueio, vínculo, rosto); o app, o console e a central veem `nome`.
+   */
+  nomeOuvido?: string | null;
 }
 
 const INCLUDE_PEDIDO = {
@@ -202,6 +207,7 @@ function normalizarEntrada(e: EntradaPedido) {
     idChamada: e.idChamada,
     idApartamento: e.idApartamento,
     nome,
+    nomeOuvido: nomeOuvidoDiferente(e.nomeOuvido, nome),
     motivo,
     tipo: tipo as TipoPedido,
     origem: e.origem,
@@ -213,6 +219,12 @@ function normalizarEntrada(e: EntradaPedido) {
     consentimentoRosto:
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && typeof e.consentimentoRosto === 'boolean' ? e.consentimentoRosto : null,
   };
+}
+
+/** O nome ouvido só quando difere do nome do pedido (senão null: as conferências usam nome_falado). */
+function nomeOuvidoDiferente(v: unknown, nome: string): string | null {
+  const o = textoCurto(v, NOME_MAX);
+  return o && o !== nome ? o : null;
 }
 
 /** Texto opcional numa linha, com os espaços normalizados e cortado no tamanho da coluna; null se vazio ou não for texto. */
@@ -353,6 +365,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         id_condominio: c.id_condominio,
         id_apartamento: apto.id,
         nome_falado: e.nome,
+        nome_ouvido: e.nomeOuvido,
         motivo: e.motivo,
         tipo: e.tipo,
         origem: e.origem,

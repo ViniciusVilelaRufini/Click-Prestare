@@ -2533,6 +2533,9 @@ model Interfone_Pedidos {
   id_condominio       Int
   id_apartamento      Int
   nome_falado         String             @db.VarChar(120)
+  /// Portaria virtual (10/12): o nome como a IA ouviu, só quando o pedido mostra a grafia do cadastro
+  /// achado pelo CPF (nome_falado). Bloqueio, vínculo da Pessoa, rosto e convite conferem ESTE nome.
+  nome_ouvido         String?            @db.VarChar(120)
   motivo              String?            @db.VarChar(255)
   /// 'visita' | 'entrega' | 'servico' | 'outro'
   tipo                String             @db.VarChar(10)

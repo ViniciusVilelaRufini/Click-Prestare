@@ -137,7 +137,7 @@ type M = ReturnType<typeof montar>;
 /** Chamada na portaria virtual (A·106) com a foto do facial e o pedido da IA (cadastrar = 1). */
 async function pedidoDaIa(
   m: M,
-  o: { documento?: string | null; tipo?: string; nome?: string; cadastrar?: boolean; foto?: string | null; consentimentoRosto?: boolean | null } = {},
+  o: { documento?: string | null; tipo?: string; nome?: string; nomeOuvido?: string | null; cadastrar?: boolean; foto?: string | null; consentimentoRosto?: boolean | null } = {},
 ) {
   const c = await m.prisma.interfone_Chamadas.create({
     data: {
@@ -157,6 +157,7 @@ async function pedidoDaIa(
     idChamada: c.id,
     idApartamento: 100,
     nome: o.nome ?? 'Carlos Eduardo Souza',
+    nomeOuvido: o.nomeOuvido ?? null,
     motivo: 'Visita',
     tipo: (o.tipo ?? 'visita') as any,
     origem: 'ia',
@@ -869,6 +870,33 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     // Nem chamando o cadastro direto.
     await expect(m.cadastro.cadastrarDoPedido(idPedido)).resolves.toBeNull();
     expect(m.tabelas['visitas']).toHaveLength(0);
+  });
+
+  it('grafia do cadastro pelo CPF (10/12): o bloqueio confere o nome OUVIDO, não o mostrado ao morador', async () => {
+    // Revisão 10/12: irmão bloqueado diz o próprio nome com o CPF do irmão cadastrado; o card mostra o
+    // nome do cadastro, mas o bloqueio pelo nome tem de ver "Pedro Vilela Rufini".
+    const m = montar({
+      pessoas: [
+        { id: 50, id_condominio: 1, nome: 'Pedro Vilela Rufini', doc_identificacao: null, bloqueado: 1 },
+        { id: 51, id_condominio: 1, nome: 'Vinícius Vilela Rufini', doc_identificacao: '52998224725', bloqueado: 0 },
+      ],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Vinícius Vilela Rufini', nomeOuvido: 'Pedro Vilela Rufini', documento: '52998224725' });
+    expect(m.tabelas['interfone_Pedidos'] ?? m.tabelas['Interfone_Pedidos']).toEqual(
+      expect.arrayContaining([expect.objectContaining({ nome_falado: 'Vinícius Vilela Rufini', nome_ouvido: 'Pedro Vilela Rufini' })]),
+    );
+    await expect(m.pedidos.responder(idPedido, 7, 'autorizar')).resolves.toMatchObject({ estado: 'negado', bloqueio: 'pessoa_bloqueada' });
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(0);
+  });
+
+  it('grafia do cadastro pelo CPF (10/12): o rosto de quem só disse os sobrenomes não vai para a Pessoa do CPF', async () => {
+    const m = montar({ pessoas: [{ id: 51, id_condominio: 1, nome: 'Vinícius Vilela Rufini', doc_identificacao: '52998224725', foto_pessoa: null, bloqueado: 0 }] });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Vinícius Vilela Rufini', nomeOuvido: 'Vilela Ruffini', documento: '52998224725', consentimentoRosto: true });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas'].find((p: any) => p.id === 51)).toMatchObject({ foto_pessoa: null });
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalledWith(51);
   });
 
   it('bloqueado pelo nome (sem documento): recusado', async () => {
