@@ -297,12 +297,11 @@ export class FinanceiroController {
     // síndico saiu da lista junto com o resto da escrita: com o financeiro
     // somente leitura, apagar cobrança em massa virou operação de suporte.
     // M1 (11/12): o papel 'Admin' não é emitido por nenhum login; aceitar o texto dava a limpeza a qualquer token
-    // futuro que o carregasse. Fica fechada para todos até existir um papel real de suporte.
-    if (payload) {
-      throw new ForbiddenException('Apenas o administrador pode executar a limpeza de dados.');
-    }
-    const operatorName = payload?.user?.name ?? payload?.user?.nome ?? payload?.nome ?? 'Administrador';
-    return this.service.adminLimparCobrancasZeradas(Number(body.id_condominio), operatorName, payload);
+    // futuro que o carregasse. Fica fechada para todos até existir um papel real de suporte
+    // (o service `adminLimparCobrancasZeradas` continua lá para esse dia).
+    void body;
+    void payload;
+    throw new ForbiddenException('Apenas o administrador pode executar a limpeza de dados.');
   }
 
   @SkipAudit()

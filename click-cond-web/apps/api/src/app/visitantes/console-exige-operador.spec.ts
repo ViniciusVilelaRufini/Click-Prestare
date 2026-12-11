@@ -59,10 +59,10 @@ describe('Console de visitantes/prestadores — exige operador', () => {
       expect(service.detalhes).not.toHaveBeenCalled();
     });
 
-    it('NEGA morador reescrever o cadastro de uma pessoa (inclusive a tag RFID)', () => {
+    it('NEGA morador reescrever o cadastro de uma pessoa (inclusive a tag RFID)', async () => {
       const { ctrl, service } = build();
-      expect(() => ctrl.atualizarPessoa(1, 5, { nome: 'Outro', tag_rfid: 'ABC123' }, morador))
-        .toThrow(ForbiddenException);
+      await expect(ctrl.atualizarPessoa(1, 5, { nome: 'Outro', tag_rfid: 'ABC123' }, morador))
+        .rejects.toBeInstanceOf(ForbiddenException);
       expect(service.atualizarPessoa).not.toHaveBeenCalled();
     });
 

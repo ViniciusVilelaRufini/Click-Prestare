@@ -9,7 +9,7 @@ import { Throttle } from '@nestjs/throttler';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
-import { assertOperador } from '../auth/tenant.util';
+import { assertOperador, assertSindicoEstrito, isSindicoEstrito } from '../auth/tenant.util';
 import { Optional, ForbiddenException } from '@nestjs/common';
 import { TenantAccessService, ehFuncionarioDoApp } from '../auth/tenant-access.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -42,7 +42,21 @@ function docMascarado(doc: unknown) {
  */
 @Controller('condominios/:idCondominio/visitantes')
 export class VisitantesController {
-  constructor(private readonly service: VisitantesService) {}
+  constructor(
+    private readonly service: VisitantesService,
+    // F1-3 (11/12): só para saber se a pessoa está bloqueada antes de deixar desbloquear (@Optional: specs antigos).
+    @Optional() private readonly prisma?: PrismaService,
+  ) {}
+
+  /** F1-3: a pessoa (ou, sem a migração, o cadastro legado) está bloqueada hoje? Sem banco → trata como bloqueada. */
+  private async pessoaBloqueada(idCondominio: number, idRef: number): Promise<boolean> {
+    if (!this.prisma) return true;
+    const db: any = this.prisma;
+    const linha = pessoasMigrationEnabled(db)
+      ? await db.pessoas.findUnique({ where: { id: Number(idRef) }, select: { bloqueado: true, id_condominio: true } })
+      : await db.visitantes.findUnique({ where: { id: Number(idRef) }, select: { bloqueado: true, id_condominio: true } });
+    return !!linha && Number(linha.id_condominio) === Number(idCondominio) && Number(linha.bloqueado ?? 0) === 1;
+  }
 
   /** Achata a relação `apartamento` em `apto` / `apto_bloco` (compatível com o frontend antigo). */
   private flatten<T extends { apartamento?: { bloco: string | null; apto: string | null } | null }>(v: T) {
@@ -157,7 +171,7 @@ export class VisitantesController {
    */
   @SkipAudit()
   @Put('pessoa/:idRef')
-  atualizarPessoa(
+  async atualizarPessoa(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('idRef', ParseIntPipe) idRef: number,
     @Body() body: {
@@ -177,6 +191,14 @@ export class VisitantesController {
     // TODAS as visitas dela. Sem checagem de papel, um morador reescrevia o
     // cadastro de qualquer visitante do prédio — incluindo a tag de acesso.
     assertOperador(payload, 'editar o cadastro de uma pessoa');
+    // F1-3 (11/12): desbloquear quem está bloqueado devolve o acesso (e o service regrava tag_rfid/PIN): é do
+    // síndico, como reativar tag. Bloquear continua com a portaria; reenviar `bloqueado: 0` de quem já está
+    // desbloqueado (o formulário manda o objeto inteiro) não muda nada e segue liberado.
+    const pedeDesbloqueio =
+      body != null && (body as any).bloqueado !== undefined && (body as any).bloqueado !== null && Number((body as any).bloqueado) === 0;
+    if (pedeDesbloqueio && !isSindicoEstrito(payload) && (await this.pessoaBloqueada(idCondominio, idRef))) {
+      assertSindicoEstrito(payload, 'desbloquear pessoa bloqueada');
+    }
     return this.service.atualizarPessoa(idCondominio, idRef, body, payload);
   }
 
