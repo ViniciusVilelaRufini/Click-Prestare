@@ -613,8 +613,12 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
       if (entrada && (await this.passouDoTetoHora(p.id, agora))) {
         mortos = false;
         await this.registrarToque(a.id, p.id, passo, 'alarme', 'teto', agora);
-        // Nunca silêncio: acima do teto, o aviso comum de hoje.
-        await this.avisarLegado(a.id, passo, [p], this.entradaDaLinha(a), nomeCond, agora);
+        // Nunca silêncio: acima do teto, o aviso comum de hoje — em segundo plano (W2: o SMTP não segura
+        // o lock do laço). No "todos" só o push (o e-mail é o do "todos"); o teste só registra o teto.
+        if (a.motivo !== 'teste') {
+          const semEmail = passo === PASSO_TODOS;
+          this.emSegundoPlano(`teto do alarme #${a.id}`, () => this.avisarLegado(a.id, passo, [p], this.entradaDaLinha(a), nomeCond, agora, { semEmail }));
+        }
         continue;
       }
       const idToque = await this.registrarToque(a.id, p.id, passo, entrada ? 'alarme' : 'retoque', 'enviando', agora);
@@ -1110,7 +1114,15 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
    * O caminho de hoje (alerta-plantao.service.ts antes do alarme): push comum `plantao_alerta` +
    * e-mail, na hora, a quem tem app antigo. Registra em Toques (`push` / `email`).
    */
-  private async avisarLegado(idAlarme: number, passo: number, pessoas: Pessoa[], e: EntradaAlarme, nomeCond: string, agora: Date): Promise<number> {
+  private async avisarLegado(
+    idAlarme: number,
+    passo: number,
+    pessoas: Pessoa[],
+    e: EntradaAlarme,
+    nomeCond: string,
+    agora: Date,
+    o: { semEmail?: boolean } = {},
+  ): Promise<number> {
     const titulo = this.tituloComCondominio(e.titulo, nomeCond);
     const quando = FMT_QUANDO.format(e.quando ?? agora).replace(', ', ' ');
     const dados = { type: 'plantao_alerta', id_condominio: String(e.idCondominio) };
@@ -1136,7 +1148,7 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
             }),
         );
       }
-      const destino = (p.email ?? '').trim();
+      const destino = o.semEmail ? '' : (p.email ?? '').trim();
       if (destino && !emails.has(destino.toLowerCase())) {
         emails.add(destino.toLowerCase());
         envios.push(

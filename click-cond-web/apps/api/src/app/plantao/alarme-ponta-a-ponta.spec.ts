@@ -415,6 +415,39 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     });
   });
 
+  describe('W2: aviso comum de quem passou do teto por pessoa', () => {
+    const vinteToques = (id_user: number) =>
+      Array.from({ length: 20 }, (_, i) => ({ id: 1000 + i, id_alarme: 999, id_user, passo: 0, canal: 'alarme', resultado: 'ok', criado_em: em(-600 + i) }));
+
+    it('SMTP pendurado não trava o laço: a rodada termina, o Toque fica "teto" e o aviso comum sai em segundo plano', async () => {
+      const b = bancada({ sindicos: [50, 51], devices: [ANDROID(50), ANDROID(51)], extra: { plantao_Alarmes_Toques: vinteToques(51) } });
+      b.mail.sendAlertaPlantao.mockImplementation(() => new Promise<void>(() => undefined));
+      await b.r.alerta.avisar(panico);
+      jest.setSystemTime(em(60));
+      const fim = await Promise.race([b.r.alarmes.rodada().then(() => 'terminou'), new Promise((r) => setTimeout(() => r('travou'), 500))]);
+      expect(fim).toBe('terminou');
+      expect(b.linha().passo).toBe(1);
+      expect(b.tabelas['plantao_Alarmes_Toques'].some((t) => t.id_user === 51 && t.resultado === 'teto')).toBe(true);
+      expect(b.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-51']);
+    });
+
+    it('no "todos" quem passou do teto recebe só o push comum (o e-mail é o do "todos"); o teste só registra o teto', async () => {
+      const b = bancada({ sindicos: [51], devices: [ANDROID(51)], extra: { plantao_Alarmes_Toques: vinteToques(51) } });
+      await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:x', titulo: 'Emergência', corpo: 'SAMU' });
+      await b.r.alarmes.ociosos();
+      expect(b.linha().passo).toBe(PASSO_TODOS);
+      expect(b.notifications.sendPushNotification).toHaveBeenCalledTimes(1);
+      expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(1); // só o do "todos"
+      b.notifications.sendPushNotification.mockClear();
+      b.mail.sendAlertaPlantao.mockClear();
+      expect(await status(b.r.app.teste(b.user(51)))).toBe(200);
+      await b.r.alarmes.ociosos();
+      expect(b.notifications.sendPushNotification).not.toHaveBeenCalled();
+      expect(b.mail.sendAlertaPlantao).not.toHaveBeenCalled();
+      expect(b.tabelas['plantao_Alarmes_Toques'].filter((t) => t.id_alarme === 2 && t.resultado === 'teto')).toHaveLength(1);
+    });
+  });
+
   it('duas réplicas: o mesmo pânico chegando nas duas ao mesmo tempo vira 1 alarme; os ticks das duas não duplicam toque nem e-mail', async () => {
     const b = bancada({ sindicos: [50, 51, 52], devices: [ANDROID(50), IOS(51), ANDROID(52)], replicas: 2 });
     const [x, y] = await Promise.all([b.replicas[0].alerta.avisar(panico), b.replicas[1].alerta.avisar(panico)]);
