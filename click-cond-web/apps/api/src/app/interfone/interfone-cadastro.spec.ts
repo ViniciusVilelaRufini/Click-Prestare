@@ -1923,6 +1923,17 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
       await expect(m.cadastro.pessoaPeloCpf(1, CPF, '')).resolves.toMatchObject({ bloqueado: true });
     });
 
+    // Regressões 11/12 (ponto 13): a visita que o app/console mostra como "válida" é a que o portão
+    // aceita — sem término é vencida; a de um dia já usada (sem saída registrada) segue valendo.
+    it('visitaVigente pela regra do portão: sem término não vale; a de hoje já usada (sem saída) vale', async () => {
+      const semTermino = { id: 300, id_pessoa: 50, id_condominio: 1, id_apartamento: 100, liberado: 1, bloqueado: 0, data_hora_inicio: new Date(AGORA - 3600_000), data_hora_termino: null, data_entrada: null, data_saida: null };
+      const m = montar({ pessoas: [P], visitas: [semTermino] });
+      await expect(m.cadastro.pessoaPeloCpf(1, CPF, 'mariana lima', 100)).resolves.toMatchObject({ visitaVigente: null });
+      const usada = { ...semTermino, id: 301, data_hora_termino: new Date(AGORA + 2 * 3600_000), data_entrada: new Date(AGORA - 1800_000) };
+      const m2 = montar({ pessoas: [P], visitas: [usada] });
+      await expect(m2.cadastro.pessoaPeloCpf(1, CPF, 'mariana lima', 100)).resolves.toMatchObject({ visitaVigente: { ate: usada.data_hora_termino } });
+    });
+
     it('CPF inválido, de outro condomínio, sem Pessoa ou em duas Pessoas: null', async () => {
       const m = montar({ pessoas: [P, { ...P, id: 51, id_condominio: 2 }] });
       await expect(m.cadastro.pessoaPeloCpf(1, '52998224726', '')).resolves.toBeNull();
