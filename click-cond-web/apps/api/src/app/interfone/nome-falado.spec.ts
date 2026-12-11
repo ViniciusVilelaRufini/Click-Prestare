@@ -1,4 +1,13 @@
-import { chaveDoNome, nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem, sobrenomesBatem } from './nome-falado';
+import {
+  chaveDoNome,
+  nomeParecidoComBloqueado,
+  nomeProprio,
+  nomesBatem,
+  nomesBatemComDocumento,
+  primeirosNomesBatem,
+  primeirosNomesBatemComDocumento,
+  sobrenomesBatem,
+} from './nome-falado';
 
 /**
  * Nome dito à portaria virtual × nome do cadastro. A IA transcreve o que ouviu ("ruffini" com dois
@@ -114,6 +123,55 @@ describe('nome falado', () => {
     ]) {
       expect({ dito, bloqueado, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, bloqueado, r: false });
     }
+  });
+
+  it('N7 (10/12): o bloqueio ganha a chave de variante (jh→j, h mudo, k→c, w→u) — só amplia', () => {
+    for (const [dito, bloqueado] of [
+      ['Jhonatan Silva', 'Jonathan Silva'],
+      ['Jonathan Silva', 'Jhonatan Silva'],
+      ['Uelinton Souza', 'Wellington Souza'],
+      ['Elen Martins', 'Hellen Martins'],
+      ['Kaique Ferreira', 'Caique Ferreira'],
+      ['Ana Karolina Costa', 'Ana Carolina Costa'],
+    ]) {
+      expect({ dito, bloqueado, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, bloqueado, r: true });
+    }
+    // Gente diferente continua não batendo.
+    for (const [dito, bloqueado] of [
+      ['José Ferreira', 'José Pereira'],
+      ['Daniela Santos', 'Daniel Santos'],
+      ['Paula Lima', 'Paulo Lima'],
+      ['Helena Souza', 'Elena Costa'],
+    ]) {
+      expect({ dito, bloqueado, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, bloqueado, r: false });
+    }
+  });
+
+  it('N7: nunca estreita — todo par que já era parecido continua parecido', () => {
+    const pares = [
+      ['Carlos Souza', 'Carlos Eduardo Souza'],
+      ['Karlos Eduardo', 'Carlos Eduardo Souza'],
+      ['Vinicius Rufini', 'Vinicius Vilela Ruffini'],
+      ['Helena Mattos', 'Hellena Matos'],
+      ['Wagner Lima', 'Vagner Lima'],
+      ['erica vilela', 'Erika Vilela'],
+      ['Thiago Souza', 'Tiago Souza'],
+    ];
+    for (const [dito, bloqueado] of pares) expect({ dito, r: nomeParecidoComBloqueado(dito, bloqueado) }).toEqual({ dito, r: true });
+  });
+
+  it('N7: com o documento batendo, a grafia variante é a mesma pessoa; o nomesBatem puro não muda', () => {
+    expect(nomesBatem('Kaique Ferreira', 'Caique Ferreira')).toBe(false);
+    expect(nomesBatemComDocumento('Kaique Ferreira', 'Caique Ferreira')).toBe(true);
+    expect(nomesBatemComDocumento('Jhonatan Silva', 'Jonathan Silva')).toBe(true);
+    expect(nomesBatemComDocumento('Uelinton Souza', 'Wellington Souza')).toBe(true);
+    expect(nomesBatemComDocumento('José Ferreira', 'José Pereira')).toBe(false);
+    // O agnome estrito continua valendo.
+    expect(nomesBatemComDocumento('Kaique Ferreira Júnior', 'Caique Ferreira', { agnome: 'estrito' })).toBe(false);
+    expect(primeirosNomesBatem('Kaique', 'Caique')).toBe(false);
+    expect(primeirosNomesBatemComDocumento('Kaique Lima', 'Caique Ferreira')).toBe(true);
+    expect(primeirosNomesBatemComDocumento('Hellen', 'Elen')).toBe(true);
+    expect(primeirosNomesBatemComDocumento('Paula', 'Paulo')).toBe(false);
   });
 
   it('análise de 10/12: o bloqueio NÃO usa a busca tolerante (o começo cortado não barra)', () => {

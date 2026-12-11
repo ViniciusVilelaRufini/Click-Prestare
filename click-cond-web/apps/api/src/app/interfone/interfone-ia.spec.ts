@@ -1747,3 +1747,27 @@ describe('portaria virtual — Review Focus 1 e 2', () => {
     }
   });
 });
+
+describe('portaria virtual — grafia do cadastro pelo CPF (10/12)', () => {
+  it('CPF de quem está cadastrado e nome ouvido que é o dela → o pedido sai com a grafia do cadastro', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'vinícius vilela rufino', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toMatchObject({ ok: true });
+    expect(pedidosDa(m, id)[0].nome_falado).toBe('Vinicius Vilela Rufini');
+  });
+
+  it('CPF de outra pessoa, sem CPF ou entrega → o nome fica como foi ouvido (nada é revelado)', async () => {
+    for (const [nome, extra] of [
+      ['Carlos Souza', { documento: CPF_VINICIUS, documento_tipo: 'cpf', tipo: 'visita' }],
+      ['Vinícius Vilela Rufino', { tipo: 'visita' }],
+      ['Vinícius Vilela Rufino', { documento: CPF_VINICIUS, documento_tipo: 'cpf', tipo: 'entrega', empresa: 'iFood' }],
+    ] as const) {
+      const m = montar();
+      comConviteDoVinicius(m);
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome, ...extra } as any);
+      expect(pedidosDa(m, id)[0].nome_falado).toBe(nome);
+    }
+  });
+});

@@ -93,3 +93,10 @@ test('orientação do estrangeiro: confirmar a grafia soletrando, sem soletraç�
   assert.doesNotMatch(cortado, /Haddad|H, A, D/);
   assert.equal(letrasSoletradas('mcdonald'), 'M, C, D, O, N, A, L, D');
 });
+
+test('revisão N5 (10/12): duas palavras para soletrar — uma de cada vez, como o prompt (uma palavra por pedido)', () => {
+  const nome = 'Ana Kowalczyk Wojciechowsky';
+  const o = orientacaoSoletrar(nome, palavrasSuspeitas(nome));
+  assert.match(o, /as palavras "Kowalczyk" e "Wojciechowsky" do nome, uma de cada vez, letra por letra/);
+  assert.match(orientacaoSoletrar('Vinícius Vilela Rufinni', palavrasSuspeitas('Vinícius Vilela Rufinni')), /soletrar a palavra "Rufinni" do nome, letra por letra/);
+});

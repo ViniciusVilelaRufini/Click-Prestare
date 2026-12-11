@@ -62,13 +62,29 @@ interface NomeLido {
   agnomeFinal: string | null;
 }
 
-function lerNome(nome: string): NomeLido {
+/**
+ * Chave de variante de grafia (N7, análise de 10/12: a soletração lida pelo agente grava a grafia que a
+ * pessoa soletrou, e a mesma pessoa pode sair "Kaique" numa visita e "Caique" noutra): jh→j, h mudo no
+ * começo antes de vogal (Hellen/Elen), k→c, w no começo → u (Wellington/Uelinton) e ngt→nt, ANTES da
+ * grafia de fala. Só entra como alternativa (OU) à regra de sempre, e só no bloqueio e na Pessoa achada
+ * pelo documento: nunca estreita nada, e nunca libera nem liga a Pessoa só pelo nome.
+ */
+function variante(palavra: string): string {
+  return palavra
+    .replace(/jh/g, 'j')
+    .replace(/^h(?=[aeiouy])/, '')
+    .replace(/k/g, 'c')
+    .replace(/^w/, 'u')
+    .replace(/ngt/g, 'nt');
+}
+
+function lerNome(nome: string, transformar: (p: string) => string = (p) => p): NomeLido {
   const cru = textoSimples(String(nome ?? ''))
     .split(' ')
     .filter((p) => p && !PARTICULAS.has(p) && !/\d/.test(p));
   const agnomeFinal = cru.length >= 2 ? (AGNOMES.get(cru[cru.length - 1]) ?? null) : null;
   const agnome = cru.length >= 3 ? agnomeFinal : null;
-  const todas = cru.map(grafiaDeFala);
+  const todas = cru.map((p) => grafiaDeFala(transformar(p)));
   return { todas, semAgnome: agnome ? todas.slice(0, -1) : todas, agnome, agnomeFinal };
 }
 
@@ -241,7 +257,29 @@ function nomeComKC(n: NomeLido): NomeLido {
  * Nome de uma palavra só só bate com nome de uma palavra só. Vazio nunca bate.
  */
 export function nomeParecidoComBloqueado(dito: string, bloqueado: string): boolean {
-  return nomesLidosBatem(nomeComKC(lerNome(dito)), nomeComKC(lerNome(bloqueado)), {});
+  // N7 (10/12): também com a chave de variante (Jonathan × Jhonatan, Wellington × Uelinton, Hellen ×
+  // Elen) — só amplia: o que já era parecido continua (OU).
+  return (
+    nomesLidosBatem(nomeComKC(lerNome(dito)), nomeComKC(lerNome(bloqueado)), {}) ||
+    nomesLidosBatem(lerNome(dito, variante), lerNome(bloqueado, variante), {})
+  );
+}
+
+/**
+ * N7 (10/12): nomesBatem OU a mesma regra com a chave de variante (Kaique × Caique, Jhonatan ×
+ * Jonathan). Só para a Pessoa já achada pelo DOCUMENTO desta chamada (o documento identifica; o nome
+ * só confere), nunca para achar ou liberar alguém pelo nome.
+ */
+export function nomesBatemComDocumento(a: string, b: string, opcoes: OpcoesNomesBatem = {}): boolean {
+  return nomesBatem(a, b, opcoes) || nomesLidosBatem(lerNome(a, variante), lerNome(b, variante), opcoes);
+}
+
+/** N7: primeirosNomesBatem OU a chave de variante — só com o documento batendo (pessoaPeloDocumento). */
+export function primeirosNomesBatemComDocumento(a: string, b: string): boolean {
+  if (primeirosNomesBatem(a, b)) return true;
+  const x = lerNome(a, variante).todas[0];
+  const y = lerNome(b, variante).todas[0];
+  return !!x && !!y && chavePrimeiro(x) === chavePrimeiro(y);
 }
 
 /**

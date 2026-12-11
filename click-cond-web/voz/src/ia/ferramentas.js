@@ -52,6 +52,13 @@ export const LIMITES_PADRAO = Object.freeze({
 
 const texto = (descricao, maxLength = MAX_TEXTO) => ({ type: 'string', maxLength, description: descricao });
 const objeto = (properties = {}, required = []) => ({ type: 'object', properties, required });
+/**
+ * N5 (10/12): o nome do visitante (avisar_morador.nome e esperados_hoje.nome_visitante) com a grafia
+ * soletrada. Sem "com maiúsculas" (o nomeProprio da API já capitaliza) e sem "mantendo H, K, Y, W" (a
+ * IA inventaria grafia rara para quem não soletrou). O nome_morador não muda.
+ */
+export const DESCRICAO_NOME_VISITANTE =
+  "Nome completo como a pessoa disse; se ela soletrou, exatamente como soletrou (com acentos, letras dobradas, hífen e apóstrofo). Sem 'meu nome é', tratamento ou empresa.";
 const tipoDocumento = () => ({
   type: 'string',
   enum: TIPOS_DOCUMENTO,
@@ -74,7 +81,7 @@ export const FERRAMENTAS = Object.freeze([
     name: 'avisar_morador',
     description: 'Avisa o morador da unidade pelo aplicativo que há alguém no portão. Em visita ou serviço, se o morador autorizar, a pessoa fica cadastrada até o fim do dia com estes dados (com o rosto no reconhecimento facial só se ela autorizou). A resposta do morador chega depois numa mensagem [sistema].',
     inputSchema: objeto({
-      nome: texto('Nome completo de quem está no portão.'),
+      nome: texto(DESCRICAO_NOME_VISITANTE),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       documento_tipo: tipoDocumento(),
       empresa: texto('Empresa de quem está no portão (serviço ou entrega); omita se não houver.', MAX_EMPRESA),
@@ -104,7 +111,7 @@ export const FERRAMENTAS = Object.freeze([
     name: 'esperados_hoje',
     description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário (o QR Code e o PIN ainda não abrem). documento_invalido: o CPF anotado não é um CPF; peça para repetir uma vez; se vier seguir_sem_documento, siga sem documento. sem_unidade: identifique a unidade primeiro.',
     inputSchema: objeto({
-      nome_visitante: texto('Nome completo que a pessoa disse.'),
+      nome_visitante: texto(DESCRICAO_NOME_VISITANTE),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       documento_tipo: tipoDocumento(),
       tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'O que a pessoa veio fazer: visita, entrega, servico ou outro (opcional).' },

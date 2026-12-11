@@ -282,3 +282,25 @@ test('--conferir-nome chega ao config do agente (ligado: o nome fora do dicioná
   assert.equal((await rodarConferencia('ligado'))?.motivo, 'confirmar_nome');
   assert.notEqual((await rodarConferencia(undefined))?.motivo, 'confirmar_nome', 'sem a opção: o padrão do agente (desligado)');
 });
+
+test('--soletracao chega ao config do agente (ligado: a palavra soletrada entra no nome; log e sem a opção: não)', async () => {
+  const rodar = async (soletracao) => {
+    const motor = motorTexto(async (ev, ia) => {
+      if (ev.sistema?.includes('A chamada começou')) return ia.falar('Pode soletrar o seu primeiro nome, letra por letra?');
+      if (ev.usuario) {
+        await ia.falar('Obrigada.');
+        await ia.ferramenta('identificar_unidade', { texto: 'bloco A 106' });
+        await ia.ferramenta('avisar_morador', { nome: 'Caique Ferreira', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+        return undefined;
+      }
+      return undefined;
+    });
+    const cenario = await prepararCenario({ nome: 'soletração', cadastro: CADASTRO, reacoes: [{ se: 'soletr', diga: 'K, A, I, Q, U, E.' }] });
+    const r = await executarCenario(cenario, { ...RAPIDO_ANTIGO, soletracao, motorPara: () => motor.motor, sintetizar: pollyTexto });
+    // r.ferramentas guarda o que o MODELO mandou; o pedido é o que chegou à API (depois do agente).
+    return r.pedidos.at(-1)?.nome;
+  };
+  assert.equal(await rodar('ligado'), 'Kaique Ferreira');
+  assert.equal(await rodar('log'), 'Caique Ferreira');
+  assert.equal(await rodar(undefined), 'Caique Ferreira', 'sem a opção: o padrão do agente (desligado)');
+});

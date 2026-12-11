@@ -33,8 +33,14 @@ function regraConfirmaNome(semUnidade) {
   const excecao = semUnidade
     ? ' Se a unidade foi achada pelo nome do morador, confirme só o nome da pessoa, nunca a unidade.'
     : '';
+  // N5: o caminho pelo nome do morador só existe sem unidade (revisão C1: com unidade, o prompt não
+  // fala de nome de morador).
+  const soMorador = semUnidade ? ', nunca para o nome do morador' : '';
   // Revisão I3: o pedido para repetir o nome tem teto, como o documento.
-  return `- Nome: depois de ouvir o nome completo, repita o nome completo para a pessoa confirmar (como faz com o documento). Se ela corrigir, use a correção, e não o que tinha entendido. Se ela disser que não ou corrigir, peça para soletrar o primeiro nome, letra por letra, use a grafia soletrada (ex.: "É, R, I, C, A" → Érica) e confirme de novo, numa pergunta só. Se o nome soar estranho ou incompleto (palavra que não parece nome, sílaba solta), peça para repetir devagar. Os pedidos para repetir ou soletrar o nome são no máximo 2 vezes; depois disso, siga com o nome como entendeu. Para não alongar a conversa, essa confirmação vai junto com a da unidade, na mesma frase, sempre que puder.${excecao}`;
+  // N5 (10/12, sintético real): soletrar só a palavra corrigida ou estranha (no sintético a IA pedia o
+  // "primeiro nome" com o erro no sobrenome), de uma vez, juntando as partes picadas; "X de <palavra>"
+  // só é interpretado (sem pergunta: o Nova Sonic não diz qual letra está em dúvida); grafia exata.
+  return `- Nome: depois de ouvir o nome completo, repita o nome completo para a pessoa confirmar (como faz com o documento). Se ela corrigir, use a correção, e não o que tinha entendido. Se ela disser que não ou corrigir, peça para soletrar só a palavra corrigida ou que soou estranha (o primeiro nome ou um sobrenome), uma palavra por pedido, letra por letra, de uma vez, sem parar entre as letras. Isso vale só para o nome da pessoa no portão${soMorador}. Se as letras chegarem em partes, junte as partes antes de confirmar e nunca confirme uma soletração pela metade. "X de <palavra>" quer dizer a letra X ("B de bola" é B): só entenda, sem perguntar. Agá é H, dáblio é W, ípsilon é Y, cá é K e "dois L" é LL; acento, hífen e apóstrofo fazem parte da grafia. Use exatamente a grafia soletrada, sem trocar por uma grafia mais comum. Depois, confirme a palavra com a marca que a distingue, numa pergunta sozinha que termina em "certo?" (ex.: "Mattos, com dois T, certo?"). Se a resposta de uma ferramenta trouxer uma orientacao sobre o nome, siga a orientacao, inclusive quando ela disser para chamar de novo sem confirmar. Se o nome soar estranho ou incompleto (palavra que não parece nome, sílaba solta), peça para repetir devagar. Os pedidos para repetir ou soletrar o nome são no máximo 2 vezes; depois disso, siga com o nome como entendeu. Para não alongar a conversa, a primeira confirmação do nome (antes de qualquer soletração) vai junto com a da unidade, na mesma frase, sempre que puder.${excecao}`;
 }
 /**
  * Regra única de antes do aviso (revisão 29e I1): confirma só o que ainda não foi confirmado, numa
@@ -110,7 +116,7 @@ function rotuloUnidade(ctx) {
  * só manda seguir a orientacao, para não contradizê-la.
  */
 const REGRA_CONFIRMAR_NOME =
-  '- Se esperados_hoje ou avisar_morador responder confirmar_nome, o nome pode ter sido mal ouvido: faça exatamente o que a orientacao pede e chame a mesma ferramenta de novo com o nome que a pessoa disse. Isso acontece no máximo uma vez por chamada; depois, siga com o nome como entendeu.';
+  '- Se esperados_hoje ou avisar_morador responder confirmar_nome, o nome pode ter sido mal ouvido: faça exatamente o que a orientacao pede e chame a mesma ferramenta de novo com o nome que a pessoa disse. Isso acontece no máximo uma vez por chamada; depois, siga com o nome como entendeu. Fora dessa resposta da ferramenta, quando a pessoa disser que o nome está errado, peça para soletrar a palavra errada (regra do Nome), nunca só para repetir: nomes que soam igual (Érica/Erika) só se resolvem soletrando.';
 
 /**
  * Prompt de sistema da conversa (ContextoIa → texto); `agora` é o relógio do agente (ms).
@@ -148,6 +154,9 @@ export function montarPrompt(ctx, agora = Date.now(), opcoes = {}) {
     // Bancada 29/11 noite (chamada 55): a IA emendava a próxima pergunta na confirmação do nome e a
     // pessoa nunca tinha como corrigir. A confirmação é a única coisa da fala; seguir, só depois do sim.
     '- Pergunta de confirmação: quando confirmar o nome, o documento ou a unidade, a pergunta de confirmação é a única coisa daquela fala: ela termina em "certo?" e você espere a resposta. Nunca emende outra pergunta (motivo, documento, rosto) nem chame ferramenta na mesma fala da confirmação.',
+    // Sintético 10/12: "Bloco A ou Bloco B, certo?" quatro vezes seguidas — a pessoa responde "isso mesmo"
+    // a uma pergunta de escolha terminada em "certo?" e a unidade nunca sai.
+    '- Pergunta de escolha (ex.: quando identificar_unidade devolve blocos possíveis) não é confirmação: pergunte só as opções, sem "certo?" no fim ("Qual bloco: A ou B?"). Se a resposta não disser uma das opções, repita a pergunta de escolha com as opções.',
     '- Depois que a pessoa disser sim ("sim", "isso mesmo", "certo"), continue imediatamente, na mesma resposta, com o próximo passo (a próxima pergunta ou a ferramenta): nunca fique em silêncio esperando a pessoa falar de novo.',
     '- Faça o cadastro por voz (menos quando a pessoa pede para falar com o morador: ver Falar com o morador), uma pergunta por vez: a unidade (identificar_unidade), o nome completo da pessoa (obrigatório; se ela disser uma palavra só de nome, peça o sobrenome; se já disse duas ou mais palavras de nome, não peça sobrenome), o documento (opcional; se ela não quiser dizer, siga sem) e a empresa ou o motivo.',
     regraConfirmaNome(semUnidade),

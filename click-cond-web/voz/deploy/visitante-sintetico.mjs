@@ -19,6 +19,8 @@
 //   --silencio-ia-ms <ms>        silêncio da IA que conta como "terminou" (padrão 1000)
 //   --conferir-nome <modo>       ligado | log | desligado: a conferência do nome do agente
 //                                (config.conferirNome; sem a opção, o padrão do agente: desligado)
+//   --soletracao <modo>          ligado | log | desligado: a leitura da soletração pelo agente (N7)
+//                                (config.soletracao; sem a opção, o padrão do agente: desligado)
 //   --verbose                    imprime o log do agente
 //
 // Caminho do facial (análise 10/12: o começo do nome some no meio-duplex). Cenários com "caminho"
@@ -79,6 +81,13 @@ function lerArgs(argv) {
         i += 1;
         break;
       }
+      case '--soletracao': {
+        const v = valor(i, k).toLowerCase();
+        if (!['ligado', 'log', 'desligado'].includes(v)) throw new Error('--soletracao: ligado | log | desligado');
+        a.soletracao = v;
+        i += 1;
+        break;
+      }
       case '--caminho': {
         const v = valor(i, k).toLowerCase();
         if (!['facial', 'virtual'].includes(v)) throw new Error('--caminho: facial | virtual');
@@ -132,7 +141,7 @@ async function main() {
     return 2;
   }
   if (args.ajuda) {
-    console.log('uso: node deploy/visitante-sintetico.mjs [--cenarios <pasta>] [--saida relatorio.md] [--filtro regex] [--paralelo n] [--caminho facial|virtual] [--eco-ms n] [--reacao-ms a-b] [--conferir-nome ligado|log|desligado] (veja o cabeçalho do arquivo)');
+    console.log('uso: node deploy/visitante-sintetico.mjs [--cenarios <pasta>] [--saida relatorio.md] [--filtro regex] [--paralelo n] [--caminho facial|virtual] [--eco-ms n] [--reacao-ms a-b] [--conferir-nome ligado|log|desligado] [--soletracao ligado|log|desligado] (veja o cabeçalho do arquivo)');
     return 0;
   }
   const modelo = args.modelo || process.env.VOZ_IA_MODELO || 'amazon.nova-2-5-sonic';
@@ -166,6 +175,7 @@ async function main() {
   console.log(`visitante sintético: ${cenarios.length} cenário(s), modelo ${modelo} (${regiao}), voz da IA ${vozIa}`);
   if (Object.keys(args.caminho).length) console.log(`caminho do facial (linha de comando): ${JSON.stringify(args.caminho)}`);
   if (args.conferirNome) console.log(`conferência do nome do agente: ${args.conferirNome}`);
+  if (args.soletracao) console.log(`leitura da soletração do agente: ${args.soletracao}`);
   let resultados;
   try {
     resultados = await executarCenarios(cenarios, {
@@ -178,6 +188,7 @@ async function main() {
       silencioIaMs: args.silencioIaMs,
       caminho: args.caminho,
       conferirNome: args.conferirNome,
+      soletracao: args.soletracao,
       eco: args.verbose ? (l) => console.log(l) : null,
     }, {
       paralelo: args.paralelo,

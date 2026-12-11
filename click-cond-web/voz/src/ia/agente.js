@@ -21,6 +21,7 @@ import { conferirConsentimento } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar } from './nome-suspeito.js';
+import { lerSoletracao, formaDaJanela, trocarPelaSoletracao } from './soletracao.js';
 import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
 // Corte duro, independente do motor. Revisão final I5: 300 s (era 180 s) — documento, consentimento,
@@ -30,7 +31,23 @@ const SILENCIO_MS = 15_000;
 const SILENCIO_ESPERANDO_MS = 45_000; // esperando a resposta ou o atendimento do morador
 // Auditoria 30/11: depois de a IA pedir para soletrar, a pessoa demora (letra por letra, idoso).
 const SILENCIO_SOLETRANDO_MS = 30_000;
-const PEDE_SOLETRAR = /\bsoletr/i;
+// N7 (10/12): o cenário 35 e a IA também pedem "letra por letra" / "letra a letra" sem a palavra soletrar.
+const PEDE_SOLETRAR = /\bsoletr|\bletra (?:por|a) letra\b/i;
+/** O pedido de soletrar é do nome do morador: a soletração nunca vai para o nome do visitante. */
+const FALA_DO_MORADOR = /\bmorador(?:a|es)?\b/i;
+/**
+ * Revisão N7: soletrar outra coisa (empresa, placa, e-mail, rua) também não abre a janela, a não ser que
+ * a mesma fala peça o nome da pessoa ("o seu nome", "sobrenome"): "C, L, A, R, O" da empresa virava
+ * "Claro" no lugar de "Clara".
+ */
+const FALA_DE_OUTRA_COISA = /\b(?:empresa|loja|placa|e-?mail|rua|endere[cç]o|aplicativo|app)\b/i;
+const FALA_DO_NOME_DO_VISITANTE = /\b(?:seu|teu) (?:primeiro )?nome\b|\bsobrenome\b/i;
+const MAX_GRUPOS_SOLETRADOS = 4;
+/** A resposta à confirmação depois da soletração nega ou corrige: a soletração lida é descartada. */
+// Revisão N7: o "\b" depois de "é" não casa em JS ("é" não é \w): "Ah, não é isso" passava como "sim".
+// "Isso, não é?" (pergunta de confirmação) não nega.
+const NEGA_CONFIRMACAO = /^\W*(?:n[aã]o\b|errado|negativo|t[aá] errado|est[aá] errado)|^(?!\W*(?:isso|sim|certo|correto|exato)\b).*\bn[aã]o [eé](?![a-zà-ú])|\b(?:t[aá]|est[aá]) errad[oa]\b/i;
+const MAX_FALAS_SOLETRANDO = 8;
 const CORTE_SILENCIO_MS = 8_000;
 const ECO_MS = 300; // barge-in no começo da fala da IA é eco do próprio áudio no facial
 const PASSO_MS = 250;
@@ -150,6 +167,7 @@ export function criarAgente({
   const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
   const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
   const conferirNome = config.conferirNome ?? 'desligado'; // conferência do nome: ligado | log | desligado
+  const soletracao = config.soletracao ?? 'desligado'; // leitura da soletração (N7): ligado | log | desligado
   const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
   const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
   let sinalizarFim;
@@ -215,6 +233,12 @@ export function criarAgente({
     chamarFerramenta: null, // a função de ferramentas da sessão (para o aviso forçado)
     pediuSoletrar: false, // a última fala da IA pediu para soletrar (silêncio maior)
     nomeConferido: false, // o nome do visitante já passou pela conferência do dicionário (uma vez por chamada)
+    // N7: soletração lida pelo agente. `soletrando`: a janela aberta pelo pedido da IA ({ falas });
+    // `soletrado`: o que foi lido nas janelas ({ grupos: [palavras por janela], aguardandoResposta }); `alvoSoletrar`:
+    // as posições do nome que a conferência mandou soletrar ({ indices }). Nada disso vai ao log.
+    soletrando: null,
+    soletrado: null,
+    alvoSoletrar: null,
   };
   let tag = '[ia]';
 
@@ -329,6 +353,7 @@ export function criarAgente({
         registrarFala('visitante', t);
       }
       s.ultimaFalaVisitanteEm = agora;
+      anotarFalaSoletracao(t);
       verificarEstrangeiro();
       // A cobrança R1 suspensa pela conferência do nome volta a cada resposta do visitante (o prazo
       // recomeça enquanto ele repete ou soletra) até a IA chamar avisar_morador.
@@ -352,11 +377,110 @@ export function criarAgente({
     } else if (papel === 'ASSISTANT') {
       registrarFala('ia', t);
       s.pediuSoletrar = PEDE_SOLETRAR.test(t);
+      anotarFalaIaSoletracao(t, s.pediuSoletrar);
       if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
       // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
       // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
       else if (prometeAvisoAoMorador(t) && s.aviso.ofertaDesde == null) agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
     }
+  }
+
+  // ------------------------------------------------------------ soletração (N7)
+
+  /**
+   * Fala do visitante: dentro da janela (depois do pedido de soletrar), entra na soletração; senão, se
+   * a soletração lida espera a resposta da confirmação, um "não"/correção a descarta.
+   */
+  function anotarFalaSoletracao(t) {
+    if (soletracao === 'desligado') return;
+    if (s.soletrando) {
+      if (s.soletrando.falas.length < MAX_FALAS_SOLETRANDO) s.soletrando.falas.push(t);
+      return;
+    }
+    if (s.soletrado?.aguardandoResposta) {
+      s.soletrado.aguardandoResposta = false;
+      if (NEGA_CONFIRMACAO.test(t)) {
+        // Revisão N7: só a última soletração cai (a do sobrenome não leva junto a do primeiro nome); se
+        // a própria correção vem soletrada ("não, m a t t o s"), ela entra no lugar.
+        s.soletrado.grupos.pop();
+        const r = lerSoletracao(t);
+        if (r) {
+          s.soletrado.grupos.push(r.palavras);
+          s.soletrado.aguardandoResposta = true;
+          log.info(`${tag} soletração corrigida na resposta: ${r.palavras.length} palavra(s), ${r.letras} letra(s)`);
+        } else {
+          log.info(`${tag} soletração descartada: o visitante negou ou corrigiu a confirmação`);
+        }
+        if (!s.soletrado.grupos.length) s.soletrado = null;
+      }
+    }
+  }
+
+  /**
+   * Fala da IA: fecha a janela aberta (se o visitante já falou nela) e abre outra quando a fala pede
+   * para soletrar o nome do visitante (nunca o do morador).
+   */
+  function anotarFalaIaSoletracao(t, pedeSoletrar) {
+    if (soletracao === 'desligado' || s.estrangeiro || emergencia) return;
+    if (s.soletrando?.falas.length) fecharJanelaSoletracao();
+    const outraCoisa = FALA_DO_MORADOR.test(t) || (FALA_DE_OUTRA_COISA.test(t) && !FALA_DO_NOME_DO_VISITANTE.test(t));
+    if (pedeSoletrar && !outraCoisa) s.soletrando = { falas: [] };
+    else if (pedeSoletrar) s.soletrando = null;
+  }
+
+  /**
+   * `aguardando`: a janela fecha numa fala da IA (a confirmação vem nela). Fechada pela ferramenta (a
+   * orientação da conferência manda chamar de novo sem confirmar), ninguém confirma: nada a negar.
+   */
+  function fecharJanelaSoletracao(aguardando = true) {
+    const { falas } = s.soletrando;
+    s.soletrando = null;
+    const r = lerSoletracao(falas);
+    // Modo log: a forma da janela (sem o nome) mede como o reconhecimento escreve agá, cá, "dois F".
+    if (soletracao === 'log') log.info(`${tag} janela de soletração (${falas.length} fala(s)): ${formaDaJanela(falas)}`);
+    if (!r) {
+      log.info(`${tag} soletração não lida (${falas.length} fala(s))`);
+      return;
+    }
+    log.info(`${tag} soletração lida: ${r.palavras.length} palavra(s), ${r.letras} letra(s)`);
+    // Revisão N7: as soletrações se somam (o prompt pede uma palavra por pedido: o primeiro nome e depois
+    // o sobrenome); na troca, a mais nova vem por último e vale sobre a mesma palavra.
+    const grupos = [...(s.soletrado?.grupos ?? []), r.palavras].slice(-MAX_GRUPOS_SOLETRADOS);
+    s.soletrado = { grupos, aguardandoResposta: aguardando };
+  }
+
+  /**
+   * Antes da ferramenta que leva o nome do visitante: troca a palavra soletrada (trocarPelaSoletracao).
+   * Só avisar_morador.nome e esperados_hoje.nome_visitante; nunca nome_morador, entrega, "outro",
+   * estrangeiro nem emergência. 'log' registra o que trocaria (posição, distância, letras — nunca o
+   * nome) e devolve os argumentos como vieram; 'ligado' troca.
+   */
+  function aplicarSoletracao(ferramenta, args) {
+    const campo = NOME_DO_VISITANTE[ferramenta];
+    if (!campo || soletracao === 'desligado' || !s.soletrado || s.estrangeiro || emergencia) return { args, soletradas: [] };
+    const a = args && typeof args === 'object' ? args : {};
+    if (a.tipo === 'entrega' || a.tipo === 'outro' || typeof a[campo] !== 'string' || !a[campo].trim()) return { args, soletradas: [] };
+    // Revisão N7: cada soletração, da mais antiga à mais nova, sobre o nome já trocado pela anterior.
+    const r = { nome: a[campo], trocas: [], recusas: [], soletradas: [] };
+    for (const palavras of s.soletrado.grupos) {
+      const g = trocarPelaSoletracao(r.nome, palavras, { indices: s.alvoSoletrar?.indices });
+      r.nome = g.nome;
+      r.trocas.push(...g.trocas);
+      r.recusas.push(...g.recusas);
+      r.soletradas = [...new Set([...r.soletradas, ...g.soletradas])].sort((x, y) => x - y);
+    }
+    const detalhe = (x) => x.map((t) => `posição ${t.posicao}, distância ${t.distancia}, ${t.letras} letra(s)`).join('; ');
+    const recusas = r.recusas.length ? `; não trocaria: ${r.recusas.map((x) => x.motivo).join(', ')}` : '';
+    if (!r.trocas.length) {
+      if (r.recusas.length) log.info(`${tag} soletração (${ferramenta}): nada a trocar${recusas}`);
+      return { args, soletradas: soletracao === 'ligado' ? r.soletradas : [] };
+    }
+    if (soletracao === 'log') {
+      log.info(`${tag} soletração trocaria (${ferramenta}): ${detalhe(r.trocas)}${recusas}`);
+      return { args, soletradas: [] };
+    }
+    log.info(`${tag} soletração trocou (${ferramenta}): ${detalhe(r.trocas)}${recusas}`);
+    return { args: { ...a, [campo]: r.nome }, soletradas: r.soletradas };
   }
 
   // ------------------------------------------------------------ visitante estrangeiro
@@ -536,14 +660,16 @@ export function criarAgente({
    * pediu o nome de novo 2 vezes. Modo 'log' só registra (implantação: medir antes de ligar).
    * O log não leva a palavra (resumirResultado não mascara nome).
    */
-  function conferirNomeDito(ferramenta, args) {
+  function conferirNomeDito(ferramenta, args, soletradas = []) {
     const campo = NOME_DO_VISITANTE[ferramenta];
     if (!campo || conferirNome === 'desligado' || s.nomeConferido || s.estrangeiro || emergencia) return null;
     const a = args && typeof args === 'object' ? args : {};
     if (a.tipo === 'entrega' || a.tipo === 'outro' || typeof a[campo] !== 'string' || !a[campo].trim()) return null;
     const pedidos = s.transcricao.filter((f) => f.papel === 'ia' && pediuNomeDeNovo(f.texto)).length;
     if (pedidos >= 2) return null;
-    const suspeitas = palavrasSuspeitas(a[campo]);
+    // N7 ('ligado'): a palavra que o visitante já soletrou não volta para soletrar de novo.
+    const trechos = a[campo].trim().split(/\s+/);
+    const suspeitas = palavrasSuspeitas(a[campo]).filter((x) => !soletradas.includes(trechos.indexOf(x.original)));
     if (!suspeitas.length) return null;
     // Sobrenome estrangeiro com grafia provável: o log leva a origem (árabe/italiano/anglo), nunca a palavra.
     const motivos = suspeitas.map((x) => `${x.motivo}${x.sugestao ? `:${x.sugestao.origem}` : ''}/${x.posicao === 0 ? 'primeiro' : 'sobrenome'}`).join(', ');
@@ -563,7 +689,13 @@ export function criarAgente({
       s.aviso.checagem = null;
       s.aviso.rearmarAposNome = true;
     }
-    return { ok: false, motivo: 'confirmar_nome', orientacao: orientacaoSoletrar(a[campo], suspeitas) };
+    const orientacao = orientacaoSoletrar(a[campo], suspeitas);
+    // N7: a soletração que vier troca só as palavras que a conferência mandou soletrar.
+    if (/soletr/i.test(orientacao)) {
+      const indices = [...new Set(suspeitas.map((x) => trechos.indexOf(x.original)).filter((i) => i >= 0))];
+      s.alvoSoletrar = indices.length ? { indices } : null;
+    }
+    return { ok: false, motivo: 'confirmar_nome', orientacao };
   }
 
   function criarFerramentas(idChamada) {
@@ -597,7 +729,13 @@ export function criarAgente({
       // Análise 10/12 (40 chamadas reais): o começo do nome some ("nícius", "Mica", "isso, vilela") e a
       // confirmação falada não pega. Uma vez por chamada, um nome com palavra fora do dicionário IBGE+TSE
       // volta para a IA pedir de novo ("meu nome é…") e soletrar; na segunda vez segue como vier.
-      const conferida = conferirNomeDito(nome, args);
+      // N7: a palavra que o visitante soletrou entra no lugar da que o modelo escreveu (modo 'ligado').
+      // Revisão N7: a orientação da conferência manda chamar de novo "sem confirmar outra vez" — a IA
+      // pode chamar sem falar depois das letras, e a janela tem de fechar aqui também.
+      if (NOME_DO_VISITANTE[nome] && s.soletrando?.falas.length) fecharJanelaSoletracao(false);
+      const soletrada = aplicarSoletracao(nome, args);
+      args = soletrada.args;
+      const conferida = conferirNomeDito(nome, args, soletrada.soletradas);
       if (conferida) return conferida;
       if (nome === 'encerrar' && s.estrangeiro) await avisoEstrangeiroForcado();
       if (nome === 'encerrar' && faltaAvisoAoEncerrar()) {

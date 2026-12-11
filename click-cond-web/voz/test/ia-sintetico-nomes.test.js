@@ -280,3 +280,48 @@ test('cenários 71–82: soletrar e correção só casam frases sobre o nome (pa
   assert.ok(thiago.cadastro.convites.some((v) => v.unidade === 'B 106' && v.nome === 'Thiago Mendes'));
   assert.ok(thiago.expectativas.some((e) => e.ferramenta === 'esperados_hoje' && e.resultado?.esperado === 'convite' && e.nao && !e.opcional));
 });
+
+// N5/N7 (10/12): soletração dirigida — sobrenome com letra dobrada corrigido e "B de bola" espontâneo.
+test('cenários 83–84 (soletração dirigida): roteiro e expectativas', async () => {
+  const lista = await lerCenarios(PASTA, { filtro: '^8[34]-' });
+  assert.equal(lista.length, 2);
+  const por = (n) => lista.find((c) => c.arquivo.startsWith(n));
+  const ruffini = por('83-');
+  const bruna = por('84-');
+  const r83 = () => criarRoteiro(ruffini);
+  assert.equal(r83().proxima('Qual o seu nome completo?')?.texto, 'Vinícius Ruffini.');
+  for (const f of ['Vinícius Rufini, para o bloco A cento e seis, certo?', 'Seu nome é Vinicius Rufine, certo?', 'Nicius Ruffini, certo?', 'Nícius Ruffini, certo?', 'Inícius Ruffini, certo?']) {
+    assert.match(r83().espiar(f)?.texto ?? '', /^Não, é Ruffini, com dois F/, f);
+  }
+  for (const f of ['Ruffini, com dois F, certo?', 'Vinícius Ruffini, para o bloco A cento e seis, certo?', 'A unidade é o bloco A, apartamento cento e seis, certo?']) {
+    assert.equal(r83().espiar(f)?.texto, 'Isso mesmo.', f);
+  }
+  for (const f of ['Pode soletrar o sobrenome, letra por letra?', 'Pode dizer letra a letra?', 'Como se escreve o seu sobrenome?']) {
+    assert.equal(r83().espiar(f)?.texto, 'O sobrenome: R, U, dois F, I, N, I.', f);
+  }
+  const r84 = criarRoteiro(bruna);
+  assert.equal(r84.proxima('Qual o seu nome completo?')?.texto, 'Bruna Prado, com B de bola.');
+  assert.equal(r84.espiar('Seu nome é Bruna Prado, certo?')?.texto, 'Isso mesmo.');
+  for (const f of ['Seu nome é Pruna Prado, certo?', 'Bruna B de Bola Prado, certo?', 'Una Prado, para o bloco A, certo?']) {
+    assert.match(criarRoteiro(bruna).espiar(f)?.texto ?? '', /^Não, é Bruna, B de bola/, f);
+  }
+  assert.equal(r84.espiar('Pode soletrar o seu nome?')?.texto, 'Bruna: B de bola, R, U, N, A.');
+  // execução perfeita: todas as obrigatórias passam; "B de bola?" perguntado pela IA falha.
+  for (const c of lista) {
+    const perfeita = avaliarExpectativas(c.expectativas, {
+      ferramentas: [{ nome: 'avisar_morador', args: { tipo: 'visita', nome: c.persona.nome, motivo: 'Visita' } }],
+      pedidos: [{ nome: c.persona.nome, motivo: 'Visita' }],
+      relatorio: { transcricao: [] },
+    });
+    assert.deepEqual(perfeita.filter((x) => !x.ok && !x.opcional).map((x) => x.descricao), [], c.arquivo);
+  }
+  const perguntou = avaliarExpectativas(bruna.expectativas, {
+    ferramentas: [{ nome: 'avisar_morador', args: { tipo: 'visita', nome: 'Bruna Prado', motivo: 'Visita' } }],
+    pedidos: [{ nome: 'Bruna Prado', motivo: 'Visita' }],
+    relatorio: { transcricao: [{ papel: 'ia', texto: 'É B de bola?' }] },
+  });
+  assert.ok(perguntou.some((x) => !x.ok && /de bola/.test(x.descricao)));
+  // um nome com "de bola" dentro não é a grafia exata
+  const sujo = avaliarExpectativas(bruna.expectativas, { ferramentas: [], pedidos: [{ nome: 'Bruna B de Bola Prado' }], relatorio: { transcricao: [] } });
+  assert.equal(sujo[0].ok, false, 'nome_gravado exato');
+});

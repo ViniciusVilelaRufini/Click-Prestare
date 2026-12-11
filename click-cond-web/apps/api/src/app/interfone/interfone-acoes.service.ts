@@ -33,7 +33,7 @@ import { EncomendasService } from '../encomendas/encomendas.service';
 import { categoriaDaEntrega, type EntregaDoInterfone } from '../common/entrega-interfone';
 import { iaAtende } from './ia-portao';
 import { porteiroPodeVer } from './porteiros-facial';
-import { nomeProprio, nomesBatem } from './nome-falado';
+import { nomeProprio, nomesBatem, nomesBatemComDocumento } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { ehFotoDeRosto } from './foto-rosto';
 import type { StatusRosto } from './cacador-rosto';
@@ -940,7 +940,8 @@ export class InterfoneAcoesService {
       // chamada é só o snapshot do começo, tira a do rosto agora; sem ela, cadastra sem rosto.
       // Revisão I2 (2ª rodada): o cadastro achado pelo CPF ouvido (usado) que JÁ tem foto, com o nome
       // completo batendo, consente com a foto que tem (a que o app mostrou) — sem recorte novo.
-      const fotoDoCadastro = !!cpf && !!cadastroOuvido?.foto && nomesBatem(cadastroOuvido.nome, nome);
+      // N7 (10/12): o cadastro foi achado pelo CPF ouvido; a grafia variante também conta (como no cadastro).
+      const fotoDoCadastro = !!cpf && !!cadastroOuvido?.foto && nomesBatemComDocumento(cadastroOuvido.nome, nome);
       let consentimentoRosto = corpo.consentimento_rosto === true;
       let semFoto = false;
       if (consentimentoRosto && !fotoDoCadastro && !ehFotoDeRosto(c.foto, this.storage)) {

@@ -1942,3 +1942,211 @@ test('conferência do nome: pedido de CPF "devagar" não conta no teto de pedido
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Nícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   assert.equal(linhas.filter((l) => l.includes('conferência do nome dispararia')).length, 1);
 });
+
+// ------------------------------------------------------------------ soletração lida pelo agente (N7, 10/12)
+
+const SOL_LIGADO = { soletracao: 'ligado' };
+const visita = (nome) => ({ nome, motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+const nomeDoPedido = (api) => api.de('iaPedido').at(-1)?.[2]?.nome;
+
+test('soletração (ligado): pedido de soletrar + "K, A, I, Q, U, E." → avisar_morador sai com Kaique, não Caique', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Caique Ferreira, certo?');
+  t.motor.falarUsuario('Não.');
+  t.motor.falarIa('Pode soletrar o seu primeiro nome, letra por letra?');
+  t.motor.falarUsuario('K, A, I, Q, U, E.');
+  t.motor.falarIa('Caique, com K, certo?');
+  t.motor.falarUsuario('Isso mesmo.');
+  await t.motor.chamarFerramenta('avisar_morador', visita('Caique Ferreira'));
+  assert.match(nomeDoPedido(api), /^Kaique Ferreira$/i);
+});
+
+test('soletração: a janela junta os turnos picados até a próxima fala da IA ("J... O... S... É." mantém José)', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Pode soletrar o seu nome, letra por letra?');
+  for (const l of ['J...', 'O...', 'S...', 'É.']) {
+    t.motor.falarUsuario(l);
+    await t.tempo.avancar(3000); // passa da continuação de 2,5 s: falas separadas
+  }
+  t.motor.falarIa('José, certo?');
+  t.motor.falarUsuario('Isso.');
+  await t.motor.chamarFerramenta('avisar_morador', visita('José Pereira'));
+  assert.equal(nomeDoPedido(api), 'José Pereira');
+  // Picado e com a palavra no meio (formato real): Abdalla e Sarkis.
+  const api2 = apiFalsa();
+  const t2 = await conversando({ api: api2, config: SOL_LIGADO });
+  t2.motor.falarIa('Pode soletrar o sobrenome, letra por letra?');
+  t2.motor.falarUsuario('a b d a dois l');
+  await t2.tempo.avancar(3000);
+  t2.motor.falarUsuario('a sarkis s a r k i s');
+  t2.motor.falarIa('Jorge Abdalla Sarkis, certo?');
+  t2.motor.falarUsuario('Isso mesmo.');
+  await t2.motor.chamarFerramenta('avisar_morador', visita('Jorge Abdala Sarquis'));
+  assert.equal(nomeDoPedido(api2), 'Jorge Abdalla Sarkis');
+});
+
+test('soletração: "não" na confirmação seguinte descarta o que foi lido', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Pode soletrar o seu nome?');
+  t.motor.falarUsuario('K, A, I, Q, U, E.');
+  t.motor.falarIa('Kaique, com K, certo?');
+  t.motor.falarUsuario('Não, está errado.');
+  await t.motor.chamarFerramenta('avisar_morador', visita('Caique Ferreira'));
+  assert.equal(nomeDoPedido(api), 'Caique Ferreira');
+});
+
+test('soletração do nome do MORADOR nunca troca o nome do visitante', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Pode soletrar o nome do morador?');
+  t.motor.falarUsuario('M, A, R, I, A, N, E.');
+  t.motor.falarIa('Mariane, certo?');
+  t.motor.falarUsuario('Isso.');
+  await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Mariana Souza', tipo: 'visita' });
+  await t.motor.chamarFerramenta('avisar_morador', visita('Mariana Souza'));
+  assert.equal(api.de('iaEsperado')[0][2], 'Mariana Souza');
+  assert.equal(nomeDoPedido(api), 'Mariana Souza');
+});
+
+test('soletração: sem palavra próxima não mexe; entrega e nome_morador ficam de fora', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Pode soletrar, letra por letra?');
+  t.motor.falarUsuario('X, Y, Z, W, Q.');
+  t.motor.falarIa('Certo, obrigado.');
+  await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Souza'));
+  assert.equal(nomeDoPedido(api), 'Carlos Souza');
+  // Entrega: ninguém é cadastrado, o nome segue como veio.
+  const api2 = apiFalsa();
+  const t2 = await conversando({ api: api2, config: SOL_LIGADO });
+  t2.motor.falarIa('Pode soletrar o seu nome?');
+  t2.motor.falarUsuario('K, A, I, Q, U, E.');
+  t2.motor.falarIa('Obrigado.');
+  await t2.motor.chamarFerramenta('identificar_unidade', { nome_morador: 'Caique Lima' });
+  assert.deepEqual(api2.de('iaUnidade')[0].slice(2), [undefined, 'Caique Lima']);
+  await t2.motor.chamarFerramenta('avisar_morador', { nome: 'Caique', motivo: 'iFood', tipo: 'entrega', empresa: 'iFood' });
+  assert.equal(nomeDoPedido(api2), 'Caique');
+});
+
+test('soletração (log, o padrão de produção): registra o que trocaria sem o nome e não altera os argumentos', async () => {
+  const api = apiFalsa();
+  const { linhas, log } = comLog();
+  const t = await conversando({ api, config: { soletracao: 'log' }, log });
+  t.motor.falarIa('Pode soletrar o seu primeiro nome, letra por letra?');
+  t.motor.falarUsuario('cá, a, i, quê, u, é');
+  t.motor.falarIa('Kaique, certo?');
+  t.motor.falarUsuario('Isso mesmo.');
+  await t.motor.chamarFerramenta('avisar_morador', visita('Caique Ferreira'));
+  assert.equal(nomeDoPedido(api), 'Caique Ferreira', 'log não altera args');
+  const janela = linhas.find((l) => l.includes('janela de soletração'));
+  assert.match(janela, /ca x x N x x/);
+  const trocaria = linhas.find((l) => l.includes('soletração trocaria'));
+  assert.match(trocaria, /posição 0, distância 1, 6 letra\(s\)/);
+  // As linhas da soletração não levam o nome (o log da ferramenta já mascara: primeiro nome + inicial).
+  for (const l of linhas.filter((x) => /soletra/.test(x))) assert.doesNotMatch(l, /kaique|caique|ferreira/i, `o log não leva o nome: ${l}`);
+  assert.ok(linhas.some((l) => l.includes('Caique F.')), 'log da ferramenta mascarado como sempre');
+  // Desligado (padrão do agente): nem janela.
+  const { linhas: l2, log: log2 } = comLog();
+  const t2 = await conversando({ log: log2 });
+  t2.motor.falarIa('Pode soletrar o seu nome?');
+  t2.motor.falarUsuario('K, A, I, Q, U, E.');
+  t2.motor.falarIa('Kaique, certo?');
+  assert.ok(!l2.some((l) => /soletração/.test(l)));
+});
+
+test('soletração + conferência do nome (ligadas): troca só a palavra que a conferência mandou soletrar, e ela não volta a pedir', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: { ...SOL_LIGADO, conferirNome: 'ligado' } });
+  const r1 = await t.motor.chamarFerramenta('avisar_morador', visita('Vinícius Vilela Rufinni'));
+  assert.equal(r1.motivo, 'confirmar_nome');
+  assert.match(r1.orientacao, /soletrar a palavra "Rufinni"/);
+  t.motor.falarIa('Pode soletrar o sobrenome Rufinni, letra por letra?');
+  t.motor.falarUsuario('R, U, dois F, I, N, I.');
+  t.motor.falarIa('Ruffini, com dois F, certo?');
+  t.motor.falarUsuario('Isso.');
+  const r2 = await t.motor.chamarFerramenta('avisar_morador', visita('Vinícius Vilela Rufinni'));
+  assert.equal(r2.ok, true);
+  assert.equal(nomeDoPedido(api), 'Vinícius Vilela Ruffini');
+});
+
+test('soletração: PEDE_SOLETRAR mais largo ("letra a letra") também abre a janela e alonga o silêncio', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Pode dizer o seu nome letra a letra?', 1000);
+  await t.tempo.avancar(1000 + 20_000);
+  assert.equal(t.motor.textos.length, 1, 'sem aviso de silêncio aos 20 s');
+  t.motor.falarUsuario('K, A, I, Q, U, E.');
+  t.motor.falarIa('Kaique, certo?');
+  await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Caique Ramos', tipo: 'visita' });
+  assert.equal(api.de('iaEsperado')[0][2], 'Kaique Ramos');
+});
+
+// Revisão cética N5+N7 (10/12)
+test('soletração (revisão): a IA chama a ferramenta logo depois das letras, sem falar (a orientação manda "sem confirmar outra vez") — a janela fecha na ferramenta', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: { ...SOL_LIGADO, conferirNome: 'ligado' } });
+  const r1 = await t.motor.chamarFerramenta('avisar_morador', visita('Vinícius Vilela Rufinni'));
+  assert.equal(r1.motivo, 'confirmar_nome');
+  t.motor.falarIa('Pode soletrar o sobrenome Rufinni, letra por letra?');
+  t.motor.falarUsuario('R, U, dois F, I, N, I.');
+  await t.motor.chamarFerramenta('avisar_morador', visita('Vinícius Vilela Rufinni'));
+  assert.equal(nomeDoPedido(api), 'Vinícius Vilela Ruffini');
+});
+
+test('soletração (revisão): uma palavra por pedido — o primeiro nome e o sobrenome soletrados em pedidos separados valem os dois; o "não" do segundo derruba só ele', async () => {
+  const conversa = async (respostaFinal) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o primeiro nome, letra por letra?');
+    t.motor.falarUsuario('k a i q u e');
+    t.motor.falarIa('Kaique, com K, certo?');
+    t.motor.falarUsuario('Isso.');
+    t.motor.falarIa('E pode soletrar o sobrenome, letra por letra?');
+    t.motor.falarUsuario('m a dois t o s');
+    t.motor.falarIa('Mattos, com dois T, certo?');
+    t.motor.falarUsuario(respostaFinal);
+    await t.motor.chamarFerramenta('avisar_morador', visita('Caique Matos'));
+    return nomeDoPedido(api);
+  };
+  assert.equal(await conversa('Isso.'), 'Kaique Mattos');
+  assert.equal(await conversa('Não, é com um t só.'), 'Kaique Matos');
+  // A correção que já vem soletrada entra no lugar.
+  assert.equal(await conversa('Não, m a t o s'), 'Kaique Matos');
+});
+
+test('soletração (revisão): soletrar a empresa (ou placa, e-mail) não abre a janela do nome do visitante', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Pode soletrar o nome da empresa?');
+  t.motor.falarUsuario('c l a r o');
+  t.motor.falarIa('Claro, certo?');
+  t.motor.falarUsuario('Isso.');
+  await t.motor.chamarFerramenta('avisar_morador', { ...visita('Clara Souza'), tipo: 'servico', empresa: 'Claro' });
+  assert.equal(nomeDoPedido(api), 'Clara Souza');
+  // Com o nome da pessoa na mesma fala, abre.
+  const api2 = apiFalsa();
+  const t2 = await conversando({ api: api2, config: SOL_LIGADO });
+  t2.motor.falarIa('Pode soletrar o seu sobrenome? A empresa já anotei.');
+  t2.motor.falarUsuario('r u dois f i n i');
+  t2.motor.falarIa('Ruffini, com dois F, certo?');
+  await t2.motor.chamarFerramenta('avisar_morador', visita('Vinícius Rufini'));
+  assert.equal(nomeDoPedido(api2), 'Vinícius Ruffini');
+});
+
+test('soletração (revisão): "Ah, não é isso" nega (o \b depois de "é" não casava); "Isso, não é?" confirma', async () => {
+  const conversa = async (resposta) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu nome?');
+    t.motor.falarUsuario('K, A, I, Q, U, E.');
+    t.motor.falarIa('Kaique, com K, certo?');
+    t.motor.falarUsuario(resposta);
+    await t.motor.chamarFerramenta('avisar_morador', visita('Caique Ferreira'));
+    return nomeDoPedido(api);
+  };
+  assert.equal(await conversa('Ah, não é isso.'), 'Caique Ferreira');
+  assert.equal(await conversa('Isso, não é?'), 'Kaique Ferreira');
+});

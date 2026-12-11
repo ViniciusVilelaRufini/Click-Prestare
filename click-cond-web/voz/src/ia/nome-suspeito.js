@@ -27,6 +27,15 @@ function simples(v) {
 const PRENOMES = new Set(dicionario.prenomes.map(simples).filter(Boolean));
 const SOBRENOMES = new Set([...dicionario.sobrenomes, ...sobrenomesEstrangeiros()].map(simples).filter(Boolean));
 
+/**
+ * A palavra (uma só) está no dicionário IBGE+TSE ou no repertório de sobrenomes estrangeiros? Usada
+ * pela soletração (soletracao.js) para não trocar um nome conhecido por uma letra mal ouvida.
+ */
+export function nomeConhecido(palavra) {
+  const p = simples(palavra).replace(/ /g, '');
+  return !!p && (PRENOMES.has(p) || SOBRENOMES.has(p));
+}
+
 /** Partículas e agnomes: nunca contam como palavra suspeita. */
 const NEUTRAS = new Set(
   'de da do das dos e d del della dello degli di du dal van von der den ten ter le la los las y al el bin ibn ben abi abu abou mac mc junior jr filho neto sobrinho segundo terceiro'.split(' '),
@@ -113,7 +122,7 @@ export function orientacaoSoletrar(nome, suspeitas) {
   const estrangeiras = dedup(suspeitas.filter((s) => s.motivo === 'estrangeira' && s.sugestao), (s) => s.sugestao.canonica);
   const abertas = [...new Set(suspeitas.filter((s) => !(s.motivo === 'estrangeira' && s.sugestao)).map(trecho))].map((p) => `"${p}"`);
   const soletrar = abertas.length
-    ? `peça para a pessoa soletrar ${abertas.length === 1 ? `a palavra ${abertas[0]}` : `as palavras ${abertas.join(' e ')}`} do nome, letra por letra`
+    ? `peça para a pessoa soletrar ${abertas.length === 1 ? `a palavra ${abertas[0]} do nome` : `as palavras ${abertas.join(' e ')} do nome, uma de cada vez`}, letra por letra`
     : '';
   if (!estrangeiras.length) {
     return `Para o cadastro sair certo, ${soletrar}. Use a grafia soletrada e chame a mesma ferramenta de novo, sem confirmar outra vez. Se ela disser que está certo como você entendeu, use assim. Não sugira nomes.`;

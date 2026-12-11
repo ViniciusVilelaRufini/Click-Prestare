@@ -10,7 +10,7 @@ import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, primeirosNomesBatem, sobrenomesBatem } from './nome-falado';
+import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, nomesBatemComDocumento, primeirosNomesBatemComDocumento, sobrenomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { documentoParecido, documentoQueIdentifica } from './documento-falado';
 import { ComparadorRekognition, SEMELHANCA_MIN_MESMA_PESSOA, ehFotoDeRosto } from './foto-rosto';
@@ -463,7 +463,8 @@ export class InterfoneCadastroService {
     const comDocumento = await this.prisma.pessoas.findMany({ where: { id_condominio: e.idCondominio, doc_identificacao: documento }, orderBy: { id: 'asc' }, take: 2 });
     if (!comDocumento.length) return null;
     // N4 (análise de 10/12): agnome estrito — "José Carlos Pereira" com o CPF do "…Júnior" cai na confirmação.
-    const batendo = comDocumento.find((p) => !!p.nome && nomesBatem(p.nome, nome, AGNOME_ESTRITO));
+    // N7 (10/12): com o documento batendo, a grafia variante também é ela (Kaique soletrado × Caique).
+    const batendo = comDocumento.find((p) => !!p.nome && nomesBatemComDocumento(p.nome, nome, AGNOME_ESTRITO));
     if (batendo) return { pessoa: batendo };
     const dona = comDocumento[0];
     if (e.confirmouMesmaPessoa === true) {
@@ -527,8 +528,10 @@ export class InterfoneCadastroService {
     // 2. Identidade (a mesma regra do pedido) — ou a Pessoa que o porteiro escolheu na lista.
     let pessoa: any = escolhida;
     let homonima: Awaited<ReturnType<InterfoneCadastroService['homonimaDaUnidade']>> = null;
+    let porDocumento = false; // N7: a Pessoa veio pelo documento desta chamada
     if (!escolhida) {
       ({ pessoa } = await this.pessoaPeloDocumento(e.idCondominio, e.cpf, nome, rotulo));
+      porDocumento = !!pessoa;
       // Produção 01/12 (chamada 185): o porteiro digitou um nome NOVO com o CPF de outra Pessoa (com
       // visita vigente) e o cadastro reaproveitou a visita dela em silêncio — o portão abriu com "<ela>
       // entrou". Na chamada, quem cadastra confere o nome: CPF de uma Pessoa do condomínio cujo nome não
@@ -536,7 +539,10 @@ export class InterfoneCadastroService {
       // é a mesma pessoa; sem ela, nada é criado nem reaproveitado (e o CPF nunca vai para uma Pessoa nova).
       const recusaCpf = await this.conferirCpfDeOutraPessoa(e, perfil, nome);
       if (recusaCpf && 'recusa' in recusaCpf) return recusaCpf.recusa;
-      if (recusaCpf) pessoa = recusaCpf.pessoa;
+      if (recusaCpf) {
+        pessoa = recusaCpf.pessoa;
+        porDocumento = true;
+      }
       // Produção 02/12 (Erika, pessoas 2000022 e 2000032): a Pessoa nova nasceria SEM documento (sem
       // CPF válido) — antes, a sem documento desta unidade com o mesmo nome é ela (homonimaDaUnidade).
       const docDaChamada = documentoQueIdentifica(e.cpf);
@@ -557,7 +563,8 @@ export class InterfoneCadastroService {
     // Pessoa reaproveitada: foto e rosto só com o nome completo batendo (nomesBatem) — a achada só
     // pelo CPF + sobrenomes, com outro primeiro nome, fica sem foto nova e sem rosto.
     // N4 (análise de 10/12): agnome estrito — o pai não ganha a foto/rosto do Júnior (nem o contrário).
-    const nomeCompletoBate = !!pessoa && nomesBatem(pessoa.nome, nome, AGNOME_ESTRITO);
+    // N7 (10/12): achada pelo documento, a grafia variante (Kaique × Caique) também conta.
+    const nomeCompletoBate = !!pessoa && (porDocumento ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pedido do dono (30/11): o porteiro viu a pessoa ao vivo, tirou a foto (aprovada) e ela autorizou
     // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
     // a foto de uma Pessoa existente). Só a foto tirada neste formulário (`fotoNova`, revisão I2: nunca
@@ -857,7 +864,8 @@ export class InterfoneCadastroService {
     // foto nova, nem sync): quem disse o CPF de outra pessoa não grava o próprio rosto na Pessoa dela.
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
     // N4 (análise de 10/12): agnome estrito, como no cadastro na chamada.
-    const nomeCompletoBate = !!pessoa && !porTolerancia && nomesBatem(pessoa.nome, nome, AGNOME_ESTRITO);
+    // N7 (10/12): achada pelo documento do pedido, a grafia variante também conta.
+    const nomeCompletoBate = !!pessoa && !porTolerancia && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada; o snapshot
     // guardado só como registro conta como sem foto) — só se ela não tiver nenhuma visita aberta:
     // senão o rosto de quem está no portão passaria a valer nas visitas dela (de qualquer unidade).
@@ -1341,7 +1349,7 @@ export class InterfoneCadastroService {
     const p = achadas[0];
     // Revisão I3: com este nome o cadastro usaria o rosto da Pessoa? (a mesma regra: nomesBatem).
     const digitado = nomeProprio(nomeDigitado ?? '');
-    const nomeBate = !!digitado && !!p.nome && nomesBatem(p.nome, digitado, AGNOME_ESTRITO);
+    const nomeBate = !!digitado && !!p.nome && nomesBatemComDocumento(p.nome, digitado, AGNOME_ESTRITO);
     const temRosto = await this.rostoCadastrado(idCondominio, p);
     const base = { nome: (p.nome ?? '').trim(), foto: p.foto_pessoa ?? null, bloqueado: p.bloqueado === 1, nomeBate, temRosto };
     if (!idApartamento) return base;
@@ -1396,7 +1404,9 @@ export class InterfoneCadastroService {
     // ouvido ("nisio" × "Vinicius") criava uma Pessoa duplicada. Com um CPF válido que acha
     // exatamente uma Pessoa do condomínio e os sobrenomes batendo, é ela.
     let porSobrenomes = false;
-    if (pessoa && !primeirosNomesBatem(pessoa.nome, nome)) {
+    // N7 (10/12): o documento já bate; o primeiro nome confere com a chave de variante também (a
+    // soletração grava "Kaique" e a Pessoa é "Caique": sem isso nascia uma Pessoa duplicada).
+    if (pessoa && !primeirosNomesBatemComDocumento(pessoa.nome, nome)) {
       porSobrenomes = comDocumento.length === 1 && /^\d{11}$/.test(documento ?? '') && cpfValido(documento ?? '') && sobrenomesBatem(nome, pessoa.nome);
       if (!porSobrenomes) pessoa = null;
     }

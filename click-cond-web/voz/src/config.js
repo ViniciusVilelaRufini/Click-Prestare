@@ -47,6 +47,12 @@ export function lerConfig(env) {
       conferirNome: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase())
         ? texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase()
         : 'log',
+      // Leitura da soletração pelo agente (ia/soletracao.js, N7): 'log' (padrão: só registra o que
+      // trocaria e a forma da janela, sem o nome), 'ligado' (troca a palavra soletrada no nome do
+      // visitante) ou 'desligado'.
+      soletracao: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_SOLETRACAO).toLowerCase())
+        ? texto(env.VOZ_IA_SOLETRACAO).toLowerCase()
+        : 'log',
       provaNumeros: texto(env.VOZ_IA_PROVA_NUMEROS),
       provaContas: texto(env.VOZ_IA_PROVA_CONTAS),
       precos: texto(env.VOZ_IA_PRECOS),

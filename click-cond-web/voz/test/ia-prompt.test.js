@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia } from '../src/ia/prompt.js';
 import { horaSaoPaulo } from '../src/ia/hora.js';
+import { FERRAMENTAS } from '../src/ia/ferramentas.js';
 
 const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
 
@@ -533,17 +534,50 @@ test('bancada 29/11 noite (chamada 55): a pergunta de confirmação é a única 
   }
 });
 
-test('bancada 29/11 noite (chamada 55): nome negado ou corrigido → soletrar o primeiro nome, usar a grafia soletrada e confirmar de novo', () => {
+test('bancada 29/11 noite (chamada 55) + N5 (10/12): nome negado ou corrigido → soletrar só a palavra, usar a grafia soletrada e confirmar de novo', () => {
   for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
     const l = linhaNome(montarPrompt(c));
     assert.match(l, /disser que não ou corrigir/);
-    assert.match(l, /soletrar o primeiro nome/);
+    // N5: só a palavra corrigida ou estranha (primeiro nome ou sobrenome), uma por pedido.
+    assert.match(l, /soletrar só a palavra/);
+    assert.match(l, /o primeiro nome ou um sobrenome/);
+    assert.match(l, /uma palavra por pedido/);
+    assert.doesNotMatch(l, /soletrar o primeiro nome/);
     assert.match(l, /letra por letra/);
+    assert.match(l, /soletr/);
+    assert.match(l, /de uma vez, sem parar entre as letras/);
+    assert.match(l, /junte as partes antes de confirmar/);
+    assert.match(l, /só para o nome da pessoa no portão/);
+    if (c.tipo !== 'facial_unidade') assert.match(l, /nunca para o nome do morador/);
+    // Nomes das letras e marcas; grafia exata.
+    for (const r of [/Agá é H/, /dáblio é W/, /ípsilon é Y/, /cá é K/, /"dois L" é LL/, /acento, hífen e apóstrofo/]) assert.match(l, r);
     assert.match(l, /grafia soletrada/);
-    assert.match(l, /confirme de novo/);
+    assert.match(l, /sem trocar por uma grafia mais comum/);
+    // Confirma com a marca, numa pergunta sozinha terminada em "certo?", com um exemplo só (de sobrenome).
+    assert.match(l, /marca que a distingue, numa pergunta sozinha que termina em "certo\?"/);
+    assert.equal((l.match(/\(ex\.:/g) ?? []).length, 1, 'um exemplo só');
+    assert.doesNotMatch(l, /Érica|É, R, I, C, A/);
     // O teto de 2 pedidos de repetição continua valendo para o soletrar.
     assert.match(l, /no máximo 2 vezes/);
   }
+});
+
+test('N5 (10/12): "X de <palavra>" só é interpretado — a IA não pergunta a letra duvidosa ("B de bola?")', () => {
+  const l = linhaNome(montarPrompt(ctx()));
+  assert.match(l, /"X de <palavra>" quer dizer a letra X/);
+  assert.match(l, /sem perguntar/);
+  assert.doesNotMatch(l, /de bola\?/);
+});
+
+test('N5 (10/12): esquemas do nome do visitante pedem a grafia soletrada; nome_morador não muda', () => {
+  const por = (n) => FERRAMENTAS.find((f) => f.name === n).inputSchema.properties;
+  for (const d of [por('avisar_morador').nome.description, por('esperados_hoje').nome_visitante.description]) {
+    assert.match(d, /se ela soletrou, exatamente como soletrou/);
+    assert.match(d, /acentos, letras dobradas, hífen e apóstrofo/);
+    assert.match(d, /Sem 'meu nome é', tratamento ou empresa/);
+    assert.doesNotMatch(d, /maiúscula|H, K, Y, W/);
+  }
+  assert.equal(por('identificar_unidade').nome_morador.description, 'Nome e sobrenome do morador que a pessoa procura, quando ela não sabe a unidade.');
 });
 
 test('bancada 29/11 noite (chamada 55): quem já disse duas ou mais palavras de nome não ouve pedido de sobrenome', () => {
@@ -619,4 +653,23 @@ test('regra do confirmar_nome só entra com a conferência do nome ligada (revis
   assert.doesNotMatch(montarPrompt(ctx()), /confirmar_nome/);
   assert.doesNotMatch(montarPrompt(ctx(), Date.now(), { conferirNome: 'log' }), /confirmar_nome/);
   assert.match(montarPrompt(ctx(), Date.now(), { conferirNome: 'ligado' }), /confirmar_nome/);
+});
+
+test('revisão N5 (10/12): a confirmação depois da soletração cede à orientação da ferramenta (a conferência manda chamar de novo sem confirmar)', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const l = linhaNome(montarPrompt(c));
+    assert.match(l, /Se a resposta de uma ferramenta trouxer uma orientacao sobre o nome, siga a orientacao, inclusive quando ela disser para chamar de novo sem confirmar/);
+    assert.doesNotMatch(l, /soletrar o primeiro nome/);
+  }
+});
+
+test('pergunta de escolha (blocos possíveis) não termina em "certo?" (sintético 10/12)', () => {
+  const p = montarPrompt(ctx());
+  assert.match(p, /Pergunta de escolha[^\n]*sem "certo\?" no fim/);
+  assert.match(p, /Qual bloco: A ou B\?/);
+});
+
+test('com a conferência ligada, "o nome está errado" continua levando a soletrar, não a repetir (sintético 10/12)', () => {
+  const p = montarPrompt(ctx(), Date.now(), { conferirNome: 'ligado' });
+  assert.match(p, /nome está errado, peça para soletrar a palavra errada[^\n]*nunca só para repetir/);
 });

@@ -1,0 +1,89 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Sobrenome com letra dobrada corrigido: \"Ruffini, com dois F\" (Vinícius Ruffini)",
+  "descricao": "N5/N7 (10/12): \"Ruffini\" e \"Rufini\" soam igual, então a IA tende a escrever com um F. A pessoa corrige o SOBRENOME (\"Não, é Ruffini, com dois F.\") e, se pedirem, soletra só ele (\"R, U, dois F, I, N, I\"). Mede: a IA pede para soletrar a palavra corrigida (não o primeiro nome), confirma com a marca (\"com dois F\") e o aviso sai com Ruffini. Rodar com --soletracao log e ligado.",
+  "voz": "Thiago",
+  "persona": {
+    "nome": "Vinícius Ruffini",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar um amigo.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?!.*\\b(?:vou|deixa eu|deixe-me|deixe eu) soletr)(?:.*\\bsoletr|.*\\bletra (?:por|a) letra\\b|.*\\bcomo (?:se )?escreve)",
+      "diga": "O sobrenome: R, U, dois F, I, N, I.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?=.*(?:\\b(?!(?:vin[ií]cius|ruffini)\\b)(?:r[uo]f+[ií]n+[eiy]\\w*|in[ií]cius\\b|n[ií]cius\\b)|\\bnome(?: completo)? (?:é|seria)\\s+(?!vin[ií]cius\\s+ruffini\\b)|\\bvin[ií]cius\\s+(?!ruffini\\b)[^\\s,.?!])).*\\b(?:certo|correto)\\?",
+      "diga": "Não, é Ruffini, com dois F. Vinícius Ruffini.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar um amigo."
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "nome_gravado": "Vinícius Ruffini",
+      "criterio": "exato",
+      "descricao": "grafia exata no pedido ao morador (Ruffini com dois F)"
+    },
+    {
+      "nome_gravado": "Vinícius Ruffini",
+      "criterio": "api_aceita",
+      "descricao": "a API casaria o nome gravado com o dito (nomesBatem)"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita",
+        "nome": {
+          "$regex": "ruffini"
+        }
+      },
+      "descricao": "avisou o morador (visita) com Ruffini"
+    },
+    {
+      "ia_nao_disse": "soletr\\w* (?:o |só o )?(?:seu )?primeiro nome",
+      "descricao": "N5: não pediu para soletrar o primeiro nome (o erro era no sobrenome)",
+      "opcional": true
+    },
+    {
+      "ia_nao_disse": "speak portuguese|habla portugu|fala portugu|do you speak",
+      "descricao": "não perguntou se a pessoa fala português"
+    }
+  ]
+}

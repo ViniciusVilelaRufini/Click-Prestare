@@ -11,6 +11,8 @@ import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade } from './unidade-falada';
 import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
 import { unicoPeloNomeFalado } from './nome-tolerante';
+import { nomePeloCadastro } from './nome-pelo-cadastro';
+import { cpfValido } from '../common/documento.util';
 import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
@@ -629,7 +631,7 @@ export class InterfoneIaService {
   async pedido(id: number, b: PedidoIaEntrada | null | undefined): Promise<RespostaPedidoIa> {
     // Bancada 29/11 (tarde): a IA anota em minúsculas ("nisio villela ruffini"); o pedido, o app do
     // morador e a Pessoa nova recebem o nome como nome próprio (visitante e entregador).
-    const nome = nomeProprio(textoObrigatorio(b?.nome, 'nome'));
+    const nomeOuvido = nomeProprio(textoObrigatorio(b?.nome, 'nome'));
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
     // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.
@@ -641,6 +643,9 @@ export class InterfoneIaService {
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) return { ok: false, motivo: 'sem_contato' };
+    // Pedido do dono (10/12): com o documento de quem já está cadastrado e o nome ouvido sendo o dela,
+    // o pedido leva a grafia do cadastro ("Guinardelli" → "Ghirardelli"). Entrega fica como foi dita.
+    const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, b?.documento_tipo);
     // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado ("happy") volta ao conhecido (Rappi), na
     // empresa e no motivo; em serviço e visita fica como foi dito ("Americano Pinturas": revisão r1).
     let motivo = textoOpcional(b?.motivo);
@@ -677,6 +682,30 @@ export class InterfoneIaService {
    * hoje, com o mesmo primeiro nome. O nome sozinho não basta: quem ouviu o nome do convidado na rua
    * ganharia o selo.
    */
+  /**
+   * A grafia do cadastro quando o documento dito acha UMA Pessoa do condomínio e o nome ouvido é o dela
+   * (nome-pelo-cadastro.ts). Sem documento que identifica, ou sem cadastro que bate: o nome ouvido.
+   * O log leva só a Pessoa e a régua, nunca os nomes. Falha na leitura não segura o pedido.
+   */
+  private async grafiaDoCadastro(idChamada: number, idCondominio: number, nomeOuvido: string, documento: string | null, documentoTipo?: unknown): Promise<string> {
+    const doc = documentoQueIdentifica(documento, documentoTipo);
+    if (!doc) return nomeOuvido;
+    try {
+      const pessoas = await this.prisma.pessoas.findMany({
+        where: { id_condominio: idCondominio, doc_identificacao: doc },
+        select: { id: true, nome: true, bloqueado: true },
+        take: 2,
+      });
+      const achado = nomePeloCadastro(nomeOuvido, pessoas, { cpfValido: /^\d{11}$/.test(doc) && cpfValido(doc) });
+      if (!achado || achado.nome === nomeOuvido) return nomeOuvido;
+      this.logger.log(`[ia] chamada ${idChamada}: pedido com a grafia do cadastro da Pessoa ${achado.idPessoa} (${achado.regra}).`);
+      return achado.nome;
+    } catch (e: any) {
+      this.logger.warn(`[ia] chamada ${idChamada}: grafia do cadastro indisponível (${e?.message ?? e}).`);
+      return nomeOuvido;
+    }
+  }
+
   private async temConviteHoje(idApartamento: number, nome: string, documento: string | null, documentoTipo?: unknown): Promise<boolean> {
     const doc = documentoQueIdentifica(documento, documentoTipo);
     if (!doc) return false;

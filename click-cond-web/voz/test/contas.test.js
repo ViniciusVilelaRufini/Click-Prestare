@@ -201,6 +201,14 @@ test('portaria virtual: VOZ_IA_CONFERIR_NOME padrão log; ligado e desligado ace
   assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: 'talvez' }).ia.conferirNome, 'log');
 });
 
+test('portaria virtual: VOZ_IA_SOLETRACAO (N7) padrão log; ligado e desligado aceitos', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig(base).ia.soletracao, 'log');
+  assert.equal(lerConfig({ ...base, VOZ_IA_SOLETRACAO: ' Ligado ' }).ia.soletracao, 'ligado');
+  assert.equal(lerConfig({ ...base, VOZ_IA_SOLETRACAO: 'desligado' }).ia.soletracao, 'desligado');
+  assert.equal(lerConfig({ ...base, VOZ_IA_SOLETRACAO: 'talvez' }).ia.soletracao, 'log');
+});
+
 test('escuta do porteiro: VOZ_ESCUTA_* com padrões (desligada, 5 escutas, 300 s, sa-east-1)', () => {
   const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
   assert.deepEqual(lerConfig(base).escuta, { ativa: false, max: 5, tetoS: 300, regiao: 'sa-east-1' });

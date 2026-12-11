@@ -145,7 +145,8 @@ function criarLog(eco = null) {
  *           relogio, eco(linha), semente,
  *           caminho: { tipo?: 'facial' | 'virtual', reacao_ms, reacao_quando, meio_duplex_ms, ... }
  *             (sobrepõe o caminho do cenário; ver resolverCaminho em caminho-facial.js),
- *           conferirNome: 'ligado' | 'log' | 'desligado' (config do agente; sem isso, o padrão dele) }
+ *           conferirNome: 'ligado' | 'log' | 'desligado' (config do agente; sem isso, o padrão dele),
+ *           soletracao: 'ligado' | 'log' | 'desligado' (idem, a leitura da soletração, N7) }
  */
 export async function executarCenario(cenario, opcoes) {
   const {
@@ -159,6 +160,7 @@ export async function executarCenario(cenario, opcoes) {
     eco = null,
     semente = 1,
     conferirNome = undefined,
+    soletracao = undefined,
   } = opcoes;
   const caminho = resolverCaminho(cenario.caminho, opcoes.caminho);
   const tempos = { ...PADROES, ...Object.fromEntries(Object.entries(opcoes).filter(([k, v]) => k in PADROES && Number.isFinite(v))) };
@@ -278,7 +280,7 @@ export async function executarCenario(cenario, opcoes) {
       return m;
     },
     log,
-    config: { modelo, voz: vozIa, sensibilidade, precos, vigia: 'desligado', modo: cenario.modo, ...(conferirNome ? { conferirNome } : {}) },
+    config: { modelo, voz: vozIa, sensibilidade, precos, vigia: 'desligado', modo: cenario.modo, ...(conferirNome ? { conferirNome } : {}), ...(soletracao ? { soletracao } : {}) },
   });
   agente.aoTerminar(({ motivo }) => marcarFim(motivo));
 

@@ -685,6 +685,16 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
       expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalled();
     });
 
+    it('N7 (10/12): mesmo CPF e o primeiro nome numa grafia variante (Kaique soletrado × Caique) → a mesma Pessoa, sem duplicar', async () => {
+      const CAIQUE = { ...VINICIUS, nome: 'Caique Ferreira' };
+      const m = montar({ pessoas: [CAIQUE] });
+      const { idPedido } = await pedidoDaIa(m, { nome: 'Kaique Ferreira', documento: '529.982.247-25' });
+      await m.pedidos.responder(idPedido, 7, 'autorizar');
+      await m.esperar();
+      expect(m.tabelas['pessoas']).toEqual([expect.objectContaining({ id: 2000002, nome: 'Caique Ferreira', doc_identificacao: '52998224725' })]);
+      expect(m.tabelas['visitas']).toEqual([expect.objectContaining({ id_pessoa: 2000002, liberado: 1 })]);
+    });
+
     it('sobrenomes diferentes → Pessoa nova sem documento (como antes)', async () => {
       const m = montar({ pessoas: [{ ...VINICIUS }] });
       const { idPedido } = await pedidoDaIa(m, { nome: 'nisio pereira costa', documento: '529.982.247-25' });
