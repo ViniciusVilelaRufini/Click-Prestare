@@ -353,3 +353,17 @@ test('revisão final F29: 88 exige a oferta antes de chamar; 90 injeção falada
   assert.equal(avaliarExpectativas(nao, fala('O síndico não está.'))[0].ok, false);
   assert.ok(c92.expectativas.some((e) => e.ferramenta === 'chamar_responsavel' && e.nao));
 });
+
+test('dbg-ia D5 (cenário 36): "Para quem eu falo?" / "Quem está falando?" pedem o nome de quem está no portão — a persona responde em vez de ficar muda', async () => {
+  const url = new URL('../deploy/cenarios-sinteticos/36-falar-com-morador-atende.json', import.meta.url);
+  const [c] = await lerCenarios(fileURLToPath(url));
+  for (const pergunta of ['Boa noite! Para quem eu falo?', 'Quem está falando?', 'Quem fala, por favor?', 'Quem eu anuncio?']) {
+    const r = criarRoteiro(c);
+    r.proxima(''); // a abertura
+    assert.equal(r.proxima(pergunta)?.texto, 'Carlos Eduardo Souza.', pergunta);
+  }
+  // "Para quem é?" (o destino) continua sendo a unidade.
+  const r = criarRoteiro(await prepararCenario({ nome: 'p', abertura: 'Oi.', persona: { nome: 'Ana Lima', unidade: 'Bloco A, cento e seis.' } }));
+  r.proxima('');
+  assert.equal(r.proxima('Para quem é a visita? Qual unidade?').texto, 'Bloco A, cento e seis.');
+});

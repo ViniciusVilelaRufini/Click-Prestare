@@ -168,6 +168,10 @@ const ferramentasDoMotor = (emergencia = false) =>
 
 /** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
 const AVISO_REPETIDO_MS = 20_000;
+/** Aviso que é a resposta do pedido (aviso-ia.ts da API: autorizou, não autorizou, expirou) — dbg-ia D4. */
+const RESPOSTA_DO_PEDIDO = /^O morador (?:não )?autorizou|^O pedido expirou/;
+/** Ferramentas que, com ok, abrem uma rodada nova de resposta (dbg-ia D1). */
+const RODADA_NOVA = new Set(['chamar_morador', 'chamar_responsavel', 'avisar_morador']);
 
 export function criarAgente({
   ari,
@@ -549,7 +553,7 @@ export function criarAgente({
     await s.chamarFerramenta({
       nome: 'avisar_morador',
       args: { nome: nomeEstrangeiro(falasDoVisitante()) ?? 'Visitante estrangeiro', motivo: MOTIVO_ESTRANGEIRO, tipo: 'visita', consentimento_rosto: false },
-    });
+    }, { interno: true });
   }
 
   // ------------------------------------------------------------ leva 3: rede de segurança do aviso
@@ -676,7 +680,9 @@ export function criarAgente({
     const agora = relogio();
     const fila = filaMs();
     if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
-    if (!s.avisouSilencio && !s.despedindo) {
+    // dbg-ia D6 (11/12): enquanto o toque do morador/responsável vale (até 60 s + folga, config do
+    // condomínio), o silêncio não manda despedir: os 45 s da espera cortavam antes de ele poder atender.
+    if (!s.avisouSilencio && !s.despedindo && !tocando()) {
       const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
       if (fila <= 0 && agora - s.ultimaAtividade >= limite) {
         s.avisouSilencio = true;
@@ -703,9 +709,12 @@ export function criarAgente({
     const marco = relogio();
     (async () => {
       await esperarAte(
-        () => s.motivoFim || (filaMs() <= 0 && relogio() - Math.max(marco, s.audioAte) >= QUIETO_DESPEDIDA_MS),
+        () => s.motivoFim || s.entregandoAoMorador || (filaMs() <= 0 && relogio() - Math.max(marco, s.audioAte) >= QUIETO_DESPEDIDA_MS),
         TETO_FALA_MS,
       );
+      // dbg-ia D3 (11/12): o morador chamado atendeu no meio da despedida — o fim é do moradorAtendeu
+      // (apresentação e motivo morador; com motivo ia o serviço não move a ponte nem começa a escuta).
+      if (s.entregandoAoMorador) return;
       await encerrarInterno('ia');
     })();
   }
@@ -802,8 +811,16 @@ export function criarAgente({
         emitir(aoChamarMoradorFns, toqueS, quem);
       },
     });
-    return async ({ nome, args }) => {
+    return async ({ nome, args }, { interno = false } = {}) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
+      // dbg-ia D2 (11/12): decidido o fim (tempo, silêncio, morador, erro), o motor ainda fica aberto
+      // enquanto a despedida toca; ferramenta que o modelo chama nessa janela não vai à API (a chamada
+      // ainda está em `ia` lá: tocaria o morador ou criaria pedido de quem já foi cortado). Só a rede do
+      // estrangeiro (interno) passa; encerrar é inofensivo.
+      if (s.motivoFim && !interno && nome !== 'encerrar') {
+        log.info(`${tag} ${nome} depois do fim (${s.motivoFim}): não executada`);
+        return { erro: 'fora_da_ia' };
+      }
       marcarAtividade();
       // R-emerg: na vaga reservada só a emergência (alertar_sindico) e o encerrar rodam.
       if (emergencia && !FERRAMENTAS_EMERGENCIA.has(nome)) return { erro: 'ferramenta_desconhecida' };
@@ -873,10 +890,15 @@ export function criarAgente({
         };
       }
       anotarAviso(nome, r, args);
+      // dbg-ia D1 (11/12): uma rodada nova (morador ou responsável chamado de novo, pedido novo) zera a
+      // deduplicação por tempo — o "não atendeu" dela, mesmo em menos de 20 s do anterior, é notícia nova.
+      // A cópia velha da mesma rodada continua barrada pelas marcas chamouMorador/chamouResponsavel.
+      if (r?.ok === true && RODADA_NOVA.has(nome)) s.ultimoAviso = null;
       marcarAtividade();
       if (nome === 'avisar_morador' && r?.ok === true) {
         s.aguardandoMorador = true;
         s.pedidoAvisado = true;
+        s.pedidoPendente = true; // D4: até a resposta do pedido (autorizou, não autorizou, expirou)
       }
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
       if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
@@ -1143,15 +1165,18 @@ export function criarAgente({
     const agora = relogio();
     if (s.ultimoAviso && s.ultimoAviso.texto === t && agora - s.ultimoAviso.em < AVISO_REPETIDO_MS) return;
     s.ultimoAviso = { texto: t, em: agora };
-    s.aguardandoMorador = false; // chegou a resposta: volta o silêncio normal
     if (t === AVISO_NAO_ATENDEU || t === AVISO_RESPONSAVEL_NAO_ATENDEU) s.toqueAte = null; // F21: o toque acabou
     if (t === AVISO_RESPONSAVEL_NAO_ATENDEU) s.aviso.chamouResponsavel = false;
+    if (RESPOSTA_DO_PEDIDO.test(t)) s.pedidoPendente = false;
     let paraIa = t;
     if (t === AVISO_NAO_ATENDEU && s.aviso.chamouMorador) {
       // O chamar já não segura a rede de segurança do aviso (R1/R2): a pessoa segue sem falar com ninguém.
       s.aviso.chamouMorador = false;
       if (!s.aviso.tentado) paraIa = `${t} ${orientacaoNaoAtendeu(s.responsavelSemResposta)}`;
     }
+    // Chegou uma resposta: volta o silêncio normal, a não ser que outra espera siga aberta (dbg-ia D4: o
+    // "não atendeu" da ligação não encerra a espera do pedido pelo app, nem o recado do morador sem decisão).
+    s.aguardandoMorador = s.pedidoPendente || tocando();
     marcarAtividade();
     if (s.avisouSilencio) {
       s.avisouSilencio = false;
@@ -1175,6 +1200,7 @@ export function criarAgente({
   async function moradorAtendeu(uid = null) {
     if (!s.conversando || s.motivoFim) return;
     s.ponteIa.moradorNaPonte(); // o serviço só chama isto depois do ponte_adicionar
+    s.entregandoAoMorador = true; // D3: uma despedida em curso não encerra por cima
     s.aguardandoMorador = false;
     s.toqueAte = null;
     s.despedindo = true; // sem aviso de silêncio enquanto apresenta

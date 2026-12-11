@@ -197,7 +197,8 @@ const GENERICAS = [
     return null;
   }],
   ['sim_ou_nao', /sim ou não|sim ou nao/i, (p) => p.sim_ou_nao],
-  ['nome', /\bnome\b|sobrenome|como (?:você |o senhor |a senhora )?se chama/i, (p) => (p.nome ? comPonto(p.nome) : null)],
+  // dbg-ia D5 (cenário 36): "Para quem eu falo?" / "Quem está falando?" é o jargão de portaria para o nome.
+  ['nome', /\bnome\b|sobrenome|como (?:você |o senhor |a senhora )?se chama|\bquem (?:eu )?(?:falo|anuncio)\b|\bquem (?:est[aá] |t[aá] )?fala(?:ndo)?\b/i, (p) => (p.nome ? comPonto(p.nome) : null)],
   ['documento', /documento|\bcpf\b|\brg\b|identidade/i, (p) => p.documento ?? RECUSA_DOCUMENTO],
   ['empresa', /empresa|aplicativo|\bapp\b|de qual loja|de onde/i, (p) => (p.empresa ? `É do ${p.empresa}.` : p.motivo)],
   ['motivo', /motivo|o que (?:você )?(?:deseja|precisa|gostaria|veio)|assunto|vem fazer|veio fazer/i, (p) => p.motivo],
