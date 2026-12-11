@@ -491,15 +491,28 @@ describe('pedido do portão — responder', () => {
     await expect(m.pedidos.responder(p.id, 8, 'negar')).rejects.toMatchObject({ status: 409, response: { motivo: 'pedido_expirado' } });
   });
 
-  it('a janela conta do fim da chamada: 4 min depois do fim ainda abre', async () => {
+  it('a janela de ABRIR conta do fim da chamada: 50 s depois do fim ainda abre', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const p = await m.pedidos.criar(entrada(idChamada));
+    m.relogio.t = AGORA + 2 * MIN;
+    encerrar(m, idChamada);
+    m.relogio.t = AGORA + 2 * MIN + 50_000;
+    await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: true });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+  });
+
+  it('P4 (seg 11/12): 4 min depois do fim o Autorizar fica gravado, mas o portão NÃO abre (só até 60 s do fim)', async () => {
     const m = montar();
     const idChamada = await chamada(m);
     const p = await m.pedidos.criar(entrada(idChamada));
     m.relogio.t = AGORA + 2 * MIN;
     encerrar(m, idChamada);
     m.relogio.t = AGORA + 6 * MIN;
-    await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: true });
-    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+    await expect(m.pedidos.responder(p.id, 7, 'autorizar')).resolves.toMatchObject({ estado: 'autorizado', portao_aberto: false });
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+    expect(m.voz.dtmf).not.toHaveBeenCalled();
+    expect(chamadaRow(m, idChamada).porta_aberta_em).toBeNull();
   });
 
   it('chamada ainda ativa: a janela é "agora" (abre mesmo com o pedido criado há mais de 5 min)', async () => {
