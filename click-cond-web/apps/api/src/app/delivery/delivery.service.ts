@@ -488,7 +488,9 @@ export class DeliveryService {
     /** Vínculo ATUAL com a unidade: só com ele a nuvem abre o portão (o dono que se mudou não abre). */
     const vinculoAtual =
       podeComoMorador && (await this.temVinculoNaUnidade(atendimento.id_apartamento, this.idUsuario(user)));
-    const respostaDoMorador = ehDono || vinculoAtual;
+    // Seg-pessoas (11/12): o dono que saiu da unidade só RECUSA; autorizar (ou mandar retirar) exige o
+    // vínculo atual — senão o atendimento virava AUTORIZADA e o porteiro liberava pela palavra de um ex-morador.
+    const respostaDoMorador = vinculoAtual || (ehDono && statusNovo === 'RECUSADA');
     if (pedidoVencido && respostaDoMorador && (statusNovo === 'AUTORIZADA' || statusNovo === 'RETIRADA_NA_PORTARIA')) {
       // Nada muda no atendimento; o pedido fica vencido e o card vai ao
       // estado final (o Android fecha o card no 409).

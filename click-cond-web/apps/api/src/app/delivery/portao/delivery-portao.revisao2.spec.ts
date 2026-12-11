@@ -122,14 +122,18 @@ describe('autoatendimento no portão — segunda revisão', () => {
       expect(reaproveitou(perto)).toBe(true);
     });
 
-    it('dono do aviso sem vínculo atual com a unidade libera: a nuvem não abre', async () => {
+    // Seg-pessoas (11/12): antes o dono desvinculado "liberava" (a nuvem não abria, mas o porteiro via
+    // AUTORIZADA e liberava). Agora autorizar exige o vínculo atual.
+    it('dono do aviso sem vínculo atual com a unidade não autoriza: 403, a nuvem não abre e o pedido segue pendente', async () => {
       const k = montarPortao({ atendimentos: [aviso({ id_morador_user: 50 })] });
       await k.svc.criarPedido(TOKEN_PORTAO, entrada);
       expect(reaproveitou(k)).toBe(true);
       k.avancar(3000);
-      await k.delivery.atualizarStatus(4, { status: 'AUTORIZADA' } as any, { sub: 50, typeAccess: 'Morador', nome: 'Ex' } as any);
+      await expect(
+        k.delivery.atualizarStatus(4, { status: 'AUTORIZADA' } as any, { sub: 50, typeAccess: 'Morador', nome: 'Ex' } as any),
+      ).rejects.toThrow('Apenas a portaria');
       expect(k.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
-      expect(k.tabela('deliveryPedidosPortao')[0]).toMatchObject({ status: 'liberado', liberado_ate: null });
+      expect(k.tabela('deliveryPedidosPortao')[0]).toMatchObject({ status: 'pendente' });
     });
 
     it('morador com vínculo atual libera o aviso reaproveitado: a nuvem abre', async () => {

@@ -232,6 +232,24 @@ describe('DeliveryService — autoatendimento no portão', () => {
     await expect(svc.atualizarStatus(1, { status: 'AUTORIZADA' } as any, morador9)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  // Seg-pessoas (11/12): quem criou o aviso e saiu da unidade não autoriza (o porteiro liberaria pelo status).
+  it('dono do aviso sem vínculo atual com a unidade não autoriza nem manda retirar; recusar ainda pode', async () => {
+    for (const status of ['AUTORIZADA', 'RETIRADA_NA_PORTARIA']) {
+      const { svc } = montar({
+        atendimentos: [atendimentoAuto({ id_morador_user: 9 })],
+        pedidos: [pedidoPendente()],
+        vinculos: [{ id: 1, id_apto: 101, id_user: 7 }, { id: 2, id_apto: 102, id_user: 9 }],
+      });
+      await expect(svc.atualizarStatus(1, { status } as any, morador9)).rejects.toBeInstanceOf(ForbiddenException);
+    }
+    const { svc } = montar({
+      atendimentos: [atendimentoAuto({ id_morador_user: 9 })],
+      pedidos: [pedidoPendente()],
+      vinculos: [{ id: 1, id_apto: 101, id_user: 7 }, { id: 2, id_apto: 102, id_user: 9 }],
+    });
+    await expect(svc.atualizarStatus(1, { status: 'RECUSADA', motivo: 'Não pedi' } as any, morador9)).resolves.toMatchObject({ status: 'RECUSADA' });
+  });
+
   it('morador não cancela atendimento sem dono', async () => {
     const { svc } = montar({ atendimentos: [atendimentoAuto({ status: 'AGENDADA' })] });
     await expect(svc.atualizarStatus(1, { status: 'CANCELADA', motivo: 'x' } as any, morador7)).rejects.toThrow(
