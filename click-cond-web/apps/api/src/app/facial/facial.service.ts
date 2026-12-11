@@ -1,5 +1,6 @@
 import { normalizarFotoParaTerminal } from './foto-terminal.util';
 import { rostosQueNaoDeviamEstar, type FonteRosto, type LinhaComRosto } from './revogados-no-aparelho.util';
+import { deveAlertarReentrada, limitePosEntradaAuto } from './leitor-auto.util';
 import { moradorSemUnidade } from './morador-sem-unidade.util';
 import {
   BadRequestException,
@@ -4532,8 +4533,11 @@ export class FacialService {
     // undefined = sem fim (permanente).
     let validTo: string | undefined;
     const soParaSair = !!visitaAtiva && dentroDoCondominio && !liberaEntradaAgora;
+    // N3: visita de um dia sai até o fim do dia da entrada (Brasília), não até +24 h.
     const limiteDeQuemEstaDentro = soParaSair
-      ? this.formatDahuaTime(new Date(new Date(visitaAtiva.data_entrada).getTime() + 24 * 60 * 60 * 1000))
+      ? this.formatDahuaTime(
+          limitePosEntradaAuto(new Date(visitaAtiva.data_entrada), !valeAlemDeHoje(visitaAtiva.data_hora_termino)),
+        )
       : undefined;
     if (visitaAtiva && !soParaSair) {
       const fins: string[] = [];
@@ -5896,6 +5900,26 @@ export class FacialService {
    * o re-sync normal nunca mais o alcança). Roda de hora em hora (não só às 3h)
    * para fechar a janela de ~24h em que o fantasma continuava abrindo.
    */
+  /** N3 — alerta "possível reentrada" no console (auditoria). Nunca lança. */
+  private async alertarPossivelReentrada(device: any, idPessoa: number | null, entrada: Date | null): Promise<void> {
+    try {
+      await this.auditoria.registrar({
+        id_condominio: device.id_condominio,
+        usuario_nome: 'Sistema (leitor auto)',
+        acao: 'POSSIVEL_REENTRADA',
+        modulo: 'facial',
+        entidade_id: idPessoa ?? undefined,
+        descricao:
+          `Possível reentrada no terminal "${device.nome}": a visita foi registrada como SAÍDA ` +
+          (entrada ? `muito depois da entrada (${this.formatDahuaTime(entrada)}).` : 'sem entrada conhecida.') +
+          ' Confira se ela saiu sem passar pelo leitor e voltou.',
+        detalhes: { deviceId: device.id, deviceNome: device.nome, entrada: entrada?.toISOString() ?? null },
+      });
+    } catch (e: any) {
+      this.logger.warn(`alerta de possível reentrada falhou: ${e?.message ?? e}`);
+    }
+  }
+
   /** A6 — ver revogados-no-aparelho.util. Falha aqui não derruba a varredura de fantasmas. */
   private async revogarRostosIndevidos(idDevice: number, linhas: LinhaComRosto[]): Promise<void> {
     try {
@@ -7310,6 +7334,26 @@ export class FacialService {
         evento = 'entrada';
       } else {
         evento = eventoAlternado;
+      }
+    }
+
+    // N3: no leitor `auto`, "saída" inferida muito depois da entrada provavelmente
+    // é a visita VOLTANDO (saiu sem passar pelo leitor) — alerta no console.
+    if (direcaoInferida && evento === 'saida' && (tipoPessoa === 'visitante' || tipoPessoa === 'prestador')) {
+      if (estadoVisitante === undefined) {
+        estadoVisitante = await this.estadoDoVisitante(device.id_condominio, idPessoa);
+      }
+      const instanteEvento = isBacklog ? timestamp : new Date();
+      if (
+        deveAlertarReentrada({
+          direcaoInferida,
+          evento,
+          tipoPessoa,
+          entrada: estadoVisitante?.entrada ?? null,
+          instante: instanteEvento,
+        })
+      ) {
+        void this.alertarPossivelReentrada(device, idPessoa, estadoVisitante?.entrada ?? null);
       }
     }
 
