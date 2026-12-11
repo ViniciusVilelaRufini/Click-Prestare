@@ -96,6 +96,8 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   expect(alerta.mail).toEqual({ z: 1 });
   // Plantão: emergência toca os responsáveis; o vigia da voz e o aviso de alarmes saem do PlantaoModule.
   expect(alerta.responsaveis).toBeInstanceOf(ResponsaveisService);
+  // Revisão final F20: o chamar_responsavel também (sem ele, tudo vira sem_responsavel em silêncio).
+  expect(ia.responsaveis).toBeInstanceOf(ResponsaveisService);
   expect(m.get(VigiaVozService, { strict: false })).toBeDefined();
   expect(m.get(AlertaPlantaoService, { strict: false })).toBeDefined();
   expect(alerta.notifications).toBeDefined();

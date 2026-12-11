@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { dentroDoPlantao, MotivoResponsavel, ResponsavelEntrada, validarResponsaveis } from './horario-plantao';
@@ -11,6 +11,8 @@ export interface ResponsavelDaHora {
 
 export interface ResponsavelConfig extends ResponsavelEntrada {
   nome: string;
+  /** Perdeu o vínculo com o condomínio depois de salvo: não é chamado (daHora) e o console avisa. */
+  sem_vinculo: boolean;
 }
 
 export interface ConfigResponsaveis {
@@ -35,6 +37,8 @@ export interface AtorResponsaveis {
 
 @Injectable()
 export class ResponsaveisService {
+  private readonly logger = new Logger(ResponsaveisService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     @Optional() private readonly auditoria?: AuditoriaService,
@@ -52,9 +56,11 @@ export class ResponsaveisService {
       select: { id: true, name: true },
     });
     const nomes = new Map(users.map((u) => [u.id, u.name]));
+    const vinculados = await this.comVinculo(idCondominio, linhas.map((l) => l.id_user));
     const itens: ResponsavelConfig[] = linhas.map((l) => ({
       id_user: l.id_user,
       nome: nomes.get(l.id_user) || 'Responsável',
+      sem_vinculo: !vinculados.has(l.id_user),
       papel: l.papel,
       ordem: l.ordem,
       emergencia: l.emergencia === 1,
@@ -76,12 +82,7 @@ export class ResponsaveisService {
       if (!mapa.has(c.id_user)) mapa.set(c.id_user, c);
     };
 
-    const vinculos = await this.prisma.sindicos_Condominios.findMany({ where: { id_condominio: idCondominio } });
-    const idsSindicos = vinculos.map((v) => v.id_user);
-    const usersSindicos = idsSindicos.length
-      ? await this.prisma.users.findMany({ where: { id: { in: idsSindicos } }, select: { id: true, name: true } })
-      : [];
-    for (const u of usersSindicos) {
+    for (const u of await this.sindicosAtuais(idCondominio)) {
       incluir({ id_user: u.id, nome: u.name || 'Síndico', papel_sugerido: 'sindico', unidade: null });
     }
 
@@ -113,11 +114,17 @@ export class ResponsaveisService {
     const v = validarResponsaveis(corpo);
     if (!v.ok) throw new BadRequestException({ statusCode: 400, motivo: 'responsaveis_invalidos', message: v.mensagem });
     const permitidos = new Set((await this.candidatos(idCondominio)).map((c) => c.id_user));
-    if (v.itens.some((i) => !permitidos.has(i.id_user))) {
+    const fora = v.itens.map((i) => i.id_user).filter((id) => !permitidos.has(id));
+    if (fora.length) {
+      // Revisão final F1: diz quem é, para o síndico achar a linha (ex.: o morador que se mudou).
+      const users = await this.prisma.users.findMany({ where: { id: { in: fora } }, select: { id: true, name: true } });
+      const nomes = new Map(users.map((u) => [u.id, u.name]));
+      const quem = fora.map((id) => `${nomes.get(id)?.trim() || 'Pessoa'} (#${id})`).join(', ');
       throw new BadRequestException({
         statusCode: 400,
         motivo: 'responsavel_fora_do_condominio',
-        message: 'Só dá para escolher pessoas ligadas a este condomínio.',
+        message: `Só dá para escolher pessoas ligadas a este condomínio. Fora do condomínio: ${quem}.`,
+        id_users: fora,
       });
     }
     const flag = (b: boolean) => (b ? 1 : 0);
@@ -169,7 +176,15 @@ export class ResponsaveisService {
     });
     if (linhas.length === 0) return this.sindicosPadrao(idCondominio, motivo);
 
-    const doMotivo = linhas.filter((l) => l.ativo === 1 && l[motivo] === 1 && dentroDoPlantao(l, agora));
+    const naHora = linhas.filter((l) => l.ativo === 1 && l[motivo] === 1 && dentroDoPlantao(l, agora));
+    if (naHora.length === 0) return [];
+    // Revisão final F1/F11: o vínculo é conferido a cada uso, não só no salvar — o ex-morador ou o
+    // ex-zelador que ficou na lista não toca, não atende e não abre o portão.
+    const vinculados = await this.comVinculo(idCondominio, naHora.map((l) => l.id_user));
+    const doMotivo = naHora.filter((l) => vinculados.has(l.id_user));
+    if (doMotivo.length < naHora.length) {
+      this.logger.warn(`plantão: ${naHora.length - doMotivo.length} responsável(is) sem vínculo ignorado(s) no condomínio ${idCondominio}`);
+    }
     if (doMotivo.length === 0) return [];
     const users = await this.prisma.users.findMany({
       where: { id: { in: doMotivo.map((l) => l.id_user) } },
@@ -182,14 +197,38 @@ export class ResponsaveisService {
   /** Sem configuração, os síndicos atendem tudo menos "visitante sem resposta" (isso é do morador). */
   private async sindicosPadrao(idCondominio: number, motivo: MotivoResponsavel): Promise<ResponsavelDaHora[]> {
     if (motivo === 'sem_resposta') return [];
-    const vinculos = await this.prisma.sindicos_Condominios.findMany({ where: { id_condominio: idCondominio } });
-    if (vinculos.length === 0) return [];
-    const users = await this.prisma.users.findMany({
-      where: { id: { in: vinculos.map((v) => v.id_user) } },
-      select: { id: true, name: true },
-    });
+    const users = await this.sindicosAtuais(idCondominio);
     return users
       .sort((a, b) => a.id - b.id)
       .map((u) => ({ idUser: u.id, nome: u.name || 'Responsável', papel: 'sindico' }));
+  }
+
+  /**
+   * Síndicos do condomínio hoje: vínculo em Sindicos_Condominios E `is_sindico = 1` (revisão final
+   * F2/F10: o ex-síndico mantém o vínculo antigo; o mesmo filtro do alerta da IA).
+   */
+  private async sindicosAtuais(idCondominio: number, ids?: number[]): Promise<{ id: number; name: string | null }[]> {
+    const vinculos = await this.prisma.sindicos_Condominios.findMany({
+      where: { id_condominio: idCondominio, ...(ids ? { id_user: { in: ids } } : {}) },
+    });
+    if (vinculos.length === 0) return [];
+    return this.prisma.users.findMany({
+      where: { id: { in: vinculos.map((v) => v.id_user) }, is_sindico: 1 },
+      select: { id: true, name: true },
+    });
+  }
+
+  /** Dos `ids`, quem ainda é síndico, funcionário ou morador do condomínio (os mesmos vínculos de `candidatos`). */
+  private async comVinculo(idCondominio: number, ids: number[]): Promise<Set<number>> {
+    if (ids.length === 0) return new Set();
+    const [sindicos, funcs, moradores] = await Promise.all([
+      this.sindicosAtuais(idCondominio, ids),
+      this.prisma.funcionarios.findMany({ where: { id_condominio: idCondominio, id_user: { in: ids } }, select: { id_user: true } }),
+      this.prisma.apartamentos_Users.findMany({
+        where: { id_user: { in: ids }, apartamento: { id_condominio: idCondominio } },
+        select: { id_user: true },
+      }),
+    ]);
+    return new Set([...sindicos.map((u) => u.id), ...funcs.map((f) => f.id_user), ...moradores.map((m) => m.id_user)]);
   }
 }

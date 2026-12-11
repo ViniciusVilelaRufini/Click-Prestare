@@ -2,7 +2,15 @@ import { BadRequestException, ConflictException, HttpException, HttpStatus, Inje
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { InterfoneService, dadosToqueParaApp, dadosToqueResponsavel, lerIds, toqueAptoDaChamada, unidadeDaChamada } from './interfone.service';
+import {
+  InterfoneService,
+  dadosToqueParaApp,
+  dadosToqueResponsavel,
+  lerIds,
+  marcarResponsavelBloqueado,
+  toqueAptoDaChamada,
+  unidadeDaChamada,
+} from './interfone.service';
 import { InterfonePedidosService, TIPOS_PEDIDO } from './interfone-pedidos.service';
 import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
 import { InterfonePushService } from './interfone-push.service';
@@ -41,6 +49,11 @@ export interface ContextoIa {
   /** `nao_atendeu` | `recusou` | `sem_app` | `portaria` (motivo_portaria da chamada). */
   motivo: string;
   instrucao_entregas: string | null;
+  /**
+   * Há responsável de plantão para "morador não atende" agora (revisão final F23)? Sem ele a IA não
+   * oferece chamar o responsável no sem resposta (o padrão dos síndicos não cobre esse motivo).
+   */
+  responsavel_sem_resposta: boolean;
 }
 
 export type RespostaUnidade =
@@ -411,7 +424,19 @@ export class InterfoneIaService {
       unidade: portaria ? null : unidadeDaChamada(c) || null,
       motivo: c.motivo_portaria ?? (portaria ? 'portaria' : 'nao_atendeu'),
       instrucao_entregas: cond?.instrucao_entregas?.trim() || null,
+      responsavel_sem_resposta: await this.temResponsavelSemResposta(c.id_condominio),
     };
+  }
+
+  /** Só o booleano (nunca quem): falha na leitura → false (a IA não promete o que pode falhar). */
+  private async temResponsavelSemResposta(idCondominio: number): Promise<boolean> {
+    if (!this.responsaveis) return false;
+    try {
+      return (await this.responsaveis.daHora(idCondominio, 'sem_resposta', new Date(this.agora()))).length > 0;
+    } catch (e) {
+      this.logger.warn(`[ia] responsáveis de "sem resposta" indisponíveis (condomínio ${idCondominio}): ${(e as Error)?.message ?? e}`);
+      return false;
+    }
   }
 
   // ─────────────────────────────────────────── nomes do condomínio
@@ -760,6 +785,14 @@ export class InterfoneIaService {
       data: { ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000), recusas: null, tocou_ids: '[]', ia_responsavel_motivo: null },
     });
     if (w.count !== 1) throw foraDaIa();
+    // Revisão final F9/F17: a rodada de responsáveis acabou (o motivo foi zerado) — o celular deles
+    // para de tocar já, senão o Atender dá 403. Morador da unidade fica de fora: o toque novo é dele.
+    const responsaveisTocando = c.ia_responsavel_motivo
+      ? (lerIds(c.ia_responsaveis_tocados) ?? []).filter((u) => !moradores.includes(u))
+      : [];
+    if (responsaveisTocando.length) {
+      this.nucleo.emSegundoPlano(`fim do toque dos responsáveis na chamada ${c.id}`, () => this.push.fim(c.id, responsaveisTocando));
+    }
     this.nucleo.emSegundoPlano(`toque da IA na chamada ${c.id}`, async () => {
       const r = await this.push.tocar(c.id, moradores, dadosToqueParaApp(c));
       await this.nucleo.gravarTocou(c.id, r.ids);
@@ -779,45 +812,72 @@ export class InterfoneIaService {
    * Nunca devolve quem foi chamado (R-enum); só quantos.
    */
   async responsavel(id: number, b: { motivo?: unknown; resumo?: unknown } | null | undefined): Promise<RespostaResponsavel> {
-    const c = await this.naIa(id);
+    let c = await this.naIa(id);
     const motivo = b?.motivo;
     if (typeof motivo !== 'string' || !MOTIVOS_CHAMADA_RESPONSAVEL.has(motivo)) return { ok: false, motivo: 'motivo_invalido' };
-    await this.contar(c.id, 'responsavel');
     const m = motivo as MotivoChamadaResponsavel;
+    // Revisão final F6/F19/F35: "morador não atende" só depois de tentar o morador nesta chamada
+    // (chamar_morador ou um aviso pelo app). Antes de contar: a IA pode tentar de novo depois.
+    if (m === 'sem_resposta' && !(await this.tentouMorador(c.id))) return { ok: false, motivo: 'nao_permitido' };
+    await this.contar(c.id, 'responsavel');
     const emergencia = m === 'emergencia';
-    // Pedido negado por bloqueio não vira toque; emergência passa (é a vida de alguém, não a visita).
-    if (!emergencia && (await this.pedidos.negadoPorBloqueio(c.id))) return { ok: false, motivo: 'nao_permitido' };
+    // Pedido negado por bloqueio não vira toque; emergência passa (é a vida de alguém, não a visita),
+    // mas com a marca "pessoa bloqueada" para o responsável decidir informado (revisão final F3).
+    const bloqueado = await this.pedidos.negadoPorBloqueio(c.id);
+    if (!emergencia && bloqueado) return { ok: false, motivo: 'nao_permitido' };
     if (!this.responsaveis) return { ok: false, motivo: 'sem_responsavel' };
     const flag = m === 'pedido_do_visitante' ? 'condominio' : m;
     const lista = (await this.responsaveis.daHora(c.id_condominio, flag, new Date(this.agora()))).map((r) => r.idUser);
-    const ja = lerIds(c.ia_responsaveis_tocados) ?? [];
     const opcoes = { ignorarPreferencia: emergencia };
-    const candidatos = emergencia ? lista : lista.filter((u) => !ja.includes(u));
-    const alcancaveis = candidatos.length ? await this.push.podemTocar(candidatos, opcoes) : [];
-    // Fora da emergência, o próximo da ordem que o toque alcança: quem está sem app não trava a fila.
-    const proximo = candidatos.find((u) => alcancaveis.includes(u));
-    const rodada = emergencia ? lista : proximo !== undefined ? [proximo] : [];
-    if (!alcancaveis.length || !rodada.length) return { ok: false, motivo: 'sem_responsavel' };
-    const w = await this.prisma.interfone_Chamadas.updateMany({
-      where: { id: c.id, estado: 'ia' },
-      data: {
-        ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000),
-        recusas: null,
-        tocou_ids: '[]',
-        ia_responsavel_motivo: m,
-        ia_responsaveis_tocados: JSON.stringify([...new Set([...ja, ...rodada])]),
-      },
-    });
-    if (w.count !== 1) throw foraDaIa();
+    let rodada: number[] = [];
+    // Revisão final F18: grava só se `ia_responsaveis_tocados` ainda é o que foi lido; outra rodada
+    // gravou antes (duas chamadas juntas, duas réplicas) → relê e escolhe de novo, uma vez.
+    for (let tentativa = 0; ; tentativa++) {
+      const ja = lerIds(c.ia_responsaveis_tocados) ?? [];
+      const candidatos = emergencia ? lista : lista.filter((u) => !ja.includes(u));
+      const alcancaveis = candidatos.length ? await this.push.podemTocar(candidatos, opcoes) : [];
+      // Fora da emergência, o próximo da ordem que o toque alcança: quem está sem app não trava a fila.
+      const proximo = candidatos.find((u) => alcancaveis.includes(u));
+      rodada = emergencia ? lista : proximo !== undefined ? [proximo] : [];
+      if (!alcancaveis.length || !rodada.length) return { ok: false, motivo: 'sem_responsavel' };
+      const w = await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: c.id, estado: 'ia', ia_responsaveis_tocados: c.ia_responsaveis_tocados ?? null },
+        data: {
+          ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000),
+          recusas: null,
+          tocou_ids: '[]',
+          ia_responsavel_motivo: m,
+          ia_responsaveis_tocados: JSON.stringify([...new Set([...ja, ...rodada])]),
+        },
+      });
+      if (w.count === 1) break;
+      if (tentativa >= 1) throw foraDaIa();
+      c = await this.naIa(id);
+    }
+    if (bloqueado) {
+      // Antes do toque: o primeiro GET do app do responsável já vê a marca. Falhou → o rótulo do push ainda avisa.
+      await marcarResponsavelBloqueado(this.estadoComp, c.id).catch((e) =>
+        this.logger.warn(`[ia] chamada ${c.id}: marca de pessoa bloqueada não gravou: ${(e as Error)?.message ?? e}`),
+      );
+    }
     // Sem nomes no log: só o motivo e quantos.
-    this.logger.log(`[ia] chamada ${c.id}: responsável chamado (${m}, ${rodada.length})`);
+    this.logger.log(`[ia] chamada ${c.id}: responsável chamado (${m}, ${rodada.length}${bloqueado ? ', pessoa bloqueada' : ''})`);
+    const chamada = c;
+    const tocar = rodada;
     this.nucleo.emSegundoPlano(`toque do responsável na chamada ${c.id}`, async () => {
-      const r = await this.push.tocar(c.id, rodada, dadosToqueResponsavel(c), opcoes);
-      await this.nucleo.gravarTocou(c.id, r.ids);
-      await this.nucleo.avaliarRecusas(c.id);
-      if (r.tocou === 0) this.logger.warn(`Interfone: o toque do responsável na chamada ${c.id} não saiu em nenhum aparelho.`);
+      const r = await this.push.tocar(chamada.id, tocar, dadosToqueResponsavel(chamada, { bloqueado }), opcoes);
+      await this.nucleo.gravarTocou(chamada.id, r.ids);
+      await this.nucleo.avaliarRecusas(chamada.id);
+      if (r.tocou === 0) this.logger.warn(`Interfone: o toque do responsável na chamada ${chamada.id} não saiu em nenhum aparelho.`);
     });
     return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c) };
+  }
+
+  /** A IA já tentou o morador nesta chamada: usou o chamar_morador ou há pedido (aviso pelo app)? */
+  private async tentouMorador(idChamada: number): Promise<boolean> {
+    const usos = Number((await this.estadoComp.obter<number>(`interfone:ia:uso:${idChamada}:chamar`))?.valor) || 0;
+    if (usos > 0) return true;
+    return (await this.prisma.interfone_Pedidos.count({ where: { id_chamada: idChamada } })) > 0;
   }
 
   // ─────────────────────────────────────────── tirar_foto

@@ -13,6 +13,8 @@ export interface AlertaDePlantao {
   titulo: string;
   corpo: string;
   dados?: Record<string, string>;
+  /** Hora do fato (ex.: o evento do Guarita), para o "Quando" do e-mail; sem ela, `agora`. */
+  quando?: Date;
 }
 
 export const JANELA_PADRAO_PLANTAO_MS = 10 * 60_000;
@@ -28,7 +30,7 @@ const FMT_QUANDO = new Intl.DateTimeFormat('pt-BR', {
 
 /**
  * Avisa os responsáveis de plantão (motivo "alarmes") por push e e-mail: alarme do Guarita, central
- * de voz fora do ar. Nunca lança: um alarme que falha no aviso não pode derrubar o registro do evento.
+ * de voz fora do ar. Sem destinatário → `sem_responsavel` (warn). Nunca lança: um alarme que falha no aviso não pode derrubar o registro do evento.
  */
 @Injectable()
 export class AlertaPlantaoService {
@@ -49,34 +51,43 @@ export class AlertaPlantaoService {
     agora: Date = new Date(),
     janelaMs: number = JANELA_PADRAO_PLANTAO_MS,
   ): Promise<{ avisados: number; motivo?: 'repetido' | 'sem_responsavel' }> {
+    const chaveJanela = `plantao:${e.idCondominio}:${e.chave}`;
+    let pegouJanela = false;
     try {
-      // Dedup compartilhado entre as instâncias: o mesmo pânico em 2 réplicas avisa uma vez.
-      const livre = await adquirirJanela(this.estado, `plantao:${e.idCondominio}:${e.chave}`, agora.getTime(), janelaMs);
-      if (!livre) return { avisados: 0, motivo: 'repetido' };
-
       const lista = await this.responsaveis.daHora(e.idCondominio, 'alarmes', agora);
-      if (lista.length === 0) {
+      // Revisão final F4/F14: alarme não olha Users.interfone_receber (preferência do toque do
+      // interfone); estar na lista de alarmes é a adesão. Quem não tem app recebe pelo e-mail.
+      const alvos = lista.length
+        ? (
+            await this.prisma.users.findMany({
+              where: { id: { in: lista.map((l) => l.idUser) } },
+              select: { id: true, name: true, email: true, fcm_token: true },
+            })
+          ).filter((u) => !!u.fcm_token || !!(u.email ?? '').trim())
+        : [];
+      if (alvos.length === 0) {
         this.logger.warn(`plantão: "${e.titulo}" (${e.chave}) sem responsável de alarmes no condomínio ${e.idCondominio}`);
         return { avisados: 0, motivo: 'sem_responsavel' };
       }
-      const users = await this.prisma.users.findMany({
-        where: { id: { in: lista.map((l) => l.idUser) } },
-        select: { id: true, name: true, email: true, fcm_token: true, interfone_receber: true },
-      });
-      // Quem desligou os avisos do app não é chamado por alarme (só emergência ignora a preferência).
-      const alvos = users.filter((u) => u.interfone_receber !== 0);
+      // Dedup compartilhado entre as instâncias: o mesmo pânico em 2 réplicas avisa uma vez. Só depois
+      // de haver destinatário (minor da Task 5): sem ninguém, a janela não é gasta.
+      if (!(await adquirirJanela(this.estado, chaveJanela, agora.getTime(), janelaMs))) return { avisados: 0, motivo: 'repetido' };
+      pegouJanela = true;
+
       const cond = await this.prisma.condominios.findUnique({ where: { id: e.idCondominio }, select: { nome: true } });
       const nomeCond = String(cond?.nome ?? '').replace(/\s+/g, ' ').trim();
-      const quando = FMT_QUANDO.format(agora).replace(', ', ' ');
+      const quando = FMT_QUANDO.format(e.quando ?? agora).replace(', ', ' ');
       const titulo = `${e.titulo}${nomeCond ? ` — ${nomeCond}` : ''}`;
       const dados = { type: 'plantao_alerta', id_condominio: String(e.idCondominio), ...(e.dados ?? {}) };
 
+      let entregues = 0;
       const envios: Promise<unknown>[] = [];
       const tokens = new Set(alvos.map((u) => u.fcm_token).filter((t): t is string => !!t));
       for (const token of tokens) {
         envios.push(
           Promise.resolve()
             .then(() => this.notifications.sendPushNotification(token, titulo, e.corpo, dados))
+            .then(() => entregues++)
             .catch((err) => this.logger.warn(`plantão: push falhou (${e.chave}): ${err?.message ?? err}`)),
         );
       }
@@ -88,15 +99,27 @@ export class AlertaPlantaoService {
         envios.push(
           Promise.resolve()
             .then(() => this.mail.sendAlertaPlantao(destino, u.name?.trim() || 'responsável', nomeCond, e.titulo, e.corpo, quando))
+            .then(() => entregues++)
             .catch((err) => this.logger.warn(`plantão: e-mail ao usuário #${u.id} falhou (${e.chave}): ${err?.message ?? err}`)),
         );
       }
       await Promise.all(envios);
+      if (entregues === 0) {
+        // Nada saiu: devolve a janela para o próximo alarme do mesmo aparelho poder avisar.
+        await this.liberarJanela(chaveJanela);
+        this.logger.error(`plantão: "${e.titulo}" (${e.chave}) não chegou a ninguém no condomínio ${e.idCondominio} (push e e-mail falharam)`);
+        return { avisados: 0 };
+      }
       this.logger.log(`plantão: "${e.titulo}" (${e.chave}) avisado a ${alvos.length} responsável(is) do condomínio ${e.idCondominio}`);
       return { avisados: alvos.length };
     } catch (err: any) {
+      if (pegouJanela) await this.liberarJanela(chaveJanela);
       this.logger.error(`plantão: aviso "${e.titulo}" (${e.chave}) falhou: ${err?.message ?? err}`);
       return { avisados: 0 };
     }
+  }
+
+  private async liberarJanela(chave: string): Promise<void> {
+    await this.estado.remover(chave).catch((err) => this.logger.warn(`plantão: janela ${chave} não liberada: ${err?.message ?? err}`));
   }
 }

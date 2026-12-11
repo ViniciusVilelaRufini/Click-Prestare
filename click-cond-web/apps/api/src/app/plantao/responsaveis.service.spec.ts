@@ -5,12 +5,16 @@ import { ResponsaveisService } from './responsaveis.service';
 const agora = new Date('2026-12-09T13:00:00Z');
 
 const users = [
-  { id: 50, name: 'Síndica Ana' },
-  { id: 51, name: 'Síndico Beto' },
-  { id: 52, name: 'Síndico de outro' },
+  { id: 50, name: 'Síndica Ana', is_sindico: 1 },
+  { id: 51, name: 'Síndico Beto', is_sindico: 1 },
+  { id: 52, name: 'Síndico de outro', is_sindico: 1 },
+  // Revisão final F2/F10: vínculo antigo em Sindicos_Condominios, mas não é mais síndico.
+  { id: 53, name: 'Ex-síndico', is_sindico: 0 },
   { id: 60, name: 'Zelador Caio' },
   { id: 61, name: 'Sub Dani' },
   { id: 62, name: null },
+  { id: 63, name: 'Ex-zelador' },
+  { id: 64, name: 'Ex-morador' },
 ];
 const linha = (extra: object) => ({
   id_condominio: 1, papel: 'zelador', ordem: 0, emergencia: 1, condominio: 1, sem_resposta: 0,
@@ -24,6 +28,21 @@ function montar(linhas: object[]) {
       { id: 1, id_user: 50, id_condominio: 1 },
       { id: 2, id_user: 51, id_condominio: 1 },
       { id: 3, id_user: 52, id_condominio: 2 },
+      { id: 4, id_user: 53, id_condominio: 1 },
+    ],
+    // Vínculo atual de quem está na lista (revisão final F1/F11): 63 e 64 perderam o deles.
+    funcionarios: [
+      { id: 1, id_user: 60, id_condominio: 1, nome: 'Caio' },
+      { id: 2, id_user: 63, id_condominio: 2, nome: 'Ex-zelador (hoje em outro prédio)' },
+    ],
+    apartamentos: [
+      { id: 10, id_condominio: 1, bloco: null, apto: '1' },
+      { id: 20, id_condominio: 2, bloco: null, apto: '9' },
+    ],
+    apartamentos_Users: [
+      { id: 1, id_apto: 10, id_user: 61 },
+      { id: 2, id_apto: 10, id_user: 62 },
+      { id: 3, id_apto: 20, id_user: 64 },
     ],
     portaria_Responsaveis: linhas,
   });
@@ -64,6 +83,22 @@ describe('ResponsaveisService.daHora', () => {
   it('todas inativas: lista vazia, não volta ao padrão dos síndicos', async () => {
     const s = montar([linha({ id: 1, id_user: 60, ativo: 0 })]);
     expect(await s.daHora(1, 'emergencia', agora)).toEqual([]);
+  });
+
+  it('ex-síndico (is_sindico 0 com vínculo antigo) fica fora do padrão', async () => {
+    const r = await montar([]).daHora(1, 'alarmes', agora);
+    expect(r.map((x) => x.idUser)).not.toContain(53);
+  });
+
+  it('quem perdeu o vínculo com o condomínio depois de salvo não é chamado (ex-zelador, ex-morador, ex-síndico)', async () => {
+    const s = montar([
+      linha({ id: 1, id_user: 63, ordem: 0 }),
+      linha({ id: 2, id_user: 64, papel: 'outro', ordem: 1 }),
+      linha({ id: 3, id_user: 53, papel: 'sindico', ordem: 2 }),
+      linha({ id: 4, id_user: 60, ordem: 3 }),
+      linha({ id: 5, id_user: 51, papel: 'sindico', ordem: 4 }),
+    ]);
+    expect((await s.daHora(1, 'emergencia', agora)).map((x) => x.idUser)).toEqual([60, 51]);
   });
 
   it('linhas de outro condomínio não contam', async () => {

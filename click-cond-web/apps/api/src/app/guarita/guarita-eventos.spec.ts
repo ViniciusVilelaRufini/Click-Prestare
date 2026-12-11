@@ -281,26 +281,68 @@ describe('Guarita — aviso aos responsáveis de plantão', () => {
     const plantao = { avisar: jest.fn(async () => ({ avisados: 1 })) };
     const realtime = { emitirPortaria: jest.fn(), emitirCentral: jest.fn() };
     const eventos = new GuaritaEventosService(base.db as any, (comRealtime ? realtime : undefined) as any, plantao as any);
+    // O evento de teste é de 15/11/2026 14:35:07 (Brasília): "agora" logo depois, ao vivo.
+    eventos.agora = () => OCORRIDO + 3_000;
     const agente = new GuaritaAgenteService(base.db as any, {} as any, undefined, undefined, eventos);
-    return { ...base, plantao, agente };
+    return { ...base, plantao, agente, eventos };
   }
+  const OCORRIDO = Date.parse('2026-11-15T17:35:07Z');
 
   it.each([
     ['pânico', { tipo: 9 }, 'panico', 'Pânico acionado'],
     ['porta violada', { tipo: 0xc, f1: 'F9' }, 'porta_violada', 'Porta violada'],
     ['porta aberta', { tipo: 0xc, f1: 'FF' }, 'porta_aberta', 'Porta aberta'],
   ])('%s avisa o plantão', async (_n, ev, tipo, titulo) => {
-    const { agente, device, plantao } = comPlantao();
+    const { agente, device, plantao, eventos } = comPlantao();
     await agente.registrarEventos(device, lote([evt(ev)]));
+    await eventos.ociosos();
     expect(plantao.avisar).toHaveBeenCalledWith(
-      expect.objectContaining({ idCondominio: 7, chave: `alarme:${tipo}:device:10`, titulo, corpo: expect.stringContaining(titulo) }),
+      expect.objectContaining({
+        idCondominio: 7,
+        chave: `alarme:${tipo}:device:10`,
+        titulo,
+        corpo: expect.stringContaining(titulo),
+        quando: new Date(OCORRIDO),
+      }),
     );
   });
 
   it('sem realtime o plantão ainda é avisado', async () => {
-    const { agente, device, plantao } = comPlantao(false);
+    const { agente, device, plantao, eventos } = comPlantao(false);
     await agente.registrarEventos(device, lote([evt({ tipo: 9 })]));
+    await eventos.ociosos();
     expect(plantao.avisar).toHaveBeenCalledTimes(1);
+  });
+
+  it('pânico relido na recuperação ou antigo não avisa o plantão (só fica no console)', async () => {
+    const rec = comPlantao();
+    await rec.agente.registrarEventos(rec.device, lote([evt({ tipo: 9 })], 0, 'recuperacao'));
+    await rec.eventos.ociosos();
+    expect(rec.db.linhas('guarita_Alertas')).toHaveLength(1);
+    expect(rec.plantao.avisar).not.toHaveBeenCalled();
+
+    const velho = comPlantao();
+    velho.eventos.agora = () => OCORRIDO + 11 * 60_000;
+    await velho.agente.registrarEventos(velho.device, lote([evt({ tipo: 9 })]));
+    await velho.eventos.ociosos();
+    expect(velho.db.linhas('guarita_Alertas')).toHaveLength(1);
+    expect(velho.plantao.avisar).not.toHaveBeenCalled();
+  });
+
+  it('o aviso do plantão não segura a resposta ao agente (segundo plano) e a falha só vai ao log', async () => {
+    const { agente, device, plantao, eventos } = comPlantao();
+    let soltar!: () => void;
+    plantao.avisar.mockImplementationOnce(() => new Promise<any>((res) => (soltar = () => res({ avisados: 1 }))));
+    await expect(agente.registrarEventos(device, lote([evt({ tipo: 9 })]))).resolves.toMatchObject({ novos: 1 });
+    expect(plantao.avisar).toHaveBeenCalledTimes(1);
+    soltar();
+    await eventos.ociosos();
+
+    plantao.avisar.mockImplementationOnce(async () => {
+      throw new Error('smtp fora');
+    });
+    await expect(agente.registrarEventos(device, lote([evt({ tipo: 0xc, f1: 'F9' })]))).resolves.toMatchObject({ novos: 1 });
+    await expect(eventos.ociosos()).resolves.toBeUndefined();
   });
 
   it('clonagem e bateria fraca não avisam o plantão', async () => {

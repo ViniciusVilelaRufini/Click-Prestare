@@ -18,7 +18,17 @@ import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.uti
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import type { RefsEvento } from '../common/evento-acesso.util';
 import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone } from '../common/origem-acesso.util';
-import { InterfoneService, UNIDADE_PLANTAO, ehResponsavelDaChamada, moradorChamadoPelaIa, resumoComUnidadeLegivel, unidadeDaChamada, visaoDoApp } from './interfone.service';
+import {
+  InterfoneService,
+  MARCA_PESSOA_BLOQUEADA,
+  UNIDADE_PLANTAO,
+  ehResponsavelDaChamada,
+  moradorChamadoPelaIa,
+  responsavelBloqueadoNaChamada,
+  resumoComUnidadeLegivel,
+  unidadeDaChamada,
+  visaoDoApp,
+} from './interfone.service';
 import { InterfonePushService } from './interfone-push.service';
 import { VozControleClient } from './voz-controle.client';
 import { DadosEntrada, PapelVoz, assinarTokenVoz, credencialTurn, montarDadosEntrada } from './token-voz';
@@ -667,15 +677,30 @@ export class InterfoneAcoesService {
     // Produção 01/12 (chamada 182): sem contexto (o "Abrir portão" à parte), mas com um cadastro feito NESTA
     // chamada — a pessoa dele no evento, a unidade da visita (a facial_portaria não tem) e a entrada marcada.
     const doCadastro = ctx ? null : await this.cadastroDaChamada(c, quem.papel);
-    const contexto = ctx ?? doCadastro?.ctx;
     const unidade = unidadeDoCadastro || unidadeDaChamada(c) || doCadastro?.unidade || '';
+    const nomeResponsavel = responsavel ? c.atendida_por_nome || quem.nome || 'responsável' : '';
+    // Revisão final F8: sem cadastro, o evento de acesso diz que foi o plantão e quem abriu (no
+    // histórico, não vira "Interfone portaria" igual ao porteiro). O visitante não vê o evento.
+    const contexto =
+      ctx ??
+      doCadastro?.ctx ??
+      (responsavel
+        ? {
+            origem: 'interfone' as const,
+            tipoPessoa: 'visitante',
+            nomePessoa: `Interfone ${unidade || 'portaria'} — plantão: ${nomeResponsavel}`.slice(0, NOME_EVENTO_MAX),
+            refs: { origem: 'interfone_direto' as const, id_operador_user: quem.uid },
+          }
+        : undefined);
+    // Revisão final F3: a emergência tocou o responsável com a pessoa bloqueada — fica na auditoria.
+    const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
     // Responsável de plantão: quem abriu e por que a IA o chamou (sem unidade, o rótulo do plantão).
     const motivoResponsavel = responsavel ? (c.ia_responsavel_motivo ?? '') : '';
     const descricao = responsavel
-      ? `Portão "${c.facial.nome}" aberto por ${c.atendida_por_nome || quem.nome || 'responsável'} (responsável de plantão, motivo ${motivoResponsavel})`
+      ? `Portão "${c.facial.nome}" aberto por ${nomeResponsavel} (responsável de plantão, motivo ${motivoResponsavel}${bloqueado ? ', pessoa bloqueada' : ''})`
       : c.tipo === TIPO_UNIDADE_FACIAL
       ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${contexto ? ` — ${contexto.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : ligacaoParaFacial
@@ -688,6 +713,7 @@ export class InterfoneAcoesService {
       detalhes: {
         ...(motivoCentral ? { motivo: motivoCentral } : {}),
         ...(responsavel ? { responsavel_motivo: motivoResponsavel } : {}),
+        ...(bloqueado ? { bloqueado: true } : {}),
         ...(extra?.detalhes ?? {}),
         ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
         ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
@@ -1924,13 +1950,19 @@ export class InterfoneAcoesService {
     const vinculo = await this.vinculoOuResponsavel(c, idUser, true);
     const responsavel = vinculo === null;
     if (vinculo) this.assertDesdeDoVinculo(vinculo, c.created_at, 'Chamada não encontrada.');
+    // Revisão final F5/F16: o responsável só lê a chamada viva — encerrada, a foto do visitante e o
+    // resultado deixam de ser dele (não há vínculo com a unidade para limitar no tempo).
+    if (responsavel && c.estado === 'encerrada') throw new NotFoundException('Chamada não encontrada.');
+    const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
     const visao = visaoDoApp(c, this.agora(), { responsavel });
     return {
       id: c.id,
       tipo: visao.tipo,
       estado: visao.estado,
       resultado: c.resultado ?? null,
-      unidade: responsavel ? unidadeDaChamada(c) || UNIDADE_PLANTAO : unidadeDaChamada(c),
+      unidade: responsavel
+        ? `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}`
+        : unidadeDaChamada(c),
       // Rodada de correções 30/11: o app escreve o "Enviar PIN" com o condomínio DA CHAMADA (o
       // morador pode ter unidade em mais de um).
       condominio: c.condominio?.nome ?? null,

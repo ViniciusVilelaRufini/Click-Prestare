@@ -2463,7 +2463,7 @@ model Interfone_Chamadas {
   ia_iniciada_em        DateTime?       @db.DateTime(0)
   /// A IA chamou o morador (o atender do morador em estado 'ia' exige isto).
   ia_chamando_em        DateTime?       @db.DateTime(0)
-  /// Por que a IA chamou um responsável de plantão: 'emergencia' | 'condominio' | 'sem_resposta' | 'alarmes'.
+  /// Por que a IA chamou um responsável de plantão: 'emergencia' | 'condominio' | 'sem_resposta' | 'pedido_do_visitante'.
   ia_responsavel_motivo String?         @db.VarChar(20)
   /// JSON com os responsáveis já tocados nesta chamada (Users.id), para não repetir.
   ia_responsaveis_tocados String?       @db.Text

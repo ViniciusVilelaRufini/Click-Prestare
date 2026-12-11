@@ -10,12 +10,16 @@ const item = (extra: object = {}) => ({
 function montar(linhas: object[] = []) {
   const { prisma, tabelas } = criarBancoFalso({
     users: [
-      { id: 50, name: 'Síndica Ana' },
+      { id: 50, name: 'Síndica Ana', is_sindico: 1 },
       { id: 60, name: 'Zelador Caio' },
       { id: 70, name: 'Morador Bia' },
       { id: 80, name: 'De outro condomínio' },
+      { id: 90, name: 'Ex-síndico', is_sindico: 0 },
     ],
-    sindicos_Condominios: [{ id: 1, id_user: 50, id_condominio: 1 }],
+    sindicos_Condominios: [
+      { id: 1, id_user: 50, id_condominio: 1 },
+      { id: 2, id_user: 90, id_condominio: 1 },
+    ],
     funcionarios: [{ id: 1, id_user: 60, id_condominio: 1, nome: 'Caio Zelador' }],
     condominios: [{ id: 1 }, { id: 2 }],
     apartamentos: [
@@ -58,11 +62,15 @@ describe('ResponsaveisService (configuração)', () => {
     );
   });
 
-  it('id_user de outro condomínio é recusado e nada é gravado', async () => {
+  it('id_user de outro condomínio é recusado (a mensagem diz quem) e nada é gravado', async () => {
     const m = montar();
-    await expect(m.svc.salvar(1, [item({ id_user: 80 })], ATOR)).rejects.toMatchObject({
+    await expect(m.svc.salvar(1, [item(), item({ id_user: 80, ordem: 1 })], ATOR)).rejects.toMatchObject({
       status: 400,
-      response: expect.objectContaining({ motivo: 'responsavel_fora_do_condominio' }),
+      response: expect.objectContaining({
+        motivo: 'responsavel_fora_do_condominio',
+        message: expect.stringContaining('De outro condomínio (#80)'),
+        id_users: [80],
+      }),
     });
     expect((await m.svc.listar(1)).usando_padrao).toBe(true);
     expect(m.auditoria.registrar).not.toHaveBeenCalled();
@@ -80,6 +88,20 @@ describe('ResponsaveisService (configuração)', () => {
     await m.svc.salvar(1, [item()], ATOR);
     const r = await m.svc.salvar(1, [], ATOR);
     expect(r.usando_padrao).toBe(true);
+  });
+
+  it('listar marca quem perdeu o vínculo depois de salvo (sem_vinculo)', async () => {
+    const m = montar();
+    await m.svc.salvar(1, [item(), item({ id_user: 70, papel: 'outro', ordem: 1 })], ATOR);
+    m.tabelas['apartamentos_Users'].splice(0, 1); // a Bia se mudou
+    const r = await m.svc.listar(1);
+    expect(r.itens.map((i) => [i.id_user, i.sem_vinculo])).toEqual([[60, false], [70, true]]);
+  });
+
+  it('ex-síndico (is_sindico 0) não aparece como candidato nem no padrão', async () => {
+    const m = montar();
+    expect((await m.svc.candidatos(1)).map((c) => c.id_user)).not.toContain(90);
+    expect((await m.svc.listar(1)).padrao.map((p) => p.idUser)).toEqual([50]);
   });
 
   it('candidatos: sem repetir quem é síndico e morador, com unidade, por nome', async () => {

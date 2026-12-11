@@ -55,6 +55,18 @@ function alertaDoEvento(e: EventoGuarita): { tipo: string; titulo: string } | nu
   }
 }
 
+/** Alertas que também vão ao celular dos responsáveis de plantão. */
+const TITULO_PLANTAO: Record<string, string> = {
+  [TIPOS_ALERTA.panico]: 'Pânico acionado',
+  [TIPOS_ALERTA.portaViolada]: 'Porta violada',
+  [TIPOS_ALERTA.portaAberta]: 'Porta aberta',
+};
+/**
+ * Só o evento ao vivo e recente avisa o plantão (revisão final F12): a recuperação relê a memória do
+ * Guarita (até 8.192 eventos) e um pânico de dias atrás não pode acordar ninguém de madrugada.
+ */
+const PLANTAO_EVENTO_RECENTE_MS = 10 * 60_000;
+
 /**
  * Eventos do Guarita (frames de 16 bytes repassados pelo agente).
  *
@@ -71,17 +83,15 @@ function alertaDoEvento(e: EventoGuarita): { tipo: string; titulo: string } | nu
  *
  * NÃO validado em aparelho.
  */
-/** Alertas que também vão ao celular dos responsáveis de plantão. */
-const TITULO_PLANTAO: Record<string, string> = {
-  [TIPOS_ALERTA.panico]: 'Pânico acionado',
-  [TIPOS_ALERTA.portaViolada]: 'Porta violada',
-  [TIPOS_ALERTA.portaAberta]: 'Porta aberta',
-};
 
 @Injectable()
 export class GuaritaEventosService {
   private readonly logger = new Logger(GuaritaEventosService.name);
   private readonly estado: EstadoCompartilhado;
+  /** Público para os testes; em produção é Date.now. */
+  agora: () => number = () => Date.now();
+  /** Avisos de plantão em segundo plano (revisão final F13): o lote do agente não espera push/SMTP. */
+  private readonly pendentes = new Set<Promise<void>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -152,7 +162,7 @@ export class GuaritaEventosService {
       });
       if (r.count !== 1) continue;
       try {
-        await this.processar(device, chave, x.frame, x.evento, dataDoEvento(x.evento.dataHora, delta));
+        await this.processar(device, chave, x.frame, x.evento, dataDoEvento(x.evento.dataHora, delta), x.origem);
         novos++;
       } catch (err: any) {
         await this.prisma.guarita_Eventos.updateMany({ where: { id_device: device.id, chave }, data: { id_acesso: null } }).catch(() => undefined);
@@ -167,7 +177,7 @@ export class GuaritaEventosService {
    * nulo = ainda não processado; 0 = processado sem acesso no histórico; > 0 =
    * o acesso em Acessos_Facial.
    */
-  private async processar(device: GuaritaDoAgente, chave: string, frame: string, e: EventoGuarita, ocorrido: Date | null) {
+  private async processar(device: GuaritaDoAgente, chave: string, frame: string, e: EventoGuarita, ocorrido: Date | null, origem: string) {
     if ((e.tipo === 0 || e.tipo === 1) && ocorrido) {
       const acesso = await this.registrarAcesso(device, e, ocorrido);
       if (acesso) {
@@ -175,12 +185,12 @@ export class GuaritaEventosService {
       }
     }
     const alerta = alertaDoEvento(e);
-    if (alerta) await this.criarAlerta(device, alerta.tipo, alerta.titulo, e, frame, ocorrido);
+    if (alerta) await this.criarAlerta(device, alerta.tipo, alerta.titulo, e, frame, ocorrido, origem);
     // Bateria (bit 7 de flags0) só vale com RF/TA nos tipos 0 e 9 (no tipo 1 o bit é "sem sentido").
     if ((e.tipo === 0 || e.tipo === 9) && (e.receptorTipo === 1 || e.receptorTipo === 2) && e.bateriaFraca) {
       const chave = `guarita:bateria:${device.id}:${e.receptorTipo}:${e.serialHex}`;
       if (await this.estado.criarSeAusente(chave, true, BATERIA_INTERVALO_MS)) {
-        await this.criarAlerta(device, TIPOS_ALERTA.bateriaFraca, 'Bateria fraca', e, frame, ocorrido);
+        await this.criarAlerta(device, TIPOS_ALERTA.bateriaFraca, 'Bateria fraca', e, frame, ocorrido, origem);
       }
     }
   }
@@ -290,6 +300,7 @@ export class GuaritaEventosService {
     e: EventoGuarita,
     frame: string,
     ocorrido: Date | null,
+    origem: string,
   ) {
     const sigla = SIGLA_TIPO[e.receptorTipo];
     const quem = sigla ? ` (${sigla} ${e.serialHex}, unidade ${e.unidade} bloco ${e.bloco})` : '';
@@ -313,23 +324,39 @@ export class GuaritaEventosService {
     });
     await this.avisarAlerta(alerta);
     // Fora do avisarAlerta: sem realtime (nenhum console aberto) o responsável ainda precisa saber.
-    await this.avisarPlantao(device, tipo, alerta.descricao);
+    this.avisarPlantao(device, tipo, alerta.descricao, ocorrido, origem);
   }
 
-  /** Pânico e porta violada/aberta chegam ao celular do responsável; os demais tipos ficam no console. */
-  private async avisarPlantao(device: GuaritaDoAgente, tipo: string, descricao: string) {
+  /**
+   * Pânico e porta violada/aberta chegam ao celular do responsável; os demais tipos ficam no console.
+   * Só ao vivo e recente (F12) e em segundo plano (F13): o dedup fica dentro do AlertaPlantaoService.
+   */
+  private avisarPlantao(device: GuaritaDoAgente, tipo: string, descricao: string, ocorrido: Date | null, origem: string): void {
     const titulo = TITULO_PLANTAO[tipo];
     if (!titulo || !this.plantao) return;
-    try {
-      await this.plantao.avisar({
-        idCondominio: device.id_condominio,
-        chave: `alarme:${tipo}:device:${device.id}`,
-        titulo,
-        corpo: descricao,
-      });
-    } catch (e) {
-      this.logger.warn(`Guarita: aviso de plantão do alerta ${tipo} falhou: ${(e as Error)?.message ?? e}`);
-    }
+    if (origem === 'recuperacao') return;
+    if (ocorrido && this.agora() - ocorrido.getTime() >= PLANTAO_EVENTO_RECENTE_MS) return;
+    const p = Promise.resolve()
+      .then(() =>
+        this.plantao!.avisar({
+          idCondominio: device.id_condominio,
+          chave: `alarme:${tipo}:device:${device.id}`,
+          titulo,
+          corpo: descricao,
+          ...(ocorrido ? { quando: ocorrido } : {}),
+        }),
+      )
+      .then(
+        () => undefined,
+        (e) => this.logger.warn(`Guarita: aviso de plantão do alerta ${tipo} falhou: ${(e as Error)?.message ?? e}`),
+      )
+      .finally(() => this.pendentes.delete(p));
+    this.pendentes.add(p);
+  }
+
+  /** Espera os avisos de plantão em segundo plano (testes). */
+  async ociosos(): Promise<void> {
+    while (this.pendentes.size) await Promise.all([...this.pendentes]);
   }
 
   /**

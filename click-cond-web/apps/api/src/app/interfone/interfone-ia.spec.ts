@@ -1,5 +1,5 @@
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
-import { InterfoneService } from './interfone.service';
+import { InterfoneService, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
 import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
@@ -38,9 +38,11 @@ const DADOS_DO_MORADOR = ['Joaquim', 'Pereira', '17991234567', '99123-4567', 'jo
 const PLANTAO = {
   users: [
     { id: 9, name: 'Zé Zelador', phone: '17990000009', email: 'ze@exemplo.com.br', fcm_token: 'f9', interfone_receber: 1 },
-    { id: 50, name: 'Sílvia Síndica', phone: '17990000050', email: 'silvia@exemplo.com.br', fcm_token: 'f50', interfone_receber: 1 },
+    { id: 50, name: 'Sílvia Síndica', phone: '17990000050', email: 'silvia@exemplo.com.br', fcm_token: 'f50', interfone_receber: 1, is_sindico: 1 },
   ],
   sindicos_Condominios: [{ id: 1, id_user: 50, id_condominio: 1 }],
+  // O zelador da lista é funcionário do condomínio (daHora reconfere o vínculo — revisão final F1).
+  funcionarios: [{ id: 1, id_user: 9, id_condominio: 1, nome: 'Zé Zelador' }],
   portaria_Responsaveis: [
     { id: 1, id_condominio: 1, id_user: 9, papel: 'zelador', ordem: 0, emergencia: 1, condominio: 1, sem_resposta: 1, alarmes: 1, dias: '0123456', hora_inicio: null, hora_fim: null, ativo: 1 },
     { id: 2, id_condominio: 1, id_user: 50, papel: 'sindico', ordem: 1, emergencia: 1, condominio: 1, sem_resposta: 1, alarmes: 1, dias: '0123456', hora_inicio: null, hora_fim: null, ativo: 1 },
@@ -78,6 +80,7 @@ function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null; p
     ],
     sindicos_Condominios: o.plantao ? PLANTAO.sindicos_Condominios : [],
     portaria_Responsaveis: o.plantao ? PLANTAO.portaria_Responsaveis : [],
+    funcionarios: o.plantao ? PLANTAO.funcionarios : [],
     apartamentos_Users: [
       { id: 1, id_apto: 100, id_user: 7, vencimento: null },
       { id: 2, id_apto: 100, id_user: 8, vencimento: null },
@@ -307,7 +310,19 @@ describe('portaria virtual — contexto', () => {
       unidade: 'Bloco A · Apto 106',
       motivo: 'recusou',
       instrucao_entregas: 'Entregas ficam na portaria.',
+      responsavel_sem_resposta: false,
     });
+  });
+
+  it('responsavel_sem_resposta: verdadeiro só com alguém de plantão para "morador não atende" (F23)', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    await expect(m.ctrl.contexto(TOKEN, id)).resolves.toMatchObject({ responsavel_sem_resposta: true });
+    for (const l of m.tabelas['portaria_Responsaveis']) l.sem_resposta = 0;
+    await expect(m.ctrl.contexto(TOKEN, id)).resolves.toMatchObject({ responsavel_sem_resposta: false });
+    // Padrão (sem configuração): os síndicos não atendem "sem resposta".
+    m.tabelas['portaria_Responsaveis'].length = 0;
+    await expect(m.ctrl.contexto(TOKEN, id)).resolves.toMatchObject({ responsavel_sem_resposta: false });
   });
 
   it('facial_portaria: sem unidade (mesmo depois de identificada) e motivo portaria; sem instrução → null', async () => {
@@ -320,6 +335,7 @@ describe('portaria virtual — contexto', () => {
       unidade: null,
       motivo: 'portaria',
       instrucao_entregas: null,
+      responsavel_sem_resposta: false,
     });
   });
 });
@@ -1413,6 +1429,8 @@ describe('portaria virtual — chamar_responsavel', () => {
   it('com unidade, o toque leva o rótulo da unidade', async () => {
     const m = montar({ plantao: true });
     const id = await chamada(m);
+    await m.ctrl.chamar(TOKEN, id);
+    await m.esperar();
     m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
     await m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' });
     await m.esperar();
@@ -1456,14 +1474,78 @@ describe('portaria virtual — chamar_responsavel', () => {
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
   });
 
-  it('chamar_morador depois do responsável zera o motivo (quem tocou como responsável deixa de atender)', async () => {
+  it('chamar_morador depois do responsável zera o motivo e para o toque dele (push.fim, F9)', async () => {
     const m = montar({ plantao: true });
     const id = await chamada(m);
     m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
     await m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' });
     await m.esperar();
+    expect(m.push.fim).not.toHaveBeenCalled();
     await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: true, toque_s: 30 });
     expect(chamadaRow(m, id)).toMatchObject({ ia_responsavel_motivo: null, ia_responsaveis_tocados: '[9]' });
+    await m.esperar();
+    expect(m.push.fim).toHaveBeenCalledWith(id, [9]);
+    // Morador da unidade que também estava na rodada não recebe o fim (o toque novo é para ele).
+    expect(m.push.fim).not.toHaveBeenCalledWith(id, expect.arrayContaining([7]));
+  });
+
+  it('chamar_morador sem rodada de responsáveis não manda fim a ninguém', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    await m.ctrl.chamar(TOKEN, id);
+    await m.esperar();
+    expect(m.push.fim).not.toHaveBeenCalled();
+  });
+
+  it('sem_resposta sem tentativa com o morador nesta chamada → nao_permitido sem gastar uso (F6)', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    for (let i = 0; i < 4; i++) {
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    }
+    expect(m.push.tocar).not.toHaveBeenCalled();
+    // Com um pedido (aviso pelo app) nesta chamada, vale.
+    const id2 = await chamada(m);
+    m.tabelas['interfone_Pedidos'].push({ id: 900, id_chamada: id2, id_condominio: 1, estado: 'expirado', origem: 'ia', created_at: new Date(AGORA) });
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id2, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true, chamando: 1 });
+  });
+
+  it('responsável que perdeu o vínculo (funcionário removido) não toca (F1)', async () => {
+    const m = montar({ plantao: true });
+    m.tabelas['funcionarios'].length = 0;
+    const id = await portaria(m);
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [50] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 1 });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalledWith(id, [50], TOQUE_PLANTAO, { ignorarPreferencia: true });
+    expect(chamadaRow(m, id).ia_responsaveis_tocados).toBe('[50]');
+  });
+
+  it('emergência com pessoa bloqueada: toca, com "pessoa bloqueada" no rótulo e a marca gravada (F3)', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m);
+    jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+    m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalledWith(id, [9, 50], { ...TOQUE_PLANTAO, unidade: 'Portaria — plantão · pessoa bloqueada' }, { ignorarPreferencia: true });
+    expect(await responsavelBloqueadoNaChamada((m.ia as any).estadoComp, id)).toBe(true);
+  });
+
+  it('duas rodadas ao mesmo tempo não tocam a mesma pessoa duas vezes (F18)', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m);
+    m.push.tocar.mockResolvedValue({ tocou: 1, semApp: 0, ids: [] });
+    const [a, b] = await Promise.all([
+      m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' }),
+      m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' }),
+    ]);
+    expect([a, b]).toEqual([expect.objectContaining({ ok: true }), expect.objectContaining({ ok: true })]);
+    await m.esperar();
+    const tocados = m.push.tocar.mock.calls.map((c: any[]) => c[1]);
+    expect(tocados.sort()).toEqual([[50], [9]]);
+    expect(JSON.parse(chamadaRow(m, id).ia_responsaveis_tocados).sort()).toEqual([50, 9].sort());
   });
 });
 

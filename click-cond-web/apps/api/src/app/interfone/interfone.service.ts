@@ -55,6 +55,27 @@ export const AVISO_RECUSA_RESPONSAVEL = 'O responsável não atendeu.';
 /** Rótulo da chamada sem unidade no aparelho do responsável (o app mostra no lugar da unidade). */
 export const UNIDADE_PLANTAO = 'Portaria — plantão';
 /**
+ * Revisão final F3: a emergência toca o responsável mesmo com a pessoa bloqueada (socorro não é
+ * barrado por cadastro), mas o rótulo do toque e do estado avisa — o humano decide informado.
+ */
+export const MARCA_PESSOA_BLOQUEADA = ' · pessoa bloqueada';
+const MARCA_BLOQUEADO_TTL_MS = 15 * 60_000;
+const chaveResponsavelBloqueado = (idChamada: number) => `interfone:ia:responsavel_bloqueado:${idChamada}`;
+
+/** Grava (entre as instâncias) que a rodada de emergência desta chamada foi para uma pessoa bloqueada. */
+export function marcarResponsavelBloqueado(estado: EstadoCompartilhado, idChamada: number): Promise<void> {
+  return estado.definir(chaveResponsavelBloqueado(idChamada), true, MARCA_BLOQUEADO_TTL_MS);
+}
+
+/** A rodada de responsáveis desta chamada foi para uma pessoa bloqueada? Estado indisponível: não sabe → false. */
+export async function responsavelBloqueadoNaChamada(estado: EstadoCompartilhado, idChamada: number): Promise<boolean> {
+  try {
+    return !!(await estado.obter<boolean>(chaveResponsavelBloqueado(idChamada)))?.valor;
+  } catch {
+    return false;
+  }
+}
+/**
  * Ligação originada (portaria → unidade, unidade → portaria) não atendida em
  * toque + isto é dada como `falha`: a origem pode nunca conectar (microfone
  * negado, app fechado, JsSIP falhou) e ninguém encerraria.
@@ -271,14 +292,17 @@ export function dadosToqueParaApp(c: {
 }
 
 /** O toque do responsável: sempre a tela do portão (vídeo e Abrir); sem unidade, "Portaria — plantão". */
-export function dadosToqueResponsavel(c: {
-  apartamento?: { apto: string | null; bloco: string | null } | null;
-  facial?: { nome: string } | null;
-  condominio?: { nome?: string | null } | null;
-}): DadosToque {
+export function dadosToqueResponsavel(
+  c: {
+    apartamento?: { apto: string | null; bloco: string | null } | null;
+    facial?: { nome: string } | null;
+    condominio?: { nome?: string | null } | null;
+  },
+  opcoes?: { bloqueado?: boolean },
+): DadosToque {
   return {
     tipo: 'facial_unidade',
-    unidade: unidadeDaChamada(c) || UNIDADE_PLANTAO,
+    unidade: `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${opcoes?.bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}`,
     portao: c.facial?.nome ?? 'Portaria',
     condominio: c.condominio?.nome ?? '',
   };

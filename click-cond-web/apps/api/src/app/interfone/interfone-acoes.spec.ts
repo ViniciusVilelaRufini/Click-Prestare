@@ -1,4 +1,4 @@
-import { InterfoneService, dadosToqueParaApp } from './interfone.service';
+import { InterfoneService, dadosToqueParaApp, marcarResponsavelBloqueado } from './interfone.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { InterfoneAcoesService, contextoAberturaDaPortaria, contextoAberturaDoMorador, contextoAberturaDoPedido } from './interfone-acoes.service';
 import { verificarTokenVoz } from './token-voz';
@@ -1232,6 +1232,45 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
         autor_id: 9,
         descricao: 'Portão "Portão social" aberto por Carla Vizinha (responsável de plantão, motivo condominio)',
         detalhes: expect.objectContaining({ responsavel_motivo: 'condominio' }),
+      }),
+    );
+  });
+
+  it('responsável abrindo: o evento de acesso diz que foi o plantão e quem abriu (F8)', async () => {
+    const { m, id } = await responsavelChamado();
+    await m.acoes.atender(id, CARLA);
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.abrir(id, CARLA)).resolves.toEqual({ ok: true });
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        nomePessoa: 'Interfone portaria — plantão: Carla Vizinha',
+        refs: expect.objectContaining({ origem: 'interfone_direto', id_chamada: id }),
+      }),
+    );
+  });
+
+  it('responsável não lê a chamada encerrada (404); o morador da unidade segue lendo (F5)', async () => {
+    const { m, id, linha } = await responsavelChamado({ semUnidade: false });
+    await expect(m.acoes.estadoParaApp(id, 9)).resolves.toMatchObject({ estado: 'chamando' });
+    linha.estado = 'encerrada';
+    linha.encerrada_em = new Date(AGORA);
+    await expect(m.acoes.estadoParaApp(id, 9)).rejects.toMatchObject({ status: 404 });
+    await expect(m.acoes.estadoParaApp(id, 7)).resolves.toMatchObject({ estado: 'encerrada' });
+  });
+
+  it('emergência com pessoa bloqueada: o estado do responsável e a auditoria do abrir levam a marca (F3)', async () => {
+    const { m, id } = await responsavelChamado();
+    await marcarResponsavelBloqueado((m.acoes as any).estadoComp, id);
+    await expect(m.acoes.estadoParaApp(id, 9)).resolves.toMatchObject({ unidade: 'Portaria — plantão · pessoa bloqueada' });
+    await m.acoes.atender(id, CARLA);
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.abrir(id, CARLA)).resolves.toEqual({ ok: true });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        descricao: expect.stringContaining('pessoa bloqueada'),
+        detalhes: expect.objectContaining({ bloqueado: true }),
       }),
     );
   });
