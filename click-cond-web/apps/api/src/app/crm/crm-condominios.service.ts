@@ -714,14 +714,15 @@ export class CrmCondominiosService {
     const resumo = await this.contar(id);
 
     await this.prisma.$transaction([
-      // agent_token = null derruba o agente local: FacialService.resolveAgente
-      // (por onde passa também resolveCondominioForAgent) deixa de encontrar o
-      // condomínio pelo agent_token, e o webhook_token dos terminais cai junto
-      // (ativo = 0 abaixo). O agente perde a sincronização.
+      // ativo = 0 já derruba o agente para tudo que não é remoção: FacialService.resolveAgente
+      // exige condomínio ativo, e o webhook_token dos terminais cai junto (ativo = 0 abaixo).
+      // F1 (11/12): o agent_token FICA. resolveAgenteInativo o usa para entregar só as
+      // remoções ao agente do condomínio desativado (zerado, a remoção nunca saía).
+      // Reativar devolve o mesmo token, sem reconfigurar o agente em campo.
       this.prisma.condominios.update({
         where: { id },
         // Legado sem aprovado_em: desativar não pode virar "em análise" (autocadastro nunca aprovado).
-        data: { ativo: 0, agent_token: null, aprovado_em: cond.aprovado_em ?? new Date() },
+        data: { ativo: 0, aprovado_em: cond.aprovado_em ?? new Date() },
       }),
       this.prisma.facial_Devices.updateMany({
         where: { id_condominio: id },
