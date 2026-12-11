@@ -144,6 +144,8 @@ export interface QualidadeIaResposta {
   periodo: { inicio: string; fim: string; dias: number };
   condominios: QualidadeIaCondominio[];
   total: QualidadeIaResumo;
+  /** A API leu só as chamadas mais recentes (teto de linhas); ausente em API antiga. */
+  truncado?: boolean;
 }
 
 /** Painel "Qualidade da portaria virtual" (GET /crm/interfone/qualidade-ia). */

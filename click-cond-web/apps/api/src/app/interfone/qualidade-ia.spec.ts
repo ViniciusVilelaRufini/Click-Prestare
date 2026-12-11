@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { agregarQualidadeIa, lerDias, lerIdCondominio, QualidadeIaService } from './qualidade-ia.service';
+import { agregarQualidadeIa, lerDias, lerIdCondominio, LIMITE_LINHAS, QualidadeIaService } from './qualidade-ia.service';
 import type { LinhaChamadaIa, LinhaPedidoIa } from './qualidade-ia.service';
 
 /*
@@ -255,6 +255,29 @@ describe('QualidadeIaService', () => {
     expect(prisma.interfone_Pedidos.findMany).not.toHaveBeenCalled();
     expect(r.condominios).toEqual([expect.objectContaining({ id_condominio: 2, nome: 'Jardins', chamadas_ia: 0, tempo_medio_decisao_s: null })]);
     expect(r.total.chamadas_ia).toBe(0);
+  });
+
+  it('M5: pede no máximo LIMITE_LINHAS+1 linhas, mais recentes primeiro, e marca truncado=false quando cabe', async () => {
+    const prisma = banco([ch({ id: 1, id_condominio: 1 })], [], [{ id: 1, nome: 'A' }]);
+    const r = await new QualidadeIaService(prisma).qualidade({ dias: 90, idCondominio: null, agora: AGORA });
+    const a = prisma.interfone_Chamadas.findMany.mock.calls[0][0];
+    expect(a.take).toBe(LIMITE_LINHAS + 1);
+    expect(a.orderBy).toEqual({ ia_iniciada_em: 'desc' });
+    expect(r.truncado).toBe(false);
+  });
+
+  it('M5: passou do teto → descarta a sobra, truncado=true e os pedidos só desde a chamada mais antiga lida', async () => {
+    const linhas = Array.from({ length: LIMITE_LINHAS + 1 }, (_, i) => ({
+      ...ch({ id: i + 1, id_condominio: 1, resultado: 'atendida_ia' }),
+      ia_iniciada_em: new Date(AGORA.getTime() - (i + 1) * 1000),
+    }));
+    const prisma = banco(linhas, [], [{ id: 1, nome: 'A' }]);
+    const r = await new QualidadeIaService(prisma).qualidade({ dias: 90, idCondominio: null, agora: AGORA });
+    expect(r.truncado).toBe(true);
+    expect(r.total.chamadas_ia).toBe(LIMITE_LINHAS);
+    const p = prisma.interfone_Pedidos.findMany.mock.calls[0][0];
+    expect(p.where.chamada.ia_iniciada_em.gte).toEqual(new Date(AGORA.getTime() - LIMITE_LINHAS * 1000));
+    expect(p.take).toBeGreaterThan(0);
   });
 
   it('condomínio filtrado inexistente: lista vazia', async () => {
