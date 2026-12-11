@@ -1,3 +1,4 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { MoradoresService } from './moradores.service';
 import { MoradoresController } from './moradores.controller';
@@ -131,7 +132,7 @@ describe('Revelar documento do morador — rota auditada', () => {
 
   it('controller exige operador', async () => {
     const service: any = { revelarDocumento: jest.fn(async () => ({ documento: 'x' })) };
-    const ctrl = new MoradoresController(service, { assertEntidade: jest.fn() } as any);
+    const ctrl = new MoradoresController(service, { assertEntidade: jest.fn(), ...operadorComFake() } as any);
     const morador: JwtPayload = { sub: 10, nome: 'Morador', typeAccess: 'Morador' };
     await expect(ctrl.revelarDocumento(1, 43, morador)).rejects.toBeInstanceOf(ForbiddenException);
     expect(service.revelarDocumento).not.toHaveBeenCalled();
@@ -200,7 +201,7 @@ describe('Ficha do morador (GET :id, POST, PUT) — documento mascarado', () => 
       create: jest.fn(async () => ({ ...ficha, credenciais_enviadas: false })),
       update: jest.fn(async () => ({ ...ficha })),
     };
-    const tenant: any = { assertEntidade: jest.fn(async () => undefined) };
+    const tenant: any = { assertEntidade: jest.fn(async () => undefined), ...operadorComFake() };
     return { ctrl: new MoradoresController(service, tenant), service };
   }
 
@@ -216,7 +217,7 @@ describe('Ficha do morador (GET :id, POST, PUT) — documento mascarado', () => 
     const criado: any = await ctrl.create(1, { nome: 'Ana', documento: '45346648852' } as any, porteiro);
     expect(criado.documento).toBe('***.***.*88-52');
     expect(criado.credenciais_enviadas).toBe(false);
-    const editado: any = await ctrl.update(43, { telefone: '1' } as any, porteiro);
+    const editado: any = await ctrl.update(1, 43, { telefone: '1' } as any, porteiro);
     expect(editado.documento).toBe('***.***.*88-52');
   });
 

@@ -87,12 +87,13 @@ export class MoradoresController {
   }
 
   @Post('import-bulk')
-  importBulk(
+  async importBulk(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Body() body: { linhas: any[] },
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'importar moradores em massa');
+    // F4-1: funcionário do app só com a flag `apartamentos` (síndico e console como antes).
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'importar moradores em massa');
     // A unidade da planilha que não existe só é criada por quem gerencia unidades — a mesma regra de
     // POST apartamentos: síndico, ou funcionário (inclusive no console por QR) com a permissão
     // "apartamentos". O porteiro importa só nas unidades que já existem.
@@ -136,7 +137,7 @@ export class MoradoresController {
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'ver o documento de um morador');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'ver o documento de um morador');
     return this.service.revelarDocumento(idCondominio, id, user);
   }
 
@@ -155,12 +156,14 @@ export class MoradoresController {
 
   @SkipAudit()
   @Post()
-  create(
+  async create(
     @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Body() body: Omit<CreateMoradorDto, 'id_condominio'>,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'cadastrar morador');
+    // F4-1: sem a flag `apartamentos` o funcionário do app criava conta de morador de qualquer unidade (com a senha
+    // no e-mail dele). As rotas do app já cobravam a flag; esta, não.
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'cadastrar morador');
     return this.service.create({ ...body, id_condominio: idCondominio }, user).then(fichaMascarada);
   }
 
@@ -185,11 +188,12 @@ export class MoradoresController {
   @SkipAudit()
   @Put(':id')
   async update(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
     @Param('id', ParseIntPipe) id: number,
     @Body() body: Partial<CreateMoradorDto>,
     @ReqUser() user: JwtPayload,
   ) {
-    assertOperador(user, 'editar morador');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'editar morador');
     const morador = await this.service.findOne(id);
     await this.tenant.assertEntidade((morador as any)?.id_condominio, user, `morador #${id}`);
     return fichaMascarada(await this.service.update(id, body, user));
@@ -197,8 +201,12 @@ export class MoradoresController {
 
   @SkipAudit()
   @Delete(':id')
-  async remove(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
-    assertOperador(user, 'remover morador');
+  async remove(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'remover morador');
     const morador = await this.service.findOne(id);
     await this.tenant.assertEntidade((morador as any)?.id_condominio, user, `morador #${id}`);
     // Faltava o `await` — terceira ocorrência do mesmo padrão (prestadores e
@@ -209,10 +217,14 @@ export class MoradoresController {
 
   @SkipAudit()
   @Post(':id/send-credentials')
-  async sendCredentials(@Param('id', ParseIntPipe) id: number, @ReqUser() user: JwtPayload) {
+  async sendCredentials(
+    @Param('idCondominio', ParseIntPipe) idCondominio: number,
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
     // Dispara e-mail/SMS com credencial de acesso. É a única rota daqui que o
     // app chama (tela do síndico), e assertOperador cobre síndico.
-    assertOperador(user, 'enviar credenciais de acesso');
+    await this.tenant.assertOperadorCom(idCondominio, 'apartamentos', user, 'enviar credenciais de acesso');
     const morador = await this.service.findOne(id);
     await this.tenant.assertEntidade((morador as any)?.id_condominio, user, `morador #${id}`);
     return this.service.sendCredentials(id, user);

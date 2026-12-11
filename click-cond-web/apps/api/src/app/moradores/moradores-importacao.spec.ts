@@ -1,3 +1,4 @@
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import { ForbiddenException } from '@nestjs/common';
 import { MoradoresService } from './moradores.service';
 import { MoradoresController } from './moradores.controller';
@@ -217,7 +218,15 @@ describe('MoradoresService.importBulk — data de nascimento', () => {
 describe('MoradoresController.importBulk — quem pode criar unidade', () => {
   function build(assertPermissaoFuncionario: jest.Mock = jest.fn(async () => undefined)) {
     const service: any = { importBulk: jest.fn(async () => ({ ok: true })) };
-    const tenant: any = { assertEntidade: jest.fn(), assertPermissaoFuncionario };
+    const tenant: any = {
+      assertEntidade: jest.fn(),
+      assertPermissaoFuncionario,
+      // F4-1: a importação inteira exige a flag para o funcionário; o fake consulta o mesmo mock.
+      assertOperadorCom: async (c: number, f: any, u: JwtPayload, ctx: string) => {
+        await operadorComFake({ apartamentos: true }).assertOperadorCom(c, f, u, ctx);
+        if ((u.typeAccess ?? '') === 'Funcionario') await assertPermissaoFuncionario(c, f, u);
+      },
+    };
     return { ctrl: new MoradoresController(service, tenant), service, tenant };
   }
   const opcoes = (service: any) => service.importBulk.mock.calls[0][2];
@@ -234,12 +243,12 @@ describe('MoradoresController.importBulk — quem pode criar unidade', () => {
     expect(opcoes(service)).toMatchObject({ podeCriarUnidade: true });
   });
 
-  it('funcionário no console por QR sem a permissão "apartamentos": não cria', async () => {
+  it('funcionário no console por QR sem a permissão "apartamentos": não importa (F4-1)', async () => {
     const { ctrl, service, tenant } = build(jest.fn(async () => { throw new ForbiddenException('sem permissão'); }));
     const func = { sub: 20, nome: 'F', typeAccess: 'Funcionario', id_condominio: 1 } as JwtPayload;
-    await ctrl.importBulk(1, { linhas: [] }, func);
+    await expect(ctrl.importBulk(1, { linhas: [] }, func)).rejects.toBeInstanceOf(ForbiddenException);
     expect(tenant.assertPermissaoFuncionario).toHaveBeenCalledWith(1, 'apartamentos', func);
-    expect(opcoes(service)).toMatchObject({ podeCriarUnidade: false });
+    expect(service.importBulk).not.toHaveBeenCalled();
   });
 
   it('funcionário com a permissão: cria', async () => {
