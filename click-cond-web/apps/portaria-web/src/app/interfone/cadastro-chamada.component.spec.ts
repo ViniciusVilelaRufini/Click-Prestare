@@ -973,4 +973,36 @@ describe('CadastroChamadaComponent — pré-preenchido pelo painel Liberar', () 
     expect(q('cadastro-chamada')).not.toBeNull();
     expect(q('prazo')).not.toBeNull();
   });
+
+  describe('Task 7b: rascunho para devolver ao painel global', () => {
+    it('rascunho() traz o que está no formulário (nome, CPF, tipo, unidade, caixa do rosto e foto tirada)', async () => {
+      const { fixture, q, estavel } = await ligar();
+      const comp = fixture.componentInstance;
+      q<HTMLInputElement>('consentimento')!.click();
+      await comp.tirarFoto();
+      await estavel();
+      expect(comp.rascunho()).toEqual({
+        nome: 'Érica Lima', cpf: '52998224725', id_apartamento: 100, tipo: 'servico', rotulo_apartamento: 'Bloco A · Apto 106',
+        consentimento: true, previa: 'https://s3/foto-nova.jpg',
+      });
+    });
+
+    it('sem cadastro aberto ou já concluído: rascunho() é null', async () => {
+      const { fixture, el, estavel } = await ligar();
+      const comp = fixture.componentInstance;
+      Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Cadastrar')!.click();
+      await estavel();
+      expect(store.cadastro()?.concluido).toBe(true);
+      expect(comp.rascunho()).toBeNull();
+      store.fecharCadastro();
+      expect(comp.rascunho()).toBeNull();
+    });
+
+    it('pré-cadastro com caixa do rosto e foto: o formulário volta com as duas', async () => {
+      const { q } = await ligar({ ...PRE, consentimento: true, previa: 'https://s3/foto-nova.jpg' });
+      expect(q<HTMLInputElement>('consentimento')!.checked).toBe(true);
+      expect(q<HTMLImageElement>('previa-foto')!.src).toBe('https://s3/foto-nova.jpg');
+    });
+  });
 });
+

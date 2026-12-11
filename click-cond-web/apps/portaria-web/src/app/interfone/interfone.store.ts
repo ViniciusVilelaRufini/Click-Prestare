@@ -61,9 +61,16 @@ export interface PreCadastroChamada {
   nome: string;
   cpf: string | null;
   id_apartamento: number | null;
-  tipo: 'visita' | 'servico';
+  /** O painel Liberar só manda 'visita' | 'servico'; 'entrega' vem do rascunho de um formulário devolvido. */
+  tipo: 'visita' | 'servico' | 'entrega';
   rotulo_apartamento?: string | null;
+  /** Rascunho devolvido ao painel global (Task 7b): caixa do rosto marcada e foto tirada no formulário anterior. */
+  consentimento?: boolean;
+  previa?: string | null;
 }
+
+/** Eventos do <video> do painel que indicam troca do stream (atribuir `srcObject` reinicia o carregamento). */
+const EVENTOS_TROCA_VIDEO = ['loadstart', 'emptied', 'loadedmetadata'] as const;
 
 interface EscutaPendente {
   escuta: EstadoEscuta | null;
@@ -256,6 +263,23 @@ export class InterfoneStore {
    * e o formulário consome isto. Não conectou ou acabou: some.
    */
   readonly preCadastro = signal<{ idChamada: number; dados: PreCadastroChamada } | null>(null);
+  /**
+   * Task 7b (dono, 11/12): a ligação pedida pelo painel Liberar fica DENTRO dele (vídeo, botões e cadastro). Enquanto
+   * true, o painel global não mostra a ligação nem o cadastro dela. Sai ao devolver (fechar o painel Liberar) ou quando
+   * não sobra nada da ligação (sem discagem, sem chamada e sem cadastro aberto).
+   */
+  readonly chamadaNoPainelLiberar = signal(false);
+  /** Segundo <video> (painel Liberar) que mostra o mesmo stream do <video> registrado pelo painel global. */
+  private espelho: HTMLVideoElement | null = null;
+  private readonly sincronizarEspelho = () => {
+    const el = this.espelho;
+    if (!el) return;
+    const src = this.video?.srcObject ?? null;
+    if ((el.srcObject ?? null) === src) return;
+    el.muted = true; // o som sai pelo <audio> do painel global
+    el.srcObject = src;
+    if (src) void el.play?.()?.catch(() => undefined);
+  };
   /** Chamada com o "Cadastrar" no ar: a resposta atrasada de uma chamada não solta (nem trava) a de outra. */
   private readonly cadastrandoId = signal<number | null>(null);
   private readonly fotografandoId = signal<number | null>(null);
@@ -380,6 +404,8 @@ export class InterfoneStore {
     this.limparChamada();
     this.zerarCadastro();
     this.preCadastro.set(null);
+    this.chamadaNoPainelLiberar.set(false);
+    this.espelharVideo(null);
     this.escutaPendente.clear();
     this.atendendo.set(null);
     this.discando.set(false);
@@ -393,8 +419,39 @@ export class InterfoneStore {
 
   /** O painel entrega os elementos onde o vídeo do facial e o áudio da chamada tocam. */
   registrarMidia(video: HTMLVideoElement | null, audio: HTMLAudioElement | null): void {
+    for (const ev of EVENTOS_TROCA_VIDEO) this.video?.removeEventListener(ev, this.sincronizarEspelho);
     this.video = video;
     this.audio = audio;
+    for (const ev of EVENTOS_TROCA_VIDEO) video?.addEventListener(ev, this.sincronizarEspelho);
+    this.sincronizarEspelho();
+  }
+
+  /**
+   * Task 7b: mostra o vídeo do facial também em `el` (o painel Liberar). Um MediaStream alimenta vários <video>; o
+   * áudio continua só no <audio> do painel global. null solta o espelho anterior.
+   */
+  espelharVideo(el: HTMLVideoElement | null): void {
+    const antigo = this.espelho;
+    if (antigo && antigo !== el) antigo.srcObject = null;
+    this.espelho = el;
+    this.sincronizarEspelho();
+  }
+
+  /**
+   * Task 7b: o painel Liberar fechou com a ligação dentro dele — a ligação volta ao painel global, sem encerrar. Com o
+   * cadastro aberto (e não concluído), o rascunho do formulário de lá vira o pré-cadastro do formulário de cá.
+   */
+  devolverAoPainelGlobal(rascunho: PreCadastroChamada | null): void {
+    const cad = this.cadastro();
+    if (rascunho && cad && !cad.concluido) this.preCadastro.set({ idChamada: cad.chamada.id, dados: { ...rascunho } });
+    this.chamadaNoPainelLiberar.set(false);
+  }
+
+  /** Não sobrou nada da ligação do painel Liberar: a marca sai (o painel volta ao formulário dele). */
+  private soltarPainelLiberarSeAcabou(): void {
+    if (this.chamadaNoPainelLiberar() && !this.discando() && !this.emChamada() && !this.cadastro()) {
+      this.chamadaNoPainelLiberar.set(false);
+    }
   }
 
   async atender(id: number): Promise<void> {
@@ -467,7 +524,11 @@ export class InterfoneStore {
    * abre sozinho (o mesmo do "Iniciar cadastro") com o que o porteiro já digitou no painel.
    */
   async ligarFacialComCadastro(idFacial: number, nome: string, pre: PreCadastroChamada): Promise<void> {
+    if (!this.podeDiscar()) return;
+    // Task 7b: a ligação fica no painel Liberar desde a discagem.
+    this.chamadaNoPainelLiberar.set(true);
     await this.ligarParaFacial(idFacial, nome, pre);
+    this.soltarPainelLiberarSeAcabou(); // recusa da API ou falha antes de existir a chamada
   }
 
   /** O formulário do cadastro pega o pré-cadastro da chamada `idChamada` (uma vez só). */
@@ -500,13 +561,17 @@ export class InterfoneStore {
     this.iniciarCadastro();
   }
 
+  private podeDiscar(): boolean {
+    return this.ativo() && !this.emChamada() && this.atendendo() === null && !this.discando();
+  }
+
   /** Ligação que sai da portaria (para a unidade ou para o facial): pede a entrada à API e disca. */
   private async discar(
     pedir: () => Observable<DadosEntrada>,
     falha: string,
     montarChamada: (id: number) => ChamadaConsole,
   ): Promise<void> {
-    if (!this.ativo() || this.emChamada() || this.atendendo() !== null || this.discando()) return;
+    if (!this.podeDiscar()) return;
     this.erro.set(null);
     this.aviso.set(null);
     this.discando.set(true);
@@ -810,6 +875,7 @@ export class InterfoneStore {
       this.estado.set(e);
       if (e === 'em_chamada' && this.inicioConversa() === null) this.inicioConversa.set(Date.now());
       if (e === 'em_chamada') this.abrirCadastroPedido(chamada);
+      this.sincronizarEspelho(); // reforço dos eventos do <video>: o stream remoto chega até a conversa começar
     });
     sessao.aoEncerrar((fim) => this.aoSessaoEncerrar(sessao, chamada, fim));
   }
@@ -956,6 +1022,7 @@ export class InterfoneStore {
     this.cadastroMexido = false;
     this.cadastrandoId.set(null);
     this.fotografandoId.set(null);
+    this.soltarPainelLiberarSeAcabou();
   }
 
   /** Mensagem dentro do formulário, só se o cadastro aberto ainda é o da chamada `id`. */
@@ -1066,6 +1133,7 @@ export class InterfoneStore {
     // Não conectou (ou acabou antes de o formulário pegar): o pré-cadastro do painel Liberar sai junto.
     if (atual && this.preCadastro()?.idChamada === atual.id) this.preCadastro.set(null);
     this.emChamada.set(null);
+    this.soltarPainelLiberarSeAcabou();
     this.estado.set(null);
     this.mudo.set(false);
     this.abrindo.set(false);

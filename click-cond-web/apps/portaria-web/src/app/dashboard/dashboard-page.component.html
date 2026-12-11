@@ -954,8 +954,48 @@
   <!-- Modal de Liberação Rápida de Visitante -->
   @if (showLiberarModal()) {
     <div class="ps-scrim on z-[90]" (click)="fecharModalLiberar()">
-      <div class="ps-drawer on" (click)="$event.stopPropagation()">
-        
+      <div class="ps-drawer on" (click)="$event.stopPropagation()" [style.width]="modoLigacao() ? 'min(520px, 100%)' : null">
+
+        <!-- Task 7b: modo ligação — a ligação com o facial fica aqui dentro (vídeo, botões e o cadastro da chamada).
+             Fechar (X, Esc, fundo) devolve a ligação ao painel do interfone; não encerra. -->
+        @if (modoLigacao()) {
+          <div class="ps-drawer-head">
+            <div class="min-w-0">
+              <p class="ps-label flex items-center gap-2">
+                <span class="ps-dot" [class.ps-dot-ok]="interfone.estado() === 'em_chamada'" [class.ps-dot-warn]="interfone.estado() !== 'em_chamada'"></span>
+                Ligação com o facial
+              </p>
+              <h3 class="ps-h2 mt-1 truncate">{{ facialEmLigacao() || interfone.emChamada()?.portao || 'Facial' }}</h3>
+              <p class="ps-cap tabular-nums mt-0.5" role="status" data-teste="estado-ligacao">{{ estadoLigacao() }}</p>
+            </div>
+            <button (click)="fecharModalLiberar()" aria-label="Fechar (a ligação continua no painel do interfone)" class="ps-ibtn">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+          <div class="ps-drawer-body" data-teste="modo-ligacao">
+            <div class="relative bg-[var(--bg-000)] border border-[var(--line-100)]" [class.hidden]="!interfone.emChamada()">
+              <video #videoLigacao autoplay playsinline muted class="w-full aspect-video object-contain"></video>
+            </div>
+            @if (interfone.emChamada()) {
+              <div class="flex flex-wrap gap-2">
+                @if (interfone.estado() === 'em_chamada') {
+                  <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()">
+                    {{ interfone.abrindo() ? 'Abrindo…' : 'Abrir portão' }}
+                  </button>
+                }
+                <button type="button" class="ps-btn ps-btn-sec disabled:opacity-40" [disabled]="interfone.estado() !== 'em_chamada'" (click)="interfone.alternarMudo()">
+                  {{ interfone.mudo() ? 'Tirar mudo' : 'Mudo' }}
+                </button>
+                <button type="button" class="ps-btn ps-btn-danger" (click)="interfone.encerrar()">Encerrar</button>
+              </div>
+            }
+            @if (interfone.cadastro()) {
+              <app-cadastro-chamada />
+            } @else if (interfone.discando() || interfone.estado() !== 'em_chamada') {
+              <p class="ps-cap">O cadastro do visitante abre quando o facial atender, com o que você já digitou.</p>
+            }
+          </div>
+        } @else {
         <!-- Header -->
         <div class="ps-drawer-head">
           <div class="flex items-center gap-2">
@@ -1344,6 +1384,7 @@
             </button>
           }
         </div>
+        }
 
       </div>
       <div class="relative z-[100]" (click)="$event.stopPropagation()">

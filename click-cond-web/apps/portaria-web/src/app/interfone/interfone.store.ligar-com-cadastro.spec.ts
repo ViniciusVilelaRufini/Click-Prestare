@@ -144,4 +144,138 @@ describe('InterfoneStore — ligar para o facial com o cadastro pré-preenchido'
     store.parar();
     expect(store.preCadastro()).toBeNull();
   });
+
+  describe('Task 7b: a ligação fica dentro do painel Liberar (chamadaNoPainelLiberar)', () => {
+    it('liga a marca já na discagem e ela continua em conversa', async () => {
+      const p = store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      expect(store.discando()).toBe(true);
+      expect(store.chamadaNoPainelLiberar()).toBe(true);
+      await p;
+      sip.ultima!.atender();
+      expect(store.chamadaNoPainelLiberar()).toBe(true);
+    });
+
+    it('a ligação comum (tela Interfone) nunca marca', async () => {
+      await store.ligarFacial(12, 'Facial principal');
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+    });
+
+    it('com o interfone ocupado não marca', async () => {
+      await store.ligar(10, 'Bloco A · Apto 101');
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+    });
+
+    it('recusa da API ou ninguém atendeu: a marca sai (sem chamada nem cadastro)', async () => {
+      api.ligarFacial.mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 409, error: { motivo: 'facial_offline' } })) as never,
+      );
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      expect(store.chamadaNoPainelLiberar()).toBe(true);
+      sip.ultima!.acabar({ atendida: false, causa: 'Canceled' });
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+    });
+
+    it('acabou com o cadastro mexido: a marca fica na janela de 5 min e sai quando o cadastro fecha', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      store.marcarCadastroMexido();
+      sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });
+      expect(store.cadastro()?.fim).not.toBeNull();
+      expect(store.chamadaNoPainelLiberar()).toBe(true);
+      store.fecharCadastro();
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+    });
+
+    it('acabou com o cadastro intocado: a marca sai junto', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });
+      expect(store.cadastro()).toBeNull();
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+    });
+
+    it('devolver ao painel global: tira a marca, não encerra e guarda o rascunho para o formulário de lá', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      store.consumirPreCadastro(82); // o formulário do painel Liberar pegou
+      const rascunho: PreCadastroChamada = { ...PRE, nome: 'Érica L.', consentimento: true, previa: 'https://s3/foto-nova.jpg' };
+      store.devolverAoPainelGlobal(rascunho);
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+      expect(store.emChamada()?.id).toBe(82);
+      expect(api.encerrar).not.toHaveBeenCalled();
+      expect(store.preCadastro()).toEqual({ idChamada: 82, dados: rascunho });
+    });
+
+    it('devolver ainda chamando (sem cadastro aberto): fica o pré-cadastro original, que abre lá ao conectar', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      store.devolverAoPainelGlobal(null);
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+      expect(store.preCadastro()).toEqual({ idChamada: 82, dados: PRE });
+      sip.ultima!.atender();
+      expect(store.cadastro()?.chamada.id).toBe(82);
+    });
+
+    it('devolver com o cadastro concluído não guarda rascunho', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      store.consumirPreCadastro(82);
+      await store.cadastrar({
+        nome: 'Érica Lima', cpf: null, tipo: 'visita', id_apartamento: 100, consentimento_rosto: false, abrir: false,
+        assistido: { nome: false, cpf: false }, foto_nova: false, confirmou_mesma_pessoa: false,
+      } as never);
+      expect(store.cadastro()?.concluido).toBe(true);
+      store.devolverAoPainelGlobal({ ...PRE });
+      expect(store.preCadastro()).toBeNull();
+    });
+
+    it('parar() tira a marca', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      store.parar();
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+    });
+  });
+
+  describe('Task 7b: vídeo espelhado num segundo <video>', () => {
+    const video = () => {
+      const v = document.createElement('video');
+      (v as unknown as { play: () => Promise<void> }).play = jest.fn(() => Promise.resolve());
+      return v;
+    };
+
+    it('o espelho recebe o mesmo stream do <video> do painel, acompanha a troca e solta ao sair', () => {
+      const principal = video();
+      const espelho = video();
+      const stream = { id: 'remoto' } as unknown as MediaStream;
+      store.registrarMidia(principal, document.createElement('audio'));
+      store.espelharVideo(espelho);
+      expect(espelho.srcObject ?? null).toBeNull();
+
+      principal.srcObject = stream;
+      principal.dispatchEvent(new Event('loadstart'));
+      expect(espelho.srcObject).toBe(stream);
+      expect(espelho.muted).toBe(true);
+      expect(espelho.play).toHaveBeenCalled();
+
+      principal.srcObject = null;
+      principal.dispatchEvent(new Event('emptied'));
+      expect(espelho.srcObject).toBeNull();
+
+      // Espelho registrado depois que o vídeo já chegou: copia na hora.
+      principal.srcObject = stream;
+      const outro = video();
+      store.espelharVideo(outro);
+      expect(outro.srcObject).toBe(stream);
+
+      store.espelharVideo(null);
+      expect(outro.srcObject).toBeNull();
+      principal.srcObject = { id: 'outro' } as unknown as MediaStream;
+      principal.dispatchEvent(new Event('loadstart'));
+      expect(outro.srcObject).toBeNull();
+    });
+  });
 });
+

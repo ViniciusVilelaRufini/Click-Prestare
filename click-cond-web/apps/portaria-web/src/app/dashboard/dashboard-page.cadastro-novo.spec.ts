@@ -51,7 +51,17 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
         discando: signal(false),
         atendendo: signal<number | null>(null),
         ligarFacialComCadastro: jest.fn(() => Promise.resolve()),
+        chamadaNoPainelLiberar: signal(false),
+        cadastro: signal<any>(null),
+        estado: signal<string | null>(null),
+        inicioConversa: signal<number | null>(null),
+        devolverAoPainelGlobal: jest.fn(),
+        espelharVideo: jest.fn(),
       },
+      facialEmLigacao: signal(''),
+      fecharLigacaoTimer: null,
+      agora: signal(new Date()),
+      cadastroLigacao: () => undefined,
       interfoneApi: {
         faciaisParaLigar: jest.fn(() => of([
           { id: 13, nome: 'Garagem', registrado: false },
@@ -304,7 +314,7 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
       expect(fora.tela.faciaisLigar()).toEqual([]);
     });
 
-    it('Ligar: monta o pré-cadastro com o que foi digitado, liga pelo store e fecha a gaveta', () => {
+    it('Ligar: monta o pré-cadastro com o que foi digitado e liga pelo store; Task 7b: a gaveta fica aberta e o formulário dela continua', () => {
       const { tela } = nova();
       tela.novoNome.set('  Lucas Vilela ');
       tela.novoDoc.set('529.982.247-25');
@@ -314,7 +324,9 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
       expect(tela.interfone.ligarFacialComCadastro).toHaveBeenCalledWith(12, 'Facial principal', {
         nome: 'Lucas Vilela', cpf: '52998224725', id_apartamento: 10, tipo: 'servico', rotulo_apartamento: 'Bloco A · Apto 106',
       });
-      expect(tela.fecharModalLiberar).toHaveBeenCalled();
+      expect(tela.fecharModalLiberar).not.toHaveBeenCalled();
+      expect(tela.facialEmLigacao()).toBe('Facial principal');
+      expect(tela.novoNome()).toBe('  Lucas Vilela ');
     });
 
     it('Ligar com documento que não é CPF (RG) e sem apartamento: cpf e unidade vazios, tipo visita', () => {
@@ -348,4 +360,105 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
       expect(tela.fecharModalLiberar).not.toHaveBeenCalled();
     });
   });
+
+  describe('Task 7b: modo ligação dentro do painel Liberar', () => {
+    /** Tela com o fecharModalLiberar de verdade (o resto isolado). */
+    const comFecharReal = (over: any = {}) => {
+      const r = nova(over);
+      r.tela.fecharModalLiberar = DashboardPageComponent.prototype.fecharModalLiberar.bind(r.tela);
+      Object.assign(r.tela, { pessoasEncontradas: signal([]) });
+      return r;
+    };
+
+    it('modoLigacao: só com a gaveta aberta e a ligação hospedada', () => {
+      const { tela } = nova();
+      expect(tela.modoLigacao()).toBe(false);
+      tela.interfone.chamadaNoPainelLiberar.set(true);
+      expect(tela.modoLigacao()).toBe(true);
+      tela.showLiberarModal.set(false);
+      expect(tela.modoLigacao()).toBe(false);
+    });
+
+    it('estado da ligação no cabeçalho: ligando, chamando, em conversa com o tempo, encerrada', () => {
+      const agora = jest.spyOn(Date, 'now').mockReturnValue(1_000_065_000);
+      try {
+        const { tela } = nova();
+        tela.interfone.chamadaNoPainelLiberar.set(true);
+        tela.interfone.discando.set(true);
+        expect(tela.estadoLigacao()).toBe('Ligando…');
+        tela.interfone.discando.set(false);
+        tela.interfone.emChamada.set({ id: 82, tipo: 'portaria_facial' });
+        tela.interfone.estado.set('conectando');
+        expect(tela.estadoLigacao()).toBe('Chamando o facial…');
+        tela.interfone.estado.set('em_chamada');
+        tela.interfone.inicioConversa.set(1_000_000_000);
+        expect(tela.estadoLigacao()).toBe('Em conversa · 1:05');
+        tela.interfone.emChamada.set(null);
+        tela.interfone.cadastro.set({ chamada: { id: 82 }, concluido: false });
+        expect(tela.estadoLigacao()).toBe('Ligação encerrada');
+      } finally {
+        agora.mockRestore();
+      }
+    });
+
+    it('fechar a gaveta (X, scrim, Cancelar) com a ligação dentro: devolve ao painel global com o rascunho, sem encerrar', () => {
+      const RASCUNHO = { nome: 'Érica', cpf: null, id_apartamento: 10, tipo: 'visita' };
+      const { tela } = comFecharReal({ cadastroLigacao: () => ({ rascunho: () => RASCUNHO }) });
+      tela.interfone.chamadaNoPainelLiberar.set(true);
+      tela.interfone.encerrar = jest.fn();
+      tela.fecharModalLiberar();
+      expect(tela.interfone.devolverAoPainelGlobal).toHaveBeenCalledWith(RASCUNHO);
+      expect(tela.interfone.encerrar).not.toHaveBeenCalled();
+      expect(tela.showLiberarModal()).toBe(false);
+    });
+
+    it('fechar a gaveta sem ligação dentro não devolve nada', () => {
+      const { tela } = comFecharReal();
+      tela.fecharModalLiberar();
+      expect(tela.interfone.devolverAoPainelGlobal).not.toHaveBeenCalled();
+    });
+
+    it('Esc com a ligação dentro: devolve (nunca encerra)', () => {
+      const { tela } = comFecharReal({
+        eventoSelecionado: signal(null), movimentoAberto: signal(false), portariaAberta: signal(false),
+        dispositivosAberto: signal(false), eventosMaximizados: signal(false), showValidationModal: signal(false),
+        showBaixaModal: signal(false),
+      });
+      tela.interfone.chamadaNoPainelLiberar.set(true);
+      tela.onEscapePressed(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(tela.interfone.devolverAoPainelGlobal).toHaveBeenCalledWith(null);
+      expect(tela.showLiberarModal()).toBe(false);
+    });
+
+    it('cadastro concluído na ligação: a gaveta fecha sozinha 2 s depois', () => {
+      jest.useFakeTimers();
+      try {
+        const { tela } = comFecharReal();
+        tela.interfone.chamadaNoPainelLiberar.set(true);
+        tela.interfone.cadastro.set({ chamada: { id: 82 }, concluido: false });
+        tela.verificarCadastroConcluidoNaLigacao();
+        jest.advanceTimersByTime(3000);
+        expect(tela.showLiberarModal()).toBe(true);
+        tela.interfone.cadastro.set({ chamada: { id: 82 }, concluido: true });
+        tela.verificarCadastroConcluidoNaLigacao();
+        tela.verificarCadastroConcluidoNaLigacao(); // repetido não agenda outro
+        jest.advanceTimersByTime(1900);
+        expect(tela.showLiberarModal()).toBe(true);
+        jest.advanceTimersByTime(200);
+        expect(tela.showLiberarModal()).toBe(false);
+        expect(tela.interfone.devolverAoPainelGlobal).toHaveBeenCalledTimes(1);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('sair do dashboard com a ligação dentro: devolve e solta o vídeo espelhado', () => {
+      const { tela } = nova();
+      tela.interfone.chamadaNoPainelLiberar.set(true);
+      tela.ngOnDestroy();
+      expect(tela.interfone.devolverAoPainelGlobal).toHaveBeenCalled();
+      expect(tela.interfone.espelharVideo).toHaveBeenCalledWith(null);
+    });
+  });
 });
+

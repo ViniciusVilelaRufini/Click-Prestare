@@ -613,4 +613,54 @@ describe('PainelChamadaComponent', () => {
       expect(document.documentElement.style.getPropertyValue('--chamada-faixa')).toBe('0px');
     });
   });
+
+  describe('Task 7b: ligação hospedada no painel Liberar', () => {
+    const PRE = { nome: 'Érica Lima', cpf: null, id_apartamento: null, tipo: 'visita' as const };
+
+    it('coluna (1440): enquanto hospedada não mostra a chamada nem o cadastro e não ocupa espaço; devolvida, mostra tudo', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      const raiz = document.documentElement.style;
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      await fixture.whenStable();
+      expect(store.cadastro()?.chamada.id).toBe(82);
+      expect(painel().classList.contains('hidden')).toBe(true);
+      expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(true);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('0px');
+      // O <video> e o <audio> continuam no DOM (o store os registrou uma vez).
+      expect(el.querySelector('video')).not.toBeNull();
+      expect(el.querySelector('audio')).not.toBeNull();
+
+      store.devolverAoPainelGlobal(null);
+      await fixture.whenStable();
+      expect(painel().classList.contains('hidden')).toBe(false);
+      expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(false);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).not.toBeNull();
+      expect(raiz.getPropertyValue('--chamada-coluna')).toBe('380px');
+    });
+
+    it('faixa (1024): hospedada não publica altura nem mostra a barra recolhida', async () => {
+      const { fixture, el } = render(undefined, 1024);
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      await fixture.whenStable();
+      expect(document.documentElement.style.getPropertyValue('--chamada-faixa')).toBe('0px');
+      expect(el.querySelector('[data-teste="faixa-recolhida"]')).toBeNull();
+      expect(el.querySelector('[aria-controls="painel-interfone-chamada"]')).toBeNull();
+    });
+
+    it('hospedada e outra chamada tocando: o painel aparece só com o toque', async () => {
+      const { fixture, el, painel, botao } = render(undefined, 1440);
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      rt.emitir('interfone:chamada', CHAMADA_MORADOR);
+      await fixture.whenStable();
+      expect(painel().classList.contains('hidden')).toBe(false);
+      expect(botao('ATENDER')).not.toBeNull();
+      expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(true);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).toBeNull();
+    });
+  });
 });
+

@@ -80,7 +80,7 @@ const CLASSES_FAIXA =
       data-teste="painel-interfone"
       #painelRaiz
     >
-      @if (modo() === 'faixa' && store.emChamada()) {
+      @if (modo() === 'faixa' && chamadaAqui()) {
         <div class="flex justify-center -mb-1">
           <button
             type="button"
@@ -93,7 +93,7 @@ const CLASSES_FAIXA =
         </div>
       }
 
-      @if (recolhida() && store.emChamada(); as c) {
+      @if (recolhida() && chamadaAqui(); as c) {
         <div class="ps-panel flex items-center gap-3 px-4 py-2.5" data-teste="faixa-recolhida">
           <span class="ps-dot shrink-0" [class.ps-dot-ok]="store.estado() === 'em_chamada'" [class.ps-dot-warn]="store.estado() !== 'em_chamada'"></span>
           <div class="min-w-0 flex-1">
@@ -109,8 +109,9 @@ const CLASSES_FAIXA =
         </div>
       }
 
-      <section id="painel-interfone-chamada" class="ps-panel" [class.hidden]="!store.emChamada() || recolhida()" aria-label="Chamada em andamento">
-        @if (!recolhida() && store.emChamada(); as c) {
+      <!-- Task 7b: ligação hospedada no painel Liberar não aparece aqui (o <video> fica no DOM, escondido). -->
+      <section id="painel-interfone-chamada" class="ps-panel" [class.hidden]="!chamadaAqui() || recolhida()" aria-label="Chamada em andamento">
+        @if (!recolhida() && chamadaAqui(); as c) {
           <div class="px-4 pt-4 pb-3">
             <p class="ps-label flex items-center gap-2">
               <span class="ps-dot" [class.ps-dot-ok]="store.estado() === 'em_chamada'" [class.ps-dot-warn]="store.estado() !== 'em_chamada'"></span>
@@ -130,7 +131,7 @@ const CLASSES_FAIXA =
             <img [src]="foto" alt="Foto do visitante" class="absolute inset-0 w-full h-full object-contain" />
           }
         </div>
-        @if (!recolhida() && store.emChamada(); as c) {
+        @if (!recolhida() && chamadaAqui(); as c) {
           <div class="flex flex-wrap gap-2 px-4 py-4">
             @if (comPortao(c) && store.estado() === 'em_chamada') {
               <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!store.podeAbrir()" (click)="store.abrir()">
@@ -163,7 +164,7 @@ const CLASSES_FAIXA =
         Cadastro do visitante logo abaixo da chamada: fora da seção da chamada para continuar depois do fim (Cadastrar
         vale até 5 min). Escondido (não destruído) com a faixa recolhida: o que o porteiro digitou fica.
       -->
-      @if (store.cadastro()) {
+      @if (store.cadastro() && !hospedada()) {
         <div [class.hidden]="recolhida()" data-teste="cadastro-no-painel"><app-cadastro-chamada /></div>
       }
 
@@ -335,17 +336,25 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
   readonly modo = signal<'coluna' | 'faixa'>(this.consulta && !this.consulta.matches ? 'faixa' : 'coluna');
   readonly recolhido = signal(false);
   /** Recolher só vale na faixa e durante a ligação: o card de Atender nunca fica escondido. */
-  readonly recolhida = computed(() => this.modo() === 'faixa' && this.recolhido() && !!this.store.emChamada());
+  readonly recolhida = computed(() => this.modo() === 'faixa' && this.recolhido() && !!this.chamadaAqui());
   readonly classesModo = computed(() => (this.modo() === 'coluna' ? CLASSES_COLUNA : CLASSES_FAIXA));
   /** Nome do facial que chamou (vem no `interfone:chamada`). */
   readonly portao = computed(() => this.store.emChamada()?.portao || 'Portão');
+
+  /**
+   * Task 7b: a ligação pedida pelo painel Liberar fica lá dentro (vídeo, botões e cadastro); aqui não aparece nem ocupa
+   * a coluna/faixa até ser devolvida.
+   */
+  readonly hospedada = computed(() => this.store.chamadaNoPainelLiberar());
+  /** Chamada em andamento mostrada neste painel (null: nenhuma, ou hospedada no painel Liberar). */
+  readonly chamadaAqui = computed(() => (this.hospedada() ? null : this.store.emChamada()));
 
   readonly visivel = computed(
     () =>
       this.store.ativo() &&
       (this.store.tocando().length > 0 ||
-        !!this.store.emChamada() ||
-        !!this.store.cadastro()),
+        !!this.chamadaAqui() ||
+        (!!this.store.cadastro() && !this.hospedada())),
   );
 
   /** Avisos que não abrem a coluna: ficam soltos no topo à direita. */
@@ -407,7 +416,7 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
     }
     // Faixa + chamada em andamento + modal/gaveta aberto: recolhe na barra mínima, para o modal não ficar escondido embaixo dela.
     effect(() => {
-      if (this.modo() === 'faixa' && this.sobreposicaoAberta() && this.store.emChamada()) {
+      if (this.modo() === 'faixa' && this.sobreposicaoAberta() && this.chamadaAqui()) {
         untracked(() => this.recolhido.set(true));
       }
     });

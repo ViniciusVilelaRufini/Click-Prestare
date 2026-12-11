@@ -625,6 +625,12 @@ export class CadastroChamadaComponent {
     if (nome) this.editarNome(nome);
     const cpf = soDigitos(pre.cpf);
     if (cpf) this.digitarCpf(cpf);
+    // Rascunho de um formulário devolvido (Task 7b): a caixa do rosto e a foto tirada lá.
+    if (pre.consentimento) this.consentimento.set(true);
+    if (pre.previa) {
+      this.previa.set(pre.previa);
+      this.store.marcarCadastroMexido();
+    }
     const id = pre.id_apartamento;
     if (id === null || cad.chamada.tipo === 'facial_unidade') return;
     const rotulo = pre.rotulo_apartamento?.trim();
@@ -641,6 +647,26 @@ export class CadastroChamadaComponent {
       },
       error: () => undefined,
     });
+  }
+
+  /**
+   * Task 7b: o formulário vai sair da tela com a chamada ainda aberta (o painel Liberar devolve a ligação ao painel
+   * global): o que dá para refazer no outro formulário. A pessoa escolhida na lista, a marca "ouvido pela IA" e o
+   * "Conferi: é a mesma pessoa" não vão (o outro formulário recebe tudo como digitado pelo porteiro).
+   */
+  rascunho(): PreCadastroChamada | null {
+    const cad = this.store.cadastro();
+    if (!cad || cad.concluido || cad.chamada.id !== this.idChamada) return null;
+    const u = this.unidade();
+    return {
+      nome: this.nome().trim(),
+      cpf: this.escolhida() ? null : soDigitos(this.cpf()) || null,
+      id_apartamento: u?.id ?? null,
+      tipo: this.tipo(),
+      rotulo_apartamento: u?.rotulo ?? null,
+      consentimento: this.consentimento(),
+      previa: this.previa(),
+    };
   }
 
   /** "Usar o nome do cadastro": um clique do porteiro (nunca automático sobre um nome digitado). */

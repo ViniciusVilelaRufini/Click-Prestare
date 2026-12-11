@@ -7,7 +7,7 @@ import { normalizarBusca } from '../shared/busca-unidade';
 import { erroDocumento } from '../shared/documento.util';
 import { formatarSaoPauloLocal, diaSaoPaulo, horaSaoPaulo, somarDiasSaoPaulo, dataHoraSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
-import { Component, OnInit, OnDestroy, inject, signal, computed, viewChild } from '@angular/core';
+import { Component, ElementRef, OnInit, OnDestroy, effect, inject, signal, computed, untracked, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { firstValueFrom } from 'rxjs';
@@ -33,11 +33,12 @@ import { InterfoneStore, PreCadastroChamada } from '../interfone/interfone.store
 import { FacialParaLigar, InterfoneApi } from '../interfone/interfone.api';
 import { soDigitos } from '../shared/documento.util';
 import { rotuloUnidade } from '../shared/bloco-label.util';
+import { CadastroChamadaComponent } from '../interfone/cadastro-chamada.component';
 
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent, CadastroChamadaComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed($event)'
@@ -109,6 +110,29 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly faciaisLigar = signal<FacialParaLigar[]>([]);
   readonly carregandoFaciais = signal(false);
   readonly erroFaciais = signal<string | null>(null);
+
+  /**
+   * Task 7b (dono, 11/12): a ligação com o facial fica DENTRO da gaveta ("modo ligação"): vídeo do portão, Abrir
+   * portão / Mudo / Encerrar e o cadastro da chamada. Fechar a gaveta devolve a ligação ao painel global (não encerra).
+   */
+  readonly facialEmLigacao = signal('');
+  private readonly cadastroLigacao = viewChild(CadastroChamadaComponent);
+  private readonly videoLigacao = viewChild<ElementRef<HTMLVideoElement>>('videoLigacao');
+  private fecharLigacaoTimer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor() {
+    // O <video> da gaveta mostra o mesmo stream do <video> do painel global (o áudio continua lá).
+    effect(() => {
+      const el = this.videoLigacao()?.nativeElement ?? null;
+      untracked(() => this.interfone.espelharVideo(el));
+    });
+    // Cadastro concluído na ligação: a gaveta fecha sozinha.
+    effect(() => {
+      this.modoLigacao();
+      this.interfone.cadastro();
+      untracked(() => this.verificarCadastroConcluidoNaLigacao());
+    });
+  }
 
   /** "YYYY-MM-DDTHH:mm" em hora local (formato do input datetime-local). */
   private localDateTime(horas = 0): string {
@@ -300,6 +324,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   fecharModalLiberar() {
+    // Task 7b: com a ligação dentro da gaveta, fechar devolve a ligação ao painel global (nunca encerra).
+    if (this.interfone.chamadaNoPainelLiberar()) this.devolverLigacao();
+    if (this.fecharLigacaoTimer) clearTimeout(this.fecharLigacaoTimer);
+    this.fecharLigacaoTimer = null;
     this.showLiberarModal.set(false);
     this.buscaPessoa.set('');
     this.pessoasEncontradas.set([]);
@@ -390,8 +418,40 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       tipo: this.novoPrestador() ? 'servico' : 'visita',
       rotulo_apartamento: apto ? rotuloUnidade(apto.bloco, apto.apto) : null,
     };
+    // Task 7b: a gaveta fica aberta e entra no modo ligação; o formulário dela continua para quando a ligação acabar.
+    this.facialEmLigacao.set(f.nome);
     void this.interfone.ligarFacialComCadastro(f.id, f.nome, pre);
-    this.fecharModalLiberar();
+  }
+
+  /** A gaveta está hospedando a ligação com o facial (Task 7b). */
+  modoLigacao(): boolean {
+    return this.showLiberarModal() && this.interfone.chamadaNoPainelLiberar();
+  }
+
+  /** Cabeçalho do modo ligação: ligando, chamando, em conversa (com o tempo) ou encerrada. */
+  estadoLigacao(): string {
+    this.agora(); // o relógio da tela (1 s) atualiza o tempo
+    const i = this.interfone;
+    if (i.discando()) return 'Ligando…';
+    if (!i.emChamada()) return i.cadastro() ? 'Ligação encerrada' : '';
+    if (i.estado() !== 'em_chamada') return 'Chamando o facial…';
+    const inicio = i.inicioConversa();
+    const d = inicio ? Math.max(0, Math.floor((Date.now() - inicio) / 1000)) : 0;
+    return `Em conversa · ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}`;
+  }
+
+  /** Devolve a ligação ao painel global com o que já foi digitado no cadastro da gaveta. */
+  private devolverLigacao(): void {
+    this.interfone.devolverAoPainelGlobal(this.cadastroLigacao()?.rascunho() ?? null);
+  }
+
+  /** Cadastro concluído na ligação: o resultado aparece e a gaveta fecha sozinha 2 s depois. */
+  verificarCadastroConcluidoNaLigacao(): void {
+    if (this.fecharLigacaoTimer || !this.modoLigacao() || !this.interfone.cadastro()?.concluido) return;
+    this.fecharLigacaoTimer = setTimeout(() => {
+      this.fecharLigacaoTimer = null;
+      if (this.modoLigacao()) this.fecharModalLiberar();
+    }, 2000);
   }
 
   irParaCadastrado() {
@@ -1037,6 +1097,10 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    // Task 7b: saiu do dashboard com a ligação na gaveta: ela volta ao painel global.
+    if (this.interfone.chamadaNoPainelLiberar()) this.devolverLigacao();
+    this.interfone.espelharVideo(null);
+    if (this.fecharLigacaoTimer) clearTimeout(this.fecharLigacaoTimer);
     if (this.portariaInterval) clearInterval(this.portariaInterval);
     if (this.dispositivosInterval) clearInterval(this.dispositivosInterval);
     clearInterval(this.clockInterval);
