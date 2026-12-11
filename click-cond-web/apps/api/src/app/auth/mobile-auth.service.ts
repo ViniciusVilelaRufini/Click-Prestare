@@ -1,3 +1,4 @@
+import { apagarAparelhosDaConta } from './aparelhos-da-conta.util';
 import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { mascararLogin } from './mascarar-login.util';
@@ -6413,6 +6414,9 @@ export class MobileAuthService {
    * anterior a `senha_alterada_em`; isto anula o passe no aparelho. Nunca lança.
    */
   private async revogarCredenciaisAposTrocaDeSenha(idUser: number): Promise<void> {
+    // Seg-pessoas (11/12): o celular perdido deixa de receber push/VoIP da conta (interfone, card ao vivo).
+    // O aparelho de quem trocou registra o token de novo ao abrir o app.
+    await apagarAparelhosDaConta(this.prisma as any, idUser, this.logger);
     if (this.wallet) return this.wallet.revogarCredenciaisDaConta(idUser);
     try {
       await revogarCredenciaisDaConta(this.prisma as any, idUser);
