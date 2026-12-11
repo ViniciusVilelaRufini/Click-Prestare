@@ -13,14 +13,14 @@ describe('gerarPinUnicoVisita', () => {
     return { visitas, visitantes };
   }
 
-  it('confere as visitas em aberto E as liberadas com término no futuro (já saíram, voltam com o mesmo PIN)', async () => {
+  it('confere as visitas em aberto E as com término no futuro, liberadas ou não (A5, segurança 11/12)', async () => {
     const prisma = prismaCom(() => false);
     const antes = Date.now();
     const pin = await gerarPinUnicoVisita(prisma);
     expect(pin).toMatch(/^\d{6}$/);
     const where = prisma.visitas.findFirst.mock.calls[0][0].where;
     expect(where.codigo_acesso).toBe(pin);
-    expect(where.OR).toEqual([{ data_saida: null }, { liberado: 1, data_hora_termino: { gt: expect.any(Date) } }]);
+    expect(where.OR).toEqual([{ data_saida: null }, { data_hora_termino: { gt: expect.any(Date) } }]);
     expect(where.OR[1].data_hora_termino.gt.getTime()).toBeGreaterThanOrEqual(antes);
     expect(prisma.visitantes.findFirst).toHaveBeenCalledWith({ where: { codigo_acesso: pin, data_saida: null } });
   });

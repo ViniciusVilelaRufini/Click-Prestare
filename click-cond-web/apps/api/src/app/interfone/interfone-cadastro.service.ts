@@ -7,6 +7,12 @@ import { contextoVisita, diaSemanaBrt, vigenteParaEntrada, visitaAtiva } from '.
 import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
+
+/**
+ * Segurança 11/12 (A4): no portão, a visita de um dia já usada para entrar serve só para sair. Aqui
+ * o morador (ou a portaria) acabou de autorizar a chamada: a visita aberta é reaproveitada como antes.
+ */
+const REENTRADA_AUTORIZADA = { reentradaAutorizada: true } as const;
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
@@ -966,7 +972,7 @@ export class InterfoneCadastroService {
         orderBy: { id: 'desc' },
         take: ABERTAS_MAX,
       });
-      const ctx = contextoVisita(agora);
+      const ctx = contextoVisita(agora, undefined, REENTRADA_AUTORIZADA);
       const vigente = abertas.find((v) => vigenteParaEntrada(v, ctx));
       // Rodada 1 (bancada 29/11, chamada 52): o convite de hoje da mesma Pessoa e unidade que ainda
       // não começou também é reaproveitado (mesma Visita, mesmo PIN), sem uma segunda Visita: é o que
@@ -976,7 +982,7 @@ export class InterfoneCadastroService {
         ? null
         : abertas.find((v) => {
             const inicio = v.data_hora_inicio ? new Date(v.data_hora_inicio).getTime() : null;
-            return inicio !== null && inicio > agora && inicio <= fimHoje.getTime() && !v.data_entrada && vigenteParaEntrada(v, contextoVisita(inicio));
+            return inicio !== null && inicio > agora && inicio <= fimHoje.getTime() && !v.data_entrada && vigenteParaEntrada(v, contextoVisita(inicio, undefined, REENTRADA_AUTORIZADA));
           });
       const reaproveitada = vigente ?? doDia;
       if (reaproveitada) {
@@ -1283,7 +1289,7 @@ export class InterfoneCadastroService {
     agora: number,
     cobre: (v: { data_hora_termino: Date | null }) => boolean = () => true,
   ): Promise<{ visita: any; aberta: boolean } | null> {
-    const ctx = contextoVisita(agora);
+    const ctx = contextoVisita(agora, undefined, REENTRADA_AUTORIZADA);
     const abertas = await this.prisma.visitas.findMany({
       where: { id_pessoa: idPessoa, id_apartamento: idApartamento, data_saida: null },
       orderBy: { id: 'desc' },
@@ -1430,7 +1436,7 @@ export class InterfoneCadastroService {
       orderBy: { id: 'desc' },
       take: ABERTAS_MAX,
     });
-    const ctx = contextoVisita(agora);
+    const ctx = contextoVisita(agora, undefined, REENTRADA_AUTORIZADA);
     return visitas.some((v) => visitaAtiva(v, ctx));
   }
 

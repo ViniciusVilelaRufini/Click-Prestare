@@ -226,7 +226,7 @@ describe('FacialService — evento grava origem e pessoa tipadas', () => {
       const { svc, prisma } = build({
         visitantes: [{
           id: 6, id_condominio: 1, nome: 'Sem Liberação', is_prestador: 0, liberado: 0, bloqueado: 0,
-          face_id: null, data_hora_inicio: new Date(agora - MIN), data_hora_termino: null,
+          face_id: null, data_hora_inicio: new Date(agora - MIN), data_hora_termino: new Date(agora + 60 * MIN),
           data_entrada: null, data_saida: null, dias_semana: null,
         }],
       });

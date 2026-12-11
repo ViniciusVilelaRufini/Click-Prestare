@@ -355,7 +355,9 @@ describe('FacialService — leitor sem direção e anti-passback', () => {
       ['tag_reader', tagVisitante],
       ['qrcode_reader', qrVisitante],
     ])('%s: FORA → entrada; DENTRO → saída (baixa)', async (tipo, leitura) => {
-      const vis = visitante({ is_prestador: 1 }); // prestador: segue liberado após a saída
+      // Prestador que vale além de hoje: segue liberado após a saída (segurança 11/12, A2: o de
+      // um dia perde na saída, como o visitante).
+      const vis = visitante({ is_prestador: 1, data_hora_termino: new Date('2099-12-31T00:00:00.000Z') });
       const { svc, acessos } = build(dispositivo(tipo, 'auto'), { visitante: vis });
 
       const r1 = await svc.processWebhook('tok', leitura(0));

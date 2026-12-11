@@ -147,7 +147,8 @@ describe('carga pendente do terminal facial', () => {
             data_entrada: null,
             data_saida: null,
             data_hora_inicio: null,
-            data_hora_termino: null,
+            // Segurança 11/12 (A1): sem término a visita é vencida — prestador com validade longa.
+            data_hora_termino: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
             dias_semana: null,
             is_prestador: 1,
           },
