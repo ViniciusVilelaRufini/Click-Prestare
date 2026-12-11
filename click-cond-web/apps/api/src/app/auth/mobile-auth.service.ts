@@ -6500,10 +6500,15 @@ export class MobileAuthService {
    * com os tokens (R6). O app emite um QR novo na próxima abertura. A leitura também nega credencial
    * anterior a `senha_alterada_em`; isto anula o passe no aparelho. Nunca lança.
    */
-  private async revogarCredenciaisAposTrocaDeSenha(idUser: number): Promise<void> {
+  private async revogarCredenciaisAposTrocaDeSenha(
+    idUser: number,
+    aparelhos: { manterToken?: string | null; nenhum?: boolean } = {},
+  ): Promise<void> {
     // Seg-pessoas (11/12): o celular perdido deixa de receber push/VoIP da conta (interfone, card ao vivo).
-    // O aparelho de quem trocou registra o token de novo ao abrir o app.
-    await apagarAparelhosDaConta(this.prisma as any, idUser, this.logger);
+    // Regressão 11/12 (I1): na troca feita pelo próprio app, o aparelho que trocou fica (manterToken). O app
+    // em produção não manda o token: sem saber qual é o dele, nenhum aparelho é apagado (senão quem trocou a
+    // senha ficava sem interfone/portaria remota até reabrir o app).
+    if (!aparelhos.nenhum) await apagarAparelhosDaConta(this.prisma as any, idUser, this.logger, aparelhos.manterToken);
     if (this.wallet) return this.wallet.revogarCredenciaisDaConta(idUser);
     try {
       await revogarCredenciaisDaConta(this.prisma as any, idUser);
@@ -6512,7 +6517,13 @@ export class MobileAuthService {
     }
   }
 
-  async updatePassword(idUser: number, newPasswordPlana: string, typeAccess: string, senhaAtual?: string) {
+  async updatePassword(
+    idUser: number,
+    newPasswordPlana: string,
+    typeAccess: string,
+    senhaAtual?: string,
+    fcmTokenDoAparelho?: string | null,
+  ) {
     if (!this.prisma.isConnected) {
       throw new ServiceUnavailableException('Banco de dados indisponível. Tente novamente em instantes.');
     }
@@ -6539,7 +6550,11 @@ export class MobileAuthService {
         sindicosCondominios: true,
       },
     });
-    await this.revogarCredenciaisAposTrocaDeSenha(idUser);
+    const tokenDoAparelho = typeof fcmTokenDoAparelho === 'string' && fcmTokenDoAparelho.trim() ? fcmTokenDoAparelho.trim() : null;
+    await this.revogarCredenciaisAposTrocaDeSenha(
+      idUser,
+      tokenDoAparelho ? { manterToken: tokenDoAparelho } : { nenhum: true },
+    );
     // Rota do app sem id_condominio: o interceptor não grava. A senha vale em todos os vínculos da conta.
     if (this.auditoria) {
       await this.auditarNoApp(await this.condominiosDaConta(idUser), {

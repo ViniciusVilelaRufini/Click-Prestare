@@ -23,6 +23,6 @@ describe('new-password mantém o papel do token de quem chama', () => {
     const service = { updatePassword: jest.fn().mockResolvedValue({}) };
     const controller = new Classe(service, {} as any, {} as any);
     controller.newPassword(morador, body);
-    expect(service.updatePassword).toHaveBeenCalledWith(8, body.senha, 'Morador', body.senha_atual);
+    expect(service.updatePassword).toHaveBeenCalledWith(8, body.senha, 'Morador', body.senha_atual, undefined);
   });
 });
