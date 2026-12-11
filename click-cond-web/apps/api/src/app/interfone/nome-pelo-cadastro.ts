@@ -1,4 +1,4 @@
-import { agnomeDoNome, distancia, nomesBatem, palavrasSemAgnome, primeirosNomesBatem, segundoNomeContradiz } from './nome-falado';
+import { agnomeDoNome, distancia, nomesBatem, palavrasDoNome, palavrasSemAgnome, primeirosNomesBatem, segundoNomeContradiz } from './nome-falado';
 import { casarNomeFalado } from './nome-tolerante';
 
 /**
@@ -51,6 +51,26 @@ function sobrenomeProximo(dito: string, cadastro: string): boolean {
   return distancia(a, b, teto) <= teto;
 }
 
+/**
+ * O cadastro tem todas as palavras ditas depois do primeiro nome (o primeiro cada régua já conferiu)?
+ * Bancada 10/12 noite (chamada 221): ouvido "Vinícius Vilela Ruffini", cadastro "Vinícius Vilela" — o
+ * nomesBatem aceita o nome contido (certo para o vínculo), mas o card sairia com MENOS do que foi dito.
+ * Cada palavra dita precisa de uma do cadastro igual ou perto (mesma inicial, até um terço das letras):
+ * grafia ("Rufino" × "Rufini", "Guinardelli" × "Ghirardelli") e nome do meio a mais no cadastro passam.
+ */
+function cadastroCobreODito(dito: string, cadastro: string): boolean {
+  const y = palavrasDoNome(cadastro).slice(1);
+  return palavrasDoNome(dito)
+    .slice(1)
+    .every((p) =>
+      y.some((q) => {
+        if (p === q) return true;
+        const teto = Math.max(1, Math.floor(Math.max(p.length, q.length) / 3));
+        return p[0] === q[0] && Math.min(p.length, q.length) >= 4 && distancia(p, q, teto) <= teto;
+      }),
+    );
+}
+
 export function nomePeloCadastro(
   nomeDito: string,
   pessoas: readonly PessoaDoDocumento[],
@@ -61,6 +81,7 @@ export function nomePeloCadastro(
   const p = pessoas[0];
   const cadastro = String(p.nome ?? '').trim();
   if (!cadastro || p.bloqueado === 1 || p.bloqueado === true) return null;
+  if (!cadastroCobreODito(dito, cadastro)) return null;
   if (nomesBatem(dito, cadastro)) return { nome: cadastro, idPessoa: p.id, regra: 'nome' };
   if (opcoes.cpfValido && sobrenomeProximo(dito, cadastro)) return { nome: cadastro, idPessoa: p.id, regra: 'cpf-sobrenome-proximo' };
   const tolerante = casarNomeFalado(dito, cadastro, 'vinculo');

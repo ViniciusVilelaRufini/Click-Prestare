@@ -59,6 +59,18 @@ describe('nomePeloCadastro: primeiro nome cortado (bancada 10/12 noite, chamada 
   });
 });
 
+describe('nomePeloCadastro: nunca mostra MENOS do que foi dito (bancada 10/12 noite, chamada 221)', () => {
+  it('cadastro incompleto não apaga a palavra dita: "Vinícius Vilela Ruffini" × cadastro "Vinícius Vilela" → fica o ouvido', () => {
+    expect(nomePeloCadastro('Vinícius Vilela Ruffini', um('Vinícius Vilela'), CPF)).toBeNull();
+    expect(nomePeloCadastro('Vinícius Vilela Rufini Costa', um('Vinícius Vilela Rufini'), CPF)).toBeNull();
+  });
+  it('cadastro que tem todas as palavras ditas (grafia ou nome do meio a mais) continua trocando', () => {
+    expect(nomePeloCadastro('Vinícius Rufini', um('Vinícius Vilela Rufini'), CPF)?.nome).toBe('Vinícius Vilela Rufini');
+    expect(nomePeloCadastro('Vinícius Vilela Rufino', um('Vinícius Vilela Rufini'), CPF)?.nome).toBe('Vinícius Vilela Rufini');
+    expect(nomePeloCadastro('Paula Guinardelli', um('Paula Ghirardelli'), CPF)?.nome).toBe('Paula Ghirardelli');
+  });
+});
+
 describe('nomePeloCadastro: família continua separada (N4)', () => {
   it('irmãs e agnomes diferentes nunca levam a grafia da outra', () => {
     expect(nomePeloCadastro('Ana Beatriz Souza', um('Ana Paula Souza'), CPF)).toBeNull();
