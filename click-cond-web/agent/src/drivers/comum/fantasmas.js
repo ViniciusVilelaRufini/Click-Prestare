@@ -7,7 +7,11 @@
  * Dahua (hoje: Hikvision, Control iD).
  *
  * Identificador que NÓS gravamos no aparelho ("morador_42", "visitante_9",
- * "prestador_servico_3").
+ * "prestador_servico_3", "pessoa_10"). `pessoa_N` é o identificador da
+ * modelagem nova (tabela Pessoas: visitantes e prestadores); sem ele a
+ * varredura ficava cega para eles e o rosto de quem sumiu do banco ficava
+ * no aparelho. Mantenha igual ao NOSSO_EXTERNAL_ID da API
+ * (apps/api/src/app/facial/facial-device-client.service.ts) — há teste.
  *
  * A varredura de fantasmas apaga tudo que está no aparelho e não está no
  * nosso banco. Num terminal desses, "tudo" inclui o usuário admin que o
@@ -20,7 +24,7 @@
  * (varrer tudo) já roda em produção — mudá-lo deixaria lixo antigo sem
  * limpeza; por isso esse driver não usa este módulo.
  */
-const NOSSO_EXTERNAL_ID = /^(morador|visitante|prestador_servico)_\d+$/;
+const NOSSO_EXTERNAL_ID = /^(morador|visitante|prestador_servico|pessoa)_\d+$/;
 
 /**
  * Remove em lote chamando `removerUm(faceId)` individualmente — usado por

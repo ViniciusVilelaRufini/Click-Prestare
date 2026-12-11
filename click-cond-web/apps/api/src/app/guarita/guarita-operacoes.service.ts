@@ -1,5 +1,15 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
+import { executarComLock } from '../common/lock-distribuido';
 import { normalizarPlaca } from '../facial/placa.util';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import {
@@ -111,16 +121,56 @@ const ESTADOS_SEM_EDICAO: string[] = [
   'a_vincular',
 ];
 
-/** Remoção que falha volta à fila até isto (uma vez por conexão/conferência). */
+/**
+ * Remoção que falha volta à fila na hora (uma vez por conexão/conferência)
+ * até isto. Daí em diante a tag fica `remocao_falhou`, o plantão é avisado e
+ * a remoção NÃO para: o tick `retentarRemocoesPendentes` segue tentando com
+ * backoff (A7, auditoria 11/12: nenhum acesso continua valendo depois que
+ * deveria acabar — controle de quem saiu não pode ficar abrindo o portão).
+ */
 export const MAX_TENTATIVAS_REMOCAO = 5;
 
+/** Backoff das novas tentativas de remoção: 1 min, 2, 4, 8… até o teto de 15 min. */
+export const BACKOFF_REMOCAO_BASE_MS = 60_000;
+export const BACKOFF_REMOCAO_TETO_MS = 15 * 60_000;
+const TICK_REMOCOES_MS = 60_000;
+
+/** Prefixo do `guarita_erro` da tag cuja remoção nem entrou na fila (o tick tenta enfileirar de novo). */
+export const MARCA_REMOCAO_NAO_ENFILEIRADA = 'Remoção não entrou na fila';
+const AUTOR_RETENTATIVA = 'Nova tentativa automática de remoção';
+
+/** Intervalo mínimo entre a última falha e a próxima tentativa, depois de `falhas` apagar falhos. */
+export function intervaloDeRetentativaRemocao(falhas: number): number {
+  if (falhas <= 0) return 0;
+  const expoente = Math.min(falhas - 1, 20);
+  return Math.min(BACKOFF_REMOCAO_TETO_MS, BACKOFF_REMOCAO_BASE_MS * 2 ** expoente);
+}
+
 @Injectable()
-export class GuaritaOperacoesService {
+export class GuaritaOperacoesService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(GuaritaOperacoesService.name);
   private readonly estado: EstadoCompartilhado;
+  private tickRemocoes?: ReturnType<typeof setInterval>;
 
-  constructor(private readonly prisma: PrismaService) {
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly plantao?: AlertaPlantaoService,
+  ) {
     this.estado = new EstadoCompartilhado(prisma);
+  }
+
+  /** Liga o tick das remoções pendentes (não roda em `new` dos testes, só com o Nest). */
+  onModuleInit() {
+    const rodar = () =>
+      void executarComLock(this.prisma, 'guarita:retentarRemocoes', () => this.retentarRemocoesPendentes().then(() => undefined), {
+        intervaloMinimoMs: TICK_REMOCOES_MS,
+      });
+    this.tickRemocoes = setInterval(rodar, TICK_REMOCOES_MS);
+    this.tickRemocoes.unref?.();
+  }
+
+  onModuleDestroy() {
+    if (this.tickRemocoes) clearInterval(this.tickRemocoes);
   }
 
   // ------------------------------------------------------------ consultas
@@ -595,8 +645,8 @@ export class GuaritaOperacoesService {
       return false;
     }
     if (tag.guarita_tipo == null || !tag.guarita_serial) return false;
-    // Remoção já desistida automaticamente: a intenção continua (alerta aberto);
-    // nova tentativa só pelo "remover de novo" do console.
+    // Remoção que já passou do limite: a intenção continua (alerta aberto) e o
+    // tick `retentarRemocoesPendentes` segue tentando; "remover de novo" adianta.
     if (estado === ESTADO_TAG.remocaoFalhou) return true;
     if (estado === ESTADO_TAG.removendo) {
       const aberta = await this.prisma.guarita_Operacoes.count({
@@ -625,13 +675,123 @@ export class GuaritaOperacoesService {
   async enfileirarRemocoes(ids: number[], autor: string): Promise<number> {
     let n = 0;
     for (const id of ids) {
+      let erro: any;
+      // Uma nova tentativa na hora; depois disso a remoção não pode só virar log
+      // (A7): marca a tag para o tick tentar de novo e avisa o plantão.
+      for (let tentativa = 0; tentativa < 2; tentativa++) {
+        try {
+          if (await this.enfileirarRemocao(id, autor)) n++;
+          erro = undefined;
+          break;
+        } catch (err: any) {
+          erro = err;
+        }
+      }
+      if (erro !== undefined) await this.remocaoNaoEnfileirada(id, erro);
+    }
+    return n;
+  }
+
+  /**
+   * A remoção da tag nem entrou na fila (banco ou cópia de segurança falhou):
+   * o controle de quem saiu continua abrindo o portão e ninguém saberia.
+   * Grava a marca no `guarita_erro` (o tick `retentarRemocoesPendentes` tenta
+   * enfileirar de novo) e avisa o plantão. Nunca lança.
+   */
+  private async remocaoNaoEnfileirada(idTag: number, err: any) {
+    const msg = String(err?.message ?? err);
+    this.logger.error(`Remoção da tag ${idTag} no Guarita não entrou na fila: ${msg}`);
+    let idCondominio: number | null = null;
+    try {
+      const tag = await this.prisma.tags.findUnique({ where: { id: Number(idTag) } });
+      idCondominio = tag?.id_condominio ?? null;
+      if (tag) {
+        await this.prisma.tags.updateMany({
+          where: { id: tag.id },
+          data: { guarita_erro: `${MARCA_REMOCAO_NAO_ENFILEIRADA}: ${msg}`.slice(0, 255) },
+        });
+      }
+    } catch (e: any) {
+      this.logger.error(`Tag ${idTag}: nem a marca de remoção pendente foi gravada: ${e?.message ?? e}`);
+    }
+    if (idCondominio == null) return;
+    await this.avisarPlantaoRemocao(
+      idCondominio,
+      `guarita:remocao-nao-enfileirada:${idTag}`,
+      'Guarita: remoção de controle não entrou na fila',
+      'A remoção de um controle/tag de quem perdeu o acesso não entrou na fila do Guarita: ele ainda abre o portão. O Prestare vai tentar de novo sozinho; confira o Guarita no console.',
+      idTag,
+    );
+  }
+
+  /** Aviso ao plantão sobre remoção do Guarita (sem dado pessoal no texto). Nunca lança. */
+  private async avisarPlantaoRemocao(idCondominio: number, chave: string, titulo: string, corpo: string, idTag: number) {
+    if (!this.plantao) {
+      this.logger.error(`plantão indisponível: "${titulo}" (tag ${idTag}, condomínio ${idCondominio}) não foi avisado`);
+      return;
+    }
+    try {
+      await this.plantao.avisar({ idCondominio, chave, titulo, corpo, dados: { tipo: 'guarita_remocao', id_tag: String(idTag) } });
+    } catch (e: any) {
+      this.logger.error(`plantão: aviso "${titulo}" (tag ${idTag}) falhou: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
+   * Tick (a cada minuto, com lock entre instâncias): remoção sem teto de
+   * tentativas. Para cada tag em remoção sem `apagar` aberto, uma nova
+   * tentativa depois do backoff (`intervaloDeRetentativaRemocao`); para tag
+   * cuja remoção nem entrou na fila, tenta enfileirar de novo.
+   */
+  async retentarRemocoesPendentes(agora: Date = new Date()): Promise<number> {
+    const tags = await this.prisma.tags.findMany({
+      where: {
+        id_device: { not: null },
+        OR: [{ guarita_estado: { in: EM_REMOCAO } }, { guarita_erro: { startsWith: MARCA_REMOCAO_NAO_ENFILEIRADA } }],
+      },
+    });
+    let n = 0;
+    for (const tag of tags) {
       try {
-        if (await this.enfileirarRemocao(id, autor)) n++;
+        if (await this.retentarRemocao(tag, agora)) n++;
       } catch (err: any) {
-        this.logger.warn(`Remoção da tag ${id} no Guarita não entrou na fila: ${err?.message ?? err}`);
+        this.logger.error(`Nova tentativa de remoção da tag ${tag.id} no Guarita falhou: ${err?.message ?? err}`);
       }
     }
     return n;
+  }
+
+  private async retentarRemocao(tag: any, agora: Date): Promise<boolean> {
+    const aberta = await this.prisma.guarita_Operacoes.count({
+      where: { id_tag: tag.id, tipo: 'apagar', estado: { in: [...ABERTAS, ESTADO_OP.processando] } },
+    });
+    if (aberta > 0) return false;
+    if (String(tag.guarita_erro ?? '').startsWith(MARCA_REMOCAO_NAO_ENFILEIRADA)) {
+      const entrou = await this.enfileirarRemocao(tag.id, AUTOR_RETENTATIVA);
+      // Entrou (criarGravacao limpa o texto) ou a regra decidiu não apagar: a marca sai.
+      await this.prisma.tags.updateMany({
+        where: { id: tag.id, guarita_erro: { startsWith: MARCA_REMOCAO_NAO_ENFILEIRADA } },
+        data: { guarita_erro: null },
+      });
+      return entrou;
+    }
+    if (!EM_REMOCAO.includes(tag.guarita_estado ?? '')) return false;
+    const falhas = await this.prisma.guarita_Operacoes.count({
+      where: { id_tag: tag.id, tipo: 'apagar', estado: ESTADO_OP.falhou },
+    });
+    if (falhas === 0) return false;
+    const ultimo = await this.prisma.guarita_Operacoes.findFirst({
+      where: { id_tag: tag.id, tipo: 'apagar', estado: ESTADO_OP.falhou },
+      orderBy: { id: 'desc' },
+      select: { frame_hex: true, concluida_em: true },
+    });
+    const desde = ultimo?.concluida_em ? new Date(ultimo.concluida_em).getTime() : 0;
+    if (agora.getTime() - desde < intervaloDeRetentativaRemocao(falhas)) return false;
+    if (!(await this.podeEscrever(tag))) return false;
+    if (tag.guarita_tipo == null || !tag.guarita_serial) return false;
+    const frame = ultimo?.frame_hex ?? (await this.frameDoApagar(tag));
+    await this.criarGravacao(tag, 'apagar', frame, `${AUTOR_RETENTATIVA} (${falhas + 1})`, ESTADO_TAG.removendo);
+    return true;
   }
 
   private async tagDoGuarita(idTag: number) {
@@ -1146,8 +1306,10 @@ export class GuaritaOperacoesService {
 
   /**
    * Depois de MAX_TENTATIVAS_REMOCAO apagar falhos, a tag vira
-   * `remocao_falhou` (visível, sem nova tentativa automática) e um alerta
-   * `remocao_pendente` novo é aberto, mesmo que o anterior já tenha sido visto.
+   * `remocao_falhou` (visível), um alerta `remocao_pendente` novo é aberto
+   * (mesmo que o anterior já tenha sido visto) e o plantão é avisado — no
+   * máximo um por dia por tag. As tentativas NÃO acabam: seguem pelo tick
+   * `retentarRemocoesPendentes`, com backoff até 15 min (A7).
    */
   private async desistirSeEsgotou(tag: any, motivo: string) {
     const falhas = await this.prisma.guarita_Operacoes.count({
@@ -1158,17 +1320,27 @@ export class GuaritaOperacoesService {
       where: { id_tag: tag.id, tipo: 'apagar', estado: { in: ABERTAS } },
     });
     if (aberta > 0) return;
-    const texto = `Remoção não confirmada depois de ${falhas} tentativas: ${motivo}`.slice(0, 255);
+    const texto = `Remoção não confirmada depois de ${falhas} tentativas: ${motivo} (o Prestare segue tentando)`.slice(0, 255);
     await this.prisma.tags.update({ where: { id: tag.id }, data: { guarita_estado: ESTADO_TAG.remocaoFalhou, guarita_erro: texto } });
+    // A remoção continua (tick com backoff, sem teto); alerta e plantão no
+    // máximo um por dia por tag, enquanto ela não sair.
+    if (!(await this.estado.criarSeAusente(`guarita:remocao-falhou:${tag.id}`, true, 24 * 60 * 60 * 1000))) return;
     await this.prisma.guarita_Alertas.create({
       data: {
         id_condominio: tag.id_condominio,
         id_device: tag.id_device,
         tipo: 'remocao_pendente',
-        descricao: `Não foi possível remover do Guarita o dispositivo de ${await this.quemDaTag(tag)}: ele ainda abre o portão. As tentativas automáticas acabaram; use "Remover de novo".`.slice(0, 255),
+        descricao: `Não foi possível remover do Guarita o dispositivo de ${await this.quemDaTag(tag)}: ele ainda abre o portão. O Prestare segue tentando a cada 15 min; use "Remover de novo" para tentar agora.`.slice(0, 255),
         dados: JSON.stringify({ id_tag: tag.id, serial: tag.guarita_serial, tipo: tag.guarita_tipo, motivo, tentativas: falhas }),
       },
     });
+    await this.avisarPlantaoRemocao(
+      tag.id_condominio,
+      `guarita:remocao-falhou:${tag.id}`,
+      'Guarita: controle de quem saiu ainda abre o portão',
+      `A remoção de um controle/tag do Guarita falhou ${falhas} vezes: ele ainda abre o portão. O Prestare segue tentando sozinho; confira o Guarita no console.`,
+      tag.id,
+    );
   }
 
   /**
@@ -1216,7 +1388,8 @@ export class GuaritaOperacoesService {
   /**
    * Remoções que falharam voltam para a fila — chamado a cada (re)conexão do
    * agente com o Guarita e depois de cada conferência, nunca em laço. Até
-   * MAX_TENTATIVAS_REMOCAO apagar por tag; depois disso só o alerta fica.
+   * MAX_TENTATIVAS_REMOCAO apagar por tag; daí em diante quem tenta é o tick
+   * `retentarRemocoesPendentes` (com backoff), além do alerta.
    */
   async reenfileirarRemocoes(idDevice: number): Promise<number> {
     const tags = await this.prisma.tags.findMany({

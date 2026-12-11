@@ -181,6 +181,36 @@ test('remove_users: resposta não interpretável → ok:false; result:true em st
   }
 });
 
+// ---------- remove (CGI) ----------
+
+test('remove: CGI responde 200 com "Error" no corpo → ok:false (a remoção NÃO conta como feita)', async () => {
+  const ap = await aparelhoRpc2(() => ({ texto: 'Error\r\nBad Request!\r\n' }));
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove', faceId: 'pessoa_5' });
+    assert.equal(r.ok, false);
+    assert.match(ap.chamadas[0].url, /action=removeMulti&UserIDList\[0\]=pessoa_5/);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('remove: CGI responde 200 "OK" → ok:true; HTTP 500 → ok:false', async () => {
+  const bom = await aparelhoRpc2(() => ({ texto: 'OK\r\n' }));
+  try {
+    const r = await dahua.executar(bom.device, { type: 'remove', faceId: 'morador_1' });
+    assert.equal(r.ok, true);
+  } finally {
+    await bom.fechar();
+  }
+  const ruim = await aparelhoRpc2(() => ({ status: 500, texto: '' }));
+  try {
+    const r = await dahua.executar(ruim.device, { type: 'remove', faceId: 'morador_1' });
+    assert.equal(r.ok, false);
+  } finally {
+    await ruim.fechar();
+  }
+});
+
 // ---------- enroll sem identificador ----------
 
 test('enroll: sem externalId e sem faceId é recusado SEM falar com o aparelho (não cria o usuário "undefined")', async () => {
