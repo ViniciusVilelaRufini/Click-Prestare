@@ -202,3 +202,22 @@ Pré-preenchimento de `irParaNovo`: se `buscaPessoa().trim()` só tem dígitos e
 - [ ] **Step 1:** Suíte inteira do portaria-web: `npx jest -c apps/portaria-web/jest.config.cts` → sem falhas novas em relação ao `origin/main`.
 - [ ] **Step 2:** Build de produção: `npx nx build portaria-web` → OK (sem estourar budget de erro).
 - [ ] **Step 3:** Teste no navegador (Playwright MCP) contra o console servido localmente apontando para a API de produção: abrir drawer, trocar de aba, ver formulário, câmera por cima do drawer, abrir detalhe de visitante e prestador, entrar e voltar em cada card, Esc volta. Não criar cadastros reais sem necessidade (só dados de teste — ver memória "sem dados reais ainda").
+
+### Task 7: "Ligar para o facial" no painel Liberar (adendo do spec)
+
+**Files:**
+- Modify: `interfone/interfone.store.ts` (pré-preenchimento + abrir cadastro ao conectar a ligação pedida pelo painel)
+- Modify: `interfone/cadastro-chamada.component.ts` (aplicar o pré-preenchimento como valor digitado)
+- Modify: `dashboard/dashboard-page.component.ts/.html` (bloco na aba Novo)
+- Test: `interfone/interfone.store.spec.ts` (ou spec novo `interfone.store.ligar-com-cadastro.spec.ts`), `interfone/cadastro-chamada.component.spec.ts`, `dashboard/dashboard-page.cadastro-novo.spec.ts`
+
+**Interfaces:**
+- Produces no store: `ligarFacialComCadastro(idFacial: number, nome: string, pre: PreCadastroChamada): Promise<void>` com
+  `export interface PreCadastroChamada { nome: string; cpf: string | null; id_apartamento: number | null; tipo: 'visita' | 'servico' }`;
+  `readonly preCadastro = signal<{ idChamada: number; dados: PreCadastroChamada } | null>(null)`.
+- Regras: ao a chamada pedida entrar em `em_chamada`, chama o mesmo caminho de `iniciarCadastro()`; não conectou/encerrou antes → `preCadastro` null. O formulário, ao abrir o cadastro da chamada com `preCadastro.idChamada === chamada.id`, preenche nome/CPF/apartamento/tipo como se digitados (campo marcado como editado pelo porteiro → sugestão da IA não sobrescreve) e consome o `preCadastro`.
+- Dashboard: `faciaisLigar = signal<FacialParaLigar[]>([])` carregado ao abrir a aba Novo; `ligarFacialDoPainel(f: FacialParaLigar): void` → monta `PreCadastroChamada` de `novoNome/novoDoc/novoIdApto/novoPrestador`, chama o store e `fecharModalLiberar()`; desabilitado se `!f.registrado` ou store ocupado (mesma regra `ocupado` do `LigarFacialComponent`).
+
+- [ ] Testes primeiro (store: abre cadastro ao conectar com pré; não abre se falhar; formulário: pré vira valor digitado e a sugestão da IA não sobrescreve; dashboard: monta o pré e fecha a gaveta; facial desconectado não liga).
+- [ ] Implementar; specs de `interfone` + `dashboard` + `visitantes` verdes; build dev OK.
+- [ ] Commit `feat(dashboard): ligar para o facial no painel Liberar, cadastro da chamada já preenchido`.

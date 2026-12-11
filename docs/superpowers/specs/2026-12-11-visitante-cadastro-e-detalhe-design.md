@@ -87,3 +87,20 @@ Data: 11/12/2026 · Escopo: só front (`click-cond-web/apps/portaria-web`), sem 
 - Nome dos arquivos de util/spec, se a sub-tela do detalhe vira componente próprio ou bloco no template (preferir
   componente próprio se o template passar de ~250 linhas novas).
 - Texto exato dos rótulos, desde que siga o tom do console.
+
+## Adendo (11/12, pedido do dono) — "Ligar para o facial" no painel Liberar
+
+Escolha do dono: **A — atalho**. Alternativas recusadas: B (formulário do painel recebe as sugestões da IA: duplica
+regras e desliga o cadastro da chamada) e C (painel mostra o formulário da chamada: dois formulários na tela).
+
+- Aba "Novo visitante" ganha o bloco **Ligar para o facial**: lista dos faciais do condomínio (mesma fonte do
+  `LigarFacialComponent`, `InterfoneApi.faciaisParaLigar()`), com ponto conectado/desconectado e botão Ligar
+  (desabilitado se desconectado ou se já há chamada/discagem/atendimento, igual à tela Interfone). Interfone
+  desligado no condomínio (sem faciais) → o bloco não aparece.
+- Ao ligar: o painel Liberar fecha; o painel global da chamada (shell) assume com vídeo; quando a ligação conecta
+  (`estado === 'em_chamada'`), o **cadastro da chamada abre sozinho** (equivale ao clique em "Iniciar cadastro").
+- O que o porteiro já digitou na aba Novo (nome, documento, apartamento) entra no cadastro da chamada como
+  **digitado pelo porteiro** (não como sugestão da IA): a IA não sobrescreve esses campos (regra atual do formulário
+  para campo editado). Campo vazio continua recebendo a sugestão da IA. Tipo Prestador → tipo `servico`.
+- Chamada que não conecta: nada abre, o pré-preenchimento é descartado.
+- Cadastro, foto do facial, consentimento e "Cadastrar e abrir portão" seguem o fluxo atual da chamada (sem mudança de API).
