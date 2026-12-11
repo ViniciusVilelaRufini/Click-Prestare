@@ -11,6 +11,7 @@ import {
 import { DESVIO_MAX_EVENTO_MS, horaDoEvento } from './hora-do-evento.util';
 import {
   JANELA_NEGACOES_MS,
+  LIMITE_CODIGOS_CONDOMINIO,
   LIMITE_NEGACOES,
   TRAVA_MS,
   TravaForcaBrutaLeitor,
@@ -89,18 +90,20 @@ describe('segurança 11/12 — trava de força bruta no leitor (A1/P7)', () => {
   beforeAll(() => jest.useFakeTimers());
   afterAll(() => jest.useRealTimers());
 
-  it(`${LIMITE_NEGACOES} desconhecidos em 2 min travam o leitor por 5 min e avisam plantão e portaria uma vez`, async () => {
+  const cod = (i: number) => `PIN-${100000 + i}`;
+
+  it(`${LIMITE_NEGACOES} códigos distintos desconhecidos travam o leitor por 5 min e avisam plantão e portaria uma vez`, async () => {
     const m = montar();
     m.inicio();
     const travou: boolean[] = [];
-    for (let i = 0; i < LIMITE_NEGACOES - 1; i++) travou.push(await m.trava.registrarDesconhecida(m.leitor));
+    for (let i = 0; i < LIMITE_NEGACOES - 1; i++) travou.push(await m.trava.registrarDesconhecida(m.leitor, cod(i)));
     expect(travou.every((x) => !x)).toBe(true);
     expect(await m.trava.travado(42)).toBe(false);
-    expect(await m.trava.registrarDesconhecida(m.leitor)).toBe(true);
+    expect(await m.trava.registrarDesconhecida(m.leitor, cod(99))).toBe(true);
     expect(await m.trava.travado(42)).toBe(true);
     expect(await m.trava.travado(43)).toBe(false);
     // Mais palpites durante a trava não reavisam.
-    expect(await m.trava.registrarDesconhecida(m.leitor)).toBe(false);
+    expect(await m.trava.registrarDesconhecida(m.leitor, cod(100))).toBe(false);
     await Promise.resolve();
     await Promise.resolve();
     expect(m.plantao.avisar).toHaveBeenCalledTimes(1);
@@ -110,13 +113,64 @@ describe('segurança 11/12 — trava de força bruta no leitor (A1/P7)', () => {
     expect(await m.trava.travado(42)).toBe(false);
   });
 
-  it('negações espalhadas (fora da janela de 2 min) não travam', async () => {
+  // Regressão 11/12 (I5): o visitante honesto que insiste no PIN de ontem não trava o leitor.
+  it('o mesmo código repetido muitas vezes não trava (só conta código distinto)', async () => {
     const m = montar();
     m.inicio();
-    for (let i = 0; i < LIMITE_NEGACOES - 1; i++) await m.trava.registrarDesconhecida(m.leitor);
-    m.avancar(JANELA_NEGACOES_MS + 61_000);
-    expect(await m.trava.registrarDesconhecida(m.leitor)).toBe(false);
+    for (let i = 0; i < 30; i++) {
+      expect(await m.trava.registrarDesconhecida(m.leitor, '482913')).toBe(false);
+      m.avancar(16_000);
+    }
     expect(await m.trava.travado(42)).toBe(false);
+  });
+
+  it('janela deslizante de 10 min: códigos antigos saem da conta, os recentes seguem contando', async () => {
+    const m = montar();
+    m.inicio();
+    // 7 códigos, um por minuto (0..6 min).
+    for (let i = 0; i < LIMITE_NEGACOES - 1; i++) {
+      await m.trava.registrarDesconhecida(m.leitor, cod(i));
+      m.avancar(60_000);
+    }
+    // Aos 12,5 min do 1º: os 3 primeiros (0, 1, 2 min) já saíram — 4 na janela (3..6 min) + este = 5, não trava.
+    m.avancar(5 * 60_000 + 30_000);
+    expect(await m.trava.registrarDesconhecida(m.leitor, cod(50))).toBe(false);
+    // Uma janela FIXA zeraria aqui; a deslizante segue: mais 3 distintos travam.
+    expect(await m.trava.registrarDesconhecida(m.leitor, cod(51))).toBe(false);
+    expect(await m.trava.registrarDesconhecida(m.leitor, cod(52))).toBe(false);
+    expect(await m.trava.registrarDesconhecida(m.leitor, cod(53))).toBe(true);
+  });
+
+  it('códigos espalhados (fora da janela de 10 min) não travam', async () => {
+    const m = montar();
+    m.inicio();
+    for (let i = 0; i < LIMITE_NEGACOES - 1; i++) await m.trava.registrarDesconhecida(m.leitor, cod(i));
+    m.avancar(JANELA_NEGACOES_MS + 61_000);
+    expect(await m.trava.registrarDesconhecida(m.leitor, cod(77))).toBe(false);
+    expect(await m.trava.travado(42)).toBe(false);
+  });
+
+  it(`${LIMITE_CODIGOS_CONDOMINIO} distintos no condomínio (espalhados em vários leitores) travam o leitor da vez`, async () => {
+    const m = montar();
+    m.inicio();
+    let travou = false;
+    for (let i = 0; i < LIMITE_CODIGOS_CONDOMINIO; i++) {
+      const leitor = { id: 100 + (i % 4), id_condominio: 1, nome: `L${i % 4}` }; // 5 por leitor, abaixo de 8
+      travou = await m.trava.registrarDesconhecida(leitor, cod(i));
+      if (i < LIMITE_CODIGOS_CONDOMINIO - 1) expect(travou).toBe(false);
+    }
+    expect(travou).toBe(true);
+    expect(await m.trava.travado(100 + ((LIMITE_CODIGOS_CONDOMINIO - 1) % 4))).toBe(true);
+    // Outro condomínio não é afetado.
+    expect(await m.trava.registrarDesconhecida({ id: 999, id_condominio: 2 }, cod(1))).toBe(false);
+  });
+
+  it('o código não é guardado em claro', async () => {
+    const m = montar();
+    m.inicio();
+    const definir = jest.spyOn((m.trava as any).estado, 'definir');
+    await m.trava.registrarDesconhecida(m.leitor, '482913');
+    expect(JSON.stringify(definir.mock.calls)).not.toContain('482913');
   });
 
   it('estado com erro não derruba a leitura', async () => {
@@ -124,7 +178,7 @@ describe('segurança 11/12 — trava de força bruta no leitor (A1/P7)', () => {
       obter: jest.fn(async () => {
         throw new Error('db');
       }),
-      somar: jest.fn(async () => {
+      definir: jest.fn(async () => {
         throw new Error('db');
       }),
       criarSeAusente: jest.fn(),
@@ -132,7 +186,7 @@ describe('segurança 11/12 — trava de força bruta no leitor (A1/P7)', () => {
     const trava = new TravaForcaBrutaLeitor(quebrado, () => ({}));
     (trava as any).logger = { warn: jest.fn() };
     expect(await trava.travado(1)).toBe(false);
-    expect(await trava.registrarDesconhecida({ id: 1, id_condominio: 1 })).toBe(false);
+    expect(await trava.registrarDesconhecida({ id: 1, id_condominio: 1 }, 'X')).toBe(false);
   });
 
   it('durante a trava, no máximo um evento a cada 30 s por leitor', () => {

@@ -7354,8 +7354,16 @@ export class FacialService {
         timestamp,
         refs: { origem: origemLeitura },
       });
-      // Segurança 11/12 (A1/P7): QR/PIN desconhecido conta para a trava do leitor (5 em 2 min → 5 min travado).
-      if (!isBacklog && qrCodeLido && !tagNegadaMotivo && (await this.travaLeitor.registrarDesconhecida(device))) {
+      // Segurança 11/12 (A1/P7): QR/PIN ou tag desconhecidos contam para a trava do leitor — só código
+      // DISTINTO, janela deslizante de 10 min: 8 no leitor ou 20 no condomínio → 5 min travado (regressão I5:
+      // o mesmo PIN vencido repetido não trava). Tag bloqueada/ambígua é conhecida: não conta.
+      if (
+        !isBacklog &&
+        (qrCodeLido || tagRfidLida) &&
+        !tagNegadaMotivo &&
+        !tagAmbigua &&
+        (await this.travaLeitor.registrarDesconhecida(device, qrCodeLido ?? tagRfidLida))
+      ) {
         await this.registrarEvento(device, { face_id: 'leitor_travado', tipo_pessoa: 'desconhecido', id_pessoa: null, nome_pessoa: TEXTO_TRAVOU, evento: 'negado', confianca, timestamp });
       }
       if (tagAmbigua) {
