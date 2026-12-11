@@ -755,6 +755,87 @@ describe('InterfoneConfigComponent', () => {
       expect((r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).disabled).toBe(false);
     });
 
+    describe('alarme de plantão', () => {
+      const ALARMES = `${URL}/plantao/alarmes-do-dia`;
+      const ALARME = {
+        id: 31, motivo: 'alarme', titulo: 'Pânico na guarita', corpo: 'Botão de pânico', condominio: 'Boa Vista',
+        criado_em: '2026-12-11T05:02:00.000Z', estado: 'encerrado', ciente_nome: 'Zé Zelador', encerrado_motivo: 'ciente',
+        sou_alvo_agora: false, repeticoes: 2,
+        toques: [
+          { id_user: 50, nome: 'Síndica Sara', passo: 0, canal: 'alarme', resultado: 'ok', criado_em: '2026-12-11T05:02:05.000Z' },
+          { id_user: 9, nome: 'Zé Zelador', passo: 1, canal: 'alarme', resultado: 'ok', criado_em: '2026-12-11T05:03:05.000Z' },
+          { id_user: 70, nome: null, passo: 1, canal: 'push', resultado: 'sem_app', criado_em: '2026-12-11T05:03:06.000Z' },
+        ],
+      };
+
+      it('cada responsável mostra o estado do alarme no celular', () => {
+        const r = renderResp({
+          usando_padrao: false,
+          itens: [
+            itemResp(50, 'Síndica Sara', 0, { alarme_estado: 'pronto' }),
+            itemResp(9, 'Zé Zelador', 1, { alarme_estado: 'falta_permissao' }),
+            itemResp(70, 'Bia', 2, { alarme_estado: 'app_antigo' }),
+            itemResp(71, 'Caio', 3, { alarme_estado: 'sem_app' }),
+            itemResp(72, 'API antiga', 4),
+          ],
+          padrao: PADRAO.padrao,
+        });
+        const estado = (id: number) => r.el.querySelector(`[data-responsavel="${id}"] [data-alarme-estado]`);
+        expect(estado(50)?.textContent).toContain('Alarme: pronto');
+        expect(estado(50)?.getAttribute('data-alarme-estado')).toBe('pronto');
+        expect(estado(9)?.textContent).toContain('Alarme: falta permissão no celular');
+        expect(estado(70)?.textContent).toContain('App antigo: só aviso comum');
+        expect(estado(71)?.textContent).toContain('Sem app');
+        expect(estado(72)).toBeNull();
+      });
+
+      it('o padrão (síndicos) também mostra o estado do alarme', () => {
+        const r = renderResp({ ...PADRAO, padrao: [{ ...PADRAO.padrao[0], alarme_estado: 'sem_app' }] });
+        expect(r.el.querySelector('[data-responsaveis-padrao] [data-alarme-estado]')?.textContent).toContain('Sem app');
+      });
+
+      it('"Alarmes de hoje" lista cada alarme com a linha do tempo e quem deu Ciente', () => {
+        const r = renderResp();
+        http.expectOne({ method: 'GET', url: ALARMES }).flush([ALARME]);
+        r.fixture.detectChanges();
+        const item = r.el.querySelector('[data-alarme="31"]') as HTMLElement;
+        expect(item.textContent).toContain('Pânico na guarita');
+        expect(item.textContent).toContain('02:02');
+        expect(item.textContent).toContain('Ciente: Zé Zelador');
+        expect(item.textContent).toContain('repetiu 2 vezes');
+        const linhas = Array.from(item.querySelectorAll('[data-toque]')).map((x) => x.textContent?.replace(/\s+/g, ' ').trim());
+        expect(linhas).toHaveLength(3);
+        expect(linhas[0]).toContain('02:02');
+        expect(linhas[0]).toContain('Síndica Sara');
+        expect(linhas[0]).toContain('alarme no celular');
+        expect(linhas[2]).toContain('Responsável');
+        expect(linhas[2]).toContain('aviso comum');
+        expect(linhas[2]).toContain('sem app');
+      });
+
+      it('alarme tocando aparece como tocando; nenhum alarme mostra o vazio; falha avisa só ali', () => {
+        const r = renderResp();
+        http.expectOne({ method: 'GET', url: ALARMES }).flush([{ ...ALARME, estado: 'tocando', ciente_nome: null, encerrado_motivo: null, repeticoes: 0 }]);
+        r.fixture.detectChanges();
+        const item = r.el.querySelector('[data-alarme="31"]') as HTMLElement;
+        expect(item.querySelector('[data-alarme-situacao]')?.textContent).toContain('Tocando');
+        expect(item.textContent).not.toContain('repetiu');
+
+        TestBed.resetTestingModule();
+        const v = renderResp();
+        http.expectOne({ method: 'GET', url: ALARMES }).flush([]);
+        v.fixture.detectChanges();
+        expect(v.el.querySelector('[data-alarmes-vazio]')).not.toBeNull();
+
+        TestBed.resetTestingModule();
+        const e = renderResp();
+        http.expectOne({ method: 'GET', url: ALARMES }).flush({}, { status: 500, statusText: 'Erro' });
+        e.fixture.detectChanges();
+        expect(e.el.querySelector('[data-erro-alarmes]')).not.toBeNull();
+        expect(e.el.querySelector('[data-responsavel], [data-responsaveis-padrao]')).not.toBeNull();
+      });
+    });
+
     it('falha ao carregar avisa só nessa seção', () => {
       const r = render();
       http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis` }).flush({}, { status: 500, statusText: 'Erro' });

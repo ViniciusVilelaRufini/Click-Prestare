@@ -2,10 +2,12 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, forkJoin, of } from 'rxjs';
 import {
+  AlarmeDoDia,
   CandidatoResponsavel,
   ConfigInterfone,
   ConfigResponsaveis,
   ConfigInterfoneEdicao,
+  EstadoAlarmeResponsavel,
   FacialInterfone,
   FaixaAgendaPortaria,
   InterfoneApi,
@@ -15,6 +17,7 @@ import {
   ResultadoConfigFacial,
   ResponsavelEntrada,
 } from '../../interfone/interfone.api';
+import { horaSaoPaulo } from '../../core/sao-paulo-time';
 import { ConfirmService } from '../../shared/confirm.service';
 import { ToastService } from '../../shared/toast.service';
 
@@ -36,6 +39,58 @@ export interface LinhaResponsavel {
   ativo: boolean;
   /** A API marcou que a pessoa não está mais ligada ao condomínio: a linha avisa e o salvar espera a remoção. */
   semVinculo: boolean;
+  /** Alarme de plantão no celular (null = pessoa recém-adicionada ou API antiga: não mostra nada). */
+  alarmeEstado: EstadoAlarmeResponsavel | null;
+}
+
+/** Texto e cor do estado do alarme de cada responsável (o síndico vê quem não vai acordar). */
+export const ESTADO_ALARME: Record<EstadoAlarmeResponsavel, { rotulo: string; dot: string }> = {
+  pronto: { rotulo: 'Alarme: pronto', dot: 'ps-dot-ok' },
+  falta_permissao: { rotulo: 'Alarme: falta permissão no celular', dot: 'ps-dot-warn' },
+  app_antigo: { rotulo: 'App antigo: só aviso comum', dot: 'ps-dot-warn' },
+  sem_app: { rotulo: 'Sem app', dot: 'ps-dot-danger' },
+};
+
+const CANAL_TOQUE: Record<string, string> = {
+  alarme: 'alarme no celular',
+  push: 'aviso comum',
+  email: 'e-mail',
+  fim: 'aviso de encerramento',
+};
+const RESULTADO_TOQUE: Record<string, string> = { ok: '', falha: 'falhou', sem_app: 'sem app' };
+const FIM_ALARME: Record<string, string> = {
+  ciente: 'Ciente',
+  esgotado: 'Ninguém confirmou',
+  resolvido: 'Visto no console',
+  cancelado: 'A causa sumiu',
+};
+
+/** Uma linha do tempo do alarme, pronta para a tela. */
+export interface ToqueNaTela {
+  hora: string;
+  nome: string;
+  canal: string;
+  resultado: string;
+}
+
+/** Situação curta do alarme: "Tocando", "Ciente: Fulano" ou o motivo do encerramento. */
+export function situacaoDoAlarme(a: Pick<AlarmeDoDia, 'estado' | 'ciente_nome' | 'encerrado_motivo'>): { texto: string; dot: string } {
+  if (a.estado === 'tocando') return { texto: 'Tocando', dot: 'ps-dot-danger ps-dot-pulse' };
+  if (a.ciente_nome) return { texto: `Ciente: ${a.ciente_nome}`, dot: 'ps-dot-ok' };
+  const fim = FIM_ALARME[a.encerrado_motivo ?? ''] ?? 'Encerrado';
+  return { texto: fim, dot: a.encerrado_motivo === 'esgotado' ? 'ps-dot-warn' : 'ps-dot-ink' };
+}
+
+export function toquesNaTela(a: Pick<AlarmeDoDia, 'toques'>): ToqueNaTela[] {
+  return (Array.isArray(a.toques) ? a.toques : [])
+    .slice()
+    .sort((x, y) => Date.parse(x.criado_em) - Date.parse(y.criado_em))
+    .map((t) => ({
+      hora: horaSaoPaulo(t.criado_em),
+      nome: t.nome?.trim() || 'Responsável',
+      canal: CANAL_TOQUE[t.canal] ?? t.canal,
+      resultado: RESULTADO_TOQUE[t.resultado] ?? t.resultado,
+    }));
 }
 
 export const PAPEIS_RESPONSAVEL: { valor: string; rotulo: string }[] = [
@@ -217,6 +272,15 @@ export class InterfoneConfigComponent implements OnInit {
   });
   readonly podeSalvarResponsaveis = computed(() => !this.salvandoResponsaveis() && this.motivoNaoSalvarResponsaveis() === null);
 
+  // ===== Alarmes de hoje (alarme de plantão, últimas 24 h) =====
+  readonly estadoAlarme = ESTADO_ALARME;
+  /** null = carregando. */
+  readonly alarmesHoje = signal<AlarmeDoDia[] | null>(null);
+  readonly erroAlarmes = signal(false);
+  readonly horaDe = horaSaoPaulo;
+  readonly situacaoDoAlarme = situacaoDoAlarme;
+  readonly toquesNaTela = toquesNaTela;
+
   ngOnInit(): void {
     const comPadrao = <T>(obs: Observable<T>, padrao: T): Observable<T> =>
       obs.pipe(
@@ -261,6 +325,11 @@ export class InterfoneConfigComponent implements OnInit {
       },
       error: () => this.erroResponsaveis.set(true),
     });
+    // Também à parte: sem a lista de alarmes, os responsáveis continuam editáveis.
+    this.api.alarmesDoDia().subscribe({
+      next: (lista) => this.alarmesHoje.set(Array.isArray(lista) ? lista : []),
+      error: () => this.erroAlarmes.set(true),
+    });
   }
 
   // ===================== Responsáveis de plantão =====================
@@ -286,6 +355,7 @@ export class InterfoneConfigComponent implements OnInit {
           fim: i.hora_fim ?? '',
           ativo: i.ativo,
           semVinculo: i.sem_vinculo === true,
+          alarmeEstado: i.alarme_estado ?? null,
         })),
     );
   }
@@ -310,6 +380,7 @@ export class InterfoneConfigComponent implements OnInit {
         fim: '',
         ativo: true,
         semVinculo: false,
+        alarmeEstado: null,
       },
     ]);
   }
