@@ -1533,6 +1533,15 @@ describe('portaria virtual — chamar_responsavel', () => {
       await expect(semResposta(m, semContato)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
     });
 
+    it('(a) chamar cujo push não alcançou ninguém (tocou 0) não habilita', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 0, semApp: 1, ids: [] });
+      await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
+      await m.esperar();
+      await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    });
+
     it('(a) chamar recusado por bloqueio (nao_permitido) não habilita', async () => {
       const m = montar({ plantao: true });
       const id = await chamada(m);

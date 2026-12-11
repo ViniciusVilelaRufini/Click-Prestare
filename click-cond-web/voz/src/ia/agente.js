@@ -608,6 +608,8 @@ export function criarAgente({
       // (o visitante não sai sem aviso). Só a emergência dispensa o aviso de vez.
       if (r?.ok === true) {
         a.chamouResponsavel = true;
+        // F26 inverso (11/12): a rodada nova é do responsável; um "morador não atendeu" velho não pode mais agir.
+        a.chamouMorador = false;
         if (args?.motivo === 'emergencia') a.isento = true;
       }
     } else if (nome === 'alertar_sindico' || nome === 'perguntar_condominio') a.isento = true;

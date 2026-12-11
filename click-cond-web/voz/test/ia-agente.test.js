@@ -2345,6 +2345,17 @@ test('F26 resíduo: chamar_morador ok depois do responsável desliga a marca do 
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
 });
 
+test('F26 inverso: chamar_responsavel ok depois do morador desliga a marca do morador (o "não atendeu" velho é descartado)', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  const antes = t.motor.textos.length;
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.length, antes);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
+});
+
 test('F31: resumo longo ou inválido nunca barra o chamar_responsavel (corta em 200 ou vai vazio)', async () => {
   const t = await conversando();
   assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia', resumo: `  ${'x'.repeat(230)}` }), { ok: true, toque_s: 30 });

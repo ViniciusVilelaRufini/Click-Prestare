@@ -791,9 +791,6 @@ export class InterfoneIaService {
       data: { ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000), recusas: null, tocou_ids: '[]', ia_responsavel_motivo: null },
     });
     if (w.count !== 1) throw foraDaIa();
-    // 11/12: o toque saiu para alguém — só isso conta como "tentou o morador" no sem_resposta
-    // (sem_unidade/sem_contato/nao_permitido também gastam uso, mas ninguém foi chamado).
-    await this.estadoComp.definir(`interfone:ia:morador_tocado:${c.id}`, true, USOS_VALIDADE_MS);
     // Revisão final F9/F17: a rodada de responsáveis acabou (o motivo foi zerado) — o celular deles
     // para de tocar já, senão o Atender dá 403. Morador da unidade fica de fora: o toque novo é dele.
     const responsaveisTocando = c.ia_responsavel_motivo
@@ -804,6 +801,9 @@ export class InterfoneIaService {
     }
     this.nucleo.emSegundoPlano(`toque da IA na chamada ${c.id}`, async () => {
       const r = await this.push.tocar(c.id, moradores, dadosToqueParaApp(c));
+      // 11/12: só o toque que alcançou um aparelho conta como "tentou o morador" no sem_resposta
+      // (sem_unidade/sem_contato/nao_permitido e push que não saiu gastam uso, mas ninguém foi chamado).
+      if (r.tocou > 0) await this.estadoComp.definir(`interfone:ia:morador_tocado:${c.id}`, true, USOS_VALIDADE_MS);
       await this.nucleo.gravarTocou(c.id, r.ids);
       await this.nucleo.avaliarRecusas(c.id);
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
@@ -816,8 +816,9 @@ export class InterfoneIaService {
   /**
    * Toca nos responsáveis de plantão do motivo (ResponsaveisService.daHora; sem configuração, os
    * síndicos), com a mesma janela do `chamar` do morador. Emergência toca todos de uma vez, mesmo com
-   * o interfone desligado; os demais motivos tocam o próximo da ordem que ainda não tocou. Não exige
-   * unidade. `ia_responsaveis_tocados` acumula as rodadas: é a lista de quem pode atender e abrir.
+   * o interfone desligado, até o limite suave (LIMITE_EMERGENCIA_SEM_PREFERENCIA: passou dele, só quem
+   * recebe interfone); os demais motivos tocam o próximo da ordem que ainda não tocou. `sem_resposta`
+   * só vale depois de o morador ter sido tentado de verdade (tentouMorador). Não exige unidade. `ia_responsaveis_tocados` acumula as rodadas: é a lista de quem pode atender e abrir.
    * Nunca devolve quem foi chamado (R-enum); só quantos.
    */
   async responsavel(id: number, b: { motivo?: unknown; resumo?: unknown } | null | undefined): Promise<RespostaResponsavel> {
