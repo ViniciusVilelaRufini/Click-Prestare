@@ -10,13 +10,21 @@
 // da notificação NÃO passa por aqui: segue para o firebase_messaging
 // (onMessageOpenedApp) e o Flutter abre a tela do alarme.
 //
+// Exceção: o aviso LOCAL que este arquivo põe no lugar do alarme não tem
+// gcm.message_id, e o firebase_messaging não o entrega ao Flutter. O toque no
+// corpo dele é tratado aqui e vai ao Flutter pelo canal prestare/alarme_ios:
+//   app → Dart: abrir({"id": <int>})   (Dart sem handler: fica pendente)
+//   Dart → app: pendente() → <int> ou null, e limpa (app aberto pelo toque)
+//
 // CIENTE exige desbloquear o aparelho (.authenticationRequired, decisão D3)
 // e não abre o app. NÃO POSSO só passa o alarme adiante, sem desbloqueio.
 // Depois da resposta, a notificação do alarme é trocada por um aviso passivo
 // (sem som) com o mesmo identificador; o "fim" que o servidor manda aos
 // outros usa o mesmo collapse-id e cai no mesmo lugar.
 
+import Flutter
 import Foundation
+import UIKit
 import UserNotifications
 
 enum AlarmePlantao {
@@ -47,13 +55,25 @@ enum AlarmePlantao {
     }
   }
 
-  /// Trata CIENTE e NÃO POSSO desta categoria e devolve true; o resto (outra
-  /// categoria, toque no corpo, dispensa) devolve false e segue para o super.
+  /// Trata CIENTE e NÃO POSSO desta categoria, e o toque no corpo do aviso
+  /// local do alarme, e devolve true; o resto (outra categoria, toque no corpo
+  /// do push do servidor, dispensa) devolve false e segue para o super.
   /// `concluir` é chamado na thread principal depois da API e do aviso.
   static func tratar(_ resposta: UNNotificationResponse, concluir: @escaping () -> Void) -> Bool {
     let pedido = resposta.notification.request
     let conteudo = pedido.content
     let acao = resposta.actionIdentifier
+
+    // Toque no aviso local (sem gcm.message_id): o Flutter abre a tela do alarme.
+    if acao == UNNotificationDefaultActionIdentifier,
+       conteudo.userInfo["gcm.message_id"] == nil,
+       let tipo = conteudo.userInfo["type"] as? String, tipo.hasPrefix("plantao_alarme"),
+       let id = idDoAlarme(conteudo.userInfo).flatMap({ Int($0) }) {
+      AlarmePlantaoCanal.shared.abrir(id: id)
+      concluir()
+      return true
+    }
+
     guard conteudo.categoryIdentifier == categoria,
           acao == acaoCiente || acao == acaoNaoPosso
     else { return false }
@@ -69,10 +89,15 @@ enum AlarmePlantao {
       grupo: conteudo.threadIdentifier
     )
     let ciente = acao == acaoCiente
+    // Tempo extra de segundo plano enquanto o POST não volta.
+    let tarefa = TarefaDeFundo(nome: "alarme-plantao")
     Task {
       let aviso = await AlarmePlantao.responder(ciente: ciente, id: id)
       await AlarmePlantao.mostrar(aviso, id: id, original: original)
-      DispatchQueue.main.async { concluir() }
+      DispatchQueue.main.async {
+        concluir()
+        tarefa.encerrar()
+      }
     }
     return true
   }
@@ -140,6 +165,10 @@ enum AlarmePlantao {
       return Aviso(titulo: "O alarme já passou para outra pessoa", corpo: "O próximo responsável está sendo chamado.", passivo: true, repetir: false)
     case 410:
       return Aviso(titulo: "Alarme encerrado", corpo: "Ninguém mais precisa confirmar.", passivo: true, repetir: false)
+    case 403:
+      return Aviso(titulo: "Você não está neste alarme", corpo: "Ninguém pediu a sua confirmação.", passivo: true, repetir: false)
+    case 404:
+      return Aviso(titulo: "Alarme não encontrado", corpo: "Abra o app para ver os alarmes.", passivo: true, repetir: false)
     case 401:
       return Aviso(
         titulo: "Entre no app para confirmar",
@@ -148,8 +177,9 @@ enum AlarmePlantao {
         repetir: false
       )
     default:
+      // 5xx e o resto: o servidor pode voltar; os botões ficam para tentar de novo.
       let mensagem = (json?["message"] as? String) ?? "Não foi possível responder (erro \(status))."
-      return Aviso(titulo: ciente ? "Ciente não registrado" : "Não foi possível passar adiante", corpo: mensagem, passivo: false, repetir: false)
+      return Aviso(titulo: ciente ? "Ciente não registrado" : "Não foi possível passar adiante", corpo: mensagem, passivo: false, repetir: true)
     }
   }
 
@@ -186,5 +216,67 @@ enum AlarmePlantao {
     centro.removeDeliveredNotifications(withIdentifiers: [identificador])
     let pedido = UNNotificationRequest(identifier: identificador, content: conteudo, trigger: nil)
     try? await centro.add(pedido)
+  }
+}
+
+// MARK: - Canal com o Flutter
+
+/// Canal "prestare/alarme_ios". Só thread principal (canal e didReceive).
+final class AlarmePlantaoCanal {
+  static let shared = AlarmePlantaoCanal()
+
+  private var canal: FlutterMethodChannel?
+  /// Alarme cujo aviso local foi tocado e que o Flutter ainda não abriu.
+  private var pendente: Int?
+
+  private init() {}
+
+  func registrar(messenger: FlutterBinaryMessenger) {
+    let canal = FlutterMethodChannel(name: "prestare/alarme_ios", binaryMessenger: messenger)
+    canal.setMethodCallHandler { [weak self] chamada, resultado in
+      guard let self else { return resultado(nil) }
+      switch chamada.method {
+      case "pendente":
+        let id = self.pendente
+        self.pendente = nil
+        resultado(id)
+      default:
+        resultado(FlutterMethodNotImplemented)
+      }
+    }
+    self.canal = canal
+  }
+
+  /// Guarda o id e avisa o Flutter. Se o Dart ainda não tem handler (app
+  /// subindo), o id fica pendente até o `pendente` na inicialização.
+  func abrir(id: Int) {
+    pendente = id
+    guard let canal else { return }
+    canal.invokeMethod("abrir", arguments: ["id": id]) { [weak self] resposta in
+      guard let self else { return }
+      if resposta is FlutterError { return }
+      if (resposta as? NSObject) == FlutterMethodNotImplemented { return }
+      if self.pendente == id { self.pendente = nil }
+    }
+  }
+}
+
+/// beginBackgroundTask com fim idempotente (pelo código ou pelo iOS).
+final class TarefaDeFundo {
+  private var id: UIBackgroundTaskIdentifier = .invalid
+  private let trava = NSLock()
+
+  init(nome: String) {
+    id = UIApplication.shared.beginBackgroundTask(withName: nome) { [weak self] in
+      self?.encerrar()
+    }
+  }
+
+  func encerrar() {
+    trava.lock()
+    let atual = id
+    id = .invalid
+    trava.unlock()
+    if atual != .invalid { UIApplication.shared.endBackgroundTask(atual) }
   }
 }

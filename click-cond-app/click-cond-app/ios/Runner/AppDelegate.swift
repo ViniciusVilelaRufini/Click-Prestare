@@ -33,6 +33,10 @@ import WebRTC
     } else {
       CardAoVivoBridge.shared.iniciarObservacao()
     }
+    // Alarme de plantão: canal prestare/alarme_ios (toque no aviso local → tela do alarme).
+    if let registrar = self.registrar(forPlugin: "AlarmePlantao") {
+      AlarmePlantaoCanal.shared.registrar(messenger: registrar.messenger())
+    }
     // Botão nativo "Adicionar à Carteira Apple" (PKAddPassButton) da tela Meu acesso.
     if let registrar = self.registrar(forPlugin: "BotaoCarteiraApple") {
       BotaoCarteiraAppleFabrica.registrar(com: registrar)
