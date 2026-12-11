@@ -77,9 +77,21 @@ enum CardApi {
     try await enviar("POST", caminho, corpo: corpo)
   }
 
-  /// Chamada à API do Prestare com a sessão do app. Devolve o status HTTP.
+  /// Chamada à API do Prestare com a sessão do app. Devolve o status HTTP;
+  /// resposta fora de 2xx vira Erro.http com o `message` do corpo.
   @discardableResult
   static func enviar(_ metodo: String, _ caminho: String, corpo: [String: Any]) async throws -> Int {
+    let (status, json) = try await chamar(metodo, caminho, corpo: corpo)
+    guard (200..<300).contains(status) else {
+      throw Erro.http(status, json?["message"] as? String)
+    }
+    return status
+  }
+
+  /// Como `enviar`, mas devolve o status e o corpo JSON de qualquer resposta
+  /// (o alarme de plantão lê o `ciente_nome` do 409). Só lança sem sessão,
+  /// sem rede ou com corpo que não vira JSON na ida.
+  static func chamar(_ metodo: String, _ caminho: String, corpo: [String: Any]) async throws -> (status: Int, json: [String: Any]?) {
     guard let sessao = CardSessao.ler(), let url = URL(string: sessao.baseUrl + caminho) else {
       throw Erro.semSessao
     }
@@ -91,10 +103,7 @@ enum CardApi {
     req.httpBody = try JSONSerialization.data(withJSONObject: corpo)
     let (dados, resposta) = try await URLSession.shared.data(for: req)
     let status = (resposta as? HTTPURLResponse)?.statusCode ?? 0
-    guard (200..<300).contains(status) else {
-      let mensagem = (try? JSONSerialization.jsonObject(with: dados) as? [String: Any])?["message"] as? String
-      throw Erro.http(status, mensagem)
-    }
-    return status
+    let json = (try? JSONSerialization.jsonObject(with: dados)) as? [String: Any]
+    return (status, json)
   }
 }
