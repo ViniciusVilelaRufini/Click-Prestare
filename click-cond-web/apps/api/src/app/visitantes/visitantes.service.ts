@@ -3859,7 +3859,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
             ? {
                 id_pessoa: pessoa.id,
                 OR: [
-                  ...(dto.is_prestador === undefined ? [{ is_prestador: { not: 1 } }] : []),
+                  // `<> 1` no SQL não pega NULL (regressões 11/12, ponto 12): o nulo vai por extenso.
+                  ...(dto.is_prestador === undefined ? [{ is_prestador: null }, { is_prestador: { not: 1 } }] : []),
                   { data_hora_termino: null },
                   { data_hora_termino: { lte: agoraDesbloqueio } },
                 ],
