@@ -93,7 +93,6 @@ import { MARCA_NEGADO_LIBERACAO_REVOGADA, MARCA_NEGADO_SAIDA_DUPLICADA } from '.
 import { recusaQrEstatico } from './credencial-estatica.util';
 import { TEXTO_LEITOR_TRAVADO, TEXTO_TRAVOU, TravaForcaBrutaLeitor } from './trava-forca-bruta-leitor';
 import { horaDoEvento } from './hora-do-evento.util';
-import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import {
   limparRefs,
