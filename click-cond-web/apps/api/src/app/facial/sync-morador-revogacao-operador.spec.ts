@@ -302,4 +302,21 @@ describe('R5b — revogação pelo operador bloqueia o recadastro do rosto no co
     expect(enrolouNoCondominio(client, 1)).toBe(true);
     expect(enrolouNoCondominio(client, 2)).toBe(true);
   });
+  // Seg-pessoas (11/12), achado 2: "Sem unidade" no console tira o rosto na hora e não volta a matricular.
+  it('morador sem unidade (linha sem apto e conta sem vínculo no condomínio): rosto removido, sem matrícula', async () => {
+    const { facial, prisma, client, linhas, unsync } = build([linha({ id: 1, id_condominio: 1, apartamento: '' } as any)]);
+    prisma.apartamentos_Users.findFirst = jest.fn(async () => null);
+    const r = await facial.syncMorador(1);
+    expect(unsync).toHaveBeenCalledWith(1, 'morador_1', 1);
+    expect(client.enrollPerson).not.toHaveBeenCalled();
+    expect(r).toMatchObject({ removed: true, reason: 'sem_unidade' });
+    expect(linhas[0].face_id).toBeNull();
+  });
+
+  it('morador com unidade segue matriculando', async () => {
+    const { facial, prisma, client } = build([linha({ id: 1, id_condominio: 1, apartamento: '101', face_id: null } as any)]);
+    prisma.apartamentos_Users.findFirst = jest.fn(async () => null);
+    await facial.syncMorador(1);
+    expect(client.enrollPerson).toHaveBeenCalled();
+  });
 });

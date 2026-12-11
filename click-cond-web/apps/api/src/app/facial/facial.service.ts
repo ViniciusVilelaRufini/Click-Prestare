@@ -1,4 +1,5 @@
 import { normalizarFotoParaTerminal } from './foto-terminal.util';
+import { moradorSemUnidade } from './morador-sem-unidade.util';
 import {
   BadRequestException,
   ConflictException,
@@ -3141,6 +3142,22 @@ export class FacialService {
         skipped: true,
         reason: revogadoPeloOperador ? 'revogado_pelo_operador' : 'sem_consentimento_biometria',
       };
+    }
+    // Seg-pessoas (11/12): morador "Sem unidade" não fica nos terminais (morador-sem-unidade.util).
+    if (await moradorSemUnidade(this.prisma as any, morador)) {
+      if (morador.face_id && morador.id_condominio) {
+        const removedOk = await this.unsyncMorador(idMorador, morador.face_id, morador.id_condominio);
+        if (!removedOk) {
+          await this.prisma.moradores.update({ where: { id: idMorador }, data: { face_sync_status: 'pending' } });
+          return { ok: false, removed: false, reason: 'remocao_pendente' };
+        }
+        await this.prisma.moradores.update({
+          where: { id: idMorador },
+          data: { face_id: null, face_sync_status: 'revoked', face_sync_error: 'sem_unidade', face_enrolled_at: null },
+        });
+        return { ok: true, removed: true, reason: 'sem_unidade' };
+      }
+      return { skipped: true, reason: 'sem_unidade' };
     }
     if (!morador.foto_pessoa) {
       // Foto removida do cadastro: se a pessoa já tinha rosto no aparelho,

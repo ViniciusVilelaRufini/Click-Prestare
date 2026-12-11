@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
+import { loginPortariaDesativadoNoCondominio } from '../auth/login-portaria-desativado.util';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { dentroDoPlantao, MotivoResponsavel, ResponsavelEntrada, validarResponsaveis } from './horario-plantao';
@@ -237,7 +238,33 @@ export class ResponsaveisService {
     });
   }
 
-  /** Dos `ids`, quem ainda é síndico, funcionário ou morador do condomínio (os mesmos vínculos de `candidatos`). */
+  /**
+   * Responsável vigente agora: síndico atual do condomínio, ou (com a lista configurada) linha ATIVA na
+   * lista de plantão E vínculo atual (`comVinculo`). Sem lista, só os síndicos (o padrão). Seg-pessoas (11/12):
+   * quem saiu da lista ou perdeu o vínculo durante a cascata não dá "ciente" nem abre alarme antigo.
+   */
+  async ehResponsavelVigente(idCondominio: number, idUser: number): Promise<boolean> {
+    if (!idCondominio || !idUser) return false;
+    if ((await this.sindicosAtuais(idCondominio, [idUser])).length > 0) return true;
+    const linha = await this.prisma.portaria_Responsaveis.findFirst({
+      where: { id_condominio: idCondominio, id_user: idUser, ativo: 1 },
+      select: { id: true },
+    });
+    if (!linha) return false;
+    return this.temVinculo(idCondominio, idUser);
+  }
+
+  /** A pessoa ainda é responsável possível no condomínio agora (mesma regra de `comVinculo`). */
+  async temVinculo(idCondominio: number, idUser: number): Promise<boolean> {
+    if (!idCondominio || !idUser) return false;
+    return (await this.comVinculo(idCondominio, [idUser])).has(idUser);
+  }
+
+  /**
+   * Dos `ids`, quem ainda é síndico, funcionário ou morador do condomínio (os mesmos vínculos de `candidatos`).
+   * Seg-pessoas (11/12): o funcionário com o login de portaria desativado na aba "Equipe da portaria" não conta
+   * (o resto do sistema já o cortava); síndico e morador não passam por esta regra.
+   */
   private async comVinculo(idCondominio: number, ids: number[]): Promise<Set<number>> {
     if (ids.length === 0) return new Set();
     const [sindicos, funcs, moradores] = await Promise.all([
@@ -248,6 +275,10 @@ export class ResponsaveisService {
         select: { id_user: true },
       }),
     ]);
-    return new Set([...sindicos.map((u) => u.id), ...funcs.map((f) => f.id_user), ...moradores.map((m) => m.id_user)]);
+    const funcsAtivos: number[] = [];
+    for (const idUser of new Set(funcs.map((f) => f.id_user))) {
+      if (!(await loginPortariaDesativadoNoCondominio(this.prisma, idUser, idCondominio))) funcsAtivos.push(idUser);
+    }
+    return new Set([...sindicos.map((u) => u.id), ...funcsAtivos, ...moradores.map((m) => m.id_user)]);
   }
 }

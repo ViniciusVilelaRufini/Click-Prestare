@@ -1,3 +1,5 @@
+import { apagarAparelhosDaConta } from './aparelhos-da-conta.util';
+import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { mascararLogin } from './mascarar-login.util';
 import { JwtService } from '@nestjs/jwt';
@@ -242,6 +244,8 @@ export class MobileAuthService {
     // Módulo Guarita: tag vinculada no app fica aguardando aprovação; veículo/morador/conta
     // excluídos tiram os dispositivos do Guarita. Sem Guarita no condomínio, nada muda.
     @Optional() private readonly guarita?: GuaritaOperacoesService,
+    // Saída da unidade / conta excluída: revoga visitas, vagas e convites que o morador cadastrou nela.
+    @Optional() private readonly revogador?: RevogarAcessosDoMoradorService,
   ) {}
 
   /** Estado entre instâncias (trava da senha do perfil); criado sob demanda. */
@@ -2803,6 +2807,16 @@ export class MobileAuthService {
     // apuração e o mapa de votação não mudam. Mensagens de ocorrência (OcorrenciaMensagens.id_usuario)
     // ainda são NOT NULL e seguem em cascata até aplicar a parte 2 de
     // prisma/sql/2026-11-12-PROPOSTA-exclusao-conta-preserva-votos-mensagens.sql (não aplicado).
+    // Visitas/vagas/convites que a conta cadastrou nas unidades dela: lidos ANTES do DELETE (a FK
+    // fk_visita_user vira NULL e o autor some) e revogados DEPOIS, só se a exclusão deu certo.
+    let planoRevogacao: Awaited<ReturnType<RevogarAcessosDoMoradorService['coletar']>> | null = null;
+    if (this.revogador) {
+      try {
+        planoRevogacao = await this.revogador.coletar(idUser, await this.revogador.todasAsUnidades(idUser));
+      } catch (err: any) {
+        this.logger.error(`Exclusão de conta ${idUser}: não foi possível listar os acessos a revogar: ${err?.message ?? err}`);
+      }
+    }
     await this.prisma.$transaction([
       this.prisma.financeiro.updateMany({
         where: { id_usuario: idUser, OR: [{ tipo: null }, { NOT: { tipo: 'D' } }] },
@@ -2810,6 +2824,11 @@ export class MobileAuthService {
       }),
       this.prisma.$executeRaw`DELETE FROM Users WHERE id = ${idUser}`,
     ]);
+    if (planoRevogacao && this.revogador) {
+      await this.revogador
+        .aplicar(planoRevogacao, 'conta excluída')
+        .catch((err: any) => this.logger.error(`Exclusão de conta ${idUser}: revogação dos acessos falhou: ${err?.message ?? err}`));
+    }
     // Só com a conta apagada (DELETE recusado não vira linha de exclusão). Rota sem id_condominio: o interceptor
     // não grava. Uma linha em cada condomínio do vínculo; sem vínculo, nada (nunca id_condominio 0).
     await this.auditarNoApp(condominiosDaConta, {
@@ -5733,6 +5752,10 @@ export class MobileAuthService {
     await this.exigirFlagFuncionario(atual.id_condominio, 'apartamentos', user);
     // Módulo Guarita: tags pelos veículos, lidas antes da cascata da transação.
     const tagsGuarita = this.guarita ? await this.guarita.tagsDoMorador(Number(id)).catch(() => [] as number[]) : [];
+    const aptosAntes =
+      this.revogador && atual.id_user && atual.id_condominio
+        ? await this.revogador.unidadesNoCondominio(atual.id_user, atual.id_condominio)
+        : [];
     // Mesma regra do painel web (MoradoresService.remove): apagar só a linha
     // de Moradores deixava o vínculo Apartamentos_Users — o usuário seguia
     // com acesso à unidade, e a lista do apto o mostrava com o Users.id no
@@ -5771,6 +5794,11 @@ export class MobileAuthService {
       descricao: `Removeu o morador "${atual.nome}"${unidade ? ` (${unidade})` : ''}`,
       detalhes: { id_morador: Number(id), id_user: atual.id_user, app: true },
     });
+    // O que ele cadastrou nas unidades que perdeu deixa de valer (nunca lança).
+    if (this.revogador && aptosAntes.length > 0) {
+      await this.revogador.revogarUnidadesPerdidas(atual.id_user, atual.id_condominio, aptosAntes, 'morador removido pelo síndico no app');
+      await this.revogador.limparAparelhosSemVinculo(atual.id_user);
+    }
     // Passe da carteira: mesmo caminho do remove do painel (MoradoresService.remove). Não
     // bloqueia a exclusão; revogarDoMorador nunca lança.
     if (atual.id_condominio && this.wallet) {
@@ -6386,6 +6414,9 @@ export class MobileAuthService {
    * anterior a `senha_alterada_em`; isto anula o passe no aparelho. Nunca lança.
    */
   private async revogarCredenciaisAposTrocaDeSenha(idUser: number): Promise<void> {
+    // Seg-pessoas (11/12): o celular perdido deixa de receber push/VoIP da conta (interfone, card ao vivo).
+    // O aparelho de quem trocou registra o token de novo ao abrir o app.
+    await apagarAparelhosDaConta(this.prisma as any, idUser, this.logger);
     if (this.wallet) return this.wallet.revogarCredenciaisDaConta(idUser);
     try {
       await revogarCredenciaisDaConta(this.prisma as any, idUser);

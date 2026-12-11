@@ -584,3 +584,45 @@ describe('AlarmePlantaoService — onda de correção', () => {
     expect(await montar({ sindicos: false }).svc.temAlarmaveis(1, 'emergencia')).toBe(false);
   });
 });
+
+describe('Seg-pessoas (11/12): ver/dar ciente exige vínculo vigente, não só ter estado na fila', () => {
+  function comZelador(ativo = 1) {
+    const m = montar({
+      extra: {
+        funcionarios: [{ id: 1, id_user: 70, id_condominio: 1 }],
+        portaria_Responsaveis: [
+          {
+            id: 1, id_condominio: 1, id_user: 70, papel: 'zelador', ordem: 0, emergencia: 1, condominio: 1,
+            sem_resposta: 0, alarmes: 1, dias: '0123456', hora_inicio: null, hora_fim: null, ativo,
+          },
+        ],
+      },
+    });
+    m.tabelas['users'].push({ id: 70, name: 'Zelador', email: 'z@x.test', fcm_token: 'tok-z', is_sindico: 0 });
+    return m;
+  }
+
+  it('zelador alcançado e ainda na lista: vê e dá ciente', async () => {
+    const { svc, tabelas } = comZelador();
+    await svc.acionar(panico, em(0));
+    tabelas['plantao_Alarmes_Toques'].push({ id: 900, id_alarme: 1, id_user: 70, canal: 'alarme', criado_em: em(1) });
+    // Passa da trava (o alarme sem aparelho já pode ter esgotado: 'encerrado' é depois dela).
+    expect((await svc.ciente(1, 70)) as any).not.toMatchObject({ motivo: 'proibido' });
+  });
+
+  it('zelador alcançado mas removido da lista durante a cascata: proibido', async () => {
+    const { svc, tabelas } = comZelador();
+    await svc.acionar(panico, em(0));
+    tabelas['plantao_Alarmes_Toques'].push({ id: 900, id_alarme: 1, id_user: 70, canal: 'alarme', criado_em: em(1) });
+    tabelas['portaria_Responsaveis'].splice(0, 1);
+    expect(await svc.ciente(1, 70)).toEqual({ ok: false, motivo: 'proibido' });
+  });
+
+  it('zelador alcançado mas sem vínculo com o condomínio (saiu da equipe): proibido', async () => {
+    const { svc, tabelas } = comZelador();
+    await svc.acionar(panico, em(0));
+    tabelas['plantao_Alarmes_Toques'].push({ id: 900, id_alarme: 1, id_user: 70, canal: 'alarme', criado_em: em(1) });
+    tabelas['funcionarios'].splice(0, 1);
+    expect(await svc.ciente(1, 70)).toEqual({ ok: false, motivo: 'proibido' });
+  });
+});

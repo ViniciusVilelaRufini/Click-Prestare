@@ -1,3 +1,4 @@
+import { apagarAparelhosDaConta } from './aparelhos-da-conta.util';
 import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { mascararLogin } from './mascarar-login.util';
 import { JwtService } from '@nestjs/jwt';
@@ -764,6 +765,8 @@ export class AuthService {
 
       const newHash = await bcrypt.hash(novaSenha, 12);
       await this.prisma.users.update({ where: { id }, data: { password: newHash, senha_alterada_em: momentoTrocaSenha() } });
+      // Seg-pessoas (11/12): aparelhos da conta (push/VoIP) caem junto com as sessões.
+      await apagarAparelhosDaConta(this.prisma as any, id, this.logger);
       // A troca derruba as sessões anteriores (inclusive esta). Devolve um token novo com o mesmo escopo
       // para o console que fez a troca seguir logado.
       let access_token: string | undefined;

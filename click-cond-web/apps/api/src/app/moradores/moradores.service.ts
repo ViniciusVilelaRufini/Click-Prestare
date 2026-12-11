@@ -10,6 +10,7 @@ import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditori
 import { SuperlogicaWriteService } from '../superlogica/superlogica-write.service';
 import { WalletService } from '../wallet/wallet.service';
 import { revogarCredenciaisSemUnidade } from '../credenciais/credencial-morador-vigencia.util';
+import { RevogarAcessosDoMoradorService } from './revogar-acessos-do-morador.service';
 import { MobileAuthService } from '../auth/mobile-auth.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { assertOperador } from '../auth/tenant.util';
@@ -191,6 +192,8 @@ export class MoradoresService {
     @Optional() private readonly mobileAuth?: MobileAuthService,
     // Módulo Guarita: o morador que sai tem os dispositivos dele removidos do Guarita.
     @Optional() private readonly guarita?: GuaritaOperacoesService,
+    // Saída da unidade: revoga as visitas/vagas/convites que o morador cadastrou nela.
+    @Optional() private readonly revogador?: RevogarAcessosDoMoradorService,
   ) {}
 
   private gerarSenhaAleatoria(): string {
@@ -1571,6 +1574,13 @@ export class MoradoresService {
       tocaPerfilDaConta && !!atual.id_user && atual.id_condominio != null &&
       (await usuarioTemVinculoEmOutroCondominio(this.prisma as any, atual.id_user, atual.id_condominio));
 
+    const ficaSemUnidade = dto.id_apartamento !== undefined && !(Number(dto.id_apartamento) > 0);
+    // Unidades da conta neste condomínio antes da edição: as que saírem levam junto o que ele cadastrou nelas.
+    const aptosAntes =
+      this.revogador && dto.id_apartamento !== undefined && atual.id_user && atual.id_condominio != null
+        ? await this.revogador.unidadesNoCondominio(atual.id_user, atual.id_condominio)
+        : [];
+
     let result;
     try {
       result = await this.prisma.$transaction(async (tx) => {
@@ -1712,6 +1722,8 @@ export class MoradoresService {
             ...(fotoDocumentoUrl !== undefined && { foto_documento: fotoDocumentoUrl }),
             ...(novaTag !== undefined && { tag_rfid: novaTag || null }),
             ...(novoQr !== undefined && { qrcode_acesso: novoQr || null }),
+            // "Sem unidade": a tag e o QR desta linha deixam de valer junto com a unidade.
+            ...(ficaSemUnidade && { tag_rfid: null, qrcode_acesso: null }),
             ...(bloco !== undefined && { bloco: bloco || null }),
             ...(aptoNum !== undefined && { apartamento: aptoNum || null }),
           },
@@ -1772,8 +1784,17 @@ export class MoradoresService {
     // syncMorador cadastra (foto nova) ou remove o rosto do aparelho (sem foto).
     // Também quando a data de nascimento mudou e há foto: sem a data o facial pula o morador, e
     // preenchê-la depois (já validada acima) é o que leva o rosto aos terminais.
-    if (fotoPessoaUrl !== undefined || (dataMudou && fotoFinal)) {
+    // Unidade tirada ou trocada também: sem unidade o sync tira o rosto dos terminais na hora
+    // (facial/morador-sem-unidade.util); de volta a uma unidade, o rosto volta.
+    if (fotoPessoaUrl !== undefined || (dataMudou && fotoFinal) || dto.id_apartamento !== undefined) {
       this.fireFacialSync(id);
+    }
+
+    // Unidade tirada ou trocada: visitas, vagas e convites que ELE cadastrou na unidade que saiu deixam
+    // de valer (nenhum acesso pode continuar depois que deveria acabar). Nunca lança.
+    if (this.revogador && aptosAntes.length > 0) {
+      await this.revogador.revogarUnidadesPerdidas(atual.id_user, atual.id_condominio, aptosAntes, 'unidade alterada no console');
+      await this.revogador.limparAparelhosSemVinculo(atual.id_user);
     }
 
     // Unidade tirada: a conta que ficou sem unidade neste condomínio perde o QR do app e o passe da
@@ -1835,6 +1856,10 @@ export class MoradoresService {
     // Módulo Guarita: as tags vêm pelos veículos, que a cascata da transação
     // abaixo apaga — por isso são lidas aqui, antes dela.
     const tagsGuarita = this.guarita ? await this.guarita.tagsDoMorador(id).catch(() => [] as number[]) : [];
+    const aptosAntes =
+      this.revogador && morador?.id_user && morador?.id_condominio
+        ? await this.revogador.unidadesNoCondominio(morador.id_user, morador.id_condominio)
+        : [];
     try {
       await this.prisma.$transaction(async (tx) => {
         if (morador?.id_user && morador?.id_condominio) {
@@ -1877,6 +1902,11 @@ export class MoradoresService {
         descricao: `Removeu morador "${morador.nome}"${ctx?.apartamento ? ' do ' + ctx.apartamento.label : ''}`,
         detalhes: ctx ?? undefined,
       });
+    }
+    // O que ele cadastrou nas unidades que perdeu deixa de valer (nunca lança).
+    if (this.revogador && morador && aptosAntes.length > 0) {
+      await this.revogador.revogarUnidadesPerdidas(morador.id_user, morador.id_condominio, aptosAntes, 'morador removido no console');
+      await this.revogador.limparAparelhosSemVinculo(morador.id_user);
     }
     // Passe da carteira: a leitura já nega (morador_removido); revogar e avisar
     // faz o passe aparecer inválido no celular. Não bloqueia a exclusão.
