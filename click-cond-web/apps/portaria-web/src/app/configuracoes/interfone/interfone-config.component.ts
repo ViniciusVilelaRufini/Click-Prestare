@@ -2,7 +2,9 @@ import { Component, OnInit, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Observable, catchError, forkJoin, of } from 'rxjs';
 import {
+  CandidatoResponsavel,
   ConfigInterfone,
+  ConfigResponsaveis,
   ConfigInterfoneEdicao,
   FacialInterfone,
   FaixaAgendaPortaria,
@@ -11,11 +13,40 @@ import {
   PorteiroInterfone,
   RamalUnidade,
   ResultadoConfigFacial,
+  ResponsavelEntrada,
 } from '../../interfone/interfone.api';
 import { ConfirmService } from '../../shared/confirm.service';
 import { ToastService } from '../../shared/toast.service';
 
 export type ProblemaRamal = 'duplicado' | 'invalido' | 'pendente' | 'sem_numero' | null;
+
+/** Linha editável da seção "Responsáveis de plantão" (dia todo = sem horário). */
+export interface LinhaResponsavel {
+  id_user: number;
+  nome: string;
+  papel: string;
+  emergencia: boolean;
+  condominio: boolean;
+  sem_resposta: boolean;
+  alarmes: boolean;
+  dias: string;
+  diaTodo: boolean;
+  inicio: string;
+  fim: string;
+  ativo: boolean;
+}
+
+export const PAPEIS_RESPONSAVEL: { valor: string; rotulo: string }[] = [
+  { valor: 'sindico', rotulo: 'Síndico' },
+  { valor: 'subsindico', rotulo: 'Subsíndico' },
+  { valor: 'zelador', rotulo: 'Zelador' },
+  { valor: 'administradora', rotulo: 'Administradora' },
+  { valor: 'seguranca', rotulo: 'Segurança' },
+  { valor: 'outro', rotulo: 'Outro' },
+];
+/** Letras dos botões de dia, de domingo a sábado. */
+export const DIAS_LETRAS = ['D', 'S', 'T', 'Q', 'Q', 'S', 'S'];
+const DIAS_NOMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 
 const RAMAL_VALIDO = /^\d{1,10}$/;
 
@@ -150,6 +181,30 @@ export class InterfoneConfigComponent implements OnInit {
   readonly salvandoMonitor = signal(false);
   readonly senhaMonitorVisivel = signal<Record<number, boolean>>({});
 
+  // ===== Responsáveis de plantão =====
+  readonly diasLetras = DIAS_LETRAS;
+  readonly diasNomes = DIAS_NOMES;
+  readonly papeis = PAPEIS_RESPONSAVEL;
+  readonly responsaveis = signal<LinhaResponsavel[]>([]);
+  readonly usandoPadrao = signal(false);
+  readonly padraoResponsaveis = signal<ConfigResponsaveis['padrao']>([]);
+  readonly candidatos = signal<CandidatoResponsavel[]>([]);
+  /** null = carregando; true = não carregou (a seção avisa e some o salvar). */
+  readonly responsaveisCarregados = signal(false);
+  readonly erroResponsaveis = signal(false);
+  readonly salvandoResponsaveis = signal(false);
+  readonly erroSalvarResponsaveis = signal<string | null>(null);
+  /** Candidatos ainda fora da lista (um usuário só aparece uma vez). */
+  readonly candidatosLivres = computed(() => {
+    const usados = new Set(this.responsaveis().map((r) => r.id_user));
+    return this.candidatos().filter((c) => !usados.has(c.id_user));
+  });
+  readonly podeSalvarResponsaveis = computed(
+    () =>
+      !this.salvandoResponsaveis() &&
+      this.responsaveis().every((r) => r.dias.length > 0 && (r.diaTodo || (!!r.inicio && !!r.fim))),
+  );
+
   ngOnInit(): void {
     const comPadrao = <T>(obs: Observable<T>, padrao: T): Observable<T> =>
       obs.pipe(
@@ -176,6 +231,134 @@ export class InterfoneConfigComponent implements OnInit {
       error: () => {
         this.porteiros.set([]);
         this.erroPorteiros.set(true);
+      },
+    });
+    // Também à parte: se falhar, só esta seção avisa.
+    forkJoin({ cfg: this.api.responsaveis(), cands: this.api.candidatosResponsaveis() }).subscribe({
+      next: ({ cfg, cands }) => {
+        this.candidatos.set(Array.isArray(cands) ? cands : []);
+        this.aplicarResponsaveis(cfg);
+        this.responsaveisCarregados.set(true);
+      },
+      error: () => this.erroResponsaveis.set(true),
+    });
+  }
+
+  // ===================== Responsáveis de plantão =====================
+
+  private aplicarResponsaveis(c: ConfigResponsaveis): void {
+    this.usandoPadrao.set(!!c.usando_padrao);
+    this.padraoResponsaveis.set(Array.isArray(c.padrao) ? c.padrao : []);
+    this.responsaveis.set(
+      (Array.isArray(c.itens) ? c.itens : [])
+        .slice()
+        .sort((a, b) => a.ordem - b.ordem)
+        .map((i) => ({
+          id_user: i.id_user,
+          nome: i.nome,
+          papel: i.papel,
+          emergencia: i.emergencia,
+          condominio: i.condominio,
+          sem_resposta: i.sem_resposta,
+          alarmes: i.alarmes,
+          dias: i.dias,
+          diaTodo: !i.hora_inicio && !i.hora_fim,
+          inicio: i.hora_inicio ?? '',
+          fim: i.hora_fim ?? '',
+          ativo: i.ativo,
+        })),
+    );
+  }
+
+  /** Junta o candidato à lista com os padrões de uma pessoa nova: tudo menos "morador não atende", o dia todo. */
+  adicionarResponsavel(idUser: number): void {
+    const c = this.candidatos().find((x) => x.id_user === idUser);
+    if (!c || this.responsaveis().some((r) => r.id_user === idUser)) return;
+    this.responsaveis.update((l) => [
+      ...l,
+      {
+        id_user: c.id_user,
+        nome: c.nome,
+        papel: c.papel_sugerido === 'sindico' ? 'sindico' : 'outro',
+        emergencia: true,
+        condominio: true,
+        sem_resposta: false,
+        alarmes: true,
+        dias: '0123456',
+        diaTodo: true,
+        inicio: '',
+        fim: '',
+        ativo: true,
+      },
+    ]);
+  }
+
+  unidadeDoCandidato(idUser: number): string {
+    return this.candidatos().find((c) => c.id_user === idUser)?.unidade ?? '';
+  }
+
+  editarResponsavel(i: number, parcial: Partial<LinhaResponsavel>): void {
+    this.responsaveis.update((l) => l.map((r, k) => (k === i ? { ...r, ...parcial } : r)));
+  }
+
+  alternarDia(i: number, dia: number): void {
+    const atual = this.responsaveis()[i]?.dias ?? '';
+    const c = String(dia);
+    const novo = (atual.includes(c) ? atual.replace(c, '') : atual + c).split('').sort().join('');
+    this.editarResponsavel(i, { dias: novo });
+  }
+
+  moverResponsavel(i: number, delta: number): void {
+    const j = i + delta;
+    this.responsaveis.update((l) => {
+      if (j < 0 || j >= l.length) return l;
+      const novo = l.slice();
+      [novo[i], novo[j]] = [novo[j], novo[i]];
+      return novo;
+    });
+  }
+
+  async removerResponsavel(i: number): Promise<void> {
+    const r = this.responsaveis()[i];
+    if (!r) return;
+    const ok = await this.confirm.ask({
+      title: 'Remover responsável?',
+      message: `"${r.nome}" deixa de ser chamado pela portaria virtual depois que você salvar.`,
+      confirmLabel: 'Remover',
+      variant: 'danger',
+    });
+    if (!ok) return;
+    this.responsaveis.update((l) => l.filter((_, k) => k !== i));
+  }
+
+  salvarResponsaveis(): void {
+    if (!this.podeSalvarResponsaveis()) return;
+    const itens: ResponsavelEntrada[] = this.responsaveis().map((r, ordem) => ({
+      id_user: r.id_user,
+      papel: r.papel,
+      ordem,
+      emergencia: r.emergencia,
+      condominio: r.condominio,
+      sem_resposta: r.sem_resposta,
+      alarmes: r.alarmes,
+      dias: r.dias,
+      hora_inicio: r.diaTodo ? null : r.inicio,
+      hora_fim: r.diaTodo ? null : r.fim,
+      ativo: r.ativo,
+    }));
+    this.salvandoResponsaveis.set(true);
+    this.erroSalvarResponsaveis.set(null);
+    this.api.salvarResponsaveis(itens).subscribe({
+      next: (c) => {
+        this.salvandoResponsaveis.set(false);
+        if (c) this.aplicarResponsaveis(c);
+        this.toast.success('Responsáveis de plantão salvos.');
+      },
+      error: (e: HttpErrorResponse) => {
+        this.salvandoResponsaveis.set(false);
+        const m = mensagem(e) ?? 'Não foi possível salvar os responsáveis.';
+        this.erroSalvarResponsaveis.set(m);
+        this.toast.error(m);
       },
     });
   }

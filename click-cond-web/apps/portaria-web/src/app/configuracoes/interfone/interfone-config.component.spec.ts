@@ -540,4 +540,98 @@ describe('InterfoneConfigComponent', () => {
     expect(req.request.body).toEqual({ ativo: true, toque_apto_s: 30, transferir: false, toque_portaria_s: 45 });
     req.flush({ ...CONFIG, transferir: false });
   });
+
+  describe('responsáveis de plantão', () => {
+    const PADRAO = { usando_padrao: true, itens: [], padrao: [{ idUser: 50, nome: 'Síndica Sara', papel: 'sindico' }] };
+    const CANDIDATOS = [
+      { id_user: 50, nome: 'Síndica Sara', papel_sugerido: 'sindico', unidade: null },
+      { id_user: 9, nome: 'Zé Zelador', papel_sugerido: 'funcionario', unidade: null },
+    ];
+    function renderResp(cfg: unknown = PADRAO) {
+      const r = render();
+      http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis` }).flush(cfg);
+      http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis/candidatos` }).flush(CANDIDATOS);
+      r.fixture.detectChanges();
+      return r;
+    }
+    function adicionarZe(r: ReturnType<typeof renderResp>) {
+      const sel = r.el.querySelector('select[data-novo-responsavel]') as HTMLSelectElement;
+      sel.value = '9';
+      sel.dispatchEvent(new Event('change'));
+      r.fixture.detectChanges();
+    }
+
+    it('sem configuração mostra os síndicos como padrão', () => {
+      const { el } = renderResp();
+      const padrao = el.querySelector('[data-responsaveis-padrao]') as HTMLElement;
+      expect(padrao.textContent).toContain('Síndica Sara');
+      expect(padrao.textContent).toContain('padrão');
+    });
+
+    it('adiciona um candidato, troca o papel e salva a lista inteira', () => {
+      const r = renderResp();
+      adicionarZe(r);
+      const papel = r.el.querySelector('[data-responsavel="9"] select') as HTMLSelectElement;
+      papel.value = 'zelador';
+      papel.dispatchEvent(new Event('change'));
+      r.fixture.detectChanges();
+      (r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).click();
+      const req = http.expectOne({ method: 'PUT', url: `${URL}/config/responsaveis` });
+      expect(req.request.body).toEqual([
+        { id_user: 9, papel: 'zelador', ordem: 0, emergencia: true, condominio: true, sem_resposta: false, alarmes: true, dias: '0123456', hora_inicio: null, hora_fim: null, ativo: true },
+      ]);
+      req.flush({ usando_padrao: false, itens: [{ ...req.request.body[0], nome: 'Zé Zelador' }], padrao: PADRAO.padrao });
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[data-responsaveis-padrao]')).toBeNull();
+      expect(r.el.querySelector('[data-responsavel="9"]')?.textContent).toContain('Zé Zelador');
+    });
+
+    it('dia e horário viram dias e hora_inicio/hora_fim', () => {
+      const r = renderResp();
+      adicionarZe(r);
+      (r.el.querySelector('[data-responsavel="9"] button[data-dia="0"]') as HTMLButtonElement).click();
+      const todo = r.el.querySelector('[data-responsavel="9"] input[data-dia-todo]') as HTMLInputElement;
+      todo.checked = false;
+      todo.dispatchEvent(new Event('change'));
+      r.fixture.detectChanges();
+      expect((r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).disabled).toBe(true);
+      const ini = r.el.querySelector('input[data-hora-inicio]') as HTMLInputElement;
+      ini.value = '22:00';
+      ini.dispatchEvent(new Event('input'));
+      const fim = r.el.querySelector('input[data-hora-fim]') as HTMLInputElement;
+      fim.value = '06:00';
+      fim.dispatchEvent(new Event('input'));
+      r.fixture.detectChanges();
+      (r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).click();
+      const body = http.expectOne({ method: 'PUT', url: `${URL}/config/responsaveis` }).request.body;
+      expect(body[0]).toMatchObject({ dias: '123456', hora_inicio: '22:00', hora_fim: '06:00' });
+    });
+
+    it('erro 400 mostra a mensagem da API', () => {
+      const r = renderResp();
+      adicionarZe(r);
+      (r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).click();
+      http.expectOne({ method: 'PUT', url: `${URL}/config/responsaveis` }).flush({ message: 'Papel inválido.' }, { status: 400, statusText: 'Bad Request' });
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[data-erro-salvar-responsaveis]')?.textContent).toContain('Papel inválido.');
+    });
+
+    it('subir e descer mudam a ordem enviada; remover pede confirmação', async () => {
+      const item = (id: number, nome: string, ordem: number) => ({ id_user: id, nome, papel: 'outro', ordem, emergencia: true, condominio: true, sem_resposta: false, alarmes: true, dias: '0123456', hora_inicio: null, hora_fim: null, ativo: true });
+      const r = renderResp({ usando_padrao: false, itens: [item(50, 'Síndica Sara', 0), item(9, 'Zé Zelador', 1)], padrao: PADRAO.padrao });
+      (r.el.querySelector('[data-responsavel="9"] button[data-subir]') as HTMLButtonElement).click();
+      r.fixture.detectChanges();
+      await r.fixture.componentInstance.removerResponsavel(1);
+      r.fixture.detectChanges();
+      expect(r.fixture.componentInstance.responsaveis().map((x) => x.id_user)).toEqual([9]);
+    });
+
+    it('falha ao carregar avisa só nessa seção', () => {
+      const r = render();
+      http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis` }).flush({}, { status: 500, statusText: 'Erro' });
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[data-erro-responsaveis]')).not.toBeNull();
+      expect(r.el.querySelector('button[data-salvar-ramais]')).not.toBeNull();
+    });
+  });
 });

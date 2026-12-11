@@ -154,6 +154,36 @@ export interface FacialInterfone {
   porteiros?: number[] | null;
 }
 
+/** Responsável de plantão (mesmo contrato de `GET|PUT /interfone/config/responsaveis`). */
+export interface ResponsavelEntrada {
+  id_user: number;
+  papel: string;
+  ordem: number;
+  emergencia: boolean;
+  condominio: boolean;
+  sem_resposta: boolean;
+  alarmes: boolean;
+  /** Dias da semana em que atende, "0123456" (0 = domingo). */
+  dias: string;
+  hora_inicio: string | null;
+  hora_fim: string | null;
+  ativo: boolean;
+}
+export interface ResponsavelConfig extends ResponsavelEntrada {
+  nome: string;
+}
+export interface ConfigResponsaveis {
+  usando_padrao: boolean;
+  itens: ResponsavelConfig[];
+  padrao: { idUser: number; nome: string; papel: string }[];
+}
+export interface CandidatoResponsavel {
+  id_user: number;
+  nome: string;
+  papel_sugerido: 'sindico' | 'funcionario' | 'morador';
+  unidade: string | null;
+}
+
 /** Login de portaria ativo do condomínio (`GET /interfone/porteiros`), para o "Toca para" de cada facial. */
 export interface PorteiroInterfone {
   id: number;
@@ -410,6 +440,19 @@ export class InterfoneApi {
   /** Logins de portaria ativos do condomínio (para escolher para quem cada facial toca). */
   porteiros(): Observable<PorteiroInterfone[]> {
     return this.http.get<PorteiroInterfone[]>(`${this.base}/porteiros`);
+  }
+
+  responsaveis(): Observable<ConfigResponsaveis> {
+    return this.http.get<ConfigResponsaveis>(`${this.base}/config/responsaveis`);
+  }
+
+  candidatosResponsaveis(): Observable<CandidatoResponsavel[]> {
+    return this.http.get<CandidatoResponsavel[]>(`${this.base}/config/responsaveis/candidatos`);
+  }
+
+  /** Troca a lista inteira; lista vazia volta ao padrão (síndicos). */
+  salvarResponsaveis(itens: ResponsavelEntrada[]): Observable<ConfigResponsaveis> {
+    return this.http.put<ConfigResponsaveis>(`${this.base}/config/responsaveis`, itens);
   }
 
   salvarFacial(id: number, dto: FacialInterfoneEdicao): Observable<FacialInterfone> {
