@@ -1,9 +1,12 @@
 import { signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
-import { of, throwError } from 'rxjs';
+import { Subject, of, throwError } from 'rxjs';
 import { DashboardPageComponent } from './dashboard-page.component';
 
 describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
+  // Fix wave C4: relógio de verdade de volta mesmo quando um teste com fake timers falha no meio.
+  afterEach(() => jest.useRealTimers());
+
   const nova = (over: any = {}) => {
     const tela = Object.create(DashboardPageComponent.prototype) as any;
     const service = {
@@ -57,7 +60,11 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
         inicioConversa: signal<number | null>(null),
         devolverAoPainelGlobal: jest.fn(),
         espelharVideo: jest.fn(),
+        chamadaHospedada: signal<any>(null),
+        cadastroHospedado: signal<any>(null),
       },
+      sessaoLiberar: 0,
+      pedidoFaciais: 0,
       facialEmLigacao: signal(''),
       fecharLigacaoTimer: null,
       agora: signal(new Date()),
@@ -73,8 +80,8 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
     return { tela, service };
   };
 
-  it('irParaNovo pré-preenche nome ou documento a partir da busca', () => {
-    const a = nova();
+  it('irParaNovo pré-preenche nome ou documento a partir da busca (formulário vazio, como a gaveta abre)', () => {
+    const a = nova({ novoNome: signal('') });
     a.tela.buscaPessoa.set('Lucas Vil');
     a.tela.irParaNovo();
     expect(a.tela.abaLiberar()).toBe('novo');
@@ -83,7 +90,7 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
     expect(a.tela.novoInicio()).not.toBe('');
     expect(a.tela.novoTermino()).not.toBe('');
 
-    const b = nova();
+    const b = nova({ novoNome: signal('') });
     b.tela.buscaPessoa.set('123.456.789-09');
     b.tela.irParaNovo();
     expect(b.tela.novoDoc()).toBe('123.456.789-09');
@@ -191,6 +198,15 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
     expect(tela.pessoaSelecionada()).toBe(pessoa);
     expect(tela.idApartamentoSelecionado()).toBe(10);
     expect(tela.liberarTermino()).toBe('2026-12-11T14:00');
+  });
+
+  it('Fix wave C3: usar o existente com a pessoa de várias unidades: vale o apartamento do formulário, sem "escolha a unidade"', async () => {
+    const pessoa = { id: 5, id_pessoa: 50, nome: 'Lucas Vilela', id_apartamento: 11, apartamentosVisitados: [{ id: 12 }] };
+    const { tela, service } = nova();
+    service.listarPessoas.mockReturnValue(of([pessoa]) as any);
+    await tela.cadastrarNovo('liberar');
+    expect(tela.idApartamentoSelecionado()).toBe(10);
+    expect(tela.aptoAmbiguo()).toBe(false);
   });
 
   it('duplicado: "não, é outra pessoa" cria', async () => {
@@ -387,14 +403,17 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
         tela.interfone.discando.set(true);
         expect(tela.estadoLigacao()).toBe('Ligando…');
         tela.interfone.discando.set(false);
-        tela.interfone.emChamada.set({ id: 82, tipo: 'portaria_facial' });
+        tela.interfone.chamadaHospedada.set({ id: 82, tipo: 'portaria_facial' });
         tela.interfone.estado.set('conectando');
         expect(tela.estadoLigacao()).toBe('Chamando o facial…');
         tela.interfone.estado.set('em_chamada');
         tela.interfone.inicioConversa.set(1_000_000_000);
         expect(tela.estadoLigacao()).toBe('Em conversa · 1:05');
-        tela.interfone.emChamada.set(null);
-        tela.interfone.cadastro.set({ chamada: { id: 82 }, concluido: false });
+        tela.interfone.chamadaHospedada.set(null);
+        // Fix wave A1: cadastro de outra chamada não é "a ligação" do painel.
+        tela.interfone.cadastro.set({ chamada: { id: 41 }, concluido: false });
+        expect(tela.estadoLigacao()).toBe('');
+        tela.interfone.cadastroHospedado.set({ chamada: { id: 82 }, concluido: false });
         expect(tela.estadoLigacao()).toBe('Ligação encerrada');
       } finally {
         agora.mockRestore();
@@ -432,24 +451,43 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
 
     it('cadastro concluído na ligação: a gaveta fecha sozinha 2 s depois', () => {
       jest.useFakeTimers();
-      try {
-        const { tela } = comFecharReal();
-        tela.interfone.chamadaNoPainelLiberar.set(true);
-        tela.interfone.cadastro.set({ chamada: { id: 82 }, concluido: false });
-        tela.verificarCadastroConcluidoNaLigacao();
-        jest.advanceTimersByTime(3000);
-        expect(tela.showLiberarModal()).toBe(true);
-        tela.interfone.cadastro.set({ chamada: { id: 82 }, concluido: true });
-        tela.verificarCadastroConcluidoNaLigacao();
-        tela.verificarCadastroConcluidoNaLigacao(); // repetido não agenda outro
-        jest.advanceTimersByTime(1900);
-        expect(tela.showLiberarModal()).toBe(true);
-        jest.advanceTimersByTime(200);
-        expect(tela.showLiberarModal()).toBe(false);
-        expect(tela.interfone.devolverAoPainelGlobal).toHaveBeenCalledTimes(1);
-      } finally {
-        jest.useRealTimers();
-      }
+      const { tela } = comFecharReal();
+      tela.interfone.chamadaNoPainelLiberar.set(true);
+      tela.interfone.cadastroHospedado.set({ chamada: { id: 82 }, concluido: false });
+      tela.verificarCadastroConcluidoNaLigacao();
+      jest.advanceTimersByTime(3000);
+      expect(tela.showLiberarModal()).toBe(true);
+      // Concluído de OUTRA chamada (painel global) não fecha a gaveta.
+      tela.interfone.cadastro.set({ chamada: { id: 41 }, concluido: true });
+      tela.verificarCadastroConcluidoNaLigacao();
+      jest.advanceTimersByTime(3000);
+      expect(tela.showLiberarModal()).toBe(true);
+      tela.interfone.cadastroHospedado.set({ chamada: { id: 82 }, concluido: true });
+      tela.verificarCadastroConcluidoNaLigacao();
+      tela.verificarCadastroConcluidoNaLigacao(); // repetido não agenda outro
+      jest.advanceTimersByTime(1900);
+      expect(tela.showLiberarModal()).toBe(true);
+      jest.advanceTimersByTime(200);
+      expect(tela.showLiberarModal()).toBe(false);
+      expect(tela.interfone.devolverAoPainelGlobal).toHaveBeenCalledTimes(1);
+    });
+
+    it('Fix wave A2: "Fechar" no resultado antes dos 2 s (a gaveta saiu do modo ligação): fecha mesmo assim e zera o Novo', () => {
+      jest.useFakeTimers();
+      const { tela } = comFecharReal();
+      tela.abaLiberar.set('novo');
+      tela.novoNome.set('Érica Lima');
+      tela.interfone.chamadaNoPainelLiberar.set(true);
+      tela.interfone.cadastroHospedado.set({ chamada: { id: 82 }, concluido: true });
+      tela.verificarCadastroConcluidoNaLigacao();
+      // O porteiro clicou "Fechar" no resultado: o cadastro fecha e a marca sai (a gaveta volta ao formulário).
+      tela.interfone.cadastroHospedado.set(null);
+      tela.interfone.chamadaNoPainelLiberar.set(false);
+      expect(tela.modoLigacao()).toBe(false);
+      jest.advanceTimersByTime(2100);
+      expect(tela.showLiberarModal()).toBe(false);
+      expect(tela.novoNome()).toBe('');
+      expect(tela.abaLiberar()).toBe('cadastrado');
     });
 
     it('sair do dashboard com a ligação dentro: devolve e solta o vídeo espelhado', () => {
@@ -458,6 +496,116 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
       tela.ngOnDestroy();
       expect(tela.interfone.devolverAoPainelGlobal).toHaveBeenCalled();
       expect(tela.interfone.espelharVideo).toHaveBeenCalledWith(null);
+    });
+  });
+
+  describe('Fix wave B2: trocar de aba não apaga o Novo', () => {
+    it('Novo → Já cadastrado → Novo: o que foi digitado fica; a janela só é preenchida na primeira vez', () => {
+      const { tela } = nova({ localDateTime: (h: number) => (h ? 'fim' : 'inicio') });
+      tela.novoNome.set('');
+      tela.novoInicio.set('');
+      tela.novoTermino.set('');
+      tela.buscaPessoa.set('Maria');
+      tela.irParaNovo();
+      expect(tela.novoNome()).toBe('Maria');
+      expect(tela.novoInicio()).toBe('inicio');
+      tela.novoNome.set('Maria Souza');
+      tela.novoDoc.set('529.982.247-25');
+      tela.novoTermino.set(''); // o porteiro apagou de propósito (sem prazo)
+      tela.irParaCadastrado();
+      tela.buscaPessoa.set('Outra');
+      tela.irParaNovo();
+      expect(tela.novoNome()).toBe('Maria Souza');
+      expect(tela.novoDoc()).toBe('529.982.247-25');
+      expect(tela.novoTermino()).toBe('');
+    });
+
+    it('nome e documento vazios: a busca pré-preenche de novo', () => {
+      const { tela } = nova({ localDateTime: () => 'x' });
+      tela.novoNome.set('');
+      tela.irParaNovo();
+      tela.irParaCadastrado();
+      tela.buscaPessoa.set('123.456.789-09');
+      tela.irParaNovo();
+      expect(tela.novoDoc()).toBe('123.456.789-09');
+    });
+
+    it('troca de aba com o salvamento no ar não destrava o salvar', () => {
+      const { tela } = nova({ localDateTime: () => 'x' });
+      tela.irParaNovo();
+      tela.salvandoNovo.set(true);
+      tela.irParaCadastrado();
+      tela.irParaNovo();
+      expect(tela.salvandoNovo()).toBe(true);
+    });
+  });
+
+  describe('Fix wave C1: resposta atrasada de outra sessão da gaveta', () => {
+    const comSessoes = (over: any = {}) => {
+      const r = nova({ localDateTime: () => '2026-12-11T10:00', liberarInicioPadrao: signal(''), pessoasEncontradas: signal([]), ...over });
+      r.tela.fecharModalLiberar = DashboardPageComponent.prototype.fecharModalLiberar.bind(r.tela);
+      return r;
+    };
+
+    it('cadastrar novo: fechou e reabriu com o create no ar — a resposta não mostra sucesso nem fecha a nova sessão', async () => {
+      jest.useFakeTimers();
+      const resposta = new Subject<any>();
+      const { tela, service } = comSessoes();
+      service.create.mockReturnValue(resposta as any);
+      await tela.cadastrarNovo('liberar');
+      tela.fecharModalLiberar();
+      DashboardPageComponent.prototype.abrirModalLiberar.call(tela);
+      resposta.next({ id: 1 });
+      expect(tela.sucessoLiberar()).toBeNull();
+      jest.advanceTimersByTime(2500);
+      expect(tela.showLiberarModal()).toBe(true);
+    });
+
+    it('cadastrar novo: erro atrasado de outra sessão não aparece', async () => {
+      const resposta = new Subject<any>();
+      const { tela, service } = comSessoes();
+      service.create.mockReturnValue(resposta as any);
+      await tela.cadastrarNovo('liberar');
+      tela.fecharModalLiberar();
+      DashboardPageComponent.prototype.abrirModalLiberar.call(tela);
+      resposta.error(new Error('x'));
+      expect(tela.erroLiberar()).toBeNull();
+    });
+
+    it('liberar já cadastrado: resposta atrasada de outra sessão não fecha a nova', () => {
+      jest.useFakeTimers();
+      const liberar = new Subject<any>();
+      const { tela } = comSessoes({ liberandoVisitante: signal(false) });
+      tela.visitantesService.novaVisitaPessoa = jest.fn(() => of({ id: 7 }));
+      tela.visitantesService.liberar = jest.fn(() => liberar);
+      tela.pessoaSelecionada.set({ id: 5, id_pessoa: 50, nome: 'Ana' });
+      tela.idApartamentoSelecionado.set(10);
+      tela.confirmarLiberacao();
+      tela.fecharModalLiberar();
+      DashboardPageComponent.prototype.abrirModalLiberar.call(tela);
+      liberar.next({});
+      expect(tela.sucessoLiberar()).toBeNull();
+      jest.advanceTimersByTime(2500);
+      expect(tela.showLiberarModal()).toBe(true);
+    });
+  });
+
+  describe('Fix wave C5: lista de faciais', () => {
+    it('carregando enquanto espera; resposta mais velha não passa por cima da mais nova', () => {
+      const primeira = new Subject<any>();
+      const segunda = new Subject<any>();
+      const { tela } = nova();
+      tela.interfoneApi.faciaisParaLigar.mockReturnValueOnce(primeira).mockReturnValueOnce(segunda);
+      tela.carregarFaciaisLigar();
+      expect(tela.carregandoFaciais()).toBe(true);
+      tela.carregarFaciaisLigar();
+      segunda.next([{ id: 12, nome: 'Novo', registrado: true }]);
+      expect(tela.carregandoFaciais()).toBe(false);
+      primeira.next([{ id: 1, nome: 'Velho', registrado: false }]);
+      expect(tela.faciaisLigar()).toEqual([{ id: 12, nome: 'Novo', registrado: true }]);
+      expect(tela.carregandoFaciais()).toBe(false);
+      primeira.error(new HttpErrorResponse({ status: 500 }));
+      expect(tela.erroFaciais()).toBeNull();
     });
   });
 });

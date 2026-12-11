@@ -8,7 +8,7 @@ import { InterfoneApi } from './interfone.api';
 import { InterfoneStore, PreCadastroChamada } from './interfone.store';
 import { SipVoz } from './sip-voz';
 import { ToqueInterfone } from './toque';
-import { InterfoneApiStub, RealtimeStub, SessaoFalsa, SipVozFalso, ToqueFalso } from './interfone.testing';
+import { CHAMADA_FACIAL, InterfoneApiStub, RealtimeStub, SessaoFalsa, SipVozFalso, ToqueFalso } from './interfone.testing';
 
 function jwt(payload: Record<string, unknown>): string {
   const b64 = (o: unknown) =>
@@ -26,6 +26,7 @@ describe('InterfoneStore — ligar para o facial com o cadastro pré-preenchido'
   let store: InterfoneStore;
   let api: InterfoneApiStub;
   let sip: SipVozFalso;
+  let rt: RealtimeStub;
 
   beforeEach(() => {
     TestBed.configureTestingModule({
@@ -40,6 +41,7 @@ describe('InterfoneStore — ligar para o facial com o cadastro pré-preenchido'
     store = TestBed.inject(InterfoneStore);
     api = TestBed.inject(InterfoneApi) as unknown as InterfoneApiStub;
     sip = TestBed.inject(SipVoz) as unknown as SipVozFalso;
+    rt = TestBed.inject(RealtimeService) as unknown as RealtimeStub;
     store.iniciar();
   });
 
@@ -275,6 +277,95 @@ describe('InterfoneStore — ligar para o facial com o cadastro pré-preenchido'
       principal.srcObject = { id: 'outro' } as unknown as MediaStream;
       principal.dispatchEvent(new Event('loadstart'));
       expect(outro.srcObject).toBeNull();
+    });
+  });
+
+  describe('Fix wave A1/A2: a hospedagem é da ligação do painel Liberar, não de qualquer cadastro', () => {
+    /** Cadastro de uma chamada de facial anterior (41), com algo digitado, na janela de 5 min depois do fim. */
+    async function cadastroVelho() {
+      rt.emitir('interfone:chamada', CHAMADA_FACIAL);
+      await store.atender(41);
+      sip.ultima!.atender();
+      store.marcarCadastroMexido();
+      sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });
+      expect(store.cadastro()?.chamada.id).toBe(41);
+    }
+
+    it('guarda o id da ligação hospedada (null enquanto disca) e expõe a chamada e o cadastro dela', async () => {
+      const p = store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      expect(store.idChamadaNoPainelLiberar()).toBeNull();
+      await p;
+      expect(store.idChamadaNoPainelLiberar()).toBe(82);
+      expect(store.chamadaHospedada()?.id).toBe(82);
+      expect(store.cadastroHospedado()).toBeNull();
+      sip.ultima!.atender();
+      expect(store.cadastroHospedado()?.chamada.id).toBe(82);
+    });
+
+    it('cadastro velho aberto + a API recusa: a marca sai e o cadastro velho fica como está (não é do painel Liberar)', async () => {
+      await cadastroVelho();
+      api.ligarFacial.mockReturnValueOnce(
+        throwError(() => new HttpErrorResponse({ status: 409, error: { motivo: 'facial_offline' } })) as never,
+      );
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+      expect(store.cadastro()?.chamada.id).toBe(41);
+      expect(store.cadastroHospedado()).toBeNull();
+    });
+
+    it('cadastro velho aberto + o facial não atendeu: a marca sai e o cadastro velho fica', async () => {
+      await cadastroVelho();
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      expect(store.cadastroHospedado()).toBeNull(); // o velho nunca é da ligação hospedada
+      sip.ultima!.acabar({ atendida: false, causa: 'Canceled' });
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+      expect(store.cadastro()?.chamada.id).toBe(41);
+    });
+
+    it('cadastro velho com digitação: ao conectar não é trocado sozinho; "Iniciar cadastro" troca (clique do porteiro)', async () => {
+      await cadastroVelho();
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      expect(store.cadastro()?.chamada.id).toBe(41);
+      expect(store.cadastroHospedado()).toBeNull();
+      expect(store.podeIniciarCadastro()).toBe(true);
+      store.iniciarCadastro();
+      expect(store.cadastroHospedado()?.chamada.id).toBe(82);
+      expect(store.preCadastro()).toEqual({ idChamada: 82, dados: PRE }); // o formulário consome ao abrir
+    });
+
+    it('A2: devolver com o cadastro concluído e a ligação já encerrada fecha o cadastro (não reaparece no painel global)', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      store.marcarCadastroMexido();
+      sip.ultima!.acabar({ atendida: true, causa: 'Terminated' });
+      await store.cadastrar({
+        nome: 'Érica Lima', cpf: null, tipo: 'visita', id_apartamento: 100, consentimento_rosto: false, abrir: false,
+        assistido: { nome: false, cpf: false }, foto_nova: false, confirmou_mesma_pessoa: false,
+      } as never);
+      expect(store.cadastro()?.concluido).toBe(true);
+      store.devolverAoPainelGlobal(null);
+      expect(store.cadastro()).toBeNull();
+      expect(store.chamadaNoPainelLiberar()).toBe(false);
+    });
+
+    it('A2: devolver com o cadastro concluído e a ligação ainda em conversa mantém o resultado (vai para o painel global)', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      await store.cadastrar({
+        nome: 'Érica Lima', cpf: null, tipo: 'visita', id_apartamento: 100, consentimento_rosto: false, abrir: true,
+        assistido: { nome: false, cpf: false }, foto_nova: false, confirmou_mesma_pessoa: false,
+      } as never);
+      store.devolverAoPainelGlobal(null);
+      expect(store.cadastro()?.concluido).toBe(true);
+      expect(store.emChamada()?.id).toBe(82);
+    });
+
+    it('devolver zera o id hospedado', async () => {
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      store.devolverAoPainelGlobal(null);
+      expect(store.idChamadaNoPainelLiberar()).toBeNull();
+      expect(store.chamadaHospedada()).toBeNull();
     });
   });
 });

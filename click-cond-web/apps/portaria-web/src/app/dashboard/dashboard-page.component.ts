@@ -110,6 +110,13 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly faciaisLigar = signal<FacialParaLigar[]>([]);
   readonly carregandoFaciais = signal(false);
   readonly erroFaciais = signal<string | null>(null);
+  /** Número do último pedido da lista de faciais: resposta mais velha é ignorada. */
+  private pedidoFaciais = 0;
+  /**
+   * Sessão da gaveta Liberar (muda ao abrir e ao fechar): resposta que chega depois de fechar/reabrir é de outra
+   * sessão e é ignorada (não mostra sucesso nem fecha a gaveta nova).
+   */
+  private sessaoLiberar = 0;
 
   /**
    * Task 7b (dono, 11/12): a ligação com o facial fica DENTRO da gaveta ("modo ligação"): vídeo do portão, Abrir
@@ -303,6 +310,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   abrirModalLiberar() {
+    this.sessaoLiberar++;
     this.showLiberarModal.set(true);
     this.buscaPessoa.set('');
     this.pessoasEncontradas.set([]);
@@ -328,6 +336,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     if (this.interfone.chamadaNoPainelLiberar()) this.devolverLigacao();
     if (this.fecharLigacaoTimer) clearTimeout(this.fecharLigacaoTimer);
     this.fecharLigacaoTimer = null;
+    this.sessaoLiberar++;
     this.showLiberarModal.set(false);
     this.buscaPessoa.set('');
     this.pessoasEncontradas.set([]);
@@ -356,18 +365,25 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.duplicadoIgnoradoNovo = null;
   }
 
+  /**
+   * Fix wave B2: trocar de aba não apaga o Novo (só abrir/fechar a gaveta zera) nem destrava um salvamento no ar. A
+   * busca pré-preenche só com nome e documento vazios; a janela, só na primeira entrada (o "até" vazio é de propósito).
+   */
   irParaNovo() {
     if (this.abaLiberar() === 'novo') return;
     const busca = this.buscaPessoa().trim();
-    this.zerarNovo();
     this.abaLiberar.set('novo');
     this.erroLiberar.set(null);
     this.sucessoLiberar.set(null);
-    this.novoInicio.set(this.localDateTime(0));
-    this.novoTermino.set(this.localDateTime(4));
-    const pareceDoc = /^[\d.\-/ ]+$/.test(busca) && busca.replace(/\D/g, '').length >= 5;
-    if (pareceDoc) this.novoDoc.set(busca);
-    else this.novoNome.set(busca);
+    if (!this.novoInicio()) {
+      this.novoInicio.set(this.localDateTime(0));
+      this.novoTermino.set(this.localDateTime(4));
+    }
+    if (!this.novoNome().trim() && !this.novoDoc().trim()) {
+      const pareceDoc = /^[\d.\-/ ]+$/.test(busca) && busca.replace(/\D/g, '').length >= 5;
+      if (pareceDoc) this.novoDoc.set(busca);
+      else this.novoNome.set(busca);
+    }
     this.carregarFaciaisLigar();
   }
 
@@ -376,18 +392,22 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
    * é o módulo desligado (o bloco some, sem mensagem).
    */
   carregarFaciaisLigar(): void {
+    const pedido = ++this.pedidoFaciais;
     this.erroFaciais.set(null);
     if (!this.interfone.ativo()) {
+      this.carregandoFaciais.set(false);
       this.faciaisLigar.set([]);
       return;
     }
     this.carregandoFaciais.set(true);
     this.interfoneApi.faciaisParaLigar().subscribe({
       next: (lista) => {
+        if (pedido !== this.pedidoFaciais) return;
         this.carregandoFaciais.set(false);
         this.faciaisLigar.set(Array.isArray(lista) ? lista : []);
       },
       error: (e: HttpErrorResponse) => {
+        if (pedido !== this.pedidoFaciais) return;
         this.carregandoFaciais.set(false);
         this.faciaisLigar.set([]);
         if (e?.status !== 403 && e?.status !== 404) this.erroFaciais.set('Não foi possível carregar os faciais.');
@@ -433,7 +453,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.agora(); // o relógio da tela (1 s) atualiza o tempo
     const i = this.interfone;
     if (i.discando()) return 'Ligando…';
-    if (!i.emChamada()) return i.cadastro() ? 'Ligação encerrada' : '';
+    // Fix wave A1: só a ligação hospedada (e o cadastro dela) conta; o cadastro de outra chamada não.
+    if (!i.chamadaHospedada()) return i.cadastroHospedado() ? 'Ligação encerrada' : '';
     if (i.estado() !== 'em_chamada') return 'Chamando o facial…';
     const inicio = i.inicioConversa();
     const d = inicio ? Math.max(0, Math.floor((Date.now() - inicio) / 1000)) : 0;
@@ -445,12 +466,15 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.interfone.devolverAoPainelGlobal(this.cadastroLigacao()?.rascunho() ?? null);
   }
 
-  /** Cadastro concluído na ligação: o resultado aparece e a gaveta fecha sozinha 2 s depois. */
+  /**
+   * Cadastro concluído na ligação: o resultado aparece e a gaveta fecha sozinha 2 s depois — também se o porteiro
+   * clicou "Fechar" no resultado antes (Fix wave A2: a gaveta não fica no Novo com o visitante que acabou de cadastrar).
+   */
   verificarCadastroConcluidoNaLigacao(): void {
-    if (this.fecharLigacaoTimer || !this.modoLigacao() || !this.interfone.cadastro()?.concluido) return;
+    if (this.fecharLigacaoTimer || !this.modoLigacao() || !this.interfone.cadastroHospedado()?.concluido) return;
     this.fecharLigacaoTimer = setTimeout(() => {
       this.fecharLigacaoTimer = null;
-      if (this.modoLigacao()) this.fecharModalLiberar();
+      if (this.showLiberarModal()) this.fecharModalLiberar();
     }, 2000);
   }
 
@@ -532,7 +556,9 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
           if (usar) {
             this.abaLiberar.set('cadastrado');
             this.selecionarPessoa(existente);
-            if (idApto) this.idApartamentoSelecionado.set(idApto);
+            // O apartamento veio do formulário: não há o que escolher (Fix wave C3).
+            this.idApartamentoSelecionado.set(idApto);
+            this.aptoAmbiguo.set(false);
             this.liberarInicio.set(inicio);
             this.liberarTermino.set(termino);
             this.salvandoNovo.set(false);
@@ -561,6 +587,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
     const prestador = this.novoPrestador();
     const foto = this.novoFoto();
+    const sessao = this.sessaoLiberar;
     this.visitantesService
       .create({
         nome,
@@ -576,6 +603,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       })
       .subscribe({
         next: (r: any) => {
+          if (sessao !== this.sessaoLiberar) return; // gaveta fechada/reaberta: outra sessão
           this.salvandoNovo.set(false);
           if (r?.aviso_bloqueio) this.toast.warning(r.aviso_bloqueio);
           if (r?.reaproveitado) {
@@ -590,6 +618,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
           this.fecharNovoTimer = setTimeout(() => this.fecharModalLiberar(), 2000);
         },
         error: (e) => {
+          if (sessao !== this.sessaoLiberar) return;
           this.salvandoNovo.set(false);
           this.erroLiberar.set(this.network.getFriendlyErrorMessage(e, 'Falha ao cadastrar o visitante'));
         },
@@ -643,6 +672,9 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
 
     this.liberandoVisitante.set(true);
     this.erroLiberar.set(null);
+    // Fix wave C1: resposta que chega depois de fechar/reabrir a gaveta é de outra sessão.
+    const sessao = this.sessaoLiberar;
+    const outraSessao = () => sessao !== this.sessaoLiberar;
 
     // `id` da lista de pessoas é o da VISITA principal; a rota quer o da
     // pessoa. Mesmo critério de chavePessoa() na tela de Visitantes.
@@ -651,14 +683,16 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       this.visitantesService.liberar(idVisita).subscribe({
         next: () => {
           this.liberandoVisitante.set(false);
+          if (outraSessao()) return;
           this.sucessoLiberar.set(`Acesso de ${p.nome} liberado com sucesso!`);
           this.load(true);
           setTimeout(() => {
-            this.fecharModalLiberar();
+            if (!outraSessao()) this.fecharModalLiberar();
           }, 2000);
         },
         error: (e) => {
           this.liberandoVisitante.set(false);
+          if (outraSessao()) return;
           this.erroLiberar.set(this.network.getFriendlyErrorMessage(e, 'A visita foi cadastrada, mas falhou ao liberar o acesso'));
         },
       });
@@ -682,6 +716,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
       },
       error: (e) => {
         this.liberandoVisitante.set(false);
+        if (outraSessao()) return;
         this.erroLiberar.set(this.network.getFriendlyErrorMessage(e, 'Falha ao criar visita'));
       },
     });

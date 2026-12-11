@@ -965,7 +965,7 @@
                 <span class="ps-dot" [class.ps-dot-ok]="interfone.estado() === 'em_chamada'" [class.ps-dot-warn]="interfone.estado() !== 'em_chamada'"></span>
                 Ligação com o facial
               </p>
-              <h3 class="ps-h2 mt-1 truncate">{{ facialEmLigacao() || interfone.emChamada()?.portao || 'Facial' }}</h3>
+              <h3 class="ps-h2 mt-1 truncate">{{ facialEmLigacao() || interfone.chamadaHospedada()?.portao || 'Facial' }}</h3>
               <p class="ps-cap tabular-nums mt-0.5" role="status" data-teste="estado-ligacao">{{ estadoLigacao() }}</p>
             </div>
             <button (click)="fecharModalLiberar()" aria-label="Fechar (a ligação continua no painel do interfone)" class="ps-ibtn">
@@ -973,10 +973,10 @@
             </button>
           </div>
           <div class="ps-drawer-body" data-teste="modo-ligacao">
-            <div class="relative bg-[var(--bg-000)] border border-[var(--line-100)]" [class.hidden]="!interfone.emChamada()">
+            <div class="relative bg-[var(--bg-000)] border border-[var(--line-100)]" [class.hidden]="!interfone.chamadaHospedada()">
               <video #videoLigacao autoplay playsinline muted class="w-full aspect-video object-contain"></video>
             </div>
-            @if (interfone.emChamada()) {
+            @if (interfone.chamadaHospedada()) {
               <div class="flex flex-wrap gap-2">
                 @if (interfone.estado() === 'em_chamada') {
                   <button type="button" class="ps-btn flex-1 disabled:opacity-40" [disabled]="!interfone.podeAbrir()" (click)="interfone.abrir()">
@@ -989,9 +989,15 @@
                 <button type="button" class="ps-btn ps-btn-danger" (click)="interfone.encerrar()">Encerrar</button>
               </div>
             }
-            @if (interfone.cadastro()) {
+            <!-- Fix wave A1: só o cadastro DESTA ligação; o de outra chamada fica no painel do interfone. -->
+            @if (interfone.cadastroHospedado()) {
               <app-cadastro-chamada />
-            } @else if (interfone.discando() || interfone.estado() !== 'em_chamada') {
+            } @else if (interfone.chamadaHospedada() && interfone.podeIniciarCadastro()) {
+              <!-- A3: cadastro fechado (ou outro cadastro com digitação aberto no painel do interfone): reabre por clique. -->
+              <button type="button" class="ps-btn ps-btn-sec w-full" data-teste="iniciar-cadastro-ligacao" (click)="interfone.iniciarCadastro()">
+                Iniciar cadastro
+              </button>
+            } @else if (interfone.discando() || interfone.chamadaHospedada()) {
               <p class="ps-cap">O cadastro do visitante abre quando o facial atender, com o que você já digitou.</p>
             }
           </div>
@@ -1147,12 +1153,15 @@
           @if (!pessoaSelecionada() && abaLiberar() === 'novo') {
             <div role="tabpanel" aria-labelledby="liberar-aba-novo" class="space-y-4">
               <!-- Adendo 11/12: liga para o facial; ao conectar, o cadastro da chamada abre já com o que foi digitado aqui. -->
-              @if (interfone.ativo() && (faciaisLigar().length > 0 || erroFaciais())) {
+              @if (interfone.ativo() && (faciaisLigar().length > 0 || erroFaciais() || carregandoFaciais())) {
                 <section class="ps-panel" aria-labelledby="novo-ligar-facial-titulo" data-teste="novo-ligar-facial">
                   <div class="px-3 py-2 border-b border-[var(--line-100)]">
                     <span class="ps-label block" id="novo-ligar-facial-titulo">Ligar para o facial</span>
                     <span class="ps-cap">A IA ouve a conversa e sugere nome e CPF</span>
                   </div>
+                  @if (carregandoFaciais() && faciaisLigar().length === 0 && !erroFaciais()) {
+                    <p class="ps-cap px-3 py-2 text-[var(--ink-muted)]" data-teste="carregando-faciais">Carregando faciais…</p>
+                  }
                   @if (erroFaciais(); as e) {
                     <div class="flex items-center justify-between gap-2 px-3 py-2">
                       <p role="alert" class="text-xs text-[var(--ink-muted)]">{{ e }}</p>
@@ -1196,7 +1205,7 @@
               <div>
                 <label class="ps-label block mb-1.5" for="dashboard-novo-nome">Nome completo</label>
                 <input id="dashboard-novo-nome" data-campo="nome" type="text" [(ngModel)]="novoNome" autocomplete="off"
-                       placeholder="Nome do visitante"
+                       [placeholder]="novoPrestador() ? 'Nome do prestador' : 'Nome do visitante'"
                        class="w-full h-10 px-3 text-sm bg-[var(--bg-200)] border border-[var(--line-200)] focus:outline-none focus:border-[var(--ink)] text-[var(--ink)]" />
               </div>
 
@@ -1220,7 +1229,7 @@
                     }
                   </div>
                   <div class="flex flex-wrap gap-2">
-                    <button type="button" (click)="cameraNovoAberta.set(true)" class="ps-btn ps-btn-sec ps-btn-sm cursor-pointer">Tirar foto</button>
+                    <button type="button" (click)="cameraNovoAberta.set(true)" class="ps-btn ps-btn-sec ps-btn-sm cursor-pointer">Câmera facial</button>
                     <label for="dashboard-novo-arquivo" class="ps-btn ps-btn-sec ps-btn-sm cursor-pointer">Enviar arquivo</label>
                     <input id="dashboard-novo-arquivo" type="file" accept="image/*" class="hidden" (change)="aoEscolherArquivoNovo($event)" />
                     @if (novoFoto()) {
@@ -1234,7 +1243,7 @@
                     <input id="dashboard-novo-consentimento" type="checkbox" class="mt-0.5"
                            [checked]="novoConsentimento()"
                            (change)="novoConsentimento.set($any($event.target).checked); novoConsentimentoTocado.set(true)" />
-                    <span>O visitante autorizou o uso da biometria facial (LGPD)</span>
+                    <span>{{ novoPrestador() ? 'O prestador' : 'O visitante' }} autorizou o uso da biometria facial (LGPD)</span>
                   </label>
                 }
               </div>
@@ -1347,8 +1356,8 @@
 
         </div>
 
-        <!-- Footer -->
-        <div class="ps-drawer-foot">
+        <!-- Footer (C2: quebra linha — três botões e o spinner não cabem em 440 px) -->
+        <div class="ps-drawer-foot flex-wrap">
           <button (click)="fecharModalLiberar()"
                   [disabled]="liberandoVisitante() || salvandoNovo()"
                   class="ps-btn ps-btn-sec ps-btn-sm">

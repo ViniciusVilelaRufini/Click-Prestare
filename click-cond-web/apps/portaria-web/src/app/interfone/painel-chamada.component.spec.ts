@@ -650,6 +650,22 @@ describe('PainelChamadaComponent', () => {
       expect(el.querySelector('[aria-controls="painel-interfone-chamada"]')).toBeNull();
     });
 
+    it('Fix wave A1: cadastro de outra chamada (janela de 5 min) continua no painel global com a ligação hospedada', async () => {
+      const { fixture, el, painel } = render(undefined, 1440);
+      await emConversa(fixture);
+      store.marcarCadastroMexido();
+      sip.ultima!.acabar({ atendida: true });
+      await fixture.whenStable();
+      await store.ligarFacialComCadastro(12, 'Facial principal', PRE);
+      sip.ultima!.atender();
+      await fixture.whenStable();
+      expect(store.cadastro()?.chamada.id).toBe(41);
+      expect(painel().classList.contains('hidden')).toBe(false);
+      expect(el.querySelector('[data-teste="cadastro-chamada"]')).not.toBeNull();
+      // A ligação hospedada continua fora daqui.
+      expect(el.querySelector('#painel-interfone-chamada')!.classList.contains('hidden')).toBe(true);
+    });
+
     it('hospedada e outra chamada tocando: o painel aparece só com o toque', async () => {
       const { fixture, el, painel, botao } = render(undefined, 1440);
       await store.ligarFacialComCadastro(12, 'Facial principal', PRE);

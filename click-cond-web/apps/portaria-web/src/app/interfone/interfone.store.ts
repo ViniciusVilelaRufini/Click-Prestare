@@ -269,6 +269,23 @@ export class InterfoneStore {
    * não sobra nada da ligação (sem discagem, sem chamada e sem cadastro aberto).
    */
   readonly chamadaNoPainelLiberar = signal(false);
+  /**
+   * Fix wave A1: id da ligação hospedada no painel Liberar (null enquanto disca). A hospedagem é DESSA ligação: um
+   * cadastro de outra chamada (janela de 5 min) nunca é escondido do painel global nem levado para o painel Liberar.
+   */
+  readonly idChamadaNoPainelLiberar = signal<number | null>(null);
+  /** A chamada em andamento, se for a hospedada no painel Liberar. */
+  readonly chamadaHospedada = computed(() => {
+    const id = this.idChamadaNoPainelLiberar();
+    const c = this.emChamada();
+    return this.chamadaNoPainelLiberar() && id !== null && c?.id === id ? c : null;
+  });
+  /** O cadastro aberto, se for o da ligação hospedada no painel Liberar. */
+  readonly cadastroHospedado = computed(() => {
+    const id = this.idChamadaNoPainelLiberar();
+    const cad = this.cadastro();
+    return this.chamadaNoPainelLiberar() && id !== null && cad?.chamada.id === id ? cad : null;
+  });
   /** Segundo <video> (painel Liberar) que mostra o mesmo stream do <video> registrado pelo painel global. */
   private espelho: HTMLVideoElement | null = null;
   private readonly sincronizarEspelho = () => {
@@ -405,6 +422,7 @@ export class InterfoneStore {
     this.zerarCadastro();
     this.preCadastro.set(null);
     this.chamadaNoPainelLiberar.set(false);
+    this.idChamadaNoPainelLiberar.set(null);
     this.espelharVideo(null);
     this.escutaPendente.clear();
     this.atendendo.set(null);
@@ -442,16 +460,22 @@ export class InterfoneStore {
    * cadastro aberto (e não concluído), o rascunho do formulário de lá vira o pré-cadastro do formulário de cá.
    */
   devolverAoPainelGlobal(rascunho: PreCadastroChamada | null): void {
-    const cad = this.cadastro();
+    const cad = this.cadastroHospedado();
+    const viva = !!this.chamadaHospedada();
     if (rascunho && cad && !cad.concluido) this.preCadastro.set({ idChamada: cad.chamada.id, dados: { ...rascunho } });
     this.chamadaNoPainelLiberar.set(false);
+    this.idChamadaNoPainelLiberar.set(null);
+    // Fix wave A2: o resultado já apareceu no painel Liberar; sem a ligação, não reaparece no painel global.
+    if (cad?.concluido && !viva) this.zerarCadastro();
   }
 
   /** Não sobrou nada da ligação do painel Liberar: a marca sai (o painel volta ao formulário dele). */
   private soltarPainelLiberarSeAcabou(): void {
-    if (this.chamadaNoPainelLiberar() && !this.discando() && !this.emChamada() && !this.cadastro()) {
-      this.chamadaNoPainelLiberar.set(false);
-    }
+    if (!this.chamadaNoPainelLiberar() || this.discando()) return;
+    const id = this.idChamadaNoPainelLiberar();
+    if (id !== null && (this.emChamada()?.id === id || this.cadastro()?.chamada.id === id)) return;
+    this.chamadaNoPainelLiberar.set(false);
+    this.idChamadaNoPainelLiberar.set(null);
   }
 
   async atender(id: number): Promise<void> {
@@ -527,6 +551,7 @@ export class InterfoneStore {
     if (!this.podeDiscar()) return;
     // Task 7b: a ligação fica no painel Liberar desde a discagem.
     this.chamadaNoPainelLiberar.set(true);
+    this.idChamadaNoPainelLiberar.set(null);
     await this.ligarParaFacial(idFacial, nome, pre);
     this.soltarPainelLiberarSeAcabou(); // recusa da API ou falha antes de existir a chamada
   }
@@ -542,6 +567,8 @@ export class InterfoneStore {
   private async ligarParaFacial(idFacial: number, nome: string, pre: PreCadastroChamada | null): Promise<void> {
     await this.discar(() => this.api.ligarFacial(idFacial), 'Não foi possível ligar para o facial.', (id) => {
       this.preCadastro.set(pre ? { idChamada: id, dados: { ...pre } } : null);
+      // Ligação do painel Liberar (ainda hospedada: não foi devolvida enquanto discava).
+      if (pre && this.chamadaNoPainelLiberar()) this.idChamadaNoPainelLiberar.set(id);
       return {
         id,
         tipo: 'portaria_facial',
@@ -558,6 +585,10 @@ export class InterfoneStore {
   /** A ligação pedida pelo painel Liberar conectou: abre o cadastro dela pelo mesmo caminho do "Iniciar cadastro". */
   private abrirCadastroPedido(chamada: ChamadaConsole): void {
     if (this.preCadastro()?.idChamada !== chamada.id || this.estado() !== 'em_chamada') return;
+    // Fix wave A1: o cadastro de outra chamada com digitação do porteiro não é trocado sozinho — fica no painel global
+    // e o "Iniciar cadastro" (clique) abre o desta ligação.
+    const outro = this.cadastro();
+    if (outro && outro.chamada.id !== chamada.id && !outro.concluido && this.cadastroMexido) return;
     this.iniciarCadastro();
   }
 

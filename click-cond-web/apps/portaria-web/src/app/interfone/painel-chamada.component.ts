@@ -164,7 +164,7 @@ const CLASSES_FAIXA =
         Cadastro do visitante logo abaixo da chamada: fora da seção da chamada para continuar depois do fim (Cadastrar
         vale até 5 min). Escondido (não destruído) com a faixa recolhida: o que o porteiro digitou fica.
       -->
-      @if (store.cadastro() && !hospedada()) {
+      @if (store.cadastro() && !store.cadastroHospedado()) {
         <div [class.hidden]="recolhida()" data-teste="cadastro-no-painel"><app-cadastro-chamada /></div>
       }
 
@@ -342,19 +342,17 @@ export class PainelChamadaComponent implements OnInit, AfterViewInit, OnDestroy 
   readonly portao = computed(() => this.store.emChamada()?.portao || 'Portão');
 
   /**
-   * Task 7b: a ligação pedida pelo painel Liberar fica lá dentro (vídeo, botões e cadastro); aqui não aparece nem ocupa
-   * a coluna/faixa até ser devolvida.
+   * Chamada em andamento mostrada neste painel. Task 7b: a ligação hospedada no painel Liberar fica lá dentro (vídeo,
+   * botões e cadastro); aqui não aparece nem ocupa a coluna/faixa até ser devolvida (null).
    */
-  readonly hospedada = computed(() => this.store.chamadaNoPainelLiberar());
-  /** Chamada em andamento mostrada neste painel (null: nenhuma, ou hospedada no painel Liberar). */
-  readonly chamadaAqui = computed(() => (this.hospedada() ? null : this.store.emChamada()));
+  readonly chamadaAqui = computed(() => (this.store.chamadaHospedada() ? null : this.store.emChamada()));
 
   readonly visivel = computed(
     () =>
       this.store.ativo() &&
       (this.store.tocando().length > 0 ||
         !!this.chamadaAqui() ||
-        (!!this.store.cadastro() && !this.hospedada())),
+        (!!this.store.cadastro() && !this.store.cadastroHospedado())),
   );
 
   /** Avisos que não abrem a coluna: ficam soltos no topo à direita. */
