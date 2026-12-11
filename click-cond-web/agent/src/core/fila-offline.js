@@ -190,7 +190,13 @@ async function flushOfflineEvents(token) {
   }
 }
 
+/** N5: true enquanto a fila offline está sendo reenviada (core/barreira-cadastro.js). */
+function flushEmCurso() {
+  return flushEmAndamento;
+}
+
 module.exports = {
+  flushEmCurso,
   offlineQueuePath,
   enqueueOfflineEvent,
   flushOfflineEvents,
