@@ -37,6 +37,18 @@ export const JANELA_HORA_MS = 60 * 60_000;
 export const JANELA_REPETIDO_MS = 2 * 60_000;
 /** Sem registro no console, espera até isto o primeiro push/e-mail confirmado para dizer se entregou. */
 const PRAZO_CONFIRMA_MS = 3000;
+/**
+ * Emergência com alarme (E2, 11/12): de quanto em quanto o alerta confere, dentro do prazo acima, se a
+ * cascata já entregou (toque do alarme ou e-mail com resultado 'ok') ou se a rodada do responsável de
+ * emergência desta chamada já tocou alguém. O acionar corre em segundo plano (E1): a confirmação à IA
+ * não espera por ele.
+ */
+const VIGIA_ENTREGA_MS = 250;
+/**
+ * Rodada do responsável de emergência que conta como "já tocando" (o toque VoIP expira em 60 s,
+ * `VOIP_EXPIRACAO_S` do InterfonePushService). Depois disso, só o alarme ou o aviso comum confirmam.
+ */
+const JANELA_RODADA_RESPONSAVEL_MS = 60_000;
 
 /**
  * O alerta chegou a algum destino? Em `ia_urgente`, só push aceito pelo FCM ou e-mail enviado a
@@ -108,6 +120,27 @@ export function entradaDoAlertaDaIa(corpo: unknown): EntradaAlertaIa | null {
 /** Início de `Guarita_Alertas.dados` dos alertas da chamada; a vírgula separa a 50 da 500. */
 const prefixoDados = (idChamada: number) => `{"id_chamada":${idChamada},`;
 
+const dormir = (ms: number) =>
+  new Promise<void>((ok) => {
+    const t = setTimeout(ok, ms);
+    t.unref?.();
+  });
+
+/** `tocou_ids` (JSON de ids) tem alguém? Texto inválido conta vazio. */
+function tocouAlguem(v: unknown): boolean {
+  try {
+    const l = JSON.parse(String(v ?? '[]'));
+    return Array.isArray(l) && l.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+type Destinatario = { id: number; name: string | null; email: string | null; fcm_token: string | null };
+
+/** Chave do alarme da emergência desta chamada (uma cascata por chamada). */
+const chaveDaEmergencia = (idChamada: number) => `emergencia:chamada:${idChamada}`;
+
 /** Resolve com `p`, ou `false` se `p` não resolver em `ms`. */
 function comLimite(p: Promise<boolean>, ms: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -166,7 +199,10 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     @Optional() private readonly responsaveis?: ResponsaveisService,
     /**
      * Emergência: quem tem o app com o alarme toca pela cascata (com "Ciente"); se a chamada do
-     * responsável já está tocando, o alarme espera por ela. Os demais seguem com push + e-mail.
+     * responsável já está tocando, o alarme espera por ela. Os demais seguem com push + e-mail, que
+     * saem antes do acionar; o acionar corre em segundo plano e nunca segura a resposta à IA (E1).
+     * A IA só ouve "entregue" pela cascata com entrega real (toque/e-mail 'ok' ou rodada do
+     * responsável que já tocou alguém), conferida dentro do prazo de 3 s (E2).
      */
     @Optional() private readonly alarmes?: AlarmePlantaoService,
   ) {
@@ -410,42 +446,124 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
   }
 
   /**
-   * Responsáveis de plantão de emergência que ainda não são síndicos da lista. Emergência ignora
-   * `Users.interfone_receber` (quem está de plantão atende mesmo com os avisos do app desligados).
-   * Falha aqui nunca tira o aviso aos síndicos.
+   * Responsáveis de plantão de emergência (`fila`, na ordem do `daHora`, a mesma do alarme) e os que
+   * ainda não são síndicos da lista (`novos`). Emergência ignora `Users.interfone_receber` (quem está
+   * de plantão atende mesmo com os avisos do app desligados). Falha aqui nunca tira o aviso aos síndicos.
    */
-  private async responsaveisDeEmergencia(idCondominio: number, agora: Date, jaTem: number[]) {
-    if (!this.responsaveis) return [];
+  private async responsaveisDeEmergencia(idCondominio: number, agora: Date, jaTem: number[]): Promise<{ fila: number[]; novos: Destinatario[] }> {
+    if (!this.responsaveis) return { fila: [], novos: [] };
+    let fila: number[] = [];
     try {
-      const ids = (await this.responsaveis.daHora(idCondominio, 'emergencia', agora)).map((r) => r.idUser).filter((id) => !jaTem.includes(id));
-      if (ids.length === 0) return [];
-      return await this.prisma.users.findMany({
+      fila = (await this.responsaveis.daHora(idCondominio, 'emergencia', agora)).map((r) => r.idUser);
+      const ids = fila.filter((id) => !jaTem.includes(id));
+      if (ids.length === 0) return { fila, novos: [] };
+      const novos = await this.prisma.users.findMany({
         where: { id: { in: ids } },
         select: { id: true, name: true, email: true, fcm_token: true },
       });
+      return { fila, novos };
     } catch (e) {
       this.logger.warn(`portaria virtual: responsáveis de emergência indisponíveis (condomínio ${idCondominio}): ${(e as Error)?.message ?? e}`);
-      return [];
+      return { fila, novos: [] };
     }
   }
 
   /**
-   * Aciona o alarme da emergência (motivo `emergencia`, origem = a chamada). Devolve quem está na fila
-   * do alarme (tocando ou esperando a chamada). Falha → vazio: todos seguem com o aviso de hoje.
+   * Quem pode tocar pela cascata do alarme: está na fila de emergência, tem sessão no app
+   * (`Users.fcm_token`) e um aparelho com o alarme (`Users_Devices.alarme_versao >= 1`) — o mesmo
+   * critério do AlarmePlantaoService. Só estes esperam o acionar; os demais recebem o aviso de hoje na
+   * hora. Falha → ninguém (todos recebem na hora: na dúvida, avisa; no máximo em dobro, nunca mudo).
    */
-  private async alarmeDaEmergencia(c: ChamadaDoAlerta, descricao: string, quando: Date): Promise<Set<number>> {
-    if (!this.alarmes) return new Set();
+  private async comAlarmeNoAparelho(c: ChamadaDoAlerta, pessoas: Destinatario[], fila: number[]): Promise<Set<number>> {
+    const candidatos = pessoas.filter((p) => fila.includes(p.id) && !!p.fcm_token).map((p) => p.id);
+    if (!candidatos.length) return new Set();
     try {
-      const chave = `emergencia:chamada:${c.id}`;
-      const r = await this.alarmes.acionar(
+      const aparelhos = await this.prisma.users_Devices.findMany({
+        where: { id_user: { in: candidatos }, alarme_versao: { gte: 1 } },
+        select: { id_user: true, fcm_token: true },
+      });
+      return new Set(aparelhos.filter((d) => !!d.fcm_token).map((d) => d.id_user));
+    } catch (e) {
+      this.logger.warn(`portaria virtual: aparelhos com alarme indisponíveis (chamada ${c.id}): ${(e as Error)?.message ?? e}`);
+      return new Set();
+    }
+  }
+
+  /**
+   * E1 (11/12): aciona o alarme da emergência (motivo `emergencia`, origem = a chamada) em segundo
+   * plano em relação à resposta da IA. Quem podia tocar pela cascata e não ficou na fila aberta
+   * (acionar falhou, foi para o legado, limite, outra réplica) recebe o aviso de hoje depois dele:
+   * nunca fica mudo. Nunca lança.
+   */
+  private async cascataDaEmergencia(
+    c: ChamadaDoAlerta,
+    descricao: string,
+    quando: Date,
+    esperando: Destinatario[],
+    confirmou: () => void,
+    aoTerminar: () => void,
+  ): Promise<void> {
+    const chave = chaveDaEmergencia(c.id);
+    let fila = new Set<number>();
+    try {
+      const r = await this.alarmes!.acionar(
         { idCondominio: c.id_condominio, motivo: 'emergencia', chave, titulo: TITULO_PUSH.ia_urgente ?? 'Emergência na portaria', corpo: descricao, origem: { tipo: 'chamada', id: c.id }, quando },
         quando,
       );
-      if (r !== 'tocando' && r !== 'absorvido') return new Set();
-      return new Set(await this.alarmes.filaAberta(c.id_condominio, chave));
+      if (r === 'tocando' || r === 'absorvido') fila = new Set(await this.alarmes!.filaAberta(c.id_condominio, chave));
     } catch (e) {
       this.logger.warn(`portaria virtual: alarme da emergência da chamada ${c.id} falhou: ${(e as Error)?.message ?? e}`);
-      return new Set();
+    } finally {
+      aoTerminar();
+    }
+    const fora = esperando.filter((s) => !fila.has(s.id));
+    if (fora.length) await this.avisoComum(c, 'ia_urgente', descricao, quando, fora, confirmou);
+  }
+
+  /**
+   * E2 (11/12): enquanto corre o prazo da IA, confere se a cascata entregou de verdade — algum toque do
+   * alarme ou e-mail desta emergência com resultado 'ok' — ou se a rodada do responsável de emergência
+   * desta chamada já tocou alguém (a espera do alarme). Para no primeiro sim, no fim do prazo, ou quando
+   * o acionar terminou e a última conferência deu não. Falha de consulta conta "não".
+   */
+  private async vigiarEntrega(c: ChamadaDoAlerta, ate: number, confirmou: () => void, parar: () => boolean, acionarTerminou: () => boolean): Promise<void> {
+    const chave = chaveDaEmergencia(c.id);
+    while (!parar()) {
+      const terminou = acionarTerminou();
+      if (await this.entregouPelaCascata(c, chave)) {
+        confirmou();
+        return;
+      }
+      if (terminou || Date.now() + VIGIA_ENTREGA_MS > ate) return;
+      await dormir(VIGIA_ENTREGA_MS);
+    }
+  }
+
+  private async entregouPelaCascata(c: ChamadaDoAlerta, chave: string): Promise<boolean> {
+    try {
+      const ch = await this.prisma.interfone_Chamadas.findUnique({
+        where: { id: c.id },
+        select: { ia_responsavel_motivo: true, ia_chamando_em: true, tocou_ids: true },
+      });
+      if (
+        ch?.ia_responsavel_motivo === 'emergencia' &&
+        ch.ia_chamando_em &&
+        Date.now() - new Date(ch.ia_chamando_em).getTime() < JANELA_RODADA_RESPONSAVEL_MS &&
+        tocouAlguem(ch.tocou_ids)
+      ) {
+        return true;
+      }
+    } catch (e) {
+      this.logger.warn(`portaria virtual: rodada do responsável da chamada ${c.id} não conferiu: ${(e as Error)?.message ?? e}`);
+    }
+    try {
+      const alarme = await this.prisma.plantao_Alarmes.findFirst({ where: { id_condominio: c.id_condominio, chave }, orderBy: { id: 'desc' }, select: { id: true } });
+      if (!alarme) return false;
+      const ok = await this.prisma.plantao_Alarmes_Toques.count({ where: { id_alarme: alarme.id, resultado: 'ok', canal: { in: ['alarme', 'email'] } } });
+      return ok > 0;
+    } catch (e) {
+      this.logger.warn(`portaria virtual: toques do alarme da chamada ${c.id} não conferiram: ${(e as Error)?.message ?? e}`);
+      return false;
     }
   }
 
@@ -454,24 +572,54 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     tipo: TipoAlertaIa,
     descricao: string,
     quando: Date,
-    confirmou: () => void,
+    confirmar: () => void,
   ): Promise<void> {
-    const push = COM_PUSH.has(tipo);
-    const email = COM_EMAIL.has(tipo);
-    let sindicos = await this.prisma.users.findMany({
+    let confirmado = false;
+    const confirmou = () => {
+      confirmado = true;
+      confirmar();
+    };
+    const sindicos: Destinatario[] = await this.prisma.users.findMany({
       where: { is_sindico: 1, sindicosCondominios: { some: { id_condominio: c.id_condominio } } },
       select: { id: true, name: true, email: true, fcm_token: true },
     });
-    if (tipo === 'ia_urgente') sindicos.push(...(await this.responsaveisDeEmergencia(c.id_condominio, quando, sindicos.map((s) => s.id))));
-    if (tipo === 'ia_urgente') {
-      const noAlarme = await this.alarmeDaEmergencia(c, descricao, quando);
-      if (noAlarme.size) {
-        // Quem está na cascata do alarme não recebe também o push/e-mail comum (o e-mail sai no "todos").
-        confirmou();
-        sindicos = sindicos.filter((s) => !noAlarme.has(s.id));
-        if (!sindicos.length) return;
-      }
+    if (tipo !== 'ia_urgente') {
+      await this.avisoComum(c, tipo, descricao, quando, sindicos, confirmou);
+      return;
     }
+    const resp = await this.responsaveisDeEmergencia(c.id_condominio, quando, sindicos.map((s) => s.id));
+    sindicos.push(...resp.novos);
+    if (!this.alarmes) {
+      await this.avisoComum(c, tipo, descricao, quando, sindicos, confirmou);
+      return;
+    }
+    // Emergência com o alarme (spec 5.6): quem pode tocar pela cascata espera o acionar; os demais
+    // (app antigo, sem o alarme, síndico fora da lista de emergência) recebem o aviso de hoje na hora.
+    const comAlarme = await this.comAlarmeNoAparelho(c, sindicos, resp.fila);
+    const agora = sindicos.filter((s) => !comAlarme.has(s.id));
+    const esperando = sindicos.filter((s) => comAlarme.has(s.id));
+    // E1: o aviso comum começa antes do acionar, e o acionar não segura a confirmação da IA.
+    // Sem ninguém para avisar na hora e com gente na cascata, não é "sem síndico alcançável".
+    const comum = this.avisoComum(c, tipo, descricao, quando, agora, confirmou, { semDestinoEhErro: !esperando.length });
+    let acionarTerminou = false;
+    const cascata = this.cascataDaEmergencia(c, descricao, quando, esperando, confirmou, () => (acionarTerminou = true));
+    // E2: "entregue" pela cascata só com entrega real, conferida dentro do prazo da IA.
+    const vigia = this.vigiarEntrega(c, quando.getTime() + PRAZO_CONFIRMA_MS, confirmou, () => confirmado, () => acionarTerminou);
+    await Promise.all([comum, cascata, vigia]);
+  }
+
+  /** Push e e-mail de hoje (`portaria_virtual_alerta` + `sendAlertaPortariaVirtual`) a estas pessoas. */
+  private async avisoComum(
+    c: ChamadaDoAlerta,
+    tipo: TipoAlertaIa,
+    descricao: string,
+    quando: Date,
+    sindicos: Destinatario[],
+    confirmou: () => void,
+    o: { semDestinoEhErro?: boolean } = {},
+  ): Promise<void> {
+    const push = COM_PUSH.has(tipo);
+    const email = COM_EMAIL.has(tipo);
     const condominio = umaLinha(c.condominio?.nome);
     const envios: Promise<unknown>[] = [];
 
@@ -509,6 +657,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     }
 
     if (!envios.length) {
+      if (o.semDestinoEhErro === false) return;
       const msg = `sem nenhum síndico alcançável (${push ? 'push' : ''}${push && email ? '/' : ''}${email ? 'e-mail' : ''}) no condomínio ${c.id_condominio}`;
       if (tipo === 'ia_urgente') this.logger.error(`portaria virtual: emergência da chamada ${c.id} ${msg}`);
       else this.logger.warn(`portaria virtual: alerta ${tipo} da chamada ${c.id} ${msg}`);

@@ -46,7 +46,18 @@ function estadoFalso() {
   };
 }
 
-function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean; estado?: any; responsaveis?: any; alarmes?: any } = {}) {
+/**
+ * Banco da cascata visto pelo alerta da IA: aparelhos com o alarme (Users_Devices.alarme_versao >= 1),
+ * toques do alarme (Plantao_Alarmes_Toques com resultado 'ok') e a chamada (rodada do responsável).
+ */
+type Cascata = {
+  aparelhos?: Array<{ id_user: number; fcm_token: string | null }> | (() => never);
+  /** Toques 'ok' do alarme da chave; função = lida a cada consulta (o toque sai durante o prazo). */
+  toquesOk?: number | (() => number);
+  chamada?: Record<string, unknown> | null;
+};
+
+function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean; estado?: any; responsaveis?: any; alarmes?: any; cascata?: Cascata } = {}) {
   const alertas: any[] = opcoes.alertas ?? [];
   const usuarios: Usuario[] = opcoes.usuarios ?? [
     { id: 1, name: 'Síndica Ana', email: 'ana@boavista.test', fcm_token: 'tok-ana', is_sindico: 1, conds: [1] },
@@ -83,6 +94,18 @@ function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: b
       ),
     },
   };
+  const k = opcoes.cascata ?? {};
+  prisma.users_Devices = {
+    findMany: jest.fn(async ({ where }: any) => {
+      if (typeof k.aparelhos === 'function') k.aparelhos();
+      return (k.aparelhos ?? []).filter((d) => where.id_user.in.includes(d.id_user) && where.alarme_versao?.gte === 1);
+    }),
+  };
+  prisma.plantao_Alarmes = { findFirst: jest.fn(async () => (k.toquesOk === undefined ? null : { id: 77 })) };
+  prisma.plantao_Alarmes_Toques = {
+    count: jest.fn(async () => (typeof k.toquesOk === 'function' ? k.toquesOk() : (k.toquesOk ?? 0))),
+  };
+  prisma.interfone_Chamadas = { findUnique: jest.fn(async () => k.chamada ?? null) };
   const notifications: any = { sendPushNotification: jest.fn(async () => 'msg-id') };
   const mail: any = { sendAlertaPortariaVirtual: jest.fn(async () => undefined) };
   const realtime: any = opcoes.semRealtime ? undefined : { emitirPortaria: jest.fn(), emitirCentral: jest.fn() };
@@ -173,9 +196,13 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(s.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-ana']);
   });
 
+  /** Ana (1) e Beto (2) são os responsáveis de emergência; `comAlarme` diz quem tem o app com o alarme. */
+  const daHoraAnaBeto = () => ({ daHora: jest.fn(async () => [{ idUser: 1, nome: 'Ana', papel: 'sindico' }, { idUser: 2, nome: 'Beto', papel: 'sindico' }]) });
+  const aparelhosDe = (...ids: number[]) => ids.map((id) => ({ id_user: id, fcm_token: `alarme-${id}` }));
+
   it('emergência aciona o alarme (origem = chamada) e quem está na cascata sai do push/e-mail comum', async () => {
     const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1]) };
-    const u = montar({ alarmes });
+    const u = montar({ alarmes, responsaveis: daHoraAnaBeto(), cascata: { aparelhos: aparelhosDe(1), toquesOk: 1 } });
     const r = await alertarEsperando(u.svc, chamada(), { motivo: 'Pessoa passando mal', tipo: 'ia_urgente' });
     expect(r).toEqual({ entregue: true });
     expect(alarmes.acionar).toHaveBeenCalledWith(
@@ -187,19 +214,168 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(u.mail.sendAlertaPortariaVirtual.mock.calls.map((c: any[]) => c[0])).toEqual(['beto@boavista.test']);
   });
 
-  it('todos na cascata: entregue sem aviso comum; alarme falhou: todos com o aviso de hoje', async () => {
-    const todos = montar({ alarmes: { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) } });
+  it('todos na cascata: entregue pelo toque do alarme, sem aviso comum; alarme falhou ou legado: todos com o aviso de hoje', async () => {
+    const todos = montar({
+      alarmes: { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) },
+      responsaveis: daHoraAnaBeto(),
+      cascata: { aparelhos: aparelhosDe(1, 2), toquesOk: 2 },
+    });
     expect(await alertarEsperando(todos.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
     expect(todos.notifications.sendPushNotification).not.toHaveBeenCalled();
+    expect(todos.mail.sendAlertaPortariaVirtual).not.toHaveBeenCalled();
     expect(todos.logger.error).not.toHaveBeenCalled();
 
-    const falhou = montar({ alarmes: { acionar: jest.fn(async () => { throw new Error('banco'); }), filaAberta: jest.fn() } });
+    const falhou = montar({
+      alarmes: { acionar: jest.fn(async () => { throw new Error('banco'); }), filaAberta: jest.fn() },
+      responsaveis: daHoraAnaBeto(),
+      cascata: { aparelhos: aparelhosDe(1, 2) },
+    });
     expect(await alertarEsperando(falhou.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
     expect(falhou.notifications.sendPushNotification).toHaveBeenCalledTimes(2);
 
-    const legado = montar({ alarmes: { acionar: jest.fn(async () => 'legado'), filaAberta: jest.fn() } });
+    const legado = montar({
+      alarmes: { acionar: jest.fn(async () => 'legado'), filaAberta: jest.fn() },
+      responsaveis: daHoraAnaBeto(),
+      cascata: { aparelhos: aparelhosDe(1, 2) },
+    });
     await alertarEsperando(legado.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' });
     expect(legado.notifications.sendPushNotification).toHaveBeenCalledTimes(2);
+    expect(legado.mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
+  });
+
+  it('quem tem o alarme no aparelho mas ficou fora da fila aberta recebe o aviso de hoje depois do acionar (nunca mudo)', async () => {
+    const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1]) };
+    const u = montar({ alarmes, responsaveis: daHoraAnaBeto(), cascata: { aparelhos: aparelhosDe(1, 2), toquesOk: 1 } });
+    await alertarEsperando(u.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' });
+    expect(u.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-beto']);
+    expect(u.mail.sendAlertaPortariaVirtual.mock.calls.map((c: any[]) => c[0])).toEqual(['beto@boavista.test']);
+  });
+
+  it('síndico fora da lista de responsáveis não espera o alarme, mesmo com o app novo', async () => {
+    const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1]) };
+    const responsaveis = { daHora: jest.fn(async () => [{ idUser: 1, nome: 'Ana', papel: 'sindico' }]) };
+    const u = montar({ alarmes, responsaveis, cascata: { aparelhos: aparelhosDe(1, 2), toquesOk: 1 } });
+    await alertarEsperando(u.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' });
+    expect(u.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-beto']);
+  });
+
+  it('consulta dos aparelhos com alarme falhou: todos recebem o aviso de hoje na hora (na dúvida, avisa)', async () => {
+    const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) };
+    const u = montar({ alarmes, responsaveis: daHoraAnaBeto(), cascata: { aparelhos: () => { throw new Error('banco'); }, toquesOk: 1 } });
+    expect(await alertarEsperando(u.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(u.notifications.sendPushNotification).toHaveBeenCalledTimes(2);
+  });
+
+  describe('E1/E2: a cascata não segura o prazo de 3 s e "entregue" só com entrega real', () => {
+    afterEach(() => jest.useRealTimers());
+
+    async function medir<T>(p: Promise<T>, maxMs = 10_000): Promise<{ r: T; ms: number }> {
+      let r: T | undefined;
+      let pronto = false;
+      void p.then((v) => ((r = v), (pronto = true)));
+      let ms = 0;
+      while (!pronto && ms < maxMs) {
+        await jest.advanceTimersByTimeAsync(100);
+        ms += 100;
+      }
+      return { r: r as T, ms };
+    }
+    /** acionar que só termina em `ms` (e-mails do "todos" um a um, lock de outra réplica). */
+    const acionarLento = (ms: number, r = 'tocando') => jest.fn(() => new Promise((ok) => setTimeout(() => ok(r), ms)));
+
+    it('E1: push comum aos de app antigo sai antes do acionar e confirma, com o acionar levando 10 s', async () => {
+      jest.useFakeTimers();
+      const alarmes = { acionar: acionarLento(10_000), filaAberta: jest.fn(async () => [1]) };
+      const u = montar({ alarmes, responsaveis: daHoraAnaBeto(), cascata: { aparelhos: aparelhosDe(1) } });
+      const { r, ms } = await medir(u.svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+      expect(r).toEqual({ entregue: true });
+      expect(ms).toBeLessThan(1000);
+      expect(u.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-beto']);
+      // O push comum começou antes do acionar (o acionar vai em segundo plano depois dele).
+      expect(u.notifications.sendPushNotification.mock.invocationCallOrder[0]).toBeLessThan(alarmes.acionar.mock.invocationCallOrder[0]);
+      await jest.advanceTimersByTimeAsync(10_000);
+      await u.svc.aguardarAvisos();
+    });
+
+    it('E1: só alarmáveis, acionar lento (e-mails em série), toque do alarme sai em 300 ms → entregue antes de 3 s', async () => {
+      jest.useFakeTimers();
+      const inicio = Date.now();
+      const alarmes = { acionar: acionarLento(8_000), filaAberta: jest.fn(async () => [1, 2]) };
+      const u = montar({
+        alarmes,
+        responsaveis: daHoraAnaBeto(),
+        cascata: { aparelhos: aparelhosDe(1, 2), toquesOk: () => (Date.now() - inicio >= 300 ? 1 : 0) },
+      });
+      const { r, ms } = await medir(u.svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+      expect(r).toEqual({ entregue: true });
+      expect(ms).toBeLessThan(1500);
+      expect(u.logger.error).not.toHaveBeenCalled();
+      expect(u.notifications.sendPushNotification).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(8_000);
+      await u.svc.aguardarAvisos();
+      // Os dois estavam na fila: continuam sem o push comum.
+      expect(u.notifications.sendPushNotification).not.toHaveBeenCalled();
+    });
+
+    it('E2: alarme "tocando" mas nenhum toque ok nem e-mail (Firebase desligado, SMTP fora) → não entregue + logger.error', async () => {
+      jest.useFakeTimers();
+      const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) };
+      const u = montar({ alarmes, responsaveis: daHoraAnaBeto(), cascata: { aparelhos: aparelhosDe(1, 2), toquesOk: 0 } });
+      const { r, ms } = await medir(u.svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+      expect(r).toEqual({ entregue: false, motivo: 'sem_destino' });
+      expect(ms).toBeLessThanOrEqual(3100);
+      expect(u.logger.error).toHaveBeenCalledWith(expect.stringContaining('sem aviso confirmado'));
+      await u.svc.aguardarAvisos();
+    });
+
+    it('E2: na espera (rodada do responsável de emergência já tocou alguém) → entregue sem toque do alarme', async () => {
+      jest.useFakeTimers();
+      const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) };
+      const u = montar({
+        alarmes,
+        responsaveis: daHoraAnaBeto(),
+        cascata: {
+          aparelhos: aparelhosDe(1, 2),
+          toquesOk: 0,
+          chamada: { estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: new Date(), tocou_ids: '[1]' },
+        },
+      });
+      const { r, ms } = await medir(u.svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+      expect(r).toEqual({ entregue: true });
+      expect(ms).toBeLessThan(1000);
+      await u.svc.aguardarAvisos();
+    });
+
+    it('E2: rodada do responsável sem toque saído (tocou_ids vazio) não conta como entregue', async () => {
+      jest.useFakeTimers();
+      const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) };
+      const u = montar({
+        alarmes,
+        responsaveis: daHoraAnaBeto(),
+        cascata: {
+          aparelhos: aparelhosDe(1, 2),
+          toquesOk: 0,
+          chamada: { estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: new Date(), tocou_ids: '[]' },
+        },
+      });
+      const { r } = await medir(u.svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+      expect(r).toEqual({ entregue: false, motivo: 'sem_destino' });
+      await u.svc.aguardarAvisos();
+    });
+
+    it('E2: rodada do responsável de outro motivo, ou tocada há muito tempo, não conta', async () => {
+      jest.useFakeTimers();
+      for (const extra of [
+        { ia_responsavel_motivo: 'condominio', ia_chamando_em: new Date(), tocou_ids: '[1]' },
+        { ia_responsavel_motivo: 'emergencia', ia_chamando_em: new Date(Date.now() - 5 * 60_000), tocou_ids: '[1]' },
+      ]) {
+        const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) };
+        const u = montar({ alarmes, responsaveis: daHoraAnaBeto(), cascata: { aparelhos: aparelhosDe(1, 2), toquesOk: 0, chamada: { estado: 'ia', ...extra } } });
+        const { r } = await medir(u.svc.alertar(chamada(), { motivo: 'assalto', tipo: 'ia_urgente' }));
+        expect(r).toEqual({ entregue: false, motivo: 'sem_destino' });
+        await u.svc.aguardarAvisos();
+      }
+    });
   });
 
   it('suspeita não aciona o alarme', async () => {
