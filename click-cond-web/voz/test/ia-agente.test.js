@@ -2398,3 +2398,52 @@ test('M2: chamar_responsavel (ids [42]) → chamar_morador → quem tem o mesmo 
   await t.tempo.avancar(8300);
   await saindo;
 });
+
+// ------------------------------------------------------------------ dbg-ia (11/12): defeitos determinísticos
+
+test('dbg-ia D1: emergência — o responsável recusa, a IA chama de novo e ele recusa outra vez em menos de 20 s: a IA fica sabendo das duas', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' }, api: comToque(30) });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' });
+  await t.tempo.avancar(4000);
+  t.agente.aviso('O responsável não atendeu.'); // recusa no app (API)
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' }); // rodada 2, na hora
+  await t.tempo.avancar(5000);
+  t.agente.aviso('O responsável não atendeu.'); // a rodada 2 também recusou (9 s depois do 1º aviso)
+  assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O responsável não atendeu.')).length, 2,
+    'o aviso da rodada nova não pode ser descartado como repetido');
+});
+
+test('dbg-ia D1: o morador não atende, o visitante pede para tentar de novo e o morador recusa logo: o 2º "não atendeu" chega à IA', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.tempo.avancar(3000);
+  t.agente.aviso('O morador não atendeu.');
+  t.motor.falarUsuario('Tenta de novo, por favor.');
+  await t.tempo.avancar(4000);
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.tempo.avancar(4000);
+  t.agente.aviso('O morador não atendeu.'); // 8 s depois do 1º
+  assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 2);
+  // A cópia do fim do toque (serviço) segue descartada.
+  await t.tempo.avancar(25_000);
+  t.agente.aviso('O morador não atendeu.');
+  assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 2);
+});
+
+test('dbg-ia D2: depois do corte (tempo/silêncio), ferramenta que o modelo ainda chama durante a despedida não vai à API', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  t.motor.falarIa('Até logo.', 3000); // a fila está tocando: o fim espera esvaziar
+  const fim = t.agente.encerrar('silencio');
+  await assentar();
+  const antes = t.api.chamadas.length;
+  const r1 = await t.motor.chamarFerramenta('chamar_morador', {});
+  const r2 = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  const r3 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.deepEqual(t.api.chamadas.slice(antes).map((c) => c[0]), [], 'nenhuma chamada à API depois do fim');
+  assert.deepEqual(t.chamadasMorador, [], 'o serviço não abre a janela de toque de uma chamada que acabou');
+  for (const r of [r1, r2, r3]) assert.equal(r.erro, 'fora_da_ia');
+  await t.tempo.avancar(6000);
+  await fim;
+});

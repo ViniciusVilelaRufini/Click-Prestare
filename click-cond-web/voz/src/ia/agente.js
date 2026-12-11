@@ -168,6 +168,8 @@ const ferramentasDoMotor = (emergencia = false) =>
 
 /** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
 const AVISO_REPETIDO_MS = 20_000;
+/** Ferramentas que, com ok, abrem uma rodada nova de resposta (dbg-ia D1). */
+const RODADA_NOVA = new Set(['chamar_morador', 'chamar_responsavel', 'avisar_morador']);
 
 export function criarAgente({
   ari,
@@ -549,7 +551,7 @@ export function criarAgente({
     await s.chamarFerramenta({
       nome: 'avisar_morador',
       args: { nome: nomeEstrangeiro(falasDoVisitante()) ?? 'Visitante estrangeiro', motivo: MOTIVO_ESTRANGEIRO, tipo: 'visita', consentimento_rosto: false },
-    });
+    }, { interno: true });
   }
 
   // ------------------------------------------------------------ leva 3: rede de segurança do aviso
@@ -802,8 +804,16 @@ export function criarAgente({
         emitir(aoChamarMoradorFns, toqueS, quem);
       },
     });
-    return async ({ nome, args }) => {
+    return async ({ nome, args }, { interno = false } = {}) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
+      // dbg-ia D2 (11/12): decidido o fim (tempo, silêncio, morador, erro), o motor ainda fica aberto
+      // enquanto a despedida toca; ferramenta que o modelo chama nessa janela não vai à API (a chamada
+      // ainda está em `ia` lá: tocaria o morador ou criaria pedido de quem já foi cortado). Só a rede do
+      // estrangeiro (interno) passa; encerrar é inofensivo.
+      if (s.motivoFim && !interno && nome !== 'encerrar') {
+        log.info(`${tag} ${nome} depois do fim (${s.motivoFim}): não executada`);
+        return { erro: 'fora_da_ia' };
+      }
       marcarAtividade();
       // R-emerg: na vaga reservada só a emergência (alertar_sindico) e o encerrar rodam.
       if (emergencia && !FERRAMENTAS_EMERGENCIA.has(nome)) return { erro: 'ferramenta_desconhecida' };
@@ -873,6 +883,10 @@ export function criarAgente({
         };
       }
       anotarAviso(nome, r, args);
+      // dbg-ia D1 (11/12): uma rodada nova (morador ou responsável chamado de novo, pedido novo) zera a
+      // deduplicação por tempo — o "não atendeu" dela, mesmo em menos de 20 s do anterior, é notícia nova.
+      // A cópia velha da mesma rodada continua barrada pelas marcas chamouMorador/chamouResponsavel.
+      if (r?.ok === true && RODADA_NOVA.has(nome)) s.ultimoAviso = null;
       marcarAtividade();
       if (nome === 'avisar_morador' && r?.ok === true) {
         s.aguardandoMorador = true;
