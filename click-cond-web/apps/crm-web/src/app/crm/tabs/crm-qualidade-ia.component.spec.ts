@@ -83,6 +83,14 @@ describe('CrmQualidadeIaComponent', () => {
     expect(q('[data-cartao="chamadas"]').textContent).toContain('90');
   });
 
+  it('M5: aviso discreto só quando a API truncou', () => {
+    const a = render(jest.fn(() => of(RESPOSTA)));
+    expect(a.q('[data-truncado]')).toBeNull();
+    TestBed.resetTestingModule();
+    const b = render(jest.fn(() => of({ ...RESPOSTA, truncado: true })));
+    expect(b.q('[data-truncado]').textContent).toContain('mais recentes');
+  });
+
   it('sem chamadas mostra o estado vazio', () => {
     const vazio = { ...RESPOSTA, condominios: [], total: { ...RESUMO, chamadas_ia: 0 } };
     const { q } = render(jest.fn(() => of(vazio)));

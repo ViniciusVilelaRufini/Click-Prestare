@@ -535,7 +535,7 @@ export function criarServico({
       case 'ia_morador_atendeu':
         // A IA apresenta a pessoa e sai da ponte sozinha (até 8 s); a fila não espera.
         if (c.agente) {
-          rastrear(c.agente.moradorAtendeu());
+          rastrear(c.agente.moradorAtendeu(a.uid));
           // Depois que a IA e o canal mudo saem, facial e morador vão para uma ponte nova (a de 2 do
           // caminho direto); só então a escuta começa.
           c.agente.aoTerminar((r) => {

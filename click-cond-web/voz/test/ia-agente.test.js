@@ -2363,3 +2363,38 @@ test('F31: resumo longo ou inválido nunca barra o chamar_responsavel (corta em 
   const idas = t.api.de('iaResponsavel').map((c) => c[2]);
   assert.deepEqual(idas, [{ motivo: 'emergencia', resumo: 'x'.repeat(200) }, { motivo: 'emergencia', resumo: '' }]);
 });
+
+// ------------------------------------------------------------------ M2 (11/12): quem atendeu de fato
+
+test('M2: responsável chamado, mas quem atende é o morador que ainda tocava → "O morador atendeu."', async () => {
+  const t = await conversando({ api: apiFalsa({ async iaResponsavel() { return { ok: true, destino: 'responsavel', chamando: 1, toque_s: 30, ids: [900] }; } }) });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  const saindo = t.agente.moradorAtendeu(42); // uid 42 não é responsável
+  await assentar();
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
+  await t.tempo.avancar(8300);
+  await saindo;
+});
+
+test('M2: quem atende é um dos responsáveis chamados → frase do responsável', async () => {
+  const t = await conversando({ api: apiFalsa({ async iaResponsavel() { return { ok: true, destino: 'responsavel', chamando: 1, toque_s: 30, ids: [900, 901] }; } }) });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  const saindo = t.agente.moradorAtendeu(901);
+  await assentar();
+  assert.equal(t.motor.textos.at(-1), ATENDEU_RESPONSAVEL);
+  await t.tempo.avancar(8300);
+  await saindo;
+});
+
+test('M2: chamar_responsavel (ids [42]) → chamar_morador → quem tem o mesmo uid atende como morador', async () => {
+  const t = await conversando({ api: apiFalsa({ async iaResponsavel() { return { ok: true, destino: 'responsavel', chamando: 1, toque_s: 30, ids: [42] }; } }) });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  const saindo = t.agente.moradorAtendeu(42);
+  await assentar();
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
+  await t.tempo.avancar(8300);
+  await saindo;
+});

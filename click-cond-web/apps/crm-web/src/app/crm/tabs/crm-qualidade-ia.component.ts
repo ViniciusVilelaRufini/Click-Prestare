@@ -105,6 +105,11 @@ export function brl(v: number): string {
               </div>
             }
           </div>
+          @if (r.truncado) {
+            <p class="text-xs text-ink-soft" data-truncado>
+              Período grande: os números cobrem só as chamadas mais recentes. Escolha um período menor para ver tudo.
+            </p>
+          }
           <p class="text-xs text-ink-soft" data-nota-cambio>
             Valor em R$ é uma estimativa com câmbio fixo de R$ 5,50 por dólar.
           </p>

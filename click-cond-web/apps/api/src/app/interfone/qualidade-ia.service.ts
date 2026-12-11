@@ -34,6 +34,8 @@ export interface QualidadeIaResposta {
   periodo: { inicio: string; fim: string; dias: number };
   condominios: QualidadeIaCondominio[];
   total: QualidadeIaResumo;
+  /** M5: havia mais chamadas que LIMITE_LINHAS no período; os números cobrem só as mais recentes. */
+  truncado: boolean;
 }
 
 /** Colunas lidas de Interfone_Chamadas (select enxuto: nada de transcrição, resumo ou nomes). */
@@ -59,6 +61,9 @@ export interface LinhaPedidoIa {
 
 export const DIAS_PADRAO = 7;
 export const DIAS_MAX = 90;
+/** M5: teto de chamadas lidas por consulta (as mais recentes); acima disso a resposta vem com truncado=true. */
+export const LIMITE_LINHAS = 20000;
+const LIMITE_PEDIDOS = LIMITE_LINHAS * 5;
 const DIA_MS = 24 * 60 * 60 * 1000;
 const HUMANOS = ['morador', 'portaria', 'central'];
 const ABANDONOS = ['cancelada', 'nao_atendida'];
@@ -127,6 +132,9 @@ class Acumulador {
     if (c.ia_classificacao === 'urgente') r.urgentes++;
     if (c.ia_classificacao === 'suspeita') r.suspeitas++;
 
+    // M4 (limitação conhecida): `ia_responsaveis_tocados` guarda só os uids (JSON de inteiros), sem o motivo de
+    // cada rodada; por isso só o motivo FINAL (`ia_responsavel_motivo`) é contado. Contar por rodada exige
+    // gravar o motivo junto (ex.: JSON [{u, m}] ou tabela de rodadas) — mudança de esquema, fora desta entrega.
     if (c.ia_responsavel_motivo) {
       r.responsavel.chamadas++;
       const m = c.ia_responsavel_motivo as (typeof MOTIVOS)[number];
@@ -231,9 +239,12 @@ export class QualidadeIaService {
     const inicio = new Date(fim.getTime() - a.dias * DIA_MS);
     // where por ia_iniciada_em usa o índice idx_ifc_ia_iniciada.
     const doPeriodo = { ia_iniciada_em: { gte: inicio, lte: fim }, ...(a.idCondominio ? { id_condominio: a.idCondominio } : {}) };
-    const chamadas: LinhaChamadaIa[] = await this.prisma.interfone_Chamadas.findMany({
+    const lidas: (LinhaChamadaIa & { ia_iniciada_em: Date | null })[] = await this.prisma.interfone_Chamadas.findMany({
       where: doPeriodo,
+      orderBy: { ia_iniciada_em: 'desc' },
+      take: LIMITE_LINHAS + 1,
       select: {
+        ia_iniciada_em: true,
         id: true,
         id_condominio: true,
         resultado: true,
@@ -245,11 +256,17 @@ export class QualidadeIaService {
         ia_metricas: true,
       },
     });
+    const truncado = lidas.length > LIMITE_LINHAS;
+    const chamadas = truncado ? lidas.slice(0, LIMITE_LINHAS) : lidas;
+    // Truncado: os pedidos acompanham o mesmo recorte (desde a chamada mais antiga que entrou).
+    const maisAntiga = truncado ? chamadas[chamadas.length - 1].ia_iniciada_em : null;
+    const doRecorte = maisAntiga ? { ...doPeriodo, ia_iniciada_em: { gte: maisAntiga, lte: fim } } : doPeriodo;
     // Só os pedidos que a IA fez (origem 'ia'); os da central medem o operador, não a IA. Filtro pela
     // relação (mesmo período), não por IN de ids: 90 dias podem ter milhares de chamadas.
     const pedidos: LinhaPedidoIa[] = chamadas.length
       ? await this.prisma.interfone_Pedidos.findMany({
-          where: { origem: 'ia', chamada: doPeriodo },
+          where: { origem: 'ia', chamada: doRecorte },
+          take: LIMITE_PEDIDOS,
           select: { id_chamada: true, estado: true, created_at: true, respondido_em: true },
         })
       : [];
@@ -261,6 +278,6 @@ export class QualidadeIaService {
     // Filtro por um condomínio sem chamadas: aparece zerado (se existir), para o painel não ficar vazio.
     const extra = a.idCondominio && nomes.has(a.idCondominio) ? [a.idCondominio] : [];
     const { condominios, total } = agregarQualidadeIa(chamadas, pedidos, nomes, extra);
-    return { periodo: { inicio: inicio.toISOString(), fim: fim.toISOString(), dias: a.dias }, condominios, total };
+    return { periodo: { inicio: inicio.toISOString(), fim: fim.toISOString(), dias: a.dias }, condominios, total, truncado };
   }
 }

@@ -77,9 +77,10 @@ export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo
 /** Por que a IA chama o responsável de plantão (`pedido_do_visitante` usa a lista de `condominio`). */
 export type MotivoChamadaResponsavel = 'emergencia' | 'condominio' | 'sem_resposta' | 'pedido_do_visitante';
 const MOTIVOS_CHAMADA_RESPONSAVEL: ReadonlySet<string> = new Set(['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante']);
-/** Resposta de `ia/responsavel`: nunca nome, papel ou contato de quem foi chamado (R-enum). */
+/** Resposta de `ia/responsavel`: nunca nome, papel ou contato de quem foi chamado (R-enum). `ids` (acumulado das rodadas) só serve à voz
+ *  (M2: saber quem atendeu); a voz não o repassa ao modelo. */
 export type RespostaResponsavel =
-  | { ok: true; destino: 'responsavel'; chamando: number; toque_s: number }
+  | { ok: true; destino: 'responsavel'; chamando: number; toque_s: number; ids: number[] }
   | { ok: false; motivo: 'motivo_invalido' | 'sem_responsavel' | 'nao_permitido' };
 
 export interface PedidoIaEntrada {
@@ -858,6 +859,7 @@ export class InterfoneIaService {
     }
     const opcoes = { ignorarPreferencia: semPreferencia };
     let rodada: number[] = [];
+    let acumulados: number[] = [];
     // Revisão final F18: grava só se `ia_responsaveis_tocados` ainda é o que foi lido; outra rodada
     // gravou antes (duas chamadas juntas, duas réplicas) → relê e escolhe de novo, uma vez.
     for (let tentativa = 0; ; tentativa++) {
@@ -869,6 +871,7 @@ export class InterfoneIaService {
       // Emergência acima do limite suave: só quem o toque alcança (o `chamando` não conta quem desligou).
       rodada = semPreferencia ? lista : emergencia ? alcancaveis : proximo !== undefined ? [proximo] : [];
       if (!alcancaveis.length || !rodada.length) return { ok: false, motivo: 'sem_responsavel' };
+      acumulados = [...new Set([...ja, ...rodada])];
       const w = await this.prisma.interfone_Chamadas.updateMany({
         where: { id: c.id, estado: 'ia', ia_responsaveis_tocados: c.ia_responsaveis_tocados ?? null },
         data: {
@@ -876,7 +879,7 @@ export class InterfoneIaService {
           recusas: null,
           tocou_ids: '[]',
           ia_responsavel_motivo: m,
-          ia_responsaveis_tocados: JSON.stringify([...new Set([...ja, ...rodada])]),
+          ia_responsaveis_tocados: JSON.stringify(acumulados),
         },
       });
       if (w.count === 1) break;
@@ -901,7 +904,7 @@ export class InterfoneIaService {
       await this.nucleo.avaliarRecusas(chamada.id);
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque do responsável na chamada ${chamada.id} não saiu em nenhum aparelho.`);
     });
-    return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c) };
+    return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c), ids: acumulados };
   }
 
   /**

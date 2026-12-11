@@ -464,7 +464,7 @@ test('morador só entra na ia depois de chamado', () => {
     { acao: 'atender_canal', canal: 'app1' },
     { acao: 'ponte_adicionar', canais: ['app1'] },
     { acao: 'cancelar_toques' },
-    { acao: 'ia_morador_atendeu' },
+    { acao: 'ia_morador_atendeu', uid: 42 },
     { acao: 'evento', evento: 'atendida', papel: 'morador', uid: 42 },
     { acao: 'iniciar_escuta' },
     { acao: 'agendar', nome: 'aviso', s: 150 },

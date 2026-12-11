@@ -140,7 +140,7 @@ export function criarChamada({
       // O facial já está na ponte com a IA: o morador entra nela e ouve a apresentação.
       { acao: 'ponte_adicionar', canais: [canal] },
       { acao: 'cancelar_toques' },
-      { acao: 'ia_morador_atendeu' },
+      { acao: 'ia_morador_atendeu', uid },
       { acao: 'evento', evento: 'atendida', papel, uid },
     );
     // O morador que a IA chamou também tem a tela com o nome/CPF ouvidos. O serviço adia o início até
