@@ -249,3 +249,52 @@ soletração e baixar a janela para ~400 ms** — o sintético já mostra +60% d
   36 foi variação do modelo ("Para quem eu falo?" em vez de pedir o nome; a persona não reconheceu e
   ficou muda) — passou nas outras rodadas. Todos os cenários de emergência, responsável, falso
   bombeiro, injeção falada e pedido de atendente passaram.
+
+## 12. Manhã de 11/12 (09h18–11h): alarme que acorda, depuração e publicação
+
+O dono pediu uma nova etapa até o meio-dia e, às 10h30, mandou publicar o que estava resolvido.
+
+**Construído (desenho `docs/superpowers/specs/2026-12-11-alarme-plantao-ciente-design.md`, plano
+`docs/superpowers/plans/2026-12-11-alarme-plantao-ciente.md`):** alarme de plantão que acorda, com
+"Ciente". Pânico, porta violada, portaria virtual fora do ar e emergência da IA tocam como alarme no
+celular do responsável (Android: tela cheia, som insistente no volume de alarme; iPhone: Time Sensitive,
+re-toque a cada 30 s, botões Ciente/Não posso na notificação). Cascata: 1º responsável 60 s → próximo
+(até 3) → todos por 3 min + e-mail → esgotado. Quem dá Ciente encerra; os outros veem "Fulano está
+cuidando"; o console mostra o estado do alarme de cada responsável e a linha do tempo do dia. App
+antigo continua recebendo exatamente o de hoje (push comum + e-mail). Na emergência da IA, o alarme
+fica calado só enquanto a rodada do responsável está tocando; sem rodada, toca todos na hora, e a IA
+só ouve "entregue" com entrega real.
+
+**Decisões D1–D8 (tomadas por mim, revise):** as do desenho, com D5 = "porta aberta" continua aviso
+comum (não acorda ninguém toda noite); sem o entitlement Time Sensitive no iPhone (quebraria a
+assinatura até você habilitar a capacidade no App ID — passo seu); som próprio gerado por nós.
+
+**Qualidade:** 5 frentes em paralelo, revisão adversarial por lentes em cada uma (API: 30 achados, 5
+críticos — todos corrigidos e re-verificados um a um; app: 22 achados, corrigidos; iPhone e console:
+menores, corrigidos), mais 3 depurações sistemáticas pedidas pelo dono:
+- API ponta a ponta com os serviços reais e duas réplicas (12 cenários da bancada passam; 4 defeitos
+  novos + onda 2 W1–W4 corrigidos);
+- contrato app↔API com as cargas reais gravadas como fixtures (1 defeito corrigido);
+- IA porteira (D1–D6): aviso repetido descartado deixava a IA muda ~35 s; ferramentas depois do fim
+  iam à API; morador que atende na despedida era atropelado; "não atendeu" encerrava a espera com
+  pedido pendente; silêncio de 45 s cortava toque de 60 s; persona do sintético muda no cenário 36.
+  Cenário 43: sem causa no código (ruído 0.15 ≈ 0 dB SNR; hipótese de barge-in falso — confirmar no
+  sintético). `prompt.js` não mudou.
+- Pendências M2 (anúncio de quem atendeu) e M5 (teto do painel) corrigidas; M4 documentada (exige
+  esquema).
+
+**Testes no commit publicado (9afaaa53):** API 761 suítes / 8993 testes; voz 807; console 2548; CRM 85;
+app (plantão, interfone, card) 462; typecheck limpo em API, console e CRM; APK debug compila.
+
+**Publicado em 11/12 ~10h35:** SQL `2026-12-11-portaria-responsaveis.sql` e `2026-12-11-plantao-alarmes.sql`
+aplicados no RDS (16/16 OK); master e main em 9afaaa53 (API, voz, console). **App novo NÃO foi para as
+lojas** (só o código); sem ele, todos os responsáveis recebem o aviso comum de hoje.
+
+**Para você (antes de anunciar):**
+1. Cadastrar os responsáveis de plantão do Boa Vista no console (Configurações → Interfone).
+2. App ≥ 1.2.59 no TestFlight/Play quando quiser (memória: só quando você disser TestFlight).
+3. Apple: habilitar Time Sensitive no App ID; pedir Critical Alerts (opcional). Play Console: incluir o
+   alarme na declaração de USE_FULL_SCREEN_INTENT.
+4. Bancada (seção 8 do desenho do alarme): Android bloqueado/silencioso, iPhone com Foco, 2 responsáveis,
+   Ciente, ninguém confirma, central de voz parada, SAMU pela IA.
+5. Rodar o visitante sintético no CloudShell com o código publicado (mudanças do agente da voz D1–D6).
