@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, ParseIntPipe, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, ParseIntPipe, Post, Put } from '@nestjs/common';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { assertSindicoEstrito, requireTenant } from '../auth/tenant.util';
@@ -7,6 +7,8 @@ import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { InterfoneConfigService } from './interfone-config.service';
 import type { AtorConfig } from './interfone-config.service';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
+import { ALARMES_DO_PLANTAO } from '../plantao/alarme-plantao.tipos';
+import type { AlarmesDoPlantao } from '../plantao/alarme-plantao.tipos';
 
 /**
  * Configuração do interfone pelo síndico no console. `assertSindicoEstrito`
@@ -20,6 +22,8 @@ export class InterfoneSindicoController {
   constructor(
     private readonly svc: InterfoneConfigService,
     private readonly responsaveis: ResponsaveisService,
+    // Opcional só no tipo (specs antigos montam o controller com 2 argumentos); o PlantaoModule sempre fornece.
+    @Inject(ALARMES_DO_PLANTAO) private readonly alarmes?: AlarmesDoPlantao,
   ) {}
 
   private condominio(user: JwtPayload | undefined): number {
@@ -45,6 +49,13 @@ export class InterfoneSindicoController {
   @Get('config/responsaveis/candidatos')
   responsaveisCandidatos(@ReqUser() user: JwtPayload) {
     return this.responsaveis.candidatos(this.condominio(user));
+  }
+
+  /** "Alarmes de hoje": alarmes de plantão das últimas 24 h com a linha do tempo (quem tocou, quem deu Ciente). */
+  @Get('plantao/alarmes-do-dia')
+  alarmesDoDia(@ReqUser() user: JwtPayload) {
+    const id = this.condominio(user);
+    return this.alarmes!.doDia(id);
   }
 
   @SkipAudit()

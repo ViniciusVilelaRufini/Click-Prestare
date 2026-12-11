@@ -368,7 +368,11 @@
           <div class="px-5 py-3 border-b border-[var(--line-100)]" data-responsaveis-padrao>
             <p class="ps-cap mb-2">Padrão, até você configurar alguém:</p>
             @for (p of padraoResponsaveis(); track p.idUser) {
-              <p class="text-sm"><span class="font-medium">{{ p.nome }}</span> <span class="ps-tag">padrão</span></p>
+              <p class="text-sm flex flex-wrap items-center gap-2"><span class="font-medium">{{ p.nome }}</span> <span class="ps-tag">padrão</span>
+                @if (p.alarme_estado; as est) {
+                  <span class="ps-tag" [attr.data-alarme-estado]="est"><span [class]="'ps-dot ' + estadoAlarme[est].dot"></span>{{ estadoAlarme[est].rotulo }}</span>
+                }
+              </p>
             } @empty {
               <p class="text-sm text-[var(--ink-muted)]">Nenhum síndico cadastrado.</p>
             }
@@ -383,6 +387,10 @@
                 <span class="ps-tag max-w-full" data-sem-vinculo><span class="ps-dot ps-dot-warn"></span><span class="truncate min-w-0">sem vínculo com o condomínio</span></span>
               } @else {
                 <p class="ps-cap truncate">{{ unidadeDoCandidato(r.id_user) }}</p>
+              }
+              @if (r.alarmeEstado; as est) {
+                <!-- Alarme de plantão no celular: quem não está "pronto" não vai acordar com o alarme. -->
+                <span class="ps-tag max-w-full mt-1" [attr.data-alarme-estado]="est"><span [class]="'ps-dot ' + estadoAlarme[est].dot"></span><span class="truncate min-w-0">{{ estadoAlarme[est].rotulo }}</span></span>
               }
             </div>
             <span class="ps-field w-40">
@@ -439,6 +447,52 @@
         @if (erroSalvarResponsaveis(); as msg) {
           <p class="px-5 pb-4 text-sm text-[var(--danger,#f87171)]" role="alert" data-erro-salvar-responsaveis>{{ msg }}</p>
         }
+        <!-- ===== Alarmes de hoje: quem o alarme tocou, quando, e quem deu Ciente ===== -->
+        <div class="px-5 py-4 border-t border-[var(--line-100)]" data-alarmes-hoje>
+          <h3 class="ps-label mb-1">Alarmes de hoje</h3>
+          <p class="ps-cap mb-3">Últimas 24 horas: quem o alarme tocou, quando e quem confirmou.</p>
+          @if (erroAlarmes()) {
+            <p class="text-sm text-[var(--ink-muted)]" data-erro-alarmes>Não foi possível carregar os alarmes de hoje. Recarregue a página.</p>
+          } @else if (alarmesHoje() === null) {
+            <p class="text-sm text-[var(--ink-muted)]">Carregando…</p>
+          } @else {
+            @for (a of alarmesHoje()!; track a.id) {
+              <div class="py-3 border-b border-[var(--line-100)] last:border-b-0" [attr.data-alarme]="a.id">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="ps-cap tabular-nums">{{ horaDe(a.criado_em) }}</span>
+                  <span class="text-sm font-medium">{{ a.titulo }}</span>
+                  @if (situacaoDoAlarme(a); as sit) {
+                    <span class="ps-tag" data-alarme-situacao><span [class]="'ps-dot ' + sit.dot"></span>{{ sit.texto }}</span>
+                  }
+                  @if (a.repeticoes > 0) {
+                    <span class="ps-cap">repetiu {{ a.repeticoes }} {{ a.repeticoes === 1 ? 'vez' : 'vezes' }}</span>
+                  }
+                </div>
+                @if (a.corpo) {
+                  <p class="ps-cap mt-1">{{ a.corpo }}</p>
+                }
+                <ol class="mt-2 ml-1 border-l border-[var(--line-100)] pl-3 space-y-1" [attr.aria-label]="'Linha do tempo: ' + a.titulo">
+                  @for (t of toquesNaTela(a); track $index) {
+                    <li class="text-sm" data-toque>
+                      <span class="ps-cap tabular-nums">{{ t.hora }}</span>
+                      @if (t.evento) {
+                        <span class="font-medium">{{ t.evento }}</span>
+                      } @else {
+                        <span class="font-medium">{{ t.nome }}</span>
+                        <span class="text-[var(--ink-muted)]">· {{ t.canal }}</span>
+                        @if (t.resultado) {
+                          <span class="text-[var(--ink-muted)]">· {{ t.resultado }}</span>
+                        }
+                      }
+                    </li>
+                  }
+                </ol>
+              </div>
+            } @empty {
+              <p class="text-sm text-[var(--ink-muted)]" data-alarmes-vazio>Nenhum alarme nas últimas 24 horas.</p>
+            }
+          }
+        </div>
       }
     </section>
   }

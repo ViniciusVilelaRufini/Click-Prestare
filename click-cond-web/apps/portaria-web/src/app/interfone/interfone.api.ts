@@ -173,11 +173,30 @@ export interface ResponsavelConfig extends ResponsavelEntrada {
   nome: string;
   /** Perdeu o vínculo com o condomínio depois de salvo (a API não o chama e recusa salvar com ele). Opcional: API antiga não manda. */
   sem_vinculo?: boolean;
+  /** Alarme de plantão no celular da pessoa. Opcional: API antiga não manda. */
+  alarme_estado?: EstadoAlarmeResponsavel;
 }
 export interface ConfigResponsaveis {
   usando_padrao: boolean;
   itens: ResponsavelConfig[];
-  padrao: { idUser: number; nome: string; papel: string }[];
+  padrao: { idUser: number; nome: string; papel: string; alarme_estado?: EstadoAlarmeResponsavel }[];
+}
+/** De `Users_Devices`: alarme pronto, falta permissão no celular, só app antigo (aviso comum) ou sem app. */
+export type EstadoAlarmeResponsavel = 'pronto' | 'falta_permissao' | 'app_antigo' | 'sem_app';
+
+/** Alarme de plantão das últimas 24 h (`GET /interfone/plantao/alarmes-do-dia`), com quem foi tocado. */
+export interface AlarmeDoDia {
+  id: number;
+  motivo: 'alarme' | 'voz_fora' | 'emergencia' | 'teste';
+  titulo: string;
+  corpo: string;
+  condominio: string;
+  criado_em: string;
+  estado: 'tocando' | 'ciente' | 'encerrado';
+  ciente_nome: string | null;
+  encerrado_motivo: string | null;
+  repeticoes: number;
+  toques: { id_user: number; nome: string | null; passo: number; canal: string; resultado: string; criado_em: string }[];
 }
 export interface CandidatoResponsavel {
   id_user: number;
@@ -446,6 +465,11 @@ export class InterfoneApi {
 
   responsaveis(): Observable<ConfigResponsaveis> {
     return this.http.get<ConfigResponsaveis>(`${this.base}/config/responsaveis`);
+  }
+
+  /** Alarmes de plantão das últimas 24 h do condomínio (só síndico). */
+  alarmesDoDia(): Observable<AlarmeDoDia[]> {
+    return this.http.get<AlarmeDoDia[]>(`${this.base}/plantao/alarmes-do-dia`);
   }
 
   candidatosResponsaveis(): Observable<CandidatoResponsavel[]> {

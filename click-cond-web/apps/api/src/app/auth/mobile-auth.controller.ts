@@ -930,6 +930,10 @@ export class UsersMobileController {
       // Interfone: token PushKit do iPhone (hex 16–200) e versão do interfone no app (0–99).
       voip_token?: string;
       interfone_versao?: number;
+      // Alarme de plantão: versão do alarme no app (0 = sem), permissões prontas e alerta crítico (0/1).
+      alarme_versao?: number;
+      alarme_pronto?: number | boolean;
+      alarme_critico?: number | boolean;
     },
   ) {
     const idUser = payload.user?.id ?? payload.sub;
@@ -943,6 +947,7 @@ export class UsersMobileController {
       body?.card_versao,
       body?.voip_token,
       body?.interfone_versao,
+      { versao: body?.alarme_versao, pronto: body?.alarme_pronto, critico: body?.alarme_critico },
     );
   }
 
