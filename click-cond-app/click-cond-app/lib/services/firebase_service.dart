@@ -72,6 +72,23 @@ class FirebaseService {
   @visibleForTesting
   Future<bool> Function() alarmePronto = alarmeProntoNoAparelho;
 
+  /// `alarme_pronto` que o servidor conhece (null = ainda não registrou).
+  bool? _prontoEnviado;
+
+  /// Volta ao app: se a prontidão do alarme mudou (a pessoa liberou a tela
+  /// cheia nos Ajustes), refaz o registro. Nunca lança.
+  Future<void> conferirProntidaoDoAlarme() async {
+    final enviado = _prontoEnviado;
+    if (enviado == null || getToken().isEmpty) return;
+    bool agora;
+    try {
+      agora = await alarmePronto().timeout(limiteFcm);
+    } catch (_) {
+      return;
+    }
+    if (agora != enviado) await registrarNoServidor();
+  }
+
   /// Remoção de push mais recente: o login seguinte espera por ela. Nunca lança.
   Future<void> _desregistro = Future.value();
 
@@ -468,6 +485,7 @@ class FirebaseService {
         }),
       );
       _temaEnviado = tema;
+      _prontoEnviado = alarmeOk;
     } catch (e) {
       logDebug('Falha ao registrar token de push: $e');
     }

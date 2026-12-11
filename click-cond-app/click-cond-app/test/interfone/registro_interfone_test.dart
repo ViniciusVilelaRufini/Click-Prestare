@@ -39,6 +39,7 @@ void main() {
   final voipOriginal = FirebaseService.instance.obterTokenVoip;
   final sessaoCardOriginal = FirebaseService.instance.definirSessaoCard;
   final alarmeProntoOriginal = FirebaseService.instance.alarmePronto;
+  final tokenFcmOriginal = FirebaseService.instance.obterTokenFcm;
   late List<Map<String, dynamic>> corpos;
 
   setUp(() async {
@@ -64,7 +65,8 @@ void main() {
     FirebaseService.instance
       ..obterTokenVoip = voipOriginal
       ..definirSessaoCard = sessaoCardOriginal
-      ..alarmePronto = alarmeProntoOriginal;
+      ..alarmePronto = alarmeProntoOriginal
+      ..obterTokenFcm = tokenFcmOriginal;
     await storageLogout();
   });
 
@@ -127,5 +129,19 @@ void main() {
     await FirebaseService.instance.registrarNoServidor('fcm-1');
     expect(corpos.single['alarme_pronto'], 0);
     expect(corpos.single['interfone_versao'], 4);
+  });
+
+  test('volta ao app: prontidão mudou (tela cheia liberada) → registra de novo; igual → nada', () async {
+    var pronto = false;
+    FirebaseService.instance.alarmePronto = () async => pronto;
+    FirebaseService.instance.obterTokenFcm = () async => 'fcm-1';
+    await FirebaseService.instance.registrarNoServidor('fcm-1');
+    expect(corpos.single['alarme_pronto'], 0);
+    await FirebaseService.instance.conferirProntidaoDoAlarme();
+    expect(corpos, hasLength(1));
+    pronto = true;
+    await FirebaseService.instance.conferirProntidaoDoAlarme();
+    expect(corpos, hasLength(2));
+    expect(corpos.last['alarme_pronto'], 1);
   });
 }
