@@ -1,5 +1,7 @@
 import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/permissoes_interfone.dart';
+import 'package:click/services/plantao/alarme_plantao_api.dart';
+import 'package:click/services/plantao/prontidao_alarme.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
@@ -12,6 +14,10 @@ import 'dart:convert';
 
 class NotificationSettingsPage extends StatefulWidget {
   const NotificationSettingsPage({super.key});
+
+  /// Estado do alarme neste aparelho (trocado no teste).
+  @visibleForTesting
+  static Future<ProntidaoAlarme> Function() prontidao = prontidaoDoAlarme;
 
   @override
   _NotificationSettingsPageState createState() => _NotificationSettingsPageState();
@@ -36,11 +42,56 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
   /// condomínio e a preferência lida (GET /interfone/preferencia).
   bool? _receberPortao;
 
+  /// Responsável de plantão (GET /plantao/meu-plantao): mostra "Testar alarme".
+  bool _responsavelPlantao = false;
+  bool _testandoAlarme = false;
+
   @override
   void initState() {
     super.initState();
     _loadSettings();
     _carregarInterfone();
+    _carregarPlantao();
+  }
+
+  Future<void> _carregarPlantao() async {
+    final p = await AlarmePlantaoApi.meuPlantao();
+    if (!mounted || p == null || !p.responsavel) return;
+    setState(() => _responsavelPlantao = true);
+  }
+
+  /// "Testar alarme": a API toca um alarme de teste só neste usuário, e a
+  /// tela diz o que falta no aparelho para ele acordar de verdade.
+  Future<void> _testarAlarme() async {
+    if (_testandoAlarme) return;
+    setState(() => _testandoAlarme = true);
+    final r = await AlarmePlantaoApi.teste();
+    ProntidaoAlarme estado;
+    try {
+      estado = await NotificationSettingsPage.prontidao();
+    } catch (_) {
+      estado = const ProntidaoAlarme(pronto: false);
+    }
+    if (!mounted) return;
+    setState(() => _testandoAlarme = false);
+    final linhas = <String>[
+      r.tipo == TipoResultadoAlarme.ok
+          ? 'Alarme de teste enviado: ele deve tocar neste celular em instantes.'
+          : r.tipo == TipoResultadoAlarme.proibido
+              ? 'Você não está na lista de responsáveis de plantão.'
+              : textoDoResultado(r),
+      if (estado.faltas.isNotEmpty) ...['', 'O que falta neste celular:', ...estado.faltas.map((f) => '• $f')],
+      if (estado.faltas.isEmpty && estado.pronto) ...['', 'Este celular está pronto para o alarme.'],
+      if (estado.observacoes.isNotEmpty) ...['', ...estado.observacoes],
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Testar alarme'),
+        content: SingleChildScrollView(child: Text(linhas.join('\n'))),
+        actions: [TextButton(onPressed: () => Navigator.of(c).pop(), child: const Text('OK'))],
+      ),
+    );
   }
 
   Future<void> _carregarInterfone() async {
@@ -173,7 +224,7 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                     ),
                   ),
                 )
-              : Padding(
+              : SingleChildScrollView(
               padding: const EdgeInsets.all(AppSpacing.xl),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -222,6 +273,42 @@ class _NotificationSettingsPageState extends State<NotificationSettingsPage> {
                       value: _receberPortao!,
                       icon: PhosphorIcons.phoneCall,
                       onChanged: _alterarPortao,
+                    ),
+                  ],
+                  if (_responsavelPlantao) ...[
+                    const Divider(height: AppSpacing.xxl),
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          decoration: BoxDecoration(
+                            color: AppColors.primaryLight.withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                          child: Icon(PhosphorIcons.bellRinging, color: AppColors.primary, size: 24),
+                        ),
+                        AppSpacing.gapLg,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Alarme de plantão', style: AppTypography.bodyMedium(context)),
+                              Text(
+                                'Você está no plantão: pânico, porta violada e emergência tocam como alarme neste celular.',
+                                style: AppTypography.caption(context),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: _testandoAlarme ? null : _testarAlarme,
+                        child: Text('Testar alarme'.toUpperCase()),
+                      ),
                     ),
                   ],
                 ],

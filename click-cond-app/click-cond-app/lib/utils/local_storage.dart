@@ -335,3 +335,25 @@ DateTime? interfonePermissoesAdiadasAte() =>
 
 void adiarInterfonePermissoes(DateTime ate) =>
     _guardar('interfone_permissoes_adiadas_ate', ate.toUtc().toIso8601String());
+
+/// Alarme de plantão: o responsável respondeu "Agora não" ao pedido de
+/// permissões; a home só pergunta de novo depois desta data.
+DateTime? plantaoPermissoesAdiadasAte() =>
+    DateTime.tryParse('${_storage.getItem('plantao_permissoes_adiadas_ate') ?? ''}');
+
+void adiarPlantaoPermissoes(DateTime ate) =>
+    _guardar('plantao_permissoes_adiadas_ate', ate.toUtc().toIso8601String());
+
+/// Alarme de plantão: por id, o último passo recebido e quando chegou um fim
+/// definitivo (ciente/esgotado/resolvido/cancelado). Lido também no isolate
+/// de segundo plano do FCM: um `plantao_alarme` atrasado depois do fim não
+/// volta a tocar.
+Map<String, dynamic> plantaoAlarmesVistos() {
+  try {
+    final v = _storage.getItem('plantao_alarmes_vistos');
+    if (v is Map) return Map<String, dynamic>.from(v);
+  } catch (_) {}
+  return {};
+}
+
+void gravarPlantaoAlarmesVistos(Map<String, dynamic> vistos) => _guardar('plantao_alarmes_vistos', vistos);

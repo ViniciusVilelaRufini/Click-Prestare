@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:click/controllers/controller_delivery.dart';
 import 'package:click/controllers/controller_visitantes.dart';
 import 'package:click/services/card_ao_vivo/textos_card.dart';
+import 'package:click/services/plantao/alarme_android.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:click/utils/api_config.dart';
 import 'package:click/utils/autorizacoes_controle.dart';
@@ -65,14 +66,15 @@ class CardAndroid {
       onDidReceiveNotificationResponse: _respostaEmPrimeiroPlano,
       onDidReceiveBackgroundNotificationResponse: respostaCardSegundoPlano,
     );
-    await _plugin
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.createNotificationChannel(const AndroidNotificationChannel(
-          canalId,
-          'Portaria remota',
-          description: 'Pedidos de autorização de visitante, com resposta na própria notificação',
-          importance: Importance.max,
-        ));
+    final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    await android?.createNotificationChannel(const AndroidNotificationChannel(
+      canalId,
+      'Portaria remota',
+      description: 'Pedidos de autorização de visitante, com resposta na própria notificação',
+      importance: Importance.max,
+    ));
+    // Alarme de plantão: mesmo plugin, canais próprios.
+    await AlarmeAndroid.criarCanais(android);
   }
 
   /// Logout: nenhum card fica na tela de quem saiu.
@@ -98,10 +100,18 @@ class CardAndroid {
       return;
     }
     final r = detalhes?.notificationResponse;
+    // A abertura pelo alarme de plantão já foi tratada no main
+    // (AlarmePlantao.tratarAberturaAFrio): sem isto o Ciente sairia duas vezes.
+    if (AlarmeAndroid.idDoPayload(r?.payload) != null) return;
     if (detalhes?.didNotificationLaunchApp == true && r != null) _respostaEmPrimeiroPlano(r);
   }
 
   static void _respostaEmPrimeiroPlano(NotificationResponse r) {
+    // Alarme de plantão: o plugin tem um só callback, repassado daqui.
+    if (AlarmeAndroid.idDoPayload(r.payload) != null) {
+      AlarmeAndroid.respostaEmPrimeiroPlano(r);
+      return;
+    }
     final dados = _lerPayload(r.payload);
     if (dados == null) return;
     if (acaoDeSegundoPlano(r.actionId)) {
@@ -448,6 +458,8 @@ String faseDepoisDoBotao(String acao) => acao == CardAndroid.acaoVouBuscar ? 're
 /// nada.
 @pragma('vm:entry-point')
 Future<void> respostaCardSegundoPlano(NotificationResponse r) async {
+  // "Não posso" do alarme de plantão (mesmo plugin, mesmo callback).
+  if (AlarmeAndroid.idDoPayload(r.payload) != null) return respostaAlarmeSegundoPlano(r);
   final acao = r.actionId;
   if (acao == null || !acaoDeSegundoPlano(acao)) return;
   DartPluginRegistrant.ensureInitialized();

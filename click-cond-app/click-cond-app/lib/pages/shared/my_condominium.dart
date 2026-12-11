@@ -47,6 +47,8 @@ import 'package:click/pages/shared/interfone/historico_interfone.dart';
 import 'package:click/pages/shared/interfone/tela_chamada.dart';
 import 'package:click/services/interfone/interfone_api.dart';
 import 'package:click/services/interfone/permissoes_interfone.dart';
+import 'package:click/services/firebase_service.dart';
+import 'package:click/services/plantao/alarme_plantao.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
@@ -199,7 +201,24 @@ class _MyCondominiumState extends State<MyCondominium> {
       },
     );
     _loadCond();
-    _verificarInterfone();
+    // O pedido do plantão espera o do interfone ser agendado (os dois
+    // diálogos não abrem juntos; o postFrame do interfone vem antes).
+    _verificarInterfone().whenComplete(_verificarPlantao);
+  }
+
+  /// Responsável de plantão (GET /plantao/meu-plantao): notificações e tela
+  /// cheia antes do primeiro alarme; depois, refaz o registro do aparelho
+  /// (`alarme_pronto` pode ter mudado). Também abre o alarme que o iPhone
+  /// deixou pendente (toque num aviso com o app fechado).
+  void _verificarPlantao() {
+    if (!temSessao()) return;
+    unawaited(AlarmePlantao.abrirPendenteIos());
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      if (await PermissoesInterfone.prepararAlarme(context)) {
+        unawaited(FirebaseService.instance.registrarNoServidor());
+      }
+    });
   }
 
   /// Contadores do painel (visitas no local, encomendas, pendentes,

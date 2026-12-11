@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:click/pages/settings/notification_settings.dart';
+import 'package:click/services/plantao/prontidao_alarme.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,5 +80,44 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
     expect(find.text('Não foi possível salvar a preferência. Tente novamente.'), findsNothing);
+  });
+
+  group('Testar alarme (responsável de plantão)', () {
+    tearDown(() => NotificationSettingsPage.prontidao = prontidaoDoAlarme);
+
+    Future<List<String>> abrirCom(WidgetTester tester, {required bool responsavel}) async {
+      final caminhos = <String>[];
+      ApiClient.client = MockClient((req) async {
+        caminhos.add('${req.method} ${req.url.path}');
+        if (req.url.path.endsWith('/plantao/meu-plantao')) {
+          return http.Response(jsonEncode({'responsavel': responsavel, 'alarmes': responsavel}), 200, headers: json);
+        }
+        if (req.url.path.endsWith('/plantao/alarmes/teste')) {
+          return http.Response(jsonEncode({'ok': true, 'id': 3}), 201, headers: json);
+        }
+        return http.Response(jsonEncode(tudoLigado), 200, headers: json);
+      });
+      await abrir(tester);
+      return caminhos;
+    }
+
+    testWidgets('quem não é responsável não vê', (tester) async {
+      await abrirCom(tester, responsavel: false);
+      expect(find.text('TESTAR ALARME'), findsNothing);
+    });
+
+    testWidgets('responsável: testa e vê o que falta no celular', (tester) async {
+      NotificationSettingsPage.prontidao = () async =>
+          const ProntidaoAlarme(pronto: false, faltas: [textoFaltaTelaCheia], observacoes: [textoSilencioTotalAndroid]);
+      final caminhos = await abrirCom(tester, responsavel: true);
+      expect(find.text('Alarme de plantão'), findsOneWidget);
+      await tester.ensureVisible(find.text('TESTAR ALARME'));
+      await tester.tap(find.text('TESTAR ALARME'));
+      await tester.pumpAndSettle();
+      expect(caminhos, contains('POST /api/plantao/alarmes/teste'));
+      expect(find.textContaining('Alarme de teste enviado'), findsOneWidget);
+      expect(find.textContaining(textoFaltaTelaCheia), findsOneWidget);
+      expect(find.textContaining('silêncio total'), findsOneWidget);
+    });
   });
 }

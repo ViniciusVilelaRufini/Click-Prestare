@@ -28,6 +28,9 @@ import 'package:click/services/destino_push.dart';
 import 'package:click/services/interfone/interfone_api.dart' show kInterfoneVersaoApp;
 import 'package:click/services/interfone/interfone_chamadas.dart';
 import 'package:click/services/interfone/token_voip.dart';
+import 'package:click/services/plantao/alarme_plantao.dart';
+import 'package:click/services/plantao/alarme_plantao_api.dart' show kAlarmeVersaoApp;
+import 'package:click/services/plantao/prontidao_alarme.dart';
 import 'package:click/theme/theme_controller.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:click/utils/api_config.dart';
@@ -63,6 +66,28 @@ class FirebaseService {
   /// Entrega a sessão ao Swift do card do iPhone (trocado no teste).
   @visibleForTesting
   Future<void> Function(String jwt, String baseUrl) definirSessaoCard = CardAoVivoIos.definirSessao;
+
+  /// Alarme de plantão liberado no aparelho (tela cheia, canal, Time
+  /// Sensitive); trocado no teste.
+  @visibleForTesting
+  Future<bool> Function() alarmePronto = alarmeProntoNoAparelho;
+
+  /// `alarme_pronto` que o servidor conhece (null = ainda não registrou).
+  bool? _prontoEnviado;
+
+  /// Volta ao app: se a prontidão do alarme mudou (a pessoa liberou a tela
+  /// cheia nos Ajustes), refaz o registro. Nunca lança.
+  Future<void> conferirProntidaoDoAlarme() async {
+    final enviado = _prontoEnviado;
+    if (enviado == null || getToken().isEmpty) return;
+    bool agora;
+    try {
+      agora = await alarmePronto().timeout(limiteFcm);
+    } catch (_) {
+      return;
+    }
+    if (agora != enviado) await registrarNoServidor();
+  }
 
   /// Remoção de push mais recente: o login seguinte espera por ela. Nunca lança.
   Future<void> _desregistro = Future.value();
@@ -213,6 +238,10 @@ class FirebaseService {
 
     // App aberto pela notificação do card (AUTORIZAR ou toque) estando fechado.
     CardAndroid.tratarAbertura();
+
+    // iPhone: alarme de plantão tocado com o app fechado (o AppDelegate
+    // guarda o id); só com sessão, a tela precisa da API.
+    if (getToken().isNotEmpty) unawaited(AlarmePlantao.abrirPendenteIos());
   }
 
   /// Push do card da portaria com o app aberto: `aguardando` abre o diálogo;
@@ -292,6 +321,11 @@ class FirebaseService {
     // Pedido de abertura do portão (portaria autônoma): o toque abre a tela.
     if (message.data['type'] == 'interfone_pedido') {
       unawaited(PedidoPortaoPage.abrirPeloAviso(message.data));
+      return;
+    }
+    // Alarme de plantão (iPhone: alerta; o toque abre a tela do alarme).
+    if (message.data['type'] == 'plantao_alarme') {
+      AlarmePlantao.abrirPeloAviso(message.data);
       return;
     }
     // Push comum do delivery vem sem `type` (só id_delivery/status): F9.
@@ -411,6 +445,13 @@ class FirebaseService {
       logDebug('Interfone: sem token VoIP: ${e.runtimeType}');
     }
 
+    var alarmeOk = false;
+    try {
+      alarmeOk = await alarmePronto().timeout(limiteFcm);
+    } catch (e) {
+      logDebug('Alarme de plantão: prontidão não lida: ${e.runtimeType}');
+    }
+
     try {
       await ApiClient.post(
         ApiConfig.buildUri('/users/update-fcm-token'),
@@ -436,9 +477,15 @@ class FirebaseService {
           // Também no iPhone sem token VoIP: aí o servidor manda um push de
           // alerta com type interfone_chamada, e o toque nele abre a chamada.
           'interfone_versao': kInterfoneVersaoApp,
+          // Alarme de plantão: 1 = este app toca o alarme insistente com
+          // Ciente; `alarme_pronto` diz se o aparelho deixa ele acordar
+          // (o console mostra ao síndico).
+          'alarme_versao': kAlarmeVersaoApp,
+          'alarme_pronto': alarmeOk ? 1 : 0,
         }),
       );
       _temaEnviado = tema;
+      _prontoEnviado = alarmeOk;
     } catch (e) {
       logDebug('Falha ao registrar token de push: $e');
     }
@@ -528,8 +575,8 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await tratarPushDoInterfone(message.data);
 }
 
-/// Pushes de dados do interfone pelo app (Android; o iPhone toca pelo VoIP).
-/// Null quando o push não é do interfone. O Future termina quando a tela de
+/// Pushes de dados do interfone pelo app (Android; o iPhone toca pelo VoIP)
+/// e do alarme de plantão. Null quando o push não é de nenhum dos dois. O Future termina quando a tela de
 /// ligação já foi mostrada ou fechada; a vigia do estado segue sozinha, sem
 /// segurar o handler de segundo plano do FCM (ele atende um push por vez, e o
 /// `interfone_fim` não pode ficar na fila atrás dela).
@@ -546,6 +593,11 @@ Future<void>? tratarPushDoInterfone(Map<String, dynamic> data) {
       final idPedido = int.tryParse('${data['id'] ?? ''}');
       if (idPedido != null) PedidoPortaoPage.aoFim(idPedido);
       return Future.value();
+    // Alarme de plantão: notificação insistente (Android) e a tela com Ciente.
+    case 'plantao_alarme':
+      return AlarmePlantao.mostrar(data);
+    case 'plantao_alarme_fim':
+      return AlarmePlantao.aoFim(data);
     default:
       // `interfone_perdida` é push comum: a notificação do sistema já aparece.
       return null;
