@@ -448,6 +448,28 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     });
   });
 
+  it('W3: falha passageira do banco na entrada do "todos" não deixa os Android mudos nem perde o e-mail', async () => {
+    const b = bancada({ sindicos: [50, 51, 52], devices: [ANDROID(50), IOS(51), ANDROID(52)] });
+    await b.r.alerta.avisar(panico);
+    await b.ate(175);
+    expect(b.linha().passo).toBe(2);
+    const original = b.prisma.users.findMany.getMockImplementation();
+    b.prisma.users.findMany.mockImplementationOnce(async () => {
+      throw Object.assign(new Error('Timed out fetching a new connection'), { code: 'P2024' });
+    });
+    await b.ate(180);
+    b.prisma.users.findMany.mockImplementation(original);
+    expect(b.linha().passo).toBe(PASSO_TODOS);
+    await b.ate(200);
+    const doTodos = (t: string) => b.para(t).filter((c: any[]) => c[2].passo === PASSO_TODOS);
+    expect(doTodos('tok-50')).toHaveLength(1);
+    expect(doTodos('tok-52')).toHaveLength(1);
+    expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(3);
+    await b.ate(400);
+    expect(doTodos('tok-50')).toHaveLength(1); // a entrada refeita é uma só
+    expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(3);
+  });
+
   it('duas réplicas: o mesmo pânico chegando nas duas ao mesmo tempo vira 1 alarme; os ticks das duas não duplicam toque nem e-mail', async () => {
     const b = bancada({ sindicos: [50, 51, 52], devices: [ANDROID(50), IOS(51), ANDROID(52)], replicas: 2 });
     const [x, y] = await Promise.all([b.replicas[0].alerta.avisar(panico), b.replicas[1].alerta.avisar(panico)]);

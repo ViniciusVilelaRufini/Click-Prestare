@@ -490,6 +490,9 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
       return;
     }
 
+    // W3: a entrada no passo falhou (ex.: banco passageiro) → refaz o toque de entrada (sem o e-mail).
+    if (await this.entradaPerdida(a, t)) await this.entrarNoPasso(a, a.passo, agora, undefined, undefined, { refazendo: true });
+
     if (ehPassoIndividual(a.passo)) {
       if (t >= ini + PASSO_INDIVIDUAL_MS) {
         if (a.motivo === 'teste') {
@@ -519,6 +522,20 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     }
   }
 
+  /**
+   * W3: passo individual ou "todos" iniciado há ~5 s ou mais sem nenhum Toque de entrada (canal 'alarme',
+   * qualquer resultado, inclusive 'teto'/'falha') neste passo. Teste e passo vencido não refazem.
+   */
+  private async entradaPerdida(a: LinhaAlarme, t: number): Promise<boolean> {
+    if (!(ehPassoIndividual(a.passo) || a.passo === PASSO_TODOS)) return false;
+    const ini = new Date(a.passo_iniciado_em).getTime();
+    if (t - ini < TICK_MS || t >= ini + duracaoDoPasso(a.passo, 0)) return false;
+    const n = await this.db.plantao_Alarmes_Toques.count({ where: { id_alarme: a.id, passo: a.passo, canal: 'alarme' } });
+    if (n > 0) return false;
+    // Ninguém para tocar (todos disseram "Não posso", sem aparelho com o alarme): nada a refazer.
+    return (await this.alvos(a, a.passo)).some((p) => p.aparelhos.length > 0);
+  }
+
   /** Re-agenda sem mudar o passo; só uma rodada consegue (escrita condicional). */
   private async adiar(a: LinhaAlarme, quando: Date): Promise<boolean> {
     const w = await this.db.plantao_Alarmes.updateMany({
@@ -543,13 +560,22 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   }
 
   /** Toque de entrada no passo (+ e-mail uma vez no "todos"). */
-  private async entrarNoPasso(a: LinhaAlarme, passo: number, agora: Date, pessoas?: Pessoa[], nomeCond?: string): Promise<void> {
-    const r = await this.tocar(a, passo, agora, { pessoas, nomeCond });
-    if (passo === PASSO_TODOS) {
-      // R6: o e-mail sai em segundo plano, fora do lock do laço (e do prazo da IA).
-      this.emSegundoPlano(`e-mail do alarme #${a.id}`, () => this.emailDoTodos(a, pessoas, nomeCond, agora));
-      return;
+  private async entrarNoPasso(a: LinhaAlarme, passo: number, agora: Date, pessoas?: Pessoa[], nomeCond?: string, o: { refazendo?: boolean } = {}): Promise<void> {
+    let r: { mortos: boolean };
+    try {
+      r = await this.tocar(a, passo, agora, { pessoas, nomeCond });
+    } catch (err) {
+      // W3: o laço refaz a entrada no próximo tick (processar → entradaPerdida), não no re-toque de 30 s.
+      await this.db.plantao_Alarmes
+        .updateMany({ where: { id: a.id, passo, ciente_em: null, encerrado_em: null }, data: { proximo_em: new Date(agora.getTime() + TICK_MS) } })
+        .catch(() => undefined);
+      throw err;
+    } finally {
+      // R6: o e-mail sai em segundo plano, fora do lock do laço (e do prazo da IA). W3: num finally, para
+      // uma falha no toque não perder o único e-mail do "todos" (a entrada refeita não reenvia).
+      if (passo === PASSO_TODOS && !o.refazendo) this.emSegundoPlano(`e-mail do alarme #${a.id}`, () => this.emailDoTodos(a, pessoas, nomeCond, agora));
     }
+    if (passo === PASSO_TODOS) return;
     // Token morto: a pessoa não foi alcançada e a cascata não espera por ela (passo encurtado para 0).
     if (ehPassoIndividual(passo) && r.mortos && a.motivo !== 'teste') {
       await this.db.plantao_Alarmes.updateMany({
