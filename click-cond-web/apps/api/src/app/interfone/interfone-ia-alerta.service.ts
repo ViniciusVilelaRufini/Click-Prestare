@@ -522,7 +522,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
 
   /**
    * E2 (11/12): enquanto corre o prazo da IA, confere se a cascata entregou de verdade — algum toque do
-   * alarme ou e-mail desta emergência com resultado 'ok' — ou se a rodada do responsável de emergência
+   * alarme, e-mail ou push comum (teto por pessoa) desta emergência com resultado 'ok' — ou se a rodada do responsável de emergência
    * desta chamada já tocou alguém (a espera do alarme). Para no primeiro sim, no fim do prazo, ou quando
    * o acionar terminou e a última conferência deu não. Falha de consulta conta "não".
    */
@@ -559,7 +559,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     try {
       const alarme = await this.prisma.plantao_Alarmes.findFirst({ where: { id_condominio: c.id_condominio, chave }, orderBy: { id: 'desc' }, select: { id: true } });
       if (!alarme) return false;
-      const ok = await this.prisma.plantao_Alarmes_Toques.count({ where: { id_alarme: alarme.id, resultado: 'ok', canal: { in: ['alarme', 'email'] } } });
+      const ok = await this.prisma.plantao_Alarmes_Toques.count({ where: { id_alarme: alarme.id, resultado: 'ok', canal: { in: ['alarme', 'email', 'push'] } } });
       return ok > 0;
     } catch (e) {
       this.logger.warn(`portaria virtual: toques do alarme da chamada ${c.id} não conferiram: ${(e as Error)?.message ?? e}`);

@@ -310,6 +310,9 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
       expect(r).toEqual({ entregue: true });
       expect(ms).toBeLessThan(1500);
       expect(u.logger.error).not.toHaveBeenCalled();
+      // Só conta resultado 'ok' do alarme desta chamada (toque, e-mail ou o push comum do teto por pessoa).
+      expect(u.prisma.plantao_Alarmes.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { id_condominio: 1, chave: 'emergencia:chamada:50' } }));
+      expect(u.prisma.plantao_Alarmes_Toques.count).toHaveBeenCalledWith({ where: { id_alarme: 77, resultado: 'ok', canal: { in: ['alarme', 'email', 'push'] } } });
       expect(u.notifications.sendPushNotification).not.toHaveBeenCalled();
       await jest.advanceTimersByTimeAsync(8_000);
       await u.svc.aguardarAvisos();
