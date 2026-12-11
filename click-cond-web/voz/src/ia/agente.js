@@ -705,9 +705,12 @@ export function criarAgente({
     const marco = relogio();
     (async () => {
       await esperarAte(
-        () => s.motivoFim || (filaMs() <= 0 && relogio() - Math.max(marco, s.audioAte) >= QUIETO_DESPEDIDA_MS),
+        () => s.motivoFim || s.entregandoAoMorador || (filaMs() <= 0 && relogio() - Math.max(marco, s.audioAte) >= QUIETO_DESPEDIDA_MS),
         TETO_FALA_MS,
       );
+      // dbg-ia D3 (11/12): o morador chamado atendeu no meio da despedida — o fim é do moradorAtendeu
+      // (apresentação e motivo morador; com motivo ia o serviço não move a ponte nem começa a escuta).
+      if (s.entregandoAoMorador) return;
       await encerrarInterno('ia');
     })();
   }
@@ -1189,6 +1192,7 @@ export function criarAgente({
   async function moradorAtendeu(uid = null) {
     if (!s.conversando || s.motivoFim) return;
     s.ponteIa.moradorNaPonte(); // o serviço só chama isto depois do ponte_adicionar
+    s.entregandoAoMorador = true; // D3: uma despedida em curso não encerra por cima
     s.aguardandoMorador = false;
     s.toqueAte = null;
     s.despedindo = true; // sem aviso de silêncio enquanto apresenta

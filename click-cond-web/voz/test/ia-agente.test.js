@@ -2447,3 +2447,25 @@ test('dbg-ia D2: depois do corte (tempo/silêncio), ferramenta que o modelo aind
   await t.tempo.avancar(6000);
   await fim;
 });
+
+test('dbg-ia D3: a IA já se despedia (encerrar) quando o morador chamado atende: quem vale é o morador (motivo morador, apresentação)', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.motor.falarUsuario('Deixa, não precisa mais.');
+  t.motor.falarIa('Tudo bem, até logo.', 1000);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Visitante desistiu.', classificacao: 'normal' }), { ok: true });
+  await t.tempo.avancar(1500); // a despedida terminou; o encerrar espera 2 s de quieto
+  // O morador toca em Atender agora: o serviço o aceita (ativo) e o junta à ponte.
+  assert.equal(t.agente.ativo(), true);
+  t.agente.moradorEntrando();
+  t.agente.moradorNaPonte();
+  const saindo = t.agente.moradorAtendeu();
+  await assentar();
+  assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
+  await t.tempo.avancar(1700); // o modelo leva ~1,5 s para começar a apresentação
+  t.motor.falarIa('O visitante está aqui no portão. Até logo!', 3000);
+  await t.tempo.avancar(5000);
+  await saindo;
+  assert.deepEqual(t.terminos, [{ motivo: 'morador', resultado: 'atendida_ia' }],
+    'com motivo ia o serviço não move facial e morador para a ponte de 2 nem começa a escuta');
+});
