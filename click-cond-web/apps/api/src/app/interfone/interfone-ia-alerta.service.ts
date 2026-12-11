@@ -438,7 +438,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     try {
       const chave = `emergencia:chamada:${c.id}`;
       const r = await this.alarmes.acionar(
-        { idCondominio: c.id_condominio, motivo: 'emergencia', chave, titulo: TITULO_PUSH.ia_urgente, corpo: descricao, origem: { tipo: 'chamada', id: c.id }, quando },
+        { idCondominio: c.id_condominio, motivo: 'emergencia', chave, titulo: TITULO_PUSH.ia_urgente ?? 'Emergência na portaria', corpo: descricao, origem: { tipo: 'chamada', id: c.id }, quando },
         quando,
       );
       if (r !== 'tocando' && r !== 'absorvido') return new Set();
