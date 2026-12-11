@@ -29,7 +29,7 @@ import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { isOperador } from '../auth/tenant.util';
 import { descricaoCriacaoVisita, tipoAvisoCriacaoVisita } from './aviso-criacao-visita.util';
 import { saudacao } from '../common/saudacao.util';
-import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, pinSobreviveASaida, visitaParaNovaPassagem } from '../common/visita-passagem.util';
+import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, pinSobreviveASaida, valeAlemDeHoje, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 // Vaga de visitante com `fim` no passado não vale: sem isso a lista mostrava "Liberado" + selo de vaga
 // para quem o terminal já tinha deixado de liberar.
 import { whereVagaVigente } from '../vagas/vaga-vigente.util';
@@ -147,7 +147,8 @@ export function mantemLiberadoNaSaida(
   if (ehAutorizacaoRemota(v)) return false;
   if (v.is_prestador === 1) return true;
   if (!String(v.dias_semana ?? '').trim() || !v.data_hora_termino) return false;
-  return new Date(v.data_hora_termino).getTime() > agora;
+  // Recorrente = vale além de hoje; a visita de um dia perde a liberação na saída (dono 11/12).
+  return valeAlemDeHoje(v.data_hora_termino, agora);
 }
 
 /** Ordem da semana usada em `dias_semana` (mesmas chaves do facial: `diaPermitido`). */

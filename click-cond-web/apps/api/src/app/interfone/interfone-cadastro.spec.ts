@@ -258,13 +258,13 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.push.pedido).toHaveBeenCalledTimes(1);
   });
 
-  it('a liberação sobrevive à saída até 23:59 (o visitante sai e volta no mesmo dia); no dia seguinte, não', async () => {
+  it('visita de hoje (não recorrente) perde a liberação na saída — decisão do dono 11/12: saiu, não entra de novo', async () => {
     const m = montar();
     const { idPedido } = await pedidoDaIa(m);
     await m.pedidos.responder(idPedido, 7, 'autorizar');
     await m.esperar();
     const v = m.tabelas['visitas'][0];
-    expect(mantemLiberadoNaSaida(v, AGORA + 3_600_000)).toBe(true);
+    expect(mantemLiberadoNaSaida(v, AGORA + 3_600_000)).toBe(false);
     expect(mantemLiberadoNaSaida(v, FIM_DO_DIA.getTime() + 1000)).toBe(false);
   });
 

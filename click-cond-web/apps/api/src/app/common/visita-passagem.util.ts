@@ -1,6 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { randomInt } from 'crypto';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+import { intervaloHojeBrasilia } from './hora-brasilia.util';
 
 const logger = new Logger('VisitaPassagem');
 
@@ -209,6 +210,16 @@ export async function novaVisitaEmOutraUnidade(prisma: any, ref: any, idApartame
     },
   });
   return nova.id;
+}
+
+/**
+ * Visita recorrente = vale além de hoje (Brasília). A que termina hoje — mesmo às 23:59 (portaria
+ * virtual "hoje", nova visita de um dia) — é de um dia só: na saída perde a liberação e o PIN
+ * (decisão do dono, 11/12/2026: saiu, não entra de novo sem novo pedido).
+ */
+export function valeAlemDeHoje(termino: Date | string | null | undefined, agora = Date.now()): boolean {
+  if (!termino) return false;
+  return new Date(termino).getTime() > intervaloHojeBrasilia(new Date(agora)).fim.getTime();
 }
 
 /**

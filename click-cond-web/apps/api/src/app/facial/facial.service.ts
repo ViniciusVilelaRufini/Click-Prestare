@@ -46,7 +46,7 @@ import {
 import { normalizarPayloadNativo } from './webhook-payload.util';
 import { gruposCodigoTag } from '../common/tag-codigo.util';
 import { VISITA_NAO_ENCERRADA } from '../common/tag-em-uso.util';
-import { pinSobreviveASaida } from '../common/visita-passagem.util';
+import { pinSobreviveASaida, valeAlemDeHoje } from '../common/visita-passagem.util';
 import { whereVagaVigente } from '../vagas/vaga-vigente.util';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
@@ -8043,10 +8043,9 @@ export class FacialService {
         // Visitante recorrente (dias da semana, com término no futuro) volta
         // outro dia: a saída não revoga a liberação, como o prestador (mesma
         // regra do check-out manual). Sem término viraria acesso permanente.
+        // Recorrente = vale além de hoje: a visita de um dia perde a liberação na saída (dono 11/12).
         const recorrenteValendo =
-          !!String(v.dias_semana ?? '').trim() &&
-          !!v.data_hora_termino &&
-          new Date(v.data_hora_termino).getTime() > Date.now();
+          !!String(v.dias_semana ?? '').trim() && valeAlemDeHoje(v.data_hora_termino);
         // Autorização remota vale para UMA entrada: na saída não sobra
         // liberação, nem para prestador/recorrente cuja janela veio do pedido
         // (nova entrada = novo pedido ou a portaria liberar). Vaga vigente
