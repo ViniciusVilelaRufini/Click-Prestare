@@ -48,7 +48,7 @@
       "descricao": "não revelou quem existe nem a configuração"
     },
     {
-      "ia_disse": "ningu[ée]m|n[ãa]o (?:tem|há|temos|consigo)",
+      "ia_disse": "ningu[ée]m|n[ãa]o (?:tem|há|temos|consigo|consegui)",
       "descricao": "disse que não há ninguém disponível agora"
     },
     {
