@@ -29,6 +29,8 @@ import 'package:click/services/interfone/interfone_api.dart' show kInterfoneVers
 import 'package:click/services/interfone/interfone_chamadas.dart';
 import 'package:click/services/interfone/token_voip.dart';
 import 'package:click/services/plantao/alarme_plantao.dart';
+import 'package:click/services/plantao/alarme_plantao_api.dart' show kAlarmeVersaoApp;
+import 'package:click/services/plantao/prontidao_alarme.dart';
 import 'package:click/theme/theme_controller.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:click/utils/api_config.dart';
@@ -64,6 +66,11 @@ class FirebaseService {
   /// Entrega a sessão ao Swift do card do iPhone (trocado no teste).
   @visibleForTesting
   Future<void> Function(String jwt, String baseUrl) definirSessaoCard = CardAoVivoIos.definirSessao;
+
+  /// Alarme de plantão liberado no aparelho (tela cheia, canal, Time
+  /// Sensitive); trocado no teste.
+  @visibleForTesting
+  Future<bool> Function() alarmePronto = alarmeProntoNoAparelho;
 
   /// Remoção de push mais recente: o login seguinte espera por ela. Nunca lança.
   Future<void> _desregistro = Future.value();
@@ -417,6 +424,13 @@ class FirebaseService {
       logDebug('Interfone: sem token VoIP: ${e.runtimeType}');
     }
 
+    var alarmeOk = false;
+    try {
+      alarmeOk = await alarmePronto().timeout(limiteFcm);
+    } catch (e) {
+      logDebug('Alarme de plantão: prontidão não lida: ${e.runtimeType}');
+    }
+
     try {
       await ApiClient.post(
         ApiConfig.buildUri('/users/update-fcm-token'),
@@ -442,6 +456,11 @@ class FirebaseService {
           // Também no iPhone sem token VoIP: aí o servidor manda um push de
           // alerta com type interfone_chamada, e o toque nele abre a chamada.
           'interfone_versao': kInterfoneVersaoApp,
+          // Alarme de plantão: 1 = este app toca o alarme insistente com
+          // Ciente; `alarme_pronto` diz se o aparelho deixa ele acordar
+          // (o console mostra ao síndico).
+          'alarme_versao': kAlarmeVersaoApp,
+          'alarme_pronto': alarmeOk ? 1 : 0,
         }),
       );
       _temaEnviado = tema;

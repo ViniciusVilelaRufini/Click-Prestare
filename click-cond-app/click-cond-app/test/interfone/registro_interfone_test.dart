@@ -38,6 +38,7 @@ void main() {
 
   final voipOriginal = FirebaseService.instance.obterTokenVoip;
   final sessaoCardOriginal = FirebaseService.instance.definirSessaoCard;
+  final alarmeProntoOriginal = FirebaseService.instance.alarmePronto;
   late List<Map<String, dynamic>> corpos;
 
   setUp(() async {
@@ -55,13 +56,15 @@ void main() {
       return http.Response('{}', 200);
     });
     FirebaseService.instance.definirSessaoCard = (_, __) async {};
+    FirebaseService.instance.alarmePronto = () async => true;
   });
 
   tearDown(() async {
     ApiClient.restaurarPadroes();
     FirebaseService.instance
       ..obterTokenVoip = voipOriginal
-      ..definirSessaoCard = sessaoCardOriginal;
+      ..definirSessaoCard = sessaoCardOriginal
+      ..alarmePronto = alarmeProntoOriginal;
     await storageLogout();
   });
 
@@ -104,5 +107,25 @@ void main() {
     expect(tokenVoipValido('abc'), isNull);
     expect(tokenVoipValido('xyz0123456789abcdef'), isNull);
     expect(tokenVoipValido('a' * 201), isNull);
+  });
+
+  test('alarme de plantão: registra alarme_versao 1 e alarme_pronto', () async {
+    await FirebaseService.instance.registrarNoServidor('fcm-1');
+    expect(corpos.single['alarme_versao'], 1);
+    expect(corpos.single['alarme_pronto'], 1);
+  });
+
+  test('alarme de plantão: falta permissão → alarme_pronto 0', () async {
+    FirebaseService.instance.alarmePronto = () async => false;
+    await FirebaseService.instance.registrarNoServidor('fcm-1');
+    expect(corpos.single['alarme_versao'], 1);
+    expect(corpos.single['alarme_pronto'], 0);
+  });
+
+  test('alarme de plantão: falha ao ler a prontidão não impede o registro', () async {
+    FirebaseService.instance.alarmePronto = () async => throw Exception('canal');
+    await FirebaseService.instance.registrarNoServidor('fcm-1');
+    expect(corpos.single['alarme_pronto'], 0);
+    expect(corpos.single['interfone_versao'], 4);
   });
 }
