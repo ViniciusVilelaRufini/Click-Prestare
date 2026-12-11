@@ -6936,6 +6936,10 @@ export class FacialService {
     const placaLida =
       placaNormalizada && placaValida(placaNormalizada) ? placaNormalizada : '';
     const externalId = payload.external_id ?? payload.person_id ?? '';
+    // F10 (11/12): leitor de tag/QR/LPR identifica SÓ pela credencial lida. `morador_N`/`pessoa_N`
+    // em person_id/external_id (quem tem o webhook_token varria N e abria como o morador) não
+    // resolve pessoa; só o facial (rosto) aceita o id que o próprio aparelho grava.
+    const leitorDeCredencial = (TIPOS_LEITOR_SEM_DIRECAO as readonly string[]).includes(device.tipo);
 
     // Câmera LPR lê o tempo todo, inclusive carro passando na rua e placa suja.
     // Leitura que não forma uma placa válida é descartada em silêncio: virar
@@ -7168,7 +7172,7 @@ export class FacialService {
         espacoPessoa = resolvido.espaco;
         idVisitaDaLeitura = resolvido.idVisita ?? null;
       }
-    } else if (externalId) {
+    } else if (externalId && !leitorDeCredencial) {
       const parsed = this.parseExternalId(externalId);
       // findFirst + id_condominio do dispositivo em vez de findUnique só por id:
       // sem o escopo de tenant, um device do condomínio A relatando
