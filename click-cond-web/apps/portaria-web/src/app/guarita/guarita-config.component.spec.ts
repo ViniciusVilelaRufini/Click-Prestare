@@ -26,7 +26,7 @@ const estadoOk = {
 const portao = { id: 1, nome: 'Garagem entrada', tipo_receptor: 1, num_receptor: 1, botao: 1, rele: 1, sentido: 'entrada' };
 const backup = { id: 11, motivo: 'importacao', total: 312, created_at: '2026-11-15T12:00:00Z' };
 
-function build(extra: Record<string, unknown> = {}, confirma = true) {
+function build(extra: Record<string, unknown> = {}, confirma = true, dev: Record<string, unknown> = device) {
   const api = {
     estado: jest.fn(() => of(estadoOk)),
     backups: jest.fn(() => of([backup])),
@@ -49,7 +49,7 @@ function build(extra: Record<string, unknown> = {}, confirma = true) {
     ],
   });
   const f = TestBed.createComponent(GuaritaConfigComponent);
-  f.componentRef.setInput('device', device);
+  f.componentRef.setInput('device', dev);
   f.detectChanges();
   return { f, tela: f.componentInstance, api, confirm, el: f.nativeElement as HTMLElement };
 }
@@ -190,6 +190,25 @@ describe('GuaritaConfigComponent — aviso e estado', () => {
     tela.ngOnDestroy();
     jest.advanceTimersByTime(60_000);
     expect(api.estado).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('GuaritaConfigComponent — palavra de autorização (dono 11/12, prof-5 N6)', () => {
+  it('Guarita sem palavra gravada: recomenda ligar a palavra de autorização', () => {
+    const { el, tela } = build({}, true, { ...device, tem_palavra: false });
+    const aviso = el.querySelector('[data-guarita-sem-palavra]')?.textContent ?? '';
+    expect(aviso).toContain('palavra de autorização');
+    expect(aviso).toContain('Editar');
+    tela.ngOnDestroy();
+  });
+
+  it('com palavra gravada ou sem a informação da API: sem o aviso', () => {
+    for (const dev of [{ ...device, tem_palavra: true }, device]) {
+      const { el, tela } = build({}, true, dev);
+      expect(el.querySelector('[data-guarita-sem-palavra]')).toBeNull();
+      tela.ngOnDestroy();
+      TestBed.resetTestingModule();
+    }
   });
 });
 

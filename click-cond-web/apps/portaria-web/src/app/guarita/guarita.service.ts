@@ -43,6 +43,8 @@ export interface GuaritaDevice {
   ip: string;
   porta: number;
   ativo?: number;
+  /** A API diz se há palavra de autorização gravada (nunca a palavra). Ausente = não informado. */
+  tem_palavra?: boolean;
 }
 
 /** `GET condominios/:id/guarita/:deviceId/estado` (Task B6). Todos os campos tolerados ausentes. */
