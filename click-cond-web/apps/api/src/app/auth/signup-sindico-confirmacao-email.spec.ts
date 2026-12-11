@@ -9,6 +9,9 @@ import { MfaService, MSG_CONFIRME_EMAIL, emailNaoConfirmado } from './mfa/mfa.se
  * devolve o desafio do código (o mesmo do MFA por e-mail) e nenhum token; o login de conta não confirmada
  * só manda um código novo (com teto), e o código certo ativa a conta.
  */
+// bcrypt real no login e no MFA: com a suíte inteira em paralelo, 5 s não bastam.
+jest.setTimeout(30_000);
+
 const DESAFIO = { mfa_required: true, mfa_token: 'uuid-1', email_masked: 'an****@x.com', expires_in_seconds: 600 };
 
 function montarSignup(opts: { semMfa?: boolean; envioFalha?: boolean } = {}) {

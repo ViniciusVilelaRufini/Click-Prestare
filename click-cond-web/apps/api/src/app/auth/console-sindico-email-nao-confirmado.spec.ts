@@ -6,6 +6,9 @@ import { MSG_CONFIRME_EMAIL } from './mfa/mfa.service';
  * Decisão do dono (11/12, prof-4 A10): conta de síndico sem e-mail confirmado também não entra pelo console
  * — nem em aparelho confiável, nem com o serviço de código desligado. Sempre o desafio do código.
  */
+// bcrypt real no login: com a suíte inteira em paralelo, 5 s não bastam.
+jest.setTimeout(30_000);
+
 describe('Console — síndico com e-mail não confirmado', () => {
   async function build(conta: Record<string, unknown>, mfa?: any) {
     const hash = await bcrypt.hash('senha-do-sindico', 4);
