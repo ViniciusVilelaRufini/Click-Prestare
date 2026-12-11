@@ -168,6 +168,8 @@ const ferramentasDoMotor = (emergencia = false) =>
 
 /** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
 const AVISO_REPETIDO_MS = 20_000;
+/** Aviso que é a resposta do pedido (aviso-ia.ts da API: autorizou, não autorizou, expirou) — dbg-ia D4. */
+const RESPOSTA_DO_PEDIDO = /^O morador (?:não )?autorizou|^O pedido expirou/;
 /** Ferramentas que, com ok, abrem uma rodada nova de resposta (dbg-ia D1). */
 const RODADA_NOVA = new Set(['chamar_morador', 'chamar_responsavel', 'avisar_morador']);
 
@@ -894,6 +896,7 @@ export function criarAgente({
       if (nome === 'avisar_morador' && r?.ok === true) {
         s.aguardandoMorador = true;
         s.pedidoAvisado = true;
+        s.pedidoPendente = true; // D4: até a resposta do pedido (autorizou, não autorizou, expirou)
       }
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
       if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
@@ -1160,15 +1163,18 @@ export function criarAgente({
     const agora = relogio();
     if (s.ultimoAviso && s.ultimoAviso.texto === t && agora - s.ultimoAviso.em < AVISO_REPETIDO_MS) return;
     s.ultimoAviso = { texto: t, em: agora };
-    s.aguardandoMorador = false; // chegou a resposta: volta o silêncio normal
     if (t === AVISO_NAO_ATENDEU || t === AVISO_RESPONSAVEL_NAO_ATENDEU) s.toqueAte = null; // F21: o toque acabou
     if (t === AVISO_RESPONSAVEL_NAO_ATENDEU) s.aviso.chamouResponsavel = false;
+    if (RESPOSTA_DO_PEDIDO.test(t)) s.pedidoPendente = false;
     let paraIa = t;
     if (t === AVISO_NAO_ATENDEU && s.aviso.chamouMorador) {
       // O chamar já não segura a rede de segurança do aviso (R1/R2): a pessoa segue sem falar com ninguém.
       s.aviso.chamouMorador = false;
       if (!s.aviso.tentado) paraIa = `${t} ${orientacaoNaoAtendeu(s.responsavelSemResposta)}`;
     }
+    // Chegou uma resposta: volta o silêncio normal, a não ser que outra espera siga aberta (dbg-ia D4: o
+    // "não atendeu" da ligação não encerra a espera do pedido pelo app, nem o recado do morador sem decisão).
+    s.aguardandoMorador = s.pedidoPendente || tocando();
     marcarAtividade();
     if (s.avisouSilencio) {
       s.avisouSilencio = false;

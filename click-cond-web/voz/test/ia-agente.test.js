@@ -2469,3 +2469,31 @@ test('dbg-ia D3: a IA já se despedia (encerrar) quando o morador chamado atende
   assert.deepEqual(t.terminos, [{ motivo: 'morador', resultado: 'atendida_ia' }],
     'com motivo ia o serviço não move facial e morador para a ponte de 2 nem começa a escuta');
 });
+
+test('dbg-ia D4: pedido pelo app pendente + ligação que não atende: o "não atendeu" não devolve o silêncio de 15 s (o pedido ainda espera o morador)', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
+  t.motor.falarIa('Avisei o morador pelo aplicativo. Aguarde a resposta.');
+  t.motor.falarUsuario('Pode ligar para ele também?');
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.tempo.avancar(30_000);
+  t.agente.aviso('O morador não atendeu.');
+  t.motor.falarIa('Ele não atendeu a ligação, mas o aviso pelo aplicativo continua. Aguarde, por favor.', 2000);
+  await t.tempo.avancar(20_000);
+  assert.ok(!sistemas(t).some((x) => /silêncio/.test(x)), `o pedido segue pendente: ${sistemas(t).join(' | ')}`);
+  // A resposta do pedido chega: daí em diante o silêncio normal volta.
+  t.agente.aviso('O morador não autorizou.');
+  await t.tempo.avancar(16_000);
+  assert.ok(sistemas(t).some((x) => /silêncio/.test(x)));
+});
+
+test('dbg-ia D4: recado do morador sem decisão ([mensagem do morador] com o pedido pendente) não devolve o silêncio de 15 s', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  t.agente.aviso('[mensagem do morador]: "já estou descendo"');
+  t.motor.falarIa('O morador mandou dizer que já está descendo.', 2000);
+  await t.tempo.avancar(20_000);
+  assert.ok(!sistemas(t).some((x) => /silêncio/.test(x)), sistemas(t).join(' | '));
+});
