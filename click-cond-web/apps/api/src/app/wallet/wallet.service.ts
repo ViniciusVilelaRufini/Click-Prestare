@@ -15,8 +15,8 @@ import { TenantAccessService } from '../auth/tenant-access.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { idUsuarioApp } from '../auth/usuario-app.guard';
-import { assertOperador } from '../auth/tenant.util';
-import { autorDoToken } from '../auth/usuario-do-token.util';
+import { assertOperador, isSindicoEstrito } from '../auth/tenant.util';
+import { autorDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { decryptSecret, encryptSecret } from '../facial/device-secret.util';
 import { comLock, executarComLock } from '../common/lock-distribuido';
 import { hojeBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
@@ -272,8 +272,13 @@ export class WalletService implements OnModuleInit, OnModuleDestroy {
     // E as sessões da conta: com o JWT (365 dias) o aparelho perdido emitiria QR e passe novos na próxima
     // abertura com internet. senha_alterada_em derruba todo token anterior (JwtStrategy), inclusive o de
     // síndico ou funcionário que use a mesma conta; o morador entra de novo com a mesma senha.
-    const sessoesEncerradas = !!morador.id_user;
-    if (morador.id_user) {
+    // F1-2 (11/12): só o síndico (ou a própria conta) derruba as sessões. Pelo porteiro/funcionário isso virava DoS:
+    // cancelar o passe de qualquer morador encerrava todas as sessões da conta — inclusive de síndico que a
+    // compartilhe. Para eles, o passe e o QR do app acima já foram revogados; a sessão fica.
+    const podeEncerrarSessoes =
+      isSindicoEstrito(operador) || (!!morador.id_user && idUsuarioDoToken(operador) === Number(morador.id_user));
+    const sessoesEncerradas = !!morador.id_user && podeEncerrarSessoes;
+    if (sessoesEncerradas) {
       await p.users.updateMany({ where: { id: morador.id_user }, data: { senha_alterada_em: momentoTrocaSenha(agora.getTime()) } });
     }
     await this.auditoria.registrar({

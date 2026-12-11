@@ -263,18 +263,21 @@ describe('WalletService', () => {
         acao: 'UPDATE',
         modulo: 'wallet',
         entidade_id: 11,
-        descricao: 'Cancelou o passe da carteira e o QR do app de Ana Souza e encerrou as sessões do app da conta',
-        detalhes: { cancelados: 1, qr_app_cancelados: 1, sessoes_encerradas: true },
+        descricao: 'Cancelou o passe da carteira e o QR do app de Ana Souza',
+        detalhes: { cancelados: 1, qr_app_cancelados: 1, sessoes_encerradas: false },
       });
-      // Sessões da conta derrubadas (o aparelho perdido não emite QR nem passe novos); outra conta intacta.
+      // F1-2: pelo porteiro só o passe e o QR caem; as sessões da conta ficam (antes era um DoS contra qualquer conta).
+      expect(prisma.users.updateMany).not.toHaveBeenCalled();
+      expect(estado.users.find((u) => u.id === 7).senha_alterada_em).toBeNull();
+
+      // Pelo síndico: sessões da conta derrubadas (o aparelho perdido não emite QR nem passe novos); outra conta intacta.
+      expect(await svc.cancelarPeloOperador(11, SINDICO, AGORA)).toEqual({ ok: true, cancelados: 0, qr_app_cancelados: 0 });
       expect(prisma.users.updateMany).toHaveBeenCalledWith({
         where: { id: 7 },
         data: { senha_alterada_em: new Date('2026-11-14T12:00:10.000Z') },
       });
       expect(estado.users.find((u) => u.id === 7).senha_alterada_em).toEqual(new Date('2026-11-14T12:00:10.000Z'));
       expect(estado.users.find((u) => u.id === 8).senha_alterada_em).toBeNull();
-
-      expect(await svc.cancelarPeloOperador(11, SINDICO, AGORA)).toEqual({ ok: true, cancelados: 0, qr_app_cancelados: 0 });
     });
 
     it('pelo operador na ficha de outra unidade do mesmo usuário: cancela o passe preso à primeira linha e o P2 passa a ser negado', async () => {
@@ -317,8 +320,8 @@ describe('WalletService', () => {
       expect(porId(93).revogada_em).toBeNull(); // linha sem id_user
 
       expect(await svc.cancelarPeloOperador(15, PORTEIRO, AGORA)).toEqual({ ok: true, cancelados: 1, qr_app_cancelados: 0 });
-      // Linha sem conta: não há sessão a encerrar.
-      expect(prisma.users.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({ where: { id: 7 } }));
+      // Pelo porteiro (F1-2) e linha sem conta: nenhuma sessão encerrada.
+      expect(prisma.users.updateMany).not.toHaveBeenCalled();
       expect(porId(93).revogada_em).toEqual(AGORA);
       expect(porId(92).revogada_em).toBeNull();
     });
