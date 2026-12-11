@@ -90,7 +90,7 @@ describe('Vaga de visitante — histórico e fuso', () => {
     const svc = new MobileAuthService(prisma, {} as any, {} as any, {} as any, { syncVisitante: jest.fn(async () => ({})) } as any);
     jest.spyOn(svc as any, 'resolveMoradorApto').mockResolvedValue({ moradorId: 5, idCondominio: 1, apto: APTO });
     const liberar = (body: any = {}) =>
-      svc.liberarVaga(7, 1, { tipo: 'visitante', id_visitante: 2000010, ...body });
+      svc.liberarVaga(7, 1, { tipo: 'visitante', id_visitante: 2000010, fim: '2026-09-30T18:00:00.000Z', ...body });
     return { prisma, visitas, liberar };
   }
 

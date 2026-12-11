@@ -7,7 +7,7 @@ import { FacialService } from '../facial/facial.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { gerarPinUnicoVisita, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 import { parseLocalTimeToUTC } from '../visitantes/visitantes.service';
-import { vagaVencida, whereOutraVagaVigenteDoVisitante, whereVagaVigente } from './vaga-vigente.util';
+import { assertPrazoVagaVisitante, vagaVencida, whereOutraVagaVigenteDoVisitante, whereVagaVigente } from './vaga-vigente.util';
 
 /**
  * Versão canônica (portaria-web) do módulo de Vagas — mesma regra de negócio
@@ -261,13 +261,7 @@ export class VagasService {
     // Vaga de visitante sem prazo nunca vencia (whereVagaVigente trata `fim`
     // nulo como vigente): ocupava a cota até alguém revogar e dava usos
     // ilimitados no terminal. String inválida vira "agora" no parse e cai aqui.
-    if (tipo === 'visitante') {
-      if (!fim) throw new BadRequestException('Informe até quando a vaga do visitante vale.');
-      if (fim.getTime() <= Date.now()) throw new BadRequestException('O prazo da vaga precisa ser no futuro.');
-      if (inicio && inicio.getTime() >= fim.getTime()) {
-        throw new BadRequestException('O fim da vaga precisa ser depois do início.');
-      }
-    }
+    if (tipo === 'visitante') assertPrazoVagaVisitante(inicio, fim);
     const placa = body?.placa ? body.placa.toString().toUpperCase().trim() : null;
 
     let idVisitante: number | null = null;

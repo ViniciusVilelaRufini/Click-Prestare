@@ -1,6 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { MobileAuthService } from './mobile-auth.service';
 
+// Segurança 11/12 (E1/E2): o prazo da vaga tem de ser futuro e no teto de 365 dias.
+const DIA_FUT = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+const INICIO_FUT = `${DIA_FUT}T10:00:00.000Z`;
+const FIM_FUT = `${DIA_FUT}T18:00:00.000Z`;
+
 describe('MobileAuthService.liberarVaga e revogarVaga — migração Pessoas + Visitas', () => {
   const APTO = { id: 10, qtd_vagas: 2 };
   const CTX = { moradorId: 5, idCondominio: 1, apto: APTO };
@@ -68,8 +73,8 @@ describe('MobileAuthService.liberarVaga e revogarVaga — migração Pessoas + V
     const res = await svc.liberarVaga(1, 1, {
       tipo: 'visitante',
       id_visitante: 2000099,
-      inicio: '2026-09-22T08:00:00.000Z',
-      fim: '2026-09-22T20:00:00.000Z',
+      inicio: INICIO_FUT,
+      fim: FIM_FUT,
     });
 
     expect(prisma.visitas.findFirst).toHaveBeenCalledWith({

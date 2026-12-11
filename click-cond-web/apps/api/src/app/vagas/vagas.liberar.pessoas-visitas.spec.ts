@@ -1,6 +1,11 @@
 import { BadRequestException } from '@nestjs/common';
 import { VagasService } from './vagas.service';
 
+// Segurança 11/12 (E1/E2): o prazo da vaga tem de ser futuro e no teto de 365 dias.
+const DIA_FUT = new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 10);
+const INICIO_FUT = `${DIA_FUT}T10:00:00.000Z`;
+const FIM_FUT = `${DIA_FUT}T18:00:00.000Z`;
+
 describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () => {
   const APTO = { id: 10, id_condominio: 1, qtd_vagas: 2 };
   const MORADORES = [{ id: 5, nome: 'Titular Morador', tipo: 'Morador' }];
@@ -71,8 +76,8 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
       id_morador_titular: 5,
       tipo: 'visitante',
       id_visitante: 2000010, // Passado como id da Pessoa vindo de beneficiarios
-      inicio: '2099-09-22T10:00:00.000Z',
-      fim: '2099-09-22T18:00:00.000Z',
+      inicio: INICIO_FUT,
+      fim: FIM_FUT,
     });
 
     expect(prisma.visitas.findFirst).toHaveBeenCalledWith({
@@ -124,7 +129,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
       id_morador_titular: 5,
       tipo: 'visitante',
       id_visita: 1000077,
-      fim: '2099-09-22T18:00:00.000Z',
+      fim: FIM_FUT,
     });
 
     expect(prisma.visitas.update).toHaveBeenCalledWith({
@@ -152,7 +157,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
       id_morador_titular: 5,
       tipo: 'visitante',
       id_visitante: 42,
-      fim: '2099-09-22T18:00:00.000Z',
+      fim: FIM_FUT,
     });
 
     expect(prisma.visitantes.findFirst).toHaveBeenCalledWith({
@@ -184,7 +189,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
         id_morador_titular: 5,
         tipo: 'visitante',
         id_visitante: 999999,
-        fim: '2099-09-22T18:00:00.000Z',
+        fim: FIM_FUT,
       }),
     ).rejects.toThrow(BadRequestException);
   });
@@ -266,7 +271,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
         id_morador_titular: 5,
         tipo: 'visitante',
         id_visitante: 2000033,
-        fim: '2099-09-22T18:00:00.000Z',
+        fim: FIM_FUT,
       }),
     ).rejects.toThrow(BadRequestException);
 

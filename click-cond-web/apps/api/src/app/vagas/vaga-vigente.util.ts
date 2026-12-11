@@ -1,4 +1,21 @@
+import { BadRequestException } from '@nestjs/common';
 import type { Prisma } from '../prisma/generated';
+import { assertTerminoNoTeto } from '../common/visita-passagem.util';
+
+/**
+ * Prazo da vaga cedida a visitante — o MESMO no console (vagas.service) e no app (mobile-auth
+ * liberarVaga). Segurança 11/12 (E1): o app aceitava sem fim, no passado ou invertido, e a vaga ficava
+ * eterna. Fim obrigatório, no futuro, depois do início e no teto de 365 dias (E2). String inválida
+ * vira "agora" no parse e cai no "no futuro".
+ */
+export function assertPrazoVagaVisitante(inicio: Date | null, fim: Date | null, agora = Date.now()): void {
+  if (!fim) throw new BadRequestException('Informe até quando a vaga do visitante vale.');
+  if (fim.getTime() <= agora) throw new BadRequestException('O prazo da vaga precisa ser no futuro.');
+  if (inicio && inicio.getTime() >= fim.getTime()) {
+    throw new BadRequestException('O fim da vaga precisa ser depois do início.');
+  }
+  assertTerminoNoTeto(fim, agora);
+}
 
 /**
  * Vaga cedida a visitante tem prazo (`fim`). Passado o fim, ela deixa de

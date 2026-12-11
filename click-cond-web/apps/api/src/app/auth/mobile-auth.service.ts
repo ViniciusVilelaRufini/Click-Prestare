@@ -52,7 +52,7 @@ import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import { gerarPinUnicoVisita, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 import { parseLocalTimeToUTC } from '../visitantes/visitantes.service';
-import { vagaVencida, whereOutraVagaVigenteDoVisitante, whereVagaVigente } from '../vagas/vaga-vigente.util';
+import { assertPrazoVagaVisitante, vagaVencida, whereOutraVagaVigenteDoVisitante, whereVagaVigente } from '../vagas/vaga-vigente.util';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { subirAnexosOcorrencia } from '../ocorrencias/anexos-ocorrencia.util';
 import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
@@ -7130,6 +7130,8 @@ export class MobileAuthService {
     // roda em UTC e `new Date()` lia isso como UTC — janela 3h adiantada.
     const inicio = body?.inicio ? parseLocalTimeToUTC(body.inicio) : null;
     const fim = body?.fim ? parseLocalTimeToUTC(body.fim) : null;
+    // Segurança 11/12 (E1): o mesmo prazo do console — sem fim a vaga era eterna.
+    if (tipo === 'visitante') assertPrazoVagaVisitante(inicio, fim);
     const placa = body?.placa ? body.placa.toString().toUpperCase().trim() : null;
 
     let idVisitante: number | null = null;
