@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { FacialService } from '../facial/facial.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
+import { GuaritaOperacoesService } from '../guarita/guarita-operacoes.service';
 
 /** Unidade que a conta deixou de ter (Apartamentos_Users apagado ou trocado). */
 export interface UnidadePerdida {
@@ -21,6 +22,8 @@ export interface PlanoRevogacao {
   visitantes: Array<{ id: number; id_condominio: number; face_id: string | null }>;
   vagas: Array<{ id: number; id_condominio: number }>;
   convites: Array<{ id: number; id_condominio: number }>;
+  /** F3-1: veículos (placa abre a câmera LPR; a tag, o leitor/Guarita) dele naquela unidade. */
+  veiculos?: Array<{ id: number; id_condominio: number; id_tag: number | null }>;
 }
 
 /**
@@ -41,6 +44,8 @@ export class RevogarAcessosDoMoradorService {
     private readonly prisma: PrismaService,
     @Optional() private readonly facial?: FacialService,
     @Optional() private readonly auditoria?: AuditoriaService,
+    // F3-1: tag do veículo gravada num Guarita sai pela mesma fila da exclusão do veículo (VeiculosService.remove).
+    @Optional() private readonly guarita?: GuaritaOperacoesService,
   ) {}
 
   /** Unidades (id_apto) que a conta tem neste condomínio agora. */
@@ -120,6 +125,33 @@ export class RevogarAcessosDoMoradorService {
         select: { id: true, id_condominio: true },
       });
     }
+    // F3-1 (11/12): veículos e tags dele naquela unidade. O veículo é da linha de Moradores, não da unidade: vale a
+    // linha com o bloco/apto da unidade perdida, ou a linha "Sem unidade" (bloco e apto vazios) no condomínio.
+    if (p.veiculos && p.apartamentos) {
+      const aptosPerdidos = await p.apartamentos.findMany({
+        where: { id: { in: aptos } },
+        select: { id: true, id_condominio: true, bloco: true, apto: true },
+      });
+      const conds = [...new Set(unidades.map((u) => Number(u.idCondominio)))];
+      const linhasNoCond = await p.moradores.findMany({
+        where: { id_user: idUser, id_condominio: { in: conds } },
+        select: { id: true, id_condominio: true, bloco: true, apartamento: true },
+      });
+      const norm = (v: unknown) => (v == null ? '' : String(v).trim().toLowerCase());
+      const daUnidadePerdida = (l: any) =>
+        (!norm(l.bloco) && !norm(l.apartamento)) ||
+        (aptosPerdidos ?? []).some(
+          (a: any) =>
+            Number(a.id_condominio) === Number(l.id_condominio) && norm(a.bloco) === norm(l.bloco) && norm(a.apto) === norm(l.apartamento),
+        );
+      const idsLinhas = (linhasNoCond ?? []).filter(daUnidadePerdida).map((l: any) => l.id);
+      if (idsLinhas.length > 0) {
+        plano.veiculos = await p.veiculos.findMany({
+          where: { id_morador: { in: idsLinhas }, ativo: 1 },
+          select: { id: true, id_condominio: true, id_tag: true },
+        });
+      }
+    }
     if (p.convites_Visita) {
       plano.convites = await p.convites_Visita.findMany({
         where: {
@@ -136,7 +168,8 @@ export class RevogarAcessosDoMoradorService {
 
   /** Grava a revogação, dispara a remoção do rosto e audita (contagens, sem nomes). */
   async aplicar(plano: PlanoRevogacao, origem: string): Promise<void> {
-    const total = plano.visitas.length + plano.visitantes.length + plano.vagas.length + plano.convites.length;
+    const veiculos = plano.veiculos ?? [];
+    const total = plano.visitas.length + plano.visitantes.length + plano.vagas.length + plano.convites.length + veiculos.length;
     if (total === 0) return;
     const agora = new Date();
     const p: any = this.prisma;
@@ -159,7 +192,34 @@ export class RevogarAcessosDoMoradorService {
         }),
       );
     }
+    // F3-1: veículo desativado (a câmera de placa só abre para veículo ativo) e a tag dele bloqueada (o leitor só
+    // aceita tag ativa; reativar volta a ser do síndico).
+    const idsTags = [...new Set(veiculos.map((v) => v.id_tag).filter((t): t is number => t != null))];
+    // Lido antes de bloquear: a fila do Guarita decide pela tag como está gravada.
+    const tagsDoGuarita: number[] = [];
+    if (this.guarita) {
+      for (const t of idsTags) {
+        try {
+          if (await this.guarita.ehTagDeGuarita(t)) tagsDoGuarita.push(t);
+        } catch (err: any) {
+          this.logger.warn(`[revogar-acessos] tag ${t} no Guarita: ${err?.message ?? err}`);
+        }
+      }
+    }
+    if (veiculos.length) {
+      ops.push(p.veiculos.updateMany({ where: { id: { in: veiculos.map((v) => v.id) } }, data: { ativo: 0 } }));
+    }
+    if (idsTags.length) {
+      ops.push(p.tags.updateMany({ where: { id: { in: idsTags } }, data: { ativo: 0 } }));
+    }
     await p.$transaction(ops);
+
+    // Guarita: a remoção entra na mesma fila da exclusão do veículo. Best-effort, como o rosto.
+    for (const t of tagsDoGuarita) {
+      Promise.resolve(this.guarita?.enfileirarRemocao(t, 'Sistema (morador saiu da unidade)')).catch((err: any) =>
+        this.logger.warn(`[revogar-acessos] remoção da tag ${t} no Guarita: ${err?.message ?? err}`),
+      );
+    }
 
     // Rosto: o mesmo sync da revogação normal (vagas.revogar, visitantes): com a visita sem
     // liberação, o sync tira a pessoa dos terminais (ou mantém, se ela tem outra visita válida).
@@ -191,8 +251,9 @@ export class RevogarAcessosDoMoradorService {
           visitantes: doCond(plano.visitantes),
           vagas: doCond(plano.vagas),
           convites: doCond(plano.convites),
+          veiculos: doCond(plano.veiculos ?? []),
         };
-        if (contagens.visitas + contagens.visitantes + contagens.vagas + contagens.convites === 0) continue;
+        if (contagens.visitas + contagens.visitantes + contagens.vagas + contagens.convites + contagens.veiculos === 0) continue;
         await this.auditoria.registrar({
           id_condominio: idCond,
           usuario_nome: 'Sistema',
@@ -200,7 +261,7 @@ export class RevogarAcessosDoMoradorService {
           acao: 'MORADOR_SAIU_ACESSOS_REVOGADOS',
           modulo: 'moradores',
           entidade_id: plano.idUser,
-          descricao: `Morador saiu da unidade (${origem}): ${contagens.visitas + contagens.visitantes} visita(s), ${contagens.vagas} vaga(s) e ${contagens.convites} convite(s) dele revogados.`,
+          descricao: `Morador saiu da unidade (${origem}): ${contagens.visitas + contagens.visitantes} visita(s), ${contagens.vagas} vaga(s), ${contagens.convites} convite(s) e ${contagens.veiculos} veículo(s) dele revogados.`,
           detalhes: {
             id_user: plano.idUser,
             origem,

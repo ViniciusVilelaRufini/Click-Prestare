@@ -43,7 +43,7 @@ import {
 } from '../guarita/guarita.constantes';
 import { temaValido } from '../card-ao-vivo/conteudo';
 import { camposDoAlarme } from './alarme-aparelho.util';
-import { assertStaff, assertSindico, assertSindicoEstrito, assertOperador, isOperador } from './tenant.util';
+import { assertStaff, assertSindico, assertSindicoEstrito, assertOperador, isOperador, isSindicoEstrito } from './tenant.util';
 import { ApartamentosService } from '../apartamentos/apartamentos.service';
 import { calcularIdade, temTermoResponsavel, validarBiometria, validarMaioridade } from '../common/idade.util';
 import { POLITICA_VERSAO, REVOGADO_PELO_OPERADOR } from '../consentimentos/consentimentos.service';
@@ -5288,6 +5288,16 @@ export class MobileAuthService {
         // (o app reenvia o Moradores.email, que pode diferir de Users).
         const trocaDaConta = emailMudou && this.ehTrocaDoEmailDaConta(mor.email, atual.user);
         const autoedicao = !!atual.id_user && atual.id_user === callerId;
+        // F3-2 (11/12): o morador trocava o PRÓPRIO `tipo` (ex.: "funcionario") e passava a entrar nas áreas sociais
+        // sem reserva; e uma edição sem `tipo` regravava o default 'proprietario' (inquilino virava proprietário).
+        // Na edição o tipo só muda quando vem no corpo, nunca na autoedição (salvo o síndico), e "funcionario" só
+        // pelo síndico.
+        const tipoInformado = mor.tipo != null || mor.vinculo != null;
+        let tipoEdicao: string | undefined = tipoInformado ? tipo : undefined;
+        if (tipoEdicao && autoedicao && !isSindicoEstrito(user)) tipoEdicao = undefined;
+        if (tipoEdicao && tipoEdicao !== String(atual.tipo ?? '').toLowerCase() && tipoEdicao === 'funcionario') {
+          assertSindicoEstrito(user, 'marcar morador como funcionário');
+        }
 
         // Autoedição do e-mail de acesso: prova de posse com a senha atual —
         // ANTES do conflito, para e-mail em uso e livre terem a mesma resposta.
@@ -5346,7 +5356,7 @@ export class MobileAuthService {
               ...(mor.email !== undefined && { email: mor.email }),
               ...(mor.telefone !== undefined && { telefone: mor.telefone }),
               ...(mor.data_nascimento && { data_nascimento: this.parseDate(mor.data_nascimento) }),
-              ...(tipo && { tipo }),
+              ...(tipoEdicao && { tipo: tipoEdicao }),
               ...(photoUrl !== null && { foto_pessoa: photoUrl }),
               ...(mor.extra1 !== undefined && { extra1: mor.extra1 || null }),
               ...(mor.extra2 !== undefined && { extra2: mor.extra2 || null }),
@@ -6657,6 +6667,25 @@ export class MobileAuthService {
     throw new ForbiddenException('Você não está vinculado a esta unidade.');
   }
 
+  /**
+   * F3-1 (11/12): placa e tag abrem o portão, então cadastrar/editar veículo pelo app exige vínculo ATUAL com uma
+   * unidade (Apartamentos_Users) — a linha de Moradores sozinha não basta: o morador marcado "Sem unidade" (saiu)
+   * continua com ela e cadastrava placa/tag com o token do app. Com a unidade escolhida, o vínculo tem de ser com ela.
+   */
+  private async exigirVinculoAtualParaVeiculo(idUser: number, m: { id_condominio: number; apto?: any }) {
+    const vinc = await this.prisma.apartamentos_Users.findFirst({
+      where: {
+        id_user: idUser,
+        ...(m.apto?.id ? { id_apto: Number(m.apto.id) } : {}),
+        apartamento: { id_condominio: m.id_condominio, condominio: { ativo: 1 } },
+      },
+      select: { id_apto: true },
+    });
+    if (!vinc) {
+      throw new ForbiddenException('Você não está vinculado a uma unidade deste condomínio. Fale com o síndico.');
+    }
+  }
+
   /** Normaliza e valida (padrão antigo ou Mercosul); lança 400 se inválida. */
   private normalizarPlaca(v: any) {
     return validarPlaca((v?.placa ?? '').toString());
@@ -6691,6 +6720,7 @@ export class MobileAuthService {
     if (!placa) throw new BadRequestException('Placa é obrigatória.');
     const m = await this.resolveMoradorId(idUser, idCondominio, idApartamento);
     if (!m) throw new BadRequestException('Você não é morador deste condomínio.');
+    await this.exigirVinculoAtualParaVeiculo(idUser, m);
     try {
       const criado = await this.prisma.veiculos.create({
         data: {
@@ -6848,6 +6878,7 @@ export class MobileAuthService {
     if (!placa) throw new BadRequestException('Placa é obrigatória.');
     const m = await this.resolveMoradorId(idUser, idCondominio, idApartamento);
     if (!m) throw new BadRequestException('Acesso negado.');
+    await this.exigirVinculoAtualParaVeiculo(idUser, m);
     try {
       // updateMany escopado ao morador — não deixa editar carro de outro.
       const r = await this.prisma.veiculos.updateMany({
