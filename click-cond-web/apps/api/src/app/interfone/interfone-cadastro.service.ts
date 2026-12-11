@@ -578,7 +578,10 @@ export class InterfoneCadastroService {
     // pelo CPF + sobrenomes, com outro primeiro nome, fica sem foto nova e sem rosto.
     // N4 (análise de 10/12): agnome estrito — o pai não ganha a foto/rosto do Júnior (nem o contrário).
     // N7 (10/12): achada pelo documento, a grafia variante (Kaique × Caique) também conta.
-    const nomeCompletoBate = !!pessoa && (porDocumento ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
+    // Regressões 11/12 (ponto 7): no fluxo do MORADOR o documento é o que a IA ouviu — a Pessoa cujo
+    // documento também só foi dito à IA não ganha foto nem rosto por ele (o porteiro confere ao vivo).
+    const docSoDaIa = perfil.origem === 'morador_interfone' && porDocumento && pessoa?.doc_origem === 'ia';
+    const nomeCompletoBate = !!pessoa && !docSoDaIa && (porDocumento ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pedido do dono (30/11): o porteiro viu a pessoa ao vivo, tirou a foto (aprovada) e ela autorizou
     // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
     // a foto de uma Pessoa existente). Só a foto tirada neste formulário (`fotoNova`, revisão I2: nunca
@@ -881,7 +884,12 @@ export class InterfoneCadastroService {
     // Foto/rosto da Pessoa reaproveitada só com o nome completo batendo (nomesBatem).
     // N4 (análise de 10/12): agnome estrito, como no cadastro na chamada.
     // N7 (10/12): achada pelo documento do pedido, a grafia variante também conta.
-    const nomeCompletoBate = !!pessoa && !porTolerancia && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
+    // Regressões 11/12 (ponto 7): a Pessoa cujo documento só foi DITO à IA (`doc_origem = 'ia'`) não é
+    // conferida por outro pedido da IA — reaproveita (visita, PIN) sem trocar a foto nem levar o rosto
+    // dela ao facial: quem ligou agora pode não ser quem a criou. O selo só sai com gente conferindo.
+    const docSoDaIa = pessoa?.doc_origem === 'ia';
+    const nomeCompletoBate =
+      !!pessoa && !porTolerancia && !docSoDaIa && (identidade.pessoa ? nomesBatemComDocumento : nomesBatem)(pessoa.nome, nome, AGNOME_ESTRITO);
     // Pessoa reaproveitada sem foto ganha a da câmera (a que tem foto nunca é trocada; o snapshot
     // guardado só como registro conta como sem foto) — só se ela não tiver nenhuma visita aberta:
     // senão o rosto de quem está no portão passaria a valer nas visitas dela (de qualquer unidade).

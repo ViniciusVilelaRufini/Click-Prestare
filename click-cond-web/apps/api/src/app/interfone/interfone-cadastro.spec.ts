@@ -326,6 +326,24 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(m.tabelas['pessoas'][0]).toMatchObject({ nome: 'Carlos E. Souza', foto_pessoa: FOTO_VISITANTE });
   });
 
+  // Regressões 11/12 (ponto 7): a Pessoa cujo documento só foi DITO à IA (doc_origem='ia') não é
+  // conferida por outro pedido da IA: reaproveita a Pessoa (visita e PIN), sem zerar o selo, sem trocar
+  // a foto e sem levar o rosto dela ao facial (quem ligou pode não ser quem a criou).
+  it('Pessoa com documento só da IA: o pedido da IA reaproveita sem zerar o selo, sem trocar nem sincronizar o rosto', async () => {
+    const m = montar({
+      pessoas: [{ id: 52, id_condominio: 1, nome: 'Carlos E. Souza', doc_identificacao: 'MG12345678', doc_origem: 'ia', tipo_pessoa: 'visitante', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg', face_sync_status: 'synced' }],
+      visitas: [{ id: 62, id_pessoa: 52, id_condominio: 1, id_apartamento: 100, liberado: 0, data_saida: new Date(AGORA - 86_400_000), data_entrada: new Date(AGORA - 90_000_000) }],
+    });
+    const { idPedido } = await pedidoDaIa(m, { documento: 'mg 12.345.678' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['pessoas']).toHaveLength(1);
+    const nova = m.tabelas['visitas'].find((v: any) => v.id !== 62);
+    expect(nova).toMatchObject({ id_pessoa: 52, liberado: 1 });
+    expect(m.tabelas['pessoas'][0]).toMatchObject({ doc_origem: 'ia', foto_pessoa: 'https://arquivos.exemplo/visitantes/antiga.jpg' });
+    expect(m.facialCadastro.syncPessoa).not.toHaveBeenCalledWith(52);
+  });
+
   it('pedreiro com a visita da semana aberta na unidade: reaproveita essa visita (nada novo, nada revogado)', async () => {
     const pedreiro = {
       id: 80,
