@@ -345,7 +345,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
     if (!fim || fim !== this.terminoPadrao) return;
     this.novo.data_hora_termino = this.terminoPadrao = this.localDateTime(24 * 30);
     this.dicaRecorrente.set(
-      'Acesso recorrente: o "Liberado até" foi para daqui a 30 dias. Ajuste até quando vale o acesso (ou deixe em branco para não ter data final).',
+      'Acesso recorrente: o "Liberado até" foi para daqui a 30 dias. Ajuste até quando vale o acesso (ou deixe em branco: recorrente vale 1 ano; visita de um dia vale até o fim do dia).',
     );
   }
 
@@ -1292,7 +1292,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       return;
     }
     // "Liberado até" antes de "a partir de" deixava a visita liberada com uma
-    // janela impossível. Vazio no término = acesso contínuo (continua valendo).
+    // janela impossível. Vazio no término = padrão da API (recorrente 1 ano; um dia, fim do dia).
     const { data_hora_inicio: ini, data_hora_termino: fim } = this.novo;
     if (!(this.editingId && this.editandoIdentidade()) && ini && fim && fim <= ini) {
       this.erroForm.set('"Liberado até" precisa ser depois de "Liberado a partir de".');
@@ -1304,7 +1304,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       const inicioMs = ini ? instanteSaoPaulo(ini) : this.agoraMs();
       if (instanteSaoPaulo(fim) - inicioMs < 24 * 3600_000) {
         this.erroForm.set(
-          'Acesso recorrente: o "Liberado até" precisa cobrir mais de um dia (até quando vale o acesso) — ou deixe em branco para acesso contínuo.',
+          'Acesso recorrente: o "Liberado até" precisa cobrir mais de um dia (até quando vale o acesso) — ou deixe em branco: recorrente vale 1 ano; visita de um dia vale até o fim do dia.',
         );
         return;
       }
@@ -1337,15 +1337,15 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
       }
     }
 
-    // Sem "Liberado até" o acesso fica permanente: confirma antes de gravar (PIN e facial sem prazo).
+    // Sem "Liberado até" a API grava o padrão (recorrente 1 ano; um dia, fim do dia): confirma antes de gravar.
     const semPrazoConfirmado = this.semPrazoConfirmado;
     this.semPrazoConfirmado = false;
     if (!(this.editingId && this.editandoIdentidade()) && modo === 'liberar' && !fim && !semPrazoConfirmado) {
       void this.confirm
         .ask({
-          title: 'Acesso sem prazo',
-          message: 'O campo "Liberado até" está em branco: o acesso ficará permanente (sem prazo) até alguém revogar. Deseja continuar?',
-          confirmLabel: 'Liberar sem prazo',
+          title: 'Sem "Liberado até"',
+          message: 'O campo "Liberado até" está em branco: acesso recorrente (dias da semana) vale 1 ano; visita de um dia vale até o fim do dia. Deseja continuar?',
+          confirmLabel: 'Liberar com o padrão',
         })
         .then((ok) => {
           if (ok) {

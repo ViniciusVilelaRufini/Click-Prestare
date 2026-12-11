@@ -2858,12 +2858,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         nome: dto.nome,
         doc_identificacao: dto.doc_identificacao ?? null,
         data_hora_inicio: parseLocalTimeToUTC(dto.data_hora_inicio),
-        // Segurança 11/12 (A1): sem término, o padrão (visitante: fim do dia; prestador: 365 dias).
+        // Segurança 11/12 (A1): sem término, o padrão (visitante: fim do dia; prestador/recorrente: 365 dias).
         data_hora_termino: terminoPadraoVisita(
           parseLocalTimeToUTCNullable(dto.data_hora_termino),
           dto.is_prestador,
           Date.now(),
           parseLocalTimeToUTC(dto.data_hora_inicio),
+          dto.dias_semana,
         ),
         is_visitante: dto.is_visitante ?? 1,
         is_prestador: dto.is_prestador ?? 0,
@@ -3561,6 +3562,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         dto.is_prestador ?? ref.is_prestador,
         Date.now(),
         visitaData.data_hora_inicio ?? ref.data_hora_inicio,
+        dto.dias_semana !== undefined ? dto.dias_semana : ref.dias_semana,
       );
     }
     // E5: só um lado mudou — confere contra o lado gravado.
@@ -5162,6 +5164,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
               dto.is_prestador ?? refLegado.is_prestador,
               Date.now(),
               dto.data_hora_inicio !== undefined ? parseLocalTimeToUTC(dto.data_hora_inicio) : refLegado.data_hora_inicio,
+              dto.dias_semana !== undefined ? dto.dias_semana : refLegado.dias_semana,
             ),
           }),
           ...(dto.is_visitante !== undefined && { is_visitante: dto.is_visitante }),

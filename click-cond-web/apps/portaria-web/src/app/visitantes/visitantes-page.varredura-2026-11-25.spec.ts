@@ -233,7 +233,7 @@ describe('VisitantesPageComponent — varredura web 25/11', () => {
       tela.salvar();
       expect(service.create).not.toHaveBeenCalled();
       expect(tela.erroForm()).toBe(
-        'Acesso recorrente: o "Liberado até" precisa cobrir mais de um dia (até quando vale o acesso) — ou deixe em branco para acesso contínuo.',
+        'Acesso recorrente: o "Liberado até" precisa cobrir mais de um dia (até quando vale o acesso) — ou deixe em branco: recorrente vale 1 ano; visita de um dia vale até o fim do dia.',
       );
     });
 
