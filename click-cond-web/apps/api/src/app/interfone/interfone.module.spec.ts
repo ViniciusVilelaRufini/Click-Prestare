@@ -29,6 +29,8 @@ import { DeliveryService } from '../delivery/delivery.service';
 import { EncomendasModule } from '../encomendas/encomendas.module';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
 import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
+import { AlarmePlantaoService } from '../plantao/alarme-plantao.service';
+import { ALARMES_DO_PLANTAO } from '../plantao/alarme-plantao.tipos';
 import { VigiaVozService } from '../plantao/vigia-voz.service';
 import { EncomendasService } from '../encomendas/encomendas.service';
 @Global()
@@ -100,6 +102,14 @@ it('o InterfoneModule resolve as dependências (FacialModule trocado por falso)'
   expect(ia.responsaveis).toBeInstanceOf(ResponsaveisService);
   expect(m.get(VigiaVozService, { strict: false })).toBeDefined();
   expect(m.get(AlertaPlantaoService, { strict: false })).toBeDefined();
+  // Alarme que acorda: a emergência da IA, o aviso do plantão e o vigia recebem a cascata (sem ela, só aviso comum).
+  const cascata = m.get(AlarmePlantaoService, { strict: false });
+  expect(cascata).toBeInstanceOf(AlarmePlantaoService);
+  expect(alerta.alarmes).toBe(cascata);
+  expect((m.get(AlertaPlantaoService, { strict: false }) as any).alarmes).toBe(cascata);
+  expect((m.get(VigiaVozService, { strict: false }) as any).alarmes).toBe(cascata);
+  // As rotas do app/console recebem o núcleo pelo token: tem de ser a mesma instância (não um provisório).
+  expect(m.get(ALARMES_DO_PLANTAO, { strict: false })).toBe(cascata);
   expect(alerta.notifications).toBeDefined();
   expect(m.get(ChatIaService, { strict: false })).toBeDefined();
   // Escuta da IA: lê a chamada pelo núcleo e emite só para o porteiro (RealtimeGateway).

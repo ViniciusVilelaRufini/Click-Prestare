@@ -7,47 +7,11 @@
  * `useExisting: AlarmePlantaoService`.
  */
 
-export type MotivoAlarme = 'alarme' | 'voz_fora' | 'emergencia' | 'teste';
-export type EstadoAlarme = 'tocando' | 'ciente' | 'encerrado';
-
-export interface AlarmeDetalhe {
-  id: number;
-  motivo: MotivoAlarme;
-  titulo: string;
-  corpo: string;
-  condominio: string;
-  /** ISO */
-  criado_em: string;
-  estado: EstadoAlarme;
-  ciente_nome: string | null;
-  encerrado_motivo: string | null;
-  sou_alvo_agora: boolean;
-  repeticoes: number;
-}
-
-export interface ToqueDoAlarme {
-  id_user: number;
-  nome: string | null;
-  passo: number;
-  canal: string;
-  resultado: string;
-  criado_em: string;
-}
-
-export interface AlarmeDoDia extends AlarmeDetalhe {
-  toques: ToqueDoAlarme[];
-}
-
-export type MotivoNegado =
-  | 'nao_existe'
-  | 'proibido'
-  | 'encerrado'
-  | 'ja_ciente'
-  | 'nao_e_a_vez'
-  | 'teto'
-  | 'nao_responsavel';
-
-export type Negado = { ok: false; motivo: MotivoNegado; ciente_nome?: string | null };
+// Tipos do domínio: uma só fonte, em alarme-regras.ts (núcleo). Reexportados aqui para as rotas.
+import type { AlarmeDetalhe, AlarmeDoDia, Negado } from './alarme-regras';
+export type { AlarmeDetalhe, AlarmeDoDia, EstadoAlarme, MotivoAlarme, Negado } from './alarme-regras';
+export type ToqueDoAlarme = AlarmeDoDia['toques'][number];
+export type MotivoNegado = Negado['motivo'];
 
 /** O que as rotas usam do núcleo (subconjunto de `AlarmePlantaoService`). */
 export interface AlarmesDoPlantao {

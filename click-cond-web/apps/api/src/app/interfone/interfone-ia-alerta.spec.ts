@@ -46,7 +46,7 @@ function estadoFalso() {
   };
 }
 
-function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean; estado?: any; responsaveis?: any } = {}) {
+function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: boolean; estado?: any; responsaveis?: any; alarmes?: any } = {}) {
   const alertas: any[] = opcoes.alertas ?? [];
   const usuarios: Usuario[] = opcoes.usuarios ?? [
     { id: 1, name: 'Síndica Ana', email: 'ana@boavista.test', fcm_token: 'tok-ana', is_sindico: 1, conds: [1] },
@@ -86,7 +86,7 @@ function montar(opcoes: { usuarios?: Usuario[]; alertas?: any[]; semRealtime?: b
   const notifications: any = { sendPushNotification: jest.fn(async () => 'msg-id') };
   const mail: any = { sendAlertaPortariaVirtual: jest.fn(async () => undefined) };
   const realtime: any = opcoes.semRealtime ? undefined : { emitirPortaria: jest.fn(), emitirCentral: jest.fn() };
-  const svc = new InterfoneIaAlertaService(prisma, notifications, mail, realtime, opcoes.responsaveis);
+  const svc = new InterfoneIaAlertaService(prisma, notifications, mail, realtime, opcoes.responsaveis, opcoes.alarmes);
   const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
   (svc as any).logger = logger;
   return { svc, prisma, notifications, mail, realtime, alertas, logger };
@@ -171,6 +171,42 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     const s = montar({ usuarios, responsaveis: { daHora: jest.fn(async () => [{ idUser: 9, nome: 'Zé', papel: 'zelador' }]) } });
     await alertarEsperando(s.svc, chamada(), { motivo: 'Gente estranha', tipo: 'ia_suspeita' });
     expect(s.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-ana']);
+  });
+
+  it('emergência aciona o alarme (origem = chamada) e quem está na cascata sai do push/e-mail comum', async () => {
+    const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1]) };
+    const u = montar({ alarmes });
+    const r = await alertarEsperando(u.svc, chamada(), { motivo: 'Pessoa passando mal', tipo: 'ia_urgente' });
+    expect(r).toEqual({ entregue: true });
+    expect(alarmes.acionar).toHaveBeenCalledWith(
+      expect.objectContaining({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:chamada:50', titulo: 'Emergência na portaria', origem: { tipo: 'chamada', id: 50 } }),
+      expect.any(Date),
+    );
+    // Ana (id 1) toca pelo alarme; Beto (app antigo) segue com o push + e-mail de hoje.
+    expect(u.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-beto']);
+    expect(u.mail.sendAlertaPortariaVirtual.mock.calls.map((c: any[]) => c[0])).toEqual(['beto@boavista.test']);
+  });
+
+  it('todos na cascata: entregue sem aviso comum; alarme falhou: todos com o aviso de hoje', async () => {
+    const todos = montar({ alarmes: { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1, 2]) } });
+    expect(await alertarEsperando(todos.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(todos.notifications.sendPushNotification).not.toHaveBeenCalled();
+    expect(todos.logger.error).not.toHaveBeenCalled();
+
+    const falhou = montar({ alarmes: { acionar: jest.fn(async () => { throw new Error('banco'); }), filaAberta: jest.fn() } });
+    expect(await alertarEsperando(falhou.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' })).toEqual({ entregue: true });
+    expect(falhou.notifications.sendPushNotification).toHaveBeenCalledTimes(2);
+
+    const legado = montar({ alarmes: { acionar: jest.fn(async () => 'legado'), filaAberta: jest.fn() } });
+    await alertarEsperando(legado.svc, chamada(), { motivo: 'Socorro', tipo: 'ia_urgente' });
+    expect(legado.notifications.sendPushNotification).toHaveBeenCalledTimes(2);
+  });
+
+  it('suspeita não aciona o alarme', async () => {
+    const alarmes = { acionar: jest.fn(async () => 'tocando'), filaAberta: jest.fn(async () => [1]) };
+    const u = montar({ alarmes });
+    await alertarEsperando(u.svc, chamada(), { motivo: 'Gente estranha', tipo: 'ia_suspeita' });
+    expect(alarmes.acionar).not.toHaveBeenCalled();
   });
 
   it('responsáveis fora do ar não tiram o aviso dos síndicos', async () => {

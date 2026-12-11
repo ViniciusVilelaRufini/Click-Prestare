@@ -674,6 +674,14 @@ describe('central — alertas do Guarita', () => {
     expect(m.tabelas['guarita_Alertas'].find((x: any) => x.id === 3).visto_em).toBeNull();
   });
 
+  it('visto encerra o alarme que acorda do alerta (resolverPorOrigem)', async () => {
+    const m = montar();
+    const alarmes = { resolverPorOrigem: jest.fn(async () => undefined) };
+    (m.central as any).alarmes = alarmes;
+    await m.ctrl.alertaVisto(1, TOKEN_OPERADORA);
+    expect(alarmes.resolverPorOrigem).toHaveBeenCalledWith('guarita_alerta', 1, 'Central: Olga Operadora');
+  });
+
   it('visto emite alerta:visto na sala da central (a sirene para para todos os operadores)', async () => {
     const m = montar();
     await m.ctrl.alertaVisto(1, TOKEN_OPERADORA);

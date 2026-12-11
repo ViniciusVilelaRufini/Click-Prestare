@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
+import { AlarmePlantaoService } from '../plantao/alarme-plantao.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
@@ -61,6 +62,8 @@ const TITULO_PLANTAO: Record<string, string> = {
   [TIPOS_ALERTA.portaViolada]: 'Porta violada',
   [TIPOS_ALERTA.portaAberta]: 'Porta aberta',
 };
+/** Alertas que tocam como alarme que acorda (com "Ciente"); D5: "porta aberta" fica como aviso comum. */
+const ALARME_QUE_ACORDA: ReadonlySet<string> = new Set([TIPOS_ALERTA.panico, TIPOS_ALERTA.portaViolada]);
 /**
  * Só o evento ao vivo e recente avisa o plantão (revisão final F12): a recuperação relê a memória do
  * Guarita (até 8.192 eventos) e um pânico de dias atrás não pode acordar ninguém de madrugada.
@@ -99,6 +102,8 @@ export class GuaritaEventosService {
     @Optional() private readonly realtime?: RealtimeGateway,
     /** Avisa os responsáveis de plantão (push e e-mail) dos alarmes que pedem gente. */
     @Optional() private readonly plantao?: AlertaPlantaoService,
+    /** Visto no console encerra o alarme que acorda (cascata com "Ciente") deste alerta. */
+    @Optional() private readonly alarmes?: AlarmePlantaoService,
   ) {
     this.estado = new EstadoCompartilhado(prisma);
   }
@@ -324,14 +329,14 @@ export class GuaritaEventosService {
     });
     await this.avisarAlerta(alerta);
     // Fora do avisarAlerta: sem realtime (nenhum console aberto) o responsável ainda precisa saber.
-    this.avisarPlantao(device, tipo, alerta.descricao, ocorrido, origem);
+    this.avisarPlantao(device, tipo, alerta.descricao, ocorrido, origem, alerta.id);
   }
 
   /**
    * Pânico e porta violada/aberta chegam ao celular do responsável; os demais tipos ficam no console.
    * Só ao vivo e recente (F12) e em segundo plano (F13): o dedup fica dentro do AlertaPlantaoService.
    */
-  private avisarPlantao(device: GuaritaDoAgente, tipo: string, descricao: string, ocorrido: Date | null, origem: string): void {
+  private avisarPlantao(device: GuaritaDoAgente, tipo: string, descricao: string, ocorrido: Date | null, origem: string, idAlerta: number): void {
     const titulo = TITULO_PLANTAO[tipo];
     if (!titulo || !this.plantao) return;
     if (origem === 'recuperacao') return;
@@ -344,6 +349,9 @@ export class GuaritaEventosService {
           titulo,
           corpo: descricao,
           ...(ocorrido ? { quando: ocorrido } : {}),
+          // Pânico e porta violada tocam como alarme; "porta aberta" segue aviso comum (decisão D5).
+          ...(ALARME_QUE_ACORDA.has(tipo) ? { alarme: 'alarme' as const } : {}),
+          origem: { tipo: 'guarita_alerta' as const, id: idAlerta },
         }),
       )
       .then(
@@ -426,6 +434,8 @@ export class GuaritaEventosService {
       where: { id: alerta.id, visto_em: null },
       data: { visto_em: new Date(), visto_por: quem },
     });
+    // O alarme que acorda deste alerta para de tocar ("Visto no console por X"). Nunca lança.
+    await this.alarmes?.resolverPorOrigem('guarita_alerta', alerta.id, quem);
     return { ok: true };
   }
 }

@@ -50,7 +50,8 @@ export type AuditoriaAcao =
   | 'INTERFONE_RESPONSAVEIS_ALTERADOS' // síndico trocou os responsáveis de plantão da portaria
   | 'INTERFONE_CONFIG'  // síndico/CRM mudou a configuração do interfone (módulo, ramais, faciais, monitores)
   | 'INTERFONE_TRANSCRICAO_VER' // operador da central abriu a transcrição da conversa com a portaria virtual (IA)
-  | 'INTERFONE_CPF_CONSULTA'; // porteiro consultou um CPF na chamada (detalhes: só o hash, nunca o CPF)
+  | 'INTERFONE_CPF_CONSULTA' // porteiro consultou um CPF na chamada (detalhes: só o hash, nunca o CPF)
+  | 'PLANTAO_ALARME_CIENTE'; // responsável de plantão deu "Ciente" no alarme que acorda (ou atendeu a emergência)
 
 /**
  * Em qual tabela `autor_id` vive (audit_logs.autor_tipo):

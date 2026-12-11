@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaService } from '../prisma/prisma.service';
 import { promoverAparelhoMaisRecente } from './aparelho-principal.util';
+import { mensagemDoAlarme, CargaAlarme, CargaFimAlarme, OpcoesAlarme } from '../plantao/alarme-cargas';
 
 @Injectable()
 export class NotificationsService implements OnModuleInit {
@@ -152,11 +153,15 @@ export class NotificationsService implements OnModuleInit {
    * conta própria (card ao vivo no Android). Sem bloco `notification`: com
    * ele o Android exibiria uma notificação do sistema por cima da do app.
    */
-  async enviarDados(token: string, data: Record<string, string>): Promise<'ok' | 'morto' | 'falha' | 'desligado'> {
+  async enviarDados(
+    token: string,
+    data: Record<string, string>,
+    ttlMs: number = 5 * 60 * 1000,
+  ): Promise<'ok' | 'morto' | 'falha' | 'desligado'> {
     if (!this.enabled) return 'desligado';
     if (!token) return 'falha';
     try {
-      await admin.messaging().send({ token, data, android: { priority: 'high', ttl: 5 * 60 * 1000 } });
+      await admin.messaging().send({ token, data, android: { priority: 'high', ttl: ttlMs } });
       return 'ok';
     } catch (error) {
       const code = (error as any)?.errorInfo?.code ?? '';
@@ -165,6 +170,33 @@ export class NotificationsService implements OnModuleInit {
         return 'morto';
       }
       this.logger.warn(`Falha ao enviar push de dados: ${(error as any)?.message ?? error}`);
+      return 'falha';
+    }
+  }
+
+  /**
+   * Push do alarme de plantão (ou o fim dele) para UM aparelho já escolhido pela cascata: sem o
+   * fan-out de `sendPushNotification`. A carga sai de `plantao/alarme-cargas.ts`. Token morto sai da
+   * tabela, como nos outros envios.
+   */
+  async enviarAlarme(
+    token: string,
+    plataforma: string | null | undefined,
+    carga: CargaAlarme | CargaFimAlarme,
+    opcoes: OpcoesAlarme = {},
+  ): Promise<'ok' | 'morto' | 'falha' | 'desligado'> {
+    if (!this.enabled) return 'desligado';
+    if (!token) return 'falha';
+    try {
+      await admin.messaging().send(mensagemDoAlarme(token, plataforma, carga, opcoes));
+      return 'ok';
+    } catch (error) {
+      const code = (error as any)?.errorInfo?.code ?? '';
+      if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
+        await this.esquecerToken(token);
+        return 'morto';
+      }
+      this.logger.warn(`Falha ao enviar o alarme de plantão: ${(error as any)?.message ?? error}`);
       return 'falha';
     }
   }
