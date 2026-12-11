@@ -3034,11 +3034,14 @@
 
           <!-- Conteúdo scrollável -->
           <div class="flex-1 overflow-y-auto p-6 space-y-5">
+            @if (detalheFoco(); as f) {
+              <app-detalhe-visitante-foco [dados]="d" [foco]="f" [prestador]="isPrestadorModo()" [diasPermitidos]="diasPermitidosTexto(d.visitante)" (voltar)="voltarFoco()" />
+            } @else {
             <!-- KPIs -->
             <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
               <div
-                class="ps-pessoa-kpi" style="--tom: var(--signal-ok)"
-              >
+                class="ps-pessoa-kpi cursor-pointer hover:border-[var(--ink-muted)]" style="--tom: var(--signal-ok)" role="button" tabindex="0" (click)="abrirFoco({ tipo: 'entradas' })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'entradas' })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'entradas' })" aria-label="Ver detalhes: entradas"
+              ><span aria-hidden="true" class="absolute top-2 right-3 text-[var(--ink-subtle)]">›</span>
                 <div
                   class="ps-label mb-2"
                 >
@@ -3051,8 +3054,8 @@
                 </div>
               </div>
               <div
-                class="ps-pessoa-kpi" style="--tom: var(--ink-subtle)"
-              >
+                class="ps-pessoa-kpi cursor-pointer hover:border-[var(--ink-muted)]" style="--tom: var(--ink-subtle)" role="button" tabindex="0" (click)="abrirFoco({ tipo: 'saidas' })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'saidas' })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'saidas' })" aria-label="Ver detalhes: saídas"
+              ><span aria-hidden="true" class="absolute top-2 right-3 text-[var(--ink-subtle)]">›</span>
                 <div
                   class="ps-label mb-2"
                 >
@@ -3065,8 +3068,8 @@
                 </div>
               </div>
               <div
-                class="ps-pessoa-kpi"
-              >
+                class="ps-pessoa-kpi cursor-pointer hover:border-[var(--ink-muted)]" role="button" tabindex="0" (click)="abrirFoco({ tipo: 'permanencia' })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'permanencia' })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'permanencia' })" aria-label="Ver detalhes: permanência média"
+              ><span aria-hidden="true" class="absolute top-2 right-3 text-[var(--ink-subtle)]">›</span>
                 <div
                   class="ps-label mb-2"
                 >
@@ -3082,8 +3085,8 @@
                 </div>
               </div>
               <div
-                class="ps-pessoa-kpi"
-              >
+                class="ps-pessoa-kpi cursor-pointer hover:border-[var(--ink-muted)]" role="button" tabindex="0" (click)="abrirFoco({ tipo: 'metodo' })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'metodo' })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'metodo' })" aria-label="Ver detalhes: método"
+              ><span aria-hidden="true" class="absolute top-2 right-3 text-[var(--ink-subtle)]">›</span>
                 <div
                   class="ps-label mb-2"
                 >
@@ -3134,7 +3137,8 @@
                 <div class="space-y-1.5 max-h-[175px] overflow-y-auto pr-1">
                   @for (a of d.stats.apartamentosVisitados; track a.id) {
                     <div
-                      class="bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-white/10 rounded-xl px-3 py-2 shadow-2xs hover:border-slate-100 transition flex items-center justify-between gap-3"
+                      class="bg-white dark:bg-slate-800/90 border border-slate-200/80 dark:border-white/10 rounded-xl px-3 py-2 shadow-2xs hover:border-slate-100 transition flex items-center justify-between gap-3 cursor-pointer hover:border-[var(--ink-muted)]"
+                      role="button" tabindex="0" (click)="abrirFoco({ tipo: 'apartamento', idApartamento: a.id })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'apartamento', idApartamento: a.id })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'apartamento', idApartamento: a.id })" [attr.aria-label]="'Ver detalhes: ' + a.blocoApto"
                     >
                       <div class="flex items-center gap-2.5 min-w-0">
                         <div
@@ -3169,6 +3173,7 @@
                       >
                         {{ a.visitas }} {{ a.visitas === 1 ? 'registro de visita' : 'registros de visita' }}
                       </span>
+                      <span aria-hidden="true" class="text-[var(--ink-subtle)] shrink-0">›</span>
                     </div>
                   }
                 </div>
@@ -3221,7 +3226,7 @@
 
               <!-- Destino e Autorizador em Cards Rápidos -->
               <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-200/60 dark:border-white/5 flex items-center gap-3">
+                <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-200/60 dark:border-white/5 flex items-center gap-3 cursor-pointer hover:border-[var(--ink-muted)]" role="button" tabindex="0" (click)="abrirFoco({ tipo: 'unidade' })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'unidade' })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'unidade' })" aria-label="Ver detalhes: unidade de destino">
                   <div class="w-9 h-9 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 flex items-center justify-center shrink-0">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
@@ -3235,9 +3240,10 @@
                       {{ d.visitante.blocoAptoAtual || '—' }}
                     </div>
                   </div>
+                  <span aria-hidden="true" class="text-[var(--ink-subtle)] shrink-0">›</span>
                 </div>
 
-                <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-200/60 dark:border-white/5 flex items-center gap-3">
+                <div class="p-3 rounded-xl bg-slate-50/80 dark:bg-white/[0.02] border border-slate-200/60 dark:border-white/5 flex items-center gap-3 cursor-pointer hover:border-[var(--ink-muted)]" role="button" tabindex="0" (click)="abrirFoco({ tipo: 'autorizacao' })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'autorizacao' })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'autorizacao' })" aria-label="Ver detalhes: autorizado por">
                   <div class="w-9 h-9 rounded-lg bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
                     <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/>
@@ -3251,11 +3257,13 @@
                       {{ d.visitante.criadoPor || 'Portaria / Condomínio' }}
                     </div>
                   </div>
+                  <span aria-hidden="true" class="text-[var(--ink-subtle)] shrink-0">›</span>
                 </div>
               </div>
 
               <!-- Seção Detalhada e Intuitiva: Janela de Acesso -->
-              <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/10 space-y-2.5">
+              <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-white/[0.03] border border-slate-200/70 dark:border-white/10 space-y-2.5 relative cursor-pointer hover:border-[var(--ink-muted)]" role="button" tabindex="0" (click)="abrirFoco({ tipo: 'janela' })" (keydown.enter)="$event.preventDefault(); abrirFoco({ tipo: 'janela' })" (keydown.space)="$event.preventDefault(); abrirFoco({ tipo: 'janela' })" aria-label="Ver detalhes: janela de acesso">
+                <span aria-hidden="true" class="absolute top-2 right-3 text-[var(--ink-subtle)]">›</span>
                 <div class="flex items-center justify-between flex-wrap gap-2">
                   <div class="flex items-center gap-1.5">
                     <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -3417,6 +3425,9 @@
                   />
                 </svg>
                 Histórico de entradas, saídas e recusas ({{ d.timeline.length }})
+                @if (d.stats.totalNegados > 0) {
+                  <button type="button" class="ml-auto normal-case tracking-normal font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]" (click)="abrirFoco({ tipo: 'recusas' })">Ver recusas ›</button>
+                }
               </h3>
               @if (d.timeline.length === 0) {
                 <div class="text-xs text-slate-500 text-center py-4">
@@ -3548,6 +3559,7 @@
                 </ul>
               }
             </div>
+            }
           </div>
 
           <!-- Footer -->

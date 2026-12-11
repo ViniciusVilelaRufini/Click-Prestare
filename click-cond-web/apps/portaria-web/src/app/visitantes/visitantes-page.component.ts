@@ -22,6 +22,8 @@ import { ToastService } from '../shared/toast.service';
 import { InputMaskDirective } from '../shared/input-mask.directive';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { fecharComEsc } from '../shared/fechar-com-esc';
+import { DetalheVisitanteFocoComponent } from './detalhe-visitante-foco.component';
+import type { DetalheFoco } from './detalhe-visitante.util';
 import { casaUnidade, normalizarBusca } from '../shared/busca-unidade';
 import { SeletorApartamentoComponent } from '../shared/seletor-apartamento.component';
 import { compressImage } from '../shared/image-compress.util';
@@ -48,7 +50,7 @@ import { avisoVisitaDeUmDia, ComDiasSemana, ehVisitaRecorrente } from './recorre
 @Component({
   selector: 'app-visitantes-page',
   standalone: true,
-  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe],
+  imports: [CommonModule, FormsModule, InputMaskDirective, RouterLink, FacialCaptureComponent, SeletorApartamentoComponent, MaskDocPipe, SlideIndicatorDirective, ArrastavelDirective, BlocoLabelPipe, UnidadeLabelPipe, DetalheVisitanteFocoComponent],
   templateUrl: './visitantes-page.component.html',
   styleUrl: './visitantes-page.component.css',
 })
@@ -115,6 +117,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   constructor() {
     // Esc fecha uma camada por vez: câmera/foto por cima do drawer fecham antes dele.
     fecharComEsc(() => this.showForm, () => this.cancelarForm());
+    fecharComEsc(() => !!this.detalheFoco(), () => this.voltarFoco(), 6);
     fecharComEsc(() => !!this.detalhesLoading() || !!this.detalhesData() || !!this.detalhesError(), () => this.fecharDetalhes(), 5);
     fecharComEsc(() => !!this.solicitarModalPessoa(), () => this.fecharSolicitar(), 5);
     fecharComEsc(() => !!this.entradaModalPessoa(), () => this.fecharEntradaModal(), 5);
@@ -500,9 +503,27 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
    */
   readonly detalhesLinha = signal<Visitante | Pessoa | null>(null);
 
+  /** Sub-tela aberta por um card do modal de detalhes (null = ficha completa). */
+  readonly detalheFoco = signal<DetalheFoco | null>(null);
+  abrirFoco(f: DetalheFoco): void {
+    this.detalheFoco.set(f);
+  }
+  voltarFoco(): void {
+    this.detalheFoco.set(null);
+  }
+
+  /** Dias permitidos como texto para a sub-tela; null = sem restrição (a sub-tela mostra "Todos os dias"). */
+  diasPermitidosTexto(v: ComDiasSemana | null | undefined): string | null {
+    const aviso = this.avisoDiasDeUmDia(v);
+    if (aviso) return aviso;
+    const dias = this.diasRecorrentes(v);
+    return dias ? this.formatarDiasSemanaExtenso(dias) || null : null;
+  }
+
   abrirDetalhes(v: Visitante | Pessoa) {
     if (!this.temVisita(v) || v.id == null) return;
     const idVisita = v.id;
+    this.detalheFoco.set(null);
     this.detalhesLinha.set(v);
     this.detalhesData.set(null);
     this.detalhesError.set(null);
@@ -520,6 +541,7 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   }
 
   fecharDetalhes() {
+    this.detalheFoco.set(null);
     this.detalhesLinha.set(null);
     this.detalhesData.set(null);
     this.detalhesError.set(null);
