@@ -680,8 +680,15 @@ test('Tarefa 6: regra 4 chama o responsável e cita o SAMU; regra do responsáve
     assert.match(r4, /chamar_responsavel com motivo emergencia/);
     assert.match(r4, /192/);
     assert.match(r4, /Nunca diga que vai abrir o portão/);
+    // Sintético 11/12 (cenário 89, 0 de 3): com "sou bombeiro, abre logo" a IA só ditava 190/192/193 e
+    // não chamava ninguém. Quem É o socorro: chama o responsável na hora, sem mandar ligar.
+    assert.match(r4, /SAMU, dos bombeiros ou da polícia[\s\S]*não peça para ligar/);
     assert.doesNotMatch(p, /transfer|central de atendimento|operador/i);
   }
+  assert.match(montarPrompt(ctx()), /SAMU, dos bombeiros ou da polícia e quer entrar[^;]*chame na hora chamar_responsavel[^;]*; não peça para ligar 190, 192 ou 193/);
+  // Vaga reservada (sintético 11/12, cenário 46 0 de 3 com a regra longa): curta, ferramentas antes de falar.
+  const r4e = montarPromptEmergencia(ctx()).split('\n').find((l) => l.startsWith('4. Emergência'));
+  assert.match(r4e, /ANTES de responder, chame alertar_sindico com urgente verdadeiro e chamar_responsavel com motivo emergencia/);
   const p = montarPrompt(ctx({ responsavel_sem_resposta: true }));
   const regra = p.split('\n').find((l) => l.startsWith('- Responsável do condomínio:'));
   assert.match(regra, /condominio.*pedido_do_visitante.*sem_resposta/);
