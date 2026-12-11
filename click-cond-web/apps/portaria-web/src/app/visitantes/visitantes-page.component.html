@@ -1394,6 +1394,9 @@
                         </button>
                       }
                     </div>
+                    @if (v.doc_origem === 'ia') {
+                      <span class="ps-tag ps-tag-ia ml-1.5" data-testid="selo-doc-ia" title="CPF dito pelo visitante à portaria virtual (IA), não conferido por ninguém">informado à IA</span>
+                    }
                   } @else {
                     <span class="text-slate-400 dark:text-slate-600">—</span>
                   }
@@ -1839,6 +1842,9 @@
                   <span class="text-slate-500 dark:text-slate-400 font-mono">
                     {{ docsRevelados().has(chavePessoa(p)) ? docsRevelados().get(chavePessoa(p)) : (p.doc_identificacao | maskDoc) }}
                   </span>
+                  @if (p.doc_origem === 'ia') {
+                    <span class="ps-tag ps-tag-ia" title="CPF dito pelo visitante à portaria virtual (IA), não conferido por ninguém">informado à IA</span>
+                  }
                 }
                 <span class="text-slate-400">·</span>
                 <span class="text-slate-500 dark:text-slate-400">

@@ -152,6 +152,8 @@ export interface Pessoa {
   pedido_expirado?: boolean;
   nome: string;
   doc_identificacao: string | null;
+  /** 'ia' = CPF dito à portaria virtual, não conferido (selo "informado à IA"); null = digitado por gente. */
+  doc_origem?: string | null;
   foto_pessoa: string | null;
   foto_documento: string | null;
   is_visitante: number | null;
