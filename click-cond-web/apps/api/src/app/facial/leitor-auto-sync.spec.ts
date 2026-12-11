@@ -54,12 +54,13 @@ describe('pushPessoaToDevices — leitor auto, prazo pós-entrada (N3)', () => {
     }],
   });
 
-  it('visita de um dia: 1 uso até 23:59:59 de hoje (não até amanhã 10:00)', async () => {
+  // Regressão 11/12 (I2): o limite no fim do dia prendia dentro quem saía depois da meia-noite.
+  it('visita de um dia: 1 uso até entrada + 24 h (sai depois da meia-noite)', async () => {
     const { svc, client } = montar();
     await svc.pushPessoaToDevices(pessoa(new Date('2026-12-11T17:00:00Z'))); // terminou 14:00 BRT
     const [, dados] = client.enrollPerson.mock.calls[0];
     expect(dados.userTimes).toBe(1);
-    expect(dados.validTo).toBe('2026-12-11 23:59:59');
+    expect(dados.validTo).toBe('2026-12-12 10:00:00');
   });
 
   it('visita que vale além de hoje: continua entrada + 24 h', async () => {
