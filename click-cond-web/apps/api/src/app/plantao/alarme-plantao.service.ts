@@ -30,6 +30,7 @@ import {
   ESPERA_CURTA_MS,
   LIMITE_EMERGENCIA,
   isentoDoTetoPorHora,
+  chaveDoAlertaGuarita,
   duracaoDoPasso,
   ehPassoIndividual,
   esperaEmergenciaMs,
@@ -921,7 +922,13 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
   /** Console ou central deram visto no alerta do Guarita: encerra `resolvido`. Nunca lança. */
   async resolverPorOrigem(tipo: 'guarita_alerta', id: number, quem: string): Promise<void> {
     try {
-      const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({ where: { origem_tipo: tipo, origem_id: id, encerrado_em: null } });
+      // O alarme nasce do 1º alerta do fato; as repetições (pânico apertado de novo) são outros alertas
+      // no console. O visto em qualquer um deles resolve o alarme do mesmo fato (mesma chave).
+      const alerta = await this.db.guarita_Alertas.findUnique({ where: { id }, select: { id_condominio: true, id_device: true, tipo: true } });
+      const mesmoFato = alerta?.id_device ? [{ id_condominio: alerta.id_condominio, chave: chaveDoAlertaGuarita(alerta.tipo, alerta.id_device) }] : [];
+      const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({
+        where: { encerrado_em: null, OR: [{ origem_tipo: tipo, origem_id: id }, ...mesmoFato] },
+      });
       for (const a of linhas) await this.encerrar(a, 'resolvido', new Date(), `Visto no console por ${umaLinha(quem) || 'alguém'}`, true);
     } catch (err: any) {
       this.logger.warn(`plantão: resolver o alarme do alerta ${id} falhou: ${err?.message ?? err}`);

@@ -119,3 +119,11 @@ export function lerFila(texto: string | null | undefined): number[] {
 export function isentoDoTetoPorHora(motivo: string, chave: string): boolean {
   return motivo === 'emergencia' || chave.startsWith('alarme:panico:') || chave.startsWith('alarme:porta_violada:');
 }
+
+/**
+ * Chave do fato de um alerta do Guarita (o mesmo tipo no mesmo aparelho): cada repetição grava outro
+ * Guarita_Alertas, mas é o mesmo alarme. O visto do console em QUALQUER alerta do fato o resolve.
+ */
+export function chaveDoAlertaGuarita(tipo: string, idDevice: number): string {
+  return `alarme:${tipo}:device:${idDevice}`;
+}

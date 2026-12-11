@@ -1,0 +1,334 @@
+/*
+ * Alarme de plantão ponta a ponta (bancada da seção 8 da spec, em memória): serviços REAIS
+ * (AlarmePlantaoService, AlertaPlantaoService, ResponsaveisService, PlantaoAppController,
+ * GuaritaEventosService) sobre o banco falso do interfone, com relógio falso (Date) andando de 5 em 5 s
+ * como o laço de produção e um GET_LOCK falso de verdade (exclusivo, com espera). Só FCM e SMTP falsos.
+ * Duas réplicas = duas instâncias dos serviços sobre o mesmo banco.
+ */
+import { HttpException, Logger } from '@nestjs/common';
+import { criarBancoFalso } from '../interfone/banco-falso.spec';
+import { ResponsaveisService } from './responsaveis.service';
+import { AlarmePlantaoService } from './alarme-plantao.service';
+import { AlertaPlantaoService } from './alerta-plantao.service';
+import { PlantaoAppController } from './plantao-app.controller';
+import { GuaritaEventosService } from '../guarita/guarita-eventos.service';
+import { PASSO_ESPERA, PASSO_TODOS } from './alarme-regras';
+
+const T = Date.parse('2026-12-11T06:00:00Z');
+const em = (s: number) => new Date(T + s * 1000);
+
+type Dev = { id_user: number; fcm_token: string; plataforma: string; alarme_versao: number; alarme_critico?: number };
+const ANDROID = (id: number): Dev => ({ id_user: id, fcm_token: `tok-${id}`, plataforma: 'android', alarme_versao: 1 });
+const IOS = (id: number): Dev => ({ id_user: id, fcm_token: `tok-${id}`, plataforma: 'ios', alarme_versao: 1 });
+
+/** GET_LOCK/RELEASE_LOCK do MySQL: exclusivo por nome, com espera (timeout em segundos ignorado: espera a liberação). */
+function lockFalso(prisma: any) {
+  const donos = new Map<string, number>();
+  const filas = new Map<string, Array<() => void>>();
+  let conexao = 0;
+  const original = prisma.$transaction;
+  prisma.$transaction = jest.fn(async (arg: any, ...resto: any[]) => {
+    if (Array.isArray(arg)) return original(arg, ...resto);
+    const id = ++conexao;
+    const tx = {
+      $queryRaw: async (partes: TemplateStringsArray, ...valores: any[]) => {
+        const sql = partes.join('?');
+        const [nome, espera] = valores;
+        if (sql.includes('GET_LOCK')) {
+          while (donos.has(nome)) {
+            if (!espera) return [{ ok: 0 }];
+            await new Promise<void>((res) => (filas.get(nome) ?? filas.set(nome, []).get(nome)!).push(res));
+          }
+          donos.set(nome, id);
+          return [{ ok: 1 }];
+        }
+        if (sql.includes('RELEASE_LOCK')) {
+          if (donos.get(nome) === id) donos.delete(nome);
+          filas.get(nome)?.shift()?.();
+          return [{ ok: 1 }];
+        }
+        throw new Error(`lock falso: SQL inesperado ${sql}`);
+      },
+    };
+    return arg(tx);
+  });
+}
+
+const USERS = [
+  { id: 50, name: 'Ana', email: 'ana@x.test', fcm_token: 'tok-50', is_sindico: 1 },
+  { id: 51, name: 'Beto', email: 'beto@x.test', fcm_token: 'tok-51', is_sindico: 1 },
+  { id: 52, name: 'Caio', email: 'caio@x.test', fcm_token: 'tok-52', is_sindico: 1 },
+  { id: 60, name: 'Estranho', email: 'x@x.test', fcm_token: 'tok-60', is_sindico: 0 },
+];
+
+function bancada(o: { sindicos: number[]; devices: Dev[]; replicas?: number; extra?: Record<string, any[]>; enviar?: (token: string, carga: any) => string }) {
+  const { prisma, tabelas } = criarBancoFalso({
+    condominios: [{ id: 1, nome: 'Boa Vista', interfone_toque_apto_s: 30 }],
+    users: USERS,
+    sindicos_Condominios: o.sindicos.map((id_user, i) => ({ id: i + 1, id_user, id_condominio: 1 })),
+    users_Devices: o.devices.map((d, i) => ({ id: i + 1, alarme_critico: 0, ...d })),
+    guarita_Alertas: [
+      { id: 7, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico no Portão 1', created_at: em(-1) },
+    ],
+    ...(o.extra ?? {}),
+  });
+  lockFalso(prisma);
+  // FCM e SMTP falsos, compartilhados pelas réplicas (contam o que saiu do cluster).
+  const notifications: any = {
+    enviarAlarme: jest.fn(async (token: string, _p: string, carga: any) => (o.enviar ? o.enviar(token, carga) : 'ok')),
+    sendPushNotification: jest.fn(async () => 'id'),
+  };
+  const mail: any = { sendAlertaPlantao: jest.fn(async () => undefined) };
+  const auditoria: any = { registrar: jest.fn(async () => undefined) };
+  const logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+  const replicas = Array.from({ length: o.replicas ?? 1 }, () => {
+    const resp = new ResponsaveisService(prisma as any);
+    const alarmes = new AlarmePlantaoService(prisma as any, resp, notifications, mail, auditoria);
+    (alarmes as any).logger = logger;
+    const alerta = new AlertaPlantaoService(prisma as any, resp, notifications, mail, alarmes);
+    (alerta as any).logger = logger;
+    const guarita = new GuaritaEventosService(prisma as any, undefined, alerta, alarmes);
+    const app = new PlantaoAppController(alarmes as any);
+    return { alarmes, alerta, guarita, app };
+  });
+  // estado_compartilhado é uma tabela no banco: as réplicas veem a mesma (o banco falso não tem a tabela).
+  const estado = (replicas[0].alarmes as any).estado;
+  for (const r of replicas) {
+    (r.alarmes as any).estado = estado;
+    (r.alerta as any).estado = estado;
+  }
+  const para = (token: string, tipo = 'alarme') =>
+    notifications.enviarAlarme.mock.calls.filter((c: any[]) => c[0] === token && c[2].tipo === tipo);
+  const fins = (token: string) => para(token, 'fim').map((c: any[]) => c[2].motivo);
+  const linha = (id = 1) => tabelas['plantao_Alarmes'].find((a) => a.id === id)!;
+  const user = (id: number) => ({ sub: id, typeAccess: 'sindico', user: { id, typeAccess: 'sindico' } }) as any;
+  let agoraS = 0;
+  /** O relógio anda de 5 em 5 s e cada réplica roda o seu tick (como o setInterval de produção). */
+  async function ate(s: number) {
+    while (agoraS < s) {
+      agoraS += 5;
+      jest.setSystemTime(em(agoraS));
+      await Promise.all(replicas.map((r) => r.alarmes.rodada()));
+      await Promise.all(replicas.map((r) => r.alarmes.ociosos()));
+    }
+  }
+  return { prisma, tabelas, notifications, mail, auditoria, logger, replicas, r: replicas[0], para, fins, linha, user, ate };
+}
+
+const panico = {
+  idCondominio: 1,
+  chave: 'alarme:panico:device:3',
+  titulo: 'Pânico acionado',
+  corpo: 'Pânico no Portão 1',
+  alarme: 'alarme' as const,
+  origem: { tipo: 'guarita_alerta' as const, id: 7 },
+};
+
+async function status(p: Promise<unknown>): Promise<number> {
+  try {
+    await p;
+    return 200;
+  } catch (e) {
+    return e instanceof HttpException ? e.getStatus() : -1;
+  }
+}
+
+beforeAll(() => Logger.overrideLogger(false));
+beforeEach(() => {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'hrtime', 'performance'] });
+  jest.setSystemTime(em(0));
+});
+afterEach(() => jest.useRealTimers());
+
+describe('bancada em memória: alarme de plantão ponta a ponta', () => {
+  it('1 responsável (Android): toca, "todos" no mesmo, e-mail uma vez, esgotado com fim; nada de "passou"', async () => {
+    const b = bancada({ sindicos: [50], devices: [ANDROID(50)] });
+    expect(await b.r.alerta.avisar(panico)).toEqual({ avisados: 1 });
+    expect(b.para('tok-50')).toHaveLength(1);
+    await b.ate(55);
+    expect(b.para('tok-50')).toHaveLength(1); // Android não re-toca
+    await b.ate(60);
+    expect(b.linha().passo).toBe(PASSO_TODOS);
+    expect(b.para('tok-50')).toHaveLength(2); // entrada no "todos"
+    expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(1);
+    await b.ate(400);
+    expect(b.linha().encerrado_motivo).toBe('esgotado');
+    expect(b.fins('tok-50')).toEqual(['esgotado']);
+    expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(1);
+  });
+
+  it('2 responsáveis, o 1º ignora: o 2º toca aos 60 s, o 1º recebe "passou"; o 2º dá Ciente pelo app → o 1º recebe "Beto está cuidando" e o console vê o visto', async () => {
+    const b = bancada({ sindicos: [50, 51], devices: [ANDROID(50), IOS(51)] });
+    await b.r.alerta.avisar(panico);
+    await b.ate(30);
+    expect(b.para('tok-51')).toHaveLength(0);
+    await b.ate(60);
+    expect(b.para('tok-51')).toHaveLength(1);
+    expect(b.fins('tok-50')).toEqual(['passou']);
+    await b.ate(90);
+    expect(b.para('tok-51')).toHaveLength(2); // re-toque do iPhone
+    expect(await status(b.r.app.ciente(1, b.user(51)))).toBe(200);
+    expect(b.fins('tok-50')).toEqual(['passou', 'ciente']);
+    expect(b.tabelas['guarita_Alertas'][0]).toMatchObject({ visto_por: 'Plantão: Beto' });
+    const lista = await b.r.guarita.listarAlertas(1, true);
+    expect(lista).toHaveLength(0);
+    await b.ate(400);
+    expect(b.para('tok-51')).toHaveLength(2); // nada toca depois do Ciente
+    expect(b.para('tok-50')).toHaveLength(1);
+  });
+
+  it('3 responsáveis, ninguém confirma: 0→1→2→todos (3 min) → esgotado aos ~6 min; e-mail uma vez a cada um', async () => {
+    const b = bancada({ sindicos: [50, 51, 52], devices: [ANDROID(50), IOS(51), ANDROID(52)] });
+    await b.r.alerta.avisar(panico);
+    await b.ate(175);
+    expect(b.linha().passo).toBe(2);
+    await b.ate(180);
+    expect(b.linha().passo).toBe(PASSO_TODOS);
+    await b.ate(355);
+    expect(b.linha().encerrado_em).toBeNull();
+    await b.ate(360);
+    expect(b.linha().encerrado_motivo).toBe('esgotado');
+    expect(b.mail.sendAlertaPlantao.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['ana@x.test', 'beto@x.test', 'caio@x.test']);
+    for (const t of ['tok-50', 'tok-51', 'tok-52']) expect(b.fins(t).filter((m: string) => m === 'esgotado')).toHaveLength(1);
+    // "passou" só nos individuais (0→1 e 1→2), nunca na entrada do "todos".
+    expect(b.fins('tok-50')).toEqual(['passou', 'esgotado']);
+    expect(b.fins('tok-51')).toEqual(['passou', 'esgotado']);
+    expect(b.fins('tok-52')).toEqual(['esgotado']);
+  });
+
+  it('Ciente corrido entre dois (duas réplicas): um 200, o outro 409 com o nome; um só fim por aparelho', async () => {
+    const b = bancada({ sindicos: [50, 51], devices: [ANDROID(50), ANDROID(51)], replicas: 2 });
+    await b.r.alerta.avisar(panico);
+    await b.ate(60);
+    const [x, y] = await Promise.all([status(b.replicas[0].app.ciente(1, b.user(50))), status(b.replicas[1].app.ciente(1, b.user(51)))]);
+    expect([x, y].sort()).toEqual([200, 409]);
+    expect(await status(b.r.app.ciente(1, b.user(50)))).toBe(409);
+    expect(b.fins('tok-50').filter((m: string) => m === 'ciente')).toHaveLength(1);
+    expect(b.fins('tok-51').filter((m: string) => m === 'ciente')).toHaveLength(1);
+    expect(await status(b.r.app.ciente(1, b.user(60)))).toBe(403);
+  });
+
+  it('Não posso: o 1º recusa → o 2º toca na hora; no "todos" o 1º não toca; GET mostra sou_alvo_agora certo', async () => {
+    const b = bancada({ sindicos: [50, 51], devices: [IOS(50), IOS(51)] });
+    await b.r.alerta.avisar(panico);
+    expect((await b.r.app.detalhe(1, b.user(50))).sou_alvo_agora).toBe(true);
+    expect(await status(b.r.app.naoPosso(1, b.user(51)))).toBe(409);
+    expect(await status(b.r.app.naoPosso(1, b.user(50)))).toBe(200);
+    expect(b.linha().passo).toBe(1);
+    expect(b.para('tok-51')).toHaveLength(1);
+    expect(b.fins('tok-50')).toEqual([]);
+    expect((await b.r.app.detalhe(1, b.user(50))).sou_alvo_agora).toBe(false);
+    await b.ate(60);
+    expect(b.linha().passo).toBe(PASSO_TODOS);
+    const antes = b.para('tok-50').length;
+    await b.ate(200);
+    expect(b.para('tok-50')).toHaveLength(antes);
+    expect(b.para('tok-51').length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('porta violada piscando 20x em 2 min: 1 alarme, as repetições contadas; o app antigo recebe 1 aviso só', async () => {
+    const b = bancada({ sindicos: [50, 51], devices: [ANDROID(50)] });
+    const porta = { ...panico, chave: 'alarme:porta_violada:device:3', titulo: 'Porta violada', corpo: 'Porta violada no Portão 1' };
+    for (let i = 0; i < 20; i++) {
+      await b.ate(i * 6);
+      await b.r.alerta.avisar({ ...porta, origem: { tipo: 'guarita_alerta', id: 100 + i } });
+    }
+    expect(b.tabelas['plantao_Alarmes']).toHaveLength(1);
+    expect(b.linha().repeticoes).toBe(19);
+    expect(b.notifications.sendPushNotification).toHaveBeenCalledTimes(1);
+    expect(b.notifications.sendPushNotification.mock.calls[0][0]).toBe('tok-51');
+  });
+
+  it('voz cai e volta: alarme "fora do ar" e depois o fim "voltou ao ar" (cancelado)', async () => {
+    const b = bancada({ sindicos: [50], devices: [ANDROID(50)] });
+    const voz = { idCondominio: 1, chave: 'voz_fora', alarme: 'voz_fora' as const, titulo: 'Portaria virtual fora do ar', corpo: 'A central de voz parou.' };
+    expect(await b.r.alerta.avisar(voz, new Date(), 60 * 60_000)).toEqual({ avisados: 1 });
+    await b.ate(20);
+    await b.r.alarmes.cancelarPorChave(1, 'voz_fora', 'A portaria virtual voltou ao ar.');
+    await b.r.alarmes.ociosos();
+    expect(b.linha().encerrado_motivo).toBe('cancelado');
+    expect(b.para('tok-50', 'fim')[0][2]).toMatchObject({ motivo: 'cancelado', texto: 'A portaria virtual voltou ao ar.' });
+    await b.ate(400);
+    expect(b.para('tok-50')).toHaveLength(1);
+  });
+
+  it('app antigo misturado com novo: o antigo recebe push comum + e-mail na hora; o novo entra na cascata', async () => {
+    const b = bancada({ sindicos: [50, 51], devices: [ANDROID(51)] });
+    await b.r.alerta.avisar(panico);
+    expect(b.notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toEqual(['tok-50']);
+    expect(b.mail.sendAlertaPlantao.mock.calls.map((c: any[]) => c[0])).toEqual(['ana@x.test']);
+    expect(b.para('tok-51')).toHaveLength(1);
+    expect(b.linha().fila).toBe('[51]');
+    // A pessoa do app antigo vê o alarme no banner e pode dar Ciente (foi alcançada pelo aviso comum).
+    expect((await b.r.app.abertos(undefined, b.user(50))).map((a: any) => a.id)).toEqual([1]);
+    expect(await status(b.r.app.ciente(1, b.user(50)))).toBe(200);
+    expect(b.fins('tok-51')).toEqual(['ciente']);
+  });
+
+  it('visto no console (Guarita) → resolvido, fim "Visto no console por X" e para de tocar', async () => {
+    const b = bancada({ sindicos: [50, 51], devices: [IOS(50), IOS(51)] });
+    await b.r.alerta.avisar(panico);
+    await b.ate(10);
+    await b.r.guarita.marcarVisto(1, 7, 'Portaria: Zé');
+    await b.r.alarmes.ociosos();
+    expect(b.linha().encerrado_motivo).toBe('resolvido');
+    expect(b.para('tok-50', 'fim')[0][2]).toMatchObject({ motivo: 'resolvido', texto: 'Visto no console por Portaria: Zé' });
+    await b.ate(400);
+    expect(b.para('tok-50')).toHaveLength(1);
+    expect(b.para('tok-51')).toHaveLength(0);
+  });
+
+  it('visto no console do alerta REPETIDO (o pânico apertado de novo) também para o alarme do mesmo fato', async () => {
+    const b = bancada({
+      sindicos: [50],
+      devices: [IOS(50)],
+      extra: {
+        guarita_Alertas: [
+          { id: 7, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico no Portão 1', created_at: em(-1) },
+          { id: 8, id_condominio: 1, id_device: 3, tipo: 'panico', descricao: 'Pânico no Portão 1', created_at: em(4) },
+        ],
+      },
+    });
+    await b.r.alerta.avisar(panico);
+    await b.ate(5);
+    expect(await b.r.alerta.avisar({ ...panico, origem: { tipo: 'guarita_alerta', id: 8 } })).toEqual({ avisados: 0, motivo: 'repetido' });
+    // O porteiro vê os dois cartões e dá visto no mais novo.
+    await b.r.guarita.marcarVisto(1, 8, 'Portaria: Zé');
+    await b.r.alarmes.ociosos();
+    expect(b.linha().encerrado_motivo).toBe('resolvido');
+  });
+
+  it('emergência sem chamada tocando → todos na hora; com a chamada do responsável tocando → espera e o atendimento vira Ciente automático', async () => {
+    const b = bancada({
+      sindicos: [50, 51],
+      devices: [ANDROID(50), ANDROID(51)],
+      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-2) }] },
+    });
+    const sem = await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:chamada:800', titulo: 'Emergência', corpo: 'SAMU' });
+    expect(sem).toBe('tocando');
+    expect(b.linha(1).passo).toBe(PASSO_TODOS);
+    const com = await b.r.alarmes.acionar({ idCondominio: 1, motivo: 'emergencia', chave: 'emergencia:chamada:900', titulo: 'Emergência', corpo: 'SAMU', origem: { tipo: 'chamada', id: 900 } });
+    expect(com).toBe('tocando');
+    expect(b.linha(2).passo).toBe(PASSO_ESPERA);
+    const tocouAntes = b.notifications.enviarAlarme.mock.calls.filter((c: any[]) => c[2].id === 2).length;
+    expect(tocouAntes).toBe(0);
+    await b.ate(15);
+    Object.assign(b.tabelas['interfone_Chamadas'][0], { estado: 'atendida', atendida_por_tipo: 'morador', atendida_por_id: 51, atendida_por_nome: 'Beto' });
+    await b.ate(20);
+    expect(b.linha(2)).toMatchObject({ encerrado_motivo: 'ciente', ciente_origem: 'chamada', ciente_nome: 'Beto' });
+    expect(b.notifications.enviarAlarme.mock.calls.filter((c: any[]) => c[2].id === 2 && c[2].tipo === 'alarme')).toHaveLength(0);
+  });
+
+  it('duas réplicas: o mesmo pânico chegando nas duas ao mesmo tempo vira 1 alarme; os ticks das duas não duplicam toque nem e-mail', async () => {
+    const b = bancada({ sindicos: [50, 51, 52], devices: [ANDROID(50), IOS(51), ANDROID(52)], replicas: 2 });
+    const [x, y] = await Promise.all([b.replicas[0].alerta.avisar(panico), b.replicas[1].alerta.avisar(panico)]);
+    expect([x.avisados, y.avisados].sort()).toEqual([0, 1]);
+    expect(b.tabelas['plantao_Alarmes']).toHaveLength(1);
+    expect(b.para('tok-50')).toHaveLength(1);
+    await b.ate(400);
+    expect(b.para('tok-51', 'alarme').filter((c: any[]) => c[2].passo === 1)).toHaveLength(2); // entrada + 1 re-toque
+    expect(b.para('tok-52', 'alarme').filter((c: any[]) => c[2].passo === 2)).toHaveLength(1);
+    expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(3);
+    for (const t of ['tok-50', 'tok-51', 'tok-52']) expect(b.fins(t).filter((m: string) => m === 'esgotado')).toHaveLength(1);
+  });
+});
