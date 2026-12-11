@@ -148,5 +148,17 @@ describe('listarPessoas (Pessoas/Visitas) — rótulos respeitam a vigência', (
       expect(p.statusLabel).toBe('Liberado');
       expect(p.apartamentosVisitados[0].liberado).toBe(true);
     });
+
+    // Segurança 11/12 (A9): o selo usa a regra da saída (vale além de hoje), não "tem dias
+    // marcados" — a visita de um dia com dias marcados que saiu não "volta outro dia".
+    it('visita de um dia com dias marcados que saiu (liberado residual): não é "Liberado"', async () => {
+      const p = await listar({
+        dias_semana: 'seg,ter,qua,qui,sex,sab,dom',
+        data_entrada: new Date(Date.now() - 3 * H),
+        data_saida: new Date(Date.now() - H),
+        data_hora_termino: new Date(Date.now() + 60_000),
+      });
+      expect(p.apartamentosVisitados[0].liberado).toBe(false);
+    });
   });
 });

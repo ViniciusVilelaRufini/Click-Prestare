@@ -55,6 +55,7 @@ import {
   dentroDoCondominio as estaDentroDoCondominio,
   escolherVisita,
   liberaNoTerminal,
+  umDiaConsumida,
   prazoRemotoEfetivoMs,
   remotaConsumida,
   vigentesParaEntrada,
@@ -4411,8 +4412,10 @@ export class FacialService {
    * = sem vaga (vale a regra curta — erra para o lado de fechar).
    */
   private async vagasVigentesComPrazoRemoto(visitas: any[]): Promise<Set<number>> {
+    // Também a visita de um dia que já entrou (segurança 11/12, A4): com vaga vigente ela segue
+    // liberando a reentrada (janela própria da vaga); sem vaga, só a saída.
     const ids = (visitas ?? [])
-      .filter((v) => ehAutorizacaoRemota(v))
+      .filter((v) => ehAutorizacaoRemota(v) || (!!v?.data_entrada && !valeAlemDeHoje(v.data_hora_termino)))
       .map((v) => Number(v.id));
     if (ids.length === 0) return new Set();
     try {
@@ -7457,6 +7460,22 @@ export class FacialService {
       }
 
       if (evento === 'entrada') {
+        // Segurança 11/12 (A3): visita OU Pessoa bloqueada não entra — por nenhum caminho (rosto,
+        // PIN, QR, tag). `v.bloqueado` já soma a Pessoa no caminho migrado; a credencial resolvida
+        // direto traz `pessoa`.
+        if (v.bloqueado === 1 || v.pessoa?.bloqueado === 1) {
+          await this.registrarEvento(device, {
+            face_id: faceIdSalvo || qrCodeLido || tagRfidLida || externalId || 'desconhecido',
+            tipo_pessoa: tipoPessoa,
+            id_pessoa: idPessoa,
+            nome_pessoa: `${nomePessoa} (Bloqueado no condomínio)`,
+            evento: 'negado',
+            confianca,
+            timestamp,
+            refs: refsDaLeitura(),
+          });
+          throw new BadRequestException('Acesso negado: este visitante/prestador está bloqueado no condomínio.');
+        }
         // Validação de janela temporal (Vigência da visita/agendamento)
         const now = timestamp;
         const inicio = v.data_hora_inicio ? new Date(v.data_hora_inicio) : now;
@@ -7488,11 +7507,12 @@ export class FacialService {
           );
         }
 
-        if (termino) {
-          const terminoComTolerancia = new Date(
-            termino.getTime() + TOLERANCIA_JANELA_MS,
-          );
-          if (now > terminoComTolerancia) {
+        // Sem término = vencida (segurança 11/12, A1): nenhum acesso vale para sempre.
+        {
+          const terminoComTolerancia = termino
+            ? new Date(termino.getTime() + TOLERANCIA_JANELA_MS)
+            : null;
+          if (!terminoComTolerancia || now > terminoComTolerancia) {
             // Se expirou temporalmente, revoga a flag liberado no banco para 0
             if (visitaAtivaMigrada) {
               await this.prisma.visitas.update({
@@ -7600,6 +7620,42 @@ export class FacialService {
             });
             throw new BadRequestException(
               `Acesso negado: a autorização do morador expirou (vale ${AUTORIZACAO_EXPIRACAO_MS / 60000} minutos depois da resposta). Peça de novo na portaria.`,
+            );
+          }
+        }
+
+        // Segurança 11/12 (A4): visita de um dia que já entrou serve só para SAIR (o visitante que
+        // saiu por um portão sem leitor não reentra com o mesmo PIN/rosto). Recorrente, prestador
+        // recorrente e vaga vigente seguem. O eco da própria entrada no backlog não é reentrada.
+        if (v.data_entrada && !valeAlemDeHoje(v.data_hora_termino, timestamp.getTime())) {
+          const ecoDaPropriaEntrada =
+            isBacklog && timestamp.getTime() <= new Date(v.data_entrada).getTime();
+          const comVaga = visitaAtivaMigrada
+            ? await this.vagasVigentesComPrazoRemoto([v])
+            : new Set<number>(
+                (await this.prisma.vagas.count({
+                  where: { id_visitante: v.id, ativo: 1, ...whereVagaVigente() },
+                })) > 0
+                  ? [v.id]
+                  : [],
+              );
+          if (!ecoDaPropriaEntrada && umDiaConsumida(v, { agora: timestamp.getTime(), comVagaVigente: comVaga })) {
+            // Rede de segurança: tira a entrada do aparelho (o rosto fica só para a saída).
+            void (visitaAtivaMigrada ? this.syncPessoa(idPessoa) : this.syncVisitante(v.id)).catch((err: any) =>
+              this.logger.warn(`Re-sync pós-uso da visita de um dia ${v.id} falhou: ${err?.message ?? err}`),
+            );
+            await this.registrarEvento(device, {
+              face_id: faceIdSalvo || qrCodeLido || tagRfidLida || externalId || 'desconhecido',
+              tipo_pessoa: tipoPessoa,
+              id_pessoa: idPessoa,
+              nome_pessoa: `${nomePessoa} (Bloqueado: visita de um dia já usada para entrar)`,
+              evento: 'negado',
+              confianca,
+              timestamp,
+              refs: refsDaLeitura(),
+            });
+            throw new BadRequestException(
+              'Acesso negado: esta visita já foi usada para entrar hoje; o código serve só para a saída. Peça nova liberação na portaria.',
             );
           }
         }
@@ -8006,7 +8062,12 @@ export class FacialService {
         // que a saída libera UMA única vez mesmo com o aparelho offline.
         // Prestador também quando entrou por autorização remota: ela valia uma
         // entrada, e o rosto tem de sair do leitor de entrada.
-        if (v.is_prestador !== 1 || (visitaAtivaMigrada && ehAutorizacaoRemota(v))) {
+        // Prestador de um dia (segurança 11/12, A2/A4) também: vale uma entrada.
+        if (
+          v.is_prestador !== 1 ||
+          !valeAlemDeHoje(v.data_hora_termino) ||
+          (visitaAtivaMigrada && ehAutorizacaoRemota(v))
+        ) {
           if (visitaAtivaMigrada) {
             void this.syncPessoa(idPessoa).catch((err) =>
               this.logger.warn(
@@ -8026,16 +8087,15 @@ export class FacialService {
         // deautorizado ao sair — pode reentrar quantas vezes quiser na janela,
         // como prestador. Sem isso, a 1ª saída zera liberado e o remove do
         // aparelho, impedindo a reentrada.
+        // Prestador com vaga vigente também (A2: o prestador de um dia sem vaga perde na saída).
         let temVagaAtiva = false;
         if (visitaAtivaMigrada) {
           temVagaAtiva =
-            v.is_prestador !== 1 &&
             (await this.prisma.vagas.count({
               where: { id_visita: visitaAtivaMigrada.id, ativo: 1, ...whereVagaVigente() },
             })) > 0;
         } else {
           temVagaAtiva =
-            v.is_prestador !== 1 &&
             (await this.prisma.vagas.count({
               where: { id_visitante: v.id, ativo: 1, ...whereVagaVigente() },
             })) > 0;
@@ -8054,14 +8114,17 @@ export class FacialService {
           !!visitaAtivaMigrada &&
           ehAutorizacaoRemota(v) &&
           (await this.vagasVigentesComPrazoRemoto([v])).size === 0;
+        // Segurança 11/12 (A2): prestador segue a regra do visitante — só mantém se vale além de
+        // hoje (o de um dia perde na saída); vaga vigente mantém. Mesma regra de mantemLiberadoNaSaida.
+        const prestadorValendo = v.is_prestador === 1 && valeAlemDeHoje(v.data_hora_termino);
         const manterLiberado =
-          !remotaSemVaga && (v.is_prestador === 1 || temVagaAtiva || recorrenteValendo);
+          !remotaSemVaga && (prestadorValendo || temVagaAtiva || recorrenteValendo);
         // Rodada de correções 30/11 (I2): liberada com término futuro ("Esta semana"/"Sempre que
-        // vier" do interfone, recorrente) guarda o PIN para a volta; o leitor de PIN só o apaga
-        // quando a liberação acaba (ou a visita não tem fim).
-        const apagarPin =
-          device.tipo === 'qrcode_reader' &&
-          !(manterLiberado && pinSobreviveASaida({ liberado: 1, data_hora_termino: v.data_hora_termino }));
+        // vier" do interfone, recorrente) guarda o PIN para a volta. Segurança 11/12 (A5): qualquer
+        // leitor (facial, tag, PIN) apaga o PIN quando a liberação acaba (ou a visita não tem fim).
+        const apagarPin = !(
+          manterLiberado && pinSobreviveASaida({ liberado: 1, data_hora_termino: v.data_hora_termino })
+        );
         // data_entrada < timestamp: um replay de backlog com timestamp ANTERIOR
         // à entrada registrada é o eco da própria entrada (mesma passagem
         // reportada 2x: ao vivo e pelo log do aparelho) — nunca uma saída real.

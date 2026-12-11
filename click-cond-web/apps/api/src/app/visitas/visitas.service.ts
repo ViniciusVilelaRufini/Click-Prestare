@@ -3,7 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { OpcoesObterOuCriar, PessoasService, pessoaTemVisitaForaDosAptos } from '../pessoas/pessoas.service';
 import { pessoaHomonimaNaUnidade } from '../pessoas/pessoa-homonima';
 import { AuditoriaService } from '../auditoria/auditoria.service';
-import { encerrarVencidasComEntrada } from '../common/visita-passagem.util';
+import { encerrarVencidasComEntrada, terminoPadraoVisita } from '../common/visita-passagem.util';
 import { CriarVisitaDto } from './dto/criar-visita.dto';
 import { validarCodigoTag } from '../common/tag-codigo.util';
 import { assertTagNaoEmUso } from '../common/tag-em-uso.util';
@@ -148,7 +148,9 @@ export class VisitasService {
     }
 
     const inicio = dto.data_hora_inicio ? new Date(dto.data_hora_inicio) : null;
-    const termino = dto.data_hora_termino ? new Date(dto.data_hora_termino) : null;
+    // Segurança 11/12 (A1): sem término a visita valia para sempre — visitante até o fim do dia,
+    // prestador por 365 dias.
+    const termino = terminoPadraoVisita(dto.data_hora_termino, dto.is_prestador, extras?.agoraMs ?? Date.now(), inicio);
 
     // Produção 02/12 (visitas 1000092 e 1000096): uma visita aberta por Pessoa e unidade — a vencida
     // com entrada e sem saída desta Pessoa NESTA unidade é fechada no fim da janela antes da nova

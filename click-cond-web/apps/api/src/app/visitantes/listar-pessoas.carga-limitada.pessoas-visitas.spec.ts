@@ -86,7 +86,8 @@ describe('listarPessoas (Pessoas/Visitas) — carga limitada de visitas', () => 
   });
 
   it('prestador liberado numa unidade antiga: a unidade aparece liberada', async () => {
-    const antiga = visita(1000001, { is_prestador: 1, liberado: 1, id_apartamento: 7, apartamento: { id: 7, bloco: 'B', apto: '201' } });
+    // Segurança 11/12 (A2/A9): prestador com acesso contínuo = término além de hoje.
+    const antiga = visita(1000001, { is_prestador: 1, liberado: 1, id_apartamento: 7, data_hora_termino: new Date(Date.now() + 30 * 24 * H), apartamento: { id: 7, bloco: 'B', apto: '201' } });
     const { svc } = montar([visita(1000050)], [antiga], 60);
     const [p]: any[] = await svc.listarPessoas(1);
     const u = p.apartamentosVisitados.find((a: any) => a.id === 7);

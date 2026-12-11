@@ -11,14 +11,41 @@ export type AuditoriaDoEncerramento = { registrar(d: any): Promise<unknown> } | 
 /** Vencidas fechadas de uma vez (a Pessoa na unidade raramente tem mais de uma). */
 const VENCIDAS_MAX = 20;
 
-/** A janela da visita já acabou (término no passado)? Sem término, nunca vence. */
+/**
+ * A janela da visita já acabou (término no passado)? Sem término = vencida (segurança 11/12, A1:
+ * nenhum acesso vale para sempre; a visita nasce com término padrão — `terminoPadraoVisita`).
+ */
 export function janelaVencida(v: { data_hora_termino?: Date | string | null }, agora = Date.now()): boolean {
-  return !!v.data_hora_termino && new Date(v.data_hora_termino).getTime() < agora;
+  return !v.data_hora_termino || new Date(v.data_hora_termino).getTime() < agora;
+}
+
+const DIA_MS = 24 * 60 * 60 * 1000;
+/** Validade padrão do prestador sem término (a mesma "sempre" = 1 ano do interfone: `janelaDaValidade`). */
+export const DIAS_PADRAO_PRESTADOR = 365;
+
+/**
+ * Término a gravar numa visita (Visitas ou a legada Visitantes). Segurança 11/12 (A1): término nulo
+ * deixava PIN, rosto e `liberado=1` valendo para sempre. Sem término informado: visitante → fim de
+ * hoje em Brasília; prestador → fim do dia daqui a 365 dias. Com início no futuro (agendada para
+ * outro dia), a conta parte do início — senão a janela nasceria terminando antes de começar.
+ */
+export function terminoPadraoVisita(
+  termino: Date | string | null | undefined,
+  isPrestador: number | boolean | null | undefined,
+  agora = Date.now(),
+  inicio?: Date | string | null,
+): Date {
+  if (termino) return new Date(termino);
+  const prestador = isPrestador === 1 || isPrestador === true;
+  const base = Math.max(agora, inicio ? new Date(inicio).getTime() || 0 : 0);
+  return intervaloHojeBrasilia(new Date(prestador ? base + DIAS_PADRAO_PRESTADOR * DIA_MS : base)).fim;
 }
 
 /** Entrou, não saiu e a janela já acabou: a visita "esquecida aberta" (produção 02/12, visita 1000092). */
 function vencidaComEntrada(v: any, agora: number): boolean {
-  return !!v?.data_entrada && !v.data_saida && janelaVencida(v, agora);
+  // Só com término de fato: a linha legada sem término (A1) com alguém dentro não é fechada às
+  // cegas (a saída ficaria inventada); o portão já a trata como vencida para ENTRAR.
+  return !!v?.data_entrada && !v.data_saida && !!v.data_hora_termino && janelaVencida(v, agora);
 }
 
 /**
@@ -28,8 +55,9 @@ function vencidaComEntrada(v: any, agora: number): boolean {
  * visita", autor 'sistema'. true se fechou.
  */
 async function encerrarVisitaVencida(prisma: any, v: any, auditoria: AuditoriaDoEncerramento): Promise<boolean> {
-  const fim = new Date(v.data_hora_termino);
   const entrada = v.data_entrada ? new Date(v.data_entrada) : null;
+  // Sem término (legado, A1): vencida; a saída fica na própria entrada.
+  const fim = v.data_hora_termino ? new Date(v.data_hora_termino) : (entrada ?? new Date());
   const saida = entrada && entrada.getTime() > fim.getTime() ? entrada : fim;
   const w = await prisma.visitas.updateMany({
     where: { id: Number(v.id), data_saida: null },
@@ -133,7 +161,8 @@ export async function visitaParaNovaPassagem(
   // Produção 02/12: a de ontem que ficou com entrada e sem saída (janela vencida) não é "pessoa
   // dentro" para sempre — fecha no fim da janela e a passagem nova nasce como de uma encerrada.
   if (vencidaComEntrada(ref, Date.now()) && (await encerrarVisitaVencida(prisma, ref, opts.auditoria))) {
-    ref = { ...ref, data_saida: new Date(ref.data_hora_termino), liberado: 0, codigo_acesso: null };
+    const fimRef = ref.data_hora_termino ? new Date(ref.data_hora_termino) : new Date(ref.data_entrada);
+    ref = { ...ref, data_saida: fimRef, liberado: 0, codigo_acesso: null };
   }
   if (ref.data_entrada && !ref.data_saida) {
     throw new BadRequestException(
@@ -232,14 +261,15 @@ export function pinSobreviveASaida(v: { liberado?: number | null; data_hora_term
 
 /**
  * PIN de 6 dígitos sem colisão com nenhuma visita/visitante em aberto — nem com a visita que já
- * saiu mas segue liberada com término no futuro (ela guarda o PIN para voltar).
+ * saiu e ainda não venceu (término no futuro), MESMO com liberado=0 (segurança 11/12, A5): se ela
+ * for religada, o PIN antigo que o visitante guardou no celular não pode abrir para outra pessoa.
  */
 export async function gerarPinUnicoVisita(prisma: any): Promise<string> {
   for (;;) {
     const pin = randomInt(100000, 1000000).toString();
     const [emVisitas, emVisitantes] = await Promise.all([
       prisma.visitas.findFirst({
-        where: { codigo_acesso: pin, OR: [{ data_saida: null }, { liberado: 1, data_hora_termino: { gt: new Date() } }] },
+        where: { codigo_acesso: pin, OR: [{ data_saida: null }, { data_hora_termino: { gt: new Date() } }] },
       }),
       prisma.visitantes.findFirst({ where: { codigo_acesso: pin, data_saida: null } }),
     ]);

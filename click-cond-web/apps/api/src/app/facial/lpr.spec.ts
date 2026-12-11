@@ -96,7 +96,8 @@ describe('FacialService — LPR (leitura de placa)', () => {
                     liberado: 1,
                     bloqueado: 0,
                     data_hora_inicio: null,
-                    data_hora_termino: null,
+                    // Segurança 11/12 (A1): sem término a visita é vencida.
+                    data_hora_termino: new Date(Date.now() + 24 * 60 * 60 * 1000),
                     data_saida: null,
                   },
                 ],
