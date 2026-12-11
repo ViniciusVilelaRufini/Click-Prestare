@@ -3,6 +3,7 @@ package br.com.clickprestare.app
 import android.app.KeyguardManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
@@ -14,6 +15,25 @@ class MainActivity: FlutterFragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         createNotificationChannel()
+        sobreBloqueioSeForAlarme(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        sobreBloqueioSeForAlarme(intent)
+    }
+
+    /**
+     * Tela cheia (ou toque) da notificação do alarme de plantão: a activity
+     * precisa aparecer sobre o bloqueio já ao abrir, antes de o Dart mostrar a
+     * tela do alarme (que desliga isto ao fechar). Só o toque/tela cheia
+     * (SELECT_NOTIFICATION do flutter_local_notifications); o "Ciente" da
+     * notificação continua pedindo o desbloqueio do sistema (D3).
+     */
+    private fun sobreBloqueioSeForAlarme(intent: Intent?) {
+        if (intent?.action != "SELECT_NOTIFICATION") return
+        val payload = intent.getStringExtra("payload") ?: return
+        if (payload.contains("\"plantao_alarme\"")) sobreBloqueio(true)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
