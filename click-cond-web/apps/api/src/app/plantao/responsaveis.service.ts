@@ -2,6 +2,8 @@ import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/commo
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { dentroDoPlantao, MotivoResponsavel, ResponsavelEntrada, validarResponsaveis } from './horario-plantao';
+import { estadoDoAlarme } from './alarme-estado';
+import type { EstadoAlarmeResponsavel } from './alarme-plantao.tipos';
 
 export interface ResponsavelDaHora {
   idUser: number;
@@ -13,13 +15,15 @@ export interface ResponsavelConfig extends ResponsavelEntrada {
   nome: string;
   /** Perdeu o vínculo com o condomínio depois de salvo: não é chamado (daHora) e o console avisa. */
   sem_vinculo: boolean;
+  /** Alarme de plantão no celular da pessoa (de Users_Devices): o console avisa quem não vai acordar. */
+  alarme_estado: EstadoAlarmeResponsavel;
 }
 
 export interface ConfigResponsaveis {
   usando_padrao: boolean;
   itens: ResponsavelConfig[];
   /** Síndicos: quem atende enquanto não há configuração (a tela mostra isso). */
-  padrao: ResponsavelDaHora[];
+  padrao: (ResponsavelDaHora & { alarme_estado: EstadoAlarmeResponsavel })[];
 }
 
 export interface CandidatoResponsavel {
@@ -49,7 +53,9 @@ export class ResponsaveisService {
       where: { id_condominio: idCondominio },
       orderBy: [{ ordem: 'asc' }, { id: 'asc' }],
     });
-    const padrao = await this.sindicosPadrao(idCondominio, 'emergencia');
+    const sindicos = await this.sindicosPadrao(idCondominio, 'emergencia');
+    const alarme = await this.estadosDoAlarme([...linhas.map((l) => l.id_user), ...sindicos.map((p) => p.idUser)]);
+    const padrao = sindicos.map((p) => ({ ...p, alarme_estado: alarme(p.idUser) }));
     if (linhas.length === 0) return { usando_padrao: true, itens: [], padrao };
     const users = await this.prisma.users.findMany({
       where: { id: { in: linhas.map((l) => l.id_user) } },
@@ -61,6 +67,7 @@ export class ResponsaveisService {
       id_user: l.id_user,
       nome: nomes.get(l.id_user) || 'Responsável',
       sem_vinculo: !vinculados.has(l.id_user),
+      alarme_estado: alarme(l.id_user),
       papel: l.papel,
       ordem: l.ordem,
       emergencia: l.emergencia === 1,
@@ -73,6 +80,18 @@ export class ResponsaveisService {
       ativo: l.ativo === 1,
     }));
     return { usando_padrao: false, itens, padrao };
+  }
+
+  /** Estado do alarme de cada pessoa, numa consulta só aos aparelhos. */
+  private async estadosDoAlarme(ids: number[]): Promise<(idUser: number) => EstadoAlarmeResponsavel> {
+    const unicos = [...new Set(ids)];
+    const aparelhos = unicos.length
+      ? await this.prisma.users_Devices.findMany({
+          where: { id_user: { in: unicos } },
+          select: { id_user: true, alarme_versao: true, alarme_pronto: true },
+        })
+      : [];
+    return (idUser) => estadoDoAlarme(aparelhos.filter((a) => a.id_user === idUser));
   }
 
   /** Quem o síndico pode escolher: só gente ligada ao condomínio (síndico > funcionário > morador, sem repetir). */
