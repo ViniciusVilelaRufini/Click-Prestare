@@ -255,13 +255,24 @@ class PainelAlarme extends StatelessWidget {
         final o = AlarmeNaTela.outro.value;
         final faixa = p != null && ChamadaNaTela.ativa && !AlarmeNaTela.expandido.value;
         final telaCheia = p != null && !faixa;
+        final mq = MediaQuery.maybeOf(context);
+        Widget baixo = ExcludeSemantics(
+          excluding: telaCheia,
+          child: TickerMode(enabled: !telaCheia, child: child ?? const SizedBox.shrink()),
+        );
+        // A faixa sobre a chamada reserva o espaço dela (o SafeArea da tela da
+        // chamada desce), em vez de cobrir o selo e o ajuste do vídeo. O
+        // MediaQuery está sempre aqui para o Navigator não ser recriado.
+        if (mq != null) {
+          baixo = MediaQuery(
+            data: faixa ? mq.copyWith(padding: mq.padding.copyWith(top: mq.padding.top + FaixaAlarme.altura)) : mq,
+            child: baixo,
+          );
+        }
         return Stack(
           fit: StackFit.expand,
           children: [
-            ExcludeSemantics(
-              excluding: telaCheia,
-              child: TickerMode(enabled: !telaCheia, child: child ?? const SizedBox.shrink()),
-            ),
+            baixo,
             if (telaCheia)
               Positioned.fill(
                 child: FocusScope(
@@ -303,14 +314,18 @@ class FaixaAlarme extends StatelessWidget {
   final VoidCallback aoVer;
   const FaixaAlarme({super.key, required this.texto, required this.aoVer});
 
+  /// Altura da faixa abaixo da área segura do topo.
+  static const double altura = 56;
+
   @override
   Widget build(BuildContext context) {
     return Material(
       color: _vermelho,
       child: SafeArea(
         bottom: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: Container(
+          height: FaixaAlarme.altura,
+          padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
           child: Row(
             children: [
               const Icon(Icons.notifications_active, color: _fundo),

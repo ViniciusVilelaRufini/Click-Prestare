@@ -223,6 +223,9 @@ void main() {
       expect(find.text('Pânico acionado'), findsOneWidget);
       // O voltar segue com a chamada.
       expect(AlarmeNaTela.consumirVoltar(), isFalse);
+      // A faixa não cobre o topo da chamada: a área segura dela desce.
+      final mq = MediaQuery.of(tester.element(find.text('TELA DA CHAMADA')));
+      expect(mq.padding.top, greaterThanOrEqualTo(FaixaAlarme.altura));
 
       await tester.tap(find.text('Ver'));
       await tester.pump();
