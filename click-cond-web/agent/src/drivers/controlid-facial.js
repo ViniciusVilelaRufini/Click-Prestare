@@ -119,6 +119,47 @@ async function abrirPorta(device, cmd) {
 }
 
 /**
+ * Validade do usuário no aparelho (A2, auditoria 11/12): campos
+ * `begin_time`/`end_time` do objeto `users` (doc oficial "Lista de objetos"
+ * da Access API: Unix timestamp; 0 = aquele lado não é conferido). Sem isso
+ * o visitante ficava no Control iD como morador: se a remoção não chegasse,
+ * o aparelho abria para sempre. Dahua grava ValidFrom/ValidTo e Hikvision
+ * Valid.beginTime/endTime a partir dos mesmos campos.
+ *
+ * `validFrom`/`validTo` chegam como "AAAA-MM-DD HH:MM:SS" no horário de
+ * Brasília (o mesmo texto que a Dahua recebe). Ausentes (morador,
+ * funcionário) = 0, permanente, como o 2037 dos outros drivers. Presente mas
+ * ilegível é recusa: gravar 0 tornaria permanente quem deveria expirar.
+ */
+function epochDeBrasilia(texto) {
+  if (texto == null || texto === '') return 0;
+  const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})(:\d{2})?$/.exec(String(texto).trim());
+  if (!m) return null;
+  const ms = Date.parse(`${m[1]}T${m[2]}${m[3] || ':00'}-03:00`);
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+}
+
+function validadeDoComando(cmd) {
+  const begin_time = epochDeBrasilia(cmd && cmd.validFrom);
+  const end_time = epochDeBrasilia(cmd && cmd.validTo);
+  if (begin_time === null || end_time === null) {
+    return {
+      erro: {
+        ok: false,
+        error: `Control iD: validade ilegível (validFrom=${JSON.stringify(cmd.validFrom)}, validTo=${JSON.stringify(cmd.validTo)}) — nada foi enviado ao aparelho`,
+      },
+    };
+  }
+  return { begin_time, end_time };
+}
+
+/** O comando trouxe validade? (update sem ela não mexe na que já está gravada) */
+function trouxeValidade(cmd) {
+  const tem = (v) => v != null && v !== '';
+  return !!cmd && (tem(cmd.validFrom) || tem(cmd.validTo));
+}
+
+/**
  * Cadastro de pessoa nova. Devolve o user_id INTERNO do aparelho como
  * faceId: é por ele que o webhook resolve a pessoa (o push só manda
  * user_id). VALIDADO contra a doc oficial da API Linha de Acesso.
@@ -129,6 +170,8 @@ async function controlIdCreate(device, cmd) {
   if (!registration) {
     return { ok: false, error: 'cadastro sem externalId/faceId — comando recusado, nada foi enviado ao aparelho' };
   }
+  const validade = validadeDoComando(cmd);
+  if (validade.erro) return validade.erro;
   const session = await controlIdLogin(device);
   const created = await lanRequest(
     device,
@@ -137,7 +180,14 @@ async function controlIdCreate(device, cmd) {
     {
       json: {
         object: 'users',
-        values: [{ name: cmd.nome || registration, registration }],
+        values: [
+          {
+            name: cmd.nome || registration,
+            registration,
+            begin_time: validade.begin_time,
+            end_time: validade.end_time,
+          },
+        ],
       },
     },
   );
@@ -214,8 +264,19 @@ async function controlIdUpdate(device, cmd) {
 
 async function atualizarPorId(device, cmd, userId, sessao) {
   if (userId === null) return recusaFaceId(cmd.faceId);
+  // Validade nova (visita renovada/encurtada) também precisa chegar ao
+  // aparelho. Sem validade no comando, a gravada fica como está: nunca vira
+  // "permanente" por omissão.
+  const valores = {};
+  if (trouxeValidade(cmd)) {
+    const validade = validadeDoComando(cmd);
+    if (validade.erro) return { ...validade.erro, faceId: String(userId) };
+    valores.begin_time = validade.begin_time;
+    valores.end_time = validade.end_time;
+  }
+  if (cmd.nome) valores.name = cmd.nome;
   const session = sessao || (await controlIdLogin(device));
-  if (cmd.nome) {
+  if (Object.keys(valores).length > 0) {
     const modificado = await lanRequest(
       device,
       'POST',
@@ -223,7 +284,7 @@ async function atualizarPorId(device, cmd, userId, sessao) {
       {
         json: {
           object: 'users',
-          values: { name: cmd.nome },
+          values: valores,
           where: { users: { id: userId } },
         },
       },

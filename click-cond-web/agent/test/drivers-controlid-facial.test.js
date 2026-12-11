@@ -5,7 +5,8 @@
  * FALSO (servidor HTTP local em 127.0.0.1): o driver confere o status HTTP
  * de create_objects / modify_objects / user_set_image e recusa faceId não
  * numérico sem falar com o aparelho. O protocolo em si (campos, upsert por
- * registration, validade) não é exercitado aqui — fica para a bancada.
+ * registration) não é exercitado aqui — fica para a bancada. A validade
+ * (begin_time/end_time, A2) é conferida só no corpo enviado.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -235,7 +236,7 @@ test('Q4 update: pessoa ainda não está NESTE aparelho → é criada aqui com a
     assert.deepEqual(r, { ok: true, faceId: '77' }, 'o create do aparelho falso devolve o id 77');
     assert.ok(!ap.chamadas.some((c) => c.caminho === '/modify_objects.fcgi'));
     const create = ap.chamadas.find((c) => c.caminho === '/create_objects.fcgi');
-    assert.deepEqual(create.corpo.values, [{ name: 'Fulano', registration: 'morador_42' }]);
+    assert.deepEqual(create.corpo.values, [{ name: 'Fulano', registration: 'morador_42', begin_time: 0, end_time: 0 }]);
   } finally {
     await ap.fechar();
   }
@@ -314,6 +315,70 @@ test('Q6 open_door: com prazo sobrando (ou sem prazo conhecido) abre normalmente
     assert.equal((await controlid.executar(ap.device, { type: 'open_door', _prazoRestanteMs: () => 5000 })).ok, true);
     assert.equal((await controlid.executar(ap.device, { type: 'open_door' })).ok, true);
     assert.equal(ap.chamadas.filter((c) => c.caminho === '/execute_actions.fcgi').length, 2);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- A2: validade gravada no aparelho (begin_time/end_time) ----------
+
+test('A2 enroll: visita com janela grava begin_time/end_time (Unix, horário de Brasília) no usuário', async () => {
+  const ap = await aparelho();
+  try {
+    const r = await controlid.executar(ap.device, {
+      type: 'enroll', externalId: 'pessoa_5', nome: 'Visita', fotoBase64: FOTO,
+      validFrom: '2026-12-11 08:00:00', validTo: '2026-12-11 23:59:59',
+    });
+    assert.equal(r.ok, true);
+    const create = ap.chamadas.find((c) => c.caminho === '/create_objects.fcgi');
+    assert.equal(create.corpo.values[0].begin_time, Date.parse('2026-12-11T11:00:00Z') / 1000);
+    assert.equal(create.corpo.values[0].end_time, Date.parse('2026-12-12T02:59:59Z') / 1000);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('A2 enroll: sem validade (morador) grava 0/0 = sem limite, como o 2037 dos outros drivers', async () => {
+  const ap = await aparelho();
+  try {
+    await controlid.executar(ap.device, { type: 'enroll', externalId: 'morador_1', nome: 'M', fotoBase64: FOTO });
+    const create = ap.chamadas.find((c) => c.caminho === '/create_objects.fcgi');
+    assert.equal(create.corpo.values[0].begin_time, 0);
+    assert.equal(create.corpo.values[0].end_time, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('A2 enroll: validade ilegível é recusada sem falar com o aparelho (não vira permanente)', async () => {
+  const ap = await aparelho();
+  try {
+    const r = await controlid.executar(ap.device, {
+      type: 'enroll', externalId: 'pessoa_5', nome: 'V', fotoBase64: FOTO, validTo: 'amanhã',
+    });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /validade ilegível/);
+    assert.equal(ap.chamadas.length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('A2 update: validade no comando vai no modify_objects; sem validade, não mexe na gravada', async () => {
+  const ap = await aparelho();
+  try {
+    await controlid.executar(ap.device, {
+      type: 'update', faceId: '77', nome: 'V', validFrom: '2026-12-11 08:00', validTo: '2026-12-11 18:00:00',
+    });
+    const mod1 = ap.chamadas.filter((c) => c.caminho === '/modify_objects.fcgi').pop();
+    assert.deepEqual(mod1.corpo.values, {
+      begin_time: Date.parse('2026-12-11T11:00:00Z') / 1000,
+      end_time: Date.parse('2026-12-11T21:00:00Z') / 1000,
+      name: 'V',
+    });
+    await controlid.executar(ap.device, { type: 'update', faceId: '77', nome: 'Só nome' });
+    const mod2 = ap.chamadas.filter((c) => c.caminho === '/modify_objects.fcgi').pop();
+    assert.deepEqual(mod2.corpo.values, { name: 'Só nome' });
   } finally {
     await ap.fechar();
   }
