@@ -19,6 +19,8 @@ import 'package:click/services/atualizacoes_app.dart';
 import 'package:click/services/firebase_service.dart';
 import 'package:click/services/interfone/interfone_chamadas.dart';
 import 'package:click/pages/shared/interfone/tela_chamada.dart';
+import 'package:click/pages/plantao/alarme_plantao_page.dart';
+import 'package:click/services/plantao/alarme_plantao.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -43,6 +45,8 @@ void main() async {
   // Volta do segundo plano: as telas abertas recarregam (fora do Firebase,
   // para funcionar mesmo sem push).
   WidgetsBinding.instance.addObserver(ObservadorVoltaAoApp());
+  // Alarme de plantão: toque/Ciente na notificação abre a tela do alarme.
+  AlarmePlantao.iniciar();
   FirebaseService.instance.init();
 
   // Interfone pelo app: Atender/Recusar da tela de ligação nativa e a chamada
@@ -155,10 +159,11 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
     if (mounted) reconstruirArvore(context);
   }
 
-  /// Voltar do Android com a chamada do interfone na tela: a chamada fica e a
-  /// navegação de baixo não anda (este observador vem antes do do Navigator).
+  /// Voltar do Android com a chamada do interfone (ou o alarme de plantão) na
+  /// tela: ela fica e a navegação de baixo não anda (este observador vem
+  /// antes do do Navigator).
   @override
-  Future<bool> didPopRoute() async => ChamadaNaTela.consumirVoltar();
+  Future<bool> didPopRoute() async => AlarmeNaTela.consumirVoltar() || ChamadaNaTela.consumirVoltar();
 
   @override
   void didChangePlatformBrightness() {
@@ -200,7 +205,8 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
       onGenerateRoute: RouterGenerator.generateRouter,
       debugShowCheckedModeBanner: false,
       // Interfone: a chamada em curso fica por cima de qualquer navegação.
-      builder: (context, child) => PainelChamada(child: child),
+      // O alarme de plantão fica por cima de tudo, menos da chamada (faixa).
+      builder: (context, child) => PainelAlarme(child: PainelChamada(child: child)),
       theme: AppTheme.light(),
       darkTheme: AppTheme.dark(),
       themeMode: ThemeController.instance.mode,

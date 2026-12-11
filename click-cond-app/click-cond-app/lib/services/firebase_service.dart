@@ -28,6 +28,7 @@ import 'package:click/services/destino_push.dart';
 import 'package:click/services/interfone/interfone_api.dart' show kInterfoneVersaoApp;
 import 'package:click/services/interfone/interfone_chamadas.dart';
 import 'package:click/services/interfone/token_voip.dart';
+import 'package:click/services/plantao/alarme_plantao.dart';
 import 'package:click/theme/theme_controller.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:click/utils/api_config.dart';
@@ -294,6 +295,11 @@ class FirebaseService {
       unawaited(PedidoPortaoPage.abrirPeloAviso(message.data));
       return;
     }
+    // Alarme de plantão (iPhone: alerta; o toque abre a tela do alarme).
+    if (message.data['type'] == 'plantao_alarme') {
+      AlarmePlantao.abrirPeloAviso(message.data);
+      return;
+    }
     // Push comum do delivery vem sem `type` (só id_delivery/status): F9.
     final type = tipoDoPush(message.data);
     if (type == null) return;
@@ -528,8 +534,8 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   await tratarPushDoInterfone(message.data);
 }
 
-/// Pushes de dados do interfone pelo app (Android; o iPhone toca pelo VoIP).
-/// Null quando o push não é do interfone. O Future termina quando a tela de
+/// Pushes de dados do interfone pelo app (Android; o iPhone toca pelo VoIP)
+/// e do alarme de plantão. Null quando o push não é de nenhum dos dois. O Future termina quando a tela de
 /// ligação já foi mostrada ou fechada; a vigia do estado segue sozinha, sem
 /// segurar o handler de segundo plano do FCM (ele atende um push por vez, e o
 /// `interfone_fim` não pode ficar na fila atrás dela).
@@ -546,6 +552,11 @@ Future<void>? tratarPushDoInterfone(Map<String, dynamic> data) {
       final idPedido = int.tryParse('${data['id'] ?? ''}');
       if (idPedido != null) PedidoPortaoPage.aoFim(idPedido);
       return Future.value();
+    // Alarme de plantão: notificação insistente (Android) e a tela com Ciente.
+    case 'plantao_alarme':
+      return AlarmePlantao.mostrar(data);
+    case 'plantao_alarme_fim':
+      return AlarmePlantao.aoFim(data);
     default:
       // `interfone_perdida` é push comum: a notificação do sistema já aparece.
       return null;
