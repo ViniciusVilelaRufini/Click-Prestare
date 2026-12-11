@@ -1,9 +1,15 @@
-import { MaskDocPipe } from '../shared/mask-doc.pipe';
+import { MaskDocPipe, documentoParaEnvio } from '../shared/mask-doc.pipe';
+import { ConfirmService } from '../shared/confirm.service';
+import { ToastService } from '../shared/toast.service';
+import { compressImage } from '../shared/image-compress.util';
+import { normalizarBusca } from '../shared/busca-unidade';
+import { erroDocumento } from '../shared/documento.util';
 import { formatarSaoPauloLocal, diaSaoPaulo, horaSaoPaulo, somarDiasSaoPaulo, dataHoraSaoPaulo } from '../core/sao-paulo-time';
 import { UnidadeLabelPipe } from '../shared/unidade-label.pipe';
 import { Component, OnInit, OnDestroy, inject, signal, computed, viewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { RouterLink } from '@angular/router';
+import { firstValueFrom } from 'rxjs';
 import { FormsModule } from '@angular/forms';
 import { DashboardApi, DashboardSummary, DispositivosDashboard } from './dashboard.service';
 import { AuthService } from '../auth/auth.service';
@@ -38,6 +44,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   private aptosService = inject(ApartamentosApi);
   private relogio = inject(ServerClockService);
   readonly network = inject(NetworkStatusService);
+  private confirm = inject(ConfirmService);
+  private toast = inject(ToastService);
 
   readonly data = signal<DashboardSummary | null>(null);
   /** Bloco do Módulo Guarita (só desenha algo se o condomínio tiver um). */
@@ -70,6 +78,22 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly aptoAmbiguo = signal(false);
   private visitaCriadaParaRetry: { chave: string; id: number } | null = null;
   readonly carregandoPessoas = signal(false);
+
+  // Cadastro de visitante/prestador NOVO direto da gaveta "Liberar acesso".
+  readonly abaLiberar = signal<'cadastrado' | 'novo'>('cadastrado');
+  readonly novoNome = signal('');
+  readonly novoDoc = signal('');
+  readonly novoPrestador = signal(false);
+  readonly novoFoto = signal<string | null>(null);
+  readonly novoConsentimento = signal(false);
+  readonly novoConsentimentoTocado = signal(false);
+  readonly novoIdApto = signal<number | null>(null);
+  readonly novoInicio = signal('');
+  readonly novoTermino = signal('');
+  readonly salvandoNovo = signal(false);
+  readonly cameraNovoAberta = signal(false);
+  /** Nome (normalizado) que o operador disse ser outra pessoa: não pergunta duplicado de novo. */
+  private duplicadoIgnoradoNovo: string | null = null;
 
   /** "YYYY-MM-DDTHH:mm" em hora local (formato do input datetime-local). */
   private localDateTime(horas = 0): string {
@@ -252,6 +276,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.liberarTermino.set(this.localDateTime(4)); // +4h
     this.erroLiberar.set(null);
     this.sucessoLiberar.set(null);
+    this.zerarNovo();
 
     // Carrega a lista de apartamentos se estiver vazia
     if (this.apartamentos().length === 0) {
@@ -267,6 +292,165 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
     this.idApartamentoSelecionado.set(null);
     this.erroLiberar.set(null);
     this.sucessoLiberar.set(null);
+    this.zerarNovo();
+  }
+
+  private zerarNovo() {
+    this.abaLiberar.set('cadastrado');
+    this.novoNome.set('');
+    this.novoDoc.set('');
+    this.novoPrestador.set(false);
+    this.novoFoto.set(null);
+    this.novoConsentimento.set(false);
+    this.novoConsentimentoTocado.set(false);
+    this.novoIdApto.set(null);
+    this.novoInicio.set('');
+    this.novoTermino.set('');
+    this.salvandoNovo.set(false);
+    this.cameraNovoAberta.set(false);
+    this.duplicadoIgnoradoNovo = null;
+  }
+
+  irParaNovo() {
+    const busca = this.buscaPessoa().trim();
+    this.zerarNovo();
+    this.abaLiberar.set('novo');
+    this.erroLiberar.set(null);
+    this.sucessoLiberar.set(null);
+    this.novoInicio.set(this.localDateTime(0));
+    this.novoTermino.set(this.localDateTime(4));
+    const pareceDoc = /^[\d.\-/ ]+$/.test(busca) && busca.replace(/\D/g, '').length >= 5;
+    if (pareceDoc) this.novoDoc.set(busca);
+    else this.novoNome.set(busca);
+  }
+
+  irParaCadastrado() {
+    this.abaLiberar.set('cadastrado');
+    this.erroLiberar.set(null);
+  }
+
+  aoCapturarFotoNovo(foto: string) {
+    this.cameraNovoAberta.set(false);
+    this.novoFoto.set(foto);
+  }
+
+  async aoEscolherArquivoNovo(ev: Event): Promise<void> {
+    const file = (ev.target as HTMLInputElement | null)?.files?.[0];
+    if (!file) return;
+    try {
+      this.novoFoto.set(await compressImage(file));
+    } catch {
+      await new Promise<void>((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          this.novoFoto.set(String(reader.result));
+          resolve();
+        };
+        reader.onerror = () => resolve();
+        reader.readAsDataURL(file);
+      });
+    }
+  }
+
+  async cadastrarNovo(modo: 'liberar' | 'pedir'): Promise<void> {
+    if (this.salvandoNovo()) return;
+    const nome = this.novoNome().trim();
+    const idApto = this.novoIdApto();
+    const inicio = this.novoInicio();
+    const termino = this.novoTermino();
+    this.erroLiberar.set(null);
+    if (!nome) return this.erroLiberar.set('Informe o nome completo.');
+    if (!idApto) return this.erroLiberar.set('Selecione o apartamento de destino.');
+    const erroDoc = erroDocumento(this.novoDoc());
+    if (erroDoc) return this.erroLiberar.set(erroDoc);
+    if (inicio && termino && termino <= inicio) {
+      return this.erroLiberar.set('"Liberado até" precisa ser depois de "Liberado a partir de".');
+    }
+
+    this.salvandoNovo.set(true);
+    try {
+      // Pessoa nova com o nome de alguém já cadastrado: oferece o cadastro existente.
+      const chave = normalizarBusca(nome);
+      if (this.duplicadoIgnoradoNovo !== chave) {
+        let achadas: Pessoa[] = [];
+        try {
+          achadas = (await firstValueFrom(this.visitantesService.listarPessoas(nome))) ?? [];
+        } catch {
+          achadas = []; // a checagem de duplicado não bloqueia o cadastro
+        }
+        const existente = achadas.find((p) => normalizarBusca(p.nome) === chave);
+        if (existente) {
+          const usar = await this.confirm.ask({
+            title: 'Possível duplicado',
+            message: `Já existe ${existente.nome} cadastrado. Usar o cadastro existente?`,
+            confirmLabel: 'Usar o cadastro existente',
+            cancelLabel: 'Não, é outra pessoa',
+            variant: 'primary',
+          });
+          if (usar) {
+            this.abaLiberar.set('cadastrado');
+            this.selecionarPessoa(existente);
+            if (idApto) this.idApartamentoSelecionado.set(idApto);
+            this.liberarInicio.set(inicio);
+            this.liberarTermino.set(termino);
+            this.salvandoNovo.set(false);
+            return;
+          }
+          this.duplicadoIgnoradoNovo = chave;
+        }
+      }
+
+      if (modo === 'liberar' && !termino) {
+        const ok = await this.confirm.ask({
+          title: 'Acesso sem prazo',
+          message: 'O campo "Liberado até" está em branco: o acesso ficará permanente (sem prazo) até alguém revogar. Deseja continuar?',
+          confirmLabel: 'Liberar sem prazo',
+        });
+        if (!ok) {
+          this.salvandoNovo.set(false);
+          return;
+        }
+      }
+    } catch {
+      this.salvandoNovo.set(false);
+      return;
+    }
+
+    const prestador = this.novoPrestador();
+    const foto = this.novoFoto();
+    this.visitantesService
+      .create({
+        nome,
+        doc_identificacao: documentoParaEnvio(this.novoDoc()),
+        id_apartamento: idApto,
+        is_visitante: prestador ? 0 : 1,
+        is_prestador: prestador ? 1 : 0,
+        foto_pessoa: foto ?? undefined,
+        data_hora_inicio: inicio,
+        data_hora_termino: termino || undefined,
+        ...(modo === 'pedir' && { pedir_autorizacao: true }),
+        ...(foto && this.novoConsentimentoTocado() && { consentimento_biometria: this.novoConsentimento() }),
+      } as any)
+      .subscribe({
+        next: (r: any) => {
+          this.salvandoNovo.set(false);
+          if (r?.aviso_bloqueio) this.toast.warning(r.aviso_bloqueio);
+          if (r?.reaproveitado) {
+            this.toast.warning('Já havia um agendamento sem entrada com este nome e unidade: ele foi religado com a nova janela (nenhum cadastro novo foi criado).');
+          }
+          this.sucessoLiberar.set(
+            modo === 'pedir'
+              ? `${nome} cadastrado. Pedido de autorização enviado ao morador.`
+              : `${nome} cadastrado e liberado.`,
+          );
+          this.load(true);
+          setTimeout(() => this.fecharModalLiberar(), 2000);
+        },
+        error: (e) => {
+          this.salvandoNovo.set(false);
+          this.erroLiberar.set(this.network.getFriendlyErrorMessage(e, 'Falha ao cadastrar o visitante'));
+        },
+      });
   }
 
   onPesquisarPessoa() {
