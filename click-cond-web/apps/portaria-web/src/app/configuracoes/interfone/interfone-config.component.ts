@@ -352,8 +352,35 @@ export class InterfoneConfigComponent implements OnInit {
     this.responsaveis.update((l) => l.filter((_, k) => k !== i));
   }
 
-  salvarResponsaveis(): void {
+  async salvarResponsaveis(): Promise<void> {
     if (!this.podeSalvarResponsaveis()) return;
+    // 11/12 (F34): a API trata a lista salva como "configurado" e os síndicos padrão deixam de receber; se
+    // ninguém ativo fica com Emergência (ou Alarmes), o pedido de socorro não teria a quem chegar. Lista vazia
+    // volta ao padrão e não entra aqui. Sem ninguém a avisar, salva direto (síncrono, como sempre foi).
+    const faltam = this.destinosSemCobertura();
+    if (faltam) {
+      const ok = await this.confirm.ask({
+        title: 'Ninguém para receber?',
+        message: `Ninguém ficará recebendo ${faltam}. A portaria virtual não terá a quem chamar quando alguém pedir socorro.`,
+        confirmLabel: 'Salvar mesmo assim',
+        variant: 'danger',
+      });
+      if (!ok) return;
+    }
+    this.enviarResponsaveis();
+  }
+
+  /** "emergências", "alarmes" ou "emergências e alarmes" quando nenhuma linha ativa os recebe; null se está coberto ou a lista é vazia. */
+  private destinosSemCobertura(): string | null {
+    const ativos = this.responsaveis().filter((r) => r.ativo);
+    if (this.responsaveis().length === 0) return null;
+    const faltas: string[] = [];
+    if (!ativos.some((r) => r.emergencia)) faltas.push('emergências');
+    if (!ativos.some((r) => r.alarmes)) faltas.push('alarmes');
+    return faltas.length ? faltas.join(' e ') : null;
+  }
+
+  private enviarResponsaveis(): void {
     const itens: ResponsavelEntrada[] = this.responsaveis().map((r, ordem) => ({
       id_user: r.id_user,
       papel: r.papel,

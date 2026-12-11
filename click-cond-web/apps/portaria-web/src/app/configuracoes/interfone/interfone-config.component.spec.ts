@@ -686,6 +686,64 @@ describe('InterfoneConfigComponent', () => {
       expect((r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).disabled).toBe(false);
     });
 
+    // F34 (11/12): lista sem ninguém em Emergência/Alarmes deixa o condomínio sem destinatário; pede confirmação.
+    describe('salvar sem ninguém para emergência ou alarmes', () => {
+      const semEmerg = () => [itemResp(9, 'Zé Zelador', 0, { emergencia: false })];
+      const askMock = () => TestBed.inject(ConfirmService) as unknown as { ask: jest.Mock };
+      const salvar = async (r: ReturnType<typeof renderResp>) => {
+        (r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).click();
+        await r.fixture.whenStable();
+      };
+
+      it('ninguém ativo com emergência: pede confirmação e, confirmando, faz o PUT', async () => {
+        const r = renderResp({ usando_padrao: false, itens: semEmerg(), padrao: PADRAO.padrao });
+        await salvar(r);
+        expect(askMock().ask).toHaveBeenCalledWith(
+          expect.objectContaining({ variant: 'danger', message: expect.stringContaining('Ninguém ficará recebendo emergências') }),
+        );
+        http.expectOne({ method: 'PUT', url: `${URL}/config/responsaveis` });
+      });
+
+      it('cancelando a confirmação não faz o PUT', async () => {
+        const r = renderResp({ usando_padrao: false, itens: semEmerg(), padrao: PADRAO.padrao });
+        askMock().ask.mockResolvedValueOnce(false);
+        await salvar(r);
+        http.expectNone({ method: 'PUT', url: `${URL}/config/responsaveis` });
+      });
+
+      it('linha inativa não conta: só ela com emergência ainda pede confirmação', async () => {
+        const r = renderResp({ usando_padrao: false, itens: [itemResp(9, 'Zé Zelador', 0, { ativo: false })], padrao: PADRAO.padrao });
+        await salvar(r);
+        expect(askMock().ask).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining('emergências') }));
+      });
+
+      it('sem ninguém em Alarmes: a mensagem fala de alarmes', async () => {
+        const r = renderResp({ usando_padrao: false, itens: [itemResp(9, 'Zé Zelador', 0, { alarmes: false })], padrao: PADRAO.padrao });
+        await salvar(r);
+        const msg = askMock().ask.mock.calls.at(-1)[0].message as string;
+        expect(msg).toContain('alarmes');
+        expect(msg).not.toContain('emergências');
+      });
+
+      it('lista com emergência e alarmes salva sem confirmação', () => {
+        const r = renderResp({ usando_padrao: false, itens: [itemResp(9, 'Zé Zelador', 0)], padrao: PADRAO.padrao });
+        askMock().ask.mockClear();
+        (r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).click();
+        expect(askMock().ask).not.toHaveBeenCalled();
+        http.expectOne({ method: 'PUT', url: `${URL}/config/responsaveis` });
+      });
+
+      it('lista vazia volta ao padrão dos síndicos e não pede confirmação', () => {
+        const r = renderResp({ usando_padrao: false, itens: [itemResp(9, 'Zé Zelador', 0)], padrao: PADRAO.padrao });
+        askMock().ask.mockClear();
+        r.fixture.componentInstance.responsaveis.set([]);
+        r.fixture.detectChanges();
+        (r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).click();
+        expect(askMock().ask).not.toHaveBeenCalled();
+        http.expectOne({ method: 'PUT', url: `${URL}/config/responsaveis` });
+      });
+    });
+
     it('falha só nos candidatos: a lista salva aparece e o "Adicionar pessoa" avisa', () => {
       const r = render();
       http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis` }).flush({ usando_padrao: false, itens: [itemResp(50, 'Síndica Sara', 0)], padrao: PADRAO.padrao });
