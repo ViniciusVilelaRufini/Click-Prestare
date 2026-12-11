@@ -69,6 +69,11 @@ Data: 11/12/2026 · Escopo: só front (`click-cond-web/apps/portaria-web`), sem 
 | Recusas (se houver) | eventos `negado` com observação |
 
 - Só dados que `GET /visitantes/:id/detalhes` já devolve. Sem chamada nova.
+- **Prestadores:** a página `/prestadores` é o mesmo `VisitantesPageComponent` com `modo: 'prestador'`, então o
+  detalhe clicável vale igual lá. Os textos da sub-tela respeitam o modo (`isPrestadorModo()`): "Prestador" em vez
+  de "Visitante" onde o rótulo citar o tipo. O cadastro fixo de empresas (`/prestadores/cadastro`,
+  `PrestadoresPageComponent`) é outra tela e fica fora do escopo.
+- No painel do Dashboard, a aba Novo tem Visitante/Prestador (`is_visitante`/`is_prestador`), padrão Visitante.
 - Visual: componentes Prestare Dark já usados no modal (`ps-pessoa-kpi`, `ps-tag`, `ps-label`), sem cores novas.
 
 ## Restrições
