@@ -21,6 +21,7 @@ import { InterfonePedidosService } from './interfone-pedidos.service';
 import { InterfonePortariaController } from './interfone-portaria.controller';
 import { InterfonePushService } from './interfone-push.service';
 import { InterfoneService } from './interfone.service';
+import { PlantaoModule } from '../plantao/plantao.module';
 import { VozControleClient } from './voz-controle.client';
 
 // Prisma, Notifications, Storage, Auditoria e Realtime são módulos globais.
@@ -34,7 +35,7 @@ import { VozControleClient } from './voz-controle.client';
 // bancada 01/12). O DeliveryModule não importa este módulo: sem ciclo.
 // EncomendasModule: o pacote liberado na chamada vai para Encomendas (dono, 01/12). Também sem ciclo.
 @Module({
-  imports: [FacialModule, VisitasModule, ChatIaModule, DeliveryModule, EncomendasModule],
+  imports: [FacialModule, VisitasModule, ChatIaModule, DeliveryModule, EncomendasModule, PlantaoModule],
   controllers: [
     InterfoneInternoController,
     InterfoneIaInternoController,

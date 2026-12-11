@@ -130,6 +130,7 @@ model Users {
   financeiros         Financeiro[]
   devices             Users_Devices[]
   cardsAoVivo         Cards_Ao_Vivo[]
+  portariaResponsaveis Portaria_Responsaveis[]
   mfaChallenges       Mfa_Challenges[]
   trustedDevices      User_Trusted_Devices[]
   deliveryAtendimentosCriados DeliveryAtendimentos[] @relation("DeliveryMorador")
@@ -350,6 +351,7 @@ model Condominios {
   interfone_numero_portaria  String @default("0") @db.VarChar(8)
   /// Portaria autônoma: janelas local/central e pedidos de autorização.
   portariaAgenda             Portaria_Agenda[]
+  portariaResponsaveis       Portaria_Responsaveis[]
   interfonePedidos           Interfone_Pedidos[]
 
   @@index([endereco], map: "fk_cond_endereco")
@@ -2461,6 +2463,10 @@ model Interfone_Chamadas {
   ia_iniciada_em        DateTime?       @db.DateTime(0)
   /// A IA chamou o morador (o atender do morador em estado 'ia' exige isto).
   ia_chamando_em        DateTime?       @db.DateTime(0)
+  /// Por que a IA chamou um responsável de plantão: 'emergencia' | 'condominio' | 'sem_resposta' | 'alarmes'.
+  ia_responsavel_motivo String?         @db.VarChar(20)
+  /// JSON com os responsáveis já tocados nesta chamada (Users.id), para não repetir.
+  ia_responsaveis_tocados String?       @db.Text
   /// 'normal' | 'suspeita' | 'urgente'
   ia_classificacao      String?         @db.VarChar(10)
   /// JSON do RelatorioIa.metricas (modelo, duração, latências, uso, custo).
@@ -2510,6 +2516,33 @@ model Portaria_Agenda {
   condominio    Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_pag_cond")
 
   @@index([id_condominio, dia_semana], map: "idx_pag_cond_dia")
+}
+
+/// Responsáveis de plantão: quem a IA chama quando precisa de uma pessoa (emergência, assunto do condomínio...).
+/// SQL: prisma/sql/2026-12-11-portaria-responsaveis.sql
+model Portaria_Responsaveis {
+  id            Int         @id @default(autoincrement())
+  id_condominio Int
+  id_user       Int
+  /// 'sindico' | 'subsindico' | 'zelador' | 'administradora' | 'seguranca' | 'outro'
+  papel         String      @db.VarChar(20)
+  ordem         Int         @default(0)
+  emergencia    Int         @default(1) @db.TinyInt
+  condominio    Int         @default(1) @db.TinyInt
+  sem_resposta  Int         @default(0) @db.TinyInt
+  alarmes       Int         @default(1) @db.TinyInt
+  /// Dias da semana do plantão: dígitos 0 (domingo) a 6 (sábado).
+  dias          String      @default("0123456") @db.VarChar(7)
+  /// HH:MM; ambos null = o dia todo. Fim menor que o início atravessa a meia-noite.
+  hora_inicio   String?     @db.Char(5)
+  hora_fim      String?     @db.Char(5)
+  ativo         Int         @default(1) @db.TinyInt
+  created_at    DateTime    @default(now()) @db.DateTime(0)
+  updated_at    DateTime    @default(now()) @updatedAt @db.DateTime(0)
+  condominioRef Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_presp_cond")
+  user          Users       @relation(fields: [id_user], references: [id], onDelete: Cascade, map: "fk_presp_user")
+
+  @@index([id_condominio, ordem], map: "idx_presp_cond")
 }
 
 /// Portaria autônoma: operadores da central humana (login próprio).

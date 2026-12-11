@@ -104,6 +104,8 @@ const PADROES: Record<string, Row> = {
     cadastrar: 0,
     id_visita: null,
     consentimento_rosto: null,
+    ia_responsavel_motivo: null,
+    ia_responsaveis_tocados: null,
   },
 };
 
@@ -136,6 +138,10 @@ const MODELOS = [
   'acessos_Facial',
   // "Usar como interfone": cópia da configuração do facial antes do Prestare.
   'interfone_Facial_Copias',
+  // Responsáveis de plantão (quem a IA chama) e a origem do padrão: os síndicos.
+  'portaria_Responsaveis',
+  'sindicos_Condominios',
+  'funcionarios',
 ];
 
 const ehOperador = (v: any) =>

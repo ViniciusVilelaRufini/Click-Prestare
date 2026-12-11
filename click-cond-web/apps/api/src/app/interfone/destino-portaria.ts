@@ -31,7 +31,7 @@ export function agoraEmBrasilia(agora: Date): MomentoBrasilia {
   };
 }
 
-function paraMinutos(hhmm: string): number | null {
+export function paraMinutos(hhmm: string): number | null {
   const m = /^(\d{2}):(\d{2})$/.exec(hhmm ?? '');
   if (!m) return null;
   const h = Number(m[1]);
