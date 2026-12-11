@@ -1,5 +1,6 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { CriarPessoaDto } from './dto/criar-pessoa.dto';
 import { primeirosNomesBatem, sobrenomesBatem } from '../interfone/nome-falado';
 
@@ -51,7 +52,10 @@ export async function pessoaTemVisitaForaDosAptos(
 
 @Injectable()
 export class PessoasService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly auditoria?: AuditoriaService,
+  ) {}
 
   /**
    * Normaliza para comparação/armazenamento de `doc_identificacao`.
@@ -163,6 +167,36 @@ export class PessoasService {
     }
   }
 
+  /**
+   * A Pessoa achada pelo documento informado. CPF dito à portaria virtual (`doc_origem = 'ia'`, decisão
+   * do dono 11/12), não conferido por ninguém:
+   * - nome confere → é ela: reaproveita e zera o selo (agora o documento foi digitado por gente);
+   * - nome NÃO confere → o dono verdadeiro ganha: a Pessoa da IA perde o documento (auditado, sem o
+   *   CPF no texto) e devolve null — quem chama segue criando a Pessoa com o documento. Nunca 409.
+   * Documento digitado por gente (`doc_origem` null): 409 quando o nome não confere, como sempre.
+   */
+  private async pessoaDoDocumento(existente: any, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar) {
+    if (existente?.doc_origem === 'ia') {
+      if (nomeConfereComDocumento(existente.nome, dto?.nome)) {
+        const conferida = await this.prisma.pessoas.update({ where: { id: existente.id }, data: { doc_origem: null } });
+        return this.atualizarSeNecessario({ ...existente, ...conferida, doc_origem: null }, dto, opts);
+      }
+      await this.prisma.pessoas.update({ where: { id: existente.id }, data: { doc_identificacao: null, doc_origem: null } });
+      await this.auditoria?.registrar({
+        id_condominio: Number(existente.id_condominio),
+        usuario_nome: 'Sistema / Portaria',
+        acao: 'PESSOA_DOC_IA_TRANSFERIDO',
+        modulo: 'visitantes',
+        entidade_id: existente.id,
+        descricao: `O documento dito à portaria virtual (IA) pela Pessoa ${existente.id} foi cadastrado para outra pessoa com outro nome: a Pessoa ${existente.id} ficou sem documento.`,
+        detalhes: { id_pessoa_ia: existente.id, motivo: 'documento_cadastrado_pelo_dono' },
+      });
+      return null;
+    }
+    this.assertMesmaPessoaDoDocumento(existente, dto, opts);
+    return this.atualizarSeNecessario(existente, dto, opts);
+  }
+
   async obterOuCriar(idCondominio: number, dto: CriarPessoaDto, opts?: OpcoesObterOuCriar) {
     if (dto.id_pessoa) {
       const existente = await this.prisma.pessoas.findFirst({
@@ -182,8 +216,8 @@ export class PessoasService {
       });
 
       if (existentePorDoc) {
-        this.assertMesmaPessoaDoDocumento(existentePorDoc, dto, opts);
-        return this.atualizarSeNecessario(existentePorDoc, dto, opts);
+        const dela = await this.pessoaDoDocumento(existentePorDoc, dto, opts);
+        if (dela) return dela;
       }
     }
 
@@ -210,6 +244,7 @@ export class PessoasService {
           id_condominio: Number(idCondominio),
           nome: dto.nome.trim(),
           doc_identificacao: docLimpo,
+          doc_origem: null,
           telefone: dto.telefone ?? null,
           foto_pessoa: dto.foto_pessoa ?? null,
           foto_documento: dto.foto_documento ?? null,
@@ -231,8 +266,10 @@ export class PessoasService {
           },
         });
         if (criadaPelaOutraRequisicao) {
-          this.assertMesmaPessoaDoDocumento(criadaPelaOutraRequisicao, dto, opts);
-          return this.atualizarSeNecessario(criadaPelaOutraRequisicao, dto, opts);
+          const dela = await this.pessoaDoDocumento(criadaPelaOutraRequisicao, dto, opts);
+          if (dela) return dela;
+          // Era a Pessoa da IA com outro nome: o documento já saiu dela; cria a do dono verdadeiro.
+          return this.obterOuCriar(idCondominio, dto, opts);
         }
       }
       throw err;
