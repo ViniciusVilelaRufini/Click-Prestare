@@ -1,6 +1,7 @@
 import { ForbiddenException } from '@nestjs/common';
 import { OcorrenciasService } from './ocorrencias.service';
 import { TagsController } from '../veiculos/tags.controller';
+import { operadorComFake } from '../auth/testing/operador-com.fake';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 
 const morador: JwtPayload = { sub: 50, nome: 'Morador', typeAccess: 'Morador' };
@@ -80,7 +81,7 @@ describe('TagsController — credencial de acesso exige operador', () => {
       findAll: jest.fn(async () => []),
       upsert: jest.fn(async () => ({})),
     };
-    return { ctrl: new TagsController(service), service };
+    return { ctrl: new TagsController(service, operadorComFake() as any), service };
   }
 
   it('NEGA morador listar os códigos de tag do prédio', () => {
@@ -89,16 +90,16 @@ describe('TagsController — credencial de acesso exige operador', () => {
     expect(service.findAll).not.toHaveBeenCalled();
   });
 
-  it('NEGA morador criar (ou reativar) tag', () => {
+  it('NEGA morador criar (ou reativar) tag', async () => {
     const { ctrl, service } = build();
-    expect(() => ctrl.create(1, { codigo: 'ABC123' }, morador)).toThrow(ForbiddenException);
+    await expect(ctrl.create(1, { codigo: 'ABC123' }, morador)).rejects.toThrow(ForbiddenException);
     expect(service.upsert).not.toHaveBeenCalled();
   });
 
-  it('PERMITE a portaria, que é quem captura a tag no leitor', () => {
+  it('PERMITE a portaria, que é quem captura a tag no leitor', async () => {
     const { ctrl, service } = build();
     ctrl.list(1, porteiro);
-    ctrl.create(1, { codigo: 'ABC123' }, porteiro);
+    await ctrl.create(1, { codigo: 'ABC123' }, porteiro);
     expect(service.findAll).toHaveBeenCalled();
     expect(service.upsert).toHaveBeenCalled();
   });
