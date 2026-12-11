@@ -265,9 +265,12 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy, Alar
     let passo = 0;
     if (emergencia) passo = (await this.deveEsperarChamada(e, agora)) ? PASSO_ESPERA : PASSO_TODOS;
     const linha = await this.criar(e, alarmaveis.map((p) => p.id), passo, agora, {});
-    const entregues = !emergencia ? await this.legadoComJanela(linha.id, passo, legado, e, nomeCond, agora) : 0;
-    // Toque na hora: o laço só age de novo no re-toque ou no fim do passo.
-    if (passo !== PASSO_ESPERA) await this.entrarNoPasso(linha, passo, agora, alarmaveis, nomeCond);
+    // Toque na hora (o laço só age de novo no re-toque ou no fim do passo), junto com o aviso comum de
+    // quem tem app antigo: o SMTP lento desse aviso não pode atrasar o alarme.
+    const [entregues] = await Promise.all([
+      !emergencia ? this.legadoComJanela(linha.id, passo, legado, e, nomeCond, agora) : Promise.resolve(0),
+      passo !== PASSO_ESPERA ? this.entrarNoPasso(linha, passo, agora, alarmaveis, nomeCond) : Promise.resolve(),
+    ]);
     this.logger.log(`plantão: alarme #${linha.id} "${e.titulo}" (${e.chave}) tocando no condomínio ${e.idCondominio} (${alarmaveis.length} com alarme, ${legado.length} aviso comum)`);
     return R('tocando', entregues);
   }

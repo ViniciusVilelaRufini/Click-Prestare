@@ -13,6 +13,7 @@ import { AlertaPlantaoService } from './alerta-plantao.service';
 import { PlantaoAppController } from './plantao-app.controller';
 import { GuaritaEventosService } from '../guarita/guarita-eventos.service';
 import { PASSO_ESPERA, PASSO_TODOS } from './alarme-regras';
+import { InterfoneIaAlertaService } from '../interfone/interfone-ia-alerta.service';
 
 const T = Date.parse('2026-12-11T06:00:00Z');
 const em = (s: number) => new Date(T + s * 1000);
@@ -265,6 +266,18 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     expect(b.fins('tok-51')).toEqual(['ciente']);
   });
 
+  it('fila mista com SMTP lento: o alarme toca sem esperar o e-mail do app antigo', async () => {
+    const b = bancada({ sindicos: [50, 51], devices: [ANDROID(51)] });
+    let soltar!: () => void;
+    b.mail.sendAlertaPlantao.mockImplementation(() => new Promise<void>((res) => (soltar = res)));
+    const aviso = b.r.alerta.avisar(panico);
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+    expect(b.mail.sendAlertaPlantao).toHaveBeenCalledTimes(1); // o e-mail do app antigo está pendurado
+    expect(b.para('tok-51')).toHaveLength(1); // e o alarme já tocou
+    soltar();
+    expect(await aviso).toEqual({ avisados: 1 });
+  });
+
   it('visto no console (Guarita) → resolvido, fim "Visto no console por X" e para de tocar', async () => {
     const b = bancada({ sindicos: [50, 51], devices: [IOS(50), IOS(51)] });
     await b.r.alerta.avisar(panico);
@@ -317,6 +330,30 @@ describe('bancada em memória: alarme de plantão ponta a ponta', () => {
     await b.ate(20);
     expect(b.linha(2)).toMatchObject({ encerrado_motivo: 'ciente', ciente_origem: 'chamada', ciente_nome: 'Beto' });
     expect(b.notifications.enviarAlarme.mock.calls.filter((c: any[]) => c[2].id === 2 && c[2].tipo === 'alarme')).toHaveLength(0);
+  });
+
+  it('emergência pela IA (Sou do SAMU) com a chamada na IA: app antigo recebe o aviso comum na hora; o do alarme não recebe o comum, espera 10 s e toca no "todos"', async () => {
+    const b = bancada({
+      sindicos: [50, 51],
+      devices: [ANDROID(51)],
+      extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia' }] },
+    });
+    b.notifications.sendPushNotification.mockResolvedValue('id');
+    const mailIa: any = { sendAlertaPortariaVirtual: jest.fn(async () => undefined) };
+    const ia = new InterfoneIaAlertaService(b.prisma, b.notifications, mailIa, undefined, new ResponsaveisService(b.prisma), b.r.alarmes);
+    (ia as any).logger = { log: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const c: any = { id: 900, id_condominio: 1, id_facial: 3, condominio: { nome: 'Boa Vista', central_contratada: 1 }, apartamento: null, facial: { nome: 'Portão' } };
+    jest.useRealTimers();
+    const r = await ia.alertar(c, { tipo: 'ia_urgente', motivo: 'Sou do SAMU, paciente no bloco A' } as any);
+    await ia.aguardarAvisos();
+    expect(r).toEqual({ entregue: true });
+    expect(b.notifications.sendPushNotification.mock.calls.map((x: any[]) => x[0])).toEqual(['tok-50']);
+    expect(b.linha().passo).toBe(PASSO_ESPERA);
+    expect(b.para('tok-51')).toHaveLength(0);
+    const ini = new Date(b.linha().passo_iniciado_em).getTime();
+    await b.r.alarmes.rodada(new Date(ini + 10_000));
+    expect(b.linha().passo).toBe(PASSO_TODOS);
+    expect(b.para('tok-51')).toHaveLength(1);
   });
 
   it('duas réplicas: o mesmo pânico chegando nas duas ao mesmo tempo vira 1 alarme; os ticks das duas não duplicam toque nem e-mail', async () => {
