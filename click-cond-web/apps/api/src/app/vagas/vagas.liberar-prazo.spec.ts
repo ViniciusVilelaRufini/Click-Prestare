@@ -14,6 +14,7 @@ const MORADORES = [{ id: 5, nome: 'Titular', tipo: 'Inquilino' }];
 function build() {
   const prisma: any = {
     isConnected: true,
+      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
     vagas: {
       count: jest.fn(async () => 0),
       create: jest.fn(async ({ data }: any) => ({ id: 99, ...data })),

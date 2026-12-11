@@ -48,7 +48,7 @@ describe('Vaga de visitante — histórico e fuso', () => {
     let seq = 1000051;
     const prisma: any = {
       isConnected: true,
-      pessoas: {},
+      pessoas: { findUnique: jest.fn(async () => ({ id: 2000010, bloqueado: 0 })) },
       vagas: {
         count: jest.fn(async () => 0),
         create: jest.fn(async ({ data }: any) => ({
@@ -119,6 +119,22 @@ describe('Vaga de visitante — histórico e fuso', () => {
       expect(visitas.get(1000050).data_hora_inicio.toISOString()).toBe('2026-09-23T13:00:00.000Z');
       expect(visitas.get(1000050).data_hora_termino.toISOString()).toBe('2026-09-23T21:00:00.000Z');
       expect(prisma.vagas.create.mock.calls[0][0].data.inicio.toISOString()).toBe('2026-09-23T13:00:00.000Z');
+    });
+
+    // Regressões 11/12 (ponto 15): a Pessoa bloqueada pela portaria não ganha vaga (o portão negaria
+    // e o morador acharia que liberou); a visita não recebe `bloqueado: 0` por cima.
+    it('Pessoa bloqueada: nega com mensagem clara, sem gravar nem criar vaga', async () => {
+      const { prisma, liberar } = montar({});
+      prisma.pessoas.findUnique.mockResolvedValue({ id: 2000010, bloqueado: 1 });
+      await expect(liberar()).rejects.toThrow(/bloquead/i);
+      expect(prisma.visitas.update).not.toHaveBeenCalled();
+      expect(prisma.vagas.create).not.toHaveBeenCalled();
+    });
+
+    it('a liberação não grava bloqueado: 0 na visita', async () => {
+      const { prisma, liberar } = montar({});
+      await liberar();
+      for (const c of prisma.visitas.update.mock.calls) expect('bloqueado' in c[0].data).toBe(false);
     });
 
     it('período com fuso explícito é respeitado', async () => {
