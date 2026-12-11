@@ -120,8 +120,8 @@ const CONTINUACAO_MS = 2_500;
 const VISITANTE_PRESENTE_MS = 10_000;
 
 // R-emerg (30/11): a vaga reservada atende só emergência, com corte curto e duas ferramentas.
-const LIMITE_EMERGENCIA_MS = 90_000;
-const FERRAMENTAS_EMERGENCIA = new Set(['alertar_sindico', 'encerrar']);
+const LIMITE_EMERGENCIA_MS = 180_000; // 3 min: dá tempo de o responsável atender
+const FERRAMENTAS_EMERGENCIA = new Set(['chamar_responsavel', 'alertar_sindico', 'encerrar']);
 
 const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador', 'controle']);
 const DRENAR = new Set(['ia', 'tempo', 'silencio']);
@@ -292,10 +292,10 @@ export function criarAgente({
     }
   }
 
-  function emitir(fns, valor) {
+  function emitir(fns, valor, extra) {
     for (const fn of fns) {
       try {
-        fn(valor);
+        fn(valor, extra);
       } catch (e) {
         log.warn(`${tag} ouvinte falhou: ${e.message}`);
       }
@@ -565,6 +565,8 @@ export function criarAgente({
     else if (nome === 'chamar_morador') {
       if (r?.ok === true) a.chamouMorador = true;
       if (r?.motivo === 'nao_permitido') a.isento = true;
+    } else if (nome === 'chamar_responsavel') {
+      if (r?.ok === true) a.isento = true; // o responsável é o humano que decide; sem aviso ao morador
     } else if (nome === 'alertar_sindico' || nome === 'perguntar_condominio') a.isento = true;
   }
 
@@ -705,10 +707,10 @@ export function criarAgente({
       limites,
       log,
       aoEncerrar: despedir,
-      aoChamarMorador: (toqueS) => {
+      aoChamarMorador: (toqueS, quem) => {
         s.aguardandoMorador = true;
         marcarAtividade();
-        emitir(aoChamarMoradorFns, toqueS);
+        emitir(aoChamarMoradorFns, toqueS, quem);
       },
     });
     return async ({ nome, args }) => {

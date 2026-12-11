@@ -77,7 +77,8 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     iaSituacao: (id) => ia(id, 'GET', 'pedido'),
     iaChamar: (id) => ia(id, 'POST', 'chamar', {}),
     iaPergunta: (id, pergunta) => ia(id, 'POST', 'pergunta', { pergunta }, PRAZO_PERGUNTA_MS),
-    iaAlerta: (id, { motivo, urgente }) => ia(id, 'POST', 'alerta', { motivo, urgente }),
+    iaResponsavel: (id, { motivo, resumo }) => ia(id, 'POST', 'responsavel', { motivo, resumo }),
+  iaAlerta: (id, { motivo, urgente }) => ia(id, 'POST', 'alerta', { motivo, urgente }),
     // Foto do rosto conferida pela API; volta só { ok } ou { ok: false, motivo }.
     iaFoto: (id) => ia(id, 'POST', 'foto', {}, PRAZO_FOTO_MS),
     iaFim: (id, relatorio) => ia(id, 'POST', 'fim', relatorio),

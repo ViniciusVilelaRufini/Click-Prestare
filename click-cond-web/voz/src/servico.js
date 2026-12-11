@@ -22,7 +22,7 @@
 // sem `escuta.ativa` (VOZ_ESCUTA_ATIVA), limitada a `escuta.max` (VOZ_ESCUTA_MAX); termina com a
 // chamada ou pelo controle (escuta-parar). Falhar nunca derruba a chamada.
 import { randomUUID } from 'node:crypto';
-import { criarChamada } from './chamada.js';
+import { criarChamada, AVISO_TOQUE_RESPONSAVEL_IA } from './chamada.js';
 import { verificarTokenVoz } from './token.js';
 
 const CONTA_FACIAL = /^fac-?\d{1,10}$/;
@@ -253,7 +253,7 @@ export function criarServico({
       liberar();
       processar(c, c.maquina.iaTerminou(r));
     });
-    agente.aoChamarMorador((toqueS) => processar(c, c.maquina.chamarMoradorIa(toqueS)));
+    agente.aoChamarMorador((toqueS, quem) => processar(c, c.maquina.chamarMoradorIa(toqueS, quem === 'responsavel' ? AVISO_TOQUE_RESPONSAVEL_IA : undefined)));
 
     // Não segura a fila da chamada: o visitante pode desligar enquanto a IA abre.
     rastrear((async () => {

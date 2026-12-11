@@ -36,6 +36,7 @@ test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async (
     await api.iaPedido(7, { nome: 'Ana', motivo: 'visita', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf', consentimento_rosto: false });
     await api.iaSituacao(7);
     await api.iaChamar(7);
+    await api.iaResponsavel(7, { motivo: 'condominio', resumo: 'técnico' });
     await api.iaPergunta(7, 'Pode piscina à noite?');
     await api.iaAlerta(7, { motivo: 'fogo', urgente: true });
     await api.iaFim(7, { resumo: 'r', classificacao: 'normal' });
@@ -55,13 +56,14 @@ test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async (
     ['POST', `${base}/pedido`, { nome: 'Ana', motivo: 'visita', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf', consentimento_rosto: false }],
     ['GET', `${base}/pedido`, undefined],
     ['POST', `${base}/chamar`, {}],
+    ['POST', `${base}/responsavel`, { motivo: 'condominio', resumo: 'técnico' }],
     ['POST', `${base}/pergunta`, { pergunta: 'Pode piscina à noite?' }],
     ['POST', `${base}/alerta`, { motivo: 'fogo', urgente: true }],
     ['POST', `${base}/fim`, { resumo: 'r', classificacao: 'normal' }],
   ]);
   for (const p of fetch.pedidos) assert.equal(p.op.headers['x-voz-token'], 'tok');
   // prazo de 5 s em todas, 8 s na pergunta (RAG)
-  assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
+  assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
 });
 
 test('ia/unidade com o nome do morador (bancada 29/11): manda nome_morador e, sem texto, só ele', async () => {

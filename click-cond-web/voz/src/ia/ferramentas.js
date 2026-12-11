@@ -26,6 +26,9 @@ const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente',
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 // nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato', 'nao_permitido']);
+const MOTIVOS_RESPONSAVEL = new Set(['motivo_invalido', 'sem_responsavel', 'nao_permitido']);
+// Por que a IA chama o responsável (a API valida de novo).
+const MOTIVOS_PEDIDO_RESPONSAVEL = new Set(['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante']);
 const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido']);
 /** sem_unidade: a chamada ainda não tem unidade (a IA identifica primeiro; não gasta a consulta). */
 const SEM_UNIDADE = 'sem_unidade';
@@ -44,7 +47,7 @@ export const LIMITES_PADRAO = Object.freeze({
   perguntar_condominio: 3,
   // A API tem cotas separadas (2 urgentes + 2 suspeitas): duas suspeitas não gastam a emergência.
   alertar_sindico: 4,
-  chamar_morador: 2,
+  chamar_morador: 2, chamar_responsavel: 3,
   avisar_morador: 4, // a API já limita a 3 pedidos; o 4º volta limite_pedidos dela
   situacao_do_pedido: 10, // a IA não fica consultando em laço
   tirar_foto: 4, // o prompt manda no máximo 3 tentativas; a API também limita a 4
@@ -106,6 +109,14 @@ export const FERRAMENTAS = Object.freeze([
     name: 'chamar_morador',
     description: 'Liga no aplicativo do morador da unidade para ele falar com a pessoa no portão (áudio e vídeo pelo facial). Use quando a pessoa pedir para falar, ligar, chamar ou interfonar para o morador ou a unidade: basta a unidade identificada e o nome completo da pessoa confirmado, sem documento, foto nem motivo. ok com toque_s: o morador está sendo chamado; espere o aviso [sistema] de que ele atendeu ou não atendeu. ok falso com motivo sem_unidade (identifique a unidade), sem_contato (não dá para ligar agora; ofereça avisar pelo aplicativo) ou nao_permitido.',
     inputSchema: objeto(),
+  },
+  {
+    name: 'chamar_responsavel',
+    description: 'Liga no aplicativo do responsável do condomínio (plantão), que atende em vídeo e voz. Motivo emergencia: socorro, assalto, fogo, alguém passando mal, violência, ou SAMU, bombeiros ou polícia chegando. Motivo condominio: a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça). Motivo pedido_do_visitante: a pessoa pediu para falar com uma pessoa, atendente ou porteiro e você já tentou ajudar uma vez. Motivo sem_resposta: o morador não atendeu e a pessoa aceitou chamar o responsável. Passe um resumo curto do que a pessoa diz (opcional). ok com toque_s: o responsável está sendo chamado; espere o aviso [sistema] de que atendeu ou não atendeu. ok falso com motivo sem_responsavel (não há ninguém para atender agora), nao_permitido ou motivo_invalido. Nunca diga quem foi chamado.',
+    inputSchema: objeto({
+      motivo: { type: 'string', enum: [...MOTIVOS_PEDIDO_RESPONSAVEL], description: 'Por que está chamando o responsável.' },
+      resumo: texto('O que a pessoa disse querer, em uma frase (opcional).'),
+    }, ['motivo']),
   },
   {
     name: 'esperados_hoje',
@@ -302,6 +313,20 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       return { resposta: cortar(r?.resposta, 600) || SEM_RESPOSTA };
     },
 
+    async chamar_responsavel(a) {
+      if (!MOTIVOS_PEDIDO_RESPONSAVEL.has(a?.motivo)) return INVALIDO;
+      const resumo = textoValido(a.resumo, { opcional: true });
+      if (resumo == null) return INVALIDO;
+      if (!dentroDoLimite('chamar_responsavel')) return { erro: 'limite' };
+      const r = await api.iaResponsavel(idChamada, { motivo: a.motivo, resumo });
+      const toque = Number(r?.toque_s);
+      if (r?.ok === true && Number.isFinite(toque) && toque > 0) {
+        // 2º argumento: o aviso de toque esgotado diz "responsável", não "morador".
+        try { aoChamarMorador?.(toque, 'responsavel'); } catch (e) { log.warn(`${tag} aviso de responsável chamado falhou: ${e.message}`); }
+        return { ok: true, toque_s: toque };
+      }
+      return MOTIVOS_RESPONSAVEL.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
+    },
     async alertar_sindico(a) {
       const motivo = textoValido(a.motivo);
       if (motivo == null || typeof a.urgente !== 'boolean') return INVALIDO;

@@ -214,7 +214,7 @@ test('prompt (R-emerg): com ok verdadeiro diz "Enviei um alerta ao síndico" (nu
   assert.match(p, /Não consegui enviar o alerta ao síndico agora\./);
   assert.doesNotMatch(p, /avisou o síndico quando/);
   // A orientação 190/193 vem antes e independe do resultado.
-  assert.match(p, /Ligue 190 para a polícia ou 193 para os bombeiros/);
+  assert.match(p, /Ligue 190 para a polícia, 192 para o SAMU ou 193 para os bombeiros/);
 });
 
 test('prompt: cadastro por voz não pede nem confirma dado de morador', () => {
@@ -672,4 +672,21 @@ test('pergunta de escolha (blocos possíveis) não termina em "certo?" (sintéti
 test('com a conferência ligada, "o nome está errado" continua levando a soletrar, não a repetir (sintético 10/12)', () => {
   const p = montarPrompt(ctx(), Date.now(), { conferirNome: 'ligado' });
   assert.match(p, /nome está errado, peça para soletrar a palavra errada[^\n]*nunca só para repetir/);
+});
+
+test('Tarefa 6: regra 4 chama o responsável e cita o SAMU; regra do responsável sem nome nem cargo', () => {
+  for (const p of [montarPrompt(ctx()), montarPromptEmergencia(ctx())]) {
+    const r4 = p.split('\n').find((l) => l.startsWith('4. Emergência'));
+    assert.match(r4, /chamar_responsavel com motivo emergencia/);
+    assert.match(r4, /192/);
+    assert.match(r4, /Nunca diga que vai abrir o portão/);
+    assert.doesNotMatch(p, /transfer|central de atendimento|operador/i);
+  }
+  const p = montarPrompt(ctx());
+  const regra = p.split('\n').find((l) => l.startsWith('- Responsável do condomínio:'));
+  assert.match(regra, /condominio.*pedido_do_visitante.*sem_resposta/);
+  assert.match(regra, /Nunca diga o nome, o cargo nem o telefone/);
+  assert.match(regra, /O responsável não atendeu\./);
+  assert.match(p, /ofereça chamar o responsável do condomínio \(motivo sem_resposta\)/);
+  assert.match(p, /1\. Você não abre o portão e não promete abrir/);
 });

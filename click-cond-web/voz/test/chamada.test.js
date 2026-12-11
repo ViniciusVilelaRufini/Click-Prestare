@@ -505,6 +505,17 @@ test('toque do morador chamado pela IA esgota → aviso e evento ia_toque_esgota
   assert.equal(c.estado, 'ia');
 });
 
+test('toque do responsável chamado pela IA esgota com o aviso do responsável; depois volta ao do morador', () => {
+  const { c } = emIa();
+  c.chamarMoradorIa(30, 'O responsável não atendeu.');
+  assert.deepEqual(c.expirou('toque_morador_ia'), [
+    { acao: 'ia_aviso', texto: 'O responsável não atendeu.' },
+    { acao: 'evento', evento: 'ia_toque_esgotado' },
+  ]);
+  c.chamarMoradorIa(30);
+  assert.equal(c.expirou('toque_morador_ia')[0].texto, 'O morador não atendeu.');
+});
+
 test('chamarMoradorIa fora de ia não faz nada; toque inválido usa o toque da chamada', () => {
   const { c } = facial();
   c.iniciar();

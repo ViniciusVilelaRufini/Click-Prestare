@@ -35,6 +35,7 @@ const RESULTADO_POR_PAPEL = {
 
 const IA_FIM_S = 305; // o agente corta aos 300 s; isto é a rede de segurança
 const AVISO_TOQUE_MORADOR_IA = 'O morador não atendeu.';
+export const AVISO_TOQUE_RESPONSAVEL_IA = 'O responsável não atendeu.';
 // Morador chamado pela IA: a janela fica aberta 5 s além do toque. Quem toca em Atender no fim do toque
 // chega 1 a 3 s depois (ICE do WebRTC); o aviso à IA e o ia_toque_esgotado saem só no fim da folga.
 const FOLGA_TOQUE_MORADOR_IA_S = 5;
@@ -65,6 +66,7 @@ export function criarChamada({
   let aguardandoResposta = false; // toque_esgotado enviado, esperando a API
   let aguardandoPortaria = false; // portaria_esgotada enviado, esperando a API
   let moradorChamado = false; // a IA chamou o morador e o toque não esgotou
+  let avisoToqueIa = AVISO_TOQUE_MORADOR_IA; // texto do aviso se esse toque esgotar (morador ou responsável)
   let iaDesde = null; // quando a chamada entrou em `ia` (duração do resultado atendida_ia)
   // R-emerg (30/11): a IA estava lotada (ia_lotada enviado, esperando a API) e, se a API mandou para a
   // portaria, o toque que esgotar lá encerra sem voltar a perguntar pela IA.
@@ -277,7 +279,7 @@ export function criarChamada({
       if (nome === 'toque_morador_ia') {
         if (estado !== 'ia' || !moradorChamado) return [];
         moradorChamado = false;
-        return [{ acao: 'ia_aviso', texto: AVISO_TOQUE_MORADOR_IA }, { acao: 'evento', evento: 'ia_toque_esgotado' }];
+        return [{ acao: 'ia_aviso', texto: avisoToqueIa }, { acao: 'evento', evento: 'ia_toque_esgotado' }];
       }
       if (nome === 'ia_fim') return estado === 'ia' ? fecharIa('tempo', 'atendida_ia') : [];
       if (nome === 'aviso') return estado === 'atendida' ? [{ acao: 'tocar_mensagem_ponte', som: 'beep' }] : [];
@@ -341,9 +343,10 @@ export function criarChamada({
     },
 
     /** A IA chamou o morador (ferramenta chamar_morador): abre a janela do toque. */
-    chamarMoradorIa(s) {
+    chamarMoradorIa(s, aviso = AVISO_TOQUE_MORADOR_IA) {
       if (estado !== 'ia') return [];
       moradorChamado = true;
+      avisoToqueIa = aviso;
       const toque = Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : toqueS;
       return [{ acao: 'agendar', nome: 'toque_morador_ia', s: toque + FOLGA_TOQUE_MORADOR_IA_S }];
     },

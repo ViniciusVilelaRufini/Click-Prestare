@@ -433,3 +433,23 @@ test('sintético 41: a API falsa acha a unidade dita em espanhol, inglês e com 
     assert.match(r.rotulo, /A.*106/, texto);
   }
 });
+
+test('Tarefa 6: iaResponsavel — atende, não atende, sem responsável, motivo inválido e limite', async () => {
+  const atendeu = [];
+  let m = montar({ cadastro: { ...CADASTRO, responsaveis: { existe: true, atende: true, atende_apos_ms: 2000 } }, moradorAtendeu: () => atendeu.push('sim') });
+  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'condominio', resumo: 'x' }), { ok: true, destino: 'responsavel', chamando: true, toque_s: 30 });
+  assert.equal(m.agenda.fila[0].ms, 2000);
+  m.agenda.rodar();
+  assert.deepEqual(atendeu, ['sim']);
+  m = montar();
+  await m.api.iaResponsavel(1, { motivo: 'emergencia' });
+  assert.equal(m.agenda.fila[0].ms, 30_000);
+  m.agenda.rodar();
+  assert.deepEqual(m.avisos, ['O responsável não atendeu.']);
+  m = montar({ cadastro: { ...CADASTRO, responsaveis: { existe: false } } });
+  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'emergencia' }), { ok: false, motivo: 'sem_responsavel' });
+  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'outro' }), { ok: false, motivo: 'motivo_invalido' });
+  m = montar();
+  for (let i = 0; i < 3; i += 1) await m.api.iaResponsavel(1, { motivo: 'sem_resposta' });
+  await assert.rejects(() => m.api.iaResponsavel(1, { motivo: 'sem_resposta' }), (e) => e.status === 429);
+});

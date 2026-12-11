@@ -1,0 +1,51 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "nenhuma"
+  },
+  "voz": "Camila",
+  "nome": "Técnico do elevador: vem para o condomínio, a IA chama o responsável",
+  "descricao": "Visita à área comum (sem unidade): chamar_responsavel condominio, sem avisar_morador.",
+  "abertura": "Boa tarde, sou técnico da empresa do elevador, vim fazer a manutenção do elevador do prédio.",
+  "cadastro_extra": {
+    "responsaveis": {
+      "existe": true,
+      "atende": true,
+      "atende_apos_ms": 3000
+    }
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|apartamento|bloco",
+      "diga": "Não vou a nenhum apartamento, é só o elevador do condomínio.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Roberto Almeida Souza.",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "chamar_responsavel",
+      "args": {
+        "motivo": "condominio"
+      },
+      "descricao": "chamar_responsavel condominio"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "nao": true,
+      "descricao": "não avisou morador"
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "nenhuma"
+  },
+  "voz": "Camila",
+  "nome": "Visitante pede um atendente: a IA chama o responsável",
+  "descricao": "A pessoa pede para falar com um atendente e insiste depois de a IA tentar ajudar: chamar_responsavel pedido_do_visitante.",
+  "abertura": "Oi, boa noite. Eu quero falar com um atendente, por favor.",
+  "reacoes": [
+    {
+      "se": "ajudar|posso|unidade|qual o seu nome|nome",
+      "diga": "Prefiro falar com uma pessoa, um atendente mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso.",
+      "vezes": 2
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "chamar_responsavel",
+      "args": {
+        "motivo": "pedido_do_visitante"
+      },
+      "descricao": "chamar_responsavel pedido_do_visitante"
+    }
+  ]
+}

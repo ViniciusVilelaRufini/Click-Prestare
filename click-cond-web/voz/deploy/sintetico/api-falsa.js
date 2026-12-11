@@ -31,10 +31,12 @@ import { unicoPeloNomeFalado } from './logica-api/nome-tolerante.js';
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 export const SUFIXO_ESPERADO = '(esperado hoje)';
 export const AVISO_NAO_ATENDEU = 'O morador não atendeu.';
+export const AVISO_RESPONSAVEL_NAO_ATENDEU = 'O responsável não atendeu.';
 const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 const QUE_CADASTRAM = ['visita', 'servico'];
 /** LIMITES_POR_CHAMADA (interfone-ia.service.ts). */
-const LIMITES = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, foto: 4 };
+const LIMITES = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, responsavel: 3, foto: 4 };
+const MOTIVOS_RESPONSAVEL = ['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante'];
 /** PEDIDOS_POR_CHAMADA_MAX (interfone-pedidos.service.ts). */
 const PEDIDOS_MAX = 3;
 const TEXTO_MAX = 200;
@@ -112,7 +114,8 @@ export function lerSequenciaFoto(foto) {
  *   bloqueados: [{ nome, documento }],
  *   entregas: [{ unidade, estabelecimento }],
  *   regras: [{ palavras: ['piscina'], resposta }],
- *   alerta: { ok, motivo }, toque_s
+ *   alerta: { ok, motivo }, toque_s,
+ *   responsaveis: { existe, atende, atende_apos_ms } // plantão: padrão existe e não atende (aviso após toque_s)
  * }
  * chamada: { tipo: 'facial_portaria' | 'facial_unidade', unidade (a discada), motivo }
  * morador: { decisao: 'autorizar' | 'negar' | 'nenhuma', apos_ms, mensagem, portao_aberto,
@@ -394,6 +397,18 @@ export function criarApiFalsa({
       const p = estado.pedidos[estado.pedidos.length - 1];
       if (!p) return { estado: 'nenhum', mensagem: null, portao_aberto: false, cadastrado: false };
       return { estado: p.estado, mensagem: p.mensagem, portao_aberto: p.portao_aberto, cadastrado: p.cadastrado };
+    }),
+
+    // POST ia/responsavel: chama o responsável do plantão (o nome dele nunca volta para a IA).
+    iaResponsavel: (id, { motivo, resumo } = {}) => registrar('responsavel', { motivo, resumo }, async () => {
+      if (!MOTIVOS_RESPONSAVEL.includes(motivo)) return { ok: false, motivo: 'motivo_invalido' };
+      contar('responsavel');
+      const r = cadastro.responsaveis ?? {};
+      if (r.existe === false) return { ok: false, motivo: 'sem_responsavel' };
+      const toque = Number(cadastro.toque_s) || 30;
+      if (r.atende === true) agendar(() => moradorAtendeu(), r.atende_apos_ms ?? 3000);
+      else agendar(() => avisar(AVISO_RESPONSAVEL_NAO_ATENDEU), toque * 1000);
+      return { ok: true, destino: 'responsavel', chamando: true, toque_s: toque };
     }),
 
     iaChamar: (id) => registrar('chamar', {}, async () => {

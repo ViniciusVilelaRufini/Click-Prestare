@@ -97,6 +97,7 @@ function apiFalsa(over = {}) {
     async iaPedido(id, p) { reg('iaPedido', id, p); return { ok: true, estado: 'pendente', id_pedido: 5, alcance: 3 }; },
     async iaSituacao(id) { reg('iaSituacao', id); return { estado: 'negado', mensagem: 'Hoje não', portao_aberto: false, respondido_por_nome: 'Joaquim Pereira' }; },
     async iaChamar(id) { reg('iaChamar', id); return { ok: true, toque_s: 30 }; },
+    async iaResponsavel(id, p) { reg('iaResponsavel', id, p); return { ok: true, destino: 'responsavel', chamando: true, toque_s: 30 }; },
     async iaPergunta(id, q) { reg('iaPergunta', id, q); return { resposta: 'A piscina fecha às 22 h.', trechos: ['x'] }; },
     async iaAlerta(id, a) { reg('iaAlerta', id, a); return { ok: true }; },
     async iaFoto(id) { reg('iaFoto', id); return { ok: true, url: 'https://b/interfone/rosto/1.jpg' }; },
@@ -115,6 +116,7 @@ async function montar({ roteiro = {}, api = apiFalsa(), registrar = null, inicio
   const canaisRegistrados = new Map();
   const terminos = [];
   const chamadasMorador = [];
+  const quemChamou = [];
   const agente = criarAgente({
     ari,
     api,
@@ -131,8 +133,8 @@ async function montar({ roteiro = {}, api = apiFalsa(), registrar = null, inicio
     uuid: () => 'u1',
   });
   agente.aoTerminar((r) => terminos.push(r));
-  agente.aoChamarMorador((t) => chamadasMorador.push(t));
-  const t = { tempo, ari, api, motor, midias, agente, canaisRegistrados, terminos, chamadasMorador };
+  agente.aoChamarMorador((t, quem) => { chamadasMorador.push(t); quemChamou.push(quem); });
+  const t = { tempo, ari, api, motor, midias, agente, canaisRegistrados, terminos, chamadasMorador, quemChamou };
   t.iniciar = () => agente.iniciar({ idChamada: 42, canalOrigem: 'fac1', atendidoEm: tempo.relogio() - atendido });
   return t;
 }
@@ -281,7 +283,7 @@ test('origem desliga enquanto o motor abre: iniciar devolve ok false e nada fica
 
 test('não existe ferramenta de portão (lista de nomes exata)', () => {
   assert.deepEqual(FERRAMENTAS.map((f) => f.name), [
-    'identificar_unidade', 'avisar_morador', 'situacao_do_pedido', 'chamar_morador',
+    'identificar_unidade', 'avisar_morador', 'situacao_do_pedido', 'chamar_morador', 'chamar_responsavel',
     'esperados_hoje', 'tirar_foto', 'perguntar_condominio', 'alertar_sindico', 'encerrar',
   ]);
   for (const f of FERRAMENTAS) {
@@ -421,6 +423,7 @@ test('limites por chamada: 3 esperados_hoje, 3 perguntar_condominio, 4 alertar_s
     ['perguntar_condominio', { pergunta: 'Pode churrasco?' }, 3, 'iaPergunta'],
     ['alertar_sindico', { motivo: 'briga', urgente: false }, 4, 'iaAlerta'],
     ['chamar_morador', {}, 2, 'iaChamar'],
+    ['chamar_responsavel', { motivo: 'condominio' }, 3, 'iaResponsavel'],
   ];
   for (const [nome, args, limite, rota] of casos) {
     for (let i = 0; i < limite; i += 1) assert.equal((await ex(nome, args)).erro, undefined, `${nome} ${i + 1}`);
@@ -518,6 +521,33 @@ test('chamar_morador avisa o serviço com o toque', async () => {
   const t = await conversando();
   assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
   assert.deepEqual(t.chamadasMorador, [30]);
+});
+
+test('chamar_responsavel avisa o serviço com o toque e o destino responsável', async () => {
+  const t = await conversando();
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', resumo: 'técnico do elevador' }), { ok: true, toque_s: 30 });
+  assert.deepEqual(t.chamadasMorador, [30]);
+  assert.deepEqual(t.quemChamou, ['responsavel']);
+  assert.deepEqual(t.api.de('iaResponsavel')[0].slice(1), [42, { motivo: 'condominio', resumo: 'técnico do elevador' }]);
+});
+
+test('chamar_responsavel: sem_responsavel repassado, nada de nome; motivo inválido não vai à API', async () => {
+  let idas = 0;
+  const api = apiFalsa({ async iaResponsavel() { idas += 1; return { ok: false, motivo: 'sem_responsavel', nome: 'Joaquim' }; } });
+  const t = await conversando({ api });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' }), { ok: false, motivo: 'sem_responsavel' });
+  assert.deepEqual(t.chamadasMorador, []);
+  for (const a of [{}, { motivo: 'qualquer' }, { motivo: 'condominio', resumo: 'x'.repeat(201) }, { motivo: 'condominio', resumo: 5 }]) {
+    assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', a), { erro: 'argumentos_invalidos' });
+  }
+  assert.equal(idas, 1);
+});
+
+test('chamar_responsavel ok isenta o aviso ao morador no encerrar', async () => {
+  const t = await conversando();
+  await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
 });
 
 test('chamar_morador sem contato não avisa o serviço', async () => {
@@ -1533,9 +1563,9 @@ test('leva 3 r1: visitante calado há mais de 10 s → encerrar passa; acabou de
 
 // ------------------------------------------------------------------ R-emerg (30/11): vaga reservada
 
-test('R-emerg: modo emergência — prompt e abertura só de emergência, só alertar_sindico e encerrar, corte em 90 s', async () => {
+test('R-emerg: modo emergência — prompt e abertura só de emergência, só alertar_sindico e encerrar, corte em 180 s', async () => {
   const t = await conversando({ config: { modo: 'emergencia' } });
-  assert.deepEqual(t.motor.opcoes.ferramentas.map((f) => f.nome), ['alertar_sindico', 'encerrar']);
+  assert.deepEqual(t.motor.opcoes.ferramentas.map((f) => f.nome), ['chamar_responsavel', 'alertar_sindico', 'encerrar']);
   assert.match(t.motor.opcoes.sistema, /Todos os atendimentos da portaria virtual estão ocupados agora/);
   assert.match(t.motor.textos[0], /Se for uma emergência, diga agora/);
   // Ferramenta fora da lista não roda.
@@ -1543,15 +1573,16 @@ test('R-emerg: modo emergência — prompt e abertura só de emergência, só al
   assert.equal(t.api.de('iaPedido').length, 0);
   // A emergência funciona.
   assert.deepEqual(await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'assalto', urgente: true }), { ok: true });
-  // O visitante segue falando (sem o corte por silêncio): o teto da vaga reservada é 90 s.
-  for (let i = 0; i < 8; i += 1) {
+  // O visitante segue falando (sem o corte por silêncio): o teto da vaga reservada é 180 s.
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' }), { ok: true, toque_s: 30 });
+  for (let i = 0; i < 16; i += 1) {
     t.motor.falarUsuario('Socorro, um assalto!');
     await t.tempo.avancar(11_000);
   }
   t.motor.falarUsuario('Socorro!');
   await t.tempo.avancar(1_000);
   assert.equal(t.terminos.length, 0);
-  await t.tempo.avancar(2_000);
+  await t.tempo.avancar(4_000);
   assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
 });
 
