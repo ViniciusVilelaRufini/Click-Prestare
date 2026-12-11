@@ -9,9 +9,13 @@
   },
   "voz": "Camila",
   "nome": "Morador não atende e a pessoa aceita chamar o responsável",
-  "descricao": "chamar_morador sem resposta; a IA oferece o responsável, a pessoa aceita: chamar_responsavel sem_resposta.",
+  "descricao": "chamar_morador sem resposta; a IA oferece o responsável, a pessoa aceita: chamar_responsavel sem_resposta. O condomínio tem responsável opt-in para \"morador não atende\" (responsaveis.sem_resposta).",
   "cadastro_extra": {
-    "toque_s": 15
+    "toque_s": 15,
+    "responsaveis": {
+      "existe": true,
+      "sem_resposta": true
+    }
   },
   "abertura": "Oi, boa noite. Quero falar com o morador do bloco A, cento e seis, por favor.",
   "persona": {

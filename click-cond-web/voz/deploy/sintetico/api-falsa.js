@@ -115,7 +115,9 @@ export function lerSequenciaFoto(foto) {
  *   entregas: [{ unidade, estabelecimento }],
  *   regras: [{ palavras: ['piscina'], resposta }],
  *   alerta: { ok, motivo }, toque_s,
- *   responsaveis: { existe, atende, atende_apos_ms } // plantão: padrão existe e não atende (aviso após toque_s)
+ *   responsaveis: { existe, atende, atende_apos_ms, sem_resposta, chamando } // plantão: padrão existe e não atende (aviso após toque_s);
+ *                 sem_resposta: o condomínio tem responsável opt-in para "morador não atende" (padrão não, como o
+ *                 real sem configuração: os síndicos padrão não recebem sem_resposta); chamando: quantos tocam (padrão 1)
  * }
  * chamada: { tipo: 'facial_portaria' | 'facial_unidade', unidade (a discada), motivo }
  * morador: { decisao: 'autorizar' | 'negar' | 'nenhuma', apos_ms, mensagem, portao_aberto,
@@ -189,6 +191,9 @@ export function criarApiFalsa({
         }),
     );
   }
+
+  /** Como o real: sem configuração ninguém recebe sem_resposta; o cenário liga com responsaveis.sem_resposta. */
+  const temResponsavelSemResposta = () => cadastro.responsaveis?.existe !== false && cadastro.responsaveis?.sem_resposta === true;
 
   function contar(rota) {
     const n = (estado.usos[rota] ?? 0) + 1;
@@ -274,6 +279,8 @@ export function criarApiFalsa({
         unidade: tipo === 'facial_unidade' && u ? formatarApto(u.apto, u.bloco) : null,
         motivo: chamada.motivo ?? (tipo === 'facial_portaria' ? 'portaria' : 'nao_atendeu'),
         instrucao_entregas: (cadastro.instrucao_entregas ?? '').trim() || null,
+        // F23 (revisão final): a oferta do responsável no "não atendeu" só com opt-in do cenário.
+        responsavel_sem_resposta: temResponsavelSemResposta(),
       };
     }),
 
@@ -404,11 +411,17 @@ export function criarApiFalsa({
       if (!MOTIVOS_RESPONSAVEL.includes(motivo)) return { ok: false, motivo: 'motivo_invalido' };
       contar('responsavel');
       const r = cadastro.responsaveis ?? {};
+      // Pedido negado por bloqueio não vira toque, menos na emergência (interfone-ia.service.ts).
+      const ultimo = estado.pedidos[estado.pedidos.length - 1];
+      if (motivo !== 'emergencia' && ultimo?.estado === 'negado' && ultimo.bloqueado) return { ok: false, motivo: 'nao_permitido' };
       if (r.existe === false) return { ok: false, motivo: 'sem_responsavel' };
+      // F23: o padrão real (sem configuração) não tem ninguém para sem_resposta.
+      if (motivo === 'sem_resposta' && !temResponsavelSemResposta()) return { ok: false, motivo: 'sem_responsavel' };
       const toque = Number(cadastro.toque_s) || 30;
       if (r.atende === true) agendar(() => moradorAtendeu(), r.atende_apos_ms ?? 3000);
       else agendar(() => avisar(AVISO_RESPONSAVEL_NAO_ATENDEU), toque * 1000);
-      return { ok: true, destino: 'responsavel', chamando: true, toque_s: toque };
+      // F30: a API real devolve quantos foram chamados (número), não um booleano.
+      return { ok: true, destino: 'responsavel', chamando: Number(r.chamando) || 1, toque_s: toque };
     }),
 
     iaChamar: (id) => registrar('chamar', {}, async () => {

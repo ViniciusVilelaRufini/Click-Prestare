@@ -171,6 +171,8 @@ export interface ResponsavelEntrada {
 }
 export interface ResponsavelConfig extends ResponsavelEntrada {
   nome: string;
+  /** Perdeu o vínculo com o condomínio depois de salvo (a API não o chama e recusa salvar com ele). Opcional: API antiga não manda. */
+  sem_vinculo?: boolean;
 }
 export interface ConfigResponsaveis {
   usando_padrao: boolean;

@@ -33,7 +33,7 @@ const RESULTADO_POR_PAPEL = {
   central: 'atendida_central',
 };
 
-const IA_FIM_S = 305; // o agente corta aos 300 s; isto é a rede de segurança
+export const IA_FIM_S = 305; // o agente corta aos 300 s (no máximo, mesmo adiando pelo toque); isto é a rede de segurança
 const AVISO_TOQUE_MORADOR_IA = 'O morador não atendeu.';
 export const AVISO_TOQUE_RESPONSAVEL_IA = 'O responsável não atendeu.';
 // Morador chamado pela IA: a janela fica aberta 5 s além do toque. Quem toca em Atender no fim do toque

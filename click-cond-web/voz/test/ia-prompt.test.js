@@ -682,11 +682,32 @@ test('Tarefa 6: regra 4 chama o responsável e cita o SAMU; regra do responsáve
     assert.match(r4, /Nunca diga que vai abrir o portão/);
     assert.doesNotMatch(p, /transfer|central de atendimento|operador/i);
   }
-  const p = montarPrompt(ctx());
+  const p = montarPrompt(ctx({ responsavel_sem_resposta: true }));
   const regra = p.split('\n').find((l) => l.startsWith('- Responsável do condomínio:'));
   assert.match(regra, /condominio.*pedido_do_visitante.*sem_resposta/);
   assert.match(regra, /Nunca diga o nome, o cargo nem o telefone/);
   assert.match(regra, /O responsável não atendeu\./);
-  assert.match(p, /ofereça chamar o responsável do condomínio \(motivo sem_resposta\)/);
+  assert.match(p, /ofereça avisar pelo aplicativo ou chamar o responsável do condomínio/);
   assert.match(p, /1\. Você não abre o portão e não promete abrir/);
+});
+
+test('revisão final F22: "não atendeu" com dois ramos — aviso → cadastro + avisar_morador; responsável → chamar_responsavel sem_resposta sem cadastro', () => {
+  const p = montarPrompt(ctx({ responsavel_sem_resposta: true }));
+  const regra = p.split('\n').find((l) => l.startsWith('- Se o morador chamado não atender'));
+  assert.match(regra, /Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso[^.]*\) e depois chame avisar_morador\./);
+  assert.match(regra, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro/);
+  // O cadastro não vale para o ramo do responsável: a frase do cadastro fala só do aviso.
+  assert.doesNotMatch(regra, /Se a pessoa aceitar, pergunte o motivo/);
+});
+
+test('revisão final F23: sem responsavel_sem_resposta verdadeiro no contexto, nenhuma oferta do responsável no sem_resposta', () => {
+  for (const extra of [{}, { responsavel_sem_resposta: false }, { responsavel_sem_resposta: 'true' }, { responsavel_sem_resposta: 1 }]) {
+    const p = montarPrompt(ctx(extra));
+    assert.doesNotMatch(p, /sem_resposta/, JSON.stringify(extra));
+    const naoAtendeu = p.split('\n').find((l) => l.startsWith('- Se o morador chamado não atender'));
+    assert.doesNotMatch(naoAtendeu, /respons[aá]vel/);
+    assert.match(naoAtendeu, /ofereça avisar pelo aplicativo\./);
+    // As outras saídas do responsável (condomínio e pedido do visitante) continuam.
+    assert.match(p.split('\n').find((l) => l.startsWith('- Responsável do condomínio:')), /condominio.*pedido_do_visitante/);
+  }
 });

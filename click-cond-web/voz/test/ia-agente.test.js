@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarAgente } from '../src/ia/agente.js';
+import { criarAgente, TETO_CORTE_MS, TETO_CORTE_EMERGENCIA_MS } from '../src/ia/agente.js';
+import { IA_FIM_S } from '../src/chamada.js';
 import { FERRAMENTAS, criarExecutor } from '../src/ia/ferramentas.js';
 import { AVISO_GRAVACAO } from '../src/ia/prompt.js';
 import { criarMotorFalso } from './apoio/motor-falso.js';
@@ -2180,4 +2181,128 @@ test('soletração (revisão): "Ah, não é isso" nega (o \b depois de "é" não
   };
   assert.equal(await conversa('Ah, não é isso.'), 'Caique Ferreira');
   assert.equal(await conversa('Isso, não é?'), 'Kaique Ferreira');
+});
+
+// ------------------------------------------------------------------ revisão final (11/12): F21, F22, F25, F26
+
+/** Mantém o visitante falando (sem o corte por silêncio) por `ms`, em passos de 10 s. */
+async function falando(t, ms) {
+  for (let feito = 0; feito < ms; feito += 10_000) {
+    t.motor.falarUsuario('Alô? Ainda estou aqui.');
+    await t.tempo.avancar(Math.min(10_000, ms - feito));
+  }
+}
+const AVISO_TEMPO_T = '[sistema] Falta meio minuto. Conclua e encerre.';
+const comToque = (toque) => apiFalsa({ async iaResponsavel(id, p) { return { ok: true, destino: 'responsavel', chamando: 1, toque_s: toque }; } });
+
+test('F21: emergência com o responsável tocando — sem "falta meio minuto" nem corte até o aviso; depois, meio minuto para concluir', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' }, api: comToque(45) });
+  await falando(t, 140_000);
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' }), { ok: true, toque_s: 45 });
+  await falando(t, 50_000); // 190 s: passou do aviso (150 s) e do corte (180 s) com o toque em curso
+  assert.equal(t.motor.textos.includes(AVISO_TEMPO_T), false, 'sem "conclua e encerre" com o responsável tocando');
+  assert.deepEqual(t.terminos, [], 'sem corte com o responsável tocando');
+  t.agente.aviso('O responsável não atendeu.');
+  await t.tempo.avancar(1);
+  assert.equal(t.motor.textos.at(-1), AVISO_TEMPO_T, 'depois do aviso do toque, o meio minuto');
+  await falando(t, 28_000);
+  assert.deepEqual(t.terminos, []);
+  await falando(t, 8_000);
+  assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+});
+
+test('F21: sem o aviso do toque, o corte volta no fim da janela do toque (toque + folga) com meio minuto', async () => {
+  const t = await conversando({ config: { modo: 'emergencia' }, api: comToque(45) });
+  await falando(t, 140_000);
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' });
+  // Janela: 140 + 45 + 15 = 200 s; corte aos 230 s.
+  await falando(t, 59_000);
+  assert.equal(t.motor.textos.includes(AVISO_TEMPO_T), false);
+  await falando(t, 2_000);
+  assert.ok(t.motor.textos.includes(AVISO_TEMPO_T));
+  await falando(t, 28_000);
+  assert.deepEqual(t.terminos, []);
+  await falando(t, 5_000);
+  assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+});
+
+test('F21: o adiamento nunca passa do teto, abaixo do IA_FIM_S da máquina (emergência e normal)', async () => {
+  assert.ok(TETO_CORTE_EMERGENCIA_MS + 15_000 <= IA_FIM_S * 1000, 'folga para a volta do ia_lotada');
+  assert.ok(TETO_CORTE_MS < IA_FIM_S * 1000);
+  const t = await conversando({ config: { modo: 'emergencia' }, api: comToque(200) });
+  await falando(t, 170_000);
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' });
+  await falando(t, 114_000); // 284 s
+  assert.deepEqual(t.terminos, []);
+  await falando(t, 3_000);
+  assert.deepEqual(t.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+  // Modo normal: com o morador tocando aos 270 s, sem o aviso de meio minuto; o corte segue nos 300 s.
+  const n = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: true, toque_s: 60 }; } }) });
+  await falando(n, 260_000);
+  await n.motor.chamarFerramenta('chamar_morador', {});
+  await falando(n, 39_000);
+  assert.equal(n.motor.textos.includes(AVISO_TEMPO_T), false);
+  assert.deepEqual(n.terminos, []);
+  await falando(n, 3_000);
+  assert.deepEqual(n.terminos, [{ motivo: 'tempo', resultado: 'atendida_ia' }]);
+});
+
+test('F22/F23: "não atendeu" oferece o responsável (sem cadastro) só com responsavel_sem_resposta no contexto', async () => {
+  const semFlag = await conversando();
+  await semFlag.motor.chamarFerramenta('chamar_morador', {});
+  semFlag.agente.aviso('O morador não atendeu.');
+  assert.match(semFlag.motor.textos.at(-1), /ofereça avisar pelo aplicativo\./);
+  assert.doesNotMatch(semFlag.motor.textos.at(-1), /respons[aá]vel/);
+  for (const valor of [undefined, 'sim', 1]) {
+    const api = apiFalsa({ async iaContexto() { return { ...CONTEXTO, responsavel_sem_resposta: valor }; } });
+    const t = await conversando({ api });
+    await t.motor.chamarFerramenta('chamar_morador', {});
+    t.agente.aviso('O morador não atendeu.');
+    assert.doesNotMatch(t.motor.textos.at(-1), /respons[aá]vel/, String(valor));
+  }
+  const api = apiFalsa({ async iaContexto() { return { ...CONTEXTO, responsavel_sem_resposta: true }; } });
+  const t = await conversando({ api });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.agente.aviso('O morador não atendeu.');
+  const o = t.motor.textos.at(-1);
+  assert.match(o, /ofereça avisar pelo aplicativo ou chamar o responsável do condomínio/);
+  assert.match(o, /Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso[^.]*\) e depois chame avisar_morador\./);
+  assert.match(o, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro/);
+});
+
+test('F25: "O responsável não atendeu." sem chamada ao responsável em curso é cópia velha (recusa no app + fim do toque)', async () => {
+  const t = await conversando();
+  t.agente.aviso('O responsável não atendeu.');
+  assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 0, 'sem chamar_responsavel: descartado');
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  t.agente.aviso('O responsável não atendeu.'); // todos recusaram no app
+  assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 1);
+  await falando(t, 25_000); // depois do AVISO_REPETIDO_MS: o fim do toque repete
+  t.agente.aviso('O responsável não atendeu.');
+  assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 1, 'a cópia do fim do toque não chega à IA');
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  await falando(t, 25_000);
+  t.agente.aviso('O responsável não atendeu.'); // a nova rodada vale
+  assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 2);
+});
+
+test('F26: responsável (sem_resposta) que não atende devolve a cobrança do aviso ao morador; a emergência continua isenta', async () => {
+  const api = apiFalsa({ async iaContexto() { return { ...CONTEXTO, responsavel_sem_resposta: true }; } });
+  const t = await conversando({ api });
+  await comCadastro(t);
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  t.agente.aviso('O morador não atendeu.');
+  t.motor.falarUsuario('Pode chamar o responsável, sim.');
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'sem_resposta' });
+  await t.tempo.avancar(25_000);
+  t.agente.aviso('O responsável não atendeu.');
+  t.motor.falarUsuario('Que pena.');
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+
+  const e = await conversando();
+  await comCadastro(e);
+  await e.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' });
+  e.agente.aviso('O responsável não atendeu.');
+  e.motor.falarUsuario('Ninguém atendeu, vou ligar para o SAMU.');
+  assert.deepEqual(await e.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'urgente' }), { ok: true });
 });

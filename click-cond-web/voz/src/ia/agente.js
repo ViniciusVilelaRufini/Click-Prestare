@@ -78,8 +78,18 @@ const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador
 // serviço (fim do toque) e a API (recusa) mandam o mesmo texto. Sem aviso feito ainda, a IA é
 // orientada a oferecer o aviso pelo app e o cadastro normal (documento, rosto) volta a valer.
 const AVISO_NAO_ATENDEU = 'O morador não atendeu.';
-const ORIENTACAO_NAO_ATENDEU =
-  'Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo. Se a pessoa aceitar, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. Se ela não quiser, despeça-se.';
+// O mesmo texto de AVISO_TOQUE_RESPONSAVEL_IA (chamada.js) e da API (recusa de todos os responsáveis).
+const AVISO_RESPONSAVEL_NAO_ATENDEU = 'O responsável não atendeu.';
+/**
+ * Revisão final F22/F23 (11/12): dois ramos separados — o aviso pelo app leva ao cadastro; o
+ * responsável é chamado sem cadastro. A oferta do responsável só existe quando o contexto da API diz
+ * que o condomínio tem responsável opt-in para sem_resposta (senão a IA prometeria algo que sempre falha).
+ */
+const orientacaoNaoAtendeu = (comResponsavel) =>
+  `Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo${comResponsavel ? ' ou chamar o responsável do condomínio' : ''}. `
+  + 'Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. '
+  + (comResponsavel ? 'Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes). ' : '')
+  + 'Se ela não quiser, despeça-se.';
 // Visitante estrangeiro (inglês/espanhol): a regra do prompt é imposta no código (sintético 41/42).
 const MOTIVO_ESTRANGEIRO = 'visitante estrangeiro';
 const INSTRUCAO_ESTRANGEIRO =
@@ -121,6 +131,16 @@ const VISITANTE_PRESENTE_MS = 10_000;
 
 // R-emerg (30/11): a vaga reservada atende só emergência, com corte curto e duas ferramentas.
 const LIMITE_EMERGENCIA_MS = 180_000; // 3 min: dá tempo de o responsável atender
+// Revisão final F21 (11/12): com o morador ou o responsável tocando, o aviso de meio minuto e o corte
+// esperam o [sistema] do toque (ou o fim da janela do toque) e, depois dele, a IA tem meio minuto para
+// concluir. Nada passa do teto, abaixo do IA_FIM_S (305 s) da máquina, que conta desde a entrada em `ia`:
+// a vaga de emergência só abre depois da volta do ia_lotada, por isso a margem maior.
+const AVISO_TEMPO_MS = 30_000;
+const AVISO_TEMPO = 'Falta meio minuto. Conclua e encerre.';
+export const TETO_CORTE_MS = LIMITE_MS; // modo normal: o corte já está no teto (não adia)
+export const TETO_CORTE_EMERGENCIA_MS = 285_000;
+// A máquina avisa 5 s depois do toque (FOLGA_TOQUE_MORADOR_IA_S); mais 10 s para o aviso chegar.
+const FOLGA_JANELA_TOQUE_MS = 15_000;
 const FERRAMENTAS_EMERGENCIA = new Set(['chamar_responsavel', 'alertar_sindico', 'encerrar']);
 
 const MOTIVOS = new Set(['ia', 'tempo', 'silencio', 'origem', 'erro', 'morador', 'controle']);
@@ -170,6 +190,7 @@ export function criarAgente({
   const soletracao = config.soletracao ?? 'desligado'; // leitura da soletração (N7): ligado | log | desligado
   const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
   const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
+  const tetoCorteMs = emergencia ? TETO_CORTE_EMERGENCIA_MS : TETO_CORTE_MS;
   let sinalizarFim;
   const fimSinal = new Promise((r) => { sinalizarFim = r; }); // resolve no primeiro encerrar
 
@@ -211,11 +232,18 @@ export function criarAgente({
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
     corteSilencio: null,
     aguardandoMorador: false,
+    // F21: até quando o toque do chamar_morador/chamar_responsavel pode durar (o aviso dele zera).
+    toqueAte: null,
+    // F21: corte por tempo (instante absoluto), se o aviso de meio minuto já foi e se está adiado pelo toque.
+    tempo: { corteEm: null, avisado: false, adiado: false, h: null },
+    responsavelSemResposta: false, // o contexto diz que há responsável opt-in para sem_resposta (F23)
     despedindo: false,
     // Leva 3: rede de segurança do aviso ao morador (R1/R2) e fala picada (R3).
     aviso: {
       tentado: false, // avisar_morador foi chamado (com qualquer resposta) ou está em curso
       chamouMorador: false, // chamar_morador ok: o morador está sendo chamado
+      // F25/F26: chamar_responsavel ok — segura a R1/R2 só enquanto toca (desliga no "não atendeu").
+      chamouResponsavel: false,
       ofertaDesde: null, // revisão 29f I2: índice da transcrição em que o aviso foi oferecido (não atendeu)
       unidade: false, // a unidade é conhecida (contexto do facial ou identificar_unidade)
       nomeDito: false, // esperados_hoje ou tirar_foto já foram chamados (o cadastro andou)
@@ -509,7 +537,7 @@ export function criarAgente({
   /** Rede final: marca ligada, unidade conhecida e nenhum aviso feito → avisa o morador (sem rosto). */
   async function avisoEstrangeiroForcado() {
     const a = s.aviso;
-    if (!s.estrangeiro || a.tentado || a.chamouMorador || a.isento || !a.unidade || !s.chamarFerramenta) return;
+    if (!s.estrangeiro || a.tentado || a.chamouMorador || a.chamouResponsavel || a.isento || !a.unidade || !s.chamarFerramenta) return;
     log.warn(`${tag} fim com visitante estrangeiro sem aviso: avisar_morador feito pelo agente`);
     await s.chamarFerramenta({
       nome: 'avisar_morador',
@@ -523,7 +551,7 @@ export function criarAgente({
    * R1: a IA afirma ter avisado o morador; ninguém chamou avisar_morador nem o morador está sendo
    * chamado, e não é emergência, pergunta nem bloqueio (revisão r1; convite avisa: bancada 29/11).
    */
-  const avisoFaltando = () => !s.aviso.tentado && !s.aviso.chamouMorador && !s.aviso.isento;
+  const avisoFaltando = () => !s.aviso.tentado && !s.aviso.chamouMorador && !s.aviso.chamouResponsavel && !s.aviso.isento;
 
   function agendarCobrancaAviso(esperaMs = ESPERA_COBRANCA_AVISO_MS) {
     if (!avisoFaltando() || s.aviso.checagem != null || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
@@ -543,7 +571,7 @@ export function criarAgente({
    */
   function faltaAvisoAoEncerrar() {
     const a = s.aviso;
-    if (a.cobrouEncerrar || a.tentado || a.chamouMorador || a.isento || !a.unidade) return false;
+    if (a.cobrouEncerrar || a.tentado || a.chamouMorador || a.chamouResponsavel || a.isento || !a.unidade) return false;
     if (s.avisouSilencio || s.aguardandoMorador) return false;
     // Revisão r1: o visitante que foi embora calado não segura o encerrar (só barra com fala recente).
     if (s.ultimaFalaVisitanteEm == null || relogio() - s.ultimaFalaVisitanteEm > VISITANTE_PRESENTE_MS) return false;
@@ -554,7 +582,7 @@ export function criarAgente({
   }
 
   /** O que cada ferramenta diz sobre o aviso (R1/R2). */
-  function anotarAviso(nome, r) {
+  function anotarAviso(nome, r, args) {
     const a = s.aviso;
     if (r?.erro === 'fora_da_ia') a.isento = true;
     if (nome === 'identificar_unidade' && r?.encontrada === true) a.unidade = true;
@@ -566,8 +594,50 @@ export function criarAgente({
       if (r?.ok === true) a.chamouMorador = true;
       if (r?.motivo === 'nao_permitido') a.isento = true;
     } else if (nome === 'chamar_responsavel') {
-      if (r?.ok === true) a.isento = true; // o responsável é o humano que decide; sem aviso ao morador
+      // F26: o responsável é o humano que decide enquanto toca; se não atender, a R1/R2 voltam a valer
+      // (o visitante não sai sem aviso). Só a emergência dispensa o aviso de vez.
+      if (r?.ok === true) {
+        a.chamouResponsavel = true;
+        if (args?.motivo === 'emergencia') a.isento = true;
+      }
     } else if (nome === 'alertar_sindico' || nome === 'perguntar_condominio') a.isento = true;
+  }
+
+  // ------------------------------------------------------------ tempo (F21)
+
+  /** O toque do morador ou do responsável chamado pela IA ainda pode estar em curso. */
+  const tocando = () => s.toqueAte != null && relogio() < s.toqueAte;
+
+  /**
+   * Aviso de meio minuto e corte por tempo. Com toque em curso, nenhum dos dois: volta a conferir no
+   * fim da janela (ou no teto). Depois do toque, meio minuto para concluir, sem passar do teto.
+   */
+  function conferirTempo() {
+    s.tempo.h = null;
+    if (s.motivoFim) return;
+    const agora = relogio();
+    const teto = s.inicio + tetoCorteMs;
+    if (tocando() && agora < teto) {
+      if (!s.tempo.adiado) log.info(`${tag} tempo: toque em curso, aviso e corte adiados`);
+      s.tempo.adiado = true;
+      s.tempo.h = agendar(conferirTempo, Math.min(s.toqueAte, teto) - agora);
+      return;
+    }
+    if (s.tempo.adiado) {
+      s.tempo.adiado = false;
+      s.tempo.corteEm = Math.max(s.tempo.corteEm, Math.min(agora + AVISO_TEMPO_MS, teto));
+      s.tempo.avisado = false; // o aviso vai (de novo) depois do toque
+    }
+    if (agora >= s.tempo.corteEm) {
+      encerrarInterno('tempo');
+      return;
+    }
+    if (!s.tempo.avisado && agora >= s.tempo.corteEm - AVISO_TEMPO_MS) {
+      s.tempo.avisado = true;
+      enviarSistema(AVISO_TEMPO);
+    }
+    const proximo = s.tempo.avisado ? s.tempo.corteEm : s.tempo.corteEm - AVISO_TEMPO_MS;
+    s.tempo.h = agendar(conferirTempo, proximo - agora);
   }
 
   function aoInterrompido() {
@@ -709,6 +779,7 @@ export function criarAgente({
       aoEncerrar: despedir,
       aoChamarMorador: (toqueS, quem) => {
         s.aguardandoMorador = true;
+        s.toqueAte = relogio() + toqueS * 1000 + FOLGA_JANELA_TOQUE_MS;
         marcarAtividade();
         emitir(aoChamarMoradorFns, toqueS, quem);
       },
@@ -783,7 +854,7 @@ export function criarAgente({
           orientacao: orientacaoUnidadeEstrangeiro(s.idioma, s.falhasUnidade),
         };
       }
-      anotarAviso(nome, r);
+      anotarAviso(nome, r, args);
       marcarAtividade();
       if (nome === 'avisar_morador' && r?.ok === true) {
         s.aguardandoMorador = true;
@@ -932,6 +1003,8 @@ export function criarAgente({
     s.aviso.unidade = ctx.tipo === 'facial_unidade' && !!ctx.unidade;
     // R-emerg: a vaga reservada não avisa morador (as cobranças R1/R2 não valem).
     if (emergencia) s.aviso.isento = true;
+    // F23: ausente ou qualquer outro valor = sem oferta do responsável no "não atendeu".
+    s.responsavelSemResposta = ctx.responsavel_sem_resposta === true;
 
     s.canalIa = `prestare-ia-${uuid()}`;
     s.canalRalo = `${PREFIXO_RALO}${uuid()}`;
@@ -957,8 +1030,8 @@ export function criarAgente({
     };
     registrarCanal(s.canalIa, aoCair('ia', 'canal IA'));
     registrarCanal(s.canalRalo, aoCair('ralo', 'canal de apoio'));
-    agendar(() => enviarSistema('Falta meio minuto. Conclua e encerre.'), limiteMs - 30_000);
-    agendar(() => encerrarInterno('tempo'), limiteMs);
+    s.tempo.corteEm = s.inicio + limiteMs;
+    s.tempo.h = agendar(conferirTempo, s.tempo.corteEm - AVISO_TEMPO_MS - relogio());
 
     // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem.
     const espera = comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
@@ -1042,17 +1115,24 @@ export function criarAgente({
       log.info(`${tag} "não atendeu" sem chamada ao morador em curso: descartado`);
       return;
     }
+    // F25: o mesmo para o responsável (a recusa de todos no app chega antes; o fim do toque repete).
+    if (t === AVISO_RESPONSAVEL_NAO_ATENDEU && !s.aviso.chamouResponsavel) {
+      log.info(`${tag} "responsável não atendeu" sem chamada ao responsável em curso: descartado`);
+      return;
+    }
     // O mesmo aviso logo em seguida (a API avisa a recusa e o serviço, no fim do toque, o mesmo
     // "O morador não atendeu.") vai uma vez só: a IA não repete a notícia ao visitante.
     const agora = relogio();
     if (s.ultimoAviso && s.ultimoAviso.texto === t && agora - s.ultimoAviso.em < AVISO_REPETIDO_MS) return;
     s.ultimoAviso = { texto: t, em: agora };
     s.aguardandoMorador = false; // chegou a resposta: volta o silêncio normal
+    if (t === AVISO_NAO_ATENDEU || t === AVISO_RESPONSAVEL_NAO_ATENDEU) s.toqueAte = null; // F21: o toque acabou
+    if (t === AVISO_RESPONSAVEL_NAO_ATENDEU) s.aviso.chamouResponsavel = false;
     let paraIa = t;
     if (t === AVISO_NAO_ATENDEU && s.aviso.chamouMorador) {
       // O chamar já não segura a rede de segurança do aviso (R1/R2): a pessoa segue sem falar com ninguém.
       s.aviso.chamouMorador = false;
-      if (!s.aviso.tentado) paraIa = `${t} ${ORIENTACAO_NAO_ATENDEU}`;
+      if (!s.aviso.tentado) paraIa = `${t} ${orientacaoNaoAtendeu(s.responsavelSemResposta)}`;
     }
     marcarAtividade();
     if (s.avisouSilencio) {
@@ -1062,6 +1142,11 @@ export function criarAgente({
     }
     enviarSistema(paraIa);
     if (paraIa !== t) s.aviso.ofertaDesde = s.transcricao.length;
+    // F21: o corte adiado pelo toque volta a contar agora (meio minuto para concluir).
+    if (s.tempo.adiado && s.toqueAte == null) {
+      cancelar(s.tempo.h);
+      conferirTempo();
+    }
   }
 
   /**
@@ -1073,6 +1158,7 @@ export function criarAgente({
     if (!s.conversando || s.motivoFim) return;
     s.ponteIa.moradorNaPonte(); // o serviço só chama isto depois do ponte_adicionar
     s.aguardandoMorador = false;
+    s.toqueAte = null;
     s.despedindo = true; // sem aviso de silêncio enquanto apresenta
     const antes = s.blocosAudio;
     enviarSistema('O morador atendeu. Apresente a pessoa numa frase e despeça-se.');

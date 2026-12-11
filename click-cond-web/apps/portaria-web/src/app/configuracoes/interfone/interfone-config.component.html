@@ -378,7 +378,12 @@
           <div class="flex flex-wrap items-center gap-3 px-5 py-3 border-b border-[var(--line-100)]" [attr.data-responsavel]="r.id_user">
             <div class="min-w-0 w-48">
               <p class="text-sm font-medium truncate">{{ r.nome }}</p>
-              <p class="ps-cap truncate">{{ unidadeDoCandidato(r.id_user) }}</p>
+              @if (r.semVinculo) {
+                <!-- A API não chama quem perdeu o vínculo (mudou, saiu do cargo) e recusa salvar com ele. -->
+                <span class="ps-tag max-w-full" data-sem-vinculo><span class="ps-dot ps-dot-warn"></span><span class="truncate min-w-0">sem vínculo com o condomínio</span></span>
+              } @else {
+                <p class="ps-cap truncate">{{ unidadeDoCandidato(r.id_user) }}</p>
+              }
             </div>
             <span class="ps-field w-40">
               <select [attr.data-papel]="r.papel" [attr.aria-label]="'Papel de ' + r.nome" [value]="r.papel" (change)="editarResponsavel(i, { papel: $any($event.target).value })">
@@ -387,24 +392,24 @@
                 }
               </select>
             </span>
-            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-emergencia [checked]="r.emergencia" (change)="editarResponsavel(i, { emergencia: $any($event.target).checked })" /> Emergência</label>
-            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-condominio [checked]="r.condominio" (change)="editarResponsavel(i, { condominio: $any($event.target).checked })" /> Visita para o condomínio</label>
-            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-sem-resposta [checked]="r.sem_resposta" (change)="editarResponsavel(i, { sem_resposta: $any($event.target).checked })" /> Morador não atende</label>
-            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-alarmes [checked]="r.alarmes" (change)="editarResponsavel(i, { alarmes: $any($event.target).checked })" /> Alarmes</label>
-            <div class="flex gap-1" role="group" aria-label="Dias da semana">
+            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-emergencia [attr.aria-label]="'Emergência: ' + r.nome" [checked]="r.emergencia" (change)="editarResponsavel(i, { emergencia: $any($event.target).checked })" /> Emergência</label>
+            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-condominio [attr.aria-label]="'Visita para o condomínio: ' + r.nome" [checked]="r.condominio" (change)="editarResponsavel(i, { condominio: $any($event.target).checked })" /> Visita para o condomínio</label>
+            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-sem-resposta [attr.aria-label]="'Morador não atende: ' + r.nome" [checked]="r.sem_resposta" (change)="editarResponsavel(i, { sem_resposta: $any($event.target).checked })" /> Morador não atende</label>
+            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-alarmes [attr.aria-label]="'Alarmes: ' + r.nome" [checked]="r.alarmes" (change)="editarResponsavel(i, { alarmes: $any($event.target).checked })" /> Alarmes</label>
+            <div class="flex gap-1" role="group" [attr.aria-label]="'Dias de ' + r.nome">
               @for (letra of diasLetras; track $index) {
-                <button type="button" class="ps-btn ps-btn-sm" [class.opacity-40]="!r.dias.includes('' + $index)" [attr.data-dia]="$index" [attr.aria-pressed]="r.dias.includes('' + $index)" [attr.aria-label]="diasNomes[$index]" (click)="alternarDia(i, $index)">{{ letra }}</button>
+                <button type="button" class="ps-btn ps-btn-sm" [class.opacity-40]="!r.dias.includes('' + $index)" [attr.data-dia]="$index" [attr.aria-pressed]="r.dias.includes('' + $index)" [attr.aria-label]="diasNomes[$index] + ' (' + r.nome + ')'" (click)="alternarDia(i, $index)">{{ letra }}</button>
               }
             </div>
-            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-dia-todo [checked]="r.diaTodo" (change)="editarResponsavel(i, { diaTodo: $any($event.target).checked })" /> O dia todo</label>
+            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-dia-todo [attr.aria-label]="'O dia todo: ' + r.nome" [checked]="r.diaTodo" (change)="editarResponsavel(i, { diaTodo: $any($event.target).checked })" /> O dia todo</label>
             @if (!r.diaTodo) {
-              <span class="ps-field w-28"><input type="time" data-hora-inicio aria-label="Início" [value]="r.inicio" (input)="editarResponsavel(i, { inicio: $any($event.target).value })" /></span>
-              <span class="ps-field w-28"><input type="time" data-hora-fim aria-label="Fim" [value]="r.fim" (input)="editarResponsavel(i, { fim: $any($event.target).value })" /></span>
+              <span class="ps-field w-28"><input type="time" data-hora-inicio [attr.aria-label]="'Início do plantão de ' + r.nome" [value]="r.inicio" (input)="editarResponsavel(i, { inicio: $any($event.target).value })" /></span>
+              <span class="ps-field w-28"><input type="time" data-hora-fim [attr.aria-label]="'Fim do plantão de ' + r.nome" [value]="r.fim" (input)="editarResponsavel(i, { fim: $any($event.target).value })" /></span>
             }
-            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-ativo [checked]="r.ativo" (change)="editarResponsavel(i, { ativo: $any($event.target).checked })" /> Ativo</label>
-            <button type="button" class="ps-ibtn" data-subir aria-label="Subir na ordem" [disabled]="i === 0" (click)="moverResponsavel(i, -1)">↑</button>
-            <button type="button" class="ps-ibtn" data-descer aria-label="Descer na ordem" [disabled]="i === responsaveis().length - 1" (click)="moverResponsavel(i, 1)">↓</button>
-            <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-remover-responsavel (click)="removerResponsavel(i)">Remover</button>
+            <label class="flex items-center gap-1.5 text-sm"><input type="checkbox" data-ativo [attr.aria-label]="'Ativo: ' + r.nome" [checked]="r.ativo" (change)="editarResponsavel(i, { ativo: $any($event.target).checked })" /> Ativo</label>
+            <button type="button" class="ps-ibtn" data-subir [attr.aria-label]="'Subir ' + r.nome + ' na ordem'" [disabled]="i === 0" (click)="moverResponsavel(i, -1)">↑</button>
+            <button type="button" class="ps-ibtn" data-descer [attr.aria-label]="'Descer ' + r.nome + ' na ordem'" [disabled]="i === responsaveis().length - 1" (click)="moverResponsavel(i, 1)">↓</button>
+            <button type="button" class="ps-btn ps-btn-danger ps-btn-sm" data-remover-responsavel [attr.aria-label]="'Remover ' + r.nome" (click)="removerResponsavel(i)">Remover</button>
           </div>
         }
         <div class="flex flex-wrap items-end gap-3 px-5 py-4">
@@ -418,10 +423,18 @@
                 }
               </select>
             </span>
+            @if (erroCandidatos()) {
+              <span class="ps-cap mt-1 block" data-erro-candidatos>Não foi possível carregar a lista de pessoas. Recarregue a página para adicionar alguém.</span>
+            }
           </label>
-          <button type="button" class="ps-btn disabled:opacity-40" data-salvar-responsaveis [disabled]="!podeSalvarResponsaveis()" (click)="salvarResponsaveis()">
+          <button type="button" class="ps-btn disabled:opacity-40" data-salvar-responsaveis [disabled]="!podeSalvarResponsaveis()"
+            [attr.aria-describedby]="motivoNaoSalvarResponsaveis() ? 'dica-salvar-responsaveis' : null" (click)="salvarResponsaveis()">
             {{ salvandoResponsaveis() ? 'Salvando…' : 'Salvar responsáveis' }}
           </button>
+          @if (motivoNaoSalvarResponsaveis(); as dica) {
+            <!-- O botão desabilitado não diz por quê: a dica fica ao lado e o leitor de tela a lê com o botão. -->
+            <p id="dica-salvar-responsaveis" class="ps-cap self-center" data-dica-salvar-responsaveis>{{ dica }}</p>
+          }
         </div>
         @if (erroSalvarResponsaveis(); as msg) {
           <p class="px-5 pb-4 text-sm text-[var(--danger,#f87171)]" role="alert" data-erro-salvar-responsaveis>{{ msg }}</p>

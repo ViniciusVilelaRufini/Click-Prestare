@@ -626,6 +626,77 @@ describe('InterfoneConfigComponent', () => {
       expect(r.fixture.componentInstance.responsaveis().map((x) => x.id_user)).toEqual([9]);
     });
 
+    // Revisão final (11/12): acessibilidade, dica do salvar, candidatos à parte e quem perdeu o vínculo.
+    const itemResp = (id: number, nome: string, ordem: number, extra: Record<string, unknown> = {}) => ({ id_user: id, nome, papel: 'outro', ordem, emergencia: true, condominio: true, sem_resposta: false, alarmes: true, dias: '0123456', hora_inicio: null, hora_fim: null, ativo: true, ...extra });
+
+    it('cada controle da linha diz de quem é (leitor de tela não ouve cinco "Remover" iguais)', () => {
+      const r = renderResp();
+      adicionarZe(r);
+      const linha = r.el.querySelector('[data-responsavel="9"]') as HTMLElement;
+      const rotulo = (sel: string) => linha.querySelector(sel)?.getAttribute('aria-label');
+      expect(rotulo('input[data-emergencia]')).toBe('Emergência: Zé Zelador');
+      expect(rotulo('input[data-sem-resposta]')).toBe('Morador não atende: Zé Zelador');
+      expect(rotulo('input[data-ativo]')).toBe('Ativo: Zé Zelador');
+      expect(rotulo('[role="group"]')).toBe('Dias de Zé Zelador');
+      expect(rotulo('button[data-dia="1"]')).toBe('Segunda (Zé Zelador)');
+      expect(linha.querySelector('button[data-dia="1"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(rotulo('button[data-subir]')).toBe('Subir Zé Zelador na ordem');
+      expect(rotulo('button[data-descer]')).toBe('Descer Zé Zelador na ordem');
+      expect(rotulo('button[data-remover-responsavel]')).toBe('Remover Zé Zelador');
+      const todo = linha.querySelector('input[data-dia-todo]') as HTMLInputElement;
+      todo.checked = false;
+      todo.dispatchEvent(new Event('change'));
+      r.fixture.detectChanges();
+      expect(rotulo('input[data-hora-inicio]')).toBe('Início do plantão de Zé Zelador');
+      expect(rotulo('input[data-hora-fim]')).toBe('Fim do plantão de Zé Zelador');
+    });
+
+    it('salvar desabilitado mostra por quê, ligado ao botão; some quando pode salvar', () => {
+      const r = renderResp();
+      adicionarZe(r);
+      const botao = () => r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement;
+      expect(r.el.querySelector('[data-dica-salvar-responsaveis]')).toBeNull();
+      expect(botao().getAttribute('aria-describedby')).toBeNull();
+      const todo = r.el.querySelector('[data-responsavel="9"] input[data-dia-todo]') as HTMLInputElement;
+      todo.checked = false;
+      todo.dispatchEvent(new Event('change'));
+      r.fixture.detectChanges();
+      expect(botao().disabled).toBe(true);
+      const dica = r.el.querySelector('[data-dica-salvar-responsaveis]') as HTMLElement;
+      expect(dica.textContent).toContain('Escolha ao menos um dia e o horário');
+      expect(botao().getAttribute('aria-describedby')).toBe(dica.id);
+      for (const [sel, v] of [['input[data-hora-inicio]', '08:00'], ['input[data-hora-fim]', '18:00']]) {
+        const campo = r.el.querySelector(sel) as HTMLInputElement;
+        campo.value = v;
+        campo.dispatchEvent(new Event('input'));
+      }
+      r.fixture.detectChanges();
+      expect(botao().disabled).toBe(false);
+      expect(r.el.querySelector('[data-dica-salvar-responsaveis]')).toBeNull();
+    });
+
+    it('quem perdeu o vínculo aparece marcado e trava o salvar até ser removido; API sem o campo não marca', async () => {
+      const r = renderResp({ usando_padrao: false, itens: [itemResp(50, 'Síndica Sara', 0), itemResp(70, 'Ex-morador', 1, { sem_vinculo: true })], padrao: PADRAO.padrao });
+      expect(r.el.querySelector('[data-responsavel="50"] [data-sem-vinculo]')).toBeNull();
+      expect(r.el.querySelector('[data-responsavel="70"] [data-sem-vinculo]')?.textContent).toContain('sem vínculo com o condomínio');
+      expect((r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).disabled).toBe(true);
+      expect(r.el.querySelector('[data-dica-salvar-responsaveis]')?.textContent).toContain('Remova quem está sem vínculo com o condomínio');
+      await r.fixture.componentInstance.removerResponsavel(1);
+      r.fixture.detectChanges();
+      expect((r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('falha só nos candidatos: a lista salva aparece e o "Adicionar pessoa" avisa', () => {
+      const r = render();
+      http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis` }).flush({ usando_padrao: false, itens: [itemResp(50, 'Síndica Sara', 0)], padrao: PADRAO.padrao });
+      http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis/candidatos` }).flush({}, { status: 500, statusText: 'Erro' });
+      r.fixture.detectChanges();
+      expect(r.el.querySelector('[data-erro-responsaveis]')).toBeNull();
+      expect(r.el.querySelector('[data-responsavel="50"]')?.textContent).toContain('Síndica Sara');
+      expect(r.el.querySelector('[data-erro-candidatos]')).not.toBeNull();
+      expect((r.el.querySelector('button[data-salvar-responsaveis]') as HTMLButtonElement).disabled).toBe(false);
+    });
+
     it('falha ao carregar avisa só nessa seção', () => {
       const r = render();
       http.expectOne({ method: 'GET', url: `${URL}/config/responsaveis` }).flush({}, { status: 500, statusText: 'Erro' });

@@ -34,6 +34,8 @@ export interface LinhaResponsavel {
   inicio: string;
   fim: string;
   ativo: boolean;
+  /** A API marcou que a pessoa não está mais ligada ao condomínio: a linha avisa e o salvar espera a remoção. */
+  semVinculo: boolean;
 }
 
 export const PAPEIS_RESPONSAVEL: { valor: string; rotulo: string }[] = [
@@ -189,9 +191,11 @@ export class InterfoneConfigComponent implements OnInit {
   readonly usandoPadrao = signal(false);
   readonly padraoResponsaveis = signal<ConfigResponsaveis['padrao']>([]);
   readonly candidatos = signal<CandidatoResponsavel[]>([]);
-  /** null = carregando; true = não carregou (a seção avisa e some o salvar). */
+  /** false = carregando (ou falhou: ver erroResponsaveis); true = a lista chegou e a seção aparece. */
   readonly responsaveisCarregados = signal(false);
   readonly erroResponsaveis = signal(false);
+  /** Só a lista de pessoas para adicionar falhou: a configuração salva aparece e dá para editar. */
+  readonly erroCandidatos = signal(false);
   readonly salvandoResponsaveis = signal(false);
   readonly erroSalvarResponsaveis = signal<string | null>(null);
   /** Candidatos ainda fora da lista (um usuário só aparece uma vez). */
@@ -199,11 +203,19 @@ export class InterfoneConfigComponent implements OnInit {
     const usados = new Set(this.responsaveis().map((r) => r.id_user));
     return this.candidatos().filter((c) => !usados.has(c.id_user));
   });
-  readonly podeSalvarResponsaveis = computed(
-    () =>
-      !this.salvandoResponsaveis() &&
-      this.responsaveis().every((r) => r.dias.length > 0 && (r.diaTodo || (!!r.inicio && !!r.fim))),
-  );
+  /**
+   * Por que o salvar está desabilitado (a tela mostra ao lado do botão); null = pode salvar. Quem perdeu o
+   * vínculo bloqueia porque a API recusa a lista inteira com ele.
+   */
+  readonly motivoNaoSalvarResponsaveis = computed<string | null>(() => {
+    const linhas = this.responsaveis();
+    if (linhas.some((r) => r.semVinculo)) return 'Remova quem está sem vínculo com o condomínio para salvar.';
+    if (!linhas.every((r) => r.dias.length > 0 && (r.diaTodo || (!!r.inicio && !!r.fim)))) {
+      return 'Escolha ao menos um dia e o horário de início e fim de cada pessoa (ou marque o dia todo).';
+    }
+    return null;
+  });
+  readonly podeSalvarResponsaveis = computed(() => !this.salvandoResponsaveis() && this.motivoNaoSalvarResponsaveis() === null);
 
   ngOnInit(): void {
     const comPadrao = <T>(obs: Observable<T>, padrao: T): Observable<T> =>
@@ -233,8 +245,15 @@ export class InterfoneConfigComponent implements OnInit {
         this.erroPorteiros.set(true);
       },
     });
-    // Também à parte: se falhar, só esta seção avisa.
-    forkJoin({ cfg: this.api.responsaveis(), cands: this.api.candidatosResponsaveis() }).subscribe({
+    // Também à parte: se falhar, só esta seção avisa. Sem os candidatos, a lista salva aparece mesmo assim
+    // (só o "Adicionar pessoa" avisa que não carregou).
+    const candidatos = this.api.candidatosResponsaveis().pipe(
+      catchError(() => {
+        this.erroCandidatos.set(true);
+        return of<CandidatoResponsavel[]>([]);
+      }),
+    );
+    forkJoin({ cfg: this.api.responsaveis(), cands: candidatos }).subscribe({
       next: ({ cfg, cands }) => {
         this.candidatos.set(Array.isArray(cands) ? cands : []);
         this.aplicarResponsaveis(cfg);
@@ -266,6 +285,7 @@ export class InterfoneConfigComponent implements OnInit {
           inicio: i.hora_inicio ?? '',
           fim: i.hora_fim ?? '',
           ativo: i.ativo,
+          semVinculo: i.sem_vinculo === true,
         })),
     );
   }
@@ -289,6 +309,7 @@ export class InterfoneConfigComponent implements OnInit {
         inicio: '',
         fim: '',
         ativo: true,
+        semVinculo: false,
       },
     ]);
   }

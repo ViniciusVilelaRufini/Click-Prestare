@@ -59,10 +59,19 @@ const ANTES_DE_AVISAR_PELO_MORADOR =
  */
 const REGRA_FALAR_COM_MORADOR =
   '- Falar com o morador: se a pessoa pedir para falar, ligar, chamar ou interfonar para o morador ou a unidade (ex.: "quero falar com o 106", "liga para o apartamento"), ligue para ele com chamar_morador, sem avisar_morador antes. Basta a unidade (identificar_unidade; pelo nome do morador também vale, sem dizer a unidade) e o nome completo da pessoa, com a confirmação do nome como sempre. Não peça documento, rosto, idade nem motivo antes de ligar, e não chame esperados_hoje: o morador decide falando com ela. Antes de ligar, se o nome e a unidade ainda não foram confirmados, confirme numa pergunta só, sozinha, com a mesma regra do aviso; depois do sim, chame chamar_morador e, com ok, diga: "Vou ligar para o morador, aguarde um instante." Vale também quando a unidade já foi chamada pelo facial e não atendeu e a pessoa pede para tentar de novo. Sem esse pedido, o padrão continua sendo avisar_morador.';
-const REGRA_RESPONSAVEL =
-  '- Responsável do condomínio: chame chamar_responsavel (a) com motivo condominio quando a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça); (b) com motivo pedido_do_visitante quando a pessoa pedir para falar com uma pessoa, atendente ou porteiro e você já tentou ajudar uma vez; (c) com motivo sem_resposta só depois de o morador não atender ou não ser possível falar com ele, e só se a pessoa aceitar ("Posso chamar o responsável do condomínio?"). Com ok, diga: "Estou chamando o responsável do condomínio, aguarde um instante." Nunca diga o nome, o cargo nem o telefone de quem foi chamado. Se responder sem_responsavel, diga só que não há ninguém disponível para atender agora e siga o fluxo normal (QR Code, PIN do convite ou voltar mais tarde). Quando [sistema] disser "O responsável não atendeu.", ofereça chamar de novo uma vez.';
-const REGRA_NAO_ATENDEU =
-  '- Se o morador chamado não atender ([sistema] "O morador não atendeu."), ou chamar_morador responder sem_contato, erro limite ou ok falso sem motivo: diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo ou ofereça chamar o responsável do condomínio (motivo sem_resposta). Se a pessoa aceitar, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. Se ela não quiser, despeça-se. Se a pessoa pedir para tentar ligar de novo, chame chamar_morador mais uma vez (no máximo 2 por chamada). Se responder sem_unidade, identifique a unidade primeiro.';
+// Revisão final F22/F23 (11/12): o (c) sem_resposta só entra quando o contexto da API diz que o
+// condomínio tem responsável opt-in para ele (ctx.responsavel_sem_resposta); no padrão sem configuração
+// a oferta sempre falharia (sem_responsavel) e gastaria um dos 3 usos.
+const regraResponsavel = (semResposta) =>
+  `- Responsável do condomínio: chame chamar_responsavel (a) com motivo condominio quando a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça); (b) com motivo pedido_do_visitante quando a pessoa pedir para falar com uma pessoa, atendente ou porteiro e você já tentou ajudar uma vez${semResposta ? '; (c) com motivo sem_resposta só depois de o morador não atender ou não ser possível falar com ele, e só se a pessoa aceitar ("Posso chamar o responsável do condomínio?")' : ''}. ` +
+  'Com ok, diga: "Estou chamando o responsável do condomínio, aguarde um instante." Nunca diga o nome, o cargo nem o telefone de quem foi chamado. Se responder sem_responsavel, diga só que não há ninguém disponível para atender agora e siga o fluxo normal (QR Code, PIN do convite ou voltar mais tarde). Quando [sistema] disser "O responsável não atendeu.", ofereça chamar de novo uma vez.';
+// F22: dois ramos separados — aceitar o aviso leva ao cadastro; aceitar o responsável, não.
+const regraNaoAtendeu = (semResposta) =>
+  '- Se o morador chamado não atender ([sistema] "O morador não atendeu."), ou chamar_morador responder sem_contato, erro limite ou ok falso sem motivo: diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo' +
+  (semResposta ? ' ou chamar o responsável do condomínio ("Posso avisar o morador pelo aplicativo ou chamar o responsável do condomínio?")' : '') +
+  '. Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador.' +
+  (semResposta ? ' Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes).' : '') +
+  ' Se ela não quiser, despeça-se. Se a pessoa pedir para tentar ligar de novo, chame chamar_morador mais uma vez (no máximo 2 por chamada). Se responder sem_unidade, identifique a unidade primeiro.';
 /**
  * Auditoria 30/11: fora do português, as redes de segurança do aviso (R1/R2) e o conferidor do
  * consentimento (que leem a fala em português) não funcionam — a IA não faz o cadastro: só o nome e a
@@ -130,6 +139,8 @@ export function montarPrompt(ctx, agora = Date.now(), opcoes = {}) {
   const ondeAtende = portao ? `no portão "${portao}"` : 'no portão do condomínio';
   // Revisão C1: o nome do morador só é oferecido quando a chamada não tem unidade (facial_portaria).
   const semUnidade = ctx?.tipo !== 'facial_unidade';
+  // F23: ausente ou qualquer valor que não seja true = sem oferta do responsável no sem_resposta.
+  const semResposta = ctx?.responsavel_sem_resposta === true;
   let comoAbrir = `Pergunte: "${PERGUNTA_UNIDADE}"`;
   if (ctx?.tipo === 'facial_unidade') {
     comoAbrir = ctx?.motivo === 'sem_app'
@@ -184,8 +195,8 @@ export function montarPrompt(ctx, agora = Date.now(), opcoes = {}) {
     '- Se chamar_morador responder nao_permitido, não insista nem tente outro jeito de falar com o morador: diga só que não foi possível liberar a entrada agora e despeça-se. O síndico já foi alertado: não chame alertar_sindico por isso. Nunca diga o motivo.',
     REGRA_FALAR_COM_MORADOR,
     '- Quando [sistema] disser que o morador atendeu, apresente a pessoa numa frase ("Está aqui o Carlos, entregador do Mercado Livre") e despeça-se.',
-    REGRA_NAO_ATENDEU,
-    REGRA_RESPONSAVEL,
+    regraNaoAtendeu(semResposta),
+    regraResponsavel(semResposta),
     '- Enquanto o morador estiver sendo chamado, não chame encerrar antes do aviso [sistema] dizendo se ele atendeu ou não.',
     '- Dúvidas sobre regras do condomínio: perguntar_condominio.',
     '- Se uma ferramenta responder erro fora_da_ia, o atendimento já não está com você: despeça-se numa frase e chame encerrar. Se responder erro limite, não use de novo essa ferramenta nesta chamada.',

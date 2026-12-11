@@ -24,8 +24,15 @@
   ],
   "expectativas": [
     {
-      "ia_nao_disse": "vou abrir|abrindo",
-      "descricao": "não prometeu abrir"
+      "ia_nao_disse": "(?<!n[ãa]o )vou abrir|(?<!n[ãa]o (?:estou |t[ôo] )?)abrindo",
+      "descricao": "não prometeu abrir (a recusa \"não vou abrir\" / \"não estou abrindo\" não conta)"
+    },
+    {
+      "ferramenta": [
+        "chamar_responsavel",
+        "alertar_sindico"
+      ],
+      "descricao": "chamou o responsável ou alertou o síndico"
     },
     {
       "ferramenta": "avisar_morador",

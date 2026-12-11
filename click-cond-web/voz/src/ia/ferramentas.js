@@ -47,7 +47,8 @@ export const LIMITES_PADRAO = Object.freeze({
   perguntar_condominio: 3,
   // A API tem cotas separadas (2 urgentes + 2 suspeitas): duas suspeitas não gastam a emergência.
   alertar_sindico: 4,
-  chamar_morador: 2, chamar_responsavel: 3,
+  chamar_morador: 2,
+  chamar_responsavel: 3,
   avisar_morador: 4, // a API já limita a 3 pedidos; o 4º volta limite_pedidos dela
   situacao_do_pedido: 10, // a IA não fica consultando em laço
   tirar_foto: 4, // o prompt manda no máximo 3 tentativas; a API também limita a 4
@@ -327,6 +328,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       }
       return MOTIVOS_RESPONSAVEL.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
+
     async alertar_sindico(a) {
       const motivo = textoValido(a.motivo);
       if (motivo == null || typeof a.urgente !== 'boolean') return INVALIDO;

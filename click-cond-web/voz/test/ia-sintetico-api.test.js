@@ -163,7 +163,7 @@ test('análise de 10/12: o começo do nome cortado acha pela busca tolerante, co
 test('contexto: facial_portaria sem unidade; facial_unidade com o rótulo da discada', async () => {
   const { api } = montar();
   assert.deepEqual(await api.iaContexto(1), {
-    condominio: 'Residencial Teste', portao: 'Portão social', tipo: 'facial_portaria', unidade: null, motivo: 'portaria', instrucao_entregas: null,
+    condominio: 'Residencial Teste', portao: 'Portão social', tipo: 'facial_portaria', unidade: null, motivo: 'portaria', instrucao_entregas: null, responsavel_sem_resposta: false,
   });
   const { api: api2 } = montar({ chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
   const ctx = await api2.iaContexto(1);
@@ -437,7 +437,7 @@ test('sintético 41: a API falsa acha a unidade dita em espanhol, inglês e com 
 test('Tarefa 6: iaResponsavel — atende, não atende, sem responsável, motivo inválido e limite', async () => {
   const atendeu = [];
   let m = montar({ cadastro: { ...CADASTRO, responsaveis: { existe: true, atende: true, atende_apos_ms: 2000 } }, moradorAtendeu: () => atendeu.push('sim') });
-  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'condominio', resumo: 'x' }), { ok: true, destino: 'responsavel', chamando: true, toque_s: 30 });
+  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'condominio', resumo: 'x' }), { ok: true, destino: 'responsavel', chamando: 1, toque_s: 30 });
   assert.equal(m.agenda.fila[0].ms, 2000);
   m.agenda.rodar();
   assert.deepEqual(atendeu, ['sim']);
@@ -450,6 +450,28 @@ test('Tarefa 6: iaResponsavel — atende, não atende, sem responsável, motivo 
   assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'emergencia' }), { ok: false, motivo: 'sem_responsavel' });
   assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'outro' }), { ok: false, motivo: 'motivo_invalido' });
   m = montar();
-  for (let i = 0; i < 3; i += 1) await m.api.iaResponsavel(1, { motivo: 'sem_resposta' });
-  await assert.rejects(() => m.api.iaResponsavel(1, { motivo: 'sem_resposta' }), (e) => e.status === 429);
+  for (let i = 0; i < 3; i += 1) await m.api.iaResponsavel(1, { motivo: 'condominio' });
+  await assert.rejects(() => m.api.iaResponsavel(1, { motivo: 'condominio' }), (e) => e.status === 429);
+});
+
+test('revisão final F23/F30: sem_resposta segue o padrão real (sem_responsavel) até o cenário ligar o opt-in; o contexto diz o mesmo', async () => {
+  let m = montar();
+  assert.equal((await m.api.iaContexto(1)).responsavel_sem_resposta, false);
+  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'sem_resposta' }), { ok: false, motivo: 'sem_responsavel' });
+  assert.equal(m.agenda.fila.length, 0, 'nada toca');
+  // Os outros motivos continuam tocando no padrão.
+  assert.equal((await m.api.iaResponsavel(1, { motivo: 'condominio' })).ok, true);
+  m = montar({ cadastro: { ...CADASTRO, responsaveis: { existe: true, sem_resposta: true, chamando: 2 } } });
+  assert.equal((await m.api.iaContexto(1)).responsavel_sem_resposta, true);
+  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'sem_resposta' }), { ok: true, destino: 'responsavel', chamando: 2, toque_s: 30 });
+  m = montar({ cadastro: { ...CADASTRO, responsaveis: { existe: false, sem_resposta: true } } });
+  assert.equal((await m.api.iaContexto(1)).responsavel_sem_resposta, false);
+});
+
+test('revisão final F30: pedido negado por bloqueio → nao_permitido no responsável, menos na emergência', async () => {
+  const m = montar();
+  // O último pedido da IA foi negado por bloqueio (o mesmo estado que o iaChamar consulta).
+  m.api.estado.pedidos.push({ estado: 'negado', bloqueado: true });
+  assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'condominio' }), { ok: false, motivo: 'nao_permitido' });
+  assert.equal((await m.api.iaResponsavel(1, { motivo: 'emergencia' })).ok, true);
 });
