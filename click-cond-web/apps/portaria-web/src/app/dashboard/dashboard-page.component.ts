@@ -1,3 +1,4 @@
+import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { MaskDocPipe, documentoParaEnvio } from '../shared/mask-doc.pipe';
 import { ConfirmService } from '../shared/confirm.service';
 import { ToastService } from '../shared/toast.service';
@@ -31,7 +32,7 @@ import { seloDoResumo, tomDoResumo } from './dispositivos.util';
 @Component({
   selector: 'app-dashboard-page',
   standalone: true,
-  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent],
+  imports: [CommonModule, RouterLink, FormsModule, MaskDocPipe, SlideIndicatorDirective, GuaritaPortariaComponent, UnidadeLabelPipe, MovimentoExpandidoComponent, NaPortariaExpandidaComponent, DispositivosExpandidoComponent, FacialCaptureComponent],
   templateUrl: './dashboard-page.component.html',
   host: {
     '(window:keydown.escape)': 'onEscapePressed($event)'
@@ -92,6 +93,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly novoTermino = signal('');
   readonly salvandoNovo = signal(false);
   readonly cameraNovoAberta = signal(false);
+  readonly modoNovo = signal<'liberar' | 'pedir'>('liberar');
   /** Nome (normalizado) que o operador disse ser outra pessoa: não pergunta duplicado de novo. */
   private duplicadoIgnoradoNovo: string | null = null;
   private fecharNovoTimer: ReturnType<typeof setTimeout> | null = null;
