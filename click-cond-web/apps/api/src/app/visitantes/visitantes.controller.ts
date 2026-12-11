@@ -18,6 +18,7 @@ import { formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
 import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { ehDocumentoMascarado } from '../common/documento.util';
+import { vinculoVigente } from '../facial/lpr-vinculo.util';
 
 /** Documento das leituras do console (lista de visitas, detalhes) mascarado; o cheio vem só por /pessoas/:id/documento, auditado. */
 function docMascarado(doc: unknown) {
@@ -271,14 +272,16 @@ export class VisitantesGlobalController {
       return;
     }
     const idUser = idUsuarioDoToken(payload);
-    const vinculo =
+    // F15 (11/12): o vínculo tem de valer HOJE (inquilino com contrato vencido não responde),
+    // mesmo critério da LPR/ligar-portão (vinculoVigente).
+    const vinculos: Array<{ vencimento: Date | null }> =
       idUser && alvo.id_apartamento
-        ? await db.apartamentos_Users.findFirst({
+        ? await db.apartamentos_Users.findMany({
             where: { id_user: idUser, id_apto: Number(alvo.id_apartamento) },
-            select: { id_apto: true },
+            select: { vencimento: true },
           })
-        : null;
-    if (!vinculo) {
+        : [];
+    if (!vinculos.some((v) => vinculoVigente(v))) {
       throw new ForbiddenException('Acesso negado: só o morador da unidade responde a esta autorização.');
     }
   }

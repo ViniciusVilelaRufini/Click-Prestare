@@ -23,7 +23,10 @@ describe('VisitantesGlobalController — funcionário do app nas ações que abr
     const prisma: any = {
       visitantes: { findUnique: jest.fn(async () => ({ id_condominio: 1, id_apartamento: 50 })) },
       visitas: { findUnique: jest.fn(async () => ({ id_condominio: 1, id_apartamento: 50 })) },
-      apartamentos_Users: { findFirst: jest.fn(async () => (vinculo ? { id_apto: 50 } : null)) },
+      apartamentos_Users: {
+        findFirst: jest.fn(async () => (vinculo ? { id_apto: 50 } : null)),
+        findMany: jest.fn(async () => (vinculo ? [{ vencimento: null }] : [])),
+      },
     };
     return { ctrl: new VisitantesGlobalController(service, operadorComFake(flags) as any, prisma), service };
   }
