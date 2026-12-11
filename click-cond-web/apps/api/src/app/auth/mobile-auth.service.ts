@@ -4988,7 +4988,9 @@ export class MobileAuthService {
     // nascimento e unidade. A tela que consome (Moradores) so aparece para o
     // sindico, mas a restricao vivia so no app: qualquer morador chamava a
     // rota e levava a lista completa com os documentos.
-    assertOperador(user, 'listar os moradores do condominio');
+    // F3-4 (11/12): CPF, telefone, e-mail e nascimento do prédio inteiro — funcionário do app só com a flag
+    // `apartamentos` (a mesma que libera editar o cadastro).
+    await this.tenant.assertOperadorCom(idCond, 'apartamentos', user, 'listar os moradores do condominio');
     if (!this.prisma.isConnected) {
       throw new ServiceUnavailableException('Banco indisponível.');
     }
@@ -5910,6 +5912,17 @@ export class MobileAuthService {
     // A tela que usa isto e a "meu apartamento" — morador ve so a unidade
     // dele; portaria e sindico seguem vendo qualquer uma.
     await this.assertAptoDoMorador(Number(idApto), user);
+    // F3-4 (11/12): funcionário do app vê os moradores (com CPF/telefone/e-mail) de unidade que não é a dele só com a
+    // flag `apartamentos`.
+    if (ehFuncionarioDoApp(user)) {
+      const idUserFunc = Number(user.user?.id ?? user.sub);
+      const daUnidade = idUserFunc
+        ? await this.prisma.apartamentos_Users.findFirst({ where: { id_user: idUserFunc, id_apto: Number(idApto) }, select: { id_apto: true } })
+        : null;
+      if (!daUnidade) {
+        await this.tenant.assertOperadorCom(apto.id_condominio, 'apartamentos', user, 'ver os moradores de outra unidade');
+      }
+    }
     // Filtro de tipo opcional, comparado de forma robusta (normalizado x normalizado),
     // pois o banco tem valores legados/sujos ('Proprietário'/'morador'/null/'dependente').
     const tipoFiltro = tipo ? this.normalizeTipo(tipo) : undefined;
