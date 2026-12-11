@@ -1317,10 +1317,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       const ref = v.auth_solicitado_em ?? v.created_at;
       return agoraScore - (ref ? new Date(ref).getTime() : 0) <= AUTORIZACAO_EXPIRACAO_MS;
     };
+    // Sem término = vencida (segurança 11/12, A1), salvo para a saída de quem está dentro.
     const pinVigente = (v: any) =>
       Boolean(v?.codigo_acesso) &&
       !v.data_saida &&
-      (!v.data_hora_termino || new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS >= agoraScore);
+      (v.data_hora_termino
+        ? new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS >= agoraScore
+        : !!v.data_entrada);
     // Vigência da janela da visita (mesma leitura da tela: janelaEncerrada/agendado).
     const janelaEncerrada = (v: any) =>
       !!v?.data_hora_termino && new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS < agoraScore;
