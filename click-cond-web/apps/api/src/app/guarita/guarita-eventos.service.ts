@@ -16,6 +16,7 @@ import {
 } from './guarita-frame.util';
 import { unidadeGuaritaDoTexto } from './guarita-comum.util';
 import type { GuaritaDoAgente } from './guarita-agente.service';
+import { TIPOS_ALERTA_SEGURANCA, registrarAlertaSegurancaGuarita } from './guarita-alerta-seguranca';
 
 /** Máximo de eventos por POST (o agente manda em lotes; o Guarita guarda 8.192). */
 const MAX_EVENTOS_POR_LOTE = 2000;
@@ -70,6 +71,13 @@ const ALARME_QUE_ACORDA: ReadonlySet<string> = new Set([TIPOS_ALERTA.panico, TIP
  * Guarita (até 8.192 eventos) e um pânico de dias atrás não pode acordar ninguém de madrugada.
  */
 const PLANTAO_EVENTO_RECENTE_MS = 10 * 60_000;
+/**
+ * N6b (dono 11/12): o mesmo serial abrindo em dois receptores diferentes (outro Guarita ou outro CAN)
+ * em menos disto é "possível clone". O mesmo receptor com outro botão não conta (controle de 2 botões).
+ */
+export const CLONE_JANELA_MS = 30_000;
+/** Um alerta de possível clone por serial a cada 10 min (o resto das aberturas só registra). */
+const CLONE_ALERTA_INTERVALO_MS = 10 * 60_000;
 
 /**
  * Eventos do Guarita (frames de 16 bytes repassados pelo agente).
@@ -189,6 +197,10 @@ export class GuaritaEventosService {
       if (acesso) {
         await this.prisma.guarita_Eventos.updateMany({ where: { id_device: device.id, chave }, data: { id_acesso: acesso } });
       }
+    }
+    // N6b: abertura ao vivo (acionado, não negado) confere se o mesmo serial abriu há pouco em outro receptor.
+    if (e.tipo === 0 && e.flags1 !== 0xaa && ocorrido && origem !== 'recuperacao') {
+      await this.conferirPossivelClone(device, e, ocorrido);
     }
     const alerta = alertaDoEvento(e);
     if (alerta) await this.criarAlerta(device, alerta.tipo, alerta.titulo, e, frame, ocorrido, origem);
@@ -359,6 +371,59 @@ export class GuaritaEventosService {
         () => undefined,
         (e) => this.logger.warn(`Guarita: aviso de plantão do alerta ${tipo} falhou: ${(e as Error)?.message ?? e}`),
       )
+      .finally(() => this.pendentes.delete(p));
+    this.pendentes.add(p);
+  }
+
+  /**
+   * N6b (decisão do dono 11/12, prof-5): o mesmo serial abriu em dois receptores diferentes (outro
+   * Guarita do condomínio ou outro CAN) em menos de 30 s → alerta "possível clone" no console e no
+   * plantão, em segundo plano. Falha aqui nunca derruba o registro do evento.
+   */
+  private async conferirPossivelClone(device: GuaritaDoAgente, e: EventoGuarita, ocorrido: Date): Promise<void> {
+    const can = e.receptorNum + 1;
+    const chave = `guarita:ultima-abertura:${device.id_condominio}:${e.receptorTipo}:${e.serialHex}`;
+    const atual = { d: device.id, n: device.nome, r: can, t: ocorrido.getTime() };
+    let anterior: typeof atual | undefined;
+    try {
+      anterior = (await this.estado.obter<typeof atual>(chave))?.valor;
+      // Guarda a mais recente (evento atrasado não apaga a mais nova).
+      if (!anterior || atual.t >= anterior.t) await this.estado.definir(chave, atual, CLONE_JANELA_MS * 2);
+    } catch (err: any) {
+      this.logger.warn(`Guarita ${device.id}: conferência de clone indisponível: ${err?.message ?? err}`);
+      return;
+    }
+    if (!anterior || (anterior.d === atual.d && anterior.r === atual.r)) return;
+    const intervalo = Math.abs(atual.t - anterior.t);
+    if (intervalo >= CLONE_JANELA_MS) return;
+    const marca = `guarita:clone-alertado:${device.id_condominio}:${e.receptorTipo}:${e.serialHex}`;
+    if (!(await this.estado.criarSeAusente(marca, true, CLONE_ALERTA_INTERVALO_MS).catch(() => false))) return;
+
+    const sigla = SIGLA_TIPO[e.receptorTipo] ?? `R${e.receptorTipo}`;
+    const recente = this.agora() - ocorrido.getTime() < PLANTAO_EVENTO_RECENTE_MS;
+    const segundos = Math.max(1, Math.round(intervalo / 1000));
+    const p = registrarAlertaSegurancaGuarita(
+      { prisma: this.prisma, logger: this.logger, realtime: this.realtime, plantao: recente ? this.plantao : undefined },
+      device,
+      {
+        tipo: TIPOS_ALERTA_SEGURANCA.possivelClone,
+        titulo: 'Possível clone de controle/TAG',
+        descricao:
+          `Possível clone: o mesmo ${sigla} ${e.serialHex} abriu em dois receptores diferentes em ${segundos} s ` +
+          `(${anterior.n} receptor ${anterior.r} e ${device.nome} receptor ${can}). Confira o dispositivo com o morador.`,
+        chave: `guarita:${TIPOS_ALERTA_SEGURANCA.possivelClone}:${e.receptorTipo}:${e.serialHex}`,
+        dados: {
+          serial: e.serialHex,
+          receptor_tipo: e.receptorTipo,
+          aberturas: [
+            { id_device: anterior.d, num_receptor: anterior.r, em: new Date(anterior.t).toISOString() },
+            { id_device: device.id, num_receptor: can, em: ocorrido.toISOString() },
+          ],
+        },
+        quando: ocorrido,
+      },
+    )
+      .then(() => undefined)
       .finally(() => this.pendentes.delete(p));
     this.pendentes.add(p);
   }

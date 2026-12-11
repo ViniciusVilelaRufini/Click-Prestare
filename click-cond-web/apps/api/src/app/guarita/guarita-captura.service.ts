@@ -138,7 +138,10 @@ export class GuaritaCapturaService {
     const serial = wiegandParaSerial(String(corpo?.codigo_impresso ?? ''));
     if (!serial) throw new BadRequestException(MSG_CODIGO_IMPRESSO_INVALIDO);
     const veiculo = await this.veiculoLivre(device.id_condominio, corpo?.id_veiculo);
-    return this.criarDispositivo(device, veiculo.id, tipo, serial, null, autor);
+    const r = await this.criarDispositivo(device, veiculo.id, tipo, serial, null, autor);
+    // N6a (dono 11/12): serial digitado, não lido no aparelho → alerta ao plantão e ao console.
+    await this.operacoes.alertarCadastroDigitado(device, { id: r.id_tag, tipo, serial });
+    return r;
   }
 
   // ----------------------------------------------------------------------
