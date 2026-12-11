@@ -1,0 +1,180 @@
+{
+  "detalhe_200": {
+    "status": 200,
+    "body": {
+      "id": 123,
+      "motivo": "alarme",
+      "titulo": "Pânico acionado",
+      "corpo": "Botão de pânico da guarita",
+      "condominio": "Res. Boa Vista",
+      "criado_em": "2026-12-11T06:02:11.000Z",
+      "estado": "tocando",
+      "ciente_nome": null,
+      "encerrado_motivo": null,
+      "sou_alvo_agora": true,
+      "repeticoes": 2
+    }
+  },
+  "detalhe_ciente_200": {
+    "status": 200,
+    "body": {
+      "id": 123,
+      "motivo": "alarme",
+      "titulo": "Pânico acionado",
+      "corpo": "Botão de pânico da guarita",
+      "condominio": "Res. Boa Vista",
+      "criado_em": "2026-12-11T06:02:11.000Z",
+      "estado": "ciente",
+      "ciente_nome": "Ana Souza",
+      "encerrado_motivo": "ciente",
+      "sou_alvo_agora": false,
+      "repeticoes": 2
+    }
+  },
+  "abertos_200": {
+    "status": 200,
+    "body": [
+      {
+        "id": 123,
+        "motivo": "alarme",
+        "titulo": "Pânico acionado",
+        "corpo": "Botão de pânico da guarita",
+        "condominio": "Res. Boa Vista",
+        "criado_em": "2026-12-11T06:02:11.000Z",
+        "estado": "tocando",
+        "ciente_nome": null,
+        "encerrado_motivo": null,
+        "sou_alvo_agora": true,
+        "repeticoes": 2
+      }
+    ]
+  },
+  "meu_plantao_200": {
+    "status": 200,
+    "body": {
+      "responsavel": true,
+      "alarmes": true
+    }
+  },
+  "ciente_200": {
+    "status": 200,
+    "body": {
+      "estado": "ciente"
+    }
+  },
+  "ciente_409_ja_ciente": {
+    "status": 409,
+    "body": {
+      "motivo": "ja_ciente",
+      "ciente_nome": "Ana Souza",
+      "statusCode": 409,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/123/ciente",
+      "message": "Outra pessoa já está cuidando."
+    }
+  },
+  "ciente_409_ja_ciente_sem_nome": {
+    "status": 409,
+    "body": {
+      "motivo": "ja_ciente",
+      "ciente_nome": null,
+      "statusCode": 409,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/123/ciente",
+      "message": "Outra pessoa já está cuidando."
+    }
+  },
+  "ciente_410": {
+    "status": 410,
+    "body": {
+      "motivo": "encerrado",
+      "statusCode": 410,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/123/ciente",
+      "message": "Alarme encerrado."
+    }
+  },
+  "ciente_403": {
+    "status": 403,
+    "body": {
+      "motivo": "proibido",
+      "statusCode": 403,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/123/ciente",
+      "message": "Este alarme não é seu."
+    }
+  },
+  "ciente_404": {
+    "status": 404,
+    "body": {
+      "motivo": "nao_existe",
+      "statusCode": 404,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/123/ciente",
+      "message": "Alarme não encontrado."
+    }
+  },
+  "nao_posso_200": {
+    "status": 200,
+    "body": {
+      "ok": true
+    }
+  },
+  "nao_posso_409": {
+    "status": 409,
+    "body": {
+      "motivo": "nao_e_a_vez",
+      "statusCode": 409,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/123/nao-posso",
+      "message": "O alarme já passou para outra pessoa."
+    }
+  },
+  "nao_posso_410": {
+    "status": 410,
+    "body": {
+      "motivo": "encerrado",
+      "statusCode": 410,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/123/nao-posso",
+      "message": "Alarme encerrado."
+    }
+  },
+  "teste_200": {
+    "status": 200,
+    "body": {
+      "ok": true,
+      "id": 124
+    }
+  },
+  "teste_403": {
+    "status": 403,
+    "body": {
+      "motivo": "nao_responsavel",
+      "statusCode": 403,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/teste",
+      "message": "Só responsáveis de plantão podem testar o alarme."
+    }
+  },
+  "teste_429": {
+    "status": 429,
+    "body": {
+      "motivo": "teto",
+      "statusCode": 429,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/teste",
+      "message": "Limite de testes atingido. Tente de novo mais tarde."
+    }
+  },
+  "detalhe_404": {
+    "status": 404,
+    "body": {
+      "motivo": "nao_existe",
+      "statusCode": 404,
+      "timestamp": "2026-12-11T06:02:11.000Z",
+      "path": "/plantao/alarmes/999",
+      "message": "Alarme não encontrado."
+    }
+  }
+}

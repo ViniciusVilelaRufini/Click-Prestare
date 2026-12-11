@@ -1,0 +1,17 @@
+{
+  "token": "tok-android",
+  "data": {
+    "type": "plantao_alarme_fim",
+    "id": "123",
+    "motivo": "resolvido",
+    "corpo": "Visto no console por Porteiro João",
+    "texto": "Visto no console por Porteiro João",
+    "titulo": "Pânico acionado — Res. Boa Vista",
+    "ciente_nome": "",
+    "ciente_por": ""
+  },
+  "android": {
+    "priority": "high",
+    "ttl": 3600000
+  }
+}

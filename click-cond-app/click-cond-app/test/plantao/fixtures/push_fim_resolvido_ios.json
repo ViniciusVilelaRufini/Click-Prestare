@@ -1,0 +1,31 @@
+{
+  "token": "tok-ios",
+  "data": {
+    "type": "plantao_alarme_fim",
+    "id": "123",
+    "motivo": "resolvido",
+    "corpo": "Visto no console por Porteiro João",
+    "texto": "Visto no console por Porteiro João",
+    "titulo": "Pânico acionado — Res. Boa Vista",
+    "ciente_nome": "",
+    "ciente_por": ""
+  },
+  "apns": {
+    "headers": {
+      "apns-priority": "10",
+      "apns-push-type": "alert",
+      "apns-collapse-id": "plantao-123",
+      "apns-expiration": "1796972531"
+    },
+    "payload": {
+      "aps": {
+        "alert": {
+          "title": "Pânico acionado — Res. Boa Vista",
+          "body": "Visto no console por Porteiro João"
+        },
+        "interruption-level": "passive",
+        "thread-id": "plantao-123"
+      }
+    }
+  }
+}

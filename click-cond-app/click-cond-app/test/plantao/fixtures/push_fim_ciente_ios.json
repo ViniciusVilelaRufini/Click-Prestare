@@ -1,0 +1,31 @@
+{
+  "token": "tok-ios",
+  "data": {
+    "type": "plantao_alarme_fim",
+    "id": "123",
+    "motivo": "ciente",
+    "corpo": "Ana Souza está cuidando",
+    "texto": "Ana Souza está cuidando",
+    "titulo": "Pânico acionado — Res. Boa Vista",
+    "ciente_nome": "Ana Souza",
+    "ciente_por": "7"
+  },
+  "apns": {
+    "headers": {
+      "apns-priority": "10",
+      "apns-push-type": "alert",
+      "apns-collapse-id": "plantao-123",
+      "apns-expiration": "1796972531"
+    },
+    "payload": {
+      "aps": {
+        "alert": {
+          "title": "Pânico acionado — Res. Boa Vista",
+          "body": "Ana Souza está cuidando"
+        },
+        "interruption-level": "passive",
+        "thread-id": "plantao-123"
+      }
+    }
+  }
+}

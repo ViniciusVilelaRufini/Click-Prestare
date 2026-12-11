@@ -1,0 +1,17 @@
+{
+  "token": "tok-android",
+  "data": {
+    "type": "plantao_alarme_fim",
+    "id": "123",
+    "motivo": "esgotado",
+    "corpo": "Ninguém confirmou o alarme. Confira o console.",
+    "texto": "Ninguém confirmou o alarme. Confira o console.",
+    "titulo": "Pânico acionado — Res. Boa Vista",
+    "ciente_nome": "",
+    "ciente_por": ""
+  },
+  "android": {
+    "priority": "high",
+    "ttl": 3600000
+  }
+}

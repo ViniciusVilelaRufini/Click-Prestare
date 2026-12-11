@@ -1,0 +1,31 @@
+{
+  "token": "tok-ios",
+  "data": {
+    "type": "plantao_alarme",
+    "id": "123",
+    "motivo": "alarme",
+    "passo": "0",
+    "criado_em": "2026-12-11T06:02:11.000Z"
+  },
+  "apns": {
+    "headers": {
+      "apns-priority": "10",
+      "apns-push-type": "alert",
+      "apns-collapse-id": "plantao-123",
+      "apns-expiration": "1796969051"
+    },
+    "payload": {
+      "aps": {
+        "alert": {
+          "title": "Pânico acionado — Res. Boa Vista",
+          "body": "Botão de pânico da guarita"
+        },
+        "sound": "alarme_plantao.caf",
+        "interruption-level": "time-sensitive",
+        "relevance-score": 1,
+        "category": "PLANTAO_ALARME",
+        "thread-id": "plantao-123"
+      }
+    }
+  }
+}

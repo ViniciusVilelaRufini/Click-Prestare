@@ -1,0 +1,16 @@
+{
+  "token": "tok-android",
+  "data": {
+    "type": "plantao_alarme",
+    "id": "123",
+    "titulo": "Pânico acionado — Res. Boa Vista",
+    "corpo": "Botão de pânico da guarita",
+    "motivo": "alarme",
+    "criado_em": "2026-12-11T06:02:11.000Z",
+    "passo": "100"
+  },
+  "android": {
+    "priority": "high",
+    "ttl": 45000
+  }
+}
