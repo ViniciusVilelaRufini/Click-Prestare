@@ -111,7 +111,7 @@ describe('FacialService — leitor sem direção e anti-passback', () => {
         update: jest.fn(async ({ data }: any) => Object.assign(vis ?? {}, data)),
       },
       veiculos: {
-        findMany: jest.fn(async () => [{ id: 5, placa: 'ABC1D23', morador: ANA }]),
+        findMany: jest.fn(async () => [{ id: 5, placa: 'ABC1D23', morador: { ...ANA, apartamento: '101' } }]),
       },
       vagas: { findFirst: jest.fn(async () => null), count: jest.fn(async () => 0) },
       acessos_Facial: {

@@ -35,7 +35,8 @@ describe('FacialService — LPR (leitura de placa)', () => {
     webhook_token: 'tok-lpr',
   };
 
-  const MORADOR = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1 };
+  // Com unidade na ficha (sem conta): decisão 3 (a) exige vínculo atual com a unidade.
+  const MORADOR = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, apartamento: '101' };
 
   function build(opts: {
     veiculo?: any;
@@ -177,12 +178,14 @@ describe('FacialService — LPR (leitura de placa)', () => {
       expect(gravados.some((g: any) => g.evento === 'entrada')).toBe(false);
     });
 
-    it('leitura com caractere trocado pelo OCR em posição de dígito é corrigida e identifica o dono', async () => {
+    // Decisão 3 (b): a correção ainda acha o dono, mas a placa só parecida NÃO abre
+    // (vira "placa parecida" no registro — ver lpr-seguranca.spec).
+    it('leitura com caractere trocado pelo OCR em posição de dígito é corrigida (acha o dono, mas não abre)', async () => {
       const { svc, prisma } = build({
         veiculo: { id: 5, placa: 'ABC1003', morador: MORADOR },
       });
 
-      await svc.processWebhook('tok-lpr', evento('ABC10O3'));
+      await expect(svc.processWebhook('tok-lpr', evento('ABC10O3'))).rejects.toThrow(/parecida/i);
 
       const variantes = prisma.veiculos.findMany.mock.calls[0][0].where.placa.in;
       expect(variantes).toEqual(expect.arrayContaining(['ABC1003']));
@@ -214,7 +217,7 @@ describe('FacialService — LPR (leitura de placa)', () => {
           placa: 'XYZ4E56',
           visitante: null,
           beneficiario: null,
-          titular: { id: 77, nome: 'Carlos', tipo: 'morador' },
+          titular: { id: 77, nome: 'Carlos', tipo: 'morador', apartamento: '202' },
         },
       });
 

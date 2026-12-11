@@ -1,6 +1,7 @@
 import { normalizarFotoParaTerminal } from './foto-terminal.util';
 import { rostosQueNaoDeviamEstar, type FonteRosto, type LinhaComRosto } from './revogados-no-aparelho.util';
 import { deveAlertarReentrada, limitePosEntradaAuto } from './leitor-auto.util';
+import { moradorComVinculoAtual, motivoPlacaParecida } from './lpr-vinculo.util';
 import { moradorSemUnidade } from './morador-sem-unidade.util';
 import {
   BadRequestException,
@@ -6412,7 +6413,7 @@ export class FacialService {
     espaco: EspacoPessoa;
     /** Visita da vaga, quando a vaga aponta uma (vai em `id_visita` do evento). */
     idVisita?: number;
-  } | null> {
+  } | { negada: string; nomePessoa: string } | null> {
     const variantes = variantesPlaca(placaNormalizada);
     if (variantes.length === 0) return null;
 
@@ -6440,6 +6441,10 @@ export class FacialService {
     const veiculo = veiculos.find((v) => v.morador);
     if (veiculo?.morador) {
       const m = veiculo.morador;
+      // Decisão 3 (a): só morador com vínculo ATUAL com a unidade abre pela placa.
+      if (!(await moradorComVinculoAtual(this.prisma as any, m, idCondominio, quando))) {
+        return { negada: 'Placa de morador sem vínculo atual com a unidade', nomePessoa: m.nome };
+      }
       return {
         tipoPessoa:
           m.tipo?.toLowerCase() === 'funcionario' ? 'funcionario' : 'morador',
@@ -6487,6 +6492,9 @@ export class FacialService {
     }
     const morador = vaga.beneficiario ?? vaga.titular;
     if (!morador) return null;
+    if (!(await moradorComVinculoAtual(this.prisma as any, morador, idCondominio, quando))) {
+      return { negada: 'Placa de morador sem vínculo atual com a unidade', nomePessoa: morador.nome };
+    }
     return {
       tipoPessoa:
         morador.tipo?.toLowerCase() === 'funcionario' ? 'funcionario' : 'morador',
@@ -6768,7 +6776,8 @@ export class FacialService {
         : undefined;
     // Troca posicional de caractere parecido do OCR (0/O, 1/I, 8/B...): só
     // corrige quando o resultado é uma placa válida; leitura já válida não muda.
-    const placaNormalizada = corrigirPlacaOcr(normalizarPlaca(placaCrua));
+    const placaSemCorrecao = normalizarPlaca(placaCrua);
+    const placaNormalizada = corrigirPlacaOcr(placaSemCorrecao);
     const placaLida =
       placaNormalizada && placaValida(placaNormalizada) ? placaNormalizada : '';
     const externalId = payload.external_id ?? payload.person_id ?? '';
@@ -6975,7 +6984,16 @@ export class FacialService {
         device.id_condominio,
         timestamp,
       );
-      if (resolvido) {
+      // Decisão 3 (b): placa que só casou depois da correção de OCR NÃO abre — fica
+      // registrada como "placa parecida" para o porteiro conferir.
+      const soPelaCorrecao = placaLida !== placaSemCorrecao;
+      if (resolvido && 'negada' in resolvido) {
+        tagNegadaMotivo = soPelaCorrecao
+          ? motivoPlacaParecida(placaSemCorrecao, placaLida, resolvido.nomePessoa)
+          : `${resolvido.negada} (${resolvido.nomePessoa})`;
+      } else if (resolvido && soPelaCorrecao) {
+        tagNegadaMotivo = motivoPlacaParecida(placaSemCorrecao, placaLida, resolvido.nomePessoa);
+      } else if (resolvido) {
         tipoPessoa = resolvido.tipoPessoa;
         idPessoa = resolvido.idPessoa;
         nomePessoa = resolvido.nomePessoa;

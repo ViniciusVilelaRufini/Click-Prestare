@@ -300,7 +300,7 @@ describe('FacialService — evento grava origem e pessoa tipadas', () => {
     it('LPR: origem placa e id_morador do dono do veículo', async () => {
       const ANA = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1 };
       const { svc, prisma } = build({ device: LPR });
-      prisma.veiculos.findMany = jest.fn(async () => [{ id: 5, placa: 'ABC1D23', morador: ANA }]);
+      prisma.veiculos.findMany = jest.fn(async () => [{ id: 5, placa: 'ABC1D23', morador: { ...ANA, apartamento: '101' } }]);
       await svc.processWebhook('tok', ler({ placa: 'ABC1D23' }));
       expect(gravado(prisma)).toEqual(expect.objectContaining({ origem: 'placa', id_morador: 11, face_id: 'ABC1D23' }));
     });

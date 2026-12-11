@@ -30,7 +30,7 @@ describe('FacialService — caminho de leitores (roteamento)', () => {
   };
   const PORTAO_RUA = { id: 20, id_condominio: 1, tipo: 'botoeira', ativo: 1, nome: 'Portão Rua' };
   const PORTAO_INTERNO = { id: 21, id_condominio: 1, tipo: 'botoeira', ativo: 1, nome: 'Portão Interno' };
-  const MORADOR = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1 };
+  const MORADOR = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, apartamento: '101' };
 
   function build(opts: { etapa?: any } = {}) {
     const prisma: any = {
