@@ -356,6 +356,34 @@ describe('portaria virtual — autorizar cadastra o visitante', () => {
     expect(pedidoRow(m, idPedido).id_visita).toBe(80);
   });
 
+  // Regressões 11/12 (ponto 2): a reentrada autorizada pelo interfone (a visita aberta já tinha uma
+  // entrada antiga e ninguém registrou a saída) grava a NOVA entrada — a janela da mesma passagem do
+  // facial parte dela. Sem saída inventada.
+  it('reentrada pelo interfone com a visita já "dentro": data_entrada vira a da nova abertura, sem saída', async () => {
+    const entradaAntiga = new Date(AGORA - 2 * 3600_000);
+    const pedreiro = {
+      id: 81, id_pessoa: 71, id_condominio: 1, id_apartamento: 100, user: 8,
+      is_visitante: 0, is_prestador: 1, liberado: 1, codigo_acesso: '223344',
+      data_hora_inicio: new Date(Date.UTC(2026, 10, 23, 11)),
+      data_hora_termino: new Date(Date.UTC(2026, 10, 28, 21)),
+      data_entrada: entradaAntiga, data_saida: null,
+    };
+    const m = montar({
+      pessoas: [{ id: 71, id_condominio: 1, nome: 'Pedro Alves', doc_identificacao: 'RJ1234567', tipo_pessoa: 'prestador', foto_pessoa: 'https://arquivos.exemplo/visitantes/pedro.jpg' }],
+      visitas: [pedreiro],
+    });
+    const { idPedido } = await pedidoDaIa(m, { nome: 'Pedro Henrique Alves', documento: 'RJ 123.4567', tipo: 'servico' });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['visitas']).toHaveLength(1);
+    const aberta = m.tabelas['interfone_Chamadas'][0].porta_aberta_em;
+    expect(aberta).toBeInstanceOf(Date);
+    expect(m.tabelas['visitas'][0].data_entrada).toEqual(aberta);
+    expect(m.tabelas['visitas'][0].data_entrada.getTime()).toBeGreaterThan(entradaAntiga.getTime());
+    expect(m.tabelas['visitas'][0].data_saida ?? null).toBeNull();
+    expect(pedidoRow(m, idPedido).id_visita).toBe(81);
+  });
+
   describe('bancada 29/11: o evento da abertura ganha a Pessoa da visita', () => {
     /** O portão "abre" gravando o evento como o FacialService grava (face_id = marca do pedido). */
     function portaoGravaEvento(m: M) {

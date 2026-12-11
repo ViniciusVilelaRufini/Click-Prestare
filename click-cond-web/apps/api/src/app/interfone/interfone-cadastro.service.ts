@@ -994,9 +994,15 @@ export class InterfoneCadastroService {
         // Ligada só pela tolerância: o rosto dela não é reenviado (quem está no portão pode ser outro).
         else if (ressincronizar && fotoDeRosto && !porTolerancia) await this.syncRosto(pessoa.id);
         // Bancada 29/11 (chamada 43, convite): a visita reaproveitada também fica como "entrou".
+        // Regressões 11/12 (ponto 2): também quando já tinha uma entrada antiga sem saída (reentrada
+        // autorizada agora) — a entrada passa a ser esta abertura; nenhuma saída é inventada. Só
+        // avança no tempo (a mesma abertura gravada duas vezes não volta atrás).
         const aberta = p.chamada?.porta_aberta_em;
         if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
-          await this.prisma.visitas.updateMany({ where: { id: reaproveitada.id, data_entrada: null }, data: { data_entrada: aberta } });
+          await this.prisma.visitas.updateMany({
+            where: { id: reaproveitada.id, data_saida: null, OR: [{ data_entrada: null }, { data_entrada: { lt: aberta } }] },
+            data: { data_entrada: aberta },
+          });
         }
         const id = await this.vincular(p.id, reaproveitada.id);
         await this.completarEvento(p, pessoa, reaproveitada.id);
