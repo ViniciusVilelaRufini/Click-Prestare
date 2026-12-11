@@ -804,6 +804,12 @@ export class GuaritaOperacoesService implements OnModuleInit, OnModuleDestroy {
     if (agora.getTime() - desde < intervaloDeRetentativaRemocao(falhas)) return false;
     if (!(await this.podeEscrever(tag))) return false;
     if (tag.guarita_tipo == null || !tag.guarita_serial) return false;
+    // Regressão 11/12 (I3): o síndico pode ter reativado a tag em remocao_falhou (definirAtivo não muda o
+    // estado) — antes de cada nova tentativa, reconfere se ela ainda deve sair.
+    if (!(await this.aindaDeveSair(tag.id))) {
+      this.logger.warn(`Nova tentativa de remoção da tag ${tag.id} no Guarita suspensa: a tag foi reativada.`);
+      return false;
+    }
     const frame = ultimo?.frame_hex ?? (await this.frameDoApagar(tag));
     await this.criarGravacao(tag, 'apagar', frame, `${AUTOR_RETENTATIVA} (${falhas + 1})`, ESTADO_TAG.removendo);
     return true;

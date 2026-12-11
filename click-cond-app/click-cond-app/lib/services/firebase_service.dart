@@ -411,6 +411,17 @@ class FirebaseService {
     });
   }
 
+  /// Token FCM deste aparelho para a troca de senha: a API apaga os outros
+  /// aparelhos da conta e mantém este. null sem Firebase/rede. Nunca lança.
+  Future<String?> tokenDoAparelho() async {
+    try {
+      final t = (await obterTokenFcm().timeout(const Duration(seconds: 5)))?.trim();
+      return (t == null || t.isEmpty) ? null : t;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Envia o token do aparelho para o servidor, se houver sessão.
   Future<void> registrarNoServidor([String? tokenFcm]) async {
     // Token pedido com um deleteToken em curso morreria logo em seguida.

@@ -112,11 +112,11 @@ export class SindicoMobileController {
   @HttpCode(200)
   newPassword(
     @ReqUser() payload: JwtPayload,
-    @Body() body: { senha?: string; password?: string; senha_atual?: string },
+    @Body() body: { senha?: string; password?: string; senha_atual?: string; fcm_token?: string },
   ) {
     const idUser = payload.user?.id ?? payload.sub;
     const pwd = body.password ?? body.senha ?? '';
-    return this.service.updatePassword(Number(idUser), pwd, papelUsuarioApp(payload), body.senha_atual);
+    return this.service.updatePassword(Number(idUser), pwd, papelUsuarioApp(payload), body.senha_atual, body.fcm_token);
   }
 
   // Vincula o próprio síndico logado como morador de um apartamento (auto-vínculo).
@@ -248,11 +248,11 @@ export class MoradoresMobileController {
   @HttpCode(200)
   newPassword(
     @ReqUser() payload: JwtPayload,
-    @Body() body: { senha?: string; password?: string; senha_atual?: string },
+    @Body() body: { senha?: string; password?: string; senha_atual?: string; fcm_token?: string },
   ) {
     const idUser = payload.user?.id ?? payload.sub;
     const pwd = body.password ?? body.senha ?? '';
-    return this.service.updatePassword(Number(idUser), pwd, papelUsuarioApp(payload), body.senha_atual);
+    return this.service.updatePassword(Number(idUser), pwd, papelUsuarioApp(payload), body.senha_atual, body.fcm_token);
   }
 }
 
@@ -359,11 +359,11 @@ export class FuncionariosMobileController {
   @HttpCode(200)
   newPassword(
     @ReqUser() payload: JwtPayload,
-    @Body() body: { senha?: string; password?: string; senha_atual?: string },
+    @Body() body: { senha?: string; password?: string; senha_atual?: string; fcm_token?: string },
   ) {
     const idUser = payload.user?.id ?? payload.sub;
     const pwd = body.password ?? body.senha ?? '';
-    return this.service.updatePassword(Number(idUser), pwd, papelUsuarioApp(payload), body.senha_atual);
+    return this.service.updatePassword(Number(idUser), pwd, papelUsuarioApp(payload), body.senha_atual, body.fcm_token);
   }
 }
 

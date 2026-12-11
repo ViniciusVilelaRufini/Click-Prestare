@@ -96,6 +96,22 @@ describe('visitaParaNovaPassagem — janela vencida não é copiada', () => {
     expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now() + 360 * 86400000);
   });
 
+  it('recorrente (dias_semana, janela de vários dias): 365 dias', async () => {
+    const p = prisma();
+    const longaJanela = { ...usada, dias_semana: 'seg,ter,qua,qui,sex', data_hora_inicio: new Date(ontem.getTime() - 30 * 86400000) };
+    await visitaParaNovaPassagem(p, longaJanela);
+    const data = (p.visitas.create.mock.calls[0] as any)[0].data;
+    expect(data.data_hora_termino.getTime()).toBeGreaterThan(Date.now() + 360 * 86400000);
+  });
+
+  it('interfone "hoje" (dias_semana de um dia, janela até 23:59): não vira 1 ano', async () => {
+    const p = prisma();
+    const antes = Date.now();
+    await visitaParaNovaPassagem(p, { ...usada, dias_semana: 'qui' });
+    const data = (p.visitas.create.mock.calls[0] as any)[0].data;
+    expect(data.data_hora_termino.getTime()).toBe(terminoPadraoVisita(null, 0, antes).getTime());
+  });
+
   it('sem término (legado): também recebe a janela padrão', async () => {
     const p = prisma();
     await visitaParaNovaPassagem(p, { ...usada, data_hora_termino: null });

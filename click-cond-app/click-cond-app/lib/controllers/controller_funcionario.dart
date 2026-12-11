@@ -1,5 +1,6 @@
 import 'package:click/utils/log.dart';
 import 'dart:convert';
+import 'package:click/services/firebase_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:click/utils/local_storage.dart';
 
@@ -74,7 +75,8 @@ updateFuncionarioApi(dynamic funcionario, {String? senhaAtual}) async {
 
 updatePasswordFuncionarioApi(String senhaAtual, String senha) async {
   var url = ApiConfig.buildUri('/funcionarios/new-password');
-  var body = json.encode({"senha_atual": senhaAtual, "senha": senha});
+  final fcm = await FirebaseService.instance.tokenDoAparelho();
+  var body = json.encode({"senha_atual": senhaAtual, "senha": senha, if (fcm != null) "fcm_token": fcm});
   http.Response response;
   try {
     // 401 aqui é "Senha atual incorreta.", não sessão vencida: sem o skip o

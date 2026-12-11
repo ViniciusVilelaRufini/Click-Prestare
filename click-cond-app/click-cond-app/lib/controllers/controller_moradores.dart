@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:click/services/firebase_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/foundation.dart';
@@ -132,7 +133,8 @@ updateMoradorApi(dynamic morador, {String? senhaAtual}) async {
 
 updatePasswordMoradorApi(String senhaAtual, String senha) async {
   final url = _buildUri('/moradores/new-password');
-  final body = json.encode({"senha_atual": senhaAtual, "senha": senha});
+  final fcm = await FirebaseService.instance.tokenDoAparelho();
+  final body = json.encode({"senha_atual": senhaAtual, "senha": senha, if (fcm != null) "fcm_token": fcm});
   http.Response response;
   try {
     // 401 aqui é "Senha atual incorreta.", não sessão vencida: sem o skip o

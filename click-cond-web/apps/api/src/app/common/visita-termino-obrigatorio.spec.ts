@@ -45,6 +45,22 @@ describe('terminoPadraoVisita', () => {
     const inicio = new Date('2026-12-13T01:15:00Z'); // 12/12 22:15 em Brasília
     expect(terminoPadraoVisita(null, 0, agora, inicio)).toEqual(intervaloHojeBrasilia(new Date('2026-12-13T15:00:00Z')).fim);
   });
+  // Regressão 11/12 (C2): a babá seg-sex cadastrada como visitante sem término virava "só hoje".
+  it('visitante recorrente (dias_semana) sem término: fim do dia daqui a 365 dias', () => {
+    const esperado = intervaloHojeBrasilia(new Date(agora + 365 * 24 * 60 * 60 * 1000)).fim;
+    expect(terminoPadraoVisita(null, 0, agora, null, 'seg,ter,qua,qui,sex')).toEqual(esperado);
+    expect(terminoPadraoVisita(undefined, null, agora, undefined, '1')).toEqual(esperado);
+  });
+  it('visitante sem dias_semana (vazio/espaços/nulo): regra de um dia', () => {
+    const fimHoje = intervaloHojeBrasilia(new Date(agora)).fim;
+    expect(terminoPadraoVisita(null, 0, agora, null, '')).toEqual(fimHoje);
+    expect(terminoPadraoVisita(null, 0, agora, null, '  ')).toEqual(fimHoje);
+    expect(terminoPadraoVisita(null, 0, agora, null, null)).toEqual(fimHoje);
+  });
+  it('recorrente com término informado: mantém o informado', () => {
+    const t = new Date('2026-12-20T10:00:00Z');
+    expect(terminoPadraoVisita(t, 0, agora, null, 'seg')).toEqual(t);
+  });
   it('prestador sem término: fim do dia daqui a 365 dias', () => {
     const esperado = intervaloHojeBrasilia(new Date(agora + 365 * 24 * 60 * 60 * 1000)).fim;
     expect(terminoPadraoVisita(null, 1, agora)).toEqual(esperado);

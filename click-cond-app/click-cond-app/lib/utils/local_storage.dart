@@ -141,6 +141,10 @@ void atualizarTokenSessao(Map<String, dynamic> parsed) {
   if (token == null) return;
   SegredosSessao.gravar('token', token);
   unawaited(FirebaseService.instance.atualizarSessaoDoCard(token));
+  // Regressão 11/12 (I1): a troca de senha pode apagar os aparelhos da conta
+  // no servidor; sem registrar de novo, este celular ficava sem push
+  // (interfone, portaria remota, card ao vivo) até reabrir o app.
+  unawaited(FirebaseService.instance.registrarNoServidor());
 }
 
 storageLogin(Map<String, dynamic> parsed) {

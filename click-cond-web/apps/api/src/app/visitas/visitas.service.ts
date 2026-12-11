@@ -149,8 +149,14 @@ export class VisitasService {
 
     const inicio = dto.data_hora_inicio ? new Date(dto.data_hora_inicio) : null;
     // Segurança 11/12 (A1): sem término a visita valia para sempre — visitante até o fim do dia,
-    // prestador por 365 dias.
-    const termino = terminoPadraoVisita(dto.data_hora_termino, dto.is_prestador, extras?.agoraMs ?? Date.now(), inicio);
+    // prestador e visita recorrente (dias_semana) por 365 dias.
+    const termino = terminoPadraoVisita(
+      dto.data_hora_termino,
+      dto.is_prestador,
+      extras?.agoraMs ?? Date.now(),
+      inicio,
+      dto.dias_semana,
+    );
 
     // Produção 02/12 (visitas 1000092 e 1000096): uma visita aberta por Pessoa e unidade — a vencida
     // com entrada e sem saída desta Pessoa NESTA unidade é fechada no fim da janela antes da nova

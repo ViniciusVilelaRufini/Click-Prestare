@@ -2,13 +2,20 @@ import { limitePosEntradaAuto, possivelReentrada, INTERVALO_PLAUSIVEL_SAIDA_MS }
 
 /** N3 — leitor `auto`: prazo pós-entrada da visita de um dia e alerta de possível reentrada. */
 describe('leitor auto (N3)', () => {
-  it('visita de um dia: o prazo para sair é o fim do dia da entrada (Brasília), não +24 h', () => {
+  // Regressão 11/12 (I2): com o limite no fim do dia, quem entrava às 21h não saía depois da meia-noite.
+  it('visita de um dia: entrada + 24 h (como antes do N3)', () => {
     const entrada = new Date('2026-12-11T13:00:00Z'); // 10:00 em Brasília
-    expect(limitePosEntradaAuto(entrada, true).toISOString()).toBe('2026-12-12T02:59:59.999Z'); // 23:59:59.999 BRT
+    expect(limitePosEntradaAuto(entrada, true).toISOString()).toBe('2026-12-12T13:00:00.000Z');
   });
-  it('entrada às 23:30 de Brasília: fim do dia (30 min depois), ainda o menor', () => {
-    const entrada = new Date('2026-12-12T02:30:00Z');
-    expect(limitePosEntradaAuto(entrada, true).toISOString()).toBe('2026-12-12T02:59:59.999Z');
+  it('convidado das 21h consegue sair depois da meia-noite', () => {
+    const entrada = new Date('2026-12-12T00:00:00Z'); // 11/12 21:00 BRT
+    const limite = limitePosEntradaAuto(entrada, true);
+    expect(limite.getTime()).toBeGreaterThan(new Date('2026-12-12T03:30:00Z').getTime()); // 00:30 BRT
+  });
+  it('nunca menos que o fim do dia da entrada + 6 h (entrada de madrugada)', () => {
+    const entrada = new Date('2026-12-11T04:00:00Z'); // 11/12 01:00 BRT; +24 h = 12/12 01:00 BRT
+    // fim do dia 11/12 (23:59:59.999 BRT = 12/12 02:59:59.999Z) + 6 h = 12/12 08:59:59.999Z
+    expect(limitePosEntradaAuto(entrada, true).toISOString()).toBe('2026-12-12T08:59:59.999Z');
   });
   it('visita que vale além de hoje segue com +24 h', () => {
     const entrada = new Date('2026-12-11T13:00:00Z');

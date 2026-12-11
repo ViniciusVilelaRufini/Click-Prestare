@@ -363,19 +363,29 @@ describe('FacialService — webhook com código dinâmico', () => {
     await expect(svc.processWebhook('tok', { qrcode: '482913' })).resolves.toEqual(expect.objectContaining({ tipo: 'visitante', id: 30 }));
   });
 
-  it('segurança 11/12 (A1): 5 PINs desconhecidos em sequência travam o leitor — o PIN válido é negado e o plantão é avisado', async () => {
+  // Regressão 11/12 (I5): o mesmo PIN vencido repetido não trava.
+  it('o mesmo PIN desconhecido repetido 10 vezes não trava o leitor', async () => {
+    const { svc } = build({ opcao: false, visitante: visitante() });
+    (svc as any).alertaPlantao = { avisar: jest.fn(async () => ({ avisados: 1 })) };
+    for (let i = 0; i < 10; i++) {
+      await expect(svc.processWebhook('tok', { qrcode: '100001' })).rejects.toThrow(/não encontrada/);
+    }
+    await expect(svc.processWebhook('tok', { qrcode: '482913' })).resolves.toEqual(expect.objectContaining({ tipo: 'visitante' }));
+  });
+
+  it('segurança 11/12 (A1): 8 PINs desconhecidos distintos travam o leitor — o PIN válido é negado e o plantão é avisado', async () => {
     const { svc, client, acessos } = build({ opcao: false, visitante: visitante() });
     const plantao = { avisar: jest.fn(async () => ({ avisados: 1 })) };
     const realtime = { emitirPortaria: jest.fn() };
     (svc as any).alertaPlantao = plantao;
     (svc as any).realtimeGw = realtime;
 
-    for (const palpite of ['100001', '100002', '100003', '100004']) {
+    for (const palpite of ['100001', '100002', '100003', '100004', '100005', '100006', '100007']) {
       await expect(svc.processWebhook('tok', { qrcode: palpite })).rejects.toThrow(/não encontrada/);
     }
-    // Antes da 5ª, o PIN válido ainda abre.
+    // Antes da 8ª, o PIN válido ainda abre.
     await expect(svc.processWebhook('tok', { qrcode: '482913' })).resolves.toEqual(expect.objectContaining({ tipo: 'visitante' }));
-    await expect(svc.processWebhook('tok', { qrcode: '100005' })).rejects.toThrow();
+    await expect(svc.processWebhook('tok', { qrcode: '100008' })).rejects.toThrow();
     expect(acessos.some((a) => a.face_id === 'leitor_travado')).toBe(true);
     expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'alerta:novo', expect.objectContaining({ tipo: 'leitor_travado' }));
     await Promise.resolve();

@@ -54,6 +54,25 @@ describe('F3-1 — saída da unidade desativa veículos e tags dele', () => {
     await svc.revogarUnidadesPerdidas(41, 1, [7], 'teste');
     expect(db.veiculos.updateMany).toHaveBeenCalledWith({ where: { id: { in: [900] } }, data: { ativo: 0 } });
   });
+
+  // Regressão 11/12 (I4): cadastro antigo com a unidade só em Apartamentos_Users (101 e 102). Tiram a 102:
+  // a linha "Sem unidade" não é da unidade perdida — ele continua na 101.
+  it('linha "Sem unidade" com a conta ainda em outra unidade do condomínio: veículos ficam', async () => {
+    const db = prisma([{ id: 43, id_condominio: 1, bloco: null, apartamento: null }]);
+    db.apartamentos_Users.findMany = jest.fn(async () => [{ id_apto: 8 }]);
+    const svc = new RevogarAcessosDoMoradorService(db, undefined, undefined, undefined);
+    const plano = await svc.revogarUnidadesPerdidas(41, 1, [7, 8], 'teste');
+    expect(plano?.veiculos ?? []).toEqual([]);
+    expect(db.veiculos.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('plano lido antes do DELETE (a unidade perdida ainda aparece no vínculo): sem outra unidade, perde', async () => {
+    const db = prisma([{ id: 43, id_condominio: 1, bloco: null, apartamento: null }]);
+    db.apartamentos_Users.findMany = jest.fn(async () => [{ id_apto: 7 }]);
+    const svc = new RevogarAcessosDoMoradorService(db, undefined, undefined, undefined);
+    const plano = await svc.coletar(41, [{ idApto: 7, idCondominio: 1 }]);
+    expect(plano.veiculos).toEqual([{ id: 900, id_condominio: 1, id_tag: 70, id_morador: 43 }]);
+  });
 });
 
 describe('F3-1 — app: placa/tag só com vínculo atual com a unidade', () => {

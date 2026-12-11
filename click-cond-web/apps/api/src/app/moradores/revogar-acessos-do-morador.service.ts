@@ -138,8 +138,23 @@ export class RevogarAcessosDoMoradorService {
         select: { id: true, id_condominio: true, bloco: true, apartamento: true },
       });
       const norm = (v: unknown) => (v == null ? '' : String(v).trim().toLowerCase());
+      // Regressão 11/12 (I4): a linha "Sem unidade" (cadastro antigo, unidade só em Apartamentos_Users) só
+      // conta como da unidade perdida quando a conta fica sem NENHUMA unidade no condomínio — quem tinha
+      // 101 e 102 e perdeu só a 102 continua com placa e tag. As unidades perdidas não contam como
+      // restantes (o plano pode ser lido antes do DELETE do vínculo).
+      const perdidas = new Set(aptos.map(Number));
+      const condsComUnidade = new Set<number>();
+      if (p.apartamentos_Users?.findMany) {
+        for (const c of conds) {
+          const vs = await p.apartamentos_Users.findMany({
+            where: { id_user: idUser, apartamento: { id_condominio: c } },
+            select: { id_apto: true },
+          });
+          if ((vs ?? []).some((v: any) => !perdidas.has(Number(v.id_apto)))) condsComUnidade.add(c);
+        }
+      }
       const daUnidadePerdida = (l: any) =>
-        (!norm(l.bloco) && !norm(l.apartamento)) ||
+        (!norm(l.bloco) && !norm(l.apartamento) && !condsComUnidade.has(Number(l.id_condominio))) ||
         (aptosPerdidos ?? []).some(
           (a: any) =>
             Number(a.id_condominio) === Number(l.id_condominio) && norm(a.bloco) === norm(l.bloco) && norm(a.apto) === norm(l.apartamento),

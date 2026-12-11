@@ -21,8 +21,28 @@ describe('Troca de senha apaga os aparelhos (Users_Devices) da conta', () => {
       users_Devices: { deleteMany: jest.fn(async () => ({ count: 2 })) },
     };
     const svc = new MobileAuthService(prisma, { sign: jest.fn(() => 't') } as any, {} as any, {} as any, {} as any, {} as any);
+    await svc.updatePassword(9, 'nova-senha', 'Morador', 'atual', 'tok-deste-celular');
+    // Regressão 11/12 (I1): o aparelho que trocou a senha fica; os outros saem.
+    expect(prisma.users_Devices.deleteMany).toHaveBeenCalledWith({
+      where: { id_user: 9, fcm_token: { not: 'tok-deste-celular' } },
+    });
+  });
+
+  it('app antigo (sem fcm_token): não apaga nenhum aparelho — quem trocou não fica sem push', async () => {
+    const hash = await bcrypt.hash('atual', 4);
+    const prisma: any = {
+      isConnected: true,
+      users: {
+        findUnique: jest.fn(async () => ({ id: 9, password: hash })),
+        update: jest.fn(async () => ({
+          id: 9, login: 'm@t', photo: null, sindicos: [], moradores: [{ nome: 'M' }], funcionarios: [], sindicosCondominios: [],
+        })),
+      },
+      users_Devices: { deleteMany: jest.fn(async () => ({ count: 2 })) },
+    };
+    const svc = new MobileAuthService(prisma, { sign: jest.fn(() => 't') } as any, {} as any, {} as any, {} as any, {} as any);
     await svc.updatePassword(9, 'nova-senha', 'Morador', 'atual');
-    expect(prisma.users_Devices.deleteMany).toHaveBeenCalledWith({ where: { id_user: 9 } });
+    expect(prisma.users_Devices.deleteMany).not.toHaveBeenCalled();
   });
 
   it('console: changePassword', async () => {

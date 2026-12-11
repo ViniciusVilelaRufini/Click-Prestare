@@ -48,7 +48,8 @@ export function assertTerminoNoTeto(termino: Date | string | null | undefined, a
 /**
  * Término a gravar numa visita (Visitas ou a legada Visitantes). Segurança 11/12 (A1): término nulo
  * deixava PIN, rosto e `liberado=1` valendo para sempre. Sem término informado: visitante → fim de
- * hoje em Brasília (a partir das 22:00, fim de amanhã); prestador → fim do dia daqui a 365 dias. Com início no futuro (agendada para
+ * hoje em Brasília (a partir das 22:00, fim de amanhã); prestador OU visita recorrente (`dias_semana`
+ * preenchido: babá seg-sex, cuidadora) → fim do dia daqui a 365 dias. Com início no futuro (agendada para
  * outro dia), a conta parte do início — senão a janela nasceria terminando antes de começar.
  */
 export function terminoPadraoVisita(
@@ -56,6 +57,7 @@ export function terminoPadraoVisita(
   isPrestador: number | boolean | null | undefined,
   agora = Date.now(),
   inicio?: Date | string | null,
+  diasSemana?: string | null,
 ): Date {
   if (termino) {
     const t = new Date(termino);
@@ -64,8 +66,10 @@ export function terminoPadraoVisita(
     return t;
   }
   const prestador = isPrestador === 1 || isPrestador === true;
+  // Regressão 11/12 (C2): recorrente sem término vale 1 ano, como o prestador.
+  const recorrente = String(diasSemana ?? '').trim() !== '';
   const base = Math.max(agora, inicio ? new Date(inicio).getTime() || 0 : 0);
-  if (prestador) {
+  if (prestador || recorrente) {
     // Agendado para o futuro: o padrão de 365 dias a partir do início nunca passa do teto.
     const padrao = intervaloHojeBrasilia(new Date(base + DIAS_PADRAO_PRESTADOR * DIA_MS)).fim;
     const teto = tetoTermino(agora);
@@ -75,6 +79,21 @@ export function terminoPadraoVisita(
   // convidado que chega depois da meia-noite seria negado. Vale até o fim do dia seguinte.
   const dias = horaBrasilia(new Date(base)) >= HORA_CORTE_FIM_DO_DIA ? 1 : 0;
   return intervaloHojeBrasilia(new Date(base + dias * DIA_MS)).fim;
+}
+
+/**
+ * `dias_semana` que conta como recorrência na nova passagem: só quando a janela original passava de
+ * um dia (ou não tinha término). O interfone "hoje" grava o dia de hoje em `dias_semana` com janela
+ * até 23:59 — isso não é recorrência e não pode virar 1 ano na próxima passagem.
+ */
+function diasDaRecorrencia(ref: any): string | null {
+  const dias = String(ref?.dias_semana ?? '').trim();
+  if (!dias) return null;
+  if (!ref.data_hora_termino) return dias;
+  const ini = ref.data_hora_inicio ? new Date(ref.data_hora_inicio).getTime() : NaN;
+  const fim = new Date(ref.data_hora_termino).getTime();
+  if (Number.isNaN(ini) || Number.isNaN(fim)) return dias;
+  return fim - ini > DIA_MS ? dias : null;
 }
 
 /** Entrou, não saiu e a janela já acabou: a visita "esquecida aberta" (produção 02/12, visita 1000092). */
@@ -209,7 +228,7 @@ export async function visitaParaNovaPassagem(
   // passado (ou sem término), a passagem nova vale a janela padrão a partir de agora.
   const agoraMs = Date.now();
   const janelaNova = janelaVencida(ref, agoraMs)
-    ? { data_hora_inicio: new Date(agoraMs), data_hora_termino: terminoPadraoVisita(null, ref.is_prestador, agoraMs) }
+    ? { data_hora_inicio: new Date(agoraMs), data_hora_termino: terminoPadraoVisita(null, ref.is_prestador, agoraMs, null, diasDaRecorrencia(ref)) }
     : null;
   if (!ref.data_entrada && !ref.data_saida) {
     if (janelaNova) await prisma.visitas.update({ where: { id: Number(ref.id) }, data: janelaNova });

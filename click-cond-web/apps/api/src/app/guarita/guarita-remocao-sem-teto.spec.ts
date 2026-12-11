@@ -168,6 +168,22 @@ describe('A7 — remoção do Guarita sem teto de tentativas', () => {
     expect(apagar(m.db, 'pendente')).toHaveLength(1);
   });
 
+  // Regressão 11/12 (I3): tag em remocao_falhou reativada pelo síndico não pode ser apagada pelo tick.
+  it('remocao_falhou e a tag foi reativada (ativa, dono com unidade): o tick NÃO apaga', async () => {
+    const m = montar();
+    await m.ops.enfileirarRemocao(1, 'x');
+    for (let i = 0; i < 5; i++) await falharApagar(m);
+    expect(tag(m.db).guarita_estado).toBe('remocao_falhou');
+    tag(m.db).ativo = 1;
+    m.db.semear('veiculos', [{ id: 903, id_condominio: 7, id_morador: 50, id_tag: 1, placa: 'ABC1D23' }]);
+    const depois = new Date(Date.now() + BACKOFF_REMOCAO_TETO_MS + 1000);
+    expect(await m.ops.retentarRemocoesPendentes(depois)).toBe(0);
+    expect(apagar(m.db, 'pendente')).toHaveLength(0);
+    // Bloqueada de novo: volta a tentar.
+    tag(m.db).ativo = 0;
+    expect(await m.ops.retentarRemocoesPendentes(depois)).toBe(1);
+  });
+
   it('falha só na 1ª tentativa de enfileirar: entra na 2ª, sem marca e sem plantão', async () => {
     const m = montar();
     const original = m.ops.enfileirarRemocao.bind(m.ops);

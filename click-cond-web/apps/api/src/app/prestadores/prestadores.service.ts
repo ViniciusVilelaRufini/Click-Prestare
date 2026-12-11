@@ -13,8 +13,7 @@ import { assertApartamentoGravavel } from '../common/apartamento-gravavel.util';
 import { ehLoginDoPrestador, nomeNormalizado } from './login-do-prestador.util';
 import { lerPermissoesSalvas, serializarPermissoesApp } from './permissoes-salvas.util';
 import { instanteDaVisita } from '../common/documento.util';
-import { assertTerminoNoTeto } from '../common/visita-passagem.util';
-import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
+import { assertTerminoNoTeto, terminoPadraoVisita } from '../common/visita-passagem.util';
 
 export interface CreatePrestadorDto {
   nome: string;
@@ -28,7 +27,7 @@ export interface CreatePrestadorDto {
   foto_pessoa?: string | null;
   foto_documento?: string | null;
   dias_semana?: string;
-  /** Fim do acesso (E3). Morador no app: obrigatório (padrão fim de hoje), teto 365 dias. */
+  /** Fim do acesso (E3). Morador no app: obrigatório (padrão 365 dias), teto 365 dias. */
   data_hora_termino?: string | Date | null;
   /** 1 = não vai ao facial. Só operador/síndico. */
   bloqueado?: number | boolean | null;
@@ -36,7 +35,8 @@ export interface CreatePrestadorDto {
 
 /**
  * Segurança 11/12 (E3): término do prestador de serviço. Informado → tem de ser data legível, no futuro e
- * no teto de 365 dias. Não informado (null/'') → morador: fim de hoje em Brasília (nunca "para sempre");
+ * no teto de 365 dias. Não informado (null/'') → morador: fim do dia daqui a 365 dias (nunca "para sempre";
+ * o app em produção não manda término e a diarista "toda terça" não pode valer só no dia do cadastro);
  * operador: sem prazo (null), como sempre foi o cadastro da administração.
  */
 export function terminoDoPrestador(
@@ -44,7 +44,7 @@ export function terminoDoPrestador(
   morador: boolean,
   agora = Date.now(),
 ): Date | null {
-  if (valor == null || valor === '') return morador ? intervaloHojeBrasilia(new Date(agora)).fim : null;
+  if (valor == null || valor === '') return morador ? terminoPadraoVisita(null, 1, agora) : null;
   const ms = instanteDaVisita(valor);
   if (ms == null || Number.isNaN(ms)) throw new BadRequestException('Data de término inválida.');
   if (ms <= agora) throw new BadRequestException('O término do prestador precisa ser no futuro.');

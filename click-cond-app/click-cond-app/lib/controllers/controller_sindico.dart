@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:click/services/firebase_service.dart';
 import 'package:http/http.dart' as http;
 import 'package:click/utils/api_config.dart';
 import 'package:click/utils/local_storage.dart';
@@ -378,7 +379,8 @@ updateSindico(String nome, String documento, String dn, String email,
 
 updatePasswordSindicoApi(String senhaAtual, String senha) async {
   final url = _buildUri('/sindico/new-password');
-  final body = json.encode({"senha_atual": senhaAtual, "senha": senha});
+  final fcm = await FirebaseService.instance.tokenDoAparelho();
+  final body = json.encode({"senha_atual": senhaAtual, "senha": senha, if (fcm != null) "fcm_token": fcm});
   http.Response response;
   try {
     // 401 aqui é "Senha atual incorreta.", não sessão vencida: sem o skip o
