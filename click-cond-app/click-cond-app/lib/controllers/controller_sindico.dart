@@ -297,7 +297,10 @@ Future<String> redefinirSenhaApi(String token, String novaSenha) async {
   }
 }
 
-signupSindico(String nome, String documento, String dn, String email,
+/// A conta nasce inativa: a API não devolve mais token, e sim o desafio do
+/// código enviado ao e-mail (mesmo fluxo do 2FA). Sem token a sessão só nasce
+/// em /auth/mfa/verify.
+Future<SindicoLoginResult> signupSindico(String nome, String documento, String dn, String email,
     String telefone, String senha, String? photo) async {
   final url = _buildUri('/sindico/signup');
   final body = json.encode({
@@ -315,15 +318,31 @@ signupSindico(String nome, String documento, String dn, String email,
             headers: {"Content-Type": "application/json"}, body: body,
             skip401Handling: true)
         .timeout(_kTimeout);
-    if (response.statusCode == 200) {
-      final parsed = jsonDecode(response.body) as Map<String, dynamic>;
-      storageLogin(parsed);
-      return "";
-    }
     final parsed = jsonDecode(response.body) as Map<String, dynamic>;
-    return parsed["message"] ?? "Houve um erro, tente novamente!";
+    if (response.statusCode == 200) {
+      if (parsed['mfa_required'] == true) {
+        return SindicoLoginResult(
+          mfaRequired: true,
+          mfaToken: parsed['mfa_token']?.toString(),
+          emailMasked: parsed['email_masked']?.toString(),
+          expiresInSeconds: parsed['expires_in_seconds'] is int
+              ? parsed['expires_in_seconds'] as int
+              : int.tryParse(parsed['expires_in_seconds']?.toString() ?? '600') ?? 600,
+        );
+      }
+      // API antiga (com token) ainda no ar durante a troca de versão.
+      if (parsed['token'] != null) {
+        storageLogin(parsed);
+        return const SindicoLoginResult(success: true);
+      }
+      // Conta criada, mas o código não saiu: a mensagem orienta a entrar para receber outro.
+      return SindicoLoginResult(
+        errorMessage: parsed['message']?.toString() ?? "Conta criada. Entre com seu e-mail e senha para confirmar o e-mail.",
+      );
+    }
+    return SindicoLoginResult(errorMessage: parsed["message"]?.toString() ?? "Houve um erro, tente novamente!");
   } catch (e) {
-    return "Houve um erro, tente novamente!";
+    return const SindicoLoginResult(errorMessage: "Houve um erro, tente novamente!");
   }
 }
 

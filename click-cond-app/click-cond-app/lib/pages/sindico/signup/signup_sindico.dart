@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:click/controllers/controller_sindico.dart';
 import 'package:click/pages/sindico/list_condominiums.dart';
+import 'package:click/pages/sindico/mfa_verification_page.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
@@ -71,7 +72,7 @@ class _SignupSindicoPageState extends State<SignupSindico> {
       base64 = "data:image/png;base64,${base64Encode(bytes)}";
     }
 
-    final message = await signupSindico(
+    final res = await signupSindico(
       _txtNome.text, _txtDocumento.text, _txtDN.text,
       _txtEmail.text.trim(), _txtTelefone.text, _txtPassword.text, base64,
     );
@@ -79,12 +80,26 @@ class _SignupSindicoPageState extends State<SignupSindico> {
     if (!mounted) return;
     setState(() => _isLoading = false);
 
-    if (message == "") {
+    if (res.mfaRequired) {
+      // Conta criada inativa: o código do e-mail ativa e abre a sessão; depois segue para o condomínio.
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => MfaVerificationPage(
+            mfaToken: res.mfaToken ?? '',
+            emailMasked: res.emailMasked ?? '',
+            expiresInSeconds: res.expiresInSeconds ?? 600,
+            confirmacaoCadastro: true,
+            destinoAposVerificar: () => ListCondomiums(),
+          ),
+        ),
+      );
+    } else if (res.success) {
       await displayMessage(context, getText('alert_success'), getText('signup_success'));
       if (!mounted) return;
       Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => ListCondomiums()));
     } else {
-      displayMessage(context, getText('alert_error'), message);
+      displayMessage(context, getText('alert_error'), res.errorMessage ?? "Houve um erro, tente novamente!");
     }
   }
 
