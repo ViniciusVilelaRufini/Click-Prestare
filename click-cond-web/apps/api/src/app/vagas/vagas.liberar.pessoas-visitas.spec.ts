@@ -175,6 +175,26 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
     expect(facial.syncVisitante).toHaveBeenCalledWith(42);
   });
 
+  it('segurança 11/12 (E7/A4): visitante legado sem PIN recebe um PIN que não colide com outra visita aberta', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'false';
+    const { svc, prisma } = build();
+    prisma.visitantes.findFirst.mockImplementation(async ({ where }: any) =>
+      where?.id === 42 ? { id: 42, id_apartamento: APTO.id, codigo_acesso: null } : null,
+    );
+    // O primeiro sorteio colide com uma visita aberta: precisa sortear de novo.
+    const crypto = require('crypto');
+    const spy = jest.spyOn(crypto, 'randomInt').mockReturnValueOnce(111111).mockReturnValueOnce(222222);
+    prisma.visitas.findFirst.mockImplementation(async ({ where }: any) => (where?.codigo_acesso === '111111' ? { id: 1 } : null));
+
+    await svc.liberar(1, APTO.id, { id_morador_titular: 5, tipo: 'visitante', id_visitante: 42, fim: '2099-09-22T18:00:00.000Z' });
+
+    expect(prisma.visitantes.update).toHaveBeenCalledWith({
+      where: { id: 42 },
+      data: expect.objectContaining({ liberado: 1, codigo_acesso: '222222' }),
+    });
+    spy.mockRestore();
+  });
+
   it('lança BadRequestException se visitante não for encontrado nem em visitas nem em visitantes', async () => {
     process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
     const { svc } = build();
