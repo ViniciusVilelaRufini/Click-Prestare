@@ -1,4 +1,14 @@
 import { normalizarFotoParaTerminal } from './foto-terminal.util';
+import { rostosQueNaoDeviamEstar, type FonteRosto, type LinhaComRosto } from './revogados-no-aparelho.util';
+import { deveAlertarReentrada, limitePosEntradaAuto } from './leitor-auto.util';
+import { moradorComVinculoAtual, motivoPlacaParecida } from './lpr-vinculo.util';
+import {
+  aberturasDoFallback,
+  chaveAvisoLeitorSemConfiguracao,
+  JANELA_AVISO_LEITOR_SEM_CONFIGURACAO_MS,
+} from './leitor-sem-configuracao.util';
+import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
+import { adquirirJanela } from '../interfone/estado-interfone';
 import { moradorSemUnidade } from './morador-sem-unidade.util';
 import {
   BadRequestException,
@@ -446,6 +456,8 @@ const AVISO_TOKEN_DISPOSITIVO_MS = 60 * 60 * 1000;
 /** Quem é o agente que autenticou — ver `FacialService.resolveAgente`. */
 export interface AgenteResolvido {
   idCondominio: number;
+  /** A4: condomínio desativado — o agente só recebe comandos de remoção. */
+  condominioInativo?: boolean;
   /**
    * true quando o token apresentado NÃO é o agent_token do condomínio e sim o
    * webhook_token de um dispositivo (compatibilidade com agente antigo).
@@ -821,6 +833,8 @@ export class FacialService {
     // Segurança 11/12: aviso de leitor travado (força bruta de PIN) ao plantão e à portaria.
     @Optional() private readonly alertaPlantao?: AlertaPlantaoService,
     @Optional() private readonly realtimeGw?: RealtimeGateway,
+    // Decisão 4: aviso ao plantão do "leitor sem configuração" (opcional: specs com a lista curta).
+    @Optional() private readonly plantao?: AlertaPlantaoService,
   ) {
     // Re-sincroniza quem tem restrição de dia da semana ao virar o dia (0h BRT).
     // Delay de 5 min no boot para aguardar banco conectar após deploy.
@@ -1449,6 +1463,21 @@ export class FacialService {
       };
     }
     throw new UnauthorizedException('Token do agente inválido');
+  }
+
+  /**
+   * A4 — agent_token de um condomínio DESATIVADO (que o `resolveAgente` recusa),
+   * marcado `condominioInativo`. Usado só no poll/result do agente, que então
+   * entrega apenas comandos de remoção (agente-condominio-inativo.util).
+   */
+  async resolveAgenteInativo(token: string): Promise<AgenteResolvido> {
+    if (typeof token !== 'string' || !token.trim()) throw new UnauthorizedException('Token do agente inválido');
+    const inativo = await this.prisma.condominios.findFirst({
+      where: { agent_token: token, ativo: 0 },
+      select: { id: true },
+    });
+    if (!inativo) throw new UnauthorizedException('Token do agente inválido');
+    return { idCondominio: inativo.id, condominioInativo: true };
   }
 
   /** Último aviso por token (hash, nunca o token em si). Em memória, por instância. */
@@ -4528,8 +4557,11 @@ export class FacialService {
     // undefined = sem fim (permanente).
     let validTo: string | undefined;
     const soParaSair = !!visitaAtiva && dentroDoCondominio && !liberaEntradaAgora;
+    // N3: visita de um dia sai até o fim do dia da entrada (Brasília), não até +24 h.
     const limiteDeQuemEstaDentro = soParaSair
-      ? this.formatDahuaTime(new Date(new Date(visitaAtiva.data_entrada).getTime() + 24 * 60 * 60 * 1000))
+      ? this.formatDahuaTime(
+          limitePosEntradaAuto(new Date(visitaAtiva.data_entrada), !valeAlemDeHoje(visitaAtiva.data_hora_termino)),
+        )
       : undefined;
     if (visitaAtiva && !soParaSair) {
       const fins: string[] = [];
@@ -5892,6 +5924,81 @@ export class FacialService {
    * o re-sync normal nunca mais o alcança). Roda de hora em hora (não só às 3h)
    * para fechar a janela de ~24h em que o fantasma continuava abrindo.
    */
+  /** Decisão 4 — "leitor sem configuração": console (auditoria) + plantão, 1 vez por hora por leitor. Nunca lança. */
+  private async avisarLeitorSemConfiguracao(device: any): Promise<void> {
+    try {
+      const chave = chaveAvisoLeitorSemConfiguracao(device.id);
+      const agora = new Date();
+      if (!(await adquirirJanela(this.estado, `facial:${chave}`, agora.getTime(), JANELA_AVISO_LEITOR_SEM_CONFIGURACAO_MS))) {
+        return;
+      }
+      const texto =
+        `O leitor "${device.nome}" não tem caminho nem regra que diga qual portão abrir, e o condomínio ` +
+        'tem mais de uma abertura: as leituras dele não acionam nada. Configure um caminho ou uma regra.';
+      await this.auditoria.registrar({
+        id_condominio: device.id_condominio,
+        usuario_nome: 'Sistema (ponte de leitores)',
+        acao: 'LEITOR_SEM_CONFIGURACAO',
+        modulo: 'facial',
+        entidade_id: device.id,
+        descricao: texto,
+        detalhes: { deviceId: device.id, deviceNome: device.nome, tipo: device.tipo },
+      });
+      await (this.plantao ?? this.alertaPlantao)?.avisar(
+        { idCondominio: device.id_condominio, chave, titulo: 'Leitor sem configuração', corpo: texto },
+        agora,
+        JANELA_AVISO_LEITOR_SEM_CONFIGURACAO_MS,
+      );
+    } catch (e: any) {
+      this.logger.warn(`aviso de leitor sem configuração falhou: ${e?.message ?? e}`);
+    }
+  }
+
+  /** N3 — alerta "possível reentrada" no console (auditoria). Nunca lança. */
+  private async alertarPossivelReentrada(device: any, idPessoa: number | null, entrada: Date | null): Promise<void> {
+    try {
+      await this.auditoria.registrar({
+        id_condominio: device.id_condominio,
+        usuario_nome: 'Sistema (leitor auto)',
+        acao: 'POSSIVEL_REENTRADA',
+        modulo: 'facial',
+        entidade_id: idPessoa ?? undefined,
+        descricao:
+          `Possível reentrada no terminal "${device.nome}": a visita foi registrada como SAÍDA ` +
+          (entrada ? `muito depois da entrada (${this.formatDahuaTime(entrada)}).` : 'sem entrada conhecida.') +
+          ' Confira se ela saiu sem passar pelo leitor e voltou.',
+        detalhes: { deviceId: device.id, deviceNome: device.nome, entrada: entrada?.toISOString() ?? null },
+      });
+    } catch (e: any) {
+      this.logger.warn(`alerta de possível reentrada falhou: ${e?.message ?? e}`);
+    }
+  }
+
+  /** A6 — ver revogados-no-aparelho.util. Falha aqui não derruba a varredura de fantasmas. */
+  private async revogarRostosIndevidos(idDevice: number, linhas: LinhaComRosto[]): Promise<void> {
+    try {
+      const pode = (fonte: FonteRosto, id: number): Promise<boolean> =>
+        fonte === 'morador' ? this.moradorAindaPodeTerRosto(id)
+        : fonte === 'visitante' ? this.visitanteAindaPodeTerRosto(id)
+        : fonte === 'prestador' ? this.prestadorAindaPodeTerRosto(id)
+        : this.pessoaAindaPodeTerRosto(id);
+      for (const l of await rostosQueNaoDeviamEstar(linhas, pode)) {
+        const opts = { deviceIds: [idDevice] };
+        try {
+          if (l.fonte === 'morador') await this.syncMorador(l.id, opts);
+          else if (l.fonte === 'visitante') await this.syncVisitante(l.id, opts);
+          else if (l.fonte === 'prestador') await this.syncPrestadorServico(l.id, opts);
+          else await this.syncPessoa(l.id, opts);
+          this.logger.log(`tickFantasmas device ${idDevice}: ${l.face_id} sem direito ao rosto — revogação disparada`);
+        } catch (e: any) {
+          this.logger.warn(`tickFantasmas device ${idDevice}: revogar ${l.face_id} falhou: ${e?.message ?? e}`);
+        }
+      }
+    } catch (e: any) {
+      this.logger.warn(`tickFantasmas device ${idDevice}: varredura de revogados falhou: ${e?.message ?? e}`);
+    }
+  }
+
   private async tickFantasmas() {
     if (!this.prisma.isConnected) return;
     const resultado = new Map<
@@ -5942,14 +6049,14 @@ export class FacialService {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
             this.prisma.moradores.findMany({
               where: {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
             // Sem esta fonte, TODO funcionário legítimo (Prestadores_servico)
             // seria tratado como fantasma e removido — e um funcionário
@@ -5959,7 +6066,7 @@ export class FacialService {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
             // Sem esta fonte, toda Pessoa da nova modelagem Pessoas/Visitas
             // seria tratada como fantasma e apagada do terminal ao virar a flag.
@@ -5968,7 +6075,7 @@ export class FacialService {
                 id_condominio: device.id_condominio,
                 face_id: { in: idsNoAparelho },
               },
-              select: { face_id: true },
+              select: { id: true, face_id: true },
             }),
           ]);
 
@@ -5977,6 +6084,15 @@ export class FacialService {
             ...moradoresNoBanco.map((m) => m.face_id!),
             ...prestadoresNoBanco.map((p) => p.face_id!),
             ...(pessoasNoBanco ?? []).map((pes) => pes.face_id!),
+          ]);
+
+          // A6: quem ainda existe no banco mas não pode mais ter rosto
+          // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.
+          await this.revogarRostosIndevidos(device.id, [
+            ...visitantesNoBanco.map((v: any) => ({ fonte: 'visitante' as const, id: v.id, face_id: v.face_id })),
+            ...moradoresNoBanco.map((m: any) => ({ fonte: 'morador' as const, id: m.id, face_id: m.face_id })),
+            ...prestadoresNoBanco.map((p: any) => ({ fonte: 'prestador' as const, id: p.id, face_id: p.face_id })),
+            ...(pessoasNoBanco ?? []).map((pes: any) => ({ fonte: 'pessoa' as const, id: pes.id, face_id: pes.face_id })),
           ]);
 
           const fantasmas = idsNoAparelho.filter((id) => !idsNoBanco.has(id));
@@ -6350,7 +6466,7 @@ export class FacialService {
     espaco: EspacoPessoa;
     /** Visita da vaga, quando a vaga aponta uma (vai em `id_visita` do evento). */
     idVisita?: number;
-  } | null> {
+  } | { negada: string; nomePessoa: string } | null> {
     const variantes = variantesPlaca(placaNormalizada);
     if (variantes.length === 0) return null;
 
@@ -6378,6 +6494,10 @@ export class FacialService {
     const veiculo = veiculos.find((v) => v.morador);
     if (veiculo?.morador) {
       const m = veiculo.morador;
+      // Decisão 3 (a): só morador com vínculo ATUAL com a unidade abre pela placa.
+      if (!(await moradorComVinculoAtual(this.prisma as any, m, idCondominio, quando))) {
+        return { negada: 'Placa de morador sem vínculo atual com a unidade', nomePessoa: m.nome };
+      }
       return {
         tipoPessoa:
           m.tipo?.toLowerCase() === 'funcionario' ? 'funcionario' : 'morador',
@@ -6425,6 +6545,9 @@ export class FacialService {
     }
     const morador = vaga.beneficiario ?? vaga.titular;
     if (!morador) return null;
+    if (!(await moradorComVinculoAtual(this.prisma as any, morador, idCondominio, quando))) {
+      return { negada: 'Placa de morador sem vínculo atual com a unidade', nomePessoa: morador.nome };
+    }
     return {
       tipoPessoa:
         morador.tipo?.toLowerCase() === 'funcionario' ? 'funcionario' : 'morador',
@@ -6704,7 +6827,8 @@ export class FacialService {
         : undefined;
     // Troca posicional de caractere parecido do OCR (0/O, 1/I, 8/B...): só
     // corrige quando o resultado é uma placa válida; leitura já válida não muda.
-    const placaNormalizada = corrigirPlacaOcr(normalizarPlaca(placaCrua));
+    const placaSemCorrecao = normalizarPlaca(placaCrua);
+    const placaNormalizada = corrigirPlacaOcr(placaSemCorrecao);
     const placaLida =
       placaNormalizada && placaValida(placaNormalizada) ? placaNormalizada : '';
     const externalId = payload.external_id ?? payload.person_id ?? '';
@@ -6923,7 +7047,16 @@ export class FacialService {
         device.id_condominio,
         timestamp,
       );
-      if (resolvido) {
+      // Decisão 3 (b): placa que só casou depois da correção de OCR NÃO abre — fica
+      // registrada como "placa parecida" para o porteiro conferir.
+      const soPelaCorrecao = placaLida !== placaSemCorrecao;
+      if (resolvido && 'negada' in resolvido) {
+        tagNegadaMotivo = soPelaCorrecao
+          ? motivoPlacaParecida(placaSemCorrecao, placaLida, resolvido.nomePessoa)
+          : `${resolvido.negada} (${resolvido.nomePessoa})`;
+      } else if (resolvido && soPelaCorrecao) {
+        tagNegadaMotivo = motivoPlacaParecida(placaSemCorrecao, placaLida, resolvido.nomePessoa);
+      } else if (resolvido) {
         tipoPessoa = resolvido.tipoPessoa;
         idPessoa = resolvido.idPessoa;
         nomePessoa = resolvido.nomePessoa;
@@ -7286,6 +7419,26 @@ export class FacialService {
         evento = 'entrada';
       } else {
         evento = eventoAlternado;
+      }
+    }
+
+    // N3: no leitor `auto`, "saída" inferida muito depois da entrada provavelmente
+    // é a visita VOLTANDO (saiu sem passar pelo leitor) — alerta no console.
+    if (direcaoInferida && evento === 'saida' && (tipoPessoa === 'visitante' || tipoPessoa === 'prestador')) {
+      if (estadoVisitante === undefined) {
+        estadoVisitante = await this.estadoDoVisitante(device.id_condominio, idPessoa);
+      }
+      const instanteEvento = isBacklog ? timestamp : new Date();
+      if (
+        deveAlertarReentrada({
+          direcaoInferida,
+          evento,
+          tipoPessoa,
+          entrada: estadoVisitante?.entrada ?? null,
+          instante: instanteEvento,
+        })
+      ) {
+        void this.alertarPossivelReentrada(device, idPessoa, estadoVisitante?.entrada ?? null);
       }
     }
 
@@ -8366,23 +8519,39 @@ export class FacialService {
           }
         }
 
-        aberturasParaAcionar =
-          aberturasMapeadas.size > 0
-            ? Array.from(aberturasMapeadas.values())
-            : ehSaida
-              ? []
-              : await this.prisma.facial_Devices.findMany({
-                  where: {
-                    id_condominio: device.id_condominio,
-                    ativo: 1,
-                    tipo: { in: ['botoeira', 'catraca'] },
-                  },
-                });
-
-        if (aberturasMapeadas.size === 0 && !ehSaida) {
-          this.logger.warn(
-            `Ponte usando FALLBACK (sem mapeamento): leitor ${device.id} acionando todas as aberturas do condomínio`,
+        if (aberturasMapeadas.size > 0) {
+          aberturasParaAcionar = Array.from(aberturasMapeadas.values());
+        } else if (ehSaida) {
+          aberturasParaAcionar = [];
+        } else {
+          // Decisão 4: o fallback só aciona com exatamente UMA abertura ativa; com mais de
+          // uma, falha fechado e avisa (leitor-sem-configuracao.util).
+          const fallback = aberturasDoFallback(
+            await this.prisma.facial_Devices.findMany({
+              where: {
+                id_condominio: device.id_condominio,
+                ativo: 1,
+                tipo: { in: ['botoeira', 'catraca'] },
+              },
+            }),
           );
+          aberturasParaAcionar = fallback.acionar;
+          if (fallback.semConfiguracao) {
+            this.logger.warn(
+              `Leitor ${device.id} sem caminho e sem regra, com várias aberturas no condomínio: nada acionado`,
+            );
+            await this.registrarEvento(device, {
+              face_id: faceIdSalvo || 'ponte_auto',
+              tipo_pessoa: tipoPessoa,
+              id_pessoa: idPessoa,
+              nome_pessoa: `${nomePessoa} (Leitor sem configuração: nenhuma abertura acionada)`,
+              evento: 'falha_acionamento',
+              refs: refsDaLeitura(),
+            });
+            void this.avisarLeitorSemConfiguracao(device);
+          } else if (aberturasParaAcionar.length > 0) {
+            this.logger.log(`Ponte: leitor ${device.id} sem mapeamento aciona a única abertura do condomínio`);
+          }
         }
       }
 

@@ -39,7 +39,8 @@ const simuladorHabilitado =
   // Card ao vivo: a entrada pelo terminal leva o card da portaria remota a ENTROU.
   // Núcleo das credenciais: valida o QR dinâmico no webhook (sem ciclo com
   // VisitantesModule, que importa este módulo).
-  // PlantaoModule (sem imports próprios, sem ciclo): aviso de leitor travado por força bruta de PIN.
+  // PlantaoModule (sem imports próprios, sem ciclo): aviso de leitor travado por força bruta de PIN e do
+  // "leitor sem configuração".
   imports: [CardAoVivoModule, CredenciaisNucleoModule, PlantaoModule],
   controllers: [
     FacialController,

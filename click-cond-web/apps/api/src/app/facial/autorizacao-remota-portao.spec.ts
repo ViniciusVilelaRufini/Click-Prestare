@@ -1,3 +1,5 @@
+import { limitePosEntradaAuto } from './leitor-auto.util';
+import { valeAlemDeHoje } from '../common/visita-passagem.util';
 /**
  * Rodada 4, item 1: a autorização REMOTA (o morador respondeu, pelo app, ao
  * pedido da portaria) vale 10 min também no portão. O console já dizia
@@ -353,7 +355,10 @@ describe('FacialService — autorização remota vale 10 min no portão', () => 
         expect(noAuto?.[2]).toEqual(
           expect.objectContaining({
             userTimes: 1,
-            validTo: (m.svc as any).formatDahuaTime(new Date(dentro.data_entrada.getTime() + 24 * 60 * MIN)),
+            // N3: visita de um dia → até o fim do dia da entrada (Brasília); senão entrada + 24 h.
+            validTo: (m.svc as any).formatDahuaTime(
+              limitePosEntradaAuto(dentro.data_entrada, !valeAlemDeHoje(dentro.data_hora_termino)),
+            ),
           }),
         );
         expect(m.client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 911 }), 'face_remota', 'pessoa_2000100');
@@ -419,7 +424,7 @@ describe('FacialService — autorização remota vale 10 min no portão', () => 
     }
     const doAparelho = (m: any, id: number) => m.client.updatePerson.mock.calls.find((c: any[]) => c[0].id === id)?.[2];
 
-    it('prestador dentro fora da janela → auto com 1 uso e ValidTo = entrada + 24 h', async () => {
+    it('prestador dentro fora da janela → auto com 1 uso e ValidTo = menor entre o fim do dia e entrada + 24 h (N3)', async () => {
       const visita = prestadorDentroForaDaJanela();
       const m = montar(visita);
       devicesAutoESaida(m);
@@ -427,7 +432,9 @@ describe('FacialService — autorização remota vale 10 min no portão', () => 
       expect(doAparelho(m, 920)).toEqual(
         expect.objectContaining({
           userTimes: 1,
-          validTo: (m.svc as any).formatDahuaTime(new Date(visita.data_entrada.getTime() + 24 * 60 * MIN)),
+          validTo: (m.svc as any).formatDahuaTime(
+            limitePosEntradaAuto(visita.data_entrada, !valeAlemDeHoje(visita.data_hora_termino)),
+          ),
         }),
       );
       // Leitor só de saída: como em produção (sem ValidTo).

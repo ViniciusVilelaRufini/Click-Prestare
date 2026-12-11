@@ -48,6 +48,7 @@ const {
   POLL_MIN_MS,
 } = require('./core/entrada-nuvem');
 const { criarExclusivoPorChave } = require('./core/exclusivo');
+const { criarBarreiraDeCadastro } = require('./core/barreira-cadastro');
 const {
   configDir,
   deviceBaselines,
@@ -57,6 +58,7 @@ const {
 const {
   enqueueOfflineEvent,
   flushOfflineEvents,
+  flushEmCurso: flushOfflineEmCurso,
   pendentes,
   respostaTransitoria,
 } = require('./core/fila-offline');
@@ -228,6 +230,12 @@ const offlineSyncBusy = new Set();
 // quando ele terminar (ver core/exclusivo.js) — não é descartado, senão a
 // janela da reconexão que acabou de acontecer ficaria sem cobertura.
 const replayOffline = criarExclusivoPorChave();
+// N5 (core/barreira-cadastro.js): cadastro de um aparelho espera o replay do
+// log offline dele (e o reenvio da fila offline) terminar — a nuvem precisa
+// saber da passagem offline antes de o re-sync regravar o aparelho.
+const barreiraDeCadastro = criarBarreiraDeCadastro({
+  ocupado: (id) => replayOffline.ocupado(id) || offlineSyncBusy.has(id) || flushOfflineEmCurso(),
+});
 function agendarReplayOffline(token, device) {
   return replayOffline
     .rodar(device.id, () => syncDeviceOfflineLogs(token, device))
@@ -721,6 +729,10 @@ async function executeOnDevice(device, cmd) {
   const driver = resolverDriver(device);
   if (driver) {
     try {
+      const espera = await barreiraDeCadastro.antesDoComando(device, cmd);
+      if (espera.estourou) {
+        console.warn(`[agente] ${device.nome}: cadastro seguiu sem esperar o fim do replay offline (${espera.esperouMs} ms).`);
+      }
       return comMotivoDoPing(cmd, await driver.executar(device, cmd));
     } catch (err) {
       return falhaDeComando(cmd, err);

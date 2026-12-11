@@ -916,6 +916,8 @@ export interface AgentTelemetriaDispositivo {
   ouvinte_ativo: boolean;
   ultimo_evento_em: string | null;
   ultimo_erro: string | null;
+  /** N2: relógio do aparelho − hora da nuvem, em segundos (só quando o agente mediu). */
+  relogio_desvio_s?: number;
 }
 
 /** Corpo de POST condo/:token/telemetria (ver agent/src/core/telemetria.js). */
@@ -984,7 +986,14 @@ function sanitizarDispositivo(v: unknown): AgentTelemetriaDispositivo | null {
     ouvinte_ativo: d['ouvinte_ativo'] === true,
     ultimo_evento_em: strOuNull(d['ultimo_evento_em'], TELEMETRIA_MAX_ULTIMO_EVENTO_EM),
     ultimo_erro: strOuNull(d['ultimo_erro'], TELEMETRIA_MAX_ULTIMO_ERRO),
+    ...desvioDoRelogio(d['relogio_desvio_s']),
   };
+}
+
+/** N2: desvio do relógio só entra como número inteiro plausível (±10 anos). */
+function desvioDoRelogio(v: unknown): { relogio_desvio_s?: number } {
+  if (typeof v !== 'number' || !Number.isFinite(v) || Math.abs(v) > 10 * 365 * 86400) return {};
+  return { relogio_desvio_s: Math.round(v) };
 }
 
 /**

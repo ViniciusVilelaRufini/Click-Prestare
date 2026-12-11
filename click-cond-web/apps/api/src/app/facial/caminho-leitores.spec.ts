@@ -30,7 +30,7 @@ describe('FacialService — caminho de leitores (roteamento)', () => {
   };
   const PORTAO_RUA = { id: 20, id_condominio: 1, tipo: 'botoeira', ativo: 1, nome: 'Portão Rua' };
   const PORTAO_INTERNO = { id: 21, id_condominio: 1, tipo: 'botoeira', ativo: 1, nome: 'Portão Interno' };
-  const MORADOR = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1 };
+  const MORADOR = { id: 11, nome: 'Ana', tipo: 'morador', id_condominio: 1, apartamento: '101' };
 
   function build(opts: { etapa?: any } = {}) {
     const prisma: any = {
@@ -103,14 +103,15 @@ describe('FacialService — caminho de leitores (roteamento)', () => {
     );
   });
 
-  // Sem caminho, o comportamento legado continua: abre tudo. É o contraste que
-  // mostra por que o caminho existe.
-  it('sem caminho, mantém o fallback que aciona todas as aberturas', async () => {
+  // Decisão 4 (11/12): sem caminho e sem regra, com DUAS aberturas no condomínio, o
+  // fallback não abre mais tudo — falha fechado (ver leitor-sem-configuracao.spec). É o
+  // contraste que mostra por que o caminho existe.
+  it('sem caminho e com duas aberturas, o fallback não aciona nada', async () => {
     const { svc, client } = build({ etapa: null });
 
     await svc.processWebhook('tok', leitura);
 
-    expect(client.triggerRelay).toHaveBeenCalledTimes(2);
+    expect(client.triggerRelay).not.toHaveBeenCalled();
   });
 
   it('etapa sem abertura não aciona nada (não cai no fallback)', async () => {

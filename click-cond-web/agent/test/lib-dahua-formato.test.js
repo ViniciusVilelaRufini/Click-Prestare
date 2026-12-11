@@ -14,7 +14,7 @@ const {
 } = require('../src/lib/dahua-formato');
 
 test('formatDahuaTime(): "YYYY-MM-DD HH:MM:SS" com zero-padding', () => {
-  const d = new Date(2026, 0, 5, 9, 3, 7); // 5/jan/2026 09:03:07 local
+  const d = new Date('2026-01-05T12:03:07Z'); // 5/jan/2026 09:03:07 em Brasília
   assert.equal(formatDahuaTime(d), '2026-01-05 09:03:07');
 });
 
@@ -59,7 +59,7 @@ test('dahuaEpochToISO(): relógio zerado (< 2020) cai para "agora"', () => {
 });
 
 test('hikIsoComOffset(): ISO local sem sufixo "Z", com offset -03:00 (America/Sao_Paulo)', () => {
-  const d = new Date(2026, 7, 17, 11, 30, 0); // 17/ago/2026 11:30:00 local
+  const d = new Date('2026-08-17T14:30:00Z'); // 17/ago/2026 11:30:00 em Brasília
   const iso = hikIsoComOffset(d);
   assert.ok(!iso.endsWith('Z'), `não deveria terminar em Z: ${iso}`);
   assert.equal(iso, '2026-08-17T11:30:00-03:00');
