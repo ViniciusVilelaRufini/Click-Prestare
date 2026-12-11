@@ -2497,3 +2497,28 @@ test('dbg-ia D4: recado do morador sem decisão ([mensagem do morador] com o ped
   await t.tempo.avancar(20_000);
   assert.ok(!sistemas(t).some((x) => /silêncio/.test(x)), sistemas(t).join(' | '));
 });
+
+test('dbg-ia D6: toque de 60 s (máximo do condomínio): o silêncio de 45 s não manda a IA se despedir nem corta com o morador ainda tocando', async () => {
+  const t = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: true, toque_s: 60 }; } }) });
+  await comCadastro(t);
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 60 });
+  t.motor.falarIa('Vou ligar para o morador, aguarde um instante.', 2000);
+  await t.tempo.avancar(58_000); // ninguém fala: o visitante espera o morador atender
+  assert.ok(!sistemas(t).some((x) => /silêncio/.test(x)), sistemas(t).join(' | '));
+  assert.deepEqual(t.terminos, []);
+  // O morador atende aos 58 s (dentro dos 60 + 5 da janela do serviço).
+  assert.equal(t.agente.ativo(), true);
+  const saindo = t.agente.moradorAtendeu();
+  await t.tempo.avancar(1000);
+  t.motor.falarIa('O Carlos está aqui no portão. Até logo!', 2000);
+  await t.tempo.avancar(4000);
+  await saindo;
+  assert.deepEqual(t.terminos, [{ motivo: 'morador', resultado: 'atendida_ia' }]);
+});
+
+test('dbg-ia D6: depois da janela do toque sem aviso nenhum, o silêncio volta a valer', async () => {
+  const t = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: true, toque_s: 60 }; } }) });
+  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.tempo.avancar(76_000); // 60 + 15 de folga do agente
+  assert.ok(sistemas(t).some((x) => /silêncio/.test(x)));
+});

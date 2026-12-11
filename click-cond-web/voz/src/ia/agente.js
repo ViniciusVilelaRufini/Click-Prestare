@@ -680,7 +680,9 @@ export function criarAgente({
     const agora = relogio();
     const fila = filaMs();
     if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
-    if (!s.avisouSilencio && !s.despedindo) {
+    // dbg-ia D6 (11/12): enquanto o toque do morador/responsável vale (até 60 s + folga, config do
+    // condomínio), o silêncio não manda despedir: os 45 s da espera cortavam antes de ele poder atender.
+    if (!s.avisouSilencio && !s.despedindo && !tocando()) {
       const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
       if (fila <= 0 && agora - s.ultimaAtividade >= limite) {
         s.avisouSilencio = true;
