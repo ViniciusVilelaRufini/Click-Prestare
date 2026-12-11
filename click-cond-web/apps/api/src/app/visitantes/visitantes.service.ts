@@ -1625,6 +1625,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
             id_pessoa: p.id,
             nome: p.nome,
             doc_identificacao: p.doc_identificacao,
+            // 'ia' = CPF dito à portaria virtual, não conferido (selo "informado à IA" no console).
+            doc_origem: p.doc_origem ?? null,
             telefone: p.telefone,
             foto_pessoa: p.foto_pessoa,
             foto_documento: p.foto_documento,
