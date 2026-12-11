@@ -47,7 +47,17 @@ describe('alarme-cargas', () => {
       category: 'PLANTAO_ALARME',
       'thread-id': 'plantao-123',
     });
-    expect(m.data).toEqual(expect.objectContaining({ type: 'plantao_alarme', id: '123' }));
+    // A faixa do app sobre a chamada lê o texto real do data (o iPhone não expõe o aps.alert ao Flutter).
+    expect(m.data).toEqual({
+      type: 'plantao_alarme',
+      id: '123',
+      titulo: 'Pânico acionado — Res. Boa Vista',
+      corpo: 'Pânico no Portão 1',
+      motivo: 'alarme',
+      passo: '0',
+      criado_em: expect.any(String),
+    });
+    expect(Object.values(m.data).every((v) => typeof v === 'string')).toBe(true);
   });
 
   it('crítico só com alarme_critico = 1 E a constante ligada', () => {

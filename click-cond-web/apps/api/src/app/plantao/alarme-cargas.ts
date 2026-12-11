@@ -117,7 +117,8 @@ export function mensagemDoAlarme(
   const critico = !!opcoes.critico && (opcoes.criticoLiberado ?? ALARME_CRITICO_LIBERADO);
   return {
     token,
-    data: { type: data.type, id: data.id, motivo: data.motivo, passo: data.passo, criado_em: data.criado_em },
+    // titulo/corpo também no data: a faixa do app sobre a chamada mostra o texto real.
+    data: { type: data.type, id: data.id, titulo: data.titulo, corpo: data.corpo, motivo: data.motivo, passo: data.passo, criado_em: data.criado_em },
     apns: {
       headers: {
         'apns-priority': '10',
