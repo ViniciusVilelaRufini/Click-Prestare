@@ -41,11 +41,15 @@ describe('atualizarPessoa (Pessoas/Visitas) — editar não revoga liberação',
     }
   });
 
-  it('desbloqueio de verdade (1 → 0) continua repondo liberado por tipo', async () => {
+  // Segurança 11/12 (E4): desbloquear só tira o bloqueio — não religa nada.
+  it('desbloqueio de verdade (1 → 0) não mexe em liberado nem no PIN', async () => {
     const { svc, prisma } = montar(1);
     await svc.atualizarPessoa(1, 20, { bloqueado: 0 } as any);
-    const datas = prisma.visitas.updateMany.mock.calls.map(([arg]: any) => arg.data.liberado);
-    expect(datas.sort()).toEqual([0, 1]);
+    for (const [arg] of prisma.visitas.updateMany.mock.calls) {
+      expect(arg.data).not.toHaveProperty('liberado');
+      expect(arg.data).not.toHaveProperty('codigo_acesso');
+      expect(arg.data.bloqueado).toBe(0);
+    }
   });
 
   // Prestador tem acesso contínuo; visitante não. Rebaixar o tipo corta o
@@ -65,11 +69,13 @@ describe('atualizarPessoa (Pessoas/Visitas) — editar não revoga liberação',
     expect(prisma.visitas.updateMany.mock.calls[0][0].data).not.toHaveProperty('liberado');
   });
 
-  it('bloquear continua revogando liberado e PIN', async () => {
+  // Segurança 11/12 (E4): bloquear só marca `bloqueado`; o portão barra por ele (A3).
+  it('bloquear só marca bloqueado (liberado e PIN intactos)', async () => {
     const { svc, prisma } = montar(0);
     await svc.atualizarPessoa(1, 20, { bloqueado: 1 } as any);
     const data = prisma.visitas.updateMany.mock.calls[0][0].data;
-    expect(data.liberado).toBe(0);
-    expect(data.codigo_acesso).toBeNull();
+    expect(data.bloqueado).toBe(1);
+    expect(data).not.toHaveProperty('liberado');
+    expect(data).not.toHaveProperty('codigo_acesso');
   });
 });

@@ -135,7 +135,7 @@ describe('E3: saída do morador revoga os prestadores que ele cadastrou', () => 
     expect(data.data_hora_termino).toBeInstanceOf(Date);
     expect(data.face_sync_status).toBe('pending');
     expect(facial.syncPrestadorServico).toHaveBeenCalledWith(900);
-    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'MORADOR_SAIU_PRESTADORES_REVOGADOS' }));
+    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'MORADOR_SAIU_ACESSOS_REVOGADOS', detalhes: expect.objectContaining({ prestadores: 1 }) }));
   });
 
   it('nunca lança (a saída já foi gravada)', async () => {

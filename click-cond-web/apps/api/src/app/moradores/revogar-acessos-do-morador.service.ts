@@ -253,7 +253,7 @@ export class RevogarAcessosDoMoradorService {
             id_condominio: idCond,
             usuario_nome: 'Sistema',
             autor_tipo: 'sistema',
-            acao: 'MORADOR_SAIU_PRESTADORES_REVOGADOS',
+            acao: 'MORADOR_SAIU_ACESSOS_REVOGADOS',
             modulo: 'moradores',
             entidade_id: idUser,
             descricao: `Morador saiu da unidade (${origem}): ${qtd} prestador(es) de serviço dele revogado(s).`,
