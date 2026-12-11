@@ -4,7 +4,7 @@ import { rotuloUnidade as rotuloApartamento } from '../shared/bloco-label.util';
 import { cpfValido, soDigitos } from '../shared/documento.util';
 import { CorpoCadastro, EstadoEscuta, InterfoneApi, PessoaParaCadastro } from './interfone.api';
 import { rotuloUnidade } from './interfone-lista';
-import { CadastroChamada, InterfoneStore } from './interfone.store';
+import { CadastroChamada, InterfoneStore, PreCadastroChamada } from './interfone.store';
 
 type TipoVisitante = CorpoCadastro['tipo'];
 
@@ -598,8 +598,12 @@ export class CadastroChamadaComponent {
   }
 
   editarCpf(input: HTMLInputElement): void {
-    const m = mascaraCpf(input.value);
-    input.value = m;
+    input.value = this.digitarCpf(input.value);
+  }
+
+  /** CPF digitado pelo porteiro (no campo ou no painel Liberar): devolve o valor com a máscara. */
+  private digitarCpf(valor: string): string {
+    const m = mascaraCpf(valor);
     this.cpf.set(m);
     this.editadoCpf = true;
     this.store.marcarCadastroMexido();
@@ -607,6 +611,62 @@ export class CadastroChamadaComponent {
     this.erroLocal.set(null);
     this.cpfDeOutra.set(null);
     this.procurarCadastro();
+    return m;
+  }
+
+  /**
+   * Adendo 11/12: o que o porteiro digitou no painel Liberar entra pelos mesmos caminhos da digitação aqui — o campo
+   * fica como editado por ele (a sugestão da IA não sobrescreve) e o CPF/nome consultam o cadastro. Campo vazio no
+   * painel fica livre para a sugestão.
+   */
+  private aplicarPreCadastro(cad: CadastroChamada, pre: PreCadastroChamada): void {
+    this.tipo.set(pre.tipo);
+    const nome = pre.nome.trim();
+    if (nome) this.editarNome(nome);
+    const cpf = soDigitos(pre.cpf);
+    if (cpf) this.digitarCpf(cpf);
+    // Rascunho de um formulário devolvido (Task 7b): a caixa do rosto e a foto tirada lá.
+    if (pre.consentimento) this.consentimento.set(true);
+    if (pre.previa) {
+      this.previa.set(pre.previa);
+      this.store.marcarCadastroMexido();
+    }
+    const id = pre.id_apartamento;
+    if (id === null || cad.chamada.tipo === 'facial_unidade') return;
+    const rotulo = pre.rotulo_apartamento?.trim();
+    if (rotulo) {
+      this.unidade.set({ id, rotulo });
+      return;
+    }
+    // Sem o rótulo: procura a unidade pelo id (resposta de outra chamada ou com unidade já escolhida não vale).
+    const idChamada = cad.chamada.id;
+    this.aptos.list().subscribe({
+      next: (lista) => {
+        const a = Array.isArray(lista) ? lista.find((x) => x.id === id) : undefined;
+        if (a && idChamada === this.idChamada && !this.unidade()) this.escolher(a);
+      },
+      error: () => undefined,
+    });
+  }
+
+  /**
+   * Task 7b: o formulário vai sair da tela com a chamada ainda aberta (o painel Liberar devolve a ligação ao painel
+   * global): o que dá para refazer no outro formulário. A pessoa escolhida na lista, a marca "ouvido pela IA" e o
+   * "Conferi: é a mesma pessoa" não vão (o outro formulário recebe tudo como digitado pelo porteiro).
+   */
+  rascunho(): PreCadastroChamada | null {
+    const cad = this.store.cadastro();
+    if (!cad || cad.concluido || cad.chamada.id !== this.idChamada) return null;
+    const u = this.unidade();
+    return {
+      nome: this.nome().trim(),
+      cpf: this.escolhida() ? null : soDigitos(this.cpf()) || null,
+      id_apartamento: u?.id ?? null,
+      tipo: this.tipo(),
+      rotulo_apartamento: u?.rotulo ?? null,
+      consentimento: this.consentimento(),
+      previa: this.previa(),
+    };
   }
 
   /** "Usar o nome do cadastro": um clique do porteiro (nunca automático sobre um nome digitado). */
@@ -780,6 +840,9 @@ export class CadastroChamadaComponent {
   private aplicar(cad: CadastroChamada | null): void {
     if (!cad) return;
     if (cad.chamada.id !== this.idChamada) this.zerar(cad.chamada.id);
+    // Ligação pedida pelo painel Liberar: o que o porteiro digitou lá entra antes da sugestão da IA.
+    const pre = cad.concluido ? null : this.store.consumirPreCadastro(cad.chamada.id);
+    if (pre) this.aplicarPreCadastro(cad, pre);
     const { nome, cpf } = cad.sugestao;
     if (nome && nome !== this.tratado.nome) {
       this.tratado.nome = nome;

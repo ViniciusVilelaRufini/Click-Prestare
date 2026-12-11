@@ -31,4 +31,13 @@ describe('DashboardPageComponent — Esc já tratado não fecha o modal', () => 
     tela.onEscapePressed({ defaultPrevented: false } as KeyboardEvent);
     expect(tela.showLiberarModal()).toBe(false);
   });
+
+  it('Esc com a câmera do cadastro novo aberta fecha só a câmera', () => {
+    const tela = build();
+    tela.showLiberarModal.set(true);
+    tela.cameraNovoAberta.set(true);
+    tela.onEscapePressed({ defaultPrevented: false } as KeyboardEvent);
+    expect(tela.cameraNovoAberta()).toBe(false);
+    expect(tela.showLiberarModal()).toBe(true);
+  });
 });
