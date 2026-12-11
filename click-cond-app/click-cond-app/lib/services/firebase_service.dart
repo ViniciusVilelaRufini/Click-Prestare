@@ -323,8 +323,10 @@ class FirebaseService {
       unawaited(PedidoPortaoPage.abrirPeloAviso(message.data));
       return;
     }
-    // Alarme de plantão (iPhone: alerta; o toque abre a tela do alarme).
-    if (message.data['type'] == 'plantao_alarme') {
+    // Alarme de plantão (iPhone: alerta; o toque abre a tela do alarme). O fim
+    // também é alerta no iPhone ("...Toque para ver"): o toque abre a mesma
+    // tela, que lê o estado na API (segue tocando depois do `passou`).
+    if (message.data['type'] == 'plantao_alarme' || message.data['type'] == 'plantao_alarme_fim') {
       AlarmePlantao.abrirPeloAviso(message.data);
       return;
     }
