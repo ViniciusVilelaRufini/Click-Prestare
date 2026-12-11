@@ -27,10 +27,12 @@ describe('MobileAuthService — vagas dispara facial', () => {
       },
       veiculos: { count: jest.fn(async () => 0) },
       visitantes: {
-        findFirst: jest.fn(async ({ where }: any) => ({ id: where.id, id_apartamento: APTO.id })),
+        // Busca pelo PIN (gerarPinUnicoVisita, segurança 11/12): nenhum outro visitante com o código.
+        findFirst: jest.fn(async ({ where }: any) => (where.codigo_acesso ? null : { id: where.id, id_apartamento: APTO.id })),
         update: jest.fn(async () => ({})),
         findMany: jest.fn(async () => []),
       },
+      visitas: { findFirst: jest.fn(async () => null) },
       moradores: {
         findFirst: jest.fn(async ({ where }: any) => ({ id: where.id })),
         // Usado por moradoresDoApto (checagem de vaga livre conta veículos
@@ -56,9 +58,11 @@ describe('MobileAuthService — vagas dispara facial', () => {
     expect(prisma.visitantes.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: 42 },
-        data: expect.objectContaining({ liberado: 1 }),
+        data: expect.objectContaining({ liberado: 1, codigo_acesso: expect.stringMatching(/^\d{6}$/) }),
       }),
     );
+    // Segurança 11/12 (E7): o PIN novo passou pela checagem de colisão (Visitas e Visitantes).
+    expect(prisma.visitas.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ codigo_acesso: expect.any(String) }) }));
     // …e disparou a liberação automática do facial p/ o mesmo visitante.
     expect(facial.syncVisitante).toHaveBeenCalledTimes(1);
     expect(facial.syncVisitante).toHaveBeenCalledWith(42);
