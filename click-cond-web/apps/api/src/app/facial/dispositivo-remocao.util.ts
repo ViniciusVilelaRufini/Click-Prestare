@@ -5,6 +5,6 @@
  * Dispositivo desligado num condomínio ATIVO continua fora (foi decisão do síndico).
  * Só para remoção: inclusão segue exigindo `ativo: 1` (e o poll do inativo recusa inclusão).
  */
-export const DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO = {
+export const DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO: { OR: Array<{ ativo: number } | { condominio: { ativo: number } }> } = {
   OR: [{ ativo: 1 }, { condominio: { ativo: 0 } }],
-} as const;
+};
