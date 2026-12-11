@@ -49,7 +49,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
         findMany: jest.fn(async () => []),
       },
       moradores: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => MORADORES) },
-      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })) },
+      pessoas: { findUnique: jest.fn(async () => ({ bloqueado: 0 })), updateMany: jest.fn(async () => ({ count: 1 })) },
       apartamentos: { findFirst: jest.fn(async () => APTO) },
       $transaction: jest.fn(async (ops: any[]) => Promise.all(ops)),
     };
@@ -194,7 +194,7 @@ describe('VagasService.liberar e revogar — migração Pessoas + Visitas', () =
     const spy = jest.spyOn(crypto, 'randomInt').mockReturnValueOnce(111111).mockReturnValueOnce(222222);
     prisma.visitas.findFirst.mockImplementation(async ({ where }: any) => (where?.codigo_acesso === '111111' ? { id: 1 } : null));
 
-    await svc.liberar(1, APTO.id, { id_morador_titular: 5, tipo: 'visitante', id_visitante: 42, fim: '2099-09-22T18:00:00.000Z' });
+    await svc.liberar(1, APTO.id, { id_morador_titular: 5, tipo: 'visitante', id_visitante: 42, fim: FIM_FUT });
 
     expect(prisma.visitantes.update).toHaveBeenCalledWith({
       where: { id: 42 },
