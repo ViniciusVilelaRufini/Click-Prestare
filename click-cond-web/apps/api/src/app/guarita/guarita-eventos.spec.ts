@@ -289,13 +289,15 @@ describe('Guarita — aviso aos responsáveis de plantão', () => {
   const OCORRIDO = Date.parse('2026-11-15T17:35:07Z');
 
   it.each([
-    ['pânico', { tipo: 9 }, 'panico', 'Pânico acionado'],
-    ['porta violada', { tipo: 0xc, f1: 'F9' }, 'porta_violada', 'Porta violada'],
-    ['porta aberta', { tipo: 0xc, f1: 'FF' }, 'porta_aberta', 'Porta aberta'],
-  ])('%s avisa o plantão', async (_n, ev, tipo, titulo) => {
-    const { agente, device, plantao, eventos } = comPlantao();
+    ['pânico', { tipo: 9 }, 'panico', 'Pânico acionado', 'alarme'],
+    ['porta violada', { tipo: 0xc, f1: 'F9' }, 'porta_violada', 'Porta violada', 'alarme'],
+    // D5: porta aberta continua aviso comum (sem `alarme`).
+    ['porta aberta', { tipo: 0xc, f1: 'FF' }, 'porta_aberta', 'Porta aberta', undefined],
+  ])('%s avisa o plantão (alarme que acorda: %s)', async (_n, ev, tipo, titulo, alarme) => {
+    const { agente, device, plantao, eventos, db } = comPlantao();
     await agente.registrarEventos(device, lote([evt(ev)]));
     await eventos.ociosos();
+    const idAlerta = db.linhas('guarita_Alertas')[0].id;
     expect(plantao.avisar).toHaveBeenCalledWith(
       expect.objectContaining({
         idCondominio: 7,
@@ -303,8 +305,19 @@ describe('Guarita — aviso aos responsáveis de plantão', () => {
         titulo,
         corpo: expect.stringContaining(titulo),
         quando: new Date(OCORRIDO),
+        origem: { tipo: 'guarita_alerta', id: idAlerta },
       }),
     );
+    expect((plantao.avisar.mock.calls[0] as any[])[0].alarme).toBe(alarme);
+  });
+
+  it('visto no console encerra o alarme do alerta (resolverPorOrigem)', async () => {
+    const base = montar();
+    const alarmes = { resolverPorOrigem: jest.fn(async () => undefined) };
+    const eventos = new GuaritaEventosService(base.db as any, undefined, undefined, alarmes as any);
+    base.db.semear('guarita_Alertas', [{ id: 31, id_condominio: 7, id_device: 10, tipo: 'panico', descricao: 'Pânico' }]);
+    await expect(eventos.marcarVisto(7, 31, 'Porteiro Zé')).resolves.toEqual({ ok: true });
+    expect(alarmes.resolverPorOrigem).toHaveBeenCalledWith('guarita_alerta', 31, 'Porteiro Zé');
   });
 
   it('sem realtime o plantão ainda é avisado', async () => {

@@ -30,6 +30,7 @@ import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { esperadosHoje } from '../interfone/esperados-hoje';
 import type { EsperadoHoje } from '../interfone/esperados-hoje';
 import { casaUnidade } from '../common/busca-unidade.util';
+import { AlarmePlantaoService } from '../plantao/alarme-plantao.service';
 
 /** Operador logado (de `operadorDoToken`). */
 export interface OperadorCentral {
@@ -194,6 +195,8 @@ export class CentralService {
     @Optional() private readonly storage?: StorageService,
     @Optional() private readonly realtime?: RealtimeGateway,
     @Optional() private readonly auditoria?: AuditoriaService,
+    /** Visto da central encerra o alarme que acorda (cascata com "Ciente") deste alerta. */
+    @Optional() private readonly alarmes?: AlarmePlantaoService,
   ) {}
 
   private quem(op: OperadorCentral): QuemCentral {
@@ -531,6 +534,8 @@ export class CentralService {
       where: { id: a.id, visto_em: null },
       data: { visto_em: new Date(this.agora()), visto_por: `Central: ${op.nome || 'operador'}`.slice(0, VISTO_POR_MAX) },
     });
+    // O alarme do plantão deste alerta para de tocar ("Visto no console por ..."). Nunca lança.
+    await this.alarmes?.resolverPorOrigem('guarita_alerta', a.id, `Central: ${op.nome || 'operador'}`);
     // Os outros operadores tiram o alerta da tela e param a sirene na hora (com quem viu primeiro).
     try {
       const visto = await this.prisma.guarita_Alertas.findFirst({ where: { id: a.id }, select: { visto_em: true, visto_por: true } });
