@@ -1,4 +1,6 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { GuaritaOperacoesService } from '../guarita/guarita-operacoes.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
@@ -35,7 +37,19 @@ export class ApartamentosService {
     @Optional() private readonly guarita?: GuaritaOperacoesService,
     // Carteira: unidade apagada anula os passes de quem ficou sem unidade. Opcional (specs antigos).
     @Optional() private readonly wallet?: WalletService,
+    // F5 (11/12): revogação dos acessos de quem morava na unidade excluída. Resolvida sob demanda (o
+    // serviço mora no AuthModule, que importa este módulo). Opcional: specs antigos instanciam sem.
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
+
+  /** F5: o RevogarAcessosDoMoradorService, se registrado. */
+  private revogador(): RevogarAcessosDoMoradorService | null {
+    try {
+      return this.moduleRef?.get(RevogarAcessosDoMoradorService, { strict: false }) ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   /**
    * Rejeita unidades inválidas/fantasma no cadastro. "Apto 000 Bloco
@@ -418,6 +432,12 @@ export class ApartamentosService {
       });
       // Quem ficou sem unidade neste condomínio perde o QR do app e o passe da carteira.
       await revogarCredenciaisSemUnidade(this.prisma as any, this.wallet, idsUsers, atual.id_condominio, this.logger);
+      // F5 (11/12): o que cada um cadastrou para esta unidade (vagas, convites, veículos, prestadores) é
+      // revogado; falha fica em Revogacoes_Pendentes para o tick refazer.
+      const revogador = this.revogador();
+      for (const idUser of idsUsers) {
+        await revogador?.revogarUnidadesPerdidas(idUser, atual.id_condominio, [Number(id)], 'unidade excluída');
+      }
     }
 
     const label = atual.bloco ? `Apto ${atual.apto} ${rotuloBloco(atual.bloco)}` : `Apto ${atual.apto}`;

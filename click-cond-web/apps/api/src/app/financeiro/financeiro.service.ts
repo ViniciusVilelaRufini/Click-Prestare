@@ -1,5 +1,7 @@
 import { hojeBrasilia, horaBrasilia } from '../common/hora-brasilia.util';
-import { Injectable, NotFoundException, OnModuleInit, Logger, BadRequestException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, OnModuleInit, Logger, BadRequestException, ForbiddenException, Optional } from '@nestjs/common';
+import { ModuleRef } from '@nestjs/core';
+import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
@@ -60,6 +62,9 @@ export class FinanceiroService implements OnModuleInit {
     private readonly auditoria: AuditoriaService,
     private readonly fechamento: FechamentoService,
     private readonly tenant: TenantAccessService,
+    // F5 (11/12): revogação dos acessos de quem estava na unidade fantasma expurgada. Resolvida sob
+    // demanda (o serviço mora no AuthModule, que importa este módulo). Opcional: specs antigos.
+    @Optional() private readonly moduleRef?: ModuleRef,
   ) {}
 
   // Lock para impedir execução concorrente do job (se o intervalo se sobrepuser
@@ -3327,12 +3332,31 @@ export class FinanceiroService implements OnModuleInit {
     const idsRemover = Array.from(new Set([...idsFantasma, ...idsZeradas]));
     const idsAptosFantasma = fantasmas.map((a) => a.id);
 
+    // F5: quem estava vinculado às unidades fantasma, lido antes do expurgo.
+    const vinculadosFantasma: Array<{ id_user: number; id_apto: number }> = idsAptosFantasma.length
+      ? await this.prisma.apartamentos_Users.findMany({
+          where: { id_apto: { in: idsAptosFantasma } },
+          select: { id_user: true, id_apto: true },
+        })
+      : [];
+
     const [delFinanceiro, , delAptos] = await this.prisma.$transaction([
       this.prisma.financeiro.deleteMany({ where: { id: { in: idsRemover } } }),
       // Vínculos de usuários com a unidade fantasma (FK) antes do apartamento.
       this.prisma.apartamentos_Users.deleteMany({ where: { id_apto: { in: idsAptosFantasma } } }),
       this.prisma.apartamentos.deleteMany({ where: { id: { in: idsAptosFantasma } } }),
     ]);
+
+    // F5 (11/12): o que cada um cadastrou para a unidade expurgada é revogado (falha → tick refaz).
+    let revogador: RevogarAcessosDoMoradorService | null = null;
+    try {
+      revogador = this.moduleRef?.get(RevogarAcessosDoMoradorService, { strict: false }) ?? null;
+    } catch {
+      revogador = null;
+    }
+    for (const v of vinculadosFantasma) {
+      await revogador?.revogarUnidadesPerdidas(v.id_user, Number(idCondominio), [Number(v.id_apto)], 'unidade fantasma expurgada');
+    }
 
     await this.auditoria.registrar({
       id_condominio: Number(idCondominio),
