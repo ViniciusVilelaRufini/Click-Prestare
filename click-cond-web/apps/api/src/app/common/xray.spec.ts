@@ -71,7 +71,8 @@ describe('instalarXRay', () => {
 
     instalarXRay({ use } as unknown as INestApplication);
 
-    expect(use).toHaveBeenCalledTimes(1);
+    // openSegment + a máscara do token na URL do segmento (segurança 11/12).
+    expect(use).toHaveBeenCalledTimes(2);
   });
 
   it('em produção, sem daemon, a requisição responde 200', async () => {

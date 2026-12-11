@@ -1,6 +1,7 @@
 import { INestApplication, Logger } from '@nestjs/common';
 import type * as XRayCore from 'aws-xray-sdk-core';
 import type * as XRayExpress from 'aws-xray-sdk-express';
+import { mascararTokenNoCaminho } from './token-agente.decorator';
 
 /**
  * Rastreamento distribuído com AWS X-Ray (só quando `xrayAtivo()`).
@@ -81,6 +82,9 @@ export function instalarXRay(app: INestApplication): void {
     // O segmento fecha sozinho no 'finish' da resposta; o closeSegment do
     // Express não é usado porque os erros são tratados pelos filtros do Nest.
     app.use(express.openSegment(NOME_SEGMENTO));
+    // Segurança 11/12 (A2): o trace guardava `http.request.url` com o token do agente/leitor/convite
+    // no caminho. Mascara antes de o segmento ser enviado.
+    app.use(mascararUrlDoSegmento);
     logger.log(`X-Ray ativo (segmento ${NOME_SEGMENTO})`);
   } catch (err) {
     logger.warn(`X-Ray não iniciado: ${(err as Error)?.message ?? err}`);
@@ -101,4 +105,15 @@ export function rastrearClienteAws<T>(cliente: T): T {
     logger.warn(`X-Ray: cliente AWS sem rastreamento: ${(err as Error)?.message ?? err}`);
     return cliente;
   }
+}
+
+/** Middleware: troca o token do caminho por `***` na URL gravada no segmento do X-Ray. */
+export function mascararUrlDoSegmento(req: any, _res: unknown, next: () => void): void {
+  try {
+    const pedido = req?.segment?.http?.request;
+    if (pedido && typeof pedido.url === 'string') pedido.url = mascararTokenNoCaminho(pedido.url);
+  } catch {
+    // nunca derruba a requisição por causa do trace
+  }
+  next();
 }

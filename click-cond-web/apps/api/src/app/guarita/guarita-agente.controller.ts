@@ -3,6 +3,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { GuaritaAgenteService } from './guarita-agente.service';
+import { TokenAgente } from '../common/token-agente.decorator';
 
 /**
  * Rotas do Agente Local para o Módulo Guarita (contrato fixo com o driver
@@ -28,7 +29,7 @@ export class GuaritaAgenteController {
 
   @Public()
   @Get('operacoes')
-  async operacoes(@Param('token') token: string, @Param('deviceId') deviceId: string) {
+  async operacoes(@TokenAgente() token: string, @Param('deviceId') deviceId: string) {
     const device = await this.service.resolverGuarita(token, deviceId);
     return this.service.buscarOperacoes(device);
   }
@@ -37,7 +38,7 @@ export class GuaritaAgenteController {
   @SkipAudit()
   @Post('operacoes/:idOperacao/resultado')
   async resultado(
-    @Param('token') token: string,
+    @TokenAgente() token: string,
     @Param('deviceId') deviceId: string,
     @Param('idOperacao') idOperacao: string,
     @Body() body: unknown,
@@ -49,7 +50,7 @@ export class GuaritaAgenteController {
   @Public()
   @SkipAudit()
   @Post('eventos')
-  async eventos(@Param('token') token: string, @Param('deviceId') deviceId: string, @Body() body: unknown) {
+  async eventos(@TokenAgente() token: string, @Param('deviceId') deviceId: string, @Body() body: unknown) {
     const device = await this.service.resolverGuarita(token, deviceId);
     return this.service.registrarEventos(device, body);
   }
@@ -57,7 +58,7 @@ export class GuaritaAgenteController {
   @Public()
   @SkipAudit()
   @Post('nao-cadastrado')
-  async naoCadastrado(@Param('token') token: string, @Param('deviceId') deviceId: string, @Body() body: unknown) {
+  async naoCadastrado(@TokenAgente() token: string, @Param('deviceId') deviceId: string, @Body() body: unknown) {
     const device = await this.service.resolverGuarita(token, deviceId);
     return this.service.registrarNaoCadastrado(device, body);
   }
@@ -65,7 +66,7 @@ export class GuaritaAgenteController {
   @Public()
   @SkipAudit()
   @Post('estado')
-  async estado(@Param('token') token: string, @Param('deviceId') deviceId: string, @Body() body: unknown) {
+  async estado(@TokenAgente() token: string, @Param('deviceId') deviceId: string, @Body() body: unknown) {
     const device = await this.service.resolverGuarita(token, deviceId);
     return this.service.registrarEstado(device, body);
   }
