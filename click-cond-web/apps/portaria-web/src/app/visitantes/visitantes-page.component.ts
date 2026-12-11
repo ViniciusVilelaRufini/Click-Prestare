@@ -1869,7 +1869,13 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
   static readonly PERMANENCIA_LONGA_MS = 12 * 3600_000;
 
   /** Selo do PIN no detalhe: "ativo" ou "expirado" (término vencido). Regra em core/status-visitante.util. */
-  seloPin(v: { temPinAtivo?: boolean | null; codigo_acesso?: string | null; data_hora_termino?: string | null }) {
+  seloPin(v: {
+    temPinAtivo?: boolean | null;
+    codigo_acesso?: string | null;
+    data_hora_termino?: string | null;
+    data_entrada?: string | null;
+    data_saida?: string | null;
+  }) {
     return seloPinUtil(v, this.agoraMs());
   }
 

@@ -1,4 +1,4 @@
-import { seloPin, TOLERANCIA_JANELA_MS } from './status-visitante.util';
+import { janelaEncerrada, seloPin, statusVisitante, TOLERANCIA_JANELA_MS } from './status-visitante.util';
 
 describe('seloPin', () => {
   const agora = new Date('2026-11-30T15:00:00Z').getTime();
@@ -12,8 +12,14 @@ describe('seloPin', () => {
     expect(seloPin({ temPinAtivo: true, data_hora_termino: iso(agora + 3600_000) }, agora)).toBe('ativo');
   });
 
-  it('sem término (acesso contínuo): ativo', () => {
-    expect(seloPin({ codigo_acesso: '123456', data_hora_termino: null }, agora)).toBe('ativo');
+  // Regressões 11/12 (ponto 13): a mesma regra do portão — sem término é vencido (o PIN não abre);
+  // só quem está dentro continua com o PIN valendo para sair.
+  it('sem término: expirado (o portão nega)', () => {
+    expect(seloPin({ codigo_acesso: '123456', data_hora_termino: null }, agora)).toBe('expirado');
+  });
+
+  it('sem término mas dentro: ativo (o PIN vale para sair)', () => {
+    expect(seloPin({ codigo_acesso: '123456', data_hora_termino: null, data_entrada: iso(agora - 3600_000), data_saida: null }, agora)).toBe('ativo');
   });
 
   it('término vencido: "expirado" (não "Ativo (Protegido)" ao lado de "Janela expirada")', () => {
@@ -22,5 +28,34 @@ describe('seloPin', () => {
 
   it('dentro da tolerância do terminal ainda vale', () => {
     expect(seloPin({ temPinAtivo: true, data_hora_termino: iso(agora - TOLERANCIA_JANELA_MS + 60_000) }, agora)).toBe('ativo');
+  });
+});
+
+/** Regressões 11/12 (ponto 13): status da linha pela regra do portão. */
+describe('statusVisitante / janelaEncerrada — regra do portão', () => {
+  const agora = new Date('2026-12-11T15:00:00Z').getTime(); // 12:00 em Brasília
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const fimDeHoje = '2026-12-12T02:59:59.999Z'; // 23:59:59 de 11/12 em Brasília
+
+  it('liberado sem término: janela encerrada, não "Liberado"', () => {
+    const v = { liberado: 1, data_hora_inicio: iso(agora - 3600_000), data_hora_termino: null };
+    expect(janelaEncerrada(v, agora)).toBe(true);
+    expect(statusVisitante(v, agora)).toBe('saiu');
+  });
+
+  it('prestador de um dia que saiu: "Saiu" (perde a liberação na saída)', () => {
+    const v = { liberado: 1, is_prestador: 1, data_entrada: iso(agora - 7200_000), data_saida: iso(agora - 3600_000), data_hora_termino: fimDeHoje };
+    expect(statusVisitante(v, agora)).toBe('saiu');
+  });
+
+  it('prestador que vale além de hoje e saiu: segue liberado', () => {
+    const v = { liberado: 1, is_prestador: 1, data_entrada: iso(agora - 7200_000), data_saida: iso(agora - 3600_000), data_hora_termino: iso(agora + 30 * 86400_000) };
+    expect(statusVisitante(v, agora)).toBe('liberado');
+  });
+
+  it('recorrente no último dia que saiu: "Saiu"; com vaga: segue liberado', () => {
+    const v = { liberado: 1, dias_semana: 'seg,ter,qua,qui,sex', data_entrada: iso(agora - 7200_000), data_saida: iso(agora - 3600_000), data_hora_termino: fimDeHoje };
+    expect(statusVisitante(v, agora)).toBe('saiu');
+    expect(statusVisitante({ ...v, temVaga: true }, agora)).toBe('liberado');
   });
 });

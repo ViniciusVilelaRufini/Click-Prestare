@@ -16,7 +16,7 @@ describe('VisitantesPageComponent.categoriaKpi', () => {
   });
 
   it('liberado e ainda não entrou é "liberados"', () => {
-    expect(tela.categoriaKpi({ noLocal: false, liberado: 1, data_entrada: null, data_saida: null } as any)).toBe('liberados');
+    expect(tela.categoriaKpi({ noLocal: false, liberado: 1, data_entrada: null, data_saida: null, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() } as any)).toBe('liberados');
   });
 
   it('já saiu da visita atual não é "liberados", mesmo com liberado=1', () => {
