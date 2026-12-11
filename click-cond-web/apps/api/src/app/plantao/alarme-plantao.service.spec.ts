@@ -131,6 +131,19 @@ describe('AlarmePlantaoService.acionar', () => {
     expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'PLANTAO_ALARME_CIENTE' }));
   });
 
+  it('emergência já no "todos": responsável atende a chamada → ciente automático no próximo tick', async () => {
+    const { svc, tabelas, linha } = montar({ extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia' }] } });
+    await svc.acionar({ ...panico, motivo: 'emergencia', chave: 'emergencia:chamada:900', origem: { tipo: 'chamada', id: 900 } }, em(0));
+    expect(linha().passo).toBe(PASSO_TODOS);
+    // Um estranho atendendo não conta.
+    Object.assign(tabelas['interfone_Chamadas'][0], { atendida_por_tipo: 'morador', atendida_por_id: 60, atendida_por_nome: 'X' });
+    await svc.rodada(em(30));
+    expect(linha().ciente_em).toBeNull();
+    Object.assign(tabelas['interfone_Chamadas'][0], { atendida_por_id: 52, atendida_por_nome: 'Caio' });
+    await svc.rodada(em(60));
+    expect(linha()).toMatchObject({ ciente_origem: 'chamada', ciente_nome: 'Caio' });
+  });
+
   it('erro do banco → erro (o avisar cai no legado), nunca lança', async () => {
     const { svc, prisma } = montar();
     prisma.plantao_Alarmes.findFirst.mockRejectedValue(new Error('banco fora'));

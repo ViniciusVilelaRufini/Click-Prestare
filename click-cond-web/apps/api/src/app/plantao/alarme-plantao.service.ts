@@ -334,12 +334,16 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
     const ini = new Date(a.passo_iniciado_em).getTime();
     const t = agora.getTime();
 
-    if (a.passo === PASSO_ESPERA) {
+    // Emergência: um responsável atendeu a chamada (na espera ou já no "todos") → ciente automático.
+    if (a.motivo === 'emergencia' && a.origem_tipo === 'chamada') {
       const quem = await this.atendeuEmergencia(a, fila);
       if (quem) {
         await this.registrarCiente(a, quem.id, quem.nome, 'chamada', agora);
         return;
       }
+    }
+
+    if (a.passo === PASSO_ESPERA) {
       const espera = await this.esperaDoCondominio(a.id_condominio);
       if (t >= ini + espera) {
         await this.mudarPasso(a, PASSO_TODOS, agora);

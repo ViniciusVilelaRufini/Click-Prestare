@@ -5,6 +5,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MailService } from '../common/mail/mail.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
+import { AlarmePlantaoService } from '../plantao/alarme-plantao.service';
 import { unidadeDaChamada } from './interfone.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela } from './estado-interfone';
@@ -163,6 +164,11 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     @Optional() private readonly realtime?: RealtimeGateway,
     /** Emergência também toca os responsáveis de plantão (não só os síndicos). */
     @Optional() private readonly responsaveis?: ResponsaveisService,
+    /**
+     * Emergência: quem tem o app com o alarme toca pela cascata (com "Ciente"); se a chamada do
+     * responsável já está tocando, o alarme espera por ela. Os demais seguem com push + e-mail.
+     */
+    @Optional() private readonly alarmes?: AlarmePlantaoService,
   ) {
     this.estado = new EstadoCompartilhado(prisma as any);
   }
@@ -423,6 +429,26 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     }
   }
 
+  /**
+   * Aciona o alarme da emergência (motivo `emergencia`, origem = a chamada). Devolve quem está na fila
+   * do alarme (tocando ou esperando a chamada). Falha → vazio: todos seguem com o aviso de hoje.
+   */
+  private async alarmeDaEmergencia(c: ChamadaDoAlerta, descricao: string, quando: Date): Promise<Set<number>> {
+    if (!this.alarmes) return new Set();
+    try {
+      const chave = `emergencia:chamada:${c.id}`;
+      const r = await this.alarmes.acionar(
+        { idCondominio: c.id_condominio, motivo: 'emergencia', chave, titulo: TITULO_PUSH.ia_urgente, corpo: descricao, origem: { tipo: 'chamada', id: c.id }, quando },
+        quando,
+      );
+      if (r !== 'tocando' && r !== 'absorvido') return new Set();
+      return new Set(await this.alarmes.filaAberta(c.id_condominio, chave));
+    } catch (e) {
+      this.logger.warn(`portaria virtual: alarme da emergência da chamada ${c.id} falhou: ${(e as Error)?.message ?? e}`);
+      return new Set();
+    }
+  }
+
   private async enviarAosSindicos(
     c: ChamadaDoAlerta,
     tipo: TipoAlertaIa,
@@ -432,11 +458,20 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
   ): Promise<void> {
     const push = COM_PUSH.has(tipo);
     const email = COM_EMAIL.has(tipo);
-    const sindicos = await this.prisma.users.findMany({
+    let sindicos = await this.prisma.users.findMany({
       where: { is_sindico: 1, sindicosCondominios: { some: { id_condominio: c.id_condominio } } },
       select: { id: true, name: true, email: true, fcm_token: true },
     });
     if (tipo === 'ia_urgente') sindicos.push(...(await this.responsaveisDeEmergencia(c.id_condominio, quando, sindicos.map((s) => s.id))));
+    if (tipo === 'ia_urgente') {
+      const noAlarme = await this.alarmeDaEmergencia(c, descricao, quando);
+      if (noAlarme.size) {
+        // Quem está na cascata do alarme não recebe também o push/e-mail comum (o e-mail sai no "todos").
+        confirmou();
+        sindicos = sindicos.filter((s) => !noAlarme.has(s.id));
+        if (!sindicos.length) return;
+      }
+    }
     const condominio = umaLinha(c.condominio?.nome);
     const envios: Promise<unknown>[] = [];
 
