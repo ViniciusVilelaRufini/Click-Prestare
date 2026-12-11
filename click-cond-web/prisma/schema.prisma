@@ -173,6 +173,14 @@ model Users_Devices {
   /// Versão do interfone que o app sabe atender: 0 = app sem interfone (recebe
   /// o push comum "atualize o app"); 1 = atende pelo celular.
   interfone_versao  Int      @default(0)
+  /// Alarme de plantão que acorda (com "Ciente"): 0 = app sem o alarme (recebe
+  /// o push comum + e-mail de hoje); 1 = toca como alarme até alguém confirmar.
+  alarme_versao     Int      @default(0)
+  /// O app informa se notificações, canal de alarme e (Android 14+) tela cheia
+  /// estão liberados. 0 = falta alguma permissão (o console avisa o síndico).
+  alarme_pronto     Int      @default(0) @db.TinyInt
+  /// iPhone que autorizou Critical Alerts (só vale depois do aval da Apple).
+  alarme_critico    Int      @default(0) @db.TinyInt
   created_at DateTime @default(now()) @db.DateTime(0)
   updated_at DateTime @default(now()) @updatedAt @db.DateTime(0)
   user       Users    @relation(fields: [id_user], references: [id], onDelete: Cascade, map: "fk_users_devices_user")
@@ -352,6 +360,7 @@ model Condominios {
   /// Portaria autônoma: janelas local/central e pedidos de autorização.
   portariaAgenda             Portaria_Agenda[]
   portariaResponsaveis       Portaria_Responsaveis[]
+  plantaoAlarmes             Plantao_Alarmes[]
   interfonePedidos           Interfone_Pedidos[]
 
   @@index([endereco], map: "fk_cond_endereco")
@@ -2543,6 +2552,65 @@ model Portaria_Responsaveis {
   user          Users       @relation(fields: [id_user], references: [id], onDelete: Cascade, map: "fk_presp_user")
 
   @@index([id_condominio, ordem], map: "idx_presp_cond")
+}
+
+/// Alarme de plantão que acorda: um alarme (pânico, porta violada, voz fora,
+/// emergência) e a sua cascata de toques até alguém dar "Ciente".
+/// Desenho: docs/superpowers/specs/2026-12-11-alarme-plantao-ciente-design.md.
+model Plantao_Alarmes {
+  id                Int       @id @default(autoincrement())
+  id_condominio     Int
+  /// 'alarme' (Guarita) | 'voz_fora' | 'emergencia' | 'teste'
+  motivo            String    @db.VarChar(20)
+  /// A mesma chave do AlertaDePlantao (ex.: alarme:panico:device:10).
+  chave             String    @db.VarChar(120)
+  titulo            String    @db.VarChar(120)
+  corpo             String    @db.VarChar(255)
+  /// 'guarita_alerta' | 'chamada'
+  origem_tipo       String?   @db.VarChar(20)
+  origem_id         Int?
+  /// JSON [idUser, ...]: a fila do plantão no nascimento (não muda no meio).
+  fila              String    @db.Text
+  /// 0..k = individual; 100 = todos; -1 = emergência esperando a chamada.
+  passo             Int       @default(0)
+  proximo_em        DateTime  @db.DateTime(3)
+  passo_iniciado_em DateTime  @db.DateTime(3)
+  repeticoes        Int       @default(0)
+  ultimo_evento_em  DateTime? @db.DateTime(0)
+  ciente_em         DateTime? @db.DateTime(0)
+  ciente_por        Int?
+  ciente_nome       String?   @db.VarChar(120)
+  /// 'app' | 'console' | 'chamada'
+  ciente_origem     String?   @db.VarChar(10)
+  encerrado_em      DateTime? @db.DateTime(0)
+  /// 'ciente' | 'esgotado' | 'resolvido' | 'cancelado'
+  encerrado_motivo  String?   @db.VarChar(12)
+  created_at        DateTime  @default(now()) @db.DateTime(0)
+  updated_at        DateTime  @default(now()) @updatedAt @db.DateTime(0)
+  condominioRef     Condominios               @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_palarme_cond")
+  toques            Plantao_Alarmes_Toques[]
+
+  @@index([encerrado_em, proximo_em], map: "idx_palarme_laco")
+  @@index([id_condominio, chave, encerrado_em], map: "idx_palarme_chave")
+  @@index([origem_tipo, origem_id], map: "idx_palarme_origem")
+}
+
+/// Quem o alarme alcançou e por qual canal (auditoria, permissão do Ciente,
+/// "Fulano está cuidando" e teto de toques por pessoa).
+model Plantao_Alarmes_Toques {
+  id        Int             @id @default(autoincrement())
+  id_alarme Int
+  id_user   Int
+  passo     Int
+  /// 'alarme' (push de alarme) | 'push' (comum/legado) | 'email' | 'fim'
+  canal     String          @db.VarChar(12)
+  /// 'ok' | 'falha' | 'sem_app' | 'teto'
+  resultado String          @db.VarChar(10)
+  criado_em DateTime        @default(now()) @db.DateTime(3)
+  alarme    Plantao_Alarmes @relation(fields: [id_alarme], references: [id], onDelete: Cascade, map: "fk_ptoque_alarme")
+
+  @@index([id_alarme, id_user], map: "idx_ptoque_alarme_user")
+  @@index([id_user, criado_em], map: "idx_ptoque_user_quando")
 }
 
 /// Portaria autônoma: operadores da central humana (login próprio).
