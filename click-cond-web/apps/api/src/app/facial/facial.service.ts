@@ -23,6 +23,7 @@ import {
 import { CardAoVivoService } from '../card-ao-vivo/card-ao-vivo.service';
 import * as crypto from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
+import type { Prisma } from '../prisma/generated';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   FacialDeviceClientService,
@@ -139,6 +140,30 @@ const BULK_SYNC_HEARTBEAT_MS = 2 * 60 * 1000;
  * face_id voltaria a receber remoção em todo aparelho a cada tick.
  */
 const JANELA_EXPIRACAO_MS = 2 * 60 * 60 * 1000;
+/**
+ * N1 (11/12): Pessoa com rosto no aparelho (face_id, status diferente de 'revoked') que não pode mais
+ * entrar — bloqueada, ou sem nenhuma visita liberada, desbloqueada e com término futuro, e ninguém
+ * dentro. Entra no retry de pendentes (onlyPending): a revogação "dispara e esquece" não tinha marca
+ * prévia, e uma queda entre o commit e o sync deixava o rosto valendo. Removida, vira 'revoked' e sai.
+ */
+export function pessoaRevogadaComRosto(agora: Date): Prisma.PessoasWhereInput[] {
+  const comRosto: Prisma.PessoasWhereInput = {
+    face_id: { not: null },
+    OR: [{ face_sync_status: null }, { face_sync_status: { not: 'revoked' } }],
+  };
+  return [
+    { AND: [comRosto, { bloqueado: 1 }] },
+    {
+      AND: [
+        comRosto,
+        { visitas: { none: { liberado: 1, bloqueado: 0, data_hora_termino: { gt: agora } } } },
+        { visitas: { none: { data_entrada: { not: null }, data_saida: null } } },
+      ],
+    },
+  ];
+}
+/** E6: o terminal ainda aceita o PIN até 15 min depois do término; o tick só zera depois disso. */
+const TOLERANCIA_PIN_VENCIDO_MS = 15 * 60 * 1000;
 /** Resultado da varredura de fantasmas (roda de hora em hora) vale até a próxima, com folga. */
 const FANTASMAS_TTL_MS = 3 * 60 * 60 * 1000;
 /**
@@ -4186,7 +4211,10 @@ export class FacialService {
     idCondominio: number | null,
     opts: { deviceIds?: number[]; aposExclusao?: boolean } = {},
   ): Promise<boolean> {
-    if (FACIAL_DISABLED || !faceId || !idCondominio) return true;
+    // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
+    // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
+    const alvo = faceId || (idMorador > 0 ? `morador_${idMorador}` : null);
+    if (FACIAL_DISABLED || !alvo || !idCondominio) return true;
     return this.removerComLockDaPessoa('morador', idMorador, async () => {
       // Mesmo critério do sync: só terminais faciais têm /persons.
       const devices = await this.prisma.facial_Devices.findMany({
@@ -4200,7 +4228,7 @@ export class FacialService {
       let allOk = true;
       for (const device of devices) {
         try {
-          await this.client.removePerson(this.toConfig(device), faceId, `morador_${idMorador}`);
+          await this.client.removePerson(this.toConfig(device), alvo, `morador_${idMorador}`);
         } catch (err: any) {
           allOk = false;
           this.logger.warn(
@@ -4257,7 +4285,10 @@ export class FacialService {
     idCondominio: number,
     opts: { deviceIds?: number[]; aposExclusao?: boolean } = {},
   ): Promise<boolean> {
-    if (FACIAL_DISABLED || !faceId) return true;
+    // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
+    // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
+    const alvo = faceId || (idVisitante > 0 ? `visitante_${idVisitante}` : null);
+    if (FACIAL_DISABLED || !alvo) return true;
     return this.removerComLockDaPessoa('visitante', idVisitante, async () => {
       // Mesmo critério do sync: só terminais faciais têm /persons.
       const devices = await this.prisma.facial_Devices.findMany({
@@ -4271,7 +4302,7 @@ export class FacialService {
       let allOk = true;
       for (const device of devices) {
         try {
-          await this.client.removePerson(this.toConfig(device), faceId, `visitante_${idVisitante}`);
+          await this.client.removePerson(this.toConfig(device), alvo, `visitante_${idVisitante}`);
         } catch (err: any) {
           allOk = false;
           this.logger.warn(
@@ -4292,7 +4323,10 @@ export class FacialService {
     idCondominio: number,
     opts: { deviceIds?: number[]; aposExclusao?: boolean } = {},
   ): Promise<boolean> {
-    if (FACIAL_DISABLED || !faceId) return true;
+    // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
+    // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
+    const alvo = faceId || (idPessoa > 0 ? `pessoa_${idPessoa}` : null);
+    if (FACIAL_DISABLED || !alvo) return true;
     return this.removerComLockDaPessoa('pessoa', idPessoa, async () => {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {
@@ -4305,7 +4339,7 @@ export class FacialService {
       let allOk = true;
       for (const device of devices) {
         try {
-          await this.client.removePerson(this.toConfig(device), faceId, `pessoa_${idPessoa}`);
+          await this.client.removePerson(this.toConfig(device), alvo, `pessoa_${idPessoa}`);
         } catch (err: any) {
           allOk = false;
           this.logger.warn(
@@ -4755,7 +4789,14 @@ export class FacialService {
    * Restrição de dia da semana do prestador de serviço (horário de Brasília p/ bater com o
    * aparelho). Vazio = NENHUM dia permitido (semântica da tela de cadastro).
    */
-  private prestadorNoDiaAutorizado(prest: { dias_semana: string | null }): boolean {
+  private prestadorNoDiaAutorizado(prest: {
+    dias_semana: string | null;
+    bloqueado?: number | null;
+    data_hora_termino?: Date | string | null;
+  }): boolean {
+    // Segurança 11/12 (E3): bloqueado ou com término vencido nunca vai ao facial (e sai se estiver).
+    if (Number(prest.bloqueado ?? 0) === 1) return false;
+    if (prest.data_hora_termino && new Date(prest.data_hora_termino).getTime() <= Date.now()) return false;
     const mapDiasSemana = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sab'];
     const agoraBRT = new Date(
       new Date().toLocaleString('en-US', { timeZone: 'America/Sao_Paulo' }),
@@ -4900,7 +4941,10 @@ export class FacialService {
         // de validade no fim do dia faz o aparelho negar sozinho após a
         // meia-noite, mesmo offline; o tick da virada re-estende nos dias
         // autorizados.
-        const validTo = this.fimDoDiaBRT();
+        // E3: término no meio do dia corta a validade no aparelho (nega sozinho, mesmo offline).
+        const fimDoDia = this.fimDoDiaBRT();
+        const fimDoPrazo = prest.data_hora_termino ? this.formatDahuaTime(new Date(prest.data_hora_termino)) : null;
+        const validTo = fimDoPrazo && fimDoPrazo < fimDoDia ? fimDoPrazo : fimDoDia;
         if (!(await this.prestadorAindaPodeTerRosto(idPrestador))) {
           revogadoNoMeio = true;
           break;
@@ -4984,7 +5028,10 @@ export class FacialService {
     idCondominio: number | null,
     opts: { deviceIds?: number[]; aposExclusao?: boolean } = {},
   ): Promise<boolean> {
-    if (FACIAL_DISABLED || !faceId || !idCondominio) return true;
+    // N4 (11/12): sem face_id (o cadastro estourou o prazo da nuvem e terminou no agente depois), remove
+    // pela matrícula em vez de devolver sucesso sem tocar o aparelho.
+    const alvo = faceId || (idPrestador > 0 ? `prestador_servico_${idPrestador}` : null);
+    if (FACIAL_DISABLED || !alvo || !idCondominio) return true;
     return this.removerComLockDaPessoa('prestador_servico', idPrestador, async () => {
       const devices = await this.prisma.facial_Devices.findMany({
         where: {
@@ -4997,7 +5044,7 @@ export class FacialService {
       let allOk = true;
       for (const device of devices) {
         try {
-          await this.client.removePerson(this.toConfig(device), faceId, `prestador_servico_${idPrestador}`);
+          await this.client.removePerson(this.toConfig(device), alvo, `prestador_servico_${idPrestador}`);
         } catch (err: any) {
           allOk = false;
           this.logger.warn(
@@ -5161,6 +5208,9 @@ export class FacialService {
             { face_sync_status: null },
             { face_id: null },
             { visitas: { some: { dias_semana: { not: null } } } },
+            // N1 (11/12): quem ficou `synced` com rosto mas já não pode entrar (bloqueado ou sem visita
+            // ativa) — o processo caiu entre a revogação e o sync. O retry refaz a remoção.
+            ...pessoaRevogadaComRosto(new Date()),
           ],
         }
       : {};
@@ -5716,6 +5766,31 @@ export class FacialService {
   }
 
   /**
+   * Segurança 11/12 (E6): visita (tabela nova) vencida e NÃO usada (sem entrada nem saída) perde
+   * `liberado` e o PIN no tick — antes só o legado era zerado, e estender o término (edição ou vaga)
+   * ressuscitava o PIN antigo que podia ter circulado. Passada a tolerância do terminal (15 min).
+   * Quem está dentro não é tocado (sai pelo leitor). Devolve quantas zerou; nunca lança.
+   */
+  async zerarVisitasVencidasNaoUsadas(agora = new Date()): Promise<number> {
+    try {
+      const r = await this.prisma.visitas.updateMany({
+        where: {
+          data_hora_termino: { lt: new Date(agora.getTime() - TOLERANCIA_PIN_VENCIDO_MS) },
+          data_entrada: null,
+          data_saida: null,
+          OR: [{ liberado: 1 }, { codigo_acesso: { not: null } }],
+        },
+        data: { liberado: 0, codigo_acesso: null },
+      });
+      if (r?.count) this.logger.log(`tickExpiracaoAutomatica: ${r.count} visita(s) vencida(s) não usada(s) sem liberação/PIN`);
+      return r?.count ?? 0;
+    } catch (e: any) {
+      this.logger.warn(`tickExpiracaoAutomatica: zerar visitas vencidas: ${e?.message ?? e}`);
+      return 0;
+    }
+  }
+
+  /**
    * Cron de expiração automática: busca visitantes e prestadores cuja validade
    * expirou e que possuem face_id no banco ou estão liberados. Define liberado=0
    * e executa syncVisitante para removê-los fisicamente dos terminais faciais.
@@ -5786,6 +5861,7 @@ export class FacialService {
       // e sem limitar a visitas que venceram há pouco, todo visitante antigo
       // receberia remoção (ou re-push) em todo aparelho a cada tick.
       if (pessoasMigrationEnabled(this.prisma)) {
+        await this.zerarVisitasVencidasNaoUsadas(agora);
         // Tick roda a cada 15 min; 2h tolera reinícios. Sobras mais antigas
         // ficam com o validTo do aparelho e o retry de pendentes do tickSyncRetry.
         const JANELA_EXPIRACAO_PESSOAS_MS = JANELA_EXPIRACAO_MS;
@@ -5802,6 +5878,20 @@ export class FacialService {
                         data_hora_termino: {
                           gte: new Date(agora.getTime() - JANELA_EXPIRACAO_PESSOAS_MS),
                           lt: agora,
+                        },
+                      },
+                    },
+                  },
+                  // N7 (11/12): vaga de visitante que venceu nesta janela — o aparelho tinha usos
+                  // ilimitados (UseTime -1) e a visita ainda vale; o re-sync regrava o UseTime.
+                  {
+                    visitas: {
+                      some: {
+                        vagas: {
+                          some: {
+                            tipo_ocupacao: 'visitante',
+                            fim: { gte: new Date(agora.getTime() - JANELA_EXPIRACAO_PESSOAS_MS), lt: agora },
+                          },
                         },
                       },
                     },

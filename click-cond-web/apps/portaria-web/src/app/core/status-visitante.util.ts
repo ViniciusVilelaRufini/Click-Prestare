@@ -32,6 +32,11 @@ export interface VisitaParaStatus {
   auth_respondido_em?: string | null;
   /** Visitante com vaga vigente no apartamento (a saída mantém a liberação). */
   temVaga?: boolean;
+  /**
+   * Bloqueado (na visita ou na pessoa). Segurança 11/12 (E4): o bloqueio não zera mais `liberado`, então a
+   * tela trata bloqueado como não liberado (o portão barra) — o mesmo status de antes.
+   */
+  bloqueado?: number | null;
 }
 
 export type StatusVisitante = 'presente' | 'liberado' | 'autorizado' | 'agendado' | 'expirado' | 'saiu';
@@ -86,7 +91,7 @@ function mantemNaSaida(v: VisitaParaStatus, agoraMs: number): boolean {
 }
 
 export function statusVisitante(v: VisitaParaStatus, agoraMs: number): StatusVisitante {
-  const liberado = v.liberado === 1;
+  const liberado = v.liberado === 1 && Number(v.bloqueado ?? 0) !== 1;
   if (v.data_entrada && !v.data_saida) return 'presente';
   // Saída registrada NA VISITA ATUAL. Prestador, visitante recorrente (dias da
   // semana) e visitante com vaga vigente mantêm a liberação depois da saída.

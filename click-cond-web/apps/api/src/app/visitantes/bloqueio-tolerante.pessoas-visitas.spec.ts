@@ -85,7 +85,7 @@ describe('VisitantesService.create — bloqueio tolerante (Pessoas/Visitas)', ()
 
   it('operador: nome parecido passa com aviso', async () => {
     const { svc } = build();
-    const r: any = await svc.create({ nome: 'José Silva', id_apartamento: 101, id_condominio: 1, data_hora_termino: '2099-01-01T10:00' } as any, operador);
+    const r: any = await svc.create({ nome: 'José Silva', id_apartamento: 101, id_condominio: 1, data_hora_termino: new Date(Date.now() + 30 * 86400000).toISOString().slice(0, 16) } as any, operador);
     expect(r.aviso_bloqueio).toBe(AVISO_BLOQUEIO_PARECIDO);
   });
 

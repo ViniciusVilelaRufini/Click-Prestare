@@ -25,6 +25,26 @@ const HORA_CORTE_FIM_DO_DIA = 22;
 /** Validade padrão do prestador sem término (a mesma "sempre" = 1 ano do interfone: `janelaDaValidade`). */
 export const DIAS_PADRAO_PRESTADOR = 365;
 
+/** Teto do término de qualquer acesso de visitante/prestador (segurança 11/12, E2). */
+export const TETO_TERMINO_DIAS = 365;
+export const MSG_TETO_TERMINO = `O término não pode passar de ${TETO_TERMINO_DIAS} dias a partir de hoje. Escolha uma data mais próxima.`;
+
+/** Último instante aceito como término: fim do dia (Brasília) daqui a 365 dias. */
+export function tetoTermino(agora = Date.now()): Date {
+  return intervaloHojeBrasilia(new Date(agora + TETO_TERMINO_DIAS * DIA_MS)).fim;
+}
+
+/**
+ * Recusa (400) término acima do teto — criar E editar visita/prestador/vaga/convite. Nulo passa
+ * (quem chama decide o padrão). Data inválida também é recusada: nunca pula a conferência.
+ */
+export function assertTerminoNoTeto(termino: Date | string | null | undefined, agora = Date.now()): void {
+  if (termino == null || termino === '') return;
+  const t = termino instanceof Date ? termino.getTime() : new Date(termino).getTime();
+  if (Number.isNaN(t)) throw new BadRequestException('Data de término inválida.');
+  if (t > tetoTermino(agora).getTime()) throw new BadRequestException(MSG_TETO_TERMINO);
+}
+
 /**
  * Término a gravar numa visita (Visitas ou a legada Visitantes). Segurança 11/12 (A1): término nulo
  * deixava PIN, rosto e `liberado=1` valendo para sempre. Sem término informado: visitante → fim de
@@ -37,10 +57,20 @@ export function terminoPadraoVisita(
   agora = Date.now(),
   inicio?: Date | string | null,
 ): Date {
-  if (termino) return new Date(termino);
+  if (termino) {
+    const t = new Date(termino);
+    // Segurança 11/12 (E2): término informado tem teto (365 dias a partir de agora). Acima → 400.
+    assertTerminoNoTeto(t, agora);
+    return t;
+  }
   const prestador = isPrestador === 1 || isPrestador === true;
   const base = Math.max(agora, inicio ? new Date(inicio).getTime() || 0 : 0);
-  if (prestador) return intervaloHojeBrasilia(new Date(base + DIAS_PADRAO_PRESTADOR * DIA_MS)).fim;
+  if (prestador) {
+    // Agendado para o futuro: o padrão de 365 dias a partir do início nunca passa do teto.
+    const padrao = intervaloHojeBrasilia(new Date(base + DIAS_PADRAO_PRESTADOR * DIA_MS)).fim;
+    const teto = tetoTermino(agora);
+    return padrao.getTime() > teto.getTime() ? teto : padrao;
+  }
   // Regressões 11/12 (ponto 8): a partir das 22:00 (Brasília) o "fim de hoje" duraria minutos — o
   // convidado que chega depois da meia-noite seria negado. Vale até o fim do dia seguinte.
   const dias = horaBrasilia(new Date(base)) >= HORA_CORTE_FIM_DO_DIA ? 1 : 0;

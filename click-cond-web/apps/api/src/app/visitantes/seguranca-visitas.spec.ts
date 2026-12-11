@@ -75,7 +75,7 @@ describe('validar PIN — A1: visita sem término não vale', () => {
   });
 });
 
-describe('atualizarPessoa — A6: desbloquear só religa visitas vigentes', () => {
+describe('atualizarPessoa — E4: bloquear só marca, desbloquear não religa', () => {
   const original = process.env['PESSOAS_MIGRATION_ENABLED'];
   beforeEach(() => {
     process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
@@ -103,24 +103,32 @@ describe('atualizarPessoa — A6: desbloquear só religa visitas vigentes', () =
   const religadas = (prisma: any) =>
     prisma.visitas.updateMany.mock.calls.filter(([a]: any) => a.data.liberado === 1).map(([a]: any) => a.where);
 
-  it('desbloqueio por registro: religa só prestador com término futuro', async () => {
+  // Segurança 11/12 (E4): substitui o A6. Desbloquear só tira `bloqueado` — não religa nada (pedido
+  // negado, vaga revogada e código desativado continuam revogados). Bloquear só marca.
+  it('desbloquear não religa nenhuma visita: só bloqueado=0, sem tocar liberado nem PIN', async () => {
     const { svc, prisma } = montar();
-    const antes = Date.now();
     await svc.atualizarPessoa(1, 20, { bloqueado: 0 } as any);
-    const w = religadas(prisma);
-    expect(w).toHaveLength(1);
-    expect(w[0]).toMatchObject({ id_pessoa: 20, is_prestador: 1, data_hora_termino: { gt: expect.any(Date) } });
-    expect(w[0].data_hora_termino.gt.getTime()).toBeGreaterThanOrEqual(antes);
-    // Todas as outras perdem a liberação (nenhuma fica com liberado intocado): bloqueado=0 em todas.
-    const todas = prisma.visitas.updateMany.mock.calls.map(([a]: any) => a.data.bloqueado);
-    expect(todas.every((b: number) => b === 0)).toBe(true);
+    expect(religadas(prisma)).toHaveLength(0);
+    const datas = prisma.visitas.updateMany.mock.calls.map(([a]: any) => a.data);
+    expect(datas).toHaveLength(1);
+    expect(datas[0]).toEqual({ bloqueado: 0 });
+    expect(prisma.visitas.updateMany.mock.calls[0][0].where).toEqual({ id_pessoa: 20 });
+    // N1: rosto a reconciliar marcado na mesma escrita da Pessoa.
+    expect(prisma.pessoas.update.mock.calls[0][0].data).toMatchObject({ bloqueado: 0, face_sync_status: 'pending' });
   });
 
-  it('desbloqueio com is_prestador=1 junto: também só as vigentes', async () => {
+  it('desbloqueio com is_prestador=1 junto: também não religa', async () => {
     const { svc, prisma } = montar();
     await svc.atualizarPessoa(1, 20, { bloqueado: 0, is_prestador: 1 } as any);
-    const w = religadas(prisma);
-    expect(w).toHaveLength(1);
-    expect(w[0]).toMatchObject({ id_pessoa: 20, data_hora_termino: { gt: expect.any(Date) } });
+    expect(religadas(prisma)).toHaveLength(0);
+  });
+
+  it('bloquear só marca bloqueado (não zera liberado nem PIN) e grava pending', async () => {
+    const { svc, prisma } = montar();
+    prisma.pessoas.findUnique.mockResolvedValue({ id: 20, id_condominio: 1, nome: 'P', bloqueado: 0, tipo_pessoa: 'prestador' });
+    await svc.atualizarPessoa(1, 20, { bloqueado: 1 } as any);
+    const data = prisma.visitas.updateMany.mock.calls[0][0].data;
+    expect(data).toEqual({ bloqueado: 1 });
+    expect(prisma.pessoas.update.mock.calls[0][0].data).toMatchObject({ bloqueado: 1, face_sync_status: 'pending' });
   });
 });

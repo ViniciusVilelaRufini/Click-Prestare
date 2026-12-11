@@ -12,6 +12,9 @@ import { contaDoLoginNaEquipe, contaSoDestaEquipe, novaLapidePadrao, tirarContaD
 import { assertApartamentoGravavel } from '../common/apartamento-gravavel.util';
 import { ehLoginDoPrestador, nomeNormalizado } from './login-do-prestador.util';
 import { lerPermissoesSalvas, serializarPermissoesApp } from './permissoes-salvas.util';
+import { instanteDaVisita } from '../common/documento.util';
+import { assertTerminoNoTeto } from '../common/visita-passagem.util';
+import { intervaloHojeBrasilia } from '../common/hora-brasilia.util';
 
 export interface CreatePrestadorDto {
   nome: string;
@@ -25,6 +28,28 @@ export interface CreatePrestadorDto {
   foto_pessoa?: string | null;
   foto_documento?: string | null;
   dias_semana?: string;
+  /** Fim do acesso (E3). Morador no app: obrigatório (padrão fim de hoje), teto 365 dias. */
+  data_hora_termino?: string | Date | null;
+  /** 1 = não vai ao facial. Só operador/síndico. */
+  bloqueado?: number | boolean | null;
+}
+
+/**
+ * Segurança 11/12 (E3): término do prestador de serviço. Informado → tem de ser data legível, no futuro e
+ * no teto de 365 dias. Não informado (null/'') → morador: fim de hoje em Brasília (nunca "para sempre");
+ * operador: sem prazo (null), como sempre foi o cadastro da administração.
+ */
+export function terminoDoPrestador(
+  valor: string | Date | null | undefined,
+  morador: boolean,
+  agora = Date.now(),
+): Date | null {
+  if (valor == null || valor === '') return morador ? intervaloHojeBrasilia(new Date(agora)).fim : null;
+  const ms = instanteDaVisita(valor);
+  if (ms == null || Number.isNaN(ms)) throw new BadRequestException('Data de término inválida.');
+  if (ms <= agora) throw new BadRequestException('O término do prestador precisa ser no futuro.');
+  assertTerminoNoTeto(new Date(ms), agora);
+  return new Date(ms);
 }
 
 /**
@@ -57,6 +82,13 @@ export class PrestadoresService {
     private readonly facial: FacialService,
     private readonly tenant: TenantAccessService,
   ) {}
+
+  /** Bloquear/desbloquear o prestador (E3) é da administração; o morador não mexe. undefined = não mudou. */
+  private bloqueadoDoPedido(valor: number | boolean | null | undefined, user?: JwtPayload): 0 | 1 | undefined {
+    if (valor === undefined || valor === null) return undefined;
+    assertOperador(user, 'bloquear ou desbloquear um prestador');
+    return valor === true || Number(valor) === 1 ? 1 : 0;
+  }
 
   /** Empurra (ou remove) o rosto do prestador nos terminais faciais, sem bloquear a resposta. */
   private fireFacialSync(idPrestador: number) {
@@ -620,6 +652,20 @@ export class PrestadoresService {
       : (normalizarIdApartamento(dto.id_apartamento) ?? null);
     await assertApartamentoGravavel(this.prisma as any, idApartamento, Number(dto.id_condominio), user);
 
+    // Segurança 11/12 (E3): prestador do morador tem prazo; bloqueio é da administração.
+    const porMorador = !isOperador(user);
+    const bloqueadoPedido = this.bloqueadoDoPedido(dto.bloqueado, user);
+    const terminoInformado = dto.data_hora_termino != null && dto.data_hora_termino !== '';
+    const terminoNovo = terminoDoPrestador(dto.data_hora_termino, porMorador);
+    const terminoExistente = (existing as any)?.data_hora_termino ? new Date((existing as any).data_hora_termino) : null;
+    const terminoNoUpsert = terminoInformado
+      ? terminoNovo
+      : porMorador
+        ? terminoExistente && terminoExistente.getTime() > Date.now()
+          ? terminoExistente
+          : terminoNovo
+        : terminoExistente;
+
     // Mesmo nome = o mesmo cadastro: a foto dele pode voltar; outra URL do bucket, não.
     const fotosDoCadastro = existing ? [existing.foto_pessoa, existing.foto_documento] : [];
     const fotoPes = await this.resolveFoto(dto.foto_pessoa, fotosDoCadastro);
@@ -634,6 +680,9 @@ export class PrestadoresService {
           foto_pessoa: fotoPes ?? existing.foto_pessoa,
           foto_documento: fotoDoc ?? existing.foto_documento,
           dias_semana: dto.dias_semana !== undefined ? dto.dias_semana : existing.dias_semana,
+          // E3: o morador que recadastra pelo nome nunca deixa o prestador sem prazo.
+          data_hora_termino: terminoNoUpsert,
+          ...(bloqueadoPedido !== undefined && { bloqueado: bloqueadoPedido }),
         }
       : null;
 
@@ -683,6 +732,10 @@ export class PrestadoresService {
           foto_pessoa: fotoPes,
           foto_documento: fotoDoc,
           dias_semana: dto.dias_semana ?? null,
+          data_hora_termino: terminoNovo,
+          bloqueado: bloqueadoPedido ?? 0,
+          // Autor: revogado quando o morador sai da unidade (revogar-acessos-do-morador).
+          id_user: porMorador && user?.sub ? Number(user.sub) : null,
         },
       });
     }
@@ -786,6 +839,7 @@ export class PrestadoresService {
     }
 
     if (dto.hasPortariaAccess) assertOperador(user, 'conceder acesso à portaria a um prestador');
+    const bloqueadoNaEdicao = this.bloqueadoDoPedido(dto.bloqueado, user);
     await this.assertRenomearNaoTomaLogin(atual, dto, user);
     // Login de portaria que esta edição cria ou re-credencia, resolvido ANTES de gravar: criar um login
     // novo sem senha é recusado (antes virava '123456') sem deixar o cadastro meio salvo.
@@ -853,6 +907,11 @@ export class PrestadoresService {
       ...(fotoPes !== undefined && { foto_pessoa: fotoPes }),
       ...(fotoDoc !== undefined && { foto_documento: fotoDoc }),
       ...(dto.dias_semana !== undefined && { dias_semana: dto.dias_semana }),
+      // E3: término na edição (morador nunca apaga o prazo; apagar = fim de hoje) e bloqueio (só operador).
+      ...(dto.data_hora_termino !== undefined && {
+        data_hora_termino: terminoDoPrestador(dto.data_hora_termino, !isOperador(user)),
+      }),
+      ...(bloqueadoNaEdicao !== undefined && { bloqueado: bloqueadoNaEdicao }),
     };
     const hash = senhaInformada ? await bcrypt.hash(senhaInformada, 12) : undefined;
 

@@ -42,6 +42,8 @@ export class PrestadoresMobileController {
       foto_pessoa: data.foto_pessoa ?? data.photo,
       foto_documento: data.foto_documento,
       dias_semana: data.dias_semana,
+      // Segurança 11/12 (E3): o prestador do morador tem prazo (ausente = fim de hoje na criação).
+      data_hora_termino: data.data_hora_termino ?? data.termino,
     }, payload);
   }
 
@@ -58,6 +60,8 @@ export class PrestadoresMobileController {
       foto_pessoa: data.foto_pessoa ?? data.photo,
       foto_documento: data.foto_documento,
       dias_semana: data.dias_semana,
+      // Segurança 11/12 (E3): o prestador do morador tem prazo (ausente = fim de hoje na criação).
+      data_hora_termino: data.data_hora_termino ?? data.termino,
     }, undefined, payload);
   }
 

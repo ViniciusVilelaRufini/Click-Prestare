@@ -59,3 +59,13 @@ describe('statusVisitante / janelaEncerrada — regra do portão', () => {
     expect(statusVisitante({ ...v, temVaga: true }, agora)).toBe('liberado');
   });
 });
+
+describe('statusVisitante — bloqueado (segurança 11/12, E4)', () => {
+  // O bloqueio não zera mais `liberado` nem o PIN; a tela trata bloqueado como sem acesso.
+  it('liberado e bloqueado não aparece como liberado', () => {
+    const agora = Date.UTC(2026, 11, 11, 15);
+    const v = { liberado: 1, data_hora_inicio: new Date(agora - 3600_000).toISOString(), data_hora_termino: new Date(agora + 3600_000).toISOString() };
+    expect(statusVisitante(v, agora)).toBe('liberado');
+    expect(statusVisitante({ ...v, bloqueado: 1 }, agora)).toBe('saiu');
+  });
+});

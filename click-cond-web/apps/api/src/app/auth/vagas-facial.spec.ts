@@ -49,8 +49,8 @@ describe('MobileAuthService — vagas dispara facial', () => {
 
   it('liberar vaga p/ visitante → enrola no facial com o id do visitante', async () => {
     const { svc, facial, prisma } = build();
-    const inicio = new Date('2026-07-20T14:00:00').toISOString();
-    const fim = new Date('2026-07-20T18:00:00').toISOString();
+    const inicio = new Date(Date.now() + 30 * 86400000).toISOString();
+    const fim = new Date(Date.now() + 30 * 86400000 + 4 * 3600000).toISOString();
 
     await svc.liberarVaga(1, 1, { tipo: 'visitante', id_visitante: 42, inicio, fim });
 
@@ -144,8 +144,8 @@ describe('MobileAuthService — vagas dispara facial', () => {
   it('falha no facial NÃO derruba a reserva (fire-and-forget com catch)', async () => {
     const { svc, facial } = build();
     facial.syncVisitante.mockRejectedValueOnce(new Error('device offline'));
-    const inicio = new Date('2026-07-20T14:00:00').toISOString();
-    const fim = new Date('2026-07-20T18:00:00').toISOString();
+    const inicio = new Date(Date.now() + 30 * 86400000).toISOString();
+    const fim = new Date(Date.now() + 30 * 86400000 + 4 * 3600000).toISOString();
 
     // A reserva resolve normalmente mesmo com o device inacessível.
     await expect(

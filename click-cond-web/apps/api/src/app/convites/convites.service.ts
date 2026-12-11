@@ -10,6 +10,7 @@ import {
 import { createHash, randomBytes } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
+import { assertTerminoNoTeto } from '../common/visita-passagem.util';
 import { PREFIXOS_FOTO_CONVITE, StorageService } from '../common/storage/storage.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
@@ -550,6 +551,8 @@ export class ConvitesService implements OnModuleInit, OnModuleDestroy {
     if (inicio && termino && termino < inicio) {
       throw new BadRequestException('A saída não pode ser antes da entrada.');
     }
+    // Segurança 11/12 (E2): teto de 365 dias, recusado antes de consumir o convite.
+    assertTerminoNoTeto(termino);
 
     // Marca ANTES de criar o visitante para evitar concorrência.
     //

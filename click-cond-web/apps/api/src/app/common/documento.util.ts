@@ -56,6 +56,30 @@ export function erroDocumento(valor: string | null | undefined): string | null {
 }
 
 /**
+ * Instante (ms) de uma data de visita só para comparar início × término: aceita ISO/"YYYY-MM-DD HH:mm"
+ * e o brasileiro "dd/MM/yyyy[ HH:mm[:ss]]" (os dois no mesmo referencial). Vazio = null; ilegível = NaN.
+ */
+export function instanteDaVisita(valor: string | Date | null | undefined): number | null {
+  if (valor == null || valor === '') return null;
+  if (valor instanceof Date) return valor.getTime();
+  const s = String(valor).trim();
+  const br = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[\sT]+(\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (br) {
+    const [, d, m, a, h, mi, se] = br;
+    const dt = new Date(Date.UTC(+a, +m - 1, +d, +(h ?? 0), +(mi ?? 0), +(se ?? 0)));
+    // 31/02 rola para março: data impossível é ilegível.
+    if (dt.getUTCDate() !== +d || dt.getUTCMonth() !== +m - 1) return NaN;
+    return dt.getTime() + 3 * 3600 * 1000;
+  }
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:[\sT]+(\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (iso) {
+    const [, a, m, d, h, mi, se] = iso;
+    return Date.UTC(+a, +m - 1, +d, +(h ?? 0), +(mi ?? 0), +(se ?? 0)) + 3 * 3600 * 1000;
+  }
+  return Date.parse(s);
+}
+
+/**
  * Regras de uma visita vindas de qualquer cliente (web ou app): documento
  * CPF/CNPJ com dígito válido e término depois do início. Datas no formato
  * local "YYYY-MM-DDTHH:mm" (ou ISO) — só comparadas entre si.
@@ -63,9 +87,12 @@ export function erroDocumento(valor: string | null | undefined): string | null {
 export function erroVisita(dto: { doc_identificacao?: string | null; data_hora_inicio?: string | null; data_hora_termino?: string | null }): string | null {
   const erroDoc = erroDocumento(dto.doc_identificacao);
   if (erroDoc) return erroDoc;
-  const ini = dto.data_hora_inicio ? Date.parse(dto.data_hora_inicio) : NaN;
-  const fim = dto.data_hora_termino ? Date.parse(dto.data_hora_termino) : NaN;
-  if (!Number.isNaN(ini) && !Number.isNaN(fim) && fim <= ini) {
+  // Segurança 11/12 (E5): "dd/MM/yyyy" dava NaN no Date.parse e a conferência era pulada sem aviso.
+  const ini = instanteDaVisita(dto.data_hora_inicio);
+  const fim = instanteDaVisita(dto.data_hora_termino);
+  if (Number.isNaN(ini)) return 'Data de início inválida.';
+  if (Number.isNaN(fim)) return 'Data de término inválida.';
+  if (ini != null && fim != null && fim <= ini) {
     return '"Liberado até" precisa ser depois de "Liberado a partir de".';
   }
   return null;

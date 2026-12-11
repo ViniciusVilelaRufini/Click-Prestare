@@ -265,6 +265,24 @@ export function parseLocalTimeToUTC(dateValue: string | Date | undefined | null)
   return isNaN(fallback.getTime()) ? new Date() : fallback;
 }
 
+/**
+ * Segurança 11/12 (E5): janela da edição com o lado não enviado vindo do registro gravado. Término
+ * antes (ou igual) ao início → 400. Nada mudou → não confere.
+ */
+export function assertJanelaEditada(
+  inicioNovo: Date | null | undefined,
+  terminoNovo: Date | null | undefined,
+  gravado: { data_hora_inicio?: Date | string | null; data_hora_termino?: Date | string | null },
+): void {
+  if (inicioNovo === undefined && terminoNovo === undefined) return;
+  const ini = inicioNovo !== undefined ? inicioNovo : gravado.data_hora_inicio;
+  const fim = terminoNovo !== undefined ? terminoNovo : gravado.data_hora_termino;
+  if (!ini || !fim) return;
+  if (new Date(fim).getTime() <= new Date(ini).getTime()) {
+    throw new BadRequestException('"Liberado até" precisa ser depois de "Liberado a partir de".');
+  }
+}
+
 export function parseLocalTimeToUTCNullable(dateValue: string | Date | undefined | null): Date | null {
   if (!dateValue) return null;
   return parseLocalTimeToUTC(dateValue);
@@ -1456,7 +1474,10 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           const principal = arr[0] as any;
 
           const noLocal = arr.some((r) => r.data_entrada && !r.data_saida);
-          const temPinAtivo = arr.some(pinAtivo);
+          // Segurança 11/12 (E4): o bloqueio não zera mais `liberado` nem o PIN — a lista trata bloqueado
+          // como sem acesso (o portão barra), o mesmo rótulo de antes.
+          const bloqueadoAgora = p.bloqueado === 1 || arr.some((r: any) => r.bloqueado === 1);
+          const temPinAtivo = !bloqueadoAgora && arr.some(pinAtivo);
           const totalVisitas = (p as any)._count?.visitas ?? arr.length;
 
           const ultEntrada = arr
@@ -1666,6 +1687,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
             // lê este rótulo.
             statusLabel: (() => {
               if (noLocal) return 'No condomínio';
+              if (bloqueadoAgora) return 'Histórico';
               const liberadaAgora = (r: any) =>
                 r.liberado === 1 &&
                 !janelaEncerrada(r) &&
@@ -1815,7 +1837,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       const principal = arr[0];
 
       const noLocal = arr.some((r) => r.data_entrada && !r.data_saida);
-      const temPinAtivo = arr.some(
+      // E9/E4: bloqueado não zera mais `liberado` nem o PIN — sem acesso na lista, como antes.
+      const bloqueadoLegado = arr.some((r) => r.bloqueado === 1);
+      const temPinAtivo = !bloqueadoLegado && arr.some(
         (r) => r.codigo_acesso && !r.data_saida,
       );
       const totalVisitas = arr.length;
@@ -2017,7 +2041,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         temPinAtivo,
         statusLabel: noLocal
           ? 'No condomínio'
-          : arr.some((r) => {
+          : !bloqueadoLegado && arr.some((r) => {
               if (r.is_prestador === 1) {
                 return r.liberado === 1;
               }
@@ -2561,15 +2585,11 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     if ((dto as any).categorias !== undefined) data.categorias = (dto as any).categorias;
     if ((dto as any).bloqueado !== undefined) {
       data.bloqueado = Number((dto as any).bloqueado);
-      if (data.bloqueado === 1) {
-        data.liberado = 0;
-        data.codigo_acesso = null;
-      } else {
-        // Desbloqueio: restaura a mesma regra usada na criação/checkOut —
-        // sem isso, `liberado` fica travado em 0 para sempre e todo evento
-        // futuro é negado como "Bloqueado" mesmo com o checkbox desmarcado.
-        data.liberado = ref.is_prestador === 1 ? 1 : 0;
-      }
+      // Segurança 11/12 (E9, mesma regra do E4): bloquear só marca e desbloquear só tira — sem mexer em
+      // `liberado` nem no PIN. Antes o desbloqueio religava TODAS as linhas de prestador, vencidas e
+      // revogadas inclusive. O portão barra pelo `bloqueado` (A3).
+      // N1: rosto a reconciliar; `pending` na mesma escrita.
+      if (Number(ref.bloqueado ?? 0) !== data.bloqueado) data.face_sync_status = 'pending';
     }
     // Tag RFID (credencial): string vazia limpa a tag (null). É dado da pessoa,
     // então propaga para todas as visitas dela.
@@ -3543,6 +3563,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         visitaData.data_hora_inicio ?? ref.data_hora_inicio,
       );
     }
+    // E5: só um lado mudou — confere contra o lado gravado.
+    assertJanelaEditada(visitaData.data_hora_inicio, visitaData.data_hora_termino, ref);
     if (dto.is_visitante !== undefined) visitaData.is_visitante = dto.is_visitante;
     if (dto.is_prestador !== undefined) visitaData.is_prestador = dto.is_prestador;
     if (dto.id_apartamento !== undefined) visitaData.id_apartamento = dto.id_apartamento;
@@ -3779,30 +3801,19 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       const t = (dto.tag_rfid ?? '').toString().trim();
       visitaData.tag_rfid = t.length > 0 ? t : null;
     }
-    // Desbloqueio "por registro" (sem `dto.is_prestador` junto): cada Visita
-    // pode ter seu próprio `is_prestador`, então `liberado` não pode ser um
-    // valor único no `updateMany` — precisa de um `updateMany` por grupo. Com
-    // `dto.is_prestador` presente, todas as Visitas vão receber o MESMO
-    // is_prestador nesta chamada, então `liberado` já é uniforme e cabe no
-    // `updateMany` único de baixo.
-    let desbloqueioPorRegistro = false;
     // `bloqueado: 0` numa pessoa que já não estava bloqueada não é
     // desbloqueio: a tela reenvia o campo a cada edição, e repor `liberado`
     // aqui revogava a liberação de quem só teve o nome corrigido.
     const mudouBloqueio = dto.bloqueado !== undefined && Number(dto.bloqueado) !== Number(pessoa.bloqueado ?? 0);
     if (dto.bloqueado !== undefined) {
-      const bloqueadoNum = Number(dto.bloqueado);
-      visitaData.bloqueado = bloqueadoNum;
-      if (bloqueadoNum === 1) {
-        visitaData.liberado = 0;
-        visitaData.codigo_acesso = null;
-      } else if (!mudouBloqueio) {
-        // Continua desbloqueada: liberações intactas.
-      } else {
-        // Segurança 11/12 (A6): o desbloqueio só religa prestador com término futuro — nunca as
-        // visitas antigas/encerradas (ver o updateMany por grupo abaixo).
-        desbloqueioPorRegistro = true;
-      }
+      // Segurança 11/12 (E4): bloquear só marca `bloqueado` e desbloquear só tira — nenhum dos dois mexe em
+      // `liberado` nem no PIN. O portão, o Validar PIN, o check-in e o sync já barram pelo bloqueio (A3).
+      // Antes o bloqueio zerava `liberado` e o desbloqueio "adivinhava" o que religar: religava revogações
+      // deliberadas (pedido negado, vaga revogada, código desativado) por até 365 dias.
+      visitaData.bloqueado = Number(dto.bloqueado);
+      // N1: o rosto tem de sair/voltar; `pending` na mesma escrita — se o processo cair antes do sync, o
+      // retry de pendentes refaz.
+      if (mudouBloqueio) pessoaData.face_sync_status = 'pending';
     }
     // Prestador → visitante: o acesso contínuo do prestador acaba — visitante
     // só entra com uma nova liberação/pedido (e o facial sincroniza abaixo).
@@ -3810,8 +3821,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       Number(dto.is_prestador) === 0 &&
       dto.is_prestador !== undefined &&
       pessoa.tipo_pessoa === 'prestador' &&
-      visitaData.liberado === undefined &&
-      !desbloqueioPorRegistro
+      visitaData.liberado === undefined
     ) {
       visitaData.liberado = 0;
     }
@@ -3839,37 +3849,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     }
 
     let atualizados = 0;
-    if (desbloqueioPorRegistro) {
-      // Com `dto.is_prestador` junto, todas viram desse tipo: prestador religa as vigentes, visitante
-      // nenhuma. Sem ele, cada visita pelo próprio `is_prestador`.
-      const agoraDesbloqueio = new Date();
-      const religa = dto.is_prestador === undefined || Number(dto.is_prestador) === 1;
-      const vigentes = {
-        id_pessoa: pessoa.id,
-        ...(dto.is_prestador === undefined ? { is_prestador: 1 } : {}),
-        data_hora_termino: { gt: agoraDesbloqueio },
-      };
-      const [prestadores, outros] = await Promise.all([
-        religa
-          ? this.prisma.visitas.updateMany({ where: vigentes, data: { ...visitaData, liberado: 1 } })
-          : Promise.resolve({ count: 0 }),
-        this.prisma.visitas.updateMany({
-          // O complemento de `vigentes` escrito por extenso (um NOT descartaria o término nulo no SQL).
-          where: religa
-            ? {
-                id_pessoa: pessoa.id,
-                OR: [
-                  ...(dto.is_prestador === undefined ? [{ is_prestador: { not: 1 } }] : []),
-                  { data_hora_termino: null },
-                  { data_hora_termino: { lte: agoraDesbloqueio } },
-                ],
-              }
-            : { id_pessoa: pessoa.id },
-          data: { ...visitaData, liberado: 0 },
-        }),
-      ]);
-      atualizados = prestadores.count + outros.count;
-    } else if (Object.keys(visitaData).length > 0) {
+    if (Object.keys(visitaData).length > 0) {
       const result = await this.prisma.visitas.updateMany({
         where: { id_pessoa: pessoa.id },
         data: visitaData,
@@ -3944,10 +3924,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const mesmaVisita =
       !!ref.data_entrada && !!ref.data_saida && pinSobreviveASaida(ref) && targetAptoId === ref.id_apartamento;
     const idVisita = mesmaVisita ? Number(ref.id) : await this.visitaParaNovaPassagem(ref, targetAptoId);
+    // Segurança 11/12 (E4b): o check-in manual não religa uma revogação deliberada de acesso longo
+    // (prestador/recorrente com término além de hoje e `liberado=0`: pedido negado, vaga revogada,
+    // código desativado) — senão a saída manteria `liberado` por até 365 dias. A entrada é registrada;
+    // o acesso de hoje é da portaria. Pedido pendente que a portaria autoriza aqui libera, como sempre.
+    const religaria = ref.liberado !== 1 && valeAlemDeHoje(ref.data_hora_termino) && ref.auth_status !== 'pendente';
     const v = await this.gravarSemNegativaNova('visitas', idVisita, ref, esperado, payload, {
       data_entrada: new Date(),
       data_saida: null,
-      liberado: 1,
+      liberado: religaria ? 0 : 1,
       ...(idApartamento ? { id_apartamento: targetAptoId } : {}),
       ...(idUsuarioDoToken(payload) != null && { user: idUsuarioDoToken(payload) }),
       ...(ref.auth_status === 'pendente' && {
@@ -4174,6 +4159,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         auth_solicitado_em: null,
         auth_respondido_em: null,
         auth_respondido_por: null,
+        // N1 (11/12): a saída que revoga marca o rosto pending na mesma escrita (o retry refaz se o
+        // processo cair antes do sync).
+        ...(!manterLiberado && { pessoa: { update: { face_sync_status: 'pending' } } }),
       },
       include: {
         pessoa: true,
@@ -5128,6 +5116,13 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     if (!this.prisma.isConnected) {
       return { success: true, id: dto.id };
     }
+    // Segurança 11/12 (E5): a edição confere início < término (antes só a criação) e data ilegível é 400
+    // (o parse virava "agora" em silêncio). O documento não entra aqui: a edição reenvia o mascarado.
+    const erroDatas = erroVisita({
+      data_hora_inicio: dto.data_hora_inicio as any,
+      data_hora_termino: dto.data_hora_termino as any,
+    });
+    if (erroDatas) throw new BadRequestException(erroDatas);
 
     // Task 4: com a flag ligada, `dto.id` é um id de `Visitas` (é o que
     // `create()` devolve nesse modo) — nunca resolve contra `Visitantes`.
@@ -5145,6 +5140,12 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const fotosDaVisita = [refLegado.foto_pessoa, refLegado.foto_documento];
     const fotoDoc = dto.foto_documento !== undefined ? await this.resolveFoto(dto.foto_documento, fotosDaVisita) : undefined;
     const fotoPes = dto.foto_pessoa !== undefined ? await this.resolveFoto(dto.foto_pessoa, fotosDaVisita) : undefined;
+    // E5: o lado não enviado vem do registro gravado.
+    assertJanelaEditada(
+      dto.data_hora_inicio !== undefined ? parseLocalTimeToUTC(dto.data_hora_inicio) : undefined,
+      dto.data_hora_termino !== undefined ? parseLocalTimeToUTCNullable(dto.data_hora_termino) : undefined,
+      refLegado,
+    );
 
     try {
       const updated = await this.prisma.visitantes.update({

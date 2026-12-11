@@ -52,7 +52,7 @@ import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import { gerarPinUnicoVisita, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 import { parseLocalTimeToUTC } from '../visitantes/visitantes.service';
-import { vagaVencida, whereOutraVagaVigenteDoVisitante, whereVagaVigente } from '../vagas/vaga-vigente.util';
+import { assertPrazoVagaVisitante, vagaVencida, whereOutraVagaVigenteDoVisitante, whereVagaVigente } from '../vagas/vaga-vigente.util';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { subirAnexosOcorrencia } from '../ocorrencias/anexos-ocorrencia.util';
 import { autorOcorrencia } from '../ocorrencias/autor-ocorrencia.util';
@@ -7258,6 +7258,8 @@ export class MobileAuthService {
     // roda em UTC e `new Date()` lia isso como UTC — janela 3h adiantada.
     const inicio = body?.inicio ? parseLocalTimeToUTC(body.inicio) : null;
     const fim = body?.fim ? parseLocalTimeToUTC(body.fim) : null;
+    // Segurança 11/12 (E1): o mesmo prazo do console — sem fim a vaga era eterna.
+    if (tipo === 'visitante') assertPrazoVagaVisitante(inicio, fim);
     const placa = body?.placa ? body.placa.toString().toUpperCase().trim() : null;
 
     let idVisitante: number | null = null;
@@ -7431,12 +7433,17 @@ export class MobileAuthService {
           where: { id: vaga.id_visita },
           data: { liberado: 0, codigo_acesso: null },
         }),
+        // N1 (11/12): rosto a reconciliar marcado na mesma transação (o retry de pendentes refaz).
+        this.prisma.pessoas.updateMany({
+          where: { face_id: { not: null }, visitas: { some: { id: vaga.id_visita } } },
+          data: { face_sync_status: 'pending' },
+        }),
       );
     } else if (mexeNoVisitante && vaga.id_visitante) {
       updates.push(
         this.prisma.visitantes.update({
           where: { id: vaga.id_visitante },
-          data: { liberado: 0, codigo_acesso: null },
+          data: { liberado: 0, codigo_acesso: null, face_sync_status: 'pending' },
         }),
       );
     }

@@ -138,7 +138,12 @@ describe('FacialService — ticks cobrem Pessoas', () => {
       await svc.tickExpiracaoAutomatica();
       await assentar();
       expect(prisma.visitas.update).not.toHaveBeenCalled();
-      expect(prisma.visitas.updateMany).not.toHaveBeenCalled();
+      // E6 (11/12): só a vencida NÃO usada (sem entrada nem saída) perde liberado e PIN; quem está
+      // dentro nunca é tocado.
+      for (const [arg] of prisma.visitas.updateMany.mock.calls) {
+        expect(arg.where).toMatchObject({ data_entrada: null, data_saida: null });
+        expect(arg.data).toEqual({ liberado: 0, codigo_acesso: null });
+      }
     });
 
     it('com a flag desligada, não consulta pessoas', async () => {
