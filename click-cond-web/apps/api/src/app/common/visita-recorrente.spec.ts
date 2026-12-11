@@ -22,8 +22,10 @@ describe('visita recorrente = vale além de hoje (decisão do dono 11/12)', () =
     expect(mantemLiberadoNaSaida({ is_prestador: 0, dias_semana: 'dom,seg,ter,qua,qui,sex,sab', data_hora_termino: AMANHA_18H }, AGORA)).toBe(true);
   });
 
-  it('prestador e vaga vigente seguem como antes', () => {
-    expect(mantemLiberadoNaSaida({ is_prestador: 1, dias_semana: null, data_hora_termino: HOJE_23_59 }, AGORA)).toBe(true);
+  // Segurança 11/12 (A2): o prestador de um dia perde na saída como o visitante; a vaga vigente mantém.
+  it('prestador de um dia perde; vaga vigente segue mantendo', () => {
+    expect(mantemLiberadoNaSaida({ is_prestador: 1, dias_semana: null, data_hora_termino: HOJE_23_59 }, AGORA)).toBe(false);
+    expect(mantemLiberadoNaSaida({ is_prestador: 1, dias_semana: null, data_hora_termino: HOJE_23_59 }, AGORA, true)).toBe(true);
     expect(mantemLiberadoNaSaida({ is_prestador: 0, dias_semana: null, data_hora_termino: HOJE_23_59 }, AGORA, true)).toBe(true);
   });
 });

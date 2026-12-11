@@ -95,8 +95,10 @@ describe('Liberar (Pessoas/Visitas) sobre autorização remota do morador', () =
     it('com vaga vigente: mantém', () => {
       expect(mantemLiberadoNaSaida({ ...remota }, Date.now(), true)).toBe(true);
     });
-    it('prestador sem pedido: mantém como sempre', () => {
-      expect(mantemLiberadoNaSaida({ is_prestador: 1 })).toBe(true);
+    // Segurança 11/12 (A2): sem término não mantém; com término além de hoje, mantém.
+    it('prestador sem pedido, vale além de hoje: mantém', () => {
+      expect(mantemLiberadoNaSaida({ is_prestador: 1, data_hora_termino: new Date(Date.now() + 30 * 86_400_000) })).toBe(true);
+      expect(mantemLiberadoNaSaida({ is_prestador: 1 })).toBe(false);
     });
   });
 

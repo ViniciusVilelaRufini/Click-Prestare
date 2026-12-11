@@ -40,7 +40,9 @@ export function terminoPadraoVisita(
 
 /** Entrou, não saiu e a janela já acabou: a visita "esquecida aberta" (produção 02/12, visita 1000092). */
 function vencidaComEntrada(v: any, agora: number): boolean {
-  return !!v?.data_entrada && !v.data_saida && janelaVencida(v, agora);
+  // Só com término de fato: a linha legada sem término (A1) com alguém dentro não é fechada às
+  // cegas (a saída ficaria inventada); o portão já a trata como vencida para ENTRAR.
+  return !!v?.data_entrada && !v.data_saida && !!v.data_hora_termino && janelaVencida(v, agora);
 }
 
 /**

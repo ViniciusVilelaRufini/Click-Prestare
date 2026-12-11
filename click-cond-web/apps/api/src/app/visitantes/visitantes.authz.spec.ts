@@ -79,7 +79,8 @@ describe('VisitantesService — autorização de tenant (IDOR)', () => {
       const { svc } = buildService();
       await expect(svc.checkOut(500, porteiroCond1)).rejects.toBeInstanceOf(ForbiddenException);
     });
-    it('checkOut de prestador mantém liberado=1, checkOut de visitante define liberado=0', async () => {
+    // Segurança 11/12 (A2): o prestador mantém só se vale além de hoje (término futuro além de hoje).
+    it('checkOut de prestador (vale além de hoje) mantém liberado=1, checkOut de visitante define liberado=0', async () => {
       // 1. Visitante
       const { svc, prisma } = buildService();
       await svc.checkOut(500, porteiroCond2);
@@ -91,7 +92,7 @@ describe('VisitantesService — autorização de tenant (IDOR)', () => {
       // 2. Prestador
       const { svc: svc2, prisma: prisma2 } = buildService({
         visitantes: {
-          findUnique: jest.fn(async () => ({ ...visitanteDoCond2, is_prestador: 1 })),
+          findUnique: jest.fn(async () => ({ ...visitanteDoCond2, is_prestador: 1, data_hora_termino: new Date(Date.now() + 30 * 86_400_000) })),
           update: jest.fn(async () => ({ ...visitanteDoCond2, is_prestador: 1 })),
         },
       });

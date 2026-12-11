@@ -122,7 +122,8 @@ export function isAutorizacaoAtual(registro: any, agora = Date.now()): boolean {
 }
 
 /**
- * A saída mantém `liberado`? Prestador sempre; visitante com vaga vigente
+ * A saída mantém `liberado`? Prestador que vale além de hoje (segurança 11/12, A2: o de um dia perde,
+ * como o visitante); visitante com vaga vigente
  * (o morador cedeu a vaga por dias); visitante recorrente (dias da semana) só
  * com término no FUTURO — sem término viraria acesso permanente. Mesma regra
  * da saída pelo terminal (facial.service, que já mantém com vaga vigente).
@@ -145,7 +146,8 @@ export function mantemLiberadoNaSaida(
 ): boolean {
   if (temVagaVigente) return true;
   if (ehAutorizacaoRemota(v)) return false;
-  if (v.is_prestador === 1) return true;
+  // Segurança 11/12 (A2): prestador segue a regra do visitante — só se vale além de hoje.
+  if (v.is_prestador === 1) return valeAlemDeHoje(v.data_hora_termino, agora);
   if (!String(v.dias_semana ?? '').trim() || !v.data_hora_termino) return false;
   // Recorrente = vale além de hoje; a visita de um dia perde a liberação na saída (dono 11/12).
   return valeAlemDeHoje(v.data_hora_termino, agora);
@@ -1323,8 +1325,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const janelaEncerrada = (v: any) =>
       !!v?.data_hora_termino && new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS < agoraScore;
     // Mantém a liberação na saída (mesma regra de mantemLiberadoNaSaida, com a vaga).
-    const acessoContinuo = (v: any, temVaga: boolean) =>
-      v.is_prestador === 1 || temVaga || !!String(v.dias_semana ?? '').trim();
+    // Segurança 11/12 (A9): a mesma regra da saída (vale além de hoje), não "tem dias marcados".
+    const acessoContinuo = (v: any, temVaga: boolean) => mantemLiberadoNaSaida(v, agoraScore, temVaga);
     const janelaFutura = (v: any) =>
       !!v?.data_hora_inicio && new Date(v.data_hora_inicio).getTime() > agoraScore;
     const dentro = (v: any) => !!v?.data_entrada && !v.data_saida;
@@ -3779,9 +3781,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         visitaData.codigo_acesso = null;
       } else if (!mudouBloqueio) {
         // Continua desbloqueada: liberações intactas.
-      } else if (dto.is_prestador !== undefined) {
-        visitaData.liberado = dto.is_prestador === 1 ? 1 : 0;
       } else {
+        // Segurança 11/12 (A6): o desbloqueio só religa prestador com término futuro — nunca as
+        // visitas antigas/encerradas (ver o updateMany por grupo abaixo).
         desbloqueioPorRegistro = true;
       }
     }
@@ -3821,13 +3823,31 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     let atualizados = 0;
     if (desbloqueioPorRegistro) {
+      // Com `dto.is_prestador` junto, todas viram desse tipo: prestador religa as vigentes, visitante
+      // nenhuma. Sem ele, cada visita pelo próprio `is_prestador`.
+      const agoraDesbloqueio = new Date();
+      const religa = dto.is_prestador === undefined || Number(dto.is_prestador) === 1;
+      const vigentes = {
+        id_pessoa: pessoa.id,
+        ...(dto.is_prestador === undefined ? { is_prestador: 1 } : {}),
+        data_hora_termino: { gt: agoraDesbloqueio },
+      };
       const [prestadores, outros] = await Promise.all([
+        religa
+          ? this.prisma.visitas.updateMany({ where: vigentes, data: { ...visitaData, liberado: 1 } })
+          : Promise.resolve({ count: 0 }),
         this.prisma.visitas.updateMany({
-          where: { id_pessoa: pessoa.id, is_prestador: 1 },
-          data: { ...visitaData, liberado: 1 },
-        }),
-        this.prisma.visitas.updateMany({
-          where: { id_pessoa: pessoa.id, is_prestador: { not: 1 } },
+          // O complemento de `vigentes` escrito por extenso (um NOT descartaria o término nulo no SQL).
+          where: religa
+            ? {
+                id_pessoa: pessoa.id,
+                OR: [
+                  ...(dto.is_prestador === undefined ? [{ is_prestador: { not: 1 } }] : []),
+                  { data_hora_termino: null },
+                  { data_hora_termino: { lte: agoraDesbloqueio } },
+                ],
+              }
+            : { id_pessoa: pessoa.id },
           data: { ...visitaData, liberado: 0 },
         }),
       ]);
@@ -4479,7 +4499,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const dentro = !!v.data_entrada && !v.data_saida;
     const now = new Date();
     const inicio = v.data_hora_inicio ? new Date(v.data_hora_inicio) : now;
-    const termino = v.data_hora_termino ? new Date(v.data_hora_termino) : now;
+    // Sem término = vencida (segurança 11/12, A1): antes `now` deixava o PIN "ATIVO" para sempre.
+    const termino = v.data_hora_termino ? new Date(v.data_hora_termino) : new Date(0);
 
     const inicioComTolerancia = inicio;
     const terminoComTolerancia = new Date(termino.getTime() + TOLERANCIA_JANELA_MS);
@@ -5288,7 +5309,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     const dentro = !!v.data_entrada && !v.data_saida;
     const now = new Date();
     const inicio = v.data_hora_inicio ? new Date(v.data_hora_inicio) : now;
-    const termino = v.data_hora_termino ? new Date(v.data_hora_termino) : now;
+    // Sem término = vencida (segurança 11/12, A1): antes `now` deixava o PIN "ATIVO" para sempre.
+    const termino = v.data_hora_termino ? new Date(v.data_hora_termino) : new Date(0);
 
     // Sem tolerância antes do início da liberação. Tolerância de 15 minutos ao término.
     const inicioComTolerancia = inicio;
