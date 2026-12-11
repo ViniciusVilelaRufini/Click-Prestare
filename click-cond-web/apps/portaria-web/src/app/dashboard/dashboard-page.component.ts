@@ -94,6 +94,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   readonly cameraNovoAberta = signal(false);
   /** Nome (normalizado) que o operador disse ser outra pessoa: não pergunta duplicado de novo. */
   private duplicadoIgnoradoNovo: string | null = null;
+  private fecharNovoTimer: ReturnType<typeof setTimeout> | null = null;
 
   /** "YYYY-MM-DDTHH:mm" em hora local (formato do input datetime-local). */
   private localDateTime(horas = 0): string {
@@ -296,6 +297,8 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
   }
 
   private zerarNovo() {
+    if (this.fecharNovoTimer) clearTimeout(this.fecharNovoTimer);
+    this.fecharNovoTimer = null;
     this.abaLiberar.set('cadastrado');
     this.novoNome.set('');
     this.novoDoc.set('');
@@ -378,6 +381,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
         } catch {
           achadas = []; // a checagem de duplicado não bloqueia o cadastro
         }
+        if (!this.showLiberarModal()) return; // gaveta fechada durante a busca
         const existente = achadas.find((p) => normalizarBusca(p.nome) === chave);
         if (existente) {
           const usar = await this.confirm.ask({
@@ -387,6 +391,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
             cancelLabel: 'Não, é outra pessoa',
             variant: 'primary',
           });
+          if (!this.showLiberarModal()) return; // gaveta fechada durante a pergunta
           if (usar) {
             this.abaLiberar.set('cadastrado');
             this.selecionarPessoa(existente);
@@ -406,6 +411,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
           message: 'O campo "Liberado até" está em branco: o acesso ficará permanente (sem prazo) até alguém revogar. Deseja continuar?',
           confirmLabel: 'Liberar sem prazo',
         });
+        if (!this.showLiberarModal()) return;
         if (!ok) {
           this.salvandoNovo.set(false);
           return;
@@ -430,7 +436,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
         data_hora_termino: termino || undefined,
         ...(modo === 'pedir' && { pedir_autorizacao: true }),
         ...(foto && this.novoConsentimentoTocado() && { consentimento_biometria: this.novoConsentimento() }),
-      } as any)
+      })
       .subscribe({
         next: (r: any) => {
           this.salvandoNovo.set(false);
@@ -444,7 +450,7 @@ export class DashboardPageComponent implements OnInit, OnDestroy {
               : `${nome} cadastrado e liberado.`,
           );
           this.load(true);
-          setTimeout(() => this.fecharModalLiberar(), 2000);
+          this.fecharNovoTimer = setTimeout(() => this.fecharModalLiberar(), 2000);
         },
         error: (e) => {
           this.salvandoNovo.set(false);

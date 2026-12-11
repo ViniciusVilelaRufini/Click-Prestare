@@ -22,6 +22,7 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
       novoTermino: signal('2026-12-11T14:00'),
       salvandoNovo: signal(false),
       cameraNovoAberta: signal(false),
+      showLiberarModal: signal(true),
       buscaPessoa: signal(''),
       pessoaSelecionada: signal(null),
       idApartamentoSelecionado: signal(null),
@@ -207,5 +208,38 @@ describe('Dashboard — cadastro de visitante novo no painel Liberar', () => {
     tela.aoCapturarFotoNovo('data:x');
     expect(tela.novoFoto()).toBe('data:x');
     expect(tela.cameraNovoAberta()).toBe(false);
+  });
+
+  it('gaveta fechada durante a pergunta: não cria', async () => {
+    const { tela, service } = nova();
+    let resolver!: (v: boolean) => void;
+    tela.novoTermino.set('');
+    tela.confirm.ask.mockReturnValue(new Promise<boolean>((r) => (resolver = r)));
+    const p = tela.cadastrarNovo('liberar');
+    await Promise.resolve();
+    await Promise.resolve();
+    tela.showLiberarModal.set(false);
+    resolver(true);
+    await p;
+    expect(service.create).not.toHaveBeenCalled();
+  });
+
+  it('sucesso, reabrir a gaveta: o fechamento automático não atinge a nova sessão', async () => {
+    jest.useFakeTimers();
+    const { tela } = nova({ apartamentos: signal([{ id: 1 }]) });
+    // fecharModalLiberar/abrirModalLiberar reais, com o resto isolado
+    tela.fecharModalLiberar = DashboardPageComponent.prototype.fecharModalLiberar.bind(tela);
+    Object.assign(tela, {
+      showLiberarModal: signal(true),
+      pessoasEncontradas: signal([]),
+      liberarInicioPadrao: signal(''),
+      localDateTime: () => '2026-12-11T10:00',
+    });
+    await tela.cadastrarNovo('liberar');
+    DashboardPageComponent.prototype.abrirModalLiberar.call(tela);
+    expect(tela.showLiberarModal()).toBe(true);
+    jest.advanceTimersByTime(2500);
+    expect(tela.showLiberarModal()).toBe(true);
+    jest.useRealTimers();
   });
 });
