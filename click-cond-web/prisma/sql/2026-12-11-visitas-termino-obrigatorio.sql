@@ -25,25 +25,25 @@ UPDATE `visitas`
    SET `data_hora_termino` =
        TIMESTAMP(DATE(COALESCE(`data_hora_inicio`, `created_at`) - INTERVAL 3 HOUR), '23:59:59') + INTERVAL 3 HOUR
  WHERE `data_hora_termino` IS NULL
-   AND `is_prestador` <> 1;
+   AND COALESCE(`is_prestador`, 0) <> 1;
 
 -- 2. Visitas — prestador
 UPDATE `visitas`
    SET `data_hora_termino` =
        TIMESTAMP(DATE(`created_at` + INTERVAL 365 DAY - INTERVAL 3 HOUR), '23:59:59') + INTERVAL 3 HOUR
  WHERE `data_hora_termino` IS NULL
-   AND `is_prestador` = 1;
+   AND COALESCE(`is_prestador`, 0) = 1;
 
 -- 3. Visitantes (legada) — visitante
 UPDATE `Visitantes`
    SET `data_hora_termino` =
        TIMESTAMP(DATE(COALESCE(`data_hora_inicio`, `created_at`) - INTERVAL 3 HOUR), '23:59:59') + INTERVAL 3 HOUR
  WHERE `data_hora_termino` IS NULL
-   AND `is_prestador` <> 1;
+   AND COALESCE(`is_prestador`, 0) <> 1;
 
 -- 4. Visitantes (legada) — prestador
 UPDATE `Visitantes`
    SET `data_hora_termino` =
        TIMESTAMP(DATE(`created_at` + INTERVAL 365 DAY - INTERVAL 3 HOUR), '23:59:59') + INTERVAL 3 HOUR
  WHERE `data_hora_termino` IS NULL
-   AND `is_prestador` = 1;
+   AND COALESCE(`is_prestador`, 0) = 1;
