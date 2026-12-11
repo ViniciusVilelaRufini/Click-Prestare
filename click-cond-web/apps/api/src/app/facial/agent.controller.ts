@@ -1,7 +1,9 @@
-import { Body, Controller, Get, Logger, NotFoundException, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Logger, NotFoundException, Param, Post, Query, UnauthorizedException } from '@nestjs/common';
+import { ERRO_CONDOMINIO_INATIVO, separarComandosCondominioInativo } from './agente-condominio-inativo.util';
 import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import {
+  AgenteResolvido,
   FacialService,
   WebhookEventDto,
   normalizarFabricante,
@@ -108,7 +110,8 @@ export class AgentController {
   @Public()
   @Get('condo/:token/poll')
   async condoPoll(@Param('token') token: string, @Query('capacidades') capacidades?: string) {
-    const { idCondominio, soDispositivo, semAgentToken } = await this.escopo(token);
+    const { idCondominio, soDispositivo, semAgentToken, condominioInativo } = await this.escopo(token, true);
+    if (condominioInativo) return this.pollCondominioInativo(idCondominio, soDispositivo);
     const todos = await this.service.getActiveDevices(idCondominio);
     // Módulo Guarita: só vai para o agente que declara falar com ele
     // (`?capacidades=guarita`). O agente antigo não tem o driver e trataria o
@@ -186,7 +189,8 @@ export class AgentController {
     @Param('token') token: string,
     @Body() body: { commandId: string } & AgentResult,
   ) {
-    const { idCondominio, soDispositivo } = await this.escopo(token);
+    // A4: o resultado de uma remoção de condomínio desativado é aceito (só remoções foram entregues).
+    const { idCondominio, soDispositivo } = await this.escopo(token, true);
     const { commandId, ...result } = body ?? ({} as any);
     if (commandId) {
       // Só resolve comando de device DESTE condomínio (ou só do dispositivo do token); de outro é
@@ -287,12 +291,53 @@ export class AgentController {
    */
   private async escopo(
     token: string,
-  ): Promise<{ idCondominio: number; soDispositivo: number | null; semAgentToken: boolean }> {
-    const a = await this.service.resolveAgente(token);
+    aceitarInativoSoParaRemocoes = false,
+  ): Promise<{ idCondominio: number; soDispositivo: number | null; semAgentToken: boolean; condominioInativo: boolean }> {
+    let a: AgenteResolvido;
+    try {
+      a = await this.service.resolveAgente(token);
+    } catch (e) {
+      if (!aceitarInativoSoParaRemocoes || !(e instanceof UnauthorizedException)) throw e;
+      a = await this.service.resolveAgenteInativo(token);
+    }
     return {
       idCondominio: a.idCondominio,
       soDispositivo: a.viaTokenDispositivo ? Number(a.idDispositivo) : null,
       semAgentToken: !!a.viaTokenDispositivo && a.condominioSemAgentToken === true,
+      condominioInativo: a.condominioInativo === true,
     };
+  }
+
+  /**
+   * A4 — poll do agente de condomínio desativado: entrega só remoção/listagem/ping;
+   * o resto (inclusão, abertura, foto) é recusado na hora, sem esperar o prazo.
+   * Sem Guarita, descoberta, atualização nem back-fill de inclusões.
+   */
+  private async pollCondominioInativo(idCondominio: number, soDispositivo: number | null) {
+    const todos = (await this.service.getActiveDevices(idCondominio)).filter((d) => d.tipo !== 'guarita');
+    const devices = soDispositivo == null ? todos : todos.filter((d) => d.id === soDispositivo);
+    const comandos = await this.bridge.pollVarios(devices.map((d) => d.id));
+    const ids = devices.map((d) => d.id);
+    const out = [];
+    for (const d of devices) {
+      const { permitidos, recusados } = separarComandosCondominioInativo(comandos.get(d.id) ?? []);
+      for (const c of recusados) {
+        await this.bridge.submitResult(c.id, { ok: false, error: ERRO_CONDOMINIO_INATIVO } as AgentResult, ids).catch(() => undefined);
+      }
+      out.push({
+        device: {
+          id: d.id,
+          nome: d.nome,
+          tipo: d.tipo,
+          fabricante: normalizarFabricante(d.fabricante),
+          ip: d.ip,
+          porta: d.porta,
+          api_user: d.api_user,
+          api_password: d.api_password,
+        },
+        commands: permitidos,
+      });
+    }
+    return { devices: out, poll_interval_ms: this.bridge.pollIntervalMs, descobrir: false, verificar_atualizacao: false };
   }
 }

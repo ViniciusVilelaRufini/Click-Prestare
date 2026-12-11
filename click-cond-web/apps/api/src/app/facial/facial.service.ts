@@ -441,6 +441,8 @@ const AVISO_TOKEN_DISPOSITIVO_MS = 60 * 60 * 1000;
 /** Quem é o agente que autenticou — ver `FacialService.resolveAgente`. */
 export interface AgenteResolvido {
   idCondominio: number;
+  /** A4: condomínio desativado — o agente só recebe comandos de remoção. */
+  condominioInativo?: boolean;
   /**
    * true quando o token apresentado NÃO é o agent_token do condomínio e sim o
    * webhook_token de um dispositivo (compatibilidade com agente antigo).
@@ -1436,6 +1438,21 @@ export class FacialService {
       };
     }
     throw new UnauthorizedException('Token do agente inválido');
+  }
+
+  /**
+   * A4 — agent_token de um condomínio DESATIVADO (que o `resolveAgente` recusa),
+   * marcado `condominioInativo`. Usado só no poll/result do agente, que então
+   * entrega apenas comandos de remoção (agente-condominio-inativo.util).
+   */
+  async resolveAgenteInativo(token: string): Promise<AgenteResolvido> {
+    if (typeof token !== 'string' || !token.trim()) throw new UnauthorizedException('Token do agente inválido');
+    const inativo = await this.prisma.condominios.findFirst({
+      where: { agent_token: token, ativo: 0 },
+      select: { id: true },
+    });
+    if (!inativo) throw new UnauthorizedException('Token do agente inválido');
+    return { idCondominio: inativo.id, condominioInativo: true };
   }
 
   /** Último aviso por token (hash, nunca o token em si). Em memória, por instância. */
