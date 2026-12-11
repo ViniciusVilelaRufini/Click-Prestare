@@ -38,6 +38,8 @@ export interface CargaFimAlarme {
   texto: string;
   titulo: string;
   cienteNome?: string | null;
+  /** Quem deu Ciente: o app dele mostra "você está cuidando" em vez de "Fulano está cuidando". */
+  cientePor?: number | null;
 }
 
 export interface OpcoesAlarme {
@@ -72,9 +74,12 @@ export function dadosDoFim(c: CargaFimAlarme): Record<string, string> {
     type: 'plantao_alarme_fim',
     id: String(c.id),
     motivo: c.motivo,
+    // O app lê `corpo`; `texto` fica por compatibilidade.
+    corpo: c.texto,
     texto: c.texto,
     titulo: c.titulo,
     ciente_nome: c.cienteNome ?? '',
+    ciente_por: c.cientePor ? String(c.cientePor) : '',
   };
 }
 

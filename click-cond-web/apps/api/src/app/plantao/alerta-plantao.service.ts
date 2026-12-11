@@ -81,7 +81,7 @@ export class AlertaPlantaoService {
         if (!(await adquirirJanela(this.estado, chaveJanela, agora.getTime(), janelaMs))) return { avisados: 0, motivo: 'repetido' };
         pegouJanela = true;
       }
-      const r = await this.alarmes!.acionar(
+      const d = await this.alarmes!.acionarDetalhado(
         {
           idCondominio: e.idCondominio,
           motivo: e.alarme!,
@@ -93,6 +93,9 @@ export class AlertaPlantaoService {
         },
         agora,
       );
+      const r = d.resultado;
+      // R8: só aviso comum e nada saiu (push e e-mail falharam) → devolve a janela de 1 h, como hoje.
+      if (r === 'legado' && d.entregues === 0 && pegouJanela) await this.liberarJanela(chaveJanela);
       if (r === 'tocando' || r === 'legado') return { avisados: 1 };
       if (r === 'absorvido') return { avisados: 0, motivo: 'repetido' };
       if (pegouJanela) await this.liberarJanela(chaveJanela);

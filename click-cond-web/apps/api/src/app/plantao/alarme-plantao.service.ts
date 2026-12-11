@@ -4,6 +4,8 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { MailService } from '../common/mail/mail.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { comLock, executarComLock } from '../common/lock-distribuido';
+import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { adquirirJanela } from '../interfone/estado-interfone';
 import { ResponsaveisService } from './responsaveis.service';
 import { CargaAlarme, CargaFimAlarme, MotivoFimAlarme, ehIos } from './alarme-cargas';
 import {
@@ -16,7 +18,6 @@ import {
   LIMITE_POR_RODADA,
   MAX_CASCATAS_POR_HORA,
   MAX_TESTES_POR_HORA,
-  MAX_TOCANDO_POR_CONDOMINIO,
   MAX_TOQUES_PESSOA_HORA,
   MotivoAlarme,
   Negado,
@@ -26,6 +27,9 @@ import {
   TICK_MS,
   TOQUE_MIN_INTERVALO_PESSOA_MS,
   FASE_TODOS_MS,
+  ESPERA_CURTA_MS,
+  LIMITE_EMERGENCIA,
+  isentoDoTetoPorHora,
   duracaoDoPasso,
   ehPassoIndividual,
   esperaEmergenciaMs,
@@ -49,6 +53,12 @@ export interface EntradaAlarme {
 }
 
 export type ResultadoAcionar = 'tocando' | 'legado' | 'absorvido' | 'sem_responsavel' | 'erro';
+/** `entregues`: avisos comuns (push/e-mail) que saíram a quem tem app antigo nesta chamada. */
+export interface ResultadoAcionarDetalhado {
+  resultado: ResultadoAcionar;
+  entregues: number;
+}
+const R = (resultado: ResultadoAcionar, entregues = 0): ResultadoAcionarDetalhado => ({ resultado, entregues });
 
 interface Aparelho {
   id_user: number;
@@ -62,6 +72,7 @@ interface Pessoa {
   name: string | null;
   email: string | null;
   fcm_token: string | null;
+  interfone_receber?: number | null;
   /** Aparelhos com o alarme (alarme_versao >= 1). Vazio = legado (push comum + e-mail de hoje). */
   aparelhos: Aparelho[];
 }
@@ -112,6 +123,9 @@ const cortar = (s: string, n: number) => (s.length > n ? s.slice(0, n) : s);
 export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AlarmePlantaoService.name);
   private intervalo?: ReturnType<typeof setInterval>;
+  private readonly estado: EstadoCompartilhado;
+  /** Envios em segundo plano (e-mail do "todos", fim do visto/cancelamento): fora do lock do laço. */
+  private readonly pendentes = new Set<Promise<unknown>>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -119,7 +133,22 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
     private readonly notifications: NotificationsService,
     private readonly mail: MailService,
     @Optional() private readonly auditoria?: AuditoriaService,
-  ) {}
+  ) {
+    this.estado = new EstadoCompartilhado(prisma as any);
+  }
+
+  /** Espera os envios em segundo plano (testes e desligamento). Nunca lança. */
+  async ociosos(): Promise<void> {
+    while (this.pendentes.size) await Promise.allSettled([...this.pendentes]);
+  }
+
+  private emSegundoPlano(rotulo: string, fn: () => Promise<unknown>): void {
+    const p: Promise<unknown> = Promise.resolve()
+      .then(fn)
+      .catch((err) => this.logger.warn(`plantão: ${rotulo} falhou: ${err?.message ?? err}`))
+      .finally(() => this.pendentes.delete(p));
+    this.pendentes.add(p);
+  }
 
   onModuleInit() {
     if (process.env['NODE_ENV'] === 'test') return;
@@ -142,73 +171,70 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
    * (o `avisar` cai no caminho antigo).
    */
   async acionar(e: EntradaAlarme, agora: Date = new Date()): Promise<ResultadoAcionar> {
+    return (await this.acionarDetalhado(e, agora)).resultado;
+  }
+
+  /** O mesmo `acionar`, com quantos avisos comuns saíram (a fachada libera a janela de 1 h se nada saiu). */
+  async acionarDetalhado(e: EntradaAlarme, agora: Date = new Date()): Promise<ResultadoAcionarDetalhado> {
     try {
       const daHora = await this.responsaveis.daHora(e.idCondominio, e.motivo === 'emergencia' ? 'emergencia' : 'alarmes', agora);
       const fila = daHora.map((r) => r.idUser);
       if (fila.length === 0) {
         this.logger.warn(`plantão: alarme "${e.titulo}" (${e.chave}) sem responsável no condomínio ${e.idCondominio}`);
-        return 'sem_responsavel';
+        return R('sem_responsavel');
       }
       const r = await comLock(this.prisma as any, `plantao:alarme:${e.idCondominio}:${e.chave}`, () => this.acionarSobLock(e, fila, agora), {
         esperaSegundos: 5,
       });
       // Outra réplica está criando o mesmo fato agora.
-      return r.obtido ? r.valor : 'absorvido';
+      return r.obtido ? r.valor : R('absorvido');
     } catch (err: any) {
       this.logger.error(`plantão: alarme "${e?.titulo}" (${e?.chave}) falhou: ${err?.message ?? err}`);
-      return 'erro';
+      return R('erro');
     }
   }
 
-  private async acionarSobLock(e: EntradaAlarme, fila: number[], agora: Date): Promise<ResultadoAcionar> {
-    const pessoas = await this.pessoas(fila);
+  private async acionarSobLock(e: EntradaAlarme, fila: number[], agora: Date): Promise<ResultadoAcionarDetalhado> {
+    let pessoas = await this.pessoas(fila);
     if (pessoas.length === 0) {
       this.logger.warn(`plantão: alarme "${e.titulo}" (${e.chave}) sem responsável alcançável no condomínio ${e.idCondominio}`);
-      return 'sem_responsavel';
+      return R('sem_responsavel');
     }
-    // Anti-flood 1: o mesmo fato com um alarme aberto só conta.
+    const emergencia = e.motivo === 'emergencia';
+    // R7 (21): limite suave da emergência, o mesmo do chamar_responsavel — acima de 3 chamadas de
+    // emergência em 10 min no condomínio, a cascata só alcança quem não desligou o interfone.
+    if (emergencia && e.origem?.tipo === 'chamada' && (await this.acimaDoLimiteSuave(e.idCondominio, e.origem.id, agora))) {
+      pessoas = pessoas.filter((p) => Number(p.interfone_receber ?? 1) === 1);
+      this.logger.warn(`plantão: limite suave de emergência no condomínio ${e.idCondominio}; alarme só para quem recebe interfone`);
+      if (!pessoas.length) return R('legado');
+    }
+    const nomeCond = await this.nomeDoCondominio(e.idCondominio);
+    let legado = pessoas.filter((p) => p.aparelhos.length === 0);
+    let alarmaveis = pessoas.filter((p) => p.aparelhos.length > 0);
+
+    // Anti-flood 1: o mesmo fato com um alarme aberto só conta (o app antigo segue a janela de hoje).
     const aberto: LinhaAlarme | null = await this.db.plantao_Alarmes.findFirst({
       where: { id_condominio: e.idCondominio, chave: e.chave, encerrado_em: null },
       orderBy: { id: 'asc' },
     });
     if (aberto) {
       await this.contarRepeticao(aberto, agora);
-      return 'absorvido';
+      // R7 (20): 2ª emergência da mesma chamada com outra descrição → texto novo a quem está tocando.
+      if (emergencia && cortar(umaLinha(e.corpo), 255) !== aberto.corpo) await this.novoTextoDaEmergencia(aberto, e.corpo, agora);
+      const entregues = emergencia ? 0 : await this.legadoComJanela(aberto.id, aberto.passo, legado, e, nomeCond, agora);
+      return R('absorvido', entregues);
     }
-    // Anti-flood 2: depois do Ciente (10 min) ou do esgotado (30 min), a mesma chave só registra.
+    // Anti-flood 2 (R4): depois do Ciente ou do esgotado (10 min), a mesma chave não toca de novo; o app
+    // antigo segue exatamente a janela de hoje.
     const recente = await this.dentroDaJanela(e, agora);
     if (recente) {
       await this.contarRepeticao(recente, agora);
-      return 'absorvido';
+      const entregues = emergencia ? 0 : await this.legadoComJanela(recente.id, recente.passo, legado, e, nomeCond, agora);
+      return R('absorvido', entregues);
     }
 
-    const nomeCond = await this.nomeDoCondominio(e.idCondominio);
-    const emergencia = e.motivo === 'emergencia';
-    let legado = pessoas.filter((p) => p.aparelhos.length === 0);
-    let alarmaveis = pessoas.filter((p) => p.aparelhos.length > 0);
-
-    if (alarmaveis.length) {
-      // Anti-flood 3: no máximo 2 tocando por condomínio; o 3º é anexado ao mais antigo.
-      const tocando: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({
-        where: { id_condominio: e.idCondominio, encerrado_em: null, motivo: { not: 'teste' } },
-        orderBy: { id: 'asc' },
-      });
-      if (tocando.length >= MAX_TOCANDO_POR_CONDOMINIO) {
-        const velho = tocando[0];
-        await this.db.plantao_Alarmes.updateMany({
-          where: { id: velho.id },
-          data: {
-            corpo: cortar(`${velho.corpo} + ${umaLinha(e.titulo)}`, 255),
-            repeticoes: (velho.repeticoes ?? 0) + 1,
-            ultimo_evento_em: agora,
-          },
-        });
-        // Quem tem app antigo não perde o aviso em relação a hoje.
-        if (!emergencia && legado.length) await this.avisarLegado(velho.id, velho.passo, legado, e, nomeCond, agora);
-        this.logger.warn(`plantão: "${e.titulo}" (${e.chave}) anexado ao alarme #${velho.id} (${tocando.length} tocando no condomínio ${e.idCondominio})`);
-        return 'absorvido';
-      }
-      // Teto de cascatas por hora: acima dele, só o caminho antigo.
+    // R3: cada fato vira o seu alarme; teto de cascatas por hora, com pânico, porta violada e emergência isentos.
+    if (alarmaveis.length && !isentoDoTetoPorHora(e.motivo, e.chave)) {
       const naHora = await this.db.plantao_Alarmes.count({
         where: {
           id_condominio: e.idCondominio,
@@ -226,20 +252,64 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
 
     if (alarmaveis.length === 0) {
       // Emergência sem ninguém com o alarme: o caminho de hoje (InterfoneIaAlertaService) já avisa.
-      if (emergencia) return 'legado';
+      if (emergencia) return R('legado');
+      if (!(await this.pegarJanelaLegado(e, agora))) return R('absorvido');
       const linha = await this.criar(e, [], 0, agora, { encerrado: true });
-      await this.avisarLegado(linha.id, 0, legado, e, nomeCond, agora);
-      return 'legado';
+      const entregues = await this.avisarLegado(linha.id, 0, legado, e, nomeCond, agora);
+      if (!entregues) await this.liberarJanelaLegado(e);
+      return R('legado', entregues);
     }
 
     let passo = 0;
-    if (emergencia) passo = (await this.chamadaTocando(e, agora)) ? PASSO_ESPERA : PASSO_TODOS;
+    if (emergencia) passo = (await this.deveEsperarChamada(e, agora)) ? PASSO_ESPERA : PASSO_TODOS;
     const linha = await this.criar(e, alarmaveis.map((p) => p.id), passo, agora, {});
-    if (!emergencia && legado.length) await this.avisarLegado(linha.id, passo, legado, e, nomeCond, agora);
+    const entregues = !emergencia ? await this.legadoComJanela(linha.id, passo, legado, e, nomeCond, agora) : 0;
     // Toque na hora: o laço só age de novo no re-toque ou no fim do passo.
     if (passo !== PASSO_ESPERA) await this.entrarNoPasso(linha, passo, agora, alarmaveis, nomeCond);
     this.logger.log(`plantão: alarme #${linha.id} "${e.titulo}" (${e.chave}) tocando no condomínio ${e.idCondominio} (${alarmaveis.length} com alarme, ${legado.length} aviso comum)`);
-    return 'tocando';
+    return R('tocando', entregues);
+  }
+
+  /** Aviso comum a quem tem app antigo, com a janela de hoje (10 min por chave). Nada saiu → libera a janela. */
+  private async legadoComJanela(idAlarme: number, passo: number, legado: Pessoa[], e: EntradaAlarme, nomeCond: string, agora: Date): Promise<number> {
+    if (!legado.length) return 0;
+    if (!(await this.pegarJanelaLegado(e, agora))) return 0;
+    const entregues = await this.avisarLegado(idAlarme, passo, legado, e, nomeCond, agora);
+    if (!entregues) await this.liberarJanelaLegado(e);
+    return entregues;
+  }
+
+  private chaveJanelaLegado(e: { idCondominio: number; chave: string }): string {
+    return `plantao:alarme-legado:${e.idCondominio}:${e.chave}`;
+  }
+
+  private async pegarJanelaLegado(e: EntradaAlarme, agora: Date): Promise<boolean> {
+    return adquirirJanela(this.estado, this.chaveJanelaLegado(e), agora.getTime(), JANELA_LEGADO_MS);
+  }
+
+  private async liberarJanelaLegado(e: EntradaAlarme): Promise<void> {
+    await this.estado.remover(this.chaveJanelaLegado(e)).catch(() => undefined);
+  }
+
+  /** R7 (21): esta chamada já passou do limite suave de emergência do condomínio (estado do chamar_responsavel)? */
+  private async acimaDoLimiteSuave(idCondominio: number, idChamada: number, agora: Date): Promise<boolean> {
+    try {
+      const v = (await this.estado.obter<{ em: number; ids: number[] }>(`interfone:ia:emergencia:${idCondominio}`))?.valor;
+      if (!v || agora.getTime() - Number(v.em) >= LIMITE_EMERGENCIA.janelaMs) return false;
+      const ids = Array.isArray(v.ids) ? v.ids.map(Number) : [];
+      return !ids.includes(idChamada) && ids.length >= LIMITE_EMERGENCIA.chamadas;
+    } catch {
+      return false; // na dúvida, toca
+    }
+  }
+
+  /** R7 (20): a descrição nova da mesma emergência vai a quem está tocando (respeita o intervalo de re-toque). */
+  private async novoTextoDaEmergencia(a: LinhaAlarme, corpo: string, agora: Date): Promise<void> {
+    const novo = cortar(umaLinha(corpo), 255);
+    await this.db.plantao_Alarmes.updateMany({ where: { id: a.id }, data: { corpo: novo } });
+    // Na espera, a chamada do responsável está tocando: só o texto muda.
+    if (a.passo === PASSO_ESPERA || a.ciente_em || a.encerrado_em) return;
+    await this.tocar({ ...a, corpo: novo }, a.passo, agora, { reenvio: true });
   }
 
   private async criar(e: EntradaAlarme | { idCondominio: number; motivo: MotivoAlarme; chave: string; titulo: string; corpo: string; origem?: EntradaAlarme['origem'] },
@@ -272,55 +342,99 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
     });
   }
 
-  /** Alarme da mesma chave encerrado há pouco (Ciente 10 min; esgotado 30 min, ou 10 min se foi só aviso comum). */
+  /** Alarme que tocou, da mesma chave, encerrado há menos de 10 min por Ciente ou esgotado (R4). */
   private async dentroDaJanela(e: EntradaAlarme, agora: Date): Promise<LinhaAlarme | null> {
     const recentes: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({
-      where: { id_condominio: e.idCondominio, chave: e.chave, encerrado_em: { gte: new Date(agora.getTime() - JANELA_POS_ESGOTADO_MS) } },
+      where: {
+        id_condominio: e.idCondominio,
+        chave: e.chave,
+        fila: { not: '[]' },
+        encerrado_motivo: { in: ['ciente', 'esgotado'] },
+        encerrado_em: { gte: new Date(agora.getTime() - Math.max(JANELA_POS_CIENTE_MS, JANELA_POS_ESGOTADO_MS)) },
+      },
       orderBy: { id: 'desc' },
-      take: 5,
+      take: 1,
     });
-    for (const r of recentes) {
-      const ha = agora.getTime() - new Date(r.encerrado_em as Date).getTime();
-      if (r.encerrado_motivo === 'ciente' && ha < JANELA_POS_CIENTE_MS) return r;
-      if (r.encerrado_motivo !== 'esgotado') continue;
-      if (lerFila(r.fila).length > 0) return r; // tocou como alarme: 30 min
-      if (ha >= JANELA_LEGADO_MS) continue;
-      // Só aviso comum: a janela de hoje (10 min), e só se algo saiu (senão o próximo tenta de novo).
-      const saiu = await this.db.plantao_Alarmes_Toques.count({ where: { id_alarme: r.id, resultado: 'ok' } });
-      if (saiu > 0) return r;
-    }
-    return null;
+    const r = recentes[0];
+    if (!r) return null;
+    const ha = agora.getTime() - new Date(r.encerrado_em as Date).getTime();
+    const janela = r.encerrado_motivo === 'ciente' ? JANELA_POS_CIENTE_MS : JANELA_POS_ESGOTADO_MS;
+    return ha < janela ? r : null;
   }
 
-  /** Emergência com a chamada do responsável tocando agora (a IA chamou `chamar_responsavel` de emergência). */
-  private async chamadaTocando(e: EntradaAlarme, agora: Date): Promise<boolean> {
+  /**
+   * R7 (17): emergência que nasce de uma chamada espera antes de tocar como alarme — a chamada do
+   * responsável já toca (`ia_responsavel_motivo = 'emergencia'` dentro da janela de toque) ou a chamada
+   * ainda está com a IA (ela pode chamar o responsável logo depois; espera curta de 10 s).
+   */
+  private async deveEsperarChamada(e: EntradaAlarme, agora: Date): Promise<boolean> {
     if (e.origem?.tipo !== 'chamada') return false;
     const c = await this.db.interfone_Chamadas.findUnique({
       where: { id: e.origem.id },
-      select: { ia_responsavel_motivo: true, ia_chamando_em: true, atendida_por_tipo: true },
+      select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true },
     });
-    if (!c || c.ia_responsavel_motivo !== 'emergencia' || !c.ia_chamando_em) return false;
-    const espera = await this.esperaDoCondominio(e.idCondominio);
-    return agora.getTime() - new Date(c.ia_chamando_em).getTime() < espera;
+    if (!c) return false;
+    if (c.ia_responsavel_motivo === 'emergencia' && c.ia_chamando_em) {
+      const espera = await this.esperaDoCondominio(e.idCondominio);
+      if (agora.getTime() - new Date(c.ia_chamando_em).getTime() < espera) return true;
+    }
+    return c.estado === 'ia';
+  }
+
+  /**
+   * Até quando a emergência espera a chamada (R7 17/22): rodada de responsável de emergência tocando →
+   * `ia_chamando_em` + janela de toque (mín. 10 s do início); sem rodada → 10 s; chamada fora da IA
+   * (encerrada ou atendida por outro) → já.
+   */
+  private async fimDaEspera(a: LinhaAlarme, ini: number, t: number): Promise<number> {
+    const c = a.origem_id
+      ? await this.db.interfone_Chamadas.findUnique({
+          where: { id: a.origem_id },
+          select: { estado: true, ia_responsavel_motivo: true, ia_chamando_em: true },
+        })
+      : null;
+    if (!c || c.estado !== 'ia') return t;
+    if (c.ia_responsavel_motivo === 'emergencia' && c.ia_chamando_em) {
+      const espera = await this.esperaDoCondominio(a.id_condominio);
+      return Math.max(ini + ESPERA_CURTA_MS, new Date(c.ia_chamando_em).getTime() + espera);
+    }
+    return ini + ESPERA_CURTA_MS;
   }
 
   // ─────────────────────────────────────────── laço
 
-  /** Um tick: só uma réplica por vez; nunca lança. */
+  /**
+   * Um tick: só uma réplica por vez; nunca lança. Cada alarme usa o relógio do momento em que é
+   * processado (R6). Emergência com chamada: o atendimento é conferido a cada tick (R7).
+   */
   async rodada(agora?: Date): Promise<void> {
     try {
       await executarComLock(this.prisma as any, 'plantao:alarmes', async () => {
-        const quando = agora ?? new Date();
+        const relogio = () => agora ?? new Date();
         const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({
-          where: { encerrado_em: null, ciente_em: null, proximo_em: { lte: quando } },
+          where: { encerrado_em: null, ciente_em: null, proximo_em: { lte: relogio() } },
           orderBy: { proximo_em: 'asc' },
           take: LIMITE_POR_RODADA,
         });
         for (const a of linhas) {
           try {
-            await this.processar(a, quando);
+            await this.processar(a, relogio());
           } catch (err: any) {
             this.logger.error(`plantão: alarme #${a.id} falhou na rodada: ${err?.message ?? err}`);
+          }
+        }
+        const vistos = new Set(linhas.map((l) => l.id));
+        const emergencias: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({
+          where: { encerrado_em: null, ciente_em: null, motivo: 'emergencia', origem_tipo: 'chamada' },
+          take: LIMITE_POR_RODADA,
+        });
+        for (const a of emergencias) {
+          if (vistos.has(a.id)) continue;
+          try {
+            const quem = await this.atendeuEmergencia(a, lerFila(a.fila));
+            if (quem) await this.registrarCiente(a, quem.id, quem.nome, 'chamada', relogio());
+          } catch (err: any) {
+            this.logger.error(`plantão: emergência #${a.id} falhou na rodada: ${err?.message ?? err}`);
           }
         }
       });
@@ -344,12 +458,12 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (a.passo === PASSO_ESPERA) {
-      const espera = await this.esperaDoCondominio(a.id_condominio);
-      if (t >= ini + espera) {
+      const fim = await this.fimDaEspera(a, ini, t);
+      if (t >= fim) {
         await this.mudarPasso(a, PASSO_TODOS, agora);
         return;
       }
-      await this.adiar(a, proximoEm(PASSO_ESPERA, ini, t, espera));
+      await this.adiar(a, new Date(Math.min(fim, t + TICK_MS)));
       return;
     }
 
@@ -361,8 +475,10 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
           return;
         }
         const anterior = fila[a.passo];
-        const ok = await this.mudarPasso(a, proximoPasso(a.passo, fila.length), agora);
-        if (ok && anterior && !(await this.disseNaoPosso(a.id, anterior))) {
+        const proximo = proximoPasso(a.passo, fila.length);
+        const ok = await this.mudarPasso(a, proximo, agora);
+        // R1: no "todos" o anterior volta a tocar — nada de "passou". R5: só com o alarme ainda aberto.
+        if (ok && proximo !== PASSO_TODOS && anterior && !(await this.disseNaoPosso(a.id, anterior)) && (await this.aberto(a.id))) {
           await this.enviarFim(a, 'passou', 'Alarme passou para o próximo responsável. Toque para ver.', { so: [anterior] });
         }
         return;
@@ -407,7 +523,8 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
   private async entrarNoPasso(a: LinhaAlarme, passo: number, agora: Date, pessoas?: Pessoa[], nomeCond?: string): Promise<void> {
     const r = await this.tocar(a, passo, agora, { pessoas, nomeCond });
     if (passo === PASSO_TODOS) {
-      await this.emailDoTodos(a, pessoas, nomeCond, agora);
+      // R6: o e-mail sai em segundo plano, fora do lock do laço (e do prazo da IA).
+      this.emSegundoPlano(`e-mail do alarme #${a.id}`, () => this.emailDoTodos(a, pessoas, nomeCond, agora));
       return;
     }
     // Token morto: a pessoa não foi alcançada e a cascata não espera por ela (passo encurtado para 0).
@@ -431,13 +548,16 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Manda o push de alarme aos alvos do passo. Re-toque: só iPhone (o Android segue tocando sozinho).
-   * Teto por pessoa: 1 toque a cada 20 s (somando os alarmes) e 20 por hora → registra `teto`.
+   * R2: o toque de ENTRADA sempre sai; acima de 20 entradas/hora a pessoa recebe o push comum + e-mail
+   * (Toque `teto`). Re-toque e reenvio: no máximo 1 a cada 20 s por pessoa, somando os alarmes.
+   * R5: o Toque nasce `enviando` antes do envio; depois, se o alarme foi encerrado no meio, o fim vai
+   * a quem acabou de ser tocado.
    */
   private async tocar(
     a: LinhaAlarme,
     passo: number,
     agora: Date,
-    o: { retoque?: boolean; pessoas?: Pessoa[]; nomeCond?: string } = {},
+    o: { retoque?: boolean; reenvio?: boolean; pessoas?: Pessoa[]; nomeCond?: string } = {},
   ): Promise<{ mortos: boolean }> {
     const alvos = await this.alvos(a, passo, o.pessoas);
     if (!alvos.length) return { mortos: false };
@@ -454,18 +574,28 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
       criadoEm: new Date(a.created_at ?? agora),
       passo,
     };
+    const entrada = !o.retoque && !o.reenvio;
     let mortos = true;
+    const tocadosAgora: number[] = [];
     for (const p of alvos) {
       const aparelhos = o.retoque ? p.aparelhos.filter((d) => ehIos(d.plataforma)) : p.aparelhos;
       if (!aparelhos.length) {
         mortos = false;
         continue;
       }
-      if (await this.passouDoTeto(p.id, agora)) {
-        await this.registrarToque(a.id, p.id, passo, 'alarme', 'teto', agora);
+      if (!entrada && (await this.tocadoHaPouco(p.id, agora))) {
         mortos = false;
         continue;
       }
+      if (entrada && (await this.passouDoTetoHora(p.id, agora))) {
+        mortos = false;
+        await this.registrarToque(a.id, p.id, passo, 'alarme', 'teto', agora);
+        // Nunca silêncio: acima do teto, o aviso comum de hoje.
+        await this.avisarLegado(a.id, passo, [p], this.entradaDaLinha(a), nomeCond, agora);
+        continue;
+      }
+      const idToque = await this.registrarToque(a.id, p.id, passo, entrada ? 'alarme' : 'retoque', 'enviando', agora);
+      tocadosAgora.push(p.id);
       const resultados = await Promise.all(
         aparelhos.map((d) =>
           this.notifications
@@ -475,19 +605,55 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
       );
       const ok = resultados.includes('ok');
       if (!resultados.every((r) => r === 'morto')) mortos = false;
-      await this.registrarToque(a.id, p.id, passo, 'alarme', ok ? 'ok' : 'falha', agora);
+      if (idToque) {
+        await this.db.plantao_Alarmes_Toques
+          .updateMany({ where: { id: idToque }, data: { resultado: ok ? 'ok' : 'falha' } })
+          .catch(() => undefined);
+      }
+    }
+    // R5: Ciente/visto/cancelamento no meio do envio → o fim também vai a quem acabou de tocar.
+    if (tocadosAgora.length) {
+      const depois = await this.carregar(a.id);
+      if (depois?.encerrado_em) {
+        const motivo = (depois.encerrado_motivo as MotivoFimAlarme) || 'cancelado';
+        const texto = depois.ciente_em ? `${depois.ciente_nome ?? 'Alguém'} está cuidando` : 'O alarme foi encerrado.';
+        await this.enviarFim(depois, motivo, texto, { so: tocadosAgora, cienteNome: depois.ciente_nome, cientePor: depois.ciente_por });
+      }
     }
     return { mortos };
   }
 
-  private async passouDoTeto(idUser: number, agora: Date): Promise<boolean> {
-    const t = agora.getTime();
-    const recentes: Array<{ criado_em: Date }> = await this.db.plantao_Alarmes_Toques.findMany({
-      where: { id_user: idUser, canal: 'alarme', resultado: 'ok', criado_em: { gte: new Date(t - UMA_HORA_MS) } },
-      select: { criado_em: true },
+  /** A linha do alarme como entrada (para o aviso comum de quem passou do teto). */
+  private entradaDaLinha(a: LinhaAlarme): EntradaAlarme {
+    return {
+      idCondominio: a.id_condominio,
+      motivo: (a.motivo === 'teste' ? 'alarme' : a.motivo) as EntradaAlarme['motivo'],
+      chave: a.chave,
+      titulo: a.titulo,
+      corpo: a.corpo,
+      quando: new Date(a.created_at),
+    };
+  }
+
+  /** Re-toque/reenvio a esta pessoa nos últimos 20 s (qualquer alarme)? */
+  private async tocadoHaPouco(idUser: number, agora: Date): Promise<boolean> {
+    const n = await this.db.plantao_Alarmes_Toques.count({
+      where: {
+        id_user: idUser,
+        canal: { in: ['alarme', 'retoque'] },
+        resultado: { in: ['ok', 'enviando'] },
+        criado_em: { gte: new Date(agora.getTime() - TOQUE_MIN_INTERVALO_PESSOA_MS) },
+      },
     });
-    if (recentes.length >= MAX_TOQUES_PESSOA_HORA) return true;
-    return recentes.some((r) => t - new Date(r.criado_em).getTime() < TOQUE_MIN_INTERVALO_PESSOA_MS);
+    return n > 0;
+  }
+
+  /** 20 toques de ENTRADA na última hora (re-toques não contam). */
+  private async passouDoTetoHora(idUser: number, agora: Date): Promise<boolean> {
+    const n = await this.db.plantao_Alarmes_Toques.count({
+      where: { id_user: idUser, canal: 'alarme', resultado: { in: ['ok', 'enviando'] }, criado_em: { gte: new Date(agora.getTime() - UMA_HORA_MS) } },
+    });
+    return n >= MAX_TOQUES_PESSOA_HORA;
   }
 
   /** Entrada no "todos": e-mail uma vez a quem está na fila e tem e-mail ("ninguém confirmou ainda"). */
@@ -522,23 +688,41 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Encerra (condicional) e manda o fim a quem tocou. */
-  private async encerrar(a: LinhaAlarme, motivo: 'esgotado' | 'resolvido' | 'cancelado', agora: Date, texto: string): Promise<boolean> {
+  private async encerrar(a: LinhaAlarme, motivo: 'esgotado' | 'resolvido' | 'cancelado', agora: Date, texto: string, fundo = false): Promise<boolean> {
     const w = await this.db.plantao_Alarmes.updateMany({
       where: { id: a.id, ciente_em: null, encerrado_em: null },
       data: { encerrado_em: agora, encerrado_motivo: motivo },
     });
     if (w.count !== 1) return false;
-    await this.enviarFim(a, motivo, texto, {});
+    // R9: visto/cancelamento não esperam os envios FCM do fim.
+    if (fundo) this.emSegundoPlano(`fim do alarme #${a.id}`, () => this.enviarFim(a, motivo, texto, {}));
+    else await this.enviarFim(a, motivo, texto, {});
     return true;
   }
 
-  /** Fim (`plantao_alarme_fim`) a quem recebeu o push de alarme, menos `exceto`; ou só a `so`. */
-  private async enviarFim(a: LinhaAlarme, motivo: MotivoFimAlarme, texto: string, o: { exceto?: number; so?: number[]; cienteNome?: string | null }): Promise<void> {
+  /**
+   * Fim (`plantao_alarme_fim`) a todos os aparelhos de quem recebeu (ou está recebendo) o push de alarme,
+   * inclusive quem deu Ciente (R5: o app dele mostra "você está cuidando" pelo `ciente_por`); ou só a `so`.
+   */
+  private async enviarFim(
+    a: LinhaAlarme,
+    motivo: MotivoFimAlarme,
+    texto: string,
+    o: { so?: number[]; cienteNome?: string | null; cientePor?: number | null },
+  ): Promise<void> {
     try {
-      const ids = o.so ?? (await this.tocados(a.id)).filter((id) => id !== o.exceto);
+      const ids = o.so ?? (await this.tocados(a.id));
       if (!ids.length) return;
       const pessoas = await this.pessoas(ids);
-      const carga: CargaFimAlarme = { tipo: 'fim', id: a.id, motivo, texto, titulo: a.titulo, cienteNome: o.cienteNome ?? null };
+      const carga: CargaFimAlarme = {
+        tipo: 'fim',
+        id: a.id,
+        motivo,
+        texto,
+        titulo: a.titulo,
+        cienteNome: o.cienteNome ?? null,
+        cientePor: o.cientePor ?? null,
+      };
       for (const p of pessoas) {
         if (!p.aparelhos.length) continue;
         const r = await Promise.all(p.aparelhos.map((d) => this.notifications.enviarAlarme(d.fcm_token, d.plataforma, carga).catch(() => 'falha' as const)));
@@ -598,7 +782,7 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
       })
       .catch(() => undefined);
     const texto = origem === 'chamada' ? `${nome} atendeu a emergência` : `${nome} está cuidando`;
-    await this.enviarFim(a, 'ciente', texto, { exceto: idUser, cienteNome: nome });
+    await this.enviarFim(a, 'ciente', texto, { cienteNome: nome, cientePor: idUser });
     this.logger.log(`plantão: alarme #${a.id} com Ciente (${origem}) no condomínio ${a.id_condominio}`);
     return true;
   }
@@ -737,7 +921,7 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
   async resolverPorOrigem(tipo: 'guarita_alerta', id: number, quem: string): Promise<void> {
     try {
       const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({ where: { origem_tipo: tipo, origem_id: id, encerrado_em: null } });
-      for (const a of linhas) await this.encerrar(a, 'resolvido', new Date(), `Visto no console por ${umaLinha(quem) || 'alguém'}`);
+      for (const a of linhas) await this.encerrar(a, 'resolvido', new Date(), `Visto no console por ${umaLinha(quem) || 'alguém'}`, true);
     } catch (err: any) {
       this.logger.warn(`plantão: resolver o alarme do alerta ${id} falhou: ${err?.message ?? err}`);
     }
@@ -747,9 +931,23 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
   async cancelarPorChave(idCondominio: number, chave: string, texto: string): Promise<void> {
     try {
       const linhas: LinhaAlarme[] = await this.db.plantao_Alarmes.findMany({ where: { id_condominio: idCondominio, chave, encerrado_em: null } });
-      for (const a of linhas) await this.encerrar(a, 'cancelado', new Date(), texto);
+      for (const a of linhas) await this.encerrar(a, 'cancelado', new Date(), texto, true);
     } catch (err: any) {
       this.logger.warn(`plantão: cancelar o alarme ${chave} do condomínio ${idCondominio} falhou: ${err?.message ?? err}`);
+    }
+  }
+
+  /**
+   * Há na fila da hora (deste motivo) alguém com o app do alarme (alarme_versao >= 1, logado)? Barato e
+   * sem efeito colateral (a emergência da IA decide o "entregue"). Falha → false.
+   */
+  async temAlarmaveis(idCondominio: number, motivo: 'emergencia'): Promise<boolean> {
+    try {
+      const fila = (await this.responsaveis.daHora(idCondominio, motivo, new Date())).map((r) => r.idUser);
+      if (!fila.length) return false;
+      return (await this.pessoas(fila)).some((p) => p.aparelhos.length > 0);
+    } catch {
+      return false;
     }
   }
 
@@ -831,16 +1029,25 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
   /** Quem recebeu o push de alarme deste alarme. */
   private async tocados(idAlarme: number): Promise<number[]> {
     const l: Array<{ id_user: number }> = await this.db.plantao_Alarmes_Toques.findMany({
-      where: { id_alarme: idAlarme, canal: 'alarme' },
+      where: { id_alarme: idAlarme, canal: { in: ['alarme', 'retoque'] }, resultado: { in: ['ok', 'enviando', 'falha'] } },
       select: { id_user: true },
     });
     return [...new Set(l.map((x) => x.id_user))];
   }
 
-  private async registrarToque(idAlarme: number, idUser: number, passo: number, canal: string, resultado: string, agora: Date): Promise<void> {
-    await this.db.plantao_Alarmes_Toques
-      .create({ data: { id_alarme: idAlarme, id_user: idUser, passo, canal, resultado, criado_em: agora } })
-      .catch((err: any) => this.logger.warn(`plantão: toque do alarme #${idAlarme} não gravou: ${err?.message ?? err}`));
+  private async registrarToque(idAlarme: number, idUser: number, passo: number, canal: string, resultado: string, agora: Date): Promise<number | null> {
+    try {
+      const t = await this.db.plantao_Alarmes_Toques.create({ data: { id_alarme: idAlarme, id_user: idUser, passo, canal, resultado, criado_em: agora } });
+      return t?.id ?? null;
+    } catch (err: any) {
+      this.logger.warn(`plantão: toque do alarme #${idAlarme} não gravou: ${err?.message ?? err}`);
+      return null;
+    }
+  }
+
+  private async aberto(id: number): Promise<boolean> {
+    const a = await this.carregar(id);
+    return !!a && !a.encerrado_em && !a.ciente_em;
   }
 
   /**
@@ -851,10 +1058,11 @@ export class AlarmePlantaoService implements OnModuleInit, OnModuleDestroy {
   private async pessoas(ids: number[]): Promise<Pessoa[]> {
     const unicos = [...new Set(ids.filter((n) => Number.isInteger(n) && n > 0))];
     if (!unicos.length) return [];
-    const users: Array<{ id: number; name: string | null; email: string | null; fcm_token: string | null }> = await this.db.users.findMany({
-      where: { id: { in: unicos } },
-      select: { id: true, name: true, email: true, fcm_token: true },
-    });
+    const users: Array<{ id: number; name: string | null; email: string | null; fcm_token: string | null; interfone_receber: number | null }> =
+      await this.db.users.findMany({
+        where: { id: { in: unicos } },
+        select: { id: true, name: true, email: true, fcm_token: true, interfone_receber: true },
+      });
     const aparelhos: Aparelho[] = await this.db.users_Devices.findMany({
       where: { id_user: { in: unicos }, alarme_versao: { gte: 1 } },
       select: { id_user: true, fcm_token: true, plataforma: true, alarme_critico: true },

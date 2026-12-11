@@ -50,18 +50,23 @@ export const TOQUE_APTO_S = { min: 15, max: 60, padrao: 30 } as const;
 
 /** Mesma chave depois do Ciente: só registra, sem tocar (a mesma janela de hoje). */
 export const JANELA_POS_CIENTE_MS = 10 * 60_000;
-/** Mesma chave depois de `esgotado` (com toque de alarme): só registra. */
-export const JANELA_POS_ESGOTADO_MS = 30 * 60_000;
-/** Mesma chave depois de um aviso só pelo caminho antigo (todos com app antigo): a janela de hoje. */
+/** Mesma chave depois de `esgotado`: só registra (segura só a cascata; o app antigo segue a janela de hoje). */
+export const JANELA_POS_ESGOTADO_MS = 10 * 60_000;
+/** Aviso comum a quem tem app antigo: a janela de hoje (JANELA_PADRAO_PLANTAO_MS), nem mais nem menos. */
 export const JANELA_LEGADO_MS = 10 * 60_000;
-/** Por condomínio: no máximo 2 alarmes tocando; do 3º em diante o fato é anexado ao mais antigo. */
-export const MAX_TOCANDO_POR_CONDOMINIO = 2;
-/** Por condomínio: no máximo 6 cascatas por hora; acima disso, só o caminho antigo. */
+/**
+ * Por condomínio: no máximo 6 cascatas por hora; acima disso, só o caminho antigo. Emergência, pânico e
+ * porta violada são isentos (um pânico nunca fica mudo por anti-flood).
+ */
 export const MAX_CASCATAS_POR_HORA = 6;
-/** Por pessoa: no máximo 1 toque a cada 20 s, somando todos os alarmes. */
+/** Por pessoa: re-toques no máximo 1 a cada 20 s, somando todos os alarmes (o toque de entrada sempre sai). */
 export const TOQUE_MIN_INTERVALO_PESSOA_MS = 20_000;
-/** Por pessoa: no máximo 20 toques por hora. */
+/** Por pessoa: no máximo 20 toques de ENTRADA por hora; acima, a pessoa recebe o push comum + e-mail. */
 export const MAX_TOQUES_PESSOA_HORA = 20;
+/** Emergência com chamada na IA sem rodada de responsável: espera curta antes do "todos". */
+export const ESPERA_CURTA_MS = 10_000;
+/** Limite suave da emergência (o mesmo do chamar_responsavel): acima, só quem não desligou o interfone. */
+export const LIMITE_EMERGENCIA = { chamadas: 3, janelaMs: 10 * 60_000 } as const;
 /** "Testar alarme": no máximo 3 por hora por pessoa. */
 export const MAX_TESTES_POR_HORA = 3;
 /** Critical Alerts no iPhone: só depois do aval da Apple (entitlement). */
@@ -108,4 +113,9 @@ export function lerFila(texto: string | null | undefined): number[] {
   } catch {
     return [];
   }
+}
+
+/** Fora do teto de cascatas por hora: emergência, pânico e porta violada. */
+export function isentoDoTetoPorHora(motivo: string, chave: string): boolean {
+  return motivo === 'emergencia' || chave.startsWith('alarme:panico:') || chave.startsWith('alarme:porta_violada:');
 }

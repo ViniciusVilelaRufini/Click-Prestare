@@ -121,14 +121,15 @@ describe('AlertaPlantaoService', () => {
 });
 
 describe('AlertaPlantaoService como fachada do alarme que acorda', () => {
-  function comAlarme(resposta: string | Error) {
+  function comAlarme(resposta: string | Error, entregues?: number) {
     const m = montar();
     const alarmes: any = {
-      acionar: jest.fn(async () => {
+      acionarDetalhado: jest.fn(async () => {
         if (resposta instanceof Error) throw resposta;
-        return resposta;
+        return { resultado: resposta, entregues: entregues ?? 1 };
       }),
     };
+    alarmes.acionar = alarmes.acionarDetalhado;
     (m.svc as any).alarmes = alarmes;
     return { ...m, alarmes };
   }
@@ -172,6 +173,14 @@ describe('AlertaPlantaoService como fachada do alarme que acorda', () => {
   it('absorvido → repetido; sem_responsavel → sem_responsavel', async () => {
     expect(await comAlarme('absorvido').svc.avisar(panico, AGORA)).toEqual({ avisados: 0, motivo: 'repetido' });
     expect(await comAlarme('sem_responsavel').svc.avisar(panico, AGORA)).toEqual({ avisados: 0, motivo: 'sem_responsavel' });
+  });
+
+  it('R8: voz fora só com app antigo e nada saiu → libera a janela de 1 h (o próximo minuto tenta de novo)', async () => {
+    const { svc, alarmes } = comAlarme('legado', 0);
+    const voz = { ...alerta, chave: 'voz_fora', alarme: 'voz_fora' as const };
+    expect(await svc.avisar(voz, AGORA, 60 * 60_000)).toEqual({ avisados: 1 });
+    await svc.avisar(voz, new Date(AGORA.getTime() + 60_000), 60 * 60_000);
+    expect(alarmes.acionarDetalhado).toHaveBeenCalledTimes(2);
   });
 
   it('janela maior (voz fora, 1 por hora) continua como 1ª barreira antes da cascata', async () => {

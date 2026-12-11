@@ -78,9 +78,16 @@ describe('alarme-cargas', () => {
       type: 'plantao_alarme_fim',
       id: '123',
       motivo: 'passou',
+      corpo: 'Ana está cuidando',
       texto: 'Ana está cuidando',
       titulo: 'Pânico acionado',
       ciente_nome: '',
+      ciente_por: '',
     });
+  });
+
+  it('R10: o fim leva o texto em `corpo` (chave que o app lê) e `ciente_por`', () => {
+    const m: any = mensagemDoAlarme('tok', 'android', { ...fim, cientePor: 51 }, { agoraMs: AGORA });
+    expect(m.data).toEqual(expect.objectContaining({ id: '123', motivo: 'ciente', corpo: 'Ana está cuidando', ciente_nome: 'Ana', ciente_por: '51' }));
   });
 });

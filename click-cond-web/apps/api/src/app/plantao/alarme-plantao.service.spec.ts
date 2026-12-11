@@ -98,6 +98,7 @@ describe('AlarmePlantaoService.acionar', () => {
     expect(r).toBe('tocando');
     expect(linha().passo).toBe(PASSO_TODOS);
     for (const t of ['tok-ana', 'tok-beto', 'tok-caio']) expect(alarmesPara(t)).toHaveLength(1);
+    await svc.ociosos();
     expect(mail.sendAlertaPlantao.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['ana@x.test', 'beto@x.test', 'caio@x.test']);
     // O aviso comum da emergência é do InterfoneIaAlertaService (caminho de hoje).
     expect(notifications.sendPushNotification).not.toHaveBeenCalled();
@@ -131,17 +132,18 @@ describe('AlarmePlantaoService.acionar', () => {
     expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ acao: 'PLANTAO_ALARME_CIENTE' }));
   });
 
-  it('emergência já no "todos": responsável atende a chamada → ciente automático no próximo tick', async () => {
-    const { svc, tabelas, linha } = montar({ extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia' }] } });
+  it('R7 (6/16): emergência já no "todos": responsável atende a chamada → ciente automático no tick seguinte (não espera o re-toque) e ele também recebe o fim', async () => {
+    const { svc, tabelas, linha, alarmesPara } = montar({ extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'atendida' }] } });
     await svc.acionar({ ...panico, motivo: 'emergencia', chave: 'emergencia:chamada:900', origem: { tipo: 'chamada', id: 900 } }, em(0));
     expect(linha().passo).toBe(PASSO_TODOS);
     // Um estranho atendendo não conta.
     Object.assign(tabelas['interfone_Chamadas'][0], { atendida_por_tipo: 'morador', atendida_por_id: 60, atendida_por_nome: 'X' });
-    await svc.rodada(em(30));
+    await svc.rodada(em(5));
     expect(linha().ciente_em).toBeNull();
     Object.assign(tabelas['interfone_Chamadas'][0], { atendida_por_id: 52, atendida_por_nome: 'Caio' });
-    await svc.rodada(em(60));
+    await svc.rodada(em(10));
     expect(linha()).toMatchObject({ ciente_origem: 'chamada', ciente_nome: 'Caio' });
+    expect(alarmesPara('tok-caio', 'fim')[0][2]).toMatchObject({ motivo: 'ciente', cientePor: 52 });
   });
 
   it('erro do banco → erro (o avisar cai no legado), nunca lança', async () => {
@@ -185,9 +187,11 @@ describe('AlarmePlantaoService laço', () => {
     expect(linha().passo).toBe(PASSO_TODOS);
     // 53 (4º da fila) só toca no "todos".
     expect(alarmesPara('tok-duda')).toHaveLength(1);
+    await svc.ociosos();
     expect(mail.sendAlertaPlantao).toHaveBeenCalledTimes(4);
     await svc.rodada(em(210));
     await svc.rodada(em(240));
+    await svc.ociosos();
     expect(mail.sendAlertaPlantao).toHaveBeenCalledTimes(4);
     await svc.rodada(em(360));
     expect(linha()).toMatchObject({ encerrado_motivo: 'esgotado' });
@@ -255,7 +259,7 @@ describe('AlarmePlantaoService.ciente', () => {
     expect(await svc.ciente(1, 50)).toEqual({ ok: false, motivo: 'encerrado' });
   });
 
-  it('grava o visto do Guarita, a auditoria e manda o fim a todos menos quem confirmou', async () => {
+  it('grava o visto do Guarita, a auditoria e manda o fim a todos, inclusive quem confirmou (R5, com ciente_por)', async () => {
     const { svc, tabelas, auditoria, alarmesPara } = montar();
     await svc.acionar(panico, em(0));
     for (const s of [60, 120, 180]) await svc.rodada(em(s));
@@ -268,8 +272,8 @@ describe('AlarmePlantaoService.ciente', () => {
     const fins = (t: string) => alarmesPara(t, 'fim').filter((c: any[]) => c[2].motivo === 'ciente');
     expect(fins('tok-ana')).toHaveLength(1);
     expect(fins('tok-caio')).toHaveLength(1);
-    expect(fins('tok-beto')).toHaveLength(0);
-    expect(fins('tok-ana')[0][2]).toMatchObject({ texto: 'Beto está cuidando', cienteNome: 'Beto' });
+    expect(fins('tok-beto')).toHaveLength(1);
+    expect(fins('tok-ana')[0][2]).toMatchObject({ texto: 'Beto está cuidando', cienteNome: 'Beto', cientePor: 51 });
   });
 });
 
@@ -311,13 +315,14 @@ describe('AlarmePlantaoService anti-flood', () => {
     expect(linha().repeticoes).toBe(1);
   });
 
-  it('3º alarme do condomínio é anexado ao mais antigo', async () => {
-    const { svc, linha, tabelas } = montar();
+  it('R3: o 3º fato (chave diferente) vira o seu próprio alarme e toca; nada é anexado', async () => {
+    const { svc, linha, tabelas, alarmesPara } = montar();
     await svc.acionar(panico, em(0));
-    await svc.acionar({ ...panico, chave: 'alarme:panico:device:4' }, em(1));
-    expect(await svc.acionar({ ...panico, chave: 'alarme:porta_violada:device:5', titulo: 'Porta violada' }, em(2))).toBe('absorvido');
-    expect(tabelas['plantao_Alarmes']).toHaveLength(2);
-    expect(linha(1).corpo).toContain('+ Porta violada');
+    await svc.acionar({ ...panico, chave: 'alarme:panico:device:4' }, em(30));
+    expect(await svc.acionar({ ...panico, chave: 'alarme:porta_violada:device:5', titulo: 'Porta violada' }, em(60))).toBe('tocando');
+    expect(tabelas['plantao_Alarmes']).toHaveLength(3);
+    expect(linha(1).corpo).toBe('Pânico no Portão 1');
+    expect(alarmesPara('tok-ana').filter((c: any[]) => c[2].id === 3)).toHaveLength(1);
   });
 
   it('teto de 6 cascatas por hora → só o caminho antigo', async () => {
@@ -326,22 +331,57 @@ describe('AlarmePlantaoService anti-flood', () => {
       proximo_em: em(-600), passo_iniciado_em: em(-600), created_at: em(-600), encerrado_em: em(-500), encerrado_motivo: 'ciente',
     }));
     const { svc, notifications } = montar({ extra: { plantao_Alarmes: velhos } });
-    expect(await svc.acionar(panico, em(0))).toBe('legado');
+    const voz: EntradaAlarme = { idCondominio: 1, motivo: 'voz_fora', chave: 'voz_fora', titulo: 'Portaria virtual fora do ar', corpo: 'x' };
+    expect(await svc.acionar(voz, em(0))).toBe('legado');
     expect(notifications.enviarAlarme).not.toHaveBeenCalled();
     expect(notifications.sendPushNotification).toHaveBeenCalledTimes(4);
   });
 
-  it('teto por pessoa: 1 toque a cada 20 s e 20 por hora → registra "teto"', async () => {
-    const recente = [{ id: 1, id_alarme: 999, id_user: 50, passo: 0, canal: 'alarme', resultado: 'ok', criado_em: em(-10) }];
-    const a = montar({ extra: { plantao_Alarmes_Toques: recente } });
-    await a.svc.acionar(panico, em(0));
-    expect(a.alarmesPara('tok-ana')).toHaveLength(0);
-    expect(a.tabelas['plantao_Alarmes_Toques'].some((t) => t.id_user === 50 && t.resultado === 'teto')).toBe(true);
+  it('R3: pânico, porta violada e emergência são isentos do teto de 6 por hora', async () => {
+    const velhos = Array.from({ length: 6 }, (_, i) => ({
+      id: 100 + i, id_condominio: 1, motivo: 'alarme', chave: `velho:${i}`, titulo: 'x', corpo: 'x', fila: '[50]', passo: 0,
+      proximo_em: em(-600), passo_iniciado_em: em(-600), created_at: em(-600), encerrado_em: em(-500), encerrado_motivo: 'ciente',
+    }));
+    const { svc } = montar({ extra: { plantao_Alarmes: velhos } });
+    expect(await svc.acionar(panico, em(0))).toBe('tocando');
+    expect(await svc.acionar({ ...panico, chave: 'alarme:porta_violada:device:3' }, em(1))).toBe('tocando');
+    expect(await svc.acionar({ ...panico, motivo: 'emergencia', chave: 'emergencia:x', origem: undefined }, em(2))).toBe('tocando');
+  });
 
+  it('R2 (7/19): o toque de ENTRADA sempre sai, mesmo com outro toque há 10 s', async () => {
+    const recente = [{ id: 1, id_alarme: 999, id_user: 50, passo: 0, canal: 'alarme', resultado: 'ok', criado_em: em(-10) }];
+    const { svc, alarmesPara } = montar({ extra: { plantao_Alarmes_Toques: recente } });
+    await svc.acionar(panico, em(0));
+    expect(alarmesPara('tok-ana')).toHaveLength(1);
+  });
+
+  it('R2: o intervalo de 20 s por pessoa vale só para re-toques', async () => {
+    const { svc, alarmesPara } = montar({ devices: [IOS_51] });
+    await svc.acionar(panico, em(0));
+    await svc.acionar({ ...panico, chave: 'alarme:panico:device:4' }, em(15));
+    expect(alarmesPara('tok-beto')).toHaveLength(2);
+    // Re-toque do 1º aos 30 s: o 2º tocou há 15 s → espera.
+    await svc.rodada(em(30));
+    expect(alarmesPara('tok-beto')).toHaveLength(2);
+    await svc.rodada(em(45));
+    expect(alarmesPara('tok-beto')).toHaveLength(3);
+  });
+
+  it('R2 (8/28): 20 entradas na hora → Toque "teto" e a pessoa recebe o push comum + e-mail (nunca silêncio)', async () => {
     const vinte = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, id_alarme: 999, id_user: 50, passo: 0, canal: 'alarme', resultado: 'ok', criado_em: em(-3000 + i * 60) }));
-    const b = montar({ extra: { plantao_Alarmes_Toques: vinte } });
-    await b.svc.acionar(panico, em(0));
-    expect(b.alarmesPara('tok-ana')).toHaveLength(0);
+    const { svc, alarmesPara, tabelas, notifications, mail } = montar({ extra: { plantao_Alarmes_Toques: vinte } });
+    await svc.acionar(panico, em(0));
+    expect(alarmesPara('tok-ana')).toHaveLength(0);
+    expect(tabelas['plantao_Alarmes_Toques'].some((t) => t.id_user === 50 && t.resultado === 'teto')).toBe(true);
+    expect(notifications.sendPushNotification.mock.calls.map((c: any[]) => c[0])).toContain('tok-ana');
+    expect(mail.sendAlertaPlantao.mock.calls.map((c: any[]) => c[0])).toContain('ana@x.test');
+  });
+
+  it('R2 (26): re-toques não contam no teto de 20 por hora', async () => {
+    const retoques = Array.from({ length: 25 }, (_, i) => ({ id: i + 1, id_alarme: 999, id_user: 50, passo: 100, canal: 'retoque', resultado: 'ok', criado_em: em(-3000 + i * 60) }));
+    const { svc, alarmesPara } = montar({ extra: { plantao_Alarmes_Toques: retoques } });
+    await svc.acionar(panico, em(0));
+    expect(alarmesPara('tok-ana')).toHaveLength(1);
   });
 
   it('janela pós-Ciente de 10 min: a mesma chave só registra; depois, toca de novo', async () => {
@@ -353,12 +393,26 @@ describe('AlarmePlantaoService anti-flood', () => {
     expect(await svc.acionar(panico, new Date(quando.getTime() + 11 * 60_000))).toBe('tocando');
   });
 
-  it('janela pós-esgotado de 30 min', async () => {
+  it('R4: janela pós-esgotado de 10 min (não 30)', async () => {
     const { svc } = montar();
     await svc.acionar(panico, em(0));
     for (const s of [60, 120, 180, 360]) await svc.rodada(em(s));
-    expect(await svc.acionar(panico, em(360 + 20 * 60))).toBe('absorvido');
-    expect(await svc.acionar(panico, em(360 + 31 * 60))).toBe('tocando');
+    expect(await svc.acionar(panico, em(360 + 5 * 60))).toBe('absorvido');
+    expect(await svc.acionar(panico, em(360 + 11 * 60))).toBe('tocando');
+  });
+
+  it('R4 (11): dentro da janela pós-esgotado, quem tem app antigo segue a janela de hoje (recebe de novo após 10 min do último aviso)', async () => {
+    const { svc, notifications, mail } = montar();
+    await svc.acionar(panico, em(0));
+    expect(notifications.sendPushNotification).toHaveBeenCalledTimes(1);
+    for (const s of [60, 120, 180, 360]) await svc.rodada(em(s));
+    // 2 min depois do esgotado: a cascata não toca; o legado ainda está na janela de hoje (10 min do 1º aviso).
+    expect(await svc.acionar(panico, em(480))).toBe('absorvido');
+    expect(notifications.sendPushNotification).toHaveBeenCalledTimes(1);
+    // 15 min: cascata ainda segura (esgotado há 9 min), mas o legado recebe push + e-mail.
+    expect(await svc.acionar(panico, em(900))).toBe('absorvido');
+    expect(notifications.sendPushNotification).toHaveBeenCalledTimes(2);
+    expect(mail.sendAlertaPlantao.mock.calls.filter((c: any[]) => c[0] === 'duda@x.test')).toHaveLength(2);
   });
 });
 
@@ -378,6 +432,7 @@ describe('AlarmePlantaoService consultas e ganchos', () => {
     await svc.acionar(panico, em(0));
     await svc.resolverPorOrigem('guarita_alerta', 7, 'Zé (portaria)');
     expect(linha()).toMatchObject({ encerrado_motivo: 'resolvido' });
+    await svc.ociosos();
     expect(alarmesPara('tok-ana', 'fim')[0][2]).toMatchObject({ motivo: 'resolvido', texto: 'Visto no console por Zé (portaria)' });
   });
 
@@ -430,5 +485,102 @@ describe('AlarmePlantaoService consultas e ganchos', () => {
     expect(await svc.meuPlantao(60)).toEqual({ responsavel: true, alarmes: false });
     // O condomínio agora tem configuração: o síndico fora da lista não atende alarmes.
     expect(await svc.meuPlantao(50)).toEqual({ responsavel: true, alarmes: false });
+  });
+});
+
+describe('AlarmePlantaoService — onda de correção', () => {
+  const emergencia900 = { ...panico, motivo: 'emergencia' as const, chave: 'emergencia:chamada:900', origem: { tipo: 'chamada' as const, id: 900 } };
+
+  it('R1 (1/23): fila de 1 → no "todos" o último alvo volta a tocar e não recebe "passou"', async () => {
+    const { svc, alarmesPara, linha } = montar({ devices: [ANDROID_50] });
+    await svc.acionar(panico, em(0));
+    await svc.rodada(em(60));
+    expect(linha().passo).toBe(PASSO_TODOS);
+    expect(alarmesPara('tok-ana')).toHaveLength(2);
+    expect(alarmesPara('tok-ana', 'fim')).toHaveLength(0);
+  });
+
+  it('R5 (2): Ciente gravado durante o envio → quem acabou de ser tocado recebe o fim', async () => {
+    const m = montar();
+    await m.svc.acionar(panico, em(0));
+    m.notifications.enviarAlarme.mockImplementation(async (token: string, _p: string, carga: any) => {
+      if (token === 'tok-beto' && carga.tipo === 'alarme') {
+        Object.assign(m.linha(), { ciente_em: em(61), ciente_por: 50, ciente_nome: 'Ana', encerrado_em: em(61), encerrado_motivo: 'ciente' });
+      }
+      return 'ok';
+    });
+    await m.svc.rodada(em(60));
+    expect(m.alarmesPara('tok-beto', 'fim')[0][2]).toMatchObject({ motivo: 'ciente', cienteNome: 'Ana', cientePor: 50 });
+  });
+
+  it('R6 (3): o e-mail do "todos" não segura o acionar/rodada (segundo plano)', async () => {
+    const m = montar();
+    m.mail.sendAlertaPlantao.mockImplementation(() => new Promise(() => undefined));
+    await expect(m.svc.acionar({ ...panico, motivo: 'emergencia', chave: 'emergencia:x', origem: undefined }, em(0))).resolves.toBe('tocando');
+    await new Promise((r) => setImmediate(r));
+    expect(m.mail.sendAlertaPlantao).toHaveBeenCalled();
+  });
+
+  it('R7 (17): chamada ainda com a IA → espera curta de 10 s; se a rodada do responsável começa, espera a janela dela', async () => {
+    const sem = montar({ extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia' }] } });
+    await sem.svc.acionar(emergencia900, em(0));
+    expect(sem.linha().passo).toBe(PASSO_ESPERA);
+    expect(sem.notifications.enviarAlarme).not.toHaveBeenCalled();
+    await sem.svc.rodada(em(5));
+    expect(sem.linha().passo).toBe(PASSO_ESPERA);
+    await sem.svc.rodada(em(10));
+    expect(sem.linha().passo).toBe(PASSO_TODOS);
+
+    const com = montar({ extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia' }] } });
+    await com.svc.acionar(emergencia900, em(0));
+    Object.assign(com.tabelas['interfone_Chamadas'][0], { ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(3) });
+    await com.svc.rodada(em(10));
+    await com.svc.rodada(em(30));
+    expect(com.linha().passo).toBe(PASSO_ESPERA);
+    await com.svc.rodada(em(38));
+    expect(com.linha().passo).toBe(PASSO_TODOS);
+  });
+
+  it('R7 (22): a chamada sai da IA sem atendimento de responsável → "todos" no tick seguinte', async () => {
+    const m = montar({ extra: { interfone_Chamadas: [{ id: 900, id_condominio: 1, estado: 'ia', ia_responsavel_motivo: 'emergencia', ia_chamando_em: em(-2) }] } });
+    await m.svc.acionar(emergencia900, em(0));
+    expect(m.linha().passo).toBe(PASSO_ESPERA);
+    m.tabelas['interfone_Chamadas'][0].estado = 'encerrada';
+    await m.svc.rodada(em(5));
+    expect(m.linha().passo).toBe(PASSO_TODOS);
+  });
+
+  it('R7 (20): 2ª emergência da mesma chamada com outra descrição → corpo novo e reenvio a quem toca', async () => {
+    const m = montar();
+    const em2 = { ...panico, motivo: 'emergencia' as const, chave: 'emergencia:chamada:77', origem: undefined };
+    await m.svc.acionar(em2, em(0));
+    expect(await m.svc.acionar({ ...em2, corpo: 'Agora há fogo no hall' }, em(25))).toBe('absorvido');
+    expect(m.linha().corpo).toBe('Agora há fogo no hall');
+    const ultimas = m.alarmesPara('tok-ana');
+    expect(ultimas).toHaveLength(2);
+    expect(ultimas[1][2]).toMatchObject({ corpo: 'Agora há fogo no hall' });
+  });
+
+  it('R7 (21): acima do limite suave de emergência, a cascata não toca quem desligou o interfone', async () => {
+    const m = montar();
+    m.tabelas['users'].find((u) => u.id === 51)!.interfone_receber = 0;
+    await (m.svc as any).estado.definir('interfone:ia:emergencia:1', { em: T - 60_000, ids: [1, 2, 3] }, 60 * 60_000);
+    await m.svc.acionar(emergencia900, em(0));
+    expect(m.alarmesPara('tok-ana')).toHaveLength(1);
+    expect(m.alarmesPara('tok-beto')).toHaveLength(0);
+  });
+
+  it('R9 (14): resolverPorOrigem não espera os envios do fim', async () => {
+    const m = montar();
+    await m.svc.acionar(panico, em(0));
+    m.notifications.enviarAlarme.mockImplementation(() => new Promise(() => undefined));
+    await expect(m.svc.resolverPorOrigem('guarita_alerta', 7, 'Central: Olga')).resolves.toBeUndefined();
+    expect(m.linha()).toMatchObject({ encerrado_motivo: 'resolvido' });
+  });
+
+  it('temAlarmaveis: há alguém com o app do alarme na fila da emergência?', async () => {
+    expect(await montar().svc.temAlarmaveis(1, 'emergencia')).toBe(true);
+    expect(await montar({ devices: [] }).svc.temAlarmaveis(1, 'emergencia')).toBe(false);
+    expect(await montar({ sindicos: false }).svc.temAlarmaveis(1, 'emergencia')).toBe(false);
   });
 });
