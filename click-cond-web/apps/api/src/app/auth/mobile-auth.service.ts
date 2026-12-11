@@ -40,6 +40,7 @@ import {
   MSG_TAG_COM_OPERACAO_PENDENTE,
 } from '../guarita/guarita.constantes';
 import { temaValido } from '../card-ao-vivo/conteudo';
+import { camposDoAlarme } from './alarme-aparelho.util';
 import { assertStaff, assertSindico, assertSindicoEstrito, assertOperador, isOperador } from './tenant.util';
 import { ApartamentosService } from '../apartamentos/apartamentos.service';
 import { calcularIdade, temTermoResponsavel, validarBiometria, validarMaioridade } from '../common/idade.util';
@@ -2874,6 +2875,7 @@ export class MobileAuthService {
     cardVersao?: number,
     voipToken?: string | null,
     interfoneVersao?: number,
+    alarme?: { versao?: unknown; pronto?: unknown; critico?: unknown },
   ) {
     if (!this.prisma.isConnected) return { success: true };
     if (!idUser || Number.isNaN(idUser)) {
@@ -2915,6 +2917,8 @@ export class MobileAuthService {
       typeof interfoneVersao === 'number' && Number.isInteger(interfoneVersao) && interfoneVersao >= 0 && interfoneVersao <= 99
         ? interfoneVersao
         : null;
+    // Alarme de plantão (app novo): ausente ou inválido = não mexe, campo a campo (app antigo fica em 0).
+    const camposAlarme = camposDoAlarme(alarme);
 
     // O token é único na tabela: o upsert é o que migra o aparelho de dono.
     // Antes dele, encerra os cards ao vivo que o aparelho ainda mostra do dono
@@ -2934,6 +2938,7 @@ export class MobileAuthService {
         ...(versao ? { card_versao: versao } : {}),
         ...(voip ? { voip_token: voip } : {}),
         ...(versaoInterfone !== null ? { interfone_versao: versaoInterfone } : {}),
+        ...camposAlarme,
       },
       update: {
         id_user: idUser,
@@ -2945,6 +2950,7 @@ export class MobileAuthService {
         ...(versao ? { card_versao: versao } : {}),
         ...(voip !== undefined ? { voip_token: voip } : {}),
         ...(versaoInterfone !== null ? { interfone_versao: versaoInterfone } : {}),
+        ...camposAlarme,
       },
     });
 
