@@ -1511,6 +1511,105 @@ describe('portaria virtual — chamar_responsavel', () => {
     await expect(m.ctrl.responsavel(TOKEN, id2, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true, chamando: 1 });
   });
 
+  describe('sem_resposta só depois de o morador ter sido tentado de verdade (Ruling 40 refinado, 11/12)', () => {
+    const semResposta = (m: M, id: number) => m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' });
+    const pedido = (m: M, id: number, estado: string, criadoHaMs: number) =>
+      m.tabelas['interfone_Pedidos'].push({ id: 900 + id, id_chamada: id, id_condominio: 1, estado, origem: 'ia', created_at: new Date(AGORA - criadoHaMs) });
+
+    it('(a) chamar que tocou o morador habilita; chamar sem unidade ou sem contato não', async () => {
+      const m = montar({ plantao: true });
+      const ok = await chamada(m);
+      await expect(m.ctrl.chamar(TOKEN, ok)).resolves.toMatchObject({ ok: true });
+      await m.esperar();
+      await expect(semResposta(m, ok)).resolves.toMatchObject({ ok: true, chamando: 1 });
+
+      const semUnidade = await portaria(m);
+      await expect(m.ctrl.chamar(TOKEN, semUnidade)).resolves.toEqual({ ok: false, motivo: 'sem_unidade' });
+      await expect(semResposta(m, semUnidade)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+
+      const semContato = await chamada(m);
+      m.push.podemTocar.mockResolvedValueOnce([]);
+      await expect(m.ctrl.chamar(TOKEN, semContato)).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
+      await expect(semResposta(m, semContato)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    });
+
+    it('(a) chamar recusado por bloqueio (nao_permitido) não habilita', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+      await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    });
+
+    it('(b) pedido expirado ou pendente há mais que o toque habilita; pendente recente não', async () => {
+      const m = montar({ plantao: true }); // toque do apto: 30 s
+      const expirado = await chamada(m);
+      pedido(m, expirado, 'expirado', 5_000);
+      await expect(semResposta(m, expirado)).resolves.toMatchObject({ ok: true });
+
+      const recente = await chamada(m);
+      pedido(m, recente, 'pendente', 10_000);
+      await expect(semResposta(m, recente)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+
+      const velho = await chamada(m);
+      pedido(m, velho, 'pendente', 31_000);
+      await expect(semResposta(m, velho)).resolves.toMatchObject({ ok: true });
+    });
+
+    it('pedido NEGADO pelo morador não habilita — nem com um chamar que tocou depois (o morador decidiu)', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      pedido(m, id, 'negado', 60_000);
+      await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
+      await m.esperar();
+      await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      expect(m.push.tocar).toHaveBeenCalledTimes(1); // só o toque do morador
+    });
+  });
+
+  describe('limite suave de emergência por condomínio (11/12)', () => {
+    const MIN = 60_000;
+    const emergencia = async (m: M) => m.ctrl.responsavel(TOKEN, await portaria(m), { motivo: 'emergencia' });
+
+    it('6 rodadas em 10 min ignoram a preferência; a 7ª toca só quem não desligou, com warn sem nomes', async () => {
+      const m = montar({ plantao: true });
+      const warn = jest.spyOn((m.ia as any).logger, 'warn');
+      for (let i = 0; i < 6; i++) {
+        m.relogio.t = AGORA + i * MIN;
+        await expect(emergencia(m)).resolves.toMatchObject({ ok: true, chamando: 2 });
+      }
+      expect(m.push.podemTocar.mock.calls.every((c: any[]) => (c as any[])[1]?.ignorarPreferencia === true)).toBe(true);
+      // Zelador desligou o "receber interfone": na 7ª rodada não é tocado.
+      m.push.podemTocar.mockImplementation(async (ids: number[], o?: any) => (o?.ignorarPreferencia ? ids : ids.filter((u) => u !== 9)));
+      m.relogio.t = AGORA + 9 * MIN;
+      await m.esperar();
+      m.push.tocar.mockClear();
+      await expect(emergencia(m)).resolves.toMatchObject({ ok: true, chamando: 1 });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenCalledWith(expect.any(Number), [50], TOQUE_PLANTAO, { ignorarPreferencia: false });
+      const avisos = warn.mock.calls.map((c: any[]) => String(c[0])).filter((t) => t.includes('emergência'));
+      expect(avisos.length).toBe(1);
+      for (const nome of ['Zé', 'Zelador', 'Sílvia', 'Síndica']) expect(avisos[0]).not.toContain(nome);
+    });
+
+    it('acima do limite, sem ninguém com a preferência ligada → sem_responsavel (caminho normal); passados 10 min volta a ignorar', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 6; i++) await emergencia(m);
+      m.push.podemTocar.mockImplementation(async (ids: number[], o?: any) => (o?.ignorarPreferencia ? ids : []));
+      await expect(emergencia(m)).resolves.toEqual({ ok: false, motivo: 'sem_responsavel' });
+      m.relogio.t = AGORA + 10 * 60_000;
+      await expect(emergencia(m)).resolves.toMatchObject({ ok: true, chamando: 2 });
+    });
+
+    it('é por condomínio: o limite de um não gasta o do outro', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 7; i++) await emergencia(m);
+      await expect((m.ia as any).emergenciaDentroDoLimite(1)).resolves.toBe(false);
+      await expect((m.ia as any).emergenciaDentroDoLimite(2)).resolves.toBe(true);
+    });
+  });
+
   it('responsável que perdeu o vínculo (funcionário removido) não toca (F1)', async () => {
     const m = montar({ plantao: true });
     m.tabelas['funcionarios'].length = 0;
