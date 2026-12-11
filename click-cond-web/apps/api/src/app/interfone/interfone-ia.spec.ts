@@ -1433,6 +1433,18 @@ describe('portaria virtual — chamar_responsavel', () => {
     expect(m.push.tocar).toHaveBeenCalledWith(id, [50], TOQUE_PLANTAO, { ignorarPreferencia: false });
   });
 
+  it('M2: ids devolve a lista acumulada das rodadas (a de ehResponsavelDaChamada)', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m);
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    const r1: any = await m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' });
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [50] });
+    const r2: any = await m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' });
+    expect(r1.ids).toEqual([9]);
+    expect(r2.ids).toEqual(expect.arrayContaining([9, 50]));
+    expect(r2.ids).toHaveLength(2);
+  });
+
   it('emergência toca todos de uma vez, mesmo com o interfone desligado', async () => {
     const m = montar({ plantao: true });
     const id = await portaria(m);

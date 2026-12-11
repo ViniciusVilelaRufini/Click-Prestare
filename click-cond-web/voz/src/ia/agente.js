@@ -794,7 +794,9 @@ export function criarAgente({
         s.aguardandoMorador = true;
         s.ultimoChamado = quem === 'responsavel' ? 'responsavel' : 'morador';
         // M2 (11/12): quem de fato atende é conferido pelo uid contra os responsáveis tocados.
-        if (quem === 'responsavel' && Array.isArray(ids)) for (const u of ids) s.responsaveisIds.add(u);
+        // A API devolve a lista acumulada (a que vale para ehResponsavelDaChamada): substitui. chamar_morador zera
+        // o papel de responsável na API, então aqui também.
+        if (quem === 'responsavel') { if (Array.isArray(ids)) s.responsaveisIds = new Set(ids); } else s.responsaveisIds = new Set();
         s.toqueAte = relogio() + toqueS * 1000 + FOLGA_JANELA_TOQUE_MS;
         marcarAtividade();
         emitir(aoChamarMoradorFns, toqueS, quem);
