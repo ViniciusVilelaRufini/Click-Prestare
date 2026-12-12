@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criarExecutor, FERRAMENTAS } from '../src/ia/ferramentas.js';
 import { montarPrompt, FALA_PELO_NOME } from '../src/ia/prompt.js';
+import { visitanteDesistiu } from '../src/ia/cobranca-aviso.js';
 import {
   apiFalsa, cobrancas, comCadastro, conversando, despediuPorSilencio, relatorioDoFim, silencio, sistemas, ultimoSistema, CONTEXTO,
 } from './apoio/agente-teste.js';
@@ -571,4 +572,46 @@ test('(d) o "meu nome é" da muleta nunca vai no nome do pedido, do convite nem 
   // Nome que só começa parecido fica como veio; sem nada depois, também.
   await ex('avisar_morador', { nome: 'Meunome Silva', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   assert.equal(api.de('iaPedido')[1][2].nome, 'Meunome Silva');
+});
+
+// ------------------------------------------------------------ R2: recusa de um item não é desistência
+
+const v = (texto) => ({ papel: 'visitante', texto });
+const ia = (texto) => ({ papel: 'ia', texto });
+
+test('R2 (fala-humana 7, motivo-tipo 8): "não precisa" ao rosto, "já vou ver no app", "esquece, é o 105" e "não precisa saber, é pessoal" não são desistência', () => {
+  const naoDesistiu = [
+    [v('Peraí, já vou ver no app o número.')],
+    [v('Já vou te passar o CPF.')],
+    [v('Esquece, é o 105, me confundi.')],
+    [v('Ah, foi engano, é o bloco B.')],
+    [v('Liguei errado, era pro 104.')],
+    [ia(ROSTO), v('Não, não precisa.')],
+    [ia(ROSTO), v('Não, deixa pra lá.')],
+    [ia('Você tem 18 anos ou mais?'), v('Ah, não precisa, tenho 30.')],
+    [ia('Se quiser, diga o número do seu CPF ou RG.'), v('Ah, precisa? Não precisa, né?')],
+    [v('Não precisa saber, é pessoal.')],
+    [v('Não precisa de motivo, ela tá me esperando.')],
+  ];
+  for (const falas of naoDesistiu) assert.equal(visitanteDesistiu(falas), false, falas.at(-1).texto);
+  const desistiu = [
+    [v('Deixa pra lá, volto depois.'), ia('Tudo bem, até logo!'), v('Valeu.')],
+    [v('Tá bom, já vou.')],
+    [v('Foi engano, desculpa.')],
+    [v('Ih, foi engano, era no prédio do lado.')],
+    [ia(ROSTO), v('Não. Quer saber, volto outro dia.')],
+    [v('Não precisa, eu ligo pra ele.')],
+    [v('Não precisa mais, valeu.')],
+    [v('Tchau.')],
+  ];
+  for (const falas of desistiu) assert.equal(visitanteDesistiu(falas), true, falas.at(-1).texto);
+});
+
+test('R2: com "não precisa" ao rosto, o encerrar sem aviso ainda é barrado', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  t.motor.falarIa(ROSTO);
+  t.motor.falarUsuario('Não, não precisa.');
+  t.motor.falarIa('Tudo bem, até logo.', 1000);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
 });
