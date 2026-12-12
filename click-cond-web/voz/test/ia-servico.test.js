@@ -638,6 +638,21 @@ test('forcarIa que chega antes de a API devolver o id vale quando a chamada apar
   await t.servico.ocioso();
 });
 
+test('drenagem (12/12, C19): avisarIa manda o [sistema] a todas as conversas com a IA ativas (e a nenhuma outra)', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.ari.iniciar('fac2', ['facial', 'fac-13', '107']); // tocando, fora da IA
+  await assentar();
+  assert.equal(t.servico.avisarIa('Falta um minuto. Conclua e encerre.'), 1);
+  assert.ok(t.motores[0].textos.includes('[sistema] Falta um minuto. Conclua e encerre.'));
+  assert.equal(t.motores.length, 1, 'a chamada que toca não abre IA por causa do aviso');
+  t.ari.fim('fac1');
+  t.ari.fim('fac2');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.equal(t.servico.avisarIa('x'), 0);
+});
+
 test('desligamento (SIGTERM) com a IA no meio: agente encerra com erro e a chamada como falha', async () => {
   const t = montar();
   await ateIa(t);

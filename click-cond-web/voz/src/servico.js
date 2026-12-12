@@ -979,6 +979,21 @@ export function criarServico({
     },
     drenando: () => drenando,
 
+    /**
+     * Drenagem (12/12, C19): manda o mesmo [sistema] a todas as conversas com a IA abertas (a
+     * drenagem avisa as que ainda falam perto do teto). Devolve quantas receberam.
+     */
+    avisarIa(texto) {
+      let n = 0;
+      for (const c of chamadas.values()) {
+        if (c.maquina.estado === 'ia' && c.agente?.ativo()) {
+          c.agente.aviso(texto);
+          n += 1;
+        }
+      }
+      return n;
+    },
+
     /** Contadores desde a última leitura (batimento por minuto): IA lotada, escuta com erro/lotada. */
     lerContadores() {
       const lidos = { ...contadores };

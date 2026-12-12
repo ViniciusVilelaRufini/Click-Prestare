@@ -104,6 +104,47 @@ test('drenagem: estourou o teto, o que sobrou é encerrado como falha', async ()
   assert.equal(s.falhou, 1);
 });
 
+test('drenagem (12/12, C19): a 1 min do teto, as conversas com a IA que sobraram recebem o aviso para concluir (uma vez)', async () => {
+  const s = servicoFalso(1);
+  const avisos = [];
+  s.avisarIa = (texto) => { avisos.push(texto); return 1; };
+  const t = temporizadorFalso();
+  const p = drenarEsair({ servico: s, tetoMs: 5000, avisoAntesMs: 2000, log: silencio, temporizador: t });
+  await t.passar(1000, 2);
+  assert.deepEqual(avisos, [], 'antes da janela, nada');
+  await t.passar(1000);
+  assert.equal(avisos.length, 1, 'faltando 2 s');
+  assert.match(avisos[0], /Conclua e encerre/);
+  await t.passar(1000, 2);
+  assert.deepEqual(await p, { sobraram: 1 });
+  assert.equal(avisos.length, 1, 'uma vez só');
+});
+
+test('drenagem: chamadas que terminam antes da janela não recebem aviso; serviço sem avisarIa não quebra', async () => {
+  const s = servicoFalso(1);
+  const t = temporizadorFalso();
+  const p = drenarEsair({ servico: s, tetoMs: 4000, avisoAntesMs: 3000, log: silencio, temporizador: t });
+  await t.passar(1000, 2);
+  s.n = 0;
+  await t.passar(1000);
+  assert.deepEqual(await p, { sobraram: 0 });
+});
+
+test('config (12/12, C19): drenagem padrão cobre a conversa inteira da IA (IA_FIM_S + folga) e o systemd espera mais', async () => {
+  const { lerConfig } = await import('../src/config.js');
+  const { IA_FIM_S } = await import('../src/chamada.js');
+  const { drenarMaxS } = lerConfig({ VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' });
+  assert.ok(drenarMaxS >= IA_FIM_S + 30, `${drenarMaxS} s < IA ${IA_FIM_S} s + 30`);
+  const { readFileSync } = await import('node:fs');
+  const unidade = readFileSync(new URL('../deploy/prestare-voz.service', import.meta.url), 'utf8');
+  assert.ok(Number(/^TimeoutStopSec=(\d+)$/m.exec(unidade)[1]) >= drenarMaxS + 20);
+  // O deploy espera tudo isso: o SSM tem executionTimeout de 1200 s (duas drenagens + npm ci cabem).
+  assert.ok(2 * drenarMaxS + 300 <= 1200);
+  const instalar = readFileSync(new URL('../deploy/instalar.sh', import.meta.url), 'utf8');
+  assert.doesNotMatch(instalar, /~3 min/, 'comentários do instalar.sh com o prazo novo');
+  assert.doesNotMatch(readFileSync(new URL('../README.md', import.meta.url), 'utf8'), /padrão 180 s;/);
+});
+
 // ------------------------------------------------------- rede de segurança
 
 test('exceção não tratada: encerra as chamadas pelo caminho de falha e sai com 1 (uma vez só)', async () => {
@@ -209,12 +250,12 @@ test('api.batimento: POST /interno/interfone/voz/batimento com x-voz-token', asy
   assert.deepEqual(pedidos, [['POST', 'https://api.teste/api/interno/interfone/voz/batimento', 'tok', { ativas: 1 }]]);
 });
 
-test('config: VOZ_DRENAR_MAX_S (padrão 180 s)', async () => {
+test('config: VOZ_DRENAR_MAX_S (padrão 335 s = IA_FIM_S + 30)', async () => {
   const { lerConfig } = await import('../src/config.js');
   const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
-  assert.equal(lerConfig(base).drenarMaxS, 180);
+  assert.equal(lerConfig(base).drenarMaxS, 335);
   assert.equal(lerConfig({ ...base, VOZ_DRENAR_MAX_S: '60' }).drenarMaxS, 60);
-  assert.equal(lerConfig({ ...base, VOZ_DRENAR_MAX_S: 'x' }).drenarMaxS, 180);
+  assert.equal(lerConfig({ ...base, VOZ_DRENAR_MAX_S: 'x' }).drenarMaxS, 335);
 });
 
 test('batimento leva os dias que faltam do certificado (alarme < 20 dias); sem certificado, null', async () => {

@@ -50,9 +50,10 @@ Quem atende pode chegar antes da chamada existir no serviço (o INVITE da origem
 ainda juntando ICE, ou a API ainda respondendo ao facial): o canal espera até
 10 s pelo id antes de ser desligado. No SIGTERM (deploy, `systemctl restart`) o
 serviço **drena**: recusa chamadas novas (o facial ouve `servico-indisponivel`)
-e espera as em curso terminarem até `VOZ_DRENAR_MAX_S` (padrão 180 s;
-`TimeoutStopSec=210` no systemd); o que sobrar vira `encerrada falha` na API
-(teto de 3 s). Erro não tratado (exceção ou promessa rejeitada) encerra as
+e espera as em curso terminarem até `VOZ_DRENAR_MAX_S` (padrão 335 s, a
+conversa inteira da IA; `TimeoutStopSec=360` no systemd). A 1 min do teto, as
+conversas com a IA ainda abertas recebem o `[sistema]` para concluir e se
+despedir; o que sobrar vira `encerrada falha` na API (teto de 3 s). Erro não tratado (exceção ou promessa rejeitada) encerra as
 chamadas pelo mesmo caminho de falha e sai com 1 (o systemd reinicia). Ao
 reconectar a ARI, as chamadas cujos canais sumiram também viram falha.
 
@@ -131,7 +132,7 @@ O `instalar.sh <sha>` (root, na EC2) lê os segredos do SSM, instala a release e
 `/opt/prestare-voz/releases/<sha>` (link `atual`), preenche as configurações,
 reinicia o Asterisk **só se a configuração mudou** (antes drena o `prestare-voz`;
 o reinício do Asterisk ainda derruba o que sobrou) e sempre reinicia o
-`prestare-voz`, que drena antes de sair (até ~3 min). Erro do SSM que não seja
+`prestare-voz`, que drena antes de sair (até ~5,5 min). Erro do SSM que não seja
 `ParameterNotFound` falha o deploy.
 
 ## Testar

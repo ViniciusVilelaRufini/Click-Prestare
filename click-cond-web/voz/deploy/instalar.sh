@@ -254,10 +254,10 @@ fi
 
 # 9. Reinícios (Asterisk só quando a configuração mudou: derruba chamadas) ----
 # O stop/restart do prestare-voz DRENA (SIGTERM: recusa chamadas novas e espera as em curso até
-# VOZ_DRENAR_MAX_S, padrão 180 s). Antes de reiniciar o Asterisk, drena o voz primeiro.
+# VOZ_DRENAR_MAX_S, padrão 335 s: a conversa inteira da IA). Antes de reiniciar o Asterisk, drena o voz primeiro.
 if [ "$MUDOU_ASTERISK" = 1 ] || ! systemctl is-active --quiet asterisk; then
   if systemctl is-active --quiet prestare-voz; then
-    log "drenando prestare-voz antes do asterisk (até ~3 min)"
+    log "drenando prestare-voz antes do asterisk (até ~5,5 min)"
     systemctl stop prestare-voz || log "AVISO: prestare-voz não parou limpo"
   fi
   log "reiniciando asterisk"
@@ -278,7 +278,7 @@ if systemctl is-active --quiet nginx; then
 else
   systemctl restart nginx
 fi
-log "reiniciando prestare-voz (drena as chamadas em curso, até ~3 min)"
+log "reiniciando prestare-voz (drena as chamadas em curso, até ~5,5 min)"
 systemctl restart prestare-voz
 
 # 10. Conferência ------------------------------------------------------------
