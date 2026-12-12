@@ -149,7 +149,7 @@ describe('atender', () => {
     const m = montar();
     const id = await chamadaFacial(m);
     const d = await m.acoes.atender(id, ANA);
-    expect(d).toMatchObject({ id, wss: 'wss://voz.prestarecondominios.com.br:8089/ws', sip_uri: 'sip:entrar@voz.prestarecondominios.com.br' });
+    expect(d).toMatchObject({ id, wss: `wss://voz.prestarecondominios.com.br:8089/ws?t=${d.token}`, sip_uri: 'sip:entrar@voz.prestarecondominios.com.br' });
     expect(d.ice).toHaveLength(2);
     expect(verificarTokenVoz(d.token, SEGREDO, AGORA / 1000)).toEqual({ cid: id, papel: 'morador', uid: 7, nome: 'Ana Morador' });
   });

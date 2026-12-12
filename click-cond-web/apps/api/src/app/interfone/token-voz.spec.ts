@@ -79,12 +79,20 @@ describe('credencialTurn', () => {
 });
 
 describe('montarDadosEntrada', () => {
+  it('C20 (12/12): o wss leva o token de voz para o nginx conferir já no handshake', () => {
+    const t = assinarTokenVoz({ cid: 9, papel: 'morador', uid: 7, nome: 'Ana Maria' }, 'segredo', 1_800_000_000);
+    const d = montarDadosEntrada(9, t, { username: 'u', credential: 'c' });
+    const u = new URL(d.wss);
+    expect(`${u.protocol}//${u.host}${u.pathname}`).toBe('wss://voz.prestarecondominios.com.br:8089/ws');
+    expect(u.searchParams.get('t')).toBe(t);
+  });
+
   it('monta wss, sip_uri e ICE (STUN + TURN udp/tcp com credencial)', () => {
     const d = montarDadosEntrada(55, 'tok', { username: 'u', credential: 'c' });
     expect(d).toEqual({
       id: 55,
       token: 'tok',
-      wss: 'wss://voz.prestarecondominios.com.br:8089/ws',
+      wss: 'wss://voz.prestarecondominios.com.br:8089/ws?t=tok',
       sip_uri: 'sip:entrar@voz.prestarecondominios.com.br',
       ice: [
         { urls: ['stun:voz.prestarecondominios.com.br:3478'] },
