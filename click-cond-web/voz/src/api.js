@@ -2,8 +2,10 @@
 // cabeçalho x-voz-token. Toda chamada tem prazo; erro HTTP vira exceção.
 // As rotas ia/* são as ferramentas da portaria virtual (contrato na Task 6).
 
-const PRAZO_PERGUNTA_MS = 8000; // perguntar_condominio passa pelo RAG
-const PRAZO_FOTO_MS = 12000; // tirar_foto: snapshot pelo agente local (poll de 2 s) + Rekognition + upload
+// C18 (12/12): exportados para o motor (motor-nova-sonic.js) manter o teto de cada ferramenta acima
+// deles — o erro tem de sair do fetch, não do teto do motor (que cortava a foto aos 8 s).
+export const PRAZO_PERGUNTA_MS = 8000; // perguntar_condominio passa pelo RAG
+export const PRAZO_FOTO_MS = 12000; // tirar_foto: snapshot pelo agente local (poll de 2 s) + Rekognition + upload
 
 export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutMs = 5000 }) {
   const base = String(apiBase).replace(/\/+$/, '');
