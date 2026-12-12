@@ -21,8 +21,13 @@ const chaveMinutosIa = (idCondominio: number, data: string) => `interfone:ia:min
  * Achado C25 (12/12): teto de minutos de IA por facial na hora do relógio — um portão só (trote discando 0 e
  * falando até o corte) não gasta o dia do prédio inteiro; os outros faciais seguem com a IA. Passado o teto,
  * aquele facial segue como sem a IA até a hora virar.
+ *
+ * Lente regressão (12/12): 30 min fixos derrubavam o portão de pedestres no pico do jantar (12 a 20 entregas
+ * de 1,5 a 3 min). Padrão 60, sobrescrito como a cota do dia: IA_PORTAO_TETO_FACIAL_HORA_MIN (o env do EB
+ * está no limite de 4096; o padrão daqui vale). O modo só emergência da voz não tem como ser pedido pela
+ * API no começo da chamada (só pelo ia_lotada): estourado o teto, segue o `ia_cota` de antes.
  */
-export const TETO_MINUTOS_IA_FACIAL_HORA = 30;
+export const TETO_MINUTOS_IA_FACIAL_HORA = 60;
 const HORA_MS = 60 * 60_000;
 const chaveMinutosIaFacial = (idFacial: number, agoraMs: number) => `interfone:ia:minutos:facial:${idFacial}:${Math.floor(agoraMs / HORA_MS)}`;
 /** C25: avisos aos responsáveis (AlertaPlantaoService, uma vez por dia cada) ao cruzar estas frações da cota. */
@@ -448,7 +453,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   /** Minutos de IA por condomínio por dia (público para os testes). */
   cotaMinutosIa = limiteCota('IA_PORTAO_COTA_MINUTOS_DIA', COTA_MINUTOS_IA_DIA);
   /** Minutos de IA por facial na hora (C25; público para os testes). */
-  tetoMinutosIaFacialHora = TETO_MINUTOS_IA_FACIAL_HORA;
+  tetoMinutosIaFacialHora = limiteCota('IA_PORTAO_TETO_FACIAL_HORA_MIN', TETO_MINUTOS_IA_FACIAL_HORA);
   /** Aviso aos responsáveis de plantão quando a cota da IA chega perto do fim e acaba (C25; público para os testes). */
   alertaPlantao: Pick<AlertaPlantaoService, 'avisar'> | null;
 
