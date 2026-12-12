@@ -23,6 +23,9 @@ struct Paleta {
   /// Fundo do botão secundário (NEGAR).
   let botaoSec: Color
 
+  /// Tema claro (a inicial da foto em degradê não usa a cor da fase).
+  var ehClara = false
+
   /// Texto sobre o amarelo da marca: preto nos dois temas (AppColors.onBrand).
   let sobreMarca = Color.black
 
@@ -45,7 +48,7 @@ struct Paleta {
     superficie: .white, divisor: rgb(0xE2E2E2), borda: rgb(0x888888),
     ink: .black, inkMuted: rgb(0x555555), inkSubtle: rgb(0x6B6B6B),
     marca: rgb(0xF2B10F), ok: rgb(0x1A7A48), perigo: rgb(0xC42D33),
-    botaoSec: rgb(0xF4F4F4)
+    botaoSec: rgb(0xF4F4F4), ehClara: true
   )
 
   /// Ilha Dinâmica: sempre preta (o iOS não clareia a ilha).
@@ -230,6 +233,82 @@ struct AvatarPessoa: View {
     }
     .frame(width: tamanho, height: tamanho)
     .overlay(Circle().stroke(p.borda, lineWidth: 1))
+  }
+}
+
+/// "Vinicius Vilela" → "V" (a letra única dos Últimos eventos do console).
+func inicial(_ nome: String) -> String {
+  nome.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() } ?? ""
+}
+
+/// Recuo do texto ao lado da foto em degradê. A foto é um quadrado da altura
+/// do topo (~92 pt), porque a miniatura do servidor é quadrada com o rosto no
+/// centro (sharp, position "attention"): esticar na largura cortava a testa e
+/// o queixo e jogava o rosto na parte que já está apagando. O texto começa
+/// quase no fim do quadrado, onde a foto já sumiu.
+let recuoTextoCard: CGFloat = 86
+
+/// Degradê na cor da fase atrás da linha da pessoa — cópia do `.ps-ev::before`
+/// do console: começa depois da foto, pico de 26% e some até ~3/4 do card.
+struct TintoFase: View {
+  let tom: Color
+
+  var body: some View {
+    LinearGradient(
+      stops: [
+        .init(color: .clear, location: 0.14),
+        .init(color: tom.opacity(0.26), location: 0.30),
+        .init(color: tom.opacity(0.08), location: 0.58),
+        .init(color: .clear, location: 0.78),
+      ],
+      startPoint: .leading,
+      endPoint: .trailing
+    )
+  }
+}
+
+/// Foto em degradê no padrão dos Últimos eventos do console (`.ps-ev-foto`):
+/// encostada na borda esquerda, ocupa a altura toda e apaga para a direita.
+/// Firme até 60% da largura para o rosto (no centro) aparecer inteiro; só o
+/// lado direito do quadrado se dissolve no card.
+/// Sem foto, a inicial na cor da fase sobre o fundo tingido (`.ps-ev-ini`).
+struct FotoDegrade: View {
+  let nome: String
+  var foto: String? = nil
+  let tom: Color
+  @Environment(\.paleta) private var p
+
+  var body: some View {
+    ZStack(alignment: .leading) {
+      if let imagem = imagemDaFoto(foto) {
+        Image(uiImage: imagem)
+          .resizable()
+          .scaledToFill()
+          .frame(maxWidth: .infinity, maxHeight: .infinity)
+          .clipped()
+      } else {
+        Rectangle().fill(tom.opacity(0.18))
+        Group {
+          let ini = inicial(nome)
+          if ini.isEmpty {
+            Image(systemName: "person").font(.system(size: 22, weight: .light))
+          } else {
+            Text(ini).font(Fonte.rotulo(26))
+          }
+        }
+        // No tema claro o amarelo da fase some no fundo claro: inicial em tinta.
+        .foregroundColor(p.ehClara ? p.ink : tom)
+        .padding(.leading, 20)
+      }
+    }
+    .mask(
+      LinearGradient(
+        stops: [.init(color: .black, location: 0.6), .init(color: .clear, location: 1)],
+        startPoint: .leading,
+        endPoint: .trailing
+      )
+    )
+    .accessibilityHidden(true)
   }
 }
 

@@ -1,5 +1,6 @@
 import 'package:click/controllers/controller_condominio.dart';
 import 'package:click/pages/shared/notificacoes/detalhes_evento.dart';
+import 'package:click/pages/shared/visitantes/list_visitantes.dart';
 import 'package:click/pages/shared/visitantes/new_visitante.dart';
 import 'package:click/utils/local_storage.dart';
 import 'package:click/utils/datas.dart';
@@ -14,6 +15,31 @@ import 'package:click/widgets/app/evento_linha.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+/// Evento de ENTRADA mais recente do pedido do card ao vivo, ou null. A
+/// origem diz o campo: `visita` → `id_visita` (Visitas.id); `visitante` →
+/// `id_visitante` (Visitantes, legado). Sem origem, aceita qualquer dos dois.
+Map? entradaDoPedido(List<dynamic> eventos, int idPedido, {String? origem}) {
+  bool doPedido(Map e) {
+    final visita = int.tryParse('${e['id_visita']}');
+    final visitante = int.tryParse('${e['id_visitante']}');
+    if (origem == 'visita') return visita == idPedido;
+    if (origem == 'visitante') return visitante == idPedido;
+    return visita == idPedido || visitante == idPedido;
+  }
+
+  Map? melhor;
+  DateTime? quando;
+  for (final e in eventos) {
+    if (e is! Map || '${e['evento']}' != 'entrada' || !doPedido(e)) continue;
+    final t = DateTime.tryParse('${e['timestamp']}');
+    if (melhor == null || (t != null && (quando == null || t.isAfter(quando)))) {
+      melhor = e;
+      quando = t;
+    }
+  }
+  return melhor;
+}
+
 /// Área dedicada aos eventos de entrada e saída de visitantes, prestadores e morador.
 /// Permite filtrar por tipo (Todos, Visitantes, Prestadores, Entradas, Saídas),
 /// pesquisar por nome e visualizar os detalhes completos de cada acesso em modal dedicado.
@@ -21,10 +47,18 @@ class HistoricoAcessosPage extends StatefulWidget {
   final int? destacarId;
   final String? filtroInicial;
 
+  /// Toque no card ao vivo em ENTROU: abre o detalhe da entrada deste pedido
+  /// (ver [entradaDoPedido]). Sem o evento na lista, dá lugar ao detalhe do
+  /// visitante em Visitantes.
+  final int? entradaDoPedido;
+  final String? origemPedido;
+
   const HistoricoAcessosPage({
     super.key,
     this.destacarId,
     this.filtroInicial,
+    this.entradaDoPedido,
+    this.origemPedido,
   });
 
   @override
@@ -38,9 +72,14 @@ class _HistoricoAcessosPageState extends State<HistoricoAcessosPage> {
   final TextEditingController _searchController = TextEditingController();
   String _filtroSelecionado = 'todos'; // 'todos', 'visitantes', 'prestadores', 'entradas', 'saidas'
 
+  /// Evento destacado: o do push ou a entrada do pedido do card.
+  int? _idDestacado;
+  bool _conferiuPedido = false;
+
   @override
   void initState() {
     super.initState();
+    _idDestacado = widget.destacarId;
     if (widget.filtroInicial != null) {
       _filtroSelecionado = widget.filtroInicial!;
     }
@@ -61,13 +100,36 @@ class _HistoricoAcessosPageState extends State<HistoricoAcessosPage> {
       _eventos = lista is List ? lista : [];
       _isLoading = false;
     });
-    if (widget.destacarId != null) {
+    if (_abrirEntradaDoPedido()) return;
+    if (_idDestacado != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _rolarAteDestacado());
     }
   }
 
+  /// Uma vez só, na primeira carga: destaca e abre a entrada do pedido do
+  /// card. true quando já tratou (abriu o detalhe ou trocou de tela).
+  bool _abrirEntradaDoPedido() {
+    final id = widget.entradaDoPedido;
+    if (id == null || _conferiuPedido) return false;
+    _conferiuPedido = true;
+    final e = entradaDoPedido(_eventos, id, origem: widget.origemPedido);
+    if (e == null) {
+      Navigator.of(context).pushReplacement(MaterialPageRoute(
+        builder: (_) => ListVisitantes(allCondos: true, abrirDetalhesId: id),
+      ));
+      return true;
+    }
+    setState(() => _idDestacado = int.tryParse('${e['id']}'));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _rolarAteDestacado();
+      _showDetalhesEvento(e);
+    });
+    return true;
+  }
+
   void _rolarAteDestacado() {
-    final key = _keys[widget.destacarId];
+    final key = _keys[_idDestacado];
     final ctx = key?.currentContext;
     if (ctx == null) return;
     Scrollable.ensureVisible(
@@ -370,7 +432,7 @@ class _HistoricoAcessosPageState extends State<HistoricoAcessosPage> {
 
   Widget _eventoCard(dynamic e) {
     final id = int.tryParse(e['id']?.toString() ?? '');
-    final destacado = id != null && id == widget.destacarId;
+    final destacado = id != null && id == _idDestacado;
     final key = id != null ? (_keys[id] ??= GlobalKey()) : null;
 
     final isEntrada = (e['evento'] ?? '').toString() == 'entrada';

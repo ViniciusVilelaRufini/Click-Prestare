@@ -131,9 +131,9 @@ class MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   void _processDeepLink(Uri uri) {
     // Toque no card ao vivo do iPhone (portaria remota ou delivery).
-    final telaDoCard = telaDoLinkCard(uri);
-    if (telaDoCard != null) {
-      FirebaseService.instance.abrirTela(telaDoCard);
+    final toque = toqueDoLinkCard(uri);
+    if (toque != null) {
+      FirebaseService.instance.abrirTela(toque.tipo, toque.dados);
       return;
     }
     if (uri.scheme == 'clickprestare' &&

@@ -40,6 +40,9 @@ class ListVisitantes extends StatefulWidget {
   /// Abre o fluxo de novo visitante assim que a tela aparece (atalho LIBERAR
   /// da home).
   final bool abrirCadastro;
+  /// Abre o detalhe deste visitante assim que a lista carrega (toque no card
+  /// ao vivo depois da resposta). Fora da lista, fica só a lista.
+  final int? abrirDetalhesId;
   const ListVisitantes({
     super.key,
     this.allCondos = false,
@@ -47,6 +50,7 @@ class ListVisitantes extends StatefulWidget {
     this.showFab = true,
     this.fabBottomInset = 0,
     this.abrirCadastro = false,
+    this.abrirDetalhesId,
   });
   @override
   ListVisitantesPageState createState() => ListVisitantesPageState();
@@ -239,9 +243,28 @@ class ListVisitantesPageState extends State<ListVisitantes> {
       _carregouUmaVez = true;
       // Página cheia: pode haver visitas mais antigas além das 30 (F8).
       _temMais = list.length >= visitantesPorPagina;
+      _abrirDetalhePedido();
     } finally {
       if (mounted && minha == _buscaAtual) setState(() => _isLoading = false);
     }
+  }
+
+  bool _detalhePedidoTratado = false;
+
+  /// Uma vez só, na primeira carga com sucesso: abre o detalhe do visitante
+  /// do card ([ListVisitantes.abrirDetalhesId]).
+  void _abrirDetalhePedido() {
+    final id = widget.abrirDetalhesId;
+    if (id == null || _detalhePedidoTratado) return;
+    _detalhePedidoTratado = true;
+    final item = list.firstWhere(
+      (e) => e is Map && int.tryParse('${e['id']}') == id,
+      orElse: () => null,
+    );
+    if (item == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showVisitanteDetails(context, item);
+    });
   }
 
   /// A API manda 30 visitas por vez, das mais recentes para as antigas. Sem

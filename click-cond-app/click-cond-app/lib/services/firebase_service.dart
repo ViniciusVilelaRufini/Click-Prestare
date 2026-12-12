@@ -20,10 +20,12 @@ import 'package:click/pages/shared/delivery/resposta_delivery.dart';
 import 'package:click/controllers/controller_delivery.dart';
 import 'package:click/controllers/controller_visitantes.dart';
 import 'package:click/pages/shared/visitantes/convites_visita.dart';
+import 'package:click/pages/shared/visitantes/list_visitantes.dart';
 import 'package:click/pages/shared/visitantes/pendentes_visitante.dart';
 import 'package:click/services/atualizacoes_app.dart';
 import 'package:click/services/card_ao_vivo/card_android.dart';
 import 'package:click/services/card_ao_vivo/card_ao_vivo_ios.dart';
+import 'package:click/services/card_ao_vivo/link_card.dart';
 import 'package:click/services/destino_push.dart';
 import 'package:click/services/interfone/interfone_api.dart' show kInterfoneVersaoApp;
 import 'package:click/services/interfone/interfone_chamadas.dart';
@@ -140,8 +142,10 @@ class FirebaseService {
     // o token de push-to-start do iPhone junto.
     CardAoVivoIos.iniciar(aoMudarToken: () => registrarNoServidor());
     ThemeController.instance.addListener(_aoMudarTema);
-    CardAndroid.aoTocarNoCard =
-        (origem) => _navigateByType(origem == 'delivery' ? 'delivery' : 'autorizacao_visitante', const {});
+    CardAndroid.aoTocarNoCard = (origem, idPedido, fase) {
+      final toque = toqueNoCard(origem: origem, idPedido: idPedido, fase: fase);
+      _navigateByType(toque.tipo, toque.dados);
+    };
     CardAndroid.aoAutorizarPelaNotificacao = _autorizarPelaNotificacao;
     try {
       await CardAndroid.iniciar();
@@ -342,7 +346,7 @@ class FirebaseService {
   }
 
   /// Abre a tela de um tipo de aviso (toque no card ao vivo do iPhone).
-  void abrirTela(String tipo) => _navigateByType(tipo, const {});
+  void abrirTela(String tipo, [Map<String, dynamic> dados = const {}]) => _navigateByType(tipo, dados);
 
   void _navigateByType(String type, Map<String, dynamic> data, [int attempts = 0]) {
     final nav = NavigationService.navigatorKey.currentState;
@@ -370,7 +374,12 @@ class FirebaseService {
       final cond = destino.idCondominio;
       switch (destino.tela) {
         case TelaPush.pendentes:
-          abrir(PendentesVisitantePage(idCondominio: cond));
+          abrir(PendentesVisitantePage(idCondominio: cond, idPedido: id));
+        // Card ao vivo já respondido: Visitantes com o detalhe dele aberto.
+        case TelaPush.visitante:
+          abrir(ListVisitantes(allCondos: true, abrirDetalhesId: id));
+        case TelaPush.entradaVisitante:
+          abrir(HistoricoAcessosPage(entradaDoPedido: id, origemPedido: destino.origem));
         case TelaPush.historicoAcessos:
           abrir(const HistoricoAcessosPage());
         case TelaPush.encomendas:

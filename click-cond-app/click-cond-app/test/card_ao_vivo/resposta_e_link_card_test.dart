@@ -1,7 +1,10 @@
 import 'dart:convert';
 
+import 'package:click/pages/shared/notificacoes/historico_acessos_page.dart';
+import 'package:click/pages/shared/visitantes/pendentes_visitante.dart';
 import 'package:click/services/card_ao_vivo/card_android.dart';
 import 'package:click/services/card_ao_vivo/link_card.dart';
+import 'package:click/services/destino_push.dart';
 import 'package:click/utils/api_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -97,9 +100,95 @@ void main() {
   });
 
   test('toque no card do iPhone abre a tela certa', () {
-    expect(telaDoLinkCard(Uri.parse('clickprestare://solicitacoes')), 'autorizacao_visitante');
-    expect(telaDoLinkCard(Uri.parse('clickprestare://delivery')), 'delivery');
-    expect(telaDoLinkCard(Uri.parse('clickprestare://redefinir-senha?token=x')), isNull);
-    expect(telaDoLinkCard(Uri.parse('https://delivery')), isNull);
+    expect(toqueDoLinkCard(Uri.parse('clickprestare://solicitacoes'))!.tipo, 'autorizacao_visitante');
+    expect(toqueDoLinkCard(Uri.parse('clickprestare://delivery'))!.tipo, 'delivery');
+    expect(toqueDoLinkCard(Uri.parse('clickprestare://redefinir-senha?token=x')), isNull);
+    expect(toqueDoLinkCard(Uri.parse('https://delivery')), isNull);
+  });
+
+  test('aguardando leva o id: Pendentes troca pelo visitante se o pedido já saiu', () {
+    final t = toqueDoLinkCard(Uri.parse('clickprestare://solicitacoes?id=812'))!;
+    expect(t.tipo, 'autorizacao_visitante');
+    final d = destinoDoPush(t.tipo, t.dados)!;
+    expect(d.tela, TelaPush.pendentes);
+    expect(d.id, 812);
+  });
+
+  // Depois de autorizar, o toque abria Pendentes (já sem o pedido) e parecia
+  // só abrir o app: agora vai ao visitante ou, em ENTROU, ao evento.
+  test('card do iPhone já respondido abre o detalhe do visitante', () {
+    for (final fase in ['liberado', 'negado', 'expirado']) {
+      final t = toqueDoLinkCard(Uri.parse('clickprestare://visitante?id=812&origem=visita&fase=$fase'))!;
+      expect(t.tipo, 'visitante_detalhe', reason: fase);
+      final d = destinoDoPush(t.tipo, t.dados)!;
+      expect(d.tela, TelaPush.visitante, reason: fase);
+      expect(d.id, 812, reason: fase);
+    }
+    // Link sem fase (versão anterior do card): o detalhe.
+    expect(toqueDoLinkCard(Uri.parse('clickprestare://visitante?id=812'))!.tipo, 'visitante_detalhe');
+    // Sem id: abre Visitantes sem detalhe.
+    final semId = toqueDoLinkCard(Uri.parse('clickprestare://visitante'))!;
+    expect(destinoDoPush(semId.tipo, semId.dados)!.id, isNull);
+  });
+
+  test('card do iPhone em ENTROU abre o evento da entrada', () {
+    final t = toqueDoLinkCard(Uri.parse('clickprestare://visitante?id=812&origem=visita&fase=entrou'))!;
+    expect(t.tipo, 'visitante_entrada');
+    final d = destinoDoPush(t.tipo, t.dados)!;
+    expect(d.tela, TelaPush.entradaVisitante);
+    expect(d.id, 812);
+    expect(d.origem, 'visita');
+  });
+
+  test('toque no card do Android segue a fase', () {
+    final aguardando = toqueNoCard(origem: 'visitante', idPedido: 5, fase: 'aguardando');
+    expect(aguardando.tipo, 'autorizacao_visitante');
+    expect(aguardando.dados, {'id': '5'});
+    expect(toqueNoCard(origem: 'visita', idPedido: 5, fase: null).tipo, 'autorizacao_visitante');
+    for (final fase in ['liberado', 'negado', 'expirado']) {
+      final t = toqueNoCard(origem: 'visita', idPedido: 5, fase: fase);
+      expect(t.tipo, 'visitante_detalhe', reason: fase);
+      expect(t.dados, {'id': '5'}, reason: fase);
+    }
+    final entrou = toqueNoCard(origem: 'visitante', idPedido: 5, fase: 'entrou');
+    expect(entrou.tipo, 'visitante_entrada');
+    expect(entrou.dados, {'id': '5', 'origem': 'visitante'});
+    expect(toqueNoCard(origem: 'delivery', idPedido: 9, fase: 'entregue').tipo, 'delivery');
+    expect(toqueNoCard(origem: 'delivery', idPedido: 9, fase: 'chegou').tipo, 'delivery');
+  });
+
+  group('entrada do pedido no histórico', () {
+    final eventos = [
+      {'id': 1, 'evento': 'saida', 'id_visita': 812, 'timestamp': '2026-12-12T20:10:00Z'},
+      {'id': 2, 'evento': 'entrada', 'id_visita': 812, 'timestamp': '2026-12-12T19:47:00Z'},
+      {'id': 3, 'evento': 'entrada', 'id_visita': 812, 'timestamp': '2026-12-11T09:00:00Z'},
+      {'id': 4, 'evento': 'entrada', 'id_visita': 99, 'id_visitante': 812, 'timestamp': '2026-12-12T21:00:00Z'},
+    ];
+
+    test('visita: a entrada mais recente pelo id_visita (saída não conta)', () {
+      expect(entradaDoPedido(eventos, 812, origem: 'visita')!['id'], 2);
+    });
+
+    test('visitante (legado): procura no id_visitante', () {
+      expect(entradaDoPedido(eventos, 812, origem: 'visitante')!['id'], 4);
+    });
+
+    test('sem a entrada na lista: null (a tela abre o visitante)', () {
+      expect(entradaDoPedido(eventos, 7, origem: 'visita'), isNull);
+      expect(entradaDoPedido(const [], 812, origem: 'visita'), isNull);
+    });
+  });
+
+  test('Pendentes sabe quando o pedido tocado já saiu da lista', () {
+    final lista = [
+      {'id': 10},
+      {'id': '11'},
+    ];
+    expect(pedidoSaiuDosPendentes(10, lista), isFalse);
+    expect(pedidoSaiuDosPendentes(11, lista), isFalse);
+    expect(pedidoSaiuDosPendentes(12, lista), isTrue);
+    expect(pedidoSaiuDosPendentes(12, const []), isTrue);
+    // Sem id (aberto pelo menu): nunca troca de tela.
+    expect(pedidoSaiuDosPendentes(null, const []), isFalse);
   });
 }

@@ -3,6 +3,7 @@ import 'package:click/utils/autorizacoes_controle.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'package:click/controllers/controller_visitantes.dart';
+import 'package:click/pages/shared/visitantes/list_visitantes.dart';
 import 'package:click/services/atualizacoes_app.dart';
 import 'package:click/services/card_ao_vivo/card_android.dart' show respostaRecusadaFechaCard;
 import 'package:click/theme/app_colors.dart';
@@ -120,11 +121,23 @@ Widget _buildFallbackAvatar(
 
 /// Portaria remota — tela "Solicitações pendentes" (inbox do morador).
 /// Lista visitantes aguardando autorização e permite Autorizar/Negar.
+/// O pedido tocado (push, notificação ou card) já não está em Pendentes:
+/// foi respondido aqui, em outro aparelho, pela portaria, ou venceu.
+bool pedidoSaiuDosPendentes(int? idPedido, List<dynamic> pendentes) {
+  if (idPedido == null) return false;
+  return !pendentes.any((e) => e is Map && int.tryParse('${e['id']}') == idPedido);
+}
+
 class PendentesVisitantePage extends StatefulWidget {
   /// Condomínio do push tocado: lista os pendentes dele sem trocar o
   /// condomínio aberto no app. Null = o condomínio aberto.
   final int? idCondominio;
-  const PendentesVisitantePage({super.key, this.idCondominio});
+
+  /// Pedido que trouxe o morador até aqui. Se ele já saiu de Pendentes, a
+  /// tela dá lugar ao detalhe do visitante (antes abria vazia e parecia que
+  /// o toque só tinha aberto o app).
+  final int? idPedido;
+  const PendentesVisitantePage({super.key, this.idCondominio, this.idPedido});
 
   @override
   State<PendentesVisitantePage> createState() => _PendentesVisitantePageState();
@@ -138,6 +151,7 @@ class _PendentesVisitantePageState extends State<PendentesVisitantePage>
   /// A última busca falhou e não havia nada na tela: o vazio vira "não foi
   /// possível carregar", não "nenhuma solicitação".
   bool _falhou = false;
+  bool _conferiuPedido = false;
   int? _respondendoId;
   Timer? _poll;
 
@@ -203,6 +217,16 @@ class _PendentesVisitantePageState extends State<PendentesVisitantePage>
           .where((e) => !ControleAutorizacoes.instance.jaDecidido(_idDe(e), rodada: _rodadaDe(e)))
           .toList();
     });
+    // Só na primeira carga boa: depois, responder aqui também tira o pedido
+    // da lista e a tela não pode fugir do morador.
+    if (data != null && !_conferiuPedido) {
+      _conferiuPedido = true;
+      if (pedidoSaiuDosPendentes(widget.idPedido, _list)) {
+        Navigator.of(context).pushReplacement(MaterialPageRoute(
+          builder: (_) => ListVisitantes(allCondos: true, abrirDetalhesId: widget.idPedido),
+        ));
+      }
+    }
   }
 
   int? _rodadaDe(dynamic item) => item is Map ? rodadaDoPedido(item['auth_solicitado_em']) : null;

@@ -21,10 +21,29 @@ struct CardPortariaBundle: WidgetBundle {
 }
 
 /// Toque no card: abre a tela do pedido no app (lib/services/card_ao_vivo/link_card.dart).
-private let urlSolicitacoes = URL(string: "clickprestare://solicitacoes")
+/// Aguardando → Pendentes (autorizar/negar); se o pedido já saiu de lá
+/// (respondido em outro aparelho), o app abre o visitante. Depois da resposta
+/// → o visitante (detalhe) ou, em ENTROU, o evento da entrada. Delivery → a
+/// tela do delivery em qualquer fase.
 private let urlDelivery = URL(string: "clickprestare://delivery")
 
-private func urlDoCard(_ a: CardPortariaAttributes) -> URL? { a.ehDelivery ? urlDelivery : urlSolicitacoes }
+private func urlDoCard(_ a: CardPortariaAttributes, _ e: CardPortariaAttributes.ContentState) -> URL? {
+  if a.ehDelivery { return urlDelivery }
+  var c = URLComponents()
+  c.scheme = "clickprestare"
+  if e.fase == "aguardando" {
+    c.host = "solicitacoes"
+    c.queryItems = [URLQueryItem(name: "id", value: a.idPedido)]
+  } else {
+    c.host = "visitante"
+    c.queryItems = [
+      URLQueryItem(name: "id", value: a.idPedido),
+      URLQueryItem(name: "origem", value: a.origem),
+      URLQueryItem(name: "fase", value: e.fase),
+    ]
+  }
+  return c.url ?? URL(string: "clickprestare://solicitacoes")
+}
 
 /// Delivery tem 2 h de vida (DELIVERY_MAX_SEG no servidor): o número à
 /// direita conta PARA CIMA desde a chegada do entregador.
@@ -37,11 +56,9 @@ extension CardPortariaAttributes {
 struct CardPortariaLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: CardPortariaAttributes.self) { context in
-      CardTelaBloqueio(
-        attributes: context.attributes,
-        estado: estadoVisivel(context.state, vencido: context.isStale, delivery: context.attributes.ehDelivery)
-      )
-      .widgetURL(urlDoCard(context.attributes))
+      let estado = estadoVisivel(context.state, vencido: context.isStale, delivery: context.attributes.ehDelivery)
+      CardTelaBloqueio(attributes: context.attributes, estado: estado)
+        .widgetURL(urlDoCard(context.attributes, estado))
     } dynamicIsland: { context in
       let delivery = context.attributes.ehDelivery
       let estado = estadoVisivel(context.state, vencido: context.isStale, delivery: delivery)
@@ -77,7 +94,7 @@ struct CardPortariaLiveActivity: Widget {
         LogoPrestare(tamanho: 16)
           .environment(\.paleta, .ilha)
       }
-      .widgetURL(urlDoCard(context.attributes))
+      .widgetURL(urlDoCard(context.attributes, estado))
       .keylineTint(Paleta.ilha.marca)
     }
   }
@@ -268,21 +285,6 @@ struct NomeEUnidade: View {
   }
 }
 
-/// Pessoa: foto (ou iniciais), nome, tipo e unidade.
-struct LinhaVisitante: View {
-  let estado: CardPortariaAttributes.ContentState
-  var foto: String? = nil
-  var avatar: CGFloat = 38
-
-  var body: some View {
-    HStack(spacing: 12) {
-      AvatarPessoa(nome: estado.nome, foto: foto, tamanho: avatar)
-      NomeEUnidade(estado: estado)
-      Spacer(minLength: 0)
-    }
-  }
-}
-
 /// Tela de bloqueio na paleta do tema do app.
 struct CardTelaBloqueio: View {
   let attributes: CardPortariaAttributes
@@ -304,12 +306,16 @@ struct CardTelaBloqueio: View {
 
 /// Tela de bloqueio (e banner em iPhones sem Ilha Dinâmica).
 ///
+/// Topo no padrão dos Últimos eventos do console: foto em degradê encostada na
+/// borda esquerda e degradê na cor da fase; o texto começa sobre a parte
+/// apagada da foto.
+///
 /// O iOS dá no máximo ~160 pt de altura à Live Activity e CORTA o que passar
 /// (o 1.2.43 perdeu o topo e os botões). Orçamento da fase mais alta
-/// (aguardando da portaria): 12 + cabeçalho 18 + 10 + pessoa 42 + 10 + barra
-/// 4 + 10 + botões 36 + 12 = 154 pt. As fases com etapas (12 + 18 + 10 + 42 +
-/// 17 + 20 + 6 + 16 + 12 = 153 pt) também cabem. Mexeu em tamanho ou espaço,
-/// refaça a conta.
+/// (aguardando da portaria): topo 12 + cabeçalho 18 + 10 + pessoa 42 + 10,
+/// barra 4 + 10 + botões 36 + 12 = 154 pt. As fases com etapas (topo 92 +
+/// divisor 1 + 8 + 20 + 6 + 16 + 12 = 155 pt) também cabem. Mexeu em tamanho
+/// ou espaço, refaça a conta.
 struct TelaBloqueio: View {
   let attributes: CardPortariaAttributes
   let estado: CardPortariaAttributes.ContentState
@@ -317,36 +323,56 @@ struct TelaBloqueio: View {
 
   var body: some View {
     let delivery = attributes.ehDelivery
+    let tom = InfoFase(estado.fase, p).cor
     VStack(alignment: .leading, spacing: 0) {
-      HStack(spacing: 8) {
-        LogoPrestare(tamanho: 18)
-        Rotulo(texto: delivery ? "Delivery" : "Portaria remota", tamanho: 11)
-        Spacer(minLength: 8)
-        TagFase(fase: estado.fase)
-      }
-      .frame(height: 18)
-
-      HStack(alignment: .center, spacing: 8) {
-        LinhaVisitante(estado: estado, foto: attributes.foto ?? estado.foto)
-        NumeroDireita(estado: estado, delivery: delivery, tamanho: 30)
-      }
-      .padding(.top, 10)
-
-      if let etapas = etapasDoCard(fase: estado.fase, delivery: delivery) {
-        Rectangle().fill(p.divisor).frame(height: 1).padding(.vertical, 8)
-        Etapas(nomes: etapas.nomes, feitas: etapas.feitas)
-        LinhaStatus(estado: estado, delivery: delivery).padding(.top, 6)
-      } else if estado.fase == "aguardando" {
-        if !delivery {
-          BarraTempo(estado: estado).padding(.top, 10)
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 8) {
+          LogoPrestare(tamanho: 18)
+          Rotulo(texto: delivery ? "Delivery" : "Portaria remota", tamanho: 11)
+          Spacer(minLength: 8)
+          TagFase(fase: estado.fase)
         }
-        Botoes(attributes: attributes, estado: estado).padding(.top, 10)
-      } else {
-        LinhaStatus(estado: estado, delivery: delivery).padding(.top, 8)
+        .frame(height: 18)
+
+        HStack(alignment: .center, spacing: 8) {
+          NomeEUnidade(estado: estado)
+          Spacer(minLength: 0)
+          NumeroDireita(estado: estado, delivery: delivery, tamanho: 30)
+        }
+        .frame(minHeight: 42)
       }
+      .padding(.leading, recuoTextoCard)
+      .padding(.trailing, 16)
+      .padding(.top, 12)
+      .padding(.bottom, 10)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(alignment: .leading) {
+        ZStack(alignment: .leading) {
+          TintoFase(tom: tom)
+          FotoDegrade(nome: estado.nome, foto: attributes.foto ?? estado.foto, tom: tom)
+            .aspectRatio(1, contentMode: .fit)
+        }
+      }
+
+      VStack(alignment: .leading, spacing: 0) {
+        if let etapas = etapasDoCard(fase: estado.fase, delivery: delivery) {
+          Rectangle().fill(p.divisor).frame(height: 1).padding(.horizontal, -16).padding(.bottom, 8)
+          Etapas(nomes: etapas.nomes, feitas: etapas.feitas)
+          LinhaStatus(estado: estado, delivery: delivery).padding(.top, 6)
+        } else if estado.fase == "aguardando" {
+          // A barra encosta na base do topo, como o filete das linhas do console.
+          if !delivery {
+            BarraTempo(estado: estado)
+          }
+          Botoes(attributes: attributes, estado: estado).padding(.top, 10)
+        } else {
+          Rectangle().fill(p.divisor).frame(height: 1).padding(.horizontal, -16).padding(.bottom, 8)
+          LinhaStatus(estado: estado, delivery: delivery)
+        }
+      }
+      .padding(.horizontal, 16)
+      .padding(.bottom, 12)
     }
-    .padding(.horizontal, 16)
-    .padding(.vertical, 12)
   }
 }
 
