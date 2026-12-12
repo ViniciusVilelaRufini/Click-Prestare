@@ -14,29 +14,43 @@ function simples(v) {
     .trim();
 }
 
+// "não sou eu" — menos "não sou eu o morador / a visita / que vou entrar / quem mora": desencontros
+// (12/12), quem fala no interfone nem sempre é quem entra (pai buscando filho, motorista, quem traz um
+// parente), e isso fala de quem entra, não do nome dado.
+const NAO_SOU_EU = /\bnao sou eu\b(?! (?:o|a|os|as|que|quem)\b)/;
+// Esse "não sou eu" só conta com o nome na mesma fala (218: "eu falo meu nome, mas não sou eu") ou
+// sozinho ("Não sou eu.", "Mas não sou eu não, moça."): "Vim trazer minha mãe, ela que vai ficar, não
+// sou eu" e "não sou eu não, eu sou só o motorista" falam de quem vai entrar.
+const SO_A_NEGACAO = /^(?:(?:sim|nao|mas|e|olha|entao|moca|moco|na verdade|bom|ta|ah)\s+)*nao sou eu(?:\s+(?:nao|viu|ta|moca|moco|senhora|senhor|ja disse|ja falei))*$/;
+
 const NEGACOES = [
-  // "não sou eu" — menos "não sou eu o morador / quem mora" (resposta sobre o morador, não sobre si).
-  /\bnao sou eu\b(?! (?:o morador|a moradora|quem mora|o dono|a dona)\b)/,
+  NAO_SOU_EU,
   /\bnao e (?:o )?meu nome\b/,
   /\b(?:esse|este|o) nome nao e (?:o )?meu\b/,
   /\b(?:estou|to|tou) usando o nome (?:de|do|da)\b/,
   /\bnome de outra pessoa\b/,
   /\bnome (?:falso|emprestado)\b/,
 ];
+// Só as três primeiras aceitam a correção depois (as outras já dizem de quem é o nome).
+const CORRIGIVEL = new Set([0, 1, 2]);
 
 // Revisão N2 (12/12): a correção do nome mal ouvido traz o nome certo logo depois da negação ("não é
 // meu nome, é Vinícius", "não sou eu, é a Maria que vai entrar"): é correção, não contradição. "É o
-// do meu primo" / "é o nome de..." continua contradição (o nome é de outra pessoa).
-const CORRECAO_DEPOIS = /^ e (?!(?:o |a )?(?:nome )?d[aeo]\b)[a-z]/;
+// do meu primo" / "é o nome de..." continua contradição (o nome é de outra pessoa). Desencontros
+// (12/12): também depois do "não" de reforço e do vocativo ("não é meu nome não, é Vinícius") e com
+// "meu nome é", "o certo é", "falei" ("Não, esse não é o meu nome. Meu nome é Vinícius.").
+const CORRECAO_DEPOIS = /^(?: nao)?(?: (?:moca|moco|senhora|senhor|viu|ta|olha|ai|ah))*(?: (?:que|quem) (?:vou|vai|vamos|venho|vem|moro|mora)(?: (?:entrar|subir|visitar|ai|aqui))?(?: nao)?)? (?:e|o meu e|meu nome e|o certo e|o nome e|me chamo|falei|eu falei|eu disse|eu sou|sou|quem vai (?:entrar|subir) e) (?!(?:o |a )?(?:nome )?d[aeo]\b)(?!(?:o )?meu nome\b)[a-z]/;
 // O entregador fala do nome do pedido ("está no nome do cliente, não é meu nome"): não é sobre ele.
-const FALA_DO_PEDIDO = /\b(?:pedido|encomenda|pacote|entrega|cliente)\b|\bno nome d[aeo]\b/;
+const FALA_DO_PEDIDO = /\b(?:pedido|encomenda|pacote|entrega|cliente|destinatario|remetente)\b|\bno nome d[aeo]\b/;
 
 /** A fala nega que o nome dado é o da própria pessoa? */
 export function negaIdentidade(texto) {
   const t = simples(texto);
   if (!t || FALA_DO_PEDIDO.test(t)) return false;
-  return NEGACOES.some((r) => {
+  return NEGACOES.some((r, i) => {
     const m = r.exec(t);
-    return !!m && !CORRECAO_DEPOIS.test(t.slice(m.index + m[0].length));
+    if (!m) return false;
+    if (r === NAO_SOU_EU && !/\bnome\b/.test(t) && !SO_A_NEGACAO.test(t)) return false;
+    return !(CORRIGIVEL.has(i) && CORRECAO_DEPOIS.test(t.slice(m.index + m[0].length)));
   });
 }

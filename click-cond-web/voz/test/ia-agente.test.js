@@ -1345,6 +1345,49 @@ test('N2: na entrega, o "não é o meu nome" dito antes do pedido não alerta qu
   assert.notEqual((await t.agente.encerrar('origem')).classificacao, 'suspeita');
 });
 
+// Desencontros (12/12): o motorista/acompanhante que explica quem vai entrar, a correção do nome depois
+// de uma confirmação que não termina em "certo?" e a fala picada pelo reconhecimento ("Não sou eu." +
+// "É a minha mãe que vai entrar…") viravam alerta ao síndico e chamada suspeita.
+test('N2 (desencontros): acompanhante, correção depois de "é isso mesmo?"/"O seu nome é X?" e fala picada não alertam', async () => {
+  const roteiros = [
+    [['ia', 'Qual o motivo da visita?'], ['v', 'Precisa? Não sou eu que vou entrar, só vim deixar minha sogra.']],
+    [['ia', 'Qual é o seu nome completo?'], ['v', 'Não sou eu não, eu sou só o motorista dela.']],
+    [['ia', 'Nísio Vilela, é isso mesmo?'], ['v', 'Não, esse não é o meu nome, é Vinícius.']],
+    [['ia', 'Nísio Vilela. Confirma?'], ['v', 'Não, Nísio não é o meu nome.']],
+    [['ia', 'O seu nome é Nísio Vilela?'], ['v', 'Não é meu nome não, moça. Vinícius.']],
+    [['ia', 'Qual é o seu nome completo?'], ['v', 'Não sou eu.'], ['v', 'É a Maria.']],
+    [['ia', 'Qual é o seu nome completo?'], ['v', 'Não sou eu.'], ['espera', 3000], ['v', 'É a minha mãe que vai entrar, Maria Souza.']],
+  ];
+  for (const roteiro of roteiros) {
+    const api = apiFalsa();
+    const t = await conversando({ api });
+    for (const [quem, x] of roteiro) {
+      if (quem === 'ia') t.motor.falarIa(x);
+      else if (quem === 'v') t.motor.falarUsuario(x);
+      else await t.tempo.avancar(x);
+    }
+    await assentar();
+    assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+    await assentar();
+    const desc = roteiro.map(([, x]) => x).join(' / ');
+    assert.equal(api.de('iaAlerta').length, 0, desc);
+    assert.notEqual((await t.agente.encerrar('origem')).classificacao, 'suspeita', desc);
+  }
+});
+
+test('N2 (desencontros): a contradição picada ("Não sou eu." + "É o nome do meu primo.") continua suspeita', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa('Qual é o seu nome completo?');
+  t.motor.falarUsuario('Não sou eu.');
+  t.motor.falarUsuario('É o nome do meu primo.');
+  await assentar();
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+  assert.equal((await t.agente.encerrar('origem')).classificacao, 'suspeita');
+});
+
 test('N2: sem contradição a classificação da IA vale como sempre', async () => {
   const api = apiFalsa();
   const t = await conversando({ api });

@@ -438,9 +438,8 @@ export function criarAgente({
       s.ultimaFalaVisitanteEm = agora;
       anotarFalaSoletracao(t);
       verificarEstrangeiro();
-      // A fala inteira (a continuação R3 junta os pedaços: "mas não sou eu" pode chegar picado).
-      const ultima = s.transcricao[s.transcricao.length - 1];
-      verificarIdentidade(ultima?.papel === 'visitante' ? ultima.texto : t);
+      // O bloco inteiro do visitante desde a última fala da IA ("mas não sou eu" pode chegar picado).
+      verificarIdentidade();
       // A cobrança R1 suspensa pela conferência do nome volta a cada resposta do visitante (o prazo
       // recomeça enquanto ele repete ou soletra) até a IA chamar avisar_morador.
       if (s.aviso.rearmarAposNome) {
@@ -577,8 +576,21 @@ export function criarAgente({
    * volta a normal) e, com o pedido pendente, alerta o síndico. Não existe aviso ao morador dentro do
    * pedido pendente: o alerta de suspeita é o caminho que há (pendência do dono). A fala não vai ao log.
    */
-  function verificarIdentidade(texto) {
-    if (s.identidadeNegada || emergencia || s.motivoFim) return;
+  function verificarIdentidade() {
+    if (emergencia || s.motivoFim) return;
+    // Desencontros (12/12): o reconhecimento pica a fala ("Não sou eu." + "É a minha mãe que vai
+    // entrar…", longa demais para a junção R3) e a marca saía no primeiro pedaço. A conferência olha as
+    // falas do visitante desde a última fala da IA, e a marca do mesmo bloco cai se o bloco inteiro não
+    // nega mais — enquanto o alerta não saiu (depois do pedido o alerta é na hora, como na 218).
+    const { texto, bloco } = blocoDoVisitante();
+    if (s.identidadeNegada) {
+      if (!s.alertouIdentidade && s.negouNoBloco === bloco && !negaIdentidade(texto)) {
+        s.identidadeNegada = false;
+        s.negouNoBloco = null;
+        log.info(`${tag} o resto da fala desfez a contradição de identidade (era quem vai entrar ou a correção do nome)`);
+      }
+      return;
+    }
     // Revisão N2 (12/12): o prompt manda repetir o nome para a pessoa confirmar ("…, certo?") e o
     // reconhecimento erra o nome com frequência; "não, Nisio não é o meu nome" ali é correção, não
     // contradição. Depois do pedido não há mais confirmação do nome (o caso da 218 é esse), e na entrega o
@@ -587,16 +599,31 @@ export function criarAgente({
     if (s.tipoPedido === 'entrega') return;
     if (!negaIdentidade(texto)) return;
     s.identidadeNegada = true;
+    s.negouNoBloco = bloco;
     log.warn(`${tag} o visitante disse que o nome dado não é o dele: chamada marcada como suspeita`);
     if (s.pedidoPendente) void alertarIdentidade();
   }
 
-  /** A última fala da IA antes da do visitante é uma pergunta de confirmação ("…, certo?")? */
+  /** As falas do visitante desde a última fala da IA, juntas, e o índice dessa fala (o bloco). */
+  function blocoDoVisitante() {
+    let k = s.transcricao.length - 1;
+    while (k >= 0 && s.transcricao[k].papel !== 'ia') k -= 1;
+    const texto = s.transcricao.slice(k + 1).filter((f) => f.papel === 'visitante').map((f) => f.texto).join(' ');
+    return { texto, bloco: k };
+  }
+
+  /**
+   * A última fala da IA antes da do visitante é uma pergunta de confirmação ("…, certo?")? Desencontros
+   * (12/12): também "…, é isso mesmo?", "Confirma?", "…, né?" e "O seu nome é X?" — a correção do nome
+   * dada a elas virava alerta ao síndico.
+   */
+  const CONFIRMACAO_DO_NOME = /\b(?:certo|correto|isso(?: mesmo)?|confere|confirma(?: o (?:seu )?nome)?|ta certo|esta certo|ne)(?:,? (?:senhor|senhora|moca|moco))?\s*\?\s*$|\bseu nome e\s[^?]*\?\s*$/;
   function respondeConfirmacao() {
     for (let k = s.transcricao.length - 1; k >= 0; k -= 1) {
       const f = s.transcricao[k];
       if (f.papel !== 'ia') continue;
-      return /\b(?:certo|correto|isso|confere)\s*\?\s*$/i.test(String(f.texto ?? '').trim());
+      const texto = String(f.texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+      return CONFIRMACAO_DO_NOME.test(texto);
     }
     return false;
   }
