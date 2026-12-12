@@ -279,7 +279,8 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       if (Array.isArray(r?.blocos)) {
         saida.blocos = r.blocos.filter((b) => typeof b === 'string').slice(0, 20).map((b) => cortar(b, 40));
       }
-      if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortar(r.orientacao, 120);
+      // 12/12 (desencontros, prompt-x-codigo 11): 120 cortava a orientação da API no meio ("do apa").
+      if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortar(r.orientacao, 240);
       return { ...saida, ...diga };
     },
 

@@ -2768,9 +2768,10 @@ test('F22/F23: "não atendeu" oferece o responsável (sem cadastro) só com resp
   await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   const o = t.motor.textos.at(-1);
-  assert.match(o, /ofereça avisar pelo aplicativo ou chamar o responsável do condomínio/);
+  // 12/12 (desencontros): uma oferta por vez e o nome no sem_resposta.
+  assert.match(o, /ofereça avisar pelo aplicativo \("Quer que eu avise o morador pelo aplicativo\?"\); se ela não quiser, pergunte "Posso chamar o responsável do condomínio\?"/);
   assert.match(o, /Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso[^.]*\) e depois chame avisar_morador\./);
-  assert.match(o, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro/);
+  assert.match(o, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta e o nome completo que ela já disse[^.]*, sem o resto do cadastro/);
 });
 
 test('F25: "O responsável não atendeu." sem chamada ao responsável em curso é cópia velha (recusa no app + fim do toque)', async () => {

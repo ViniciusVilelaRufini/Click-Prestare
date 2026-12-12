@@ -90,7 +90,8 @@ const regraResponsavel = (semResposta) =>
 // F22: dois ramos separados — aceitar o aviso leva ao cadastro; aceitar o responsável, não.
 const regraNaoAtendeu = (semResposta) =>
   '- Se o morador chamado não atender ([sistema] "O morador não atendeu."), ou chamar_morador responder sem_contato, erro limite ou ok falso sem motivo: diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo' +
-  (semResposta ? ' ou chamar o responsável do condomínio ("Posso avisar o morador pelo aplicativo ou chamar o responsável do condomínio?")' : '') +
+  // 12/12 (desencontros c, sim-nao 10): as duas opções numa pergunta de sim ou não — o "pode" não escolhia.
+  (semResposta ? ' ("Quer que eu avise o morador pelo aplicativo?"); se ela não quiser, pergunte "Posso chamar o responsável do condomínio?"' : '') +
   '. Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador.' +
   // 12/12 (revisão da integração): o nome confirmado é obrigatório no sem_resposta (a API confere o bloqueio);
   // na chamada vinda do ramal da unidade ele nunca foi pedido, e a IA gastava uma rodada com argumentos_invalidos.

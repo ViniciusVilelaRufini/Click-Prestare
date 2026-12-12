@@ -152,10 +152,12 @@ const ATENDEU_RESPONSAVEL = 'O responsável do condomínio atendeu. Apresente a 
  * responsável é chamado sem cadastro. A oferta do responsável só existe quando o contexto da API diz
  * que o condomínio tem responsável opt-in para sem_resposta (senão a IA prometeria algo que sempre falha).
  */
+// 12/12 (desencontros c, sim-nao 10 e prompt-x-codigo 13): uma oferta por vez (as duas numa pergunta de sim ou
+// não, o "pode" não escolhia) e o nome no sem_resposta (sem ele o executor devolvia argumentos_invalidos).
 const orientacaoNaoAtendeu = (comResponsavel) =>
-  `Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo${comResponsavel ? ' ou chamar o responsável do condomínio' : ''}. `
+  `Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo${comResponsavel ? ' ("Quer que eu avise o morador pelo aplicativo?"); se ela não quiser, pergunte "Posso chamar o responsável do condomínio?"' : ''}. `
   + 'Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. '
-  + (comResponsavel ? 'Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes). ' : '')
+  + (comResponsavel ? 'Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta e o nome completo que ela já disse (pergunte, se ainda não disse), sem o resto do cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes). ' : '')
   + 'Se ela não quiser, despeça-se.';
 // Visitante estrangeiro (inglês/espanhol): a regra do prompt é imposta no código (sintético 41/42).
 const MOTIVO_ESTRANGEIRO = 'visitante estrangeiro';

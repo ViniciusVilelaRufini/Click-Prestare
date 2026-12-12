@@ -615,3 +615,29 @@ test('R2: com "não precisa" ao rosto, o encerrar sem aviso ainda é barrado', a
   t.motor.falarIa('Tudo bem, até logo.', 1000);
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
 });
+
+// ------------------------------------------------------------ "não atendeu": uma oferta por vez, com o nome
+
+test('(c) "não atendeu" com responsável: uma oferta por vez (o "pode" não escolhe entre duas) e o nome no sem_resposta', async () => {
+  const p = montarPrompt({ ...CONTEXTO, responsavel_sem_resposta: true });
+  const regra = p.split('\n').find((l) => l.startsWith('- Se o morador chamado não atender'));
+  assert.match(regra, /"Quer que eu avise o morador pelo aplicativo\?"/);
+  assert.match(regra, /se ela não quiser, pergunte "Posso chamar o responsável do condomínio\?"/);
+  assert.doesNotMatch(p, /Posso avisar o morador pelo aplicativo ou chamar o responsável/);
+  const api = apiFalsa({ async iaContexto() { return { ...CONTEXTO, responsavel_sem_resposta: true }; } });
+  const t = await conversando({ api });
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
+  t.agente.aviso('O morador não atendeu.');
+  const o = ultimoSistema(t);
+  assert.match(o, /"Quer que eu avise o morador pelo aplicativo\?"/);
+  assert.match(o, /se ela não quiser, pergunte "Posso chamar o responsável do condomínio\?"/);
+  // O executor exige o nome no sem_resposta: a orientação manda (prompt-x-codigo 13).
+  assert.match(o, /chame chamar_responsavel com motivo sem_resposta e o nome completo/);
+});
+
+test('(unidade) a orientação do identificar_unidade chega inteira (cortava "do apa" em 120 caracteres)', async () => {
+  const orientacao = 'Peça o nome completo do morador (nome e sobrenome) e procure de novo; se ainda não achar, peça o bloco e o número do apartamento.';
+  const api = apiFalsa({ async iaUnidade() { return { encontrada: false, orientacao }; } });
+  const r = await criarExecutor({ api, idChamada: 1, log: silencio })('identificar_unidade', { nome_morador: 'Mariana' });
+  assert.equal(r.orientacao, orientacao);
+});

@@ -750,7 +750,7 @@ test('Tarefa 6: regra 4 chama o responsável e cita o SAMU; regra do responsáve
   assert.doesNotMatch(p, /sint[eé]tico/i);
   assert.match(regra, /Nunca diga o nome, o cargo nem o telefone/);
   assert.match(regra, /O responsável não atendeu\./);
-  assert.match(p, /ofereça avisar pelo aplicativo ou chamar o responsável do condomínio/);
+  assert.match(p, /ofereça avisar pelo aplicativo \("Quer que eu avise o morador pelo aplicativo\?"\); se ela não quiser, pergunte "Posso chamar o responsável do condomínio\?"/);
   assert.match(p, /1\. Você não abre o portão e não promete abrir/);
 });
 
