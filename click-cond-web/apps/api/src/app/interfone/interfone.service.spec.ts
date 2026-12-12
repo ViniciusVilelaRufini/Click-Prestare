@@ -678,7 +678,7 @@ describe('InterfoneService — rotas internas do serviço de voz', () => {
     const banco = bancoFalso();
     const { push, voz, realtime } = montar(banco);
     const auditoria = { registrar: jest.fn(async () => undefined) };
-    const svc = new InterfoneService(banco.prisma, push as any, voz as any, realtime as any, undefined, undefined, auditoria as any);
+    const svc = new InterfoneService(banco.prisma, push as any, voz as any, realtime as any, undefined, undefined, undefined, auditoria as any);
     svc.agora = () => AGORA;
     await svc.registros([{ conta: 'fac12', registrado: true }], [
       { conta: 'fac12', de: '200.1.2.3', para: '45.6.7.8' },
