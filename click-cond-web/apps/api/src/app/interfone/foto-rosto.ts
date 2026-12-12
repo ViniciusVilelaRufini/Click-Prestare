@@ -48,7 +48,12 @@ export const LADO_MAX_RECORTE = 800;
 export const QUALIDADE_RECORTE = 88;
 /** Pasta do bucket das fotos aprovadas (dentro de interfone/: a retenção de 90 dias vale igual). */
 export const PASTA_FOTO_ROSTO = 'interfone/rosto';
-export const REKOGNITION_REGIAO_PADRAO = 'us-east-1';
+/**
+ * D00 (12/12): padrão São Paulo. Era us-east-1 e nenhum arquivo de deploy fixa REKOGNITION_REGIAO —
+ * um ambiente recriado sem a variável (ou que a perdesse no teto de 4096 do EB) mandava a imagem do
+ * rosto aos EUA em silêncio, fora do que a política declara. Outra região só se declarada de propósito.
+ */
+export const REKOGNITION_REGIAO_PADRAO = 'sa-east-1';
 /** Prazo do DetectFaces (o voz espera 12 s pelo tirar_foto inteiro: snapshot + isto + upload). */
 export const PRAZO_REKOGNITION_MS = 6000;
 
@@ -226,7 +231,7 @@ export async function conferirFoto(jpeg: Buffer, detector: DetectorRostos): Prom
   }
 }
 
-/** Região do Rekognition (`REKOGNITION_REGIAO`, padrão us-east-1). */
+/** Região do Rekognition (`REKOGNITION_REGIAO`, padrão sa-east-1). */
 export function regiaoRekognition(): string {
   return (process.env['REKOGNITION_REGIAO'] ?? '').trim() || REKOGNITION_REGIAO_PADRAO;
 }
