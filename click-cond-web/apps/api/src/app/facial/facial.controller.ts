@@ -1,4 +1,6 @@
 import {
+  ForbiddenException as ForbiddenExceptionF7,
+  Optional as OptionalF7,
   Body,
   Controller,
   Delete,
@@ -33,6 +35,7 @@ import { DescobertaService } from './descoberta.service';
 import { listarFabricantes } from './fabricantes';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { TokenAgente } from '../common/token-agente.decorator';
+import { TenantAccessService, ehFuncionarioDoApp } from '../auth/tenant-access.service';
 
 /**
  * Confere o token compartilhado das rotas server-to-server (`internal/*`).
@@ -99,6 +102,7 @@ export class FacialController {
     private readonly bridge: AgentBridgeService,
     private readonly agentVersion: AgentVersionService,
     private readonly descoberta: DescobertaService,
+    @OptionalF7() private readonly tenant?: TenantAccessService,
   ) {}
 
   @Get('devices')
@@ -250,6 +254,12 @@ export class FacialController {
   ) {
     const device = await this.service.getDevice(id);
     assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
+    // F7/I1: funcionário do app (inclusive a sessão de console aberta pelo QR) só aciona o relé com a flag de
+    // portaria (cadastrar_visitante). Síndico e porteiro com login de portaria passam como antes.
+    if (ehFuncionarioDoApp(user)) {
+      if (!this.tenant) throw new ForbiddenExceptionF7('Acesso negado: não foi possível conferir a permissão do seu perfil.');
+      await this.tenant.assertOperadorCom(device.id_condominio, 'cadastrar_visitante', user, 'acionar o relé');
+    }
     return this.service.triggerDevice(id, user);
   }
 

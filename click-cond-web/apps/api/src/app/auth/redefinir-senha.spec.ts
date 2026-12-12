@@ -306,6 +306,7 @@ describe('Recuperação de Senha Segura via Deep Link (F2)', () => {
           password: expect.stringMatching(/^\$2[aby]\$/),
           // Derruba os tokens emitidos antes da redefinição (JwtStrategy compara o iat).
           senha_alterada_em: expect.any(Date),
+          sessao_versao: { increment: 1 },
         },
       });
 
@@ -411,6 +412,7 @@ describe('Recuperação de Senha Segura via Deep Link (F2)', () => {
           password: expect.stringMatching(/^\$2[aby]\$/),
           // Derruba os tokens emitidos antes da redefinição (JwtStrategy compara o iat).
           senha_alterada_em: expect.any(Date),
+          sessao_versao: { increment: 1 },
         },
       });
       expect(auditoria.registrar.mock.calls.map((c: any[]) => c[0])).toEqual([

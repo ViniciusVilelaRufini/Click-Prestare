@@ -1,3 +1,4 @@
+import { carimbarVersaoSessao } from './sessao-versao.util';
 import { apagarAparelhosDaConta } from './aparelhos-da-conta.util';
 import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
@@ -511,7 +512,7 @@ export class MobileAuthService {
     const userObj = { id: user.id, name: sindico.name, photo: user.photo ?? '' };
     const payload = { sub: user.id, nome: sindico.name, typeAccess: 'Sindico', user: userObj };
 
-    const token = this.jwt.sign(payload, { expiresIn: '365d' });
+    const token = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
     // Só com a sessão emitida. Aparelho não confiável cai no desafio de MFA acima: o LOGIN dele seria na
     // conferência do código: o MfaController (POST /auth/mfa/verify) grava LOGIN/LOGIN_FALHA.
     this.auditarLoginApp('LOGIN', 'síndico', condominiosDoSindico, contaSindico, login);
@@ -948,7 +949,7 @@ export class MobileAuthService {
     // "NoSuchMethodError: [] called on null" ao tentar ler parsed.user.
     const userObj = { id: idUser, name: nomeAtualizado, photo: fotoAtualizada };
     const payload = { sub: idUser, nome: nomeAtualizado, typeAccess: 'Sindico', user: userObj };
-    const resposta = { token: this.jwt.sign(payload, { expiresIn: '365d' }), user: userObj };
+    const resposta = { token: this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' }), user: userObj };
     if (!trocaEmail) return resposta;
     // F17: código de confirmação para o e-mail NOVO. Falha no envio não desfaz a troca: o próximo
     // login manda um código novo (mesmo critério do signup).
@@ -1212,7 +1213,7 @@ export class MobileAuthService {
     const userObj = { id: user.id, nome: morador.nome, photo: user.photo ?? '' };
     const payload = { sub: user.id, nome: morador.nome, typeAccess: 'Morador', user: userObj };
 
-    const token = this.jwt.sign(payload, { expiresIn: '365d' });
+    const token = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
     this.auditarLoginApp('LOGIN', 'morador', condominiosDoMorador, contaMorador, login);
     return { token, user: userObj };
   }
@@ -1470,7 +1471,7 @@ export class MobileAuthService {
         apartamentos: func.apartamentos ?? 1,
       };
       const payload = { sub: user.id, nome: func.nome, typeAccess: 'Funcionario', user: userObj };
-      const token = this.jwt.sign(payload, { expiresIn: '365d' });
+      const token = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
       this.auditarLoginApp(
         'LOGIN',
         'funcionário',
@@ -1559,7 +1560,7 @@ export class MobileAuthService {
     };
     const payload = { sub: user.id, nome: func.nome, typeAccess: 'Funcionario', user: userObj };
 
-    const token = this.jwt.sign(payload, { expiresIn: '365d' });
+    const token = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
     this.auditarLoginApp('LOGIN', 'funcionário', vinculos.map((f) => f.id_condominio), { id: user.id, nome: func.nome, email: user.email }, login);
     return { token, user: userObj };
   }
@@ -4011,7 +4012,7 @@ export class MobileAuthService {
       // senha_alterada_em derruba os tokens emitidos antes (JwtStrategy).
       await this.prisma.users.update({
         where: { id: registro.id_conta },
-        data: { password: hash, senha_alterada_em: momentoTrocaSenha() },
+        data: { password: hash, senha_alterada_em: momentoTrocaSenha(), sessao_versao: { increment: 1 } },
       });
       // O código/link chegou no e-mail da conta: a posse está provada (ativa conta do signup não confirmada).
       try {
@@ -4038,7 +4039,7 @@ export class MobileAuthService {
       // 'morador'
       await this.prisma.users.update({
         where: { id: registro.id_conta },
-        data: { password: hash, senha_alterada_em: momentoTrocaSenha() },
+        data: { password: hash, senha_alterada_em: momentoTrocaSenha(), sessao_versao: { increment: 1 } },
       });
       await this.revogarCredenciaisAposTrocaDeSenha(registro.id_conta);
       try {
@@ -4124,7 +4125,7 @@ export class MobileAuthService {
             typeAccess: 'Funcionario',
             user: userObj,
           };
-          tokenAuth = this.jwt.sign(payload, { expiresIn: '365d' });
+          tokenAuth = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
           userAuth = userObj;
         } else if (registro.papel === 'sindico') {
           const userRec = await this.prisma.users.findUnique({
@@ -4143,7 +4144,7 @@ export class MobileAuthService {
             typeAccess: 'Sindico',
             user: userObj,
           };
-          tokenAuth = this.jwt.sign(payload, { expiresIn: '365d' });
+          tokenAuth = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
           userAuth = userObj;
         } else {
           // 'morador'
@@ -4163,7 +4164,7 @@ export class MobileAuthService {
             typeAccess: 'Morador',
             user: userObj,
           };
-          tokenAuth = this.jwt.sign(payload, { expiresIn: '365d' });
+          tokenAuth = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
           userAuth = userObj;
         }
       }
@@ -4406,7 +4407,7 @@ export class MobileAuthService {
       typeAccess: 'Funcionario',
       user: userObj,
     };
-    return { token: this.jwt.sign(payload, { expiresIn: '365d' }), user: userObj };
+    return { token: this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' }), user: userObj };
   }
 
   async saveFuncionario(body: any, isEdit: boolean, user?: JwtPayload) {
@@ -5467,7 +5468,7 @@ export class MobileAuthService {
           const moradorObj = updatedUser.moradores[0];
           const userObj = { id: updatedUser.id, nome: moradorObj.nome, photo: updatedUser.photo ?? '' };
           const payload = { sub: updatedUser.id, nome: moradorObj.nome, typeAccess: 'Morador', user: userObj };
-          return { token: this.jwt.sign(payload, { expiresIn: '365d' }), user: userObj };
+          return { token: this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' }), user: userObj };
         }
 
         return '';
@@ -6557,7 +6558,7 @@ export class MobileAuthService {
     // senha_alterada_em derruba as outras sessões; o token devolvido abaixo é emitido depois e segue valendo.
     const user = await this.prisma.users.update({
       where: { id: idUser },
-      data: { password: hash, senha_alterada_em: momentoTrocaSenha() },
+      data: { password: hash, senha_alterada_em: momentoTrocaSenha(), sessao_versao: { increment: 1 } },
       include: {
         sindicos: true,
         moradores: true,
@@ -6589,7 +6590,7 @@ export class MobileAuthService {
       const sindico = user.sindicos[0];
       const payload: JwtPayload = { sub: user.id, nome: sindico?.name || '', typeAccess: 'Sindico' };
       return {
-        access_token: this.jwt.sign(payload, { expiresIn: '365d' }),
+        access_token: this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' }),
         id: user.id,
         nome: sindico?.name || '',
         user: {
@@ -6604,7 +6605,7 @@ export class MobileAuthService {
       const morador = user.moradores[0];
       const payload: JwtPayload = { sub: user.id, nome: morador?.nome || '', typeAccess: 'Morador' };
       return {
-        access_token: this.jwt.sign(payload, { expiresIn: '365d' }),
+        access_token: this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' }),
         id: user.id,
         nome: morador?.nome || '',
         user: {
@@ -6619,7 +6620,7 @@ export class MobileAuthService {
       const func = user.funcionarios[0];
       const payload: JwtPayload = { sub: user.id, nome: func?.nome || '', typeAccess: 'Funcionario' };
       return {
-        access_token: this.jwt.sign(payload, { expiresIn: '365d' }),
+        access_token: this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' }),
         id: user.id,
         nome: func?.nome || '',
         user: {

@@ -134,6 +134,8 @@ export class GuaritaController {
     @ReqUser() user: JwtPayload,
   ) {
     assertTenantStrict(idCondominio, user, `portão do Guarita do condomínio ${idCondominio}`);
+    // F7/I1: funcionário do app só abre com a flag de portaria (cadastrar_visitante).
+    await this.tenant.assertOperadorCom(idCondominio, 'cadastrar_visitante', user, 'abrir portão do Guarita');
     return this.portoes.abrir(idCondominio, deviceId, idPortao, user);
   }
 

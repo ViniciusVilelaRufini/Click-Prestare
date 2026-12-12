@@ -1,3 +1,4 @@
+import { carimbarVersaoSessao } from '../sessao-versao.util';
 import {
   BadRequestException,
   HttpException,
@@ -281,7 +282,7 @@ export class MfaService {
       user: userObj,
     };
 
-    const token = this.jwt.sign(payload, { expiresIn: '365d' });
+    const token = this.jwt.sign(await carimbarVersaoSessao(this.prisma, payload), { expiresIn: '365d' });
 
     return {
       token,

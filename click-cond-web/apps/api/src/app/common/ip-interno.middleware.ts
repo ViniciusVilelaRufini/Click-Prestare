@@ -12,6 +12,9 @@ import { Logger } from '@nestjs/common';
 const ROTAS_INTERNAS = /^\/api\/(interno\/|facial\/internal\/)/i;
 const logger = new Logger('IpInterno');
 const avisadoEm = new Map<string, number>();
+/** Env vazia: IP visto nas rotas internas, registrado no máximo 1 vez por hora por IP (F12). */
+const vistoEm = new Map<string, number>();
+const UMA_HORA_MS = 60 * 60_000;
 
 function ipv4ParaNumero(ip: string): number | null {
   const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
@@ -53,8 +56,19 @@ export function filtroIpInterno(env: NodeJS.ProcessEnv = process.env) {
   return (req: any, res: any, next: () => void): void => {
     const lista = String(env['VOZ_IPS_PERMITIDOS'] ?? '').trim();
     const caminho = String(req?.originalUrl ?? req?.url ?? '').split('?')[0];
-    if (!lista || !rotaInterna(caminho)) return next();
+    if (!rotaInterna(caminho)) return next();
     const ip = normalizarIp(req?.ip);
+    if (!lista) {
+      // F12: sem a env o filtro não age, mas o IP real fica no log para o dono preencher VOZ_IPS_PERMITIDOS.
+      const agora = Date.now();
+      const ultimo = vistoEm.get(ip);
+      if (ultimo === undefined || ultimo + UMA_HORA_MS <= agora) {
+        if (vistoEm.size > 1000) vistoEm.clear();
+        vistoEm.set(ip, agora);
+        logger.log(`VOZ_IPS_PERMITIDOS vazia: rota interna chamada pelo IP ${ip} (${req?.method} ${caminho})`);
+      }
+      return next();
+    }
     if (ipPermitido(ip, lista)) return next();
     const agora = Date.now();
     if ((avisadoEm.get(ip) ?? 0) + 60_000 < agora) {

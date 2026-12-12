@@ -1,3 +1,5 @@
+import { subirVersaoSessao } from './sessao-versao.util';
+import { ehTokenDeUsuarioApp, idUsuarioApp } from './usuario-app.guard';
 import { apagarAparelhosDaConta } from './aparelhos-da-conta.util';
 import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { mascararLogin } from './mascarar-login.util';
@@ -907,16 +909,42 @@ export class AuthService {
     // Funcionário: vínculo via Funcionarios (id_user).
     const func = await this.prisma.funcionarios.findFirst({
       where: { id_user: userId, id_condominio: idCondominio, condominio: { ativo: 1 } },
-      select: { id: true },
+      select: { id: true, cadastrar_visitante: true },
     });
     // Login de portaria desativado na aba "Equipe da portaria": o QR não abre o console para ele.
     // Falha fechada: é autenticação — consulta com erro recusa (503) e a pessoa tenta de novo.
     if (func && (await loginPortariaDesativadoNoCondominio(this.prisma, userId, idCondominio, { falhaFechada: true }))) {
       throw new UnauthorizedException(MSG_FUNCIONARIO_DESATIVADO);
     }
+    // F7/I1: o QR abre o console (relé, movimento, listas) — só para funcionário com a flag de portaria
+    // (cadastrar_visitante). Jardineiro ou zelador sem a flag não ganha sessão de console.
+    if (func) {
+      const flag = (func as Record<string, unknown>).cadastrar_visitante;
+      if (flag !== true && Number(flag ?? 0) !== 1) {
+        throw new ForbiddenException(
+          'Seu perfil não tem permissão de portaria neste condomínio. Peça ao síndico para liberar o acesso ao console.',
+        );
+      }
+    }
     if (func) return 'Funcionario';
 
     throw new UnauthorizedException('Você não tem vínculo com este condomínio.');
+  }
+
+  /**
+   * F8 (11/12): "Sair de todos os aparelhos". Só token do app (sem id_condominio; console tem o próprio "Sair").
+   * Sobe a versão da sessão e devolve um token com a versão nova e os mesmos dados de identidade (365 d).
+   */
+  async sairDeTodosOsAparelhos(payload: JwtPayload & { iat?: number; exp?: number }) {
+    if (!ehTokenDeUsuarioApp(payload) || payload?.id_condominio) {
+      throw new ForbiddenException('Acesso negado: esta rota é exclusiva do aplicativo.');
+    }
+    const idUser = idUsuarioApp(payload);
+    const versao = await subirVersaoSessao(this.prisma, idUser);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { iat, exp, ...resto } = payload;
+    const token = this.jwt.sign({ ...resto, sv: versao ?? 0 }, { expiresIn: '365d' });
+    return { success: true, token };
   }
 
   async createQrSession() {

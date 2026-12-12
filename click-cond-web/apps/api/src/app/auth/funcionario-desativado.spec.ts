@@ -35,8 +35,8 @@ describe('Login de portaria desativado — corta o funcionário deste condomíni
       ] as Linha[],
       // Ana é da equipe dos condomínios 1 e 2; a linha de portaria dela é do 1.
       func: [
-        { id: 70, id_user: 5, id_condominio: 1, nome: 'Ana', ocorrencias: 1, condominio: { id: 1, nome: 'Um', ativo: 1 } },
-        { id: 71, id_user: 5, id_condominio: 2, nome: 'Ana', ocorrencias: 1, condominio: { id: 2, nome: 'Dois', ativo: 1 } },
+        { id: 70, id_user: 5, id_condominio: 1, nome: 'Ana', ocorrencias: 1, cadastrar_visitante: 1, condominio: { id: 1, nome: 'Um', ativo: 1 } },
+        { id: 71, id_user: 5, id_condominio: 2, nome: 'Ana', ocorrencias: 1, cadastrar_visitante: 1, condominio: { id: 2, nome: 'Dois', ativo: 1 } },
         { id: 72, id_user: 8, id_condominio: 1, nome: 'Mix', ocorrencias: 1, condominio: { ativo: 1 } },
         { id: 73, id_user: 9, id_condominio: 1, nome: 'SM', ocorrencias: 1, condominio: { ativo: 1 } },
       ] as Linha[],

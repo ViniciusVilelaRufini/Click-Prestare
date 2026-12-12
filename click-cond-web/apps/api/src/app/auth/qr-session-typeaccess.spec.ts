@@ -30,7 +30,7 @@ describe('AuthService.authorizeQrSession — papel no token de portaria', () => 
       isConnected: vinculos.conectado ?? true,
       condominios: { findUnique: jest.fn(async () => ({ nome: 'Edifício Demo' })) },
       sindicos_Condominios: { findFirst: jest.fn(async () => (vinculos.sindico ? { id: 1 } : null)) },
-      funcionarios: { findFirst: jest.fn(async () => (vinculos.funcionario ? { id: 2 } : null)) },
+      funcionarios: { findFirst: jest.fn(async () => (vinculos.funcionario ? { id: 2, cadastrar_visitante: 1 } : null)) },
       funcionarios_Portaria: { findFirst: jest.fn(async () => (vinculos.portaria ? { id: 3 } : null)) },
     };
     const jwt: any = {
