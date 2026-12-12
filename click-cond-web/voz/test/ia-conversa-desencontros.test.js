@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criarExecutor } from '../src/ia/ferramentas.js';
 import { montarPrompt } from '../src/ia/prompt.js';
-import { apiFalsa, conversando, relatorioDoFim, silencio, CONTEXTO } from './apoio/agente-teste.js';
+import {
+  apiFalsa, comCadastro, conversando, despediuPorSilencio, relatorioDoFim, silencio, sistemas, ultimoSistema, CONTEXTO,
+} from './apoio/agente-teste.js';
 
 // ------------------------------------------------------------ (e) a mesma ferramenta duas vezes no turno
 
@@ -57,4 +59,153 @@ test('12/12: pedido_pendente no avisar_morador diz que o morador já foi avisado
   const regra = montarPrompt(CONTEXTO).split('\n').find((l) => l.startsWith('- Se avisar_morador não der certo'));
   assert.match(regra, /pedido_pendente/);
   assert.match(montarPrompt(CONTEXTO), /pedido_pendente[^\n]*já foi avisado/);
+});
+
+// ------------------------------------------------------------ (a) silêncio
+
+const PEDE_TEMPO_EXEMPLOS = [
+  'Peraí, deixa eu pegar o RG aqui na carteira.',
+  'Espera aí que o documento tá no carro.',
+  'Um minutinho, moça, vou ver no aplicativo.',
+  'Só um momento.',
+  'Pera, deixa eu olhar o número no pedido.',
+  'Tô procurando aqui, só um segundo.',
+  'Vou pegar o documento.',
+  'Vou ver no app.',
+  'Hum... deixa eu lembrar...',
+  'Um instantinho, tô olhando aqui no zap.',
+  'Aguarde, por favor.',
+  'Estou procurando o documento.',
+  'Calma aí, deixa eu achar.',
+  'Segura aí, moça, vou conferir aqui.',
+];
+
+test('(a) quem pede um tempo ("peraí", "um minuto", "vou ver no app") ganha a janela maior: nada aos 20 s', async () => {
+  for (const fala of PEDE_TEMPO_EXEMPLOS) {
+    const t = await conversando();
+    t.motor.falarIa('Para qual unidade?', 1000);
+    await t.tempo.avancar(1500);
+    t.motor.falarUsuario(fala);
+    t.motor.falarIa('Claro, fico aguardando.', 1200);
+    await t.tempo.avancar(1200 + 20_000);
+    assert.equal(sistemas(t).length, 1, `${fala}: só a abertura aos 20 s (${sistemas(t).join(' | ')})`);
+  }
+  // Controle: resposta comum segue com o silêncio de 15 s.
+  for (const fala of ['Ana Lima.', 'Vim ver minha mãe, ela me espera.']) {
+    const t = await conversando();
+    t.motor.falarUsuario(fala);
+    t.motor.falarIa('Certo.', 1000);
+    await t.tempo.avancar(1000 + 16_000);
+    assert.ok(despediuPorSilencio(t), fala);
+  }
+});
+
+test('(a) quem pediu um tempo e não voltou ouve um aviso gentil antes da despedida', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Para qual unidade?', 1000);
+  await t.tempo.avancar(1500);
+  t.motor.falarUsuario('Peraí, deixa eu ver no WhatsApp o número do apartamento.');
+  t.motor.falarIa('Claro, fico aguardando.', 1200);
+  await t.tempo.avancar(1200 + 44_000);
+  assert.equal(sistemas(t).length, 1, 'nada antes dos 45 s');
+  await t.tempo.avancar(1500);
+  assert.match(ultimoSistema(t), /Estou aguardando, pode falar quando estiver pronto\./);
+  assert.equal(despediuPorSilencio(t), false);
+  t.motor.falarIa('Estou aguardando, pode falar quando estiver pronto.', 2500);
+  await t.tempo.avancar(2500 + 16_000);
+  assert.ok(despediuPorSilencio(t), 'depois do aviso gentil, o silêncio despede');
+});
+
+test('(a) silêncio depois de pedir o documento, o rosto ou a idade: pergunta de novo uma vez; com o cadastro feito, segue sem o dado e avisa o morador', async () => {
+  const perguntas = {
+    documento: 'Se quiser, diga o número do seu CPF ou RG.',
+    rosto: 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.',
+    idade: 'Você tem 18 anos ou mais?',
+  };
+  for (const [dado, pergunta] of Object.entries(perguntas)) {
+    const t = await conversando();
+    await comCadastro(t);
+    t.motor.falarIa(pergunta, 3000);
+    await t.tempo.avancar(3000 + 16_000);
+    assert.equal(despediuPorSilencio(t), false, dado);
+    assert.match(ultimoSistema(t), /Repita a pergunta uma vez/, dado);
+    t.motor.falarIa(pergunta, 3000);
+    await t.tempo.avancar(3000 + 16_000);
+    assert.equal(despediuPorSilencio(t), false, `${dado}: nunca encerra por falta dessa resposta`);
+    assert.match(ultimoSistema(t), /avisar_morador/, dado);
+    assert.match(ultimoSistema(t), dado === 'documento' ? /sem o documento/ : /consentimento_rosto falso/, dado);
+    // A IA avisa e a espera do pedido não despede (ver abaixo).
+    assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
+    t.motor.falarIa('Avisei o morador, aguarde a resposta.', 2000);
+    await t.tempo.avancar(2000 + 50_000);
+    assert.equal(despediuPorSilencio(t), false, `${dado}: pedido pendente`);
+  }
+});
+
+test('(a) silêncio depois da pergunta do documento sem o cadastro feito: pergunta de novo uma vez e depois despede', async () => {
+  const t = await conversando({ ctx: { tipo: 'facial_portaria', unidade: null } });
+  t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.', 3000);
+  await t.tempo.avancar(3000 + 16_000);
+  assert.match(ultimoSistema(t), /Repita a pergunta uma vez/);
+  t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.', 3000);
+  await t.tempo.avancar(3000 + 16_000);
+  assert.ok(despediuPorSilencio(t));
+});
+
+test('(a) com o pedido pendente, o silêncio nunca despede: a IA diz que segue aguardando e a autorização que chega depois vai ao visitante', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
+  t.motor.falarIa('Avisei o morador, aguarde a resposta.', 2000);
+  await t.tempo.avancar(35_000);
+  // C17 da API: "ela pode esperar mais um pouco".
+  t.agente.aviso('O morador ainda não respondeu pelo aplicativo. Diga isso e que ele ainda pode responder; ela pode esperar mais um pouco. Se ela não quiser esperar, despeça-se.');
+  t.motor.falarIa('Ele ainda pode responder. Você pode esperar?', 3000);
+  await t.tempo.avancar(3500);
+  t.motor.falarUsuario('Posso, eu espero sim.');
+  t.motor.falarIa('Certo, aguarde.', 1000);
+  for (let i = 0; i < 4; i += 1) {
+    await t.tempo.avancar(47_000);
+    assert.match(ultimoSistema(t), /continua aguardando a resposta do morador/, `rodada ${i + 1}`);
+    t.motor.falarIa('Sigo aguardando a resposta do morador.', 2000);
+  }
+  assert.equal(sistemas(t).filter((x) => /continua aguardando a resposta do morador/.test(x)).length, 4);
+  assert.equal(despediuPorSilencio(t), false);
+  assert.deepEqual(t.terminos, []);
+  t.agente.aviso('O morador autorizou e o portão foi aberto.');
+  assert.equal(ultimoSistema(t), '[sistema] O morador autorizou e o portão foi aberto.');
+  // Respondido o pedido, o silêncio normal volta.
+  t.motor.falarIa('O morador autorizou, pode entrar.', 2000);
+  await t.tempo.avancar(4000 + 16_000);
+  assert.ok(despediuPorSilencio(t));
+});
+
+test('(a) quem volta a falar depois da ordem de despedida é atendido: o modelo é avisado e a despedida em curso não encerra', async () => {
+  // Volta antes de a IA chamar encerrar.
+  let t = await conversando();
+  t.motor.falarIa('Para qual unidade?', 1000);
+  await t.tempo.avancar(1000 + 16_000);
+  assert.ok(despediuPorSilencio(t));
+  t.motor.falarUsuario('Achei, é o 106 do bloco B.');
+  assert.match(ultimoSistema(t), /voltou a falar/);
+  await t.tempo.avancar(10_000);
+  assert.deepEqual(t.terminos, []);
+  // Volta com a despedida já em curso (a IA disse tchau e chamou encerrar).
+  t = await conversando();
+  t.motor.falarIa('Para qual unidade?', 1000);
+  await t.tempo.avancar(1000 + 16_000);
+  t.motor.falarIa('Como você não respondeu, vou encerrar. Até logo.', 2000);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Sem resposta.', classificacao: 'normal' }), { ok: true });
+  await t.tempo.avancar(1000);
+  t.motor.falarUsuario('Não, espera, eu tô aqui! É o 106.');
+  assert.match(ultimoSistema(t), /voltou a falar/);
+  await t.tempo.avancar(12_000);
+  assert.deepEqual(t.terminos, [], 'a despedida foi desfeita');
+  // A conversa segue; a despedida seguinte encerra normalmente.
+  t.motor.falarIa('Certo, para o 106. Qual o seu nome completo?', 2000);
+  t.motor.falarUsuario('Ana Lima, mas já vou embora, tchau.');
+  t.motor.falarIa('Tudo bem, até logo.', 1000);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Desistiu.', classificacao: 'normal' }), { ok: true });
+  await t.tempo.avancar(5000);
+  assert.deepEqual(t.terminos, [{ motivo: 'ia', resultado: 'atendida_ia' }]);
 });

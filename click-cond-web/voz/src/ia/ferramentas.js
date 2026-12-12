@@ -219,7 +219,6 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
   const tag = `[ia ${idChamada}]`;
   const usos = {};
   let documentosInvalidos = 0; // respostas documento_invalido do esperados_hoje nesta chamada
-  let encerrou = false;
   const falasDitas = new Set(); // N4: o `diga` do identificar_unidade já repassado nesta chamada
 
   function dentroDoLimite(nome) {
@@ -407,13 +406,12 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     async encerrar(a) {
       const resumo = typeof a.resumo === 'string' ? a.resumo.trim().slice(0, MAX_TEXTO) : null;
       if (resumo == null || !CLASSIFICACOES.includes(a.classificacao)) return INVALIDO;
-      if (!encerrou) {
-        encerrou = true;
-        try {
-          aoEncerrar?.({ resumo, classificacao: a.classificacao });
-        } catch (e) {
-          log.warn(`${tag} encerrar falhou: ${e.message}`);
-        }
+      // 12/12: o dono decide se repete (o agente ignora a despedida em curso e refaz a que foi desfeita
+      // porque a pessoa voltou a falar).
+      try {
+        aoEncerrar?.({ resumo, classificacao: a.classificacao });
+      } catch (e) {
+        log.warn(`${tag} encerrar falhou: ${e.message}`);
       }
       return { ok: true };
     },

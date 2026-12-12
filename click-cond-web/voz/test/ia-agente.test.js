@@ -732,13 +732,14 @@ test('fala do visitante zera o silêncio e cancela o corte', async () => {
   assert.equal(t.terminos.length, 0, 'corte cancelado');
 });
 
-test('esperando o morador responder, o silêncio tolera 45 s', async () => {
+test('esperando o morador responder, o silêncio tolera 45 s (12/12: e não despede, a IA diz que segue aguardando)', async () => {
   const t = await conversando();
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   await t.tempo.avancar(30_000);
   assert.equal(t.motor.textos.length, 1, 'sem aviso de silêncio enquanto espera a resposta');
   await t.tempo.avancar(16_000);
-  assert.match(t.motor.textos.at(-1), /silêncio/);
+  assert.match(t.motor.textos.at(-1), /continua aguardando a resposta do morador/);
+  assert.doesNotMatch(t.motor.textos.at(-1), /Despeça-se/);
 });
 
 test('aviso do serviço vira [sistema], entra na transcrição e encerra a espera do morador', async () => {
