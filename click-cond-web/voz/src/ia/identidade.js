@@ -14,14 +14,30 @@ function simples(v) {
     .trim();
 }
 
-// "não sou eu" — menos "não sou eu o morador / a visita / que vou entrar / quem mora": desencontros
-// (12/12), quem fala no interfone nem sempre é quem entra (pai buscando filho, motorista, quem traz um
-// parente), e isso fala de quem entra, não do nome dado.
-const NAO_SOU_EU = /\bnao sou eu\b(?! (?:o|a|os|as|que|quem)\b)/;
-// Esse "não sou eu" só conta com o nome na mesma fala (218: "eu falo meu nome, mas não sou eu") ou
+// "não sou eu" — menos "não sou eu o morador / que vou entrar / quem mora": desencontros (12/12), quem
+// fala no interfone nem sempre é quem entra (pai buscando filho, motorista, quem traz um parente), e
+// isso fala de quem entra, não do nome dado. Revisão (12/12): "o"/"a" soltos não entram ("Não sou eu o
+// Carlos" é a contradição).
+const NAO_SOU_EU = /\bnao sou eu\b(?! (?:que|quem|o morador|a moradora|o dono|a dona|o motorista)\b)/;
+// Esse "não sou eu" só conta com o nome na mesma frase (218: "eu falo meu nome, mas não sou eu") ou
 // sozinho ("Não sou eu.", "Mas não sou eu não, moça."): "Vim trazer minha mãe, ela que vai ficar, não
 // sou eu" e "não sou eu não, eu sou só o motorista" falam de quem vai entrar.
-const SO_A_NEGACAO = /^(?:(?:sim|nao|mas|e|olha|entao|moca|moco|na verdade|bom|ta|ah)\s+)*nao sou eu(?:\s+(?:nao|viu|ta|moca|moco|senhora|senhor|ja disse|ja falei))*$/;
+const SO_A_NEGACAO = /^(?:(?:sim|nao|mas|e|que|olha|entao|moca|moco|na verdade|bom|ta|ah)\s+)*nao sou eu(?:\s+(?:nao|viu|ta|moca|moco|senhora|senhor|ja disse|ja falei))*$/;
+const SINAL_DO_NOME = /\b(?:nome|falei|disse|dei|usei|rg|documento|cracha|cpf)\b/;
+// "Não sou eu o Carlos": o nome próprio (a maiúscula do reconhecimento) logo depois.
+const NAO_SOU_EU_FULANO = /[Nn][aã]o sou eu,?\s+(?:o|a)\s+\p{Lu}/u;
+
+/**
+ * Revisão (12/12): o agente manda o bloco inteiro do visitante desde a última fala da IA ("Tá bom,
+ * obrigado. Não sou eu."), então a exigência do nome (ou da negação sozinha) vale para a frase do "não
+ * sou eu", não para o bloco.
+ */
+function fraseDoNaoSouEu(texto) {
+  return String(texto ?? '').split(/[.!?…]+/).some((f) => {
+    const t = simples(f);
+    return NAO_SOU_EU.test(t) && (SINAL_DO_NOME.test(t) || SO_A_NEGACAO.test(t) || NAO_SOU_EU_FULANO.test(f));
+  });
+}
 
 const NEGACOES = [
   NAO_SOU_EU,
@@ -50,7 +66,7 @@ export function negaIdentidade(texto) {
   return NEGACOES.some((r, i) => {
     const m = r.exec(t);
     if (!m) return false;
-    if (r === NAO_SOU_EU && !/\bnome\b/.test(t) && !SO_A_NEGACAO.test(t)) return false;
+    if (r === NAO_SOU_EU && !fraseDoNaoSouEu(texto)) return false;
     return !(CORRIGIVEL.has(i) && CORRECAO_DEPOIS.test(t.slice(m.index + m[0].length)));
   });
 }

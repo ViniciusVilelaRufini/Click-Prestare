@@ -116,3 +116,23 @@ test('desencontros: as contradições de verdade continuam marcando', () => {
     assert.equal(negaIdentidade(fala), true, fala);
   }
 });
+
+// Revisão dos desencontros (12/12): o agente manda o bloco inteiro do visitante desde a última fala da
+// IA, e a exigência do nome (ou da negação sozinha) olhava o bloco — "Tá bom, obrigado. Não sou eu."
+// deixou de marcar. Ela vale para a frase do "não sou eu".
+test('revisão: "não sou eu" na frase dele (bloco com outra frase antes), com o nome dito ou "o Carlos" marca', () => {
+  for (const fala of [
+    'Tá bom, obrigado. Não sou eu.',
+    'Ok. Eu falei Vinícius, mas não sou eu.',
+    'Não sou eu o Carlos.',
+    'Não sou eu a Maria.',
+    'Dei o RG do meu irmão, não sou eu.',
+    'Obrigado. É que não sou eu.',
+  ]) {
+    assert.equal(negaIdentidade(fala), true, fala);
+  }
+  // quem fala de quem entra continua sem marcar
+  for (const fala of ['Não sou eu o motorista, é ele.', 'Não sou eu a moradora.', 'Tá bom. Vim trazer minha mãe, ela que vai ficar, não sou eu.']) {
+    assert.equal(negaIdentidade(fala), false, fala);
+  }
+});

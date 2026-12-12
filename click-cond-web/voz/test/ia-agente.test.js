@@ -1388,6 +1388,23 @@ test('N2 (desencontros): a contradição picada ("Não sou eu." + "É o nome do 
   assert.equal((await t.agente.encerrar('origem')).classificacao, 'suspeita');
 });
 
+// Revisão dos desencontros (12/12): com o bloco inteiro do visitante desde a última fala da IA, "Tá bom,
+// obrigado." antes do "Não sou eu." tirava o alerta da família 218.
+test('N2 (revisão): depois do "Aguarde", o "Não sou eu." numa fala separada ainda alerta', async () => {
+  for (const falas of [['Tá bom, obrigado.', 'Não sou eu.'], ['Ok.', 'Eu falei Vinícius, mas não sou eu.']]) {
+    const api = apiFalsa();
+    const t = await conversando({ api });
+    assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+    t.motor.falarIa('Aguarde, o morador foi avisado.');
+    for (const f of falas) {
+      t.motor.falarUsuario(f);
+      await t.tempo.avancar(5000);
+    }
+    await assentar();
+    assert.equal(api.de('iaAlerta').length, 1, falas.join(' / '));
+  }
+});
+
 test('N2: sem contradição a classificação da IA vale como sempre', async () => {
   const api = apiFalsa();
   const t = await conversando({ api });
