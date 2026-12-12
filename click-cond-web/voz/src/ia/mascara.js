@@ -35,8 +35,12 @@ export function mascararTexto(v) {
 
 /** Na janela do documento (M2), a partir de quantos dígitos a sequência sai. */
 export const DIGITOS_NA_JANELA = 3;
-/** A fala (da IA ou do visitante) pede, repete ou anuncia o documento. */
-const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade)\b/i;
+/**
+ * A fala (da IA ou do visitante) pede, repete ou anuncia o documento ou o telefone. 12/12 (revisão da
+ * integração): telefone/celular/whatsapp/zap também abrem a janela — o número ditado em pausas com uma
+ * fala curta da IA no meio escapava da soma entre falas. Espelhado no limparTranscricao da API.
+ */
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap)\b/i;
 /**
  * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
  * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).

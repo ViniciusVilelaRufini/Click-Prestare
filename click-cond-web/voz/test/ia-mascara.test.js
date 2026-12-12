@@ -98,8 +98,12 @@ test('mascararTranscricao: [sistema] não fecha a janela; RG também abre; sem p
     { papel: 'visitante', texto: 'doze três quatro cinco', t_s: 3 },
   ]);
   assert.equal(t[2].texto, '[removido]');
-  const sem = [{ papel: 'visitante', texto: 'é o 106, telefone 17 99660 8148', t_s: 1 }];
-  assert.deepEqual(mascararTranscricao(sem).map((f) => f.texto), ['é o 106, telefone [removido]']);
+  const sem = [{ papel: 'visitante', texto: 'é o 106, o número é 17 99660 8148', t_s: 1 }];
+  assert.deepEqual(mascararTranscricao(sem).map((f) => f.texto), ['é o 106, o número é [removido]']);
+  // 12/12 (revisão da integração): "telefone" agora abre a janela; os 3+ dígitos da mesma fala saem junto
+  // (o custo aceito: a unidade dita na fala do telefone some da transcrição, nunca o telefone fica).
+  const comTelefone = [{ papel: 'visitante', texto: 'é o 106, telefone 17 99660 8148', t_s: 1 }];
+  assert.deepEqual(mascararTranscricao(comTelefone).map((f) => f.texto), ['é o [removido], telefone [removido]']);
   assert.deepEqual(mascararTranscricao(null), []);
 });
 
@@ -209,6 +213,34 @@ test('mascararTranscricao: telefone ditado — numa fala só ou em falas seguida
       ['visitante', 'um quatro oito'],
       ['ia', 'Obrigada. Vou avisar o morador do 106.'],
     ]),
-    ['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do 106.'],
+    // 12/12 (revisão da integração): "telefone" abre a janela; a fala da IA com 3+ dígitos logo depois
+    // conta como a confirmação e sai também (a janela fecha na fala seguinte).
+    ['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do [removido].'],
   );
+});
+
+// 12/12 (revisão da integração): a janela só abria com cpf/rg/cnh/documento/identidade. Telefone ditado em
+// pausas, com uma fala curta da IA no meio, ficava inteiro na transcrição (30 dias): a soma entre falas só
+// junta falas SEGUIDAS do visitante. Agora telefone, celular, whatsapp e zap também abrem a janela.
+test('mascararTranscricao: telefone/celular/whatsapp/zap abrem a janela — o número ditado em pausas com a IA no meio sai', () => {
+  assert.deepEqual(
+    textos([
+      ['visitante', 'meu celular é 17'],
+      ['ia', 'Ok, pode falar.'],
+      ['visitante', '99660'],
+      ['ia', 'Entendi, continue.'],
+      ['visitante', '8148'],
+    ]),
+    ['meu celular é 17', 'Ok, pode falar.', '[removido]', 'Entendi, continue.', '[removido]'],
+  );
+  for (const palavra of ['telefone', 'WhatsApp', 'zap']) {
+    const saida = textos([
+      ['visitante', `o meu ${palavra} é dezessete`],
+      ['ia', 'Pode dizer.'],
+      ['visitante', 'nove nove seis seis zero'],
+      ['ia', 'Certo, continue.'],
+      ['visitante', 'oito um quatro oito'],
+    ]);
+    assert.deepEqual([saida[2], saida[4]], ['[removido]', '[removido]'], palavra);
+  }
 });
