@@ -194,9 +194,18 @@ if ! command -v nginx >/dev/null; then
 fi
 # O site padrão ocuparia a porta 80, que o certbot --standalone usa na renovação.
 rm -f /etc/nginx/sites-enabled/default
-install -m 644 "$DEST/nginx/prestare-voz.conf" /etc/nginx/sites-available/prestare-voz.conf
-ln -sfn /etc/nginx/sites-available/prestare-voz.conf /etc/nginx/sites-enabled/prestare-voz.conf
-nginx -t || falhar "configuração do nginx inválida"
+# 12/12: configuração que não passa no nginx -t volta a anterior antes de falhar: o nginx no ar segue
+# com a velha e um reboot depois não sobe com um arquivo quebrado (a 8089 é o app e o console).
+SITE=/etc/nginx/sites-available/prestare-voz.conf
+rm -f "$SITE.anterior"
+[ -f "$SITE" ] && cp -a "$SITE" "$SITE.anterior"
+install -m 644 "$DEST/nginx/prestare-voz.conf" "$SITE"
+ln -sfn "$SITE" /etc/nginx/sites-enabled/prestare-voz.conf
+if ! nginx -t; then
+  if [ -f "$SITE.anterior" ]; then mv -f "$SITE.anterior" "$SITE"; fi
+  falhar "configuração do nginx inválida (mantida a anterior)"
+fi
+rm -f "$SITE.anterior"
 
 # 7c. Hook de renovação do certificado (sobrescrito sempre; idempotente) -----
 install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy

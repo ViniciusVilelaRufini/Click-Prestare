@@ -81,10 +81,45 @@ test('nginx: TLS na 8089 repassando só /ws ao Asterisk; o resto é 404', () => 
   assert.match(n, /location = \/ws \{[^}]*proxy_pass http:\/\/127\.0\.0\.1:8088\/ws;/);
   assert.match(n, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(n, /proxy_set_header Connection "upgrade";/);
-  assert.match(n, /proxy_read_timeout 3600s;/);
   assert.match(n, /location \/ \{\s*return 404;\s*\}/);
   assert.equal((n.match(/proxy_pass/g) ?? []).length, 1, 'um único proxy_pass');
   assert.ok(!/\/ari/.test(n), 'ARI nunca é repassada');
+});
+
+test('nginx: /ws com teto global abaixo do sessionlimit do Asterisk (a ARI sempre tem vaga), por IP e por taxa (C20)', () => {
+  const n = ler('nginx/prestare-voz.conf');
+  const semComentario = n.split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
+  // Zonas no contexto http (o arquivo é incluído pelo sites-enabled dentro do http {}): fora do server.
+  const antesDoServer = semComentario.slice(0, semComentario.indexOf('server {'));
+  const zonaTotal = /limit_conn_zone \$server_name zone=(\w+):\d+[km];/.exec(antesDoServer);
+  const zonaIp = /limit_conn_zone \$binary_remote_addr zone=(\w+):\d+[km];/.exec(antesDoServer);
+  const zonaReq = /limit_req_zone \$binary_remote_addr zone=(\w+):\d+[km] rate=(\d+)r\/([sm]);/.exec(antesDoServer);
+  assert.ok(zonaTotal && zonaIp && zonaReq, 'zonas limit_conn_zone (total e IP) e limit_req_zone antes do server');
+  const ws = /location = \/ws \{([^}]*)\}/.exec(semComentario)[1];
+  const total = new RegExp(`limit_conn ${zonaTotal[1]} (\\d+);`).exec(ws);
+  const porIp = new RegExp(`limit_conn ${zonaIp[1]} (\\d+);`).exec(ws);
+  assert.ok(total, 'limit_conn total no /ws');
+  assert.ok(porIp, 'limit_conn por IP no /ws');
+  assert.match(ws, new RegExp(`limit_req zone=${zonaReq[1]} burst=\\d+ nodelay;`));
+  assert.match(ws, /limit_conn_status 503;/);
+  assert.match(ws, /limit_req_status 503;/);
+  // O teto do /ws fica abaixo do sessionlimit do HTTP do Asterisk, que é o mesmo da ARI do serviço.
+  const limite = Number(/^sessionlimit=(\d+)$/m.exec(ler('asterisk/http.conf'))[1]);
+  assert.ok(Number(total[1]) <= limite - 40, `teto ${total[1]} deixa menos de 40 vagas para a ARI (sessionlimit ${limite})`);
+  // Por IP: folga para o CGNAT da operadora (vários moradores no mesmo IP), mas bem abaixo do teto.
+  assert.ok(Number(porIp[1]) >= 10 && Number(porIp[1]) <= Number(total[1]) / 5, `por IP ${porIp[1]}`);
+  // Tempo para concluir o TLS e o upgrade (slowloris no handshake).
+  assert.match(semComentario, /client_header_timeout (\d+)s;/);
+  assert.ok(Number(/client_header_timeout (\d+)s;/.exec(semComentario)[1]) <= 15);
+  // Conexão parada cai antes de 1 h, mas acima da chamada mais longa (toques + IA 305 s + conversa 180 s).
+  const leitura = Number(/proxy_read_timeout (\d+)s;/.exec(ws)[1]);
+  assert.ok(leitura >= 900 && leitura < 3600, `proxy_read_timeout ${leitura}`);
+  // instalar.sh: configuração inválida do nginx volta a anterior antes de falhar (o nginx no ar segue com a velha).
+  const i = ler('deploy/instalar.sh');
+  const bloco = i.slice(i.indexOf('# 7b. nginx'), i.indexOf('# 7c.'));
+  assert.match(bloco, /nginx -t/);
+  assert.match(bloco, /mv -f "\$SITE\.anterior" "\$SITE"/, 'volta a anterior');
+  assert.ok(bloco.indexOf('mv -f "$SITE.anterior"') < bloco.indexOf('falhar "configuração do nginx'), 'antes de falhar');
 });
 
 test('hook de renovação copia os certificados e recarrega nginx, asterisk, prestare-voz e coturn', () => {
