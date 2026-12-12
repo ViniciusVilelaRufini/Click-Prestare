@@ -113,6 +113,8 @@ const MAX_COBRANCAS_AVISO = 2;
  */
 const PEDE_DADO = /\?|\b(?:preciso d[oa]s?|me (?:diga|fala|informe|passa)|diga|informe)\b/i;
 const FERRAMENTAS_DO_CADASTRO = new Set(['identificar_unidade', 'esperados_hoje', 'tirar_foto']);
+/** 12/12 (tempo-turnos 6): o tirar_foto espera o pedido de olhar para a câmera tocar (motor: TETO_POR_FERRAMENTA_MS). */
+export const ESPERA_FALA_ANTES_DA_FOTO_MS = 6_000;
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
 // 12/12 (desencontros g, nome 9): a cobrança empurrava um nome inventado a quem não quis dizer o nome.
@@ -1225,6 +1227,12 @@ export function criarAgente({
       if (nome === 'tirar_foto') {
         const foto = conferirConsentimentoAntesDaFoto();
         if (foto) return foto;
+        // 12/12 (desencontros, tempo-turnos 6): o modelo manda o tirar_foto mais rápido que o tempo real, e o
+        // snapshot saía com o "olhe para a câmera, sem boné nem óculos escuros" ainda na fila (5 s por tocar).
+        // A foto espera o pedido tocar (até 6 s); o teto do motor para tirar_foto cobre a espera.
+        marcarAtividade();
+        await esperarAte(() => s.motivoFim || filaMs() <= 0, ESPERA_FALA_ANTES_DA_FOTO_MS);
+        if (s.motivoFim) return { erro: 'indisponivel' };
       }
       // Análise 10/12 (40 chamadas reais): o começo do nome some ("nícius", "Mica", "isso, vilela") e a
       // confirmação falada não pega. Uma vez por chamada, um nome com palavra fora do dicionário IBGE+TSE

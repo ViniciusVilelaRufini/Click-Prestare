@@ -6,6 +6,7 @@ import { FERRAMENTAS, criarExecutor } from '../src/ia/ferramentas.js';
 import { AVISO_GRAVACAO } from '../src/ia/prompt.js';
 import { VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
 import { criarMotorFalso } from './apoio/motor-falso.js';
+import { tirarFoto } from './apoio/agente-teste.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
 const tick = () => new Promise((r) => setImmediate(r));
@@ -1405,10 +1406,10 @@ test('N3: idade clara na segunda pergunta → a foto sai', async () => {
   t.motor.falarUsuario('Sim.');
   t.motor.falarIa(PERGUNTA_IDADE_IA);
   t.motor.falarUsuario('Tenho six seven.');
-  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'idade_nao_clara');
+  assert.equal((await tirarFoto(t)).motivo, 'idade_nao_clara');
   t.motor.falarIa(PERGUNTA_IDADE_IA);
   t.motor.falarUsuario('Tenho vinte e cinco anos.');
-  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  assert.deepEqual(await tirarFoto(t), { ok: true });
   assert.equal(api.de('iaFoto').length, 1);
 });
 
@@ -1445,7 +1446,7 @@ test('revisão N3: pergunta da idade com outra frase ("A senhora tem mais de 18 
   t.motor.falarUsuario('Sim.');
   t.motor.falarIa('A senhora tem mais de 18 anos?');
   t.motor.falarUsuario('Sim, senhora.');
-  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  assert.deepEqual(await tirarFoto(t), { ok: true });
 });
 
 test('revisão N3: tirar_foto sem a pergunta do rosto não chama iaFoto (pergunta de novo; depois sem rosto)', async () => {
@@ -2006,9 +2007,9 @@ test('auditoria M2: depois de avisar_morador com ok, tirar_foto não chama a API
   t.motor.falarUsuario('Sim.');
   t.motor.falarIa(PERGUNTA_IDADE_IA);
   t.motor.falarUsuario('Tenho.');
-  await t.motor.chamarFerramenta('tirar_foto', {});
+  await tirarFoto(t);
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
-  const r = await t.motor.chamarFerramenta('tirar_foto', {});
+  const r = await tirarFoto(t);
   assert.deepEqual(r, { ok: false, motivo: 'pedido_em_andamento' });
   assert.equal(t.api.de('iaFoto').length, 1);
 });

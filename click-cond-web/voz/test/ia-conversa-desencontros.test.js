@@ -6,7 +6,7 @@ import { criarExecutor, FERRAMENTAS } from '../src/ia/ferramentas.js';
 import { montarPrompt, FALA_PELO_NOME } from '../src/ia/prompt.js';
 import { visitanteDesistiu } from '../src/ia/cobranca-aviso.js';
 import {
-  apiFalsa, cobrancas, comCadastro, conversando, despediuPorSilencio, relatorioDoFim, silencio, sistemas, ultimoSistema, CONTEXTO,
+  apiFalsa, cobrancas, comCadastro, tirarFoto, conversando, despediuPorSilencio, relatorioDoFim, silencio, sistemas, ultimoSistema, CONTEXTO,
 } from './apoio/agente-teste.js';
 
 // ------------------------------------------------------------ (e) a mesma ferramenta duas vezes no turno
@@ -331,7 +331,7 @@ test('(k) a idade dita junto do sim ao rosto ("Pode, tenho 35 anos") vale: a fot
     const t = await conversando();
     t.motor.falarIa(ROSTO);
     t.motor.falarUsuario(fala);
-    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    const r = await tirarFoto(t);
     assert.notEqual(r.motivo, 'idade_nao_clara', `${fala}: ${JSON.stringify(r)}`);
     assert.equal(t.api.de('iaFoto').length, 1, fala);
     await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
@@ -349,7 +349,7 @@ test('(k) a idade respondida a uma pergunta com outra frase ("Você tem mais de 
     t.motor.falarUsuario('Sim, pode.');
     t.motor.falarIa(pergunta);
     t.motor.falarUsuario('Tenho trinta.');
-    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    const r = await tirarFoto(t);
     assert.notEqual(r.motivo, 'idade_nao_clara', `${pergunta}: ${JSON.stringify(r)}`);
     await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
     assert.equal(t.api.de('iaPedido')[0][2].maior_idade, true, pergunta);
@@ -361,7 +361,7 @@ test('(k) menor dita junto do sim ao rosto nunca tem foto; número que não é i
     const t = await conversando();
     t.motor.falarIa(ROSTO);
     t.motor.falarUsuario(fala);
-    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    const r = await tirarFoto(t);
     assert.equal(r.ok, false, fala);
     assert.equal(r.motivo, 'sem_idade', `${fala}: ${JSON.stringify(r)}`);
     assert.equal(t.api.de('iaFoto').length, 0, fala);
@@ -373,7 +373,7 @@ test('(k) menor dita junto do sim ao rosto nunca tem foto; número que não é i
     const t = await conversando();
     t.motor.falarIa(ROSTO);
     t.motor.falarUsuario(fala);
-    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    const r = await tirarFoto(t);
     assert.equal(r.motivo, 'idade_nao_clara', `${fala}: ${JSON.stringify(r)}`);
     assert.equal(t.api.de('iaFoto').length, 0, fala);
     await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
@@ -656,4 +656,23 @@ test('(a) voz contínua (VAD) segura o relógio do silêncio até a fala FINAL c
   // Calou de verdade: o silêncio volta a contar a partir da última voz.
   await t.tempo.avancar(16_000);
   assert.ok(despediuPorSilencio(t));
+});
+
+// ------------------------------------------------------------ tempo-turnos 6: a foto espera o pedido tocar
+
+test('(tempo) tirar_foto espera o pedido "olhe para a câmera" terminar de tocar antes do snapshot', async () => {
+  let fila = null;
+  const api = apiFalsa({ async iaFoto() { fila = t.midias[0].filaMs(); return { ok: true }; } });
+  const t = await conversando({ api });
+  t.motor.falarIa(ROSTO, 3000);
+  await t.tempo.avancar(3500);
+  t.motor.falarUsuario('Sim, pode.');
+  t.motor.falarIa('Você tem 18 anos ou mais?', 1800);
+  await t.tempo.avancar(2000);
+  t.motor.falarUsuario('Tenho, sim.');
+  t.motor.falarIa('Olhe de frente para a câmera, sem boné nem óculos escuros. Um instante.', 5000);
+  const p = t.motor.chamarFerramenta('tirar_foto', {});
+  await t.tempo.avancar(7000);
+  assert.deepEqual(await p, { ok: true });
+  assert.equal(fila, 0);
 });

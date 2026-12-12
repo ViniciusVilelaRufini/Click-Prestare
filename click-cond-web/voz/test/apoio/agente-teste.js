@@ -146,3 +146,14 @@ export async function relatorioDoFim(t) {
   await t.agente.ocioso();
   return t.api.de('iaFim')[0][2];
 }
+
+/**
+ * tirar_foto com o relógio falso andando: desde 12/12 (tempo-turnos 6) a foto espera a fala da IA que
+ * ainda está na fila tocar, e a espera anda no relógio falso.
+ */
+export async function tirarFoto(t, args = {}) {
+  let pronto = false;
+  const p = t.motor.chamarFerramenta('tirar_foto', args).finally(() => { pronto = true; });
+  for (let i = 0; i < 40 && !pronto; i += 1) await t.tempo.avancar(250);
+  return p;
+}
