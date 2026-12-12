@@ -181,7 +181,7 @@ describe('AuthService — sessão do console (rodada 3)', () => {
               : [],
           ),
         },
-        funcionarios: { findFirst: jest.fn(async () => ({ id: 1 })) },
+        funcionarios: { findFirst: jest.fn(async () => ({ id: 1, cadastrar_visitante: 1 })) },
       };
       return new AuthService(prisma, { sign: jest.fn(() => 'tok') } as any, store);
     }
