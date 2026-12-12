@@ -104,6 +104,15 @@ const ESPERA_COBRANCA_AVISO_MS = 3_000;
 // ganha mais tempo (a ferramenta vem depois dela) antes da mesma cobrança.
 const ESPERA_PROMESSA_AVISO_MS = 8_000;
 const MAX_COBRANCAS_AVISO = 2;
+/**
+ * 12/12 (desencontros: nome 5, fala-humana 8, motivo-tipo 5): "Certo, vou avisar o morador. Qual o seu
+ * nome?" (a abertura do facial_unidade, o caminho pelo nome do morador) armava a cobrança de 8 s, que
+ * chegava no meio da coleta e mandava avisar "com os dados que já tem" (nome pela metade, sem rosto).
+ * A promessa seguida de pergunta ou de pedido de dado (na mesma fala ou depois) é a transição do
+ * cadastro: não cobra. A promessa que para ("Aguarde, vou avisar o morador.") e a afirmação seguem.
+ */
+const PEDE_DADO = /\?|\b(?:preciso d[oa]s?|me (?:diga|fala|informe|passa)|diga|informe)\b/i;
+const FERRAMENTAS_DO_CADASTRO = new Set(['identificar_unidade', 'esperados_hoje', 'tirar_foto']);
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
 const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
@@ -350,6 +359,7 @@ export function criarAgente({
       cobrancas: 0,
       cobrouEncerrar: false,
       checagem: null,
+      porPromessa: false, // 12/12: a checagem em curso veio de uma promessa (o cadastro seguindo a cancela)
     },
     ultimaFalaVisitanteEm: null,
     estrangeiro: false, // a trava do visitante estrangeiro está ligada (uma vez por chamada)
@@ -526,10 +536,18 @@ export function criarAgente({
       else if (t.includes('?')) s.silencio.dado = null;
       s.pediuSoletrar = PEDE_SOLETRAR.test(t);
       anotarFalaIaSoletracao(t, s.pediuSoletrar);
-      if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
-      // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
-      // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
-      else if (prometeAvisoAoMorador(t) && s.aviso.ofertaDesde == null) agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
+      if (afirmaAvisoAoMorador(t)) {
+        cancelarCobrancaDaPromessa(); // a afirmação cobra no prazo dela (3 s)
+        agendarCobrancaAviso();
+      } else if (prometeAvisoAoMorador(t) && !PEDE_DADO.test(t) && s.aviso.ofertaDesde == null) {
+        // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
+        // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
+        const antes = s.aviso.checagem;
+        agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
+        if (antes == null && s.aviso.checagem != null) s.aviso.porPromessa = true;
+      } else if (PEDE_DADO.test(t)) {
+        cancelarCobrancaDaPromessa(); // 12/12: a IA seguiu perguntando — a promessa era a transição do cadastro
+      }
     }
   }
 
@@ -717,11 +735,21 @@ export function criarAgente({
     if (!avisoFaltando() || s.aviso.checagem != null || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
     s.aviso.checagem = agendar(() => {
       s.aviso.checagem = null;
+      s.aviso.porPromessa = false;
       if (s.motivoFim || !avisoFaltando() || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
       s.aviso.cobrancas += 1;
       log.warn(`${tag} a IA disse que avisou o morador sem avisar_morador (cobrança ${s.aviso.cobrancas}/${MAX_COBRANCAS_AVISO})`);
       enviarSistema(COBRANCA_AVISO);
     }, esperaMs);
+  }
+
+  /** 12/12: a checagem armada por uma promessa cai quando o cadastro segue (pergunta, pedido de dado, ferramenta). */
+  function cancelarCobrancaDaPromessa() {
+    if (!s.aviso.porPromessa || s.aviso.checagem == null) return;
+    cancelar(s.aviso.checagem);
+    s.aviso.checagem = null;
+    s.aviso.porPromessa = false;
+    log.info(`${tag} cobrança da promessa do aviso cancelada: o cadastro segue`);
   }
 
   /**
@@ -744,6 +772,7 @@ export function criarAgente({
   /** O que cada ferramenta diz sobre o aviso (R1/R2). */
   function anotarAviso(nome, r, args) {
     const a = s.aviso;
+    if (FERRAMENTAS_DO_CADASTRO.has(nome)) cancelarCobrancaDaPromessa();
     if (r?.erro === 'fora_da_ia') a.isento = true;
     if (nome === 'identificar_unidade' && r?.encontrada === true) a.unidade = true;
     else if (nome === 'esperados_hoje' && !r?.erro) {

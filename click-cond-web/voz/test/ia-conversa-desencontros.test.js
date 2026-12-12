@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { criarExecutor } from '../src/ia/ferramentas.js';
-import { montarPrompt } from '../src/ia/prompt.js';
+import { montarPrompt, FALA_PELO_NOME } from '../src/ia/prompt.js';
 import {
-  apiFalsa, comCadastro, conversando, despediuPorSilencio, relatorioDoFim, silencio, sistemas, ultimoSistema, CONTEXTO,
+  apiFalsa, cobrancas, comCadastro, conversando, despediuPorSilencio, relatorioDoFim, silencio, sistemas, ultimoSistema, CONTEXTO,
 } from './apoio/agente-teste.js';
 
 // ------------------------------------------------------------ (e) a mesma ferramenta duas vezes no turno
@@ -228,4 +228,81 @@ test('(j) a idade em anos dita ("tenho 25") vai na prova do pedido; fora de 18�
     await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true, prova_consentimento: { ...base, idade_anos: anos } });
     assert.equal(api.de('iaPedido')[0][2].prova_consentimento.idade_anos, esperado, String(anos));
   }
+});
+
+// ------------------------------------------------------------ (b) a promessa do aviso no começo do cadastro
+
+test('(b) "vou avisar o morador" seguido de pergunta (o cadastro começando) não arma a cobrança R1 de 8 s', async () => {
+  const roteiros = {
+    'abertura numa fala': async (t) => {
+      t.motor.falarIa('Boa tarde. A unidade A 106 não atendeu, mas vou avisar o morador pelo aplicativo. Qual é o seu nome completo?', 4000);
+    },
+    'abertura em dois pedaços': async (t) => {
+      t.motor.falarIa('Boa tarde. A unidade A 106 não atendeu, mas vou avisar o morador pelo aplicativo.', 3000);
+      t.motor.falarIa('Qual é o seu nome completo?', 1000);
+    },
+    'promessa + pergunta do rosto': async (t) => {
+      t.motor.falarIa(`Certo, vou avisar o morador. ${'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.'}`, 5000);
+    },
+    'pedido de dado sem "?"': async (t) => {
+      t.motor.falarIa('Entendi. Vou avisar o morador, só preciso do seu nome completo.', 3000);
+    },
+  };
+  for (const [nome, abrir] of Object.entries(roteiros)) {
+    const t = await conversando();
+    await abrir(t);
+    await t.tempo.avancar(5000);
+    t.motor.falarUsuario('André.');
+    t.motor.falarIa('E o seu sobrenome?', 1000);
+    await t.tempo.avancar(2500);
+    t.motor.falarUsuario('Cardoso.');
+    t.motor.falarIa('André Cardoso, certo?', 1500);
+    await t.tempo.avancar(6000);
+    assert.equal(cobrancas(t), 0, nome);
+  }
+});
+
+test('(b) caminho pelo nome do morador: a frase da API e o "vou avisar" seguido do cadastro não cobram; a ferramenta do cadastro também tira a cobrança', async () => {
+  const api = apiFalsa({
+    async iaUnidade() { return { encontrada: true, rotulo: 'pelo nome', diga: FALA_PELO_NOME }; },
+  });
+  const t = await conversando({ api, ctx: { tipo: 'facial_portaria', unidade: null } });
+  t.motor.falarUsuario('É para a Mariana Albuquerque.');
+  await t.motor.chamarFerramenta('identificar_unidade', { nome_morador: 'Mariana Albuquerque' });
+  t.motor.falarIa(FALA_PELO_NOME, 3000);
+  t.motor.falarIa('Certo, vou avisar o morador.', 1500);
+  await t.tempo.avancar(4000);
+  // O cadastro anda pela ferramenta (sem "?" na fala da IA).
+  await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Carlos Souza', tipo: 'visita' });
+  await t.tempo.avancar(10_000);
+  assert.equal(cobrancas(t), 0);
+});
+
+test('(b) a cobrança da promessa continua para quem prometeu e parou, e a da afirmação continua', async () => {
+  let t = await conversando();
+  t.motor.falarIa('Aguarde um instante, vou avisar o morador.', 2000);
+  await t.tempo.avancar(9000);
+  assert.equal(cobrancas(t), 1, 'promessa e silêncio');
+  t = await conversando();
+  t.motor.falarIa('Certo, vou avisar o morador. Aguarde um instante.', 2000);
+  t.motor.falarUsuario('Tá bom, obrigado.');
+  await t.tempo.avancar(9000);
+  assert.equal(cobrancas(t), 1, 'promessa e "tá bom"');
+  t = await conversando();
+  t.motor.falarIa('Pronto, avisei o morador. Quer deixar algum recado?', 2000);
+  await t.tempo.avancar(4000);
+  assert.equal(cobrancas(t), 1, 'afirmação falsa com pergunta');
+  // Coleta com a promessa no começo e a promessa final sem pergunta: exatamente uma.
+  t = await conversando();
+  t.motor.falarIa('A unidade A 106 não atendeu, mas vou avisar o morador pelo aplicativo.', 3000);
+  t.motor.falarIa('Qual é o seu nome completo?', 1000);
+  await t.tempo.avancar(5000);
+  t.motor.falarUsuario('André Cardoso.');
+  t.motor.falarIa('André Cardoso, certo?', 1500);
+  await t.tempo.avancar(4500);
+  t.motor.falarUsuario('Isso.');
+  assert.equal(cobrancas(t), 0, 'nada durante a coleta');
+  t.motor.falarIa('Obrigada. Vou avisar o morador, aguarde.', 2000);
+  await t.tempo.avancar(9000);
+  assert.equal(cobrancas(t), 1, 'só a promessa final cobra');
 });
