@@ -1050,6 +1050,7 @@ describe('central — pedido de autorização ao morador', () => {
       respondido_em: null,
       portao_aberto: false,
       alcance: null,
+      esperado_hoje: false,
     });
     expect(m.tabelas['interfone_Pedidos'][0]).toMatchObject({ id_chamada: id, id_apartamento: 100, origem: 'central', foto: 'interfone/fotos/9.jpg' });
     expect(m.push.pedido).toHaveBeenCalledWith(r.id, [7, 8], expect.objectContaining({ id_chamada: id, condominio: 'Residencial Central' }));

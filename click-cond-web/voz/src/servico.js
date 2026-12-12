@@ -42,6 +42,8 @@ const MENSAGEM_POR_MOTIVO = {
   nao_encontrado: 'apto-nao-encontrado',
   indisponivel: 'servico-indisponivel',
   limite: 'aguarde-para-chamar',
+  // C25 (12/12): a API diz que a portaria virtual atenderia, mas a cota do dia (ou o teto do portão na hora) acabou.
+  ia_cota: 'portaria-virtual-indisponivel',
 };
 
 const som = (nome) => `sound:prestare/${nome}`;

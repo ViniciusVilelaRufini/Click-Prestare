@@ -78,9 +78,14 @@ export class InterfoneIaInternoController {
   @Header('Cache-Control', 'no-store')
   @Post('chamar')
   @HttpCode(200)
-  chamar(@Headers('x-voz-token') token: string | undefined, @Param('id', ParseIntPipe) id: number) {
+  chamar(
+    @Headers('x-voz-token') token: string | undefined,
+    @Param('id', ParseIntPipe) id: number,
+    // C01 (revisão 12/12): o nome/documento que a IA confirmou, para a conferência de bloqueio (opcionais).
+    @Body() body?: { nome?: unknown; documento?: unknown },
+  ) {
     assertVozToken(token);
-    return this.ia.chamar(id);
+    return this.ia.chamar(id, body);
   }
 
   /** chamar_responsavel: toca o responsável de plantão do motivo. A resposta nunca diz quem. */
@@ -90,7 +95,7 @@ export class InterfoneIaInternoController {
   responsavel(
     @Headers('x-voz-token') token: string | undefined,
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { motivo?: unknown; resumo?: unknown },
+    @Body() body: { motivo?: unknown; resumo?: unknown; nome?: unknown; documento?: unknown },
   ) {
     assertVozToken(token);
     return this.ia.responsavel(id, body);

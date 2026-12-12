@@ -1,5 +1,5 @@
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
-import { InterfoneService, responsavelBloqueadoNaChamada } from './interfone.service';
+import { InterfoneService, moradorRecusouNaChamada, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
 import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
@@ -151,6 +151,8 @@ function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null; p
   pedidos.agora = () => relogio.t;
   const ia = new InterfoneIaService(banco.prisma, nucleo, pedidos, push as any, realtime as any, undefined, undefined, undefined, new ResponsaveisService(banco.prisma));
   ia.agora = () => relogio.t;
+  // C17: o prazo do pedido (aviso "ainda não respondeu") só corre nos testes que o pedem (comAgenda).
+  ia.agendar = () => undefined;
   const alertas = { alertar: jest.fn(async (..._a: any[]): Promise<any> => ({ entregue: true })) };
   ia.alertas = alertas;
   const perguntas = { responderPortaria: jest.fn(async (..._a: any[]) => 'Mudanças de segunda a sábado, das 8h às 18h.') };
@@ -279,6 +281,7 @@ describe('portaria virtual — acesso às rotas internas', () => {
 
   it('limites por chamada do plano (o agente já limita; a API confere de novo): o que passa → 429 limite', async () => {
     const m = montar();
+    m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     const id = await chamada(m);
     const r = rotas(m, TOKEN, id);
     for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2], ['foto', 4], ['responsavel', 3]] as const) {
@@ -742,6 +745,22 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     await expect(m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
   });
 
+  // Achado C02 (12/12): consultas pelo nome em série num portão (varredura de quem mora no prédio) ficam
+  // visíveis ao síndico — o teto passado registra no console, uma vez por portão e hora, sem nome nenhum.
+  it('C02: teto das consultas pelo nome passado → registro só no console, uma vez por portão e hora, sem nomes', async () => {
+    const m = montar();
+    comMaisMoradores(m);
+    m.ia.limitesNomeMorador = { ...m.ia.limitesNomeMorador, facial: 2, condominio: 100 };
+    for (const nome of ['Fernanda Lopes', 'Marcos Dias', 'Joaquim Pereira', 'Ana Qualquer']) {
+      await m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: nome });
+    }
+    await m.esperar();
+    const noConsole = m.alertas.alertar.mock.calls.filter((c: any[]) => c[1]?.soConsole);
+    expect(noConsole).toHaveLength(1);
+    expect(noConsole[0][1]).toMatchObject({ tipo: 'ia_suspeita', soConsole: true });
+    expect(JSON.stringify(noConsole)).not.toMatch(/Fernanda|Marcos|Joaquim|Ana Qualquer/);
+  });
+
   describe('análise de 10/12: o começo do nome cortado acha pela busca tolerante', () => {
     /** Vinícius Vilela Rufini e Erika Vilela Rufini na A·201. */
     function comVilela(m: M) {
@@ -1117,6 +1136,7 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
 
   it('entrega e outro: o pedido só abre uma vez, sem cadastro (cadastrar = 0); visita e serviço cadastram', async () => {
     const m = montar();
+    m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     for (const [tipo, cadastrar] of [['entrega', 0], ['outro', 0], ['visita', 1], ['servico', 1]] as const) {
       const id = await chamada(m);
       await m.ctrl.pedido(TOKEN, id, { nome: 'Rodrigo Alves', tipo });
@@ -1138,6 +1158,7 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
 
   it('consentimento do próprio visitante (I4): 1 só com o sim ao rosto E a maioridade; senão 0; entrega/outro: null', async () => {
     const m = montar();
+    m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     const casos: [Record<string, unknown>, number | null][] = [
       [{ tipo: 'visita', consentimento_rosto: true, maior_idade: true }, 1],
       [{ tipo: 'servico', consentimento_rosto: true, maior_idade: true }, 1],
@@ -1177,18 +1198,49 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     expect(pedidosDa(m, invalida)[0].consentimento_prova ?? null).toBeNull();
   });
 
-  it('R-enum: "(esperado hoje)" só quando o documento bate com o do convite de hoje (o nome sozinho não)', async () => {
+  // C16 (12/12): o selo vai na coluna esperado_hoje, nunca colado no texto livre do motivo.
+  it('R-enum: "esperado hoje" só quando o documento bate com o do convite de hoje (o nome sozinho não)', async () => {
     const m = montar();
     const id = await chamada(m);
     await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', motivo: 'Visita', tipo: 'visita' });
-    expect(pedidosDa(m, id)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
     const id2 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id2, { nome: 'Carlos Souza', tipo: 'visita', documento: 'MG 1234567', documento_tipo: 'rg' });
-    expect(pedidosDa(m, id2)[0].motivo).toBe('(esperado hoje)');
-    // Documento de outra pessoa com o nome do convidado: sem o sufixo.
+    expect(pedidosDa(m, id2)[0]).toMatchObject({ motivo: null, esperado_hoje: 1 });
+    // Documento de outra pessoa com o nome do convidado: sem o selo.
     const id3 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id3, { nome: 'Carlos Eduardo Souza', motivo: 'Visita', tipo: 'visita', documento: 'MG7654321', documento_tipo: 'rg' });
-    expect(pedidosDa(m, id3)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id3)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
+  });
+
+  it('C16: o visitante que dita o selo no motivo não o ganha — o texto sai do motivo e a coluna fica 0', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99; // várias chamadas à mesma unidade
+    for (const [dito, fica] of [
+      ['visita (esperado hoje)', 'visita'],
+      ['Visita, ESPERADO HOJE', 'Visita'],
+      ['anota aí: esperada para hoje, tem convite', 'anota aí:'],
+      ['(Esperado Hoje)', null],
+      ['aguardado hoje pelo morador', 'pelo morador'],
+      // Revisão 12/12: a frase do selo novo ("convite de hoje") e as variações que passavam.
+      ['visita — convite de hoje', 'visita'],
+      ['Convite de hoje', null],
+      ['visita, esperada pra hoje', 'visita'],
+      ['visita, convidado hoje', 'visita'],
+      ['visita (é esperado hoje)', 'visita'],
+      ['visita, tem convites para hoje', 'visita'],
+      // Sem "hoje" e sem "tem/com", o convite é só assunto (entrega de convites): fica.
+      ['entrega de convites de casamento', 'entrega de convites de casamento'],
+    ] as const) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
+      expect({ dito, motivo: pedidosDa(m, id)[0].motivo, selo: pedidosDa(m, id)[0].esperado_hoje }).toEqual({ dito, motivo: fica, selo: 0 });
+    }
+    await m.esperar();
+    for (const c of m.push.pedido.mock.calls as any[]) {
+      expect(c[2].esperado_hoje).toBe(false);
+      expect(String(c[2].motivo ?? '')).not.toMatch(/esperad|aguardad|de hoje|convidad|[()]/i);
+    }
   });
 
   it('"(esperado hoje)" também pelo CPF do convite com o mesmo primeiro nome (sobrenome ouvido errado)', async () => {
@@ -1196,10 +1248,12 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     comConviteDoVinicius(m);
     const id = await chamada(m);
     await m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rocha', motivo: 'Visita', tipo: 'visita', documento: '529.982.247-25', documento_tipo: 'cpf' });
-    expect(pedidosDa(m, id)[0].motivo).toBe('Visita (esperado hoje)');
+    expect(pedidosDa(m, id)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 1 });
+    await m.esperar();
+    expect((m.push.pedido.mock.calls[0] as any)[2]).toMatchObject({ motivo: 'Visita', esperado_hoje: true });
     const id2 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id2, { nome: 'Marcos Rocha', motivo: 'Visita', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' });
-    expect(pedidosDa(m, id2)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id2)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
   });
 
   it('análise de 10/12: o nome cortado que acha o convite pela tolerante NÃO ganha o "(esperado hoje)" sem o documento', async () => {
@@ -1208,11 +1262,11 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     const id = await chamada(m);
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'nícius vilela' })).resolves.toEqual({ esperado: 'convite' });
     await m.ctrl.pedido(TOKEN, id, { nome: 'nícius vilela', motivo: 'Visita', tipo: 'visita' });
-    expect(pedidosDa(m, id)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
     // Com o CPF do convite, o selo continua exigindo o mesmo primeiro nome (regra de hoje).
     const id2 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id2, { nome: 'nícius vilela', motivo: 'Visita', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' });
-    expect(pedidosDa(m, id2)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id2)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
   });
 
   it('documento_tipo cpf sem 11 dígitos ou com dígito errado → documento_invalido, sem pedido nem push', async () => {
@@ -1393,6 +1447,58 @@ describe('portaria virtual — chamar_morador', () => {
   });
 });
 
+// Achado C26 (12/12): o anti-trote por unidade (3 toques a cada 5 min) valia só para o ramal; pela IA
+// (disca 0, diz a unidade, pede para falar) o mesmo morador podia ser tocado sem fim, chamada após chamada.
+describe('portaria virtual — limite por unidade entre chamadas (C26)', () => {
+  const MIN = 60_000;
+  const chamarPelaPortaria = async (m: M) => {
+    const id = await portaria(m, { id_apartamento: 100 });
+    return { id, r: await m.ctrl.chamar(TOKEN, id) };
+  };
+
+  it('3 toques da IA na unidade em 5 min; o 4º → sem_contato, sem push e sem liberar o plantão', async () => {
+    const m = montar({ plantao: true });
+    for (let i = 0; i < 3; i++) expect((await chamarPelaPortaria(m)).r).toMatchObject({ ok: true });
+    await m.esperar();
+    const quarta = await chamarPelaPortaria(m);
+    expect(quarta.r).toEqual({ ok: false, motivo: 'sem_contato' });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalledTimes(3);
+    // O limite não vira "morador sem contato" para o sem_resposta (o trote não muda de alvo para o plantão).
+    await expect(m.ctrl.responsavel(TOKEN, quarta.id, { motivo: 'sem_resposta' })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    // Passada a janela, volta a tocar.
+    m.relogio.t = AGORA + 6 * MIN;
+    expect((await chamarPelaPortaria(m)).r).toMatchObject({ ok: true });
+  });
+
+  it('o ramal e a IA somam no mesmo limite, nos dois sentidos', async () => {
+    const m = montar();
+    // Dois toques pelo ramal na janela + um pela IA = 3 → o próximo da IA não sai.
+    for (let i = 0; i < 2; i++) await chamada(m, { estado: 'encerrada', created_at: new Date(AGORA - MIN) });
+    expect((await chamarPelaPortaria(m)).r).toMatchObject({ ok: true });
+    expect((await chamarPelaPortaria(m)).r).toEqual({ ok: false, motivo: 'sem_contato' });
+
+    // Três toques pela IA → o ramal da unidade dá `limite`.
+    const n = montar();
+    for (let i = 0; i < 3; i++) await chamarPelaPortaria(n);
+    await expect(n.nucleo.novaChamadaFacial('fac12', '1106')).resolves.toEqual({ ok: false, motivo: 'limite' });
+    await expect(n.nucleo.novaChamadaFacial('fac12', '201')).resolves.toMatchObject({ ok: true });
+  });
+
+  it('avisar_morador: 3 pedidos sem resposta ou negados da unidade em 5 min → sem_contato; autorizados não contam', async () => {
+    const m = montar();
+    const pedidoAntigo = (estado: string, idChamada: number) =>
+      m.tabelas['interfone_Pedidos'].push({ id: 800 + m.tabelas['interfone_Pedidos'].length, id_chamada: idChamada, id_condominio: 1, id_apartamento: 100, estado, origem: 'ia', nome_falado: 'X', created_at: new Date(AGORA - 2 * MIN) });
+    for (const estado of ['autorizado', 'autorizado', 'autorizado', 'expirado', 'negado']) pedidoAntigo(estado, 9000);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Ana Souza', tipo: 'entrega', motivo: 'iFood' })).resolves.toMatchObject({ ok: true });
+    // Agora há 3 sem resposta (expirado, negado e o pendente desta chamada): a próxima chamada não avisa.
+    const outra = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, outra, { nome: 'Ana Souza', tipo: 'entrega', motivo: 'iFood' })).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
+    expect(pedidosDa(m, outra)).toHaveLength(0);
+  });
+});
+
 describe('portaria virtual — chamar_morador: marca do toque (M1, 11/12)', () => {
   it('a marca que não grava não impede gravar quem tocou nem conferir as recusas', async () => {
     const m = montar();
@@ -1518,7 +1624,7 @@ describe('portaria virtual — chamar_responsavel', () => {
   it('pedido negado por bloqueio → nao_permitido, menos na emergência', async () => {
     const m = montar({ plantao: true });
     const id = await portaria(m);
-    jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+    jest.spyOn(m.pedidos, 'bloqueioNaChamada').mockResolvedValue(true);
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
     m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
@@ -1621,7 +1727,7 @@ describe('portaria virtual — chamar_responsavel', () => {
     it('(a) chamar recusado por bloqueio (nao_permitido) não habilita', async () => {
       const m = montar({ plantao: true });
       const id = await chamada(m);
-      jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+      jest.spyOn(m.pedidos, 'bloqueioNaChamada').mockResolvedValue(true);
       await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
       await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
     });
@@ -1751,12 +1857,72 @@ describe('portaria virtual — chamar_responsavel', () => {
   it('emergência com pessoa bloqueada: toca, com "pessoa bloqueada" no rótulo e a marca gravada (F3)', async () => {
     const m = montar({ plantao: true });
     const id = await portaria(m);
-    jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+    jest.spyOn(m.pedidos, 'bloqueioNaChamada').mockResolvedValue(true);
     m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
     await m.esperar();
     expect(m.push.tocar).toHaveBeenCalledWith(id, [9, 50], { ...TOQUE_PLANTAO, unidade: 'Portaria — plantão · pessoa bloqueada' }, { ignorarPreferencia: true });
     expect(await responsavelBloqueadoNaChamada((m.ia as any).estadoComp, id)).toBe(true);
+  });
+
+  // Achado C00 (12/12): a recusa do morador não muda o caminho (decisão do dono: recusa = "não atendeu"),
+  // mas o responsável que pode abrir fica sabendo dela, como o porteiro no console.
+  describe('morador recusou nesta chamada: o toque do responsável leva a marca (C00)', () => {
+    it('todos os moradores chamados pela IA recusaram → marca gravada e o toque do responsável a leva', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      await m.ctrl.chamar(TOKEN, id);
+      await m.esperar();
+      chamadaRow(m, id).recusas = '[7,8]';
+      await m.nucleo.avaliarRecusas(id);
+      expect(await moradorRecusouNaChamada(m.nucleo.estadoComp, chamadaRow(m, id))).toBe(true);
+      // Ao visitante, a recusa segue "não atendeu".
+      expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador não atendeu.');
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenLastCalledWith(id, [9], { ...TOQUE_PLANTAO, unidade: 'Bloco A · Apto 106 · morador recusou' }, { ignorarPreferencia: false });
+    });
+
+    // Revisão 12/12: um recusa e o outro deixa o toque esgotar — não é "todos recusaram", mas a recusa
+    // explícita existiu e o responsável precisa vê-la.
+    it('dois moradores: um recusa e o outro não atende → o toque do responsável leva a marca', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      await m.ctrl.chamar(TOKEN, id);
+      await m.esperar();
+      await m.acoes.recusar(id, 7);
+      await m.esperar();
+      // O 8 não respondeu: nada de "todos recusaram", a IA não é avisada pela recusa.
+      expect(m.voz.avisoIa).not.toHaveBeenCalled();
+      expect(await moradorRecusouNaChamada(m.nucleo.estadoComp, chamadaRow(m, id))).toBe(true);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenLastCalledWith(id, [9], { ...TOQUE_PLANTAO, unidade: 'Bloco A · Apto 106 · morador recusou' }, { ignorarPreferencia: false });
+    });
+
+    it('chamada que entrou na IA pela recusa do toque da unidade (motivo recusou): o toque leva a marca', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m, { motivo_portaria: 'recusou' });
+      m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+      await m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenCalledWith(id, [9, 50], { ...TOQUE_PLANTAO, unidade: 'Bloco A · Apto 106 · morador recusou' }, { ignorarPreferencia: true });
+    });
+
+    it('rodada de responsáveis recusada não marca o morador; sem recusa, rótulo sem marca', async () => {
+      const m = montar({ plantao: true });
+      const id = await portaria(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenLastCalledWith(id, [9], TOQUE_PLANTAO, { ignorarPreferencia: false });
+      chamadaRow(m, id).recusas = '[9]';
+      await m.nucleo.avaliarRecusas(id);
+      expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O responsável não atendeu.');
+      expect(await moradorRecusouNaChamada(m.nucleo.estadoComp, chamadaRow(m, id))).toBe(false);
+    });
   });
 
   it('duas rodadas ao mesmo tempo não tocam a mesma pessoa duas vezes (F18)', async () => {
@@ -1772,6 +1938,142 @@ describe('portaria virtual — chamar_responsavel', () => {
     const tocados = m.push.tocar.mock.calls.map((c: any[]) => c[1]);
     expect(tocados.sort()).toEqual([[50], [9]]);
     expect(JSON.parse(chamadaRow(m, id).ia_responsaveis_tocados).sort()).toEqual([50, 9].sort());
+  });
+
+  // Achado C03 (12/12): trote em série (desliga e liga de novo) tocava o plantão sem limite entre chamadas.
+  describe('teto por hora do plantão fora da emergência, entre chamadas (C03)', () => {
+    const tocaUmaChamada = async (m: M, motivo = 'condominio') => {
+      const id = await portaria(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      return { id, r: await m.ctrl.responsavel(TOKEN, id, { motivo }) };
+    };
+
+    it('3 chamadas do mesmo facial na hora tocam; a 4ª → sem_responsavel, sem toque, e o console registra uma vez', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 3; i++) expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+      const quarta = await tocaUmaChamada(m, 'pedido_do_visitante');
+      expect(quarta.r).toEqual({ ok: false, motivo: 'sem_responsavel' });
+      expect((await tocaUmaChamada(m)).r).toEqual({ ok: false, motivo: 'sem_responsavel' });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenCalledTimes(3);
+      const noConsole = m.alertas.alertar.mock.calls.filter((c: any[]) => c[1]?.soConsole);
+      expect(noConsole).toHaveLength(1);
+      expect(noConsole[0][1]).toMatchObject({ tipo: 'ia_suspeita', soConsole: true });
+    });
+
+    it('a mesma chamada conta uma vez (as rodadas seguintes não gastam o teto)', async () => {
+      const m = montar({ plantao: true });
+      const { id } = await tocaUmaChamada(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [50] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' })).resolves.toMatchObject({ ok: true });
+      for (let i = 0; i < 2; i++) expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+    });
+
+    it('sem_responsavel e nao_permitido não gastam o teto; a hora seguinte zera', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 3; i++) {
+        const id = await portaria(m);
+        await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      }
+      for (let i = 0; i < 3; i++) expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+      expect((await tocaUmaChamada(m)).r).toEqual({ ok: false, motivo: 'sem_responsavel' });
+      m.relogio.t = AGORA + 61 * 60_000;
+      expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+    });
+
+    it('emergência nunca é barrada pelo teto', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 3; i++) await tocaUmaChamada(m);
+      const id = await portaria(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true });
+    });
+  });
+});
+
+// Achado C01 (12/12): o bloqueio não depende mais de o morador ter NEGADO o pedido. O pedido da IA em
+// qualquer estado (pendente sem resposta, expirado) e o nome que a IA confirmou no chamar_responsavel são
+// conferidos antes de tocar; o síndico é alertado uma vez por chamada.
+describe('portaria virtual — pessoa bloqueada antes do toque (C01)', () => {
+  const BLOQUEIO = { semelhanca: 'exato', por: 'nome' };
+  function comCadastro(m: M, o: { doPedido?: any; doNome?: any } = {}) {
+    const cadastro = {
+      bloqueioDoPedido: jest.fn(async (..._a: any[]): Promise<any> => o.doPedido ?? null),
+      bloqueioDoNome: jest.fn(async (..._a: any[]): Promise<any> => o.doNome ?? null),
+    };
+    const alertas = { alertar: jest.fn(async (..._a: any[]): Promise<any> => ({ entregue: true })) };
+    Object.assign(m.pedidos as any, { cadastro, alertas });
+    return { cadastro, alertas };
+  }
+  const pedidoDaIa = (m: M, id: number, estado: string) =>
+    m.tabelas['interfone_Pedidos'].push({ id: 700 + id, id_chamada: id, id_condominio: 1, id_apartamento: 100, estado, origem: 'ia', nome_falado: 'Fulano', created_at: new Date(AGORA - 60_000) });
+
+  for (const estado of ['pendente', 'expirado']) {
+    it(`pedido ${estado} de pessoa bloqueada: chamar_morador e o plantão fora da emergência → nao_permitido; alerta uma vez`, async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      pedidoDaIa(m, id, estado);
+      const { alertas } = comCadastro(m, { doPedido: BLOQUEIO });
+      await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      for (const motivo of ['condominio', 'pedido_do_visitante', 'sem_resposta']) {
+        await expect(m.ctrl.responsavel(TOKEN, id, { motivo })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      }
+      await m.esperar();
+      expect(m.push.tocar).not.toHaveBeenCalled();
+      expect(alertas.alertar).toHaveBeenCalledTimes(1);
+      expect(alertas.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'ia_suspeita' });
+      expect(JSON.stringify(alertas.alertar.mock.calls[0][1])).not.toMatch(/Fulano/);
+    });
+  }
+
+  it('emergência com pedido de pessoa bloqueada: toca, com a marca', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    pedidoDaIa(m, id, 'pendente');
+    comCadastro(m, { doPedido: BLOQUEIO });
+    m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
+    await m.esperar();
+    expect(m.push.tocar.mock.calls[0][2]).toMatchObject({ unidade: expect.stringContaining('pessoa bloqueada') });
+  });
+
+  it('sem pedido: o nome que a IA confirmou no chamar_responsavel é conferido (condominio barra; emergência toca com a marca)', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m);
+    const { cadastro } = comCadastro(m, { doNome: BLOQUEIO });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Fulano de Tal', documento: '12345678' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(cadastro.bloqueioDoNome).toHaveBeenCalledWith(1, 'Fulano de Tal', '12345678');
+    m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia', nome: 'Fulano de Tal' } as any)).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(m.push.tocar.mock.calls[0][2]).toMatchObject({ unidade: 'Portaria — plantão · pessoa bloqueada' });
+  });
+
+  // Revisão 12/12: "quero falar com o 101" não passa pelo avisar_morador — o chamar_morador leva o nome que
+  // a IA confirmou e a API o confere antes de tocar.
+  it('sem pedido: o nome confirmado no chamar_morador é conferido (bloqueado → nao_permitido, sem toque)', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    const { cadastro, alertas } = comCadastro(m, { doNome: BLOQUEIO });
+    await expect(m.ctrl.chamar(TOKEN, id, { nome: 'Fulano de Tal', documento: 'MG 1234567' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(cadastro.bloqueioDoNome).toHaveBeenCalledWith(1, 'Fulano de Tal', 'MG 1234567');
+    await m.esperar();
+    expect(m.push.tocar).not.toHaveBeenCalled();
+    expect(alertas.alertar).toHaveBeenCalledTimes(1);
+    // Sem nome (voz antigo), o chamar segue como antes.
+    cadastro.bloqueioDoNome.mockClear();
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
+    expect(cadastro.bloqueioDoNome).not.toHaveBeenCalled();
+  });
+
+  it('sem bloqueio, o nome dito não muda nada; conferência indisponível → falha fechada', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m);
+    const { cadastro } = comCadastro(m);
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Beltrano' } as any)).resolves.toMatchObject({ ok: true });
+    cadastro.bloqueioDoNome.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Beltrano' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
   });
 });
 
@@ -2159,6 +2461,115 @@ describe('portaria virtual — fim', () => {
     await m.ctrl.fim(TOKEN, id, relatorio({ motivo_fim: 'morador' }));
     expect(chamadaRow(m, id)).toMatchObject({ atendida_por_tipo: 'morador', atendida_por_nome: 'Joaquim Pereira' });
     expect(chamadaRow(m, id).ia_resumo).not.toBeNull();
+  });
+});
+
+// Achado C17 (12/12): o pedido sem resposta nunca voltava à IA durante a chamada (só expira depois de a
+// chamada acabar); o visitante era dispensado por "silêncio" e o plantão do sem_resposta ficava inalcançável.
+describe('portaria virtual — pedido ainda sem resposta volta à IA com o próximo passo (C17)', () => {
+  function comAgenda(m: M) {
+    const agendados: Array<{ fn: () => unknown; ms: number }> = [];
+    m.ia.agendar = (fn, ms) => void agendados.push({ fn, ms });
+    const vencer = async () => {
+      for (const a of agendados.splice(0)) await a.fn();
+      await m.esperar();
+    };
+    return { agendados, vencer };
+  }
+  const avisosDe = (m: M, id: number) => m.voz.avisoIa.mock.calls.filter((c: any[]) => c[0] === id).map((c: any[]) => c[1] as string);
+
+  it('passado o prazo com o pedido pendente: aviso [sistema] com a oferta do responsável, uma vez; o sem_resposta passa', async () => {
+    const m = montar({ plantao: true, cond: { interfone_toque_apto_s: 60 } });
+    const { agendados, vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' })).resolves.toMatchObject({ ok: true });
+    expect(agendados).toHaveLength(1);
+    // Antes dos 45 s de silêncio do agente (o aviso precisa chegar antes da despedida por silêncio).
+    expect(agendados[0].ms).toBeLessThan(45_000);
+    await vencer();
+    const avisos = avisosDe(m, id);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatch(/^O morador ainda não respondeu pelo aplicativo\./);
+    expect(avisos[0]).toMatch(/chamar_responsavel com motivo sem_resposta/);
+    // O serviço de voz corta o aviso em 300 caracteres.
+    expect(avisos[0].length).toBeLessThanOrEqual(300);
+    // Nada do morador no aviso.
+    for (const d of DADOS_DO_MORADOR) expect(avisos[0]).not.toContain(d);
+    // O pedido segue pendente (o morador ainda pode autorizar) e o plantão do sem_resposta já vale,
+    // mesmo com o toque do condomínio (60 s) maior que o prazo.
+    expect(pedidosDa(m, id)[0].estado).toBe('pendente');
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+  });
+
+  // Revisão 12/12: com o aviso dos 35 s o plantão toca com o pedido ainda pendente; se o morador nega
+  // depois, o Ruling I1 vale do mesmo jeito — o responsável não abre (fora da emergência).
+  it('morador nega depois do toque do plantão (sem_resposta): o responsável atende mas não abre; o estado mostra a recusa', async () => {
+    const m = montar({ plantao: true });
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'negar');
+    await m.esperar();
+    const resp = { papel: 'morador' as const, uid: 9, nome: 'Responsável' };
+    await expect(m.acoes.estadoParaApp(id, 9)).resolves.toMatchObject({ unidade: 'Bloco A · Apto 106 · morador recusou' });
+    m.facial.abrirDispositivoInterno.mockClear();
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.abrir(id, resp)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('emergência com o pedido negado: o responsável abre, e a auditoria registra que o morador negou', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'negar');
+    await m.esperar();
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenLastCalledWith(id, expect.any(Array), expect.objectContaining({ unidade: 'Bloco A · Apto 106 · morador recusou' }), { ignorarPreferencia: true });
+    const resp = { papel: 'morador' as const, uid: 9, nome: 'Responsável' };
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.abrir(id, resp)).resolves.toEqual({ ok: true });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        descricao: expect.stringContaining('morador recusou'),
+        detalhes: expect.objectContaining({ morador_recusou: true, morador_negou: true }),
+      }),
+    );
+  });
+
+  it('sem responsável de sem_resposta: o aviso não oferece o plantão', async () => {
+    const m = montar();
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    const [aviso] = avisosDe(m, id);
+    expect(aviso).toMatch(/^O morador ainda não respondeu pelo aplicativo\./);
+    expect(aviso).not.toMatch(/responsável/);
+  });
+
+  it('respondido antes do prazo, ou a chamada saiu da IA: nenhum aviso de "ainda não respondeu"', async () => {
+    const m = montar();
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'negar');
+    const fora = await chamada(m);
+    await m.ctrl.pedido(TOKEN, fora, { nome: 'Carlos Souza', tipo: 'visita' });
+    chamadaRow(m, fora).estado = 'encerrada';
+    await vencer();
+    expect(avisosDe(m, id).some((t) => /ainda não respondeu/.test(t))).toBe(false);
+    expect(avisosDe(m, fora)).toHaveLength(0);
   });
 });
 

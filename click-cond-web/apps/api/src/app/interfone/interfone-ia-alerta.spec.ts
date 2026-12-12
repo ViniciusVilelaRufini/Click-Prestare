@@ -1,6 +1,7 @@
 import {
   entradaDoAlertaDaIa,
   InterfoneIaAlertaService,
+  JANELA_INDISPONIVEL_MS,
   JANELA_REPETIDO_MS,
   LIMITE_ALERTAS_POR_TIPO,
   TETO_ALERTAS_POR_HORA,
@@ -486,9 +487,56 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     await alertarEsperando(svc, chamada(), { motivo: 'quarto', tipo: 'ia_urgente' });
     await alertarEsperando(svc, chamada(), { motivo: 'a portaria virtual ficou indisponível', tipo: 'ia_indisponivel' });
     expect(alertas.map((a) => a.tipo)).toEqual(['ia_suspeita', 'ia_suspeita', 'ia_urgente', 'ia_urgente', 'ia_indisponivel']);
+    // 12/12 (C28): o segundo indisponível do mesmo condomínio na janela fica só no console.
     mail.sendAlertaPortariaVirtual.mockClear();
-    await alertarEsperando(svc, chamada(), { motivo: 'de novo', tipo: 'ia_indisponivel' });
+    expect(await alertarEsperando(svc, chamada({ id: 51 }), { motivo: 'de novo', tipo: 'ia_indisponivel' })).toEqual({
+      entregue: false,
+      motivo: 'limite',
+    });
+    expect(mail.sendAlertaPortariaVirtual).not.toHaveBeenCalled();
+    expect(alertas.map((a) => a.tipo)).toEqual(['ia_suspeita', 'ia_suspeita', 'ia_urgente', 'ia_urgente', 'ia_indisponivel', 'ia_indisponivel']);
+  });
+
+  it('indisponível em série (falha do Bedrock): um e-mail por condomínio na janela; outro condomínio recebe o seu', async () => {
+    expect(JANELA_INDISPONIVEL_MS).toBeGreaterThanOrEqual(30 * 60_000);
+    const { svc, alertas, mail } = montar({ estado: estadoFalso() });
+    for (let i = 0; i < 5; i++) await alertarEsperando(svc, chamada({ id: 60 + i }), { motivo: 'falhou', tipo: 'ia_indisponivel' });
+    // Os 5 ficam no console (nada se perde); só o primeiro foi por e-mail aos 2 síndicos.
+    expect(alertas.filter((a) => a.tipo === 'ia_indisponivel')).toHaveLength(5);
     expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(2);
+    mail.sendAlertaPortariaVirtual.mockClear();
+    await alertarEsperando(svc, chamada({ id: 70, id_condominio: 7, condominio: { id: 7, nome: 'Outro', central_contratada: 1 } }), {
+      motivo: 'falhou',
+      tipo: 'ia_indisponivel',
+    });
+    expect(mail.sendAlertaPortariaVirtual.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['beto@boavista.test', 'caio@outro.test']);
+  });
+
+  // 12/12 (C03): quem chama já limitou (teto do plantão) — só o registro no console, sem push, e-mail nem cota.
+  it('soConsole: registra no console e emite alerta:novo, sem push nem e-mail', async () => {
+    const { svc, alertas, mail, notifications, realtime } = montar({ estado: estadoFalso() });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'teto do plantão', tipo: 'ia_suspeita', soConsole: true })).toEqual({ entregue: true });
+    expect(alertas).toHaveLength(1);
+    expect(alertas[0]).toMatchObject({ tipo: 'ia_suspeita' });
+    expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'alerta:novo', expect.objectContaining({ tipo: 'ia_suspeita' }));
+    expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+    expect(mail.sendAlertaPortariaVirtual).not.toHaveBeenCalled();
+  });
+
+  it('indisponível: estado compartilhado com erro → avisa (na dúvida, o e-mail sai)', async () => {
+    const quebrado = {
+      ...estadoFalso(),
+      findUnique: async () => {
+        throw new Error('banco fora');
+      },
+      create: async () => {
+        throw new Error('banco fora');
+      },
+    };
+    const { svc, mail } = montar({ estado: quebrado });
+    await alertarEsperando(svc, chamada(), { motivo: 'falhou', tipo: 'ia_indisponivel' });
+    await alertarEsperando(svc, chamada({ id: 51 }), { motivo: 'falhou', tipo: 'ia_indisponivel' });
+    expect(mail.sendAlertaPortariaVirtual).toHaveBeenCalledTimes(4);
   });
 
   it('emergência: falha do e-mail e do push não lança, e só o console não conta como entregue', async () => {

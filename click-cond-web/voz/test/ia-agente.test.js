@@ -98,7 +98,7 @@ function apiFalsa(over = {}) {
     async iaEsperado(id, nome) { reg('iaEsperado', id, nome); return { esperado: 'convite', nome: 'Carlos Souza', hora: '10:00' }; },
     async iaPedido(id, p) { reg('iaPedido', id, p); return { ok: true, estado: 'pendente', id_pedido: 5, alcance: 3 }; },
     async iaSituacao(id) { reg('iaSituacao', id); return { estado: 'negado', mensagem: 'Hoje não', portao_aberto: false, respondido_por_nome: 'Joaquim Pereira' }; },
-    async iaChamar(id) { reg('iaChamar', id); return { ok: true, toque_s: 30 }; },
+    async iaChamar(id, p) { reg('iaChamar', id, ...(p === undefined ? [] : [p])); return { ok: true, toque_s: 30 }; },
     async iaResponsavel(id, p) { reg('iaResponsavel', id, p); return { ok: true, destino: 'responsavel', chamando: true, toque_s: 30 }; },
     async iaPergunta(id, q) { reg('iaPergunta', id, q); return { resposta: 'A piscina fecha às 22 h.', trechos: ['x'] }; },
     async iaAlerta(id, a) { reg('iaAlerta', id, a); return { ok: true }; },
@@ -362,7 +362,7 @@ test('409 da API vira { erro: fora_da_ia } e 429 vira { erro: limite } (não "in
     const api = apiFalsa({ iaUnidade: erro(status), iaChamar: erro(status) });
     const ex = criarExecutor({ api, idChamada: 1, log: silencio });
     assert.deepEqual(await ex('identificar_unidade', { texto: '106' }), esperado, `status ${status}`);
-    assert.deepEqual(await ex('chamar_morador', {}), esperado, `status ${status}`);
+    assert.deepEqual(await ex('chamar_morador', { nome: 'Ana Lima' }), esperado, `status ${status}`);
   }
 });
 
@@ -424,8 +424,8 @@ test('limites por chamada: 3 esperados_hoje, 3 perguntar_condominio, 4 alertar_s
     ['esperados_hoje', { nome_visitante: 'Ana' }, 3, 'iaEsperado'],
     ['perguntar_condominio', { pergunta: 'Pode churrasco?' }, 3, 'iaPergunta'],
     ['alertar_sindico', { motivo: 'briga', urgente: false }, 4, 'iaAlerta'],
-    ['chamar_morador', {}, 2, 'iaChamar'],
-    ['chamar_responsavel', { motivo: 'condominio' }, 3, 'iaResponsavel'],
+    ['chamar_morador', { nome: 'Ana Lima' }, 2, 'iaChamar'],
+    ['chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima' }, 3, 'iaResponsavel'],
   ];
   for (const [nome, args, limite, rota] of casos) {
     for (let i = 0; i < limite; i += 1) assert.equal((await ex(nome, args)).erro, undefined, `${nome} ${i + 1}`);
@@ -441,7 +441,7 @@ test('respostas das ferramentas trazem só os campos do contrato (nada de nome d
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Carlos' }), { esperado: 'convite' });
   assert.deepEqual(await ex('perguntar_condominio', { pergunta: 'Piscina?' }), { resposta: 'A piscina fecha às 22 h.' });
   assert.deepEqual(await ex('alertar_sindico', { motivo: 'fogo', urgente: true }), { ok: true });
-  assert.deepEqual(await ex('chamar_morador', {}), { ok: true, toque_s: 30 });
+  assert.deepEqual(await ex('chamar_morador', { nome: 'Ana Lima' }), { ok: true, toque_s: 30 });
   const api2 = apiFalsa({ async iaUnidade() { return { encontrada: false, blocos: ['A', 'B'], moradores: ['Joaquim'] }; } });
   const ex2 = criarExecutor({ api: api2, idChamada: 1, log: silencio });
   assert.deepEqual(await ex2('identificar_unidade', { texto: '106' }), { encontrada: false, blocos: ['A', 'B'] });
@@ -521,16 +521,16 @@ test('bancada 29/11 (noite 2): a descrição de chamar_morador cobre o pedido de
 
 test('chamar_morador avisa o serviço com o toque', async () => {
   const t = await conversando();
-  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }), { ok: true, toque_s: 30 });
   assert.deepEqual(t.chamadasMorador, [30]);
 });
 
 test('chamar_responsavel avisa o serviço com o toque e o destino responsável', async () => {
   const t = await conversando();
-  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', resumo: 'técnico do elevador' }), { ok: true, toque_s: 30 });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima', resumo: 'técnico do elevador' }), { ok: true, toque_s: 30 });
   assert.deepEqual(t.chamadasMorador, [30]);
   assert.deepEqual(t.quemChamou, ['responsavel']);
-  assert.deepEqual(t.api.de('iaResponsavel')[0].slice(1), [42, { motivo: 'condominio', resumo: 'técnico do elevador' }]);
+  assert.deepEqual(t.api.de('iaResponsavel')[0].slice(1), [42, { motivo: 'condominio', resumo: 'técnico do elevador', nome: 'Ana Lima' }]);
 });
 
 test('chamar_responsavel: sem_responsavel repassado, nada de nome; motivo inválido não vai à API', async () => {
@@ -548,22 +548,72 @@ test('chamar_responsavel: sem_responsavel repassado, nada de nome; motivo invál
 test('chamar_responsavel ok isenta o aviso ao morador no encerrar', async () => {
   const t = await conversando();
   await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' });
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante', nome: 'Ana Lima' });
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
 });
 
 test('chamar_morador sem contato não avisa o serviço', async () => {
   const api = apiFalsa({ async iaChamar() { return { ok: false, motivo: 'sem_contato' }; } });
   const t = await conversando({ api });
-  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: false, motivo: 'sem_contato' });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }), { ok: false, motivo: 'sem_contato' });
   assert.deepEqual(t.chamadasMorador, []);
 });
 
 test('chamar_morador depois do bloqueio: nao_permitido chega à IA e não avisa o serviço (revisão final I2a)', async () => {
   const api = apiFalsa({ async iaChamar() { return { ok: false, motivo: 'nao_permitido' }; } });
   const t = await conversando({ api });
-  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: false, motivo: 'nao_permitido' });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }), { ok: false, motivo: 'nao_permitido' });
   assert.deepEqual(t.chamadasMorador, []);
+});
+
+// C01 (revisão 12/12): "quero falar com o 101" e "vim da administradora" não passam pelo avisar_morador; o
+// nome confirmado vai no chamar_morador e no chamar_responsavel para a API conferir o bloqueio.
+test('C01: chamar_morador exige o nome e o manda à API com o documento (opcional); sem nome não vai à API', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('chamar_morador', {}), { erro: 'argumentos_invalidos', campo: 'nome' });
+  assert.deepEqual(await ex('chamar_morador', { nome: '   ' }), { erro: 'argumentos_invalidos', campo: 'nome' });
+  assert.equal(api.de('iaChamar').length, 0);
+  assert.deepEqual(await ex('chamar_morador', { nome: ' Carlos Souza ' }), { ok: true, toque_s: 30 });
+  assert.deepEqual(await ex('chamar_morador', { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' }), { ok: true, toque_s: 30 });
+  assert.deepEqual(api.de('iaChamar').map((c) => c[2]), [{ nome: 'Carlos Souza' }, { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' }]);
+  const f = FERRAMENTAS.find((x) => x.name === 'chamar_morador');
+  assert.deepEqual(f.inputSchema.required, ['nome']);
+});
+
+test('C01: chamar_responsavel fora da emergência exige o nome e o manda; na emergência o nome é opcional', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  for (const motivo of ['condominio', 'pedido_do_visitante', 'sem_resposta']) {
+    assert.deepEqual(await ex('chamar_responsavel', { motivo }), { erro: 'argumentos_invalidos', campo: 'nome' }, motivo);
+  }
+  assert.equal(api.de('iaResponsavel').length, 0);
+  await ex('chamar_responsavel', { motivo: 'condominio', resumo: 'elevador', nome: 'Paulo Reis', documento: '529.982.247-25', documento_tipo: 'cpf' });
+  await ex('chamar_responsavel', { motivo: 'emergencia' });
+  await ex('chamar_responsavel', { motivo: 'emergencia', nome: 'Paulo Reis', documento: 'x'.repeat(80) });
+  assert.deepEqual(api.de('iaResponsavel').map((c) => c[2]), [
+    { motivo: 'condominio', resumo: 'elevador', nome: 'Paulo Reis', documento: '529.982.247-25', documento_tipo: 'cpf' },
+    { motivo: 'emergencia', resumo: '' },
+    // Na emergência, documento inválido nunca barra o toque: vai sem ele.
+    { motivo: 'emergencia', resumo: '', nome: 'Paulo Reis' },
+  ]);
+  const f = FERRAMENTAS.find((x) => x.name === 'chamar_responsavel');
+  assert.ok(f.inputSchema.properties.nome && f.inputSchema.properties.documento && f.inputSchema.properties.documento_tipo);
+});
+
+test('C01: a soletração (ligado) também vale para o nome do chamar_morador e do chamar_responsavel', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api, config: { soletracao: 'ligado' } });
+  t.motor.falarIa('Caique Ferreira, certo?');
+  t.motor.falarUsuario('Não.');
+  t.motor.falarIa('Pode soletrar o seu primeiro nome, letra por letra?');
+  t.motor.falarUsuario('K, A, I, Q, U, E.');
+  t.motor.falarIa('Caique, com K, certo?');
+  t.motor.falarUsuario('Isso mesmo.');
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Caique Ferreira' });
+  assert.match(api.de('iaChamar').at(-1)[2].nome, /^Kaique Ferreira$/i);
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Caique Ferreira' });
+  assert.match(api.de('iaResponsavel').at(-1)[2].nome, /^Kaique Ferreira$/i);
 });
 
 // ------------------------------------------------------------ fala e tempo
@@ -657,7 +707,7 @@ test('aviso do serviço vira [sistema], entra na transcrição e encerra a esper
 
 test('o mesmo aviso repetido em seguida (recusa do morador e depois o fim do toque) vai uma vez só à IA', async () => {
   const t = await conversando();
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   const antes = t.motor.textos.length;
   t.agente.aviso('O morador não atendeu.');
   await t.tempo.avancar(4000);
@@ -675,7 +725,7 @@ test('o mesmo aviso repetido em seguida (recusa do morador e depois o fim do toq
   // chamada ao morador em curso é cópia velha e não passa (revisão 29f I1).
   t.agente.aviso('O morador não atendeu.');
   assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 1);
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 2);
 });
@@ -870,7 +920,7 @@ test('alerta urgente sem classificação: relatório sai como urgente', async ()
 
 test('moradorAtendeu → aviso, espera a fala, tira o canal IA da ponte e encerra o motor com motivo morador', async () => {
   const t = await conversando();
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   const saindo = t.agente.moradorAtendeu();
   await assentar();
   assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
@@ -1353,7 +1403,7 @@ test('leva 3, R1: "avisei o síndico" e "vou avisar o morador" não são afirma�
   t.motor.falarIa('Vou avisar o morador, um instante.');
   await t.tempo.avancar(5000);
   assert.equal(cobrancas(t, NUDGE_AVISO), 0);
-  await t.motor.chamarFerramenta('chamar_morador');
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.motor.falarIa('Estou chamando o morador, aguardando a resposta.');
   await t.tempo.avancar(5000);
   assert.equal(cobrancas(t, NUDGE_AVISO), 0);
@@ -1442,14 +1492,14 @@ test('leva 3, R2: emergência, pergunta ao condomínio, bloqueio, desistência e
   // bloqueio: chamar_morador → nao_permitido
   const t = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: false, motivo: 'nao_permitido' }; } }) });
   await comCadastro(t);
-  await t.motor.chamarFerramenta('chamar_morador');
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: true });
 });
 
 test('bancada 29/11 (noite 2): o morador chamado não atendeu → a IA é orientada a oferecer o aviso e o encerrar sem avisar volta a ser barrado', async () => {
   const t = await conversando();
   await comCadastro(t);
-  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }), { ok: true, toque_s: 30 });
   t.agente.aviso('O morador não atendeu.');
   const ultimo = t.motor.textos.at(-1);
   assert.match(ultimo, /^\[sistema\] O morador não atendeu\./);
@@ -1466,7 +1516,7 @@ test('bancada 29/11 (noite 2): o morador chamado não atendeu → a IA é orient
 test('revisão 29f I1: recusa no app (API) e, 32 s depois, o fim do toque (voz): a IA recebe um "não atendeu" só e a espera do aviso não é mexida', async () => {
   const t = await conversando();
   await comCadastro(t);
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await t.tempo.avancar(3000);
   t.agente.aviso('O morador não atendeu.'); // recusa
   t.motor.falarUsuario('Pode avisar.');
@@ -1484,7 +1534,7 @@ test('revisão 29f I1: recusa no app (API) e, 32 s depois, o fim do toque (voz):
 test('revisão 29f I2: depois da oferta do "não atendeu", a promessa "vou avisar o morador" não cobra (o cadastro do aviso está em curso); afirmar que avisou ainda cobra', async () => {
   const t = await conversando();
   await comCadastro(t);
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   t.motor.falarUsuario('Pode avisar, sim.');
   t.motor.falarIa('Certo, vou avisar o morador. Qual o motivo da visita?');
@@ -1499,7 +1549,7 @@ test('revisão 29f I2: "não" à oferta do aviso depois do "não atendeu" é des
   for (const fala of ['Não, obrigado.', 'Não precisa.', 'Eu ligo pra ele depois.', 'Deixa.', 'Tudo bem, não.']) {
     const t = await conversando();
     await comCadastro(t);
-    await t.motor.chamarFerramenta('chamar_morador', {});
+    await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
     t.agente.aviso('O morador não atendeu.');
     t.motor.falarIa('Não consegui falar com o morador agora. Quer que eu avise pelo aplicativo?');
     t.motor.falarUsuario(fala);
@@ -1523,7 +1573,7 @@ test('bancada 29/11 (noite 2): "não atendeu" sem chamar_morador é descartado; 
   t = await conversando();
   await comCadastro(t);
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   assert.equal(t.motor.textos.at(-1), '[sistema] O morador não atendeu.');
 });
@@ -2269,7 +2319,7 @@ test('F21: o adiamento nunca passa do teto, abaixo do IA_FIM_S da máquina (emer
   // Modo normal: com o morador tocando aos 270 s, sem o aviso de meio minuto; o corte segue nos 300 s.
   const n = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: true, toque_s: 60 }; } }) });
   await falando(n, 260_000);
-  await n.motor.chamarFerramenta('chamar_morador', {});
+  await n.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await falando(n, 39_000);
   assert.equal(n.motor.textos.includes(AVISO_TEMPO_T), false);
   assert.deepEqual(n.terminos, []);
@@ -2279,20 +2329,20 @@ test('F21: o adiamento nunca passa do teto, abaixo do IA_FIM_S da máquina (emer
 
 test('F22/F23: "não atendeu" oferece o responsável (sem cadastro) só com responsavel_sem_resposta no contexto', async () => {
   const semFlag = await conversando();
-  await semFlag.motor.chamarFerramenta('chamar_morador', {});
+  await semFlag.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   semFlag.agente.aviso('O morador não atendeu.');
   assert.match(semFlag.motor.textos.at(-1), /ofereça avisar pelo aplicativo\./);
   assert.doesNotMatch(semFlag.motor.textos.at(-1), /respons[aá]vel/);
   for (const valor of [undefined, 'sim', 1]) {
     const api = apiFalsa({ async iaContexto() { return { ...CONTEXTO, responsavel_sem_resposta: valor }; } });
     const t = await conversando({ api });
-    await t.motor.chamarFerramenta('chamar_morador', {});
+    await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
     t.agente.aviso('O morador não atendeu.');
     assert.doesNotMatch(t.motor.textos.at(-1), /respons[aá]vel/, String(valor));
   }
   const api = apiFalsa({ async iaContexto() { return { ...CONTEXTO, responsavel_sem_resposta: true }; } });
   const t = await conversando({ api });
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   const o = t.motor.textos.at(-1);
   assert.match(o, /ofereça avisar pelo aplicativo ou chamar o responsável do condomínio/);
@@ -2304,13 +2354,13 @@ test('F25: "O responsável não atendeu." sem chamada ao responsável em curso �
   const t = await conversando();
   t.agente.aviso('O responsável não atendeu.');
   assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 0, 'sem chamar_responsavel: descartado');
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante', nome: 'Ana Lima' });
   t.agente.aviso('O responsável não atendeu.'); // todos recusaram no app
   assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 1);
   await falando(t, 25_000); // depois do AVISO_REPETIDO_MS: o fim do toque repete
   t.agente.aviso('O responsável não atendeu.');
   assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 1, 'a cópia do fim do toque não chega à IA');
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante', nome: 'Ana Lima' });
   await falando(t, 25_000);
   t.agente.aviso('O responsável não atendeu.'); // a nova rodada vale
   assert.equal(t.motor.textos.filter((x) => x === '[sistema] O responsável não atendeu.').length, 2);
@@ -2320,10 +2370,10 @@ test('F26: responsável (sem_resposta) que não atende devolve a cobrança do av
   const api = apiFalsa({ async iaContexto() { return { ...CONTEXTO, responsavel_sem_resposta: true }; } });
   const t = await conversando({ api });
   await comCadastro(t);
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   t.motor.falarUsuario('Pode chamar o responsável, sim.');
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'sem_resposta' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'sem_resposta', nome: 'Ana Lima' });
   await t.tempo.avancar(25_000);
   t.agente.aviso('O responsável não atendeu.');
   t.motor.falarUsuario('Que pena.');
@@ -2343,7 +2393,7 @@ const ATENDEU_RESPONSAVEL = '[sistema] O responsável do condomínio atendeu. Ap
 
 test('F24: quem atendeu foi o responsável → [sistema] neutro, nunca "O morador atendeu"', async () => {
   const t = await conversando();
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima' });
   const saindo = t.agente.moradorAtendeu();
   await assentar();
   assert.equal(t.motor.textos.at(-1), ATENDEU_RESPONSAVEL);
@@ -2355,9 +2405,9 @@ test('F24: quem atendeu foi o responsável → [sistema] neutro, nunca "O morado
 
 test('F24: responsável chamado e não atendeu, depois o morador atende → "O morador atendeu."', async () => {
   const t = await conversando();
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'pedido_do_visitante', nome: 'Ana Lima' });
   t.agente.aviso('O responsável não atendeu.');
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   const saindo = t.agente.moradorAtendeu();
   await assentar();
   assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
@@ -2368,8 +2418,8 @@ test('F24: responsável chamado e não atendeu, depois o morador atende → "O m
 test('F26 resíduo: chamar_morador ok depois do responsável desliga a marca do responsável (a R2 volta a cobrar)', async () => {
   const t = await conversando();
   await comCadastro(t);
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima' });
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   t.motor.falarUsuario('Que pena.');
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
@@ -2378,8 +2428,8 @@ test('F26 resíduo: chamar_morador ok depois do responsável desliga a marca do 
 test('F26 inverso: chamar_responsavel ok depois do morador desliga a marca do morador (o "não atendeu" velho é descartado)', async () => {
   const t = await conversando();
   await comCadastro(t);
-  await t.motor.chamarFerramenta('chamar_morador', {});
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima' });
   const antes = t.motor.textos.length;
   t.agente.aviso('O morador não atendeu.');
   assert.equal(t.motor.textos.length, antes);
@@ -2398,8 +2448,8 @@ test('F31: resumo longo ou inválido nunca barra o chamar_responsavel (corta em 
 
 test('M2: responsável chamado, mas quem atende é o morador que ainda tocava → "O morador atendeu."', async () => {
   const t = await conversando({ api: apiFalsa({ async iaResponsavel() { return { ok: true, destino: 'responsavel', chamando: 1, toque_s: 30, ids: [900] }; } }) });
-  await t.motor.chamarFerramenta('chamar_morador', {});
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima' });
   const saindo = t.agente.moradorAtendeu(42); // uid 42 não é responsável
   await assentar();
   assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
@@ -2409,8 +2459,8 @@ test('M2: responsável chamado, mas quem atende é o morador que ainda tocava �
 
 test('M2: quem atende é um dos responsáveis chamados → frase do responsável', async () => {
   const t = await conversando({ api: apiFalsa({ async iaResponsavel() { return { ok: true, destino: 'responsavel', chamando: 1, toque_s: 30, ids: [900, 901] }; } }) });
-  await t.motor.chamarFerramenta('chamar_morador', {});
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima' });
   const saindo = t.agente.moradorAtendeu(901);
   await assentar();
   assert.equal(t.motor.textos.at(-1), ATENDEU_RESPONSAVEL);
@@ -2420,8 +2470,8 @@ test('M2: quem atende é um dos responsáveis chamados → frase do responsável
 
 test('M2: chamar_responsavel (ids [42]) → chamar_morador → quem tem o mesmo uid atende como morador', async () => {
   const t = await conversando({ api: apiFalsa({ async iaResponsavel() { return { ok: true, destino: 'responsavel', chamando: 1, toque_s: 30, ids: [42] }; } }) });
-  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio' });
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'condominio', nome: 'Ana Lima' });
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   const saindo = t.agente.moradorAtendeu(42);
   await assentar();
   assert.equal(t.motor.textos.at(-1), '[sistema] O morador atendeu. Apresente a pessoa numa frase e despeça-se.');
@@ -2446,12 +2496,12 @@ test('dbg-ia D1: emergência — o responsável recusa, a IA chama de novo e ele
 test('dbg-ia D1: o morador não atende, o visitante pede para tentar de novo e o morador recusa logo: o 2º "não atendeu" chega à IA', async () => {
   const t = await conversando();
   await comCadastro(t);
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await t.tempo.avancar(3000);
   t.agente.aviso('O morador não atendeu.');
   t.motor.falarUsuario('Tenta de novo, por favor.');
   await t.tempo.avancar(4000);
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await t.tempo.avancar(4000);
   t.agente.aviso('O morador não atendeu.'); // 8 s depois do 1º
   assert.equal(t.motor.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.')).length, 2);
@@ -2468,7 +2518,7 @@ test('dbg-ia D2: depois do corte (tempo/silêncio), ferramenta que o modelo aind
   const fim = t.agente.encerrar('silencio');
   await assentar();
   const antes = t.api.chamadas.length;
-  const r1 = await t.motor.chamarFerramenta('chamar_morador', {});
+  const r1 = await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   const r2 = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   const r3 = await t.motor.chamarFerramenta('tirar_foto', {});
   assert.deepEqual(t.api.chamadas.slice(antes).map((c) => c[0]), [], 'nenhuma chamada à API depois do fim');
@@ -2480,7 +2530,7 @@ test('dbg-ia D2: depois do corte (tempo/silêncio), ferramenta que o modelo aind
 
 test('dbg-ia D3: a IA já se despedia (encerrar) quando o morador chamado atende: quem vale é o morador (motivo morador, apresentação)', async () => {
   const t = await conversando();
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.motor.falarUsuario('Deixa, não precisa mais.');
   t.motor.falarIa('Tudo bem, até logo.', 1000);
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Visitante desistiu.', classificacao: 'normal' }), { ok: true });
@@ -2506,7 +2556,7 @@ test('dbg-ia D4: pedido pelo app pendente + ligação que não atende: o "não a
   assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
   t.motor.falarIa('Avisei o morador pelo aplicativo. Aguarde a resposta.');
   t.motor.falarUsuario('Pode ligar para ele também?');
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await t.tempo.avancar(30_000);
   t.agente.aviso('O morador não atendeu.');
   t.motor.falarIa('Ele não atendeu a ligação, mas o aviso pelo aplicativo continua. Aguarde, por favor.', 2000);
@@ -2531,7 +2581,7 @@ test('dbg-ia D4: recado do morador sem decisão ([mensagem do morador] com o ped
 test('dbg-ia D6: toque de 60 s (máximo do condomínio): o silêncio de 45 s não manda a IA se despedir nem corta com o morador ainda tocando', async () => {
   const t = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: true, toque_s: 60 }; } }) });
   await comCadastro(t);
-  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 60 });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }), { ok: true, toque_s: 60 });
   t.motor.falarIa('Vou ligar para o morador, aguarde um instante.', 2000);
   await t.tempo.avancar(58_000); // ninguém fala: o visitante espera o morador atender
   assert.ok(!sistemas(t).some((x) => /silêncio/.test(x)), sistemas(t).join(' | '));
@@ -2548,7 +2598,7 @@ test('dbg-ia D6: toque de 60 s (máximo do condomínio): o silêncio de 45 s nã
 
 test('dbg-ia D6: depois da janela do toque sem aviso nenhum, o silêncio volta a valer', async () => {
   const t = await conversando({ api: apiFalsa({ async iaChamar() { return { ok: true, toque_s: 60 }; } }) });
-  await t.motor.chamarFerramenta('chamar_morador', {});
+  await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await t.tempo.avancar(76_000); // 60 + 15 de folga do agente
   assert.ok(sistemas(t).some((x) => /silêncio/.test(x)));
 });

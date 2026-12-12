@@ -20,7 +20,8 @@ export type TipoAlertaIa = (typeof TIPOS_ALERTA_IA)[number];
 
 /**
  * Alertas da IA por chamada e por tipo, na janela abaixo. Cotas separadas: suspeita nunca gasta
- * a vaga da emergência (2 urgentes por chamada sempre saem). O `ia_indisponivel` do fim não tem cota.
+ * a vaga da emergência (2 urgentes por chamada sempre saem). O `ia_indisponivel` do fim não tem cota
+ * por chamada: tem a janela por condomínio abaixo.
  */
 export const LIMITE_ALERTAS_POR_TIPO = { ia_urgente: 2, ia_suspeita: 2 } as const;
 type TipoComCota = keyof typeof LIMITE_ALERTAS_POR_TIPO;
@@ -38,6 +39,13 @@ export const TETO_ALERTAS_POR_HORA = {
 export const JANELA_HORA_MS = 60 * 60_000;
 /** Alerta igual (mesma descrição, já mascarada) do mesmo portão e tipo neste intervalo não sai de novo. */
 export const JANELA_REPETIDO_MS = 2 * 60_000;
+/**
+ * 12/12 (C28): numa falha do Bedrock/ARI toda conversa termina em erro, e cada uma mandava um e-mail a
+ * cada síndico (centenas por hora, a emergência some no meio e o SMTP compartilhado sofre). Agora o
+ * primeiro `ia_indisponivel` do condomínio na janela vai por e-mail; os seguintes ficam só no console
+ * (Guarita_Alertas e `alerta:novo`) — quem precisa agir já foi avisado.
+ */
+export const JANELA_INDISPONIVEL_MS = 30 * 60_000;
 /** Sem registro no console, espera até isto o primeiro push/e-mail confirmado para dizer se entregou. */
 const PRAZO_CONFIRMA_MS = 3000;
 /**
@@ -102,6 +110,11 @@ export interface ChamadaDoAlerta {
 export interface EntradaAlertaIa {
   motivo: string;
   tipo: TipoAlertaIa;
+  /**
+   * C03 (12/12): só o registro no console (Guarita_Alertas e `alerta:novo`), sem push nem e-mail e sem
+   * gastar cota — quem chama já limitou a frequência (ex.: teto do plantão passou).
+   */
+  soConsole?: boolean;
 }
 
 /**
@@ -159,7 +172,8 @@ function umaLinha(v: unknown): string {
  *    `ia_urgente` e `ia_suspeita`, e-mail em `ia_urgente` e `ia_indisponivel`;
  *  - cotas por chamada e por tipo (LIMITE_ALERTAS_POR_TIPO: 2 urgentes e 2 suspeitas, separadas):
  *    memória desta instância (cobre pedidos simultâneos) + contagem em Guarita_Alertas da chamada
- *    nos últimos 5 min (cobre a outra instância). `ia_indisponivel` não tem cota;
+ *    nos últimos 5 min (cobre a outra instância). `ia_indisponivel` não tem cota por chamada, só a
+ *    janela por condomínio (JANELA_INDISPONIVEL_MS: o excedente fica só no console);
  *  - entre chamadas (auditoria 01/12 B14): o mesmo alerta do mesmo portão em JANELA_REPETIDO_MS
  *    não sai de novo, e o teto por hora (TETO_ALERTAS_POR_HORA, portão e condomínio) deixa o
  *    excedente só no console; os dois no estado_compartilhado (memória sem a tabela);
@@ -208,6 +222,9 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
       const agora = Date.now();
       const descricao = this.descricao(c, entrada.motivo, tipo);
       let soConsole = false;
+      if (entrada.soConsole === true) {
+        return (await this.registrar(c, tipo, descricao)) ? { entregue: true } : { entregue: false, motivo: 'sem_destino' };
+      }
       if (tipo !== 'ia_indisponivel') {
         // B14: o mesmo alerta de novo em pouco tempo não sai (nem gasta a cota da chamada).
         if (await this.repetido(c, tipo, descricao, agora)) {
@@ -224,10 +241,13 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
           return { entregue: false, motivo: 'limite' };
         }
         soConsole = !(await this.dentroDoTetoPorHora(c, tipo));
+      } else {
+        soConsole = !(await this.primeiroIndisponivelDaJanela(c, agora));
       }
       if (soConsole) {
         // B14: passado o teto por hora, fica no console (nada se perde) sem repetir no celular do síndico.
-        this.logger.warn(`portaria virtual: alerta ${tipo} da chamada ${c.id} só no console (teto por hora do portão/condomínio)`);
+        // C28 (12/12): o mesmo para o indisponível repetido do condomínio dentro da janela.
+        this.logger.warn(`portaria virtual: alerta ${tipo} da chamada ${c.id} só no console (teto por hora/janela do portão/condomínio)`);
         await this.registrar(c, tipo, descricao);
         return { entregue: false, motivo: 'limite' };
       }
@@ -299,6 +319,19 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     } catch (e) {
       this.logger.warn(`portaria virtual: conferência de alerta repetido falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`);
       return false;
+    }
+  }
+
+  /**
+   * O primeiro `ia_indisponivel` do condomínio em JANELA_INDISPONIVEL_MS (de qualquer instância)? Falha
+   * do estado conta "sim": na dúvida, avisa.
+   */
+  private async primeiroIndisponivelDaJanela(c: ChamadaDoAlerta, agora: number): Promise<boolean> {
+    try {
+      return await adquirirJanela(this.estado, `interfone:ia-alerta:indisponivel:${c.id_condominio}`, agora, JANELA_INDISPONIVEL_MS);
+    } catch (e) {
+      this.logger.warn(`portaria virtual: janela do alerta de indisponível falhou (chamada ${c.id}): ${(e as Error)?.message ?? e}`);
+      return true;
     }
   }
 

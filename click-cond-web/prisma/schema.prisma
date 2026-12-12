@@ -2696,6 +2696,9 @@ model Interfone_Pedidos {
   /// C07/C12 (12/12): quando a retenção (90 dias) tirou motivo, recado, documento e empresa e reduziu o
   /// nome às iniciais. Null = ainda não passou. prisma/sql/2026-12-12-interfone-pedidos-anonimizado.sql
   anonimizado_em      DateTime?          @db.DateTime(0)
+  /// Portaria virtual (12/12, achado C16): 1 = o documento dito confere com um convite de hoje desta unidade
+  /// (o selo "esperado hoje"). Campo próprio, calculado pelo servidor: nunca texto no motivo, que é livre.
+  esperado_hoje       Int                @default(0) @db.TinyInt
   created_at          DateTime           @default(now()) @db.DateTime(0)
   chamada             Interfone_Chamadas @relation(fields: [id_chamada], references: [id], onDelete: Cascade, map: "fk_ipd_chamada")
   condominio          Condominios        @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_ipd_cond")

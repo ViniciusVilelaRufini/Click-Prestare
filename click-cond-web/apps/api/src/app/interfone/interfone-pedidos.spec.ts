@@ -214,6 +214,7 @@ describe('pedido do portão — criar', () => {
       mensagem: null,
       respondido_por_nome: null,
       respondido_em: null,
+      esperado_hoje: false,
       portao_aberto: false,
       alcance: null,
     });
@@ -240,6 +241,7 @@ describe('pedido do portão — criar', () => {
       documento: null,
       empresa: null,
       consentimento_rosto: null,
+      esperado_hoje: false,
     });
     const evento = { ...r, id_chamada: idChamada, id_condominio: 1 };
     expect(m.realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:pedido', evento);

@@ -261,7 +261,7 @@ function cerebroFalar() {
     }
     if (/Ana Lima/.test(u)) return ia.falar('Ana Lima, para o A 106, certo?');
     if (/Isso mesmo/.test(u)) {
-      const r = await ia.ferramenta('chamar_morador');
+      const r = await ia.ferramenta('chamar_morador', { nome: 'Ana Lima' });
       return ia.falar(r.ok ? 'Vou ligar para o morador, aguarde um instante.' : 'Não deu.');
     }
     if (/Pode avisar/.test(u)) {

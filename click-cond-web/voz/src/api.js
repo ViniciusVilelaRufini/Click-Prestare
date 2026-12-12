@@ -32,6 +32,12 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     return pedir(metodo, `/interno/interfone/chamadas/${n}/${grupo}/${rota}`, corpo, prazoMs);
   }
   const ia = (id, metodo, rota, corpo, prazoMs) => porId(id, 'ia', metodo, rota, corpo, prazoMs);
+  /** Nome e documento ditos (C01): só os que vieram; o tipo só com o documento. */
+  const dito = ({ nome, documento, documento_tipo }) => ({
+    ...(nome ? { nome } : {}),
+    ...(documento ? { documento } : {}),
+    ...(documento && documento_tipo ? { documento_tipo } : {}),
+  });
 
   return {
     contas: () => pedir('GET', '/interno/interfone/contas'),
@@ -75,9 +81,11 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
         ...(typeof maior_idade === 'boolean' ? { maior_idade } : {}),
       }),
     iaSituacao: (id) => ia(id, 'GET', 'pedido'),
-    iaChamar: (id) => ia(id, 'POST', 'chamar', {}),
+    // C01 (revisão 12/12): o nome confirmado (e o documento, se disse) para a API conferir o bloqueio.
+    iaChamar: (id, { nome, documento, documento_tipo } = {}) => ia(id, 'POST', 'chamar', dito({ nome, documento, documento_tipo })),
     iaPergunta: (id, pergunta) => ia(id, 'POST', 'pergunta', { pergunta }, PRAZO_PERGUNTA_MS),
-    iaResponsavel: (id, { motivo, resumo }) => ia(id, 'POST', 'responsavel', { motivo, resumo }),
+    iaResponsavel: (id, { motivo, resumo, nome, documento, documento_tipo }) =>
+      ia(id, 'POST', 'responsavel', { motivo, resumo, ...dito({ nome, documento, documento_tipo }) }),
     iaAlerta: (id, { motivo, urgente }) => ia(id, 'POST', 'alerta', { motivo, urgente }),
     // Foto do rosto conferida pela API; volta só { ok } ou { ok: false, motivo }.
     iaFoto: (id) => ia(id, 'POST', 'foto', {}, PRAZO_FOTO_MS),

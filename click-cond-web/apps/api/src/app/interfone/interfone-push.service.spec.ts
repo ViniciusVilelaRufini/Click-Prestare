@@ -316,6 +316,7 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     documento: '',
     empresa: '',
     consentimento_rosto: '',
+    esperado: 'false',
   };
   const ALERTA_ANTIGO = 'Visitante no portão: Rodrigo. Atualize o app Prestare para responder.';
 
@@ -337,6 +338,20 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     expect(dados.motivo).toBe('visita, CPF ***.***.*47-25, fone (17) 99660-8148');
     expect(texto).toContain('CPF ***.***.*47-25');
     expect(JSON.stringify(notifications.enviarParaAparelho.mock.calls)).not.toContain('529.982');
+  });
+
+  // C16 (12/12): o selo vai como campo próprio e o texto do aviso o leva só por esse campo.
+  it('esperado_hoje vai nos dados (esperado: true/false) e no texto do aviso, fora do motivo', async () => {
+    const { svc, notifications } = montar(usuarios, aparelhos);
+    await svc.pedido(77, [2], { ...PEDIDO, motivo: 'Visita', esperado_hoje: true });
+    const [, , texto, dados] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
+    expect(dados).toMatchObject({ esperado: 'true', motivo: 'Visita' });
+    // Revisão 12/12: o selo vem ANTES do nome, fora do trecho ditado (o motivo vai entre parênteses no fim).
+    expect(texto).toBe('Convite de hoje: Rodrigo pede para entrar (Visita). Toque para responder.');
+    notifications.enviarParaAparelho.mockClear();
+    await svc.pedido(77, [2], { ...PEDIDO, motivo: 'Visita', esperado_hoje: false });
+    const [, , semSelo] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
+    expect(semSelo).toBe('Rodrigo pede para entrar (Visita). Toque para responder.');
   });
 
   it('consentimento_rosto do visitante vai nos dados como texto (true/false; vazio quando não perguntado)', async () => {

@@ -22,11 +22,12 @@ import type { RefsEvento } from '../common/evento-acesso.util';
 import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone } from '../common/origem-acesso.util';
 import {
   InterfoneService,
-  MARCA_PESSOA_BLOQUEADA,
-  UNIDADE_PLANTAO,
   ehResponsavelDaChamada,
+  marcarMoradorRecusou,
   moradorChamadoPelaIa,
+  moradorRecusouNaChamada,
   responsavelBloqueadoNaChamada,
+  rotuloParaResponsavel,
   resumoComUnidadeLegivel,
   unidadeDaChamada,
   visaoDoApp,
@@ -641,19 +642,42 @@ export class InterfoneAcoesService {
   async recusar(id: number, idUser: number): Promise<{ ok: true }> {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
-    await this.vinculoOuResponsavel(c, idUser, true);
+    // null = responsável de plantão chamado pela IA (sem vínculo com a unidade).
+    const vinculo = await this.vinculoOuResponsavel(c, idUser, true);
     // Quem reservou e desistiu (ex.: "Conectando…" e recusou) libera a chamada.
     await this.nucleo.liberarReserva(c.id, `morador:${idUser}`);
     const tocando = c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade');
     // Portaria virtual chamando o morador: a recusa conta para avisar a IA (não encerra a chamada).
     const chamadoPelaIa = c.estado === 'ia' && !!c.ia_chamando_em && TIPOS_COM_PORTAO.includes(c.tipo);
     if (!tocando && !chamadoPelaIa) return { ok: true };
+    // C00 (revisão 12/12): a recusa explícita de UM morador já vale para o responsável de plantão — com dois
+    // moradores, um recusa e o outro deixa esgotar, e "todos recusaram" nunca acontecia. Só o toque do
+    // morador (no facial da unidade, ou o do chamar_morador da IA; não a rodada de responsáveis).
+    const toqueDoMorador = (tocando && c.tipo === 'facial_unidade') || (chamadoPelaIa && !c.ia_responsavel_motivo);
+    if (vinculo !== null && toqueDoMorador) {
+      await marcarMoradorRecusou(this.nucleo.estadoComp, c.id).catch((e) =>
+        this.logger.warn(`Interfone: marca de recusa do morador não gravou na chamada ${c.id}: ${(e as Error)?.message ?? e}`),
+      );
+    }
 
     if (!(await this.acrescentarRecusa(c.id, idUser))) return { ok: true };
     // Todos em que o toque SAIU recusaram? (regra no núcleo, também chamada
     // depois de o toque gravar quem tocou)
     await this.nucleo.avaliarRecusas(c.id);
     return { ok: true };
+  }
+
+  /**
+   * Algum pedido desta chamada foi negado pelo morador (Ruling 11/12, I1; o mesmo do moradorNegou da IA)?
+   * Erro na leitura: true (falha fechada — o responsável não abre sem saber; a emergência abre igual).
+   */
+  private async pedidoNegadoNaChamada(idChamada: number): Promise<boolean> {
+    try {
+      return !!(await this.prisma.interfone_Pedidos.findFirst({ where: { id_chamada: idChamada, estado: 'negado' }, select: { id: true } }));
+    } catch (e) {
+      this.logger.warn(`Interfone: pedido negado da chamada ${idChamada} não conferido: ${(e as Error)?.message ?? e}`);
+      return true;
+    }
   }
 
   /**
@@ -718,6 +742,14 @@ export class InterfoneAcoesService {
     const agoraMs = this.agora();
     // Chamada que ficou "atendida" porque o serviço perdeu o encerrada não abre.
     if (!c.atendida_em || agoraMs - c.atendida_em.getTime() > ABRIR_JANELA_MS) return { ok: false, motivo: 'chamada_expirada' };
+    // C17 (revisão 12/12): com o aviso de "ainda não respondeu", o plantão toca com o pedido ainda pendente;
+    // o morador que nega DEPOIS do toque também vale (Ruling I1: o plantão não vira o caminho para entrar
+    // contra a vontade dele). Fora da emergência o responsável não abre; antes de gastar uma abertura.
+    const moradorNegou = responsavel && (await this.pedidoNegadoNaChamada(c.id));
+    if (moradorNegou && c.ia_responsavel_motivo !== 'emergencia') {
+      this.logger.warn(`Interfone: responsável não abriu a chamada ${c.id} — o morador negou o pedido nesta chamada.`);
+      return { ok: false, motivo: 'nao_permitido' };
+    }
     const ab = await contarComIntervalo(this.estadoComp, `interfone:aberturas:${c.id}`, agoraMs, {
       max: ABRIR_MAX_POR_CHAMADA,
       intervaloMs: ABRIR_INTERVALO_MS,
@@ -745,13 +777,16 @@ export class InterfoneAcoesService {
         : undefined);
     // Revisão final F3: a emergência tocou o responsável com a pessoa bloqueada — fica na auditoria.
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
+    // C00 (12/12): o morador recusou o toque (ou negou o pedido, na emergência) nesta chamada — fica na
+    // auditoria do abrir do responsável.
+    const moradorRecusou = responsavel && (moradorNegou || (await moradorRecusouNaChamada(this.nucleo.estadoComp, c)));
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
     // Responsável de plantão: quem abriu e por que a IA o chamou (sem unidade, o rótulo do plantão).
     const motivoResponsavel = responsavel ? (c.ia_responsavel_motivo ?? '') : '';
     const descricao = responsavel
-      ? `Portão "${c.facial.nome}" aberto por ${nomeResponsavel} (responsável de plantão, motivo ${motivoResponsavel}${bloqueado ? ', pessoa bloqueada' : ''})`
+      ? `Portão "${c.facial.nome}" aberto por ${nomeResponsavel} (responsável de plantão, motivo ${motivoResponsavel}${bloqueado ? ', pessoa bloqueada' : ''}${moradorRecusou ? ', morador recusou' : ''})`
       : c.tipo === TIPO_UNIDADE_FACIAL
       ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${contexto ? ` — ${contexto.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : ligacaoParaFacial
@@ -765,6 +800,8 @@ export class InterfoneAcoesService {
         ...(motivoCentral ? { motivo: motivoCentral } : {}),
         ...(responsavel ? { responsavel_motivo: motivoResponsavel } : {}),
         ...(bloqueado ? { bloqueado: true } : {}),
+        ...(moradorRecusou ? { morador_recusou: true } : {}),
+        ...(moradorNegou ? { morador_negou: true } : {}),
         ...(extra?.detalhes ?? {}),
         ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
         ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
@@ -2070,15 +2107,16 @@ export class InterfoneAcoesService {
     // resultado deixam de ser dele (não há vínculo com a unidade para limitar no tempo).
     if (responsavel && c.estado === 'encerrada') throw new NotFoundException('Chamada não encontrada.');
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
+    // C17 (revisão 12/12): o pedido negado depois do toque também aparece ao responsável (o abrir recusa).
+    const moradorRecusou =
+      responsavel && ((await moradorRecusouNaChamada(this.nucleo.estadoComp, c)) || (await this.pedidoNegadoNaChamada(c.id)));
     const visao = visaoDoApp(c, this.agora(), { responsavel });
     return {
       id: c.id,
       tipo: visao.tipo,
       estado: visao.estado,
       resultado: c.resultado ?? null,
-      unidade: responsavel
-        ? `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}`
-        : unidadeDaChamada(c),
+      unidade: responsavel ? rotuloParaResponsavel(c, { bloqueado, moradorRecusou }) : unidadeDaChamada(c),
       // Rodada de correções 30/11: o app escreve o "Enviar PIN" com o condomínio DA CHAMADA (o
       // morador pode ter unidade em mais de um).
       condominio: c.condominio?.nome ?? null,

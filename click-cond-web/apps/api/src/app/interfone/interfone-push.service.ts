@@ -64,6 +64,11 @@ export interface DadosPedidoPush {
   empresa?: string | null;
   /** O visitante autorizou o rosto no facial (app v3 mostra "só com o PIN" quando false). */
   consentimento_rosto?: boolean | null;
+  /**
+   * C16 (12/12): convite de hoje conferido pelo documento — campo próprio (`esperado` nos dados), nunca
+   * texto no motivo. O texto do aviso o leva só por este campo.
+   */
+  esperado_hoje?: boolean;
 }
 
 const TITULO_PEDIDO: Record<string, string> = {
@@ -298,9 +303,12 @@ export class InterfonePushService {
         documento: dados.documento ?? '',
         empresa: dados.empresa ?? '',
         consentimento_rosto: typeof dados.consentimento_rosto === 'boolean' ? String(dados.consentimento_rosto) : '',
+        esperado: dados.esperado_hoje === true ? 'true' : 'false',
       };
       const titulo = TITULO_PEDIDO[dados.tipo] ?? TITULO_PEDIDO['outro'];
-      const texto = `${dados.nome} pede para entrar${motivo ? ` (${motivo})` : ''}. Toque para responder.`;
+      // Revisão 12/12: o selo vem antes do nome — o motivo ditado (entre parênteses, no fim) não chega a ele.
+      const selo = dados.esperado_hoje === true ? 'Convite de hoje: ' : '';
+      const texto = `${selo}${dados.nome} pede para entrar${motivo ? ` (${motivo})` : ''}. Toque para responder.`;
       const antigo = `Visitante no portão: ${dados.nome}. Atualize o app Prestare para responder.`;
       await Promise.all(
         alvos.map(async (a) => {

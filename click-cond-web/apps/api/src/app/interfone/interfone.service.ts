@@ -16,6 +16,16 @@ import { emfMinutosIa, publicarEmf } from './voz-metricas';
  */
 export const COTA_MINUTOS_IA_DIA = 240;
 const chaveMinutosIa = (idCondominio: number, data: string) => `interfone:ia:minutos:${idCondominio}:${data}`;
+/**
+ * Achado C25 (12/12): teto de minutos de IA por facial na hora do relógio — um portão só (trote discando 0 e
+ * falando até o corte) não gasta o dia do prédio inteiro; os outros faciais seguem com a IA. Passado o teto,
+ * aquele facial segue como sem a IA até a hora virar.
+ */
+export const TETO_MINUTOS_IA_FACIAL_HORA = 30;
+const HORA_MS = 60 * 60_000;
+const chaveMinutosIaFacial = (idFacial: number, agoraMs: number) => `interfone:ia:minutos:facial:${idFacial}:${Math.floor(agoraMs / HORA_MS)}`;
+/** C25: avisos aos responsáveis (AlertaPlantaoService, uma vez por dia cada) ao cruzar estas frações da cota. */
+const LIMIARES_AVISO_COTA = [0.8, 1] as const;
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import { normalizarFabricante } from '../facial/fabricantes';
 import { DadosToque, InterfonePushService } from './interfone-push.service';
@@ -24,11 +34,19 @@ import { InterfoneFotoService } from './interfone-foto.service';
 import { facialAtendeBloco, ramalValido } from './regras';
 import { iaAtende, numeroConsole } from './ia-portao';
 import { ROTA_TODOS, dadosDaRota, lerPorteiros, type RotaPortaria } from './porteiros-facial';
+import { AlertaPlantaoService } from '../plantao/alerta-plantao.service';
 
 /** Anti-trote (Global Constraints do plano). */
 export const LIMITE_POR_FACIAL_MIN = 6;
 export const LIMITE_POR_UNIDADE_5MIN = 3;
 const MIN_MS = 60_000;
+/**
+ * Achado C26 (12/12): toques da portaria virtual (chamar_morador) na unidade, na janela de 5 min do relógio
+ * (`agoraMs`). Somam com as chamadas do ramal no LIMITE_POR_UNIDADE_5MIN, nos dois sentidos: discar o 0 e
+ * dizer a unidade não contorna mais o anti-trote do ramal.
+ */
+export const chaveToquesIaDaUnidade = (idApartamento: number, agoraMs: number) =>
+  `interfone:ia:unidade:${idApartamento}:toques:${Math.floor(agoraMs / (5 * MIN_MS))}`;
 /**
  * Rede de segurança: chamada não terminal mais velha que isto (contado da
  * criação) é dada como `falha` — o serviço de voz reiniciou e perdeu o
@@ -74,6 +92,39 @@ export async function responsavelBloqueadoNaChamada(estado: EstadoCompartilhado,
   } catch {
     return false;
   }
+}
+
+/**
+ * Achado C00 (12/12): o morador recusou o toque nesta chamada — o da unidade, que trouxe a chamada à IA
+ * (`motivo_portaria: 'recusou'`), ou o do chamar_morador (gravado em avaliarRecusasIa). Para o visitante a
+ * recusa segue "não atendeu" (decisão do dono), mas o responsável de plantão, que pode abrir, vê a marca no
+ * toque e no estado, e a auditoria do abrir a registra: ele decide com o mesmo contexto que o porteiro tem no
+ * console. Se a recusa deve VETAR o plantão é decisão do dono (pendente).
+ */
+export const MARCA_MORADOR_RECUSOU = ' · morador recusou';
+const chaveMoradorRecusou = (idChamada: number) => `interfone:ia:morador_recusou:${idChamada}`;
+
+/** Grava (entre as instâncias) que os moradores chamados nesta chamada recusaram o toque. */
+export function marcarMoradorRecusou(estado: EstadoCompartilhado, idChamada: number): Promise<void> {
+  return estado.definir(chaveMoradorRecusou(idChamada), true, MARCA_BLOQUEADO_TTL_MS);
+}
+
+/** O morador recusou nesta chamada? Pelo motivo gravado ou pela marca. Estado indisponível: só o motivo. */
+export async function moradorRecusouNaChamada(estado: EstadoCompartilhado, c: { id: number; motivo_portaria?: string | null }): Promise<boolean> {
+  if (c.motivo_portaria === 'recusou') return true;
+  try {
+    return !!(await estado.obter<boolean>(chaveMoradorRecusou(c.id)))?.valor;
+  } catch {
+    return false;
+  }
+}
+
+/** Rótulo da unidade no aparelho do responsável: sem unidade, o do plantão; com as marcas de contexto. */
+export function rotuloParaResponsavel(
+  c: { apartamento?: { apto: string | null; bloco: string | null } | null },
+  marcas?: { bloqueado?: boolean; moradorRecusou?: boolean },
+): string {
+  return `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${marcas?.bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}${marcas?.moradorRecusou ? MARCA_MORADOR_RECUSOU : ''}`;
 }
 /**
  * Ligação originada (portaria → unidade, unidade → portaria) não atendida em
@@ -158,7 +209,12 @@ export type NovaChamadaFacial =
       toque_s: number;
       monitores: string[];
     }
-  | { ok: false; motivo: 'nao_encontrado' | 'indisponivel' | 'limite' };
+  /**
+   * `ia_cota` (C25, 12/12): a portaria virtual atenderia, mas a cota do dia (ou o teto do facial na hora)
+   * acabou e não há porteiro — o serviço toca "portaria virtual indisponível" (o antigo, sem o motivo,
+   * toca o "interfone indisponível" de sempre).
+   */
+  | { ok: false; motivo: 'nao_encontrado' | 'indisponivel' | 'limite' | 'ia_cota' };
 
 /** Foto do visitante pelo facial (Task A6). Nunca deve atrasar o toque. */
 export interface CapturadorFotoInterfone {
@@ -298,11 +354,11 @@ export function dadosToqueResponsavel(
     facial?: { nome: string } | null;
     condominio?: { nome?: string | null } | null;
   },
-  opcoes?: { bloqueado?: boolean },
+  opcoes?: { bloqueado?: boolean; moradorRecusou?: boolean },
 ): DadosToque {
   return {
     tipo: 'facial_unidade',
-    unidade: `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${opcoes?.bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}`,
+    unidade: rotuloParaResponsavel(c, opcoes),
     portao: c.facial?.nome ?? 'Portaria',
     condominio: c.condominio?.nome ?? '',
   };
@@ -374,6 +430,10 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   foto: CapturadorFotoInterfone | null = null;
   /** Minutos de IA por condomínio por dia (público para os testes). */
   cotaMinutosIa = limiteCota('IA_PORTAO_COTA_MINUTOS_DIA', COTA_MINUTOS_IA_DIA);
+  /** Minutos de IA por facial na hora (C25; público para os testes). */
+  tetoMinutosIaFacialHora = TETO_MINUTOS_IA_FACIAL_HORA;
+  /** Aviso aos responsáveis de plantão quando a cota da IA chega perto do fim e acaba (C25; público para os testes). */
+  alertaPlantao: Pick<AlertaPlantaoService, 'avisar'> | null;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -382,8 +442,10 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly realtime?: RealtimeGateway,
     @Optional() private readonly storage?: StorageService,
     @Optional() fotoService?: InterfoneFotoService,
+    @Optional() alertaPlantao?: AlertaPlantaoService,
   ) {
     this.foto = fotoService ?? null;
+    this.alertaPlantao = alertaPlantao ?? null;
   }
 
   onModuleInit() {
@@ -502,13 +564,22 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** O condomínio ainda tem minutos de IA hoje? Banco com erro → true (a cota não derruba a IA). */
-  async iaDentroDaCota(idCondominio: number): Promise<boolean> {
+  /**
+   * O condomínio ainda tem minutos de IA hoje e o facial (quando informado) ainda está abaixo do teto da hora
+   * (C25)? Banco com erro → true (a cota não derruba a IA).
+   */
+  async iaDentroDaCota(idCondominio: number, idFacial?: number | null): Promise<boolean> {
     try {
       const { data } = diaAtual(this.agora());
       const usado = Number((await this.estadoComp.obter<number>(chaveMinutosIa(idCondominio, data)))?.valor) || 0;
-      if (usado < this.cotaMinutosIa) return true;
-      this.logger.warn(`[ia] cota diária de minutos estourada no condomínio ${idCondominio} (${usado}/${this.cotaMinutosIa}): chamada sem a IA`);
+      if (usado >= this.cotaMinutosIa) {
+        this.logger.warn(`[ia] cota diária de minutos estourada no condomínio ${idCondominio} (${usado}/${this.cotaMinutosIa}): chamada sem a IA`);
+        return false;
+      }
+      if (!idFacial) return true;
+      const doFacial = Number((await this.estadoComp.obter<number>(chaveMinutosIaFacial(idFacial, this.agora())))?.valor) || 0;
+      if (doFacial < this.tetoMinutosIaFacialHora) return true;
+      this.logger.warn(`[ia] teto de minutos da hora no facial ${idFacial} (${Math.round(doFacial)}/${this.tetoMinutosIaFacialHora}): chamada sem a IA`);
       return false;
     } catch (e: any) {
       this.logger.warn(`[ia] cota de minutos do condomínio ${idCondominio} não lida: ${e?.message ?? e}`);
@@ -516,14 +587,53 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
-  /** Soma a duração de uma conversa da IA aos minutos do dia do condomínio e publica a métrica. Devolve o total. */
-  async somarMinutosIa(idCondominio: number, duracaoS: unknown): Promise<number | null> {
+  /**
+   * Soma a duração de uma conversa da IA aos minutos do dia do condomínio (e da hora do facial, C25) e publica
+   * a métrica. Ao cruzar 80% e 100% da cota, avisa os responsáveis (uma vez por dia cada). Devolve o total do dia.
+   */
+  async somarMinutosIa(idCondominio: number, duracaoS: unknown, idFacial?: number | null): Promise<number | null> {
     const s = typeof duracaoS === 'number' && Number.isFinite(duracaoS) && duracaoS > 0 ? duracaoS : null;
     if (s === null) return null;
-    const { data, ttlMs } = diaAtual(this.agora());
+    const agora = this.agora();
+    const { data, ttlMs } = diaAtual(agora);
     const total = await this.estadoComp.somar(chaveMinutosIa(idCondominio, data), s / 60, ttlMs);
-    publicarEmf(emfMinutosIa({ condominio: idCondominio, minutosHoje: total, cotaMinutos: this.cotaMinutosIa }, this.agora()));
+    publicarEmf(emfMinutosIa({ condominio: idCondominio, minutosHoje: total, cotaMinutos: this.cotaMinutosIa }, agora));
+    if (idFacial) {
+      await this.estadoComp
+        .somar(chaveMinutosIaFacial(idFacial, agora), s / 60, HORA_MS)
+        .catch((e: any) => this.logger.warn(`[ia] minutos da hora do facial ${idFacial} não somaram: ${e?.message ?? e}`));
+    }
+    this.avisarCotaSeCruzou(idCondominio, total - s / 60, total, data, ttlMs);
     return total;
+  }
+
+  /**
+   * C25 (12/12): a cota acabava em silêncio (só log e métrica). Quem cruza o limiar nesta soma (o `somar` é
+   * atômico: só uma conversa cruza) avisa os responsáveis de plantão (motivo alarmes; sem configuração, os
+   * síndicos) — a chave do dia e a janela até a meia-noite garantem uma vez por dia. Em segundo plano.
+   */
+  private avisarCotaSeCruzou(idCondominio: number, antes: number, total: number, data: string, ttlMs: number): void {
+    const alerta = this.alertaPlantao;
+    const cota = this.cotaMinutosIa;
+    if (!alerta || !(cota > 0)) return;
+    for (const limiar of LIMIARES_AVISO_COTA) {
+      if (!(antes < cota * limiar && total >= cota * limiar)) continue;
+      const acabou = limiar >= 1;
+      const aviso = acabou
+        ? {
+            titulo: 'Portaria virtual parou por hoje',
+            corpo:
+              `A cota diária de ${cota} minutos da portaria virtual acabou. Até a meia-noite, quem discar a portaria ouve que ela está ` +
+              'indisponível: os moradores entram por rosto, PIN ou QR Code, e o visitante pode discar o número do apartamento.',
+          }
+        : {
+            titulo: 'Portaria virtual perto do limite de hoje',
+            corpo: `A portaria virtual já usou ${Math.round(total)} dos ${cota} minutos de hoje. Quando acabar, ela para até a meia-noite.`,
+          };
+      this.emSegundoPlano(`aviso da cota de IA do condomínio ${idCondominio}`, () =>
+        alerta.avisar({ idCondominio, chave: `ia_cota_${Math.round(limiar * 100)}:${data}`, ...aviso }, new Date(this.agora()), ttlMs),
+      );
+    }
   }
 
   private errosRecentes(idFacial: number, agora: number): number {
@@ -534,7 +644,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Tentativa sem chamada (número inexistente, portaria sem ninguém): conta para o limite por facial. */
-  private tentativaPerdida(idFacial: number, agora: number, motivo: 'nao_encontrado' | 'indisponivel'): NovaChamadaFacial {
+  private tentativaPerdida(idFacial: number, agora: number, motivo: 'nao_encontrado' | 'indisponivel' | 'ia_cota'): NovaChamadaFacial {
     const l = this.erros.get(idFacial) ?? [];
     l.push(agora);
     this.erros.set(idFacial, l);
@@ -610,7 +720,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       // Bancada 29/11 (noite): com a IA ligada, o 0 vai direto à IA, mesmo com o console aberto, e o
       // console é o 00 (o caminho de antes do 0: toca o porteiro e a IA entra se ele não atender).
       // Sem a IA, nada muda: o 0 é o de sempre e o 00 segue o caminho do ramal.
-      const ia = iaAtende({ id_condominio: facial.id_condominio, condominio: cond }) && (await this.iaDentroDaCota(facial.id_condominio));
+      const ia = iaAtende({ id_condominio: facial.id_condominio, condominio: cond }) && (await this.iaDentroDaCota(facial.id_condominio, facial.id));
       if (num === numPortaria) {
         return ia ? this.chamadaParaPortariaNaIa(facial, num, agora) : this.chamadaParaPortaria(facial, cond, num, agora);
       }
@@ -630,7 +740,12 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     const daUnidade = await this.prisma.interfone_Chamadas.count({
       where: { id_apartamento: apto.id, tipo: 'facial_unidade', created_at: { gte: new Date(agora - 5 * MIN_MS) } },
     });
-    if (daUnidade >= LIMITE_POR_UNIDADE_5MIN) return { ok: false, motivo: 'limite' };
+    // C26 (12/12): os toques da IA na mesma unidade contam juntos (estado com erro → só o ramal).
+    const daIa = await this.estadoComp
+      .obter<number>(chaveToquesIaDaUnidade(apto.id, agora))
+      .then((e) => Number(e?.valor) || 0)
+      .catch(() => 0);
+    if (daUnidade + daIa >= LIMITE_POR_UNIDADE_5MIN) return { ok: false, motivo: 'limite' };
 
     const chamada = await this.prisma.interfone_Chamadas.create({
       data: {
@@ -705,7 +820,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     agora: number,
   ): Promise<NovaChamadaFacial> {
     const idCondominio = facial.id_condominio;
-    const ia = iaAtende({ id_condominio: idCondominio, condominio: cond }) && (await this.iaDentroDaCota(idCondominio));
+    const iaLigada = iaAtende({ id_condominio: idCondominio, condominio: cond });
+    const ia = iaLigada && (await this.iaDentroDaCota(idCondominio, facial.id));
     const d = await this.destinoDoCondominio(idCondominio, cond.central_contratada);
     const porteiro = d.porteiro ?? (await this.porteirosOnline(idCondominio));
     if (ia && !porteiro) return this.chamadaParaPortariaNaIa(facial, num, agora);
@@ -714,7 +830,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     if (!porteiro && (destino === 'local' || !(await this.centralOnline()))) {
       if (destino === 'central') this.registrarSemOperador(idCondominio, null);
       // Rediscar a portaria sem ninguém também é trote: conta para o limite por facial.
-      return this.tentativaPerdida(facial.id, agora, 'indisponivel');
+      // C25 (12/12): sem a IA só pela cota → `ia_cota` (a frase da portaria virtual indisponível).
+      return this.tentativaPerdida(facial.id, agora, iaLigada ? 'ia_cota' : 'indisponivel');
     }
     // Facial direcionado a porteiros escolhidos: só eles recebem (salvaguarda: nenhum online → todos).
     const rota = destino === 'local' || porteiro ? await this.rotaPortaria(idCondominio, facial['interfone_porteiros']) : ROTA_TODOS;
@@ -884,7 +1001,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    */
   private async portariaEsgotada(c: ChamadaCarregada): Promise<{ proximo: 'ia' | 'encerrar' }> {
     if (c.tipo !== 'facial_unidade' && c.tipo !== 'facial_portaria') return { proximo: 'encerrar' };
-    if (c.estado !== 'portaria' || !iaAtende(c) || !(await this.iaDentroDaCota(c.id_condominio))) return { proximo: 'encerrar' };
+    if (c.estado !== 'portaria' || !iaAtende(c) || !(await this.iaDentroDaCota(c.id_condominio, c.id_facial))) return { proximo: 'encerrar' };
     const iniciadaEm = noSegundo(this.agora());
     const r = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'portaria', atendida_em: null },
@@ -960,7 +1077,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     opcoes: { registrarSemOperador?: boolean; emitirEmSegundoPlano?: boolean } = {},
   ): Promise<ProximoPasso> {
     const comCentral = c.condominio?.central_contratada === 1;
-    const ia = iaAtende(c) && (await this.iaDentroDaCota(c.id_condominio));
+    const ia = iaAtende(c) && (await this.iaDentroDaCota(c.id_condominio, c.id_facial));
     const d = await this.destinoDoCondominio(c.id_condominio, c.condominio?.central_contratada);
     let destino = d.destino;
     let porteiro: boolean;
@@ -1394,9 +1511,20 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     if (r.count !== 1) return;
     const tocaram = lerIds(c.tocou_ids) ?? [];
     const rodadaDeResponsaveis = !!c.ia_responsavel_motivo && tocaram.every((u) => ehResponsavelDaChamada(c, u));
+    // C00 (12/12): a recusa dos moradores fica gravada para o responsável decidir informado (a IA ouve "não atendeu").
+    if (!rodadaDeResponsaveis) {
+      await marcarMoradorRecusou(this.estadoComp, c.id).catch((e) =>
+        this.logger.warn(`Interfone: marca de recusa do morador não gravou na chamada ${c.id}: ${(e as Error)?.message ?? e}`),
+      );
+    }
     if (!(await this.voz.avisoIa(c.id, rodadaDeResponsaveis ? AVISO_RECUSA_RESPONSAVEL : AVISO_RECUSA_IA))) {
       this.logger.warn(`Interfone: aviso de recusa não chegou à IA da chamada ${c.id}.`);
     }
+  }
+
+  /** Aviso `[sistema]` à IA da chamada (o serviço de voz entrega ao agente). false = não chegou. */
+  avisarIa(id: number, texto: string): Promise<boolean> {
+    return this.voz.avisoIa(id, texto);
   }
 
   /** Grava em `tocou_ids` os usuários em que o toque saiu. */

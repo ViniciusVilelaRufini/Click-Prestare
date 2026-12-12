@@ -1352,6 +1352,58 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       const { svc } = montar(comIa({}, [FAIXA_LOCAL]), true, { central: true });
       await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toMatchObject({ estado: 'ia' });
     });
+
+    // Achado C25 (12/12): a cota acabava em silêncio e um único portão (trote) podia gastar o dia do prédio.
+    const semLog = async <T>(fn: () => Promise<T>): Promise<T> => {
+      const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        return await fn();
+      } finally {
+        log.mockRestore();
+      }
+    };
+
+    it('C25: cota estourada sem porteiro → `ia_cota` (o serviço toca "portaria virtual indisponível", não o do interfone)', async () => {
+      const { svc } = montar(comIa({}, [FAIXA_LOCAL]), false, { central: false });
+      svc.cotaMinutosIa = 1;
+      await semLog(() => svc.somarMinutosIa(1, 60));
+      await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toEqual({ ok: false, motivo: 'ia_cota' });
+    });
+
+    it('C25: ao cruzar 80% e 100% da cota, os responsáveis são avisados uma vez cada (chave do dia)', async () => {
+      const { svc } = montar(comIa(), true);
+      const avisar = jest.fn(async (..._a: any[]) => ({ avisados: 1 }));
+      svc.alertaPlantao = { avisar } as any;
+      svc.cotaMinutosIa = 10;
+      await semLog(async () => {
+        await svc.somarMinutosIa(1, 7 * 60); // 7 min: abaixo de 80%
+        await svc.ociosos();
+        expect(avisar).not.toHaveBeenCalled();
+        await svc.somarMinutosIa(1, 60); // 8 min: cruzou 80%
+        await svc.somarMinutosIa(1, 60); // 9 min: nada novo
+        await svc.somarMinutosIa(1, 2 * 60); // 11 min: cruzou 100%
+        await svc.somarMinutosIa(1, 60); // 12 min: já avisado
+        await svc.ociosos();
+      });
+      expect(avisar).toHaveBeenCalledTimes(2);
+      const [a80, a100] = avisar.mock.calls.map((c: any[]) => c[0]);
+      expect(a80).toMatchObject({ idCondominio: 1, chave: expect.stringMatching(/^ia_cota_80:\d{4}-\d{2}-\d{2}$/) });
+      expect(a100).toMatchObject({ idCondominio: 1, chave: expect.stringMatching(/^ia_cota_100:/), titulo: expect.stringContaining('parou') });
+      expect(a100.corpo).toMatch(/número do apartamento/);
+    });
+
+    it('C25: teto de minutos por facial na hora — um portão (trote) não gasta o dia do prédio; os outros seguem', async () => {
+      const { svc } = montar(comIa({}, [FAIXA_LOCAL]), true, { central: true });
+      await semLog(() => svc.somarMinutosIa(1, svc.tetoMinutosIaFacialHora * 60, 12));
+      await expect(svc.iaDentroDaCota(1, 12)).resolves.toBe(false);
+      await expect(svc.iaDentroDaCota(1, 13)).resolves.toBe(true);
+      await expect(svc.iaDentroDaCota(1)).resolves.toBe(true);
+      // O 0 deste facial não vai à IA (toca o porteiro online, como sem a IA).
+      await expect(svc.novaChamadaFacial('fac-12', '0')).resolves.toMatchObject({ ok: true, estado: 'portaria' });
+      // Na hora seguinte, volta.
+      svc.agora = () => AGORA + 61 * 60_000;
+      await expect(svc.iaDentroDaCota(1, 12)).resolves.toBe(true);
+    });
   });
 
   it('bancada 29/11 noite: com IA, discar 0 vai direto à IA MESMO com o console aberto (porteiro online)', async () => {

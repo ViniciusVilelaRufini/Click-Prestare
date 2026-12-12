@@ -360,7 +360,7 @@ test('chamar morador → morador entra → IA sai da ponte, facial e morador seg
   await assentar();
   assert.deepEqual(t.ari.de('hangup').find((o) => o[1] === 'app0'), ['hangup', 'app0', 'busy']);
 
-  assert.deepEqual(await m.chamarFerramenta('chamar_morador', {}), { ok: true, toque_s: 30 });
+  assert.deepEqual(await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }), { ok: true, toque_s: 30 });
   await assentar();
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
   await assentar();
@@ -419,7 +419,7 @@ test('IA chamou o morador e ele atende: a escuta do facial só inicia depois de 
   const t = montar({ escuta });
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {});
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await assentar();
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
   await assentar();
@@ -444,7 +444,7 @@ test('morador atende e a chamada acaba antes de a IA sair: a escuta nem inicia',
   };
   const t = montar({ escuta });
   await ateIa(t);
-  await t.motores[0].chamarFerramenta('chamar_morador', {});
+  await t.motores[0].chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await assentar();
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
   await assentar();
@@ -459,7 +459,7 @@ test('morador chamado não atende: aviso à IA e evento ia_toque_esgotado; depoi
   const t = montar();
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {});
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await t.tempo.avancar(34_000);
   const naoAtendeu = () => m.textos.filter((x) => x.startsWith('[sistema] O morador não atendeu.'));
   assert.equal(naoAtendeu().length, 0, 'folga de 5 s depois do toque');
@@ -480,7 +480,7 @@ test('IA encerra com o morador ainda tocando: o toque é cancelado e o morador n
   const t = montar();
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {});
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await m.chamarFerramenta('encerrar', { resumo: 'Visitante desistiu.', classificacao: 'normal' });
   await t.tempo.avancar(10_000);
   await t.servico.ocioso();
@@ -748,7 +748,7 @@ test('morador que toca em Atender no fim do toque entra (o INVITE chega dentro d
   const t = montar();
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {}); // toque de 30 s
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }); // toque de 30 s
   await t.tempo.avancar(32_000); // tocou em Atender aos 29 s; o INVITE chegou aos 32 s
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
   await assentar();
@@ -768,7 +768,7 @@ test('morador chamado cujo INVITE chega com o agente já terminando é recusado 
   const t = montar({ roteiro: { travarEncerrar: true } });
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {});
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await assentar();
   m.falhar(new Error('stream caiu')); // erro: o agente encerra (motor travado segura o liberar ~3 s)
   await assentar();
@@ -787,7 +787,7 @@ test('morador aceito no mesmo instante em que o agente termina: o facial fica na
   const t = montar();
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {});
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await assentar();
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);
   m.falhar(new Error('stream caiu')); // no mesmo tique da entrada
@@ -806,7 +806,7 @@ test('agente termina entre aceitar o morador e o ponte_adicionar: IA e canal mud
   const t = montar();
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {});
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await assentar();
   let soltarAnswer;
   const answerOriginal = t.ari.answer;
@@ -838,7 +838,7 @@ test('morador aceito mas o ponte_adicionar não acontece: IA e canal mudo caem n
   const t = montar();
   await ateIa(t);
   const m = t.motores[0];
-  await m.chamarFerramenta('chamar_morador', {});
+  await m.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   await assentar();
   t.ari.answer = async (c) => { if (c === 'app1') await new Promise(() => {}); };
   t.ari.iniciar('app1', ['entrar', t.token({ papel: 'morador', cid: 77, uid: 42 })]);

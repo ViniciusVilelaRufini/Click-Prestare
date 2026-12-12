@@ -740,3 +740,14 @@ test('revisão final F27: chamar_responsavel com ok falso ou erro na emergência
 test('revisão final F24: quando [sistema] disser que o responsável do condomínio atendeu, apresenta a pessoa e despede-se', () => {
   assert.match(montarPrompt(ctx()), /Quando \[sistema\] disser que o morador ou o responsável do condomínio atendeu, apresente a pessoa numa frase/);
 });
+
+// C01 (revisão 12/12): fora da emergência o nome confirmado vai no chamar_responsavel e no chamar_morador
+// (a API confere o bloqueio); a emergência segue sem pergunta antes.
+test('C01: o prompt manda confirmar o nome antes do chamar_responsavel (fora da emergência) e passar o nome no chamar_morador', () => {
+  const p = montarPrompt(ctx());
+  const responsavel = p.split('\n').find((l) => l.startsWith('- Responsável do condomínio'));
+  assert.match(responsavel, /Fora da emergência, antes de chamar, confirme o nome completo da pessoa[^.]*e mande em nome\./);
+  const falar = p.split('\n').find((l) => l.startsWith('- Falar com o morador'));
+  assert.match(falar, /chame chamar_morador com o nome/);
+  assert.match(p, /chame na hora chamar_responsavel com motivo emergencia/);
+});

@@ -490,12 +490,12 @@ export function criarAgente({
 
   /**
    * Antes da ferramenta que leva o nome do visitante: troca a palavra soletrada (trocarPelaSoletracao).
-   * Só avisar_morador.nome e esperados_hoje.nome_visitante; nunca nome_morador, entrega, "outro",
+   * Só avisar_morador.nome, esperados_hoje.nome_visitante e o nome do chamar_morador/chamar_responsavel (C01); nunca nome_morador, entrega, "outro",
    * estrangeiro nem emergência. 'log' registra o que trocaria (posição, distância, letras — nunca o
    * nome) e devolve os argumentos como vieram; 'ligado' troca.
    */
   function aplicarSoletracao(ferramenta, args) {
-    const campo = NOME_DO_VISITANTE[ferramenta];
+    const campo = NOME_SOLETRADO[ferramenta];
     if (!campo || soletracao === 'desligado' || !s.soletrado || s.estrangeiro || emergencia) return { args, soletradas: [] };
     const a = args && typeof args === 'object' ? args : {};
     if (a.tipo === 'entrega' || a.tipo === 'outro' || typeof a[campo] !== 'string' || !a[campo].trim()) return { args, soletradas: [] };
@@ -749,8 +749,14 @@ export function criarAgente({
     return saida;
   }
 
-  /** Ferramentas que levam o nome do visitante (o argumento de cada uma). chamar_morador não leva nome. */
+  /** Ferramentas que levam o nome do visitante (o argumento de cada uma) e passam pela conferência do nome. */
   const NOME_DO_VISITANTE = { esperados_hoje: 'nome_visitante', avisar_morador: 'nome' };
+  /**
+   * C01 (revisão 12/12): chamar_morador e chamar_responsavel levam o nome confirmado (a API confere o bloqueio)
+   * e recebem a soletração como o aviso; a conferência pelo dicionário fica só nas duas de cima (não atrasa a
+   * ligação nem o plantão).
+   */
+  const NOME_SOLETRADO = { ...NOME_DO_VISITANTE, chamar_morador: 'nome', chamar_responsavel: 'nome' };
   /**
    * Fala da IA que já pediu o nome de novo (o teto do prompt: no máximo 2 pedidos). Precisa falar de
    * nome: "repita o CPF devagar" não conta (revisão 10/12).
@@ -850,7 +856,7 @@ export function criarAgente({
       // N7: a palavra que o visitante soletrou entra no lugar da que o modelo escreveu (modo 'ligado').
       // Revisão N7: a orientação da conferência manda chamar de novo "sem confirmar outra vez" — a IA
       // pode chamar sem falar depois das letras, e a janela tem de fechar aqui também.
-      if (NOME_DO_VISITANTE[nome] && s.soletrando?.falas.length) fecharJanelaSoletracao(false);
+      if (NOME_SOLETRADO[nome] && s.soletrando?.falas.length) fecharJanelaSoletracao(false);
       const soletrada = aplicarSoletracao(nome, args);
       args = soletrada.args;
       const conferida = conferirNomeDito(nome, args, soletrada.soletradas);

@@ -1554,6 +1554,15 @@ export class InterfoneCadastroService {
     }
   }
 
+  /**
+   * Achado C01 (12/12): o nome (e o documento) que a IA confirmou no chamar_responsavel, sem pedido na
+   * chamada, se parece com uma pessoa bloqueada? A mesma régua do pedido. Filtro de boa-fé: quem mente o
+   * nome passa (só o rosto fecharia). Lança na falha — quem chama decide (falha fechada).
+   */
+  async bloqueioDoNome(idCondominio: number, nome: string, documento: string | null): Promise<BloqueioPedido | null> {
+    return this.semelhancaComBloqueado(idCondominio, nome, documento);
+  }
+
   /** Auditoria do pedido negado por bloqueio (exato ou parecido, pelo nome ou pelo documento). Nunca lança. */
   async registrarBloqueio(idPedido: number, b: BloqueioPedido): Promise<void> {
     try {

@@ -72,6 +72,7 @@ export const PEDIDO: PedidoResumo = {
   respondido_em: null,
   portao_aberto: false,
   alcance: null,
+  esperado_hoje: false,
 };
 
 /** `GET central/chamadas/:id/transcricao`. */

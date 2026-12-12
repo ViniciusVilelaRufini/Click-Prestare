@@ -102,6 +102,8 @@ test('limite e indisponível tocam a mensagem certa; API fora = indisponível', 
   for (const [resposta, som] of [
     [{ ok: false, motivo: 'limite' }, 'aguarde-para-chamar'],
     [{ ok: false, motivo: 'indisponivel' }, 'servico-indisponivel'],
+    // C25 (12/12): cota da portaria virtual esgotada → a frase da portaria virtual, não a do interfone.
+    [{ ok: false, motivo: 'ia_cota' }, 'portaria-virtual-indisponivel'],
     [null, 'servico-indisponivel'],
   ]) {
     const api = apiFalsa({ async novaChamada() { if (!resposta) throw new Error('fora'); return resposta; } });

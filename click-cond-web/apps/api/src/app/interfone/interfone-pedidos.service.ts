@@ -75,6 +75,13 @@ export interface SituacaoPedidoIa {
   cadastrado: boolean;
 }
 
+/** Alerta de pessoa bloqueada (sem o nome de ninguém): uma vez por chamada, nesta janela (C01, 12/12). */
+const ALERTA_BLOQUEIO_JANELA_MS = 15 * 60_000;
+const MOTIVO_BLOQUEIO_NO_AUTORIZAR =
+  'pessoa possivelmente bloqueada no portão (nome ou documento parecido); o morador tentou autorizar e o portão não abriu';
+const MOTIVO_BLOQUEIO_NO_TOQUE =
+  'pessoa possivelmente bloqueada no portão (nome ou documento parecido); a portaria virtual não chamou o morador nem o plantão (emergência toca com o aviso)';
+
 /** Espera antes de repetir o aviso à IA que o serviço de voz recusou (agente ainda abrindo). */
 const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
 
@@ -111,6 +118,11 @@ export interface PedidoResumo {
    * cadastro sai só com o PIN) ou não foi perguntado (null).
    */
   consentimento_rosto?: boolean | null;
+  /**
+   * Achado C16 (12/12): o documento dito confere com um convite de hoje desta unidade (temConviteHoje). Campo
+   * próprio, calculado pelo servidor — nunca texto no motivo, que é livre e o visitante poderia imitar.
+   */
+  esperado_hoje?: boolean;
   /** Só na resposta ao morador que autorizou: o portão abriu, mas o visitante não foi cadastrado. */
   cadastro_recusado?: 'pessoa_bloqueada' | null;
   /**
@@ -158,6 +170,8 @@ export interface EntradaPedido {
    * CPF. Só o servidor usa (bloqueio, vínculo, rosto); o app, o console e a central veem `nome`.
    */
   nomeOuvido?: string | null;
+  /** Portaria virtual (C16, 12/12): o selo "esperado hoje" (convite de hoje conferido pelo documento). */
+  esperadoHoje?: boolean;
 }
 
 const INCLUDE_PEDIDO = {
@@ -193,6 +207,7 @@ type LinhaPedido = {
   documento?: string | null;
   empresa?: string | null;
   consentimento_rosto?: number | null;
+  esperado_hoje?: number | null;
 };
 
 function conflito(motivo: string, message: string): ConflictException {
@@ -235,6 +250,8 @@ function normalizarEntrada(e: EntradaPedido) {
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && typeof e.consentimentoRosto === 'boolean' ? e.consentimentoRosto : null,
     consentimentoProva:
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && e.consentimentoRosto === true ? textoCurto(e.consentimentoProva, PROVA_MAX) : null,
+    // C16: o selo só existe no pedido da portaria virtual (quem confere o convite é a IA service).
+    esperadoHoje: e.esperadoHoje === true && e.origem === 'ia',
   };
 }
 
@@ -391,6 +408,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         cadastrar: e.cadastrar ? 1 : 0,
         consentimento_rosto: e.consentimentoRosto === null ? null : e.consentimentoRosto ? 1 : 0,
         ...(e.consentimentoProva ? { consentimento_prova: e.consentimentoProva } : {}),
+        esperado_hoje: e.esperadoHoje ? 1 : 0,
         foto: c.foto ?? null,
         estado: 'pendente',
         created_at: new Date(this.agora()),
@@ -418,6 +436,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         documento: documentoParaOApp(e.documento),
         empresa: e.empresa,
         consentimento_rosto: e.consentimentoRosto,
+        esperado_hoje: e.esperadoHoje,
       });
       // O console e a central veem quantos aparelhos têm a tela do pedido (e quantos só o aviso).
       await this.prisma.interfone_Pedidos.updateMany({
@@ -587,20 +606,17 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
    * Alerta ao síndico (o `ia_suspeita` de sempre da portaria virtual), em segundo plano: sem o nome
    * de quem está bloqueado nem do visitante.
    */
-  private alertarBloqueio(idChamada: number): void {
+  private alertarBloqueio(idChamada: number, motivo = MOTIVO_BLOQUEIO_NO_AUTORIZAR): void {
     const alertas = this.alertas;
     if (!alertas) {
       this.logger.warn(`Interfone: pessoa possivelmente bloqueada na chamada ${idChamada}, sem serviço de alertas.`);
       return;
     }
     this.nucleo.emSegundoPlano(`alerta de bloqueio da chamada ${idChamada}`, async () => {
+      // C01 (12/12): uma vez por chamada — o Autorizar barrado e cada toque recusado são a mesma pessoa.
+      if (!(await adquirirJanela(this.nucleo.estadoComp, `interfone:ia:alerta-bloqueio:${idChamada}`, this.agora(), ALERTA_BLOQUEIO_JANELA_MS))) return;
       const c = await this.nucleo.carregar(idChamada);
-      if (c) {
-        await alertas.alertar(c, {
-          motivo: 'pessoa possivelmente bloqueada no portão (nome ou documento parecido); o morador tentou autorizar e o portão não abriu',
-          tipo: 'ia_suspeita',
-        });
-      }
+      if (c) await alertas.alertar(c, { motivo, tipo: 'ia_suspeita' });
     });
   }
 
@@ -627,24 +643,30 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * O último pedido da chamada foi negado por bloqueio? (Revisão final I2a: depois disso a IA não
-   * toca o morador — o `abrir` do toque não confere bloqueio.) Sem coluna própria, a conferência
-   * roda de novo sobre o pedido negado da IA (mesmo nome e documento, mesma resposta). Sem
-   * conseguir conferir, conta como sim (falha fechada).
+   * A pessoa no portão parece uma pessoa bloqueada? (Revisão final I2a: o `abrir` do toque não confere
+   * bloqueio, então a IA não toca o morador nem o plantão fora da emergência.) Achado C01 (12/12): confere o
+   * último pedido da IA em QUALQUER estado — pendente sem resposta e expirado também, não só o negado — e,
+   * sem pedido, o nome/documento que a IA confirmou (`dito`). Bloqueado → alerta ao síndico, uma vez por
+   * chamada. Sem conseguir conferir, conta como sim (falha fechada).
    */
-  async negadoPorBloqueio(idChamada: number): Promise<boolean> {
-    if (!this.cadastro) return false;
-    const p = await this.prisma.interfone_Pedidos.findFirst({
-      where: { id_chamada: idChamada },
-      orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
-      select: { id: true, estado: true, origem: true },
-    });
-    if (!p || p.estado !== 'negado' || p.origem !== 'ia') return false;
+  async bloqueioNaChamada(idChamada: number, dito?: { idCondominio: number; nome: string; documento: string | null } | null): Promise<boolean> {
+    const cadastro = this.cadastro;
+    if (!cadastro) return false;
+    let bloqueado: boolean;
     try {
-      return !!(await this.cadastro.bloqueioDoPedido(p.id));
-    } catch {
+      const p = await this.prisma.interfone_Pedidos.findFirst({
+        where: { id_chamada: idChamada, origem: 'ia' },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      });
+      bloqueado = p ? !!(await cadastro.bloqueioDoPedido(p.id)) : false;
+      if (!bloqueado && dito?.nome) bloqueado = !!(await cadastro.bloqueioDoNome(dito.idCondominio, dito.nome, dito.documento));
+    } catch (e: any) {
+      this.logger.warn(`Interfone: bloqueio da chamada ${idChamada} não conferido — toque recusado: ${e?.message ?? e}`);
       return true;
     }
+    if (bloqueado) this.alertarBloqueio(idChamada, MOTIVO_BLOQUEIO_NO_TOQUE);
+    return bloqueado;
   }
 
   /** Último pedido da chamada (contexto da central), com só o primeiro nome de quem respondeu. */
@@ -751,6 +773,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       respondido_por_nome: p.respondido_por_nome ?? null,
       respondido_em: p.respondido_em ? p.respondido_em.toISOString() : null,
       portao_aberto: portaoAberto,
+      esperado_hoje: p.esperado_hoje === 1,
     };
   }
 
