@@ -795,3 +795,27 @@ test('(k) revisão: à pergunta aberta da idade (a muleta "eu tenho"), "Eu tenho
     assert.equal(t.api.de('iaPedido')[0][2].maior_idade, true, fala);
   }
 });
+
+test('(b) revisão: a promessa que termina em pergunta de espera ("tudo bem?", "pode aguardar?") cobra; pergunta que não pede dado não cancela a cobrança', async () => {
+  for (const fala of [
+    'Certo, vou avisar o morador. Pode aguardar um instante?',
+    'Vou avisar o morador agora, tudo bem?',
+    'Certo, vou avisar o morador, só um momento, ok?',
+    'Vou avisar o morador do apartamento 106, tudo bem?',
+  ]) {
+    const t = await conversando();
+    await comCadastro(t);
+    t.motor.falarIa(fala, 2500);
+    await t.tempo.avancar(3000);
+    t.motor.falarUsuario('Pode.');
+    await t.tempo.avancar(9000);
+    assert.equal(cobrancas(t), 1, fala);
+  }
+  // A promessa que parou arma a cobrança; a pergunta de espera depois dela não cancela.
+  const t = await conversando();
+  await comCadastro(t);
+  t.motor.falarIa('Aguarde, vou avisar o morador.', 2000);
+  t.motor.falarIa('Tudo bem?', 800);
+  await t.tempo.avancar(9000);
+  assert.equal(cobrancas(t), 1, 'promessa e "tudo bem?"');
+});

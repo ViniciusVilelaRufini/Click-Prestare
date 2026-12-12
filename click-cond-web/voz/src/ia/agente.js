@@ -108,10 +108,18 @@ const MAX_COBRANCAS_AVISO = 2;
  * 12/12 (desencontros: nome 5, fala-humana 8, motivo-tipo 5): "Certo, vou avisar o morador. Qual o seu
  * nome?" (a abertura do facial_unidade, o caminho pelo nome do morador) armava a cobrança de 8 s, que
  * chegava no meio da coleta e mandava avisar "com os dados que já tem" (nome pela metade, sem rosto).
- * A promessa seguida de pergunta ou de pedido de dado (na mesma fala ou depois) é a transição do
- * cadastro: não cobra. A promessa que para ("Aguarde, vou avisar o morador.") e a afirmação seguem.
+ * A promessa seguida de pedido de dado (na mesma fala ou depois) é a transição do cadastro: não cobra.
+ * A promessa que para ("Aguarde, vou avisar o morador.") e a afirmação seguem.
+ * Revisão 12/12: qualquer "?" contava como pedido de dado — "Vou avisar o morador, tudo bem?" e "Pode
+ * aguardar um instante?" desarmavam a cobrança e a pessoa mandada esperar era despedida pelo silêncio sem
+ * o morador saber. Pedido de dado é o verbo de pedir (qual, quem, diga, informe, preciso do) ou a pergunta
+ * sobre um dado do cadastro; a pergunta de espera ou de concordância não é.
  */
-const PEDE_DADO = /\?|\b(?:preciso d[oa]s?|me (?:diga|fala|informe|passa)|diga|informe)\b/i;
+const VERBO_PEDE_DADO = /\b(?:qual|quais|quem|me (?:diga|dizer|fala|falar|informe|informar|passa|passar)|diga|informe|preciso d[oa]s?)\b/i;
+const DADO_DO_CADASTRO = /\b(?:nome|sobrenome|bloco|apartamento|apto|unidade|casa|cpf|rg|documento|motivo|empresa|rosto|idade|anos|visita|entrega|servi[cç]o)\b/i;
+const SO_ESPERA_OU_CONCORDA = /\b(?:aguard\w*|instante|momento)\b|\b(?:tudo bem|ok|pode ser|combinado|beleza)\s*\?\s*$/i;
+const pedeDado = (t) => (String(t).match(/[^.!?]+[.!?]*/g) ?? []).some((frase) => VERBO_PEDE_DADO.test(frase)
+  || (frase.includes('?') && DADO_DO_CADASTRO.test(frase) && !SO_ESPERA_OU_CONCORDA.test(frase.trim())));
 const FERRAMENTAS_DO_CADASTRO = new Set(['identificar_unidade', 'esperados_hoje', 'tirar_foto']);
 /** 12/12 (tempo-turnos 6): o tirar_foto espera o pedido de olhar para a câmera tocar (motor: TETO_POR_FERRAMENTA_MS). */
 export const ESPERA_FALA_ANTES_DA_FOTO_MS = 6_000;
@@ -556,13 +564,13 @@ export function criarAgente({
       if (afirmaAvisoAoMorador(t)) {
         cancelarCobrancaDaPromessa(); // a afirmação cobra no prazo dela (3 s)
         agendarCobrancaAviso();
-      } else if (prometeAvisoAoMorador(t) && !PEDE_DADO.test(t) && s.aviso.ofertaDesde == null) {
+      } else if (prometeAvisoAoMorador(t) && !pedeDado(t) && s.aviso.ofertaDesde == null) {
         // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
         // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
         const antes = s.aviso.checagem;
         agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
         if (antes == null && s.aviso.checagem != null) s.aviso.porPromessa = true;
-      } else if (PEDE_DADO.test(t)) {
+      } else if (pedeDado(t)) {
         cancelarCobrancaDaPromessa(); // 12/12: a IA seguiu perguntando — a promessa era a transição do cadastro
       }
     }
