@@ -479,6 +479,10 @@ const DEVICE_FABRICANTE_MAX = 50;
 const AVISO_TOKEN_DISPOSITIVO_MS = 60 * 60 * 1000;
 
 /** Quem é o agente que autenticou — ver `FacialService.resolveAgente`. */
+/** Rotação do agent_token: a cada 30 dias; o anterior vale por 24 h. */
+export const INTERVALO_ROTACAO_TOKEN_MS = 30 * 24 * 60 * 60 * 1000;
+export const CARENCIA_TOKEN_ANTERIOR_MS = 24 * 60 * 60 * 1000;
+
 export interface AgenteResolvido {
   idCondominio: number;
   /** A4: condomínio desativado — o agente só recebe comandos de remoção. */
@@ -488,6 +492,8 @@ export interface AgenteResolvido {
    * webhook_token de um dispositivo (compatibilidade com agente antigo).
    */
   viaTokenDispositivo?: boolean;
+  /** Rotação (11/12): autenticou com o agent_token ANTERIOR, ainda dentro das 24 h de carência. */
+  tokenAnterior?: boolean;
   /** Dispositivo dono do token, quando `viaTokenDispositivo`. */
   idDispositivo?: number;
   /**
@@ -1500,7 +1506,64 @@ export class FacialService {
         ...(semAgentToken && { condominioSemAgentToken: true }),
       };
     }
+    // Rotação do agent_token: o anterior vale por 24 h depois da troca (o agente
+    // que ainda não gravou o novo continua funcionando e recebe o novo no poll).
+    if (typeof token === 'string' && token.trim()) {
+      const anterior = await this.prisma.condominios.findFirst({
+        where: {
+          agent_token_anterior: token,
+          ativo: 1,
+          agent_token_trocado_em: { gt: new Date(Date.now() - CARENCIA_TOKEN_ANTERIOR_MS) },
+        },
+        select: { id: true },
+      });
+      if (anterior) return { idCondominio: anterior.id, tokenAnterior: true };
+    }
     throw new UnauthorizedException('Token do agente inválido');
+  }
+
+  /**
+   * Rotação automática do agent_token (11/12). Chamado só no poll de agente que
+   * declara `rotacao_token` (agente antigo nunca é rotacionado). Devolve o token
+   * a entregar como `novo_token`, ou null.
+   *  - token usado = anterior → devolve o atual (o agente ainda não trocou);
+   *  - token usado = atual com anterior pendente → zera o anterior (troca confirmada);
+   *  - sem data de troca → só marca o início da contagem (não rotaciona de cara);
+   *  - 30 dias desde a última troca → gera novo, guarda o anterior, devolve o novo.
+   */
+  async rotacaoDoToken(idCondominio: number, tokenUsado: string, agora: Date = new Date()): Promise<string | null> {
+    const c = await this.prisma.condominios.findUnique({
+      where: { id: idCondominio },
+      select: { agent_token: true, agent_token_anterior: true, agent_token_trocado_em: true },
+    });
+    if (!c || !c.agent_token || !tokenUsado) return null;
+    if (tokenUsado !== c.agent_token) {
+      return c.agent_token_anterior && tokenUsado === c.agent_token_anterior ? c.agent_token : null;
+    }
+    if (c.agent_token_anterior) {
+      await this.prisma.condominios.updateMany({
+        where: { id: idCondominio, agent_token: c.agent_token },
+        data: { agent_token_anterior: null },
+      });
+      return null;
+    }
+    if (!c.agent_token_trocado_em) {
+      await this.prisma.condominios.updateMany({
+        where: { id: idCondominio, agent_token: c.agent_token, agent_token_trocado_em: null },
+        data: { agent_token_trocado_em: agora },
+      });
+      return null;
+    }
+    if (agora.getTime() - c.agent_token_trocado_em.getTime() < INTERVALO_ROTACAO_TOKEN_MS) return null;
+    const novo = crypto.randomBytes(32).toString('hex');
+    // Condicional ao token atual: duas instâncias rotacionando juntas não perdem o anterior.
+    const r = await this.prisma.condominios.updateMany({
+      where: { id: idCondominio, agent_token: c.agent_token },
+      data: { agent_token: novo, agent_token_anterior: c.agent_token, agent_token_trocado_em: agora },
+    });
+    if (r.count !== 1) return null;
+    this.logger.log(`agent_token do condomínio ${idCondominio} rotacionado (o anterior vale por 24 h).`);
+    return novo;
   }
 
   /**
