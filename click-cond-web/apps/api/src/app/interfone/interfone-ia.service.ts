@@ -786,9 +786,10 @@ export class InterfoneIaService {
     const c = await this.naIa(id);
     await this.contar(c.id, 'chamar');
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
-    // Revisão final I2a: pedido negado por bloqueio não vira toque ao morador (o abrir do toque
-    // não confere bloqueio). A IA só sabe que não é permitido; o síndico já foi alertado.
-    if (await this.pedidos.negadoPorBloqueio(c.id)) return { ok: false, motivo: 'nao_permitido' };
+    // Revisão final I2a: pedido de pessoa bloqueada não vira toque ao morador (o abrir do toque não
+    // confere bloqueio). C01 (12/12): o pedido em qualquer estado, não só o negado. A IA só sabe que não
+    // é permitido; o síndico é alertado.
+    if (await this.pedidos.bloqueioNaChamada(c.id)) return { ok: false, motivo: 'nao_permitido' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemTocar(moradores)).length) {
       await this.marcarMorador(c.id, 'sem_contato');
@@ -832,7 +833,10 @@ export class InterfoneIaService {
    * acumula as rodadas: é a lista de quem pode atender e abrir.
    * Nunca devolve quem foi chamado (R-enum); só quantos.
    */
-  async responsavel(id: number, b: { motivo?: unknown; resumo?: unknown } | null | undefined): Promise<RespostaResponsavel> {
+  async responsavel(
+    id: number,
+    b: { motivo?: unknown; resumo?: unknown; nome?: unknown; documento?: unknown } | null | undefined,
+  ): Promise<RespostaResponsavel> {
     let c = await this.naIa(id);
     const motivo = b?.motivo;
     if (typeof motivo !== 'string' || !MOTIVOS_CHAMADA_RESPONSAVEL.has(motivo)) return { ok: false, motivo: 'motivo_invalido' };
@@ -845,9 +849,12 @@ export class InterfoneIaService {
     // (chamar_morador ou um aviso pelo app). Antes de contar: a IA pode tentar de novo depois.
     if (m === 'sem_resposta' && !(await this.tentouMorador(c))) return { ok: false, motivo: 'nao_permitido' };
     await this.contar(c.id, 'responsavel');
-    // Pedido negado por bloqueio não vira toque; emergência passa (é a vida de alguém, não a visita),
-    // mas com a marca "pessoa bloqueada" para o responsável decidir informado (revisão final F3).
-    const bloqueado = await this.pedidos.negadoPorBloqueio(c.id);
+    // Pessoa bloqueada não vira toque; emergência passa (é a vida de alguém, não a visita), mas com a
+    // marca "pessoa bloqueada" para o responsável decidir informado (revisão final F3). C01 (12/12): o
+    // pedido da IA em qualquer estado e, sem ele, o nome/documento que a IA confirmou (opcionais).
+    const nomeDito = textoOpcional(b?.nome);
+    const dito = nomeDito ? { idCondominio: c.id_condominio, nome: nomeDito, documento: documentoFalado(textoOpcional(b?.documento)).texto } : null;
+    const bloqueado = await this.pedidos.bloqueioNaChamada(c.id, dito);
     if (!emergencia && bloqueado) return { ok: false, motivo: 'nao_permitido' };
     if (!this.responsaveis) return { ok: false, motivo: 'sem_responsavel' };
     const flag = m === 'pedido_do_visitante' ? 'condominio' : m;

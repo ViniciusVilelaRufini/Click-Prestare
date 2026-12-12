@@ -1498,7 +1498,7 @@ describe('portaria virtual — chamar_responsavel', () => {
   it('pedido negado por bloqueio → nao_permitido, menos na emergência', async () => {
     const m = montar({ plantao: true });
     const id = await portaria(m);
-    jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+    jest.spyOn(m.pedidos, 'bloqueioNaChamada').mockResolvedValue(true);
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
     m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
@@ -1601,7 +1601,7 @@ describe('portaria virtual — chamar_responsavel', () => {
     it('(a) chamar recusado por bloqueio (nao_permitido) não habilita', async () => {
       const m = montar({ plantao: true });
       const id = await chamada(m);
-      jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+      jest.spyOn(m.pedidos, 'bloqueioNaChamada').mockResolvedValue(true);
       await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
       await expect(semResposta(m, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
     });
@@ -1731,7 +1731,7 @@ describe('portaria virtual — chamar_responsavel', () => {
   it('emergência com pessoa bloqueada: toca, com "pessoa bloqueada" no rótulo e a marca gravada (F3)', async () => {
     const m = montar({ plantao: true });
     const id = await portaria(m);
-    jest.spyOn(m.pedidos, 'negadoPorBloqueio').mockResolvedValue(true);
+    jest.spyOn(m.pedidos, 'bloqueioNaChamada').mockResolvedValue(true);
     m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
     await m.esperar();
@@ -1794,6 +1794,75 @@ describe('portaria virtual — chamar_responsavel', () => {
     const tocados = m.push.tocar.mock.calls.map((c: any[]) => c[1]);
     expect(tocados.sort()).toEqual([[50], [9]]);
     expect(JSON.parse(chamadaRow(m, id).ia_responsaveis_tocados).sort()).toEqual([50, 9].sort());
+  });
+});
+
+// Achado C01 (12/12): o bloqueio não depende mais de o morador ter NEGADO o pedido. O pedido da IA em
+// qualquer estado (pendente sem resposta, expirado) e o nome que a IA confirmou no chamar_responsavel são
+// conferidos antes de tocar; o síndico é alertado uma vez por chamada.
+describe('portaria virtual — pessoa bloqueada antes do toque (C01)', () => {
+  const BLOQUEIO = { semelhanca: 'exato', por: 'nome' };
+  function comCadastro(m: M, o: { doPedido?: any; doNome?: any } = {}) {
+    const cadastro = {
+      bloqueioDoPedido: jest.fn(async (..._a: any[]): Promise<any> => o.doPedido ?? null),
+      bloqueioDoNome: jest.fn(async (..._a: any[]): Promise<any> => o.doNome ?? null),
+    };
+    const alertas = { alertar: jest.fn(async (..._a: any[]): Promise<any> => ({ entregue: true })) };
+    Object.assign(m.pedidos as any, { cadastro, alertas });
+    return { cadastro, alertas };
+  }
+  const pedidoDaIa = (m: M, id: number, estado: string) =>
+    m.tabelas['interfone_Pedidos'].push({ id: 700 + id, id_chamada: id, id_condominio: 1, id_apartamento: 100, estado, origem: 'ia', nome_falado: 'Fulano', created_at: new Date(AGORA - 60_000) });
+
+  for (const estado of ['pendente', 'expirado']) {
+    it(`pedido ${estado} de pessoa bloqueada: chamar_morador e o plantão fora da emergência → nao_permitido; alerta uma vez`, async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      pedidoDaIa(m, id, estado);
+      const { alertas } = comCadastro(m, { doPedido: BLOQUEIO });
+      await expect(m.ctrl.chamar(TOKEN, id)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      for (const motivo of ['condominio', 'pedido_do_visitante', 'sem_resposta']) {
+        await expect(m.ctrl.responsavel(TOKEN, id, { motivo })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      }
+      await m.esperar();
+      expect(m.push.tocar).not.toHaveBeenCalled();
+      expect(alertas.alertar).toHaveBeenCalledTimes(1);
+      expect(alertas.alertar.mock.calls[0][1]).toMatchObject({ tipo: 'ia_suspeita' });
+      expect(JSON.stringify(alertas.alertar.mock.calls[0][1])).not.toMatch(/Fulano/);
+    });
+  }
+
+  it('emergência com pedido de pessoa bloqueada: toca, com a marca', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    pedidoDaIa(m, id, 'pendente');
+    comCadastro(m, { doPedido: BLOQUEIO });
+    m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true, chamando: 2 });
+    await m.esperar();
+    expect(m.push.tocar.mock.calls[0][2]).toMatchObject({ unidade: expect.stringContaining('pessoa bloqueada') });
+  });
+
+  it('sem pedido: o nome que a IA confirmou no chamar_responsavel é conferido (condominio barra; emergência toca com a marca)', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m);
+    const { cadastro } = comCadastro(m, { doNome: BLOQUEIO });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Fulano de Tal', documento: '12345678' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(cadastro.bloqueioDoNome).toHaveBeenCalledWith(1, 'Fulano de Tal', '12345678');
+    m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia', nome: 'Fulano de Tal' } as any)).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(m.push.tocar.mock.calls[0][2]).toMatchObject({ unidade: 'Portaria — plantão · pessoa bloqueada' });
+  });
+
+  it('sem bloqueio, o nome dito não muda nada; conferência indisponível → falha fechada', async () => {
+    const m = montar({ plantao: true });
+    const id = await portaria(m);
+    const { cadastro } = comCadastro(m);
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Beltrano' } as any)).resolves.toMatchObject({ ok: true });
+    cadastro.bloqueioDoNome.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Beltrano' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
   });
 });
 

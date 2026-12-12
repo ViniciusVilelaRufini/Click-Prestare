@@ -90,7 +90,7 @@ export class InterfoneIaInternoController {
   responsavel(
     @Headers('x-voz-token') token: string | undefined,
     @Param('id', ParseIntPipe) id: number,
-    @Body() body: { motivo?: unknown; resumo?: unknown },
+    @Body() body: { motivo?: unknown; resumo?: unknown; nome?: unknown; documento?: unknown },
   ) {
     assertVozToken(token);
     return this.ia.responsavel(id, body);
