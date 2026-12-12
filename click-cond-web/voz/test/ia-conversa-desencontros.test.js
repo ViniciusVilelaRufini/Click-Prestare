@@ -641,3 +641,19 @@ test('(unidade) a orientação do identificar_unidade chega inteira (cortava "do
   const r = await criarExecutor({ api, idChamada: 1, log: silencio })('identificar_unidade', { nome_morador: 'Mariana' });
   assert.equal(r.orientacao, orientacao);
 });
+
+// ------------------------------------------------------------ tempo-turnos 8: quem fala muito não está em silêncio
+
+test('(a) voz contínua (VAD) segura o relógio do silêncio até a fala FINAL chegar', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Qual o motivo da visita?', 1500);
+  await t.tempo.avancar(2000);
+  for (let i = 0; i < 80; i += 1) { // 20 s falando sem a transcrição FINAL
+    t.midias[0].fala = t.tempo.relogio();
+    await t.tempo.avancar(250);
+  }
+  assert.equal(despediuPorSilencio(t), false, sistemas(t).join(' | '));
+  // Calou de verdade: o silêncio volta a contar a partir da última voz.
+  await t.tempo.avancar(16_000);
+  assert.ok(despediuPorSilencio(t));
+});

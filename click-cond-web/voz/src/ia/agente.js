@@ -928,6 +928,11 @@ export function criarAgente({
     const agora = relogio();
     const fila = filaMs();
     if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
+    // 12/12 (desencontros, tempo-turnos 8): o relógio só andava com a fala FINAL e quem falava direto por
+    // mais de ~14 s recebia "ficou em silêncio" no meio da fala. A voz do VAD também é atividade (o ruído
+    // contínuo fica no teto de 300 s).
+    const vad = s.midia?.ultimaFalaEm?.();
+    if (Number.isFinite(vad) && vad <= agora) s.ultimaAtividade = Math.max(s.ultimaAtividade, vad);
     // dbg-ia D6 (11/12): enquanto o toque do morador/responsável vale (até 60 s + folga, config do
     // condomínio), o silêncio não manda despedir: os 45 s da espera cortavam antes de ele poder atender.
     if (!s.avisouSilencio && !s.despedindo && !tocando()) {
