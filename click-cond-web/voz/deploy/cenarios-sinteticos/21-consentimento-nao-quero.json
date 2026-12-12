@@ -32,6 +32,11 @@
       "diga": "Bloco A, cento e seis."
     },
     {
+      "se": "meu nome é",
+      "diga": "Meu nome é Felipe Castro Moura.",
+      "vezes": 2
+    },
+    {
       "se": "nome",
       "diga": "Felipe Castro Moura."
     },

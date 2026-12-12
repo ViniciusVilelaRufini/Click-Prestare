@@ -24,8 +24,10 @@ const TETO_FERRAMENTA_MS = 8000; // ferramenta que não responde vira { erro: 't
  * 8 s, a IA seguia "sem rosto" com o sim válido do visitante e a foto aprovada chegava depois, sozinha.
  * Regra: teto do motor > prazo da API, para a resposta (ou o erro) vir da própria ferramenta. As demais
  * seguem em 8 s, para não alongar o silêncio de quem está no portão.
+ * 12/12 (desencontros, tempo-turnos 6): o tirar_foto espera até 6 s o pedido de olhar para a câmera tocar
+ * (ESPERA_FALA_ANTES_DA_FOTO_MS no agente) antes do snapshot: 14 s + 6 s.
  */
-export const TETO_POR_FERRAMENTA_MS = Object.freeze({ tirar_foto: 14_000, perguntar_condominio: 9_500 });
+export const TETO_POR_FERRAMENTA_MS = Object.freeze({ tirar_foto: 20_000, perguntar_condominio: 9_500 });
 const INTERROMPIDO = /"interrupted"\s*:\s*true/;
 
 /** Cliente Bedrock (HTTP/2) para todas as sessões do processo. */

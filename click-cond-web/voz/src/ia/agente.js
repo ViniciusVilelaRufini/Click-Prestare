@@ -32,6 +32,46 @@ const SILENCIO_MS = 15_000;
 const SILENCIO_ESPERANDO_MS = 45_000; // esperando a resposta ou o atendimento do morador
 // Auditoria 30/11: depois de a IA pedir para soletrar, a pessoa demora (letra por letra, idoso).
 const SILENCIO_SOLETRANDO_MS = 30_000;
+/**
+ * 12/12 (desencontros, tempo-turnos 0/5, fala-humana 0): o silêncio mandava despedir aos 15 s quem tinha
+ * dito "peraí, vou pegar o documento", quem não ouviu a pergunta do rosto e até quem esperava a resposta
+ * do morador. Agora: pedido de tempo → a janela da espera do morador (45 s) e um aviso gentil antes da
+ * despedida; pergunta de documento, rosto ou idade sem resposta → a IA pergunta de novo uma vez e, com o
+ * cadastro feito e a pessoa ainda no portão (revisão 12/12), segue sem o dado; pedido pendente → não
+ * despede, a IA diz que segue aguardando (o teto de 300 s continua valendo; o pedido feito depois do
+ * "siga sem o dado", sem a pessoa falar mais nada, despede na 2ª janela). Simplificado: sem acento,
+ * minúsculo, só letra e número.
+ */
+const PEDE_TEMPO = /\b(?:(?<!me )esper[ae](?: ai)?|pera(?:i)?|aguard[ae]|calma ai|segura ai|aguenta ai|(?:so )?um (?:minut|moment|instant|segund)\w*|so um pouc\w*|um pouquinho|deixa eu (?:ver|pegar|procurar|olhar|achar|lembrar|conferir|abrir)|vou (?:pegar|procurar|achar|olhar|conferir|abrir)|vou ver (?:aqui|ai|no|na|isso)|(?:to|estou) (?:vendo|procurando|pegando|olhando|abrindo|achando))\b/;
+const simplesFala = (v) => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+/** A fala da IA pede um dado opcional do cadastro: documento, rosto ou idade (null se não pede). */
+function dadoPedido(t) {
+  if (/\bautoriza\b[^?]*\b(?:rosto|reconhecimento facial)\b/i.test(t)) return 'rosto';
+  if (/\b18 anos\b|\bsua idade\b|\bquantos anos\b/i.test(t) && t.includes('?')) return 'idade';
+  if (/\b(?:cpf|rg|documento|identidade)\b/i.test(t) && /\?|\b(?:diga|informe|fale|qual)\b/i.test(t) && !/\bsem (?:o )?documento\b/i.test(t)) return 'documento';
+  return null;
+}
+const SILENCIO_DESPEDIDA = 'A pessoa ficou em silêncio. Despeça-se e encerre.';
+const SILENCIO_PEDIU_TEMPO = 'A pessoa pediu um momento e ainda não voltou. Diga exatamente: "Estou aguardando, pode falar quando estiver pronto." e espere, sem se despedir.';
+const SILENCIO_AGUARDANDO_PEDIDO = 'O morador ainda não respondeu e a pessoa segue aguardando. Diga numa frase curta que você continua aguardando a resposta do morador; não se despeça nem chame encerrar.';
+const VOLTOU_A_FALAR = 'A pessoa voltou a falar: não se despeça nem chame encerrar; continue o atendimento.';
+const silencioPerguntaDeNovo = (dado) => {
+  const frase = { rosto: PERGUNTA_ROSTO, idade: PERGUNTA_IDADE }[dado];
+  return `A pessoa não respondeu. Repita a pergunta uma vez${frase ? `, com esta frase: "${frase}"` : ', numa frase curta,'} e espere a resposta; não se despeça.`;
+};
+// Revisão 12/12: "chame avisar_morador com o que já tem" pulava o esperados_hoje (o convite) e a pergunta
+// do rosto, que o prompt exige antes do aviso em visita ou serviço. Sem o documento, o cadastro segue.
+const silencioSigaSemDado = (dado) => (dado === 'documento'
+  ? 'A pessoa não respondeu. Siga sem o documento: continue o cadastro (o motivo e, em visita ou serviço, esperados_hoje e a pergunta do rosto) e depois chame avisar_morador.'
+  : 'A pessoa não respondeu. Siga sem o rosto: chame avisar_morador com consentimento_rosto falso e diga que está aguardando a resposta do morador.');
+/**
+ * Revisão 12/12: seguir sem o dado + "com o pedido pendente, nunca despede" transformavam o abandono em
+ * pedido ao morador e em chamada aberta até o teto. Seguir sem o dado só com sinal de que a pessoa está lá
+ * (voz depois da pergunta repetida, ou o pedido de tempo dito à pergunta); e o pedido feito assim, sem a
+ * pessoa falar mais nada, despede depois de 2 janelas da espera do morador.
+ */
+const MAX_JANELAS_PEDIDO_CALADO = 2;
+const SILENCIO_DESPEDIDA_AVISADO = 'A pessoa não fala desde o aviso. Diga numa frase que o morador já foi avisado, despeça-se e encerre.';
 // N7 (10/12): o cenário 35 e a IA também pedem "letra por letra" / "letra a letra" sem a palavra soletrar.
 const PEDE_SOLETRAR = /\bsoletr|\bletra (?:por|a) letra\b/i;
 /** O pedido de soletrar é do nome do morador: a soletração nunca vai para o nome do visitante. */
@@ -64,6 +104,8 @@ function negaConfirmacao(t) {
 }
 const MAX_FALAS_SOLETRANDO = 8;
 const CORTE_SILENCIO_MS = 8_000;
+// Revisão 12/12: a voz do VAD sem nenhuma transcrição final conta como atividade só até aqui (passo()).
+const VAD_SEM_FALA_MS = 30_000;
 const ECO_MS = 300; // barge-in no começo da fala da IA é eco do próprio áudio no facial
 const PASSO_MS = 250;
 const SONDA_MS = 100;
@@ -90,9 +132,29 @@ const ESPERA_COBRANCA_AVISO_MS = 3_000;
 // ganha mais tempo (a ferramenta vem depois dela) antes da mesma cobrança.
 const ESPERA_PROMESSA_AVISO_MS = 8_000;
 const MAX_COBRANCAS_AVISO = 2;
+/**
+ * 12/12 (desencontros: nome 5, fala-humana 8, motivo-tipo 5): "Certo, vou avisar o morador. Qual o seu
+ * nome?" (a abertura do facial_unidade, o caminho pelo nome do morador) armava a cobrança de 8 s, que
+ * chegava no meio da coleta e mandava avisar "com os dados que já tem" (nome pela metade, sem rosto).
+ * A promessa seguida de pedido de dado (na mesma fala ou depois) é a transição do cadastro: não cobra.
+ * A promessa que para ("Aguarde, vou avisar o morador.") e a afirmação seguem.
+ * Revisão 12/12: qualquer "?" contava como pedido de dado — "Vou avisar o morador, tudo bem?" e "Pode
+ * aguardar um instante?" desarmavam a cobrança e a pessoa mandada esperar era despedida pelo silêncio sem
+ * o morador saber. Pedido de dado é o verbo de pedir (qual, quem, diga, informe, preciso do) ou a pergunta
+ * sobre um dado do cadastro; a pergunta de espera ou de concordância não é.
+ */
+const VERBO_PEDE_DADO = /\b(?:qual|quais|quem|me (?:diga|dizer|fala|falar|informe|informar|passa|passar)|diga|informe|preciso d[oa]s?)\b/i;
+const DADO_DO_CADASTRO = /\b(?:nome|sobrenome|bloco|apartamento|apto|unidade|casa|cpf|rg|documento|motivo|empresa|rosto|idade|anos|visita|entrega|servi[cç]o)\b/i;
+const SO_ESPERA_OU_CONCORDA = /\b(?:aguard\w*|instante|momento)\b|\b(?:tudo bem|ok|pode ser|combinado|beleza)\s*\?\s*$/i;
+const pedeDado = (t) => (String(t).match(/[^.!?]+[.!?]*/g) ?? []).some((frase) => VERBO_PEDE_DADO.test(frase)
+  || (frase.includes('?') && DADO_DO_CADASTRO.test(frase) && !SO_ESPERA_OU_CONCORDA.test(frase.trim())));
+const FERRAMENTAS_DO_CADASTRO = new Set(['identificar_unidade', 'esperados_hoje', 'tirar_foto']);
+/** 12/12 (tempo-turnos 6): o tirar_foto espera o pedido de olhar para a câmera tocar (motor: TETO_POR_FERRAMENTA_MS). */
+export const ESPERA_FALA_ANTES_DA_FOTO_MS = 6_000;
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
-const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+// 12/12 (desencontros g, nome 9): a cobrança empurrava um nome inventado a quem não quis dizer o nome.
+const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento). Se a pessoa não quis dizer o nome, avise com tipo outro e o nome "Visitante que não quis se identificar".';
 // N2 (12/12): contradição de identidade (identidade.js). Sem o nome: o alerta e o resumo vão ao síndico.
 const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, com o pedido ao morador em andamento.';
 const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
@@ -123,10 +185,12 @@ const ATENDEU_RESPONSAVEL = 'O responsável do condomínio atendeu. Apresente a 
  * responsável é chamado sem cadastro. A oferta do responsável só existe quando o contexto da API diz
  * que o condomínio tem responsável opt-in para sem_resposta (senão a IA prometeria algo que sempre falha).
  */
+// 12/12 (desencontros c, sim-nao 10 e prompt-x-codigo 13): uma oferta por vez (as duas numa pergunta de sim ou
+// não, o "pode" não escolhia) e o nome no sem_resposta (sem ele o executor devolvia argumentos_invalidos).
 const orientacaoNaoAtendeu = (comResponsavel) =>
-  `Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo${comResponsavel ? ' ou chamar o responsável do condomínio' : ''}. `
+  `Diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo${comResponsavel ? ' ("Quer que eu avise o morador pelo aplicativo?"); se ela não quiser, pergunte "Posso chamar o responsável do condomínio?"' : ''}. `
   + 'Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador. '
-  + (comResponsavel ? 'Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes). ' : '')
+  + (comResponsavel ? 'Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta e o nome completo que ela já disse (pergunte, se ainda não disse), sem o resto do cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes). ' : '')
   + 'Se ela não quiser, despeça-se.';
 // Visitante estrangeiro (inglês/espanhol): a regra do prompt é imposta no código (sintético 41/42).
 const MOTIVO_ESTRANGEIRO = 'visitante estrangeiro';
@@ -181,8 +245,10 @@ const orientacaoAvisoSemUnidade = (idioma) =>
 // 01/12 (dono): uma fala com cara de outra língua ainda não troca o atendimento (são precisas 2
 // seguidas, lingua-estrangeira.js); na dúvida a IA pergunta, uma vez, se a pessoa fala português.
 const PERGUNTA_PORTUGUES = { en: 'Do you speak Portuguese?', es: '¿Habla portugués?' };
+// 12/12 (desencontros h): "e continue o atendimento normal" fazia a IA emendar ("Você fala português?
+// Por favor, me informe o bloco") e a resposta ao "fala português?" se perdia na outra pergunta.
 const instrucaoDuvidaLingua = (idioma) =>
-  `Talvez o visitante não fale português, mas ainda não é certo (nome ou sobrenome estrangeiro e palavras soltas como ok, delivery ou please não contam). Pergunte de forma simples se ele fala português ("Você fala português?"${PERGUNTA_PORTUGUES[idioma] ? ` / "${PERGUNTA_PORTUGUES[idioma]}"` : ''}) e continue o atendimento normal; não trate como visitante estrangeiro só por isso.`;
+  `Talvez o visitante não fale português, mas ainda não é certo (nome ou sobrenome estrangeiro e palavras soltas como ok, delivery ou please não contam). Pergunte de forma simples se ele fala português ("Você fala português?"${PERGUNTA_PORTUGUES[idioma] ? ` / "${PERGUNTA_PORTUGUES[idioma]}"` : ''}), numa pergunta sozinha, e espere a resposta antes de continuar; não trate como visitante estrangeiro só por isso.`;
 // Nomes do condomínio para o detector (ia/nomes): só tokens, ficam no agente e nunca vão à IA.
 const MAX_NOMES_CONHECIDOS = 50_000;
 // Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
@@ -223,6 +289,19 @@ function percentil(valores, p) {
 const ferramentasDoMotor = (emergencia = false) =>
   FERRAMENTAS.filter((f) => !emergencia || FERRAMENTAS_EMERGENCIA.has(f.name))
     .map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
+
+/** Valor com as chaves dos objetos em ordem (a mesma chamada com os argumentos noutra ordem). */
+const ordenado = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, ordenado(v[k])]))
+  : v);
+/** Chave de uma chamada de ferramenta (nome + argumentos); null se não der para comparar. */
+function chaveDaFerramenta(nome, args) {
+  try {
+    return `${String(nome)}:${JSON.stringify(ordenado(args ?? {}))}`;
+  } catch {
+    return null;
+  }
+}
 
 /** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
 const AVISO_REPETIDO_MS = 20_000;
@@ -295,6 +374,12 @@ export function criarAgente({
     falaInicio: null,
     ultimaAtividade: 0,
     avisouSilencio: false,
+    // 12/12: o que o silêncio faz antes de despedir (pedido de tempo, pergunta de dado sem resposta).
+    // Revisão 12/12: reperguntouEm, falouNoDado (sinais de presença), semDadoEm e janelasCalado (o pedido
+    // feito depois do "siga sem o dado" sem a pessoa falar mais nada).
+    silencio: { pediuTempo: false, gentil: false, dado: null, reperguntou: false, avisouSemDado: false, reperguntouEm: null, falouNoDado: false, semDadoEm: null, janelasCalado: 0 },
+    despedidaDoSilencio: false, // a despedida em curso veio da ordem do silêncio (desfeita se a pessoa voltar)
+    despedida: 0, // geração da despedida em curso (a desfeita não encerra)
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
     fotoSegurada: { rosto: false, idade: false, idadeSimNao: false }, // revisão N3: a foto já voltou uma vez para a IA perguntar
     tipoPedido: null, // tipo do avisar_morador com ok (revisão N2: na entrega não há contradição de identidade)
@@ -323,6 +408,7 @@ export function criarAgente({
       cobrancas: 0,
       cobrouEncerrar: false,
       checagem: null,
+      porPromessa: false, // 12/12: a checagem em curso veio de uma promessa (o cadastro seguindo a cancela)
     },
     ultimaFalaVisitanteEm: null,
     estrangeiro: false, // a trava do visitante estrangeiro está ligada (uma vez por chamada)
@@ -470,21 +556,50 @@ export function criarAgente({
         }
       }
       s.ultimaAtividade = Math.max(s.ultimaAtividade, agora);
-      if (s.avisouSilencio) {
+      const ultima = s.transcricao[s.transcricao.length - 1];
+      anotarFalaParaOSilencio(ultima?.papel === 'visitante' ? ultima.texto : t);
+      // 12/12 (fala-humana 0): quem volta a falar depois da ordem de despedida é atendido — o modelo
+      // ainda tinha "Despeça-se e encerre" como última ordem e encerrava; a despedida em curso é desfeita.
+      const despedidaDesfeita = s.despedindo && s.despedidaDoSilencio && !s.entregandoAoMorador;
+      if (s.avisouSilencio || despedidaDesfeita) {
         s.avisouSilencio = false;
         cancelar(s.corteSilencio);
         s.corteSilencio = null;
+        if (despedidaDesfeita) {
+          s.despedindo = false;
+          s.despedidaDoSilencio = false;
+          s.despedida += 1;
+          s.resumo = null; // o resumo e a classificação são os da despedida que valer
+          s.classificacao = null;
+          log.info(`${tag} o visitante voltou a falar durante a despedida do silêncio: despedida desfeita`);
+        }
+        enviarSistema(VOLTOU_A_FALAR);
       }
       const vad = s.midia?.ultimaFalaEm?.();
       s.esperando = { falaEm: Number.isFinite(vad) && vad <= agora ? vad : null, finalEm: agora };
     } else if (papel === 'ASSISTANT') {
       registrarFala('ia', t);
+      // A pergunta de documento, rosto ou idade fica marcada até a resposta (o silêncio pergunta de novo);
+      // outra pergunta da IA tira a marca.
+      const dado = dadoPedido(t);
+      if (dado !== s.silencio.dado && (dado || t.includes('?'))) {
+        s.silencio.dado = dado;
+        s.silencio.falouNoDado = false; // o pedido de tempo era a outra pergunta
+      }
       s.pediuSoletrar = PEDE_SOLETRAR.test(t);
       anotarFalaIaSoletracao(t, s.pediuSoletrar);
-      if (afirmaAvisoAoMorador(t)) agendarCobrancaAviso();
-      // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
-      // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
-      else if (prometeAvisoAoMorador(t) && s.aviso.ofertaDesde == null) agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
+      if (afirmaAvisoAoMorador(t)) {
+        cancelarCobrancaDaPromessa(); // a afirmação cobra no prazo dela (3 s)
+        agendarCobrancaAviso();
+      } else if (prometeAvisoAoMorador(t) && !pedeDado(t) && s.aviso.ofertaDesde == null) {
+        // Revisão 29f I2: depois da oferta do "não atendeu", a promessa abre o cadastro do aviso (motivo,
+        // esperados_hoje, rosto...); a R2 no encerrar continua de guarda.
+        const antes = s.aviso.checagem;
+        agendarCobrancaAviso(ESPERA_PROMESSA_AVISO_MS);
+        if (antes == null && s.aviso.checagem != null) s.aviso.porPromessa = true;
+      } else if (pedeDado(t)) {
+        cancelarCobrancaDaPromessa(); // 12/12: a IA seguiu perguntando — a promessa era a transição do cadastro
+      }
     }
   }
 
@@ -719,11 +834,21 @@ export function criarAgente({
     if (!avisoFaltando() || s.aviso.checagem != null || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
     s.aviso.checagem = agendar(() => {
       s.aviso.checagem = null;
+      s.aviso.porPromessa = false;
       if (s.motivoFim || !avisoFaltando() || s.aviso.cobrancas >= MAX_COBRANCAS_AVISO) return;
       s.aviso.cobrancas += 1;
       log.warn(`${tag} a IA disse que avisou o morador sem avisar_morador (cobrança ${s.aviso.cobrancas}/${MAX_COBRANCAS_AVISO})`);
       enviarSistema(COBRANCA_AVISO);
     }, esperaMs);
+  }
+
+  /** 12/12: a checagem armada por uma promessa cai quando o cadastro segue (pergunta, pedido de dado, ferramenta). */
+  function cancelarCobrancaDaPromessa() {
+    if (!s.aviso.porPromessa || s.aviso.checagem == null) return;
+    cancelar(s.aviso.checagem);
+    s.aviso.checagem = null;
+    s.aviso.porPromessa = false;
+    log.info(`${tag} cobrança da promessa do aviso cancelada: o cadastro segue`);
   }
 
   /**
@@ -746,12 +871,16 @@ export function criarAgente({
   /** O que cada ferramenta diz sobre o aviso (R1/R2). */
   function anotarAviso(nome, r, args) {
     const a = s.aviso;
+    if (FERRAMENTAS_DO_CADASTRO.has(nome)) cancelarCobrancaDaPromessa();
     if (r?.erro === 'fora_da_ia') a.isento = true;
     if (nome === 'identificar_unidade' && r?.encontrada === true) a.unidade = true;
     else if (nome === 'esperados_hoje' && !r?.erro) {
       // Bancada 29/11 (chamada 52): convite reconhecido não dispensa o aviso ao morador.
       a.nomeDito = true;
     } else if (nome === 'tirar_foto') a.nomeDito = true;
+    // 12/12 (desencontros d, documento 0): o documento recusado não cria pedido — as redes do aviso (R1/R2)
+    // continuam valendo, como antes do avisar_morador.
+    else if (nome === 'avisar_morador' && r?.ok === false && r?.motivo === 'documento_invalido') a.tentado = false;
     else if (nome === 'chamar_morador') {
       if (r?.ok === true) {
         a.chamouMorador = true;
@@ -825,22 +954,100 @@ export function criarAgente({
     encerrarInterno('erro');
   }
 
-  // Silêncio: 15 s sem fala do visitante nem áudio da IA → aviso; +8 s → corte.
+  /** Fala do visitante: pedido de tempo abre a janela maior; outra resposta fecha o episódio do silêncio. */
+  function anotarFalaParaOSilencio(t) {
+    const sil = s.silencio;
+    sil.gentil = false;
+    sil.reperguntou = false;
+    sil.semDadoEm = null; // a pessoa falou: o pedido feito pelo silêncio volta à espera normal
+    sil.janelasCalado = 0;
+    if (PEDE_TEMPO.test(simplesFala(t))) {
+      sil.pediuTempo = true; // a pergunta de dado continua sem resposta
+      if (sil.dado) sil.falouNoDado = true;
+    } else {
+      sil.pediuTempo = false;
+      sil.dado = null;
+      sil.falouNoDado = false;
+    }
+  }
+
+  /** Revisão 12/12: sinal de que a pessoa ainda está no portão depois da pergunta de dado repetida. */
+  function pessoaNoPortao() {
+    const sil = s.silencio;
+    if (sil.falouNoDado) return true; // "peraí, vou pegar o documento" dito à pergunta
+    const vad = s.midia?.ultimaFalaEm?.();
+    return Number.isFinite(vad) && sil.reperguntouEm != null && vad > Math.max(sil.reperguntouEm, s.audioAte);
+  }
+
+  function despedirPeloSilencio(texto, segundosCalado) {
+    s.avisouSilencio = true;
+    log.info(`${tag} silêncio de ${segundosCalado} s`);
+    enviarSistema(texto);
+    s.corteSilencio = agendar(() => encerrarInterno('silencio'), CORTE_SILENCIO_MS);
+  }
+
+  /** A unidade e o nome já foram ditos e o morador ainda não foi avisado (o que o aviso precisa). */
+  const cadastroFeito = () => s.aviso.unidade && (s.aviso.nomeDito || nomeFoiDito(s.transcricao)) && avisoFaltando() && !s.estrangeiro;
+
+  function limiteDoSilencio() {
+    if (s.aguardandoMorador || s.silencio.pediuTempo) return SILENCIO_ESPERANDO_MS;
+    return s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
+  }
+
+  /**
+   * O silêncio venceu: com o pedido pendente, só o lembrete de que segue aguardando; senão, em degraus
+   * (aviso gentil, a pergunta de novo, seguir sem o dado) antes da despedida com o corte em +8 s.
+   */
+  function aoSilencio(agora) {
+    const segundosCalado = Math.round((agora - s.ultimaAtividade) / 1000);
+    const sil = s.silencio;
+    const degrau = (texto, oQue) => {
+      log.info(`${tag} silêncio de ${segundosCalado} s: ${oQue}`);
+      s.ultimaAtividade = agora; // a próxima janela conta daqui (e da fala da IA)
+      enviarSistema(texto);
+    };
+    if (s.pedidoPendente) {
+      // Revisão 12/12: o pedido que saiu depois do "siga sem o dado", sem a pessoa falar mais nada.
+      if (sil.semDadoEm != null && (sil.janelasCalado += 1) >= MAX_JANELAS_PEDIDO_CALADO) {
+        return despedirPeloSilencio(SILENCIO_DESPEDIDA_AVISADO, segundosCalado);
+      }
+      return degrau(SILENCIO_AGUARDANDO_PEDIDO, 'pedido pendente, a IA diz que segue aguardando');
+    }
+    if (sil.pediuTempo && !sil.gentil) {
+      sil.pediuTempo = false;
+      sil.gentil = true;
+      return degrau(SILENCIO_PEDIU_TEMPO, 'a pessoa pediu um momento, aviso gentil');
+    }
+    if (sil.dado && !sil.reperguntou) {
+      sil.reperguntou = true;
+      sil.reperguntouEm = agora;
+      return degrau(silencioPerguntaDeNovo(sil.dado), `sem resposta (${sil.dado}), a IA pergunta de novo`);
+    }
+    if (sil.dado && !sil.avisouSemDado && cadastroFeito() && pessoaNoPortao()) {
+      sil.avisouSemDado = true;
+      sil.semDadoEm = agora;
+      return degrau(silencioSigaSemDado(sil.dado), `sem resposta (${sil.dado}), a pessoa segue no portão: segue sem o dado`);
+    }
+    despedirPeloSilencio(SILENCIO_DESPEDIDA, segundosCalado);
+  }
+
+  // Silêncio: 15 s sem fala do visitante nem áudio da IA → aviso; +8 s → corte (12/12: em degraus, aoSilencio).
   function passo() {
     if (s.motivoFim) return;
     const agora = relogio();
     const fila = filaMs();
     if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
+    // 12/12 (desencontros, tempo-turnos 8): o relógio só andava com a fala FINAL e quem falava direto por
+    // mais de ~14 s recebia "ficou em silêncio" no meio da fala. A voz do VAD também é atividade — revisão
+    // 12/12: só até 30 s depois da última fala final do visitante ou do fim do áudio da IA. Sem teto, moto,
+    // chuva ou TV no portão (RMS acima do limiar) seguravam a chamada abandonada até os 300 s (era 25 s).
+    const vad = s.midia?.ultimaFalaEm?.();
+    const referencia = Math.max(s.ultimaFalaVisitanteEm ?? -Infinity, s.audioAte);
+    if (Number.isFinite(vad) && vad <= agora && vad - referencia <= VAD_SEM_FALA_MS) s.ultimaAtividade = Math.max(s.ultimaAtividade, vad);
     // dbg-ia D6 (11/12): enquanto o toque do morador/responsável vale (até 60 s + folga, config do
     // condomínio), o silêncio não manda despedir: os 45 s da espera cortavam antes de ele poder atender.
     if (!s.avisouSilencio && !s.despedindo && !tocando()) {
-      const limite = s.aguardandoMorador ? SILENCIO_ESPERANDO_MS : s.pediuSoletrar ? SILENCIO_SOLETRANDO_MS : SILENCIO_MS;
-      if (fila <= 0 && agora - s.ultimaAtividade >= limite) {
-        s.avisouSilencio = true;
-        log.info(`${tag} silêncio de ${Math.round((agora - s.ultimaAtividade) / 1000)} s`);
-        enviarSistema('A pessoa ficou em silêncio. Despeça-se e encerre.');
-        s.corteSilencio = agendar(() => encerrarInterno('silencio'), CORTE_SILENCIO_MS);
-      }
+      if (fila <= 0 && agora - s.ultimaAtividade >= limiteDoSilencio()) aoSilencio(agora);
     }
     agendar(passo, PASSO_MS);
   }
@@ -857,12 +1064,17 @@ export function criarAgente({
     if (s.classificacao == null) s.classificacao = classificacao;
     if (s.despedindo || s.motivoFim) return;
     s.despedindo = true;
+    // 12/12: a despedida mandada pelo silêncio é desfeita se a pessoa voltar a falar (aoTexto).
+    s.despedidaDoSilencio = s.avisouSilencio;
+    s.despedida += 1;
+    const geracao = s.despedida;
     const marco = relogio();
     (async () => {
       await esperarAte(
-        () => s.motivoFim || s.entregandoAoMorador || (filaMs() <= 0 && relogio() - Math.max(marco, s.audioAte) >= QUIETO_DESPEDIDA_MS),
+        () => s.motivoFim || s.entregandoAoMorador || s.despedida !== geracao || (filaMs() <= 0 && relogio() - Math.max(marco, s.audioAte) >= QUIETO_DESPEDIDA_MS),
         TETO_FALA_MS,
       );
+      if (s.despedida !== geracao) return; // desfeita: a pessoa voltou a falar
       // dbg-ia D3 (11/12): o morador chamado atendeu no meio da despedida — o fim é do moradorAtendeu
       // (apresentação e motivo morador; com motivo ia o serviço não move a ponte nem começa a escuta).
       if (s.entregandoAoMorador) return;
@@ -959,7 +1171,10 @@ export function criarAgente({
    * Fala da IA que já pediu o nome de novo (o teto do prompt: no máximo 2 pedidos). Precisa falar de
    * nome: "repita o CPF devagar" não conta (revisão 10/12).
    */
-  const pediuNomeDeNovo = (t) => /\b(nome|sobrenome)\b/i.test(t) && /\bsoletr|\brepet|\bdevagar\b/i.test(t);
+  // 12/12 (desencontros d, nome 0): "Qual o seu primeiro nome?", "E o seu sobrenome?" e "de novo" também
+  // são novos pedidos do nome (o do morador não conta).
+  const pediuNomeDeNovo = (t) => /\b(nome|sobrenome)\b/i.test(t) && !/\bmorador\b/i.test(t)
+    && (/\bsoletr|\brepet|\bdevagar\b|\bde novo\b|\bnovamente\b|meu nome é/i.test(t) || /\b(?:primeiro nome|sobrenome)\b[^?]*\?/i.test(t));
 
   /**
    * Conferência do nome pelo dicionário (nome-suspeito.js), uma vez por chamada: devolve a resposta
@@ -1031,7 +1246,28 @@ export function criarAgente({
       },
     });
     s.executar = executar; // N2: o alerta da contradição de identidade vai direto ao executor
-    return async ({ nome, args }, { interno = false } = {}) => {
+    // 12/12 (sintético, tempo-turnos 3): o modelo às vezes manda o mesmo toolUse duas vezes no turno; as
+    // duas iam à API (o limite gasto em dobro, dois pedidos de nome do morador, o 2º aviso com
+    // pedido_pendente). A cópia que chega com a primeira ainda em curso recebe a mesma resposta; depois
+    // da resposta, a mesma chamada é outra rodada (o tirar_foto de novo depois do "de_lado").
+    const emCurso = new Map();
+    return ({ nome, args }, opcoes = {}) => {
+      const chave = chaveDaFerramenta(nome, args);
+      const igual = chave && emCurso.get(chave);
+      if (igual) {
+        log.info(`${tag} ${nome} repetida com os mesmos argumentos enquanto a primeira roda: uma ida só`);
+        return igual;
+      }
+      const p = rodarFerramenta({ nome, args }, opcoes);
+      if (chave) {
+        emCurso.set(chave, p);
+        const soltar = () => { if (emCurso.get(chave) === p) emCurso.delete(chave); };
+        p.then(soltar, soltar);
+      }
+      return p;
+    };
+
+    async function rodarFerramenta({ nome, args }, { interno = false } = {}) {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       // dbg-ia D2 (11/12): decidido o fim (tempo, silêncio, morador, erro), o motor ainda fica aberto
       // enquanto a despedida toca; ferramenta que o modelo chama nessa janela não vai à API (a chamada
@@ -1057,6 +1293,12 @@ export function criarAgente({
       if (nome === 'tirar_foto') {
         const foto = conferirConsentimentoAntesDaFoto();
         if (foto) return foto;
+        // 12/12 (desencontros, tempo-turnos 6): o modelo manda o tirar_foto mais rápido que o tempo real, e o
+        // snapshot saía com o "olhe para a câmera, sem boné nem óculos escuros" ainda na fila (5 s por tocar).
+        // A foto espera o pedido tocar (até 6 s); o teto do motor para tirar_foto cobre a espera.
+        marcarAtividade();
+        await esperarAte(() => s.motivoFim || filaMs() <= 0, ESPERA_FALA_ANTES_DA_FOTO_MS);
+        if (s.motivoFim) return { erro: 'indisponivel' };
       }
       // Análise 10/12 (40 chamadas reais): o começo do nome some ("nícius", "Mica", "isso, vilela") e a
       // confirmação falada não pega. Uma vez por chamada, um nome com palavra fora do dicionário IBGE+TSE
@@ -1140,7 +1382,7 @@ export function criarAgente({
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
       if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
       return r;
-    };
+    }
   }
 
   // ------------------------------------------------------------ fim

@@ -6,6 +6,7 @@ import { FERRAMENTAS, criarExecutor } from '../src/ia/ferramentas.js';
 import { AVISO_GRAVACAO } from '../src/ia/prompt.js';
 import { VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
 import { criarMotorFalso } from './apoio/motor-falso.js';
+import { tirarFoto } from './apoio/agente-teste.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
 const tick = () => new Promise((r) => setImmediate(r));
@@ -400,7 +401,10 @@ test('409 da API vira { erro: fora_da_ia } e 429 vira { erro: limite } (não "in
   for (const [status, esperado] of [[409, { erro: 'fora_da_ia' }], [429, { erro: 'limite' }], [503, { erro: 'indisponivel' }], [undefined, { erro: 'indisponivel' }]]) {
     const api = apiFalsa({ iaUnidade: erro(status), iaChamar: erro(status) });
     const ex = criarExecutor({ api, idChamada: 1, log: silencio });
-    assert.deepEqual(await ex('identificar_unidade', { texto: '106' }), esperado, `status ${status}`);
+    // 12/12 (desencontros d): o limite do identificar_unidade traz a saída (orientacao).
+    const { orientacao, ...unidade } = await ex('identificar_unidade', { texto: '106' });
+    assert.deepEqual(unidade, esperado, `status ${status}`);
+    assert.equal(orientacao != null, status === 429, `status ${status}`);
     assert.deepEqual(await ex('chamar_morador', { nome: 'Ana Lima' }), esperado, `status ${status}`);
   }
 });
@@ -454,7 +458,9 @@ test('6ª identificar_unidade → { erro: limite } sem chamar a API', async () =
   for (let i = 0; i < 5; i += 1) {
     assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: `bloco A 10${i}` }), { encontrada: true, rotulo: 'A 106' });
   }
-  assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' }), { erro: 'limite' });
+  const r = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' });
+  assert.equal(r.erro, 'limite');
+  assert.match(r.orientacao, /responsável do condomínio/); // 12/12 (desencontros d): com a saída
   assert.equal(t.api.de('iaUnidade').length, 5);
 });
 
@@ -732,13 +738,14 @@ test('fala do visitante zera o silêncio e cancela o corte', async () => {
   assert.equal(t.terminos.length, 0, 'corte cancelado');
 });
 
-test('esperando o morador responder, o silêncio tolera 45 s', async () => {
+test('esperando o morador responder, o silêncio tolera 45 s (12/12: e não despede, a IA diz que segue aguardando)', async () => {
   const t = await conversando();
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   await t.tempo.avancar(30_000);
   assert.equal(t.motor.textos.length, 1, 'sem aviso de silêncio enquanto espera a resposta');
   await t.tempo.avancar(16_000);
-  assert.match(t.motor.textos.at(-1), /silêncio/);
+  assert.match(t.motor.textos.at(-1), /continua aguardando a resposta do morador/);
+  assert.doesNotMatch(t.motor.textos.at(-1), /Despeça-se/);
 });
 
 test('aviso do serviço vira [sistema], entra na transcrição e encerra a espera do morador', async () => {
@@ -1192,13 +1199,17 @@ test('avisar_morador repassa documento_tipo à API; documento_tipo fora do enum 
   assert.equal(api.de('iaPedido').length, 1);
 });
 
-test('avisar_morador: documento_invalido da API chega à IA (como sem_contato) e gasta o limite (leva 2, A5)', async () => {
-  const api = apiFalsa({ async iaPedido(id, p) { api.chamadas.push(['iaPedido', id, p]); return { ok: false, motivo: 'documento_invalido' }; } });
+// 12/12 (desencontros d): a recusa não cria pedido nem gasta o uso, e na 2ª o aviso sai sem o documento
+// (antes cada recusa gastava o limite e o aviso podia acabar em "limite" sem sair).
+test('avisar_morador: documento_invalido da API chega à IA (leva 2, A5); a 2ª recusa manda o aviso sem documento', async () => {
+  const api = apiFalsa({ async iaPedido(id, p) { api.chamadas.push(['iaPedido', id, p]); return p.documento ? { ok: false, motivo: 'documento_invalido' } : { ok: true, estado: 'pendente' }; } });
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   const args = { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf', consentimento_rosto: false };
-  for (let i = 0; i < 4; i += 1) assert.deepEqual(await ex('avisar_morador', args), { ok: false, motivo: 'documento_invalido' });
-  assert.deepEqual(await ex('avisar_morador', args), { erro: 'limite' });
-  assert.equal(api.de('iaPedido').length, 4);
+  assert.deepEqual(await ex('avisar_morador', args), { ok: false, motivo: 'documento_invalido' });
+  const r = await ex('avisar_morador', args);
+  assert.deepEqual([r.ok, r.seguir_sem_documento], [true, true]);
+  assert.equal(api.de('iaPedido').length, 3);
+  assert.deepEqual(api.de('iaPedido')[2][2], { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
 });
 
 test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalido chega à IA e gasta o limite (leva 2, A5)', async () => {
@@ -1470,7 +1481,10 @@ test('desencontros: idade cortada ("dois anos") → repete com "eu tenho"; corta
   assert.match(r2.orientacao, /Você tem 18 anos ou mais\?/);
   t.motor.falarIa(PERGUNTA_IDADE_IA);
   t.motor.falarUsuario('Tenho.');
-  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  // a foto espera a fala da IA na fila tocar (ESPERA_FALA_ANTES_DA_FOTO_MS)
+  const foto = t.motor.chamarFerramenta('tirar_foto', {});
+  await t.tempo.avancar(7000);
+  assert.deepEqual(await foto, { ok: true });
   // teto: ainda ambígua na 3ª → sem rosto
   const api2 = apiFalsa();
   const t2 = await conversando({ api: api2 });
@@ -1495,10 +1509,10 @@ test('N3: idade clara na segunda pergunta → a foto sai', async () => {
   t.motor.falarUsuario('Sim.');
   t.motor.falarIa(PERGUNTA_IDADE_IA);
   t.motor.falarUsuario('Tenho six seven.');
-  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'idade_nao_clara');
+  assert.equal((await tirarFoto(t)).motivo, 'idade_nao_clara');
   t.motor.falarIa(PERGUNTA_IDADE_IA);
   t.motor.falarUsuario('Tenho vinte e cinco anos.');
-  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  assert.deepEqual(await tirarFoto(t), { ok: true });
   assert.equal(api.de('iaFoto').length, 1);
 });
 
@@ -1535,7 +1549,7 @@ test('revisão N3: pergunta da idade com outra frase ("A senhora tem mais de 18 
   t.motor.falarUsuario('Sim.');
   t.motor.falarIa('A senhora tem mais de 18 anos?');
   t.motor.falarUsuario('Sim, senhora.');
-  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  assert.deepEqual(await tirarFoto(t), { ok: true });
 });
 
 test('revisão N3: tirar_foto sem a pergunta do rosto não chama iaFoto (pergunta de novo; depois sem rosto)', async () => {
@@ -2111,9 +2125,9 @@ test('auditoria M2: depois de avisar_morador com ok, tirar_foto não chama a API
   t.motor.falarUsuario('Sim.');
   t.motor.falarIa(PERGUNTA_IDADE_IA);
   t.motor.falarUsuario('Tenho.');
-  await t.motor.chamarFerramenta('tirar_foto', {});
+  await tirarFoto(t);
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
-  const r = await t.motor.chamarFerramenta('tirar_foto', {});
+  const r = await tirarFoto(t);
   assert.deepEqual(r, { ok: false, motivo: 'pedido_em_andamento' });
   assert.equal(t.api.de('iaFoto').length, 1);
 });
@@ -3028,9 +3042,10 @@ test('F22/F23: "não atendeu" oferece o responsável (sem cadastro) só com resp
   await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' });
   t.agente.aviso('O morador não atendeu.');
   const o = t.motor.textos.at(-1);
-  assert.match(o, /ofereça avisar pelo aplicativo ou chamar o responsável do condomínio/);
+  // 12/12 (desencontros): uma oferta por vez e o nome no sem_resposta.
+  assert.match(o, /ofereça avisar pelo aplicativo \("Quer que eu avise o morador pelo aplicativo\?"\); se ela não quiser, pergunte "Posso chamar o responsável do condomínio\?"/);
   assert.match(o, /Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso[^.]*\) e depois chame avisar_morador\./);
-  assert.match(o, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro/);
+  assert.match(o, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta e o nome completo que ela já disse[^.]*, sem o resto do cadastro/);
 });
 
 test('F25: "O responsável não atendeu." sem chamada ao responsável em curso é cópia velha (recusa no app + fim do toque)', async () => {

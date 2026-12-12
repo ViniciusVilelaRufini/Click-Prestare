@@ -57,8 +57,46 @@ export function nomeFoiDito(transcricao = []) {
 // Bordas por letra Unicode: o \b do JS não vê o "á" de "lá" como letra.
 const DESISTENCIA = /(?<![\p{L}\p{N}])(?:tchau|até logo|ate logo|até mais|ate mais|até amanhã|deixa (?:pra|para) lá|deixa (?:pra|para) la|desist\p{L}*|esquece|não precisa|nao precisa|vou embora|já vou|volto (?:depois|outra hora|outro dia|mais tarde|amanhã|amanha)|foi engano|engano|liguei errado|não quero mais|nao quero mais)(?![\p{L}\p{N}])/iu;
 
+/**
+ * 12/12 (desencontros: fala-humana 7, motivo-tipo 8): a desistência que desliga a R2. "Peraí, já vou ver
+ * no app", "não precisa" ao rosto (ou à idade, ao documento), "esquece, é o 105" e "não precisa saber, é
+ * pessoal" contavam como desistência e desligavam a rede pelo resto da chamada — justo na recusa do rosto,
+ * o caso que a R2 cobre. O recusouOferta segue com a DESISTENCIA inteira (lá "não, já vou ligar" é recusa).
+ * Revisão 12/12: a exceção ficou larga e perdeu desistências comuns ("Não precisa avisar, eu ligo pra ela",
+ * "Já vou, obrigado", "Foi engano, apertei o 105 sem querer") — sem a desistência, a R2 mandava avisar o
+ * morador contra o pedido do visitante. Agora o "não precisa" só não conta antes de saber/dizer/falar/de
+ * motivo (o "não precisa" a item opcional fica com a RECUSA_DO_ITEM); o "já vou" conta no fim da fala ou
+ * antes de obrigado/tchau/valeu.
+ */
+const DESISTENCIA_FALA = /(?<![\p{L}\p{N}])(?:tchau|até logo|ate logo|até mais|ate mais|até amanhã|deixa (?:pra|para) l[áa]|desist\p{L}*|esquece|n[ãa]o precisa(?!\s+(?:saber|dizer|falar|de motivo)(?![\p{L}\p{N}]))|vou embora|j[áa] vou(?=[\s.!,]*(?:$|obrigad|tchau|valeu))|j[áa] vou indo|volto (?:depois|outra hora|outro dia|mais tarde|amanhã|amanha)|foi engano|engano|liguei errado|n[ãa]o quero mais)(?![\p{L}\p{N}])/iu;
+/**
+ * "Esquece, é o 105" / "foi engano, é o bloco B" / "liguei errado, era pro 104": correção na mesma fala,
+ * não desistência. Revisão 12/12: só com a unidade (ou o nome) apresentada como a certa ("é o", "era pro",
+ * "queria o"); qualquer número fazia do engano uma correção ("apertei o 105 sem querer", "era o 205 do
+ * outro prédio"). Com "sem querer", "errado", "outro prédio/condomínio" ou "desculpa", é engano mesmo.
+ */
+const CORRIGIVEL = /(?<![\p{L}\p{N}])(?:esquece|foi engano|engano|liguei errado)(?![\p{L}\p{N}])/giu;
+const CORRECAO = /(?<![\p{L}\p{N}])(?:(?:é|era|seria|quero|queria)\s+(?:o|a|no|na|do|da|pro|pra|para\s+o|para\s+a)\s+(?:\d|(?:bloco|apartamento|apto|casa|unidade|torre|zero|um|uma|dois|duas|tr[êe]s|quatro|cinco|seis|sete|oito|nove|cento|duzentos|trezentos|quatrocentos|quinhentos|seiscentos|setecentos|oitocentos|novecentos)(?![\p{L}\p{N}]))|(?:nome|sobrenome)(?:\s+d[ea]l[ea])?\s+(?:é|era)(?![\p{L}\p{N}]))/iu;
+const ENGANO_MESMO = /sem querer|errad|outr[oa]\s+(?:pr[ée]dio|condom[íi]nio)|desculp/iu;
+/** A resposta à pergunta de um item opcional (rosto, idade, documento): recusa do item, não do atendimento. */
+const RECUSA_DO_ITEM = /(?<![\p{L}\p{N}])(?:n[ãa]o precisa|deixa (?:pra|para) l[áa]|esquece)(?![\p{L}\p{N}])/giu;
+const PERGUNTA_DE_ITEM = /\bautoriza\b[^?]*\b(?:rosto|reconhecimento facial)\b|\b(?:18|dezoito) anos\b|\bmaior de idade\b|\bsua idade\b|\b(?:documento|cpf|rg)\b/i;
+
+function desistiuNaFala(texto, iaAntes) {
+  let t = String(texto ?? '');
+  if (iaAntes && PERGUNTA_DE_ITEM.test(iaAntes)) t = t.replace(RECUSA_DO_ITEM, ' ');
+  const semEngano = t.replace(CORRIGIVEL, ' ');
+  if (CORRECAO.test(t) && !ENGANO_MESMO.test(semEngano)) t = semEngano;
+  return DESISTENCIA_FALA.test(t);
+}
+
 export function visitanteDesistiu(transcricao = []) {
-  return transcricao.some((f) => f?.papel === 'visitante' && DESISTENCIA.test(String(f.texto ?? '')));
+  let ia = null;
+  for (const f of transcricao) {
+    if (f?.papel === 'ia') ia = String(f.texto ?? '');
+    else if (f?.papel === 'visitante' && desistiuNaFala(f.texto, ia)) return true;
+  }
+  return false;
 }
 
 /**

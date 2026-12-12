@@ -204,6 +204,17 @@ function idadeDaFala(texto) {
   return corrigiu(p.split(' ').slice(primeira.fim + 1, ultima.ini)) ? ultima : primeira;
 }
 
+/**
+ * Integração (12/12): a idade escolhida (a primeira, sem correção) tem outra idade plausível menor de 18
+ * na mesma fala ("meu pai tem 45, eu tenho 16"; "tenho 40, vim com meu filho de 15")? Então não se sabe
+ * de quem é cada uma, e a maioridade não sai da primeira.
+ */
+function idadesDoutroLado(p, escolhida) {
+  const plausiveis = idadesDitas(p).filter((x) => x.idade >= IDADE_MINIMA_PLAUSIVEL);
+  if (plausiveis[0]?.ini !== escolhida.ini) return false; // a correção ("dezessete, não, vinte e sete") decide
+  return plausiveis.some((x) => x !== plausiveis[0] && x.idade - (x.aFazer ? 1 : 0) < 18);
+}
+
 // Revisão (12/12): entre o marcador da correção e a idade nova só cabe "eu tenho", "sou", "na verdade"
 // ou um vocativo; e ninguém de terceira pessoa no meio — "Tenho 17. Não, quem vai entrar é meu pai, ele
 // tem 45" e "Dezessete. Não, mas minha mãe tem quarenta" davam maior com a idade de outra pessoa.
@@ -232,6 +243,9 @@ function idadeEmAnos(texto) {
   const d = idadeDaFala(texto);
   return d == null ? null : d.idade - (d.aFazer ? 1 : 0);
 }
+
+/** "Sou maior de idade", "de menor": a resposta sem número que diz a maioridade com todas as letras. */
+const IDADE_EXPLICITA = /\b(?:maior|menor) de idade\b|\bde (?:maior|menor)\b|\bsou (?:maior|menor)\b/;
 
 /**
  * Palavras de uma resposta de maioridade sem número (N3, 12/12): o sim, o verbo da pergunta e o que
@@ -279,8 +293,12 @@ const NAO_TEM = /\bnao tenho\b|\btenho nao\b|\bainda nao\b|\bnem tenho\b|\bnao s
  * pergunta ("Tenho." / "Sou maior." são o sim natural em pt-BR, I3). N3 (12/12, chamada 136): "tenho
  * six seven" passava pelo "tenho"; palavra estranha, pergunta de volta ou dúvida ("acho que sim")
  * deixam a resposta ambígua.
+ * Revisão 12/12: `exigeNumero` (a pergunta aberta, "Qual a sua idade?") — sem número nem "maior/menor de
+ * idade" a resposta é ambígua: o "Eu tenho." com o número cortado não é o sim da pergunta de sim ou não.
+ * Integração (12/12): duas idades sem correção, uma de cada lado do 18 ("meu pai tem 45, eu tenho 16"),
+ * não escolhem a primeira: a primeira menor decide 'menor'; senão fica ambígua (a IA pergunta).
  */
-export function avaliarIdade(texto) {
+export function avaliarIdade(texto, { exigeNumero = false } = {}) {
   if (perguntaDeVolta(texto)) return 'ambigua';
   let p = semFrasesDeVolta(pontuada(texto)).replace(IDADE_SIM_IDIOMA, ' sim ').replace(IDADE_NEUTRA, ' ');
   if (NAO_SOU_MENOR.test(p)) {
@@ -289,6 +307,7 @@ export function avaliarIdade(texto) {
   }
   const t = semVirgula(p);
   if (!t) return 'ambigua';
+  if (exigeNumero && !idadesDitas(p).length && !IDADE_EXPLICITA.test(t)) return 'ambigua';
   const d = idadeDaFala(p);
   // 12/12 (dono): "tenho 22 anos" já é maior. Mas o ASR corta o começo ("vinte e dois anos" vira "dois
   // anos", chamada 204) e o 2 virava menor: idade abaixo de 12 é corte, não criança no interfone —
@@ -297,7 +316,9 @@ export function avaliarIdade(texto) {
     if (d.idade < IDADE_MINIMA_PLAUSIVEL) return 'ambigua';
     if (/\bmenos de\b/.test(t)) return d.idade <= 18 ? 'menor' : 'ambigua';
     if (d.idade === 18 && NAO_TEM.test(t)) return 'menor';
-    return d.idade - (d.aFazer ? 1 : 0) >= 18 ? 'maior' : 'menor';
+    const anos = d.idade - (d.aFazer ? 1 : 0);
+    if (anos >= 18 && idadesDoutroLado(p, d)) return 'ambigua';
+    return anos >= 18 ? 'maior' : 'menor';
   }
   if (NEGACAO.test(t) || /\bmenor\b/.test(t)) return 'menor';
   // Desencontros (12/12): "Menos." é a resposta de quem não tem 18 ("18 anos ou mais?").
@@ -305,10 +326,6 @@ export function avaliarIdade(texto) {
   if (!t.split(' ').every((w) => PALAVRAS_DA_IDADE.has(w) || ENCHIMENTO_DA_IDADE.has(w))) return 'ambigua';
   // "Maior." e "Mais." (desencontros 12/12) são a resposta natural a "18 anos ou mais?".
   return SIM.test(t) || SIM_DA_IDADE.test(t) || /\b(tenho|sou|maior|mais)\b/.test(t) || /\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
-}
-
-function respostaMaior(texto) {
-  return avaliarIdade(texto) === 'maior';
 }
 
 /**
@@ -377,7 +394,7 @@ const NUMERO_FALADO = `(?:\\d{1,3}|(?:${alternativas(DEZENAS)})(?: e (?:${altern
  * pessoa, com "anos" ou a pausa depois do número — "minha mãe tem 40 anos", "conheço ele há 20 anos",
  * "vim com 20 caixas" e "tenho 20 caixas" levavam a foto sem a pergunta e a idade de outra coisa à prova.
  */
-const IDADE_NO_ROSTO = new RegExp(`\\b(?:tenho|fiz|faco|completei|to com|tou com|estou com)(?: quase)? ${NUMERO_FALADO}(?= anos\\b| ,|$)|\\bsou (?:de )?(?:maior|menor)\\b`);
+const IDADE_NO_ROSTO = new RegExp(`\\b(?:tenho|fiz|faco|completei|to com|tou com|estou com)(?: quase)? ${NUMERO_FALADO}(?= anos\\b| ,|$| ainda\\b| sim\\b)|\\bsou (?:de )?(?:maior|menor)\\b`);
 // Outra pessoa (ou outro tempo) antes da idade: "ele tem 40 e eu tenho 16" fica para a pergunta.
 const OUTRA_PESSOA_ANTES = /\b(?:ha|faz|tem|ele|ela|meu|minha)\b/;
 
@@ -404,6 +421,23 @@ function respostaDaIdade(lista) {
 }
 
 /**
+ * Revisão 12/12: a muleta "Qual a sua idade? Pode responder começando com eu tenho." é pergunta aberta — o
+ * "Eu tenho." (com o número cortado pelo meio-duplex, ou ainda por vir) não é o sim da pergunta de sim ou
+ * não e passava como maior. Depois de uma pergunta aberta, só o número ou o "maior de idade" respondem.
+ */
+// Integração (12/12): a repetição da idade cortada ("Pode repetir a sua idade começando com eu tenho?") também.
+const PERGUNTA_ABERTA = /\bqual (e )?a sua idade\b|\bquantos anos\b|\brepetir a sua idade\b/;
+function avaliarRespostaDaIdade(lista, resposta) {
+  if (resposta == null) return 'ambigua';
+  let aberta = false;
+  for (let k = lista.length - 1; k >= 0; k -= 1) {
+    const t = lista[k]?.papel === 'ia' ? simples(lista[k].texto) : '';
+    if (PERGUNTA_IDADE.test(t)) { aberta = PERGUNTA_ABERTA.test(t); break; }
+  }
+  return avaliarIdade(resposta, { exigeNumero: aberta });
+}
+
+/**
  * A pergunta da idade na conversa (N3, 12/12): quantas vezes a IA perguntou, a resposta à última vez
  * e a avaliação dela (sem resposta: 'ambigua'). O agente confere antes da foto. `corte: true` quando a
  * resposta ficou ambígua por um número abaixo de 12 ("dois anos" era "vinte e dois", desencontros 12/12).
@@ -412,7 +446,7 @@ export function idadeNaFala(transcricao) {
   const lista = Array.isArray(transcricao) ? transcricao : [];
   const perguntas = contarPerguntas(lista, PERGUNTA_IDADE);
   const resposta = respostaDaIdade(lista);
-  const avaliacao = resposta == null ? 'ambigua' : avaliarIdade(resposta);
+  const avaliacao = avaliarRespostaDaIdade(lista, resposta);
   const corte = avaliacao === 'ambigua' && resposta != null && (idadeDita(resposta) ?? IDADE_MINIMA_PLAUSIVEL) < IDADE_MINIMA_PLAUSIVEL;
   return { perguntas, resposta, avaliacao, ...(corte ? { corte } : {}) };
 }
@@ -458,7 +492,7 @@ export function conferirConsentimento(transcricao, args) {
   const falaRosto = args?.consentimento_rosto === true ? respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO, PERGUNTA_IDADE) : null;
   const rosto = falaRosto != null && respostaSim(falaRosto);
   const falaIdade = rosto && args?.maior_idade === true ? respostaDaIdade(lista) : null;
-  const maior = falaIdade != null && respostaMaior(falaIdade);
+  const maior = avaliarRespostaDaIdade(lista, falaIdade) === 'maior';
   const anos = maior ? idadeEmAnos(falaIdade) : null;
   return {
     consentimento_rosto: rosto,

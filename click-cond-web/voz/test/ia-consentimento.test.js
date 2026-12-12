@@ -441,3 +441,53 @@ test('revisão: depois da pergunta de volta ao rosto, a pergunta da idade (mesmo
   const r = [...so(PERGUNTA_ROSTO, 'Como?'), { papel: 'ia', texto: 'Posso cadastrar o seu rosto no reconhecimento facial?' }, { papel: 'visitante', texto: 'Sim' }];
   assert.equal(rostoNaFala(r).avaliacao, 'sim');
 });
+
+// Revisão 12/12 (d-conversa), unida à conferência da d-conf (uma regra só, em consentimento.js).
+test('revisão: aniversário que vem e idade de outra pessoa não dão maior; "sim" sem número com exigeNumero é ambígua', () => {
+  for (const f of ['Faço 18 anos semana que vem.', 'Vou fazer dezoito.', 'Quase 18.', 'Tenho 17, faço 18 semana que vem.']) {
+    assert.equal(avaliarIdade(f), 'menor', f);
+  }
+  // duas idades sem correção, uma de cada lado do 18: não se sabe de quem é a primeira
+  for (const f of ['Meu pai tem 45, eu tenho 16.', 'Tenho 40, vim com meu filho de 15 anos.']) assert.equal(avaliarIdade(f), 'ambigua', f);
+  for (const f of ['Tenho trinta.', 'Sou maior de idade.', 'Tenho 30, minha mãe tem 60.']) assert.equal(avaliarIdade(f, { exigeNumero: true }), 'maior', f);
+  for (const f of ['Isso, sim.', 'Sim.', 'Eu tenho.', 'Tenho sim.', 'Não entendi.']) assert.equal(avaliarIdade(f, { exigeNumero: true }), 'ambigua', f);
+  assert.equal(avaliarIdade('Não, tenho 16.', { exigeNumero: true }), 'menor');
+});
+
+test('revisão: a idade dita no sim ao rosto só em primeira pessoa com número; "tenho N" < 18 é menor', () => {
+  const idade = (f) => idadeNaFala(so(PERGUNTA_ROSTO, f)).avaliacao;
+  for (const [f, anos] of [['Pode, tenho 35 anos.', 35], ['Autorizo, tenho quarenta.', 40], ['Claro, já tenho 60 anos, pode tirar.', 60]]) {
+    assert.equal(idade(f), 'maior', f);
+    assert.equal(conferirConsentimento(so(PERGUNTA_ROSTO, f), tudo).prova.idade_anos, anos, f);
+  }
+  assert.equal(idade('Sim, sou maior de idade.'), 'maior');
+  for (const f of ['Pode. Tenho 17, faço 18 anos semana que vem.', 'Pode, tenho dezessete, vou fazer dezoito anos.', 'Pode sim, tenho 17, quase 18 anos.', 'Pode. Tenho 16, vim com meu pai, ele tem 45 anos.', 'Pode, não tenho 18 ainda.', 'Sou menor de idade.', 'Pode. Faço 18 anos semana que vem.']) {
+    assert.equal(idade(f), 'menor', f);
+  }
+  // sem a idade de quem responde (ou com a de outra pessoa junto): a IA pergunta a idade
+  for (const f of ['Sim, pode. Eu tenho sim.', 'Pode, meu pai tem 45 anos.', 'Pode, tenho 40, vim com meu filho de 15 anos.', 'Pode, tenho 20 minutos só.', 'Pode, moro aqui há 20 anos.', 'Sim, pode, o final do CPF é 488 52.', 'Pode, tenho dois.', 'Vim ver minha mãe, tenho 30 anos.']) {
+    assert.equal(idade(f), 'ambigua', f);
+  }
+});
+
+test('revisão: as outras frases da pergunta da idade contam; a confirmação do CPF ou do apartamento com 18 não', () => {
+  for (const p of ['Você tem 18 anos ou mais?', 'Você tem mais de 18?', 'Você tem dezoito ou mais?', 'E você é maior de idade?', 'Qual a sua idade?']) assert.equal(idadeNaFala(so(p, 'Tenho trinta.')).perguntas, 1, p);
+  for (const p of ['O seu CPF é 529 982 247 18, certo?', 'É o apartamento 18 do bloco B?', 'Qual é o seu nome?']) assert.equal(idadeNaFala(so(p, 'Isso.')).perguntas, 0, p);
+});
+
+test('revisão: à pergunta aberta ("Qual a sua idade?", "Quantos anos você tem?", a repetição "começando com eu tenho") só o número ou "maior de idade" é maior', () => {
+  for (const p of ['Desculpe, não entendi. Qual a sua idade? Pode responder começando com eu tenho.', 'Quantos anos você tem?', 'Desculpe, não ouvi o começo. Pode repetir a sua idade começando com eu tenho?']) {
+    for (const f of ['Eu tenho.', 'Tenho sim.', 'Sim.']) {
+      const t = [{ papel: 'ia', texto: PERGUNTA_ROSTO }, { papel: 'visitante', texto: 'sim' }, { papel: 'ia', texto: p }, { papel: 'visitante', texto: f }];
+      assert.equal(idadeNaFala(t).avaliacao, 'ambigua', `${p} → ${f}`);
+      assert.equal(conferirConsentimento(t, tudo).maior_idade, false, `${p} → ${f}`);
+    }
+    for (const f of ['Eu tenho 25.', 'Sou maior de idade.']) {
+      const t = [{ papel: 'ia', texto: PERGUNTA_ROSTO }, { papel: 'visitante', texto: 'sim' }, { papel: 'ia', texto: p }, { papel: 'visitante', texto: f }];
+      assert.equal(idadeNaFala(t).avaliacao, 'maior', `${p} → ${f}`);
+      assert.equal(conferirConsentimento(t, tudo).maior_idade, true, `${p} → ${f}`);
+    }
+  }
+  // A pergunta de sim ou não continua aceitando o "tenho".
+  assert.equal(idadeNaFala(conversa('sim', 'Tenho.')).avaliacao, 'maior');
+});

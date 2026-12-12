@@ -22,7 +22,9 @@ function motivoEstrangeiro(motivo) {
   const t = String(motivo ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
   return t === 'visitante estrangeiro';
 }
-const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos', DOCUMENTO_INVALIDO]);
+const PEDIDO_PENDENTE = 'pedido_pendente';
+const ORIENTACAO_PEDIDO_PENDENTE = 'O morador já foi avisado e ainda não respondeu. Diga que ele já recebeu o aviso e que você segue aguardando a resposta; nunca diga que não conseguiu falar com ele.';
+const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', PEDIDO_PENDENTE, 'limite_pedidos', DOCUMENTO_INVALIDO]);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 // nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato', 'nao_permitido']);
@@ -38,6 +40,7 @@ const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_
 /** Depois desta resposta documento_invalido na mesma chamada, a IA desiste do documento (A, sintético 39). */
 const DOCUMENTO_INVALIDO_DESISTE_NA = 2;
 const INSTRUCAO_SEM_DOCUMENTO = 'Não peça o documento de novo; siga sem documento e avise o morador.';
+const INSTRUCAO_AVISO_SEM_DOCUMENTO = 'O documento não foi aceito e o aviso saiu sem documento. Não peça o documento de novo; diga que avisou o morador e que aguarda a resposta.';
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 
 /** Limites por chamada (o que passar disso volta { erro: 'limite' } sem ir à API). */
@@ -69,7 +72,7 @@ export const DESCRICAO_NOME_VISITANTE =
 const tipoDocumento = () => ({
   type: 'string',
   enum: TIPOS_DOCUMENTO,
-  description: 'O que a pessoa disse que o documento é: cpf, rg ou outro. Mande sempre que mandar documento.',
+  description: 'cpf, rg ou outro: o que a pessoa disse ou o que o número mostra (11 dígitos é cpf). Mande sempre que mandar documento.',
 });
 
 export const FERRAMENTAS = Object.freeze([
@@ -92,8 +95,9 @@ export const FERRAMENTAS = Object.freeze([
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       documento_tipo: tipoDocumento(),
       empresa: texto('Empresa de quem está no portão (serviço ou entrega); omita se não houver.', MAX_EMPRESA),
-      motivo: texto('Motivo da visita, em poucas palavras.'),
-      tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'visita, entrega, servico (prestador) ou outro.' },
+      // 12/12 (desencontros f): o motivo recusado e o tipo outro (motorista de corrida, buscar alguém, coleta).
+      motivo: texto('Motivo da visita, em poucas palavras; se a pessoa não quis dizer, o que ela disse (ex.: assunto pessoal) ou "não quis informar".'),
+      tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'visita, entrega (trouxe algo), servico (prestador) ou outro (motorista de corrida esperando passageiro, quem veio buscar alguém, coleta de pacote, quem não quis dizer o nome: ninguém é cadastrado).' },
       consentimento_rosto: {
         type: 'boolean',
         description: 'Obrigatório em visita e servico: verdadeiro só se a própria pessoa respondeu com um sim claro que autoriza cadastrar o rosto dela no reconhecimento facial; qualquer outra resposta é falso. Omita em entrega e outro.',
@@ -171,6 +175,13 @@ export const FERRAMENTAS = Object.freeze([
 const INVALIDO = Object.freeze({ erro: 'argumentos_invalidos' });
 const invalidoCampo = (campo) => ({ erro: 'argumentos_invalidos', campo });
 
+/**
+ * 12/12 (desencontros d, unidade 11): o limite do identificar_unidade chegava a um fluxo legítimo (ASR
+ * errando a unidade) e a IA ficava sem saída: só "não use de novo essa ferramenta". Agora vem a saída.
+ */
+const ORIENTACAO_UNIDADE_LIMITE = 'Não dá para procurar mais a unidade nesta chamada. Diga que não conseguiu identificar a unidade e ofereça chamar o responsável do condomínio (chamar_responsavel com motivo pedido_do_visitante); se a pessoa não quiser, oriente usar o QR Code ou o PIN do convite no leitor e despeça-se.';
+const comSaida = (nome, r) => (nome === 'identificar_unidade' && r?.erro === 'limite' ? { ...r, orientacao: ORIENTACAO_UNIDADE_LIMITE } : r);
+
 /** Erro HTTP da API que a IA precisa entender (o resto vira "indisponivel"). */
 function erroDaApi(e) {
   if (e?.status === 409) return { erro: 'fora_da_ia' }; // a chamada já não está com a portaria virtual
@@ -178,26 +189,38 @@ function erroDaApi(e) {
   return null;
 }
 
-/** Texto obrigatório de 1 a `max` caracteres (opcional: ausente/vazio = ''); `null` se inválido. */
 /**
- * C06 (12/12): a prova do consentimento anexada pelo agente — três textos curtos, senão nada.
- * Desencontros (12/12): mais a idade dita em anos (idade_anos, 18–120, o que a API aceita), que o
- * agente anota e que se perdia aqui.
+ * C06 (12/12): a prova do consentimento anexada pelo agente — três textos curtos, senão nada. Desencontros
+ * (12/12): mais a idade em anos, quando dita (inteiro 18–120, a faixa da API); remontar a prova só com os
+ * três textos a cortava antes do HTTP, e a idade em anos nunca chegava ao pedido.
  */
 function provaValida(p) {
   if (!p || typeof p !== 'object') return null;
   const curto = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
   const prova = { versao: curto(p.versao, 20), rosto: curto(p.rosto, 200), idade: curto(p.idade, 200) };
-  const anos = Number.isInteger(p.idade_anos) && p.idade_anos >= 18 && p.idade_anos <= 120 ? p.idade_anos : null;
-  return prova.versao && prova.rosto && prova.idade ? { ...prova, ...(anos != null ? { idade_anos: anos } : {}) } : null;
+  if (!prova.versao || !prova.rosto || !prova.idade) return null;
+  const anos = p.idade_anos;
+  return Number.isInteger(anos) && anos >= 18 && anos <= 120 ? { ...prova, idade_anos: anos } : prova;
 }
 
+/** Texto obrigatório de 1 a `max` caracteres (opcional: ausente/vazio = ''); `null` se inválido. */
 function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {
   if (v == null && opcional) return '';
   if (typeof v !== 'string') return null;
   const t = v.trim();
   if ((!t && !opcional) || t.length > max) return null;
   return t;
+}
+
+/**
+ * 12/12 (desencontros d): o novo pedido do nome manda começar com "meu nome é" (a muleta contra o corte do
+ * começo). A descrição já manda tirar, mas o modelo às vezes copia a fala: o "meu nome é"/"me chamo" do
+ * começo sai do nome do visitante antes da API (o convite e o bloqueio comparam o nome).
+ */
+const APRESENTACAO = /^(?:o\s+)?(?:meu\s+nome\s+[ée]|me\s+chamo)[\s,:]+(?=\S)/iu;
+function nomeDoVisitante(v) {
+  const t = textoValido(v);
+  return t == null ? t : t.replace(APRESENTACAO, '');
 }
 
 /** documento_tipo opcional: ausente → '' ; fora do enum → null (inválido). */
@@ -211,7 +234,7 @@ const cortar = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
  */
 function nomeEDocumento(a) {
   if (a.nome == null || (typeof a.nome === 'string' && !a.nome.trim())) return null;
-  const nome = textoValido(a.nome);
+  const nome = nomeDoVisitante(a.nome);
   const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
   const documentoTipo = tipoDocumentoValido(a.documento_tipo);
   if (nome == null || documento == null || documentoTipo == null) return INVALIDO;
@@ -222,7 +245,6 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
   const tag = `[ia ${idChamada}]`;
   const usos = {};
   let documentosInvalidos = 0; // respostas documento_invalido do esperados_hoje nesta chamada
-  let encerrou = false;
   const falasDitas = new Set(); // N4: o `diga` do identificar_unidade já repassado nesta chamada
 
   function dentroDoLimite(nome) {
@@ -257,12 +279,13 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       if (Array.isArray(r?.blocos)) {
         saida.blocos = r.blocos.filter((b) => typeof b === 'string').slice(0, 20).map((b) => cortar(b, 40));
       }
-      if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortar(r.orientacao, 120);
+      // 12/12 (desencontros, prompt-x-codigo 11): 120 cortava a orientação da API no meio ("do apa").
+      if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortar(r.orientacao, 240);
       return { ...saida, ...diga };
     },
 
     async avisar_morador(a) {
-      const nome = textoValido(a.nome);
+      const nome = nomeDoVisitante(a.nome);
       const motivo = textoValido(a.motivo, { opcional: true });
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const empresa = textoValido(a.empresa, { opcional: true, max: MAX_EMPRESA });
@@ -288,8 +311,29 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         const prova = provaValida(a.prova_consentimento);
         if (consentimentoRosto === true && a.maior_idade === true && prova) pedido.prova_consentimento = prova;
       }
-      const r = await api.iaPedido(idChamada, pedido);
-      if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
+      let r = await api.iaPedido(idChamada, pedido);
+      // 12/12 (desencontros d, documento 0): o documento_invalido do aviso não tinha teto — cada recusa
+      // gastava um dos usos e o aviso podia acabar em "limite" sem nunca sair. A recusa não cria pedido
+      // (não gasta o uso) e conta no mesmo teto do esperados_hoje: na 2ª, o aviso sai sem o documento.
+      let semDocumento = false;
+      if (r?.motivo === DOCUMENTO_INVALIDO && pedido.documento) {
+        usos.avisar_morador -= 1;
+        documentosInvalidos += 1;
+        if (documentosInvalidos >= DOCUMENTO_INVALIDO_DESISTE_NA && dentroDoLimite('avisar_morador')) {
+          delete pedido.documento;
+          delete pedido.documento_tipo;
+          semDocumento = true;
+          log.info(`${tag} avisar_morador: documento recusado de novo; o aviso sai sem documento`);
+          r = await api.iaPedido(idChamada, pedido);
+        }
+      }
+      if (r?.ok === true) {
+        const ok = { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
+        return semDocumento ? { ...ok, seguir_sem_documento: true, instrucao: INSTRUCAO_AVISO_SEM_DOCUMENTO } : ok;
+      }
+      // 12/12 (tempo-turnos 4): o aviso repetido com o pedido no ar caía no "não deu certo" do prompt e a
+      // IA desmentia o aviso que o morador já tinha recebido.
+      if (r?.motivo === PEDIDO_PENDENTE) return { ok: false, motivo: PEDIDO_PENDENTE, orientacao: ORIENTACAO_PEDIDO_PENDENTE };
       return MOTIVOS_PEDIDO.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
@@ -326,7 +370,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     },
 
     async esperados_hoje(a) {
-      const nome = textoValido(a.nome_visitante);
+      const nome = nomeDoVisitante(a.nome_visitante);
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const documentoTipo = tipoDocumentoValido(a.documento_tipo);
       const tipo = a.tipo == null || a.tipo === '' ? '' : TIPOS_PEDIDO.includes(a.tipo) ? a.tipo : null;
@@ -380,7 +424,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         if (!dito && a.motivo === 'sem_resposta') return invalidoCampo('nome');
         if (dito === INVALIDO) return INVALIDO;
       } else if (dito === INVALIDO) {
-        const nome = textoValido(a.nome);
+        const nome = nomeDoVisitante(a.nome);
         dito = nome ? { nome } : null;
       }
       if (!dentroDoLimite('chamar_responsavel')) return { erro: 'limite' };
@@ -407,13 +451,12 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     async encerrar(a) {
       const resumo = typeof a.resumo === 'string' ? a.resumo.trim().slice(0, MAX_TEXTO) : null;
       if (resumo == null || !CLASSIFICACOES.includes(a.classificacao)) return INVALIDO;
-      if (!encerrou) {
-        encerrou = true;
-        try {
-          aoEncerrar?.({ resumo, classificacao: a.classificacao });
-        } catch (e) {
-          log.warn(`${tag} encerrar falhou: ${e.message}`);
-        }
+      // 12/12: o dono decide se repete (o agente ignora a despedida em curso e refaz a que foi desfeita
+      // porque a pessoa voltou a falar).
+      try {
+        aoEncerrar?.({ resumo, classificacao: a.classificacao });
+      } catch (e) {
+        log.warn(`${tag} encerrar falhou: ${e.message}`);
       }
       return { ok: true };
     },
@@ -436,13 +479,13 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       }
     })();
     try {
-      const r = await fn(a);
+      const r = comSaida(nome, await fn(a));
       log.info(`${tag} ferramenta ${nome} args=${argsLog} → ${resumirResultado(r)}`);
       return r;
     } catch (e) {
       const conhecido = erroDaApi(e);
       log.warn(`${tag} ferramenta ${nome} args=${argsLog} → ${conhecido ? conhecido.erro : 'indisponível'}: ${e.message}`);
-      return conhecido ?? { erro: 'indisponivel' };
+      return comSaida(nome, conhecido) ?? { erro: 'indisponivel' };
     }
   };
 }
