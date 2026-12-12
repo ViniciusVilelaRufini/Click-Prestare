@@ -293,6 +293,8 @@ describe('InterfoneFotoService.tickIa — documento e empresa ditos ao interfone
     ...extra,
   });
 
+  // C07/C12 (12/12): além de documento e empresa, saem motivo e recado e o nome vira iniciais (ver
+  // interfone-foto.retencao-pedidos.spec.ts); toda linha passada do prazo passa uma vez, qualquer estado.
   it('pedidos com mais de 90 dias (qualquer estado) perdem documento e empresa; o resto fica', async () => {
     const banco = criarBancoFalso({
       interfone_Chamadas: [],
@@ -307,13 +309,22 @@ describe('InterfoneFotoService.tickIa — documento e empresa ditos ao interfone
     const svc = new InterfoneFotoService(banco.prisma);
     svc.agora = () => AGORA;
     const antes = banco.tabelas['interfone_Pedidos'].map((p: any) => ({ ...p }));
-    await expect(svc.tickIa()).resolves.toBe(3);
+    await expect(svc.tickIa()).resolves.toBe(4);
     const [p1, p2, p3, p4, p5] = banco.tabelas['interfone_Pedidos'];
-    for (const [p, a] of [[p1, antes[0]], [p2, antes[1]], [p3, antes[2]]]) {
-      expect(p).toEqual({ ...a, documento: null, empresa: null });
+    for (const [p, a] of [[p1, antes[0]], [p2, antes[1]], [p3, antes[2]], [p5, antes[4]]]) {
+      expect(p).toEqual({
+        ...a,
+        documento: null,
+        empresa: null,
+        motivo: null,
+        mensagem: null,
+        nome_falado: 'C. S.',
+        nome_ouvido: null,
+        anonimizado_em: new Date(AGORA),
+      });
     }
+    expect(p1.id_visita).toBe(9);
     expect(p4).toEqual(antes[3]);
-    expect(p5).toEqual(antes[4]);
     await expect(svc.tickIa()).resolves.toBe(0);
   });
 });

@@ -7,6 +7,7 @@
 import { randomUUID } from 'node:crypto';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { horaSaoPaulo, horaPorExtenso } from './hora.js';
+import { mascararTexto } from './mascara.js';
 import { criarPonteIa, ESPERA_ACK_MS } from './ponte-ia.js';
 
 const LIMITE_MS = 180_000;
@@ -168,7 +169,8 @@ export function criarProva({
         },
         aoTexto: ({ papel, texto, final }) => {
           if (!final) return;
-          log.info(`[ia-prova] ${papel === 'USER' ? 'visitante' : 'IA'}: ${texto}`);
+          // C07 (12/12): o journald guarda o log; documento e telefone ditos não vão crus para lá.
+          log.info(`[ia-prova] ${papel === 'USER' ? 'visitante' : 'IA'}: ${mascararTexto(texto)}`);
           if (papel === 'USER') s.esperando = { falaEm: s.midia?.ultimaFalaEm() ?? null, finalEm: relogio() };
         },
         aoInterrompido: () => s.midia?.limpar(),

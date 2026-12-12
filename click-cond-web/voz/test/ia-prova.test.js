@@ -325,6 +325,17 @@ test('linha [ia-prova] fim com latências, uso e custo', async () => {
   assert.ok(t.log.linhas.some(([, l]) => l.includes('que horas são?')));
 });
 
+// C07 (12/12): a prova registrava a fala crua no journald (sem prazo) — CPF e telefone ditos ficavam lá.
+test('prova: a fala vai ao log mascarada (documento e telefone saem)', async () => {
+  const t = await atendida('fac-12', '9990');
+  const m = t.motores[0];
+  m.opcoes.aoTexto({ papel: 'USER', texto: 'meu cpf é 529.982.247-25 e o telefone 17 99660 8148', final: true });
+  const linha = t.log.linhas.find(([, l]) => l.startsWith('[ia-prova] visitante:'));
+  assert.ok(linha, 'fala logada');
+  assert.doesNotMatch(linha[1], /529|8148/);
+  assert.match(linha[1], /\[removido\]/);
+});
+
 test('visitante desliga no meio da montagem: canal IA criado depois é derrubado, nada fica aberto', async () => {
   const t = montar();
   let liberar;

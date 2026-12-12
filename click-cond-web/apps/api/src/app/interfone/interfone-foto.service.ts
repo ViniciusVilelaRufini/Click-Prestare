@@ -12,6 +12,7 @@ import { CACA_LEMBRADA_MS, CacadorDeRosto } from './cacador-rosto';
 import type { ResultadoTentativa, StatusRosto } from './cacador-rosto';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela, contarComIntervalo } from './estado-interfone';
+import { descricaoAlertaIaExpurgada } from './alerta-ia-padrao';
 
 /** Trava "foto do rosto em curso" entre as instâncias (snapshot + Rekognition levam até ~12 s). */
 const ROSTO_TRAVA_MS = 20_000;
@@ -40,6 +41,21 @@ export const FOTO_SEM_VISITA_RETENCAO_HORAS = 24;
 export const PREFIXOS_FOTO_INTERFONE: readonly string[] = ['interfone/'];
 const DIA_MS = 24 * 3_600_000;
 const FOTOS_VERIFICA_MS = 3_600_000;
+/** Partículas que não viram inicial ("Maria de Lourdes" → "M. L."). */
+const PARTICULAS_NOME = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'di', 'du', 'del']);
+
+/**
+ * C07/C12 (12/12): o nome dito à portaria virtual reduzido às iniciais depois do prazo ("Carlos
+ * Souza" → "C. S."). Sem nenhuma letra: "Visitante" (a coluna é NOT NULL).
+ */
+export function iniciaisDoNome(nome: string | null | undefined): string {
+  const partes = String(nome ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter((p) => /\p{L}/u.test(p) && !PARTICULAS_NOME.has(p.toLowerCase()));
+  const letras = partes.map((p) => (p.match(/\p{L}/u)?.[0] ?? '').toUpperCase()).filter(Boolean);
+  return letras.length ? letras.map((l) => `${l}.`).join(' ') : 'Visitante';
+}
 const LOTE_FOTOS = 500;
 const LOTE_IA = 500;
 
@@ -525,33 +541,74 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
     }
     if (apagadas) this.logger.log(`Interfone: conversa da IA apagada em ${apagadas} chamada(s) com mais de ${dias} dias.`);
     const pedidos = await this.limparDadosDosPedidos(limite);
-    if (pedidos) this.logger.log(`Interfone: documento/empresa apagados em ${pedidos} pedido(s) com mais de ${dias} dias.`);
-    return apagadas + pedidos;
+    if (pedidos) this.logger.log(`Interfone: pedido(s) anonimizado(s) (nome em iniciais, sem motivo, recado, documento e empresa): ${pedidos}, com mais de ${dias} dias.`);
+    const alertas = await this.limparAlertasDaIa(limite);
+    if (alertas) this.logger.log(`Interfone: texto da conversa tirado de ${alertas} alerta(s) da portaria virtual com mais de ${dias} dias.`);
+    return apagadas + pedidos + alertas;
   }
 
-  /** Documento e empresa ditos ao interfone, nos pedidos criados antes de `limite`, em lotes por id. */
+  /**
+   * Pedidos ao morador criados antes de `limite`, em lotes por id (C07/C12, 12/12). A política promete
+   * apagar a conversa em 90 dias, e o motivo (às vezes de saúde) e o recado são trechos dela: saem com o
+   * documento e a empresa. O nome dito vira iniciais e o nome ouvido sai — fica o registro de que
+   * alguém pediu entrada, quando, para qual unidade e o resultado (registro de acesso, como o da
+   * visita). `respondido_por_nome` fica: é a auditoria de quem autorizou ou negou. `anonimizado_em`
+   * marca a linha feita (cada uma passa uma vez só, qualquer estado).
+   */
   private async limparDadosDosPedidos(limite: Date): Promise<number> {
     let cursor = 0;
     let limpos = 0;
+    const agora = new Date(this.agora());
     for (;;) {
       const lote = await this.prisma.interfone_Pedidos.findMany({
-        where: {
-          id: { gt: cursor },
-          created_at: { lt: limite },
-          OR: [{ documento: { not: null } }, { empresa: { not: null } }],
-        },
-        select: { id: true },
+        where: { id: { gt: cursor }, created_at: { lt: limite }, anonimizado_em: null },
+        select: { id: true, nome_falado: true },
         orderBy: { id: 'asc' },
         take: LOTE_IA,
       });
       if (!lote.length) break;
       cursor = lote[lote.length - 1].id;
-      const r = await this.prisma.interfone_Pedidos.updateMany({
-        where: { id: { in: lote.map((p) => p.id) } },
-        data: { documento: null, empresa: null },
+      // Um updateMany por iniciais (não um update por linha): poucas combinações por lote.
+      const porIniciais = new Map<string, number[]>();
+      for (const p of lote) {
+        const ini = iniciaisDoNome(p.nome_falado);
+        porIniciais.set(ini, [...(porIniciais.get(ini) ?? []), p.id]);
+      }
+      for (const [ini, ids] of porIniciais) {
+        const r = await this.prisma.interfone_Pedidos.updateMany({
+          where: { id: { in: ids } },
+          data: {
+            nome_falado: ini,
+            nome_ouvido: null,
+            motivo: null,
+            mensagem: null,
+            documento: null,
+            empresa: null,
+            anonimizado_em: agora,
+          },
+        });
+        limpos += r.count;
+      }
+      if (lote.length < LOTE_IA) break;
+    }
+    return limpos;
+  }
+
+  /**
+   * C07 (12/12): a chamada classificada como suspeita (e a emergência) copia o resumo da IA para
+   * Guarita_Alertas.descricao, que não tinha prazo — a cópia anulava os 90 dias do resumo. Depois do
+   * prazo a descrição vira a frase padrão; o alerta (tipo, portão, hora, id da chamada em `dados`)
+   * continua como registro de segurança.
+   */
+  private async limparAlertasDaIa(limite: Date): Promise<number> {
+    let limpos = 0;
+    for (const tipo of ['ia_suspeita', 'ia_urgente'] as const) {
+      const padrao = descricaoAlertaIaExpurgada(tipo);
+      const r = await this.prisma.guarita_Alertas.updateMany({
+        where: { tipo, created_at: { lt: limite }, descricao: { not: padrao } },
+        data: { descricao: padrao },
       });
       limpos += r.count;
-      if (lote.length < LOTE_IA) break;
     }
     return limpos;
   }

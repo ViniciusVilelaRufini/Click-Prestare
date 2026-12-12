@@ -12,6 +12,7 @@ import { unidadeDaChamada } from './interfone.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela } from './estado-interfone';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
+import { MOTIVO_PADRAO_ALERTA_IA, PREFIXO_ALERTA_IA } from './alerta-ia-padrao';
 
 /** Tipos de alerta da portaria virtual em `Guarita_Alertas.tipo`. */
 export const TIPOS_ALERTA_IA = ['ia_urgente', 'ia_suspeita', 'ia_indisponivel'] as const;
@@ -63,16 +64,12 @@ export type ResultadoAlertaIa =
 /** No desligamento, espera os avisos em andamento até isto. */
 const ESPERA_DESLIGAR_MS = 10_000;
 
-const PREFIXO = 'Portaria virtual: ';
+const PREFIXO = PREFIXO_ALERTA_IA;
 const MAX_DESCRICAO = 255;
 /** Mesmo com portão/unidade de nome enorme, o motivo nunca some da descrição. */
 const MIN_MOTIVO = 40;
 
-const MOTIVO_PADRAO: Record<TipoAlertaIa, string> = {
-  ia_urgente: 'emergência relatada no portão',
-  ia_suspeita: 'atendimento suspeito no portão',
-  ia_indisponivel: 'a portaria virtual ficou indisponível',
-};
+const MOTIVO_PADRAO: Record<TipoAlertaIa, string> = MOTIVO_PADRAO_ALERTA_IA;
 
 /** Push ao síndico: urgente e suspeita. E-mail: urgente e indisponível. */
 const COM_PUSH: ReadonlySet<TipoAlertaIa> = new Set<TipoAlertaIa>(['ia_urgente', 'ia_suspeita']);

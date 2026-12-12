@@ -40,3 +40,12 @@ test('prestare-voz.service: TimeoutStopSec maior que a drenagem padrão', () => 
   assert.ok(Number(m[1]) >= drenarMaxS + 20, `${m[1]} s < ${drenarMaxS} s + folga`);
   assert.match(s, /^ExecReload=\/bin\/kill -HUP \$MAINPID$/m);
 });
+
+// C07 (12/12): a política promete 30 dias para registros técnicos; o journald da EC2 de voz só tinha
+// teto por tamanho (nomes abreviados e falas de consentimento ficavam sem prazo).
+test('instalar.sh: journald com MaxRetentionSec=30day', () => {
+  const s = ler('instalar.sh');
+  assert.match(s, /\/etc\/systemd\/journald\.conf\.d\/prestare\.conf/);
+  assert.match(s, /MaxRetentionSec=30day/);
+  assert.match(s, /systemctl restart systemd-journald/);
+});

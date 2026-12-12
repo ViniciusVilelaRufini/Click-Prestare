@@ -191,6 +191,19 @@ nginx -t || falhar "configuração do nginx inválida"
 install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
 install -m 755 "$DEST/deploy/hook-renovacao.sh" /etc/letsencrypt/renewal-hooks/deploy/prestare.sh
 
+# 7d. journald: registros técnicos por no máximo 30 dias -------------------
+# C07 (12/12): a política de privacidade promete 30 dias para os registros técnicos; o journald só
+# tinha teto por tamanho e guardava, sem prazo, nomes abreviados e as falas de consentimento.
+install -d -m 755 /etc/systemd/journald.conf.d
+JOURNALD_CONF='[Journal]
+MaxRetentionSec=30day
+'
+if ! printf '%s' "$JOURNALD_CONF" | cmp -s - /etc/systemd/journald.conf.d/prestare.conf; then
+  printf '%s' "$JOURNALD_CONF" > /etc/systemd/journald.conf.d/prestare.conf
+  systemctl restart systemd-journald || log "AVISO: systemd-journald não reiniciou"
+  log "journald: retenção de 30 dias"
+fi
+
 # 8. systemd -----------------------------------------------------------------
 sed "s#__NODE__#$NODE_BIN#" "$DEST/deploy/prestare-voz.service" > /etc/systemd/system/prestare-voz.service.novo
 mv -f /etc/systemd/system/prestare-voz.service.novo /etc/systemd/system/prestare-voz.service

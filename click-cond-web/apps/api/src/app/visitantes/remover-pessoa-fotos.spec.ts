@@ -42,8 +42,12 @@ describe('VisitantesService.removerPessoa — arquivos das fotos', () => {
       },
       vagas: { updateMany: jest.fn(async () => ({ count: 0 })) },
       interfone_Pedidos: {
-        findMany: jest.fn(async () => []),
-        updateMany: jest.fn(async () => ({ count: 0 })),
+        findMany: jest.fn(async () => [{ id: 40, id_chamada: 500, foto: 'https://pub/interfone/rosto/p.jpg' }]),
+        updateMany: jest.fn(async () => ({ count: 1 })),
+      },
+      interfone_Chamadas: {
+        findMany: jest.fn(async () => [{ id: 500, foto: 'https://pub/interfone/c.jpg' }]),
+        updateMany: jest.fn(async () => ({ count: 1 })),
       },
       $transaction: jest.fn(async (ops: any[]) => {
         if (opts.falha) throw new Error('FK');
@@ -99,6 +103,42 @@ describe('VisitantesService.removerPessoa — arquivos das fotos', () => {
       storage,
       ['https://pub/visitantes/r.jpg'],
       ['visitantes/', 'convites/'],
+      expect.anything(),
+    );
+  });
+
+  // C12 (12/12): o pedido do interfone guardava o nome, o motivo e a foto da pessoa removida (sem FK
+  // para a visita, a exclusão não o alcançava) e ninguém conseguia achá-lo depois.
+  it('remover a Pessoa anonimiza os pedidos do interfone das visitas dela e tira a conversa e a foto das chamadas', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { svc, prisma, storage } = build();
+    await svc.removerPessoa(1, 3);
+    expect(prisma.interfone_Pedidos.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id_visita: { in: [70] } } }),
+    );
+    expect(prisma.interfone_Pedidos.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [40] } },
+      data: expect.objectContaining({
+        nome_falado: 'Visitante',
+        nome_ouvido: null,
+        motivo: null,
+        mensagem: null,
+        documento: null,
+        empresa: null,
+        foto: null,
+        id_visita: null,
+        anonimizado_em: expect.any(Date),
+      }),
+    });
+    expect(prisma.interfone_Chamadas.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: [500] } },
+      data: { ia_resumo: null, ia_transcricao: null, foto: null },
+    });
+    expect(apagarFotosSemReferencia).toHaveBeenCalledWith(
+      prisma,
+      storage,
+      expect.arrayContaining(['https://pub/interfone/rosto/p.jpg', 'https://pub/interfone/c.jpg']),
+      ['interfone/'],
       expect.anything(),
     );
   });

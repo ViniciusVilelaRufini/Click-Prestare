@@ -92,6 +92,8 @@ export { AUTORIZACAO_EXPIRACAO_MS };
 // Tolerância depois do fim da janela (15 min): constante única em common/,
 // a mesma do terminal facial; reexportada para os imports existentes.
 export { TOLERANCIA_JANELA_MS };
+/** Pasta das fotos do interfone (a mesma de PREFIXOS_FOTO_INTERFONE; sem importar o serviço do interfone aqui). */
+const PREFIXOS_FOTO_DO_INTERFONE: readonly string[] = ['interfone/'];
 /** Visitas mais recentes de cada pessoa na lista da portaria (as em aberto entram sempre). */
 const VISITAS_POR_PESSOA_NA_LISTA = 20;
 /** Janela da visita aberta por um pedido de autorização: agora → +4 h. */
@@ -3711,6 +3713,35 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * C12 (12/12): pedidos do interfone ligados às visitas (por `id_visita`, sem FK) e as chamadas deles
+   * (ou a chamada que cadastrou a visita) — o que a exclusão da Pessoa precisa anonimizar.
+   */
+  private async rastroNoInterfone(
+    idsVisitas: number[],
+  ): Promise<{ pedidos: number[]; chamadas: number[]; fotos: string[] }> {
+    const vazio = { pedidos: [], chamadas: [], fotos: [] };
+    if (!idsVisitas.length) return vazio;
+    const pedidos = await this.prisma.interfone_Pedidos.findMany({
+      where: { id_visita: { in: idsVisitas } },
+      select: { id: true, id_chamada: true, foto: true },
+    });
+    const idsChamadasDosPedidos = [...new Set(pedidos.map((p) => p.id_chamada))];
+    const chamadas = await this.prisma.interfone_Chamadas.findMany({
+      where: {
+        OR: [
+          ...(idsChamadasDosPedidos.length ? [{ id: { in: idsChamadasDosPedidos } }] : []),
+          { id_visita_cadastro: { in: idsVisitas } },
+        ],
+      },
+      select: { id: true, foto: true },
+    });
+    const fotos = [...pedidos.map((p) => p.foto), ...chamadas.map((c) => c.foto)].filter(
+      (u): u is string => typeof u === 'string' && !!u,
+    );
+    return { pedidos: pedidos.map((p) => p.id), chamadas: chamadas.map((c) => c.id), fotos };
+  }
+
+  /**
    * Caminho novo de `removerPessoa()` (flag ligada): apaga a `Pessoa`
    * inteira. `Visitas.pessoa` tem `onDelete: Cascade`, então apagar a
    * `Pessoa` já apaga todas as visitas dela — sem a heurística de
@@ -3729,12 +3760,42 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       select: { id: true },
     });
     const ids = visitas.map((v) => v.id);
+    const rastro = await this.rastroNoInterfone(ids);
 
     await this.prisma.$transaction([
       this.prisma.vagas.updateMany({
         where: { id_visita: { in: ids } },
         data: { id_visita: null, ativo: 0 },
       }),
+      // C12 (12/12): Interfone_Pedidos.id_visita não tem FK — o pedido seguia com o nome, o motivo e a foto
+      // de quem foi removido, sem caminho para achá-lo depois. Fica o registro (horário, unidade,
+      // resultado, quem respondeu) sem identificar a pessoa; a chamada perde a conversa e a foto.
+      ...(rastro.pedidos.length
+        ? [
+            this.prisma.interfone_Pedidos.updateMany({
+              where: { id: { in: rastro.pedidos } },
+              data: {
+                nome_falado: 'Visitante',
+                nome_ouvido: null,
+                motivo: null,
+                mensagem: null,
+                documento: null,
+                empresa: null,
+                foto: null,
+                id_visita: null,
+                anonimizado_em: new Date(),
+              },
+            }),
+          ]
+        : []),
+      ...(rastro.chamadas.length
+        ? [
+            this.prisma.interfone_Chamadas.updateMany({
+              where: { id: { in: rastro.chamadas } },
+              data: { ia_resumo: null, ia_transcricao: null, foto: null },
+            }),
+          ]
+        : []),
       this.prisma.pessoas.delete({ where: { id: pessoa.id } }),
     ]);
 
@@ -3768,6 +3829,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       PREFIXOS_FOTO_VISITANTE,
       this.logger,
     );
+    if (rastro.fotos.length) {
+      await apagarFotosSemReferencia(this.prisma, this.storage, rastro.fotos, PREFIXOS_FOTO_DO_INTERFONE, this.logger);
+    }
 
     return { ok: true, removidos: ids.length };
   }
