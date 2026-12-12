@@ -74,6 +74,8 @@ export interface ConfigAutoatendimento {
 export interface DeliveryAtendimento {
   id: number;
   status: DeliveryStatus;
+  /** Só na resposta do registro pela portaria: a chegada entrou no aviso aberto do morador. */
+  juntado_ao_aviso?: boolean;
   estabelecimento?: string | null;
   nome_entregador?: string | null;
   telefone_entregador?: string | null;

@@ -22,10 +22,24 @@ describe('agruparEventosRuidosos', () => {
   });
 
   it('offline e online do mesmo dispositivo com menos de 60 s viram "oscilou (Ns)"', () => {
-    const r = agruparEventosRuidosos([disp(2, 'Portão', true, '11:45:22'), disp(1, 'Portão', false, '11:45:18')]);
+    const r = agruparEventosRuidosos([disp(2, 'Portão', true, '11:45:52'), disp(1, 'Portão', false, '11:45:18')]);
     expect(r).toHaveLength(1);
-    expect(r[0].descricao).toBe('O dispositivo "Portão" oscilou (4s)');
-    expect(r[0].quando).toBe(t('11:45:22'));
+    expect(r[0].descricao).toBe('O dispositivo "Portão" oscilou (34s)');
+    expect(r[0].quando).toBe(t('11:45:52'));
+  });
+
+  it('dono 12/12: queda de menos de 30 s que já voltou online some do painel', () => {
+    expect(agruparEventosRuidosos([disp(2, 'Portão', true, '11:45:18'), disp(1, 'Portão', false, '11:45:18')])).toEqual([]);
+    expect(agruparEventosRuidosos([disp(2, 'Portão', true, '11:45:47'), disp(1, 'Portão', false, '11:45:18')])).toEqual([]);
+    const outros = agruparEventosRuidosos([
+      negado(9, 'Ana', '11:46:00'), disp(2, 'Portão', true, '11:45:22'), disp(1, 'Portão', false, '11:45:18'),
+    ]);
+    expect(outros.map((e) => e.tipo)).toEqual(['Acesso Facial']);
+  });
+
+  it('30 s ou mais continua aparecendo', () => {
+    const r = agruparEventosRuidosos([disp(2, 'Portão', true, '11:45:48'), disp(1, 'Portão', false, '11:45:18')]);
+    expect(r[0].descricao).toBe('O dispositivo "Portão" oscilou (30s)');
   });
 
   it('quatro oscilações seguidas viram um evento só, com o tempo total', () => {
@@ -71,6 +85,12 @@ describe('agruparEventosRuidosos — oscilação (teto e último estado)', () =>
     quando: t(`10:${String(Math.floor(seg / 60)).padStart(2, '0')}:${String(seg % 60).padStart(2, '0')}`),
     direcao: on ? ('online' as const) : ('offline' as const),
     detalhes: { id, nome: 'Dispositivos', status: on ? 'Online' : 'Offline' },
+  });
+
+  it('oscilação curta que termina offline continua aparecendo', () => {
+    const r = agruparEventosRuidosos([disp(3, false, 4), disp(2, true, 2), disp(1, false, 0)]);
+    expect(r).toHaveLength(1);
+    expect(r[0].descricao).toBe('O dispositivo "Portão" oscilou (4s) e segue offline');
   });
 
   it('termina offline: "e segue offline", direção e status offline', () => {

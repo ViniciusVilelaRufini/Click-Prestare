@@ -1200,6 +1200,8 @@ export function selecionarUltimosEventos<T extends { tipo: string; quando: strin
 
 const JANELA_OSCILACAO_MS = 60_000;
 const TETO_OSCILACAO_MS = 10 * 60_000;
+/** Dono 12/12: queda menor que isto, que já voltou online, nem aparece no painel. */
+const QUEDA_IGNORADA_MS = 30_000;
 const JANELA_NEGADOS_MS = 5 * 60_000;
 /** Nomes-padrão do terminal: não identificam ninguém, então nunca agrupam. */
 const NOME_PADRAO = /^(desconhecid[oa]|n[aã]o reconhecid[oa]|n[aã]o identificad[oa]|visitante|unknown|stranger|sem nome|-|—)$/i;
@@ -1207,7 +1209,8 @@ const NOME_PADRAO = /^(desconhecid[oa]|n[aã]o reconhecid[oa]|n[aã]o identifica
 /**
  * Tira o ruído de "Últimos eventos". Dispositivo: offline/online ALTERNADOS do mesmo aparelho, com
  * menos de 60 s entre vizinhos e no máximo 10 min por grupo, viram "oscilou (Ns)" (se o último
- * estado for offline, "e segue offline"); dois offline seguidos não são oscilação. Negados: mesma
+ * estado for offline, "e segue offline"); oscilação de menos de 30 s que termina online some (dono 12/12);
+ * dois offline seguidos não são oscilação. Negados: mesma
  * pessoa (`identidadeNegado`, ex. tipo+id; sem ela, o nome, desde que não seja vazio nem padrão) e
  * mesmo motivo em até 5 min viram "N tentativas negadas". Mantém a ordem decrescente; o evento
  * resultante usa o horário e os detalhes do mais recente do grupo. Exportada para teste.
@@ -1259,7 +1262,11 @@ export function agruparEventosRuidosos<
     }
   }
 
-  const saida = grupos.map((g): T => {
+  const quedaCurta = (g: T[]) => {
+    const ultimo = g[g.length - 1];
+    return g.length >= 2 && ultimo.tipo === 'Dispositivo' && ultimo.direcao !== 'offline' && ms(ultimo) - ms(g[0]) < QUEDA_IGNORADA_MS;
+  };
+  const saida = grupos.filter((g) => !quedaCurta(g)).map((g): T => {
     if (g.length < 2) return g[0];
     const ultimo = g[g.length - 1];
     if (ultimo.tipo === 'Dispositivo') {
