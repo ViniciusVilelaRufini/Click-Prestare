@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService, MENSAGENS_RAPIDAS } from './interfone-pedidos.service';
@@ -323,6 +324,50 @@ describe('pedido do portão — criar', () => {
     await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
     const resposta = await m.pedidos.responder(r.id, 7, 'negar');
     expect(resposta).toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
+  });
+
+  // Lente segurança-LGPD (12/12): a prova do consentimento é JSON — nunca fatiada em 500 (ficava ilegível e o
+  // vinculoDoPedido a descartava calado). Maior que a coluna ou ilegível: descartada, com log sem o conteúdo.
+  it('prova do consentimento: JSON até 500 grava; maior ou ilegível → null (com log), o pedido sai', async () => {
+    const m = montar();
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const ok = JSON.stringify({ versao: 'voz-2026-12-12', rosto: 'sim', idade: 'tenho 30' });
+    const base = { origem: 'ia', tipo: 'visita', consentimentoRosto: true } as const;
+    const a = await m.pedidos.criar(entrada(await chamada(m), { ...base, consentimentoProva: ok }));
+    expect(pedidoRow(m, a.id).consentimento_prova).toBe(ok);
+    const longa = JSON.stringify({ versao: 'v', rosto: 'x'.repeat(600), idade: 'y' });
+    const b = await m.pedidos.criar(entrada(await chamada(m), { ...base, consentimentoProva: longa }));
+    expect(pedidoRow(m, b.id).consentimento_prova ?? null).toBeNull();
+    const c = await m.pedidos.criar(entrada(await chamada(m), { ...base, consentimentoProva: '{"versao":"v","rosto":"cort' }));
+    expect(pedidoRow(m, c.id).consentimento_prova ?? null).toBeNull();
+    expect(aviso.mock.calls.filter((x) => /prova do consentimento/.test(String(x[0])))).toHaveLength(2);
+    expect(JSON.stringify(aviso.mock.calls)).not.toMatch(/xxxx|cort/);
+    aviso.mockRestore();
+  });
+
+  // C16 (lente segurança-LGPD, 12/12): o app das lojas não lê esperado_hoje — o servidor põe o selo no motivo
+  // EXIBIDO ao app (GET do pedido, resposta do autorizar, histórico); o motivo gravado e o das salas ficam limpos.
+  it('C16 app antigo: com esperado_hoje, o app recebe "Convite de hoje · <motivo>" (e motivo_sem_selo); nada gravado', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const r = await m.pedidos.criar(entrada(idChamada, { origem: 'ia', motivo: 'Visita', tipo: 'visita', esperadoHoje: true }));
+    await m.esperar();
+    expect(pedidoRow(m, r.id)).toMatchObject({ motivo: 'Visita', esperado_hoje: 1 });
+    expect(r).toMatchObject({ motivo: 'Visita', esperado_hoje: true });
+    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ motivo: 'Convite de hoje · Visita', motivo_sem_selo: 'Visita', esperado_hoje: true });
+    await expect(m.pedidos.responder(r.id, 7, 'autorizar')).resolves.toMatchObject({ motivo: 'Convite de hoje · Visita' });
+    await m.esperar();
+    expect((await m.acoes.historico(7, 100)).find((i: any) => i.id === idChamada)).toMatchObject({ motivo: 'Convite de hoje · Visita' });
+    expect(pedidoRow(m, r.id).motivo).toBe('Visita');
+    // Sem motivo: só o selo. Sem esperado_hoje: o motivo como veio, sem campo novo.
+    const id2 = await chamada(m);
+    const r2 = await m.pedidos.criar(entrada(id2, { origem: 'ia', motivo: null, tipo: 'visita', esperadoHoje: true }));
+    await expect(m.pedidos.paraApp(r2.id, 7)).resolves.toMatchObject({ motivo: 'Convite de hoje' });
+    const id3 = await chamada(m);
+    const r3 = await m.pedidos.criar(entrada(id3, { origem: 'ia', motivo: 'Visita', tipo: 'visita' }));
+    const app3 = await m.pedidos.paraApp(r3.id, 7);
+    expect(app3.motivo).toBe('Visita');
+    expect(app3).not.toHaveProperty('motivo_sem_selo');
   });
 
   it('pedido da IA guarda documento, empresa e cadastrar; só os moradores da unidade veem (push e GET do app), nunca as salas', async () => {
@@ -713,8 +758,25 @@ describe('pedido do portão — responder', () => {
     await expect(m.acoes.detalheParaApp(idChamada, 9, 200)).resolves.toMatchObject({ id: idChamada });
     await expect(m.acoes.detalheParaApp(idChamada, 7, 100)).rejects.toMatchObject({ status: 404 });
     expect(await m.acoes.historico(7, 100)).toEqual([]);
-    // Depois de autorizado, a chamada é da unidade: pedido a outra unidade é recusado.
-    await expect(m.pedidos.criar(entrada(idChamada))).rejects.toMatchObject({ status: 400 });
+    // Lente regressão (12/12): a unidade gravada pelo autorizar da central não trava a chamada — o entregador
+    // com volumes para duas unidades segue na mesma ligação; a chamada fica com a primeira que autorizou.
+    const c = await m.pedidos.criar(entrada(idChamada, { idApartamento: 100 }));
+    await m.pedidos.responder(c.id, 7, 'autorizar');
+    await m.esperar();
+    expect(pedidoRow(m, c.id)).toMatchObject({ id_apartamento: 100, estado: 'autorizado' });
+    expect(chamadaRow(m, idChamada).id_apartamento).toBe(200);
+  });
+
+  // Lente regressão (12/12): só a unidade fixada pela IA (fixarUnidade) trava os outros pedidos da chamada.
+  it('facial_portaria: unidade fixada pela IA (sem pedido autorizado da central) segue travando outra unidade', async () => {
+    const m = montar();
+    const idChamada = await chamada(m, { tipo: 'facial_portaria', apto: 200 });
+    await expect(m.pedidos.criar(entrada(idChamada, { idApartamento: 100 }))).rejects.toMatchObject({ status: 400 });
+    // Pedido da IA autorizado na unidade dela também não destrava.
+    const a = await m.pedidos.criar(entrada(idChamada, { idApartamento: 200, origem: 'ia' }));
+    await m.pedidos.responder(a.id, 9, 'autorizar');
+    await m.esperar();
+    await expect(m.pedidos.criar(entrada(idChamada, { idApartamento: 100 }))).rejects.toMatchObject({ status: 400 });
   });
 
   it('facial_unidade: autorizar nunca troca a unidade da chamada', async () => {

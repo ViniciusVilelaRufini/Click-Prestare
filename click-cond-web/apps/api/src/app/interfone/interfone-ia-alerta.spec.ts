@@ -523,6 +523,24 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(mail.sendAlertaPortariaVirtual).not.toHaveBeenCalled();
   });
 
+  // 12/12 (lente interação): o registro só de console (varredura pelo nome, teto do plantão) não gasta a cota
+  // da chamada — o alerta de pessoa bloqueada e o "não sou eu" da mesma chamada ainda saem.
+  it('soConsole não conta na cota da chamada: 2 registros só de console e o ia_suspeita normal ainda sai', async () => {
+    const { svc, alertas, notifications } = montar({ estado: estadoFalso() });
+    for (const motivo of ['varredura pelo nome', 'teto do plantão']) {
+      expect(await alertarEsperando(svc, chamada(), { motivo, tipo: 'ia_suspeita', soConsole: true })).toEqual({ entregue: true });
+    }
+    // Outra réplica (memória zerada): só o banco conta.
+    const outra = montar({ estado: estadoFalso(), alertas });
+    expect(await alertarEsperando(outra.svc, chamada(), { motivo: 'pessoa bloqueada no portão', tipo: 'ia_suspeita' })).toEqual({ entregue: true });
+    expect(outra.notifications.sendPushNotification).toHaveBeenCalled();
+    expect(await alertarEsperando(outra.svc, chamada(), { motivo: 'disse que não é ele', tipo: 'ia_suspeita' })).toEqual({ entregue: true });
+    expect(alertas).toHaveLength(4);
+    expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+    // A cota continua valendo para os alertas normais.
+    expect(await alertarEsperando(outra.svc, chamada(), { motivo: 'terceiro alerta', tipo: 'ia_suspeita' })).toEqual({ entregue: false, motivo: 'limite' });
+  });
+
   it('indisponível: estado compartilhado com erro → avisa (na dúvida, o e-mail sai)', async () => {
     const quebrado = {
       ...estadoFalso(),

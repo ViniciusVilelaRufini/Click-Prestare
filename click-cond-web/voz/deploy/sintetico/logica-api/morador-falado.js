@@ -27,11 +27,17 @@ export const ORIENTACAO_PEDIR_NOME_COMPLETO = 'Peça o nome completo do morador 
  */
 export const FALA_PELO_NOME = 'Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.';
 /**
- * R-enum: tetos das consultas pelo nome do morador — por chamada e, numa janela de 1 hora, por facial
- * e por condomínio (estado compartilhado entre as réplicas). Passou do teto: a resposta neutra, sem
- * ler os moradores.
+ * R-enum: tetos das consultas pelo nome do morador — `chamada`: consultas na chamada; `facial` e
+ * `condominio`: numa janela de 1 hora, NOMES DIFERENTES não achados (12/12: o desenho da varredura; a
+ * chamada legítima que acha não gasta), em estado compartilhado entre as réplicas. Passou do teto: a
+ * resposta neutra, sem ler os moradores, e o registro no console ao síndico.
+ *
+ * 12/12 (regressão do sintético): chamada 2 → 4 — "vinícius" (ambíguo), o lixo do ASR e o nome certo
+ * são três consultas da mesma pessoa.
  */
-export const LIMITES_NOME_MORADOR = Object.freeze({ chamada: 2, facial: 8, condominio: 30 });
+export const LIMITES_NOME_MORADOR = Object.freeze({ chamada: 4, facial: 8, condominio: 30 });
+/** Bancada 01/12: nas primeiras consultas pelo nome sem achar, a IA pede o nome completo; depois, o bloco e o apartamento. */
+export const CONSULTAS_COM_PEDIDO_DE_NOME = 2;
 const PARTICULAS = new Set(['de', 'da', 'do', 'das', 'dos', 'e']);
 /** O primeiro nome, só sem acento e em minúsculas: sem fonética (revisão M2: Bruno ≠ Bruna, Thiago ≠ Tiago). */
 function primeiroNome(nome) {

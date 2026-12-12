@@ -112,7 +112,8 @@ export interface EntradaAlertaIa {
   tipo: TipoAlertaIa;
   /**
    * C03 (12/12): só o registro no console (Guarita_Alertas e `alerta:novo`), sem push nem e-mail e sem
-   * gastar cota — quem chama já limitou a frequência (ex.: teto do plantão passou).
+   * gastar cota — quem chama já limitou a frequência (ex.: teto do plantão passou). Nem a da chamada:
+   * `dados` sai com outro prefixo (dadosDoAlerta).
    */
   soConsole?: boolean;
 }
@@ -223,7 +224,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
       const descricao = this.descricao(c, entrada.motivo, tipo);
       let soConsole = false;
       if (entrada.soConsole === true) {
-        return (await this.registrar(c, tipo, descricao)) ? { entregue: true } : { entregue: false, motivo: 'sem_destino' };
+        return (await this.registrar(c, tipo, descricao, true)) ? { entregue: true } : { entregue: false, motivo: 'sem_destino' };
       }
       if (tipo !== 'ia_indisponivel') {
         // B14: o mesmo alerta de novo em pouco tempo não sai (nem gasta a cota da chamada).
@@ -373,9 +374,14 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
     }
   }
 
-  /** `{"id_chamada":50,"origem":"portaria_virtual"}`: o id vem primeiro, para a contagem achar a chamada pelo prefixo. */
-  private dadosDoAlerta(idChamada: number): string {
-    return JSON.stringify({ id_chamada: idChamada, origem: 'portaria_virtual' });
+  /**
+   * `{"id_chamada":50,"origem":"portaria_virtual"}`: o id vem primeiro, para a contagem achar a chamada pelo prefixo.
+   * 12/12 (lente interação): o registro só de console começa por `{"so_console":true,` — fica fora do prefixo
+   * e não gasta a cota da chamada (a varredura pelo nome e o teto do plantão calavam, na mesma chamada, o
+   * alerta de pessoa bloqueada e o "não sou eu").
+   */
+  private dadosDoAlerta(idChamada: number, soConsole = false): string {
+    return JSON.stringify({ ...(soConsole ? { so_console: true } : {}), id_chamada: idChamada, origem: 'portaria_virtual' });
   }
 
   // ---------------------------------------------------------------- registro
@@ -398,7 +404,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
    * Guarita_Alertas + `alerta:novo` (console do prédio; central quando contratada). Devolve se
    * gravou. Falha só vai ao log.
    */
-  private async registrar(c: ChamadaDoAlerta, tipo: TipoAlertaIa, descricao: string): Promise<boolean> {
+  private async registrar(c: ChamadaDoAlerta, tipo: TipoAlertaIa, descricao: string, soConsole = false): Promise<boolean> {
     if (!c.id_facial) return false;
     let alerta: { id: number; created_at: Date };
     try {
@@ -408,7 +414,7 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
           id_device: c.id_facial,
           tipo,
           descricao,
-          dados: this.dadosDoAlerta(c.id),
+          dados: this.dadosDoAlerta(c.id, soConsole),
         },
         select: { id: true, created_at: true },
       });

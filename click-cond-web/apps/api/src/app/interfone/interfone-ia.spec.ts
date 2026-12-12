@@ -2,7 +2,7 @@ import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneService, moradorRecusouNaChamada, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
-import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
+import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, provaDoConsentimento } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
 import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
@@ -284,7 +284,7 @@ describe('portaria virtual — acesso às rotas internas', () => {
     m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     const id = await chamada(m);
     const r = rotas(m, TOKEN, id);
-    for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2], ['foto', 4], ['responsavel', 3]] as const) {
+    for (const [rota, max] of [['unidade', 5], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2], ['foto', 4], ['responsavel', 3]] as const) {
       for (let i = 0; i < max; i++) await expect(chamar(r[rota])).resolves.toBeDefined();
       await expect(chamar(r[rota])).rejects.toMatchObject({ status: 429, response: { motivo: 'limite' } });
     }
@@ -692,7 +692,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     for (const corpo of [{}, { nome_morador: '' }, { nome_morador: 12 }, { nome_morador: 'x'.repeat(201) }]) {
       await expect(chamar(() => m.ctrl.unidade(TOKEN, id, corpo as any))).rejects.toMatchObject({ status: 400 });
     }
-    for (let i = 0; i < 3; i++) await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' });
+    // 12/12: a ferramenta cabe 5 por chamada (4 consultas pelo nome + a unidade dita).
+    for (let i = 0; i < 5; i++) await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' });
     await expect(chamar(() => m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' }))).rejects.toMatchObject({ status: 429 });
   });
 
@@ -710,7 +711,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     expect(FALA_PELO_NOME).toBe('Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.');
   });
 
-  it('R-enum: no máximo 2 consultas pelo nome por chamada; a 3ª é a neutra sem ler os moradores', async () => {
+  // 12/12 (regressão do sintético): o teto da chamada subiu de 2 para 4; a orientação muda na 2ª, como antes.
+  it('R-enum: no máximo 4 consultas pelo nome por chamada; a 5ª é a neutra sem ler os moradores', async () => {
     const m = montar();
     comMaisMoradores(m);
     m.ia.limites = { ...m.ia.limites, unidade: 10 };
@@ -718,6 +720,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Marcos Dias' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Paulo Souto' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Rita Lee' })).resolves.toEqual(neutra);
     const lidas = m.prisma.apartamentos_Users.findMany.mock.calls.length;
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
     expect(m.prisma.apartamentos_Users.findMany.mock.calls.length).toBe(lidas);
@@ -743,6 +747,77 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m2.ia.limitesNomeMorador = { ...m2.ia.limitesNomeMorador, facial: 100, condominio: 1 };
     await m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Fernanda Lopes' });
     await expect(m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
+  });
+
+  // Regressão do sintético (12/12): "vinícius" (dois Vinícius → ambíguo), o ASR devolve lixo ("e seus gônis
+  // vieira", ninguém) e a 3ª consulta, com o nome CERTO, voltava encontrada:false pelo teto da própria chamada.
+  describe('12/12: o teto não pune a chamada legítima (sequência do sintético)', () => {
+    function comViniciuses(m: M) {
+      m.tabelas['users'].push({ id: 21, name: 'Vinícius Gomes Vieira', fcm_token: 'f21', interfone_receber: 1 });
+      m.tabelas['users'].push({ id: 22, name: 'Vinícius Rufini', fcm_token: 'f22', interfone_receber: 1 });
+      m.tabelas['apartamentos_Users'].push({ id: 21, id_apto: 200, id_user: 21, vencimento: null });
+      m.tabelas['apartamentos_Users'].push({ id: 22, id_apto: 300, id_user: 22, vencimento: null });
+    }
+    const achou = { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+
+    it('"vinícius" → lixo do ASR → "vinícius gomes vieira": a 3ª acha a unidade', async () => {
+      const m = montar();
+      comViniciuses(m);
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius' })).resolves.toMatchObject({ encontrada: false });
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'e seus gônis vieira' })).resolves.toMatchObject({ encontrada: false });
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual(achou);
+      expect(chamadaRow(m, id).id_apartamento).toBe(200);
+    });
+
+    it('por chamada, ao menos 4 consultas pelo nome antes de qualquer teto', async () => {
+      const m = montar();
+      comViniciuses(m);
+      const id = await portaria(m);
+      for (const nome of ['vinícius', 'e seus gônis vieira', 'vinícius gomi']) {
+        await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: nome })).resolves.toMatchObject({ encontrada: false });
+      }
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual(achou);
+    });
+
+    it('o teto do portão conta nomes DIFERENTES não achados: chamadas legítimas que acham não o enchem', async () => {
+      const m = montar();
+      comViniciuses(m);
+      m.ia.limitesNomeMorador = { ...m.ia.limitesNomeMorador, facial: 3, condominio: 100 };
+      // Seis chamadas que acham de primeira e uma que repete o mesmo nome mal ouvido: nenhuma enche o teto.
+      for (let i = 0; i < 6; i++) await expect(m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual(achou);
+      const id = await portaria(m);
+      for (let i = 0; i < 3; i++) await m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius' });
+      await expect(m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(achou);
+    });
+
+    it('varredura (muitos nomes diferentes não achados no portão) barra com a neutra e registra ao síndico', async () => {
+      const m = montar();
+      comViniciuses(m);
+      m.ia.limitesNomeMorador = { ...m.ia.limitesNomeMorador, facial: 3, condominio: 100 };
+      for (const nome of ['Fulano Um', 'Beltrano Dois', 'Sicrano Tres']) await m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: nome });
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual({
+        encontrada: false,
+        orientacao: ORIENTACAO_PEDIR_UNIDADE,
+        diga: FALA_PELO_NOME,
+      });
+      expect(chamadaRow(m, id).id_apartamento).toBeNull();
+      await m.esperar();
+      const noConsole = m.alertas.alertar.mock.calls.filter((c: any[]) => c[1]?.soConsole);
+      expect(noConsole).toHaveLength(1);
+      expect(JSON.stringify(noConsole)).not.toMatch(/vin[ií]cius|Fulano|Beltrano|Sicrano/i);
+    });
+
+    it('o estado compartilhado nunca guarda o nome dito', async () => {
+      const m = montar();
+      comViniciuses(m);
+      const id = await portaria(m);
+      await m.ctrl.unidade(TOKEN, id, { nome_morador: 'e seus gônis vieira' });
+      const linhas = (await (m.ia as any).estadoComp.listarPorPrefixo('ia:nome-morador')).map((e: any) => `${e.chave} ${JSON.stringify(e.valor)}`);
+      expect(linhas.length).toBeGreaterThan(0);
+      expect(linhas.join('\n')).not.toMatch(/g[oô]nis|vieira|seus/i);
+    });
   });
 
   // Achado C02 (12/12): consultas pelo nome em série num portão (varredura de quem mora no prédio) ficam
@@ -797,8 +872,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
       const porConsulta = m.prisma.apartamentos_Users.findMany.mock.calls.length - antes;
       await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'nícius vilela' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
       expect(m.prisma.apartamentos_Users.findMany.mock.calls.length - antes).toBe(2 * porConsulta);
-      // Os tetos não mudaram (chamada 2 / facial 8 / condomínio 30).
-      expect(m.ia.limitesNomeMorador).toEqual({ chamada: 2, facial: 8, condominio: 30 });
+      // Os tetos (12/12: chamada 4 / facial 8 / condomínio 30 nomes diferentes não achados).
+      expect(m.ia.limitesNomeMorador).toEqual({ chamada: 4, facial: 8, condominio: 30 });
     });
 
     it('ambíguo, l/r ou falso positivo: a mesma resposta neutra e nada gravado', async () => {
@@ -1181,6 +1256,35 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
   // C06 (12/12): a fala que justificou o sim só ia ao journald e à transcrição (30 dias); o pedido
   // passa a guardar a prova (falas mascaradas + versão das perguntas) até o Autorizar a gravar junto
   // com a declaração.
+  // Lente segurança-LGPD + interação (12/12): o textoCurto(…, 500) cortava o JSON no meio (aspas e barras
+  // escapadas passam de 500) e o vinculoDoPedido descartava a prova calado; e a máscara era mais fraca que a
+  // da transcrição (só 9+ dígitos).
+  describe('12/12: provaDoConsentimento cabe em 500 como JSON válido e usa a máscara da transcrição', () => {
+    it('falas com muitas aspas e barras: o JSON nunca passa de 500 e sempre lê; a versão fica', () => {
+      const cheio = '"sim" \\ "pode" '.repeat(20);
+      expect(JSON.stringify({ versao: 'voz-2026-12-12', rosto: cheio.slice(0, 200), idade: cheio.slice(0, 200) }).length).toBeGreaterThan(500);
+      const prova = provaDoConsentimento({ versao: 'voz-2026-12-12', rosto: cheio, idade: cheio });
+      expect(prova).not.toBeNull();
+      expect(prova!.length).toBeLessThanOrEqual(500);
+      const lida = JSON.parse(prova!);
+      expect(lida.versao).toBe('voz-2026-12-12');
+      expect(lida.rosto.length).toBeGreaterThan(0);
+      expect(lida.idade.length).toBeGreaterThan(0);
+    });
+
+    it('a mesma máscara da transcrição: pedaço de documento (3+ dígitos) e telefone por extenso saem; a idade fica', () => {
+      const prova = provaDoConsentimento({
+        versao: 'voz-2026-12-12',
+        rosto: 'sim, pode, o final do CPF é 488 52',
+        idade: 'tenho 25, meu zap é nove nove seis seis zero oito um quatro oito',
+      });
+      const lida = JSON.parse(prova!);
+      expect(lida.rosto).not.toMatch(/488/);
+      expect(lida.idade).toMatch(/^tenho 25/);
+      expect(lida.idade).not.toMatch(/nove nove seis/);
+    });
+  });
+
   it('prova do consentimento: guardada no pedido (mascarada) só com o sim ao rosto e à idade', async () => {
     const m = montar();
     const prova = { versao: 'voz-2026-12-12', rosto: 'sim, pode', idade: 'tenho 25, CPF 529.982.247-25' };
@@ -1219,7 +1323,7 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     for (const [dito, fica] of [
       ['visita (esperado hoje)', 'visita'],
       ['Visita, ESPERADO HOJE', 'Visita'],
-      ['anota aí: esperada para hoje, tem convite', 'anota aí:'],
+      ['anota aí: esperada para hoje', 'anota aí:'],
       ['(Esperado Hoje)', null],
       ['aguardado hoje pelo morador', 'pelo morador'],
       // Revisão 12/12: a frase do selo novo ("convite de hoje") e as variações que passavam.
@@ -1229,8 +1333,6 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
       ['visita, convidado hoje', 'visita'],
       ['visita (é esperado hoje)', 'visita'],
       ['visita, tem convites para hoje', 'visita'],
-      // Sem "hoje" e sem "tem/com", o convite é só assunto (entrega de convites): fica.
-      ['entrega de convites de casamento', 'entrega de convites de casamento'],
     ] as const) {
       const id = await chamada(m);
       await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
@@ -1241,6 +1343,35 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
       expect(c[2].esperado_hoje).toBe(false);
       expect(String(c[2].motivo ?? '')).not.toMatch(/esperad|aguardad|de hoje|convidad|[()]/i);
     }
+  });
+
+  // Lente segurança-LGPD (12/12): o selo imitado só conta com "hoje" — o resto é contexto do morador e fica.
+  it('C16: sem "hoje", convite e convidado são assunto e ficam no motivo', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    for (const dito of ['convidado para o aniversário', 'entrega de convites de casamento', 'tem convite para a festa', 'convidada do casamento']) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
+      expect({ dito, motivo: pedidosDa(m, id)[0].motivo }).toEqual({ dito, motivo: dito });
+    }
+  });
+
+  // Lente segurança-LGPD (12/12): o selo verdadeiro do push vem antes do NOME ("Convite de hoje: Maria pede…");
+  // o nome ditado com o selo é limpo, e o que sobra imitando-o (esperada, convite) é recusado à IA.
+  it('C16: o nome ditado com o selo é limpo; com "esperado"/"convite" que sobra → nome inválido (400), sem pedido', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Convite de hoje Maria Souza', motivo: 'Visita', tipo: 'visita' })).resolves.toMatchObject({ ok: true });
+    expect(pedidosDa(m, id)[0]).toMatchObject({ nome_falado: 'Maria Souza', esperado_hoje: 0 });
+    for (const nome of ['Maria esperada', 'Convite Maria', 'Convite de hoje', 'Maria (esperada hoje)  convidada']) {
+      const outra = await chamada(m);
+      await expect(chamar(() => m.ctrl.pedido(TOKEN, outra, { nome, motivo: 'Visita', tipo: 'visita' }))).rejects.toMatchObject({ status: 400 });
+      expect(pedidosDa(m, outra)).toHaveLength(0);
+    }
+    // Nome que só se parece (Esperança, Convidi) segue.
+    const id3 = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id3, { nome: 'Esperança Convidi', motivo: 'Visita', tipo: 'visita' })).resolves.toMatchObject({ ok: true });
   });
 
   it('"(esperado hoje)" também pelo CPF do convite com o mesmo primeiro nome (sobrenome ouvido errado)', async () => {
@@ -1961,6 +2092,21 @@ describe('portaria virtual — chamar_responsavel', () => {
       expect(noConsole[0][1]).toMatchObject({ tipo: 'ia_suspeita', soConsole: true });
     });
 
+    // Lente regressão (12/12): o teto do plantão vem do env (padrão de antes: 3 por facial, 10 por condomínio).
+    it('teto do plantão configurável por env (IA_PLANTAO_TETO_HORA_FACIAL / _CONDOMINIO); inválido → padrão', () => {
+      const nomes = ['IA_PLANTAO_TETO_HORA_FACIAL', 'IA_PLANTAO_TETO_HORA_CONDOMINIO'] as const;
+      const antes = nomes.map((n) => process.env[n]);
+      try {
+        for (const n of nomes) delete process.env[n];
+        expect(montar({ plantao: true }).ia.limitePlantaoPorHora).toEqual({ facial: 3, condominio: 10 });
+        process.env.IA_PLANTAO_TETO_HORA_FACIAL = '6';
+        process.env.IA_PLANTAO_TETO_HORA_CONDOMINIO = 'x';
+        expect(montar({ plantao: true }).ia.limitePlantaoPorHora).toEqual({ facial: 6, condominio: 10 });
+      } finally {
+        nomes.forEach((n, i) => (antes[i] === undefined ? delete process.env[n] : (process.env[n] = antes[i])));
+      }
+    });
+
     it('a mesma chamada conta uma vez (as rodadas seguintes não gastam o teto)', async () => {
       const m = montar({ plantao: true });
       const { id } = await tocaUmaChamada(m);
@@ -2075,6 +2221,37 @@ describe('portaria virtual — pessoa bloqueada antes do toque (C01)', () => {
     cadastro.bloqueioDoNome.mockRejectedValueOnce(new Error('banco fora'));
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Beltrano' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
   });
+
+  // Lente regressão (12/12): o chamar_morador não abre o portão — falha momentânea da conferência de bloqueio
+  // não pode barrar o visitante comum; segue como não bloqueado e fica no log (o plantão segue falha fechada).
+  it('chamar_morador: conferência de bloqueio indisponível → segue (toca) e registra no log', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    const { cadastro } = comCadastro(m);
+    const aviso = jest.spyOn((m.pedidos as any).logger, 'warn').mockImplementation(() => undefined);
+    cadastro.bloqueioDoNome.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(m.ctrl.chamar(TOKEN, id, { nome: 'Beltrano Souza' } as any)).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalled();
+    expect(aviso.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/bloqueio da chamada \d+ não conferido/);
+    expect(aviso.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/Beltrano/);
+  });
+
+  // Lente regressão (12/12): "só quero falar com alguém" — sem nome, pedido_do_visitante e condominio chegam ao
+  // plantão; com o nome, a API confere o bloqueio.
+  for (const motivo of ['pedido_do_visitante', 'condominio'] as const) {
+    it(`chamar_responsavel ${motivo}: nome opcional; quando vem, o bloqueio é conferido`, async () => {
+      const m = montar({ plantao: true });
+      const id = await portaria(m);
+      const { cadastro } = comCadastro(m, { doNome: BLOQUEIO });
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo })).resolves.toMatchObject({ ok: true });
+      expect(cadastro.bloqueioDoNome).not.toHaveBeenCalled();
+      const id2 = await portaria(m);
+      await expect(m.ctrl.responsavel(TOKEN, id2, { motivo, nome: 'Fulano de Tal' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      expect(cadastro.bloqueioDoNome).toHaveBeenCalledWith(1, 'Fulano de Tal', null);
+    });
+  }
 });
 
 describe('portaria virtual — pergunta e alerta (serviços da Task 7)', () => {
@@ -2310,6 +2487,30 @@ describe('portaria virtual — fim', () => {
     return JSON.parse(chamadaRow(m, id).ia_transcricao).map((f: any) => f.texto);
   };
 
+  // Lente segurança-LGPD (12/12, espelho do voz): o telefone ditado em pausas, com uma fala curta da IA no meio,
+  // ficava inteiro — a janela só abria com palavra de documento. Agora telefone/celular/whatsapp/zap também abrem.
+  it('12/12: telefone ditado em pausas com a IA no meio sai (telefone, celular, whatsapp e zap abrem a janela)', async () => {
+    expect(
+      await gravarFalas([
+        ['visitante', 'meu celular é 17'],
+        ['ia', 'Ok, pode falar.'],
+        ['visitante', '99660'],
+        ['ia', 'Entendi, continue.'],
+        ['visitante', '8148'],
+      ]),
+    ).toEqual(['meu celular é 17', 'Ok, pode falar.', '[removido]', 'Entendi, continue.', '[removido]']);
+    for (const palavra of ['telefone', 'WhatsApp', 'zap']) {
+      const t = await gravarFalas([
+        ['visitante', `anota o meu ${palavra}`],
+        ['ia', 'Pode dizer.'],
+        ['visitante', 'nove nove seis'],
+        ['ia', 'Certo, e depois?'],
+        ['visitante', '608 148'],
+      ]);
+      expect({ palavra, t: [t[2], t[4]] }).toEqual({ palavra, t: ['[removido]', '[removido]'] });
+    }
+  });
+
   it('11/12 (chamada 34): o convite "Pode dizer" não fecha a janela; o CPF em 8 + 2 dígitos sai inteiro', async () => {
     expect(
       await gravarFalas([
@@ -2408,7 +2609,9 @@ describe('portaria virtual — fim', () => {
         ['visitante', 'um quatro oito'],
         ['ia', 'Obrigada. Vou avisar o morador do 106.'],
       ]),
-    ).toEqual(['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do 106.']);
+    // 12/12: "telefone" abre a janela (espelho do voz) — o número de 3+ dígitos que a IA repete dentro dela sai,
+    // como depois do documento (a IA confirmando o número em grupos é o caso comum).
+    ).toEqual(['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do [removido].']);
   });
 
   it('suspeita cria o alerta ia_suspeita com o resumo', async () => {
@@ -2453,6 +2656,65 @@ describe('portaria virtual — fim', () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  // Revisão da integração (12/12): com o padrão de 60 min somando toda conversa, o teto do facial (C25) quase
+  // nunca disparava — um facial atende uma chamada por vez, então chamadas seguidas somam no máximo ~60 min
+  // por hora de relógio, e o trote gastava os 240 min do dia do prédio em ~4 h. Só a conversa sem unidade
+  // (o perfil do trote) entra no teto, e o padrão cai para 20.
+  describe('C25: teto do facial na hora conta só a conversa do perfil do trote', () => {
+    const semLog = async <T>(fn: () => Promise<T>): Promise<T> => {
+      const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        return await fn();
+      } finally {
+        log.mockRestore();
+      }
+    };
+    const antesEnv = process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN'];
+    beforeEach(() => delete process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN']);
+    afterEach(() => {
+      if (antesEnv === undefined) delete process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN'];
+      else process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN'] = antesEnv;
+    });
+    const conversa = (duracaoS: number) => relatorio({ metricas: { ...relatorio().metricas, duracao_s: duracaoS } });
+
+    it('trote discando 0 em chamadas seguidas de 10 min no mesmo facial: a IA é recusada antes do fim da hora', async () => {
+      const m = montar();
+      const inicio = m.relogio.t;
+      let recusadaEm: number | null = null;
+      for (let i = 0; i < 7; i++) {
+        if (!(await m.nucleo.iaDentroDaCota(1, 12))) {
+          recusadaEm = m.relogio.t - inicio;
+          break;
+        }
+        const id = await portaria(m);
+        m.relogio.t += 10 * 60_000;
+        await semLog(async () => {
+          await m.ctrl.fim(TOKEN, id, conversa(600));
+          await m.esperar();
+        });
+      }
+      // Recusada antes de a hora virar (começou às :05; 10 min por chamada) e bem antes de gastar o dia do prédio.
+      expect(recusadaEm).not.toBeNull();
+      expect(recusadaEm!).toBeLessThanOrEqual(30 * 60_000);
+      // O teto é do portão: o prédio segue com a IA nos outros faciais.
+      await expect(m.nucleo.iaDentroDaCota(1, 13)).resolves.toBe(true);
+    });
+
+    it('pico do jantar: 20 entregas de 2 min com unidade no mesmo facial não tocam no teto do facial (só na cota do dia)', async () => {
+      const m = montar();
+      for (let i = 0; i < 20; i++) {
+        await expect(m.nucleo.iaDentroDaCota(1, 12)).resolves.toBe(true);
+        const id = i % 2 ? await chamada(m) : await portaria(m, { id_apartamento: 100 });
+        m.relogio.t += 2 * 60_000;
+        await semLog(async () => {
+          await m.ctrl.fim(TOKEN, id, conversa(120));
+          await m.esperar();
+        });
+      }
+      await expect(m.nucleo.iaDentroDaCota(1, 12)).resolves.toBe(true);
+    });
   });
 
   it('o morador atendeu (motivo morador): resumo gravado, mas quem atendeu continua o morador', async () => {

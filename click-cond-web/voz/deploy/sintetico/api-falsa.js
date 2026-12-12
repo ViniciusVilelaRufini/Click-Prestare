@@ -25,7 +25,7 @@ import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
 import { textoAvisoIa } from './logica-api/aviso-ia.js';
 import { tokensDeNomes } from './logica-api/nomes-conhecidos.js';
-import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
+import { CONSULTAS_COM_PEDIDO_DE_NOME, FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
 import { unicoPeloNomeFalado } from './logica-api/nome-tolerante.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
@@ -35,7 +35,7 @@ export const AVISO_RESPONSAVEL_NAO_ATENDEU = 'O responsável não atendeu.';
 const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 const QUE_CADASTRAM = ['visita', 'servico'];
 /** LIMITES_POR_CHAMADA (interfone-ia.service.ts). */
-const LIMITES = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, responsavel: 3, foto: 4 };
+const LIMITES = { unidade: 5, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, responsavel: 3, foto: 4 };
 const MOTIVOS_RESPONSAVEL = ['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante'];
 /** PEDIDOS_POR_CHAMADA_MAX (interfone-pedidos.service.ts). */
 const PEDIDOS_MAX = 3;
@@ -324,8 +324,11 @@ export function criarApiFalsa({
       // Análise de 10/12: ninguém pela regra estrita → a busca tolerante, como a API.
       const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades(), undefined, { tolerante: true });
       if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) {
-        // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
-        return estado.consultas_pelo_nome < LIMITES_NOME_MORADOR.chamada ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO } : neutra;
+        // Bancada 01/12: nas primeiras (CONSULTAS_COM_PEDIDO_DE_NOME) → nome completo antes de bloco e
+        // apartamento; 12/12: o teto da chamada (4) é maior que isso, como na API.
+        return estado.consultas_pelo_nome < Math.min(CONSULTAS_COM_PEDIDO_DE_NOME, LIMITES_NOME_MORADOR.chamada)
+          ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO }
+          : neutra;
       }
       estado.unidade_pelo_nome = true;
       return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };

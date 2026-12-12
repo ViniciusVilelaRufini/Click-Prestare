@@ -1433,6 +1433,24 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
       svc.agora = () => AGORA + 61 * 60_000;
       await expect(svc.iaDentroDaCota(1, 12)).resolves.toBe(true);
     });
+
+    // Lente regressão (12/12): 30 min fixos no código derrubavam o portão no pico do jantar; o teto é lido do
+    // env como a cota do dia (IA_PORTAO_TETO_FACIAL_HORA_MIN). Revisão da integração (12/12): padrão 20, e só
+    // a conversa sem unidade (perfil do trote) entra nele (interfone-ia.spec, "teto do facial na hora").
+    it('teto do facial na hora: padrão 20 min; o env IA_PORTAO_TETO_FACIAL_HORA_MIN sobrescreve (inválido → padrão)', () => {
+      const antes = process.env.IA_PORTAO_TETO_FACIAL_HORA_MIN;
+      try {
+        delete process.env.IA_PORTAO_TETO_FACIAL_HORA_MIN;
+        expect(montar(comIa()).svc.tetoMinutosIaFacialHora).toBe(20);
+        process.env.IA_PORTAO_TETO_FACIAL_HORA_MIN = '120';
+        expect(montar(comIa()).svc.tetoMinutosIaFacialHora).toBe(120);
+        process.env.IA_PORTAO_TETO_FACIAL_HORA_MIN = 'abc';
+        expect(montar(comIa()).svc.tetoMinutosIaFacialHora).toBe(20);
+      } finally {
+        if (antes === undefined) delete process.env.IA_PORTAO_TETO_FACIAL_HORA_MIN;
+        else process.env.IA_PORTAO_TETO_FACIAL_HORA_MIN = antes;
+      }
+    });
   });
 
   it('bancada 29/11 noite: com IA, discar 0 vai direto à IA MESMO com o console aberto (porteiro online)', async () => {

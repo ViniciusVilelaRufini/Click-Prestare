@@ -24,6 +24,7 @@ import { adquirirJanela } from './estado-interfone';
 import { pedeDeixarNaPortaria } from '../common/entrega-interfone';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
+import { motivoComSelo } from './selo-convite';
 import { lerPorteiros } from './porteiros-facial';
 
 /**
@@ -63,6 +64,8 @@ const DOCUMENTO_MAX = 50;
 const EMPRESA_MAX = 120;
 /** Interfone_Pedidos.consentimento_prova (VARCHAR 500). */
 const PROVA_MAX = 500;
+/** Log das funções de fora da classe (o mesmo contexto do serviço). */
+const logPedidos = new Logger('InterfonePedidosService');
 
 export type EstadoPedido = 'pendente' | 'autorizado' | 'negado' | 'expirado';
 
@@ -123,6 +126,8 @@ export interface PedidoResumo {
    * próprio, calculado pelo servidor — nunca texto no motivo, que é livre e o visitante poderia imitar.
    */
   esperado_hoje?: boolean;
+  /** Só no app do morador, com esperado_hoje: o motivo sem o selo que o servidor pôs na frente (selo-convite.ts). */
+  motivo_sem_selo?: string | null;
   /** Só na resposta ao morador que autorizou: o portão abriu, mas o visitante não foi cadastrado. */
   cadastro_recusado?: 'pessoa_bloqueada' | null;
   /**
@@ -249,7 +254,7 @@ function normalizarEntrada(e: EntradaPedido) {
     consentimentoRosto:
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && typeof e.consentimentoRosto === 'boolean' ? e.consentimentoRosto : null,
     consentimentoProva:
-      TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && e.consentimentoRosto === true ? textoCurto(e.consentimentoProva, PROVA_MAX) : null,
+      TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && e.consentimentoRosto === true ? provaQueCabe(e.consentimentoProva) : null,
     // C16: o selo só existe no pedido da portaria virtual (quem confere o convite é a IA service).
     esperadoHoje: e.esperadoHoje === true && e.origem === 'ia',
   };
@@ -265,6 +270,26 @@ function nomeOuvidoDiferente(v: unknown, nome: string): string | null {
 function textoCurto(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null;
   return v.replace(/\s+/g, ' ').trim().slice(0, max) || null;
+}
+
+/**
+ * Lente segurança-LGPD (12/12): a prova do consentimento é JSON — nunca fatiada (o corte em 500 a deixava
+ * ilegível e o vinculoDoPedido a descartava calado). Cabe na coluna e lê → grava; senão null, com log sem o
+ * conteúdo (as falas do visitante).
+ */
+function provaQueCabe(v: unknown): string | null {
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const t = v.trim();
+  let lida = false;
+  try {
+    const o = JSON.parse(t);
+    lida = !!o && typeof o === 'object';
+  } catch {
+    lida = false;
+  }
+  if (t.length <= PROVA_MAX && lida) return t;
+  logPedidos.warn(`Interfone: prova do consentimento descartada (${t.length > PROVA_MAX ? `${t.length} caracteres` : 'JSON ilegível'}).`);
+  return null;
 }
 
 /** Mensagem do morador: opcional, texto de até 120 caracteres (acima disso 400, não corta). */
@@ -371,11 +396,27 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     return this.emFila(e.idChamada, () => this.criarSemFila(e));
   }
 
+  /**
+   * Lente regressão (12/12, C13): a unidade de uma `facial_portaria` só trava os outros pedidos quando a IA a
+   * fixou (fixarUnidade: o pedido e o toque da IA vão para ela). Gravada pelo autorizar de um pedido da
+   * central ou do porteiro (unidadeNaChamadaDaPortaria), ela é só o registro do histórico: o entregador
+   * com volumes para duas unidades segue na mesma ligação. Sem coluna nova: a marca é haver, nesta
+   * chamada, um pedido que não é da IA autorizado na unidade da chamada. Pedido da IA: trava sempre.
+   */
+  private async unidadeVeioDoAutorizar(c: { id: number; tipo: string; id_apartamento: number | null }, origem: OrigemPedido): Promise<boolean> {
+    if (c.tipo !== 'facial_portaria' || origem === 'ia' || c.id_apartamento == null) return false;
+    const autorizado = await this.prisma.interfone_Pedidos.findFirst({
+      where: { id_chamada: c.id, id_apartamento: c.id_apartamento, estado: 'autorizado', origem: { not: 'ia' } },
+      select: { id: true },
+    });
+    return !!autorizado;
+  }
+
   private async criarSemFila(e: ReturnType<typeof normalizarEntrada>): Promise<PedidoResumo> {
     const c = await this.nucleo.carregar(e.idChamada);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     if (c.estado === 'encerrada') throw conflito('encerrada', 'A chamada já terminou.');
-    if (c.id_apartamento != null && c.id_apartamento !== e.idApartamento) {
+    if (c.id_apartamento != null && c.id_apartamento !== e.idApartamento && !(await this.unidadeVeioDoAutorizar(c, e.origem))) {
       throw invalido('unidade_da_chamada', 'O pedido vai para a unidade da chamada.');
     }
     const apto = await this.prisma.apartamentos.findFirst({
@@ -647,9 +688,14 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
    * bloqueio, então a IA não toca o morador nem o plantão fora da emergência.) Achado C01 (12/12): confere o
    * último pedido da IA em QUALQUER estado — pendente sem resposta e expirado também, não só o negado — e,
    * sem pedido, o nome/documento que a IA confirmou (`dito`). Bloqueado → alerta ao síndico, uma vez por
-   * chamada. Sem conseguir conferir, conta como sim (falha fechada).
+   * chamada. Sem conseguir conferir, conta como sim (falha fechada) — salvo `falhaAberta` (12/12: o toque
+   * ao morador, que não abre o portão).
    */
-  async bloqueioNaChamada(idChamada: number, dito?: { idCondominio: number; nome: string; documento: string | null } | null): Promise<boolean> {
+  async bloqueioNaChamada(
+    idChamada: number,
+    dito?: { idCondominio: number; nome: string; documento: string | null } | null,
+    opcoes: { falhaAberta?: boolean } = {},
+  ): Promise<boolean> {
     const cadastro = this.cadastro;
     if (!cadastro) return false;
     let bloqueado: boolean;
@@ -662,8 +708,9 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       bloqueado = p ? !!(await cadastro.bloqueioDoPedido(p.id)) : false;
       if (!bloqueado && dito?.nome) bloqueado = !!(await cadastro.bloqueioDoNome(dito.idCondominio, dito.nome, dito.documento));
     } catch (e: any) {
-      this.logger.warn(`Interfone: bloqueio da chamada ${idChamada} não conferido — toque recusado: ${e?.message ?? e}`);
-      return true;
+      // Lente regressão (12/12): `falhaAberta` (chamar_morador, que não abre o portão) segue como não bloqueado.
+      this.logger.warn(`Interfone: bloqueio da chamada ${idChamada} não conferido — ${opcoes.falhaAberta ? 'toque segue' : 'toque recusado'}: ${e?.message ?? e}`);
+      return !opcoes.falhaAberta;
     }
     if (bloqueado) this.alertarBloqueio(idChamada, MOTIVO_BLOQUEIO_NO_TOQUE);
     return bloqueado;
@@ -780,10 +827,13 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
   /** App do morador da unidade: o resumo e, do pedido da portaria virtual, se cadastra, o documento e a empresa. */
   private resumoApp(p: LinhaPedido, c: ChamadaDoPedido | null | undefined): PedidoResumo {
     const r = this.resumo(p, c);
+    // B13: motivo digitado pela central (ou gravado antes da máscara) também sai sem o documento inteiro.
+    const motivo = mascararDocumentosNoTexto(r.motivo);
     return {
       ...r,
-      // B13: motivo digitado pela central (ou gravado antes da máscara) também sai sem o documento inteiro.
-      motivo: mascararDocumentosNoTexto(r.motivo),
+      // C16 (12/12): o app das lojas não lê esperado_hoje — o selo vai no motivo exibido (nunca gravado).
+      motivo: motivoComSelo(motivo, r.esperado_hoje === true),
+      ...(r.esperado_hoje ? { motivo_sem_selo: motivo } : {}),
       cadastrar: p.cadastrar === 1,
       documento: documentoParaOApp(p.documento),
       empresa: p.empresa ?? null,

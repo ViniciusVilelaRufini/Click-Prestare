@@ -5,6 +5,7 @@ import { StorageService } from '../common/storage/storage.service';
 import { APNS_TOPICO_VOIP, ApnsClient, tokenMorto } from '../card-ao-vivo/apns.client';
 import { carregarChaveApns } from '../card-ao-vivo/apns-chave';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
+import { SELO_CONVITE_HOJE, motivoComSelo } from './selo-convite';
 
 /** Versão mínima do interfone no app para receber o toque (VoIP/dados). */
 export const INTERFONE_VERSAO_APP = 1;
@@ -295,7 +296,9 @@ export class InterfonePushService {
         condominio: dados.condominio ?? '',
         portao: dados.portao ?? '',
         nome: dados.nome ?? '',
-        motivo,
+        // C16 (12/12): o app das lojas não lê `esperado` — a tela do pedido mostra o motivo com o selo do servidor.
+        motivo: motivoComSelo(motivo, dados.esperado_hoje === true) ?? '',
+        ...(dados.esperado_hoje === true ? { motivo_sem_selo: motivo } : {}),
         tipo: dados.tipo ?? '',
         foto_url: dados.foto_url ?? '',
         // Dados do FCM são texto: 'true' | 'false'.
@@ -307,7 +310,7 @@ export class InterfonePushService {
       };
       const titulo = TITULO_PEDIDO[dados.tipo] ?? TITULO_PEDIDO['outro'];
       // Revisão 12/12: o selo vem antes do nome — o motivo ditado (entre parênteses, no fim) não chega a ele.
-      const selo = dados.esperado_hoje === true ? 'Convite de hoje: ' : '';
+      const selo = dados.esperado_hoje === true ? `${SELO_CONVITE_HOJE}: ` : '';
       const texto = `${selo}${dados.nome} pede para entrar${motivo ? ` (${motivo})` : ''}. Toque para responder.`;
       const antigo = `Visitante no portão: ${dados.nome}. Atualize o app Prestare para responder.`;
       await Promise.all(
