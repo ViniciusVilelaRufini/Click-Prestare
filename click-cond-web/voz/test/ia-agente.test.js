@@ -2692,6 +2692,28 @@ test('soletração (desencontros): "não, tá certo" e "…, não é?" confirmam
   }
 });
 
+// Revisão dos desencontros (12/12): o "não" de reforço só confirma com a pausa (pontuação) logo depois
+// dele — "Não é isso", "Não tá certo" e "Não, isso tá errado" viravam confirmação e a grafia errada ia
+// ao morador.
+test('soletração (revisão): "não é isso", "não tá certo" e "não, isso tá errado" negam a confirmação', async () => {
+  const roteiro = async (resposta) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('S, O, U, Z, A.');
+    t.motor.falarIa('Souza, com Z, certo?');
+    t.motor.falarUsuario(resposta);
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Sousa'));
+    return nomeDoPedido(api);
+  };
+  for (const r of ['Não é isso.', 'Não, não é isso.', 'Não tá certo.', 'Não exatamente.', 'Não, isso tá errado.', 'Não é isso, é com dois L.', 'Não é isso que eu falei.']) {
+    assert.equal(await roteiro(r), 'Carlos Sousa', r);
+  }
+  for (const r of ['Não, tá certo.', 'Não, é isso mesmo.', 'Não, isso.', 'Não, exato.']) {
+    assert.equal(await roteiro(r), 'Carlos Souza', r);
+  }
+});
+
 // Desencontros (12/12, fala-humana#9): a pergunta de volta ("O quê?", "Não entendi") à confirmação da
 // soletração consumia a espera da resposta — a correção seguinte era ignorada, e o "Não entendi" (que
 // tem "não") descartava a soletração certa.

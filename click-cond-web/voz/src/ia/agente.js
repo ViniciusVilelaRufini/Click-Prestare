@@ -50,12 +50,14 @@ const MAX_GRUPOS_SOLETRADOS = 4;
 const NEGA_CONFIRMACAO = /^\W*(?:n[aã]o\b|errado|negativo|t[aá] errado|est[aá] errado)|^(?!\W*(?:isso|sim|certo|correto|exato)\b).*\bn[aã]o [eé](?![a-zà-ú])|\b(?:t[aá]|est[aá]) errad[oa]\b/i;
 // Desencontros (12/12, sim-nao#13): o "não" de reforço seguido da confirmação ("Não, tá certo", "Não,
 // é isso mesmo") e a tag "…, não é?" confirmam — a grafia soletrada certa era descartada.
-const NAO_QUE_CONFIRMA = /^\W*(?:n[aã]o[\s,!.]+){1,2}(?:t[aá] cert|[eé] isso|isso|perfeito|cert|exat|pode ser)/i;
+// Revisão (12/12): só com a pausa (pontuação) logo depois do "não" — sem ela, "Não é isso", "Não tá
+// certo" e "Não exatamente" são a negação; e "Não, isso tá errado" continua negação pelo resto da fala.
+const NAO_QUE_CONFIRMA = /^\W*(?:n[aã]o\s*[,.!]\s*){1,2}(?:t[aá] cert|[eé] isso|isso|perfeito|exat|pode ser)/i;
 const TAG_NAO_E = /,\s*n[aã]o [eé]\s*\?\s*$/i;
 function negaConfirmacao(t) {
   const semTag = String(t).replace(TAG_NAO_E, '');
   const m = NAO_QUE_CONFIRMA.exec(semTag);
-  if (m && !/\bn[aã]o\b/i.test(semTag.slice(m[0].length))) return false;
+  if (m && !/errad|\bn[aã]o\b/i.test(semTag.slice(m[0].length))) return false;
   return NEGA_CONFIRMACAO.test(semTag);
 }
 const MAX_FALAS_SOLETRANDO = 8;
