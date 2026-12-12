@@ -345,13 +345,17 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     const { svc, notifications } = montar(usuarios, aparelhos);
     await svc.pedido(77, [2], { ...PEDIDO, motivo: 'Visita', esperado_hoje: true });
     const [, , texto, dados] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
-    expect(dados).toMatchObject({ esperado: 'true', motivo: 'Visita' });
+    // Lente segurança-LGPD (12/12): o app das lojas não lê `esperado` — o motivo dos dados (a tela do pedido)
+    // leva o selo calculado aqui; motivo_sem_selo é o motivo cru para o app que mostrar o selo à parte.
+    expect(dados).toMatchObject({ esperado: 'true', motivo: 'Convite de hoje · Visita', motivo_sem_selo: 'Visita' });
     // Revisão 12/12: o selo vem ANTES do nome, fora do trecho ditado (o motivo vai entre parênteses no fim).
     expect(texto).toBe('Convite de hoje: Rodrigo pede para entrar (Visita). Toque para responder.');
     notifications.enviarParaAparelho.mockClear();
     await svc.pedido(77, [2], { ...PEDIDO, motivo: 'Visita', esperado_hoje: false });
-    const [, , semSelo] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
+    const [, , semSelo, dadosSem] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
     expect(semSelo).toBe('Rodrigo pede para entrar (Visita). Toque para responder.');
+    expect(dadosSem).toMatchObject({ motivo: 'Visita' });
+    expect(dadosSem).not.toHaveProperty('motivo_sem_selo');
   });
 
   it('consentimento_rosto do visitante vai nos dados como texto (true/false; vazio quando não perguntado)', async () => {

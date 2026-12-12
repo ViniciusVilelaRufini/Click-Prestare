@@ -24,6 +24,7 @@ import { adquirirJanela } from './estado-interfone';
 import { pedeDeixarNaPortaria } from '../common/entrega-interfone';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
+import { motivoComSelo } from './selo-convite';
 import { lerPorteiros } from './porteiros-facial';
 
 /**
@@ -123,6 +124,8 @@ export interface PedidoResumo {
    * próprio, calculado pelo servidor — nunca texto no motivo, que é livre e o visitante poderia imitar.
    */
   esperado_hoje?: boolean;
+  /** Só no app do morador, com esperado_hoje: o motivo sem o selo que o servidor pôs na frente (selo-convite.ts). */
+  motivo_sem_selo?: string | null;
   /** Só na resposta ao morador que autorizou: o portão abriu, mas o visitante não foi cadastrado. */
   cadastro_recusado?: 'pessoa_bloqueada' | null;
   /**
@@ -802,10 +805,13 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
   /** App do morador da unidade: o resumo e, do pedido da portaria virtual, se cadastra, o documento e a empresa. */
   private resumoApp(p: LinhaPedido, c: ChamadaDoPedido | null | undefined): PedidoResumo {
     const r = this.resumo(p, c);
+    // B13: motivo digitado pela central (ou gravado antes da máscara) também sai sem o documento inteiro.
+    const motivo = mascararDocumentosNoTexto(r.motivo);
     return {
       ...r,
-      // B13: motivo digitado pela central (ou gravado antes da máscara) também sai sem o documento inteiro.
-      motivo: mascararDocumentosNoTexto(r.motivo),
+      // C16 (12/12): o app das lojas não lê esperado_hoje — o selo vai no motivo exibido (nunca gravado).
+      motivo: motivoComSelo(motivo, r.esperado_hoje === true),
+      ...(r.esperado_hoje ? { motivo_sem_selo: motivo } : {}),
       cadastrar: p.cadastrar === 1,
       documento: documentoParaOApp(p.documento),
       empresa: p.empresa ?? null,

@@ -325,6 +325,31 @@ describe('pedido do portão — criar', () => {
     expect(resposta).toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
   });
 
+  // C16 (lente segurança-LGPD, 12/12): o app das lojas não lê esperado_hoje — o servidor põe o selo no motivo
+  // EXIBIDO ao app (GET do pedido, resposta do autorizar, histórico); o motivo gravado e o das salas ficam limpos.
+  it('C16 app antigo: com esperado_hoje, o app recebe "Convite de hoje · <motivo>" (e motivo_sem_selo); nada gravado', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const r = await m.pedidos.criar(entrada(idChamada, { origem: 'ia', motivo: 'Visita', tipo: 'visita', esperadoHoje: true }));
+    await m.esperar();
+    expect(pedidoRow(m, r.id)).toMatchObject({ motivo: 'Visita', esperado_hoje: 1 });
+    expect(r).toMatchObject({ motivo: 'Visita', esperado_hoje: true });
+    await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ motivo: 'Convite de hoje · Visita', motivo_sem_selo: 'Visita', esperado_hoje: true });
+    await expect(m.pedidos.responder(r.id, 7, 'autorizar')).resolves.toMatchObject({ motivo: 'Convite de hoje · Visita' });
+    await m.esperar();
+    expect((await m.acoes.historico(7, 100)).find((i: any) => i.id === idChamada)).toMatchObject({ motivo: 'Convite de hoje · Visita' });
+    expect(pedidoRow(m, r.id).motivo).toBe('Visita');
+    // Sem motivo: só o selo. Sem esperado_hoje: o motivo como veio, sem campo novo.
+    const id2 = await chamada(m);
+    const r2 = await m.pedidos.criar(entrada(id2, { origem: 'ia', motivo: null, tipo: 'visita', esperadoHoje: true }));
+    await expect(m.pedidos.paraApp(r2.id, 7)).resolves.toMatchObject({ motivo: 'Convite de hoje' });
+    const id3 = await chamada(m);
+    const r3 = await m.pedidos.criar(entrada(id3, { origem: 'ia', motivo: 'Visita', tipo: 'visita' }));
+    const app3 = await m.pedidos.paraApp(r3.id, 7);
+    expect(app3.motivo).toBe('Visita');
+    expect(app3).not.toHaveProperty('motivo_sem_selo');
+  });
+
   it('pedido da IA guarda documento, empresa e cadastrar; só os moradores da unidade veem (push e GET do app), nunca as salas', async () => {
     const m = montar();
     const idChamada = await chamada(m);

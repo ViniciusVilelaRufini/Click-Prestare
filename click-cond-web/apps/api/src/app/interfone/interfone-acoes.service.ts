@@ -1891,6 +1891,7 @@ export class InterfoneAcoesService {
           respondido_por_id: true,
           respondido_por_nome: true,
           id_visita: true,
+          esperado_hoje: true,
           created_at: true,
         },
         orderBy: [{ created_at: 'asc' }, { id: 'asc' }],

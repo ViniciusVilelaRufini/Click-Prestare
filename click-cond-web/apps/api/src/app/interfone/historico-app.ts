@@ -7,6 +7,7 @@
  * LGPD: nada da IA (resumo, transcrição) entra aqui; só nome, motivo, tipo, quem atendeu e o portão.
  */
 import { nomeProprio } from './nome-falado';
+import { motivoComSelo } from './selo-convite';
 
 export type OrigemHistorico = 'facial' | 'portaria_virtual' | 'portaria' | 'voce_portaria' | 'voce_portao' | 'entrega';
 export type TomHistorico = 'ok' | 'alerta' | 'neutro';
@@ -44,6 +45,8 @@ export interface PedidoHistorico {
   respondido_por_id: number | null;
   respondido_por_nome: string | null;
   id_visita: number | null;
+  /** C16: o selo "convite de hoje" calculado pelo servidor (1/0). */
+  esperado_hoje?: number | null;
 }
 
 /** Evento de abertura gravado com a chamada (Acessos_Facial.id_chamada). */
@@ -235,7 +238,8 @@ export function enriquecerChamada(
     estado_tom: tom,
     nao_atendida: naoAtendida,
     porta_aberta_em: portaAberta ? portaAberta.toISOString() : null,
-    motivo: ehFacial ? (String(pedido?.motivo ?? '').trim() || null) : null,
+    // C16 (12/12): o app das lojas não lê esperado_hoje — o selo do servidor vai no motivo exibido.
+    motivo: ehFacial ? motivoComSelo(String(pedido?.motivo ?? ''), pedido?.esperado_hoje === 1) : null,
     empresa: entrega ? (String(pedido?.empresa ?? '').trim() || null) : null,
     id_visita: idVisita,
     // Tem nome ou foto do visitante, mas nenhum cadastro saiu da chamada (entrega não se cadastra).
