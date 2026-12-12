@@ -137,6 +137,8 @@ const MSG_ENTREGADOR_SAIU = 'O entregador não está mais no portão.';
 const AUTOR_AUTOATENDIMENTO = 'Autoatendimento';
 const AUTOR_SISTEMA = 'Sistema';
 export const MSG_REGISTRADA_NA_PORTARIA = 'Registrada na portaria (sem aviso do morador)';
+/** Evento da chegada registrada pela portaria num aviso que o morador já tinha aberto. */
+export const MSG_CHEGADA_NA_PORTARIA = 'Chegada registrada na portaria (aviso do morador)';
 
 /** O pedido de portão mais recente do atendimento, nas listas (sem ids). */
 const PEDIDO_PORTAO_NA_LISTA = {
@@ -1402,6 +1404,15 @@ export class DeliveryService {
       throw new ConflictException('Entregador bloqueado pelo síndico: não pode fazer entregas. Escolha outro entregador.');
     }
     const observacao = (dto.observacao ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    const plataforma = dto.plataforma?.trim() || entregador.plataforma?.trim() || null;
+
+    // Dono (12/12): o aviso que o morador já abriu para a unidade não é duplicado — a chegada
+    // registrada pela portaria entra nele, com as mesmas janelas do QR do portão e do interfone.
+    const juntado = await this.juntarNoAvisoDoMorador(idCondominio, idApartamento, entregador, plataforma, observacao, user);
+    if (juntado) {
+      return { ...(await this.respostaComEventos(juntado)), juntado_ao_aviso: true };
+    }
+
     const atendimento = await (this.prisma as any).$transaction(async (tx: any) => {
       const a = await tx.deliveryAtendimentos.create({
         data: {
@@ -1410,7 +1421,7 @@ export class DeliveryService {
           id_morador_user: null,
           origem: 'portaria',
           id_entregador: entregador.id,
-          estabelecimento: dto.plataforma?.trim() || entregador.plataforma?.trim() || null,
+          estabelecimento: plataforma,
           nome_entregador: entregador.nome ?? null,
           telefone_entregador: entregador.telefone ?? null,
           modo_entrega: dto.modo_entrega === 'PORTARIA' ? 'PORTARIA' : 'UNIDADE',
@@ -1426,6 +1437,77 @@ export class DeliveryService {
       this.logger.warn(`Aviso do delivery ${atendimento.id} (registrado na portaria): ${e?.message ?? e}`),
     );
     await this.comTeto(aviso);
+    return this.respostaComEventos(atendimento);
+  }
+
+  /**
+   * Aviso AGENDADA da unidade, recente e compatível com a plataforma (mesma regra do QR do portão e
+   * do interfone), vira CHEGOU com o entregador escolhido pela portaria. A instrução e a empresa
+   * escritas pelo morador ficam. Sem aviso que sirva (ou perdendo a corrida 3 vezes) → null.
+   */
+  private async juntarNoAvisoDoMorador(
+    idCondominio: number,
+    idApartamento: number,
+    entregador: any,
+    plataforma: string | null,
+    observacao: string,
+    user: JwtPayload,
+  ): Promise<any | null> {
+    const db = (this.prisma as any).deliveryAtendimentos;
+    const agoraMs = this.agora();
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      const candidatos = ((await db.findMany({
+        where: {
+          id_condominio: idCondominio,
+          id_apartamento: idApartamento,
+          status: { in: [...REAPROVEITA_NA_CHEGADA] },
+          id_pedido_portao: null,
+          pedidosPortao: { none: {} },
+          id_chamada_interfone: null,
+          created_at: { gte: new Date(agoraMs - AVISO_REAPROVEITA_MS) },
+          OR: [
+            { previsao_em: null },
+            { previsao_em: { gte: new Date(agoraMs - PREVISAO_TOLERANCIA_MS), lte: new Date(agoraMs + PREVISAO_TOLERANCIA_MS) } },
+          ],
+        },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        take: 20,
+      })) ?? []) as any[];
+      const escolhido = candidatos
+        .map((a) => ({ a, nota: compatibilidadeComAviso(a.estabelecimento, plataforma) }))
+        .filter((x) => x.nota > 0)
+        .sort((x, y) => y.nota - x.nota)[0]?.a;
+      if (!escolhido) return null;
+      const agora = new Date();
+      const mensagem = observacao ? `${MSG_CHEGADA_NA_PORTARIA}: ${observacao}` : MSG_CHEGADA_NA_PORTARIA;
+      const gravou = await (this.prisma as any).$transaction(async (tx: any) => {
+        const r = await tx.deliveryAtendimentos.updateMany({
+          where: { id: escolhido.id, status: 'AGENDADA', id_pedido_portao: null, id_chamada_interfone: null },
+          data: {
+            status: 'CHEGOU',
+            chegou_em: agora,
+            id_entregador: entregador.id,
+            nome_entregador: entregador.nome ?? escolhido.nome_entregador ?? null,
+            telefone_entregador: entregador.telefone ?? escolhido.telefone_entregador ?? null,
+            ...(!escolhido.estabelecimento && plataforma ? { estabelecimento: plataforma } : {}),
+          },
+        });
+        if (r.count !== 1) return false;
+        await this.registrarEvento(tx, escolhido.id, 'AGENDADA', 'CHEGOU', user, mensagem);
+        return true;
+      });
+      if (!gravou) continue;
+      const atualizado = await db.findUnique({ where: { id: escolhido.id } });
+      const aviso = this.avisarMorador(atualizado, 'CHEGOU', false, false).catch((e: any) =>
+        this.logger.warn(`Aviso do delivery ${escolhido.id} (chegada na portaria): ${e?.message ?? e}`),
+      );
+      await this.comTeto(aviso);
+      return atualizado;
+    }
+    return null;
+  }
+
+  private async respostaComEventos(atendimento: any) {
     try {
       const [comEventos] = await this.comPapelNosEventos([
         {

@@ -130,7 +130,12 @@ export class DeliveryStore {
         if (this.selecionarAoCarregar !== null) {
           const novo = lista.find((a) => a.id === this.selecionarAoCarregar);
           this.selecionarAoCarregar = null;
-          if (novo) this.selecionar(novo);
+          if (novo) {
+            // A mensagem do registro ("Entrega registrada…") é deste atendimento: fica.
+            const mensagem = this.aviso();
+            this.selecionar(novo);
+            this.aviso.set(mensagem);
+          }
         }
         // Mantém o painel no mesmo atendimento com dados novos. Se ele saiu da
         // fila, continua aberto com o último estado conhecido, sem ações.
@@ -387,7 +392,12 @@ export class DeliveryStore {
         this.salvandoRegistro.set(false);
         this.registrando.set(false);
         const u = this.unidadesRegistro().find((x) => x.id === Number(r.id_apartamento));
-        this.aviso.set(`Entrega registrada${u ? ` para ${rotuloUnidade(u.bloco, u.apto)}` : ''}. Peça a autorização do morador.`);
+        const para = u ? ` para ${rotuloUnidade(u.bloco, u.apto)}` : '';
+        this.aviso.set(
+          criado?.juntado_ao_aviso
+            ? `Chegada registrada${para} no aviso que o morador já tinha aberto. Siga por ele.`
+            : `Entrega registrada${para}. Peça a autorização do morador.`,
+        );
         this.selecionarAoCarregar = criado?.id ?? null;
         this.carregarFila({ silencioso: true });
       },

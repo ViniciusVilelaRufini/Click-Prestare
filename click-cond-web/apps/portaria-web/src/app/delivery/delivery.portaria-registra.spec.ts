@@ -127,6 +127,20 @@ describe('Delivery — portaria cadastra entregador e registra entrega', () => {
       });
       expect(store.registrando()).toBe(false);
       expect(store.selecionado()?.id).toBe(77);
+      expect(store.aviso()).toMatch(/Peça a autorização do morador/);
+    });
+
+    it('quando a API junta com o aviso do morador, a mensagem diz isso', () => {
+      configurar('porteiro');
+      store.abrirRegistro();
+      store.registro.id_apartamento = 10;
+      store.escolherEntregadorRegistro(31);
+      const juntado = { ...ATENDIMENTOS[0], id: 78, status: 'CHEGOU' as const, juntado_ao_aviso: true };
+      api.registrarNaPortaria.mockReturnValue(of(juntado));
+      api.listAtivos.mockReturnValue(of([juntado, ...ATENDIMENTOS]));
+      store.registrarEntrega();
+      expect(store.aviso()).toMatch(/aviso que o morador já tinha aberto/i);
+      expect(store.selecionado()?.id).toBe(78);
     });
 
     it('não envia sem unidade ou sem entregador, nem com entregador bloqueado', () => {

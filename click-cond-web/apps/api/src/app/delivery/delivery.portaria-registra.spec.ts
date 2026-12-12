@@ -12,9 +12,9 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
   const morador = { sub: 10, nome: 'Morador', typeAccess: 'Morador' } as any;
   const administrador = { sub: 31, nome: 'Administrador', role: 'crm_admin' } as any;
 
-  function montar(opcoes: { semPermissao?: boolean; aptoDeOutroCondominio?: boolean; vinculos?: number[] } = {}) {
+  function montar(opcoes: { semPermissao?: boolean; aptoDeOutroCondominio?: boolean; vinculos?: number[]; avisos?: any[] } = {}) {
     let proximoId = 100;
-    const atendimentos: any[] = [];
+    const atendimentos: any[] = [...(opcoes.avisos ?? [])];
     const eventos: any[] = [];
     const entregadores: any[] = [
       { id: 7, id_condominio: 1, nome: 'Motoboy Ativo', telefone: '11999990000', plataforma: 'iFood', status: 'ATIVO', foto: null, veiculos: [] },
@@ -35,6 +35,16 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
           const a = { id: proximoId++, created_at: new Date(), ...data };
           atendimentos.push(a);
           return a;
+        }),
+        // Filtro simplificado: o teste confere o `where` à parte.
+        findMany: jest.fn(async ({ where }: any) =>
+          atendimentos.filter((a) => a.id_apartamento === where.id_apartamento && a.status === 'AGENDADA'),
+        ),
+        updateMany: jest.fn(async ({ where, data }: any) => {
+          const a = atendimentos.find((x) => x.id === where.id && x.status === where.status);
+          if (!a) return { count: 0 };
+          Object.assign(a, data);
+          return { count: 1 };
         }),
         findUnique: jest.fn(async ({ where }: any) => {
           const a = atendimentos.find((x) => x.id === where.id);
@@ -199,6 +209,61 @@ describe('DeliveryService — portaria cadastra entregador e registra entrega se
     it('sem entregador → 400', async () => {
       const { service } = montar();
       await expect(service.registrarNaPortaria({ id_condominio: 1, id_apartamento: 101 } as any, porteiro)).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    describe('junta com o aviso aberto do morador (como o QR do portão e o interfone)', () => {
+      const aviso = (extra: any = {}) => ({
+        id: 50, id_condominio: 1, id_apartamento: 101, id_morador_user: 10, origem: 'morador', status: 'AGENDADA',
+        estabelecimento: null, nome_entregador: null, telefone_entregador: null, modo_entrega: 'PORTARIA',
+        id_pedido_portao: null, id_chamada_interfone: null, created_at: new Date(), ...extra,
+      });
+
+      it('aviso AGENDADA da unidade vira CHEGOU com o entregador, sem criar outro', async () => {
+        const { service, atendimentos, eventos, prisma } = montar({ avisos: [aviso()] });
+        const r: any = await service.registrarNaPortaria(dto as any, porteiro);
+        expect(prisma.deliveryAtendimentos.create).not.toHaveBeenCalled();
+        expect(atendimentos).toHaveLength(1);
+        expect(atendimentos[0]).toMatchObject({
+          id: 50, status: 'CHEGOU', id_entregador: 7, nome_entregador: 'Motoboy Ativo', telefone_entregador: '11999990000',
+          estabelecimento: 'Rappi', id_morador_user: 10, origem: 'morador', modo_entrega: 'PORTARIA',
+        });
+        expect(atendimentos[0].chegou_em).toBeInstanceOf(Date);
+        expect(eventos[0]).toMatchObject({ status_anterior: 'AGENDADA', status_novo: 'CHEGOU', autor_nome: 'Portaria Dia' });
+        expect(eventos[0].mensagem).toContain('Pacote grande');
+        expect(r).toMatchObject({ id: 50, status: 'CHEGOU', juntado_ao_aviso: true });
+        const where = prisma.deliveryAtendimentos.findMany.mock.calls[0][0].where;
+        expect(where).toMatchObject({ id_condominio: 1, id_apartamento: 101, status: { in: ['AGENDADA'] }, id_pedido_portao: null, id_chamada_interfone: null });
+        expect(where.created_at.gte).toBeInstanceOf(Date);
+      });
+
+      it('mantém a empresa que o morador escreveu no aviso', async () => {
+        const { service, atendimentos } = montar({ avisos: [aviso({ estabelecimento: 'Pizzaria Rappi Centro' })] });
+        await service.registrarNaPortaria(dto as any, porteiro);
+        expect(atendimentos[0]).toMatchObject({ id: 50, estabelecimento: 'Pizzaria Rappi Centro' });
+      });
+
+      it('aviso de outro aplicativo não serve: cria um atendimento novo', async () => {
+        const { service, atendimentos } = montar({ avisos: [aviso({ estabelecimento: 'iFood' })] });
+        const r: any = await service.registrarNaPortaria(dto as any, porteiro);
+        expect(atendimentos).toHaveLength(2);
+        expect(atendimentos[0]).toMatchObject({ id: 50, status: 'AGENDADA' });
+        expect(r.juntado_ao_aviso).toBeFalsy();
+        expect(atendimentos[1]).toMatchObject({ origem: 'portaria', status: 'CHEGOU' });
+      });
+
+      it('com dois avisos, prefere o do mesmo aplicativo', async () => {
+        const { service, atendimentos } = montar({ avisos: [aviso({ id: 51 }), aviso({ id: 52, estabelecimento: 'Rappi' })] });
+        await service.registrarNaPortaria(dto as any, porteiro);
+        expect(atendimentos.find((a) => a.id === 52)).toMatchObject({ status: 'CHEGOU' });
+        expect(atendimentos.find((a) => a.id === 51)).toMatchObject({ status: 'AGENDADA' });
+      });
+
+      it('outro já mudou o aviso no meio: cria um atendimento novo', async () => {
+        const { service, atendimentos, prisma } = montar({ avisos: [aviso()] });
+        prisma.deliveryAtendimentos.updateMany.mockResolvedValue({ count: 0 });
+        await service.registrarNaPortaria(dto as any, porteiro);
+        expect(atendimentos.filter((a) => a.origem === 'portaria')).toHaveLength(1);
+      });
     });
 
     it('morador não registra; funcionário sem a flag não registra', async () => {
