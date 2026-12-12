@@ -2714,6 +2714,36 @@ test('soletração (revisão): "não é isso", "não tá certo" e "não, isso t�
   }
 });
 
+// Revisão dos desencontros (12/12): "É." (a confirmação mais comum) era lido como pergunta de volta e a
+// espera continuava — o "Não." à pergunta seguinte descartava a soletração certa. A espera também não
+// sobrevive a outra pergunta da IA (sem resposta ou depois de "Hã?").
+test('soletração (revisão): "É." confirma e a espera da confirmação não passa para outra pergunta', async () => {
+  const roteiro = async (primeira, depois) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('S, O, U, Z, A.');
+    t.motor.falarIa('Souza, com Z, certo?');
+    if (primeira) t.motor.falarUsuario(primeira);
+    await t.tempo.avancar(3000);
+    for (const [ia, visitante] of depois) {
+      t.motor.falarIa(ia);
+      t.motor.falarUsuario(visitante);
+      await t.tempo.avancar(3000);
+    }
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Sousa'));
+    return nomeDoPedido(api);
+  };
+  const convite = [['Você tem convite?', 'Não.']];
+  assert.equal(await roteiro('É.', convite), 'Carlos Souza', 'É.');
+  assert.equal(await roteiro('É, moça.', convite), 'Carlos Souza', 'É, moça.');
+  assert.equal(await roteiro('Hã?', convite), 'Carlos Souza', 'Hã? e outra pergunta');
+  assert.equal(await roteiro(null, convite), 'Carlos Souza', 'sem resposta e outra pergunta');
+  // a confirmação repetida (com o nome, mesmo sem "certo?") continua esperando a resposta
+  assert.equal(await roteiro('Hã?', [['Souza, com Z?', 'Não, com S.']]), 'Carlos Sousa', 'repetida pelo nome');
+  assert.equal(await roteiro('É?', [['Eu disse Souza, com Z. Está certo?', 'Não.']]), 'Carlos Sousa', 'repetida com certo?');
+});
+
 // Desencontros (12/12, fala-humana#9): a pergunta de volta ("O quê?", "Não entendi") à confirmação da
 // soletração consumia a espera da resposta — a correção seguinte era ignorada, e o "Não entendi" (que
 // tem "não") descartava a soletração certa.

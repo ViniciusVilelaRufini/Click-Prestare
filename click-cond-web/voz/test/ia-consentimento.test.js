@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { conferirConsentimento, respostaSim, idadeDita, avaliarIdade, idadeNaFala, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
+import { conferirConsentimento, perguntaDeVolta, respostaSim, idadeDita, avaliarIdade, idadeNaFala, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
 import { PERGUNTA_ROSTO as TEXTO_ROSTO, PERGUNTA_IDADE as TEXTO_IDADE } from '../src/ia/prompt.js';
 
 // Leva 2, D (auditoria C1): o sim do rosto e a maioridade vêm da FALA do visitante, não da escolha
@@ -395,4 +395,9 @@ test('revisão: pergunta seguida de recusa ("Por quê? Não autorizo.", "Como? N
   for (const f of ['Não sei.', 'Sei lá.', 'Talvez.', 'Hum… hum, sei lá', 'Pode, sei lá.']) {
     assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'ambigua', f);
   }
+});
+
+test('revisão: "É." e "É, moça." (a confirmação) não são pergunta de volta; "É?", "Como?", "Que?" e "Oi?" são', () => {
+  for (const f of ['É.', 'É, moça.', 'É', 'Como.', 'Que.', 'Oi.']) assert.equal(perguntaDeVolta(f), false, f);
+  for (const f of ['É?', 'Como?', 'Que?', 'Oi?', 'Hã?', 'Hein?', 'O quê?', 'Como assim?', 'Pode repetir?', 'Sim?']) assert.equal(perguntaDeVolta(f), true, f);
 });

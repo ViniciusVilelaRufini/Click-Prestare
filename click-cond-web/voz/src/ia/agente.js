@@ -54,6 +54,8 @@ const NEGA_CONFIRMACAO = /^\W*(?:n[aã]o\b|errado|negativo|t[aá] errado|est[aá
 // certo" e "Não exatamente" são a negação; e "Não, isso tá errado" continua negação pelo resto da fala.
 const NAO_QUE_CONFIRMA = /^\W*(?:n[aã]o\s*[,.!]\s*){1,2}(?:t[aá] cert|[eé] isso|isso|perfeito|exat|pode ser)/i;
 const TAG_NAO_E = /,\s*n[aã]o [eé]\s*\?\s*$/i;
+// A pergunta de confirmação da soletração (sem acento): "…, certo?", "…, é isso mesmo?", "Confere?".
+const TAG_CONFIRMACAO = /\b(?:certo|correto|isso(?: mesmo)?|confere|confirma|ne|exato)(?:,? (?:senhor|senhora|moca|moco))?\s*\?\s*$/;
 function negaConfirmacao(t) {
   const semTag = String(t).replace(TAG_NAO_E, '');
   const m = NAO_QUE_CONFIRMA.exec(semTag);
@@ -527,10 +529,21 @@ export function criarAgente({
    */
   function anotarFalaIaSoletracao(t, pedeSoletrar) {
     if (soletracao === 'desligado' || s.estrangeiro || emergencia) return;
+    // Revisão (12/12): a espera da resposta à confirmação não passa para outra pergunta da IA ("Você
+    // tem convite?" → "Não." descartava a soletração certa); a confirmação repetida continua esperando.
+    if (s.soletrado?.aguardandoResposta && t.includes('?') && !repeteConfirmacao(t)) s.soletrado.aguardandoResposta = false;
     if (s.soletrando?.falas.length) fecharJanelaSoletracao();
     const outraCoisa = FALA_DO_MORADOR.test(t) || (FALA_DE_OUTRA_COISA.test(t) && !FALA_DO_NOME_DO_VISITANTE.test(t));
     if (pedeSoletrar && !outraCoisa) s.soletrando = { falas: [] };
     else if (pedeSoletrar) s.soletrando = null;
+  }
+
+  /** A fala da IA repete a confirmação da soletração: "…, certo?"/"…, é isso?" ou a palavra soletrada. */
+  function repeteConfirmacao(t) {
+    const n = String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+    if (TAG_CONFIRMACAO.test(n)) return true;
+    const palavras = n.split(/[^a-z]+/);
+    return (s.soletrado?.grupos.at(-1) ?? []).some(({ palavra }) => palavras.includes(palavra));
   }
 
   /**

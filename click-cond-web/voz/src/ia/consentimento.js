@@ -84,6 +84,8 @@ const FRASES_DE_VOLTA = new RegExp(`\\b(?:${[
 ].join('|')})\\b`, 'g');
 /** Palavra solta que, sozinha (com vocativo), é pergunta de volta: "Oi?", "Hã?", "Como?", "Quantos?". */
 const PALAVRAS_DE_VOLTA = new Set('oi ha han ahn hein hem como que quantos desculpa desculpe perdao e'.split(' '));
+// Revisão (12/12): estas só são pergunta de volta com "?" — "É." e "É, moça." são a confirmação.
+const SO_COM_INTERROGACAO = new Set('e que como oi ha'.split(' '));
 const VOCATIVOS = new Set('moca moco senhor senhora dona seu amigo amiga ne ai ah eh o a hum hmm'.split(' '));
 const NAO_ENTENDI = /\bnao (?:entendi|ouvi|escutei|compreendi|peguei)\b/;
 
@@ -99,11 +101,13 @@ export function perguntaDeVolta(texto) {
   if (!s) return false;
   const palavras = (x) => semFrasesDeVolta(x).split(' ').filter((p) => p && !VOCATIVOS.has(p));
   // "Sim?" sozinho é o "o quê?" de quem não ouviu, nunca o sim (o "Pode?" com entonação fica sim).
-  if (/\?\s*$/.test(cru) && palavras(s).join(' ') === 'sim') return true;
+  const interrogacao = /\?\s*$/.test(cru);
+  if (interrogacao && palavras(s).join(' ') === 'sim') return true;
+  const deVolta = (p) => PALAVRAS_DE_VOLTA.has(p) && (interrogacao || !SO_COM_INTERROGACAO.has(p));
   const t = concordancia(cru);
   const resto = palavras(t);
-  const tinha = semFrasesDeVolta(t) !== t || resto.some((p) => PALAVRAS_DE_VOLTA.has(p));
-  return tinha && resto.every((p) => PALAVRAS_DE_VOLTA.has(p));
+  const tinha = semFrasesDeVolta(t) !== t || resto.some(deVolta);
+  return tinha && resto.every(deVolta);
 }
 
 /**
