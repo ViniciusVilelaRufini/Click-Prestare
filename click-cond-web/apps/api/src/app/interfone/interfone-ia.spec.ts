@@ -2,7 +2,7 @@ import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneService, moradorRecusouNaChamada, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
-import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, provaDoConsentimento } from './interfone-ia.service';
+import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, motivoSemSelo, nomeSemSelo, provaDoConsentimento } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
 import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
@@ -1363,6 +1363,36 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
       await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
       expect({ dito, motivo: pedidosDa(m, id)[0].motivo }).toEqual({ dito, motivo: dito });
     }
+  });
+
+  // Desencontros 12/12 (verificação motivo-tipo#9): a frase do selo sem assunto saía sem o verbo da frente
+  // ("Tenho um convite para hoje." → "Tenho um."; "fui convidado pra hoje" → "fui") e, com assunto, levava o
+  // assunto junto ("Convite para a festa de hoje" → nada). Sem assunto sai inteira; com assunto, só o "hoje".
+  it('C16: a frase do selo sai sem deixar "Tenho"/"fui" soltos; com assunto, sai só o "hoje"', () => {
+    for (const [dito, fica] of [
+      ['Tenho convite para a festa de hoje.', 'Tenho convite para a festa.'],
+      ['Convite para a festa de hoje', 'Convite para a festa'],
+      ['Visita, convite do aniversário de hoje', 'Visita, convite do aniversário'],
+      ['Vim pro churrasco, tenho convite pra hoje.', 'Vim pro churrasco.'],
+      ['Aniversário da Ana, fui convidado pra hoje.', 'Aniversário da Ana.'],
+      ['Tenho um convite para hoje.', null],
+      ['Convidado para a festa de hoje', 'Convidado para a festa'],
+      ['Entregar convites de casamento hoje', 'Entregar convites de casamento'],
+      // os de sempre continuam
+      ['visita — convite de hoje', 'visita'],
+      ['Convite de hoje', null],
+      ['visita, convidado hoje', 'visita'],
+      ['visita, tem convites para hoje', 'visita'],
+      ['Vim trazer o convite do casamento', 'Vim trazer o convite do casamento'],
+      ['Fui convidado para um jantar', 'Fui convidado para um jantar'],
+      ['Hoje é aniversário da Ana', 'Hoje é aniversário da Ana'],
+    ] as const) {
+      expect({ dito, fica: motivoSemSelo(dito) }).toEqual({ dito, fica });
+    }
+    expect(nomeSemSelo('Convite de hoje Maria Souza')).toBe('Maria Souza');
+    expect(nomeSemSelo('Convite Maria')).toBeNull();
+    expect(nomeSemSelo('Maria esperada')).toBeNull();
+    expect(nomeSemSelo('Esperança Convidi')).toBe('Esperança Convidi');
   });
 
   // Lente segurança-LGPD (12/12): o selo verdadeiro do push vem antes do NOME ("Convite de hoje: Maria pede…");

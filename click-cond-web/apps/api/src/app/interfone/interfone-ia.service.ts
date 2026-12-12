@@ -173,10 +173,15 @@ export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 't
 // "esperada pra hoje", "convidado hoje" e "é esperado hoje". Sem \b nas pontas: ele não vê letra acentuada.
 // Lente segurança-LGPD (12/12): só as variantes com "hoje" — "convidado para o aniversário" e "tem convite
 // para a festa" são o contexto que o morador precisa e ficavam pela metade ("tenho").
+// Desencontros 12/12 (verificação motivo-tipo#9): a frase SEM assunto ("tenho um convite para hoje", "fui
+// convidado pra hoje") sai inteira, com o verbo e o artigo da frente — antes sobrava "Tenho um" ou "fui"; a
+// frase COM assunto ("convite para a festa de hoje") perde só o "hoje" e o assunto fica para o morador.
 const SELO_IMITADO = [
   /\(?\s*(?<!\p{L})(?:(?:é|e|está|esta|estou|sou|foi|fui|tá|ta)\s+)?(?:esperad|aguardad)[oa]s?\s+(?:(?:para|pra)\s+|p\/\s*)?hoje(?!\p{L})\s*\)?/giu,
-  /(?<!\p{L})(?:(?:tem|com)\s+)?convit[eo]s?(?!\p{L})[^,;.()]*?(?<!\p{L})hoje(?!\p{L})/giu,
-  /(?<!\p{L})convidad[oa]s?\s+(?:(?:de|para|pra)\s+)?hoje(?!\p{L})/giu,
+  /(?<!\p{L})(?:(?:tem|tenho|têm|com|recebi|recebeu|ganhei|ganhou)\s+)?(?:(?:o|um|os|uns)\s+)?convit[eo]s?\s+(?:(?:de|para|pra)\s+|p\/\s*)?hoje(?!\p{L})/giu,
+  /(?<=(?<!\p{L})convit[eo]s?(?!\p{L})[^,;.()]*?)\s+(?:(?:de|para|pra)\s+|p\/\s*)?hoje(?!\p{L})/giu,
+  /(?<!\p{L})(?:(?:fui|foi|sou|é|e|está|esta|estou|tá|ta)\s+)?convidad[oa]s?\s+(?:(?:de|para|pra)\s+)?hoje(?!\p{L})/giu,
+  /(?<=(?<!\p{L})convidad[oa]s?\s+(?:para|pra|de|do|da|dos|das|ao|à|no|na)(?!\p{L})[^,;.()]*?)\s+(?:(?:de|para|pra)\s+|p\/\s*)?hoje(?!\p{L})/giu,
 ];
 /** O que sobra no NOME parecido com o selo (o selo verdadeiro do push vem antes do nome). */
 const PALAVRA_DO_SELO = /(?<!\p{L})(?:convit[eo]s?|convidad[oa]s?|esperad[oa]s?|aguardad[oa]s?)(?!\p{L})/iu;
@@ -216,6 +221,8 @@ export function motivoSemSelo(motivo: string | null): string | null {
     .replace(/\(\s*\)/g, ' ')
     .replace(/\s+([,;.:])/g, '$1')
     .replace(/([,;])(?:\s*[,;])+/g, '$1')
+    // "Vim pro churrasco,." e "Visita,." (a frase do selo saiu entre a vírgula e o ponto).
+    .replace(/[,;]+(?=[.:])/g, '')
     .replace(/\s+/g, ' ')
     .replace(/^[\s,;.\-–—]+|[\s,;\-–—]+$/g, '')
     .trim();
