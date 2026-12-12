@@ -666,6 +666,8 @@ test('regra do confirmar_nome só entra com a conferência do nome ligada (revis
   assert.doesNotMatch(montarPrompt(ctx()), /confirmar_nome/);
   assert.doesNotMatch(montarPrompt(ctx(), Date.now(), { conferirNome: 'log' }), /confirmar_nome/);
   assert.match(montarPrompt(ctx(), Date.now(), { conferirNome: 'ligado' }), /confirmar_nome/);
+  // N1 (12/12): o modo 'primeiro' usa a mesma regra (a mesma resposta da ferramenta).
+  assert.match(montarPrompt(ctx(), Date.now(), { conferirNome: 'primeiro' }), /confirmar_nome/);
 });
 
 test('revisão N5 (10/12): a confirmação depois da soletração cede à orientação da ferramenta (a conferência manda chamar de novo sem confirmar)', () => {

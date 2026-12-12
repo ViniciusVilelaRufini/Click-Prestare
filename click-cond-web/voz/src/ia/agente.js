@@ -20,7 +20,7 @@ import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
-import { palavrasSuspeitas, orientacaoSoletrar } from './nome-suspeito.js';
+import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
 import { lerSoletracao, formaDaJanela, trocarPelaSoletracao } from './soletracao.js';
 import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
@@ -193,7 +193,7 @@ export function criarAgente({
   const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
   const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
   const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
-  const conferirNome = config.conferirNome ?? 'desligado'; // conferência do nome: ligado | log | desligado
+  const conferirNome = config.conferirNome ?? 'desligado'; // conferência do nome: ligado | primeiro | log | desligado
   const soletracao = config.soletracao ?? 'desligado'; // leitura da soletração (N7): ligado | log | desligado
   const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
   const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
@@ -767,9 +767,14 @@ export function criarAgente({
     if (!suspeitas.length) return null;
     // Sobrenome estrangeiro com grafia provável: o log leva a origem (árabe/italiano/anglo), nunca a palavra.
     const motivos = suspeitas.map((x) => `${x.motivo}${x.sugestao ? `:${x.sugestao.origem}` : ''}/${x.posicao === 0 ? 'primeiro' : 'sobrenome'}`).join(', ');
+    // N1 (12/12, 46 chamadas reais): o 'primeiro' só volta para a IA com a suspeita no primeiro nome
+    // (o acerto real: o primeiro nome perdido); só sobrenome raro (Ruffini/Rufini, 4 falsos positivos)
+    // fica no log, como no modo 'log'.
+    const soPrimeiro = conferirNome === 'primeiro';
+    const primeiroSuspeito = suspeitas.some((x) => x.posicao === 0);
     // Modo 'log': uma linha por chamada (a mesma regra do 'ligado', que só dispara uma vez), senão a
     // contagem de disparos sai inflada (revisão 10/12).
-    if (conferirNome === 'log') {
+    if (conferirNome === 'log' || (soPrimeiro && !primeiroSuspeito)) {
       if (!s.nomeConferidoLog) log.info(`${tag} conferência do nome dispararia (${ferramenta}: ${motivos})`);
       s.nomeConferidoLog = true;
       return null;
@@ -783,7 +788,7 @@ export function criarAgente({
       s.aviso.checagem = null;
       s.aviso.rearmarAposNome = true;
     }
-    const orientacao = orientacaoSoletrar(a[campo], suspeitas);
+    const orientacao = soPrimeiro ? ORIENTACAO_REPETIR_NOME : orientacaoSoletrar(a[campo], suspeitas);
     // N7: a soletração que vier troca só as palavras que a conferência mandou soletrar.
     if (/soletr/i.test(orientacao)) {
       const indices = [...new Set(suspeitas.map((x) => trechos.indexOf(x.original)).filter((i) => i >= 0))];

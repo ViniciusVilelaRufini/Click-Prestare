@@ -199,6 +199,8 @@ test('portaria virtual: VOZ_IA_CONFERIR_NOME padrão log; ligado e desligado ace
   assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: ' Ligado ' }).ia.conferirNome, 'ligado');
   assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: 'desligado' }).ia.conferirNome, 'desligado');
   assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: 'talvez' }).ia.conferirNome, 'log');
+  // N1 (12/12): 'primeiro' dispara só pelo primeiro nome; sobrenome raro fica no log.
+  assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: ' Primeiro ' }).ia.conferirNome, 'primeiro');
 });
 
 test('portaria virtual: VOZ_IA_SOLETRACAO (N7) padrão log; ligado e desligado aceitos', () => {

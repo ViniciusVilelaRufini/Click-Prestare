@@ -1975,6 +1975,49 @@ test('conferência do nome: pedido de CPF "devagar" não conta no teto de pedido
   assert.equal(linhas.filter((l) => l.includes('conferência do nome dispararia')).length, 1);
 });
 
+// N1 (12/12, 46 chamadas reais): no modo 'log' a conferência dispararia 5 vezes — 1 acerto (chamada 220:
+// "isso, vilela ruffini" virou o nome "Vilela Ruffini", sem o primeiro nome) e 4 falsos positivos pelo
+// sobrenome raro (Ruffini/Rufini). O modo 'primeiro' dispara só pela suspeita na posição 0.
+const PRIMEIRO = { conferirNome: 'primeiro' };
+
+test('conferência do nome (primeiro): chamada 220 — "Vilela Ruffini" sem o primeiro nome volta para repetir o nome completo', async () => {
+  const api = apiFalsa();
+  const { linhas, log } = comLog();
+  const t = await conversando({ api, config: PRIMEIRO, log });
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Vilela Ruffini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r.ok, false);
+  assert.equal(r.motivo, 'confirmar_nome');
+  assert.match(r.orientacao, /nome completo começando com meu nome é/);
+  assert.doesNotMatch(r.orientacao, /Vilela|Ruffini/i, 'não diz a palavra que entendeu');
+  assert.equal(api.de('iaPedido').length, 0, 'não manda o pedido com o nome sem o primeiro nome');
+  assert.match(linhas.find((l) => l.includes('conferência do nome disparou')), /desconhecida\/primeiro/);
+  // Uma vez por chamada: com o nome completo, segue.
+  const r2 = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Vinícius Vilela Ruffini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r2.ok, true);
+});
+
+test('conferência do nome (primeiro): sobrenome raro (Ruffini/Rufini) só vai ao log e o pedido segue', async () => {
+  for (const nome of ['Vinícius Vilela Ruffini', 'Vinicius Rufini']) {
+    const api = apiFalsa();
+    const { linhas, log } = comLog();
+    const t = await conversando({ api, config: PRIMEIRO, log });
+    const r = await t.motor.chamarFerramenta('avisar_morador', { nome, motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+    assert.equal(r.ok, true, nome);
+    assert.equal(api.de('iaPedido').length, 1);
+    const disparo = linhas.find((l) => l.includes('conferência do nome dispararia'));
+    assert.match(disparo, /\/sobrenome/);
+    assert.doesNotMatch(disparo, /ruf+ini/i, 'o log não leva a palavra');
+    assert.ok(!linhas.some((l) => l.includes('conferência do nome disparou')));
+  }
+});
+
+test('conferência do nome (primeiro): começo cortado ("Nícius Vilela") também dispara', async () => {
+  const t = await conversando({ config: PRIMEIRO });
+  const r = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Nícius Vilela', tipo: 'visita' });
+  assert.equal(r.motivo, 'confirmar_nome');
+  assert.match(r.orientacao, /meu nome é/);
+});
+
 // ------------------------------------------------------------------ soletração lida pelo agente (N7, 10/12)
 
 const SOL_LIGADO = { soletracao: 'ligado' };

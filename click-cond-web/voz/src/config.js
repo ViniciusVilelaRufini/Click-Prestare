@@ -43,8 +43,9 @@ export function lerConfig(env) {
         return v != null && v >= 50 && v <= 2000 ? v : 700;
       })(),
       // Conferência do nome pelo dicionário IBGE+TSE (ia/nome-suspeito.js): 'log' (padrão: só registra
-      // quando dispararia), 'ligado' (a IA pede para repetir/soletrar uma vez) ou 'desligado'.
-      conferirNome: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase())
+      // quando dispararia), 'ligado' (a IA pede para repetir/soletrar uma vez), 'primeiro' (N1, 12/12:
+      // como o 'ligado', mas só pela suspeita no primeiro nome; sobrenome raro só vai ao log) ou 'desligado'.
+      conferirNome: ['ligado', 'primeiro', 'desligado'].includes(texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase())
         ? texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase()
         : 'log',
       // Leitura da soletração pelo agente (ia/soletracao.js, N7): 'log' (padrão: só registra o que

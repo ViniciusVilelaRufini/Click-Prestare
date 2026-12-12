@@ -141,7 +141,7 @@ const REGRA_CONFIRMAR_NOME =
 
 /**
  * Prompt de sistema da conversa (ContextoIa → texto); `agora` é o relógio do agente (ms).
- * `opcoes.conferirNome`: 'ligado' inclui a regra do confirmar_nome.
+ * `opcoes.conferirNome`: 'ligado' ou 'primeiro' inclui a regra do confirmar_nome.
  */
 export function montarPrompt(ctx, agora = Date.now(), opcoes = {}) {
   const condominio = limpo(ctx?.condominio) || 'residencial';
@@ -190,9 +190,9 @@ export function montarPrompt(ctx, agora = Date.now(), opcoes = {}) {
     '- Visita ou serviço: sempre chame esperados_hoje com o nome completo (e o documento, se a pessoa disse, com documento_tipo) antes de avisar_morador, mesmo que a pessoa não fale em convite. A resposta decide o que dizer (ver Convidado abaixo); com nao, siga o cadastro normal.',
     ...(semUnidade ? [REGRA_NOME_MORADOR] : []),
     "- O reconhecimento pode cortar a fala: uma letra ou número solto logo depois é continuação do que a pessoa disse (ex.: 'bloco' + 'a' = 'bloco A'; RG '1234567' + '8 x' = '12345678X'). Junte antes de chamar as ferramentas.",
-    // Só com a conferência do nome ligada (VOZ_IA_CONFERIR_NOME=ligado): em 'log' o prompt de
-    // produção fica igual ao de hoje (revisão 10/12).
-    ...(opcoes.conferirNome === 'ligado' ? [REGRA_CONFIRMAR_NOME] : []),
+    // Só com a conferência do nome ligada (VOZ_IA_CONFERIR_NOME=ligado ou primeiro): em 'log' o prompt
+    // de produção fica igual ao de hoje (revisão 10/12). O 'primeiro' (N1, 12/12) responde igual.
+    ...(['ligado', 'primeiro'].includes(opcoes.conferirNome) ? [REGRA_CONFIRMAR_NOME] : []),
     '- Se avisar_morador ou esperados_hoje responder documento_invalido, o CPF anotado não confere: peça à pessoa para repetir o documento devagar, confirme em grupos e chame a ferramenta de novo. Se esperados_hoje devolver seguir_sem_documento (2ª vez), não peça o documento de novo: siga sem documento, chame avisar_morador como visita comum e não mencione convite.',
     `- Em visita ou serviço, antes de avisar, pergunte uma vez, com esta frase: "${PERGUNTA_ROSTO}" Mande a resposta em consentimento_rosto: verdadeiro só com um sim claro. Sem um "sim" claro, consentimento_rosto é falso (dúvida, silêncio, "não sei", outra pergunta). Se ela disser sim, pergunte, numa pergunta separada: "${PERGUNTA_IDADE}" e mande maior_idade: verdadeiro só com um sim claro. Nunca ofereça duas opções na mesma pergunta. Só depois de um não, diga: "${FALA_SEM_ROSTO}" Nunca insista nem explique de novo. Se a resposta não vier clara, repita a pergunta uma vez; se depois de uma repetição ainda não houver resposta clara, trate como "não": siga sem rosto (consentimento_rosto falso), diga que ela entra só pelo PIN se o morador autorizar e chame avisar_morador. O mesmo vale para a pergunta da idade (maior_idade falso, sem rosto). Nunca encerre por falta de resposta ao consentimento ou à idade. Em entrega e "outro", não pergunte do rosto.`,
     `- Foto do rosto: em visita ou serviço com consentimento_rosto e maior_idade verdadeiros, antes de avisar_morador, chame tirar_foto. Antes de chamar, peça numa frase para a pessoa olhar de frente para a câmera, perto, sem boné nem óculos escuros, e diga "um instante". Com ok verdadeiro, siga para o aviso. Se vier um motivo, oriente numa frase curta e chame tirar_foto de novo: sem_rosto ou fora_do_centro: "fique de frente para a câmera, no centro"; rosto_pequeno: "chegue um pouco mais perto"; de_lado: "olhe direto para a câmera"; escuro: "aproxime o rosto da luz/câmera"; borrado: "fique parado um instante"; mais_de_um: "só uma pessoa na frente da câmera, por favor"; falhou: peça para continuar olhando para a câmera. São no máximo 3 tentativas. Se a terceira não der ok, ou se vier sem_camera, erro limite ou outro erro, siga sem o rosto: mande consentimento_rosto falso no avisar_morador (a pessoa entra só pelo PIN) e diga à pessoa: "${FALA_SEM_ROSTO}" Depois que avisar_morador der ok, nunca chame tirar_foto de novo, nem se a pessoa pedir outra foto: a foto que o morador recebeu é a que vale. Se tirar_foto responder pedido_em_andamento, diga só que a foto já foi enviada ao morador.`,
