@@ -37,8 +37,10 @@ const SILENCIO_SOLETRANDO_MS = 30_000;
  * dito "peraí, vou pegar o documento", quem não ouviu a pergunta do rosto e até quem esperava a resposta
  * do morador. Agora: pedido de tempo → a janela da espera do morador (45 s) e um aviso gentil antes da
  * despedida; pergunta de documento, rosto ou idade sem resposta → a IA pergunta de novo uma vez e, com o
- * cadastro feito, segue sem o dado e avisa o morador; pedido pendente → nunca despede, a IA diz que segue
- * aguardando (o teto de 300 s continua valendo). Simplificado: sem acento, minúsculo, só letra e número.
+ * cadastro feito e a pessoa ainda no portão (revisão 12/12), segue sem o dado; pedido pendente → não
+ * despede, a IA diz que segue aguardando (o teto de 300 s continua valendo; o pedido feito depois do
+ * "siga sem o dado", sem a pessoa falar mais nada, despede na 2ª janela). Simplificado: sem acento,
+ * minúsculo, só letra e número.
  */
 const PEDE_TEMPO = /\b(?:(?<!me )esper[ae](?: ai)?|pera(?:i)?|aguard[ae]|calma ai|segura ai|aguenta ai|(?:so )?um (?:minut|moment|instant|segund)\w*|so um pouc\w*|um pouquinho|deixa eu (?:ver|pegar|procurar|olhar|achar|lembrar|conferir|abrir)|vou (?:pegar|procurar|achar|olhar|conferir|abrir)|vou ver (?:aqui|ai|no|na|isso)|(?:to|estou) (?:vendo|procurando|pegando|olhando|abrindo|achando))\b/;
 const simplesFala = (v) => String(v ?? '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
@@ -57,9 +59,19 @@ const silencioPerguntaDeNovo = (dado) => {
   const frase = { rosto: PERGUNTA_ROSTO, idade: PERGUNTA_IDADE }[dado];
   return `A pessoa não respondeu. Repita a pergunta uma vez${frase ? `, com esta frase: "${frase}"` : ', numa frase curta,'} e espere a resposta; não se despeça.`;
 };
+// Revisão 12/12: "chame avisar_morador com o que já tem" pulava o esperados_hoje (o convite) e a pergunta
+// do rosto, que o prompt exige antes do aviso em visita ou serviço. Sem o documento, o cadastro segue.
 const silencioSigaSemDado = (dado) => (dado === 'documento'
-  ? 'A pessoa não respondeu. Siga sem o documento: chame avisar_morador com o que já tem e diga que está aguardando a resposta do morador.'
+  ? 'A pessoa não respondeu. Siga sem o documento: continue o cadastro (o motivo e, em visita ou serviço, esperados_hoje e a pergunta do rosto) e depois chame avisar_morador.'
   : 'A pessoa não respondeu. Siga sem o rosto: chame avisar_morador com consentimento_rosto falso e diga que está aguardando a resposta do morador.');
+/**
+ * Revisão 12/12: seguir sem o dado + "com o pedido pendente, nunca despede" transformavam o abandono em
+ * pedido ao morador e em chamada aberta até o teto. Seguir sem o dado só com sinal de que a pessoa está lá
+ * (voz depois da pergunta repetida, ou o pedido de tempo dito à pergunta); e o pedido feito assim, sem a
+ * pessoa falar mais nada, despede depois de 2 janelas da espera do morador.
+ */
+const MAX_JANELAS_PEDIDO_CALADO = 2;
+const SILENCIO_DESPEDIDA_AVISADO = 'A pessoa não fala desde o aviso. Diga numa frase que o morador já foi avisado, despeça-se e encerre.';
 // N7 (10/12): o cenário 35 e a IA também pedem "letra por letra" / "letra a letra" sem a palavra soletrar.
 const PEDE_SOLETRAR = /\bsoletr|\bletra (?:por|a) letra\b/i;
 /** O pedido de soletrar é do nome do morador: a soletração nunca vai para o nome do visitante. */
@@ -355,7 +367,9 @@ export function criarAgente({
     ultimaAtividade: 0,
     avisouSilencio: false,
     // 12/12: o que o silêncio faz antes de despedir (pedido de tempo, pergunta de dado sem resposta).
-    silencio: { pediuTempo: false, gentil: false, dado: null, reperguntou: false, avisouSemDado: false },
+    // Revisão 12/12: reperguntouEm, falouNoDado (sinais de presença), semDadoEm e janelasCalado (o pedido
+    // feito depois do "siga sem o dado" sem a pessoa falar mais nada).
+    silencio: { pediuTempo: false, gentil: false, dado: null, reperguntou: false, avisouSemDado: false, reperguntouEm: null, falouNoDado: false, semDadoEm: null, janelasCalado: 0 },
     despedidaDoSilencio: false, // a despedida em curso veio da ordem do silêncio (desfeita se a pessoa voltar)
     despedida: 0, // geração da despedida em curso (a desfeita não encerra)
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
@@ -559,8 +573,10 @@ export function criarAgente({
       // A pergunta de documento, rosto ou idade fica marcada até a resposta (o silêncio pergunta de novo);
       // outra pergunta da IA tira a marca.
       const dado = dadoPedido(t);
-      if (dado) s.silencio.dado = dado;
-      else if (t.includes('?')) s.silencio.dado = null;
+      if (dado !== s.silencio.dado && (dado || t.includes('?'))) {
+        s.silencio.dado = dado;
+        s.silencio.falouNoDado = false; // o pedido de tempo era a outra pergunta
+      }
       s.pediuSoletrar = PEDE_SOLETRAR.test(t);
       anotarFalaIaSoletracao(t, s.pediuSoletrar);
       if (afirmaAvisoAoMorador(t)) {
@@ -887,12 +903,31 @@ export function criarAgente({
     const sil = s.silencio;
     sil.gentil = false;
     sil.reperguntou = false;
+    sil.semDadoEm = null; // a pessoa falou: o pedido feito pelo silêncio volta à espera normal
+    sil.janelasCalado = 0;
     if (PEDE_TEMPO.test(simplesFala(t))) {
       sil.pediuTempo = true; // a pergunta de dado continua sem resposta
+      if (sil.dado) sil.falouNoDado = true;
     } else {
       sil.pediuTempo = false;
       sil.dado = null;
+      sil.falouNoDado = false;
     }
+  }
+
+  /** Revisão 12/12: sinal de que a pessoa ainda está no portão depois da pergunta de dado repetida. */
+  function pessoaNoPortao() {
+    const sil = s.silencio;
+    if (sil.falouNoDado) return true; // "peraí, vou pegar o documento" dito à pergunta
+    const vad = s.midia?.ultimaFalaEm?.();
+    return Number.isFinite(vad) && sil.reperguntouEm != null && vad > Math.max(sil.reperguntouEm, s.audioAte);
+  }
+
+  function despedirPeloSilencio(texto, segundosCalado) {
+    s.avisouSilencio = true;
+    log.info(`${tag} silêncio de ${segundosCalado} s`);
+    enviarSistema(texto);
+    s.corteSilencio = agendar(() => encerrarInterno('silencio'), CORTE_SILENCIO_MS);
   }
 
   /** A unidade e o nome já foram ditos e o morador ainda não foi avisado (o que o aviso precisa). */
@@ -915,7 +950,13 @@ export function criarAgente({
       s.ultimaAtividade = agora; // a próxima janela conta daqui (e da fala da IA)
       enviarSistema(texto);
     };
-    if (s.pedidoPendente) return degrau(SILENCIO_AGUARDANDO_PEDIDO, 'pedido pendente, a IA diz que segue aguardando');
+    if (s.pedidoPendente) {
+      // Revisão 12/12: o pedido que saiu depois do "siga sem o dado", sem a pessoa falar mais nada.
+      if (sil.semDadoEm != null && (sil.janelasCalado += 1) >= MAX_JANELAS_PEDIDO_CALADO) {
+        return despedirPeloSilencio(SILENCIO_DESPEDIDA_AVISADO, segundosCalado);
+      }
+      return degrau(SILENCIO_AGUARDANDO_PEDIDO, 'pedido pendente, a IA diz que segue aguardando');
+    }
     if (sil.pediuTempo && !sil.gentil) {
       sil.pediuTempo = false;
       sil.gentil = true;
@@ -923,16 +964,15 @@ export function criarAgente({
     }
     if (sil.dado && !sil.reperguntou) {
       sil.reperguntou = true;
+      sil.reperguntouEm = agora;
       return degrau(silencioPerguntaDeNovo(sil.dado), `sem resposta (${sil.dado}), a IA pergunta de novo`);
     }
-    if (sil.dado && !sil.avisouSemDado && cadastroFeito()) {
+    if (sil.dado && !sil.avisouSemDado && cadastroFeito() && pessoaNoPortao()) {
       sil.avisouSemDado = true;
-      return degrau(silencioSigaSemDado(sil.dado), `sem resposta (${sil.dado}), segue sem o dado e avisa o morador`);
+      sil.semDadoEm = agora;
+      return degrau(silencioSigaSemDado(sil.dado), `sem resposta (${sil.dado}), a pessoa segue no portão: segue sem o dado`);
     }
-    s.avisouSilencio = true;
-    log.info(`${tag} silêncio de ${segundosCalado} s`);
-    enviarSistema(SILENCIO_DESPEDIDA);
-    s.corteSilencio = agendar(() => encerrarInterno('silencio'), CORTE_SILENCIO_MS);
+    despedirPeloSilencio(SILENCIO_DESPEDIDA, segundosCalado);
   }
 
   // Silêncio: 15 s sem fala do visitante nem áudio da IA → aviso; +8 s → corte (12/12: em degraus, aoSilencio).
