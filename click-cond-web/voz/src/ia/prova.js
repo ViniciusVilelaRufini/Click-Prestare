@@ -9,11 +9,12 @@ import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { horaSaoPaulo, horaPorExtenso } from './hora.js';
 import { mascararTexto } from './mascara.js';
 import { criarPonteIa, ESPERA_ACK_MS } from './ponte-ia.js';
+// 12/12 (revisão da integração): o aviso de gravação vem do prompt.js; a cópia local ficou sem a imagem
+// da câmera depois do C09 e a prova dizia ao visitante o aviso antigo.
+import { AVISO_GRAVACAO } from './prompt.js';
 
 const LIMITE_MS = 180_000;
 const NUMERO = /^\d{1,10}$/;
-
-const AVISO_GRAVACAO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
 
 export const PROMPT_PROVA = [
   'Você é a portaria virtual de um condomínio residencial no Brasil, em uma chamada de teste.',

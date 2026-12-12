@@ -205,7 +205,7 @@ test('conta e número da lista: atende, externalMedia ulaw, ponte com os dois, m
   assert.equal(m.modelo, 'amazon.nova-2-sonic-v1:0');
   assert.equal(m.opcoes.voz, 'carolina');
   assert.equal(m.opcoes.sensibilidade, 'MEDIUM');
-  assert.match(m.opcoes.sistema, /Portaria virtual Prestare\. Esta conversa é atendida por um assistente virtual e pode ser registrada\./);
+  assert.match(m.opcoes.sistema, /Portaria virtual Prestare\. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio\./);
   assert.match(m.opcoes.sistema, /hora_atual/);
   assert.deepEqual(m.opcoes.ferramentas.map((f) => f.nome), ['hora_atual']);
   assert.deepEqual(m.textos, ['[sistema] A chamada começou. Cumprimente o visitante.']);
@@ -413,4 +413,13 @@ test('visitante desliga durante o externalMedia e o pedido depois falha: o canal
   for (let i = 0; i < 5; i += 1) await tick();
   assert.ok(t.ari.de('hangup').some((o) => o[1] === 'prestare-ia-prova-abc'), 'derrubado na rodada do catch');
   assert.equal(t.prova.ativas(), 0);
+});
+
+// 12/12 (revisão da integração): o C09 mudou o AVISO_GRAVACAO (com a imagem da câmera) e a prova de voz
+// mantinha a cópia antiga; o aviso agora vem de um lugar só (prompt.js).
+test('prova de voz: a primeira fala é o AVISO_GRAVACAO do prompt.js (com a imagem da câmera)', async () => {
+  const { PROMPT_PROVA } = await import('../src/ia/prova.js');
+  const { AVISO_GRAVACAO } = await import('../src/ia/prompt.js');
+  assert.ok(PROMPT_PROVA.includes(`"${AVISO_GRAVACAO}"`), PROMPT_PROVA);
+  assert.match(PROMPT_PROVA, /imagem da câmera/);
 });
