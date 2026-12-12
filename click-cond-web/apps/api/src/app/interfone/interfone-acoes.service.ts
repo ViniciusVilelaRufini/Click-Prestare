@@ -54,6 +54,7 @@ import { adquirirJanela, contarComIntervalo, renovarJanela } from './estado-inte
 import {
   TIPO_UNIDADE_FACIAL,
   enriquecerChamada,
+  nomesParaApp,
   type AcessoHistorico,
   type ExtrasHistorico,
   type PedidoHistorico,
@@ -1809,7 +1810,9 @@ export class InterfoneAcoesService {
                 !!pedido && pedido.id_visita === v.id && !!v.data_entrada && v.data_entrada.getTime() >= pedido.created_at.getTime(),
             }
           : null;
-        return { ...(await this.item(c)), ...enriquecerChamada(c, idUser, { pedido, acessos, visita }) };
+        // C15 (12/12): o app leva só o primeiro nome de porteiro/central/plantão (o item() do console fica inteiro).
+        const { atendida_por_nome } = nomesParaApp(c, idUser, pedido);
+        return { ...(await this.item(c)), atendida_por_nome, ...enriquecerChamada(c, idUser, { pedido, acessos, visita }) };
       }),
     );
   }
@@ -1874,7 +1877,16 @@ export class InterfoneAcoesService {
     });
     if (!c || c.created_at.getTime() < this.desdeDoVinculo(vinculo)) throw new NotFoundException('Chamada não encontrada.');
     const [item] = await this.itensDoApp([c], idUser, idApartamento);
-    return { ...item, porta_aberta_por_nome: c.porta_aberta_por_nome ?? null, facial_nome: c.facial?.nome ?? null };
+    // C15 (12/12): quem abriu, minimizado como quem atendeu (o pedido é o da unidade, se houver).
+    const pedido = await this.prisma.interfone_Pedidos
+      .findFirst({
+        where: { id_chamada: c.id, id_apartamento: idApartamento },
+        select: { estado: true, respondido_por_id: true, respondido_por_nome: true },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      })
+      .catch(() => null);
+    const { porta_aberta_por_nome } = nomesParaApp(c, idUser, pedido);
+    return { ...item, porta_aberta_por_nome, facial_nome: c.facial?.nome ?? null };
   }
 
   /**
