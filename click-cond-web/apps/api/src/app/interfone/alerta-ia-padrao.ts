@@ -9,6 +9,19 @@ export const MOTIVO_PADRAO_ALERTA_IA = {
   ia_indisponivel: 'a portaria virtual ficou indisponível',
 } as const;
 
+/**
+ * Início de `Guarita_Alertas.dados` dos alertas de uma chamada da portaria virtual; a vírgula separa a
+ * 50 da 500. Aqui (e não no interfone-ia-alerta.service) para a remoção da Pessoa achar os alertas
+ * sem importar o serviço inteiro.
+ */
+export const prefixoDadosAlertaIa = (idChamada: number) => `{"id_chamada":${idChamada},`;
+
+/** Id da chamada gravado no início de `Guarita_Alertas.dados` (ver prefixoDadosAlertaIa); null se não for. */
+export function chamadaDoAlertaIa(dados: string | null | undefined): number | null {
+  const m = /^\{"id_chamada":(\d+),/.exec(dados ?? '');
+  return m ? Number(m[1]) : null;
+}
+
 /** Prefixo da descrição dos alertas da portaria virtual em Guarita_Alertas. */
 export const PREFIXO_ALERTA_IA = 'Portaria virtual: ';
 
