@@ -233,14 +233,32 @@ async function dahuaEnroll(device, cmd) {
   };
   // A10/N5 (lib/dahua-usos.js): não devolver usos já gastos. Nada mudou → não
   // recria; mesma janela → grava o menor entre o pedido e o que resta no aparelho.
+  // Blindagem: sem leitura confiável do aparelho (ou qualquer exceção aqui),
+  // cai EXATAMENTE no comportamento antigo — recria com o limite pedido.
   const novo = userBody.UserList[0];
-  const impressao = impressaoDoCadastro(novo, cmd.fotoBase64);
-  const leitura = await lerUsuarioDahua(lanRequest, device, userId);
-  const aindaLa = !leitura.lido || !!leitura.usuario;
-  if (aindaLa && memoriaCadastros.obter(device.id, userId) === impressao) {
-    return { ok: true, faceId: userId, semMudanca: true };
+  let impressao = null;
+  try {
+    impressao = impressaoDoCadastro(novo, cmd.fotoBase64);
+    const leitura = await lerUsuarioDahua(lanRequest, device, userId);
+    if (!leitura.lido) {
+      console.log(`[agente] ${device.nome}: não deu para ler o usuário ${userId} no aparelho — recria com o limite pedido (comportamento antigo)`);
+    } else {
+      if (leitura.usuario && memoriaCadastros.obter(device.id, userId) === impressao) {
+        return { ok: true, faceId: userId, semMudanca: true };
+      }
+      if (leitura.usuario) {
+        const pedido = novo.UseTime;
+        const ajustado = useTimeAGravar(novo, leitura.usuario);
+        if (typeof ajustado === 'number') novo.UseTime = ajustado;
+        if (typeof pedido === 'number' && pedido >= 0 && !Number.isInteger(Number(leitura.usuario.UseTime))) {
+          console.log(`[agente] ${device.nome}: UseTime restante de ${userId} em formato inesperado (${JSON.stringify(leitura.usuario.UseTime)}) — grava o pedido`);
+        }
+      }
+    }
+  } catch (e) {
+    novo.UseTime = typeof cmd.userTimes === 'number' ? cmd.userTimes : -1;
+    console.log(`[agente] ${device.nome}: falha ao conferir usos de ${userId} (${(e && e.message) || e}) — recria com o limite pedido`);
   }
-  if (leitura.lido && leitura.usuario) novo.UseTime = useTimeAGravar(novo, leitura.usuario);
 
   // REPLACE LIMPO: remove antes (idempotente). Sem isso, re-sincronizar um rosto
   // que já existe dá "Bad Request" no insertMulti (duplicado) e o cadastro trava
@@ -293,7 +311,7 @@ async function dahuaEnroll(device, cmd) {
       };
     }
   }
-  memoriaCadastros.gravar(device.id, userId, impressao);
+  if (impressao) memoriaCadastros.gravar(device.id, userId, impressao);
   return { ok: true, faceId: userId };
 }
 
@@ -307,7 +325,21 @@ async function removerUsuario(device, cmd) {
   );
   // 200 com "Error" no corpo é recusa: não pode contar como removido, senão
   // a nuvem dá o acesso por encerrado com o rosto ainda no aparelho.
-  return okFromCgi(res);
+  const r = okFromCgi(res);
+  if (r.ok) return r;
+  // A8 (blindagem): remover quem NÃO existe no aparelho responde erro em alguns
+  // firmwares. Confere: se o usuário não está lá, conta como removido (senão
+  // vira falha eterna na fila). Leitura não confiável → mantém o erro.
+  try {
+    const leitura = await lerUsuarioDahua(lanRequest, device, String(cmd.faceId));
+    if (leitura.lido && !leitura.usuario) {
+      console.log(`[agente] ${device.nome}: remoção de ${cmd.faceId} respondeu erro, mas o usuário não está no aparelho — conta como removido`);
+      return { ok: true, jaAusente: true };
+    }
+  } catch (e) {
+    console.log(`[agente] ${device.nome}: falha ao conferir remoção de ${cmd.faceId} (${(e && e.message) || e})`);
+  }
+  return r;
 }
 
 async function capturarSnapshot(device) {
