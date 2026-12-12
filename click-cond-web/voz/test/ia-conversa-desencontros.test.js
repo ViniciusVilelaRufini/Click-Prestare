@@ -209,3 +209,23 @@ test('(a) quem volta a falar depois da ordem de despedida é atendido: o modelo 
   await t.tempo.avancar(5000);
   assert.deepEqual(t.terminos, [{ motivo: 'ia', resultado: 'atendida_ia' }]);
 });
+
+// ------------------------------------------------------------ (j) a idade em anos chega à API
+
+test('(j) a idade em anos dita ("tenho 25") vai na prova do pedido; fora de 18–120 ou não inteira, não vai', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+  t.motor.falarUsuario('sim, pode');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('tenho 25');
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  assert.equal(t.api.de('iaPedido')[0][2].prova_consentimento.idade_anos, 25);
+  // O executor só deixa passar o inteiro da faixa da API.
+  const base = { versao: 'v1', rosto: 'sim', idade: 'tenho' };
+  for (const [anos, esperado] of [[35, 35], [18, 18], [120, 120], [17, undefined], [121, undefined], [35.5, undefined], ['35', undefined], [null, undefined]]) {
+    const api = apiFalsa();
+    const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+    await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true, prova_consentimento: { ...base, idade_anos: anos } });
+    assert.equal(api.de('iaPedido')[0][2].prova_consentimento.idade_anos, esperado, String(anos));
+  }
+});

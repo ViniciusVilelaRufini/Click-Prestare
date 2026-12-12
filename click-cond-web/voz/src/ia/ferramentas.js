@@ -181,12 +181,18 @@ function erroDaApi(e) {
 }
 
 /** Texto obrigatório de 1 a `max` caracteres (opcional: ausente/vazio = ''); `null` se inválido. */
-/** C06 (12/12): a prova do consentimento anexada pelo agente — três textos curtos, senão nada. */
+/**
+ * C06 (12/12): a prova do consentimento anexada pelo agente — três textos curtos, senão nada. Desencontros
+ * (12/12): mais a idade em anos, quando dita (inteiro 18–120, a faixa da API); remontar a prova só com os
+ * três textos a cortava antes do HTTP, e a idade em anos nunca chegava ao pedido.
+ */
 function provaValida(p) {
   if (!p || typeof p !== 'object') return null;
   const curto = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
   const prova = { versao: curto(p.versao, 20), rosto: curto(p.rosto, 200), idade: curto(p.idade, 200) };
-  return prova.versao && prova.rosto && prova.idade ? prova : null;
+  if (!prova.versao || !prova.rosto || !prova.idade) return null;
+  const anos = p.idade_anos;
+  return Number.isInteger(anos) && anos >= 18 && anos <= 120 ? { ...prova, idade_anos: anos } : prova;
 }
 
 function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {

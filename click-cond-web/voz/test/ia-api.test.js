@@ -160,7 +160,8 @@ test('contrato executor → api real: nenhum campo que o executor manda some do 
   }]));
   const log = { info() {}, warn() {}, error() {} };
   const executar = criarExecutor({ api: espiada, idChamada: 7, log });
-  const prova = { versao: 'voz-2026-12-12', rosto: 'IA: Autoriza o rosto? | Visitante: sim, pode', idade: 'IA: Tem 18 anos? | Visitante: tenho' };
+  // 12/12 (desencontros j): a idade em anos ("tenho 35") vai junto; o executor a cortava da prova.
+  const prova = { versao: 'voz-2026-12-12', rosto: 'IA: Autoriza o rosto? | Visitante: sim, pode', idade: 'IA: Tem 18 anos? | Visitante: tenho 35', idade_anos: 35 };
   try {
     await executar('identificar_unidade', { texto: 'bloco A', nome_morador: 'Joaquim Pereira' });
     await executar('esperados_hoje', { nome_visitante: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg', tipo: 'visita' });
@@ -181,6 +182,7 @@ test('contrato executor → api real: nenhum campo que o executor manda some do 
     nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '453.466.488-52', documento_tipo: 'cpf',
     empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true, prova_consentimento: prova,
   });
+  assert.equal(corpo('pedido').prova_consentimento.idade_anos, 35);
   assert.deepEqual(corpo('esperado'), { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg', tipo: 'visita' });
   assert.deepEqual(corpo('chamar'), { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
   assert.deepEqual(corpo('responsavel'), { motivo: 'sem_resposta', resumo: 'morador não atendeu', nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
