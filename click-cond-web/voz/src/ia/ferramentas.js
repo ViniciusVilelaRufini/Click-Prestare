@@ -72,7 +72,7 @@ export const DESCRICAO_NOME_VISITANTE =
 const tipoDocumento = () => ({
   type: 'string',
   enum: TIPOS_DOCUMENTO,
-  description: 'O que a pessoa disse que o documento é: cpf, rg ou outro. Mande sempre que mandar documento.',
+  description: 'cpf, rg ou outro: o que a pessoa disse ou o que o número mostra (11 dígitos é cpf). Mande sempre que mandar documento.',
 });
 
 export const FERRAMENTAS = Object.freeze([
@@ -95,8 +95,9 @@ export const FERRAMENTAS = Object.freeze([
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       documento_tipo: tipoDocumento(),
       empresa: texto('Empresa de quem está no portão (serviço ou entrega); omita se não houver.', MAX_EMPRESA),
-      motivo: texto('Motivo da visita, em poucas palavras.'),
-      tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'visita, entrega, servico (prestador) ou outro.' },
+      // 12/12 (desencontros f): o motivo recusado e o tipo outro (motorista de corrida, buscar alguém, coleta).
+      motivo: texto('Motivo da visita, em poucas palavras; se a pessoa não quis dizer, o que ela disse (ex.: assunto pessoal) ou "não quis informar".'),
+      tipo: { type: 'string', enum: TIPOS_PEDIDO, description: 'visita, entrega (trouxe algo), servico (prestador) ou outro (motorista de corrida esperando passageiro, quem veio buscar alguém, coleta de pacote, quem não quis dizer o nome: ninguém é cadastrado).' },
       consentimento_rosto: {
         type: 'boolean',
         description: 'Obrigatório em visita e servico: verdadeiro só se a própria pessoa respondeu com um sim claro que autoriza cadastrar o rosto dela no reconhecimento facial; qualquer outra resposta é falso. Omita em entrega e outro.',
@@ -174,6 +175,13 @@ export const FERRAMENTAS = Object.freeze([
 const INVALIDO = Object.freeze({ erro: 'argumentos_invalidos' });
 const invalidoCampo = (campo) => ({ erro: 'argumentos_invalidos', campo });
 
+/**
+ * 12/12 (desencontros d, unidade 11): o limite do identificar_unidade chegava a um fluxo legítimo (ASR
+ * errando a unidade) e a IA ficava sem saída: só "não use de novo essa ferramenta". Agora vem a saída.
+ */
+const ORIENTACAO_UNIDADE_LIMITE = 'Não dá para procurar mais a unidade nesta chamada. Diga que não conseguiu identificar a unidade e ofereça chamar o responsável do condomínio (chamar_responsavel com motivo pedido_do_visitante); se a pessoa não quiser, oriente usar o QR Code ou o PIN do convite no leitor e despeça-se.';
+const comSaida = (nome, r) => (nome === 'identificar_unidade' && r?.erro === 'limite' ? { ...r, orientacao: ORIENTACAO_UNIDADE_LIMITE } : r);
+
 /** Erro HTTP da API que a IA precisa entender (o resto vira "indisponivel"). */
 function erroDaApi(e) {
   if (e?.status === 409) return { erro: 'fora_da_ia' }; // a chamada já não está com a portaria virtual
@@ -204,6 +212,17 @@ function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {
   return t;
 }
 
+/**
+ * 12/12 (desencontros d): o novo pedido do nome manda começar com "meu nome é" (a muleta contra o corte do
+ * começo). A descrição já manda tirar, mas o modelo às vezes copia a fala: o "meu nome é"/"me chamo" do
+ * começo sai do nome do visitante antes da API (o convite e o bloqueio comparam o nome).
+ */
+const APRESENTACAO = /^(?:o\s+)?(?:meu\s+nome\s+[ée]|me\s+chamo)[\s,:]+(?=\S)/iu;
+function nomeDoVisitante(v) {
+  const t = textoValido(v);
+  return t == null ? t : t.replace(APRESENTACAO, '');
+}
+
 /** documento_tipo opcional: ausente → '' ; fora do enum → null (inválido). */
 const tipoDocumentoValido = (v) => (v == null || v === '' ? '' : TIPOS_DOCUMENTO.includes(v) ? v : null);
 
@@ -215,7 +234,7 @@ const cortar = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '')
  */
 function nomeEDocumento(a) {
   if (a.nome == null || (typeof a.nome === 'string' && !a.nome.trim())) return null;
-  const nome = textoValido(a.nome);
+  const nome = nomeDoVisitante(a.nome);
   const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
   const documentoTipo = tipoDocumentoValido(a.documento_tipo);
   if (nome == null || documento == null || documentoTipo == null) return INVALIDO;
@@ -265,7 +284,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     },
 
     async avisar_morador(a) {
-      const nome = textoValido(a.nome);
+      const nome = nomeDoVisitante(a.nome);
       const motivo = textoValido(a.motivo, { opcional: true });
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const empresa = textoValido(a.empresa, { opcional: true, max: MAX_EMPRESA });
@@ -350,7 +369,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     },
 
     async esperados_hoje(a) {
-      const nome = textoValido(a.nome_visitante);
+      const nome = nomeDoVisitante(a.nome_visitante);
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const documentoTipo = tipoDocumentoValido(a.documento_tipo);
       const tipo = a.tipo == null || a.tipo === '' ? '' : TIPOS_PEDIDO.includes(a.tipo) ? a.tipo : null;
@@ -404,7 +423,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         if (!dito && a.motivo === 'sem_resposta') return invalidoCampo('nome');
         if (dito === INVALIDO) return INVALIDO;
       } else if (dito === INVALIDO) {
-        const nome = textoValido(a.nome);
+        const nome = nomeDoVisitante(a.nome);
         dito = nome ? { nome } : null;
       }
       if (!dentroDoLimite('chamar_responsavel')) return { erro: 'limite' };
@@ -459,13 +478,13 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       }
     })();
     try {
-      const r = await fn(a);
+      const r = comSaida(nome, await fn(a));
       log.info(`${tag} ferramenta ${nome} args=${argsLog} → ${resumirResultado(r)}`);
       return r;
     } catch (e) {
       const conhecido = erroDaApi(e);
       log.warn(`${tag} ferramenta ${nome} args=${argsLog} → ${conhecido ? conhecido.erro : 'indisponível'}: ${e.message}`);
-      return conhecido ?? { erro: 'indisponivel' };
+      return comSaida(nome, conhecido) ?? { erro: 'indisponivel' };
     }
   };
 }

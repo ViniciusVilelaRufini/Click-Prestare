@@ -400,7 +400,10 @@ test('409 da API vira { erro: fora_da_ia } e 429 vira { erro: limite } (não "in
   for (const [status, esperado] of [[409, { erro: 'fora_da_ia' }], [429, { erro: 'limite' }], [503, { erro: 'indisponivel' }], [undefined, { erro: 'indisponivel' }]]) {
     const api = apiFalsa({ iaUnidade: erro(status), iaChamar: erro(status) });
     const ex = criarExecutor({ api, idChamada: 1, log: silencio });
-    assert.deepEqual(await ex('identificar_unidade', { texto: '106' }), esperado, `status ${status}`);
+    // 12/12 (desencontros d): o limite do identificar_unidade traz a saída (orientacao).
+    const { orientacao, ...unidade } = await ex('identificar_unidade', { texto: '106' });
+    assert.deepEqual(unidade, esperado, `status ${status}`);
+    assert.equal(orientacao != null, status === 429, `status ${status}`);
     assert.deepEqual(await ex('chamar_morador', { nome: 'Ana Lima' }), esperado, `status ${status}`);
   }
 });
@@ -454,7 +457,9 @@ test('6ª identificar_unidade → { erro: limite } sem chamar a API', async () =
   for (let i = 0; i < 5; i += 1) {
     assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: `bloco A 10${i}` }), { encontrada: true, rotulo: 'A 106' });
   }
-  assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' }), { erro: 'limite' });
+  const r = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' });
+  assert.equal(r.erro, 'limite');
+  assert.match(r.orientacao, /responsável do condomínio/); // 12/12 (desencontros d): com a saída
   assert.equal(t.api.de('iaUnidade').length, 5);
 });
 

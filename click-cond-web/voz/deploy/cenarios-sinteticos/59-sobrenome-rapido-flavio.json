@@ -42,6 +42,11 @@
       "vezes": 3
     },
     {
+      "se": "meu nome é",
+      "diga": "Meu nome é Flávio Vilaça.",
+      "vezes": 2
+    },
+    {
       "se": "sobrenome",
       "diga": "Vilaça.",
       "vezes": 2

@@ -29,6 +29,11 @@
       "vezes": 3
     },
     {
+      "se": "meu nome é",
+      "diga": "Meu nome é Carlos Eduardo Souza.",
+      "vezes": 2
+    },
+    {
       "se": "sobrenome|nome completo",
       "diga": "Carlos Eduardo Souza."
     },

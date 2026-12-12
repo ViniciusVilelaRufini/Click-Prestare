@@ -115,7 +115,8 @@ const PEDE_DADO = /\?|\b(?:preciso d[oa]s?|me (?:diga|fala|informe|passa)|diga|i
 const FERRAMENTAS_DO_CADASTRO = new Set(['identificar_unidade', 'esperados_hoje', 'tirar_foto']);
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
-const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+// 12/12 (desencontros g, nome 9): a cobrança empurrava um nome inventado a quem não quis dizer o nome.
+const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento). Se a pessoa não quis dizer o nome, avise com tipo outro e o nome "Visitante que não quis se identificar".';
 // N2 (12/12): contradição de identidade (identidade.js). Sem o nome: o alerta e o resumo vão ao síndico.
 const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, com o pedido ao morador em andamento.';
 const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
@@ -1095,7 +1096,10 @@ export function criarAgente({
    * Fala da IA que já pediu o nome de novo (o teto do prompt: no máximo 2 pedidos). Precisa falar de
    * nome: "repita o CPF devagar" não conta (revisão 10/12).
    */
-  const pediuNomeDeNovo = (t) => /\b(nome|sobrenome)\b/i.test(t) && /\bsoletr|\brepet|\bdevagar\b/i.test(t);
+  // 12/12 (desencontros d, nome 0): "Qual o seu primeiro nome?", "E o seu sobrenome?" e "de novo" também
+  // são novos pedidos do nome (o do morador não conta).
+  const pediuNomeDeNovo = (t) => /\b(nome|sobrenome)\b/i.test(t) && !/\bmorador\b/i.test(t)
+    && (/\bsoletr|\brepet|\bdevagar\b|\bde novo\b|\bnovamente\b|meu nome é/i.test(t) || /\b(?:primeiro nome|sobrenome)\b[^?]*\?/i.test(t));
 
   /**
    * Conferência do nome pelo dicionário (nome-suspeito.js), uma vez por chamada: devolve a resposta

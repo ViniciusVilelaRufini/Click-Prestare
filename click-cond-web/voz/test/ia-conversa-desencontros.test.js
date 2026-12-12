@@ -2,7 +2,7 @@
 // virtual aceita, e os tempos da conversa (silêncio, cobranças R1/R2, ferramentas repetidas).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { criarExecutor } from '../src/ia/ferramentas.js';
+import { criarExecutor, FERRAMENTAS } from '../src/ia/ferramentas.js';
 import { montarPrompt, FALA_PELO_NOME } from '../src/ia/prompt.js';
 import {
   apiFalsa, cobrancas, comCadastro, conversando, despediuPorSilencio, relatorioDoFim, silencio, sistemas, ultimoSistema, CONTEXTO,
@@ -426,4 +426,149 @@ test('(d) o documento_invalido no avisar_morador não desliga as redes do aviso 
   t.motor.falarUsuario('Ah, deixa eu ver o número de novo.');
   t.motor.falarIa('Tudo bem, até logo.', 1000);
   assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});
+
+// ------------------------------------------------------------ (c) uma pergunta por vez, só o que falta
+
+const PROMPTS = () => [
+  montarPrompt(CONTEXTO),
+  montarPrompt({ ...CONTEXTO, tipo: 'facial_portaria', unidade: null, motivo: 'portaria' }),
+];
+
+test('(c) prompt: a pergunta do documento não é de sim ou não; o tipo sai do número; "sim" pede o número', () => {
+  for (const p of PROMPTS()) {
+    assert.match(p, /"Se quiser, diga o número do seu CPF ou RG\."/);
+    assert.match(p, /11 dígitos é CPF/);
+    assert.match(p, /só pergunte "É CPF ou RG\?" quando não der para saber/);
+    assert.match(p, /disser só "sim", peça o número/);
+    assert.doesNotMatch(p, /pergunte se é CPF ou RG/);
+  }
+});
+
+test('(c) prompt: resposta parcial a uma pergunta dupla → pergunta só o que falta, nunca a pergunta inteira', () => {
+  for (const p of PROMPTS()) {
+    assert.match(p, /pergunte só o que falta \("E o número do apartamento\?"\)/);
+    assert.match(p, /nunca repita a pergunta inteira/);
+  }
+});
+
+// ------------------------------------------------------------ (d) tetos com saída
+
+test('(d) prompt: o novo pedido do nome é o nome completo começando com "meu nome é", nunca só um pedaço, e todo pedido conta no teto de 2', () => {
+  for (const p of PROMPTS()) {
+    assert.match(p, /"Pode repetir o seu nome completo, começando com meu nome é\?"/);
+    assert.match(p, /Nunca peça só o primeiro nome ou só o sobrenome/);
+    assert.match(p, /Todo novo pedido do nome \(completar, repetir ou soletrar\) conta: no máximo 2 vezes; depois disso, siga com o nome como entendeu/);
+    assert.match(p, /se ela disser uma palavra só de nome, peça o nome completo começando com "meu nome é"/);
+    assert.doesNotMatch(p, /peça o sobrenome;|peça para repetir devagar/);
+  }
+});
+
+test('(d) agente: "Qual o seu primeiro nome?" e "E o seu sobrenome?" contam no teto de 2 pedidos do nome (a conferência não pede uma 3ª vez)', async () => {
+  const t = await conversando({ config: { conferirNome: 'ligado' } });
+  await comCadastro(t);
+  t.motor.falarIa('Qual o seu primeiro nome?');
+  t.motor.falarUsuario('Lipe.');
+  t.motor.falarIa('E o seu sobrenome?');
+  t.motor.falarUsuario('Castro Moura.');
+  const r = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Lipe Castro Moura', tipo: 'visita' });
+  assert.notEqual(r.motivo, 'confirmar_nome', JSON.stringify(r));
+  // Controle: um pedido só ainda deixa a conferência agir.
+  const u = await conversando({ config: { conferirNome: 'ligado' } });
+  await comCadastro(u);
+  u.motor.falarIa('Qual o seu sobrenome?');
+  u.motor.falarUsuario('Castro Moura.');
+  assert.equal((await u.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Lipe Castro Moura', tipo: 'visita' })).motivo, 'confirmar_nome');
+});
+
+test('(d) prompt: CPF com dígitos faltando é pedido de novo no máximo 2 vezes; depois, sem documento', () => {
+  for (const p of PROMPTS()) {
+    assert.match(p, /Se o CPF tiver menos ou mais de 11 dígitos, peça de novo, começando com "meu CPF é", no máximo 2 vezes; depois, siga sem documento/);
+    assert.match(p, /Se esperados_hoje ou avisar_morador devolver seguir_sem_documento/);
+  }
+});
+
+test('(d) prompt: a escolha do bloco tem teto de 2 e saída (nome do morador sem unidade; responsável)', () => {
+  const [comUnidade, semUnidade] = PROMPTS();
+  for (const p of [comUnidade, semUnidade]) {
+    assert.match(p, /no máximo 2 vezes; se ainda não disser ou disser que não sabe, não pergunte de novo/);
+    assert.match(p, /ofereça chamar o responsável do condomínio/);
+  }
+  assert.match(semUnidade, /não sabe, não pergunte de novo: pergunte o nome do morador/);
+  assert.doesNotMatch(comUnidade, /pergunte o nome do morador/);
+});
+
+test('(d) identificar_unidade no limite traz a saída (o responsável, ou QR Code/PIN)', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, limites: { identificar_unidade: 1 }, log: silencio });
+  await ex('identificar_unidade', { texto: 'bloco A 106' });
+  const r = await ex('identificar_unidade', { texto: 'bloco A 107' });
+  assert.equal(r.erro, 'limite');
+  assert.match(r.orientacao, /responsável do condomínio/);
+  assert.match(r.orientacao, /QR Code/);
+  // O limite da API (429) também.
+  const api2 = apiFalsa({ async iaUnidade() { throw Object.assign(new Error('x'), { status: 429 }); } });
+  const r2 = await criarExecutor({ api: api2, idChamada: 2, log: silencio })('identificar_unidade', { texto: 'bloco A 106' });
+  assert.equal(r2.erro, 'limite');
+  assert.match(r2.orientacao, /responsável do condomínio/);
+});
+
+// ------------------------------------------------------------ (f) motivo e tipo
+
+test('(f) prompt: motorista de corrida, quem veio buscar alguém e coleta são "outro" (sem documento, rosto nem esperados_hoje); Uber Eats é entrega', () => {
+  for (const p of PROMPTS()) {
+    const regra = p.split('\n').find((l) => l.startsWith('- Tipo do atendimento'));
+    assert.match(regra, /motorista de corrida \(Uber, 99, táxi\) esperando passageiro/);
+    assert.match(regra, /quem veio buscar uma pessoa/);
+    assert.match(regra, /coleta de pacote/);
+    assert.match(regra, /→ outro/);
+    assert.match(regra, /Uber Eats/);
+    assert.match(regra, /Em outro: sem documento, rosto, idade, foto nem esperados_hoje/);
+    assert.match(p, /e em outro: ver Tipo do atendimento/);
+  }
+  const tipo = FERRAMENTAS.find((f) => f.name === 'avisar_morador').inputSchema.properties.tipo.description;
+  assert.match(tipo, /outro \(motorista de corrida/);
+});
+
+test('(f) prompt: "é pessoal"/"prefiro não dizer" ao motivo segue sem insistir nem suspeitar', () => {
+  for (const p of PROMPTS()) {
+    assert.match(p, /se a pessoa não quiser dizer o motivo, não pergunte de novo nem trate como suspeita/);
+    assert.match(p, /"não quis informar"/);
+  }
+  const motivo = FERRAMENTAS.find((f) => f.name === 'avisar_morador').inputSchema.properties.motivo.description;
+  assert.match(motivo, /não quis informar/);
+});
+
+// ------------------------------------------------------------ (g) quem não quer dizer o nome
+
+test('(g) prompt e R2: quem não quer dizer o nome é avisado como "Visitante que não quis se identificar" (tipo outro, sem cadastro), nunca com nome inventado', async () => {
+  for (const p of PROMPTS()) {
+    assert.match(p, /Se a pessoa não quiser dizer o nome, não insista nem invente um nome/);
+    assert.match(p, /nome "Visitante que não quis se identificar"/);
+  }
+  const t = await conversando();
+  t.motor.falarIa('Qual é o seu nome completo?');
+  t.motor.falarUsuario('Prefiro não dizer, ele sabe quem é.');
+  t.motor.falarIa('Tudo bem, até logo.', 1000);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+  assert.match(ultimoSistema(t), /Visitante que não quis se identificar/);
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Visitante que não quis se identificar', motivo: 'não quis se identificar', tipo: 'outro' });
+  assert.equal(r.ok, true);
+  assert.equal('consentimento_rosto' in t.api.de('iaPedido')[0][2], false);
+});
+
+test('(d) o "meu nome é" da muleta nunca vai no nome do pedido, do convite nem da chamada', async () => {
+  const api = apiFalsa();
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  await ex('esperados_hoje', { nome_visitante: 'Meu nome é Felipe Castro Moura', tipo: 'visita' });
+  await ex('avisar_morador', { nome: 'meu nome é Felipe Castro Moura', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  await ex('chamar_morador', { nome: 'O meu nome é Felipe Castro Moura' });
+  await ex('chamar_responsavel', { motivo: 'sem_resposta', nome: 'Me chamo Felipe Castro Moura' });
+  assert.equal(api.de('iaEsperado')[0][2], 'Felipe Castro Moura');
+  assert.equal(api.de('iaPedido')[0][2].nome, 'Felipe Castro Moura');
+  assert.equal(api.de('iaChamar')[0][2].nome, 'Felipe Castro Moura');
+  assert.equal(api.de('iaResponsavel')[0][2].nome, 'Felipe Castro Moura');
+  // Nome que só começa parecido fica como veio; sem nada depois, também.
+  await ex('avisar_morador', { nome: 'Meunome Silva', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(api.de('iaPedido')[1][2].nome, 'Meunome Silva');
 });

@@ -468,13 +468,14 @@ test('prompt (leva 3, R4): em entrega, não chama a pessoa pelo nome do aplicati
   assert.match(p, /nunca chame a pessoa pelo nome do aplicativo ou da empresa/i);
 });
 
-test('prompt (bancada 29/11 tarde): repete o nome completo para a pessoa confirmar; correção vale; nome estranho → repetir devagar', () => {
+// 12/12 (desencontros d): o nome estranho é pedido de novo inteiro, com a muleta "meu nome é" (não "devagar").
+test('prompt (bancada 29/11 tarde): repete o nome completo para a pessoa confirmar; correção vale; nome estranho → o nome completo de novo', () => {
   for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
     const p = montarPrompt(c);
     assert.match(p, /repita o nome completo para a pessoa confirmar/i);
     assert.match(p, /se ela corrigir, use a correção/i);
     assert.match(p, /soar estranho ou incompleto/i);
-    assert.match(p, /repetir devagar/i);
+    assert.match(p, /repetir o seu nome completo, começando com meu nome é/i);
   }
 });
 
@@ -631,7 +632,7 @@ test('N5 (10/12): esquemas do nome do visitante pedem a grafia soletrada; nome_m
 
 test('bancada 29/11 noite (chamada 55): quem já disse duas ou mais palavras de nome não ouve pedido de sobrenome', () => {
   const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
-  assert.match(p, /se ela disser uma palavra só de nome, peça o sobrenome; se já disse duas ou mais palavras de nome, não peça sobrenome/);
+  assert.match(p, /se ela disser uma palavra só de nome, peça o nome completo começando com "meu nome é"; se já disse duas ou mais palavras de nome, não peça sobrenome/);
   assert.doesNotMatch(p, /se ela disser só o primeiro nome, peça o sobrenome\)/);
 });
 
