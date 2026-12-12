@@ -1118,6 +1118,12 @@
                         </div>
                         <div class="text-left">
                           <span class="text-sm font-semibold text-slate-800 dark:text-slate-100 block">{{ p.nome }}</span>
+                          @if (p.bloqueado === 1) {
+                            <span class="ps-tag" data-testid="liberar-busca-bloqueado">
+                              <span class="ps-dot ps-dot-danger"></span>
+                              Bloqueado
+                            </span>
+                          }
                           <span class="text-[10px] text-slate-500 dark:text-slate-400">
                             {{ p.doc_identificacao || 'Sem documento cadastrado' }}
                           </span>
