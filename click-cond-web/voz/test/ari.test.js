@@ -107,3 +107,22 @@ test('originar: formatos vira o `formats` do originate (portaria_facial pede áu
     ['channels.originate', { endpoint: 'PJSIP/mon2', app: 'prestare', appArgs: 'monitor,mon2,5', timeout: 30, channelId: 'k2', callerId: 'Interfone' }],
   ]);
 });
+
+test('C23 (12/12): contatos — assina os eventos dos endpoints PJSIP e repassa conta, URI e estado do ContactStatusChange', async () => {
+  const c = clienteFalso();
+  const ouvintes = {};
+  c.on = (nome, fn) => { ouvintes[nome] = fn; };
+  c.applications = { subscribe: async (arg) => { c.chamadas.push(['applications.subscribe', arg]); } };
+  const ari = adaptarAri(c);
+  const vistos = [];
+  ari.aoContato((ev) => vistos.push(ev));
+  await ari.assinarContatos();
+  assert.deepEqual(c.chamadas.at(-1), ['applications.subscribe', { applicationName: 'prestare', eventSource: 'endpoint:PJSIP' }]);
+  ouvintes.ContactStatusChange({
+    type: 'ContactStatusChange',
+    endpoint: { technology: 'PJSIP', resource: 'fac12' },
+    contact_info: { uri: 'sip:fac12@200.1.2.3:5062', contact_status: 'Created', aor: 'fac12' },
+  });
+  ouvintes.ContactStatusChange({ type: 'ContactStatusChange' }); // malformado: ignorado
+  assert.deepEqual(vistos, [{ conta: 'fac12', uri: 'sip:fac12@200.1.2.3:5062', estado: 'Created' }]);
+});

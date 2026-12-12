@@ -3,7 +3,7 @@ import { SkipThrottle } from '@nestjs/throttler';
 import { Public } from '../auth/public.decorator';
 import { SkipAudit } from '../common/interceptors/skip-audit.decorator';
 import { InterfoneService } from './interfone.service';
-import type { EventoServico } from './interfone.service';
+import type { EventoServico, TrocaContatoVoz } from './interfone.service';
 import { assertVozToken } from './voz-token.util';
 import { emfBatimentoVoz, publicarEmf, type BatimentoVoz } from './voz-metricas';
 import { registrarBatimentoVoz } from './batimento-voz';
@@ -58,9 +58,13 @@ export class InterfoneInternoController {
   @Header('Cache-Control', 'no-store')
   @Post('registros')
   @HttpCode(200)
-  registros(@Headers('x-voz-token') token: string | undefined, @Body() body: { contas?: { conta: string; registrado: boolean }[] }) {
+  registros(
+    @Headers('x-voz-token') token: string | undefined,
+    @Body() body: { contas?: { conta: string; registrado: boolean }[]; trocas?: TrocaContatoVoz[] },
+  ) {
     assertVozToken(token);
-    return this.interfone.registros(body?.contas as any);
+    // C23 (12/12): `trocas` = contas cujo registro passou a vir de outro IP (o voz compara).
+    return this.interfone.registros(body?.contas as any, body?.trocas);
   }
 
   /** Batimento por minuto do voz (ativas, sessões de IA, escutas, ARI, IA lotada, escuta com erro) → EMF. */

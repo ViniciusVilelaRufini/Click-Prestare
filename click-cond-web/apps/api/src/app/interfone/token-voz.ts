@@ -93,7 +93,10 @@ export function montarDadosEntrada(id: number, token: string, turn: { username: 
   return {
     id,
     token,
-    wss: VOZ_WSS,
+    // C20 (12/12): o token vai também na URL do WSS para o nginx da central conferir já no
+    // handshake (guarda-ws.js do voz), antes de a conexão ocupar uma vaga do Asterisk. App e console
+    // abrem o wss como vem, então todas as versões passam a mandar o token sem atualizar.
+    wss: `${VOZ_WSS}?t=${encodeURIComponent(token)}`,
     sip_uri: VOZ_SIP_URI,
     ice: [
       { urls: [`stun:${VOZ_HOST}:3478`] },

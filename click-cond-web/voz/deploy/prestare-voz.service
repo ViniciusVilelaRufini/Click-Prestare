@@ -19,8 +19,8 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=always
 RestartSec=3
 # Stop/restart: o SIGTERM drena (recusa chamadas novas e espera as em curso até VOZ_DRENAR_MAX_S,
-# padrão 180 s). Este prazo precisa ser maior, senão o systemd mata no meio (SIGKILL).
-TimeoutStopSec=210
+# padrão 335 s, a conversa inteira da IA). Este prazo precisa ser maior, senão o systemd mata no meio (SIGKILL).
+TimeoutStopSec=360
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes

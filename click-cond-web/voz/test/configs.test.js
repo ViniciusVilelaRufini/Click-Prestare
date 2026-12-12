@@ -81,10 +81,79 @@ test('nginx: TLS na 8089 repassando só /ws ao Asterisk; o resto é 404', () => 
   assert.match(n, /location = \/ws \{[^}]*proxy_pass http:\/\/127\.0\.0\.1:8088\/ws;/);
   assert.match(n, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(n, /proxy_set_header Connection "upgrade";/);
-  assert.match(n, /proxy_read_timeout 3600s;/);
   assert.match(n, /location \/ \{\s*return 404;\s*\}/);
-  assert.equal((n.match(/proxy_pass/g) ?? []).length, 1, 'um único proxy_pass');
+  // 12/12 (C20): além do /ws, só o guarda do token (interno, no loopback do serviço).
+  const passes = [...n.matchAll(/proxy_pass ([^;]+);/g)].map((m) => m[1]);
+  assert.deepEqual(passes.sort(), ['http://127.0.0.1:8088/ws', 'http://127.0.0.1:8090/ws-auth']);
   assert.ok(!/\/ari/.test(n), 'ARI nunca é repassada');
+});
+
+test('nginx: handshake do /ws passa pelo guarda do token de voz antes de ocupar vaga do Asterisk (C20, revisão)', () => {
+  const n = ler('nginx/prestare-voz.conf');
+  const semComentario = n.split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
+  const ws = /location = \/ws \{([^}]*)\}/.exec(semComentario)[1];
+  const auth = /auth_request (\S+);/.exec(ws);
+  assert.ok(auth, 'auth_request no /ws');
+  const guarda = new RegExp(`location = ${auth[1].replace(/\//g, '\\/')} \\{([^}]*)\\}`).exec(semComentario)?.[1];
+  assert.ok(guarda, 'location do guarda');
+  assert.match(guarda, /\binternal;/, 'guarda não é alcançável de fora');
+  assert.match(guarda, /proxy_pass http:\/\/127\.0\.0\.1:8090\/ws-auth;/);
+  assert.match(guarda, /proxy_pass_request_body off;/);
+  assert.match(guarda, /proxy_set_header X-Original-URI \$request_uri;/);
+  // Guarda parado não pode segurar o handshake: prazo curto.
+  assert.ok(Number(/proxy_read_timeout (\d+)s;/.exec(guarda)[1]) <= 5);
+  // O token não segue para o Asterisk (nem para o log dele).
+  assert.match(ws, /set \$args "";/);
+  // Nem para o access log: formato próprio sem a query string ($request e $args levariam o token e o nome).
+  const fmt = /log_format (\w+) ([^;]+);/.exec(semComentario);
+  assert.ok(fmt, 'log_format próprio');
+  assert.ok(!/\$request\b|\$args|\$request_uri|\$query_string|\$arg_/.test(fmt[2]), `formato sem query: ${fmt[2]}`);
+  assert.match(semComentario, new RegExp(`access_log \\S+ ${fmt[1]};`));
+  // Por IP: entre 8 e 10 (revisão do C20); 150 / 10 = 15 IPs para lotar, e sem token nem isso.
+  const porIp = Number(/limit_conn voz_ws_ip (\d+);/.exec(ws)[1]);
+  assert.ok(porIp >= 8 && porIp <= 10, `por IP ${porIp}`);
+  // instalar.sh: o nginx com o guarda só recarrega depois do serviço novo no ar (o antigo não tem a 8090).
+  const i = ler('deploy/instalar.sh');
+  const reinicio = i.indexOf('systemctl restart prestare-voz');
+  const recarga = i.indexOf('systemctl reload nginx');
+  assert.ok(reinicio > 0 && recarga > reinicio, 'reload do nginx depois do restart do prestare-voz');
+  assert.match(i.slice(reinicio, recarga), /127\.0\.0\.1:8090\/ws-auth/, 'espera o guarda responder antes do reload');
+});
+
+test('nginx: /ws com teto global abaixo do sessionlimit do Asterisk (a ARI sempre tem vaga), por IP e por taxa (C20)', () => {
+  const n = ler('nginx/prestare-voz.conf');
+  const semComentario = n.split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
+  // Zonas no contexto http (o arquivo é incluído pelo sites-enabled dentro do http {}): fora do server.
+  const antesDoServer = semComentario.slice(0, semComentario.indexOf('server {'));
+  const zonaTotal = /limit_conn_zone \$server_name zone=(\w+):\d+[km];/.exec(antesDoServer);
+  const zonaIp = /limit_conn_zone \$binary_remote_addr zone=(\w+):\d+[km];/.exec(antesDoServer);
+  const zonaReq = /limit_req_zone \$binary_remote_addr zone=(\w+):\d+[km] rate=(\d+)r\/([sm]);/.exec(antesDoServer);
+  assert.ok(zonaTotal && zonaIp && zonaReq, 'zonas limit_conn_zone (total e IP) e limit_req_zone antes do server');
+  const ws = /location = \/ws \{([^}]*)\}/.exec(semComentario)[1];
+  const total = new RegExp(`limit_conn ${zonaTotal[1]} (\\d+);`).exec(ws);
+  const porIp = new RegExp(`limit_conn ${zonaIp[1]} (\\d+);`).exec(ws);
+  assert.ok(total, 'limit_conn total no /ws');
+  assert.ok(porIp, 'limit_conn por IP no /ws');
+  assert.match(ws, new RegExp(`limit_req zone=${zonaReq[1]} burst=\\d+ nodelay;`));
+  assert.match(ws, /limit_conn_status 503;/);
+  assert.match(ws, /limit_req_status 503;/);
+  // O teto do /ws fica abaixo do sessionlimit do HTTP do Asterisk, que é o mesmo da ARI do serviço.
+  const limite = Number(/^sessionlimit=(\d+)$/m.exec(ler('asterisk/http.conf'))[1]);
+  assert.ok(Number(total[1]) <= limite - 40, `teto ${total[1]} deixa menos de 40 vagas para a ARI (sessionlimit ${limite})`);
+  // Por IP: folga para o CGNAT da operadora (vários moradores no mesmo IP), mas bem abaixo do teto.
+  assert.ok(Number(porIp[1]) >= 8 && Number(porIp[1]) <= Number(total[1]) / 10, `por IP ${porIp[1]}`);
+  // Tempo para concluir o TLS e o upgrade (slowloris no handshake).
+  assert.match(semComentario, /client_header_timeout (\d+)s;/);
+  assert.ok(Number(/client_header_timeout (\d+)s;/.exec(semComentario)[1]) <= 15);
+  // Conexão parada cai antes de 1 h, mas acima da chamada mais longa (toques + IA 305 s + conversa 180 s).
+  const leitura = Number(/proxy_read_timeout (\d+)s;/.exec(ws)[1]);
+  assert.ok(leitura >= 900 && leitura < 3600, `proxy_read_timeout ${leitura}`);
+  // instalar.sh: configuração inválida do nginx volta a anterior antes de falhar (o nginx no ar segue com a velha).
+  const i = ler('deploy/instalar.sh');
+  const bloco = i.slice(i.indexOf('# 7b. nginx'), i.indexOf('# 7c.'));
+  assert.match(bloco, /nginx -t/);
+  assert.match(bloco, /mv -f "\$SITE\.anterior" "\$SITE"/, 'volta a anterior');
+  assert.ok(bloco.indexOf('mv -f "$SITE.anterior"') < bloco.indexOf('falhar "configuração do nginx'), 'antes de falhar');
 });
 
 test('hook de renovação copia os certificados e recarrega nginx, asterisk, prestare-voz e coturn', () => {
@@ -133,7 +202,96 @@ test('turnserver.conf: auth por segredo, faixa 50000–50999, IP externo', () =>
     'listening-port=3478', 'min-port=50000', 'max-port=50999', 'external-ip=54.21.36.213/__IP_PRIVADO__', 'no-cli', 'fingerprint']) {
     assert.ok(linhas.includes(l), l);
   }
-  assert.ok(linhas.includes('denied-peer-ip=172.16.0.0-172.31.255.255'));
+  assert.ok(linhas.includes('denied-peer-ip=0.0.0.0-255.255.255.255'));
+});
+
+test('turnserver.conf: relay só até a própria central, sem TCP, e só com credencial (C21)', () => {
+  const linhas = ler('coturn/turnserver.conf').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  // Todo destino é negado; só a central (Elastic IP, que é o candidato ICE do Asterisk, e o IP privado) passa.
+  // No coturn a lista de liberados vence a de negados.
+  assert.ok(linhas.includes('denied-peer-ip=0.0.0.0-255.255.255.255'), 'IPv4 inteiro negado');
+  assert.ok(linhas.includes('denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'), 'IPv6 inteiro negado');
+  const liberados = linhas.filter((l) => l.startsWith('allowed-peer-ip=')).map((l) => l.split('=')[1]).sort();
+  assert.deepEqual(liberados, ['54.21.36.213', '__IP_PRIVADO__'].sort());
+  assert.ok(linhas.includes('no-tcp-relay'), 'sem relay TCP (RFC 6062): o WebRTC só usa relay UDP');
+  assert.ok(linhas.includes('no-multicast-peers'));
+  assert.ok(linhas.includes('use-auth-secret'));
+  for (const proibida of ['no-auth', 'allow-loopback-peers', 'lt-cred-mech']) {
+    assert.ok(!linhas.some((l) => l === proibida || l.startsWith(`${proibida}=`)), proibida);
+  }
+  // No IP da própria máquina o relay só alcança a faixa RTP do Asterisk (nada de SSH, SIP ou o próprio TURN).
+  const nft = ler('coturn/prestare-turn.nft');
+  assert.match(nft, /^table inet prestare_turn$/m, 'cria a tabela vazia antes de apagar (idempotente)');
+  assert.match(nft, /^delete table inet prestare_turn$/m);
+  assert.match(nft, /type filter hook output priority filter; policy accept;/);
+  const regra = /meta skuid "?turnserver"? udp sport 50000-50999 ip daddr \{ __IP_PRIVADO__, 54\.21\.36\.213 \} udp dport != 10000-20000 drop/;
+  assert.match(nft, regra);
+  const rtp = secoes(ler('asterisk/rtp.conf')).general;
+  assert.ok(rtp.includes('rtpstart=10000') && rtp.includes('rtpend=20000'), 'a faixa da regra é a do rtp.conf');
+  // instalar.sh: confere (nft -c) antes de aplicar; falha só avisa (o coturn já limita os destinos).
+  const i = ler('deploy/instalar.sh');
+  const bloco = i.slice(i.indexOf('# 6. coturn'), i.indexOf('# 7. fail2ban'));
+  assert.match(bloco, /coturn\/prestare-turn\.nft/);
+  assert.match(bloco, /nft -c -f/);
+  assert.ok(bloco.indexOf('nft -c -f') < bloco.indexOf('nft -f'), 'confere antes de aplicar');
+  assert.match(bloco, /AVISO: regra do relay do TURN/);
+  // Vale também depois de um reboot (unidade oneshot antes do coturn).
+  const u = ler('deploy/prestare-turn-nft.service');
+  assert.match(u, /^Type=oneshot$/m);
+  assert.match(u, /^ExecStart=\/usr\/sbin\/nft -f \/etc\/prestare-voz\/turn\.nft$/m);
+  assert.match(u, /^Before=coturn\.service$/m);
+  assert.match(i, /systemctl enable prestare-turn-nft\.service/);
+});
+
+/** Seções de um .conf do fail2ban (ini): { jail: { chave: valor } }. */
+function jails(texto) {
+  const r = {};
+  let atual = null;
+  for (const bruta of texto.split('\n')) {
+    const linha = bruta.replace(/#.*$/, '').trim();
+    if (!linha) continue;
+    const m = /^\[([^\]]+)\]$/.exec(linha);
+    if (m) { atual = m[1]; r[atual] = {}; continue; }
+    const kv = /^([a-z_]+)\s*=\s*(.*)$/.exec(linha);
+    assert.ok(atual && kv, `linha fora do formato: ${linha}`);
+    r[atual][kv[1]] = kv[2];
+  }
+  return r;
+}
+
+test('fail2ban: a 5080 (porta dos faciais e monitores) também é banida, com limiar de varredura', () => {
+  const j = jails(ler('fail2ban/prestare-voz.conf'));
+  // [asterisk] fica como sempre (padrão do jail.conf: 5060,5061).
+  assert.equal(j.asterisk.enabled, 'true');
+  assert.equal(j.asterisk.logpath, '/var/log/asterisk/messages');
+  assert.ok(!('port' in j.asterisk), '[asterisk] segue nas portas do jail.conf');
+  // Segurança 12/12 (C24): jail próprio só para a 5080, sem allports.
+  const f = j['asterisk-5080'];
+  assert.ok(f, 'jail asterisk-5080');
+  assert.equal(f.enabled, 'true');
+  assert.equal(f.filter, 'asterisk');
+  assert.equal(f.port, '5080');
+  assert.equal(f.protocol, 'udp');
+  assert.equal(f.logpath, '/var/log/asterisk/messages');
+  assert.ok(!('banaction' in f), 'sem allports: o NAT do condomínio não perde RTP/TURN/8089');
+  // Facial com senha velha (re-REGISTER a cada ~30-60 s) não chega ao limiar; varredura chega.
+  assert.ok(Number(f.maxretry) >= 20, `maxretry ${f.maxretry}`);
+  assert.ok(Number(f.maxretry) / Number(f.findtime) >= 0.1, `limiar ${f.maxretry}/${f.findtime}s pega varredura`);
+  assert.ok(Number(f.findtime) / Number(f.maxretry) < 30, 'um facial errando a cada 30 s não é banido');
+  assert.ok(Number(f.bantime) <= 900, `bantime ${f.bantime}: curto, o NAT pode ser do condomínio`);
+  // Nunca banir a própria máquina (TURN e WSS chegam com IP privado/loopback).
+  for (const nome of ['asterisk', 'asterisk-5080']) {
+    assert.match(j[nome].ignoreip ?? '', /127\.0\.0\.1\/8/, `${nome}: ignoreip loopback`);
+    assert.match(j[nome].ignoreip ?? '', /172\.31\.0\.0\/16/, `${nome}: ignoreip VPC`);
+  }
+  // O instalar.sh testa a configuração antes de reiniciar e volta a anterior se ela não passar.
+  const i = ler('deploy/instalar.sh');
+  const bloco = i.slice(i.indexOf('# 7. fail2ban'), i.indexOf('# 7b. nginx'));
+  assert.match(bloco, /fail2ban-client -t/);
+  assert.ok(bloco.indexOf('fail2ban-client -t') < bloco.indexOf('systemctl restart fail2ban'), 'testa antes de reiniciar');
+  assert.match(bloco, /JAIL=\/etc\/fail2ban\/jail\.d\/prestare-voz\.conf/);
+  assert.match(bloco, /mv -f "\$JAIL\.anterior" "\$JAIL"/, 'volta a anterior');
+  assert.match(ler('README.md'), /jail `asterisk-5080`/);
 });
 
 test('unidade systemd se chama prestare-voz e lê o EnvironmentFile', () => {

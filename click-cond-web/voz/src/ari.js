@@ -31,6 +31,18 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
       client.on('StasisEnd', (_ev, canal) => fn({ canal: canal.id }));
       client.on('ChannelDestroyed', (_ev, canal) => fn({ canal: canal.id }));
     },
+    /** C23 (12/12): contato SIP criado/removido/alcançável (só chega depois de `assinarContatos`). */
+    aoContato(fn) {
+      client.on('ContactStatusChange', (ev) => {
+        const conta = ev?.endpoint?.resource;
+        const uri = ev?.contact_info?.uri;
+        if (typeof conta === 'string' && typeof uri === 'string') {
+          fn({ conta, uri, estado: ev.contact_info.contact_status ?? null });
+        }
+      });
+    },
+    /** Assina os eventos de todos os endpoints PJSIP no app (vale até a ARI reconectar: reassinar). */
+    assinarContatos: () => client.applications.subscribe({ applicationName: APP_STASIS, eventSource: 'endpoint:PJSIP' }),
     ring: (canal) => client.channels.ring({ channelId: canal }),
     answer: (canal) => client.channels.answer({ channelId: canal }),
     hangup: (canal, motivo = 'normal') => client.channels.hangup({ channelId: canal, reason: motivo }),

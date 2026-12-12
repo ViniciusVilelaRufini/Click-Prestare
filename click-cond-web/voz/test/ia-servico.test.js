@@ -136,7 +136,7 @@ function apiFalsa(over = {}) {
   return api;
 }
 
-function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {}, escuta = null } = {}) {
+function montar({ ativa = true, maxSessoes = 10, maxPorCondominio = undefined, api = apiFalsa(), roteiro = {}, escuta = null } = {}) {
   const tempo = tempoFalso();
   const ari = ariFalso();
   const log = logFalso();
@@ -163,7 +163,7 @@ function montar({ ativa = true, maxSessoes = 10, api = apiFalsa(), roteiro = {},
     relogio: tempo.relogio,
     temporizador: tempo.temporizador,
     log,
-    ia: { ativa, maxSessoes, criarAgente: criarAgenteIa },
+    ia: { ativa, maxSessoes, maxPorCondominio, criarAgente: criarAgenteIa },
     escuta,
   });
   // Sessões abertas: motor, mídia e agentes ativos no serviço.
@@ -638,6 +638,21 @@ test('forcarIa que chega antes de a API devolver o id vale quando a chamada apar
   await t.servico.ocioso();
 });
 
+test('drenagem (12/12, C19): avisarIa manda o [sistema] a todas as conversas com a IA ativas (e a nenhuma outra)', async () => {
+  const t = montar();
+  await ateIa(t);
+  t.ari.iniciar('fac2', ['facial', 'fac-13', '107']); // tocando, fora da IA
+  await assentar();
+  assert.equal(t.servico.avisarIa('Falta um minuto. Conclua e encerre.'), 1);
+  assert.ok(t.motores[0].textos.includes('[sistema] Falta um minuto. Conclua e encerre.'));
+  assert.equal(t.motores.length, 1, 'a chamada que toca não abre IA por causa do aviso');
+  t.ari.fim('fac1');
+  t.ari.fim('fac2');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.equal(t.servico.avisarIa('x'), 0);
+});
+
 test('desligamento (SIGTERM) com a IA no meio: agente encerra com erro e a chamada como falha', async () => {
   const t = montar();
   await ateIa(t);
@@ -894,4 +909,76 @@ test('R-emerg: sem porteiro online, a vaga reservada atende no modo emergência'
   t.ari.fim('fac2');
   await t.tempo.avancar(1000);
   await t.servico.ocioso();
+});
+
+// ------------------------------------------------------------------ C27 (12/12)
+
+/** API falsa em que cada chamada vem de um condomínio (pelo id). */
+function apiPorCondominio(condominioDoId) {
+  const api = apiFalsa();
+  const original = api.chamada;
+  api.chamada = async (id) => ({ ...(await original(id)), id_condominio: condominioDoId(id) });
+  return api;
+}
+
+async function discarTodos(t, contas) {
+  contas.forEach((conta, i) => t.ari.iniciar(`fac${i + 1}`, ['facial', conta, `10${i + 1}`]));
+  await assentar();
+  await t.tempo.avancar(30_000);
+  await assentar();
+  await t.tempo.avancar(1000);
+}
+
+test('C27: um condomínio não passa do teto de sessões normais; os outros seguem atendidos pela IA', async () => {
+  // 77, 78, 79 do condomínio 1; 80 do condomínio 2. Pool de 6, teto de 2 por condomínio.
+  const api = apiPorCondominio((id) => (id <= 79 ? 1 : 2));
+  const original = api.evento;
+  api.evento = async (id, ev) => (ev.evento === 'ia_lotada' ? (await original(id, ev), { proximo: 'portaria' }) : original(id, ev));
+  const t = montar({ api, maxSessoes: 6, maxPorCondominio: 2 });
+  await discarTodos(t, ['fac-12', 'fac-13', 'fac-14', 'fac-20']);
+  assert.deepEqual(t.modos, ['normal', 'normal', 'normal'], 'duas do condomínio 1 e a do condomínio 2');
+  assert.ok(t.log.linhas.some(([, l]) => l.includes('[ia] recusada: condominio') && l.includes('chamada 79')));
+  // A recusa segue o caminho de IA lotada daquele condomínio (porteiro online → portaria).
+  assert.deepEqual(t.api.eventos().filter((e) => e.evento === 'ia_lotada').length, 1);
+  assert.equal(t.servico.ativasIa(), 3);
+  for (const k of ['fac1', 'fac2', 'fac3', 'fac4']) t.ari.fim(k);
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.equal(t.sessoesAbertas(), 0);
+});
+
+test('C27: no teto do condomínio e sem porteiro, sobra uma vaga de emergência para ele; a seguinte ouve indisponível', async () => {
+  const api = apiPorCondominio(() => 1);
+  const t = montar({ api, maxSessoes: 10, maxPorCondominio: 2 });
+  await discarTodos(t, ['fac-12', 'fac-13', 'fac-14', 'fac-15']);
+  assert.deepEqual(t.modos, ['normal', 'normal', 'emergencia'], 'a 3ª no modo emergência, a 4ª não abre');
+  assert.equal(t.servico.ativasIa(), 3);
+  assert.deepEqual(t.ari.de('tocar').filter((o) => o[1] === 'fac4').at(-1), ['tocar', 'fac4', 'sound:prestare/portaria-virtual-indisponivel']);
+  for (const k of ['fac1', 'fac2', 'fac3', 'fac4']) t.ari.fim(k);
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  assert.equal(t.sessoesAbertas(), 0);
+});
+
+test('C27: vaga liberada no condomínio volta a valer; sem id_condominio (API antiga) vale só o pool global', async () => {
+  const api = apiPorCondominio(() => 1);
+  const t = montar({ api, maxSessoes: 10, maxPorCondominio: 1 });
+  await discarTodos(t, ['fac-12']);
+  t.ari.fim('fac1');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+  t.ari.iniciar('fac2', ['facial', 'fac-13', '107']);
+  await assentar();
+  await t.tempo.avancar(31_000);
+  assert.deepEqual(t.modos, ['normal', 'normal']);
+  t.ari.fim('fac2');
+  await t.tempo.avancar(1000);
+  await t.servico.ocioso();
+
+  const t2 = montar({ maxSessoes: 10, maxPorCondominio: 1 }); // apiFalsa sem id_condominio
+  await discarTodos(t2, ['fac-12', 'fac-13', 'fac-14']);
+  assert.deepEqual(t2.modos, ['normal', 'normal', 'normal']);
+  for (const k of ['fac1', 'fac2', 'fac3']) t2.ari.fim(k);
+  await t2.tempo.avancar(1000);
+  await t2.servico.ocioso();
 });

@@ -605,7 +605,7 @@ describe('InterfoneService.evento', () => {
 });
 
 describe('InterfoneService — rotas internas do serviço de voz', () => {
-  it('dadosParaServico devolve tipo, estado, toques e monitores', async () => {
+  it('dadosParaServico devolve tipo, estado, condomínio, toques e monitores', async () => {
     const banco = bancoFalso();
     banco.monitores.push({ id: 5, id_condominio: 1, id_apartamento: 100, nome: 'Sala', senha: 'x', ativo: 1 });
     const { svc } = montar(banco);
@@ -614,6 +614,8 @@ describe('InterfoneService — rotas internas do serviço de voz', () => {
       id: 1,
       tipo: 'facial_unidade',
       estado: 'chamando',
+      // 12/12 (C27): o voz limita as sessões de IA por condomínio.
+      id_condominio: 1,
       toque_s: 30,
       toque_portaria_s: 45,
       monitores: ['mon5'],
@@ -670,6 +672,32 @@ describe('InterfoneService — rotas internas do serviço de voz', () => {
     expect(faciais.map((f) => f.interfone_registrado)).toEqual([1, 0, 0]);
     expect(r).toEqual({ ok: true, atualizados: 3 });
     expect(prisma.facial_Devices.updateMany).toHaveBeenCalledTimes(3);
+  });
+
+  it('C23 (12/12): troca de IP do registro de um facial vira auditoria INTERFONE_CONTATO_TROCOU no condomínio dele', async () => {
+    const banco = bancoFalso();
+    const { push, voz, realtime } = montar(banco);
+    const auditoria = { registrar: jest.fn(async () => undefined) };
+    const svc = new InterfoneService(banco.prisma, push as any, voz as any, realtime as any, undefined, undefined, auditoria as any);
+    svc.agora = () => AGORA;
+    await svc.registros([{ conta: 'fac12', registrado: true }], [
+      { conta: 'fac12', de: '200.1.2.3', para: '45.6.7.8' },
+      { conta: 'fac99', de: '1.1.1.1', para: '2.2.2.2' }, // facial que não existe: ignorado
+      { conta: 'lixo', de: 'x', para: 'y' } as any,
+      { conta: 'fac12', de: '200.1.2.3', para: 'não é IP' },
+    ]);
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+    expect(auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({
+      id_condominio: 1,
+      acao: 'INTERFONE_CONTATO_TROCOU',
+      modulo: 'interfone',
+      entidade_id: 12,
+      autor_tipo: 'sistema',
+      detalhes: { conta: 'fac12', ip_anterior: '200.1.2.3', ip_novo: '45.6.7.8' },
+    }));
+    // Sem trocas (voz antigo) nada muda.
+    await svc.registros([{ conta: 'fac12', registrado: true }]);
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -1002,6 +1030,7 @@ describe('InterfoneService — destino da portaria (local ou central)', () => {
       id: 1,
       tipo: 'facial_portaria',
       estado: 'portaria',
+      id_condominio: 1,
       toque_s: 0,
       toque_portaria_s: 45,
       monitores: [],

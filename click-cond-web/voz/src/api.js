@@ -44,7 +44,9 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
     novaChamada: (conta, numero) => pedir('POST', '/interno/interfone/chamadas', { conta, numero }),
     chamada: (id) => pedir('GET', `/interno/interfone/chamadas/${Number(id)}`),
     evento: (id, ev) => pedir('POST', `/interno/interfone/chamadas/${Number(id)}/evento`, ev),
-    registros: (contas) => pedir('POST', '/interno/interfone/registros', { contas }),
+    // C23 (12/12): `trocas` = contas que passaram a registrar de outro IP (só vai quando houver).
+    registros: (contas, trocas = []) =>
+      pedir('POST', '/interno/interfone/registros', trocas.length ? { contas, trocas } : { contas }),
     // Batimento por minuto (src/batimento.js): a API publica como métricas EMF.
     batimento: (dados) => pedir('POST', '/interno/interfone/voz/batimento', dados),
 

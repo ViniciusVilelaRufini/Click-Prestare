@@ -18,10 +18,17 @@ app / console ──WebRTC wss:8089────┘ (sip:entrar + X-Prestare-Toke
 
 - `src/contas.js`: a cada 60 s busca as contas na API e gera
   `/etc/asterisk/pjsip_prestare.conf`; só recarrega o `res_pjsip` quando mudou.
+- `src/contatos.js`: a cada 60 s diz à API quais contas estão registradas. A
+  senha SIP do facial vale de qualquer IP (o condomínio pode ter IP dinâmico),
+  então o serviço assina os eventos dos endpoints PJSIP (`ContactStatusChange`)
+  e, quando uma conta passa a registrar de outro IP, manda a troca junto: vira
+  `INTERFONE_CONTATO_TROCOU` na auditoria do condomínio. Só registra, não
+  bloqueia.
 - `src/chamada.js`: máquina de estados pura (devolve ações).
 - `src/servico.js`: trata os canais do Stasis (`facial`, `entrar`, `monitor`) e
   executa as ações pela ARI (`src/ari.js`).
 - `src/token.js`: valida o token de voz (JWT HS256, 120 s) emitido pela API.
+- `src/guarda-ws.js`: confere o token de voz no handshake do WSS (nginx `auth_request`, 127.0.0.1:8090).
 - `src/controle.js`: `https://voz.prestarecondominios.com.br/controle` —
   `POST /controle/chamadas/:id/portaria|dtmf|encerrar` (x-voz-token) e
   `GET /controle/saude`.
@@ -33,16 +40,52 @@ fora, o nginx termina o TLS na 8089 e repassa só `location = /ws` (WebSocket)
 ao Asterisk; `/ari` e qualquer outro caminho dão 404. O `instalar.sh` confere
 isso no fim (`/ari` pela 8089 tem de responder 404).
 Limitação: atrás do nginx, o Asterisk vê toda conexão WSS vindo de 127.0.0.1, então
-o fail2ban (jail `asterisk`) não vê o IP real de quem usa o WebRTC e não o
-bloqueia; ele só protege o SIP direto (5060). No WSS a proteção é o token de voz.
+o fail2ban não vê o IP real de quem usa o WebRTC e não o bloqueia; ele só
+protege o SIP direto. O jail `asterisk` fecha 5060/5061 (5 falhas em 10 min,
+1 h) e o jail `asterisk-5080` fecha a porta dos faciais e monitores (30 falhas
+em 2 min, 10 min: pega varredura, não um facial com senha velha atrás do NAT do
+condomínio). Ele só segura um IP por vez, não flood distribuído.
+
+WSS (12/12, C20): o `/ws` divide o servidor HTTP do Asterisk com a ARI
+(`sessionlimit=200`). O nginx limita o `/ws` a 150 conexões no total, 10 por IP
+e 5 handshakes/s por IP (acima disso, 503), e o token de voz é conferido **já
+no handshake**: o nginx faz `auth_request` ao guarda do serviço
+(`src/guarda-ws.js`, `http://127.0.0.1:8090/ws-auth`) antes do `proxy_pass`.
+A API devolve o `wss` com `?t=<token>` (`token-voz.ts`) e o app e o console
+abrem a URL como vem, então todas as versões já mandam o token. O token fica no
+nginx (o Asterisk recebe só `/ws`) e o access log usa um formato sem a query
+string. O guarda aceita o token até 15 min depois de vencer (o socket pode cair
+e voltar no meio da chamada).
+
+Transição: enquanto `VOZ_WS_TOKEN_OBRIGATORIO` estiver vazio, o handshake
+**sem** token ainda passa (token presente e inválido é sempre recusado). Nesse
+período o WSS **ainda pode ser esgotado** por uns 15 IPs com sockets ociosos
+(150 ÷ 10), e aí todo app e console recebe 503 ao abrir o WSS (facial e IA
+seguem). Para fechar: publicar a API com o `wss?t=`, conferir no journal do voz
+que a linha `[ws-guarda] último minuto: ... sem token` parou de contar
+handshakes legítimos, então
+`aws ssm put-parameter --region sa-east-1 --type String --name /prestare/voz/VOZ_WS_TOKEN_OBRIGATORIO --value 1`
+e `gh workflow run deploy-voz.yml --ref main`. Para voltar atrás, apagar o
+parâmetro e publicar de novo. Com o token obrigatório, lotar o WSS exige
+tokens válidos (de uma conta), em mais de 15 IPs. Linhas `limiting connections`
+no `/var/log/nginx/prestare-voz.error.log` mostram quem bateu no limite; o
+error log do nginx registra a linha do pedido (com o token, que vence em
+2 min) nesses casos.
+
+TURN (coturn): só com a credencial REST da API, sem relay TCP, e o relay só
+alcança a própria central (Elastic IP e IP privado; todo o resto, IPv4 e IPv6,
+é negado). Nesta máquina, a regra `coturn/prestare-turn.nft` (aplicada pelo
+`instalar.sh` e no boot pela `prestare-turn-nft.service`) deixa o relay chegar
+só à faixa RTP do Asterisk (UDP 10000–20000).
 
 Quem atende pode chegar antes da chamada existir no serviço (o INVITE da origem
 ainda juntando ICE, ou a API ainda respondendo ao facial): o canal espera até
 10 s pelo id antes de ser desligado. No SIGTERM (deploy, `systemctl restart`) o
 serviço **drena**: recusa chamadas novas (o facial ouve `servico-indisponivel`)
-e espera as em curso terminarem até `VOZ_DRENAR_MAX_S` (padrão 180 s;
-`TimeoutStopSec=210` no systemd); o que sobrar vira `encerrada falha` na API
-(teto de 3 s). Erro não tratado (exceção ou promessa rejeitada) encerra as
+e espera as em curso terminarem até `VOZ_DRENAR_MAX_S` (padrão 335 s, a
+conversa inteira da IA; `TimeoutStopSec=360` no systemd). A 1 min do teto, as
+conversas com a IA ainda abertas recebem o `[sistema]` para concluir e se
+despedir; o que sobrar vira `encerrada falha` na API (teto de 3 s). Erro não tratado (exceção ou promessa rejeitada) encerra as
 chamadas pelo mesmo caminho de falha e sai com 1 (o systemd reinicia). Ao
 reconectar a ARI, as chamadas cujos canais sumiram também viram falha.
 
@@ -76,6 +119,8 @@ App e console nunca ficam registrados: pedem um token à API e discam
 | `VOZ_PJSIP_ARQUIVO` | `/etc/asterisk/pjsip_prestare.conf` |
 | `VOZ_CONTROLE_PORTA` | `443` |
 | `VOZ_CERT_DIR` | `/etc/prestare-voz/tls` (`fullchain.pem`, `privkey.pem`) |
+| `VOZ_WS_GUARDA_PORTA` | `8090` (guarda do handshake do WSS, só em 127.0.0.1; o nginx aponta para a 8090) |
+| `VOZ_WS_TOKEN_OBRIGATORIO` | SSM opcional. Vazio = transição (handshake sem token passa); `1` = sem token válido o WSS não abre |
 
 Portaria virtual (todas opcionais, SSM `/prestare/voz/VOZ_IA_*`; parâmetro
 ausente = vazio, o `instalar.sh` não falha):
@@ -84,6 +129,7 @@ ausente = vazio, o `instalar.sh` não falha):
 |---|---|
 | `VOZ_IA_ATIVA` | vazio = portaria virtual desligada; `1` liga (trava do voz, ver "Portaria virtual") |
 | `VOZ_IA_MAX_SESSOES` | `10` (conversas com a IA ao mesmo tempo; a cota da AWS é 20 por conta e região) |
+| `VOZ_IA_MAX_POR_CONDOMINIO` | metade de `VOZ_IA_MAX_SESSOES`, no mínimo 2 (conversas normais de um mesmo condomínio; no teto, a chamada segue o caminho da IA lotada: porteiro online, senão uma vaga a mais no modo emergência para aquele condomínio). Um prédio não lota a portaria virtual dos outros; o condomínio vem da API (`id_condominio` nos dados da chamada) |
 | `VOZ_IA_VIGIA` | `encerrar` (vigia de mídia: encerra a conversa sem áudio); `log` só registra; `desligado` |
 | `VOZ_IA_REGIAO` | `us-east-1` (região do Bedrock) |
 | `VOZ_IA_MODELO` | `amazon.nova-2-5-sonic` |
@@ -121,7 +167,7 @@ O `instalar.sh <sha>` (root, na EC2) lê os segredos do SSM, instala a release e
 `/opt/prestare-voz/releases/<sha>` (link `atual`), preenche as configurações,
 reinicia o Asterisk **só se a configuração mudou** (antes drena o `prestare-voz`;
 o reinício do Asterisk ainda derruba o que sobrou) e sempre reinicia o
-`prestare-voz`, que drena antes de sair (até ~3 min). Erro do SSM que não seja
+`prestare-voz`, que drena antes de sair (até ~5,5 min). Erro do SSM que não seja
 `ParameterNotFound` falha o deploy.
 
 ## Testar
@@ -262,7 +308,7 @@ ligada e o `voz` desligado, o visitante ouve `portaria-virtual-indisponivel`.
 
 ### Variáveis do `voz` (SSM `/prestare/voz/*`, opcionais)
 
-`VOZ_IA_ATIVA`, `VOZ_IA_MAX_SESSOES` (10), `VOZ_IA_VIGIA` (`encerrar`),
+`VOZ_IA_ATIVA`, `VOZ_IA_MAX_SESSOES` (10), `VOZ_IA_MAX_POR_CONDOMINIO` (metade do pool, mínimo 2), `VOZ_IA_VIGIA` (`encerrar`),
 `VOZ_IA_REGIAO` (`us-east-1`), `VOZ_IA_MODELO` (`amazon.nova-2-5-sonic`),
 `VOZ_IA_VOZ` (`carolina`), `VOZ_IA_SENSIBILIDADE` (`MEDIUM`), `VOZ_IA_PRECOS`.
 O `instalar.sh` lê todas: parâmetro ausente = padrão, sem falhar o deploy.

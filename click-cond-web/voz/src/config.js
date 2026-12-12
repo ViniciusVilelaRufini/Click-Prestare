@@ -1,5 +1,6 @@
 // Configuração do serviço, toda vinda do ambiente (/etc/prestare-voz.env na EC2).
 // Sem os segredos o serviço não sobe: falha fechado.
+import { IA_FIM_S } from './chamada.js';
 
 const OBRIGATORIOS = ['VOZ_INTERNAL_TOKEN', 'VOZ_TOKEN_SECRET', 'VOZ_ARI_SENHA'];
 const SENSIBILIDADES = new Set(['HIGH', 'MEDIUM', 'LOW']);
@@ -19,14 +20,23 @@ export function lerConfig(env) {
     pjsipArquivo: env.VOZ_PJSIP_ARQUIVO || '/etc/asterisk/pjsip_prestare.conf',
     controlePorta: Number(env.VOZ_CONTROLE_PORTA || 443),
     certDir: env.VOZ_CERT_DIR || '/etc/prestare-voz/tls',
+    // 12/12 (C20): guarda do handshake do WSS (nginx auth_request; guarda-ws.js), só no loopback.
+    // Sem VOZ_WS_TOKEN_OBRIGATORIO=1 o handshake sem token ainda passa (transição até a API nova
+    // mandar o wss com ?t=<token> a todos); token presente e inválido é recusado sempre.
+    wsGuardaPorta: Number(env.VOZ_WS_GUARDA_PORTA || 8090),
+    wsTokenObrigatorio: ['1', 'true'].includes(texto(env.VOZ_WS_TOKEN_OBRIGATORIO).toLowerCase()),
     // Drenagem no SIGTERM (deploy/reinício): espera as chamadas em curso até isto (segundos).
-    // O TimeoutStopSec do prestare-voz.service precisa ser maior (hoje 210 s).
-    drenarMaxS: inteiroPositivo(env.VOZ_DRENAR_MAX_S) ?? 180,
+    // 12/12 (C19): eram 180 s, de quando a IA cortava aos 180; ela passou a 300 s (IA_FIM_S = 305) e a
+    // conversa em curso caía muda no deploy. Agora a conversa inteira da IA cabe, com folga para a fila
+    // de fala do encerramento. O TimeoutStopSec do prestare-voz.service precisa ser maior (hoje 360 s).
+    drenarMaxS: inteiroPositivo(env.VOZ_DRENAR_MAX_S) ?? IA_FIM_S + 30,
     // Portaria virtual (todas opcionais; sem VOZ_IA_PROVA_* a prova fica desligada).
     ia: {
       // Trava do voz: só "1" (ou "true") liga o atendimento pela IA nas chamadas reais.
       ativa: ['1', 'true'].includes(texto(env.VOZ_IA_ATIVA).toLowerCase()),
       maxSessoes: inteiroPositivo(env.VOZ_IA_MAX_SESSOES) ?? 10,
+      // 12/12 (C27): teto de sessões normais por condomínio; null = metade do pool, no mínimo 2 (servico.js).
+      maxPorCondominio: inteiroPositivo(env.VOZ_IA_MAX_POR_CONDOMINIO),
       regiao: texto(env.VOZ_IA_REGIAO) || 'us-east-1',
       modelo: texto(env.VOZ_IA_MODELO) || 'amazon.nova-2-5-sonic',
       voz: texto(env.VOZ_IA_VOZ) || 'carolina',

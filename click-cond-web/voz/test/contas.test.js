@@ -147,6 +147,9 @@ test('criarApi chama as rotas internas com x-voz-token', async () => {
   assert.equal(pedidos[0].op.headers['x-voz-token'], 'tk');
   assert.deepEqual(JSON.parse(pedidos[1].op.body), { conta: 'fac-1', numero: '106' });
   assert.deepEqual(JSON.parse(pedidos[4].op.body), { contas: [{ conta: 'fac-1', registrado: true }] });
+  // C23 (12/12): as trocas de IP do registro vão junto quando houver.
+  await api.registros([], [{ conta: 'fac-1', de: '1.1.1.1', para: '2.2.2.2' }]);
+  assert.deepEqual(JSON.parse(pedidos[5].op.body), { contas: [], trocas: [{ conta: 'fac-1', de: '1.1.1.1', para: '2.2.2.2' }] });
 });
 
 test('criarApi lança em resposta de erro', async () => {

@@ -1,0 +1,12 @@
+[Unit]
+Description=Prestare Voz - relay do TURN so ate a faixa RTP desta maquina (nftables)
+After=network-pre.target
+Before=coturn.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/prestare-voz/turn.nft
+
+[Install]
+WantedBy=multi-user.target

@@ -45,11 +45,12 @@ log "segredos lidos do SSM"
 # usam o padrão do config.js (VOZ_IA_MAX_SESSOES=10, VOZ_IA_VIGIA=encerrar...).
 # Escuta do porteiro: sem VOZ_ESCUTA_ATIVA=1 fica desligada (VOZ_ESCUTA_MAX=5,
 # VOZ_ESCUTA_MAX_S=300, VOZ_ESCUTA_REGIAO=sa-east-1).
+# Guarda do WSS (C20, 12/12): sem VOZ_WS_TOKEN_OBRIGATORIO=1 o handshake sem token ainda passa.
 OPCIONAIS=()
-for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_VIGIA VOZ_IA_CONFERIR_NOME VOZ_IA_SOLETRACAO VOZ_IA_ECO_MS \
+for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_MAX_POR_CONDOMINIO VOZ_IA_VIGIA VOZ_IA_CONFERIR_NOME VOZ_IA_SOLETRACAO VOZ_IA_ECO_MS \
             VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS \
-            VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO; do
+            VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO \n            VOZ_WS_TOKEN_OBRIGATORIO; do
   erro_ssm="$(mktemp)"
   # get-parameters (plural): nome inexistente sai com código 0 e vem em
   # InvalidParameters (valor "None"); código ≠ 0 é erro de verdade (permissão,
@@ -165,13 +166,39 @@ if instalar_conf "$DEST/coturn/turnserver.conf" /etc/turnserver.conf root:turnse
 if [ -f /etc/default/coturn ] && ! grep -q '^TURNSERVER_ENABLED=1' /etc/default/coturn; then
   sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn
 fi
+# 12/12 (C21): o relay do TURN só alcança esta máquina na faixa RTP (nftables). Conferida com nft -c
+# antes de aplicar; se não passar, só avisa: o turnserver.conf já limita os destinos à própria central.
+install -d -m 755 /etc/prestare-voz
+TURN_NFT="$(mktemp)"
+if "${PREENCHER[@]}" "$DEST/coturn/prestare-turn.nft" "$TURN_NFT" && command -v nft >/dev/null \
+  && nft -c -f "$TURN_NFT"; then
+  install -m 644 "$TURN_NFT" /etc/prestare-voz/turn.nft
+  install -m 644 "$DEST/deploy/prestare-turn-nft.service" /etc/systemd/system/prestare-turn-nft.service
+  systemctl daemon-reload
+  systemctl enable prestare-turn-nft.service >/dev/null 2>&1 || log "AVISO: prestare-turn-nft não habilitada no boot"
+  nft -f /etc/prestare-voz/turn.nft || log "AVISO: regra do relay do TURN não aplicada"
+else
+  log "AVISO: regra do relay do TURN não passou na conferência (nft -c); segue sem ela"
+fi
+rm -f "$TURN_NFT"
 
 # 7. fail2ban ----------------------------------------------------------------
+# 12/12: a configuração nova é testada (fail2ban-client -t) antes do restart; se não passar, volta a
+# anterior e o deploy segue (o fail2ban não pode ficar parado por um erro de digitação).
 if [ -d /etc/fail2ban/jail.d ]; then
-  if ! cmp -s "$DEST/fail2ban/prestare-voz.conf" /etc/fail2ban/jail.d/prestare-voz.conf; then
-    install -m 644 "$DEST/fail2ban/prestare-voz.conf" /etc/fail2ban/jail.d/prestare-voz.conf
+  JAIL=/etc/fail2ban/jail.d/prestare-voz.conf
+  if ! cmp -s "$DEST/fail2ban/prestare-voz.conf" "$JAIL"; then
+    rm -f "$JAIL.anterior"
+    [ -f "$JAIL" ] && cp -a "$JAIL" "$JAIL.anterior"
+    install -m 644 "$DEST/fail2ban/prestare-voz.conf" "$JAIL"
     touch /var/log/asterisk/messages && chown asterisk:asterisk /var/log/asterisk/messages
-    systemctl restart fail2ban || log "AVISO: fail2ban não reiniciou"
+    if fail2ban-client -t >/dev/null 2>&1; then
+      systemctl restart fail2ban || log "AVISO: fail2ban não reiniciou"
+    else
+      log "AVISO: configuração nova do fail2ban não passou no teste; mantida a anterior"
+      if [ -f "$JAIL.anterior" ]; then mv -f "$JAIL.anterior" "$JAIL"; else rm -f "$JAIL"; fi
+    fi
+    rm -f "$JAIL.anterior"
   fi
 fi
 
@@ -183,9 +210,18 @@ if ! command -v nginx >/dev/null; then
 fi
 # O site padrão ocuparia a porta 80, que o certbot --standalone usa na renovação.
 rm -f /etc/nginx/sites-enabled/default
-install -m 644 "$DEST/nginx/prestare-voz.conf" /etc/nginx/sites-available/prestare-voz.conf
-ln -sfn /etc/nginx/sites-available/prestare-voz.conf /etc/nginx/sites-enabled/prestare-voz.conf
-nginx -t || falhar "configuração do nginx inválida"
+# 12/12: configuração que não passa no nginx -t volta a anterior antes de falhar: o nginx no ar segue
+# com a velha e um reboot depois não sobe com um arquivo quebrado (a 8089 é o app e o console).
+SITE=/etc/nginx/sites-available/prestare-voz.conf
+rm -f "$SITE.anterior"
+[ -f "$SITE" ] && cp -a "$SITE" "$SITE.anterior"
+install -m 644 "$DEST/nginx/prestare-voz.conf" "$SITE"
+ln -sfn "$SITE" /etc/nginx/sites-enabled/prestare-voz.conf
+if ! nginx -t; then
+  if [ -f "$SITE.anterior" ]; then mv -f "$SITE.anterior" "$SITE"; fi
+  falhar "configuração do nginx inválida (mantida a anterior)"
+fi
+rm -f "$SITE.anterior"
 
 # 7c. Hook de renovação do certificado (sobrescrito sempre; idempotente) -----
 install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
@@ -243,10 +279,10 @@ fi
 
 # 9. Reinícios (Asterisk só quando a configuração mudou: derruba chamadas) ----
 # O stop/restart do prestare-voz DRENA (SIGTERM: recusa chamadas novas e espera as em curso até
-# VOZ_DRENAR_MAX_S, padrão 180 s). Antes de reiniciar o Asterisk, drena o voz primeiro.
+# VOZ_DRENAR_MAX_S, padrão 335 s: a conversa inteira da IA). Antes de reiniciar o Asterisk, drena o voz primeiro.
 if [ "$MUDOU_ASTERISK" = 1 ] || ! systemctl is-active --quiet asterisk; then
   if systemctl is-active --quiet prestare-voz; then
-    log "drenando prestare-voz antes do asterisk (até ~3 min)"
+    log "drenando prestare-voz antes do asterisk (até ~5,5 min)"
     systemctl stop prestare-voz || log "AVISO: prestare-voz não parou limpo"
   fi
   log "reiniciando asterisk"
@@ -260,6 +296,17 @@ if [ "$MUDOU_TURN" = 1 ] || ! systemctl is-active --quiet coturn; then
   log "reiniciando coturn"
   systemctl restart coturn
 fi
+log "reiniciando prestare-voz (drena as chamadas em curso, até ~5,5 min)"
+systemctl restart prestare-voz
+# 12/12 (C20): o nginx novo pergunta ao guarda do serviço (127.0.0.1:8090) em todo handshake do
+# /ws. Recarregar antes do restart deixava o app e o console sem WSS durante a drenagem (o processo
+# antigo não tem a 8090); agora só recarrega com o guarda respondendo (qualquer código HTTP serve).
+for _ in $(seq 1 20); do
+  codigo="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8090/ws-auth 2>/dev/null || true)"
+  [ -n "$codigo" ] && [ "$codigo" != 000 ] && break
+  sleep 1
+done
+[ -n "$codigo" ] && [ "$codigo" != 000 ] || log "AVISO: guarda do WSS (127.0.0.1:8090) não respondeu; o WSS do app e do console vai dar 500"
 # Depois do Asterisk: se ele ainda escutava na 8089 (versão antiga com TLS),
 # já soltou a porta.
 if systemctl is-active --quiet nginx; then
@@ -267,8 +314,6 @@ if systemctl is-active --quiet nginx; then
 else
   systemctl restart nginx
 fi
-log "reiniciando prestare-voz (drena as chamadas em curso, até ~3 min)"
-systemctl restart prestare-voz
 
 # 10. Conferência ------------------------------------------------------------
 SAUDE=""

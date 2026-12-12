@@ -531,6 +531,7 @@ export class RelatoriosPageComponent {
       INTERFONE_CADASTRO_RECUSADO: 'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_PEDIDO_BLOQUEADO: 'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_FOTO_RECUSADA: 'text-red-300 bg-red-500/15 border-red-500/30',
+      INTERFONE_CONTATO_TROCOU: 'text-amber-300 bg-amber-500/15 border-amber-500/30',
     };
     return colors[acao] ?? 'text-slate-400 bg-slate-400/10 border-slate-400/20';
   }
@@ -571,6 +572,7 @@ export class RelatoriosPageComponent {
       INTERFONE_CADASTRO_RECUSADO: 'Cadastro pela portaria virtual recusado',
       INTERFONE_PEDIDO_BLOQUEADO: 'Pessoa bloqueada no portão (portaria virtual)',
       INTERFONE_FOTO_RECUSADA: 'Troca de rosto recusada (interfone)',
+      INTERFONE_CONTATO_TROCOU: 'Facial do interfone registrou de outro IP',
     };
     return labels[acao] ?? acao;
   }

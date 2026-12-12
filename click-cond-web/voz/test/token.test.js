@@ -64,6 +64,17 @@ test('iat no futuro além da tolerância → null; validade emitida continua 120
   assert.equal(payload.exp - payload.iat, 120);
 });
 
+test('folga de expirado (só o guarda do WSS usa): estende o exp, não o iat nem a validade emitida (C20, 12/12)', () => {
+  const t = assinarTokenVoz(CLAIMS, SEGREDO, AGORA);
+  assert.deepEqual(verificarTokenVoz(t, SEGREDO, AGORA + 120 + 60 + 299, { folgaExpiradoS: 300 }), CLAIMS);
+  assert.equal(verificarTokenVoz(t, SEGREDO, AGORA + 120 + 60 + 300, { folgaExpiradoS: 300 }), null);
+  // Sem a opção, o INVITE segue com a regra de sempre.
+  assert.equal(verificarTokenVoz(t, SEGREDO, AGORA + 120 + 60), null);
+  // A folga não aceita token "do futuro" nem de validade longa.
+  assert.equal(verificarTokenVoz(jwtManual({ ...CLAIMS, iat: AGORA + 61, exp: AGORA + 120 }), SEGREDO, AGORA, { folgaExpiradoS: 300 }), null);
+  assert.equal(verificarTokenVoz(jwtManual({ ...CLAIMS, exp: AGORA + 86400 }), SEGREDO, AGORA, { folgaExpiradoS: 300 }), null);
+});
+
 test('segredo errado → null', () => {
   const t = assinarTokenVoz(CLAIMS, SEGREDO, AGORA);
   assert.equal(verificarTokenVoz(t, 'outro-segredo', AGORA), null);
