@@ -333,9 +333,12 @@ export function provaDoConsentimento(v: unknown): string | null {
   if (!versao || !rostoDito || !idadeDita) return null;
   let rosto: string = rostoDito;
   let idade: string = idadeDita;
+  // 12/12 (dono): a idade dita, em anos, quando a pessoa disse o número ("tenho 22"). Só 18–120.
+  const anos = o['idade_anos'];
+  const idadeAnos = typeof anos === 'number' && Number.isInteger(anos) && anos >= 18 && anos <= 120 ? anos : null;
   // Cada caractere tirado encurta o JSON em 1 ou mais: tira a sobra da fala mais longa (no JSON) até caber.
   for (let i = 0; i < 20; i++) {
-    const json: string = JSON.stringify({ versao, rosto, idade });
+    const json: string = JSON.stringify(idadeAnos != null ? { versao, rosto, idade, idade_anos: idadeAnos } : { versao, rosto, idade });
     if (json.length <= PROVA_CONSENTIMENTO_MAX) return json;
     const sobra: number = json.length - PROVA_CONSENTIMENTO_MAX;
     if (JSON.stringify(rosto).length >= JSON.stringify(idade).length) rosto = rosto.slice(0, Math.max(1, rosto.length - sobra)).trimEnd() || rosto.slice(0, 1);

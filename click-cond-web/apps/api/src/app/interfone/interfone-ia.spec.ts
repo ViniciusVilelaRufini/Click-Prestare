@@ -1259,6 +1259,15 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
   // Lente segurança-LGPD + interação (12/12): o textoCurto(…, 500) cortava o JSON no meio (aspas e barras
   // escapadas passam de 500) e o vinculoDoPedido descartava a prova calado; e a máscara era mais fraca que a
   // da transcrição (só 9+ dígitos).
+  // 12/12 (dono): a idade dita em anos fica na prova ("tenho 22" → 22); fora de 18–120 ou não inteira, sai.
+  it('provaDoConsentimento guarda idade_anos só entre 18 e 120', () => {
+    const base = { versao: 'voz-2026-12-12', rosto: 'sim, pode', idade: 'tenho vinte e dois anos' };
+    expect(JSON.parse(provaDoConsentimento({ ...base, idade_anos: 22 }) as string)).toMatchObject({ idade_anos: 22 });
+    for (const ruim of [15, 200, 22.5, '22', null]) {
+      expect(JSON.parse(provaDoConsentimento({ ...base, idade_anos: ruim }) as string)).not.toHaveProperty('idade_anos');
+    }
+  });
+
   describe('12/12: provaDoConsentimento cabe em 500 como JSON válido e usa a máscara da transcrição', () => {
     it('falas com muitas aspas e barras: o JSON nunca passa de 500 e sempre lê; a versão fica', () => {
       const cheio = '"sim" \\ "pode" '.repeat(20);

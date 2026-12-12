@@ -808,3 +808,11 @@ test('C01: o prompt manda confirmar o nome antes do chamar_responsavel (fora da 
   assert.match(falar, /chame chamar_morador com o nome/);
   assert.match(p, /chame na hora chamar_responsavel com motivo emergencia/);
 });
+
+// 12/12 (dono): quem disse "tenho 22 anos" ouvia "responda sim ou não" de novo.
+test('a regra da idade aceita a idade dita e proíbe pedir sim ou não a quem disse a idade', async () => {
+  const { readFileSync } = await import('node:fs');
+  const fonte = readFileSync(new URL('../src/ia/prompt.js', import.meta.url), 'utf8');
+  assert.match(fonte, /maior_idade: verdadeiro com um sim claro ou com a idade dita de 18 anos ou mais/);
+  assert.match(fonte, /nunca peça "sim ou não" a quem disse a idade/);
+});

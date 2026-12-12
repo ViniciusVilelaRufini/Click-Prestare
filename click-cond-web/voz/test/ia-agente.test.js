@@ -1375,8 +1375,10 @@ test('N3: idade ambígua antes da foto → pede de novo uma vez; ainda ambígua 
   const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
   assert.equal(r1.ok, false);
   assert.equal(r1.motivo, 'idade_nao_clara');
-  assert.match(r1.orientacao, /Você tem 18 anos ou mais\?/);
-  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  // 12/12 (dono): a repetição pede a idade ("Qual a sua idade?"), não "sim ou não".
+  assert.match(r1.orientacao, /Qual a sua idade\?/);
+  assert.match(r1.orientacao, /Nunca peça sim ou não/);
+  t.motor.falarIa('Desculpe, não entendi. Qual a sua idade?');
   t.motor.falarUsuario('Six seven.');
   const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
   assert.equal(r2.ok, false);

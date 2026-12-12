@@ -84,7 +84,7 @@ const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, 
 const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
 const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
 // N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
-const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
+const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não entendi. Qual a sua idade?" Com a idade de 18 ou mais (ou um sim claro), chame tirar_foto de novo. Nunca peça sim ou não a quem disse a idade.`;
 // Revisão N3 (12/12): sem a pergunta na fala, a foto também espera (o rosto antes da idade).
 const ORIENTACAO_IDADE_PERGUNTAR = `Antes da foto, pergunte a idade, numa pergunta sozinha, com esta frase: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
 const ORIENTACAO_ROSTO_PERGUNTAR = `Antes da foto, a pessoa precisa autorizar o rosto. Pergunte, numa pergunta sozinha, com esta frase: "${PERGUNTA_ROSTO}" Com um sim claro, pergunte a idade e chame tirar_foto de novo.`;
@@ -836,6 +836,8 @@ export function criarAgente({
         versao: VERSAO_PERGUNTAS_CONSENTIMENTO,
         rosto: rosto.slice(0, 200),
         idade: idade.slice(0, 200),
+        // 12/12 (dono): a idade dita anotada em anos ("tenho 22" → 22), quando a pessoa disse o número.
+        ...(Number.isInteger(c.prova?.idade_anos) ? { idade_anos: c.prova.idade_anos } : {}),
       };
     } else {
       log.info(`${tag} consentimento_rosto rebaixado (rosto=${c.consentimento_rosto}, maior_idade=${c.maior_idade}; sem sim claro na fala do visitante)`);

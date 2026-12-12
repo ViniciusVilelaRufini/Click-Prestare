@@ -35,7 +35,7 @@ const PERGUNTA_ROSTO = /\bautoriza\b.*\b(rosto|reconhecimento facial)\b/;
 /** A pergunta da idade pela frase do prompt (PERGUNTA_IDADE: "Você tem 18 anos ou mais?"). */
 // Revisão N3 (12/12): "A senhora tem mais de 18 anos?" também é a pergunta (sem contar, a foto seguia
 // sem conferência nenhuma).
-const PERGUNTA_IDADE = /\btem (mais de )?(18|dezoito) anos\b|\b(18|dezoito) anos ou mais\b|\b(e|voce e|senhora e|senhor e) maior de (idade|18|dezoito)$/;
+const PERGUNTA_IDADE = /\btem (mais de )?(18|dezoito) anos\b|\b(18|dezoito) anos ou mais\b|\b(e|voce e|senhora e|senhor e) maior de (idade|18|dezoito)$|\bqual (e )?a sua idade\b|\bquantos anos (voce|o senhor|a senhora) tem\b/;
 
 /** Sim claro: uma palavra de sim e nenhuma negação na mesma fala. */
 export function respostaSim(texto) {
@@ -48,6 +48,9 @@ const DEZ_A_DEZENOVE = { dez: 10, onze: 11, doze: 12, treze: 13, quatorze: 14, c
 const DEZENAS = { vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90 };
 
 /** A primeira idade dita (algarismos ou por extenso: "dezessete", "vinte e cinco"); null sem número. */
+/** Abaixo disto a idade dita é tratada como corte do reconhecimento ("[vinte e] dois anos"). */
+export const IDADE_MINIMA_PLAUSIVEL = 12;
+
 export function idadeDita(texto) {
   const t = simples(texto);
   const d = /\b(\d{1,3})\b/.exec(t);
@@ -94,7 +97,13 @@ export function avaliarIdade(texto) {
   if (!t) return 'ambigua';
   if (NEGACAO.test(t) || /\bmenor\b/.test(t)) return 'menor';
   const idade = idadeDita(t);
-  if (idade != null) return idade >= 18 ? 'maior' : 'menor';
+  // 12/12 (dono): "tenho 22 anos" já é maior. Mas o ASR corta o começo ("vinte e dois anos" vira "dois
+  // anos", chamada 204) e o 2 virava menor: idade abaixo de 12 é corte, não criança no interfone —
+  // a IA pergunta de novo.
+  if (idade != null) {
+    if (idade < IDADE_MINIMA_PLAUSIVEL) return 'ambigua';
+    return idade >= 18 ? 'maior' : 'menor';
+  }
   if (!t.split(' ').every((p) => PALAVRAS_DA_IDADE.has(p) || ENCHIMENTO_DA_IDADE.has(p))) return 'ambigua';
   return SIM.test(t) || SIM_DA_IDADE.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b|\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
 }
@@ -179,6 +188,7 @@ export function conferirConsentimento(transcricao, args) {
   return {
     consentimento_rosto: rosto,
     maior_idade: maior,
-    prova: { rosto: rosto ? falaRosto : null, idade: maior ? falaIdade : null },
+    // 12/12 (dono): a idade dita fica anotada na prova ("tenho 22" → 22), além da fala.
+    prova: { rosto: rosto ? falaRosto : null, idade: maior ? falaIdade : null, ...(maior && idadeDita(falaIdade) >= 18 ? { idade_anos: idadeDita(falaIdade) } : {}) },
   };
 }

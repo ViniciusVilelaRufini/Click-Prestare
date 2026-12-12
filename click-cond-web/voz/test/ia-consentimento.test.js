@@ -207,3 +207,25 @@ test('VERSAO_PERGUNTAS_CONSENTIMENTO acompanha o texto das perguntas (hash fixad
   assert.equal(VERSAO_PERGUNTAS_CONSENTIMENTO, 'voz-2026-12-12');
   assert.ok(VERSAO_PERGUNTAS_CONSENTIMENTO.length <= 20, 'cabe em Consentimentos_Terceiros.versao');
 });
+
+// 12/12 (dono): "tenho 22 anos" já é maior — e a idade fica anotada na prova. O ASR corta o começo
+// ("vinte e dois anos" → "dois anos", chamada 204): idade abaixo de 12 é corte, a IA pergunta de novo.
+test('idade dita: 22 é maior; "dois anos" (corte do vinte e) é ambígua; 15 é menor', () => {
+  for (const f of ['tenho 22 anos', '22', 'vinte e dois', 'eu tenho vinte e dois anos', 'trinta e cinco']) assert.equal(avaliarIdade(f), 'maior', f);
+  for (const f of ['dois anos', 'e dois anos', 'tenho dois anos', 'cinco']) assert.equal(avaliarIdade(f), 'ambigua', f);
+  for (const f of ['tenho 15 anos', 'dezessete', '12 anos']) assert.equal(avaliarIdade(f), 'menor', f);
+});
+
+test('a prova anota a idade dita em anos ("tenho 22" → 22) e nada quando só disse sim', () => {
+  const comIdade = conferirConsentimento(conversa('sim', 'tenho vinte e dois anos'), { consentimento_rosto: true, maior_idade: true });
+  assert.equal(comIdade.maior_idade, true);
+  assert.equal(comIdade.prova.idade_anos, 22);
+  const soSim = conferirConsentimento(conversa('sim', 'sim'), { consentimento_rosto: true, maior_idade: true });
+  assert.equal(soSim.maior_idade, true);
+  assert.equal('idade_anos' in soSim.prova, false);
+});
+
+test('"Desculpe, não entendi. Qual a sua idade?" conta como a pergunta da idade', () => {
+  const r = idadeNaFala([{ papel: 'ia', texto: 'Desculpe, não entendi. Qual a sua idade?' }, { papel: 'visitante', texto: 'vinte e dois' }]);
+  assert.deepEqual(r, { perguntas: 1, resposta: 'vinte e dois', avaliacao: 'maior' });
+});
