@@ -388,6 +388,10 @@ export class StorageService {
   /**
    * Apaga um objeto pela CHAVE, só dentro de `prefixosPermitidos` (mesma trava do deleteUrl). Usado
    * pela varredura de fotos órfãs (C10, 12/12), que lista o bucket e já tem a chave. Nunca lança.
+   *
+   * Bucket versionado (12/12): sem VersionId e sem s3:DeleteObjectVersion no role, isto só cria o
+   * marcador de exclusão — a versão anterior fica até a regra de 90 dias das versões não correntes.
+   * Por isso a página de exclusão de conta diz "apagado na hora; a cópia de segurança expira em até 90 dias".
    */
   async apagarChave(key: string, prefixosPermitidos: readonly string[]): Promise<boolean> {
     if (!this.enabled || !this.client) return false;

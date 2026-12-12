@@ -63,6 +63,7 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
         'ENTREGA', 'ONLINE', 'OFFLINE', 'FANTASMAS_REMOVIDOS', 'DISPOSITIVO_IP_CORRIGIDO',
         'DISPOSITIVO_MAC_ATUALIZADO', 'DEACTIVATE', 'REACTIVATE', 'EXECUTE', 'EXPORT', 'INTERFONE_ABRIR', 'INTERFONE_CONFIG',
         'INTERFONE_TRANSCRICAO_VER', 'INTERFONE_CADASTRO_RECUSADO', 'INTERFONE_FOTO_RECUSADA', 'INTERFONE_CONTATO_TROCOU',
+        'BIOMETRIA_SEM_DECLARACAO',
       ]) {
         expect(c.getAcaoLabel(acao)).not.toBe(acao);
         expect(c.getAcaoColor(acao)).not.toBe(neutra);
@@ -75,6 +76,7 @@ describe('RelatoriosPageComponent — auditoria e eventos', () => {
       expect(c.getAcaoLabel('INTERFONE_CADASTRO_RECUSADO')).toBe('Cadastro pela portaria virtual recusado');
       expect(c.getAcaoLabel('INTERFONE_FOTO_RECUSADA')).toBe('Troca de rosto recusada (interfone)');
       expect(c.getAcaoLabel('INTERFONE_CONTATO_TROCOU')).toBe('Facial do interfone registrou de outro IP');
+      expect(c.getAcaoLabel('BIOMETRIA_SEM_DECLARACAO')).toBe('Rosto retirado: sem declaração de consentimento');
     });
 
     it('todo módulo gravado pela API tem rótulo, ignorando caixa', () => {

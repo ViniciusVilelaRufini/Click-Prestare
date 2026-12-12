@@ -17,7 +17,7 @@ describe('VisitantesService.removerPessoa — arquivos das fotos', () => {
     (apagarFotosSemReferencia as jest.Mock).mockClear();
   });
 
-  function build(opts: { falha?: boolean } = {}) {
+  function build(opts: { falha?: boolean; estadoChamada?: string; alertas?: Array<{ dados: string }>; alertasFalham?: boolean } = {}) {
     const prisma: any = {
       isConnected: true,
       pessoas: {
@@ -46,8 +46,14 @@ describe('VisitantesService.removerPessoa — arquivos das fotos', () => {
         updateMany: jest.fn(async () => ({ count: 1 })),
       },
       interfone_Chamadas: {
-        findMany: jest.fn(async () => [{ id: 500, foto: 'https://pub/interfone/c.jpg' }]),
+        findMany: jest.fn(async () => [{ id: 500, estado: opts.estadoChamada ?? 'encerrada', foto: 'https://pub/interfone/c.jpg' }]),
         updateMany: jest.fn(async () => ({ count: 1 })),
+      },
+      guarita_Alertas: {
+        findMany: jest.fn(async () => {
+          if (opts.alertasFalham) throw new Error('banco fora');
+          return opts.alertas ?? [];
+        }),
       },
       $transaction: jest.fn(async (ops: any[]) => {
         if (opts.falha) throw new Error('FK');
@@ -109,7 +115,7 @@ describe('VisitantesService.removerPessoa — arquivos das fotos', () => {
 
   // C12 (12/12): o pedido do interfone guardava o nome, o motivo e a foto da pessoa removida (sem FK
   // para a visita, a exclusão não o alcançava) e ninguém conseguia achá-lo depois.
-  it('remover a Pessoa anonimiza os pedidos do interfone das visitas dela e tira a conversa e a foto das chamadas', async () => {
+  it('remover a Pessoa anonimiza os pedidos do interfone das visitas dela (chamada encerrada, sem alerta)', async () => {
     process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
     const { svc, prisma, storage } = build();
     await svc.removerPessoa(1, 3);
@@ -130,16 +136,67 @@ describe('VisitantesService.removerPessoa — arquivos das fotos', () => {
         anonimizado_em: expect.any(Date),
       }),
     });
-    expect(prisma.interfone_Chamadas.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: [500] } },
-      data: { ia_resumo: null, ia_transcricao: null, foto: null },
-    });
     expect(apagarFotosSemReferencia).toHaveBeenCalledWith(
       prisma,
       storage,
-      expect.arrayContaining(['https://pub/interfone/rosto/p.jpg', 'https://pub/interfone/c.jpg']),
+      ['https://pub/interfone/rosto/p.jpg'],
       ['interfone/'],
       expect.anything(),
     );
+  });
+
+  // 12/12 (revisão da integração): o C12 zerava a conversa, o resumo e a foto da CHAMADA na hora. A rota
+  // é aberta a qualquer operador: o porteiro removia o cadastro de quem estava numa chamada suspeita e
+  // apagava a evidência; a chamada em andamento perdia a foto no meio; na chamada com várias pessoas o
+  // histórico das outras sumia junto. A chamada agora fica para a retenção normal (30/90 dias).
+  it('a chamada nunca é tocada pela remoção da Pessoa (conversa, resumo e foto seguem a retenção normal)', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { svc, prisma } = build();
+    await svc.removerPessoa(1, 3);
+    expect(prisma.interfone_Chamadas.updateMany).not.toHaveBeenCalled();
+    const urls = (apagarFotosSemReferencia as jest.Mock).mock.calls.flatMap((c: any[]) => c[2]);
+    expect(urls).not.toContain('https://pub/interfone/c.jpg');
+  });
+
+  it.each(['ia', 'chamando', 'atendida'])('chamada em andamento (%s): o pedido dela não é anonimizado agora', async (estado) => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { svc, prisma } = build({ estadoChamada: estado });
+    await svc.removerPessoa(1, 3);
+    expect(prisma.interfone_Pedidos.updateMany).not.toHaveBeenCalled();
+    expect(prisma.interfone_Chamadas.updateMany).not.toHaveBeenCalled();
+    expect(prisma.pessoas.delete).toHaveBeenCalled();
+  });
+
+  it('chamada com alerta ia_suspeita/ia_urgente aberto ou no prazo: o pedido fica como evidência (retenção normal)', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { svc, prisma } = build({ alertas: [{ dados: '{"id_chamada":500,"origem":"portaria_virtual"}' }] });
+    await svc.removerPessoa(1, 3);
+    expect(prisma.guarita_Alertas.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          tipo: { in: ['ia_suspeita', 'ia_urgente'] },
+          OR: [{ dados: { startsWith: '{"id_chamada":500,' } }],
+          AND: [{ OR: [{ visto_em: null }, { created_at: { gte: expect.any(Date) } }] }],
+        }),
+      }),
+    );
+    expect(prisma.interfone_Pedidos.updateMany).not.toHaveBeenCalled();
+    const urls = (apagarFotosSemReferencia as jest.Mock).mock.calls.flatMap((c: any[]) => c[2]);
+    expect(urls).not.toContain('https://pub/interfone/rosto/p.jpg');
+  });
+
+  it('alerta de OUTRA chamada (id que começa igual) não protege esta', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { svc, prisma } = build({ alertas: [{ dados: '{"id_chamada":5000,"origem":"portaria_virtual"}' }] });
+    await svc.removerPessoa(1, 3);
+    expect(prisma.interfone_Pedidos.updateMany).toHaveBeenCalled();
+  });
+
+  it('falha ao conferir os alertas: na dúvida, preserva o pedido (a remoção da Pessoa segue)', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    const { svc, prisma } = build({ alertasFalham: true });
+    await svc.removerPessoa(1, 3);
+    expect(prisma.interfone_Pedidos.updateMany).not.toHaveBeenCalled();
+    expect(prisma.pessoas.delete).toHaveBeenCalled();
   });
 });

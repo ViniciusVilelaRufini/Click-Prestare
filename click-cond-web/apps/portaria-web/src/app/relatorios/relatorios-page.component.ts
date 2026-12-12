@@ -532,6 +532,7 @@ export class RelatoriosPageComponent {
       INTERFONE_PEDIDO_BLOQUEADO: 'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_FOTO_RECUSADA: 'text-red-300 bg-red-500/15 border-red-500/30',
       INTERFONE_CONTATO_TROCOU: 'text-amber-300 bg-amber-500/15 border-amber-500/30',
+      BIOMETRIA_SEM_DECLARACAO: 'text-orange-400 bg-orange-400/10 border-orange-400/20',
     };
     return colors[acao] ?? 'text-slate-400 bg-slate-400/10 border-slate-400/20';
   }
@@ -573,6 +574,7 @@ export class RelatoriosPageComponent {
       INTERFONE_PEDIDO_BLOQUEADO: 'Pessoa bloqueada no portão (portaria virtual)',
       INTERFONE_FOTO_RECUSADA: 'Troca de rosto recusada (interfone)',
       INTERFONE_CONTATO_TROCOU: 'Facial do interfone registrou de outro IP',
+      BIOMETRIA_SEM_DECLARACAO: 'Rosto retirado: sem declaração de consentimento',
     };
     return labels[acao] ?? acao;
   }

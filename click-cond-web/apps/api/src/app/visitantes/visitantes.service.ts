@@ -64,6 +64,7 @@ import {
   whereEventosDaPessoa,
 } from '../common/acesso-facial-espaco-id.util';
 import { labelMetodoDispositivo } from '../dashboard/evento-facial.util';
+import { chamadaDoAlertaIa, prefixoDadosAlertaIa } from '../interfone/alerta-ia-padrao';
 
 /**
  * Migração Visitantes → Pessoas/Visitas: as tabelas `pessoas`/`visitas` estão
@@ -94,6 +95,12 @@ export { AUTORIZACAO_EXPIRACAO_MS };
 export { TOLERANCIA_JANELA_MS };
 /** Pasta das fotos do interfone (a mesma de PREFIXOS_FOTO_INTERFONE; sem importar o serviço do interfone aqui). */
 const PREFIXOS_FOTO_DO_INTERFONE: readonly string[] = ['interfone/'];
+/**
+ * Alerta da portaria virtual que segura o pedido como evidência na remoção da Pessoa (12/12): aberto
+ * (sem visto_em) ou criado dentro deste prazo — o mesmo da retenção do resumo e da descrição do alerta
+ * (IA_INTERFONE_RETENCAO_DIAS, interfone-foto.service).
+ */
+const PRAZO_EVIDENCIA_ALERTA_IA_MS = 90 * 24 * 3_600_000;
 /** Visitas mais recentes de cada pessoa na lista da portaria (as em aberto entram sempre). */
 const VISITAS_POR_PESSOA_NA_LISTA = 20;
 /** Janela da visita aberta por um pedido de autorização: agora → +4 h. */
@@ -3713,32 +3720,59 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * C12 (12/12): pedidos do interfone ligados às visitas (por `id_visita`, sem FK) e as chamadas deles
-   * (ou a chamada que cadastrou a visita) — o que a exclusão da Pessoa precisa anonimizar.
+   * C12 (12/12): pedidos do interfone ligados às visitas (por `id_visita`, sem FK) que a exclusão da
+   * Pessoa anonimiza na hora.
+   *
+   * Revisão da integração (12/12): a chamada NÃO é mais tocada aqui — a conversa, o resumo e a foto
+   * dela seguem a retenção normal (transcrição 30 dias, resumo e foto até 90). Zerar na hora deixava o
+   * porteiro (a rota é de qualquer operador) apagar a evidência de uma chamada suspeita, tirava a foto
+   * de uma chamada em andamento e levava junto o histórico das outras pessoas da mesma chamada. E o
+   * pedido só é anonimizado quando a chamada já acabou e não tem alerta ia_suspeita/ia_urgente aberto
+   * ou no prazo; os outros ficam para a anonimização dos 90 dias (C07). Falha ao conferir: preserva.
    */
-  private async rastroNoInterfone(
-    idsVisitas: number[],
-  ): Promise<{ pedidos: number[]; chamadas: number[]; fotos: string[] }> {
-    const vazio = { pedidos: [], chamadas: [], fotos: [] };
+  private async rastroNoInterfone(idsVisitas: number[]): Promise<{ pedidos: number[]; fotos: string[] }> {
+    const vazio = { pedidos: [], fotos: [] };
     if (!idsVisitas.length) return vazio;
     const pedidos = await this.prisma.interfone_Pedidos.findMany({
       where: { id_visita: { in: idsVisitas } },
       select: { id: true, id_chamada: true, foto: true },
     });
-    const idsChamadasDosPedidos = [...new Set(pedidos.map((p) => p.id_chamada))];
+    if (!pedidos.length) return vazio;
+    const idsChamadas = [...new Set(pedidos.map((p) => p.id_chamada))];
+    let preservadas: Set<number>;
+    try {
+      preservadas = await this.chamadasQueGuardamOPedido(idsChamadas);
+    } catch (e: any) {
+      this.logger.warn(`Remoção da pessoa: pedidos do interfone preservados (alertas não conferidos): ${e?.message ?? e}`);
+      return vazio;
+    }
+    const anonimizar = pedidos.filter((p) => !preservadas.has(p.id_chamada));
+    const fotos = anonimizar.map((p) => p.foto).filter((u): u is string => typeof u === 'string' && !!u);
+    return { pedidos: anonimizar.map((p) => p.id), fotos };
+  }
+
+  /** Chamadas em andamento ou com alerta da IA aberto ou no prazo (ver rastroNoInterfone). Lança se o banco falhar. */
+  private async chamadasQueGuardamOPedido(idsChamadas: number[]): Promise<Set<number>> {
     const chamadas = await this.prisma.interfone_Chamadas.findMany({
-      where: {
-        OR: [
-          ...(idsChamadasDosPedidos.length ? [{ id: { in: idsChamadasDosPedidos } }] : []),
-          { id_visita_cadastro: { in: idsVisitas } },
-        ],
-      },
-      select: { id: true, foto: true },
+      where: { id: { in: idsChamadas } },
+      select: { id: true, estado: true },
     });
-    const fotos = [...pedidos.map((p) => p.foto), ...chamadas.map((c) => c.foto)].filter(
-      (u): u is string => typeof u === 'string' && !!u,
-    );
-    return { pedidos: pedidos.map((p) => p.id), chamadas: chamadas.map((c) => c.id), fotos };
+    const preservadas = new Set(chamadas.filter((c) => c.estado !== 'encerrada').map((c) => c.id));
+    const encerradas = chamadas.filter((c) => c.estado === 'encerrada').map((c) => c.id);
+    if (!encerradas.length) return preservadas;
+    const alertas = await this.prisma.guarita_Alertas.findMany({
+      where: {
+        tipo: { in: ['ia_suspeita', 'ia_urgente'] },
+        OR: encerradas.map((id) => ({ dados: { startsWith: prefixoDadosAlertaIa(id) } })),
+        AND: [{ OR: [{ visto_em: null }, { created_at: { gte: new Date(Date.now() - PRAZO_EVIDENCIA_ALERTA_IA_MS) } }] }],
+      },
+      select: { dados: true },
+    });
+    for (const a of alertas) {
+      const id = chamadaDoAlertaIa(a.dados);
+      if (id !== null && encerradas.includes(id)) preservadas.add(id);
+    }
+    return preservadas;
   }
 
   /**
@@ -3769,7 +3803,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       }),
       // C12 (12/12): Interfone_Pedidos.id_visita não tem FK — o pedido seguia com o nome, o motivo e a foto
       // de quem foi removido, sem caminho para achá-lo depois. Fica o registro (horário, unidade,
-      // resultado, quem respondeu) sem identificar a pessoa; a chamada perde a conversa e a foto.
+      // resultado, quem respondeu) sem identificar a pessoa. A chamada fica para a retenção normal.
       ...(rastro.pedidos.length
         ? [
             this.prisma.interfone_Pedidos.updateMany({
@@ -3786,14 +3820,6 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
                 id_visita: null,
                 anonimizado_em: new Date(),
               },
-            }),
-          ]
-        : []),
-      ...(rastro.chamadas.length
-        ? [
-            this.prisma.interfone_Chamadas.updateMany({
-              where: { id: { in: rastro.chamadas } },
-              data: { ia_resumo: null, ia_transcricao: null, foto: null },
             }),
           ]
         : []),

@@ -36,6 +36,7 @@ export type AuditoriaAcao =
   | 'ONLINE'            // dispositivo voltou a responder na LAN (heartbeat do agente)
   | 'OFFLINE'           // dispositivo parou de responder na LAN
   | 'FANTASMAS_REMOVIDOS' // tickFantasmas removeu biometria órfã de um terminal
+  | 'BIOMETRIA_SEM_DECLARACAO' // rosto de visitante/pessoa/prestador retirado dos terminais: cadastro sem declaração de consentimento (12/12)
   | 'POSSIVEL_REENTRADA' // leitor `auto`: "saída" inferida muito depois da entrada (N3) — a visita pode ter voltado
   | 'LEITOR_SEM_CONFIGURACAO' // leitor sem caminho e sem regra com várias aberturas: não acionou nada (decisão 4)
   | 'DISPOSITIVO_IP_CORRIGIDO'   // descoberta na rede achou o aparelho (mesmo MAC) em outro IP/porta

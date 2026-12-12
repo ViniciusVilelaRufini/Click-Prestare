@@ -12,7 +12,7 @@ import { unidadeDaChamada } from './interfone.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { adquirirJanela } from './estado-interfone';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
-import { MOTIVO_PADRAO_ALERTA_IA, PREFIXO_ALERTA_IA } from './alerta-ia-padrao';
+import { MOTIVO_PADRAO_ALERTA_IA, PREFIXO_ALERTA_IA, prefixoDadosAlertaIa } from './alerta-ia-padrao';
 
 /** Tipos de alerta da portaria virtual em `Guarita_Alertas.tipo`. */
 export const TIPOS_ALERTA_IA = ['ia_urgente', 'ia_suspeita', 'ia_indisponivel'] as const;
@@ -131,7 +131,7 @@ export function entradaDoAlertaDaIa(corpo: unknown): EntradaAlertaIa | null {
 }
 
 /** Início de `Guarita_Alertas.dados` dos alertas da chamada; a vírgula separa a 50 da 500. */
-const prefixoDados = (idChamada: number) => `{"id_chamada":${idChamada},`;
+const prefixoDados = prefixoDadosAlertaIa;
 
 const dormir = (ms: number) =>
   new Promise<void>((ok) => {

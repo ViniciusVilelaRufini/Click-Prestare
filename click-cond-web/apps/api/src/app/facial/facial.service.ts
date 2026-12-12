@@ -4001,6 +4001,43 @@ export class FacialService {
     });
   }
 
+  /**
+   * 12/12 (revisão da integração): "sem declaração = tira o rosto" vale também para quem nunca declarou
+   * (cadastro antigo), não só para quem revogou — e o tickFantasmas, a carga em massa e o reconcile
+   * passam por aqui sem ninguém olhar. Cada remoção que de fato aconteceu fica na auditoria do
+   * condomínio, para o síndico entender por que alguém deixou de entrar pelo rosto. O log leva só o id
+   * (o nome fica na auditoria, que já é dado do condomínio). Nunca lança: a remoção já aconteceu.
+   */
+  private async registrarRostoSemDeclaracao(
+    tipo: 'visitante' | 'pessoa' | 'prestador',
+    id: number,
+    idCondominio: number,
+    nome: string | null | undefined,
+  ): Promise<void> {
+    this.logger.warn(`Rosto de ${tipo} ${id} retirado dos terminais: cadastro sem declaração de consentimento biométrico.`);
+    const quem = (nome ?? '').trim() || `${tipo} #${id}`;
+    const rotulo = tipo === 'prestador' ? 'prestador de serviço' : 'visitante';
+    try {
+      await this.auditoria.registrar({
+        id_condominio: idCondominio,
+        usuario_nome: 'Sistema',
+        autor_id: null,
+        autor_tipo: 'sistema',
+        manterNome: true,
+        acao: 'BIOMETRIA_SEM_DECLARACAO',
+        modulo: 'facial',
+        entidade_id: id,
+        descricao:
+          `Rosto de ${quem} (${rotulo}) retirado dos terminais faciais: o cadastro não tem a declaração de ` +
+          `consentimento biométrico (autorização e maioridade). A entrada por PIN, interfone ou portaria continua; ` +
+          `para voltar a entrar pelo rosto, registre a declaração no cadastro.`,
+        detalhes: { tipo_pessoa: tipo, id_pessoa: id, motivo: 'sem_declaracao_consentimento' },
+      });
+    } catch (e: any) {
+      this.logger.warn(`Auditoria da remoção do rosto (${tipo} ${id}) não gravada: ${e?.message ?? e}`);
+    }
+  }
+
   private async syncVisitanteComLock(
     idVisitante: number,
     opts: { deviceIds?: number[]; cargaRestrita?: boolean },
@@ -4069,6 +4106,7 @@ export class FacialService {
           where: { id: idVisitante },
           data: { face_id: null, face_sync_status: null, face_sync_error: null, face_enrolled_at: null },
         });
+        await this.registrarRostoSemDeclaracao('visitante', idVisitante, visitante.id_condominio, visitante.nome);
         return { ok: true, removed: true, reason: 'sem_consentimento_biometria' };
       }
       return { skipped: true, reason: 'sem_consentimento_biometria' };
@@ -4538,6 +4576,7 @@ export class FacialService {
           where: { id: idPessoa },
           data: { face_id: null, face_sync_status: null, face_sync_error: null },
         });
+        await this.registrarRostoSemDeclaracao('pessoa', idPessoa, pessoa.id_condominio, pessoa.nome);
       }
       return { skipped: true, reason: 'sem_consentimento_biometria' };
     }
@@ -4973,6 +5012,7 @@ export class FacialService {
           where: { id: idPrestador },
           data: { face_id: null, face_sync_status: null, face_sync_error: null, face_enrolled_at: null },
         });
+        await this.registrarRostoSemDeclaracao('prestador', idPrestador, prest.id_condominio, prest.nome);
         return { ok: true, removed: true, reason: 'sem_consentimento_biometria' };
       }
       return { skipped: true, reason: 'sem_consentimento_biometria' };
