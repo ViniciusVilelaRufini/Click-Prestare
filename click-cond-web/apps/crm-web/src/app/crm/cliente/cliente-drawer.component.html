@@ -1144,13 +1144,21 @@
           </li>
           <li class="flex items-start gap-2">
             <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-danger"></span>
-            <span><strong class="font-semibold text-ink">{{ c.dispositivosFaciais }} terminal(is)</strong> param de liberar acesso e o agente local perde o token</span>
+            <span><strong class="font-semibold text-ink">{{ c.dispositivosFaciais }} terminal(is)</strong> param de liberar acesso; o agente local só recebe as remoções</span>
           </li>
           <li class="flex items-start gap-2">
             <span class="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-success"></span>
             <span>Faturamento recorrente deixa de gerar cobranças</span>
           </li>
         </ul>
+
+        <label class="card-inset mt-4 flex cursor-pointer items-start gap-3 p-4 text-sm text-ink">
+          <input type="checkbox" class="mt-0.5 h-4 w-4 shrink-0 accent-danger"
+            [checked]="confirmouRemocaoAparelhos()"
+            (change)="confirmouRemocaoAparelhos.set($any($event.target).checked)"
+            name="confirma-remocao-aparelhos" />
+          <span><strong class="font-semibold">{{ avisoDesativacao }}</strong> Entendo e quero continuar.</span>
+        </label>
 
         <label class="mt-4 block">
           <span class="eyebrow mb-1.5 block">Motivo <span class="text-danger">*</span></span>
@@ -1162,7 +1170,7 @@
 
       <div class="flex items-center justify-end gap-2 px-6 pb-6 pt-4">
         <button type="button" class="btn-ghost press" (click)="modalDesativar.set(false)">Cancelar</button>
-        <button type="button" class="btn-danger press" [disabled]="store.salvando()" (click)="confirmarDesativacao()">
+        <button type="button" class="btn-danger press" [disabled]="store.salvando() || !confirmouRemocaoAparelhos()" (click)="confirmarDesativacao()">
           Desativar condomínio
         </button>
       </div>

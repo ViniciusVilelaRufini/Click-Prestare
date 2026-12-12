@@ -600,6 +600,13 @@ export class ClienteDrawerComponent {
   // ── Zona de risco: desativar / reativar / excluir ──
 
   readonly modalDesativar = signal(false);
+  /**
+   * Decisão do dono (11/12): desativar tira todos os rostos e controles dos aparelhos
+   * (contrato encerrado; LGPD). Só desativa com esta confirmação explícita marcada.
+   */
+  readonly avisoDesativacao =
+    'Isto remove todos os rostos e controles dos aparelhos do condomínio. Os dados ficam guardados.';
+  readonly confirmouRemocaoAparelhos = signal(false);
   readonly modalPurga = signal(false);
   motivoDesativacao = '';
   confirmacaoNome = '';
@@ -612,6 +619,7 @@ export class ClienteDrawerComponent {
 
   abrirDesativar(): void {
     this.motivoDesativacao = '';
+    this.confirmouRemocaoAparelhos.set(false);
     this.modalDesativar.set(true);
   }
 
@@ -620,6 +628,10 @@ export class ClienteDrawerComponent {
     if (!c) return;
     if (this.motivoDesativacao.trim().length < 5) {
       this.toast.trigger('Informe o motivo da desativação (mínimo 5 caracteres).', 'error');
+      return;
+    }
+    if (!this.confirmouRemocaoAparelhos()) {
+      this.toast.trigger('Confirme que os rostos e controles saem dos aparelhos.', 'error');
       return;
     }
     this.modalDesativar.set(false);
