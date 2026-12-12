@@ -447,13 +447,15 @@ test('API fora → { erro: indisponivel } e a conversa segue', async () => {
   assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: '106' }), { encontrada: true, rotulo: 'A 106' });
 });
 
-test('4ª identificar_unidade → { erro: limite } sem chamar a API', async () => {
+// 12/12: o limite subiu de 3 para 5 (igual à API) — a 4ª tentativa, com a unidade certa depois de três
+// erros do ASR, barrava o visitante legítimo (sintético "RG com X").
+test('6ª identificar_unidade → { erro: limite } sem chamar a API', async () => {
   const t = await conversando();
-  for (let i = 0; i < 3; i += 1) {
+  for (let i = 0; i < 5; i += 1) {
     assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: `bloco A 10${i}` }), { encontrada: true, rotulo: 'A 106' });
   }
   assert.deepEqual(await t.motor.chamarFerramenta('identificar_unidade', { texto: 'A 106' }), { erro: 'limite' });
-  assert.equal(t.api.de('iaUnidade').length, 3);
+  assert.equal(t.api.de('iaUnidade').length, 5);
 });
 
 test('limites por chamada: 3 esperados_hoje, 3 perguntar_condominio, 4 alertar_sindico (2 urgentes + 2 suspeitas na API), 2 chamar_morador', async () => {

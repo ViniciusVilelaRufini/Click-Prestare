@@ -42,7 +42,10 @@ const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condom�
 
 /** Limites por chamada (o que passar disso volta { erro: 'limite' } sem ir à API). */
 export const LIMITES_PADRAO = Object.freeze({
-  identificar_unidade: 3,
+  // 12/12 (sintético "RG com X"): com 3, o ASR errou a unidade e o nome três vezes e a 4ª tentativa,
+  // com a unidade CERTA, voltou { erro: 'limite' } — o visitante legítimo ficou de fora. Igual à API
+  // (LIMITES_POR_CHAMADA.unidade = 5), que é a trava de verdade contra a enumeração.
+  identificar_unidade: 5,
   esperados_hoje: 3,
   perguntar_condominio: 3,
   // A API tem cotas separadas (2 urgentes + 2 suspeitas): duas suspeitas não gastam a emergência.
