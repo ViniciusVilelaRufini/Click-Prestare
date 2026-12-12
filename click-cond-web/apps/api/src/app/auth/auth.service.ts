@@ -907,12 +907,22 @@ export class AuthService {
     // Funcionário: vínculo via Funcionarios (id_user).
     const func = await this.prisma.funcionarios.findFirst({
       where: { id_user: userId, id_condominio: idCondominio, condominio: { ativo: 1 } },
-      select: { id: true },
+      select: { id: true, cadastrar_visitante: true },
     });
     // Login de portaria desativado na aba "Equipe da portaria": o QR não abre o console para ele.
     // Falha fechada: é autenticação — consulta com erro recusa (503) e a pessoa tenta de novo.
     if (func && (await loginPortariaDesativadoNoCondominio(this.prisma, userId, idCondominio, { falhaFechada: true }))) {
       throw new UnauthorizedException(MSG_FUNCIONARIO_DESATIVADO);
+    }
+    // F7/I1: o QR abre o console (relé, movimento, listas) — só para funcionário com a flag de portaria
+    // (cadastrar_visitante). Jardineiro ou zelador sem a flag não ganha sessão de console.
+    if (func) {
+      const flag = (func as Record<string, unknown>).cadastrar_visitante;
+      if (flag !== true && Number(flag ?? 0) !== 1) {
+        throw new ForbiddenException(
+          'Seu perfil não tem permissão de portaria neste condomínio. Peça ao síndico para liberar o acesso ao console.',
+        );
+      }
     }
     if (func) return 'Funcionario';
 
