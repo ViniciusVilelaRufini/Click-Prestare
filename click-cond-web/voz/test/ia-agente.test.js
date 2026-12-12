@@ -1431,6 +1431,46 @@ test('N3: idade ambígua antes da foto → pede de novo uma vez; ainda ambígua 
   assert.equal(api.de('iaFoto').length, 0, 'nenhuma foto sem a maioridade clara');
 });
 
+// Desencontros (12/12, prompt-x-codigo#4): "vinte e dois anos" chega "dois anos" (o meio-duplex come o
+// começo) e a nova pergunta pedia o número seco de novo — o segundo "dois" virava sem_idade para quem
+// tem 22. A nova pergunta põe "eu tenho" na frente (absorve o corte) e, cortada de novo, a idade vai
+// por sim ou não (teto: 3 perguntas).
+test('desencontros: idade cortada ("dois anos") → repete com "eu tenho"; cortada de novo → sim ou não; depois a foto', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('dois anos');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.motivo, 'idade_nao_clara');
+  assert.match(r1.orientacao, /começando com eu tenho/);
+  const repete = r1.orientacao.match(/"([^"]*eu tenho[^"]*)"/)[1];
+  t.motor.falarIa(repete);
+  t.motor.falarUsuario('dois');
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.motivo, 'idade_nao_clara', 'o segundo corte não tira o rosto de quem disse a idade');
+  assert.match(r2.orientacao, /Você tem 18 anos ou mais\?/);
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho.');
+  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  // teto: ainda ambígua na 3ª → sem rosto
+  const api2 = apiFalsa();
+  const t2 = await conversando({ api: api2 });
+  t2.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t2.motor.falarUsuario('Sim.');
+  t2.motor.falarIa(PERGUNTA_IDADE_IA);
+  t2.motor.falarUsuario('dois anos');
+  await t2.motor.chamarFerramenta('tirar_foto', {});
+  t2.motor.falarIa(repete);
+  t2.motor.falarUsuario('dois');
+  await t2.motor.chamarFerramenta('tirar_foto', {});
+  t2.motor.falarIa(PERGUNTA_IDADE_IA);
+  t2.motor.falarUsuario('Dois.');
+  assert.equal((await t2.motor.chamarFerramenta('tirar_foto', {})).motivo, 'sem_idade');
+  assert.equal(api2.de('iaFoto').length, 0);
+});
+
 test('N3: idade clara na segunda pergunta → a foto sai', async () => {
   const api = apiFalsa();
   const t = await conversando({ api });

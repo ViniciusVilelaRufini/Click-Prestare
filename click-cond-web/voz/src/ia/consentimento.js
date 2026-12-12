@@ -107,8 +107,9 @@ const PERGUNTA_ROSTO = /\bautoriza\b.*\b(rosto|reconhecimento facial)\b/;
 /** A pergunta da idade pela frase do prompt (PERGUNTA_IDADE: "Você tem 18 anos ou mais?"). */
 // Revisão N3 (12/12): "A senhora tem mais de 18 anos?" também é a pergunta (sem contar, a foto seguia
 // sem conferência nenhuma). Desencontros (12/12): "Você tem mais de 18?", "dezoito ou mais?" e "Você é
-// maior?" também (quem já tinha dito "tenho trinta" ouvia a pergunta de novo).
-const PERGUNTA_IDADE = /\btem (mais de )?(18|dezoito) anos\b|\btem mais de (18|dezoito)\b|\b(18|dezoito)( anos)? ou mais\b|\b(e|voce e|ja e|senhora e|senhor e) maior( de (idade|18|dezoito))?$|\bqual (e )?a sua idade\b|\bquantos anos (voce|o senhor|a senhora) tem\b/;
+// maior?" também (quem já tinha dito "tenho trinta" ouvia a pergunta de novo), e a repetição da idade
+// cortada ("Pode repetir a sua idade começando com eu tenho?", agente.js).
+const PERGUNTA_IDADE = /\btem (mais de )?(18|dezoito) anos\b|\btem mais de (18|dezoito)\b|\b(18|dezoito)( anos)? ou mais\b|\b(e|voce e|ja e|senhora e|senhor e) maior( de (idade|18|dezoito))?$|\bqual (e )?a sua idade\b|\bquantos anos (voce|o senhor|a senhora) tem\b|\brepetir a sua idade\b/;
 /**
  * Depois de uma pergunta de volta, a fala da IA que ainda é sobre a pergunta (explicação ou a mesma
  * pergunta com outras palavras: "É para entrar pelo reconhecimento facial. Você autoriza?") não fecha a
@@ -363,13 +364,16 @@ function respostaDaIdade(lista) {
 
 /**
  * A pergunta da idade na conversa (N3, 12/12): quantas vezes a IA perguntou, a resposta à última vez
- * e a avaliação dela (sem resposta: 'ambigua'). O agente confere antes da foto.
+ * e a avaliação dela (sem resposta: 'ambigua'). O agente confere antes da foto. `corte: true` quando a
+ * resposta ficou ambígua por um número abaixo de 12 ("dois anos" era "vinte e dois", desencontros 12/12).
  */
 export function idadeNaFala(transcricao) {
   const lista = Array.isArray(transcricao) ? transcricao : [];
   const perguntas = contarPerguntas(lista, PERGUNTA_IDADE);
   const resposta = respostaDaIdade(lista);
-  return { perguntas, resposta, avaliacao: resposta == null ? 'ambigua' : avaliarIdade(resposta) };
+  const avaliacao = resposta == null ? 'ambigua' : avaliarIdade(resposta);
+  const corte = avaliacao === 'ambigua' && resposta != null && (idadeDita(resposta) ?? IDADE_MINIMA_PLAUSIVEL) < IDADE_MINIMA_PLAUSIVEL;
+  return { perguntas, resposta, avaliacao, ...(corte ? { corte } : {}) };
 }
 
 /**

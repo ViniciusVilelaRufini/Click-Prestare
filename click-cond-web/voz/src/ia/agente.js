@@ -85,6 +85,10 @@ const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
 const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
 // N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
 const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não entendi. Qual a sua idade?" Com a idade de 18 ou mais (ou um sim claro), chame tirar_foto de novo. Nunca peça sim ou não a quem disse a idade.`;
+// Desencontros (12/12): a idade cortada ("dois anos" era "vinte e dois") volta com "eu tenho" na frente,
+// que absorve o corte (como o "meu nome é"); cortada de novo, por sim ou não.
+const ORIENTACAO_IDADE_CORTADA = `O começo da idade não chegou. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não ouvi o começo. Pode repetir a sua idade começando com eu tenho?" Com a idade de 18 ou mais, chame tirar_foto de novo.`;
+const ORIENTACAO_IDADE_SIM_NAO = `A idade chegou cortada de novo. Pergunte, numa pergunta sozinha: "${PERGUNTA_IDADE}" Com um sim claro, chame tirar_foto de novo.`;
 // Revisão N3 (12/12): sem a pergunta na fala, a foto também espera (o rosto antes da idade).
 const ORIENTACAO_IDADE_PERGUNTAR = `Antes da foto, pergunte a idade, numa pergunta sozinha, com esta frase: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
 const ORIENTACAO_ROSTO_PERGUNTAR = `Antes da foto, a pessoa precisa autorizar o rosto. Pergunte, numa pergunta sozinha, com esta frase: "${PERGUNTA_ROSTO}" Com um sim claro, pergunte a idade e chame tirar_foto de novo.`;
@@ -278,7 +282,7 @@ export function criarAgente({
     ultimaAtividade: 0,
     avisouSilencio: false,
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
-    fotoSegurada: { rosto: false, idade: false }, // revisão N3: a foto já voltou uma vez para a IA perguntar
+    fotoSegurada: { rosto: false, idade: false, idadeSimNao: false }, // revisão N3: a foto já voltou uma vez para a IA perguntar
     tipoPedido: null, // tipo do avisar_morador com ok (revisão N2: na entrega não há contradição de identidade)
     corteSilencio: null,
     aguardandoMorador: false,
@@ -900,12 +904,19 @@ export function criarAgente({
       log.info(`${tag} tirar_foto recusada: sem sim claro ao rosto na fala (${rosto.avaliacao}); segue sem rosto`);
       return { ok: false, motivo: 'sem_consentimento', orientacao: ORIENTACAO_SEM_CONSENTIMENTO };
     }
-    const { perguntas, avaliacao } = idadeNaFala(s.transcricao);
+    const { perguntas, avaliacao, corte } = idadeNaFala(s.transcricao);
     if (avaliacao === 'maior') return null;
     if (avaliacao === 'ambigua' && perguntas < 2 && !s.fotoSegurada.idade) {
       s.fotoSegurada.idade = true;
-      log.info(`${tag} tirar_foto segurada: a resposta da idade não ficou clara (${perguntas ? 'resposta não clara' : 'sem a pergunta'}; a IA pergunta)`);
-      return { ok: false, motivo: 'idade_nao_clara', orientacao: perguntas ? ORIENTACAO_IDADE_DE_NOVO : ORIENTACAO_IDADE_PERGUNTAR };
+      log.info(`${tag} tirar_foto segurada: a resposta da idade não ficou clara (${perguntas ? (corte ? 'idade cortada' : 'resposta não clara') : 'sem a pergunta'}; a IA pergunta)`);
+      return { ok: false, motivo: 'idade_nao_clara', orientacao: perguntas ? (corte ? ORIENTACAO_IDADE_CORTADA : ORIENTACAO_IDADE_DE_NOVO) : ORIENTACAO_IDADE_PERGUNTAR };
+    }
+    // Desencontros (12/12): a idade cortada de novo ("dois" depois de "dois anos") é o meio-duplex, não
+    // falta de resposta — uma última vez, por sim ou não (teto: 3 perguntas).
+    if (avaliacao === 'ambigua' && corte && perguntas < 3 && !s.fotoSegurada.idadeSimNao) {
+      s.fotoSegurada.idadeSimNao = true;
+      log.info(`${tag} tirar_foto segurada: a idade chegou cortada de novo; a IA pergunta por sim ou não`);
+      return { ok: false, motivo: 'idade_nao_clara', orientacao: ORIENTACAO_IDADE_SIM_NAO };
     }
     log.info(`${tag} tirar_foto recusada: sem maioridade clara na fala (${avaliacao}); segue sem rosto`);
     return { ok: false, motivo: 'sem_idade', orientacao: ORIENTACAO_SEM_IDADE };

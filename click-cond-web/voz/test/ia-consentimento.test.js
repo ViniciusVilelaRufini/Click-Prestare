@@ -368,3 +368,10 @@ test('desencontros: a idade dita junto do sim ao rosto ("Pode, tenho 35 anos") v
   const depois = [...so(PERGUNTA_ROSTO, 'Pode, tenho 35.'), { papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'Tenho dezessete.' }];
   assert.equal(idadeNaFala(depois).avaliacao, 'menor');
 });
+
+test('desencontros: idadeNaFala marca o corte ("dois anos") e reconhece a repetição "começando com eu tenho"', () => {
+  assert.deepEqual(idadeNaFala(so(PERGUNTA_IDADE, 'dois anos')), { perguntas: 1, resposta: 'dois anos', avaliacao: 'ambigua', corte: true });
+  assert.equal(idadeNaFala(so(PERGUNTA_IDADE, 'Tenho six seven.')).corte, undefined);
+  const repetida = [...so(PERGUNTA_IDADE, 'dois anos'), { papel: 'ia', texto: 'Desculpe, não ouvi o começo. Pode repetir a sua idade começando com eu tenho?' }, { papel: 'visitante', texto: 'nho vinte e dois anos' }];
+  assert.deepEqual(idadeNaFala(repetida), { perguntas: 2, resposta: 'nho vinte e dois anos', avaliacao: 'maior' });
+});
