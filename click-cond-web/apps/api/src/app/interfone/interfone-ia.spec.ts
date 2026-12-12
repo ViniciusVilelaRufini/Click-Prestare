@@ -4,7 +4,7 @@ import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
 import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, motivoSemSelo, nomeSemSelo, provaDoConsentimento } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
-import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
+import { ORIENTACAO_OUTRA_UNIDADE, ORIENTACAO_OUTRO_PORTAO, acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
 
@@ -469,8 +469,47 @@ describe('portaria virtual — identificar_unidade', () => {
     const m = montar();
     const id = await chamada(m);
     await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
-    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201' })).resolves.toEqual({ encontrada: false });
+    // Desencontros 12/12 (unidade#12): "digitei errado, é o 201" — a outra unidade existe; a IA é orientada a
+    // pedir que a pessoa chame de novo digitando o número (antes: encontrada false calado, e a IA dizia "não achei").
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'não, digitei errado, é o bloco A 201' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
+    expect(ORIENTACAO_OUTRA_UNIDADE.length).toBeLessThanOrEqual(120);
     expect(chamadaRow(m, id).id_apartamento).toBe(100);
+  });
+
+  // Desencontros 12/12 (unidade#2, #5, #10 e prompt-x-codigo#5): a resposta à escolha do bloco vem sem o número.
+  it('a escolha do bloco ("B", "o bê", "do A", "B de bola") junta o número da consulta anterior', async () => {
+    for (const [escolha, rotulo, idApto] of [
+      ['B', 'Bloco B · Apto 106', 101],
+      ['o bê', 'Bloco B · Apto 106', 101],
+      ['do A', 'Bloco A · Apto 106', 100],
+      ['B de bola', 'Bloco B · Apto 106', 101],
+      ['bloco A', 'Bloco A · Apto 106', 100],
+    ] as const) {
+      const m = montar();
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { texto: 'cento e seis' })).resolves.toEqual({ encontrada: false, blocos: ['Bloco A', 'Bloco B'] });
+      await expect(m.ctrl.unidade(TOKEN, id, { texto: escolha })).resolves.toEqual({ encontrada: true, rotulo });
+      expect(chamadaRow(m, id).id_apartamento).toBe(idApto);
+    }
+    // "não, é o B" depois de achar o A troca (sem pedido ainda).
+    const m = montar();
+    const id = await portaria(m);
+    await m.ctrl.unidade(TOKEN, id, { texto: '106 do A' });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'não, é o B' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco B · Apto 106' });
+    expect(chamadaRow(m, id).id_apartamento).toBe(101);
+  });
+
+  it('"bloco, 106" sem a letra pergunta o bloco; o bloco dito que o portão não chama vem com orientação', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco, cento e seis' })).resolves.toEqual({ encontrada: false, blocos: ['Bloco A', 'Bloco B'] });
+    const m2 = montar({ blocosFacial: '["A"]' });
+    const id2 = await portaria(m2);
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco B, cento e seis' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO });
+    expect(chamadaRow(m2, id2).id_apartamento).toBeNull();
+    expect(ORIENTACAO_OUTRO_PORTAO.length).toBeLessThanOrEqual(120);
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco A 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
   });
 
   it('facial que só chama o bloco B não acha o A·106', async () => {

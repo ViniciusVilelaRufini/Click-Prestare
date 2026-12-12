@@ -21,7 +21,7 @@ import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
 import { InterfonePushService } from './interfone-push.service';
 import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
-import { acharUnidade, textoSimples } from './unidade-falada';
+import { ORIENTACAO_OUTRA_UNIDADE, ORIENTACAO_OUTRO_PORTAO, acharUnidade, comNumeroAnterior, numeroDaUnidade, textoSimples } from './unidade-falada';
 import { nomeProprio, nomesBatem, primeirosNomesBatem, semTratamento } from './nome-falado';
 import { unicoPeloNomeFalado } from './nome-tolerante';
 import { nomePeloCadastro } from './nome-pelo-cadastro';
@@ -794,12 +794,22 @@ export class InterfoneIaService {
     });
     const aptos = todos.filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
     if (t) {
-      const r = acharUnidade(t, aptos);
+      // Desencontros 12/12 (unidade#2): a resposta à escolha do bloco ("B", "o bê", "do A") vem sem o número —
+      // junta o da consulta anterior desta chamada. O bloco dito é comparado com os do condomínio inteiro.
+      const texto = comNumeroAnterior(t, await this.numeroAnterior(c.id), aptos);
+      const r = acharUnidade(texto, aptos, { blocosDoCondominio: todos.map((a) => a.bloco) });
+      await this.guardarNumero(c.id, numeroDaUnidade(texto, aptos));
       if (r.tipo === 'achou') {
         const a = r.apto;
-        return (await this.fixarUnidade(c, a.id)) ? { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) } : { encontrada: false };
+        if (await this.fixarUnidade(c, a.id)) return { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) };
+        // Desencontros 12/12 (unidade#12): "digitei errado, é o 107" na chamada discada — a outra unidade existe,
+        // mas a chamada é da discada: a IA orienta chamar de novo (antes dizia que não achou).
+        return c.tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
       }
-      if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
+      if (!nome) {
+        if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
+        return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
+      }
     }
     // R-enum: com o nome, a mesma fala (`diga`) em toda resposta, achando ou não.
     const neutra = { encontrada: false as const, orientacao: ORIENTACAO_PEDIR_UNIDADE, ...(nome ? { diga: FALA_PELO_NOME } : {}) };
@@ -825,6 +835,26 @@ export class InterfoneIaService {
     // Só a regra no log (nunca o nome nem a unidade): quanto a busca tolerante acha em produção.
     if (achado.tolerante) this.logger.log(`[ia] chamada ${c.id}: unidade pelo nome tolerante (${achado.tolerante}).`);
     return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+  }
+
+  /** Desencontros 12/12: o número da última consulta da unidade que existe no condomínio (null sem ele ou com o estado fora). */
+  private async numeroAnterior(idChamada: number): Promise<string | null> {
+    try {
+      const e = await this.estadoComp.obter<string>(`interfone:ia:unidade_numero:${idChamada}`);
+      return typeof e?.valor === 'string' && e.valor ? e.valor : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Guarda o número dito (só estrutura do prédio) para a escolha do bloco que vier sem ele. Nunca lança. */
+  private async guardarNumero(idChamada: number, numero: string | null): Promise<void> {
+    if (!numero) return;
+    try {
+      await this.estadoComp.definir(`interfone:ia:unidade_numero:${idChamada}`, numero, USOS_VALIDADE_MS);
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${idChamada}: número da unidade não guardado (${(e as Error)?.message ?? e}).`);
+    }
   }
 
   /**

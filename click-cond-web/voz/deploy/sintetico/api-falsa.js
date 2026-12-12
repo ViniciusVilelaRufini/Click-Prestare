@@ -11,7 +11,14 @@
 // O morador é simulado: depois de um avisar_morador aceito, a resposta dele (autorizar, negar ou
 // nada) chega à IA como o aviso [sistema] que a API real manda (textoAvisoIa), por `avisar(texto)`.
 // A foto do rosto (tirar_foto) responde ok, ou a sequência de motivos do cenário (`foto`).
-import { acharUnidade, textoSimples } from './logica-api/unidade-falada.js';
+import {
+  ORIENTACAO_OUTRA_UNIDADE,
+  ORIENTACAO_OUTRO_PORTAO,
+  acharUnidade,
+  comNumeroAnterior,
+  numeroDaUnidade,
+  textoSimples,
+} from './logica-api/unidade-falada.js';
 import { nomesBatem, nomeParecidoComBloqueado, primeirosNomesBatem, semTratamento } from './logica-api/nome-falado.js';
 import {
   cpfDitoInvalido,
@@ -161,6 +168,7 @@ export function criarApiFalsa({
     unidade_pelo_nome: false, // a unidade veio pelo nome do morador (revisão C1)
     consultas_pelo_nome: 0, // R-enum: consultas pelo nome nesta chamada (teto LIMITES_NOME_MORADOR.chamada)
     documentos_invalidos: 0, // desencontros 12/12: no DOCUMENTO_INVALIDO_TETO (2º), segue sem o documento
+    numero_unidade: null, // desencontros 12/12: o número da última consulta (a escolha do bloco sem ele o reaproveita)
     usos: {},
     // { id, unidade, nome, motivo, tipo, documento, documento_tipo, empresa, cadastrar, consentimento_rosto,
     //   estado, mensagem, portao_aberto, cadastrado, rosto, bloqueado, bloqueio, em }
@@ -319,12 +327,20 @@ export function criarApiFalsa({
       // Revisão C1: achada pelo nome, toda consulta seguinte devolve a mesma resposta.
       if (estado.unidade_pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
       if (t) {
-        const r = acharUnidade(t, unidades);
+        // Desencontros 12/12 (como a API): a escolha do bloco sem o número ("B", "o bê", "do A") junta o número da
+        // consulta anterior; na discada, outra unidade dita vem com a orientação de chamar de novo.
+        const texto = comNumeroAnterior(t, estado.numero_unidade, unidades);
+        const r = acharUnidade(texto, unidades);
+        estado.numero_unidade = numeroDaUnidade(texto, unidades) ?? estado.numero_unidade;
         if (r.tipo === 'achou') {
           const a = r.apto;
-          return fixarUnidade(a.id) ? { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) } : { encontrada: false };
+          if (fixarUnidade(a.id)) return { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) };
+          return tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
         }
-        if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
+        if (!nome) {
+          if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
+          return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
+        }
       }
       // R-enum: com o nome, a mesma fala (diga) achando ou não.
       const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, ...(nome ? { diga: FALA_PELO_NOME } : {}) };

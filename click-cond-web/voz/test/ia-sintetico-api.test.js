@@ -9,6 +9,7 @@ import { formatarApto } from '../deploy/sintetico/logica-api/formatar-apto.util.
 import { criarApiFalsa, lerRefUnidade, semelhancaComBloqueado, textoAvisoIa, SUFIXO_ESPERADO } from '../deploy/sintetico/api-falsa.js';
 import { criarExecutor } from '../src/ia/ferramentas.js';
 import { FALA_PELO_NOME, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME } from '../deploy/sintetico/logica-api/morador-falado.js';
+import { ORIENTACAO_OUTRA_UNIDADE } from '../deploy/sintetico/logica-api/unidade-falada.js';
 import { FALA_PELO_NOME as FALA_PROMPT } from '../src/ia/prompt.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
@@ -59,7 +60,11 @@ test('acharUnidade: bloco dito, ambíguo, letra falada ("bê", "dê") e número 
   assert.equal(acharUnidade('trezentos e dois', aptos).apto.id, 4, 'um bloco só com o 302: acha sem o bloco');
   assert.equal(acharUnidade('trezentos e dois bloco dê', aptos).apto.id, 4, '"bloco dê" é o D');
   assert.equal(acharUnidade('bloco bê 106', aptos).apto.id, 2, '"bloco bê" é o B');
-  assert.equal(acharUnidade('bloco B 204', aptos).apto.id, 3, 'o 204 só existe no A: resolve mesmo com a letra errada');
+  // Desencontros 12/12 (unidade#5): o B existe e foi dito com a palavra "bloco" — não troca em silêncio pelo A; a
+  // letra solta e o bloco que não existe seguem resolvendo para o único 204.
+  assert.deepEqual(acharUnidade('bloco B 204', aptos), { tipo: 'ambiguo', blocos: ['Bloco A'] });
+  assert.equal(acharUnidade('204 b', aptos).apto.id, 3, 'o 204 só existe no A: a letra solta mal ouvida resolve');
+  assert.equal(acharUnidade('bloco Z 204', aptos).apto.id, 3, 'bloco que não existe: resolve');
   assert.equal(acharUnidade('apartamento 106 do bloco de cima', aptos).tipo, 'ambiguo', '"de cima" não vira o bloco D');
   assert.equal(acharUnidade('casa 999', aptos).tipo, 'nao');
 });
@@ -185,7 +190,8 @@ test('unidade: portaria grava a unidade achada; ambíguo devolve blocos; facial_
   assert.deepEqual(await api.iaUnidade(1, 'bloco A 106'), { encontrada: true, rotulo: 'Bloco A · Apto 106' });
   assert.equal(api.estado.id_apartamento, 1);
   const { api: api2 } = montar({ chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
-  assert.deepEqual(await api2.iaUnidade(1, 'bloco B 106'), { encontrada: false });
+  // Desencontros 12/12 (unidade#12): a outra unidade existe — vem a orientação de chamar de novo, como a API.
+  assert.deepEqual(await api2.iaUnidade(1, 'bloco B 106'), { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
   assert.deepEqual(api.chamadas.map((c) => c.rota), ['unidade', 'unidade']);
   assert.deepEqual(api.chamadas[1].args, { texto: 'bloco A 106' });
 });
@@ -521,4 +527,17 @@ test('nome com tratamento ou apresentação: unidade, convite e pedido como a AP
   assert.deepEqual(await c.iaEsperado(1, 'meu nome é Vinicius Ruffini'), { esperado: 'convite' });
   await c.iaPedido(1, { nome: 'Aqui é o Seu Vinicius Ruffini', motivo: 'visita', tipo: 'visita' });
   assert.equal(c.estado.pedidos[0].nome, 'Vinicius Ruffini');
+});
+
+// Desencontros 12/12 (como a API, unidade-falada.ts comNumeroAnterior e as orientações): a escolha do bloco sem o
+// número fecha a unidade; a outra unidade na chamada discada e o "106 do B" também.
+test('escolha do bloco sem o número, "106 do B" e "digitei errado" na discada, como a API', async () => {
+  const { api } = montar();
+  assert.deepEqual(await api.iaUnidade(1, 'cento e seis'), { encontrada: false, blocos: ['Bloco A', 'Bloco B'] });
+  assert.deepEqual(await api.iaUnidade(1, 'o bê'), { encontrada: true, rotulo: 'Bloco B · Apto 106' });
+  const { api: b } = montar();
+  assert.deepEqual(await b.iaUnidade(1, 'é o 106 do A'), { encontrada: true, rotulo: 'Bloco A · Apto 106' });
+  const { api: c } = montar({ chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
+  assert.deepEqual(await c.iaUnidade(1, 'digitei errado, é o bloco D 302'), { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
+  assert.equal(c.estado.id_apartamento, 1);
 });
