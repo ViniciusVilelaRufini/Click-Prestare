@@ -3032,6 +3032,60 @@ describe('portaria virtual — pedido ainda sem resposta volta à IA com o próx
     expect(aviso).not.toMatch(/responsável/);
   });
 
+  // Desencontros 12/12 (prompt-x-codigo#13): o executor do serviço de voz exige o nome no sem_resposta; sem ele no
+  // texto, a IA chamava sem o nome e gastava uma rodada antes de tocar o plantão.
+  it('com responsável: a oferta manda chamar com o nome que a pessoa já disse', async () => {
+    const m = montar({ plantao: true });
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    const [aviso] = avisosDe(m, id);
+    expect(aviso).toMatch(/chamar_responsavel com motivo sem_resposta e o nome que ela já disse/);
+    expect(aviso.length).toBeLessThanOrEqual(300);
+  });
+
+  // Desencontros 12/12 (contradições do pedido sem resposta): com menos de 45 s de IA pela frente (o corte de 300 s
+  // do agente), "ela pode esperar mais um pouco" era desmentido logo depois pelo aviso de fim da chamada.
+  it('no fim da chamada (menos de 45 s de IA), o aviso não manda esperar', async () => {
+    const m = montar();
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m, { ia_iniciada_em: new Date(AGORA - 260_000) });
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    const [aviso] = avisosDe(m, id);
+    expect(aviso).toMatch(/^O morador ainda não respondeu pelo aplicativo\./);
+    expect(aviso).not.toMatch(/esperar mais um pouco/);
+    expect(aviso).toMatch(/ainda pode autorizar pelo aplicativo/);
+    // Com tempo de sobra, segue a oferta de esperar.
+    const m2 = montar();
+    const a2 = comAgenda(m2);
+    const id2 = await chamada(m2);
+    await m2.ctrl.pedido(TOKEN, id2, { nome: 'Carlos Souza', tipo: 'visita' });
+    await a2.vencer();
+    expect(avisosDe(m2, id2)[0]).toMatch(/esperar mais um pouco/);
+  });
+
+  // Desencontros 12/12: o morador respondeu enquanto o aviso era montado — "ainda não respondeu" chegava à IA
+  // depois de "O morador autorizou", e ela desmentia a autorização.
+  it('o morador responde enquanto o aviso é montado: nenhum "ainda não respondeu" depois da resposta', async () => {
+    const m = montar({ plantao: true });
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    const daHora = (m.ia as any).responsaveis.daHora.bind((m.ia as any).responsaveis);
+    jest.spyOn((m.ia as any).responsaveis, 'daHora').mockImplementationOnce(async (...a: any[]) => {
+      await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'autorizar');
+      await m.esperar();
+      return daHora(...a);
+    });
+    await vencer();
+    const avisos = avisosDe(m, id);
+    expect(avisos.some((t) => /autorizou/.test(t))).toBe(true);
+    expect(avisos.some((t) => /ainda não respondeu/.test(t))).toBe(false);
+  });
+
   it('respondido antes do prazo, ou a chamada saiu da IA: nenhum aviso de "ainda não respondeu"', async () => {
     const m = montar();
     const { vencer } = comAgenda(m);

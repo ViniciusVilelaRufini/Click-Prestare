@@ -305,13 +305,25 @@ const limitePlantaoDoEnv = (): { facial: number; condominio: number } => ({
  */
 export const PRAZO_PEDIDO_SEM_RESPOSTA_MS = 35_000;
 export const AVISO_PEDIDO_SEM_RESPOSTA = 'O morador ainda não respondeu pelo aplicativo.';
-/** O serviço de voz corta o aviso em 300 caracteres (MAX_AVISO_IA): aviso + orientação cabem nisso. */
-const orientacaoPedidoSemResposta = (comResponsavel: boolean) =>
-  'Diga isso e que ele ainda pode responder; ' +
-  (comResponsavel
-    ? 'ofereça chamar o responsável do condomínio e, se a pessoa aceitar, chame chamar_responsavel com motivo sem_resposta, sem novo cadastro. '
-    : 'ela pode esperar mais um pouco. ') +
-  'Se ela não quiser esperar, despeça-se.';
+/**
+ * O corte do agente (300 s de IA, interfone.service.ts ORFA_APOS_MS) e o mínimo de IA pela frente para o aviso
+ * ainda mandar esperar o morador (os 45 s de silêncio do agente com o pedido pendente).
+ */
+const IA_CORTE_MS = 300_000;
+const IA_RESTANTE_PARA_ESPERAR_MS = 45_000;
+/**
+ * O serviço de voz corta o aviso em 300 caracteres (MAX_AVISO_IA): aviso + orientação cabem nisso.
+ * Desencontros 12/12: o sem_resposta com o nome já dito (o executor exige o nome; sem ele a IA gastava uma
+ * rodada); sem tempo de IA pela frente, o aviso não manda esperar (o fim da chamada vinha logo depois e o
+ * desmentia).
+ */
+const orientacaoPedidoSemResposta = (comResponsavel: boolean, semTempo = false) =>
+  comResponsavel
+    ? 'Diga isso e que ele ainda pode responder; ofereça chamar o responsável do condomínio e, se a pessoa aceitar, chame ' +
+      'chamar_responsavel com motivo sem_resposta e o nome que ela já disse, sem novo cadastro. Se ela não quiser esperar, despeça-se.'
+    : semTempo
+      ? 'Diga isso e que ele ainda pode autorizar pelo aplicativo; não diga para esperar, a chamada está acabando.'
+      : 'Diga isso e que ele ainda pode responder; ela pode esperar mais um pouco. Se ela não quiser esperar, despeça-se.';
 const MOTIVO_VARREDURA_PELO_NOME = 'muitos nomes de morador diferentes não achados neste portão na última hora (possível varredura de quem mora no condomínio)';
 const MOTIVO_NOMES_NUMA_CHAMADA = 'muitas consultas pelo nome de morador numa só chamada; a IA passou a pedir o bloco e o apartamento';
 const MOTIVO_TETO_PLANTAO = 'muitas chamadas ao responsável de plantão neste portão na última hora; as próximas ficam só no console';
@@ -1167,7 +1179,14 @@ export class InterfoneIaService {
       if (!p || p.estado !== 'pendente' || p.origem !== 'ia') return;
       if (!(await this.estadoComp.criarSeAusente(`interfone:ia:pedido_sem_resposta:${p.id}`, true, USOS_VALIDADE_MS))) return;
       await this.marcarMorador(c.id, 'sem_resposta');
-      const texto = `${AVISO_PEDIDO_SEM_RESPOSTA} ${orientacaoPedidoSemResposta(await this.temResponsavelSemResposta(c.id_condominio))}`;
+      const comResponsavel = await this.temResponsavelSemResposta(c.id_condominio);
+      const iniciada = c.ia_iniciada_em ? new Date(c.ia_iniciada_em).getTime() : null;
+      const semTempo = iniciada != null && IA_CORTE_MS - (this.agora() - iniciada) < IA_RESTANTE_PARA_ESPERAR_MS;
+      const texto = `${AVISO_PEDIDO_SEM_RESPOSTA} ${orientacaoPedidoSemResposta(comResponsavel, semTempo)}`;
+      // Desencontros 12/12: o morador pode ter respondido enquanto o aviso era montado — aí "ainda não respondeu"
+      // chegaria depois de "O morador autorizou" e a IA desmentiria a resposta. Confere de novo logo antes.
+      const agora = await this.prisma.interfone_Pedidos.findFirst({ where: { id: p.id }, select: { estado: true } });
+      if (agora?.estado !== 'pendente') return;
       if (!(await this.nucleo.avisarIa(c.id, texto))) this.logger.warn(`[ia] chamada ${c.id}: aviso de pedido sem resposta não chegou à IA.`);
     } catch (e) {
       this.logger.warn(`[ia] chamada ${idChamada}: aviso de pedido sem resposta falhou: ${(e as Error)?.message ?? e}`);
