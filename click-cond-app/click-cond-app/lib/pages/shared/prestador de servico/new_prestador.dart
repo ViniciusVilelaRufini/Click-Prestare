@@ -15,6 +15,7 @@ import 'package:click/widgets/app/app_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../../singleton.dart';
+import 'termino_prestador.dart';
 
 class NewPrestador extends StatefulWidget {
   const NewPrestador({super.key, required this.isEdit, this.myId});
@@ -52,6 +53,9 @@ class _NewPrestadorPageState extends State<NewPrestador> {
   ];
 
   // Unidade de destino
+  /// "Válido até": padrão 1 ano (teto da API é 365 dias).
+  DateTime terminoPrestador = terminoPadraoPrestador(DateTime.now());
+  final txtTermino = TextEditingController();
   final txtBloco = TextEditingController();
   final txtApto = TextEditingController();
   var idMyApartment;
@@ -72,6 +76,7 @@ class _NewPrestadorPageState extends State<NewPrestador> {
     txtNome.dispose();
     txtTelefone.dispose();
     txtOutrasCategorias.dispose();
+    txtTermino.dispose();
     txtBloco.dispose();
     txtApto.dispose();
     super.dispose();
@@ -148,6 +153,8 @@ class _NewPrestadorPageState extends State<NewPrestador> {
       diasSemana = dias.isNotEmpty
           ? dias.split(',').map((d) => d.trim()).where((d) => d.isNotEmpty).toList()
           : [];
+      final termino = lerTermino(obj["data_hora_termino"]);
+      if (termino != null && termino.isAfter(DateTime.now())) terminoPrestador = termino;
       if (obj["apto_bloco"] != null) txtBloco.text = obj["apto_bloco"].toString();
       if (obj["apto"] != null) txtApto.text = obj["apto"].toString();
       if (obj["id_apartamento"] != null) idMyApartment = obj["id_apartamento"];
@@ -188,6 +195,7 @@ class _NewPrestadorPageState extends State<NewPrestador> {
         id_apartamento: idApto,
         foto_pessoa: foto,
         dias_semana: diasSemana.join(','),
+        data_hora_termino: terminoParaApi(limitarTermino(terminoPrestador, DateTime.now())),
       );
       var res = await apiSaveObject("prestadores", "prestador", obj, widget.isEdit);
       if (res.toString().isEmpty) {
@@ -410,6 +418,9 @@ class _NewPrestadorPageState extends State<NewPrestador> {
                   const SizedBox(height: AppSpacing.md),
                   _buildDiasSemana(),
                   const SizedBox(height: AppSpacing.xl),
+                  _section('Válido até'),
+                  _buildTermino(),
+                  const SizedBox(height: AppSpacing.xl),
                   _section(getText('lb_infos_apto')),
                   Row(
                     children: [
@@ -486,6 +497,51 @@ class _NewPrestadorPageState extends State<NewPrestador> {
     );
   }
 
+  Future<void> _escolherDataTermino() async {
+    final agora = DateTime.now();
+    final escolhida = await showDatePicker(
+      context: context,
+      initialDate: terminoPrestador,
+      firstDate: agora,
+      lastDate: terminoPadraoPrestador(agora),
+    );
+    if (escolhida == null) return;
+    setState(() => terminoPrestador = limitarTermino(fimDoDia(escolhida), agora));
+  }
+
+  Widget _buildTermino() {
+    final agora = DateTime.now();
+    txtTermino.text = formatarTermino(terminoPrestador);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          children: OpcaoTermino.values.map((op) {
+            final data = terminoRapido(op, agora);
+            final selecionada = data == terminoPrestador;
+            return ChoiceChip(
+              key: Key('termino_${op.name}'),
+              label: Text(rotulosOpcaoTermino[op]!),
+              selected: selecionada,
+              onSelected: (_) => setState(() => terminoPrestador = data),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        AppInput(
+          key: const Key('termino_data'),
+          label: 'Válido até',
+          controller: txtTermino,
+          prefixIcon: PhosphorIcons.calendarBlank,
+          readOnly: true,
+          onTap: _escolherDataTermino,
+        ),
+      ],
+    );
+  }
+
   Widget _section(String title) => Padding(
         padding: const EdgeInsets.only(bottom: AppSpacing.sm),
         child: Text(
@@ -502,6 +558,7 @@ class PrestadorModel {
   int? id_apartamento;
   String? foto_pessoa;
   String? dias_semana;
+  String? data_hora_termino;
 
   PrestadorModel({
     this.id,
@@ -511,6 +568,7 @@ class PrestadorModel {
     this.id_apartamento,
     this.foto_pessoa,
     this.dias_semana,
+    this.data_hora_termino,
   });
 
   Map toJson() => {
@@ -521,5 +579,6 @@ class PrestadorModel {
         'id_apartamento': id_apartamento,
         'foto_pessoa': foto_pessoa,
         'dias_semana': dias_semana,
+        if (data_hora_termino != null) 'data_hora_termino': data_hora_termino,
       };
 }

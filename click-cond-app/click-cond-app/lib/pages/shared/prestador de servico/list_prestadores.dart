@@ -19,6 +19,7 @@ import 'package:click/widgets/app/cabecalho_pessoa.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
+import 'termino_prestador.dart';
 
 class ListPrestadores extends StatefulWidget {
   final bool allCondos;
@@ -877,6 +878,12 @@ class _PrestadorCard extends StatelessWidget {
                       ],
                     ],
                   ),
+                  if (textoTerminoPrestador(item['data_hora_termino']) != null)
+                    Text(
+                      textoTerminoPrestador(item['data_hora_termino'])!,
+                      key: const Key('termino_prestador_card'),
+                      style: AppTypography.caption(context),
+                    ),
                 ],
               ),
             ),
