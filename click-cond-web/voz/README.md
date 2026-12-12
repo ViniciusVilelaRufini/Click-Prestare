@@ -18,6 +18,12 @@ app / console ──WebRTC wss:8089────┘ (sip:entrar + X-Prestare-Toke
 
 - `src/contas.js`: a cada 60 s busca as contas na API e gera
   `/etc/asterisk/pjsip_prestare.conf`; só recarrega o `res_pjsip` quando mudou.
+- `src/contatos.js`: a cada 60 s diz à API quais contas estão registradas. A
+  senha SIP do facial vale de qualquer IP (o condomínio pode ter IP dinâmico),
+  então o serviço assina os eventos dos endpoints PJSIP (`ContactStatusChange`)
+  e, quando uma conta passa a registrar de outro IP, manda a troca junto: vira
+  `INTERFONE_CONTATO_TROCOU` na auditoria do condomínio. Só registra, não
+  bloqueia.
 - `src/chamada.js`: máquina de estados pura (devolve ações).
 - `src/servico.js`: trata os canais do Stasis (`facial`, `entrar`, `monitor`) e
   executa as ações pela ARI (`src/ari.js`).

@@ -75,6 +75,10 @@ describe('InterfoneInternoController', () => {
     expect(svc.evento).toHaveBeenCalledWith(5, { evento: 'toque_esgotado' });
     await c.evento('tok', 5, { evento: 'portaria_esgotada' });
     expect(svc.evento).toHaveBeenCalledWith(5, { evento: 'portaria_esgotada' });
+    // C23 (12/12): as trocas de IP do registro vão junto (voz antigo não manda: undefined).
+    const trocas = [{ conta: 'fac1', de: '1.2.3.4', para: '5.6.7.8' }];
+    await c.registros('tok', { contas: [], trocas });
+    expect(svc.registros).toHaveBeenCalledWith([], trocas);
   });
 
   it('nova chamada sem conta/numero → 400', () => {

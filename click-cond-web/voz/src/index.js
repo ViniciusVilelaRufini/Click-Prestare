@@ -5,6 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { lerConfig } from './config.js';
 import { criarApi } from './api.js';
 import { criarSincronizador } from './contas.js';
+import { criarVigiaContatos, criarInformeRegistros } from './contatos.js';
 import { conectarAri, adaptarAri, APP_STASIS } from './ari.js';
 import { criarServico } from './servico.js';
 import { criarControle, iniciarControleHttps } from './controle.js';
@@ -18,9 +19,6 @@ import { criarTranscritor, criarClienteTranscribe } from './escuta/transcribe.js
 import { drenarEsair, instalarRedeDeSeguranca, montarSaude } from './ciclo-de-vida.js';
 import { criarBatimento, diasDoCertificado } from './batimento.js';
 
-// Contas reais: fac1 (o pjsip gerado usa fac<id>, sem hífen). Exigir o hífen descartava o facial e ele
-// nunca aparecia como registrado no console (bancada 30/11). A API aceita os dois (fac-?).
-const CONTA = /^(fac|mon)-?\d{1,10}$/;
 const log = console;
 const cfg = lerConfig(process.env);
 const api = criarApi({ apiBase: cfg.apiBase, vozToken: cfg.vozToken });
@@ -121,9 +119,19 @@ log.info(cfg.escuta.ativa
 
 servico = criarServico({ ari, api, segredo: cfg.tokenSecret, log, prova, ia, escuta });
 
+// C23 (12/12): contatos SIP dos faciais/monitores (IP de origem de cada registro). A assinatura dos
+// eventos dos endpoints é refeita a cada conexão da ARI; falhar só perde a vigia, nunca a chamada.
+const vigiaContatos = criarVigiaContatos({ log });
+ari.aoContato((ev) => vigiaContatos.contato(ev));
+const assinarContatos = () =>
+  Promise.resolve()
+    .then(() => ari.assinarContatos())
+    .catch((e) => log.warn(`[contatos] não assinei os eventos dos endpoints: ${e.message}`));
+
 client.on('WebSocketConnected', async () => {
   ariConectada = true;
   log.info('[ari] conectada');
+  assinarContatos();
   // Na queda os StasisEnd se perdem: encerra como falha o que morreu no meio.
   try {
     const marco = servico.marco(); // chamadas criadas durante a consulta não entram
@@ -142,6 +150,8 @@ client.on('WebSocketMaxRetries', () => {
 });
 client.start(APP_STASIS);
 ariConectada = true;
+// O app só existe no Asterisk depois do start: assina um pouco depois (idempotente com a do WebSocketConnected).
+setTimeout(assinarContatos, 2000).unref();
 
 // Canais que ficaram no Stasis de uma execução anterior não têm dono: derruba.
 try {
@@ -163,17 +173,8 @@ const sync = criarSincronizador({
 });
 sync.iniciar(60_000);
 
-async function informarRegistros() {
-  if (!ariConectada) return;
-  try {
-    const contas = (await ari.endpointsPjsip())
-      .filter((e) => CONTA.test(e.conta))
-      .map((e) => ({ conta: e.conta, registrado: e.estado === 'online' }));
-    await api.registros(contas);
-  } catch (e) {
-    log.warn(`[registros] não informei a API: ${e.message}`);
-  }
-}
+// C23 (12/12): registro de conta que passa a vir de outro IP vai à API com os registros (auditoria).
+const informarRegistros = criarInformeRegistros({ ari, api, vigia: vigiaContatos, conectada: () => ariConectada, log });
 setInterval(informarRegistros, 60_000).unref();
 setTimeout(informarRegistros, 15_000).unref();
 

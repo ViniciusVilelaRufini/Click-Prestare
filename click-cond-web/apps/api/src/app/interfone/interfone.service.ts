@@ -3,6 +3,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDes
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { StorageService } from '../common/storage/storage.service';
+import { AuditoriaService } from '../auditoria/auditoria.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
 import { donoDaReserva, liberarReservas, reservarChamada } from './estado-interfone';
@@ -133,6 +134,22 @@ export interface ChamadaIaEvento extends ChamadaCentralEvento {
   /** ISO 8601. */
   ia_iniciada_em: string;
 }
+
+/**
+ * C23 (12/12): o voz viu o registro de uma conta SIP passar a vir de outro IP (de → para). A senha do
+ * facial vale de qualquer lugar; IP dinâmico do condomínio também troca, então isto só registra e não
+ * bloqueia nada.
+ */
+export interface TrocaContatoVoz {
+  conta: string;
+  de: string;
+  para: string;
+}
+
+/** IPv4 ou IPv6 como o voz tira do contato (sem porta). */
+const IP_CONTATO = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]{2,39})$/i;
+/** Teto de trocas auditadas por lote (o voz informa a cada 60 s). */
+const MAX_TROCAS_LOTE = 20;
 
 export type EventoServico =
   /** `nome`: o do token de voz (o serviço repassa); reserva para quando o banco não tem o nome. */
@@ -382,6 +399,7 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly realtime?: RealtimeGateway,
     @Optional() private readonly storage?: StorageService,
     @Optional() fotoService?: InterfoneFotoService,
+    @Optional() private readonly auditoria?: AuditoriaService,
   ) {
     this.foto = fotoService ?? null;
   }
@@ -1226,8 +1244,12 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
    * (com a hora da passagem), os demais da lista a 0, e facial que saiu da
    * lista (desabilitado, módulo desligado) também volta a 0.
    */
-  async registros(contas: { conta: string; registrado: boolean }[]): Promise<{ ok: true; atualizados: number }> {
+  async registros(
+    contas: { conta: string; registrado: boolean }[],
+    trocas?: TrocaContatoVoz[],
+  ): Promise<{ ok: true; atualizados: number }> {
     if (!Array.isArray(contas)) throw new BadRequestException('contas deve ser uma lista.');
+    if (Array.isArray(trocas) && trocas.length) await this.auditarTrocasDeContato(trocas);
     const sim = new Set<number>();
     const nao = new Set<number>();
     for (const item of contas.slice(0, 5000)) {
@@ -1253,6 +1275,39 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       }),
     ]);
     return { ok: true, atualizados: a.count + b.count + c.count };
+  }
+
+  /**
+   * C23 (12/12): a conta SIP do facial vale de qualquer IP (o condomínio pode ter IP dinâmico, então não
+   * dá para prender o registro a um IP). Quem tiver a senha registra de casa e, com remove_existing, tira
+   * o registro do aparelho real. O voz percebe o registro vindo de outro IP e manda aqui: vira auditoria
+   * do condomínio (Relatórios), sem bloquear nada. Só faciais (fac<id>) que existem; IPs conferidos.
+   */
+  private async auditarTrocasDeContato(trocas: TrocaContatoVoz[]): Promise<void> {
+    for (const t of trocas.slice(0, MAX_TROCAS_LOTE)) {
+      const m = /^fac-?(\d{1,10})$/.exec(String(t?.conta ?? ''));
+      const de = String(t?.de ?? '');
+      const para = String(t?.para ?? '');
+      if (!m || !IP_CONTATO.test(de) || !IP_CONTATO.test(para) || de === para) continue;
+      const id = Number(m[1]);
+      const facial = await this.prisma.facial_Devices
+        .findFirst({ where: { id }, select: { id: true, id_condominio: true, nome: true } })
+        .catch(() => null);
+      if (!facial) continue;
+      this.logger.warn(`[registros] fac${id} (condomínio ${facial.id_condominio}) passou a registrar de ${para} (antes ${de})`);
+      await this.auditoria?.registrar({
+        id_condominio: facial.id_condominio,
+        usuario_nome: (facial.nome || `Facial ${id}`).slice(0, 120),
+        manterNome: true,
+        autor_id: null,
+        autor_tipo: 'sistema',
+        acao: 'INTERFONE_CONTATO_TROCOU',
+        modulo: 'interfone',
+        entidade_id: id,
+        descricao: `O interfone do facial "${facial.nome || id}" passou a registrar de outro IP (${de} → ${para}). Se o condomínio não trocou de internet, confira quem tem a senha SIP e gere uma nova.`,
+        detalhes: { conta: `fac${id}`, ip_anterior: de, ip_novo: para },
+      });
+    }
   }
 
   // ─────────────────────────────────────────── apoio
