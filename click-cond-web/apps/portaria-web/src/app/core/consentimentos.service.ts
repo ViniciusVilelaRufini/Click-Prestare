@@ -10,6 +10,8 @@ export interface RegistrarConsentimentoTerceiroDto {
   doc?: string;
   biometria: boolean;
   maiorIdade: boolean;
+  /** C11 (12/12): tabela do `idPessoa` — a API ressincroniza o rosto dessa fonte na hora. */
+  fonte?: 'prestador_servico' | 'pessoa';
 }
 
 @Injectable({ providedIn: 'root' })

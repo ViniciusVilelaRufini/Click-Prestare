@@ -509,6 +509,8 @@ export class PrestadoresPageComponent implements OnInit {
           this.consentimentosApi.registrarTerceiro({
             tipoPessoa: 'prestador',
             idPessoa: Number(idPessoa),
+            // C11 (12/12): sem isto a revogação só gravava a linha e o rosto seguia no terminal.
+            fonte: 'prestador_servico',
             // Prestador nao tem documento no cadastro; o telefone nao e documento (a API busca pelo id).
             biometria: this.consentimentoBiometria(),
             maiorIdade: this.consentimentoBiometria(),

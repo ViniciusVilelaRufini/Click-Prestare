@@ -4055,6 +4055,22 @@ export class FacialService {
       this.logger.log(
         `Visitante ${idVisitante} sem declaração de consentimento biométrico: enrolamento facial não realizado.`,
       );
+      // C11 (12/12): consentimento revogado com o rosto já no aparelho — tira, como no syncPessoaComLock.
+      if (visitante.face_id && visitante.id_condominio) {
+        const removedOk = await this.unsyncVisitante(idVisitante, visitante.face_id, visitante.id_condominio);
+        if (!removedOk) {
+          await this.prisma.visitantes.update({
+            where: { id: idVisitante },
+            data: { face_sync_status: 'pending' },
+          });
+          return { ok: false, removed: false, reason: 'remocao_pendente' };
+        }
+        await this.prisma.visitantes.update({
+          where: { id: idVisitante },
+          data: { face_id: null, face_sync_status: null, face_sync_error: null, face_enrolled_at: null },
+        });
+        return { ok: true, removed: true, reason: 'sem_consentimento_biometria' };
+      }
       return { skipped: true, reason: 'sem_consentimento_biometria' };
     }
 
@@ -4943,6 +4959,22 @@ export class FacialService {
       this.logger.log(
         `Prestador ${idPrestador} sem declaração de consentimento biométrico: enrolamento facial não realizado.`,
       );
+      // C11 (12/12): a revogação (última declaração com aceito=0) só devolvia `skipped` e o rosto ficava
+      // no terminal abrindo o portão — o tickFantasmas chamava este sync toda hora sem efeito. Mesmo
+      // ramo do syncPessoaComLock: tira de todos os aparelhos; aparelho fora do ar → 'pending' e o
+      // back-fill/tick re-tenta. Vem antes do E3 (bloqueio/término), então cobre os dois.
+      if (prest.face_id && prest.id_condominio) {
+        const removedOk = await this.unsyncPrestadorServico(idPrestador, prest.face_id, prest.id_condominio);
+        if (!removedOk) {
+          await this.markPrestadorSyncStatus(idPrestador, 'pending');
+          return { ok: false, removed: false, reason: 'remocao_pendente' };
+        }
+        await this.prisma.prestadores_servico.update({
+          where: { id: idPrestador },
+          data: { face_id: null, face_sync_status: null, face_sync_error: null, face_enrolled_at: null },
+        });
+        return { ok: true, removed: true, reason: 'sem_consentimento_biometria' };
+      }
       return { skipped: true, reason: 'sem_consentimento_biometria' };
     }
 

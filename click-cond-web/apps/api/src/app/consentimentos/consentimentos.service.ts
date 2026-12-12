@@ -219,6 +219,34 @@ export class ConsentimentosService {
   }
 
   /**
+   * C11 (12/12): depois de gravar a declaração de biometria de um terceiro, reavalia o rosto dele nos
+   * terminais na hora — revogar tem de tirar o rosto (art. 8º §5º e 18 IX); antes era só um INSERT e
+   * o rosto seguia abrindo o portão. A fonte vem explícita da tela porque o par (tipo 'prestador', id)
+   * pode ser de Prestadores_servico ou de Pessoas. Só mexe em cadastro do condomínio da rota. Nunca
+   * lança: a declaração já está gravada e o tick de sincronização re-tenta.
+   */
+  async sincronizarRostoDoTerceiro(
+    idCondominio: number,
+    fonte: 'prestador_servico' | 'pessoa',
+    idPessoa: number,
+  ): Promise<void> {
+    try {
+      if (!this.prisma.isConnected || !Number.isInteger(idPessoa) || idPessoa <= 0) return;
+      if (fonte === 'prestador_servico') {
+        const p = await this.prisma.prestadores_servico.findUnique({ where: { id: idPessoa }, select: { id_condominio: true } });
+        if (p?.id_condominio !== idCondominio) return;
+        await this.facial.syncPrestadorServico(idPessoa);
+      } else if (fonte === 'pessoa') {
+        const p = await this.prisma.pessoas.findUnique({ where: { id: idPessoa }, select: { id_condominio: true } });
+        if (p?.id_condominio !== idCondominio) return;
+        await this.facial.syncPessoa(idPessoa);
+      }
+    } catch (e: any) {
+      this.logger.warn(`Rosto do terceiro ${fonte} ${idPessoa} não ressincronizado agora (o tick re-tenta): ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * Revoga o consentimento de biometria facial do titular.
    *
    * 1. Grava novo registro append-only com `aceito: 0`.

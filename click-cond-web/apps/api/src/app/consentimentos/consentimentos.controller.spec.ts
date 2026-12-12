@@ -11,6 +11,7 @@ describe('ConsentimentosController & ConsentimentosCondominioController', () => 
       pendentes: jest.fn().mockResolvedValue({ precisaAceitar: false }),
       registrar: jest.fn().mockResolvedValue({ ok: true }),
       revogarBiometria: jest.fn().mockResolvedValue({ ok: true, removed: true }),
+      sincronizarRostoDoTerceiro: jest.fn().mockResolvedValue(undefined),
     };
 
     terceirosServiceMock = {
@@ -72,5 +73,20 @@ describe('ConsentimentosController & ConsentimentosCondominioController', () => 
     const body: any = { tipoPessoa: 'visitante', idPessoa: 5, biometria: true, maiorIdade: true };
     await controllerCond.registrarTerceiro(1, body, sindico);
     expect(terceirosServiceMock.registrar).toHaveBeenCalledWith(expect.objectContaining({ declaradoPorId: 10 }));
+  });
+
+  // C11 (12/12): a declaração gravada não mexia no terminal — revogar deixava o rosto abrindo o portão.
+  it('com a fonte do cadastro, ressincroniza o rosto dela depois de gravar a declaração', async () => {
+    const porteiro: any = { sub: 7, nome: 'Portaria', id_condominio: 1, tipo_sub: 'funcionario_portaria' };
+    const body: any = { tipoPessoa: 'prestador', idPessoa: 5, biometria: false, maiorIdade: false, fonte: 'prestador_servico' };
+    await controllerCond.registrarTerceiro(1, body, porteiro);
+    expect(serviceMock.sincronizarRostoDoTerceiro).toHaveBeenCalledWith(1, 'prestador_servico', 5);
+  });
+
+  it('sem a fonte (ou fonte desconhecida): não adivinha a tabela', async () => {
+    const porteiro: any = { sub: 7, nome: 'Portaria', id_condominio: 1, tipo_sub: 'funcionario_portaria' };
+    await controllerCond.registrarTerceiro(1, { tipoPessoa: 'prestador', idPessoa: 5, biometria: false, maiorIdade: false } as any, porteiro);
+    await controllerCond.registrarTerceiro(1, { tipoPessoa: 'prestador', idPessoa: 5, biometria: false, maiorIdade: false, fonte: 'x' } as any, porteiro);
+    expect(serviceMock.sincronizarRostoDoTerceiro).not.toHaveBeenCalled();
   });
 });
