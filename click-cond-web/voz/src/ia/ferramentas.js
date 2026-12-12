@@ -40,6 +40,7 @@ const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_
 /** Depois desta resposta documento_invalido na mesma chamada, a IA desiste do documento (A, sintético 39). */
 const DOCUMENTO_INVALIDO_DESISTE_NA = 2;
 const INSTRUCAO_SEM_DOCUMENTO = 'Não peça o documento de novo; siga sem documento e avise o morador.';
+const INSTRUCAO_AVISO_SEM_DOCUMENTO = 'O documento não foi aceito e o aviso saiu sem documento. Não peça o documento de novo; diga que avisou o morador e que aguarda a resposta.';
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 
 /** Limites por chamada (o que passar disso volta { erro: 'limite' } sem ir à API). */
@@ -290,8 +291,26 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         const prova = provaValida(a.prova_consentimento);
         if (consentimentoRosto === true && a.maior_idade === true && prova) pedido.prova_consentimento = prova;
       }
-      const r = await api.iaPedido(idChamada, pedido);
-      if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
+      let r = await api.iaPedido(idChamada, pedido);
+      // 12/12 (desencontros d, documento 0): o documento_invalido do aviso não tinha teto — cada recusa
+      // gastava um dos usos e o aviso podia acabar em "limite" sem nunca sair. A recusa não cria pedido
+      // (não gasta o uso) e conta no mesmo teto do esperados_hoje: na 2ª, o aviso sai sem o documento.
+      let semDocumento = false;
+      if (r?.motivo === DOCUMENTO_INVALIDO && pedido.documento) {
+        usos.avisar_morador -= 1;
+        documentosInvalidos += 1;
+        if (documentosInvalidos >= DOCUMENTO_INVALIDO_DESISTE_NA && dentroDoLimite('avisar_morador')) {
+          delete pedido.documento;
+          delete pedido.documento_tipo;
+          semDocumento = true;
+          log.info(`${tag} avisar_morador: documento recusado de novo; o aviso sai sem documento`);
+          r = await api.iaPedido(idChamada, pedido);
+        }
+      }
+      if (r?.ok === true) {
+        const ok = { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
+        return semDocumento ? { ...ok, seguir_sem_documento: true, instrucao: INSTRUCAO_AVISO_SEM_DOCUMENTO } : ok;
+      }
       // 12/12 (tempo-turnos 4): o aviso repetido com o pedido no ar caía no "não deu certo" do prompt e a
       // IA desmentia o aviso que o morador já tinha recebido.
       if (r?.motivo === PEDIDO_PENDENTE) return { ok: false, motivo: PEDIDO_PENDENTE, orientacao: ORIENTACAO_PEDIDO_PENDENTE };

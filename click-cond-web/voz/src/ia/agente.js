@@ -790,6 +790,9 @@ export function criarAgente({
       // Bancada 29/11 (chamada 52): convite reconhecido não dispensa o aviso ao morador.
       a.nomeDito = true;
     } else if (nome === 'tirar_foto') a.nomeDito = true;
+    // 12/12 (desencontros d, documento 0): o documento recusado não cria pedido — as redes do aviso (R1/R2)
+    // continuam valendo, como antes do avisar_morador.
+    else if (nome === 'avisar_morador' && r?.ok === false && r?.motivo === 'documento_invalido') a.tentado = false;
     else if (nome === 'chamar_morador') {
       if (r?.ok === true) {
         a.chamouMorador = true;

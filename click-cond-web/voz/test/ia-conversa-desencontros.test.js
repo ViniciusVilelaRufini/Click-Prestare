@@ -379,3 +379,51 @@ test('(k) menor dita junto do sim ao rosto nunca tem foto; número que não é i
     assert.equal(t.api.de('iaPedido')[0][2].maior_idade, false, fala);
   }
 });
+
+// ------------------------------------------------------------ (d) tetos com saída: documento
+
+test('(d) avisar_morador com documento_invalido tem teto: na 2ª vez o aviso sai sem o documento (e a 1ª não gasta o uso)', async () => {
+  const pedidos = [];
+  const api = apiFalsa({
+    async iaPedido(_id, p) {
+      pedidos.push(p);
+      return p.documento ? { ok: false, motivo: 'documento_invalido' } : { ok: true, estado: 'pendente' };
+    },
+  });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const args = { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '4534664885', documento_tipo: 'cpf', consentimento_rosto: false };
+  assert.deepEqual(await ex('avisar_morador', args), { ok: false, motivo: 'documento_invalido' });
+  const r = await ex('avisar_morador', { ...args, documento: '45346648852' });
+  assert.equal(r.ok, true);
+  assert.equal(r.seguir_sem_documento, true);
+  assert.match(r.instrucao, /sem documento/);
+  assert.equal(pedidos.length, 3);
+  assert.equal('documento' in pedidos[2], false);
+  assert.equal('documento_tipo' in pedidos[2], false);
+  // O documento_invalido do esperados_hoje conta no mesmo teto.
+  const api2 = apiFalsa({
+    async iaEsperado() { return { esperado: 'documento_invalido' }; },
+    async iaPedido(_id, p) { pedidos.push(p); return p.documento ? { ok: false, motivo: 'documento_invalido' } : { ok: true, estado: 'pendente' }; },
+  });
+  const ex2 = criarExecutor({ api: api2, idChamada: 2, log: silencio });
+  await ex2('esperados_hoje', { nome_visitante: 'Ana Lima', documento: '4534664885', documento_tipo: 'cpf', tipo: 'visita' });
+  const r2 = await ex2('avisar_morador', args);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.seguir_sem_documento, true);
+  // Documento inválido sem fim nunca chega ao "limite" com o aviso por fazer.
+  const api3 = apiFalsa({ async iaPedido(_id, p) { return p.documento ? { ok: false, motivo: 'documento_invalido' } : { ok: true, estado: 'pendente' }; } });
+  const ex3 = criarExecutor({ api: api3, idChamada: 3, limites: { avisar_morador: 2 }, log: silencio });
+  await ex3('avisar_morador', args);
+  assert.equal((await ex3('avisar_morador', args)).ok, true, 'a 1ª recusa não gastou o uso');
+});
+
+test('(d) o documento_invalido no avisar_morador não desliga as redes do aviso (nenhum pedido foi criado)', async () => {
+  const api = apiFalsa({ async iaPedido(id, p) { return { ok: false, motivo: 'documento_invalido' }; } });
+  const t = await conversando({ api });
+  await comCadastro(t);
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '4534664885', documento_tipo: 'cpf', consentimento_rosto: false });
+  assert.equal(r.motivo, 'documento_invalido');
+  t.motor.falarUsuario('Ah, deixa eu ver o número de novo.');
+  t.motor.falarIa('Tudo bem, até logo.', 1000);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' });
+});

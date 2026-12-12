@@ -1193,13 +1193,17 @@ test('avisar_morador repassa documento_tipo à API; documento_tipo fora do enum 
   assert.equal(api.de('iaPedido').length, 1);
 });
 
-test('avisar_morador: documento_invalido da API chega à IA (como sem_contato) e gasta o limite (leva 2, A5)', async () => {
-  const api = apiFalsa({ async iaPedido(id, p) { api.chamadas.push(['iaPedido', id, p]); return { ok: false, motivo: 'documento_invalido' }; } });
+// 12/12 (desencontros d): a recusa não cria pedido nem gasta o uso, e na 2ª o aviso sai sem o documento
+// (antes cada recusa gastava o limite e o aviso podia acabar em "limite" sem sair).
+test('avisar_morador: documento_invalido da API chega à IA (leva 2, A5); a 2ª recusa manda o aviso sem documento', async () => {
+  const api = apiFalsa({ async iaPedido(id, p) { api.chamadas.push(['iaPedido', id, p]); return p.documento ? { ok: false, motivo: 'documento_invalido' } : { ok: true, estado: 'pendente' }; } });
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   const args = { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf', consentimento_rosto: false };
-  for (let i = 0; i < 4; i += 1) assert.deepEqual(await ex('avisar_morador', args), { ok: false, motivo: 'documento_invalido' });
-  assert.deepEqual(await ex('avisar_morador', args), { erro: 'limite' });
-  assert.equal(api.de('iaPedido').length, 4);
+  assert.deepEqual(await ex('avisar_morador', args), { ok: false, motivo: 'documento_invalido' });
+  const r = await ex('avisar_morador', args);
+  assert.deepEqual([r.ok, r.seguir_sem_documento], [true, true]);
+  assert.equal(api.de('iaPedido').length, 3);
+  assert.deepEqual(api.de('iaPedido')[2][2], { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
 });
 
 test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalido chega à IA e gasta o limite (leva 2, A5)', async () => {
