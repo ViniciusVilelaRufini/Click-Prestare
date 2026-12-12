@@ -1,4 +1,5 @@
 import { diaMesSaoPaulo, diaSaoPaulo, horaSaoPaulo } from '../core/sao-paulo-time';
+import { ehJanelaRecorrente } from '../core/status-visitante.util';
 
 /**
  * Campos que dizem se os `dias_semana` de uma pessoa são recorrência de verdade. `dias_semana_inicio`
@@ -23,22 +24,18 @@ function janelaDosDias(p: ComDiasSemana): { inicio: string | null; termino: stri
 const temDias = (p: ComDiasSemana) => !!String(p.dias_semana ?? '').trim();
 
 /**
- * Visitante recorrente = dias da semana marcados E a visita vale por mais de um dia: termina depois
- * do fim do dia (Brasília) em que começou. Sem término NÃO é recorrente: a API trata término nulo
- * como vencido (não há acesso contínuo). O cadastro pelo
+ * Visitante recorrente = dias da semana marcados E a janela da visita passa de 24 horas
+ * (`ehJanelaRecorrente`, mesma regra da API — decisão do dono 11/12/2026). Janela de até 24 h é de
+ * um dia, mesmo atravessando a meia-noite. Sem término ou sem início NÃO é recorrente: a API trata
+ * término nulo como vencido (não há acesso contínuo). O cadastro pelo
  * interfone com validade "hoje" grava o dia de hoje em `dias_semana` só para a liberação sobreviver
  * à saída até 23:59 (API: interfone-cadastro.service.ts, janelaDaValidade) — isso não é recorrência.
- * Só o RÓTULO: a regra de acesso (mantemLiberadoNaSaida) continua lendo `dias_semana`.
+ * Só o RÓTULO; a regra de acesso (mantemLiberadoNaSaida) usa a mesma janela.
  */
 export function ehVisitaRecorrente(p: ComDiasSemana): boolean {
   if (!temDias(p)) return false;
   const { inicio, termino } = janelaDosDias(p);
-  if (!termino) return false;
-  const diaInicio = diaSaoPaulo(inicio);
-  const diaTermino = diaSaoPaulo(termino);
-  // Sem início legível não há como saber: fica como antes (recorrente).
-  if (!diaInicio || !diaTermino) return true;
-  return diaTermino > diaInicio;
+  return ehJanelaRecorrente({ data_hora_inicio: inicio, data_hora_termino: termino });
 }
 
 /**
@@ -49,7 +46,8 @@ export function avisoVisitaDeUmDia(p: ComDiasSemana, agoraMs: number = Date.now(
   if (!temDias(p) || ehVisitaRecorrente(p)) return null;
   const { inicio, termino } = janelaDosDias(p);
   if (!termino) return null;
-  const ate = horaSaoPaulo(termino);
+  // Janela que atravessa a meia-noite: diz o dia do término (22:01 → "até 12/12 02:01").
+  const ate = diaSaoPaulo(termino) === diaSaoPaulo(inicio) ? horaSaoPaulo(termino) : `${diaMesSaoPaulo(termino)} ${horaSaoPaulo(termino)}`;
   if (diaSaoPaulo(inicio) === diaSaoPaulo(agoraMs)) return `Visita de hoje (até ${ate}) — sem recorrência`;
   return `Visita de um dia só (${diaMesSaoPaulo(inicio)}, até ${ate}) — sem recorrência`;
 }

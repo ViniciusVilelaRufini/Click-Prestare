@@ -110,7 +110,7 @@ describe('VisitantesPageComponent — salvar() nova visita para pessoa existente
   it('identifica visitante recorrente sem classificá-lo como prestador', () => {
     const component = build();
 
-    expect(component.tipoPessoa(buildPessoa({ dias_semana: 'seg,ter,qua', data_hora_termino: '2099-12-31T02:59:59.000Z' } as any))).toBe('Visitante recorrente');
+    expect(component.tipoPessoa(buildPessoa({ dias_semana: 'seg,ter,qua', data_hora_inicio: '2026-12-01T13:00:00.000Z', data_hora_termino: '2099-12-31T02:59:59.000Z' } as any))).toBe('Visitante recorrente');
     expect(component.tipoPessoa(buildPessoa({ is_prestador: 1, dias_semana: 'seg,ter,qua' }))).toBe('Prestador');
   });
 });

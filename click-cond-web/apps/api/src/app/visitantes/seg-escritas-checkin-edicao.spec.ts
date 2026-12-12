@@ -60,7 +60,11 @@ describe('E4b: check-in manual não religa revogação de acesso longo', () => {
   });
 
   it('visita de hoje sem liberação: a portaria libera a entrada de hoje (como antes)', async () => {
-    const { svc, visita } = montar({ is_prestador: 0, is_visitante: 1, data_hora_termino: new Date(Date.now() + 60_000) });
+    const { svc, visita } = montar({
+      is_prestador: 0, is_visitante: 1,
+      // Janela de um dia (≤ 24 h, ehJanelaRecorrente): não é acesso longo.
+      data_hora_inicio: new Date(Date.now() - 2 * 3_600_000), data_hora_termino: new Date(Date.now() + 60_000),
+    });
     await svc.checkIn(1000004, porteiro);
     expect(visita.liberado).toBe(1);
   });
@@ -160,7 +164,7 @@ describe('N1: saída pelo console que revoga marca o rosto pending na mesma escr
     expect(data.pessoa).toEqual({ update: { face_sync_status: 'pending' } });
   });
   it('prestador que mantém a liberação: não marca', async () => {
-    const { svc, prisma } = montar({ is_prestador: 1, data_hora_termino: new Date(Date.now() + 30 * DIA) });
+    const { svc, prisma } = montar({ is_prestador: 1, data_hora_inicio: new Date(Date.now() - DIA), data_hora_termino: new Date(Date.now() + 30 * DIA) });
     await svc.checkOut(9, porteiro).catch(() => undefined);
     const data = prisma.visitas.update.mock.calls[0][0].data;
     expect(data.liberado).toBe(1);

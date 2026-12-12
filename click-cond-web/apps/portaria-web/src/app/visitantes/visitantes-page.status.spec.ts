@@ -67,12 +67,12 @@ describe('VisitantesPageComponent.getStatusVisitante', () => {
   // M4 / M2: prestador e visitante recorrente mantêm a liberação depois da saída.
   // Regressões 11/12: "continua liberado" = vale além de hoje (a regra do portão).
   it('prestador que saiu e continua liberado é "liberado" (não "Saiu" + Solicitar)', () => {
-    const v: any = { liberado: 1, is_prestador: 1, data_entrada: saidaAntiga, data_saida: saidaAntiga, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() };
+    const v: any = { liberado: 1, is_prestador: 1, data_hora_inicio: saidaAntiga, data_entrada: saidaAntiga, data_saida: saidaAntiga, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() };
     expect(tela.getStatusVisitante(v)).toBe('liberado');
   });
 
   it('visitante recorrente que saiu e continua liberado é "liberado"', () => {
-    const v: any = { liberado: 1, is_prestador: 0, dias_semana: 'seg,qua', data_entrada: saidaAntiga, data_saida: saidaAntiga, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() };
+    const v: any = { liberado: 1, is_prestador: 0, dias_semana: 'seg,qua', data_hora_inicio: saidaAntiga, data_entrada: saidaAntiga, data_saida: saidaAntiga, data_hora_termino: new Date(Date.now() + 30 * 86400_000).toISOString() };
     expect(tela.getStatusVisitante(v)).toBe('liberado');
   });
 

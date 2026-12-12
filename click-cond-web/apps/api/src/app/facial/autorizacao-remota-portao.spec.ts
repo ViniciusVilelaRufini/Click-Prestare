@@ -1,5 +1,5 @@
 import { limitePosEntradaAuto } from './leitor-auto.util';
-import { valeAlemDeHoje } from '../common/visita-passagem.util';
+import { ehJanelaRecorrente } from '../common/visita-passagem.util';
 /**
  * Rodada 4, item 1: a autorização REMOTA (o morador respondeu, pelo app, ao
  * pedido da portaria) vale 10 min também no portão. O console já dizia
@@ -357,7 +357,7 @@ describe('FacialService — autorização remota vale 10 min no portão', () => 
             userTimes: 1,
             // N3: visita de um dia → até o fim do dia da entrada (Brasília); senão entrada + 24 h.
             validTo: (m.svc as any).formatDahuaTime(
-              limitePosEntradaAuto(dentro.data_entrada, !valeAlemDeHoje(dentro.data_hora_termino)),
+              limitePosEntradaAuto(dentro.data_entrada, !ehJanelaRecorrente(dentro)),
             ),
           }),
         );
@@ -433,7 +433,7 @@ describe('FacialService — autorização remota vale 10 min no portão', () => 
         expect.objectContaining({
           userTimes: 1,
           validTo: (m.svc as any).formatDahuaTime(
-            limitePosEntradaAuto(visita.data_entrada, !valeAlemDeHoje(visita.data_hora_termino)),
+            limitePosEntradaAuto(visita.data_entrada, !ehJanelaRecorrente(visita)),
           ),
         }),
       );

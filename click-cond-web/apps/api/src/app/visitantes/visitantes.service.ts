@@ -29,7 +29,7 @@ import { idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { isOperador } from '../auth/tenant.util';
 import { descricaoCriacaoVisita, tipoAvisoCriacaoVisita } from './aviso-criacao-visita.util';
 import { saudacao } from '../common/saudacao.util';
-import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, pinSobreviveASaida, terminoPadraoVisita, valeAlemDeHoje, visitaParaNovaPassagem } from '../common/visita-passagem.util';
+import { gerarPinUnicoVisita, novaVisitaEmOutraUnidade, pinSobreviveASaida, recorrenteValendo, terminoPadraoVisita, visitaParaNovaPassagem } from '../common/visita-passagem.util';
 // Vaga de visitante com `fim` no passado não vale: sem isso a lista mostrava "Liberado" + selo de vaga
 // para quem o terminal já tinha deixado de liberar.
 import { whereVagaVigente } from '../vagas/vaga-vigente.util';
@@ -122,11 +122,12 @@ export function isAutorizacaoAtual(registro: any, agora = Date.now()): boolean {
 }
 
 /**
- * A saída mantém `liberado`? Prestador que vale além de hoje (segurança 11/12, A2: o de um dia perde,
- * como o visitante); visitante com vaga vigente
- * (o morador cedeu a vaga por dias); visitante recorrente (dias da semana) só
- * com término no FUTURO — sem término viraria acesso permanente. Mesma regra
- * da saída pelo terminal (facial.service, que já mantém com vaga vigente).
+ * A saída mantém `liberado`? Só a visita RECORRENTE ainda valendo — janela (término − início) maior
+ * que 24 h (`ehJanelaRecorrente`, decisão do dono 11/12/2026) e término no futuro — ou com vaga
+ * vigente (o morador cedeu a vaga por dias). Janela de até 24 h é de um dia, mesmo atravessando a
+ * meia-noite (produção 11/12: prestador liberado 22:01 → 02:01 seguia liberado depois de sair):
+ * perde a liberação e o PIN. Visitante ainda exige `dias_semana`. Mesma regra da saída pelo
+ * terminal (facial.service).
  *
  * Autorização REMOTA (o morador respondeu ao pedido da portaria) vale para uma
  * entrada: na saída não sobra liberação, nem para prestador/recorrente — nova
@@ -136,7 +137,9 @@ export function mantemLiberadoNaSaida(
   v: {
     is_prestador?: number | null;
     dias_semana?: string | null;
+    data_hora_inicio?: Date | string | null;
     data_hora_termino?: Date | string | null;
+    created_at?: Date | string | null;
     auth_status?: string | null;
     auth_respondido_em?: Date | string | null;
     auth_respondido_por?: number | null;
@@ -146,11 +149,11 @@ export function mantemLiberadoNaSaida(
 ): boolean {
   if (temVagaVigente) return true;
   if (ehAutorizacaoRemota(v)) return false;
-  // Segurança 11/12 (A2): prestador segue a regra do visitante — só se vale além de hoje.
-  if (v.is_prestador === 1) return valeAlemDeHoje(v.data_hora_termino, agora);
+  // Prestador: só a janela recorrente (> 24 h) ainda valendo.
+  if (v.is_prestador === 1) return recorrenteValendo(v, agora);
   if (!String(v.dias_semana ?? '').trim() || !v.data_hora_termino) return false;
-  // Recorrente = vale além de hoje; a visita de um dia perde a liberação na saída (dono 11/12).
-  return valeAlemDeHoje(v.data_hora_termino, agora);
+  // Visitante com dias da semana: idem — a janela de um dia perde a liberação na saída.
+  return recorrenteValendo(v, agora);
 }
 
 /** Ordem da semana usada em `dias_semana` (mesmas chaves do facial: `diaPermitido`). */
@@ -3930,7 +3933,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     // (prestador/recorrente com término além de hoje e `liberado=0`: pedido negado, vaga revogada,
     // código desativado) — senão a saída manteria `liberado` por até 365 dias. A entrada é registrada;
     // o acesso de hoje é da portaria. Pedido pendente que a portaria autoriza aqui libera, como sempre.
-    const religaria = ref.liberado !== 1 && valeAlemDeHoje(ref.data_hora_termino) && ref.auth_status !== 'pendente';
+    // Acesso longo = janela recorrente (> 24 h, `ehJanelaRecorrente`) ainda valendo (dono 11/12).
+    const religaria = ref.liberado !== 1 && recorrenteValendo(ref) && ref.auth_status !== 'pendente';
     const v = await this.gravarSemNegativaNova('visitas', idVisita, ref, esperado, payload, {
       data_entrada: new Date(),
       data_saida: null,

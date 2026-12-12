@@ -59,7 +59,7 @@ import {
 import { normalizarPayloadNativo } from './webhook-payload.util';
 import { gruposCodigoTag } from '../common/tag-codigo.util';
 import { VISITA_NAO_ENCERRADA } from '../common/tag-em-uso.util';
-import { pinSobreviveASaida, valeAlemDeHoje } from '../common/visita-passagem.util';
+import { ehJanelaRecorrente, pinSobreviveASaida, recorrenteValendo } from '../common/visita-passagem.util';
 import { whereVagaVigente } from '../vagas/vaga-vigente.util';
 import { AUTORIZACAO_EXPIRACAO_MS } from '../common/autorizacao-expiracao';
 import { TOLERANCIA_JANELA_MS, ehAutorizacaoRemota, prazoAutorizacaoRemotaMs } from '../common/janela-visita';
@@ -4670,7 +4670,7 @@ export class FacialService {
     // N3: visita de um dia sai até o fim do dia da entrada (Brasília), não até +24 h.
     const limiteDeQuemEstaDentro = soParaSair
       ? this.formatDahuaTime(
-          limitePosEntradaAuto(new Date(visitaAtiva.data_entrada), !valeAlemDeHoje(visitaAtiva.data_hora_termino)),
+          limitePosEntradaAuto(new Date(visitaAtiva.data_entrada), !ehJanelaRecorrente(visitaAtiva)),
         )
       : undefined;
     if (visitaAtiva && !soParaSair) {
@@ -7782,6 +7782,8 @@ export class FacialService {
                 bloqueado: visitaAtivaMigrada.bloqueado || pessoaComVisitas.bloqueado,
                 data_hora_inicio: visitaAtivaMigrada.data_hora_inicio,
                 data_hora_termino: visitaAtivaMigrada.data_hora_termino,
+                // Base da janela quando não há início (ehJanelaRecorrente, saída abaixo).
+                created_at: visitaAtivaMigrada.created_at,
                 dias_semana: visitaAtivaMigrada.dias_semana,
                 data_entrada: visitaAtivaMigrada.data_entrada,
                 data_saida: visitaAtivaMigrada.data_saida,
@@ -8439,9 +8441,10 @@ export class FacialService {
         // Visitante recorrente (dias da semana, com término no futuro) volta
         // outro dia: a saída não revoga a liberação, como o prestador (mesma
         // regra do check-out manual). Sem término viraria acesso permanente.
-        // Recorrente = vale além de hoje: a visita de um dia perde a liberação na saída (dono 11/12).
-        const recorrenteValendo =
-          !!String(v.dias_semana ?? '').trim() && valeAlemDeHoje(v.data_hora_termino);
+        // Recorrente = janela (término − início) maior que 24 h e ainda valendo (ehJanelaRecorrente,
+        // dono 11/12): a janela de até 24 h, mesmo atravessando a meia-noite, perde na saída.
+        const visitanteRecorrente =
+          !!String(v.dias_semana ?? '').trim() && recorrenteValendo(v);
         // Autorização remota vale para UMA entrada: na saída não sobra
         // liberação, nem para prestador/recorrente cuja janela veio do pedido
         // (nova entrada = novo pedido ou a portaria liberar). Vaga vigente
@@ -8450,11 +8453,11 @@ export class FacialService {
           !!visitaAtivaMigrada &&
           ehAutorizacaoRemota(v) &&
           (await this.vagasVigentesComPrazoRemoto([v])).size === 0;
-        // Segurança 11/12 (A2): prestador segue a regra do visitante — só mantém se vale além de
-        // hoje (o de um dia perde na saída); vaga vigente mantém. Mesma regra de mantemLiberadoNaSaida.
-        const prestadorValendo = v.is_prestador === 1 && valeAlemDeHoje(v.data_hora_termino);
+        // Segurança 11/12 (A2): prestador segue a regra do visitante — só mantém com janela recorrente
+        // (> 24 h) ainda valendo; vaga vigente mantém. Mesma regra de mantemLiberadoNaSaida.
+        const prestadorValendo = v.is_prestador === 1 && recorrenteValendo(v);
         const manterLiberado =
-          !remotaSemVaga && (prestadorValendo || temVagaAtiva || recorrenteValendo);
+          !remotaSemVaga && (prestadorValendo || temVagaAtiva || visitanteRecorrente);
         // Rodada de correções 30/11 (I2): liberada com término futuro ("Esta semana"/"Sempre que
         // vier" do interfone, recorrente) guarda o PIN para a volta. Segurança 11/12 (A5): qualquer
         // leitor (facial, tag, PIN) apaga o PIN quando a liberação acaba (ou a visita não tem fim).

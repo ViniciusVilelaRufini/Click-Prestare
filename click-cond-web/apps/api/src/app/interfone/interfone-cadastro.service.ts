@@ -331,7 +331,7 @@ export function janelaDaValidade(
  * "Portaria virtual", foto da câmera do facial (copiada para `visitantes/`: a do interfone é apagada
  * em 90 dias). A pessoa já entrou pelo pedido: `data_entrada` = quando o portão abriu (sem abrir,
  * fica nula). `dias_semana` = o dia de hoje. Visita de um dia: na saída perde a liberação e o PIN
- * (decisão do dono 11/12 — `mantemLiberadoNaSaida`/`valeAlemDeHoje`). `auth_status` fica nulo: `'autorizado'`
+ * (decisão do dono 11/12 — `mantemLiberadoNaSaida`/`ehJanelaRecorrente`: janela de até 24 h). `auth_status` fica nulo: `'autorizado'`
  * com a resposta do morador é a autorização remota de 10 min (common/janela-visita.ts).
  * Sem o push "X foi agendado" aos outros moradores (eles já receberam o pedido); auditoria própria.
  *

@@ -66,7 +66,7 @@ describe('VisitantesPageComponent — foco do detalhe', () => {
 
   it('diasPermitidosTexto: recorrente vira texto legível; sem dias vira null', () => {
     const t = build();
-    expect(t.diasPermitidosTexto({ dias_semana: 'seg,qua', data_hora_termino: '2099-12-31T02:59:59.000Z' } as any)).toBe('Seg, Qua');
+    expect(t.diasPermitidosTexto({ dias_semana: 'seg,qua', data_hora_inicio: '2026-12-01T13:00:00.000Z', data_hora_termino: '2099-12-31T02:59:59.000Z' } as any)).toBe('Seg, Qua');
     expect(t.diasPermitidosTexto({ dias_semana: null } as any)).toBeNull();
     expect(t.diasPermitidosTexto(null)).toBeNull();
   });

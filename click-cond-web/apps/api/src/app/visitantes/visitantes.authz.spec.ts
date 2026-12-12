@@ -92,7 +92,7 @@ describe('VisitantesService — autorização de tenant (IDOR)', () => {
       // 2. Prestador
       const { svc: svc2, prisma: prisma2 } = buildService({
         visitantes: {
-          findUnique: jest.fn(async () => ({ ...visitanteDoCond2, is_prestador: 1, data_hora_termino: new Date(Date.now() + 30 * 86_400_000) })),
+          findUnique: jest.fn(async () => ({ ...visitanteDoCond2, is_prestador: 1, data_hora_inicio: new Date(Date.now() - 86_400_000), data_hora_termino: new Date(Date.now() + 30 * 86_400_000) })),
           update: jest.fn(async () => ({ ...visitanteDoCond2, is_prestador: 1 })),
         },
       });

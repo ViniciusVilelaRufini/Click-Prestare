@@ -48,9 +48,17 @@ describe('statusVisitante / janelaEncerrada — regra do portão', () => {
     expect(statusVisitante(v, agora)).toBe('saiu');
   });
 
-  it('prestador que vale além de hoje e saiu: segue liberado', () => {
-    const v = { liberado: 1, is_prestador: 1, data_entrada: iso(agora - 7200_000), data_saida: iso(agora - 3600_000), data_hora_termino: iso(agora + 30 * 86400_000) };
+  it('prestador com janela recorrente (> 24 h) que saiu: segue liberado', () => {
+    const v = { liberado: 1, is_prestador: 1, data_hora_inicio: iso(agora - 86400_000), data_entrada: iso(agora - 7200_000), data_saida: iso(agora - 3600_000), data_hora_termino: iso(agora + 30 * 86400_000) };
     expect(statusVisitante(v, agora)).toBe('liberado');
+  });
+
+  // Produção 11/12 22:01: janela de 4 h atravessando a meia-noite é de um dia (regra > 24 h).
+  it('prestador e visitante com dias, janela 22:01 → 02:01, que saíram às 22:08: "Saiu"', () => {
+    const noite = new Date('2026-12-12T01:01:00Z').getTime(); // 22:01 de 11/12 em Brasília
+    const base = { liberado: 1, data_hora_inicio: iso(noite), data_hora_termino: iso(noite + 4 * 3600_000), data_entrada: iso(noite + 60_000), data_saida: iso(noite + 7 * 60_000) };
+    expect(statusVisitante({ ...base, is_prestador: 1 }, noite + 8 * 60_000)).toBe('saiu');
+    expect(statusVisitante({ ...base, dias_semana: 'sex' }, noite + 8 * 60_000)).toBe('saiu');
   });
 
   it('recorrente no último dia que saiu: "Saiu"; com vaga: segue liberado', () => {

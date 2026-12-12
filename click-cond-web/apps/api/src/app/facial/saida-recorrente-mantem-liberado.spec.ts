@@ -35,13 +35,13 @@ describe('FacialService — saída do visitante recorrente mantém a liberação
   function montar(
     diasSemana: string | null,
     termino: Date | null = new Date(Date.now() + 30 * 24 * 3_600_000),
-    o: { device?: any; codigo?: string | null } = {},
+    o: { device?: any; codigo?: string | null; prestador?: boolean; inicio?: Date } = {},
   ) {
     const agora = Date.now();
     const visitaDentro = {
-      id: 802, id_pessoa: 55, id_condominio: 1, id_apartamento: 101, is_prestador: 0,
+      id: 802, id_pessoa: 55, id_condominio: 1, id_apartamento: 101, is_prestador: o.prestador ? 1 : 0,
       liberado: 1, bloqueado: 0, tag_rfid: 'TAG-REC', codigo_acesso: o.codigo ?? null,
-      data_hora_inicio: new Date(agora - 3_600_000), data_hora_termino: termino,
+      data_hora_inicio: o.inicio ?? new Date(agora - 3_600_000), data_hora_termino: termino,
       data_entrada: new Date(agora - 1_800_000), data_saida: null, dias_semana: diasSemana,
       pessoa: { id: 55, nome: 'Fulano Recorrente', bloqueado: 0 },
     };
@@ -112,6 +112,27 @@ describe('FacialService — saída do visitante recorrente mantém a liberação
       const d = m.prisma.visitas.updateMany.mock.calls.find((c: any[]) => c[0].where?.id === 802)[0].data;
       expect([dias, termino, d.liberado, d.codigo_acesso]).toEqual([dias, termino, 0, null]);
     }
+  });
+
+  // Produção 11/12 22:01: janela de 4 h que atravessa a meia-noite (22:01 → 02:01) é de UM dia
+  // (ehJanelaRecorrente: só > 24 h é recorrente) — na saída perde a liberação e o PIN.
+  it('janela de 4 h atravessando a meia-noite: visitante com dias e prestador perdem liberação e PIN', async () => {
+    const inicio = new Date(Date.now() - 7 * 60_000);
+    const termino = new Date(inicio.getTime() + 4 * 3_600_000);
+    const pin = { event: 'saida', external_id: '123456', timestamp: new Date().toISOString() };
+    for (const [dias, prestador] of [['sex', false], [null, true]] as const) {
+      const m = montar(dias, termino, { device: DEVICE_QR, codigo: '123456', prestador, inicio });
+      await m.svc.processWebhook('tok-qr', { ...pin, timestamp: new Date().toISOString() });
+      const d = m.prisma.visitas.updateMany.mock.calls.find((c: any[]) => c[0].where?.id === 802)[0].data;
+      expect([dias, prestador, d.liberado, d.codigo_acesso]).toEqual([dias, prestador, 0, null]);
+    }
+  });
+
+  it('prestador com janela de semana (> 24 h): sai e continua liberado', async () => {
+    const { svc, prisma } = montar(null, new Date(Date.now() + 7 * 24 * 3_600_000), { prestador: true });
+    await svc.processWebhook('tok-tag', { ...saida, timestamp: new Date().toISOString() });
+    const chamada = prisma.visitas.updateMany.mock.calls.find((c: any[]) => c[0].where?.id === 802);
+    expect(chamada[0].data.liberado).toBe(1);
   });
 
   it('avulso: sai e perde a liberação', async () => {

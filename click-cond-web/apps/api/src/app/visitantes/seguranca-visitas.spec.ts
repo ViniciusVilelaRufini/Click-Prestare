@@ -16,8 +16,8 @@ describe('mantemLiberadoNaSaida — A2: prestador segue a regra do visitante', (
     );
     expect(mantemLiberadoNaSaida({ is_prestador: 1, data_hora_termino: new Date(Date.now() - 60_000) })).toBe(false);
   });
-  it('prestador que vale além de hoje: mantém', () => {
-    expect(mantemLiberadoNaSaida({ is_prestador: 1, data_hora_termino: new Date(Date.now() + 30 * D) })).toBe(true);
+  it('prestador com janela recorrente (> 24 h) valendo: mantém', () => {
+    expect(mantemLiberadoNaSaida({ is_prestador: 1, data_hora_inicio: new Date(Date.now() - D), data_hora_termino: new Date(Date.now() + 30 * D) })).toBe(true);
   });
   it('prestador de um dia com vaga vigente: mantém', () => {
     expect(mantemLiberadoNaSaida({ is_prestador: 1 }, Date.now(), true)).toBe(true);

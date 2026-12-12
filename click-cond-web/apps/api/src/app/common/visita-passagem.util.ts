@@ -90,10 +90,8 @@ function diasDaRecorrencia(ref: any): string | null {
   const dias = String(ref?.dias_semana ?? '').trim();
   if (!dias) return null;
   if (!ref.data_hora_termino) return dias;
-  const ini = ref.data_hora_inicio ? new Date(ref.data_hora_inicio).getTime() : NaN;
-  const fim = new Date(ref.data_hora_termino).getTime();
-  if (Number.isNaN(ini) || Number.isNaN(fim)) return dias;
-  return fim - ini > DIA_MS ? dias : null;
+  // Mesma regra da saída (ehJanelaRecorrente, dono 11/12): janela de até 24 h não é recorrência.
+  return ehJanelaRecorrente(ref) ? dias : null;
 }
 
 /** Entrou, não saiu e a janela já acabou: a visita "esquecida aberta" (produção 02/12, visita 1000092). */
@@ -306,13 +304,35 @@ export async function novaVisitaEmOutraUnidade(prisma: any, ref: any, idApartame
 }
 
 /**
- * Visita recorrente = vale além de hoje (Brasília). A que termina hoje — mesmo às 23:59 (portaria
- * virtual "hoje", nova visita de um dia) — é de um dia só: na saída perde a liberação e o PIN
- * (decisão do dono, 11/12/2026: saiu, não entra de novo sem novo pedido).
+ * Visita RECORRENTE = a janela da visita (término − início) passa de 24 horas ("Esta semana",
+ * "Sempre que vier", prestador mensal). Janela de até 24 h é de um dia, MESMO atravessando a
+ * meia-noite: na saída perde a liberação e o PIN (decisão do dono 11/12/2026, vinculante).
+ * Substitui a regra anterior `valeAlemDeHoje` (término depois do fim de hoje), que tratava como
+ * recorrente a janela padrão de 4 h do console aberta à noite (produção 11/12 22:01: prestador
+ * liberado 22:01 → 02:01 saiu às 22:08 e seguiu liberado).
+ * Sem início, conta a partir do `created_at`; sem término (ou sem início e sem `created_at`), NÃO é
+ * recorrente — na dúvida, a saída revoga.
  */
-export function valeAlemDeHoje(termino: Date | string | null | undefined, agora = Date.now()): boolean {
-  if (!termino) return false;
-  return new Date(termino).getTime() > intervaloHojeBrasilia(new Date(agora)).fim.getTime();
+export function ehJanelaRecorrente(v: {
+  data_hora_inicio?: Date | string | null;
+  data_hora_termino?: Date | string | null;
+  created_at?: Date | string | null;
+}): boolean {
+  if (!v?.data_hora_termino) return false;
+  const base = v.data_hora_inicio ?? v.created_at;
+  if (!base) return false;
+  const ini = new Date(base).getTime();
+  const fim = new Date(v.data_hora_termino).getTime();
+  if (Number.isNaN(ini) || Number.isNaN(fim)) return false;
+  return fim - ini > DIA_MS;
+}
+
+/** Recorrente (janela > 24 h) e ainda não vencida: é o que mantém a liberação na saída. */
+export function recorrenteValendo(
+  v: { data_hora_inicio?: Date | string | null; data_hora_termino?: Date | string | null; created_at?: Date | string | null },
+  agora = Date.now(),
+): boolean {
+  return ehJanelaRecorrente(v) && new Date(v.data_hora_termino as Date | string).getTime() > agora;
 }
 
 /**

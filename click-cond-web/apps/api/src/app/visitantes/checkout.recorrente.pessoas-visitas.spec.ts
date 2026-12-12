@@ -21,7 +21,7 @@ describe('check-out — visitante recorrente mantém a liberação', () => {
     process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
     const visita: any = {
       id: 1000004, id_pessoa: 2000001, id_condominio: 1, id_apartamento: 106, is_visitante: 1, is_prestador: 0,
-      data_entrada: entrou, data_saida: null, liberado: 1, bloqueado: 0, dias_semana: null, ...extra,
+      data_hora_inicio: entrou, data_entrada: entrou, data_saida: null, liberado: 1, bloqueado: 0, dias_semana: null, ...extra,
     };
     const rel = (v: any) => ({ ...v, pessoa: { id: 2000001, nome: 'QA_Recorrente' }, apartamento: { bloco: 'A', apto: '106' } });
     const prisma: any = {
@@ -42,7 +42,7 @@ describe('check-out — visitante recorrente mantém a liberação', () => {
     process.env['PESSOAS_MIGRATION_ENABLED'] = 'false';
     const visitante: any = {
       id: 77, id_condominio: 1, id_apartamento: 106, nome: 'QA_Recorrente', is_prestador: 0,
-      data_entrada: entrou, data_saida: null, liberado: 1, bloqueado: 0, dias_semana: null, face_id: null, ...extra,
+      data_hora_inicio: entrou, data_entrada: entrou, data_saida: null, liberado: 1, bloqueado: 0, dias_semana: null, face_id: null, ...extra,
     };
     const prisma: any = {
       isConnected: true,

@@ -19,9 +19,23 @@ describe('ehVisitaRecorrente', () => {
     expect(ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: ini, dias_semana_termino: fimDoDia })).toBe(false);
   });
 
-  it('término depois do fim do dia (Brasília) do início é recorrente', () => {
+  // Regra do dono 11/12: recorrente = janela > 24 h. Passar da meia-noite não basta.
+  it('janela de até 24 h que atravessa a meia-noite NÃO é recorrente; exatamente 24 h também não', () => {
     expect(
       ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: ini, dias_semana_termino: '2026-12-02T03:00:00.000Z' }),
+    ).toBe(false);
+    // 22:01 → 02:01 (Brasília): o caso de produção.
+    expect(
+      ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: '2026-12-02T01:01:00.000Z', dias_semana_termino: '2026-12-02T05:01:00.000Z' }),
+    ).toBe(false);
+    expect(
+      ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: ini, dias_semana_termino: '2026-12-02T13:00:00.000Z' }),
+    ).toBe(false);
+  });
+
+  it('janela maior que 24 h é recorrente (24 h + 1 min, semana)', () => {
+    expect(
+      ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: ini, dias_semana_termino: '2026-12-02T13:01:00.000Z' }),
     ).toBe(true);
     expect(
       ehVisitaRecorrente({ dias_semana: 'seg,ter,qua,qui,sex', dias_semana_inicio: ini, dias_semana_termino: '2026-12-31T02:59:59.000Z' }),
@@ -49,8 +63,8 @@ describe('ehVisitaRecorrente', () => {
     expect(ehVisitaRecorrente({ dias_semana: 'ter', data_hora_inicio: ini, data_hora_termino: null })).toBe(false);
   });
 
-  it('sem início conhecido mantém o comportamento antigo (recorrente)', () => {
-    expect(ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: null, dias_semana_termino: fimDoDia })).toBe(true);
+  it('sem início conhecido não é recorrente (na dúvida, a saída revoga — como a API)', () => {
+    expect(ehVisitaRecorrente({ dias_semana: 'ter', dias_semana_inicio: null, dias_semana_termino: fimDoDia })).toBe(false);
   });
 });
 

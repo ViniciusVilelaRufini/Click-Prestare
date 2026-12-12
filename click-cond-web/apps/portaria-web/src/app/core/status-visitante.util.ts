@@ -26,6 +26,8 @@ export interface VisitaParaStatus {
   data_saida?: string | null;
   data_hora_inicio?: string | null;
   data_hora_termino?: string | null;
+  /** Base da janela quando não há início (`ehJanelaRecorrente`). */
+  created_at?: string | null;
   autorizacao_expirada?: boolean;
   auth_status?: 'pendente' | 'autorizado' | 'negado' | null;
   auth_solicitado_em?: string | null;
@@ -67,27 +69,43 @@ export function janelaEncerrada(v: VisitaParaStatus, agoraMs: number): boolean {
   return new Date(v.data_hora_termino).getTime() + TOLERANCIA_JANELA_MS < agoraMs;
 }
 
-/** Brasília é UTC-3 fixo (sem horário de verão): o último milissegundo do dia de `agoraMs`. */
-function fimDeHojeBrasiliaMs(agoraMs: number): number {
-  const BRT_MS = 3 * 3600_000;
-  const d = new Date(agoraMs - BRT_MS);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) + BRT_MS - 1;
+const DIA_MS = 24 * 3600_000;
+
+/**
+ * Janela RECORRENTE = término − início maior que 24 h — a regra `ehJanelaRecorrente` da API
+ * (decisão do dono 11/12/2026). Janela de até 24 h é de um dia, mesmo atravessando a meia-noite
+ * (produção 11/12: prestador 22:01 → 02:01 aparecia liberado depois de sair). Sem início, conta do
+ * `created_at`; sem término ou sem base, não é recorrente.
+ */
+export function ehJanelaRecorrente(v: {
+  data_hora_inicio?: string | null;
+  data_hora_termino?: string | null;
+  created_at?: string | null;
+}): boolean {
+  if (!v?.data_hora_termino) return false;
+  const base = v.data_hora_inicio ?? v.created_at;
+  if (!base) return false;
+  const ini = new Date(base).getTime();
+  const fim = new Date(v.data_hora_termino).getTime();
+  if (Number.isNaN(ini) || Number.isNaN(fim)) return false;
+  return fim - ini > DIA_MS;
 }
 
-/** Vale além de hoje (Brasília) — a regra `valeAlemDeHoje` da API. */
-function valeAlemDeHoje(termino: string | null | undefined, agoraMs: number): boolean {
-  return !!termino && new Date(termino).getTime() > fimDeHojeBrasiliaMs(agoraMs);
+/** Recorrente (janela > 24 h) e ainda não vencida. */
+function recorrenteValendo(v: VisitaParaStatus, agoraMs: number): boolean {
+  return ehJanelaRecorrente(v) && new Date(v.data_hora_termino as string).getTime() > agoraMs;
 }
 
 /**
  * A saída mantém a liberação? A regra do portão (`mantemLiberadoNaSaida` da API): vaga vigente
- * mantém; prestador e recorrente (dias da semana) só quando valem além de hoje — o de um dia perde.
+ * mantém; prestador e recorrente (dias da semana) só com janela recorrente (> 24 h) ainda valendo —
+ * a de um dia perde, mesmo atravessando a meia-noite.
  */
 function mantemNaSaida(v: VisitaParaStatus, agoraMs: number): boolean {
   if (v.temVaga === true) return true;
-  if (v.is_prestador === 1) return valeAlemDeHoje(v.data_hora_termino, agoraMs);
+  if (v.is_prestador === 1) return recorrenteValendo(v, agoraMs);
   if (!String(v.dias_semana ?? '').trim()) return false;
-  return valeAlemDeHoje(v.data_hora_termino, agoraMs);
+  return recorrenteValendo(v, agoraMs);
 }
 
 export function statusVisitante(v: VisitaParaStatus, agoraMs: number): StatusVisitante {
@@ -95,7 +113,7 @@ export function statusVisitante(v: VisitaParaStatus, agoraMs: number): StatusVis
   if (v.data_entrada && !v.data_saida) return 'presente';
   // Saída registrada NA VISITA ATUAL. Prestador, visitante recorrente (dias da
   // semana) e visitante com vaga vigente mantêm a liberação depois da saída.
-  // Regra do portão (regressões 11/12, ponto 13): só vale além de hoje ou com vaga.
+  // Regra do portão: só janela recorrente (> 24 h) valendo ou com vaga (dono 11/12).
   const acessoContinuo = liberado && mantemNaSaida(v, agoraMs);
   if (v.data_saida && !acessoContinuo) return 'saiu';
   // Autorização do morador vencida numa visita não usada: o check-in seria recusado.
