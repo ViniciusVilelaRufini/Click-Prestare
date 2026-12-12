@@ -1202,6 +1202,15 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
       ['anota aí: esperada para hoje, tem convite', 'anota aí:'],
       ['(Esperado Hoje)', null],
       ['aguardado hoje pelo morador', 'pelo morador'],
+      // Revisão 12/12: a frase do selo novo ("convite de hoje") e as variações que passavam.
+      ['visita — convite de hoje', 'visita'],
+      ['Convite de hoje', null],
+      ['visita, esperada pra hoje', 'visita'],
+      ['visita, convidado hoje', 'visita'],
+      ['visita (é esperado hoje)', 'visita'],
+      ['visita, tem convites para hoje', 'visita'],
+      // Sem "hoje" e sem "tem/com", o convite é só assunto (entrega de convites): fica.
+      ['entrega de convites de casamento', 'entrega de convites de casamento'],
     ] as const) {
       const id = await chamada(m);
       await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
@@ -1210,7 +1219,7 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     await m.esperar();
     for (const c of m.push.pedido.mock.calls as any[]) {
       expect(c[2].esperado_hoje).toBe(false);
-      expect(String(c[2].motivo ?? '')).not.toMatch(/esperad|aguardad/i);
+      expect(String(c[2].motivo ?? '')).not.toMatch(/esperad|aguardad|de hoje|convidad|[()]/i);
     }
   });
 

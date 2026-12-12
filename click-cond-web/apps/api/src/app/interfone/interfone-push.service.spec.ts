@@ -346,7 +346,12 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     await svc.pedido(77, [2], { ...PEDIDO, motivo: 'Visita', esperado_hoje: true });
     const [, , texto, dados] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
     expect(dados).toMatchObject({ esperado: 'true', motivo: 'Visita' });
-    expect(texto).toBe('Rodrigo pede para entrar (Visita) — convite de hoje. Toque para responder.');
+    // Revisão 12/12: o selo vem ANTES do nome, fora do trecho ditado (o motivo vai entre parênteses no fim).
+    expect(texto).toBe('Convite de hoje: Rodrigo pede para entrar (Visita). Toque para responder.');
+    notifications.enviarParaAparelho.mockClear();
+    await svc.pedido(77, [2], { ...PEDIDO, motivo: 'Visita', esperado_hoje: false });
+    const [, , semSelo] = (notifications.enviarParaAparelho.mock.calls as any[]).find((c) => c[0] === 'f-and2');
+    expect(semSelo).toBe('Rodrigo pede para entrar (Visita). Toque para responder.');
   });
 
   it('consentimento_rosto do visitante vai nos dados como texto (true/false; vazio quando não perguntado)', async () => {

@@ -162,14 +162,36 @@ export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 't
  * "visita, esperado hoje"); fica em Interfone_Pedidos.esperado_hoje e vai ao app, à central e ao push como
  * campo próprio. Do motivo que a IA anota saem as frases que imitam o selo (o app antigo só mostra o texto).
  */
-const SELO_IMITADO = [/\(?\s*\b(?:esperad|aguardad)[oa]s?\s+(?:para\s+)?hoje\b\s*\)?/giu, /\b(?:tem|com)\s+convite\b/giu];
+// Revisão 12/12: o selo novo se escreve "convite de hoje" (push e central) e passava intacto, como também
+// "esperada pra hoje", "convidado hoje" e "é esperado hoje". Sem \b nas pontas: ele não vê letra acentuada.
+const SELO_IMITADO = [
+  /\(?\s*(?<!\p{L})(?:(?:é|e|está|esta|estou|sou|foi|fui|tá|ta)\s+)?(?:esperad|aguardad)[oa]s?\s+(?:(?:para|pra)\s+|p\/\s*)?hoje(?!\p{L})\s*\)?/giu,
+  /(?<!\p{L})(?:(?:tem|com)\s+)?convit[eo]s?(?!\p{L})[^,;.()]*?(?<!\p{L})hoje(?!\p{L})/giu,
+  /(?<!\p{L})convidad[oa]s?(?!\p{L})(?:\s+(?:(?:de|para|pra)\s+)?hoje(?!\p{L}))?/giu,
+  /(?<!\p{L})(?:tem|com)\s+convit[eo]s?(?!\p{L})/giu,
+];
+
+/** Sem os parênteses que ficaram sem par depois de tirar o selo ("visita (é esperado hoje" → "visita"). */
+function semParentesesSoltos(t: string): string {
+  const abertos: number[] = [];
+  const tirar = new Set<number>();
+  for (let i = 0; i < t.length; i++) {
+    if (t[i] === '(') abertos.push(i);
+    else if (t[i] === ')') {
+      if (abertos.length) abertos.pop();
+      else tirar.add(i);
+    }
+  }
+  for (const i of abertos) tirar.add(i);
+  return tirar.size ? t.split('').filter((_, i) => !tirar.has(i)).join('') : t;
+}
 
 /** O motivo da IA sem as frases que imitam o selo "esperado hoje" (e sem a pontuação que sobra); null se vazio. */
 export function motivoSemSelo(motivo: string | null): string | null {
   if (!motivo) return motivo;
   let t = motivo;
   for (const re of SELO_IMITADO) t = t.replace(re, ' ');
-  t = t
+  t = semParentesesSoltos(t)
     .replace(/\(\s*\)/g, ' ')
     .replace(/\s+([,;.:])/g, '$1')
     .replace(/([,;])(?:\s*[,;])+/g, '$1')

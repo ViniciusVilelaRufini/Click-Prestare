@@ -306,8 +306,9 @@ export class InterfonePushService {
         esperado: dados.esperado_hoje === true ? 'true' : 'false',
       };
       const titulo = TITULO_PEDIDO[dados.tipo] ?? TITULO_PEDIDO['outro'];
-      const selo = dados.esperado_hoje === true ? ' — convite de hoje' : '';
-      const texto = `${dados.nome} pede para entrar${motivo ? ` (${motivo})` : ''}${selo}. Toque para responder.`;
+      // Revisão 12/12: o selo vem antes do nome — o motivo ditado (entre parênteses, no fim) não chega a ele.
+      const selo = dados.esperado_hoje === true ? 'Convite de hoje: ' : '';
+      const texto = `${selo}${dados.nome} pede para entrar${motivo ? ` (${motivo})` : ''}. Toque para responder.`;
       const antigo = `Visitante no portão: ${dados.nome}. Atualize o app Prestare para responder.`;
       await Promise.all(
         alvos.map(async (a) => {
