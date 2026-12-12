@@ -37,7 +37,7 @@ import {
   nomeDoMoradorCompleto,
 } from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
-import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
+import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica, tipoDoDocumentoDito } from './documento-falado';
 import { facialAtendeBloco } from './regras';
 import { empresaFalada } from './empresa-falada';
 import { iaAtende } from './ia-portao';
@@ -1024,10 +1024,12 @@ export class InterfoneIaService {
     // Desencontros 12/12: "Meu nome é Carlos…" e "Seu Carlos…" conferem o convite do Carlos.
     const n = semTratamento(textoObrigatorio(nome, 'nome'));
     if (tipo != null && (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo))) throw invalido('tipo');
-    // Desencontros 12/12: o tipo dito decide a leitura (passaporte e RNM com letras; órgão emissor no fim).
-    const falado = documentoFalado(textoOpcional(documento), documentoTipo);
+    // Desencontros 12/12: o tipo dito decide a leitura (passaporte e RNM com letras; órgão emissor no fim); o RG
+    // com letra mandado como cpf é o RG.
+    const tipoDito = tipoDoDocumentoDito(textoOpcional(documento), documentoTipo);
+    const falado = documentoFalado(textoOpcional(documento), tipoDito);
     let doc = falado.texto;
-    let docTipo = documentoTipo;
+    let docTipo = tipoDito;
     const c = await this.naIa(id);
     // Sem unidade (facial_portaria antes de identificar_unidade): a IA identifica primeiro (leva 2,
     // E1). Não é "não tem convite" e não gasta a consulta.
@@ -1035,7 +1037,7 @@ export class InterfoneIaService {
     // documento_invalido gasta a vez (leva 2, A5): depois de 3, a IA segue sem documento.
     await this.contar(c.id, 'esperado');
     let semDocumento = false;
-    if (falado.invalido || cpfDitoInvalido(doc, documentoTipo)) {
+    if (falado.invalido || cpfDitoInvalido(doc, tipoDito)) {
       // Desencontros 12/12: no 2º da chamada, a conferência segue só pelo nome (o convite do nome certo fica).
       if (!(await this.documentoInvalidoNoTeto(c.id))) return { esperado: 'documento_invalido' };
       doc = null;
@@ -1098,14 +1100,15 @@ export class InterfoneIaService {
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
     // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.
     // Desencontros 12/12: com o tipo dito (passaporte e RNM com letras; órgão emissor do RG no fim).
-    const falado = documentoFalado(textoOpcional(b?.documento), b?.documento_tipo);
+    const tipoDito = tipoDoDocumentoDito(textoOpcional(b?.documento), b?.documento_tipo);
+    const falado = documentoFalado(textoOpcional(b?.documento), tipoDito);
     let documento = falado.texto;
-    let documentoTipo = b?.documento_tipo;
+    let documentoTipo = tipoDito;
     const c = await this.naIa(id);
     // Letra que sobrou, ou disse CPF e o anotado não é um CPF: a IA pergunta de novo (nenhum pedido sai).
     // Desencontros 12/12: no 2º da chamada (DOCUMENTO_INVALIDO_TETO), o aviso sai sem o documento.
     let semDocumento = false;
-    if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) {
+    if (falado.invalido || cpfDitoInvalido(documento, tipoDito)) {
       if (!(await this.documentoInvalidoNoTeto(c.id))) return { ok: false, motivo: 'documento_invalido' };
       documento = null;
       documentoTipo = undefined;

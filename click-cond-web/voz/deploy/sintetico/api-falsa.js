@@ -26,6 +26,7 @@ import {
   documentoParecido,
   documentoQueIdentifica,
   normalizarDocumento,
+  tipoDoDocumentoDito,
 } from './logica-api/documento-falado.js';
 import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.js';
 import { formatarApto } from './logica-api/formatar-apto.util.js';
@@ -372,16 +373,18 @@ export function criarApiFalsa({
       const t = extra?.tipo;
       if (t != null && (typeof t !== 'string' || !TIPOS_PEDIDO.includes(t))) throw erroHttp(400, 'tipo inválido');
       // Desencontros 12/12: com o tipo dito (passaporte e RNM com letras; órgão emissor do RG no fim).
-      const falado = documentoFalado(textoOpcional(extra?.documento), extra?.documento_tipo);
+      // Desencontros 12/12: o RG com letra (X, UF, órgão emissor) mandado como cpf é o RG, como a API.
+      const tipoDito = tipoDoDocumentoDito(textoOpcional(extra?.documento), extra?.documento_tipo);
+      const falado = documentoFalado(textoOpcional(extra?.documento), tipoDito);
       let doc = falado.texto;
-      let docTipo = extra?.documento_tipo;
+      let docTipo = tipoDito;
       const u = unidadeAtual();
       // Sem unidade a IA identifica primeiro (leva 2, E1): não gasta a consulta.
       if (!u) return { esperado: 'sem_unidade' };
       // documento_invalido gasta a vez (leva 2, A5).
       contar('esperado');
       let semDocumento = false;
-      if (falado.invalido || cpfDitoInvalido(doc, extra?.documento_tipo)) {
+      if (falado.invalido || cpfDitoInvalido(doc, tipoDito)) {
         // Desencontros 12/12: no 2º da chamada, a conferência segue só pelo nome.
         estado.documentos_invalidos += 1;
         if (estado.documentos_invalidos < DOCUMENTO_INVALIDO_TETO) return { esperado: 'documento_invalido' };
@@ -411,11 +414,12 @@ export function criarApiFalsa({
       if (typeof b?.tipo !== 'string' || !TIPOS_PEDIDO.includes(b.tipo)) throw erroHttp(400, 'tipo inválido');
       // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido.
       // Desencontros 12/12: com o tipo dito; no 2º documento_invalido da chamada o aviso sai sem o documento.
-      const falado = documentoFalado(textoOpcional(b?.documento), b?.documento_tipo);
+      const tipoDito = tipoDoDocumentoDito(textoOpcional(b?.documento), b?.documento_tipo);
+      const falado = documentoFalado(textoOpcional(b?.documento), tipoDito);
       let documento = falado.texto;
-      let documentoTipo = b?.documento_tipo;
+      let documentoTipo = tipoDito;
       let semDocumento = false;
-      if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) {
+      if (falado.invalido || cpfDitoInvalido(documento, tipoDito)) {
         estado.documentos_invalidos += 1;
         if (estado.documentos_invalidos < DOCUMENTO_INVALIDO_TETO) return { ok: false, motivo: 'documento_invalido' };
         documento = null;

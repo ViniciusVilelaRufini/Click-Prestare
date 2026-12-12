@@ -508,6 +508,11 @@ test('documento_invalido com teto (2): segue sem o documento sem perder o convit
   await b.iaUnidade(1, 'bloco A 106');
   assert.deepEqual(await b.iaPedido(1, { nome: 'José Pérez', motivo: 'entrega do iFood', tipo: 'entrega', documento: 'V123456-7', documento_tipo: 'outro' }), { ok: true, estado: 'pendente' });
   assert.equal(b.estado.pedidos[0].documento, 'V1234567');
+  // O RG com X mandado como cpf é o RG (não documento_invalido), como a API.
+  const { api: r } = montar();
+  await r.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await r.iaPedido(1, { nome: 'José Pérez', motivo: 'visita', tipo: 'visita', documento: '12.345.678-X', documento_tipo: 'cpf' }), { ok: true, estado: 'pendente' });
+  assert.equal(r.estado.pedidos[0].documento_tipo, 'rg');
 });
 
 // Desencontros 12/12 (como a API, nome-falado.ts semTratamento): "Dona", "Seu", "Dr." e "meu nome é" não fazem

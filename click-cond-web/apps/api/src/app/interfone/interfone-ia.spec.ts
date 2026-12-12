@@ -1629,6 +1629,28 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     }
   });
 
+  // Desencontros 12/12 (documento#7): a pessoa disse o RG e a IA mandou documento_tipo cpf — com X no fim, UF no
+  // começo ou órgão emissor no fim nunca é um CPF; vira o RG, não "o CPF anotado não confere".
+  it('RG com letra (X, UF, órgão emissor) mandado como cpf vale como RG; o CPF só de algarismos segue conferido', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    for (const [documento, fica] of [
+      ['12.345.678-X', '12345678X'],
+      ['um dois três quatro cinco seis sete oito xis', '12345678X'],
+      ['MG-12.345.678', 'MG12345678'],
+      ['12.345.678-9 SSP/SP', '123456789'],
+    ] as const) {
+      const id = await chamada(m);
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'José Pérez', documento, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'nao' });
+      await expect(m.ctrl.pedido(TOKEN, id, { nome: 'José Pérez', tipo: 'entrega', documento, documento_tipo: 'cpf' })).resolves.toEqual({ ok: true, estado: 'pendente' });
+      expect(String(pedidosDa(m, id)[0].documento).replace(/[^A-Z0-9]/gi, '').toUpperCase()).toBe(fica);
+    }
+    // Só algarismos e sem 11 dígitos (o CPF cortado): continua documento_invalido.
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'José Pérez', documento: '29.982.247-25', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+  });
+
   it('sem documento_tipo (voz antigo) ou com rg/outro, 10 dígitos passa como hoje', async () => {
     const m = montar();
     for (const documento_tipo of [undefined, 'rg', 'outro']) {

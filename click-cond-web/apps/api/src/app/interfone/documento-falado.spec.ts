@@ -1,4 +1,4 @@
-import { documentoFalado, normalizarDocumento } from './documento-falado';
+import { documentoFalado, normalizarDocumento, tipoDoDocumentoDito } from './documento-falado';
 
 /**
  * Leva 2, D1 (auditoria): o documento chega como a IA escreveu o que ouviu — por extenso, com
@@ -88,6 +88,24 @@ describe('documentoFalado — outros documentos, órgão emissor e CPF em grupos
     expect(ok('trezentos e cinco zero zero um cento e dez quarenta', 'cpf')).toBe('invalido');
     expect(ok('quatrocentos e cinquenta e três')).toBe('invalido');
     expect(ok('quatrocentos e cinquenta e três', 'rg')).toBe('invalido');
+  });
+});
+
+describe('tipoDoDocumentoDito — o RG mandado como cpf (desencontros 12/12, documento#7)', () => {
+  it('com letra (X no fim, UF no começo) ou órgão emissor no fim é o RG', () => {
+    for (const d of ['12.345.678-X', 'um dois três quatro cinco seis sete oito xis', 'MG-12.345.678', '12.345.678-9 SSP/SP', '12.345.678-9 SSP SP']) {
+      expect({ d, t: tipoDoDocumentoDito(d, 'cpf') }).toEqual({ d, t: 'rg' });
+    }
+  });
+
+  it('só algarismos (o CPF cortado ou o CPF certo), outro tipo ou sem documento: o tipo fica como veio', () => {
+    expect(tipoDoDocumentoDito('29.982.247-25', 'cpf')).toBe('cpf');
+    expect(tipoDoDocumentoDito('529.982.247-25', 'cpf')).toBe('cpf');
+    expect(tipoDoDocumentoDito('cpf cinco dois nove nove oito dois dois quatro sete dois', 'cpf')).toBe('cpf');
+    expect(tipoDoDocumentoDito('12.345.678-X', 'rg')).toBe('rg');
+    expect(tipoDoDocumentoDito('V123456-7', 'outro')).toBe('outro');
+    expect(tipoDoDocumentoDito(null, 'cpf')).toBe('cpf');
+    expect(tipoDoDocumentoDito('12.345.678-X', undefined)).toBeUndefined();
   });
 });
 

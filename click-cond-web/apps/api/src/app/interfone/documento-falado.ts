@@ -48,6 +48,19 @@ export function cpfDitoInvalido(doc: unknown, tipo: unknown): boolean {
   return !cpfValido(digitos);
 }
 
+/**
+ * Desencontros 12/12 (documento#7): a pessoa disse o RG e a IA mandou documento_tipo cpf. Com letra (X no fim,
+ * UF no começo) ou com o órgão emissor no fim (que só a leitura do RG aceita), nunca é um CPF: o tipo vira rg,
+ * e não "o CPF anotado não confere". Só algarismos (o CPF cortado pelo meio-duplex) segue cpf e conferido.
+ */
+export function tipoDoDocumentoDito(bruto: string | null | undefined, tipo: unknown): unknown {
+  if (tipo !== 'cpf' || typeof bruto !== 'string' || !bruto.trim()) return tipo;
+  const comoRg = documentoFalado(bruto, 'rg');
+  if (comoRg.invalido || !comoRg.texto) return tipo;
+  if (/[a-z]/i.test(comoRg.texto)) return 'rg';
+  return documentoFalado(bruto, 'cpf').invalido ? 'rg' : tipo;
+}
+
 /** Algarismos ditos por extenso (sem acento). "meia" = 6, como se fala em telefone e documento. */
 export const DIGITO_FALADO: Readonly<Record<string, string>> = {
   zero: '0', um: '1', uma: '1', dois: '2', duas: '2', tres: '3', quatro: '4',
