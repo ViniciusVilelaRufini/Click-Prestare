@@ -605,7 +605,7 @@ describe('InterfoneService.evento', () => {
 });
 
 describe('InterfoneService — rotas internas do serviço de voz', () => {
-  it('dadosParaServico devolve tipo, estado, toques e monitores', async () => {
+  it('dadosParaServico devolve tipo, estado, condomínio, toques e monitores', async () => {
     const banco = bancoFalso();
     banco.monitores.push({ id: 5, id_condominio: 1, id_apartamento: 100, nome: 'Sala', senha: 'x', ativo: 1 });
     const { svc } = montar(banco);
@@ -614,6 +614,8 @@ describe('InterfoneService — rotas internas do serviço de voz', () => {
       id: 1,
       tipo: 'facial_unidade',
       estado: 'chamando',
+      // 12/12 (C27): o voz limita as sessões de IA por condomínio.
+      id_condominio: 1,
       toque_s: 30,
       toque_portaria_s: 45,
       monitores: ['mon5'],
@@ -1002,6 +1004,7 @@ describe('InterfoneService — destino da portaria (local ou central)', () => {
       id: 1,
       tipo: 'facial_portaria',
       estado: 'portaria',
+      id_condominio: 1,
       toque_s: 0,
       toque_portaria_s: 45,
       monitores: [],

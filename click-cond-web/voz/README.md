@@ -95,6 +95,7 @@ ausente = vazio, o `instalar.sh` não falha):
 |---|---|
 | `VOZ_IA_ATIVA` | vazio = portaria virtual desligada; `1` liga (trava do voz, ver "Portaria virtual") |
 | `VOZ_IA_MAX_SESSOES` | `10` (conversas com a IA ao mesmo tempo; a cota da AWS é 20 por conta e região) |
+| `VOZ_IA_MAX_POR_CONDOMINIO` | metade de `VOZ_IA_MAX_SESSOES`, no mínimo 2 (conversas normais de um mesmo condomínio; no teto, a chamada segue o caminho da IA lotada: porteiro online, senão uma vaga a mais no modo emergência para aquele condomínio). Um prédio não lota a portaria virtual dos outros; o condomínio vem da API (`id_condominio` nos dados da chamada) |
 | `VOZ_IA_VIGIA` | `encerrar` (vigia de mídia: encerra a conversa sem áudio); `log` só registra; `desligado` |
 | `VOZ_IA_REGIAO` | `us-east-1` (região do Bedrock) |
 | `VOZ_IA_MODELO` | `amazon.nova-2-5-sonic` |
@@ -273,7 +274,7 @@ ligada e o `voz` desligado, o visitante ouve `portaria-virtual-indisponivel`.
 
 ### Variáveis do `voz` (SSM `/prestare/voz/*`, opcionais)
 
-`VOZ_IA_ATIVA`, `VOZ_IA_MAX_SESSOES` (10), `VOZ_IA_VIGIA` (`encerrar`),
+`VOZ_IA_ATIVA`, `VOZ_IA_MAX_SESSOES` (10), `VOZ_IA_MAX_POR_CONDOMINIO` (metade do pool, mínimo 2), `VOZ_IA_VIGIA` (`encerrar`),
 `VOZ_IA_REGIAO` (`us-east-1`), `VOZ_IA_MODELO` (`amazon.nova-2-5-sonic`),
 `VOZ_IA_VOZ` (`carolina`), `VOZ_IA_SENSIBILIDADE` (`MEDIUM`), `VOZ_IA_PRECOS`.
 O `instalar.sh` lê todas: parâmetro ausente = padrão, sem falhar o deploy.

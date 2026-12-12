@@ -269,3 +269,14 @@ test('batimento leva os dias que faltam do certificado (alarme < 20 dias); sem c
   const agora = Date.parse('2026-11-30T00:00:00Z');
   assert.equal(diasDoCertificado(null, { validTo: 'Dec 20 00:00:00 2026 GMT', agora }), 20);
 });
+
+test('config (12/12, C27): VOZ_IA_MAX_POR_CONDOMINIO opcional (ausente = o serviço usa metade do pool, mínimo 2)', async () => {
+  const { lerConfig } = await import('../src/config.js');
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig(base).ia.maxPorCondominio, null);
+  assert.equal(lerConfig({ ...base, VOZ_IA_MAX_POR_CONDOMINIO: '3' }).ia.maxPorCondominio, 3);
+  assert.equal(lerConfig({ ...base, VOZ_IA_MAX_POR_CONDOMINIO: 'x' }).ia.maxPorCondominio, null);
+  const { readFileSync } = await import('node:fs');
+  const index = readFileSync(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.match(index, /maxPorCondominio: cfg\.ia\.maxPorCondominio/);
+});

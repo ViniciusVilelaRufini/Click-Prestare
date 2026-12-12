@@ -83,6 +83,7 @@ if (prova) {
 const ia = {
   ativa: cfg.ia.ativa,
   maxSessoes: cfg.ia.maxSessoes,
+  maxPorCondominio: cfg.ia.maxPorCondominio, // C27 (12/12): um prédio não lota o pool dos outros
   // modo 'emergencia' (R-emerg): a vaga reservada, com a IA só para emergência.
   criarAgente: ({ registrarCanal, modo }) => criarAgente({
     ari,

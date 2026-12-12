@@ -89,6 +89,14 @@ export function criarServico({
     maxSessoes: Number.isInteger(ia?.maxSessoes) && ia.maxSessoes > 0 ? ia.maxSessoes : 10,
     criarAgente: ia?.criarAgente ?? null,
   };
+  // 12/12 (C27): teto de sessões normais por condomínio (padrão: metade do pool, no mínimo 2), para um
+  // prédio (pico ou trote em vários faciais) não lotar a portaria virtual dos outros. Nunca passa do pool.
+  confIa.maxPorCondominio = Math.min(
+    confIa.maxSessoes,
+    Number.isInteger(ia?.maxPorCondominio) && ia.maxPorCondominio > 0
+      ? ia.maxPorCondominio
+      : Math.max(2, Math.floor(confIa.maxSessoes / 2)),
+  );
   const confEscuta = {
     ativa: Boolean(escuta?.ativa) && typeof escuta?.criarEscuta === 'function',
     max: Number.isInteger(escuta?.max) && escuta.max > 0 ? escuta.max : 5,
@@ -107,7 +115,7 @@ export function criarServico({
   let criandoFacial = 0;
   const emAndamento = new Set();
   const canaisIa = new Map(); // canal -> aoCair: canais cujo dono é a prova/agente de IA
-  const sessoesIa = new Set(); // agentes da portaria virtual com sessão aberta (ativasIa)
+  const sessoesIa = new Map(); // agente da portaria virtual com sessão aberta → id do condomínio (ativasIa; C27)
   const escutasAtivas = new Set(); // escutas do porteiro ocupando vaga (teto VOZ_ESCUTA_MAX)
   // Drenagem (antes de reiniciar): recusa chamadas novas; as em curso terminam sozinhas.
   let drenando = false;
@@ -216,13 +224,19 @@ export function criarServico({
    */
   function iniciarIa(c, modo = 'normal') {
     if (c.agente) return;
+    // C27 (12/12): sessões do condomínio desta chamada. Sem o condomínio (API antiga), só o pool global.
+    const doCondominio = c.condominio == null ? 0 : [...sessoesIa.values()].filter((k) => k === c.condominio).length;
     let recusa = null;
     if (!confIa.ativa) recusa = 'desligada';
     else if (sessoesIa.size >= confIa.maxSessoes) recusa = 'lotada';
     else if (modo !== 'emergencia' && confIa.maxSessoes >= 2 && sessoesIa.size >= confIa.maxSessoes - 1) recusa = 'reservada';
-    if (recusa === 'lotada' || recusa === 'reservada') {
+    // No teto do condomínio, o mesmo caminho da IA lotada (porteiro online → portaria; senão emergência);
+    // a emergência tem uma vaga a mais por condomínio, e não mais que isso.
+    else if (c.condominio != null && doCondominio >= confIa.maxPorCondominio + (modo === 'emergencia' ? 1 : 0)) recusa = 'condominio';
+    if (recusa === 'lotada' || recusa === 'reservada' || recusa === 'condominio') {
       contadores.iaLotada += 1; // métrica de IA lotada (a reservada também conta: só sobrou a vaga da emergência)
-      log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões)`);
+      const doCond = recusa === 'condominio' ? `; condomínio ${c.condominio} com ${doCondominio}/${confIa.maxPorCondominio}` : '';
+      log.warn(`[ia] recusada: ${recusa} (chamada ${c.id}; ${sessoesIa.size}/${confIa.maxSessoes} sessões${doCond})`);
       const acoes = modo === 'emergencia' ? [] : c.maquina.iaLotada();
       processar(c, acoes.length ? acoes : c.maquina.iaTerminou({ resultado: 'nao_atendida' }));
       return;
@@ -241,7 +255,7 @@ export function criarServico({
       return;
     }
     c.agente = agente;
-    sessoesIa.add(agente);
+    sessoesIa.set(agente, c.condominio ?? null);
     let liberado = false;
     const liberar = () => {
       if (liberado) return;
@@ -745,6 +759,8 @@ export function criarServico({
       monitores: Array.isArray(r.monitores) ? r.monitores : [],
       relogio,
     }));
+    // C27 (12/12): o teto de sessões de IA por condomínio conta por isto (API antiga não manda: só o global).
+    c.condominio = Number.isInteger(dados?.id_condominio) ? dados.id_condominio : null;
     aguardando.delete(canal);
     processar(c, c.maquina.iniciar());
     // Unidade sem app: a API manda para a portaria antes de nos dar o id.

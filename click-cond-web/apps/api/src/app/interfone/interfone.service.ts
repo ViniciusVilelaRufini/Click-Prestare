@@ -1176,6 +1176,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
       id: c.id,
       tipo: c.tipo,
       estado: c.estado,
+      // 12/12 (C27): o voz limita as sessões de IA por condomínio (um prédio não lota o pool dos outros).
+      id_condominio: c.id_condominio,
       // facial_portaria nasce na portaria: não toca a unidade.
       toque_s: c.tipo === 'facial_portaria' ? 0 : limitar(c.condominio?.interfone_toque_apto_s, TOQUE_APTO_S),
       toque_portaria_s: limitar(c.condominio?.interfone_toque_portaria_s, TOQUE_PORTARIA_S),

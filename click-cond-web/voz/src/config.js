@@ -30,6 +30,8 @@ export function lerConfig(env) {
       // Trava do voz: só "1" (ou "true") liga o atendimento pela IA nas chamadas reais.
       ativa: ['1', 'true'].includes(texto(env.VOZ_IA_ATIVA).toLowerCase()),
       maxSessoes: inteiroPositivo(env.VOZ_IA_MAX_SESSOES) ?? 10,
+      // 12/12 (C27): teto de sessões normais por condomínio; null = metade do pool, no mínimo 2 (servico.js).
+      maxPorCondominio: inteiroPositivo(env.VOZ_IA_MAX_POR_CONDOMINIO),
       regiao: texto(env.VOZ_IA_REGIAO) || 'us-east-1',
       modelo: texto(env.VOZ_IA_MODELO) || 'amazon.nova-2-5-sonic',
       voz: texto(env.VOZ_IA_VOZ) || 'carolina',
