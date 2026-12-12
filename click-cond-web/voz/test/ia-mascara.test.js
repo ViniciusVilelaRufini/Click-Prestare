@@ -80,7 +80,8 @@ test('mascararTranscricao: depois da pergunta do documento, sequências de 3+ d�
     '[removido]',
     '[removido]',
     '[removido]',
-    'cinco dois',
+    // Falas seguidas do visitante somam 11 dígitos: o pedaço de 2 sai junto (11/12).
+    '[removido]',
     'Confirmando: [removido]',
     '[removido]. Certo?',
     'não, é [removido] no fim',
@@ -100,4 +101,114 @@ test('mascararTranscricao: [sistema] não fecha a janela; RG também abre; sem p
   const sem = [{ papel: 'visitante', texto: 'é o 106, telefone 17 99660 8148', t_s: 1 }];
   assert.deepEqual(mascararTranscricao(sem).map((f) => f.texto), ['é o 106, telefone [removido]']);
   assert.deepEqual(mascararTranscricao(null), []);
+});
+
+// Vazamento de 11/12 (chamadas 34 e 230 de produção): o "Pode dizer" fechava a janela antes do CPF,
+// e o visitante que dita o documento sem a IA pedir não abria a janela.
+const textos = (falas) => mascararTranscricao(falas.map(([papel, texto], i) => ({ papel, texto, t_s: i }))).map((f) => f.texto);
+
+test('mascararTranscricao (chamada 34): o convite "Pode dizer" não fecha a janela; o CPF em 8 + 2 dígitos sai inteiro', () => {
+  assert.deepEqual(
+    textos([
+      ['ia', 'Você gostaria de informar o seu documento?'],
+      ['visitante', 'posso falar sim.'],
+      ['ia', 'Pode dizer, por favor.'],
+      ['visitante', 'cinco três quatro meia meia quatro oito oito'],
+      ['visitante', 'cinco dois'],
+    ]),
+    ['Você gostaria de informar o seu documento?', 'posso falar sim.', 'Pode dizer, por favor.', '[removido]', '[removido]'],
+  );
+  // Outros convites também não fecham: "Estou ouvindo", "Sim, por favor", "Pode continuar".
+  assert.deepEqual(
+    textos([
+      ['ia', 'Qual é o seu CPF?'],
+      ['ia', 'Estou ouvindo.'],
+      ['visitante', 'quatro cinco três'],
+      ['ia', 'Sim, por favor. Pode continuar.'],
+      ['visitante', 'quatro meia meia'],
+    ]),
+    ['Qual é o seu CPF?', 'Estou ouvindo.', '[removido]', 'Sim, por favor. Pode continuar.', '[removido]'],
+  );
+});
+
+test('mascararTranscricao (chamada 230): o visitante que fala do CPF sem a IA pedir abre a janela; o começo ditado sai junto com o resto', () => {
+  const t = textos([
+    ['ia', 'Para qual apartamento?'],
+    ['visitante', 'seis. meu nome é vinícius villela ruffini, meu cpf é quatro cinco'],
+    ['visitante', 'três quatro meia meia quatro oito oito cinco dois'],
+  ]);
+  // O "seis." (fim da resposta da unidade) é outra sequência e fica; o "quatro cinco" emenda no resto.
+  assert.deepEqual(t, ['Para qual apartamento?', 'seis. meu nome é vinícius villela ruffini, meu cpf é [removido]', '[removido]']);
+  // A própria fala do visitante já sai com o limite da janela (3+ dígitos).
+  assert.deepEqual(textos([['visitante', 'meu RG é doze três quatro'], ['ia', 'Certo.'], ['visitante', 'cinco seis sete']]), [
+    'meu RG é [removido]',
+    'Certo.',
+    '[removido]',
+  ]);
+});
+
+test('mascararTranscricao: caso feliz — CPF em pedaços, a IA confirma em grupos, o visitante confirma e a janela fecha no assunto seguinte', () => {
+  assert.deepEqual(
+    textos([
+      ['ia', 'Qual o número do seu CPF?'],
+      ['visitante', 'quatro cinco três'],
+      ['visitante', 'quatro meia meia'],
+      ['visitante', 'quatro oito oito'],
+      ['visitante', 'cinco dois'],
+      ['ia', 'O seu CPF é quatro cinco três, quatro meia meia, quatro oito oito, cinco dois, certo?'],
+      ['visitante', 'isso'],
+      ['ia', 'Obrigada. Qual o motivo da visita?'],
+      ['visitante', 'visita no apartamento 302, chego às 15:30'],
+    ]),
+    [
+      'Qual o número do seu CPF?',
+      '[removido]',
+      '[removido]',
+      '[removido]',
+      '[removido]',
+      'O seu CPF é [removido], certo?',
+      'isso',
+      'Obrigada. Qual o motivo da visita?',
+      'visita no apartamento 302, chego às 15:30',
+    ],
+  );
+  // A IA repetindo em grupos, em falas separadas, também sai.
+  assert.deepEqual(
+    textos([
+      ['ia', 'Qual é o seu CPF?'],
+      ['visitante', 'quatro cinco três quatro meia meia quatro oito oito cinco dois'],
+      ['ia', 'Confirmando: quatro cinco três'],
+      ['ia', 'quatro meia meia, quatro oito oito, cinco dois. Certo?'],
+    ]),
+    ['Qual é o seu CPF?', '[removido]', 'Confirmando: [removido]', '[removido]. Certo?'],
+  );
+});
+
+test('mascararTranscricao: fora da janela, unidade, bloco e idade ficam (falas seguidas do visitante com poucos dígitos)', () => {
+  assert.deepEqual(
+    textos([
+      ['ia', 'Para qual apartamento?'],
+      ['visitante', 'cento e seis'],
+      ['visitante', 'bloco a apartamento cento e seis'],
+      ['ia', 'Qual a sua idade?'],
+      ['visitante', 'tenho vinte e dois'],
+    ]),
+    ['Para qual apartamento?', 'cento e seis', 'bloco a apartamento cento e seis', 'Qual a sua idade?', 'tenho vinte e dois'],
+  );
+});
+
+test('mascararTranscricao: telefone ditado — numa fala só ou em falas seguidas do visitante (só [sistema] no meio), soma 9+ e sai tudo, mesmo sem janela', () => {
+  assert.deepEqual(textos([['visitante', 'meu telefone é dezessete nove nove seis seis zero oito um quatro oito']]), [
+    'meu telefone é [removido]',
+  ]);
+  assert.deepEqual(
+    textos([
+      ['visitante', 'meu telefone é dezessete nove nove'],
+      ['sistema', 'aviso'],
+      ['visitante', 'seis seis zero oito'],
+      ['visitante', 'um quatro oito'],
+      ['ia', 'Obrigada. Vou avisar o morador do 106.'],
+    ]),
+    ['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do 106.'],
+  );
 });

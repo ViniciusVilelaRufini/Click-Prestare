@@ -1243,13 +1243,17 @@ test('leva 2, F2: o relatório do fim leva a transcrição sem CPF nem telefone 
   const t = await conversando();
   t.motor.falarUsuario('meu CPF é quatro cinco três quatro meia meia quatro oito oito cinco dois');
   t.motor.falarIa('Confirmando 453.466.488-52?');
-  t.motor.falarUsuario('isso, bloco A 106');
+  t.motor.falarUsuario('isso');
+  // 11/12: o "meu CPF é" do visitante abre a janela do documento; a unidade dita depois que a IA
+  // passa a outro assunto fica.
+  t.motor.falarIa('Obrigada. Para qual unidade?');
+  t.motor.falarUsuario('bloco A 106');
   await t.agente.encerrar('origem');
   await t.agente.ocioso();
   const textos = t.api.de('iaFim')[0][2].transcricao.map((f) => f.texto);
   assert.ok(textos.includes('meu CPF é [removido]'), textos.join(' | '));
   assert.ok(textos.includes('Confirmando [removido]?'));
-  assert.ok(textos.includes('isso, bloco A 106'));
+  assert.ok(textos.includes('bloco A 106'), textos.join(' | '));
 });
 
 test('revisão final M2: o CPF ditado em pedaços (uma fala por pausa) sai da transcrição do fim', async () => {
