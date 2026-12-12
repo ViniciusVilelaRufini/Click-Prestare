@@ -1984,10 +1984,13 @@ export class InterfoneAcoesService {
   /**
    * Console: chamadas de um dia (AAAA-MM-DD, calendário de Brasília) de hoje até HISTORICO_DIAS atrás — o mesmo
    * limite do histórico do app do morador. Só leitura: a lista de hoje (que reconcilia o toque) não muda.
+   * `idPorteiro` (auditoria 12/12, C14): a data de hoje é aceita, então o mesmo filtro do `hoje` vale aqui — a
+   * chamada em andamento direcionada a outros porteiros fica fora; encerrada, entra para todos (dias anteriores
+   * não mudam).
    */
-  async dia(idCondominio: number, data: string): Promise<ItemConsole[]> {
+  async dia(idCondominio: number, data: string, idPorteiro?: number): Promise<ItemConsole[]> {
     await this.assertModulo(idCondominio);
-    return this.chamadasDoDia(idCondominio, this.instanteDoDia(data));
+    return this.chamadasDoDia(idCondominio, this.instanteDoDia(data), idPorteiro);
   }
 
   /**

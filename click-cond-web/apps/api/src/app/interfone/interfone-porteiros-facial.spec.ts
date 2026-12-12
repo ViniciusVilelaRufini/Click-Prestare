@@ -216,4 +216,15 @@ describe('quem pode ver e agir na chamada direcionada (servidor, não só a tela
     await m.nucleo.evento(id, { evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 40 });
     expect((await m.acoes.hoje(1, 4)).map((c) => c.id)).toEqual([id]);
   });
+
+  // Auditoria 12/12 (C14): GET /interfone/portaria/dia com a data de hoje devolvia a chamada em andamento a todos.
+  it('lista de um dia com a data de hoje: mesma regra do /hoje (em andamento direcionada, só para os escolhidos)', async () => {
+    const m = montar({ porteiros: '[3]' });
+    const id = await m.naPortaria();
+    const hoje = new Date(AGORA - 3 * 3_600_000).toISOString().slice(0, 10);
+    expect((await m.acoes.dia(1, hoje, 3)).map((c) => c.id)).toEqual([id]);
+    expect(await m.acoes.dia(1, hoje, 4)).toEqual([]);
+    await m.nucleo.evento(id, { evento: 'encerrada', resultado: 'nao_atendida', duracao_s: 40 });
+    expect((await m.acoes.dia(1, hoje, 4)).map((c) => c.id)).toEqual([id]);
+  });
 });

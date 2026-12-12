@@ -24,6 +24,7 @@ import { adquirirJanela } from './estado-interfone';
 import { pedeDeixarNaPortaria } from '../common/entrega-interfone';
 import { mascararDocumento } from '../common/auditoria-redacao.util';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
+import { lerPorteiros } from './porteiros-facial';
 
 /**
  * Auditoria 01/12 (B13): o documento dito pelo visitante vai ao celular do morador mascarado
@@ -153,12 +154,19 @@ export interface EntradaPedido {
 }
 
 const INCLUDE_PEDIDO = {
-  chamada: { select: { estado: true, encerrada_em: true, porta_aberta_em: true, created_at: true } },
+  chamada: { select: { estado: true, encerrada_em: true, porta_aberta_em: true, created_at: true, porteiros_ids: true } },
   condominio: { select: { central_contratada: true } },
   apartamento: { select: { apto: true, bloco: true } },
 } as const;
 
-type ChamadaDoPedido = { estado: string; encerrada_em: Date | null; porta_aberta_em: Date | null; created_at: Date };
+type ChamadaDoPedido = {
+  estado: string;
+  encerrada_em: Date | null;
+  porta_aberta_em: Date | null;
+  created_at: Date;
+  /** Porteiros escolhidos do facial (porteiros-facial.ts): o `interfone:pedido` vai só às salas deles. */
+  porteiros_ids?: string | null;
+};
 type LinhaPedido = {
   id: number;
   id_chamada: number;
@@ -380,7 +388,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     });
     const central = c.condominio?.central_contratada === 1;
     const resumo = this.resumoSala(p, c);
-    this.emitir(p, central, resumo);
+    this.emitir(p, central, resumo, c.porteiros_ids);
 
     const unidade = rotuloAptoBloco(apto.apto, apto.bloco);
     this.nucleo.emSegundoPlano(`push do pedido ${p.id}`, async () => {
@@ -407,7 +415,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         data: { alcance_apps: r.alcance.apps, alcance_antigos: r.alcance.antigos },
       });
       const atual = await this.carregar(p.id);
-      if (atual) this.emitir(atual, central, this.resumoSala(atual, atual.chamada));
+      if (atual) this.emitir(atual, central, this.resumoSala(atual, atual.chamada), atual.chamada?.porteiros_ids);
     });
     return resumo;
   }
@@ -686,7 +694,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     const p = await this.carregar(idPedido);
     if (!p) throw new NotFoundException('Pedido não encontrado.');
     const resumo: PedidoResumo = { ...this.resumoApp(p, p.chamada), ...(extra.ja_entrou ? { ja_entrou: true } : {}) };
-    this.emitir(p, central, this.resumoSala(p, p.chamada));
+    this.emitir(p, central, this.resumoSala(p, p.chamada), p.chamada?.porteiros_ids);
     this.nucleo.emSegundoPlano(`fim do pedido ${p.id}`, async () => {
       const outros = (await this.nucleo.moradoresDaUnidade(p.id_apartamento)).filter((u) => u !== idUser);
       if (outros.length) await this.push.pedidoFim(p.id, outros);
@@ -757,10 +765,21 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  /** `interfone:pedido` no console do prédio e, em condomínio da central, na sala da central. */
-  private emitir(p: { id_chamada: number; id_condominio: number }, central: boolean, resumo: PedidoResumo): void {
+  /**
+   * `interfone:pedido` no console do prédio e, em condomínio da central, na sala da central. Auditoria 12/12 (C14):
+   * chamada do facial direcionada a porteiros escolhidos (`porteiros_ids`) → só nas salas deles, como o toque
+   * (emitirParaPortaria); sem lista (padrão, salvaguarda), todos os porteiros.
+   */
+  private emitir(
+    p: { id_chamada: number; id_condominio: number },
+    central: boolean,
+    resumo: PedidoResumo,
+    porteirosIds?: string | null,
+  ): void {
     const evento = { ...resumo, id_chamada: p.id_chamada, id_condominio: p.id_condominio };
-    this.realtime?.emitirPortaria(p.id_condominio, 'interfone:pedido', evento);
+    const porteiros = lerPorteiros(porteirosIds);
+    if (porteiros?.length) this.realtime?.emitirPorteiros(porteiros, 'interfone:pedido', evento);
+    else this.realtime?.emitirPortaria(p.id_condominio, 'interfone:pedido', evento);
     if (central) this.realtime?.emitirCentral('interfone:pedido', evento);
   }
 
