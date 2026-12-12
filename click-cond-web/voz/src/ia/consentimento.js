@@ -48,15 +48,24 @@ const NEGACAO = /\b(nao|nem|nunca|jamais|negativo|sem|deixa)\b/;
  * ("ahã" chega "aha", "hum hum", "mhm"). Gíria solta ("suave", "tranquilo", "tudo bem") continua
  * dúvida: a IA pergunta de novo.
  */
-const SIM_EXTRA = /\b(aceito|concordo|logico|obvio|positivo|perfeitamente|autorizado|permito|beleza|aha|mhm|hum hum|humhum)\b|\bcom certeza\b/;
+const SIM_EXTRA = /\b(aceito|concordo|logico|obvio|positivo|perfeitamente|autorizado|permito|beleza|aha|mhm)\b|\bcom certeza\b/;
+// Revisão (12/12): "hum hum" só é o uhum como a fala inteira ("Hum… hum, sei lá" é dúvida).
+const SO_HUM_HUM = /^(?:hum ?){2,}$/;
+// Revisão (12/12): dúvida não é sim nem recusa — a IA pergunta de novo.
+const DUVIDA = /\b(?:sei la|nao sei|talvez)\b/;
+const DUVIDA_G = new RegExp(DUVIDA.source, 'g');
 /**
  * Concordância idiomática (desencontros 12/12): "sem problema", "não tem problema", "não me importo",
  * "sem dúvida", "por que não?" tinham o "sem"/"não" da NEGACAO e viravam NÃO definitivo — a IA dizia
  * "Tudo bem, sem o reconhecimento facial" a quem concordou. Vira "sim" antes de procurar a negação; o
  * ramo do "não" continua olhando a fala como veio ("sem foto, sem problema" segue recusa).
+ * Revisão (12/12): roda sobre a fala pontuada e, nas formas que terminam em "não", ele fecha a frase —
+ * sem a pontuação, "Por quê? Não autorizo." e "Porque não quero" viravam o "por que não" do sim e iam
+ * como prova do consentimento.
  */
-const CONCORDANCIA = /\b(?:sem problemas?(?: nenhum| algum)?|nao tem problemas?(?: nenhum| algum)?(?: nao)?|tem problema (?:nenhum|nao)|nenhum problema|problema nenhum|nao vejo problemas?|nao ha problemas?|nao me importo|sem duvidas?(?: nenhuma| alguma)?|por que nao|porque nao|como nao)\b/g;
-const concordancia = (t) => t.replace(CONCORDANCIA, ' sim ').replace(/\s+/g, ' ').trim();
+const CONCORDANCIA = /\b(?:sem problemas?(?: nenhum| algum)?|nao tem problemas?(?: nenhum| algum)?(?: nao(?= ,|$))?|nenhum problema|problema nenhum|nao vejo problemas?|nao ha problemas?|nao me importo|sem duvidas?(?: nenhuma| alguma)?)\b|\b(?:tem problema (?:nenhum|nao)|por que nao|porque nao|como nao)(?= ,|$)/g;
+/** A concordância lida na fala pontuada; devolve o texto sem pontuação (como simples). */
+const concordancia = (texto) => semVirgula(pontuada(texto).replace(CONCORDANCIA, ' sim '));
 
 /**
  * Pergunta de volta e pedido de repetição (desencontros 12/12): "Pode repetir?" tinha o "pode" do sim e
@@ -91,7 +100,7 @@ export function perguntaDeVolta(texto) {
   const palavras = (x) => semFrasesDeVolta(x).split(' ').filter((p) => p && !VOCATIVOS.has(p));
   // "Sim?" sozinho é o "o quê?" de quem não ouviu, nunca o sim (o "Pode?" com entonação fica sim).
   if (/\?\s*$/.test(cru) && palavras(s).join(' ') === 'sim') return true;
-  const t = concordancia(s);
+  const t = concordancia(cru);
   const resto = palavras(t);
   const tinha = semFrasesDeVolta(t) !== t || resto.some((p) => PALAVRAS_DE_VOLTA.has(p));
   return tinha && resto.every((p) => PALAVRAS_DE_VOLTA.has(p));
@@ -123,9 +132,9 @@ const OUTRO_ASSUNTO = /\bsem o reconhecimento facial\b|\b(motivo|documento|cpf|r
 /** Sim claro: uma palavra de sim e nenhuma negação na mesma fala (sem a pergunta de volta). */
 export function respostaSim(texto) {
   const s = simples(texto);
-  if (!s || perguntaDeVolta(texto) || NAO_ENTENDI.test(s)) return false;
-  const t = semFrasesDeVolta(concordancia(s));
-  return !!t && (SIM.test(t) || SIM_EXTRA.test(t)) && !NEGACAO.test(t);
+  if (!s || perguntaDeVolta(texto) || NAO_ENTENDI.test(s) || DUVIDA.test(s)) return false;
+  const t = semFrasesDeVolta(concordancia(texto));
+  return !!t && (SIM.test(t) || SIM_EXTRA.test(t) || SO_HUM_HUM.test(t)) && !NEGACAO.test(t);
 }
 
 const UNIDADES = { um: 1, uma: 1, dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9 };
@@ -391,8 +400,9 @@ export function rostoNaFala(transcricao) {
   else if (resposta != null) {
     // A negação olha a fala como veio (sem a concordância): "com certeza não" e "sem foto, sem
     // problema" continuam não; o pedido de repetição sai antes ("Não entendi" não é recusa).
+    // Revisão (12/12): "Não sei" é dúvida (a IA pergunta de novo), não recusa.
     const r = semFrasesDeVolta(simples(resposta));
-    if (NEGACAO.test(r) && !SIM.test(r)) avaliacao = 'nao';
+    if (NEGACAO.test(r.replace(DUVIDA_G, ' ')) && !SIM.test(r)) avaliacao = 'nao';
   }
   return { perguntas, resposta, avaliacao };
 }

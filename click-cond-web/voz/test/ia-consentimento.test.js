@@ -375,3 +375,24 @@ test('desencontros: idadeNaFala marca o corte ("dois anos") e reconhece a repeti
   const repetida = [...so(PERGUNTA_IDADE, 'dois anos'), { papel: 'ia', texto: 'Desculpe, não ouvi o começo. Pode repetir a sua idade começando com eu tenho?' }, { papel: 'visitante', texto: 'nho vinte e dois anos' }];
   assert.deepEqual(idadeNaFala(repetida), { perguntas: 2, resposta: 'nho vinte e dois anos', avaliacao: 'maior' });
 });
+
+// ------------------------------------------------------------------ revisão dos desencontros (12/12)
+
+test('revisão: pergunta seguida de recusa ("Por quê? Não autorizo.", "Como? Não.") não é o "por que não"/"como não" do sim', () => {
+  for (const f of ['Por quê? Não autorizo.', 'Por quê? Não quero.', 'Como? Não.', 'Por que? Não precisa.', 'Porque não quero', 'Por que não posso só falar meu nome?', 'Tem problema não tirar?', 'Hum… hum, sei lá']) {
+    assert.equal(respostaSim(f), false, f);
+    assert.notEqual(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'sim', f);
+  }
+  // a recusa não vira prova LGPD do consentimento
+  const t = [...so(PERGUNTA_ROSTO, 'Por quê? Não autorizo.'), { papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'Tenho 30' }];
+  const c = conferirConsentimento(t, tudo);
+  assert.deepEqual([c.consentimento_rosto, c.prova.rosto], [false, null]);
+  // o sim idiomático continua sim quando o "não" fecha a frase
+  for (const f of ['Por que não?', 'Por que não, né?', 'Ué, por que não? Pode tirar.', 'Como não!', 'Tem problema não.', 'Tem problema nenhum, pode tirar.', 'Não tem problema não.', 'Hum hum.']) {
+    assert.equal(respostaSim(f), true, f);
+  }
+  // dúvida não é sim nem recusa: a IA pergunta de novo
+  for (const f of ['Não sei.', 'Sei lá.', 'Talvez.', 'Hum… hum, sei lá', 'Pode, sei lá.']) {
+    assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'ambigua', f);
+  }
+});
