@@ -33,7 +33,9 @@ const NEGACAO = /\b(nao|nem|nunca|jamais|negativo|sem|deixa)\b/;
  */
 const PERGUNTA_ROSTO = /\bautoriza\b.*\b(rosto|reconhecimento facial)\b/;
 /** A pergunta da idade pela frase do prompt (PERGUNTA_IDADE: "Você tem 18 anos ou mais?"). */
-const PERGUNTA_IDADE = /\btem (18|dezoito) anos\b|\b(18|dezoito) anos ou mais\b|\b(e|voce e) maior de idade$/;
+// Revisão N3 (12/12): "A senhora tem mais de 18 anos?" também é a pergunta (sem contar, a foto seguia
+// sem conferência nenhuma).
+const PERGUNTA_IDADE = /\btem (mais de )?(18|dezoito) anos\b|\b(18|dezoito) anos ou mais\b|\b(e|voce e|senhora e|senhor e) maior de (idade|18|dezoito)$/;
 
 /** Sim claro: uma palavra de sim e nenhuma negação na mesma fala. */
 export function respostaSim(texto) {
@@ -63,15 +65,42 @@ export function idadeDita(texto) {
 }
 
 /**
- * Maioridade dita: número ≥ 18, "tenho"/"sou" ou "de maior" sem negação; número < 18 ou "menor" →
- * falso. "Tenho." / "Sou maior." repetem o verbo da pergunta: em pt-BR é o sim natural (I3).
+ * Palavras de uma resposta de maioridade sem número (N3, 12/12): o sim, o verbo da pergunta e o que
+ * costuma vir junto ("tenho sim", "sou maior de idade", "já tenho", "com certeza").
  */
-function respostaMaior(texto) {
+const PALAVRAS_DA_IDADE = new Set(
+  'sim pode claro uhum aham ahan unhum tenho sou maior de idade mais anos ja com certeza isso eu e o a ok certo exato'.split(' '),
+);
+/**
+ * Revisão N3 (12/12): "Sim, senhora.", "Tenho sim, moça.", "Claro que sim.", "Tá, tenho." ficavam
+ * ambíguas e o adulto que consentiu saía sem o facial. Vocativo e enchimento não mudam a resposta (mas
+ * sozinhos não são sim: "Tá." continua ambígua); "lógico", "óbvio", "positivo" são o sim.
+ */
+const ENCHIMENTO_DA_IDADE = new Set(
+  'senhor senhora moca moco mo que ne ta to tou opa uai beleza pois tirar foto pra'.split(' '),
+);
+const SIM_DA_IDADE = /\b(logico|obvio|positivo|perfeitamente)\b/;
+for (const p of ['logico', 'obvio', 'positivo', 'perfeitamente']) PALAVRAS_DA_IDADE.add(p);
+
+/**
+ * Resposta à pergunta da idade: 'maior', 'menor' ou 'ambigua'. Negação, "menor" ou número < 18 →
+ * 'menor'; número ≥ 18 → 'maior'. Sem número, só é 'maior' quando todas as palavras são de sim ou da
+ * idade, com um sim ou o verbo da pergunta ("Tenho." / "Sou maior." são o sim natural em pt-BR, I3).
+ * N3 (12/12, chamada 136): "tenho six seven" passava pelo "tenho"; palavra estranha, pergunta de volta
+ * ou dúvida ("acho que sim") deixam a resposta ambígua.
+ */
+export function avaliarIdade(texto) {
   const t = simples(texto);
-  if (!t || NEGACAO.test(t) || /\bmenor\b/.test(t)) return false;
+  if (!t) return 'ambigua';
+  if (NEGACAO.test(t) || /\bmenor\b/.test(t)) return 'menor';
   const idade = idadeDita(t);
-  if (idade != null) return idade >= 18;
-  return SIM.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b/.test(t);
+  if (idade != null) return idade >= 18 ? 'maior' : 'menor';
+  if (!t.split(' ').every((p) => PALAVRAS_DA_IDADE.has(p) || ENCHIMENTO_DA_IDADE.has(p))) return 'ambigua';
+  return SIM.test(t) || SIM_DA_IDADE.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b|\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
+}
+
+function respostaMaior(texto) {
+  return avaliarIdade(texto) === 'maior';
 }
 
 /**
@@ -98,6 +127,33 @@ function respostaA(transcricao, pergunta) {
     if (f?.papel === 'visitante' && String(f.texto ?? '').trim()) falas.push(String(f.texto).trim());
   }
   return falas.length ? falas.join(' ') : null;
+}
+
+/**
+ * A pergunta da idade na conversa (N3, 12/12): quantas vezes a IA perguntou, a resposta à última vez
+ * e a avaliação dela (sem resposta: 'ambigua'). O agente confere antes da foto.
+ */
+export function idadeNaFala(transcricao) {
+  const lista = Array.isArray(transcricao) ? transcricao : [];
+  const perguntas = lista.filter((f) => f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto))).length;
+  const resposta = perguntas ? respostaA(lista, PERGUNTA_IDADE) : null;
+  return { perguntas, resposta, avaliacao: resposta == null ? 'ambigua' : avaliarIdade(resposta) };
+}
+
+/**
+ * A pergunta do rosto na conversa (revisão N3, 12/12): quantas vezes a IA perguntou, a resposta à
+ * última vez e a avaliação: 'sim' (sim claro, sem negação), 'nao' (negação sem sim) ou 'ambigua'
+ * (sem pergunta, sem resposta, dúvida, ou sim com negação, como "pode sem foto"). O agente confere
+ * antes da foto: sem um sim claro, a biometria não é capturada.
+ */
+export function rostoNaFala(transcricao) {
+  const lista = Array.isArray(transcricao) ? transcricao : [];
+  const perguntas = lista.filter((f) => f?.papel === 'ia' && PERGUNTA_ROSTO.test(simples(f.texto))).length;
+  const resposta = perguntas ? respostaA(lista, PERGUNTA_ROSTO) : null;
+  let avaliacao = 'ambigua';
+  if (resposta != null && respostaSim(resposta)) avaliacao = 'sim';
+  else if (resposta != null && NEGACAO.test(simples(resposta)) && !SIM.test(simples(resposta))) avaliacao = 'nao';
+  return { perguntas, resposta, avaliacao };
 }
 
 /**

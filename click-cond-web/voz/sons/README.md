@@ -11,6 +11,8 @@ Mensagens tocadas ao visitante no facial (`sound:prestare/<nome>`), em
 | `aguarde-para-chamar` | Aguarde um pouco para chamar novamente. |
 | `beep` | tom de 1 kHz, 0,2 s (aviso aos 2:30 de conversa) |
 | `portaria-virtual-indisponivel` | A portaria virtual está indisponível no momento. Use o aplicativo do morador ou o PIN do convite. |
+| `aviso-registro` | Esta chamada pode ser registrada. |
+| `aviso-ia` | Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio. |
 
 Os arquivos não ficam no repositório. Para gerar de novo (Amazon Polly, voz
 Camila neural; precisa de `polly:SynthesizeSpeech`, por exemplo no CloudShell):
@@ -24,7 +26,10 @@ bash deploy/gerar-sons.sh --s3 ./sons-geradas portaria-virtual-indisponivel   # 
 `portaria-virtual-indisponivel` é tocado quando a portaria virtual não pode
 atender (`VOZ_IA_ATIVA` desligada com a API mandando para a IA, sessões
 lotadas ou erro do Bedrock). O aviso de gravação da conversa é falado pela
-própria IA, na voz dela; não há som gravado para ele.
+própria IA, na voz dela; com `VOZ_IA_AVISO_SOM=1` (C09, 12/12) ele toca antes
+como `aviso-ia`, inteiro, antes de o áudio do visitante ir ao Bedrock, e a IA
+só o diz se o som não tocar (gerar com `bash deploy/gerar-sons.sh --s3
+./sons-geradas aviso-ia`).
 
 Na EC2, copie os `.sln` para `/usr/share/asterisk/sounds/prestare/` (dono
 `root:asterisk`, 644). O `instalar.sh` só avisa se algum estiver faltando.

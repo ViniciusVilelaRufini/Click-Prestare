@@ -411,6 +411,16 @@ test('som portaria-virtual-indisponivel: gerado pelo gerar-sons.sh (Polly, Camil
   assert.match(ler('src/chamada.js'), /portaria-virtual-indisponivel/);
 });
 
+// C09 (12/12): o aviso de gravação como som fixo tem exatamente o texto que a IA diria (AVISO_GRAVACAO).
+test('som aviso-ia: gerado pelo gerar-sons.sh com o texto do AVISO_GRAVACAO e conferido pelo instalar.sh', async () => {
+  const { AVISO_GRAVACAO } = await import('../src/ia/prompt.js');
+  const g = ler('deploy/gerar-sons.sh');
+  assert.ok(g.includes(`[aviso-ia]="${AVISO_GRAVACAO}"`));
+  assert.match(ler('deploy/instalar.sh'), /for som in [^\n]*aviso-ia/);
+  assert.match(ler('sons/README.md'), /`aviso-ia`/);
+  assert.match(ler('src/ia/agente.js'), /sound:prestare\/aviso-ia/);
+});
+
 test('README do voz tem a seção "Portaria virtual" com travas, variáveis, IAM, custos e como desligar', () => {
   const r = ler('README.md');
   const secao = r.split(/^## Portaria virtual$/m)[1];

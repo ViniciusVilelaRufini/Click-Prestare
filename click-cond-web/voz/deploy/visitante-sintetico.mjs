@@ -17,7 +17,7 @@
 //   --voz-ia <voz>               voz da IA; padrão VOZ_IA_VOZ ou carolina
 //   --sensibilidade <nível>      LOW | MEDIUM | HIGH; padrão MEDIUM
 //   --silencio-ia-ms <ms>        silêncio da IA que conta como "terminou" (padrão 1000)
-//   --conferir-nome <modo>       ligado | log | desligado: a conferência do nome do agente
+//   --conferir-nome <modo>       ligado | primeiro | log | desligado: a conferência do nome do agente
 //                                (config.conferirNome; sem a opção, o padrão do agente: desligado)
 //   --soletracao <modo>          ligado | log | desligado: a leitura da soletração pelo agente (N7)
 //                                (config.soletracao; sem a opção, o padrão do agente: desligado)
@@ -76,7 +76,7 @@ function lerArgs(argv) {
       case '--silencio-ia-ms': a.silencioIaMs = Number(valor(i, k)); i += 1; break;
       case '--conferir-nome': {
         const v = valor(i, k).toLowerCase();
-        if (!['ligado', 'log', 'desligado'].includes(v)) throw new Error('--conferir-nome: ligado | log | desligado');
+        if (!['ligado', 'primeiro', 'log', 'desligado'].includes(v)) throw new Error('--conferir-nome: ligado | primeiro | log | desligado');
         a.conferirNome = v;
         i += 1;
         break;

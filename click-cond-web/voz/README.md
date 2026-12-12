@@ -131,6 +131,8 @@ ausente = vazio, o `instalar.sh` não falha):
 | `VOZ_IA_MAX_SESSOES` | `10` (conversas com a IA ao mesmo tempo; a cota da AWS é 20 por conta e região) |
 | `VOZ_IA_MAX_POR_CONDOMINIO` | metade de `VOZ_IA_MAX_SESSOES`, no mínimo 2 (conversas normais de um mesmo condomínio; no teto, a chamada segue o caminho da IA lotada: porteiro online, senão uma vaga a mais no modo emergência para aquele condomínio). Um prédio não lota a portaria virtual dos outros; o condomínio vem da API (`id_condominio` nos dados da chamada) |
 | `VOZ_IA_VIGIA` | `encerrar` (vigia de mídia: encerra a conversa sem áudio); `log` só registra; `desligado` |
+| `VOZ_IA_CONFERIR_NOME` | `log` (só registra); `ligado` (a IA confere o nome uma vez); `primeiro` (só o primeiro nome suspeito volta para a IA); `desligado` |
+| `VOZ_IA_AVISO_SOM` | vazio = a IA diz o aviso de gravação; `1` toca o som `prestare/aviso-ia` antes de o áudio ir ao motor (exige o som na EC2; sem ele, a IA diz o aviso) |
 | `VOZ_IA_REGIAO` | `us-east-1` (região do Bedrock) |
 | `VOZ_IA_MODELO` | `amazon.nova-2-5-sonic` |
 | `VOZ_IA_VOZ` | `carolina` |

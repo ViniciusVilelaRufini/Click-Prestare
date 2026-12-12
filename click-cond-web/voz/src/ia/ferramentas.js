@@ -72,7 +72,7 @@ const tipoDocumento = () => ({
 export const FERRAMENTAS = Object.freeze([
   {
     name: 'identificar_unidade',
-    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"), ou, se a pessoa não sabe a unidade, pelo nome do morador (nome_morador). Pela unidade: devolve o rótulo, ou os blocos possíveis quando o número existe em mais de um. Pelo nome: encontrada verdadeiro com um rótulo que não revela a unidade (avisar_morador e chamar_morador vão para ela), ou encontrada falso com uma orientacao: pedir o nome completo do morador e chamar de novo (enquanto restar consulta) ou pedir o bloco e o apartamento; pelo nome vem sempre diga, a frase que você fala primeiro, achando ou não. Não diz se há morador. Mande texto ou nome_morador (pelo menos um).',
+    description: 'Procura a unidade pelo que a pessoa disse (ex.: "bloco A 106", "casa 5"), ou, se a pessoa não sabe a unidade, pelo nome do morador (nome_morador). Pela unidade: devolve o rótulo, ou os blocos possíveis quando o número existe em mais de um. Pelo nome: encontrada verdadeiro com um rótulo que não revela a unidade (avisar_morador e chamar_morador vão para ela), ou encontrada falso com uma orientacao: pedir o nome completo do morador e chamar de novo (enquanto restar consulta) ou pedir o bloco e o apartamento; na primeira consulta pelo nome vem diga, a frase que você fala primeiro, achando ou não (nas seguintes ela não vem: não a repita). Não diz se há morador. Mande texto ou nome_morador (pelo menos um).',
     inputSchema: objeto(
       {
         texto: texto('O que a pessoa disse sobre a unidade.'),
@@ -215,6 +215,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
   const usos = {};
   let documentosInvalidos = 0; // respostas documento_invalido do esperados_hoje nesta chamada
   let encerrou = false;
+  const falasDitas = new Set(); // N4: o `diga` do identificar_unidade já repassado nesta chamada
 
   function dentroDoLimite(nome) {
     const max = limites?.[nome];
@@ -237,7 +238,12 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       if (!dentroDoLimite('identificar_unidade')) return { erro: 'limite' };
       const r = nome ? await api.iaUnidade(idChamada, t, nome) : await api.iaUnidade(idChamada, t);
       // R-enum: pelo nome do morador a API manda a mesma fala (diga) achando ou não.
-      const diga = typeof r?.diga === 'string' && r.diga.trim() ? { diga: cortar(r.diga, 160) } : {};
+      // N4 (12/12, transcrições reais): a 2ª consulta pelo nome (o nome completo, depois do primeiro nome)
+      // devolvia a mesma fala e a IA a repetia em seguida. A fala já dita nesta chamada não volta, achando
+      // ou não (as duas respostas seguem iguais na forma: nada revela se achou).
+      const fala = typeof r?.diga === 'string' && r.diga.trim() ? cortar(r.diga, 160) : null;
+      const diga = fala && !falasDitas.has(fala) ? { diga: fala } : {};
+      if (fala) falasDitas.add(fala);
       if (r?.encontrada === true) return { encontrada: true, rotulo: cortar(r.rotulo, 40), ...diga };
       const saida = { encontrada: false };
       if (Array.isArray(r?.blocos)) {

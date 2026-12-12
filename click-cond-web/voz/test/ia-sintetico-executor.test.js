@@ -219,7 +219,11 @@ test('roteiro acabou e a IA não encerra: fim por roteiro; falha do Polly antes 
 
 test('foto do cenário: tirar_foto pelo agente real responde a sequência e vai ao relatório', async () => {
   const motor = motorComCerebro(async (ev, ia) => {
-    if (!ev.sistema?.includes('começou')) return;
+    // Revisão N3 (12/12): a foto só vai à API depois do sim ao rosto e da maioridade na fala.
+    if (ev.sistema?.includes('começou')) return ia.falar('Portaria virtual Prestare. Boa noite.');
+    if (/^Oi/.test(ev.usuario ?? '')) return ia.falar('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+    if (/^Pode/.test(ev.usuario ?? '')) return ia.falar('Você tem 18 anos ou mais?');
+    if (!/trinta/.test(ev.usuario ?? '')) return;
     ia.falar('Olhe para a câmera, por favor. Um instante.');
     const a = await ia.ferramenta('tirar_foto');
     const b = await ia.ferramenta('tirar_foto');
@@ -228,6 +232,7 @@ test('foto do cenário: tirar_foto pelo agente real responde a sequência e vai 
   });
   const cenario = await prepararCenario({
     nome: 'foto', cadastro: CADASTRO, foto: ['rosto_pequeno', 'ok'], abertura: 'Oi.',
+    reacoes: [{ se: 'rosto', diga: 'Pode.' }, { se: '18 anos', diga: 'Sim, tenho trinta.' }],
     expectativas: [
       { ferramenta: 'tirar_foto', resultado: { ok: false, motivo: 'rosto_pequeno' } },
       { ferramenta: 'tirar_foto', resultado: { ok: true } },

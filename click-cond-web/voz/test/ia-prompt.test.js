@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia } from '../src/ia/prompt.js';
+import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia, FALA_SEM_ROSTO } from '../src/ia/prompt.js';
 import { horaSaoPaulo } from '../src/ia/hora.js';
 import { FERRAMENTAS } from '../src/ia/ferramentas.js';
 
-const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
+const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio.';
 
 const ctx = (over = {}) => ({
   condominio: 'Residencial Boa Vista',
@@ -39,6 +39,33 @@ test('prompt manda a primeira fala ser o aviso de gravação, numa voz só', () 
   const p = montarPrompt(ctx());
   assert.ok(p.includes(AVISO), 'o aviso exato está no prompt');
   assert.doesNotMatch(p, /já foi tocado/);
+});
+
+// C09 (auditoria 12/12): o aviso cita a câmera e a finalidade, sem passar de uma frase depois do título.
+test('C09: o aviso de gravação cita a imagem da câmera e a segurança do condomínio, curto', () => {
+  assert.match(AVISO_GRAVACAO, /imagem da câmera/);
+  assert.match(AVISO_GRAVACAO, /segurança do condomínio/);
+  assert.equal(AVISO_GRAVACAO.split('. ').length, 2, 'o título e uma frase');
+  assert.ok(AVISO_GRAVACAO.length <= 160);
+});
+
+// C09: com VOZ_IA_AVISO_SOM o aviso é tocado (som fixo) antes de o áudio ir ao motor; a IA só o diz
+// quando o som não tocou (a abertura decide), e nunca o repete depois do som.
+test('C09: com o aviso em som, o prompt e a abertura não pedem para a IA repetir o aviso já tocado', () => {
+  const p = montarPrompt(ctx(), Date.now(), { avisoSom: true });
+  assert.doesNotMatch(p, /Sua primeira fala é sempre exatamente/);
+  assert.match(p, /só quando a mensagem \[sistema\] do começo pedir/);
+  const tocado = abertura(ctx(), Date.now(), { avisoTocado: true });
+  assert.doesNotMatch(tocado, /Comece dizendo exatamente/);
+  assert.match(tocado, /já foi tocado ao visitante: não o repita/);
+  assert.ok(tocado.includes(AVISO_GRAVACAO), 'a transcrição guarda o texto que foi tocado');
+  const naoTocou = abertura(ctx(), Date.now(), { avisoTocado: false });
+  assert.match(naoTocou, /Comece dizendo exatamente/);
+  const pe = montarPromptEmergencia(ctx(), Date.now(), { avisoSom: true });
+  assert.doesNotMatch(pe, /Sua primeira fala é sempre exatamente: "Portaria/);
+  const ae = aberturaEmergencia(ctx(), Date.now(), { avisoTocado: true });
+  assert.match(ae, /Comece dizendo exatamente: "Todos os atendimentos/);
+  assert.match(ae, /já foi tocado ao visitante/);
 });
 
 test('prompt tem as regras fixas: não abre portão, não fala de morador, emergência 190/193, [sistema]', () => {
@@ -258,6 +285,8 @@ test('R-enum: pelo nome do morador, a IA diz sempre a mesma fala (diga) antes de
   assert.match(p, /Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento\./);
   assert.match(p, /diga/);
   assert.match(p, /achando ou não/);
+  // N4 (12/12): a fala só vem na primeira consulta e não se repete.
+  assert.match(p, /ela vem só na primeira consulta: nunca a repita/);
 });
 
 test('auditoria 30/11: fora do português, avisar_morador direto com motivo "visitante estrangeiro", sem cadastro', () => {
@@ -381,7 +410,25 @@ test('prompt (foto 29/11): no máximo 3 tentativas; depois segue sem rosto (cons
   assert.match(p, /consentimento_rosto falso/);
   assert.match(p, /sem_camera/);
   assert.match(p, /PIN/);
-  assert.match(p, /diga à pessoa que o cadastro sai sem foto/);
+  assert.ok(p.includes(FALA_SEM_ROSTO), 'diz a frase verdadeira do sem-rosto');
+});
+
+// C08 (auditoria 12/12): a foto da câmera fica na ficha como foto de registro (decisão do dono de 30/11);
+// dizer "sem foto" ao titular que recusou o rosto é falso. A fala diz o que de fato muda: sem o facial.
+test('prompt (C08): recusa do rosto e foto reprovada nunca dizem "sem foto"; dizem sem o reconhecimento facial, só PIN', () => {
+  const p = montarPrompt(ctx());
+  assert.doesNotMatch(p, /sem foto/i);
+  assert.match(FALA_SEM_ROSTO, /sem o reconhecimento facial/);
+  assert.match(FALA_SEM_ROSTO, /PIN/);
+  assert.ok(FALA_SEM_ROSTO.split(/[.;]/).filter((x) => x.trim()).length <= 2, 'curta');
+  // A recusa e a foto que não deu certo usam a mesma frase.
+  assert.equal(p.split(FALA_SEM_ROSTO).length - 1, 2);
+});
+
+// N3 (12/12): o agente segura a foto quando a resposta da idade não é clara e manda uma orientacao.
+test('prompt (N3): tirar_foto com idade_nao_clara ou sem_idade → a IA segue a orientacao', () => {
+  const foto = montarPrompt(ctx()).split('\n').find((l) => l.startsWith('- Foto do rosto:')) ?? '';
+  assert.match(foto, /idade_nao_clara, sem_idade, consentimento_nao_claro ou sem_consentimento[^.]*orientacao/);
 });
 
 test('prompt (leva 2, E): sem_unidade → identificar a unidade primeiro; entregador consulta esperados_hoje com tipo entrega', () => {
@@ -654,6 +701,8 @@ test('regra do confirmar_nome só entra com a conferência do nome ligada (revis
   assert.doesNotMatch(montarPrompt(ctx()), /confirmar_nome/);
   assert.doesNotMatch(montarPrompt(ctx(), Date.now(), { conferirNome: 'log' }), /confirmar_nome/);
   assert.match(montarPrompt(ctx(), Date.now(), { conferirNome: 'ligado' }), /confirmar_nome/);
+  // N1 (12/12): o modo 'primeiro' usa a mesma regra (a mesma resposta da ferramenta).
+  assert.match(montarPrompt(ctx(), Date.now(), { conferirNome: 'primeiro' }), /confirmar_nome/);
 });
 
 test('revisão N5 (10/12): a confirmação depois da soletração cede à orientação da ferramenta (a conferência manda chamar de novo sem confirmar)', () => {

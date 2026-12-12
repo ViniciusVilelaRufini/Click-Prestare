@@ -20,7 +20,7 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
 
   client.on('PlaybackFinished', (_ev, playback) => {
     const fim = finais.get(playback?.id);
-    if (fim) fim();
+    if (fim) fim(playback?.state);
   });
 
   return {
@@ -47,11 +47,15 @@ export function adaptarAri(client, { timeoutTocarMs = 20_000 } = {}) {
     answer: (canal) => client.channels.answer({ channelId: canal }),
     hangup: (canal, motivo = 'normal') => client.channels.hangup({ channelId: canal, reason: motivo }),
 
-    /** Toca no canal e resolve quando termina (ou no prazo). */
+    /**
+     * Toca no canal e resolve quando termina (ou no prazo), com o estado do PlaybackFinished ('done' ou
+     * 'failed': arquivo de som ausente); no prazo, undefined. C09 (12/12): o aviso gravado que não tocou
+     * volta para a IA dizer.
+     */
     tocar(canal, media) {
       const playback = client.Playback();
       return new Promise((resolve, reject) => {
-        const acabar = () => { clearTimeout(t); finais.delete(playback.id); resolve(); };
+        const acabar = (estado) => { clearTimeout(t); finais.delete(playback.id); resolve(estado); };
         const t = setTimeout(acabar, timeoutTocarMs);
         finais.set(playback.id, acabar);
         client.channels.play({ channelId: canal, media, playbackId: playback.id }).catch((e) => {

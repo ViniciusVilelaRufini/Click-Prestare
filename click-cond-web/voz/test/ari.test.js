@@ -42,6 +42,21 @@ test('ponte é mixing,proxy_media e o vídeo vem do canal pedido', async () => {
   ]);
 });
 
+// C09 (12/12): o agente precisa saber se o aviso gravado tocou (arquivo ausente termina "failed").
+test('tocar resolve com o estado do PlaybackFinished (done ou failed)', async () => {
+  const ouvintes = {};
+  const c = clienteFalso();
+  c.on = (ev, fn) => { ouvintes[ev] = fn; };
+  c.channels.play = async () => {};
+  const ari = adaptarAri(c);
+  const p = ari.tocar('fac1', 'sound:prestare/aviso-ia');
+  ouvintes.PlaybackFinished({}, { id: 'pb1', state: 'failed' });
+  assert.equal(await p, 'failed');
+  const p2 = ari.tocar('fac1', 'sound:prestare/beep');
+  ouvintes.PlaybackFinished({}, { id: 'pb1', state: 'done' });
+  assert.equal(await p2, 'done');
+});
+
 test('canaisExistentes e canaisNoStasis', async () => {
   const ari = adaptarAri(clienteFalso());
   assert.deepEqual([...await ari.canaisExistentes()], ['a', 'b']);

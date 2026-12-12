@@ -424,3 +424,29 @@ test('aquecerCliente resolve a credencial no boot e nunca lança', async () => {
   assert.ok(avisos.some((a) => a.includes('sem papel')));
   assert.equal(await aquecerCliente({}, silencio), false);
 });
+
+// C18 (auditoria 12/12): o teto único de 8 s cortava o tirar_foto (a API dá até 12 s) e o modelo seguia
+// "sem rosto" com um consentimento válido. O teto do motor fica acima do prazo HTTP de cada ferramenta.
+test('teto por ferramenta: tirar_foto e perguntar_condominio acima do prazo HTTP; o resto em 8 s', async () => {
+  const { PRAZO_FOTO_MS, PRAZO_PERGUNTA_MS } = await import('../src/api.js');
+  const { TETO_POR_FERRAMENTA_MS } = await import('../src/ia/motor-nova-sonic.js');
+  assert.ok(TETO_POR_FERRAMENTA_MS.tirar_foto > PRAZO_FOTO_MS, 'tirar_foto: teto do motor > prazo da API');
+  assert.ok(TETO_POR_FERRAMENTA_MS.perguntar_condominio > PRAZO_PERGUNTA_MS, 'perguntar_condominio: teto > prazo');
+  const atrasos = {};
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...r) => { (atrasos.ultimo ??= []).push(ms); return real(fn, 0, ...r); };
+  try {
+    const { cliente } = await iniciado({ aoFerramenta: () => new Promise(() => {}) });
+    for (const [nome, id] of [['tirar_foto', 'tu-f'], ['perguntar_condominio', 'tu-p'], ['hora_atual', 'tu-h']]) {
+      atrasos.ultimo = [];
+      cliente.emitir({ toolUse: { toolName: nome, toolUseId: id, content: '{}' } });
+      await tick();
+      atrasos[nome] = [...atrasos.ultimo];
+    }
+  } finally {
+    globalThis.setTimeout = real;
+  }
+  assert.ok(atrasos.tirar_foto.includes(TETO_POR_FERRAMENTA_MS.tirar_foto), `tirar_foto: ${atrasos.tirar_foto}`);
+  assert.ok(atrasos.perguntar_condominio.includes(TETO_POR_FERRAMENTA_MS.perguntar_condominio), `perguntar: ${atrasos.perguntar_condominio}`);
+  assert.ok(atrasos.hora_atual.includes(8000), `as demais seguem em 8 s: ${atrasos.hora_atual}`);
+});

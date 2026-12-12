@@ -53,8 +53,9 @@ export function lerConfig(env) {
         return v != null && v >= 50 && v <= 2000 ? v : 700;
       })(),
       // Conferência do nome pelo dicionário IBGE+TSE (ia/nome-suspeito.js): 'log' (padrão: só registra
-      // quando dispararia), 'ligado' (a IA pede para repetir/soletrar uma vez) ou 'desligado'.
-      conferirNome: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase())
+      // quando dispararia), 'ligado' (a IA pede para repetir/soletrar uma vez), 'primeiro' (N1, 12/12:
+      // como o 'ligado', mas só pela suspeita no primeiro nome; sobrenome raro só vai ao log) ou 'desligado'.
+      conferirNome: ['ligado', 'primeiro', 'desligado'].includes(texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase())
         ? texto(env.VOZ_IA_CONFERIR_NOME).toLowerCase()
         : 'log',
       // Leitura da soletração pelo agente (ia/soletracao.js, N7): 'log' (padrão: só registra o que
@@ -63,6 +64,10 @@ export function lerConfig(env) {
       soletracao: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_SOLETRACAO).toLowerCase())
         ? texto(env.VOZ_IA_SOLETRACAO).toLowerCase()
         : 'log',
+      // C09 (12/12): só "1" (ou "true") toca o aviso de gravação como som fixo (sound:prestare/aviso-ia,
+      // deploy/gerar-sons.sh) antes de o áudio do facial ir ao motor; desligado, a própria IA diz o aviso
+      // (uma voz só, decisão de 28/11). Ligar só com o som instalado na EC2 (sem ele, a IA diz o aviso).
+      avisoSom: ['1', 'true'].includes(texto(env.VOZ_IA_AVISO_SOM).toLowerCase()),
       provaNumeros: texto(env.VOZ_IA_PROVA_NUMEROS),
       provaContas: texto(env.VOZ_IA_PROVA_CONTAS),
       precos: texto(env.VOZ_IA_PRECOS),

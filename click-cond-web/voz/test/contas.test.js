@@ -196,12 +196,22 @@ test('portaria virtual: VOZ_IA_ECO_MS padrão 700; aceita 50–2000', () => {
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: 'x' }).ia.ecoMs, 700);
 });
 
+test('portaria virtual (C09): VOZ_IA_AVISO_SOM liga o aviso de gravação tocado como som; padrão desligado', () => {
+  const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
+  assert.equal(lerConfig(base).ia.avisoSom, false);
+  assert.equal(lerConfig({ ...base, VOZ_IA_AVISO_SOM: '1' }).ia.avisoSom, true);
+  assert.equal(lerConfig({ ...base, VOZ_IA_AVISO_SOM: ' TRUE ' }).ia.avisoSom, true);
+  assert.equal(lerConfig({ ...base, VOZ_IA_AVISO_SOM: '0' }).ia.avisoSom, false);
+});
+
 test('portaria virtual: VOZ_IA_CONFERIR_NOME padrão log; ligado e desligado aceitos', () => {
   const base = { VOZ_INTERNAL_TOKEN: 'a', VOZ_TOKEN_SECRET: 'b', VOZ_ARI_SENHA: 'c' };
   assert.equal(lerConfig(base).ia.conferirNome, 'log');
   assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: ' Ligado ' }).ia.conferirNome, 'ligado');
   assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: 'desligado' }).ia.conferirNome, 'desligado');
   assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: 'talvez' }).ia.conferirNome, 'log');
+  // N1 (12/12): 'primeiro' dispara só pelo primeiro nome; sobrenome raro fica no log.
+  assert.equal(lerConfig({ ...base, VOZ_IA_CONFERIR_NOME: ' Primeiro ' }).ia.conferirNome, 'primeiro');
 });
 
 test('portaria virtual: VOZ_IA_SOLETRACAO (N7) padrão log; ligado e desligado aceitos', () => {

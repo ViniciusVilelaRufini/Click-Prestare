@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { conferirConsentimento, respostaSim, idadeDita, VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
+import { conferirConsentimento, respostaSim, idadeDita, avaliarIdade, idadeNaFala, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
 import { PERGUNTA_ROSTO as TEXTO_ROSTO, PERGUNTA_IDADE as TEXTO_IDADE } from '../src/ia/prompt.js';
 
 // Leva 2, D (auditoria C1): o sim do rosto e a maioridade vêm da FALA do visitante, não da escolha
@@ -137,6 +137,65 @@ test('um "sim" a uma orientação da foto nunca vira consentimento sem a pergunt
     { papel: 'visitante', texto: 'sim' },
   ];
   assert.equal(conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }).consentimento_rosto, false);
+});
+
+// N3 (12/12, chamada 136 real): à pergunta da idade o visitante disse "tenho six seven" e a IA seguiu
+// para a foto — o "tenho" bastava. Só vale sim claro ou número ≥ 18 dito em português; palavra que não
+// é de sim nem de idade deixa a resposta ambígua (falso no aviso; o agente pede de novo antes da foto).
+test('avaliarIdade: maior só com sim claro ou número ≥ 18; ambígua com palavra estranha; menor com não ou número < 18', () => {
+  for (const fala of ['sim', 'Tenho.', 'tenho sim', 'sou maior de idade', 'tenho 18', 'dezoito', 'tenho vinte e cinco anos', 'tenho mais de dezoito', 'sim, tenho 30', 'claro', 'com certeza', 'já tenho']) {
+    assert.equal(avaliarIdade(fala), 'maior', fala);
+  }
+  for (const fala of ['não', '17', 'sou menor', 'tenho dezessete', 'ainda não tenho']) {
+    assert.equal(avaliarIdade(fala), 'menor', fala);
+  }
+  for (const fala of ['tenho six seven', 'eighteen', 'hã?', 'acho que sim', 'tenho mais ou menos', '', 'como assim']) {
+    assert.equal(avaliarIdade(fala), 'ambigua', fala);
+  }
+});
+
+// Revisão N3 (12/12): respostas educadas de adulto (vocativo, enchimento, "lógico") são sim claro.
+test('avaliarIdade: sim educado com vocativo ou enchimento é maior', () => {
+  for (const fala of ['Sim, senhora.', 'Tenho sim, moça.', 'Tenho sim, senhor.', 'Claro que sim.', 'Lógico.', 'Positivo.', 'Tá, tenho.', 'Tenho, né.', 'Sim, pode tirar.', 'Óbvio que sim, moço.']) {
+    assert.equal(avaliarIdade(fala), 'maior', fala);
+  }
+  for (const fala of ['Tá.', 'Né?', 'Senhora?', 'Moça, acho que sim.']) {
+    assert.equal(avaliarIdade(fala), 'ambigua', fala);
+  }
+});
+
+test('revisão N3: "tenho sim, moça" mantém maior_idade no aviso', () => {
+  const r = conferirConsentimento(conversa('sim', 'Tenho sim, moça.'), { consentimento_rosto: true, maior_idade: true });
+  assert.equal(r.maior_idade, true);
+});
+
+test('chamada 136: "tenho six seven" não mantém maior_idade', () => {
+  const r = conferirConsentimento(conversa('sim', 'tenho six seven'), { consentimento_rosto: true, maior_idade: true });
+  assert.equal(r.maior_idade, false);
+  assert.equal(r.prova.idade, null);
+});
+
+test('idadeNaFala: quantas vezes a idade foi perguntada e a avaliação da última resposta', () => {
+  assert.deepEqual(idadeNaFala(conversa('sim', null)), { perguntas: 1, resposta: null, avaliacao: 'ambigua' });
+  assert.deepEqual(idadeNaFala(conversa('sim', 'tenho six seven')), { perguntas: 1, resposta: 'tenho six seven', avaliacao: 'ambigua' });
+  const deNovo = conversa('sim', 'tenho six seven', [{ papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'sim, tenho' }]);
+  assert.deepEqual(idadeNaFala(deNovo), { perguntas: 2, resposta: 'sim, tenho', avaliacao: 'maior' });
+  assert.equal(idadeNaFala([{ papel: 'ia', texto: 'Qual é o seu nome?' }]).perguntas, 0);
+});
+
+// Revisão N3 (12/12): o agente confere o sim ao rosto antes da foto; outra frase da idade também conta.
+test('rostoNaFala: sim, não, ambígua e sem a pergunta', () => {
+  assert.deepEqual(rostoNaFala(conversa('sim, pode', null)), { perguntas: 1, resposta: 'sim, pode', avaliacao: 'sim' });
+  assert.equal(rostoNaFala(conversa('não, prefiro sem', null)).avaliacao, 'nao');
+  assert.equal(rostoNaFala(conversa('pode sem foto', null)).avaliacao, 'ambigua');
+  assert.equal(rostoNaFala(conversa('hã?', null)).avaliacao, 'ambigua');
+  assert.deepEqual(rostoNaFala([{ papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'tenho' }]), { perguntas: 0, resposta: null, avaliacao: 'ambigua' });
+});
+
+test('idadeNaFala: "A senhora tem mais de 18 anos?" e "O senhor é maior de idade?" são a pergunta', () => {
+  for (const p of ['A senhora tem mais de 18 anos?', 'O senhor é maior de idade?']) {
+    assert.equal(idadeNaFala([{ papel: 'ia', texto: p }, { papel: 'visitante', texto: 'Sim, senhora.' }]).perguntas, 1, p);
+  }
 });
 
 // C06 (12/12): a declaração gravada leva a versão do texto que o visitante OUVIU (antes: a versão da

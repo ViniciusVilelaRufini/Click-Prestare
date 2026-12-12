@@ -12,15 +12,16 @@
 // Quando o agente termina sem morador, o facial já está fora da ponte (o som de
 // indisponível toca nele direto); com o morador, fica na ponte com ele.
 import { randomUUID } from 'node:crypto';
-import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia } from './prompt.js';
+import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia, PERGUNTA_IDADE, PERGUNTA_ROSTO, FALA_SEM_ROSTO } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { conferirConsentimento, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
+import { conferirConsentimento, idadeNaFala, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
-import { palavrasSuspeitas, orientacaoSoletrar } from './nome-suspeito.js';
+import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
+import { negaIdentidade } from './identidade.js';
 import { lerSoletracao, formaDaJanela, trocarPelaSoletracao } from './soletracao.js';
 import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
@@ -62,6 +63,10 @@ const TETO_OPERACAO_MS = 3_000; // ARI, mídia ou motor que travarem não segura
 const TETO_ABERTURA_MS = 6_000;
 const ESPERAS_FIM_MS = [1_000, 2_000]; // 2 novas tentativas do ia/fim
 const SOM_ESPERA = 'sound:prestare/beep'; // enquanto a sessão abre
+// C09 (12/12): o aviso de gravação como som fixo (o texto do AVISO_GRAVACAO, deploy/gerar-sons.sh), no
+// lugar do beep, com VOZ_IA_AVISO_SOM. Uns 9 s de fala: o teto cobre o som inteiro com folga.
+const SOM_AVISO_IA = 'sound:prestare/aviso-ia';
+const TETO_AVISO_SOM_MS = 15_000;
 const MAX_FALAS = 200;
 const MAX_FALA = 500;
 // Leva 3, R1: a IA disse que avisou o morador sem chamar avisar_morador. Espera um pouco (a ferramenta
@@ -74,6 +79,18 @@ const MAX_COBRANCAS_AVISO = 2;
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
 const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+// N2 (12/12): contradição de identidade (identidade.js). Sem o nome: o alerta e o resumo vão ao síndico.
+const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, com o pedido ao morador em andamento.';
+const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
+const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
+// N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
+const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
+// Revisão N3 (12/12): sem a pergunta na fala, a foto também espera (o rosto antes da idade).
+const ORIENTACAO_IDADE_PERGUNTAR = `Antes da foto, pergunte a idade, numa pergunta sozinha, com esta frase: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
+const ORIENTACAO_ROSTO_PERGUNTAR = `Antes da foto, a pessoa precisa autorizar o rosto. Pergunte, numa pergunta sozinha, com esta frase: "${PERGUNTA_ROSTO}" Com um sim claro, pergunte a idade e chame tirar_foto de novo.`;
+const ORIENTACAO_ROSTO_DE_NOVO = `A resposta sobre o rosto não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_ROSTO}" Com um sim claro, chame tirar_foto de novo.`;
+const ORIENTACAO_SEM_CONSENTIMENTO = `Sem um sim claro ao rosto: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
+const ORIENTACAO_SEM_IDADE = `Sem resposta clara de 18 anos ou mais: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
 // Bancada 29/11 (noite 2): o morador chamado pela IA (chamar_morador) não atendeu ou recusou — o
 // serviço (fim do toque) e a API (recusa) mandam o mesmo texto. Sem aviso feito ainda, a IA é
 // orientada a oferecer o aviso pelo app e o cadastro normal (documento, rosto) volta a valer.
@@ -193,8 +210,9 @@ export function criarAgente({
   const esperaAckMs = config.esperaAckMs ?? ESPERA_ACK_MS;
   const tetoAberturaMs = config.tetoAberturaMs ?? TETO_ABERTURA_MS;
   const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
-  const conferirNome = config.conferirNome ?? 'desligado'; // conferência do nome: ligado | log | desligado
+  const conferirNome = config.conferirNome ?? 'desligado'; // conferência do nome: ligado | primeiro | log | desligado
   const soletracao = config.soletracao ?? 'desligado'; // leitura da soletração (N7): ligado | log | desligado
+  const avisoSom = config.avisoSom === true; // C09: o aviso de gravação tocado como som antes da IA
   const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
   const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
   const tetoCorteMs = emergencia ? TETO_CORTE_EMERGENCIA_MS : TETO_CORTE_MS;
@@ -237,6 +255,8 @@ export function criarAgente({
     ultimaAtividade: 0,
     avisouSilencio: false,
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
+    fotoSegurada: { rosto: false, idade: false }, // revisão N3: a foto já voltou uma vez para a IA perguntar
+    tipoPedido: null, // tipo do avisar_morador com ok (revisão N2: na entrega não há contradição de identidade)
     corteSilencio: null,
     aguardandoMorador: false,
     // F21: até quando o toque do chamar_morador/chamar_responsavel pode durar (o aviso dele zera).
@@ -394,6 +414,9 @@ export function criarAgente({
       s.ultimaFalaVisitanteEm = agora;
       anotarFalaSoletracao(t);
       verificarEstrangeiro();
+      // A fala inteira (a continuação R3 junta os pedaços: "mas não sou eu" pode chegar picado).
+      const ultima = s.transcricao[s.transcricao.length - 1];
+      verificarIdentidade(ultima?.papel === 'visitante' ? ultima.texto : t);
       // A cobrança R1 suspensa pela conferência do nome volta a cada resposta do visitante (o prazo
       // recomeça enquanto ele repete ou soletra) até a IA chamar avisar_morador.
       if (s.aviso.rearmarAposNome) {
@@ -520,6 +543,46 @@ export function criarAgente({
     }
     log.info(`${tag} soletração trocou (${ferramenta}): ${detalhe(r.trocas)}${recusas}`);
     return { args: { ...a, [campo]: r.nome }, soletradas: r.soletradas };
+  }
+
+  // ------------------------------------------------------------ contradição de identidade (N2, 12/12)
+
+  /**
+   * Chamada 218: "é que eu falo meu nome, mas não sou eu" depois do pedido enviado; o morador autorizou
+   * sem saber e a chamada ficou "normal". A fala marca a chamada como suspeita (o encerrar da IA não
+   * volta a normal) e, com o pedido pendente, alerta o síndico. Não existe aviso ao morador dentro do
+   * pedido pendente: o alerta de suspeita é o caminho que há (pendência do dono). A fala não vai ao log.
+   */
+  function verificarIdentidade(texto) {
+    if (s.identidadeNegada || emergencia || s.motivoFim) return;
+    // Revisão N2 (12/12): o prompt manda repetir o nome para a pessoa confirmar ("…, certo?") e o
+    // reconhecimento erra o nome com frequência; "não, Nisio não é o meu nome" ali é correção, não
+    // contradição. Depois do pedido não há mais confirmação do nome (o caso da 218 é esse), e na entrega o
+    // nome que não é do entregador é o do pedido (o nome dele nem é conferido).
+    if (!s.pedidoAvisado && respondeConfirmacao()) return;
+    if (s.tipoPedido === 'entrega') return;
+    if (!negaIdentidade(texto)) return;
+    s.identidadeNegada = true;
+    log.warn(`${tag} o visitante disse que o nome dado não é o dele: chamada marcada como suspeita`);
+    if (s.pedidoPendente) void alertarIdentidade();
+  }
+
+  /** A última fala da IA antes da do visitante é uma pergunta de confirmação ("…, certo?")? */
+  function respondeConfirmacao() {
+    for (let k = s.transcricao.length - 1; k >= 0; k -= 1) {
+      const f = s.transcricao[k];
+      if (f.papel !== 'ia') continue;
+      return /\b(?:certo|correto|isso|confere)\s*\?\s*$/i.test(String(f.texto ?? '').trim());
+    }
+    return false;
+  }
+
+  /** Uma vez por chamada, direto no executor (sem a marca de isento da R1/R2 do alertar_sindico da IA). */
+  async function alertarIdentidade() {
+    if (s.alertouIdentidade || !s.executar) return;
+    s.alertouIdentidade = true;
+    const r = await s.executar('alertar_sindico', { motivo: MOTIVO_IDENTIDADE, urgente: false });
+    if (r?.ok !== true) log.warn(`${tag} alerta da contradição de identidade não chegou ao síndico`);
   }
 
   // ------------------------------------------------------------ visitante estrangeiro
@@ -749,6 +812,36 @@ export function criarAgente({
     return saida;
   }
 
+  /**
+   * N3 (12/12, chamada 136): à pergunta da idade o visitante disse "tenho six seven" e a IA seguiu para
+   * a foto. Antes da foto o agente confere as respostas na fala (consentimento.js): primeiro o sim ao
+   * rosto, depois a maioridade. Ambígua na 1ª vez → a IA pergunta de novo; ainda ambígua, não ou menor →
+   * sem rosto, sem foto. Revisão N3 (12/12): sem a pergunta na fala (a IA pulou ou usou outra frase), a
+   * foto ia à API (snapshot + DetectFaces) sem conferência nenhuma; agora conta como resposta ambígua.
+   * Devolve a resposta da ferramenta (sem executar) ou null para seguir.
+   */
+  function conferirConsentimentoAntesDaFoto() {
+    const rosto = rostoNaFala(s.transcricao);
+    if (rosto.avaliacao !== 'sim') {
+      if (rosto.avaliacao === 'ambigua' && rosto.perguntas < 2 && !s.fotoSegurada.rosto) {
+        s.fotoSegurada.rosto = true;
+        log.info(`${tag} tirar_foto segurada: sem sim claro ao rosto na fala (${rosto.perguntas ? 'resposta não clara' : 'sem a pergunta'}; a IA pergunta)`);
+        return { ok: false, motivo: 'consentimento_nao_claro', orientacao: rosto.perguntas ? ORIENTACAO_ROSTO_DE_NOVO : ORIENTACAO_ROSTO_PERGUNTAR };
+      }
+      log.info(`${tag} tirar_foto recusada: sem sim claro ao rosto na fala (${rosto.avaliacao}); segue sem rosto`);
+      return { ok: false, motivo: 'sem_consentimento', orientacao: ORIENTACAO_SEM_CONSENTIMENTO };
+    }
+    const { perguntas, avaliacao } = idadeNaFala(s.transcricao);
+    if (avaliacao === 'maior') return null;
+    if (avaliacao === 'ambigua' && perguntas < 2 && !s.fotoSegurada.idade) {
+      s.fotoSegurada.idade = true;
+      log.info(`${tag} tirar_foto segurada: a resposta da idade não ficou clara (${perguntas ? 'resposta não clara' : 'sem a pergunta'}; a IA pergunta)`);
+      return { ok: false, motivo: 'idade_nao_clara', orientacao: perguntas ? ORIENTACAO_IDADE_DE_NOVO : ORIENTACAO_IDADE_PERGUNTAR };
+    }
+    log.info(`${tag} tirar_foto recusada: sem maioridade clara na fala (${avaliacao}); segue sem rosto`);
+    return { ok: false, motivo: 'sem_idade', orientacao: ORIENTACAO_SEM_IDADE };
+  }
+
   /** Ferramentas que levam o nome do visitante (o argumento de cada uma) e passam pela conferência do nome. */
   const NOME_DO_VISITANTE = { esperados_hoje: 'nome_visitante', avisar_morador: 'nome' };
   /**
@@ -783,9 +876,14 @@ export function criarAgente({
     if (!suspeitas.length) return null;
     // Sobrenome estrangeiro com grafia provável: o log leva a origem (árabe/italiano/anglo), nunca a palavra.
     const motivos = suspeitas.map((x) => `${x.motivo}${x.sugestao ? `:${x.sugestao.origem}` : ''}/${x.posicao === 0 ? 'primeiro' : 'sobrenome'}`).join(', ');
+    // N1 (12/12, 46 chamadas reais): o 'primeiro' só volta para a IA com a suspeita no primeiro nome
+    // (o acerto real: o primeiro nome perdido); só sobrenome raro (Ruffini/Rufini, 4 falsos positivos)
+    // fica no log, como no modo 'log'.
+    const soPrimeiro = conferirNome === 'primeiro';
+    const primeiroSuspeito = suspeitas.some((x) => x.posicao === 0);
     // Modo 'log': uma linha por chamada (a mesma regra do 'ligado', que só dispara uma vez), senão a
     // contagem de disparos sai inflada (revisão 10/12).
-    if (conferirNome === 'log') {
+    if (conferirNome === 'log' || (soPrimeiro && !primeiroSuspeito)) {
       if (!s.nomeConferidoLog) log.info(`${tag} conferência do nome dispararia (${ferramenta}: ${motivos})`);
       s.nomeConferidoLog = true;
       return null;
@@ -799,7 +897,7 @@ export function criarAgente({
       s.aviso.checagem = null;
       s.aviso.rearmarAposNome = true;
     }
-    const orientacao = orientacaoSoletrar(a[campo], suspeitas);
+    const orientacao = soPrimeiro ? ORIENTACAO_REPETIR_NOME : orientacaoSoletrar(a[campo], suspeitas);
     // N7: a soletração que vier troca só as palavras que a conferência mandou soletrar.
     if (/soletr/i.test(orientacao)) {
       const indices = [...new Set(suspeitas.map((x) => trechos.indexOf(x.original)).filter((i) => i >= 0))];
@@ -827,6 +925,7 @@ export function criarAgente({
         emitir(aoChamarMoradorFns, toqueS, quem);
       },
     });
+    s.executar = executar; // N2: o alerta da contradição de identidade vai direto ao executor
     return async ({ nome, args }, { interno = false } = {}) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       // dbg-ia D2 (11/12): decidido o fim (tempo, silêncio, morador, erro), o motor ainda fica aberto
@@ -849,6 +948,10 @@ export function criarAgente({
       if (nome === 'tirar_foto' && s.pedidoAvisado) {
         log.warn(`${tag} tirar_foto bloqueada: pedido ao morador já enviado (a foto do pedido fica)`);
         return { ok: false, motivo: 'pedido_em_andamento' };
+      }
+      if (nome === 'tirar_foto') {
+        const foto = conferirConsentimentoAntesDaFoto();
+        if (foto) return foto;
       }
       // Análise 10/12 (40 chamadas reais): o começo do nome some ("nícius", "Mica", "isso, vilela") e a
       // confirmação falada não pega. Uma vez por chamada, um nome com palavra fora do dicionário IBGE+TSE
@@ -915,6 +1018,14 @@ export function criarAgente({
         s.aguardandoMorador = true;
         s.pedidoAvisado = true;
         s.pedidoPendente = true; // D4: até a resposta do pedido (autorizou, não autorizou, expirou)
+        s.tipoPedido = args?.tipo ?? null;
+        // Revisão N2 (12/12): na entrega o "não é o meu nome" dito antes era o nome do pedido, não o dele.
+        if (s.tipoPedido === 'entrega' && s.identidadeNegada) {
+          s.identidadeNegada = false;
+          log.info(`${tag} marca de contradição de identidade desfeita: o pedido é de entrega`);
+        }
+        // N2: o visitante já tinha dito que o nome não é o dele: o pedido que acabou de sair leva o alerta.
+        if (s.identidadeNegada) void alertarIdentidade();
       }
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
       if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
@@ -944,9 +1055,13 @@ export function criarAgente({
     const custo = custoUsd(modelo, s.uso, precos);
     // O contrato do ia/fim leva número: sem preço o custo vai 0, mas não passa calado (conversa não é grátis).
     if (custo == null) log.warn(`${tag} modelo ${modelo} sem preço na tabela (VOZ_IA_PRECOS): custo_usd informado como 0`);
+    const classificacao = s.classificacao ?? (s.urgente ? 'urgente' : null);
+    // N2 (12/12): quem disse que o nome dado não é o dele nunca sai "normal"; a nota vai na frente do
+    // resumo (é o motivo do alerta ia_suspeita do fim) e cabe no teto de 200 do resumo.
+    const negou = s.identidadeNegada === true;
     return {
-      resumo: s.resumo,
-      classificacao: s.classificacao ?? (s.urgente ? 'urgente' : null),
+      resumo: negou ? `${NOTA_IDENTIDADE}${s.resumo ? ` ${s.resumo}` : ''}`.slice(0, MAX_RESUMO) : s.resumo,
+      classificacao: negou && classificacao !== 'urgente' ? 'suspeita' : classificacao,
       // Sem CPF nem telefone ditos (leva 2, F2), nem o CPF ditado em pedaços depois da pergunta do
       // documento (revisão final M2); a API mascara de novo antes de gravar.
       transcricao: mascararTranscricao(s.transcricao),
@@ -1089,8 +1204,18 @@ export function criarAgente({
     s.tempo.corteEm = s.inicio + limiteMs;
     s.tempo.h = agendar(conferirTempo, s.tempo.corteEm - AVISO_TEMPO_MS - relogio());
 
-    // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem.
-    const espera = comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
+    // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem. C09 (12/12): com o aviso em
+    // som (VOZ_IA_AVISO_SOM), o aviso de gravação toca no lugar do beep, inteiro, antes de o facial entrar
+    // na ponte e de qualquer áudio dele ir ao motor (Bedrock nos EUA). Se não tocar (arquivo ausente, ARI
+    // fora, teto), a abertura manda a IA dizer o aviso, como sem o som.
+    let avisoTocado = false;
+    const espera = avisoSom
+      ? comTeto(async () => {
+        const estado = await ari.tocar(canalOrigem, SOM_AVISO_IA);
+        avisoTocado = estado !== 'failed';
+        if (!avisoTocado) log.warn(`${tag} aviso de gravação em som não tocou (${estado}): a IA diz o aviso`);
+      }, TETO_AVISO_SOM_MS, 'aviso de gravação em som')
+      : comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
     const cancelada = async () => {
       if (!s.motivoFim) return false;
       await s.fim;
@@ -1105,7 +1230,7 @@ export function criarAgente({
 
       s.motor = motorPara(modelo);
       const sessao = Promise.resolve().then(() => s.motor.iniciar({
-        sistema: emergencia ? montarPromptEmergencia(ctx, relogio()) : montarPrompt(ctx, relogio(), { conferirNome }),
+        sistema: emergencia ? montarPromptEmergencia(ctx, relogio(), { avisoSom }) : montarPrompt(ctx, relogio(), { conferirNome, avisoSom }),
         voz,
         ferramentas: ferramentasDoMotor(emergencia),
         sensibilidade,
@@ -1122,7 +1247,9 @@ export function criarAgente({
       s.motorAberto = resultado === 'ok';
       if (await cancelada()) return { ok: false };
 
-      await espera; // o som termina antes de o facial entrar na ponte
+      // O som termina antes de o facial entrar na ponte. C09: o aviso que estourou o teto conta como não
+      // tocado (a IA repete: melhor duas vezes do que nenhuma).
+      if ((await espera) !== 'ok') avisoTocado = false;
       await s.ponteIa.juntar({ atendidoEm: atendidoEm ?? s.inicio });
       if (await cancelada()) return { ok: false };
     } catch (e) {
@@ -1135,7 +1262,7 @@ export function criarAgente({
     s.conversando = true;
     s.ultimaAtividade = relogio();
     s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
-    enviarSistema(emergencia ? aberturaEmergencia(ctx, relogio()) : abertura(ctx, relogio()));
+    enviarSistema(emergencia ? aberturaEmergencia(ctx, relogio(), { avisoTocado }) : abertura(ctx, relogio(), { avisoTocado }));
     agendar(passo, PASSO_MS);
     if (vigia !== 'desligado') {
       // Sem áudio saindo para o facial com a IA falando: erro em ~5 s, em vez de 3 min mudos.

@@ -47,7 +47,7 @@ log "segredos lidos do SSM"
 # VOZ_ESCUTA_MAX_S=300, VOZ_ESCUTA_REGIAO=sa-east-1).
 # Guarda do WSS (C20, 12/12): sem VOZ_WS_TOKEN_OBRIGATORIO=1 o handshake sem token ainda passa.
 OPCIONAIS=()
-for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_MAX_POR_CONDOMINIO VOZ_IA_VIGIA VOZ_IA_CONFERIR_NOME VOZ_IA_SOLETRACAO VOZ_IA_ECO_MS \
+for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_MAX_POR_CONDOMINIO VOZ_IA_VIGIA VOZ_IA_CONFERIR_NOME VOZ_IA_SOLETRACAO VOZ_IA_ECO_MS VOZ_IA_AVISO_SOM \
             VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS \
             VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO \n            VOZ_WS_TOKEN_OBRIGATORIO; do
@@ -155,7 +155,7 @@ chmod 640 /etc/asterisk/pjsip_prestare.conf
 for arq in /etc/asterisk/keys/voz.crt /etc/asterisk/keys/voz.key /etc/prestare-voz/tls/fullchain.pem /etc/prestare-voz/tls/privkey.pem; do
   [ -s "$arq" ] || falhar "certificado ausente: $arq (rodar o certbot e o hook de renovação)"
 done
-for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel aviso-registro; do
+for som in apto-nao-encontrado servico-indisponivel ninguem-atendeu aguarde-para-chamar beep portaria-virtual-indisponivel aviso-registro aviso-ia; do
   ls /usr/share/asterisk/sounds/prestare/"$som".* >/dev/null 2>&1 \
     || log "AVISO: som prestare/$som ausente (ver deploy/gerar-sons.sh)"
 done

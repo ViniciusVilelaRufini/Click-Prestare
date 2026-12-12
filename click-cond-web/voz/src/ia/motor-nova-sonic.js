@@ -18,6 +18,14 @@ import { NodeHttp2Handler } from '@smithy/node-http-handler';
 const TAXA_HZ = 16000;
 const TETO_ENCERRAR_MS = 2000;
 const TETO_FERRAMENTA_MS = 8000; // ferramenta que não responde vira { erro: 'tempo_esgotado' }
+/**
+ * C18 (auditoria 12/12): teto próprio de quem tem prazo HTTP maior que 8 s (api.js). Com o teto único, o
+ * tirar_foto (até 12 s: snapshot pelo agente local + Rekognition + upload) voltava tempo_esgotado aos
+ * 8 s, a IA seguia "sem rosto" com o sim válido do visitante e a foto aprovada chegava depois, sozinha.
+ * Regra: teto do motor > prazo da API, para a resposta (ou o erro) vir da própria ferramenta. As demais
+ * seguem em 8 s, para não alongar o silêncio de quem está no portão.
+ */
+export const TETO_POR_FERRAMENTA_MS = Object.freeze({ tirar_foto: 14_000, perguntar_condominio: 9_500 });
 const INTERROMPIDO = /"interrupted"\s*:\s*true/;
 
 /** Cliente Bedrock (HTTP/2) para todas as sessões do processo. */
@@ -161,11 +169,14 @@ export function criarMotorNovaSonic({
       args = {};
     }
     let h;
+    // O maior dos dois: um tetoFerramentaMs de teste (curto) não pode encurtar o da foto em produção,
+    // e um maior (configurado) vale para todas.
+    const tetoMs = Math.max(tetoFerramentaMs, TETO_POR_FERRAMENTA_MS[toolName] ?? 0);
     const teto = new Promise((r) => {
       h = setTimeout(() => {
-        log.warn(`[ia-motor] ferramenta ${toolName} sem resposta em ${tetoFerramentaMs} ms`);
+        log.warn(`[ia-motor] ferramenta ${toolName} sem resposta em ${tetoMs} ms`);
         r({ erro: 'tempo_esgotado' });
-      }, tetoFerramentaMs);
+      }, tetoMs);
       h.unref?.();
     });
     try {

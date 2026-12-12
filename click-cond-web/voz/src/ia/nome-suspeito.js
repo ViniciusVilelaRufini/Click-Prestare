@@ -108,15 +108,22 @@ export function palavrasSuspeitas(nome) {
 const DE_CORTE = new Set(['cortada', 'nao_nome', 'curta']);
 
 /**
+ * Pedir o nome completo de novo começando por "meu nome é" (a expressão na frente cai na janela de
+ * corte no lugar do nome). Também a orientação do modo 'primeiro' (N1, 12/12): primeiro nome fora do
+ * dicionário quase sempre é o começo perdido (chamada 220: "isso, vilela ruffini" virou "Vilela
+ * Ruffini"); soletrar a palavra que sobrou não traria o primeiro nome de volta.
+ */
+export const ORIENTACAO_REPETIR_NOME =
+  'O começo do nome pode ter sido cortado. Peça, numa pergunta só: "Para o cadastro, pode repetir o seu nome completo começando com meu nome é?". Use o nome que vier, confirme numa pergunta só e chame a mesma ferramenta de novo. Não diga a palavra que tinha entendido e não sugira nomes.';
+
+/**
  * Texto da orientação à IA (sem sugerir grafia: quem sabe é a pessoa; e sem dizer à pessoa a palavra
  * que entendeu). Começo cortado → repetir o nome completo começando por "meu nome é" (a expressão na
  * frente cai na janela de corte no lugar do nome; no soletrar a 1ª letra também se perderia).
  * Palavra só fora do dicionário (nome raro) → soletrar só ela.
  */
 export function orientacaoSoletrar(nome, suspeitas) {
-  if (suspeitas.some((s) => DE_CORTE.has(s.motivo))) {
-    return 'O começo do nome pode ter sido cortado. Peça, numa pergunta só: "Para o cadastro, pode repetir o seu nome completo começando com meu nome é?". Use o nome que vier, confirme numa pergunta só e chame a mesma ferramenta de novo. Não diga a palavra que tinha entendido e não sugira nomes.';
-  }
+  if (suspeitas.some((s) => DE_CORTE.has(s.motivo))) return ORIENTACAO_REPETIR_NOME;
   const trecho = (s) => (s.original ?? s.palavra).replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '');
   const lista = (ps) => (ps.length === 1 ? ps[0] : `${ps.slice(0, -1).join(', ')} e ${ps[ps.length - 1]}`);
   const estrangeiras = dedup(suspeitas.filter((s) => s.motivo === 'estrangeira' && s.sugestao), (s) => s.sugestao.canonica);

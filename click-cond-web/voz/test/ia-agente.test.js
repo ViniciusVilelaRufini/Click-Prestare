@@ -191,6 +191,45 @@ test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a ab
   assert.ok(t.canaisRegistrados.has('prestare-ia-ralo-u1'));
 });
 
+// C09 (auditoria 12/12): o aviso dependia do modelo e o áudio do facial já ia ao motor antes dele. Com
+// VOZ_IA_AVISO_SOM o aviso é um som fixo tocado no lugar do beep, inteiro, antes de o facial entrar na
+// ponte e de qualquer áudio ir ao motor; a IA não o repete. Se o som não tocar, a IA diz o aviso.
+test('C09: com o aviso em som, ele toca antes da ponte e do áudio ao motor, e a IA não repete', async () => {
+  const t = await montar({ config: { avisoSom: true } });
+  let tocando = null;
+  t.ari.tocar = async (c, media) => {
+    t.ari.ops.push(['tocar', c, media]);
+    await new Promise((r) => { tocando = r; });
+    return 'done';
+  };
+  let r = null;
+  t.iniciar().then((x) => { r = x; });
+  await assentar();
+  await t.tempo.avancar(1000);
+  assert.deepEqual(t.ari.de('tocar'), [['tocar', 'fac1', 'sound:prestare/aviso-ia']]);
+  assert.equal(r, null, 'espera o aviso terminar');
+  assert.ok(t.ari.de('adicionarNaPonte').every((o) => !o[2].includes('fac1')), 'o facial só entra depois do aviso');
+  assert.equal(t.midias[0].receber, null, 'nenhum áudio do facial vai ao motor durante o aviso');
+  tocando();
+  await assentar();
+  await t.tempo.avancar(1000);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'ponte-ia', ['fac1']]);
+  assert.doesNotMatch(t.motor.textos[0], /Comece dizendo exatamente/);
+  assert.match(t.motor.textos[0], /já foi tocado ao visitante: não o repita/);
+  assert.doesNotMatch(t.motor.opcoes.sistema, /Sua primeira fala é sempre exatamente/);
+});
+
+test('C09: aviso em som que falhou (arquivo ausente, ARI fora) → a IA diz o aviso', async () => {
+  for (const tocar of [async () => 'failed', async () => { throw new Error('Media not found'); }]) {
+    const t = await montar({ config: { avisoSom: true } });
+    t.ari.tocar = tocar;
+    assert.equal((await t.iniciar()).ok, true);
+    assert.match(t.motor.textos[0], /Comece dizendo exatamente/);
+    assert.ok(t.motor.textos[0].includes(AVISO_GRAVACAO));
+  }
+});
+
 test('prompt e abertura usam o relógio do agente (21:30 UTC → 18:30 e boa noite)', async () => {
   const t = await montar({ inicio: Date.UTC(2026, 10, 28, 21, 30) });
   assert.equal((await t.iniciar()).ok, true);
@@ -1189,6 +1228,228 @@ test('esperados_hoje repassa convite_fora_do_horario à IA (bancada 29/11, chama
   assert.match(f.description, /convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário/);
 });
 
+// N2 (12/12, chamada 218): depois do pedido enviado o visitante disse "sim, é que eu falo meu nome, mas
+// não sou eu."; o morador autorizou e a chamada ficou "normal". A contradição marca suspeita (o encerrar
+// não volta a normal) e, com o pedido pendente, alerta o síndico na hora (cota de suspeita).
+const FALA_218 = 'Sim, é que eu falo meu nome, mas não sou eu.';
+const visita218 = { nome: 'Vinícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false };
+
+test('N2: "não sou eu" com o pedido pendente → alerta de suspeita ao síndico na hora e o fim sai suspeita', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  t.motor.falarUsuario(FALA_218);
+  await assentar();
+  const alertas = api.de('iaAlerta');
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0][2].urgente, false, 'cota de suspeita, nunca a da emergência');
+  assert.match(alertas[0][2].motivo, /nome/);
+  assert.doesNotMatch(alertas[0][2].motivo, /Vin[ií]cius|Vilela/, 'o alerta não leva o nome');
+  // Repetir a frase não alerta de novo.
+  t.motor.falarIa('Você gostaria de corrigir o seu nome?');
+  t.motor.falarUsuario('Não sou eu, já disse.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+  // A IA encerra como "normal": o relatório sai suspeita, com a nota no resumo.
+  t.motor.falarIa('Até logo!', 500);
+  await t.motor.chamarFerramenta('encerrar', { resumo: 'Visita para o 106; morador autorizou.', classificacao: 'normal' });
+  await t.tempo.avancar(4000);
+  await t.agente.ocioso();
+  const rel = api.de('iaFim')[0][2];
+  assert.equal(rel.classificacao, 'suspeita');
+  assert.match(rel.resumo, /não é o dele/);
+  assert.ok(rel.resumo.length <= 200);
+});
+
+test('N2: a contradição antes do pedido marca suspeita e alerta quando o pedido sai', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarUsuario('Esse nome não é o meu.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0, 'sem pedido pendente, ainda não alerta');
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+  const r = await t.agente.encerrar('origem');
+  assert.equal(r.classificacao, 'suspeita');
+});
+
+test('N2: com a contradição, a emergência continua urgente', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarUsuario(FALA_218);
+  assert.equal((await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'assalto no portão', urgente: true })).ok, true);
+  const r = await t.agente.encerrar('origem');
+  assert.equal(r.classificacao, 'urgente');
+});
+
+// Revisão N2 (12/12): a confirmação do nome ("…, certo?") é o fluxo mais comum da visita e o
+// reconhecimento erra o nome com frequência: a correção do visitante não é contradição.
+test('N2: a correção do nome na confirmação ("…, certo?") não marca suspeita nem alerta', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa('Nisio Vilela, para o A 106, certo?');
+  t.motor.falarUsuario('Não, Nisio não é o meu nome.');
+  t.motor.falarIa('Desculpe. Pode repetir o seu nome completo?');
+  t.motor.falarUsuario('Vinícius Vilela.');
+  t.motor.falarIa('Vinícius Vilela, para o A 106, certo?');
+  t.motor.falarUsuario('Não, não é meu nome, é Vinícius.');
+  await assentar();
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  const r = await t.agente.encerrar('origem');
+  assert.notEqual(r.classificacao, 'suspeita');
+});
+
+test('N2: depois do pedido, a negação vale mesmo que a última fala da IA termine em "certo?"', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  t.motor.falarIa('O morador foi avisado e responde pelo aplicativo, certo?');
+  t.motor.falarUsuario(FALA_218);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+});
+
+test('N2: na entrega, o entregador dizer que o nome não é o dele não marca suspeita', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  const entrega = { nome: 'Carlos', motivo: 'entrega', tipo: 'entrega', consentimento_rosto: false };
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', entrega)).ok, true);
+  t.motor.falarUsuario('Esse nome não é o meu.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  const r = await t.agente.encerrar('origem');
+  assert.notEqual(r.classificacao, 'suspeita');
+});
+
+test('N2: na entrega, o "não é o meu nome" dito antes do pedido não alerta quando o pedido sai', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarUsuario('Esse nome não é o meu.');
+  await assentar();
+  const entrega = { nome: 'Carlos', motivo: 'entrega', tipo: 'entrega', consentimento_rosto: false };
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', entrega)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  assert.notEqual((await t.agente.encerrar('origem')).classificacao, 'suspeita');
+});
+
+test('N2: sem contradição a classificação da IA vale como sempre', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  t.motor.falarUsuario('Sim, isso mesmo.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  t.motor.falarIa('Até logo!', 500);
+  await t.motor.chamarFerramenta('encerrar', { resumo: 'Visita.', classificacao: 'normal' });
+  await t.tempo.avancar(4000);
+  await t.agente.ocioso();
+  assert.equal(api.de('iaFim')[0][2].classificacao, 'normal');
+  assert.equal(api.de('iaFim')[0][2].resumo, 'Visita.');
+});
+
+// N3 (12/12, chamada 136): "tenho six seven" à pergunta da idade e a IA seguiu para a foto. Antes da
+// foto o agente confere a resposta: ambígua → pergunta de novo uma vez; ainda ambígua → sem rosto.
+const PERGUNTA_ROSTO_IA = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+const PERGUNTA_IDADE_IA = 'Você tem 18 anos ou mais?';
+
+test('N3: idade ambígua antes da foto → pede de novo uma vez; ainda ambígua → sem rosto (sem foto na API)', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho six seven.');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.ok, false);
+  assert.equal(r1.motivo, 'idade_nao_clara');
+  assert.match(r1.orientacao, /Você tem 18 anos ou mais\?/);
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Six seven.');
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.ok, false);
+  assert.equal(r2.motivo, 'sem_idade');
+  assert.match(r2.orientacao, /consentimento_rosto falso/);
+  assert.match(r2.orientacao, /sem o reconhecimento facial/);
+  assert.equal(api.de('iaFoto').length, 0, 'nenhuma foto sem a maioridade clara');
+});
+
+test('N3: idade clara na segunda pergunta → a foto sai', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho six seven.');
+  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'idade_nao_clara');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho vinte e cinco anos.');
+  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  assert.equal(api.de('iaFoto').length, 1);
+});
+
+test('N3: menor de idade antes da foto → sem rosto na hora', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Pode.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho dezesseis.');
+  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'sem_idade');
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
+// Revisão N3 (12/12): sem a pergunta da idade (ou do rosto) na fala, a foto não ia à API sem nenhuma
+// conferência (snapshot + Rekognition antes de saber se é adulto e se autorizou).
+test('revisão N3: tirar_foto sem a pergunta da idade não chama iaFoto; na 2ª vez sem a pergunta → sem_idade', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.motivo, 'idade_nao_clara');
+  assert.match(r1.orientacao, /Você tem 18 anos ou mais\?/);
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.motivo, 'sem_idade');
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
+test('revisão N3: pergunta da idade com outra frase ("A senhora tem mais de 18 anos?") conta', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa('A senhora tem mais de 18 anos?');
+  t.motor.falarUsuario('Sim, senhora.');
+  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+});
+
+test('revisão N3: tirar_foto sem a pergunta do rosto não chama iaFoto (pergunta de novo; depois sem rosto)', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho.');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.motivo, 'consentimento_nao_claro');
+  assert.match(r1.orientacao, /Você autoriza cadastrar o seu rosto/);
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.motivo, 'sem_consentimento');
+  assert.match(r2.orientacao, /consentimento_rosto falso/);
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
+test('revisão N3: não ao rosto → sem_consentimento na hora, sem foto', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Não, prefiro sem.');
+  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'sem_consentimento');
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
 // -------------------------------------------------------------- tirar_foto (bancada 29/11)
 
 test('tirar_foto: sem argumentos, descrição pede para olhar de frente, perto, sem boné/óculos escuros', () => {
@@ -1701,6 +1962,10 @@ test('avisar_morador: motivo "visitante estrangeiro" força consentimento_rosto=
 // ------------------------------------------------------------------ auditoria M2: foto congelada depois do aviso
 test('auditoria M2: depois de avisar_morador com ok, tirar_foto não chama a API e devolve pedido_em_andamento', async () => {
   const t = await conversando();
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho.');
   await t.motor.chamarFerramenta('tirar_foto', {});
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
   const r = await t.motor.chamarFerramenta('tirar_foto', {});
@@ -1916,6 +2181,25 @@ test('41: estrangeiro e unidade não achada: sem o "diga" em português; na 2ª 
   assert.match(r2.orientacao, /encerrar/);
 });
 
+// N4 (12/12, transcrições reais): "Vou tentar avisar o morador; se não conseguir, peço o bloco e o
+// apartamento." saiu duas vezes seguidas — cada consulta pelo nome (o primeiro nome, depois o nome
+// completo) devolvia a mesma fala para dizer. Ela vai só na primeira; achando ou não, a 2ª vem sem ela
+// (as duas respostas continuam iguais na forma: nada revela se achou).
+test('N4: a fala única (diga) vai só na primeira consulta pelo nome da chamada, achando ou não', async () => {
+  const fala = 'Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.';
+  for (const segunda of [
+    { encontrada: true, rotulo: 'a unidade do morador informado', diga: fala },
+    { encontrada: false, orientacao: 'Peça o bloco e o número do apartamento para avisar o morador.', diga: fala },
+  ]) {
+    const respostas = [{ encontrada: false, orientacao: 'Peça o nome completo do morador.', diga: fala }, segunda];
+    const ex = criarExecutor({ api: apiFalsa({ async iaUnidade() { return respostas.shift(); } }), idChamada: 1, log: silencio });
+    assert.equal((await ex('identificar_unidade', { nome_morador: 'Fulano' })).diga, fala);
+    const r2 = await ex('identificar_unidade', { nome_morador: 'Fulano de Tal' });
+    assert.equal(r2.diga, undefined, 'a mesma fala não volta');
+    assert.equal(r2.encontrada, segunda.encontrada);
+  }
+});
+
 test('41: inglês recebe a orientação em inglês; português (sem a marca) segue a resposta da API como veio', async () => {
   const t = await conversando({ api: naoAchou() });
   t.motor.falarUsuario('and good evening i am here to visit');
@@ -2053,6 +2337,49 @@ test('conferência do nome: pedido de CPF "devagar" não conta no teto de pedido
   await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Nícius Vilela', tipo: 'visita' });
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Nícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   assert.equal(linhas.filter((l) => l.includes('conferência do nome dispararia')).length, 1);
+});
+
+// N1 (12/12, 46 chamadas reais): no modo 'log' a conferência dispararia 5 vezes — 1 acerto (chamada 220:
+// "isso, vilela ruffini" virou o nome "Vilela Ruffini", sem o primeiro nome) e 4 falsos positivos pelo
+// sobrenome raro (Ruffini/Rufini). O modo 'primeiro' dispara só pela suspeita na posição 0.
+const PRIMEIRO = { conferirNome: 'primeiro' };
+
+test('conferência do nome (primeiro): chamada 220 — "Vilela Ruffini" sem o primeiro nome volta para repetir o nome completo', async () => {
+  const api = apiFalsa();
+  const { linhas, log } = comLog();
+  const t = await conversando({ api, config: PRIMEIRO, log });
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Vilela Ruffini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r.ok, false);
+  assert.equal(r.motivo, 'confirmar_nome');
+  assert.match(r.orientacao, /nome completo começando com meu nome é/);
+  assert.doesNotMatch(r.orientacao, /Vilela|Ruffini/i, 'não diz a palavra que entendeu');
+  assert.equal(api.de('iaPedido').length, 0, 'não manda o pedido com o nome sem o primeiro nome');
+  assert.match(linhas.find((l) => l.includes('conferência do nome disparou')), /desconhecida\/primeiro/);
+  // Uma vez por chamada: com o nome completo, segue.
+  const r2 = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Vinícius Vilela Ruffini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r2.ok, true);
+});
+
+test('conferência do nome (primeiro): sobrenome raro (Ruffini/Rufini) só vai ao log e o pedido segue', async () => {
+  for (const nome of ['Vinícius Vilela Ruffini', 'Vinicius Rufini']) {
+    const api = apiFalsa();
+    const { linhas, log } = comLog();
+    const t = await conversando({ api, config: PRIMEIRO, log });
+    const r = await t.motor.chamarFerramenta('avisar_morador', { nome, motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+    assert.equal(r.ok, true, nome);
+    assert.equal(api.de('iaPedido').length, 1);
+    const disparo = linhas.find((l) => l.includes('conferência do nome dispararia'));
+    assert.match(disparo, /\/sobrenome/);
+    assert.doesNotMatch(disparo, /ruf+ini/i, 'o log não leva a palavra');
+    assert.ok(!linhas.some((l) => l.includes('conferência do nome disparou')));
+  }
+});
+
+test('conferência do nome (primeiro): começo cortado ("Nícius Vilela") também dispara', async () => {
+  const t = await conversando({ config: PRIMEIRO });
+  const r = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Nícius Vilela', tipo: 'visita' });
+  assert.equal(r.motivo, 'confirmar_nome');
+  assert.match(r.orientacao, /meu nome é/);
 });
 
 // ------------------------------------------------------------------ soletração lida pelo agente (N7, 10/12)

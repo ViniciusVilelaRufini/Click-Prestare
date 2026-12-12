@@ -145,7 +145,7 @@ function criarLog(eco = null) {
  *           relogio, eco(linha), semente,
  *           caminho: { tipo?: 'facial' | 'virtual', reacao_ms, reacao_quando, meio_duplex_ms, ... }
  *             (sobrepõe o caminho do cenário; ver resolverCaminho em caminho-facial.js),
- *           conferirNome: 'ligado' | 'log' | 'desligado' (config do agente; sem isso, o padrão dele),
+ *           conferirNome: 'ligado' | 'primeiro' | 'log' | 'desligado' (config do agente; sem isso, o padrão dele),
  *           soletracao: 'ligado' | 'log' | 'desligado' (idem, a leitura da soletração, N7) }
  */
 export async function executarCenario(cenario, opcoes) {
