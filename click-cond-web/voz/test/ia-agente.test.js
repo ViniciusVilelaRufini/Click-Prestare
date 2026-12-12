@@ -1535,6 +1535,25 @@ test('sim claro: o pedido leva a prova (as duas falas mascaradas e a versão das
   assert.doesNotMatch(JSON.stringify(prova), /453/);
 });
 
+// 12/12 (revisão da integração): a prova usava o mascararTexto (só 9+ dígitos) e a transcrição, a
+// regra da janela do documento; o pedaço do CPF dito junto do sim ficava cru na prova, que não tem prazo.
+test('prova do consentimento com a máscara da transcrição: pedaço de CPF junto do sim não fica na prova', async () => {
+  const linhas = [];
+  const log = { info: (m) => linhas.push(m), warn: (m) => linhas.push(m), error() {} };
+  const t = await conversando({ log });
+  t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+  t.motor.falarUsuario('sim, pode, o final do CPF é 488 52');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('tenho 25');
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  const corpo = t.api.de('iaPedido')[0][2];
+  assert.deepEqual([corpo.consentimento_rosto, corpo.maior_idade], [true, true]);
+  assert.match(corpo.prova_consentimento.rosto, /^sim, pode/);
+  assert.doesNotMatch(corpo.prova_consentimento.rosto, /488|52/);
+  assert.match(corpo.prova_consentimento.idade, /^tenho 25/);
+  assert.ok(!linhas.some((l) => /488/.test(l)), linhas.join('\n'));
+});
+
 test('sem sim claro, ou prova inventada pelo modelo: nada de prova no pedido', async () => {
   const t = await conversando();
   t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');

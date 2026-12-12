@@ -17,9 +17,9 @@ import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { conferirConsentimento, idadeNaFala, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
+import { conferirConsentimento, idadeNaFala, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
-import { mascararTexto, mascararTranscricao } from './mascara.js';
+import { mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
 import { negaIdentidade } from './identidade.js';
 import { lerSoletracao, formaDaJanela, trocarPelaSoletracao } from './soletracao.js';
@@ -796,15 +796,23 @@ export function criarAgente({
     const saida = { ...args };
     if (args.consentimento_rosto === true) saida.consentimento_rosto = c.consentimento_rosto;
     if (args.maior_idade === true) saida.maior_idade = c.maior_idade;
-    const fala = (v) => (v == null ? '-' : `"${mascararTexto(v).slice(0, 120)}"`);
+    const fala = (v) => (v == null ? '-' : `"${v.slice(0, 120)}"`);
     if (c.consentimento_rosto && c.maior_idade) {
-      log.info(`${tag} consentimento_rosto mantido: rosto=${fala(c.prova.rosto)} idade=${fala(c.prova.idade)}`);
+      // 12/12 (revisão da integração): a prova sai da transcrição JÁ mascarada (mascararTranscricao, a
+      // regra da transcrição guardada: janela do documento e soma entre falas). Com o mascararTexto (só
+      // 9+ dígitos) o "sim, pode, o final do CPF é 488 52" saía mascarado na transcrição e cru na prova,
+      // que fica enquanto a declaração existir. Mesmas falas (a máscara é fala a fala, mesmo índice);
+      // a decisão acima segue na transcrição bruta.
+      const mascaradas = respostasDoConsentimento(mascararTranscricao(s.transcricao));
+      const rosto = mascaradas.rosto ?? '[removido]';
+      const idade = mascaradas.idade ?? '[removido]';
+      log.info(`${tag} consentimento_rosto mantido: rosto=${fala(rosto)} idade=${fala(idade)}`);
       // C06 (12/12): a prova ia só ao journald e à transcrição (30 dias); agora segue no pedido e fica
       // gravada com a declaração. Mascarada (sem documento nem telefone) e curta.
       saida.prova_consentimento = {
         versao: VERSAO_PERGUNTAS_CONSENTIMENTO,
-        rosto: mascararTexto(c.prova.rosto).slice(0, 200),
-        idade: mascararTexto(c.prova.idade).slice(0, 200),
+        rosto: rosto.slice(0, 200),
+        idade: idade.slice(0, 200),
       };
     } else {
       log.info(`${tag} consentimento_rosto rebaixado (rosto=${c.consentimento_rosto}, maior_idade=${c.maior_idade}; sem sim claro na fala do visitante)`);

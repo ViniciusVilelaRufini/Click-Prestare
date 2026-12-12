@@ -157,6 +157,16 @@ export function rostoNaFala(transcricao) {
 }
 
 /**
+ * As respostas do visitante às perguntas do rosto e da idade, só o texto (sem avaliar). 12/12 (revisão
+ * da integração): o agente monta a prova do consentimento com isto sobre a transcrição JÁ mascarada
+ * (mascararTranscricao, a mesma regra da transcrição guardada); a decisão segue na bruta.
+ */
+export function respostasDoConsentimento(transcricao) {
+  const lista = Array.isArray(transcricao) ? transcricao : [];
+  return { rosto: respostaA(lista, PERGUNTA_ROSTO), idade: respostaA(lista, PERGUNTA_IDADE) };
+}
+
+/**
  * Confere o que o modelo mandou em `avisar_morador` contra a transcrição. Só rebaixa (true → false),
  * nunca promove. `prova`: a fala que manteve cada verdadeiro (null quando não manteve).
  */
