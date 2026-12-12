@@ -12,7 +12,7 @@
 // nada) chega à IA como o aviso [sistema] que a API real manda (textoAvisoIa), por `avisar(texto)`.
 // A foto do rosto (tirar_foto) responde ok, ou a sequência de motivos do cenário (`foto`).
 import { acharUnidade, textoSimples } from './logica-api/unidade-falada.js';
-import { nomesBatem, nomeParecidoComBloqueado, primeirosNomesBatem } from './logica-api/nome-falado.js';
+import { nomesBatem, nomeParecidoComBloqueado, primeirosNomesBatem, semTratamento } from './logica-api/nome-falado.js';
 import {
   cpfDitoInvalido,
   documentoFalado,
@@ -25,7 +25,16 @@ import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
 import { textoAvisoIa } from './logica-api/aviso-ia.js';
 import { tokensDeNomes } from './logica-api/nomes-conhecidos.js';
-import { CONSULTAS_COM_PEDIDO_DE_NOME, FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
+import {
+  CONSULTAS_COM_PEDIDO_DE_NOME,
+  FALA_PELO_NOME,
+  LIMITES_NOME_MORADOR,
+  ORIENTACAO_PEDIR_NOME_COMPLETO,
+  ORIENTACAO_PEDIR_UNIDADE,
+  ROTULO_PELO_NOME,
+  acharUnidadeDoMorador,
+  nomeDoMoradorCompleto,
+} from './logica-api/morador-falado.js';
 import { unicoPeloNomeFalado } from './logica-api/nome-tolerante.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
@@ -304,7 +313,8 @@ export function criarApiFalsa({
     }, async () => {
       const temNome = nomeMorador !== undefined && nomeMorador !== null;
       const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
-      const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
+      // Desencontros 12/12: sem o tratamento ("Dona Mariana"), como a API.
+      const nome = temNome ? semTratamento(textoObrigatorio(nomeMorador, 'nome_morador')) : null;
       contar('unidade');
       // Revisão C1: achada pelo nome, toda consulta seguinte devolve a mesma resposta.
       if (estado.unidade_pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
@@ -328,7 +338,9 @@ export function criarApiFalsa({
       const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades(), undefined, { tolerante: true });
       if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) {
         // Bancada 01/12: nas primeiras (CONSULTAS_COM_PEDIDO_DE_NOME) → nome completo antes de bloco e
-        // apartamento; 12/12: o teto da chamada (4) é maior que isso, como na API.
+        // apartamento; 12/12: o teto da chamada (4) é maior que isso, como na API. Desencontros 12/12: o nome
+        // completo já dito → bloco e apartamento.
+        if (nomeDoMoradorCompleto(nome ?? '')) return neutra;
         return estado.consultas_pelo_nome < Math.min(CONSULTAS_COM_PEDIDO_DE_NOME, LIMITES_NOME_MORADOR.chamada)
           ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO }
           : neutra;
@@ -339,7 +351,8 @@ export function criarApiFalsa({
 
     // src/api.js: iaEsperado(id, nome, { documento, documento_tipo, tipo })
     iaEsperado: (id, nome, extra = {}) => registrar('esperado', { nome, ...extra }, async () => {
-      const n = textoObrigatorio(nome, 'nome');
+      // Desencontros 12/12: "meu nome é" e o tratamento fora, como a API.
+      const n = semTratamento(textoObrigatorio(nome, 'nome'));
       const t = extra?.tipo;
       if (t != null && (typeof t !== 'string' || !TIPOS_PEDIDO.includes(t))) throw erroHttp(400, 'tipo inválido');
       // Desencontros 12/12: com o tipo dito (passaporte e RNM com letras; órgão emissor do RG no fim).
@@ -377,7 +390,8 @@ export function criarApiFalsa({
     }),
 
     iaPedido: (id, b) => registrar('pedido', { ...b }, async () => {
-      const nome = textoObrigatorio(b?.nome, 'nome');
+      // Desencontros 12/12: o pedido sem "meu nome é" e sem "Seu"/"Dr.", como a API.
+      const nome = semTratamento(textoObrigatorio(b?.nome, 'nome'));
       if (typeof b?.tipo !== 'string' || !TIPOS_PEDIDO.includes(b.tipo)) throw erroHttp(400, 'tipo inválido');
       // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido.
       // Desencontros 12/12: com o tipo dito; no 2º documento_invalido da chamada o aviso sai sem o documento.

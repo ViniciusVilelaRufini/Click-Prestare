@@ -100,7 +100,8 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   const { api } = montar({ cadastro });
   const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
   // Bancada 01/12: a 1ª consulta sem unidade única pede o nome completo; a última, o bloco e o apartamento.
-  assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda Lopes'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+  // Desencontros 12/12: só quando veio o primeiro nome (o completo já dito vai direto ao bloco e apartamento).
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
   assert.deepEqual(await api.iaUnidade(1, undefined, 'Paulo Reis'), neutra);
   assert.equal(api.estado.id_apartamento, null);
   // 12/12 (regressão do sintético, como a API): a 3ª consulta com o nome certo acha; o teto da chamada é 4.
@@ -131,7 +132,7 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   assert.deepEqual(await api4.iaUnidade(1, undefined, 'Mariana Albuquerque'), neutra);
   // Revisão M2: primeiro nome sem fonética.
   const { api: api5 } = montar({ cadastro });
-  assert.deepEqual(await api5.iaUnidade(1, undefined, 'Mariane Albuquerque'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+  assert.deepEqual(await api5.iaUnidade(1, undefined, 'Mariane Albuquerque'), neutra);
   // Executor: o nome vai à API e a IA recebe só o contrato.
   const { api: api3 } = montar({ cadastro });
   const executar = criarExecutor({ api: api3, idChamada: 1, log: silencio });
@@ -154,9 +155,10 @@ test('análise de 10/12: o começo do nome cortado acha pela busca tolerante, co
     assert.deepEqual(await api.iaUnidade(1, undefined, nome), achou, nome);
     assert.equal(api.estado.id_apartamento, 5, nome);
   }
+  // Desencontros 12/12: nome e sobrenome ditos → o próximo passo é o bloco e o apartamento, como a API.
   for (const nome of ['elika vilela', 'nicius lela', 'bruna vilela']) {
     const { api } = montar({ cadastro });
-    assert.deepEqual(await api.iaUnidade(1, undefined, nome), { encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME }, nome);
+    assert.deepEqual(await api.iaUnidade(1, undefined, nome), { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME }, nome);
   }
   const { api } = montar({ cadastro });
   await api.iaUnidade(1, 'bloco C 410');
@@ -500,4 +502,23 @@ test('documento_invalido com teto (2): segue sem o documento sem perder o convit
   await b.iaUnidade(1, 'bloco A 106');
   assert.deepEqual(await b.iaPedido(1, { nome: 'José Pérez', motivo: 'entrega do iFood', tipo: 'entrega', documento: 'V123456-7', documento_tipo: 'outro' }), { ok: true, estado: 'pendente' });
   assert.equal(b.estado.pedidos[0].documento, 'V1234567');
+});
+
+// Desencontros 12/12 (como a API, nome-falado.ts semTratamento): "Dona", "Seu", "Dr." e "meu nome é" não fazem
+// parte do nome — a unidade é achada pelo morador com tratamento, o convite pelo visitante que se apresenta e o
+// pedido sai sem a apresentação; com o nome completo já dito, a orientação é o bloco e o apartamento.
+test('nome com tratamento ou apresentação: unidade, convite e pedido como a API', async () => {
+  const cadastro = { ...CADASTRO, unidades: [...CADASTRO.unidades, { bloco: 'C', apto: '410', moradores: [{ nome: 'Mariana Albuquerque', app: true }] }] };
+  const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
+  const { api } = montar({ cadastro });
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'Dona Mariana Albuquerque'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+  const { api: b } = montar({ cadastro });
+  assert.deepEqual(await b.iaUnidade(1, undefined, 'Fernanda Lopes'), neutra);
+  const { api: b2 } = montar({ cadastro });
+  assert.deepEqual(await b2.iaUnidade(1, undefined, 'Dona Fernanda'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+  const { api: c } = montar();
+  await c.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await c.iaEsperado(1, 'meu nome é Vinicius Ruffini'), { esperado: 'convite' });
+  await c.iaPedido(1, { nome: 'Aqui é o Seu Vinicius Ruffini', motivo: 'visita', tipo: 'visita' });
+  assert.equal(c.estado.pedidos[0].nome, 'Vinicius Ruffini');
 });

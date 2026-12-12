@@ -6,6 +6,7 @@ import {
   nomesBatemComDocumento,
   primeirosNomesBatem,
   primeirosNomesBatemComDocumento,
+  semTratamento,
   sobrenomesBatem,
 } from './nome-falado';
 
@@ -304,5 +305,56 @@ describe('N4: família no mesmo condomínio (2º nome e agnome)', () => {
     expect(chaveDoNome('José Carlos Pereira Júnior')).toBe('jose pereira');
     expect(chaveDoNome('João Silva Jr')).toBe('joao silva');
     expect(chaveDoNome('Ana Neto')).toBe('ana neto');
+  });
+});
+
+/**
+ * Desencontros 12/12 (caçador nome#2, #3 e prompt-x-codigo#14): o tratamento ("Dona", "Seu", "Sr.", "Dr.") e a
+ * apresentação ("meu nome é", "aqui é o", "sou o") passavam para a API: o bloqueio não pegava "Seu João
+ * Batista Lima", o convite não achava "Dona Maria…" e o pedido saía "Meu Nome É Vinicius Vilela".
+ */
+describe('semTratamento', () => {
+  it('tira a apresentação e o tratamento do começo', () => {
+    for (const [dito, fica] of [
+      ['Dona Maria Aparecida dos Santos', 'Maria Aparecida dos Santos'],
+      ['Sra. Fernanda Cristina Lima', 'Fernanda Cristina Lima'],
+      ['Seu Antônio Carlos', 'Antônio Carlos'],
+      ['Senhora Fernanda Lima', 'Fernanda Lima'],
+      ['Doutor Ricardo Moreira', 'Ricardo Moreira'],
+      ['Dra. Ana Paula Ferreira', 'Ana Paula Ferreira'],
+      ['Dr Paulo Mendes', 'Paulo Mendes'],
+      ['Professor Paulo Souza', 'Paulo Souza'],
+      ['Pastor Marcos Silva', 'Marcos Silva'],
+      ['Aqui é o Seu João Batista Lima', 'João Batista Lima'],
+      ['meu nome é Vinicius Vilela', 'Vinicius Vilela'],
+      ['Meu nome é Ana Paula Rocha', 'Ana Paula Rocha'],
+      ['nome é Vinícius Vilela', 'Vinícius Vilela'],
+      ['é Vinícius Vilela', 'Vinícius Vilela'],
+      ['Me chamo Carlos Souza', 'Carlos Souza'],
+      ['Sou o Carlos Souza', 'Carlos Souza'],
+      ['Eu sou a Maria Souza', 'Maria Souza'],
+      ['É o Seu Antônio', 'Antônio'],
+      ['pra Dona Maria', 'Maria'],
+      ['Dona Ivone', 'Ivone'],
+      ['D. Maria Aparecida dos Santos', 'Maria Aparecida dos Santos'],
+      ['Seo Antônio Pereira', 'Antônio Pereira'],
+    ] as const) {
+      expect({ dito, fica: semTratamento(dito) }).toEqual({ dito, fica });
+    }
+  });
+
+  it('nome comum fica como veio; só o tratamento (sem nome depois) também fica', () => {
+    for (const nome of [
+      'Maria Aparecida', 'Senna Souza', 'Donato Lima', 'Seurat Dias', 'Ed Mota', 'Dona', 'Ester Sousa', 'Sousa Lima', 'Aquino Reis',
+      // Verificação nome#2 e #3: prenomes e sobrenomes que começam como um tratamento ficam intactos.
+      'Senhorinha Alves', 'Sergio Dona', 'Doralice Lima', 'Drauzio Varella', 'Ana Dona Silva', 'E. Silva', 'Eurico Lima', 'Ésio Lima',
+      'Donizete Ramos', 'Dorival Souza', 'Odete Lima', 'Seu', 'Sra', 'Pastora', 'D Ávila',
+    ]) {
+      expect(semTratamento(nome)).toBe(nome);
+    }
+  });
+
+  it('o bloqueio pega o nome dito com o tratamento', () => {
+    expect(nomeParecidoComBloqueado(semTratamento('Seu João Batista Lima'), 'João Batista Lima')).toBe(true);
   });
 });

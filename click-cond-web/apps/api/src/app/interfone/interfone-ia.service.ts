@@ -22,11 +22,20 @@ import { InterfonePushService } from './interfone-push.service';
 import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
 import { acharUnidade, textoSimples } from './unidade-falada';
-import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { nomeProprio, nomesBatem, primeirosNomesBatem, semTratamento } from './nome-falado';
 import { unicoPeloNomeFalado } from './nome-tolerante';
 import { nomePeloCadastro } from './nome-pelo-cadastro';
 import { cpfValido } from '../common/documento.util';
-import { CONSULTAS_COM_PEDIDO_DE_NOME, FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
+import {
+  CONSULTAS_COM_PEDIDO_DE_NOME,
+  FALA_PELO_NOME,
+  LIMITES_NOME_MORADOR,
+  ORIENTACAO_PEDIR_NOME_COMPLETO,
+  ORIENTACAO_PEDIR_UNIDADE,
+  ROTULO_PELO_NOME,
+  acharUnidadeDoMorador,
+  nomeDoMoradorCompleto,
+} from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
@@ -766,7 +775,9 @@ export class InterfoneIaService {
   async unidade(id: number, texto: unknown, nomeMorador?: unknown): Promise<RespostaUnidade> {
     const temNome = nomeMorador !== undefined && nomeMorador !== null;
     const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
-    const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
+    // Desencontros 12/12: "Dona Maria Aparecida" é a Maria Aparecida — o tratamento não entra na busca nem no
+    // teto de nomes não achados (o mesmo nome com e sem "Dona" conta uma vez).
+    const nome = temNome ? semTratamento(textoObrigatorio(nomeMorador, 'nome_morador')) : null;
     const c = await this.naIa(id);
     await this.contar(c.id, 'unidade');
     // Revisão C1: depois de a unidade vir pelo nome, toda consulta devolve a mesma resposta (nem o
@@ -805,7 +816,9 @@ export class InterfoneIaService {
     if (achado.tipo !== 'unica') await this.registrarNomeNaoAchado(c, nome ?? '');
     if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) {
       // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
-      // A mesma resposta para "ninguém" e "vários" (R-enum).
+      // A mesma resposta para "ninguém" e "vários" (R-enum). Desencontros 12/12: o nome já veio completo
+      // (decidido só pelo que foi dito) → bloco e apartamento, sem pedir de novo o que a pessoa acabou de dizer.
+      if (nomeDoMoradorCompleto(nome ?? '')) return neutra;
       return (await this.restaConsultaPeloNome(c)) ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO } : neutra;
     }
     await this.estadoComp.definir(`interfone:ia:pelo_nome:${c.id}`, true, USOS_VALIDADE_MS);
@@ -966,7 +979,8 @@ export class InterfoneIaService {
    * pergunta de novo; gasta uma das 3 consultas). Nunca devolve nomes, documentos nem horários.
    */
   async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown, tipo?: unknown): Promise<RespostaEsperado> {
-    const n = textoObrigatorio(nome, 'nome');
+    // Desencontros 12/12: "Meu nome é Carlos…" e "Seu Carlos…" conferem o convite do Carlos.
+    const n = semTratamento(textoObrigatorio(nome, 'nome'));
     if (tipo != null && (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo))) throw invalido('tipo');
     // Desencontros 12/12: o tipo dito decide a leitura (passaporte e RNM com letras; órgão emissor no fim).
     const falado = documentoFalado(textoOpcional(documento), documentoTipo);
@@ -1036,7 +1050,8 @@ export class InterfoneIaService {
     // morador e a Pessoa nova recebem o nome como nome próprio (visitante e entregador).
     const semSelo = nomeSemSelo(textoObrigatorio(b?.nome, 'nome'));
     if (!semSelo) throw invalido('nome');
-    const nomeOuvido = nomeProprio(semSelo);
+    // Desencontros 12/12: sem "meu nome é" e sem "Seu"/"Dr." — o pedido saía "Meu Nome É Vinicius Vilela".
+    const nomeOuvido = nomeProprio(semTratamento(semSelo));
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
     // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.
@@ -1389,7 +1404,9 @@ export class InterfoneIaService {
     c: { id_condominio: number },
     b: { nome?: unknown; documento?: unknown } | null | undefined,
   ): { idCondominio: number; nome: string; documento: string | null } | null {
-    const nome = textoOpcional(b?.nome);
+    // Desencontros 12/12: o bloqueio de "João Batista Lima" pega "Seu João Batista Lima".
+    const dito = textoOpcional(b?.nome);
+    const nome = dito ? semTratamento(dito) : null;
     return nome ? { idCondominio: c.id_condominio, nome, documento: documentoFalado(textoOpcional(b?.documento)).texto } : null;
   }
 

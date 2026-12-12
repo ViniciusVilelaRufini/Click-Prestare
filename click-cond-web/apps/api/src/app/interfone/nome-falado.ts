@@ -283,6 +283,48 @@ export function primeirosNomesBatemComDocumento(a: string, b: string): boolean {
 }
 
 /**
+ * Desencontros 12/12 (caçador nome#2, #3 e prompt-x-codigo#14): o que vem ANTES do nome e não é o nome — a
+ * apresentação ("meu nome é", "me chamo", "aqui é o", "sou o", um "é" ou artigo solto que o corte deixou), o
+ * destino ("pra", "pro") e o tratamento ("Dona", "Seu", "Sr.", "Sra.", "Dr.", "Dra.", "Professor", "Pastor").
+ * A IA às vezes repassa como ouviu, e a API procurava um morador chamado "Dona", não achava o convite de
+ * "Dona Maria…", o bloqueio não pegava "Seu João Batista Lima" e o pedido saía "Meu Nome É …".
+ */
+const ANTES_DO_NOME: readonly RegExp[] = [
+  /^(?:o\s+)?meu\s+nome\s+(?:é|e)\s+/iu,
+  /^nome\s+(?:é|e)\s+/iu,
+  /^(?:eu\s+)?me\s+chamo\s+/iu,
+  /^aqui\s+(?:é|e)\s+/iu,
+  /^quem\s+fala\s+(?:é|e)\s+/iu,
+  /^(?:eu\s+)?sou\s+/iu,
+  /^(?:é|e)\s+/iu,
+  /^(?:para|pra|pro)\s+/iu,
+  /^(?:o|a)\s+/iu,
+  /^(?:dona|seu|seo|sr|sra|srta|senhor|senhora|senhorita|dr|dra|doutor|doutora|prof|profa|professor|professora|pastor|pastora)\.?\s+/iu,
+  // "D. Maria": só com o ponto (o "D" solto pode ser o começo de "D'Ávila" cortado).
+  /^d\.\s*/iu,
+];
+
+/**
+ * O nome sem a apresentação e sem o tratamento do começo ("Aqui é o Seu João Batista Lima" → "João Batista
+ * Lima"). Só tira com uma palavra depois (o "Dona" sozinho fica); nome que só se parece ("Sousa", "Donato",
+ * "Ester") fica como veio.
+ */
+export function semTratamento(nome: string): string {
+  let t = String(nome ?? '').replace(/\s+/g, ' ').trim();
+  for (let mudou = true; mudou; ) {
+    mudou = false;
+    for (const re of ANTES_DO_NOME) {
+      const resto = t.replace(re, '');
+      if (resto !== t && /\p{L}/u.test(resto)) {
+        t = resto;
+        mudou = true;
+      }
+    }
+  }
+  return t;
+}
+
+/**
  * Nome como nome próprio (bancada 29/11 tarde: o pedido e a Pessoa nova saíam "nisio villela
  * ruffini"): cada palavra com a primeira letra maiúscula (também depois de hífen ou apóstrofo), o
  * resto minúsculo, acentos preservados, espaços colapsados. As partículas de/da/do/das/dos/e ficam
