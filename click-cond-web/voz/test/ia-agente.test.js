@@ -2106,6 +2106,56 @@ test('língua: espanhol na dúvida pergunta também em espanhol', async () => {
   assert.match(sistemas(t).find((x) => x.includes(DUVIDA_LINGUA)) ?? '', /¿Habla portugués\?/);
 });
 
+// Desencontros (12/12): à pergunta da língua, "Não." (o "no" do espanhol transcrito), "No.", "Só um
+// pouco" e "Mais ou menos" eram voto de português ou neutros, e o próximo "Sim" (o "sí") apagava a
+// dúvida: a foto e o consentimento saíam de quem disse que não fala português.
+const PERGUNTA_LINGUA = 'Você fala português? / ¿Habla portugués?';
+const RESPOSTA_ROSTO = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+
+test('língua (desencontros): "Não"/"No"/"um pouco" à pergunta da língua liga a trava do estrangeiro (sem foto)', async () => {
+  for (const resposta of ['Não.', 'No.', 'No, no.', 'Sim, um pouquinho.', 'Mais ou menos.', 'Não, não falo.']) {
+    const t = await conversando();
+    t.motor.falarUsuario('Hola, buenas tardes.');
+    await t.tempo.avancar(3000);
+    t.motor.falarIa(PERGUNTA_LINGUA);
+    t.motor.falarUsuario(resposta);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Qual o seu nome completo?');
+    t.motor.falarUsuario('Lucía Fernández.');
+    await t.tempo.avancar(3000);
+    t.motor.falarIa(RESPOSTA_ROSTO);
+    t.motor.falarUsuario('Sim.');
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Você tem 18 anos ou mais?');
+    t.motor.falarUsuario('Sim.');
+    await t.tempo.avancar(100);
+    assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 1, resposta);
+    assert.match(sistemas(t).find((x) => x.includes(INSTRUCAO_ESTRANGEIRO)), /espanhol/, resposta);
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.equal(r.erro, 'visitante_estrangeiro', resposta);
+    assert.equal(t.api.de('iaFoto').length, 0, resposta);
+  }
+});
+
+test('língua (desencontros): o "Sim"/"Falo" à pergunta da língua e o "Não" a outra pergunta não ligam a trava', async () => {
+  for (const [primeira, pergunta, resposta] of [
+    ['Buenas tardes, tchê.', PERGUNTA_LINGUA, 'Sim.'],
+    ['Hello, good afternoon.', PERGUNTA_LINGUA, 'Falo.'],
+    ['Hello, good afternoon.', PERGUNTA_LINGUA, 'Não entendi.'],
+    ['Hello, good afternoon.', 'Você tem convite?', 'Não.'],
+  ]) {
+    const t = await conversando();
+    t.motor.falarUsuario(primeira);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa(pergunta);
+    t.motor.falarUsuario(resposta);
+    await t.tempo.avancar(100);
+    assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 0, `${primeira} / ${resposta}`);
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.notEqual(r.erro, 'visitante_estrangeiro', `${primeira} / ${resposta}`);
+  }
+});
+
 test('língua: brasileiro com sobrenome estrangeiro e entregador com "ok/delivery" não disparam nada', async () => {
   for (const falas of [
     ['Pedro Dias', 'Pedro Dias', 'isso'],

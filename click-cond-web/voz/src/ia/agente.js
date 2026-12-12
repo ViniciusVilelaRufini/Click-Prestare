@@ -18,7 +18,7 @@ import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
 import { conferirConsentimento, idadeNaFala, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
-import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
+import { avaliarLingua, ehNomeDoVisitante, negouPortugues, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
 import { negaIdentidade } from './identidade.js';
@@ -309,6 +309,7 @@ export function criarAgente({
     ultimaFalaVisitanteEm: null,
     estrangeiro: false, // a trava do visitante estrangeiro está ligada (uma vez por chamada)
     duvidaLingua: false, // a IA já foi mandada perguntar se o visitante fala português
+    idiomaDuvida: null, // en | es: a língua que levantou a dúvida (vale se a pessoa disser que não fala)
     idioma: null, // en | es: a língua do visitante estrangeiro (para as orientações)
     falhasUnidade: 0, // identificar_unidade sem unidade depois da marca de estrangeiro
     nomesConhecidos: null, // tokens de nome do condomínio (ia/nomes); null até chegar ou sem a rota
@@ -621,13 +622,17 @@ export function criarAgente({
     );
     if (decisao === 'duvida' && !s.duvidaLingua) {
       s.duvidaLingua = true;
+      s.idiomaDuvida = idioma;
       log.info(`${tag} talvez o visitante não fale português (${idioma ?? '?'}): a IA pergunta`);
       enviarSistema(instrucaoDuvidaLingua(idioma));
     }
-    if (decisao !== 'estrangeiro') return;
+    // Desencontros (12/12): na dúvida, a resposta à pergunta da língua decide pelo sentido — "Não", "No",
+    // "só um pouco" dizem que a pessoa não fala português (o "não" contava como voto de português).
+    const negou = decisao !== 'estrangeiro' && s.duvidaLingua && negouPortugues(s.transcricao);
+    if (decisao !== 'estrangeiro' && !negou) return;
     s.estrangeiro = true;
-    log.warn(`${tag} visitante estrangeiro detectado pelas falas; a IA é mandada avisar o morador sem consentimento nem cadastro`);
-    s.idioma = idioma;
+    log.warn(`${tag} visitante estrangeiro detectado pelas falas${negou ? ' (disse que não fala português)' : ''}; a IA é mandada avisar o morador sem consentimento nem cadastro`);
+    s.idioma = idioma ?? s.idiomaDuvida;
     enviarSistema(instrucaoEstrangeiro(idioma, s.aviso.unidade === true));
   }
 
