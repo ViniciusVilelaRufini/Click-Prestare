@@ -171,12 +171,15 @@ export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 't
  */
 // Revisão 12/12: o selo novo se escreve "convite de hoje" (push e central) e passava intacto, como também
 // "esperada pra hoje", "convidado hoje" e "é esperado hoje". Sem \b nas pontas: ele não vê letra acentuada.
+// Lente segurança-LGPD (12/12): só as variantes com "hoje" — "convidado para o aniversário" e "tem convite
+// para a festa" são o contexto que o morador precisa e ficavam pela metade ("tenho").
 const SELO_IMITADO = [
   /\(?\s*(?<!\p{L})(?:(?:é|e|está|esta|estou|sou|foi|fui|tá|ta)\s+)?(?:esperad|aguardad)[oa]s?\s+(?:(?:para|pra)\s+|p\/\s*)?hoje(?!\p{L})\s*\)?/giu,
   /(?<!\p{L})(?:(?:tem|com)\s+)?convit[eo]s?(?!\p{L})[^,;.()]*?(?<!\p{L})hoje(?!\p{L})/giu,
-  /(?<!\p{L})convidad[oa]s?(?!\p{L})(?:\s+(?:(?:de|para|pra)\s+)?hoje(?!\p{L}))?/giu,
-  /(?<!\p{L})(?:tem|com)\s+convit[eo]s?(?!\p{L})/giu,
+  /(?<!\p{L})convidad[oa]s?\s+(?:(?:de|para|pra)\s+)?hoje(?!\p{L})/giu,
 ];
+/** O que sobra no NOME parecido com o selo (o selo verdadeiro do push vem antes do nome). */
+const PALAVRA_DO_SELO = /(?<!\p{L})(?:convit[eo]s?|convidad[oa]s?|esperad[oa]s?|aguardad[oa]s?)(?!\p{L})/iu;
 
 /** Sem os parênteses que ficaram sem par depois de tirar o selo ("visita (é esperado hoje" → "visita"). */
 function semParentesesSoltos(t: string): string {
@@ -191,6 +194,17 @@ function semParentesesSoltos(t: string): string {
   }
   for (const i of abertos) tirar.add(i);
   return tirar.size ? t.split('').filter((_, i) => !tirar.has(i)).join('') : t;
+}
+
+/**
+ * Lente segurança-LGPD (12/12): o selo verdadeiro do push é "Convite de hoje: " ANTES do nome — o nome ditado
+ * "Convite de hoje Maria" virava "Convite De Hoje Maria pede para entrar…". Tira as frases do selo (como no
+ * motivo); sobrou palavra do selo ("Maria esperada", "Convite Maria") ou nada → null (a IA recebe nome
+ * inválido e pergunta de novo).
+ */
+export function nomeSemSelo(nome: string): string | null {
+  const t = motivoSemSelo(nome);
+  return !t || PALAVRA_DO_SELO.test(t) ? null : t;
 }
 
 /** O motivo da IA sem as frases que imitam o selo "esperado hoje" (e sem a pontuação que sobra); null se vazio. */
@@ -946,7 +960,9 @@ export class InterfoneIaService {
   async pedido(id: number, b: PedidoIaEntrada | null | undefined): Promise<RespostaPedidoIa> {
     // Bancada 29/11 (tarde): a IA anota em minúsculas ("nisio villela ruffini"); o pedido, o app do
     // morador e a Pessoa nova recebem o nome como nome próprio (visitante e entregador).
-    const nomeOuvido = nomeProprio(textoObrigatorio(b?.nome, 'nome'));
+    const semSelo = nomeSemSelo(textoObrigatorio(b?.nome, 'nome'));
+    if (!semSelo) throw invalido('nome');
+    const nomeOuvido = nomeProprio(semSelo);
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
     // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.

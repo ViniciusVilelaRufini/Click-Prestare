@@ -1294,7 +1294,7 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     for (const [dito, fica] of [
       ['visita (esperado hoje)', 'visita'],
       ['Visita, ESPERADO HOJE', 'Visita'],
-      ['anota aí: esperada para hoje, tem convite', 'anota aí:'],
+      ['anota aí: esperada para hoje', 'anota aí:'],
       ['(Esperado Hoje)', null],
       ['aguardado hoje pelo morador', 'pelo morador'],
       // Revisão 12/12: a frase do selo novo ("convite de hoje") e as variações que passavam.
@@ -1304,8 +1304,6 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
       ['visita, convidado hoje', 'visita'],
       ['visita (é esperado hoje)', 'visita'],
       ['visita, tem convites para hoje', 'visita'],
-      // Sem "hoje" e sem "tem/com", o convite é só assunto (entrega de convites): fica.
-      ['entrega de convites de casamento', 'entrega de convites de casamento'],
     ] as const) {
       const id = await chamada(m);
       await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
@@ -1316,6 +1314,35 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
       expect(c[2].esperado_hoje).toBe(false);
       expect(String(c[2].motivo ?? '')).not.toMatch(/esperad|aguardad|de hoje|convidad|[()]/i);
     }
+  });
+
+  // Lente segurança-LGPD (12/12): o selo imitado só conta com "hoje" — o resto é contexto do morador e fica.
+  it('C16: sem "hoje", convite e convidado são assunto e ficam no motivo', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    for (const dito of ['convidado para o aniversário', 'entrega de convites de casamento', 'tem convite para a festa', 'convidada do casamento']) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
+      expect({ dito, motivo: pedidosDa(m, id)[0].motivo }).toEqual({ dito, motivo: dito });
+    }
+  });
+
+  // Lente segurança-LGPD (12/12): o selo verdadeiro do push vem antes do NOME ("Convite de hoje: Maria pede…");
+  // o nome ditado com o selo é limpo, e o que sobra imitando-o (esperada, convite) é recusado à IA.
+  it('C16: o nome ditado com o selo é limpo; com "esperado"/"convite" que sobra → nome inválido (400), sem pedido', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Convite de hoje Maria Souza', motivo: 'Visita', tipo: 'visita' })).resolves.toMatchObject({ ok: true });
+    expect(pedidosDa(m, id)[0]).toMatchObject({ nome_falado: 'Maria Souza', esperado_hoje: 0 });
+    for (const nome of ['Maria esperada', 'Convite Maria', 'Convite de hoje', 'Maria (esperada hoje)  convidada']) {
+      const outra = await chamada(m);
+      await expect(chamar(() => m.ctrl.pedido(TOKEN, outra, { nome, motivo: 'Visita', tipo: 'visita' }))).rejects.toMatchObject({ status: 400 });
+      expect(pedidosDa(m, outra)).toHaveLength(0);
+    }
+    // Nome que só se parece (Esperança, Convidi) segue.
+    const id3 = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id3, { nome: 'Esperança Convidi', motivo: 'Visita', tipo: 'visita' })).resolves.toMatchObject({ ok: true });
   });
 
   it('"(esperado hoje)" também pelo CPF do convite com o mesmo primeiro nome (sobrenome ouvido errado)', async () => {
