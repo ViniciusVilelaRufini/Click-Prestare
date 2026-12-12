@@ -2671,6 +2671,27 @@ test('soletração: "não" na confirmação seguinte descarta o que foi lido', a
   assert.equal(nomeDoPedido(api), 'Caique Ferreira');
 });
 
+// Desencontros (12/12, sim-nao#13): "Não, tá certo", "Não, é isso mesmo" (o "não" de reforço) e a tag
+// "…, não é?" confirmam a soletração — eram lidos como correção e a grafia certa era descartada.
+test('soletração (desencontros): "não, tá certo" e "…, não é?" confirmam; "não, é com um T só" corrige', async () => {
+  const roteiro = async (resposta) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('M, A, dois T, O, S.');
+    t.motor.falarIa('Mattos, com dois T, certo?');
+    t.motor.falarUsuario(resposta);
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Matos'));
+    return nomeDoPedido(api);
+  };
+  for (const r of ['Não, tá certo.', 'Não, não, tá certo.', 'Não, é isso mesmo.', 'Não, perfeito.', 'Tá certo, não é?', 'Certinho, não é?', 'Mattos com dois T, não é?']) {
+    assert.equal(await roteiro(r), 'Carlos Mattos', r);
+  }
+  for (const r of ['Não, é com um T só.', 'Não.', 'Não é.', 'Ah, não é isso.', 'Não, tá errado.']) {
+    assert.equal(await roteiro(r), 'Carlos Matos', r);
+  }
+});
+
 // Desencontros (12/12, fala-humana#9): a pergunta de volta ("O quê?", "Não entendi") à confirmação da
 // soletração consumia a espera da resposta — a correção seguinte era ignorada, e o "Não entendi" (que
 // tem "não") descartava a soletração certa.

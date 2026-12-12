@@ -48,6 +48,16 @@ const MAX_GRUPOS_SOLETRADOS = 4;
 // Revisão N7: o "\b" depois de "é" não casa em JS ("é" não é \w): "Ah, não é isso" passava como "sim".
 // "Isso, não é?" (pergunta de confirmação) não nega.
 const NEGA_CONFIRMACAO = /^\W*(?:n[aã]o\b|errado|negativo|t[aá] errado|est[aá] errado)|^(?!\W*(?:isso|sim|certo|correto|exato)\b).*\bn[aã]o [eé](?![a-zà-ú])|\b(?:t[aá]|est[aá]) errad[oa]\b/i;
+// Desencontros (12/12, sim-nao#13): o "não" de reforço seguido da confirmação ("Não, tá certo", "Não,
+// é isso mesmo") e a tag "…, não é?" confirmam — a grafia soletrada certa era descartada.
+const NAO_QUE_CONFIRMA = /^\W*(?:n[aã]o[\s,!.]+){1,2}(?:t[aá] cert|[eé] isso|isso|perfeito|cert|exat|pode ser)/i;
+const TAG_NAO_E = /,\s*n[aã]o [eé]\s*\?\s*$/i;
+function negaConfirmacao(t) {
+  const semTag = String(t).replace(TAG_NAO_E, '');
+  const m = NAO_QUE_CONFIRMA.exec(semTag);
+  if (m && !/\bn[aã]o\b/i.test(semTag.slice(m[0].length))) return false;
+  return NEGA_CONFIRMACAO.test(semTag);
+}
 const MAX_FALAS_SOLETRANDO = 8;
 const CORTE_SILENCIO_MS = 8_000;
 const ECO_MS = 300; // barge-in no começo da fala da IA é eco do próprio áudio no facial
@@ -492,7 +502,7 @@ export function criarAgente({
       // a soletração certa. Vale a fala depois da IA repetir.
       if (perguntaDeVolta(t)) return;
       s.soletrado.aguardandoResposta = false;
-      if (NEGA_CONFIRMACAO.test(t)) {
+      if (negaConfirmacao(t)) {
         // Revisão N7: só a última soletração cai (a do sobrenome não leva junto a do primeiro nome); se
         // a própria correção vem soletrada ("não, m a t t o s"), ela entra no lugar.
         s.soletrado.grupos.pop();
