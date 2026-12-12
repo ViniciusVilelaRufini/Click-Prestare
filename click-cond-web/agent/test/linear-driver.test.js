@@ -931,10 +931,10 @@ test('Menor 5: depois de entregue, a importação não fica guardada em memória
 
 test('item 7: o agente declara a capacidade guarita no poll (query capacidades=guarita) e na telemetria', () => {
   const { CAPACIDADES, QUERY_CAPACIDADES, urlComCapacidades } = require('../src/core/capacidades');
-  assert.deepEqual([...CAPACIDADES], ['guarita']);
-  assert.equal(QUERY_CAPACIDADES, 'capacidades=guarita');
-  assert.equal(urlComCapacidades('/api/facial/agent/condo/T/poll'), '/api/facial/agent/condo/T/poll?capacidades=guarita');
-  assert.equal(urlComCapacidades('/x?a=1'), '/x?a=1&capacidades=guarita');
+  assert.deepEqual([...CAPACIDADES], ['guarita', 'rotacao_token']);
+  assert.equal(QUERY_CAPACIDADES, 'capacidades=guarita,rotacao_token');
+  assert.equal(urlComCapacidades('/api/facial/agent/condo/T/poll'), '/api/facial/agent/condo/T/poll?capacidades=guarita,rotacao_token');
+  assert.equal(urlComCapacidades('/x?a=1'), '/x?a=1&capacidades=guarita,rotacao_token');
   const fonte = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.js'), 'utf8');
   assert.match(fonte, /cloudRequest\('GET', urlComCapacidades\(`\/api\/facial\/agent\/condo\/\$\{token\}\/poll`\)\)/);
   assert.ok(!/cloudRequest\('GET', `\/api\/facial\/agent\/condo\/\$\{token\}\/poll`\)/.test(fonte), 'sobrou poll sem capacidades');
@@ -944,7 +944,7 @@ test('item 7: o agente declara a capacidade guarita no poll (query capacidades=g
     pendentes: () => 0,
     iniciadoEm: 'x',
   });
-  assert.deepEqual(payload.capacidades, ['guarita']);
+  assert.deepEqual(payload.capacidades, ['guarita', 'rotacao_token']);
 });
 
 test('item 7: device tipo guarita nunca cai no REST genérico/ping HTTP — qualquer fabricante; modo legado o ignora com aviso', () => {

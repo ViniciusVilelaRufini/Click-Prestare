@@ -82,6 +82,7 @@ const {
   TIPO_GUARITA,
 } = require('./drivers/registro');
 const { urlComCapacidades } = require('./core/capacidades');
+const { novoTokenDoPoll, gravarTokenNoEnv } = require('./core/rotacao-token');
 const dahuaFacial = require('./drivers/dahua-facial');
 const hikvisionFacial = require('./drivers/hikvision-facial');
 const controlidFacial = require('./drivers/controlid-facial');
@@ -508,7 +509,7 @@ async function runCondoLoop(token) {
     // Estado da atualização (campo `atualizacao`), lido na hora de cada envio.
     atualizacao: () => atualizador.estadoDaAtualizacao(),
   };
-  const telemetriaTimer = iniciarTelemetria(token, { ...opcoesTelemetria, intervaloMs: TELEMETRIA_INTERVAL_MS });
+  const telemetriaTimer = iniciarTelemetria(() => token, { ...opcoesTelemetria, intervaloMs: TELEMETRIA_INTERVAL_MS });
   // Mudou o estado da atualização → telemetria na hora (no máximo uma por
   // segundo; o último estado sempre sai). Falha de envio só loga.
   const telemetriaImediata = criarEnvioSemRajada(() => enviarTelemetria(token, opcoesTelemetria));
@@ -556,7 +557,7 @@ async function runCondoLoop(token) {
       if (!atualizadorAgendado && res.status >= 200 && res.status < 300) {
         atualizadorAgendado = true;
         atualizador.confirmarSucesso();
-        atualizador.agendarVerificacaoPeriodica(token);
+        atualizador.agendarVerificacaoPeriodica(() => token);
       }
       // Resposta que não é 2xx (5xx, 429, HTML do balanceador) ou cujo corpo
       // não é o JSON esperado NÃO é "nenhum aparelho": vira erro do laço — o
@@ -574,6 +575,19 @@ async function runCondoLoop(token) {
       // imediata, solta do laço (não é aguardada). Flag repetida ou
       // verificação já em curso não empilham (core/verificacao-forcada.js).
       if (body.verificar_atualizacao === true) verificacaoForcada.pedir(token);
+      // Rotação do AGENT_TOKEN (core/rotacao-token.js): grava o novo no .env
+      // (atômico) e só então passa a usá-lo — o próximo poll já sai com ele e a
+      // API, ao ver o novo em uso, aposenta o antigo. Falha aqui nunca derruba o laço.
+      try {
+        const novo = novoTokenDoPoll(body, token);
+        if (novo && gravarTokenNoEnv(configDir(), novo)) {
+          token = novo;
+          AGENT_TOKEN = novo;
+          console.log(`[agente] token do agente trocado (rotação automática): ...${novo.slice(-6)}`);
+        }
+      } catch (e) {
+        console.error(`[agente] falha ao aplicar o token novo: ${(e && e.message) || e}`);
+      }
       // Só entradas com device e id (o corpo vem de fora: uma entrada torta
       // derrubava a iteração inteira ao ler o id do device — nenhum comando
       // de nenhum aparelho era executado naquele poll).

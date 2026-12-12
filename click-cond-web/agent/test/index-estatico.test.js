@@ -157,7 +157,7 @@ test('index.js: estado da atualização vai na telemetria e cada mudança dispar
   assert.match(fonte, /aoMudarEstado: \(\) => aoMudarEstadoDaAtualizacao\(\),/);
   const laco = fonte.slice(fonte.indexOf('async function runCondoLoop'), fonte.indexOf('async function runDeviceLoop'));
   assert.match(laco, /atualizacao: \(\) => atualizador\.estadoDaAtualizacao\(\),/);
-  assert.match(laco, /iniciarTelemetria\(token, \{ \.\.\.opcoesTelemetria, intervaloMs: TELEMETRIA_INTERVAL_MS \}\)/);
+  assert.match(laco, /iniciarTelemetria\(\(\) => token, \{ \.\.\.opcoesTelemetria, intervaloMs: TELEMETRIA_INTERVAL_MS \}\)/);
   assert.match(
     laco,
     /const telemetriaImediata = criarEnvioSemRajada\(\(\) => enviarTelemetria\(token, opcoesTelemetria\)\);\s*aoMudarEstadoDaAtualizacao = \(\) => telemetriaImediata\.pedir\(\);/,

@@ -129,9 +129,11 @@ async function enviarTelemetria(token, opcoes) {
  * chamador poder cancelar se precisar.
  */
 function iniciarTelemetria(token, { intervaloMs = INTERVALO_PADRAO_MS, ...opcoes }) {
-  void enviarTelemetria(token, opcoes);
+  // `token` pode ser função (rotação do AGENT_TOKEN: lê o atual a cada envio).
+  const tk = () => (typeof token === 'function' ? token() : token);
+  void enviarTelemetria(tk(), opcoes);
   const timer = setInterval(() => {
-    void enviarTelemetria(token, opcoes);
+    void enviarTelemetria(tk(), opcoes);
   }, intervaloMs);
   timer.unref?.();
   return timer;

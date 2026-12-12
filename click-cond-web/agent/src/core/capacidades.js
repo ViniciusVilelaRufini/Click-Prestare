@@ -10,7 +10,7 @@
  * declaração, a API só entrega o Guarita a quem diz saber falar com ele.
  */
 
-const CAPACIDADES = Object.freeze(['guarita']);
+const CAPACIDADES = Object.freeze(['guarita', 'rotacao_token']);
 const QUERY_CAPACIDADES = `capacidades=${CAPACIDADES.join(',')}`;
 
 /** Acrescenta `capacidades=...` à URL do poll (preserva query existente). */

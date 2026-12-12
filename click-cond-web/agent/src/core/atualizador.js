@@ -860,8 +860,10 @@ function criarAtualizador(deps = {}) {
    *  `core/telemetria.js#iniciarTelemetria`: devolve o timer (com `unref()`)
    *  para o chamador guardar o handle. */
   function agendarVerificacaoPeriodica(token, intervaloMs = INTERVALO_VERIFICACAO_MS) {
-    void verificar(token);
-    const timer = setInterval(() => void verificar(token), intervaloMs);
+    // `token` pode ser função (rotação do AGENT_TOKEN: lê o atual a cada verificação).
+    const tk = () => (typeof token === 'function' ? token() : token);
+    void verificar(tk());
+    const timer = setInterval(() => void verificar(tk()), intervaloMs);
     timer.unref?.();
     return timer;
   }
