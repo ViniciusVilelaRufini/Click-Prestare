@@ -10,7 +10,7 @@ import { ConfirmService } from '../shared/confirm.service';
 /** Cards do modal de detalhes abrem uma sub-tela (foco); Esc volta da sub-tela antes de fechar o modal. */
 describe('VisitantesPageComponent — foco do detalhe', () => {
   const detalhes = {
-    visitante: { id: 1, nome: 'Fulano', dias_semana: 'seg,qua', data_hora_inicio: null, data_hora_termino: null },
+    visitante: { id: 1, nome: 'Fulano', dias_semana: 'seg,qua', data_hora_inicio: null, data_hora_termino: '2099-12-31T02:59:59.000Z' },
     stats: {
       totalEntradas: 2, totalSaidas: 1, totalNegados: 1, primeiraVisita: null, ultimaVisita: null,
       acessosFaciais: 1, acessosPin: 1, tempoMedioMs: null, permanenciaCount: 0, apartamentosVisitados: [],
@@ -66,7 +66,7 @@ describe('VisitantesPageComponent — foco do detalhe', () => {
 
   it('diasPermitidosTexto: recorrente vira texto legível; sem dias vira null', () => {
     const t = build();
-    expect(t.diasPermitidosTexto({ dias_semana: 'seg,qua' } as any)).toBe('Seg, Qua');
+    expect(t.diasPermitidosTexto({ dias_semana: 'seg,qua', data_hora_termino: '2099-12-31T02:59:59.000Z' } as any)).toBe('Seg, Qua');
     expect(t.diasPermitidosTexto({ dias_semana: null } as any)).toBeNull();
     expect(t.diasPermitidosTexto(null)).toBeNull();
   });

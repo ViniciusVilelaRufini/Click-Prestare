@@ -61,7 +61,7 @@ describe('VisitantesPageComponent — visita de um dia com dias_semana', () => {
     apartamentosVisitados: [],
   } as unknown as Pessoa;
 
-  const recorrente = { ...doInterfone, dias_semana: 'seg,qua', dias_semana_termino: null } as unknown as Pessoa;
+  const recorrente = { ...doInterfone, dias_semana: 'seg,qua', dias_semana_termino: '2099-12-31T02:59:59.000Z' } as unknown as Pessoa;
 
   it('tipo é "Visitante", não "Visitante recorrente"; a lista não mostra o dia como recorrência', () => {
     const tela = build();
