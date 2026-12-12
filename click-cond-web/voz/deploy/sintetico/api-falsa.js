@@ -254,13 +254,17 @@ export function criarApiFalsa({
   function convitesQueBatem(lista, nome, documento, documentoTipo) {
     const doc = documentoQueIdentifica(documento, documentoTipo);
     const convites = lista.filter((e) => e.tipo === 'convite');
-    const estritos = convites.filter((e) => nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome)));
-    return estritos.length ? estritos : unicoPeloNomeFalado(convites, nome, 'convite').itens;
+    // Revisão 12/12 (como a API): o convite cadastrado com tratamento ("Dona Cida") também sem ele.
+    const estritos = convites.filter((e) => {
+      const nomes = [e.nome, semTratamento(e.nome)];
+      return nomes.some((n) => nomesBatem(n, nome)) || (!!doc && e.documento === doc && nomes.some((n) => primeirosNomesBatem(n, nome)));
+    });
+    return estritos.length ? estritos : unicoPeloNomeFalado(convites.map((e) => ({ ...e, nome: semTratamento(e.nome) })), nome, 'convite').itens;
   }
   /** temConviteHoje (R-enum): o sufixo só com o DOCUMENTO do convite de hoje + o primeiro nome. */
   function conviteBatePeloDocumento(lista, nome, documento, documentoTipo) {
     const doc = documentoQueIdentifica(documento, documentoTipo);
-    return !!doc && lista.some((e) => e.tipo === 'convite' && e.documento === doc && primeirosNomesBatem(e.nome, nome));
+    return !!doc && lista.some((e) => e.tipo === 'convite' && e.documento === doc && [e.nome, semTratamento(e.nome)].some((n) => primeirosNomesBatem(n, nome)));
   }
 
   function responderMorador(p) {

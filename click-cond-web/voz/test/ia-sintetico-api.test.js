@@ -538,6 +538,14 @@ test('nome com tratamento ou apresentação: unidade, convite e pedido como a AP
   assert.deepEqual(await c.iaEsperado(1, 'meu nome é Vinicius Ruffini'), { esperado: 'convite' });
   await c.iaPedido(1, { nome: 'Aqui é o Seu Vinicius Ruffini', motivo: 'visita', tipo: 'visita' });
   assert.equal(c.estado.pedidos[0].nome, 'Vinicius Ruffini');
+  // Revisão 12/12: o convite cadastrado com tratamento ("Dona Cida") é achado e dá o selo com ou sem ele.
+  for (const dito of ['Dona Cida', 'Cida']) {
+    const { api: d } = montar({ cadastro: { ...CADASTRO, convites: [{ unidade: 'A 106', nome: 'Dona Cida', documento: 'MG1234567' }] } });
+    await d.iaUnidade(1, 'bloco A 106');
+    assert.deepEqual(await d.iaEsperado(1, dito), { esperado: 'convite' }, dito);
+    await d.iaPedido(1, { nome: dito, motivo: 'visita', tipo: 'visita', documento: 'MG 1234567', documento_tipo: 'rg' });
+    assert.ok(d.estado.pedidos[0].motivo.includes(SUFIXO_ESPERADO), dito);
+  }
 });
 
 // Desencontros 12/12 (como a API, unidade-falada.ts comNumeroAnterior e as orientações): a escolha do bloco sem o

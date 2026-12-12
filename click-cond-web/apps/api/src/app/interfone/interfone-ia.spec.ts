@@ -991,6 +991,28 @@ describe('portaria virtual — nome com tratamento ou apresentação (desencontr
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Seu Carlos Souza' })).resolves.toEqual({ esperado: 'convite' });
   });
 
+  it('convite cadastrado com tratamento ("Dona Cida", "Seu Zé Carlos") é achado pelo nome dito com ou sem ele (revisão 12/12)', async () => {
+    for (const [cadastrado, ditos] of [
+      ['Dona Cida', ['Dona Cida', 'Cida']],
+      ['Seu Zé Carlos', ['Seu Zé Carlos', 'Zé Carlos']],
+    ] as const) {
+      const m = montar();
+      m.ia.limitePorUnidade5min = 99;
+      m.ia.limites = { ...m.ia.limites, esperado: 10 };
+      m.tabelas['pessoas'].find((p: any) => p.id === 1).nome = cadastrado;
+      for (const nome of ditos) {
+        const id = await chamada(m);
+        await expect(m.ctrl.esperado(TOKEN, id, { nome })).resolves.toEqual({ esperado: 'convite' });
+        // O selo "(esperado hoje)" pelo documento do convite + o primeiro nome, também sem o tratamento.
+        await m.ctrl.pedido(TOKEN, id, { nome, tipo: 'visita', documento: 'MG 1234567', documento_tipo: 'rg' });
+        expect({ cadastrado, nome, selo: pedidosDa(m, id)[0].esperado_hoje }).toEqual({ cadastrado, nome, selo: 1 });
+      }
+      // Continua: o tratamento sozinho não acha o convite de outra pessoa.
+      const id = await chamada(m);
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: cadastrado.startsWith('Dona') ? 'Dona Maria' : 'Seu Antônio' })).resolves.toEqual({ esperado: 'nao' });
+    }
+  });
+
   it('o nome confirmado no chamar_morador vai à conferência de bloqueio sem o tratamento', async () => {
     const m = montar();
     const id = await chamada(m);

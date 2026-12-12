@@ -628,8 +628,13 @@ export { nomesBatem };
 function convitesQueBatem(lista: EsperadoParaConferir[], nome: string, documento: string | null, documentoTipo?: unknown): EsperadoParaConferir[] {
   const doc = documentoQueIdentifica(documento, documentoTipo);
   const convites = lista.filter((e) => e.tipo === 'convite');
-  const estritos = convites.filter((e) => nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome)));
-  return estritos.length ? estritos : unicoPeloNomeFalado(convites, nome, 'convite').itens;
+  // Revisão 12/12: o nome dito chega sem o tratamento (semTratamento); o convite cadastrado como "Dona Cida" ou
+  // "Seu Zé" (comum para diarista e prestador) é comparado também sem ele (só amplia).
+  const estritos = convites.filter((e) => {
+    const nomes = [e.nome, semTratamento(e.nome)];
+    return nomes.some((n) => nomesBatem(n, nome)) || (!!doc && e.documento === doc && nomes.some((n) => primeirosNomesBatem(n, nome)));
+  });
+  return estritos.length ? estritos : unicoPeloNomeFalado(convites.map((e) => ({ ...e, nome: semTratamento(e.nome) })), nome, 'convite').itens;
 }
 
 /**
@@ -1229,7 +1234,8 @@ export class InterfoneIaService {
     const doc = documentoQueIdentifica(documento, documentoTipo);
     if (!doc) return false;
     const lista = await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora());
-    return lista.some((e) => e.tipo === 'convite' && e.documento === doc && primeirosNomesBatem(e.nome, nome));
+    // Revisão 12/12: o convite cadastrado com tratamento ("Dona Cida") também sem ele, como em convitesQueBatem.
+    return lista.some((e) => e.tipo === 'convite' && e.documento === doc && [e.nome, semTratamento(e.nome)].some((n) => primeirosNomesBatem(n, nome)));
   }
 
   // ─────────────────────────────────────────── situacao_do_pedido
