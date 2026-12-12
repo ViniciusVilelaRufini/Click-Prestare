@@ -85,9 +85,21 @@ describe('VisitasService', () => {
     });
     const gravado = () => mockPrisma.visitas.create.mock.calls[0][0].data.data_hora_termino;
 
-    it('visitante sem término: fim de hoje em Brasília', async () => {
-      await service.criarVisita({ id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'V' } });
-      expect(gravado()).toEqual(intervaloHojeBrasilia(new Date()).fim);
+    const comRelogio = async (iso: string, fn: () => Promise<void>) => {
+      jest.useFakeTimers({ now: new Date(iso), doNotFake: ['nextTick', 'setImmediate', 'setTimeout', 'setInterval', 'queueMicrotask'] });
+      try { await fn(); } finally { jest.useRealTimers(); }
+    };
+    it('visitante sem término: fim de hoje em Brasília (antes das 22:00)', async () => {
+      await comRelogio('2026-12-11T18:00:00Z', async () => { // 15:00 em Brasília
+        await service.criarVisita({ id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'V' } });
+        expect(gravado()).toEqual(intervaloHojeBrasilia(new Date()).fim);
+      });
+    });
+    it('visitante sem término a partir das 22:00: vale até o fim do dia seguinte', async () => {
+      await comRelogio('2026-12-12T01:30:00Z', async () => { // 22:30 de 11/12 em Brasília
+        await service.criarVisita({ id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'V' } });
+        expect(gravado()).toEqual(intervaloHojeBrasilia(new Date(Date.now() + 86_400_000)).fim);
+      });
     });
     it('prestador sem término: 365 dias (fim do dia)', async () => {
       await service.criarVisita({ id_condominio: 1, id_apartamento: 101, pessoa: { nome: 'V' }, is_prestador: 1 });
