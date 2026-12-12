@@ -106,6 +106,31 @@ function quem(ehVoce: boolean, nome: string | null | undefined, verbo: string): 
 }
 
 /**
+ * Auditoria 12/12 (C15, LGPD Art. 6º, III — minimização): quem atendeu e quem abriu, como o app do
+ * morador `uid` recebe. Porteiro, operador da central (funcionário que atende vários condomínios),
+ * responsável de plantão e outro morador: só o primeiro nome — a mesma regra que a central já usa na
+ * direção contrária (nomesDoHistorico). Inteiros só o próprio morador e o rótulo da portaria virtual.
+ * A coluna de quem abriu não guarda o papel: é o próprio morador quando bate com o nome dele como quem
+ * atendeu ou como quem autorizou o pedido da unidade. O nome completo fica no console e na auditoria.
+ */
+export function nomesParaApp(
+  c: Pick<ChamadaHistorico, 'atendida_por_tipo' | 'atendida_por_id' | 'atendida_por_nome' | 'porta_aberta_por_nome'>,
+  uid: number,
+  pedido?: Pick<PedidoHistorico, 'estado' | 'respondido_por_id' | 'respondido_por_nome'> | null,
+): { atendida_por_nome: string | null; porta_aberta_por_nome: string | null } {
+  const atendeu = c.atendida_por_nome ?? null;
+  const abriu = c.porta_aberta_por_nome ?? null;
+  const atendeuEuMesmo = c.atendida_por_tipo === 'morador' && c.atendida_por_id === uid;
+  const inteiroAtendeu = atendeuEuMesmo || c.atendida_por_tipo === 'ia';
+  const autorizeiEu = pedido?.estado === 'autorizado' && pedido.respondido_por_id === uid;
+  const abriEuMesmo = abriu !== null && ((atendeuEuMesmo && abriu === atendeu) || (autorizeiEu && abriu === (pedido?.respondido_por_nome ?? null)));
+  return {
+    atendida_por_nome: inteiroAtendeu ? atendeu : primeiroNome(atendeu),
+    porta_aberta_por_nome: abriEuMesmo ? abriu : primeiroNome(abriu),
+  };
+}
+
+/**
  * Os campos novos de um item do histórico, do ponto de vista do morador `uid`.
  * `pedido`: o último pedido do portão da chamada; `acessos`: as aberturas gravadas com ela;
  * `visita`: a visita da UNIDADE ligada à chamada (outra unidade não entra).

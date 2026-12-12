@@ -1,4 +1,4 @@
-import { enriquecerChamada, type ChamadaHistorico, type PedidoHistorico } from './historico-app';
+import { enriquecerChamada, nomesParaApp, type ChamadaHistorico, type PedidoHistorico } from './historico-app';
 
 const T0 = new Date(Date.UTC(2026, 10, 30, 15, 0, 0));
 const seg = (s: number) => new Date(T0.getTime() + s * 1000);
@@ -133,5 +133,45 @@ describe('enriquecerChamada (histórico do app)', () => {
   it('pode_cadastrar com só a foto do facial; sem nome nem foto, não', () => {
     expect(enriquecerChamada(chamada({ foto: 'f.jpg', resultado: 'atendida_morador', atendida_por_tipo: 'morador', atendida_por_id: 7 }), 7).pode_cadastrar).toBe(true);
     expect(enriquecerChamada(chamada(), 7).pode_cadastrar).toBe(false);
+  });
+});
+
+/**
+ * Auditoria 12/12 (C15, LGPD Art. 6º, III): o app do morador nunca recebe o nome completo de porteiro,
+ * operador da central ou responsável de plantão — só o primeiro nome. O próprio morador e a portaria
+ * virtual (rótulo) ficam inteiros.
+ */
+describe('nomesParaApp (quem atendeu / quem abriu no app)', () => {
+  it('operador da central: só o primeiro nome em quem atendeu e em quem abriu', () => {
+    const c = chamada({ atendida_por_tipo: 'central', atendida_por_id: 3, atendida_por_nome: 'Roberto Operador Silva', porta_aberta_por_nome: 'Roberto Operador Silva' });
+    expect(nomesParaApp(c, 7)).toEqual({ atendida_por_nome: 'Roberto', porta_aberta_por_nome: 'Roberto' });
+  });
+
+  it('porteiro: só o primeiro nome', () => {
+    const c = chamada({ atendida_por_tipo: 'portaria', atendida_por_id: 4, atendida_por_nome: '  Paulo  Porteiro Souza ', porta_aberta_por_nome: 'Paulo Porteiro Souza' });
+    expect(nomesParaApp(c, 7)).toEqual({ atendida_por_nome: 'Paulo', porta_aberta_por_nome: 'Paulo' });
+  });
+
+  it('responsável de plantão (atende como morador, mas não é quem pergunta): só o primeiro nome', () => {
+    const c = chamada({ atendida_por_tipo: 'morador', atendida_por_id: 55, atendida_por_nome: 'Sérgio Síndico Lima', porta_aberta_por_nome: 'Sérgio Síndico Lima' });
+    expect(nomesParaApp(c, 7)).toEqual({ atendida_por_nome: 'Sérgio', porta_aberta_por_nome: 'Sérgio' });
+  });
+
+  it('o próprio morador: inteiro (atendeu e abriu, ou autorizou o pedido que abriu)', () => {
+    const c = chamada({ atendida_por_tipo: 'morador', atendida_por_id: 7, atendida_por_nome: 'Ana Morador', porta_aberta_por_nome: 'Ana Morador' });
+    expect(nomesParaApp(c, 7)).toEqual({ atendida_por_nome: 'Ana Morador', porta_aberta_por_nome: 'Ana Morador' });
+    const ia = chamada({ atendida_por_tipo: 'ia', atendida_por_nome: 'Portaria virtual', porta_aberta_por_nome: 'Ana Morador' });
+    const p = pedido({ estado: 'autorizado', respondido_por_id: 7, respondido_por_nome: 'Ana Morador' });
+    expect(nomesParaApp(ia, 7, p)).toEqual({ atendida_por_nome: 'Portaria virtual', porta_aberta_por_nome: 'Ana Morador' });
+  });
+
+  it('portaria virtual fica com o rótulo inteiro; outro morador que autorizou, só o primeiro nome', () => {
+    const ia = chamada({ atendida_por_tipo: 'ia', atendida_por_nome: 'Portaria virtual', porta_aberta_por_nome: 'Bruno Morador Costa' });
+    const p = pedido({ estado: 'autorizado', respondido_por_id: 8, respondido_por_nome: 'Bruno Morador Costa' });
+    expect(nomesParaApp(ia, 7, p)).toEqual({ atendida_por_nome: 'Portaria virtual', porta_aberta_por_nome: 'Bruno' });
+  });
+
+  it('sem nomes: null', () => {
+    expect(nomesParaApp(chamada(), 7)).toEqual({ atendida_por_nome: null, porta_aberta_por_nome: null });
   });
 });

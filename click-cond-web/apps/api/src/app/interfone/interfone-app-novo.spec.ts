@@ -358,6 +358,46 @@ describe('detalhe da chamada', () => {
     expect(json).not.toContain('nem isto');
   });
 
+  // Auditoria 12/12 (C15): o morador vê só o primeiro nome de quem atendeu/abriu pela portaria, central ou plantão.
+  it('operador da central, porteiro e responsável de plantão: só o primeiro nome no detalhe e no histórico', async () => {
+    const m = montar();
+    chamada(m, {
+      id: 46,
+      resultado: 'atendida_central',
+      atendida_por_tipo: 'central',
+      atendida_por_id: 3,
+      atendida_por_nome: 'Roberto Operador Silva',
+      porta_aberta_em: new Date(AGORA - 9 * MIN),
+      porta_aberta_por_nome: 'Roberto Operador Silva',
+    });
+    chamada(m, {
+      id: 47,
+      created_at: new Date(AGORA - 20 * MIN),
+      resultado: 'atendida_portaria',
+      atendida_por_tipo: 'portaria',
+      atendida_por_id: 4,
+      atendida_por_nome: 'Paulo Porteiro Souza',
+    });
+    chamada(m, {
+      id: 48,
+      created_at: new Date(AGORA - 30 * MIN),
+      resultado: 'atendida_morador',
+      atendida_por_tipo: 'morador',
+      atendida_por_id: 55,
+      atendida_por_nome: 'Sérgio Síndico Lima',
+      porta_aberta_em: new Date(AGORA - 29 * MIN),
+      porta_aberta_por_nome: 'Sérgio Síndico Lima',
+    });
+    const d = await m.acoes.detalheParaApp(46, 7, 100);
+    expect(d).toMatchObject({ atendida_por_nome: 'Roberto', porta_aberta_por_nome: 'Roberto' });
+    const plantao = await m.acoes.detalheParaApp(48, 7, 100);
+    expect(plantao).toMatchObject({ atendida_por_nome: 'Sérgio', porta_aberta_por_nome: 'Sérgio' });
+    const lista = await m.acoes.historico(7, 100);
+    expect(lista.map((i) => i.atendida_por_nome)).toEqual(['Roberto', 'Paulo', 'Sérgio']);
+    const json = JSON.stringify([d, plantao, lista]);
+    for (const sobrenome of ['Silva', 'Souza', 'Lima']) expect(json).not.toContain(sobrenome);
+  });
+
   it('404 fora da unidade pedida (ou de antes do vínculo); 403 sem vínculo', async () => {
     const m = montar();
     chamada(m, { id: 44, id_apartamento: 200 });

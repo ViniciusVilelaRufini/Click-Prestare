@@ -120,9 +120,13 @@ export class InterfonePortariaController {
     return this.acoes.hoje(quem.idCondominio, quem.uid);
   }
 
-  /** Chamadas de um dia anterior (`?data=AAAA-MM-DD`, até 30 dias atrás). */
+  /**
+   * Chamadas de um dia anterior (`?data=AAAA-MM-DD`, até 30 dias atrás). Auditoria 12/12 (C14): com a data de
+   * hoje, a chamada em andamento direcionada a outro porteiro fica fora, como no /hoje.
+   */
   @Get('dia')
   dia(@ReqUser() user: JwtPayload, @Query('data') data: string) {
-    return this.acoes.dia(this.porteiro(user).idCondominio, data);
+    const quem = this.porteiro(user);
+    return this.acoes.dia(quem.idCondominio, data, quem.uid);
   }
 }

@@ -54,6 +54,7 @@ import { adquirirJanela, contarComIntervalo, renovarJanela } from './estado-inte
 import {
   TIPO_UNIDADE_FACIAL,
   enriquecerChamada,
+  nomesParaApp,
   type AcessoHistorico,
   type ExtrasHistorico,
   type PedidoHistorico,
@@ -1310,6 +1311,26 @@ export class InterfoneAcoesService {
   }
 
   /**
+   * Auditoria 12/12 (C13): chamada da portaria sem unidade (`facial_portaria`) em que o morador
+   * AUTORIZOU o pedido da central ganha a unidade — o histórico, o detalhe e o selo do app filtram
+   * pela unidade da CHAMADA, e sem isso o morador não via a entrada que ele liberou. Condicional
+   * (`id_apartamento: null`): nunca troca a unidade de uma chamada que já tem. Falha aqui não segura
+   * a abertura (só o registro fica sem unidade). O cadastro do porteiro não passa por aqui: lá ele
+   * pode cadastrar para mais de uma unidade na mesma chamada, e a unidade fixada mudaria o nome e a
+   * auditoria das aberturas seguintes; a visita já aparece na lista da unidade.
+   */
+  async unidadeNaChamadaDaPortaria(idChamada: number, idApartamento: number): Promise<void> {
+    try {
+      await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: idChamada, tipo: 'facial_portaria', id_apartamento: null },
+        data: { id_apartamento: idApartamento },
+      });
+    } catch (e: any) {
+      this.logger.warn(`Interfone: unidade ${idApartamento} não gravada na chamada ${idChamada}: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * Pedido do portão: o morador autorizou pelo app. Mesmo caminho físico do `abrir` (agente → relé,
    * DTMF de reserva), sem exigir que o morador tenha atendido a chamada, só no portão do facial da
    * chamada e só na janela do pedido (chamada ativa ou encerrada há até 5 min, teto de 15 min da
@@ -1809,7 +1830,9 @@ export class InterfoneAcoesService {
                 !!pedido && pedido.id_visita === v.id && !!v.data_entrada && v.data_entrada.getTime() >= pedido.created_at.getTime(),
             }
           : null;
-        return { ...(await this.item(c)), ...enriquecerChamada(c, idUser, { pedido, acessos, visita }) };
+        // C15 (12/12): o app leva só o primeiro nome de porteiro/central/plantão (o item() do console fica inteiro).
+        const { atendida_por_nome } = nomesParaApp(c, idUser, pedido);
+        return { ...(await this.item(c)), atendida_por_nome, ...enriquecerChamada(c, idUser, { pedido, acessos, visita }) };
       }),
     );
   }
@@ -1874,7 +1897,16 @@ export class InterfoneAcoesService {
     });
     if (!c || c.created_at.getTime() < this.desdeDoVinculo(vinculo)) throw new NotFoundException('Chamada não encontrada.');
     const [item] = await this.itensDoApp([c], idUser, idApartamento);
-    return { ...item, porta_aberta_por_nome: c.porta_aberta_por_nome ?? null, facial_nome: c.facial?.nome ?? null };
+    // C15 (12/12): quem abriu, minimizado como quem atendeu (o pedido é o da unidade, se houver).
+    const pedido = await this.prisma.interfone_Pedidos
+      .findFirst({
+        where: { id_chamada: c.id, id_apartamento: idApartamento },
+        select: { estado: true, respondido_por_id: true, respondido_por_nome: true },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+      })
+      .catch(() => null);
+    const { porta_aberta_por_nome } = nomesParaApp(c, idUser, pedido);
+    return { ...item, porta_aberta_por_nome, facial_nome: c.facial?.nome ?? null };
   }
 
   /**
@@ -1972,10 +2004,13 @@ export class InterfoneAcoesService {
   /**
    * Console: chamadas de um dia (AAAA-MM-DD, calendário de Brasília) de hoje até HISTORICO_DIAS atrás — o mesmo
    * limite do histórico do app do morador. Só leitura: a lista de hoje (que reconcilia o toque) não muda.
+   * `idPorteiro` (auditoria 12/12, C14): a data de hoje é aceita, então o mesmo filtro do `hoje` vale aqui — a
+   * chamada em andamento direcionada a outros porteiros fica fora; encerrada, entra para todos (dias anteriores
+   * não mudam).
    */
-  async dia(idCondominio: number, data: string): Promise<ItemConsole[]> {
+  async dia(idCondominio: number, data: string, idPorteiro?: number): Promise<ItemConsole[]> {
     await this.assertModulo(idCondominio);
-    return this.chamadasDoDia(idCondominio, this.instanteDoDia(data));
+    return this.chamadasDoDia(idCondominio, this.instanteDoDia(data), idPorteiro);
   }
 
   /**

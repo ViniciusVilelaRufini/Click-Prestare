@@ -65,7 +65,8 @@ describe('controllers do interfone (app e portaria)', () => {
     const c = new InterfonePortariaController(a as any);
     expect(() => c.dia(MORADOR, '2026-11-27')).toThrow(/porteiro/);
     await c.dia(PORTEIRO, '2026-11-27');
-    expect(a.dia).toHaveBeenCalledWith(1, '2026-11-27');
+    // C14 (12/12): o id do porteiro vai junto, como no /hoje (a data de hoje não fura porteiros_ids).
+    expect(a.dia).toHaveBeenCalledWith(1, '2026-11-27', 3);
   });
   it('portaria: cadastro, foto e parar escuta repassam o porteiro do token; síndico e morador → 403; corpo inválido → 400 antes do serviço', async () => {
     const a = acoesFalsas();
