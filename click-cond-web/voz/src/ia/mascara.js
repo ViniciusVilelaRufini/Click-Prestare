@@ -35,8 +35,19 @@ export function mascararTexto(v) {
 
 /** Na janela do documento (M2), a partir de quantos dígitos a sequência sai. */
 export const DIGITOS_NA_JANELA = 3;
-/** A fala da IA pede (ou repete) o documento. */
+/** A fala (da IA ou do visitante) pede, repete ou anuncia o documento. */
 const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade)\b/i;
+/**
+ * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
+ * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).
+ */
+const PALAVRAS_CONVITE = new Set(
+  ('pode podes dizer diga falar fale continuar continue prossiga seguir siga ditar repetir repita sim claro ok certo ' +
+    'tudo bem pois não por favor estou ouvindo escutando te escuto à vontade vá em frente então com calma devagar ' +
+    'pausadamente mais uma vez o os seu número números aham uhum isso perfeito ótimo').split(' '),
+);
+/** Falas seguidas da IA sem número (nem do documento) que fecham a janela sem a confirmação. */
+const FALAS_PARA_FECHAR = 4;
 
 /** Sequências de `min` ou mais dígitos (algarismos ou por extenso) viram "[removido]". */
 function mascararDigitos(v, min) {
@@ -50,22 +61,106 @@ function temDigitos(v, min) {
   return mascararDigitos(String(v ?? ''), min) !== String(v ?? '');
 }
 
+/** Entre duas falas emendadas: separador de fala (a SEQUENCIA atravessa). */
+const EMENDA = ', ';
+
 /**
- * A transcrição guardada sem documento nem telefone (revisão final, M2). Além do mascararTexto de
- * cada fala (9+ dígitos), o CPF ditado em pedaços — uma fala por pausa do ASR ("quatro cinco três" /
- * "quatro meia meia" / …) — sai inteiro: depois da fala da IA que pede o documento, toda sequência
- * de 3 ou mais dígitos sai das falas do visitante e da IA. A janela segue enquanto a IA fala do
- * documento ou repete números (a confirmação em grupos) e fecha na primeira fala da IA sem nenhum
- * dos dois; [sistema] não abre nem fecha.
+ * Falas SEGUIDAS do visitante (sem fala da IA no meio; [sistema] não separa) lidas como uma só, como
+ * se o ASR não tivesse cortado nas pausas: a sequência de 9 ou mais dígitos que atravessa a emenda
+ * sai de cada fala em que tem um pedaço. Devolve os textos (brutos) com esses pedaços cortados.
+ */
+function cortarEmendas(falas) {
+  const textos = falas.map((f) => String(f?.texto ?? ''));
+  let trecho = [];
+  const cortar = () => {
+    if (trecho.length > 1) {
+      const inicio = [];
+      let pos = 0;
+      for (const i of trecho) {
+        inicio.push(pos);
+        pos += textos[i].length + EMENDA.length;
+      }
+      const cortes = trecho.map(() => []);
+      for (const m of trecho.map((i) => textos[i]).join(EMENDA).matchAll(SEQUENCIA)) {
+        if (pesoDaSequencia(m[0]) < DIGITOS_SENSIVEIS) continue;
+        trecho.forEach((i, k) => {
+          const de = Math.max(m.index, inicio[k]);
+          const ate = Math.min(m.index + m[0].length, inicio[k] + textos[i].length);
+          if (de < ate) cortes[k].push([de - inicio[k], ate - inicio[k]]);
+        });
+      }
+      trecho.forEach((i, k) => {
+        for (const [de, ate] of cortes[k].reverse()) textos[i] = `${textos[i].slice(0, de)}[removido]${textos[i].slice(ate)}`;
+      });
+    }
+    trecho = [];
+  };
+  falas.forEach((f, i) => {
+    if (f?.papel === 'visitante') trecho.push(i);
+    else if (f?.papel !== 'sistema') cortar();
+  });
+  cortar();
+  return textos;
+}
+
+/** A fala da IA só convida a falar (todas as palavras são de PALAVRAS_CONVITE)? */
+function soConvite(v) {
+  const p = String(v ?? '').toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+  return p.length > 0 && p.every((x) => PALAVRAS_CONVITE.has(x));
+}
+
+/**
+ * A transcrição guardada sem documento nem telefone (revisão final M2; vazamento de 11/12). Além do
+ * mascararTexto de cada fala (9+ dígitos):
+ *
+ * 1. Janela do documento: a fala da IA ou do visitante com cpf/rg/cnh/documento/identidade abre a
+ *    janela; dentro dela, toda sequência de 3 ou mais dígitos sai das falas do visitante e da IA (o CPF
+ *    ditado em pedaços, uma fala por pausa do ASR, e a confirmação em grupos). A janela só fecha numa
+ *    fala da IA sem a palavra do documento, sem número e que não seja só convite a falar ("Pode
+ *    dizer", "Estou ouvindo", "Sim, pode continuar") — e, ainda assim, só quando a IA já repetiu o
+ *    número dentro da janela (a confirmação: o documento foi dado e conferido) ou quando é a
+ *    FALAS_PARA_FECHAR-ésima fala assim desde o último número dito (o visitante recusou ou não tem).
+ *    O convite nunca fecha: na chamada 34 o "Pode dizer, por favor." fechava a janela antes do CPF.
+ * 2. Soma entre falas (cortarEmendas): falas SEGUIDAS do visitante (sem fala da IA no meio; [sistema]
+ *    não separa) são lidas emendadas; a sequência que soma 9 ou mais dígitos atravessando a emenda sai
+ *    de todas as falas em que tem pedaço, com ou sem janela (o "quatro cinco" da chamada 230, o "cinco
+ *    dois" final da chamada 34, o telefone ditado em pausas). Unidade, bloco, idade e horário (poucos
+ *    dígitos, em sequências separadas por palavras) ficam.
+ *
+ * [sistema] não abre nem fecha a janela.
  */
 export function mascararTranscricao(falas) {
   if (!Array.isArray(falas)) return [];
+  const cortados = cortarEmendas(falas);
   let janela = false;
-  return falas.map((f) => {
+  let repetiu = false;
+  let semNumero = 0;
+  return falas.map((f, i) => {
     const texto = String(f?.texto ?? '');
-    if (f?.papel === 'ia') janela = PEDE_DOCUMENTO.test(texto) || (janela && temDigitos(texto, DIGITOS_NA_JANELA));
-    const naJanela = janela && (f?.papel === 'ia' || f?.papel === 'visitante');
-    return { ...f, texto: naJanela ? mascararDigitos(mascararTexto(texto), DIGITOS_NA_JANELA) : mascararTexto(texto) };
+    const papel = f?.papel;
+    if (papel === 'ia' || papel === 'visitante') {
+      if (PEDE_DOCUMENTO.test(texto)) {
+        if (!janela) repetiu = false;
+        janela = true;
+        semNumero = 0;
+        if (papel === 'ia' && temDigitos(texto, DIGITOS_NA_JANELA)) repetiu = true;
+      } else if (janela && papel === 'visitante') {
+        // O visitante disse número: pode estar ditando; a contagem para fechar recomeça.
+        if (temDigitos(texto, 1)) semNumero = 0;
+      } else if (janela) {
+        if (temDigitos(texto, DIGITOS_NA_JANELA)) {
+          // A IA repetiu o número (a confirmação).
+          repetiu = true;
+          semNumero = 0;
+        } else if (!soConvite(texto)) {
+          semNumero += 1;
+          if (repetiu || semNumero >= FALAS_PARA_FECHAR) janela = false;
+        }
+      }
+    }
+    const naJanela = janela && (papel === 'ia' || papel === 'visitante');
+    const limpo = mascararTexto(cortados[i]);
+    return { ...f, texto: naJanela ? mascararDigitos(limpo, DIGITOS_NA_JANELA) : limpo };
   });
 }
 

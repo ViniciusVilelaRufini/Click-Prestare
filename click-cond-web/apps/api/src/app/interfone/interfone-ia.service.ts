@@ -268,8 +268,21 @@ export function limparFala(texto: string): string {
 
 /** Na janela do documento (M2), a partir de quantos dígitos a sequência sai. */
 const DIGITOS_NA_JANELA = 3;
-/** A fala da IA pede (ou repete) o documento. */
+/** A fala (da IA ou do visitante) pede, repete ou anuncia o documento. */
 const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade)\b/i;
+/**
+ * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
+ * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).
+ */
+const PALAVRAS_CONVITE = new Set(
+  ('pode podes dizer diga falar fale continuar continue prossiga seguir siga ditar repetir repita sim claro ok certo ' +
+    'tudo bem pois não por favor estou ouvindo escutando te escuto à vontade vá em frente então com calma devagar ' +
+    'pausadamente mais uma vez o os seu número números aham uhum isso perfeito ótimo').split(' '),
+);
+/** Falas seguidas da IA sem número (nem do documento) que fecham a janela sem a confirmação. */
+const FALAS_PARA_FECHAR = 4;
+/** Entre duas falas emendadas: separador de fala (a SEQUENCIA_FALA atravessa). */
+const EMENDA = ', ';
 
 /** Sequências de `min` ou mais dígitos (algarismos ou por extenso) viram "[removido]". */
 function semDigitos(texto: string, min: number): string {
@@ -278,29 +291,113 @@ function semDigitos(texto: string, min: number): string {
     .replace(SEQUENCIA_FALA, (m) => (pesoDaSequencia(m) >= min ? '[removido]' : m));
 }
 
+/** A fala tem uma sequência de `min` ou mais dígitos? */
+const temDigitos = (texto: string, min: number): boolean => semDigitos(texto, min) !== texto;
+
+/** A fala da IA só convida a falar (todas as palavras são de PALAVRAS_CONVITE)? */
+function soConvite(texto: string): boolean {
+  const p = texto.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+  return p.length > 0 && p.every((x) => PALAVRAS_CONVITE.has(x));
+}
+
+/**
+ * Falas SEGUIDAS do visitante (sem fala da IA no meio; [sistema] não separa) lidas como uma só, como
+ * se o ASR não tivesse cortado nas pausas: a sequência de 9 ou mais dígitos que atravessa a emenda
+ * sai de cada fala em que tem um pedaço. Devolve os textos (brutos) com esses pedaços cortados.
+ */
+function cortarEmendas(falas: { papel: string; texto: string }[]): string[] {
+  const textos = falas.map((f) => f.texto);
+  let trecho: number[] = [];
+  const cortar = () => {
+    if (trecho.length > 1) {
+      const inicio: number[] = [];
+      let pos = 0;
+      for (const i of trecho) {
+        inicio.push(pos);
+        pos += textos[i].length + EMENDA.length;
+      }
+      const cortes: [number, number][][] = trecho.map(() => []);
+      for (const m of trecho.map((i) => textos[i]).join(EMENDA).matchAll(SEQUENCIA_FALA)) {
+        if (pesoDaSequencia(m[0]) < DIGITOS_SENSIVEIS_FALA) continue;
+        trecho.forEach((i, k) => {
+          const de = Math.max(m.index ?? 0, inicio[k]);
+          const ate = Math.min((m.index ?? 0) + m[0].length, inicio[k] + textos[i].length);
+          if (de < ate) cortes[k].push([de - inicio[k], ate - inicio[k]]);
+        });
+      }
+      trecho.forEach((i, k) => {
+        for (const [de, ate] of cortes[k].reverse()) textos[i] = `${textos[i].slice(0, de)}[removido]${textos[i].slice(ate)}`;
+      });
+    }
+    trecho = [];
+  };
+  falas.forEach((f, i) => {
+    if (f.papel === 'visitante') trecho.push(i);
+    else if (f.papel !== 'sistema') cortar();
+  });
+  cortar();
+  return textos;
+}
+
 /**
  * Falas válidas da transcrição (papel conhecido, texto mascarado), no máximo 200 de até 500 caracteres.
- * Revisão final M2 (o voz mascara igual, em mascararTranscricao): o CPF ditado em pedaços, uma fala
- * por pausa do ASR, sai inteiro — depois da fala da IA que pede o documento, toda sequência de 3 ou
- * mais dígitos sai das falas do visitante e da IA. A janela segue enquanto a IA fala do documento ou
- * repete números e fecha na primeira fala da IA sem nenhum dos dois; [sistema] não abre nem fecha.
+ * Sem documento nem telefone (revisão final M2; vazamento de 11/12; o voz mascara igual, em
+ * mascararTranscricao). Além do limparFala de cada fala (9+ dígitos):
+ *
+ * 1. Janela do documento: a fala da IA ou do visitante com cpf/rg/cnh/documento/identidade abre a
+ *    janela; dentro dela, toda sequência de 3 ou mais dígitos sai das falas do visitante e da IA (o CPF
+ *    ditado em pedaços, uma fala por pausa do ASR, e a confirmação em grupos). A janela só fecha numa
+ *    fala da IA sem a palavra do documento, sem número e que não seja só convite a falar ("Pode
+ *    dizer", "Estou ouvindo", "Sim, pode continuar") — e, ainda assim, só quando a IA já repetiu o
+ *    número dentro da janela (a confirmação: o documento foi dado e conferido) ou quando é a
+ *    FALAS_PARA_FECHAR-ésima fala assim desde o último número dito (o visitante recusou ou não tem).
+ *    O convite nunca fecha: na chamada 34 o "Pode dizer, por favor." fechava a janela antes do CPF.
+ * 2. Soma entre falas (cortarEmendas): falas SEGUIDAS do visitante (sem fala da IA no meio; [sistema]
+ *    não separa) são lidas emendadas; a sequência que soma 9 ou mais dígitos atravessando a emenda sai
+ *    de todas as falas em que tem pedaço, com ou sem janela (o "quatro cinco" da chamada 230, o "cinco
+ *    dois" final da chamada 34, o telefone ditado em pausas). Unidade, bloco, idade e horário (poucos
+ *    dígitos, em sequências separadas por palavras) ficam.
+ *
+ * [sistema] não abre nem fecha a janela.
  */
 function limparTranscricao(v: unknown): { papel: string; texto: string; t_s: number }[] {
   if (!Array.isArray(v)) return [];
-  const falas: { papel: string; texto: string; t_s: number }[] = [];
-  let janela = false;
+  const validas: { papel: string; texto: string; t_s: number }[] = [];
   for (const f of v) {
-    if (falas.length >= FALAS_MAX) break;
+    if (validas.length >= FALAS_MAX) break;
     if (!f || typeof f !== 'object' || !PAPEIS_FALA.includes((f as any).papel) || typeof (f as any).texto !== 'string') continue;
-    const papel: string = (f as any).papel;
-    const bruto: string = (f as any).texto;
-    if (papel === 'ia') janela = PEDE_DOCUMENTO.test(bruto) || (janela && semDigitos(bruto, DIGITOS_NA_JANELA) !== bruto);
-    const limpo = limparFala(bruto);
-    const texto = janela && papel !== 'sistema' ? semDigitos(limpo, DIGITOS_NA_JANELA) : limpo;
     const t = Number((f as any).t_s);
-    falas.push({ papel, texto: texto.slice(0, FALA_MAX), t_s: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0 });
+    validas.push({ papel: (f as any).papel, texto: (f as any).texto, t_s: Number.isFinite(t) && t >= 0 ? Math.round(t * 10) / 10 : 0 });
   }
-  return falas;
+  const cortados = cortarEmendas(validas);
+  let janela = false;
+  let repetiu = false;
+  let semNumero = 0;
+  return validas.map(({ papel, texto: bruto, t_s }, i) => {
+    if (papel === 'ia' || papel === 'visitante') {
+      if (PEDE_DOCUMENTO.test(bruto)) {
+        if (!janela) repetiu = false;
+        janela = true;
+        semNumero = 0;
+        if (papel === 'ia' && temDigitos(bruto, DIGITOS_NA_JANELA)) repetiu = true;
+      } else if (janela && papel === 'visitante') {
+        // O visitante disse número: pode estar ditando; a contagem para fechar recomeça.
+        if (temDigitos(bruto, 1)) semNumero = 0;
+      } else if (janela) {
+        if (temDigitos(bruto, DIGITOS_NA_JANELA)) {
+          // A IA repetiu o número (a confirmação).
+          repetiu = true;
+          semNumero = 0;
+        } else if (!soConvite(bruto)) {
+          semNumero += 1;
+          if (repetiu || semNumero >= FALAS_PARA_FECHAR) janela = false;
+        }
+      }
+    }
+    const limpo = limparFala(cortados[i]);
+    const texto = janela && papel !== 'sistema' ? semDigitos(limpo, DIGITOS_NA_JANELA) : limpo;
+    return { papel, texto: texto.slice(0, FALA_MAX), t_s };
+  });
 }
 
 const numero = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);

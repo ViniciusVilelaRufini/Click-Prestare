@@ -1971,12 +1971,122 @@ describe('portaria virtual — fim', () => {
       'aviso',
       '[removido]',
       '[removido]',
-      'cinco dois',
+      // 11/12: as falas seguidas do visitante emendam ([sistema] não separa): o pedaço de 2 sai junto.
+      '[removido]',
       'Confirmando: [removido]',
       'isso, [removido]',
       'Obrigada. Um instante.',
       'tá, é no 302',
     ]);
+  });
+
+  // Vazamento de 11/12 (chamadas 34 e 230 de produção; o voz mascara igual em mascararTranscricao).
+  const gravarFalas = async (falas: [string, string][]): Promise<string[]> => {
+    const m = montar();
+    const id = await chamada(m);
+    await m.ctrl.fim(TOKEN, id, relatorio({ transcricao: falas.map(([papel, texto], i) => ({ papel, texto, t_s: i })) }));
+    return JSON.parse(chamadaRow(m, id).ia_transcricao).map((f: any) => f.texto);
+  };
+
+  it('11/12 (chamada 34): o convite "Pode dizer" não fecha a janela; o CPF em 8 + 2 dígitos sai inteiro', async () => {
+    expect(
+      await gravarFalas([
+        ['ia', 'Você gostaria de informar o seu documento?'],
+        ['visitante', 'posso falar sim.'],
+        ['ia', 'Pode dizer, por favor.'],
+        ['visitante', 'cinco três quatro meia meia quatro oito oito'],
+        ['visitante', 'cinco dois'],
+      ]),
+    ).toEqual(['Você gostaria de informar o seu documento?', 'posso falar sim.', 'Pode dizer, por favor.', '[removido]', '[removido]']);
+    // Outros convites também não fecham: "Estou ouvindo", "Sim, por favor", "Pode continuar".
+    expect(
+      await gravarFalas([
+        ['ia', 'Qual é o seu CPF?'],
+        ['ia', 'Estou ouvindo.'],
+        ['visitante', 'quatro cinco três'],
+        ['ia', 'Sim, por favor. Pode continuar.'],
+        ['visitante', 'quatro meia meia'],
+      ]),
+    ).toEqual(['Qual é o seu CPF?', 'Estou ouvindo.', '[removido]', 'Sim, por favor. Pode continuar.', '[removido]']);
+  });
+
+  it('11/12 (chamada 230): o visitante que fala do CPF sem a IA pedir abre a janela; o começo ditado sai junto com o resto', async () => {
+    // O "seis." (fim da resposta da unidade) é outra sequência e fica; o "quatro cinco" emenda no resto.
+    expect(
+      await gravarFalas([
+        ['ia', 'Para qual apartamento?'],
+        ['visitante', 'seis. meu nome é vinícius villela ruffini, meu cpf é quatro cinco'],
+        ['visitante', 'três quatro meia meia quatro oito oito cinco dois'],
+      ]),
+    ).toEqual(['Para qual apartamento?', 'seis. meu nome é vinícius villela ruffini, meu cpf é [removido]', '[removido]']);
+    // A própria fala do visitante já sai com o limite da janela (3+ dígitos).
+    expect(await gravarFalas([['visitante', 'meu RG é doze três quatro'], ['ia', 'Certo.'], ['visitante', 'cinco seis sete']])).toEqual([
+      'meu RG é [removido]',
+      'Certo.',
+      '[removido]',
+    ]);
+  });
+
+  it('11/12: caso feliz — CPF em pedaços, a IA confirma em grupos, o visitante confirma e a janela fecha no assunto seguinte', async () => {
+    expect(
+      await gravarFalas([
+        ['ia', 'Qual o número do seu CPF?'],
+        ['visitante', 'quatro cinco três'],
+        ['visitante', 'quatro meia meia'],
+        ['visitante', 'quatro oito oito'],
+        ['visitante', 'cinco dois'],
+        ['ia', 'O seu CPF é quatro cinco três, quatro meia meia, quatro oito oito, cinco dois, certo?'],
+        ['visitante', 'isso'],
+        ['ia', 'Obrigada. Qual o motivo da visita?'],
+        ['visitante', 'visita no apartamento 302, chego às 15:30'],
+      ]),
+    ).toEqual([
+      'Qual o número do seu CPF?',
+      '[removido]',
+      '[removido]',
+      '[removido]',
+      '[removido]',
+      'O seu CPF é [removido], certo?',
+      'isso',
+      'Obrigada. Qual o motivo da visita?',
+      'visita no apartamento 302, chego às 15:30',
+    ]);
+    // A IA repetindo em grupos, em falas separadas, também sai.
+    expect(
+      await gravarFalas([
+        ['ia', 'Qual é o seu CPF?'],
+        ['visitante', 'quatro cinco três quatro meia meia quatro oito oito cinco dois'],
+        ['ia', 'Confirmando: quatro cinco três'],
+        ['ia', 'quatro meia meia, quatro oito oito, cinco dois. Certo?'],
+      ]),
+    ).toEqual(['Qual é o seu CPF?', '[removido]', 'Confirmando: [removido]', '[removido]. Certo?']);
+  });
+
+  it('11/12: fora da janela, unidade, bloco e idade ficam (falas seguidas do visitante com poucos dígitos)', async () => {
+    expect(
+      await gravarFalas([
+        ['ia', 'Para qual apartamento?'],
+        ['visitante', 'cento e seis'],
+        ['visitante', 'bloco a apartamento cento e seis'],
+        ['ia', 'Qual a sua idade?'],
+        ['visitante', 'tenho vinte e dois'],
+      ]),
+    ).toEqual(['Para qual apartamento?', 'cento e seis', 'bloco a apartamento cento e seis', 'Qual a sua idade?', 'tenho vinte e dois']);
+  });
+
+  it('11/12: telefone ditado — numa fala só ou em falas seguidas do visitante (só [sistema] no meio), soma 9+ e sai tudo, mesmo sem janela', async () => {
+    expect(await gravarFalas([['visitante', 'meu telefone é dezessete nove nove seis seis zero oito um quatro oito']])).toEqual([
+      'meu telefone é [removido]',
+    ]);
+    expect(
+      await gravarFalas([
+        ['visitante', 'meu telefone é dezessete nove nove'],
+        ['sistema', 'aviso'],
+        ['visitante', 'seis seis zero oito'],
+        ['visitante', 'um quatro oito'],
+        ['ia', 'Obrigada. Vou avisar o morador do 106.'],
+      ]),
+    ).toEqual(['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do 106.']);
   });
 
   it('suspeita cria o alerta ia_suspeita com o resumo', async () => {
