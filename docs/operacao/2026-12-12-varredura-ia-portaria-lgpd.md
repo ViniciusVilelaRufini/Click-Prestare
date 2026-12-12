@@ -35,6 +35,20 @@ Corrigidos nesta leva (C = confirmado; gravidade final dos verificadores):
 
 Refutados ou fora do escopo por decisão: alarme com ARI caída (refutado), "Ver portão" (decisão do dono), consentimento declarado por porteiro/morador (modelo do produto), DTMF pela ponte e SIP-TLS/SRTP (precisam de bancada; plano em `docs/superpowers/plans/2026-12-12-voz-sip-tls-srtp.md`).
 
+## 3b. Revisão cruzada do branch integrado (rodada 3)
+
+Três revisores olharam o conjunto depois do merge e acharam o que a revisão por frente não via:
+
+- **Bloqueio**: a prova do consentimento nunca saía da voz (o cliente HTTP `iaPedido` descartava o campo; os testes usavam API falsa). Corrigido com teste de contrato executor → cliente HTTP real.
+- **Regressão provada no sintético**: o teto anti-enumeração barrava a 3ª consulta legítima pelo nome do morador (entregador que só sabe o nome). Agora são 4 consultas por chamada antes de qualquer teto, e o teto olha o padrão de enumeração no portão.
+- Registros só de console gastavam a cota de alertas da chamada e calavam o alerta de bloqueio e o "não sou eu" — corrigido.
+- App das lojas voltou a ver o "convite de hoje" (selo calculado pelo servidor no texto exibido, nunca gravado no motivo); nome ditado com o selo é limpo.
+- Teto de minutos da IA por facial conta só conversa sem unidade (o trote), 20 min/h, configurável; teto do plantão configurável; `chamar_responsavel` com nome obrigatório só no "morador sem resposta".
+- Remover uma Pessoa não apaga mais a conversa/foto da chamada (evidência); varredura de fotos órfãs virou opt-in (`FOTOS_ORFAS_VARREDURA=ensaio|on`) com travas; página de exclusão de conta diz a verdade sobre a cópia de segurança (até 90 dias no versionamento do bucket).
+- Token de voz fora do log de erro do nginx; fail2ban tolera facial insistente atrás do NAT; máscara abre também com telefone/celular/WhatsApp (voz e API).
+
+Testes do branch integrado: voz 899/899, API 9557/9557, portaria-web 257/257, typecheck da API limpo.
+
 ## 4. Decisões que ficam com o dono
 
 1. A recusa do toque pelo morador deve **vetar** o plantão (hoje só o pedido negado veta; a recusa vira contexto)?
