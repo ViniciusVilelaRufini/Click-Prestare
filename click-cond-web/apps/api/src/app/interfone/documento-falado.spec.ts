@@ -75,6 +75,12 @@ describe('documentoFalado — outros documentos, órgão emissor e CPF em grupos
     expect(ok('um dois três quatro cinco seis sete oito nove, SSP de São Paulo', 'rg')).toBe('123456789');
     expect(ok('M 8123456', 'rg')).toBe('M8123456');
     expect(ok('12.345.678-9 SSP/SP')).toBe('123456789');
+    // Revisão 12/12: "é", "o" e "a" soltos no começo são o verbo e o artigo da frase, não a letra do estado; letra
+    // que não é inicial de estado também não ("Z 8123456" continua inválido, como antes).
+    expect(ok('é 12.345.678-9', 'rg')).toBe('123456789');
+    expect(ok('o RG é 12.345.678-9', 'rg')).toBe('123456789');
+    expect(ok('a 8123456', 'rg')).toBe('8123456');
+    expect(ok('Z 8123456', 'rg')).toBe('invalido');
     // CPF continua só com o CPF
     expect(ok('quatrocentos e cinquenta', 'cpf')).toBe('invalido');
   });
@@ -106,6 +112,10 @@ describe('tipoDoDocumentoDito — o RG mandado como cpf (desencontros 12/12, doc
     expect(tipoDoDocumentoDito('V123456-7', 'outro')).toBe('outro');
     expect(tipoDoDocumentoDito(null, 'cpf')).toBe('cpf');
     expect(tipoDoDocumentoDito('12.345.678-X', undefined)).toBeUndefined();
+    // Revisão 12/12: o "é"/"o" da frase antes do CPF cortado não é a letra do estado — segue cpf (e documento_invalido).
+    for (const d of ['é 1234567890', 'o 1234567890', 'é 12345', 'É o 529.982.247-2']) {
+      expect({ d, t: tipoDoDocumentoDito(d, 'cpf') }).toEqual({ d, t: 'cpf' });
+    }
   });
 });
 

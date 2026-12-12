@@ -70,6 +70,13 @@ export const DIGITO_FALADO: Readonly<Record<string, string>> = {
 const IGNORADAS = new Set(['ponto', 'traco', 'hifen', 'barra', 'cpf', 'rg', 'cnh']);
 /** Sigla do estado no começo do RG ("MG-12.345.678"). */
 const UFS = new Set('ac al ap am ba ce df es go ma mt ms mg pa pb pr pe pi rj rn rs ro rr sc sp se to'.split(' '));
+/**
+ * Revisão 12/12: o verbo e o artigo da frase antes do número ("é 12.345.678-9", "o 1234567890", "o RG é…") saem
+ * do começo — no RG eram lidos como a letra do estado e o CPF cortado virava um RG inventado ("E1234567890").
+ */
+const ANTES_DO_NUMERO = new Set(['a', 'e', 'o', 'eh']);
+/** A letra do estado no começo do RG ("M 8123456", o RG antigo de MG): só a inicial de um estado, fora a/e/o. */
+const LETRA_DO_ESTADO = new Set([...UFS].map((u) => u[0]).filter((l) => !ANTES_DO_NUMERO.has(l)));
 /** Já em algarismos: sigla do estado opcional, dígitos com pontuação e o X final do RG. */
 const JA_EM_ALGARISMOS = /^(?:([a-z]{2})[\s.\-]*)?[\d\s.\-\/,]*\d[\s.\-]*x?$/i;
 
@@ -175,7 +182,7 @@ export function documentoFalado(v: unknown, tipo?: unknown): { texto: string | n
   }
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
-    if (IGNORADAS.has(t)) continue;
+    if (IGNORADAS.has(t) || (!digitos && !uf && ANTES_DO_NUMERO.has(t))) continue;
     if (x) return ruim; // nada depois do X
     const colado = /^([a-z]{2})(\d+)(x?)$/.exec(t);
     if (!digitos && !uf && UFS.has(t)) uf = t.toUpperCase();
@@ -183,7 +190,7 @@ export function documentoFalado(v: unknown, tipo?: unknown): { texto: string | n
       uf = colado[1].toUpperCase();
       digitos = colado[2];
       x = !!colado[3];
-    } else if (tipo === 'rg' && !digitos && !uf && /^[a-z]$/.test(t) && t !== 'x') uf = t.toUpperCase();
+    } else if (tipo === 'rg' && !digitos && !uf && LETRA_DO_ESTADO.has(t)) uf = t.toUpperCase();
     else if (DIGITO_FALADO[t]) digitos += DIGITO_FALADO[t];
     else if (/^\d+$/.test(t)) digitos += t;
     else if (/^\d+x$/.test(t)) {

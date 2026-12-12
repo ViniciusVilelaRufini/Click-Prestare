@@ -1585,7 +1585,8 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
   it('documento_tipo cpf sem 11 dígitos ou com dígito errado → documento_invalido, sem pedido nem push', async () => {
     const m = montar();
     m.ia.limitePorUnidade5min = 99;
-    for (const documento of ['5346648852', '52998224724', '453 466 488 5']) {
+    // Revisão 12/12: o "é"/"o" da frase antes do CPF cortado não vira a letra de um RG inventado ("E1234567890").
+    for (const documento of ['5346648852', '52998224724', '453 466 488 5', 'é 1234567890', 'o 1234567890', 'é 12345']) {
       const id = await chamada(m);
       await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'visita', documento, documento_tipo: 'cpf' })).resolves.toEqual({
         ok: false,

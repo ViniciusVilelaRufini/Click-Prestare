@@ -519,6 +519,10 @@ test('documento_invalido com teto (2): segue sem o documento sem perder o convit
   await r.iaUnidade(1, 'bloco A 106');
   assert.deepEqual(await r.iaPedido(1, { nome: 'José Pérez', motivo: 'visita', tipo: 'visita', documento: '12.345.678-X', documento_tipo: 'cpf' }), { ok: true, estado: 'pendente' });
   assert.equal(r.estado.pedidos[0].documento_tipo, 'rg');
+  // Revisão 12/12: o "é" da frase antes do CPF cortado não vira a letra de um RG inventado — documento_invalido.
+  const { api: e } = montar();
+  await e.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await e.iaPedido(1, { nome: 'José Pérez', motivo: 'visita', tipo: 'visita', documento: 'é 1234567890', documento_tipo: 'cpf' }), { ok: false, motivo: 'documento_invalido' });
 });
 
 // Desencontros 12/12 (como a API, nome-falado.ts semTratamento): "Dona", "Seu", "Dr." e "meu nome é" não fazem
