@@ -470,7 +470,8 @@ describe('consultas do app e do console', () => {
         tipo: 'facial_unidade',
         inicio: new Date(AGORA),
         resultado: null,
-        atendida_por_nome: 'Ana Morador',
+        // C15 (12/12): outro morador da unidade, só o primeiro nome (como no estado_rotulo).
+        atendida_por_nome: 'Ana',
         foto_url: 'https://bucket/interfone/x.jpg?assinada=1',
         porta_aberta: true,
         // Redesenho 30/11 (contrato do app): campos novos, todos opcionais para o app antigo.
@@ -1672,6 +1673,19 @@ describe('cadastro pelo porteiro que atendeu (console): cadastrar, cadastrar e a
     expect(m.auditoria.registrar).toHaveBeenCalledWith(
       expect.objectContaining({ acao: 'INTERFONE_ABRIR', descricao: 'Portão "Portão social" aberto pelo interfone pela portaria — Érica (Bloco A · Apto 201)' }),
     );
+  });
+
+  // Auditoria 12/12 (C13): só o AUTORIZAR do morador (InterfonePedidosService) fixa a unidade da
+  // chamada sem unidade. O cadastro do porteiro não: ele pode cadastrar para mais de uma unidade na
+  // mesma chamada, e cada abertura sai com a unidade da visita ("o mais recente vence").
+  it('facial_portaria: cadastro do porteiro não fixa a unidade da chamada', async () => {
+    const m = montarCadastro();
+    const c = await m.prisma.interfone_Chamadas.create({
+      data: { id_condominio: 1, tipo: 'facial_portaria', estado: 'portaria', id_facial: 12, motivo_portaria: 'portaria', created_at: new Date(AGORA - 10_000) },
+    });
+    await m.nucleo.evento(c.id, { evento: 'atendida', papel: 'portaria', uid: 3 });
+    await expect(m.acoes.cadastrarNaChamada(c.id, CARLOS, { ...CORPO, id_apartamento: 200, abrir: false })).resolves.toMatchObject({ ok: true });
+    expect((await m.prisma.interfone_Chamadas.findUnique({ where: { id: c.id } }))?.id_apartamento ?? null).toBeNull();
   });
 
   it('facial_unidade ignora o id_apartamento do corpo e usa o da chamada', async () => {

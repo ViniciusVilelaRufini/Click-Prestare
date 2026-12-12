@@ -693,6 +693,36 @@ describe('pedido do portão — responder', () => {
     expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledWith(12, expect.anything());
   });
 
+  // Auditoria 12/12 (C13): a chamada sem unidade resolvida pela central entra no histórico de quem autorizou.
+  it('facial_portaria: a unidade vai para a chamada só quando o morador AUTORIZA (negado deixa a central pedir a outra)', async () => {
+    const m = montar();
+    const idChamada = await chamada(m, { tipo: 'facial_portaria', apto: null });
+    const a = await m.pedidos.criar(entrada(idChamada));
+    expect(chamadaRow(m, idChamada).id_apartamento).toBeNull();
+    await m.pedidos.responder(a.id, 7, 'negar');
+    // Negado: a chamada segue sem unidade e a central ainda pode pedir à unidade certa.
+    expect(chamadaRow(m, idChamada).id_apartamento).toBeNull();
+    const b = await m.pedidos.criar(entrada(idChamada, { idApartamento: 200 }));
+    await m.pedidos.responder(b.id, 9, 'autorizar');
+    await m.esperar();
+    expect(chamadaRow(m, idChamada).id_apartamento).toBe(200);
+    // Aparece no histórico e no detalhe de quem autorizou; não no da unidade que negou.
+    expect((await m.acoes.historico(9, 200)).map((i) => i.id)).toEqual([idChamada]);
+    await expect(m.acoes.detalheParaApp(idChamada, 9, 200)).resolves.toMatchObject({ id: idChamada });
+    await expect(m.acoes.detalheParaApp(idChamada, 7, 100)).rejects.toMatchObject({ status: 404 });
+    expect(await m.acoes.historico(7, 100)).toEqual([]);
+    // Depois de autorizado, a chamada é da unidade: pedido a outra unidade é recusado.
+    await expect(m.pedidos.criar(entrada(idChamada))).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('facial_unidade: autorizar nunca troca a unidade da chamada', async () => {
+    const m = montar();
+    const idChamada = await chamada(m);
+    const p = await m.pedidos.criar(entrada(idChamada));
+    await m.pedidos.responder(p.id, 7, 'autorizar');
+    expect(chamadaRow(m, idChamada).id_apartamento).toBe(100);
+  });
+
   it('pedido da central (cadastrar = 0) não cria registro em Pessoas/Visitas nem libera PIN', async () => {
     const m = montar();
     const idChamada = await chamada(m);

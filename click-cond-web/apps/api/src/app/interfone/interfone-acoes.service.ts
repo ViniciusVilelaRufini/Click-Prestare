@@ -1311,6 +1311,26 @@ export class InterfoneAcoesService {
   }
 
   /**
+   * Auditoria 12/12 (C13): chamada da portaria sem unidade (`facial_portaria`) em que o morador
+   * AUTORIZOU o pedido da central ganha a unidade — o histórico, o detalhe e o selo do app filtram
+   * pela unidade da CHAMADA, e sem isso o morador não via a entrada que ele liberou. Condicional
+   * (`id_apartamento: null`): nunca troca a unidade de uma chamada que já tem. Falha aqui não segura
+   * a abertura (só o registro fica sem unidade). O cadastro do porteiro não passa por aqui: lá ele
+   * pode cadastrar para mais de uma unidade na mesma chamada, e a unidade fixada mudaria o nome e a
+   * auditoria das aberturas seguintes; a visita já aparece na lista da unidade.
+   */
+  async unidadeNaChamadaDaPortaria(idChamada: number, idApartamento: number): Promise<void> {
+    try {
+      await this.prisma.interfone_Chamadas.updateMany({
+        where: { id: idChamada, tipo: 'facial_portaria', id_apartamento: null },
+        data: { id_apartamento: idApartamento },
+      });
+    } catch (e: any) {
+      this.logger.warn(`Interfone: unidade ${idApartamento} não gravada na chamada ${idChamada}: ${e?.message ?? e}`);
+    }
+  }
+
+  /**
    * Pedido do portão: o morador autorizou pelo app. Mesmo caminho físico do `abrir` (agente → relé,
    * DTMF de reserva), sem exigir que o morador tenha atendido a chamada, só no portão do facial da
    * chamada e só na janela do pedido (chamada ativa ou encerrada há até 5 min, teto de 15 min da

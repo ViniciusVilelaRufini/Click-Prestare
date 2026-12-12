@@ -514,6 +514,10 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       const atual = await this.prisma.interfone_Pedidos.findUnique({ where: { id: p.id }, select: { estado: true } });
       throw this.jaRespondido(atual?.estado ?? 'autorizado');
     }
+    // Auditoria 12/12 (C13): chamada da portaria sem unidade (pedido da central) passa a ser da
+    // unidade que AUTORIZOU — só aqui, não ao criar: negado ou expirado, a central ainda pode pedir
+    // à unidade certa. Sem isso o morador não via no histórico a entrada que ele liberou.
+    if (autorizado) await this.acoes.unidadeNaChamadaDaPortaria(p.id_chamada, p.id_apartamento);
 
     if (bloqueio && this.cadastro) {
       await this.cadastro.registrarBloqueio(p.id, bloqueio);
