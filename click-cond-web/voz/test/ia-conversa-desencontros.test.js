@@ -306,3 +306,16 @@ test('(b) a cobrança da promessa continua para quem prometeu e parou, e a da af
   await t.tempo.avancar(9000);
   assert.equal(cobrancas(t), 1, 'só a promessa final cobra');
 });
+
+// ------------------------------------------------------------ (h) "Você fala português?" sozinha
+
+test('(h) a dúvida de língua manda perguntar "Você fala português?" numa pergunta sozinha e esperar a resposta (sem emendar o atendimento)', async () => {
+  const t = await conversando();
+  t.motor.falarUsuario('Hi, good evening, I am here to visit my friend');
+  await t.tempo.avancar(100);
+  const duvida = sistemas(t).find((x) => x.includes('Você fala português?'));
+  assert.ok(duvida, sistemas(t).join(' | '));
+  assert.match(duvida, /pergunta sozinha/);
+  assert.match(duvida, /espere a resposta/);
+  assert.doesNotMatch(duvida, /continue o atendimento normal/);
+});

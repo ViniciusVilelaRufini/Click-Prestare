@@ -200,8 +200,10 @@ const orientacaoAvisoSemUnidade = (idioma) =>
 // 01/12 (dono): uma fala com cara de outra língua ainda não troca o atendimento (são precisas 2
 // seguidas, lingua-estrangeira.js); na dúvida a IA pergunta, uma vez, se a pessoa fala português.
 const PERGUNTA_PORTUGUES = { en: 'Do you speak Portuguese?', es: '¿Habla portugués?' };
+// 12/12 (desencontros h): "e continue o atendimento normal" fazia a IA emendar ("Você fala português?
+// Por favor, me informe o bloco") e a resposta ao "fala português?" se perdia na outra pergunta.
 const instrucaoDuvidaLingua = (idioma) =>
-  `Talvez o visitante não fale português, mas ainda não é certo (nome ou sobrenome estrangeiro e palavras soltas como ok, delivery ou please não contam). Pergunte de forma simples se ele fala português ("Você fala português?"${PERGUNTA_PORTUGUES[idioma] ? ` / "${PERGUNTA_PORTUGUES[idioma]}"` : ''}) e continue o atendimento normal; não trate como visitante estrangeiro só por isso.`;
+  `Talvez o visitante não fale português, mas ainda não é certo (nome ou sobrenome estrangeiro e palavras soltas como ok, delivery ou please não contam). Pergunte de forma simples se ele fala português ("Você fala português?"${PERGUNTA_PORTUGUES[idioma] ? ` / "${PERGUNTA_PORTUGUES[idioma]}"` : ''}), numa pergunta sozinha, e espere a resposta antes de continuar; não trate como visitante estrangeiro só por isso.`;
 // Nomes do condomínio para o detector (ia/nomes): só tokens, ficam no agente e nunca vão à IA.
 const MAX_NOMES_CONHECIDOS = 50_000;
 // Leva 3, R3: fala de até 3 palavras até 2,5 s depois da anterior do visitante é continuação dela.
