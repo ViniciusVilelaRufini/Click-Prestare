@@ -890,3 +890,24 @@ test('(a) revisão: ruído contínuo no portão (VAD sem transcrição nenhuma) 
   assert.ok(despediuPorSilencio(t), sistemas(t).join(' | '));
   assert.deepEqual(t.terminos.map((x) => x.motivo), ['silencio']);
 });
+
+test('R2 revisão: "não precisa avisar", "já vou, obrigado" e o engano sem unidade certa são desistência; a correção com "é o 105" não', async () => {
+  const desistiu = [
+    'Não precisa avisar, eu ligo pra ela.',
+    'Não precisa chamar, eu ligo pro celular dela.',
+    'Ah, não precisa avisar não.',
+    'Já vou, obrigado.',
+    'Foi engano, apertei o 105 sem querer.',
+    'Liguei errado, era o 205 do outro prédio, desculpa.',
+  ];
+  for (const fala of desistiu) assert.equal(visitanteDesistiu([v(fala)]), true, fala);
+  const naoDesistiu = ['Esquece, é o 105, me confundi.', 'Ah, foi engano, é o bloco B.', 'Liguei errado, era pro 104.', 'Não precisa saber, é pessoal.', 'Não precisa de motivo, ela tá me esperando.', 'Peraí, já vou ver no app o número.'];
+  for (const fala of naoDesistiu) assert.equal(visitanteDesistiu([v(fala)]), false, fala);
+  // Com a desistência, o encerrar sem aviso não é barrado (a IA não avisa o morador contra o pedido).
+  const t = await conversando();
+  await comCadastro(t);
+  t.motor.falarIa('Qual o motivo da visita?', 1000);
+  t.motor.falarUsuario('Não precisa avisar, eu ligo pra ela.');
+  t.motor.falarIa('Tudo bem, até logo.', 1000);
+  assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'Desistiu.', classificacao: 'normal' }), { ok: true });
+});
