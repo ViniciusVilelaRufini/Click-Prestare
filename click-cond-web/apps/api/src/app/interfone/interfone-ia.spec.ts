@@ -2,9 +2,9 @@ import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneService, moradorRecusouNaChamada, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
-import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, provaDoConsentimento } from './interfone-ia.service';
+import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, motivoSemSelo, nomeSemSelo, provaDoConsentimento } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
-import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
+import { ORIENTACAO_OUTRA_UNIDADE, ORIENTACAO_OUTRO_PORTAO, acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
 
@@ -469,8 +469,47 @@ describe('portaria virtual — identificar_unidade', () => {
     const m = montar();
     const id = await chamada(m);
     await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
-    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco A 201' })).resolves.toEqual({ encontrada: false });
+    // Desencontros 12/12 (unidade#12): "digitei errado, é o 201" — a outra unidade existe; a IA é orientada a
+    // pedir que a pessoa chame de novo digitando o número (antes: encontrada false calado, e a IA dizia "não achei").
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'não, digitei errado, é o bloco A 201' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
+    expect(ORIENTACAO_OUTRA_UNIDADE.length).toBeLessThanOrEqual(120);
     expect(chamadaRow(m, id).id_apartamento).toBe(100);
+  });
+
+  // Desencontros 12/12 (unidade#2, #5, #10 e prompt-x-codigo#5): a resposta à escolha do bloco vem sem o número.
+  it('a escolha do bloco ("B", "o bê", "do A", "B de bola") junta o número da consulta anterior', async () => {
+    for (const [escolha, rotulo, idApto] of [
+      ['B', 'Bloco B · Apto 106', 101],
+      ['o bê', 'Bloco B · Apto 106', 101],
+      ['do A', 'Bloco A · Apto 106', 100],
+      ['B de bola', 'Bloco B · Apto 106', 101],
+      ['bloco A', 'Bloco A · Apto 106', 100],
+    ] as const) {
+      const m = montar();
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { texto: 'cento e seis' })).resolves.toEqual({ encontrada: false, blocos: ['Bloco A', 'Bloco B'] });
+      await expect(m.ctrl.unidade(TOKEN, id, { texto: escolha })).resolves.toEqual({ encontrada: true, rotulo });
+      expect(chamadaRow(m, id).id_apartamento).toBe(idApto);
+    }
+    // "não, é o B" depois de achar o A troca (sem pedido ainda).
+    const m = montar();
+    const id = await portaria(m);
+    await m.ctrl.unidade(TOKEN, id, { texto: '106 do A' });
+    expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'não, é o B' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco B · Apto 106' });
+    expect(chamadaRow(m, id).id_apartamento).toBe(101);
+  });
+
+  it('"bloco, 106" sem a letra pergunta o bloco; o bloco dito que o portão não chama vem com orientação', async () => {
+    const m = montar();
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { texto: 'bloco, cento e seis' })).resolves.toEqual({ encontrada: false, blocos: ['Bloco A', 'Bloco B'] });
+    const m2 = montar({ blocosFacial: '["A"]' });
+    const id2 = await portaria(m2);
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco B, cento e seis' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO });
+    expect(chamadaRow(m2, id2).id_apartamento).toBeNull();
+    expect(ORIENTACAO_OUTRO_PORTAO.length).toBeLessThanOrEqual(120);
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco A 106' })).resolves.toEqual({ encontrada: true, rotulo: 'Bloco A · Apto 106' });
   });
 
   it('facial que só chama o bloco B não acha o A·106', async () => {
@@ -533,7 +572,7 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m.ia.limites = { ...m.ia.limites, unidade: 10 };
     const id = await portaria(m);
     const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim' })).resolves.toEqual(neutra);
     expect(chamadaRow(m, id).id_apartamento).toBeNull();
@@ -666,13 +705,18 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m.tabelas['users'].push({ id: 11, name: 'Carla Vieira', fcm_token: null, interfone_receber: 1 });
     m.tabelas['apartamentos_Users'].push({ id: 5, id_apto: 101, id_user: 11, vencimento: null });
     const id = await portaria(m);
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Vieira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME });
+    // Desencontros 12/12: o nome já veio completo → bloco e apartamento (não "o nome completo" de novo).
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Vieira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME });
+    const id2 = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id2, { nome_morador: 'Carla' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME });
   });
 
   it('facial que só chama o bloco B não acha morador do bloco A', async () => {
     const m = montar({ blocosFacial: '["B"]' });
     const id = await portaria(m);
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME });
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME });
+    const id2 = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id2, { nome_morador: 'Joaquim' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME });
   });
 
   it('com texto e nome: a unidade dita vale; sem unidade reconhecida, o nome decide', async () => {
@@ -718,8 +762,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m.ia.limites = { ...m.ia.limites, unidade: 10 };
     const id = await portaria(m);
     const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
-    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Marcos Dias' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Marcos' })).resolves.toEqual(neutra);
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Paulo Souto' })).resolves.toEqual(neutra);
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Rita Lee' })).resolves.toEqual(neutra);
     const lidas = m.prisma.apartamentos_Users.findMany.mock.calls.length;
@@ -864,7 +908,7 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
       m.ia.limites = { ...m.ia.limites, unidade: 10 };
       const id = await portaria(m);
       const antes = m.prisma.apartamentos_Users.findMany.mock.calls.length;
-      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda' })).resolves.toEqual({
         encontrada: false,
         orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO,
         diga: FALA_PELO_NOME,
@@ -882,13 +926,103 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
       // Outro "Vinícius Vilela" na B·106: "nícius vilela" casa com dois.
       m.tabelas['users'].push({ id: 22, name: 'Vinícius Vilela', fcm_token: null, interfone_receber: 1 });
       m.tabelas['apartamentos_Users'].push({ id: 22, id_apto: 101, id_user: 22, vencimento: null });
-      const pedeNome = { encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME };
+      // Desencontros 12/12: com sobrenome dito, o próximo passo é o bloco e o apartamento.
+      const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
       for (const nome of ['nícius vilela', 'elika vilela', 'bruna lima', 'nicius lela']) {
         const id = await portaria(m);
-        await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: nome })).resolves.toEqual(pedeNome);
+        await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: nome })).resolves.toEqual(neutra);
         expect(chamadaRow(m, id).id_apartamento).toBeNull();
       }
     });
+  });
+});
+
+// Desencontros 12/12 (caçador nome#2 e #3, prompt-x-codigo#11 e #14): o tratamento ("Dona", "Seu", "Dr.") e a
+// apresentação ("meu nome é") passavam para a API; a orientação pedia de novo o nome completo que já tinha vindo.
+describe('portaria virtual — nome com tratamento ou apresentação (desencontros 12/12)', () => {
+  it('nome do morador com tratamento acha a unidade; sem gastar o teto de nomes não achados', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    for (const nome of ['Seu Joaquim Pereira', 'Sr. Joaquim Pereira', 'Dr. Joaquim', 'pra Dona Bruno Lima']) {
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: nome })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+      expect(chamadaRow(m, id).id_apartamento).toBe(100);
+    }
+    const naoAchados = m.tabelas['estado_Compartilhado']?.filter?.((e: any) => /^ia:nome-morador:(facial|condominio):\d+:\d+$/.test(e.chave)) ?? [];
+    expect(naoAchados.every((e: any) => !Number(JSON.parse(e.valor)))).toBe(true);
+  });
+
+  it('o mesmo nome com e sem tratamento conta uma vez no teto de nomes não achados', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Dona Fernanda Lopes' });
+    await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' });
+    const hora = Math.floor(AGORA / 3_600_000);
+    const e = await (m.ia as any).estadoComp.obter(`ia:nome-morador:facial:12:${hora}`);
+    expect(Number(e?.valor)).toBe(1);
+  });
+
+  it('orientação: nome completo já dito → bloco e apartamento; só o primeiro nome → nome completo', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    const id = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Maria Aparecida Souza' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME });
+    const id2 = await portaria(m);
+    await expect(m.ctrl.unidade(TOKEN, id2, { nome_morador: 'Dona Maria' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME });
+    expect(ORIENTACAO_PEDIR_NOME_COMPLETO.length).toBeLessThanOrEqual(120);
+  });
+
+  it('pedido grava o nome sem apresentação e sem tratamento; o convite é achado com "meu nome é"', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    for (const [dito, fica] of [
+      ['meu nome é Vinicius Vilela', 'Vinicius Vilela'],
+      ['Dr. Paulo Mendes', 'Paulo Mendes'],
+      ['Aqui é o Seu João Batista Lima', 'João Batista Lima'],
+    ] as const) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome: dito, motivo: 'Visita', tipo: 'visita' });
+      expect(pedidosDa(m, id)[0].nome_falado).toBe(fica);
+    }
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Meu nome é Carlos Eduardo Souza' })).resolves.toEqual({ esperado: 'convite' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Seu Carlos Souza' })).resolves.toEqual({ esperado: 'convite' });
+  });
+
+  it('convite cadastrado com tratamento ("Dona Cida", "Seu Zé Carlos") é achado pelo nome dito com ou sem ele (revisão 12/12)', async () => {
+    for (const [cadastrado, ditos] of [
+      ['Dona Cida', ['Dona Cida', 'Cida']],
+      ['Seu Zé Carlos', ['Seu Zé Carlos', 'Zé Carlos']],
+    ] as const) {
+      const m = montar();
+      m.ia.limitePorUnidade5min = 99;
+      m.ia.limites = { ...m.ia.limites, esperado: 10 };
+      m.tabelas['pessoas'].find((p: any) => p.id === 1).nome = cadastrado;
+      for (const nome of ditos) {
+        const id = await chamada(m);
+        await expect(m.ctrl.esperado(TOKEN, id, { nome })).resolves.toEqual({ esperado: 'convite' });
+        // O selo "(esperado hoje)" pelo documento do convite + o primeiro nome, também sem o tratamento.
+        await m.ctrl.pedido(TOKEN, id, { nome, tipo: 'visita', documento: 'MG 1234567', documento_tipo: 'rg' });
+        expect({ cadastrado, nome, selo: pedidosDa(m, id)[0].esperado_hoje }).toEqual({ cadastrado, nome, selo: 1 });
+      }
+      // Continua: o tratamento sozinho não acha o convite de outra pessoa.
+      const id = await chamada(m);
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: cadastrado.startsWith('Dona') ? 'Dona Maria' : 'Seu Antônio' })).resolves.toEqual({ esperado: 'nao' });
+    }
+  });
+
+  it('o nome confirmado no chamar_morador vai à conferência de bloqueio sem o tratamento', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const cadastro = {
+      bloqueioDoPedido: jest.fn(async (..._a: any[]): Promise<any> => null),
+      bloqueioDoNome: jest.fn(async (..._a: any[]): Promise<any> => ({ semelhanca: 'exato', por: 'nome' })),
+    };
+    Object.assign(m.pedidos as any, { cadastro, alertas: { alertar: jest.fn(async () => ({ entregue: true })) } });
+    await expect(m.ctrl.chamar(TOKEN, id, { nome: 'Seu João Batista Lima' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(cadastro.bloqueioDoNome).toHaveBeenCalledWith(1, 'João Batista Lima', null);
   });
 });
 
@@ -1078,9 +1212,11 @@ describe('portaria virtual — o documento dito identifica o convite de hoje', (
     comConviteDoVinicius(m);
     m.ia.limites = { ...m.ia.limites, esperado: 10 };
     const id = await chamada(m);
-    // A bancada: o primeiro "quatro" se perdeu e sobraram 10 dígitos.
+    // A bancada: o primeiro "quatro" se perdeu e sobraram 10 dígitos. Cada formato numa chamada: o 2º
+    // documento_invalido da mesma chamada já segue sem o documento (desencontros 12/12).
     for (const documento of ['5346648852', '52998224724', '529.982.247-2']) {
-      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+      const outra = await chamada(m);
+      await expect(m.ctrl.esperado(TOKEN, outra, { nome: 'Vinicius Rufini', documento, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
     }
     // Voz antigo (sem documento_tipo): 10 dígitos é RG para a API; vale o nome.
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '5346648852' })).resolves.toEqual({ esperado: 'convite' });
@@ -1094,8 +1230,13 @@ describe('portaria virtual — documento dito: revisão da identificação (leva
     const m = montar();
     comConviteDoVinicius(m);
     const id = await chamada(m);
-    for (let i = 0; i < 3; i++) {
-      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    // Desencontros 12/12: do 2º documento_invalido em diante, a conferência segue só pelo nome.
+    for (let i = 0; i < 2; i++) {
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({
+        esperado: 'convite',
+        seguir_sem_documento: true,
+      });
     }
     await expect(chamar(() => m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini' }))).rejects.toMatchObject({ status: 429 });
   });
@@ -1105,8 +1246,10 @@ describe('portaria virtual — documento dito: revisão da identificação (leva
     comConviteDoVinicius(m);
     const id = await chamada(m);
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rufini', documento: '529.982.247-24', documento_tipo: 'rg' })).resolves.toEqual({ esperado: 'documento_invalido' });
-    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'visita', documento: '52998224724', documento_tipo: 'rg' })).resolves.toEqual({ ok: false, motivo: 'documento_invalido' });
-    expect(pedidosDa(m, id)).toHaveLength(0);
+    // Noutra chamada (na mesma, o 2º documento_invalido já segue sem o documento — desencontros 12/12).
+    const id2 = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id2, { nome: 'Vinicius Rufini', tipo: 'visita', documento: '52998224724', documento_tipo: 'rg' })).resolves.toEqual({ ok: false, motivo: 'documento_invalido' });
+    expect(pedidosDa(m, id2)).toHaveLength(0);
     // RG de 11 dígitos que é um CPF válido, e RG de 9 dígitos: seguem.
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Rocha', documento: CPF_VINICIUS, documento_tipo: 'rg' })).resolves.toEqual({ esperado: 'convite' });
   });
@@ -1365,6 +1508,36 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     }
   });
 
+  // Desencontros 12/12 (verificação motivo-tipo#9): a frase do selo sem assunto saía sem o verbo da frente
+  // ("Tenho um convite para hoje." → "Tenho um."; "fui convidado pra hoje" → "fui") e, com assunto, levava o
+  // assunto junto ("Convite para a festa de hoje" → nada). Sem assunto sai inteira; com assunto, só o "hoje".
+  it('C16: a frase do selo sai sem deixar "Tenho"/"fui" soltos; com assunto, sai só o "hoje"', () => {
+    for (const [dito, fica] of [
+      ['Tenho convite para a festa de hoje.', 'Tenho convite para a festa.'],
+      ['Convite para a festa de hoje', 'Convite para a festa'],
+      ['Visita, convite do aniversário de hoje', 'Visita, convite do aniversário'],
+      ['Vim pro churrasco, tenho convite pra hoje.', 'Vim pro churrasco.'],
+      ['Aniversário da Ana, fui convidado pra hoje.', 'Aniversário da Ana.'],
+      ['Tenho um convite para hoje.', null],
+      ['Convidado para a festa de hoje', 'Convidado para a festa'],
+      ['Entregar convites de casamento hoje', 'Entregar convites de casamento'],
+      // os de sempre continuam
+      ['visita — convite de hoje', 'visita'],
+      ['Convite de hoje', null],
+      ['visita, convidado hoje', 'visita'],
+      ['visita, tem convites para hoje', 'visita'],
+      ['Vim trazer o convite do casamento', 'Vim trazer o convite do casamento'],
+      ['Fui convidado para um jantar', 'Fui convidado para um jantar'],
+      ['Hoje é aniversário da Ana', 'Hoje é aniversário da Ana'],
+    ] as const) {
+      expect({ dito, fica: motivoSemSelo(dito) }).toEqual({ dito, fica });
+    }
+    expect(nomeSemSelo('Convite de hoje Maria Souza')).toBe('Maria Souza');
+    expect(nomeSemSelo('Convite Maria')).toBeNull();
+    expect(nomeSemSelo('Maria esperada')).toBeNull();
+    expect(nomeSemSelo('Esperança Convidi')).toBe('Esperança Convidi');
+  });
+
   // Lente segurança-LGPD (12/12): o selo verdadeiro do push vem antes do NOME ("Convite de hoje: Maria pede…");
   // o nome ditado com o selo é limpo, e o que sobra imitando-o (esperada, convite) é recusado à IA.
   it('C16: o nome ditado com o selo é limpo; com "esperado"/"convite" que sobra → nome inválido (400), sem pedido', async () => {
@@ -1411,18 +1584,94 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
 
   it('documento_tipo cpf sem 11 dígitos ou com dígito errado → documento_invalido, sem pedido nem push', async () => {
     const m = montar();
-    const id = await chamada(m);
-    for (const documento of ['5346648852', '52998224724', '453 466 488 5']) {
+    m.ia.limitePorUnidade5min = 99;
+    // Revisão 12/12: o "é"/"o" da frase antes do CPF cortado não vira a letra de um RG inventado ("E1234567890").
+    for (const documento of ['5346648852', '52998224724', '453 466 488 5', 'é 1234567890', 'o 1234567890', 'é 12345']) {
+      const id = await chamada(m);
       await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'visita', documento, documento_tipo: 'cpf' })).resolves.toEqual({
         ok: false,
         motivo: 'documento_invalido',
       });
+      expect(pedidosDa(m, id)).toHaveLength(0);
     }
-    expect(pedidosDa(m, id)).toHaveLength(0);
     expect(m.push.pedido).not.toHaveBeenCalled();
     // Depois de repetir certo, o pedido sai.
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf' });
     await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' })).resolves.toEqual({ ok: true, estado: 'pendente' });
     expect(pedidosDa(m, id)[0].documento).toBe(CPF_VINICIUS);
+  });
+
+  // Desencontros 12/12 (caçador documento#0 e #6): o documento_invalido do avisar_morador não tinha teto — o
+  // CPF cortado do mesmo jeito voltava sempre inválido até o limite do avisar_morador, e o morador nunca era
+  // avisado; no esperados_hoje, o convidado com o nome certo perdia o convite junto com o documento. No 2º
+  // documento_invalido da chamada (esperados_hoje e avisar_morador somados), segue sem o documento.
+  it('documento_invalido tem teto (2 na chamada, somando esperado e pedido): o aviso sai sem o documento', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'entrega', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({
+      ok: false,
+      motivo: 'documento_invalido',
+    });
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rufini', tipo: 'entrega', documento: '346648852', documento_tipo: 'cpf' })).resolves.toEqual({
+      ok: true,
+      estado: 'pendente',
+      seguir_sem_documento: true,
+    });
+    expect(pedidosDa(m, id)).toHaveLength(1);
+    expect(pedidosDa(m, id)[0].documento ?? null).toBeNull();
+  });
+
+  it('o convidado com o nome certo não perde o convite quando o documento falha 2 vezes (esperado e depois pedido)', async () => {
+    const m = montar();
+    comConviteDoVinicius(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Vilela Rufini', documento: '1144477735', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Vinicius Vilela Rufini', documento: '1144477735', documento_tipo: 'cpf' })).resolves.toEqual({
+      esperado: 'convite',
+      seguir_sem_documento: true,
+    });
+    // O avisar_morador com o mesmo documento ruim já sai sem ele.
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Vilela Rufini', tipo: 'visita', documento: '1144477735', documento_tipo: 'cpf' })).resolves.toMatchObject({ ok: true });
+    expect(pedidosDa(m, id)[0].documento ?? null).toBeNull();
+  });
+
+  it('passaporte e RNM (documento_tipo outro) e RG com o órgão emissor no fim não são documento_invalido', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    for (const [documento, documento_tipo, fica] of [
+      ['V123456-7', 'outro', 'V1234567'],
+      ['Passaporte FZ 123456', 'outro', 'FZ123456'],
+      ['12.345.678-9 SSP/SP', 'rg', '123456789'],
+    ] as const) {
+      const id = await chamada(m);
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'José Pérez', documento, documento_tipo })).resolves.toEqual({ esperado: 'nao' });
+      await expect(m.ctrl.pedido(TOKEN, id, { nome: 'José Pérez', tipo: 'entrega', documento, documento_tipo })).resolves.toEqual({ ok: true, estado: 'pendente' });
+      expect(String(pedidosDa(m, id)[0].documento).replace(/[^A-Z0-9]/gi, '').toUpperCase()).toBe(fica);
+    }
+  });
+
+  // Desencontros 12/12 (documento#7): a pessoa disse o RG e a IA mandou documento_tipo cpf — com X no fim, UF no
+  // começo ou órgão emissor no fim nunca é um CPF; vira o RG, não "o CPF anotado não confere".
+  it('RG com letra (X, UF, órgão emissor) mandado como cpf vale como RG; o CPF só de algarismos segue conferido', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99;
+    m.ia.limites = { ...m.ia.limites, esperado: 10 };
+    for (const [documento, fica] of [
+      ['12.345.678-X', '12345678X'],
+      ['um dois três quatro cinco seis sete oito xis', '12345678X'],
+      ['MG-12.345.678', 'MG12345678'],
+      ['12.345.678-9 SSP/SP', '123456789'],
+    ] as const) {
+      const id = await chamada(m);
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'José Pérez', documento, documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'nao' });
+      await expect(m.ctrl.pedido(TOKEN, id, { nome: 'José Pérez', tipo: 'entrega', documento, documento_tipo: 'cpf' })).resolves.toEqual({ ok: true, estado: 'pendente' });
+      expect(String(pedidosDa(m, id)[0].documento).replace(/[^A-Z0-9]/gi, '').toUpperCase()).toBe(fica);
+    }
+    // Só algarismos e sem 11 dígitos (o CPF cortado): continua documento_invalido.
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'José Pérez', documento: '29.982.247-25', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
   });
 
   it('sem documento_tipo (voz antigo) ou com rg/outro, 10 dígitos passa como hoje', async () => {
@@ -2826,6 +3075,60 @@ describe('portaria virtual — pedido ainda sem resposta volta à IA com o próx
     const [aviso] = avisosDe(m, id);
     expect(aviso).toMatch(/^O morador ainda não respondeu pelo aplicativo\./);
     expect(aviso).not.toMatch(/responsável/);
+  });
+
+  // Desencontros 12/12 (prompt-x-codigo#13): o executor do serviço de voz exige o nome no sem_resposta; sem ele no
+  // texto, a IA chamava sem o nome e gastava uma rodada antes de tocar o plantão.
+  it('com responsável: a oferta manda chamar com o nome que a pessoa já disse', async () => {
+    const m = montar({ plantao: true });
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    const [aviso] = avisosDe(m, id);
+    expect(aviso).toMatch(/chamar_responsavel com motivo sem_resposta e o nome que ela já disse/);
+    expect(aviso.length).toBeLessThanOrEqual(300);
+  });
+
+  // Desencontros 12/12 (contradições do pedido sem resposta): com menos de 45 s de IA pela frente (o corte de 300 s
+  // do agente), "ela pode esperar mais um pouco" era desmentido logo depois pelo aviso de fim da chamada.
+  it('no fim da chamada (menos de 45 s de IA), o aviso não manda esperar', async () => {
+    const m = montar();
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m, { ia_iniciada_em: new Date(AGORA - 260_000) });
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    const [aviso] = avisosDe(m, id);
+    expect(aviso).toMatch(/^O morador ainda não respondeu pelo aplicativo\./);
+    expect(aviso).not.toMatch(/esperar mais um pouco/);
+    expect(aviso).toMatch(/ainda pode autorizar pelo aplicativo/);
+    // Com tempo de sobra, segue a oferta de esperar.
+    const m2 = montar();
+    const a2 = comAgenda(m2);
+    const id2 = await chamada(m2);
+    await m2.ctrl.pedido(TOKEN, id2, { nome: 'Carlos Souza', tipo: 'visita' });
+    await a2.vencer();
+    expect(avisosDe(m2, id2)[0]).toMatch(/esperar mais um pouco/);
+  });
+
+  // Desencontros 12/12: o morador respondeu enquanto o aviso era montado — "ainda não respondeu" chegava à IA
+  // depois de "O morador autorizou", e ela desmentia a autorização.
+  it('o morador responde enquanto o aviso é montado: nenhum "ainda não respondeu" depois da resposta', async () => {
+    const m = montar({ plantao: true });
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    const daHora = (m.ia as any).responsaveis.daHora.bind((m.ia as any).responsaveis);
+    jest.spyOn((m.ia as any).responsaveis, 'daHora').mockImplementationOnce(async (...a: any[]) => {
+      await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'autorizar');
+      await m.esperar();
+      return daHora(...a);
+    });
+    await vencer();
+    const avisos = avisosDe(m, id);
+    expect(avisos.some((t) => /autorizou/.test(t))).toBe(true);
+    expect(avisos.some((t) => /ainda não respondeu/.test(t))).toBe(false);
   });
 
   it('respondido antes do prazo, ou a chamada saiu da IA: nenhum aviso de "ainda não respondeu"', async () => {

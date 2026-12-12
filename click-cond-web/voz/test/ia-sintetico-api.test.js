@@ -9,6 +9,7 @@ import { formatarApto } from '../deploy/sintetico/logica-api/formatar-apto.util.
 import { criarApiFalsa, lerRefUnidade, semelhancaComBloqueado, textoAvisoIa, SUFIXO_ESPERADO } from '../deploy/sintetico/api-falsa.js';
 import { criarExecutor } from '../src/ia/ferramentas.js';
 import { FALA_PELO_NOME, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME } from '../deploy/sintetico/logica-api/morador-falado.js';
+import { ORIENTACAO_OUTRA_UNIDADE } from '../deploy/sintetico/logica-api/unidade-falada.js';
 import { FALA_PELO_NOME as FALA_PROMPT } from '../src/ia/prompt.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
@@ -59,7 +60,11 @@ test('acharUnidade: bloco dito, ambíguo, letra falada ("bê", "dê") e número 
   assert.equal(acharUnidade('trezentos e dois', aptos).apto.id, 4, 'um bloco só com o 302: acha sem o bloco');
   assert.equal(acharUnidade('trezentos e dois bloco dê', aptos).apto.id, 4, '"bloco dê" é o D');
   assert.equal(acharUnidade('bloco bê 106', aptos).apto.id, 2, '"bloco bê" é o B');
-  assert.equal(acharUnidade('bloco B 204', aptos).apto.id, 3, 'o 204 só existe no A: resolve mesmo com a letra errada');
+  // Desencontros 12/12 (unidade#5): o B existe e foi dito com a palavra "bloco" — não troca em silêncio pelo A; a
+  // letra solta e o bloco que não existe seguem resolvendo para o único 204.
+  assert.deepEqual(acharUnidade('bloco B 204', aptos), { tipo: 'ambiguo', blocos: ['Bloco A'] });
+  assert.equal(acharUnidade('204 b', aptos).apto.id, 3, 'o 204 só existe no A: a letra solta mal ouvida resolve');
+  assert.equal(acharUnidade('bloco Z 204', aptos).apto.id, 3, 'bloco que não existe: resolve');
   assert.equal(acharUnidade('apartamento 106 do bloco de cima', aptos).tipo, 'ambiguo', '"de cima" não vira o bloco D');
   assert.equal(acharUnidade('casa 999', aptos).tipo, 'nao');
 });
@@ -100,7 +105,8 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   const { api } = montar({ cadastro });
   const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
   // Bancada 01/12: a 1ª consulta sem unidade única pede o nome completo; a última, o bloco e o apartamento.
-  assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda Lopes'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+  // Desencontros 12/12: só quando veio o primeiro nome (o completo já dito vai direto ao bloco e apartamento).
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'Fernanda'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
   assert.deepEqual(await api.iaUnidade(1, undefined, 'Paulo Reis'), neutra);
   assert.equal(api.estado.id_apartamento, null);
   // 12/12 (regressão do sintético, como a API): a 3ª consulta com o nome certo acha; o teto da chamada é 4.
@@ -131,7 +137,7 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   assert.deepEqual(await api4.iaUnidade(1, undefined, 'Mariana Albuquerque'), neutra);
   // Revisão M2: primeiro nome sem fonética.
   const { api: api5 } = montar({ cadastro });
-  assert.deepEqual(await api5.iaUnidade(1, undefined, 'Mariane Albuquerque'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+  assert.deepEqual(await api5.iaUnidade(1, undefined, 'Mariane Albuquerque'), neutra);
   // Executor: o nome vai à API e a IA recebe só o contrato.
   const { api: api3 } = montar({ cadastro });
   const executar = criarExecutor({ api: api3, idChamada: 1, log: silencio });
@@ -154,9 +160,10 @@ test('análise de 10/12: o começo do nome cortado acha pela busca tolerante, co
     assert.deepEqual(await api.iaUnidade(1, undefined, nome), achou, nome);
     assert.equal(api.estado.id_apartamento, 5, nome);
   }
+  // Desencontros 12/12: nome e sobrenome ditos → o próximo passo é o bloco e o apartamento, como a API.
   for (const nome of ['elika vilela', 'nicius lela', 'bruna vilela']) {
     const { api } = montar({ cadastro });
-    assert.deepEqual(await api.iaUnidade(1, undefined, nome), { encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME }, nome);
+    assert.deepEqual(await api.iaUnidade(1, undefined, nome), { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME }, nome);
   }
   const { api } = montar({ cadastro });
   await api.iaUnidade(1, 'bloco C 410');
@@ -183,7 +190,8 @@ test('unidade: portaria grava a unidade achada; ambíguo devolve blocos; facial_
   assert.deepEqual(await api.iaUnidade(1, 'bloco A 106'), { encontrada: true, rotulo: 'Bloco A · Apto 106' });
   assert.equal(api.estado.id_apartamento, 1);
   const { api: api2 } = montar({ chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
-  assert.deepEqual(await api2.iaUnidade(1, 'bloco B 106'), { encontrada: false });
+  // Desencontros 12/12 (unidade#12): a outra unidade existe — vem a orientação de chamar de novo, como a API.
+  assert.deepEqual(await api2.iaUnidade(1, 'bloco B 106'), { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
   assert.deepEqual(api.chamadas.map((c) => c.rota), ['unidade', 'unidade']);
   assert.deepEqual(api.chamadas[1].args, { texto: 'bloco A 106' });
 });
@@ -238,7 +246,9 @@ test('pedido: documento_invalido, sem unidade, sem contato, pendente, sufixo do 
     { ok: false, motivo: 'documento_invalido' },
     'CPF com dígito errado volta antes de tudo',
   );
-  assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: 'quatrocentos e cinquenta' }), { ok: false, motivo: 'documento_invalido' });
+  // Desencontros 12/12: o 2º documento_invalido da chamada já segue sem o documento (aqui, sem unidade).
+  assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: 'quatrocentos e cinquenta' }), { ok: false, motivo: 'sem_unidade' });
+  assert.deepEqual(await montar().api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: 'quatrocentos e cinquenta' }), { ok: false, motivo: 'documento_invalido' });
   assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita' }), { ok: false, motivo: 'sem_unidade' });
   await api.iaUnidade(1, 'bloco A 204');
   assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita' }), { ok: false, motivo: 'sem_contato' });
@@ -284,6 +294,12 @@ test('bloqueado: o Autorizar vira negado antes de abrir, pelo documento ou pelo 
   assert.deepEqual(semelhancaComBloqueado(CADASTRO.bloqueados, 'marcos antonio ruffini', null), { semelhanca: 'exato', por: 'nome' });
   assert.deepEqual(semelhancaComBloqueado(CADASTRO.bloqueados, 'Ana Lima', '529.982.247-26'), { semelhanca: 'parecido', por: 'documento' });
   assert.equal(semelhancaComBloqueado(CADASTRO.bloqueados, 'Ana Lima', '12345678909'), null);
+  // Revisão 12/12 (como a API): o bloqueado cadastrado com tratamento bate com o nome dito com ou sem ele.
+  const comTratamento = [{ nome: 'Seu João Batista Lima', documento: null }];
+  for (const dito of ['João Batista Lima', 'Seu João Batista Lima']) {
+    assert.deepEqual(semelhancaComBloqueado(comTratamento, dito, null), { semelhanca: 'exato', por: 'nome' }, dito);
+  }
+  assert.equal(semelhancaComBloqueado(comTratamento, 'Seu Antônio Ferreira', null), null);
 });
 
 test('tirar_foto: ok por padrão; sequência do cenário (repete o último); motivo estranho vira falhou; limite de 4', async () => {
@@ -479,4 +495,72 @@ test('revisão final F30: pedido negado por bloqueio → nao_permitido no respon
   m.api.estado.pedidos.push({ estado: 'negado', bloqueado: true });
   assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'condominio' }), { ok: false, motivo: 'nao_permitido' });
   assert.equal((await m.api.iaResponsavel(1, { motivo: 'emergencia' })).ok, true);
+});
+
+// Desencontros 12/12 (como a API, interfone-ia.service.ts DOCUMENTO_INVALIDO_TETO): o 2º documento_invalido da
+// chamada, somando esperados_hoje e avisar_morador, segue sem o documento — o convite do nome certo fica e o
+// aviso sai; passaporte e RNM (documento_tipo outro) e o RG com o órgão emissor no fim não são inválidos.
+test('documento_invalido com teto (2): segue sem o documento sem perder o convite; RNM e passaporte aceitos', async () => {
+  const { api } = montar({ cadastro: { ...CADASTRO, convites: [{ unidade: 'A 106', nome: 'Vinicius Ruffini', documento: '123.456.789-09' }] } });
+  await api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await api.iaEsperado(1, 'Vinicius Ruffini', { documento: '23.456.789-09', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
+  assert.deepEqual(await api.iaEsperado(1, 'Vinicius Ruffini', { documento: '23.456.789-09', documento_tipo: 'cpf' }), { esperado: 'convite', seguir_sem_documento: true });
+  assert.deepEqual(
+    await api.iaPedido(1, { nome: 'Vinicius Ruffini', motivo: 'visita', tipo: 'visita', documento: '23.456.789-09', documento_tipo: 'cpf', consentimento_rosto: false }),
+    { ok: true, estado: 'pendente', seguir_sem_documento: true },
+  );
+  assert.equal(api.estado.pedidos[0].documento, null);
+  const { api: b } = montar();
+  await b.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await b.iaPedido(1, { nome: 'José Pérez', motivo: 'entrega do iFood', tipo: 'entrega', documento: 'V123456-7', documento_tipo: 'outro' }), { ok: true, estado: 'pendente' });
+  assert.equal(b.estado.pedidos[0].documento, 'V1234567');
+  // O RG com X mandado como cpf é o RG (não documento_invalido), como a API.
+  const { api: r } = montar();
+  await r.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await r.iaPedido(1, { nome: 'José Pérez', motivo: 'visita', tipo: 'visita', documento: '12.345.678-X', documento_tipo: 'cpf' }), { ok: true, estado: 'pendente' });
+  assert.equal(r.estado.pedidos[0].documento_tipo, 'rg');
+  // Revisão 12/12: o "é" da frase antes do CPF cortado não vira a letra de um RG inventado — documento_invalido.
+  const { api: e } = montar();
+  await e.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await e.iaPedido(1, { nome: 'José Pérez', motivo: 'visita', tipo: 'visita', documento: 'é 1234567890', documento_tipo: 'cpf' }), { ok: false, motivo: 'documento_invalido' });
+});
+
+// Desencontros 12/12 (como a API, nome-falado.ts semTratamento): "Dona", "Seu", "Dr." e "meu nome é" não fazem
+// parte do nome — a unidade é achada pelo morador com tratamento, o convite pelo visitante que se apresenta e o
+// pedido sai sem a apresentação; com o nome completo já dito, a orientação é o bloco e o apartamento.
+test('nome com tratamento ou apresentação: unidade, convite e pedido como a API', async () => {
+  const cadastro = { ...CADASTRO, unidades: [...CADASTRO.unidades, { bloco: 'C', apto: '410', moradores: [{ nome: 'Mariana Albuquerque', app: true }] }] };
+  const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
+  const { api } = montar({ cadastro });
+  assert.deepEqual(await api.iaUnidade(1, undefined, 'Dona Mariana Albuquerque'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+  const { api: b } = montar({ cadastro });
+  assert.deepEqual(await b.iaUnidade(1, undefined, 'Fernanda Lopes'), neutra);
+  const { api: b2 } = montar({ cadastro });
+  assert.deepEqual(await b2.iaUnidade(1, undefined, 'Dona Fernanda'), { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
+  const { api: c } = montar();
+  await c.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await c.iaEsperado(1, 'meu nome é Vinicius Ruffini'), { esperado: 'convite' });
+  await c.iaPedido(1, { nome: 'Aqui é o Seu Vinicius Ruffini', motivo: 'visita', tipo: 'visita' });
+  assert.equal(c.estado.pedidos[0].nome, 'Vinicius Ruffini');
+  // Revisão 12/12: o convite cadastrado com tratamento ("Dona Cida") é achado e dá o selo com ou sem ele.
+  for (const dito of ['Dona Cida', 'Cida']) {
+    const { api: d } = montar({ cadastro: { ...CADASTRO, convites: [{ unidade: 'A 106', nome: 'Dona Cida', documento: 'MG1234567' }] } });
+    await d.iaUnidade(1, 'bloco A 106');
+    assert.deepEqual(await d.iaEsperado(1, dito), { esperado: 'convite' }, dito);
+    await d.iaPedido(1, { nome: dito, motivo: 'visita', tipo: 'visita', documento: 'MG 1234567', documento_tipo: 'rg' });
+    assert.ok(d.estado.pedidos[0].motivo.includes(SUFIXO_ESPERADO), dito);
+  }
+});
+
+// Desencontros 12/12 (como a API, unidade-falada.ts comNumeroAnterior e as orientações): a escolha do bloco sem o
+// número fecha a unidade; a outra unidade na chamada discada e o "106 do B" também.
+test('escolha do bloco sem o número, "106 do B" e "digitei errado" na discada, como a API', async () => {
+  const { api } = montar();
+  assert.deepEqual(await api.iaUnidade(1, 'cento e seis'), { encontrada: false, blocos: ['Bloco A', 'Bloco B'] });
+  assert.deepEqual(await api.iaUnidade(1, 'o bê'), { encontrada: true, rotulo: 'Bloco B · Apto 106' });
+  const { api: b } = montar();
+  assert.deepEqual(await b.iaUnidade(1, 'é o 106 do A'), { encontrada: true, rotulo: 'Bloco A · Apto 106' });
+  const { api: c } = montar({ chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
+  assert.deepEqual(await c.iaUnidade(1, 'digitei errado, é o bloco D 302'), { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE });
+  assert.equal(c.estado.id_apartamento, 1);
 });

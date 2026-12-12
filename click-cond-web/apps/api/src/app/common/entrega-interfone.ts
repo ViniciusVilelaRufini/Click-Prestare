@@ -87,9 +87,12 @@ export const EMPRESAS_ENTREGA: ReadonlyArray<{ re: RegExp; nome: string; categor
   { re: /\btotal express\b/, nome: 'Total Express', categoria: 'pacote' },
 ];
 
-/** Comida sem aplicativo dito ("vim deixar um lanche", "pizza do apto 106"). */
+/**
+ * Comida sem aplicativo dito ("vim deixar um lanche", "pizza do apto 106"). Desencontros 12/12: "delivery"
+ * entra aqui — antes caía em comida por acidente, trocado por "Zé Delivery" na fala do entregador.
+ */
 const PALAVRAS_COMIDA =
-  /\b(?:lanches?|pizzas?|comidas?|refeic(?:ao|oes)|marmitas?|marmitex|hamburguer(?:es)?|burgers?|acai|sushi|restaurantes?|lanchonetes?|pizzarias?|hamburguerias?|sorveterias?|pasteis|pastel|esfihas?|esfirras?|sorvetes?|bebidas?|cervejas?)\b/;
+  /\b(?:deliver(?:y|i|e)|lanches?|pizzas?|comidas?|refeic(?:ao|oes)|marmitas?|marmitex|hamburguer(?:es)?|burgers?|acai|sushi|restaurantes?|lanchonetes?|pizzarias?|hamburguerias?|sorveterias?|pasteis|pastel|esfihas?|esfirras?|sorvetes?|bebidas?|cervejas?)\b/;
 
 /** A empresa de entrega conhecida citada no texto ("João iFood" → iFood); null sem nenhuma. */
 export function empresaDeEntregaNoTexto(texto: unknown): string | null {

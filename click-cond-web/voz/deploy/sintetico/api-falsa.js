@@ -11,21 +11,38 @@
 // O morador é simulado: depois de um avisar_morador aceito, a resposta dele (autorizar, negar ou
 // nada) chega à IA como o aviso [sistema] que a API real manda (textoAvisoIa), por `avisar(texto)`.
 // A foto do rosto (tirar_foto) responde ok, ou a sequência de motivos do cenário (`foto`).
-import { acharUnidade, textoSimples } from './logica-api/unidade-falada.js';
-import { nomesBatem, nomeParecidoComBloqueado, primeirosNomesBatem } from './logica-api/nome-falado.js';
+import {
+  ORIENTACAO_OUTRA_UNIDADE,
+  ORIENTACAO_OUTRO_PORTAO,
+  acharUnidade,
+  comNumeroAnterior,
+  numeroDaUnidade,
+  textoSimples,
+} from './logica-api/unidade-falada.js';
+import { nomesBatem, nomeParecidoComBloqueado, primeirosNomesBatem, semTratamento } from './logica-api/nome-falado.js';
 import {
   cpfDitoInvalido,
   documentoFalado,
   documentoParecido,
   documentoQueIdentifica,
   normalizarDocumento,
+  tipoDoDocumentoDito,
 } from './logica-api/documento-falado.js';
 import { normalizarApto, normalizarBloco } from './logica-api/rotulo-bloco.util.js';
 import { formatarApto } from './logica-api/formatar-apto.util.js';
 import { empresaFalada } from './logica-api/empresa-falada.js';
 import { textoAvisoIa } from './logica-api/aviso-ia.js';
 import { tokensDeNomes } from './logica-api/nomes-conhecidos.js';
-import { CONSULTAS_COM_PEDIDO_DE_NOME, FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './logica-api/morador-falado.js';
+import {
+  CONSULTAS_COM_PEDIDO_DE_NOME,
+  FALA_PELO_NOME,
+  LIMITES_NOME_MORADOR,
+  ORIENTACAO_PEDIR_NOME_COMPLETO,
+  ORIENTACAO_PEDIR_UNIDADE,
+  ROTULO_PELO_NOME,
+  acharUnidadeDoMorador,
+  nomeDoMoradorCompleto,
+} from './logica-api/morador-falado.js';
 import { unicoPeloNomeFalado } from './logica-api/nome-tolerante.js';
 
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
@@ -36,6 +53,8 @@ const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 const QUE_CADASTRAM = ['visita', 'servico'];
 /** LIMITES_POR_CHAMADA (interfone-ia.service.ts). */
 const LIMITES = { unidade: 5, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, responsavel: 3, foto: 4 };
+/** DOCUMENTO_INVALIDO_TETO (interfone-ia.service.ts): o 2º documento_invalido da chamada segue sem o documento. */
+const DOCUMENTO_INVALIDO_TETO = 2;
 const MOTIVOS_RESPONSAVEL = ['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante'];
 /** PEDIDOS_POR_CHAMADA_MAX (interfone-pedidos.service.ts). */
 const PEDIDOS_MAX = 3;
@@ -86,14 +105,19 @@ const mesmaUnidade = (a, ref) => {
  * 1 dígito (7+ dígitos) ou pelo nome parecido. null quando não parece ninguém.
  */
 export function semelhancaComBloqueado(bloqueados, nome, documento) {
-  const chave = textoSimples(nome);
+  // Revisão 12/12 (como a API): os dois lados também sem o tratamento ("Seu João…" no cadastro do bloqueado).
+  const limpo = semTratamento(nome);
+  const chave = textoSimples(limpo);
   let parecido = null;
   for (const b of bloqueados ?? []) {
     const doc = documento ? documentoParecido(documento, b.documento ?? null) : null;
     if (doc === 'exato') return { semelhanca: 'exato', por: 'documento' };
-    if (chave && chave === textoSimples(b.nome ?? '')) return { semelhanca: 'exato', por: 'nome' };
+    const bloqueado = b.nome ?? '';
+    if (chave && chave === textoSimples(semTratamento(bloqueado))) return { semelhanca: 'exato', por: 'nome' };
     if (!parecido && doc === 'parecido') parecido = { semelhanca: 'parecido', por: 'documento' };
-    if (!parecido && nomeParecidoComBloqueado(nome, b.nome ?? '')) parecido = { semelhanca: 'parecido', por: 'nome' };
+    if (!parecido && (nomeParecidoComBloqueado(nome, bloqueado) || nomeParecidoComBloqueado(limpo, semTratamento(bloqueado)))) {
+      parecido = { semelhanca: 'parecido', por: 'nome' };
+    }
   }
   return parecido;
 }
@@ -149,6 +173,8 @@ export function criarApiFalsa({
     id_apartamento: null,
     unidade_pelo_nome: false, // a unidade veio pelo nome do morador (revisão C1)
     consultas_pelo_nome: 0, // R-enum: consultas pelo nome nesta chamada (teto LIMITES_NOME_MORADOR.chamada)
+    documentos_invalidos: 0, // desencontros 12/12: no DOCUMENTO_INVALIDO_TETO (2º), segue sem o documento
+    numero_unidade: null, // desencontros 12/12: o número da última consulta (a escolha do bloco sem ele o reaproveita)
     usos: {},
     // { id, unidade, nome, motivo, tipo, documento, documento_tipo, empresa, cadastrar, consentimento_rosto,
     //   estado, mensagem, portao_aberto, cadastrado, rosto, bloqueado, bloqueio, em }
@@ -228,13 +254,17 @@ export function criarApiFalsa({
   function convitesQueBatem(lista, nome, documento, documentoTipo) {
     const doc = documentoQueIdentifica(documento, documentoTipo);
     const convites = lista.filter((e) => e.tipo === 'convite');
-    const estritos = convites.filter((e) => nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome)));
-    return estritos.length ? estritos : unicoPeloNomeFalado(convites, nome, 'convite').itens;
+    // Revisão 12/12 (como a API): o convite cadastrado com tratamento ("Dona Cida") também sem ele.
+    const estritos = convites.filter((e) => {
+      const nomes = [e.nome, semTratamento(e.nome)];
+      return nomes.some((n) => nomesBatem(n, nome)) || (!!doc && e.documento === doc && nomes.some((n) => primeirosNomesBatem(n, nome)));
+    });
+    return estritos.length ? estritos : unicoPeloNomeFalado(convites.map((e) => ({ ...e, nome: semTratamento(e.nome) })), nome, 'convite').itens;
   }
   /** temConviteHoje (R-enum): o sufixo só com o DOCUMENTO do convite de hoje + o primeiro nome. */
   function conviteBatePeloDocumento(lista, nome, documento, documentoTipo) {
     const doc = documentoQueIdentifica(documento, documentoTipo);
-    return !!doc && lista.some((e) => e.tipo === 'convite' && e.documento === doc && primeirosNomesBatem(e.nome, nome));
+    return !!doc && lista.some((e) => e.tipo === 'convite' && e.documento === doc && [e.nome, semTratamento(e.nome)].some((n) => primeirosNomesBatem(n, nome)));
   }
 
   function responderMorador(p) {
@@ -301,17 +331,26 @@ export function criarApiFalsa({
     }, async () => {
       const temNome = nomeMorador !== undefined && nomeMorador !== null;
       const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
-      const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
+      // Desencontros 12/12: sem o tratamento ("Dona Mariana"), como a API.
+      const nome = temNome ? semTratamento(textoObrigatorio(nomeMorador, 'nome_morador')) : null;
       contar('unidade');
       // Revisão C1: achada pelo nome, toda consulta seguinte devolve a mesma resposta.
       if (estado.unidade_pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
       if (t) {
-        const r = acharUnidade(t, unidades);
+        // Desencontros 12/12 (como a API): a escolha do bloco sem o número ("B", "o bê", "do A") junta o número da
+        // consulta anterior; na discada, outra unidade dita vem com a orientação de chamar de novo.
+        const texto = comNumeroAnterior(t, estado.numero_unidade, unidades);
+        const r = acharUnidade(texto, unidades);
+        estado.numero_unidade = numeroDaUnidade(texto, unidades) ?? estado.numero_unidade;
         if (r.tipo === 'achou') {
           const a = r.apto;
-          return fixarUnidade(a.id) ? { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) } : { encontrada: false };
+          if (fixarUnidade(a.id)) return { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) };
+          return tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
         }
-        if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
+        if (!nome) {
+          if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
+          return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
+        }
       }
       // R-enum: com o nome, a mesma fala (diga) achando ou não.
       const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, ...(nome ? { diga: FALA_PELO_NOME } : {}) };
@@ -325,7 +364,9 @@ export function criarApiFalsa({
       const achado = acharUnidadeDoMorador(nome ?? '', moradoresDasUnidades(), undefined, { tolerante: true });
       if (achado.tipo !== 'unica' || !fixarUnidade(achado.idApartamento)) {
         // Bancada 01/12: nas primeiras (CONSULTAS_COM_PEDIDO_DE_NOME) → nome completo antes de bloco e
-        // apartamento; 12/12: o teto da chamada (4) é maior que isso, como na API.
+        // apartamento; 12/12: o teto da chamada (4) é maior que isso, como na API. Desencontros 12/12: o nome
+        // completo já dito → bloco e apartamento.
+        if (nomeDoMoradorCompleto(nome ?? '')) return neutra;
         return estado.consultas_pelo_nome < Math.min(CONSULTAS_COM_PEDIDO_DE_NOME, LIMITES_NOME_MORADOR.chamada)
           ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO }
           : neutra;
@@ -336,46 +377,71 @@ export function criarApiFalsa({
 
     // src/api.js: iaEsperado(id, nome, { documento, documento_tipo, tipo })
     iaEsperado: (id, nome, extra = {}) => registrar('esperado', { nome, ...extra }, async () => {
-      const n = textoObrigatorio(nome, 'nome');
+      // Desencontros 12/12: "meu nome é" e o tratamento fora, como a API.
+      const n = semTratamento(textoObrigatorio(nome, 'nome'));
       const t = extra?.tipo;
       if (t != null && (typeof t !== 'string' || !TIPOS_PEDIDO.includes(t))) throw erroHttp(400, 'tipo inválido');
-      const falado = documentoFalado(textoOpcional(extra?.documento));
-      const doc = falado.texto;
+      // Desencontros 12/12: com o tipo dito (passaporte e RNM com letras; órgão emissor do RG no fim).
+      // Desencontros 12/12: o RG com letra (X, UF, órgão emissor) mandado como cpf é o RG, como a API.
+      const tipoDito = tipoDoDocumentoDito(textoOpcional(extra?.documento), extra?.documento_tipo);
+      const falado = documentoFalado(textoOpcional(extra?.documento), tipoDito);
+      let doc = falado.texto;
+      let docTipo = tipoDito;
       const u = unidadeAtual();
       // Sem unidade a IA identifica primeiro (leva 2, E1): não gasta a consulta.
       if (!u) return { esperado: 'sem_unidade' };
       // documento_invalido gasta a vez (leva 2, A5).
       contar('esperado');
-      if (falado.invalido || cpfDitoInvalido(doc, extra?.documento_tipo)) return { esperado: 'documento_invalido' };
+      let semDocumento = false;
+      if (falado.invalido || cpfDitoInvalido(doc, tipoDito)) {
+        // Desencontros 12/12: no 2º da chamada, a conferência segue só pelo nome.
+        estado.documentos_invalidos += 1;
+        if (estado.documentos_invalidos < DOCUMENTO_INVALIDO_TETO) return { esperado: 'documento_invalido' };
+        doc = null;
+        docTipo = undefined;
+        semDocumento = true;
+      }
+      const resposta = (esperado) => (semDocumento ? { esperado, seguir_sem_documento: true } : { esperado });
       const lista = esperadosDaUnidade(u);
-      if (t === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return { esperado: 'entrega' };
+      if (t === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return resposta('entrega');
       // Bancada 29/11 (chamada 52): um convite no horário vence; só fora do horário → convite_fora_do_horario.
-      const convites = convitesQueBatem(lista, n, doc, extra?.documento_tipo);
-      if (convites.some((e) => e.no_horario)) return { esperado: 'convite' };
-      if (convites.some((e) => e.antes_do_inicio)) return { esperado: 'convite_fora_do_horario' };
-      if (t != null) return { esperado: 'nao' };
+      const convites = convitesQueBatem(lista, n, doc, docTipo);
+      if (convites.some((e) => e.no_horario)) return resposta('convite');
+      if (convites.some((e) => e.antes_do_inicio)) return resposta('convite_fora_do_horario');
+      if (t != null) return resposta('nao');
       // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
       if (lista.some((e) => e.tipo === 'entrega')) {
         const ultimo = estado.pedidos[estado.pedidos.length - 1];
-        if (ultimo?.tipo === 'entrega') return { esperado: 'entrega' };
+        if (ultimo?.tipo === 'entrega') return resposta('entrega');
       }
-      return { esperado: 'nao' };
+      return resposta('nao');
     }),
 
     iaPedido: (id, b) => registrar('pedido', { ...b }, async () => {
-      const nome = textoObrigatorio(b?.nome, 'nome');
+      // Desencontros 12/12: o pedido sem "meu nome é" e sem "Seu"/"Dr.", como a API.
+      const nome = semTratamento(textoObrigatorio(b?.nome, 'nome'));
       if (typeof b?.tipo !== 'string' || !TIPOS_PEDIDO.includes(b.tipo)) throw erroHttp(400, 'tipo inválido');
       // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido.
-      const falado = documentoFalado(textoOpcional(b?.documento));
-      const documento = falado.texto;
-      if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
+      // Desencontros 12/12: com o tipo dito; no 2º documento_invalido da chamada o aviso sai sem o documento.
+      const tipoDito = tipoDoDocumentoDito(textoOpcional(b?.documento), b?.documento_tipo);
+      const falado = documentoFalado(textoOpcional(b?.documento), tipoDito);
+      let documento = falado.texto;
+      let documentoTipo = tipoDito;
+      let semDocumento = false;
+      if (falado.invalido || cpfDitoInvalido(documento, tipoDito)) {
+        estado.documentos_invalidos += 1;
+        if (estado.documentos_invalidos < DOCUMENTO_INVALIDO_TETO) return { ok: false, motivo: 'documento_invalido' };
+        documento = null;
+        documentoTipo = undefined;
+        semDocumento = true;
+      }
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
       // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado volta ao conhecido ("happy" → Rappi), como na API.
       let motivo = textoOpcional(b?.motivo);
       if (b.tipo === 'entrega') motivo = empresaFalada(motivo);
-      if (conviteBatePeloDocumento(esperadosDaUnidade(u), nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+      if (conviteBatePeloDocumento(esperadosDaUnidade(u), nome, documento, documentoTipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
       if (estado.pedidos.some((p) => p.estado === 'pendente')) return { ok: false, motivo: 'pedido_pendente' };
       if (estado.pedidos.length >= PEDIDOS_MAX) return { ok: false, motivo: 'limite_pedidos' };
       const p = {
@@ -385,7 +451,7 @@ export function criarApiFalsa({
         motivo,
         tipo: b.tipo,
         documento,
-        documento_tipo: typeof b?.documento_tipo === 'string' ? b.documento_tipo : null,
+        documento_tipo: typeof documentoTipo === 'string' ? documentoTipo : null,
         empresa: b.tipo === 'entrega' ? empresaFalada(textoOpcional(b?.empresa)) : textoOpcional(b?.empresa),
         cadastrar: QUE_CADASTRAM.includes(b.tipo),
         consentimento_rosto: b?.consentimento_rosto === true && b?.maior_idade === true,
@@ -400,7 +466,7 @@ export function criarApiFalsa({
       };
       estado.pedidos.push(p);
       responderMorador(p);
-      return { ok: true, estado: 'pendente' };
+      return semDocumento ? { ok: true, estado: 'pendente', seguir_sem_documento: true } : { ok: true, estado: 'pendente' };
     }),
 
     iaSituacao: (id) => registrar('situacao', {}, async () => {

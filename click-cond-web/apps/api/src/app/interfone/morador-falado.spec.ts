@@ -1,4 +1,4 @@
-import { acharUnidadeDoMorador } from './morador-falado';
+import { ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, FALA_PELO_NOME, ROTULO_PELO_NOME, acharUnidadeDoMorador, nomeDoMoradorCompleto } from './morador-falado';
 
 /**
  * Bancada 29/11: "a maioria das entregas só tem o nome dos moradores". identificar_unidade aceita o
@@ -235,5 +235,41 @@ describe('acharUnidadeDoMorador: família (N4)', () => {
     const netos = [M(1, 'Carlos Pereira Filho', 150), M(2, 'Carlos Pereira Neto', 151)];
     expect(acharUnidadeDoMorador('Carlos Pereira Neto', netos, undefined, { tolerante: true })).toEqual({ tipo: 'unica', idApartamento: 151 });
     expect(acharUnidadeDoMorador('Carlos Pereira Júnior', netos, undefined, { tolerante: true })).toEqual({ tipo: 'nao' });
+  });
+});
+
+/**
+ * Desencontros 12/12 (caçador nome#2): o entregador fala o morador com tratamento ("Dona Maria Aparecida",
+ * "Seu Antônio") e a API procurava um morador chamado "Dona" — nunca achava e gastava consulta e teto.
+ */
+describe('acharUnidadeDoMorador — tratamento e nome completo (desencontros 12/12)', () => {
+  const moradores = [
+    { idPessoa: 1, nome: 'Maria Aparecida dos Santos', idApartamento: 301 },
+    { idPessoa: 2, nome: 'Fernanda Cristina Lima', idApartamento: 302 },
+    { idPessoa: 3, nome: 'Antônio Carlos Pereira', idApartamento: 303 },
+  ];
+
+  it('o tratamento é ignorado', () => {
+    expect(acharUnidadeDoMorador('Dona Maria Aparecida dos Santos', moradores, undefined, { tolerante: true })).toEqual({ tipo: 'unica', idApartamento: 301 });
+    expect(acharUnidadeDoMorador('Sra. Fernanda Cristina Lima', moradores, undefined, { tolerante: true })).toEqual({ tipo: 'unica', idApartamento: 302 });
+    expect(acharUnidadeDoMorador('Seu Antônio Carlos', moradores, undefined, { tolerante: true })).toEqual({ tipo: 'unica', idApartamento: 303 });
+    expect(acharUnidadeDoMorador('Dona Maria', moradores)).toEqual({ tipo: 'unica', idApartamento: 301 });
+  });
+
+  it('nome completo = primeiro nome e um sobrenome, sem o tratamento e sem inicial', () => {
+    expect(nomeDoMoradorCompleto('Maria Aparecida Souza')).toBe(true);
+    expect(nomeDoMoradorCompleto('Dona Cida Ramos')).toBe(true);
+    expect(nomeDoMoradorCompleto('Dona Cida')).toBe(false);
+    expect(nomeDoMoradorCompleto('Carla L.')).toBe(false);
+    expect(nomeDoMoradorCompleto('Joaquim')).toBe(false);
+    // Prenome composto sem sobrenome (verificação nome#8): ainda falta o sobrenome — pede o nome completo.
+    for (const n of ['Maria Eduarda', 'João Pedro', 'Ana Clara', 'Carlos Eduardo', 'Maria Aparecida', 'Dona Ana Luiza']) expect({ n, c: nomeDoMoradorCompleto(n) }).toEqual({ n, c: false });
+    for (const n of ['Joaquim Pereira', 'Bruna Lima', 'Maria Eduarda Costa', 'João Pedro Alves']) expect({ n, c: nomeDoMoradorCompleto(n) }).toEqual({ n, c: true });
+  });
+
+  it('nenhuma orientação ou fala passa do corte do serviço de voz (orientação 120, fala 160, rótulo 40)', () => {
+    for (const o of [ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE]) expect(o.length).toBeLessThanOrEqual(120);
+    expect(FALA_PELO_NOME.length).toBeLessThanOrEqual(160);
+    expect(ROTULO_PELO_NOME.length).toBeLessThanOrEqual(40);
   });
 });

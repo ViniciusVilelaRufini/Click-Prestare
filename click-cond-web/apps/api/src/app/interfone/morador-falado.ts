@@ -1,4 +1,4 @@
-import { chaveDoNome, nomesBatem } from './nome-falado';
+import { chaveDoNome, grafiaDeFala, nomesBatem, palavrasDoNome, semTratamento } from './nome-falado';
 import { casarNomeFalado, rotuloDaRegra } from './nome-tolerante';
 import { textoSimples } from './unidade-falada';
 
@@ -19,8 +19,9 @@ export const ORIENTACAO_PEDIR_UNIDADE = 'Peça o bloco e o número do apartament
  * resta consulta pelo nome na chamada, o primeiro passo é o nome completo; só na última (ou sem
  * consulta restante) vem ORIENTACAO_PEDIR_UNIDADE. Igual para "ninguém" e "vários" (R-enum).
  */
+// Desencontros 12/12: o serviço de voz corta a orientação em 120 caracteres e esta (129) chegava "do apa".
 export const ORIENTACAO_PEDIR_NOME_COMPLETO =
-  'Peça o nome completo do morador (nome e sobrenome) e procure de novo; se ainda não achar, peça o bloco e o número do apartamento.';
+  'Peça o nome completo do morador (nome e sobrenome) e procure de novo; se não achar, peça o bloco e o apartamento.';
 /**
  * R-enum (auditoria 30/11): a fala da IA depois de procurar pelo nome do morador é a MESMA quando o
  * nome acha uma unidade, nenhuma ou várias — só depois ela segue ou pede o bloco e o apartamento.
@@ -77,6 +78,30 @@ function semInicial(dito: string): string {
 }
 
 /**
+ * Segundo nome de prenome composto comum ("Maria Eduarda", "João Pedro", "Ana Clara"): com só duas palavras e a
+ * segunda daqui, o sobrenome ainda não veio (verificação nome#8). O dicionário IBGE/TSE não separa (eduarda é
+ * prenome e sobrenome), por isso a lista curta.
+ */
+const SEGUNDO_PRENOME = new Set([
+  'eduarda', 'eduardo', 'clara', 'luiza', 'luisa', 'julia', 'vitoria', 'cecilia', 'henrique', 'gabriela', 'gabriel', 'carolina',
+  'beatriz', 'helena', 'paula', 'paulo', 'augusto', 'antonio', 'jose', 'maria', 'aparecida', 'cristina', 'luiz', 'luis', 'carlos',
+  'ana', 'joao', 'pedro', 'fernanda', 'fernando', 'rafael', 'miguel', 'felipe', 'vitor', 'victor', 'alice', 'sofia', 'laura',
+  'isabel', 'isabela', 'heloisa', 'valentina', 'manuela', 'lucia', 'guilherme', 'gustavo', 'arthur', 'artur', 'otavio', 'vinicius',
+].map(grafiaDeFala));
+
+/**
+ * Desencontros 12/12 (prompt-x-codigo#11): o nome do morador já veio completo — o primeiro nome e pelo menos
+ * um sobrenome, sem o tratamento e sem sobrenome só de inicial? Aí pedir "o nome completo" de novo é pedir o
+ * que a pessoa acabou de dizer. Duas palavras com a segunda de prenome composto ("Maria Eduarda") ainda não
+ * têm o sobrenome. Depende só do que foi dito (não revela nada do cadastro).
+ */
+export function nomeDoMoradorCompleto(dito: string): boolean {
+  const palavras = palavrasDoNome(semInicial(semTratamento(String(dito ?? ''))));
+  if (palavras.length === 2 && SEGUNDO_PRENOME.has(palavras[1])) return false;
+  return palavras.length >= 2;
+}
+
+/**
  * A unidade do morador dito, entre TODOS os moradores do condomínio (homônimos e "nome único" contam
  * no condomínio inteiro, revisão M2). O primeiro nome tem de ser igual (sem fonética); com sobrenome,
  * o resto segue a tolerância do nome falado (`nomesBatem`). Só o primeiro nome: vale apenas quando
@@ -94,7 +119,8 @@ export function acharUnidadeDoMorador(
   unidadesAtendidas?: ReadonlySet<number>,
   opcoes: OpcoesMoradorFalado = {},
 ): ResultadoMoradorFalado {
-  dito = semInicial(String(dito ?? ''));
+  // Desencontros 12/12: "Dona Maria Aparecida" procurava um morador chamado "Dona".
+  dito = semInicial(semTratamento(String(dito ?? '')));
   const chave = chaveDoNome(dito);
   const primeiro = primeiroNome(dito);
   if (!chave || !primeiro) return { tipo: 'nao' };

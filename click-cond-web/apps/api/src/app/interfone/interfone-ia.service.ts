@@ -21,14 +21,23 @@ import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
 import { InterfonePushService } from './interfone-push.service';
 import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
-import { acharUnidade, textoSimples } from './unidade-falada';
-import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
+import { ORIENTACAO_OUTRA_UNIDADE, ORIENTACAO_OUTRO_PORTAO, acharUnidade, comNumeroAnterior, numeroDaUnidade, textoSimples } from './unidade-falada';
+import { nomeProprio, nomesBatem, primeirosNomesBatem, semTratamento } from './nome-falado';
 import { unicoPeloNomeFalado } from './nome-tolerante';
 import { nomePeloCadastro } from './nome-pelo-cadastro';
 import { cpfValido } from '../common/documento.util';
-import { CONSULTAS_COM_PEDIDO_DE_NOME, FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
+import {
+  CONSULTAS_COM_PEDIDO_DE_NOME,
+  FALA_PELO_NOME,
+  LIMITES_NOME_MORADOR,
+  ORIENTACAO_PEDIR_NOME_COMPLETO,
+  ORIENTACAO_PEDIR_UNIDADE,
+  ROTULO_PELO_NOME,
+  acharUnidadeDoMorador,
+  nomeDoMoradorCompleto,
+} from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
-import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
+import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica, tipoDoDocumentoDito } from './documento-falado';
 import { facialAtendeBloco } from './regras';
 import { empresaFalada } from './empresa-falada';
 import { iaAtende } from './ia-portao';
@@ -74,10 +83,23 @@ const MORADORES_LIDOS_MAX = 20000;
 /** Nomes do condomínio para o detector de língua do serviço de voz (ia/nomes): 10 min por condomínio. */
 const NOMES_TTL_MS = 10 * 60_000;
 const NOMES_CACHE_MAX = 500;
-export type RespostaEsperado = { esperado: 'convite' | 'convite_fora_do_horario' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade' };
+/**
+ * `seguir_sem_documento` (desencontros 12/12): o documento dito não conferiu pela 2ª vez nesta chamada e a
+ * resposta já é sem ele (a conferência pelo nome, o aviso sem o documento) — a IA não pede de novo.
+ */
+export type RespostaEsperado = {
+  esperado: 'convite' | 'convite_fora_do_horario' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade';
+  seguir_sem_documento?: true;
+};
 export type RespostaPedidoIa =
-  | { ok: true; estado: 'pendente' }
+  | { ok: true; estado: 'pendente'; seguir_sem_documento?: true }
   | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
+/**
+ * Desencontros 12/12 (caçador documento#0 e #6): no 2º documento_invalido da chamada (esperados_hoje e
+ * avisar_morador somados), a API segue sem o documento — o mesmo corte do meio-duplex se repete e o
+ * avisar_morador não tinha teto (o morador nunca era avisado); o convidado com o nome certo perdia o convite.
+ */
+export const DOCUMENTO_INVALIDO_TETO = 2;
 export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'nao_permitido' };
 
 /** Por que a IA chama o responsável de plantão (`pedido_do_visitante` usa a lista de `condominio`). */
@@ -173,10 +195,15 @@ export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 't
 // "esperada pra hoje", "convidado hoje" e "é esperado hoje". Sem \b nas pontas: ele não vê letra acentuada.
 // Lente segurança-LGPD (12/12): só as variantes com "hoje" — "convidado para o aniversário" e "tem convite
 // para a festa" são o contexto que o morador precisa e ficavam pela metade ("tenho").
+// Desencontros 12/12 (verificação motivo-tipo#9): a frase SEM assunto ("tenho um convite para hoje", "fui
+// convidado pra hoje") sai inteira, com o verbo e o artigo da frente — antes sobrava "Tenho um" ou "fui"; a
+// frase COM assunto ("convite para a festa de hoje") perde só o "hoje" e o assunto fica para o morador.
 const SELO_IMITADO = [
   /\(?\s*(?<!\p{L})(?:(?:é|e|está|esta|estou|sou|foi|fui|tá|ta)\s+)?(?:esperad|aguardad)[oa]s?\s+(?:(?:para|pra)\s+|p\/\s*)?hoje(?!\p{L})\s*\)?/giu,
-  /(?<!\p{L})(?:(?:tem|com)\s+)?convit[eo]s?(?!\p{L})[^,;.()]*?(?<!\p{L})hoje(?!\p{L})/giu,
-  /(?<!\p{L})convidad[oa]s?\s+(?:(?:de|para|pra)\s+)?hoje(?!\p{L})/giu,
+  /(?<!\p{L})(?:(?:tem|tenho|têm|com|recebi|recebeu|ganhei|ganhou)\s+)?(?:(?:o|um|os|uns)\s+)?convit[eo]s?\s+(?:(?:de|para|pra)\s+|p\/\s*)?hoje(?!\p{L})/giu,
+  /(?<=(?<!\p{L})convit[eo]s?(?!\p{L})[^,;.()]*?)\s+(?:(?:de|para|pra)\s+|p\/\s*)?hoje(?!\p{L})/giu,
+  /(?<!\p{L})(?:(?:fui|foi|sou|é|e|está|esta|estou|tá|ta)\s+)?convidad[oa]s?\s+(?:(?:de|para|pra)\s+)?hoje(?!\p{L})/giu,
+  /(?<=(?<!\p{L})convidad[oa]s?\s+(?:para|pra|de|do|da|dos|das|ao|à|no|na)(?!\p{L})[^,;.()]*?)\s+(?:(?:de|para|pra)\s+|p\/\s*)?hoje(?!\p{L})/giu,
 ];
 /** O que sobra no NOME parecido com o selo (o selo verdadeiro do push vem antes do nome). */
 const PALAVRA_DO_SELO = /(?<!\p{L})(?:convit[eo]s?|convidad[oa]s?|esperad[oa]s?|aguardad[oa]s?)(?!\p{L})/iu;
@@ -216,6 +243,8 @@ export function motivoSemSelo(motivo: string | null): string | null {
     .replace(/\(\s*\)/g, ' ')
     .replace(/\s+([,;.:])/g, '$1')
     .replace(/([,;])(?:\s*[,;])+/g, '$1')
+    // "Vim pro churrasco,." e "Visita,." (a frase do selo saiu entre a vírgula e o ponto).
+    .replace(/[,;]+(?=[.:])/g, '')
     .replace(/\s+/g, ' ')
     .replace(/^[\s,;.\-–—]+|[\s,;\-–—]+$/g, '')
     .trim();
@@ -276,13 +305,25 @@ const limitePlantaoDoEnv = (): { facial: number; condominio: number } => ({
  */
 export const PRAZO_PEDIDO_SEM_RESPOSTA_MS = 35_000;
 export const AVISO_PEDIDO_SEM_RESPOSTA = 'O morador ainda não respondeu pelo aplicativo.';
-/** O serviço de voz corta o aviso em 300 caracteres (MAX_AVISO_IA): aviso + orientação cabem nisso. */
-const orientacaoPedidoSemResposta = (comResponsavel: boolean) =>
-  'Diga isso e que ele ainda pode responder; ' +
-  (comResponsavel
-    ? 'ofereça chamar o responsável do condomínio e, se a pessoa aceitar, chame chamar_responsavel com motivo sem_resposta, sem novo cadastro. '
-    : 'ela pode esperar mais um pouco. ') +
-  'Se ela não quiser esperar, despeça-se.';
+/**
+ * O corte do agente (300 s de IA, interfone.service.ts ORFA_APOS_MS) e o mínimo de IA pela frente para o aviso
+ * ainda mandar esperar o morador (os 45 s de silêncio do agente com o pedido pendente).
+ */
+const IA_CORTE_MS = 300_000;
+const IA_RESTANTE_PARA_ESPERAR_MS = 45_000;
+/**
+ * O serviço de voz corta o aviso em 300 caracteres (MAX_AVISO_IA): aviso + orientação cabem nisso.
+ * Desencontros 12/12: o sem_resposta com o nome já dito (o executor exige o nome; sem ele a IA gastava uma
+ * rodada); sem tempo de IA pela frente, o aviso não manda esperar (o fim da chamada vinha logo depois e o
+ * desmentia).
+ */
+const orientacaoPedidoSemResposta = (comResponsavel: boolean, semTempo = false) =>
+  comResponsavel
+    ? 'Diga isso e que ele ainda pode responder; ofereça chamar o responsável do condomínio e, se a pessoa aceitar, chame ' +
+      'chamar_responsavel com motivo sem_resposta e o nome que ela já disse, sem novo cadastro. Se ela não quiser esperar, despeça-se.'
+    : semTempo
+      ? 'Diga isso e que ele ainda pode autorizar pelo aplicativo; não diga para esperar, a chamada está acabando.'
+      : 'Diga isso e que ele ainda pode responder; ela pode esperar mais um pouco. Se ela não quiser esperar, despeça-se.';
 const MOTIVO_VARREDURA_PELO_NOME = 'muitos nomes de morador diferentes não achados neste portão na última hora (possível varredura de quem mora no condomínio)';
 const MOTIVO_NOMES_NUMA_CHAMADA = 'muitas consultas pelo nome de morador numa só chamada; a IA passou a pedir o bloco e o apartamento';
 const MOTIVO_TETO_PLANTAO = 'muitas chamadas ao responsável de plantão neste portão na última hora; as próximas ficam só no console';
@@ -587,8 +628,13 @@ export { nomesBatem };
 function convitesQueBatem(lista: EsperadoParaConferir[], nome: string, documento: string | null, documentoTipo?: unknown): EsperadoParaConferir[] {
   const doc = documentoQueIdentifica(documento, documentoTipo);
   const convites = lista.filter((e) => e.tipo === 'convite');
-  const estritos = convites.filter((e) => nomesBatem(e.nome, nome) || (!!doc && e.documento === doc && primeirosNomesBatem(e.nome, nome)));
-  return estritos.length ? estritos : unicoPeloNomeFalado(convites, nome, 'convite').itens;
+  // Revisão 12/12: o nome dito chega sem o tratamento (semTratamento); o convite cadastrado como "Dona Cida" ou
+  // "Seu Zé" (comum para diarista e prestador) é comparado também sem ele (só amplia).
+  const estritos = convites.filter((e) => {
+    const nomes = [e.nome, semTratamento(e.nome)];
+    return nomes.some((n) => nomesBatem(n, nome)) || (!!doc && e.documento === doc && nomes.some((n) => primeirosNomesBatem(n, nome)));
+  });
+  return estritos.length ? estritos : unicoPeloNomeFalado(convites.map((e) => ({ ...e, nome: semTratamento(e.nome) })), nome, 'convite').itens;
 }
 
 /**
@@ -746,7 +792,9 @@ export class InterfoneIaService {
   async unidade(id: number, texto: unknown, nomeMorador?: unknown): Promise<RespostaUnidade> {
     const temNome = nomeMorador !== undefined && nomeMorador !== null;
     const t = (texto !== undefined && texto !== null) || !temNome ? textoObrigatorio(texto, 'texto') : null;
-    const nome = temNome ? textoObrigatorio(nomeMorador, 'nome_morador') : null;
+    // Desencontros 12/12: "Dona Maria Aparecida" é a Maria Aparecida — o tratamento não entra na busca nem no
+    // teto de nomes não achados (o mesmo nome com e sem "Dona" conta uma vez).
+    const nome = temNome ? semTratamento(textoObrigatorio(nomeMorador, 'nome_morador')) : null;
     const c = await this.naIa(id);
     await this.contar(c.id, 'unidade');
     // Revisão C1: depois de a unidade vir pelo nome, toda consulta devolve a mesma resposta (nem o
@@ -763,12 +811,22 @@ export class InterfoneIaService {
     });
     const aptos = todos.filter((a) => facialAtendeBloco(facial?.interfone_blocos ?? null, a.bloco));
     if (t) {
-      const r = acharUnidade(t, aptos);
+      // Desencontros 12/12 (unidade#2): a resposta à escolha do bloco ("B", "o bê", "do A") vem sem o número —
+      // junta o da consulta anterior desta chamada. O bloco dito é comparado com os do condomínio inteiro.
+      const texto = comNumeroAnterior(t, await this.numeroAnterior(c.id), aptos);
+      const r = acharUnidade(texto, aptos, { blocosDoCondominio: todos.map((a) => a.bloco) });
+      await this.guardarNumero(c.id, numeroDaUnidade(texto, aptos));
       if (r.tipo === 'achou') {
         const a = r.apto;
-        return (await this.fixarUnidade(c, a.id)) ? { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) } : { encontrada: false };
+        if (await this.fixarUnidade(c, a.id)) return { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) };
+        // Desencontros 12/12 (unidade#12): "digitei errado, é o 107" na chamada discada — a outra unidade existe,
+        // mas a chamada é da discada: a IA orienta chamar de novo (antes dizia que não achou).
+        return c.tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
       }
-      if (!nome) return r.tipo === 'ambiguo' ? { encontrada: false, blocos: r.blocos } : { encontrada: false };
+      if (!nome) {
+        if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
+        return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
+      }
     }
     // R-enum: com o nome, a mesma fala (`diga`) em toda resposta, achando ou não.
     const neutra = { encontrada: false as const, orientacao: ORIENTACAO_PEDIR_UNIDADE, ...(nome ? { diga: FALA_PELO_NOME } : {}) };
@@ -785,13 +843,35 @@ export class InterfoneIaService {
     if (achado.tipo !== 'unica') await this.registrarNomeNaoAchado(c, nome ?? '');
     if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) {
       // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
-      // A mesma resposta para "ninguém" e "vários" (R-enum).
+      // A mesma resposta para "ninguém" e "vários" (R-enum). Desencontros 12/12: o nome já veio completo
+      // (decidido só pelo que foi dito) → bloco e apartamento, sem pedir de novo o que a pessoa acabou de dizer.
+      if (nomeDoMoradorCompleto(nome ?? '')) return neutra;
       return (await this.restaConsultaPeloNome(c)) ? { ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO } : neutra;
     }
     await this.estadoComp.definir(`interfone:ia:pelo_nome:${c.id}`, true, USOS_VALIDADE_MS);
     // Só a regra no log (nunca o nome nem a unidade): quanto a busca tolerante acha em produção.
     if (achado.tolerante) this.logger.log(`[ia] chamada ${c.id}: unidade pelo nome tolerante (${achado.tolerante}).`);
     return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+  }
+
+  /** Desencontros 12/12: o número da última consulta da unidade que existe no condomínio (null sem ele ou com o estado fora). */
+  private async numeroAnterior(idChamada: number): Promise<string | null> {
+    try {
+      const e = await this.estadoComp.obter<string>(`interfone:ia:unidade_numero:${idChamada}`);
+      return typeof e?.valor === 'string' && e.valor ? e.valor : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Guarda o número dito (só estrutura do prédio) para a escolha do bloco que vier sem ele. Nunca lança. */
+  private async guardarNumero(idChamada: number, numero: string | null): Promise<void> {
+    if (!numero) return;
+    try {
+      await this.estadoComp.definir(`interfone:ia:unidade_numero:${idChamada}`, numero, USOS_VALIDADE_MS);
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${idChamada}: número da unidade não guardado (${(e as Error)?.message ?? e}).`);
+    }
   }
 
   /**
@@ -946,27 +1026,40 @@ export class InterfoneIaService {
    * pergunta de novo; gasta uma das 3 consultas). Nunca devolve nomes, documentos nem horários.
    */
   async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown, tipo?: unknown): Promise<RespostaEsperado> {
-    const n = textoObrigatorio(nome, 'nome');
+    // Desencontros 12/12: "Meu nome é Carlos…" e "Seu Carlos…" conferem o convite do Carlos.
+    const n = semTratamento(textoObrigatorio(nome, 'nome'));
     if (tipo != null && (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo))) throw invalido('tipo');
-    const falado = documentoFalado(textoOpcional(documento));
-    const doc = falado.texto;
+    // Desencontros 12/12: o tipo dito decide a leitura (passaporte e RNM com letras; órgão emissor no fim); o RG
+    // com letra mandado como cpf é o RG.
+    const tipoDito = tipoDoDocumentoDito(textoOpcional(documento), documentoTipo);
+    const falado = documentoFalado(textoOpcional(documento), tipoDito);
+    let doc = falado.texto;
+    let docTipo = tipoDito;
     const c = await this.naIa(id);
     // Sem unidade (facial_portaria antes de identificar_unidade): a IA identifica primeiro (leva 2,
     // E1). Não é "não tem convite" e não gasta a consulta.
     if (!c.id_apartamento) return { esperado: 'sem_unidade' };
     // documento_invalido gasta a vez (leva 2, A5): depois de 3, a IA segue sem documento.
     await this.contar(c.id, 'esperado');
-    if (falado.invalido || cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
+    let semDocumento = false;
+    if (falado.invalido || cpfDitoInvalido(doc, tipoDito)) {
+      // Desencontros 12/12: no 2º da chamada, a conferência segue só pelo nome (o convite do nome certo fica).
+      if (!(await this.documentoInvalidoNoTeto(c.id))) return { esperado: 'documento_invalido' };
+      doc = null;
+      docTipo = undefined;
+      semDocumento = true;
+    }
+    const resposta = (esperado: RespostaEsperado['esperado']): RespostaEsperado => (semDocumento ? { esperado, seguir_sem_documento: true } : { esperado });
     const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
     // Entregador (leva 2, E2): com tipo entrega, a entrega esperada hoje na unidade basta.
-    if (tipo === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return { esperado: 'entrega' };
+    if (tipo === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return resposta('entrega');
     // Bancada 29/11 (chamada 52): convite de hoje que ainda não começou (ou já terminou) não abre
     // no leitor — a IA avisa o morador sem orientar QR Code/PIN. Um que bata no horário vence.
-    const convites = convitesQueBatem(lista, n, doc, documentoTipo);
-    if (convites.some((e) => e.no_horario)) return { esperado: 'convite' };
+    const convites = convitesQueBatem(lista, n, doc, docTipo);
+    if (convites.some((e) => e.no_horario)) return resposta('convite');
     // Rodada 2 (revisão M2): só antes do início; o convite de hoje que já terminou cai no "nao".
-    if (convites.some((e) => e.antes_do_inicio)) return { esperado: 'convite_fora_do_horario' };
-    if (tipo != null) return { esperado: 'nao' };
+    if (convites.some((e) => e.antes_do_inicio)) return resposta('convite_fora_do_horario');
+    if (tipo != null) return resposta('nao');
     // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
     if (lista.some((e) => e.tipo === 'entrega')) {
       const ultimo = await this.prisma.interfone_Pedidos.findFirst({
@@ -974,9 +1067,23 @@ export class InterfoneIaService {
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         select: { tipo: true },
       });
-      if (ultimo?.tipo === 'entrega') return { esperado: 'entrega' };
+      if (ultimo?.tipo === 'entrega') return resposta('entrega');
     }
-    return { esperado: 'nao' };
+    return resposta('nao');
+  }
+
+  /**
+   * Conta um documento_invalido da chamada (esperados_hoje e avisar_morador somados) e diz se chegou ao teto
+   * (DOCUMENTO_INVALIDO_TETO): aí a resposta já sai sem o documento. Estado indisponível: não (a IA pergunta
+   * de novo, como antes; o serviço de voz tem a própria desistência no esperados_hoje).
+   */
+  private async documentoInvalidoNoTeto(idChamada: number): Promise<boolean> {
+    try {
+      return (await this.estadoComp.somar(`interfone:ia:documento_invalido:${idChamada}`, 1, USOS_VALIDADE_MS)) >= DOCUMENTO_INVALIDO_TETO;
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${idChamada}: conta do documento inválido indisponível (${(e as Error)?.message ?? e}).`);
+      return false;
+    }
   }
 
   // ─────────────────────────────────────────── avisar_morador
@@ -992,15 +1099,26 @@ export class InterfoneIaService {
     // morador e a Pessoa nova recebem o nome como nome próprio (visitante e entregador).
     const semSelo = nomeSemSelo(textoObrigatorio(b?.nome, 'nome'));
     if (!semSelo) throw invalido('nome');
-    const nomeOuvido = nomeProprio(semSelo);
+    // Desencontros 12/12: sem "meu nome é" e sem "Seu"/"Dr." — o pedido saía "Meu Nome É Vinicius Vilela".
+    const nomeOuvido = nomeProprio(semTratamento(semSelo));
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
     // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.
-    const falado = documentoFalado(textoOpcional(b?.documento));
-    const documento = falado.texto;
+    // Desencontros 12/12: com o tipo dito (passaporte e RNM com letras; órgão emissor do RG no fim).
+    const tipoDito = tipoDoDocumentoDito(textoOpcional(b?.documento), b?.documento_tipo);
+    const falado = documentoFalado(textoOpcional(b?.documento), tipoDito);
+    let documento = falado.texto;
+    let documentoTipo = tipoDito;
     const c = await this.naIa(id);
     // Letra que sobrou, ou disse CPF e o anotado não é um CPF: a IA pergunta de novo (nenhum pedido sai).
-    if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
+    // Desencontros 12/12: no 2º da chamada (DOCUMENTO_INVALIDO_TETO), o aviso sai sem o documento.
+    let semDocumento = false;
+    if (falado.invalido || cpfDitoInvalido(documento, tipoDito)) {
+      if (!(await this.documentoInvalidoNoTeto(c.id))) return { ok: false, motivo: 'documento_invalido' };
+      documento = null;
+      documentoTipo = undefined;
+      semDocumento = true;
+    }
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) {
@@ -1012,13 +1130,13 @@ export class InterfoneIaService {
     if (!(await this.pedidosNaUnidadeDentroDoLimite(c.id, c.id_apartamento))) return { ok: false, motivo: 'sem_contato' };
     // Pedido do dono (10/12): com o documento de quem já está cadastrado e o nome ouvido sendo o dela,
     // o pedido leva a grafia do cadastro ("Guinardelli" → "Ghirardelli"). Entrega fica como foi dita.
-    const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, b?.documento_tipo);
+    const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, documentoTipo);
     // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado ("happy") volta ao conhecido (Rappi), na
     // empresa e no motivo; em serviço e visita fica como foi dito ("Americano Pinturas": revisão r1).
     let motivo = motivoSemSelo(textoOpcional(b?.motivo));
     if (tipo === 'entrega') motivo = empresaFalada(motivo);
     // C16 (12/12): o selo vai em campo próprio, só pelo documento conferido (nunca colado no motivo).
-    const esperadoHoje = await this.temConviteHoje(c.id_apartamento, nomeOuvido, documento, b?.documento_tipo);
+    const esperadoHoje = await this.temConviteHoje(c.id_apartamento, nomeOuvido, documento, documentoTipo);
     // Auditoria 01/12 B13: o motivo (app do morador, console, central) sem o documento inteiro; ele
     // fica só no campo `documento` do pedido.
     motivo = mascararDocumentosNoTexto(motivo);
@@ -1049,7 +1167,7 @@ export class InterfoneIaService {
     // C17 (12/12): sem resposta no prazo, a IA fica sabendo e oferece o próximo passo.
     const idChamada = c.id;
     this.agendar(() => this.avisarPedidoSemResposta(idChamada), PRAZO_PEDIDO_SEM_RESPOSTA_MS);
-    return { ok: true, estado: 'pendente' };
+    return semDocumento ? { ok: true, estado: 'pendente', seguir_sem_documento: true } : { ok: true, estado: 'pendente' };
   }
 
   /**
@@ -1069,7 +1187,14 @@ export class InterfoneIaService {
       if (!p || p.estado !== 'pendente' || p.origem !== 'ia') return;
       if (!(await this.estadoComp.criarSeAusente(`interfone:ia:pedido_sem_resposta:${p.id}`, true, USOS_VALIDADE_MS))) return;
       await this.marcarMorador(c.id, 'sem_resposta');
-      const texto = `${AVISO_PEDIDO_SEM_RESPOSTA} ${orientacaoPedidoSemResposta(await this.temResponsavelSemResposta(c.id_condominio))}`;
+      const comResponsavel = await this.temResponsavelSemResposta(c.id_condominio);
+      const iniciada = c.ia_iniciada_em ? new Date(c.ia_iniciada_em).getTime() : null;
+      const semTempo = iniciada != null && IA_CORTE_MS - (this.agora() - iniciada) < IA_RESTANTE_PARA_ESPERAR_MS;
+      const texto = `${AVISO_PEDIDO_SEM_RESPOSTA} ${orientacaoPedidoSemResposta(comResponsavel, semTempo)}`;
+      // Desencontros 12/12: o morador pode ter respondido enquanto o aviso era montado — aí "ainda não respondeu"
+      // chegaria depois de "O morador autorizou" e a IA desmentiria a resposta. Confere de novo logo antes.
+      const agora = await this.prisma.interfone_Pedidos.findFirst({ where: { id: p.id }, select: { estado: true } });
+      if (agora?.estado !== 'pendente') return;
       if (!(await this.nucleo.avisarIa(c.id, texto))) this.logger.warn(`[ia] chamada ${c.id}: aviso de pedido sem resposta não chegou à IA.`);
     } catch (e) {
       this.logger.warn(`[ia] chamada ${idChamada}: aviso de pedido sem resposta falhou: ${(e as Error)?.message ?? e}`);
@@ -1109,7 +1234,8 @@ export class InterfoneIaService {
     const doc = documentoQueIdentifica(documento, documentoTipo);
     if (!doc) return false;
     const lista = await esperadosHojeParaConferir(this.prisma, idApartamento, this.agora());
-    return lista.some((e) => e.tipo === 'convite' && e.documento === doc && primeirosNomesBatem(e.nome, nome));
+    // Revisão 12/12: o convite cadastrado com tratamento ("Dona Cida") também sem ele, como em convitesQueBatem.
+    return lista.some((e) => e.tipo === 'convite' && e.documento === doc && [e.nome, semTratamento(e.nome)].some((n) => primeirosNomesBatem(n, nome)));
   }
 
   // ─────────────────────────────────────────── situacao_do_pedido
@@ -1336,7 +1462,9 @@ export class InterfoneIaService {
     c: { id_condominio: number },
     b: { nome?: unknown; documento?: unknown } | null | undefined,
   ): { idCondominio: number; nome: string; documento: string | null } | null {
-    const nome = textoOpcional(b?.nome);
+    // Desencontros 12/12: o bloqueio de "João Batista Lima" pega "Seu João Batista Lima".
+    const dito = textoOpcional(b?.nome);
+    const nome = dito ? semTratamento(dito) : null;
     return nome ? { idCondominio: c.id_condominio, nome, documento: documentoFalado(textoOpcional(b?.documento)).texto } : null;
   }
 

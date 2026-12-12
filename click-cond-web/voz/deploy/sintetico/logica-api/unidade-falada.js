@@ -127,12 +127,41 @@ function separarColadas(palavras) {
     }
     return saida;
 }
+/**
+ * Desencontros 12/12 (fala-humana#10): o artigo ou a quantidade antes de um substantivo do mesmo gênero ("um
+ * minuto", "uma entrega", "duas pizzas") não é a unidade — em condomínio de casas, "Peraí, um minuto... é a 32"
+ * achava a casa 1. A concordância mantém "Um, entrega do iFood" (casa 1) e, logo depois de bloco/apartamento,
+ * vale o número ("bloco dois, segundo andar").
+ */
+const QTD_MASC = /^(?:minut|segund|moment|instant|pacot|pedid|lanch|amigo|servic|volume|produto|document|rapaz|senhor$|moco|menino|presente|kit)/;
+const QTD_FEM = /^(?:entreg|encomend|caix|pizz|pessoa|sacol|amiga|visit|carta|coisa|hora|vez|senhora|moca|menina|crianca|correspond|compra|marmit|comida|cesta)/;
+function ehQuantidade(p, depois, antes) {
+    if (PALAVRAS_APTO.has(antes ?? '') || PALAVRAS_BLOCO.has(antes ?? ''))
+        return false;
+    return ((p === 'um' || p === 'dois') && QTD_MASC.test(depois ?? '')) || ((p === 'uma' || p === 'duas') && QTD_FEM.test(depois ?? ''));
+}
+/** Desencontros 12/12 (unidade#0): o algarismo solto ("1 0 6", "bloco B, 1, 0, 6") é lido como a palavra (dígito a dígito). */
+const DIGITO_POR_EXTENSO = ['zero', 'um', 'dois', 'tres', 'quatro', 'cinco', 'seis', 'sete', 'oito', 'nove'];
 /** "bloco a cento e seis" → "bloco a 106"; "dois mil trezentos e quatro" → "2304"; "um zero meia" → "106". Até 9999. */
 export function trocarNumerosPorExtenso(texto) {
-    const palavras = separarColadas(textoSimples(texto).split(' ').filter(Boolean));
+    // Desencontros 12/12 (unidade#0): o ponto de milhar ("1.201") partia o número em "1 201" e achava o 201.
+    const semMilhar = String(texto ?? '').replace(/(\d)\.(?=\d{3}(?!\d))/g, '$1');
+    const palavras = separarColadas(textoSimples(semMilhar)
+        .split(' ')
+        .filter(Boolean)
+        .map((p) => (/^\d$/.test(p) ? DIGITO_POR_EXTENSO[Number(p)] : p)));
     const certo = (k) => k >= 0 && k < palavras.length && (/^\d+$/.test(palavras[k]) || (valorDaPalavra(palavras[k]) !== null && !AMBIGUAS.has(palavras[k])));
+    // Revisão 12/12: o "um"/"dois" que FECHA um número não é a quantidade da palavra seguinte — sem a vírgula (o
+    // textoSimples tira), "cento e um, pedido" dava 100 e "casa vinte e um, pedido" achava a casa 20. Fecha quando
+    // vem depois da ligação com um número que o aceita ("cento e um", "vinte e um") ou é o 3º algarismo dito um a
+    // um ("um zero um, pedido"); com 3 algarismos antes ("três zero dois, um minuto") ou um só, é a quantidade.
+    const algarismo = (k) => certo(k) && classe(palavras[k]) === 'u';
+    const fechaNumero = (k) => (LIGACOES.has(palavras[k - 1] ?? '') && certo(k - 2) && valorDaPalavra(palavras[k - 2]) !== null && SEGUE[classe(palavras[k - 2])].includes(classe(palavras[k]))) ||
+        (algarismo(k - 1) && algarismo(k - 2) && !algarismo(k - 3));
     const ehNumero = (k) => {
         if (k >= palavras.length || valorDaPalavra(palavras[k]) === null)
+            return false;
+        if (!fechaNumero(k) && ehQuantidade(palavras[k], palavras[k + 1], palavras[k - 1]))
             return false;
         if (!AMBIGUAS.has(palavras[k]))
             return true;
@@ -184,6 +213,12 @@ export function trocarNumerosPorExtenso(texto) {
             saida.push(valor);
         i = j;
     }
+    // Desencontros 12/12 (unidade#0): o apartamento de 4 dígitos dito em pares — "doze zero um" (12 01) é o 1201,
+    // "dez zero um" o 1001. Só dezena (10 a 99) seguida de "0X", e não logo depois da palavra do bloco ("bloco 12, 01").
+    for (let k = 0; k + 1 < saida.length; k++) {
+        if (/^[1-9]\d$/.test(saida[k]) && /^0\d$/.test(saida[k + 1]) && !PALAVRAS_BLOCO.has(saida[k - 1] ?? ''))
+            saida.splice(k, 2, saida[k] + saida[k + 1]);
+    }
     return saida.join(' ');
 }
 const ARTIGOS = new Set(['a', 'o', 'e']);
@@ -194,8 +229,21 @@ const ARTIGOS = new Set(['a', 'o', 'e']);
  */
 const LETRA_FALADA = {
     a: 'a', be: 'b', ce: 'c', de: 'd', e: 'e', efe: 'f', ge: 'g', aga: 'h', i: 'i', jota: 'j',
+    // Desencontros 12/12 (unidade#2): as letras depois do J ("bloco pê", "bloco erre") ficavam cruas ("pe").
+    ca: 'k', ka: 'k', ele: 'l', eme: 'm', ene: 'n', pe: 'p', que: 'q', erre: 'r', esse: 's', te: 't', ve: 'v',
+    dablio: 'w', xis: 'x', ipsilon: 'y', ze: 'z',
     bee: 'b', cee: 'c', dee: 'd',
 };
+/**
+ * Desencontros 12/12 (unidade#2): nomes de letra que não são outra palavra comum valem ao lado do número também
+ * sem "bloco" ("bê 106", "cento e seis bê"). "de", "e", "a", "ele", "esse", "te", "que", "cá" e "zé" ficam de
+ * fora (preposição, artigo, pronome, nome): "é de 302" não é o bloco D. Revisão 12/12: "cê" e "vê" também — na
+ * fala são o pronome e o verbo ("é o 302, cê consegue chamar", "vê se ele tá") e achavam o bloco C/V em silêncio;
+ * depois de "bloco", de "do"/"no", soletradas e na escolha do bloco continuam a letra.
+ */
+const LETRA_FALADA_SOLTA = new Set(['be', 'efe', 'ge', 'aga', 'jota', 'ka', 'eme', 'ene', 'pe', 'erre', 'xis', 'dablio', 'ipsilon', 'bee', 'cee', 'dee']);
+/** "106 do B", "104 no bê", "106 da E": a letra logo depois destas, logo depois do número, é o bloco. */
+const ANTES_DA_LETRA = new Set(['do', 'da', 'no', 'na']);
 function letraDoBloco(t, i) {
     const p = t[i];
     if (!Object.hasOwn(LETRA_FALADA, p))
@@ -211,11 +259,33 @@ export function lerUnidadeFalada(texto) {
         .split(/[^A-Za-z0-9]+/)
         .filter((p) => /^[A-Z]$/.test(p))
         .map((p) => p.toLowerCase()));
-    const t = trocarNumerosPorExtenso(texto).split(' ').filter(Boolean);
+    const letraDe = (p) => /^[a-z]$/.test(p) ? (ARTIGOS.has(p) && !maiusculas.has(p) ? null : p) : Object.hasOwn(LETRA_FALADA, p) && !ARTIGOS.has(p) ? LETRA_FALADA[p] : null;
+    // Desencontros 12/12 (unidade#2): a letra soletrada — "B de bola", "bê de bola" — fica só a letra (certa: vale
+    // ao lado do número mesmo sendo um nome de letra que costuma ser outra palavra).
+    const t = [];
+    const soletradas = new Set();
+    const cru = trocarNumerosPorExtenso(texto).split(' ').filter(Boolean);
+    for (let i = 0; i < cru.length; i++) {
+        const letra = letraDe(cru[i]);
+        if (letra && cru[i + 1] === 'de' && /^[a-z]{3,}$/.test(cru[i + 2] ?? '') && cru[i + 2][0] === letra) {
+            soletradas.add(t.length);
+            t.push(cru[i]);
+            i += 2;
+            continue;
+        }
+        t.push(cru[i]);
+    }
     const usados = new Set();
     const preferidos = [];
     let bloco = null;
+    const numerosNoTexto = t.filter((p) => /\d/.test(p)).length;
     for (let i = 0; i < t.length; i++) {
+        // Desencontros 12/12 (unidade#10): "bloco, 106" (a letra comida ou esquecida) — o número de 3+ dígitos, único
+        // no texto, é o apartamento, não o bloco: volta o ambíguo e a IA pergunta o bloco ("bloco 2 106" segue igual).
+        if (PALAVRAS_BLOCO.has(t[i]) && bloco === null && /^\d{3,}$/.test(t[i + 1] ?? '') && numerosNoTexto === 1) {
+            usados.add(i);
+            continue;
+        }
         if (PALAVRAS_BLOCO.has(t[i]) && i + 1 < t.length && !PALAVRAS_APTO.has(t[i + 1]) && bloco === null) {
             bloco = letraDoBloco(t, i + 1);
             usados.add(i).add(i + 1);
@@ -242,15 +312,43 @@ export function lerUnidadeFalada(texto) {
             aptos.push(p);
         }
     }
-    // Letra solta ao lado do número ("A 106", "106 b").
+    // Letra solta ao lado do número ("A 106", "106 b"); desencontros 12/12: também o nome da letra ("bê 106",
+    // "cento e seis bê", "106 dê" no fim) e a letra antes de "apartamento 106" ("B, apartamento cento e seis").
     t.forEach((p, i) => {
-        if (blocoColado || usados.has(i) || !/^[a-z]$/.test(p) || (ARTIGOS.has(p) && !maiusculas.has(p)))
+        if (blocoColado || usados.has(i))
             return;
-        if (temDigito(i - 1) || temDigito(i + 1))
-            blocoColado = p;
+        const solta = /^[a-z]$/.test(p) && (!ARTIGOS.has(p) || maiusculas.has(p) || soletradas.has(i));
+        const falada = LETRA_FALADA_SOLTA.has(p) || (soletradas.has(i) && Object.hasOwn(LETRA_FALADA, p)) || (p === 'de' && i === t.length - 1 && temDigito(i - 1));
+        if (!solta && !falada)
+            return;
+        if (temDigito(i - 1) || temDigito(i + 1) || (PALAVRAS_APTO.has(t[i + 1]) && temDigito(i + 2)))
+            blocoColado = solta ? p : LETRA_FALADA[p];
+    });
+    // Desencontros 12/12 (prompt-x-codigo#5): "106 do A", "106 no B", "cento e seis do bê" — a letra depois de
+    // do/da/no/na, logo depois do número, seguida do fim, de um número ou de "apartamento" ("106 do bloco dê" e
+    // "do bloco de cima" seguem pela palavra do bloco).
+    t.forEach((p, i) => {
+        if (blocoColado || usados.has(i) || i < 2 || !ANTES_DA_LETRA.has(t[i - 1]) || !temDigito(i - 2))
+            return;
+        const depois = t[i + 1];
+        if (depois !== undefined && !/\d/.test(depois) && !PALAVRAS_APTO.has(depois))
+            return;
+        const letra = /^[a-z]$/.test(p) ? p : Object.hasOwn(LETRA_FALADA, p) ? LETRA_FALADA[p] : null;
+        if (letra)
+            blocoColado = letra;
     });
     return { aptos: [...new Set(aptos)], bloco, blocoColado };
 }
+/**
+ * Desencontros 12/12 (unidade#5): orientação quando o bloco dito existe, mas o portão desta chamada não o chama
+ * (estrutura do prédio, nenhum dado de morador). Até 120 caracteres (o corte do serviço de voz).
+ */
+export const ORIENTACAO_OUTRO_PORTAO = 'Este portão não chama esse bloco: diga que é preciso usar o interfone da entrada desse bloco.';
+/**
+ * Desencontros 12/12 (unidade#12): na chamada discada para uma unidade, outra unidade dita ("digitei errado, é o
+ * 107") existe, mas a chamada é da discada. Até 120 caracteres.
+ */
+export const ORIENTACAO_OUTRA_UNIDADE = 'Esta chamada é só da unidade discada; para outra, a pessoa deve chamar de novo digitando o número.';
 /** Rótulos dos blocos ("Bloco A"), sem repetir e em ordem natural ("Bloco 2" antes de "Bloco 10"). */
 function rotulosDosBlocos(aptos) {
     const porChave = new Map();
@@ -261,31 +359,108 @@ function rotulosDosBlocos(aptos) {
     }
     return [...porChave.values()].sort((x, y) => x.localeCompare(y, 'pt-BR', { numeric: true, sensitivity: 'base' }));
 }
-/** Procura a unidade dita entre as do condomínio (já filtradas pelos blocos que o facial atende). */
-export function acharUnidade(texto, aptos) {
-    const f = lerUnidadeFalada(texto);
-    let candidatos = [];
-    for (const numero of f.aptos) {
+const PREFIXO_DO_BLOCO = /^(?:bloco|bl|blc|torre|edificio|ed|predio|quadra|ala|bloque|block|tower|building)\s+/;
+const ROMANOS = ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix', 'x', 'xi', 'xii', 'xiii', 'xiv', 'xv', 'xvi', 'xvii', 'xviii', 'xix', 'xx'];
+/**
+ * Desencontros 12/12 (unidade#1): chave do bloco dito e do cadastrado — sem acento ("Ipê" = "ipe"), sem
+ * "bloco/torre/edifício/Ed./prédio" e sem zero à esquerda ("Bloco 01" = "1"). O nome composto fica inteiro.
+ */
+export function chaveDoBloco(bloco) {
+    const s = textoSimples(bloco ?? '').replace(PREFIXO_DO_BLOCO, '');
+    return /^\d+$/.test(s) ? s.replace(/^0+(?=\d)/, '') : s;
+}
+/** O mesmo bloco pela chave ou pelo algarismo romano ("Bloco II" = "bloco dois"). */
+function mesmoBloco(cadastrado, dito) {
+    const a = chaveDoBloco(cadastrado);
+    const b = chaveDoBloco(dito);
+    if (!a || !b)
+        return false;
+    const romano = (k) => (ROMANOS.includes(k) ? String(ROMANOS.indexOf(k) + 1) : k);
+    return a === b || romano(a) === romano(b);
+}
+/** O nome do bloco (duas letras ou mais: "Jacarandá", "Rio de Janeiro") dito no texto, sem a palavra "bloco". */
+function blocoNoTexto(bloco, palavras) {
+    const k = chaveDoBloco(bloco);
+    return /[a-z]{2}/.test(k) && ` ${palavras} `.includes(` ${k} `);
+}
+/**
+ * Os candidatos pelo número dito. Com letra ao lado do número, o número com a letra vem antes ("106 A" é o
+ * 106A quando ele existe — desencontros 12/12, unidade#13); aí a letra é do número, não do bloco.
+ */
+function candidatosPeloNumero(f, aptos) {
+    const letra = f.blocoColado;
+    const comLetra = letra ? f.aptos.filter((n) => /^\d+$/.test(n)).map((n) => `${n}${letra}`) : [];
+    for (const numero of [...comLetra, ...f.aptos]) {
         const chave = normalizarApto(numero);
-        candidatos = aptos.filter((a) => normalizarApto(a.apto) === chave);
+        const candidatos = aptos.filter((a) => normalizarApto(a.apto) === chave);
         if (candidatos.length)
-            break;
+            return { numero, candidatos, letraNoNumero: /[a-z]$/.test(numero) };
     }
-    if (!candidatos.length)
+    return null;
+}
+/** O número dito que existe entre as unidades (o que a escolha do bloco reaproveita); null sem ele. */
+export function numeroDaUnidade(texto, aptos) {
+    return candidatosPeloNumero(lerUnidadeFalada(texto), aptos)?.numero ?? null;
+}
+/** Palavras do começo da resposta à escolha do bloco que não são o bloco ("é o B", "do B", "bloco B"). */
+const ANTES_DA_ESCOLHA = new Set(['e', 'o', 'a', 'os', 'as', 'do', 'da', 'no', 'na', 'eh', 'isso', 'sim', ...PALAVRAS_BLOCO]);
+/**
+ * Desencontros 12/12 (unidade#2, prompt-x-codigo#5): a resposta à escolha do bloco vem sem o número ("B", "o bê",
+ * "bloco B", "B de bola", "Jacarandá", "o dois" com os blocos 01 e 02) e voltava "não achada" — junta o número da
+ * consulta anterior da chamada ("bloco b 106"). Com o número da unidade no texto (um que não é só um bloco do
+ * condomínio), ou sem número anterior, o texto fica como veio.
+ */
+export function comNumeroAnterior(texto, numero, aptos = []) {
+    if (!numero)
+        return texto;
+    const ditos = lerUnidadeFalada(texto).aptos;
+    const soBloco = ditos.length > 0 && ditos.every((n) => /^\d{1,2}$/.test(n) && aptos.some((a) => mesmoBloco(a.bloco, n)));
+    if (ditos.length && !soBloco)
+        return texto;
+    const palavras = textoSimples(texto).split(' ').filter(Boolean);
+    while (palavras.length > 1 && ANTES_DA_ESCOLHA.has(palavras[0]))
+        palavras.shift();
+    return palavras.length ? `bloco ${palavras.join(' ')} ${numero}` : texto;
+}
+/** Procura a unidade dita entre as do condomínio (já filtradas pelos blocos que o facial atende). */
+export function acharUnidade(texto, aptos, opcoes = {}) {
+    const f = lerUnidadeFalada(texto);
+    // Desencontros 12/12 (unidade#5): o bloco dito com a palavra, que existe no condomínio e o portão não chama, é
+    // dito à IA — antes a unidade do mesmo número no bloco do portão era achada em silêncio.
+    const blocosDoCondominio = opcoes.blocosDoCondominio ?? aptos.map((a) => a.bloco);
+    const servido = !!f.bloco && aptos.some((a) => mesmoBloco(a.bloco, f.bloco));
+    if (f.bloco && !servido && blocosDoCondominio.some((b) => mesmoBloco(b, f.bloco)))
+        return { tipo: 'outro_portao' };
+    const achados = candidatosPeloNumero(f, aptos);
+    if (!achados)
         return { tipo: 'nao' };
-    const ordenados = [...candidatos].sort((x, y) => x.id - y.id);
-    const blocoDito = f.bloco ?? f.blocoColado;
-    if (blocoDito) {
-        const chave = normalizarBloco(blocoDito);
-        const doBloco = ordenados.filter((a) => normalizarBloco(a.bloco) === chave);
+    const ordenados = [...achados.candidatos].sort((x, y) => x.id - y.id);
+    if (f.bloco) {
+        const doBloco = ordenados.filter((a) => mesmoBloco(a.bloco, f.bloco));
         if (doBloco.length)
             return { tipo: 'achou', apto: doBloco[0] };
     }
+    // Desencontros 12/12 (unidade#1): o nome do bloco dito sem a palavra, ou com mais de uma palavra ("o 106 do
+    // Jacarandá", "torre São Paulo"). Só quando um bloco só dos candidatos aparece.
+    const palavras = trocarNumerosPorExtenso(texto);
+    const peloNome = ordenados.filter((a) => blocoNoTexto(a.bloco, palavras));
+    if (peloNome.length && peloNome.every((a) => chaveDoBloco(a.bloco) === chaveDoBloco(peloNome[0].bloco)))
+        return { tipo: 'achou', apto: peloNome[0] };
+    if (f.blocoColado && !achados.letraNoNumero) {
+        const doBloco = ordenados.filter((a) => mesmoBloco(a.bloco, f.blocoColado));
+        if (doBloco.length)
+            return { tipo: 'achou', apto: doBloco[0] };
+    }
+    const rotulos = rotulosDosBlocos(ordenados);
+    // Desencontros 12/12 (unidade#5): o bloco dito com a palavra existe (e o portão chama), mas não tem o número —
+    // a IA pergunta o bloco com as opções que têm, em vez de a unidade de outro bloco ser achada em silêncio.
+    if (servido && rotulos.length)
+        return { tipo: 'ambiguo', blocos: rotulos };
     const blocos = new Set(ordenados.map((a) => normalizarBloco(a.bloco)));
     // Um bloco só (ou condomínio sem blocos): é essa unidade, mesmo que a letra dita não feche (leva 2,
-    // G: a letra é a parte que o reconhecimento de fala mais erra; a IA confirma pelo rótulo).
+    // G: a letra é a parte que o reconhecimento de fala mais erra; a IA confirma pelo rótulo). Desencontros
+    // 12/12: vale para a letra solta e para o bloco dito que não existe no condomínio.
     if (blocos.size === 1)
         return { tipo: 'achou', apto: ordenados[0] };
-    const rotulos = rotulosDosBlocos(ordenados);
     return rotulos.length ? { tipo: 'ambiguo', blocos: rotulos } : { tipo: 'nao' };
 }

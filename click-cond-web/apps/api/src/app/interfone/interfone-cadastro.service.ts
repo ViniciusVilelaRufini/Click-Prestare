@@ -11,7 +11,7 @@ import { gerarPinUnicoVisita } from '../common/visita-passagem.util';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
-import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, nomesBatemComDocumento, primeirosNomesBatemComDocumento, sobrenomesBatem } from './nome-falado';
+import { nomeParecidoComBloqueado, nomeProprio, nomesBatem, nomesBatemComDocumento, primeirosNomesBatemComDocumento, semTratamento, sobrenomesBatem } from './nome-falado';
 import { textoSimples } from './unidade-falada';
 import { documentoParecido, documentoQueIdentifica } from './documento-falado';
 import { ComparadorRekognition, SEMELHANCA_MIN_MESMA_PESSOA, ehFotoDeRosto } from './foto-rosto';
@@ -1593,6 +1593,11 @@ export class InterfoneCadastroService {
    * nome inteiro igual (sem acento e maiúsculas). `parecido`: documento a 1 dígito (7+ dígitos) ou
    * nome parecido (nomeParecidoComBloqueado: a tolerância da liberação mais k/c no primeiro nome —
    * revisão final I7). O documento continua mais tolerante que na liberação (1 dígito).
+   *
+   * Revisão 12/12: o nome dito chega sem o tratamento ("Seu", "Dona", "Dr.", "meu nome é" — semTratamento), mas o
+   * cadastro do bloqueado pode ter (inclusive os que a IA gravou antes): os dois lados são comparados também sem
+   * ele, senão "Seu João Batista Lima" bloqueado que diz o próprio nome não era nem exato nem parecido e o
+   * Autorizar abria o portão. Só amplia: o que já batia com os nomes como vieram continua.
    */
   private async semelhancaComBloqueado(idCondominio: number, nome: string, documento: string | null): Promise<BloqueioPedido | null> {
     const lista = await this.prisma.pessoas.findMany({
@@ -1600,14 +1605,18 @@ export class InterfoneCadastroService {
       select: { id: true, nome: true, doc_identificacao: true },
       take: BLOQUEADOS_MAX,
     });
-    const chave = textoSimples(nome);
+    const limpo = semTratamento(nome);
+    const chave = textoSimples(limpo);
     let parecido: BloqueioPedido | null = null;
     for (const b of lista) {
       const doc = documento ? documentoParecido(documento, b.doc_identificacao) : null;
       if (doc === 'exato') return { semelhanca: 'exato', por: 'documento' };
-      if (chave && chave === textoSimples(b.nome ?? '')) return { semelhanca: 'exato', por: 'nome' };
+      const bloqueado = b.nome ?? '';
+      if (chave && chave === textoSimples(semTratamento(bloqueado))) return { semelhanca: 'exato', por: 'nome' };
       if (!parecido && doc === 'parecido') parecido = { semelhanca: 'parecido', por: 'documento' };
-      if (!parecido && nomeParecidoComBloqueado(nome, b.nome ?? '')) parecido = { semelhanca: 'parecido', por: 'nome' };
+      if (!parecido && (nomeParecidoComBloqueado(nome, bloqueado) || nomeParecidoComBloqueado(limpo, semTratamento(bloqueado)))) {
+        parecido = { semelhanca: 'parecido', por: 'nome' };
+      }
     }
     return parecido;
   }
