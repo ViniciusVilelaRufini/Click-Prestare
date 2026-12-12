@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -19,12 +20,12 @@ import type { SituacaoPedidoIa, TipoPedido } from './interfone-pedidos.service';
 import { InterfonePushService } from './interfone-push.service';
 import { esperadosHojeParaConferir } from './esperados-hoje';
 import type { EsperadoParaConferir } from './esperados-hoje';
-import { acharUnidade } from './unidade-falada';
+import { acharUnidade, textoSimples } from './unidade-falada';
 import { nomeProprio, nomesBatem, primeirosNomesBatem } from './nome-falado';
 import { unicoPeloNomeFalado } from './nome-tolerante';
 import { nomePeloCadastro } from './nome-pelo-cadastro';
 import { cpfValido } from '../common/documento.util';
-import { FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
+import { CONSULTAS_COM_PEDIDO_DE_NOME, FALA_PELO_NOME, LIMITES_NOME_MORADOR, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, acharUnidadeDoMorador } from './morador-falado';
 import type { MoradorDaUnidade } from './morador-falado';
 import { cpfDitoInvalido, documentoFalado, documentoQueIdentifica } from './documento-falado';
 import { facialAtendeBloco } from './regras';
@@ -222,7 +223,9 @@ const MOTIVO_SUSPEITA = 'Atendimento classificado como suspeito.';
  * Limites por chamada do plano (o agente do serviço de voz já os aplica; a API confere de novo, na
  * memória desta réplica). Os pedidos têm o limite próprio (3 por chamada, InterfonePedidosService).
  */
-export const LIMITES_POR_CHAMADA = { unidade: 3, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, foto: 4, responsavel: 3 };
+// 12/12 (regressão do sintético): unidade 3 → 5 — cabem as 4 consultas pelo nome do morador da chamada
+// legítima (LIMITES_NOME_MORADOR.chamada) e mais uma pela unidade dita.
+export const LIMITES_POR_CHAMADA = { unidade: 5, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, foto: 4, responsavel: 3 };
 export type RotaLimitada = keyof typeof LIMITES_POR_CHAMADA;
 /** Conta de uso esquecida depois disto (a chamada mais longa com IA não passa de 10 min). */
 const USOS_VALIDADE_MS = 15 * 60_000;
@@ -256,7 +259,8 @@ const orientacaoPedidoSemResposta = (comResponsavel: boolean) =>
     ? 'ofereça chamar o responsável do condomínio e, se a pessoa aceitar, chame chamar_responsavel com motivo sem_resposta, sem novo cadastro. '
     : 'ela pode esperar mais um pouco. ') +
   'Se ela não quiser esperar, despeça-se.';
-const MOTIVO_VARREDURA_PELO_NOME = 'muitas consultas pelo nome de morador neste portão na última hora (possível varredura de quem mora no condomínio)';
+const MOTIVO_VARREDURA_PELO_NOME = 'muitos nomes de morador diferentes não achados neste portão na última hora (possível varredura de quem mora no condomínio)';
+const MOTIVO_NOMES_NUMA_CHAMADA = 'muitas consultas pelo nome de morador numa só chamada; a IA passou a pedir o bloco e o apartamento';
 const MOTIVO_TETO_PLANTAO = 'muitas chamadas ao responsável de plantão neste portão na última hora; as próximas ficam só no console';
 
 
@@ -724,6 +728,7 @@ export class InterfoneIaService {
     // Análise de 10/12: ninguém pela regra estrita → a busca tolerante (homófono, início cortado),
     // com a mesma resposta e sem consulta a mais (R-enum).
     const achado = acharUnidadeDoMorador(nome ?? '', moradores, new Set(aptos.map((a) => a.id)), { tolerante: true });
+    if (achado.tipo !== 'unica') await this.registrarNomeNaoAchado(c, nome ?? '');
     if (achado.tipo !== 'unica' || !(await this.fixarUnidade(c, achado.idApartamento))) {
       // Bancada 01/12: ainda resta consulta pelo nome → nome completo antes de bloco e apartamento.
       // A mesma resposta para "ninguém" e "vários" (R-enum).
@@ -735,35 +740,46 @@ export class InterfoneIaService {
     return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
   }
 
-  /** Sobra ao menos mais uma consulta pelo nome nesta chamada? Estado indisponível: não (pede a unidade). */
+  /**
+   * A IA ainda deve pedir o nome completo (e não o bloco e o apartamento)? Só nas primeiras
+   * CONSULTAS_COM_PEDIDO_DE_NOME (bancada 01/12) — 12/12: o teto da chamada subiu para 4 para não barrar
+   * o nome certo dito depois de um ambíguo e de um mal ouvido, mas a orientação não muda (pedir o nome
+   * uma terceira vez cansa quem está no portão). Estado indisponível: não (pede a unidade).
+   */
   private async restaConsultaPeloNome(c: ChamadaCarregada): Promise<boolean> {
     try {
       const usado = Number((await this.estadoComp.obter<number>(`ia:nome-morador:chamada:${c.id}`))?.valor) || 0;
-      return usado < this.limitesNomeMorador.chamada;
+      return usado < Math.min(CONSULTAS_COM_PEDIDO_DE_NOME, this.limitesNomeMorador.chamada);
     } catch {
       return false;
     }
   }
 
   /**
-   * R-enum: mais uma consulta pelo nome cabe nos tetos da chamada e, na hora corrente, do facial e do
-   * condomínio (estado compartilhado: as duas réplicas contam juntas)? Estado indisponível: não (falha
-   * fechado — a IA pede o bloco e o apartamento).
+   * R-enum: mais uma consulta pelo nome cabe nos tetos? Estado indisponível: não (falha fechado — a IA
+   * pede o bloco e o apartamento).
+   *
+   * 12/12 (regressão do sintético: "vinícius" ambíguo, o ASR devolve "e seus gônis vieira" e a 3ª
+   * consulta, com o nome CERTO, voltava encontrada:false pelo teto da própria chamada): a chamada tem
+   * LIMITES_NOME_MORADOR.chamada (4) consultas; o teto do facial e do condomínio, na hora corrente, não
+   * conta mais toda consulta — conta NOMES DIFERENTES não achados (registrarNomeNaoAchado), o desenho da
+   * varredura de quem mora no prédio. Barrou (qualquer teto): a resposta neutra de sempre e o registro só
+   * no console ao síndico — nunca um "não encontrado" calado para quem pode morar ali.
    */
   private async dentroDosLimitesDoNome(c: ChamadaCarregada): Promise<boolean> {
     const lim = this.limitesNomeMorador;
     const hora = Math.floor(this.agora() / HORA_MS);
-    const chaves: Array<[string, number, number]> = [
-      [`ia:nome-morador:chamada:${c.id}`, lim.chamada, CHAMADA_TTL_MS],
-      [`ia:nome-morador:facial:${c.id_facial ?? 0}:${hora}`, lim.facial, HORA_MS],
-      [`ia:nome-morador:condominio:${c.id_condominio}:${hora}`, lim.condominio, HORA_MS],
-    ];
     try {
-      for (const [chave, limite, ttl] of chaves) {
-        if (!(await this.estadoComp.incrementarSeAbaixo(chave, limite, ttl))) {
-          const qual = chave.split(':')[2];
-          this.logger.warn(`[ia] chamada ${c.id}: teto de consultas pelo nome do morador (${qual}) — resposta neutra.`);
-          if (qual !== 'chamada') await this.avisarVarreduraPeloNome(c, hora);
+      if (!(await this.estadoComp.incrementarSeAbaixo(`ia:nome-morador:chamada:${c.id}`, lim.chamada, CHAMADA_TTL_MS))) {
+        this.logger.warn(`[ia] chamada ${c.id}: teto de consultas pelo nome do morador (chamada) — resposta neutra.`);
+        await this.avisarVarreduraPeloNome(c, hora, 'chamada');
+        return false;
+      }
+      for (const [qual, limite] of [['facial', lim.facial], ['condominio', lim.condominio]] as const) {
+        const e = await this.estadoComp.obter<number>(this.chaveNaoAchados(c, qual, hora));
+        if ((Number(e?.valor) || 0) >= limite) {
+          this.logger.warn(`[ia] chamada ${c.id}: teto de nomes não achados (${qual}) — resposta neutra.`);
+          await this.avisarVarreduraPeloNome(c, hora, 'portao');
           return false;
         }
       }
@@ -774,6 +790,29 @@ export class InterfoneIaService {
     }
   }
 
+  /** Contador, na hora, dos nomes diferentes não achados por facial ou por condomínio. */
+  private chaveNaoAchados(c: ChamadaCarregada, qual: 'facial' | 'condominio', hora: number): string {
+    return qual === 'facial' ? `ia:nome-morador:facial:${c.id_facial ?? 0}:${hora}` : `ia:nome-morador:condominio:${c.id_condominio}:${hora}`;
+  }
+
+  /**
+   * 12/12: o nome dito não achou UMA unidade — conta no teto do facial e do condomínio uma vez por nome
+   * diferente na hora (o mesmo nome repetido, ou mal ouvido igual, não soma). O estado guarda só um resumo
+   * (hash) do nome normalizado, nunca o nome. Nunca lança (o teto é defesa; a consulta já respondeu).
+   */
+  private async registrarNomeNaoAchado(c: ChamadaCarregada, nome: string): Promise<void> {
+    const hora = Math.floor(this.agora() / HORA_MS);
+    const resumo = createHash('sha256').update(textoSimples(nome)).digest('hex').slice(0, 16);
+    for (const qual of ['facial', 'condominio'] as const) {
+      const chave = this.chaveNaoAchados(c, qual, hora);
+      try {
+        if (await this.estadoComp.criarSeAusente(`${chave}:nome:${resumo}`, 1, HORA_MS)) await this.estadoComp.somar(chave, 1, HORA_MS);
+      } catch (e) {
+        this.logger.warn(`[ia] chamada ${c.id}: nome não achado não contou no teto (${qual}): ${(e as Error)?.message ?? e}`);
+      }
+    }
+  }
+
   /**
    * Achado C02 (12/12): consultas pelo nome em série num portão (varredura de quem mora no prédio) passam do
    * teto da hora — o síndico passa a ver no console (sem push nem e-mail), uma vez por portão e hora, sem
@@ -781,13 +820,16 @@ export class InterfoneIaService {
    * nome achado a IA segue o atendimento, sem ele pede o nome completo ou a unidade; a primeira fala é a
    * mesma, o passo seguinte não. Nunca lança.
    */
-  private async avisarVarreduraPeloNome(c: ChamadaCarregada, hora: number): Promise<void> {
+  private async avisarVarreduraPeloNome(c: ChamadaCarregada, hora: number, qual: 'portao' | 'chamada'): Promise<void> {
     const alertas = this.alertas;
     if (!alertas) return;
-    const chave = `ia:nome-morador:aviso:${c.id_facial ?? 0}:${hora}`;
+    // 12/12: o teto da chamada também registra (o visitante pode ter dito o nome de quem mora ali e ouviu
+    // a neutra) — janela própria, para um não calar o outro.
+    const chave = `ia:nome-morador:aviso:${qual === 'chamada' ? 'chamada:' : ''}${c.id_facial ?? 0}:${hora}`;
     if (!(await adquirirJanela(this.estadoComp, chave, this.agora(), HORA_MS).catch(() => false))) return;
+    const motivo = qual === 'chamada' ? MOTIVO_NOMES_NUMA_CHAMADA : MOTIVO_VARREDURA_PELO_NOME;
     this.nucleo.emSegundoPlano(`aviso de consultas pelo nome na chamada ${c.id}`, () =>
-      alertas.alertar(c, { motivo: MOTIVO_VARREDURA_PELO_NOME, tipo: 'ia_suspeita', soConsole: true }),
+      alertas.alertar(c, { motivo, tipo: 'ia_suspeita', soConsole: true }),
     );
   }
 

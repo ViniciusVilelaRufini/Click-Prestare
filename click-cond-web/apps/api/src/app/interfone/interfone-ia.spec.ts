@@ -284,7 +284,7 @@ describe('portaria virtual — acesso às rotas internas', () => {
     m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     const id = await chamada(m);
     const r = rotas(m, TOKEN, id);
-    for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2], ['foto', 4], ['responsavel', 3]] as const) {
+    for (const [rota, max] of [['unidade', 5], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2], ['foto', 4], ['responsavel', 3]] as const) {
       for (let i = 0; i < max; i++) await expect(chamar(r[rota])).resolves.toBeDefined();
       await expect(chamar(r[rota])).rejects.toMatchObject({ status: 429, response: { motivo: 'limite' } });
     }
@@ -692,7 +692,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     for (const corpo of [{}, { nome_morador: '' }, { nome_morador: 12 }, { nome_morador: 'x'.repeat(201) }]) {
       await expect(chamar(() => m.ctrl.unidade(TOKEN, id, corpo as any))).rejects.toMatchObject({ status: 400 });
     }
-    for (let i = 0; i < 3; i++) await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' });
+    // 12/12: a ferramenta cabe 5 por chamada (4 consultas pelo nome + a unidade dita).
+    for (let i = 0; i < 5; i++) await m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' });
     await expect(chamar(() => m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' }))).rejects.toMatchObject({ status: 429 });
   });
 
@@ -710,7 +711,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     expect(FALA_PELO_NOME).toBe('Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.');
   });
 
-  it('R-enum: no máximo 2 consultas pelo nome por chamada; a 3ª é a neutra sem ler os moradores', async () => {
+  // 12/12 (regressão do sintético): o teto da chamada subiu de 2 para 4; a orientação muda na 2ª, como antes.
+  it('R-enum: no máximo 4 consultas pelo nome por chamada; a 5ª é a neutra sem ler os moradores', async () => {
     const m = montar();
     comMaisMoradores(m);
     m.ia.limites = { ...m.ia.limites, unidade: 10 };
@@ -718,6 +720,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_UNIDADE, diga: FALA_PELO_NOME };
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Fernanda Lopes' })).resolves.toEqual({ ...neutra, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO });
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Marcos Dias' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Paulo Souto' })).resolves.toEqual(neutra);
+    await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Rita Lee' })).resolves.toEqual(neutra);
     const lidas = m.prisma.apartamentos_Users.findMany.mock.calls.length;
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
     expect(m.prisma.apartamentos_Users.findMany.mock.calls.length).toBe(lidas);
@@ -743,6 +747,77 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     m2.ia.limitesNomeMorador = { ...m2.ia.limitesNomeMorador, facial: 100, condominio: 1 };
     await m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Fernanda Lopes' });
     await expect(m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
+  });
+
+  // Regressão do sintético (12/12): "vinícius" (dois Vinícius → ambíguo), o ASR devolve lixo ("e seus gônis
+  // vieira", ninguém) e a 3ª consulta, com o nome CERTO, voltava encontrada:false pelo teto da própria chamada.
+  describe('12/12: o teto não pune a chamada legítima (sequência do sintético)', () => {
+    function comViniciuses(m: M) {
+      m.tabelas['users'].push({ id: 21, name: 'Vinícius Gomes Vieira', fcm_token: 'f21', interfone_receber: 1 });
+      m.tabelas['users'].push({ id: 22, name: 'Vinícius Rufini', fcm_token: 'f22', interfone_receber: 1 });
+      m.tabelas['apartamentos_Users'].push({ id: 21, id_apto: 200, id_user: 21, vencimento: null });
+      m.tabelas['apartamentos_Users'].push({ id: 22, id_apto: 300, id_user: 22, vencimento: null });
+    }
+    const achou = { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+
+    it('"vinícius" → lixo do ASR → "vinícius gomes vieira": a 3ª acha a unidade', async () => {
+      const m = montar();
+      comViniciuses(m);
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius' })).resolves.toMatchObject({ encontrada: false });
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'e seus gônis vieira' })).resolves.toMatchObject({ encontrada: false });
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual(achou);
+      expect(chamadaRow(m, id).id_apartamento).toBe(200);
+    });
+
+    it('por chamada, ao menos 4 consultas pelo nome antes de qualquer teto', async () => {
+      const m = montar();
+      comViniciuses(m);
+      const id = await portaria(m);
+      for (const nome of ['vinícius', 'e seus gônis vieira', 'vinícius gomi']) {
+        await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: nome })).resolves.toMatchObject({ encontrada: false });
+      }
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual(achou);
+    });
+
+    it('o teto do portão conta nomes DIFERENTES não achados: chamadas legítimas que acham não o enchem', async () => {
+      const m = montar();
+      comViniciuses(m);
+      m.ia.limitesNomeMorador = { ...m.ia.limitesNomeMorador, facial: 3, condominio: 100 };
+      // Seis chamadas que acham de primeira e uma que repete o mesmo nome mal ouvido: nenhuma enche o teto.
+      for (let i = 0; i < 6; i++) await expect(m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual(achou);
+      const id = await portaria(m);
+      for (let i = 0; i < 3; i++) await m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius' });
+      await expect(m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(achou);
+    });
+
+    it('varredura (muitos nomes diferentes não achados no portão) barra com a neutra e registra ao síndico', async () => {
+      const m = montar();
+      comViniciuses(m);
+      m.ia.limitesNomeMorador = { ...m.ia.limitesNomeMorador, facial: 3, condominio: 100 };
+      for (const nome of ['Fulano Um', 'Beltrano Dois', 'Sicrano Tres']) await m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: nome });
+      const id = await portaria(m);
+      await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'vinícius gomes vieira' })).resolves.toEqual({
+        encontrada: false,
+        orientacao: ORIENTACAO_PEDIR_UNIDADE,
+        diga: FALA_PELO_NOME,
+      });
+      expect(chamadaRow(m, id).id_apartamento).toBeNull();
+      await m.esperar();
+      const noConsole = m.alertas.alertar.mock.calls.filter((c: any[]) => c[1]?.soConsole);
+      expect(noConsole).toHaveLength(1);
+      expect(JSON.stringify(noConsole)).not.toMatch(/vin[ií]cius|Fulano|Beltrano|Sicrano/i);
+    });
+
+    it('o estado compartilhado nunca guarda o nome dito', async () => {
+      const m = montar();
+      comViniciuses(m);
+      const id = await portaria(m);
+      await m.ctrl.unidade(TOKEN, id, { nome_morador: 'e seus gônis vieira' });
+      const linhas = (await (m.ia as any).estadoComp.listarPorPrefixo('ia:nome-morador')).map((e: any) => `${e.chave} ${JSON.stringify(e.valor)}`);
+      expect(linhas.length).toBeGreaterThan(0);
+      expect(linhas.join('\n')).not.toMatch(/g[oô]nis|vieira|seus/i);
+    });
   });
 
   // Achado C02 (12/12): consultas pelo nome em série num portão (varredura de quem mora no prédio) ficam
@@ -797,8 +872,8 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
       const porConsulta = m.prisma.apartamentos_Users.findMany.mock.calls.length - antes;
       await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'nícius vilela' })).resolves.toEqual({ encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
       expect(m.prisma.apartamentos_Users.findMany.mock.calls.length - antes).toBe(2 * porConsulta);
-      // Os tetos não mudaram (chamada 2 / facial 8 / condomínio 30).
-      expect(m.ia.limitesNomeMorador).toEqual({ chamada: 2, facial: 8, condominio: 30 });
+      // Os tetos (12/12: chamada 4 / facial 8 / condomínio 30 nomes diferentes não achados).
+      expect(m.ia.limitesNomeMorador).toEqual({ chamada: 4, facial: 8, condominio: 30 });
     });
 
     it('ambíguo, l/r ou falso positivo: a mesma resposta neutra e nada gravado', async () => {
