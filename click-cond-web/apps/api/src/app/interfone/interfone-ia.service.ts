@@ -911,14 +911,15 @@ export class InterfoneIaService {
    * voz desiste em 5 s); depois grava quem tocou e confere as recusas que chegaram antes.
    * `toque_s`: a mesma janela que o `atender` aceita.
    */
-  async chamar(id: number): Promise<RespostaChamar> {
+  async chamar(id: number, b?: { nome?: unknown; documento?: unknown } | null): Promise<RespostaChamar> {
     const c = await this.naIa(id);
     await this.contar(c.id, 'chamar');
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     // Revisão final I2a: pedido de pessoa bloqueada não vira toque ao morador (o abrir do toque não
-    // confere bloqueio). C01 (12/12): o pedido em qualquer estado, não só o negado. A IA só sabe que não
-    // é permitido; o síndico é alertado.
-    if (await this.pedidos.bloqueioNaChamada(c.id)) return { ok: false, motivo: 'nao_permitido' };
+    // confere bloqueio). C01 (12/12): o pedido em qualquer estado, não só o negado; revisão 12/12: sem
+    // pedido ("quero falar com o 101"), o nome/documento que a IA confirmou. A IA só sabe que não é
+    // permitido; o síndico é alertado.
+    if (await this.pedidos.bloqueioNaChamada(c.id, this.ditoNaChamada(c, b))) return { ok: false, motivo: 'nao_permitido' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemTocar(moradores)).length) {
       await this.marcarMorador(c.id, 'sem_contato');
@@ -1022,9 +1023,7 @@ export class InterfoneIaService {
     // Pessoa bloqueada não vira toque; emergência passa (é a vida de alguém, não a visita), mas com a
     // marca "pessoa bloqueada" para o responsável decidir informado (revisão final F3). C01 (12/12): o
     // pedido da IA em qualquer estado e, sem ele, o nome/documento que a IA confirmou (opcionais).
-    const nomeDito = textoOpcional(b?.nome);
-    const dito = nomeDito ? { idCondominio: c.id_condominio, nome: nomeDito, documento: documentoFalado(textoOpcional(b?.documento)).texto } : null;
-    const bloqueado = await this.pedidos.bloqueioNaChamada(c.id, dito);
+    const bloqueado = await this.pedidos.bloqueioNaChamada(c.id, this.ditoNaChamada(c, b));
     if (!emergencia && bloqueado) return { ok: false, motivo: 'nao_permitido' };
     if (!this.responsaveis) return { ok: false, motivo: 'sem_responsavel' };
     // C03 (12/12): trote em série não toca o plantão sem fim (emergência passa sempre).
@@ -1110,6 +1109,15 @@ export class InterfoneIaService {
     });
     const limite = this.agora() - toqueAptoDaChamada(c) * 1000;
     return pedidos.some((p) => p.estado === 'expirado' || (p.estado === 'pendente' && new Date(p.created_at).getTime() <= limite));
+  }
+
+  /** C01: o nome (e o documento, se veio) que a IA confirmou no chamar_morador/chamar_responsavel; null sem nome. */
+  private ditoNaChamada(
+    c: { id_condominio: number },
+    b: { nome?: unknown; documento?: unknown } | null | undefined,
+  ): { idCondominio: number; nome: string; documento: string | null } | null {
+    const nome = textoOpcional(b?.nome);
+    return nome ? { idCondominio: c.id_condominio, nome, documento: documentoFalado(textoOpcional(b?.documento)).texto } : null;
   }
 
   /** Algum pedido desta chamada foi negado pelo morador (Ruling 11/12, I1). */

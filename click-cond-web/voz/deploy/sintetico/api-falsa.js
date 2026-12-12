@@ -407,7 +407,8 @@ export function criarApiFalsa({
     }),
 
     // POST ia/responsavel: chama o responsável do plantão (o nome dele nunca volta para a IA).
-    iaResponsavel: (id, { motivo, resumo } = {}) => registrar('responsavel', { motivo, resumo }, async () => {
+    // C01 (revisão 12/12): o nome dito vai junto (registrado; o cadastro de exemplo não tem bloqueio pelo nome).
+    iaResponsavel: (id, { motivo, resumo, nome } = {}) => registrar('responsavel', { motivo, resumo, ...(nome ? { nome } : {}) }, async () => {
       if (!MOTIVOS_RESPONSAVEL.includes(motivo)) return { ok: false, motivo: 'motivo_invalido' };
       contar('responsavel');
       const r = cadastro.responsaveis ?? {};
@@ -424,7 +425,7 @@ export function criarApiFalsa({
       return { ok: true, destino: 'responsavel', chamando: Number(r.chamando) || 1, toque_s: toque };
     }),
 
-    iaChamar: (id) => registrar('chamar', {}, async () => {
+    iaChamar: (id, { nome } = {}) => registrar('chamar', nome ? { nome } : {}, async () => {
       contar('chamar');
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };

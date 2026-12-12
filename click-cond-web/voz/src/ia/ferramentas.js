@@ -108,15 +108,23 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'chamar_morador',
-    description: 'Liga no aplicativo do morador da unidade para ele falar com a pessoa no portão (áudio e vídeo pelo facial). Use quando a pessoa pedir para falar, ligar, chamar ou interfonar para o morador ou a unidade: basta a unidade identificada e o nome completo da pessoa confirmado, sem documento, foto nem motivo. ok com toque_s: o morador está sendo chamado; espere o aviso [sistema] de que ele atendeu ou não atendeu. ok falso com motivo sem_unidade (identifique a unidade), sem_contato (não dá para ligar agora; ofereça avisar pelo aplicativo) ou nao_permitido.',
-    inputSchema: objeto(),
+    description: 'Liga no aplicativo do morador da unidade para ele falar com a pessoa no portão (áudio e vídeo pelo facial). Use quando a pessoa pedir para falar, ligar, chamar ou interfonar para o morador ou a unidade: basta a unidade identificada e o nome completo da pessoa confirmado (mande em nome), sem documento, foto nem motivo. ok com toque_s: o morador está sendo chamado; espere o aviso [sistema] de que ele atendeu ou não atendeu. ok falso com motivo sem_unidade (identifique a unidade), sem_contato (não dá para ligar agora; ofereça avisar pelo aplicativo) ou nao_permitido.',
+    // C01 (revisão 12/12): o nome confirmado vai à API, que confere o bloqueio antes de tocar.
+    inputSchema: objeto({
+      nome: texto(DESCRICAO_NOME_VISITANTE),
+      documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
+      documento_tipo: tipoDocumento(),
+    }, ['nome']),
   },
   {
     name: 'chamar_responsavel',
-    description: 'Liga no aplicativo do responsável do condomínio (plantão), que atende em vídeo e voz. Motivo emergencia: socorro, assalto, fogo, alguém passando mal, violência, ou SAMU, bombeiros ou polícia chegando. Motivo condominio: a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça). Motivo pedido_do_visitante: a pessoa pediu para falar com uma pessoa, atendente ou porteiro e você já tentou ajudar uma vez. Motivo sem_resposta: o morador não atendeu e a pessoa aceitou chamar o responsável. Passe um resumo curto do que a pessoa diz (opcional). ok com toque_s: o responsável está sendo chamado; espere o aviso [sistema] de que atendeu ou não atendeu. ok falso com motivo sem_responsavel (não há ninguém para atender agora), nao_permitido ou motivo_invalido. Nunca diga quem foi chamado.',
+    description: 'Liga no aplicativo do responsável do condomínio (plantão), que atende em vídeo e voz. Motivo emergencia: socorro, assalto, fogo, alguém passando mal, violência, ou SAMU, bombeiros ou polícia chegando. Motivo condominio: a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça). Motivo pedido_do_visitante: a pessoa pediu para falar com uma pessoa, atendente ou porteiro e você já tentou ajudar uma vez. Motivo sem_resposta: o morador não atendeu e a pessoa aceitou chamar o responsável. Passe um resumo curto do que a pessoa diz (opcional). Fora da emergência, mande o nome completo da pessoa, confirmado (obrigatório); na emergência, só se ela já disse. ok com toque_s: o responsável está sendo chamado; espere o aviso [sistema] de que atendeu ou não atendeu. ok falso com motivo sem_responsavel (não há ninguém para atender agora), nao_permitido ou motivo_invalido. Nunca diga quem foi chamado.',
     inputSchema: objeto({
       motivo: { type: 'string', enum: [...MOTIVOS_PEDIDO_RESPONSAVEL], description: 'Por que está chamando o responsável.' },
       resumo: texto('O que a pessoa disse querer, em uma frase (opcional).'),
+      nome: texto(`${DESCRICAO_NOME_VISITANTE} Obrigatório fora da emergência.`),
+      documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
+      documento_tipo: tipoDocumento(),
     }, ['motivo']),
   },
   {
@@ -180,6 +188,19 @@ function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {
 const tipoDocumentoValido = (v) => (v == null || v === '' ? '' : TIPOS_DOCUMENTO.includes(v) ? v : null);
 
 const cortar = (v, max) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+/**
+ * C01 (revisão 12/12): nome e documento do chamar_morador/chamar_responsavel. null sem nome (ou vazio);
+ * INVALIDO com nome longo, documento longo ou documento_tipo fora do enum; senão { nome, documento?, documento_tipo? }.
+ */
+function nomeEDocumento(a) {
+  if (a.nome == null || (typeof a.nome === 'string' && !a.nome.trim())) return null;
+  const nome = textoValido(a.nome);
+  const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
+  const documentoTipo = tipoDocumentoValido(a.documento_tipo);
+  if (nome == null || documento == null || documentoTipo == null) return INVALIDO;
+  return { nome, ...(documento ? { documento, ...(documentoTipo ? { documento_tipo: documentoTipo } : {}) } : {}) };
+}
 
 export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEncerrar = null, aoChamarMorador = null, log = console }) {
   const tag = `[ia ${idChamada}]`;
@@ -258,9 +279,14 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       };
     },
 
-    async chamar_morador() {
+    async chamar_morador(a) {
+      // C01 (revisão 12/12): o nome confirmado (e o documento, se disse) vai à API para a conferência de
+      // bloqueio — "quero falar com o 101" não passa pelo avisar_morador.
+      const dito = nomeEDocumento(a);
+      if (!dito) return invalidoCampo('nome');
+      if (dito === INVALIDO) return INVALIDO;
       if (!dentroDoLimite('chamar_morador')) return { erro: 'limite' };
-      const r = await api.iaChamar(idChamada);
+      const r = await api.iaChamar(idChamada, dito);
       const toque = Number(r?.toque_s);
       if (r?.ok === true && Number.isFinite(toque) && toque > 0) {
         try {
@@ -319,8 +345,18 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       // F31 (11/12): o resumo é opcional e só informativo; longo ou inválido nunca barra o toque
       // (em plena emergência, argumentos_invalidos atrasava o chamado): corta em 200 ou vai vazio.
       const resumo = cortar(a.resumo, MAX_TEXTO);
+      // C01 (revisão 12/12): fora da emergência o nome confirmado é obrigatório (a API confere o bloqueio);
+      // na emergência é opcional e nunca barra o toque (nome ou documento inválido vão de fora).
+      let dito = nomeEDocumento(a);
+      if (a.motivo !== 'emergencia') {
+        if (!dito) return invalidoCampo('nome');
+        if (dito === INVALIDO) return INVALIDO;
+      } else if (dito === INVALIDO) {
+        const nome = textoValido(a.nome);
+        dito = nome ? { nome } : null;
+      }
       if (!dentroDoLimite('chamar_responsavel')) return { erro: 'limite' };
-      const r = await api.iaResponsavel(idChamada, { motivo: a.motivo, resumo });
+      const r = await api.iaResponsavel(idChamada, { motivo: a.motivo, resumo, ...(dito ?? {}) });
       const toque = Number(r?.toque_s);
       if (r?.ok === true && Number.isFinite(toque) && toque > 0) {
         // 2º argumento: o aviso de toque esgotado diz "responsável", não "morador".

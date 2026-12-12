@@ -393,8 +393,8 @@ test('pelo executor de ferramentas de produção: argumentos e respostas do cont
   assert.deepEqual(api.de('pedido')[1].args.documento, '123.456.789-09');
   assert.equal(api.estado.pedidos[0].rosto, true);
   assert.deepEqual(await executar('perguntar_condominio', { pergunta: 'piscina?' }), { resposta: 'A piscina fecha às 22 h.' });
-  for (let i = 0; i < 2; i += 1) await executar('chamar_morador', {});
-  assert.deepEqual(await executar('chamar_morador', {}), { erro: 'limite' });
+  for (let i = 0; i < 2; i += 1) await executar('chamar_morador', { nome: 'Ana Lima' });
+  assert.deepEqual(await executar('chamar_morador', { nome: 'Ana Lima' }), { erro: 'limite' });
 });
 
 test('leva 3, R4: pedido com a empresa e o motivo da entrega ouvidos errado guarda o nome conhecido, como a API', async () => {

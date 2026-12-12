@@ -2029,6 +2029,23 @@ describe('portaria virtual — pessoa bloqueada antes do toque (C01)', () => {
     expect(m.push.tocar.mock.calls[0][2]).toMatchObject({ unidade: 'Portaria — plantão · pessoa bloqueada' });
   });
 
+  // Revisão 12/12: "quero falar com o 101" não passa pelo avisar_morador — o chamar_morador leva o nome que
+  // a IA confirmou e a API o confere antes de tocar.
+  it('sem pedido: o nome confirmado no chamar_morador é conferido (bloqueado → nao_permitido, sem toque)', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    const { cadastro, alertas } = comCadastro(m, { doNome: BLOQUEIO });
+    await expect(m.ctrl.chamar(TOKEN, id, { nome: 'Fulano de Tal', documento: 'MG 1234567' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(cadastro.bloqueioDoNome).toHaveBeenCalledWith(1, 'Fulano de Tal', 'MG 1234567');
+    await m.esperar();
+    expect(m.push.tocar).not.toHaveBeenCalled();
+    expect(alertas.alertar).toHaveBeenCalledTimes(1);
+    // Sem nome (voz antigo), o chamar segue como antes.
+    cadastro.bloqueioDoNome.mockClear();
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
+    expect(cadastro.bloqueioDoNome).not.toHaveBeenCalled();
+  });
+
   it('sem bloqueio, o nome dito não muda nada; conferência indisponível → falha fechada', async () => {
     const m = montar({ plantao: true });
     const id = await portaria(m);
