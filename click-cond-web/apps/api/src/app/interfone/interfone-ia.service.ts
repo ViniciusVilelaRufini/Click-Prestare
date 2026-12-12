@@ -194,6 +194,22 @@ export const LIMITE_EMERGENCIA_SEM_PREFERENCIA = { chamadas: 3, janelaMs: 10 * 6
  * registro só no console por facial e hora. A emergência nunca entra aqui (tem o limite suave acima).
  */
 export const LIMITE_PLANTAO_POR_HORA = { facial: 3, condominio: 10 } as const;
+/**
+ * Achado C17 (12/12): o pedido só expira depois de a chamada acabar, então o "expirou" nunca chegava à IA
+ * e, depois de 45 s de espera calada, o agente dispensava o visitante por "silêncio" — sem a oferta do
+ * plantão do sem_resposta. Passado este prazo com o pedido ainda pendente e a chamada na IA, ela recebe o
+ * aviso abaixo (uma vez por pedido) e oferece o próximo passo. O pedido segue pendente: o morador ainda
+ * pode autorizar pelo app (janela P4). Abaixo dos 45 s de silêncio do agente.
+ */
+export const PRAZO_PEDIDO_SEM_RESPOSTA_MS = 35_000;
+export const AVISO_PEDIDO_SEM_RESPOSTA = 'O morador ainda não respondeu pelo aplicativo.';
+/** O serviço de voz corta o aviso em 300 caracteres (MAX_AVISO_IA): aviso + orientação cabem nisso. */
+const orientacaoPedidoSemResposta = (comResponsavel: boolean) =>
+  'Diga isso e que ele ainda pode responder; ' +
+  (comResponsavel
+    ? 'ofereça chamar o responsável do condomínio e, se a pessoa aceitar, chame chamar_responsavel com motivo sem_resposta, sem novo cadastro. '
+    : 'ela pode esperar mais um pouco. ') +
+  'Se ela não quiser esperar, despeça-se.';
 const MOTIVO_TETO_PLANTAO = 'muitas chamadas ao responsável de plantão neste portão na última hora; as próximas ficam só no console';
 
 
@@ -399,6 +415,11 @@ export class InterfoneIaService {
   limitesNomeMorador: { chamada: number; facial: number; condominio: number } = { ...LIMITES_NOME_MORADOR };
   /** Toques e avisos sem resposta da IA por unidade em 5 min, entre chamadas (C26). Público para os testes. */
   limitePorUnidade5min = LIMITE_POR_UNIDADE_5MIN;
+  /** Prazo do pedido sem resposta (C17): agenda fora da fila de segundo plano. Público para os testes. */
+  agendar: (fn: () => unknown, ms: number) => void = (fn, ms) => {
+    const t = setTimeout(() => void Promise.resolve().then(fn).catch(() => undefined), ms);
+    t.unref?.();
+  };
   /** Teto por hora do plantão fora da emergência (C03). Público para os testes. */
   limitePlantaoPorHora: { facial: number; condominio: number } = { ...LIMITE_PLANTAO_POR_HORA };
 
@@ -744,7 +765,34 @@ export class InterfoneIaService {
       if (m === 'pedido_pendente' || m === 'limite_pedidos') return { ok: false, motivo: m };
       throw e;
     }
+    // C17 (12/12): sem resposta no prazo, a IA fica sabendo e oferece o próximo passo.
+    const idChamada = c.id;
+    this.agendar(() => this.avisarPedidoSemResposta(idChamada), PRAZO_PEDIDO_SEM_RESPOSTA_MS);
     return { ok: true, estado: 'pendente' };
+  }
+
+  /**
+   * C17: o último pedido da chamada segue pendente e a chamada segue na IA → aviso "ainda não respondeu" com
+   * a orientação (oferta do plantão só com responsável de sem_resposta), uma vez por pedido, e a marca que
+   * libera o sem_resposta (o morador foi tentado). Nada do morador no aviso. Nunca lança (só loga).
+   */
+  async avisarPedidoSemResposta(idChamada: number): Promise<void> {
+    try {
+      const c = await this.nucleo.carregar(idChamada);
+      if (!c || c.estado !== 'ia') return;
+      const p = await this.prisma.interfone_Pedidos.findFirst({
+        where: { id_chamada: idChamada },
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        select: { id: true, estado: true, origem: true },
+      });
+      if (!p || p.estado !== 'pendente' || p.origem !== 'ia') return;
+      if (!(await this.estadoComp.criarSeAusente(`interfone:ia:pedido_sem_resposta:${p.id}`, true, USOS_VALIDADE_MS))) return;
+      await this.marcarMorador(c.id, 'sem_resposta');
+      const texto = `${AVISO_PEDIDO_SEM_RESPOSTA} ${orientacaoPedidoSemResposta(await this.temResponsavelSemResposta(c.id_condominio))}`;
+      if (!(await this.nucleo.avisarIa(c.id, texto))) this.logger.warn(`[ia] chamada ${c.id}: aviso de pedido sem resposta não chegou à IA.`);
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${idChamada}: aviso de pedido sem resposta falhou: ${(e as Error)?.message ?? e}`);
+    }
   }
 
   /**
@@ -990,6 +1038,8 @@ export class InterfoneIaService {
   private async tentouMorador(c: ChamadaCarregada): Promise<boolean> {
     if (await this.estadoComp.obter(`interfone:ia:morador_tocado:${c.id}`)) return true;
     if (await this.estadoComp.obter(`interfone:ia:morador_sem_contato:${c.id}`)) return true;
+    // C17: a IA já avisou que o pedido seguia sem resposta (prazo do pedido, menor que o toque).
+    if (await this.estadoComp.obter(`interfone:ia:morador_sem_resposta:${c.id}`)) return true;
     const pedidos: Array<{ estado: string; created_at: Date }> = await this.prisma.interfone_Pedidos.findMany({
       where: { id_chamada: c.id },
       select: { estado: true, created_at: true },
@@ -1008,7 +1058,7 @@ export class InterfoneIaService {
    * Marca, para o sem_resposta, que o morador foi tocado ou que não deu para falar com ele. Falha só
    * loga: a marca não pode impedir o toque, gravar quem tocou nem conferir as recusas (M1, 11/12).
    */
-  private async marcarMorador(idChamada: number, marca: 'tocado' | 'sem_contato'): Promise<void> {
+  private async marcarMorador(idChamada: number, marca: 'tocado' | 'sem_contato' | 'sem_resposta'): Promise<void> {
     await this.estadoComp
       .definir(`interfone:ia:morador_${marca}:${idChamada}`, true, USOS_VALIDADE_MS)
       .catch((e) => this.logger.warn(`[ia] chamada ${idChamada}: marca morador_${marca} não gravou: ${(e as Error)?.message ?? e}`));

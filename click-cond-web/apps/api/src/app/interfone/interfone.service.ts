@@ -1522,6 +1522,11 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /** Aviso `[sistema]` à IA da chamada (o serviço de voz entrega ao agente). false = não chegou. */
+  avisarIa(id: number, texto: string): Promise<boolean> {
+    return this.voz.avisoIa(id, texto);
+  }
+
   /** Grava em `tocou_ids` os usuários em que o toque saiu. */
   async gravarTocou(id: number, ids: number[]): Promise<void> {
     await this.prisma.interfone_Chamadas.updateMany({ where: { id }, data: { tocou_ids: JSON.stringify(ids ?? []) } });

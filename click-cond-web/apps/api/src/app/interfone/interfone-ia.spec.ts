@@ -151,6 +151,8 @@ function montar(o: { cond?: Record<string, any>; blocosFacial?: string | null; p
   pedidos.agora = () => relogio.t;
   const ia = new InterfoneIaService(banco.prisma, nucleo, pedidos, push as any, realtime as any, undefined, undefined, undefined, new ResponsaveisService(banco.prisma));
   ia.agora = () => relogio.t;
+  // C17: o prazo do pedido (aviso "ainda não respondeu") só corre nos testes que o pedem (comAgenda).
+  ia.agendar = () => undefined;
   const alertas = { alertar: jest.fn(async (..._a: any[]): Promise<any> => ({ entregue: true })) };
   ia.alertas = alertas;
   const perguntas = { responderPortaria: jest.fn(async (..._a: any[]) => 'Mudanças de segunda a sábado, das 8h às 18h.') };
@@ -2245,6 +2247,71 @@ describe('portaria virtual — fim', () => {
     await m.ctrl.fim(TOKEN, id, relatorio({ motivo_fim: 'morador' }));
     expect(chamadaRow(m, id)).toMatchObject({ atendida_por_tipo: 'morador', atendida_por_nome: 'Joaquim Pereira' });
     expect(chamadaRow(m, id).ia_resumo).not.toBeNull();
+  });
+});
+
+// Achado C17 (12/12): o pedido sem resposta nunca voltava à IA durante a chamada (só expira depois de a
+// chamada acabar); o visitante era dispensado por "silêncio" e o plantão do sem_resposta ficava inalcançável.
+describe('portaria virtual — pedido ainda sem resposta volta à IA com o próximo passo (C17)', () => {
+  function comAgenda(m: M) {
+    const agendados: Array<{ fn: () => unknown; ms: number }> = [];
+    m.ia.agendar = (fn, ms) => void agendados.push({ fn, ms });
+    const vencer = async () => {
+      for (const a of agendados.splice(0)) await a.fn();
+      await m.esperar();
+    };
+    return { agendados, vencer };
+  }
+  const avisosDe = (m: M, id: number) => m.voz.avisoIa.mock.calls.filter((c: any[]) => c[0] === id).map((c: any[]) => c[1] as string);
+
+  it('passado o prazo com o pedido pendente: aviso [sistema] com a oferta do responsável, uma vez; o sem_resposta passa', async () => {
+    const m = montar({ plantao: true, cond: { interfone_toque_apto_s: 60 } });
+    const { agendados, vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' })).resolves.toMatchObject({ ok: true });
+    expect(agendados).toHaveLength(1);
+    // Antes dos 45 s de silêncio do agente (o aviso precisa chegar antes da despedida por silêncio).
+    expect(agendados[0].ms).toBeLessThan(45_000);
+    await vencer();
+    const avisos = avisosDe(m, id);
+    expect(avisos).toHaveLength(1);
+    expect(avisos[0]).toMatch(/^O morador ainda não respondeu pelo aplicativo\./);
+    expect(avisos[0]).toMatch(/chamar_responsavel com motivo sem_resposta/);
+    // O serviço de voz corta o aviso em 300 caracteres.
+    expect(avisos[0].length).toBeLessThanOrEqual(300);
+    // Nada do morador no aviso.
+    for (const d of DADOS_DO_MORADOR) expect(avisos[0]).not.toContain(d);
+    // O pedido segue pendente (o morador ainda pode autorizar) e o plantão do sem_resposta já vale,
+    // mesmo com o toque do condomínio (60 s) maior que o prazo.
+    expect(pedidosDa(m, id)[0].estado).toBe('pendente');
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+  });
+
+  it('sem responsável de sem_resposta: o aviso não oferece o plantão', async () => {
+    const m = montar();
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    const [aviso] = avisosDe(m, id);
+    expect(aviso).toMatch(/^O morador ainda não respondeu pelo aplicativo\./);
+    expect(aviso).not.toMatch(/responsável/);
+  });
+
+  it('respondido antes do prazo, ou a chamada saiu da IA: nenhum aviso de "ainda não respondeu"', async () => {
+    const m = montar();
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'negar');
+    const fora = await chamada(m);
+    await m.ctrl.pedido(TOKEN, fora, { nome: 'Carlos Souza', tipo: 'visita' });
+    chamadaRow(m, fora).estado = 'encerrada';
+    await vencer();
+    expect(avisosDe(m, id).some((t) => /ainda não respondeu/.test(t))).toBe(false);
+    expect(avisosDe(m, fora)).toHaveLength(0);
   });
 });
 
