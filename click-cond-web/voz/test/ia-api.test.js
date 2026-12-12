@@ -145,3 +145,53 @@ test('iaNomes: GET ia/nomes com x-voz-token (tokens de nome do condomínio para 
     ['GET', 'https://api.teste/api/interno/interfone/chamadas/7/ia/nomes', undefined, 'tok'],
   ]);
 });
+
+// Contrato executor → api real (12/12): os testes do executor usam uma API falsa que recebe o objeto,
+// e a lista fixa do api.js cortava em silêncio a prova do consentimento (C06) antes do HTTP. Aqui o
+// executor de verdade fala com o criarApi de verdade e o fetch falso confere o corpo que sai.
+test('contrato executor → api real: nenhum campo que o executor manda some do corpo HTTP', async () => {
+  const { criarExecutor } = await import('../src/ia/ferramentas.js');
+  const { api, fetch, restaurar } = montar({ ok: true, toque_s: 30, encontrada: true, rotulo: 'A 106', esperado: 'nao' });
+  // O que o executor entregou a cada método do api.js (o objeto de corpo, quando há).
+  const entregue = [];
+  const espiada = Object.fromEntries(Object.entries(api).map(([k, fn]) => [k, (...args) => {
+    entregue.push([k, args]);
+    return fn(...args);
+  }]));
+  const log = { info() {}, warn() {}, error() {} };
+  const executar = criarExecutor({ api: espiada, idChamada: 7, log });
+  const prova = { versao: 'voz-2026-12-12', rosto: 'IA: Autoriza o rosto? | Visitante: sim, pode', idade: 'IA: Tem 18 anos? | Visitante: tenho' };
+  try {
+    await executar('identificar_unidade', { texto: 'bloco A', nome_morador: 'Joaquim Pereira' });
+    await executar('esperados_hoje', { nome_visitante: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg', tipo: 'visita' });
+    await executar('avisar_morador', {
+      nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '453.466.488-52', documento_tipo: 'cpf',
+      empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true, prova_consentimento: prova,
+    });
+    await executar('chamar_morador', { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
+    await executar('chamar_responsavel', { motivo: 'sem_resposta', resumo: 'morador não atendeu', nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
+    await executar('perguntar_condominio', { pergunta: 'Pode piscina à noite?' });
+    await executar('alertar_sindico', { motivo: 'fogo', urgente: true });
+  } finally {
+    restaurar();
+  }
+  const base = 'https://api.teste/api/interno/interfone/chamadas/7/ia';
+  const corpo = (rota) => fetch.pedidos.find((p) => p.url === `${base}/${rota}`)?.corpo;
+  assert.deepEqual(corpo('pedido'), {
+    nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', documento: '453.466.488-52', documento_tipo: 'cpf',
+    empresa: 'Reformas JK', consentimento_rosto: true, maior_idade: true, prova_consentimento: prova,
+  });
+  assert.deepEqual(corpo('esperado'), { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg', tipo: 'visita' });
+  assert.deepEqual(corpo('chamar'), { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
+  assert.deepEqual(corpo('responsavel'), { motivo: 'sem_resposta', resumo: 'morador não atendeu', nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' });
+  assert.deepEqual(corpo('unidade'), { texto: 'bloco A', nome_morador: 'Joaquim Pereira' });
+  // Regra geral: todo campo do objeto que o executor entregou chega ao corpo, com o mesmo valor.
+  assert.equal(entregue.length, fetch.pedidos.length);
+  entregue.forEach(([metodo, args], i) => {
+    const objeto = [...args].reverse().find((v) => v && typeof v === 'object');
+    if (!objeto) return;
+    for (const [campo, valor] of Object.entries(objeto)) {
+      assert.deepEqual(fetch.pedidos[i].corpo?.[campo], valor, `${metodo}: o campo ${campo} sumiu no caminho até a API`);
+    }
+  });
+});

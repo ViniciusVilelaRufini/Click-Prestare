@@ -73,7 +73,9 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
       }),
     // documento e empresa são opcionais: só vão quando a pessoa disse (a API guarda no pedido).
     // consentimento_rosto / maior_idade: a resposta do próprio visitante (só em visita/serviço).
-    iaPedido: (id, { nome, motivo, tipo, documento, documento_tipo, empresa, consentimento_rosto, maior_idade }) =>
+    // prova_consentimento (C06, 12/12): as falas mascaradas + versão das perguntas que o executor anexou;
+    // a lista fixa daqui a cortava em silêncio e a declaração ficava sem prova (teste de contrato em ia-api).
+    iaPedido: (id, { nome, motivo, tipo, documento, documento_tipo, empresa, consentimento_rosto, maior_idade, prova_consentimento }) =>
       ia(id, 'POST', 'pedido', {
         nome,
         motivo,
@@ -83,6 +85,7 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
         ...(empresa ? { empresa } : {}),
         ...(typeof consentimento_rosto === 'boolean' ? { consentimento_rosto } : {}),
         ...(typeof maior_idade === 'boolean' ? { maior_idade } : {}),
+        ...(prova_consentimento && typeof prova_consentimento === 'object' ? { prova_consentimento } : {}),
       }),
     iaSituacao: (id) => ia(id, 'GET', 'pedido'),
     // C01 (revisão 12/12): o nome confirmado (e o documento, se disse) para a API conferir o bloqueio.
