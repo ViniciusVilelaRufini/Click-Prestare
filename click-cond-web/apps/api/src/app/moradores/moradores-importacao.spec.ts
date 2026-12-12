@@ -231,10 +231,11 @@ describe('MoradoresController.importBulk — quem pode criar unidade', () => {
   }
   const opcoes = (service: any) => service.importBulk.mock.calls[0][2];
 
-  it('porteiro de login e senha (token sem typeAccess): não cria unidade', async () => {
+  it('porteiro de login e senha (token sem typeAccess): não importa (dono 12/12)', async () => {
     const { ctrl, service } = build();
-    await ctrl.importBulk(1, { linhas: [] }, { sub: 12, nome: 'Porteiro', id_condominio: 1 } as JwtPayload);
-    expect(opcoes(service)).toMatchObject({ podeCriarUnidade: false });
+    await expect(ctrl.importBulk(1, { linhas: [] }, { sub: 12, nome: 'Porteiro', id_condominio: 1 } as JwtPayload))
+      .rejects.toBeInstanceOf(ForbiddenException);
+    expect(service.importBulk).not.toHaveBeenCalled();
   });
 
   it('síndico: cria', async () => {

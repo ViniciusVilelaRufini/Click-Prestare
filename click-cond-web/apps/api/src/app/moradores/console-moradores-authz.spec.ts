@@ -35,7 +35,11 @@ describe('Console de moradores — exige operador', () => {
       linkExistingUser: jest.fn(async () => ({ ok: true })),
       sendCredentials: jest.fn(async () => ({ ok: true })),
     };
-    const tenant: any = { assertEntidade: jest.fn(async () => undefined), ...operadorComFake(flags) };
+    const tenant: any = {
+      assertEntidade: jest.fn(async () => undefined),
+      assertPermissaoFuncionario: jest.fn(async () => undefined),
+      ...operadorComFake(flags),
+    };
     return { ctrl: new MoradoresController(service, tenant), service };
   }
 
@@ -52,9 +56,9 @@ describe('Console de moradores — exige operador', () => {
     expect(service.findAll).not.toHaveBeenCalled();
   });
 
-  it('NEGA morador exportar a planilha de moradores', () => {
+  it('NEGA morador exportar a planilha de moradores', async () => {
     const { ctrl, service } = build();
-    expect(() => ctrl.exportExcel(1, morador)).toThrow(ForbiddenException);
+    await expect(ctrl.exportExcel(1, morador)).rejects.toBeInstanceOf(ForbiddenException);
     expect(service.exportExcel).not.toHaveBeenCalled();
   });
 
@@ -115,7 +119,37 @@ describe('Console de moradores — exige operador', () => {
       service.remove = jest.fn(async () => {
         throw new Error('constraint');
       });
-      await expect(ctrl.remove(1, 5, porteiro)).rejects.toThrow('constraint');
+      await expect(ctrl.remove(1, 5, sindico)).rejects.toThrow('constraint');
+    });
+  });
+
+  describe('dono 12/12: porteiro de turno não remove, não importa e não exporta', () => {
+    it('porteiro → 403 nas três, sem chamar o service', async () => {
+      const { ctrl, service } = build();
+      await expect(ctrl.remove(1, 5, porteiro)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(ctrl.importBulk(1, { linhas: [] }, porteiro)).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(ctrl.exportExcel(1, porteiro, undefined, 'Conferência')).rejects.toBeInstanceOf(ForbiddenException);
+      expect(service.remove).not.toHaveBeenCalled();
+      expect(service.importBulk).not.toHaveBeenCalled();
+      expect(service.exportExcel).not.toHaveBeenCalled();
+    });
+
+    it('porteiro continua cadastrando e editando', async () => {
+      const { ctrl, service } = build();
+      await ctrl.create(1, { nome: 'X', id_apartamento: 2 } as any, porteiro);
+      await ctrl.update(1, 5, { nome: 'Y' }, porteiro);
+      expect(service.create).toHaveBeenCalled();
+      expect(service.update).toHaveBeenCalled();
+    });
+
+    it('síndico remove, importa e exporta', async () => {
+      const { ctrl, service } = build();
+      await ctrl.remove(1, 5, sindico);
+      await ctrl.importBulk(1, { linhas: [] }, sindico);
+      await ctrl.exportExcel(1, sindico, undefined, 'Conferência');
+      expect(service.remove).toHaveBeenCalled();
+      expect(service.importBulk).toHaveBeenCalled();
+      expect(service.exportExcel).toHaveBeenCalled();
     });
   });
 });

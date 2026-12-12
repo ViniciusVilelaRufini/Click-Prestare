@@ -18,7 +18,7 @@ import { EnrollCaptureComponent } from '../shared/enroll-capture.component';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { fecharComEsc } from '../shared/fechar-com-esc';
 import { AuthService } from '../auth/auth.service';
-import { ehSindicoDoToken } from '../auth/papel';
+import { ehSindicoDoToken, papelDoToken } from '../auth/papel';
 import { ToastService } from '../shared/toast.service';
 import { NetworkStatusService } from '../core/network-status.service';
 import { recarregarAoReconectar } from '../core/recarregar-ao-reconectar';
@@ -62,6 +62,11 @@ export class MoradoresPageComponent implements OnInit {
 
   /** Só o síndico vincula síndico (a API recusa o porteiro, varredura 30/11); o botão some para os demais. */
   readonly souSindico = ehSindicoDoToken(this.auth.token);
+  /**
+   * Dono 12/12: remover, importar e exportar é do síndico ou do funcionário com a permissão "Apartamentos"
+   * (a API confere a flag). O porteiro de turno não vê os botões.
+   */
+  readonly podeGerenciarMoradores = ['sindico', 'funcionario'].includes(papelDoToken(this.auth.token) ?? '');
 
   idCondominioAtual = () => this.auth.porteiroInfo()?.id_condominio ?? null;
 
@@ -850,6 +855,7 @@ export class MoradoresPageComponent implements OnInit {
     this.fotoAmpliadaTitulo.set('');
   }
   async remover(m: Morador) {
+    if (!this.podeGerenciarMoradores) return;
     const ok = await this.confirm.ask({
       title: 'Remover morador',
       message: `${m.nome} será desvinculado do condomínio.`,
@@ -1133,6 +1139,7 @@ export class MoradoresPageComponent implements OnInit {
   }
 
   exportarPlanilha() {
+    if (!this.podeGerenciarMoradores) return;
     this.abrirModalExportar();
   }
 
