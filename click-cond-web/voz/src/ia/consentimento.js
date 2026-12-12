@@ -67,6 +67,38 @@ export function idadeDita(texto) {
   return null;
 }
 
+/** O número que começa em p[i] (algarismos ou por extenso, "vinte e cinco") e onde termina; null sem número. */
+function numeroEm(p, i) {
+  const w = p[i];
+  if (/^\d{1,3}$/.test(w)) return { valor: Number(w), fim: i + 1 };
+  if (DEZ_A_DEZENOVE[w] != null) return { valor: DEZ_A_DEZENOVE[w], fim: i + 1 };
+  if (DEZENAS[w] != null) {
+    const u = p[i + 1] === 'e' ? UNIDADES[p[i + 2]] : undefined;
+    return u == null ? { valor: DEZENAS[w], fim: i + 1 } : { valor: DEZENAS[w] + u, fim: i + 3 };
+  }
+  if (UNIDADES[w] != null) return { valor: UNIDADES[w], fim: i + 1 };
+  return null;
+}
+
+/** Todos os números ditos, na ordem. */
+function idadesDitas(t) {
+  const p = simples(t).split(' ');
+  const r = [];
+  for (let i = 0; i < p.length; i += 1) {
+    const n = numeroEm(p, i);
+    if (n) { r.push(n.valor); i = n.fim - 1; }
+  }
+  return r;
+}
+
+/**
+ * Revisão 12/12: o aniversário que vem ("faço 18 semana que vem", "vou fazer dezoito", "quase 18") não é a
+ * idade de hoje — com ele, o número dito não decide a maioridade.
+ */
+const IDADE_INCERTA = /\b(?:faco|vou fazer|quase|complet(?:o|a|ando))\b/;
+/** "Sou maior de idade", "de menor": a resposta sem número que diz a maioridade com todas as letras. */
+const IDADE_EXPLICITA = /\b(?:maior|menor) de idade\b|\bde (?:maior|menor)\b|\bsou (?:maior|menor)\b/;
+
 /**
  * Palavras de uma resposta de maioridade sem número (N3, 12/12): o sim, o verbo da pergunta e o que
  * costuma vir junto ("tenho sim", "sou maior de idade", "já tenho", "com certeza").
@@ -91,18 +123,25 @@ for (const p of ['logico', 'obvio', 'positivo', 'perfeitamente']) PALAVRAS_DA_ID
  * idade, com um sim ou o verbo da pergunta ("Tenho." / "Sou maior." são o sim natural em pt-BR, I3).
  * N3 (12/12, chamada 136): "tenho six seven" passava pelo "tenho"; palavra estranha, pergunta de volta
  * ou dúvida ("acho que sim") deixam a resposta ambígua.
+ * Revisão 12/12: `exigeNumero` — sem número nem "maior/menor de idade" a resposta é ambígua (o "tenho" e o
+ * "sim" só respondem a pergunta de sim ou não). Dois números, um de cada lado do 18 ("tenho 17, faço 18";
+ * "meu pai tem 45, eu tenho 16"), ou o aniversário que vem também ficam ambíguos: a IA pergunta.
  */
-export function avaliarIdade(texto) {
+export function avaliarIdade(texto, { exigeNumero = false } = {}) {
   const t = simples(texto);
   if (!t) return 'ambigua';
+  const idades = idadesDitas(t);
+  if (exigeNumero && !idades.length && !IDADE_EXPLICITA.test(t)) return 'ambigua';
   if (NEGACAO.test(t) || /\bmenor\b/.test(t)) return 'menor';
-  const idade = idadeDita(t);
   // 12/12 (dono): "tenho 22 anos" já é maior. Mas o ASR corta o começo ("vinte e dois anos" vira "dois
   // anos", chamada 204) e o 2 virava menor: idade abaixo de 12 é corte, não criança no interfone —
   // a IA pergunta de novo.
-  if (idade != null) {
-    if (idade < IDADE_MINIMA_PLAUSIVEL) return 'ambigua';
-    return idade >= 18 ? 'maior' : 'menor';
+  if (idades.length) {
+    const plausiveis = idades.filter((n) => n >= IDADE_MINIMA_PLAUSIVEL);
+    if (!plausiveis.length) return 'ambigua';
+    const menores = plausiveis.filter((n) => n < 18).length;
+    if (menores === plausiveis.length) return 'menor';
+    return menores || IDADE_INCERTA.test(t) ? 'ambigua' : 'maior';
   }
   if (!t.split(' ').every((p) => PALAVRAS_DA_IDADE.has(p) || ENCHIMENTO_DA_IDADE.has(p))) return 'ambigua';
   return SIM.test(t) || SIM_DA_IDADE.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b|\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
@@ -110,6 +149,67 @@ export function avaliarIdade(texto) {
 
 function respostaMaior(texto) {
   return avaliarIdade(texto) === 'maior';
+}
+
+/**
+ * Revisão 12/12: uma pergunta de idade da IA com outra frase ("Você tem mais de 18?", "dezoito ou mais?",
+ * "maior de idade?") também é a pergunta da idade. A confirmação do CPF ("… 247 18, certo?"), do bloco ou
+ * do apartamento não é, mesmo com o 18 dentro.
+ */
+const VARIANTE_PERGUNTA_IDADE = /\bmais de (?:18|dezoito)\b|\b(?:18|dezoito) ou mais\b|\bmaior de idade\b/;
+const NAO_E_PERGUNTA_DE_IDADE = /\b(?:cpf|rg|documento|apartamento|apto|bloco|casa)\b/;
+export function perguntaDeIdade(texto) {
+  const t = simples(texto);
+  return String(texto ?? '').includes('?') && (PERGUNTA_IDADE.test(t) || VARIANTE_PERGUNTA_IDADE.test(t)) && !NAO_E_PERGUNTA_DE_IDADE.test(t);
+}
+
+/** Antes do número, a idade é de outra pessoa ou de outro dia ("meu pai tem 45 anos", "faço 18"). */
+const MARCA_DE_OUTRA_IDADE = new Set(['faco', 'fazer', 'quase', 'completo', 'completa', 'completando', 'ele', 'ela', 'dele', 'dela', 'meu', 'minha']);
+/** O que pode vir logo depois do "tenho N" na declaração da idade ("tenho 30 sim", "não tenho 18 ainda"). */
+const DEPOIS_DA_IDADE = new Set(['anos', 'sim', 'ainda']);
+/** "Há 20 anos", "faz 10 anos": tempo, não idade. */
+const DURACAO = new Set(['ha', 'a', 'faz', 'por', 'durante', 'ate', 'em']);
+
+/**
+ * Revisão 12/12 (desencontros k): a idade dita fora da resposta à pergunta da idade ("Pode, tenho 35 anos"
+ * ao rosto). Só a declaração em primeira pessoa com número vale ("(eu) tenho N (anos)", na mesma oração)
+ * ou "sou maior de idade". "Tenho 17, faço 18 anos semana que vem" pegava o 18; "tenho 16, vim com meu
+ * pai, ele tem 45 anos" pegava o 45; "eu tenho sim" virava idade. Agora: qualquer "tenho N" com N < 18 →
+ * 'menor'; dois números de idade, ou o aniversário que vem / a idade de outra pessoa → 'ambigua' (a IA
+ * pergunta). Devolve { avaliacao, anos }.
+ */
+export function avaliarIdadeDeclarada(texto) {
+  const oracoes = String(texto ?? '').split(/[.,;:!?]+/).map(simples).filter(Boolean);
+  const declaradas = [];
+  const idades = new Set();
+  let incerta = false;
+  let menorDita = false;
+  let maiorDita = false;
+  for (const o of oracoes) {
+    if (/\bsou (?:menor|de menor)\b|\bnao sou (?:maior|de maior)\b/.test(o)) menorDita = true;
+    else if (/\bsou (?:maior de idade|de maior)\b/.test(o)) maiorDita = true;
+    const p = o.split(' ');
+    for (let i = 0; i < p.length; i += 1) {
+      const n = numeroEm(p, i);
+      if (!n) continue;
+      const depois = p[n.fim];
+      // "tenho 20 minutos", "tenho 2 filhos": o número seguido de outra coisa não é a idade.
+      const comTenho = p[i - 1] === 'tenho' && (depois === undefined || DEPOIS_DA_IDADE.has(depois));
+      const comAnos = depois === 'anos' && !DURACAO.has(p[i - 1]);
+      if (comTenho) declaradas.push({ anos: n.valor, negada: p[i - 2] === 'nao' });
+      if (comTenho || comAnos) {
+        idades.add(n.valor);
+        if (p.slice(0, i).some((w) => MARCA_DE_OUTRA_IDADE.has(w))) incerta = true;
+      }
+      i = n.fim - 1;
+    }
+  }
+  const menor = menorDita || declaradas.some((d) => (d.negada ? d.anos >= 18 : d.anos >= IDADE_MINIMA_PLAUSIVEL && d.anos < 18));
+  if (menor) return { avaliacao: 'menor', anos: null };
+  if (incerta || idades.size > 1) return { avaliacao: 'ambigua', anos: null };
+  const d = declaradas.find((x) => !x.negada);
+  if (d) return d.anos >= 18 ? { avaliacao: 'maior', anos: d.anos } : { avaliacao: 'ambigua', anos: null };
+  return { avaliacao: maiorDita && !idades.size ? 'maior' : 'ambigua', anos: null };
 }
 
 /**

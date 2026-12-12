@@ -17,7 +17,7 @@ import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { avaliarIdade, conferirConsentimento, idadeDita, idadeNaFala, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
+import { avaliarIdade, avaliarIdadeDeclarada, conferirConsentimento, idadeDita, idadeNaFala, perguntaDeIdade, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
@@ -136,12 +136,11 @@ const ORIENTACAO_SEM_IDADE = `Sem resposta clara de 18 anos ou mais: não tire a
 /**
  * 12/12 (desencontros k: sim-nao 6, prompt-x-codigo 10): quem já disse a idade ("Pode, tenho 35 anos" ao
  * rosto, ou "Tenho trinta." a "Você tem mais de 18?", frase que a conferência não reconhece) ouvia de
- * novo "Você tem 18 anos ou mais?" e, sem a pergunta na fala, o pedido saía sem a maioridade. Fora da
- * resposta à pergunta da idade, só a idade DECLARADA conta ("tenho 35", "35 anos", "sou maior de
- * idade", com a negação junto): "o final do CPF é 488" e "tenho 20 minutos" não são idade.
+ * novo "Você tem 18 anos ou mais?" e, sem a pergunta na fala, o pedido saía sem a maioridade. Revisão
+ * 12/12: fora da resposta à pergunta da idade, só a declaração em primeira pessoa com número conta
+ * (avaliarIdadeDeclarada); a resposta a outra pergunta de idade (perguntaDeIdade, nunca a do CPF) precisa
+ * do número ou do "maior de idade" — o "sim" sozinho não promove a maioridade.
  */
-const PERGUNTA_DE_IDADE = /\b(?:18|dezoito|idade|quantos anos)\b|\b(?:e|é) maior\b/i;
-const IDADE_DECLARADA = /\b(?:nao )?(?:tenho|fiz)\s+(?:\d{1,3}|[a-z]+(?: e [a-z]+)?)(?: anos)?$|(?<!\b(?:ha|faz|por|em|de|durante|ate) )\b(?:nao (?:tenho )?)?(?:\d{1,3}|[a-z]+(?: e [a-z]+)?) anos\b|\b(?:nao )?(?:sou )?(?:de maior|maior de idade)\b/;
 // Bancada 29/11 (noite 2): o morador chamado pela IA (chamar_morador) não atendeu ou recusou — o
 // serviço (fim do toque) e a API (recusa) mandam o mesmo texto. Sem aviso feito ainda, a IA é
 // orientada a oferecer o aviso pelo app e o cadastro normal (documento, rosto) volta a valer.
@@ -998,14 +997,17 @@ export function criarAgente({
     for (let k = desde + 1; k < lista.length; k += 1) {
       const f = lista[k];
       if (f.papel === 'ia') {
-        aPerguntaDeIdade = f.texto.includes('?') && PERGUNTA_DE_IDADE.test(f.texto);
+        aPerguntaDeIdade = perguntaDeIdade(f.texto);
         continue;
       }
       if (f.papel !== 'visitante') continue;
-      const t = simplesFala(f.texto);
-      const trecho = aPerguntaDeIdade ? t : IDADE_DECLARADA.exec(t)?.[0];
-      const avaliacao = trecho ? avaliarIdade(trecho) : 'ambigua';
-      if (avaliacao !== 'ambigua') achada = { avaliacao, indice: k, anos: idadeDita(trecho) };
+      // "Tenho 16" vale como menor em qualquer fala; a resposta à pergunta de idade precisa do número.
+      let { avaliacao, anos } = avaliarIdadeDeclarada(f.texto);
+      if (avaliacao !== 'menor' && aPerguntaDeIdade) {
+        avaliacao = avaliarIdade(f.texto, { exigeNumero: true });
+        anos = idadeDita(f.texto);
+      }
+      if (avaliacao !== 'ambigua') achada = { avaliacao, indice: k, anos };
     }
     return achada;
   }

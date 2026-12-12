@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { conferirConsentimento, respostaSim, idadeDita, avaliarIdade, idadeNaFala, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
+import { conferirConsentimento, respostaSim, idadeDita, avaliarIdade, avaliarIdadeDeclarada, idadeNaFala, perguntaDeIdade, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
 import { PERGUNTA_ROSTO as TEXTO_ROSTO, PERGUNTA_IDADE as TEXTO_IDADE } from '../src/ia/prompt.js';
 
 // Leva 2, D (auditoria C1): o sim do rosto e a maioridade vêm da FALA do visitante, não da escolha
@@ -228,4 +228,33 @@ test('a prova anota a idade dita em anos ("tenho 22" → 22) e nada quando só d
 test('"Desculpe, não entendi. Qual a sua idade?" conta como a pergunta da idade', () => {
   const r = idadeNaFala([{ papel: 'ia', texto: 'Desculpe, não entendi. Qual a sua idade?' }, { papel: 'visitante', texto: 'vinte e dois' }]);
   assert.deepEqual(r, { perguntas: 1, resposta: 'vinte e dois', avaliacao: 'maior' });
+});
+
+// Revisão 12/12: o aniversário que vem e a idade de outra pessoa não são a idade de hoje.
+test('revisão: "faço 18 semana que vem", "quase 18" e dois números (um de cada lado do 18) ficam ambíguos; "sim" sem número com exigeNumero também', () => {
+  for (const f of ['Faço 18 anos semana que vem.', 'Vou fazer dezoito.', 'Quase 18.', 'Meu pai tem 45, eu tenho 16.', 'Tenho 17, faço 18 semana que vem.']) {
+    assert.equal(avaliarIdade(f), 'ambigua', f);
+  }
+  for (const f of ['Tenho trinta.', 'Sou maior de idade.', 'Tenho 30, minha mãe tem 60.']) assert.equal(avaliarIdade(f, { exigeNumero: true }), 'maior', f);
+  for (const f of ['Isso, sim.', 'Sim.', 'Eu tenho.', 'Tenho sim.', 'Não entendi.']) assert.equal(avaliarIdade(f, { exigeNumero: true }), 'ambigua', f);
+  assert.equal(avaliarIdade('Não, tenho 16.', { exigeNumero: true }), 'menor');
+});
+
+test('revisão: idade declarada só em primeira pessoa com número; "tenho N" < 18 é menor', () => {
+  const av = (f) => avaliarIdadeDeclarada(f);
+  for (const [f, anos] of [['Pode, tenho 35 anos.', 35], ['Autorizo, tenho quarenta.', 40], ['Claro, já tenho 60 anos, pode tirar.', 60], ['Vim ver minha mãe, tenho 30 anos.', 30]]) {
+    assert.deepEqual(av(f), { avaliacao: 'maior', anos }, f);
+  }
+  assert.deepEqual(av('Sim, sou maior de idade.'), { avaliacao: 'maior', anos: null });
+  for (const f of ['Pode. Tenho 17, faço 18 anos semana que vem.', 'Pode, tenho dezessete, vou fazer dezoito anos.', 'Pode sim, tenho 17, quase 18 anos.', 'Pode. Tenho 16, vim com meu pai, ele tem 45 anos.', 'Pode, não tenho 18 ainda.', 'Sou menor de idade.']) {
+    assert.equal(av(f).avaliacao, 'menor', f);
+  }
+  for (const f of ['Sim, pode. Eu tenho sim.', 'Pode. Faço 18 anos semana que vem.', 'Pode, meu pai tem 45 anos.', 'Pode, tenho 40, vim com meu filho de 15 anos.', 'Pode, tenho 20 minutos só.', 'Pode, moro aqui há 20 anos.', 'Sim, pode, o final do CPF é 488 52.', 'Pode, tenho dois.']) {
+    assert.equal(av(f).avaliacao, 'ambigua', f);
+  }
+});
+
+test('revisão: perguntaDeIdade reconhece as outras frases da pergunta da idade, nunca a confirmação do CPF', () => {
+  for (const p of ['Você tem 18 anos ou mais?', 'Você tem mais de 18?', 'Você tem dezoito ou mais?', 'E você é maior de idade?', 'Qual a sua idade?']) assert.equal(perguntaDeIdade(p), true, p);
+  for (const p of ['O seu CPF é 529 982 247 18, certo?', 'É o apartamento 18 do bloco B?', 'Você tem 18 anos ou mais.', 'Qual é o seu nome?']) assert.equal(perguntaDeIdade(p), false, p);
 });

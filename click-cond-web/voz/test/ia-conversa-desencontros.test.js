@@ -381,6 +381,70 @@ test('(k) menor dita junto do sim ao rosto nunca tem foto; número que não é i
   }
 });
 
+test('(k) revisão: o aniversário que vem, a idade de outra pessoa e o "tenho sim" não são a idade declarada; menor com "tenho" nunca tem foto', async () => {
+  // Menor que diz também outro número (o aniversário que vem, a idade do pai): menor, sem foto nem prova.
+  for (const fala of [
+    'Pode. Tenho 17, faço 18 anos semana que vem.',
+    'Pode, tenho dezessete, vou fazer dezoito anos.',
+    'Pode sim, tenho 17, quase 18 anos.',
+    'Pode. Tenho 16, vim com meu pai, ele tem 45 anos.',
+  ]) {
+    const t = await conversando();
+    t.motor.falarIa(ROSTO);
+    t.motor.falarUsuario(fala);
+    const r = await tirarFoto(t);
+    assert.equal(r.motivo, 'sem_idade', `${fala}: ${JSON.stringify(r)}`);
+    assert.equal(t.api.de('iaFoto').length, 0, fala);
+    await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+    const corpo = t.api.de('iaPedido')[0][2];
+    assert.equal(corpo.maior_idade, false, fala);
+    assert.equal(corpo.prova_consentimento, undefined, fala);
+  }
+  // Sem a idade em primeira pessoa com número (ou com outro número junto): a IA pergunta a idade.
+  for (const fala of [
+    'Sim, pode. Eu tenho sim.',
+    'Pode. Faço 18 anos semana que vem.',
+    'Pode, tenho quase dezoito.',
+    'Pode, meu pai tem 45 anos.',
+    'Pode, tenho 40, vim com meu filho de 15 anos.',
+  ]) {
+    const t = await conversando();
+    t.motor.falarIa(ROSTO);
+    t.motor.falarUsuario(fala);
+    const r = await tirarFoto(t);
+    assert.equal(r.motivo, 'idade_nao_clara', `${fala}: ${JSON.stringify(r)}`);
+    assert.equal(t.api.de('iaFoto').length, 0, fala);
+  }
+});
+
+test('(k) revisão: a resposta a outra pergunta da IA (o CPF terminado em 18) não é a idade; a resposta à pergunta da idade precisa do número', async () => {
+  const t = await conversando();
+  t.motor.falarIa(ROSTO);
+  t.motor.falarUsuario('Sim, pode.');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('Como?');
+  assert.equal((await tirarFoto(t)).motivo, 'idade_nao_clara');
+  t.motor.falarIa('O seu CPF é 529 982 247 18, certo?');
+  t.motor.falarUsuario('Isso, sim.');
+  const r = await tirarFoto(t);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(t.api.de('iaFoto').length, 0);
+  await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+  const corpo = t.api.de('iaPedido')[0][2];
+  assert.equal(corpo.maior_idade, false);
+  assert.equal(corpo.prova_consentimento, undefined);
+  // "Sim" sozinho a uma pergunta de idade com outra frase também não basta (a IA pergunta com a frase dela).
+  for (const pergunta of ['Você tem mais de 18?', 'Você tem dezoito ou mais?']) {
+    const u = await conversando();
+    u.motor.falarIa(ROSTO);
+    u.motor.falarUsuario('Sim, pode.');
+    u.motor.falarIa(pergunta);
+    u.motor.falarUsuario('Sim.');
+    assert.equal((await tirarFoto(u)).motivo, 'idade_nao_clara', pergunta);
+    assert.equal(u.api.de('iaFoto').length, 0, pergunta);
+  }
+});
+
 // ------------------------------------------------------------ (d) tetos com saída: documento
 
 test('(d) avisar_morador com documento_invalido tem teto: na 2ª vez o aviso sai sem o documento (e a 1ª não gasta o uso)', async () => {
