@@ -1575,8 +1575,11 @@ export class InterfoneIaService {
     if (classificacao === 'suspeita') this.alertar(c, { motivo: resumo ?? MOTIVO_SUSPEITA, tipo: 'ia_suspeita' });
     if (motivoFim === 'erro') this.alertar(c, { motivo: MOTIVO_FALHA, tipo: 'ia_indisponivel' });
     this.metricas(c, metricas, motivoFim === 'erro');
-    // Cota diária de minutos da IA por condomínio (frente INFRA): soma em segundo plano.
-    this.nucleo.emSegundoPlano(`minutos de IA da chamada ${c.id}`, () => this.nucleo.somarMinutosIa(c.id_condominio, metricas?.['duracao_s'], c.id_facial));
+    // Cota diária de minutos da IA por condomínio (frente INFRA): soma em segundo plano. Revisão da integração
+    // (12/12): o teto do facial na hora (C25) recebe só a conversa que terminou sem unidade — o perfil do
+    // trote (o pedido exige a unidade); entrega e visita do pico ficam só na cota do dia.
+    const noTetoDoFacial = c.id_apartamento == null ? c.id_facial : null;
+    this.nucleo.emSegundoPlano(`minutos de IA da chamada ${c.id}`, () => this.nucleo.somarMinutosIa(c.id_condominio, metricas?.['duracao_s'], noTetoDoFacial));
     this.realtime?.emitirCentral('interfone:ia', { id: c.id, fim: true, resumo });
     return { ok: true };
   }

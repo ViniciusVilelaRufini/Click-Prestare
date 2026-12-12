@@ -26,8 +26,15 @@ const chaveMinutosIa = (idCondominio: number, data: string) => `interfone:ia:min
  * de 1,5 a 3 min). Padrão 60, sobrescrito como a cota do dia: IA_PORTAO_TETO_FACIAL_HORA_MIN (o env do EB
  * está no limite de 4096; o padrão daqui vale). O modo só emergência da voz não tem como ser pedido pela
  * API no começo da chamada (só pelo ia_lotada): estourado o teto, segue o `ia_cota` de antes.
+ *
+ * Revisão da integração (12/12): com 60 e toda conversa somando, o teto quase nunca disparava — um facial
+ * atende uma chamada por vez, então chamadas seguidas somam no máximo ~60 min por hora de relógio, e o trote
+ * gastava os 240 min do dia do prédio em ~4 h. Agora só entra aqui a conversa que terminou sem unidade (o
+ * perfil do trote; o pedido exige a unidade, então sem unidade também não houve pedido) — quem chama o
+ * `somarMinutosIa` decide (InterfoneIaService.fim). As entregas e visitas do pico têm unidade e ficam só na
+ * cota do dia, e o padrão cai para 20: o trote para em ~20 a 25 min por hora (a conversa corta aos 5 min).
  */
-export const TETO_MINUTOS_IA_FACIAL_HORA = 60;
+export const TETO_MINUTOS_IA_FACIAL_HORA = 20;
 const HORA_MS = 60 * 60_000;
 const chaveMinutosIaFacial = (idFacial: number, agoraMs: number) => `interfone:ia:minutos:facial:${idFacial}:${Math.floor(agoraMs / HORA_MS)}`;
 /** C25: avisos aos responsáveis (AlertaPlantaoService, uma vez por dia cada) ao cruzar estas frações da cota. */
@@ -611,8 +618,8 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * Soma a duração de uma conversa da IA aos minutos do dia do condomínio (e da hora do facial, C25) e publica
-   * a métrica. Ao cruzar 80% e 100% da cota, avisa os responsáveis (uma vez por dia cada). Devolve o total do dia.
+   * Soma a duração de uma conversa da IA aos minutos do dia do condomínio (e da hora do facial, C25, só quando
+   * `idFacial` vem: o chamador o passa apenas para a conversa do perfil do trote) e publica a métrica. Ao cruzar 80% e 100% da cota, avisa os responsáveis (uma vez por dia cada). Devolve o total do dia.
    */
   async somarMinutosIa(idCondominio: number, duracaoS: unknown, idFacial?: number | null): Promise<number | null> {
     const s = typeof duracaoS === 'number' && Number.isFinite(duracaoS) && duracaoS > 0 ? duracaoS : null;

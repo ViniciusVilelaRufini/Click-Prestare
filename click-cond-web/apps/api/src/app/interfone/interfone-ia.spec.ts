@@ -2658,6 +2658,65 @@ describe('portaria virtual — fim', () => {
     }
   });
 
+  // Revisão da integração (12/12): com o padrão de 60 min somando toda conversa, o teto do facial (C25) quase
+  // nunca disparava — um facial atende uma chamada por vez, então chamadas seguidas somam no máximo ~60 min
+  // por hora de relógio, e o trote gastava os 240 min do dia do prédio em ~4 h. Só a conversa sem unidade
+  // (o perfil do trote) entra no teto, e o padrão cai para 20.
+  describe('C25: teto do facial na hora conta só a conversa do perfil do trote', () => {
+    const semLog = async <T>(fn: () => Promise<T>): Promise<T> => {
+      const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        return await fn();
+      } finally {
+        log.mockRestore();
+      }
+    };
+    const antesEnv = process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN'];
+    beforeEach(() => delete process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN']);
+    afterEach(() => {
+      if (antesEnv === undefined) delete process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN'];
+      else process.env['IA_PORTAO_TETO_FACIAL_HORA_MIN'] = antesEnv;
+    });
+    const conversa = (duracaoS: number) => relatorio({ metricas: { ...relatorio().metricas, duracao_s: duracaoS } });
+
+    it('trote discando 0 em chamadas seguidas de 10 min no mesmo facial: a IA é recusada antes do fim da hora', async () => {
+      const m = montar();
+      const inicio = m.relogio.t;
+      let recusadaEm: number | null = null;
+      for (let i = 0; i < 7; i++) {
+        if (!(await m.nucleo.iaDentroDaCota(1, 12))) {
+          recusadaEm = m.relogio.t - inicio;
+          break;
+        }
+        const id = await portaria(m);
+        m.relogio.t += 10 * 60_000;
+        await semLog(async () => {
+          await m.ctrl.fim(TOKEN, id, conversa(600));
+          await m.esperar();
+        });
+      }
+      // Recusada antes de a hora virar (começou às :05; 10 min por chamada) e bem antes de gastar o dia do prédio.
+      expect(recusadaEm).not.toBeNull();
+      expect(recusadaEm!).toBeLessThanOrEqual(30 * 60_000);
+      // O teto é do portão: o prédio segue com a IA nos outros faciais.
+      await expect(m.nucleo.iaDentroDaCota(1, 13)).resolves.toBe(true);
+    });
+
+    it('pico do jantar: 20 entregas de 2 min com unidade no mesmo facial não tocam no teto do facial (só na cota do dia)', async () => {
+      const m = montar();
+      for (let i = 0; i < 20; i++) {
+        await expect(m.nucleo.iaDentroDaCota(1, 12)).resolves.toBe(true);
+        const id = i % 2 ? await chamada(m) : await portaria(m, { id_apartamento: 100 });
+        m.relogio.t += 2 * 60_000;
+        await semLog(async () => {
+          await m.ctrl.fim(TOKEN, id, conversa(120));
+          await m.esperar();
+        });
+      }
+      await expect(m.nucleo.iaDentroDaCota(1, 12)).resolves.toBe(true);
+    });
+  });
+
   it('o morador atendeu (motivo morador): resumo gravado, mas quem atendeu continua o morador', async () => {
     const m = montar();
     const id = await chamada(m, { estado: 'atendida', atendida_por_tipo: 'morador', atendida_por_id: 7, atendida_por_nome: 'Joaquim Pereira' });
