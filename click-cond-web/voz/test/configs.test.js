@@ -293,14 +293,27 @@ test('fail2ban: a 5080 (porta dos faciais e monitores) também é banida, com li
   assert.ok(!('banaction' in f), 'sem allports: o NAT do condomínio não perde RTP/TURN/8089');
   // Facial com senha velha (re-REGISTER a cada ~30-60 s) não chega ao limiar; varredura chega.
   assert.ok(Number(f.maxretry) >= 20, `maxretry ${f.maxretry}`);
+  // 12/12 (revisão da integração): há faciais que repetem o REGISTER logo depois do 401 (a cada 2–4 s);
+  // atrás do NAT do condomínio, o ban derrubava todos os faciais e monitores do prédio. Um a cada 2 s
+  // leva a janela inteira para chegar ao limiar (60 em 120 s); a varredura (dezenas por segundo) chega.
+  assert.ok(Number(f.maxretry) >= 60, `maxretry ${f.maxretry}`);
+  assert.ok(Number(f.findtime) / Number(f.maxretry) <= 2, `limiar ${f.maxretry}/${f.findtime}s bane facial que repete a cada 2-4 s`);
   assert.ok(Number(f.maxretry) / Number(f.findtime) >= 0.1, `limiar ${f.maxretry}/${f.findtime}s pega varredura`);
   assert.ok(Number(f.findtime) / Number(f.maxretry) < 30, 'um facial errando a cada 30 s não é banido');
   assert.ok(Number(f.bantime) <= 900, `bantime ${f.bantime}: curto, o NAT pode ser do condomínio`);
   // Nunca banir a própria máquina (TURN e WSS chegam com IP privado/loopback).
   for (const nome of ['asterisk', 'asterisk-5080']) {
+    // 12/12 (revisão da integração): o ignoreip do jail substituía o do [DEFAULT]/jail.local da EC2. O
+    // %(known/ignoreip)s estende o padrão (o %(ignoreip)s puro é auto-referência: InterpolationDepthError
+    // no fail2ban-client -t, conferido com o configparserinc do fail2ban 1.1.0).
+    assert.match(j[nome].ignoreip ?? '', /^%\(known\/ignoreip\)s /, `${nome}: estende o ignoreip padrão`);
     assert.match(j[nome].ignoreip ?? '', /127\.0\.0\.1\/8/, `${nome}: ignoreip loopback`);
     assert.match(j[nome].ignoreip ?? '', /172\.31\.0\.0\/16/, `${nome}: ignoreip VPC`);
   }
+  // O jail.conf do pacote deixa o ignoreip comentado: sem um [DEFAULT] com ele, o %(known/ignoreip)s não
+  // resolve (InterpolationMissingOptionError). Este [DEFAULT] só o define vazio; o jail.local, lido
+  // depois do jail.d, prevalece.
+  assert.deepEqual(j.DEFAULT, { ignoreip: '' }, '[DEFAULT] daqui só com o ignoreip vazio');
   // O instalar.sh testa a configuração antes de reiniciar e volta a anterior se ela não passar.
   const i = ler('deploy/instalar.sh');
   const bloco = i.slice(i.indexOf('# 7. fail2ban'), i.indexOf('# 7b. nginx'));

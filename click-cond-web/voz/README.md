@@ -42,9 +42,11 @@ isso no fim (`/ari` pela 8089 tem de responder 404).
 Limitação: atrás do nginx, o Asterisk vê toda conexão WSS vindo de 127.0.0.1, então
 o fail2ban não vê o IP real de quem usa o WebRTC e não o bloqueia; ele só
 protege o SIP direto. O jail `asterisk` fecha 5060/5061 (5 falhas em 10 min,
-1 h) e o jail `asterisk-5080` fecha a porta dos faciais e monitores (30 falhas
+1 h) e o jail `asterisk-5080` fecha a porta dos faciais e monitores (60 falhas
 em 2 min, 10 min: pega varredura, não um facial com senha velha atrás do NAT do
-condomínio). Ele só segura um IP por vez, não flood distribuído.
+condomínio, nem o que repete o REGISTER a cada 2-4 s). Ele só segura um IP por
+vez, não flood distribuído. Os dois jails estendem o `ignoreip` do
+`[DEFAULT]`/`jail.local` (`%(known/ignoreip)s`) em vez de substituí-lo.
 
 WSS (12/12, C20): o `/ws` divide o servidor HTTP do Asterisk com a ARI
 (`sessionlimit=200`). O nginx limita o `/ws` a 150 conexões no total, 10 por IP
