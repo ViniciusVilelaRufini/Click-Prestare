@@ -21,6 +21,7 @@ import { conferirConsentimento, idadeNaFala } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
+import { negaIdentidade } from './identidade.js';
 import { lerSoletracao, formaDaJanela, trocarPelaSoletracao } from './soletracao.js';
 import { afirmaAvisoAoMorador, falaCurta, nomeFoiDito, prometeAvisoAoMorador, recusouOferta, visitanteDesistiu } from './cobranca-aviso.js';
 
@@ -74,6 +75,10 @@ const MAX_COBRANCAS_AVISO = 2;
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
 const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+// N2 (12/12): contradição de identidade (identidade.js). Sem o nome: o alerta e o resumo vão ao síndico.
+const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, com o pedido ao morador em andamento.';
+const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
+const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
 // N3 (12/12): a idade conferida na fala antes da foto (conferirIdadeAntesDaFoto).
 const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
 const ORIENTACAO_SEM_IDADE = `Sem resposta clara de 18 anos ou mais: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
@@ -397,6 +402,9 @@ export function criarAgente({
       s.ultimaFalaVisitanteEm = agora;
       anotarFalaSoletracao(t);
       verificarEstrangeiro();
+      // A fala inteira (a continuação R3 junta os pedaços: "mas não sou eu" pode chegar picado).
+      const ultima = s.transcricao[s.transcricao.length - 1];
+      verificarIdentidade(ultima?.papel === 'visitante' ? ultima.texto : t);
       // A cobrança R1 suspensa pela conferência do nome volta a cada resposta do visitante (o prazo
       // recomeça enquanto ele repete ou soletra) até a IA chamar avisar_morador.
       if (s.aviso.rearmarAposNome) {
@@ -523,6 +531,29 @@ export function criarAgente({
     }
     log.info(`${tag} soletração trocou (${ferramenta}): ${detalhe(r.trocas)}${recusas}`);
     return { args: { ...a, [campo]: r.nome }, soletradas: r.soletradas };
+  }
+
+  // ------------------------------------------------------------ contradição de identidade (N2, 12/12)
+
+  /**
+   * Chamada 218: "é que eu falo meu nome, mas não sou eu" depois do pedido enviado; o morador autorizou
+   * sem saber e a chamada ficou "normal". A fala marca a chamada como suspeita (o encerrar da IA não
+   * volta a normal) e, com o pedido pendente, alerta o síndico. Não existe aviso ao morador dentro do
+   * pedido pendente: o alerta de suspeita é o caminho que há (pendência do dono). A fala não vai ao log.
+   */
+  function verificarIdentidade(texto) {
+    if (s.identidadeNegada || emergencia || s.motivoFim || !negaIdentidade(texto)) return;
+    s.identidadeNegada = true;
+    log.warn(`${tag} o visitante disse que o nome dado não é o dele: chamada marcada como suspeita`);
+    if (s.pedidoPendente) void alertarIdentidade();
+  }
+
+  /** Uma vez por chamada, direto no executor (sem a marca de isento da R1/R2 do alertar_sindico da IA). */
+  async function alertarIdentidade() {
+    if (s.alertouIdentidade || !s.executar) return;
+    s.alertouIdentidade = true;
+    const r = await s.executar('alertar_sindico', { motivo: MOTIVO_IDENTIDADE, urgente: false });
+    if (r?.ok !== true) log.warn(`${tag} alerta da contradição de identidade não chegou ao síndico`);
   }
 
   // ------------------------------------------------------------ visitante estrangeiro
@@ -836,6 +867,7 @@ export function criarAgente({
         emitir(aoChamarMoradorFns, toqueS, quem);
       },
     });
+    s.executar = executar; // N2: o alerta da contradição de identidade vai direto ao executor
     return async ({ nome, args }, { interno = false } = {}) => {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       // dbg-ia D2 (11/12): decidido o fim (tempo, silêncio, morador, erro), o motor ainda fica aberto
@@ -928,6 +960,8 @@ export function criarAgente({
         s.aguardandoMorador = true;
         s.pedidoAvisado = true;
         s.pedidoPendente = true; // D4: até a resposta do pedido (autorizou, não autorizou, expirou)
+        // N2: o visitante já tinha dito que o nome não é o dele: o pedido que acabou de sair leva o alerta.
+        if (s.identidadeNegada) void alertarIdentidade();
       }
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
       if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
@@ -957,9 +991,13 @@ export function criarAgente({
     const custo = custoUsd(modelo, s.uso, precos);
     // O contrato do ia/fim leva número: sem preço o custo vai 0, mas não passa calado (conversa não é grátis).
     if (custo == null) log.warn(`${tag} modelo ${modelo} sem preço na tabela (VOZ_IA_PRECOS): custo_usd informado como 0`);
+    const classificacao = s.classificacao ?? (s.urgente ? 'urgente' : null);
+    // N2 (12/12): quem disse que o nome dado não é o dele nunca sai "normal"; a nota vai na frente do
+    // resumo (é o motivo do alerta ia_suspeita do fim) e cabe no teto de 200 do resumo.
+    const negou = s.identidadeNegada === true;
     return {
-      resumo: s.resumo,
-      classificacao: s.classificacao ?? (s.urgente ? 'urgente' : null),
+      resumo: negou ? `${NOTA_IDENTIDADE}${s.resumo ? ` ${s.resumo}` : ''}`.slice(0, MAX_RESUMO) : s.resumo,
+      classificacao: negou && classificacao !== 'urgente' ? 'suspeita' : classificacao,
       // Sem CPF nem telefone ditos (leva 2, F2), nem o CPF ditado em pedaços depois da pergunta do
       // documento (revisão final M2); a API mascara de novo antes de gravar.
       transcricao: mascararTranscricao(s.transcricao),

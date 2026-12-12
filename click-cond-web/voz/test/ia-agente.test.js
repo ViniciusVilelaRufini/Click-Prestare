@@ -1138,6 +1138,76 @@ test('esperados_hoje repassa convite_fora_do_horario à IA (bancada 29/11, chama
   assert.match(f.description, /convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário/);
 });
 
+// N2 (12/12, chamada 218): depois do pedido enviado o visitante disse "sim, é que eu falo meu nome, mas
+// não sou eu."; o morador autorizou e a chamada ficou "normal". A contradição marca suspeita (o encerrar
+// não volta a normal) e, com o pedido pendente, alerta o síndico na hora (cota de suspeita).
+const FALA_218 = 'Sim, é que eu falo meu nome, mas não sou eu.';
+const visita218 = { nome: 'Vinícius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false };
+
+test('N2: "não sou eu" com o pedido pendente → alerta de suspeita ao síndico na hora e o fim sai suspeita', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  t.motor.falarUsuario(FALA_218);
+  await assentar();
+  const alertas = api.de('iaAlerta');
+  assert.equal(alertas.length, 1);
+  assert.equal(alertas[0][2].urgente, false, 'cota de suspeita, nunca a da emergência');
+  assert.match(alertas[0][2].motivo, /nome/);
+  assert.doesNotMatch(alertas[0][2].motivo, /Vin[ií]cius|Vilela/, 'o alerta não leva o nome');
+  // Repetir a frase não alerta de novo.
+  t.motor.falarIa('Você gostaria de corrigir o seu nome?');
+  t.motor.falarUsuario('Não sou eu, já disse.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+  // A IA encerra como "normal": o relatório sai suspeita, com a nota no resumo.
+  t.motor.falarIa('Até logo!', 500);
+  await t.motor.chamarFerramenta('encerrar', { resumo: 'Visita para o 106; morador autorizou.', classificacao: 'normal' });
+  await t.tempo.avancar(4000);
+  await t.agente.ocioso();
+  const rel = api.de('iaFim')[0][2];
+  assert.equal(rel.classificacao, 'suspeita');
+  assert.match(rel.resumo, /não é o dele/);
+  assert.ok(rel.resumo.length <= 200);
+});
+
+test('N2: a contradição antes do pedido marca suspeita e alerta quando o pedido sai', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarUsuario('Esse nome não é o meu.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0, 'sem pedido pendente, ainda não alerta');
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+  const r = await t.agente.encerrar('origem');
+  assert.equal(r.classificacao, 'suspeita');
+});
+
+test('N2: com a contradição, a emergência continua urgente', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarUsuario(FALA_218);
+  assert.equal((await t.motor.chamarFerramenta('alertar_sindico', { motivo: 'assalto no portão', urgente: true })).ok, true);
+  const r = await t.agente.encerrar('origem');
+  assert.equal(r.classificacao, 'urgente');
+});
+
+test('N2: sem contradição a classificação da IA vale como sempre', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  t.motor.falarUsuario('Sim, isso mesmo.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  t.motor.falarIa('Até logo!', 500);
+  await t.motor.chamarFerramenta('encerrar', { resumo: 'Visita.', classificacao: 'normal' });
+  await t.tempo.avancar(4000);
+  await t.agente.ocioso();
+  assert.equal(api.de('iaFim')[0][2].classificacao, 'normal');
+  assert.equal(api.de('iaFim')[0][2].resumo, 'Visita.');
+});
+
 // N3 (12/12, chamada 136): "tenho six seven" à pergunta da idade e a IA seguiu para a foto. Antes da
 // foto o agente confere a resposta: ambígua → pergunta de novo uma vez; ainda ambígua → sem rosto.
 const PERGUNTA_ROSTO_IA = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
