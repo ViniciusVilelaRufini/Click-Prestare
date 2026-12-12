@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { limiteCota } from '../common/cota-ia';
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
@@ -243,6 +244,15 @@ export const LIMITE_EMERGENCIA_SEM_PREFERENCIA = { chamadas: 3, janelaMs: 10 * 6
  * registro só no console por facial e hora. A emergência nunca entra aqui (tem o limite suave acima).
  */
 export const LIMITE_PLANTAO_POR_HORA = { facial: 3, condominio: 10 } as const;
+/**
+ * Lente regressão (12/12): na 4ª chamada legítima da hora (sem_resposta de entregas a moradores ausentes) o
+ * visitante ouvia "Não consegui chamar o responsável agora". O teto é lido do env, como as cotas
+ * (IA_PLANTAO_TETO_HORA_FACIAL / IA_PLANTAO_TETO_HORA_CONDOMINIO); sem env, LIMITE_PLANTAO_POR_HORA.
+ */
+const limitePlantaoDoEnv = (): { facial: number; condominio: number } => ({
+  facial: limiteCota('IA_PLANTAO_TETO_HORA_FACIAL', LIMITE_PLANTAO_POR_HORA.facial),
+  condominio: limiteCota('IA_PLANTAO_TETO_HORA_CONDOMINIO', LIMITE_PLANTAO_POR_HORA.condominio),
+});
 /**
  * Achado C17 (12/12): o pedido só expira depois de a chamada acabar, então o "expirou" nunca chegava à IA
  * e, depois de 45 s de espera calada, o agente dispensava o visitante por "silêncio" — sem a oferta do
@@ -586,7 +596,7 @@ export class InterfoneIaService {
     t.unref?.();
   };
   /** Teto por hora do plantão fora da emergência (C03). Público para os testes. */
-  limitePlantaoPorHora: { facial: number; condominio: number } = { ...LIMITE_PLANTAO_POR_HORA };
+  limitePlantaoPorHora: { facial: number; condominio: number } = limitePlantaoDoEnv();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -1081,7 +1091,9 @@ export class InterfoneIaService {
     // confere bloqueio). C01 (12/12): o pedido em qualquer estado, não só o negado; revisão 12/12: sem
     // pedido ("quero falar com o 101"), o nome/documento que a IA confirmou. A IA só sabe que não é
     // permitido; o síndico é alertado.
-    if (await this.pedidos.bloqueioNaChamada(c.id, this.ditoNaChamada(c, b))) return { ok: false, motivo: 'nao_permitido' };
+    // Lente regressão (12/12): o chamar_morador não abre o portão — conferência indisponível segue como não
+    // bloqueado (fica no log); o plantão, que pode abrir, segue com a falha fechada.
+    if (await this.pedidos.bloqueioNaChamada(c.id, this.ditoNaChamada(c, b), { falhaAberta: true })) return { ok: false, motivo: 'nao_permitido' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemTocar(moradores)).length) {
       await this.marcarMorador(c.id, 'sem_contato');

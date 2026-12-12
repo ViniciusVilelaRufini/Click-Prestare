@@ -2036,6 +2036,21 @@ describe('portaria virtual — chamar_responsavel', () => {
       expect(noConsole[0][1]).toMatchObject({ tipo: 'ia_suspeita', soConsole: true });
     });
 
+    // Lente regressão (12/12): o teto do plantão vem do env (padrão de antes: 3 por facial, 10 por condomínio).
+    it('teto do plantão configurável por env (IA_PLANTAO_TETO_HORA_FACIAL / _CONDOMINIO); inválido → padrão', () => {
+      const nomes = ['IA_PLANTAO_TETO_HORA_FACIAL', 'IA_PLANTAO_TETO_HORA_CONDOMINIO'] as const;
+      const antes = nomes.map((n) => process.env[n]);
+      try {
+        for (const n of nomes) delete process.env[n];
+        expect(montar({ plantao: true }).ia.limitePlantaoPorHora).toEqual({ facial: 3, condominio: 10 });
+        process.env.IA_PLANTAO_TETO_HORA_FACIAL = '6';
+        process.env.IA_PLANTAO_TETO_HORA_CONDOMINIO = 'x';
+        expect(montar({ plantao: true }).ia.limitePlantaoPorHora).toEqual({ facial: 6, condominio: 10 });
+      } finally {
+        nomes.forEach((n, i) => (antes[i] === undefined ? delete process.env[n] : (process.env[n] = antes[i])));
+      }
+    });
+
     it('a mesma chamada conta uma vez (as rodadas seguintes não gastam o teto)', async () => {
       const m = montar({ plantao: true });
       const { id } = await tocaUmaChamada(m);
@@ -2150,6 +2165,37 @@ describe('portaria virtual — pessoa bloqueada antes do toque (C01)', () => {
     cadastro.bloqueioDoNome.mockRejectedValueOnce(new Error('banco fora'));
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', nome: 'Beltrano' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
   });
+
+  // Lente regressão (12/12): o chamar_morador não abre o portão — falha momentânea da conferência de bloqueio
+  // não pode barrar o visitante comum; segue como não bloqueado e fica no log (o plantão segue falha fechada).
+  it('chamar_morador: conferência de bloqueio indisponível → segue (toca) e registra no log', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    const { cadastro } = comCadastro(m);
+    const aviso = jest.spyOn((m.pedidos as any).logger, 'warn').mockImplementation(() => undefined);
+    cadastro.bloqueioDoNome.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(m.ctrl.chamar(TOKEN, id, { nome: 'Beltrano Souza' } as any)).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalled();
+    expect(aviso.mock.calls.map((c) => String(c[0])).join('\n')).toMatch(/bloqueio da chamada \d+ não conferido/);
+    expect(aviso.mock.calls.map((c) => String(c[0])).join('\n')).not.toMatch(/Beltrano/);
+  });
+
+  // Lente regressão (12/12): "só quero falar com alguém" — sem nome, pedido_do_visitante e condominio chegam ao
+  // plantão; com o nome, a API confere o bloqueio.
+  for (const motivo of ['pedido_do_visitante', 'condominio'] as const) {
+    it(`chamar_responsavel ${motivo}: nome opcional; quando vem, o bloqueio é conferido`, async () => {
+      const m = montar({ plantao: true });
+      const id = await portaria(m);
+      const { cadastro } = comCadastro(m, { doNome: BLOQUEIO });
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo })).resolves.toMatchObject({ ok: true });
+      expect(cadastro.bloqueioDoNome).not.toHaveBeenCalled();
+      const id2 = await portaria(m);
+      await expect(m.ctrl.responsavel(TOKEN, id2, { motivo, nome: 'Fulano de Tal' } as any)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      expect(cadastro.bloqueioDoNome).toHaveBeenCalledWith(1, 'Fulano de Tal', null);
+    });
+  }
 });
 
 describe('portaria virtual — pergunta e alerta (serviços da Task 7)', () => {

@@ -647,9 +647,14 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
    * bloqueio, então a IA não toca o morador nem o plantão fora da emergência.) Achado C01 (12/12): confere o
    * último pedido da IA em QUALQUER estado — pendente sem resposta e expirado também, não só o negado — e,
    * sem pedido, o nome/documento que a IA confirmou (`dito`). Bloqueado → alerta ao síndico, uma vez por
-   * chamada. Sem conseguir conferir, conta como sim (falha fechada).
+   * chamada. Sem conseguir conferir, conta como sim (falha fechada) — salvo `falhaAberta` (12/12: o toque
+   * ao morador, que não abre o portão).
    */
-  async bloqueioNaChamada(idChamada: number, dito?: { idCondominio: number; nome: string; documento: string | null } | null): Promise<boolean> {
+  async bloqueioNaChamada(
+    idChamada: number,
+    dito?: { idCondominio: number; nome: string; documento: string | null } | null,
+    opcoes: { falhaAberta?: boolean } = {},
+  ): Promise<boolean> {
     const cadastro = this.cadastro;
     if (!cadastro) return false;
     let bloqueado: boolean;
@@ -662,8 +667,9 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       bloqueado = p ? !!(await cadastro.bloqueioDoPedido(p.id)) : false;
       if (!bloqueado && dito?.nome) bloqueado = !!(await cadastro.bloqueioDoNome(dito.idCondominio, dito.nome, dito.documento));
     } catch (e: any) {
-      this.logger.warn(`Interfone: bloqueio da chamada ${idChamada} não conferido — toque recusado: ${e?.message ?? e}`);
-      return true;
+      // Lente regressão (12/12): `falhaAberta` (chamar_morador, que não abre o portão) segue como não bloqueado.
+      this.logger.warn(`Interfone: bloqueio da chamada ${idChamada} não conferido — ${opcoes.falhaAberta ? 'toque segue' : 'toque recusado'}: ${e?.message ?? e}`);
+      return !opcoes.falhaAberta;
     }
     if (bloqueado) this.alertarBloqueio(idChamada, MOTIVO_BLOQUEIO_NO_TOQUE);
     return bloqueado;
