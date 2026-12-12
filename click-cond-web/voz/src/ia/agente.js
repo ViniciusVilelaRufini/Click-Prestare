@@ -78,6 +78,8 @@ const MAX_GRUPOS_SOLETRADOS = 4;
 const NEGA_CONFIRMACAO = /^\W*(?:n[aã]o\b|errado|negativo|t[aá] errado|est[aá] errado)|^(?!\W*(?:isso|sim|certo|correto|exato)\b).*\bn[aã]o [eé](?![a-zà-ú])|\b(?:t[aá]|est[aá]) errad[oa]\b/i;
 const MAX_FALAS_SOLETRANDO = 8;
 const CORTE_SILENCIO_MS = 8_000;
+// Revisão 12/12: a voz do VAD sem nenhuma transcrição final conta como atividade só até aqui (passo()).
+const VAD_SEM_FALA_MS = 30_000;
 const ECO_MS = 300; // barge-in no começo da fala da IA é eco do próprio áudio no facial
 const PASSO_MS = 250;
 const SONDA_MS = 100;
@@ -940,10 +942,12 @@ export function criarAgente({
     const fila = filaMs();
     if (fila > 0) s.ultimaAtividade = Math.max(s.ultimaAtividade, agora + fila);
     // 12/12 (desencontros, tempo-turnos 8): o relógio só andava com a fala FINAL e quem falava direto por
-    // mais de ~14 s recebia "ficou em silêncio" no meio da fala. A voz do VAD também é atividade (o ruído
-    // contínuo fica no teto de 300 s).
+    // mais de ~14 s recebia "ficou em silêncio" no meio da fala. A voz do VAD também é atividade — revisão
+    // 12/12: só até 30 s depois da última fala final do visitante ou do fim do áudio da IA. Sem teto, moto,
+    // chuva ou TV no portão (RMS acima do limiar) seguravam a chamada abandonada até os 300 s (era 25 s).
     const vad = s.midia?.ultimaFalaEm?.();
-    if (Number.isFinite(vad) && vad <= agora) s.ultimaAtividade = Math.max(s.ultimaAtividade, vad);
+    const referencia = Math.max(s.ultimaFalaVisitanteEm ?? -Infinity, s.audioAte);
+    if (Number.isFinite(vad) && vad <= agora && vad - referencia <= VAD_SEM_FALA_MS) s.ultimaAtividade = Math.max(s.ultimaAtividade, vad);
     // dbg-ia D6 (11/12): enquanto o toque do morador/responsável vale (até 60 s + folga, config do
     // condomínio), o silêncio não manda despedir: os 45 s da espera cortavam antes de ele poder atender.
     if (!s.avisouSilencio && !s.despedindo && !tocando()) {

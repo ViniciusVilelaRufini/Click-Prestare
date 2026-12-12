@@ -819,3 +819,15 @@ test('(b) revisão: a promessa que termina em pergunta de espera ("tudo bem?", "
   await t.tempo.avancar(9000);
   assert.equal(cobrancas(t), 1, 'promessa e "tudo bem?"');
 });
+
+test('(a) revisão: ruído contínuo no portão (VAD sem transcrição nenhuma) não segura o silêncio até o teto de 300 s', async () => {
+  const t = await conversando();
+  await comCadastro(t);
+  t.motor.falarIa('Qual o motivo da visita?', 1500);
+  for (let i = 0; i < 4 * 70; i += 1) { // 70 s de moto, chuva ou TV: o VAD vê "voz" o tempo todo
+    t.midias[0].fala = t.tempo.relogio();
+    await t.tempo.avancar(250);
+  }
+  assert.ok(despediuPorSilencio(t), sistemas(t).join(' | '));
+  assert.deepEqual(t.terminos.map((x) => x.motivo), ['silencio']);
+});
