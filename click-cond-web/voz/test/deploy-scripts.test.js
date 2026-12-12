@@ -18,6 +18,22 @@ test('instalar.sh: erro do SSM que não seja ParameterNotFound falha o deploy (n
   assert.doesNotMatch(bloco, /segue vazio/);
 });
 
+// 12/12 (revisão da integração): a resolução de um conflito deixou um "\n" literal na lista do for das
+// opcionais; o bash lê isso como a palavra "n" e o deploy consultava /prestare/voz/n no SSM (com a policy
+// por nome exato, AccessDenied abortaria o deploy). Toda palavra das listas do SSM é um VOZ_*.
+test('instalar.sh: todo nome dos laços do SSM começa com VOZ_ (nada de "\n" literal virando a palavra n)', () => {
+  const s = ler('instalar.sh');
+  const listas = [...s.matchAll(/^for nome in ([\s\S]*?); do$/gm)].map((m) => m[1]);
+  assert.equal(listas.length, 2, 'os dois laços do SSM (segredos e opcionais)');
+  for (const lista of listas) {
+    // A continuação de linha do bash ("\" + quebra) vira espaço; qualquer outra barra fica e falha abaixo.
+    const nomes = lista.replace(/\\r?\n/g, ' ').trim().split(/\s+/);
+    assert.ok(nomes.length >= 4, lista);
+    for (const n of nomes) assert.match(n, /^VOZ_[A-Z0-9_]+$/, `palavra fora do padrão no laço do SSM: ${JSON.stringify(n)}`);
+  }
+  assert.ok(listas[1].includes('VOZ_WS_TOKEN_OBRIGATORIO'), 'o guarda do WSS continua na lista');
+});
+
 test('instalar.sh: drena o voz antes de reiniciar o Asterisk e confere a saúde com o SSM', () => {
   const s = ler('instalar.sh');
   const reinicios = s.slice(s.indexOf('# 9. Reinícios'));

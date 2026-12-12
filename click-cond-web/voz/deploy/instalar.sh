@@ -50,7 +50,8 @@ OPCIONAIS=()
 for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_MAX_POR_CONDOMINIO VOZ_IA_VIGIA VOZ_IA_CONFERIR_NOME VOZ_IA_SOLETRACAO VOZ_IA_ECO_MS VOZ_IA_AVISO_SOM \
             VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS \
-            VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO \n            VOZ_WS_TOKEN_OBRIGATORIO; do
+            VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO \
+            VOZ_WS_TOKEN_OBRIGATORIO; do
   erro_ssm="$(mktemp)"
   # get-parameters (plural): nome inexistente sai com código 0 e vem em
   # InvalidParameters (valor "None"); código ≠ 0 é erro de verdade (permissão,
