@@ -206,6 +206,19 @@ const ferramentasDoMotor = (emergencia = false) =>
   FERRAMENTAS.filter((f) => !emergencia || FERRAMENTAS_EMERGENCIA.has(f.name))
     .map((f) => ({ nome: f.name, descricao: f.description, esquema: f.inputSchema }));
 
+/** Valor com as chaves dos objetos em ordem (a mesma chamada com os argumentos noutra ordem). */
+const ordenado = (v) => (v && typeof v === 'object' && !Array.isArray(v)
+  ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, ordenado(v[k])]))
+  : v);
+/** Chave de uma chamada de ferramenta (nome + argumentos); null se não der para comparar. */
+function chaveDaFerramenta(nome, args) {
+  try {
+    return `${String(nome)}:${JSON.stringify(ordenado(args ?? {}))}`;
+  } catch {
+    return null;
+  }
+}
+
 /** Aviso idêntico ao anterior dentro disto é ignorado (recusa + fim do toque). */
 const AVISO_REPETIDO_MS = 20_000;
 /** Aviso que é a resposta do pedido (aviso-ia.ts da API: autorizou, não autorizou, expirou) — dbg-ia D4. */
@@ -959,7 +972,28 @@ export function criarAgente({
       },
     });
     s.executar = executar; // N2: o alerta da contradição de identidade vai direto ao executor
-    return async ({ nome, args }, { interno = false } = {}) => {
+    // 12/12 (sintético, tempo-turnos 3): o modelo às vezes manda o mesmo toolUse duas vezes no turno; as
+    // duas iam à API (o limite gasto em dobro, dois pedidos de nome do morador, o 2º aviso com
+    // pedido_pendente). A cópia que chega com a primeira ainda em curso recebe a mesma resposta; depois
+    // da resposta, a mesma chamada é outra rodada (o tirar_foto de novo depois do "de_lado").
+    const emCurso = new Map();
+    return ({ nome, args }, opcoes = {}) => {
+      const chave = chaveDaFerramenta(nome, args);
+      const igual = chave && emCurso.get(chave);
+      if (igual) {
+        log.info(`${tag} ${nome} repetida com os mesmos argumentos enquanto a primeira roda: uma ida só`);
+        return igual;
+      }
+      const p = rodarFerramenta({ nome, args }, opcoes);
+      if (chave) {
+        emCurso.set(chave, p);
+        const soltar = () => { if (emCurso.get(chave) === p) emCurso.delete(chave); };
+        p.then(soltar, soltar);
+      }
+      return p;
+    };
+
+    async function rodarFerramenta({ nome, args }, { interno = false } = {}) {
       s.ferramentas[nome] = (s.ferramentas[nome] ?? 0) + 1;
       // dbg-ia D2 (11/12): decidido o fim (tempo, silêncio, morador, erro), o motor ainda fica aberto
       // enquanto a despedida toca; ferramenta que o modelo chama nessa janela não vai à API (a chamada
@@ -1068,7 +1102,7 @@ export function criarAgente({
       // Emergência relatada é urgente mesmo que o síndico não tenha sido avisado (ok false / API fora).
       if (nome === 'alertar_sindico' && args?.urgente === true && r?.erro !== 'argumentos_invalidos') s.urgente = true;
       return r;
-    };
+    }
   }
 
   // ------------------------------------------------------------ fim
