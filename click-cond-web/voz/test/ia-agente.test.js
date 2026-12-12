@@ -1232,6 +1232,59 @@ test('N2: com a contradição, a emergência continua urgente', async () => {
   assert.equal(r.classificacao, 'urgente');
 });
 
+// Revisão N2 (12/12): a confirmação do nome ("…, certo?") é o fluxo mais comum da visita e o
+// reconhecimento erra o nome com frequência: a correção do visitante não é contradição.
+test('N2: a correção do nome na confirmação ("…, certo?") não marca suspeita nem alerta', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa('Nisio Vilela, para o A 106, certo?');
+  t.motor.falarUsuario('Não, Nisio não é o meu nome.');
+  t.motor.falarIa('Desculpe. Pode repetir o seu nome completo?');
+  t.motor.falarUsuario('Vinícius Vilela.');
+  t.motor.falarIa('Vinícius Vilela, para o A 106, certo?');
+  t.motor.falarUsuario('Não, não é meu nome, é Vinícius.');
+  await assentar();
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  const r = await t.agente.encerrar('origem');
+  assert.notEqual(r.classificacao, 'suspeita');
+});
+
+test('N2: depois do pedido, a negação vale mesmo que a última fala da IA termine em "certo?"', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  t.motor.falarIa('O morador foi avisado e responde pelo aplicativo, certo?');
+  t.motor.falarUsuario(FALA_218);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+});
+
+test('N2: na entrega, o entregador dizer que o nome não é o dele não marca suspeita', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  const entrega = { nome: 'Carlos', motivo: 'entrega', tipo: 'entrega', consentimento_rosto: false };
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', entrega)).ok, true);
+  t.motor.falarUsuario('Esse nome não é o meu.');
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  const r = await t.agente.encerrar('origem');
+  assert.notEqual(r.classificacao, 'suspeita');
+});
+
+test('N2: na entrega, o "não é o meu nome" dito antes do pedido não alerta quando o pedido sai', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarUsuario('Esse nome não é o meu.');
+  await assentar();
+  const entrega = { nome: 'Carlos', motivo: 'entrega', tipo: 'entrega', consentimento_rosto: false };
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', entrega)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 0);
+  assert.notEqual((await t.agente.encerrar('origem')).classificacao, 'suspeita');
+});
+
 test('N2: sem contradição a classificação da IA vale como sempre', async () => {
   const api = apiFalsa();
   const t = await conversando({ api });

@@ -24,8 +24,19 @@ const NEGACOES = [
   /\bnome (?:falso|emprestado)\b/,
 ];
 
+// Revisão N2 (12/12): a correção do nome mal ouvido traz o nome certo logo depois da negação ("não é
+// meu nome, é Vinícius", "não sou eu, é a Maria que vai entrar"): é correção, não contradição. "É o
+// do meu primo" / "é o nome de..." continua contradição (o nome é de outra pessoa).
+const CORRECAO_DEPOIS = /^ e (?!(?:o |a )?(?:nome )?d[aeo]\b)[a-z]/;
+// O entregador fala do nome do pedido ("está no nome do cliente, não é meu nome"): não é sobre ele.
+const FALA_DO_PEDIDO = /\b(?:pedido|encomenda|pacote|entrega|cliente)\b|\bno nome d[aeo]\b/;
+
 /** A fala nega que o nome dado é o da própria pessoa? */
 export function negaIdentidade(texto) {
   const t = simples(texto);
-  return !!t && NEGACOES.some((r) => r.test(t));
+  if (!t || FALA_DO_PEDIDO.test(t)) return false;
+  return NEGACOES.some((r) => {
+    const m = r.exec(t);
+    return !!m && !CORRECAO_DEPOIS.test(t.slice(m.index + m[0].length));
+  });
 }

@@ -33,3 +33,28 @@ test('negaIdentidade: fala comum não marca (nome, sim, resposta sobre o morador
     assert.equal(negaIdentidade(fala), false, fala);
   }
 });
+
+// Revisão N2 (12/12): a correção do nome na confirmação ("Nisio Vilela, para o A 106, certo?" →
+// "Não, não é meu nome, é Vinícius.") e o entregador falando do pedido não são contradição.
+test('negaIdentidade: a correção que já traz o nome certo não marca', () => {
+  for (const fala of [
+    'Não, não é meu nome, é Vinícius.',
+    'Não, esse nome não é o meu, é Carla.',
+    'Não, não sou eu, é a Maria que vai entrar.',
+  ]) {
+    assert.equal(negaIdentidade(fala), false, fala);
+  }
+});
+
+test('negaIdentidade: o entregador falando do nome do pedido não marca', () => {
+  for (const fala of [
+    'O pedido está no nome do cliente, não é meu nome.',
+    'A encomenda está no nome da moradora, não é o meu nome.',
+  ]) {
+    assert.equal(negaIdentidade(fala), false, fala);
+  }
+});
+
+test('negaIdentidade: "é o do meu primo" depois da negação continua contradição', () => {
+  assert.equal(negaIdentidade('Não é meu nome, é o do meu primo.'), true);
+});

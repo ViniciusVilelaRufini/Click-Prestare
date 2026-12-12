@@ -250,6 +250,7 @@ export function criarAgente({
     ultimaAtividade: 0,
     avisouSilencio: false,
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
+    tipoPedido: null, // tipo do avisar_morador com ok (revisão N2: na entrega não há contradição de identidade)
     corteSilencio: null,
     aguardandoMorador: false,
     // F21: até quando o toque do chamar_morador/chamar_responsavel pode durar (o aviso dele zera).
@@ -547,10 +548,27 @@ export function criarAgente({
    * pedido pendente: o alerta de suspeita é o caminho que há (pendência do dono). A fala não vai ao log.
    */
   function verificarIdentidade(texto) {
-    if (s.identidadeNegada || emergencia || s.motivoFim || !negaIdentidade(texto)) return;
+    if (s.identidadeNegada || emergencia || s.motivoFim) return;
+    // Revisão N2 (12/12): o prompt manda repetir o nome para a pessoa confirmar ("…, certo?") e o
+    // reconhecimento erra o nome com frequência; "não, Nisio não é o meu nome" ali é correção, não
+    // contradição. Depois do pedido não há mais confirmação do nome (o caso da 218 é esse), e na entrega o
+    // nome que não é do entregador é o do pedido (o nome dele nem é conferido).
+    if (!s.pedidoAvisado && respondeConfirmacao()) return;
+    if (s.tipoPedido === 'entrega') return;
+    if (!negaIdentidade(texto)) return;
     s.identidadeNegada = true;
     log.warn(`${tag} o visitante disse que o nome dado não é o dele: chamada marcada como suspeita`);
     if (s.pedidoPendente) void alertarIdentidade();
+  }
+
+  /** A última fala da IA antes da do visitante é uma pergunta de confirmação ("…, certo?")? */
+  function respondeConfirmacao() {
+    for (let k = s.transcricao.length - 1; k >= 0; k -= 1) {
+      const f = s.transcricao[k];
+      if (f.papel !== 'ia') continue;
+      return /\b(?:certo|correto|isso|confere)\s*\?\s*$/i.test(String(f.texto ?? '').trim());
+    }
+    return false;
   }
 
   /** Uma vez por chamada, direto no executor (sem a marca de isento da R1/R2 do alertar_sindico da IA). */
@@ -965,6 +983,12 @@ export function criarAgente({
         s.aguardandoMorador = true;
         s.pedidoAvisado = true;
         s.pedidoPendente = true; // D4: até a resposta do pedido (autorizou, não autorizou, expirou)
+        s.tipoPedido = args?.tipo ?? null;
+        // Revisão N2 (12/12): na entrega o "não é o meu nome" dito antes era o nome do pedido, não o dele.
+        if (s.tipoPedido === 'entrega' && s.identidadeNegada) {
+          s.identidadeNegada = false;
+          log.info(`${tag} marca de contradição de identidade desfeita: o pedido é de entrega`);
+        }
         // N2: o visitante já tinha dito que o nome não é o dele: o pedido que acabou de sair leva o alerta.
         if (s.identidadeNegada) void alertarIdentidade();
       }
