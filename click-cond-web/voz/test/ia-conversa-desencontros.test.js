@@ -758,3 +758,40 @@ test('(k) a idade cortada ("dois anos") é pedida de novo com a muleta "eu tenho
   t.motor.falarUsuario('tenho vinte e dois');
   assert.deepEqual(await tirarFoto(t), { ok: true });
 });
+
+test('(k) revisão: à pergunta aberta da idade (a muleta "eu tenho"), "Eu tenho." sem o número não é maioridade', async () => {
+  const muleta = async () => {
+    const t = await conversando();
+    t.motor.falarIa(ROSTO);
+    t.motor.falarUsuario('Sim, pode.');
+    t.motor.falarIa('Você tem 18 anos ou mais?');
+    t.motor.falarUsuario('dois anos');
+    const r = await tirarFoto(t);
+    t.motor.falarIa(/"([^"]+)"/.exec(r.orientacao)[1]);
+    return t;
+  };
+  let t = await muleta();
+  t.motor.falarUsuario('Eu tenho.');
+  let r = await tirarFoto(t);
+  assert.equal(r.ok, false, JSON.stringify(r));
+  assert.equal(t.api.de('iaFoto').length, 0);
+  await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+  assert.equal(t.api.de('iaPedido')[0][2].maior_idade, false);
+  assert.equal(t.api.de('iaPedido')[0][2].prova_consentimento, undefined);
+  // O número cortado chega depois da foto: a foto não sai e o aviso leva a idade dita (menor).
+  t = await muleta();
+  t.motor.falarUsuario('Eu tenho');
+  r = await tirarFoto(t);
+  assert.equal(t.api.de('iaFoto').length, 0, JSON.stringify(r));
+  t.motor.falarUsuario('quinze');
+  await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+  assert.equal(t.api.de('iaPedido')[0][2].maior_idade, false);
+  // Com o número (ou "sou maior de idade"), a pergunta aberta vale.
+  for (const fala of ['Eu tenho vinte e dois.', 'Sou maior de idade.']) {
+    t = await muleta();
+    t.motor.falarUsuario(fala);
+    assert.deepEqual(await tirarFoto(t), { ok: true }, fala);
+    await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+    assert.equal(t.api.de('iaPedido')[0][2].maior_idade, true, fala);
+  }
+});

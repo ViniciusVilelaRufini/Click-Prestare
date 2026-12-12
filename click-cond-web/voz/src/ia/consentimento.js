@@ -147,10 +147,6 @@ export function avaliarIdade(texto, { exigeNumero = false } = {}) {
   return SIM.test(t) || SIM_DA_IDADE.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b|\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
 }
 
-function respostaMaior(texto) {
-  return avaliarIdade(texto) === 'maior';
-}
-
 /**
  * Revisão 12/12: uma pergunta de idade da IA com outra frase ("Você tem mais de 18?", "dezoito ou mais?",
  * "maior de idade?") também é a pergunta da idade. A confirmação do CPF ("… 247 18, certo?"), do bloco ou
@@ -239,6 +235,22 @@ function respostaA(transcricao, pergunta) {
 }
 
 /**
+ * Revisão 12/12: a muleta "Qual a sua idade? Pode responder começando com eu tenho." é pergunta aberta — o
+ * "Eu tenho." (com o número cortado pelo meio-duplex, ou ainda por vir) não é o sim da pergunta de sim ou
+ * não e passava como maior. Depois de uma pergunta aberta, só o número ou o "maior de idade" respondem.
+ */
+const PERGUNTA_ABERTA = /\bqual (e )?a sua idade\b|\bquantos anos\b/;
+function avaliarRespostaDaIdade(lista, resposta) {
+  if (resposta == null) return 'ambigua';
+  let aberta = false;
+  for (let k = lista.length - 1; k >= 0; k -= 1) {
+    const t = lista[k]?.papel === 'ia' ? simples(lista[k].texto) : '';
+    if (PERGUNTA_IDADE.test(t)) { aberta = PERGUNTA_ABERTA.test(t); break; }
+  }
+  return avaliarIdade(resposta, { exigeNumero: aberta });
+}
+
+/**
  * A pergunta da idade na conversa (N3, 12/12): quantas vezes a IA perguntou, a resposta à última vez
  * e a avaliação dela (sem resposta: 'ambigua'). O agente confere antes da foto.
  */
@@ -246,7 +258,7 @@ export function idadeNaFala(transcricao) {
   const lista = Array.isArray(transcricao) ? transcricao : [];
   const perguntas = lista.filter((f) => f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto))).length;
   const resposta = perguntas ? respostaA(lista, PERGUNTA_IDADE) : null;
-  return { perguntas, resposta, avaliacao: resposta == null ? 'ambigua' : avaliarIdade(resposta) };
+  return { perguntas, resposta, avaliacao: avaliarRespostaDaIdade(lista, resposta) };
 }
 
 /**
@@ -284,7 +296,7 @@ export function conferirConsentimento(transcricao, args) {
   const falaRosto = args?.consentimento_rosto === true ? respostaA(lista, PERGUNTA_ROSTO) : null;
   const rosto = falaRosto != null && respostaSim(falaRosto);
   const falaIdade = rosto && args?.maior_idade === true ? respostaA(lista, PERGUNTA_IDADE) : null;
-  const maior = falaIdade != null && respostaMaior(falaIdade);
+  const maior = avaliarRespostaDaIdade(lista, falaIdade) === 'maior';
   return {
     consentimento_rosto: rosto,
     maior_idade: maior,
