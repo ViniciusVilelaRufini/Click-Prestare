@@ -1345,6 +1345,66 @@ test('N2: na entrega, o "não é o meu nome" dito antes do pedido não alerta qu
   assert.notEqual((await t.agente.encerrar('origem')).classificacao, 'suspeita');
 });
 
+// Desencontros (12/12): o motorista/acompanhante que explica quem vai entrar, a correção do nome depois
+// de uma confirmação que não termina em "certo?" e a fala picada pelo reconhecimento ("Não sou eu." +
+// "É a minha mãe que vai entrar…") viravam alerta ao síndico e chamada suspeita.
+test('N2 (desencontros): acompanhante, correção depois de "é isso mesmo?"/"O seu nome é X?" e fala picada não alertam', async () => {
+  const roteiros = [
+    [['ia', 'Qual o motivo da visita?'], ['v', 'Precisa? Não sou eu que vou entrar, só vim deixar minha sogra.']],
+    [['ia', 'Qual é o seu nome completo?'], ['v', 'Não sou eu não, eu sou só o motorista dela.']],
+    [['ia', 'Nísio Vilela, é isso mesmo?'], ['v', 'Não, esse não é o meu nome, é Vinícius.']],
+    [['ia', 'Nísio Vilela. Confirma?'], ['v', 'Não, Nísio não é o meu nome.']],
+    [['ia', 'O seu nome é Nísio Vilela?'], ['v', 'Não é meu nome não, moça. Vinícius.']],
+    [['ia', 'Qual é o seu nome completo?'], ['v', 'Não sou eu.'], ['v', 'É a Maria.']],
+    [['ia', 'Qual é o seu nome completo?'], ['v', 'Não sou eu.'], ['espera', 3000], ['v', 'É a minha mãe que vai entrar, Maria Souza.']],
+  ];
+  for (const roteiro of roteiros) {
+    const api = apiFalsa();
+    const t = await conversando({ api });
+    for (const [quem, x] of roteiro) {
+      if (quem === 'ia') t.motor.falarIa(x);
+      else if (quem === 'v') t.motor.falarUsuario(x);
+      else await t.tempo.avancar(x);
+    }
+    await assentar();
+    assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+    await assentar();
+    const desc = roteiro.map(([, x]) => x).join(' / ');
+    assert.equal(api.de('iaAlerta').length, 0, desc);
+    assert.notEqual((await t.agente.encerrar('origem')).classificacao, 'suspeita', desc);
+  }
+});
+
+test('N2 (desencontros): a contradição picada ("Não sou eu." + "É o nome do meu primo.") continua suspeita', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa('Qual é o seu nome completo?');
+  t.motor.falarUsuario('Não sou eu.');
+  t.motor.falarUsuario('É o nome do meu primo.');
+  await assentar();
+  assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+  await assentar();
+  assert.equal(api.de('iaAlerta').length, 1);
+  assert.equal((await t.agente.encerrar('origem')).classificacao, 'suspeita');
+});
+
+// Revisão dos desencontros (12/12): com o bloco inteiro do visitante desde a última fala da IA, "Tá bom,
+// obrigado." antes do "Não sou eu." tirava o alerta da família 218.
+test('N2 (revisão): depois do "Aguarde", o "Não sou eu." numa fala separada ainda alerta', async () => {
+  for (const falas of [['Tá bom, obrigado.', 'Não sou eu.'], ['Ok.', 'Eu falei Vinícius, mas não sou eu.']]) {
+    const api = apiFalsa();
+    const t = await conversando({ api });
+    assert.equal((await t.motor.chamarFerramenta('avisar_morador', visita218)).ok, true);
+    t.motor.falarIa('Aguarde, o morador foi avisado.');
+    for (const f of falas) {
+      t.motor.falarUsuario(f);
+      await t.tempo.avancar(5000);
+    }
+    await assentar();
+    assert.equal(api.de('iaAlerta').length, 1, falas.join(' / '));
+  }
+});
+
 test('N2: sem contradição a classificação da IA vale como sempre', async () => {
   const api = apiFalsa();
   const t = await conversando({ api });
@@ -1386,6 +1446,46 @@ test('N3: idade ambígua antes da foto → pede de novo uma vez; ainda ambígua 
   assert.match(r2.orientacao, /consentimento_rosto falso/);
   assert.match(r2.orientacao, /sem o reconhecimento facial/);
   assert.equal(api.de('iaFoto').length, 0, 'nenhuma foto sem a maioridade clara');
+});
+
+// Desencontros (12/12, prompt-x-codigo#4): "vinte e dois anos" chega "dois anos" (o meio-duplex come o
+// começo) e a nova pergunta pedia o número seco de novo — o segundo "dois" virava sem_idade para quem
+// tem 22. A nova pergunta põe "eu tenho" na frente (absorve o corte) e, cortada de novo, a idade vai
+// por sim ou não (teto: 3 perguntas).
+test('desencontros: idade cortada ("dois anos") → repete com "eu tenho"; cortada de novo → sim ou não; depois a foto', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('dois anos');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.motivo, 'idade_nao_clara');
+  assert.match(r1.orientacao, /começando com eu tenho/);
+  const repete = r1.orientacao.match(/"([^"]*eu tenho[^"]*)"/)[1];
+  t.motor.falarIa(repete);
+  t.motor.falarUsuario('dois');
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.motivo, 'idade_nao_clara', 'o segundo corte não tira o rosto de quem disse a idade');
+  assert.match(r2.orientacao, /Você tem 18 anos ou mais\?/);
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho.');
+  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  // teto: ainda ambígua na 3ª → sem rosto
+  const api2 = apiFalsa();
+  const t2 = await conversando({ api: api2 });
+  t2.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t2.motor.falarUsuario('Sim.');
+  t2.motor.falarIa(PERGUNTA_IDADE_IA);
+  t2.motor.falarUsuario('dois anos');
+  await t2.motor.chamarFerramenta('tirar_foto', {});
+  t2.motor.falarIa(repete);
+  t2.motor.falarUsuario('dois');
+  await t2.motor.chamarFerramenta('tirar_foto', {});
+  t2.motor.falarIa(PERGUNTA_IDADE_IA);
+  t2.motor.falarUsuario('Dois.');
+  assert.equal((await t2.motor.chamarFerramenta('tirar_foto', {})).motivo, 'sem_idade');
+  assert.equal(api2.de('iaFoto').length, 0);
 });
 
 test('N3: idade clara na segunda pergunta → a foto sai', async () => {
@@ -1544,6 +1644,21 @@ test('sim claro: o pedido leva a prova (as duas falas mascaradas e a versão das
   assert.equal(prova.rosto, 'sim, pode');
   assert.match(prova.idade, /^tenho 25/);
   assert.doesNotMatch(JSON.stringify(prova), /453/);
+});
+
+// Desencontros (12/12, sim-nao#5): o agente anotava a idade dita em anos na prova, mas o executor
+// remontava a prova só com versão, rosto e idade — idade_anos nunca chegava à API.
+test('desencontros: a idade dita em anos chega à API na prova (idade_anos); só o sim, sem número, não leva', async () => {
+  for (const [idade, anos] of [['Tenho vinte e dois anos.', 22], ['Tenho 35.', 35], ['Tenho sim.', undefined]]) {
+    const t = await conversando();
+    t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+    t.motor.falarUsuario('Pode.');
+    t.motor.falarIa('Você tem 18 anos ou mais?');
+    t.motor.falarUsuario(idade);
+    await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+    const prova = t.api.de('iaPedido')[0][2].prova_consentimento;
+    assert.equal(prova.idade_anos, anos, idade);
+  }
 });
 
 // 12/12 (revisão da integração): a prova usava o mascararTexto (só 9+ dígitos) e a transcrição, a
@@ -2106,6 +2221,56 @@ test('língua: espanhol na dúvida pergunta também em espanhol', async () => {
   assert.match(sistemas(t).find((x) => x.includes(DUVIDA_LINGUA)) ?? '', /¿Habla portugués\?/);
 });
 
+// Desencontros (12/12): à pergunta da língua, "Não." (o "no" do espanhol transcrito), "No.", "Só um
+// pouco" e "Mais ou menos" eram voto de português ou neutros, e o próximo "Sim" (o "sí") apagava a
+// dúvida: a foto e o consentimento saíam de quem disse que não fala português.
+const PERGUNTA_LINGUA = 'Você fala português? / ¿Habla portugués?';
+const RESPOSTA_ROSTO = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+
+test('língua (desencontros): "Não"/"No"/"um pouco" à pergunta da língua liga a trava do estrangeiro (sem foto)', async () => {
+  for (const resposta of ['Não.', 'No.', 'No, no.', 'Sim, um pouquinho.', 'Mais ou menos.', 'Não, não falo.']) {
+    const t = await conversando();
+    t.motor.falarUsuario('Hola, buenas tardes.');
+    await t.tempo.avancar(3000);
+    t.motor.falarIa(PERGUNTA_LINGUA);
+    t.motor.falarUsuario(resposta);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Qual o seu nome completo?');
+    t.motor.falarUsuario('Lucía Fernández.');
+    await t.tempo.avancar(3000);
+    t.motor.falarIa(RESPOSTA_ROSTO);
+    t.motor.falarUsuario('Sim.');
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Você tem 18 anos ou mais?');
+    t.motor.falarUsuario('Sim.');
+    await t.tempo.avancar(100);
+    assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 1, resposta);
+    assert.match(sistemas(t).find((x) => x.includes(INSTRUCAO_ESTRANGEIRO)), /espanhol/, resposta);
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.equal(r.erro, 'visitante_estrangeiro', resposta);
+    assert.equal(t.api.de('iaFoto').length, 0, resposta);
+  }
+});
+
+test('língua (desencontros): o "Sim"/"Falo" à pergunta da língua e o "Não" a outra pergunta não ligam a trava', async () => {
+  for (const [primeira, pergunta, resposta] of [
+    ['Buenas tardes, tchê.', PERGUNTA_LINGUA, 'Sim.'],
+    ['Hello, good afternoon.', PERGUNTA_LINGUA, 'Falo.'],
+    ['Hello, good afternoon.', PERGUNTA_LINGUA, 'Não entendi.'],
+    ['Hello, good afternoon.', 'Você tem convite?', 'Não.'],
+  ]) {
+    const t = await conversando();
+    t.motor.falarUsuario(primeira);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa(pergunta);
+    t.motor.falarUsuario(resposta);
+    await t.tempo.avancar(100);
+    assert.equal(sistemas(t).filter((x) => x.includes(INSTRUCAO_ESTRANGEIRO)).length, 0, `${primeira} / ${resposta}`);
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.notEqual(r.erro, 'visitante_estrangeiro', `${primeira} / ${resposta}`);
+  }
+});
+
 test('língua: brasileiro com sobrenome estrangeiro e entregador com "ok/delivery" não disparam nada', async () => {
   for (const falas of [
     ['Pedro Dias', 'Pedro Dias', 'isso'],
@@ -2521,6 +2686,111 @@ test('soletração: "não" na confirmação seguinte descarta o que foi lido', a
   t.motor.falarUsuario('Não, está errado.');
   await t.motor.chamarFerramenta('avisar_morador', visita('Caique Ferreira'));
   assert.equal(nomeDoPedido(api), 'Caique Ferreira');
+});
+
+// Desencontros (12/12, sim-nao#13): "Não, tá certo", "Não, é isso mesmo" (o "não" de reforço) e a tag
+// "…, não é?" confirmam a soletração — eram lidos como correção e a grafia certa era descartada.
+test('soletração (desencontros): "não, tá certo" e "…, não é?" confirmam; "não, é com um T só" corrige', async () => {
+  const roteiro = async (resposta) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('M, A, dois T, O, S.');
+    t.motor.falarIa('Mattos, com dois T, certo?');
+    t.motor.falarUsuario(resposta);
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Matos'));
+    return nomeDoPedido(api);
+  };
+  for (const r of ['Não, tá certo.', 'Não, não, tá certo.', 'Não, é isso mesmo.', 'Não, perfeito.', 'Tá certo, não é?', 'Certinho, não é?', 'Mattos com dois T, não é?']) {
+    assert.equal(await roteiro(r), 'Carlos Mattos', r);
+  }
+  for (const r of ['Não, é com um T só.', 'Não.', 'Não é.', 'Ah, não é isso.', 'Não, tá errado.']) {
+    assert.equal(await roteiro(r), 'Carlos Matos', r);
+  }
+});
+
+// Revisão dos desencontros (12/12): o "não" de reforço só confirma com a pausa (pontuação) logo depois
+// dele — "Não é isso", "Não tá certo" e "Não, isso tá errado" viravam confirmação e a grafia errada ia
+// ao morador.
+test('soletração (revisão): "não é isso", "não tá certo" e "não, isso tá errado" negam a confirmação', async () => {
+  const roteiro = async (resposta) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('S, O, U, Z, A.');
+    t.motor.falarIa('Souza, com Z, certo?');
+    t.motor.falarUsuario(resposta);
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Sousa'));
+    return nomeDoPedido(api);
+  };
+  for (const r of ['Não é isso.', 'Não, não é isso.', 'Não tá certo.', 'Não exatamente.', 'Não, isso tá errado.', 'Não é isso, é com dois L.', 'Não é isso que eu falei.']) {
+    assert.equal(await roteiro(r), 'Carlos Sousa', r);
+  }
+  for (const r of ['Não, tá certo.', 'Não, é isso mesmo.', 'Não, isso.', 'Não, exato.']) {
+    assert.equal(await roteiro(r), 'Carlos Souza', r);
+  }
+});
+
+// Revisão dos desencontros (12/12): "É." (a confirmação mais comum) era lido como pergunta de volta e a
+// espera continuava — o "Não." à pergunta seguinte descartava a soletração certa. A espera também não
+// sobrevive a outra pergunta da IA (sem resposta ou depois de "Hã?").
+test('soletração (revisão): "É." confirma e a espera da confirmação não passa para outra pergunta', async () => {
+  const roteiro = async (primeira, depois) => {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('S, O, U, Z, A.');
+    t.motor.falarIa('Souza, com Z, certo?');
+    if (primeira) t.motor.falarUsuario(primeira);
+    await t.tempo.avancar(3000);
+    for (const [ia, visitante] of depois) {
+      t.motor.falarIa(ia);
+      t.motor.falarUsuario(visitante);
+      await t.tempo.avancar(3000);
+    }
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Sousa'));
+    return nomeDoPedido(api);
+  };
+  const convite = [['Você tem convite?', 'Não.']];
+  assert.equal(await roteiro('É.', convite), 'Carlos Souza', 'É.');
+  assert.equal(await roteiro('É, moça.', convite), 'Carlos Souza', 'É, moça.');
+  assert.equal(await roteiro('Hã?', convite), 'Carlos Souza', 'Hã? e outra pergunta');
+  assert.equal(await roteiro(null, convite), 'Carlos Souza', 'sem resposta e outra pergunta');
+  // a confirmação repetida (com o nome, mesmo sem "certo?") continua esperando a resposta
+  assert.equal(await roteiro('Hã?', [['Souza, com Z?', 'Não, com S.']]), 'Carlos Sousa', 'repetida pelo nome');
+  assert.equal(await roteiro('É?', [['Eu disse Souza, com Z. Está certo?', 'Não.']]), 'Carlos Sousa', 'repetida com certo?');
+});
+
+// Desencontros (12/12, fala-humana#9): a pergunta de volta ("O quê?", "Não entendi") à confirmação da
+// soletração consumia a espera da resposta — a correção seguinte era ignorada, e o "Não entendi" (que
+// tem "não") descartava a soletração certa.
+test('soletração (desencontros): a pergunta de volta à confirmação não é a resposta', async () => {
+  for (const deVolta of ['O quê?', 'Hã?', 'Pode repetir?', 'Como?']) {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('S, O, U, Z, A.');
+    t.motor.falarIa('Souza, com Z, certo?');
+    t.motor.falarUsuario(deVolta);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Souza, com Z no meio, certo?');
+    t.motor.falarUsuario('Não, com S no meio.');
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Sousa'));
+    assert.equal(nomeDoPedido(api), 'Carlos Sousa', deVolta);
+  }
+  for (const deVolta of ['Não entendi.', 'Não ouvi.']) {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu primeiro nome, letra por letra?');
+    t.motor.falarUsuario('K, A, I, Q, U, E.');
+    t.motor.falarIa('Kaique, com K, certo?');
+    t.motor.falarUsuario(deVolta);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Kaique, com K no começo, certo?');
+    t.motor.falarUsuario('Isso.');
+    await t.motor.chamarFerramenta('avisar_morador', visita('Caique Ferreira'));
+    assert.equal(nomeDoPedido(api), 'Kaique Ferreira', deVolta);
+  }
 });
 
 test('soletração do nome do MORADOR nunca troca o nome do visitante', async () => {

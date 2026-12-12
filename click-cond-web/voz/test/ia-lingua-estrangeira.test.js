@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { avaliarLingua, ehNomeDoVisitante, identificar, NOMES_BRASIL, pareceLinguaEstrangeira, nomeEstrangeiro } from '../src/ia/lingua-estrangeira.js';
+import { avaliarLingua, ehNomeDoVisitante, identificar, negouPortugues, NOMES_BRASIL, pareceLinguaEstrangeira, nomeEstrangeiro } from '../src/ia/lingua-estrangeira.js';
 import { createRequire } from 'node:module';
 
 test('inglês do sintético 42 marca', () => {
@@ -211,4 +211,66 @@ test('sintético 41: nome dito com "llamo" colado no número ("seisme llamo") e 
   assert.equal(ehNomeDoVisitante('Maria Souza', falas), false);
   assert.equal(ehNomeDoVisitante('lucia', ['bloque a']), false);
   assert.equal(ehNomeDoVisitante('', falas), false);
+});
+
+// ------------------------------------------------------------------ desencontros (12/12)
+// À pergunta "Você fala português?", "não", "não falo", "só um pouco" e "no" dizem que a pessoa NÃO
+// fala; o "sí" do espanhol chega escrito "sim" e, com o resto da fala em espanhol, não é português.
+
+const conversaLingua = (resposta, pergunta = 'Você fala português?') => [
+  { papel: 'visitante', texto: 'Hola, buenas tardes.' },
+  { papel: 'ia', texto: pergunta },
+  { papel: 'visitante', texto: resposta },
+];
+
+test('desencontros: fala só de negação ("Não.", "No, no.") não é voto de português', () => {
+  for (const r of ['Não.', 'Não, não.', 'No.', 'No, sorry.']) {
+    assert.notEqual(avaliarLingua(['Hola, buenas tardes.', r]).decisao, 'portugues', r);
+  }
+  // sem evidência estrangeira, "não" continua sem marcar nada
+  assert.equal(avaliarLingua(['não', 'não']).decisao, 'portugues');
+});
+
+test('desencontros: "sim" (o "sí" do ASR) com o resto da fala em espanhol não conta como português', () => {
+  for (const r of ['Sim, un poquito.', 'Sim, sim, un poco.']) {
+    assert.equal(avaliarLingua(['Hola, buenas tardes.', r]).decisao, 'estrangeiro', r);
+  }
+  // o gaúcho e o "sim" sozinho à pergunta da língua continuam português (o design: o sim tira a dúvida)
+  assert.equal(avaliarLingua(['Buenas tardes, tchê.', 'Sim.']).decisao, 'portugues');
+  assert.equal(avaliarLingua(['Hola, buenas tardes.', 'Sim.', 'Lucía Fernández.', 'Sim, bloco A cento e seis.']).decisao, 'portugues');
+});
+
+test('desencontros: negouPortugues lê a resposta à pergunta da língua pelo sentido', () => {
+  for (const r of ['Não.', 'No.', 'No, no.', 'Não falo.', 'Não, não falo.', 'Só um pouco.', 'Um pouco.', 'Sim, um pouquinho.', 'Sim, un poquito.', 'Mais ou menos.', 'No, sorry.', 'Un poco.', 'A little.', 'Not really.', 'Falo pouco.']) {
+    assert.equal(negouPortugues(conversaLingua(r)), true, r);
+  }
+  assert.equal(negouPortugues(conversaLingua('No.', 'Do you speak Portuguese? / Você fala português?')), true);
+  assert.equal(negouPortugues(conversaLingua('No.', '¿Habla portugués?')), true);
+  for (const r of ['Sim.', 'Sí.', 'Claro.', 'Falo.', 'Falo sim.', 'Não entendi.', 'Como?', 'Uai, claro que sim.', 'Não, sou brasileiro.', 'Sim, sim.']) {
+    assert.equal(negouPortugues(conversaLingua(r)), false, r);
+  }
+  // só a resposta à pergunta da língua: o "Não." a "Tem convite?" não é sobre a língua
+  assert.equal(negouPortugues(conversaLingua('Não.', 'Você tem convite?')), false);
+  assert.equal(negouPortugues(conversaLingua('Não.', 'Você fala português? Tem convite?')), false);
+  assert.equal(negouPortugues([...conversaLingua('Sim.'), { papel: 'ia', texto: 'Tem convite?' }, { papel: 'visitante', texto: 'Não.' }]), false);
+  for (const x of [null, [], [{ papel: 'ia', texto: 'Você fala português?' }]]) assert.equal(negouPortugues(x), false);
+});
+
+test('nome#12: nomeEstrangeiro prefere "me llamo"/"my name is" e não pega "soy de X" nem "I am from X"', () => {
+  assert.equal(nomeEstrangeiro(['Soy de Argentina, me llamo Juan Pérez.']), 'juan perez');
+  assert.equal(nomeEstrangeiro(['Hola, soy de Argentina', 'me llamo Juan Pérez']), 'juan perez');
+  assert.equal(nomeEstrangeiro(['Soy amigo de Pedro', 'me llamo Juan']), 'juan');
+  assert.equal(nomeEstrangeiro(['Soy la hermana de María', 'me llamo Lucía']), 'lucia');
+  assert.equal(nomeEstrangeiro(['I am from Canada, my name is John.']), 'john');
+  assert.equal(nomeEstrangeiro(['I am visiting my friend John', 'My name is Kevin']), 'kevin');
+  assert.equal(nomeEstrangeiro(['Soy de Chile, mi nombre es Ana.']), 'ana');
+  assert.equal(nomeEstrangeiro(["I'm John Smith"]), 'john smith');
+  assert.equal(nomeEstrangeiro(['soy juan y vengo a ver a mi amigo']), 'juan');
+  for (const f of ['Soy el novio de Ana', 'soy argentino', 'soy de Buenos Aires', 'I am visiting my friend John', 'Sorry, I do not speak Portuguese. I am here to visit my friend.']) {
+    assert.equal(nomeEstrangeiro([f]), null, f);
+  }
+  for (const [f, n] of [['Soy Adriana', 'adriana'], ['Soy Cristina', 'cristina'], ['Soy Teresa', 'teresa'], ['Soy Germán', 'german'], ['I am Sterling', 'sterling'], ['I am Christian', 'christian']]) {
+    assert.equal(nomeEstrangeiro([f]), n, f);
+  }
+  assert.equal(ehNomeDoVisitante('Juan Pérez', ['Hola, soy de Argentina', 'me llamo Juan Pérez']), true);
 });

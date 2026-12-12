@@ -20,6 +20,7 @@
 //      perguntar se a pessoa fala português, sem trocar o atendimento.
 import { createRequire } from 'node:module';
 import { eld } from 'eld/medium';
+import { perguntaDeVolta } from './consentimento.js';
 
 // eld "medium": a mesma precisão do "large" nas frases curtas pt/en/es da bancada (01/12), com ~66 MB
 // de heap em vez de ~150 MB. Instância própria: o subconjunto de línguas não vaza para outro uso.
@@ -88,6 +89,16 @@ const PORTUGUES = [
   /da (unidade|casa|moradora)/,
 ].map(inteira);
 const contar = (t, lista) => lista.filter((r) => r.test(t)).length;
+/**
+ * Desencontros (12/12): o reconhecimento pt-BR escreve o "sí" e o "no" do espanhol como "sim" e "não".
+ * Na fala com marcador estrangeiro ("Sim, un poquito") eles não contam como português, e a fala feita
+ * só de negação ("Não.", "No, no.") é neutra — era voto de português e apagava a dúvida de quem
+ * acabara de dizer que não fala.
+ */
+const CONFIRMACAO_PT = [/sim/, /nao/].map(inteira);
+const SO_NEGACAO = /^(?:no|nao)(?: (?:no|nao|sorry|senhora|senhor|moca|moco))*$/;
+// "Un poco"/"poquito": a resposta do hispanofalante à pergunta da língua.
+const FORTES_ES_POUCO = [/un poco/, /poquito/].map(inteira);
 
 // Identificador estatístico: só com texto suficiente e com folga sobre a 2ª língua.
 const MIN_PALAVRAS = 2;
@@ -137,14 +148,15 @@ export function identificar(texto) {
 
 /** Uma fala do visitante (simplificada) → { voto: 'estrangeiro'|'portugues'|'neutro', forte, idioma }. */
 function avaliarFala(t, extras) {
+  if (SO_NEGACAO.test(t)) return { voto: 'neutro', forte: false, idioma: null };
   const semNomes = t.split(' ').filter((w) => w && !/\d/.test(w) && !ehNome(w, extras));
   const limpo = semNomes.filter((w) => !EMPRESTIMOS.has(w)).join(' ');
   const en = contar(limpo, FORTES_EN);
-  const es = contar(limpo, FORTES_ES) + contar(t, FRASES_ES);
+  const es = contar(limpo, FORTES_ES) + contar(limpo, FORTES_ES_POUCO) + contar(t, FRASES_ES);
   const est = identificar(limpo);
   const estatEstrangeira = est.confiavel && (est.lingua === 'en' || est.lingua === 'es');
   const F = en + es + (estatEstrangeira ? 1 : 0);
-  const P = contar(t, PORTUGUES) + (est.confiavel && est.lingua === 'pt' ? 1 : 0);
+  const P = contar(t, PORTUGUES) + (est.confiavel && est.lingua === 'pt' ? 1 : 0) - (F > 0 ? contar(t, CONFIRMACAO_PT) : 0);
   if (F > 0 && F > P) {
     const idioma = estatEstrangeira ? est.lingua : en >= es ? 'en' : 'es';
     if (F >= 2) return { voto: 'estrangeiro', forte: true, idioma };
@@ -208,13 +220,64 @@ export function pareceLinguaEstrangeira(falas, falasIa = [], opcoes = {}) {
   return avaliarLingua(falas, falasIa, opcoes).decisao === 'estrangeiro';
 }
 
-/** O nome dito ("my name is X Y", "me llamo X Y", "soy X Y"), minúsculo e sem acento; null sem nome. */
+/**
+ * Desencontros (12/12): a resposta à pergunta da língua ("Você fala português?") pelo sentido. "Não",
+ * "no", "não falo", "só um pouco", "mais ou menos", "un poquito" dizem que a pessoa NÃO fala português —
+ * e o "não" contava como voto de português (apagava a dúvida) e o "um pouco" nem contava. Só a resposta
+ * à última pergunta da IA que é a da língua (a pergunta final da fala); pergunta de volta ("Não
+ * entendi", "Como?") e o sim ("Sim", "Falo", "Claro") não são negação.
+ */
+const PERGUNTA_LINGUA = /\bportugu/;
+const NEGOU_PORTUGUES = /\b(?:nao falo|no falo|no hablo|nao muito|no mucho|not really|not much|i don t|i do not|no entiendo|un poco|poquito|poco|pouco|pouquinho|mais ou menos|mas o menos|little)\b/;
+const FALA_PORTUGUES = /\b(?:sou brasileir[oa]|falo sim|claro que falo|claro que sim|logico que falo)\b/;
+
+export function negouPortugues(transcricao) {
+  if (!Array.isArray(transcricao)) return false;
+  let i = -1;
+  for (let k = transcricao.length - 1; k >= 0; k -= 1) {
+    if (transcricao[k]?.papel !== 'ia') continue;
+    // a última pergunta da fala ("Você fala português? Tem convite?" pergunta do convite)
+    const perguntas = String(transcricao[k].texto ?? '').split('?').slice(0, -1);
+    if (perguntas.length && PERGUNTA_LINGUA.test(simples(perguntas[perguntas.length - 1].split(/[.!]/).pop()))) i = k;
+    break;
+  }
+  if (i < 0) return false;
+  const resposta = transcricao.slice(i + 1).filter((f) => f?.papel === 'visitante').map((f) => String(f.texto ?? '')).join(' ');
+  if (!resposta.trim() || perguntaDeVolta(resposta)) return false;
+  const t = simples(resposta);
+  if (FALA_PORTUGUES.test(t)) return false;
+  return SO_NEGACAO.test(t) || NEGOU_PORTUGUES.test(t);
+}
+
+// "llamo" sozinho: o reconhecimento cola o "me" no número antes ("cento seisme llamo", sintético 41).
+const NOME_FORTE = /\b(?:my name is|me llamo|llamo|mi nombre es)\s+([a-z]+(?: [a-z]+)?)/;
+// Desencontros (12/12, nome#12): "soy"/"i am" só valem seguidos de algo que pode ser nome: "soy de
+// Argentina", "soy amigo de Pedro", "I am visiting my friend", "soy argentino" não são o nome. Lista
+// explícita (sem sufixo: "-ina"/"-esa" barravam Adriana, Cristina, Teresa); "german" fica de fora (Germán).
+const NAO_NOME = '(?:de|del|from|a|an|the|el|la|los|las|un|una|here|with|his|her|your|my|mi|su|in|at|on|en|para|por|'
+  + 'amig[oa]s?|herman[oa]|hij[oa]|novi[oa]|espos[oa]|prim[oa]|ti[oa]|madre|padre|mama|papa|'
+  + 'friend|brother|sister|son|daughter|wife|husband|cousin|boyfriend|girlfriend|'
+  + 'turista|tourist|extranjer[oa]|foreigner|visiting|looking|staying|going|coming|waiting|calling|trying|'
+  + 'argentin[oa]|chilen[oa]|uruguay[oa]|paraguay[oa]|peruan[oa]|colombian[oa]|venezolan[oa]|mexican[oa]|bolivian[oa]|ecuatorian[oa]|espanola?|cuban[oa]|american|canadian|english|british|french|italian|'
+  + 'not|no|sorry|just|only|also|tambien|aqui|alla|nuevo|nueva|new)';
+const NOME_FRACO = new RegExp(`\\b(?:i am|i m|soy)\\s+(?!${NAO_NOME}\\b)([a-z]+(?: [a-z]+)?)`);
+const limparNome = (n) => n.replace(/ (?:gracias|yes|please|and|from|here|de|del|y|me|mi|my|i)$/, '');
+
+/**
+ * O nome dito ("my name is X Y", "me llamo X Y", "soy X Y"), minúsculo e sem acento; null sem nome.
+ * As fórmulas fortes ("me llamo", "my name is") em todas as falas vencem o "soy"/"i am" (desencontros
+ * 12/12: "Soy de Argentina, me llamo Juan" dava o nome "de argentina" ao aviso forçado).
+ */
 export function nomeEstrangeiro(falas) {
   if (!Array.isArray(falas)) return null;
-  for (const f of falas) {
-    // "llamo" sozinho: o reconhecimento cola o "me" no número antes ("cento seisme llamo", sintético 41)
-    const m = /\b(?:my name is|me llamo|llamo|i am|soy)\s+([a-z]+(?: [a-z]+)?)/.exec(simples(f));
-    if (m && !/^(here|a|the|from|an?)\b/.test(m[1])) return m[1].replace(/ (gracias|yes|please|and|from|here)$/, '');
+  const textos = falas.filter((f) => typeof f === 'string').map(simples);
+  for (const t of textos) {
+    const m = NOME_FORTE.exec(t);
+    if (m && !/^(?:here|a|the|from|an?)\b/.test(m[1])) return limparNome(m[1]);
+  }
+  for (const t of textos) {
+    const m = NOME_FRACO.exec(t);
+    if (m) return limparNome(m[1]);
   }
   return null;
 }
