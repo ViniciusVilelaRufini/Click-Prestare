@@ -412,3 +412,19 @@ test('revisão: a correção da idade só vale com a idade logo depois do "não"
     assert.equal(avaliarIdade(f), 'maior', f);
   }
 });
+
+test('revisão: só a idade de quem responde no sim ao rosto dispensa a pergunta — "minha mãe tem 40 anos", "há 20 anos", "com 20 caixas" não', () => {
+  for (const f of ['Pode, minha mãe tem 40 anos, ela que vai subir.', 'Pode, conheço ele há 20 anos.', 'Sim, vim com 20 caixas.', 'Sim, tenho 20 caixas pra entregar.', 'Pode, ele tem 40 e eu tenho 16.']) {
+    const t = so(PERGUNTA_ROSTO, f);
+    assert.deepEqual(idadeNaFala(t), { perguntas: 0, resposta: null, avaliacao: 'ambigua' }, f);
+    const c = conferirConsentimento(t, tudo);
+    assert.deepEqual([c.maior_idade, c.prova.idade, c.prova.idade_anos], [false, null, undefined], f);
+  }
+  for (const f of ['Pode, tenho vinte e cinco anos.', 'Pode, tô com 40.', 'Sim, tenho quase 40.', 'Pode, eu tenho 35 anos, sim.']) {
+    assert.equal(idadeNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'maior', f);
+  }
+  // a pergunta da idade feita e ainda sem resposta: vale a resposta a ela, não a fala do rosto
+  const semResposta = [...so(PERGUNTA_ROSTO, 'Pode, tenho 35 anos.'), { papel: 'ia', texto: PERGUNTA_IDADE }];
+  assert.deepEqual(idadeNaFala(semResposta), { perguntas: 1, resposta: null, avaliacao: 'ambigua' });
+  assert.equal(conferirConsentimento(semResposta, tudo).maior_idade, false);
+});

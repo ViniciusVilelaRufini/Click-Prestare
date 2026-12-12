@@ -366,13 +366,18 @@ function contarPerguntas(lista, pergunta) {
   return n;
 }
 
-const NUMERO_FALADO = `(?:\\d{1,3}|${[...Object.keys(DEZ_A_DEZENOVE), ...Object.keys(DEZENAS), ...Object.keys(UNIDADES)].join('|')})`;
+const alternativas = (o) => Object.keys(o).join('|');
+const NUMERO_FALADO = `(?:\\d{1,3}|(?:${alternativas(DEZENAS)})(?: e (?:${alternativas(UNIDADES)}))?|${alternativas(DEZ_A_DEZENOVE)}|${alternativas(UNIDADES)})`;
 /**
- * A fala do sim ao rosto fala da idade de quem responde: "tenho/fiz/com N", "N anos", "sou (de)
- * maior/menor". Número solto não é idade ("Pode, é pro apartamento 12", "Sim, bloco 2") e o "menor" de
- * outra pessoa também não ("o meu filho é menor"): sem isso, a IA pergunta a idade.
+ * A fala do sim ao rosto fala da idade de quem responde: "tenho/fiz/tô com N", "sou (de) maior/menor".
+ * Número solto não é idade ("Pode, é pro apartamento 12", "Sim, bloco 2") e o "menor" de outra pessoa
+ * também não ("o meu filho é menor"): sem isso, a IA pergunta a idade. Revisão (12/12): só a primeira
+ * pessoa, com "anos" ou a pausa depois do número — "minha mãe tem 40 anos", "conheço ele há 20 anos",
+ * "vim com 20 caixas" e "tenho 20 caixas" levavam a foto sem a pergunta e a idade de outra coisa à prova.
  */
-const IDADE_NO_ROSTO = new RegExp(`\\b(?:tenho|fiz|faco|completei|com|quase) ${NUMERO_FALADO}\\b|\\b${NUMERO_FALADO} anos\\b|\\bsou (?:de )?(?:maior|menor)\\b`);
+const IDADE_NO_ROSTO = new RegExp(`\\b(?:tenho|fiz|faco|completei|to com|tou com|estou com)(?: quase)? ${NUMERO_FALADO}(?= anos\\b| ,|$)|\\bsou (?:de )?(?:maior|menor)\\b`);
+// Outra pessoa (ou outro tempo) antes da idade: "ele tem 40 e eu tenho 16" fica para a pergunta.
+const OUTRA_PESSOA_ANTES = /\b(?:ha|faz|tem|ele|ela|meu|minha)\b/;
 
 /**
  * A idade dita junto do sim ao rosto ("Pode, tenho 35 anos", "Sim, sou maior de idade"): desencontros
@@ -382,12 +387,18 @@ const IDADE_NO_ROSTO = new RegExp(`\\b(?:tenho|fiz|faco|completei|com|quase) ${N
 function idadeNoSimDoRosto(lista) {
   const fala = respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO);
   if (fala == null) return null;
-  return IDADE_NO_ROSTO.test(simples(fala)) ? fala : null;
+  const p = pontuada(fala);
+  const m = IDADE_NO_ROSTO.exec(p);
+  return m && !OUTRA_PESSOA_ANTES.test(p.slice(0, m.index)) ? fala : null;
 }
 
-/** A resposta da idade: a da pergunta da idade ou, sem ela, a idade dita no sim ao rosto. */
+/**
+ * A resposta da idade: a da pergunta da idade ou, sem ela, a idade dita no sim ao rosto. Revisão
+ * (12/12): a pergunta feita e ainda sem resposta não cai na fala do rosto.
+ */
 function respostaDaIdade(lista) {
-  return respostaA(lista, PERGUNTA_IDADE, SOBRE_IDADE) ?? idadeNoSimDoRosto(lista);
+  if (lista.some((f) => f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto)))) return respostaA(lista, PERGUNTA_IDADE, SOBRE_IDADE);
+  return idadeNoSimDoRosto(lista);
 }
 
 /**
