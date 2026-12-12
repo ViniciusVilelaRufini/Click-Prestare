@@ -72,6 +72,7 @@ Motivo: o valor de foto pode vir do cliente; sem isso um `foto_url` forjado fari
 - Revogação do consentimento (`ConsentimentosService.revogarBiometria`): apaga a foto (`PREFIXOS_FOTO_MORADOR`) e registra a revogação sem editar o consentimento original. Teste: `consentimentos/revogar-biometria-foto.spec.ts`.
 - Exclusão de conta (`POST /users/delete-account`, `auth/mobile-auth.service.ts`): remove o acesso web do funcionário e manda o terminal apagar o rosto (`unsyncMorador`, best-effort). Teste: `auth/delete-account-facial.spec.ts`.
 - Rede de segurança: `tickFantasmas` (facial) remove rostos órfãos dos terminais Dahua e Intelbras, inclusive de prestadores, e audita como `FANTASMAS_REMOVIDOS`.
+- Visitante, pessoa e prestador sem declaração de consentimento biométrico (nunca declarou ou revogou): o sync tira o rosto de todos os terminais (C11). Desde 12/12 cada remoção que aconteceu de fato vai para a auditoria do condomínio como `BIOMETRIA_SEM_DECLARACAO` ("Rosto retirado: sem declaração de consentimento", com o nome), para o síndico entender por que alguém deixou de entrar pelo rosto; o log da API leva só o id. Teste: `facial/prestador-revogacao-biometria.spec.ts`.
 
 ### 3.5 Condomínio que sai da base
 

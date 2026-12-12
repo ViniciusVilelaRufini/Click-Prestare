@@ -46,6 +46,7 @@ export const ROTULOS_ACAO_AUDITORIA: Readonly<Record<string, string>> = {
   INTERFONE_PEDIDO_BLOQUEADO: 'Pessoa bloqueada no portão (portaria virtual)',
   INTERFONE_FOTO_RECUSADA: 'Troca de rosto recusada (interfone)',
   INTERFONE_CONTATO_TROCOU: 'Facial do interfone registrou de outro IP',
+  BIOMETRIA_SEM_DECLARACAO: 'Rosto retirado: sem declaração de consentimento',
 };
 
 /** `audit_logs.modulo` → rótulo exibido. Módulo fora do mapa sai como veio. */

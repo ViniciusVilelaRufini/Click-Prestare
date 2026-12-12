@@ -19,12 +19,18 @@ describe('FacialService — revogar a biometria tira o rosto (prestador e visita
   let prisma: any;
   let service: any;
 
+  const auditoria: any = { registrar: jest.fn(async () => undefined) };
   const PRESTADOR = {
-    id: 5, id_condominio: 1, foto_pessoa: 'https://b/prestadores/p.jpg', face_id: 'prestador_servico_5',
+    id: 5, id_condominio: 1, nome: 'Zé Jardineiro', foto_pessoa: 'https://b/prestadores/p.jpg', face_id: 'prestador_servico_5',
     dias_semana: 'seg,ter,qua,qui,sex,sab,dom', bloqueado: 0, data_hora_termino: null,
   };
   const VISITANTE = {
-    id: 8, id_condominio: 1, foto_pessoa: 'https://b/visitantes/v.jpg', face_id: 'visitante_8', is_prestador: 0, doc_identificacao: null,
+    id: 8, id_condominio: 1, nome: 'Lia Souza', foto_pessoa: 'https://b/visitantes/v.jpg', face_id: 'visitante_8', is_prestador: 0, doc_identificacao: null,
+  };
+
+  const PESSOA = {
+    id: 30, id_condominio: 1, nome: 'Rodrigo Alves', tipo_pessoa: 'visitante', doc_identificacao: null, bloqueado: 0,
+    foto_pessoa: 'https://b/visitantes/1-recorte.jpg', face_id: 'pessoa_30', visitas: [],
   };
 
   beforeEach(() => {
@@ -32,9 +38,11 @@ describe('FacialService — revogar a biometria tira o rosto (prestador e visita
       isConnected: true,
       prestadores_servico: { findUnique: jest.fn(async () => ({ ...PRESTADOR })), update: jest.fn(async () => ({})) },
       visitantes: { findUnique: jest.fn(async () => ({ ...VISITANTE })), update: jest.fn(async () => ({})) },
+      pessoas: { findUnique: jest.fn(async () => ({ ...PESSOA })), update: jest.fn(async () => ({})) },
       facial_Devices: { findMany: jest.fn(async () => [{ id: 1 }]) },
     };
-    service = new FacialService(prisma, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, consentimentosTerceiros);
+    auditoria.registrar.mockClear();
+    service = new FacialService(prisma, {} as any, {} as any, {} as any, auditoria, {} as any, {} as any, {} as any, {} as any, consentimentosTerceiros);
     consentimentosTerceiros.autorizouBiometria.mockReset().mockResolvedValue(false);
   });
 
@@ -88,5 +96,59 @@ describe('FacialService — revogar a biometria tira o rosto (prestador e visita
     const r = await service.syncVisitanteComLock(8, {});
     expect(prisma.visitantes.update).toHaveBeenCalledWith({ where: { id: 8 }, data: { face_sync_status: 'pending' } });
     expect(r).toEqual({ ok: false, removed: false, reason: 'remocao_pendente' });
+  });
+
+  // 12/12 (revisão da integração): a regra "sem declaração = tira o rosto" pega também quem nunca
+  // declarou (cadastro antigo), não só quem revogou. Cada remoção fica na auditoria do condomínio,
+  // para o síndico entender por que alguém deixou de entrar pelo rosto.
+  const auditoriaDaRemocao = (entidade_id: number, nome: string) =>
+    expect(auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id_condominio: 1,
+        acao: 'BIOMETRIA_SEM_DECLARACAO',
+        modulo: 'facial',
+        entidade_id,
+        autor_tipo: 'sistema',
+        descricao: expect.stringMatching(new RegExp(`${nome}.*declaração`)),
+      }),
+    );
+
+  it('prestador: a remoção por falta de declaração fica na auditoria', async () => {
+    jest.spyOn(service, 'unsyncPrestadorServico').mockResolvedValue(true);
+    await service.syncPrestadorServicoComLock(5, {});
+    auditoriaDaRemocao(5, 'Zé Jardineiro');
+    expect(auditoria.registrar).toHaveBeenCalledTimes(1);
+  });
+
+  it('visitante legado: a remoção por falta de declaração fica na auditoria', async () => {
+    jest.spyOn(service, 'unsyncVisitante').mockResolvedValue(true);
+    await service.syncVisitanteComLock(8, {});
+    auditoriaDaRemocao(8, 'Lia Souza');
+  });
+
+  it('pessoa: a remoção por falta de declaração fica na auditoria', async () => {
+    jest.spyOn(service, 'unsyncPessoa').mockResolvedValue(true);
+    await service.syncPessoaComLock(30, {});
+    expect(prisma.pessoas.update).toHaveBeenCalledWith({
+      where: { id: 30 },
+      data: { face_id: null, face_sync_status: null, face_sync_error: null },
+    });
+    auditoriaDaRemocao(30, 'Rodrigo Alves');
+  });
+
+  it('remoção pendente (terminal fora do ar) ou nada a remover: não registra (só a remoção que aconteceu)', async () => {
+    jest.spyOn(service, 'unsyncPrestadorServico').mockResolvedValue(false);
+    jest.spyOn(service, 'markPrestadorSyncStatus').mockResolvedValue(undefined);
+    await service.syncPrestadorServicoComLock(5, {});
+    prisma.visitantes.findUnique.mockResolvedValue({ ...VISITANTE, face_id: null });
+    await service.syncVisitanteComLock(8, {});
+    expect(auditoria.registrar).not.toHaveBeenCalled();
+  });
+
+  it('auditoria fora do ar não impede a remoção do rosto', async () => {
+    auditoria.registrar.mockRejectedValueOnce(new Error('banco fora'));
+    jest.spyOn(service, 'unsyncPrestadorServico').mockResolvedValue(true);
+    const r = await service.syncPrestadorServicoComLock(5, {});
+    expect(r).toMatchObject({ removed: true, reason: 'sem_consentimento_biometria' });
   });
 });
