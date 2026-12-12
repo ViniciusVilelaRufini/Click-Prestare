@@ -1957,6 +1957,25 @@ test('41: estrangeiro e unidade não achada: sem o "diga" em português; na 2ª 
   assert.match(r2.orientacao, /encerrar/);
 });
 
+// N4 (12/12, transcrições reais): "Vou tentar avisar o morador; se não conseguir, peço o bloco e o
+// apartamento." saiu duas vezes seguidas — cada consulta pelo nome (o primeiro nome, depois o nome
+// completo) devolvia a mesma fala para dizer. Ela vai só na primeira; achando ou não, a 2ª vem sem ela
+// (as duas respostas continuam iguais na forma: nada revela se achou).
+test('N4: a fala única (diga) vai só na primeira consulta pelo nome da chamada, achando ou não', async () => {
+  const fala = 'Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.';
+  for (const segunda of [
+    { encontrada: true, rotulo: 'a unidade do morador informado', diga: fala },
+    { encontrada: false, orientacao: 'Peça o bloco e o número do apartamento para avisar o morador.', diga: fala },
+  ]) {
+    const respostas = [{ encontrada: false, orientacao: 'Peça o nome completo do morador.', diga: fala }, segunda];
+    const ex = criarExecutor({ api: apiFalsa({ async iaUnidade() { return respostas.shift(); } }), idChamada: 1, log: silencio });
+    assert.equal((await ex('identificar_unidade', { nome_morador: 'Fulano' })).diga, fala);
+    const r2 = await ex('identificar_unidade', { nome_morador: 'Fulano de Tal' });
+    assert.equal(r2.diga, undefined, 'a mesma fala não volta');
+    assert.equal(r2.encontrada, segunda.encontrada);
+  }
+});
+
 test('41: inglês recebe a orientação em inglês; português (sem a marca) segue a resposta da API como veio', async () => {
   const t = await conversando({ api: naoAchou() });
   t.motor.falarUsuario('and good evening i am here to visit');

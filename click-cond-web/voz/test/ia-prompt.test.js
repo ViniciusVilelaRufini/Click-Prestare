@@ -258,6 +258,8 @@ test('R-enum: pelo nome do morador, a IA diz sempre a mesma fala (diga) antes de
   assert.match(p, /Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento\./);
   assert.match(p, /diga/);
   assert.match(p, /achando ou não/);
+  // N4 (12/12): a fala só vem na primeira consulta e não se repete.
+  assert.match(p, /ela vem só na primeira consulta: nunca a repita/);
 });
 
 test('auditoria 30/11: fora do português, avisar_morador direto com motivo "visitante estrangeiro", sem cadastro', () => {
