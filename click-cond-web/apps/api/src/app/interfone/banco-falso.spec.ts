@@ -119,6 +119,7 @@ const PADROES: Record<string, Row> = {
     cadastrar: 0,
     id_visita: null,
     consentimento_rosto: null,
+    esperado_hoje: 0,
   },
 };
 

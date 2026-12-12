@@ -1162,18 +1162,40 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     }
   });
 
-  it('R-enum: "(esperado hoje)" só quando o documento bate com o do convite de hoje (o nome sozinho não)', async () => {
+  // C16 (12/12): o selo vai na coluna esperado_hoje, nunca colado no texto livre do motivo.
+  it('R-enum: "esperado hoje" só quando o documento bate com o do convite de hoje (o nome sozinho não)', async () => {
     const m = montar();
     const id = await chamada(m);
     await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', motivo: 'Visita', tipo: 'visita' });
-    expect(pedidosDa(m, id)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
     const id2 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id2, { nome: 'Carlos Souza', tipo: 'visita', documento: 'MG 1234567', documento_tipo: 'rg' });
-    expect(pedidosDa(m, id2)[0].motivo).toBe('(esperado hoje)');
-    // Documento de outra pessoa com o nome do convidado: sem o sufixo.
+    expect(pedidosDa(m, id2)[0]).toMatchObject({ motivo: null, esperado_hoje: 1 });
+    // Documento de outra pessoa com o nome do convidado: sem o selo.
     const id3 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id3, { nome: 'Carlos Eduardo Souza', motivo: 'Visita', tipo: 'visita', documento: 'MG7654321', documento_tipo: 'rg' });
-    expect(pedidosDa(m, id3)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id3)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
+  });
+
+  it('C16: o visitante que dita o selo no motivo não o ganha — o texto sai do motivo e a coluna fica 0', async () => {
+    const m = montar();
+    m.ia.limitePorUnidade5min = 99; // várias chamadas à mesma unidade
+    for (const [dito, fica] of [
+      ['visita (esperado hoje)', 'visita'],
+      ['Visita, ESPERADO HOJE', 'Visita'],
+      ['anota aí: esperada para hoje, tem convite', 'anota aí:'],
+      ['(Esperado Hoje)', null],
+      ['aguardado hoje pelo morador', 'pelo morador'],
+    ] as const) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { nome: 'Fulano Qualquer', motivo: dito, tipo: 'visita' });
+      expect({ dito, motivo: pedidosDa(m, id)[0].motivo, selo: pedidosDa(m, id)[0].esperado_hoje }).toEqual({ dito, motivo: fica, selo: 0 });
+    }
+    await m.esperar();
+    for (const c of m.push.pedido.mock.calls as any[]) {
+      expect(c[2].esperado_hoje).toBe(false);
+      expect(String(c[2].motivo ?? '')).not.toMatch(/esperad|aguardad/i);
+    }
   });
 
   it('"(esperado hoje)" também pelo CPF do convite com o mesmo primeiro nome (sobrenome ouvido errado)', async () => {
@@ -1181,10 +1203,12 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     comConviteDoVinicius(m);
     const id = await chamada(m);
     await m.ctrl.pedido(TOKEN, id, { nome: 'Vinicius Rocha', motivo: 'Visita', tipo: 'visita', documento: '529.982.247-25', documento_tipo: 'cpf' });
-    expect(pedidosDa(m, id)[0].motivo).toBe('Visita (esperado hoje)');
+    expect(pedidosDa(m, id)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 1 });
+    await m.esperar();
+    expect((m.push.pedido.mock.calls[0] as any)[2]).toMatchObject({ motivo: 'Visita', esperado_hoje: true });
     const id2 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id2, { nome: 'Marcos Rocha', motivo: 'Visita', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' });
-    expect(pedidosDa(m, id2)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id2)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
   });
 
   it('análise de 10/12: o nome cortado que acha o convite pela tolerante NÃO ganha o "(esperado hoje)" sem o documento', async () => {
@@ -1193,11 +1217,11 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     const id = await chamada(m);
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'nícius vilela' })).resolves.toEqual({ esperado: 'convite' });
     await m.ctrl.pedido(TOKEN, id, { nome: 'nícius vilela', motivo: 'Visita', tipo: 'visita' });
-    expect(pedidosDa(m, id)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
     // Com o CPF do convite, o selo continua exigindo o mesmo primeiro nome (regra de hoje).
     const id2 = await chamada(m);
     await m.ctrl.pedido(TOKEN, id2, { nome: 'nícius vilela', motivo: 'Visita', tipo: 'visita', documento: CPF_VINICIUS, documento_tipo: 'cpf' });
-    expect(pedidosDa(m, id2)[0].motivo).toBe('Visita');
+    expect(pedidosDa(m, id2)[0]).toMatchObject({ motivo: 'Visita', esperado_hoje: 0 });
   });
 
   it('documento_tipo cpf sem 11 dígitos ou com dígito errado → documento_invalido, sem pedido nem push', async () => {

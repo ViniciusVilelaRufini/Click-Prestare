@@ -187,6 +187,10 @@ export function textoDoAlcance(p: PedidoResumo): string | null {
                   <span class="font-medium">{{ textoPedido(p) }}</span>
                 </p>
                 <p class="ps-cap">{{ p.nome_falado }}{{ p.motivo ? ' · ' + p.motivo : '' }}</p>
+                <!-- C16 (12/12): o selo vem do campo conferido pelo servidor, fora do motivo dito pelo visitante. -->
+                @if (p.esperado_hoje) {
+                  <span class="ps-tag" data-teste="esperado-hoje">Convite de hoje</span>
+                }
                 @if (alcance(p); as a) {
                   <p class="ps-cap" [class.central-sem-alcance]="!!p.alcance && p.alcance.apps === 0" data-teste="alcance">{{ a }}</p>
                 }

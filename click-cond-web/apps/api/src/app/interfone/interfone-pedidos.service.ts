@@ -115,6 +115,11 @@ export interface PedidoResumo {
    * cadastro sai só com o PIN) ou não foi perguntado (null).
    */
   consentimento_rosto?: boolean | null;
+  /**
+   * Achado C16 (12/12): o documento dito confere com um convite de hoje desta unidade (temConviteHoje). Campo
+   * próprio, calculado pelo servidor — nunca texto no motivo, que é livre e o visitante poderia imitar.
+   */
+  esperado_hoje?: boolean;
   /** Só na resposta ao morador que autorizou: o portão abriu, mas o visitante não foi cadastrado. */
   cadastro_recusado?: 'pessoa_bloqueada' | null;
   /**
@@ -157,6 +162,8 @@ export interface EntradaPedido {
    * CPF. Só o servidor usa (bloqueio, vínculo, rosto); o app, o console e a central veem `nome`.
    */
   nomeOuvido?: string | null;
+  /** Portaria virtual (C16, 12/12): o selo "esperado hoje" (convite de hoje conferido pelo documento). */
+  esperadoHoje?: boolean;
 }
 
 const INCLUDE_PEDIDO = {
@@ -185,6 +192,7 @@ type LinhaPedido = {
   documento?: string | null;
   empresa?: string | null;
   consentimento_rosto?: number | null;
+  esperado_hoje?: number | null;
 };
 
 function conflito(motivo: string, message: string): ConflictException {
@@ -225,6 +233,8 @@ function normalizarEntrada(e: EntradaPedido) {
     // Resposta do visitante sobre o rosto: só nos tipos que cadastram; não perguntado → null.
     consentimentoRosto:
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && typeof e.consentimentoRosto === 'boolean' ? e.consentimentoRosto : null,
+    // C16: o selo só existe no pedido da portaria virtual (quem confere o convite é a IA service).
+    esperadoHoje: e.esperadoHoje === true && e.origem === 'ia',
   };
 }
 
@@ -380,6 +390,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         empresa: e.empresa,
         cadastrar: e.cadastrar ? 1 : 0,
         consentimento_rosto: e.consentimentoRosto === null ? null : e.consentimentoRosto ? 1 : 0,
+        esperado_hoje: e.esperadoHoje ? 1 : 0,
         foto: c.foto ?? null,
         estado: 'pendente',
         created_at: new Date(this.agora()),
@@ -407,6 +418,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         documento: documentoParaOApp(e.documento),
         empresa: e.empresa,
         consentimento_rosto: e.consentimentoRosto,
+        esperado_hoje: e.esperadoHoje,
       });
       // O console e a central veem quantos aparelhos têm a tela do pedido (e quantos só o aviso).
       await this.prisma.interfone_Pedidos.updateMany({
@@ -739,6 +751,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       respondido_por_nome: p.respondido_por_nome ?? null,
       respondido_em: p.respondido_em ? p.respondido_em.toISOString() : null,
       portao_aberto: portaoAberto,
+      esperado_hoje: p.esperado_hoje === 1,
     };
   }
 

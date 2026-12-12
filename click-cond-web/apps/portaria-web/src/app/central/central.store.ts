@@ -134,6 +134,7 @@ function semExtras(p: EventoPedido | PedidoResumo): PedidoResumo {
     respondido_em: p.respondido_em ?? null,
     portao_aberto: !!p.portao_aberto,
     alcance: p.alcance ? { apps: Number(p.alcance.apps) || 0, antigos: Number(p.alcance.antigos) || 0 } : null,
+    esperado_hoje: p.esperado_hoje === true,
   };
 }
 

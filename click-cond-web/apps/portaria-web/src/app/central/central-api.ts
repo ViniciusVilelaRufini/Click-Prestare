@@ -81,6 +81,11 @@ export interface PedidoResumo {
    * Null até o push sair.
    */
   alcance?: { apps: number; antigos: number } | null;
+  /**
+   * Portaria virtual (C16, 12/12): o documento dito confere com um convite de hoje — o servidor conferiu. O
+   * selo é desenhado por este campo, nunca lido do texto do motivo (que o visitante dita).
+   */
+  esperado_hoje?: boolean;
 }
 
 /** Evento `interfone:pedido`: o pedido + a chamada e o condomínio. */

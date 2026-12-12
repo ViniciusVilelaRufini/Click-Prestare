@@ -136,6 +136,21 @@ describe('Central — tela', () => {
     expect(aside()).not.toContain('Chamada encerrada');
   });
 
+  // C16 (12/12): o selo vem do campo `esperado_hoje` (o servidor conferiu o documento), nunca do texto do motivo.
+  it('pedido com esperado_hoje mostra o selo "Convite de hoje" fora do motivo; sem o campo, nenhum selo', async () => {
+    const f = montar(tokenDeTeste());
+    rt.emitir('interfone:chamada', CHAMADA_A);
+    await atenderPelaTela(f);
+    const selo = () => el(f).querySelector('[data-teste="pedido"] [data-teste="esperado-hoje"]');
+    rt.emitir('interfone:pedido', { ...PEDIDO, motivo: 'Visita (esperado hoje)', id_chamada: 41, id_condominio: 1 });
+    f.detectChanges();
+    expect(selo()).toBeNull();
+    rt.emitir('interfone:pedido', { ...PEDIDO, esperado_hoje: true, id_chamada: 41, id_condominio: 1 });
+    f.detectChanges();
+    expect(selo()?.textContent).toContain('Convite de hoje');
+    expect(el(f).querySelector('[data-teste="pedido"]')!.textContent).toContain('Rodrigo · Visita');
+  });
+
   it('pedido mostra o alcance do push', async () => {
     const f = montar(tokenDeTeste());
     rt.emitir('interfone:chamada', CHAMADA_A);

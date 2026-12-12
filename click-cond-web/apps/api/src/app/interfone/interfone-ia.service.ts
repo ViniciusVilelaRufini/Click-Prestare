@@ -157,8 +157,27 @@ export type RespostaFotoIa = RespostaFotoRosto | { ok: false; motivo: 'pedido_em
 /** Resposta de `ia/alerta`: a IA só diz que avisou o síndico com `ok: true`. */
 export type RespostaAlertaIa = { ok: true } | { ok: false; motivo: 'limite' | 'tipo_invalido' | 'sem_destino' | 'falha' };
 
-/** Sufixo do motivo do pedido quando o nome bate com um convite de hoje (o morador vê no app). */
-export const SUFIXO_ESPERADO = '(esperado hoje)';
+/**
+ * Achado C16 (12/12): o selo "esperado hoje" não vai mais no texto do motivo (o visitante o imitava ditando
+ * "visita, esperado hoje"); fica em Interfone_Pedidos.esperado_hoje e vai ao app, à central e ao push como
+ * campo próprio. Do motivo que a IA anota saem as frases que imitam o selo (o app antigo só mostra o texto).
+ */
+const SELO_IMITADO = [/\(?\s*\b(?:esperad|aguardad)[oa]s?\s+(?:para\s+)?hoje\b\s*\)?/giu, /\b(?:tem|com)\s+convite\b/giu];
+
+/** O motivo da IA sem as frases que imitam o selo "esperado hoje" (e sem a pontuação que sobra); null se vazio. */
+export function motivoSemSelo(motivo: string | null): string | null {
+  if (!motivo) return motivo;
+  let t = motivo;
+  for (const re of SELO_IMITADO) t = t.replace(re, ' ');
+  t = t
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/\s+([,;.:])/g, '$1')
+    .replace(/([,;])(?:\s*[,;])+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s,;.\-–—]+|[\s,;\-–—]+$/g, '')
+    .trim();
+  return t || null;
+}
 export const PORTARIA_VIRTUAL_NOME = 'Portaria virtual';
 /** Resposta de `ia/pergunta` sem o serviço de documentos (ou com ele falhando). */
 export const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
@@ -709,7 +728,7 @@ export class InterfoneIaService {
    * Pedido ao morador (`origem: 'ia'`, `cadastrar`: autorizar também cadastra o visitante até
    * 23:59 — só quando todo aparelho da unidade com a tela do pedido tem a INTERFONE_VERSAO_CADASTRO;
    * com algum na v2, o pedido sai igual e Autorizar só abre uma vez). Sem unidade → `sem_unidade`; nenhum morador com o app do pedido → `sem_contato` (sem
-   * dizer por quê). O motivo ganha "(esperado hoje)" quando o nome bate com um convite de hoje.
+   * dizer por quê). `esperado_hoje` (C16: campo próprio, nunca no motivo) quando o documento bate com um convite de hoje.
    */
   async pedido(id: number, b: PedidoIaEntrada | null | undefined): Promise<RespostaPedidoIa> {
     // Bancada 29/11 (tarde): a IA anota em minúsculas ("nisio villela ruffini"); o pedido, o app do
@@ -737,9 +756,10 @@ export class InterfoneIaService {
     const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, b?.documento_tipo);
     // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado ("happy") volta ao conhecido (Rappi), na
     // empresa e no motivo; em serviço e visita fica como foi dito ("Americano Pinturas": revisão r1).
-    let motivo = textoOpcional(b?.motivo);
+    let motivo = motivoSemSelo(textoOpcional(b?.motivo));
     if (tipo === 'entrega') motivo = empresaFalada(motivo);
-    if (await this.temConviteHoje(c.id_apartamento, nomeOuvido, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+    // C16 (12/12): o selo vai em campo próprio, só pelo documento conferido (nunca colado no motivo).
+    const esperadoHoje = await this.temConviteHoje(c.id_apartamento, nomeOuvido, documento, b?.documento_tipo);
     // Auditoria 01/12 B13: o motivo (app do morador, console, central) sem o documento inteiro; ele
     // fica só no campo `documento` do pedido.
     motivo = mascararDocumentosNoTexto(motivo);
@@ -759,6 +779,7 @@ export class InterfoneIaService {
         cadastrar: await this.push.todosCadastram(moradores),
         // O rosto só vai ao facial com o sim do próprio visitante, maior de idade (I4).
         consentimentoRosto: b?.consentimento_rosto === true && b?.maior_idade === true,
+        esperadoHoje,
       });
     } catch (e: any) {
       const m = e?.response?.motivo;
