@@ -667,6 +667,19 @@ export class InterfoneAcoesService {
   }
 
   /**
+   * Algum pedido desta chamada foi negado pelo morador (Ruling 11/12, I1; o mesmo do moradorNegou da IA)?
+   * Erro na leitura: true (falha fechada — o responsável não abre sem saber; a emergência abre igual).
+   */
+  private async pedidoNegadoNaChamada(idChamada: number): Promise<boolean> {
+    try {
+      return !!(await this.prisma.interfone_Pedidos.findFirst({ where: { id_chamada: idChamada, estado: 'negado' }, select: { id: true } }));
+    } catch (e) {
+      this.logger.warn(`Interfone: pedido negado da chamada ${idChamada} não conferido: ${(e as Error)?.message ?? e}`);
+      return true;
+    }
+  }
+
+  /**
    * Acrescenta a recusa sem perder outra que chegue junto: grava só se
    * `recusas` ainda é o que foi lido (tenta de novo se mudou).
    */
@@ -728,6 +741,14 @@ export class InterfoneAcoesService {
     const agoraMs = this.agora();
     // Chamada que ficou "atendida" porque o serviço perdeu o encerrada não abre.
     if (!c.atendida_em || agoraMs - c.atendida_em.getTime() > ABRIR_JANELA_MS) return { ok: false, motivo: 'chamada_expirada' };
+    // C17 (revisão 12/12): com o aviso de "ainda não respondeu", o plantão toca com o pedido ainda pendente;
+    // o morador que nega DEPOIS do toque também vale (Ruling I1: o plantão não vira o caminho para entrar
+    // contra a vontade dele). Fora da emergência o responsável não abre; antes de gastar uma abertura.
+    const moradorNegou = responsavel && (await this.pedidoNegadoNaChamada(c.id));
+    if (moradorNegou && c.ia_responsavel_motivo !== 'emergencia') {
+      this.logger.warn(`Interfone: responsável não abriu a chamada ${c.id} — o morador negou o pedido nesta chamada.`);
+      return { ok: false, motivo: 'nao_permitido' };
+    }
     const ab = await contarComIntervalo(this.estadoComp, `interfone:aberturas:${c.id}`, agoraMs, {
       max: ABRIR_MAX_POR_CHAMADA,
       intervaloMs: ABRIR_INTERVALO_MS,
@@ -755,8 +776,9 @@ export class InterfoneAcoesService {
         : undefined);
     // Revisão final F3: a emergência tocou o responsável com a pessoa bloqueada — fica na auditoria.
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
-    // C00 (12/12): o morador recusou o toque nesta chamada — fica na auditoria do abrir do responsável.
-    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.nucleo.estadoComp, c));
+    // C00 (12/12): o morador recusou o toque (ou negou o pedido, na emergência) nesta chamada — fica na
+    // auditoria do abrir do responsável.
+    const moradorRecusou = responsavel && (moradorNegou || (await moradorRecusouNaChamada(this.nucleo.estadoComp, c)));
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
@@ -778,6 +800,7 @@ export class InterfoneAcoesService {
         ...(responsavel ? { responsavel_motivo: motivoResponsavel } : {}),
         ...(bloqueado ? { bloqueado: true } : {}),
         ...(moradorRecusou ? { morador_recusou: true } : {}),
+        ...(moradorNegou ? { morador_negou: true } : {}),
         ...(extra?.detalhes ?? {}),
         ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
         ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
@@ -2049,7 +2072,9 @@ export class InterfoneAcoesService {
     // resultado deixam de ser dele (não há vínculo com a unidade para limitar no tempo).
     if (responsavel && c.estado === 'encerrada') throw new NotFoundException('Chamada não encontrada.');
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
-    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.nucleo.estadoComp, c));
+    // C17 (revisão 12/12): o pedido negado depois do toque também aparece ao responsável (o abrir recusa).
+    const moradorRecusou =
+      responsavel && ((await moradorRecusouNaChamada(this.nucleo.estadoComp, c)) || (await this.pedidoNegadoNaChamada(c.id)));
     const visao = visaoDoApp(c, this.agora(), { responsavel });
     return {
       id: c.id,

@@ -2346,6 +2346,50 @@ describe('portaria virtual — pedido ainda sem resposta volta à IA com o próx
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
   });
 
+  // Revisão 12/12: com o aviso dos 35 s o plantão toca com o pedido ainda pendente; se o morador nega
+  // depois, o Ruling I1 vale do mesmo jeito — o responsável não abre (fora da emergência).
+  it('morador nega depois do toque do plantão (sem_resposta): o responsável atende mas não abre; o estado mostra a recusa', async () => {
+    const m = montar({ plantao: true });
+    const { vencer } = comAgenda(m);
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await vencer();
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'negar');
+    await m.esperar();
+    const resp = { papel: 'morador' as const, uid: 9, nome: 'Responsável' };
+    await expect(m.acoes.estadoParaApp(id, 9)).resolves.toMatchObject({ unidade: 'Bloco A · Apto 106 · morador recusou' });
+    m.facial.abrirDispositivoInterno.mockClear();
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.abrir(id, resp)).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('emergência com o pedido negado: o responsável abre, e a auditoria registra que o morador negou', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Carlos Souza', tipo: 'visita' });
+    await m.esperar();
+    await m.pedidos.responder(pedidosDa(m, id)[0].id, 7, 'negar');
+    await m.esperar();
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenLastCalledWith(id, expect.any(Array), expect.objectContaining({ unidade: 'Bloco A · Apto 106 · morador recusou' }), { ignorarPreferencia: true });
+    const resp = { papel: 'morador' as const, uid: 9, nome: 'Responsável' };
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.abrir(id, resp)).resolves.toEqual({ ok: true });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        descricao: expect.stringContaining('morador recusou'),
+        detalhes: expect.objectContaining({ morador_recusou: true, morador_negou: true }),
+      }),
+    );
+  });
+
   it('sem responsável de sem_resposta: o aviso não oferece o plantão', async () => {
     const m = montar();
     const { vencer } = comAgenda(m);

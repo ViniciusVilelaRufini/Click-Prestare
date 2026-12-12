@@ -1053,8 +1053,9 @@ export class InterfoneIaService {
         this.logger.warn(`[ia] chamada ${c.id}: marca de pessoa bloqueada não gravou: ${(e as Error)?.message ?? e}`),
       );
     }
-    // C00 (12/12): a recusa do morador nesta chamada vai no rótulo do toque (o app relê pelo estado).
-    const moradorRecusou = await moradorRecusouNaChamada(this.nucleo.estadoComp, c);
+    // C00 (12/12): a recusa do morador nesta chamada vai no rótulo do toque (o app relê pelo estado). Revisão
+    // 12/12: na emergência, o pedido negado também (fora dela, o pedido negado já devolveu nao_permitido).
+    const moradorRecusou = (await moradorRecusouNaChamada(this.nucleo.estadoComp, c)) || (emergencia && (await this.moradorNegou(c.id)));
     // Sem nomes no log: só o motivo e quantos.
     this.logger.log(
       `[ia] chamada ${c.id}: responsável chamado (${m}, ${rodada.length}${bloqueado ? ', pessoa bloqueada' : ''}${moradorRecusou ? ', morador recusou' : ''})`,
