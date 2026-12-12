@@ -371,11 +371,27 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     return this.emFila(e.idChamada, () => this.criarSemFila(e));
   }
 
+  /**
+   * Lente regressão (12/12, C13): a unidade de uma `facial_portaria` só trava os outros pedidos quando a IA a
+   * fixou (fixarUnidade: o pedido e o toque da IA vão para ela). Gravada pelo autorizar de um pedido da
+   * central ou do porteiro (unidadeNaChamadaDaPortaria), ela é só o registro do histórico: o entregador
+   * com volumes para duas unidades segue na mesma ligação. Sem coluna nova: a marca é haver, nesta
+   * chamada, um pedido que não é da IA autorizado na unidade da chamada. Pedido da IA: trava sempre.
+   */
+  private async unidadeVeioDoAutorizar(c: { id: number; tipo: string; id_apartamento: number | null }, origem: OrigemPedido): Promise<boolean> {
+    if (c.tipo !== 'facial_portaria' || origem === 'ia' || c.id_apartamento == null) return false;
+    const autorizado = await this.prisma.interfone_Pedidos.findFirst({
+      where: { id_chamada: c.id, id_apartamento: c.id_apartamento, estado: 'autorizado', origem: { not: 'ia' } },
+      select: { id: true },
+    });
+    return !!autorizado;
+  }
+
   private async criarSemFila(e: ReturnType<typeof normalizarEntrada>): Promise<PedidoResumo> {
     const c = await this.nucleo.carregar(e.idChamada);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
     if (c.estado === 'encerrada') throw conflito('encerrada', 'A chamada já terminou.');
-    if (c.id_apartamento != null && c.id_apartamento !== e.idApartamento) {
+    if (c.id_apartamento != null && c.id_apartamento !== e.idApartamento && !(await this.unidadeVeioDoAutorizar(c, e.origem))) {
       throw invalido('unidade_da_chamada', 'O pedido vai para a unidade da chamada.');
     }
     const apto = await this.prisma.apartamentos.findFirst({

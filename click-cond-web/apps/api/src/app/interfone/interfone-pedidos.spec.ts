@@ -713,8 +713,25 @@ describe('pedido do portão — responder', () => {
     await expect(m.acoes.detalheParaApp(idChamada, 9, 200)).resolves.toMatchObject({ id: idChamada });
     await expect(m.acoes.detalheParaApp(idChamada, 7, 100)).rejects.toMatchObject({ status: 404 });
     expect(await m.acoes.historico(7, 100)).toEqual([]);
-    // Depois de autorizado, a chamada é da unidade: pedido a outra unidade é recusado.
-    await expect(m.pedidos.criar(entrada(idChamada))).rejects.toMatchObject({ status: 400 });
+    // Lente regressão (12/12): a unidade gravada pelo autorizar da central não trava a chamada — o entregador
+    // com volumes para duas unidades segue na mesma ligação; a chamada fica com a primeira que autorizou.
+    const c = await m.pedidos.criar(entrada(idChamada, { idApartamento: 100 }));
+    await m.pedidos.responder(c.id, 7, 'autorizar');
+    await m.esperar();
+    expect(pedidoRow(m, c.id)).toMatchObject({ id_apartamento: 100, estado: 'autorizado' });
+    expect(chamadaRow(m, idChamada).id_apartamento).toBe(200);
+  });
+
+  // Lente regressão (12/12): só a unidade fixada pela IA (fixarUnidade) trava os outros pedidos da chamada.
+  it('facial_portaria: unidade fixada pela IA (sem pedido autorizado da central) segue travando outra unidade', async () => {
+    const m = montar();
+    const idChamada = await chamada(m, { tipo: 'facial_portaria', apto: 200 });
+    await expect(m.pedidos.criar(entrada(idChamada, { idApartamento: 100 }))).rejects.toMatchObject({ status: 400 });
+    // Pedido da IA autorizado na unidade dela também não destrava.
+    const a = await m.pedidos.criar(entrada(idChamada, { idApartamento: 200, origem: 'ia' }));
+    await m.pedidos.responder(a.id, 9, 'autorizar');
+    await m.esperar();
+    await expect(m.pedidos.criar(entrada(idChamada, { idApartamento: 100 }))).rejects.toMatchObject({ status: 400 });
   });
 
   it('facial_unidade: autorizar nunca troca a unidade da chamada', async () => {
