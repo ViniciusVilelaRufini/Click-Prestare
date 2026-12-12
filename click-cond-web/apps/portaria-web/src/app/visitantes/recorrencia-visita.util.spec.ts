@@ -28,8 +28,8 @@ describe('ehVisitaRecorrente', () => {
     ).toBe(true);
   });
 
-  it('término nulo (contínuo) com dias marcados é recorrente', () => {
-    expect(ehVisitaRecorrente({ dias_semana: 'seg', dias_semana_inicio: ini, dias_semana_termino: null })).toBe(true);
+  it('término nulo NÃO é recorrente (a API trata término nulo como vencido)', () => {
+    expect(ehVisitaRecorrente({ dias_semana: 'seg', dias_semana_inicio: ini, dias_semana_termino: null })).toBe(false);
   });
 
   it('usa a janela da visita dos dias (dias_semana_*) antes da janela da principal', () => {
@@ -46,7 +46,7 @@ describe('ehVisitaRecorrente', () => {
 
   it('API antiga (sem dias_semana_*): cai na janela da principal', () => {
     expect(ehVisitaRecorrente({ dias_semana: 'ter', data_hora_inicio: ini, data_hora_termino: fimDoDia })).toBe(false);
-    expect(ehVisitaRecorrente({ dias_semana: 'ter', data_hora_inicio: ini, data_hora_termino: null })).toBe(true);
+    expect(ehVisitaRecorrente({ dias_semana: 'ter', data_hora_inicio: ini, data_hora_termino: null })).toBe(false);
   });
 
   it('sem início conhecido mantém o comportamento antigo (recorrente)', () => {
@@ -77,8 +77,14 @@ describe('avisoVisitaDeUmDia', () => {
 
   it('recorrente ou sem dias: null', () => {
     expect(
-      avisoVisitaDeUmDia({ dias_semana: 'seg', dias_semana_inicio: '2026-12-01T13:00:00.000Z', dias_semana_termino: null }, agora),
+      avisoVisitaDeUmDia({ dias_semana: 'seg', dias_semana_inicio: '2026-12-01T13:00:00.000Z', dias_semana_termino: '2026-12-31T02:59:59.000Z' }, agora),
     ).toBeNull();
     expect(avisoVisitaDeUmDia({ dias_semana: null }, agora)).toBeNull();
+  });
+
+  it('sem término não mostra "(até )": null', () => {
+    expect(
+      avisoVisitaDeUmDia({ dias_semana: 'seg', dias_semana_inicio: '2026-12-01T13:00:00.000Z', dias_semana_termino: null }, agora),
+    ).toBeNull();
   });
 });
