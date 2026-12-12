@@ -201,10 +201,25 @@ function idadeDaFala(texto) {
   const lista = plausiveis.length ? plausiveis : todas;
   const [primeira, ultima] = [lista[0], lista[lista.length - 1]];
   if (primeira === ultima) return primeira;
-  const meio = p.split(' ').slice(primeira.fim + 1, ultima.ini);
-  const corrigiu = meio.some((w, k) => CORRECAO.has(w) || (w === 'nao' && meio[k + 1] === ','))
-    || /\b(quer dizer|ou melhor|na verdade)\b/.test(meio.join(' '));
-  return corrigiu ? ultima : primeira;
+  return corrigiu(p.split(' ').slice(primeira.fim + 1, ultima.ini)) ? ultima : primeira;
+}
+
+// Revisão (12/12): entre o marcador da correção e a idade nova só cabe "eu tenho", "sou", "na verdade"
+// ou um vocativo; e ninguém de terceira pessoa no meio — "Tenho 17. Não, quem vai entrar é meu pai, ele
+// tem 45" e "Dezessete. Não, mas minha mãe tem quarenta" davam maior com a idade de outra pessoa.
+const ENTRE_CORRECAO_E_IDADE = new Set('tenho eu sou e na verdade moca moco senhor senhora meu mano cara'.split(' '));
+const TERCEIRA_PESSOA = new Set('ele ela eles elas pai mae irmao irma filho filha'.split(' '));
+
+/** Os tokens entre duas idades são a correção da primeira ("dezessete, não, vinte e sete")? */
+function corrigiu(meio) {
+  let fim = -1;
+  meio.forEach((w, k) => {
+    if (CORRECAO.has(w) || (w === 'nao' && meio[k + 1] === ',')) fim = k + 1;
+    if (['quer dizer', 'ou melhor', 'na verdade'].includes(`${w} ${meio[k + 1]}`)) fim = k + 2;
+  });
+  if (fim < 0 || meio.some((w) => TERCEIRA_PESSOA.has(w))) return false;
+  const depois = meio.slice(fim).filter((w) => w !== ',');
+  return depois.length <= 2 && depois.every((w) => ENTRE_CORRECAO_E_IDADE.has(w));
 }
 
 /** A idade dita (algarismos ou por extenso: "dezessete", "vinte e cinco"); null sem número. */

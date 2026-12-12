@@ -401,3 +401,14 @@ test('revisão: "É." e "É, moça." (a confirmação) não são pergunta de vol
   for (const f of ['É.', 'É, moça.', 'É', 'Como.', 'Que.', 'Oi.']) assert.equal(perguntaDeVolta(f), false, f);
   for (const f of ['É?', 'Como?', 'Que?', 'Oi?', 'Hã?', 'Hein?', 'O quê?', 'Como assim?', 'Pode repetir?', 'Sim?']) assert.equal(perguntaDeVolta(f), true, f);
 });
+
+test('revisão: a correção da idade só vale com a idade logo depois do "não" — a idade de outra pessoa não vira a dele', () => {
+  for (const f of ['Tenho 17. Não, quem vai entrar é meu pai, ele tem 45.', 'Dezessete. Não, mas minha mãe tem quarenta.', 'Dezessete, não, meu irmão tem vinte.', 'Tenho 16, não, ela tem 30.']) {
+    assert.equal(avaliarIdade(f), 'menor', f);
+    const c = conferirConsentimento(conversa('Pode.', f), tudo);
+    assert.deepEqual([c.maior_idade, c.prova.idade_anos], [false, undefined], f);
+  }
+  for (const f of ['Dezessete, não, vinte e sete.', 'Dezessete, não, eu tenho vinte e sete.', 'Dezessete, quer dizer, vinte e sete.', 'Dezessete, na verdade tenho vinte e sete.', 'Trinta... não, trinta e um.', 'Dezessete, não, moça, vinte e sete.']) {
+    assert.equal(avaliarIdade(f), 'maior', f);
+  }
+});
