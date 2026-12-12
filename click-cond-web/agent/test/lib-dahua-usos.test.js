@@ -80,7 +80,7 @@ test('re-sync com a mesma janela preserva o uso já gasto (lê o restante no apa
   }
 });
 
-test('nada mudou no que seria gravado → não recria (e não devolve o uso), mesmo sem conseguir ler', async () => {
+test('blindagem 11/12: sem conseguir ler o usuário, cai no comportamento antigo (recria com o limite pedido)', async () => {
   const estado = { listaFunciona: false, usuarios: new Map() };
   const ap = await aparelho(estado);
   try {
@@ -88,9 +88,9 @@ test('nada mudou no que seria gravado → não recria (e não devolve o uso), me
     estado.usuarios.get('pessoa_7').UseTime = 0; // gastou tudo
     const r = await dahua.executar(ap.device, { ...CMD });
     assert.equal(r.ok, true);
-    assert.equal(r.semMudanca, true);
-    assert.equal(inserts(ap).length, 1);
-    assert.equal(estado.usuarios.get('pessoa_7').UseTime, 0);
+    assert.equal(r.semMudanca, undefined);
+    assert.equal(inserts(ap).length, 2);
+    assert.equal(estado.usuarios.get('pessoa_7').UseTime, CMD.userTimes);
   } finally {
     await ap.fechar();
   }

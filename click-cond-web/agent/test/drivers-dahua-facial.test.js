@@ -434,3 +434,73 @@ test('Q6 open_door: prazo do comando já acabou → não chama o aparelho', asyn
     await new Promise((r) => server.close(r));
   }
 });
+
+// ---------- blindagem 11/12 ----------
+
+test('A8 remove: removeMulti dá erro mas o usuário NÃO está mais no aparelho → conta como removido', async () => {
+  const ap = await aparelhoRpc2((_c, req) =>
+    /action=list/.test(req.url) ? { texto: JSON.stringify({ UserList: [] }) } : { texto: 'Error\r\nBad Request!\r\n' },
+  );
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove', faceId: 'pessoa_9' });
+    assert.equal(r.ok, true);
+    assert.ok(ap.chamadas.some((c) => /action=list&UserIDList\[0\]=pessoa_9/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('A8 remove: removeMulti dá erro e o usuário AINDA está lá → ok:false', async () => {
+  const ap = await aparelhoRpc2((_c, req) =>
+    /action=list/.test(req.url)
+      ? { texto: JSON.stringify({ UserList: [{ UserID: 'pessoa_9' }] }) }
+      : { texto: 'Error\r\nBad Request!\r\n' },
+  );
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove', faceId: 'pessoa_9' });
+    assert.equal(r.ok, false);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('A10 enroll: leitura do usuário falha → comportamento antigo (remove + insere com o limite pedido)', async () => {
+  const ap = await aparelhoRpc2((_c, req) => (/action=list/.test(req.url) ? { texto: 'lixo<html>' } : { texto: 'OK' }));
+  try {
+    for (let i = 0; i < 2; i++) {
+      const r = await dahua.executar(ap.device, { type: 'enroll', nome: 'V', externalId: 'visitante_77', userTimes: 3 });
+      assert.equal(r.ok, true);
+    }
+    const inserts = ap.chamadas.filter((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url));
+    assert.equal(inserts.length, 2, 'sem leitura confiável recria sempre, como antes');
+    assert.equal(inserts[1].corpo.UserList[0].UseTime, 3);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('A10 enroll: UseTime restante em formato inesperado → grava o pedido', async () => {
+  const ap = await aparelhoRpc2((_c, req) =>
+    /action=list/.test(req.url)
+      ? { texto: JSON.stringify({ UserList: [{ UserID: 'visitante_78', UseTime: 'abc', ValidFrom: '2000-01-01 00:00:00', ValidTo: '2037-12-31 23:59:59' }] }) }
+      : { texto: 'OK' },
+  );
+  try {
+    const r = await dahua.executar(ap.device, { type: 'enroll', nome: 'V', externalId: 'visitante_78', userTimes: 4 });
+    assert.equal(r.ok, true);
+    const insert = ap.chamadas.find((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url));
+    assert.equal(insert.corpo.UserList[0].UseTime, 4);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('N2 acertarRelogio: getCurrentTime em formato inesperado não quebra e ainda acerta o relógio', async () => {
+  const ap = await aparelhoRpc2((_c, req) => (/getCurrentTime/.test(req.url) ? { texto: '<html>login</html>' } : { texto: 'OK' }));
+  try {
+    await dahua.acertarRelogio(ap.device, true);
+    assert.ok(ap.chamadas.some((c) => /setCurrentTime/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});

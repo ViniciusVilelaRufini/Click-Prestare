@@ -118,10 +118,21 @@ export class AgentController {
     // (`?capacidades=guarita`). O agente antigo não tem o driver e trataria o
     // aparelho como REST genérico, abrindo conexão HTTP na porta única do
     // Guarita a cada heartbeat; para ele o Guarita é omitido e o console avisa.
-    const falaGuarita = String(capacidades ?? '')
+    const listaCapacidades = String(capacidades ?? '')
       .split(',')
-      .map((c) => c.trim().toLowerCase())
-      .includes('guarita');
+      .map((c) => c.trim().toLowerCase());
+    const falaGuarita = listaCapacidades.includes('guarita');
+    // Rotação do agent_token: só para quem declara `rotacao_token` e autenticou com o
+    // token do condomínio (nunca token de dispositivo). Falha aqui não derruba o poll.
+    const novoToken =
+      soDispositivo == null && listaCapacidades.includes('rotacao_token')
+        ? await Promise.resolve()
+            .then(() => this.service.rotacaoDoToken(idCondominio, token))
+            .catch((e: any) => {
+              this.logger.warn(`Rotação do agent_token do condomínio ${idCondominio} falhou: ${e?.message ?? e}`);
+              return null;
+            })
+        : null;
     const temGuarita = todos.some((d) => d.tipo === 'guarita');
     if (temGuarita) await this.bridge.marcarAgenteSemGuarita(idCondominio, !falaGuarita).catch(() => undefined);
     const visiveis = falaGuarita ? todos : todos.filter((d) => d.tipo !== 'guarita');
@@ -181,6 +192,8 @@ export class AgentController {
       // dispositivo, quando o condomínio não tem agent_token (o agente foi configurado com a URL do webhook).
       verificar_atualizacao:
         soDispositivo == null || semAgentToken ? await this.bridge.consumirPedidoDeAtualizacao(idCondominio) : false,
+      // Rotação do agent_token (só agente com `rotacao_token`): repetido a cada poll até o agente usar o novo.
+      ...(novoToken ? { novo_token: novoToken } : {}),
     };
   }
 

@@ -250,6 +250,9 @@ model Condominios {
   // Token estável do Agente Local deste condomínio (modo condomínio): 1 token
   // gerencia todos os dispositivos. Gerado sob demanda no 1o download de config.
   agent_token          String?                   @db.VarChar(64)
+  // Rotação automática (11/12): token anterior aceito por 24 h após a troca (a cada 30 dias).
+  agent_token_anterior   String?                 @db.VarChar(64)
+  agent_token_trocado_em DateTime?               @db.DateTime(0)
   created_at           DateTime                  @default(now()) @db.DateTime(0)
   updated_at           DateTime                  @default(now()) @updatedAt @db.DateTime(0)
   agenda               Agenda[]
