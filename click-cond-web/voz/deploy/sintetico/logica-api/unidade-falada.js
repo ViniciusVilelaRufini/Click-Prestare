@@ -237,9 +237,11 @@ const LETRA_FALADA = {
 /**
  * Desencontros 12/12 (unidade#2): nomes de letra que não são outra palavra comum valem ao lado do número também
  * sem "bloco" ("bê 106", "cento e seis bê"). "de", "e", "a", "ele", "esse", "te", "que", "cá" e "zé" ficam de
- * fora (preposição, artigo, pronome, nome): "é de 302" não é o bloco D.
+ * fora (preposição, artigo, pronome, nome): "é de 302" não é o bloco D. Revisão 12/12: "cê" e "vê" também — na
+ * fala são o pronome e o verbo ("é o 302, cê consegue chamar", "vê se ele tá") e achavam o bloco C/V em silêncio;
+ * depois de "bloco", de "do"/"no", soletradas e na escolha do bloco continuam a letra.
  */
-const LETRA_FALADA_SOLTA = new Set(['be', 'ce', 'efe', 'ge', 'aga', 'jota', 'ka', 'eme', 'ene', 'pe', 'erre', 've', 'xis', 'dablio', 'ipsilon', 'bee', 'cee', 'dee']);
+const LETRA_FALADA_SOLTA = new Set(['be', 'efe', 'ge', 'aga', 'jota', 'ka', 'eme', 'ene', 'pe', 'erre', 'xis', 'dablio', 'ipsilon', 'bee', 'cee', 'dee']);
 /** "106 do B", "104 no bê", "106 da E": a letra logo depois destas, logo depois do número, é o bloco. */
 const ANTES_DA_LETRA = new Set(['do', 'da', 'no', 'na']);
 function letraDoBloco(t, i) {

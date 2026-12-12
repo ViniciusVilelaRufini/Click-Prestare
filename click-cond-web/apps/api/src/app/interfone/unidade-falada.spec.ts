@@ -183,6 +183,17 @@ describe('unidade falada — respostas naturais (desencontros 12/12)', () => {
     expect(achou('bloco tê 106', letras)).toBe('T 106');
     expect(achou('bloco erre 106', letras)).toBe('R 106');
     expect(achou('106 eme', letras)).toBe('M 106');
+    // Revisão 12/12: "cê" e "vê" soltos são o pronome e o verbo ("cê consegue", "vê se ele tá"), não a letra.
+    expect(acharUnidade('é o 302, cê consegue chamar', PREDIO)).toEqual({ tipo: 'ambiguo', blocos: ['Bloco C', 'Bloco D'] });
+    expect(acharUnidade('apartamento 302 cê sabe se ele tá', PREDIO)).toEqual({ tipo: 'ambiguo', blocos: ['Bloco C', 'Bloco D'] });
+    const comV = [apto(1, '106', 'A'), apto(2, '106', 'V')];
+    expect(acharUnidade('é o 106, vê se ele tá', comV)).toEqual({ tipo: 'ambiguo', blocos: ['Bloco A', 'Bloco V'] });
+    // Continua: depois de "bloco", de "do"/"no" e soletrada, é a letra.
+    expect(achou('bloco cê 302')).toBe('C 302');
+    expect(achou('302 do cê')).toBe('C 302');
+    expect(achou('cê de casa, 302')).toBe('C 302');
+    expect(achou(comNumeroAnterior('cê', '302'))).toBe('C 302');
+    expect(achou('106 do vê', comV)).toBe('V 106');
     // Continua: "de" preposição e "a" artigo não viram bloco.
     expect(lerUnidadeFalada('é de 302').blocoColado).toBeNull();
     expect(acharUnidade('é a 106', PREDIO)).toEqual(ambiguoABE);
