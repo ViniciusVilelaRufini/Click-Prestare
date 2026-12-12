@@ -33,8 +33,12 @@ fora, o nginx termina o TLS na 8089 e repassa só `location = /ws` (WebSocket)
 ao Asterisk; `/ari` e qualquer outro caminho dão 404. O `instalar.sh` confere
 isso no fim (`/ari` pela 8089 tem de responder 404).
 Limitação: atrás do nginx, o Asterisk vê toda conexão WSS vindo de 127.0.0.1, então
-o fail2ban (jail `asterisk`) não vê o IP real de quem usa o WebRTC e não o
-bloqueia; ele só protege o SIP direto (5060). No WSS a proteção é o token de voz.
+o fail2ban não vê o IP real de quem usa o WebRTC e não o bloqueia; ele só
+protege o SIP direto. O jail `asterisk` fecha 5060/5061 (5 falhas em 10 min,
+1 h) e o jail `asterisk-5080` fecha a porta dos faciais e monitores (30 falhas
+em 2 min, 10 min: pega varredura, não um facial com senha velha atrás do NAT do
+condomínio). Ele só segura um IP por vez, não flood distribuído. No WSS a
+proteção é o token de voz e os limites de conexão do nginx.
 
 Quem atende pode chegar antes da chamada existir no serviço (o INVITE da origem
 ainda juntando ICE, ou a API ainda respondendo ao facial): o canal espera até

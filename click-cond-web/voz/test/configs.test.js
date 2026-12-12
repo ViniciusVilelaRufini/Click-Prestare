@@ -136,6 +136,57 @@ test('turnserver.conf: auth por segredo, faixa 50000–50999, IP externo', () =>
   assert.ok(linhas.includes('denied-peer-ip=172.16.0.0-172.31.255.255'));
 });
 
+/** Seções de um .conf do fail2ban (ini): { jail: { chave: valor } }. */
+function jails(texto) {
+  const r = {};
+  let atual = null;
+  for (const bruta of texto.split('\n')) {
+    const linha = bruta.replace(/#.*$/, '').trim();
+    if (!linha) continue;
+    const m = /^\[([^\]]+)\]$/.exec(linha);
+    if (m) { atual = m[1]; r[atual] = {}; continue; }
+    const kv = /^([a-z_]+)\s*=\s*(.*)$/.exec(linha);
+    assert.ok(atual && kv, `linha fora do formato: ${linha}`);
+    r[atual][kv[1]] = kv[2];
+  }
+  return r;
+}
+
+test('fail2ban: a 5080 (porta dos faciais e monitores) também é banida, com limiar de varredura', () => {
+  const j = jails(ler('fail2ban/prestare-voz.conf'));
+  // [asterisk] fica como sempre (padrão do jail.conf: 5060,5061).
+  assert.equal(j.asterisk.enabled, 'true');
+  assert.equal(j.asterisk.logpath, '/var/log/asterisk/messages');
+  assert.ok(!('port' in j.asterisk), '[asterisk] segue nas portas do jail.conf');
+  // Segurança 12/12 (C24): jail próprio só para a 5080, sem allports.
+  const f = j['asterisk-5080'];
+  assert.ok(f, 'jail asterisk-5080');
+  assert.equal(f.enabled, 'true');
+  assert.equal(f.filter, 'asterisk');
+  assert.equal(f.port, '5080');
+  assert.equal(f.protocol, 'udp');
+  assert.equal(f.logpath, '/var/log/asterisk/messages');
+  assert.ok(!('banaction' in f), 'sem allports: o NAT do condomínio não perde RTP/TURN/8089');
+  // Facial com senha velha (re-REGISTER a cada ~30-60 s) não chega ao limiar; varredura chega.
+  assert.ok(Number(f.maxretry) >= 20, `maxretry ${f.maxretry}`);
+  assert.ok(Number(f.maxretry) / Number(f.findtime) >= 0.1, `limiar ${f.maxretry}/${f.findtime}s pega varredura`);
+  assert.ok(Number(f.findtime) / Number(f.maxretry) < 30, 'um facial errando a cada 30 s não é banido');
+  assert.ok(Number(f.bantime) <= 900, `bantime ${f.bantime}: curto, o NAT pode ser do condomínio`);
+  // Nunca banir a própria máquina (TURN e WSS chegam com IP privado/loopback).
+  for (const nome of ['asterisk', 'asterisk-5080']) {
+    assert.match(j[nome].ignoreip ?? '', /127\.0\.0\.1\/8/, `${nome}: ignoreip loopback`);
+    assert.match(j[nome].ignoreip ?? '', /172\.31\.0\.0\/16/, `${nome}: ignoreip VPC`);
+  }
+  // O instalar.sh testa a configuração antes de reiniciar e volta a anterior se ela não passar.
+  const i = ler('deploy/instalar.sh');
+  const bloco = i.slice(i.indexOf('# 7. fail2ban'), i.indexOf('# 7b. nginx'));
+  assert.match(bloco, /fail2ban-client -t/);
+  assert.ok(bloco.indexOf('fail2ban-client -t') < bloco.indexOf('systemctl restart fail2ban'), 'testa antes de reiniciar');
+  assert.match(bloco, /JAIL=\/etc\/fail2ban\/jail\.d\/prestare-voz\.conf/);
+  assert.match(bloco, /mv -f "\$JAIL\.anterior" "\$JAIL"/, 'volta a anterior');
+  assert.match(ler('README.md'), /jail `asterisk-5080`/);
+});
+
 test('unidade systemd se chama prestare-voz e lê o EnvironmentFile', () => {
   const u = ler('deploy/prestare-voz.service');
   assert.match(u, /^EnvironmentFile=\/etc\/prestare-voz\.env$/m);

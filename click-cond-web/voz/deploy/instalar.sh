@@ -167,11 +167,22 @@ if [ -f /etc/default/coturn ] && ! grep -q '^TURNSERVER_ENABLED=1' /etc/default/
 fi
 
 # 7. fail2ban ----------------------------------------------------------------
+# 12/12: a configuração nova é testada (fail2ban-client -t) antes do restart; se não passar, volta a
+# anterior e o deploy segue (o fail2ban não pode ficar parado por um erro de digitação).
 if [ -d /etc/fail2ban/jail.d ]; then
-  if ! cmp -s "$DEST/fail2ban/prestare-voz.conf" /etc/fail2ban/jail.d/prestare-voz.conf; then
-    install -m 644 "$DEST/fail2ban/prestare-voz.conf" /etc/fail2ban/jail.d/prestare-voz.conf
+  JAIL=/etc/fail2ban/jail.d/prestare-voz.conf
+  if ! cmp -s "$DEST/fail2ban/prestare-voz.conf" "$JAIL"; then
+    rm -f "$JAIL.anterior"
+    [ -f "$JAIL" ] && cp -a "$JAIL" "$JAIL.anterior"
+    install -m 644 "$DEST/fail2ban/prestare-voz.conf" "$JAIL"
     touch /var/log/asterisk/messages && chown asterisk:asterisk /var/log/asterisk/messages
-    systemctl restart fail2ban || log "AVISO: fail2ban não reiniciou"
+    if fail2ban-client -t >/dev/null 2>&1; then
+      systemctl restart fail2ban || log "AVISO: fail2ban não reiniciou"
+    else
+      log "AVISO: configuração nova do fail2ban não passou no teste; mantida a anterior"
+      if [ -f "$JAIL.anterior" ]; then mv -f "$JAIL.anterior" "$JAIL"; else rm -f "$JAIL"; fi
+    fi
+    rm -f "$JAIL.anterior"
   fi
 fi
 
