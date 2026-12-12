@@ -80,7 +80,7 @@ export class AuthController {
    * F8 (11/12): "Sair de todos os aparelhos" do próprio usuário do app. Sobe Users.sessao_versao (todo token do app
    * emitido antes deixa de valer) e devolve um token novo para ESTE aparelho continuar logado.
    */
-  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Throttle({ medium: { limit: 5, ttl: 60_000 } })
   @Post('sair-de-todos-os-aparelhos')
   @HttpCode(200)
   sairDeTodosOsAparelhos(@ReqUser() payload: JwtPayload & { iat?: number; exp?: number }) {
