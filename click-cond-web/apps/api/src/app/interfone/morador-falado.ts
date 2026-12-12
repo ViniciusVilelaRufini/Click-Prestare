@@ -1,4 +1,4 @@
-import { chaveDoNome, nomesBatem, palavrasDoNome, semTratamento } from './nome-falado';
+import { chaveDoNome, grafiaDeFala, nomesBatem, palavrasDoNome, semTratamento } from './nome-falado';
 import { casarNomeFalado, rotuloDaRegra } from './nome-tolerante';
 import { textoSimples } from './unidade-falada';
 
@@ -78,12 +78,27 @@ function semInicial(dito: string): string {
 }
 
 /**
+ * Segundo nome de prenome composto comum ("Maria Eduarda", "João Pedro", "Ana Clara"): com só duas palavras e a
+ * segunda daqui, o sobrenome ainda não veio (verificação nome#8). O dicionário IBGE/TSE não separa (eduarda é
+ * prenome e sobrenome), por isso a lista curta.
+ */
+const SEGUNDO_PRENOME = new Set([
+  'eduarda', 'eduardo', 'clara', 'luiza', 'luisa', 'julia', 'vitoria', 'cecilia', 'henrique', 'gabriela', 'gabriel', 'carolina',
+  'beatriz', 'helena', 'paula', 'paulo', 'augusto', 'antonio', 'jose', 'maria', 'aparecida', 'cristina', 'luiz', 'luis', 'carlos',
+  'ana', 'joao', 'pedro', 'fernanda', 'fernando', 'rafael', 'miguel', 'felipe', 'vitor', 'victor', 'alice', 'sofia', 'laura',
+  'isabel', 'isabela', 'heloisa', 'valentina', 'manuela', 'lucia', 'guilherme', 'gustavo', 'arthur', 'artur', 'otavio', 'vinicius',
+].map(grafiaDeFala));
+
+/**
  * Desencontros 12/12 (prompt-x-codigo#11): o nome do morador já veio completo — o primeiro nome e pelo menos
  * um sobrenome, sem o tratamento e sem sobrenome só de inicial? Aí pedir "o nome completo" de novo é pedir o
- * que a pessoa acabou de dizer. Depende só do que foi dito (não revela nada do cadastro).
+ * que a pessoa acabou de dizer. Duas palavras com a segunda de prenome composto ("Maria Eduarda") ainda não
+ * têm o sobrenome. Depende só do que foi dito (não revela nada do cadastro).
  */
 export function nomeDoMoradorCompleto(dito: string): boolean {
-  return palavrasDoNome(semInicial(semTratamento(String(dito ?? '')))).length >= 2;
+  const palavras = palavrasDoNome(semInicial(semTratamento(String(dito ?? ''))));
+  if (palavras.length === 2 && SEGUNDO_PRENOME.has(palavras[1])) return false;
+  return palavras.length >= 2;
 }
 
 /**

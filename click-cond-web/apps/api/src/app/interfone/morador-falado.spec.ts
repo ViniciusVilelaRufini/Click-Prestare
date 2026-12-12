@@ -262,6 +262,9 @@ describe('acharUnidadeDoMorador — tratamento e nome completo (desencontros 12/
     expect(nomeDoMoradorCompleto('Dona Cida')).toBe(false);
     expect(nomeDoMoradorCompleto('Carla L.')).toBe(false);
     expect(nomeDoMoradorCompleto('Joaquim')).toBe(false);
+    // Prenome composto sem sobrenome (verificação nome#8): ainda falta o sobrenome — pede o nome completo.
+    for (const n of ['Maria Eduarda', 'João Pedro', 'Ana Clara', 'Carlos Eduardo', 'Maria Aparecida', 'Dona Ana Luiza']) expect({ n, c: nomeDoMoradorCompleto(n) }).toEqual({ n, c: false });
+    for (const n of ['Joaquim Pereira', 'Bruna Lima', 'Maria Eduarda Costa', 'João Pedro Alves']) expect({ n, c: nomeDoMoradorCompleto(n) }).toEqual({ n, c: true });
   });
 
   it('nenhuma orientação ou fala passa do corte do serviço de voz (orientação 120, fala 160, rótulo 40)', () => {
