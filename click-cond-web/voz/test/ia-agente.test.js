@@ -620,18 +620,25 @@ test('C01: chamar_morador exige o nome e o manda à API com o documento (opciona
   assert.deepEqual(f.inputSchema.required, ['nome']);
 });
 
-test('C01: chamar_responsavel fora da emergência exige o nome e o manda; na emergência o nome é opcional', async () => {
+// 12/12 (revisão da integração): o nome é obrigatório só no sem_resposta (alinhado à API); em condominio e
+// pedido_do_visitante ele é opcional ("só quero falar com alguém" sem dizer o nome chega ao plantão, e a
+// API confere o bloqueio quando o nome vier). Nome presente e inválido ainda volta argumentos_invalidos.
+test('C01: chamar_responsavel exige o nome só no sem_resposta; em condominio/pedido_do_visitante e na emergência é opcional', async () => {
   const api = apiFalsa();
-  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
-  for (const motivo of ['condominio', 'pedido_do_visitante', 'sem_resposta']) {
-    assert.deepEqual(await ex('chamar_responsavel', { motivo }), { erro: 'argumentos_invalidos', campo: 'nome' }, motivo);
-  }
+  // Sem o teto de 3 por chamada: aqui só a validação do nome.
+  const ex = criarExecutor({ api, idChamada: 1, limites: {}, log: silencio });
+  assert.deepEqual(await ex('chamar_responsavel', { motivo: 'sem_resposta' }), { erro: 'argumentos_invalidos', campo: 'nome' });
+  assert.deepEqual(await ex('chamar_responsavel', { motivo: 'condominio', nome: 'x'.repeat(300) }), { erro: 'argumentos_invalidos' });
   assert.equal(api.de('iaResponsavel').length, 0);
   await ex('chamar_responsavel', { motivo: 'condominio', resumo: 'elevador', nome: 'Paulo Reis', documento: '529.982.247-25', documento_tipo: 'cpf' });
+  await ex('chamar_responsavel', { motivo: 'pedido_do_visitante' });
+  await ex('chamar_responsavel', { motivo: 'condominio', nome: '  ' });
   await ex('chamar_responsavel', { motivo: 'emergencia' });
   await ex('chamar_responsavel', { motivo: 'emergencia', nome: 'Paulo Reis', documento: 'x'.repeat(80) });
   assert.deepEqual(api.de('iaResponsavel').map((c) => c[2]), [
     { motivo: 'condominio', resumo: 'elevador', nome: 'Paulo Reis', documento: '529.982.247-25', documento_tipo: 'cpf' },
+    { motivo: 'pedido_do_visitante', resumo: '' },
+    { motivo: 'condominio', resumo: '' },
     { motivo: 'emergencia', resumo: '' },
     // Na emergência, documento inválido nunca barra o toque: vai sem ele.
     { motivo: 'emergencia', resumo: '', nome: 'Paulo Reis' },

@@ -756,7 +756,10 @@ test('revisão final F22: "não atendeu" com dois ramos — aviso → cadastro +
   const p = montarPrompt(ctx({ responsavel_sem_resposta: true }));
   const regra = p.split('\n').find((l) => l.startsWith('- Se o morador chamado não atender'));
   assert.match(regra, /Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso[^.]*\) e depois chame avisar_morador\./);
-  assert.match(regra, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro/);
+  // 12/12 (revisão da integração): no sem_resposta o nome é obrigatório (a API confere o bloqueio); sem ele
+  // a IA gastava uma rodada com argumentos_invalidos antes de perguntar (chamada vinda do ramal da unidade).
+  assert.match(regra, /Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta e o nome completo confirmado \(pergunte, se ela ainda não disse\), sem o resto do cadastro/);
+  assert.doesNotMatch(regra, /sem cadastro \(/);
   // O cadastro não vale para o ramo do responsável: a frase do cadastro fala só do aviso.
   assert.doesNotMatch(regra, /Se a pessoa aceitar, pergunte o motivo/);
 });
@@ -795,7 +798,11 @@ test('revisão final F24: quando [sistema] disser que o responsável do condomí
 test('C01: o prompt manda confirmar o nome antes do chamar_responsavel (fora da emergência) e passar o nome no chamar_morador', () => {
   const p = montarPrompt(ctx());
   const responsavel = p.split('\n').find((l) => l.startsWith('- Responsável do condomínio'));
-  assert.match(responsavel, /Fora da emergência, antes de chamar, confirme o nome completo da pessoa[^.]*e mande em nome\./);
+  // 12/12 (revisão da integração): obrigatório só no sem_resposta; em condominio e pedido_do_visitante a IA
+  // pergunta uma vez e, se a pessoa não quiser dizer, chama assim mesmo (a API aceita sem nome).
+  assert.match(responsavel, /Em condominio e pedido_do_visitante, pergunte o nome completo uma vez[^.]*; se ela não quiser dizer, chame sem o nome\./);
+  const comSemResposta = montarPrompt(ctx({ responsavel_sem_resposta: true })).split('\n').find((l) => l.startsWith('- Responsável do condomínio'));
+  assert.match(comSemResposta, /No sem_resposta o nome é obrigatório: antes de chamar, confirme o nome completo da pessoa[^.]*e mande em nome\./);
   const falar = p.split('\n').find((l) => l.startsWith('- Falar com o morador'));
   assert.match(falar, /chame chamar_morador com o nome/);
   assert.match(p, /chame na hora chamar_responsavel com motivo emergencia/);

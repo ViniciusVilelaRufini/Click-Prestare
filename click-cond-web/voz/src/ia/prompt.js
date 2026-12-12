@@ -73,15 +73,22 @@ const REGRA_FALAR_COM_MORADOR =
 // referência ao cenário fica aqui, não no texto que o modelo lê (revisão do conjunto, M3).
 // C01 (revisão 12/12): fora da emergência o nome confirmado vai no chamar_responsavel (e no chamar_morador),
 // para a API conferir o bloqueio; na emergência nada se pergunta antes.
+// 12/12 (revisão da integração): alinhado à API, o nome é obrigatório só no sem_resposta; em condominio e
+// pedido_do_visitante a IA pergunta uma vez e, se a pessoa não quiser dizer, chama sem o nome (antes, quem
+// "só quer falar com alguém" sem dizer o nome não chegava mais ao plantão).
 const regraResponsavel = (semResposta) =>
   `- Responsável do condomínio: chame chamar_responsavel (a) com motivo condominio quando a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça); (b) com motivo pedido_do_visitante quando a pessoa pedir para falar com uma pessoa, atendente ou porteiro, você já tentou ajudar uma vez e ela não veio para uma unidade, ou não quis que você avise ou ligue para o morador (se ela disse uma unidade, siga o fluxo normal: o morador é quem atende)${semResposta ? '; (c) com motivo sem_resposta só depois de o morador não atender ou não ser possível falar com ele, e só se a pessoa aceitar ("Posso chamar o responsável do condomínio?")' : ''}. ` +
-  'Fora da emergência, antes de chamar, confirme o nome completo da pessoa (pergunte, se ela ainda não disse) e mande em nome. Com ok, diga: "Estou chamando o responsável do condomínio, aguarde um instante." Nunca diga o nome, o cargo nem o telefone de quem foi chamado. Fora da emergência, se responder ok falso (sem_responsavel, nao_permitido ou outro motivo) ou der erro, nunca diga o motivo: diga só "Não consegui chamar o responsável agora." e siga o fluxo normal (QR Code, PIN do convite ou voltar mais tarde). Na emergência, siga a regra 4. Quando [sistema] disser "O responsável não atendeu.", ofereça chamar de novo uma vez.';
+  'Em condominio e pedido_do_visitante, pergunte o nome completo uma vez (se ela ainda não disse), confirme e mande em nome; se ela não quiser dizer, chame sem o nome. ' +
+  (semResposta ? 'No sem_resposta o nome é obrigatório: antes de chamar, confirme o nome completo da pessoa (pergunte, se ela ainda não disse) e mande em nome. ' : '') +
+  'Com ok, diga: "Estou chamando o responsável do condomínio, aguarde um instante." Nunca diga o nome, o cargo nem o telefone de quem foi chamado. Fora da emergência, se responder ok falso (sem_responsavel, nao_permitido ou outro motivo) ou der erro, nunca diga o motivo: diga só "Não consegui chamar o responsável agora." e siga o fluxo normal (QR Code, PIN do convite ou voltar mais tarde). Na emergência, siga a regra 4. Quando [sistema] disser "O responsável não atendeu.", ofereça chamar de novo uma vez.';
 // F22: dois ramos separados — aceitar o aviso leva ao cadastro; aceitar o responsável, não.
 const regraNaoAtendeu = (semResposta) =>
   '- Se o morador chamado não atender ([sistema] "O morador não atendeu."), ou chamar_morador responder sem_contato, erro limite ou ok falso sem motivo: diga que não conseguiu falar com o morador agora e ofereça avisar pelo aplicativo' +
   (semResposta ? ' ou chamar o responsável do condomínio ("Posso avisar o morador pelo aplicativo ou chamar o responsável do condomínio?")' : '') +
   '. Se a pessoa aceitar o aviso, pergunte o motivo e faça o cadastro completo do aviso (esperados_hoje em visita ou serviço, documento, rosto e idade) e depois chame avisar_morador.' +
-  (semResposta ? ' Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta, sem cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes).' : '') +
+  // 12/12 (revisão da integração): o nome confirmado é obrigatório no sem_resposta (a API confere o bloqueio);
+  // na chamada vinda do ramal da unidade ele nunca foi pedido, e a IA gastava uma rodada com argumentos_invalidos.
+  (semResposta ? ' Se ela aceitar o responsável, chame chamar_responsavel com motivo sem_resposta e o nome completo confirmado (pergunte, se ela ainda não disse), sem o resto do cadastro (sem esperados_hoje, documento, rosto nem avisar_morador antes).' : '') +
   ' Se ela não quiser, despeça-se. Se a pessoa pedir para tentar ligar de novo, chame chamar_morador mais uma vez (no máximo 2 por chamada). Se responder sem_unidade, identifique a unidade primeiro.';
 /**
  * Auditoria 30/11: fora do português, as redes de segurança do aviso (R1/R2) e o conferidor do

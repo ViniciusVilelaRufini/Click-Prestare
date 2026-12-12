@@ -118,11 +118,11 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'chamar_responsavel',
-    description: 'Liga no aplicativo do responsável do condomínio (plantão), que atende em vídeo e voz. Motivo emergencia: socorro, assalto, fogo, alguém passando mal, violência, ou SAMU, bombeiros ou polícia chegando. Motivo condominio: a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça). Motivo pedido_do_visitante: a pessoa pediu para falar com uma pessoa, atendente ou porteiro e você já tentou ajudar uma vez. Motivo sem_resposta: o morador não atendeu e a pessoa aceitou chamar o responsável. Passe um resumo curto do que a pessoa diz (opcional). Fora da emergência, mande o nome completo da pessoa, confirmado (obrigatório); na emergência, só se ela já disse. ok com toque_s: o responsável está sendo chamado; espere o aviso [sistema] de que atendeu ou não atendeu. ok falso com motivo sem_responsavel (não há ninguém para atender agora), nao_permitido ou motivo_invalido. Nunca diga quem foi chamado.',
+    description: 'Liga no aplicativo do responsável do condomínio (plantão), que atende em vídeo e voz. Motivo emergencia: socorro, assalto, fogo, alguém passando mal, violência, ou SAMU, bombeiros ou polícia chegando. Motivo condominio: a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça). Motivo pedido_do_visitante: a pessoa pediu para falar com uma pessoa, atendente ou porteiro e você já tentou ajudar uma vez. Motivo sem_resposta: o morador não atendeu e a pessoa aceitou chamar o responsável. Passe um resumo curto do que a pessoa diz (opcional). No sem_resposta, mande o nome completo da pessoa, confirmado (obrigatório); em condominio e pedido_do_visitante, mande se ela disse (se não quiser dizer, chame sem); na emergência, só se ela já disse. ok com toque_s: o responsável está sendo chamado; espere o aviso [sistema] de que atendeu ou não atendeu. ok falso com motivo sem_responsavel (não há ninguém para atender agora), nao_permitido ou motivo_invalido. Nunca diga quem foi chamado.',
     inputSchema: objeto({
       motivo: { type: 'string', enum: [...MOTIVOS_PEDIDO_RESPONSAVEL], description: 'Por que está chamando o responsável.' },
       resumo: texto('O que a pessoa disse querer, em uma frase (opcional).'),
-      nome: texto(`${DESCRICAO_NOME_VISITANTE} Obrigatório fora da emergência.`),
+      nome: texto(`${DESCRICAO_NOME_VISITANTE} Obrigatório no sem_resposta.`),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
       documento_tipo: tipoDocumento(),
     }, ['motivo']),
@@ -363,11 +363,13 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       // F31 (11/12): o resumo é opcional e só informativo; longo ou inválido nunca barra o toque
       // (em plena emergência, argumentos_invalidos atrasava o chamado): corta em 200 ou vai vazio.
       const resumo = cortar(a.resumo, MAX_TEXTO);
-      // C01 (revisão 12/12): fora da emergência o nome confirmado é obrigatório (a API confere o bloqueio);
-      // na emergência é opcional e nunca barra o toque (nome ou documento inválido vão de fora).
+      // C01 (revisão 12/12): fora da emergência o nome confirmado vai à API, que confere o bloqueio; na
+      // emergência é opcional e nunca barra o toque (nome ou documento inválido vão de fora).
+      // 12/12 (revisão da integração): obrigatório só no sem_resposta, como na API; em condominio e
+      // pedido_do_visitante quem não quer dizer o nome ("só quero falar com alguém") chega ao plantão.
       let dito = nomeEDocumento(a);
       if (a.motivo !== 'emergencia') {
-        if (!dito) return invalidoCampo('nome');
+        if (!dito && a.motivo === 'sem_resposta') return invalidoCampo('nome');
         if (dito === INVALIDO) return INVALIDO;
       } else if (dito === INVALIDO) {
         const nome = textoValido(a.nome);
