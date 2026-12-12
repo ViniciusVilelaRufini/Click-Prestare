@@ -40,6 +40,12 @@ em 2 min, 10 min: pega varredura, não um facial com senha velha atrás do NAT d
 condomínio). Ele só segura um IP por vez, não flood distribuído. No WSS a
 proteção é o token de voz e os limites de conexão do nginx.
 
+TURN (coturn): só com a credencial REST da API, sem relay TCP, e o relay só
+alcança a própria central (Elastic IP e IP privado; todo o resto, IPv4 e IPv6,
+é negado). Nesta máquina, a regra `coturn/prestare-turn.nft` (aplicada pelo
+`instalar.sh` e no boot pela `prestare-turn-nft.service`) deixa o relay chegar
+só à faixa RTP do Asterisk (UDP 10000–20000).
+
 Quem atende pode chegar antes da chamada existir no serviço (o INVITE da origem
 ainda juntando ICE, ou a API ainda respondendo ao facial): o canal espera até
 10 s pelo id antes de ser desligado. No SIGTERM (deploy, `systemctl restart`) o

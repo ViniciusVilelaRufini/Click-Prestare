@@ -1,0 +1,17 @@
+# Prestare Voz — o relay do TURN só alcança a própria máquina na faixa RTP do
+# Asterisk (UDP 10000-20000, rtp.conf). Segurança 12/12 (C21): o coturn só
+# libera como destino o Elastic IP e o IP privado desta EC2 (turnserver.conf),
+# mas sem porta; sem esta regra um morador com credencial TURN alcançava daqui
+# de dentro o SIP (5060/5080, que o fail2ban veria com o IP privado), o próprio
+# TURN e o que mais escutasse em UDP. Só pega pacote saído de socket do coturn
+# (usuário turnserver) pelas portas de relay (min/max-port do turnserver.conf).
+# Preenchido pelo instalar.sh (IP privado) em /etc/prestare-voz/turn.nft e
+# aplicado no boot pela prestare-turn-nft.service.
+table inet prestare_turn
+delete table inet prestare_turn
+table inet prestare_turn {
+    chain saida {
+        type filter hook output priority filter; policy accept;
+        meta skuid turnserver udp sport 50000-50999 ip daddr { __IP_PRIVADO__, 54.21.36.213 } udp dport != 10000-20000 drop
+    }
+}

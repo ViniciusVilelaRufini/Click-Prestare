@@ -168,7 +168,45 @@ test('turnserver.conf: auth por segredo, faixa 50000–50999, IP externo', () =>
     'listening-port=3478', 'min-port=50000', 'max-port=50999', 'external-ip=54.21.36.213/__IP_PRIVADO__', 'no-cli', 'fingerprint']) {
     assert.ok(linhas.includes(l), l);
   }
-  assert.ok(linhas.includes('denied-peer-ip=172.16.0.0-172.31.255.255'));
+  assert.ok(linhas.includes('denied-peer-ip=0.0.0.0-255.255.255.255'));
+});
+
+test('turnserver.conf: relay só até a própria central, sem TCP, e só com credencial (C21)', () => {
+  const linhas = ler('coturn/turnserver.conf').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  // Todo destino é negado; só a central (Elastic IP, que é o candidato ICE do Asterisk, e o IP privado) passa.
+  // No coturn a lista de liberados vence a de negados.
+  assert.ok(linhas.includes('denied-peer-ip=0.0.0.0-255.255.255.255'), 'IPv4 inteiro negado');
+  assert.ok(linhas.includes('denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'), 'IPv6 inteiro negado');
+  const liberados = linhas.filter((l) => l.startsWith('allowed-peer-ip=')).map((l) => l.split('=')[1]).sort();
+  assert.deepEqual(liberados, ['54.21.36.213', '__IP_PRIVADO__'].sort());
+  assert.ok(linhas.includes('no-tcp-relay'), 'sem relay TCP (RFC 6062): o WebRTC só usa relay UDP');
+  assert.ok(linhas.includes('no-multicast-peers'));
+  assert.ok(linhas.includes('use-auth-secret'));
+  for (const proibida of ['no-auth', 'allow-loopback-peers', 'lt-cred-mech']) {
+    assert.ok(!linhas.some((l) => l === proibida || l.startsWith(`${proibida}=`)), proibida);
+  }
+  // No IP da própria máquina o relay só alcança a faixa RTP do Asterisk (nada de SSH, SIP ou o próprio TURN).
+  const nft = ler('coturn/prestare-turn.nft');
+  assert.match(nft, /^table inet prestare_turn$/m, 'cria a tabela vazia antes de apagar (idempotente)');
+  assert.match(nft, /^delete table inet prestare_turn$/m);
+  assert.match(nft, /type filter hook output priority filter; policy accept;/);
+  const regra = /meta skuid "?turnserver"? udp sport 50000-50999 ip daddr \{ __IP_PRIVADO__, 54\.21\.36\.213 \} udp dport != 10000-20000 drop/;
+  assert.match(nft, regra);
+  const rtp = secoes(ler('asterisk/rtp.conf')).general;
+  assert.ok(rtp.includes('rtpstart=10000') && rtp.includes('rtpend=20000'), 'a faixa da regra é a do rtp.conf');
+  // instalar.sh: confere (nft -c) antes de aplicar; falha só avisa (o coturn já limita os destinos).
+  const i = ler('deploy/instalar.sh');
+  const bloco = i.slice(i.indexOf('# 6. coturn'), i.indexOf('# 7. fail2ban'));
+  assert.match(bloco, /coturn\/prestare-turn\.nft/);
+  assert.match(bloco, /nft -c -f/);
+  assert.ok(bloco.indexOf('nft -c -f') < bloco.indexOf('nft -f'), 'confere antes de aplicar');
+  assert.match(bloco, /AVISO: regra do relay do TURN/);
+  // Vale também depois de um reboot (unidade oneshot antes do coturn).
+  const u = ler('deploy/prestare-turn-nft.service');
+  assert.match(u, /^Type=oneshot$/m);
+  assert.match(u, /^ExecStart=\/usr\/sbin\/nft -f \/etc\/prestare-voz\/turn\.nft$/m);
+  assert.match(u, /^Before=coturn\.service$/m);
+  assert.match(i, /systemctl enable prestare-turn-nft\.service/);
 });
 
 /** Seções de um .conf do fail2ban (ini): { jail: { chave: valor } }. */

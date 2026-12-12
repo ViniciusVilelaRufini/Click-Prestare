@@ -165,6 +165,21 @@ if instalar_conf "$DEST/coturn/turnserver.conf" /etc/turnserver.conf root:turnse
 if [ -f /etc/default/coturn ] && ! grep -q '^TURNSERVER_ENABLED=1' /etc/default/coturn; then
   sed -i 's/^#\?TURNSERVER_ENABLED=.*/TURNSERVER_ENABLED=1/' /etc/default/coturn
 fi
+# 12/12 (C21): o relay do TURN só alcança esta máquina na faixa RTP (nftables). Conferida com nft -c
+# antes de aplicar; se não passar, só avisa: o turnserver.conf já limita os destinos à própria central.
+install -d -m 755 /etc/prestare-voz
+TURN_NFT="$(mktemp)"
+if "${PREENCHER[@]}" "$DEST/coturn/prestare-turn.nft" "$TURN_NFT" && command -v nft >/dev/null \
+  && nft -c -f "$TURN_NFT"; then
+  install -m 644 "$TURN_NFT" /etc/prestare-voz/turn.nft
+  install -m 644 "$DEST/deploy/prestare-turn-nft.service" /etc/systemd/system/prestare-turn-nft.service
+  systemctl daemon-reload
+  systemctl enable prestare-turn-nft.service >/dev/null 2>&1 || log "AVISO: prestare-turn-nft não habilitada no boot"
+  nft -f /etc/prestare-voz/turn.nft || log "AVISO: regra do relay do TURN não aplicada"
+else
+  log "AVISO: regra do relay do TURN não passou na conferência (nft -c); segue sem ela"
+fi
+rm -f "$TURN_NFT"
 
 # 7. fail2ban ----------------------------------------------------------------
 # 12/12: a configuração nova é testada (fail2ban-client -t) antes do restart; se não passar, volta a
