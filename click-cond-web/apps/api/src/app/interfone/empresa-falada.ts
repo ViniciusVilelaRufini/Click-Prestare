@@ -25,6 +25,9 @@ const EMPRESAS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Loggi', []],
   ['Uber', []],
   ['99', ['noventa e nove']],
+  // Desencontros 12/12: antes do Zé, para o casamento mais longo vencer ("delivery mach" → Delivery Much).
+  ['Delivery Much', []],
+  ['James Delivery', []],
   ['Zé Delivery', []],
   ['Aiqfome', ['aiq fome']],
   ['Lalamove', []],
@@ -34,12 +37,29 @@ const EMPRESAS: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['Total Express', []],
 ];
 
-/** Palavras inteiras (sem acento, sem caixa, sem pontuação) que viram o nome sem chave fonética. */
+/**
+ * Palavras inteiras (sem acento, sem caixa, sem pontuação) que viram o nome sem chave fonética.
+ * Desencontros 12/12 (verificação motivo-tipo#10): Keeta ouvido "Kita"/"Quita" e Rappi ouvido "Rappy"
+ * só pela palavra inteira — pela chave fonética, a janela "que tá" (chave "quita") virava Keeta.
+ */
 const PALAVRAS_EXATAS: ReadonlyMap<string, string> = new Map([
   ['happy', 'Rappi'],
   ['rapi', 'Rappi'],
   ['rappi', 'Rappi'],
+  ['rappy', 'Rappi'],
+  ['rapy', 'Rappi'],
+  ['keeta', 'Keeta'],
+  ['kita', 'Keeta'],
+  ['keta', 'Keeta'],
+  ['kitta', 'Keeta'],
+  ['quita', 'Keeta'],
 ]);
+
+/**
+ * Frases inteiras (as palavras juntas, sem acento e sem pontuação) sem tolerância: "aí que fome" é o
+ * Aiqfome, mas "aí que foi" e "ai que fofo" ficariam a 2 edições pela chave fonética.
+ */
+const FRASES_EXATAS: ReadonlyMap<string, string> = new Map([['aiquefome', 'Aiqfome']]);
 
 /** Chave fonética de 3 letras ou menos casa com palavra comum: fica de fora da comparação. */
 const CHAVE_MINIMA = 4;
@@ -119,10 +139,17 @@ const pontuacaoFinal = (palavra: string): string => /[^\p{L}\p{N}]*$/u.exec(pala
 function nomeEm(palavras: string[], i: number): { nome: string; n: number } | null {
   const exata = PALAVRAS_EXATAS.get(simples(palavras[i]));
   if (exata) return { nome: exata, n: 1 };
+  for (let n = Math.min(MAX_PALAVRAS, palavras.length - i); n >= 2; n -= 1) {
+    const frase = FRASES_EXATAS.get(palavras.slice(i, i + n).map(simples).join(''));
+    if (frase) return { nome: frase, n };
+  }
   for (let n = Math.min(MAX_PALAVRAS, palavras.length - i); n >= 1; n -= 1) {
     const janela = palavras.slice(i, i + n);
     if (LIGACAO.has(simples(janela[0])) || LIGACAO.has(simples(janela[n - 1]))) continue;
     const nome = conhecida(chave(janela.join(' ')));
+    // Desencontros 12/12 (verificação motivo-tipo#2): "delivery" sozinho (ou "sou/tô/só delivery") ficava a 2
+    // edições de "Zé Delivery" e virava ele no motivo e na empresa. O Zé só com o Zé dito.
+    if (nome === 'Zé Delivery' && !/^z(e|$)/.test(simples(janela[0]))) continue;
     if (nome) return { nome, n };
   }
   return null;

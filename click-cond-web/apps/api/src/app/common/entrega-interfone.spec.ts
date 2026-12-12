@@ -1,4 +1,6 @@
 import { categoriaDaEmpresa, categoriaDaEntrega, empresaDeEntregaNoTexto, pedeDeixarNaPortaria } from './entrega-interfone';
+import { empresaFalada } from '../interfone/empresa-falada';
+import { compatibilidadeComAviso } from '../delivery/entrega-interfone';
 
 /** Decisão do dono (01/12): Delivery só para comida; o resto (inclusive empresa desconhecida) é Encomendas. */
 describe('entrega do interfone — comida x pacote', () => {
@@ -83,5 +85,22 @@ describe('entrega do interfone — comida x pacote', () => {
     expect(pedeDeixarNaPortaria('Já desço')).toBe(false);
     expect(pedeDeixarNaPortaria('não deixe na portaria')).toBe(false);
     expect(pedeDeixarNaPortaria(null)).toBe(false);
+  });
+});
+
+// Desencontros 12/12 (verificação motivo-tipo#2 e #10): sem a troca acidental por "Zé Delivery", o
+// "delivery" dito continua comida; o app ouvido de outro jeito volta ao nome e cai em comida.
+describe('entrega do interfone — "delivery" e apps ouvidos de outro jeito (desencontros 12/12)', () => {
+  it('"É delivery" sem aplicativo conhecido continua comida; o aviso do iFood casa com "iFood, delivery"', () => {
+    expect(categoriaDaEntrega({ empresa: empresaFalada('delivery'), motivo: empresaFalada('É delivery') })).toBe('comida');
+    expect(categoriaDaEntrega({ empresa: null, motivo: empresaFalada('Delivery do Bar do João') })).toBe('comida');
+    expect(compatibilidadeComAviso('iFood', empresaFalada('iFood, delivery'))).toBe(2);
+    expect(compatibilidadeComAviso('Delivery Much', empresaFalada('Delivery Much'))).toBe(2);
+  });
+
+  it('Keeta ouvido "Quita" é comida; "que tá pago" não vira Keeta', () => {
+    expect(categoriaDaEntrega({ empresa: empresaFalada('Quita') })).toBe('comida');
+    expect(categoriaDaEntrega({ empresa: empresaFalada('aí que fome') })).toBe('comida');
+    expect(categoriaDaEntrega({ motivo: empresaFalada('entrega de um pacote que tá pago') })).toBe('pacote');
   });
 });
