@@ -6,6 +6,7 @@ import { erroCadastroQrEstatico } from '../facial/credencial-estatica.util';
 import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import { MailService } from '../common/mail/mail.service';
 import { type Gravados, PREFIXOS_FOTO_MORADOR, StorageService } from '../common/storage/storage.service';
+import { apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import { FacialService } from '../facial/facial.service';
 import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditoria.service';
 import { SuperlogicaWriteService } from '../superlogica/superlogica-write.service';
@@ -1862,7 +1863,7 @@ export class MoradoresService {
     const ctx = await this.carregarContextoMorador(id);
     const morador = await this.prisma.moradores.findUnique({
       where: { id },
-      select: { face_id: true, id_condominio: true, nome: true, id_user: true },
+      select: { face_id: true, id_condominio: true, nome: true, id_user: true, foto_pessoa: true, foto_documento: true },
     });
     // Módulo Guarita: as tags vêm pelos veículos, que a cascata da transação
     // abaixo apaga — por isso são lidas aqui, antes dela.
@@ -1929,6 +1930,18 @@ export class MoradoresService {
       this.facial
         .unsyncMoradorExcluido(id, morador.face_id, morador.id_condominio)
         .catch((err) => this.logger.warn(`Unsync facial morador ${id} falhou: ${err?.message ?? err}`));
+    }
+    // C10 (12/12): o rosto e o documento ficavam no bucket depois da exclusão. Saem agora, depois do
+    // commit, só se nenhuma outra linha os referencia (a conta do morador pode usar a mesma foto); o que
+    // falhar a varredura diária de órfãos apaga.
+    if (morador) {
+      await apagarFotosSemReferencia(
+        this.prisma,
+        this.storage,
+        [morador.foto_pessoa, morador.foto_documento],
+        PREFIXOS_FOTO_MORADOR,
+        this.logger,
+      );
     }
     // Módulo Guarita: controle/tag de ex-morador abrindo o portão é o risco
     // maior — a remoção entra na fila na hora. Só condomínio com Guarita recebe

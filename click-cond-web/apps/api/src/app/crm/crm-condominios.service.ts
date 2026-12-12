@@ -15,7 +15,8 @@ import { autorDoToken, idUsuarioDoToken } from '../auth/usuario-do-token.util';
 import { usuarioTemVinculoEmOutroCondominio } from '../common/vinculos-usuario.util';
 import { contaOrfaAutocriada, invalidarPosseDaConta } from '../common/adocao-conta.util';
 import { MailService } from '../common/mail/mail.service';
-import { PREFIXOS_FOTO_MORADOR, StorageService } from '../common/storage/storage.service';
+import { StorageService } from '../common/storage/storage.service';
+import { PREFIXOS_VARREDURA_FOTOS, apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialDeviceClientService } from '../facial/facial-device-client.service';
@@ -872,7 +873,7 @@ export class CrmCondominiosService {
 
     // 2. Contas candidatas — decididas antes, apagadas depois da cascata.
     const candidatos = await this.usuariosVinculados(id);
-    const fotosMoradores = await this.fotosDosMoradores(id);
+    const fotosDoCondominio = await this.fotosDoCondominio(id);
 
     // 3. A cascata do banco leva as tabelas com id_condominio — exceto
     // Acessos_Facial (RESTRICT) e Moradores: id_condominio é anulável e
@@ -902,8 +903,9 @@ export class CrmCondominiosService {
     // 4. Só agora: apaga as contas que ficaram sem QUALQUER vínculo.
     const contasRemovidas = await this.removerContasOrfas(candidatos);
 
-    // 4b. Fotos dos cadastros apagados: só as que mais nada no banco referencia.
-    await this.apagarFotosSemReferencia(fotosMoradores);
+    // 4b. Fotos dos cadastros apagados: só as que mais nada no banco referencia. C10 (12/12): antes só
+    // as de morador; Pessoas, Visitantes, prestadores e o interfone caíam na cascata e o arquivo ficava.
+    await apagarFotosSemReferencia(this.prisma, this.storage, fotosDoCondominio, PREFIXOS_VARREDURA_FOTOS, this.logger);
 
     // 5. LGPD: audit_logs não tem FK, a cascata não a alcança. Anonimiza o que
     // já existe ANTES de gravar a linha da exclusão, para que essa (operador
@@ -1018,37 +1020,34 @@ export class CrmCondominiosService {
     return { limpos, falhas };
   }
 
-  /** URLs de foto dos cadastros de morador do condomínio (lidas antes do delete). */
-  private async fotosDosMoradores(idCondominio: number): Promise<string[]> {
-    const linhas = await this.prisma.moradores.findMany({
-      where: { id_condominio: idCondominio },
-      select: { foto_pessoa: true, foto_documento: true },
-    });
-    const urls = new Set<string>();
-    for (const l of linhas as { foto_pessoa?: string | null; foto_documento?: string | null }[]) {
-      for (const u of [l.foto_pessoa, l.foto_documento]) if (u) urls.add(u);
-    }
-    return [...urls];
-  }
-
   /**
-   * Best-effort, depois do commit: a mesma URL pode seguir num cadastro de outro condomínio ou numa
-   * conta preservada — aí fica no storage. deleteUrl só apaga dentro de `moradores/`.
+   * URLs de foto de pessoas do condomínio (lidas antes do delete): moradores, Pessoas, Visitantes,
+   * prestadores e as fotos do interfone, que a cascata leva junto. Tabela que falhar na leitura fica de
+   * fora (a varredura diária de órfãos apaga o arquivo depois).
    */
-  private async apagarFotosSemReferencia(urls: string[]): Promise<void> {
-    if (!this.storage) return;
-    for (const url of urls) {
-      try {
-        const [emCadastro, emConta] = await Promise.all([
-          this.prisma.moradores.count({ where: { OR: [{ foto_pessoa: url }, { foto_documento: url }] } }),
-          this.prisma.users.count({ where: { OR: [{ photo: url }, { profile_image: url }] } }),
-        ]);
-        if (emCadastro + emConta > 0) continue;
-        await this.storage.deleteUrl(url, PREFIXOS_FOTO_MORADOR);
-      } catch (e: any) {
-        this.logger.warn(`Foto de morador do condomínio purgado não removida: ${e?.message}`);
+  private async fotosDoCondominio(idCondominio: number): Promise<string[]> {
+    const where = { id_condominio: idCondominio };
+    const comFotos = { foto_pessoa: true, foto_documento: true } as const;
+    const p: any = this.prisma;
+    const leituras: Array<Promise<Array<Record<string, string | null>>>> = [
+      p.moradores.findMany({ where, select: comFotos }),
+      p.pessoas?.findMany({ where, select: comFotos }),
+      p.visitantes?.findMany({ where, select: comFotos }),
+      p.prestadores_servico?.findMany({ where, select: comFotos }),
+      p.interfone_Chamadas?.findMany({ where: { ...where, foto: { not: null } }, select: { foto: true } }),
+      p.interfone_Pedidos?.findMany({ where: { ...where, foto: { not: null } }, select: { foto: true } }),
+    ];
+    const urls = new Set<string>();
+    for (const r of await Promise.allSettled(leituras.map((l) => Promise.resolve(l ?? [])))) {
+      if (r.status !== 'fulfilled') {
+        this.logger.warn(`Purga: fotos de uma tabela não lidas (ficam para a varredura): ${(r.reason as any)?.message ?? r.reason}`);
+        continue;
+      }
+      for (const linha of r.value ?? []) {
+        for (const u of Object.values(linha ?? {})) if (typeof u === 'string' && u) urls.add(u);
       }
     }
+    return [...urls];
   }
 
   /** Todo Users com algum papel neste condomínio (síndico, morador, funcionário). */

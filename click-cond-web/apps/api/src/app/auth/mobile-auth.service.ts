@@ -16,6 +16,7 @@ import { createHash, randomBytes, randomInt, randomUUID } from 'crypto';
 import * as bcrypt from 'bcrypt';
 import { JwtPayload } from './jwt-payload.interface';
 import { type Gravados, StorageService } from '../common/storage/storage.service';
+import { PREFIXOS_FOTO_CONTA, apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import { FinanceiroService } from '../financeiro/financeiro.service';
 import { FacialService } from '../facial/facial.service';
 import { TenantAccessService, ehFuncionarioDoApp, type PermissaoFuncionario } from './tenant-access.service';
@@ -2800,7 +2801,7 @@ export class MobileAuthService {
     // que os leva em cascata.
     const user = await this.prisma.users.findUnique({
       where: { id: idUser },
-      select: { login: true, email: true, name: true },
+      select: { login: true, email: true, name: true, photo: true, profile_image: true },
     });
     const emails = [...new Set([user?.login, user?.email].filter((e): e is string => !!e))];
     // Auditoria: os vínculos somem na cascata do DELETE, então os condomínios são lidos antes.
@@ -2824,12 +2825,18 @@ export class MobileAuthService {
     // saía primeiro e um DELETE recusado (ex.: FK RESTRICT da vaga) deixava a conta ativa sem rosto.
     // Best-effort, como no remove do morador: falha de terminal não desfaz a exclusão.
     // As mesmas linhas dizem de quem revogar os passes da carteira depois.
-    let linhasMorador: Array<{ id: number; face_id: string | null; id_condominio: number | null }> = [];
+    let linhasMorador: Array<{
+      id: number;
+      face_id: string | null;
+      id_condominio: number | null;
+      foto_pessoa?: string | null;
+      foto_documento?: string | null;
+    }> = [];
     const tagsGuarita: number[] = [];
     try {
       linhasMorador = await this.prisma.moradores.findMany({
         where: { id_user: idUser },
-        select: { id: true, face_id: true, id_condominio: true },
+        select: { id: true, face_id: true, id_condominio: true, foto_pessoa: true, foto_documento: true },
       });
       // Módulo Guarita: as tags vêm pelos veículos, que a cascata do DELETE leva.
       if (this.guarita) {
@@ -2898,6 +2905,16 @@ export class MobileAuthService {
           this.logger.warn(`Unsync facial morador ${m.id} (exclusão de conta) falhou: ${err?.message ?? err}`),
         );
     }
+    // C10 (12/12): os arquivos saíam do alcance junto com as linhas (rosto e documento de cada cadastro
+    // de morador, foto do perfil). Depois do DELETE, e só o que nenhuma outra linha ainda referencia; o
+    // que falhar aqui a varredura diária de órfãos apaga (common/storage/fotos-sem-referencia.ts).
+    await apagarFotosSemReferencia(
+      this.prisma,
+      this.storage,
+      [user?.photo, user?.profile_image, ...linhasMorador.flatMap((m) => [m.foto_pessoa, m.foto_documento])],
+      PREFIXOS_FOTO_CONTA,
+      this.logger,
+    );
     if (tagsGuarita.length && this.guarita) {
       await this.guarita
         .enfileirarRemocoes(tagsGuarita, 'Exclusão de conta')

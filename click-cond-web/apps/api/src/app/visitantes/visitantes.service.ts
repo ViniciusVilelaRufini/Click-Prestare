@@ -22,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { NotificationsService } from '../notifications/notifications.service';
 import { type Gravados, PREFIXOS_FOTO_VISITANTE, StorageService, umaVez } from '../common/storage/storage.service';
+import { apagarFotosSemReferencia, fotosSubstituidas } from '../common/storage/fotos-sem-referencia';
 import { FacialService } from '../facial/facial.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
@@ -2363,6 +2364,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         doc_identificacao: true,
         nome: true,
         foto_pessoa: true,
+        // C10 (12/12): a exclusão da pessoa apaga também o arquivo do documento.
+        foto_documento: true,
       },
     });
 
@@ -2449,6 +2452,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           this.logger.warn(`Unsync facial pessoa removida (${faceId}): ${err?.message ?? err}`),
         );
     }
+
+    // C10 (12/12): os arquivos saíam do alcance junto com as linhas. Só o que nada mais referencia.
+    await apagarFotosSemReferencia(
+      this.prisma,
+      this.storage,
+      registros.flatMap((r: any) => [r.foto_pessoa, r.foto_documento]),
+      PREFIXOS_FOTO_VISITANTE,
+      this.logger,
+    );
 
     return { ok: true, removidos: result.count };
   }
@@ -3746,6 +3758,17 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         );
     }
 
+    // C10 (12/12): rosto e documento da Pessoa ficavam no bucket sem nenhuma linha apontando para
+    // eles. Saem depois do commit, só se nada mais os referencia (a mesma URL é copiada para
+    // Visitantes, convite e pedido do interfone); o que falhar a varredura diária de órfãos apaga.
+    await apagarFotosSemReferencia(
+      this.prisma,
+      this.storage,
+      [pessoa.foto_pessoa, pessoa.foto_documento],
+      PREFIXOS_FOTO_VISITANTE,
+      this.logger,
+    );
+
     return { ok: true, removidos: ids.length };
   }
 
@@ -3895,6 +3918,21 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       dto.bloqueado !== undefined;
     if (campoFacialMudou) {
       this.fireFacialSyncPessoa(pessoa.id);
+    }
+
+    // C10 (12/12): a foto trocada ficava no bucket para sempre. Depois da gravação, a antiga sai se nada
+    // mais a referencia (nunca lança; o que falhar a varredura diária de órfãos apaga).
+    if (fotoPes !== undefined || fotoDoc !== undefined) {
+      await apagarFotosSemReferencia(
+        this.prisma,
+        this.storage,
+        fotosSubstituidas(fotosDaPessoa, [
+          fotoPes !== undefined ? fotoPes : pessoa.foto_pessoa,
+          fotoDoc !== undefined ? fotoDoc : pessoa.foto_documento,
+        ]),
+        PREFIXOS_FOTO_VISITANTE,
+        this.logger,
+      );
     }
 
     return { ok: true, atualizados };

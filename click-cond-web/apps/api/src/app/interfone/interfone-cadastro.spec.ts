@@ -1,3 +1,8 @@
+jest.mock('../common/storage/fotos-sem-referencia', () => ({
+  ...jest.requireActual('../common/storage/fotos-sem-referencia'),
+  apagarFotosSemReferencia: jest.fn(async () => ({ apagadas: 0, mantidas: 0, falhas: 0 })),
+}));
+import { apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import { PessoasService } from '../pessoas/pessoas.service';
 import { VisitasService } from '../visitas/visitas.service';
 import { mantemLiberadoNaSaida } from '../visitantes/visitantes.service';
@@ -174,7 +179,10 @@ async function pedidoDaIa(
 const pedidoRow = (m: M, id: number) => m.tabelas['interfone_Pedidos'].find((p: any) => p.id === id);
 
 const antes = process.env['PESSOAS_MIGRATION_ENABLED'];
-beforeEach(() => (process.env['PESSOAS_MIGRATION_ENABLED'] = 'true'));
+beforeEach(() => {
+  process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+  (apagarFotosSemReferencia as jest.Mock).mockClear();
+});
 afterAll(() => {
   if (antes === undefined) delete process.env['PESSOAS_MIGRATION_ENABLED'];
   else process.env['PESSOAS_MIGRATION_ENABLED'] = antes;
@@ -1251,6 +1259,14 @@ describe('portaria virtual — rosto ao facial só com a foto aprovada pela conf
         expect.objectContaining({ acao: 'UPDATE', entidade_id: 50, detalhes: expect.objectContaining({ foto_substituida: true, foto_antiga: ANTIGA }) }),
       );
       expect(m.alertas.alertar).not.toHaveBeenCalled();
+      // C10 (12/12): o arquivo antigo sai do bucket (se nada mais o referencia).
+      expect(apagarFotosSemReferencia).toHaveBeenCalledWith(
+        expect.anything(),
+        m.storage,
+        [ANTIGA],
+        expect.arrayContaining(['visitantes/', 'interfone/']),
+        expect.anything(),
+      );
     });
 
     it('auditoria M1: visita aberta em OUTRA unidade — a foto antiga fica, nada vai ao facial, recusa auditada e síndico alertado', async () => {
@@ -1703,6 +1719,13 @@ describe('cadastrarPelaPortaria (o porteiro cadastra durante a chamada)', () => 
           acao: 'CREATE',
           detalhes: expect.objectContaining({ foto_substituida: true, confirmou_mesma_pessoa: true, foto_antiga: ANTIGA }),
         }),
+      );
+      expect(apagarFotosSemReferencia).toHaveBeenCalledWith(
+        expect.anything(),
+        m.storage,
+        [ANTIGA],
+        expect.arrayContaining(['visitantes/', 'interfone/']),
+        expect.anything(),
       );
       expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain(CPF);
     });

@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException, BadRequestException, ForbiddenException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { type Gravados, StorageService } from '../common/storage/storage.service';
+import { PREFIXOS_FOTO_PRESTADOR, apagarFotosSemReferencia, fotosSubstituidas } from '../common/storage/fotos-sem-referencia';
 import { FacialService } from '../facial/facial.service';
 import { TenantAccessService } from '../auth/tenant-access.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
@@ -1055,6 +1056,15 @@ export class PrestadoresService {
       // e-mail antigo, fora do alcance de re-credenciar, revogar e remover.
 
       this.fireFacialSync(atualizado.id);
+      // C10 (12/12): a foto trocada ficava no bucket para sempre. Depois do commit, a antiga sai se nada
+      // mais a referencia (nunca lança; o que falhar a varredura diária de órfãos apaga).
+      await apagarFotosSemReferencia(
+        this.prisma,
+        this.storage,
+        fotosSubstituidas(fotosDoCadastro, [atualizado.foto_pessoa, atualizado.foto_documento]),
+        PREFIXOS_FOTO_PRESTADOR,
+        this.logger,
+      );
       return semPermissoesSalvas(atualizado);
     } catch (e) {
       throw e instanceof BadRequestException ? e : new NotFoundException(`Prestador ${id} não encontrado`);
@@ -1109,7 +1119,16 @@ export class PrestadoresService {
     // Valida tenant antes de deletar (IDOR).
     const atual = await this.prisma.prestadores_servico.findUnique({
       where: { id: Number(id) },
-      select: { id: true, id_condominio: true, id_apartamento: true, face_id: true, email: true, nome: true },
+      select: {
+        id: true,
+        id_condominio: true,
+        id_apartamento: true,
+        face_id: true,
+        email: true,
+        nome: true,
+        foto_pessoa: true,
+        foto_documento: true,
+      },
     });
     if (!atual) throw new NotFoundException(`Prestador ${id} não encontrado`);
     await this.tenant.assertEntidade(atual.id_condominio, user, `prestador #${id}`);
@@ -1144,6 +1163,15 @@ export class PrestadoresService {
           ),
         );
     }
+    // C10 (12/12): rosto e documento ficavam no bucket sem nenhuma linha apontando para eles. Saem
+    // depois do delete, só se nada mais os referencia (a foto também vai para Users.photo do login).
+    await apagarFotosSemReferencia(
+      this.prisma,
+      this.storage,
+      [atual.foto_pessoa, atual.foto_documento],
+      PREFIXOS_FOTO_PRESTADOR,
+      this.logger,
+    );
     return { success: true };
   }
 }

@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageService } from '../common/storage/storage.service';
+import { PREFIXOS_FOTO_VISITANTE, StorageService } from '../common/storage/storage.service';
+import { apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialService } from '../facial/facial.service';
 import { contextoVisita, diaSemanaBrt, vigenteParaEntrada, visitaAtiva } from '../facial/escolha-visita.util';
@@ -38,6 +39,8 @@ export function nomeDito(p: { nome_falado: string | null; nome_ouvido?: string |
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
 /** Teto da foto do facial copiada para o cadastro (o snapshot tem poucas centenas de KB). */
 const FOTO_MAX_BYTES = 5 * 1024 * 1024;
+/** Onde pode estar a foto de rosto de uma Pessoa trocada aqui: visitantes/, convites/ ou o recorte em interfone/rosto/. */
+const PREFIXOS_FOTO_PESSOA_TROCADA: readonly string[] = [...PREFIXOS_FOTO_VISITANTE, 'interfone/'];
 /** A janela da visita nunca começa a menos disto do fim (autorizar às 23:59:59 ainda vale). */
 const JANELA_MIN_MS = 60_000;
 /** Visitas abertas da Pessoa na unidade conferidas para reaproveitar. */
@@ -586,8 +589,8 @@ export class InterfoneCadastroService {
     // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
     // a foto de uma Pessoa existente). Só a foto tirada neste formulário (`fotoNova`, revisão I2: nunca
     // uma foto anterior da chamada, ex. a da IA) e, para trocar uma foto que já existe, só com o
-    // "é a mesma pessoa" do porteiro (revisão I1). O arquivo antigo fica no bucket (a chave vai na
-    // auditoria para a limpeza futura).
+    // "é a mesma pessoa" do porteiro (revisão I1). A chave antiga vai na auditoria e o arquivo antigo
+    // sai do bucket se nada mais o referencia (C10, 12/12: antes ficava lá para sempre).
     const confirmou = e.confirmouMesmaPessoa === true;
     let fotoSubstituida = false;
     let fotoAntiga: string | null = null;
@@ -628,6 +631,7 @@ export class InterfoneCadastroService {
           fotoAntiga = pessoa.foto_pessoa ?? null;
           fotoSubstituida = !!fotoAntiga;
           pessoa = { ...pessoa, foto_pessoa: foto };
+          this.apagarFotoSubstituida(fotoAntiga);
         }
       }
     }
@@ -904,8 +908,8 @@ export class InterfoneCadastroService {
       !(await this.temVisitaAberta(pessoa.id, agora));
     // Decisão do dono (30/11): o morador autorizou e a Pessoa foi achada pelo DOCUMENTO deste pedido com
     // o nome completo batendo (nunca só por sobrenomes): a foto nova (consentimento + recorte aprovado)
-    // SUBSTITUI a do cadastro — o rosto é reenviado abaixo. A chave antiga vai na auditoria (limpeza
-    // futura do arquivo). Auditoria M1 (01/12): o documento foi só DITO — a troca exige que a Pessoa
+    // SUBSTITUI a do cadastro — o rosto é reenviado abaixo. A chave antiga vai na auditoria e o
+    // arquivo sai do bucket se nada mais o referencia (C10, 12/12). Auditoria M1 (01/12): o documento foi só DITO — a troca exige que a Pessoa
     // não tenha visita aberta em outra unidade e que o CompareFaces diga que é a mesma pessoa; senão
     // a foto antiga fica, nada vai ao facial (a visita desta unidade sai, só com o PIN), a recusa é
     // auditada e o síndico é alertado.
@@ -945,6 +949,7 @@ export class InterfoneCadastroService {
             descricao: `Foto de "${pessoa.nome}" substituída pela portaria virtual, autorizada pelo morador ${morador}`,
             detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, foto_substituida: true, ...(antiga ? { foto_antiga: antiga } : {}) },
           });
+          this.apagarFotoSubstituida(antiga);
         }
       }
     }
@@ -1720,6 +1725,16 @@ export class InterfoneCadastroService {
   }
 
   /** A foto do facial (no bucket) copiada para a pasta dos visitantes (ou a de registro); null sem foto ou se falhar. */
+  /**
+   * C10 (12/12): a foto trocada ficava no bucket para sempre ("limpeza futura" que não existia). Em
+   * segundo plano (nunca lança, não atrasa a resposta): só apaga se nenhuma linha ainda a referencia —
+   * a mesma URL pode seguir numa visita legada, num convite ou num pedido anterior.
+   */
+  private apagarFotoSubstituida(url: string | null | undefined): void {
+    if (!url) return;
+    void apagarFotosSemReferencia(this.prisma, this.storage, [url], PREFIXOS_FOTO_PESSOA_TROCADA, this.logger);
+  }
+
   private async subirFoto(foto: string | null, pasta: FotoDeRegistro['pasta'] = 'visitantes'): Promise<string | null> {
     if (!foto || !this.storage) return null;
     try {
