@@ -18,7 +18,7 @@
             <p class="truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}</p>
           </div>
         </div>
-        @if (store.podeGerenciarEntregadores()) {
+        @if (store.podeEditarEntregador(e)) {
           <button type="button" (click)="store.editarEntregador(e)" class="ps-btn ps-btn-sec ps-btn-sm shrink-0">Editar</button>
         }
       </div>
@@ -36,11 +36,15 @@
         </div>
         <label class="block"><span class="ps-label mb-1.5 block">Nome *</span><input required [class]="campo" [(ngModel)]="e.nome" name="editarNome"></label>
         <label class="block"><span class="ps-label mb-1.5 block">Telefone</span><input [class]="campo" [(ngModel)]="e.telefone" name="editarTelefone"></label>
-        <label class="block"><span class="ps-label mb-1.5 block">Situação</span>
-          <select [class]="campo" [(ngModel)]="e.status" name="editarStatus"><option value="ATIVO">Ativo</option><option value="BLOQUEADO">Bloqueado</option></select>
-        </label>
-        @if (e.status === 'BLOQUEADO') {
-          <label class="block"><span class="ps-label mb-1.5 block !text-red-700 dark:!text-red-300">Motivo do bloqueio *</span><input required [class]="campo" [(ngModel)]="store.motivoBloqueio" name="motivoBloqueio"></label>
+        <label class="block"><span class="ps-label mb-1.5 block">Plataforma</span><input [class]="campo" [(ngModel)]="e.plataforma" name="editarPlataforma" placeholder="iFood, Rappi..."></label>
+        <!-- Bloquear/desbloquear é só do síndico. -->
+        @if (store.podeGerenciarEntregadores()) {
+          <label class="block"><span class="ps-label mb-1.5 block">Situação</span>
+            <select [class]="campo" [(ngModel)]="e.status" name="editarStatus"><option value="ATIVO">Ativo</option><option value="BLOQUEADO">Bloqueado</option></select>
+          </label>
+          @if (e.status === 'BLOQUEADO') {
+            <label class="block"><span class="ps-label mb-1.5 block !text-red-700 dark:!text-red-300">Motivo do bloqueio *</span><input required [class]="campo" [(ngModel)]="store.motivoBloqueio" name="motivoBloqueio"></label>
+          }
         }
         <fieldset class="border border-slate-200 p-3">
           <legend class="ps-label px-1">Veículo</legend>
@@ -55,16 +59,18 @@
         <button class="ps-btn w-full" type="submit">Salvar alterações</button>
       </form>
     } @else {
-      @if (store.podeGerenciarEntregadores()) {
+      @if (store.podeCadastrarEntregadores()) {
       <form class="ps-panel space-y-3 p-5 lg:sticky lg:top-6" (ngSubmit)="store.criarEntregador()">
         <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Novo entregador</h2>
         <label class="block"><span class="ps-label mb-1.5 block">Nome *</span><input required [class]="campo" [(ngModel)]="store.novoEntregador.nome" name="novoNome"></label>
         <label class="block"><span class="ps-label mb-1.5 block">Telefone</span><input [class]="campo" [(ngModel)]="store.novoEntregador.telefone" name="novoTelefone"></label>
-        <label class="block"><span class="ps-label mb-1.5 block">Placa</span><input [class]="campo" [(ngModel)]="store.novoEntregador.veiculo!.placa" name="novaPlaca" placeholder="ABC1D23"></label>
+        <label class="block"><span class="ps-label mb-1.5 block">Plataforma</span><input [class]="campo" [(ngModel)]="store.novoEntregador.plataforma" name="novaPlataforma" placeholder="iFood, Rappi..."></label>
+        <div class="grid gap-3 sm:grid-cols-2">
+          <label class="block"><span class="ps-label mb-1.5 block">Veículo</span><input [class]="campo" [(ngModel)]="store.novoEntregador.veiculo!.tipo" name="novoTipo" placeholder="Moto, bicicleta..."></label>
+          <label class="block"><span class="ps-label mb-1.5 block">Placa</span><input [class]="campo" [(ngModel)]="store.novoEntregador.veiculo!.placa" name="novaPlaca" placeholder="ABC1D23"></label>
+        </div>
         <button class="ps-btn w-full" type="submit">Salvar entregador</button>
       </form>
-      } @else {
-        <p class="ps-panel p-5 text-sm text-slate-500">Cadastro de entregadores é feito pelo síndico.</p>
       }
     }
   </div>

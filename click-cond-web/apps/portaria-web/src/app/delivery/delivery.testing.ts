@@ -26,6 +26,8 @@ export class DeliveryApiStub {
   listEntregadores = jest.fn(() => of([] as DeliveryEntregador[]));
   atualizarStatus = jest.fn(() => of(ATENDIMENTOS[0]));
   criarEntregador = jest.fn();
+  registrarNaPortaria = jest.fn();
+  listUnidades = jest.fn(() => of([] as { id: number; bloco: string | null; apto: string }[]));
   atualizarEntregador = jest.fn();
   lerConfigEntrega = jest.fn(() => of({ habilitado: false, inicio: null, fim: null }));
   salvarConfigEntrega = jest.fn();

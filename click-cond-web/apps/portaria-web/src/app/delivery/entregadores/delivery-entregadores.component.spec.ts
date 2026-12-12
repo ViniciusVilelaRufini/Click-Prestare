@@ -47,14 +47,15 @@ describe('DeliveryEntregadoresComponent', () => {
     expect(fixture.nativeElement.textContent).not.toContain('Novo entregador');
   });
 
-  it('porteiro não vê o formulário Novo entregador e lê o motivo', () => {
+  // 11/12 (pedido do dono): o porteiro também cadastra entregador.
+  it('porteiro vê o formulário Novo entregador', () => {
     const { fixture } = montar('Admin');
     const texto = fixture.nativeElement.textContent;
-    expect(texto).not.toContain('Novo entregador');
-    expect(texto).toContain('Cadastro de entregadores é feito pelo síndico.');
+    expect(texto).toContain('Novo entregador');
+    expect(texto).not.toContain('Cadastro de entregadores é feito pelo síndico.');
   });
 
-  it('porteiro não vê edição', () => {
+  it('porteiro não vê edição do entregador bloqueado', () => {
     const { fixture } = montar('Noturno');
     const botoes = Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
     expect(botoes.some((b) => b.textContent?.includes('Editar'))).toBe(false);

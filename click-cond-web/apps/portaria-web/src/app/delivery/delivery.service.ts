@@ -11,6 +11,8 @@ import {
   DeliveryEntregador,
   DeliveryResumo,
   DeliveryStatus,
+  RegistrarEntregaDelivery,
+  UnidadeDelivery,
 } from './delivery.model';
 
 export type {
@@ -67,6 +69,16 @@ export class DeliveryApi {
       ...dto,
       id_condominio: this.idCondominio,
     });
+  }
+
+  /** Entrega que chegou sem aviso do morador: a portaria registra (nasce "Chegou"). */
+  registrarNaPortaria(dto: RegistrarEntregaDelivery): Observable<DeliveryAtendimento> {
+    return this.http.post<DeliveryAtendimento>(`${API_BASE}/delivery/portaria`, { ...dto, id_condominio: this.idCondominio });
+  }
+
+  /** Unidades do condomínio (mesma rota do seletor de Encomendas). */
+  listUnidades(): Observable<UnidadeDelivery[]> {
+    return this.http.get<UnidadeDelivery[]>(`${API_BASE}/condominios/${this.idCondominio}/apartamentos`);
   }
 
   /** Opção "Autoatendimento no portão" do condomínio (leitura para quem opera a portaria). */
