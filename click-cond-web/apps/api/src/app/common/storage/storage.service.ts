@@ -1,5 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
-import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { DeleteObjectCommand, GetObjectCommand, ListObjectsV2Command, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { randomUUID } from 'crypto';
 import { credenciaisContaPrestare } from '../aws-credenciais.util';
@@ -378,23 +378,52 @@ export class StorageService {
         return false;
       }
       key = key.split(/[?#]/)[0];
-
-      if (!key || key.split('/').includes('..')) return false;
-      if (!(prefixosPermitidos ?? []).some((p) => key.startsWith(p))) {
-        this.logger.warn('deleteUrl: objeto fora da pasta do dono, ignorado.');
-        return false;
-      }
-
-      await this.client.send(new DeleteObjectCommand({
-        Bucket: this.bucket,
-        Key: key,
-      }));
-
-      return true;
+      return await this.apagarChave(key, prefixosPermitidos);
     } catch (err: any) {
       this.logger.warn(`Falha ao remover arquivo do R2 (${url}): ${err?.message ?? err}`);
       return false;
     }
+  }
+
+  /**
+   * Apaga um objeto pela CHAVE, só dentro de `prefixosPermitidos` (mesma trava do deleteUrl). Usado
+   * pela varredura de fotos órfãs (C10, 12/12), que lista o bucket e já tem a chave. Nunca lança.
+   */
+  async apagarChave(key: string, prefixosPermitidos: readonly string[]): Promise<boolean> {
+    if (!this.enabled || !this.client) return false;
+    if (!key || key.split('/').includes('..')) return false;
+    if (!(prefixosPermitidos ?? []).some((p) => key.startsWith(p))) {
+      this.logger.warn('deleteUrl: objeto fora da pasta do dono, ignorado.');
+      return false;
+    }
+    try {
+      await this.client.send(new DeleteObjectCommand({
+        Bucket: this.bucket,
+        Key: key,
+      }));
+      return true;
+    } catch (err: any) {
+      this.logger.warn(`Falha ao remover arquivo do R2 (${key}): ${err?.message ?? err}`);
+      return false;
+    }
+  }
+
+  /**
+   * Uma página (até 1000) dos objetos de uma pasta, com a data da última gravação. Lança se a
+   * listagem falhar (ex.: role sem s3:ListBucket) — a varredura de órfãos para e registra.
+   */
+  async listarObjetos(
+    prefixo: string,
+    continuacao?: string,
+  ): Promise<{ objetos: Array<{ chave: string; modificado: Date | null }>; proximo?: string }> {
+    if (!this.enabled || !this.client) return { objetos: [] };
+    const r: any = await this.client.send(
+      new ListObjectsV2Command({ Bucket: this.bucket, Prefix: prefixo, ContinuationToken: continuacao }),
+    );
+    const objetos = (r?.Contents ?? [])
+      .filter((o: any) => typeof o?.Key === 'string')
+      .map((o: any) => ({ chave: o.Key as string, modificado: o.LastModified ? new Date(o.LastModified) : null }));
+    return { objetos, proximo: r?.IsTruncated ? r?.NextContinuationToken : undefined };
   }
 
 }

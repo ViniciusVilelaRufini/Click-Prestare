@@ -64,11 +64,13 @@ export class ConsentimentosCondominioController {
       doc?: string;
       biometria: boolean;
       maiorIdade: boolean;
+      /** C11 (12/12): de qual tabela é o `idPessoa`, para ressincronizar o rosto na hora. */
+      fonte?: 'prestador_servico' | 'pessoa';
     },
     @ReqUser() user: JwtPayload,
   ) {
     assertOperador(user, 'registrar declaração de biometria de terceiros');
-    return this.terceirosService.registrar({
+    const r = await this.terceirosService.registrar({
       idCondominio,
       tipoPessoa: body.tipoPessoa,
       idPessoa: Number(body.idPessoa),
@@ -78,6 +80,12 @@ export class ConsentimentosCondominioController {
       declaradoPorId: idUsuarioDoToken(user),
       declaradoPorNome: user?.user?.name ?? (user as any)?.nome ?? 'Operador Portaria',
     });
+    // C11 (12/12): a revogação só gravava a linha e o rosto ficava no terminal. Em segundo plano (o
+    // sync nunca lança aqui); sem a fonte não adivinha a tabela — o tick horário cobre.
+    if (body?.fonte === 'prestador_servico' || body?.fonte === 'pessoa') {
+      void this.service.sincronizarRostoDoTerceiro(idCondominio, body.fonte, Number(body.idPessoa));
+    }
+    return r;
   }
 
   /**

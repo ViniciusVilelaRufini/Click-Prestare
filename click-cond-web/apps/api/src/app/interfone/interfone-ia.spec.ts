@@ -1157,6 +1157,26 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
     }
   });
 
+  // C06 (12/12): a fala que justificou o sim só ia ao journald e à transcrição (30 dias); o pedido
+  // passa a guardar a prova (falas mascaradas + versão das perguntas) até o Autorizar a gravar junto
+  // com a declaração.
+  it('prova do consentimento: guardada no pedido (mascarada) só com o sim ao rosto e à idade', async () => {
+    const m = montar();
+    const prova = { versao: 'voz-2026-12-12', rosto: 'sim, pode', idade: 'tenho 25, CPF 529.982.247-25' };
+    const comSim = await chamada(m);
+    await m.ctrl.pedido(TOKEN, comSim, { nome: 'Rodrigo Alves', tipo: 'visita', consentimento_rosto: true, maior_idade: true, prova_consentimento: prova } as any);
+    const guardada = JSON.parse(pedidosDa(m, comSim)[0].consentimento_prova);
+    expect(guardada).toMatchObject({ versao: 'voz-2026-12-12', rosto: 'sim, pode' });
+    expect(guardada.idade).toMatch(/^tenho 25/);
+    expect(pedidosDa(m, comSim)[0].consentimento_prova).not.toContain('529.982.247-25');
+    const semSim = await chamada(m);
+    await m.ctrl.pedido(TOKEN, semSim, { nome: 'Rodrigo Alves', tipo: 'visita', consentimento_rosto: false, prova_consentimento: prova } as any);
+    expect(pedidosDa(m, semSim)[0].consentimento_prova ?? null).toBeNull();
+    const invalida = await chamada(m);
+    await m.ctrl.pedido(TOKEN, invalida, { nome: 'Rodrigo Alves', tipo: 'visita', consentimento_rosto: true, maior_idade: true, prova_consentimento: 'sim' } as any);
+    expect(pedidosDa(m, invalida)[0].consentimento_prova ?? null).toBeNull();
+  });
+
   it('R-enum: "(esperado hoje)" só quando o documento bate com o do convite de hoje (o nome sozinho não)', async () => {
     const m = montar();
     const id = await chamada(m);

@@ -319,11 +319,15 @@ describe('regiaoRekognition', () => {
     else process.env['REKOGNITION_REGIAO'] = antes;
   });
 
-  it('padrão us-east-1; REKOGNITION_REGIAO troca', () => {
+  // D00 (12/12): o padrão era us-east-1 e nada no deploy fixava a variável — um ambiente recriado sem
+  // ela mandava a imagem do rosto para fora do Brasil em silêncio. Padrão: São Paulo.
+  it('padrão sa-east-1 (nunca us-east-1); REKOGNITION_REGIAO troca', () => {
     delete process.env['REKOGNITION_REGIAO'];
-    expect(regiaoRekognition()).toBe('us-east-1');
-    process.env['REKOGNITION_REGIAO'] = ' sa-east-1 ';
     expect(regiaoRekognition()).toBe('sa-east-1');
+    process.env['REKOGNITION_REGIAO'] = '   ';
+    expect(regiaoRekognition()).toBe('sa-east-1');
+    process.env['REKOGNITION_REGIAO'] = ' us-west-2 ';
+    expect(regiaoRekognition()).toBe('us-west-2');
   });
 });
 

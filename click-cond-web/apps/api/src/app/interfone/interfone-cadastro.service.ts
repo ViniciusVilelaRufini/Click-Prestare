@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { StorageService } from '../common/storage/storage.service';
+import { PREFIXOS_FOTO_VISITANTE, StorageService } from '../common/storage/storage.service';
+import { apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialService } from '../facial/facial.service';
 import { contextoVisita, diaSemanaBrt, vigenteParaEntrada, visitaAtiva } from '../facial/escolha-visita.util';
@@ -25,6 +26,26 @@ import { mascararDocumento } from '../common/auditoria-redacao.util';
 /** N4 (análise de 10/12): onde há custo de identidade (CPF, foto e rosto), o agnome de um lado só também separa. */
 const AGNOME_ESTRITO = { agnome: 'estrito' } as const;
 
+/** C06 (12/12): onde a declaração foi colhida e a prova do sim (ver ConsentimentosTerceirosService.registrar). */
+type VinculoDaDeclaracao = { idChamada?: number | null; idPedido?: number | null; prova?: string | null; versao?: string | null };
+
+/**
+ * C06 (12/12): o pedido da portaria virtual liga a declaração à chamada e ao pedido, e a prova que a
+ * voz conferiu (falas mascaradas) leva a versão das perguntas que o visitante ouviu. Pedido sem prova
+ * (voz antiga) ou com prova ilegível: só o vínculo.
+ */
+function vinculoDoPedido(p: { id: number; id_chamada?: number | null; consentimento_prova?: string | null }): VinculoDaDeclaracao {
+  const vinculo: VinculoDaDeclaracao = { idPedido: p.id, idChamada: p.id_chamada ?? null };
+  if (!p.consentimento_prova) return vinculo;
+  try {
+    const prova = JSON.parse(p.consentimento_prova);
+    if (typeof prova?.versao === 'string') return { ...vinculo, prova: p.consentimento_prova, versao: prova.versao };
+  } catch {
+    // Prova ilegível: fica só o vínculo.
+  }
+  return vinculo;
+}
+
 /**
  * O nome que o visitante DISSE (revisão 10/12): nome_ouvido quando o pedido mostra a grafia do cadastro
  * achado pelo CPF, senão nome_falado. Bloqueio, vínculo da Pessoa, rosto e convite conferem este —
@@ -38,6 +59,8 @@ export function nomeDito(p: { nome_falado: string | null; nome_ouvido?: string |
 export const CATEGORIA_PORTARIA_VIRTUAL = 'Portaria virtual';
 /** Teto da foto do facial copiada para o cadastro (o snapshot tem poucas centenas de KB). */
 const FOTO_MAX_BYTES = 5 * 1024 * 1024;
+/** Onde pode estar a foto de rosto de uma Pessoa trocada aqui: visitantes/, convites/ ou o recorte em interfone/rosto/. */
+const PREFIXOS_FOTO_PESSOA_TROCADA: readonly string[] = [...PREFIXOS_FOTO_VISITANTE, 'interfone/'];
 /** A janela da visita nunca começa a menos disto do fim (autorizar às 23:59:59 ainda vale). */
 const JANELA_MIN_MS = 60_000;
 /** Visitas abertas da Pessoa na unidade conferidas para reaproveitar. */
@@ -586,8 +609,8 @@ export class InterfoneCadastroService {
     // o rosto — a foto nova ENTRA NO LUGAR da antiga (diferente da portaria virtual, que nunca reescreve
     // a foto de uma Pessoa existente). Só a foto tirada neste formulário (`fotoNova`, revisão I2: nunca
     // uma foto anterior da chamada, ex. a da IA) e, para trocar uma foto que já existe, só com o
-    // "é a mesma pessoa" do porteiro (revisão I1). O arquivo antigo fica no bucket (a chave vai na
-    // auditoria para a limpeza futura).
+    // "é a mesma pessoa" do porteiro (revisão I1). A chave antiga vai na auditoria e o arquivo antigo
+    // sai do bucket se nada mais o referencia (C10, 12/12: antes ficava lá para sempre).
     const confirmou = e.confirmouMesmaPessoa === true;
     let fotoSubstituida = false;
     let fotoAntiga: string | null = null;
@@ -628,6 +651,7 @@ export class InterfoneCadastroService {
           fotoAntiga = pessoa.foto_pessoa ?? null;
           fotoSubstituida = !!fotoAntiga;
           pessoa = { ...pessoa, foto_pessoa: foto };
+          this.apagarFotoSubstituida(fotoAntiga);
         }
       }
     }
@@ -666,7 +690,7 @@ export class InterfoneCadastroService {
       const vigente = achada?.aberta ? achada.visita : null;
       if (vigente) {
         let rostoEnviado = false;
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo, { idChamada: e.idChamada });
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita aberta ${vigente.id}.`);
         if (fotoSubstituida || fotoRegistro) {
           await this.auditoria?.registrar({
@@ -713,7 +737,7 @@ export class InterfoneCadastroService {
           });
         }
         let rostoEnviado = false;
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo, { idChamada: e.idChamada });
         else if (estende && nomeCompletoBate && fotoDeRosto) await this.syncRosto(pessoa.id);
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita ${comPin.id} (PIN mantido)${estende ? ', término estendido' : ''}.`);
         await this.auditoria?.registrar({
@@ -785,7 +809,7 @@ export class InterfoneCadastroService {
 
     // 7. Consentimento (declarado pelo porteiro ou pelo morador) antes do sync.
     let rostoEnviado = false;
-    if (rostoNaVisita && pessoaVisita?.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo);
+    if (rostoNaVisita && pessoaVisita?.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo, { idChamada: e.idChamada });
     // Rodada de correções (I1): a Pessoa reaproveitada que já tem rosto ("Rosto já cadastrado" no app,
     // sem a caixa) ganhou uma visita nova — o sync de sempre leva a validade nova ao facial agora, com
     // a declaração que ela já tem (o syncPessoa confere; sem ela, nada vai). Nenhuma foto é trocada.
@@ -904,8 +928,8 @@ export class InterfoneCadastroService {
       !(await this.temVisitaAberta(pessoa.id, agora));
     // Decisão do dono (30/11): o morador autorizou e a Pessoa foi achada pelo DOCUMENTO deste pedido com
     // o nome completo batendo (nunca só por sobrenomes): a foto nova (consentimento + recorte aprovado)
-    // SUBSTITUI a do cadastro — o rosto é reenviado abaixo. A chave antiga vai na auditoria (limpeza
-    // futura do arquivo). Auditoria M1 (01/12): o documento foi só DITO — a troca exige que a Pessoa
+    // SUBSTITUI a do cadastro — o rosto é reenviado abaixo. A chave antiga vai na auditoria e o
+    // arquivo sai do bucket se nada mais o referencia (C10, 12/12). Auditoria M1 (01/12): o documento foi só DITO — a troca exige que a Pessoa
     // não tenha visita aberta em outra unidade e que o CompareFaces diga que é a mesma pessoa; senão
     // a foto antiga fica, nada vai ao facial (a visita desta unidade sai, só com o PIN), a recusa é
     // auditada e o síndico é alertado.
@@ -945,6 +969,7 @@ export class InterfoneCadastroService {
             descricao: `Foto de "${pessoa.nome}" substituída pela portaria virtual, autorizada pelo morador ${morador}`,
             detalhes: { origem: 'portaria_virtual', id_pedido: p.id, id_chamada: p.id_chamada, foto_substituida: true, ...(antiga ? { foto_antiga: antiga } : {}) },
           });
+          this.apagarFotoSubstituida(antiga);
         }
       }
     }
@@ -997,7 +1022,7 @@ export class InterfoneCadastroService {
           ressincronizar = w.count === 1;
           this.logger.log(`Interfone: pedido ${p.id} reaproveitou o convite ${doDia.id} antes do horário (início antecipado).`);
         }
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa, undefined, undefined, vinculoDoPedido(p));
         // Rosto que já estava no aparelho com o início antigo: o sync de sempre (confere o consentimento).
         // Ligada só pela tolerância: o rosto dela não é reenviado (quem está no portão pode ser outro).
         else if (ressincronizar && fotoDeRosto && !porTolerancia) await this.syncRosto(pessoa.id);
@@ -1054,7 +1079,7 @@ export class InterfoneCadastroService {
     if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
       await this.prisma.visitas.update({ where: { id: visita.id }, data: { data_entrada: aberta } });
     }
-    if (rostoNaVisita && visita.pessoa?.foto_pessoa) await this.consentirESincronizar(p, visita.pessoa);
+    if (rostoNaVisita && visita.pessoa?.foto_pessoa) await this.consentirESincronizar(p, visita.pessoa, undefined, undefined, vinculoDoPedido(p));
     const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
     const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
     await this.auditoria?.registrar({
@@ -1262,6 +1287,7 @@ export class InterfoneCadastroService {
     pessoa: { id: number; doc_identificacao?: string | null; tipo_pessoa?: string | null },
     declarante: string = DECLARANTE_PORTARIA_VIRTUAL,
     rotulo = `pedido ${p.id}`,
+    vinculo: VinculoDaDeclaracao = {},
   ): Promise<boolean> {
     if (!this.consentimentos) {
       this.logger.warn(`Interfone: ${rotulo} sem o serviço de consentimentos — rosto não enviado ao facial.`);
@@ -1277,6 +1303,7 @@ export class InterfoneCadastroService {
         maiorIdade: true,
         declaradoPorId: null,
         declaradoPorNome: declarante,
+        ...vinculo,
       });
     } catch (e: any) {
       this.logger.warn(`Interfone: consentimento (${rotulo}) não gravado — rosto não enviado ao facial: ${e?.message ?? e}`);
@@ -1720,6 +1747,16 @@ export class InterfoneCadastroService {
   }
 
   /** A foto do facial (no bucket) copiada para a pasta dos visitantes (ou a de registro); null sem foto ou se falhar. */
+  /**
+   * C10 (12/12): a foto trocada ficava no bucket para sempre ("limpeza futura" que não existia). Em
+   * segundo plano (nunca lança, não atrasa a resposta): só apaga se nenhuma linha ainda a referencia —
+   * a mesma URL pode seguir numa visita legada, num convite ou num pedido anterior.
+   */
+  private apagarFotoSubstituida(url: string | null | undefined): void {
+    if (!url) return;
+    void apagarFotosSemReferencia(this.prisma, this.storage, [url], PREFIXOS_FOTO_PESSOA_TROCADA, this.logger);
+  }
+
   private async subirFoto(foto: string | null, pasta: FotoDeRegistro['pasta'] = 'visitantes'): Promise<string | null> {
     if (!foto || !this.storage) return null;
     try {

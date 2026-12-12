@@ -1,5 +1,9 @@
+jest.mock('../common/storage/fotos-sem-referencia', () => ({
+  ...jest.requireActual('../common/storage/fotos-sem-referencia'),
+  apagarFotosSemReferencia: jest.fn(async () => ({ apagadas: 0, mantidas: 0, falhas: 0 })),
+}));
 import { CrmCondominiosService } from './crm-condominios.service';
-import { PREFIXOS_FOTO_MORADOR } from '../common/storage/storage.service';
+import { PREFIXOS_VARREDURA_FOTOS, apagarFotosSemReferencia } from '../common/storage/fotos-sem-referencia';
 
 /**
  * Moradores.id_condominio é anulável e fk_mor_cond é ON DELETE SET NULL: o delete do condomínio
@@ -44,6 +48,12 @@ describe('CrmCondominiosService.purgar — cadastros de morador não ficam órf�
           return opts.refsFoto ?? 0; // outra referência à mesma foto
         }),
       },
+      // C10 (12/12): fotos das demais tabelas do condomínio, que a cascata leva.
+      pessoas: { findMany: jest.fn(async () => [{ foto_pessoa: 'https://b/visitantes/p.jpg', foto_documento: 'https://b/visitantes/pd.jpg' }]) },
+      visitantes: { findMany: jest.fn(async () => [{ foto_pessoa: 'https://b/convites/v.jpg', foto_documento: null }]) },
+      prestadores_servico: { findMany: jest.fn(async () => [{ foto_pessoa: 'https://b/prestadores/s.jpg', foto_documento: null }]) },
+      interfone_Chamadas: { findMany: jest.fn(async () => [{ foto: 'https://b/interfone/c.jpg' }]) },
+      interfone_Pedidos: { findMany: jest.fn(async () => [{ foto: 'https://b/interfone/rosto/r.jpg' }]) },
       funcionarios: { findMany: jest.fn(async () => []), count: jest.fn(async () => 0) },
       apartamentos: { count: jest.fn(async () => 0) },
       apartamentos_Users: { findMany: jest.fn(async () => []), count: jest.fn(async () => 0) },
@@ -85,16 +95,31 @@ describe('CrmCondominiosService.purgar — cadastros de morador não ficam órf�
     expect(r.contasPreservadas).toBe(0);
   });
 
-  it('apaga do storage a foto do cadastro que mais nada referencia', async () => {
-    const { svc, storage } = build();
+  it('depois da transação, apaga as fotos de TODAS as tabelas que a cascata leva (só as sem referência)', async () => {
+    (apagarFotosSemReferencia as jest.Mock).mockClear();
+    const { svc, prisma, storage, ordem } = build();
+    (apagarFotosSemReferencia as jest.Mock).mockImplementationOnce(async () => {
+      ordem.push('apagar-fotos');
+      return { apagadas: 0, mantidas: 0, falhas: 0 };
+    });
     await svc.purgar(1, 'Cond QA', 'op@x.com');
-    expect(storage.deleteUrl).toHaveBeenCalledWith(FOTO, PREFIXOS_FOTO_MORADOR);
-  });
-
-  it('foto ainda usada em outro cadastro/conta fica no storage', async () => {
-    const { svc, storage } = build({ refsFoto: 1 });
-    await svc.purgar(1, 'Cond QA', 'op@x.com');
-    expect(storage.deleteUrl).not.toHaveBeenCalled();
+    expect(apagarFotosSemReferencia).toHaveBeenCalledTimes(1);
+    const [p, s, urls, prefixos] = (apagarFotosSemReferencia as jest.Mock).mock.calls[0];
+    expect(p).toBe(prisma);
+    expect(s).toBe(storage);
+    expect([...urls].sort()).toEqual(
+      [
+        FOTO,
+        'https://b/visitantes/p.jpg',
+        'https://b/visitantes/pd.jpg',
+        'https://b/convites/v.jpg',
+        'https://b/prestadores/s.jpg',
+        'https://b/interfone/c.jpg',
+        'https://b/interfone/rosto/r.jpg',
+      ].sort(),
+    );
+    expect(prefixos).toEqual(PREFIXOS_VARREDURA_FOTOS);
+    expect(ordem.indexOf('apagar-fotos')).toBeGreaterThan(ordem.indexOf('delete-condominio'));
   });
 
   it('não apaga faturas nem disparos do CRM', async () => {

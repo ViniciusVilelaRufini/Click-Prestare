@@ -61,6 +61,8 @@ const NOME_MAX = 120;
 const MOTIVO_MAX = 255;
 const DOCUMENTO_MAX = 50;
 const EMPRESA_MAX = 120;
+/** Interfone_Pedidos.consentimento_prova (VARCHAR 500). */
+const PROVA_MAX = 500;
 
 export type EstadoPedido = 'pendente' | 'autorizado' | 'negado' | 'expirado';
 
@@ -147,6 +149,11 @@ export interface EntradaPedido {
    */
   consentimentoRosto?: boolean | null;
   /**
+   * C06 (12/12): prova do sim ao rosto conferida pela voz (JSON {versao, rosto, idade}, falas
+   * mascaradas). Só com `consentimentoRosto` true; o Autorizar a grava com a declaração.
+   */
+  consentimentoProva?: string | null;
+  /**
    * Portaria virtual (10/12): o nome como foi ouvido, quando `nome` é a grafia do cadastro achado pelo
    * CPF. Só o servidor usa (bloqueio, vínculo, rosto); o app, o console e a central veem `nome`.
    */
@@ -226,6 +233,8 @@ function normalizarEntrada(e: EntradaPedido) {
     // Resposta do visitante sobre o rosto: só nos tipos que cadastram; não perguntado → null.
     consentimentoRosto:
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && typeof e.consentimentoRosto === 'boolean' ? e.consentimentoRosto : null,
+    consentimentoProva:
+      TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && e.consentimentoRosto === true ? textoCurto(e.consentimentoProva, PROVA_MAX) : null,
   };
 }
 
@@ -381,6 +390,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         empresa: e.empresa,
         cadastrar: e.cadastrar ? 1 : 0,
         consentimento_rosto: e.consentimentoRosto === null ? null : e.consentimentoRosto ? 1 : 0,
+        ...(e.consentimentoProva ? { consentimento_prova: e.consentimentoProva } : {}),
         foto: c.foto ?? null,
         estado: 'pendente',
         created_at: new Date(this.agora()),

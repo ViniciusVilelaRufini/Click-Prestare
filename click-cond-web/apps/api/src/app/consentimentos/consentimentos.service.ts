@@ -13,8 +13,11 @@ import { usuarioTemVinculoEmOutroCondominio } from '../common/vinculos-usuario.u
  * anterior vê a tela de novo. Sem versão, "aceitei" é uma afirmação sobre um
  * texto que ninguém sabe mais qual era.
  *
- * 2026-11: portaria virtual do interfone (voz do visitante processada pela AWS nos EUA; o
- * visitante cadastrado pela portaria virtual tem a biometria autorizada pelo morador).
+ * 2026-11: portaria virtual do interfone (voz do visitante processada pela AWS nos EUA). C06
+ * (12/12): o comentário dizia que a biometria desse visitante era "autorizada pelo morador" — é o
+ * próprio visitante quem autoriza, por voz (política, seções 5 e 9). A declaração colhida pela voz
+ * grava a versão das perguntas que ele ouviu (VERSAO_PERGUNTAS_CONSENTIMENTO do serviço de voz),
+ * não esta.
  */
 export const POLITICA_VERSAO = '2026-11';
 
@@ -216,6 +219,34 @@ export class ConsentimentosService {
    */
   async biometriaAutorizadaPorUsuario(ids: number[]): Promise<Map<number, boolean>> {
     return lerBiometriaAutorizada(this.prisma, ids);
+  }
+
+  /**
+   * C11 (12/12): depois de gravar a declaração de biometria de um terceiro, reavalia o rosto dele nos
+   * terminais na hora — revogar tem de tirar o rosto (art. 8º §5º e 18 IX); antes era só um INSERT e
+   * o rosto seguia abrindo o portão. A fonte vem explícita da tela porque o par (tipo 'prestador', id)
+   * pode ser de Prestadores_servico ou de Pessoas. Só mexe em cadastro do condomínio da rota. Nunca
+   * lança: a declaração já está gravada e o tick de sincronização re-tenta.
+   */
+  async sincronizarRostoDoTerceiro(
+    idCondominio: number,
+    fonte: 'prestador_servico' | 'pessoa',
+    idPessoa: number,
+  ): Promise<void> {
+    try {
+      if (!this.prisma.isConnected || !Number.isInteger(idPessoa) || idPessoa <= 0) return;
+      if (fonte === 'prestador_servico') {
+        const p = await this.prisma.prestadores_servico.findUnique({ where: { id: idPessoa }, select: { id_condominio: true } });
+        if (p?.id_condominio !== idCondominio) return;
+        await this.facial.syncPrestadorServico(idPessoa);
+      } else if (fonte === 'pessoa') {
+        const p = await this.prisma.pessoas.findUnique({ where: { id: idPessoa }, select: { id_condominio: true } });
+        if (p?.id_condominio !== idCondominio) return;
+        await this.facial.syncPessoa(idPessoa);
+      }
+    } catch (e: any) {
+      this.logger.warn(`Rosto do terceiro ${fonte} ${idPessoa} não ressincronizado agora (o tick re-tenta): ${e?.message ?? e}`);
+    }
   }
 
   /**

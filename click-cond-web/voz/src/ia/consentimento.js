@@ -5,6 +5,13 @@
 // na resposta do visitante à pergunta; na dúvida, falso. A fala que justificou o sim é a prova
 // (vai para o log, mascarada).
 
+/**
+ * C06 (12/12): versão do texto das perguntas do rosto e da idade (PERGUNTA_ROSTO e PERGUNTA_IDADE em
+ * prompt.js) — vai na prova e é gravada como a versão da declaração, no lugar da versão da política
+ * do app. Mudou o texto? Suba esta versão (o teste fixa o hash das perguntas e avisa).
+ */
+export const VERSAO_PERGUNTAS_CONSENTIMENTO = 'voz-2026-12-12';
+
 /** Sem acento, minúsculas, só letras, números e espaço. */
 function simples(v) {
   return String(v ?? '')

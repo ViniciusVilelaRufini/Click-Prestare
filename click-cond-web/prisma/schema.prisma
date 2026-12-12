@@ -2059,6 +2059,14 @@ model Consentimentos_Terceiros {
   declarado_por_id   Int?
   declarado_por_nome String? @db.VarChar(255)
   registrado_em      DateTime @default(now()) @db.DateTime(0)
+  /// C06 (12/12): declaração colhida numa chamada do interfone (portaria virtual, porteiro ou morador na
+  /// chamada) e o pedido ao morador (só portaria virtual). Sem FK: a prova fica mesmo se a chamada sair.
+  /// prisma/sql/2026-12-12-consentimento-prova-ia.sql
+  id_chamada         Int?
+  id_pedido          Int?
+  /// C06 (12/12): prova do sim dito à portaria virtual — JSON {versao, rosto, idade} com as falas do
+  /// visitante mascaradas (sem documento nem telefone). Fica enquanto a declaração existir.
+  prova              String?  @db.VarChar(500)
 
   condominio Condominios @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_consent3_cond")
 
@@ -2682,6 +2690,12 @@ model Interfone_Pedidos {
   /// 23:59 e disse ter 18 anos ou mais; 0 = não autorizou (cadastro sem foto, só PIN); null = não
   /// perguntado (central, entrega, outro).
   consentimento_rosto Int?               @db.TinyInt
+  /// C06 (12/12): prova do sim (JSON {versao, rosto, idade}, falas mascaradas) que a voz conferiu na
+  /// transcrição; o Autorizar a copia para Consentimentos_Terceiros.prova. Sai na anonimização (90 dias).
+  consentimento_prova String?            @db.VarChar(500)
+  /// C07/C12 (12/12): quando a retenção (90 dias) tirou motivo, recado, documento e empresa e reduziu o
+  /// nome às iniciais. Null = ainda não passou. prisma/sql/2026-12-12-interfone-pedidos-anonimizado.sql
+  anonimizado_em      DateTime?          @db.DateTime(0)
   created_at          DateTime           @default(now()) @db.DateTime(0)
   chamada             Interfone_Chamadas @relation(fields: [id_chamada], references: [id], onDelete: Cascade, map: "fk_ipd_chamada")
   condominio          Condominios        @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_ipd_cond")

@@ -20,6 +20,25 @@ export interface DeclaracaoTerceiro extends AlvoTerceiro {
   /** Users.id de quem colheu; nulo para o porteiro, que não tem conta. */
   declaradoPorId?: number | null;
   declaradoPorNome?: string | null;
+  /** C06 (12/12): chamada do interfone e pedido ao morador em que a declaração foi colhida. */
+  idChamada?: number | null;
+  idPedido?: number | null;
+  /** C06 (12/12): prova do sim dito à portaria virtual (JSON curto, falas mascaradas). */
+  prova?: string | null;
+  /**
+   * C06 (12/12): versão do texto que o titular ouviu (ex.: a das perguntas da voz). Sem ela, a da
+   * política do app (POLITICA_VERSAO).
+   */
+  versao?: string | null;
+}
+
+/** A versão gravada: a do texto ouvido, quando válida (cabe em VARCHAR 20); senão a da política. */
+function versaoDaDeclaracao(v: string | null | undefined): string {
+  return typeof v === 'string' && /^[\w.-]{1,20}$/.test(v) ? v : POLITICA_VERSAO;
+}
+
+function inteiroPositivo(v: unknown): v is number {
+  return Number.isInteger(v) && (v as number) > 0;
 }
 
 /**
@@ -112,12 +131,16 @@ export class ConsentimentosTerceirosService {
         tipo_pessoa: dados.tipoPessoa,
         id_pessoa: dados.idPessoa,
         doc,
-        versao: POLITICA_VERSAO,
+        versao: versaoDaDeclaracao(dados.versao),
         aceito: dados.biometria ? 1 : 0,
         maior_idade: dados.maiorIdade ? 1 : 0,
         declarado_por_id: dados.declaradoPorId ?? null,
         declarado_por_nome: dados.declaradoPorNome ?? null,
         registrado_em: new Date(),
+        // Só quando veio: a API antiga (sem as colunas) nunca recebe estes campos.
+        ...(inteiroPositivo(dados.idChamada) ? { id_chamada: dados.idChamada } : {}),
+        ...(inteiroPositivo(dados.idPedido) ? { id_pedido: dados.idPedido } : {}),
+        ...(typeof dados.prova === 'string' && dados.prova.trim() ? { prova: dados.prova.slice(0, 500) } : {}),
       },
     });
 
@@ -126,7 +149,7 @@ export class ConsentimentosTerceirosService {
         `biometria=${dados.biometria}, maior_idade=${dados.maiorIdade}, por=${dados.declaradoPorNome ?? '-'}`,
     );
 
-    return { ok: true, versao: POLITICA_VERSAO };
+    return { ok: true, versao: versaoDaDeclaracao(dados.versao) };
   }
 
   // ===================== Convite por link =====================

@@ -191,6 +191,30 @@ nginx -t || falhar "configuração do nginx inválida"
 install -d -m 755 /etc/letsencrypt/renewal-hooks/deploy
 install -m 755 "$DEST/deploy/hook-renovacao.sh" /etc/letsencrypt/renewal-hooks/deploy/prestare.sh
 
+# 7d. journald: registros técnicos por no máximo 30 dias -------------------
+# C07 (12/12): a política de privacidade promete 30 dias para os registros técnicos; o journald só
+# tinha teto por tamanho e guardava, sem prazo, nomes abreviados e as falas de consentimento.
+# Revisão (12/12): MaxRetentionSec só apaga arquivos já arquivados, e o ativo só gira por tamanho ou
+# por MaxFileSec (padrão 1 mês); com pouco volume a fala ficava até ~60 dias. MaxFileSec=1day fecha o
+# arquivo todo dia, e o teto real vira 31 dias. ForwardToSyslog=no corta a cópia que o rsyslog do
+# Debian/Ubuntu grava em /var/log/syslog, que segue o logrotate e não esta configuração.
+install -d -m 755 /etc/systemd/journald.conf.d
+JOURNALD_CONF='[Journal]
+MaxRetentionSec=30day
+MaxFileSec=1day
+ForwardToSyslog=no
+'
+if ! printf '%s' "$JOURNALD_CONF" | cmp -s - /etc/systemd/journald.conf.d/prestare.conf; then
+  printf '%s' "$JOURNALD_CONF" > /etc/systemd/journald.conf.d/prestare.conf
+  systemctl restart systemd-journald || log "AVISO: systemd-journald não reiniciou"
+  log "journald: retenção de 30 dias, arquivo diário, sem repassar ao syslog"
+fi
+# rsyslog com imjournal lê o journal direto e não depende do ForwardToSyslog: aí o /var/log/syslog
+# volta a ter cópia com o prazo do logrotate. Não mexemos no arquivo do pacote; só avisamos.
+if command -v rsyslogd >/dev/null 2>&1   && grep -rqs '^[^#]*imjournal' /etc/rsyslog.conf /etc/rsyslog.d; then
+  log "AVISO: rsyslog lê o journal (imjournal); confira se /etc/logrotate.d/rsyslog guarda no máximo 30 dias"
+fi
+
 # 8. systemd -----------------------------------------------------------------
 sed "s#__NODE__#$NODE_BIN#" "$DEST/deploy/prestare-voz.service" > /etc/systemd/system/prestare-voz.service.novo
 mv -f /etc/systemd/system/prestare-voz.service.novo /etc/systemd/system/prestare-voz.service

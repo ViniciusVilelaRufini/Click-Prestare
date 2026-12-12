@@ -22,6 +22,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { executarComLock } from '../common/lock-distribuido';
 import { NotificationsService } from '../notifications/notifications.service';
 import { type Gravados, PREFIXOS_FOTO_VISITANTE, StorageService, umaVez } from '../common/storage/storage.service';
+import { apagarFotosSemReferencia, fotosSubstituidas } from '../common/storage/fotos-sem-referencia';
 import { FacialService } from '../facial/facial.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
@@ -91,6 +92,8 @@ export { AUTORIZACAO_EXPIRACAO_MS };
 // Tolerância depois do fim da janela (15 min): constante única em common/,
 // a mesma do terminal facial; reexportada para os imports existentes.
 export { TOLERANCIA_JANELA_MS };
+/** Pasta das fotos do interfone (a mesma de PREFIXOS_FOTO_INTERFONE; sem importar o serviço do interfone aqui). */
+const PREFIXOS_FOTO_DO_INTERFONE: readonly string[] = ['interfone/'];
 /** Visitas mais recentes de cada pessoa na lista da portaria (as em aberto entram sempre). */
 const VISITAS_POR_PESSOA_NA_LISTA = 20;
 /** Janela da visita aberta por um pedido de autorização: agora → +4 h. */
@@ -2363,6 +2366,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         doc_identificacao: true,
         nome: true,
         foto_pessoa: true,
+        // C10 (12/12): a exclusão da pessoa apaga também o arquivo do documento.
+        foto_documento: true,
       },
     });
 
@@ -2449,6 +2454,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
           this.logger.warn(`Unsync facial pessoa removida (${faceId}): ${err?.message ?? err}`),
         );
     }
+
+    // C10 (12/12): os arquivos saíam do alcance junto com as linhas. Só o que nada mais referencia.
+    await apagarFotosSemReferencia(
+      this.prisma,
+      this.storage,
+      registros.flatMap((r: any) => [r.foto_pessoa, r.foto_documento]),
+      PREFIXOS_FOTO_VISITANTE,
+      this.logger,
+    );
 
     return { ok: true, removidos: result.count };
   }
@@ -3699,6 +3713,35 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * C12 (12/12): pedidos do interfone ligados às visitas (por `id_visita`, sem FK) e as chamadas deles
+   * (ou a chamada que cadastrou a visita) — o que a exclusão da Pessoa precisa anonimizar.
+   */
+  private async rastroNoInterfone(
+    idsVisitas: number[],
+  ): Promise<{ pedidos: number[]; chamadas: number[]; fotos: string[] }> {
+    const vazio = { pedidos: [], chamadas: [], fotos: [] };
+    if (!idsVisitas.length) return vazio;
+    const pedidos = await this.prisma.interfone_Pedidos.findMany({
+      where: { id_visita: { in: idsVisitas } },
+      select: { id: true, id_chamada: true, foto: true },
+    });
+    const idsChamadasDosPedidos = [...new Set(pedidos.map((p) => p.id_chamada))];
+    const chamadas = await this.prisma.interfone_Chamadas.findMany({
+      where: {
+        OR: [
+          ...(idsChamadasDosPedidos.length ? [{ id: { in: idsChamadasDosPedidos } }] : []),
+          { id_visita_cadastro: { in: idsVisitas } },
+        ],
+      },
+      select: { id: true, foto: true },
+    });
+    const fotos = [...pedidos.map((p) => p.foto), ...chamadas.map((c) => c.foto)].filter(
+      (u): u is string => typeof u === 'string' && !!u,
+    );
+    return { pedidos: pedidos.map((p) => p.id), chamadas: chamadas.map((c) => c.id), fotos };
+  }
+
+  /**
    * Caminho novo de `removerPessoa()` (flag ligada): apaga a `Pessoa`
    * inteira. `Visitas.pessoa` tem `onDelete: Cascade`, então apagar a
    * `Pessoa` já apaga todas as visitas dela — sem a heurística de
@@ -3717,12 +3760,43 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       select: { id: true },
     });
     const ids = visitas.map((v) => v.id);
+    const rastro = await this.rastroNoInterfone(ids);
 
     await this.prisma.$transaction([
       this.prisma.vagas.updateMany({
         where: { id_visita: { in: ids } },
         data: { id_visita: null, ativo: 0 },
       }),
+      // C12 (12/12): Interfone_Pedidos.id_visita não tem FK — o pedido seguia com o nome, o motivo e a foto
+      // de quem foi removido, sem caminho para achá-lo depois. Fica o registro (horário, unidade,
+      // resultado, quem respondeu) sem identificar a pessoa; a chamada perde a conversa e a foto.
+      ...(rastro.pedidos.length
+        ? [
+            this.prisma.interfone_Pedidos.updateMany({
+              where: { id: { in: rastro.pedidos } },
+              data: {
+                nome_falado: 'Visitante',
+                nome_ouvido: null,
+                motivo: null,
+                mensagem: null,
+                documento: null,
+                empresa: null,
+                foto: null,
+                consentimento_prova: null,
+                id_visita: null,
+                anonimizado_em: new Date(),
+              },
+            }),
+          ]
+        : []),
+      ...(rastro.chamadas.length
+        ? [
+            this.prisma.interfone_Chamadas.updateMany({
+              where: { id: { in: rastro.chamadas } },
+              data: { ia_resumo: null, ia_transcricao: null, foto: null },
+            }),
+          ]
+        : []),
       this.prisma.pessoas.delete({ where: { id: pessoa.id } }),
     ]);
 
@@ -3744,6 +3818,20 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
         .catch((err: any) =>
           this.logger.warn(`Unsync facial pessoa removida (${pessoa.face_id}): ${err?.message ?? err}`),
         );
+    }
+
+    // C10 (12/12): rosto e documento da Pessoa ficavam no bucket sem nenhuma linha apontando para
+    // eles. Saem depois do commit, só se nada mais os referencia (a mesma URL é copiada para
+    // Visitantes, convite e pedido do interfone); o que falhar a varredura diária de órfãos apaga.
+    await apagarFotosSemReferencia(
+      this.prisma,
+      this.storage,
+      [pessoa.foto_pessoa, pessoa.foto_documento],
+      PREFIXOS_FOTO_VISITANTE,
+      this.logger,
+    );
+    if (rastro.fotos.length) {
+      await apagarFotosSemReferencia(this.prisma, this.storage, rastro.fotos, PREFIXOS_FOTO_DO_INTERFONE, this.logger);
     }
 
     return { ok: true, removidos: ids.length };
@@ -3895,6 +3983,21 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       dto.bloqueado !== undefined;
     if (campoFacialMudou) {
       this.fireFacialSyncPessoa(pessoa.id);
+    }
+
+    // C10 (12/12): a foto trocada ficava no bucket para sempre. Depois da gravação, a antiga sai se nada
+    // mais a referencia (nunca lança; o que falhar a varredura diária de órfãos apaga).
+    if (fotoPes !== undefined || fotoDoc !== undefined) {
+      await apagarFotosSemReferencia(
+        this.prisma,
+        this.storage,
+        fotosSubstituidas(fotosDaPessoa, [
+          fotoPes !== undefined ? fotoPes : pessoa.foto_pessoa,
+          fotoDoc !== undefined ? fotoDoc : pessoa.foto_documento,
+        ]),
+        PREFIXOS_FOTO_VISITANTE,
+        this.logger,
+      );
     }
 
     return { ok: true, atualizados };
