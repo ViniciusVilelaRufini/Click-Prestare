@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conferirConsentimento, respostaSim, idadeDita, avaliarIdade, idadeNaFala } from '../src/ia/consentimento.js';
+import { conferirConsentimento, respostaSim, idadeDita, avaliarIdade, idadeNaFala, rostoNaFala } from '../src/ia/consentimento.js';
 
 // Leva 2, D (auditoria C1): o sim do rosto e a maioridade vêm da FALA do visitante, não da escolha
 // do modelo. Na dúvida, falso.
@@ -179,4 +179,19 @@ test('idadeNaFala: quantas vezes a idade foi perguntada e a avaliação da últi
   const deNovo = conversa('sim', 'tenho six seven', [{ papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'sim, tenho' }]);
   assert.deepEqual(idadeNaFala(deNovo), { perguntas: 2, resposta: 'sim, tenho', avaliacao: 'maior' });
   assert.equal(idadeNaFala([{ papel: 'ia', texto: 'Qual é o seu nome?' }]).perguntas, 0);
+});
+
+// Revisão N3 (12/12): o agente confere o sim ao rosto antes da foto; outra frase da idade também conta.
+test('rostoNaFala: sim, não, ambígua e sem a pergunta', () => {
+  assert.deepEqual(rostoNaFala(conversa('sim, pode', null)), { perguntas: 1, resposta: 'sim, pode', avaliacao: 'sim' });
+  assert.equal(rostoNaFala(conversa('não, prefiro sem', null)).avaliacao, 'nao');
+  assert.equal(rostoNaFala(conversa('pode sem foto', null)).avaliacao, 'ambigua');
+  assert.equal(rostoNaFala(conversa('hã?', null)).avaliacao, 'ambigua');
+  assert.deepEqual(rostoNaFala([{ papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'tenho' }]), { perguntas: 0, resposta: null, avaliacao: 'ambigua' });
+});
+
+test('idadeNaFala: "A senhora tem mais de 18 anos?" e "O senhor é maior de idade?" são a pergunta', () => {
+  for (const p of ['A senhora tem mais de 18 anos?', 'O senhor é maior de idade?']) {
+    assert.equal(idadeNaFala([{ papel: 'ia', texto: p }, { papel: 'visitante', texto: 'Sim, senhora.' }]).perguntas, 1, p);
+  }
 });

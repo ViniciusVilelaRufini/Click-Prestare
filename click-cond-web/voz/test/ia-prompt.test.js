@@ -428,7 +428,7 @@ test('prompt (C08): recusa do rosto e foto reprovada nunca dizem "sem foto"; diz
 // N3 (12/12): o agente segura a foto quando a resposta da idade não é clara e manda uma orientacao.
 test('prompt (N3): tirar_foto com idade_nao_clara ou sem_idade → a IA segue a orientacao', () => {
   const foto = montarPrompt(ctx()).split('\n').find((l) => l.startsWith('- Foto do rosto:')) ?? '';
-  assert.match(foto, /idade_nao_clara ou sem_idade[^.]*orientacao/);
+  assert.match(foto, /idade_nao_clara, sem_idade, consentimento_nao_claro ou sem_consentimento[^.]*orientacao/);
 });
 
 test('prompt (leva 2, E): sem_unidade → identificar a unidade primeiro; entregador consulta esperados_hoje com tipo entrega', () => {

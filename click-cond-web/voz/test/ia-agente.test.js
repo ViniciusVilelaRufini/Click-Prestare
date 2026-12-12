@@ -1351,6 +1351,54 @@ test('N3: menor de idade antes da foto → sem rosto na hora', async () => {
   assert.equal(api.de('iaFoto').length, 0);
 });
 
+// Revisão N3 (12/12): sem a pergunta da idade (ou do rosto) na fala, a foto não ia à API sem nenhuma
+// conferência (snapshot + Rekognition antes de saber se é adulto e se autorizou).
+test('revisão N3: tirar_foto sem a pergunta da idade não chama iaFoto; na 2ª vez sem a pergunta → sem_idade', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.motivo, 'idade_nao_clara');
+  assert.match(r1.orientacao, /Você tem 18 anos ou mais\?/);
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.motivo, 'sem_idade');
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
+test('revisão N3: pergunta da idade com outra frase ("A senhora tem mais de 18 anos?") conta', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa('A senhora tem mais de 18 anos?');
+  t.motor.falarUsuario('Sim, senhora.');
+  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+});
+
+test('revisão N3: tirar_foto sem a pergunta do rosto não chama iaFoto (pergunta de novo; depois sem rosto)', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho.');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.motivo, 'consentimento_nao_claro');
+  assert.match(r1.orientacao, /Você autoriza cadastrar o seu rosto/);
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.motivo, 'sem_consentimento');
+  assert.match(r2.orientacao, /consentimento_rosto falso/);
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
+test('revisão N3: não ao rosto → sem_consentimento na hora, sem foto', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Não, prefiro sem.');
+  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'sem_consentimento');
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
 // -------------------------------------------------------------- tirar_foto (bancada 29/11)
 
 test('tirar_foto: sem argumentos, descrição pede para olhar de frente, perto, sem boné/óculos escuros', () => {
@@ -1834,6 +1882,10 @@ test('avisar_morador: motivo "visitante estrangeiro" força consentimento_rosto=
 // ------------------------------------------------------------------ auditoria M2: foto congelada depois do aviso
 test('auditoria M2: depois de avisar_morador com ok, tirar_foto não chama a API e devolve pedido_em_andamento', async () => {
   const t = await conversando();
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho.');
   await t.motor.chamarFerramenta('tirar_foto', {});
   await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
   const r = await t.motor.chamarFerramenta('tirar_foto', {});

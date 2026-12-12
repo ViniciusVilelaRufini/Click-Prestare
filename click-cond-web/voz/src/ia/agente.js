@@ -12,12 +12,12 @@
 // Quando o agente termina sem morador, o facial já está fora da ponte (o som de
 // indisponível toca nele direto); com o morador, fica na ponte com ele.
 import { randomUUID } from 'node:crypto';
-import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia, PERGUNTA_IDADE, FALA_SEM_ROSTO } from './prompt.js';
+import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia, PERGUNTA_IDADE, PERGUNTA_ROSTO, FALA_SEM_ROSTO } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { conferirConsentimento, idadeNaFala } from './consentimento.js';
+import { conferirConsentimento, idadeNaFala, rostoNaFala } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
@@ -83,8 +83,13 @@ const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador
 const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, com o pedido ao morador em andamento.';
 const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
 const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
-// N3 (12/12): a idade conferida na fala antes da foto (conferirIdadeAntesDaFoto).
+// N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
 const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
+// Revisão N3 (12/12): sem a pergunta na fala, a foto também espera (o rosto antes da idade).
+const ORIENTACAO_IDADE_PERGUNTAR = `Antes da foto, pergunte a idade, numa pergunta sozinha, com esta frase: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
+const ORIENTACAO_ROSTO_PERGUNTAR = `Antes da foto, a pessoa precisa autorizar o rosto. Pergunte, numa pergunta sozinha, com esta frase: "${PERGUNTA_ROSTO}" Com um sim claro, pergunte a idade e chame tirar_foto de novo.`;
+const ORIENTACAO_ROSTO_DE_NOVO = `A resposta sobre o rosto não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_ROSTO}" Com um sim claro, chame tirar_foto de novo.`;
+const ORIENTACAO_SEM_CONSENTIMENTO = `Sem um sim claro ao rosto: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
 const ORIENTACAO_SEM_IDADE = `Sem resposta clara de 18 anos ou mais: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
 // Bancada 29/11 (noite 2): o morador chamado pela IA (chamar_morador) não atendeu ou recusou — o
 // serviço (fim do toque) e a API (recusa) mandam o mesmo texto. Sem aviso feito ainda, a IA é
@@ -250,6 +255,7 @@ export function criarAgente({
     ultimaAtividade: 0,
     avisouSilencio: false,
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
+    fotoSegurada: { rosto: false, idade: false }, // revisão N3: a foto já voltou uma vez para a IA perguntar
     tipoPedido: null, // tipo do avisar_morador com ok (revisão N2: na entrega não há contradição de identidade)
     corteSilencio: null,
     aguardandoMorador: false,
@@ -798,16 +804,29 @@ export function criarAgente({
 
   /**
    * N3 (12/12, chamada 136): à pergunta da idade o visitante disse "tenho six seven" e a IA seguiu para
-   * a foto. Antes da foto o agente confere a resposta na fala (consentimento.js): sem a pergunta, segue
-   * (o aviso ainda passa pelo conferirFala); ambígua na 1ª vez → a IA pergunta de novo; ainda ambígua,
-   * ou menor → sem rosto, sem foto. Devolve a resposta da ferramenta (sem executar) ou null para seguir.
+   * a foto. Antes da foto o agente confere as respostas na fala (consentimento.js): primeiro o sim ao
+   * rosto, depois a maioridade. Ambígua na 1ª vez → a IA pergunta de novo; ainda ambígua, não ou menor →
+   * sem rosto, sem foto. Revisão N3 (12/12): sem a pergunta na fala (a IA pulou ou usou outra frase), a
+   * foto ia à API (snapshot + DetectFaces) sem conferência nenhuma; agora conta como resposta ambígua.
+   * Devolve a resposta da ferramenta (sem executar) ou null para seguir.
    */
-  function conferirIdadeAntesDaFoto() {
+  function conferirConsentimentoAntesDaFoto() {
+    const rosto = rostoNaFala(s.transcricao);
+    if (rosto.avaliacao !== 'sim') {
+      if (rosto.avaliacao === 'ambigua' && rosto.perguntas < 2 && !s.fotoSegurada.rosto) {
+        s.fotoSegurada.rosto = true;
+        log.info(`${tag} tirar_foto segurada: sem sim claro ao rosto na fala (${rosto.perguntas ? 'resposta não clara' : 'sem a pergunta'}; a IA pergunta)`);
+        return { ok: false, motivo: 'consentimento_nao_claro', orientacao: rosto.perguntas ? ORIENTACAO_ROSTO_DE_NOVO : ORIENTACAO_ROSTO_PERGUNTAR };
+      }
+      log.info(`${tag} tirar_foto recusada: sem sim claro ao rosto na fala (${rosto.avaliacao}); segue sem rosto`);
+      return { ok: false, motivo: 'sem_consentimento', orientacao: ORIENTACAO_SEM_CONSENTIMENTO };
+    }
     const { perguntas, avaliacao } = idadeNaFala(s.transcricao);
-    if (!perguntas || avaliacao === 'maior') return null;
-    if (avaliacao === 'ambigua' && perguntas < 2) {
-      log.info(`${tag} tirar_foto segurada: a resposta da idade não ficou clara (a IA pergunta de novo)`);
-      return { ok: false, motivo: 'idade_nao_clara', orientacao: ORIENTACAO_IDADE_DE_NOVO };
+    if (avaliacao === 'maior') return null;
+    if (avaliacao === 'ambigua' && perguntas < 2 && !s.fotoSegurada.idade) {
+      s.fotoSegurada.idade = true;
+      log.info(`${tag} tirar_foto segurada: a resposta da idade não ficou clara (${perguntas ? 'resposta não clara' : 'sem a pergunta'}; a IA pergunta)`);
+      return { ok: false, motivo: 'idade_nao_clara', orientacao: perguntas ? ORIENTACAO_IDADE_DE_NOVO : ORIENTACAO_IDADE_PERGUNTAR };
     }
     log.info(`${tag} tirar_foto recusada: sem maioridade clara na fala (${avaliacao}); segue sem rosto`);
     return { ok: false, motivo: 'sem_idade', orientacao: ORIENTACAO_SEM_IDADE };
@@ -915,8 +934,8 @@ export function criarAgente({
         return { ok: false, motivo: 'pedido_em_andamento' };
       }
       if (nome === 'tirar_foto') {
-        const idade = conferirIdadeAntesDaFoto();
-        if (idade) return idade;
+        const foto = conferirConsentimentoAntesDaFoto();
+        if (foto) return foto;
       }
       // Análise 10/12 (40 chamadas reais): o começo do nome some ("nícius", "Mica", "isso, vilela") e a
       // confirmação falada não pega. Uma vez por chamada, um nome com palavra fora do dicionário IBGE+TSE

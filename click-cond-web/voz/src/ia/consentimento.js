@@ -26,7 +26,9 @@ const NEGACAO = /\b(nao|nem|nunca|jamais|negativo|sem|deixa)\b/;
  */
 const PERGUNTA_ROSTO = /\bautoriza\b.*\b(rosto|reconhecimento facial)\b/;
 /** A pergunta da idade pela frase do prompt (PERGUNTA_IDADE: "Você tem 18 anos ou mais?"). */
-const PERGUNTA_IDADE = /\btem (18|dezoito) anos\b|\b(18|dezoito) anos ou mais\b|\b(e|voce e) maior de idade$/;
+// Revisão N3 (12/12): "A senhora tem mais de 18 anos?" também é a pergunta (sem contar, a foto seguia
+// sem conferência nenhuma).
+const PERGUNTA_IDADE = /\btem (mais de )?(18|dezoito) anos\b|\b(18|dezoito) anos ou mais\b|\b(e|voce e|senhora e|senhor e) maior de (idade|18|dezoito)$/;
 
 /** Sim claro: uma palavra de sim e nenhuma negação na mesma fala. */
 export function respostaSim(texto) {
@@ -129,6 +131,22 @@ export function idadeNaFala(transcricao) {
   const perguntas = lista.filter((f) => f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto))).length;
   const resposta = perguntas ? respostaA(lista, PERGUNTA_IDADE) : null;
   return { perguntas, resposta, avaliacao: resposta == null ? 'ambigua' : avaliarIdade(resposta) };
+}
+
+/**
+ * A pergunta do rosto na conversa (revisão N3, 12/12): quantas vezes a IA perguntou, a resposta à
+ * última vez e a avaliação: 'sim' (sim claro, sem negação), 'nao' (negação sem sim) ou 'ambigua'
+ * (sem pergunta, sem resposta, dúvida, ou sim com negação, como "pode sem foto"). O agente confere
+ * antes da foto: sem um sim claro, a biometria não é capturada.
+ */
+export function rostoNaFala(transcricao) {
+  const lista = Array.isArray(transcricao) ? transcricao : [];
+  const perguntas = lista.filter((f) => f?.papel === 'ia' && PERGUNTA_ROSTO.test(simples(f.texto))).length;
+  const resposta = perguntas ? respostaA(lista, PERGUNTA_ROSTO) : null;
+  let avaliacao = 'ambigua';
+  if (resposta != null && respostaSim(resposta)) avaliacao = 'sim';
+  else if (resposta != null && NEGACAO.test(simples(resposta)) && !SIM.test(simples(resposta))) avaliacao = 'nao';
+  return { perguntas, resposta, avaliacao };
 }
 
 /**
