@@ -2,7 +2,9 @@
 // virtual aceita, e os tempos da conversa (silêncio, cobranças R1/R2, ferramentas repetidas).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conversando, relatorioDoFim } from './apoio/agente-teste.js';
+import { criarExecutor } from '../src/ia/ferramentas.js';
+import { montarPrompt } from '../src/ia/prompt.js';
+import { apiFalsa, conversando, relatorioDoFim, silencio, CONTEXTO } from './apoio/agente-teste.js';
 
 // ------------------------------------------------------------ (e) a mesma ferramenta duas vezes no turno
 
@@ -38,4 +40,21 @@ test('12/12: o avisar_morador repetido no mesmo turno cria um pedido só (sem o 
   assert.deepEqual(a, { ok: true, estado: 'pendente' });
   assert.deepEqual(b, a);
   assert.equal(t.api.de('iaPedido').length, 1);
+});
+
+// ------------------------------------------------------------ (i) avisar_morador com o pedido já no ar
+
+test('12/12: pedido_pendente no avisar_morador diz que o morador já foi avisado e que segue aguardando (nunca "não consegui")', async () => {
+  const api = apiFalsa({ async iaPedido() { return { ok: false, motivo: 'pedido_pendente' }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  const r = await ex('avisar_morador', { nome: 'Karla Souza', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
+  assert.equal(r.ok, false);
+  assert.equal(r.motivo, 'pedido_pendente');
+  assert.match(r.orientacao, /já foi avisado/);
+  assert.match(r.orientacao, /aguardando/);
+  assert.doesNotMatch(r.orientacao, /QR Code|PIN/);
+  // O prompt tira o pedido_pendente do "não deu certo" (que manda dizer "não foi possível falar com o morador").
+  const regra = montarPrompt(CONTEXTO).split('\n').find((l) => l.startsWith('- Se avisar_morador não der certo'));
+  assert.match(regra, /pedido_pendente/);
+  assert.match(montarPrompt(CONTEXTO), /pedido_pendente[^\n]*já foi avisado/);
 });

@@ -22,7 +22,9 @@ function motivoEstrangeiro(motivo) {
   const t = String(motivo ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
   return t === 'visitante estrangeiro';
 }
-const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', 'pedido_pendente', 'limite_pedidos', DOCUMENTO_INVALIDO]);
+const PEDIDO_PENDENTE = 'pedido_pendente';
+const ORIENTACAO_PEDIDO_PENDENTE = 'O morador já foi avisado e ainda não respondeu. Diga que ele já recebeu o aviso e que você segue aguardando a resposta; nunca diga que não conseguiu falar com ele.';
+const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', PEDIDO_PENDENTE, 'limite_pedidos', DOCUMENTO_INVALIDO]);
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 // nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato', 'nao_permitido']);
@@ -285,6 +287,9 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       }
       const r = await api.iaPedido(idChamada, pedido);
       if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };
+      // 12/12 (tempo-turnos 4): o aviso repetido com o pedido no ar caía no "não deu certo" do prompt e a
+      // IA desmentia o aviso que o morador já tinha recebido.
+      if (r?.motivo === PEDIDO_PENDENTE) return { ok: false, motivo: PEDIDO_PENDENTE, orientacao: ORIENTACAO_PEDIDO_PENDENTE };
       return MOTIVOS_PEDIDO.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
