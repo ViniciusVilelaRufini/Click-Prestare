@@ -30,6 +30,15 @@ describe('exclusao-de-conta.html — o que acontece com o arquivo da foto', () =
     expect(linha('Arquivo da foto no armazenamento')).not.toMatch(/Apagado junto com a conta/);
   });
 
+  // 12/12 (revisão da integração): a varredura diária de órfãos virou opt-in (FOTOS_ORFAS_VARREDURA=on)
+  // e nada no deploy liga a variável. A página não pode prometer ao titular uma rotina que pode estar
+  // desligada; diz o que vale sempre: o caminho do encarregado.
+  it('não promete a rotina diária (a varredura de órfãos só roda se ligada no ambiente)', () => {
+    const l = linha('Arquivo da foto no armazenamento');
+    expect(l).not.toMatch(/rotina diária/i);
+    expect(l).toMatch(/se a remoção falhar na hora[^.]*encarregado/i);
+  });
+
   it('as fotos de visitante também avisam do prazo da cópia de segurança', () => {
     const t = texto(html());
     const i = t.indexOf('Para visitantes, as fotos de rosto e documento');
