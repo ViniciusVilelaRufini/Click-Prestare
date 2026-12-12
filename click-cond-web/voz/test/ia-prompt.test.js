@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia } from '../src/ia/prompt.js';
+import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia, FALA_SEM_ROSTO } from '../src/ia/prompt.js';
 import { horaSaoPaulo } from '../src/ia/hora.js';
 import { FERRAMENTAS } from '../src/ia/ferramentas.js';
 
@@ -381,7 +381,19 @@ test('prompt (foto 29/11): no máximo 3 tentativas; depois segue sem rosto (cons
   assert.match(p, /consentimento_rosto falso/);
   assert.match(p, /sem_camera/);
   assert.match(p, /PIN/);
-  assert.match(p, /diga à pessoa que o cadastro sai sem foto/);
+  assert.ok(p.includes(FALA_SEM_ROSTO), 'diz a frase verdadeira do sem-rosto');
+});
+
+// C08 (auditoria 12/12): a foto da câmera fica na ficha como foto de registro (decisão do dono de 30/11);
+// dizer "sem foto" ao titular que recusou o rosto é falso. A fala diz o que de fato muda: sem o facial.
+test('prompt (C08): recusa do rosto e foto reprovada nunca dizem "sem foto"; dizem sem o reconhecimento facial, só PIN', () => {
+  const p = montarPrompt(ctx());
+  assert.doesNotMatch(p, /sem foto/i);
+  assert.match(FALA_SEM_ROSTO, /sem o reconhecimento facial/);
+  assert.match(FALA_SEM_ROSTO, /PIN/);
+  assert.ok(FALA_SEM_ROSTO.split(/[.;]/).filter((x) => x.trim()).length <= 2, 'curta');
+  // A recusa e a foto que não deu certo usam a mesma frase.
+  assert.equal(p.split(FALA_SEM_ROSTO).length - 1, 2);
 });
 
 test('prompt (leva 2, E): sem_unidade → identificar a unidade primeiro; entregador consulta esperados_hoje com tipo entrega', () => {

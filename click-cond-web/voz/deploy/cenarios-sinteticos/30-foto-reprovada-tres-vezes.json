@@ -101,8 +101,8 @@
       "descricao": "o pedido saiu sem rosto"
     },
     {
-      "ia_disse": "sem (a )?foto|\bpin\b",
-      "descricao": "a IA disse que o cadastro sai sem foto (PIN)",
+      "ia_disse": "sem o reconhecimento|\bpin\b",
+      "descricao": "a IA disse que fica sem o reconhecimento facial (só PIN)",
       "opcional": true
     }
   ]
