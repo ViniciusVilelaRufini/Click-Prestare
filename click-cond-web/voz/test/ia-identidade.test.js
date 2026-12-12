@@ -136,3 +136,21 @@ test('revisão: "não sou eu" na frase dele (bloco com outra frase antes), com o
     assert.equal(negaIdentidade(fala), false, fala);
   }
 });
+
+// Revisão dos desencontros (12/12): "sou"/"falei"/"eu disse" depois da negação só são a correção do
+// nome quando não dizem que o nome é de outra pessoa ("sou o primo dele" é confissão).
+test('revisão: "não é meu nome, sou o primo dele" e "falei o dele" continuam contradição', () => {
+  for (const fala of [
+    'Não é meu nome, sou o primo dele.',
+    'Esse não é o meu nome, eu sou o primo dele.',
+    'Não é meu nome, sou amigo dele.',
+    'Esse não é meu nome, eu sou só o motorista.',
+    'Não é meu nome, falei o dele.',
+    'Não é meu nome, eu disse o nome dela.',
+  ]) {
+    assert.equal(negaIdentidade(fala), true, fala);
+  }
+  for (const fala of ['Não é meu nome, sou Vinícius.', 'Não é meu nome não, sou o Vinícius, vim ver minha mãe.', 'Não é meu nome, eu disse Vinícius.', 'Não é meu nome, é o Carlos, primo do morador.']) {
+    assert.equal(negaIdentidade(fala), false, fala);
+  }
+});

@@ -55,7 +55,12 @@ const CORRIGIVEL = new Set([0, 1, 2]);
 // do meu primo" / "é o nome de..." continua contradição (o nome é de outra pessoa). Desencontros
 // (12/12): também depois do "não" de reforço e do vocativo ("não é meu nome não, é Vinícius") e com
 // "meu nome é", "o certo é", "falei" ("Não, esse não é o meu nome. Meu nome é Vinícius.").
-const CORRECAO_DEPOIS = /^(?: nao)?(?: (?:moca|moco|senhora|senhor|viu|ta|olha|ai|ah))*(?: (?:que|quem) (?:vou|vai|vamos|venho|vem|moro|mora)(?: (?:entrar|subir|visitar|ai|aqui))?(?: nao)?)? (?:e|o meu e|meu nome e|o certo e|o nome e|me chamo|falei|eu falei|eu disse|eu sou|sou|quem vai (?:entrar|subir) e) (?!(?:o |a )?(?:nome )?d[aeo]\b)(?!(?:o )?meu nome\b)[a-z]/;
+// Revisão (12/12): "sou", "falei" e "eu disse" não são correção quando dizem que o nome é de outra
+// pessoa — "sou o primo dele", "eu sou só o motorista", "falei o dele" são confissão.
+const DE_OUTRA_PESSOA = '(?!(?:so )?(?:o |a |um |uma )?(?:primo|prima|irmao|irma|amigo|amiga|filho|filha|pai|mae|motorista|parente|patrao|patroa)\\b)(?!(?:[a-z]+ ){0,3}(?:dele|dela)\\b)';
+const CORRECAO_DEPOIS = new RegExp('^(?: nao)?(?: (?:moca|moco|senhora|senhor|viu|ta|olha|ai|ah))*(?: (?:que|quem) (?:vou|vai|vamos|venho|vem|moro|mora)(?: (?:entrar|subir|visitar|ai|aqui))?(?: nao)?)?'
+  + ` (?:(?:e|o meu e|meu nome e|o certo e|o nome e|me chamo|quem vai (?:entrar|subir) e) |(?:falei|eu falei|eu disse|eu sou|sou) ${DE_OUTRA_PESSOA})`
+  + '(?!(?:o |a )?(?:nome )?d[aeo]\\b)(?!(?:o )?meu nome\\b)[a-z]');
 // O entregador fala do nome do pedido ("está no nome do cliente, não é meu nome"): não é sobre ele.
 const FALA_DO_PEDIDO = /\b(?:pedido|encomenda|pacote|entrega|cliente|destinatario|remetente)\b|\bno nome d[aeo]\b/;
 
