@@ -23,6 +23,8 @@ export interface JwtPayload {
    * JwtStrategy recusa o token em qualquer aba ou PC. Token sem `sid` (emitido antes de existir) vale até vencer.
    */
   sid?: string;
+  /** F8: versão da sessão do app (Users.sessao_versao) no momento da emissão. */
+  sv?: number;
   /** Operador da central de portaria (sem condomínio fixo): conecta só na sala `central`. */
   papel?: 'operador_central';
   /** Operador da central que ainda precisa trocar a senha temporária: só a rota central/auth/senha aceita. */

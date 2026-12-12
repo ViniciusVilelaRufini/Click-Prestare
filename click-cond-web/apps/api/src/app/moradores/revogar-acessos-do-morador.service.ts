@@ -1,3 +1,4 @@
+import { subirVersaoSessao } from '../auth/sessao-versao.util';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { FacialService } from '../facial/facial.service';
@@ -88,6 +89,15 @@ export class RevogarAcessosDoMoradorService {
       if (perdidas.length === 0) return null;
       const plano = await this.coletar(idUser, perdidas.map((idApto) => ({ idApto, idCondominio })));
       await this.aplicar(plano, origem);
+      // F8 (11/12): perdeu a ÚLTIMA unidade deste condomínio → sobe a versão da sessão, e os tokens de 365 dias
+      // emitidos antes deixam de valer (o app pede login de novo; quem tem outro vínculo entra normalmente).
+      if (agora.size === 0) {
+        try {
+          await subirVersaoSessao(this.prisma, idUser);
+        } catch (e: any) {
+          this.logger.warn(`[revogar-acessos] versão da sessão da conta ${idUser}: ${e?.message ?? e}`);
+        }
+      }
       return plano;
     } catch (err: any) {
       this.logger.error(`[revogar-acessos] conta ${idUser} cond ${idCondominio} (${origem}): ${err?.message ?? err}`);

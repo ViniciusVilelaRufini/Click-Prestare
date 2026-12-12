@@ -1,3 +1,5 @@
+import { subirVersaoSessao } from './sessao-versao.util';
+import { ehTokenDeUsuarioApp, idUsuarioApp } from './usuario-app.guard';
 import { apagarAparelhosDaConta } from './aparelhos-da-conta.util';
 import { BadRequestException, ForbiddenException, Injectable, Logger, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
 import { mascararLogin } from './mascarar-login.util';
@@ -927,6 +929,22 @@ export class AuthService {
     if (func) return 'Funcionario';
 
     throw new UnauthorizedException('Você não tem vínculo com este condomínio.');
+  }
+
+  /**
+   * F8 (11/12): "Sair de todos os aparelhos". Só token do app (sem id_condominio; console tem o próprio "Sair").
+   * Sobe a versão da sessão e devolve um token com a versão nova e os mesmos dados de identidade (365 d).
+   */
+  async sairDeTodosOsAparelhos(payload: JwtPayload & { iat?: number; exp?: number }) {
+    if (!ehTokenDeUsuarioApp(payload) || payload?.id_condominio) {
+      throw new ForbiddenException('Acesso negado: esta rota é exclusiva do aplicativo.');
+    }
+    const idUser = idUsuarioApp(payload);
+    const versao = await subirVersaoSessao(this.prisma, idUser);
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { iat, exp, ...resto } = payload;
+    const token = this.jwt.sign({ ...resto, sv: versao ?? 0 }, { expiresIn: '365d' });
+    return { success: true, token };
   }
 
   async createQrSession() {

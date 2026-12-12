@@ -13,6 +13,16 @@ import { SessoesRevogadasService } from './sessoes-revogadas.service';
 
 /** Por quanto tempo a data da última troca de senha fica em cache por usuário. */
 const CACHE_TROCA_SENHA_MS = 30_000;
+
+/**
+ * F8: o `sv` do token confere com Users.sessao_versao? Token sem `sv` (emitido antes desta versão) vale enquanto a
+ * versão for 0 — o deploy não derruba ninguém. `versaoBanco` null = não deu para ler (fail-open, como a troca de senha).
+ */
+export function sessaoVersaoConfere(svToken: unknown, versaoBanco: number | null): boolean {
+  if (versaoBanco === null) return true;
+  if (svToken === undefined || svToken === null) return versaoBanco === 0;
+  return Number(svToken) === versaoBanco;
+}
 /** Por quanto tempo o "porteiro segue ativo na equipe" fica em cache por token. */
 const CACHE_PORTEIRO_MS = 30_000;
 
@@ -52,7 +62,12 @@ export function extrairJwtDaRequisicao(req: any): string | null {
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
   private readonly logger = new Logger(JwtStrategy.name);
-  private readonly trocaSenhaCache = new Map<number, { valor: Date | null; expira: number }>();
+  private readonly trocaSenhaCache = new Map<number, { valor: Date | null; versao: number | null; expira: number }>();
+
+  /** Esquece o estado de sessão em cache do usuário (após subir a versão da sessão dele neste processo). */
+  esquecerSessao(idUser: number): void {
+    this.trocaSenhaCache.delete(Number(idUser));
+  }
   private readonly porteiroCache = new Map<string, { valor: boolean; expira: number }>();
 
   constructor(
@@ -113,8 +128,19 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     const idUser = Number(payload.user?.id ?? payload.sub);
     if (!idUser) return payload;
 
-    if (tokenAnteriorATrocaDeSenha(payload.iat, await this.senhaAlteradaEm(idUser))) {
+    const estado = await this.estadoSessao(idUser);
+    if (tokenAnteriorATrocaDeSenha(payload.iat, estado.valor)) {
       throw new UnauthorizedException('Sessão encerrada porque a senha foi alterada. Entre novamente.');
+    }
+    // F8: versão da sessão do app (sv). Só o token do APP (sem id_condominio); o de console tem a própria revogação.
+    // Divergiu com o cache (30 s, possivelmente de outra instância): relê uma vez antes de recusar, senão o token
+    // novo do "Sair de todos os aparelhos" seria recusado até o cache vencer.
+    if (
+      !payload.id_condominio &&
+      !sessaoVersaoConfere((payload as any).sv, estado.versao) &&
+      !sessaoVersaoConfere((payload as any).sv, (await this.estadoSessao(idUser, true)).versao)
+    ) {
+      throw new UnauthorizedException('Sessão encerrada neste aparelho. Entre novamente.');
     }
     // Token de CONSOLE com sub = Users.id (síndico na portaria-web, QR Code): o id_condominio do token valia
     // como prova de vínculo pela vida toda dele (24 h) — funcionário removido seguia operando o console e a
@@ -162,26 +188,30 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return valor;
   }
 
-  private async senhaAlteradaEm(idUser: number): Promise<Date | null> {
+  private async estadoSessao(idUser: number, forcar = false): Promise<{ valor: Date | null; versao: number | null }> {
     const agora = Date.now();
     const cache = this.trocaSenhaCache.get(idUser);
-    if (cache && cache.expira > agora) return cache.valor;
+    if (!forcar && cache && cache.expira > agora) return cache;
     try {
+      // Mesma leitura de senha_alterada_em: a versão da sessão (F8) vem junto, sem consulta extra.
       const u = await this.prisma!.users.findUnique({
         where: { id: idUser },
-        select: { senha_alterada_em: true },
+        select: { senha_alterada_em: true, sessao_versao: true },
       });
       const valor = u?.senha_alterada_em ?? null;
+      const versao = u ? Number((u as any).sessao_versao ?? 0) : null;
       if (this.trocaSenhaCache.size > 10_000) this.trocaSenhaCache.clear();
-      this.trocaSenhaCache.set(idUser, { valor, expira: agora + CACHE_TROCA_SENHA_MS });
-      return valor;
+      const entrada = { valor, versao, expira: agora + CACHE_TROCA_SENHA_MS };
+      this.trocaSenhaCache.set(idUser, entrada);
+      return entrada;
     } catch (e: any) {
       this.logger.warn(`Não foi possível conferir a troca de senha do usuário ${idUser}: ${e?.message ?? e}`);
       // A falha também fica em cache: sem a coluna (SQL não aplicado) ou com o banco instável, não refaz
       // a consulta nem o aviso a cada requisição. Segue aceitando (fail-open).
       if (this.trocaSenhaCache.size > 10_000) this.trocaSenhaCache.clear();
-      this.trocaSenhaCache.set(idUser, { valor: null, expira: agora + CACHE_TROCA_SENHA_MS });
-      return null;
+      const entrada = { valor: null, versao: null, expira: agora + CACHE_TROCA_SENHA_MS };
+      this.trocaSenhaCache.set(idUser, entrada);
+      return entrada;
     }
   }
 
