@@ -2458,6 +2458,30 @@ describe('portaria virtual — fim', () => {
     return JSON.parse(chamadaRow(m, id).ia_transcricao).map((f: any) => f.texto);
   };
 
+  // Lente segurança-LGPD (12/12, espelho do voz): o telefone ditado em pausas, com uma fala curta da IA no meio,
+  // ficava inteiro — a janela só abria com palavra de documento. Agora telefone/celular/whatsapp/zap também abrem.
+  it('12/12: telefone ditado em pausas com a IA no meio sai (telefone, celular, whatsapp e zap abrem a janela)', async () => {
+    expect(
+      await gravarFalas([
+        ['visitante', 'meu celular é 17'],
+        ['ia', 'Ok, pode falar.'],
+        ['visitante', '99660'],
+        ['ia', 'Entendi, continue.'],
+        ['visitante', '8148'],
+      ]),
+    ).toEqual(['meu celular é 17', 'Ok, pode falar.', '[removido]', 'Entendi, continue.', '[removido]']);
+    for (const palavra of ['telefone', 'WhatsApp', 'zap']) {
+      const t = await gravarFalas([
+        ['visitante', `anota o meu ${palavra}`],
+        ['ia', 'Pode dizer.'],
+        ['visitante', 'nove nove seis'],
+        ['ia', 'Certo, e depois?'],
+        ['visitante', '608 148'],
+      ]);
+      expect({ palavra, t: [t[2], t[4]] }).toEqual({ palavra, t: ['[removido]', '[removido]'] });
+    }
+  });
+
   it('11/12 (chamada 34): o convite "Pode dizer" não fecha a janela; o CPF em 8 + 2 dígitos sai inteiro', async () => {
     expect(
       await gravarFalas([
@@ -2556,7 +2580,9 @@ describe('portaria virtual — fim', () => {
         ['visitante', 'um quatro oito'],
         ['ia', 'Obrigada. Vou avisar o morador do 106.'],
       ]),
-    ).toEqual(['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do 106.']);
+    // 12/12: "telefone" abre a janela (espelho do voz) — o número de 3+ dígitos que a IA repete dentro dela sai,
+    // como depois do documento (a IA confirmando o número em grupos é o caso comum).
+    ).toEqual(['meu telefone é [removido]', 'aviso', '[removido]', '[removido]', 'Obrigada. Vou avisar o morador do [removido].']);
   });
 
   it('suspeita cria o alerta ia_suspeita com o resumo', async () => {

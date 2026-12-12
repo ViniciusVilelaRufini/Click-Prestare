@@ -388,8 +388,11 @@ export function limparFala(texto: string): string {
 
 /** Na janela do documento (M2), a partir de quantos dígitos a sequência sai. */
 const DIGITOS_NA_JANELA = 3;
-/** A fala (da IA ou do visitante) pede, repete ou anuncia o documento. */
-const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade)\b/i;
+/**
+ * A fala (da IA ou do visitante) pede, repete ou anuncia o documento — ou o telefone (lente segurança-LGPD,
+ * 12/12, espelho do voz: o telefone ditado em pausas com uma fala curta da IA no meio ficava inteiro).
+ */
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap)\b/i;
 /**
  * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
  * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).
@@ -464,7 +467,8 @@ function cortarEmendas(falas: { papel: string; texto: string }[]): string[] {
  * Sem documento nem telefone (revisão final M2; vazamento de 11/12; o voz mascara igual, em
  * mascararTranscricao). Além do limparFala de cada fala (9+ dígitos):
  *
- * 1. Janela do documento: a fala da IA ou do visitante com cpf/rg/cnh/documento/identidade abre a
+ * 1. Janela do documento: a fala da IA ou do visitante com cpf/rg/cnh/documento/identidade (12/12: ou
+ *    telefone/celular/whatsapp/zap) abre a
  *    janela; dentro dela, toda sequência de 3 ou mais dígitos sai das falas do visitante e da IA (o CPF
  *    ditado em pedaços, uma fala por pausa do ASR, e a confirmação em grupos). A janela só fecha numa
  *    fala da IA sem a palavra do documento, sem número e que não seja só convite a falar ("Pode
