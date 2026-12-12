@@ -124,7 +124,9 @@ const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, 
 const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
 const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
 // N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
-const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não entendi. Qual a sua idade?" Com a idade de 18 ou mais (ou um sim claro), chame tirar_foto de novo. Nunca peça sim ou não a quem disse a idade.`;
+// 12/12 (desencontros, prompt-x-codigo 4): o número dito logo depois da pergunta perde o começo no
+// meio-duplex ("vinte e dois" → "dois") de novo; a muleta "eu tenho" absorve o corte.
+const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não entendi. Qual a sua idade? Pode responder começando com eu tenho." Com a idade de 18 ou mais (ou um sim claro), chame tirar_foto de novo. Nunca peça sim ou não a quem disse a idade.`;
 // Revisão N3 (12/12): sem a pergunta na fala, a foto também espera (o rosto antes da idade).
 const ORIENTACAO_IDADE_PERGUNTAR = `Antes da foto, pergunte a idade, numa pergunta sozinha, com esta frase: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
 const ORIENTACAO_ROSTO_PERGUNTAR = `Antes da foto, a pessoa precisa autorizar o rosto. Pergunte, numa pergunta sozinha, com esta frase: "${PERGUNTA_ROSTO}" Com um sim claro, pergunte a idade e chame tirar_foto de novo.`;

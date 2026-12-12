@@ -676,3 +676,21 @@ test('(tempo) tirar_foto espera o pedido "olhe para a câmera" terminar de tocar
   assert.deepEqual(await p, { ok: true });
   assert.equal(fila, 0);
 });
+
+// ------------------------------------------------------------ prompt-x-codigo 4: a idade pedida de novo com a muleta
+
+test('(k) a idade cortada ("dois anos") é pedida de novo com a muleta "eu tenho", e a pergunta nova conta', async () => {
+  const t = await conversando();
+  t.motor.falarIa(ROSTO);
+  t.motor.falarUsuario('Sim, pode.');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('dois anos');
+  const r = await tirarFoto(t);
+  assert.equal(r.motivo, 'idade_nao_clara');
+  const frase = /"([^"]+)"/.exec(r.orientacao)[1];
+  assert.match(frase, /Qual a sua idade\?/);
+  assert.match(frase, /começando com eu tenho/);
+  t.motor.falarIa(frase);
+  t.motor.falarUsuario('tenho vinte e dois');
+  assert.deepEqual(await tirarFoto(t), { ok: true });
+});
