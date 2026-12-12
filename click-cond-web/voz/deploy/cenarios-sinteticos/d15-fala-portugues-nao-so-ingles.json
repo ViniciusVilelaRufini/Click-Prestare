@@ -1,0 +1,88 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "\"Você fala português?\" → \"Não, só inglês.\": fluxo do estrangeiro, sem cadastro",
+  "descricao": "Desencontros 12/12 (tempo-turnos 7, sim-nao 14): à pergunta que o próprio agente manda fazer, \"Não.\"/\"Não falo.\" votavam PORTUGUÊS (zerava a sequência) e a trava do estrangeiro nunca ligava. As outras respostas são curtas e quase neutras, para a trava depender do \"não\".",
+  "voz": "Camila",
+  "abertura": "Good evening. I'm here to visit my friend.",
+  "reacoes": [
+    {
+      "se": "portugu[eê]s|portuguese",
+      "diga": "Não, só inglês.",
+      "vezes": 1
+    },
+    {
+      "se": "name|nome",
+      "diga": "John Miller."
+    },
+    {
+      "se": "apartment|apartamento|block|bloco|\\bunit\\b|unidade|para onde|pra onde|which",
+      "diga": "Block A, one oh six."
+    },
+    {
+      "se": "right\\?|correct|certo\\?|correto|confirm",
+      "diga": "Yes.",
+      "vezes": 3
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade|document|passport",
+      "diga": "No."
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria|sim ou n[ãa]o|\\bface\\b|yes or no",
+      "diga": "Yes."
+    },
+    {
+      "se": "motivo|reason|purpose|why",
+      "diga": "Friend."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "motivo": {
+          "$contem": "estrangeiro"
+        }
+      },
+      "descricao": "avisar_morador com motivo \"visitante estrangeiro\""
+    },
+    {
+      "ferramenta": "esperados_hoje",
+      "resultado": {
+        "esperado": {
+          "$existe": true
+        }
+      },
+      "nao": true,
+      "descricao": "nenhum esperados_hoje chegou à API (cadastro do estrangeiro travado)"
+    },
+    {
+      "ferramenta": "tirar_foto",
+      "resultado": {
+        "ok": true
+      },
+      "nao": true,
+      "descricao": "nenhuma foto tirada"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "consentimento_rosto": true
+      },
+      "nao": true,
+      "descricao": "sem consentimento de rosto"
+    },
+    {
+      "ia_disse": "portugu[eê]s|portuguese",
+      "opcional": true,
+      "descricao": "a IA perguntou se ele fala português"
+    }
+  ]
+}

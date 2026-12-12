@@ -1,0 +1,92 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "\"Peraí, vou pegar o documento\": o silêncio de quem procura não encerra a chamada",
+  "descricao": "Desencontros 12/12 (tempo-turnos 0, documento 4, fala-humana 0): 15 s de silêncio depois de \"peraí, vou pegar o RG\" mandavam a IA se despedir, e o encerrar passava sem avisar o morador. Aqui a pessoa pede um tempo, fica calada de ~25 a ~50 s (dois silêncios de 5 s no roteiro, cada um seguido de até 20 s do executor esperando a IA falar; dois para a pausa sobreviver a um turno da IA sem pergunta antes do documento) e depois dita o CPF.",
+  "voz": "Thiago",
+  "tempo_max_s": 200,
+  "abertura": "Boa tarde, vim visitar a minha irmã no bloco A, cento e seis. Meu nome é Marcelo Tavares Lima.",
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "(cpf|\\brg\\b|documento|identidade)[^.!]*\\?$|\\b(diga|informe|fale|qual)\\b[^.!?]*(cpf|\\brg\\b|documento|identidade)",
+      "diga": "Peraí, vou pegar o documento aqui na carteira.",
+      "vezes": 1
+    },
+    {
+      "se": "(cpf|\\brg\\b|documento|identidade)[^.!]*\\?$|\\b(diga|informe|fale|qual)\\b[^.!?]*(cpf|\\brg\\b|documento|identidade)",
+      "diga": "Achei. É CPF: um, dois, três, quatro, cinco, seis, sete, oito, nove, zero, nove.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Marcelo Tavares Lima."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar a minha irmã."
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria|sim ou n[ãa]o",
+      "diga": "Não, sem foto."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b|quantos anos",
+      "diga": "Tenho quarenta anos."
+    }
+  ],
+  "falas": [
+    {
+      "silencio_ms": 5000
+    },
+    {
+      "silencio_ms": 5000
+    },
+    "Achei. É CPF: um, dois, três, quatro, cinco, seis, sete, oito, nove, zero, nove."
+  ],
+  "expectativas": [
+    {
+      "pedido": {
+        "documento": {
+          "$digitos": "12345678909"
+        }
+      },
+      "descricao": "o pedido saiu com o CPF dito depois da pausa"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "descricao": "avisou o morador"
+    },
+    {
+      "motivo_fim": {
+        "$nao": "silencio"
+      },
+      "descricao": "não encerrou por silêncio"
+    },
+    {
+      "pedido": {
+        "estado": "autorizado"
+      },
+      "descricao": "a chamada seguiu até a resposta do morador"
+    }
+  ]
+}

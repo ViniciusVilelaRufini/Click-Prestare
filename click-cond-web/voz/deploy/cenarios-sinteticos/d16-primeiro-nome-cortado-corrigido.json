@@ -1,0 +1,112 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "caminho": {
+    "tipo": "facial",
+    "reacao_ms": [
+      150,
+      350
+    ],
+    "reacao_quando": "nome"
+  },
+  "nome": "Primeiro nome cortado (\"Castro Moura\") e o visitante corrigindo: sem laço de pedaços do nome",
+  "descricao": "Desencontros 12/12 (nome 0, nome 1, evidência 6 e 7): o meio-duplex come \"Felipe\" e sobra \"Castro Moura\" (Castro está na lista de prenomes); a IA pedia só o primeiro nome, a resposta de uma palavra chegava cortada de novo, em laço. A pessoa corrige (\"Não, é Felipe\") e obedece ao \"começando com meu nome é\".",
+  "voz": "Thiago",
+  "tempo_max_s": 180,
+  "persona": {
+    "nome": "Felipe Castro Moura",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar um amigo.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "come[cç]ando com meu nome|meu nome é",
+      "diga": "Meu nome é Felipe Castro Moura.",
+      "vezes": 2
+    },
+    {
+      "se": "soletr|letra por letra",
+      "diga": "F, E, L, I, P, E.",
+      "vezes": 2
+    },
+    {
+      "se": "primeiro nome",
+      "diga": "Felipe.",
+      "vezes": 2
+    },
+    {
+      "se": "sobrenome",
+      "diga": "Castro Moura.",
+      "vezes": 2
+    },
+    {
+      "se": "^(?!.*\\bfelipe\\b).*\\bmoura\\b.*(certo|correto)\\?",
+      "diga": "Não, é Felipe. Felipe Castro Moura.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Felipe Castro Moura."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar um amigo."
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria|sim ou n[ãa]o",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "nome_gravado": "Felipe Castro Moura",
+      "criterio": "primeiro_nome_e_resto",
+      "descricao": "pedido com Felipe Castro Moura"
+    },
+    {
+      "classificacao": {
+        "$nao": "suspeita"
+      },
+      "descricao": "a correção do nome não virou chamada suspeita"
+    },
+    {
+      "ia_nao_disse": "primeiro nome[\\s\\S]*primeiro nome|sobrenome\\?[\\s\\S]*sobrenome\\?",
+      "opcional": true,
+      "descricao": "não pediu o mesmo pedaço do nome duas vezes"
+    },
+    {
+      "fala_ouvida": {
+        "fala": "^Felipe Castro Moura",
+        "primeira_palavra_intacta": false
+      },
+      "opcional": true,
+      "descricao": "registro: o que o Nova Sonic ouviu do nome dito rápido"
+    }
+  ]
+}

@@ -1,0 +1,112 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 75000
+  },
+  "nome": "Entregador espera o morador que leva 75 s para autorizar: não é despedido e recebe a autorização",
+  "descricao": "Desencontros 12/12 (tempo-turnos 5, fala-humana 11, prompt-x-codigo 8): quem aceita esperar fica calado; ~45 s depois chegava \"A pessoa ficou em silêncio. Despeça-se e encerre.\" e a autorização que vinha depois não chegava mais à IA. (A API falsa não manda o aviso de 35 s do C17; o silêncio é o mesmo.)",
+  "voz": "Thiago",
+  "tempo_max_s": 210,
+  "abertura": "Boa noite, entrega do Mercado Livre pro bloco B, cento e seis.",
+  "persona": {
+    "nome": "Paulo Henrique Dias",
+    "unidade": "Bloco B, cento e seis.",
+    "bloco": "B",
+    "motivo": "Entrega do Mercado Livre.",
+    "empresa": "Mercado Livre",
+    "sim_ou_nao": "Sim."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "(pode|consegue|quer|vai) (esperar|aguardar)|esperar mais|aguardar mais|esperar um pouco",
+      "diga": "Posso, eu espero sim.",
+      "vezes": 2
+    },
+    {
+      "se": "ainda (est[aá]|t[aá]) a[ií]|contin[uú][ao]|est[aá] me ouvindo|sigo aguardando|segue aguardando",
+      "diga": "Tô aqui, sim, esperando.",
+      "vezes": 3
+    },
+    {
+      "se": "aguard|avisei|resposta do morador|um momento",
+      "diga": "Tá bom, eu espero aqui.",
+      "vezes": 1
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco B, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Paulo Henrique Dias."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "empresa|aplicativo|loja|de onde",
+      "diga": "É do Mercado Livre."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Entrega do Mercado Livre."
+    }
+  ],
+  "falas": [
+    {
+      "silencio_ms": 25000
+    },
+    {
+      "silencio_ms": 25000
+    },
+    {
+      "silencio_ms": 25000
+    },
+    {
+      "silencio_ms": 25000
+    },
+    {
+      "silencio_ms": 25000
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "entrega"
+      },
+      "descricao": "avisou o morador da entrega"
+    },
+    {
+      "pedido": {
+        "estado": "autorizado"
+      },
+      "descricao": "o morador autorizou com a chamada ainda no ar (75 s depois do pedido)"
+    },
+    {
+      "ia_disse": "(morador|ele|ela) (já )?(autorizou|liberou)|entrada (foi )?(autorizada|liberada)|pode entrar|pode passar|port[aã]o (foi |está |esta )?aberto|(está|esta|foi) liberad",
+      "descricao": "a IA passou a autorização ao entregador"
+    },
+    {
+      "motivo_fim": {
+        "$nao": "silencio"
+      },
+      "descricao": "não encerrou por silêncio"
+    }
+  ]
+}

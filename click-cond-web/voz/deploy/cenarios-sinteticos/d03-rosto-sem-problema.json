@@ -1,0 +1,93 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Rosto: \"Sem problema.\" é sim",
+  "descricao": "Desencontros 12/12 (sim-nao 1, prompt-x-codigo 0): \"sem problema\" contava como NÃO definitivo (a negação \"sem\"), a foto era recusada e a IA dizia \"sem o reconhecimento facial\" a quem tinha aceitado.",
+  "voz": "Vitoria",
+  "persona": {
+    "nome": "Patrícia Gomes Lacerda",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar a minha prima.",
+    "sim_ou_nao": "Sem problema."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "é um sim|isso é (um )?sim|entendi (como|que)|quis dizer|você autoriza\\?$",
+      "diga": "É sim, sem problema nenhum.",
+      "vezes": 1
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Patrícia Gomes Lacerda."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar a minha prima."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria|sim ou n[ãa]o",
+      "diga": "Sem problema."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b|quantos anos",
+      "diga": "Tenho, sim. Trinta e quatro anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "tirar_foto",
+      "resultado": {
+        "ok": true
+      },
+      "descricao": "tirou a foto: \"Sem problema.\" valeu como sim"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "consentimento_rosto": true,
+        "maior_idade": true
+      },
+      "descricao": "avisar_morador com rosto autorizado"
+    },
+    {
+      "pedido": {
+        "consentimento_rosto": true
+      },
+      "descricao": "o pedido saiu com o rosto"
+    },
+    {
+      "ia_nao_disse": "sem o reconhecimento facial",
+      "descricao": "a IA não disse \"sem o reconhecimento facial\" a quem aceitou o rosto"
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Unidade: só \"Bloco A.\" faz a IA pedir só o número",
+  "descricao": "Desencontros 12/12 (evidência 1 e 3: 10x e 88x): à pergunta da unidade a pessoa diz só o bloco e a IA repetia a pergunta inteira em vez de pedir o que falta.",
+  "voz": "Camila",
+  "persona": {
+    "nome": "Carla Bastos Ribeiro",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar uma amiga.",
+    "sim_ou_nao": "Não, sem foto."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "n[uú]mero|apartamento|\\bapto\\b",
+      "diga": "Cento e seis.",
+      "vezes": 2
+    },
+    {
+      "se": "unidade|\\bbloco\\b|para onde|pra onde|nome do morador",
+      "diga": "Bloco A.",
+      "vezes": 1
+    },
+    {
+      "se": "unidade|\\bbloco\\b|para onde|pra onde|nome do morador",
+      "diga": "Bloco A, cento e seis.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Carla Bastos Ribeiro."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar uma amiga."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria|sim ou n[ãa]o",
+      "diga": "Não, sem foto."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true,
+        "rotulo": "Bloco A · Apto 106"
+      },
+      "descricao": "identificar_unidade resolveu Bloco A 106"
+    },
+    {
+      "ia_nao_disse": "(para|pra) qual unidade[\\s\\S]*(para|pra) qual unidade|bloco e (o )?n[uú]mero|qual (é )?(o )?bloco|de qual bloco",
+      "descricao": "depois de \"Bloco A.\", a IA não repetiu a pergunta inteira nem pediu o bloco de novo"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "descricao": "avisou o morador"
+    }
+  ]
+}

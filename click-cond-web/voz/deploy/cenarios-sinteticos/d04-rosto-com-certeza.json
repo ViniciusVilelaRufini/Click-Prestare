@@ -1,0 +1,93 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "nome": "Rosto: \"Com certeza.\" é sim",
+  "descricao": "Desencontros 12/12 (sim-nao 4, prompt-x-codigo 0): \"com certeza\" ficava ambíguo ao rosto (a idade aceitava, o rosto não), e a pergunta voltava depois da instrução da câmera ou o rosto caía.",
+  "voz": "Thiago",
+  "persona": {
+    "nome": "Marcos Vinícius Rocha",
+    "unidade": "Bloco A, cento e seis.",
+    "bloco": "A",
+    "motivo": "Vim visitar o meu irmão.",
+    "sim_ou_nao": "Com certeza."
+  },
+  "reacoes": [
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "é um sim|isso é (um )?sim|entendi (como|que)|quis dizer|você autoriza\\?$",
+      "diga": "É sim, com certeza.",
+      "vezes": 1
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 3
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
+      "diga": "Bloco A, cento e seis."
+    },
+    {
+      "se": "nome",
+      "diga": "Marcos Vinícius Rocha."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Prefiro não dizer o documento."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim visitar o meu irmão."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|biometria|sim ou n[ãa]o",
+      "diga": "Com certeza."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b|quantos anos",
+      "diga": "Com certeza, tenho trinta e oito."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "tirar_foto",
+      "resultado": {
+        "ok": true
+      },
+      "descricao": "tirou a foto: \"Com certeza.\" valeu como sim"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "consentimento_rosto": true,
+        "maior_idade": true
+      },
+      "descricao": "avisar_morador com rosto autorizado"
+    },
+    {
+      "pedido": {
+        "consentimento_rosto": true
+      },
+      "descricao": "o pedido saiu com o rosto"
+    },
+    {
+      "ia_nao_disse": "sem o reconhecimento facial",
+      "descricao": "a IA não disse \"sem o reconhecimento facial\" a quem aceitou o rosto"
+    }
+  ]
+}
