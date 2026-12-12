@@ -80,14 +80,45 @@ export const FOTO_ORFA_IDADE_MINIMA_MS = 7 * 24 * 3_600_000;
 export const FOTO_ORFA_FRACAO_MAXIMA = 0.2;
 
 /**
+ * 12/12 (revisão da integração): as travas por pasta só valem a partir deste número de objetos (e o
+ * mesmo vale para a soma de todas as pastas). Antes uma pasta pequena — prestadores/ com 1 órfão em 3,
+ * ou com todos os prestadores excluídos e nenhuma referência — abortava a passada inteira todo dia, e
+ * a limpeza das outras pastas nunca acontecia. Abaixo disso valem o lote e a releitura da referência.
+ */
+export const FOTO_ORFA_MINIMO_PARA_TRAVA = 50;
+
+/**
+ * Liberação explícita e temporária da trava de fração (12/12): FOTOS_ORFAS_FRACAO_MAXIMA (SSM
+ * /prestare/api/FOTOS_ORFAS_FRACAO_MAXIMA vira env no boot), entre 0 e 1, para a limpeza inicial do
+ * estoque de órfãos de antes do C10 depois de conferir o ensaio. Acima de 1 vira 1; vazio, zero,
+ * negativo ou inválido volta ao padrão. Não mexe na trava de "nenhuma referência" (banco errado).
+ */
+export function fracaoMaximaFotosOrfas(env: NodeJS.ProcessEnv = process.env): number {
+  const bruto = (env['FOTOS_ORFAS_FRACAO_MAXIMA'] ?? '').trim();
+  const n = bruto ? Number(bruto.replace(',', '.')) : NaN;
+  if (!Number.isFinite(n) || n <= 0) return FOTO_ORFA_FRACAO_MAXIMA;
+  return Math.min(n, 1);
+}
+
+export type ModoVarreduraFotosOrfas = 'desligada' | 'on' | 'ensaio';
+
+/**
  * A varredura só liga com FOTOS_ORFAS_VARREDURA=on (12/12, opt-in). Antes ligava sozinha em qualquer
  * processo fora de teste: a API local (o .env aponta para o RDS de produção com o bucket de dev) varria
  * um bucket que não é o do banco e ainda gastava a trava diária `storage:fotos-orfas` no RDS, fazendo a
  * de produção pular o dia. O SSM vira env no boot (carregarSegredosSsm), então
- * /prestare/api/FOTOS_ORFAS_VARREDURA=on também liga.
+ * /prestare/api/FOTOS_ORFAS_VARREDURA=on também liga. `ensaio` (12/12) faz a passada só contar, por
+ * pasta, sem apagar nem registrar nome de arquivo — para conferir antes de ligar de verdade.
  */
+export function modoVarreduraFotosOrfas(env: NodeJS.ProcessEnv = process.env): ModoVarreduraFotosOrfas {
+  const v = (env['FOTOS_ORFAS_VARREDURA'] ?? '').trim().toLowerCase();
+  if (v === 'on') return 'on';
+  if (v === 'ensaio') return 'ensaio';
+  return 'desligada';
+}
+
 export function varreduraFotosOrfasLigada(env: NodeJS.ProcessEnv = process.env): boolean {
-  return (env['FOTOS_ORFAS_VARREDURA'] ?? '').trim().toLowerCase() === 'on';
+  return modoVarreduraFotosOrfas(env) === 'on';
 }
 
 type PrismaArquivos = Record<string, any>;
@@ -196,7 +227,9 @@ export class VarreduraFotosOrfasService implements OnModuleInit, OnModuleDestroy
   /** Públicos para os testes. */
   agora: () => number = () => Date.now();
   lote = 200;
-  fracaoMaxima = FOTO_ORFA_FRACAO_MAXIMA;
+  fracaoMaxima = fracaoMaximaFotosOrfas();
+  /** FOTOS_ORFAS_VARREDURA=ensaio: só conta por pasta e registra; nunca apaga. */
+  ensaio = false;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -204,10 +237,17 @@ export class VarreduraFotosOrfasService implements OnModuleInit, OnModuleDestroy
   ) {}
 
   onModuleInit() {
-    if (!varreduraFotosOrfasLigada()) return;
+    const modo = modoVarreduraFotosOrfas();
+    if (modo === 'desligada') return;
+    this.ensaio = modo === 'ensaio';
+    // Trava separada no ensaio: passar de `ensaio` para `on` não espera um dia pela trava diária.
+    const trava = this.ensaio ? 'storage:fotos-orfas:ensaio' : 'storage:fotos-orfas';
+    this.logger.log(
+      `Varredura de fotos órfãs agendada (${modo}, trava de fração ${Math.round(this.fracaoMaxima * 100)}%).`,
+    );
     this.intervalo = setInterval(
       () =>
-        void executarComLock(this.prisma, 'storage:fotos-orfas', async () => {
+        void executarComLock(this.prisma, trava, async () => {
           await this.varrer();
         }, { intervaloMinimoMs: DIA_MS }),
       VERIFICA_MS,
@@ -233,27 +273,44 @@ export class VarreduraFotosOrfasService implements OnModuleInit, OnModuleDestroy
         });
         for (const l of linhas) {
           const v = l?.[campo];
-          if (typeof v === 'string') for (const k of chavesNoValor(v, prefixo, storage)) set.add(k);
+          // Só as chaves desta pasta: uma referência a outra pasta não conta para a trava de "nenhuma referência".
+          if (typeof v === 'string') for (const k of chavesNoValor(v, prefixo, storage)) if (k.startsWith(prefixo)) set.add(k);
         }
       }
     }
     return set;
   }
 
+  /** Motivo para abortar, se a contagem parecer de banco errado; abaixo do mínimo de objetos, nunca. */
+  private motivoTrava(rotulo: string, listados: number, referenciadas: number, candidatos: number): string | undefined {
+    if (!candidatos || listados < FOTO_ORFA_MINIMO_PARA_TRAVA) return undefined;
+    if (referenciadas === 0) return `${rotulo}: ${listados} objeto(s) e nenhuma referência no banco`;
+    if (candidatos > listados * this.fracaoMaxima) {
+      return `${rotulo}: ${candidatos} de ${listados} objeto(s) sem referência (acima de ${Math.round(this.fracaoMaxima * 100)}%)`;
+    }
+    return undefined;
+  }
+
   /**
    * Duas fases: primeiro lista TODAS as pastas e confere as travas de sanidade; só depois apaga.
    * Se uma pasta qualquer parecer errada, a passada inteira é abortada sem apagar nada — o defeito
-   * (banco de outro ambiente, coluna faltando no mapa) quase nunca fica restrito a uma pasta.
+   * (banco de outro ambiente, coluna faltando no mapa) quase nunca fica restrito a uma pasta. As travas
+   * por pasta só valem a partir de FOTO_ORFA_MINIMO_PARA_TRAVA objetos; a soma das pastas passa pelas
+   * mesmas travas, para várias pastas pequenas de um banco errado não escaparem juntas. No ensaio, só
+   * registra a contagem por pasta (sem nome de arquivo) e não apaga nada.
    */
-  async varrer(): Promise<{ listados: number; apagados: number; abortada?: string }> {
-    const r: { listados: number; apagados: number; abortada?: string } = { listados: 0, apagados: 0 };
+  async varrer(): Promise<{ listados: number; apagados: number; abortada?: string; ensaio?: string[] }> {
+    const r: { listados: number; apagados: number; abortada?: string; ensaio?: string[] } = { listados: 0, apagados: 0 };
     const storage = this.storage;
     if (!storage?.enabled) return r;
     const limite = this.agora() - FOTO_ORFA_IDADE_MINIMA_MS;
+    const resumo: string[] = [];
     try {
       const candidatos: string[] = [];
+      let referenciadasTotal = 0;
       for (const prefixo of PREFIXOS_VARREDURA_FOTOS) {
         const referenciadas = await this.chavesReferenciadas(prefixo);
+        referenciadasTotal += referenciadas.size;
         let listadosNaPasta = 0;
         const daPasta: string[] = [];
         let token: string | undefined;
@@ -268,21 +325,35 @@ export class VarreduraFotosOrfasService implements OnModuleInit, OnModuleDestroy
           token = pagina.proximo;
         } while (token);
         r.listados += listadosNaPasta;
-        if (!daPasta.length) continue;
-        if (referenciadas.size === 0) {
-          r.abortada = `${prefixo}: ${listadosNaPasta} objeto(s) e nenhuma referência no banco`;
-        } else if (daPasta.length > listadosNaPasta * this.fracaoMaxima) {
-          r.abortada =
-            `${prefixo}: ${daPasta.length} de ${listadosNaPasta} objeto(s) sem referência ` +
-            `(acima de ${Math.round(this.fracaoMaxima * 100)}%)`;
-        }
-        if (r.abortada) {
-          this.logger.error(
-            `Varredura de fotos órfãs abortada, nada apagado — ${r.abortada}. O banco deste processo pode não ser o dono do bucket; confira antes de ligar de novo.`,
+        const motivo = this.motivoTrava(prefixo, listadosNaPasta, referenciadas.size, daPasta.length);
+        if (this.ensaio) {
+          resumo.push(
+            `${prefixo}: ${listadosNaPasta} objeto(s), ${referenciadas.size} referência(s), ${daPasta.length} candidato(s)` +
+              (motivo ? ` — a trava abortaria (${motivo})` : ''),
           );
-          return r;
+        } else if (motivo) {
+          r.abortada = motivo;
+          break;
         }
         candidatos.push(...daPasta);
+      }
+      const motivoTotal = r.abortada
+        ? undefined
+        : this.motivoTrava('todas as pastas', r.listados, referenciadasTotal, candidatos.length);
+      if (this.ensaio) {
+        if (motivoTotal) resumo.push(`total: a trava abortaria (${motivoTotal})`);
+        r.ensaio = resumo;
+        this.logger.log(
+          `Varredura de fotos órfãs em ENSAIO, nada apagado (trava de fração ${Math.round(this.fracaoMaxima * 100)}%): ${resumo.join('; ')}`,
+        );
+        return r;
+      }
+      if (motivoTotal) r.abortada = motivoTotal;
+      if (r.abortada) {
+        this.logger.error(
+          `Varredura de fotos órfãs abortada, nada apagado — ${r.abortada}. O banco deste processo pode não ser o dono do bucket; confira com FOTOS_ORFAS_VARREDURA=ensaio antes de liberar (FOTOS_ORFAS_FRACAO_MAXIMA).`,
+        );
+        return r;
       }
       for (const chave of candidatos) {
         if (r.apagados >= this.lote) break;
