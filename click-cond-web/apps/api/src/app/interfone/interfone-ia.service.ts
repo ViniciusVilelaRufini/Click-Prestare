@@ -74,10 +74,23 @@ const MORADORES_LIDOS_MAX = 20000;
 /** Nomes do condomínio para o detector de língua do serviço de voz (ia/nomes): 10 min por condomínio. */
 const NOMES_TTL_MS = 10 * 60_000;
 const NOMES_CACHE_MAX = 500;
-export type RespostaEsperado = { esperado: 'convite' | 'convite_fora_do_horario' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade' };
+/**
+ * `seguir_sem_documento` (desencontros 12/12): o documento dito não conferiu pela 2ª vez nesta chamada e a
+ * resposta já é sem ele (a conferência pelo nome, o aviso sem o documento) — a IA não pede de novo.
+ */
+export type RespostaEsperado = {
+  esperado: 'convite' | 'convite_fora_do_horario' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade';
+  seguir_sem_documento?: true;
+};
 export type RespostaPedidoIa =
-  | { ok: true; estado: 'pendente' }
+  | { ok: true; estado: 'pendente'; seguir_sem_documento?: true }
   | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
+/**
+ * Desencontros 12/12 (caçador documento#0 e #6): no 2º documento_invalido da chamada (esperados_hoje e
+ * avisar_morador somados), a API segue sem o documento — o mesmo corte do meio-duplex se repete e o
+ * avisar_morador não tinha teto (o morador nunca era avisado); o convidado com o nome certo perdia o convite.
+ */
+export const DOCUMENTO_INVALIDO_TETO = 2;
 export type RespostaChamar = { ok: true; toque_s: number } | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'nao_permitido' };
 
 /** Por que a IA chama o responsável de plantão (`pedido_do_visitante` usa a lista de `condominio`). */
@@ -955,25 +968,35 @@ export class InterfoneIaService {
   async esperado(id: number, nome: unknown, documento?: unknown, documentoTipo?: unknown, tipo?: unknown): Promise<RespostaEsperado> {
     const n = textoObrigatorio(nome, 'nome');
     if (tipo != null && (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo))) throw invalido('tipo');
-    const falado = documentoFalado(textoOpcional(documento));
-    const doc = falado.texto;
+    // Desencontros 12/12: o tipo dito decide a leitura (passaporte e RNM com letras; órgão emissor no fim).
+    const falado = documentoFalado(textoOpcional(documento), documentoTipo);
+    let doc = falado.texto;
+    let docTipo = documentoTipo;
     const c = await this.naIa(id);
     // Sem unidade (facial_portaria antes de identificar_unidade): a IA identifica primeiro (leva 2,
     // E1). Não é "não tem convite" e não gasta a consulta.
     if (!c.id_apartamento) return { esperado: 'sem_unidade' };
     // documento_invalido gasta a vez (leva 2, A5): depois de 3, a IA segue sem documento.
     await this.contar(c.id, 'esperado');
-    if (falado.invalido || cpfDitoInvalido(doc, documentoTipo)) return { esperado: 'documento_invalido' };
+    let semDocumento = false;
+    if (falado.invalido || cpfDitoInvalido(doc, documentoTipo)) {
+      // Desencontros 12/12: no 2º da chamada, a conferência segue só pelo nome (o convite do nome certo fica).
+      if (!(await this.documentoInvalidoNoTeto(c.id))) return { esperado: 'documento_invalido' };
+      doc = null;
+      docTipo = undefined;
+      semDocumento = true;
+    }
+    const resposta = (esperado: RespostaEsperado['esperado']): RespostaEsperado => (semDocumento ? { esperado, seguir_sem_documento: true } : { esperado });
     const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
     // Entregador (leva 2, E2): com tipo entrega, a entrega esperada hoje na unidade basta.
-    if (tipo === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return { esperado: 'entrega' };
+    if (tipo === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return resposta('entrega');
     // Bancada 29/11 (chamada 52): convite de hoje que ainda não começou (ou já terminou) não abre
     // no leitor — a IA avisa o morador sem orientar QR Code/PIN. Um que bata no horário vence.
-    const convites = convitesQueBatem(lista, n, doc, documentoTipo);
-    if (convites.some((e) => e.no_horario)) return { esperado: 'convite' };
+    const convites = convitesQueBatem(lista, n, doc, docTipo);
+    if (convites.some((e) => e.no_horario)) return resposta('convite');
     // Rodada 2 (revisão M2): só antes do início; o convite de hoje que já terminou cai no "nao".
-    if (convites.some((e) => e.antes_do_inicio)) return { esperado: 'convite_fora_do_horario' };
-    if (tipo != null) return { esperado: 'nao' };
+    if (convites.some((e) => e.antes_do_inicio)) return resposta('convite_fora_do_horario');
+    if (tipo != null) return resposta('nao');
     // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
     if (lista.some((e) => e.tipo === 'entrega')) {
       const ultimo = await this.prisma.interfone_Pedidos.findFirst({
@@ -981,9 +1004,23 @@ export class InterfoneIaService {
         orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
         select: { tipo: true },
       });
-      if (ultimo?.tipo === 'entrega') return { esperado: 'entrega' };
+      if (ultimo?.tipo === 'entrega') return resposta('entrega');
     }
-    return { esperado: 'nao' };
+    return resposta('nao');
+  }
+
+  /**
+   * Conta um documento_invalido da chamada (esperados_hoje e avisar_morador somados) e diz se chegou ao teto
+   * (DOCUMENTO_INVALIDO_TETO): aí a resposta já sai sem o documento. Estado indisponível: não (a IA pergunta
+   * de novo, como antes; o serviço de voz tem a própria desistência no esperados_hoje).
+   */
+  private async documentoInvalidoNoTeto(idChamada: number): Promise<boolean> {
+    try {
+      return (await this.estadoComp.somar(`interfone:ia:documento_invalido:${idChamada}`, 1, USOS_VALIDADE_MS)) >= DOCUMENTO_INVALIDO_TETO;
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${idChamada}: conta do documento inválido indisponível (${(e as Error)?.message ?? e}).`);
+      return false;
+    }
   }
 
   // ─────────────────────────────────────────── avisar_morador
@@ -1003,11 +1040,20 @@ export class InterfoneIaService {
     const tipo = b?.tipo;
     if (typeof tipo !== 'string' || !(TIPOS_PEDIDO as readonly string[]).includes(tipo)) throw invalido('tipo');
     // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido e o que identifica.
-    const falado = documentoFalado(textoOpcional(b?.documento));
-    const documento = falado.texto;
+    // Desencontros 12/12: com o tipo dito (passaporte e RNM com letras; órgão emissor do RG no fim).
+    const falado = documentoFalado(textoOpcional(b?.documento), b?.documento_tipo);
+    let documento = falado.texto;
+    let documentoTipo = b?.documento_tipo;
     const c = await this.naIa(id);
     // Letra que sobrou, ou disse CPF e o anotado não é um CPF: a IA pergunta de novo (nenhum pedido sai).
-    if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
+    // Desencontros 12/12: no 2º da chamada (DOCUMENTO_INVALIDO_TETO), o aviso sai sem o documento.
+    let semDocumento = false;
+    if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) {
+      if (!(await this.documentoInvalidoNoTeto(c.id))) return { ok: false, motivo: 'documento_invalido' };
+      documento = null;
+      documentoTipo = undefined;
+      semDocumento = true;
+    }
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) {
@@ -1019,13 +1065,13 @@ export class InterfoneIaService {
     if (!(await this.pedidosNaUnidadeDentroDoLimite(c.id, c.id_apartamento))) return { ok: false, motivo: 'sem_contato' };
     // Pedido do dono (10/12): com o documento de quem já está cadastrado e o nome ouvido sendo o dela,
     // o pedido leva a grafia do cadastro ("Guinardelli" → "Ghirardelli"). Entrega fica como foi dita.
-    const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, b?.documento_tipo);
+    const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, documentoTipo);
     // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado ("happy") volta ao conhecido (Rappi), na
     // empresa e no motivo; em serviço e visita fica como foi dito ("Americano Pinturas": revisão r1).
     let motivo = motivoSemSelo(textoOpcional(b?.motivo));
     if (tipo === 'entrega') motivo = empresaFalada(motivo);
     // C16 (12/12): o selo vai em campo próprio, só pelo documento conferido (nunca colado no motivo).
-    const esperadoHoje = await this.temConviteHoje(c.id_apartamento, nomeOuvido, documento, b?.documento_tipo);
+    const esperadoHoje = await this.temConviteHoje(c.id_apartamento, nomeOuvido, documento, documentoTipo);
     // Auditoria 01/12 B13: o motivo (app do morador, console, central) sem o documento inteiro; ele
     // fica só no campo `documento` do pedido.
     motivo = mascararDocumentosNoTexto(motivo);
@@ -1056,7 +1102,7 @@ export class InterfoneIaService {
     // C17 (12/12): sem resposta no prazo, a IA fica sabendo e oferece o próximo passo.
     const idChamada = c.id;
     this.agendar(() => this.avisarPedidoSemResposta(idChamada), PRAZO_PEDIDO_SEM_RESPOSTA_MS);
-    return { ok: true, estado: 'pendente' };
+    return semDocumento ? { ok: true, estado: 'pendente', seguir_sem_documento: true } : { ok: true, estado: 'pendente' };
   }
 
   /**

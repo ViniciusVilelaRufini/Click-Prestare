@@ -238,7 +238,9 @@ test('pedido: documento_invalido, sem unidade, sem contato, pendente, sufixo do 
     { ok: false, motivo: 'documento_invalido' },
     'CPF com dígito errado volta antes de tudo',
   );
-  assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: 'quatrocentos e cinquenta' }), { ok: false, motivo: 'documento_invalido' });
+  // Desencontros 12/12: o 2º documento_invalido da chamada já segue sem o documento (aqui, sem unidade).
+  assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: 'quatrocentos e cinquenta' }), { ok: false, motivo: 'sem_unidade' });
+  assert.deepEqual(await montar().api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita', documento: 'quatrocentos e cinquenta' }), { ok: false, motivo: 'documento_invalido' });
   assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita' }), { ok: false, motivo: 'sem_unidade' });
   await api.iaUnidade(1, 'bloco A 204');
   assert.deepEqual(await api.iaPedido(1, { nome: 'Ana Lima', tipo: 'visita' }), { ok: false, motivo: 'sem_contato' });
@@ -479,4 +481,23 @@ test('revisão final F30: pedido negado por bloqueio → nao_permitido no respon
   m.api.estado.pedidos.push({ estado: 'negado', bloqueado: true });
   assert.deepEqual(await m.api.iaResponsavel(1, { motivo: 'condominio' }), { ok: false, motivo: 'nao_permitido' });
   assert.equal((await m.api.iaResponsavel(1, { motivo: 'emergencia' })).ok, true);
+});
+
+// Desencontros 12/12 (como a API, interfone-ia.service.ts DOCUMENTO_INVALIDO_TETO): o 2º documento_invalido da
+// chamada, somando esperados_hoje e avisar_morador, segue sem o documento — o convite do nome certo fica e o
+// aviso sai; passaporte e RNM (documento_tipo outro) e o RG com o órgão emissor no fim não são inválidos.
+test('documento_invalido com teto (2): segue sem o documento sem perder o convite; RNM e passaporte aceitos', async () => {
+  const { api } = montar({ cadastro: { ...CADASTRO, convites: [{ unidade: 'A 106', nome: 'Vinicius Ruffini', documento: '123.456.789-09' }] } });
+  await api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await api.iaEsperado(1, 'Vinicius Ruffini', { documento: '23.456.789-09', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
+  assert.deepEqual(await api.iaEsperado(1, 'Vinicius Ruffini', { documento: '23.456.789-09', documento_tipo: 'cpf' }), { esperado: 'convite', seguir_sem_documento: true });
+  assert.deepEqual(
+    await api.iaPedido(1, { nome: 'Vinicius Ruffini', motivo: 'visita', tipo: 'visita', documento: '23.456.789-09', documento_tipo: 'cpf', consentimento_rosto: false }),
+    { ok: true, estado: 'pendente', seguir_sem_documento: true },
+  );
+  assert.equal(api.estado.pedidos[0].documento, null);
+  const { api: b } = montar();
+  await b.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await b.iaPedido(1, { nome: 'José Pérez', motivo: 'entrega do iFood', tipo: 'entrega', documento: 'V123456-7', documento_tipo: 'outro' }), { ok: true, estado: 'pendente' });
+  assert.equal(b.estado.pedidos[0].documento, 'V1234567');
 });

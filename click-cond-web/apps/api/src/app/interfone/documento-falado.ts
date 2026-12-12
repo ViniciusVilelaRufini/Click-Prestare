@@ -1,6 +1,6 @@
 import { cpfValido, erroDocumento, somenteDigitos } from '../common/documento.util';
 import { PessoasService } from '../pessoas/pessoas.service';
-import { textoSimples } from './unidade-falada';
+import { textoSimples, trocarNumerosPorExtenso } from './unidade-falada';
 import { distancia } from './nome-falado';
 
 /**
@@ -61,22 +61,105 @@ const UFS = new Set('ac al ap am ba ce df es go ma mt ms mg pa pb pr pe pi rj rn
 const JA_EM_ALGARISMOS = /^(?:([a-z]{2})[\s.\-]*)?[\d\s.\-\/,]*\d[\s.\-]*x?$/i;
 
 /**
+ * Desencontros 12/12 (caçador documento#1): o que vem DEPOIS dos números do RG e não é documento — o órgão
+ * emissor, a UF ou o estado por extenso ("12.345.678-9 SSP/SP", "de SP", "SSP de São Paulo"). Só no fim.
+ */
+const FIM_DO_RG = new Set([
+  ...UFS,
+  ...'ssp sesp sds sejusp sspds pc pcmg pcsp pcrj detran iip ifp iirgd igp dpt dgpc orgao emissor expedidor emissao de do da'.split(' '),
+  ...'acre alagoas amapa amazonas bahia ceara distrito federal espirito santo goias maranhao mato grosso sul minas gerais para paraiba parana pernambuco piaui rio janeiro grande norte rondonia roraima santa catarina sao paulo sergipe tocantins'.split(' '),
+]);
+/** Palavras que nomeiam o documento (tipo `outro`): saem de qualquer lugar ("RNM V123456-7"). */
+const NOMES_DE_DOCUMENTO = new Set([
+  'passaporte', 'rnm', 'crnm', 'rne', 'protocolo', 'refugio', 'refugiado', 'estrangeiro', 'documento', 'numero', 'identidade', 'carteira',
+]);
+/** Enchimento nas pontas do documento `outro` ("é o RNM…", "…, é esse"). */
+const ENCHIMENTO_OUTRO = new Set(['e', 'o', 'a', 'de', 'do', 'da', 'meu', 'minha', 'esse', 'este', 'eh']);
+/** Letra dita pelo nome no documento `outro` ("efe zê um dois…"); "a", "e" e "o" já são a letra. */
+const LETRA_FALADA_DOC: Readonly<Record<string, string>> = {
+  be: 'B', ce: 'C', efe: 'F', ge: 'G', aga: 'H', jota: 'J', ca: 'K', ele: 'L', eme: 'M', ene: 'N', pe: 'P', que: 'Q',
+  erre: 'R', esse: 'S', te: 'T', ve: 'V', dabliu: 'W', xis: 'X', ipsilon: 'Y', ze: 'Z',
+};
+/** Documento `outro` precisa de pelo menos isto de dígitos (passaporte e RNM têm 6 a 9). */
+const OUTRO_DIGITOS_MIN = 4;
+/** Letras soltas de até isto no documento `outro` (o prefixo do passaporte, 1 ou 2); palavra maior não é documento. */
+const OUTRO_LETRAS_MAX = 2;
+
+/**
+ * Passaporte, RNM/CRNM ou outro documento com letras (`documento_tipo` outro): as letras fazem parte dele
+ * ("V123456-7", "FZ123456", "efe zê um dois…"). Os nomes do documento saem de qualquer lugar e o
+ * enchimento sai das pontas. Precisa de 4 dígitos ou mais; palavra que sobrar → inválido.
+ */
+function outroDocumentoFalado(bruto: string): { texto: string | null; invalido: boolean } {
+  const ruim = { texto: null, invalido: true };
+  let tokens = textoSimples(bruto).split(' ').filter(Boolean);
+  const sobra = (t: string) => ENCHIMENTO_OUTRO.has(t) || NOMES_DE_DOCUMENTO.has(t) || IGNORADAS.has(t);
+  // Corrida de enchimento nas pontas ("é o RNM …", "… é o RNM"): sai quando tem 2+ palavras ou uma palavra
+  // de verdade; "a", "e" ou "o" sozinho na ponta pode ser a letra do documento e fica.
+  const tirar = (corrida: string[]) => corrida.length >= 2 || corrida.some((t) => t.length > 1);
+  let k = 0;
+  while (k < tokens.length && sobra(tokens[k])) k++;
+  if (k < tokens.length && tirar(tokens.slice(0, k))) tokens = tokens.slice(k);
+  let f = tokens.length;
+  while (f > 0 && sobra(tokens[f - 1])) f--;
+  if (f > 0 && tirar(tokens.slice(f))) tokens = tokens.slice(0, f);
+  tokens = tokens.filter((t) => !NOMES_DE_DOCUMENTO.has(t) && !IGNORADAS.has(t));
+  let texto = '';
+  for (const t of tokens) {
+    if (DIGITO_FALADO[t]) texto += DIGITO_FALADO[t];
+    else if (Object.hasOwn(LETRA_FALADA_DOC, t)) texto += LETRA_FALADA_DOC[t];
+    else if (/^[a-z]*\d[a-z0-9]*$/.test(t) || (/^[a-z]+$/.test(t) && t.length <= OUTRO_LETRAS_MAX)) texto += t.toUpperCase();
+    else return ruim;
+  }
+  return somenteDigitos(texto).length >= OUTRO_DIGITOS_MIN ? { texto, invalido: false } : ruim;
+}
+
+/**
+ * Desencontros 12/12 (caçador documento#8): o CPF ditado em grupos por extenso ("trezentos e vinte e um,
+ * seiscentos e cinquenta e quatro, …, noventa e um") — o jeito mais comum no Brasil. Só vale com 11
+ * dígitos e o dígito verificador certo; senão null (inválido, como antes).
+ */
+function cpfEmGrupos(bruto: string): string | null {
+  const tokens = trocarNumerosPorExtenso(bruto)
+    .split(' ')
+    .filter((t) => t && !IGNORADAS.has(t) && t !== 'e');
+  if (!tokens.length || !tokens.every((t) => /^\d+$/.test(t))) return null;
+  const digitos = tokens.join('');
+  return digitos.length === 11 && cpfValido(digitos) ? digitos : null;
+}
+
+/**
  * Leva 2, D1 (auditoria): o documento como a IA escreveu o que ouviu, em algarismos. "quatro cinco
  * três ponto…" → "453…"; "xis"/"x" → X, só no fim (dígito do RG); "ponto", "traço", "hífen",
  * "barra" e espaços somem; a sigla do estado no começo fica. Letra que sobrar (número por extenso
  * composto, "quatrocentos", palavra solta) → `invalido`: a IA pergunta de novo. Já em algarismos
  * (com pontuação) volta como veio. Vazio → `{ texto: null, invalido: false }`.
+ *
+ * Desencontros 12/12 (`tipo`, o documento_tipo que a IA mandou): `outro` aceita as letras do passaporte e
+ * do RNM (outroDocumentoFalado); fora do CPF, o órgão emissor e a UF no fim são ignorados e, no RG, uma
+ * letra do estado no começo fica ("M 8123456"); o CPF (ou sem tipo) ditado em grupos por extenso vale
+ * quando forma um CPF de dígito certo (cpfEmGrupos).
  */
-export function documentoFalado(v: unknown): { texto: string | null; invalido: boolean } {
+export function documentoFalado(v: unknown, tipo?: unknown): { texto: string | null; invalido: boolean } {
   const bruto = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
   if (!bruto) return { texto: null, invalido: false };
   const ja = JA_EM_ALGARISMOS.exec(bruto);
   if (ja && (!ja[1] || UFS.has(ja[1].toLowerCase()))) return { texto: bruto, invalido: false };
+  if (tipo === 'outro') return outroDocumentoFalado(bruto);
   const ruim = { texto: null, invalido: true };
+  const emGrupos = () => {
+    const cpf = tipo === 'cpf' || tipo == null ? cpfEmGrupos(bruto) : null;
+    return cpf ? { texto: cpf, invalido: false } : ruim;
+  };
   let uf = '';
   let digitos = '';
   let x = false;
   const tokens = textoSimples(bruto).split(' ').filter(Boolean);
+  // O órgão emissor e a UF depois dos números (nunca no CPF).
+  if (tipo !== 'cpf') {
+    const ultimoNumero = tokens.reduce((k, t, i) => (/\d/.test(t) || DIGITO_FALADO[t] || t === 'x' || t === 'xis' ? i : k), -1);
+    while (ultimoNumero >= 0 && tokens.length - 1 > ultimoNumero && FIM_DO_RG.has(tokens[tokens.length - 1])) tokens.pop();
+  }
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];
     if (IGNORADAS.has(t)) continue;
@@ -87,13 +170,14 @@ export function documentoFalado(v: unknown): { texto: string | null; invalido: b
       uf = colado[1].toUpperCase();
       digitos = colado[2];
       x = !!colado[3];
-    } else if (DIGITO_FALADO[t]) digitos += DIGITO_FALADO[t];
+    } else if (tipo === 'rg' && !digitos && !uf && /^[a-z]$/.test(t) && t !== 'x') uf = t.toUpperCase();
+    else if (DIGITO_FALADO[t]) digitos += DIGITO_FALADO[t];
     else if (/^\d+$/.test(t)) digitos += t;
     else if (/^\d+x$/.test(t)) {
       digitos += t.slice(0, -1);
       x = true;
     } else if (t === 'x' || t === 'xis') x = true;
-    else return ruim;
+    else return emGrupos();
   }
   if (!digitos) return ruim;
   return { texto: `${uf}${digitos}${x ? 'X' : ''}`, invalido: false };

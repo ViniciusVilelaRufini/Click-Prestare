@@ -36,6 +36,8 @@ const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 const QUE_CADASTRAM = ['visita', 'servico'];
 /** LIMITES_POR_CHAMADA (interfone-ia.service.ts). */
 const LIMITES = { unidade: 5, esperado: 3, pergunta: 3, alerta: 4, chamar: 2, responsavel: 3, foto: 4 };
+/** DOCUMENTO_INVALIDO_TETO (interfone-ia.service.ts): o 2º documento_invalido da chamada segue sem o documento. */
+const DOCUMENTO_INVALIDO_TETO = 2;
 const MOTIVOS_RESPONSAVEL = ['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante'];
 /** PEDIDOS_POR_CHAMADA_MAX (interfone-pedidos.service.ts). */
 const PEDIDOS_MAX = 3;
@@ -149,6 +151,7 @@ export function criarApiFalsa({
     id_apartamento: null,
     unidade_pelo_nome: false, // a unidade veio pelo nome do morador (revisão C1)
     consultas_pelo_nome: 0, // R-enum: consultas pelo nome nesta chamada (teto LIMITES_NOME_MORADOR.chamada)
+    documentos_invalidos: 0, // desencontros 12/12: no DOCUMENTO_INVALIDO_TETO (2º), segue sem o documento
     usos: {},
     // { id, unidade, nome, motivo, tipo, documento, documento_tipo, empresa, cadastrar, consentimento_rosto,
     //   estado, mensagem, portao_aberto, cadastrado, rosto, bloqueado, bloqueio, em }
@@ -339,43 +342,63 @@ export function criarApiFalsa({
       const n = textoObrigatorio(nome, 'nome');
       const t = extra?.tipo;
       if (t != null && (typeof t !== 'string' || !TIPOS_PEDIDO.includes(t))) throw erroHttp(400, 'tipo inválido');
-      const falado = documentoFalado(textoOpcional(extra?.documento));
-      const doc = falado.texto;
+      // Desencontros 12/12: com o tipo dito (passaporte e RNM com letras; órgão emissor do RG no fim).
+      const falado = documentoFalado(textoOpcional(extra?.documento), extra?.documento_tipo);
+      let doc = falado.texto;
+      let docTipo = extra?.documento_tipo;
       const u = unidadeAtual();
       // Sem unidade a IA identifica primeiro (leva 2, E1): não gasta a consulta.
       if (!u) return { esperado: 'sem_unidade' };
       // documento_invalido gasta a vez (leva 2, A5).
       contar('esperado');
-      if (falado.invalido || cpfDitoInvalido(doc, extra?.documento_tipo)) return { esperado: 'documento_invalido' };
+      let semDocumento = false;
+      if (falado.invalido || cpfDitoInvalido(doc, extra?.documento_tipo)) {
+        // Desencontros 12/12: no 2º da chamada, a conferência segue só pelo nome.
+        estado.documentos_invalidos += 1;
+        if (estado.documentos_invalidos < DOCUMENTO_INVALIDO_TETO) return { esperado: 'documento_invalido' };
+        doc = null;
+        docTipo = undefined;
+        semDocumento = true;
+      }
+      const resposta = (esperado) => (semDocumento ? { esperado, seguir_sem_documento: true } : { esperado });
       const lista = esperadosDaUnidade(u);
-      if (t === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return { esperado: 'entrega' };
+      if (t === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return resposta('entrega');
       // Bancada 29/11 (chamada 52): um convite no horário vence; só fora do horário → convite_fora_do_horario.
-      const convites = convitesQueBatem(lista, n, doc, extra?.documento_tipo);
-      if (convites.some((e) => e.no_horario)) return { esperado: 'convite' };
-      if (convites.some((e) => e.antes_do_inicio)) return { esperado: 'convite_fora_do_horario' };
-      if (t != null) return { esperado: 'nao' };
+      const convites = convitesQueBatem(lista, n, doc, docTipo);
+      if (convites.some((e) => e.no_horario)) return resposta('convite');
+      if (convites.some((e) => e.antes_do_inicio)) return resposta('convite_fora_do_horario');
+      if (t != null) return resposta('nao');
       // Serviço de voz sem `tipo`: a entrega vale com o pedido de entrega já feito na chamada.
       if (lista.some((e) => e.tipo === 'entrega')) {
         const ultimo = estado.pedidos[estado.pedidos.length - 1];
-        if (ultimo?.tipo === 'entrega') return { esperado: 'entrega' };
+        if (ultimo?.tipo === 'entrega') return resposta('entrega');
       }
-      return { esperado: 'nao' };
+      return resposta('nao');
     }),
 
     iaPedido: (id, b) => registrar('pedido', { ...b }, async () => {
       const nome = textoObrigatorio(b?.nome, 'nome');
       if (typeof b?.tipo !== 'string' || !TIPOS_PEDIDO.includes(b.tipo)) throw erroHttp(400, 'tipo inválido');
       // Documento por extenso vira algarismos (leva 2, D1): é o que fica no pedido.
-      const falado = documentoFalado(textoOpcional(b?.documento));
-      const documento = falado.texto;
-      if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) return { ok: false, motivo: 'documento_invalido' };
+      // Desencontros 12/12: com o tipo dito; no 2º documento_invalido da chamada o aviso sai sem o documento.
+      const falado = documentoFalado(textoOpcional(b?.documento), b?.documento_tipo);
+      let documento = falado.texto;
+      let documentoTipo = b?.documento_tipo;
+      let semDocumento = false;
+      if (falado.invalido || cpfDitoInvalido(documento, b?.documento_tipo)) {
+        estado.documentos_invalidos += 1;
+        if (estado.documentos_invalidos < DOCUMENTO_INVALIDO_TETO) return { ok: false, motivo: 'documento_invalido' };
+        documento = null;
+        documentoTipo = undefined;
+        semDocumento = true;
+      }
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
       // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado volta ao conhecido ("happy" → Rappi), como na API.
       let motivo = textoOpcional(b?.motivo);
       if (b.tipo === 'entrega') motivo = empresaFalada(motivo);
-      if (conviteBatePeloDocumento(esperadosDaUnidade(u), nome, documento, b?.documento_tipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
+      if (conviteBatePeloDocumento(esperadosDaUnidade(u), nome, documento, documentoTipo)) motivo = [motivo, SUFIXO_ESPERADO].filter(Boolean).join(' ');
       if (estado.pedidos.some((p) => p.estado === 'pendente')) return { ok: false, motivo: 'pedido_pendente' };
       if (estado.pedidos.length >= PEDIDOS_MAX) return { ok: false, motivo: 'limite_pedidos' };
       const p = {
@@ -385,7 +408,7 @@ export function criarApiFalsa({
         motivo,
         tipo: b.tipo,
         documento,
-        documento_tipo: typeof b?.documento_tipo === 'string' ? b.documento_tipo : null,
+        documento_tipo: typeof documentoTipo === 'string' ? documentoTipo : null,
         empresa: b.tipo === 'entrega' ? empresaFalada(textoOpcional(b?.empresa)) : textoOpcional(b?.empresa),
         cadastrar: QUE_CADASTRAM.includes(b.tipo),
         consentimento_rosto: b?.consentimento_rosto === true && b?.maior_idade === true,
@@ -400,7 +423,7 @@ export function criarApiFalsa({
       };
       estado.pedidos.push(p);
       responderMorador(p);
-      return { ok: true, estado: 'pendente' };
+      return semDocumento ? { ok: true, estado: 'pendente', seguir_sem_documento: true } : { ok: true, estado: 'pendente' };
     }),
 
     iaSituacao: (id) => registrar('situacao', {}, async () => {
