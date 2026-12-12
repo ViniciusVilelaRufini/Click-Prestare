@@ -24,7 +24,7 @@ test('respostaSim: sim claro (sim, pode, autorizo, claro; uhum/aham sem "não"/"
   for (const t of ['Sim', 'sim, pode', 'Pode.', 'autorizo', 'claro', 'uhum', 'Aham', 'pode sim', 'Sim sim']) {
     assert.equal(respostaSim(t), true, t);
   }
-  for (const t of ['não', 'pode sem foto', 'sem foto pode', 'melhor não', 'agora não', 'uhum não', 'aham, sem foto', 'tanto faz', 'tá', 'não tem problema', 'não sei', '', 'deixa', 'nem pensar', 'prefiro sem']) {
+  for (const t of ['não', 'pode sem foto', 'sem foto pode', 'melhor não', 'agora não', 'uhum não', 'aham, sem foto', 'tanto faz', 'tá', 'pode sem foto, sem problema', 'não sei', '', 'deixa', 'nem pensar', 'prefiro sem']) {
     assert.equal(respostaSim(t), false, t);
   }
 });
@@ -43,7 +43,7 @@ test('rosto e idade com sim claro → mantém os dois; a prova é a fala de cada
 });
 
 test('rosto: "pode sem foto", "tá", silêncio ou sem a pergunta na conversa → falso', () => {
-  for (const fala of ['pode sem foto', 'tá', 'não tem problema', null]) {
+  for (const fala of ['pode sem foto', 'tá', 'pode sem foto, sem problema', null]) {
     const r = conferirConsentimento(conversa(fala, 'sim'), { consentimento_rosto: true, maior_idade: true });
     assert.equal(r.consentimento_rosto, false, String(fala));
   }
@@ -228,4 +228,143 @@ test('a prova anota a idade dita em anos ("tenho 22" → 22) e nada quando só d
 test('"Desculpe, não entendi. Qual a sua idade?" conta como a pergunta da idade', () => {
   const r = idadeNaFala([{ papel: 'ia', texto: 'Desculpe, não entendi. Qual a sua idade?' }, { papel: 'visitante', texto: 'vinte e dois' }]);
   assert.deepEqual(r, { perguntas: 1, resposta: 'vinte e dois', avaliacao: 'maior' });
+});
+
+// ------------------------------------------------------------------ desencontros (12/12)
+// Varredura dos desencontros entre a resposta natural do visitante e o que a conferência aceita.
+// Pedido de repetição não é sim nem não; sim idiomático é sim; idade dita vence a negação idiomática.
+
+const so = (p, fala) => [{ papel: 'ia', texto: p }, { papel: 'visitante', texto: fala }];
+const tudo = { consentimento_rosto: true, maior_idade: true };
+
+test('desencontros: pedido de repetição ("pode repetir?", "sim?", "o quê?", "não entendi") não é sim nem não ao rosto', () => {
+  for (const f of ['Pode repetir?', 'Pode repetir, moça?', 'Pode falar de novo?', 'Pode explicar?', 'Pode me explicar o que é isso?', 'Pode falar mais alto?', 'Pode o quê?', 'Sim?', 'O quê?', 'Como?', 'Não entendi.', 'Desculpa, não ouvi.', 'Não sei, pra que serve?', 'Não entendi, pode repetir?', 'Como assim?', 'Pra que serve?']) {
+    assert.equal(respostaSim(f), false, f);
+    assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'ambigua', f);
+  }
+  // o sim de verdade continua sim, mesmo com "pode falar" ou "o que precisar" junto
+  for (const f of ['Pode.', 'Pode sim.', 'Pode, sim.', 'Pode cadastrar.', 'Sim, pode falar com o morador.', 'Pode repetir? Ah, entendi, sim, pode.', 'Sim, pode, o que precisar.']) {
+    assert.equal(respostaSim(f), true, f);
+  }
+  // "Não entendi, mas pode" fica na dúvida (pergunta de novo); "Não, o que é isso?" continua não
+  assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, 'Não entendi, mas pode.')).avaliacao, 'ambigua');
+  assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, 'Não, o que é isso?')).avaliacao, 'nao');
+});
+
+test('desencontros: depois da pergunta de volta, a IA repete com outras palavras (ou explica) e vale a resposta seguinte', () => {
+  const casos = [
+    ['Não entendi.', 'É para você entrar pelo reconhecimento facial nas próximas vezes. Você autoriza?'],
+    ['Desculpa, não ouvi.', 'Posso cadastrar o seu rosto no reconhecimento facial?'],
+    ['Não sei, pra que serve?', 'É para você entrar pelo reconhecimento facial nas próximas vezes.'],
+    ['Pode repetir?', 'Você permite cadastrar o seu rosto?'],
+  ];
+  for (const [deVolta, ia] of casos) {
+    const t = [...so(PERGUNTA_ROSTO, deVolta), { papel: 'ia', texto: ia }, { papel: 'visitante', texto: 'Ah, então pode, sim.' }];
+    const r = rostoNaFala(t);
+    assert.equal(r.avaliacao, 'sim', deVolta);
+    assert.equal(r.resposta, 'Ah, então pode, sim.', deVolta);
+    assert.equal(r.perguntas, 1, `${deVolta}: a repetição pedida não gasta a pergunta`);
+  }
+  // explicação em duas falas (sem "?" e depois a pergunta curta)
+  const duas = [...so(PERGUNTA_ROSTO, 'O quê?'), { papel: 'ia', texto: 'É o cadastro do rosto para o reconhecimento facial.' }, { papel: 'ia', texto: 'Você autoriza?' }, { papel: 'visitante', texto: 'Sim.' }];
+  assert.equal(rostoNaFala(duas).avaliacao, 'sim');
+  // depois de "pode repetir?", a resposta à pergunta repetida é a que vale — e é ela que vai na prova
+  const prova = [...so(PERGUNTA_ROSTO, 'Pode repetir?'), { papel: 'ia', texto: 'Posso cadastrar o seu rosto no reconhecimento facial do condomínio? Sim ou não?' }, { papel: 'visitante', texto: 'Tá bom.' }, { papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'Tenho.' }];
+  const c = conferirConsentimento(prova, tudo);
+  assert.equal(c.consentimento_rosto, false, '"Tá bom" não é sim claro, e "Pode repetir?" nunca é a prova');
+  assert.notEqual(c.prova.rosto, 'Pode repetir?');
+  const nao = [...so(PERGUNTA_ROSTO, 'Pode repetir?'), { papel: 'ia', texto: 'Posso cadastrar o seu rosto?' }, { papel: 'visitante', texto: 'Não.' }];
+  assert.equal(rostoNaFala(nao).avaliacao, 'nao');
+  // a IA mudou de assunto (desistiu do rosto): o "pode ser rapidinho" do motivo não é o sim
+  const outro = [...so(PERGUNTA_ROSTO, 'Pra que serve?'), { papel: 'ia', texto: 'Tudo bem, sem o reconhecimento facial. Qual o motivo da visita?' }, { papel: 'visitante', texto: 'Vim consertar o ar, pode ser rapidinho.' }];
+  assert.equal(rostoNaFala(outro).avaliacao, 'ambigua');
+});
+
+test('desencontros: sim idiomático ao rosto ("sem problema", "não tem problema", "sem dúvida", "com certeza", "lógico", "beleza", "pode ser") é sim', () => {
+  for (const f of ['Sem problema.', 'Sem problemas, moça.', 'Sem problema nenhum.', 'Não tem problema.', 'Não tem problema não.', 'Tem problema não.', 'Problema nenhum.', 'Não me importo.', 'Por que não?', 'Sem dúvida.', 'Com certeza.', 'Lógico.', 'Óbvio.', 'Positivo.', 'Aceito.', 'Concordo.', 'Beleza.', 'Pode sim.', 'Pode ser.', 'Sim, sem problema.', 'Pode, não tem problema.', 'Claro, sem problema nenhum.', 'Autorizo sim, sem dúvida.', 'Ahã.', 'Hum hum.']) {
+    assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'sim', f);
+    assert.equal(respostaSim(f), true, f);
+  }
+  // a recusa continua recusa; o sim com "sem foto" continua dúvida
+  for (const f of ['Não.', 'Não, sem foto.', 'Prefiro sem.', 'Nem pensar.', 'Não aceito.', 'Com certeza não.', 'Lógico que não.', 'Sem foto, sem problema.', 'Melhor não.']) {
+    assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'nao', f);
+  }
+  for (const f of ['Pode sem foto.', 'Suave, mano.', 'Tá.', 'Tudo bem.', 'Tranquilo.']) {
+    assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'ambigua', f);
+  }
+});
+
+test('desencontros: idade dita vence a negação idiomática ("sem dúvida", "não sou menor, não", "tenho 40, nem parece")', () => {
+  for (const f of ['Sem dúvida.', 'Tenho, sem dúvida.', 'Sim, sem dúvida nenhuma.', 'Não sou menor, não.', 'Não sou de menor não.', 'Tenho 40, nem parece, né?', 'Nem me fala, tenho 70.', 'Deixa eu ver... tenho 34.', 'Tenho 25, não sou de menor não.', 'Dezessete, não, vinte e sete.', 'Trinta... não, trinta e um.', 'Claro, não sou menor.', 'Não sou mais criança.', 'Tenho sim, pode tirar sem problema.', 'Tenho, como não.']) {
+    assert.equal(avaliarIdade(f), 'maior', f);
+  }
+  for (const f of ['Não.', 'Não tenho.', 'Tenho não.', 'Não tenho 18.', 'Ainda não tenho dezoito.', 'Sem dúvida que não.', 'Não, tenho dezesseis.', 'Não, sou menor.', 'Tenho menos de 18.', 'Tenho 17, não 18.']) {
+    assert.equal(avaliarIdade(f), 'menor', f);
+  }
+  // sem pontuação, "não sou criança" pode ser "não, sou criança": pede o número
+  for (const f of ['Não sou criança.', 'Não sou de menor.']) assert.equal(avaliarIdade(f), 'ambigua', f);
+  // a correção vale também na prova
+  const c = conferirConsentimento(conversa('sim', 'Dezessete, não, vinte e sete.'), tudo);
+  assert.equal(c.maior_idade, true);
+  assert.equal(c.prova.idade_anos, 27);
+});
+
+test('desencontros: "quase 18", "vou fazer 18", "faço 18 mês que vem" são menor; "faço N" de adulto segue maior', () => {
+  for (const f of ['Quase 18.', 'Vou fazer 18 em março.', 'Faço dezoito mês que vem.', 'Faço 18 semana que vem.', 'Tô quase fazendo 18.', 'Tenho quase 18.', 'Quase dezoito.', 'Mês que vem faço 18.', 'Vou completar 18 em janeiro.', 'Dezoito mês que vem.', 'Daqui a dois meses faço dezoito.']) {
+    assert.equal(avaliarIdade(f), 'menor', f);
+  }
+  for (const f of ['Tenho 18.', 'Dezoito.', 'Fiz 18 mês passado.', 'Já fiz 18.', 'Completei 18.', 'Tenho 22, faço 23 em março.', 'Quase 40.', 'Faço 30 mês que vem.', 'Quase 19.', 'Tenho 18, faço 19 em março.', 'Tenho sim, faço 25 semana que vem.', 'Faço 18 hoje.']) {
+    assert.equal(avaliarIdade(f), 'maior', f);
+  }
+  const c = conferirConsentimento(conversa('Pode sim.', 'Faço 18 semana que vem.'), tudo);
+  assert.equal(c.maior_idade, false);
+  assert.equal(c.prova.idade_anos, undefined);
+});
+
+test('desencontros: idade com enchimento, vocativo ou reclamação ("já falei que tenho", "tenho sim, obrigado") é maior', () => {
+  for (const f of ['Já falei que tenho.', 'Eu disse que sim, moça.', 'Tenho sim, obrigado.', 'Tenho, mano.', 'Sou de maior, parceiro.', 'Ah, tenho.', 'Olha, tenho sim.', 'Então, tenho.', 'Hum, tenho sim.', 'Um, tenho.', 'Ahã, tenho.', 'Tenho, por quê?', 'Tenho sim, viu.', 'Tenho sim, faz tempo.', 'Sim, minha filha.', 'Sim, dona.', 'Tenho sim, meu filho.', 'Suave, tenho.', 'Exato.', 'Correto.']) {
+    assert.equal(avaliarIdade(f), 'maior', f);
+  }
+  for (const f of ['tenho six seven', 'Acho que sim.', 'Sei lá.', 'Faz tempo.', 'Tudo bem.', 'Mais ou menos.', 'Não entendi.', 'Como?', 'Não ouvi, pode repetir?', 'Quantos?', 'Um.', 'Dois anos.']) {
+    assert.equal(avaliarIdade(f), 'ambigua', f);
+  }
+});
+
+test('desencontros: "Maior." e "Mais." (a resposta a "18 anos ou mais?") são maior; "Menos." é menor', () => {
+  for (const f of ['Maior.', 'Mais.', 'Bem mais, minha filha.', 'Muito mais, moça.', 'Maior, maior.']) assert.equal(avaliarIdade(f), 'maior', f);
+  for (const f of ['Menos.', 'Tenho menos.']) assert.equal(avaliarIdade(f), 'menor', f);
+});
+
+test('desencontros: a pergunta da idade repetida a pedido ("Como?") não gasta a repetição; outra frase da pergunta conta', () => {
+  const t = [...so(PERGUNTA_IDADE, 'Como?'), { papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'Tenho, por quê?' }];
+  assert.deepEqual(idadeNaFala(t), { perguntas: 1, resposta: 'Tenho, por quê?', avaliacao: 'maior' });
+  const ambigua = [...so(PERGUNTA_IDADE, 'Como?'), { papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'Ah, tá bom.' }];
+  assert.equal(idadeNaFala(ambigua).perguntas, 1, 'ainda cabe a repetição do agente');
+  const deNovo = [...so(PERGUNTA_IDADE, 'Não entendi.'), { papel: 'ia', texto: 'Você tem mais de dezoito?' }, { papel: 'visitante', texto: 'Tenho, 35.' }];
+  assert.equal(idadeNaFala(deNovo).avaliacao, 'maior');
+  for (const p of ['Você tem mais de 18?', 'Você tem dezoito ou mais?', 'Você é maior?']) {
+    assert.deepEqual(idadeNaFala(so(p, 'Tenho trinta.')), { perguntas: 1, resposta: 'Tenho trinta.', avaliacao: 'maior' }, p);
+  }
+});
+
+test('desencontros: a idade dita junto do sim ao rosto ("Pode, tenho 35 anos") vale, sem perguntar de novo', () => {
+  for (const f of ['Pode, tenho 35 anos.', 'Sim, sou maior de idade.', 'Autorizo, tenho 40.', 'Pode sim, sou de maior.', 'Claro, já tenho 60 anos.']) {
+    const t = so(PERGUNTA_ROSTO, f);
+    assert.equal(rostoNaFala(t).avaliacao, 'sim', f);
+    assert.deepEqual(idadeNaFala(t), { perguntas: 0, resposta: f, avaliacao: 'maior' }, f);
+    const c = conferirConsentimento(t, tudo);
+    assert.deepEqual([c.consentimento_rosto, c.maior_idade, c.prova.rosto, c.prova.idade], [true, true, f, f], f);
+  }
+  assert.equal(conferirConsentimento(so(PERGUNTA_ROSTO, 'Pode, tenho 35 anos.'), tudo).prova.idade_anos, 35);
+  // menor dito junto do sim: menor (sem foto), sem perguntar de novo
+  assert.equal(idadeNaFala(so(PERGUNTA_ROSTO, 'Pode, tenho 16.')).avaliacao, 'menor');
+  // só o sim, sem idade: a idade ainda é perguntada
+  assert.deepEqual(idadeNaFala(so(PERGUNTA_ROSTO, 'Pode.')), { perguntas: 0, resposta: null, avaliacao: 'ambigua' });
+  // número que não é idade (unidade, bloco) e o "menor" de outra pessoa não decidem a idade: ela é perguntada
+  for (const f of ['Pode, é pro apartamento 12.', 'Pode, vim no 15.', 'Sim, bloco 2, apto 14.', 'Pode, mas o meu filho é menor.']) {
+    assert.deepEqual(idadeNaFala(so(PERGUNTA_ROSTO, f)), { perguntas: 0, resposta: null, avaliacao: 'ambigua' }, f);
+  }
+  // a resposta à pergunta da idade, quando houve, vence a do rosto
+  const depois = [...so(PERGUNTA_ROSTO, 'Pode, tenho 35.'), { papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'Tenho dezessete.' }];
+  assert.equal(idadeNaFala(depois).avaliacao, 'menor');
 });
