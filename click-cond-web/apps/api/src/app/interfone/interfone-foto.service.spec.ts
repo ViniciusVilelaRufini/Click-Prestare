@@ -320,6 +320,7 @@ describe('InterfoneFotoService.tickIa — documento e empresa ditos ao interfone
         mensagem: null,
         nome_falado: 'C. S.',
         nome_ouvido: null,
+        consentimento_prova: null,
         anonimizado_em: new Date(AGORA),
       });
     }

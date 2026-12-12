@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conferirConsentimento, respostaSim, idadeDita } from '../src/ia/consentimento.js';
+import { createHash } from 'node:crypto';
+import { conferirConsentimento, respostaSim, idadeDita, VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
+import { PERGUNTA_ROSTO as TEXTO_ROSTO, PERGUNTA_IDADE as TEXTO_IDADE } from '../src/ia/prompt.js';
 
 // Leva 2, D (auditoria C1): o sim do rosto e a maioridade vêm da FALA do visitante, não da escolha
 // do modelo. Na dúvida, falso.
@@ -135,4 +137,14 @@ test('um "sim" a uma orientação da foto nunca vira consentimento sem a pergunt
     { papel: 'visitante', texto: 'sim' },
   ];
   assert.equal(conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }).consentimento_rosto, false);
+});
+
+// C06 (12/12): a declaração gravada leva a versão do texto que o visitante OUVIU (antes: a versão da
+// política do app). Mudou a pergunta do rosto ou da idade? Suba VERSAO_PERGUNTAS_CONSENTIMENTO e
+// troque o hash abaixo, para a prova antiga continuar apontando para o texto antigo.
+test('VERSAO_PERGUNTAS_CONSENTIMENTO acompanha o texto das perguntas (hash fixado)', () => {
+  const hash = createHash('sha256').update([TEXTO_ROSTO, TEXTO_IDADE].join('\n')).digest('hex').slice(0, 16);
+  assert.equal(hash, 'c9bbb81e48c9c829', 'a pergunta mudou: suba VERSAO_PERGUNTAS_CONSENTIMENTO e o hash');
+  assert.equal(VERSAO_PERGUNTAS_CONSENTIMENTO, 'voz-2026-12-12');
+  assert.ok(VERSAO_PERGUNTAS_CONSENTIMENTO.length <= 20, 'cabe em Consentimentos_Terceiros.versao');
 });

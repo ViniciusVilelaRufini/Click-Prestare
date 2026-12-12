@@ -17,7 +17,7 @@ import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { conferirConsentimento } from './consentimento.js';
+import { conferirConsentimento, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar } from './nome-suspeito.js';
@@ -724,8 +724,11 @@ export function criarAgente({
    * do visitante na transcrição (consentimento.js); senão viram falso. A fala que justificou o sim é
    * a prova e vai no log, mascarada (sem documento nem telefone).
    */
-  function conferirFala(args) {
-    if (!args || typeof args !== 'object' || (args.consentimento_rosto !== true && args.maior_idade !== true)) return args;
+  function conferirFala(entrada) {
+    if (!entrada || typeof entrada !== 'object') return entrada;
+    // C06 (12/12): a prova vem só da conferência abaixo — a que o modelo mandar é descartada.
+    const { prova_consentimento: _doModelo, ...args } = entrada;
+    if (args.consentimento_rosto !== true && args.maior_idade !== true) return args;
     const c = conferirConsentimento(s.transcricao, args);
     const saida = { ...args };
     if (args.consentimento_rosto === true) saida.consentimento_rosto = c.consentimento_rosto;
@@ -733,6 +736,13 @@ export function criarAgente({
     const fala = (v) => (v == null ? '-' : `"${mascararTexto(v).slice(0, 120)}"`);
     if (c.consentimento_rosto && c.maior_idade) {
       log.info(`${tag} consentimento_rosto mantido: rosto=${fala(c.prova.rosto)} idade=${fala(c.prova.idade)}`);
+      // C06 (12/12): a prova ia só ao journald e à transcrição (30 dias); agora segue no pedido e fica
+      // gravada com a declaração. Mascarada (sem documento nem telefone) e curta.
+      saida.prova_consentimento = {
+        versao: VERSAO_PERGUNTAS_CONSENTIMENTO,
+        rosto: mascararTexto(c.prova.rosto).slice(0, 200),
+        idade: mascararTexto(c.prova.idade).slice(0, 200),
+      };
     } else {
       log.info(`${tag} consentimento_rosto rebaixado (rosto=${c.consentimento_rosto}, maior_idade=${c.maior_idade}; sem sim claro na fala do visitante)`);
     }
@@ -855,7 +865,7 @@ export function criarAgente({
       }
       if (nome === 'avisar_morador' && s.estrangeiro) {
         // Depois da marca, QUALQUER aviso sai sem rosto e com o motivo fixo.
-        const { maior_idade: _m, ...resto } = args && typeof args === 'object' ? args : {};
+        const { maior_idade: _m, prova_consentimento: _p, ...resto } = args && typeof args === 'object' ? args : {};
         args = { ...resto, motivo: MOTIVO_ESTRANGEIRO, consentimento_rosto: false };
         s.aviso.tentado = true;
       } else if (nome === 'avisar_morador') {

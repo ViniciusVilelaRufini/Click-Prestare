@@ -102,6 +102,11 @@ export interface PedidoIaEntrada {
    */
   consentimento_rosto?: unknown;
   maior_idade?: unknown;
+  /**
+   * C06 (12/12): prova do sim que a voz conferiu na transcrição — `{ versao, rosto, idade }` com as
+   * falas do visitante mascaradas. Só vale com o sim ao rosto e à idade; formato errado é ignorado.
+   */
+  prova_consentimento?: unknown;
 }
 
 /** O relatório que o agente manda no fim (`RelatorioIa` do serviço de voz). */
@@ -199,6 +204,23 @@ function textoObrigatorio(v: unknown, campo: string): string {
   const t = v.replace(/\s+/g, ' ').trim();
   if (!t || t.length > TEXTO_MAX) throw invalido(campo);
   return t;
+}
+
+/**
+ * C06 (12/12): a prova do consentimento que a voz manda (`{ versao, rosto, idade }`) como JSON curto
+ * para o pedido, com o documento mascarado de novo aqui (a voz já mascara; o servidor não confia).
+ * Formato errado → null (o pedido segue sem prova, como o da voz antiga).
+ */
+export function provaDoConsentimento(v: unknown): string | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const curto = (x: unknown, max: number) =>
+    typeof x === 'string' && x.trim() ? (mascararDocumentosNoTexto(x.replace(/\s+/g, ' ').trim()) ?? '').slice(0, max) || null : null;
+  const versao = typeof o['versao'] === 'string' && /^[\w.-]{1,20}$/.test(o['versao']) ? o['versao'] : null;
+  const rosto = curto(o['rosto'], 200);
+  const idade = curto(o['idade'], 200);
+  if (!versao || !rosto || !idade) return null;
+  return JSON.stringify({ versao, rosto, idade });
 }
 
 /** Texto opcional numa linha, cortado em 200; null se vazio ou não for texto. */
@@ -719,6 +741,7 @@ export class InterfoneIaService {
         cadastrar: await this.push.todosCadastram(moradores),
         // O rosto só vai ao facial com o sim do próprio visitante, maior de idade (I4).
         consentimentoRosto: b?.consentimento_rosto === true && b?.maior_idade === true,
+        consentimentoProva: b?.consentimento_rosto === true && b?.maior_idade === true ? provaDoConsentimento(b?.prova_consentimento) : null,
       });
     } catch (e: any) {
       const m = e?.response?.motivo;

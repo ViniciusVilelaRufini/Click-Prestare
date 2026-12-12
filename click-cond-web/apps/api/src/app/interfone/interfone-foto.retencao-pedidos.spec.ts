@@ -41,6 +41,7 @@ describe('InterfoneFotoService.tickIa — pedidos e alertas da portaria virtual 
     documento: '529.982.247-25',
     empresa: 'Fibra Net',
     cadastrar: 1,
+    consentimento_prova: '{"versao":"voz-2026-12-12","rosto":"sim","idade":"tenho 30"}',
     anonimizado_em: null,
     created_at: new Date(AGORA - diasAtras * DIA),
     ...extra,
@@ -85,6 +86,7 @@ describe('InterfoneFotoService.tickIa — pedidos e alertas da portaria virtual 
         mensagem: null,
         documento: null,
         empresa: null,
+        consentimento_prova: null,
         anonimizado_em: new Date(AGORA),
       });
     }

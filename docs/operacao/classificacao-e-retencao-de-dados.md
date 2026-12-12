@@ -25,7 +25,7 @@ Nomes de modelos vêm de `click-cond-web/prisma/schema.prisma`; código em `clic
 | Convites de visita (vencidos, abandonados, recusados) | Banco | C3 | **7 dias** após o fim da validade (`DIAS_RETENCAO_CONVITE`) |
 | Cadastro de usuário (`Users`: nome, e-mail, CPF, telefone, foto, `fcm_token`) | Banco | C3 | Enquanto a conta existir; exclusão pelo titular remove a conta |
 | Eventos de acesso (`Acessos_Facial`, visitas, `Auditoria`, `AuditLog`) | Banco | C3 | Sem prazo de expurgo definido hoje — ver pendências |
-| Consentimentos | Banco (append-only) | C3 | Guardados como prova; a revogação é novo registro |
+| Consentimentos | Banco (append-only) | C3 | Guardados como prova; a revogação é novo registro. Desde 12/12 (C06) a declaração da portaria virtual liga a chamada e o pedido (`id_chamada`, `id_pedido`), guarda as falas do sim mascaradas (`prova`) e a versão das perguntas da voz (`versao`); a cópia em `Interfone_Pedidos.consentimento_prova` sai aos 90 dias |
 | Senhas | `Users.password`, `Funcionarios_Portaria`, `crm_admins` | C2 | bcrypt (hashes MD5 legados migram no login) |
 | Código MFA | `Mfa_Challenges` | C2 | Hash bcrypt; vale 10 min, apagado ao ser usado |
 | Dispositivo confiável MFA | `User_Trusted_Devices` | C2 | 30 dias; só o hash SHA-256 do token é guardado |

@@ -22,6 +22,7 @@ import {
 } from './interfone-cadastro.service';
 import { criarBancoFalso } from './banco-falso.spec';
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
+import { POLITICA_VERSAO } from '../consentimentos/consentimentos.service';
 
 /**
  * Decisão do dono (28/11 noite): a portaria virtual cadastra o visitante para o morador. Autorizar o
@@ -142,7 +143,16 @@ type M = ReturnType<typeof montar>;
 /** Chamada na portaria virtual (A·106) com a foto do facial e o pedido da IA (cadastrar = 1). */
 async function pedidoDaIa(
   m: M,
-  o: { documento?: string | null; tipo?: string; nome?: string; nomeOuvido?: string | null; cadastrar?: boolean; foto?: string | null; consentimentoRosto?: boolean | null } = {},
+  o: {
+    documento?: string | null;
+    tipo?: string;
+    nome?: string;
+    nomeOuvido?: string | null;
+    cadastrar?: boolean;
+    foto?: string | null;
+    consentimentoRosto?: boolean | null;
+    consentimentoProva?: string | null;
+  } = {},
 ) {
   const c = await m.prisma.interfone_Chamadas.create({
     data: {
@@ -171,6 +181,7 @@ async function pedidoDaIa(
     cadastrar: o.cadastrar ?? true,
     // Padrão: o visitante autorizou o rosto e disse ter 18 anos ou mais (I4).
     consentimentoRosto: o.consentimentoRosto === undefined ? true : o.consentimentoRosto,
+    ...(o.consentimentoProva !== undefined ? { consentimentoProva: o.consentimentoProva } : {}),
   });
   await m.esperar();
   return { idChamada: c.id, idPedido: p.id };
@@ -189,6 +200,29 @@ afterAll(() => {
 });
 
 describe('portaria virtual — autorizar cadastra o visitante', () => {
+  // C06 (12/12): a declaração da portaria virtual não ligava a chamada nem o pedido, não tinha a fala
+  // e levava a versão da política do app, não a do texto que o visitante ouviu.
+  it('C06: a declaração grava o pedido, a chamada, a prova (falas mascaradas) e a versão das perguntas da voz', async () => {
+    const m = montar();
+    const prova = JSON.stringify({ versao: 'voz-2026-12-12', rosto: 'sim, pode', idade: 'tenho 25' });
+    const { idChamada, idPedido } = await pedidoDaIa(m, { consentimentoProva: prova });
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    expect(m.tabelas['consentimentos_Terceiros']).toEqual([
+      expect.objectContaining({ aceito: 1, id_pedido: idPedido, id_chamada: idChamada, prova, versao: 'voz-2026-12-12' }),
+    ]);
+  });
+
+  it('C06: pedido sem prova (voz antiga) — liga pedido e chamada e fica na versão da política', async () => {
+    const m = montar();
+    const { idChamada, idPedido } = await pedidoDaIa(m);
+    await m.pedidos.responder(idPedido, 7, 'autorizar');
+    await m.esperar();
+    const [linha] = m.tabelas['consentimentos_Terceiros'];
+    expect(linha).toMatchObject({ id_pedido: idPedido, id_chamada: idChamada, versao: POLITICA_VERSAO });
+    expect(linha.prova ?? null).toBeNull();
+  });
+
   it('cria 1 Pessoa e 1 Visita (agora → 23:59:59 de Brasília, liberada, do morador que autorizou, foto do facial, categoria) e grava id_visita', async () => {
     const m = montar();
     const { idPedido } = await pedidoDaIa(m);

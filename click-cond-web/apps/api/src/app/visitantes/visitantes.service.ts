@@ -3782,6 +3782,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
                 documento: null,
                 empresa: null,
                 foto: null,
+                consentimento_prova: null,
                 id_visita: null,
                 anonimizado_em: new Date(),
               },

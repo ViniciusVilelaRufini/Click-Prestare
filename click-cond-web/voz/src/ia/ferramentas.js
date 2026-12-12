@@ -168,6 +168,14 @@ function erroDaApi(e) {
 }
 
 /** Texto obrigatório de 1 a `max` caracteres (opcional: ausente/vazio = ''); `null` se inválido. */
+/** C06 (12/12): a prova do consentimento anexada pelo agente — três textos curtos, senão nada. */
+function provaValida(p) {
+  if (!p || typeof p !== 'object') return null;
+  const curto = (v, max) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+  const prova = { versao: curto(p.versao, 20), rosto: curto(p.rosto, 200), idade: curto(p.idade, 200) };
+  return prova.versao && prova.rosto && prova.idade ? prova : null;
+}
+
 function textoValido(v, { opcional = false, max = MAX_TEXTO } = {}) {
   if (v == null && opcional) return '';
   if (typeof v !== 'string') return null;
@@ -240,6 +248,10 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       if (cadastra) {
         pedido.consentimento_rosto = consentimentoRosto;
         if (consentimentoRosto === true) pedido.maior_idade = a.maior_idade;
+        // C06 (12/12): a prova (falas mascaradas + versão das perguntas) que o agente anexou depois de
+        // conferir a transcrição; só com o sim ao rosto e à idade.
+        const prova = provaValida(a.prova_consentimento);
+        if (consentimentoRosto === true && a.maior_idade === true && prova) pedido.prova_consentimento = prova;
       }
       const r = await api.iaPedido(idChamada, pedido);
       if (r?.ok === true) return { ok: true, estado: ESTADOS_PEDIDO.has(r.estado) ? r.estado : 'pendente' };

@@ -4,6 +4,7 @@ import { criarAgente, TETO_CORTE_MS, TETO_CORTE_EMERGENCIA_MS } from '../src/ia/
 import { IA_FIM_S } from '../src/chamada.js';
 import { FERRAMENTAS, criarExecutor } from '../src/ia/ferramentas.js';
 import { AVISO_GRAVACAO } from '../src/ia/prompt.js';
+import { VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
 import { criarMotorFalso } from './apoio/motor-falso.js';
 
 const silencio = { info() {}, warn() {}, error() {} };
@@ -1206,6 +1207,31 @@ test('sim claro no rosto e na idade: mantém, e a fala que justificou vai no log
   const prova = linhas.find((l) => /consentimento_rosto mantido/.test(l));
   assert.ok(prova && prova.includes('"sim, pode"') && prova.includes('tenho 25'), linhas.join('\n'));
   assert.ok(!linhas.some((l) => l.includes('453')), 'CPF fora do log');
+});
+
+// C06 (12/12): a fala só ia ao journald; a transcrição some em 30 dias e a declaração ficava sem prova.
+test('sim claro: o pedido leva a prova (as duas falas mascaradas e a versão das perguntas)', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+  t.motor.falarUsuario('sim, pode');
+  t.motor.falarIa('Você tem 18 anos ou mais?');
+  t.motor.falarUsuario('tenho 25, meu CPF é 453.466.488-52');
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+  const prova = t.api.de('iaPedido')[0][2].prova_consentimento;
+  assert.equal(prova.versao, VERSAO_PERGUNTAS_CONSENTIMENTO);
+  assert.equal(prova.rosto, 'sim, pode');
+  assert.match(prova.idade, /^tenho 25/);
+  assert.doesNotMatch(JSON.stringify(prova), /453/);
+});
+
+test('sem sim claro, ou prova inventada pelo modelo: nada de prova no pedido', async () => {
+  const t = await conversando();
+  t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+  t.motor.falarUsuario('não');
+  const falsa = { versao: 'x', rosto: 'sim', idade: 'sim' };
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true, prova_consentimento: falsa });
+  await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, prova_consentimento: falsa });
+  for (const [, , corpo] of t.api.de('iaPedido')) assert.equal('prova_consentimento' in corpo, false);
 });
 
 test('idade dita menor que 18 → maior_idade falso (rosto não vai)', async () => {

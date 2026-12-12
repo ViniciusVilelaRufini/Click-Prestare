@@ -584,6 +584,8 @@ export class InterfoneFotoService implements CapturadorFotoInterfone, OnModuleIn
             mensagem: null,
             documento: null,
             empresa: null,
+            // C06: a cópia da prova no pedido; a declaração (Consentimentos_Terceiros.prova) guarda a sua.
+            consentimento_prova: null,
             anonimizado_em: agora,
           },
         });

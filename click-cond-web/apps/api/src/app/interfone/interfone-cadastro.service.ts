@@ -26,6 +26,26 @@ import { mascararDocumento } from '../common/auditoria-redacao.util';
 /** N4 (análise de 10/12): onde há custo de identidade (CPF, foto e rosto), o agnome de um lado só também separa. */
 const AGNOME_ESTRITO = { agnome: 'estrito' } as const;
 
+/** C06 (12/12): onde a declaração foi colhida e a prova do sim (ver ConsentimentosTerceirosService.registrar). */
+type VinculoDaDeclaracao = { idChamada?: number | null; idPedido?: number | null; prova?: string | null; versao?: string | null };
+
+/**
+ * C06 (12/12): o pedido da portaria virtual liga a declaração à chamada e ao pedido, e a prova que a
+ * voz conferiu (falas mascaradas) leva a versão das perguntas que o visitante ouviu. Pedido sem prova
+ * (voz antiga) ou com prova ilegível: só o vínculo.
+ */
+function vinculoDoPedido(p: { id: number; id_chamada?: number | null; consentimento_prova?: string | null }): VinculoDaDeclaracao {
+  const vinculo: VinculoDaDeclaracao = { idPedido: p.id, idChamada: p.id_chamada ?? null };
+  if (!p.consentimento_prova) return vinculo;
+  try {
+    const prova = JSON.parse(p.consentimento_prova);
+    if (typeof prova?.versao === 'string') return { ...vinculo, prova: p.consentimento_prova, versao: prova.versao };
+  } catch {
+    // Prova ilegível: fica só o vínculo.
+  }
+  return vinculo;
+}
+
 /**
  * O nome que o visitante DISSE (revisão 10/12): nome_ouvido quando o pedido mostra a grafia do cadastro
  * achado pelo CPF, senão nome_falado. Bloqueio, vínculo da Pessoa, rosto e convite conferem este —
@@ -670,7 +690,7 @@ export class InterfoneCadastroService {
       const vigente = achada?.aberta ? achada.visita : null;
       if (vigente) {
         let rostoEnviado = false;
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo, { idChamada: e.idChamada });
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita aberta ${vigente.id}.`);
         if (fotoSubstituida || fotoRegistro) {
           await this.auditoria?.registrar({
@@ -717,7 +737,7 @@ export class InterfoneCadastroService {
           });
         }
         let rostoEnviado = false;
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo);
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoa, declarante, rotulo, { idChamada: e.idChamada });
         else if (estende && nomeCompletoBate && fotoDeRosto) await this.syncRosto(pessoa.id);
         this.logger.log(`Interfone: ${rotulo} — cadastro ${perfil.pelo} reaproveitou a visita ${comPin.id} (PIN mantido)${estende ? ', término estendido' : ''}.`);
         await this.auditoria?.registrar({
@@ -789,7 +809,7 @@ export class InterfoneCadastroService {
 
     // 7. Consentimento (declarado pelo porteiro ou pelo morador) antes do sync.
     let rostoEnviado = false;
-    if (rostoNaVisita && pessoaVisita?.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo);
+    if (rostoNaVisita && pessoaVisita?.foto_pessoa) rostoEnviado = await this.consentirESincronizar(ctxConsentimento, pessoaVisita, declarante, rotulo, { idChamada: e.idChamada });
     // Rodada de correções (I1): a Pessoa reaproveitada que já tem rosto ("Rosto já cadastrado" no app,
     // sem a caixa) ganhou uma visita nova — o sync de sempre leva a validade nova ao facial agora, com
     // a declaração que ela já tem (o syncPessoa confere; sem ela, nada vai). Nenhuma foto é trocada.
@@ -1002,7 +1022,7 @@ export class InterfoneCadastroService {
           ressincronizar = w.count === 1;
           this.logger.log(`Interfone: pedido ${p.id} reaproveitou o convite ${doDia.id} antes do horário (início antecipado).`);
         }
-        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa);
+        if (rostoNaReaproveitada && pessoa.foto_pessoa) await this.consentirESincronizar(p, pessoa, undefined, undefined, vinculoDoPedido(p));
         // Rosto que já estava no aparelho com o início antigo: o sync de sempre (confere o consentimento).
         // Ligada só pela tolerância: o rosto dela não é reenviado (quem está no portão pode ser outro).
         else if (ressincronizar && fotoDeRosto && !porTolerancia) await this.syncRosto(pessoa.id);
@@ -1059,7 +1079,7 @@ export class InterfoneCadastroService {
     if (aberta && p.respondido_em && aberta.getTime() >= p.respondido_em.getTime()) {
       await this.prisma.visitas.update({ where: { id: visita.id }, data: { data_entrada: aberta } });
     }
-    if (rostoNaVisita && visita.pessoa?.foto_pessoa) await this.consentirESincronizar(p, visita.pessoa);
+    if (rostoNaVisita && visita.pessoa?.foto_pessoa) await this.consentirESincronizar(p, visita.pessoa, undefined, undefined, vinculoDoPedido(p));
     const morador = (p.respondido_por_nome ?? '').trim() || 'Morador';
     const unidade = visita.apartamento ? rotuloAptoBloco(visita.apartamento.apto, visita.apartamento.bloco) : 'a unidade';
     await this.auditoria?.registrar({
@@ -1267,6 +1287,7 @@ export class InterfoneCadastroService {
     pessoa: { id: number; doc_identificacao?: string | null; tipo_pessoa?: string | null },
     declarante: string = DECLARANTE_PORTARIA_VIRTUAL,
     rotulo = `pedido ${p.id}`,
+    vinculo: VinculoDaDeclaracao = {},
   ): Promise<boolean> {
     if (!this.consentimentos) {
       this.logger.warn(`Interfone: ${rotulo} sem o serviço de consentimentos — rosto não enviado ao facial.`);
@@ -1282,6 +1303,7 @@ export class InterfoneCadastroService {
         maiorIdade: true,
         declaradoPorId: null,
         declaradoPorNome: declarante,
+        ...vinculo,
       });
     } catch (e: any) {
       this.logger.warn(`Interfone: consentimento (${rotulo}) não gravado — rosto não enviado ao facial: ${e?.message ?? e}`);

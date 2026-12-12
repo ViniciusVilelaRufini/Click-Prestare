@@ -13,8 +13,11 @@ import { usuarioTemVinculoEmOutroCondominio } from '../common/vinculos-usuario.u
  * anterior vê a tela de novo. Sem versão, "aceitei" é uma afirmação sobre um
  * texto que ninguém sabe mais qual era.
  *
- * 2026-11: portaria virtual do interfone (voz do visitante processada pela AWS nos EUA; o
- * visitante cadastrado pela portaria virtual tem a biometria autorizada pelo morador).
+ * 2026-11: portaria virtual do interfone (voz do visitante processada pela AWS nos EUA). C06
+ * (12/12): o comentário dizia que a biometria desse visitante era "autorizada pelo morador" — é o
+ * próprio visitante quem autoriza, por voz (política, seções 5 e 9). A declaração colhida pela voz
+ * grava a versão das perguntas que ele ouviu (VERSAO_PERGUNTAS_CONSENTIMENTO do serviço de voz),
+ * não esta.
  */
 export const POLITICA_VERSAO = '2026-11';
 
