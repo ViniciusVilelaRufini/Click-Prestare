@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { conferirConsentimento, respostaSim, idadeDita } from '../src/ia/consentimento.js';
+import { conferirConsentimento, respostaSim, idadeDita, avaliarIdade, idadeNaFala } from '../src/ia/consentimento.js';
 
 // Leva 2, D (auditoria C1): o sim do rosto e a maioridade vêm da FALA do visitante, não da escolha
 // do modelo. Na dúvida, falso.
@@ -135,4 +135,33 @@ test('um "sim" a uma orientação da foto nunca vira consentimento sem a pergunt
     { papel: 'visitante', texto: 'sim' },
   ];
   assert.equal(conferirConsentimento(t, { consentimento_rosto: true, maior_idade: true }).consentimento_rosto, false);
+});
+
+// N3 (12/12, chamada 136 real): à pergunta da idade o visitante disse "tenho six seven" e a IA seguiu
+// para a foto — o "tenho" bastava. Só vale sim claro ou número ≥ 18 dito em português; palavra que não
+// é de sim nem de idade deixa a resposta ambígua (falso no aviso; o agente pede de novo antes da foto).
+test('avaliarIdade: maior só com sim claro ou número ≥ 18; ambígua com palavra estranha; menor com não ou número < 18', () => {
+  for (const fala of ['sim', 'Tenho.', 'tenho sim', 'sou maior de idade', 'tenho 18', 'dezoito', 'tenho vinte e cinco anos', 'tenho mais de dezoito', 'sim, tenho 30', 'claro', 'com certeza', 'já tenho']) {
+    assert.equal(avaliarIdade(fala), 'maior', fala);
+  }
+  for (const fala of ['não', '17', 'sou menor', 'tenho dezessete', 'ainda não tenho']) {
+    assert.equal(avaliarIdade(fala), 'menor', fala);
+  }
+  for (const fala of ['tenho six seven', 'eighteen', 'hã?', 'acho que sim', 'tenho mais ou menos', '', 'como assim']) {
+    assert.equal(avaliarIdade(fala), 'ambigua', fala);
+  }
+});
+
+test('chamada 136: "tenho six seven" não mantém maior_idade', () => {
+  const r = conferirConsentimento(conversa('sim', 'tenho six seven'), { consentimento_rosto: true, maior_idade: true });
+  assert.equal(r.maior_idade, false);
+  assert.equal(r.prova.idade, null);
+});
+
+test('idadeNaFala: quantas vezes a idade foi perguntada e a avaliação da última resposta', () => {
+  assert.deepEqual(idadeNaFala(conversa('sim', null)), { perguntas: 1, resposta: null, avaliacao: 'ambigua' });
+  assert.deepEqual(idadeNaFala(conversa('sim', 'tenho six seven')), { perguntas: 1, resposta: 'tenho six seven', avaliacao: 'ambigua' });
+  const deNovo = conversa('sim', 'tenho six seven', [{ papel: 'ia', texto: PERGUNTA_IDADE }, { papel: 'visitante', texto: 'sim, tenho' }]);
+  assert.deepEqual(idadeNaFala(deNovo), { perguntas: 2, resposta: 'sim, tenho', avaliacao: 'maior' });
+  assert.equal(idadeNaFala([{ papel: 'ia', texto: 'Qual é o seu nome?' }]).perguntas, 0);
 });

@@ -1138,6 +1138,57 @@ test('esperados_hoje repassa convite_fora_do_horario à IA (bancada 29/11, chama
   assert.match(f.description, /convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário/);
 });
 
+// N3 (12/12, chamada 136): "tenho six seven" à pergunta da idade e a IA seguiu para a foto. Antes da
+// foto o agente confere a resposta: ambígua → pergunta de novo uma vez; ainda ambígua → sem rosto.
+const PERGUNTA_ROSTO_IA = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+const PERGUNTA_IDADE_IA = 'Você tem 18 anos ou mais?';
+
+test('N3: idade ambígua antes da foto → pede de novo uma vez; ainda ambígua → sem rosto (sem foto na API)', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho six seven.');
+  const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r1.ok, false);
+  assert.equal(r1.motivo, 'idade_nao_clara');
+  assert.match(r1.orientacao, /Você tem 18 anos ou mais\?/);
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Six seven.');
+  const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
+  assert.equal(r2.ok, false);
+  assert.equal(r2.motivo, 'sem_idade');
+  assert.match(r2.orientacao, /consentimento_rosto falso/);
+  assert.match(r2.orientacao, /sem o reconhecimento facial/);
+  assert.equal(api.de('iaFoto').length, 0, 'nenhuma foto sem a maioridade clara');
+});
+
+test('N3: idade clara na segunda pergunta → a foto sai', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho six seven.');
+  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'idade_nao_clara');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho vinte e cinco anos.');
+  assert.deepEqual(await t.motor.chamarFerramenta('tirar_foto', {}), { ok: true });
+  assert.equal(api.de('iaFoto').length, 1);
+});
+
+test('N3: menor de idade antes da foto → sem rosto na hora', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Pode.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('Tenho dezesseis.');
+  assert.equal((await t.motor.chamarFerramenta('tirar_foto', {})).motivo, 'sem_idade');
+  assert.equal(api.de('iaFoto').length, 0);
+});
+
 // -------------------------------------------------------------- tirar_foto (bancada 29/11)
 
 test('tirar_foto: sem argumentos, descrição pede para olhar de frente, perto, sem boné/óculos escuros', () => {

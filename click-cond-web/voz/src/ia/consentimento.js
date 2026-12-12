@@ -56,15 +56,32 @@ export function idadeDita(texto) {
 }
 
 /**
- * Maioridade dita: número ≥ 18, "tenho"/"sou" ou "de maior" sem negação; número < 18 ou "menor" →
- * falso. "Tenho." / "Sou maior." repetem o verbo da pergunta: em pt-BR é o sim natural (I3).
+ * Palavras de uma resposta de maioridade sem número (N3, 12/12): o sim, o verbo da pergunta e o que
+ * costuma vir junto ("tenho sim", "sou maior de idade", "já tenho", "com certeza").
  */
-function respostaMaior(texto) {
+const PALAVRAS_DA_IDADE = new Set(
+  'sim pode claro uhum aham ahan unhum tenho sou maior de idade mais anos ja com certeza isso eu e o a ok certo exato'.split(' '),
+);
+
+/**
+ * Resposta à pergunta da idade: 'maior', 'menor' ou 'ambigua'. Negação, "menor" ou número < 18 →
+ * 'menor'; número ≥ 18 → 'maior'. Sem número, só é 'maior' quando todas as palavras são de sim ou da
+ * idade, com um sim ou o verbo da pergunta ("Tenho." / "Sou maior." são o sim natural em pt-BR, I3).
+ * N3 (12/12, chamada 136): "tenho six seven" passava pelo "tenho"; palavra estranha, pergunta de volta
+ * ou dúvida ("acho que sim") deixam a resposta ambígua.
+ */
+export function avaliarIdade(texto) {
   const t = simples(texto);
-  if (!t || NEGACAO.test(t) || /\bmenor\b/.test(t)) return false;
+  if (!t) return 'ambigua';
+  if (NEGACAO.test(t) || /\bmenor\b/.test(t)) return 'menor';
   const idade = idadeDita(t);
-  if (idade != null) return idade >= 18;
-  return SIM.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b/.test(t);
+  if (idade != null) return idade >= 18 ? 'maior' : 'menor';
+  if (!t.split(' ').every((p) => PALAVRAS_DA_IDADE.has(p))) return 'ambigua';
+  return SIM.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b|\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
+}
+
+function respostaMaior(texto) {
+  return avaliarIdade(texto) === 'maior';
 }
 
 /**
@@ -91,6 +108,17 @@ function respostaA(transcricao, pergunta) {
     if (f?.papel === 'visitante' && String(f.texto ?? '').trim()) falas.push(String(f.texto).trim());
   }
   return falas.length ? falas.join(' ') : null;
+}
+
+/**
+ * A pergunta da idade na conversa (N3, 12/12): quantas vezes a IA perguntou, a resposta à última vez
+ * e a avaliação dela (sem resposta: 'ambigua'). O agente confere antes da foto.
+ */
+export function idadeNaFala(transcricao) {
+  const lista = Array.isArray(transcricao) ? transcricao : [];
+  const perguntas = lista.filter((f) => f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto))).length;
+  const resposta = perguntas ? respostaA(lista, PERGUNTA_IDADE) : null;
+  return { perguntas, resposta, avaliacao: resposta == null ? 'ambigua' : avaliarIdade(resposta) };
 }
 
 /**

@@ -12,12 +12,12 @@
 // Quando o agente termina sem morador, o facial já está fora da ponte (o som de
 // indisponível toca nele direto); com o morador, fica na ponte com ele.
 import { randomUUID } from 'node:crypto';
-import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia } from './prompt.js';
+import { montarPrompt, abertura, montarPromptEmergencia, aberturaEmergencia, PERGUNTA_IDADE, FALA_SEM_ROSTO } from './prompt.js';
 import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { conferirConsentimento } from './consentimento.js';
+import { conferirConsentimento, idadeNaFala } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTexto, mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
@@ -74,6 +74,9 @@ const MAX_COBRANCAS_AVISO = 2;
 const COBRANCA_AVISO = 'Você ainda não chamou avisar_morador. Chame agora com os dados que já tem.';
 // Leva 3, R2: encerrar sem aviso com a unidade e o nome já ditos (uma cobrança por sessão).
 const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador (sem rosto se não houve consentimento).';
+// N3 (12/12): a idade conferida na fala antes da foto (conferirIdadeAntesDaFoto).
+const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_IDADE}" Com um sim claro ou a idade, chame tirar_foto de novo.`;
+const ORIENTACAO_SEM_IDADE = `Sem resposta clara de 18 anos ou mais: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
 // Bancada 29/11 (noite 2): o morador chamado pela IA (chamar_morador) não atendeu ou recusou — o
 // serviço (fim do toque) e a API (recusa) mandam o mesmo texto. Sem aviso feito ainda, a IA é
 // orientada a oferecer o aviso pelo app e o cadastro normal (documento, rosto) volta a valer.
@@ -739,6 +742,23 @@ export function criarAgente({
     return saida;
   }
 
+  /**
+   * N3 (12/12, chamada 136): à pergunta da idade o visitante disse "tenho six seven" e a IA seguiu para
+   * a foto. Antes da foto o agente confere a resposta na fala (consentimento.js): sem a pergunta, segue
+   * (o aviso ainda passa pelo conferirFala); ambígua na 1ª vez → a IA pergunta de novo; ainda ambígua,
+   * ou menor → sem rosto, sem foto. Devolve a resposta da ferramenta (sem executar) ou null para seguir.
+   */
+  function conferirIdadeAntesDaFoto() {
+    const { perguntas, avaliacao } = idadeNaFala(s.transcricao);
+    if (!perguntas || avaliacao === 'maior') return null;
+    if (avaliacao === 'ambigua' && perguntas < 2) {
+      log.info(`${tag} tirar_foto segurada: a resposta da idade não ficou clara (a IA pergunta de novo)`);
+      return { ok: false, motivo: 'idade_nao_clara', orientacao: ORIENTACAO_IDADE_DE_NOVO };
+    }
+    log.info(`${tag} tirar_foto recusada: sem maioridade clara na fala (${avaliacao}); segue sem rosto`);
+    return { ok: false, motivo: 'sem_idade', orientacao: ORIENTACAO_SEM_IDADE };
+  }
+
   /** Ferramentas que levam o nome do visitante (o argumento de cada uma). chamar_morador não leva nome. */
   const NOME_DO_VISITANTE = { esperados_hoje: 'nome_visitante', avisar_morador: 'nome' };
   /**
@@ -838,6 +858,10 @@ export function criarAgente({
       if (nome === 'tirar_foto' && s.pedidoAvisado) {
         log.warn(`${tag} tirar_foto bloqueada: pedido ao morador já enviado (a foto do pedido fica)`);
         return { ok: false, motivo: 'pedido_em_andamento' };
+      }
+      if (nome === 'tirar_foto') {
+        const idade = conferirIdadeAntesDaFoto();
+        if (idade) return idade;
       }
       // Análise 10/12 (40 chamadas reais): o começo do nome some ("nícius", "Mica", "isso, vilela") e a
       // confirmação falada não pega. Uma vez por chamada, um nome com palavra fora do dicionário IBGE+TSE
