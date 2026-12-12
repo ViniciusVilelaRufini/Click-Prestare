@@ -140,6 +140,22 @@ describe('ConsentimentosTerceirosService', () => {
       });
     });
 
+    // Lente segurança-LGPD (12/12): a prova é JSON — nunca fatiada (o slice(0, 500) a deixava ilegível).
+    it('prova: JSON de até 500 grava; maior ou ilegível é descartada (com log), a declaração grava', async () => {
+      const { svc, registros } = build();
+      const ok = JSON.stringify({ versao: 'voz-2026-12-12', rosto: 'sim', idade: 'tenho 30' });
+      await svc.registrar({ ...alvo(), biometria: true, maiorIdade: true, prova: ok });
+      const aviso = jest.spyOn((svc as any).logger, 'warn').mockImplementation(() => undefined);
+      await svc.registrar({ ...alvo(), biometria: true, maiorIdade: true, prova: JSON.stringify({ versao: 'v', rosto: 'x'.repeat(600), idade: 'y' }) });
+      await svc.registrar({ ...alvo(), biometria: true, maiorIdade: true, prova: '{"versao":"v","rosto":"cort' });
+      expect(registros).toHaveLength(3);
+      expect(registros[0].prova).toBe(ok);
+      expect(registros[1].prova ?? null).toBeNull();
+      expect(registros[2].prova ?? null).toBeNull();
+      expect(aviso).toHaveBeenCalledTimes(2);
+      expect(JSON.stringify(aviso.mock.calls)).not.toMatch(/xxxx|cort/);
+    });
+
     it('grava a recusa também — é fato a registrar', async () => {
       const { svc, registros } = build();
       await svc.registrar({ ...alvo(), biometria: false, maiorIdade: false });

@@ -64,6 +64,8 @@ const DOCUMENTO_MAX = 50;
 const EMPRESA_MAX = 120;
 /** Interfone_Pedidos.consentimento_prova (VARCHAR 500). */
 const PROVA_MAX = 500;
+/** Log das funções de fora da classe (o mesmo contexto do serviço). */
+const logPedidos = new Logger('InterfonePedidosService');
 
 export type EstadoPedido = 'pendente' | 'autorizado' | 'negado' | 'expirado';
 
@@ -252,7 +254,7 @@ function normalizarEntrada(e: EntradaPedido) {
     consentimentoRosto:
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && typeof e.consentimentoRosto === 'boolean' ? e.consentimentoRosto : null,
     consentimentoProva:
-      TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && e.consentimentoRosto === true ? textoCurto(e.consentimentoProva, PROVA_MAX) : null,
+      TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && e.consentimentoRosto === true ? provaQueCabe(e.consentimentoProva) : null,
     // C16: o selo só existe no pedido da portaria virtual (quem confere o convite é a IA service).
     esperadoHoje: e.esperadoHoje === true && e.origem === 'ia',
   };
@@ -268,6 +270,26 @@ function nomeOuvidoDiferente(v: unknown, nome: string): string | null {
 function textoCurto(v: unknown, max: number): string | null {
   if (typeof v !== 'string') return null;
   return v.replace(/\s+/g, ' ').trim().slice(0, max) || null;
+}
+
+/**
+ * Lente segurança-LGPD (12/12): a prova do consentimento é JSON — nunca fatiada (o corte em 500 a deixava
+ * ilegível e o vinculoDoPedido a descartava calado). Cabe na coluna e lê → grava; senão null, com log sem o
+ * conteúdo (as falas do visitante).
+ */
+function provaQueCabe(v: unknown): string | null {
+  if (typeof v !== 'string' || !v.trim()) return null;
+  const t = v.trim();
+  let lida = false;
+  try {
+    const o = JSON.parse(t);
+    lida = !!o && typeof o === 'object';
+  } catch {
+    lida = false;
+  }
+  if (t.length <= PROVA_MAX && lida) return t;
+  logPedidos.warn(`Interfone: prova do consentimento descartada (${t.length > PROVA_MAX ? `${t.length} caracteres` : 'JSON ilegível'}).`);
+  return null;
 }
 
 /** Mensagem do morador: opcional, texto de até 120 caracteres (acima disso 400, não corta). */

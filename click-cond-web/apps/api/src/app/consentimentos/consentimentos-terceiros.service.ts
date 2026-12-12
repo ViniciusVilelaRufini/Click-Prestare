@@ -121,6 +121,24 @@ export class ConsentimentosTerceirosService {
     };
   }
 
+  /**
+   * Lente segurança-LGPD (12/12): a prova é JSON (provaDoConsentimento) — nunca fatiada (o slice(0, 500) a
+   * deixava ilegível). Cabe em 500 e lê → grava; senão a declaração grava sem ela, com log sem o conteúdo.
+   */
+  private provaQueCabe(prova: unknown): prova is string {
+    if (typeof prova !== 'string' || !prova.trim()) return false;
+    let lida = false;
+    try {
+      const o = JSON.parse(prova);
+      lida = !!o && typeof o === 'object';
+    } catch {
+      lida = false;
+    }
+    if (prova.length <= 500 && lida) return true;
+    this.logger.warn(`Declaração: prova do consentimento descartada (${prova.length > 500 ? `${prova.length} caracteres` : 'JSON ilegível'}).`);
+    return false;
+  }
+
   /** Grava a declaração. Sempre INSERT — nunca UPDATE. */
   async registrar(dados: DeclaracaoTerceiro) {
     const doc = ConsentimentosTerceirosService.normalizarDoc(dados.doc);
@@ -140,7 +158,7 @@ export class ConsentimentosTerceirosService {
         // Só quando veio: a API antiga (sem as colunas) nunca recebe estes campos.
         ...(inteiroPositivo(dados.idChamada) ? { id_chamada: dados.idChamada } : {}),
         ...(inteiroPositivo(dados.idPedido) ? { id_pedido: dados.idPedido } : {}),
-        ...(typeof dados.prova === 'string' && dados.prova.trim() ? { prova: dados.prova.slice(0, 500) } : {}),
+        ...(this.provaQueCabe(dados.prova) ? { prova: dados.prova } : {}),
       },
     });
 

@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService, MENSAGENS_RAPIDAS } from './interfone-pedidos.service';
@@ -323,6 +324,25 @@ describe('pedido do portão — criar', () => {
     await expect(m.pedidos.paraApp(r.id, 7)).resolves.toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
     const resposta = await m.pedidos.responder(r.id, 7, 'negar');
     expect(resposta).toMatchObject({ motivo: 'visita, CPF ***.***.*47-25' });
+  });
+
+  // Lente segurança-LGPD (12/12): a prova do consentimento é JSON — nunca fatiada em 500 (ficava ilegível e o
+  // vinculoDoPedido a descartava calado). Maior que a coluna ou ilegível: descartada, com log sem o conteúdo.
+  it('prova do consentimento: JSON até 500 grava; maior ou ilegível → null (com log), o pedido sai', async () => {
+    const m = montar();
+    const aviso = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const ok = JSON.stringify({ versao: 'voz-2026-12-12', rosto: 'sim', idade: 'tenho 30' });
+    const base = { origem: 'ia', tipo: 'visita', consentimentoRosto: true } as const;
+    const a = await m.pedidos.criar(entrada(await chamada(m), { ...base, consentimentoProva: ok }));
+    expect(pedidoRow(m, a.id).consentimento_prova).toBe(ok);
+    const longa = JSON.stringify({ versao: 'v', rosto: 'x'.repeat(600), idade: 'y' });
+    const b = await m.pedidos.criar(entrada(await chamada(m), { ...base, consentimentoProva: longa }));
+    expect(pedidoRow(m, b.id).consentimento_prova ?? null).toBeNull();
+    const c = await m.pedidos.criar(entrada(await chamada(m), { ...base, consentimentoProva: '{"versao":"v","rosto":"cort' }));
+    expect(pedidoRow(m, c.id).consentimento_prova ?? null).toBeNull();
+    expect(aviso.mock.calls.filter((x) => /prova do consentimento/.test(String(x[0])))).toHaveLength(2);
+    expect(JSON.stringify(aviso.mock.calls)).not.toMatch(/xxxx|cort/);
+    aviso.mockRestore();
   });
 
   // C16 (lente segurança-LGPD, 12/12): o app das lojas não lê esperado_hoje — o servidor põe o selo no motivo

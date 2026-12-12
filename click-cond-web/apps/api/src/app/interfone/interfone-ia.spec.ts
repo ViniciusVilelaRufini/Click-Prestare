@@ -2,7 +2,7 @@ import { IS_PUBLIC_KEY } from '../auth/public.decorator';
 import { InterfoneService, moradorRecusouNaChamada, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
-import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
+import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo, provaDoConsentimento } from './interfone-ia.service';
 import { InterfoneIaInternoController } from './interfone-ia-interno.controller';
 import { acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
@@ -1256,6 +1256,35 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
   // C06 (12/12): a fala que justificou o sim só ia ao journald e à transcrição (30 dias); o pedido
   // passa a guardar a prova (falas mascaradas + versão das perguntas) até o Autorizar a gravar junto
   // com a declaração.
+  // Lente segurança-LGPD + interação (12/12): o textoCurto(…, 500) cortava o JSON no meio (aspas e barras
+  // escapadas passam de 500) e o vinculoDoPedido descartava a prova calado; e a máscara era mais fraca que a
+  // da transcrição (só 9+ dígitos).
+  describe('12/12: provaDoConsentimento cabe em 500 como JSON válido e usa a máscara da transcrição', () => {
+    it('falas com muitas aspas e barras: o JSON nunca passa de 500 e sempre lê; a versão fica', () => {
+      const cheio = '"sim" \\ "pode" '.repeat(20);
+      expect(JSON.stringify({ versao: 'voz-2026-12-12', rosto: cheio.slice(0, 200), idade: cheio.slice(0, 200) }).length).toBeGreaterThan(500);
+      const prova = provaDoConsentimento({ versao: 'voz-2026-12-12', rosto: cheio, idade: cheio });
+      expect(prova).not.toBeNull();
+      expect(prova!.length).toBeLessThanOrEqual(500);
+      const lida = JSON.parse(prova!);
+      expect(lida.versao).toBe('voz-2026-12-12');
+      expect(lida.rosto.length).toBeGreaterThan(0);
+      expect(lida.idade.length).toBeGreaterThan(0);
+    });
+
+    it('a mesma máscara da transcrição: pedaço de documento (3+ dígitos) e telefone por extenso saem; a idade fica', () => {
+      const prova = provaDoConsentimento({
+        versao: 'voz-2026-12-12',
+        rosto: 'sim, pode, o final do CPF é 488 52',
+        idade: 'tenho 25, meu zap é nove nove seis seis zero oito um quatro oito',
+      });
+      const lida = JSON.parse(prova!);
+      expect(lida.rosto).not.toMatch(/488/);
+      expect(lida.idade).toMatch(/^tenho 25/);
+      expect(lida.idade).not.toMatch(/nove nove seis/);
+    });
+  });
+
   it('prova do consentimento: guardada no pedido (mascarada) só com o sim ao rosto e à idade', async () => {
     const m = montar();
     const prova = { versao: 'voz-2026-12-12', rosto: 'sim, pode', idade: 'tenho 25, CPF 529.982.247-25' };

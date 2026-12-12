@@ -304,21 +304,44 @@ function textoObrigatorio(v: unknown, campo: string): string {
   return t;
 }
 
+/** Interfone_Pedidos.consentimento_prova e Consentimentos_Terceiros.prova (VARCHAR 500). */
+export const PROVA_CONSENTIMENTO_MAX = 500;
+
 /**
  * C06 (12/12): a prova do consentimento que a voz manda (`{ versao, rosto, idade }`) como JSON curto
  * para o pedido, com o documento mascarado de novo aqui (a voz já mascara; o servidor não confia).
  * Formato errado → null (o pedido segue sem prova, como o da voz antiga).
+ *
+ * Lente segurança-LGPD + interação (12/12): (1) a máscara é a da transcrição (limparFala e, como na janela
+ * do documento, semDigitos de 3+ dígitos: "o final do CPF é 488 52" e o telefone por extenso saíam crus);
+ * (2) o JSON NUNCA passa de PROVA_CONSENTIMENTO_MAX — as falas encurtam até o JSON.stringify caber (aspas e
+ * barras escapadas passavam de 500 e o corte de quem grava deixava o JSON ilegível, descartado calado).
  */
 export function provaDoConsentimento(v: unknown): string | null {
   if (!v || typeof v !== 'object') return null;
   const o = v as Record<string, unknown>;
-  const curto = (x: unknown, max: number) =>
-    typeof x === 'string' && x.trim() ? (mascararDocumentosNoTexto(x.replace(/\s+/g, ' ').trim()) ?? '').slice(0, max) || null : null;
+  const curto = (x: unknown, max: number) => {
+    if (typeof x !== 'string') return null;
+    // eslint-disable-next-line no-control-regex
+    const t = x.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!t) return null;
+    return semDigitos(limparFala(mascararDocumentosNoTexto(t) ?? ''), DIGITOS_NA_JANELA).slice(0, max).trim() || null;
+  };
   const versao = typeof o['versao'] === 'string' && /^[\w.-]{1,20}$/.test(o['versao']) ? o['versao'] : null;
-  const rosto = curto(o['rosto'], 200);
-  const idade = curto(o['idade'], 200);
-  if (!versao || !rosto || !idade) return null;
-  return JSON.stringify({ versao, rosto, idade });
+  const rostoDito = curto(o['rosto'], 200);
+  const idadeDita = curto(o['idade'], 200);
+  if (!versao || !rostoDito || !idadeDita) return null;
+  let rosto: string = rostoDito;
+  let idade: string = idadeDita;
+  // Cada caractere tirado encurta o JSON em 1 ou mais: tira a sobra da fala mais longa (no JSON) até caber.
+  for (let i = 0; i < 20; i++) {
+    const json: string = JSON.stringify({ versao, rosto, idade });
+    if (json.length <= PROVA_CONSENTIMENTO_MAX) return json;
+    const sobra: number = json.length - PROVA_CONSENTIMENTO_MAX;
+    if (JSON.stringify(rosto).length >= JSON.stringify(idade).length) rosto = rosto.slice(0, Math.max(1, rosto.length - sobra)).trimEnd() || rosto.slice(0, 1);
+    else idade = idade.slice(0, Math.max(1, idade.length - sobra)).trimEnd() || idade.slice(0, 1);
+  }
+  return null;
 }
 
 /** Texto opcional numa linha, cortado em 200; null se vazio ou não for texto. */
