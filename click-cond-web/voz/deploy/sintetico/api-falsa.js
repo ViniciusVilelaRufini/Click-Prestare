@@ -105,14 +105,19 @@ const mesmaUnidade = (a, ref) => {
  * 1 dígito (7+ dígitos) ou pelo nome parecido. null quando não parece ninguém.
  */
 export function semelhancaComBloqueado(bloqueados, nome, documento) {
-  const chave = textoSimples(nome);
+  // Revisão 12/12 (como a API): os dois lados também sem o tratamento ("Seu João…" no cadastro do bloqueado).
+  const limpo = semTratamento(nome);
+  const chave = textoSimples(limpo);
   let parecido = null;
   for (const b of bloqueados ?? []) {
     const doc = documento ? documentoParecido(documento, b.documento ?? null) : null;
     if (doc === 'exato') return { semelhanca: 'exato', por: 'documento' };
-    if (chave && chave === textoSimples(b.nome ?? '')) return { semelhanca: 'exato', por: 'nome' };
+    const bloqueado = b.nome ?? '';
+    if (chave && chave === textoSimples(semTratamento(bloqueado))) return { semelhanca: 'exato', por: 'nome' };
     if (!parecido && doc === 'parecido') parecido = { semelhanca: 'parecido', por: 'documento' };
-    if (!parecido && nomeParecidoComBloqueado(nome, b.nome ?? '')) parecido = { semelhanca: 'parecido', por: 'nome' };
+    if (!parecido && (nomeParecidoComBloqueado(nome, bloqueado) || nomeParecidoComBloqueado(limpo, semTratamento(bloqueado)))) {
+      parecido = { semelhanca: 'parecido', por: 'nome' };
+    }
   }
   return parecido;
 }

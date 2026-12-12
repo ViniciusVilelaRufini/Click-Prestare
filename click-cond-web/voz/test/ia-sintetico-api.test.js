@@ -294,6 +294,12 @@ test('bloqueado: o Autorizar vira negado antes de abrir, pelo documento ou pelo 
   assert.deepEqual(semelhancaComBloqueado(CADASTRO.bloqueados, 'marcos antonio ruffini', null), { semelhanca: 'exato', por: 'nome' });
   assert.deepEqual(semelhancaComBloqueado(CADASTRO.bloqueados, 'Ana Lima', '529.982.247-26'), { semelhanca: 'parecido', por: 'documento' });
   assert.equal(semelhancaComBloqueado(CADASTRO.bloqueados, 'Ana Lima', '12345678909'), null);
+  // Revisão 12/12 (como a API): o bloqueado cadastrado com tratamento bate com o nome dito com ou sem ele.
+  const comTratamento = [{ nome: 'Seu João Batista Lima', documento: null }];
+  for (const dito of ['João Batista Lima', 'Seu João Batista Lima']) {
+    assert.deepEqual(semelhancaComBloqueado(comTratamento, dito, null), { semelhanca: 'exato', por: 'nome' }, dito);
+  }
+  assert.equal(semelhancaComBloqueado(comTratamento, 'Seu Antônio Ferreira', null), null);
 });
 
 test('tirar_foto: ok por padrão; sequência do cenário (repete o último); motivo estranho vira falhou; limite de 4', async () => {

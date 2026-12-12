@@ -1397,6 +1397,29 @@ describe('portaria virtual — bloqueio conferido ANTES de abrir, em todo tipo (
     }
   });
 
+  it('bloqueado cadastrado com tratamento ("Seu João Batista Lima", "Dona Cida"): o nome dito com ou sem ele é exato (revisão 12/12)', async () => {
+    // O pedido grava o nome sem "Seu"/"Dona" (semTratamento); o cadastro do bloqueado pode ter (inclusive os
+    // criados pela IA antes): os dois lados são comparados sem o tratamento, no pedido e no chamar_responsavel.
+    for (const [cadastrado, dito] of [
+      ['Seu João Batista Lima', 'João Batista Lima'],
+      ['Seu João Batista Lima', 'Seu João Batista Lima'],
+      ['Dona Cida', 'Cida'],
+      ['Pastor Marcos Silva', 'Marcos Silva'],
+      ['Dr. Paulo Mendes', 'Paulo Mendes'],
+      ['Meu Nome É Vinicius Vilela', 'Vinicius Vilela'],
+    ]) {
+      const m = montar({ pessoas: [bloqueado({ nome: cadastrado })] });
+      const { r, idPedido } = await autorizarBloqueado(m, { nome: dito, documento: null });
+      expect({ cadastrado, dito, estado: r.estado }).toEqual({ cadastrado, dito, estado: 'negado' });
+      semAbrirNemCadastrar(m, idPedido);
+      expect(m.auditoria.registrar).toHaveBeenCalledWith(expect.objectContaining({ detalhes: expect.objectContaining({ semelhanca: 'exato', por: 'nome' }) }));
+      await expect(m.cadastro.bloqueioDoNome(1, dito, null)).resolves.toEqual({ semelhanca: 'exato', por: 'nome' });
+    }
+    // Continua: o tratamento sozinho não bloqueia outra pessoa com o mesmo tratamento.
+    const m = montar({ pessoas: [bloqueado({ nome: 'Seu João Batista Lima' })] });
+    await expect(m.cadastro.bloqueioDoNome(1, 'Seu Antônio Ferreira', null)).resolves.toBeNull();
+  });
+
   it('nome exato → auditoria "exato"; a IA só sabe que não foi autorizado', async () => {
     const m = montar({ pessoas: [bloqueado()] });
     const { r, idChamada, idPedido } = await autorizarBloqueado(m, { nome: 'carlos eduardo souza', documento: null });
