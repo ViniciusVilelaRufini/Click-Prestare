@@ -10,6 +10,7 @@ import {
   DeliveryAtendimento,
   DeliveryEntregador,
   DeliveryStatus,
+  UnidadeDelivery,
 } from './delivery.model';
 import { DeliveryApi } from './delivery.service';
 import { PROXIMOS_STATUS, ehTerminal } from './shared/delivery-status';
@@ -46,6 +47,29 @@ export class DeliveryStore {
   readonly retiradoPor = signal('');
   readonly relacaoRetirada = signal('');
   readonly erroRetirada = signal<string | null>(null);
+
+  /** Painel "Registrar entrega" (entregador chegou sem aviso do morador). */
+  readonly registrando = signal(false);
+  readonly unidadesRegistro = signal<UnidadeDelivery[]>([]);
+  readonly buscaEntregadorRegistro = signal('');
+  readonly erroRegistro = signal<string | null>(null);
+  readonly salvandoRegistro = signal(false);
+  /** Mini cadastro do entregador dentro do painel. */
+  readonly cadastrandoNoRegistro = signal(false);
+  registro = this.registroVazio();
+  cadastroRapido = { nome: '', telefone: '', placa: '' };
+  /** Atendimento recém-registrado: abre no painel quando a fila recarregar. */
+  private selecionarAoCarregar: number | null = null;
+
+  /** Entregadores do painel de registro, filtrados por nome, placa ou telefone. */
+  readonly entregadoresParaRegistro = computed(() => {
+    const busca = this.normalizar(this.buscaEntregadorRegistro());
+    const lista = this.entregadores();
+    if (!busca) return lista;
+    return lista.filter((e) =>
+      [e.nome, e.telefone, ...(e.veiculos ?? []).map((v) => v.placa)].some((v) => this.normalizar(v ?? '').includes(busca)),
+    );
+  });
 
   private cargaFila?: Subscription;
   private cargaNormalPendente = false;
@@ -103,6 +127,11 @@ export class DeliveryStore {
       next: (lista) => {
         this.ativos.set(lista);
         this.agora.set(this.relogio.agora());
+        if (this.selecionarAoCarregar !== null) {
+          const novo = lista.find((a) => a.id === this.selecionarAoCarregar);
+          this.selecionarAoCarregar = null;
+          if (novo) this.selecionar(novo);
+        }
         // Mantém o painel no mesmo atendimento com dados novos. Se ele saiu da
         // fila, continua aberto com o último estado conhecido, sem ações.
         const aberto = this.selecionado();
@@ -162,6 +191,7 @@ export class DeliveryStore {
   selecionar(a: DeliveryAtendimento): void {
     // O aviso "interfone" é do atendimento anterior.
     if (this.selecionado()?.id !== a.id) this.aviso.set(null);
+    this.registrando.set(false);
     this.selecionado.set(a);
     this.selecionadoSaiu.set(false);
     this.entregadorSelecionadoId.set(a.entregador?.id ?? null);
@@ -251,6 +281,136 @@ export class DeliveryStore {
 
   dicaPedirAutorizacao(a: DeliveryAtendimento): string | null {
     return this.podePedirAutorizacao(a) ? null : 'Entregador bloqueado: recuse a entrega ou identifique outro entregador.';
+  }
+
+  /**
+   * Cadastro e edição de dados de entregador: qualquer sessão do console (porteiro ou síndico).
+   * A API confere o perfil (funcionário do app precisa de "cadastrar visitante").
+   */
+  podeCadastrarEntregadores(): boolean {
+    return this.podeGerenciarEntregadores() || !!this.auth.porteiroInfo();
+  }
+
+  /** O bloqueado só o síndico altera (renomear apagaria o rastro do bloqueio). */
+  podeEditarEntregador(e: DeliveryEntregador): boolean {
+    if (this.podeGerenciarEntregadores()) return true;
+    return this.podeCadastrarEntregadores() && e.status !== 'BLOQUEADO';
+  }
+
+  // ───── registrar entrega sem aviso
+
+  abrirRegistro(): void {
+    this.erro.set(null);
+    this.aviso.set(null);
+    this.fecharPainel();
+    this.registro = this.registroVazio();
+    this.cadastroRapido = { nome: '', telefone: '', placa: '' };
+    this.cadastrandoNoRegistro.set(false);
+    this.buscaEntregadorRegistro.set('');
+    this.erroRegistro.set(null);
+    this.registrando.set(true);
+    if (!this.unidadesRegistro().length) {
+      this.api.listUnidades().subscribe({
+        next: (lista) => this.unidadesRegistro.set([...lista].sort((a, b) =>
+          (a.bloco ?? '').localeCompare(b.bloco ?? '', 'pt-BR', { numeric: true })
+          || String(a.apto).localeCompare(String(b.apto), 'pt-BR', { numeric: true }))),
+        error: (error) => this.erroRegistro.set(this.mensagemDe(error, 'Não foi possível carregar as unidades.')),
+      });
+    }
+    if (!this.entregadores().length) this.carregarEntregadores();
+  }
+
+  fecharRegistro(): void {
+    this.registrando.set(false);
+    this.erroRegistro.set(null);
+  }
+
+  escolherEntregadorRegistro(id: number | null): void {
+    this.registro.id_entregador = id;
+    this.erroRegistro.set(null);
+  }
+
+  entregadorDoRegistro(): DeliveryEntregador | null {
+    const id = this.registro.id_entregador;
+    return id == null ? null : this.entregadores().find((e) => e.id === id) ?? null;
+  }
+
+  cadastrarEntregadorNoRegistro(): void {
+    const nome = this.cadastroRapido.nome.trim();
+    if (!nome) {
+      this.erroRegistro.set('Informe o nome do entregador.');
+      return;
+    }
+    const placa = this.cadastroRapido.placa.trim();
+    this.api.criarEntregador({
+      nome,
+      telefone: this.cadastroRapido.telefone.trim() || undefined,
+      plataforma: this.registro.plataforma.trim() || undefined,
+      ...(placa ? { veiculo: { placa } } : {}),
+    }).subscribe({
+      next: (resposta) => {
+        const entregador: DeliveryEntregador = { ...resposta, veiculos: resposta.veiculos ?? [] };
+        this.entregadores.update((lista) => [...lista.filter((e) => e.id !== entregador.id), entregador].sort((x, y) => x.nome.localeCompare(y.nome)));
+        this.cadastroRapido = { nome: '', telefone: '', placa: '' };
+        this.cadastrandoNoRegistro.set(false);
+        this.buscaEntregadorRegistro.set('');
+        this.escolherEntregadorRegistro(entregador.id);
+      },
+      error: (error) => this.erroRegistro.set(this.mensagemDe(error, 'Não foi possível cadastrar o entregador.')),
+    });
+  }
+
+  registrarEntrega(): void {
+    const r = this.registro;
+    if (!r.id_apartamento) {
+      this.erroRegistro.set('Escolha a unidade da entrega.');
+      return;
+    }
+    if (!r.id_entregador) {
+      this.erroRegistro.set('Escolha ou cadastre o entregador.');
+      return;
+    }
+    if (this.entregadorDoRegistro()?.status === 'BLOQUEADO') {
+      this.erroRegistro.set('Entregador bloqueado pelo síndico: escolha outro entregador.');
+      return;
+    }
+    this.erroRegistro.set(null);
+    this.salvandoRegistro.set(true);
+    this.api.registrarNaPortaria({
+      id_apartamento: Number(r.id_apartamento),
+      id_entregador: r.id_entregador,
+      plataforma: r.plataforma.trim() || undefined,
+      observacao: r.observacao.trim() || undefined,
+      modo_entrega: r.modo_entrega,
+    }).subscribe({
+      next: (criado) => {
+        this.salvandoRegistro.set(false);
+        this.registrando.set(false);
+        const u = this.unidadesRegistro().find((x) => x.id === Number(r.id_apartamento));
+        this.aviso.set(`Entrega registrada${u ? ` para ${rotuloUnidade(u.bloco, u.apto)}` : ''}. Peça a autorização do morador.`);
+        this.selecionarAoCarregar = criado?.id ?? null;
+        this.carregarFila({ silencioso: true });
+      },
+      error: (error) => {
+        this.salvandoRegistro.set(false);
+        this.erroRegistro.set(this.mensagemDe(error, 'Não foi possível registrar a entrega.'));
+      },
+    });
+  }
+
+  private registroVazio() {
+    return {
+      id_apartamento: null as number | null,
+      id_entregador: null as number | null,
+      plataforma: '',
+      observacao: '',
+      modo_entrega: 'UNIDADE' as 'UNIDADE' | 'PORTARIA',
+    };
+  }
+
+  private mensagemDe(error: unknown, fallback: string): string {
+    const m = (error as { error?: { message?: string | string[] } })?.error?.message ?? fallback;
+    return Array.isArray(m) ? m.join(', ') : m;
   }
 
   podeGerenciarEntregadores(): boolean {
@@ -377,7 +537,7 @@ export class DeliveryStore {
   }
 
   editarEntregador(e: DeliveryEntregador): void {
-    if (!this.podeGerenciarEntregadores()) return;
+    if (!this.podeEditarEntregador(e)) return;
     const veiculos = e.veiculos.length ? e.veiculos.map((v) => ({ ...v })) : [{ tipo: '', placa: '', modelo: '', cor: '' }];
     this.entregadorEmEdicao.set({ ...e, veiculos });
     this.motivoBloqueio = e.motivo_bloqueio ?? '';
@@ -396,11 +556,12 @@ export class DeliveryStore {
   salvarEntregador(): void {
     const e = this.entregadorEmEdicao();
     if (!e) return;
-    if (!this.podeGerenciarEntregadores()) {
-      this.erro.set('Somente síndico ou administrador pode editar entregadores.');
+    const gestor = this.podeGerenciarEntregadores();
+    if (!gestor && !this.podeCadastrarEntregadores()) {
+      this.erro.set('Sem permissão para editar entregadores.');
       return;
     }
-    if (e.status === 'BLOQUEADO' && !this.motivoBloqueio.trim()) {
+    if (gestor && e.status === 'BLOQUEADO' && !this.motivoBloqueio.trim()) {
       this.erro.set('Informe o motivo do bloqueio.');
       return;
     }
@@ -411,8 +572,8 @@ export class DeliveryStore {
       telefone: e.telefone ?? undefined,
       documento: e.documento ?? undefined,
       plataforma: e.plataforma ?? undefined,
-      status: e.status,
-      motivo_bloqueio: e.status === 'BLOQUEADO' ? this.motivoBloqueio.trim() : undefined,
+      // Bloquear/desbloquear é do síndico: a portaria só manda os dados.
+      ...(gestor ? { status: e.status, motivo_bloqueio: e.status === 'BLOQUEADO' ? this.motivoBloqueio.trim() : undefined } : {}),
       veiculo: temVeiculo
         ? { placa: principal.placa ?? '', tipo: principal.tipo ?? '', modelo: principal.modelo ?? '', cor: principal.cor ?? '' }
         : null,

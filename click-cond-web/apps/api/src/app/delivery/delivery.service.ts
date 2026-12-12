@@ -25,6 +25,7 @@ import {
   AtualizarStatusDeliveryDto,
   CriarDeliveryDto,
   CriarEntregadorDto,
+  RegistrarEntregaPortariaDto,
 } from './dto/delivery.dto';
 
 export type DeliveryStatus =
@@ -135,6 +136,7 @@ const MSG_JA_TEM_PEDIDO = 'Este atendimento já tem um pedido de portão.';
 const MSG_ENTREGADOR_SAIU = 'O entregador não está mais no portão.';
 const AUTOR_AUTOATENDIMENTO = 'Autoatendimento';
 const AUTOR_SISTEMA = 'Sistema';
+export const MSG_REGISTRADA_NA_PORTARIA = 'Registrada na portaria (sem aviso do morador)';
 
 /** O pedido de portão mais recente do atendimento, nas listas (sem ids). */
 const PEDIDO_PORTAO_NA_LISTA = {
@@ -1290,8 +1292,9 @@ export class DeliveryService {
   }
 
   async criarEntregador(dto: CriarEntregadorDto, user: JwtPayload) {
-    // varredura 30/11: cadastro de entregador é do síndico (o porteiro só consulta e atende).
-    this.assertGestorEntregadores(user);
+    // Pedido do dono (11/12): a portaria também cadastra (porteiro do console, ou funcionário do app
+    // com "cadastrar visitante"). Bloquear/desbloquear continua só do síndico (atualizarEntregador).
+    await this.assertCadastraEntregadores(Number(dto.id_condominio), user);
     if (!dto.nome?.trim()) throw new BadRequestException('Nome do entregador é obrigatório.');
     await this.tenant.assertCondominio(Number(dto.id_condominio), user);
     // Entregador novo não tem foto gravada: URL do bucket nunca é dele.
@@ -1311,12 +1314,23 @@ export class DeliveryService {
   }
 
   async atualizarEntregador(id: number, dto: AtualizarEntregadorDto, user: JwtPayload) {
-    this.assertGestorEntregadores(user);
+    const gestor = this.ehGestorEntregadores(user);
+    // Bloqueio é do síndico: a portaria não bloqueia, não desbloqueia nem mexe no motivo.
+    if (!gestor && (dto.status !== undefined || dto.motivo_bloqueio !== undefined)) {
+      throw new ForbiddenException('Acesso negado: bloquear ou desbloquear entregador exige síndico.');
+    }
     const entregador = await (this.prisma as any).deliveryEntregadores.findUnique({
       where: { id: Number(id) },
       include: { veiculos: true },
     });
     if (!entregador) throw new NotFoundException(`Entregador ${id} não encontrado`);
+    if (!gestor) {
+      await this.assertCadastraEntregadores(entregador.id_condominio, user);
+      // Renomear o bloqueado apagaria o rastro do bloqueio para quem atende.
+      if (entregador.status === 'BLOQUEADO') {
+        throw new ForbiddenException('Entregador bloqueado: só o síndico altera este cadastro.');
+      }
+    }
     await this.tenant.assertEntidade(entregador.id_condominio, user, `entregador #${id}`);
     if (dto.status === 'BLOQUEADO' && !dto.motivo_bloqueio?.trim()) {
       throw new BadRequestException('Bloqueio exige motivo.');
@@ -1362,6 +1376,70 @@ export class DeliveryService {
       if (erro instanceof ConflictException) throw erro;
       if (erro?.code === 'P2002') throw new ConflictException('Placa já cadastrada neste condomínio.');
       throw erro;
+    }
+  }
+
+  /**
+   * Pedido do dono (11/12): entregador que chegou SEM aviso do morador. A portaria registra o
+   * atendimento da unidade já em CHEGOU (origem 'portaria', sem dono) e segue o fluxo de sempre:
+   * pedir autorização → autorizada/recusada → concluída/retirada. Quem registrou fica no evento.
+   * Abre o card dos moradores da unidade, como o "Chegou" do aviso.
+   */
+  async registrarNaPortaria(dto: RegistrarEntregaPortariaDto, user: JwtPayload) {
+    const idCondominio = Number(dto.id_condominio);
+    const idApartamento = Number(dto.id_apartamento);
+    await this.tenant.assertOperadorCom(idCondominio, 'cadastrar_visitante', user, 'registrar entrega na portaria');
+    await this.tenant.assertCondominio(idCondominio, user);
+    if (!dto.id_entregador || !Number(dto.id_entregador)) {
+      throw new BadRequestException('Escolha ou cadastre o entregador.');
+    }
+    const apartamento = await this.prisma.apartamentos.findUnique({ where: { id: idApartamento }, select: { id_condominio: true } });
+    if (!apartamento || apartamento.id_condominio !== idCondominio) {
+      throw new ForbiddenException('Unidade não pertence a este condomínio.');
+    }
+    const entregador = await this.assertEntregadorDoCondominio(Number(dto.id_entregador), idCondominio);
+    if (entregador.status === 'BLOQUEADO') {
+      throw new ConflictException('Entregador bloqueado pelo síndico: não pode fazer entregas. Escolha outro entregador.');
+    }
+    const observacao = (dto.observacao ?? '').replace(/\s+/g, ' ').trim().slice(0, 500);
+    const atendimento = await (this.prisma as any).$transaction(async (tx: any) => {
+      const a = await tx.deliveryAtendimentos.create({
+        data: {
+          id_condominio: idCondominio,
+          id_apartamento: idApartamento,
+          id_morador_user: null,
+          origem: 'portaria',
+          id_entregador: entregador.id,
+          estabelecimento: dto.plataforma?.trim() || entregador.plataforma?.trim() || null,
+          nome_entregador: entregador.nome ?? null,
+          telefone_entregador: entregador.telefone ?? null,
+          modo_entrega: dto.modo_entrega === 'PORTARIA' ? 'PORTARIA' : 'UNIDADE',
+          status: 'CHEGOU',
+          chegou_em: new Date(),
+        },
+      });
+      const mensagem = observacao ? `${MSG_REGISTRADA_NA_PORTARIA}: ${observacao}` : MSG_REGISTRADA_NA_PORTARIA;
+      await this.registrarEvento(tx, a.id, null, 'CHEGOU', user, mensagem);
+      return a;
+    });
+    const aviso = this.avisarMorador(atendimento, 'CHEGOU', false, false).catch((e: any) =>
+      this.logger.warn(`Aviso do delivery ${atendimento.id} (registrado na portaria): ${e?.message ?? e}`),
+    );
+    await this.comTeto(aviso);
+    try {
+      const [comEventos] = await this.comPapelNosEventos([
+        {
+          ...atendimento,
+          eventos: await (this.prisma as any).deliveryEventos.findMany({
+            where: { id_atendimento: atendimento.id },
+            orderBy: [{ created_at: 'asc' }, { id: 'asc' }],
+          }),
+        },
+      ]);
+      return comEventos;
+    } catch (e: any) {
+      this.logger.warn(`Resposta do delivery ${atendimento.id} sem eventos: ${e?.message ?? e}`);
+      return atendimento;
     }
   }
 
@@ -1645,15 +1723,20 @@ export class DeliveryService {
   }
   private idUsuario(user: JwtPayload) { const id = idUsuarioDoToken(user); if (!id) throw new ForbiddenException('Sessão sem usuário válido.'); return id; }
   private assertOperador(user: JwtPayload, contexto: string) { if (!isOperador(user)) throw new ForbiddenException(`Acesso negado: ${contexto} exige operador.`); }
-  private assertGestorEntregadores(user: JwtPayload) {
+  /** Síndico ou administrador do CRM: gere entregadores (inclusive o bloqueio). */
+  private ehGestorEntregadores(user: JwtPayload): boolean {
     // varredura 30/11: só o papel do token decide. O turno do porteiro é texto livre
     // (alguém cadastrado com turno 'Admin' virava gestor de entregadores).
     const papel = String(user?.typeAccess ?? user?.user?.typeAccess ?? user?.role ?? '')
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+      .normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
     // M1: só papéis que algum emissor gera de verdade (o CRM assina role 'crm_admin').
     const papeisGestores = ['crm_admin'];
-    if (!isSindicoEstrito(user) && !papeisGestores.includes(papel)) {
-      throw new ForbiddenException('Acesso negado: gerir entregadores exige síndico ou administrador.');
-    }
+    return isSindicoEstrito(user) || papeisGestores.includes(papel);
+  }
+
+  /** Cadastro e edição dos dados do entregador: gestor, ou operador da portaria com "cadastrar visitante". */
+  private async assertCadastraEntregadores(idCondominio: number, user: JwtPayload): Promise<void> {
+    if (this.ehGestorEntregadores(user)) return;
+    await this.tenant.assertOperadorCom(idCondominio, 'cadastrar_visitante', user, 'cadastrar entregador');
   }
 }

@@ -38,9 +38,13 @@
     <section class="ps-panel overflow-hidden lg:col-span-3">
       <header class="ps-panel-head">
         <h2 class="ps-h2">Fila ativa <span class="ps-tag ml-1">{{ pendentes() }}</span></h2>
-        @if (store.carregando()) {
-          <span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-[var(--ink)]" aria-label="Carregando"></span>
-        }
+        <span class="flex items-center gap-3">
+          @if (store.carregando()) {
+            <span class="inline-block h-4 w-4 animate-spin rounded-full border-2 border-slate-300 border-t-[var(--ink)]" aria-label="Carregando"></span>
+          }
+          <!-- Entregador chegou sem aviso do morador: a portaria registra. -->
+          <button type="button" class="ps-btn ps-btn-sm" (click)="store.abrirRegistro()">Registrar entrega</button>
+        </span>
       </header>
 
       @for (a of store.fila(); track a.id) {
@@ -86,7 +90,95 @@
     </section>
 
     <div class="lg:col-span-2">
-      <app-delivery-detalhe />
+      @if (store.registrando()) {
+        <form class="ps-panel space-y-3 p-5 lg:sticky lg:top-6" (ngSubmit)="store.registrarEntrega()" data-testid="delivery-registrar">
+          <div class="flex items-center justify-between">
+            <h2 class="ps-h2 flex items-center gap-2"><span class="ps-dot ps-dot-ink"></span>Registrar entrega</h2>
+            <button type="button" (click)="store.fecharRegistro()" class="ps-btn ps-btn-ghost ps-btn-sm">Cancelar</button>
+          </div>
+          <p class="text-xs text-slate-500">Entregador chegou sem aviso do morador. A entrega entra como "Chegou"; depois peça a autorização do morador.</p>
+
+          <label class="block">
+            <span class="ps-label mb-1.5 block">Unidade *</span>
+            <span class="ps-field">
+              <select [(ngModel)]="store.registro.id_apartamento" name="registroUnidade" aria-label="Unidade">
+                <option [ngValue]="null">Selecione a unidade...</option>
+                @for (u of store.unidadesRegistro(); track u.id) {
+                  <option [ngValue]="u.id">{{ u.apto | unidade: u.bloco }}</option>
+                }
+              </select>
+            </span>
+          </label>
+
+          <fieldset class="space-y-2 border border-slate-200 p-3">
+            <legend class="ps-label px-1">Entregador *</legend>
+            @if (store.entregadorDoRegistro(); as e) {
+              <div class="flex items-center justify-between gap-2">
+                <span class="min-w-0">
+                  <span class="block truncate text-sm font-medium text-white">{{ e.nome }}</span>
+                  <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}</span>
+                </span>
+                <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm shrink-0" (click)="store.escolherEntregadorRegistro(null)">Trocar</button>
+              </div>
+            } @else if (store.cadastrandoNoRegistro()) {
+              <label class="block"><span class="ps-label mb-1 block">Nome *</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.nome" name="rapidoNome"></span></label>
+              <label class="block"><span class="ps-label mb-1 block">Telefone</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.telefone" name="rapidoTelefone"></span></label>
+              <label class="block"><span class="ps-label mb-1 block">Placa</span><span class="ps-field"><input [(ngModel)]="store.cadastroRapido.placa" name="rapidoPlaca" placeholder="ABC1D23"></span></label>
+              <div class="flex gap-2">
+                <button type="button" class="ps-btn ps-btn-sm" (click)="store.cadastrarEntregadorNoRegistro()">Salvar entregador</button>
+                <button type="button" class="ps-btn ps-btn-ghost ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(false)">Voltar à lista</button>
+              </div>
+            } @else {
+              <span class="ps-field">
+                <input [ngModel]="store.buscaEntregadorRegistro()" (ngModelChange)="store.buscaEntregadorRegistro.set($event)" name="registroBuscaEntregador" placeholder="Nome, placa ou telefone">
+              </span>
+              <div class="max-h-48 overflow-y-auto border border-slate-200">
+                @for (e of store.entregadoresParaRegistro(); track e.id) {
+                  <button type="button" [disabled]="e.status === 'BLOQUEADO'" (click)="store.escolherEntregadorRegistro(e.id)"
+                    class="flex w-full items-center justify-between gap-2 border-b border-slate-200 px-3 py-2 text-left last:border-b-0 hover:bg-graphite-300 disabled:cursor-not-allowed disabled:opacity-60">
+                    <span class="min-w-0">
+                      <span class="block truncate text-sm text-white">{{ e.nome }}</span>
+                      <span class="block truncate text-xs text-slate-400">{{ e.veiculos[0]?.placa || 'Sem placa' }}{{ e.telefone ? ' · ' + store.formatarTelefone(e.telefone) : '' }}</span>
+                    </span>
+                    @if (e.status === 'BLOQUEADO') { <span class="ps-tag shrink-0 text-red-700 dark:text-red-300">Bloqueado</span> }
+                  </button>
+                } @empty {
+                  <p class="p-3 text-center text-xs text-slate-400">Nenhum entregador encontrado.</p>
+                }
+              </div>
+              <button type="button" class="ps-btn ps-btn-sec ps-btn-sm" (click)="store.cadastrandoNoRegistro.set(true)">Cadastrar novo entregador</button>
+            }
+          </fieldset>
+
+          <label class="block">
+            <span class="ps-label mb-1.5 block">Plataforma</span>
+            <span class="ps-field"><input [(ngModel)]="store.registro.plataforma" name="registroPlataforma" list="delivery-plataformas" placeholder="iFood, Rappi, Mercado Livre..."></span>
+            <datalist id="delivery-plataformas">
+              <option value="iFood"></option><option value="Rappi"></option><option value="99Food"></option><option value="Mercado Livre"></option><option value="Shopee"></option><option value="Amazon"></option>
+            </datalist>
+          </label>
+          <label class="block">
+            <span class="ps-label mb-1.5 block">Entrega</span>
+            <span class="ps-field">
+              <select [(ngModel)]="store.registro.modo_entrega" name="registroModo" aria-label="Entrega">
+                <option value="UNIDADE">Na unidade (entregador sobe)</option>
+                <option value="PORTARIA">Na portaria (morador busca)</option>
+              </select>
+            </span>
+          </label>
+          <label class="block">
+            <span class="ps-label mb-1.5 block">Observação</span>
+            <span class="ps-field"><input [(ngModel)]="store.registro.observacao" name="registroObservacao" maxlength="500" placeholder="Opcional"></span>
+          </label>
+
+          @if (store.erroRegistro()) {
+            <p role="alert" class="text-sm text-red-700 dark:text-red-300">{{ store.erroRegistro() }}</p>
+          }
+          <button class="ps-btn w-full disabled:opacity-50" type="submit" [disabled]="store.salvandoRegistro()">Registrar entrega</button>
+        </form>
+      } @else {
+        <app-delivery-detalhe />
+      }
     </div>
   </div>
 </div>

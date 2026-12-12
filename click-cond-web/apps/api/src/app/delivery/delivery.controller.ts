@@ -6,6 +6,7 @@ import {
   AtualizarStatusDeliveryDto,
   CriarDeliveryDto,
   CriarEntregadorDto,
+  RegistrarEntregaPortariaDto,
 } from './dto/delivery.dto';
 import { DeliveryService } from './delivery.service';
 
@@ -28,6 +29,12 @@ export class DeliveryController {
   @Post()
   criar(@Body() dto: CriarDeliveryDto, @ReqUser() user: JwtPayload) {
     return this.service.criarAviso(dto, user);
+  }
+
+  /** Entrega sem aviso do morador, registrada pela portaria (nasce "Chegou"). */
+  @Post('portaria')
+  registrarNaPortaria(@Body() dto: RegistrarEntregaPortariaDto, @ReqUser() user: JwtPayload) {
+    return this.service.registrarNaPortaria(dto, user);
   }
 
   @Get('unidades')

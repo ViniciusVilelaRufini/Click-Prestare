@@ -166,3 +166,33 @@ export class AtualizarEntregadorDto {
   @Type(() => VeiculoDeliveryDto)
   veiculo?: VeiculoDeliveryDto | null;
 }
+
+/** Entrega sem aviso do morador, registrada pela portaria (nasce CHEGOU). */
+export class RegistrarEntregaPortariaDto {
+  @Type(() => Number)
+  @IsInt()
+  id_condominio!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  id_apartamento!: number;
+
+  @Type(() => Number)
+  @IsInt()
+  id_entregador!: number;
+
+  /** iFood, Rappi... (vazio: a do cadastro do entregador). */
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  plataforma?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  observacao?: string;
+
+  @IsOptional()
+  @IsIn(['UNIDADE', 'PORTARIA'])
+  modo_entrega?: 'UNIDADE' | 'PORTARIA';
+}

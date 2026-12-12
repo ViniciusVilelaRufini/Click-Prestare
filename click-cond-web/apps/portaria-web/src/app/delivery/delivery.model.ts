@@ -112,6 +112,22 @@ export interface CriarEntregadorDelivery {
   veiculo?: Omit<DeliveryVeiculo, 'id'>;
 }
 
+/** Entrega sem aviso do morador, registrada pela portaria (POST /delivery/portaria). */
+export interface RegistrarEntregaDelivery {
+  id_apartamento: number;
+  id_entregador: number;
+  plataforma?: string;
+  observacao?: string;
+  modo_entrega: 'UNIDADE' | 'PORTARIA';
+}
+
+/** Unidade do condomínio para o seletor (o mesmo cadastro usado em Encomendas). */
+export interface UnidadeDelivery {
+  id: number;
+  bloco: string | null;
+  apto: string;
+}
+
 export interface AtualizarEntregadorDelivery extends Partial<Omit<CriarEntregadorDelivery, 'veiculo'>> {
   status?: EntregadorStatus;
   motivo_bloqueio?: string;
