@@ -1855,6 +1855,24 @@ describe('portaria virtual — chamar_responsavel', () => {
       expect(m.push.tocar).toHaveBeenLastCalledWith(id, [9], { ...TOQUE_PLANTAO, unidade: 'Bloco A · Apto 106 · morador recusou' }, { ignorarPreferencia: false });
     });
 
+    // Revisão 12/12: um recusa e o outro deixa o toque esgotar — não é "todos recusaram", mas a recusa
+    // explícita existiu e o responsável precisa vê-la.
+    it('dois moradores: um recusa e o outro não atende → o toque do responsável leva a marca', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      await m.ctrl.chamar(TOKEN, id);
+      await m.esperar();
+      await m.acoes.recusar(id, 7);
+      await m.esperar();
+      // O 8 não respondeu: nada de "todos recusaram", a IA não é avisada pela recusa.
+      expect(m.voz.avisoIa).not.toHaveBeenCalled();
+      expect(await moradorRecusouNaChamada(m.nucleo.estadoComp, chamadaRow(m, id))).toBe(true);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenLastCalledWith(id, [9], { ...TOQUE_PLANTAO, unidade: 'Bloco A · Apto 106 · morador recusou' }, { ignorarPreferencia: false });
+    });
+
     it('chamada que entrou na IA pela recusa do toque da unidade (motivo recusou): o toque leva a marca', async () => {
       const m = montar({ plantao: true });
       const id = await chamada(m, { motivo_portaria: 'recusou' });

@@ -23,6 +23,7 @@ import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone } f
 import {
   InterfoneService,
   ehResponsavelDaChamada,
+  marcarMoradorRecusou,
   moradorChamadoPelaIa,
   moradorRecusouNaChamada,
   responsavelBloqueadoNaChamada,
@@ -640,13 +641,23 @@ export class InterfoneAcoesService {
   async recusar(id: number, idUser: number): Promise<{ ok: true }> {
     const c = await this.nucleo.carregar(id);
     if (!c) throw new NotFoundException('Chamada não encontrada.');
-    await this.vinculoOuResponsavel(c, idUser, true);
+    // null = responsável de plantão chamado pela IA (sem vínculo com a unidade).
+    const vinculo = await this.vinculoOuResponsavel(c, idUser, true);
     // Quem reservou e desistiu (ex.: "Conectando…" e recusou) libera a chamada.
     await this.nucleo.liberarReserva(c.id, `morador:${idUser}`);
     const tocando = c.estado === 'chamando' && (c.tipo === 'facial_unidade' || c.tipo === 'portaria_unidade');
     // Portaria virtual chamando o morador: a recusa conta para avisar a IA (não encerra a chamada).
     const chamadoPelaIa = c.estado === 'ia' && !!c.ia_chamando_em && TIPOS_COM_PORTAO.includes(c.tipo);
     if (!tocando && !chamadoPelaIa) return { ok: true };
+    // C00 (revisão 12/12): a recusa explícita de UM morador já vale para o responsável de plantão — com dois
+    // moradores, um recusa e o outro deixa esgotar, e "todos recusaram" nunca acontecia. Só o toque do
+    // morador (no facial da unidade, ou o do chamar_morador da IA; não a rodada de responsáveis).
+    const toqueDoMorador = (tocando && c.tipo === 'facial_unidade') || (chamadoPelaIa && !c.ia_responsavel_motivo);
+    if (vinculo !== null && toqueDoMorador) {
+      await marcarMoradorRecusou(this.nucleo.estadoComp, c.id).catch((e) =>
+        this.logger.warn(`Interfone: marca de recusa do morador não gravou na chamada ${c.id}: ${(e as Error)?.message ?? e}`),
+      );
+    }
 
     if (!(await this.acrescentarRecusa(c.id, idUser))) return { ok: true };
     // Todos em que o toque SAIU recusaram? (regra no núcleo, também chamada
@@ -745,7 +756,7 @@ export class InterfoneAcoesService {
     // Revisão final F3: a emergência tocou o responsável com a pessoa bloqueada — fica na auditoria.
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
     // C00 (12/12): o morador recusou o toque nesta chamada — fica na auditoria do abrir do responsável.
-    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.estadoComp, c));
+    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.nucleo.estadoComp, c));
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
@@ -2038,7 +2049,7 @@ export class InterfoneAcoesService {
     // resultado deixam de ser dele (não há vínculo com a unidade para limitar no tempo).
     if (responsavel && c.estado === 'encerrada') throw new NotFoundException('Chamada não encontrada.');
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
-    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.estadoComp, c));
+    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.nucleo.estadoComp, c));
     const visao = visaoDoApp(c, this.agora(), { responsavel });
     return {
       id: c.id,

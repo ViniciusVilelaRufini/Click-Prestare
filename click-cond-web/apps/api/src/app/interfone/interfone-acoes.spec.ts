@@ -1,4 +1,4 @@
-import { InterfoneService, dadosToqueParaApp, marcarMoradorRecusou, marcarResponsavelBloqueado } from './interfone.service';
+import { InterfoneService, dadosToqueParaApp, marcarMoradorRecusou, marcarResponsavelBloqueado, moradorRecusouNaChamada } from './interfone.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { InterfoneAcoesService, contextoAberturaDaPortaria, contextoAberturaDoMorador, contextoAberturaDoPedido } from './interfone-acoes.service';
 import { verificarTokenVoz } from './token-voz';
@@ -1296,7 +1296,7 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
   // estado do app e à auditoria do abrir (a recusa continua "não atendeu" para o visitante).
   it('morador recusou nesta chamada: o estado do responsável e a auditoria do abrir levam a marca', async () => {
     const { m, id } = await responsavelChamado({ semUnidade: false });
-    await marcarMoradorRecusou((m.acoes as any).estadoComp, id);
+    await marcarMoradorRecusou(m.nucleo.estadoComp, id);
     const comMarca: any = await m.acoes.estadoParaApp(id, 9);
     expect(comMarca.unidade).toMatch(/ · morador recusou$/);
     // O morador da unidade não vê marca nenhuma.
@@ -1319,6 +1319,26 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
     linha.motivo_portaria = 'recusou';
     const r: any = await m.acoes.estadoParaApp(id, 9);
     expect(r.unidade).toMatch(/ · morador recusou$/);
+  });
+
+  // Revisão 12/12: a recusa de UM morador já marca (sem esperar "todos recusaram"); a do responsável não.
+  it('recusar de um morador no toque da IA ou no facial da unidade grava a marca; o responsável recusando não', async () => {
+    const { m, id, linha } = await naIa();
+    iaChamou(linha);
+    await m.acoes.recusar(id, 7);
+    expect(await moradorRecusouNaChamada(m.nucleo.estadoComp, { id })).toBe(true);
+    // O 8 não recusou: a chamada segue com o toque da IA valendo.
+    expect(linha.ia_chamando_em).not.toBeNull();
+
+    const f = montar();
+    const idFacial = await chamadaFacial(f);
+    await f.esperar();
+    await f.acoes.recusar(idFacial, 8);
+    expect(await moradorRecusouNaChamada(f.nucleo.estadoComp, { id: idFacial })).toBe(true);
+
+    const r = await responsavelChamado();
+    await r.m.acoes.recusar(r.id, 9);
+    expect(await moradorRecusouNaChamada(r.m.nucleo.estadoComp, { id: r.id })).toBe(false);
   });
 
   it('responsável não cadastra nem tira foto (403); quem não foi tocado como responsável → 403 no atender e no estado', async () => {
