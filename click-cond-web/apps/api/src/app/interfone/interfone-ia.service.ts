@@ -229,6 +229,7 @@ const orientacaoPedidoSemResposta = (comResponsavel: boolean) =>
     ? 'ofereça chamar o responsável do condomínio e, se a pessoa aceitar, chame chamar_responsavel com motivo sem_resposta, sem novo cadastro. '
     : 'ela pode esperar mais um pouco. ') +
   'Se ela não quiser esperar, despeça-se.';
+const MOTIVO_VARREDURA_PELO_NOME = 'muitas consultas pelo nome de morador neste portão na última hora (possível varredura de quem mora no condomínio)';
 const MOTIVO_TETO_PLANTAO = 'muitas chamadas ao responsável de plantão neste portão na última hora; as próximas ficam só no console';
 
 
@@ -619,7 +620,9 @@ export class InterfoneIaService {
     try {
       for (const [chave, limite, ttl] of chaves) {
         if (!(await this.estadoComp.incrementarSeAbaixo(chave, limite, ttl))) {
-          this.logger.warn(`[ia] chamada ${c.id}: teto de consultas pelo nome do morador (${chave.split(':')[2]}) — resposta neutra.`);
+          const qual = chave.split(':')[2];
+          this.logger.warn(`[ia] chamada ${c.id}: teto de consultas pelo nome do morador (${qual}) — resposta neutra.`);
+          if (qual !== 'chamada') await this.avisarVarreduraPeloNome(c, hora);
           return false;
         }
       }
@@ -628,6 +631,23 @@ export class InterfoneIaService {
       this.logger.warn(`[ia] chamada ${c.id}: limite das consultas pelo nome indisponível (${(e as Error)?.message ?? e}) — resposta neutra.`);
       return false;
     }
+  }
+
+  /**
+   * Achado C02 (12/12): consultas pelo nome em série num portão (varredura de quem mora no prédio) passam do
+   * teto da hora — o síndico passa a ver no console (sem push nem e-mail), uma vez por portão e hora, sem
+   * nenhum nome. Risco que fica (decisão do dono pendente): a confirmação de UM alvo cabe nos tetos — com o
+   * nome achado a IA segue o atendimento, sem ele pede o nome completo ou a unidade; a primeira fala é a
+   * mesma, o passo seguinte não. Nunca lança.
+   */
+  private async avisarVarreduraPeloNome(c: ChamadaCarregada, hora: number): Promise<void> {
+    const alertas = this.alertas;
+    if (!alertas) return;
+    const chave = `ia:nome-morador:aviso:${c.id_facial ?? 0}:${hora}`;
+    if (!(await adquirirJanela(this.estadoComp, chave, this.agora(), HORA_MS).catch(() => false))) return;
+    this.nucleo.emSegundoPlano(`aviso de consultas pelo nome na chamada ${c.id}`, () =>
+      alertas.alertar(c, { motivo: MOTIVO_VARREDURA_PELO_NOME, tipo: 'ia_suspeita', soConsole: true }),
+    );
   }
 
   /**

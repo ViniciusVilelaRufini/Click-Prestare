@@ -745,6 +745,22 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     await expect(m2.ctrl.unidade(TOKEN, await portaria(m2), { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(neutra);
   });
 
+  // Achado C02 (12/12): consultas pelo nome em série num portão (varredura de quem mora no prédio) ficam
+  // visíveis ao síndico — o teto passado registra no console, uma vez por portão e hora, sem nome nenhum.
+  it('C02: teto das consultas pelo nome passado → registro só no console, uma vez por portão e hora, sem nomes', async () => {
+    const m = montar();
+    comMaisMoradores(m);
+    m.ia.limitesNomeMorador = { ...m.ia.limitesNomeMorador, facial: 2, condominio: 100 };
+    for (const nome of ['Fernanda Lopes', 'Marcos Dias', 'Joaquim Pereira', 'Ana Qualquer']) {
+      await m.ctrl.unidade(TOKEN, await portaria(m), { nome_morador: nome });
+    }
+    await m.esperar();
+    const noConsole = m.alertas.alertar.mock.calls.filter((c: any[]) => c[1]?.soConsole);
+    expect(noConsole).toHaveLength(1);
+    expect(noConsole[0][1]).toMatchObject({ tipo: 'ia_suspeita', soConsole: true });
+    expect(JSON.stringify(noConsole)).not.toMatch(/Fernanda|Marcos|Joaquim|Ana Qualquer/);
+  });
+
   describe('análise de 10/12: o começo do nome cortado acha pela busca tolerante', () => {
     /** Vinícius Vilela Rufini e Erika Vilela Rufini na A·201. */
     function comVilela(m: M) {
