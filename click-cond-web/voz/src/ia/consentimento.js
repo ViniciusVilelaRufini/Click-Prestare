@@ -62,6 +62,16 @@ export function idadeDita(texto) {
 const PALAVRAS_DA_IDADE = new Set(
   'sim pode claro uhum aham ahan unhum tenho sou maior de idade mais anos ja com certeza isso eu e o a ok certo exato'.split(' '),
 );
+/**
+ * Revisão N3 (12/12): "Sim, senhora.", "Tenho sim, moça.", "Claro que sim.", "Tá, tenho." ficavam
+ * ambíguas e o adulto que consentiu saía sem o facial. Vocativo e enchimento não mudam a resposta (mas
+ * sozinhos não são sim: "Tá." continua ambígua); "lógico", "óbvio", "positivo" são o sim.
+ */
+const ENCHIMENTO_DA_IDADE = new Set(
+  'senhor senhora moca moco mo que ne ta to tou opa uai beleza pois tirar foto pra'.split(' '),
+);
+const SIM_DA_IDADE = /\b(logico|obvio|positivo|perfeitamente)\b/;
+for (const p of ['logico', 'obvio', 'positivo', 'perfeitamente']) PALAVRAS_DA_IDADE.add(p);
 
 /**
  * Resposta à pergunta da idade: 'maior', 'menor' ou 'ambigua'. Negação, "menor" ou número < 18 →
@@ -76,8 +86,8 @@ export function avaliarIdade(texto) {
   if (NEGACAO.test(t) || /\bmenor\b/.test(t)) return 'menor';
   const idade = idadeDita(t);
   if (idade != null) return idade >= 18 ? 'maior' : 'menor';
-  if (!t.split(' ').every((p) => PALAVRAS_DA_IDADE.has(p))) return 'ambigua';
-  return SIM.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b|\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
+  if (!t.split(' ').every((p) => PALAVRAS_DA_IDADE.has(p) || ENCHIMENTO_DA_IDADE.has(p))) return 'ambigua';
+  return SIM.test(t) || SIM_DA_IDADE.test(t) || /\b(tenho|sou)\b/.test(t) || /\bde maior\b|\bmaior de idade\b|\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
 }
 
 function respostaMaior(texto) {

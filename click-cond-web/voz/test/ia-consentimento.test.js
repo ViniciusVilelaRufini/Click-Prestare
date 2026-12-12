@@ -152,6 +152,21 @@ test('avaliarIdade: maior só com sim claro ou número ≥ 18; ambígua com pala
   }
 });
 
+// Revisão N3 (12/12): respostas educadas de adulto (vocativo, enchimento, "lógico") são sim claro.
+test('avaliarIdade: sim educado com vocativo ou enchimento é maior', () => {
+  for (const fala of ['Sim, senhora.', 'Tenho sim, moça.', 'Tenho sim, senhor.', 'Claro que sim.', 'Lógico.', 'Positivo.', 'Tá, tenho.', 'Tenho, né.', 'Sim, pode tirar.', 'Óbvio que sim, moço.']) {
+    assert.equal(avaliarIdade(fala), 'maior', fala);
+  }
+  for (const fala of ['Tá.', 'Né?', 'Senhora?', 'Moça, acho que sim.']) {
+    assert.equal(avaliarIdade(fala), 'ambigua', fala);
+  }
+});
+
+test('revisão N3: "tenho sim, moça" mantém maior_idade no aviso', () => {
+  const r = conferirConsentimento(conversa('sim', 'Tenho sim, moça.'), { consentimento_rosto: true, maior_idade: true });
+  assert.equal(r.maior_idade, true);
+});
+
 test('chamada 136: "tenho six seven" não mantém maior_idade', () => {
   const r = conferirConsentimento(conversa('sim', 'tenho six seven'), { consentimento_rosto: true, maior_idade: true });
   assert.equal(r.maior_idade, false);
