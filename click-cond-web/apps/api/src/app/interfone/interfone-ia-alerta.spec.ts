@@ -512,6 +512,17 @@ describe('InterfoneIaAlertaService — alertar_sindico da portaria virtual', () 
     expect(mail.sendAlertaPortariaVirtual.mock.calls.map((c: any[]) => c[0]).sort()).toEqual(['beto@boavista.test', 'caio@outro.test']);
   });
 
+  // 12/12 (C03): quem chama já limitou (teto do plantão) — só o registro no console, sem push, e-mail nem cota.
+  it('soConsole: registra no console e emite alerta:novo, sem push nem e-mail', async () => {
+    const { svc, alertas, mail, notifications, realtime } = montar({ estado: estadoFalso() });
+    expect(await alertarEsperando(svc, chamada(), { motivo: 'teto do plantão', tipo: 'ia_suspeita', soConsole: true })).toEqual({ entregue: true });
+    expect(alertas).toHaveLength(1);
+    expect(alertas[0]).toMatchObject({ tipo: 'ia_suspeita' });
+    expect(realtime.emitirPortaria).toHaveBeenCalledWith(1, 'alerta:novo', expect.objectContaining({ tipo: 'ia_suspeita' }));
+    expect(notifications.sendPushNotification).not.toHaveBeenCalled();
+    expect(mail.sendAlertaPortariaVirtual).not.toHaveBeenCalled();
+  });
+
   it('indisponível: estado compartilhado com erro → avisa (na dúvida, o e-mail sai)', async () => {
     const quebrado = {
       ...estadoFalso(),

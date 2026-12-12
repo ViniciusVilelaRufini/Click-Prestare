@@ -33,6 +33,7 @@ import type { ResultadoAlertaIa, TipoAlertaIa } from './interfone-ia-alerta.serv
 import { ChatIaService } from '../chat-ia/chat-ia.service';
 import { InterfoneFotoService } from './interfone-foto.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { adquirirJanela } from './estado-interfone';
 import type { RespostaFotoRosto } from './interfone-foto.service';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
 import { tokensDeNomes } from './nomes-conhecidos';
@@ -122,7 +123,7 @@ export type { TipoAlertaIa };
  * destino (na emergência: push aceito ou e-mail enviado a um síndico).
  */
 export interface AlertasIa {
-  alertar(c: ChamadaCarregada, entrada: { motivo: string; tipo: TipoAlertaIa }): Promise<ResultadoAlertaIa>;
+  alertar(c: ChamadaCarregada, entrada: { motivo: string; tipo: TipoAlertaIa; soConsole?: boolean }): Promise<ResultadoAlertaIa>;
 }
 
 /** Quem responde a dúvida pelos documentos do condomínio — o ChatIaService. Nunca lança. */
@@ -184,6 +185,14 @@ const USOS_VALIDADE_MS = 15 * 60_000;
  * de acordar quem pediu para não ser tocado.
  */
 export const LIMITE_EMERGENCIA_SEM_PREFERENCIA = { chamadas: 3, janelaMs: 10 * 60_000 } as const;
+/**
+ * Achado C03 (12/12): teto por hora, ENTRE chamadas, do plantão fora da emergência (condominio,
+ * pedido_do_visitante, sem_resposta) — o trote que desliga e liga de novo tocava o celular do síndico a
+ * noite toda. Conta CHAMADAS (cada uma uma vez, só com a rodada gravada). Acima: `sem_responsavel` e um
+ * registro só no console por facial e hora. A emergência nunca entra aqui (tem o limite suave acima).
+ */
+export const LIMITE_PLANTAO_POR_HORA = { facial: 3, condominio: 10 } as const;
+const MOTIVO_TETO_PLANTAO = 'muitas chamadas ao responsável de plantão neste portão na última hora; as próximas ficam só no console';
 
 
 export function foraDaIa(): ConflictException {
@@ -386,6 +395,8 @@ export class InterfoneIaService {
   private readonly cacheNomes = new Map<number, { ate: number; nomes: string[] }>();
   /** Tetos das consultas pelo nome do morador (R-enum). Público para os testes. */
   limitesNomeMorador: { chamada: number; facial: number; condominio: number } = { ...LIMITES_NOME_MORADOR };
+  /** Teto por hora do plantão fora da emergência (C03). Público para os testes. */
+  limitePlantaoPorHora: { facial: number; condominio: number } = { ...LIMITE_PLANTAO_POR_HORA };
 
   constructor(
     private readonly prisma: PrismaService,
@@ -857,6 +868,8 @@ export class InterfoneIaService {
     const bloqueado = await this.pedidos.bloqueioNaChamada(c.id, dito);
     if (!emergencia && bloqueado) return { ok: false, motivo: 'nao_permitido' };
     if (!this.responsaveis) return { ok: false, motivo: 'sem_responsavel' };
+    // C03 (12/12): trote em série não toca o plantão sem fim (emergência passa sempre).
+    if (!emergencia && !(await this.plantaoDentroDoTeto(c))) return { ok: false, motivo: 'sem_responsavel' };
     const flag = m === 'pedido_do_visitante' ? 'condominio' : m;
     const lista = (await this.responsaveis.daHora(c.id_condominio, flag, new Date(this.agora()))).map((r) => r.idUser);
     // Limite suave (11/12): passou de 3 chamadas de emergência em 10 min no condomínio → esta toca só
@@ -896,6 +909,7 @@ export class InterfoneIaService {
     }
     // Só a rodada gravada gasta a cota (sem_responsavel e fora da IA não contam).
     if (semPreferencia) await this.contarEmergencia(c.id_condominio, c.id);
+    if (!emergencia) await this.contarPlantao(c);
     if (bloqueado) {
       // Antes do toque: o primeiro GET do app do responsável já vê a marca. Falhou → o rótulo do push ainda avisa.
       await marcarResponsavelBloqueado(this.estadoComp, c.id).catch((e) =>
@@ -992,6 +1006,52 @@ export class InterfoneIaService {
       }
     } catch (err) {
       this.logger.warn(`[ia] limite de emergência do condomínio ${idCondominio} não contou: ${(err as Error)?.message ?? err}`);
+    }
+  }
+
+  private chavesDoPlantao(c: ChamadaCarregada): { facial: string; condominio: string; chamada: string } {
+    const hora = Math.floor(this.agora() / HORA_MS);
+    return {
+      facial: `interfone:ia:plantao:facial:${c.id_facial ?? 0}:${hora}`,
+      condominio: `interfone:ia:plantao:condominio:${c.id_condominio}:${hora}`,
+      chamada: `interfone:ia:plantao:contada:${c.id}`,
+    };
+  }
+
+  /**
+   * C03: esta chamada ainda pode tocar o plantão fora da emergência? Já contada → sim (as rodadas dela não
+   * gastam de novo). Senão, o facial e o condomínio abaixo do teto da hora. Acima, registra no console uma
+   * vez por facial e hora (sem push nem e-mail) e loga sem nomes. Estado com erro → sim (não derruba o plantão).
+   */
+  private async plantaoDentroDoTeto(c: ChamadaCarregada): Promise<boolean> {
+    const k = this.chavesDoPlantao(c);
+    const lim = this.limitePlantaoPorHora;
+    try {
+      if (await this.estadoComp.obter(k.chamada)) return true;
+      const usado = async (chave: string) => Number((await this.estadoComp.obter<number>(chave))?.valor) || 0;
+      if ((await usado(k.facial)) < lim.facial && (await usado(k.condominio)) < lim.condominio) return true;
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${c.id}: teto do plantão não conferido (${(e as Error)?.message ?? e}) — segue`);
+      return true;
+    }
+    this.logger.warn(`[ia] chamada ${c.id}: teto por hora do plantão (facial ${c.id_facial ?? '-'}, condomínio ${c.id_condominio}) — sem toque`);
+    const alertas = this.alertas;
+    const primeira = await adquirirJanela(this.estadoComp, `${k.facial}:aviso`, this.agora(), HORA_MS).catch(() => false);
+    if (alertas && primeira) {
+      this.nucleo.emSegundoPlano(`teto do plantão na chamada ${c.id}`, () => alertas.alertar(c, { motivo: MOTIVO_TETO_PLANTAO, tipo: 'ia_suspeita', soConsole: true }));
+    }
+    return false;
+  }
+
+  /** C03: conta a chamada no teto da hora (uma vez por chamada, depois da rodada gravada). Falha só loga. */
+  private async contarPlantao(c: ChamadaCarregada): Promise<void> {
+    const k = this.chavesDoPlantao(c);
+    try {
+      if (!(await this.estadoComp.criarSeAusente(k.chamada, true, USOS_VALIDADE_MS))) return;
+      await this.estadoComp.somar(k.facial, 1, HORA_MS);
+      await this.estadoComp.somar(k.condominio, 1, HORA_MS);
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${c.id}: teto do plantão não contou: ${(e as Error)?.message ?? e}`);
     }
   }
 

@@ -1795,6 +1795,56 @@ describe('portaria virtual — chamar_responsavel', () => {
     expect(tocados.sort()).toEqual([[50], [9]]);
     expect(JSON.parse(chamadaRow(m, id).ia_responsaveis_tocados).sort()).toEqual([50, 9].sort());
   });
+
+  // Achado C03 (12/12): trote em série (desliga e liga de novo) tocava o plantão sem limite entre chamadas.
+  describe('teto por hora do plantão fora da emergência, entre chamadas (C03)', () => {
+    const tocaUmaChamada = async (m: M, motivo = 'condominio') => {
+      const id = await portaria(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      return { id, r: await m.ctrl.responsavel(TOKEN, id, { motivo }) };
+    };
+
+    it('3 chamadas do mesmo facial na hora tocam; a 4ª → sem_responsavel, sem toque, e o console registra uma vez', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 3; i++) expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+      const quarta = await tocaUmaChamada(m, 'pedido_do_visitante');
+      expect(quarta.r).toEqual({ ok: false, motivo: 'sem_responsavel' });
+      expect((await tocaUmaChamada(m)).r).toEqual({ ok: false, motivo: 'sem_responsavel' });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenCalledTimes(3);
+      const noConsole = m.alertas.alertar.mock.calls.filter((c: any[]) => c[1]?.soConsole);
+      expect(noConsole).toHaveLength(1);
+      expect(noConsole[0][1]).toMatchObject({ tipo: 'ia_suspeita', soConsole: true });
+    });
+
+    it('a mesma chamada conta uma vez (as rodadas seguintes não gastam o teto)', async () => {
+      const m = montar({ plantao: true });
+      const { id } = await tocaUmaChamada(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [50] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' })).resolves.toMatchObject({ ok: true });
+      for (let i = 0; i < 2; i++) expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+    });
+
+    it('sem_responsavel e nao_permitido não gastam o teto; a hora seguinte zera', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 3; i++) {
+        const id = await portaria(m);
+        await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+      }
+      for (let i = 0; i < 3; i++) expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+      expect((await tocaUmaChamada(m)).r).toEqual({ ok: false, motivo: 'sem_responsavel' });
+      m.relogio.t = AGORA + 61 * 60_000;
+      expect((await tocaUmaChamada(m)).r).toMatchObject({ ok: true });
+    });
+
+    it('emergência nunca é barrada pelo teto', async () => {
+      const m = montar({ plantao: true });
+      for (let i = 0; i < 3; i++) await tocaUmaChamada(m);
+      const id = await portaria(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true });
+    });
+  });
 });
 
 // Achado C01 (12/12): o bloqueio não depende mais de o morador ter NEGADO o pedido. O pedido da IA em

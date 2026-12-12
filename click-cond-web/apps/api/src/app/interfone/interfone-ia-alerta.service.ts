@@ -113,6 +113,11 @@ export interface ChamadaDoAlerta {
 export interface EntradaAlertaIa {
   motivo: string;
   tipo: TipoAlertaIa;
+  /**
+   * C03 (12/12): só o registro no console (Guarita_Alertas e `alerta:novo`), sem push nem e-mail e sem
+   * gastar cota — quem chama já limitou a frequência (ex.: teto do plantão passou).
+   */
+  soConsole?: boolean;
 }
 
 /**
@@ -220,6 +225,9 @@ export class InterfoneIaAlertaService implements OnModuleDestroy {
       const agora = Date.now();
       const descricao = this.descricao(c, entrada.motivo, tipo);
       let soConsole = false;
+      if (entrada.soConsole === true) {
+        return (await this.registrar(c, tipo, descricao)) ? { entregue: true } : { entregue: false, motivo: 'sem_destino' };
+      }
       if (tipo !== 'ia_indisponivel') {
         // B14: o mesmo alerta de novo em pouco tempo não sai (nem gasta a cota da chamada).
         if (await this.repetido(c, tipo, descricao, agora)) {
