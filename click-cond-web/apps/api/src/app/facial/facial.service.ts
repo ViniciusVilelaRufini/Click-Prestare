@@ -5471,7 +5471,9 @@ export class FacialService {
     const devices = await this.prisma.facial_Devices.findMany({
       where: {
         id_condominio: idCondominio,
-        ativo: 1,
+        // Remoção: alcança também os aparelhos desligados de condomínio DESATIVADO (o CRM tira
+        // todos os rostos ao desativar). Os unsyncX abaixo usam o mesmo filtro.
+        ...DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO,
         tipo: 'facial',
         ...(opts.deviceIds?.length ? { id: { in: opts.deviceIds } } : {}),
       },

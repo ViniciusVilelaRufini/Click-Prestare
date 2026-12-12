@@ -19,6 +19,7 @@ import { PREFIXOS_FOTO_MORADOR, StorageService } from '../common/storage/storage
 import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { FacialDeviceClientService } from '../facial/facial-device-client.service';
+import { FacialService } from '../facial/facial.service';
 import { EMAIL_RE, proximoVencimento } from './crm-assinatura.util';
 
 const MOTIVO_MAX = 500;
@@ -73,6 +74,18 @@ export interface ResumoDesativacao {
   funcionarios: number;
   terminais: number;
   apartamentos: number;
+  /**
+   * Decisão do dono (11/12): desativar tira TODOS os rostos dos aparelhos (contrato encerrado;
+   * LGPD) — e os controles do Guarita. Os dados ficam no banco. Ausente nos specs antigos.
+   */
+  remocaoAparelhos?: {
+    pedida: boolean;
+    /** Resultado do pedido facial (roda em segundo plano), ou o motivo de não ter rodado. */
+    facial?: unknown;
+    /** Remoções de tag/controle do Guarita que entraram na fila. */
+    guarita?: number;
+    erro?: string;
+  };
 }
 
 /** Valores gravados em `audit_logs` quando o condomínio é purgado (LGPD). */
@@ -120,6 +133,9 @@ export class CrmCondominiosService {
     @Optional() private readonly storage?: StorageService,
     // Global (MailModule). Opcional para os specs antigos: a senha nova da conta órfã sai por ele.
     @Optional() private readonly mail?: MailService,
+    // Exportado pelo FacialModule (importado pelo CrmModule). Desativar enfileira a remoção de
+    // todos os rostos. Opcional para os specs antigos.
+    @Optional() private readonly facial?: FacialService,
   ) {}
 
   // ════════════════════════ Criação ════════════════════════
@@ -730,6 +746,8 @@ export class CrmCondominiosService {
       }),
     ]);
 
+    resumo.remocaoAparelhos = await this.removerTodosDosAparelhos(id, operador);
+
     await this.auditoria.registrar({
       id_condominio: id,
       usuario_nome: operador,
@@ -741,6 +759,29 @@ export class CrmCondominiosService {
     });
 
     return resumo;
+  }
+
+  /**
+   * Decisão do dono (11/12): condomínio desativado = contrato encerrado. Todos os rostos (moradores,
+   * funcionários, visitantes, pessoas e prestadores) saem dos aparelhos, sem apagar nada do banco.
+   *
+   * Roda DEPOIS de gravar `ativo = 0`: o caminho de remoção (DISPOSITIVO_ALCANCAVEL_PARA_REMOCAO)
+   * alcança o aparelho desligado de condomínio inativo, e o agente desse condomínio segue atendido
+   * só para remoções (resolveAgenteInativo/pollCondominioInativo). `keepFaceId`: o face_id fica e o
+   * status vira 'pending' — reativar devolve os rostos pelo tickSyncRetry. Nunca derruba a desativação.
+   */
+  private async removerTodosDosAparelhos(
+    id: number,
+    operador: string,
+  ): Promise<NonNullable<ResumoDesativacao['remocaoAparelhos']>> {
+    if (!this.facial) return { pedida: false, erro: 'serviço facial indisponível' };
+    try {
+      const facial = await this.facial.unsyncAllForCondominio(id, { keepFaceId: true });
+      return { pedida: true, facial };
+    } catch (e: any) {
+      this.logger.error(`Desativação do condomínio ${id}: remoção dos rostos falhou: ${e?.message ?? e}`);
+      return { pedida: false, erro: String(e?.message ?? e) };
+    }
   }
 
   async reativar(id: number, operador: string) {
