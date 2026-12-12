@@ -28,6 +28,7 @@ app / console ──WebRTC wss:8089────┘ (sip:entrar + X-Prestare-Toke
 - `src/servico.js`: trata os canais do Stasis (`facial`, `entrar`, `monitor`) e
   executa as ações pela ARI (`src/ari.js`).
 - `src/token.js`: valida o token de voz (JWT HS256, 120 s) emitido pela API.
+- `src/guarda-ws.js`: confere o token de voz no handshake do WSS (nginx `auth_request`, 127.0.0.1:8090).
 - `src/controle.js`: `https://voz.prestarecondominios.com.br/controle` —
   `POST /controle/chamadas/:id/portaria|dtmf|encerrar` (x-voz-token) e
   `GET /controle/saude`.
@@ -43,8 +44,33 @@ o fail2ban não vê o IP real de quem usa o WebRTC e não o bloqueia; ele só
 protege o SIP direto. O jail `asterisk` fecha 5060/5061 (5 falhas em 10 min,
 1 h) e o jail `asterisk-5080` fecha a porta dos faciais e monitores (30 falhas
 em 2 min, 10 min: pega varredura, não um facial com senha velha atrás do NAT do
-condomínio). Ele só segura um IP por vez, não flood distribuído. No WSS a
-proteção é o token de voz e os limites de conexão do nginx.
+condomínio). Ele só segura um IP por vez, não flood distribuído.
+
+WSS (12/12, C20): o `/ws` divide o servidor HTTP do Asterisk com a ARI
+(`sessionlimit=200`). O nginx limita o `/ws` a 150 conexões no total, 10 por IP
+e 5 handshakes/s por IP (acima disso, 503), e o token de voz é conferido **já
+no handshake**: o nginx faz `auth_request` ao guarda do serviço
+(`src/guarda-ws.js`, `http://127.0.0.1:8090/ws-auth`) antes do `proxy_pass`.
+A API devolve o `wss` com `?t=<token>` (`token-voz.ts`) e o app e o console
+abrem a URL como vem, então todas as versões já mandam o token. O token fica no
+nginx (o Asterisk recebe só `/ws`) e o access log usa um formato sem a query
+string. O guarda aceita o token até 15 min depois de vencer (o socket pode cair
+e voltar no meio da chamada).
+
+Transição: enquanto `VOZ_WS_TOKEN_OBRIGATORIO` estiver vazio, o handshake
+**sem** token ainda passa (token presente e inválido é sempre recusado). Nesse
+período o WSS **ainda pode ser esgotado** por uns 15 IPs com sockets ociosos
+(150 ÷ 10), e aí todo app e console recebe 503 ao abrir o WSS (facial e IA
+seguem). Para fechar: publicar a API com o `wss?t=`, conferir no journal do voz
+que a linha `[ws-guarda] último minuto: ... sem token` parou de contar
+handshakes legítimos, então
+`aws ssm put-parameter --region sa-east-1 --type String --name /prestare/voz/VOZ_WS_TOKEN_OBRIGATORIO --value 1`
+e `gh workflow run deploy-voz.yml --ref main`. Para voltar atrás, apagar o
+parâmetro e publicar de novo. Com o token obrigatório, lotar o WSS exige
+tokens válidos (de uma conta), em mais de 15 IPs. Linhas `limiting connections`
+no `/var/log/nginx/prestare-voz.error.log` mostram quem bateu no limite; o
+error log do nginx registra a linha do pedido (com o token, que vence em
+2 min) nesses casos.
 
 TURN (coturn): só com a credencial REST da API, sem relay TCP, e o relay só
 alcança a própria central (Elastic IP e IP privado; todo o resto, IPv4 e IPv6,
@@ -93,6 +119,8 @@ App e console nunca ficam registrados: pedem um token à API e discam
 | `VOZ_PJSIP_ARQUIVO` | `/etc/asterisk/pjsip_prestare.conf` |
 | `VOZ_CONTROLE_PORTA` | `443` |
 | `VOZ_CERT_DIR` | `/etc/prestare-voz/tls` (`fullchain.pem`, `privkey.pem`) |
+| `VOZ_WS_GUARDA_PORTA` | `8090` (guarda do handshake do WSS, só em 127.0.0.1; o nginx aponta para a 8090) |
+| `VOZ_WS_TOKEN_OBRIGATORIO` | SSM opcional. Vazio = transição (handshake sem token passa); `1` = sem token válido o WSS não abre |
 
 Portaria virtual (todas opcionais, SSM `/prestare/voz/VOZ_IA_*`; parâmetro
 ausente = vazio, o `instalar.sh` não falha):

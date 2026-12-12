@@ -45,11 +45,12 @@ log "segredos lidos do SSM"
 # usam o padrão do config.js (VOZ_IA_MAX_SESSOES=10, VOZ_IA_VIGIA=encerrar...).
 # Escuta do porteiro: sem VOZ_ESCUTA_ATIVA=1 fica desligada (VOZ_ESCUTA_MAX=5,
 # VOZ_ESCUTA_MAX_S=300, VOZ_ESCUTA_REGIAO=sa-east-1).
+# Guarda do WSS (C20, 12/12): sem VOZ_WS_TOKEN_OBRIGATORIO=1 o handshake sem token ainda passa.
 OPCIONAIS=()
 for nome in VOZ_IA_ATIVA VOZ_IA_MAX_SESSOES VOZ_IA_MAX_POR_CONDOMINIO VOZ_IA_VIGIA VOZ_IA_CONFERIR_NOME VOZ_IA_SOLETRACAO VOZ_IA_ECO_MS \
             VOZ_IA_REGIAO VOZ_IA_MODELO VOZ_IA_VOZ VOZ_IA_SENSIBILIDADE \
             VOZ_IA_PROVA_NUMEROS VOZ_IA_PROVA_CONTAS VOZ_IA_PRECOS \
-            VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO; do
+            VOZ_ESCUTA_ATIVA VOZ_ESCUTA_MAX VOZ_ESCUTA_MAX_S VOZ_ESCUTA_REGIAO \n            VOZ_WS_TOKEN_OBRIGATORIO; do
   erro_ssm="$(mktemp)"
   # get-parameters (plural): nome inexistente sai com código 0 e vem em
   # InvalidParameters (valor "None"); código ≠ 0 é erro de verdade (permissão,
@@ -271,6 +272,17 @@ if [ "$MUDOU_TURN" = 1 ] || ! systemctl is-active --quiet coturn; then
   log "reiniciando coturn"
   systemctl restart coturn
 fi
+log "reiniciando prestare-voz (drena as chamadas em curso, até ~5,5 min)"
+systemctl restart prestare-voz
+# 12/12 (C20): o nginx novo pergunta ao guarda do serviço (127.0.0.1:8090) em todo handshake do
+# /ws. Recarregar antes do restart deixava o app e o console sem WSS durante a drenagem (o processo
+# antigo não tem a 8090); agora só recarrega com o guarda respondendo (qualquer código HTTP serve).
+for _ in $(seq 1 20); do
+  codigo="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 http://127.0.0.1:8090/ws-auth 2>/dev/null || true)"
+  [ -n "$codigo" ] && [ "$codigo" != 000 ] && break
+  sleep 1
+done
+[ -n "$codigo" ] && [ "$codigo" != 000 ] || log "AVISO: guarda do WSS (127.0.0.1:8090) não respondeu; o WSS do app e do console vai dar 500"
 # Depois do Asterisk: se ele ainda escutava na 8089 (versão antiga com TLS),
 # já soltou a porta.
 if systemctl is-active --quiet nginx; then
@@ -278,8 +290,6 @@ if systemctl is-active --quiet nginx; then
 else
   systemctl restart nginx
 fi
-log "reiniciando prestare-voz (drena as chamadas em curso, até ~5,5 min)"
-systemctl restart prestare-voz
 
 # 10. Conferência ------------------------------------------------------------
 SAUDE=""

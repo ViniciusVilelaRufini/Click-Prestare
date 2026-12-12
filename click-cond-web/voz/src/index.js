@@ -9,6 +9,7 @@ import { criarVigiaContatos, criarInformeRegistros } from './contatos.js';
 import { conectarAri, adaptarAri, APP_STASIS } from './ari.js';
 import { criarServico } from './servico.js';
 import { criarControle, iniciarControleHttps } from './controle.js';
+import { criarGuardaWs, iniciarGuardaWs } from './guarda-ws.js';
 import { lerProva, criarProva } from './ia/prova.js';
 import { abrirMidiaExterna } from './ia/midia-externa.js';
 import { criarMotorNovaSonic, criarClienteBedrock, aquecerCliente } from './ia/motor-nova-sonic.js';
@@ -44,6 +45,15 @@ const controle = criarControle({
   log,
 });
 iniciarControleHttps({ handler: controle, porta: cfg.controlePorta, certDir: cfg.certDir, log });
+
+// C20 (12/12): o nginx consulta o guarda em todo handshake do /ws; sobe antes da ARI para o app e o
+// console não ficarem sem WSS enquanto ela conecta.
+iniciarGuardaWs({
+  handler: criarGuardaWs({ segredo: cfg.tokenSecret, obrigatorio: cfg.wsTokenObrigatorio, log }),
+  porta: cfg.wsGuardaPorta,
+  log,
+});
+log.info(cfg.wsTokenObrigatorio ? '[ws-guarda] token de voz obrigatório no handshake' : '[ws-guarda] transição: handshake sem token ainda aceito (VOZ_WS_TOKEN_OBRIGATORIO)');
 
 const client = await conectarAri({ url: cfg.ariUrl, usuario: cfg.ariUser, senha: cfg.ariPass, log });
 const ari = adaptarAri(client);

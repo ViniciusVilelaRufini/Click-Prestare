@@ -20,6 +20,11 @@ export function lerConfig(env) {
     pjsipArquivo: env.VOZ_PJSIP_ARQUIVO || '/etc/asterisk/pjsip_prestare.conf',
     controlePorta: Number(env.VOZ_CONTROLE_PORTA || 443),
     certDir: env.VOZ_CERT_DIR || '/etc/prestare-voz/tls',
+    // 12/12 (C20): guarda do handshake do WSS (nginx auth_request; guarda-ws.js), só no loopback.
+    // Sem VOZ_WS_TOKEN_OBRIGATORIO=1 o handshake sem token ainda passa (transição até a API nova
+    // mandar o wss com ?t=<token> a todos); token presente e inválido é recusado sempre.
+    wsGuardaPorta: Number(env.VOZ_WS_GUARDA_PORTA || 8090),
+    wsTokenObrigatorio: ['1', 'true'].includes(texto(env.VOZ_WS_TOKEN_OBRIGATORIO).toLowerCase()),
     // Drenagem no SIGTERM (deploy/reinício): espera as chamadas em curso até isto (segundos).
     // 12/12 (C19): eram 180 s, de quando a IA cortava aos 180; ela passou a 300 s (IA_FIM_S = 305) e a
     // conversa em curso caía muda no deploy. Agora a conversa inteira da IA cabe, com folga para a fila

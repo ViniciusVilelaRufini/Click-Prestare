@@ -82,8 +82,42 @@ test('nginx: TLS na 8089 repassando só /ws ao Asterisk; o resto é 404', () => 
   assert.match(n, /proxy_set_header Upgrade \$http_upgrade;/);
   assert.match(n, /proxy_set_header Connection "upgrade";/);
   assert.match(n, /location \/ \{\s*return 404;\s*\}/);
-  assert.equal((n.match(/proxy_pass/g) ?? []).length, 1, 'um único proxy_pass');
+  // 12/12 (C20): além do /ws, só o guarda do token (interno, no loopback do serviço).
+  const passes = [...n.matchAll(/proxy_pass ([^;]+);/g)].map((m) => m[1]);
+  assert.deepEqual(passes.sort(), ['http://127.0.0.1:8088/ws', 'http://127.0.0.1:8090/ws-auth']);
   assert.ok(!/\/ari/.test(n), 'ARI nunca é repassada');
+});
+
+test('nginx: handshake do /ws passa pelo guarda do token de voz antes de ocupar vaga do Asterisk (C20, revisão)', () => {
+  const n = ler('nginx/prestare-voz.conf');
+  const semComentario = n.split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
+  const ws = /location = \/ws \{([^}]*)\}/.exec(semComentario)[1];
+  const auth = /auth_request (\S+);/.exec(ws);
+  assert.ok(auth, 'auth_request no /ws');
+  const guarda = new RegExp(`location = ${auth[1].replace(/\//g, '\\/')} \\{([^}]*)\\}`).exec(semComentario)?.[1];
+  assert.ok(guarda, 'location do guarda');
+  assert.match(guarda, /\binternal;/, 'guarda não é alcançável de fora');
+  assert.match(guarda, /proxy_pass http:\/\/127\.0\.0\.1:8090\/ws-auth;/);
+  assert.match(guarda, /proxy_pass_request_body off;/);
+  assert.match(guarda, /proxy_set_header X-Original-URI \$request_uri;/);
+  // Guarda parado não pode segurar o handshake: prazo curto.
+  assert.ok(Number(/proxy_read_timeout (\d+)s;/.exec(guarda)[1]) <= 5);
+  // O token não segue para o Asterisk (nem para o log dele).
+  assert.match(ws, /set \$args "";/);
+  // Nem para o access log: formato próprio sem a query string ($request e $args levariam o token e o nome).
+  const fmt = /log_format (\w+) ([^;]+);/.exec(semComentario);
+  assert.ok(fmt, 'log_format próprio');
+  assert.ok(!/\$request\b|\$args|\$request_uri|\$query_string|\$arg_/.test(fmt[2]), `formato sem query: ${fmt[2]}`);
+  assert.match(semComentario, new RegExp(`access_log \\S+ ${fmt[1]};`));
+  // Por IP: entre 8 e 10 (revisão do C20); 150 / 10 = 15 IPs para lotar, e sem token nem isso.
+  const porIp = Number(/limit_conn voz_ws_ip (\d+);/.exec(ws)[1]);
+  assert.ok(porIp >= 8 && porIp <= 10, `por IP ${porIp}`);
+  // instalar.sh: o nginx com o guarda só recarrega depois do serviço novo no ar (o antigo não tem a 8090).
+  const i = ler('deploy/instalar.sh');
+  const reinicio = i.indexOf('systemctl restart prestare-voz');
+  const recarga = i.indexOf('systemctl reload nginx');
+  assert.ok(reinicio > 0 && recarga > reinicio, 'reload do nginx depois do restart do prestare-voz');
+  assert.match(i.slice(reinicio, recarga), /127\.0\.0\.1:8090\/ws-auth/, 'espera o guarda responder antes do reload');
 });
 
 test('nginx: /ws com teto global abaixo do sessionlimit do Asterisk (a ARI sempre tem vaga), por IP e por taxa (C20)', () => {
@@ -107,7 +141,7 @@ test('nginx: /ws com teto global abaixo do sessionlimit do Asterisk (a ARI sempr
   const limite = Number(/^sessionlimit=(\d+)$/m.exec(ler('asterisk/http.conf'))[1]);
   assert.ok(Number(total[1]) <= limite - 40, `teto ${total[1]} deixa menos de 40 vagas para a ARI (sessionlimit ${limite})`);
   // Por IP: folga para o CGNAT da operadora (vários moradores no mesmo IP), mas bem abaixo do teto.
-  assert.ok(Number(porIp[1]) >= 10 && Number(porIp[1]) <= Number(total[1]) / 5, `por IP ${porIp[1]}`);
+  assert.ok(Number(porIp[1]) >= 8 && Number(porIp[1]) <= Number(total[1]) / 10, `por IP ${porIp[1]}`);
   // Tempo para concluir o TLS e o upgrade (slowloris no handshake).
   assert.match(semComentario, /client_header_timeout (\d+)s;/);
   assert.ok(Number(/client_header_timeout (\d+)s;/.exec(semComentario)[1]) <= 15);

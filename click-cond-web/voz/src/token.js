@@ -23,11 +23,16 @@ export function assinarTokenVoz(c, segredo, agoraSeg = agora()) {
   );
 }
 
-export function verificarTokenVoz(t, segredo, agoraSeg = agora()) {
+/**
+ * `folgaExpiradoS` (12/12, C20): só o guarda do handshake do WSS usa. O socket pode cair e voltar no
+ * meio da chamada com a mesma URL (e o mesmo token, já vencido); a folga estende só o exp. O INVITE
+ * (servico.js) segue sem folga.
+ */
+export function verificarTokenVoz(t, segredo, agoraSeg = agora(), { folgaExpiradoS = 0 } = {}) {
   if (!t || typeof t !== 'string' || !segredo || t.length > 2048) return null;
   let p;
   try {
-    p = jwt.verify(t, segredo, { algorithms: ['HS256'], clockTimestamp: agoraSeg, clockTolerance: TOLERANCIA_RELOGIO_S });
+    p = jwt.verify(t, segredo, { algorithms: ['HS256'], clockTimestamp: agoraSeg, clockTolerance: TOLERANCIA_RELOGIO_S + folgaExpiradoS });
   } catch {
     return null;
   }
