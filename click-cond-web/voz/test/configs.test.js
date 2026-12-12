@@ -120,6 +120,23 @@ test('nginx: handshake do /ws passa pelo guarda do token de voz antes de ocupar 
   assert.match(i.slice(reinicio, recarga), /127\.0\.0\.1:8090\/ws-auth/, 'espera o guarda responder antes do reload');
 });
 
+// 12/12 (revisão da integração): o access log já sai sem a query, mas o error log grava
+// `request: "GET /ws?t=<JWT> ..."` em toda linha de erro do /ws e do guarda (recusa de limit_conn/limit_req,
+// connect() failed no restart do Asterisk ou do guarda, auth request inesperado). O JWT leva o nome de quem
+// atende e o guarda ainda o aceita por 15 min na reconexão: nessas locations o error log fica em crit e as
+// recusas dos limites vão em info (abaixo do crit, não chegam ao disco).
+test('nginx: o token de voz (JWT com nome) não vai ao error log — /ws e guarda em crit, recusas dos limites em info', () => {
+  const n = ler('nginx/prestare-voz.conf');
+  const semComentario = n.split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
+  const ws = /location = \/ws \{([^}]*)\}/.exec(semComentario)[1];
+  const guarda = /location = \/_voz_ws_guarda \{([^}]*)\}/.exec(semComentario)[1];
+  for (const [nome, bloco] of [['/ws', ws], ['guarda', guarda]]) {
+    assert.match(bloco, /error_log \/var\/log\/nginx\/prestare-voz\.error\.log crit;/, `${nome}: error_log em crit`);
+  }
+  assert.match(ws, /limit_conn_log_level info;/);
+  assert.match(ws, /limit_req_log_level info;/);
+});
+
 test('nginx: /ws com teto global abaixo do sessionlimit do Asterisk (a ARI sempre tem vaga), por IP e por taxa (C20)', () => {
   const n = ler('nginx/prestare-voz.conf');
   const semComentario = n.split('\n').map((l) => l.replace(/#.*$/, '')).join('\n');
