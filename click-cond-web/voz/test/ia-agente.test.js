@@ -1629,6 +1629,21 @@ test('sim claro: o pedido leva a prova (as duas falas mascaradas e a versão das
   assert.doesNotMatch(JSON.stringify(prova), /453/);
 });
 
+// Desencontros (12/12, sim-nao#5): o agente anotava a idade dita em anos na prova, mas o executor
+// remontava a prova só com versão, rosto e idade — idade_anos nunca chegava à API.
+test('desencontros: a idade dita em anos chega à API na prova (idade_anos); só o sim, sem número, não leva', async () => {
+  for (const [idade, anos] of [['Tenho vinte e dois anos.', 22], ['Tenho 35.', 35], ['Tenho sim.', undefined]]) {
+    const t = await conversando();
+    t.motor.falarIa('Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.');
+    t.motor.falarUsuario('Pode.');
+    t.motor.falarIa('Você tem 18 anos ou mais?');
+    t.motor.falarUsuario(idade);
+    await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });
+    const prova = t.api.de('iaPedido')[0][2].prova_consentimento;
+    assert.equal(prova.idade_anos, anos, idade);
+  }
+});
+
 // 12/12 (revisão da integração): a prova usava o mascararTexto (só 9+ dígitos) e a transcrição, a
 // regra da janela do documento; o pedaço do CPF dito junto do sim ficava cru na prova, que não tem prazo.
 test('prova do consentimento com a máscara da transcrição: pedaço de CPF junto do sim não fica na prova', async () => {
