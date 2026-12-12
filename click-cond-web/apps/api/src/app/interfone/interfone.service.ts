@@ -75,6 +75,39 @@ export async function responsavelBloqueadoNaChamada(estado: EstadoCompartilhado,
     return false;
   }
 }
+
+/**
+ * Achado C00 (12/12): o morador recusou o toque nesta chamada — o da unidade, que trouxe a chamada à IA
+ * (`motivo_portaria: 'recusou'`), ou o do chamar_morador (gravado em avaliarRecusasIa). Para o visitante a
+ * recusa segue "não atendeu" (decisão do dono), mas o responsável de plantão, que pode abrir, vê a marca no
+ * toque e no estado, e a auditoria do abrir a registra: ele decide com o mesmo contexto que o porteiro tem no
+ * console. Se a recusa deve VETAR o plantão é decisão do dono (pendente).
+ */
+export const MARCA_MORADOR_RECUSOU = ' · morador recusou';
+const chaveMoradorRecusou = (idChamada: number) => `interfone:ia:morador_recusou:${idChamada}`;
+
+/** Grava (entre as instâncias) que os moradores chamados nesta chamada recusaram o toque. */
+export function marcarMoradorRecusou(estado: EstadoCompartilhado, idChamada: number): Promise<void> {
+  return estado.definir(chaveMoradorRecusou(idChamada), true, MARCA_BLOQUEADO_TTL_MS);
+}
+
+/** O morador recusou nesta chamada? Pelo motivo gravado ou pela marca. Estado indisponível: só o motivo. */
+export async function moradorRecusouNaChamada(estado: EstadoCompartilhado, c: { id: number; motivo_portaria?: string | null }): Promise<boolean> {
+  if (c.motivo_portaria === 'recusou') return true;
+  try {
+    return !!(await estado.obter<boolean>(chaveMoradorRecusou(c.id)))?.valor;
+  } catch {
+    return false;
+  }
+}
+
+/** Rótulo da unidade no aparelho do responsável: sem unidade, o do plantão; com as marcas de contexto. */
+export function rotuloParaResponsavel(
+  c: { apartamento?: { apto: string | null; bloco: string | null } | null },
+  marcas?: { bloqueado?: boolean; moradorRecusou?: boolean },
+): string {
+  return `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${marcas?.bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}${marcas?.moradorRecusou ? MARCA_MORADOR_RECUSOU : ''}`;
+}
 /**
  * Ligação originada (portaria → unidade, unidade → portaria) não atendida em
  * toque + isto é dada como `falha`: a origem pode nunca conectar (microfone
@@ -298,11 +331,11 @@ export function dadosToqueResponsavel(
     facial?: { nome: string } | null;
     condominio?: { nome?: string | null } | null;
   },
-  opcoes?: { bloqueado?: boolean },
+  opcoes?: { bloqueado?: boolean; moradorRecusou?: boolean },
 ): DadosToque {
   return {
     tipo: 'facial_unidade',
-    unidade: `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${opcoes?.bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}`,
+    unidade: rotuloParaResponsavel(c, opcoes),
     portao: c.facial?.nome ?? 'Portaria',
     condominio: c.condominio?.nome ?? '',
   };
@@ -1394,6 +1427,12 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     if (r.count !== 1) return;
     const tocaram = lerIds(c.tocou_ids) ?? [];
     const rodadaDeResponsaveis = !!c.ia_responsavel_motivo && tocaram.every((u) => ehResponsavelDaChamada(c, u));
+    // C00 (12/12): a recusa dos moradores fica gravada para o responsável decidir informado (a IA ouve "não atendeu").
+    if (!rodadaDeResponsaveis) {
+      await marcarMoradorRecusou(this.estadoComp, c.id).catch((e) =>
+        this.logger.warn(`Interfone: marca de recusa do morador não gravou na chamada ${c.id}: ${(e as Error)?.message ?? e}`),
+      );
+    }
     if (!(await this.voz.avisoIa(c.id, rodadaDeResponsaveis ? AVISO_RECUSA_RESPONSAVEL : AVISO_RECUSA_IA))) {
       this.logger.warn(`Interfone: aviso de recusa não chegou à IA da chamada ${c.id}.`);
     }

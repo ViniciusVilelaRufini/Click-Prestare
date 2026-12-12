@@ -8,6 +8,7 @@ import {
   dadosToqueResponsavel,
   lerIds,
   marcarResponsavelBloqueado,
+  moradorRecusouNaChamada,
   toqueAptoDaChamada,
   unidadeDaChamada,
 } from './interfone.service';
@@ -894,12 +895,16 @@ export class InterfoneIaService {
         this.logger.warn(`[ia] chamada ${c.id}: marca de pessoa bloqueada não gravou: ${(e as Error)?.message ?? e}`),
       );
     }
+    // C00 (12/12): a recusa do morador nesta chamada vai no rótulo do toque (o app relê pelo estado).
+    const moradorRecusou = await moradorRecusouNaChamada(this.nucleo.estadoComp, c);
     // Sem nomes no log: só o motivo e quantos.
-    this.logger.log(`[ia] chamada ${c.id}: responsável chamado (${m}, ${rodada.length}${bloqueado ? ', pessoa bloqueada' : ''})`);
+    this.logger.log(
+      `[ia] chamada ${c.id}: responsável chamado (${m}, ${rodada.length}${bloqueado ? ', pessoa bloqueada' : ''}${moradorRecusou ? ', morador recusou' : ''})`,
+    );
     const chamada = c;
     const tocar = rodada;
     this.nucleo.emSegundoPlano(`toque do responsável na chamada ${c.id}`, async () => {
-      const r = await this.push.tocar(chamada.id, tocar, dadosToqueResponsavel(chamada, { bloqueado }), opcoes);
+      const r = await this.push.tocar(chamada.id, tocar, dadosToqueResponsavel(chamada, { bloqueado, moradorRecusou }), opcoes);
       await this.nucleo.gravarTocou(chamada.id, r.ids);
       await this.nucleo.avaliarRecusas(chamada.id);
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque do responsável na chamada ${chamada.id} não saiu em nenhum aparelho.`);

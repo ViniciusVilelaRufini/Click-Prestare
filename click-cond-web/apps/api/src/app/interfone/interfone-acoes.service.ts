@@ -22,11 +22,11 @@ import type { RefsEvento } from '../common/evento-acesso.util';
 import { marcaMoradorInterfone, marcaPedidoInterfone, marcaPortariaInterfone } from '../common/origem-acesso.util';
 import {
   InterfoneService,
-  MARCA_PESSOA_BLOQUEADA,
-  UNIDADE_PLANTAO,
   ehResponsavelDaChamada,
   moradorChamadoPelaIa,
+  moradorRecusouNaChamada,
   responsavelBloqueadoNaChamada,
+  rotuloParaResponsavel,
   resumoComUnidadeLegivel,
   unidadeDaChamada,
   visaoDoApp,
@@ -744,13 +744,15 @@ export class InterfoneAcoesService {
         : undefined);
     // Revisão final F3: a emergência tocou o responsável com a pessoa bloqueada — fica na auditoria.
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
+    // C00 (12/12): o morador recusou o toque nesta chamada — fica na auditoria do abrir do responsável.
+    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.estadoComp, c));
     // Pelo cadastro do porteiro: quem entrou e para qual unidade (bancada 30/11, chamada 64).
     // Motivo da visita dito pelo visitante (melhorias 30/11): na descrição e nos detalhes, nunca no evento.
     const motivoVisita = extra?.motivo ? extra.motivo : null;
     // Responsável de plantão: quem abriu e por que a IA o chamou (sem unidade, o rótulo do plantão).
     const motivoResponsavel = responsavel ? (c.ia_responsavel_motivo ?? '') : '';
     const descricao = responsavel
-      ? `Portão "${c.facial.nome}" aberto por ${nomeResponsavel} (responsável de plantão, motivo ${motivoResponsavel}${bloqueado ? ', pessoa bloqueada' : ''})`
+      ? `Portão "${c.facial.nome}" aberto por ${nomeResponsavel} (responsável de plantão, motivo ${motivoResponsavel}${bloqueado ? ', pessoa bloqueada' : ''}${moradorRecusou ? ', morador recusou' : ''})`
       : c.tipo === TIPO_UNIDADE_FACIAL
       ? `Portão "${c.facial.nome}" aberto pelo morador na ligação do app para o facial${contexto ? ` — ${contexto.nomePessoa}` : ''} (${unidade || 'sem unidade'})${motivoVisita ? ` · motivo: ${motivoVisita}` : ''}`
       : ligacaoParaFacial
@@ -764,6 +766,7 @@ export class InterfoneAcoesService {
         ...(motivoCentral ? { motivo: motivoCentral } : {}),
         ...(responsavel ? { responsavel_motivo: motivoResponsavel } : {}),
         ...(bloqueado ? { bloqueado: true } : {}),
+        ...(moradorRecusou ? { morador_recusou: true } : {}),
         ...(extra?.detalhes ?? {}),
         ...(motivoVisita ? { motivo_visita: motivoVisita } : {}),
         ...(doCadastro ? { id_visita: doCadastro.idVisita } : {}),
@@ -2035,15 +2038,14 @@ export class InterfoneAcoesService {
     // resultado deixam de ser dele (não há vínculo com a unidade para limitar no tempo).
     if (responsavel && c.estado === 'encerrada') throw new NotFoundException('Chamada não encontrada.');
     const bloqueado = responsavel && (await responsavelBloqueadoNaChamada(this.estadoComp, c.id));
+    const moradorRecusou = responsavel && (await moradorRecusouNaChamada(this.estadoComp, c));
     const visao = visaoDoApp(c, this.agora(), { responsavel });
     return {
       id: c.id,
       tipo: visao.tipo,
       estado: visao.estado,
       resultado: c.resultado ?? null,
-      unidade: responsavel
-        ? `${unidadeDaChamada(c) || UNIDADE_PLANTAO}${bloqueado ? MARCA_PESSOA_BLOQUEADA : ''}`
-        : unidadeDaChamada(c),
+      unidade: responsavel ? rotuloParaResponsavel(c, { bloqueado, moradorRecusou }) : unidadeDaChamada(c),
       // Rodada de correções 30/11: o app escreve o "Enviar PIN" com o condomínio DA CHAMADA (o
       // morador pode ter unidade em mais de um).
       condominio: c.condominio?.nome ?? null,

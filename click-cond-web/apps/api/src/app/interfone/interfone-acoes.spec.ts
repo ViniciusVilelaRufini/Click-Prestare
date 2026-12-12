@@ -1,4 +1,4 @@
-import { InterfoneService, dadosToqueParaApp, marcarResponsavelBloqueado } from './interfone.service';
+import { InterfoneService, dadosToqueParaApp, marcarMoradorRecusou, marcarResponsavelBloqueado } from './interfone.service';
 import { InterfoneVersaoAtendeuService } from './interfone-versao-atendeu.service';
 import { InterfoneAcoesService, contextoAberturaDaPortaria, contextoAberturaDoMorador, contextoAberturaDoPedido } from './interfone-acoes.service';
 import { verificarTokenVoz } from './token-voz';
@@ -1290,6 +1290,35 @@ describe('portaria virtual (IA no portão): morador chamado pela IA e visão do 
         detalhes: expect.objectContaining({ bloqueado: true }),
       }),
     );
+  });
+
+  // Achado C00 (12/12): o responsável decide com o mesmo contexto do porteiro — a recusa do morador vai ao
+  // estado do app e à auditoria do abrir (a recusa continua "não atendeu" para o visitante).
+  it('morador recusou nesta chamada: o estado do responsável e a auditoria do abrir levam a marca', async () => {
+    const { m, id } = await responsavelChamado({ semUnidade: false });
+    await marcarMoradorRecusou((m.acoes as any).estadoComp, id);
+    const comMarca: any = await m.acoes.estadoParaApp(id, 9);
+    expect(comMarca.unidade).toMatch(/ · morador recusou$/);
+    // O morador da unidade não vê marca nenhuma.
+    const doMorador: any = await m.acoes.estadoParaApp(id, 7);
+    expect(doMorador.unidade).not.toMatch(/recusou/);
+    await m.acoes.atender(id, CARLA);
+    await m.nucleo.evento(id, { evento: 'atendida', papel: 'morador', uid: 9 });
+    await expect(m.acoes.abrir(id, CARLA)).resolves.toEqual({ ok: true });
+    expect(m.auditoria.registrar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        acao: 'INTERFONE_ABRIR',
+        descricao: expect.stringContaining('morador recusou'),
+        detalhes: expect.objectContaining({ morador_recusou: true }),
+      }),
+    );
+  });
+
+  it('chamada que veio da recusa do toque da unidade (motivo recusou): a marca vale sem a gravação', async () => {
+    const { m, id, linha } = await responsavelChamado({ semUnidade: false });
+    linha.motivo_portaria = 'recusou';
+    const r: any = await m.acoes.estadoParaApp(id, 9);
+    expect(r.unidade).toMatch(/ · morador recusou$/);
   });
 
   it('responsável não cadastra nem tira foto (403); quem não foi tocado como responsável → 403 no atender e no estado', async () => {

@@ -1,5 +1,5 @@
 import { IS_PUBLIC_KEY } from '../auth/public.decorator';
-import { InterfoneService, responsavelBloqueadoNaChamada } from './interfone.service';
+import { InterfoneService, moradorRecusouNaChamada, responsavelBloqueadoNaChamada } from './interfone.service';
 import { InterfoneAcoesService } from './interfone-acoes.service';
 import { InterfonePedidosService } from './interfone-pedidos.service';
 import { FALA_PELO_NOME, InterfoneIaService, ORIENTACAO_PEDIR_NOME_COMPLETO, ORIENTACAO_PEDIR_UNIDADE, ROTULO_PELO_NOME, limparResumo } from './interfone-ia.service';
@@ -1737,6 +1737,48 @@ describe('portaria virtual — chamar_responsavel', () => {
     await m.esperar();
     expect(m.push.tocar).toHaveBeenCalledWith(id, [9, 50], { ...TOQUE_PLANTAO, unidade: 'Portaria — plantão · pessoa bloqueada' }, { ignorarPreferencia: true });
     expect(await responsavelBloqueadoNaChamada((m.ia as any).estadoComp, id)).toBe(true);
+  });
+
+  // Achado C00 (12/12): a recusa do morador não muda o caminho (decisão do dono: recusa = "não atendeu"),
+  // mas o responsável que pode abrir fica sabendo dela, como o porteiro no console.
+  describe('morador recusou nesta chamada: o toque do responsável leva a marca (C00)', () => {
+    it('todos os moradores chamados pela IA recusaram → marca gravada e o toque do responsável a leva', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m);
+      await m.ctrl.chamar(TOKEN, id);
+      await m.esperar();
+      chamadaRow(m, id).recusas = '[7,8]';
+      await m.nucleo.avaliarRecusas(id);
+      expect(await moradorRecusouNaChamada(m.nucleo.estadoComp, chamadaRow(m, id))).toBe(true);
+      // Ao visitante, a recusa segue "não atendeu".
+      expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador não atendeu.');
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenLastCalledWith(id, [9], { ...TOQUE_PLANTAO, unidade: 'Bloco A · Apto 106 · morador recusou' }, { ignorarPreferencia: false });
+    });
+
+    it('chamada que entrou na IA pela recusa do toque da unidade (motivo recusou): o toque leva a marca', async () => {
+      const m = montar({ plantao: true });
+      const id = await chamada(m, { motivo_portaria: 'recusou' });
+      m.push.tocar.mockResolvedValueOnce({ tocou: 2, semApp: 0, ids: [9, 50] });
+      await m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenCalledWith(id, [9, 50], { ...TOQUE_PLANTAO, unidade: 'Bloco A · Apto 106 · morador recusou' }, { ignorarPreferencia: true });
+    });
+
+    it('rodada de responsáveis recusada não marca o morador; sem recusa, rótulo sem marca', async () => {
+      const m = montar({ plantao: true });
+      const id = await portaria(m);
+      m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+      await m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio' });
+      await m.esperar();
+      expect(m.push.tocar).toHaveBeenLastCalledWith(id, [9], TOQUE_PLANTAO, { ignorarPreferencia: false });
+      chamadaRow(m, id).recusas = '[9]';
+      await m.nucleo.avaliarRecusas(id);
+      expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O responsável não atendeu.');
+      expect(await moradorRecusouNaChamada(m.nucleo.estadoComp, chamadaRow(m, id))).toBe(false);
+    });
   });
 
   it('duas rodadas ao mesmo tempo não tocam a mesma pessoa duas vezes (F18)', async () => {
