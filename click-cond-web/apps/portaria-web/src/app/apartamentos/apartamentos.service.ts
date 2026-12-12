@@ -12,6 +12,8 @@ export interface Apartamento {
   qtd_vagas?: number;
   id_condominio: number;
   qtdMoradores?: number;
+  /** Só numa busca que casou pelo nome: os moradores da unidade cujo nome casou (ex.: "vinicius"). */
+  moradoresEncontrados?: string[];
 }
 
 export interface CreateApartamento {

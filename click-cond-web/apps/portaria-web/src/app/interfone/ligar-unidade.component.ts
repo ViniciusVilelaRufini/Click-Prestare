@@ -9,7 +9,7 @@ import { UnidadeFrequente, frequentes } from './interfone-lista';
 const MAX_RESULTADOS = 5;
 
 /**
- * "Ligar para a unidade": busca a unidade e liga pelo interfone (toca nos celulares dos moradores e nos monitores
+ * "Ligar para a unidade": busca a unidade (bloco, apto ou nome do morador) e liga pelo interfone (toca nos celulares dos moradores e nos monitores
  * IP). Só áudio; quem atende primeiro leva. Ninguém atende → o painel mostra "Ninguém atendeu".
  */
 @Component({
@@ -28,9 +28,9 @@ const MAX_RESULTADOS = 5;
           <input
             type="search"
             name="busca-unidade-interfone"
-            placeholder="Bloco ou apartamento"
+            placeholder="Bloco, apartamento ou morador"
             autocomplete="off"
-            aria-label="Buscar unidade para ligar"
+            aria-label="Buscar unidade ou morador para ligar"
             [value]="busca()"
             (input)="buscar($any($event.target).value)"
           />
@@ -44,6 +44,9 @@ const MAX_RESULTADOS = 5;
           <div class="flex items-center gap-3 py-1.5 border-b border-[var(--line-100)] last:border-b-0">
             <div class="min-w-0 flex-1">
               <p class="text-sm font-medium truncate">{{ rotulo(a) }}</p>
+              @if (a.moradoresEncontrados?.length) {
+                <p class="ps-cap truncate" data-teste="moradores-encontrados">{{ a.moradoresEncontrados!.join(', ') }}</p>
+              }
               @if (vaga(a)) { <p class="ps-cap" data-teste="unidade-vaga">sem morador com app</p> }
             </div>
             <button
@@ -51,14 +54,14 @@ const MAX_RESULTADOS = 5;
               class="ps-btn ps-btn-sec ps-btn-sm disabled:opacity-40"
               [disabled]="ocupado() || vaga(a)"
               [attr.title]="vaga(a) ? 'Unidade sem morador com app' : null"
-              [attr.aria-label]="'Ligar para ' + rotulo(a)"
+              [attr.aria-label]="'Ligar para ' + rotuloComMorador(a)"
               (click)="ligar(a)"
             >Ligar</button>
           </div>
         }
         </div>
         } @else if (busca().trim() && !erro()) {
-          <p class="ps-cap py-1" data-teste="estado-busca">{{ buscando() ? 'Buscando…' : 'Nenhuma unidade encontrada.' }}</p>
+          <p class="ps-cap py-1" data-teste="estado-busca">{{ buscando() ? 'Buscando…' : 'Nenhuma unidade ou morador encontrado.' }}</p>
         }
       </div>
       @if (!busca().trim()) {
@@ -77,7 +80,7 @@ const MAX_RESULTADOS = 5;
             }
           </div>
         } @else {
-          <p class="ps-cap px-4 pb-4" data-teste="dica-ligar">Digite o bloco ou o número do apartamento. O interfone toca no celular dos moradores e nos monitores da unidade.</p>
+          <p class="ps-cap px-4 pb-4" data-teste="dica-ligar">Digite o bloco, o número do apartamento ou o nome do morador. O interfone toca no celular dos moradores e nos monitores da unidade.</p>
         }
       }
     </section>
@@ -135,6 +138,12 @@ export class LigarUnidadeComponent {
 
   rotulo(a: Apartamento): string {
     return rotuloUnidade(a.bloco, a.apto);
+  }
+
+  /** Rótulo para leitor de tela: a unidade e, se a busca foi pelo nome, quem foi achado. */
+  rotuloComMorador(a: Apartamento): string {
+    const nomes = a.moradoresEncontrados?.length ? ` (${a.moradoresEncontrados.join(', ')})` : '';
+    return this.rotulo(a) + nomes;
   }
 
   ligarFrequente(u: UnidadeFrequente): void {

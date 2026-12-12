@@ -58,6 +58,18 @@ export function casaUnidade(termo: string, bloco: string | null | undefined, apt
   return bate(separadas) || bate(simples);
 }
 
+/**
+ * O nome da pessoa casa com a busca? Cada palavra digitada começa uma palavra do nome, sem acento e sem caixa
+ * ("vin ruf" → "Vinicius Rufini"). Só para buscas com letras (2+) e sem dígitos: "b 104" e "a" ficam só na unidade.
+ */
+export function casaNomePessoa(termo: string, nome: string | null | undefined): boolean {
+  const busca = normalizarBusca(termo).replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (/[0-9]/.test(termo) || busca.replace(/ /g, '').length < 2) return false;
+  const palavras = normalizarBusca(nome).replace(/[^a-z0-9 ]/g, ' ').split(' ').filter(Boolean);
+  if (!palavras.length) return false;
+  return busca.split(' ').every((t) => palavras.some((p) => p.startsWith(t)));
+}
+
 /** Só A-Z e 0-9, em maiúsculas: "abc-123" e "ABC123" são a mesma placa. */
 export function normalizarPlaca(p: string | null | undefined): string {
   return String(p ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');

@@ -11,7 +11,7 @@ import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { WalletService } from '../wallet/wallet.service';
 import { revogarCredenciaisSemUnidade } from '../credenciais/credencial-morador-vigencia.util';
 
-import { casaUnidade } from '../common/busca-unidade.util';
+import { casaNomePessoa, casaUnidade } from '../common/busca-unidade.util';
 import { chaveUnidade, normalizarBloco, rotuloBloco } from '../common/rotulo-bloco.util';
 export interface CreateApartamentoDto {
   bloco?: string;
@@ -89,14 +89,23 @@ export class ApartamentosService {
         id_condominio: Number(idCondominio),
       },
       include: {
-        users: { select: { id_user: true } },
+        users: { select: { id_user: true, user: { select: { name: true } } } },
       },
     });
     // A busca é feita aqui, e não com `contains` no banco: "b 104" é bloco B + apto 104 (nunca casaria
     // como um texto só) e, em memória, "%" e "_" não viram curinga e devolvem tudo. São poucas centenas
     // de unidades por condomínio.
     const termo = String(search ?? '').slice(0, BUSCA_MAX).trim();
-    const achadas = termo ? list.filter((a) => casaUnidade(termo, a.bloco, a.apto)) : list.slice();
+    // Também pelo nome do morador (12/12, interfone do console: "vinicius" acha a unidade dele). Só os nomes
+    // que casaram voltam, para a tela mostrar quem foi achado; a busca por bloco/apto não expõe nomes.
+    const nomesQueCasam = (a: (typeof list)[number]): string[] => {
+      if (!termo) return [];
+      const nomes = a.users.map((u) => (u.user?.name ?? '').trim()).filter((n) => n && casaNomePessoa(termo, n));
+      return [...new Set(nomes)].sort((x, y) => x.localeCompare(y, 'pt'));
+    };
+    const achadas = termo
+      ? list.filter((a) => casaUnidade(termo, a.bloco, a.apto) || nomesQueCasam(a).length > 0)
+      : list.slice();
 
     achadas.sort((a, b) => {
       if (a.bloco === b.bloco) {
@@ -114,6 +123,7 @@ export class ApartamentosService {
       id_condominio: a.id_condominio,
       // Contagem canônica = usuários distintos vinculados (Apartamentos_Users), igual ao modal/app.
       qtdMoradores: new Set(a.users.map((u) => u.id_user)).size,
+      ...(termo && nomesQueCasam(a).length ? { moradoresEncontrados: nomesQueCasam(a) } : {}),
     }));
   }
 
