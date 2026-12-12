@@ -158,9 +158,17 @@ export function trocarNumerosPorExtenso(texto: string): string {
   );
   const certo = (k: number) =>
     k >= 0 && k < palavras.length && (/^\d+$/.test(palavras[k]) || (valorDaPalavra(palavras[k]) !== null && !AMBIGUAS.has(palavras[k])));
+  // Revisão 12/12: o "um"/"dois" que FECHA um número não é a quantidade da palavra seguinte — sem a vírgula (o
+  // textoSimples tira), "cento e um, pedido" dava 100 e "casa vinte e um, pedido" achava a casa 20. Fecha quando
+  // vem depois da ligação com um número que o aceita ("cento e um", "vinte e um") ou é o 3º algarismo dito um a
+  // um ("um zero um, pedido"); com 3 algarismos antes ("três zero dois, um minuto") ou um só, é a quantidade.
+  const algarismo = (k: number) => certo(k) && classe(palavras[k]) === 'u';
+  const fechaNumero = (k: number) =>
+    (LIGACOES.has(palavras[k - 1] ?? '') && certo(k - 2) && valorDaPalavra(palavras[k - 2]) !== null && SEGUE[classe(palavras[k - 2])].includes(classe(palavras[k]))) ||
+    (algarismo(k - 1) && algarismo(k - 2) && !algarismo(k - 3));
   const ehNumero = (k: number) => {
     if (k >= palavras.length || valorDaPalavra(palavras[k]) === null) return false;
-    if (ehQuantidade(palavras[k], palavras[k + 1], palavras[k - 1])) return false;
+    if (!fechaNumero(k) && ehQuantidade(palavras[k], palavras[k + 1], palavras[k - 1])) return false;
     if (!AMBIGUAS.has(palavras[k])) return true;
     const antes = palavras[k - 1] ?? '';
     if (certo(k - 1) || certo(k + 1) || (LIGACOES.has(antes) && certo(k - 2))) return true;

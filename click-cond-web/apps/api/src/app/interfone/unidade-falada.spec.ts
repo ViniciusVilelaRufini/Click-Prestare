@@ -236,6 +236,22 @@ describe('unidade falada — respostas naturais (desencontros 12/12)', () => {
     expect(trocarNumerosPorExtenso('bloco dois, segundo andar')).toBe('bloco 2 segundo andar');
   });
 
+  it('o "um"/"dois" que fecha o número ("cento e um", "vinte e um", o 3º algarismo) não é a quantidade da palavra seguinte', () => {
+    // Revisão 12/12: sem a vírgula (o textoSimples tira), "cento e um, pedido" dava 100 e achava a unidade errada.
+    const casas = Array.from({ length: 200 }, (_, i) => apto(i + 1, String(i + 1), null));
+    expect(achou('é o cento e um, pedido do iFood', casas)).toBe('null 101');
+    expect(achou('casa cento e um pedido do ifood', casas)).toBe('null 101');
+    expect(achou('casa vinte e um, pedido', casas)).toBe('null 21');
+    expect(achou('trinta e um, pacote da Shopee', casas)).toBe('null 31');
+    expect(achou('um zero um, pedido do iFood', casas)).toBe('null 101');
+    expect(trocarNumerosPorExtenso('cento e dois pedidos')).toBe('102 pedidos');
+    expect(trocarNumerosPorExtenso('cento e vinte e uma entregas')).toBe('121 entregas');
+    // Continuam: a quantidade depois do número inteiro (3 algarismos, ou um só) e a que vem antes.
+    expect(trocarNumerosPorExtenso('três zero dois, um minuto')).toBe('302 um minuto');
+    expect(achou('casa três, um minuto', casas)).toBe('null 3');
+    expect(achou('Peraí, um minuto... é a 32', casas)).toBe('null 32');
+  });
+
   it('a resposta à escolha do bloco sem o número junta o número da consulta anterior', () => {
     for (const r of ['B', 'o bê', 'é o B', 'bloco B', 'do B', 'B de bola', 'bê de bola', 'é o bloco bê']) {
       expect({ r, a: achou(comNumeroAnterior(r, '106')) }).toEqual({ r, a: 'B 106' });
