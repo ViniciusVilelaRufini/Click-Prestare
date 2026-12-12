@@ -49,12 +49,27 @@ Três revisores olharam o conjunto depois do merge e acharam o que a revisão po
 
 Testes do branch integrado: voz 899/899, API 9557/9557, portaria-web 257/257, typecheck da API limpo.
 
+## 3c. Visitante sintético (92 cenários, Nova Sonic real) antes de publicar
+
+| Rodada | Passaram | Observação |
+|---|---|---|
+| Produção (15119c19), conferência do nome desligada | 57/92 | base |
+| Integrado, conferência `primeiro`, aviso longo | 50/92 | aviso com "imagem da câmera" +3,5 s e plantão exigindo o nome |
+| Corrigido, conferência `primeiro` | 55/92 | ainda: limite de 3 consultas de unidade na voz; IA pedindo o nome ao técnico |
+| Cenários que regrediram, código final, conferência desligada (= produção) | 7/8 (2 repetições) | CPF com "meia" 2/2, RG com X 2/2, estrangeiro em inglês 2/2, técnico 1/2 (oscila também na base) |
+
+Três regressões achadas pelo sintético e corrigidas antes de publicar: o aviso de gravação longo (voltou ao curto de produção — a câmera vai na placa do facial e na política), a IA exigindo o nome para chamar o plantão (agora chama logo em `condominio`/`pedido_do_visitante`) e o limite de 3 `identificar_unidade` na voz (agora 5, igual à API).
+
+**Conferência do nome no modo `primeiro`: NÃO ligada.** Ela acerta o primeiro nome cortado (chamada 220), mas a regra de confirmação que ela põe no prompt fez a IA pedir/confirmar o nome em fluxos que não precisam (técnico, estrangeiro). Publicado com o padrão de produção (`log`). Ligar só depois de bancada, com `VOZ_IA_CONFERIR_NOME=primeiro` no SSM e uma rodada do sintético.
+
 ## 4. Decisões que ficam com o dono
 
 1. A recusa do toque pelo morador deve **vetar** o plantão (hoje só o pedido negado veta; a recusa vira contexto)?
 2. O "sim" ao rosto dado à IA vale para visitas futuras da mesma pessoa (hoje sim, sem prazo) ou só para o dia?
 3. Ligar `VOZ_WS_TOKEN_OBRIGATORIO=1` depois de o journal da voz mostrar zero handshakes legítimos sem token.
-4. Tocar o aviso de gravação como som fixo (`VOZ_IA_AVISO_SOM=1`, exige gerar o som) ou manter a IA dizendo.
+4. Tocar o aviso de gravação como som fixo (`VOZ_IA_AVISO_SOM=1`, exige gerar o som) ou manter a IA dizendo. Placa no facial com controlador, câmera, finalidade e o endereço da política (o aviso falado ficou curto de propósito).
+8. Ligar a conferência do nome `primeiro` depois de bancada (ver 3c).
+9. Varredura de fotos órfãs: ligar com `FOTOS_ORFAS_VARREDURA=ensaio` no SSM, ler o log e só então `on`; encurtar a retenção das versões antigas do bucket nas pastas de biometria (hoje 90 dias).
 5. Política de privacidade: incluir o Rekognition (São Paulo) na tabela de fornecedores e os prazos novos (iniciais aos 90 dias, foto da câmera 24 h / 90 d).
 6. Busca tolerante do convite: a IA diz "encontrei o seu agendamento" a quem acertou o sobrenome e errou o primeiro nome (decisão de 10/12; impacto baixo, o convite não abre portão).
 7. Cadastrar os responsáveis de plantão do Boa Vista (hoje cai no síndico).
