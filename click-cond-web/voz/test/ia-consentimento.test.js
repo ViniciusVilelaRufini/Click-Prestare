@@ -428,3 +428,16 @@ test('revisão: só a idade de quem responde no sim ao rosto dispensa a pergunta
   assert.deepEqual(idadeNaFala(semResposta), { perguntas: 1, resposta: null, avaliacao: 'ambigua' });
   assert.equal(conferirConsentimento(semResposta, tudo).maior_idade, false);
 });
+
+test('revisão: depois da pergunta de volta ao rosto, a pergunta da idade (mesmo falando do facial) fecha a resposta', () => {
+  const t = [...so(PERGUNTA_ROSTO, 'Como?'), { papel: 'ia', texto: 'Para o reconhecimento facial, você tem 18 anos ou mais?' }, { papel: 'visitante', texto: 'Sim' }];
+  assert.notEqual(rostoNaFala(t).avaliacao, 'sim', 'o sim à idade não é o sim ao rosto');
+  const c = conferirConsentimento(t, tudo);
+  assert.deepEqual([c.consentimento_rosto, c.prova.rosto], [false, null]);
+  // e o contrário: depois da pergunta de volta à idade, a pergunta do rosto (falando de maior) fecha a da idade
+  const i = [...so(PERGUNTA_IDADE, 'Como?'), { papel: 'ia', texto: 'Para maiores de idade: você autoriza cadastrar o seu rosto no reconhecimento facial?' }, { papel: 'visitante', texto: 'Sim' }];
+  assert.notEqual(idadeNaFala(i).avaliacao, 'maior', 'o sim ao rosto não é a maioridade');
+  // a repetição da própria pergunta continua valendo
+  const r = [...so(PERGUNTA_ROSTO, 'Como?'), { papel: 'ia', texto: 'Posso cadastrar o seu rosto no reconhecimento facial?' }, { papel: 'visitante', texto: 'Sim' }];
+  assert.equal(rostoNaFala(r).avaliacao, 'sim');
+});

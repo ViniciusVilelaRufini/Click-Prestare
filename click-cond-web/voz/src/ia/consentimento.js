@@ -316,9 +316,11 @@ function respostaMaior(texto) {
  * dela até a próxima fala da IA (um pedaço sem "?" da mesma pergunta, antes da resposta, não
  * fecha; avisos [sistema] não contam). Sem a pergunta ou sem resposta: null.
  * Desencontros (12/12): a pergunta de volta ("O quê?", "Pode repetir?") não é a resposta — a fala da IA
- * que repete ou explica (`sobre`) não fecha, e vale a resposta seguinte.
+ * que repete ou explica (`sobre`) não fecha, e vale a resposta seguinte. Revisão (12/12): a pergunta
+ * irmã (`irma`: a da idade para o rosto e vice-versa) fecha mesmo falando do mesmo assunto — "Para o
+ * reconhecimento facial, você tem 18 anos ou mais?" → "Sim" virava o sim ao rosto.
  */
-function respostaA(transcricao, pergunta, sobre) {
+function respostaA(transcricao, pergunta, sobre, irma) {
   let i = -1;
   for (let k = transcricao.length - 1; k >= 0; k -= 1) {
     const f = transcricao[k];
@@ -333,7 +335,7 @@ function respostaA(transcricao, pergunta, sobre) {
       const texto = String(f.texto ?? '');
       if ((falas.length && falas.every(perguntaDeVolta)) || (deVolta && !falas.length)) {
         const s = simples(texto);
-        if (sobre.test(s) && !OUTRO_ASSUNTO.test(s)) { falas = []; deVolta = true; continue; }
+        if (sobre.test(s) && !OUTRO_ASSUNTO.test(s) && !irma.test(s)) { falas = []; deVolta = true; continue; }
         break;
       }
       // Pedaço da mesma pergunta ("Responda sim ou não.") continua; outra pergunta (com "?") ou
@@ -385,7 +387,7 @@ const OUTRA_PESSOA_ANTES = /\b(?:ha|faz|tem|ele|ela|meu|minha)\b/;
  * de quem responde (IDADE_NO_ROSTO); "Pode." sozinho não é idade.
  */
 function idadeNoSimDoRosto(lista) {
-  const fala = respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO);
+  const fala = respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO, PERGUNTA_IDADE);
   if (fala == null) return null;
   const p = pontuada(fala);
   const m = IDADE_NO_ROSTO.exec(p);
@@ -397,7 +399,7 @@ function idadeNoSimDoRosto(lista) {
  * (12/12): a pergunta feita e ainda sem resposta não cai na fala do rosto.
  */
 function respostaDaIdade(lista) {
-  if (lista.some((f) => f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto)))) return respostaA(lista, PERGUNTA_IDADE, SOBRE_IDADE);
+  if (lista.some((f) => f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto)))) return respostaA(lista, PERGUNTA_IDADE, SOBRE_IDADE, PERGUNTA_ROSTO);
   return idadeNoSimDoRosto(lista);
 }
 
@@ -424,7 +426,7 @@ export function idadeNaFala(transcricao) {
 export function rostoNaFala(transcricao) {
   const lista = Array.isArray(transcricao) ? transcricao : [];
   const perguntas = contarPerguntas(lista, PERGUNTA_ROSTO);
-  const resposta = perguntas ? respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO) : null;
+  const resposta = perguntas ? respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO, PERGUNTA_IDADE) : null;
   let avaliacao = 'ambigua';
   if (resposta != null && respostaSim(resposta)) avaliacao = 'sim';
   else if (resposta != null) {
@@ -444,7 +446,7 @@ export function rostoNaFala(transcricao) {
  */
 export function respostasDoConsentimento(transcricao) {
   const lista = Array.isArray(transcricao) ? transcricao : [];
-  return { rosto: respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO), idade: respostaDaIdade(lista) };
+  return { rosto: respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO, PERGUNTA_IDADE), idade: respostaDaIdade(lista) };
 }
 
 /**
@@ -453,7 +455,7 @@ export function respostasDoConsentimento(transcricao) {
  */
 export function conferirConsentimento(transcricao, args) {
   const lista = Array.isArray(transcricao) ? transcricao : [];
-  const falaRosto = args?.consentimento_rosto === true ? respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO) : null;
+  const falaRosto = args?.consentimento_rosto === true ? respostaA(lista, PERGUNTA_ROSTO, SOBRE_ROSTO, PERGUNTA_IDADE) : null;
   const rosto = falaRosto != null && respostaSim(falaRosto);
   const falaIdade = rosto && args?.maior_idade === true ? respostaDaIdade(lista) : null;
   const maior = falaIdade != null && respostaMaior(falaIdade);
