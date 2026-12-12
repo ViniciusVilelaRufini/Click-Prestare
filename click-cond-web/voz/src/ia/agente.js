@@ -17,7 +17,7 @@ import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { conferirConsentimento, idadeNaFala, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
+import { avaliarIdade, conferirConsentimento, idadeDita, idadeNaFala, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
@@ -128,6 +128,15 @@ const ORIENTACAO_ROSTO_PERGUNTAR = `Antes da foto, a pessoa precisa autorizar o 
 const ORIENTACAO_ROSTO_DE_NOVO = `A resposta sobre o rosto não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "${PERGUNTA_ROSTO}" Com um sim claro, chame tirar_foto de novo.`;
 const ORIENTACAO_SEM_CONSENTIMENTO = `Sem um sim claro ao rosto: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
 const ORIENTACAO_SEM_IDADE = `Sem resposta clara de 18 anos ou mais: não tire a foto. Siga sem o rosto: mande consentimento_rosto falso no avisar_morador e diga à pessoa: "${FALA_SEM_ROSTO}"`;
+/**
+ * 12/12 (desencontros k: sim-nao 6, prompt-x-codigo 10): quem já disse a idade ("Pode, tenho 35 anos" ao
+ * rosto, ou "Tenho trinta." a "Você tem mais de 18?", frase que a conferência não reconhece) ouvia de
+ * novo "Você tem 18 anos ou mais?" e, sem a pergunta na fala, o pedido saía sem a maioridade. Fora da
+ * resposta à pergunta da idade, só a idade DECLARADA conta ("tenho 35", "35 anos", "sou maior de
+ * idade", com a negação junto): "o final do CPF é 488" e "tenho 20 minutos" não são idade.
+ */
+const PERGUNTA_DE_IDADE = /\b(?:18|dezoito|idade|quantos anos)\b|\b(?:e|é) maior\b/i;
+const IDADE_DECLARADA = /\b(?:nao )?(?:tenho|fiz)\s+(?:\d{1,3}|[a-z]+(?: e [a-z]+)?)(?: anos)?$|(?<!\b(?:ha|faz|por|em|de|durante|ate) )\b(?:nao (?:tenho )?)?(?:\d{1,3}|[a-z]+(?: e [a-z]+)?) anos\b|\b(?:nao )?(?:sou )?(?:de maior|maior de idade)\b/;
 // Bancada 29/11 (noite 2): o morador chamado pela IA (chamar_morador) não atendeu ou recusou — o
 // serviço (fim do toque) e a API (recusa) mandam o mesmo texto. Sem aviso feito ainda, a IA é
 // orientada a oferecer o aviso pelo app e o cadastro normal (documento, rosto) volta a valer.
@@ -956,12 +965,52 @@ export function criarAgente({
    * do visitante na transcrição (consentimento.js); senão viram falso. A fala que justificou o sim é
    * a prova e vai no log, mascarada (sem documento nem telefone).
    */
+  /**
+   * 12/12 (desencontros k): a idade dita depois da pergunta do rosto fora da resposta à pergunta da idade
+   * que a conferência reconhece — a resposta a outra pergunta de idade da IA ("Você tem mais de 18?") ou
+   * a idade declarada em outra fala ("Pode, tenho 35 anos"). A última que decide vale: { avaliacao:
+   * 'maior' | 'menor', indice (na transcrição), anos }; null sem nenhuma.
+   */
+  function idadeJaDita() {
+    const lista = s.transcricao;
+    let desde = -1;
+    for (let k = lista.length - 1; k >= 0; k -= 1) {
+      if (lista[k].papel === 'ia' && dadoPedido(lista[k].texto) === 'rosto') { desde = k; break; }
+    }
+    if (desde < 0) return null;
+    let achada = null;
+    let aPerguntaDeIdade = false;
+    for (let k = desde + 1; k < lista.length; k += 1) {
+      const f = lista[k];
+      if (f.papel === 'ia') {
+        aPerguntaDeIdade = f.texto.includes('?') && PERGUNTA_DE_IDADE.test(f.texto);
+        continue;
+      }
+      if (f.papel !== 'visitante') continue;
+      const t = simplesFala(f.texto);
+      const trecho = aPerguntaDeIdade ? t : IDADE_DECLARADA.exec(t)?.[0];
+      const avaliacao = trecho ? avaliarIdade(trecho) : 'ambigua';
+      if (avaliacao !== 'ambigua') achada = { avaliacao, indice: k, anos: idadeDita(trecho) };
+    }
+    return achada;
+  }
+
   function conferirFala(entrada) {
     if (!entrada || typeof entrada !== 'object') return entrada;
     // C06 (12/12): a prova vem só da conferência abaixo — a que o modelo mandar é descartada.
     const { prova_consentimento: _doModelo, ...args } = entrada;
     if (args.consentimento_rosto !== true && args.maior_idade !== true) return args;
     const c = conferirConsentimento(s.transcricao, args);
+    // 12/12 (desencontros k): sem resposta clara à pergunta da idade, vale a idade (18+) já dita em outra fala.
+    if (args.maior_idade === true && c.consentimento_rosto && !c.maior_idade && idadeNaFala(s.transcricao).avaliacao === 'ambigua') {
+      const dita = idadeJaDita();
+      if (dita?.avaliacao === 'maior') {
+        const idade = mascararTranscricao(s.transcricao)[dita.indice]?.texto ?? '[removido]';
+        c.maior_idade = true;
+        c.prova = { ...c.prova, idade, ...(dita.anos >= 18 ? { idade_anos: dita.anos } : {}) };
+        c.idadeFora = idade;
+      }
+    }
     const saida = { ...args };
     if (args.consentimento_rosto === true) saida.consentimento_rosto = c.consentimento_rosto;
     if (args.maior_idade === true) saida.maior_idade = c.maior_idade;
@@ -974,7 +1023,7 @@ export function criarAgente({
       // a decisão acima segue na transcrição bruta.
       const mascaradas = respostasDoConsentimento(mascararTranscricao(s.transcricao));
       const rosto = mascaradas.rosto ?? '[removido]';
-      const idade = mascaradas.idade ?? '[removido]';
+      const idade = c.idadeFora ?? mascaradas.idade ?? '[removido]';
       log.info(`${tag} consentimento_rosto mantido: rosto=${fala(rosto)} idade=${fala(idade)}`);
       // C06 (12/12): a prova ia só ao journald e à transcrição (30 dias); agora segue no pedido e fica
       // gravada com a declaração. Mascarada (sem documento nem telefone) e curta.
@@ -1012,6 +1061,16 @@ export function criarAgente({
     }
     const { perguntas, avaliacao } = idadeNaFala(s.transcricao);
     if (avaliacao === 'maior') return null;
+    // 12/12 (desencontros k): a idade já dita fora da pergunta da idade vale; menor, nunca foto.
+    const dita = avaliacao === 'ambigua' ? idadeJaDita() : null;
+    if (dita?.avaliacao === 'maior') {
+      log.info(`${tag} tirar_foto: a idade já foi dita (18 ou mais) fora da pergunta da idade; segue`);
+      return null;
+    }
+    if (dita?.avaliacao === 'menor') {
+      log.info(`${tag} tirar_foto recusada: a idade dita é menor de 18; segue sem rosto`);
+      return { ok: false, motivo: 'sem_idade', orientacao: ORIENTACAO_SEM_IDADE };
+    }
     if (avaliacao === 'ambigua' && perguntas < 2 && !s.fotoSegurada.idade) {
       s.fotoSegurada.idade = true;
       log.info(`${tag} tirar_foto segurada: a resposta da idade não ficou clara (${perguntas ? 'resposta não clara' : 'sem a pergunta'}; a IA pergunta)`);

@@ -319,3 +319,63 @@ test('(h) a dúvida de língua manda perguntar "Você fala português?" numa per
   assert.match(duvida, /espere a resposta/);
   assert.doesNotMatch(duvida, /continue o atendimento normal/);
 });
+
+// ------------------------------------------------------------ (k) quem já disse a idade não é perguntado de novo
+
+const ROSTO = 'Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não.';
+const AVISO_COM_ROSTO = { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true };
+
+test('(k) a idade dita junto do sim ao rosto ("Pode, tenho 35 anos") vale: a foto segue sem perguntar a idade e o pedido leva a maioridade', async () => {
+  for (const [fala, anos] of [['Pode, tenho 35 anos.', 35], ['Autorizo, tenho quarenta.', 40], ['Claro, já tenho 60 anos, pode tirar.', 60], ['Sim, sou maior de idade.', undefined]]) {
+    const t = await conversando();
+    t.motor.falarIa(ROSTO);
+    t.motor.falarUsuario(fala);
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.notEqual(r.motivo, 'idade_nao_clara', `${fala}: ${JSON.stringify(r)}`);
+    assert.equal(t.api.de('iaFoto').length, 1, fala);
+    await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+    const corpo = t.api.de('iaPedido')[0][2];
+    assert.deepEqual([corpo.consentimento_rosto, corpo.maior_idade], [true, true], fala);
+    assert.equal(corpo.prova_consentimento.idade_anos, anos, fala);
+    assert.ok(corpo.prova_consentimento.idade.length > 0, fala);
+  }
+});
+
+test('(k) a idade respondida a uma pergunta com outra frase ("Você tem mais de 18?" → "Tenho trinta.") vale', async () => {
+  for (const pergunta of ['Você tem mais de 18?', 'Você tem dezoito ou mais?', 'E você é maior de idade?']) {
+    const t = await conversando();
+    t.motor.falarIa(ROSTO);
+    t.motor.falarUsuario('Sim, pode.');
+    t.motor.falarIa(pergunta);
+    t.motor.falarUsuario('Tenho trinta.');
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.notEqual(r.motivo, 'idade_nao_clara', `${pergunta}: ${JSON.stringify(r)}`);
+    await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+    assert.equal(t.api.de('iaPedido')[0][2].maior_idade, true, pergunta);
+  }
+});
+
+test('(k) menor dita junto do sim ao rosto nunca tem foto; número que não é idade não conta como idade', async () => {
+  for (const fala of ['Pode, tenho 16.', 'Sim, pode. Tenho 15 anos.', 'Sim, tenho dezessete anos.']) {
+    const t = await conversando();
+    t.motor.falarIa(ROSTO);
+    t.motor.falarUsuario(fala);
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.equal(r.ok, false, fala);
+    assert.equal(r.motivo, 'sem_idade', `${fala}: ${JSON.stringify(r)}`);
+    assert.equal(t.api.de('iaFoto').length, 0, fala);
+    await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+    assert.equal(t.api.de('iaPedido')[0][2].maior_idade, false, fala);
+  }
+  // Sem idade dita: a pergunta da idade continua (o CPF e os minutos não são idade).
+  for (const fala of ['Sim, pode, o final do CPF é 488 52.', 'Pode, tenho 20 minutos só.', 'Pode, moro aqui há 20 anos.', 'Sim, pode.']) {
+    const t = await conversando();
+    t.motor.falarIa(ROSTO);
+    t.motor.falarUsuario(fala);
+    const r = await t.motor.chamarFerramenta('tirar_foto', {});
+    assert.equal(r.motivo, 'idade_nao_clara', `${fala}: ${JSON.stringify(r)}`);
+    assert.equal(t.api.de('iaFoto').length, 0, fala);
+    await t.motor.chamarFerramenta('avisar_morador', AVISO_COM_ROSTO);
+    assert.equal(t.api.de('iaPedido')[0][2].maior_idade, false, fala);
+  }
+});
