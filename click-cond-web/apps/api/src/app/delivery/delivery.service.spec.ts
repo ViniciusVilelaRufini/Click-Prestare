@@ -173,7 +173,7 @@ describe('DeliveryService', () => {
       }
     });
     const notifications: any = { sendPushNotification: jest.fn(async () => undefined) };
-    const tenant: any = { assertCondominio: jest.fn(async () => undefined), assertEntidade: jest.fn(async () => undefined) };
+    const tenant: any = { assertCondominio: jest.fn(async () => undefined), assertEntidade: jest.fn(async () => undefined), assertOperadorCom: jest.fn(async () => undefined) };
     return {
       service: new DeliveryService(prisma, notifications, tenant, { exigirArquivoDoRegistro: jest.fn(async () => undefined) } as any),
       atendimentos,
@@ -511,12 +511,11 @@ describe('DeliveryService', () => {
   });
 
   // varredura 30/11: o turno é texto livre do porteiro; só o papel do token vale.
-  it('porteiro com turno "Admin" não gere entregadores (editar nem cadastrar)', async () => {
+  // 11/12 (pedido do dono): o porteiro cadastra e edita dados; bloquear continua só do síndico.
+  it('porteiro com turno "Admin" não bloqueia entregador', async () => {
     const { service } = montar();
 
-    await expect(service.atualizarEntregador(7, { nome: 'X' }, porteiroTurnoAdmin))
-      .rejects.toBeInstanceOf(ForbiddenException);
-    await expect(service.criarEntregador({ id_condominio: 1, nome: 'Novo' }, porteiroTurnoAdmin))
+    await expect(service.atualizarEntregador(7, { status: 'BLOQUEADO', motivo_bloqueio: 'X' }, porteiroTurnoAdmin))
       .rejects.toBeInstanceOf(ForbiddenException);
   });
 
