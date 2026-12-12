@@ -54,6 +54,10 @@ export function lerConfig(env) {
       soletracao: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_SOLETRACAO).toLowerCase())
         ? texto(env.VOZ_IA_SOLETRACAO).toLowerCase()
         : 'log',
+      // C09 (12/12): só "1" (ou "true") toca o aviso de gravação como som fixo (sound:prestare/aviso-ia,
+      // deploy/gerar-sons.sh) antes de o áudio do facial ir ao motor; desligado, a própria IA diz o aviso
+      // (uma voz só, decisão de 28/11). Ligar só com o som instalado na EC2 (sem ele, a IA diz o aviso).
+      avisoSom: ['1', 'true'].includes(texto(env.VOZ_IA_AVISO_SOM).toLowerCase()),
       provaNumeros: texto(env.VOZ_IA_PROVA_NUMEROS),
       provaContas: texto(env.VOZ_IA_PROVA_CONTAS),
       precos: texto(env.VOZ_IA_PRECOS),

@@ -90,12 +90,12 @@ const ia = {
     motorPara,
     abrirMidia,
     log,
-    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos, vigia: cfg.ia.vigia, conferirNome: cfg.ia.conferirNome, soletracao: cfg.ia.soletracao, modo },
+    config: { modelo: cfg.ia.modelo, voz: cfg.ia.voz, sensibilidade: cfg.ia.sensibilidade, precos, vigia: cfg.ia.vigia, conferirNome: cfg.ia.conferirNome, soletracao: cfg.ia.soletracao, avisoSom: cfg.ia.avisoSom, modo },
     registrarCanal,
   }),
 };
 log.info(cfg.ia.ativa
-  ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}, vigia de mídia ${cfg.ia.vigia}, conferência do nome ${cfg.ia.conferirNome}, soletração ${cfg.ia.soletracao}`
+  ? `[ia] portaria virtual ligada: até ${cfg.ia.maxSessoes} sessões; ${cfg.ia.modelo}, voz ${cfg.ia.voz}, região ${cfg.ia.regiao}, vigia de mídia ${cfg.ia.vigia}, conferência do nome ${cfg.ia.conferirNome}, soletração ${cfg.ia.soletracao}, aviso ${cfg.ia.avisoSom ? 'em som' : 'pela IA'}`
   : '[ia] portaria virtual desligada (VOZ_IA_ATIVA)');
 
 // Escuta do porteiro (a IA transcreve a voz do visitante no painel): só com VOZ_ESCUTA_ATIVA=1.

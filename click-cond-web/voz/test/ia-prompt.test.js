@@ -4,7 +4,7 @@ import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergenci
 import { horaSaoPaulo } from '../src/ia/hora.js';
 import { FERRAMENTAS } from '../src/ia/ferramentas.js';
 
-const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
+const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio.';
 
 const ctx = (over = {}) => ({
   condominio: 'Residencial Boa Vista',
@@ -39,6 +39,33 @@ test('prompt manda a primeira fala ser o aviso de gravação, numa voz só', () 
   const p = montarPrompt(ctx());
   assert.ok(p.includes(AVISO), 'o aviso exato está no prompt');
   assert.doesNotMatch(p, /já foi tocado/);
+});
+
+// C09 (auditoria 12/12): o aviso cita a câmera e a finalidade, sem passar de uma frase depois do título.
+test('C09: o aviso de gravação cita a imagem da câmera e a segurança do condomínio, curto', () => {
+  assert.match(AVISO_GRAVACAO, /imagem da câmera/);
+  assert.match(AVISO_GRAVACAO, /segurança do condomínio/);
+  assert.equal(AVISO_GRAVACAO.split('. ').length, 2, 'o título e uma frase');
+  assert.ok(AVISO_GRAVACAO.length <= 160);
+});
+
+// C09: com VOZ_IA_AVISO_SOM o aviso é tocado (som fixo) antes de o áudio ir ao motor; a IA só o diz
+// quando o som não tocou (a abertura decide), e nunca o repete depois do som.
+test('C09: com o aviso em som, o prompt e a abertura não pedem para a IA repetir o aviso já tocado', () => {
+  const p = montarPrompt(ctx(), Date.now(), { avisoSom: true });
+  assert.doesNotMatch(p, /Sua primeira fala é sempre exatamente/);
+  assert.match(p, /só quando a mensagem \[sistema\] do começo pedir/);
+  const tocado = abertura(ctx(), Date.now(), { avisoTocado: true });
+  assert.doesNotMatch(tocado, /Comece dizendo exatamente/);
+  assert.match(tocado, /já foi tocado ao visitante: não o repita/);
+  assert.ok(tocado.includes(AVISO_GRAVACAO), 'a transcrição guarda o texto que foi tocado');
+  const naoTocou = abertura(ctx(), Date.now(), { avisoTocado: false });
+  assert.match(naoTocou, /Comece dizendo exatamente/);
+  const pe = montarPromptEmergencia(ctx(), Date.now(), { avisoSom: true });
+  assert.doesNotMatch(pe, /Sua primeira fala é sempre exatamente: "Portaria/);
+  const ae = aberturaEmergencia(ctx(), Date.now(), { avisoTocado: true });
+  assert.match(ae, /Comece dizendo exatamente: "Todos os atendimentos/);
+  assert.match(ae, /já foi tocado ao visitante/);
 });
 
 test('prompt tem as regras fixas: não abre portão, não fala de morador, emergência 190/193, [sistema]', () => {

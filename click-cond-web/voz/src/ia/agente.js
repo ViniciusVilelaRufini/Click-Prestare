@@ -63,6 +63,10 @@ const TETO_OPERACAO_MS = 3_000; // ARI, mídia ou motor que travarem não segura
 const TETO_ABERTURA_MS = 6_000;
 const ESPERAS_FIM_MS = [1_000, 2_000]; // 2 novas tentativas do ia/fim
 const SOM_ESPERA = 'sound:prestare/beep'; // enquanto a sessão abre
+// C09 (12/12): o aviso de gravação como som fixo (o texto do AVISO_GRAVACAO, deploy/gerar-sons.sh), no
+// lugar do beep, com VOZ_IA_AVISO_SOM. Uns 9 s de fala: o teto cobre o som inteiro com folga.
+const SOM_AVISO_IA = 'sound:prestare/aviso-ia';
+const TETO_AVISO_SOM_MS = 15_000;
 const MAX_FALAS = 200;
 const MAX_FALA = 500;
 // Leva 3, R1: a IA disse que avisou o morador sem chamar avisar_morador. Espera um pouco (a ferramenta
@@ -203,6 +207,7 @@ export function criarAgente({
   const vigia = config.vigia ?? 'encerrar'; // vigia de mídia: encerrar | log | desligado
   const conferirNome = config.conferirNome ?? 'desligado'; // conferência do nome: ligado | primeiro | log | desligado
   const soletracao = config.soletracao ?? 'desligado'; // leitura da soletração (N7): ligado | log | desligado
+  const avisoSom = config.avisoSom === true; // C09: o aviso de gravação tocado como som antes da IA
   const emergencia = config.modo === 'emergencia'; // R-emerg: a vaga reservada
   const limiteMs = emergencia ? LIMITE_EMERGENCIA_MS : LIMITE_MS;
   const tetoCorteMs = emergencia ? TETO_CORTE_EMERGENCIA_MS : TETO_CORTE_MS;
@@ -1140,8 +1145,18 @@ export function criarAgente({
     s.tempo.corteEm = s.inicio + limiteMs;
     s.tempo.h = agendar(conferirTempo, s.tempo.corteEm - AVISO_TEMPO_MS - relogio());
 
-    // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem.
-    const espera = comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
+    // Som curto no facial enquanto a mídia, o externalMedia e o motor abrem. C09 (12/12): com o aviso em
+    // som (VOZ_IA_AVISO_SOM), o aviso de gravação toca no lugar do beep, inteiro, antes de o facial entrar
+    // na ponte e de qualquer áudio dele ir ao motor (Bedrock nos EUA). Se não tocar (arquivo ausente, ARI
+    // fora, teto), a abertura manda a IA dizer o aviso, como sem o som.
+    let avisoTocado = false;
+    const espera = avisoSom
+      ? comTeto(async () => {
+        const estado = await ari.tocar(canalOrigem, SOM_AVISO_IA);
+        avisoTocado = estado !== 'failed';
+        if (!avisoTocado) log.warn(`${tag} aviso de gravação em som não tocou (${estado}): a IA diz o aviso`);
+      }, TETO_AVISO_SOM_MS, 'aviso de gravação em som')
+      : comTeto(() => ari.tocar(canalOrigem, SOM_ESPERA), TETO_OPERACAO_MS, 'som de espera');
     const cancelada = async () => {
       if (!s.motivoFim) return false;
       await s.fim;
@@ -1156,7 +1171,7 @@ export function criarAgente({
 
       s.motor = motorPara(modelo);
       const sessao = Promise.resolve().then(() => s.motor.iniciar({
-        sistema: emergencia ? montarPromptEmergencia(ctx, relogio()) : montarPrompt(ctx, relogio(), { conferirNome }),
+        sistema: emergencia ? montarPromptEmergencia(ctx, relogio(), { avisoSom }) : montarPrompt(ctx, relogio(), { conferirNome, avisoSom }),
         voz,
         ferramentas: ferramentasDoMotor(emergencia),
         sensibilidade,
@@ -1173,7 +1188,9 @@ export function criarAgente({
       s.motorAberto = resultado === 'ok';
       if (await cancelada()) return { ok: false };
 
-      await espera; // o som termina antes de o facial entrar na ponte
+      // O som termina antes de o facial entrar na ponte. C09: o aviso que estourou o teto conta como não
+      // tocado (a IA repete: melhor duas vezes do que nenhuma).
+      if ((await espera) !== 'ok') avisoTocado = false;
       await s.ponteIa.juntar({ atendidoEm: atendidoEm ?? s.inicio });
       if (await cancelada()) return { ok: false };
     } catch (e) {
@@ -1186,7 +1203,7 @@ export function criarAgente({
     s.conversando = true;
     s.ultimaAtividade = relogio();
     s.midia.aoAudio((pcm) => s.motor.enviarAudio(pcm));
-    enviarSistema(emergencia ? aberturaEmergencia(ctx, relogio()) : abertura(ctx, relogio()));
+    enviarSistema(emergencia ? aberturaEmergencia(ctx, relogio(), { avisoTocado }) : abertura(ctx, relogio(), { avisoTocado }));
     agendar(passo, PASSO_MS);
     if (vigia !== 'desligado') {
       // Sem áudio saindo para o facial com a IA falando: erro em ~5 s, em vez de 3 min mudos.

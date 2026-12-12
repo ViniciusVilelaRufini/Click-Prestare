@@ -190,6 +190,45 @@ test('iniciar toca a espera no facial antes de juntar a IA à ponte e manda a ab
   assert.ok(t.canaisRegistrados.has('prestare-ia-ralo-u1'));
 });
 
+// C09 (auditoria 12/12): o aviso dependia do modelo e o áudio do facial já ia ao motor antes dele. Com
+// VOZ_IA_AVISO_SOM o aviso é um som fixo tocado no lugar do beep, inteiro, antes de o facial entrar na
+// ponte e de qualquer áudio ir ao motor; a IA não o repete. Se o som não tocar, a IA diz o aviso.
+test('C09: com o aviso em som, ele toca antes da ponte e do áudio ao motor, e a IA não repete', async () => {
+  const t = await montar({ config: { avisoSom: true } });
+  let tocando = null;
+  t.ari.tocar = async (c, media) => {
+    t.ari.ops.push(['tocar', c, media]);
+    await new Promise((r) => { tocando = r; });
+    return 'done';
+  };
+  let r = null;
+  t.iniciar().then((x) => { r = x; });
+  await assentar();
+  await t.tempo.avancar(1000);
+  assert.deepEqual(t.ari.de('tocar'), [['tocar', 'fac1', 'sound:prestare/aviso-ia']]);
+  assert.equal(r, null, 'espera o aviso terminar');
+  assert.ok(t.ari.de('adicionarNaPonte').every((o) => !o[2].includes('fac1')), 'o facial só entra depois do aviso');
+  assert.equal(t.midias[0].receber, null, 'nenhum áudio do facial vai ao motor durante o aviso');
+  tocando();
+  await assentar();
+  await t.tempo.avancar(1000);
+  assert.equal(r?.ok, true);
+  assert.deepEqual(t.ari.de('adicionarNaPonte').at(-1), ['adicionarNaPonte', 'ponte-ia', ['fac1']]);
+  assert.doesNotMatch(t.motor.textos[0], /Comece dizendo exatamente/);
+  assert.match(t.motor.textos[0], /já foi tocado ao visitante: não o repita/);
+  assert.doesNotMatch(t.motor.opcoes.sistema, /Sua primeira fala é sempre exatamente/);
+});
+
+test('C09: aviso em som que falhou (arquivo ausente, ARI fora) → a IA diz o aviso', async () => {
+  for (const tocar of [async () => 'failed', async () => { throw new Error('Media not found'); }]) {
+    const t = await montar({ config: { avisoSom: true } });
+    t.ari.tocar = tocar;
+    assert.equal((await t.iniciar()).ok, true);
+    assert.match(t.motor.textos[0], /Comece dizendo exatamente/);
+    assert.ok(t.motor.textos[0].includes(AVISO_GRAVACAO));
+  }
+});
+
 test('prompt e abertura usam o relógio do agente (21:30 UTC → 18:30 e boa noite)', async () => {
   const t = await montar({ inicio: Date.UTC(2026, 10, 28, 21, 30) });
   assert.equal((await t.iniciar()).ok, true);

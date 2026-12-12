@@ -33,6 +33,9 @@ declare -A TEXTOS=(
   [portaria-virtual-indisponivel]="A portaria virtual está indisponível no momento. Use o aplicativo do morador ou o PIN do convite."
   # R-lgpd (30/11): tocado só para o visitante no início da escuta (porteiro/00 e morador no app).
   [aviso-registro]="Esta chamada pode ser registrada."
+  # C09 (12/12): o aviso da portaria virtual tocado antes da IA (VOZ_IA_AVISO_SOM=1); o mesmo texto do
+  # AVISO_GRAVACAO de src/ia/prompt.js (teste em configs.test.js).
+  [aviso-ia]="Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio."
 )
 
 # quer <nome>: sem nomes na linha de comando, todos; senão só os citados.
