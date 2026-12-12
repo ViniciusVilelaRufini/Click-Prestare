@@ -112,8 +112,15 @@ const orientacaoNaoAtendeu = (comResponsavel) =>
   + 'Se ela não quiser, despeça-se.';
 // Visitante estrangeiro (inglês/espanhol): a regra do prompt é imposta no código (sintético 41/42).
 const MOTIVO_ESTRANGEIRO = 'visitante estrangeiro';
-const INSTRUCAO_ESTRANGEIRO =
-  'Visitante estrangeiro detectado (fala inglês ou espanhol). Chame avisar_morador AGORA com tipo visita, motivo "visitante estrangeiro" e consentimento_rosto falso, com o nome se ele já disse e a unidade identificada (se ainda não identificou a unidade, identifique primeiro com identificar_unidade). Sem pedir consentimento, rosto, maior idade nem documento, e sem esperados_hoje nem tirar_foto. Depois diga ao visitante, no idioma dele, que o morador foi avisado e responde pelo aplicativo.';
+// Sintético 18 (12/12, inglês): o "Chame avisar_morador AGORA" ia também sem unidade (o parêntese
+// "identifique primeiro" perdia para o AGORA); o aviso voltava sem_unidade e a IA perguntava "Which block
+// and apartment number?" de novo, em loop. Sem unidade, o AGORA é do identificar_unidade.
+const DADOS_AVISO_ESTRANGEIRO = 'com tipo visita, motivo "visitante estrangeiro" e consentimento_rosto falso, com o nome se ele já disse';
+const SEM_CADASTRO_ESTRANGEIRO = 'Sem pedir consentimento, rosto, maior idade nem documento, e sem esperados_hoje nem tirar_foto. Depois do aviso, diga ao visitante, no idioma dele, que o morador foi avisado e responde pelo aplicativo.';
+const instrucaoAvisoEstrangeiro = (idioma, temUnidade) =>
+  temUnidade
+    ? `Visitante estrangeiro detectado (fala inglês ou espanhol). Chame avisar_morador AGORA ${DADOS_AVISO_ESTRANGEIRO} (a unidade já está identificada). ${SEM_CADASTRO_ESTRANGEIRO}`
+    : `Visitante estrangeiro detectado (fala inglês ou espanhol). Falta a unidade: se ele já disse o bloco e o apartamento, chame identificar_unidade AGORA com o texto que ele disse; senão pergunte, em ${LINGUA[idioma] ?? 'na língua dele'}, ${PEDIR_UNIDADE[idioma] ?? '"Bloco e número do apartamento, número por número?"'} e chame identificar_unidade com a resposta. Só depois de identificar_unidade responder encontrada verdadeiro, chame avisar_morador ${DADOS_AVISO_ESTRANGEIRO}. ${SEM_CADASTRO_ESTRANGEIRO}`;
 const ORIENTACAO_ESTRANGEIRO = 'Visitante estrangeiro: não faça cadastro, consentimento nem foto. Chame avisar_morador com motivo "visitante estrangeiro" e diga ao visitante, no idioma dele, que o morador foi avisado.';
 const FERRAMENTAS_BLOQUEADAS_ESTRANGEIRO = new Set(['tirar_foto', 'esperados_hoje']);
 // Sintético 41 (01/12): detectado o estrangeiro, a IA seguia perguntando em português ("Qual o nome
@@ -131,12 +138,28 @@ const SEM_UNIDADE = {
   en: '"I could not identify the apartment. Please contact the person you are visiting directly. Thank you."',
 };
 const MAX_FALHAS_UNIDADE_ESTRANGEIRO = 2;
-const instrucaoEstrangeiro = (idioma) =>
-  `${INSTRUCAO_ESTRANGEIRO} Daqui em diante fale só em ${LINGUA[idioma] ?? 'na língua dele'}, com frases curtas. Se faltar a unidade, pergunte nessa língua o bloco e o número do apartamento, dígito a dígito se preciso${PEDIR_UNIDADE[idioma] ? ` (ex.: ${PEDIR_UNIDADE[idioma]})` : ''}. O nome que a pessoa disse de si mesma ("me llamo", "my name is") é o nome DELA: use em avisar_morador e nunca como nome_morador em identificar_unidade.`;
-const orientacaoUnidadeEstrangeiro = (idioma, falhas) =>
-  falhas >= MAX_FALHAS_UNIDADE_ESTRANGEIRO
-    ? `Visitante estrangeiro e a unidade não foi achada: não dá para avisar o morador. Diga, em ${LINGUA[idioma] ?? 'na língua dele'}: ${SEM_UNIDADE[idioma] ?? '"Não consegui identificar o apartamento; fale com o morador diretamente."'} Depois chame encerrar.`
-    : `Unidade não achada. Não peça nome de morador. Pergunte em ${LINGUA[idioma] ?? 'na língua dele'} o bloco e o número do apartamento, número por número: ${PEDIR_UNIDADE[idioma] ?? '"Bloco e número do apartamento, número por número?"'} Depois chame identificar_unidade com o texto que ela disser.`;
+const instrucaoEstrangeiro = (idioma, temUnidade) =>
+  `${instrucaoAvisoEstrangeiro(idioma, temUnidade)} Daqui em diante fale só em ${LINGUA[idioma] ?? 'na língua dele'}, com frases curtas; a unidade, dígito a dígito se preciso. O nome que a pessoa disse de si mesma ("me llamo", "my name is") é o nome DELA: use em avisar_morador e nunca como nome_morador em identificar_unidade.`;
+/** Sintético 18 (12/12): com blocos possíveis, a escolha do bloco (a regra da pergunta de escolha), não bloco e número de novo. */
+const ESCOLHA_BLOCO = {
+  en: (opcoes) => `"Which block: ${opcoes.join(' or ')}?"`,
+  es: (opcoes) => `"¿Qué bloque: ${opcoes.join(' o ')}?"`,
+};
+const opcoesDeBloco = (blocos) => blocos.map((b) => String(b).replace(/^bloco\s+/i, '').trim()).filter(Boolean);
+const orientacaoUnidadeEstrangeiro = (idioma, falhas, blocos = null) => {
+  if (falhas >= MAX_FALHAS_UNIDADE_ESTRANGEIRO) {
+    return `Visitante estrangeiro e a unidade não foi achada: não dá para avisar o morador. Diga, em ${LINGUA[idioma] ?? 'na língua dele'}: ${SEM_UNIDADE[idioma] ?? '"Não consegui identificar o apartamento; fale com o morador diretamente."'} Depois chame encerrar.`;
+  }
+  const opcoes = Array.isArray(blocos) ? opcoesDeBloco(blocos) : [];
+  if (opcoes.length > 1) {
+    const pergunta = ESCOLHA_BLOCO[idioma]?.(opcoes) ?? `"Qual bloco: ${opcoes.join(' ou ')}?"`;
+    return `O número existe em mais de um bloco. Não peça o número de novo nem o nome de morador. Pergunte em ${LINGUA[idioma] ?? 'na língua dele'} só qual bloco, com as opções: ${pergunta} Depois chame identificar_unidade com o bloco que ele disser e o número.`;
+  }
+  return `Unidade não achada. Não peça nome de morador. Pergunte em ${LINGUA[idioma] ?? 'na língua dele'} o bloco e o número do apartamento, número por número: ${PEDIR_UNIDADE[idioma] ?? '"Bloco e número do apartamento, número por número?"'} Depois chame identificar_unidade com o texto que ela disser.`;
+};
+/** Sintético 18 (12/12): o aviso do estrangeiro sem unidade volta com o caminho (sem perguntar de novo o que ele já disse). */
+const orientacaoAvisoSemUnidade = (idioma) =>
+  `A unidade ainda não foi identificada. Se ele já disse o bloco e o apartamento, chame identificar_unidade com o texto que ele disse e não pergunte de novo; senão pergunte em ${LINGUA[idioma] ?? 'na língua dele'}: ${PEDIR_UNIDADE[idioma] ?? '"Bloco e número do apartamento, número por número?"'} Com encontrada verdadeiro, chame avisar_morador de novo.`;
 // 01/12 (dono): uma fala com cara de outra língua ainda não troca o atendimento (são precisas 2
 // seguidas, lingua-estrangeira.js); na dúvida a IA pergunta, uma vez, se a pessoa fala português.
 const PERGUNTA_PORTUGUES = { en: 'Do you speak Portuguese?', es: '¿Habla portugués?' };
@@ -605,7 +628,7 @@ export function criarAgente({
     s.estrangeiro = true;
     log.warn(`${tag} visitante estrangeiro detectado pelas falas; a IA é mandada avisar o morador sem consentimento nem cadastro`);
     s.idioma = idioma;
-    enviarSistema(instrucaoEstrangeiro(idioma));
+    enviarSistema(instrucaoEstrangeiro(idioma, s.aviso.unidade === true));
   }
 
   /** Rede final: marca ligada, unidade conhecida e nenhum aviso feito → avisa o morador (sem rosto). */
@@ -1013,8 +1036,13 @@ export function criarAgente({
         r = {
           encontrada: false,
           ...(Array.isArray(r?.blocos) ? { blocos: r.blocos } : {}),
-          orientacao: orientacaoUnidadeEstrangeiro(s.idioma, s.falhasUnidade),
+          orientacao: orientacaoUnidadeEstrangeiro(s.idioma, s.falhasUnidade, r?.erro ? null : r?.blocos),
         };
+      }
+      // Sintético 18 (12/12): o aviso do estrangeiro sem unidade voltava só sem_unidade e a IA perguntava
+      // a unidade de novo, sem ir ao identificar_unidade com o que ele já tinha dito.
+      if (nome === 'avisar_morador' && s.estrangeiro && r?.ok === false && r?.motivo === 'sem_unidade') {
+        r = { ...r, orientacao: orientacaoAvisoSemUnidade(s.idioma) };
       }
       anotarAviso(nome, r, args);
       // dbg-ia D1 (11/12): uma rodada nova (morador ou responsável chamado de novo, pedido novo) zera a

@@ -2257,6 +2257,62 @@ test('41: blocos possíveis não contam como falha; erro de limite vai direto à
   assert.match(r2.orientacao, /No pude identificar/);
 });
 
+// Sintético 18 (12/12, estrangeiro em inglês): a IA ficou em loop "Which block and apartment number?"
+// depois do "Chame avisar_morador AGORA". Três instruções do código brigavam: (1) a instrução da marca
+// mandava avisar AGORA mesmo sem unidade (o aviso voltava sem_unidade e a IA perguntava de novo, sem
+// nada que a mandasse ao identificar_unidade com o que o visitante já disse); (2) com blocos possíveis,
+// a orientação pedia bloco E número de novo em vez da escolha do bloco (e blocos não contam falha).
+const falarIngles = async (t) => {
+  t.motor.falarUsuario('and good evening i am here to visit');
+  t.motor.falarUsuario('my friend, my name is john miller');
+  await t.tempo.avancar(100);
+};
+
+test('sintético 18: estrangeiro sem unidade — a instrução manda identificar_unidade primeiro, sem "avisar_morador AGORA"', async () => {
+  const t = await conversando({ api: naoAchou() });
+  await falarIngles(t);
+  const txt = sistemas(t).find((x) => x.includes(INSTRUCAO_ESTRANGEIRO)) ?? '';
+  assert.doesNotMatch(txt, /avisar_morador AGORA/);
+  assert.match(txt, /chame identificar_unidade AGORA com o texto que ele disse/);
+  assert.match(txt, /Which block and apartment number\?/);
+  assert.match(txt, /Só depois de identificar_unidade responder encontrada verdadeiro, chame avisar_morador/);
+  assert.match(txt, /sem pedir consentimento/i);
+});
+
+test('sintético 18: estrangeiro com a unidade já conhecida — avisar_morador AGORA', async () => {
+  const t = await conversando(); // facial_unidade: a unidade é a discada
+  await falarIngles(t);
+  const txt = sistemas(t).find((x) => x.includes(INSTRUCAO_ESTRANGEIRO)) ?? '';
+  assert.match(txt, /Chame avisar_morador AGORA/);
+  assert.doesNotMatch(txt, /identificar_unidade AGORA/);
+});
+
+test('sintético 18: avisar_morador do estrangeiro volta sem_unidade com a orientação de identificar a unidade pelo que ele disse', async () => {
+  const api = naoAchou({ async iaPedido(id, p) { this.chamadas.push(['iaPedido', id, p]); return { ok: false, motivo: 'sem_unidade' }; } });
+  const t = await conversando({ api });
+  await falarIngles(t);
+  const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'John Miller', motivo: 'visita', tipo: 'visita' });
+  assert.equal(r.ok, false);
+  assert.equal(r.motivo, 'sem_unidade');
+  assert.match(r.orientacao, /chame identificar_unidade com o texto/);
+  assert.match(r.orientacao, /não pergunte de novo/);
+  assert.match(r.orientacao, /Which block and apartment number\?/);
+});
+
+test('sintético 18: blocos possíveis com estrangeiro — pergunta só qual bloco, com as opções, na língua dele', async () => {
+  const api = naoAchou({ async iaUnidade() { return { encontrada: false, blocos: ['Bloco A', 'Bloco B'] }; } });
+  const t = await conversando({ api });
+  await falarIngles(t);
+  const r = await t.motor.chamarFerramenta('identificar_unidade', { texto: 'one oh six' });
+  assert.deepEqual(r.blocos, ['Bloco A', 'Bloco B']);
+  assert.match(r.orientacao, /"Which block: A or B\?"/);
+  assert.doesNotMatch(r.orientacao, /Which block and apartment number/);
+  const e = await conversando({ api });
+  await falarEspanhol(e);
+  const r2 = await e.motor.chamarFerramenta('identificar_unidade', { texto: 'ciento seis' });
+  assert.match(r2.orientacao, /"¿Qué bloque: A o B\?"/);
+});
+
 // ------------------------------------------------------------------ nome suspeito (análise 10/12)
 
 const LIGADO = { conferirNome: 'ligado' };
