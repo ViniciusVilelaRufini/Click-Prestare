@@ -17,7 +17,7 @@ import { FERRAMENTAS, LIMITES_PADRAO, criarExecutor } from './ferramentas.js';
 import { custoUsd, PRECOS_USD_POR_MILHAO } from './custo.js';
 import { criarPonteIa, ESPERA_ACK_MS, PREFIXO_RALO } from './ponte-ia.js';
 import { vigiarMidia } from './vigia-midia.js';
-import { conferirConsentimento, idadeNaFala, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
+import { conferirConsentimento, idadeNaFala, perguntaDeVolta, respostasDoConsentimento, rostoNaFala, VERSAO_PERGUNTAS_CONSENTIMENTO } from './consentimento.js';
 import { avaliarLingua, ehNomeDoVisitante, negouPortugues, nomeEstrangeiro } from './lingua-estrangeira.js';
 import { mascararTranscricao } from './mascara.js';
 import { palavrasSuspeitas, orientacaoSoletrar, ORIENTACAO_REPETIR_NOME } from './nome-suspeito.js';
@@ -483,6 +483,10 @@ export function criarAgente({
       return;
     }
     if (s.soletrado?.aguardandoResposta) {
+      // Desencontros (12/12): a pergunta de volta ("O quê?", "Não entendi") não é a resposta à
+      // confirmação — consumia a espera (a correção seguinte era ignorada) e o "Não entendi" descartava
+      // a soletração certa. Vale a fala depois da IA repetir.
+      if (perguntaDeVolta(t)) return;
       s.soletrado.aguardandoResposta = false;
       if (NEGA_CONFIRMACAO.test(t)) {
         // Revisão N7: só a última soletração cai (a do sobrenome não leva junto a do primeiro nome); se

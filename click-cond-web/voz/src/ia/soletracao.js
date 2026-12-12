@@ -68,8 +68,16 @@ const ACENTOS = new Map([
 const CEDILHA = new Set(['cedilha', 'cedilhado', 'cedilhada']);
 const HIFEN = new Set(['hifen', 'hifem', 'traco', 'tracinho']);
 const APOSTROFO = new Set(['apostrofo', 'apostrofe', 'apostrofes']);
-/** Não contam nem separam (maiúscula, "letra"). */
-const NEUTRAS = new Set(['letra', 'maiuscula', 'maiusculo', 'minuscula', 'minusculo']);
+/**
+ * Não contam nem separam (maiúscula, "letra"). Desencontros (12/12): a pausa no meio ("V, I, N…
+ * peraí… I, C, I, U, S", "deixa eu ver") e o "se escreve" entre a palavra e as letras também — a pausa
+ * fechava a corrida e partia a palavra ("Icius").
+ */
+const NEUTRAS = new Set([
+  'letra', 'maiuscula', 'maiusculo', 'minuscula', 'minusculo',
+  'perai', 'pera', 'espera', 'espere', 'ai', 'calma', 'deixa', 'eu', 'ver', 'hum', 'hmm', 'ahn',
+  'se', 'escreve', 'escrito',
+]);
 
 /** Mínimo de letras de uma palavra soletrada e fração mínima de tokens que são letra ou marca. */
 export const LETRAS_MIN = 3;
@@ -147,7 +155,10 @@ function classificar(falas) {
         // a corrida guarda a palavra de antes para decidir (corridas).
         const antes = out[out.length - 1];
         const aposOutro = t === 'e' && antes?.fala === iFala && antes.tipo === 'outro' ? (antes.palavra ?? '') : null;
-        out.push({ tipo: 'letra', letra, fala: iFala, nome: t, ...(aposOutro != null ? { aposOutro } : {}) });
+        // Desencontros (12/12): o "é" que abre a fala pode ser enchimento ("É, V, I, L…") ou a letra E
+        // ("é, erre, i, cê, a" é Érica): a corrida decide pelo dicionário.
+        const inicioDaFala = t === 'e' && !out.some((x) => x.fala === iFala && x.tipo !== 'neutro');
+        out.push({ tipo: 'letra', letra, fala: iFala, nome: t, ...(aposOutro != null ? { aposOutro } : {}), ...(inicioDaFala ? { inicioDaFala } : {}) });
         continue;
       }
       if (ACENTOS.has(t)) {
@@ -209,7 +220,7 @@ function corridas(toks) {
       }
       continue;
     }
-    if (!atual) atual = { letras: [], aposOutro: t.aposOutro ?? null };
+    if (!atual) atual = { letras: [], aposOutro: t.aposOutro ?? null, inicioE: !!t.inicioDaFala };
     atual.letras.push({ letra: t.letra, fala: t.fala });
   }
   fechar();
@@ -228,6 +239,17 @@ function corridas(toks) {
       if (r.aposOutro != null && r.letras.length - 1 >= LETRAS_MIN && base(r.aposOutro) !== base(palavra)) {
         palavra = juntar(r.letras.slice(1));
         alternativas.push(inteira);
+      } else if (r.inicioE && r.letras.length - 1 >= LETRAS_MIN) {
+        // "é" que abre a fala: sem ele quando só a grafia sem o E é nome ("É V, I, L, E, L, A" é Vilela);
+        // com ele quando ele faz parte do nome (Érica, Eduardo); sem saber, a grafia sem o E fica de
+        // alternativa (a troca escolhe a mais próxima: "é k h u u r y" com Khuury).
+        const sem = juntar(r.letras.slice(1));
+        const comNome = nomeDoDicionario(inteira);
+        const semNome = nomeDoDicionario(sem);
+        if (semNome && !comNome) {
+          palavra = sem;
+          alternativas.push(inteira);
+        } else if (!semNome && !comNome) alternativas.push(sem);
       }
       if (r.semFim) {
         const sem = juntar(r.semFim);
@@ -333,20 +355,51 @@ export const limiar = (n) => Math.max(2, Math.ceil(n / 3));
 const temMarca = (p) => /[-']/.test(p) || p.normalize('NFD') !== p.normalize('NFD').replace(/[̀-ͯ]/g, '');
 
 /**
- * A palavra soletrada com a cara de nome próprio, levando o acento do argumento quando a letra na mesma
- * posição (contando só letras) é a mesma e a soletrada não tem acento ali ("jose" + "José" → "José").
+ * Para cada letra de `a`, o índice da letra de `b` alinhada a ela pela distância de edição (só onde as
+ * letras sem acento são iguais); -1 sem par.
+ */
+function alinhar(a, b) {
+  const A = a.map(base);
+  const B = b.map(base);
+  const d = Array.from({ length: A.length + 1 }, (_, i) => Array.from({ length: B.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+  for (let i = 1; i <= A.length; i += 1) {
+    for (let j = 1; j <= B.length; j += 1) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1));
+    }
+  }
+  const par = new Array(A.length).fill(-1);
+  let i = A.length;
+  let j = B.length;
+  while (i > 0 && j > 0) {
+    if (d[i][j] === d[i - 1][j - 1] + (A[i - 1] === B[j - 1] ? 0 : 1)) {
+      if (A[i - 1] === B[j - 1]) par[i - 1] = j - 1;
+      i -= 1;
+      j -= 1;
+    } else if (d[i][j] === d[i - 1][j] + 1) i -= 1;
+    else j -= 1;
+  }
+  return par;
+}
+
+/**
+ * A palavra soletrada com a cara de nome próprio, levando o acento do argumento quando a letra alinhada
+ * é a mesma e a soletrada não tem acento ali ("jose" + "José" → "José"). Desencontros (12/12): o
+ * alinhamento era pela posição, e "vinicius" + "Nícius" (o começo cortado que a soletração veio
+ * resolver) dava "Vínicius"; pela distância de edição dá "Vinícius" ("thais" + "Taís" → "Thaís").
  */
 function comporGrafia(soletrada, doArgumento) {
   const letrasArg = [...doArgumento.normalize('NFC')].filter((c) => /\p{L}/u.test(c));
+  const chars = [...soletrada.normalize('NFC')];
+  const letras = chars.filter((c) => /\p{L}/u.test(c));
+  const par = alinhar(letras, letrasArg);
   let k = 0;
-  const chars = [...soletrada.normalize('NFC')].map((c) => {
+  return chars.map((c) => {
     if (!/\p{L}/u.test(c)) return c;
-    const a = letrasArg[k];
+    const a = par[k] >= 0 ? letrasArg[par[k]] : undefined;
     k += 1;
     if (a && base(a) === base(c) && base(c) === c.toLowerCase() && a.toLowerCase() !== c.toLowerCase()) return a.toLowerCase();
     return c.toLowerCase();
-  });
-  return chars.join('').replace(/(^|[-'])(\p{L})/gu, (_, sep, l) => sep + l.toLocaleUpperCase('pt-BR'));
+  }).join('').replace(/(^|[-'])(\p{L})/gu, (_, sep, l) => sep + l.toLocaleUpperCase('pt-BR'));
 }
 
 /**

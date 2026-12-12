@@ -2616,6 +2616,38 @@ test('soletração: "não" na confirmação seguinte descarta o que foi lido', a
   assert.equal(nomeDoPedido(api), 'Caique Ferreira');
 });
 
+// Desencontros (12/12, fala-humana#9): a pergunta de volta ("O quê?", "Não entendi") à confirmação da
+// soletração consumia a espera da resposta — a correção seguinte era ignorada, e o "Não entendi" (que
+// tem "não") descartava a soletração certa.
+test('soletração (desencontros): a pergunta de volta à confirmação não é a resposta', async () => {
+  for (const deVolta of ['O quê?', 'Hã?', 'Pode repetir?', 'Como?']) {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu sobrenome, letra por letra?');
+    t.motor.falarUsuario('S, O, U, Z, A.');
+    t.motor.falarIa('Souza, com Z, certo?');
+    t.motor.falarUsuario(deVolta);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Souza, com Z no meio, certo?');
+    t.motor.falarUsuario('Não, com S no meio.');
+    await t.motor.chamarFerramenta('avisar_morador', visita('Carlos Sousa'));
+    assert.equal(nomeDoPedido(api), 'Carlos Sousa', deVolta);
+  }
+  for (const deVolta of ['Não entendi.', 'Não ouvi.']) {
+    const api = apiFalsa();
+    const t = await conversando({ api, config: SOL_LIGADO });
+    t.motor.falarIa('Pode soletrar o seu primeiro nome, letra por letra?');
+    t.motor.falarUsuario('K, A, I, Q, U, E.');
+    t.motor.falarIa('Kaique, com K, certo?');
+    t.motor.falarUsuario(deVolta);
+    await t.tempo.avancar(3000);
+    t.motor.falarIa('Kaique, com K no começo, certo?');
+    t.motor.falarUsuario('Isso.');
+    await t.motor.chamarFerramenta('avisar_morador', visita('Caique Ferreira'));
+    assert.equal(nomeDoPedido(api), 'Kaique Ferreira', deVolta);
+  }
+});
+
 test('soletração do nome do MORADOR nunca troca o nome do visitante', async () => {
   const api = apiFalsa();
   const t = await conversando({ api, config: SOL_LIGADO });

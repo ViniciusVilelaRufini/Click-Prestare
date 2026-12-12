@@ -136,3 +136,43 @@ test('revisão: "com til no A" põe o til no A, não na última letra', () => {
   assert.equal(palavra('s i m o e s, til no o'), 'simões');
   assert.equal(trocarPelaSoletracao('Joao Silva', lerSoletracao('j o a o com til no a').palavras).nome, 'João Silva');
 });
+
+// ------------------------------------------------------------------ desencontros (12/12)
+// fala-humana#9 / nome#6: o "é" de enchimento no começo da fala, a pausa no meio ("peraí", "deixa eu
+// ver") e o acento copiado pela posição estragavam o nome que o modelo já tinha certo.
+const troca = (nome, fala) => trocarPelaSoletracao(nome, lerSoletracao(fala).palavras).nome;
+
+test('desencontros: o "é" do começo da fala decide pelo dicionário (enchimento ou a letra E)', () => {
+  assert.equal(troca('Mariana Khuury', 'é k h u u r y'), 'Mariana Khuury');
+  assert.equal(troca('Ana Rufini', 'É, R, U, dois F, I, N, I.'), 'Ana Ruffini');
+  assert.equal(troca('Ana Ruffini', 'É, R, U, dois F, I, N, I.'), 'Ana Ruffini');
+  assert.equal(troca('Nícius Souza', ['é', 'v i n i c i u s']), 'Vinícius Souza');
+  assert.equal(troca('Caique Ferreira', 'é... k a i q u e'), 'Kaique Ferreira');
+  assert.equal(troca('Vinícius Lela', 'É V, I, L, E, L, A'), 'Vinícius Vilela');
+  // o E de verdade continua: Érica, Éverton, Edson, Elisa, Eduardo, Elaine
+  assert.equal(troca('Mica Vilela', 'é, erre, i, cê, a'), 'Erica Vilela');
+  assert.equal(troca('Elton Faria', 'É, V, E, R, T, O, N'), 'Everton Faria');
+  assert.equal(troca('Dson Lima', 'é, d, s, o, n'), 'Edson Lima');
+  assert.equal(troca('Lisa Lima', 'É, L, I, S, A'), 'Elisa Lima');
+  assert.equal(troca('Duardo Lima', 'e d u a r d o'), 'Eduardo Lima');
+  assert.equal(troca('Laine Lima', 'e l a i n e'), 'Elaine Lima');
+});
+
+test('desencontros: pausa no meio ("peraí", "espera aí", "deixa eu ver") não parte a palavra', () => {
+  for (const f of ['V, I, N... peraí... I, C, I, U, S.', 'v i n i... deixa eu ver... c i u s', 'V, I, N... espera aí, I, C, I, U, S.']) {
+    const r = lerSoletracao(f);
+    assert.equal(r.palavras.length, 1, f);
+    assert.equal(r.palavra, 'vinicius', f);
+    assert.equal(troca('Nícius Souza', f), 'Vinícius Souza', f);
+  }
+  // a palavra dita antes com "se escreve" no meio
+  assert.equal(palavra('Souza, se escreve S, O, U, Z, A'), 'souza');
+});
+
+test('desencontros: o acento do argumento vai pelo alinhamento das letras, não pela posição', () => {
+  assert.equal(troca('Nícius Souza', 'v i n i c i u s'), 'Vinícius Souza');
+  assert.equal(troca('Taís Lima', 't h a i s'), 'Thaís Lima');
+  assert.equal(troca('Raísa Lima', 'r a i s s a'), 'Raíssa Lima');
+  // sem mudança onde a posição já batia
+  assert.equal(troca('José Ferreira', 'J... O... S... É.'), 'José Ferreira');
+});
