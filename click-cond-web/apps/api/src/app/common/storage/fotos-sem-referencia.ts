@@ -21,6 +21,23 @@ import { StorageService } from './storage.service';
 /**
  * Toda coluna que pode guardar a URL (ou a chave) de um arquivo do bucket nas pastas de pessoas.
  * Coluna nova de foto entra aqui — senão a varredura pode apagar um arquivo que ela referencia.
+ *
+ * Conferido em 12/12 contra o schema inteiro e contra todo `uploadDataUrl`/`PutObject` da API. Quem
+ * grava em cada pasta varrida (PREFIXOS_VARREDURA_FOTOS), e onde a URL vai parar:
+ *  - `moradores/`: MoradoresService.resolveFoto e o cadastro de morador do app (mobile-auth) →
+ *    Moradores.foto_pessoa/foto_documento (a mesma URL também pode estar em Users.photo/profile_image).
+ *  - `visitantes/` (e `visitantes/registro`): VisitantesService e o cadastro do interfone
+ *    (subirFoto) → Visitantes, Pessoas; a mesma URL segue para Convites_Visita e Interfone_Pedidos.
+ *  - `convites/`: ConvitesService → Convites_Visita.foto_url, copiada para Pessoas/Visitantes.
+ *  - `interfone/` (e `interfone/rosto`): InterfoneFotoService → Interfone_Chamadas.foto,
+ *    Interfone_Pedidos.foto; pode ser copiada para Pessoas.foto_pessoa.
+ *  - `prestadores/`: PrestadoresService.resolveFoto → Prestadores_servico.foto_pessoa/foto_documento.
+ * Fora de propósito (não seguram arquivo): AuditLog/Auditoria.detalhes guardam a URL da foto
+ * substituída só como registro (C10 apaga essa foto de propósito); Cards_Ao_Vivo.conteudo_json vive
+ * até 24 h depois do fim do card, menos que a idade mínima de 7 dias; Agente_Comandos vive minutos.
+ * As pastas de outros módulos (areas-sociais/, atas/, assembleias/, documentos, encomendas/,
+ * financeiro/, ocorrencias/, delivery-portao/, funcionarios/, sindicos/, condominios/, whatsapp/)
+ * NÃO são varridas: as colunas delas (anexos em texto livre, links) não estão todas aqui.
  */
 export const COLUNAS_COM_ARQUIVO: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['users', ['photo', 'profile_image']],
@@ -54,6 +71,24 @@ export const PREFIXOS_FOTO_PRESTADOR: readonly string[] = ['prestadores/'];
 
 /** Arquivo mais novo que isto nunca é órfão: o upload acontece antes de a linha ser gravada. */
 export const FOTO_ORFA_IDADE_MINIMA_MS = 7 * 24 * 3_600_000;
+
+/**
+ * Trava de sanidade (12/12): mais que esta fração dos objetos de uma pasta como candidatos a órfão
+ * aborta a passada. Em operação normal os órfãos são as exclusões que falharam na hora (poucos); uma
+ * proporção alta quer dizer que o banco deste processo não é o dono do bucket.
+ */
+export const FOTO_ORFA_FRACAO_MAXIMA = 0.2;
+
+/**
+ * A varredura só liga com FOTOS_ORFAS_VARREDURA=on (12/12, opt-in). Antes ligava sozinha em qualquer
+ * processo fora de teste: a API local (o .env aponta para o RDS de produção com o bucket de dev) varria
+ * um bucket que não é o do banco e ainda gastava a trava diária `storage:fotos-orfas` no RDS, fazendo a
+ * de produção pular o dia. O SSM vira env no boot (carregarSegredosSsm), então
+ * /prestare/api/FOTOS_ORFAS_VARREDURA=on também liga.
+ */
+export function varreduraFotosOrfasLigada(env: NodeJS.ProcessEnv = process.env): boolean {
+  return (env['FOTOS_ORFAS_VARREDURA'] ?? '').trim().toLowerCase() === 'on';
+}
 
 type PrismaArquivos = Record<string, any>;
 
@@ -161,6 +196,7 @@ export class VarreduraFotosOrfasService implements OnModuleInit, OnModuleDestroy
   /** Públicos para os testes. */
   agora: () => number = () => Date.now();
   lote = 200;
+  fracaoMaxima = FOTO_ORFA_FRACAO_MAXIMA;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -168,7 +204,7 @@ export class VarreduraFotosOrfasService implements OnModuleInit, OnModuleDestroy
   ) {}
 
   onModuleInit() {
-    if (process.env['NODE_ENV'] === 'test' || process.env['FOTOS_ORFAS_VARREDURA'] === 'off') return;
+    if (!varreduraFotosOrfasLigada()) return;
     this.intervalo = setInterval(
       () =>
         void executarComLock(this.prisma, 'storage:fotos-orfas', async () => {
@@ -204,29 +240,55 @@ export class VarreduraFotosOrfasService implements OnModuleInit, OnModuleDestroy
     return set;
   }
 
-  async varrer(): Promise<{ listados: number; apagados: number }> {
-    const r = { listados: 0, apagados: 0 };
+  /**
+   * Duas fases: primeiro lista TODAS as pastas e confere as travas de sanidade; só depois apaga.
+   * Se uma pasta qualquer parecer errada, a passada inteira é abortada sem apagar nada — o defeito
+   * (banco de outro ambiente, coluna faltando no mapa) quase nunca fica restrito a uma pasta.
+   */
+  async varrer(): Promise<{ listados: number; apagados: number; abortada?: string }> {
+    const r: { listados: number; apagados: number; abortada?: string } = { listados: 0, apagados: 0 };
     const storage = this.storage;
     if (!storage?.enabled) return r;
     const limite = this.agora() - FOTO_ORFA_IDADE_MINIMA_MS;
     try {
+      const candidatos: string[] = [];
       for (const prefixo of PREFIXOS_VARREDURA_FOTOS) {
-        if (r.apagados >= this.lote) break;
         const referenciadas = await this.chavesReferenciadas(prefixo);
+        let listadosNaPasta = 0;
+        const daPasta: string[] = [];
         let token: string | undefined;
         do {
           const pagina = await storage.listarObjetos(prefixo, token);
           for (const o of pagina.objetos) {
-            r.listados++;
-            if (r.apagados >= this.lote) break;
+            listadosNaPasta++;
             if (!o.modificado || o.modificado.getTime() > limite) continue;
             if (referenciadas.has(o.chave)) continue;
-            // Releitura: uma linha nova pode ter passado a apontar para ele depois do mapa acima.
-            if (await arquivoAindaReferenciado(this.prisma as any, o.chave)) continue;
-            if (await storage.apagarChave(o.chave, PREFIXOS_VARREDURA_FOTOS)) r.apagados++;
+            daPasta.push(o.chave);
           }
-          token = r.apagados >= this.lote ? undefined : pagina.proximo;
+          token = pagina.proximo;
         } while (token);
+        r.listados += listadosNaPasta;
+        if (!daPasta.length) continue;
+        if (referenciadas.size === 0) {
+          r.abortada = `${prefixo}: ${listadosNaPasta} objeto(s) e nenhuma referência no banco`;
+        } else if (daPasta.length > listadosNaPasta * this.fracaoMaxima) {
+          r.abortada =
+            `${prefixo}: ${daPasta.length} de ${listadosNaPasta} objeto(s) sem referência ` +
+            `(acima de ${Math.round(this.fracaoMaxima * 100)}%)`;
+        }
+        if (r.abortada) {
+          this.logger.error(
+            `Varredura de fotos órfãs abortada, nada apagado — ${r.abortada}. O banco deste processo pode não ser o dono do bucket; confira antes de ligar de novo.`,
+          );
+          return r;
+        }
+        candidatos.push(...daPasta);
+      }
+      for (const chave of candidatos) {
+        if (r.apagados >= this.lote) break;
+        // Releitura: uma linha nova pode ter passado a apontar para ele depois do mapa acima.
+        if (await arquivoAindaReferenciado(this.prisma as any, chave)) continue;
+        if (await storage.apagarChave(chave, PREFIXOS_VARREDURA_FOTOS)) r.apagados++;
       }
     } catch (e: any) {
       this.logger.warn(`Varredura de fotos órfãs interrompida: ${e?.name ?? ''} ${e?.message ?? e}`);

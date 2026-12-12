@@ -133,16 +133,24 @@ describe('VarreduraFotosOrfasService (rede de segurança: órfãos antigos e exc
     return { svc, storage, prisma };
   }
 
+  /** `n` objetos velhos em uso na pasta, todos referenciados por `pessoas` (para a proporção de órfãos ficar baixa). */
+  function emUso(prefixo: string, n: number) {
+    const objetos = Array.from({ length: n }, (_, i) => ({ Key: `${prefixo}em-uso-${i}.jpg`, LastModified: new Date(agora - 30 * DIA) }));
+    const refs = objetos.map((o) => `https://pub.example.com/${o.Key}`);
+    return { objetos, refs };
+  }
+
   it('apaga só o objeto velho e sem referência; o recente (upload em curso) e o referenciado ficam', async () => {
+    const uso = emUso('visitantes/', 8);
     const { svc, storage } = montar(
       {
         'visitantes/': [
           { Key: 'visitantes/velho-orfao.jpg', LastModified: new Date(agora - 30 * DIA) },
           { Key: 'visitantes/recente.jpg', LastModified: new Date(agora - 3_600_000) },
-          { Key: 'visitantes/velho-em-uso.jpg', LastModified: new Date(agora - 30 * DIA) },
+          ...uso.objetos,
         ],
       },
-      { pessoas: ['https://pub.example.com/visitantes/velho-em-uso.jpg'] },
+      { pessoas: uso.refs },
     );
     const r = await svc.varrer();
     expect(chavesApagadas(storage)).toEqual(['visitantes/velho-orfao.jpg']);
@@ -157,16 +165,93 @@ describe('VarreduraFotosOrfasService (rede de segurança: órfãos antigos e exc
   });
 
   it('respeita o teto do lote por passada', async () => {
-    const muitos = Array.from({ length: 10 }, (_, i) => ({ Key: `moradores/${i}.jpg`, LastModified: new Date(agora - 30 * DIA) }));
-    const { svc, storage } = montar({ 'moradores/': muitos });
+    const uso = emUso('moradores/', 60);
+    const orfaos = Array.from({ length: 10 }, (_, i) => ({ Key: `moradores/${i}.jpg`, LastModified: new Date(agora - 30 * DIA) }));
+    const { svc, storage } = montar({ 'moradores/': [...orfaos, ...uso.objetos] }, { moradores: uso.refs });
     svc.lote = 3;
     await svc.varrer();
     expect(chavesApagadas(storage)).toHaveLength(3);
+  });
+
+  // 12/12 (revisão da integração): a varredura apaga o que o banco DESTE processo não referencia. Um
+  // processo ligado a outro banco (API local contra o RDS com outro bucket, restauração de backup,
+  // staging) veria quase tudo como órfão. As travas abortam a passada inteira, antes de apagar qualquer coisa.
+  it('trava de sanidade: pasta com objetos e NENHUMA referência no banco aborta a passada inteira', async () => {
+    const uso = emUso('moradores/', 9);
+    const { svc, storage } = montar(
+      {
+        'moradores/': [{ Key: 'moradores/orfao.jpg', LastModified: new Date(agora - 30 * DIA) }, ...uso.objetos],
+        'visitantes/': [{ Key: 'visitantes/x.jpg', LastModified: new Date(agora - 30 * DIA) }],
+      },
+      { moradores: uso.refs },
+    );
+    const r = await svc.varrer();
+    expect(chavesApagadas(storage)).toEqual([]);
+    expect(r).toMatchObject({ apagados: 0, abortada: expect.stringContaining('visitantes/') });
+  });
+
+  it('trava de sanidade: mais de 20% dos objetos da pasta como candidatos a órfão aborta a passada', async () => {
+    const uso = emUso('visitantes/', 7);
+    const orfaos = Array.from({ length: 3 }, (_, i) => ({ Key: `visitantes/orfao-${i}.jpg`, LastModified: new Date(agora - 30 * DIA) }));
+    const { svc, storage } = montar({ 'visitantes/': [...orfaos, ...uso.objetos] }, { pessoas: uso.refs });
+    const r = await svc.varrer();
+    expect(chavesApagadas(storage)).toEqual([]);
+    expect(r).toMatchObject({ apagados: 0, abortada: expect.stringContaining('visitantes/') });
+  });
+
+  it('exatamente 20% de candidatos ainda passa (o limite é "mais de")', async () => {
+    const uso = emUso('visitantes/', 8);
+    const orfaos = Array.from({ length: 2 }, (_, i) => ({ Key: `visitantes/orfao-${i}.jpg`, LastModified: new Date(agora - 30 * DIA) }));
+    const { svc, storage } = montar({ 'visitantes/': [...orfaos, ...uso.objetos] }, { pessoas: uso.refs });
+    const r = await svc.varrer();
+    expect(chavesApagadas(storage)).toHaveLength(2);
+    expect(r.abortada).toBeUndefined();
+  });
+
+  it('a trava olha a pasta toda antes de apagar: o problema numa pasta posterior não deixa apagar nada na anterior', async () => {
+    const usoM = emUso('moradores/', 9);
+    const usoV = emUso('visitantes/', 2);
+    const { svc, storage } = montar(
+      {
+        'moradores/': [{ Key: 'moradores/orfao.jpg', LastModified: new Date(agora - 30 * DIA) }, ...usoM.objetos],
+        'visitantes/': [{ Key: 'visitantes/orfao.jpg', LastModified: new Date(agora - 30 * DIA) }, ...usoV.objetos],
+      },
+      { moradores: usoM.refs, pessoas: usoV.refs },
+    );
+    await svc.varrer();
+    expect(chavesApagadas(storage)).toEqual([]);
   });
 
   it('sem permissão de listar o bucket: registra e não apaga nada (nunca lança)', async () => {
     const { svc, storage } = montar({});
     storage.client.send.mockRejectedValue(Object.assign(new Error('Access Denied'), { name: 'AccessDenied' }));
     await expect(svc.varrer()).resolves.toMatchObject({ apagados: 0 });
+  });
+});
+
+describe('VarreduraFotosOrfasService — só liga com FOTOS_ORFAS_VARREDURA=on (opt-in, 12/12)', () => {
+  const OLD = process.env['FOTOS_ORFAS_VARREDURA'];
+  afterEach(() => {
+    if (OLD === undefined) delete process.env['FOTOS_ORFAS_VARREDURA'];
+    else process.env['FOTOS_ORFAS_VARREDURA'] = OLD;
+    jest.restoreAllMocks();
+  });
+
+  function iniciar(valor: string | undefined) {
+    if (valor === undefined) delete process.env['FOTOS_ORFAS_VARREDURA'];
+    else process.env['FOTOS_ORFAS_VARREDURA'] = valor;
+    const intervalo = jest.spyOn(global, 'setInterval');
+    const svc = new VarreduraFotosOrfasService({} as any, { enabled: true } as any);
+    svc.onModuleInit();
+    svc.onModuleDestroy();
+    return intervalo;
+  }
+
+  it.each([undefined, '', 'off', 'true', '1'])('variável %p: não agenda nada (API local, staging, restauração)', (valor) => {
+    expect(iniciar(valor)).not.toHaveBeenCalled();
+  });
+
+  it.each(['on', 'ON', ' on '])('variável %p: agenda a passada diária', (valor) => {
+    expect(iniciar(valor)).toHaveBeenCalledTimes(1);
   });
 });
