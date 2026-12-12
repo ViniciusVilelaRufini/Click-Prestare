@@ -12,7 +12,7 @@ Mensagens tocadas ao visitante no facial (`sound:prestare/<nome>`), em
 | `beep` | tom de 1 kHz, 0,2 s (aviso aos 2:30 de conversa) |
 | `portaria-virtual-indisponivel` | A portaria virtual está indisponível no momento. Use o aplicativo do morador ou o PIN do convite. |
 | `aviso-registro` | Esta chamada pode ser registrada. |
-| `aviso-ia` | Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio. |
+| `aviso-ia` | Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada. |
 
 Os arquivos não ficam no repositório. Para gerar de novo (Amazon Polly, voz
 Camila neural; precisa de `polly:SynthesizeSpeech`, por exemplo no CloudShell):

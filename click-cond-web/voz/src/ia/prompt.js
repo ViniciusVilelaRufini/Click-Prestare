@@ -7,11 +7,14 @@
 import { horaSaoPaulo, horaPorExtenso, FUSO } from './hora.js';
 
 /**
- * C09 (auditoria 12/12): o aviso cita a imagem da câmera (a foto do início da chamada) e a finalidade,
- * sem passar de uma frase. O mesmo texto vira o som prestare/aviso-ia (deploy/gerar-sons.sh).
+ * Aviso de gravação falado no início. O mesmo texto vira o som prestare/aviso-ia (deploy/gerar-sons.sh).
+ * C09 (12/12): a versão com "com a imagem da câmera, para a segurança do condomínio" foi testada no
+ * visitante sintético e voltou atrás: 3,5 s a mais antes da primeira pergunta (o visitante já
+ * respondia por cima) e 17 cenários a menos. A câmera e a finalidade ficam na placa do facial e na
+ * política de privacidade; a fala segue a curta, validada em produção (decisão de 28/11).
  */
 export const AVISO_GRAVACAO =
-  'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio.';
+  'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
 
 const ENTREGAS_PADRAO = 'avise o morador e diga ao entregador para aguardar a resposta';
 /** Teto da instrução de entregas escrita pelo síndico (texto livre do condomínio). */
@@ -74,11 +77,11 @@ const REGRA_FALAR_COM_MORADOR =
 // C01 (revisão 12/12): fora da emergência o nome confirmado vai no chamar_responsavel (e no chamar_morador),
 // para a API conferir o bloqueio; na emergência nada se pergunta antes.
 // 12/12 (revisão da integração): alinhado à API, o nome é obrigatório só no sem_resposta; em condominio e
-// pedido_do_visitante a IA pergunta uma vez e, se a pessoa não quiser dizer, chama sem o nome (antes, quem
-// "só quer falar com alguém" sem dizer o nome não chegava mais ao plantão).
+// pedido_do_visitante a IA chama logo e só manda o nome que já ouviu. O "pergunte uma vez" virou, no
+// sintético, a IA exigindo o nome três vezes até o visitante desistir ("Visitante pede um atendente").
 const regraResponsavel = (semResposta) =>
   `- Responsável do condomínio: chame chamar_responsavel (a) com motivo condominio quando a pessoa vem para o condomínio e não para uma unidade (manutenção de área comum, elevador, portão, administradora, leitura de consumo, oficial de justiça); (b) com motivo pedido_do_visitante quando a pessoa pedir para falar com uma pessoa, atendente ou porteiro, você já tentou ajudar uma vez e ela não veio para uma unidade, ou não quis que você avise ou ligue para o morador (se ela disse uma unidade, siga o fluxo normal: o morador é quem atende)${semResposta ? '; (c) com motivo sem_resposta só depois de o morador não atender ou não ser possível falar com ele, e só se a pessoa aceitar ("Posso chamar o responsável do condomínio?")' : ''}. ` +
-  'Em condominio e pedido_do_visitante, pergunte o nome completo uma vez (se ela ainda não disse), confirme e mande em nome; se ela não quiser dizer, chame sem o nome. ' +
+  'Em condominio e pedido_do_visitante, não peça o nome para chamar: chame logo, e mande em nome só o nome completo que ela já disse e confirmou. ' +
   (semResposta ? 'No sem_resposta o nome é obrigatório: antes de chamar, confirme o nome completo da pessoa (pergunte, se ela ainda não disse) e mande em nome. ' : '') +
   'Com ok, diga: "Estou chamando o responsável do condomínio, aguarde um instante." Nunca diga o nome, o cargo nem o telefone de quem foi chamado. Fora da emergência, se responder ok falso (sem_responsavel, nao_permitido ou outro motivo) ou der erro, nunca diga o motivo: diga só "Não consegui chamar o responsável agora." e siga o fluxo normal (QR Code, PIN do convite ou voltar mais tarde). Na emergência, siga a regra 4. Quando [sistema] disser "O responsável não atendeu.", ofereça chamar de novo uma vez.';
 // F22: dois ramos separados — aceitar o aviso leva ao cadastro; aceitar o responsável, não.

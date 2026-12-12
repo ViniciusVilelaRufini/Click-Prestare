@@ -4,7 +4,7 @@ import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergenci
 import { horaSaoPaulo } from '../src/ia/hora.js';
 import { FERRAMENTAS } from '../src/ia/ferramentas.js';
 
-const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada, com a imagem da câmera, para a segurança do condomínio.';
+const AVISO = 'Portaria virtual Prestare. Esta conversa é atendida por um assistente virtual e pode ser registrada.';
 
 const ctx = (over = {}) => ({
   condominio: 'Residencial Boa Vista',
@@ -41,12 +41,13 @@ test('prompt manda a primeira fala ser o aviso de gravação, numa voz só', () 
   assert.doesNotMatch(p, /já foi tocado/);
 });
 
-// C09 (auditoria 12/12): o aviso cita a câmera e a finalidade, sem passar de uma frase depois do título.
-test('C09: o aviso de gravação cita a imagem da câmera e a segurança do condomínio, curto', () => {
-  assert.match(AVISO_GRAVACAO, /imagem da câmera/);
-  assert.match(AVISO_GRAVACAO, /segurança do condomínio/);
+// C09 (12/12): a versão longa (com a câmera e a finalidade) piorou o sintético; o aviso segue curto, o
+// de produção — a câmera fica na placa do facial e na política de privacidade.
+test('C09: o aviso de gravação é o curto de produção (título + uma frase, sem a palavra câmera)', () => {
+  assert.equal(AVISO_GRAVACAO, AVISO);
+  assert.doesNotMatch(AVISO_GRAVACAO, /câmera/);
   assert.equal(AVISO_GRAVACAO.split('. ').length, 2, 'o título e uma frase');
-  assert.ok(AVISO_GRAVACAO.length <= 160);
+  assert.ok(AVISO_GRAVACAO.length <= 110);
 });
 
 // C09: com VOZ_IA_AVISO_SOM o aviso é tocado (som fixo) antes de o áudio ir ao motor; a IA só o diz
@@ -800,7 +801,7 @@ test('C01: o prompt manda confirmar o nome antes do chamar_responsavel (fora da 
   const responsavel = p.split('\n').find((l) => l.startsWith('- Responsável do condomínio'));
   // 12/12 (revisão da integração): obrigatório só no sem_resposta; em condominio e pedido_do_visitante a IA
   // pergunta uma vez e, se a pessoa não quiser dizer, chama assim mesmo (a API aceita sem nome).
-  assert.match(responsavel, /Em condominio e pedido_do_visitante, pergunte o nome completo uma vez[^.]*; se ela não quiser dizer, chame sem o nome\./);
+  assert.match(responsavel, /Em condominio e pedido_do_visitante, não peça o nome para chamar: chame logo/);
   const comSemResposta = montarPrompt(ctx({ responsavel_sem_resposta: true })).split('\n').find((l) => l.startsWith('- Responsável do condomínio'));
   assert.match(comSemResposta, /No sem_resposta o nome é obrigatório: antes de chamar, confirme o nome completo da pessoa[^.]*e mande em nome\./);
   const falar = p.split('\n').find((l) => l.startsWith('- Falar com o morador'));
