@@ -4,6 +4,8 @@ import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
 import {
   InterfoneService,
+  LIMITE_POR_UNIDADE_5MIN,
+  chaveToquesIaDaUnidade,
   dadosToqueParaApp,
   dadosToqueResponsavel,
   lerIds,
@@ -395,6 +397,8 @@ export class InterfoneIaService {
   private readonly cacheNomes = new Map<number, { ate: number; nomes: string[] }>();
   /** Tetos das consultas pelo nome do morador (R-enum). Público para os testes. */
   limitesNomeMorador: { chamada: number; facial: number; condominio: number } = { ...LIMITES_NOME_MORADOR };
+  /** Toques e avisos sem resposta da IA por unidade em 5 min, entre chamadas (C26). Público para os testes. */
+  limitePorUnidade5min = LIMITE_POR_UNIDADE_5MIN;
   /** Teto por hora do plantão fora da emergência (C03). Público para os testes. */
   limitePlantaoPorHora: { facial: number; condominio: number } = { ...LIMITE_PLANTAO_POR_HORA };
 
@@ -704,6 +708,9 @@ export class InterfoneIaService {
       await this.marcarMorador(c.id, 'sem_contato');
       return { ok: false, motivo: 'sem_contato' };
     }
+    // C26 (12/12): avisos sem resposta (ou negados) seguidos à mesma unidade, de chamadas diferentes, param
+    // no limite do ramal; os autorizados não contam (entregas seguidas passam). Sem a marca de sem contato.
+    if (!(await this.pedidosNaUnidadeDentroDoLimite(c.id, c.id_apartamento))) return { ok: false, motivo: 'sem_contato' };
     // Pedido do dono (10/12): com o documento de quem já está cadastrado e o nome ouvido sendo o dela,
     // o pedido leva a grafia do cadastro ("Guinardelli" → "Ghirardelli"). Entrega fica como foi dita.
     const nome = tipo === 'entrega' ? nomeOuvido : await this.grafiaDoCadastro(c.id, c.id_condominio, nomeOuvido, documento, b?.documento_tipo);
@@ -806,6 +813,9 @@ export class InterfoneIaService {
       await this.marcarMorador(c.id, 'sem_contato');
       return { ok: false, motivo: 'sem_contato' };
     }
+    // C26 (12/12): o anti-trote do ramal vale aqui também. Para a IA, "não dá para ligar agora" (sem dizer
+    // por quê) — e sem a marca de sem contato: o trote não ganha o plantão do sem_resposta.
+    if (!(await this.toqueNaUnidadeDentroDoLimite(c.id, c.id_apartamento))) return { ok: false, motivo: 'sem_contato' };
     const w = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'ia' },
       // Sem o motivo, quem tocou como responsável numa rodada anterior deixa de atender esta chamada.
@@ -829,6 +839,44 @@ export class InterfoneIaService {
       if (r.tocou === 0) this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
     });
     return { ok: true, toque_s: toqueAptoDaChamada(c) };
+  }
+
+  /**
+   * C26: mais um toque da IA na unidade cabe no LIMITE_POR_UNIDADE_5MIN, somado às chamadas do ramal na
+   * janela? Conta este toque. Estado com erro → só o ramal decide (o toque não cai por falha do estado).
+   */
+  private async toqueNaUnidadeDentroDoLimite(idChamada: number, idApartamento: number): Promise<boolean> {
+    const agora = this.agora();
+    // A própria chamada não conta: o toque dela pelo ramal já passou pelo limite (o por chamada segue valendo).
+    const doRamal = await this.prisma.interfone_Chamadas.count({
+      where: { id: { not: idChamada }, id_apartamento: idApartamento, tipo: 'facial_unidade', created_at: { gte: new Date(agora - 5 * 60_000) } },
+    });
+    const teto = this.limitePorUnidade5min - doRamal;
+    try {
+      if (teto > 0 && (await this.nucleo.estadoComp.incrementarSeAbaixo(chaveToquesIaDaUnidade(idApartamento, agora), teto, 5 * 60_000))) return true;
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${idChamada}: limite por unidade não conferido (${(e as Error)?.message ?? e}) — só o ramal`);
+      return teto > 0;
+    }
+    this.logger.warn(`[ia] chamada ${idChamada}: limite de toques por unidade em 5 min — chamar_morador recusado`);
+    return false;
+  }
+
+  /** C26: pedidos da IA à unidade sem resposta ou negados nos últimos 5 min (de qualquer chamada) abaixo do limite? */
+  private async pedidosNaUnidadeDentroDoLimite(idChamada: number, idApartamento: number): Promise<boolean> {
+    const n = await this.prisma.interfone_Pedidos.count({
+      where: {
+        // Os da própria chamada já têm o limite por chamada (PEDIDOS_POR_CHAMADA_MAX).
+        id_chamada: { not: idChamada },
+        id_apartamento: idApartamento,
+        origem: 'ia',
+        estado: { in: ['pendente', 'expirado', 'negado'] },
+        created_at: { gte: new Date(this.agora() - 5 * 60_000) },
+      },
+    });
+    if (n < this.limitePorUnidade5min) return true;
+    this.logger.warn(`[ia] chamada ${idChamada}: limite de avisos sem resposta à unidade em 5 min — avisar_morador recusado`);
+    return false;
   }
 
   // ─────────────────────────────────────────── chamar_responsavel

@@ -279,6 +279,7 @@ describe('portaria virtual — acesso às rotas internas', () => {
 
   it('limites por chamada do plano (o agente já limita; a API confere de novo): o que passa → 429 limite', async () => {
     const m = montar();
+    m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     const id = await chamada(m);
     const r = rotas(m, TOKEN, id);
     for (const [rota, max] of [['unidade', 3], ['esperado', 3], ['pergunta', 3], ['alerta', 4], ['chamar', 2], ['foto', 4], ['responsavel', 3]] as const) {
@@ -1117,6 +1118,7 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
 
   it('entrega e outro: o pedido só abre uma vez, sem cadastro (cadastrar = 0); visita e serviço cadastram', async () => {
     const m = montar();
+    m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     for (const [tipo, cadastrar] of [['entrega', 0], ['outro', 0], ['visita', 1], ['servico', 1]] as const) {
       const id = await chamada(m);
       await m.ctrl.pedido(TOKEN, id, { nome: 'Rodrigo Alves', tipo });
@@ -1138,6 +1140,7 @@ describe('portaria virtual — avisar_morador (pedido)', () => {
 
   it('consentimento do próprio visitante (I4): 1 só com o sim ao rosto E a maioridade; senão 0; entrega/outro: null', async () => {
     const m = montar();
+    m.ia.limitePorUnidade5min = 99; // C26: aqui só o limite por chamada (várias chamadas à mesma unidade)
     const casos: [Record<string, unknown>, number | null][] = [
       [{ tipo: 'visita', consentimento_rosto: true, maior_idade: true }, 1],
       [{ tipo: 'servico', consentimento_rosto: true, maior_idade: true }, 1],
@@ -1370,6 +1373,58 @@ describe('portaria virtual — chamar_morador', () => {
     await m.esperar();
     expect(chamadaRow(m, id).ia_chamando_em).toBeNull();
     expect(m.push.tocar).not.toHaveBeenCalled();
+  });
+});
+
+// Achado C26 (12/12): o anti-trote por unidade (3 toques a cada 5 min) valia só para o ramal; pela IA
+// (disca 0, diz a unidade, pede para falar) o mesmo morador podia ser tocado sem fim, chamada após chamada.
+describe('portaria virtual — limite por unidade entre chamadas (C26)', () => {
+  const MIN = 60_000;
+  const chamarPelaPortaria = async (m: M) => {
+    const id = await portaria(m, { id_apartamento: 100 });
+    return { id, r: await m.ctrl.chamar(TOKEN, id) };
+  };
+
+  it('3 toques da IA na unidade em 5 min; o 4º → sem_contato, sem push e sem liberar o plantão', async () => {
+    const m = montar({ plantao: true });
+    for (let i = 0; i < 3; i++) expect((await chamarPelaPortaria(m)).r).toMatchObject({ ok: true });
+    await m.esperar();
+    const quarta = await chamarPelaPortaria(m);
+    expect(quarta.r).toEqual({ ok: false, motivo: 'sem_contato' });
+    await m.esperar();
+    expect(m.push.tocar).toHaveBeenCalledTimes(3);
+    // O limite não vira "morador sem contato" para o sem_resposta (o trote não muda de alvo para o plantão).
+    await expect(m.ctrl.responsavel(TOKEN, quarta.id, { motivo: 'sem_resposta' })).resolves.toEqual({ ok: false, motivo: 'nao_permitido' });
+    // Passada a janela, volta a tocar.
+    m.relogio.t = AGORA + 6 * MIN;
+    expect((await chamarPelaPortaria(m)).r).toMatchObject({ ok: true });
+  });
+
+  it('o ramal e a IA somam no mesmo limite, nos dois sentidos', async () => {
+    const m = montar();
+    // Dois toques pelo ramal na janela + um pela IA = 3 → o próximo da IA não sai.
+    for (let i = 0; i < 2; i++) await chamada(m, { estado: 'encerrada', created_at: new Date(AGORA - MIN) });
+    expect((await chamarPelaPortaria(m)).r).toMatchObject({ ok: true });
+    expect((await chamarPelaPortaria(m)).r).toEqual({ ok: false, motivo: 'sem_contato' });
+
+    // Três toques pela IA → o ramal da unidade dá `limite`.
+    const n = montar();
+    for (let i = 0; i < 3; i++) await chamarPelaPortaria(n);
+    await expect(n.nucleo.novaChamadaFacial('fac12', '1106')).resolves.toEqual({ ok: false, motivo: 'limite' });
+    await expect(n.nucleo.novaChamadaFacial('fac12', '201')).resolves.toMatchObject({ ok: true });
+  });
+
+  it('avisar_morador: 3 pedidos sem resposta ou negados da unidade em 5 min → sem_contato; autorizados não contam', async () => {
+    const m = montar();
+    const pedidoAntigo = (estado: string, idChamada: number) =>
+      m.tabelas['interfone_Pedidos'].push({ id: 800 + m.tabelas['interfone_Pedidos'].length, id_chamada: idChamada, id_condominio: 1, id_apartamento: 100, estado, origem: 'ia', nome_falado: 'X', created_at: new Date(AGORA - 2 * MIN) });
+    for (const estado of ['autorizado', 'autorizado', 'autorizado', 'expirado', 'negado']) pedidoAntigo(estado, 9000);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { nome: 'Ana Souza', tipo: 'entrega', motivo: 'iFood' })).resolves.toMatchObject({ ok: true });
+    // Agora há 3 sem resposta (expirado, negado e o pendente desta chamada): a próxima chamada não avisa.
+    const outra = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, outra, { nome: 'Ana Souza', tipo: 'entrega', motivo: 'iFood' })).resolves.toEqual({ ok: false, motivo: 'sem_contato' });
+    expect(pedidosDa(m, outra)).toHaveLength(0);
   });
 });
 

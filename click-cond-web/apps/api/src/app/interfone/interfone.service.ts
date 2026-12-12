@@ -30,6 +30,13 @@ export const LIMITE_POR_FACIAL_MIN = 6;
 export const LIMITE_POR_UNIDADE_5MIN = 3;
 const MIN_MS = 60_000;
 /**
+ * Achado C26 (12/12): toques da portaria virtual (chamar_morador) na unidade, na janela de 5 min do relógio
+ * (`agoraMs`). Somam com as chamadas do ramal no LIMITE_POR_UNIDADE_5MIN, nos dois sentidos: discar o 0 e
+ * dizer a unidade não contorna mais o anti-trote do ramal.
+ */
+export const chaveToquesIaDaUnidade = (idApartamento: number, agoraMs: number) =>
+  `interfone:ia:unidade:${idApartamento}:toques:${Math.floor(agoraMs / (5 * MIN_MS))}`;
+/**
  * Rede de segurança: chamada não terminal mais velha que isto (contado da
  * criação) é dada como `falha` — o serviço de voz reiniciou e perdeu o
  * `encerrada`. Por estado: pior caso real (toque máximo de 60 s; + 120 s na
@@ -663,7 +670,12 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
     const daUnidade = await this.prisma.interfone_Chamadas.count({
       where: { id_apartamento: apto.id, tipo: 'facial_unidade', created_at: { gte: new Date(agora - 5 * MIN_MS) } },
     });
-    if (daUnidade >= LIMITE_POR_UNIDADE_5MIN) return { ok: false, motivo: 'limite' };
+    // C26 (12/12): os toques da IA na mesma unidade contam juntos (estado com erro → só o ramal).
+    const daIa = await this.estadoComp
+      .obter<number>(chaveToquesIaDaUnidade(apto.id, agora))
+      .then((e) => Number(e?.valor) || 0)
+      .catch(() => 0);
+    if (daUnidade + daIa >= LIMITE_POR_UNIDADE_5MIN) return { ok: false, motivo: 'limite' };
 
     const chamada = await this.prisma.interfone_Chamadas.create({
       data: {
