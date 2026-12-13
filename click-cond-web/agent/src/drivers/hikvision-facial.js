@@ -175,7 +175,9 @@ async function contarCartoes(device, employeeNo) {
   if (!(res.status >= 200 && res.status < 300)) return null;
   const j = jsonDe(res);
   if (!j) return null;
-  const busca = j.CardInfoSearch || {};
+  // Formato desconhecido (sem CardInfoSearch) = falha, nunca "0 cartões".
+  const busca = j.CardInfoSearch;
+  if (!busca || typeof busca !== 'object') return null;
   const lista = Array.isArray(busca.CardInfo) ? busca.CardInfo : [];
   return Math.max(Number(busca.numOfMatches) || 0, lista.length);
 }

@@ -90,7 +90,9 @@ test('Q6 open_door: prazo do comando já acabou → não chama o aparelho', asyn
 // ---------- PIN / cartão do visitante (credencial) ----------
 
 /** Aparelho falso que grava as requisições e responde por rota. */
-async function aparelhoFalso(rotas = {}) {
+async function aparelhoFalso(rotasPedidas = {}) {
+  // Search de cartões: padrão = 0 cartões no formato documentado.
+  const rotas = { 'POST /ISAPI/AccessControl/CardInfo/Search': () => comCartoes(0), ...rotasPedidas };
   const reqs = [];
   const server = http.createServer((req, res) => {
     const chunks = [];
@@ -377,5 +379,30 @@ test('remove: apaga o cartão por employeeNo explicitamente', async () => {
   try {
     await hikvision.executar(f.device, { type: 'remove', faceId: '482913' });
     assert.deepEqual(corpoDe(f.reqs, CARD_DEL)[0].CardInfoDelCond.EmployeeNoList, [{ employeeNo: '482913' }]);
+  } finally { await f.fechar(); }
+});
+
+test('cartão: Search com formato desconhecido (sem CardInfoSearch) -> ok:false, nada gravado', async () => {
+  const f = await aparelhoFalso({ [CARD_SEARCH]: { statusCode: 1, statusString: 'OK' } });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V',
+      credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, false);
+    assert.equal(f.reqs.filter((x) => x.chave === CARD_REC || x.chave === CARD_MOD || x.chave === CARD_DEL).length, 0);
+  } finally { await f.fechar(); }
+});
+
+test('cartão: 2ª Search com formato desconhecido -> ok:false, sem Record', async () => {
+  let n = 0;
+  const f = await aparelhoFalso({ [CARD_SEARCH]: () => (n++ === 0 ? comCartoes(1) : { statusCode: 1 }) });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V',
+      credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, false);
+    assert.equal(f.reqs.filter((x) => x.chave === CARD_REC || x.chave === CARD_MOD).length, 0);
   } finally { await f.fechar(); }
 });
