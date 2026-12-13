@@ -37,6 +37,7 @@ const { prazoParaAbrir } = require('../core/despacho');
 const { NOSSO_EXTERNAL_ID, removerUsuariosPorLoop } = require('./comum/fantasmas');
 const { criarAvisoDeQueda } = require('./comum/queda');
 const { idDoCadastro } = require('./comum/cadastro');
+const { mascararTexto } = require('../lib/mascara-credencial');
 
 // lib/http.js não conhece o timeout da LAN — é config injetada por quem monta
 // o agente (index.js lê LAN_TIMEOUT_MS do .env e chama configurar() cedo no
@@ -212,6 +213,7 @@ async function comCredencial(device, cmd) {
       return { ok: false, error: 'Control iD: credencial com cartão inválido — nada foi enviado ao aparelho' };
     }
   }
+  let matriculaLivre = null;
   if (cred.nova === true) {
     // Ruling 4: ID que já existe no aparelho (cadastro manual?) nunca é tocado.
     const registration = matriculaDoComando(cmd);
@@ -220,16 +222,37 @@ async function comCredencial(device, cmd) {
       if ((await idsPorMatricula(device, session, registration)).length > 0) {
         return { ok: false, conflito: true, error: 'id ja existe no aparelho' };
       }
+      matriculaLivre = registration;
     }
   }
-  const r = await base();
+  let r;
+  try {
+    r = await base();
+  } catch (err) {
+    // I1: a matrícula estava confirmada livre e a chamada caiu (timeout/ECONNRESET) —
+    // o aparelho pode ter criado o usuário. Quem tiver essa matrícula agora só pode
+    // ser o nosso: sai (melhor esforço) e a falha volta SEM conflito, para o reenvio
+    // com nova=true não achar um "ID alheio".
+    if (matriculaLivre === null) throw err;
+    try {
+      const session = await controlIdLogin(device);
+      const ids = ctx.criado !== null ? [ctx.criado] : await idsPorMatricula(device, session, matriculaLivre);
+      for (const id of ids) await destruirPorId(device, session, id);
+    } catch {
+      /* melhor esforço */
+    }
+    return { ok: false, error: mascararTexto(`Control iD: falha ao gravar o usuário: ${(err && err.message) || err}`).slice(0, 160) };
+  }
   if (!r.ok) return desfazer(r);
   if (r.faceId == null) return r;
   const userId = idInterno(r.faceId);
   if (userId === null) return r;
   const session = await controlIdLogin(device);
   const falha = await gravarCredenciais(device, session, userId, String(cred.senha), cartao);
-  if (!falha) return r;
+  if (!falha) return cartao !== null ? { ...r, cartao: 'gravado' } : r;
+  // C2: só o cartão NOVO foi recusado (pins e cards antigos já conferidos): usuário,
+  // senha e rosto ficam — o QR deste portão fica de fora.
+  if (falha.cartaoRecusado) return { ...r, cartao: 'nao_gravado' };
   return ctx.criado !== null ? desfazer(falha) : { ...falha, faceId: String(userId) };
 }
 
@@ -262,7 +285,7 @@ async function gravarCredenciais(device, session, userId, senha, cartao) {
   }
   for (const [nome, caminho, json] of passos.slice(2)) {
     const falha = recusa(nome, await chamar(caminho, json));
-    if (falha) return falha;
+    if (falha) return nome === 'create_objects cards' ? { ...falha, cartaoRecusado: true } : falha;
   }
   return null;
 }
@@ -475,7 +498,8 @@ function recusa(chamada, res) {
   const corpo = res && res.data && typeof res.data === 'object' ? res.data : null;
   const httpOk = res.status >= 200 && res.status < 300;
   if (httpOk && !(corpo && corpo.success === false)) return null;
-  const detalhe = String((res && res.raw) || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  // M6: o corpo cru pode repetir o PIN/número do QR enviado — sai mascarado.
+  const detalhe = mascararTexto(String((res && res.raw) || '').replace(/\s+/g, ' ').trim()).slice(0, 120);
   return {
     ok: false,
     statusCode: res.status,

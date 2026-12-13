@@ -89,6 +89,7 @@ test('Q6 open_door: prazo do comando já acabou → não chama o aparelho', asyn
 
 // ---------- PIN / cartão do visitante (credencial) ----------
 
+const DERRUBAR = Symbol('derrubar');
 /** Aparelho falso que grava as requisições e responde por rota. */
 async function aparelhoFalso(rotasPedidas = {}) {
   // Search de cartões: padrão = 0 cartões no formato documentado.
@@ -103,6 +104,8 @@ async function aparelhoFalso(rotasPedidas = {}) {
       reqs.push({ chave, corpo });
       const r = rotas[chave];
       const resp = typeof r === 'function' ? r(corpo) : r;
+      // Aplica e derruba a conexão sem responder (timeout/ECONNRESET do lado do agente).
+      if (resp === DERRUBAR) return req.socket.destroy();
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(resp || { statusCode: 1, statusString: 'OK' }));
     });
@@ -298,49 +301,56 @@ test('log de enroll nunca traz o PIN inteiro', async () => {
   assert.ok(!linhas.join('\n').includes('482913'));
 });
 
-// ---------- eventos: metodo por currentVerifyMode ----------
+// ---------- eventos: metodo pelo minor do AcsEvent (I2) ----------
+// currentVerifyMode é o modo CONFIGURADO no terminal/usuário (o driver grava
+// 'cardOrfaceOrPw'): não diz como a pessoa passou. Quem diz é o minor (subEventType
+// no stream). Sem minor reconhecido, sem metodo (nunca 'face' por palpite).
 
-test('parseEventoHikvision/consume: currentVerifyMode vira metodo (senha, cartao, qr, face)', () => {
-  const ev = (modo) => `{"AccessControllerEvent":{"employeeNoString":"482913","currentVerifyMode":"${modo}"}}`;
-  const lido = (modo) => {
+test('stream JSON: metodo pelo subEventType (75 face, 1 cartão, 101 senha); modo configurado não decide', () => {
+  const ev = (sub) =>
+    `{"AccessControllerEvent":{"employeeNoString":"482913","majorEventType":5,"subEventType":${sub},"currentVerifyMode":"cardOrfaceOrPw"}}`;
+  const lido = (sub) => {
     const out = [];
-    hikvision.consumeHikvisionEvents(ev(modo), (d) => out.push(d));
+    hikvision.consumeHikvisionEvents(ev(sub), (d) => out.push(d));
     return out[0];
   };
-  assert.equal(lido('pw').metodo, 'senha');
-  assert.equal(lido('cardOrPw').metodo, 'senha');
-  assert.equal(lido('cardAndPw').metodo, 'senha');
-  assert.equal(lido('card').metodo, 'cartao');
-  assert.equal(lido('QRCode').metodo, 'qr');
-  assert.equal(lido('faceOrPw').metodo, 'face');
-  assert.equal(lido('cardOrfaceOrPw').metodo, 'face');
-  assert.equal(lido('face').metodo, 'face');
-  assert.equal(lido('desconhecido').metodo, 'face');
+  assert.equal(lido(75).metodo, 'face');
+  assert.equal(lido(77).metodo, 'face');
+  assert.equal(lido(1).metodo, 'cartao');
+  assert.equal(lido(101).metodo, 'senha');
+  // minor não reconhecido (ex.: 2 = cartão + senha, composto) → sem metodo.
+  assert.equal('metodo' in lido(2), false);
+  assert.equal('metodo' in lido(999), false);
+  // sem minor nenhum, só o modo configurado → sem metodo.
   const sem = [];
-  hikvision.consumeHikvisionEvents('{"AccessControllerEvent":{"employeeNoString":"1"}}', (d) => sem.push(d));
-  assert.equal(sem[0].metodo, 'face');
+  hikvision.consumeHikvisionEvents('{"AccessControllerEvent":{"employeeNoString":"1","currentVerifyMode":"cardOrfaceOrPw"}}', (d) => sem.push(d));
+  assert.equal('metodo' in sem[0], false);
+  // abertura por senha com o modo configurado real: senha, não face.
+  assert.equal(lido(101).UserID, '482913');
 });
 
-test('parse XML: currentVerifyMode também vira metodo', () => {
+test('stream XML: subEventType também decide o metodo', () => {
   const out = [];
   hikvision.consumeHikvisionEvents(
-    '<EventNotificationAlert><AccessControllerEvent><employeeNoString>482913</employeeNoString><currentVerifyMode>pw</currentVerifyMode></AccessControllerEvent></EventNotificationAlert>',
+    '<EventNotificationAlert><AccessControllerEvent><employeeNoString>482913</employeeNoString><majorEventType>5</majorEventType><subEventType>101</subEventType><currentVerifyMode>cardOrfaceOrPw</currentVerifyMode></AccessControllerEvent></EventNotificationAlert>',
     (d) => out.push(d),
   );
   assert.equal(out[0].metodo, 'senha');
 });
 
-test('buscarDesde (replay): metodo vem de currentVerifyMode do AcsEvent', async () => {
+test('buscarDesde (replay): metodo pelo minor do AcsEvent; sem minor reconhecido fica sem metodo', async () => {
   const f = await aparelhoFalso({
     'POST /ISAPI/AccessControl/AcsEvent': { AcsEvent: { InfoList: [
-      { serialNo: 5, employeeNoString: '482913', currentVerifyMode: 'pw', time: '2026-12-13T10:00:00-03:00' },
-      { serialNo: 6, employeeNoString: '77', currentVerifyMode: 'cardOrfaceOrPw', time: '2026-12-13T10:01:00-03:00' },
-      { serialNo: 7, employeeNoString: '88', time: '2026-12-13T10:02:00-03:00' },
+      { serialNo: 5, major: 5, minor: 101, employeeNoString: '482913', currentVerifyMode: 'cardOrfaceOrPw', time: '2026-12-13T10:00:00-03:00' },
+      { serialNo: 6, major: 5, minor: 75, employeeNoString: '77', currentVerifyMode: 'cardOrfaceOrPw', time: '2026-12-13T10:01:00-03:00' },
+      { serialNo: 7, employeeNoString: '88', currentVerifyMode: 'cardOrfaceOrPw', time: '2026-12-13T10:02:00-03:00' },
+      { serialNo: 8, major: 5, minor: 1, employeeNoString: '99', time: '2026-12-13T10:03:00-03:00' },
     ] } },
   });
   try {
     const r = await hikvision.buscarDesde(f.device, 4);
-    assert.deepEqual(r.eventos.map((e) => e.metodo), ['senha', 'face', 'face']);
+    assert.deepEqual(r.eventos.map((e) => e.metodo), ['senha', 'face', undefined, 'cartao']);
+    assert.equal('metodo' in r.eventos[2], false);
   } finally { await f.fechar(); }
 });
 
@@ -409,15 +419,82 @@ test('cartão: 2ª Search com formato desconhecido -> ok:false, sem Record', asy
 
 const USER_DEL = 'PUT /ISAPI/AccessControl/UserInfo/Delete';
 
-test('usuário novo + cartão recusado: o usuário é apagado (nada fica com senha ativa)', async () => {
+test('C2 cartão recusado mantém PIN e rosto: usuário novo fica, rosto sobe, ok:true com cartao "nao_gravado"', async () => {
   const f = await aparelhoFalso({ [CARD_REC]: { statusCode: 4, subStatusCode: 'error' }, [CARD_MOD]: { statusCode: 4, subStatusCode: 'error' } });
   try {
     const r = await hikvision.executar(f.device, {
-      type: 'enroll', externalId: '482913', nome: 'V',
+      type: 'enroll', externalId: '482913', nome: 'V', fotoBase64: Buffer.from('x').toString('base64'),
       credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha', nova: true },
     });
+    assert.deepEqual(r, { ok: true, faceId: '482913', cartao: 'nao_gravado' });
+    assert.equal(f.reqs.filter((x) => x.chave === USER_DEL).length, 0, 'usuário não é apagado');
+    assert.equal(f.reqs.filter((x) => x.chave === FACE).length, 1, 'rosto sobe');
+  } finally { await f.fechar(); }
+});
+
+test('C2 cartão gravado → cartao "gravado" no resultado', async () => {
+  const f = await aparelhoFalso();
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V',
+      credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
+    });
+    assert.deepEqual(r, { ok: true, faceId: '482913', cartao: 'gravado' });
+  } finally { await f.fechar(); }
+});
+
+test('C2 sem cartão pedido: CardInfo/Search que não responde NÃO bloqueia o PIN (tenta apagar por employeeNo, melhor esforço)', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(req.url.includes('CardInfo/Search') ? 500 : 200, { 'Content-Type': 'application/json' });
+    res.end('{"statusCode":1}');
+  });
+  const urls = [];
+  server.on('request', (req) => urls.push(`${req.method} ${req.url.split('?')[0]}`));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const device = { id: 9704, nome: 'F', fabricante: 'hikvision', ip: '127.0.0.1', porta: server.address().port };
+    const r = await hikvision.executar(device, {
+      type: 'enroll', externalId: '482913', nome: 'V', fotoBase64: Buffer.from('x').toString('base64'),
+      credencial: { senha: '482913', modo: 'so_pin', nova: true },
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.ok(!urls.includes(USER_DEL), 'usuário fica');
+    assert.ok(urls.includes(CARD_DEL), 'tentou apagar cartões do employeeNo');
+  } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('C2 credencial.nova e usuarioExiste sem resposta continua fail-closed (nada gravado)', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(req.url.includes('UserInfo/Search') ? 500 : 200, { 'Content-Type': 'application/json' });
+    res.end('{"statusCode":1}');
+  });
+  const urls = [];
+  server.on('request', (req) => urls.push(`${req.method} ${req.url.split('?')[0]}`));
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const device = { id: 9705, nome: 'F', fabricante: 'hikvision', ip: '127.0.0.1', porta: server.address().port };
+    const r = await hikvision.executar(device, {
+      type: 'enroll', externalId: '482913', nome: 'V', credencial: { senha: '482913', modo: 'so_pin', nova: true },
+    });
     assert.equal(r.ok, false);
+    assert.notEqual(r.conflito, true);
+    assert.ok(!urls.includes(USER_REC), 'nada gravado');
+  } finally { await new Promise((r) => server.close(r)); }
+});
+
+test('I1 Record do usuário com ID confirmado livre cai sem resposta → apaga o employeeNo (melhor esforço) e devolve ok:false sem conflito', async () => {
+  const f = await aparelhoFalso({
+    [USER_SEARCH]: { UserInfoSearch: { responseStatusStrg: 'NO MATCH', numOfMatches: 0, totalMatches: 0 } },
+    [USER_REC]: DERRUBAR,
+  });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V', credencial: { senha: '482913', modo: 'so_pin', nova: true },
+    });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.conflito, true);
     assert.ok(!('faceId' in r));
+    assert.ok(!JSON.stringify(r).includes('482913'));
     assert.deepEqual(corpoDe(f.reqs, USER_DEL)[0].UserInfoDelCond.EmployeeNoList, [{ employeeNo: '482913' }]);
   } finally { await f.fechar(); }
 });

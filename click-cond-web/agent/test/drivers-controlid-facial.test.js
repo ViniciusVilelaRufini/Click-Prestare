@@ -37,6 +37,12 @@ function aparelho(respostas = {}) {
           '/user_set_image.fcgi': { status: 200, json: { success: true } },
         };
         const r0 = respostas[caminho]; const r = (typeof r0 === 'function' ? r0(corpo) : r0) || padrao[caminho] || { status: 404, json: {} };
+        // Aplica e derruba a conexão sem responder (timeout/ECONNRESET do lado do agente).
+        if (r.derrubar) return req.socket.destroy();
+        if (r.texto !== undefined) {
+          res.writeHead(r.status, { 'Content-Type': 'text/plain' });
+          return res.end(r.texto);
+        }
         res.writeHead(r.status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(r.json ?? {}));
       });
@@ -400,7 +406,7 @@ test('credencial enroll sem foto: cria o usuário (matrícula = PIN), recria pin
     const r = await controlid.executar(ap.device, {
       type: 'enroll', externalId: '483920', nome: 'Visita', credencial: { ...CRED, cartao: '12345678', nova: true },
     });
-    assert.deepEqual(r, { ok: true, faceId: '77' });
+    assert.deepEqual(r, { ok: true, faceId: '77', cartao: 'gravado' });
     const create = corpos(ap, '/create_objects.fcgi', 'users')[0];
     assert.equal(create.corpo.values[0].registration, '483920');
     assert.equal(corpos(ap, '/user_set_image.fcgi').length, 0);
@@ -457,7 +463,7 @@ test('update com credencial (sem nova): reaproveita o usuário e recria pin/card
   const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [{ id: 5, registration: '483920' }] } } });
   try {
     const r = await controlid.executar(ap.device, { type: 'update', externalId: '483920', nome: 'V', credencial: { ...CRED, cartao: '999' } });
-    assert.deepEqual(r, { ok: true, faceId: '5' });
+    assert.deepEqual(r, { ok: true, faceId: '5', cartao: 'gravado' });
     assert.deepEqual(corpos(ap, '/create_objects.fcgi', 'pins')[0].corpo.values, [{ value: '483920', user_id: 5 }]);
     assert.deepEqual(corpos(ap, '/create_objects.fcgi', 'cards')[0].corpo.values, [{ value: 999, user_id: 5 }]);
     assert.equal(corpos(ap, '/create_objects.fcgi', 'users').length, 0);
@@ -703,6 +709,68 @@ test('cache de matrícula: 2ª leitura não repete a consulta; enroll/remove no 
     await controlid.executar(ap.device, { type: 'remove', faceId: '77' });
     await controlid.buscarDesde(ap.device, 50);
     assert.equal(consultas(), 2, 'escrita nossa limpou o cache');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- onda final: C2 (cartão recusado), I1 (timeout no create), M6 (recusa mascarada) ----------
+
+test('C2 cartão recusado mantém PIN e rosto: usuário, imagem e pin ficam; ok:true com cartao "nao_gravado"', async () => {
+  const QR = '987654321098';
+  const ap = await aparelho({
+    '/load_objects.fcgi': VAZIO,
+    '/create_objects.fcgi': (c) => (c.object === 'cards' ? { status: 400, json: { error: `card ${QR} recusado` } } : { status: 200, json: { ids: [77] } }),
+  });
+  try {
+    const r = await controlid.executar(ap.device, {
+      type: 'enroll', externalId: '483920', nome: 'V', fotoBase64: FOTO, credencial: { ...CRED, cartao: QR, nova: true },
+    });
+    assert.deepEqual(r, { ok: true, faceId: '77', cartao: 'nao_gravado' });
+    assert.equal(apagouUsuario(ap, 77), false, 'usuário não é apagado');
+    assert.equal(corpos(ap, '/user_set_image.fcgi').length, 1, 'rosto subiu');
+    assert.equal(corpos(ap, '/create_objects.fcgi', 'pins').length, 1, 'pin criado');
+    assert.ok(!JSON.stringify(r).includes(QR));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('I1 create_objects users com matrícula confirmada livre cai sem resposta → apaga quem ficou com a matrícula e devolve ok:false sem conflito', async () => {
+  let criou = false;
+  const ap = await aparelho({
+    '/load_objects.fcgi': () => ({ status: 200, json: { users: criou ? [{ id: 88, registration: '483920' }] : [] } }),
+    '/create_objects.fcgi': (c) => {
+      if (c.object === 'users') {
+        criou = true;
+        return { derrubar: true };
+      }
+      return { status: 200, json: { ids: [1] } };
+    },
+  });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.conflito, true);
+    assert.ok(!('faceId' in r));
+    assert.ok(!JSON.stringify(r).includes('483920'), JSON.stringify(r));
+    assert.ok(apagouUsuario(ap, 88), 'o usuário criado pelo create sem resposta foi apagado');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('M6 recusa: o corpo cru do aparelho passa pela máscara (PIN e número do QR não vão para o erro)', async () => {
+  const ap = await aparelho({
+    '/load_objects.fcgi': VAZIO,
+    '/create_objects.fcgi': (c) =>
+      c.object === 'pins' ? { status: 400, texto: 'pin 483920 duplicado; card 987654321098' } : { status: 200, json: { ids: [77] } },
+  });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /create_objects pins recusado/);
+    assert.ok(!r.error.includes('483920') && !r.error.includes('987654321098'), r.error);
   } finally {
     await ap.fechar();
   }

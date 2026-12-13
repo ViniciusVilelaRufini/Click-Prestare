@@ -272,8 +272,9 @@ function servidorHik(porta, onStream) {
               searchID: cond.searchID,
               responseStatusStrg: 'OK',
               InfoList: [
-                { serialNo: 501, employeeNoString: 'morador_7', time: new Date().toISOString() },
-                { serialNo: 502, employeeNoString: 'visitante_9', time: new Date().toISOString() },
+                // Rosto (minor 75 = 0x4b MINOR_FACE_VERIFY_PASS), com o modo configurado real.
+                { serialNo: 501, major: 5, minor: 75, currentVerifyMode: 'cardOrfaceOrPw', employeeNoString: 'morador_7', time: new Date().toISOString() },
+                { serialNo: 502, major: 5, minor: 75, currentVerifyMode: 'cardOrfaceOrPw', employeeNoString: 'visitante_9', time: new Date().toISOString() },
               ],
             },
           });
@@ -916,12 +917,22 @@ function eventoSenhaDahua(userId) {
   return `--myboundary\r\nContent-Type: text/plain\r\n\r\nCode=AccessControl;action=Pulse;index=0;data=${dados}\r\n`;
 }
 
-/** Hikvision: AccessControllerEvent com currentVerifyMode de senha (sem rosto). */
+/**
+ * Hikvision: AccessControllerEvent de abertura por senha, como o terminal real manda:
+ * `currentVerifyMode` é o modo CONFIGURADO (o driver grava 'cardOrfaceOrPw') e quem diz
+ * que foi a senha é o minor (subEventType 101 = 0x65 MINOR_EMPLOYEENO_AND_PW_PASS).
+ */
 function eventoSenhaHik(employeeNo) {
   const corpo = JSON.stringify({
     ipAddress: '127.0.0.1',
     eventType: 'AccessControllerEvent',
-    AccessControllerEvent: { employeeNoString: employeeNo, currentVerifyMode: 'cardOrPw', similarity: 0 },
+    AccessControllerEvent: {
+      employeeNoString: employeeNo,
+      majorEventType: 5,
+      subEventType: 101,
+      currentVerifyMode: 'cardOrfaceOrPw',
+      similarity: 0,
+    },
   });
   return `--MIME_boundary\r\nContent-Type: application/json\r\nContent-Length: ${corpo.length}\r\n\r\n${corpo}\r\n`;
 }

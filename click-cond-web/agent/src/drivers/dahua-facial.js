@@ -333,14 +333,36 @@ async function dahuaEnroll(device, cmd) {
     ).catch(() => {});
   }
 
+  // I1: credencial cujo ID a leitura CONFIRMOU livre — o usuário que o insert
+  // criar é nosso. Marca antes do insert: se a resposta do próprio insert se
+  // perder (timeout/ECONNRESET depois de o aparelho gravar), o reenvio com
+  // nova=true substitui em vez de virar "conflito" (e ID alheio para sempre).
+  const idConfirmadoLivre = !!credencial && leitura.lido && !leitura.usuario;
+  if (idConfirmadoLivre && !nossoPelaMemoria) memoriaCadastros.gravar(device.id, userId, CADASTRO_PARCIAL);
+
   // Cria o usuário do zero.
-  const u = await lanRequest(
-    device,
-    'POST',
-    '/cgi-bin/AccessUser.cgi?action=insertMulti',
-    { json: userBody },
-  );
+  let u;
+  try {
+    u = await lanRequest(
+      device,
+      'POST',
+      '/cgi-bin/AccessUser.cgi?action=insertMulti',
+      { json: userBody },
+    );
+  } catch (e) {
+    if (!idConfirmadoLivre) throw e;
+    // Não se sabe se o aparelho gravou: desfaz o ID (que era livre, logo só pode ser o nosso).
+    console.log(`[agente] ${device.nome}: sem resposta ao gravar ${idLog} (${mascararTexto((e && e.message) || e)}) — credencial desfeita`);
+    await desfazerUsuario(device, userId);
+    return {
+      ok: false,
+      error: `falha ao gravar o usuário: ${mascararTexto((e && e.message) || e).slice(0, 120)}`,
+    };
+  }
   if (!ok2xx(u)) {
+    // Recusado: nada foi criado — a marca de "nosso" não pode ficar (um usuário que o
+    // instalador cadastre depois com esse número seria substituído).
+    if (idConfirmadoLivre && !nossoPelaMemoria) memoriaCadastros.esquecer(device.id, userId);
     return {
       ok: false,
       statusCode: u.status,
@@ -424,15 +446,13 @@ async function dahuaEnroll(device, cmd) {
           { json: { CardList: [{ CardNo: credencial.cartao, UserID: userId, CardType: 0, CardStatus: 0 }] } },
         );
         if (!ok2xx(c)) {
-          console.log(`[agente] ${device.nome}: cartão (QR) de ${idLog} recusado pelo aparelho (HTTP ${c.status}) — credencial desfeita`);
-          return falhar({
-            ok: false,
-            statusCode: c.status,
-            error: erroDoAparelho('cartão (QR) recusado', c),
-            faceId: userId,
-          });
+          // C2: a limpeza dos cartões antigos já foi confirmada; só o cartão NOVO foi
+          // recusado. Usuário, senha e rosto ficam — o QR deste portão fica de fora.
+          console.log(`[agente] ${device.nome}: cartão (QR) de ${idLog} recusado pelo aparelho (HTTP ${c.status}) — fica o PIN e o rosto, sem o QR`);
+          cartao = 'nao_gravado';
+        } else {
+          cartao = 'gravado';
         }
-        cartao = 'gravado';
       }
     }
     // Cartão não gravado: o usuário fica e é NOSSO — marca CADASTRO_PARCIAL (um

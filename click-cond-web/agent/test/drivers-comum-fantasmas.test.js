@@ -72,18 +72,12 @@ test('removerUsuariosPorLoop(): mensagem de erro trunca em 10 ids', async () => 
   assert.equal(r.error.split(', ').length, 10);
 });
 
-// PIN/QR no facial: o usuário do visitante tem ID = PIN (6 dígitos). Ele entra
-// na LISTAGEM que vai para a nuvem (quem decide se é nosso é a nuvem, pela
-// Facial_Credenciais); NOSSO_EXTERNAL_ID em si continua igual ao da API.
-const { NOSSO_ID_NA_LISTAGEM } = require('../src/drivers/comum/fantasmas');
-
-test('NOSSO_ID_NA_LISTAGEM: nossos prefixos E o ID numérico de 6 dígitos (PIN), e nada mais', () => {
-  for (const id of ['morador_42', 'pessoa_10', 'visitante_9', 'prestador_servico_3', '123456', '999999', '100000']) {
-    assert.equal(NOSSO_ID_NA_LISTAGEM.test(id), true, id);
-  }
-  for (const id of ['admin', '', '012345', '12345', '1234567', '123456 ', 'a123456', 'morador_abc', '123456789012']) {
-    assert.equal(NOSSO_ID_NA_LISTAGEM.test(id), false, id);
-  }
+// PIN/QR no facial (Ruling 12): só a família Dahua lista o ID numérico (PIN) na
+// varredura — Control iD lista ids internos e Hikvision filtra pelo nosso padrão.
+// Este módulo não exporta um padrão "com numérico" (não há quem o use).
+test('M9: o módulo comum não exporta padrão com ID numérico (só Dahua lista numéricos)', () => {
+  const mod = require('../src/drivers/comum/fantasmas');
+  assert.deepEqual(Object.keys(mod).sort(), ['NOSSO_EXTERNAL_ID', 'removerUsuariosPorLoop']);
 });
 
 test('NOSSO_EXTERNAL_ID continua SEM o numérico (o agente nunca trata um número como seu sozinho)', () => {

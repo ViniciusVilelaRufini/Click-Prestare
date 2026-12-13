@@ -8,9 +8,15 @@
  * Por quê: um agente ANTIGO que recebesse um device `tipo 'guarita'` cairia
  * no REST genérico e falaria HTTP na porta 9000 do Módulo Guarita. Com a
  * declaração, a API só entrega o Guarita a quem diz saber falar com ele.
+ *
+ * `credencial_facial` (PIN/QR do visitante no terminal facial): este agente
+ * grava senha/cartão no MESMO usuário do rosto, devolve conflito com ID manual
+ * e desfaz gravação parcial. Sem a declaração a nuvem trata o terminal como
+ * "só rosto" (pessoa_N): um agente antigo ignoraria a credencial e gravaria o
+ * usuário com ID = PIN, sem senha e sem a proteção do ID do instalador.
  */
 
-const CAPACIDADES = Object.freeze(['guarita', 'rotacao_token']);
+const CAPACIDADES = Object.freeze(['guarita', 'rotacao_token', 'credencial_facial']);
 const QUERY_CAPACIDADES = `capacidades=${CAPACIDADES.join(',')}`;
 
 /** Acrescenta `capacidades=...` à URL do poll (preserva query existente). */

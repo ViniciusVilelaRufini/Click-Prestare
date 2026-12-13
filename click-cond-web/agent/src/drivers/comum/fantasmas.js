@@ -26,20 +26,16 @@
  */
 const NOSSO_EXTERNAL_ID = /^(morador|visitante|prestador_servico|pessoa)_\d+$/;
 
-/**
- * PIN/QR no facial: o usuário do visitante tem ID = PIN (6 dígitos,
- * 100000–999999). Na LISTAGEM que vai para a nuvem (list_users → varredura
- * de fantasmas) ele também tem de aparecer — senão a credencial órfã nunca
- * sai. Quem decide se um número é nosso é a NUVEM, pela Facial_Credenciais
- * daquele aparelho (número que não está lá é do instalador e nunca é
- * removido); o agente nunca remove um ID numérico por conta própria. Por isso
- * o numérico fica FORA de NOSSO_EXTERNAL_ID (que segue igual ao da API).
- *
- * Um driver só passa a filtrar a listagem por aqui junto com a nuvem que já
- * separa os numéricos pela Facial_Credenciais: a varredura antiga trataria
- * todo número listado que não é face_id como fantasma e o apagaria.
+/*
+ * PIN/QR no facial: o usuário do visitante tem ID = PIN (6 dígitos). Só a
+ * família Dahua/Intelbras lista esse ID numérico para a varredura de fantasmas
+ * (Ruling 12) — e é a NUVEM que decide, pela Facial_Credenciais daquele
+ * aparelho, se o número é nosso (número que não está lá é do instalador e nunca
+ * é removido). Hikvision e Control iD continuam listando só pelo padrão acima
+ * (o Control iD lista ids internos; o numérico deles não entra na varredura): a
+ * credencial deles sai pelos caminhos de remoção da pessoa, não pela varredura.
+ * O agente nunca remove um ID numérico por conta própria.
  */
-const NOSSO_ID_NA_LISTAGEM = new RegExp(`${NOSSO_EXTERNAL_ID.source}|^[1-9]\\d{5}$`);
 
 /**
  * Remove em lote chamando `removerUm(faceId)` individualmente — usado por
@@ -72,4 +68,4 @@ async function removerUsuariosPorLoop(cmd, removerUm) {
   return { ok: true };
 }
 
-module.exports = { NOSSO_EXTERNAL_ID, NOSSO_ID_NA_LISTAGEM, removerUsuariosPorLoop };
+module.exports = { NOSSO_EXTERNAL_ID, removerUsuariosPorLoop };

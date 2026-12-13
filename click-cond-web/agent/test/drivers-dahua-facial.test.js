@@ -535,6 +535,10 @@ function aparelhoCadastro({
   derrubarRosto = false,
   derrubarCartao = false,
   derrubarRemocaoCartao = false,
+  // insertMulti do USUÁRIO é aplicado e a conexão cai antes da resposta (timeout do próprio insert).
+  derrubarInsertUsuario = false,
+  // insertMulti do USUÁRIO recusado (HTTP 400) sem criar nada.
+  insertUsuarioRecusado = false,
   // A releitura de cartões (2ª consulta em diante) volta ilegível.
   releituraLixo = false,
 } = {}) {
@@ -560,9 +564,11 @@ function aparelhoCadastro({
     }
     if (/AccessUser\.cgi\?action=insertMulti/.test(req.url)) {
       const novo = corpo.UserList[0];
+      if (insertUsuarioRecusado) return { status: 400, texto: ERRO };
       if (estado.usuarios.some((u) => u.UserID === novo.UserID)) return { status: 400, texto: ERRO };
       estado.usuarios.push({ ...novo });
       estado.inseriu = true;
+      if (derrubarInsertUsuario) return { derrubar: true };
       return { texto: OK };
     }
     if (/AccessFace\.cgi/.test(req.url) && derrubarRosto) return { derrubar: true };
@@ -744,17 +750,19 @@ test('PIN enroll: cartão antigo do MESMO UserID (PIN reaproveitado em visita no
   }
 });
 
-test('PIN enroll: cartão recusado pelo aparelho → ok:false e o erro NÃO carrega o PIN nem o número do QR', async () => {
+test('C2 cartão recusado mantém PIN e rosto: ok:true com cartao "nao_gravado"; nada do PIN/QR no log', async () => {
   const ap = await aparelhoCadastro({ cartaoRecusado: true });
   const logs = capturarLogs();
   try {
     const r = await dahua.executar(ap.device, {
-      type: 'enroll', nome: 'V', externalId: PIN,
+      type: 'enroll', nome: 'V', externalId: PIN, fotoBase64: 'Zm90bw==',
       credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
     });
-    assert.equal(r.ok, false);
-    assert.match(r.error, /cart/);
-    assert.ok(!r.error.includes(PIN) && !r.error.includes(QR), r.error);
+    assert.deepEqual(r, { ok: true, faceId: PIN, cartao: 'nao_gravado' });
+    assert.equal(usuarioNoAparelho(ap, PIN), true, 'usuário (senha + rosto) fica');
+    assert.ok(ap.chamadas.some((c) => /AccessFace\.cgi\?action=insertMulti/.test(c.url)), 'rosto subiu');
+    const iIns = ap.chamadas.findIndex((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url));
+    assert.ok(!ap.chamadas.slice(iIns).some((c) => /AccessUser\.cgi\?action=removeMulti/.test(c.url)), 'nada desfeito');
   } finally {
     logs.restaurar();
     await ap.fechar();
@@ -976,13 +984,13 @@ test('rev1 rollback: rosto recusado com credencial → o usuário (que já abrir
   }
 });
 
-test('rev1 rollback: cartão recusado → usuário desfeito; reenvio nova=true depois do desfazer não é conflito', async () => {
+test('C2 cartão recusado (nova=true) → usuário fica (nao_gravado); reenvio nova=true não é conflito', async () => {
   const ap = await aparelhoCadastro({ cartaoRecusado: true });
   try {
     const cmd = { type: 'enroll', nome: 'V', externalId: '135790', credencial: { senha: '135790', cartao: QR, modo: 'id_e_senha', nova: true } };
     const r = await dahua.executar(ap.device, cmd);
-    assert.equal(r.ok, false);
-    assert.equal(usuarioNoAparelho(ap, '135790'), false, 'usuário desfeito');
+    assert.deepEqual(r, { ok: true, faceId: '135790', cartao: 'nao_gravado' });
+    assert.equal(usuarioNoAparelho(ap, '135790'), true, 'usuário fica com o PIN');
     // Reenvio sem cartão (aparelho que deixou de ler QR): grava, sem conflito.
     const r2 = await dahua.executar(ap.device, { ...cmd, credencial: { senha: '135790', modo: 'id_e_senha', nova: true } });
     assert.equal(r2.ok, true, JSON.stringify(r2));
@@ -1315,6 +1323,52 @@ test('modo_verificacao: ação desconhecida → ok:false sem falar com o aparelh
     const r = await dahua.executar(ap.device, { type: 'modo_verificacao', acao: 'apagar' });
     assert.equal(r.ok, false);
     assert.equal(ap.chamadas.length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- onda final: I1 (timeout no próprio insert do usuário) ----------
+
+test('I1 insert do usuário com ID confirmado livre dá timeout (aplicado no aparelho) → desfaz e devolve ok:false sem conflito; reenvio nova=true grava', async () => {
+  const ap = await aparelhoCadastro({ usuarios: [], derrubarInsertUsuario: true });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '624680', fotoBase64: 'Zm90bw==', credencial: { senha: '624680', modo: 'id_e_senha', nova: true } };
+    const r = await dahua.executar(ap.device, cmd);
+    assert.equal(r.ok, false, JSON.stringify(r));
+    assert.notEqual(r.conflito, true);
+    assert.ok(!String(r.error).includes('624680'), r.error);
+    assert.equal(usuarioNoAparelho(ap, '624680'), false, 'usuário criado pelo insert foi desfeito');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('I1 insert com timeout e o desfazer também falha → fica marcado como nosso: reenvio nova=true substitui (não é conflito)', async () => {
+  const ap = await aparelhoCadastro({ usuarios: [], derrubarInsertUsuario: true, desfazerFalha: true });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '624682', credencial: { senha: '624682', modo: 'id_e_senha', nova: true } };
+    const r = await dahua.executar(ap.device, cmd);
+    assert.equal(r.ok, false);
+    assert.notEqual(r.conflito, true);
+    assert.equal(usuarioNoAparelho(ap, '624682'), true, 'desfazer falhou: usuário segue lá');
+    const r2 = await dahua.executar(ap.device, cmd);
+    assert.notEqual(r2.conflito, true, JSON.stringify(r2));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('I1 insert recusado (HTTP 400) com ID livre → ok:false e o ID NÃO fica marcado como nosso (usuário manual criado depois dá conflito)', async () => {
+  const ap = await aparelhoCadastro({ usuarios: [], insertUsuarioRecusado: true });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '624684', credencial: { senha: '624684', modo: 'id_e_senha', nova: true } };
+    const r = await dahua.executar(ap.device, cmd);
+    assert.equal(r.ok, false);
+    // O instalador cadastra o número à mão depois: o próximo envio nova=true tem de dar conflito.
+    ap.estado.usuarios.push({ UserID: '624684', UserName: 'Zelador' });
+    const r2 = await dahua.executar(ap.device, cmd);
+    assert.deepEqual(r2, { ok: false, conflito: true, error: 'id ja existe no aparelho' });
   } finally {
     await ap.fechar();
   }

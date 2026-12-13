@@ -198,7 +198,15 @@ async function gravarCartao(device, employeeNo, cartao) {
   } catch (err) {
     return falha(`não foi possível conferir cartões no aparelho: ${(err && err.message) || err}`);
   }
-  if (antes === null) return falha('não foi possível conferir cartões no aparelho — nada foi gravado');
+  if (antes === null) {
+    if (cartao) return falha('não foi possível conferir cartões no aparelho — nada foi gravado');
+    // C2: sem cartão pedido, a consulta que não responde não derruba o PIN. Cartão
+    // antigo deste employeeNo (nosso) sai por employeeNo, melhor esforço.
+    await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Delete?format=json', {
+      json: { CardInfoDelCond: { EmployeeNoList: [{ employeeNo }] } },
+    }).catch(() => undefined);
+    return { ok: true };
+  }
   if (antes > 0) {
     try {
       await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Delete?format=json', {
@@ -217,9 +225,11 @@ async function gravarCartao(device, employeeNo, cartao) {
     c = await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Modify?format=json', { json: body });
   }
   if (gravacaoFalhou(c)) {
-    return { ok: false, statusCode: c.status, error: 'cartão recusado pelo aparelho' };
+    // C2: os antigos já saíram (conferido acima); só o cartão NOVO foi recusado.
+    // Usuário, senha e rosto ficam — o QR deste portão fica de fora.
+    return { ok: true, cartao: 'nao_gravado' };
   }
-  return { ok: true };
+  return { ok: true, cartao: 'gravado' };
 }
 
 /** ISAPI: cria/atualiza o usuário e sobe o rosto. employeeNo = externalId. */
@@ -261,12 +271,22 @@ async function hikvisionEnroll(device, cmd) {
   const userBody = { UserInfo: [usuario] };
   // Cria; se já existir, o aparelho devolve erro → cai para Modify
   // (exceto cadastro novo: aí o erro é conflito, nunca sobrescreve).
-  let u = await lanRequest(
-    device,
-    'POST',
-    '/ISAPI/AccessControl/UserInfo/Record?format=json',
-    { json: userBody },
-  );
+  let u;
+  try {
+    u = await lanRequest(
+      device,
+      'POST',
+      '/ISAPI/AccessControl/UserInfo/Record?format=json',
+      { json: userBody },
+    );
+  } catch (err) {
+    // I1: o ID estava confirmado livre (nova=true) e a resposta do próprio Record se
+    // perdeu — o aparelho pode ter gravado. O employeeNo só pode ser o nosso: sai
+    // (melhor esforço) e a falha volta sem conflito, para o reenvio não achar "alheio".
+    if (!(cred && cred.nova === true)) throw err;
+    await removerUsuario(device, { faceId: employeeNo }).catch(() => undefined);
+    return { ok: false, error: mascararPin(`falha ao gravar o usuário: ${(err && err.message) || err}`).slice(0, 160) };
+  }
   const recusou = gravacaoFalhou(u);
   if (recusou && cred && cred.nova === true) {
     if (/exist|already|duplicate/i.test(String(u.raw || ''))) return { ...CONFLITO };
@@ -305,9 +325,11 @@ async function hikvisionEnroll(device, cmd) {
 
 /** Passos depois do usuário gravado: cartão e rosto. */
 async function completarCadastro(device, cmd, employeeNo, cred) {
+  let cartao;
   if (cred) {
     const c = await gravarCartao(device, employeeNo, cred.cartao);
     if (!c.ok) return c;
+    cartao = c.cartao;
   }
 
   if (cmd.fotoBase64) {
@@ -326,7 +348,7 @@ async function completarCadastro(device, cmd, employeeNo, cred) {
       return { ok: false, statusCode: f.status, error: `rosto recusado: ${mascararPin(String(f.raw || '').slice(0, 120))}`, faceId: employeeNo };
     }
   }
-  return { ok: true, faceId: employeeNo };
+  return cartao ? { ok: true, faceId: employeeNo, cartao } : { ok: true, faceId: employeeNo };
 }
 
 async function removerUsuario(device, cmd) {
@@ -563,15 +585,35 @@ function fimDoObjetoJson(buf, inicio) {
   return -1;
 }
 
-/** currentVerifyMode do ISAPI → 'face' | 'senha' | 'cartao' | 'qr'. Modos que
- *  aceitam rosto (ex.: cardOrfaceOrPw) valem como 'face'. */
-function metodoDoModo(modo) {
-  const m = String(modo || '').toLowerCase();
-  if (m.includes('qr')) return 'qr';
-  if (m.includes('face')) return 'face';
-  if (m.includes('pw')) return 'senha';
-  if (m.includes('card')) return 'cartao';
-  return 'face';
+/**
+ * Como a pessoa passou, pelo MINOR do evento de controle de acesso (major 5 =
+ * MAJOR_EVENT; no stream o minor chega como `subEventType`, no AcsEvent como
+ * `minor`). O `currentVerifyMode` NÃO serve: é o modo configurado (o driver
+ * grava 'cardOrfaceOrPw'), igual para rosto, senha e cartão.
+ *
+ * Fonte dos códigos: HCNetSDK.h/HCNetSDK.java do demo oficial do SDK de acesso
+ * da Hikvision (tabela "Access control event minor types", MAJOR_EVENT 0x5),
+ * reproduzida em https://blog.terrynow.com/2021/07/18/java-hikvision-face-recognition-entrance-guard-sdk-based-on-user-example/ :
+ *   0x01 MINOR_LEGAL_CARD_PASS                 cartão válido      → 'cartao'
+ *   0x4b MINOR_FACE_VERIFY_PASS                rosto              → 'face'
+ *   0x4d MINOR_EMPLOYEENO_AND_FACE_VERIFY_PASS ID + rosto         → 'face'
+ *   0x65 MINOR_EMPLOYEENO_AND_PW_PASS          ID + senha (PIN)   → 'senha'
+ * Os compostos (cartão + senha 0x02, rosto + senha 0x39...) e qualquer outro
+ * ficam sem `metodo` — nunca 'face' por palpite (a nuvem trata a ausência
+ * como hoje). Conferir na bancada com o terminal real.
+ */
+const METODO_POR_MINOR = Object.freeze({ 1: 'cartao', 75: 'face', 77: 'face', 101: 'senha' });
+
+function metodoDoMinor(major, minor) {
+  if (major != null && major !== '' && Number(major) !== 5) return undefined;
+  if (minor == null || minor === '') return undefined;
+  return METODO_POR_MINOR[Number(minor)];
+}
+
+/** `{ metodo }` só quando o minor é reconhecido. */
+function comMetodo(major, minor) {
+  const metodo = metodoDoMinor(major, minor);
+  return metodo ? { metodo } : {};
 }
 
 /** Bloco cru da stream → { UserID, Similarity, metodo }, ou null se não der acesso. */
@@ -583,7 +625,11 @@ function parseEventoHikvision(bloco) {
       const ev = JSON.parse(bloco.slice(iJson)).AccessControllerEvent || {};
       const emp = ev.employeeNoString ?? ev.employeeNo;
       if (!emp) return null;
-      return { UserID: String(emp), Similarity: ev.similarity ?? 90, metodo: metodoDoModo(ev.currentVerifyMode) };
+      return {
+        UserID: String(emp),
+        Similarity: ev.similarity ?? 90,
+        ...comMetodo(ev.majorEventType ?? ev.major, ev.subEventType ?? ev.minor),
+      };
     } catch {
       return null; // parcial/inválido
     }
@@ -598,7 +644,7 @@ function parseEventoHikvision(bloco) {
   return {
     UserID: emp,
     Similarity: Number.isFinite(similaridade) && similaridade > 0 ? similaridade : 90,
-    metodo: metodoDoModo(tag('currentVerifyMode')),
+    ...comMetodo(tag('majorEventType') || tag('major'), tag('subEventType') || tag('minor')),
   };
 }
 
@@ -661,7 +707,7 @@ async function buscarDesde(device, marca) {
     .map((l) => ({
       UserID: l.employeeNoString,
       Similarity: 100,
-      metodo: metodoDoModo(l.currentVerifyMode),
+      ...comMetodo(l.major, l.minor),
       timestamp: l.time,
       _marca: l.serialNo || 0,
     }));
