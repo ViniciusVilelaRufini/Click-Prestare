@@ -3,6 +3,7 @@ import {
   Optional as OptionalF7,
   Body,
   Controller,
+  BadRequestException,
   Delete,
   Get,
   Headers,
@@ -200,10 +201,14 @@ export class FacialController {
     @Body() body: { qr_no_facial: 'le' | 'nao_le' | null },
     @ReqUser() user: JwtPayload,
   ) {
+    // M5: a chave tem de vir explícita (null = voltar ao padrão). Corpo vazio/errado não vira "padrão".
+    if (!body || typeof body !== 'object' || !Object.prototype.hasOwnProperty.call(body, 'qr_no_facial')) {
+      throw new BadRequestException("Informe qr_no_facial: 'le', 'nao_le' ou null.");
+    }
     const device = await this.service.getDevice(id);
     assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
     assertSindicoEstrito(user, 'configurar o QR no facial');
-    return this.service.definirQrNoFacial(id, body?.qr_no_facial ?? null, user);
+    return this.service.definirQrNoFacial(id, body.qr_no_facial, user);
   }
 
   /** PIN/QR no facial do terminal: capacidade + conflitos (IDs mascarados). */

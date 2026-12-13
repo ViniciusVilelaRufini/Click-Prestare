@@ -133,6 +133,11 @@ export class AgentController {
               return null;
             })
         : null;
+    // C1 (PIN/QR no facial): o agente que não declara `credencial_facial` é antigo — ignoraria a
+    // credencial e gravaria o ID = PIN. Falha aqui não derruba o poll.
+    await Promise.resolve()
+      .then(() => this.bridge.marcarCapacidadeCredencial(idCondominio, listaCapacidades.includes('credencial_facial')))
+      .catch(() => undefined);
     const temGuarita = todos.some((d) => d.tipo === 'guarita');
     if (temGuarita) await this.bridge.marcarAgenteSemGuarita(idCondominio, !falaGuarita).catch(() => undefined);
     const visiveis = falaGuarita ? todos : todos.filter((d) => d.tipo !== 'guarita');

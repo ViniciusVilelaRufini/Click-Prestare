@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit, Optional } from '@ne
 import { randomBytes } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { EstadoCompartilhado } from '../common/estado-compartilhado';
+import { CAPACIDADE_CREDENCIAL_TTL_MS, chaveAgenteCredencial } from './credencial-facial.util';
 
 /**
  * Ponte entre a nuvem e o "Agente Local" instalado na LAN do condomínio.
@@ -818,6 +819,39 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
   /** O último agente deste condomínio fez poll sem a capacidade `guarita`? */
   async agenteSemGuarita(idCondominio: number): Promise<boolean> {
     return (await this.estado.obter<boolean>(`guarita:agente-sem-suporte:${idCondominio}`)) !== null;
+  }
+
+  // ---- PIN/QR no facial: agente que sabe gravar a credencial (C1) ----
+  /** Uma escrita por condomínio e valor a cada minuto, por instância (o poll é a cada ~2 s). */
+  private readonly capacidadeCredencialGravadaEm = new Map<string, number>();
+
+  /**
+   * O poll do condomínio declarou (ou não) `credencial_facial`. Guardado no estado compartilhado por
+   * 15 min, renovado pelos polls: o último agente que falou vale. Sem a declaração, a nuvem trata os
+   * terminais como "só rosto" — o agente antigo ignoraria a credencial e gravaria o ID = PIN.
+   */
+  async marcarCapacidadeCredencial(idCondominio: number, declara: boolean): Promise<void> {
+    const memo = `${idCondominio}:${declara ? 1 : 0}`;
+    const agora = Date.now();
+    if (agora - (this.capacidadeCredencialGravadaEm.get(memo) ?? 0) < 60_000) return;
+    this.capacidadeCredencialGravadaEm.set(memo, agora);
+    this.capacidadeCredencialGravadaEm.delete(`${idCondominio}:${declara ? 0 : 1}`);
+    if (this.capacidadeCredencialGravadaEm.size > 5000) this.capacidadeCredencialGravadaEm.clear();
+    await this.estado.definir(chaveAgenteCredencial(idCondominio), declara, CAPACIDADE_CREDENCIAL_TTL_MS);
+  }
+
+  /**
+   * O último agente do condomínio declarou `credencial_facial`? `null` = não se sabe (nenhum poll
+   * nos últimos 15 min, ou leitura falhou): quem decide trata como agente fora (nada de credencial
+   * é gravado nem citado).
+   */
+  async agenteFalaCredencial(idCondominio: number): Promise<boolean | null> {
+    try {
+      const e = await this.estado.obter<boolean>(chaveAgenteCredencial(idCondominio));
+      return e === null ? null : e.valor === true;
+    } catch {
+      return null;
+    }
   }
 }
 

@@ -60,7 +60,7 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
 
   const mockPrisma: any = {
     pessoas: { findUnique: jest.fn(), update: jest.fn(), findMany: jest.fn().mockResolvedValue([]) },
-    facial_Devices: { findMany: jest.fn(), update: jest.fn() },
+    facial_Devices: { findMany: jest.fn(), update: jest.fn(), updateMany: jest.fn(async () => ({ count: 1 })) },
     moradores: { findMany: jest.fn().mockResolvedValue([]) },
     visitantes: { findMany: jest.fn().mockResolvedValue([]) },
     prestadores_servico: { findMany: jest.fn().mockResolvedValue([]) },
@@ -79,8 +79,10 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
     removeUsers: jest.fn(),
   };
   // Agente Local conectado (PIN/cartão só vão por ele).
-  const agente = { isOnline: jest.fn(() => true) };
+  // C1: o agente novo declara `credencial_facial` (sem ela o terminal é "só rosto").
+  const agente = { isOnline: jest.fn(() => true), agenteFalaCredencial: jest.fn(async (): Promise<boolean | null> => true) };
   const consentimentosTerceiros: any = { autorizouBiometria: jest.fn() };
+  const auditoria = { registrar: jest.fn(async () => undefined) };
 
   const dahua = { id: 900, id_condominio: 1, ip: '10.0.0.5', porta: 80, fabricante: 'intelbras', ativo: 1, tipo: 'facial', ids_alheios: null };
   const hik = { ...dahua, id: 901, fabricante: 'hikvision' };
@@ -122,7 +124,7 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
       client,
       {} as any,
       {} as any,
-      { registrar: jest.fn(async () => undefined) } as any,
+      auditoria as any,
       {} as any,
       agente as any,
       { assertCondominio: jest.fn() } as any,
@@ -134,6 +136,7 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
     client.removePerson.mockResolvedValue(undefined);
     client.removeUsers.mockResolvedValue(undefined);
     agente.isOnline.mockReturnValue(true);
+    agente.agenteFalaCredencial.mockResolvedValue(true);
     consentimentosTerceiros.autorizouBiometria.mockResolvedValue(true);
     mockPrisma.facial_Devices.findMany.mockResolvedValue([dahua]);
     jest.spyOn(service as any, 'fetchPhotoAsBase64').mockResolvedValue('base64foto');
@@ -858,8 +861,24 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
         expect(r2.ok).toBe(false);
         expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { qr_no_facial: 'nao_le' } }));
         const r3 = await service.syncPessoa(30);
-        expect(mockPrisma.facial_Devices.update).toHaveBeenCalledWith({ where: { id: 900 }, data: { qr_no_facial: 'nao_le' } });
+        // M5: só onde o síndico não definiu nada (qr_no_facial nulo), com auditoria "sistema".
+        expect(mockPrisma.facial_Devices.updateMany).toHaveBeenCalledWith({ where: { id: 900, qr_no_facial: null }, data: { qr_no_facial: 'nao_le' } });
+        expect(auditoria.registrar).toHaveBeenCalledWith(
+          expect.objectContaining({ usuario_nome: 'sistema', acao: 'DEVICE_CHANGE', modulo: 'facial', entidade_id: 900, detalhes: expect.objectContaining({ qr_no_facial: 'nao_le' }) }),
+        );
         expect(r3.ok).toBe(true);
+      });
+
+      it('M5: síndico forçou "lê" — o 3º nao_gravado não sobrescreve nem audita', async () => {
+        mockPrisma.facial_Devices.findMany.mockResolvedValue([{ ...dahua, qr_no_facial: 'le' }]);
+        mockPrisma.facial_Devices.updateMany.mockResolvedValue({ count: 0 });
+        client.enrollPerson.mockResolvedValue({ faceId: '123456', cartao: 'nao_gravado' } as any);
+        client.updatePerson.mockResolvedValue({ cartao: 'nao_gravado' } as any);
+        usar(pessoa());
+        for (let i = 0; i < 3; i++) await service.syncPessoa(30);
+        expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { qr_no_facial: 'nao_le' } }));
+        expect(auditoria.registrar).not.toHaveBeenCalledWith(expect.objectContaining({ detalhes: expect.objectContaining({ qr_no_facial: 'nao_le' }) }));
+        mockPrisma.facial_Devices.updateMany.mockResolvedValue({ count: 1 });
       });
 
       it('gravado no meio zera a contagem', async () => {
@@ -879,6 +898,152 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
       client.listUserIds.mockResolvedValue(['222222']);
       await (service as any).tickFantasmas();
       expect(client.removeUsers).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), ['222222']);
+    });
+  });
+
+  describe('C1: agente sem a capacidade credencial_facial (nuvem nova + agente antigo)', () => {
+    const FOTO = 'https://bucket.s3.amazonaws.com/visitantes/30.jpg';
+
+    it('agente sem a capacidade: enroll só com pessoa_N (rosto), sem credencial, nenhum ID = PIN, nada em Facial_Credenciais', async () => {
+      agente.agenteFalaCredencial.mockResolvedValue(false);
+      usar(pessoa({ foto_pessoa: FOTO }));
+      await service.syncPessoa(30);
+      expect(client.enrollPerson).toHaveBeenCalledTimes(1);
+      const payload = client.enrollPerson.mock.calls[0][1];
+      expect(payload.externalId).toBe('pessoa_30');
+      expect(payload.credencial).toBeUndefined();
+      expect(client.enrollPerson.mock.calls.some((c: any) => c[1].externalId === '123456')).toBe(false);
+      expect(client.updatePerson.mock.calls.some((c: any) => c[2]?.credencial)).toBe(false);
+      expect(linhas).toEqual([]);
+    });
+
+    it('agente sem a capacidade e visitante só com PIN (sem rosto): nada é gravado (nem ID = PIN)', async () => {
+      agente.agenteFalaCredencial.mockResolvedValue(false);
+      usar(pessoa());
+      await service.syncPessoa(30);
+      expect(client.enrollPerson).not.toHaveBeenCalled();
+      expect(client.updatePerson).not.toHaveBeenCalled();
+      expect(linhas).toEqual([]);
+    });
+
+    it('agente com a capacidade: fluxo novo (ID = PIN com senha e cartão)', async () => {
+      agente.agenteFalaCredencial.mockResolvedValue(true);
+      usar(pessoa({ foto_pessoa: FOTO }));
+      await service.syncPessoa(30);
+      const payload = client.enrollPerson.mock.calls[0][1];
+      expect(payload.externalId).toBe('123456');
+      expect(payload.credencial).toEqual(expect.objectContaining({ senha: '123456', modo: 'id_e_senha' }));
+    });
+
+    it('capacidade desconhecida (sem poll recente): tratado como agente fora — rosto como pessoa_N, nada de credencial', async () => {
+      agente.agenteFalaCredencial.mockResolvedValue(null);
+      usar(pessoa({ foto_pessoa: FOTO }));
+      await service.syncPessoa(30);
+      expect(client.enrollPerson).toHaveBeenCalledTimes(1);
+      expect(client.enrollPerson.mock.calls[0][1].externalId).toBe('pessoa_30');
+      expect(client.enrollPerson.mock.calls[0][1].credencial).toBeUndefined();
+      expect(linhas).toEqual([]);
+    });
+
+    it('capacidade desconhecida com PIN nosso já gravado: nada é escrito nem removido (pendente até saber)', async () => {
+      agente.agenteFalaCredencial.mockResolvedValue(null);
+      linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'gravada', gravada_em: new Date(), erro: null, removido_em: null });
+      usar(pessoa({ foto_pessoa: FOTO }));
+      const r = await service.syncPessoa(30);
+      expect(client.enrollPerson).not.toHaveBeenCalled();
+      expect(client.removePerson).not.toHaveBeenCalled();
+      expect(linhas[0].status).toBe('gravada');
+      expect(r.ok).toBe(false);
+    });
+  });
+
+  describe('C2 (nuvem): credencial recusada não tira o rosto', () => {
+    const FOTO = 'https://bucket.s3.amazonaws.com/visitantes/30.jpg';
+    const ehPin = (p: any) => p.externalId === '123456';
+
+    it('credencial recusada mantém o rosto como pessoa_N: grava pessoa_N só com rosto, linha erro e pessoa pendente (retenta a credencial)', async () => {
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => {
+        if (ehPin(p)) throw new Error('Control iD: create_objects pins recusado pelo aparelho (HTTP 400)');
+        return { faceId: p.externalId };
+      });
+      usar(pessoa({ foto_pessoa: FOTO }));
+      const r = await service.syncPessoa(30);
+      const rosto = client.enrollPerson.mock.calls.map((c: any) => c[1]).find((p: any) => p.externalId === 'pessoa_30');
+      expect(rosto).toBeDefined();
+      expect(rosto.fotoBase64).toBe('base64foto');
+      expect(rosto.credencial).toBeUndefined();
+      expect(linhas).toEqual([expect.objectContaining({ id_no_aparelho: '123456', status: 'erro' })]);
+      expect(r.ok).toBe(false);
+      expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalled();
+
+      // Próximo sync: a credencial é tentada de novo (o rosto pessoa_N sai antes, um contador só).
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => ({ faceId: p.externalId }));
+      jest.clearAllMocks();
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => ({ faceId: p.externalId }));
+      usar(pessoa({ foto_pessoa: FOTO, face_id: 'pessoa_30' }));
+      const r2 = await service.syncPessoa(30);
+      expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), 'pessoa_30', 'pessoa_30');
+      expect(client.enrollPerson.mock.calls[0][1].externalId).toBe('123456');
+      expect(linhas[0].status).toBe('gravada');
+      expect(r2.ok).toBe(true);
+    });
+
+    it('falha transitória (tempo esgotado): nada de pessoa_N ao lado (o usuário do PIN pode estar no aparelho)', async () => {
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => {
+        if (ehPin(p)) throw new Error('Tempo esgotado: o agente local não respondeu.');
+        return { faceId: p.externalId };
+      });
+      usar(pessoa({ foto_pessoa: FOTO }));
+      const r = await service.syncPessoa(30);
+      expect(client.enrollPerson.mock.calls.some((c: any) => c[1].externalId === 'pessoa_30')).toBe(false);
+      expect(linhas[0].status).toBe('erro');
+      expect(r.ok).toBe(false);
+    });
+
+    it('sem rosto: a recusa só deixa a linha erro (nada a gravar como pessoa_N)', async () => {
+      client.enrollPerson.mockRejectedValue(new Error('rosto recusado'));
+      usar(pessoa());
+      const r = await service.syncPessoa(30);
+      expect(client.enrollPerson).toHaveBeenCalledTimes(1);
+      expect(linhas[0].status).toBe('erro');
+      expect(r.ok).toBe(false);
+    });
+  });
+
+  describe('I1 (nuvem): conflito logo depois de um erro de transporte do mesmo ID é nosso', () => {
+    const linhaErro = (erro: string) =>
+      linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'erro', erro, gravada_em: null, removido_em: null, criado_em: new Date() });
+
+    it('erro de tempo esgotado + conflito no reenvio: não vira ID alheio nem conflito; o próximo envio vai com nova=false e grava', async () => {
+      linhaErro('Tempo esgotado: o agente local não respondeu.');
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => {
+        if (p.credencial?.nova === true) throw new ConflitoIdNoAparelhoError();
+        return { faceId: p.externalId };
+      });
+      usar(pessoa());
+      const r = await service.syncPessoa(30);
+      expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalled();
+      expect(linhas.filter((l) => l.status === 'conflito')).toEqual([]);
+      expect(linhas[0].status).toBe('erro');
+      expect(r.ok).toBe(false);
+
+      const r2 = await service.syncPessoa(30);
+      const ultimo = client.enrollPerson.mock.calls[client.enrollPerson.mock.calls.length - 1][1];
+      expect(ultimo.credencial.nova).toBe(false);
+      expect(linhas[0].status).toBe('gravada');
+      expect(r2.ok).toBe(true);
+    });
+
+    it('erro de recusa do aparelho + conflito no reenvio: continua alheio (ids_alheios + conflito)', async () => {
+      linhaErro('Control iD: create_objects pins recusado pelo aparelho (HTTP 400)');
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => {
+        if (p.externalId === '123456') throw new ConflitoIdNoAparelhoError();
+        return { faceId: p.externalId };
+      });
+      usar(pessoa());
+      await service.syncPessoa(30);
+      expect(mockPrisma.facial_Devices.update).toHaveBeenCalledWith({ where: { id: 900 }, data: { ids_alheios: JSON.stringify(['123456']) } });
+      expect(linhas[0].status).toBe('conflito');
     });
   });
 });

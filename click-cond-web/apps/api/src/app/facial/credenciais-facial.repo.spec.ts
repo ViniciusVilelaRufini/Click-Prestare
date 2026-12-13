@@ -117,4 +117,17 @@ describe('CredenciaisFacialRepo (Task 9)', () => {
     linha({ status: 'conflito', id_pessoa: 31, id_device: 901 });
     expect([...(await repo.conflitosDaPessoa(30))]).toEqual(['900|123456']);
   });
+
+  it('M1: registrar grava criado_em explicitamente com o relógio da API (o mesmo de removido_em/gravada_em)', async () => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-13T10:00:00Z'));
+    try {
+      await new CredenciaisFacialRepo(prisma).registrar({
+        idCondominio: 1, idDevice: 900, idPessoa: 30, idVisita: 77, idNoAparelho: '123456', status: 'erro', erro: 'x',
+      });
+      const data = prisma.facial_Credenciais.create.mock.calls[prisma.facial_Credenciais.create.mock.calls.length - 1][0].data;
+      expect(data.criado_em).toEqual(new Date('2026-12-13T10:00:00Z'));
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });

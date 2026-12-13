@@ -64,6 +64,20 @@ describe('Terminal facial — credencial no console', () => {
       expect(service.definirQrNoFacial).toHaveBeenCalledWith(5, 'nao_le', sindico);
     });
 
+    it('M5 controller: corpo sem a chave qr_no_facial → 400 e o service não é chamado (nunca vira "padrão" por engano)', async () => {
+      const service: any = {
+        getDevice: jest.fn(async () => ({ id: 5, id_condominio: COND })),
+        definirQrNoFacial: jest.fn(async () => ({ ok: true })),
+      };
+      const ctrl = new FacialController(service, new AgentBridgeService(), {} as any, {} as any);
+      await expect(ctrl.definirQrNoFacial(5, {} as any, sindico)).rejects.toThrow(BadRequestException);
+      await expect(ctrl.definirQrNoFacial(5, undefined as any, sindico)).rejects.toThrow(BadRequestException);
+      await expect(ctrl.definirQrNoFacial(5, { qr: 'le' } as any, sindico)).rejects.toThrow(BadRequestException);
+      expect(service.definirQrNoFacial).not.toHaveBeenCalled();
+      await ctrl.definirQrNoFacial(5, { qr_no_facial: null }, sindico);
+      expect(service.definirQrNoFacial).toHaveBeenCalledWith(5, null, sindico);
+    });
+
     it('controller: terminal de outro condomínio é recusado', async () => {
       const service: any = { getDevice: jest.fn(async () => ({ id: 5, id_condominio: 99 })), definirQrNoFacial: jest.fn() };
       const ctrl = new FacialController(service, new AgentBridgeService(), {} as any, {} as any);

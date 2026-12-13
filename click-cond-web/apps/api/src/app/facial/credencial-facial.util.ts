@@ -1,5 +1,6 @@
 import { createHmac } from 'crypto';
 import { capacidadesDoFabricante } from './fabricantes';
+import { EstadoCompartilhado, PrismaParaEstado } from '../common/estado-compartilhado';
 
 export type SenhaFacial = 'id_e_senha' | 'so_pin' | null;
 
@@ -40,4 +41,30 @@ export function numeroQrFacial(idVisita: number, pin: string, segredo?: string):
 /** O ID no aparelho é um PIN de credencial (6 dígitos, sem zero à esquerda)? */
 export function ehIdDeCredencial(id: string): boolean {
   return /^[1-9]\d{5}$/.test(id);
+}
+
+/**
+ * C1: o Agente Local declara `credencial_facial` no poll (agent/src/core/capacidades.js) e a ponte
+ * guarda por condomínio, no estado compartilhado, o que o último agente declarou.
+ */
+export const CAPACIDADE_CREDENCIAL_TTL_MS = 15 * 60 * 1000;
+export function chaveAgenteCredencial(idCondominio: number): string {
+  return `facial:agente-credencial:${Number(idCondominio)}`;
+}
+
+/** Sem a declaração do agente o terminal é "só rosto": nada de PIN nem QR. */
+export const SEM_CREDENCIAL: CapacidadeCredencial = Object.freeze({ senha: null, qr: false }) as CapacidadeCredencial;
+
+/**
+ * Lê o que o último agente do condomínio declarou (true/false), ou null quando não se sabe (sem poll
+ * recente, sem a tabela, falha de leitura). Para quem só tem o Prisma (instrução do PIN, passe):
+ * só `true` deixa citar PIN/QR do facial.
+ */
+export async function agenteDeclaraCredencial(prisma: PrismaParaEstado | null | undefined, idCondominio: number): Promise<boolean | null> {
+  try {
+    const e = await new EstadoCompartilhado(prisma).obter<boolean>(chaveAgenteCredencial(idCondominio));
+    return e === null ? null : e.valor === true;
+  } catch {
+    return null;
+  }
 }

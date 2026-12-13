@@ -33,10 +33,13 @@ import {
   FacialDeviceConfig,
   MotivoDiagnostico,
 } from './facial-device-client.service';
-import { capacidadeCredencial, ehIdDeCredencial, numeroQrFacial } from './credencial-facial.util';
+import { SEM_CREDENCIAL, capacidadeCredencial, ehIdDeCredencial, numeroQrFacial } from './credencial-facial.util';
 import {
   CredenciaisFacialRepo,
   MARCA_QR_NAO_GRAVADO,
+  MARCA_TALVEZ_NOSSO,
+  ehErroDeTransporte,
+  ehFalhaTransitoria,
   idsAlheiosDoDevice,
   type CredencialAtiva,
 } from './credenciais-facial.repo';
@@ -2706,7 +2709,9 @@ export class FacialService {
    */
   async credencialDoTerminal(id: number) {
     const device = await this.getDevice(id);
-    const cap = capacidadeCredencial(device);
+    // C1: sem o agente novo, o terminal é "só rosto" — o console avisa para atualizar o agente.
+    const agenteCredencial = await this.agenteFalaCredencial(device.id_condominio);
+    const cap = agenteCredencial === false ? SEM_CREDENCIAL : capacidadeCredencial(device);
     const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
       where: { id_device: id, status: 'conflito' },
       select: { id_no_aparelho: true },
@@ -2719,7 +2724,20 @@ export class FacialService {
       qr_no_facial: cap.qr ? 'le' : 'nao_le',
       qr_forcado: device.qr_no_facial === 'le' || device.qr_no_facial === 'nao_le' ? device.qr_no_facial : null,
       conflitos: { total: unicos.length, ids: unicos.slice(0, 20).map((v) => `****${v.slice(-2)}`) },
+      agente_credencial: agenteCredencial,
+      aviso_agente:
+        device.tipo === 'facial' && agenteCredencial === false ? 'Atualize o Agente Local para usar PIN/QR no facial' : null,
     };
+  }
+
+  /** C1: o último agente do condomínio declarou `credencial_facial`? null = não se sabe (trata como fora). */
+  private async agenteFalaCredencial(idCondominio: number): Promise<boolean | null> {
+    try {
+      const r = await this.agent?.agenteFalaCredencial?.(Number(idCondominio));
+      return r === true ? true : r === false ? false : null;
+    } catch {
+      return null;
+    }
   }
 
   /** Console: lê/ajusta o modo de verificação do terminal pelo Agente Local. */
@@ -4670,14 +4688,39 @@ export class FacialService {
   /** Ruling 14: 'nao_gravado' seguidos por aparelho (memória desta instância). */
   private readonly qrNaoGravadoSeguidos = new Map<number, number>();
 
-  /** O aparelho não aceita o QR: `qr_no_facial = 'nao_le'`. true = gravado. */
+  /**
+   * O aparelho não aceita o QR: `qr_no_facial = 'nao_le'`. true = resolvido (a pessoa para de ficar
+   * pendente por isso). M5: só onde o síndico não definiu nada (`qr_no_facial` nulo, condição no
+   * próprio UPDATE) — o "lê" forçado pelo síndico não é sobrescrito; a troca fica na auditoria como
+   * "sistema".
+   */
   private async marcarQrNaoLe(device: any): Promise<boolean> {
     try {
-      await this.prisma.facial_Devices.update({ where: { id: device.id }, data: { qr_no_facial: 'nao_le' } });
+      const r = await this.prisma.facial_Devices.updateMany({
+        where: { id: device.id, qr_no_facial: null },
+        data: { qr_no_facial: 'nao_le' },
+      });
       this.qrNaoGravadoSeguidos.delete(device.id);
+      if (!r?.count) {
+        this.logger.warn(
+          `Device ${device.id}: ${QR_NAO_GRAVADO_LIMITE} gravações seguidas sem o QR, mas o QR no facial foi definido pelo síndico — mantido`,
+        );
+        return true;
+      }
       this.logger.warn(
         `Device ${device.id}: ${QR_NAO_GRAVADO_LIMITE} gravações seguidas sem o QR — marcado como "não lê QR" no facial`,
       );
+      await Promise.resolve(
+        this.auditoria?.registrar?.({
+          id_condominio: device.id_condominio,
+          usuario_nome: 'sistema',
+          acao: 'DEVICE_CHANGE',
+          modulo: 'facial',
+          entidade_id: device.id,
+          descricao: `QR no facial do terminal "${device.nome ?? device.id}": não lê (${QR_NAO_GRAVADO_LIMITE} gravações seguidas recusadas pelo aparelho)`,
+          detalhes: { qr_no_facial: 'nao_le', motivo: 'qr_nao_gravado_repetido' },
+        }),
+      ).catch(() => undefined);
       return true;
     } catch (e: any) {
       this.logger.warn(`Device ${device.id}: "não lê QR" não gravado: ${e?.message ?? e}`);
@@ -5151,6 +5194,10 @@ export class FacialService {
     let enviouRosto = false;
     let enviouCredencial = false;
     let rostoNoUsuarioDoPin = false;
+    // C1: uma leitura por sync (todos os terminais são do mesmo condomínio).
+    let agenteCredencialLido: Promise<boolean | null> | undefined;
+    const agenteCredencialDoCondominio = () =>
+      (agenteCredencialLido ??= this.agenteFalaCredencial(pessoa.id_condominio));
     const aindaPode = async (rosto: boolean, comPin: boolean) =>
       (!rosto || (await this.pessoaAindaPodeTerRosto(pessoa.id))) &&
       (!comPin || (await this.pessoaAindaPodeTerCredencial(pessoa.id, Number(visitaAtiva.id), pin!)));
@@ -5216,12 +5263,23 @@ export class FacialService {
 
         // Credencial neste aparelho: só onde ele aceita senha e o PIN não é um ID que já existe
         // nele e não é nosso (cadastrado à mão) — esse nunca é sobrescrito nem apagado.
-        const cap = capacidadeCredencial(device);
         let credencial: CredencialFacial | undefined;
         // PIN/cartão só pelo agente (o HTTP direto descartaria a credencial e gravaria o PIN como ID).
-        const viaAgente = !!this.agent?.isOnline?.(device.id);
+        // C1: e só pelo agente que declara `credencial_facial` — o antigo ignoraria a credencial e
+        // gravaria o usuário com ID = PIN. Declarou que NÃO sabe: o terminal é "só rosto" (pessoa_N;
+        // o PIN nosso que estiver lá sai). Não se sabe (sem poll recente): como agente fora.
+        const online = !!this.agent?.isOnline?.(device.id);
+        const agenteCredencial = online && pin ? await agenteCredencialDoCondominio() : null;
+        const viaAgente = online && agenteCredencial === true;
+        const cap = online && agenteCredencial === false ? SEM_CREDENCIAL : capacidadeCredencial(device);
         // Ruling 6/7: o PIN só é "nosso" aqui depois de um 'gravada' (desde a última remoção).
         const pinJaGravado = !!pin && credenciaisDoDevice.some((c) => c.idNoAparelho === pin && c.nossa);
+        // I1: a tentativa anterior deste PIN aqui (nunca gravada) terminou em falha de TRANSPORTE — a
+        // gravação pode ter chegado ao aparelho e a resposta se perdido. Um "conflito" no reenvio é,
+        // então, o nosso próprio usuário. Depois dele (MARCA_TALVEZ_NOSSO) o envio vai com nova=false.
+        const anteriorDoPin = pin ? credenciaisDoDevice.find((c) => c.idNoAparelho === pin && !c.nossa && c.status === 'erro') : undefined;
+        const anteriorFoiTransporte = !!anteriorDoPin && ehErroDeTransporte(anteriorDoPin.erro);
+        const talvezNosso = !!anteriorDoPin && anteriorDoPin.erro === MARCA_TALVEZ_NOSSO;
         if (pin && cap.senha) {
           // Ruling 4: ID alheio (inventário ou conflito já devolvido pelo agente) — nada mais vai com
           // ele para este aparelho; o visitante segue só com o rosto (pessoa_N), se tiver.
@@ -5262,7 +5320,7 @@ export class FacialService {
               senha: pin,
               ...(cap.qr && cartaoQr ? { cartao: cartaoQr } : {}),
               modo: cap.senha,
-              nova: !pinJaGravado,
+              nova: !pinJaGravado && !talvezNosso,
               ...(cartoesAntigos.length ? { cartoesAntigos } : {}),
             };
           }
@@ -5314,6 +5372,26 @@ export class FacialService {
             if (pinJaGravado) resultado = await this.client.updatePerson(cfg, pin!, payload);
             else resultado = await this.client.enrollPerson(cfg, payload);
           } catch (err: any) {
+            if (!pinJaGravado && ehConflitoIdNoAparelho(err) && anteriorFoiTransporte) {
+              // I1: o ID "que já existe" é o nosso da tentativa cuja resposta se perdeu. Nada de
+              // ids_alheios nem 'conflito': fica 'erro' marcado e o próximo envio substitui (nova=false).
+              // Sem pessoa_N ao lado (o usuário do PIN, talvez com o rosto, está lá: um contador só).
+              await this.credenciaisFacial.registrar({
+                idCondominio: pessoa.id_condominio,
+                idDevice: device.id,
+                idPessoa: pessoa.id,
+                idVisita: Number(visitaAtiva.id),
+                idNoAparelho: pin!,
+                status: 'erro',
+                erro: MARCA_TALVEZ_NOSSO,
+              });
+              this.logger.warn(
+                `PIN no facial da pessoa ${pessoa.id}: ID já existe no device ${device.id} depois de uma gravação sem resposta — tratado como nosso, regrava no próximo sync`,
+              );
+              allOk = false;
+              ultimoErro = 'Credencial do facial a confirmar (gravação anterior sem resposta)';
+              continue;
+            }
             if (!pinJaGravado && ehConflitoIdNoAparelho(err)) {
               // Ruling 4: o ID existe no aparelho e não é nosso — nada foi gravado. A linha vira
               // 'conflito', o ID entra no inventário de alheios e o visitante fica só com o rosto.
@@ -5347,6 +5425,7 @@ export class FacialService {
               }
               continue;
             }
+            const motivo = mascararCredencial(err?.message ?? err);
             if (!pinJaGravado) {
               await this.credenciaisFacial
                 .registrar({
@@ -5356,9 +5435,33 @@ export class FacialService {
                   idVisita: Number(visitaAtiva.id),
                   idNoAparelho: pin!,
                   status: 'erro',
-                  erro: mascararCredencial(err?.message ?? err),
+                  erro: motivo,
                 })
                 .catch(() => undefined);
+            }
+            if (!pinJaGravado && enviaRosto && !ehFalhaTransitoria(motivo)) {
+              // C2: o aparelho RECUSOU a gravação com credencial (e o agente desfez o usuário
+              // recém-criado, Ruling 8): o rosto não pode sumir por isso. Vai como pessoa_N só com o
+              // rosto neste aparelho (como no conflito); a linha fica 'erro' e a pessoa pendente — o
+              // próximo sync tenta a credencial de novo (tirando o pessoa_N antes, um contador só).
+              // Falha transitória NÃO cai aqui: o usuário do PIN pode estar no aparelho.
+              const r = await this.client.enrollPerson(cfg, {
+                externalId,
+                nome: pessoa.nome,
+                fotoBase64,
+                validFrom,
+                validTo: validToDispositivo,
+                userTimes,
+              });
+              faceId = faceId ?? r.faceId;
+              enviouAlgum = true;
+              enviouRosto = true;
+              allOk = false;
+              ultimoErro = motivo;
+              this.logger.warn(
+                `PIN no facial da pessoa ${pessoa.id}: credencial recusada no device ${device.id} (${motivo}) — só o rosto vai a ele por ora`,
+              );
+              continue;
             }
             throw err;
           }

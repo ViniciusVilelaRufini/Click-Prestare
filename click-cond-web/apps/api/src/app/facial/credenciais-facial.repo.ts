@@ -26,6 +26,39 @@ const STATUS_NO_APARELHO: StatusCredencialFacial[] = ['gravada', 'erro'];
 /** Marca em `erro` de uma linha 'gravada' cujo cartão (QR) não entrou no aparelho: retenta no próximo sync. */
 export const MARCA_QR_NAO_GRAVADO = 'qr_nao_gravado';
 
+/**
+ * I1: marca em `erro` de uma linha cuja gravação teve a resposta perdida (timeout/conexão caída) e cujo
+ * reenvio com nova=true deu "conflito" — o usuário que está no aparelho é, muito provavelmente, o
+ * NOSSO (gravado na tentativa cuja resposta se perdeu). Não vira ID alheio: o próximo envio vai com
+ * nova=false (substitui). Continua sem `gravada_em` (ruling 7: não é removido do aparelho por ela).
+ */
+export const MARCA_TALVEZ_NOSSO = 'talvez_nosso_resposta_perdida';
+
+/**
+ * A falha da gravação foi de TRANSPORTE (a ordem pode ter chegado ao aparelho e a resposta se
+ * perdido)? Inclui a marca de "enviado sem confirmação" gravada antes de enfileirar.
+ */
+export function ehErroDeTransporte(erro: string | null | undefined): boolean {
+  const t = String(erro ?? '');
+  if (!t) return false;
+  if (t === MARCA_TALVEZ_NOSSO || t === 'gravação não confirmada') return true;
+  return /tempo esgotado|timeout|timed out|ETIMEDOUT|ECONNRESET|socket hang up|n[ãa]o respondeu|sem resposta|falha ao gravar o usu[áa]rio|falha depois de gravar/i.test(
+    t,
+  );
+}
+
+/**
+ * Falha transitória (transporte, ou o agente nem recebeu a ordem): o aparelho pode estar com o
+ * usuário do PIN (ou ninguém sabe). Não transitória = o aparelho respondeu e recusou (o agente
+ * desfaz o usuário recém-criado, Ruling 8).
+ */
+export function ehFalhaTransitoria(erro: string | null | undefined): boolean {
+  return (
+    ehErroDeTransporte(erro) ||
+    /n[ãa]o est[áa] conectado|falha ao enfileirar|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/i.test(String(erro ?? ''))
+  );
+}
+
 /** A linha prova que o ID no aparelho é nosso (houve 'gravada')? */
 export function linhaNossa(l: { status?: string | null; gravada_em?: Date | string | null }): boolean {
   return l?.status === 'gravada' || l?.gravada_em != null;
@@ -38,6 +71,8 @@ export interface CredencialAtiva {
   status: StatusCredencialFacial;
   /** Houve 'gravada' (é nosso no aparelho): só então pode ser removido de lá. */
   nossa: boolean;
+  /** `erro` da linha mais recente do par (I1: distinguir falha de transporte de recusa). */
+  erro?: string | null;
 }
 
 export interface EstadoIdNoDevice {
@@ -85,6 +120,9 @@ export class CredenciaisFacialRepo {
     }
     await this.prisma.facial_Credenciais.create({
       data: {
+        // M1: mesmo relógio (o da API) de removido_em/gravada_em e da hora do enfileiramento que o
+        // `confirmarGravacaoAtrasada` e o `resolver` comparam — não o default do banco.
+        criado_em: new Date(),
         id_condominio: d.idCondominio,
         id_device: d.idDevice,
         id_pessoa: d.idPessoa,
@@ -106,7 +144,7 @@ export class CredenciaisFacialRepo {
   async ativasDaPessoa(idPessoa: number): Promise<CredencialAtiva[]> {
     const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
       where: { id_pessoa: idPessoa, status: { in: STATUS_NO_APARELHO } },
-      select: { id_device: true, id_no_aparelho: true, id_visita: true, status: true, gravada_em: true },
+      select: { id_device: true, id_no_aparelho: true, id_visita: true, status: true, gravada_em: true, erro: true },
       orderBy: { id: 'asc' },
     });
     const porChave = new Map<string, CredencialAtiva>();
@@ -116,6 +154,7 @@ export class CredenciaisFacialRepo {
       if (atual) {
         if (linhaNossa(l)) atual.nossa = true;
         if (l.status === 'gravada') atual.status = 'gravada';
+        atual.erro = l.erro ?? null;
         continue;
       }
       porChave.set(chave, {
@@ -124,6 +163,7 @@ export class CredenciaisFacialRepo {
         idVisita: Number(l.id_visita),
         status: l.status,
         nossa: linhaNossa(l),
+        erro: l.erro ?? null,
       });
     }
     return [...porChave.values()];
