@@ -283,7 +283,7 @@ test('prompt (bancada 29/11): unidade achada pelo nome nunca é repetida nem con
 
 test('R-enum: pelo nome do morador, a IA diz sempre a mesma fala (diga) antes de seguir ou pedir o bloco', () => {
   const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
-  assert.match(p, /Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento\./);
+  assert.match(p, /Certo, anotei o nome do morador\./);
   assert.match(p, /diga/);
   assert.match(p, /achando ou não/);
   // N4 (12/12): a fala só vem na primeira consulta e não se repete.

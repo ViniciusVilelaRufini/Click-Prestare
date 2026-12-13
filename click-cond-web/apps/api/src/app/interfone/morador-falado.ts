@@ -27,7 +27,7 @@ export const ORIENTACAO_PEDIR_NOME_COMPLETO =
  * nome acha uma unidade, nenhuma ou várias — só depois ela segue ou pede o bloco e o apartamento.
  * Quem testa nomes não ouve, na primeira resposta, se a pessoa mora ali.
  */
-export const FALA_PELO_NOME = 'Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.';
+export const FALA_PELO_NOME = 'Certo, anotei o nome do morador.';
 /**
  * R-enum: tetos das consultas pelo nome do morador — `chamada`: consultas na chamada; `facial` e
  * `condominio`: numa janela de 1 hora, NOMES DIFERENTES não achados (12/12: o desenho da varredura; a

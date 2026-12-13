@@ -769,7 +769,9 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
       falas.push(((await m.ctrl.unidade(TOKEN, id, { nome_morador: nome })) as any).diga);
     }
     expect(new Set(falas)).toEqual(new Set([FALA_PELO_NOME]));
-    expect(FALA_PELO_NOME).toBe('Vou tentar avisar o morador; se não conseguir, peço o bloco e o apartamento.');
+    // 13/12 (teste real, chamada 246): "Vou tentar avisar o morador..." prometia uma ação e a pergunta seguinte
+    // (nome completo, bloco) a contradizia. A fala neutra serve aos dois caminhos sem prometer nada.
+    expect(FALA_PELO_NOME).toBe('Certo, anotei o nome do morador.');
   });
 
   // 12/12 (regressão do sintético): o teto da chamada subiu de 2 para 4; a orientação muda na 2ª, como antes.
