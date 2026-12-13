@@ -41,9 +41,12 @@ describe('FacialService — autorização remota vale 10 min no portão', () => 
     id: 3, id_condominio: 1, tipo: 'facial', sentido: 'saida', ativo: 1,
     confianca_minima: 0, nome: 'Facial saída', webhook_token: 'tok-saida',
   };
+  // Terminal sem teclado de senha (capacidade de credencial nenhuma): o rosto vai como pessoa_N e
+  // estes cenários seguem medindo a janela do rosto. Com PIN num Intelbras a mesma janela e os mesmos
+  // usos vão no usuário do PIN — ver facial.credencial-pin.spec.ts.
   const DEVICE_FACIAL = {
     id: 900, id_condominio: 1, ip: '10.0.0.5', porta: 80, api_user: 'admin', api_password: 'admin',
-    fabricante: 'intelbras', ativo: 1, tipo: 'facial', sentido: 'entrada',
+    fabricante: 'genérico', ativo: 1, tipo: 'facial', sentido: 'entrada',
   };
 
   /** Pedido da portaria respondido pelo morador (Users.id 77) há `respondidaHaMin` minutos. */
@@ -75,6 +78,8 @@ describe('FacialService — autorização remota vale 10 min no portão', () => 
     };
     const prisma: any = {
       isConnected: true,
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: {
         findFirst: jest.fn(async () => opts.device ?? DEVICE_QR),
         findMany: jest.fn(async () => [DEVICE_FACIAL]),

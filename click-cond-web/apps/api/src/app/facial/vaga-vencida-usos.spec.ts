@@ -39,6 +39,8 @@ describe('FacialService — vaga vencida não dá usos ilimitados', () => {
       isConnected: true,
       // findUnique: releitura da autorização antes do enroll (Q1).
       pessoas: { update: jest.fn(), findUnique: jest.fn(async () => pessoa()) },
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: { findMany: jest.fn(async () => [device]) },
       vagas: { count: jest.fn(async ({ where }: any) => vagas.filter((v) => casa(v, where)).length) },
       regras_Acesso: { findMany: jest.fn(async () => []) },

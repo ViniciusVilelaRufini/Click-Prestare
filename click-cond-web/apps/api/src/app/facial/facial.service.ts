@@ -27,10 +27,13 @@ import { PrismaService } from '../prisma/prisma.service';
 import type { Prisma } from '../prisma/generated';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
+  CredencialFacial,
   FacialDeviceClientService,
   FacialDeviceConfig,
   MotivoDiagnostico,
 } from './facial-device-client.service';
+import { capacidadeCredencial, ehIdDeCredencial, numeroQrFacial } from './credencial-facial.util';
+import { CredenciaisFacialRepo, idsAlheiosDoDevice, type CredencialAtiva } from './credenciais-facial.repo';
 import {
   FABRICANTES_SUPORTADOS,
   normalizarFabricante as normalizarFabricanteDoRegistro,
@@ -203,6 +206,14 @@ let locksPessoaEmUso = 0;
 const locksDaPessoaNoFluxo = new AsyncLocalStorage<ReadonlySet<string>>();
 /** Syncs refeitos porque a autorização caiu no meio (evita refazer em laço). */
 const refazendoAposRevogacao = new Set<string>();
+
+/**
+ * PIN (6 dígitos) e número do QR do facial (12 dígitos) nunca vão para log nem para o erro gravado:
+ * a mensagem do aparelho/agente pode ecoar o ID do usuário (que é o PIN).
+ */
+function mascararCredencial(texto: unknown): string {
+  return String(texto ?? '').replace(/\b[1-9]\d{11}\b|\b[1-9]\d{5}\b/g, '******');
+}
 
 type ResultadoSyncPessoa = {
   ok?: boolean;
@@ -1852,6 +1863,10 @@ export class FacialService {
       if (FABRICANTES_COM_LISTAGEM.includes(config.fabricante)) {
         const ids = await this.client.listUserIds(config);
         await this.client.removeUsers(config, ids);
+        // Os usuários de PIN/QR (Facial_Credenciais) saíram junto.
+        await this.credenciaisFacial
+          .marcarTodasRemovidasDoDevice(device.id)
+          .catch((e: any) => this.logger.warn(`Credenciais do terminal ${device.id} não marcadas: ${e?.message ?? e}`));
         return { rostos_removidos: ids.length };
       }
       // Sem listagem: remove, uma a uma, todas as pessoas com rosto no
@@ -1871,6 +1886,8 @@ export class FacialService {
         ...visitantes.map((p) => ({ faceId: p.face_id!, externalId: `visitante_${p.id}` })),
         ...prestadores.map((p) => ({ faceId: p.face_id!, externalId: `prestador_servico_${p.id}` })),
         ...(pessoas ?? []).map((p) => ({ faceId: p.face_id!, externalId: `pessoa_${p.id}` })),
+        // Usuários de PIN/QR deste aparelho (ID = PIN), pelo que gravamos.
+        ...(await this.credenciaisFacial.idsNoDevice(device.id)).map((id) => ({ faceId: id, externalId: id })),
       ];
       const falhas: string[] = [];
       for (const a of alvos) {
@@ -1878,12 +1895,19 @@ export class FacialService {
           await this.client.removePerson(config, a.faceId, a.externalId);
         } catch (e: any) {
           falhas.push(a.externalId);
-          this.logger.warn(`Limpeza do terminal ${device.id}: ${a.externalId}: ${e?.message ?? e}`);
+          this.logger.warn(
+            `Limpeza do terminal ${device.id}: ${mascararCredencial(a.externalId)}: ${mascararCredencial(e?.message ?? e)}`,
+          );
         }
       }
       if (falhas.length > 0) {
-        throw new Error(`${falhas.length} de ${alvos.length} rosto(s) não saíram (${falhas.slice(0, 5).join(', ')})`);
+        throw new Error(
+          `${falhas.length} de ${alvos.length} rosto(s) não saíram (${falhas.slice(0, 5).map(mascararCredencial).join(', ')})`,
+        );
       }
+      await this.credenciaisFacial
+        .marcarTodasRemovidasDoDevice(device.id)
+        .catch((e: any) => this.logger.warn(`Credenciais do terminal ${device.id} não marcadas: ${e?.message ?? e}`));
       return { rostos_removidos: alvos.length };
     } catch (e: any) {
       throw new ConflictException(
@@ -4467,6 +4491,17 @@ export class FacialService {
         },
       });
       let allOk = true;
+      // PIN/QR no facial (spec 5.1): o visitante com PIN está no aparelho com ID = PIN, não
+      // pessoa_N. Remove pelo que `Facial_Credenciais` diz que gravamos — nunca por suposição.
+      let credenciais: CredencialAtiva[] = [];
+      if (idPessoa > 0) {
+        try {
+          credenciais = await this.credenciaisFacial.ativasDaPessoa(idPessoa);
+        } catch (err: any) {
+          allOk = false;
+          this.logger.warn(`Credenciais da pessoa ${idPessoa} não lidas para a remoção: ${err?.message ?? err}`);
+        }
+      }
       for (const device of devices) {
         try {
           await this.client.removePerson(this.toConfig(device), alvo, `pessoa_${idPessoa}`);
@@ -4476,9 +4511,92 @@ export class FacialService {
             `Remoção pessoa ${idPessoa} device ${device.id}: ${err?.message ?? err}`,
           );
         }
+        for (const c of credenciais.filter((x) => x.idDevice === device.id)) {
+          try {
+            await this.removerCredencialDoDevice(device, c.idNoAparelho);
+          } catch (err: any) {
+            allOk = false;
+            this.logger.warn(
+              `Remoção da credencial da pessoa ${idPessoa} device ${device.id}: ${mascararCredencial(err?.message ?? err)}`,
+            );
+          }
+        }
       }
       return allOk;
     }, !!opts.aposExclusao);
+  }
+
+  /** Repositório de `Facial_Credenciais` (criado sob demanda: specs montam o serviço sem DI). */
+  private _credenciaisFacial?: CredenciaisFacialRepo;
+  private get credenciaisFacial(): CredenciaisFacialRepo {
+    if (!this._credenciaisFacial) this._credenciaisFacial = new CredenciaisFacialRepo(this.prisma);
+    return this._credenciaisFacial;
+  }
+
+  /** Tira do aparelho um ID de credencial NOSSO (vindo de `Facial_Credenciais`) e marca removido. */
+  private async removerCredencialDoDevice(device: any, idNoAparelho: string): Promise<void> {
+    await this.client.removePerson(this.toConfig(device), idNoAparelho, idNoAparelho);
+    await this.credenciaisFacial.marcarRemovida(device.id, idNoAparelho);
+  }
+
+  /**
+   * Alguma credencial nossa pode estar no aparelho? Falha na leitura = sim (erra para o lado de
+   * tentar remover).
+   */
+  private async pessoaTemCredencialNoAparelho(idPessoa: number): Promise<boolean> {
+    try {
+      return (await this.credenciaisFacial.ativasDaPessoa(idPessoa)).length > 0;
+    } catch (err: any) {
+      this.logger.warn(`Credenciais da pessoa ${idPessoa} não lidas: ${err?.message ?? err}`);
+      return true;
+    }
+  }
+
+  /** Pessoas com credencial que pode estar no aparelho; falha na leitura = nenhuma (o tick seguinte tenta de novo). */
+  private async pessoasComCredencialNoFacial(idCondominio?: number): Promise<number[]> {
+    try {
+      return await this.credenciaisFacial.pessoasComCredencial(idCondominio);
+    } catch (err: any) {
+      this.logger.warn(`Credenciais do facial não lidas: ${err?.message ?? err}`);
+      return [];
+    }
+  }
+
+  /**
+   * Pessoas que podem ter algo no facial: foto, rosto enviado, visita com PIN (credencial) ou
+   * credencial já gravada (PIN da visita já zerado).
+   */
+  private async filtroPessoaNoFacial(idCondominio?: number): Promise<{ OR: any[] }> {
+    const comCredencial = await this.pessoasComCredencialNoFacial(idCondominio);
+    return {
+      OR: [
+        { foto_pessoa: { not: null } },
+        { face_id: { not: null } },
+        { visitas: { some: { codigo_acesso: { not: null }, liberado: 1 } } },
+        ...(comCredencial.length ? [{ id: { in: comCredencial } }] : []),
+      ],
+    };
+  }
+
+  /**
+   * PIN da visita que vira credencial no facial: liberada, não bloqueada e no formato de ID de
+   * credencial (6 dígitos, sem zero à esquerda). Fora disso, nenhuma credencial.
+   */
+  private pinParaFacial(visita: any): string | null {
+    if (!visita || Number(visita.liberado) !== 1 || Number(visita.bloqueado) === 1) return null;
+    const pin = String(visita.codigo_acesso ?? '').trim();
+    return ehIdDeCredencial(pin) ? pin : null;
+  }
+
+  /** Releitura antes de enfileirar uma credencial: a visita ainda tem o mesmo PIN e ainda vale. */
+  private async pessoaAindaPodeTerCredencial(idPessoa: number, idVisita: number, pin: string): Promise<boolean> {
+    const p = await this.prisma.pessoas.findUnique({ where: { id: idPessoa }, include: { visitas: true } });
+    if (!p || p.bloqueado === 1) return false;
+    const visitas = p.visitas ?? [];
+    const v = visitas.find((x: any) => Number(x.id) === Number(idVisita));
+    if (!v || this.pinParaFacial(v) !== pin) return false;
+    const ctx = contextoVisita(Date.now(), await this.vagasVigentesComPrazoRemoto(visitas));
+    return visitaAtivaNoTerminal(v, ctx);
   }
 
   /**
@@ -4519,11 +4637,43 @@ export class FacialService {
     });
     if (!pessoa) throw new NotFoundException(`Pessoa ${idPessoa} não encontrada`);
 
+    // Janela (com a tolerância) e dia da semana, prazo de 10 min da
+    // autorização remota, ou já dentro do condomínio — ver escolha-visita.util.
+    const visitas = pessoa.visitas ?? [];
+    const ctx = contextoVisita(Date.now(), await this.vagasVigentesComPrazoRemoto(visitas));
+    const autorizado = pessoa.bloqueado !== 1 && visitas.some((v) => visitaAtivaNoTerminal(v, ctx));
+    // PIN/QR no facial (spec 5.1): a visita escolhida (a mesma de que sai a janela do rosto) com
+    // PIN válido vira credencial no aparelho — com ou sem rosto. Sem foto/consentimento e com PIN,
+    // o visitante entra só pela senha/QR.
+    const temCredencial = autorizado && !!this.pinParaFacial(this.resolverVisitaAtivaPessoa(pessoa, ctx));
+    // O que pode estar no aparelho: o rosto (face_id) ou um usuário de credencial (Facial_Credenciais).
+    const temAlgoNoAparelho = async () =>
+      !!pessoa.face_id || (await this.pessoaTemCredencialNoAparelho(Number(idPessoa)));
+
     // Decisão do dono (30/11): a foto só de REGISTRO (snapshot da chamada do interfone, sem a
     // conferência do rosto — foto-registro.util) fica na ficha mas nunca vai ao terminal, nem com o
     // consentimento gravado: para o facial ela conta como "sem foto".
     if (!temFotoDeRosto(pessoa)) {
-      if (pessoa.face_id && pessoa.id_condominio) {
+      if (temCredencial) {
+        // Só a credencial: o rosto que estava no aparelho sai antes (inclusive do usuário do PIN,
+        // que é refeito sem rosto).
+        if (pessoa.face_id && pessoa.id_condominio) {
+          const removedOk = await this.unsyncPessoa(idPessoa, pessoa.face_id, pessoa.id_condominio, opts);
+          if (!removedOk) {
+            await this.prisma.pessoas.update({
+              where: { id: idPessoa },
+              data: { face_sync_status: 'pending' },
+            });
+            return { ok: false, removed: false, reason: 'remocao_pendente' };
+          }
+          await this.prisma.pessoas.update({
+            where: { id: idPessoa },
+            data: { face_id: null, face_sync_status: null, face_sync_error: null },
+          });
+        }
+        return this.pushPessoaToDevices({ ...pessoa, face_id: null }, opts, { rosto: false });
+      }
+      if (pessoa.id_condominio && (await temAlgoNoAparelho())) {
         const removedOk = await this.unsyncPessoa(idPessoa, pessoa.face_id, pessoa.id_condominio, opts);
         if (!removedOk) {
           // Mesma regra de syncVisitante: se a remoção não chegou no
@@ -4563,7 +4713,9 @@ export class FacialService {
       this.logger.log(
         `Pessoa ${idPessoa} sem declaração de consentimento biométrico: enrolamento facial não realizado.`,
       );
-      if (pessoa.face_id && pessoa.id_condominio) {
+      // Com credencial, só o rosto que estava no aparelho sai (face_id); sem ela, tudo.
+      const remover = pessoa.id_condominio && (temCredencial ? !!pessoa.face_id : await temAlgoNoAparelho());
+      if (remover) {
         const removedOk = await this.unsyncPessoa(idPessoa, pessoa.face_id, pessoa.id_condominio, opts);
         if (!removedOk) {
           await this.prisma.pessoas.update({
@@ -4576,19 +4728,16 @@ export class FacialService {
           where: { id: idPessoa },
           data: { face_id: null, face_sync_status: null, face_sync_error: null },
         });
-        await this.registrarRostoSemDeclaracao('pessoa', idPessoa, pessoa.id_condominio, pessoa.nome);
+        if (pessoa.face_id) {
+          await this.registrarRostoSemDeclaracao('pessoa', idPessoa, pessoa.id_condominio, pessoa.nome);
+        }
       }
+      if (temCredencial) return this.pushPessoaToDevices({ ...pessoa, face_id: null }, opts, { rosto: false });
       return { skipped: true, reason: 'sem_consentimento_biometria' };
     }
 
-    // Janela (com a tolerância) e dia da semana, prazo de 10 min da
-    // autorização remota, ou já dentro do condomínio — ver escolha-visita.util.
-    const visitas = pessoa.visitas ?? [];
-    const ctx = contextoVisita(Date.now(), await this.vagasVigentesComPrazoRemoto(visitas));
-    const autorizado = pessoa.bloqueado !== 1 && visitas.some((v) => visitaAtivaNoTerminal(v, ctx));
-
     if (!autorizado) {
-      if (pessoa.face_id && pessoa.id_condominio) {
+      if (pessoa.id_condominio && (await temAlgoNoAparelho())) {
         const removedOk = await this.unsyncPessoa(idPessoa, pessoa.face_id, pessoa.id_condominio, opts);
         if (!removedOk) {
           // Idem: revogação (bloqueio/expiração) que não chegou no aparelho
@@ -4670,9 +4819,13 @@ export class FacialService {
   async pushPessoaToDevices(
     pessoa: any,
     opts: { deviceIds?: number[]; cargaRestrita?: boolean } = {},
+    // `rosto: false`: só a credencial (PIN/QR) vai ao aparelho — sem foto, sem consentimento
+    // biométrico (syncPessoaComLock decide). Padrão: rosto, como sempre foi.
+    modo: { rosto?: boolean } = {},
   ): Promise<ResultadoSyncPessoa> {
+    const enviaRosto = modo.rosto !== false;
     // Público: quem chamar direto também não manda a foto só de registro ao terminal.
-    if (ehFotoSoDeRegistro(pessoa?.foto_pessoa)) return { skipped: true, reason: 'foto_so_de_registro' };
+    if (enviaRosto && ehFotoSoDeRegistro(pessoa?.foto_pessoa)) return { skipped: true, reason: 'foto_so_de_registro' };
     const devices = await this.prisma.facial_Devices.findMany({
       where: {
         id_condominio: pessoa.id_condominio,
@@ -4686,13 +4839,17 @@ export class FacialService {
     }
 
     const externalId = `pessoa_${pessoa.id}`;
-    const fotoBase64 = await this.fetchPhotoAsBase64(pessoa.foto_pessoa);
-    if (!fotoBase64) {
-      await this.prisma.pessoas.update({
-        where: { id: pessoa.id },
-        data: { face_sync_status: 'error', face_sync_error: 'Erro ao baixar foto.' },
-      });
-      return { ok: false, reason: 'photo_unreachable' };
+    let fotoBase64: string | undefined;
+    if (enviaRosto) {
+      const foto = await this.fetchPhotoAsBase64(pessoa.foto_pessoa);
+      if (!foto) {
+        await this.prisma.pessoas.update({
+          where: { id: pessoa.id },
+          data: { face_sync_status: 'error', face_sync_error: 'Erro ao baixar foto.' },
+        });
+        return { ok: false, reason: 'photo_unreachable' };
+      }
+      fotoBase64 = foto;
     }
 
     // Janela de validade e limite de usos NO APARELHO — mesmo princípio do
@@ -4775,13 +4932,52 @@ export class FacialService {
     const categoria: CategoriaPessoa = ehPrestador ? 'prestador' : 'visitante';
     const remotaNaEscolhida = !!visitaAtiva && ehAutorizacaoRemota(visitaAtiva);
 
+    // PIN/QR no facial (spec 5.1): a credencial é da MESMA visita escolhida (janela, usos,
+    // categoria) e vai no MESMO usuário do rosto — ID = PIN —, para um contador só no aparelho.
+    const pin = pessoa.bloqueado === 1 ? null : this.pinParaFacial(visitaAtiva);
+    let cartaoQr: string | undefined;
+    if (pin) {
+      try {
+        cartaoQr = numeroQrFacial(Number(visitaAtiva.id), pin);
+      } catch (err: any) {
+        // Sem segredo não há QR do facial; a senha vai mesmo assim.
+        this.logger.warn(`QR do facial da pessoa ${pessoa.id} não gerado: ${err?.message ?? err}`);
+      }
+    }
+    // O que já gravamos (fonte da troca de ID e da remoção). Sem conseguir ler, nada é enviado:
+    // gravar sem saber o que está lá poderia deixar um PIN antigo valendo.
+    let credenciais: CredencialAtiva[];
+    try {
+      credenciais = await this.credenciaisFacial.ativasDaPessoa(pessoa.id);
+    } catch (err: any) {
+      const erro = `Credenciais do facial não lidas: ${err?.message ?? err}`;
+      await this.prisma.pessoas.update({
+        where: { id: pessoa.id },
+        data: { face_sync_status: 'pending', face_sync_error: erro.slice(0, 500) },
+      });
+      return { ok: false, status: 'pending', error: erro };
+    }
+
     let faceId: string | null = pessoa.face_id ?? null;
     let allOk = true;
     let ultimoErro: string | null = null;
     // Releitura antes de cada update/enroll (Q1) — ver syncMorador.
     let revogadoNoMeio = false;
     let enviouAlgum = false;
+    let enviouRosto = false;
+    let enviouCredencial = false;
+    let rostoNoUsuarioDoPin = false;
+    const aindaPode = async (rosto: boolean, comPin: boolean) =>
+      (!rosto || (await this.pessoaAindaPodeTerRosto(pessoa.id))) &&
+      (!comPin || (await this.pessoaAindaPodeTerCredencial(pessoa.id, Number(visitaAtiva.id), pin!)));
     for (const device of devices) {
+      const cfg = this.toConfig(device);
+      const credenciaisDoDevice = credenciais.filter((c) => c.idDevice === device.id);
+      // Tudo desta pessoa sai do aparelho: o rosto (pessoa_N) e os IDs de credencial nossos.
+      const removerTudo = async () => {
+        await this.client.removePerson(cfg, faceId ?? externalId, externalId);
+        for (const c of credenciaisDoDevice) await this.removerCredencialDoDevice(device, c.idNoAparelho);
+      };
       try {
         // Mesma whitelist de categoria de `syncVisitante`/`syncMorador`
         // (facial.service.ts:1909-1916): sem ela, todo visitante/prestador
@@ -4790,7 +4986,7 @@ export class FacialService {
         // rosto, sem consultar a nuvem no momento da passagem.
         const permitidas = await this.categoriasPermitidasNoDispositivo(device);
         if (!this.categoriaAutorizada(permitidas, categoria)) {
-          await this.client.removePerson(this.toConfig(device), faceId ?? externalId, externalId);
+          await removerTudo();
           continue;
         }
 
@@ -4808,7 +5004,7 @@ export class FacialService {
           liberadoGeral || (dentroDoCondominio && sentidoSaiPorEle);
 
         if (!podeEstarNoDispositivo) {
-          await this.client.removePerson(this.toConfig(device), faceId ?? externalId, externalId);
+          await removerTudo();
           continue;
         }
 
@@ -4834,12 +5030,99 @@ export class FacialService {
         // limite de 24 h de quem está dentro.
         const validToDispositivo = soParaSair && device.sentido !== 'saida' ? limiteDeQuemEstaDentro : validTo;
 
-        if (!(await this.pessoaAindaPodeTerRosto(pessoa.id))) {
+        // Credencial neste aparelho: só onde ele aceita senha e o PIN não é um ID que já existe
+        // nele e não é nosso (cadastrado à mão) — esse nunca é sobrescrito nem apagado.
+        const cap = capacidadeCredencial(device);
+        let credencial: CredencialFacial | undefined;
+        if (pin && cap.senha) {
+          if (idsAlheiosDoDevice(device).has(pin)) {
+            await this.credenciaisFacial.registrar({
+              idCondominio: pessoa.id_condominio,
+              idDevice: device.id,
+              idPessoa: pessoa.id,
+              idVisita: Number(visitaAtiva.id),
+              idNoAparelho: pin,
+              status: 'conflito',
+              erro: 'ID já existe no aparelho e não é da Prestare',
+            });
+          } else {
+            credencial = { senha: pin, ...(cap.qr && cartaoQr ? { cartao: cartaoQr } : {}), modo: cap.senha };
+          }
+        }
+        if (!enviaRosto && !credencial) {
+          // Nada a gravar aqui (aparelho sem senha, ou conflito): nada desta pessoa fica nele.
+          await removerTudo();
+          continue;
+        }
+
+        const idAlvo = credencial ? pin! : externalId;
+        // Troca de ID (PIN antigo → novo, PIN → pessoa_N): o anterior sai ANTES de gravar o novo.
+        for (const c of credenciaisDoDevice) {
+          if (c.idNoAparelho !== idAlvo) await this.removerCredencialDoDevice(device, c.idNoAparelho);
+        }
+        const pinJaGravado = !!credencial && credenciaisDoDevice.some((c) => c.idNoAparelho === pin && c.status === 'gravada');
+
+        if (!(await aindaPode(enviaRosto, !!credencial))) {
           revogadoNoMeio = true;
           break;
         }
-        if (faceId) {
-          await this.client.updatePerson(this.toConfig(device), faceId, {
+        if (credencial) {
+          if (!pinJaGravado) {
+            // pessoa_N → PIN: o usuário do rosto (inclusive o que terminou no agente sem face_id, N4)
+            // sai antes, para não ficar um segundo usuário com o próprio contador.
+            await this.client.removePerson(cfg, faceId ?? externalId, externalId);
+            // Registrado ANTES de enviar ('erro' até o aparelho confirmar): se a gravação chegar e a
+            // confirmação não, o ID continua sendo nosso para a remoção.
+            await this.credenciaisFacial.registrar({
+              idCondominio: pessoa.id_condominio,
+              idDevice: device.id,
+              idPessoa: pessoa.id,
+              idVisita: Number(visitaAtiva.id),
+              idNoAparelho: pin!,
+              status: 'erro',
+              erro: 'gravação não confirmada',
+            });
+          }
+          const payload = {
+            externalId: pin!,
+            nome: pessoa.nome,
+            ...(enviaRosto ? { fotoBase64 } : {}),
+            credencial,
+            validFrom,
+            validTo: validToDispositivo,
+            userTimes,
+          };
+          try {
+            if (pinJaGravado) await this.client.updatePerson(cfg, pin!, payload);
+            else await this.client.enrollPerson(cfg, payload);
+          } catch (err: any) {
+            if (!pinJaGravado) {
+              await this.credenciaisFacial
+                .registrar({
+                  idCondominio: pessoa.id_condominio,
+                  idDevice: device.id,
+                  idPessoa: pessoa.id,
+                  idVisita: Number(visitaAtiva.id),
+                  idNoAparelho: pin!,
+                  status: 'erro',
+                  erro: mascararCredencial(err?.message ?? err),
+                })
+                .catch(() => undefined);
+            }
+            throw err;
+          }
+          await this.credenciaisFacial.registrar({
+            idCondominio: pessoa.id_condominio,
+            idDevice: device.id,
+            idPessoa: pessoa.id,
+            idVisita: Number(visitaAtiva.id),
+            idNoAparelho: pin!,
+            status: 'gravada',
+          });
+          enviouCredencial = true;
+          if (enviaRosto) rostoNoUsuarioDoPin = true;
+        } else if (faceId) {
+          await this.client.updatePerson(cfg, faceId, {
             externalId,
             nome: pessoa.nome,
             fotoBase64,
@@ -4848,7 +5131,7 @@ export class FacialService {
             userTimes,
           });
         } else {
-          const r = await this.client.enrollPerson(this.toConfig(device), {
+          const r = await this.client.enrollPerson(cfg, {
             externalId,
             nome: pessoa.nome,
             fotoBase64,
@@ -4859,14 +5142,18 @@ export class FacialService {
           faceId = r.faceId;
         }
         enviouAlgum = true;
+        if (enviaRosto) enviouRosto = true;
       } catch (err: any) {
         allOk = false;
-        ultimoErro = err?.message ?? String(err);
+        ultimoErro = mascararCredencial(err?.message ?? String(err));
       }
     }
-    if (!revogadoNoMeio && enviouAlgum && !(await this.pessoaAindaPodeTerRosto(pessoa.id))) {
+    if (!revogadoNoMeio && enviouAlgum && !(await aindaPode(enviouRosto, enviouCredencial))) {
       revogadoNoMeio = true;
     }
+    // face_id = "há rosto desta pessoa no aparelho": o rosto que foi no usuário do PIN conta (a
+    // remoção dos IDs de credencial vem de Facial_Credenciais; pessoa_N sai sem erro se não existir).
+    if (!faceId && rostoNoUsuarioDoPin) faceId = externalId;
     if (revogadoNoMeio) {
       return this.refazerSyncAposRevogacao({
         tabela: 'pessoas',
@@ -5354,7 +5641,9 @@ export class FacialService {
           OR: [
             { face_sync_status: { not: 'synced' } },
             { face_sync_status: null },
-            { face_id: null },
+            // Rosto nunca enviado. Só com foto: quem só tem PIN fica com face_id nulo depois de
+            // sincronizado e não pode voltar a cada varredura.
+            { face_id: null, foto_pessoa: { not: null } },
             { visitas: { some: { dias_semana: { not: null } } } },
             // N1 (11/12): quem ficou `synced` com rosto mas já não pode entrar (bloqueado ou sem visita
             // ativa) — o processo caiu entre a revogação e o sync. O retry refaz a remoção.
@@ -5405,7 +5694,7 @@ export class FacialService {
         ? this.prisma.pessoas.findMany({
             where: {
               id_condominio: idCondominio,
-              AND: [temFotoOuFace, pendenteWherePessoa, pessoaTipoWhere],
+              AND: [await this.filtroPessoaNoFacial(idCondominio), pendenteWherePessoa, pessoaTipoWhere],
             },
             select: { id: true },
           })
@@ -5588,6 +5877,17 @@ export class FacialService {
           ? { tipo_pessoa: 'prestador' }
           : { tipo_pessoa: { not: 'prestador' } };
 
+    // PIN/QR no facial: quem está no aparelho só pela credencial (sem rosto, face_id nulo) também
+    // sai — o unsyncPessoa remove pelos IDs de Facial_Credenciais.
+    let pessoasComCredencial: number[] = [];
+    if (queryVisitante && pessoasMigrationEnabled(this.prisma)) {
+      try {
+        pessoasComCredencial = await this.credenciaisFacial.pessoasComCredencial(idCondominio, opts.deviceIds);
+      } catch (err: any) {
+        this.logger.warn(`Bulk unsync ${idCondominio}: credenciais do facial não lidas: ${err?.message ?? err}`);
+      }
+    }
+
     const [moradores, visitantes, prestadores, pessoas] = await Promise.all([
       queryMorador
         ? this.prisma.moradores.findMany({
@@ -5619,7 +5919,9 @@ export class FacialService {
         ? this.prisma.pessoas.findMany({
             where: {
               id_condominio: idCondominio,
-              face_id: { not: null },
+              ...(pessoasComCredencial.length
+                ? { OR: [{ face_id: { not: null } }, { id: { in: pessoasComCredencial } }] }
+                : { face_id: { not: null } }),
               AND: [pessoaTipoWhere],
             },
             select: { id: true, face_id: true },
@@ -5876,7 +6178,7 @@ export class FacialService {
           const agora = new Date();
           const pessoasComDias = await this.prisma.pessoas.findMany({
             where: {
-              OR: [{ foto_pessoa: { not: null } }, { face_id: { not: null } }],
+              ...(await this.filtroPessoaNoFacial()),
               visitas: {
                 some: {
                   dias_semana: { not: null },
@@ -6015,10 +6317,14 @@ export class FacialService {
         // Tick roda a cada 15 min; 2h tolera reinícios. Sobras mais antigas
         // ficam com o validTo do aparelho e o retry de pendentes do tickSyncRetry.
         const JANELA_EXPIRACAO_PESSOAS_MS = JANELA_EXPIRACAO_MS;
+        const comCredencial = await this.pessoasComCredencialNoFacial();
         const pessoasExpiradas = await this.prisma.pessoas.findMany({
           where: {
             AND: [
-              { face_id: { not: null } },
+              // Rosto no aparelho, ou só o usuário do PIN (o PIN da visita já pode ter sido zerado).
+              comCredencial.length
+                ? { OR: [{ face_id: { not: null } }, { id: { in: comCredencial } }] }
+                : { face_id: { not: null } },
               { OR: [{ face_sync_status: null }, { face_sync_status: { not: 'revoked' } }] },
               {
                 OR: [
@@ -6129,7 +6435,19 @@ export class FacialService {
       if (pessoasMigrationEnabled(this.prisma)) {
         const pessoasPrestes = await this.prisma.pessoas.findMany({
           where: {
-            foto_pessoa: { not: null },
+            // Rosto, ou só o PIN da visita que começa (vira credencial no facial).
+            AND: [
+              {
+                OR: [
+                  { foto_pessoa: { not: null } },
+                  {
+                    visitas: {
+                      some: { liberado: 1, codigo_acesso: { not: null }, data_hora_inicio: { gte: agora, lte: em30min } },
+                    },
+                  },
+                ],
+              },
+            ],
             // Revogado mantém face_id: sem o 'revoked', o visitante que volta
             // nunca seria pré-enrolado.
             OR: [{ face_id: null }, { face_sync_status: 'revoked' }],

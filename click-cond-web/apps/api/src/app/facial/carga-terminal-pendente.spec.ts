@@ -43,6 +43,8 @@ describe('carga pendente do terminal facial', () => {
           update: jest.fn(async () => ({})),
         },
         pessoas: { update: jest.fn(async () => ({})) },
+        // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+        facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
         facial_Devices: {
           findMany: jest.fn(async () => [TERMINAL_2]),
           updateMany: jest.fn(async () => ({ count: 1 })),
@@ -167,6 +169,8 @@ describe('carga pendente do terminal facial', () => {
     function build(resultados: Record<string, any>) {
       const prisma: any = {
         isConnected: true,
+        // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+        facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
         facial_Devices: {
           findMany: jest.fn(async () => [{ id: 1 }, { id: 2 }]),
           updateMany: jest.fn(async () => ({ count: 1 })),
@@ -256,6 +260,8 @@ describe('carga pendente do terminal facial', () => {
     function build(devices: any[], online: number[]) {
       const prisma: any = {
         isConnected: true,
+        // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+        facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
         facial_Devices: { findMany: jest.fn(async () => devices) },
       };
       const svc = new FacialService(

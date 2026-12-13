@@ -23,6 +23,8 @@ describe('FacialService — terminal que sai de operação (T1, T2, T3)', () => 
     };
     const ordem: string[] = [];
     const prisma: any = {
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: {
         findUnique: jest.fn(async () => ({ ...device })),
         findFirst: jest.fn(async () => null),

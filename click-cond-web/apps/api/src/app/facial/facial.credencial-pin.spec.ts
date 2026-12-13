@@ -1,0 +1,312 @@
+import type { FacialDeviceClientService } from './facial-device-client.service';
+import { numeroQrFacial } from './credencial-facial.util';
+
+/**
+ * PIN e QR do visitante no terminal facial (spec 5.1): um usuário só por visitante no aparelho,
+ * ID = PIN, senha = PIN, cartão = número do QR do facial; `Facial_Credenciais` registra o que foi
+ * gravado e é a fonte da remoção.
+ */
+let FacialService: any;
+
+describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
+  const envAntes = process.env.FACIAL_QR_SEGREDO;
+  beforeAll(() => {
+    jest.useFakeTimers();
+    process.env.FACIAL_INTEGRATION_ENABLED = 'true';
+    process.env.FACIAL_QR_SEGREDO = 'segredo-de-teste';
+    jest.isolateModules(() => {
+      FacialService = require('./facial.service').FacialService;
+    });
+  });
+  afterAll(() => {
+    jest.useRealTimers();
+    if (envAntes === undefined) delete process.env.FACIAL_QR_SEGREDO;
+    else process.env.FACIAL_QR_SEGREDO = envAntes;
+  });
+
+  // Tabela Facial_Credenciais em memória (o repositório real roda sobre ela).
+  let linhas: any[];
+  let seq: number;
+  const casa = (l: any, where: any = {}) =>
+    Object.entries(where).every(([k, v]: [string, any]) => {
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        if ('in' in v) return v.in.includes(l[k]);
+        if ('not' in v) return l[k] !== v.not;
+      }
+      return l[k] === v;
+    });
+  const ordenar = (arr: any[], orderBy?: any) =>
+    orderBy?.id === 'desc' ? [...arr].sort((a, b) => b.id - a.id) : [...arr].sort((a, b) => a.id - b.id);
+  const facialCredenciais = {
+    findFirst: jest.fn(async ({ where, orderBy }: any) => ordenar(linhas.filter((l) => casa(l, where)), orderBy)[0] ?? null),
+    findMany: jest.fn(async ({ where, orderBy }: any) => ordenar(linhas.filter((l) => casa(l, where)), orderBy)),
+    create: jest.fn(async ({ data }: any) => {
+      const l = { id: ++seq, criado_em: new Date(), removido_em: null, erro: null, ...data };
+      linhas.push(l);
+      return l;
+    }),
+    update: jest.fn(async ({ where, data }: any) => {
+      const l = linhas.find((x) => x.id === where.id);
+      Object.assign(l, data);
+      return l;
+    }),
+    updateMany: jest.fn(async ({ where, data }: any) => {
+      const alvo = linhas.filter((l) => casa(l, where));
+      alvo.forEach((l) => Object.assign(l, data));
+      return { count: alvo.length };
+    }),
+  };
+
+  const mockPrisma: any = {
+    pessoas: { findUnique: jest.fn(), update: jest.fn() },
+    facial_Devices: { findMany: jest.fn() },
+    facial_Credenciais: facialCredenciais,
+    vagas: { count: jest.fn().mockResolvedValue(0), findMany: jest.fn().mockResolvedValue([]) },
+    regras_Acesso: { findMany: jest.fn().mockResolvedValue([]) },
+    isConnected: true,
+  };
+  const client: jest.Mocked<Pick<FacialDeviceClientService, 'enrollPerson' | 'updatePerson' | 'removePerson'>> = {
+    enrollPerson: jest.fn(),
+    updatePerson: jest.fn(),
+    removePerson: jest.fn(),
+  };
+  const consentimentosTerceiros: any = { autorizouBiometria: jest.fn() };
+
+  const dahua = { id: 900, id_condominio: 1, ip: '10.0.0.5', porta: 80, fabricante: 'intelbras', ativo: 1, tipo: 'facial', ids_alheios: null };
+  const hik = { ...dahua, id: 901, fabricante: 'hikvision' };
+
+  const visita = (extra: any = {}) => ({
+    id: 77,
+    liberado: 1,
+    bloqueado: 0,
+    is_prestador: 0,
+    codigo_acesso: '123456',
+    data_hora_inicio: new Date(Date.now() - 10_000),
+    data_hora_termino: new Date(Date.now() + 3_600_000),
+    data_entrada: null,
+    data_saida: null,
+    dias_semana: null,
+    ...extra,
+  });
+  const pessoa = (extra: any = {}) => ({
+    id: 30,
+    id_condominio: 1,
+    nome: 'Visitante PIN',
+    tipo_pessoa: 'visitante',
+    doc_identificacao: null,
+    foto_pessoa: null,
+    face_id: null,
+    face_sync_status: null,
+    bloqueado: 0,
+    visitas: [visita()],
+    ...extra,
+  });
+
+  let service: any;
+  beforeEach(() => {
+    jest.clearAllMocks();
+    linhas = [];
+    seq = 0;
+    service = new FacialService(
+      mockPrisma,
+      client,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      {} as any,
+      { assertCondominio: jest.fn() } as any,
+      { autorizouBiometria: jest.fn().mockResolvedValue(true) } as any,
+      consentimentosTerceiros,
+    );
+    client.enrollPerson.mockImplementation(async (_d: any, p: any) => ({ faceId: p.externalId }));
+    client.updatePerson.mockResolvedValue(undefined);
+    client.removePerson.mockResolvedValue(undefined);
+    consentimentosTerceiros.autorizouBiometria.mockResolvedValue(true);
+    mockPrisma.facial_Devices.findMany.mockResolvedValue([dahua]);
+    jest.spyOn(service as any, 'fetchPhotoAsBase64').mockResolvedValue('base64foto');
+  });
+  const usar = (p: any) => mockPrisma.pessoas.findUnique.mockResolvedValue(p);
+
+  it('visitante sem foto com PIN válido grava usuário id=PIN com senha e cartão (dahua)', async () => {
+    usar(pessoa());
+    await service.syncPessoa(30);
+
+    expect(client.enrollPerson).toHaveBeenCalledTimes(1);
+    const [cfg, payload] = client.enrollPerson.mock.calls[0];
+    expect(cfg).toEqual(expect.objectContaining({ id: 900 }));
+    expect(payload.externalId).toBe('123456');
+    expect(payload.fotoBase64).toBeUndefined();
+    expect(payload.credencial).toEqual({
+      senha: '123456',
+      cartao: numeroQrFacial(77, '123456'),
+      modo: 'id_e_senha',
+    });
+    expect((service as any).fetchPhotoAsBase64).not.toHaveBeenCalled();
+    expect(linhas).toEqual([
+      expect.objectContaining({ id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'gravada' }),
+    ]);
+  });
+
+  it('foto sem consentimento biométrico e PIN válido: o rosto sai e o usuário do PIN vai sem foto', async () => {
+    consentimentosTerceiros.autorizouBiometria.mockResolvedValue(false);
+    jest.spyOn(service as any, 'registrarRostoSemDeclaracao').mockResolvedValue(undefined);
+    usar(pessoa({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/30.jpg', face_id: 'pessoa_30' }));
+    await service.syncPessoa(30);
+
+    expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), 'pessoa_30', 'pessoa_30');
+    expect(client.enrollPerson).toHaveBeenCalledTimes(1);
+    const payload = client.enrollPerson.mock.calls[0][1];
+    expect(payload.externalId).toBe('123456');
+    expect(payload.fotoBase64).toBeUndefined();
+    expect((service as any).fetchPhotoAsBase64).not.toHaveBeenCalled();
+  });
+
+  it('com rosto e PIN: um enroll só, id=PIN, com foto e credencial, userTimes do rosto', async () => {
+    // Referência: o mesmo visitante sem PIN (como hoje) — janela e usos que o rosto leva.
+    usar(pessoa({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/30.jpg', visitas: [visita({ codigo_acesso: null })] }));
+    await service.syncPessoa(30);
+    const rostoHoje = client.enrollPerson.mock.calls[0][1];
+    expect(rostoHoje.externalId).toBe('pessoa_30');
+    expect(rostoHoje.credencial).toBeUndefined();
+
+    jest.clearAllMocks();
+    client.enrollPerson.mockImplementation(async (_d: any, p: any) => ({ faceId: p.externalId }));
+    usar(pessoa({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/30.jpg' }));
+    await service.syncPessoa(30);
+
+    expect(client.enrollPerson).toHaveBeenCalledTimes(1);
+    expect(client.updatePerson).not.toHaveBeenCalled();
+    const payload = client.enrollPerson.mock.calls[0][1];
+    expect(payload.externalId).toBe('123456');
+    expect(payload.fotoBase64).toBe('base64foto');
+    expect(payload.credencial).toEqual(expect.objectContaining({ senha: '123456', modo: 'id_e_senha' }));
+    // Um contador só no aparelho (UseTime) para rosto, senha e QR: os mesmos usos e a mesma janela.
+    expect(payload.userTimes).toBe(rostoHoje.userTimes);
+    expect(payload.userTimes).toBeGreaterThan(0);
+    expect(payload.validFrom).toBe(rostoHoje.validFrom);
+    expect(payload.validTo).toBe(rostoHoje.validTo);
+    // Nenhum segundo usuário (pessoa_30) com o rosto.
+    expect(client.enrollPerson.mock.calls.some((c: any) => c[1].externalId === 'pessoa_30')).toBe(false);
+  });
+
+  it('hikvision: credencial modo so_pin e sem cartão', async () => {
+    mockPrisma.facial_Devices.findMany.mockResolvedValue([hik]);
+    usar(pessoa());
+    await service.syncPessoa(30);
+
+    expect(client.enrollPerson).toHaveBeenCalledTimes(1);
+    const payload = client.enrollPerson.mock.calls[0][1];
+    expect(payload.externalId).toBe('123456');
+    expect(payload.credencial).toEqual({ senha: '123456', modo: 'so_pin' });
+    expect(payload.credencial).not.toHaveProperty('cartao');
+  });
+
+  it('PIN em ids_alheios do device: status conflito, nenhum enroll com id=PIN nesse device', async () => {
+    mockPrisma.facial_Devices.findMany.mockResolvedValue([
+      { ...dahua, ids_alheios: JSON.stringify(['123456', '555555']) },
+      { ...dahua, id: 902, ids_alheios: '{malformado' },
+    ]);
+    usar(pessoa({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/30.jpg' }));
+    await service.syncPessoa(30);
+
+    const noAlheio = client.enrollPerson.mock.calls.filter((c: any) => c[0].id === 900).map((c: any) => c[1]);
+    // O rosto segue como pessoa_N, sem credencial; o ID alheio nunca é gravado nem removido.
+    expect(noAlheio).toHaveLength(1);
+    expect(noAlheio[0].externalId).toBe('pessoa_30');
+    expect(noAlheio[0].credencial).toBeUndefined();
+    expect(client.updatePerson.mock.calls.some((c: any) => c[0].id === 900 && c[1] === '123456')).toBe(false);
+    expect(client.removePerson.mock.calls.some((c: any) => c[1] === '123456')).toBe(false);
+    expect(linhas).toContainEqual(expect.objectContaining({ id_device: 900, id_no_aparelho: '123456', status: 'conflito' }));
+    // O outro terminal (ids_alheios malformado = nenhum) grava normalmente.
+    expect(client.enrollPerson.mock.calls.some((c: any) => c[0].id === 902 && c[1].externalId === '123456')).toBe(true);
+    expect(linhas).toContainEqual(expect.objectContaining({ id_device: 902, id_no_aparelho: '123456', status: 'gravada' }));
+  });
+
+  it('visita encerrada (codigo_acesso null): remove o id=PIN do aparelho e marca removida', async () => {
+    linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'gravada' });
+    usar(pessoa({ visitas: [visita({ codigo_acesso: null, liberado: 0, data_entrada: new Date(Date.now() - 7_200_000), data_saida: new Date(Date.now() - 60_000) })] }));
+    const r = await service.syncPessoa(30);
+
+    expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), '123456', '123456');
+    expect(client.enrollPerson).not.toHaveBeenCalled();
+    expect(linhas[0]).toEqual(expect.objectContaining({ status: 'removida', removido_em: expect.any(Date) }));
+    expect(r).toEqual(expect.objectContaining({ ok: true }));
+  });
+
+  it('visita ainda valendo com o PIN zerado: o id=PIN sai e o rosto volta como pessoa_N', async () => {
+    linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'gravada' });
+    usar(pessoa({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/30.jpg', face_id: 'pessoa_30', visitas: [visita({ codigo_acesso: null })] }));
+    await service.syncPessoa(30);
+
+    expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), '123456', '123456');
+    const ordemRemove = client.removePerson.mock.invocationCallOrder[0];
+    const escrita = [...client.updatePerson.mock.invocationCallOrder, ...client.enrollPerson.mock.invocationCallOrder];
+    expect(escrita).toHaveLength(1);
+    expect(ordemRemove).toBeLessThan(escrita[0]);
+    expect(linhas[0].status).toBe('removida');
+  });
+
+  it('PIN trocado: remove o id antigo antes de gravar o novo', async () => {
+    linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '111111', status: 'gravada' });
+    usar(pessoa());
+    await service.syncPessoa(30);
+
+    expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), '111111', '111111');
+    const iRemoveAntigo = client.removePerson.mock.calls.findIndex((c: any) => c[1] === '111111');
+    expect(client.removePerson.mock.invocationCallOrder[iRemoveAntigo]).toBeLessThan(
+      client.enrollPerson.mock.invocationCallOrder[0],
+    );
+    expect(client.enrollPerson.mock.calls[0][1].externalId).toBe('123456');
+    expect(linhas.find((l) => l.id_no_aparelho === '111111').status).toBe('removida');
+    expect(linhas.find((l) => l.id_no_aparelho === '123456').status).toBe('gravada');
+  });
+
+  it('remoção que falha no aparelho: credencial segue gravada e o novo PIN não é gravado', async () => {
+    linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '111111', status: 'gravada' });
+    client.removePerson.mockRejectedValue(new Error('agente offline'));
+    usar(pessoa());
+    const r = await service.syncPessoa(30);
+
+    expect(client.enrollPerson).not.toHaveBeenCalled();
+    expect(linhas[0].status).toBe('gravada');
+    expect(r.ok).toBe(false);
+  });
+
+  it('unsyncPessoa remove também os ids de credencial (nunca assume pessoa_N)', async () => {
+    linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'gravada' });
+    linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '654321', status: 'conflito' });
+    const ok = await service.unsyncPessoa(30, null, 1);
+
+    expect(ok).toBe(true);
+    expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), '123456', '123456');
+    expect(client.removePerson.mock.calls.some((c: any) => c[1] === '654321')).toBe(false);
+    expect(linhas[0].status).toBe('removida');
+    expect(linhas[1].status).toBe('conflito');
+  });
+
+  it('sem PIN e sem foto: retorno no_photo como hoje', async () => {
+    usar(pessoa({ visitas: [visita({ codigo_acesso: null })] }));
+    const r = await service.syncPessoa(30);
+
+    expect(r).toEqual({ skipped: true, reason: 'no_photo' });
+    expect(client.enrollPerson).not.toHaveBeenCalled();
+    expect(client.updatePerson).not.toHaveBeenCalled();
+    expect(client.removePerson).not.toHaveBeenCalled();
+  });
+
+  it('o PIN não aparece em log', async () => {
+    const logs: string[] = [];
+    const logger = (service as any).logger;
+    for (const k of ['log', 'warn', 'error', 'debug']) {
+      jest.spyOn(logger, k).mockImplementation((...a: any[]) => {
+        logs.push(a.map(String).join(' '));
+      });
+    }
+    client.enrollPerson.mockRejectedValue(new Error('falhou'));
+    usar(pessoa());
+    await service.syncPessoa(30);
+    expect(logs.join('\n')).not.toContain('123456');
+    expect(logs.join('\n')).not.toContain(numeroQrFacial(77, '123456'));
+  });
+});

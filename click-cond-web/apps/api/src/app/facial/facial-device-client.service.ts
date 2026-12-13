@@ -634,6 +634,13 @@ export class FacialDeviceClientService {
       return;
     }
 
+    // Mesma trava do enrollPerson: sem o agente não há como gravar PIN/cartão, e o HTTP direto
+    // mandaria um usuário sem rosto nem credencial.
+    if (payload.credencial && !payload.fotoBase64) {
+      throw new Error(
+        'Agente Local não está conectado — atualização só com PIN/cartão (sem foto) exige o agente.',
+      );
+    }
     if (protocoloSemHttp(device.fabricante)) {
       throw new Error(
         `${device.fabricante} usa ${protocoloSemHttp(device.fabricante)} — atualização de rosto não é possível via HTTP direto.`,

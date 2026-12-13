@@ -3837,14 +3837,14 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     // Best-effort: desinscreve do terminal. A Pessoa já foi apagada, então
     // `syncPessoa` (que reavaliaria as visitas restantes) não serve mais
-    // aqui — não há mais visitas para reavaliar.
-    if (pessoa.face_id) {
-      this.facial
-        .unsyncPessoa(pessoa.id, pessoa.face_id, pessoa.id_condominio, { aposExclusao: true })
-        .catch((err: any) =>
-          this.logger.warn(`Unsync facial pessoa removida (${pessoa.face_id}): ${err?.message ?? err}`),
-        );
-    }
+    // aqui — não há mais visitas para reavaliar. Sem face_id também: o visitante
+    // só com PIN está no aparelho como usuário de credencial (ID = PIN), que o
+    // unsyncPessoa remove pela Facial_Credenciais.
+    this.facial
+      .unsyncPessoa(pessoa.id, pessoa.face_id ?? null, pessoa.id_condominio, { aposExclusao: true })
+      .catch((err: any) =>
+        this.logger.warn(`Unsync facial pessoa removida (${pessoa.id}): ${err?.message ?? err}`),
+      );
 
     // C10 (12/12): rosto e documento da Pessoa ficavam no bucket sem nenhuma linha apontando para
     // eles. Saem depois do commit, só se nada mais os referencia (a mesma URL é copiada para

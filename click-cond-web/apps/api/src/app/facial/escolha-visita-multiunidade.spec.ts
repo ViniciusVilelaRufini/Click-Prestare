@@ -85,6 +85,8 @@ describe('FacialService — várias visitas vivas: desempate determinístico', (
     };
     const prisma: any = {
       isConnected: true,
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: {
         findFirst: jest.fn(async () => device),
         findMany: jest.fn(async () => [DEVICE_FACIAL]),
@@ -198,6 +200,12 @@ describe('FacialService — várias visitas vivas: desempate determinístico', (
   // UMA visita (a escolhida). Somar direitos alargava o acesso offline.
   describe('o aparelho recebe UMA visita, inteira', () => {
     const DIA = '2026-11-16'; // segunda-feira
+    // O que foi gravado no aparelho: o rosto (pessoa_N, update pelo face_id) ou, quando a visita
+    // escolhida tem PIN, o usuário do PIN (enroll com ID = PIN) — a janela e os usos são os mesmos.
+    const gravado = (client: any) => [
+      ...client.updatePerson.mock.calls.map((c: any[]) => c[2]),
+      ...client.enrollPerson.mock.calls.map((c: any[]) => c[1]),
+    ];
     const z = (hhmm: string) => new Date(`${DIA}T${hhmm}:00Z`); // BRT = Z - 3h
 
     function cenarioPrestadorEAvulsa() {
@@ -247,10 +255,10 @@ describe('FacialService — várias visitas vivas: desempate determinístico', (
       const categoria = jest.spyOn(svc as any, 'categoriaAutorizada');
       await svc.syncPessoa(ID_PESSOA);
       const fmt = (d: Date) => (svc as any).formatDahuaTime(d);
-      expect(client.updatePerson).toHaveBeenCalledWith(
-        expect.anything(), 'face_joao',
-        expect.objectContaining({ validTo: fmt(avulsa.data_hora_termino), userTimes: 1 }),
-      );
+      // A avulsa (202) tem PIN: vai no usuário do PIN, com a janela dela e 1 uso.
+      expect(gravado(client)).toEqual([
+        expect.objectContaining({ externalId: '202202', validTo: fmt(avulsa.data_hora_termino), userTimes: 1 }),
+      ]);
       expect(categoria.mock.calls[0][1]).toBe('visitante');
     });
 
@@ -270,10 +278,14 @@ describe('FacialService — várias visitas vivas: desempate determinístico', (
       const { svc, client } = montar([recorrente, dentro]);
       await svc.syncPessoa(ID_PESSOA);
       const fmt = (d: Date) => (svc as any).formatDahuaTime(d);
-      expect(client.updatePerson).toHaveBeenCalledWith(
-        expect.anything(), 'face_joao',
-        expect.objectContaining({ validFrom: fmt(dentro.data_hora_inicio), validTo: fmt(dentro.data_hora_termino), userTimes: 1 }),
-      );
+      expect(gravado(client)).toEqual([
+        expect.objectContaining({
+          externalId: '202202',
+          validFrom: fmt(dentro.data_hora_inicio),
+          validTo: fmt(dentro.data_hora_termino),
+          userTimes: 1,
+        }),
+      ]);
     });
   });
 

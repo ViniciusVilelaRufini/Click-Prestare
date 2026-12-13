@@ -153,6 +153,8 @@ describe('Q1 — sync em voo × revogação da mesma pessoa', () => {
       sindicos_Condominios: { count: jest.fn(async () => 0) },
       funcionarios: { count: jest.fn(async () => 0) },
       apartamentos_Users: { count: jest.fn(async () => 0) },
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: {
         findMany: jest.fn(async () => DEVICES.map((d) => ({ ...d }))),
         updateMany: jest.fn(async () => ({ count: 2 })),
@@ -333,6 +335,8 @@ describe('Q1 — sync em voo × revogação da mesma pessoa', () => {
         update: jest.fn(async ({ data }: any) => Object.assign(pessoa, data)),
       },
       vagas: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: { findMany: jest.fn(async () => DEVICES.map((d) => ({ ...d }))) },
     };
     const comandos: Comando[] = [];
@@ -410,6 +414,8 @@ describe('Q1 — sync em voo × revogação da mesma pessoa', () => {
         update: jest.fn(async ({ where, data }: any) => Object.assign(pessoas.get(where.id), data)),
       },
       vagas: { count: jest.fn(async () => 0), findMany: jest.fn(async () => []) },
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: { findMany: jest.fn(async () => [{ ...DEVICES[0] }]) },
     };
     const comandos: Comando[] = [];
@@ -470,6 +476,8 @@ describe('Q1 — sync em voo × revogação da mesma pessoa', () => {
     const prisma: any = {
       isConnected: true,
       $transaction: trava.$transaction,
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: { findMany: jest.fn(async () => DEVICES.map((d) => ({ ...d }))) },
     };
     const comandos: Comando[] = [];
