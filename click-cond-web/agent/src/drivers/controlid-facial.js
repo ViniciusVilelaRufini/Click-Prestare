@@ -84,7 +84,7 @@ async function executar(device, cmd) {
       return abrirPorta(device, cmd);
     case 'enroll':
     case 'update':
-      return cmd.type === 'update' ? controlIdUpdate(device, cmd) : controlIdCreate(device, cmd);
+      return comCredencial(device, cmd);
     case 'remove':
       return removerUsuario(device, cmd);
     case 'snapshot':
@@ -159,6 +159,97 @@ function trouxeValidade(cmd) {
   return !!cmd && (tem(cmd.validFrom) || tem(cmd.validTo));
 }
 
+// ---------- Credencial (PIN/cartão do visitante) ----------
+
+const PIN_6 = /^[1-9]\d{5}$/;
+
+/** Enroll/update, com a credencial (senha/cartão) quando o comando traz. Os
+ *  valores NUNCA vão a log nem a mensagem de erro. */
+async function comCredencial(device, cmd) {
+  const cred = cmd.credencial;
+  // ctx.criado = id do usuário que ESTA chamada criou (prova que a matrícula
+  // estava livre, logo ele é nosso).
+  const ctx = { criado: null };
+  const cmdCtx = { ...cmd, _ctx: ctx };
+  const base = () => (cmd.type === 'update' ? controlIdUpdate(device, cmdCtx) : controlIdCreate(device, cmdCtx));
+  if (!cred) return base();
+  // Falha depois de criar o usuário: apaga o que criamos (sem faceId) para a
+  // nova tentativa não esbarrar em conflito com o nosso próprio usuário.
+  const desfazer = async (falha) => {
+    if (ctx.criado === null) return falha;
+    try {
+      await destruirPorId(device, await controlIdLogin(device), ctx.criado);
+    } catch {
+      /* melhor esforço */
+    }
+    const { faceId, ...semId } = falha;
+    return semId;
+  };
+  if (!PIN_6.test(String(cred.senha ?? ''))) {
+    return { ok: false, error: 'Control iD: credencial com senha inválida (esperado PIN de 6 dígitos) — nada foi enviado ao aparelho' };
+  }
+  let cartao = null;
+  if (cred.cartao != null && String(cred.cartao) !== '') {
+    cartao = /^\d+$/.test(String(cred.cartao)) ? Number(cred.cartao) : NaN;
+    if (!Number.isSafeInteger(cartao)) {
+      return { ok: false, error: 'Control iD: credencial com cartão inválido — nada foi enviado ao aparelho' };
+    }
+  }
+  if (cred.nova === true) {
+    // Ruling 4: ID que já existe no aparelho (cadastro manual?) nunca é tocado.
+    const registration = matriculaDoComando(cmd);
+    if (registration !== null) {
+      const session = await controlIdLogin(device);
+      if ((await idsPorMatricula(device, session, registration)).length > 0) {
+        return { ok: false, conflito: true, error: 'id ja existe no aparelho' };
+      }
+    }
+  }
+  const r = await base();
+  if (!r.ok) return desfazer(r);
+  if (r.faceId == null) return r;
+  const userId = idInterno(r.faceId);
+  if (userId === null) return r;
+  const session = await controlIdLogin(device);
+  const falha = await gravarCredenciais(device, session, userId, String(cred.senha), cartao);
+  if (!falha) return r;
+  return ctx.criado !== null ? desfazer(falha) : { ...falha, faceId: String(userId) };
+}
+
+/** Recria pins/cards do usuário: apaga os que ele tem e cria os do comando. */
+async function gravarCredenciais(device, session, userId, senha, cartao) {
+  const chamar = (caminho, json) => lanRequest(device, 'POST', `${caminho}?session=${session}`, { json });
+  const passos = [
+    ['destroy_objects pins', '/destroy_objects.fcgi', { object: 'pins', where: { pins: { user_id: userId } } }],
+    ['destroy_objects cards', '/destroy_objects.fcgi', { object: 'cards', where: { cards: { user_id: userId } } }],
+    ['create_objects pins', '/create_objects.fcgi', { object: 'pins', values: [{ value: senha, user_id: userId }] }],
+  ];
+  if (cartao !== null) {
+    passos.push(['create_objects cards', '/create_objects.fcgi', { object: 'cards', values: [{ value: cartao, user_id: userId }] }]);
+  }
+  const destroys = passos.slice(0, 2);
+  for (const [nome, caminho, json] of destroys) {
+    const falha = recusa(nome, await chamar(caminho, json));
+    if (falha) return falha;
+  }
+  // Fail-closed: só cria se pins e cards do usuário realmente sumiram (um card
+  // antigo de visita anterior continuaria abrindo).
+  for (const objeto of ['pins', 'cards']) {
+    const res = await chamar('/load_objects.fcgi', { object: objeto, where: { [objeto]: { user_id: userId } } });
+    const falha = recusa(`load_objects ${objeto}`, res);
+    if (falha) return falha;
+    const restantes = ((res.data && res.data[objeto]) || []).filter((o) => Number(o && o.user_id) === userId);
+    if (restantes.length > 0) {
+      return { ok: false, error: `Control iD: ${objeto} antigos do usuário continuam no aparelho — credencial nova não gravada` };
+    }
+  }
+  for (const [nome, caminho, json] of passos.slice(2)) {
+    const falha = recusa(nome, await chamar(caminho, json));
+    if (falha) return falha;
+  }
+  return null;
+}
+
 /**
  * Cadastro de pessoa nova. Devolve o user_id INTERNO do aparelho como
  * faceId: é por ele que o webhook resolve a pessoa (o push só manda
@@ -196,6 +287,7 @@ async function controlIdCreate(device, cmd) {
   const userId = created.data && created.data.ids && created.data.ids[0];
   if (userId == null)
     return { ok: false, statusCode: created.status, error: 'Control iD: create_objects não retornou id' };
+  if (cmd._ctx) cmd._ctx.criado = idInterno(userId);
   if (cmd.fotoBase64) {
     const recusaFoto = recusa('user_set_image', await enviarFoto(device, session, userId, cmd.fotoBase64));
     // O usuário JÁ existe no aparelho (sem rosto): o id volta junto.
@@ -325,7 +417,18 @@ async function removerPorId(device, faceId) {
   return okFrom(await destruirPorId(device, session, userId));
 }
 
-function destruirPorId(device, session, userId) {
+async function destruirPorId(device, session, userId) {
+  // Cascata não verificada: tira pins/cards do usuário antes (melhor esforço;
+  // se falhar, o users segue sendo apagado).
+  for (const objeto of ['pins', 'cards']) {
+    try {
+      await lanRequest(device, 'POST', `/destroy_objects.fcgi?session=${session}`, {
+        json: { object: objeto, where: { [objeto]: { user_id: userId } } },
+      });
+    } catch {
+      /* melhor esforço */
+    }
+  }
   return lanRequest(
     device,
     'POST',
@@ -460,8 +563,31 @@ async function controlIdFetchNewLogs(device) {
     return [];
   }
   return logs
-    .filter((l) => l.id > baseline && l.user_id)
+    .filter((l) => l.id > baseline && acessoLiberado(l))
     .sort((a, b) => a.id - b.id);
+}
+
+/** Só acesso liberado (event 7) de um usuário conhecido; negado (6) não é evento. */
+function acessoLiberado(l) {
+  return Number(l.event) === 7 && !!l.user_id;
+}
+
+/** Como a pessoa passou: pin_value → senha, qrcode_value → qr, card_value → cartao, senão rosto.
+ *  Os valores em si (PIN, QR, cartão) não saem do driver. */
+function metodoDoLog(l) {
+  if (l.pin_value != null && String(l.pin_value) !== '') return 'senha';
+  if (l.qrcode_value != null && String(l.qrcode_value) !== '') return 'qr';
+  if (l.card_value != null && String(l.card_value) !== '' && Number(l.card_value) !== 0) return 'cartao';
+  return 'face';
+}
+
+function eventoDoLog(l) {
+  return {
+    UserID: String(l.user_id),
+    Similarity: 100,
+    timestamp: new Date(l.time * 1000).toISOString(),
+    metodo: metodoDoLog(l),
+  };
 }
 
 // ---------- Contrato: escutar (polling de acessos ao vivo) ----------
@@ -491,11 +617,7 @@ function escutar(device, aoEvento, opcoes = {}) {
           if (aoConectar) aoConectar();
         }
         for (const log of logs) {
-          const ok = await aoEvento({
-            UserID: String(log.user_id),
-            Similarity: 100,
-            timestamp: new Date(log.time * 1000).toISOString(),
-          });
+          const ok = await aoEvento(eventoDoLog(log));
           // Só avança a marca d'água no que a nuvem confirmou — mesmo
           // critério do replay offline; senão um acesso recusado sumiria
           // para sempre.
@@ -546,19 +668,16 @@ async function buscarDesde(device, marca) {
     return { eventos: [], novaMarca: maxId };
   }
   const eventos = logs
-    .filter((l) => l.id > marca && l.user_id)
+    .filter((l) => l.id > marca && acessoLiberado(l))
     .sort((a, b) => a.id - b.id)
-    .map((l) => ({
-      UserID: String(l.user_id),
-      Similarity: 100,
-      timestamp: new Date(l.time * 1000).toISOString(),
-      _marca: l.id,
-    }));
+    .map((l) => ({ ...eventoDoLog(l), _marca: l.id }));
   return { eventos, novaMarca: maxId };
 }
 
 module.exports = {
   id: 'controlid-facial',
+  // Terminal aceita PIN sozinho (teclado) e lê o QR do passe.
+  capacidades: { senha: 'so_pin', qr: true },
   configurar,
   testar,
   executar,

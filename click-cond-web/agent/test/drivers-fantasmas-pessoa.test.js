@@ -122,7 +122,7 @@ test('Control iD: varredura remove o usuário de matrícula pessoa_N sumido do b
     assert.deepEqual(listados, ['2', '3']);
     assert.deepEqual(fantasmas, ['3']);
     const apagados = srv.chamadas
-      .filter((c) => c.caminho === '/destroy_objects.fcgi')
+      .filter((c) => c.caminho === '/destroy_objects.fcgi' && c.corpo.object === 'users')
       .map((c) => c.corpo.where.users.id);
     assert.deepEqual(apagados, [3]);
   } finally {

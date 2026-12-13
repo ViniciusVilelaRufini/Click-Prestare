@@ -36,7 +36,7 @@ function aparelho(respostas = {}) {
           '/destroy_objects.fcgi': { status: 200, json: { changes: 1 } },
           '/user_set_image.fcgi': { status: 200, json: { success: true } },
         };
-        const r = respostas[caminho] || padrao[caminho] || { status: 404, json: {} };
+        const r0 = respostas[caminho]; const r = (typeof r0 === 'function' ? r0(corpo) : r0) || padrao[caminho] || { status: 404, json: {} };
         res.writeHead(r.status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(r.json ?? {}));
       });
@@ -173,7 +173,7 @@ test('remove: faceId numérico (string ou número) segue normal', async () => {
   try {
     assert.deepEqual(await controlid.executar(ap.device, { type: 'remove', faceId: '77' }), { ok: true, statusCode: 200 });
     assert.deepEqual(await controlid.executar(ap.device, { type: 'remove', faceId: 78 }), { ok: true, statusCode: 200 });
-    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi');
+    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi' && c.corpo.object === 'users');
     assert.deepEqual(destroys.map((c) => c.corpo.where.users.id), [77, 78]);
   } finally {
     await ap.fechar();
@@ -186,7 +186,7 @@ test('remove_users: id não numérico no lote conta como falha daquele item, sem
     const r = await controlid.executar(ap.device, { type: 'remove_users', faceIds: ['77', 'morador_9'] });
     assert.equal(r.ok, false);
     assert.match(r.error, /1\/2/);
-    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi');
+    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi' && c.corpo.object === 'users');
     assert.deepEqual(destroys.map((c) => c.corpo.where.users.id), [77]);
   } finally {
     await ap.fechar();
@@ -247,7 +247,7 @@ test('Q4 update/remove: faceId no nosso formato (gravado por um Dahua do mesmo c
   try {
     assert.deepEqual(await controlid.executar(ap.device, { type: 'update', faceId: 'morador_42', nome: 'F' }), { ok: true, faceId: '5' });
     assert.deepEqual(await controlid.executar(ap.device, { type: 'remove', faceId: 'morador_42' }), { ok: true, statusCode: 200 });
-    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi');
+    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi' && c.corpo.object === 'users');
     assert.deepEqual(destroys.map((c) => c.corpo.where), [{ users: { id: 5 } }]);
   } finally {
     await ap.fechar();
@@ -265,7 +265,7 @@ test('Q4 remove: com externalId, apaga só quem tem a matrícula NESTE aparelho;
       await controlid.executar(ap.device, { type: 'remove', faceId: '5', externalId: 'visitante_3' }),
       { ok: true },
     );
-    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi');
+    const destroys = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi' && c.corpo.object === 'users');
     assert.deepEqual(destroys.map((c) => c.corpo.where), [{ users: { id: 5 } }], 'nem o 77 nem o 5 da 2ª chamada');
   } finally {
     await ap.fechar();
@@ -379,6 +379,253 @@ test('A2 update: validade no comando vai no modify_objects; sem validade, não m
     await controlid.executar(ap.device, { type: 'update', faceId: '77', nome: 'Só nome' });
     const mod2 = ap.chamadas.filter((c) => c.caminho === '/modify_objects.fcgi').pop();
     assert.deepEqual(mod2.corpo.values, { name: 'Só nome' });
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- PIN / cartão / QR do visitante (credencial) ----------
+
+const CRED = { senha: '483920', modo: 'so_pin' };
+const corpos = (ap, caminho, objeto) =>
+  ap.chamadas.filter((c) => c.caminho === caminho && (!objeto || c.corpo.object === objeto));
+
+test('capacidades: senha só PIN e QR lido pelo facial', () => {
+  assert.deepEqual(controlid.capacidades, { senha: 'so_pin', qr: true });
+});
+
+test('credencial enroll sem foto: cria o usuário (matrícula = PIN), recria pins e cards, não sobe imagem', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [] } } });
+  try {
+    const r = await controlid.executar(ap.device, {
+      type: 'enroll', externalId: '483920', nome: 'Visita', credencial: { ...CRED, cartao: '12345678', nova: true },
+    });
+    assert.deepEqual(r, { ok: true, faceId: '77' });
+    const create = corpos(ap, '/create_objects.fcgi', 'users')[0];
+    assert.equal(create.corpo.values[0].registration, '483920');
+    assert.equal(corpos(ap, '/user_set_image.fcgi').length, 0);
+    const dPins = corpos(ap, '/destroy_objects.fcgi', 'pins');
+    assert.deepEqual(dPins[0].corpo.where, { pins: { user_id: 77 } });
+    assert.deepEqual(corpos(ap, '/destroy_objects.fcgi', 'cards')[0].corpo.where, { cards: { user_id: 77 } });
+    assert.deepEqual(corpos(ap, '/create_objects.fcgi', 'pins')[0].corpo.values, [{ value: '483920', user_id: 77 }]);
+    assert.deepEqual(corpos(ap, '/create_objects.fcgi', 'cards')[0].corpo.values, [{ value: 12345678, user_id: 77 }]);
+    // destruir antes de criar
+    const ordem = ap.chamadas.map((c) => `${c.caminho}:${c.corpo && c.corpo.object}`);
+    assert.ok(ordem.indexOf('/destroy_objects.fcgi:pins') < ordem.indexOf('/create_objects.fcgi:pins'));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('credencial sem cartão: não cria card (mas limpa os antigos do usuário)', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [] } } });
+  try {
+    await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, nova: true } });
+    assert.equal(corpos(ap, '/create_objects.fcgi', 'cards').length, 0);
+    assert.equal(corpos(ap, '/destroy_objects.fcgi', 'cards').length, 1);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('credencial com foto: usuário, imagem e credenciais', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [] } } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', fotoBase64: FOTO, credencial: CRED });
+    assert.equal(r.ok, true);
+    assert.equal(corpos(ap, '/user_set_image.fcgi').length, 1);
+    assert.equal(corpos(ap, '/create_objects.fcgi', 'pins').length, 1);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('conflito: nova:true e já existe usuário com a matrícula → conflito:true, nada escrito', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [{ id: 9, registration: '483920' }] } } });
+  try {
+    for (const type of ['enroll', 'update']) {
+      const r = await controlid.executar(ap.device, { type, externalId: '483920', faceId: '9', nome: 'V', credencial: { ...CRED, nova: true } });
+      assert.deepEqual(r, { ok: false, conflito: true, error: 'id ja existe no aparelho' });
+    }
+    assert.ok(!ap.chamadas.some((c) => ['/create_objects.fcgi', '/modify_objects.fcgi', '/destroy_objects.fcgi'].includes(c.caminho)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('update com credencial (sem nova): reaproveita o usuário e recria pin/card nele', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [{ id: 5, registration: '483920' }] } } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'update', externalId: '483920', nome: 'V', credencial: { ...CRED, cartao: '999' } });
+    assert.deepEqual(r, { ok: true, faceId: '5' });
+    assert.deepEqual(corpos(ap, '/create_objects.fcgi', 'pins')[0].corpo.values, [{ value: '483920', user_id: 5 }]);
+    assert.deepEqual(corpos(ap, '/create_objects.fcgi', 'cards')[0].corpo.values, [{ value: 999, user_id: 5 }]);
+    assert.equal(corpos(ap, '/create_objects.fcgi', 'users').length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('credencial: cartão inválido → ok:false sem vazar PIN/cartão na mensagem', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [] } } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, cartao: 'abc', nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(!JSON.stringify(r).includes('483920'));
+    assert.ok(!JSON.stringify(r).includes('abc'));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('credencial: senha que não é PIN de 6 dígitos é recusada sem tocar no aparelho', async () => {
+  const ap = await aparelho();
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { senha: '12', modo: 'so_pin' } });
+    assert.equal(r.ok, false);
+    assert.equal(ap.chamadas.length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- eventos: método e só liberados ----------
+
+const { deviceBaselines } = require('../src/core/estado');
+
+test('buscarDesde: só event 7; metodo vem do campo preenchido; negados ignorados', async () => {
+  const logs = [
+    { id: 11, user_id: 3, event: 7, time: 100, pin_value: '483920', qrcode_value: '', card_value: 0 },
+    { id: 12, user_id: 3, event: 6, time: 101, pin_value: '483920' },
+    { id: 13, user_id: 4, event: 7, time: 102, pin_value: '', qrcode_value: '123456789012', card_value: 0 },
+    { id: 14, user_id: 5, event: 7, time: 103, pin_value: '', qrcode_value: '', card_value: 555 },
+    { id: 15, user_id: 6, event: 7, time: 104, pin_value: '', qrcode_value: '', card_value: 0 },
+  ];
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { access_logs: logs } } });
+  try {
+    const r = await controlid.buscarDesde(ap.device, 10);
+    assert.deepEqual(r.eventos.map((e) => [e.UserID, e.metodo]), [['3', 'senha'], ['4', 'qr'], ['5', 'cartao'], ['6', 'face']]);
+    assert.equal(r.novaMarca, 15);
+    assert.ok(!JSON.stringify(r.eventos).includes('483920'), 'o PIN não vai no evento');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- round 1: remoção, fail-closed e event como string ----------
+
+test('remove: apaga pins e cards do usuário ANTES do usuário (melhor esforço)', async () => {
+  const ap = await aparelho();
+  try {
+    await controlid.executar(ap.device, { type: 'remove', faceId: '77' });
+    const ordem = ap.chamadas.filter((c) => c.caminho === '/destroy_objects.fcgi').map((c) => c.corpo.object);
+    assert.deepEqual(ordem, ['pins', 'cards', 'users']);
+    assert.deepEqual(corpos(ap, '/destroy_objects.fcgi', 'pins')[0].corpo.where, { pins: { user_id: 77 } });
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('remove: destroy de pins/cards recusado não impede apagar o usuário', async () => {
+  const ap = await aparelho({ '/destroy_objects.fcgi': { status: 500, json: {} } });
+  try {
+    await controlid.executar(ap.device, { type: 'remove', faceId: '77' });
+    assert.equal(corpos(ap, '/destroy_objects.fcgi', 'users').length, 1);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('credencial: após destruir confere que pins/cards sumiram e só então cria', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [], pins: [], cards: [] } } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, cartao: '555', nova: true } });
+    assert.equal(r.ok, true);
+    const ordem = ap.chamadas.map((c) => c.caminho + ':' + (c.corpo && c.corpo.object));
+    const ultimoLoad = Math.max(ordem.lastIndexOf('/load_objects.fcgi:pins'), ordem.lastIndexOf('/load_objects.fcgi:cards'));
+    assert.ok(ultimoLoad > ordem.indexOf('/destroy_objects.fcgi:cards'));
+    assert.ok(ultimoLoad < ordem.indexOf('/create_objects.fcgi:pins'));
+    assert.deepEqual(corpos(ap, '/load_objects.fcgi', 'cards')[0].corpo.where, { cards: { user_id: 77 } });
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('credencial: card antigo continua no aparelho → ok:false, nada criado, sem vazar valores', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [], pins: [], cards: [{ id: 1, value: 424242, user_id: 77 }] } } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, cartao: '555', nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(!/483920|424242|555/.test(JSON.stringify(r)));
+    assert.equal(corpos(ap, '/create_objects.fcgi', 'pins').length, 0);
+    assert.equal(corpos(ap, '/create_objects.fcgi', 'cards').length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('eventos: event como string "7" também conta', async () => {
+  const logs = [{ id: 21, user_id: 3, event: '7', time: 100, pin_value: '', qrcode_value: '', card_value: 0 }];
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { access_logs: logs } } });
+  try {
+    const r = await controlid.buscarDesde(ap.device, 20);
+    assert.equal(r.eventos.length, 1);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- round 2: falha parcial desfaz o que esta chamada criou ----------
+
+const VAZIO = { status: 200, json: { users: [], pins: [], cards: [] } };
+const apagouUsuario = (ap, id) => corpos(ap, '/destroy_objects.fcgi', 'users').some((c) => c.corpo.where.users.id === id);
+const criarUsuario = (c) => (c.object === 'pins' ? { status: 500, json: {} } : { status: 200, json: { ids: [77] } });
+
+test('parcial: usuario novo + create de pins recusado -> usuario apagado, ok:false sem faceId', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': VAZIO, '/create_objects.fcgi': criarUsuario });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(!('faceId' in r));
+    assert.ok(apagouUsuario(ap, 77));
+    assert.ok(!JSON.stringify(r).includes('483920'));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('parcial: usuario novo + imagem recusada -> usuario apagado', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': VAZIO, '/user_set_image.fcgi': { status: 400, json: {} } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', fotoBase64: FOTO, credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(!('faceId' in r));
+    assert.ok(apagouUsuario(ap, 77));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('parcial: usuario novo + verificacao acha card antigo -> usuario apagado', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [], pins: [], cards: [{ user_id: 77 }] } } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(apagouUsuario(ap, 77));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('parcial: usuario que ja existia (update) + falha -> NAO e apagado', async () => {
+  const ap = await aparelho({
+    '/load_objects.fcgi': { status: 200, json: { users: [{ id: 5, registration: '483920' }], pins: [], cards: [] } },
+    '/create_objects.fcgi': criarUsuario,
+  });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'update', externalId: '483920', nome: 'V', credencial: CRED });
+    assert.equal(r.ok, false);
+    assert.equal(corpos(ap, '/destroy_objects.fcgi', 'users').length, 0);
   } finally {
     await ap.fechar();
   }
