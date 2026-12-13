@@ -280,6 +280,24 @@ async function hikvisionEnroll(device, cmd) {
     return { ok: false, statusCode: u.status, error: `usuário: ${mascararPin(String(u.raw || '').slice(0, 120))}` };
   }
 
+  // Record aceito NESTA chamada = o ID estava livre = usuário é nosso. Se um
+  // passo seguinte falhar, ele não pode ficar no aparelho com a senha ativa
+  // (e a nova tentativa acharia o ID e daria conflito com o nosso próprio).
+  const criadoAgora = !recusou && !!cred;
+  let r;
+  try {
+    r = await completarCadastro(device, cmd, employeeNo, cred);
+  } catch (err) {
+    r = { ok: false, error: mascararPin(`cadastro interrompido: ${(err && err.message) || err}`) };
+  }
+  if (!r.ok && criadoAgora) {
+    await removerUsuario(device, { faceId: employeeNo }).catch(() => undefined);
+  }
+  return r;
+}
+
+/** Passos depois do usuário gravado: cartão e rosto. */
+async function completarCadastro(device, cmd, employeeNo, cred) {
   if (cred) {
     const c = await gravarCartao(device, employeeNo, cred.cartao);
     if (!c.ok) return c;

@@ -390,7 +390,7 @@ test('cartão: Search com formato desconhecido (sem CardInfoSearch) -> ok:false,
       credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
     });
     assert.equal(r.ok, false);
-    assert.equal(f.reqs.filter((x) => x.chave === CARD_REC || x.chave === CARD_MOD || x.chave === CARD_DEL).length, 0);
+    assert.equal(f.reqs.filter((x) => x.chave === CARD_REC || x.chave === CARD_MOD).length, 0);
   } finally { await f.fechar(); }
 });
 
@@ -404,5 +404,48 @@ test('cartão: 2ª Search com formato desconhecido -> ok:false, sem Record', asy
     });
     assert.equal(r.ok, false);
     assert.equal(f.reqs.filter((x) => x.chave === CARD_REC || x.chave === CARD_MOD).length, 0);
+  } finally { await f.fechar(); }
+});
+
+const USER_DEL = 'PUT /ISAPI/AccessControl/UserInfo/Delete';
+
+test('usuário novo + cartão recusado: o usuário é apagado (nada fica com senha ativa)', async () => {
+  const f = await aparelhoFalso({ [CARD_REC]: { statusCode: 4, subStatusCode: 'error' }, [CARD_MOD]: { statusCode: 4, subStatusCode: 'error' } });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V',
+      credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha', nova: true },
+    });
+    assert.equal(r.ok, false);
+    assert.deepEqual(corpoDe(f.reqs, USER_DEL)[0].UserInfoDelCond.EmployeeNoList, [{ employeeNo: '482913' }]);
+  } finally { await f.fechar(); }
+});
+
+test('usuário novo + rosto recusado: o usuário é apagado (inclusive o rosto na FDLib)', async () => {
+  const f = await aparelhoFalso({ [FACE]: { statusCode: 4, subStatusCode: 'error' } });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V', fotoBase64: Buffer.from('x').toString('base64'),
+      credencial: { senha: '482913', modo: 'so_pin', nova: true },
+    });
+    assert.equal(r.ok, false);
+    assert.equal(f.reqs.filter((x) => x.chave === USER_DEL).length, 1);
+    assert.equal(f.reqs.filter((x) => x.chave === 'PUT /ISAPI/Intelligent/FDLib/FDSetUp').length, 1);
+  } finally { await f.fechar(); }
+});
+
+test('usuário que já existia (caminho Modify): falha depois NÃO apaga o usuário', async () => {
+  const f = await aparelhoFalso({
+    [USER_REC]: { statusCode: 4, subStatusCode: 'error' },
+    [FACE]: { statusCode: 4, subStatusCode: 'error' },
+  });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V', fotoBase64: Buffer.from('x').toString('base64'),
+      credencial: { senha: '482913', modo: 'so_pin' },
+    });
+    assert.equal(r.ok, false);
+    assert.equal(f.reqs.filter((x) => x.chave === USER_MOD).length, 1);
+    assert.equal(f.reqs.filter((x) => x.chave === USER_DEL).length, 0);
   } finally { await f.fechar(); }
 });
