@@ -280,3 +280,16 @@ describe('unidade falada — respostas naturais (desencontros 12/12)', () => {
     expect(numeroDaUnidade('Peraí, um minuto', PREDIO)).toBeNull();
   });
 });
+
+describe('unidade falada — "a cento" colado pelo reconhecimento de fala (sintético 12/12, cenário 37)', () => {
+  it('"bloco acento e seis" é o bloco A 106, não "não achei"', () => {
+    expect(achou('bloco acento e seis')).toBe('A 106');
+    expect(achou('vim visitar a minha irmã no bloco acento e seis')).toBe('A 106');
+    expect(trocarNumerosPorExtenso('bloco acento e seis')).toBe('bloco a 106');
+    // sem "bloco", o "a" é artigo: só o número (o 106 existe em A, B e E, continua a pergunta do bloco)
+    expect(trocarNumerosPorExtenso('é o acento e seis')).toBe('e o a 106');
+    // "acento" fora de número fica como veio
+    expect(trocarNumerosPorExtenso('o acento da palavra')).toBe('o acento da palavra');
+    expect(trocarNumerosPorExtenso('escreve sem acento')).toBe('escreve sem acento');
+  });
+});

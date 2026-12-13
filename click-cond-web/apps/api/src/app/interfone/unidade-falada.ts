@@ -116,7 +116,15 @@ function valorDoTrecho(palavras: string[]): string | null {
 function separarColadas(palavras: string[]): string[] {
   const numeroCerto = (p: string | undefined) => p !== undefined && (/^\d+$/.test(p) || (valorDaPalavra(p) !== null && !AMBIGUAS.has(p)));
   const saida: string[] = [];
-  for (const p of palavras) {
+  for (const [i, p] of palavras.entries()) {
+    // Sintético 12/12 (cenário 37): o reconhecimento de fala cola "a cento" em "acento" ("bloco acento e seis")
+    // e a unidade dita inteira virava "não achei". Só separa quando um número continua ("e seis", "seis");
+    // "o acento da palavra" e "sem acento" ficam como vieram.
+    const seguinte = palavras[i + 1];
+    if (p === 'acento' && (seguinte === 'e' || numeroCerto(seguinte))) {
+      saida.push('a', 'cento');
+      continue;
+    }
     if (numeroCerto(saida[saida.length - 1]) && valorDaPalavra(p) === null) {
       let n = p.length - 1;
       while (n >= 3 && !(numeroCerto(p.slice(0, n)) && COLADAS.has(p.slice(n)))) n--;
