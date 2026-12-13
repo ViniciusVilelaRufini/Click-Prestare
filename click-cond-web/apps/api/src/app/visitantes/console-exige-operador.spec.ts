@@ -93,6 +93,7 @@ describe('Console de visitantes/prestadores — exige operador', () => {
   });
 
   describe('PrestadoresController', () => {
+    const sindicoWeb = { sub: 7, nome: 'Síndico', id_condominio: 1, typeAccess: 'Sindico' } as any;
     function build() {
       const service: any = {
         findAll: jest.fn(async () => []),
@@ -127,12 +128,19 @@ describe('Console de visitantes/prestadores — exige operador', () => {
       service.remove = jest.fn(async () => {
         throw new Error('Foreign key constraint violated');
       });
-      await expect(ctrl.remove(1, 5, porteiroWeb)).rejects.toThrow('Foreign key');
+      // 12/12: excluir funcionário pelo console é só do síndico.
+      await expect(ctrl.remove(1, 5, sindicoWeb)).rejects.toThrow('Foreign key');
     });
 
-    it('PERMITE operador remover, respondendo ok só depois de concluir', async () => {
+    it('NEGA o porteiro remover funcionário pelo console (12/12: só o síndico)', async () => {
       const { ctrl, service } = build();
-      const r = await ctrl.remove(1, 5, porteiroWeb);
+      await expect(ctrl.remove(1, 5, porteiroWeb)).rejects.toBeInstanceOf(ForbiddenException);
+      expect(service.remove).not.toHaveBeenCalled();
+    });
+
+    it('PERMITE o síndico remover, respondendo ok só depois de concluir', async () => {
+      const { ctrl, service } = build();
+      const r = await ctrl.remove(1, 5, sindicoWeb);
       expect(service.remove).toHaveBeenCalled();
       expect(r).toEqual({ ok: true });
     });

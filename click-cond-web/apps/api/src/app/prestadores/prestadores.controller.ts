@@ -4,7 +4,7 @@ import {
 import { CreatePrestadorDto, PrestadoresService } from './prestadores.service';
 import { ReqUser } from '../auth/req-user.decorator';
 import type { JwtPayload } from '../auth/jwt-payload.interface';
-import { assertOperador } from '../auth/tenant.util';
+import { assertSindicoEstrito } from '../auth/tenant.util';
 
 /**
  * Superfície do CONSOLE (portaria-web). O app tem a sua própria, em
@@ -12,6 +12,10 @@ import { assertOperador } from '../auth/tenant.util';
  *
  * O service valida o tenant, mas morador pertence ao condomínio — sozinho
  * isso não impedia um morador de editar ou apagar prestadores pelo console.
+ *
+ * 12/12 (dono): cadastrar, editar, tirar foto, revogar e excluir funcionário
+ * pelo console é só do síndico; o porteiro só consulta. Decide o `typeAccess`
+ * carimbado no login (assertSindicoEstrito), nunca o `turno` do porteiro.
  */
 @Controller('condominios/:idCondominio/prestadores')
 export class PrestadoresController {
@@ -43,7 +47,7 @@ export class PrestadoresController {
   ) {
     // Mesma regra de PUT/PATCH/DELETE desta classe. Sem isto, um morador gravava aqui o login de um
     // porteiro como e-mail do próprio prestador (o app, /prestadores/insert, nem repassa o e-mail).
-    assertOperador(payload, 'cadastrar prestador pelo console');
+    assertSindicoEstrito(payload, 'cadastrar funcionário pelo console');
     return this.service.create({ ...body, id_condominio: idCondominio }, payload);
   }
 
@@ -54,7 +58,7 @@ export class PrestadoresController {
     @Body() body: Partial<CreatePrestadorDto>,
     @ReqUser() payload: JwtPayload,
   ) {
-    assertOperador(payload, 'editar prestador pelo console');
+    assertSindicoEstrito(payload, 'editar funcionário pelo console');
     return this.service.update(id, body, idCondominio, payload);
   }
 
@@ -65,7 +69,7 @@ export class PrestadoresController {
     @Body() body: { campo: 'pessoa' | 'documento' },
     @ReqUser() payload: JwtPayload,
   ) {
-    assertOperador(payload, 'remover a foto de um prestador');
+    assertSindicoEstrito(payload, 'remover a foto de um funcionário');
     return this.service.clearFoto(id, body.campo, idCondominio, payload);
   }
 
@@ -77,7 +81,7 @@ export class PrestadoresController {
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() payload: JwtPayload,
   ) {
-    assertOperador(payload, 'revogar o acesso à portaria pelo console');
+    assertSindicoEstrito(payload, 'revogar o acesso à portaria pelo console');
     return this.service.revogarAcessoPortaria(id, idCondominio, payload);
   }
 
@@ -87,7 +91,7 @@ export class PrestadoresController {
     @Param('id', ParseIntPipe) id: number,
     @ReqUser() payload: JwtPayload,
   ) {
-    assertOperador(payload, 'remover prestador pelo console');
+    assertSindicoEstrito(payload, 'excluir funcionário pelo console');
     // O `await` faltava: a resposta era `{ ok: true }` imediata, antes de
     // saber se a exclusão tinha acontecido. Qualquer falha — 403 de tenant,
     // restrição de chave estrangeira, banco fora — virava sucesso na tela e o

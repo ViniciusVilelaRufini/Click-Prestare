@@ -10,6 +10,7 @@
       <h1 class="ps-h1">Cadastro de Funcionários</h1>
       <p class="text-sm">Funcionários e profissionais autorizados pelo condomínio (telefone, categorias, dias)</p>
     </div>
+    @if (podeGerenciarAcesso()) {
     <button (click)="showForm ? cancelarForm() : abrirNovo()" class="ps-btn">
       @if (showForm) {
         <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M6 18L18 6M6 6l12 12"/></svg>
@@ -19,6 +20,9 @@
         Cadastrar funcionário
       }
     </button>
+    } @else {
+      <p class="ps-cap" data-testid="aviso-so-sindico">Só o síndico cadastra e edita funcionários.</p>
+    }
   </div>
 
   <!-- Stats -->
@@ -588,13 +592,15 @@
           </div>
 
           <div class="mt-5 pt-3 border-t border-white/5 flex items-center justify-end gap-2">
-            <button (click)="abrirEditar(p); $event.stopPropagation()"
+@if (podeGerenciarAcesso()) {
+                        <button (click)="abrirEditar(p); $event.stopPropagation()"
                     class="ps-btn ps-btn-sec ps-btn-sm">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
               Editar
             </button>
-            <!-- Remover quem tem login de portaria é revogar esse login: só o síndico. -->
-            @if (podeGerenciarAcesso() || !(p.loginPortariaProprio ?? p.hasPortariaAccess)) {
+            }
+            <!-- Excluir funcionário é só do síndico (12/12). -->
+            @if (podeGerenciarAcesso()) {
             <button (click)="remover(p); $event.stopPropagation()"
                     class="ps-btn ps-btn-danger ps-btn-sm">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6M1 7h22M9 7V4a1 1 0 011-1h4a1 1 0 011 1v3"/></svg>

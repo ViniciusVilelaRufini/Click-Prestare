@@ -88,15 +88,30 @@ describe('PrestadoresPageComponent — acesso à portaria só para o síndico', 
     expect(temChave(el)).toBe(false);
   });
 
-  it('porteiro salva a edição sem mandar a chave nem senha (a API não mexe no login)', () => {
-    const { atualizar, cmp, api } = render(PORTEIRO, 'Diurno');
+  // 12/12 (dono): cadastro de funcionários é só do síndico; o porteiro só consulta.
+  it('porteiro não vê "Cadastrar funcionário" nem "Editar", vê o aviso e não abre nem salva o formulário', async () => {
+    const { atualizar, cmp, el, api } = render(PORTEIRO, 'Diurno');
+    const botoes = () => Array.from(el.querySelectorAll('button')).map((b) => b.textContent?.trim() ?? '');
+    expect(botoes().some((t) => t.includes('Cadastrar funcionário'))).toBe(false);
+    expect(botoes().some((t) => t === 'Editar')).toBe(false);
+    expect(el.querySelector('[data-testid="aviso-so-sindico"]')?.textContent).toContain('Só o síndico');
+    cmp.abrirNovo();
     cmp.abrirEditar(comLogin as any);
     atualizar();
+    expect(cmp.showForm).toBe(false);
     cmp.salvar();
-    const enviado = (api.update.mock.calls[0] as any[])[1];
-    expect(enviado).not.toHaveProperty('hasPortariaAccess');
-    expect(enviado).not.toHaveProperty('senha');
-    expect(enviado.nome).toBe('Eletricista');
+    await cmp.remover(semLogin as any);
+    expect(api.create).not.toHaveBeenCalled();
+    expect(api.update).not.toHaveBeenCalled();
+    expect(api.remove).not.toHaveBeenCalled();
+  });
+
+  it('síndico vê "Cadastrar funcionário" e "Editar" em todos, sem o aviso', () => {
+    const { el } = render(SINDICO, 'Síndico');
+    const botoes = Array.from(el.querySelectorAll('button')).map((b) => b.textContent?.trim() ?? '');
+    expect(botoes.some((t) => t.includes('Cadastrar funcionário'))).toBe(true);
+    expect(botoes.filter((t) => t === 'Editar')).toHaveLength(3);
+    expect(el.querySelector('[data-testid="aviso-so-sindico"]')).toBeNull();
   });
 
   it('síndico salva com a chave', () => {
@@ -176,9 +191,9 @@ describe('PrestadoresPageComponent — acesso à portaria só para o síndico', 
     expect((api.update.mock.calls[0] as any[])[1]).toHaveProperty('hasPortariaAccess', false);
   });
 
-  it('porteiro não vê Excluir no prestador que tem login próprio, mesmo inativo; nos outros, vê', () => {
+  it('porteiro não vê Excluir em nenhum funcionário', () => {
     const { el } = render(PORTEIRO, 'Diurno');
-    expect(botoesExcluir(el)).toHaveLength(1);
+    expect(botoesExcluir(el)).toHaveLength(0);
   });
 
   it('síndico vê Excluir em todos', () => {

@@ -29,7 +29,8 @@ describe('PrestadoresPageComponent — declaração de biometria leva a fonte', 
         { provide: ApartamentosApi, useValue: { list: () => of([]) } },
         { provide: ConsentimentosApi, useValue: { registrarTerceiro } },
         { provide: ConfirmService, useValue: { ask: jest.fn(async () => true) } },
-        { provide: AuthService, useValue: { porteiroInfo: signal({ nome: 'X', turno: 'Diurno', id_condominio: 1 }), token: null } },
+        // Sessão de síndico: só ele abre o editor de funcionário (12/12).
+        { provide: AuthService, useValue: { porteiroInfo: signal({ nome: 'X', turno: 'Diurno', id_condominio: 1 }), token: 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOjcsImlkX2NvbmRvbWluaW8iOjEsInR5cGVBY2Nlc3MiOiJTaW5kaWNvIn0.x' } },
       ],
     });
     const c: any = TestBed.createComponent(PrestadoresPageComponent).componentInstance;

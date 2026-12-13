@@ -39,9 +39,9 @@ export class PrestadoresPageComponent implements OnInit {
   readonly consentimentoTocado = signal(false);
 
   /**
-   * Criar, mudar e revogar o login de portaria (a chave "Acesso Portaria Web") e remover quem o tem é do
-   * síndico: a API recusa o resto, como o app já fazia. Decide pelo papel do token — o `turno` é texto
-   * livre do cadastro do porteiro. A API segue decidindo.
+   * Cadastrar, editar e excluir funcionários (e o login de portaria, a chave "Acesso Portaria Web") é do
+   * síndico; o porteiro só consulta (12/12, pedido do dono). Decide pelo papel do token — o `turno` é
+   * texto livre do cadastro do porteiro. A API segue decidindo (PrestadoresController, assertSindicoEstrito).
    */
   readonly podeGerenciarAcesso = computed(() => {
     this.auth.porteiroInfo(); // recalcula ao entrar / trocar de condomínio
@@ -397,6 +397,7 @@ export class PrestadoresPageComponent implements OnInit {
   }
 
   abrirNovo() {
+    if (!this.podeGerenciarAcesso()) return;
     this.editingId = null;
     this.emailDeAcessoOriginal = null;
     this.loginDesativado = false;
@@ -410,6 +411,7 @@ export class PrestadoresPageComponent implements OnInit {
   }
 
   abrirEditar(p: Prestador) {
+    if (!this.podeGerenciarAcesso()) return;
     this.editingId = p.id;
     this.emailDeAcessoOriginal = (p.loginPortariaProprio ?? p.hasPortariaAccess) ? (p.email ?? '').trim() : null;
     this.loginDesativado = !!p.loginPortariaProprio && !p.hasPortariaAccess;
@@ -472,6 +474,7 @@ export class PrestadoresPageComponent implements OnInit {
   }
 
   salvar() {
+    if (!this.podeGerenciarAcesso()) return;
     if (!this.novo.nome?.trim()) { this.error.set('Nome é obrigatório.'); return; }
 
     if (this.podeGerenciarAcesso() && this.novo.hasPortariaAccess) {
@@ -573,6 +576,7 @@ export class PrestadoresPageComponent implements OnInit {
   }
 
   async remover(p: Prestador) {
+    if (!this.podeGerenciarAcesso()) return;
     const ok = await this.confirm.ask({
       title: 'Remover prestador',
       message: `${p.nome} será removido da lista de autorizados.`,
