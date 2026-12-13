@@ -209,7 +209,23 @@ async function gravarCredenciais(device, session, userId, senha, cartao) {
   if (cartao !== null) {
     passos.push(['create_objects cards', '/create_objects.fcgi', { object: 'cards', values: [{ value: cartao, user_id: userId }] }]);
   }
-  for (const [nome, caminho, json] of passos) {
+  const destroys = passos.slice(0, 2);
+  for (const [nome, caminho, json] of destroys) {
+    const falha = recusa(nome, await chamar(caminho, json));
+    if (falha) return falha;
+  }
+  // Fail-closed: só cria se pins e cards do usuário realmente sumiram (um card
+  // antigo de visita anterior continuaria abrindo).
+  for (const objeto of ['pins', 'cards']) {
+    const res = await chamar('/load_objects.fcgi', { object: objeto, where: { [objeto]: { user_id: userId } } });
+    const falha = recusa(`load_objects ${objeto}`, res);
+    if (falha) return falha;
+    const restantes = ((res.data && res.data[objeto]) || []).filter((o) => Number(o && o.user_id) === userId);
+    if (restantes.length > 0) {
+      return { ok: false, error: `Control iD: ${objeto} antigos do usuário continuam no aparelho — credencial nova não gravada` };
+    }
+  }
+  for (const [nome, caminho, json] of passos.slice(2)) {
     const falha = recusa(nome, await chamar(caminho, json));
     if (falha) return falha;
   }
@@ -382,7 +398,18 @@ async function removerPorId(device, faceId) {
   return okFrom(await destruirPorId(device, session, userId));
 }
 
-function destruirPorId(device, session, userId) {
+async function destruirPorId(device, session, userId) {
+  // Cascata não verificada: tira pins/cards do usuário antes (melhor esforço;
+  // se falhar, o users segue sendo apagado).
+  for (const objeto of ['pins', 'cards']) {
+    try {
+      await lanRequest(device, 'POST', `/destroy_objects.fcgi?session=${session}`, {
+        json: { object: objeto, where: { [objeto]: { user_id: userId } } },
+      });
+    } catch {
+      /* melhor esforço */
+    }
+  }
   return lanRequest(
     device,
     'POST',
@@ -523,7 +550,7 @@ async function controlIdFetchNewLogs(device) {
 
 /** Só acesso liberado (event 7) de um usuário conhecido; negado (6) não é evento. */
 function acessoLiberado(l) {
-  return l.event === 7 && !!l.user_id;
+  return Number(l.event) === 7 && !!l.user_id;
 }
 
 /** Como a pessoa passou: pin_value → senha, qrcode_value → qr, card_value → cartao, senão rosto.
