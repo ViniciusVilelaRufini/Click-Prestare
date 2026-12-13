@@ -94,8 +94,17 @@ export function criarPolly({ regiao = REGIAO_POLLY, fetch: buscar = globalThis.f
       VoiceId,
       ...montarTexto(texto, { taxa, ssml }),
     });
-    const headers = assinarSigV4({ host, caminho: '/v1/speech', corpo, regiao, servico: 'polly', credenciais: await credencialAtual(), agora: relogio() });
-    const r = await buscar(`https://${host}/v1/speech`, { method: 'POST', headers, body: corpo });
+    // 12/12: com 2–3 cenários em paralelo e centenas de falas no dia, o Polly devolve 400/429
+    // ThrottlingException ("Rate exceeded") e a rodada inteira abortava no primeiro. Até 6 tentativas
+    // com espera crescente (1, 2, 4, 8, 16 s); outro erro sai na hora.
+    let r;
+    for (let tentativa = 0; ; tentativa += 1) {
+      const headers = assinarSigV4({ host, caminho: '/v1/speech', corpo, regiao, servico: 'polly', credenciais: await credencialAtual(), agora: relogio() });
+      r = await buscar(`https://${host}/v1/speech`, { method: 'POST', headers, body: corpo });
+      const limitado = !r.ok && (r.status === 429 || /Throttl/i.test(r.headers?.get?.('x-amzn-errortype') ?? ''));
+      if (!limitado || tentativa >= 5) break;
+      await new Promise((ok) => setTimeout(ok, 1000 * 2 ** tentativa));
+    }
     if (!r.ok) {
       const detalhe = await r.text().catch(() => '');
       const tipo = r.headers?.get?.('x-amzn-errortype') ?? '';
