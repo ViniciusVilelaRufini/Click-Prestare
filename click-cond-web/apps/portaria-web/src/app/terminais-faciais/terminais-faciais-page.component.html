@@ -1027,6 +1027,9 @@
               class="pt-3 border-t border-slate-200/60 dark:border-white/5 space-y-2"
             >
               <span class="text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-widest font-semibold">Credencial no facial</span>
+              @if (cred.aviso_agente) {
+                <p data-aviso-agente class="text-[11px] font-semibold text-amber-700 dark:text-amber-400">{{ cred.aviso_agente }}</p>
+              }
               <p class="text-[12px] text-slate-700 dark:text-slate-200">
                 PIN no facial:
                 @switch (cred.pin_no_facial) {

@@ -104,6 +104,24 @@ describe('TerminaisFaciaisPageComponent — PIN e QR no facial', () => {
     expect(t).toContain('****54');
   });
 
+  it('C1: Agente Local sem credencial_facial — o bloco avisa para atualizar o agente', () => {
+    const { bloco } = build({
+      cred: {
+        pin_no_facial: 'nao_suportado', qr_no_facial: 'nao_le', qr_forcado: null, conflitos: { total: 0, ids: [] },
+        agente_credencial: false, aviso_agente: 'Atualize o Agente Local para usar PIN/QR no facial',
+      },
+    });
+    const aviso = bloco(33)!.querySelector('[data-aviso-agente]');
+    expect(aviso?.textContent?.trim()).toBe('Atualize o Agente Local para usar PIN/QR no facial');
+  });
+
+  it('C1: agente com a capacidade — sem aviso', () => {
+    const { bloco } = build({
+      cred: { pin_no_facial: 'id_e_senha', qr_no_facial: 'le', qr_forcado: null, conflitos: { total: 0, ids: [] }, agente_credencial: true, aviso_agente: null },
+    });
+    expect(bloco(33)!.querySelector('[data-aviso-agente]')).toBeNull();
+  });
+
   it('sem conflitos: avisa que não há', () => {
     const { bloco } = build();
     expect(bloco(33)!.textContent).toContain('Sem conflitos de PIN');

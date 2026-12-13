@@ -54,6 +54,10 @@ export interface CredencialDoTerminal {
   qr_no_facial: 'le' | 'nao_le';
   qr_forcado: 'le' | 'nao_le' | null;
   conflitos: { total: number; ids: string[] };
+  /** O Agente Local do condomínio declarou `credencial_facial`? null = não se sabe (sem poll recente). */
+  agente_credencial?: boolean | null;
+  /** Texto para o síndico quando o agente é antigo (sem PIN/QR no facial). */
+  aviso_agente?: string | null;
 }
 
 /** Resposta do agente a `modo_verificacao`. */
