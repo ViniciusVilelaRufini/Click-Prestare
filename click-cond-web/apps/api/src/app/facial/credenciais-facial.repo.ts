@@ -161,8 +161,10 @@ export class CredenciaisFacialRepo {
    * - Ao vivo (`quando` ausente): a linha mais recente, inclusive removida.
    * - Replay do backlog (`quando` = hora do evento): a linha que valia naquela hora — criada até ela e
    *   não removida antes dela; entre várias, a mais recente. O mesmo PIN pode ter sido reaproveitado
-   *   por outra visita depois: a mais recente roubaria o evento antigo. Nenhuma linha cobre a hora
-   *   (relógio do aparelho fora) → cai na mais recente, como ao vivo.
+   *   por outra visita depois: a mais recente roubaria o evento antigo (e a baixa, a saída e o PIN
+   *   zerado cairiam na visita errada). Nenhuma linha cobre a hora (relógio do aparelho fora, intervalo
+   *   entre a remoção de uma e a criação da outra): a mais recente criada ATÉ a hora do evento. Nenhuma
+   *   criada até lá, ou hora inválida: null — não é nosso (falha fechado), nunca a mais nova de todas.
    *
    * 'conflito' nunca resolve — o ID é de outra pessoa, cadastrada à mão no aparelho — e, sendo a linha
    * escolhida, também esconde as mais antigas: desde o conflito o usuário com esse ID no aparelho é o
@@ -174,25 +176,24 @@ export class CredenciaisFacialRepo {
     quando?: Date,
   ): Promise<{ idPessoa: number; idVisita: number } | null> {
     const select = { id_pessoa: true, id_visita: true, status: true };
+    const base = { id_device: idDevice, id_no_aparelho: idNoAparelho };
     let l: any = null;
-    if (quando) {
+    if (quando === undefined) {
+      l = await this.prisma.facial_Credenciais.findFirst({ where: base, orderBy: { id: 'desc' }, select });
+    } else {
+      if (!(quando instanceof Date) || Number.isNaN(quando.getTime())) return null;
       l = await this.prisma.facial_Credenciais.findFirst({
-        where: {
-          id_device: idDevice,
-          id_no_aparelho: idNoAparelho,
-          criado_em: { lte: quando },
-          OR: [{ removido_em: null }, { removido_em: { gte: quando } }],
-        },
+        where: { ...base, criado_em: { lte: quando }, OR: [{ removido_em: null }, { removido_em: { gte: quando } }] },
         orderBy: { id: 'desc' },
         select,
       });
-    }
-    if (!l) {
-      l = await this.prisma.facial_Credenciais.findFirst({
-        where: { id_device: idDevice, id_no_aparelho: idNoAparelho },
-        orderBy: { id: 'desc' },
-        select,
-      });
+      if (!l) {
+        l = await this.prisma.facial_Credenciais.findFirst({
+          where: { ...base, criado_em: { lte: quando } },
+          orderBy: { criado_em: 'desc' },
+          select,
+        });
+      }
     }
     if (!l || l.status === 'conflito') return null;
     return { idPessoa: Number(l.id_pessoa), idVisita: Number(l.id_visita) };

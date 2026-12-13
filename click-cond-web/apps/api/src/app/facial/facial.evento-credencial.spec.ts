@@ -85,8 +85,12 @@ describe('FacialService — evento de senha/cartão/QR do facial resolve a visit
     const prisma: any = {
       isConnected: true,
       facial_Credenciais: {
-        findFirst: jest.fn(async ({ where }: any) =>
-          [...credenciais].sort((a, b) => b.id - a.id).find((l) => casaCred(where, l)) ?? null),
+        findFirst: jest.fn(async ({ where, orderBy }: any) =>
+          [...credenciais]
+            .sort((a, b) =>
+              orderBy?.criado_em === 'desc' ? b.criado_em.getTime() - a.criado_em.getTime() || b.id - a.id : b.id - a.id,
+            )
+            .find((l) => casaCred(where, l)) ?? null),
         findMany: jest.fn(async ({ where }: any) => credenciais.filter((l) => casaCred(where, l))),
         create: jest.fn(async (a: any) => a.data),
         update: jest.fn(async (a: any) => a.data),
@@ -392,7 +396,8 @@ describe('FacialService — evento de senha/cartão/QR do facial resolve a visit
     ]);
   });
   it('recusa com a visita ainda válida (regra de horário): a credencial fica, a portaria é avisada', async () => {
-    // 12:00 em Brasília; a regra do terminal só deixa visitante das 20:00 às 22:00.
+    // Relógio fixo neste teste: 12:00 em Brasília; a regra do terminal só deixa visitante das 20:00 às 22:00.
+    jest.setSystemTime(new Date('2026-12-14T15:00:00.000Z'));
     const regra = { sentido: 'ambos', hora_inicio: '20:00', hora_fim: '22:00', permitir_morador: 1, permitir_visitante: 1, permitir_prestador: 1, permitir_funcionario: 1 };
     const v = visita();
     const { svc, prisma, client, realtime, syncPessoa, esperarSyncs } = montar(v, { regras: [regra], syncReal: true });
@@ -506,5 +511,60 @@ describe('FacialService — evento de senha/cartão/QR do facial resolve a visit
     ]);
     // O re-sync pós-saída tira a credencial (todos os aparelhos).
     expect(syncPessoa).toHaveBeenCalledWith(v.id_pessoa);
+  });
+  describe('replay com o PIN reaproveitado: nunca a linha mais nova de todas', () => {
+    const agora = () => Date.now();
+    // A: criada há 6 h, removida há 3 h. B (outra pessoa, mesmo PIN): criada há 2 h.
+    const linhasAB = () => [
+      {
+        id: 1, id_device: FACIAL.id, id_no_aparelho: PIN, id_pessoa: 2000500, id_visita: 1000500, status: 'removida',
+        criado_em: new Date(agora() - 6 * 60 * MIN), removido_em: new Date(agora() - 3 * 60 * MIN),
+      },
+      {
+        id: 2, id_device: FACIAL.id, id_no_aparelho: PIN, id_pessoa: 2000600, id_visita: 1000600, status: 'gravada',
+        criado_em: new Date(agora() - 2 * 60 * MIN), removido_em: null,
+      },
+    ];
+    const replay = (svc: any, haMin: number) =>
+      svc.processWebhook('tok-f', {
+        direction: 'out', external_id: PIN, metodo: 'senha', backlog: true,
+        timestamp: new Date(agora() - haMin * MIN).toISOString(),
+      });
+
+    it('evento no intervalo entre a remoção de A e a criação de B (relógio fora): resolve para A', async () => {
+      const vA = visita({ id: 1000500, id_pessoa: 2000500, codigo_acesso: null, data_entrada: new Date(agora() - 5 * 60 * MIN) });
+      const { svc, prisma } = montar(vA, { device: { ...FACIAL, sentido: 'auto' }, credenciais: linhasAB() });
+
+      await replay(svc, 150); // há 2 h 30: A já removida, B ainda não criada
+
+      expect(prisma.visitas.findMany).not.toHaveBeenCalledWith(
+        expect.objectContaining({ where: expect.objectContaining({ id: 1000600 }) }),
+      );
+      expect(eventos(prisma)).toEqual([
+        expect.objectContaining({ evento: 'saida', origem: 'pin_facial', id_visita: 1000500, id_pessoa_ref: 2000500 }),
+      ]);
+    });
+
+    it('evento anterior a todas as linhas: não é nosso (ignorado), nada cai em B', async () => {
+      const vB = visita({ id: 1000600, id_pessoa: 2000600, data_entrada: new Date(agora() - 60 * MIN) });
+      const { svc, prisma } = montar(vB, { device: { ...FACIAL, sentido: 'auto' }, credenciais: linhasAB() });
+
+      const r = await replay(svc, 8 * 60); // há 8 h: antes de A existir
+
+      expect(r).toEqual(expect.objectContaining({ ok: true, ignored: expect.any(String) }));
+      expect(prisma.visitas.updateMany).not.toHaveBeenCalled();
+      expect(prisma.acessos_Facial.create).not.toHaveBeenCalled();
+    });
+  });
+
+  it('resolver: hora do evento inválida no replay = não é nosso (null)', async () => {
+    const { CredenciaisFacialRepo } = require('./credenciais-facial.repo');
+    const prisma = { facial_Credenciais: { findFirst: jest.fn(async () => ({ id_pessoa: 1, id_visita: 2, status: 'gravada' })) } };
+    const repo = new CredenciaisFacialRepo(prisma);
+
+    await expect(repo.resolver(900, PIN, new Date('lixo'))).resolves.toBeNull();
+    expect(prisma.facial_Credenciais.findFirst).not.toHaveBeenCalled();
+    // Ao vivo (sem hora) segue a mais recente.
+    await expect(repo.resolver(900, PIN)).resolves.toEqual({ idPessoa: 1, idVisita: 2 });
   });
 });
