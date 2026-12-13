@@ -139,7 +139,7 @@ test('enroll com credencial: password, userVerifyMode e maxOpenDoorTime no usuá
   } finally { await f.fechar(); }
 });
 
-test('enroll com credencial e userTimes 0: sem limite (maxOpenDoorTime 0)', async () => {
+test('enroll com credencial e userTimes 0: sem limite (maxOpenDoorTime omitido)', async () => {
   const f = await aparelhoFalso();
   try {
     await hikvision.executar(f.device, {
@@ -147,7 +147,7 @@ test('enroll com credencial e userTimes 0: sem limite (maxOpenDoorTime 0)', asyn
       credencial: { senha: '482913', modo: 'so_pin' },
     });
     const u = corpoDe(f.reqs, USER_REC)[0].UserInfo[0];
-    assert.equal(u.maxOpenDoorTime, 0);
+    assert.equal('maxOpenDoorTime' in u, false);
   } finally { await f.fechar(); }
 });
 
@@ -323,5 +323,38 @@ test('buscarDesde (replay): metodo vem de currentVerifyMode do AcsEvent', async 
   try {
     const r = await hikvision.buscarDesde(f.device, 4);
     assert.deepEqual(r.eventos.map((e) => e.metodo), ['senha', 'face', 'face']);
+  } finally { await f.fechar(); }
+});
+
+test('cartão: Delete com erro -> não grava o novo cartão, ok:false, sem PIN no erro', async () => {
+  const f = await aparelhoFalso({ [CARD_DEL]: { statusCode: 4, statusString: 'Invalid Operation 482913', subStatusCode: 'error' } });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V',
+      credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, false);
+    assert.equal(f.reqs.filter((x) => x.chave === CARD_REC || x.chave === CARD_MOD).length, 0);
+    assert.ok(!JSON.stringify(r).includes('482913'));
+  } finally { await f.fechar(); }
+});
+
+test('cartão: Delete "não encontrado" segue e grava o novo', async () => {
+  const f = await aparelhoFalso({ [CARD_DEL]: { statusCode: 6, statusString: 'Card Not Found', subStatusCode: 'cardNotFound' } });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V',
+      credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, true);
+    assert.equal(f.reqs.filter((x) => x.chave === CARD_REC).length, 1);
+  } finally { await f.fechar(); }
+});
+
+test('remove: apaga o cartão por employeeNo explicitamente', async () => {
+  const f = await aparelhoFalso();
+  try {
+    await hikvision.executar(f.device, { type: 'remove', faceId: '482913' });
+    assert.deepEqual(corpoDe(f.reqs, CARD_DEL)[0].CardInfoDelCond.EmployeeNoList, [{ employeeNo: '482913' }]);
   } finally { await f.fechar(); }
 });

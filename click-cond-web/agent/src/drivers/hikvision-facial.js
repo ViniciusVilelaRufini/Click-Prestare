@@ -160,12 +160,25 @@ async function usuarioExiste(device, employeeNo) {
 
 const CONFLITO = { ok: false, conflito: true, error: 'id ja existe no aparelho' };
 
+/** Resposta do Delete que significa "não havia cartão": nada a apagar. */
+const SEM_CARTAO = /not ?found|no ?such|not ?exist|no ?match|noCard|cardNow*NotExist/i;
+
 /** Garante que o employeeNo só tenha o cartão pedido (ou nenhum): apaga o
  *  anterior (PIN reaproveitado não herda cartão velho) e grava o novo. */
 async function gravarCartao(device, employeeNo, cartao) {
-  await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Delete?format=json', {
-    json: { CardInfoDelCond: { EmployeeNoList: [{ employeeNo }] } },
-  }).catch(() => undefined);
+  // Fail-closed: se o cartão antigo não saiu, NÃO grava o novo (o cartão do
+  // visitante anterior abriria com a validade do novo).
+  let d;
+  try {
+    d = await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Delete?format=json', {
+      json: { CardInfoDelCond: { EmployeeNoList: [{ employeeNo }] } },
+    });
+  } catch (err) {
+    return { ok: false, error: mascararPin(`cartão antigo não removido: ${(err && err.message) || err}`) };
+  }
+  if (gravacaoFalhou(d) && !SEM_CARTAO.test(String(d.raw || ''))) {
+    return { ok: false, statusCode: d.status, error: mascararPin(`cartão antigo não removido: ${String(d.raw || '').slice(0, 120)}`) };
+  }
   if (!cartao) return { ok: true };
   const body = { CardInfo: { employeeNo, cardNo: String(cartao), cardType: 'normalCard' } };
   let c = await lanRequest(device, 'POST', '/ISAPI/AccessControl/CardInfo/Record?format=json', { json: body });
@@ -173,7 +186,7 @@ async function gravarCartao(device, employeeNo, cartao) {
     c = await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Modify?format=json', { json: body });
   }
   if (gravacaoFalhou(c)) {
-    return { ok: false, statusCode: c.status, error: 'cartão recusado pelo aparelho', faceId: employeeNo };
+    return { ok: false, statusCode: c.status, error: 'cartão recusado pelo aparelho' };
   }
   return { ok: true };
 }
@@ -209,8 +222,8 @@ async function hikvisionEnroll(device, cmd) {
   if (cred && cred.senha) {
     usuario.password = String(cred.senha);
     usuario.userVerifyMode = 'cardOrfaceOrPw';
-    // 0 = sem limite de aberturas; o mesmo userTimes do rosto vale para a senha.
-    if (typeof cmd.userTimes === 'number' && cmd.userTimes >= 0) {
+    // userTimes > 0 limita; 0/ausente = sem limite (campo omitido). O mesmo userTimes do rosto vale para a senha.
+    if (typeof cmd.userTimes === 'number' && cmd.userTimes > 0) {
       usuario.maxOpenDoorTime = cmd.userTimes;
     }
   }
@@ -272,6 +285,13 @@ async function removerUsuario(device, cmd) {
     'PUT',
     '/ISAPI/Intelligent/FDLib/FDSetUp?format=json&FDID=1&faceLibType=blackFD',
     { json: { FPID: [{ value: employeeNo }] } },
+  ).catch(() => undefined);
+  // Remove o cartão explicitamente (não depende de UserInfo/Delete levá-lo).
+  await lanRequest(
+    device,
+    'PUT',
+    '/ISAPI/AccessControl/CardInfo/Delete?format=json',
+    { json: { CardInfoDelCond: { EmployeeNoList: [{ employeeNo }] } } },
   ).catch(() => undefined);
   // Remove o usuário.
   const res = await lanRequest(
