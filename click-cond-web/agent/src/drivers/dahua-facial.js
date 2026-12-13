@@ -177,6 +177,8 @@ async function executar(device, cmd) {
       return removerUsuarios(device, cmd);
     case 'modo_verificacao':
       return modoVerificacao(device, cmd);
+    case 'diag_credencial':
+      return diagCredencial(device, cmd);
     case 'interfone_config':
       return configurarInterfone(device, cmd.interfone, cmd);
     // "Usar como interfone": cópia de segurança antes de aplicar e "Desfazer".
@@ -574,6 +576,113 @@ async function removerCartoesDoUsuario(device, userId) {
   } catch (e) {
     return { ok: false, ...(achou ? { restante: true } : {}), motivo: mascararTexto((e && e.message) || e) };
   }
+}
+
+/**
+ * Diagnóstico da bancada (PIN/QR no SS 3530): só LEITURA. Devolve, sem nunca
+ * expor PIN, senha ou número de cartão inteiros (só tamanho e 2 últimos
+ * dígitos), o que o aparelho guardou para os IDs de credencial que terminam
+ * em `cmd.fins`, as linhas de configuração ligadas a método/QR/senha e os
+ * últimos registros do log de acesso (inclusive os NEGADOS, com ErrorCode).
+ */
+async function diagCredencial(device, cmd) {
+  const fins = new Set(
+    (Array.isArray(cmd && cmd.fins) ? cmd.fins : []).map((f) => String(f)).filter((f) => /^\d{2}$/.test(f)),
+  );
+  const mascarar = (v) => {
+    const s = v === undefined || v === null ? '' : String(v).trim();
+    return s ? `len${s.length}:**${s.slice(-2)}` : '';
+  };
+  const erro = (e) => mascararTexto(String((e && e.message) || e)).slice(0, 160);
+  const linhasDe = (raw, re) =>
+    String(raw || '')
+      .split(/\r?\n/)
+      .filter((l) => re.test(l))
+      .map((l) => l.replace(/(Password|CardNo|UserID|SuperPassword|Pwd)(\s*=\s*)(\S+)/gi, (_m, k, s, v) => `${k}${s}${mascarar(v)}`))
+      .slice(0, 60);
+  const out = { ok: true, fins: [...fins] };
+
+  const configs = ['AccessControl', 'AccessControlGeneral', 'QRCode', 'AccessQRCode', 'QRCodeDecode', 'AccessFace', 'AccessControlCustomPassword'];
+  out.configs = {};
+  for (const nome of configs) {
+    try {
+      const r = await lanRequest(device, 'GET', `/cgi-bin/configManager.cgi?action=getConfig&name=${nome}`);
+      out.configs[nome] = { status: r.status, linhas: linhasDe(r.raw, /Method|QR|Password|Card|Unlock|Verif|Enable|Mode|Type/i) };
+    } catch (e) {
+      out.configs[nome] = { erro: erro(e) };
+    }
+  }
+
+  const doUsuario = (r) => {
+    const o = {};
+    for (const [k, v] of Object.entries(r)) {
+      if (/^(Password|CardNo|UserID|CitizenIDNo|DynamicCheckCode)$/i.test(k)) o[k] = mascarar(v);
+      else if (/^(CardName|UserName)$/i.test(k)) o[k] = v ? `len${String(v).length}` : '';
+      else o[k] = v;
+    }
+    return o;
+  };
+  const ehNosso = (r) => {
+    const id = String(r.UserID || '').trim();
+    return ID_DE_CREDENCIAL.test(id) && fins.has(id.slice(-2));
+  };
+
+  try {
+    const r = await lanRequest(device, 'GET', `/cgi-bin/recordFinder.cgi?action=find&name=AccessControlCard&count=${LIMITE_CARTOES}`);
+    const regs = parseDahuaINI(String(r.raw || ''));
+    const found = String(r.raw || '').match(/^\s*found=(\d+)\s*$/m);
+    out.cartoes = { status: r.status, found: found ? Number(found[1]) : null, total: regs.length, nossos: regs.filter(ehNosso).map(doUsuario) };
+  } catch (e) {
+    out.cartoes = { erro: erro(e) };
+  }
+
+  for (const [chave, url] of [
+    ['usuariosCgi', '/cgi-bin/AccessUser.cgi?action=list'],
+    ['cartoesCgi', '/cgi-bin/AccessCard.cgi?action=list'],
+  ]) {
+    try {
+      const r = await lanRequest(device, 'GET', url);
+      out[chave] = { status: r.status, inicio: mascararTexto(String(r.raw || '').slice(0, 160)) };
+    } catch (e) {
+      out[chave] = { erro: erro(e) };
+    }
+  }
+
+  try {
+    const r = await lanRequest(device, 'POST', '/RPC2', {
+      json: { method: 'UserInfo.getMulti', params: { Conditions: {}, StartNo: 0, Count: 500 } },
+    });
+    const d = parseJson(r);
+    const lista = (d && d.params && Array.isArray(d.params.UserList) && d.params.UserList) || [];
+    out.usuariosRpc = { status: r.status, total: lista.length, nossos: lista.filter(ehNosso).map(doUsuario) };
+  } catch (e) {
+    out.usuariosRpc = { erro: erro(e) };
+  }
+
+  try {
+    const agora = Math.floor(Date.now() / 1000);
+    const regs = await buscarNaJanela(device, agora - 3 * 3600, agora + 600);
+    out.log = regs
+      .sort((a, b) => recNo(b) - recNo(a))
+      .slice(0, 25)
+      .map((r) => ({
+        RecNo: r.RecNo,
+        CreateTime: r.CreateTime,
+        Method: r.Method,
+        Status: r.Status,
+        ErrorCode: r.ErrorCode,
+        Type: r.Type,
+        CardType: r.CardType,
+        UserType: r.UserType,
+        UserID: mascarar(r.UserID),
+        CardNo: mascarar(r.CardNo),
+        Password: mascarar(r.Password),
+        CardName: r.CardName ? `len${String(r.CardName).length}` : '',
+      }));
+  } catch (e) {
+    out.log = { erro: erro(e) };
+  }
+  return out;
 }
 
 /** Remoção (comando ou varredura): cartões de um ID de credencial saem junto — melhor esforço, com log. */
