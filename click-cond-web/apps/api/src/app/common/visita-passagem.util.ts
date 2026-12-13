@@ -1,6 +1,7 @@
 import { BadRequestException, Logger } from '@nestjs/common';
 import { randomInt } from 'crypto';
 import { rotuloAptoBloco } from '../visitantes/rotulo-apto-bloco.util';
+import { idsAlheiosDoDevice } from '../facial/credenciais-facial.repo';
 import { horaBrasilia, intervaloHojeBrasilia } from './hora-brasilia.util';
 
 const logger = new Logger('VisitaPassagem');
@@ -347,16 +348,51 @@ export function pinSobreviveASaida(v: { liberado?: number | null; data_hora_term
  * PIN de 6 dígitos sem colisão com nenhuma visita/visitante em aberto — nem com a visita que já
  * saiu e ainda não venceu (término no futuro), MESMO com liberado=0 (segurança 11/12, A5): se ela
  * for religada, o PIN antigo que o visitante guardou no celular não pode abrir para outra pessoa.
+ *
+ * PIN no facial (o PIN vira o ID do usuário no aparelho): evita também os IDs numéricos que o
+ * instalador cadastrou à mão nos faciais do condomínio (`Facial_Devices.ids_alheios`) e os IDs com
+ * credencial nossa que ainda pode estar em algum aparelho ('gravada'/'erro', não removida). Sem
+ * conseguir ler essas tabelas (banco antigo) segue sem elas: o agente ainda recusa por conflito.
  */
-export async function gerarPinUnicoVisita(prisma: any): Promise<string> {
+export async function gerarPinUnicoVisita(prisma: any, opts: { idCondominio?: number | null } = {}): Promise<string> {
+  const alheios = await idsAlheiosDoCondominio(prisma, opts.idCondominio);
   for (;;) {
     const pin = randomInt(100000, 1000000).toString();
-    const [emVisitas, emVisitantes] = await Promise.all([
+    if (alheios.has(pin)) continue;
+    const [emVisitas, emVisitantes, emCredencial] = await Promise.all([
       prisma.visitas.findFirst({
         where: { codigo_acesso: pin, OR: [{ data_saida: null }, { data_hora_termino: { gt: new Date() } }] },
       }),
       prisma.visitantes.findFirst({ where: { codigo_acesso: pin, data_saida: null } }),
+      credencialNoFacial(prisma, pin),
     ]);
-    if (!emVisitas && !emVisitantes) return pin;
+    if (!emVisitas && !emVisitantes && !emCredencial) return pin;
+  }
+}
+
+async function idsAlheiosDoCondominio(prisma: any, idCondominio: number | null | undefined): Promise<Set<string>> {
+  if (!idCondominio || !prisma?.facial_Devices?.findMany) return new Set();
+  try {
+    const devices: any[] = await prisma.facial_Devices.findMany({
+      where: { id_condominio: Number(idCondominio), tipo: 'facial' },
+      select: { ids_alheios: true },
+    });
+    const out = new Set<string>();
+    for (const d of devices ?? []) for (const id of idsAlheiosDoDevice(d)) out.add(id);
+    return out;
+  } catch {
+    return new Set();
+  }
+}
+
+async function credencialNoFacial(prisma: any, pin: string): Promise<boolean> {
+  if (!prisma?.facial_Credenciais?.findFirst) return false;
+  try {
+    return !!(await prisma.facial_Credenciais.findFirst({
+      where: { id_no_aparelho: pin, status: { in: ['gravada', 'erro'] } },
+      select: { id: true },
+    }));
+  } catch {
+    return false;
   }
 }

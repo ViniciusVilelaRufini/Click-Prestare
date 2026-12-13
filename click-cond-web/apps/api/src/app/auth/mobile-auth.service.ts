@@ -7372,7 +7372,7 @@ export class MobileAuthService {
         idVisita = await visitaParaNovaPassagem(this.prisma, visitaEncontrada, { auditoria: this.auditoria });
         const pin =
           (idVisita === visitaEncontrada.id && visitaEncontrada.codigo_acesso) ||
-          (await gerarPinUnicoVisita(this.prisma));
+          (await gerarPinUnicoVisita(this.prisma, { idCondominio: visitaEncontrada.id_condominio }));
         await this.prisma.visitas.update({
           where: { id: idVisita },
           data: {
@@ -7391,7 +7391,9 @@ export class MobileAuthService {
         }
         idVisitante = visitanteLegado.id;
         // Segurança 11/12 (E7/A4): CSPRNG e sem colisão com outra visita aberta (era Math.random sem conferir).
-        const pin = visitanteLegado.codigo_acesso || (await gerarPinUnicoVisita(this.prisma));
+        const pin =
+          visitanteLegado.codigo_acesso ||
+          (await gerarPinUnicoVisita(this.prisma, { idCondominio: visitanteLegado.id_condominio }));
         await this.prisma.visitantes.update({
           where: { id: visitanteLegado.id },
           data: {

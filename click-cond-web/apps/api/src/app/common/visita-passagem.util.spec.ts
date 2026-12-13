@@ -31,6 +31,52 @@ describe('gerarPinUnicoVisita', () => {
     await gerarPinUnicoVisita(prisma);
     expect(prisma.visitas.findFirst).toHaveBeenCalledTimes(3);
   });
+
+  describe('Task 9: PIN no facial', () => {
+    const crypto = require('crypto');
+    let sorteio: jest.SpyInstance;
+    const sortear = (...pins: number[]) => {
+      sorteio = jest.spyOn(crypto, 'randomInt');
+      for (const p of pins) sorteio.mockReturnValueOnce(p as any);
+    };
+    afterEach(() => sorteio?.mockRestore());
+
+    it('evita PIN que está em ids_alheios de um facial do condomínio', async () => {
+      sortear(111111, 222222);
+      const prisma: any = {
+        ...prismaCom(() => false),
+        facial_Devices: { findMany: jest.fn(async () => [{ ids_alheios: '["111111"]' }, { ids_alheios: '{malformado' }]) },
+        facial_Credenciais: { findFirst: jest.fn(async () => null) },
+      };
+      expect(await gerarPinUnicoVisita(prisma, { idCondominio: 7 })).toBe('222222');
+      expect(prisma.facial_Devices.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id_condominio: 7, tipo: 'facial' } }),
+      );
+    });
+
+    it('evita PIN com credencial gravada/erro ainda não removida em qualquer aparelho', async () => {
+      sortear(111111, 222222);
+      const prisma: any = {
+        ...prismaCom(() => false),
+        facial_Credenciais: { findFirst: jest.fn(async ({ where }: any) => (where.id_no_aparelho === '111111' ? { id: 1 } : null)) },
+      };
+      expect(await gerarPinUnicoVisita(prisma)).toBe('222222');
+      expect(prisma.facial_Credenciais.findFirst.mock.calls[0][0].where).toEqual({
+        id_no_aparelho: '111111',
+        status: { in: ['gravada', 'erro'] },
+      });
+    });
+
+    it('sem as tabelas do facial (banco antigo), segue gerando', async () => {
+      sortear(333333);
+      const prisma: any = {
+        ...prismaCom(() => false),
+        facial_Devices: { findMany: jest.fn(async () => { throw new Error('Unknown column'); }) },
+        facial_Credenciais: { findFirst: jest.fn(async () => { throw new Error('Table missing'); }) },
+      };
+      expect(await gerarPinUnicoVisita(prisma, { idCondominio: 7 })).toBe('333333');
+    });
+  });
 });
 
 /**

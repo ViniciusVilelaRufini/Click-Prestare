@@ -2230,7 +2230,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       select: { dias_semana: true, categorias: true },
     });
 
-    const pin = await this.gerarPinUnicoVisita();
+    const pin = await this.gerarPinUnicoVisita(pessoa.id_condominio);
 
     const visita = await this.visitasService.criarVisita({
       id_condominio: pessoa.id_condominio,
@@ -3080,7 +3080,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
 
     // Mesma rotina do gerarPinUnico, mas escopada a `visitas` — gerarPinUnico
     // olha só `Visitantes`, que este caminho para de escrever.
-    const pin = pedirAutorizacao ? null : await this.gerarPinUnicoVisita();
+    const pin = pedirAutorizacao ? null : await this.gerarPinUnicoVisita(Number(dto.id_condominio));
 
     const visita = await this.visitasService.criarVisita({
       id_condominio: Number(dto.id_condominio),
@@ -3216,8 +3216,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
    * válido lá — `validarCodigo` (que lê `Visitantes`) resolveria para a
    * pessoa errada.
    */
-  private async gerarPinUnicoVisita(): Promise<string> {
-    return gerarPinUnicoVisita(this.prisma);
+  private async gerarPinUnicoVisita(idCondominio?: number | null): Promise<string> {
+    return gerarPinUnicoVisita(this.prisma, { idCondominio });
   }
 
   /**
