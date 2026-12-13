@@ -11,6 +11,7 @@
 import { BadRequestException, ForbiddenException, NotFoundException, RequestMethod } from '@nestjs/common';
 import { createHash, createHmac } from 'node:crypto';
 import { decryptSecret } from '../facial/device-secret.util';
+import { numeroQrFacial } from '../facial/credencial-facial.util';
 import { CredenciaisService } from './credenciais.service';
 import { CredenciaisValidacaoService } from './credenciais-validacao.service';
 import { CredenciaisController, PassesPublicosController } from './credenciais.controller';
@@ -91,6 +92,8 @@ describe('Credenciais', () => {
       lento?: boolean;
       /** Users.senha_alterada_em por id. */
       senhaAlteradaEm?: Record<number, Date>;
+      /** Facial_Devices do condomínio 1 (ativos). */
+      facialDevices?: any[];
     } = {},
   ) {
     const creds: any[] = [];
@@ -173,6 +176,11 @@ describe('Credenciais', () => {
       },
       users: {
         findUnique: jest.fn(async ({ where }: any) => ({ id: where.id, senha_alterada_em: senhaAlteradaEm[where.id] ?? null })),
+      },
+      facial_Devices: {
+        findMany: jest.fn(async ({ where }: any) =>
+          (opts.facialDevices ?? []).filter((d) => d.id_condominio === where.id_condominio && d.ativo === where.ativo && d.tipo === where.tipo),
+        ),
       },
       credenciais_Leituras: {
         create: jest.fn(async ({ data }: any) => ({ id: 1, ...data })),
@@ -491,6 +499,80 @@ describe('Credenciais', () => {
 
       const chaveLink = createHmac('sha256', chaveCifra).update('prestare/credenciais/link/v1').digest();
       expect(mac).toBe(createHmac('sha256', chaveLink).update('passe-link|123|1').digest('base64url'));
+    });
+  });
+
+  describe('QR do facial no passe', () => {
+    const DAHUA = { id_condominio: 1, ativo: 1, tipo: 'facial', fabricante: 'dahua', qr_no_facial: null };
+    const HIK = { id_condominio: 1, ativo: 1, tipo: 'facial', fabricante: 'hikvision', qr_no_facial: null };
+    const NAO_LE = { ...DAHUA, qr_no_facial: 'nao_le' };
+    let segAnt: string | undefined;
+    beforeAll(() => {
+      segAnt = process.env.FACIAL_QR_SEGREDO;
+      process.env.FACIAL_QR_SEGREDO = 'segredo-qr-teste';
+    });
+    afterAll(() => {
+      if (segAnt === undefined) delete process.env.FACIAL_QR_SEGREDO;
+      else process.env.FACIAL_QR_SEGREDO = segAnt;
+    });
+    const esperadoQr = () => numeroQrFacial(300, '482913');
+
+    it('flag desligada + facial que lê QR: link permitido e passe com qr_facial, sem codigo', async () => {
+      const { svc, creds } = build({ opcao: false, facialDevices: [DAHUA] });
+      const token = tokenDe((await svc.linkVisita(300, MORADOR)).url);
+      expect(creds).toHaveLength(1);
+      const r: any = await svc.lerPassePublico(token, AGORA);
+      expect(r.qr_facial).toBe(esperadoQr());
+      expect(r.qr_facial).toMatch(/^[1-9]\d{11}$/);
+      expect(r).not.toHaveProperty('codigo');
+      expect(r.nome).toBe('Vítor');
+    });
+
+    it('flag ligada + facial com QR: devolve os dois', async () => {
+      const { svc } = build({ opcao: true, facialDevices: [DAHUA] });
+      const token = tokenDe((await svc.linkVisita(300, MORADOR)).url);
+      const r: any = await svc.lerPassePublico(token, AGORA);
+      expect(r.codigo).toMatch(/^P1[A-Z2-7]{26}$/);
+      expect(r.qr_facial).toBe(esperadoQr());
+    });
+
+    it('flag ligada sem facial com QR: sem qr_facial (como hoje)', async () => {
+      const { svc } = build({ opcao: true, facialDevices: [HIK, NAO_LE] });
+      const token = tokenDe((await svc.linkVisita(300, MORADOR)).url);
+      const r: any = await svc.lerPassePublico(token, AGORA);
+      expect(r.codigo).toBeDefined();
+      expect(r).not.toHaveProperty('qr_facial');
+    });
+
+    it('sem flag e sem facial com QR: link 403 e passe 404 de hoje', async () => {
+      const off = build({ opcao: false, facialDevices: [HIK, NAO_LE] });
+      await expect(off.svc.linkVisita(300, MORADOR)).rejects.toThrow(ForbiddenException);
+      // link emitido com a flag ligada; depois a flag é desligada e o facial não lê QR
+      const on = build({ opcao: true, facialDevices: [HIK] });
+      const token = tokenDe((await on.svc.linkVisita(300, MORADOR)).url);
+      const sem = build({ opcao: false, facialDevices: [HIK] });
+      sem.creds.push(...on.creds);
+      await expect(sem.svc.lerPassePublico(token, AGORA)).rejects.toThrow(new NotFoundException('Passe indisponível.'));
+    });
+
+    it('facial só-QR mantém as mesmas recusas: PIN encerrado, bloqueada, negada, fora da janela', async () => {
+      const casos: Array<[string, any]> = [
+        ['sem PIN', { codigo_acesso: null }],
+        ['bloqueada', { bloqueado: 1 }],
+        ['negada', { auth_status: 'negado', liberado: 0 }],
+        ['vencida além da tolerância', { data_hora_termino: new Date('2026-11-14T11:00:00.000Z') }],
+      ];
+      for (const [, campos] of casos) {
+        const { svc, mudarVisita } = build({ opcao: false, facialDevices: [DAHUA] });
+        const token = tokenDe((await svc.linkVisita(300, MORADOR)).url);
+        mudarVisita(campos);
+        await expect(svc.lerPassePublico(token, AGORA)).rejects.toThrow(new NotFoundException('Passe indisponível.'));
+      }
+    });
+
+    it('linkVisita sem PIN continua 400 com a flag desligada e facial com QR', async () => {
+      const { svc } = build({ opcao: false, facialDevices: [DAHUA], visita: { id: 300, id_condominio: 1, codigo_acesso: null, pessoa: { nome: 'V' } } });
+      await expect(svc.linkVisita(300, MORADOR)).rejects.toThrow(new BadRequestException('Esta visita já foi encerrada.'));
     });
   });
 
