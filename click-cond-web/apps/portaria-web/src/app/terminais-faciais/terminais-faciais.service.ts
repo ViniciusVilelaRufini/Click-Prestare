@@ -48,6 +48,22 @@ export interface TerminalFacial {
   device_online?: boolean | null;
 }
 
+/** PIN/QR no facial: o que o terminal aceita e os PINs recusados por conflito (IDs mascarados). */
+export interface CredencialDoTerminal {
+  pin_no_facial: 'id_e_senha' | 'so_pin' | 'nao_suportado';
+  qr_no_facial: 'le' | 'nao_le';
+  qr_forcado: 'le' | 'nao_le' | null;
+  conflitos: { total: number; ids: string[] };
+}
+
+/** Resposta do agente a `modo_verificacao`. */
+export interface ModoVerificacao {
+  ok: boolean;
+  error?: string;
+  porUsuario?: boolean;
+  aceitaSenhaCartao?: boolean;
+}
+
 export interface CreateTerminalFacial {
   nome: string;
   tipo?: string;
@@ -436,6 +452,18 @@ export class TerminaisFaciaisApi {
   /** "Usar como interfone": estado de cada facial (só síndico; a senha SIP nunca vem aqui). */
   estadoInterfone(): Observable<EstadoFaciaisInterfone> {
     return this.http.get<EstadoFaciaisInterfone>(`${API_BASE}/interfone/faciais/estado`);
+  }
+
+  credencialDoTerminal(idDevice: number): Observable<CredencialDoTerminal> {
+    return this.http.get<CredencialDoTerminal>(`${API_BASE}/facial/devices/${idDevice}/credencial`);
+  }
+
+  definirQrNoFacial(idDevice: number, valor: 'le' | 'nao_le' | null): Observable<{ ok: boolean; qr_no_facial: string | null }> {
+    return this.http.patch<{ ok: boolean; qr_no_facial: string | null }>(`${API_BASE}/facial/devices/${idDevice}/qr-no-facial`, { qr_no_facial: valor });
+  }
+
+  modoVerificacao(idDevice: number, acao: 'ler' | 'ajustar'): Observable<ModoVerificacao> {
+    return this.http.post<ModoVerificacao>(`${API_BASE}/facial/devices/${idDevice}/modo-verificacao`, { acao });
   }
 
   /** Nome do condomínio da sessão, para a folha impressa. */

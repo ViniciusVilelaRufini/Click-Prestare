@@ -2669,6 +2669,79 @@ export class FacialService {
     return { foto: `data:image/jpeg;base64,${imageBase64}` };
   }
 
+  /** Console: o terminal lê QR no facial? 'le' | 'nao_le' sobrescreve o padrão da família; null volta ao padrão. */
+  async definirQrNoFacial(id: number, valor: 'le' | 'nao_le' | null, operador?: JwtPayload) {
+    if (valor !== null && valor !== 'le' && valor !== 'nao_le') {
+      throw new BadRequestException("qr_no_facial deve ser 'le', 'nao_le' ou null.");
+    }
+    const device = await this.getDevice(id);
+    if (device.tipo !== 'facial') {
+      throw new BadRequestException('Só terminais faciais têm leitura de QR no facial.');
+    }
+    await this.prisma.facial_Devices.update({ where: { id }, data: { qr_no_facial: valor } });
+    await this.auditoria.registrar({
+      id_condominio: device.id_condominio,
+      usuario_nome: operador?.nome ?? 'sistema',
+      acao: 'DEVICE_CHANGE',
+      modulo: 'facial',
+      entidade_id: id,
+      descricao: `QR no facial do terminal "${device.nome}": ${valor ?? 'padrão da família'}`,
+      detalhes: { qr_no_facial: valor },
+    });
+    return { ok: true, qr_no_facial: valor };
+  }
+
+  /**
+   * Console: o que o terminal aceita de credencial (PIN/QR) e os PINs recusados por conflito
+   * (ID já existente no aparelho). Os IDs saem mascarados — nunca o PIN inteiro.
+   */
+  async credencialDoTerminal(id: number) {
+    const device = await this.getDevice(id);
+    const cap = capacidadeCredencial(device);
+    const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
+      where: { id_device: id, status: 'conflito' },
+      select: { id_no_aparelho: true },
+      orderBy: { id: 'desc' },
+      take: 200,
+    });
+    const unicos = [...new Set((linhas ?? []).map((l) => String(l.id_no_aparelho)))];
+    return {
+      pin_no_facial: cap.senha ?? 'nao_suportado',
+      qr_no_facial: cap.qr ? 'le' : 'nao_le',
+      qr_forcado: device.qr_no_facial === 'le' || device.qr_no_facial === 'nao_le' ? device.qr_no_facial : null,
+      conflitos: { total: unicos.length, ids: unicos.slice(0, 20).map((v) => `****${v.slice(-2)}`) },
+    };
+  }
+
+  /** Console: lê/ajusta o modo de verificação do terminal pelo Agente Local. */
+  async modoVerificacaoDoTerminal(id: number, acao: 'ler' | 'ajustar', operador?: JwtPayload) {
+    if (acao !== 'ler' && acao !== 'ajustar') {
+      throw new BadRequestException("acao deve ser 'ler' ou 'ajustar'.");
+    }
+    const device = await this.getDevice(id);
+    if (device.tipo !== 'facial') {
+      throw new BadRequestException('Só terminais faciais têm modo de verificação.');
+    }
+    let r;
+    try {
+      r = await this.client.modoVerificacao(this.toConfig(device), acao);
+    } catch (e: any) {
+      throw new BadRequestException(e?.message ?? 'Não foi possível falar com o terminal.');
+    }
+    if (acao === 'ajustar') {
+      await this.auditoria.registrar({
+        id_condominio: device.id_condominio,
+        usuario_nome: operador?.nome ?? 'sistema',
+        acao: 'DEVICE_CHANGE',
+        modulo: 'facial',
+        entidade_id: id,
+        descricao: `Ajustou o modo de verificação do terminal "${device.nome}" para aceitar senha/cartão (resultado: ${r.ok ? 'ok' : 'falha'})`,
+        detalhes: { ok: !!r.ok },
+      });
+    }
+    return r;
+  }
+
   async triggerDevice(id: number, operador?: JwtPayload) {
     const device = await this.getDevice(id);
     if (device.tipo !== 'botoeira' && device.tipo !== 'catraca') {

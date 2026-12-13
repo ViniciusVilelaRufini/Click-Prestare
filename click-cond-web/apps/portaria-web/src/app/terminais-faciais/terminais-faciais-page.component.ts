@@ -17,6 +17,8 @@ import {
   SyncPessoa,
   TerminaisFaciaisApi,
   TerminalFacial,
+  CredencialDoTerminal,
+  ModoVerificacao,
 } from './terminais-faciais.service';
 import { AreaSocial, AreasSociaisApi } from '../areas-sociais/areas-sociais.service';
 import { ConfirmService } from '../shared/confirm.service';
@@ -258,6 +260,10 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
    * "Usar como interfone" (síndico): estado de cada facial (interfone, conectado à central, cópia de segurança).
    * Vazio sem o módulo contratado (o cartão não mostra nada).
    */
+  /** PIN/QR no facial por terminal (só síndico) e a última leitura do modo de verificação. */
+  readonly credencialPorId = signal<Record<number, CredencialDoTerminal>>({});
+  readonly modoPorId = signal<Record<number, ModoVerificacao>>({});
+  readonly credencialEmAndamento = signal<number | null>(null);
   readonly interfonePorId = signal<Record<number, EstadoInterfoneFacial>>({});
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
@@ -654,6 +660,64 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
       // Sem o módulo ou sem rede: o cartão só não mostra o interfone.
       error: () => undefined,
     });
+  }
+
+  /** PIN/QR no facial de cada facial (só síndico). `?.`: dublês de API de specs antigos não têm o método. */
+  private loadCredenciais(list: TerminalFacial[]) {
+    if (!this.souSindico) return;
+    for (const t of list) {
+      if (t.tipo !== 'facial') continue;
+      this.api.credencialDoTerminal?.(t.id)?.subscribe({
+        next: (c) => {
+          if (!this.destruido) this.credencialPorId.update((m) => ({ ...m, [t.id]: c }));
+        },
+        error: () => undefined,
+      });
+    }
+  }
+
+  /** Alterna "lê / não lê" do QR no facial (grava o valor do aparelho). */
+  alternarQrNoFacial(t: TerminalFacial) {
+    const atual = this.credencialPorId()[t.id];
+    if (!atual || this.credencialEmAndamento() !== null) return;
+    const novo = atual.qr_no_facial === 'le' ? 'nao_le' : 'le';
+    this.credencialEmAndamento.set(t.id);
+    this.api.definirQrNoFacial(t.id, novo).subscribe({
+      next: () => {
+        this.credencialEmAndamento.set(null);
+        this.credencialPorId.update((m) => ({ ...m, [t.id]: { ...atual, qr_no_facial: novo, qr_forcado: novo } }));
+        this.avisarSucesso(novo === 'le' ? 'O QR do passe vai também para este facial.' : 'Este facial não recebe mais o QR do passe.');
+      },
+      error: (err) => {
+        this.credencialEmAndamento.set(null);
+        this.avisarErro(err?.error?.message ?? 'Não foi possível salvar a leitura de QR deste terminal.');
+      },
+    });
+  }
+
+  /** Lê ('ler') ou ajusta ('ajustar') o modo de verificação do aparelho pelo agente local. */
+  consultarModo(t: TerminalFacial, acao: 'ler' | 'ajustar') {
+    if (this.credencialEmAndamento() !== null) return;
+    this.credencialEmAndamento.set(t.id);
+    this.api.modoVerificacao(t.id, acao).subscribe({
+      next: (r) => {
+        this.credencialEmAndamento.set(null);
+        this.modoPorId.update((m) => ({ ...m, [t.id]: r }));
+        if (!r.ok) this.avisarErro(r.error ?? 'O terminal não respondeu sobre o modo de verificação.');
+        else if (acao === 'ajustar') this.avisarSucesso('Modo do terminal ajustado: agora aceita senha e cartão.');
+      },
+      error: (err) => {
+        this.credencialEmAndamento.set(null);
+        this.avisarErro(err?.error?.message ?? 'Não foi possível falar com o terminal pelo agente local.');
+      },
+    });
+  }
+
+  /** "sim" / "não" / null (ainda não lido) — por usuário (Hikvision/Control iD) conta como sim. */
+  aceitaSenhaCartao(id: number): 'sim' | 'nao' | null {
+    const m = this.modoPorId()[id];
+    if (!m || !m.ok) return null;
+    return m.porUsuario || m.aceitaSenhaCartao ? 'sim' : 'nao';
   }
 
   atualizarInterfone(e: EstadoInterfoneFacial) {
@@ -1364,6 +1428,7 @@ export class TerminaisFaciaisPageComponent implements OnInit, OnDestroy {
           return next;
         });
         this.loading.set(false);
+        this.loadCredenciais(list);
       },
       error: (err) => {
         this.loading.set(false);

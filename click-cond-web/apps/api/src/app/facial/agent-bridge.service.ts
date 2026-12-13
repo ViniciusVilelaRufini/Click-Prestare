@@ -753,7 +753,9 @@ export type AgentCommandType =
   | 'interfone_config'
   // "Usar como interfone": cópia de segurança (só leitura) e "Desfazer" (reaplica a cópia).
   | 'interfone_copia'
-  | 'interfone_restaurar';
+  | 'interfone_restaurar'
+  // PIN no facial: lê/ajusta o "modo de verificação" do terminal (Dahua: AccessControl[0].Method).
+  | 'modo_verificacao';
 
 /**
  * Fator sobre a base (AGENT_COMMAND_TIMEOUT_MS) por tipo de comando.
@@ -792,6 +794,7 @@ const FATOR_TIMEOUT_POR_TIPO: Record<AgentCommandType, number> = {
   interfone_config: 5 / 3,
   interfone_copia: 5 / 3,
   interfone_restaurar: 5 / 3,
+  modo_verificacao: 1,
 };
 
 /** Contato da lista telefônica do facial (comando `interfone_config`). */
@@ -861,6 +864,8 @@ export interface AgentCommandInput {
   interfone?: InterfoneConfigAgente;
   /** `interfone_restaurar`: a cópia guardada antes do Prestare. */
   copia?: CopiaInterfoneAgente;
+  /** `modo_verificacao`: 'ler' só lê; 'ajustar' grava o modo que aceita senha/cartão. */
+  acao?: 'ler' | 'ajustar';
 }
 
 export interface AgentCommand extends AgentCommandInput {
@@ -908,6 +913,10 @@ export interface AgentResult {
   video?: { alterado?: boolean; restaurado?: boolean; campos?: string[] };
   /** `interfone_copia`: a configuração lida do aparelho (com a senha antiga: não logar). */
   copia?: CopiaInterfoneAgente;
+  /** `modo_verificacao`: o modo é por usuário (Hikvision/Control iD) — nada a ajustar. */
+  porUsuario?: boolean;
+  /** `modo_verificacao` (Dahua): o modo do terminal aceita senha/cartão? */
+  aceitaSenhaCartao?: boolean;
 }
 
 interface PendingCommand {

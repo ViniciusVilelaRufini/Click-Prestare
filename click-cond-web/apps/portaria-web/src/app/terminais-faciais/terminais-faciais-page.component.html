@@ -1020,6 +1020,65 @@
             </div>
           }
 
+          <!-- PIN e QR no facial: o que o terminal aceita, conflitos (IDs mascarados) e o modo de verificação. Só síndico. -->
+          @if (souSindico && t.tipo === 'facial' && credencialPorId()[t.id]; as cred) {
+            <div
+              data-credencial-facial
+              class="pt-3 border-t border-slate-200/60 dark:border-white/5 space-y-2"
+            >
+              <span class="text-[10px] text-slate-400 dark:text-slate-500 uppercase tracking-widest font-semibold">Credencial no facial</span>
+              <p class="text-[12px] text-slate-700 dark:text-slate-200">
+                PIN no facial:
+                @switch (cred.pin_no_facial) {
+                  @case ('id_e_senha') { <strong>ID + senha</strong> }
+                  @case ('so_pin') { <strong>só o PIN</strong> }
+                  @default { <strong>não suportado</strong> }
+                }
+              </p>
+              <div class="flex items-center gap-2 flex-wrap">
+                <p class="text-[12px] text-slate-700 dark:text-slate-200">
+                  QR no facial: <strong>{{ cred.qr_no_facial === 'le' ? 'lê' : 'não lê' }}</strong>
+                </p>
+                <button
+                  type="button"
+                  (click)="alternarQrNoFacial(t)"
+                  [disabled]="credencialEmAndamento() === t.id"
+                  class="px-3 py-1.5 rounded-lg text-[11px] font-bold text-accent bg-accent/10 hover:bg-accent/15 border border-accent/20 transition disabled:opacity-50"
+                >{{ cred.qr_no_facial === 'le' ? 'Marcar como não lê' : 'Marcar como lê' }}</button>
+              </div>
+              @if (cred.conflitos.total > 0) {
+                <p class="text-[11px] text-amber-700 dark:text-amber-400">
+                  {{ cred.conflitos.total }} {{ cred.conflitos.total === 1 ? 'PIN recusado' : 'PINs recusados' }} por já existir um usuário igual no aparelho
+                  ({{ cred.conflitos.ids.join(', ') }}). Esses visitantes seguem com a instrução padrão deste portão.
+                </p>
+              } @else {
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Sem conflitos de PIN neste terminal.</p>
+              }
+              <div class="flex items-center gap-2 flex-wrap">
+                @if (aceitaSenhaCartao(t.id); as aceita) {
+                  <p class="text-[12px] text-slate-700 dark:text-slate-200">
+                    Modo do terminal aceita senha/cartão: <strong>{{ aceita === 'sim' ? 'sim' : 'não' }}</strong>
+                  </p>
+                }
+                <button
+                  type="button"
+                  (click)="consultarModo(t, 'ler')"
+                  [disabled]="credencialEmAndamento() === t.id"
+                  class="px-3 py-1.5 rounded-lg text-[11px] font-bold text-slate-600 dark:text-slate-300 bg-slate-500/10 hover:bg-slate-500/15 border border-slate-500/20 transition disabled:opacity-50"
+                >Ler o modo do terminal</button>
+                @if (aceitaSenhaCartao(t.id) === 'nao') {
+                  <button
+                    type="button"
+                    (click)="consultarModo(t, 'ajustar')"
+                    [disabled]="credencialEmAndamento() === t.id"
+                    class="px-3 py-1.5 rounded-lg text-[11px] font-bold text-amber-700 dark:text-amber-400 bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/20 transition disabled:opacity-50"
+                    title="Faz o terminal aceitar também senha e cartão, além do rosto"
+                  >Ajustar o modo do terminal</button>
+                }
+              </div>
+            </div>
+          }
+
           <!-- "Usar como interfone": só síndico, só facial, só com o módulo do interfone contratado -->
           @if (souSindico && (t.tipo === 'facial' || !t.tipo) && interfonePorId()[t.id]; as estadoInterfone) {
             <app-usar-como-interfone [estado]="estadoInterfone" (mudou)="atualizarInterfone($event)" />
