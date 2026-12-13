@@ -771,6 +771,64 @@ async function diagCredencial(device, cmd) {
         else if (/^\d+$/.test(card)) n = BigInt(card);
         const cand = n === null ? {} : candidatos(n);
         const bate = Object.entries(cand).filter(([, v]) => lidos.includes(v)).map(([k]) => k);
+        // Hipótese QRCodeDecode (chave de fábrica): o aparelho decifra/cifra o
+        // conteúdo do QR com AES antes de procurar o cartão. Testa as variações
+        // comuns; um acerto é qualquer janela de 10 hex (byte a byte) que bata.
+        if (n !== null) {
+          const crypto = require('crypto');
+          const texto = n.toString();
+          const chaveTxt = '0123456789ABCDEF0123456789ABCDEF';
+          const chaves = {
+            k16hex: Buffer.from(chaveTxt, 'hex'),
+            k16txt: Buffer.from(chaveTxt.slice(0, 16), 'ascii'),
+            k32txt: Buffer.from(chaveTxt, 'ascii'),
+          };
+          const entradas = {
+            ascii: Buffer.from(texto, 'ascii'),
+            hexbytes: Buffer.from(texto.length % 2 ? `0${texto}` : texto, 'hex'),
+            u64be: (() => { const b = Buffer.alloc(8); b.writeBigUInt64BE(n); return b; })(),
+            u64le: (() => { const b = Buffer.alloc(8); b.writeBigUInt64LE(n); return b; })(),
+          };
+          const pad16 = (b) => Buffer.concat([b, Buffer.alloc((16 - (b.length % 16)) % 16 || (b.length ? 0 : 16))]);
+          const lidosSet = new Set(lidos);
+          const janelas = (hex) => {
+            const out = [];
+            for (let i = 0; i + 10 <= hex.length; i += 2) out.push(hex.slice(i, i + 10));
+            const rev = (hex.match(/../g) || []).reverse().join('');
+            for (let i = 0; i + 10 <= rev.length; i += 2) out.push(rev.slice(i, i + 10));
+            return out;
+          };
+          for (const [nk, chave] of Object.entries(chaves)) {
+            const alg = chave.length === 32 ? 'aes-256' : 'aes-128';
+            for (const modo of ['ecb', 'cbc']) {
+              for (const op of ['dec', 'enc']) {
+                for (const [ne, ent] of Object.entries(entradas)) {
+                  try {
+                    const iv = modo === 'ecb' ? null : Buffer.alloc(16);
+                    const c = op === 'enc'
+                      ? crypto.createCipheriv(`${alg}-${modo}`, chave, iv)
+                      : crypto.createDecipheriv(`${alg}-${modo}`, chave, iv);
+                    c.setAutoPadding(false);
+                    const res = Buffer.concat([c.update(pad16(ent)), c.final()]).toString('hex').toUpperCase();
+                    if (janelas(res).some((w) => lidosSet.has(w))) bate.push(`${nk}/${modo}/${op}/${ne}`);
+                  } catch {
+                    /* combinação inválida */
+                  }
+                }
+              }
+            }
+          }
+          // CRC32 do texto e do número (alguns firmwares "resumem" o QR desconhecido).
+          try {
+            const zlib = require('zlib');
+            if (typeof zlib.crc32 === 'function') {
+              const c1 = zlib.crc32(Buffer.from(texto, 'ascii')).toString(16).toUpperCase();
+              if ([...lidosSet].some((l) => l.endsWith(c1.padStart(8, '0')))) bate.push('crc32-texto');
+            }
+          } catch {
+            /* sem crc32 nesta versão do Node */
+          }
+        }
         // Lido igual ao cartão como está gravado (sem transformação)?
         return { fim: id.slice(-2), cartao: card ? forma(card) : '', lidoIgualAoGravado: lidos.includes(card), bate };
       }),
