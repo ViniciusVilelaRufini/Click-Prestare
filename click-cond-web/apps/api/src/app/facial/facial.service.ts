@@ -38,7 +38,7 @@ import {
   CredenciaisFacialRepo,
   MARCA_QR_NAO_GRAVADO,
   MARCA_TALVEZ_NOSSO,
-  ehErroDeTransporte,
+  ehFalhaDoAgenteComIdLivre,
   ehFalhaTransitoria,
   idsAlheiosDoDevice,
   type CredencialAtiva,
@@ -5274,11 +5274,13 @@ export class FacialService {
         const cap = online && agenteCredencial === false ? SEM_CREDENCIAL : capacidadeCredencial(device);
         // Ruling 6/7: o PIN só é "nosso" aqui depois de um 'gravada' (desde a última remoção).
         const pinJaGravado = !!pin && credenciaisDoDevice.some((c) => c.idNoAparelho === pin && c.nossa);
-        // I1: a tentativa anterior deste PIN aqui (nunca gravada) terminou em falha de TRANSPORTE — a
-        // gravação pode ter chegado ao aparelho e a resposta se perdido. Um "conflito" no reenvio é,
-        // então, o nosso próprio usuário. Depois dele (MARCA_TALVEZ_NOSSO) o envio vai com nova=false.
+        // I1: a tentativa anterior deste PIN aqui (nunca gravada) caiu no meio da gravação DO AGENTE, com
+        // o ID confirmado livre por ele — o usuário pode ter ficado no aparelho. Um "conflito" no reenvio
+        // é, então, o nosso próprio usuário. Depois dele (MARCA_TALVEZ_NOSSO) o envio vai com nova=false.
         const anteriorDoPin = pin ? credenciaisDoDevice.find((c) => c.idNoAparelho === pin && !c.nossa && c.status === 'erro') : undefined;
-        const anteriorFoiTransporte = !!anteriorDoPin && ehErroDeTransporte(anteriorDoPin.erro);
+        // Ruling 16: só a falha que o PRÓPRIO agente devolveu depois de confirmar o ID livre — o tempo
+        // esgotado da nuvem e a marca pré-envio não provam nada (o conflito seguinte é ID alheio).
+        const anteriorFoiTransporte = !!anteriorDoPin && ehFalhaDoAgenteComIdLivre(anteriorDoPin.erro);
         const talvezNosso = !!anteriorDoPin && anteriorDoPin.erro === MARCA_TALVEZ_NOSSO;
         if (pin && cap.senha) {
           // Ruling 4: ID alheio (inventário ou conflito já devolvido pelo agente) — nada mais vai com

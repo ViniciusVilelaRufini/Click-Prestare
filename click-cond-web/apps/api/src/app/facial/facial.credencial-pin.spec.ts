@@ -1014,8 +1014,8 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
     const linhaErro = (erro: string) =>
       linhas.push({ id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'erro', erro, gravada_em: null, removido_em: null, criado_em: new Date() });
 
-    it('erro de tempo esgotado + conflito no reenvio: não vira ID alheio nem conflito; o próximo envio vai com nova=false e grava', async () => {
-      linhaErro('Tempo esgotado: o agente local não respondeu.');
+    it('Ruling 16: falha do AGENTE depois de confirmar o ID livre + conflito no reenvio: não vira ID alheio nem conflito; o próximo envio vai com nova=false e grava', async () => {
+      linhaErro('falha ao gravar o usuário: socket hang up');
       client.enrollPerson.mockImplementation(async (_d: any, p: any) => {
         if (p.credencial?.nova === true) throw new ConflitoIdNoAparelhoError();
         return { faceId: p.externalId };
@@ -1032,6 +1032,40 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
       expect(ultimo.credencial.nova).toBe(false);
       expect(linhas[0].status).toBe('gravada');
       expect(r2.ok).toBe(true);
+    });
+
+    it.each([
+      ['tempo esgotado da nuvem (o agente pode nem ter executado)', 'Tempo esgotado: o agente local não respondeu.'],
+      ['marca de envio sem confirmação', 'gravação não confirmada'],
+    ])('Ruling 16: %s + conflito no reenvio → alheio (conflito + ids_alheios), nenhum reenvio com nova=false', async (_n, erro) => {
+      linhaErro(erro);
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => {
+        if (p.externalId === '123456') throw new ConflitoIdNoAparelhoError();
+        return { faceId: p.externalId };
+      });
+      usar(pessoa());
+      await service.syncPessoa(30);
+      expect(mockPrisma.facial_Devices.update).toHaveBeenCalledWith({ where: { id: 900 }, data: { ids_alheios: JSON.stringify(['123456']) } });
+      expect(linhas[0].status).toBe('conflito');
+      expect(linhas[0].erro).not.toBe('talvez_nosso_resposta_perdida');
+      // O próximo sync não manda nada com esse ID para o aparelho (nunca nova=false por cima do alheio).
+      mockPrisma.facial_Devices.findMany.mockResolvedValue([{ ...dahua, ids_alheios: JSON.stringify(['123456']) }]);
+      const antes = client.enrollPerson.mock.calls.length;
+      await service.syncPessoa(30);
+      expect(client.enrollPerson.mock.calls.slice(antes).some((c: any) => c[1].credencial)).toBe(false);
+      expect(client.updatePerson.mock.calls.some((c: any) => c[2]?.credencial?.nova === false)).toBe(false);
+    });
+
+    it('Ruling 16: falha do agente depois do insert ("falha depois de gravar o usuário") também conta como talvez nosso', async () => {
+      linhaErro('falha depois de gravar o usuário: ECONNRESET');
+      client.enrollPerson.mockImplementation(async (_d: any, p: any) => {
+        if (p.credencial?.nova === true) throw new ConflitoIdNoAparelhoError();
+        return { faceId: p.externalId };
+      });
+      usar(pessoa());
+      await service.syncPessoa(30);
+      expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalled();
+      expect(linhas[0]).toEqual(expect.objectContaining({ status: 'erro', erro: 'talvez_nosso_resposta_perdida' }));
     });
 
     it('erro de recusa do aparelho + conflito no reenvio: continua alheio (ids_alheios + conflito)', async () => {

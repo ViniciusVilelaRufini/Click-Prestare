@@ -27,35 +27,44 @@ const STATUS_NO_APARELHO: StatusCredencialFacial[] = ['gravada', 'erro'];
 export const MARCA_QR_NAO_GRAVADO = 'qr_nao_gravado';
 
 /**
- * I1: marca em `erro` de uma linha cuja gravação teve a resposta perdida (timeout/conexão caída) e cujo
- * reenvio com nova=true deu "conflito" — o usuário que está no aparelho é, muito provavelmente, o
- * NOSSO (gravado na tentativa cuja resposta se perdeu). Não vira ID alheio: o próximo envio vai com
+ * I1: marca em `erro` de uma linha cuja tentativa anterior o AGENTE executou com o ID confirmado livre
+ * e perdeu no meio (ver `ehFalhaDoAgenteComIdLivre`), e cujo reenvio com nova=true deu "conflito" — o
+ * usuário que está no aparelho é o NOSSO dessa tentativa. Não vira ID alheio: o próximo envio vai com
  * nova=false (substitui). Continua sem `gravada_em` (ruling 7: não é removido do aparelho por ela).
  */
 export const MARCA_TALVEZ_NOSSO = 'talvez_nosso_resposta_perdida';
 
 /**
- * A falha da gravação foi de TRANSPORTE (a ordem pode ter chegado ao aparelho e a resposta se
- * perdido)? Inclui a marca de "enviado sem confirmação" gravada antes de enfileirar.
+ * Ruling 16: a falha veio do PRÓPRIO agente, numa tentativa em que ele confirmou o ID livre (leitura
+ * sem o usuário / nova=true conferida) ou viu o insert aceito, e caiu no meio da gravação — só então
+ * um "conflito" no reenvio pode ser o nosso usuário. Mensagens dos drivers depois do I1:
+ *   Dahua      — "falha ao gravar o usuário: …" (insert sem resposta, ID lido livre) e
+ *                "falha depois de gravar o usuário: …" (exceção depois do insert aceito);
+ *   Hikvision  — "falha ao gravar o usuário: …" (Record sem resposta, nova=true conferida) e
+ *                "cadastro interrompido: …" (exceção depois do Record aceito nesta chamada);
+ *   Control iD — "Control iD: falha ao gravar o usuário: …" (create sem resposta, matrícula livre).
+ * NÃO contam: o tempo esgotado da NUVEM ("Tempo esgotado: o agente local não respondeu.") e a marca
+ * 'gravação não confirmada' — nenhum dos dois prova que o agente executou nem que o ID estava livre;
+ * o conflito depois deles é tratado como ID alheio.
  */
-export function ehErroDeTransporte(erro: string | null | undefined): boolean {
+export function ehFalhaDoAgenteComIdLivre(erro: string | null | undefined): boolean {
   const t = String(erro ?? '');
   if (!t) return false;
-  if (t === MARCA_TALVEZ_NOSSO || t === 'gravação não confirmada') return true;
-  return /tempo esgotado|timeout|timed out|ETIMEDOUT|ECONNRESET|socket hang up|n[ãa]o respondeu|sem resposta|falha ao gravar o usu[áa]rio|falha depois de gravar/i.test(
-    t,
-  );
+  if (t === MARCA_TALVEZ_NOSSO) return true;
+  return /^(Control iD: )?falha ao gravar o usu[áa]rio:|^falha depois de gravar o usu[áa]rio:|^cadastro interrompido:/i.test(t);
 }
 
 /**
  * Falha transitória (transporte, ou o agente nem recebeu a ordem): o aparelho pode estar com o
  * usuário do PIN (ou ninguém sabe). Não transitória = o aparelho respondeu e recusou (o agente
- * desfaz o usuário recém-criado, Ruling 8).
+ * desfaz o usuário recém-criado, Ruling 8). Usada só para NÃO gravar pessoa_N ao lado (C2).
  */
 export function ehFalhaTransitoria(erro: string | null | undefined): boolean {
-  return (
-    ehErroDeTransporte(erro) ||
-    /n[ãa]o est[áa] conectado|falha ao enfileirar|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/i.test(String(erro ?? ''))
+  const t = String(erro ?? '');
+  if (!t) return false;
+  if (t === 'gravação não confirmada' || ehFalhaDoAgenteComIdLivre(t)) return true;
+  return /tempo esgotado|timeout|timed out|ETIMEDOUT|ECONNRESET|socket hang up|n[ãa]o respondeu|sem resposta|n[ãa]o est[áa] conectado|falha ao enfileirar|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH/i.test(
+    t,
   );
 }
 
