@@ -839,3 +839,10 @@ test('a regra do rosto lista o sim natural e trata a pergunta de volta como pedi
   assert.match(fonte, /inclusive o sim natural \("pode", "claro", "sem problema", "com certeza"/);
   assert.match(fonte, /pergunta de volta \("pode repetir\?", "o quê\?"\) não é resposta: repita a pergunta/);
 });
+
+// Sintético 12/12 (cenário 32): "dois anos" (vinte e dois cortado) virava menor no avisar_morador direto.
+test('prompt: idade abaixo de 12 é corte — pergunta de novo com "eu tenho", não trata como menor', () => {
+  const p = montarPrompt({ unidade: null });
+  assert.match(p, /Idade abaixo de 12 \(ex\.: "dois anos", "três"\) é o começo cortado pelo áudio/);
+  assert.match(p, /não trate como menor; pergunte de novo, uma vez: "Desculpe, não ouvi o começo\. Pode repetir a sua idade começando com eu tenho\?"/);
+});

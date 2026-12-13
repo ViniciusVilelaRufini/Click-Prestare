@@ -118,10 +118,20 @@ function separarColadas(palavras: string[]): string[] {
   const saida: string[] = [];
   for (const [i, p] of palavras.entries()) {
     // Sintético 12/12 (cenário 37): o reconhecimento de fala cola "a cento" em "acento" ("bloco acento e seis")
-    // e a unidade dita inteira virava "não achei". Só separa quando um número continua ("e seis", "seis");
-    // "o acento da palavra" e "sem acento" ficam como vieram.
+    // e a unidade dita inteira virava "não achei". Revisão: só logo depois da palavra do bloco e com o resto
+    // da centena por extenso ("e seis", "seis", "e vinte"): "Zé com acento, dois zero um" (soletração), "com
+    // acento e tudo, é o 302" e "acento um zero seis" (algarismos um a um) ficam como vieram.
     const seguinte = palavras[i + 1];
-    if (p === 'acento' && (seguinte === 'e' || numeroCerto(seguinte))) {
+    const depoisDoCento = (w: string | undefined) => {
+      const v = w === undefined || /^\d/.test(w) || AMBIGUAS.has(w) ? null : valorDaPalavra(w);
+      return v !== null && v >= 1 && v <= 99;
+    };
+    const umAUm = (w: string | undefined) => w !== undefined && /^(zero|um|dois|tres|quatro|cinco|seis|meia|sete|oito|nove)$/.test(w);
+    if (
+      p === 'acento' &&
+      PALAVRAS_BLOCO.has(palavras[i - 1] ?? '') &&
+      ((seguinte === 'e' && depoisDoCento(palavras[i + 2])) || (depoisDoCento(seguinte) && !(umAUm(seguinte) && umAUm(palavras[i + 2]))))
+    ) {
       saida.push('a', 'cento');
       continue;
     }

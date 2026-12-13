@@ -113,7 +113,23 @@ function valorDoTrecho(palavras) {
 function separarColadas(palavras) {
     const numeroCerto = (p) => p !== undefined && (/^\d+$/.test(p) || (valorDaPalavra(p) !== null && !AMBIGUAS.has(p)));
     const saida = [];
-    for (const p of palavras) {
+    for (const [i, p] of palavras.entries()) {
+        // Sintético 12/12 (cenário 37): o reconhecimento de fala cola "a cento" em "acento" ("bloco acento e seis")
+        // e a unidade dita inteira virava "não achei". Revisão: só logo depois da palavra do bloco e com o resto
+        // da centena por extenso ("e seis", "seis", "e vinte"): "Zé com acento, dois zero um" (soletração), "com
+        // acento e tudo, é o 302" e "acento um zero seis" (algarismos um a um) ficam como vieram.
+        const seguinte = palavras[i + 1];
+        const depoisDoCento = (w) => {
+            const v = w === undefined || /^\d/.test(w) || AMBIGUAS.has(w) ? null : valorDaPalavra(w);
+            return v !== null && v >= 1 && v <= 99;
+        };
+        const umAUm = (w) => w !== undefined && /^(zero|um|dois|tres|quatro|cinco|seis|meia|sete|oito|nove)$/.test(w);
+        if (p === 'acento' &&
+            PALAVRAS_BLOCO.has(palavras[i - 1] ?? '') &&
+            ((seguinte === 'e' && depoisDoCento(palavras[i + 2])) || (depoisDoCento(seguinte) && !(umAUm(seguinte) && umAUm(palavras[i + 2]))))) {
+            saida.push('a', 'cento');
+            continue;
+        }
         if (numeroCerto(saida[saida.length - 1]) && valorDaPalavra(p) === null) {
             let n = p.length - 1;
             while (n >= 3 && !(numeroCerto(p.slice(0, n)) && COLADAS.has(p.slice(n))))
