@@ -52,10 +52,11 @@ export function lerConfig(env) {
         const v = inteiroPositivo(env.VOZ_IA_ECO_MS);
         return v != null && v >= 50 && v <= 2000 ? v : 700;
       })(),
-      // Resgate da fala na cauda do meio-duplex (ia/midia-externa.js, 12/12): 'ligado' (padrão) ou
-      // 'desligado' (volta ao zerado puro). A guarda (ms depois do último quadro da IA em que energia ainda é
-      // eco) é ajustável sem deploy: 100–2000; fora disso fica 400.
-      ecoResgate: texto(env.VOZ_IA_ECO_RESGATE).toLowerCase() !== 'desligado',
+      // Resgate da fala na cauda do meio-duplex (ia/midia-externa.js, 12/12): 'medir' (padrão: calcula e conta na
+      // telemetria, não envia — até o eco real dos terminais ser medido), 'ligado' (a fala resgatada vai ao motor)
+      // ou 'desligado'. A guarda (ms depois do último quadro da IA em que energia ainda é eco) é ajustável sem
+      // deploy: 100–2000; fora disso fica 400. Ligar só com eco_alem_guarda = 0 e eco_fim_max_ms bem abaixo da guarda.
+      ecoResgate: ['ligado', 'desligado'].includes(texto(env.VOZ_IA_ECO_RESGATE).toLowerCase()) ? texto(env.VOZ_IA_ECO_RESGATE).toLowerCase() : 'medir',
       ecoGuardaMs: (() => {
         const v = inteiroPositivo(env.VOZ_IA_ECO_GUARDA_MS);
         return v != null && v >= 100 && v <= 2000 ? v : 400;

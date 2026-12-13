@@ -143,7 +143,8 @@ test('paridade: a janela padrão do simulador é a da produção (VOZ_IA_ECO_MS 
   // 12/12: o resgate da fala na cauda e a guarda também são os da produção
   assert.equal(PADROES_CAMINHO.eco_resgate, cfg.ia.ecoResgate);
   assert.equal(PADROES_CAMINHO.eco_guarda_ms, cfg.ia.ecoGuardaMs);
-  assert.equal(normalizarCaminho({ tipo: 'facial', eco_resgate: false }).eco_resgate, false);
+  assert.equal(normalizarCaminho({ tipo: 'facial', eco_resgate: false }).eco_resgate, 'desligado');
+  assert.equal(normalizarCaminho({ tipo: 'facial', eco_resgate: 'ligado' }).eco_resgate, 'ligado');
   assert.throws(() => normalizarCaminho({ tipo: 'facial', eco_resgate: 'sim' }), /eco_resgate/);
 });
 

@@ -36,7 +36,7 @@ export const PADROES_CAMINHO = Object.freeze({
   reacao_quando: 'nome',
   meio_duplex_ms: 700,
   // = cfg.ia.ecoResgate / cfg.ia.ecoGuardaMs (src/config.js): o resgate da fala na cauda.
-  eco_resgate: true,
+  eco_resgate: 'medir',
   eco_guarda_ms: 400,
   atraso_descida_ms: 150,
   jitter_ms: 20,
@@ -100,8 +100,9 @@ export function normalizarCaminho(c) {
     out.eco_db = c.eco_db;
   }
   if (c.eco_resgate != null) {
-    if (typeof c.eco_resgate !== 'boolean') throw new Error('caminho.eco_resgate precisa ser true ou false');
-    out.eco_resgate = c.eco_resgate;
+    const modo = c.eco_resgate === true ? 'ligado' : c.eco_resgate === false ? 'desligado' : c.eco_resgate;
+    if (!['ligado', 'medir', 'desligado'].includes(modo)) throw new Error('caminho.eco_resgate precisa ser ligado, medir ou desligado');
+    out.eco_resgate = modo;
   }
   return out;
 }

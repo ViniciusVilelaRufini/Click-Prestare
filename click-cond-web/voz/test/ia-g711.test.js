@@ -128,7 +128,7 @@ test('telemetria do meio-duplex: fala que atravessa o fim da cauda conta como co
   passo();
   for (let t = 0; t < 700; t += 20) { chega(t < 100 ? voz : quieto); passo(20); }
   chega(quieto);
-  assert.deepEqual({ ...midia.estatisticasEco(), energia_cauda_ms: undefined }, { caudas: 1, cortes: 0, cortado_ms: 0, max_corte_ms: 0, energia_cauda_ms: undefined, cauda_ms: 700, resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 100, guarda_ms: 400 });
+  assert.deepEqual({ ...midia.estatisticasEco(), energia_cauda_ms: undefined }, { caudas: 1, cortes: 0, cortado_ms: 0, max_corte_ms: 0, energia_cauda_ms: undefined, cauda_ms: 700, resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 100, eco_alem_guarda: 0, caudas_invalidas: 0, guarda_ms: 400, resgate: 'medir' });
 
   // 2ª fala da IA; o visitante começa a responder 300 ms depois do envio e segue falando.
   midia.tocar(Buffer.alloc(640, 1));
@@ -192,7 +192,7 @@ test('resgate: resposta que começa a 450 ms e atravessa o fim da cauda chega in
   const e = midia.estatisticasEco();
   assert.equal(e.resgates, 1);
   assert.equal(e.resgatado_ms, 260, '12 quadros de fala + 1 de silêncio antes (o começo da palavra)');
-  assert.equal(e.resgate_inicio_min_ms, 440);
+  assert.equal(e.resgate_inicio_min_ms, 460);
   assert.equal(e.cortes, 1, 'a telemetria do corte segue igual');
   await midia.fechar();
 });
@@ -242,14 +242,14 @@ test('resgate: a guarda é ajustável (VOZ_IA_ECO_GUARDA_MS)', async () => {
 });
 
 /** Mídia com o relógio e os pacotes na mão (carimbo do RTP explícito), para rajadas e interrupções. */
-async function midiaNaMao() {
+async function midiaNaMao({ modo = 'ligado' } = {}) {
   const dgram = dgramFalso();
   const relogio = () => relogio.agora;
   relogio.agora = 5_000_000;
   const pendentes = [];
   const agendar = (fn) => { pendentes.push(fn); };
   const passo = (ms = 20) => { relogio.agora += ms; for (const fn of pendentes.splice(0)) fn(); };
-  const midia = await abrirMidiaExterna({ dgram, relogio, agendar, formato: 'ulaw', silencioAposFalaMs: 700 });
+  const midia = await abrirMidiaExterna({ dgram, relogio, agendar, formato: 'ulaw', silencioAposFalaMs: 700, resgateEco: modo });
   const socket = dgram.sockets[0];
   const recebidos = [];
   midia.aoAudio((pcm, info) => recebidos.push({ pcm, info }));
@@ -257,11 +257,14 @@ async function midiaNaMao() {
   const quieto = Buffer.alloc(160, amostraParaUlaw(0));
   let seq = 1;
   let ts = 0;
-  /** Um quadro gravado agora (ts avança 160); `chegar: false` só grava (fica para a rajada). */
+  /** Um quadro gravado agora (ts avança 160); `chegar: false` só grava (fica para a rajada); `duplicar` manda 2 vezes. */
   const presos = [];
-  const quadro = (comVoz, { chegar = true } = {}) => {
-    const pacote = montarRtp({ pt: 0, seq: seq++, ts: (ts += 160), ssrc: 9, carga: comVoz ? voz : quieto });
-    if (chegar) socket.receber(pacote); else presos.push(pacote);
+  const quadro = (comVoz, { chegar = true, duplicar = false, saltoTs = 0, ssrc = 9 } = {}) => {
+    ts += saltoTs;
+    const pacote = montarRtp({ pt: 0, seq: seq++, ts: (ts += 160), ssrc, carga: comVoz ? voz : quieto });
+    if (!chegar) { presos.push(pacote); return; }
+    socket.receber(pacote);
+    if (duplicar) socket.receber(pacote);
   };
   const soltar = () => { for (const pk of presos.splice(0)) socket.receber(pk); };
   quadro(false);
@@ -313,4 +316,84 @@ test('revisão: a IA volta a falar no meio da cauda — a fala da cauda anterior
   quadro(false);
   assert.equal(resgatados(), 0);
   await midia.fechar();
+});
+
+/** Eco de "...anos ou mais?": energia 0–180 ms ("anos"), pausa 200–220, energia 240–400 ("mais"). */
+const ecoComPausa = (t) => (t < 200) || (t >= 240 && t < 400);
+
+test('revisão 2: rajada do 4G logo no COMEÇO da cauda — o eco "mais" não passa da guarda (âncora no quadro menos atrasado)', async () => {
+  const { midia, passo, quadro, soltar, resgatados } = await midiaNaMao();
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 300; t += 20) { quadro(ecoComPausa(t), { chegar: false }); passo(20); } // 0..280 presos
+  soltar(); // chegam juntos a ~300 ms
+  for (let t = 300; t < 700; t += 20) { quadro(ecoComPausa(t)); passo(20); }
+  quadro(false);
+  assert.equal(resgatados(), 0);
+  assert.equal(midia.estatisticasEco().resgates, 0);
+  await midia.fechar();
+});
+
+test('revisão 2: pacote duplicado não dobra a pausa nem a duração (estalo de 80 ms depois de 1 quadro quieto)', async () => {
+  const { midia, passo, quadro, resgatados } = await midiaNaMao();
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) {
+    const energia = t < 420 || (t >= 440 && t < 520);
+    quadro(energia, { duplicar: t >= 400 && t < 540 });
+    passo(20);
+  }
+  quadro(false);
+  assert.equal(resgatados(), 0);
+  await midia.fechar();
+});
+
+test('revisão 2: salto do carimbo RTP ou outro SSRC no meio da cauda invalidam o resgate', async () => {
+  for (const salto of [{ saltoTs: 80000 }, { ssrc: 77 }]) {
+    const { midia, passo, quadro, resgatados } = await midiaNaMao();
+    midia.tocar(Buffer.alloc(640, 1));
+    passo();
+    for (let t = 0; t < 700; t += 20) { quadro(ecoComPausa(t), t === 200 ? salto : t > 200 && salto.ssrc ? salto : {}); passo(20); }
+    quadro(false);
+    assert.equal(resgatados(), 0, JSON.stringify(salto));
+    assert.equal(midia.estatisticasEco().caudas_invalidas, 1);
+    await midia.fechar();
+  }
+});
+
+test('revisão 2: o eco medido junta as pausas entre palavras (até 400 ms, não 200) e conta a guarda curta', async () => {
+  const { midia, passo, quadro } = await midiaNaMao();
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { quadro(ecoComPausa(t)); passo(20); }
+  quadro(false);
+  let e = midia.estatisticasEco();
+  assert.equal(e.eco_fim_max_ms, 400);
+  assert.equal(e.eco_alem_guarda, 0);
+  // eco que vai até 520 ms: passou da guarda de 400
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { quadro(t < 520); passo(20); }
+  quadro(false);
+  e = midia.estatisticasEco();
+  assert.equal(e.eco_fim_max_ms, 520);
+  assert.equal(e.eco_alem_guarda, 1);
+  await midia.fechar();
+});
+
+test('modo medir (padrão da produção): conta o que resgataria, mas não envia nada ao motor', async () => {
+  const { midia, passo, quadro, resgatados } = await midiaNaMao({ modo: 'medir' });
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { quadro(t >= 450); passo(20); }
+  quadro(true);
+  assert.equal(resgatados(), 0);
+  const e = midia.estatisticasEco();
+  assert.equal(e.resgates, 1);
+  assert.equal(e.resgate, 'medir');
+  assert.equal(e.resgate_inicio_min_ms, 460);
+  await midia.fechar();
+  const padrao = await abrirMidiaExterna({ dgram: dgramFalso(), formato: 'ulaw', silencioAposFalaMs: 700, agendar: () => {} });
+  assert.equal(padrao.estatisticasEco().resgate, 'medir');
+  await padrao.fechar();
 });

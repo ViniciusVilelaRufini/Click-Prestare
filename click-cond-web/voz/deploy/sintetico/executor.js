@@ -271,7 +271,7 @@ export async function executarCenario(cenario, opcoes) {
           ecoDb: caminho.eco_db,
           ecoCaudaMs: caminho.eco_cauda_ms,
         });
-        const m = await abrirMidiaPeloFacial({ facial, silencioAposFalaMs: caminho.meio_duplex_ms, resgateEco: caminho.eco_resgate !== false, guardaEcoMs: caminho.eco_guarda_ms ?? 400, relogio, log });
+        const m = await abrirMidiaPeloFacial({ facial, silencioAposFalaMs: caminho.meio_duplex_ms, resgateEco: caminho.eco_resgate ?? 'medir', guardaEcoMs: caminho.eco_guarda_ms ?? 400, relogio, log });
         midias.push(m);
         return m;
       }
