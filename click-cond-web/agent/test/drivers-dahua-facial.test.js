@@ -510,25 +510,77 @@ test('N2 acertarRelogio: getCurrentTime em formato inesperado não quebra e aind
 const PIN = '123456';
 const QR = '987654321098';
 
-/** Aparelho falso para o cadastro com credencial: responde por URL. */
-function aparelhoCadastro({ usuarios = [], cartoes = null, listaQuebrada = false, cartaoRecusado = false } = {}) {
-  return aparelhoRpc2((_c, req) => {
-    if (/AccessUser\.cgi\?action=list/.test(req.url)) {
-      return listaQuebrada ? { texto: 'lixo<html>' } : { texto: JSON.stringify({ UserList: usuarios }) };
+/**
+ * Aparelho falso COM ESTADO para o cadastro com credencial: usuários e cartões
+ * mudam com insertMulti/removeMulti. `listaCartoes` troca a resposta da
+ * consulta de cartões ('http500' | 'lixo' | 'cheia'); `cartaoNaoSai` faz o
+ * removeMulti de cartão responder OK sem remover; `rostoRecusado`,
+ * `cartaoRecusado` e `desfazerFalha` (removeMulti de usuário depois de um
+ * insert) simulam recusas.
+ */
+function aparelhoCadastro({
+  usuarios = [],
+  cartoes = null,
+  listaQuebrada = false,
+  cartaoRecusado = false,
+  rostoRecusado = false,
+  listaCartoes = null,
+  cartaoNaoSai = false,
+  desfazerFalha = false,
+} = {}) {
+  const estado = { usuarios: [...usuarios], cartoes: cartoes ? [...cartoes] : [], inseriu: false };
+  const params = (url, nome) =>
+    [...new URL(url, 'http://x').searchParams.entries()].filter(([k]) => k.startsWith(`${nome}[`)).map(([, v]) => v);
+  const ERRO = 'Error\r\nBad Request!\r\n';
+  const OK = 'OK\r\n';
+  const p = aparelhoRpc2((corpo, req) => {
+    if (req.url === '/RPC2' && corpo && corpo.method === 'UserInfo.removeMulti') {
+      const ids = corpo.params.UserList.map((u) => u.UserID);
+      estado.usuarios = estado.usuarios.filter((u) => !ids.includes(u.UserID));
+      return { texto: '{"result":true}' };
     }
+    if (/AccessUser\.cgi\?action=list/.test(req.url)) {
+      return listaQuebrada ? { texto: 'lixo<html>' } : { texto: JSON.stringify({ UserList: estado.usuarios }) };
+    }
+    if (/AccessUser\.cgi\?action=removeMulti/.test(req.url)) {
+      if (desfazerFalha && estado.inseriu) return { texto: ERRO };
+      const ids = params(req.url, 'UserIDList');
+      estado.usuarios = estado.usuarios.filter((u) => !ids.includes(u.UserID));
+      return { texto: OK };
+    }
+    if (/AccessUser\.cgi\?action=insertMulti/.test(req.url)) {
+      const novo = corpo.UserList[0];
+      if (estado.usuarios.some((u) => u.UserID === novo.UserID)) return { status: 400, texto: ERRO };
+      estado.usuarios.push({ ...novo });
+      estado.inseriu = true;
+      return { texto: OK };
+    }
+    if (/AccessFace\.cgi/.test(req.url) && rostoRecusado) return { status: 400, texto: ERRO };
     if (/recordFinder\.cgi\?action=find&name=AccessControlCard&/.test(req.url)) {
-      if (cartoes === null) return { texto: 'found=0\r\n' };
+      if (listaCartoes === 'http500') return { status: 500, texto: '' };
+      if (listaCartoes === 'lixo') return { texto: '<html>login</html>' };
+      if (listaCartoes === 'cheia') return { texto: 'found=1024\r\n' };
       return {
         texto:
-          `found=${cartoes.length}\r\n` +
-          cartoes.map((c, i) => `records[${i}].CardNo=${c.CardNo}\r\nrecords[${i}].UserID=${c.UserID}\r\n`).join(''),
+          `found=${estado.cartoes.length}\r\n` +
+          estado.cartoes.map((c, i) => `records[${i}].CardNo=${c.CardNo}\r\nrecords[${i}].UserID=${c.UserID}\r\n`).join(''),
       };
     }
-    if (cartaoRecusado && /AccessCard\.cgi\?action=insertMulti/.test(req.url)) {
-      return { status: 400, texto: `Error\r\nBad Request! card ${QR} user ${PIN}\r\n` };
+    if (/AccessCard\.cgi\?action=removeMulti/.test(req.url)) {
+      if (!cartaoNaoSai) {
+        const nums = params(req.url, 'CardNoList');
+        estado.cartoes = estado.cartoes.filter((c) => !nums.includes(c.CardNo));
+      }
+      return { texto: OK };
     }
-    return { texto: 'OK\r\n' };
+    if (/AccessCard\.cgi\?action=insertMulti/.test(req.url)) {
+      if (cartaoRecusado) return { status: 400, texto: `Error\r\nBad Request! card ${QR} user ${PIN}\r\n` };
+      estado.cartoes.push({ ...corpo.CardList[0] });
+      return { texto: OK };
+    }
+    return { texto: OK };
   });
+  return p.then((ap) => ({ ...ap, estado }));
 }
 
 function capturarLogs() {
@@ -771,8 +823,8 @@ test('AccessControl ao vivo: Method 21 → { UserID, metodo: "senha" }; 0 e 26 t
   }
 });
 
-test('AccessControl ao vivo: Method 14 e 43 → "qr"; 1 e 4 → "cartao" (o evento não carrega o número do cartão)', () => {
-  const casos = { 14: 'qr', 43: 'qr', 1: 'cartao', 4: 'cartao' };
+test('AccessControl ao vivo: Method 14 e 43 → "qr"; 1 → "cartao" (o evento não carrega o número do cartão)', () => {
+  const casos = { 14: 'qr', 43: 'qr', 1: 'cartao' };
   for (const [Method, metodo] of Object.entries(casos)) {
     const { eventos } = consumir(blocoAccessControl({ Status: 1, UserID: PIN, ErrorCode: 0, Method: Number(Method), CardNo: QR }));
     assert.deepEqual(eventos, [{ UserID: PIN, metodo }], `Method ${Method}`);
@@ -795,6 +847,7 @@ test('AccessControl ao vivo: negado (Status 0 / ErrorCode ≠ 0), sem UserID ou 
     { Status: 1, UserID: '', ErrorCode: 0, Method: 21 },
     { Status: 1, ErrorCode: 0, Method: 21 },
     { Status: 1, UserID: PIN, ErrorCode: 0, Method: 99 },
+    { Status: 1, UserID: PIN, ErrorCode: 0, Method: 4 }, // 4 = abertura remota na tabela da Dahua
     { Status: 1, UserID: PIN, ErrorCode: 0 },
   ]) {
     assert.deepEqual(consumir(blocoAccessControl(dados)).eventos, [], JSON.stringify(dados));
@@ -880,6 +933,138 @@ test('PIN enroll: credencial sem senha é recusada SEM falar com o aparelho', as
       assert.match(r.error, /credencial/);
     }
     assert.equal(ap.chamadas.length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- revisão 1: credencial meio gravada e cartão antigo fail-closed ----------
+
+const usuarioNoAparelho = (ap, id) => ap.estado.usuarios.some((u) => u.UserID === id);
+const iUlt = (ap, re) => ap.chamadas.map((c) => re.test(c.url)).lastIndexOf(true);
+
+test('rev1 rollback: rosto recusado com credencial → o usuário (que já abriria pelo PIN) é desfeito; ok:false', async () => {
+  const ap = await aparelhoCadastro({ rostoRecusado: true });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN, fotoBase64: 'Zm90bw==',
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha', nova: true },
+    });
+    assert.equal(r.ok, false);
+    assert.notEqual(r.conflito, true);
+    assert.equal(usuarioNoAparelho(ap, PIN), false, 'usuário desfeito');
+    assert.ok(iUlt(ap, /AccessUser\.cgi\?action=removeMulti/) > iUlt(ap, /AccessUser\.cgi\?action=insertMulti/));
+    assert.ok(!ap.chamadas.some((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url)), 'cartão não gravado');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev1 rollback: cartão recusado → usuário desfeito; reenvio nova=true depois do desfazer não é conflito', async () => {
+  const ap = await aparelhoCadastro({ cartaoRecusado: true });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '135790', credencial: { senha: '135790', cartao: QR, modo: 'id_e_senha', nova: true } };
+    const r = await dahua.executar(ap.device, cmd);
+    assert.equal(r.ok, false);
+    assert.equal(usuarioNoAparelho(ap, '135790'), false, 'usuário desfeito');
+    // Reenvio sem cartão (aparelho que deixou de ler QR): grava, sem conflito.
+    const r2 = await dahua.executar(ap.device, { ...cmd, credencial: { senha: '135790', modo: 'id_e_senha', nova: true } });
+    assert.equal(r2.ok, true, JSON.stringify(r2));
+    assert.equal(usuarioNoAparelho(ap, '135790'), true);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev1 rollback: rosto recusado e reenvio nova=true SEM foto → grava, sem conflito', async () => {
+  const ap = await aparelhoCadastro({ rostoRecusado: true });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '246801', fotoBase64: 'Zm90bw==', credencial: { senha: '246801', modo: 'id_e_senha', nova: true } };
+    assert.equal((await dahua.executar(ap.device, cmd)).ok, false);
+    const r2 = await dahua.executar(ap.device, { ...cmd, fotoBase64: undefined });
+    assert.equal(r2.ok, true, JSON.stringify(r2));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev1 rollback: desfazer falha → usuário fica marcado como nosso; reenvio nova=true não vira conflito', async () => {
+  const ap = await aparelhoCadastro({ rostoRecusado: true, desfazerFalha: true });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '357913', fotoBase64: 'Zm90bw==', credencial: { senha: '357913', modo: 'id_e_senha', nova: true } };
+    assert.equal((await dahua.executar(ap.device, cmd)).ok, false);
+    assert.equal(usuarioNoAparelho(ap, '357913'), true, 'o fake recusou o desfazer');
+    const r2 = await dahua.executar(ap.device, { ...cmd, fotoBase64: undefined });
+    assert.notEqual(r2.conflito, true, JSON.stringify(r2));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev1 regra 4: nova=true e a memória A10 diz que o usuário é nosso → replace (remove + insere), não conflito', async () => {
+  const ap = await aparelhoCadastro();
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '468024', userTimes: 2, credencial: { senha: '468024', modo: 'id_e_senha', nova: true } };
+    assert.equal((await dahua.executar(ap.device, cmd)).ok, true);
+    const antes = ap.chamadas.length;
+    const r2 = await dahua.executar(ap.device, { ...cmd, nome: 'Outro nome' });
+    assert.equal(r2.ok, true, JSON.stringify(r2));
+    const depois = ap.chamadas.slice(antes);
+    const iRem = depois.findIndex((c) => /AccessUser\.cgi\?action=removeMulti/.test(c.url));
+    const iIns = depois.findIndex((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url));
+    assert.ok(iRem >= 0 && iIns > iRem, 'replace');
+    assert.equal(ap.estado.usuarios.find((u) => u.UserID === '468024').UserName, 'Outro nome');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+for (const [rotulo, opcoes] of [
+  ['consulta de cartões HTTP 500', { listaCartoes: 'http500' }],
+  ['consulta de cartões não interpretável', { listaCartoes: 'lixo' }],
+  ['consulta de cartões cheia (1024, inconclusiva)', { listaCartoes: 'cheia' }],
+  ['cartão antigo não sai (releitura ainda mostra)', { cartoes: [{ CardNo: '111111111111', UserID: PIN }], cartaoNaoSai: true }],
+]) {
+  test(`rev1 fail-closed com cartão: ${rotulo} → cartão novo NÃO é gravado, usuário desfeito, erro mascarado`, async () => {
+    const ap = await aparelhoCadastro(opcoes);
+    try {
+      const r = await dahua.executar(ap.device, {
+        type: 'enroll', nome: 'V', externalId: PIN,
+        credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
+      });
+      assert.equal(r.ok, false);
+      assert.match(r.error, /cart/);
+      assert.ok(!r.error.includes(PIN) && !r.error.includes(QR), r.error);
+      assert.ok(!ap.chamadas.some((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url)), 'cartão novo não gravado');
+      assert.equal(usuarioNoAparelho(ap, PIN), false, 'usuário desfeito');
+    } finally {
+      await ap.fechar();
+    }
+  });
+}
+
+test('rev1: SEM cartão novo, consulta de cartões falhar não bloqueia (melhor esforço)', async () => {
+  const ap = await aparelhoCadastro({ listaCartoes: 'http500' });
+  try {
+    const r = await dahua.executar(ap.device, { type: 'enroll', nome: 'V', externalId: PIN, credencial: { senha: PIN, modo: 'id_e_senha' } });
+    assert.equal(r.ok, true);
+    assert.equal(usuarioNoAparelho(ap, PIN), true);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev1 remove_users (varredura): ID de credencial sai com o cartão; ID não numérico não consulta cartão', async () => {
+  const ap = await aparelhoCadastro({
+    usuarios: [{ UserID: PIN }, { UserID: 'pessoa_1' }],
+    cartoes: [{ CardNo: '333333333333', UserID: PIN }, { CardNo: '44', UserID: 'pessoa_1' }],
+  });
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove_users', faceIds: [PIN, 'pessoa_1'] });
+    assert.equal(r.ok, true);
+    assert.deepEqual(ap.estado.cartoes.map((c) => c.CardNo), ['44']);
+    const consultas = ap.chamadas.filter((c) => /name=AccessControlCard&/.test(c.url));
+    assert.ok(consultas.length > 0 && consultas.every((c) => /condition\.UserID=123456&/.test(c.url)));
   } finally {
     await ap.fechar();
   }
