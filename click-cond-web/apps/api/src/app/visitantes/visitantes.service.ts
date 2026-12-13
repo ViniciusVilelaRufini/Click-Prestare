@@ -1,4 +1,5 @@
 import { diaSemanaBrasilia, formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
+import { DeviceInstrucao, devicesParaInstrucao, instrucaoPin } from '../facial/instrucao-pin.util';
 import { rotuloAptoBloco } from './rotulo-apto-bloco.util';
 import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import {
@@ -5192,11 +5193,22 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       });
       for (const f of fora) pessoasAlheias.add(Number(f.id_pessoa));
     }
-    return list.map((v: any) => ({
+    // Instrução do PIN nos terminais: uma consulta por condomínio da lista (a lista tem o passe do visitante).
+    const devicesPorCondominio = new Map<number, DeviceInstrucao[]>();
+    for (const idCond of new Set(list.map((v: any) => Number(v.id_condominio)).filter(Boolean))) {
+      devicesPorCondominio.set(idCond, await devicesParaInstrucao(this.prisma as any, idCond));
+    }
+    return list.map((v: any) => {
+      const pinVisivel = aptosPermitidos.includes(Number(v.id_apartamento)) && (!v.data_saida || pinSobreviveASaida(v));
+      return {
       ...this.mapVisitaParaRespostaLegada(v, {
         recortar,
         semFotoDaPessoa: pessoasAlheias.has(Number(v.id_pessoa)),
       }),
+      instrucao_pin:
+        pinVisivel && v.codigo_acesso
+          ? instrucaoPin(devicesPorCondominio.get(Number(v.id_condominio)) ?? [], String(v.codigo_acesso), true)
+          : null,
       // O PIN é uma credencial física: somente uma conta vinculada ao
       // apartamento exato da visita ativa pode recebê-lo no app. A que já saiu
       // mas segue liberada com término futuro ("Esta semana"/"Sempre que vier")
@@ -5207,7 +5219,8 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       temPinAtivo: Boolean(v.codigo_acesso && (!v.data_saida || pinSobreviveASaida(v))),
       apartamento: v.apartamento,
       condominio_nome: v.condominio?.nome || null,
-    }));
+      };
+    });
   }
 
   private async listarPendentesViaPessoasVisitas(idCondominio: number | undefined, payload?: JwtPayload) {

@@ -307,6 +307,9 @@ class ResultadoCadastroEAbrir {
   /// a validade escolhida sem data. Ausente (API antiga) não conta.
   final bool validadeSemFim;
 
+  /// Como o visitante usa o PIN nos terminais do condomínio (API antiga: null).
+  final String? instrucaoPin;
+
   const ResultadoCadastroEAbrir({
     required this.ok,
     required this.aberto,
@@ -319,6 +322,7 @@ class ResultadoCadastroEAbrir {
     this.reaproveitada = false,
     this.validadeAte,
     this.validadeSemFim = false,
+    this.instrucaoPin,
   });
 
   factory ResultadoCadastroEAbrir.fromJson(Map<String, dynamic> j) => ResultadoCadastroEAbrir(
@@ -333,6 +337,7 @@ class ResultadoCadastroEAbrir {
         reaproveitada: j['reaproveitada'] == true,
         validadeAte: DateTime.tryParse('${j['validade_ate'] ?? ''}'),
         validadeSemFim: j.containsKey('validade_ate') && j['validade_ate'] == null,
+        instrucaoPin: _textoOuNull(j['instrucao_pin']),
       );
 }
 

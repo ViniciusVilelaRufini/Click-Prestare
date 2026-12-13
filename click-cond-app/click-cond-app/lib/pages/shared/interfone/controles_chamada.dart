@@ -551,10 +551,13 @@ String textoDoPin({
   DateTime? validadeAte,
   DateTime? agora,
   bool semData = false,
+  String? instrucao,
 }) {
   final cond = condominio.trim().isEmpty ? 'condomínio' : condominio.trim();
   final vale = textoDaValidade(validade: validade, validadeAte: validadeAte, agora: agora, semData: semData);
-  return 'Seu código de acesso ao $cond é $pin. Vale $vale. Digite no leitor do portão.';
+  // `instrucao` vem da API (como usar o PIN nos terminais do condomínio); sem ela, o texto de sempre.
+  final como = (instrucao ?? '').trim().isEmpty ? 'Digite no leitor do portão.' : instrucao!.trim();
+  return 'Seu código de acesso ao $cond é $pin. Vale $vale. $como';
 }
 
 /// Uma opção do seletor de validade (Só hoje / Esta semana / Sempre que vier).
