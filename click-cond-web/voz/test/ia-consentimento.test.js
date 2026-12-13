@@ -491,3 +491,45 @@ test('revisão: à pergunta aberta ("Qual a sua idade?", "Quantos anos você tem
   // A pergunta de sim ou não continua aceitando o "tenho".
   assert.equal(idadeNaFala(conversa('sim', 'Tenho.')).avaliacao, 'maior');
 });
+
+test('integração: a negação depois do número ("Dezoito não, moça.", "Tenho 18 não.") é menor e não leva o rosto', () => {
+  const negadas = ['Dezoito não, moça.', 'Não, 18 não.', 'Tenho 18 não.', 'Tenho dezoito anos não.', 'Mais de 18 não.', 'Pode repetir? Tenho 18 não.'];
+  for (const f of negadas) {
+    assert.equal(avaliarIdade(f), 'menor', f);
+    const c = conferirConsentimento(conversa('Sim.', f), tudo);
+    assert.equal(c.maior_idade, false, f);
+    assert.equal(c.prova.idade_anos, undefined, f);
+  }
+  // acima de 18 negado não decide (a IA pergunta); a correção para outra idade e o "não" que não fecha a frase seguem
+  assert.equal(avaliarIdade('Quarenta não, moça.'), 'ambigua');
+  for (const f of ['Dezoito não, vinte e oito.', 'Tenho 40 anos, não tenho problema com isso.', 'Dezessete, não, vinte e sete.']) assert.equal(avaliarIdade(f), 'maior', f);
+  assert.equal(avaliarIdade('Tenho 17, não 18.'), 'menor');
+});
+
+test('integração: "18 daqui a pouco", "em março", "esse ano", "só em janeiro" e "vou pra 18" ainda são 17', () => {
+  for (const f of ['Dezoito daqui a pouco.', 'Dezoito em março.', 'Dezoito esse ano.', 'Dezoito só em janeiro.', 'Vou pra 18.', 'Tô indo pra 18.', 'Vou ter 18 no fim do ano.']) {
+    assert.equal(avaliarIdade(f), 'menor', f);
+    assert.equal(conferirConsentimento(conversa('Sim.', f), tudo).maior_idade, false, f);
+  }
+  for (const f of ['Fiz 18 em março.', 'Completei 18 esse ano.', 'Tenho 30, faço 31 em março.']) assert.equal(avaliarIdade(f), 'maior', f);
+});
+
+test('integração: "porque não" sem a interrogação é dúvida; "por que não?" segue sim', () => {
+  for (const f of ['Porque não.', 'Porque não', 'Ah, porque não.']) {
+    assert.equal(respostaSim(f), false, f);
+    assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'ambigua', f);
+  }
+  for (const f of ['Por que não?', 'Por que não, né?', 'Ué, por que não? Pode tirar.']) assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'sim', f);
+  assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, 'Porque não quero.')).avaliacao, 'nao');
+});
+
+test('integração: a hesitação ao rosto é dúvida como na idade; "num pode" e "pode esquecer" não são sim', () => {
+  for (const f of ['Acho que sim.', 'Pode ser que sim.', 'Eu acho.', 'Sei não.', 'Pode deixar.', 'Pode esquecer.', 'Num pode.', 'Pode... acho que pode.']) {
+    assert.equal(respostaSim(f), false, f);
+    assert.notEqual(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'sim', f);
+    assert.equal(conferirConsentimento(conversa(f, 'Tenho 30.'), tudo).consentimento_rosto, false, f);
+  }
+  for (const f of ['Acho que sim.', 'Pode ser que sim.', 'Eu acho.', 'Sei não.', 'Pode deixar.']) assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'ambigua', f);
+  for (const f of ['Acho que não.', 'Num quero.', 'Esquece.']) assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'nao', f);
+  for (const f of ['Sim.', 'Pode.', 'Pode sim.', 'Pode ser.', 'Claro.']) assert.equal(respostaSim(f), true, f);
+});

@@ -274,3 +274,10 @@ test('nome#12: nomeEstrangeiro prefere "me llamo"/"my name is" e não pega "soy 
   }
   assert.equal(ehNomeDoVisitante('Juan Pérez', ['Hola, soy de Argentina', 'me llamo Juan Pérez']), true);
 });
+
+test('integração: "pouco" e "mais ou menos" no meio de outra coisa, com o "falo", não negam o português', () => {
+  for (const r of ['Falo, tô com pouco tempo.', 'Falo, pode falar um pouco mais alto?', 'Falo, é que a ligação tá ruim, tô ouvindo pouco.', 'Falo, moço, mais ou menos o que você precisa?', 'Nem um pouco estrangeiro, falo.']) {
+    assert.equal(negouPortugues(conversaLingua(r)), false, r);
+  }
+  for (const r of ['Só um pouco.', 'Falo pouco.', 'Sim, um pouquinho.', 'Mais ou menos, moça.', 'A little bit.']) assert.equal(negouPortugues(conversaLingua(r)), true, r);
+});

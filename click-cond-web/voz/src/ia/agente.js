@@ -73,7 +73,7 @@ const silencioSigaSemDado = (dado) => (dado === 'documento'
 /**
  * Revisão 12/12: seguir sem o dado + "com o pedido pendente, nunca despede" transformavam o abandono em
  * pedido ao morador e em chamada aberta até o teto. Seguir sem o dado só com sinal de que a pessoa está lá
- * (voz depois da pergunta repetida, ou o pedido de tempo dito à pergunta); e o pedido feito assim, sem a
+ * (fala transcrita depois da pergunta repetida, ou o pedido de tempo dito à pergunta); e o pedido feito assim, sem a
  * pessoa falar mais nada, despede depois de 2 janelas da espera do morador.
  */
 const MAX_JANELAS_PEDIDO_CALADO = 2;
@@ -979,12 +979,16 @@ export function criarAgente({
     }
   }
 
-  /** Revisão 12/12: sinal de que a pessoa ainda está no portão depois da pergunta de dado repetida. */
+  /**
+   * Revisão 12/12: sinal de que a pessoa ainda está no portão depois da pergunta de dado repetida — uma
+   * fala transcrita dela: o pedido de tempo dito à pergunta, ou uma fala final depois de repetir. Integração
+   * (12/12): a voz do VAD sozinha (RMS) não conta — moto, TV, chuva e vento passam do limiar, e o "siga sem
+   * o dado" virava pedido ao morador (push e 2 janelas de 45 s) para quem já tinha ido embora.
+   */
   function pessoaNoPortao() {
     const sil = s.silencio;
     if (sil.falouNoDado) return true; // "peraí, vou pegar o documento" dito à pergunta
-    const vad = s.midia?.ultimaFalaEm?.();
-    return Number.isFinite(vad) && sil.reperguntouEm != null && vad > Math.max(sil.reperguntouEm, s.audioAte);
+    return sil.reperguntouEm != null && s.ultimaFalaVisitanteEm != null && s.ultimaFalaVisitanteEm > sil.reperguntouEm;
   }
 
   function despedirPeloSilencio(texto, segundosCalado) {

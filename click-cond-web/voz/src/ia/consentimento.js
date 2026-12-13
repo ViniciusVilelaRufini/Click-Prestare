@@ -40,8 +40,9 @@ function pontuada(v) {
 const semVirgula = (p) => p.replace(/,/g, ' ').replace(/\s+/g, ' ').trim();
 
 const SIM = /\b(sim|pode|autorizo|claro|uhum|aham|ahan|unhum)\b/;
-// "sem" conta como negação ("pode sem foto", "prefiro sem").
-const NEGACAO = /\b(nao|nem|nunca|jamais|negativo|sem|deixa)\b/;
+// "sem" conta como negação ("pode sem foto", "prefiro sem"). Integração (12/12): o "num" coloquial ("Num
+// pode.") e o "esquece" ("Pode esquecer.") também — viravam o sim do "pode".
+const NEGACAO = /\b(nao|nem|nunca|jamais|negativo|sem|deixa|num|esquece|esquecer|esqueca)\b/;
 /**
  * Desencontros (12/12): o sim claro do pt-BR sem a palavra "sim" — as formas que a idade já aceitava
  * ("com certeza", "lógico", "positivo"), "beleza", "aceito" e as grafias do uhum no reconhecimento
@@ -51,8 +52,10 @@ const NEGACAO = /\b(nao|nem|nunca|jamais|negativo|sem|deixa)\b/;
 const SIM_EXTRA = /\b(aceito|concordo|logico|obvio|positivo|perfeitamente|autorizado|permito|beleza|aha|mhm)\b|\bcom certeza\b/;
 // Revisão (12/12): "hum hum" só é o uhum como a fala inteira ("Hum… hum, sei lá" é dúvida).
 const SO_HUM_HUM = /^(?:hum ?){2,}$/;
-// Revisão (12/12): dúvida não é sim nem recusa — a IA pergunta de novo.
-const DUVIDA = /\b(?:sei la|nao sei|talvez)\b/;
+// Revisão (12/12): dúvida não é sim nem recusa — a IA pergunta de novo. Integração (12/12): a mesma dúvida
+// da idade ("acho que sim" é ambígua em avaliarIdade) vale para o rosto — "Acho que sim.", "Pode ser que
+// sim.", "Eu acho.", "Sei não." — e "Pode deixar." (deixar de tirar? deixa comigo?) não é o sim.
+const DUVIDA = /\b(?:sei la|nao sei|sei nao|talvez|acho que|eu acho|pode ser que|pode deixar)\b/;
 const DUVIDA_G = new RegExp(DUVIDA.source, 'g');
 /**
  * Concordância idiomática (desencontros 12/12): "sem problema", "não tem problema", "não me importo",
@@ -63,9 +66,24 @@ const DUVIDA_G = new RegExp(DUVIDA.source, 'g');
  * sem a pontuação, "Por quê? Não autorizo." e "Porque não quero" viravam o "por que não" do sim e iam
  * como prova do consentimento.
  */
-const CONCORDANCIA = /\b(?:sem problemas?(?: nenhum| algum)?|nao tem problemas?(?: nenhum| algum)?(?: nao(?= ,|$))?|nenhum problema|problema nenhum|nao vejo problemas?|nao ha problemas?|nao me importo|sem duvidas?(?: nenhuma| alguma)?)\b|\b(?:tem problema (?:nenhum|nao)|por que nao|porque nao|como nao)(?= ,|$)/g;
+const CONCORDANCIA = /\b(?:sem problemas?(?: nenhum| algum)?|nao tem problemas?(?: nenhum| algum)?(?: nao(?= ,|$))?|nenhum problema|problema nenhum|nao vejo problemas?|nao ha problemas?|nao me importo|sem duvidas?(?: nenhuma| alguma)?)\b|\b(?:tem problema (?:nenhum|nao)|como nao)(?= ,|$)/g;
+/**
+ * Integração (12/12): "por que não" só é o sim com a interrogação ("Por que não?", "Por que não, né?") —
+ * "Porque não." e "Porque não" são a recusa seca ("porque não [quero]"), e o reconhecimento não separa
+ * "porque" de "por que". Sem o "?" (ou na grafia "porque"), fica dúvida: a IA pergunta de novo.
+ */
+const POR_QUE_NAO_PERGUNTA = /\bpor que nao\s*\?/g;
+const interrogativa = (texto) => /\?\s*$/.test(String(texto ?? ''));
+const semAcento = (texto) => String(texto ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 /** A concordância lida na fala pontuada; devolve o texto sem pontuação (como simples). */
-const concordancia = (texto) => semVirgula(pontuada(texto).replace(CONCORDANCIA, ' sim '));
+const concordancia = (texto) => {
+  let p = pontuada(semAcento(texto).replace(POR_QUE_NAO_PERGUNTA, ' sim , ')).replace(CONCORDANCIA, ' sim ');
+  if (interrogativa(texto)) p = p.replace(/\bpor que nao(?= ,|$)/g, ' sim ');
+  return semVirgula(p);
+};
+/** A fala sem pontuação com o "porque não" que não é o sim ("Porque não.") virado dúvida (rostoNaFala). */
+const porQueNaoDuvida = (texto) => semVirgula(pontuada(semAcento(texto).replace(POR_QUE_NAO_PERGUNTA, ' , ')).replace(
+  interrogativa(texto) ? /\bporque nao(?= ,|$)/g : /\bpor ?que nao(?= ,|$)/g, ' talvez '));
 
 /**
  * Pergunta de volta e pedido de repetição (desencontros 12/12): "Pode repetir?" tinha o "pode" do sim e
@@ -153,6 +171,12 @@ const IDADE_MAXIMA_PLAUSIVEL = 120;
 // como 18 e a foto do adolescente saía. Vale para o número logo depois do verbo/"quase" ou antes de "mês
 // que vem"; "acabei de fazer 18" e "faço 18 hoje" já são 18.
 const A_FAZER_ANTES = new Set(['quase', 'faco', 'fazendo', 'fazer', 'completo', 'completar', 'completando']);
+// Integração (12/12): "vou pra 18", "indo pra 18", "vou ter 18" antes; "daqui a pouco", "em março", "esse
+// ano", "só em janeiro" depois — eram lidos como 18. "Fiz 18 em março" (passado) já é 18.
+const A_FAZER_ANTES_2 = /\b(?:(?:vou|indo|vai) (?:pra|para)|vou ter|vai ter)$/;
+const MESES = 'janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro';
+const A_FAZER_DEPOIS = new RegExp(`^(?:anos )?(?:(?:n[oa] )?(?:mes|semana|ano) que vem|amanha|(?:so |somente |apenas )?(?:daqui|em (?:${MESES})|n[oa] (?:${MESES}|fim do ano|final do ano)|esse ano|este ano|no fim do ano|no final do ano|ano que vem|mes que vem))\\b`);
+const JA_FEZ = /\b(?:acab(?:ei|ou)|fiz|fez|completei|completou)\b/;
 const CORRECAO = new Set(['digo', 'alias', 'errei', 'perdao', 'desculpa', 'desculpe']);
 
 /**
@@ -166,8 +190,8 @@ function idadesDitas(p) {
   const aFazer = (ini, fim) => {
     const antes = tk.slice(Math.max(0, ini - 2), ini).filter((w) => w !== ',');
     const depois = tk.slice(fim + 1, fim + 5).filter((w) => w !== ',').join(' ');
-    if (/^hoje\b/.test(depois) || /\bacab(ei|ou)\b/.test(tk.slice(Math.max(0, ini - 4), ini).join(' '))) return false;
-    return antes.some((w) => A_FAZER_ANTES.has(w)) || /^(?:anos )?(?:n[oa] )?(?:mes|semana|ano) que vem\b|^amanha\b/.test(depois);
+    if (/^hoje\b/.test(depois) || JA_FEZ.test(tk.slice(Math.max(0, ini - 4), ini).join(' '))) return false;
+    return antes.some((w) => A_FAZER_ANTES.has(w)) || A_FAZER_ANTES_2.test(antes.join(' ')) || A_FAZER_DEPOIS.test(depois);
   };
   for (let i = 0; i < tk.length; i += 1) {
     const w = tk[i];
@@ -285,6 +309,18 @@ const NAO_SOU_MENOR_G = new RegExp(NAO_SOU_MENOR.source, 'g');
 const OUTRO_SIM_DA_IDADE = /\b(sim|claro|tenho|logico|obvio|positivo|certeza|uhum|aham|maior)\b/;
 // "Não tenho 18", "ainda não fiz 18": o 18 dito é o que falta.
 const NAO_TEM = /\bnao tenho\b|\btenho nao\b|\bainda nao\b|\bnem tenho\b|\bnao sou maior\b|\bnao fiz\b|\bnao cheguei\b/;
+/**
+ * Integração (12/12): a negação DEPOIS do número, comum no pt-BR — "Dezoito não, moça.", "Não, 18 não.",
+ * "Tenho 18 não.", "Tenho dezoito anos não.", "Mais de 18 não." — nega a idade dita (o número vencia a
+ * negação e o rosto do adolescente ia ao facial). Só o "não" que fecha a frase (pausa ou fim): "tenho 40,
+ * não tenho problema" é outra coisa. A correção para outra idade ("18 não, 28") já escolheu a última.
+ */
+function negadaDepois(p, d) {
+  const tk = p.split(' ');
+  let k = d.fim + 1;
+  while (tk[k] === ',' || tk[k] === 'anos' || tk[k] === 'ainda') k += 1;
+  return tk[k] === 'nao' && (k + 1 >= tk.length || tk[k + 1] === ',');
+}
 
 /**
  * Resposta à pergunta da idade: 'maior', 'menor' ou 'ambigua'. Número dito ≥ 18 → 'maior' (vence a
@@ -316,6 +352,7 @@ export function avaliarIdade(texto, { exigeNumero = false } = {}) {
     if (d.idade < IDADE_MINIMA_PLAUSIVEL) return 'ambigua';
     if (/\bmenos de\b/.test(t)) return d.idade <= 18 ? 'menor' : 'ambigua';
     if (d.idade === 18 && NAO_TEM.test(t)) return 'menor';
+    if (negadaDepois(p, d)) return d.idade <= 18 ? 'menor' : 'ambigua';
     const anos = d.idade - (d.aFazer ? 1 : 0);
     if (anos >= 18 && idadesDoutroLado(p, d)) return 'ambigua';
     return anos >= 18 ? 'maior' : 'menor';
@@ -469,8 +506,8 @@ export function rostoNaFala(transcricao) {
     // A negação olha a fala como veio (sem a concordância): "com certeza não" e "sem foto, sem
     // problema" continuam não; o pedido de repetição sai antes ("Não entendi" não é recusa).
     // Revisão (12/12): "Não sei" é dúvida (a IA pergunta de novo), não recusa.
-    const r = semFrasesDeVolta(simples(resposta));
-    if (NEGACAO.test(r.replace(DUVIDA_G, ' ')) && !SIM.test(r)) avaliacao = 'nao';
+    const r = semFrasesDeVolta(porQueNaoDuvida(resposta)).replace(DUVIDA_G, ' ');
+    if (NEGACAO.test(r) && !SIM.test(r)) avaliacao = 'nao';
   }
   return { perguntas, resposta, avaliacao };
 }

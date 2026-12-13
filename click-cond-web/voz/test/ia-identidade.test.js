@@ -154,3 +154,13 @@ test('revisão: "não é meu nome, sou o primo dele" e "falei o dele" continuam 
     assert.equal(negaIdentidade(fala), false, fala);
   }
 });
+
+test('integração: "não é meu nome (não), é o dele / é o meu irmão Pedro / é o Pedro, meu primo" é o nome de outra pessoa', () => {
+  for (const fala of ['Não é meu nome não, é o dele.', 'Não é meu nome não, moça, é o meu irmão Pedro.', 'Não é meu nome, é o meu irmão Pedro.', 'Não é meu nome, é o Pedro, meu primo.', 'Não é o meu nome, é o da minha irmã.']) {
+    assert.equal(negaIdentidade(fala), true, fala);
+  }
+  // a correção do nome mal ouvido continua correção
+  for (const fala of ['Não é meu nome, é Vinícius.', 'Não é meu nome não, é Vinícius.', 'Não é meu nome, é Pedro, vim ver meu primo.', 'Não sou eu, é a Maria que vai entrar.']) {
+    assert.equal(negaIdentidade(fala), false, fala);
+  }
+});

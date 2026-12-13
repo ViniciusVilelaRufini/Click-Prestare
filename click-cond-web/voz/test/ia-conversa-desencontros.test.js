@@ -131,10 +131,17 @@ test('(a) silêncio depois de pedir o documento, o rosto ou a idade: pergunta de
     await t.tempo.avancar(3000 + 16_000);
     assert.equal(despediuPorSilencio(t), false, dado);
     assert.match(ultimoSistema(t), /Repita a pergunta uma vez/, dado);
+    // Integração 12/12: a pessoa está lá porque FALOU (o pedido de tempo dito à pergunta), não pelo VAD.
     t.motor.falarIa(pergunta, 3000);
-    await t.tempo.avancar(4000);
-    t.midias[0].fala = t.tempo.relogio(); // voz no portão depois da pergunta repetida (sem transcrição)
-    await t.tempo.avancar(16_000);
+    await t.tempo.avancar(3500);
+    t.motor.falarUsuario('Peraí, um minuto.');
+    await t.tempo.avancar(46_000);
+    assert.match(ultimoSistema(t), /Estou aguardando/, dado);
+    t.motor.falarIa('Estou aguardando, pode falar quando estiver pronto.', 2500);
+    await t.tempo.avancar(2500 + 16_000);
+    assert.match(ultimoSistema(t), /Repita a pergunta uma vez/, dado);
+    t.motor.falarIa(pergunta, 3000);
+    await t.tempo.avancar(3000 + 16_000);
     assert.equal(despediuPorSilencio(t), false, `${dado}: a pessoa está lá`);
     assert.match(ultimoSistema(t), /avisar_morador/, dado);
     // Revisão 12/12: sem o documento, o cadastro segue (motivo, esperados_hoje, rosto), não o aviso direto.
@@ -179,15 +186,39 @@ test('(a) revisão: quem foi embora depois da pergunta do documento, do rosto ou
   assert.match(ultimoSistema(t), /sem o documento: continue o cadastro/);
 });
 
+test('(a) integração: voz do VAD (moto, TV, chuva) depois da pergunta repetida, sem transcrição, não é a pessoa no portão: despede sem avisar o morador', async () => {
+  for (const [dado, pergunta] of Object.entries(PERGUNTAS_DE_DADO)) {
+    const t = await conversando();
+    await comCadastro(t);
+    t.motor.falarIa(pergunta, 3000);
+    await t.tempo.avancar(3000 + 16_000);
+    assert.match(ultimoSistema(t), /Repita a pergunta uma vez/, dado);
+    t.motor.falarIa(pergunta, 3000);
+    await t.tempo.avancar(4000);
+    for (let i = 0; i < 4 * 3; i += 1) { // 3 s de ruído contínuo acima do limiar
+      t.midias[0].fala = t.tempo.relogio();
+      await t.tempo.avancar(250);
+    }
+    await t.tempo.avancar(16_000);
+    assert.ok(despediuPorSilencio(t), `${dado}: ${sistemas(t).join(' | ')}`);
+    assert.ok(sistemas(t).every((x) => !/avisar_morador|Siga sem/.test(x)), dado);
+    await t.tempo.avancar(9000);
+    assert.deepEqual(t.terminos.map((x) => x.motivo), ['silencio'], dado);
+    assert.equal(t.api.de('iaPedido').length, 0, dado);
+  }
+});
+
 test('(a) revisão: o pedido feito pelo silêncio, sem a pessoa falar mais nada, não segura a chamada até o teto', async () => {
   const t = await conversando();
   await comCadastro(t);
   t.motor.falarIa(PERGUNTAS_DE_DADO.documento, 3000);
-  await t.tempo.avancar(3000 + 16_000);
+  await t.tempo.avancar(3500);
+  t.motor.falarUsuario('Peraí, vou pegar o documento.');
+  await t.tempo.avancar(46_000);
+  t.motor.falarIa('Estou aguardando, pode falar quando estiver pronto.', 2500);
+  await t.tempo.avancar(2500 + 16_000);
   t.motor.falarIa(PERGUNTAS_DE_DADO.documento, 3000);
-  await t.tempo.avancar(4000);
-  t.midias[0].fala = t.tempo.relogio(); // ruído no portão: parece gente
-  await t.tempo.avancar(16_000);
+  await t.tempo.avancar(3000 + 16_000);
   assert.match(ultimoSistema(t), /sem o documento/);
   assert.equal((await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false })).ok, true);
   t.motor.falarIa('Avisei o morador, aguarde a resposta.', 2000);

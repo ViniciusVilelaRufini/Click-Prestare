@@ -228,7 +228,18 @@ export function pareceLinguaEstrangeira(falas, falasIa = [], opcoes = {}) {
  * entendi", "Como?") e o sim ("Sim", "Falo", "Claro") não são negação.
  */
 const PERGUNTA_LINGUA = /\bportugu/;
-const NEGOU_PORTUGUES = /\b(?:nao falo|no falo|no hablo|nao muito|no mucho|not really|not much|i don t|i do not|no entiendo|un poco|poquito|poco|pouco|pouquinho|mais ou menos|mas o menos|little)\b/;
+const NEGOU_PORTUGUES = /\b(?:nao falo|no falo|no hablo|nao muito|no mucho|not really|not much|i don t|i do not|no entiendo)\b/;
+/**
+ * Integração (12/12): o "pouco" e o "mais ou menos" só negam como a resposta inteira de uma frase ("Só um
+ * pouco.", "Sim, um pouquinho.", "Falo pouco.", "Mais ou menos.", "A little.") — soltos no meio de outra
+ * coisa ("Falo, tô com pouco tempo.", "pode falar um pouco mais alto?", "mais ou menos o que você precisa?",
+ * "Nem um pouco estrangeiro") o brasileiro virava estrangeiro e saía do cadastro.
+ */
+const SO_POUCO = /^(?:(?:sim|si|yes|eu|falo|hablo|so|somente|apenas|bem|muito|just|only) )*(?:(?:um|un|a|uns) )?(?:pouco|pouquinho|poquito|poco|little|bit|little bit)$|^(?:(?:sim|si|eu|falo|hablo) )*(?:mais ou menos|mas o menos)$/;
+const VOCATIVO_LINGUA = /\b(?:moca|moco|senhora|senhor|amigo|amiga|ne|ah|eh)\b/g;
+const negouPouco = (texto) => String(texto ?? '').split(/[,.;:!?…]+/)
+  .map((f) => simples(f).replace(VOCATIVO_LINGUA, ' ').replace(/\s+/g, ' ').trim())
+  .some((f) => f && SO_POUCO.test(f));
 const FALA_PORTUGUES = /\b(?:sou brasileir[oa]|falo sim|claro que falo|claro que sim|logico que falo)\b/;
 
 export function negouPortugues(transcricao) {
@@ -246,7 +257,7 @@ export function negouPortugues(transcricao) {
   if (!resposta.trim() || perguntaDeVolta(resposta)) return false;
   const t = simples(resposta);
   if (FALA_PORTUGUES.test(t)) return false;
-  return SO_NEGACAO.test(t) || NEGOU_PORTUGUES.test(t);
+  return SO_NEGACAO.test(t) || NEGOU_PORTUGUES.test(t) || negouPouco(resposta);
 }
 
 // "llamo" sozinho: o reconhecimento cola o "me" no número antes ("cento seisme llamo", sintético 41).

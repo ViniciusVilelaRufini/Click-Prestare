@@ -57,9 +57,15 @@ const CORRIGIVEL = new Set([0, 1, 2]);
 // "meu nome é", "o certo é", "falei" ("Não, esse não é o meu nome. Meu nome é Vinícius.").
 // Revisão (12/12): "sou", "falei" e "eu disse" não são correção quando dizem que o nome é de outra
 // pessoa — "sou o primo dele", "eu sou só o motorista", "falei o dele" são confissão.
+// Integração (12/12): vale também para o ramo do "é …" — "Não é meu nome não, é o dele." e "…, é o meu
+// irmão Pedro" viravam correção (sem alerta, como na 218). O parentesco logo depois do nome ("é o Pedro, meu
+// primo") também diz que o nome é de outra pessoa. "É a minha mãe que vai entrar" (o acompanhante) segue.
+const PARENTE = '(?:primo|prima|irmao|irma|filho|filha|pai|mae|tio|tia|sobrinho|sobrinha|cunhado|cunhada|marido|esposa|namorado|namorada|avo|vo|enteado|enteada|genro|nora|sogro|sogra)';
 const DE_OUTRA_PESSOA = '(?!(?:so )?(?:o |a |um |uma )?(?:primo|prima|irmao|irma|amigo|amiga|filho|filha|pai|mae|motorista|parente|patrao|patroa)\\b)(?!(?:[a-z]+ ){0,3}(?:dele|dela)\\b)';
+const DE_OUTRA_PESSOA_E = `(?!(?:o |a )?(?:meu |minha )?${PARENTE}\\b(?! (?:[a-z]+ ){0,2}(?:que|quem) (?:vai|vem|vou|mora)\\b))`
+  + `(?!(?:o |a )?(?!(?:meu|minha)\\b)[a-z]{2,}(?: [a-z]+)? (?:meu|minha) ${PARENTE}\\b)(?!(?:[a-z]+ ){0,3}(?:dele|dela)\\b)`;
 const CORRECAO_DEPOIS = new RegExp('^(?: nao)?(?: (?:moca|moco|senhora|senhor|viu|ta|olha|ai|ah))*(?: (?:que|quem) (?:vou|vai|vamos|venho|vem|moro|mora)(?: (?:entrar|subir|visitar|ai|aqui))?(?: nao)?)?'
-  + ` (?:(?:e|o meu e|meu nome e|o certo e|o nome e|me chamo|quem vai (?:entrar|subir) e) |(?:falei|eu falei|eu disse|eu sou|sou) ${DE_OUTRA_PESSOA})`
+  + ` (?:(?:e|o meu e|meu nome e|o certo e|o nome e|me chamo|quem vai (?:entrar|subir) e) ${DE_OUTRA_PESSOA_E}|(?:falei|eu falei|eu disse|eu sou|sou) ${DE_OUTRA_PESSOA})`
   + '(?!(?:o |a )?(?:nome )?d[aeo]\\b)(?!(?:o )?meu nome\\b)[a-z]');
 // O entregador fala do nome do pedido ("está no nome do cliente, não é meu nome"): não é sobre ele.
 const FALA_DO_PEDIDO = /\b(?:pedido|encomenda|pacote|entrega|cliente|destinatario|remetente)\b|\bno nome d[aeo]\b/;
