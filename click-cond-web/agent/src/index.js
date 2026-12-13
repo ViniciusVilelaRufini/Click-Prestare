@@ -41,6 +41,8 @@ const {
 const { normalizarFabricante } = require('./lib/fabricante');
 const { criarDespachante, criarCicloDePing, PING_TIMEOUT_MS } = require('./core/despacho');
 const { criarMemoriaDeEco, avancarMarcaCobrindoEco } = require('./core/eco-replay');
+const { corpoDoEventoDeAcesso } = require('./core/evento-acesso');
+const { mascararId, mascararTexto } = require('./lib/mascara-credencial');
 const {
   intervaloDePoll,
   entradasValidas,
@@ -1038,7 +1040,7 @@ async function forwardAccessEvent(token, device, data, opts = {}) {
   // Encaminhar isso como acesso viraria entrada/saída falsa na auditoria.
   if (data.ErrorCode != null && String(data.ErrorCode).trim() !== '0') {
     console.log(
-      `[agente] ${device.nome}: reconhecimento NEGADO no aparelho ignorado (${userId}, ErrorCode ${data.ErrorCode})`,
+      `[agente] ${device.nome}: reconhecimento NEGADO no aparelho ignorado (${mascararId(userId)}, ErrorCode ${data.ErrorCode})`,
     );
     return;
   }
@@ -1063,30 +1065,21 @@ async function forwardAccessEvent(token, device, data, opts = {}) {
     ? new Date(data.timestamp).toISOString()
     : agoraDaNuvem().toISOString();
 
-  const body = {
-    deviceId: device.id,
-    external_id: String(userId),
-    person_id: String(userId),
-    event: 'recognized',
-    // Similarity vem 0-100; a nuvem guarda a confiança como fração 0-1 (a tela
-    // multiplica por 100 na exibição). Sem dividir, 86 vira "8600%".
-    confidence:
-      typeof data.Similarity === 'number' ? data.Similarity / 100 : undefined,
-    timestamp: eventTimestamp,
-    ...(opts.backlog ? { backlog: true } : {}),
-  };
+  // Corpo em core/evento-acesso.js (testável): leva `metodo` (face/senha/
+  // cartao/qr) quando o driver informou — PIN/QR no facial.
+  const body = corpoDoEventoDeAcesso(device, data, eventTimestamp, opts);
 
   try {
     const res = await cloudRequest('POST', `/api/facial/agent/condo/${token}/event`, body);
     const ok = res.status >= 200 && res.status < 300;
     console.log(
-      `[agente] ${device.nome} ◂ acesso ${userId} (${data.Similarity ?? '?'}%) [${eventTimestamp}] → ${
+      `[agente] ${device.nome} ◂ acesso ${mascararId(userId)} (${data.metodo && data.metodo !== 'face' ? data.metodo : `${data.Similarity ?? '?'}%`}) [${eventTimestamp}] → ${
         ok
           ? 'OK'
           : // Sem o CORPO da resposta, "HTTP 400" não diz qual validação falhou e
             // o diagnóstico vira adivinhação. Alguém passou pela porta: se a
             // nuvem recusou, o motivo precisa estar no log.
-            `nuvem recusou HTTP ${res.status}: ${String(res.raw || '').slice(0, 200)}`
+            `nuvem recusou HTTP ${res.status}: ${mascararTexto(String(res.raw || '').slice(0, 200))}`
       }`,
     );
     // 5xx = nuvem fora do ar. 401/404 = token piscando (device reativando no
@@ -1119,7 +1112,7 @@ async function forwardAccessEvent(token, device, data, opts = {}) {
     return ok;
   } catch (err) {
     console.error(
-      `[agente] ${device.nome}: falha ao enviar acesso ${userId}: ${err.message || err}`,
+      `[agente] ${device.nome}: falha ao enviar acesso ${mascararId(userId)}: ${err.message || err}`,
     );
     // Sem internet: guarda em disco e reenvia quando a nuvem voltar.
     enqueueOfflineEvent(body, device.nome);
@@ -1232,7 +1225,7 @@ async function syncDeviceOfflineLogs(token, device) {
     const ecosDoReplay = new Set(separados.ecos.map((r) => r.ev));
     for (const ev of eventos) {
       console.log(
-        `[agente] ${rotulo}: replay marca ${ev._marca} UserID ${ev.UserID} timestamp ${ev.timestamp}`,
+        `[agente] ${rotulo}: replay marca ${ev._marca} UserID ${mascararId(ev.UserID)}${ev.metodo && ev.metodo !== 'face' ? ` (${ev.metodo})` : ''} timestamp ${ev.timestamp}`,
       );
       // Eco: o stream já entregou esta passagem ao vivo (a marca d'água ainda
       // não tinha andado). Não reenvia, mas CONTA como confirmado — a marca
@@ -1241,7 +1234,7 @@ async function syncDeviceOfflineLogs(token, device) {
         ecos++;
         if (falhas === 0) ultimoConfirmado = ev._marca;
         console.log(
-          `[agente] ${rotulo}: marca ${ev._marca} UserID ${ev.UserID} já enviada ao vivo — eco do replay descartado.`,
+          `[agente] ${rotulo}: marca ${ev._marca} UserID ${mascararId(ev.UserID)} já enviada ao vivo — eco do replay descartado.`,
         );
         continue;
       }

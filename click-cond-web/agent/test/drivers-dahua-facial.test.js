@@ -504,3 +504,383 @@ test('N2 acertarRelogio: getCurrentTime em formato inesperado não quebra e aind
     await ap.fechar();
   }
 });
+
+// ---------- PIN e QR do visitante (credencial) ----------
+
+const PIN = '123456';
+const QR = '987654321098';
+
+/** Aparelho falso para o cadastro com credencial: responde por URL. */
+function aparelhoCadastro({ usuarios = [], cartoes = null, listaQuebrada = false, cartaoRecusado = false } = {}) {
+  return aparelhoRpc2((_c, req) => {
+    if (/AccessUser\.cgi\?action=list/.test(req.url)) {
+      return listaQuebrada ? { texto: 'lixo<html>' } : { texto: JSON.stringify({ UserList: usuarios }) };
+    }
+    if (/recordFinder\.cgi\?action=find&name=AccessControlCard&/.test(req.url)) {
+      if (cartoes === null) return { texto: 'found=0\r\n' };
+      return {
+        texto:
+          `found=${cartoes.length}\r\n` +
+          cartoes.map((c, i) => `records[${i}].CardNo=${c.CardNo}\r\nrecords[${i}].UserID=${c.UserID}\r\n`).join(''),
+      };
+    }
+    if (cartaoRecusado && /AccessCard\.cgi\?action=insertMulti/.test(req.url)) {
+      return { status: 400, texto: `Error\r\nBad Request! card ${QR} user ${PIN}\r\n` };
+    }
+    return { texto: 'OK\r\n' };
+  });
+}
+
+function capturarLogs() {
+  const linhas = [];
+  const orig = { log: console.log, warn: console.warn, error: console.error };
+  for (const k of Object.keys(orig)) console[k] = (...a) => linhas.push(a.map(String).join(' '));
+  return { linhas, restaurar: () => Object.assign(console, orig) };
+}
+
+test('PIN enroll: credencial manda Password no usuário e grava o cartão (QR) DEPOIS do usuário; sem foto não chama AccessFace', async () => {
+  const ap = await aparelhoCadastro();
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll',
+      nome: 'Visitante',
+      externalId: PIN,
+      userTimes: 2,
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    const iUser = ap.chamadas.findIndex((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url));
+    const iCard = ap.chamadas.findIndex((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url));
+    assert.ok(iUser >= 0 && iCard > iUser, 'cartão depois do usuário');
+    assert.equal(ap.chamadas[iUser].corpo.UserList[0].Password, PIN);
+    assert.equal(ap.chamadas[iUser].corpo.UserList[0].UserID, PIN);
+    assert.deepEqual(ap.chamadas[iCard].corpo, {
+      CardList: [{ CardNo: QR, UserID: PIN, CardType: 0, CardStatus: 0 }],
+    });
+    assert.ok(!ap.chamadas.some((c) => /AccessFace/.test(c.url)), 'sem foto não sobe rosto');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll: credencial sem cartão não chama AccessCard insertMulti; com foto sobe o rosto também', async () => {
+  const ap = await aparelhoCadastro();
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: '223344', fotoBase64: 'Zm90bw==',
+      credencial: { senha: '223344', modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, true);
+    assert.ok(!ap.chamadas.some((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url)));
+    assert.ok(ap.chamadas.some((c) => /AccessFace\.cgi\?action=insertMulti/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll: cadastro SEM credencial não ganha Password nem cartão (morador/rosto de sempre)', async () => {
+  const ap = await aparelhoCadastro();
+  try {
+    await dahua.executar(ap.device, { type: 'enroll', nome: 'M', externalId: 'morador_5', fotoBase64: 'Zm90bw==' });
+    const ins = ap.chamadas.find((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url));
+    assert.equal('Password' in ins.corpo.UserList[0], false);
+    assert.ok(!ap.chamadas.some((c) => /AccessCard|name=AccessControlCard&/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll (regra 4): nova=true e o ID JÁ existe no aparelho (usuário do instalador) → conflito, nada removido nem gravado', async () => {
+  const ap = await aparelhoCadastro({ usuarios: [{ UserID: '345678', UserName: 'Zelador' }] });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: '345678',
+      credencial: { senha: '345678', cartao: QR, modo: 'id_e_senha', nova: true },
+    });
+    assert.deepEqual(r, { ok: false, conflito: true, error: 'id ja existe no aparelho' });
+    const escritas = ap.chamadas.filter((c) => !/action=list/.test(c.url));
+    assert.deepEqual(escritas, [], 'só a leitura: nenhum removeMulti/insertMulti');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll (regra 4): nova=true e o ID não existe → grava sem removeMulti do usuário', async () => {
+  const ap = await aparelhoCadastro({ usuarios: [] });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: '456789',
+      credencial: { senha: '456789', cartao: QR, modo: 'id_e_senha', nova: true },
+    });
+    assert.equal(r.ok, true);
+    assert.ok(!ap.chamadas.some((c) => /AccessUser\.cgi\?action=removeMulti/.test(c.url)));
+    assert.ok(ap.chamadas.some((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url)));
+    assert.ok(ap.chamadas.some((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll (regra 4): nova=true e a leitura do aparelho falha → NUNCA remove; tenta só inserir (duplicado é recusado pelo aparelho)', async () => {
+  const ap = await aparelhoCadastro({ listaQuebrada: true });
+  try {
+    await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: '567890',
+      credencial: { senha: '567890', modo: 'id_e_senha', nova: true },
+    });
+    assert.ok(!ap.chamadas.some((c) => /removeMulti/.test(c.url)), 'nada removido');
+    assert.ok(ap.chamadas.some((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll (regra 4): nova ausente/false (a nuvem já é dona do ID) mantém o replace (remove + insere) mesmo com o usuário lá', async () => {
+  const ap = await aparelhoCadastro({ usuarios: [{ UserID: PIN, ValidFrom: 'x', ValidTo: 'y' }] });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'update', nome: 'V', externalId: PIN,
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha', nova: false },
+    });
+    assert.equal(r.ok, true);
+    const iRem = ap.chamadas.findIndex((c) => /AccessUser\.cgi\?action=removeMulti/.test(c.url));
+    const iIns = ap.chamadas.findIndex((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url));
+    assert.ok(iRem >= 0 && iIns > iRem);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll: cartão antigo do MESMO UserID (PIN reaproveitado em visita nova) sai antes do cartão novo; cartão de outro usuário fica', async () => {
+  const ap = await aparelhoCadastro({
+    cartoes: [
+      { CardNo: '111111111111', UserID: PIN },
+      { CardNo: '5550001', UserID: 'admin' },
+    ],
+  });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN,
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, true);
+    const remCard = ap.chamadas.filter((c) => /AccessCard\.cgi\?action=removeMulti/.test(c.url));
+    assert.equal(remCard.length, 1);
+    assert.match(remCard[0].url, /CardNoList\[0\]=111111111111(&|$)/);
+    assert.ok(!/5550001/.test(remCard[0].url), 'não toca no cartão de outro usuário');
+    const iRem = ap.chamadas.indexOf(remCard[0]);
+    const iIns = ap.chamadas.findIndex((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url));
+    assert.ok(iIns > iRem, 'remove o velho antes de inserir o novo');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll: cartão recusado pelo aparelho → ok:false e o erro NÃO carrega o PIN nem o número do QR', async () => {
+  const ap = await aparelhoCadastro({ cartaoRecusado: true });
+  const logs = capturarLogs();
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN,
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /cart/);
+    assert.ok(!r.error.includes(PIN) && !r.error.includes(QR), r.error);
+  } finally {
+    logs.restaurar();
+    await ap.fechar();
+  }
+  assert.ok(!logs.linhas.some((l) => l.includes(PIN) || l.includes(QR)), logs.linhas.join('\n'));
+});
+
+test('PIN enroll (A10): impressão inclui senha e cartão — mesmo cadastro não recria; cartão novo recria', async () => {
+  const ap = await aparelhoCadastro({ usuarios: [{ UserID: '678901', ValidFrom: '2000-01-01 00:00:00', ValidTo: '2037-12-31 23:59:59' }] });
+  try {
+    const base = { type: 'update', nome: 'V', externalId: '678901', credencial: { senha: '678901', cartao: QR, modo: 'id_e_senha' } };
+    assert.equal((await dahua.executar(ap.device, base)).ok, true);
+    const r2 = await dahua.executar(ap.device, base);
+    assert.equal(r2.semMudanca, true, 'mesma credencial: não recria');
+    const r3 = await dahua.executar(ap.device, { ...base, credencial: { ...base.credencial, cartao: '123123123123' } });
+    assert.equal(r3.ok, true);
+    assert.notEqual(r3.semMudanca, true, 'cartão mudou: recria');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN nos logs: enroll/remove de ID de credencial nunca imprimem o PIN', async () => {
+  const ap = await aparelhoCadastro({ listaQuebrada: true });
+  const logs = capturarLogs();
+  try {
+    await dahua.executar(ap.device, { type: 'enroll', nome: 'V', externalId: PIN, credencial: { senha: PIN, modo: 'id_e_senha' } });
+  } finally {
+    logs.restaurar();
+    await ap.fechar();
+  }
+  const rm = await aparelhoRpc2((_c, req) =>
+    /action=list/.test(req.url) ? { texto: JSON.stringify({ UserList: [] }) } : { texto: 'Error\r\nBad Request!\r\n' },
+  );
+  const logs2 = capturarLogs();
+  try {
+    await dahua.executar(rm.device, { type: 'remove', faceId: PIN });
+  } finally {
+    logs2.restaurar();
+    await rm.fechar();
+  }
+  const todas = [...logs.linhas, ...logs2.linhas];
+  assert.ok(todas.length > 0, 'os dois caminhos logam algo');
+  assert.ok(!todas.some((l) => l.includes(PIN)), todas.join('\n'));
+});
+
+test('PIN remove: remover um ID de credencial também tira cartão que tenha sobrado com esse UserID', async () => {
+  const ap = await aparelhoCadastro({ cartoes: [{ CardNo: '222222222222', UserID: PIN }, { CardNo: '9', UserID: '654321' }] });
+  try {
+    const r = await dahua.executar(ap.device, { type: 'remove', faceId: PIN });
+    assert.equal(r.ok, true);
+    const remCard = ap.chamadas.filter((c) => /AccessCard\.cgi\?action=removeMulti/.test(c.url));
+    assert.equal(remCard.length, 1);
+    assert.match(remCard[0].url, /CardNoList\[0\]=222222222222(&|$)/);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('capacidades do driver Dahua/Intelbras: { senha: "id_e_senha", qr: true }', () => {
+  assert.deepEqual(dahua.capacidades, { senha: 'id_e_senha', qr: true });
+});
+
+// ---------- eventos ao vivo: AccessControl (senha/cartão/QR) ----------
+
+function blocoAccessControl(dados) {
+  return `--myboundary\r\nContent-Type: text/plain\r\n\r\nCode=AccessControl;action=Pulse;index=0;data=${JSON.stringify(dados)}\r\n`;
+}
+function blocoDoorFace(dados) {
+  return `--myboundary\r\nContent-Type: text/plain\r\n\r\nCode=_DoorFace_;action=Pulse;index=0;data=${JSON.stringify(dados)}\r\n`;
+}
+function consumir(buf) {
+  const eventos = [];
+  const resto = dahua.consumeDahuaEvents(buf, (e) => eventos.push(e));
+  return { eventos, resto };
+}
+
+test('AccessControl ao vivo: Method 21 → { UserID, metodo: "senha" }; 0 e 26 também são senha', () => {
+  for (const Method of [21, 0, 26]) {
+    const { eventos } = consumir(blocoAccessControl({ Status: 1, UserID: PIN, ErrorCode: 0, Method, CardNo: '' }));
+    assert.deepEqual(eventos, [{ UserID: PIN, metodo: 'senha' }], `Method ${Method}`);
+  }
+});
+
+test('AccessControl ao vivo: Method 14 e 43 → "qr"; 1 e 4 → "cartao" (o evento não carrega o número do cartão)', () => {
+  const casos = { 14: 'qr', 43: 'qr', 1: 'cartao', 4: 'cartao' };
+  for (const [Method, metodo] of Object.entries(casos)) {
+    const { eventos } = consumir(blocoAccessControl({ Status: 1, UserID: PIN, ErrorCode: 0, Method: Number(Method), CardNo: QR }));
+    assert.deepEqual(eventos, [{ UserID: PIN, metodo }], `Method ${Method}`);
+  }
+});
+
+test('AccessControl ao vivo: Method 15 (rosto) é ignorado — o _DoorFace_ já conta; rosto + AccessControl 15 = UM evento', () => {
+  const face = { UserID: 'pessoa_3', Similarity: 91, CardNo: '' };
+  const { eventos } = consumir(
+    blocoDoorFace(face) + blocoAccessControl({ Status: 1, UserID: 'pessoa_3', ErrorCode: 0, Method: 15 }),
+  );
+  assert.deepEqual(eventos, [face]);
+});
+
+test('AccessControl ao vivo: negado (Status 0 / ErrorCode ≠ 0), sem UserID ou Method desconhecido → ignorado', () => {
+  for (const dados of [
+    { Status: 0, UserID: PIN, ErrorCode: 0, Method: 21 },
+    { Status: 1, UserID: PIN, ErrorCode: 16, Method: 21 },
+    { Status: 0, UserID: PIN, ErrorCode: 96, Method: 21 },
+    { Status: 1, UserID: '', ErrorCode: 0, Method: 21 },
+    { Status: 1, ErrorCode: 0, Method: 21 },
+    { Status: 1, UserID: PIN, ErrorCode: 0, Method: 99 },
+    { Status: 1, UserID: PIN, ErrorCode: 0 },
+  ]) {
+    assert.deepEqual(consumir(blocoAccessControl(dados)).eventos, [], JSON.stringify(dados));
+  }
+});
+
+test('AccessControl ao vivo: ordem preservada entre rosto e senha; JSON pela metade espera o resto', () => {
+  const a = blocoDoorFace({ UserID: 'pessoa_1', Similarity: 90 });
+  const b = blocoAccessControl({ Status: 1, UserID: PIN, ErrorCode: 0, Method: 21 });
+  const c = blocoDoorFace({ UserID: 'pessoa_2', Similarity: 88 });
+  const tudo = a + b + c;
+  const corte = tudo.indexOf('"Method"');
+  const p1 = consumir(tudo.slice(0, corte));
+  assert.deepEqual(p1.eventos.map((e) => e.UserID), ['pessoa_1']);
+  const p2 = consumir(p1.resto + tudo.slice(corte));
+  assert.deepEqual(p2.eventos.map((e) => e.metodo || 'face'), ['senha', 'face']);
+  assert.deepEqual(p2.eventos.map((e) => e.UserID), [PIN, 'pessoa_2']);
+});
+
+test('AccessControl ao vivo: outro código com o mesmo prefixo (AccessControlXyz) não é lido como acesso', () => {
+  const buf = `--myboundary\r\n\r\nCode=AccessControlXyz;action=Pulse;index=0;data=${JSON.stringify({ Status: 1, UserID: PIN, ErrorCode: 0, Method: 21 })}\r\n`;
+  assert.deepEqual(consumir(buf).eventos, []);
+});
+
+// ---------- replay (AccessControlCardRec) ----------
+
+test('replay: metodo pelo Method do registro (21 → senha, 14 → qr, 1 → cartao, 15/ausente → face)', () => {
+  const dev = { id: 9100, nome: 'Falso' };
+  const janela = [
+    { RecNo: '10', UserID: PIN, CreateTime: '1765600000', ErrorCode: '0', Method: '21' },
+    { RecNo: '11', UserID: PIN, CreateTime: '1765600010', ErrorCode: '0', Method: '14', CardNo: QR },
+    { RecNo: '12', UserID: '765432', CreateTime: '1765600020', ErrorCode: '0', Method: '1' },
+    { RecNo: '13', UserID: 'pessoa_4', CreateTime: '1765600030', ErrorCode: '0', Method: '15' },
+    { RecNo: '14', UserID: 'pessoa_5', CreateTime: '1765600040', ErrorCode: '0' },
+  ];
+  const eventos = dahua.eventosDoReplay(dev, janela);
+  assert.deepEqual(eventos.map((e) => e.metodo), ['senha', 'qr', 'cartao', 'face', 'face']);
+  assert.deepEqual(eventos.map((e) => e._marca), [10, 11, 12, 13, 14]);
+  assert.equal(eventos[0].UserID, PIN);
+});
+
+test('replay: registro negado/sem UserID é ignorado e o log NÃO mostra PIN, número do QR nem senha', () => {
+  const dev = { id: 9101, nome: 'Falso' };
+  const logs = capturarLogs();
+  let eventos;
+  try {
+    eventos = dahua.eventosDoReplay(dev, [
+      { RecNo: '20', UserID: PIN, CreateTime: '1765600000', ErrorCode: '16', Method: '21', Password: PIN },
+      { RecNo: '21', UserID: '', CreateTime: '1765600001', ErrorCode: '0', Method: '14', CardNo: QR },
+    ]);
+  } finally {
+    logs.restaurar();
+  }
+  assert.deepEqual(eventos, []);
+  assert.equal(logs.linhas.length, 2);
+  assert.ok(!logs.linhas.some((l) => l.includes(PIN) || l.includes(QR)), logs.linhas.join('\n'));
+});
+
+test('PIN enroll (regra 4): nova=true reenviado depois de ESTE agente já ter gravado o usuário (resultado perdido) não vira conflito', async () => {
+  const usuarios = [];
+  const ap = await aparelhoRpc2((_c, req) => {
+    if (/AccessUser\.cgi\?action=list/.test(req.url)) return { texto: JSON.stringify({ UserList: usuarios }) };
+    if (/AccessUser\.cgi\?action=insertMulti/.test(req.url)) usuarios.splice(0, usuarios.length, { UserID: '789012', ValidFrom: '2000-01-01 00:00:00', ValidTo: '2037-12-31 23:59:59' });
+    return { texto: 'OK\r\n' };
+  });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '789012', credencial: { senha: '789012', modo: 'id_e_senha', nova: true } };
+    assert.equal((await dahua.executar(ap.device, cmd)).ok, true);
+    const r2 = await dahua.executar(ap.device, cmd);
+    assert.equal(r2.ok, true, JSON.stringify(r2));
+    assert.notEqual(r2.conflito, true);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('PIN enroll: credencial sem senha é recusada SEM falar com o aparelho', async () => {
+  const ap = await aparelhoCadastro();
+  try {
+    for (const credencial of [{}, { senha: '' }, { senha: '   ', cartao: QR }, { senha: 123456 }]) {
+      const r = await dahua.executar(ap.device, { type: 'enroll', nome: 'V', externalId: PIN, credencial });
+      assert.equal(r.ok, false, JSON.stringify(credencial));
+      assert.match(r.error, /credencial/);
+    }
+    assert.equal(ap.chamadas.length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});

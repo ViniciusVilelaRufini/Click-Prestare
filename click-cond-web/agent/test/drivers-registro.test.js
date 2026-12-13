@@ -151,3 +151,14 @@ test('resolverDriver(): normalizar não inventa driver (desconhecido, vazio, nã
     assert.equal(resolverDriver({ tipo: 'facial', fabricante }), null, String(fabricante));
   }
 });
+
+// ---------- capacidades de credencial (PIN/QR no facial) ----------
+const { capacidadesDoDevice } = require('../src/drivers/registro');
+
+test('capacidadesDoDevice(): Dahua/Intelbras declara id_e_senha + QR; sem driver ou sem declaração → nada', () => {
+  assert.deepEqual(capacidadesDoDevice({ tipo: 'facial', fabricante: 'intelbras' }), { senha: 'id_e_senha', qr: true });
+  assert.deepEqual(capacidadesDoDevice({ tipo: 'facial', fabricante: 'dahua' }), { senha: 'id_e_senha', qr: true });
+  assert.deepEqual(capacidadesDoDevice({ tipo: 'facial', fabricante: 'zkteco' }), { senha: null, qr: false });
+  assert.deepEqual(capacidadesDoDevice(null), { senha: null, qr: false });
+  assert.deepEqual(capacidadesDoDevice({ tipo: 'guarita', fabricante: 'linear' }), { senha: null, qr: false });
+});

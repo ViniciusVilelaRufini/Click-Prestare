@@ -27,6 +27,21 @@
 const NOSSO_EXTERNAL_ID = /^(morador|visitante|prestador_servico|pessoa)_\d+$/;
 
 /**
+ * PIN/QR no facial: o usuário do visitante tem ID = PIN (6 dígitos,
+ * 100000–999999). Na LISTAGEM que vai para a nuvem (list_users → varredura
+ * de fantasmas) ele também tem de aparecer — senão a credencial órfã nunca
+ * sai. Quem decide se um número é nosso é a NUVEM, pela Facial_Credenciais
+ * daquele aparelho (número que não está lá é do instalador e nunca é
+ * removido); o agente nunca remove um ID numérico por conta própria. Por isso
+ * o numérico fica FORA de NOSSO_EXTERNAL_ID (que segue igual ao da API).
+ *
+ * Um driver só passa a filtrar a listagem por aqui junto com a nuvem que já
+ * separa os numéricos pela Facial_Credenciais: a varredura antiga trataria
+ * todo número listado que não é face_id como fantasma e o apagaria.
+ */
+const NOSSO_ID_NA_LISTAGEM = new RegExp(`${NOSSO_EXTERNAL_ID.source}|^[1-9]\\d{5}$`);
+
+/**
  * Remove em lote chamando `removerUm(faceId)` individualmente — usado por
  * drivers sem remoção em lote nativa. Uma falha isolada não aborta o lote —
  * a varredura de fantasmas roda de hora em hora e tenta de novo o que
@@ -57,4 +72,4 @@ async function removerUsuariosPorLoop(cmd, removerUm) {
   return { ok: true };
 }
 
-module.exports = { NOSSO_EXTERNAL_ID, removerUsuariosPorLoop };
+module.exports = { NOSSO_EXTERNAL_ID, NOSSO_ID_NA_LISTAGEM, removerUsuariosPorLoop };
