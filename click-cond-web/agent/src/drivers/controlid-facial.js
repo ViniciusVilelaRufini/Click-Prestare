@@ -84,7 +84,7 @@ async function executar(device, cmd) {
       return abrirPorta(device, cmd);
     case 'enroll':
     case 'update':
-      return cmd.type === 'update' ? controlIdUpdate(device, cmd) : controlIdCreate(device, cmd);
+      return comCredencial(device, cmd);
     case 'remove':
       return removerUsuario(device, cmd);
     case 'snapshot':
@@ -157,6 +157,63 @@ function validadeDoComando(cmd) {
 function trouxeValidade(cmd) {
   const tem = (v) => v != null && v !== '';
   return !!cmd && (tem(cmd.validFrom) || tem(cmd.validTo));
+}
+
+// ---------- Credencial (PIN/cartão do visitante) ----------
+
+const PIN_6 = /^[1-9]\d{5}$/;
+
+/** Enroll/update, com a credencial (senha/cartão) quando o comando traz. Os
+ *  valores NUNCA vão a log nem a mensagem de erro. */
+async function comCredencial(device, cmd) {
+  const cred = cmd.credencial;
+  const base = () => (cmd.type === 'update' ? controlIdUpdate(device, cmd) : controlIdCreate(device, cmd));
+  if (!cred) return base();
+  if (!PIN_6.test(String(cred.senha ?? ''))) {
+    return { ok: false, error: 'Control iD: credencial com senha inválida (esperado PIN de 6 dígitos) — nada foi enviado ao aparelho' };
+  }
+  let cartao = null;
+  if (cred.cartao != null && String(cred.cartao) !== '') {
+    cartao = /^\d+$/.test(String(cred.cartao)) ? Number(cred.cartao) : NaN;
+    if (!Number.isSafeInteger(cartao)) {
+      return { ok: false, error: 'Control iD: credencial com cartão inválido — nada foi enviado ao aparelho' };
+    }
+  }
+  if (cred.nova === true) {
+    // Ruling 4: ID que já existe no aparelho (cadastro manual?) nunca é tocado.
+    const registration = matriculaDoComando(cmd);
+    if (registration !== null) {
+      const session = await controlIdLogin(device);
+      if ((await idsPorMatricula(device, session, registration)).length > 0) {
+        return { ok: false, conflito: true, error: 'id ja existe no aparelho' };
+      }
+    }
+  }
+  const r = await base();
+  if (!r.ok || r.faceId == null) return r;
+  const userId = idInterno(r.faceId);
+  if (userId === null) return r;
+  const session = await controlIdLogin(device);
+  const falha = await gravarCredenciais(device, session, userId, String(cred.senha), cartao);
+  return falha ? { ...falha, faceId: String(userId) } : r;
+}
+
+/** Recria pins/cards do usuário: apaga os que ele tem e cria os do comando. */
+async function gravarCredenciais(device, session, userId, senha, cartao) {
+  const chamar = (caminho, json) => lanRequest(device, 'POST', `${caminho}?session=${session}`, { json });
+  const passos = [
+    ['destroy_objects pins', '/destroy_objects.fcgi', { object: 'pins', where: { pins: { user_id: userId } } }],
+    ['destroy_objects cards', '/destroy_objects.fcgi', { object: 'cards', where: { cards: { user_id: userId } } }],
+    ['create_objects pins', '/create_objects.fcgi', { object: 'pins', values: [{ value: senha, user_id: userId }] }],
+  ];
+  if (cartao !== null) {
+    passos.push(['create_objects cards', '/create_objects.fcgi', { object: 'cards', values: [{ value: cartao, user_id: userId }] }]);
+  }
+  for (const [nome, caminho, json] of passos) {
+    const falha = recusa(nome, await chamar(caminho, json));
+    if (falha) return falha;
+  }
+  return null;
 }
 
 /**
@@ -460,8 +517,31 @@ async function controlIdFetchNewLogs(device) {
     return [];
   }
   return logs
-    .filter((l) => l.id > baseline && l.user_id)
+    .filter((l) => l.id > baseline && acessoLiberado(l))
     .sort((a, b) => a.id - b.id);
+}
+
+/** Só acesso liberado (event 7) de um usuário conhecido; negado (6) não é evento. */
+function acessoLiberado(l) {
+  return l.event === 7 && !!l.user_id;
+}
+
+/** Como a pessoa passou: pin_value → senha, qrcode_value → qr, card_value → cartao, senão rosto.
+ *  Os valores em si (PIN, QR, cartão) não saem do driver. */
+function metodoDoLog(l) {
+  if (l.pin_value != null && String(l.pin_value) !== '') return 'senha';
+  if (l.qrcode_value != null && String(l.qrcode_value) !== '') return 'qr';
+  if (l.card_value != null && String(l.card_value) !== '' && Number(l.card_value) !== 0) return 'cartao';
+  return 'face';
+}
+
+function eventoDoLog(l) {
+  return {
+    UserID: String(l.user_id),
+    Similarity: 100,
+    timestamp: new Date(l.time * 1000).toISOString(),
+    metodo: metodoDoLog(l),
+  };
 }
 
 // ---------- Contrato: escutar (polling de acessos ao vivo) ----------
@@ -491,11 +571,7 @@ function escutar(device, aoEvento, opcoes = {}) {
           if (aoConectar) aoConectar();
         }
         for (const log of logs) {
-          const ok = await aoEvento({
-            UserID: String(log.user_id),
-            Similarity: 100,
-            timestamp: new Date(log.time * 1000).toISOString(),
-          });
+          const ok = await aoEvento(eventoDoLog(log));
           // Só avança a marca d'água no que a nuvem confirmou — mesmo
           // critério do replay offline; senão um acesso recusado sumiria
           // para sempre.
@@ -546,19 +622,16 @@ async function buscarDesde(device, marca) {
     return { eventos: [], novaMarca: maxId };
   }
   const eventos = logs
-    .filter((l) => l.id > marca && l.user_id)
+    .filter((l) => l.id > marca && acessoLiberado(l))
     .sort((a, b) => a.id - b.id)
-    .map((l) => ({
-      UserID: String(l.user_id),
-      Similarity: 100,
-      timestamp: new Date(l.time * 1000).toISOString(),
-      _marca: l.id,
-    }));
+    .map((l) => ({ ...eventoDoLog(l), _marca: l.id }));
   return { eventos, novaMarca: maxId };
 }
 
 module.exports = {
   id: 'controlid-facial',
+  // Terminal aceita PIN sozinho (teclado) e lê o QR do passe.
+  capacidades: { senha: 'so_pin', qr: true },
   configurar,
   testar,
   executar,
