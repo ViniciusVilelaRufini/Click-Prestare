@@ -55,7 +55,7 @@ const LIMITES = {
   jitter_ms: [0, 1000],
   atraso_subida_ms: [0, 3000],
   eco_cauda_ms: [0, 3000],
-  eco_guarda_ms: [0, 2000],
+  eco_guarda_ms: [100, 2000], // = a faixa da produção (VOZ_IA_ECO_GUARDA_MS)
 };
 
 /** "150-400" | "1000" | [150, 400] | 1000 → [min, max]; null quando inválido. */

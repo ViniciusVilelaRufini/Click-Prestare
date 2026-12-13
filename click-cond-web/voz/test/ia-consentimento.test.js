@@ -330,8 +330,10 @@ test('desencontros: idade com enchimento, vocativo ou reclamação ("já falei q
   }
 });
 
-test('desencontros: "Maior." e "Mais." (a resposta a "18 anos ou mais?") são maior; "Menos." é menor', () => {
-  for (const f of ['Maior.', 'Mais.', 'Bem mais, minha filha.', 'Muito mais, moça.', 'Maior, maior.']) assert.equal(avaliarIdade(f), 'maior', f);
+test('desencontros: "Maior." e "Bem mais" (a resposta a "18 anos ou mais?") são maior; "Menos." é menor', () => {
+  for (const f of ['Maior.', 'Bem mais, minha filha.', 'Muito mais, moça.', 'Maior, maior.', 'Tenho mais.', 'Mais de dezoito.']) assert.equal(avaliarIdade(f), 'maior', f);
+  // revisão do resgate da cauda: "Mais." / "Ou mais." sozinhos são o eco do fim da pergunta — a IA pergunta de novo
+  for (const f of ['Mais.', 'mais', 'Ou mais.', 'Mais, mais.']) assert.equal(avaliarIdade(f), 'ambigua', f);
   for (const f of ['Menos.', 'Tenho menos.']) assert.equal(avaliarIdade(f), 'menor', f);
 });
 

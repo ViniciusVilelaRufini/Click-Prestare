@@ -89,36 +89,49 @@ export async function abrirMidiaExterna({
   // fala. Se, no quadro em que o microfone volta, a energia vem contínua desde dentro da cauda, é
   // fala do visitante cortada (o eco do facial acaba bem antes): conta um corte e quanto foi zerado.
   // Ruído alto e constante no portão (acima do limiar) também conta como corte: é uma estimativa.
-  // resgates/resgatado_ms: quantas falas da cauda foram ao motor e quanto áudio. eco_fim_max_ms: nas caudas
-  // sem resgate, até onde (ms depois do último quadro da IA) foi a energia — o eco real, para calibrar a guarda.
-  const eco = { caudas: 0, cortes: 0, cortado_ms: 0, energia_cauda_ms: 0, max_corte_ms: 0, resgates: 0, resgatado_ms: 0, eco_fim_max_ms: 0 };
-  const cauda = []; // { pcm, agora, energia, quadro } — o áudio real da cauda atual (só com o resgate ligado)
-  let entrada = 0; // número do quadro do microfone (vai ao aoAudio: o sintético liga o resgatado ao original)
+  // Telemetria do resgate: resgates/resgatado_ms (falas da cauda que foram ao motor e quanto áudio);
+  // resgate_inicio_min_ms (o começo mais cedo de uma fala resgatada, ms depois do último quadro da IA);
+  // eco_fim_max_ms (fim da energia que começa antes da guarda — o eco real —, com ou sem resgate): as duas
+  // calibram a guarda (VOZ_IA_ECO_GUARDA_MS) com as chamadas reais.
+  const eco = { caudas: 0, cortes: 0, cortado_ms: 0, energia_cauda_ms: 0, max_corte_ms: 0, resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 0 };
+  // Áudio real da cauda atual (só com o resgate ligado): { pcm, t, energia, quadro }. `t` = ms desde o último
+  // quadro da IA pelo carimbo do RTP (revisão: a hora de chegada engana — uma rajada atrasada do 4G punha o
+  // eco gravado a 200 ms depois da guarda).
+  const cauda = [];
   let caudaDesde = null; // relógio do último quadro da IA quando a cauda atual começou
+  let caudaBase = null; // { ts, t } do 1º quadro da cauda
+  let caudaSemResgate = false; // a IA foi interrompida (limpar): o áudio cortado no meio não tem fim de frase
+  let entrada = 0; // número do quadro do microfone (vai ao aoAudio: o sintético liga o resgatado ao original)
   const maxQuadrosCauda = Math.ceil(silencioAposFalaMs / QUADRO_MS) + 2;
   const guarda = Math.max(0, Math.min(guardaEcoMs, silencioAposFalaMs));
+  const tsPorMs = ulaw ? 8 : 16;
 
-  /** Quadros da cauda a resgatar (a fala que começou depois da guarda) ou []. */
+  /**
+   * Quadros da cauda a resgatar ou []. A fala resgatada COMEÇA depois da guarda, depois de 2 quadros sem
+   * energia (revisão: energia contínua desde antes da guarda é o eco emendado — "...anos ou mais?" chegava ao
+   * motor como "Mais." e valia maioridade), e tem 160 ms ou atravessa o fim da cauda.
+   */
   function escolherResgate(atualComEnergia) {
     for (let k = 0; k < cauda.length; k += 1) {
-      if (!cauda[k].energia || cauda[k].agora - caudaDesde < guarda) continue;
+      if (!cauda[k].energia) continue;
       let n = 0;
       while (k + n < cauda.length && cauda[k + n].energia) n += 1;
+      const inicioDeFala = cauda[k].t >= guarda && k >= 2 && !cauda[k - 1].energia && !cauda[k - 2].energia;
       const atravessa = k + n === cauda.length && atualComEnergia;
-      if (atravessa || n * QUADRO_MS >= FALA_MINIMA_RESGATE_MS) return cauda.slice(k);
-      k += n;
+      if (inicioDeFala && (atravessa || n * QUADRO_MS >= FALA_MINIMA_RESGATE_MS)) return cauda.slice(k - 1);
+      k += n - 1;
     }
     return [];
   }
 
-  /** Fim da cauda sem resgate: anota até onde foi a energia (eco). */
+  /** Fim da cauda: anota até onde foi a energia que começou antes da guarda (o eco). */
   function anotarEcoDaCauda() {
-    for (let k = cauda.length - 1; k >= 0; k -= 1) {
-      if (!cauda[k].energia) continue;
-      eco.eco_fim_max_ms = Math.max(eco.eco_fim_max_ms, cauda[k].agora - caudaDesde + QUADRO_MS);
-      return;
-    }
+    let k = cauda.findIndex((q) => q.energia);
+    if (k < 0 || cauda[k].t >= guarda) return;
+    while (k + 1 < cauda.length && cauda[k + 1].energia) k += 1;
+    eco.eco_fim_max_ms = Math.max(eco.eco_fim_max_ms, Math.round(cauda[k].t + QUADRO_MS));
   }
+
   let emCauda = false;
   let energiaDesde = null; // início da sequência atual de quadros com energia, dentro da cauda
   function medirCauda(comFila, naCauda, comEnergia, agora) {
@@ -171,17 +184,27 @@ export async function abrirMidiaExterna({
     if (resgateEco && silencioAposFalaMs > 0) {
       if (comFila) cauda.length = 0; // a IA voltou a falar: o que estava na cauda não é resposta
       else if (naCauda) {
-        if (!cauda.length) caudaDesde = ultimoEnvio;
-        cauda.push({ pcm: Buffer.from(pcm), agora, energia: rms >= LIMIAR_FALA_RMS, quadro: entrada });
+        // Revisão: a IA mandou um trecho curto que saiu inteiro entre dois pacotes do microfone — outra cauda.
+        if (cauda.length && caudaDesde !== ultimoEnvio) cauda.length = 0;
+        if (!cauda.length) {
+          caudaDesde = ultimoEnvio;
+          caudaBase = { ts: p.ts, t: agora - caudaDesde };
+        }
+        const t = caudaBase.t + ((p.ts - caudaBase.ts) | 0) / tsPorMs;
+        cauda.push({ pcm: Buffer.from(pcm), t, energia: rms >= LIMIAR_FALA_RMS, quadro: entrada });
         if (cauda.length > maxQuadrosCauda) cauda.shift();
       } else if (cauda.length) {
-        resgatados = escolherResgate(rms >= LIMIAR_FALA_RMS);
+        anotarEcoDaCauda();
+        resgatados = caudaSemResgate ? [] : escolherResgate(rms >= LIMIAR_FALA_RMS);
         if (resgatados.length) {
           eco.resgates += 1;
           eco.resgatado_ms += resgatados.length * QUADRO_MS;
+          const inicio = Math.round(resgatados[0].t);
+          eco.resgate_inicio_min_ms = eco.resgate_inicio_min_ms == null ? inicio : Math.min(eco.resgate_inicio_min_ms, inicio);
           ultimaFala = agora;
-        } else anotarEcoDaCauda();
+        }
         cauda.length = 0;
+        caudaSemResgate = false;
       }
     }
     if (iaFalando) pcm = Buffer.alloc(pcm.length);
@@ -257,6 +280,7 @@ export async function abrirMidiaExterna({
     /** Enfileira PCM 16 kHz little-endian para tocar em quadros de 640 B. */
     tocar(pcm16le) {
       if (fechado || !pcm16le?.length) return;
+      caudaSemResgate = false;
       const le = resto.length ? Buffer.concat([resto, pcm16le]) : pcm16le;
       let i = 0;
       for (; i + QUADRO_BYTES <= le.length; i += QUADRO_BYTES) fila.push(codificar(le.subarray(i, i + QUADRO_BYTES)));
@@ -266,6 +290,7 @@ export async function abrirMidiaExterna({
 
     /** Barge-in: descarta o que ainda não foi tocado. */
     limpar() {
+      caudaSemResgate = true; // barge-in: o que ainda toca no facial foi cortado no meio, sem fim de frase
       fila.length = 0;
       resto = Buffer.alloc(0);
     },

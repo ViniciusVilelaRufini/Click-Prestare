@@ -306,8 +306,8 @@ test('--soletracao chega ao config do agente (ligado: a palavra soletrada entra 
   assert.equal(await rodar(undefined), 'Caique Ferreira', 'sem a opção: o padrão do agente (desligado)');
 });
 
-test('resgate (padrão da produção): a resposta rápida ao nome chega quase inteira ao motor', async () => {
-  const { r, motor } = await rodar({}, { cenario: { ...CENARIO, caminho: { ...CENARIO.caminho, eco_resgate: true } } });
+test('resgate (padrão da produção): a resposta ao nome que começa depois da guarda chega quase inteira ao motor', async () => {
+  const { r, motor } = await rodar({}, { cenario: { ...CENARIO, caminho: { ...CENARIO.caminho, reacao_ms: [300, 350], eco_resgate: true } } });
   assert.equal(r.erro, null);
   const nome = r.falas[1];
   assert.equal(nome.rapida, true);

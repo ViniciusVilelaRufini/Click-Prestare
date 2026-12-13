@@ -128,7 +128,7 @@ test('telemetria do meio-duplex: fala que atravessa o fim da cauda conta como co
   passo();
   for (let t = 0; t < 700; t += 20) { chega(t < 100 ? voz : quieto); passo(20); }
   chega(quieto);
-  assert.deepEqual({ ...midia.estatisticasEco(), energia_cauda_ms: undefined }, { caudas: 1, cortes: 0, cortado_ms: 0, max_corte_ms: 0, energia_cauda_ms: undefined, cauda_ms: 700, resgates: 0, resgatado_ms: 0, eco_fim_max_ms: 100, guarda_ms: 400 });
+  assert.deepEqual({ ...midia.estatisticasEco(), energia_cauda_ms: undefined }, { caudas: 1, cortes: 0, cortado_ms: 0, max_corte_ms: 0, energia_cauda_ms: undefined, cauda_ms: 700, resgates: 0, resgatado_ms: 0, resgate_inicio_min_ms: null, eco_fim_max_ms: 100, guarda_ms: 400 });
 
   // 2ª fala da IA; o visitante começa a responder 300 ms depois do envio e segue falando.
   midia.tocar(Buffer.alloc(640, 1));
@@ -191,7 +191,8 @@ test('resgate: resposta que começa a 450 ms e atravessa o fim da cauda chega in
   assert.ok(comVoz(depois.at(-1)), 'o quadro ao vivo vem por último');
   const e = midia.estatisticasEco();
   assert.equal(e.resgates, 1);
-  assert.equal(e.resgatado_ms, 240);
+  assert.equal(e.resgatado_ms, 260, '12 quadros de fala + 1 de silêncio antes (o começo da palavra)');
+  assert.equal(e.resgate_inicio_min_ms, 440);
   assert.equal(e.cortes, 1, 'a telemetria do corte segue igual');
   await midia.fechar();
 });
@@ -208,10 +209,13 @@ test('resgate: o eco (até 320 ms) não vai ao motor; fala que emenda no eco só
   const { midia, rodada, comVoz } = await cenarioCauda();
   // só eco: nada
   assert.equal(rodada((t) => t >= 180 && t < 320, false).filter(comVoz).length, 0);
-  // eco que emenda na fala do visitante e segue: só de 400 ms em diante (15 quadros) + o ao vivo
-  assert.equal(rodada((t) => t >= 180, true).filter(comVoz).length, 16);
+  // revisão: energia contínua desde antes da guarda é o eco emendado — não é resgatada (só o ao vivo passa),
+  // nem quando atravessa a guarda e o fim da cauda (o "...ou mais?" que voltava como "Mais.")
+  assert.equal(rodada((t) => t >= 180, true).filter(comVoz).length, 1);
+  assert.equal(rodada((t) => t < 600, false).filter(comVoz).length, 0, 'eco longo até 600 ms');
   const e = midia.estatisticasEco();
-  assert.equal(e.resgates, 1);
+  assert.equal(e.resgates, 0);
+  assert.ok(e.eco_fim_max_ms >= 600, 'a energia que começou antes da guarda é medida até o fim (calibra a guarda)');
   await midia.fechar();
 });
 
@@ -234,5 +238,79 @@ test('resgate: a guarda é ajustável (VOZ_IA_ECO_GUARDA_MS)', async () => {
   // 260..680 = 22 quadros resgatados + o ao vivo
   assert.equal(rodada((t) => t >= 250, true).filter(comVoz).length, 22 + 1);
   assert.equal(midia.estatisticasEco().guarda_ms, 200);
+  await midia.fechar();
+});
+
+/** Mídia com o relógio e os pacotes na mão (carimbo do RTP explícito), para rajadas e interrupções. */
+async function midiaNaMao() {
+  const dgram = dgramFalso();
+  const relogio = () => relogio.agora;
+  relogio.agora = 5_000_000;
+  const pendentes = [];
+  const agendar = (fn) => { pendentes.push(fn); };
+  const passo = (ms = 20) => { relogio.agora += ms; for (const fn of pendentes.splice(0)) fn(); };
+  const midia = await abrirMidiaExterna({ dgram, relogio, agendar, formato: 'ulaw', silencioAposFalaMs: 700 });
+  const socket = dgram.sockets[0];
+  const recebidos = [];
+  midia.aoAudio((pcm, info) => recebidos.push({ pcm, info }));
+  const voz = Buffer.alloc(160, amostraParaUlaw(8000));
+  const quieto = Buffer.alloc(160, amostraParaUlaw(0));
+  let seq = 1;
+  let ts = 0;
+  /** Um quadro gravado agora (ts avança 160); `chegar: false` só grava (fica para a rajada). */
+  const presos = [];
+  const quadro = (comVoz, { chegar = true } = {}) => {
+    const pacote = montarRtp({ pt: 0, seq: seq++, ts: (ts += 160), ssrc: 9, carga: comVoz ? voz : quieto });
+    if (chegar) socket.receber(pacote); else presos.push(pacote);
+  };
+  const soltar = () => { for (const pk of presos.splice(0)) socket.receber(pk); };
+  quadro(false);
+  const resgatados = () => recebidos.filter((r) => r.info?.resgate).length;
+  return { midia, passo, quadro, soltar, resgatados };
+}
+
+test('revisão: rajada atrasada do 4G — o eco gravado antes da guarda chega depois dela e não é resgatado (tempo pelo RTP)', async () => {
+  const { midia, passo, quadro, soltar, resgatados } = await midiaNaMao();
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 200; t += 20) { quadro(true); passo(20); } // eco 0..180, chega na hora
+  for (let t = 200; t < 400; t += 20) { quadro(true, { chegar: false }); passo(20); } // eco 200..380 preso na rede
+  soltar(); // tudo chega a ~400 ms
+  for (let t = 400; t < 700; t += 20) { quadro(false); passo(20); }
+  quadro(false);
+  assert.equal(resgatados(), 0);
+  assert.equal(midia.estatisticasEco().resgates, 0);
+  await midia.fechar();
+});
+
+test('revisão: depois de uma interrupção (limpar), a cauda não resgata — o áudio cortado no meio não tem fim de frase', async () => {
+  const { midia, passo, quadro, resgatados } = await midiaNaMao();
+  midia.tocar(Buffer.alloc(6400, 1)); // 200 ms
+  passo();
+  midia.limpar();
+  for (let t = 0; t < 700; t += 20) { quadro(t >= 450); passo(20); }
+  quadro(true);
+  assert.equal(resgatados(), 0);
+  // a próxima fala da IA volta ao normal
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { quadro(t >= 450); passo(20); }
+  quadro(true);
+  assert.ok(resgatados() > 0);
+  await midia.fechar();
+});
+
+test('revisão: a IA volta a falar no meio da cauda — a fala da cauda anterior é descartada', async () => {
+  const { midia, passo, quadro, resgatados } = await midiaNaMao();
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 600; t += 20) { quadro(t >= 450); passo(20); }
+  midia.tocar(Buffer.alloc(640, 1)); // a IA fala de novo (a fila tem áudio no próximo pacote)
+  quadro(true);
+  passo();
+  for (let t = 0; t < 300; t += 20) { quadro(false); passo(20); }
+  for (let t = 300; t < 700; t += 20) { quadro(false); passo(20); }
+  quadro(false);
+  assert.equal(resgatados(), 0);
   await midia.fechar();
 });

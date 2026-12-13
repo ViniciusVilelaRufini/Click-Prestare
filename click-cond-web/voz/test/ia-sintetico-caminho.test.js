@@ -244,19 +244,24 @@ test('pareceEco: a transcrição do visitante repete a fala da IA', () => {
   assert.equal(pareceEco('vanessa vilaça bertolini', 'Qual o seu nome completo?', 'Vanessa Vilaça Bertolini.'), false);
 });
 
-// 12/12 (rumo à nota 9): com o resgate da fala na cauda (padrão da produção), a resposta rápida perde só o
-// que caiu antes da guarda (400 ms): corte ≈ 400 − descida − R − subida = 400 − 150 − 150 − 50 = 50 ms.
-test('resgate: reação de 150 ms perde só ~50 ms (antes ~350); 250 ms não perde nada; o eco não vaza', async () => {
-  const sem = await simular({ W: 700, R: 150 });
+// 12/12 (rumo à nota 9): com o resgate da fala na cauda (padrão da produção), a resposta que começa depois da
+// guarda (400 ms do último quadro da IA) chega inteira. Revisão: a que começa antes da guarda não é resgatada —
+// sem medir o atraso real do eco, energia contínua desde antes da guarda pode ser o eco emendado.
+test('resgate: reação de 300 ms (começo a ~500 ms) chega inteira; 150 ms (começo a ~350 ms) fica como antes; o eco não vaza', async () => {
+  const sem300 = await simular({ W: 700, R: 300 });
+  const r300 = await simular({ W: 700, R: 300, resgate: true });
+  assert.ok(sem300.corte_inicio_ms >= 160, `sem resgate ${sem300.corte_inicio_ms}`);
+  assert.equal(r300.corte_inicio_ms, 0);
+  assert.equal(r300.eco.resgates, 1);
   const r150 = await simular({ W: 700, R: 150, resgate: true });
-  assert.ok(r150.corte_inicio_ms <= 80, `corte com resgate ${r150.corte_inicio_ms}`);
-  assert.ok(sem.corte_inicio_ms - r150.corte_inicio_ms >= 250, `${sem.corte_inicio_ms} → ${r150.corte_inicio_ms}`);
-  assert.equal(r150.eco.resgates, 1);
-  const r250 = await simular({ W: 700, R: 250, resgate: true });
-  assert.equal(r250.corte_inicio_ms, 0);
-  // eco pessimista (-20 dB, cauda 120 ms) sem o visitante falar: nada do eco chega ao motor pelo resgate
-  const soEco = await simular({ W: 700, R: 5000, ecoDb: -20, resgate: true });
-  assert.equal(soEco.ecoNoMotor.resgatado_ms, 0, JSON.stringify(soEco.ecoNoMotor));
-  assert.equal(soEco.eco.resgates, 0);
-  assert.ok(soEco.eco.eco_fim_max_ms < 400, `eco até ${soEco.eco.eco_fim_max_ms} ms`);
+  const sem150 = await simular({ W: 700, R: 150 });
+  assert.equal(r150.corte_inicio_ms, sem150.corte_inicio_ms, 'começo antes da guarda: igual ao meio-duplex puro');
+  assert.equal(r150.eco.resgates, 0);
+  // eco pessimista (-20 dB, cauda 120 ms): sem o visitante falar, nada do eco chega ao motor pelo resgate;
+  // com o visitante respondendo a 300 ms, também não
+  for (const R of [5000, 300]) {
+    const comEco = await simular({ W: 700, R, ecoDb: -20, resgate: true });
+    assert.equal(comEco.ecoNoMotor.resgatado_ms, 0, JSON.stringify(comEco.ecoNoMotor));
+    assert.ok(comEco.eco.eco_fim_max_ms < 400, `eco até ${comEco.eco.eco_fim_max_ms} ms`);
+  }
 });

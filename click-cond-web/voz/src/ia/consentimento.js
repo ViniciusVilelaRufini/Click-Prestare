@@ -361,6 +361,10 @@ export function avaliarIdade(texto, { exigeNumero = false } = {}) {
   // Desencontros (12/12): "Menos." é a resposta de quem não tem 18 ("18 anos ou mais?").
   if (/^(?:eu )?(?:tenho )?menos$/.test(t.split(' ').filter((w) => !ENCHIMENTO_DA_IDADE.has(w)).join(' '))) return 'menor';
   if (!t.split(' ').every((w) => PALAVRAS_DA_IDADE.has(w) || ENCHIMENTO_DA_IDADE.has(w))) return 'ambigua';
+  // Revisão do resgate da cauda (12/12): "Mais." / "Ou mais." sozinhos são exatamente o eco do fim da pergunta
+  // ("...18 anos ou mais?") voltando pelo microfone do facial — ambígua, a IA pergunta de novo. Com outra
+  // palavra ("Bem mais", "Tenho mais", "Muito mais, moça") segue o sim natural.
+  if (/^(?:(?:ou )?mais ?)+$/.test(t.trim())) return 'ambigua';
   // "Maior." e "Mais." (desencontros 12/12) são a resposta natural a "18 anos ou mais?".
   return SIM.test(t) || SIM_DA_IDADE.test(t) || /\b(tenho|sou|maior|mais)\b/.test(t) || /\bcom certeza\b/.test(t) ? 'maior' : 'ambigua';
 }
