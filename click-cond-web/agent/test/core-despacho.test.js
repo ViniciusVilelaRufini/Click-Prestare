@@ -702,3 +702,8 @@ test('interfone_copia e interfone_restaurar também recebem _prazoRestanteMs e _
     assert.equal(typeof visto._haUrgenteNaFila, 'function', type);
   }
 });
+
+test('prazoDoComando: modo_verificacao é comando curto (10 s)', () => {
+  const { prazoDoComando } = require('../src/core/despacho');
+  assert.equal(prazoDoComando({ type: 'modo_verificacao' }), 10000);
+});

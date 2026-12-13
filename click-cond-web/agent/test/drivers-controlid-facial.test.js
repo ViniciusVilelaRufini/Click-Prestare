@@ -630,3 +630,80 @@ test('parcial: usuario que ja existia (update) + falha -> NAO e apagado', async 
     await ap.fechar();
   }
 });
+
+test('modo_verificacao: modo é por usuário nesta marca — responde porUsuario sem tocar o aparelho', async () => {
+  const drv = require('../src/drivers/controlid-facial');
+  const device = { id: 9799, nome: 'Sem rede', fabricante: 'control_id', ip: '127.0.0.1', porta: 1 };
+  for (const acao of ['ler', 'ajustar']) {
+    const r = await drv.executar(device, { type: 'modo_verificacao', acao });
+    assert.deepEqual(r, { ok: true, porUsuario: true, aceitaSenhaCartao: true });
+  }
+});
+
+// ---------- evento: user_id interno -> matrícula (PIN / pessoa_N) ----------
+
+test('buscarDesde: registration PIN vira o UserID do evento (senha); pessoa_N idem; falha de leitura para ANTES do evento (retenta)', async () => {
+  const logs = [
+    { id: 31, user_id: 7, event: 7, time: 100, pin_value: '483920' },
+    { id: 32, user_id: 8, event: 7, time: 101, pin_value: '', qrcode_value: '', card_value: 0 },
+    { id: 33, user_id: 9, event: 7, time: 102, pin_value: '', qrcode_value: '', card_value: 0 },
+    { id: 34, user_id: 150000, event: 7, time: 103, pin_value: '', qrcode_value: '', card_value: 0 },
+  ];
+  const regs = { 7: '483920', 8: 'pessoa_12', 150000: 'instalador' };
+  const ap = await aparelho({
+    '/load_objects.fcgi': (c) => {
+      if (c.object === 'access_logs') return { status: 200, json: { access_logs: logs } };
+      const id = c.where.users.id;
+      if (id === 9) return { status: 500, json: {} }; // leitura falha
+      return { status: 200, json: { users: [{ id, registration: regs[id] }] } };
+    },
+  });
+  try {
+    const r = await controlid.buscarDesde(ap.device, 30);
+    assert.deepEqual(r.eventos.map((e) => [e.UserID, e.metodo]), [['483920', 'senha'], ['pessoa_12', 'face']]);
+    assert.equal(r.novaMarca, 32, 'a marca não passa do evento cuja matrícula não foi lida');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('buscarDesde: matrícula não lida no PRIMEIRO evento → sem eventos e marca intacta; id sem matrícula/não achado vale o id interno', async () => {
+  const logs = [{ id: 41, user_id: 150000, event: 7, time: 1, pin_value: '' }];
+  let modo = 'falha';
+  const ap = await aparelho({
+    '/load_objects.fcgi': (c) => {
+      if (c.object === 'access_logs') return { status: 200, json: { access_logs: logs } };
+      return modo === 'falha' ? { status: 500, json: {} } : { status: 200, json: { users: [] } };
+    },
+  });
+  try {
+    let r = await controlid.buscarDesde(ap.device, 40);
+    assert.deepEqual(r.eventos, []);
+    assert.equal(r.novaMarca, 40);
+    modo = 'vazio';
+    r = await controlid.buscarDesde(ap.device, 40);
+    assert.deepEqual(r.eventos.map((e) => e.UserID), ['150000']);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('cache de matrícula: 2ª leitura não repete a consulta; enroll/remove no aparelho limpa o cache', async () => {
+  const logs = [{ id: 51, user_id: 17, event: 7, time: 1, pin_value: '483920' }];
+  const ap = await aparelho({
+    '/load_objects.fcgi': (c) => (c.object === 'access_logs'
+      ? { status: 200, json: { access_logs: logs } }
+      : { status: 200, json: { users: [{ id: 17, registration: '483920' }] } }),
+  });
+  const consultas = () => ap.chamadas.filter((c) => c.caminho === '/load_objects.fcgi' && c.corpo && c.corpo.object === 'users' && c.corpo.where && c.corpo.where.users && c.corpo.where.users.id === 17).length;
+  try {
+    await controlid.buscarDesde(ap.device, 50);
+    await controlid.buscarDesde(ap.device, 50);
+    assert.equal(consultas(), 1);
+    await controlid.executar(ap.device, { type: 'remove', faceId: '77' });
+    await controlid.buscarDesde(ap.device, 50);
+    assert.equal(consultas(), 2, 'escrita nossa limpou o cache');
+  } finally {
+    await ap.fechar();
+  }
+});

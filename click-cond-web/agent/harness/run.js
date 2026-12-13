@@ -20,6 +20,9 @@ const {
   servidorControlId,
   servidorDahua,
   iniciarRespondedorDhip,
+  eventoSenhaDahua,
+  eventoSenhaHik,
+  registrarAcessoPorSenhaControlId,
   USER,
   PASS,
 } = require('./mock-device');
@@ -565,7 +568,8 @@ async function main() {
       event: 7,
     });
     await sleep(4000);
-    const evCid = eventos.slice(antesCid).find((e) => e.external_id === idInterno);
+    // O driver traduz o user_id interno do log para a matrícula (morador_77).
+    const evCid = eventos.slice(antesCid).find((e) => e.external_id === 'morador_77');
     checar('cid: poller ao vivo enviou o acesso', !!evCid, JSON.stringify(eventos.slice(antesCid)));
     checar('cid: evento ao vivo NÃO é backlog', evCid && !evCid.backlog);
 
@@ -574,9 +578,9 @@ async function main() {
     // (3s): com a marca d'água travada (C1 da revisão final — o Supervisor
     // engolia o `ok` do envio), o reenvio só aparece DEPOIS do debounce, e
     // uma espera de 3s nunca o via.
-    const qtdAntes = eventos.filter((e) => e.external_id === idInterno).length;
+    const qtdAntes = eventos.filter((e) => e.external_id === 'morador_77').length;
     await sleep(11500);
-    const qtdDepois = eventos.filter((e) => e.external_id === idInterno).length;
+    const qtdDepois = eventos.filter((e) => e.external_id === 'morador_77').length;
     checar('cid: não reenvia o mesmo acesso', qtdDepois === qtdAntes, `${qtdAntes} → ${qtdDepois}`);
 
     // O poller precisa pedir DESC — com asc o aparelho devolve os mais antigos
@@ -1001,6 +1005,110 @@ async function main() {
       statusRecebidos.some((s) => s.deviceId === 60 && s.online),
       JSON.stringify(statusRecebidos.filter((s) => s.deviceId === 60).slice(-2)),
     );
+
+    // ===== PIN/QR no facial: enroll com credencial + abertura por senha =====
+    // Por marca: enroll com `credencial` (PIN = externalId, senha, cartão, modo,
+    // nova:true) grava usuário com senha e cartão; uma abertura por senha chega
+    // à nuvem falsa com metodo:'senha'. Valores de teste distintos por marca.
+    const PIN_HIK = '482913';
+    const PIN_DAHUA = '573021';
+    const PIN_CID = '640118';
+    const QR_HIK = '111122223333';
+    const QR_DAHUA = '444455556666';
+    const QR_CID = '777788889999';
+    const fotoCred = Buffer.alloc(3000, 3).toString('base64');
+    const esperarEvento = async (pred, ms = 12000) => {
+      const fim = Date.now() + ms;
+      while (Date.now() < fim) {
+        const achado = eventos.find(pred);
+        if (achado) return achado;
+        await sleep(100);
+      }
+      return null;
+    };
+    const esperarStream = async (obter) => {
+      for (let i = 0; i < 100 && !obter(); i++) await sleep(100);
+      return !!obter();
+    };
+
+    // --- Hikvision ---
+    const cCredHik = enfileirar(10, {
+      type: 'enroll', externalId: PIN_HIK, nome: 'Visitante Hik', fotoBase64: fotoCred,
+      credencial: { senha: PIN_HIK, cartao: QR_HIK, modo: 'id_e_senha', nova: true },
+    });
+    const rCredHik = await esperarResultado(cCredHik);
+    checar('credencial hik: enroll OK', rCredHik?.ok === true, JSON.stringify(rCredHik));
+    checar('credencial hik: senha no usuário (verifyMode com senha)',
+      estado.hik.usuarios.get(PIN_HIK)?.password === PIN_HIK && /pw/i.test(estado.hik.usuarios.get(PIN_HIK)?.userVerifyMode || ''));
+    checar('credencial hik: cartão gravado para o usuário', estado.hik.cartoes.get(QR_HIK)?.employeeNo === PIN_HIK);
+    const rConfHik = await esperarResultado(
+      enfileirar(10, { type: 'enroll', externalId: PIN_HIK, nome: 'Outro', credencial: { senha: PIN_HIK, modo: 'id_e_senha', nova: true } }),
+    );
+    checar('credencial hik: ID que já existe → conflito, sem sobrescrever',
+      rConfHik?.ok === false && rConfHik?.conflito === true && estado.hik.usuarios.get(PIN_HIK)?.name === 'Visitante Hik', JSON.stringify(rConfHik));
+    checar('credencial hik: stream de eventos ativa', await esperarStream(() => streamRes));
+    streamRes?.write(eventoSenhaHik(PIN_HIK));
+    const evSenhaHik = await esperarEvento((e) => e.external_id === PIN_HIK);
+    checar('credencial hik: abertura por senha chega com metodo=senha e external_id=PIN',
+      evSenhaHik?.metodo === 'senha', JSON.stringify(evSenhaHik));
+    const rModoHik = await esperarResultado(enfileirar(10, { type: 'modo_verificacao', acao: 'ajustar' }));
+    checar('credencial hik: modo_verificacao é por usuário', rModoHik?.ok === true && rModoHik?.porUsuario === true && rModoHik?.aceitaSenhaCartao === true, JSON.stringify(rModoHik));
+
+    // --- Intelbras / Dahua ---
+    const cCredDh = enfileirar(30, {
+      type: 'enroll', externalId: PIN_DAHUA, nome: 'Visitante Dahua', fotoBase64: fotoCred,
+      credencial: { senha: PIN_DAHUA, cartao: QR_DAHUA, modo: 'id_e_senha', nova: true },
+    });
+    const rCredDh = await esperarResultado(cCredDh);
+    checar('credencial dahua: enroll OK', rCredDh?.ok === true && rCredDh?.cartao === 'gravado', JSON.stringify(rCredDh));
+    checar('credencial dahua: Password no usuário', estado.dahua.usuarios.get(PIN_DAHUA)?.Password === PIN_DAHUA);
+    checar('credencial dahua: cartão gravado (AccessCard) para o usuário', estado.dahua.cartoes.get(QR_DAHUA)?.UserID === PIN_DAHUA);
+    checar('credencial dahua: stream de eventos ativa', await esperarStream(() => streamDahua));
+    streamDahua?.write(eventoSenhaDahua(PIN_DAHUA));
+    const evSenhaDh = await esperarEvento((e) => e.external_id === PIN_DAHUA);
+    checar('credencial dahua: abertura por senha (Method 21) chega com metodo=senha e external_id=PIN',
+      evSenhaDh?.metodo === 'senha', JSON.stringify(evSenhaDh));
+    // Modo de verificação do terminal: ler não altera; ajustar grava Method=35.
+    const rLerDh = await esperarResultado(enfileirar(30, { type: 'modo_verificacao', acao: 'ler' }));
+    checar('credencial dahua: modo_verificacao ler → não aceita senha/cartão (Method 1)',
+      rLerDh?.ok === true && rLerDh?.aceitaSenhaCartao === false && estado.dahua.accessMethod === 1, JSON.stringify(rLerDh));
+    const rAjDh = await esperarResultado(enfileirar(30, { type: 'modo_verificacao', acao: 'ajustar' }));
+    checar('credencial dahua: modo_verificacao ajustar → Method 35 e aceita senha/cartão',
+      rAjDh?.ok === true && rAjDh?.aceitaSenhaCartao === true && estado.dahua.accessMethod === 35, JSON.stringify(rAjDh));
+    const rLer2Dh = await esperarResultado(enfileirar(30, { type: 'modo_verificacao', acao: 'ler' }));
+    checar('credencial dahua: modo_verificacao ler depois do ajuste', rLer2Dh?.ok === true && rLer2Dh?.aceitaSenhaCartao === true, JSON.stringify(rLer2Dh));
+
+    // --- Control iD ---
+    const cCredCid = enfileirar(20, {
+      type: 'enroll', externalId: PIN_CID, nome: 'Visitante CID', fotoBase64: fotoCred,
+      credencial: { senha: PIN_CID, cartao: QR_CID, modo: 'id_e_senha', nova: true },
+    });
+    const rCredCid = await esperarResultado(cCredCid);
+    checar('credencial cid: enroll OK', rCredCid?.ok === true, JSON.stringify(rCredCid));
+    const idCredCid = String(rCredCid?.faceId);
+    checar('credencial cid: matrícula = PIN', estado.cid.usuarios.get(idCredCid)?.registration === PIN_CID);
+    checar('credencial cid: pin criado para o usuário',
+      [...estado.cid.pins.values()].some((p) => String(p.user_id) === idCredCid && String(p.value) === PIN_CID));
+    checar('credencial cid: card criado para o usuário',
+      [...estado.cid.cards.values()].some((c) => String(c.user_id) === idCredCid && String(c.value) === QR_CID));
+    const rConfCid = await esperarResultado(
+      enfileirar(20, { type: 'enroll', externalId: PIN_CID, nome: 'Outro', credencial: { senha: PIN_CID, modo: 'id_e_senha', nova: true } }),
+    );
+    checar('credencial cid: matrícula que já existe → conflito, sem criar outro usuário',
+      rConfCid?.ok === false && rConfCid?.conflito === true
+        && [...estado.cid.usuarios.values()].filter((u) => u.registration === PIN_CID).length === 1, JSON.stringify(rConfCid));
+    registrarAcessoPorSenhaControlId(9101, idCredCid, PIN_CID);
+    // O poller do Control iD é por polling (3 s): o driver traduz o user_id
+    // interno do log para a matrícula (= PIN), que a nuvem resolve pela Facial_Credenciais.
+    const evSenhaCid = await esperarEvento((e) => e.external_id === PIN_CID && e.metodo === 'senha', 15000);
+    checar('credencial cid: abertura por senha (pin_value) chega com metodo=senha e external_id=PIN (matrícula, não o id interno)', !!evSenhaCid, JSON.stringify(eventos.slice(-3)));
+    const rModoCid = await esperarResultado(enfileirar(20, { type: 'modo_verificacao', acao: 'ler' }));
+    checar('credencial cid: modo_verificacao é por usuário', rModoCid?.ok === true && rModoCid?.porUsuario === true && rModoCid?.aceitaSenhaCartao === true, JSON.stringify(rModoCid));
+
+    // PIN e número do QR nunca aparecem no log do agente.
+    const logTudo = logAgente.join('');
+    const vazou = [PIN_HIK, PIN_DAHUA, PIN_CID, QR_HIK, QR_DAHUA, QR_CID].filter((v) => logTudo.includes(v));
+    checar('credencial: PIN/QR nunca no log do agente', vazou.length === 0, `${vazou.length} valor(es) no log`);
 
     // ===== Telemetria (tarefa 7) =====
     // TELEMETRIA_INTERVAL_MS=1000 no spawn do agente — não precisa esperar o
