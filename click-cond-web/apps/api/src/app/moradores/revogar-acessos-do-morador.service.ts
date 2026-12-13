@@ -1,4 +1,5 @@
 import { subirVersaoSessao } from '../auth/sessao-versao.util';
+import { comRostoOuCredencial, pessoasDasVisitasComCredencial } from '../facial/credenciais-facial.repo';
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { FacialService } from '../facial/facial.service';
@@ -243,9 +244,14 @@ export class RevogarAcessosDoMoradorService {
       // N1 (11/12): rosto a reconciliar marcado na mesma transação — se o processo cair antes do sync,
       // o retry de pendentes refaz a remoção.
       if (p.pessoas) {
+        // PIN/QR no facial: quem só tem o usuário do PIN no aparelho também fica pendente.
+        const comCredencial = await pessoasDasVisitasComCredencial(p, plano.visitas.map((v) => v.id));
         ops.push(
           p.pessoas.updateMany({
-            where: { face_id: { not: null }, visitas: { some: { id: { in: plano.visitas.map((v) => v.id) } } } },
+            where: {
+              ...comRostoOuCredencial(comCredencial),
+              visitas: { some: { id: { in: plano.visitas.map((v) => v.id) } } },
+            },
             data: { face_sync_status: 'pending' },
           }),
         );

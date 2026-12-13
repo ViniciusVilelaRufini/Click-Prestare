@@ -1,4 +1,5 @@
 import { carimbarVersaoSessao } from './sessao-versao.util';
+import { comRostoOuCredencial, pessoasDasVisitasComCredencial } from '../facial/credenciais-facial.repo';
 import { apagarAparelhosDaConta } from './aparelhos-da-conta.util';
 import { RevogarAcessosDoMoradorService } from '../moradores/revogar-acessos-do-morador.service';
 import { BadRequestException, ForbiddenException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, Optional, ServiceUnavailableException, UnauthorizedException } from '@nestjs/common';
@@ -7482,6 +7483,8 @@ export class MobileAuthService {
 
     const updates: any[] = [this.prisma.vagas.update({ where: { id: vaga.id }, data: { ativo: 0 } })];
     if (mexeNoVisitante && vaga.id_visita) {
+      // PIN/QR no facial: quem só tem o usuário do PIN no aparelho também fica pendente.
+      const comCredencial = await pessoasDasVisitasComCredencial(this.prisma, [vaga.id_visita]);
       updates.push(
         this.prisma.visitas.update({
           where: { id: vaga.id_visita },
@@ -7489,7 +7492,7 @@ export class MobileAuthService {
         }),
         // N1 (11/12): rosto a reconciliar marcado na mesma transação (o retry de pendentes refaz).
         this.prisma.pessoas.updateMany({
-          where: { face_id: { not: null }, visitas: { some: { id: vaga.id_visita } } },
+          where: { ...comRostoOuCredencial(comCredencial), visitas: { some: { id: vaga.id_visita } } },
           data: { face_sync_status: 'pending' },
         }),
       );

@@ -32,6 +32,8 @@ describe('FacialService — cadastro de dispositivo', () => {
         v !== null && typeof v === 'object' && 'not' in v ? d[k] !== v.not : d[k] === v,
       );
     const prisma: any = {
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: {
         create: jest.fn(async ({ data }: any) => {
           const novo = { id: 100 + linhas.length, ativo: 1, ...data };

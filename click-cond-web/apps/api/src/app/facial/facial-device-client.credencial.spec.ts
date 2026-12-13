@@ -67,6 +67,21 @@ describe('FacialDeviceClientService — credencial (PIN/cartão) no comando do a
     expect(http).not.toHaveBeenCalled();
   });
 
+  it('sem agente, foto + credencial também falha: o HTTP direto nunca grava o PIN como ID', async () => {
+    const a = agente(false);
+    const client = new FacialDeviceClientService(a as any);
+    const send = jest.spyOn(client as any, 'send');
+    const http = jest.spyOn(client as any, 'http');
+    await expect(
+      client.enrollPerson(dev('intelbras'), { externalId: '123456', nome: 'X', fotoBase64: 'AAA', credencial }),
+    ).rejects.toThrow(/Agente Local/);
+    await expect(
+      client.updatePerson(dev('intelbras'), '123456', { nome: 'X', fotoBase64: 'AAA', credencial }),
+    ).rejects.toThrow(/Agente Local/);
+    expect(send).not.toHaveBeenCalled();
+    expect(http).not.toHaveBeenCalled();
+  });
+
   it('erro nunca contém a senha nem o cartão', async () => {
     const a = agente(false);
     const err = await new FacialDeviceClientService(a as any)

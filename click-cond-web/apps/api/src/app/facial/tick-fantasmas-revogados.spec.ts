@@ -25,6 +25,8 @@ describe('FacialService — varredura horária remove revogados/vencidos/bloquea
   function build(device: any, idsNoAparelho: string[]) {
     const prisma: any = {
       isConnected: true,
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: { findMany: jest.fn(async () => [device]) },
       moradores: { findMany: jest.fn(async () => [{ id: 1, face_id: 'morador_1' }, { id: 5, face_id: 'morador_5' }]) },
       visitantes: { findMany: jest.fn(async () => [{ id: 2, face_id: 'visitante_2' }]) },

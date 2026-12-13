@@ -44,6 +44,8 @@ describe('FacialService — varredura de fantasmas', () => {
   }) {
     const prisma: any = {
       isConnected: true,
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: { findMany: jest.fn(async () => opts.devices) },
       moradores: {
         findMany: jest.fn(async () => (opts.moradores ?? []).map((face_id) => ({ face_id }))),

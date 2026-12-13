@@ -566,10 +566,10 @@ export class FacialDeviceClientService {
       return { faceId: r.faceId ?? payload.externalId };
     }
 
-    if (!payload.fotoBase64) {
-      throw new Error(
-        'Agente Local não está conectado — cadastro só com PIN/cartão (sem foto) exige o agente.',
-      );
+    // PIN/cartão só pelo agente: o HTTP direto descartaria a credencial e gravaria o usuário com o
+    // PIN como ID (podendo sobrescrever um usuário cadastrado à mão).
+    if (payload.credencial) {
+      throw new Error('Agente Local não está conectado — PIN/cartão no facial exige o agente.');
     }
     if (protocoloSemHttp(device.fabricante)) {
       throw new Error(
@@ -634,12 +634,9 @@ export class FacialDeviceClientService {
       return;
     }
 
-    // Mesma trava do enrollPerson: sem o agente não há como gravar PIN/cartão, e o HTTP direto
-    // mandaria um usuário sem rosto nem credencial.
-    if (payload.credencial && !payload.fotoBase64) {
-      throw new Error(
-        'Agente Local não está conectado — atualização só com PIN/cartão (sem foto) exige o agente.',
-      );
+    // Mesma trava do enrollPerson: sem o agente não há como gravar PIN/cartão.
+    if (payload.credencial) {
+      throw new Error('Agente Local não está conectado — PIN/cartão no facial exige o agente.');
     }
     if (protocoloSemHttp(device.fabricante)) {
       throw new Error(

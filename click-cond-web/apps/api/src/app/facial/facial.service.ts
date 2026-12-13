@@ -149,11 +149,13 @@ const JANELA_EXPIRACAO_MS = 2 * 60 * 60 * 1000;
  * dentro. Entra no retry de pendentes (onlyPending): a revogação "dispara e esquece" não tinha marca
  * prévia, e uma queda entre o commit e o sync deixava o rosto valendo. Removida, vira 'revoked' e sai.
  */
-export function pessoaRevogadaComRosto(agora: Date): Prisma.PessoasWhereInput[] {
-  const comRosto: Prisma.PessoasWhereInput = {
-    face_id: { not: null },
-    OR: [{ face_sync_status: null }, { face_sync_status: { not: 'revoked' } }],
-  };
+export function pessoaRevogadaComRosto(agora: Date, comCredencial: number[] = []): Prisma.PessoasWhereInput[] {
+  const naoRevogado: Prisma.PessoasWhereInput[] = [{ face_sync_status: null }, { face_sync_status: { not: 'revoked' } }];
+  // PIN/QR no facial: quem só tem o usuário do PIN no aparelho (face_id nulo, Facial_Credenciais
+  // 'gravada'/'erro') entra do mesmo jeito.
+  const comRosto: Prisma.PessoasWhereInput = comCredencial.length
+    ? { AND: [{ OR: [{ face_id: { not: null } }, { id: { in: comCredencial } }] }, { OR: naoRevogado }] }
+    : { face_id: { not: null }, OR: naoRevogado };
   return [
     { AND: [comRosto, { bloqueado: 1 }] },
     {
@@ -1863,11 +1865,20 @@ export class FacialService {
       if (FABRICANTES_COM_LISTAGEM.includes(config.fabricante)) {
         const ids = await this.client.listUserIds(config);
         await this.client.removeUsers(config, ids);
-        // Os usuários de PIN/QR (Facial_Credenciais) saíram junto.
-        await this.credenciaisFacial
-          .marcarTodasRemovidasDoDevice(device.id)
-          .catch((e: any) => this.logger.warn(`Credenciais do terminal ${device.id} não marcadas: ${e?.message ?? e}`));
-        return { rostos_removidos: ids.length };
+        // Usuários de PIN/QR (ID = PIN): a listagem do Hikvision e do Control iD só traz as
+        // matrículas `pessoa_N`/`morador_N`…, então os IDs de Facial_Credenciais deste aparelho que
+        // não vieram nela saem um a um. Só depois de saírem viram 'removida'.
+        const credenciais = await this.credenciaisFacial.idsNoDevice(device.id);
+        const listados = new Set(ids.map(String));
+        let extras = 0;
+        for (const id of credenciais) {
+          if (!listados.has(id)) {
+            await this.client.removePerson(config, id, id);
+            extras++;
+          }
+          await this.credenciaisFacial.marcarRemovida(device.id, id);
+        }
+        return { rostos_removidos: ids.length + extras };
       }
       // Sem listagem: remove, uma a uma, todas as pessoas com rosto no
       // condomínio (as mesmas quatro fontes da varredura de fantasmas).
@@ -1911,7 +1922,7 @@ export class FacialService {
       return { rostos_removidos: alvos.length };
     } catch (e: any) {
       throw new ConflictException(
-        `Não foi possível apagar os rostos do terminal "${device.nome}": ${e?.message ?? e}. ` +
+        `Não foi possível apagar os rostos do terminal "${device.nome}": ${mascararCredencial(e?.message ?? e)}. ` +
           'Fora de operação, ele deixaria de ser limpo e quem perdeu o acesso continuaria entrando. Confira o agente e o terminal e tente de novo.',
       );
     }
@@ -4566,8 +4577,8 @@ export class FacialService {
    * Pessoas que podem ter algo no facial: foto, rosto enviado, visita com PIN (credencial) ou
    * credencial já gravada (PIN da visita já zerado).
    */
-  private async filtroPessoaNoFacial(idCondominio?: number): Promise<{ OR: any[] }> {
-    const comCredencial = await this.pessoasComCredencialNoFacial(idCondominio);
+  private async filtroPessoaNoFacial(idCondominio?: number, jaLidas?: number[]): Promise<{ OR: any[] }> {
+    const comCredencial = jaLidas ?? (await this.pessoasComCredencialNoFacial(idCondominio));
     return {
       OR: [
         { foto_pessoa: { not: null } },
@@ -5034,8 +5045,14 @@ export class FacialService {
         // nele e não é nosso (cadastrado à mão) — esse nunca é sobrescrito nem apagado.
         const cap = capacidadeCredencial(device);
         let credencial: CredencialFacial | undefined;
+        // PIN/cartão só pelo agente (o HTTP direto descartaria a credencial e gravaria o PIN como ID).
+        const viaAgente = !!this.agent?.isOnline?.(device.id);
         if (pin && cap.senha) {
-          if (idsAlheiosDoDevice(device).has(pin)) {
+          if (!viaAgente && !idsAlheiosDoDevice(device).has(pin)) {
+            // Com rosto: segue como pessoa_N (abaixo), nada em Facial_Credenciais. Só a credencial:
+            // não há o que gravar sem o agente — o aparelho fica como está e o sync fica pendente.
+            if (!enviaRosto) throw new Error('Agente Local não está conectado — PIN no facial exige o agente.');
+          } else if (idsAlheiosDoDevice(device).has(pin)) {
             await this.credenciaisFacial.registrar({
               idCondominio: pessoa.id_condominio,
               idDevice: device.id,
@@ -5636,6 +5653,8 @@ export class FacialService {
     // filter. Sem esta consulta, uma Pessoa que ficou 'pending' (remoção que
     // não chegou no aparelho, ver unsyncPessoa) nunca era retentada por
     // nenhum tick — só moradores/visitantes/prestadores eram varridos aqui.
+    const comCredencialPessoas =
+      queryVisitante && pessoasMigrationEnabled(this.prisma) ? await this.pessoasComCredencialNoFacial(idCondominio) : [];
     const pendenteWherePessoa = opts.onlyPending
       ? {
           OR: [
@@ -5647,7 +5666,7 @@ export class FacialService {
             { visitas: { some: { dias_semana: { not: null } } } },
             // N1 (11/12): quem ficou `synced` com rosto mas já não pode entrar (bloqueado ou sem visita
             // ativa) — o processo caiu entre a revogação e o sync. O retry refaz a remoção.
-            ...pessoaRevogadaComRosto(new Date()),
+            ...pessoaRevogadaComRosto(new Date(), comCredencialPessoas),
           ],
         }
       : {};
@@ -5694,7 +5713,7 @@ export class FacialService {
         ? this.prisma.pessoas.findMany({
             where: {
               id_condominio: idCondominio,
-              AND: [await this.filtroPessoaNoFacial(idCondominio), pendenteWherePessoa, pessoaTipoWhere],
+              AND: [await this.filtroPessoaNoFacial(idCondominio, comCredencialPessoas), pendenteWherePessoa, pessoaTipoWhere],
             },
             select: { id: true },
           })
@@ -6522,6 +6541,52 @@ export class FacialService {
     }
   }
 
+  /**
+   * A6 para usuários de PIN/QR (ID = PIN): a credencial ativa no aparelho cuja visita não a permite
+   * mais (PIN trocado/zerado, visita vencida, bloqueio) sai pelo sync da pessoa; pessoa apagada sai
+   * direto. Falha aqui não derruba a varredura.
+   */
+  private async revogarCredenciaisIndevidas(
+    device: any,
+    ativas: { id: string; idPessoa: number; idVisita: number }[],
+  ): Promise<void> {
+    for (const c of ativas) {
+      try {
+        if (await this.pessoaAindaPodeTerCredencial(c.idPessoa, c.idVisita, c.id)) continue;
+        try {
+          await this.syncPessoa(c.idPessoa, { deviceIds: [device.id] });
+        } catch (e: any) {
+          if (!(e instanceof NotFoundException)) throw e;
+          await this.removerCredencialDoDevice(device, c.id);
+        }
+        this.logger.log(`tickFantasmas device ${device.id}: credencial da pessoa ${c.idPessoa} sem direito — revogação disparada`);
+      } catch (e: any) {
+        this.logger.warn(
+          `tickFantasmas device ${device.id}: revogar credencial da pessoa ${c.idPessoa} falhou: ${mascararCredencial(e?.message ?? e)}`,
+        );
+      }
+    }
+  }
+
+  /**
+   * IDs numéricos do aparelho que não são nossos → `Facial_Devices.ids_alheios`. Só acrescenta (a
+   * listagem do Hikvision/Control iD não traz numéricos; a reconciliação completa é da Task 9): um
+   * ID a mais aqui só faz o PIN não ir àquele aparelho, nunca apaga nada.
+   */
+  private async registrarIdsAlheios(device: any, ids: string[]): Promise<void> {
+    const atuais = idsAlheiosDoDevice(device);
+    const novos = [...new Set([...atuais, ...ids])].sort();
+    if (novos.length === atuais.size) return;
+    try {
+      await this.prisma.facial_Devices.update({
+        where: { id: device.id },
+        data: { ids_alheios: JSON.stringify(novos) },
+      });
+    } catch (e: any) {
+      this.logger.warn(`tickFantasmas device ${device.id}: ids_alheios não gravado: ${e?.message ?? e}`);
+    }
+  }
+
   /** A6 — ver revogados-no-aparelho.util. Falha aqui não derruba a varredura de fantasmas. */
   private async revogarRostosIndevidos(idDevice: number, linhas: LinhaComRosto[]): Promise<void> {
     try {
@@ -6644,6 +6709,26 @@ export class FacialService {
             ...(pessoasNoBanco ?? []).map((pes) => pes.face_id!),
           ]);
 
+          // PIN/QR no facial: usuário com ID numérico de credencial. Nosso e ativo em
+          // Facial_Credenciais ('gravada'/'erro') não é fantasma (o A6 abaixo decide se ainda vale);
+          // nosso e já removido é fantasma; fora da tabela (ou só como 'conflito') é de outra
+          // pessoa, cadastrado à mão — NUNCA sai daqui, e vai para `ids_alheios` do aparelho.
+          const credenciaisNoDevice = await this.credenciaisFacial.estadoPorIdNoDevice(device.id);
+          const credencialAtiva = (id: string) => {
+            const e = credenciaisNoDevice.get(id);
+            return !!e && (e.status === 'gravada' || e.status === 'erro');
+          };
+          const alheio = (id: string) => {
+            if (!ehIdDeCredencial(id) || idsNoBanco.has(id)) return false;
+            const e = credenciaisNoDevice.get(id);
+            return !e || e.status === 'conflito';
+          };
+          await this.registrarIdsAlheios(device, idsNoAparelho.filter(alheio));
+          await this.revogarCredenciaisIndevidas(
+            device,
+            idsNoAparelho.filter(credencialAtiva).map((id) => ({ id, ...credenciaisNoDevice.get(id)! })),
+          );
+
           // A6: quem ainda existe no banco mas não pode mais ter rosto
           // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.
           await this.revogarRostosIndevidos(device.id, [
@@ -6653,17 +6738,21 @@ export class FacialService {
             ...(pessoasNoBanco ?? []).map((pes: any) => ({ fonte: 'pessoa' as const, id: pes.id, face_id: pes.face_id })),
           ]);
 
-          const fantasmas = idsNoAparelho.filter((id) => !idsNoBanco.has(id));
+          const fantasmas = idsNoAparelho.filter((id) => !idsNoBanco.has(id) && !credencialAtiva(id) && !alheio(id));
           if (fantasmas.length === 0) {
             res.terminaisVarridos++;
             continue;
           }
 
           await this.client.removeUsers(config, fantasmas);
+          // Credencial nossa que já constava como removida e ainda estava no aparelho: saiu agora.
+          for (const id of fantasmas) {
+            if (credenciaisNoDevice.has(id)) await this.credenciaisFacial.marcarRemovida(device.id, id).catch(() => undefined);
+          }
           varrido = true;
           res.terminaisVarridos++;
           this.logger.log(
-            `tickFantasmas device ${device.id}: ${fantasmas.length} fantasma(s) removido(s) — ${fantasmas.join(', ')}`,
+            `tickFantasmas device ${device.id}: ${fantasmas.length} fantasma(s) removido(s) — ${fantasmas.map(mascararCredencial).join(', ')}`,
           );
           // Persiste o resultado — sem isso, "quantos fantasmas foram removidos
           // na última varredura" só existia nos logs do processo, invisível

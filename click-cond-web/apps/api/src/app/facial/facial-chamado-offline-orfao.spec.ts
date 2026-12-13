@@ -17,6 +17,8 @@ describe('FacialService — chamado de aparelho offline órfão ao renomear/excl
       ip: '10.0.0.9', porta: 80, api_password: null, id_area_social: null, fabricante: 'intelbras',
     };
     const prisma: any = {
+      // Sem credencial de PIN/QR gravada (Facial_Credenciais).
+      facial_Credenciais: { findMany: jest.fn(async () => []), findFirst: jest.fn(async () => null), create: jest.fn(async (a: any) => a.data), update: jest.fn(async (a: any) => a.data), updateMany: jest.fn(async () => ({ count: 0 })) },
       facial_Devices: {
         findUnique: jest.fn(async () => ({ ...device })),
         findFirst: jest.fn(async () => null),

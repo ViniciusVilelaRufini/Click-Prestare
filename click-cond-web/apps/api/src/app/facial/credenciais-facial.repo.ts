@@ -116,6 +116,29 @@ export class CredenciaisFacialRepo {
     return [...new Set((linhas ?? []).map((l) => String(l.id_no_aparelho)))];
   }
 
+  /**
+   * Estado de cada ID que já registramos neste aparelho — a varredura de fantasmas decide por ele:
+   * nosso e ativo ('gravada'/'erro') fica, nosso e removido sai, conflito/ausente é alheio. Havendo
+   * linha ativa para o ID, ela vale (o mesmo PIN pode ter linhas de visitas diferentes).
+   */
+  async estadoPorIdNoDevice(
+    idDevice: number,
+  ): Promise<Map<string, { status: StatusCredencialFacial; idPessoa: number; idVisita: number }>> {
+    const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
+      where: { id_device: idDevice },
+      select: { id: true, id_no_aparelho: true, status: true, id_pessoa: true, id_visita: true },
+      orderBy: { id: 'asc' },
+    });
+    const m = new Map<string, { status: StatusCredencialFacial; idPessoa: number; idVisita: number }>();
+    for (const l of linhas ?? []) {
+      const chave = String(l.id_no_aparelho);
+      const atual = m.get(chave);
+      if (atual && STATUS_NO_APARELHO.includes(atual.status) && !STATUS_NO_APARELHO.includes(l.status)) continue;
+      m.set(chave, { status: l.status, idPessoa: Number(l.id_pessoa), idVisita: Number(l.id_visita) });
+    }
+    return m;
+  }
+
   /** O ID saiu do aparelho: toda linha nossa ('gravada'/'erro') desse par vira 'removida'. */
   async marcarRemovida(idDevice: number, idNoAparelho: string): Promise<void> {
     await this.prisma.facial_Credenciais.updateMany({
@@ -158,4 +181,35 @@ export function idsAlheiosDoDevice(device: { ids_alheios?: string | null }): Set
   } catch {
     return new Set();
   }
+}
+
+/**
+ * Pessoas das visitas com usuário de PIN/QR que pode estar no aparelho — para a marca 'pending' (N1)
+ * gravada junto com a revogação alcançar quem só tem a credencial (face_id nulo). Falha na leitura =
+ * nenhuma: a revogação não pode cair por isso (o sync em segundo plano segue removendo).
+ */
+export async function pessoasDasVisitasComCredencial(prisma: any, idsVisita: number[]): Promise<number[]> {
+  if (!idsVisita.length) return [];
+  try {
+    const visitas: any[] = await prisma.visitas.findMany({
+      where: { id: { in: idsVisita } },
+      select: { id_pessoa: true },
+    });
+    const idsPessoa = [...new Set((visitas ?? []).map((v) => Number(v.id_pessoa)).filter((x) => x > 0))];
+    if (!idsPessoa.length) return [];
+    const linhas: any[] = await prisma.facial_Credenciais.findMany({
+      where: { id_pessoa: { in: idsPessoa }, status: { in: STATUS_NO_APARELHO } },
+      select: { id_pessoa: true },
+    });
+    return [...new Set((linhas ?? []).map((l) => Number(l.id_pessoa)))];
+  } catch {
+    return [];
+  }
+}
+
+/** Filtro da marca 'pending' (N1): rosto no aparelho ou usuário de PIN/QR. */
+export function comRostoOuCredencial(comCredencial: number[]): Record<string, unknown> {
+  return comCredencial.length
+    ? { OR: [{ face_id: { not: null } }, { id: { in: comCredencial } }] }
+    : { face_id: { not: null } };
 }
