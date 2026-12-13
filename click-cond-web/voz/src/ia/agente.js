@@ -1174,6 +1174,40 @@ export function criarAgente({
     return { ok: false, motivo: 'sem_idade', orientacao: ORIENTACAO_SEM_IDADE };
   }
 
+  /**
+   * Sintético 12/12 (A/B dos nomes, cenário 3): "vim visitar o bloco A apartamento cento e seis" — a IA confirmou
+   * a unidade em voz alta e chamou avisar_morador sem identificar_unidade; voltava sem_unidade e ela perguntava
+   * a unidade de novo. Antes das ferramentas que precisam da unidade, com a unidade ainda não identificada, o
+   * agente identifica pela fala mais recente do visitante que fala da unidade (com a palavra: bloco, apartamento,
+   * torre, casa, unidade — idade, CPF e número solto não), uma vez por chamada. Achou: a ferramenta segue.
+   * Não achou: devolve sem_unidade com os blocos e a orientação da API (a IA pergunta só o que falta).
+   */
+  const PRECISAM_DA_UNIDADE = new Set(['esperados_hoje', 'avisar_morador', 'chamar_morador']);
+  const FALA_DA_UNIDADE = /\b(?:bloco|bl|torre|apto|apartamento|ap|casa|unidade|predio|prédio|lote|quadra|sala)\b/i;
+  async function identificarUnidadeDita(nome) {
+    if (!PRECISAM_DA_UNIDADE.has(nome) || s.aviso.unidade || s.unidadeDitaTentada || s.estrangeiro || emergencia) return null;
+    const falas = falasDoVisitante().slice(-6).reverse();
+    const fala = falas.find((f) => FALA_DA_UNIDADE.test(f));
+    if (!fala) return null;
+    s.unidadeDitaTentada = true;
+    const texto = fala.slice(0, 200);
+    const r = await s.executar('identificar_unidade', { texto });
+    anotarAviso('identificar_unidade', r, { texto });
+    if (r?.encontrada === true) {
+      log.info(`${tag} ${nome} sem identificar_unidade: unidade identificada pela fala do visitante (${r.rotulo})`);
+      return null;
+    }
+    log.info(`${tag} ${nome} sem identificar_unidade: a unidade dita não foi achada; a IA pergunta o que falta`);
+    const base = nome === 'esperados_hoje' ? { esperado: 'sem_unidade' } : { ok: false, motivo: 'sem_unidade' };
+    return {
+      ...base,
+      ...(Array.isArray(r?.blocos) ? { blocos: r.blocos } : {}),
+      orientacao: typeof r?.orientacao === 'string' && r.orientacao.trim()
+        ? r.orientacao
+        : 'A unidade que a pessoa disse não foi encontrada. Pergunte só o que falta (o bloco ou o número), sem repetir a pergunta inteira.',
+    };
+  }
+
   /** Ferramentas que levam o nome do visitante (o argumento de cada uma) e passam pela conferência do nome. */
   const NOME_DO_VISITANTE = { esperados_hoje: 'nome_visitante', avisar_morador: 'nome' };
   /**
@@ -1358,6 +1392,8 @@ export function criarAgente({
         }
         args = a;
       }
+      const unidadeDita = await identificarUnidadeDita(nome);
+      if (unidadeDita) return unidadeDita;
       let r = await executar(nome, args);
       if (unidadeEstrangeiro && r?.encontrada !== true) {
         // A orientação da API é para o português (nome completo do morador, "diga" pronto): troca.

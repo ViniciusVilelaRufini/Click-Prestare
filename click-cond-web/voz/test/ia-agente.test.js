@@ -3305,3 +3305,46 @@ test('dbg-ia D6: depois da janela do toque sem aviso nenhum, o silêncio volta a
   await t.tempo.avancar(76_000); // 60 + 15 de folga do agente
   assert.ok(sistemas(t).some((x) => /silêncio/.test(x)));
 });
+
+// Sintético 12/12 (A/B dos nomes, cenário 3): a visitante disse "vim visitar o bloco A apartamento cento e seis",
+// a IA confirmou em voz alta e foi direto ao avisar_morador sem identificar_unidade — sem_unidade, "Estou
+// aguardando a resposta" e a pergunta da unidade de novo. O agente identifica pela fala dita (com a palavra
+// da unidade) antes do aviso, uma vez por chamada.
+const PORTARIA = { ...CONTEXTO, tipo: 'facial_portaria', unidade: null, motivo: 'portaria' };
+const AVISO_VISITA = { nome: 'Vanessa Vilaça Bertolini', motivo: 'visitar uma amiga', tipo: 'visita', consentimento_rosto: false };
+
+test('sintético 3: avisar_morador sem identificar_unidade → o agente identifica pela unidade que a pessoa disse e o aviso sai', async () => {
+  const api = apiFalsa({ async iaContexto() { return { ...PORTARIA }; } });
+  const t = await conversando({ api });
+  t.motor.falarUsuario('boa tarde meu nome é vanessa vilaça bertolini');
+  t.motor.falarUsuario('vim visitar o bloco a apartamento cento e seis');
+  t.motor.falarIa('Vanessa Vilaça Bertolini, para o bloco A cento e seis, certo?');
+  t.motor.falarUsuario('isso mesmo');
+  const r = await t.motor.chamarFerramenta('avisar_morador', AVISO_VISITA);
+  assert.equal(r.ok, true, JSON.stringify(r));
+  assert.deepEqual(api.de('iaUnidade').map((c) => c[2]), ['vim visitar o bloco a apartamento cento e seis']);
+  assert.equal(api.de('iaPedido').length, 1);
+});
+
+test('sintético 3: sem palavra da unidade na fala (idade, CPF, número solto) o agente não adivinha; a unidade não achada volta com a orientação', async () => {
+  const api = apiFalsa({ async iaContexto() { return { ...PORTARIA }; } });
+  const t = await conversando({ api });
+  t.motor.falarUsuario('tenho vinte e dois anos');
+  t.motor.falarUsuario('cento e seis');
+  await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Ana Souza', tipo: 'visita' });
+  assert.equal(api.de('iaUnidade').length, 0, 'sem "bloco/apartamento/casa..." não identifica sozinho');
+  const api2 = apiFalsa({
+    async iaContexto() { return { ...PORTARIA }; },
+    async iaUnidade(id, texto) { api2.reg?.('iaUnidade', id, texto); return { encontrada: false, blocos: ['A', 'B'], orientacao: 'Pergunte o bloco.' }; },
+  });
+  const t2 = await conversando({ api: api2 });
+  t2.motor.falarUsuario('é no apartamento cento e seis');
+  const r2 = await t2.motor.chamarFerramenta('avisar_morador', AVISO_VISITA);
+  assert.equal(r2.ok, false);
+  assert.equal(r2.motivo, 'sem_unidade');
+  assert.deepEqual(r2.blocos, ['A', 'B']);
+  assert.match(r2.orientacao, /Pergunte o bloco/);
+  assert.equal(api2.de('iaPedido').length, 0);
+  // uma vez por chamada: a 2ª tentativa vai como antes (a API responde sem_unidade)
+  await t2.motor.chamarFerramenta('avisar_morador', AVISO_VISITA);
+});
