@@ -1174,6 +1174,24 @@ export function criarAgente({
     return { ok: false, motivo: 'sem_idade', orientacao: ORIENTACAO_SEM_IDADE };
   }
 
+  /**
+   * Sintético 12/12 (cenário 32): depois do "dois anos" (o "vinte" comido pelo meio-duplex) o modelo pulava a
+   * tirar_foto — onde a idade cortada é conferida — e mandava avisar_morador com maior_idade falso: quem tem 22
+   * perdia o rosto sem a nova pergunta. Com o sim ao rosto na fala e a idade cortada ainda sem a 2ª pergunta,
+   * o aviso volta uma vez para a IA perguntar de novo (a mesma vez da foto: não pergunta duas vezes).
+   */
+  function idadeCortadaAntesDoAviso(args) {
+    const a = args && typeof args === 'object' ? args : {};
+    if (s.pedidoAvisado || s.fotoSegurada.idade || a.maior_idade === true) return null;
+    if (a.tipo !== 'visita' && a.tipo !== 'servico') return null;
+    if (rostoNaFala(s.transcricao).avaliacao !== 'sim') return null;
+    const { perguntas, avaliacao, corte } = idadeNaFala(s.transcricao);
+    if (avaliacao !== 'ambigua' || !corte || perguntas >= 2) return null;
+    s.fotoSegurada.idade = true;
+    log.info(`${tag} avisar_morador segurado: a idade chegou cortada e o modelo seguiu sem rosto (a IA pergunta de novo)`);
+    return { ok: false, motivo: 'idade_nao_clara', orientacao: ORIENTACAO_IDADE_CORTADA };
+  }
+
   /** Ferramentas que levam o nome do visitante (o argumento de cada uma) e passam pela conferência do nome. */
   const NOME_DO_VISITANTE = { esperados_hoje: 'nome_visitante', avisar_morador: 'nome' };
   /**
@@ -1340,6 +1358,8 @@ export function criarAgente({
         args = { ...resto, motivo: MOTIVO_ESTRANGEIRO, consentimento_rosto: false };
         s.aviso.tentado = true;
       } else if (nome === 'avisar_morador') {
+        const cortada = idadeCortadaAntesDoAviso(args);
+        if (cortada) return cortada;
         args = conferirFala(args);
         s.aviso.tentado = true;
       }

@@ -3305,3 +3305,41 @@ test('dbg-ia D6: depois da janela do toque sem aviso nenhum, o silêncio volta a
   await t.tempo.avancar(76_000); // 60 + 15 de folga do agente
   assert.ok(sistemas(t).some((x) => /silêncio/.test(x)));
 });
+
+// Sintético 12/12 (cenário 32): depois do "dois anos" (vinte e dois cortado) o modelo pulou a tirar_foto e
+// mandou avisar_morador com maior_idade falso — o rosto de quem tem 22 saía sem a nova pergunta. O aviso
+// com o sim ao rosto na fala e a idade cortada volta uma vez para a IA perguntar a idade de novo.
+test('sintético 32: avisar_morador sem rosto depois da idade cortada → a IA pergunta a idade de novo (uma vez)', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  t.motor.falarIa(PERGUNTA_ROSTO_IA);
+  t.motor.falarUsuario('Sim, pode cadastrar.');
+  t.motor.falarIa(PERGUNTA_IDADE_IA);
+  t.motor.falarUsuario('dois anos');
+  const args = { nome: 'Rodrigo Almeida Santos', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, maior_idade: false };
+  const r1 = await t.motor.chamarFerramenta('avisar_morador', args);
+  assert.equal(r1.ok, false);
+  assert.equal(r1.motivo, 'idade_nao_clara');
+  assert.match(r1.orientacao, /começando com eu tenho/);
+  assert.equal(api.de('iaPedido').length, 0, 'o aviso espera a idade');
+  // depois da nova pergunta, um aviso sem rosto passa (sem laço)
+  t.motor.falarIa('Desculpe, não ouvi o começo. Pode repetir a sua idade começando com eu tenho?');
+  t.motor.falarUsuario('Eu tenho dezesseis.');
+  const r2 = await t.motor.chamarFerramenta('avisar_morador', args);
+  assert.notEqual(r2.motivo, 'idade_nao_clara');
+  assert.equal(api.de('iaPedido').length, 1);
+});
+
+test('sintético 32: idade clara ("dezesseis") ou rosto recusado → o aviso sem rosto sai direto', async () => {
+  for (const [rosto, idade] of [['Sim.', 'Tenho dezesseis.'], ['Não.', 'dois anos']]) {
+    const api = apiFalsa();
+    const t = await conversando({ api });
+    t.motor.falarIa(PERGUNTA_ROSTO_IA);
+    t.motor.falarUsuario(rosto);
+    t.motor.falarIa(PERGUNTA_IDADE_IA);
+    t.motor.falarUsuario(idade);
+    const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Ana Souza', motivo: 'visita', tipo: 'visita', consentimento_rosto: false, maior_idade: false });
+    assert.notEqual(r.motivo, 'idade_nao_clara', `${rosto} / ${idade}`);
+    assert.equal(api.de('iaPedido').length, 1);
+  }
+});
