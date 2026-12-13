@@ -703,6 +703,7 @@ class TelaChamadaState extends State<TelaChamada> {
           validade: validade,
           validadeAte: r.validadeAte,
           semData: r.validadeSemFim,
+          instrucao: r.instrucaoPin,
         );
         final vale = textoDaValidade(validade: validade, validadeAte: r.validadeAte, semData: r.validadeSemFim);
         _resumoDoPin = 'Visitante ${nomeDoCadastro == null ? 'cadastrado' : 'liberado'} · PIN $pin · vale $vale';

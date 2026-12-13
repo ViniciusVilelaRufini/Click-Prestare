@@ -581,6 +581,27 @@ void main() {
       );
     });
 
+    test('com instrução da API: troca o "Digite no leitor do portão."', () {
+      expect(
+        textoDoPin(
+          condominio: 'Boa Vista',
+          pin: '482155',
+          validade: 'hoje',
+          instrucao: 'No facial do Portão, toque no teclado e digite 482155.',
+        ),
+        'Seu código de acesso ao Boa Vista é 482155. Vale hoje até 23:59. No facial do Portão, toque no teclado e digite 482155.',
+      );
+    });
+
+    test('instrução vazia ou nula mantém o texto de hoje (API antiga)', () {
+      for (final i in [null, '  ']) {
+        expect(
+          textoDoPin(condominio: 'Boa Vista', pin: '4821', validade: 'hoje', instrucao: i),
+          'Seu código de acesso ao Boa Vista é 4821. Vale hoje até 23:59. Digite no leitor do portão.',
+        );
+      }
+    });
+
     test('nunca leva CPF (só PIN)', () {
       final t = textoDoPin(condominio: 'Boa Vista', pin: '4821', validade: 'hoje');
       expect(t.contains('CPF'), isFalse);

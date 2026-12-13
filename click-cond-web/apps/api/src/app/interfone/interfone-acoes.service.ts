@@ -14,6 +14,7 @@ import { createHmac } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { esperadosHojeParaConferir } from './esperados-hoje';
 import { FacialService } from '../facial/facial.service';
+import { instrucaoPinDoCondominio } from '../facial/instrucao-pin.util';
 import { AuditoriaService, type AuditoriaAutorTipo } from '../auditoria/auditoria.service';
 import { StorageService } from '../common/storage/storage.service';
 import { hojeBrasilia, intervaloHojeBrasilia } from '../common/hora-brasilia.util';
@@ -288,6 +289,8 @@ export type RespostaCadastroMorador =
       motivo_abrir?: string;
       id_visita: number;
       pin: string | null;
+      /** Como o visitante usa o PIN nos terminais do condomínio (null sem PIN). */
+      instrucao_pin?: string | null;
       /** Pediu o CPF ouvido, mas ele expirou ou não é mais o que o app mostrou: cadastrado só com o nome. */
       cpf_descartado?: true;
       /**
@@ -559,6 +562,14 @@ export class InterfoneAcoesService {
     /** Seg-pessoas (11/12): o responsável tocado pela IA só atende/abre com o vínculo vigente. */
     @Optional() private readonly responsaveis?: ResponsaveisService,
   ) {}
+
+  /**
+   * Como o visitante usa o PIN nos terminais do condomínio (uma consulta por resposta).
+   * Sem passe no texto do app: o "Enviar PIN" manda só o código.
+   */
+  private instrucaoDoPin(idCondominio: number, pin: string | null): Promise<string | null> {
+    return instrucaoPinDoCondominio(this.prisma as any, idCondominio, pin, false);
+  }
 
   /**
    * Entrega liberada na chamada — pedido autorizado pelo morador (portaria virtual/central), o morador
@@ -1116,12 +1127,13 @@ export class InterfoneAcoesService {
       );
       this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
       const validadeAte = r.validadeAte ? r.validadeAte.toISOString() : null;
+      const instrucao_pin = await this.instrucaoDoPin(c.id_condominio, r.pin);
       if (!ab.ok) {
-        return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
+        return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, instrucao_pin, validade_ate: validadeAte, ...doCadastro };
       }
       await this.marcarEntradaDaVisita(r.idVisita, `cadastro do morador na chamada ${c.id}`);
       await this.consumirCadastroDaChamada(c.id, r.idVisita);
-      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, validade_ate: validadeAte, ...doCadastro };
+      return { ok: true, aberto: true, id_visita: r.idVisita, pin: r.pin, instrucao_pin, validade_ate: validadeAte, ...doCadastro };
     } finally {
       await this.destravarCadastro(c.id);
     }

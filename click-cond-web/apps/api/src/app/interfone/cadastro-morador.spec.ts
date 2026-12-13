@@ -217,7 +217,7 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
     const visita = m.tabelas['visitas'][0];
     const pessoa = m.tabelas['pessoas'][0];
-    expect(r).toEqual({ ok: true, aberto: true, id_visita: visita.id, pin: visita.codigo_acesso, validade_ate: FIM_HOJE.toISOString(), reaproveitada: false, rosto: 'enviado' });
+    expect(r).toEqual({ ok: true, aberto: true, id_visita: visita.id, pin: visita.codigo_acesso, instrucao_pin: 'Digite no leitor do portão.', validade_ate: FIM_HOJE.toISOString(), reaproveitada: false, rosto: 'enviado' });
     expect(pessoa).toMatchObject({ nome: 'Érica Vilela', doc_identificacao: CPF });
     expect(visita).toMatchObject({ user: 7, categorias: 'Interfone (morador)', id_apartamento: 100, data_entrada: expect.any(Date) });
     expect(m.portao.abrirDispositivoInterno).toHaveBeenCalledWith(12, {
@@ -244,6 +244,15 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     expect(m.voz.pararEscuta).toHaveBeenCalledWith(70);
   });
 
+
+  it('instrucao_pin vem do facial do condomínio (Intelbras: ID e senha)', async () => {
+    const m = montar();
+    m.tabelas['facial_Devices'][0].tipo = 'facial';
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    const pin = m.tabelas['visitas'][0].codigo_acesso;
+    expect(r.instrucao_pin).toBe(`No facial do Portão social, toque em Senha, digite ${pin} no ID e de novo ${pin} na senha.`);
+  });
   it('usar_cpf_ouvido false: cadastra sem documento; nome editado pelo morador não conta como sugerido', async () => {
     const m = montar();
     await ouviu(m);
