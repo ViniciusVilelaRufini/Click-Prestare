@@ -1241,3 +1241,81 @@ test('rev3 nao_gravado marca o usuário como nosso: reenvio nova=true não é co
     await ap.fechar();
   }
 });
+
+// ---------- modo_verificacao ----------
+
+/** Aparelho falso com o AccessControl[0].Method em memória (INI do configManager). */
+async function aparelhoModo(inicial, { recusarSet = false } = {}) {
+  let method = inicial;
+  const ap = await aparelhoRpc2((corpo, req) => {
+    if (req.url.includes('configManager.cgi?action=getConfig&name=AccessControl')) {
+      return { texto: `table.AccessControl[0].Method=${method}\r\ntable.AccessControl[0].OpenDoorAudioPath=\r\n` };
+    }
+    const m = /action=setConfig&AccessControl\[0\]\.Method=(\d+)/.exec(req.url);
+    if (m) {
+      if (recusarSet) return { status: 400, texto: 'Error' };
+      method = Number(m[1]);
+      return { texto: 'OK' };
+    }
+    return { status: 404 };
+  });
+  return ap;
+}
+
+test('modo_verificacao ler: Method 35 aceita senha/cartão; 32 também; 1 (só rosto) não — e nunca grava', async () => {
+  for (const [m, esperado] of [[35, true], [32, true], [1, false], [0, false], [4, false]]) {
+    const ap = await aparelhoModo(m);
+    try {
+      const r = await dahua.executar(ap.device, { type: 'modo_verificacao', acao: 'ler' });
+      assert.equal(r.ok, true);
+      assert.equal(r.aceitaSenhaCartao, esperado, `Method ${m}`);
+      assert.ok(!ap.chamadas.some((c) => /setConfig/.test(c.url)), 'ler nunca altera o aparelho');
+    } finally {
+      await ap.fechar();
+    }
+  }
+});
+
+test('modo_verificacao ajustar: grava Method=35, relê e devolve o estado novo', async () => {
+  const ap = await aparelhoModo(1);
+  try {
+    const r = await dahua.executar(ap.device, { type: 'modo_verificacao', acao: 'ajustar' });
+    assert.equal(r.ok, true);
+    assert.equal(r.aceitaSenhaCartao, true);
+    assert.ok(ap.chamadas.some((c) => /setConfig&AccessControl\[0\]\.Method=35/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('modo_verificacao ajustar: aparelho recusa → ok:false', async () => {
+  const ap = await aparelhoModo(1, { recusarSet: true });
+  try {
+    const r = await dahua.executar(ap.device, { type: 'modo_verificacao', acao: 'ajustar' });
+    assert.equal(r.ok, false);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('modo_verificacao ler: resposta sem Method (HTML/404) → ok:false, nunca aceitaSenhaCartao inventado', async () => {
+  const ap = await aparelhoRpc2(() => ({ texto: '<html>login</html>' }));
+  try {
+    const r = await dahua.executar(ap.device, { type: 'modo_verificacao', acao: 'ler' });
+    assert.equal(r.ok, false);
+    assert.equal(r.aceitaSenhaCartao, undefined);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('modo_verificacao: ação desconhecida → ok:false sem falar com o aparelho', async () => {
+  const ap = await aparelhoModo(35);
+  try {
+    const r = await dahua.executar(ap.device, { type: 'modo_verificacao', acao: 'apagar' });
+    assert.equal(r.ok, false);
+    assert.equal(ap.chamadas.length, 0);
+  } finally {
+    await ap.fechar();
+  }
+});

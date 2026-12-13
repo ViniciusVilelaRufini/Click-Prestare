@@ -91,6 +91,10 @@ async function executar(device, cmd) {
       // Sem câmera acessível por este protocolo (mesmo comportamento de
       // antes, quando caía no fallback genérico de doSnapshot em index.js).
       return { ok: false, error: `Captura por câmera não suportada para ${device.fabricante}.` };
+    case 'modo_verificacao':
+      // O modo de verificação é por USUÁRIO nesta marca (já vai no cadastro):
+      // não há ajuste de terminal para fazer nem para ler.
+      return { ok: true, porUsuario: true, aceitaSenhaCartao: true };
     case 'list_users':
       return listarUsuarios(device);
     case 'remove_users':

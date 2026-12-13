@@ -175,6 +175,8 @@ async function executar(device, cmd) {
       return listarUsuarios(device);
     case 'remove_users':
       return removerUsuarios(device, cmd);
+    case 'modo_verificacao':
+      return modoVerificacao(device, cmd);
     case 'interfone_config':
       return configurarInterfone(device, cmd.interfone, cmd);
     // "Usar como interfone": cópia de segurança antes de aplicar e "Desfazer".
@@ -592,6 +594,50 @@ async function removerUsuario(device, cmd) {
     console.log(`[agente] ${device.nome}: falha ao conferir remoção de ${idLog} (${mascararTexto((e && e.message) || e)})`);
   }
   return r;
+}
+
+// ---------- Modo de verificação do terminal (senha/cartão além do rosto) ----------
+
+// AccessControl[0].Method (Dahua HTTP API): 32 = cartão ou rosto ou senha;
+// 35 = cartão ou digital ou rosto ou senha. Só esses dois aceitam senha E cartão
+// junto do rosto — qualquer outro valor (ex.: só rosto) recusa o PIN.
+const METODOS_COM_SENHA_E_CARTAO = new Set([32, 35]);
+const METODO_AJUSTADO = 35;
+const CGI_ACCESS_CONTROL = '/cgi-bin/configManager.cgi?action=getConfig&name=AccessControl';
+
+/** Lê o Method; ok:false se a resposta não traz um número (nunca inventa o estado). */
+async function lerModoVerificacao(device) {
+  const res = await lanRequest(device, 'GET', CGI_ACCESS_CONTROL);
+  if (!(res.status >= 200 && res.status < 300)) {
+    return { ok: false, statusCode: res.status, error: `o aparelho recusou a leitura do modo (HTTP ${res.status})` };
+  }
+  const achado = /^\s*table\.AccessControl\[0\]\.Method\s*=\s*(\d+)\s*$/m.exec(String(res.raw || ''));
+  const bruto = achado && achado[1];
+  if (!bruto) {
+    return { ok: false, error: 'resposta do aparelho sem o modo de verificação (AccessControl[0].Method)' };
+  }
+  return { ok: true, aceitaSenhaCartao: METODOS_COM_SENHA_E_CARTAO.has(Number(bruto)) };
+}
+
+/** 'ler' nunca altera o aparelho; 'ajustar' grava Method=35, relê e devolve o estado novo. */
+async function modoVerificacao(device, cmd) {
+  const acao = cmd && cmd.acao;
+  if (acao === 'ler') return lerModoVerificacao(device);
+  if (acao !== 'ajustar') return { ok: false, error: `ação desconhecida: ${acao}` };
+  const set = await lanRequest(
+    device,
+    'GET',
+    `/cgi-bin/configManager.cgi?action=setConfig&AccessControl[0].Method=${METODO_AJUSTADO}`,
+  );
+  const aceito = set.status >= 200 && set.status < 300 && /^\s*OK/i.test(String(set.raw || ''));
+  if (!aceito) {
+    return { ok: false, statusCode: set.status, error: `o aparelho recusou o ajuste do modo (HTTP ${set.status})` };
+  }
+  const lido = await lerModoVerificacao(device);
+  if (lido.ok && !lido.aceitaSenhaCartao) {
+    return { ok: false, error: 'o aparelho respondeu OK mas o modo não mudou' };
+  }
+  return lido;
 }
 
 async function capturarSnapshot(device) {

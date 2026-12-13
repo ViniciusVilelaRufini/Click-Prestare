@@ -630,3 +630,12 @@ test('parcial: usuario que ja existia (update) + falha -> NAO e apagado', async 
     await ap.fechar();
   }
 });
+
+test('modo_verificacao: modo é por usuário nesta marca — responde porUsuario sem tocar o aparelho', async () => {
+  const drv = require('../src/drivers/controlid-facial');
+  const device = { id: 9799, nome: 'Sem rede', fabricante: 'control_id', ip: '127.0.0.1', porta: 1 };
+  for (const acao of ['ler', 'ajustar']) {
+    const r = await drv.executar(device, { type: 'modo_verificacao', acao });
+    assert.deepEqual(r, { ok: true, porUsuario: true, aceitaSenhaCartao: true });
+  }
+});

@@ -45,6 +45,8 @@ const PRAZO_POR_TIPO = {
   ping: PRAZO_CURTO_MS,
   snapshot: PRAZO_CURTO_MS,
   remove: PRAZO_CURTO_MS,
+  // Lê/ajusta o modo de verificação do terminal: uma ou duas chamadas curtas.
+  modo_verificacao: PRAZO_CURTO_MS,
   enroll: PRAZO_LONGO_MS,
   update: PRAZO_LONGO_MS,
   list_users: PRAZO_LONGO_MS,

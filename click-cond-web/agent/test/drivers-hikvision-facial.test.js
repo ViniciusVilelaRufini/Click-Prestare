@@ -451,3 +451,12 @@ test('usuário que já existia (caminho Modify): falha depois NÃO apaga o usuá
     assert.equal(f.reqs.filter((x) => x.chave === USER_DEL).length, 0);
   } finally { await f.fechar(); }
 });
+
+test('modo_verificacao: modo é por usuário nesta marca — responde porUsuario sem tocar o aparelho', async () => {
+  const drv = require('../src/drivers/hikvision-facial');
+  const device = { id: 9799, nome: 'Sem rede', fabricante: 'hikvision', ip: '127.0.0.1', porta: 1 };
+  for (const acao of ['ler', 'ajustar']) {
+    const r = await drv.executar(device, { type: 'modo_verificacao', acao });
+    assert.deepEqual(r, { ok: true, porUsuario: true, aceitaSenhaCartao: true });
+  }
+});
