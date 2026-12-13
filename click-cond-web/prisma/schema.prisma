@@ -1696,6 +1696,10 @@ model Facial_Devices {
   /// Funcionarios_Portaria.id). null = todos os porteiros do condomínio (padrão).
   /// Porteiro excluído/desativado é ignorado na hora da chamada.
   interfone_porteiros     String?   @db.Text
+  /// QR do visitante no facial: 'le' | 'nao_le' | null (ainda não sondado).
+  qr_no_facial       String?               @db.VarChar(8)
+  /// JSON array de IDs numéricos de 6 dígitos que existem no aparelho e não são nossos.
+  ids_alheios        String?               @db.Text
   created_at         DateTime              @default(now()) @db.DateTime(0)
   updated_at         DateTime              @default(now()) @updatedAt @db.DateTime(0)
   condominio         Condominios           @relation(fields: [id_condominio], references: [id], onDelete: Cascade, map: "fk_facdev_cond")
@@ -1722,6 +1726,27 @@ model Facial_Devices {
   @@index([id_condominio], map: "idx_facdev_cond")
   @@index([id_area_social], map: "idx_facdev_area")
   @@index([mac], map: "idx_facdev_mac")
+}
+
+/// PIN/QR do visitante gravado como credencial no terminal facial. Sem FK física
+/// (padrão dos eventos): vínculo lógico por índice.
+model Facial_Credenciais {
+  id             Int       @id @default(autoincrement())
+  id_condominio  Int
+  id_device      Int
+  id_pessoa      Int
+  id_visita      Int
+  id_no_aparelho String    @db.VarChar(20)
+  /// 'gravada' | 'removida' | 'conflito' | 'erro'
+  status         String    @db.VarChar(12)
+  erro           String?   @db.VarChar(255)
+  criado_em      DateTime  @default(now())
+  atualizado_em  DateTime  @updatedAt
+  removido_em    DateTime?
+
+  @@index([id_device, id_no_aparelho], map: "idx_faccred_device_id")
+  @@index([id_visita], map: "idx_faccred_visita")
+  @@index([id_pessoa], map: "idx_faccred_pessoa")
 }
 
 model Acessos_Facial {
