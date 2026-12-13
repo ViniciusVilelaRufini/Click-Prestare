@@ -42,6 +42,7 @@ const estado = {
   hik: {
     usuarios: new Map(), // employeeNo -> { name, Valid }
     rostos: new Map(), // FPID -> tamanho do jpeg
+    cartoes: new Map(), // cardNo -> { employeeNo, cardNo } (PIN/QR no facial)
     portaAberta: 0,
     digestOk: 0,
     digestFalhou: 0,
@@ -52,6 +53,8 @@ const estado = {
     sessions: new Set(),
     usuarios: new Map(), // id -> { name, registration }
     rostos: new Map(),
+    pins: new Map(), // id -> { id, value, user_id } (PIN no facial)
+    cards: new Map(), // id -> { id, value, user_id } (QR/cartão no facial)
     portaAberta: 0,
     proximoId: 100,
     accessLogs: [],
@@ -207,7 +210,9 @@ function servidorHik(porta, onStream) {
           const cond = parse().UserInfoSearchCond ?? {};
           const pos = Number(cond.searchResultPosition ?? 0);
           const max = Number(cond.maxResults ?? 50);
-          const todos = [...estado.hik.usuarios.keys()];
+          // Como o aparelho real: com EmployeeNoList só devolve esses usuários.
+          const filtro = Array.isArray(cond.EmployeeNoList) ? cond.EmployeeNoList.map((e) => String(e.employeeNo)) : null;
+          const todos = [...estado.hik.usuarios.keys()].filter((k) => !filtro || filtro.includes(k));
           const pagina = todos.slice(pos, pos + max);
           return json({
             UserInfoSearch: {
@@ -218,6 +223,40 @@ function servidorHik(porta, onStream) {
               UserInfo: pagina.map((employeeNo) => ({ employeeNo })),
             },
           });
+        }
+
+        // Cartões (QR/cartão no facial): busca por employeeNo, grava, troca, apaga.
+        if (caminho === '/ISAPI/AccessControl/CardInfo/Search') {
+          const cond = parse().CardInfoSearchCond ?? {};
+          const filtro = Array.isArray(cond.EmployeeNoList) ? cond.EmployeeNoList.map((e) => String(e.employeeNo)) : null;
+          const achados = [...estado.hik.cartoes.values()].filter((c) => !filtro || filtro.includes(c.employeeNo));
+          return json({
+            CardInfoSearch: {
+              searchID: cond.searchID,
+              responseStatusStrg: 'OK',
+              numOfMatches: achados.length,
+              totalMatches: achados.length,
+              CardInfo: achados,
+            },
+          });
+        }
+        if (caminho === '/ISAPI/AccessControl/CardInfo/Record') {
+          const c = parse().CardInfo;
+          if (!c?.employeeNo || !c?.cardNo) return json({ statusString: 'Error' }, 400);
+          if (estado.hik.cartoes.has(String(c.cardNo))) return json({ statusString: 'Error: duplicate' }, 400);
+          estado.hik.cartoes.set(String(c.cardNo), { employeeNo: String(c.employeeNo), cardNo: String(c.cardNo) });
+          return json({ statusCode: 1, statusString: 'OK' });
+        }
+        if (caminho === '/ISAPI/AccessControl/CardInfo/Modify') {
+          const c = parse().CardInfo;
+          if (!c?.employeeNo || !c?.cardNo) return json({ statusString: 'Error' }, 400);
+          estado.hik.cartoes.set(String(c.cardNo), { employeeNo: String(c.employeeNo), cardNo: String(c.cardNo) });
+          return json({ statusCode: 1, statusString: 'OK' });
+        }
+        if (caminho === '/ISAPI/AccessControl/CardInfo/Delete') {
+          const lista = (parse().CardInfoDelCond?.EmployeeNoList ?? []).map((e) => String(e.employeeNo));
+          for (const [no, c] of [...estado.hik.cartoes]) if (lista.includes(c.employeeNo)) estado.hik.cartoes.delete(no);
+          return json({ statusCode: 1, statusString: 'OK' });
         }
 
         if (caminho === '/ISAPI/AccessControl/AcsEvent') {
@@ -298,6 +337,15 @@ function servidorControlId(porta) {
 
         if (caminho === '/create_objects.fcgi') {
           const { object, values } = parse();
+          if (object === 'pins' || object === 'cards') {
+            const tabela = object === 'pins' ? estado.cid.pins : estado.cid.cards;
+            const ids = values.map((v) => {
+              const id = estado.cid.proximoId++;
+              tabela.set(String(id), { id, ...v });
+              return id;
+            });
+            return json({ ids });
+          }
           if (object !== 'users') return json({ error: 'objeto' }, 400);
           const ids = values.map((v) => {
             const id = estado.cid.proximoId++;
@@ -327,7 +375,14 @@ function servidorControlId(porta) {
         }
 
         if (caminho === '/destroy_objects.fcgi') {
-          const { where } = parse();
+          const { object, where } = parse();
+          if (object === 'pins' || object === 'cards') {
+            const tabela = object === 'pins' ? estado.cid.pins : estado.cid.cards;
+            const uid = Number(where?.[object]?.user_id);
+            let n = 0;
+            for (const [k, v] of [...tabela]) if (Number(v.user_id) === uid) { tabela.delete(k); n++; }
+            return json({ changes: n });
+          }
           const id = String(where?.users?.id);
           estado.cid.usuarios.delete(id);
           estado.cid.rostos.delete(id);
@@ -348,6 +403,13 @@ function servidorControlId(porta) {
                 id: Number(id),
                 ...v,
               })),
+            });
+          }
+          if (cond.object === 'pins' || cond.object === 'cards') {
+            const tabela = cond.object === 'pins' ? estado.cid.pins : estado.cid.cards;
+            const uid = cond.where?.[cond.object]?.user_id;
+            return json({
+              [cond.object]: [...tabela.values()].filter((v) => uid === undefined || Number(v.user_id) === Number(uid)),
             });
           }
           if (cond.object === 'access_logs') {
@@ -376,6 +438,8 @@ estado.dahua = {
   portaAberta: 0,
   relogioSincronizado: 0,
   registros: [], // log de acesso (recordFinder)
+  cartoes: new Map(), // CardNo -> { CardNo, UserID } (QR/cartão no facial)
+  accessMethod: 1, // AccessControl[0].Method (modo de verificação do terminal)
   requisicoes: [],
 };
 
@@ -685,6 +749,15 @@ function servidorDahua(porta, onStream) {
 
         if (caminho === '/cgi-bin/magicBox.cgi') return texto('type=SS3530\r\n');
         if (caminho === '/cgi-bin/configManager.cgi') {
+          if (acao === 'getConfig' && url.searchParams.get('name') === 'AccessControl') {
+            return texto(`table.AccessControl[0].Method=${estado.dahua.accessMethod}\r\ntable.AccessControl[0].UnlockReloadTime=5\r\n`);
+          }
+          const novoMetodo = acao === 'setConfig' && url.searchParams.get('AccessControl[0].Method');
+          if (novoMetodo) {
+            if (!/^\d+$/.test(novoMetodo)) return texto('Error\r\nBad Request!\r\n', 400);
+            estado.dahua.accessMethod = Number(novoMetodo);
+            return texto('OK\r\n');
+          }
           if (responderConfigSip(url, acao, texto)) return;
           return texto('OK\r\n');
         }
@@ -700,6 +773,26 @@ function servidorDahua(porta, onStream) {
         if (caminho === '/cgi-bin/snapshot.cgi') {
           res.writeHead(200, { 'Content-Type': 'image/jpeg' });
           return res.end(jpegFalso);
+        }
+        if (caminho === '/cgi-bin/recordFinder.cgi' && url.searchParams.get('name') === 'AccessControlCard') {
+          const uid = url.searchParams.get('condition.UserID');
+          const cartoes = [...estado.dahua.cartoes.values()].filter((c) => !uid || c.UserID === uid);
+          return texto(registrosParaIni(cartoes.map((c, i) => ({ RecNo: i + 1, CardNo: c.CardNo, UserID: c.UserID }))));
+        }
+        if (caminho === '/cgi-bin/AccessCard.cgi') {
+          if (acao === 'insertMulti') {
+            for (const c of parse().CardList ?? []) {
+              if (!estado.dahua.usuarios.has(c.UserID)) return texto('Error: sem usuario', 400);
+              if (estado.dahua.cartoes.has(String(c.CardNo))) return texto('Error: duplicate', 400);
+              estado.dahua.cartoes.set(String(c.CardNo), { CardNo: String(c.CardNo), UserID: c.UserID });
+            }
+            return texto('OK\r\n');
+          }
+          if (acao === 'removeMulti') {
+            for (const [k, v] of url.searchParams) if (k.startsWith('CardNoList')) estado.dahua.cartoes.delete(v);
+            return texto('OK\r\n');
+          }
+          return texto('Error: acao', 400);
         }
         if (caminho === '/cgi-bin/recordFinder.cgi') {
           // Igual ao SS 3530 MF real (confirmado em campo, 24/09): filtra por
@@ -813,7 +906,35 @@ function iniciarRespondedorDhip({ porta, ip, httpPorta, mac = 'b4:4c:3b:f4:e3:01
   return s;
 }
 
+// ---------- PIN/QR no facial: eventos de abertura por senha ----------
+// Cada função devolve o que o aparelho escreveria na stream (Dahua/Hik) ou
+// grava no log (Control iD); quem tem o `res` da stream (run.js) escreve.
+
+/** Dahua: evento ao vivo `AccessControl`, Method 21 (senha), com o UserID digitado. */
+function eventoSenhaDahua(userId) {
+  const dados = JSON.stringify({ Method: 21, UserID: userId, Status: 1, ErrorCode: 0, CardNo: '' });
+  return `--myboundary\r\nContent-Type: text/plain\r\n\r\nCode=AccessControl;action=Pulse;index=0;data=${dados}\r\n`;
+}
+
+/** Hikvision: AccessControllerEvent com currentVerifyMode de senha (sem rosto). */
+function eventoSenhaHik(employeeNo) {
+  const corpo = JSON.stringify({
+    ipAddress: '127.0.0.1',
+    eventType: 'AccessControllerEvent',
+    AccessControllerEvent: { employeeNoString: employeeNo, currentVerifyMode: 'cardOrPw', similarity: 0 },
+  });
+  return `--MIME_boundary\r\nContent-Type: application/json\r\nContent-Length: ${corpo.length}\r\n\r\n${corpo}\r\n`;
+}
+
+/** Control iD: entrada do access_logs de acesso liberado (event 7) por PIN. O valor digitado fica no log do aparelho, como no real. */
+function registrarAcessoPorSenhaControlId(id, userId, pin) {
+  estado.cid.accessLogs.push({ id, time: Math.floor(Date.now() / 1000), user_id: Number(userId), event: 7, pin_value: String(pin) });
+}
+
 module.exports = {
+  eventoSenhaDahua,
+  eventoSenhaHik,
+  registrarAcessoPorSenhaControlId,
   comFechamentoForcado,
   estado,
   servidorHik,
