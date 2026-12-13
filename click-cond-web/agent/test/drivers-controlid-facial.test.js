@@ -36,7 +36,7 @@ function aparelho(respostas = {}) {
           '/destroy_objects.fcgi': { status: 200, json: { changes: 1 } },
           '/user_set_image.fcgi': { status: 200, json: { success: true } },
         };
-        const r = respostas[caminho] || padrao[caminho] || { status: 404, json: {} };
+        const r0 = respostas[caminho]; const r = (typeof r0 === 'function' ? r0(corpo) : r0) || padrao[caminho] || { status: 404, json: {} };
         res.writeHead(r.status, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(r.json ?? {}));
       });
@@ -570,6 +570,62 @@ test('eventos: event como string "7" também conta', async () => {
   try {
     const r = await controlid.buscarDesde(ap.device, 20);
     assert.equal(r.eventos.length, 1);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- round 2: falha parcial desfaz o que esta chamada criou ----------
+
+const VAZIO = { status: 200, json: { users: [], pins: [], cards: [] } };
+const apagouUsuario = (ap, id) => corpos(ap, '/destroy_objects.fcgi', 'users').some((c) => c.corpo.where.users.id === id);
+const criarUsuario = (c) => (c.object === 'pins' ? { status: 500, json: {} } : { status: 200, json: { ids: [77] } });
+
+test('parcial: usuario novo + create de pins recusado -> usuario apagado, ok:false sem faceId', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': VAZIO, '/create_objects.fcgi': criarUsuario });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(!('faceId' in r));
+    assert.ok(apagouUsuario(ap, 77));
+    assert.ok(!JSON.stringify(r).includes('483920'));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('parcial: usuario novo + imagem recusada -> usuario apagado', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': VAZIO, '/user_set_image.fcgi': { status: 400, json: {} } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', fotoBase64: FOTO, credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(!('faceId' in r));
+    assert.ok(apagouUsuario(ap, 77));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('parcial: usuario novo + verificacao acha card antigo -> usuario apagado', async () => {
+  const ap = await aparelho({ '/load_objects.fcgi': { status: 200, json: { users: [], pins: [], cards: [{ user_id: 77 }] } } });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'enroll', externalId: '483920', nome: 'V', credencial: { ...CRED, nova: true } });
+    assert.equal(r.ok, false);
+    assert.ok(apagouUsuario(ap, 77));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('parcial: usuario que ja existia (update) + falha -> NAO e apagado', async () => {
+  const ap = await aparelho({
+    '/load_objects.fcgi': { status: 200, json: { users: [{ id: 5, registration: '483920' }], pins: [], cards: [] } },
+    '/create_objects.fcgi': criarUsuario,
+  });
+  try {
+    const r = await controlid.executar(ap.device, { type: 'update', externalId: '483920', nome: 'V', credencial: CRED });
+    assert.equal(r.ok, false);
+    assert.equal(corpos(ap, '/destroy_objects.fcgi', 'users').length, 0);
   } finally {
     await ap.fechar();
   }

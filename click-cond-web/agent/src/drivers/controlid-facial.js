@@ -167,8 +167,24 @@ const PIN_6 = /^[1-9]\d{5}$/;
  *  valores NUNCA vão a log nem a mensagem de erro. */
 async function comCredencial(device, cmd) {
   const cred = cmd.credencial;
-  const base = () => (cmd.type === 'update' ? controlIdUpdate(device, cmd) : controlIdCreate(device, cmd));
+  // ctx.criado = id do usuário que ESTA chamada criou (prova que a matrícula
+  // estava livre, logo ele é nosso).
+  const ctx = { criado: null };
+  const cmdCtx = { ...cmd, _ctx: ctx };
+  const base = () => (cmd.type === 'update' ? controlIdUpdate(device, cmdCtx) : controlIdCreate(device, cmdCtx));
   if (!cred) return base();
+  // Falha depois de criar o usuário: apaga o que criamos (sem faceId) para a
+  // nova tentativa não esbarrar em conflito com o nosso próprio usuário.
+  const desfazer = async (falha) => {
+    if (ctx.criado === null) return falha;
+    try {
+      await destruirPorId(device, await controlIdLogin(device), ctx.criado);
+    } catch {
+      /* melhor esforço */
+    }
+    const { faceId, ...semId } = falha;
+    return semId;
+  };
   if (!PIN_6.test(String(cred.senha ?? ''))) {
     return { ok: false, error: 'Control iD: credencial com senha inválida (esperado PIN de 6 dígitos) — nada foi enviado ao aparelho' };
   }
@@ -190,12 +206,14 @@ async function comCredencial(device, cmd) {
     }
   }
   const r = await base();
-  if (!r.ok || r.faceId == null) return r;
+  if (!r.ok) return desfazer(r);
+  if (r.faceId == null) return r;
   const userId = idInterno(r.faceId);
   if (userId === null) return r;
   const session = await controlIdLogin(device);
   const falha = await gravarCredenciais(device, session, userId, String(cred.senha), cartao);
-  return falha ? { ...falha, faceId: String(userId) } : r;
+  if (!falha) return r;
+  return ctx.criado !== null ? desfazer(falha) : { ...falha, faceId: String(userId) };
 }
 
 /** Recria pins/cards do usuário: apaga os que ele tem e cria os do comando. */
@@ -269,6 +287,7 @@ async function controlIdCreate(device, cmd) {
   const userId = created.data && created.data.ids && created.data.ids[0];
   if (userId == null)
     return { ok: false, statusCode: created.status, error: 'Control iD: create_objects não retornou id' };
+  if (cmd._ctx) cmd._ctx.criado = idInterno(userId);
   if (cmd.fotoBase64) {
     const recusaFoto = recusa('user_set_image', await enviarFoto(device, session, userId, cmd.fotoBase64));
     // O usuário JÁ existe no aparelho (sem rosto): o id volta junto.
