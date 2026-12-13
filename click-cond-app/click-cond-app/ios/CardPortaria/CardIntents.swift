@@ -25,7 +25,9 @@ enum CardLocal {
     for activity in Activity<CardPortariaAttributes>.activities where activity.attributes.idCartao == idCartao {
       let estado = activity.content.state.respondido(fase: fase)
       let conteudo = ActivityContent(state: estado, staleDate: nil)
-      if fase == "negado" || fase == "recusado" {
+      // Pedido do portão autorizado: o portão abre uma vez — "Portão aberto" e some, como o negado.
+      let encerra = fase == "negado" || fase == "recusado" || (activity.attributes.origem == "portao" && fase == "liberado")
+      if encerra {
         await activity.end(conteudo, dismissalPolicy: .after(Date().addingTimeInterval(120)))
       } else {
         await activity.update(conteudo)
@@ -63,7 +65,7 @@ struct NegarCardIntent: LiveActivityIntent {
 
   @Parameter(title: "Cartão") var idCartao: String
   @Parameter(title: "Pedido") var idPedido: String
-  /// visitante | visita | delivery
+  /// visitante | visita | delivery | portao
   @Parameter(title: "Origem") var origem: String
 
   init() {}
@@ -75,7 +77,10 @@ struct NegarCardIntent: LiveActivityIntent {
   }
 
   func perform() async throws -> some IntentResult {
-    if origem == "delivery" {
+    if origem == "portao" {
+      // Pedido do portão (portaria virtual): mesma rota da tela do pedido no app.
+      try await responder("POST", "/interfone/pedidos/\(idPedido)/responder", corpo: ["decisao": "negar"], idCartao: idCartao, fase: "negado")
+    } else if origem == "delivery" {
       // Mesmo motivo da tela do app (o servidor exige motivo na recusa).
       try await responder("PATCH", "/delivery/\(idPedido)", corpo: ["status": "RECUSADA", "motivo": "Recusada pelo morador."], idCartao: idCartao, fase: "recusado")
     } else {
@@ -94,7 +99,7 @@ struct AutorizarCardIntent: LiveActivityIntent {
 
   @Parameter(title: "Cartão") var idCartao: String
   @Parameter(title: "Pedido") var idPedido: String
-  /// visitante | visita | delivery
+  /// visitante | visita | delivery | portao
   @Parameter(title: "Origem") var origem: String
 
   init() {}
@@ -106,7 +111,11 @@ struct AutorizarCardIntent: LiveActivityIntent {
   }
 
   func perform() async throws -> some IntentResult {
-    if origem == "delivery" {
+    if origem == "portao" {
+      // Abre o portão uma vez e, no pedido da portaria virtual que cadastra, cadastra o visitante
+      // até 23:59 — igual ao Autorizar da tela do pedido (decisão do dono: direto, com desbloqueio).
+      try await responder("POST", "/interfone/pedidos/\(idPedido)/responder", corpo: ["decisao": "autorizar"], idCartao: idCartao, fase: "liberado")
+    } else if origem == "delivery" {
       try await responder("PATCH", "/delivery/\(idPedido)", corpo: ["status": "AUTORIZADA"], idCartao: idCartao, fase: "autorizado")
     } else {
       try await responder("POST", "/visitantes/\(idPedido)/autorizar", corpo: ["darEntrada": false], idCartao: idCartao, fase: "liberado")

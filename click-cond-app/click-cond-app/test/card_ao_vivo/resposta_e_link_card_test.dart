@@ -157,6 +157,39 @@ void main() {
     expect(toqueNoCard(origem: 'delivery', idPedido: 9, fase: 'chegou').tipo, 'delivery');
   });
 
+  test('card do pedido do portão abre a tela do pedido em qualquer fase (iPhone e Android)', () {
+    final t = toqueDoLinkCard(Uri.parse('clickprestare://portao?id=40'))!;
+    expect(t.tipo, 'interfone_pedido');
+    expect(t.dados, {'id': '40'});
+    for (final fase in ['aguardando', 'liberado', 'negado', 'expirado']) {
+      final a = toqueNoCard(origem: 'portao', idPedido: 40, fase: fase);
+      expect(a.tipo, 'interfone_pedido', reason: fase);
+      expect(a.dados, {'id': '40'}, reason: fase);
+    }
+  });
+
+  group('NEGAR do pedido do portão pelo card (Android, segundo plano)', () {
+    tearDown(ApiClient.restaurarPadroes);
+
+    Future<({bool aceito, bool fecharCard, bool sessaoVencida})> negarCom(int status) {
+      ApiClient.tokenProvider = () => 'sessao';
+      ApiClient.client = MockClient((req) async {
+        expect(req.url.path, endsWith('/interfone/pedidos/40/responder'));
+        expect(jsonDecode(req.body), {'decisao': 'negar'});
+        return http.Response(status < 300 ? '{}' : jsonEncode({'message': 'pedido_respondido'}), status);
+      });
+      return negarPedidoPortaoDoCard(40);
+    }
+
+    test('aceito mostra negado; 409 (já respondido/vencido) fecha; 401 não desloga', () async {
+      expect(await negarCom(200), (aceito: true, fecharCard: false, sessaoVencida: false));
+      expect(await negarCom(409), (aceito: false, fecharCard: true, sessaoVencida: false));
+      expect(await negarCom(401), (aceito: false, fecharCard: false, sessaoVencida: true));
+      ApiClient.client = MockClient((_) async => throw Exception('sem rede'));
+      expect(await negarPedidoPortaoDoCard(40), (aceito: false, fecharCard: false, sessaoVencida: false));
+    });
+  });
+
   group('entrada do pedido no histórico', () {
     final eventos = [
       {'id': 1, 'evento': 'saida', 'id_visita': 812, 'timestamp': '2026-12-12T20:10:00Z'},

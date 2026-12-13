@@ -76,7 +76,8 @@ void main() {
     expect(corpos.single['interfone_versao'], 4);
     expect(corpos.single['voip_token'], 'a1b2c3d4e5f60718293a4b5c6d7e8f90');
     expect(corpos.single['fcm_token'], 'fcm-1');
-    expect(corpos.single['card_versao'], 2);
+    // 3 = o app desenha também o card do pedido do portão (portaria virtual).
+    expect(corpos.single['card_versao'], 3);
   });
 
   test('sem token VoIP (Android) manda só a versão', () async {

@@ -168,4 +168,31 @@ void main() {
       expect(cardToca({'fase': 'retirar', 'voceRespondeu': false, 'pelaPortaria': true}, origem: 'delivery'), isTrue);
     });
   });
+
+  group('pedido do portão (portaria virtual)', () {
+    test('aguardando: no portão, com NEGAR/AUTORIZAR e hora limite', () {
+      final t = textosCard(com({'fase': 'aguardando', 'tipo': 'Entrega'}), origem: 'portao');
+      expect(t.titulo, 'Vinicius Vilela · no portão');
+      expect(t.corpo, 'Entrega · Bloco A · Apto 106 · responda até ${horaDoEpoch(chegou + 180)}');
+      expect(t.comBotoes, isTrue);
+      expect(t.rotuloEsquerdo, 'NEGAR');
+      expect(t.rotuloDireito, 'AUTORIZAR');
+      expect(cardToca({'fase': 'aguardando'}, origem: 'portao'), isTrue);
+    });
+
+    test('autorizado: "Portão aberto", sai no deslizar (não espera entrada)', () {
+      final hora = horaDoEpoch(chegou + 60);
+      final t = textosCard(com({'fase': 'liberado', 'voceRespondeu': true}), origem: 'portao');
+      expect(t.titulo, 'Vinicius Vilela · portão aberto');
+      expect(t.corpo, 'Você autorizou às $hora. Portão aberto.');
+      expect(t.emAndamento, isFalse);
+      expect(t.comBotoes, isFalse);
+      expect(textosCard(com({'fase': 'liberado', 'respondidoPor': 'Marina'}), origem: 'portao').corpo,
+          'Autorizado por Marina às $hora. Portão aberto.');
+    });
+
+    test('expirado: o pedido expirou (não é a portaria que decide)', () {
+      expect(textosCard(com({'fase': 'expirado'}), origem: 'portao').corpo, 'Sem resposta. O pedido expirou.');
+    });
+  });
 }

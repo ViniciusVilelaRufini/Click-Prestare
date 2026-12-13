@@ -115,6 +115,9 @@ TextosCard _textosDelivery(Map<String, dynamic> c) {
 
 TextosCard textosCard(Map<String, dynamic> c, {String origem = 'visitante'}) {
   if (origem == 'delivery') return _textosDelivery(c);
+  // Pedido do portão (portaria virtual): o visitante está no portão; autorizado
+  // abre o portão uma vez — não há entrada a acompanhar.
+  final portao = origem == 'portao';
   final fase = '${c['fase'] ?? ''}';
   final nome = '${c['nome'] ?? 'Visitante'}';
   final tipo = '${c['tipo'] ?? 'Visitante'}';
@@ -128,7 +131,7 @@ TextosCard textosCard(Map<String, dynamic> c, {String origem = 'visitante'}) {
   switch (fase) {
     case 'aguardando':
       return TextosCard(
-        titulo: '$nome · na portaria',
+        titulo: portao ? '$nome · no portão' : '$nome · na portaria',
         corpo: '$linhaTipo · responda até ${horaDoEpoch(c['expiraEm'])}',
         emAndamento: true,
         comBotoes: true,
@@ -139,6 +142,14 @@ TextosCard textosCard(Map<String, dynamic> c, {String origem = 'visitante'}) {
           : portaria
               ? 'Liberado pela portaria'
               : 'Autorizado por ${quem.isEmpty ? 'outro morador' : quem}';
+      if (portao) {
+        return TextosCard(
+          titulo: '$nome · portão aberto',
+          corpo: '$autor às $horaResposta. Portão aberto.',
+          emAndamento: false,
+          comBotoes: false,
+        );
+      }
       return TextosCard(
         titulo: '$nome · liberado',
         corpo: '$autor às $horaResposta. Aguardando a entrada.',
@@ -163,7 +174,7 @@ TextosCard textosCard(Map<String, dynamic> c, {String origem = 'visitante'}) {
     case 'expirado':
       return TextosCard(
         titulo: '$nome · sem resposta',
-        corpo: 'Sem resposta. A portaria decide a entrada.',
+        corpo: portao ? 'Sem resposta. O pedido expirou.' : 'Sem resposta. A portaria decide a entrada.',
         emAndamento: false,
         comBotoes: false,
       );

@@ -22,6 +22,7 @@ import { InterfonePortariaController } from './interfone-portaria.controller';
 import { InterfonePushService } from './interfone-push.service';
 import { InterfoneService } from './interfone.service';
 import { PlantaoModule } from '../plantao/plantao.module';
+import { CardAoVivoModule } from '../card-ao-vivo/card-ao-vivo.module';
 import { QualidadeIaService } from './qualidade-ia.service';
 import { VozControleClient } from './voz-controle.client';
 
@@ -36,7 +37,7 @@ import { VozControleClient } from './voz-controle.client';
 // bancada 01/12). O DeliveryModule não importa este módulo: sem ciclo.
 // EncomendasModule: o pacote liberado na chamada vai para Encomendas (dono, 01/12). Também sem ciclo.
 @Module({
-  imports: [FacialModule, VisitasModule, ChatIaModule, DeliveryModule, EncomendasModule, PlantaoModule],
+  imports: [FacialModule, VisitasModule, ChatIaModule, DeliveryModule, EncomendasModule, PlantaoModule, CardAoVivoModule],
   controllers: [
     InterfoneInternoController,
     InterfoneIaInternoController,

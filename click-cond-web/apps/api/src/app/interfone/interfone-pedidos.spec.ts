@@ -243,6 +243,14 @@ describe('pedido do portão — criar', () => {
       empresa: null,
       consentimento_rosto: null,
       esperado_hoje: false,
+      // Card ao vivo: unidade, condomínio, hora e a foto como está guardada (não a assinada).
+      card: {
+        bloco: 'A',
+        apto: '106',
+        idCondominio: 1,
+        solicitadoEm: expect.any(Date),
+        fotoOrigem: 'interfone/fotos/1.jpg',
+      },
     });
     const evento = { ...r, id_chamada: idChamada, id_condominio: 1 };
     expect(m.realtime.emitirPortaria).toHaveBeenCalledWith(1, 'interfone:pedido', evento);

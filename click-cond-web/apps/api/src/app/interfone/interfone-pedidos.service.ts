@@ -89,6 +89,7 @@ const MOTIVO_BLOQUEIO_NO_TOQUE =
 const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
 
 import { textoAvisoIa } from './aviso-ia';
+import { CardAoVivoService } from '../card-ao-vivo/card-ao-vivo.service';
 export { mensagemComoDado, textoAvisoIa } from './aviso-ia';
 
 /** O pedido como o app do morador, o console e a central o veem. */
@@ -343,6 +344,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     @Optional() private readonly voz?: VozControleClient,
     @Optional() private readonly cadastro?: InterfoneCadastroService,
     @Optional() private readonly alertas?: InterfoneIaAlertaService,
+    @Optional() private readonly cardAoVivo?: CardAoVivoService,
   ) {}
 
   onModuleInit() {
@@ -478,6 +480,14 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
         empresa: e.empresa,
         consentimento_rosto: e.consentimentoRosto,
         esperado_hoje: e.esperadoHoje,
+        // Card ao vivo (AUTORIZAR/NEGAR na tela de bloqueio) no lugar do aviso, no app que o desenha.
+        card: {
+          bloco: apto.bloco ?? null,
+          apto: apto.apto ?? null,
+          idCondominio: c.id_condominio ?? null,
+          solicitadoEm: p.created_at ?? new Date(this.agora()),
+          fotoOrigem: foto,
+        },
       });
       // O console e a central veem quantos aparelhos têm a tela do pedido (e quantos só o aviso).
       await this.prisma.interfone_Pedidos.updateMany({
@@ -592,7 +602,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     if (bloqueio && this.cadastro) {
       await this.cadastro.registrarBloqueio(p.id, bloqueio);
       this.alertarBloqueio(p.id_chamada);
-      return { ...(await this.depoisDaResposta(p.id, idUser, central)), bloqueio: 'pessoa_bloqueada', aviso: AVISO_BLOQUEIO };
+      return { ...(await this.depoisDaResposta(p.id, idUser, central, { bloqueio: true })), bloqueio: 'pessoa_bloqueada', aviso: AVISO_BLOQUEIO };
     }
 
     // Rodada 2 (revisão I1): o convidado entrou pelo PIN/rosto do convite enquanto o pedido esperava:
@@ -773,11 +783,17 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
    * (`idUser = 0`: em todos). Chamada ainda na portaria virtual: avisa a IA (em segundo plano, com
    * uma nova tentativa se o serviço de voz recusar — o agente pode estar abrindo). Devolve o resumo do app.
    */
-  private async depoisDaResposta(idPedido: number, idUser: number, central: boolean, extra: { ja_entrou?: boolean } = {}): Promise<PedidoResumo> {
+  private async depoisDaResposta(
+    idPedido: number,
+    idUser: number,
+    central: boolean,
+    extra: { ja_entrou?: boolean; bloqueio?: boolean } = {},
+  ): Promise<PedidoResumo> {
     const p = await this.carregar(idPedido);
     if (!p) throw new NotFoundException('Pedido não encontrado.');
     const resumo: PedidoResumo = { ...this.resumoApp(p, p.chamada), ...(extra.ja_entrou ? { ja_entrou: true } : {}) };
     this.emitir(p, central, this.resumoSala(p, p.chamada), p.chamada?.porteiros_ids);
+    this.faseDoCard(p.id, p.estado, p.respondido_por_id ?? null, extra.bloqueio === true);
     this.nucleo.emSegundoPlano(`fim do pedido ${p.id}`, async () => {
       const outros = (await this.nucleo.moradoresDaUnidade(p.id_apartamento)).filter((u) => u !== idUser);
       if (outros.length) await this.push.pedidoFim(p.id, outros);
@@ -794,6 +810,29 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       });
     }
     return resumo;
+  }
+
+  /**
+   * Card ao vivo do pedido acompanha o fim: autorizado → "Portão aberto" (some em 2 min), negado,
+   * expirado. Em segundo plano: a resposta ao morador nunca espera o APNs.
+   */
+  private faseDoCard(idPedido: number, estado: string, idUser: number | null, bloqueio = false): void {
+    const card = this.cardAoVivo;
+    if (!card) return;
+    this.nucleo.emSegundoPlano(`card do pedido ${idPedido}`, async () => {
+      // Pessoa parecida com uma bloqueada: o Autorizar virou negado sem o morador negar — "Você negou"
+      // seria falso; o card sai e o app explica (resposta com `bloqueio`).
+      if (bloqueio) {
+        await card.encerrar('portao', idPedido);
+      } else if (estado === 'autorizado' || estado === 'negado') {
+        await card.respondido('portao', idPedido, estado === 'autorizado' ? 'liberado' : 'negado', {
+          idUser,
+          pelaPortaria: !idUser,
+        });
+      } else if (estado === 'expirado') {
+        await card.expirou('portao', idPedido);
+      }
+    });
   }
 
   private carregar(id: number) {

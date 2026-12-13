@@ -332,7 +332,9 @@ struct BarraTempo: View {
 /// Etapas do card (nil = a fase não mostra etapas).
 /// Portaria: PEDIDO → AUTORIZADO → ENTROU.
 /// Delivery: CHEGOU → AUTORIZADO → ENTREGUE, ou CHEGOU → NA PORTARIA → RETIRADO.
-func etapasDoCard(fase: String, delivery: Bool) -> (nomes: [String], feitas: Int)? {
+/// Pedido do portão: sem etapas (autorizado abre o portão uma vez e o card fecha).
+func etapasDoCard(fase: String, delivery: Bool, portao: Bool = false) -> (nomes: [String], feitas: Int)? {
+  if portao { return nil }
   if delivery {
     switch fase {
     case "chegou": return (["Chegou", "Autorizado", "Entregue"], 1)
@@ -400,6 +402,8 @@ struct BotaoCard: View {
 struct LinhaStatus: View {
   let estado: CardPortariaAttributes.ContentState
   var delivery = false
+  /// Pedido do portão: autorizado é "Portão aberto" (não há entrada a esperar).
+  var portao = false
   @Environment(\.paleta) private var p
 
   var body: some View {
@@ -440,12 +444,13 @@ struct LinhaStatus: View {
     return Group {
       switch estado.fase {
       case "liberado":
+        let depois = portao ? " Portão aberto." : " Aguardando a entrada."
         if estado.voceRespondeu {
-          Text("Você autorizou. Aguardando a entrada.")
+          Text("Você autorizou." + depois)
         } else if estado.pelaPortaria {
-          Text("Liberado pela portaria. Aguardando a entrada.")
+          Text("Liberado pela portaria." + depois)
         } else {
-          Text("Autorizado por ") + Text(quem).foregroundColor(p.ink) + Text(". Aguardando a entrada.")
+          Text("Autorizado por ") + Text(quem).foregroundColor(p.ink) + Text("." + depois)
         }
       case "entrou":
         Text("Entrou").foregroundColor(p.ok) + Text(" às \(horaCurta(estado.dataEntrada)).")
@@ -456,7 +461,7 @@ struct LinhaStatus: View {
           Text("Negado por ").foregroundColor(p.perigo) + Text(quem).foregroundColor(p.ink) + Text(".")
         }
       case "expirado":
-        Text("Sem resposta. A portaria decide a entrada.")
+        Text(portao ? "Sem resposta. O pedido expirou." : "Sem resposta. A portaria decide a entrada.")
       default:
         Text("")
       }

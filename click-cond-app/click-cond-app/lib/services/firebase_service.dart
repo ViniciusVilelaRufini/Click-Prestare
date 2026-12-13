@@ -27,7 +27,7 @@ import 'package:click/services/card_ao_vivo/card_android.dart';
 import 'package:click/services/card_ao_vivo/card_ao_vivo_ios.dart';
 import 'package:click/services/card_ao_vivo/link_card.dart';
 import 'package:click/services/destino_push.dart';
-import 'package:click/services/interfone/interfone_api.dart' show kInterfoneVersaoApp;
+import 'package:click/services/interfone/interfone_api.dart' show InterfoneApi, PedidoPortaoErro, kInterfoneVersaoApp;
 import 'package:click/services/interfone/interfone_chamadas.dart';
 import 'package:click/services/interfone/token_voip.dart';
 import 'package:click/services/plantao/alarme_plantao.dart';
@@ -144,7 +144,7 @@ class FirebaseService {
     ThemeController.instance.addListener(_aoMudarTema);
     CardAndroid.aoTocarNoCard = (origem, idPedido, fase) {
       final toque = toqueNoCard(origem: origem, idPedido: idPedido, fase: fase);
-      _navigateByType(toque.tipo, toque.dados);
+      abrirTela(toque.tipo, toque.dados);
     };
     CardAndroid.aoAutorizarPelaNotificacao = _autorizarPelaNotificacao;
     try {
@@ -274,6 +274,26 @@ class FirebaseService {
   /// (A5): fecha o diálogo do mesmo pedido, não decide duas vezes e marca a
   /// decisão para a tela de pendentes esconder o card.
   Future<void> _autorizarPelaNotificacao(int idPedido, String origem, int? rodada) async {
+    // Pedido do portão (portaria virtual): autoriza direto (o toque já desbloqueou o
+    // aparelho) e abre a tela do pedido, que mostra o resultado ("Portão aberto").
+    if (origem == 'portao') {
+      String? erro;
+      try {
+        await InterfoneApi.responderPedido(idPedido, 'autorizar');
+      } on PedidoPortaoErro catch (e) {
+        erro = e.motivo ?? 'Não foi possível autorizar.';
+      }
+      unawaited(PedidoPortaoPage.abrirPeloAviso({'id': '$idPedido'}));
+      if (erro != null) {
+        final texto = erro;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final ctx = NavigationService.navigatorKey.currentContext;
+          if (ctx == null) return;
+          ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(SnackBar(content: Text(texto)));
+        });
+      }
+      return;
+    }
     if (origem == 'delivery') {
       final r = await apiResponderDeliveryPorId(idPedido, autorizar: true);
       _navigateByType('delivery', const {});
@@ -345,8 +365,15 @@ class FirebaseService {
     _navigateByType(type, message.data);
   }
 
-  /// Abre a tela de um tipo de aviso (toque no card ao vivo do iPhone).
-  void abrirTela(String tipo, [Map<String, dynamic> dados = const {}]) => _navigateByType(tipo, dados);
+  /// Abre a tela de um tipo de aviso (toque no card ao vivo).
+  void abrirTela(String tipo, [Map<String, dynamic> dados = const {}]) {
+    // Pedido do portão: a tela do pedido (carrega o resto pela API só com o id).
+    if (tipo == 'interfone_pedido') {
+      unawaited(PedidoPortaoPage.abrirPeloAviso(dados));
+      return;
+    }
+    _navigateByType(tipo, dados);
+  }
 
   void _navigateByType(String type, Map<String, dynamic> data, [int attempts = 0]) {
     final nav = NavigationService.navigatorKey.currentState;
@@ -487,8 +514,9 @@ class FirebaseService {
           if (defaultTargetPlatform == TargetPlatform.android) 'card_android': true,
           'card_tema': tema,
           // Versão do card que este app desenha: 2 = também o do delivery
-          // (o servidor só manda card de delivery a partir dela).
-          'card_versao': 2,
+          // (o servidor só manda card de delivery a partir dela); 3 = também o
+          // do pedido do portão (portaria virtual com IA / central).
+          'card_versao': 3,
           // Interfone pelo app: o iPhone toca pelo push VoIP (PushKit); o
           // Android pelo push de dados. Versão 1 = este app atende a chamada; 2 = também abre o pedido do portão;
           // 3 = a tela do pedido avisa que Autorizar cadastra o visitante da portaria virtual até o fim

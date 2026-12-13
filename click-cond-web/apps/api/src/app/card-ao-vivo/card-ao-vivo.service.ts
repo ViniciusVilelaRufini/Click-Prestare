@@ -52,7 +52,8 @@ import {
  * HTTP do porteiro/morador nunca depende do card.
  */
 
-export type OrigemPedido = 'visitante' | 'visita' | 'delivery';
+/** `portao`: pedido do portão do interfone (portaria virtual com IA ou central) — Interfone_Pedidos.id. */
+export type OrigemPedido = 'visitante' | 'visita' | 'delivery' | 'portao';
 
 /** Notificação comum (de hoje) que substitui o card em quem não o tem. */
 type PushComum = { titulo: string; corpo: string; dados: Record<string, string> };
@@ -81,6 +82,25 @@ interface OpcoesAbertura {
   /** `Users_Devices.card_versao` mínima para desenhar este card. */
   versaoMinima: number;
   alerta: AlertaCard;
+  /**
+   * Só abre o card; aparelho que não sabe desenhá-lo fica de fora (quem chama manda o aviso de
+   * sempre a ele). Pedido do portão: o interfone decide o aviso de cada aparelho.
+   */
+  soCards?: boolean;
+}
+
+/** Dados do pedido do portão para abrir o card (o interfone já tem tudo ao criar o pedido). */
+export interface PedidoPortaoCard {
+  id: number;
+  nome: string;
+  /** "Visitante" | "Entrega" | "Prestador". */
+  tipoTexto: string;
+  bloco: string | null;
+  apto: string | null;
+  solicitadoEm: Date;
+  idCondominio: number | null;
+  /** Foto da chamada como está guardada (chave do bucket ou URL) para a miniatura. */
+  fotoOrigem?: string | null;
 }
 
 export interface PedidoCard extends BaseCard {
@@ -134,6 +154,12 @@ const TICK_MS = 30_000;
 export { CHAVE_APNS_S3 };
 /** Estado final do card do portão quando o pedido do entregador vence sem resposta. */
 export const MOTIVO_ENTREGADOR_NAO_ESPEROU = 'Entregador não esperou';
+/**
+ * Pedido do portão: o mesmo prazo do interfone (o pedido vale até 5 min depois do fim da chamada).
+ * Quem vence o pedido é o interfone (`expirou`); o teto de 16 min é só a rede de segurança do tique.
+ */
+export const PORTAO_JANELA_SEG = 5 * 60;
+export const PORTAO_TETO_SEG = 16 * 60;
 
 @Injectable()
 export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
@@ -185,6 +211,61 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
       versaoMinima: 1,
       alerta: textoAlerta(conteudo),
     });
+  }
+
+  /**
+   * Pedido do portão (portaria virtual com IA / central): abre o card só nos aparelhos que sabem
+   * desenhá-lo (`card_versao >= 3`). Devolve os tokens FCM desses aparelhos: o interfone manda o
+   * aviso de sempre aos outros. `reserva` é o aviso do interfone para o aparelho que não confirmar
+   * o card em 10 s (ou em que a abertura falhar).
+   */
+  async abrirPortao(p: PedidoPortaoCard, idsUsuarios: number[], reserva: PushComum): Promise<Set<string>> {
+    await this.encerrar('portao', p.id);
+    if (!idsUsuarios.length) return new Set();
+    const base: BaseCard = {
+      nome: p.nome,
+      isPrestador: p.tipoTexto === 'Prestador',
+      tipoTexto: p.tipoTexto,
+      bloco: p.bloco,
+      apto: p.apto,
+      solicitadoEm: p.solicitadoEm,
+      idCondominio: p.idCondominio,
+      janelaSeg: PORTAO_JANELA_SEG,
+    };
+    const conteudo = montarConteudo(base, 'aguardando');
+    this.lembrarReservaPortao(p.id, reserva);
+    return this.abrirNucleo({
+      origem: 'portao',
+      id: p.id,
+      idsUsuarios,
+      conteudo,
+      pushComum: reserva,
+      foto: () => this.fotoDoCard({ fotoOrigem: p.fotoOrigem ?? null }),
+      fotoNoEstado: false,
+      versaoMinima: 3,
+      alerta: { titulo: reserva.titulo, corpo: reserva.corpo },
+      soCards: true,
+    });
+  }
+
+  /** Aviso de reserva do pedido do portão (memória da instância; o tique depois de reiniciar usa o genérico). */
+  private readonly reservasPortao = new Map<number, { push: PushComum; ate: number }>();
+
+  private lembrarReservaPortao(id: number, push: PushComum) {
+    const agora = this.agora();
+    for (const [k, v] of this.reservasPortao) if (v.ate < agora) this.reservasPortao.delete(k);
+    this.reservasPortao.set(id, { push, ate: agora + PORTAO_TETO_SEG * 1000 });
+  }
+
+  /** O aviso de reserva do pedido do portão: o do interfone ou, sem ele, um que abre a tela do pedido. */
+  private reservaPortao(id: number, nome: string): PushComum {
+    const guardada = this.reservasPortao.get(id);
+    if (guardada) return guardada.push;
+    return {
+      titulo: 'Pedido no portão',
+      corpo: `${nome || 'Visitante'} pede para entrar. Toque para responder.`,
+      dados: { type: 'interfone_pedido', id: String(id) },
+    };
   }
 
   /**
@@ -278,8 +359,11 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
     await this.aplicarConteudo(abertas, () => c, DISMISSAL_FINAL_SEG, ['aguardando']);
   }
 
-  /** Núcleo de abertura, comum à portaria e ao delivery. */
-  private async abrirNucleo(o: OpcoesAbertura): Promise<void> {
+  /**
+   * Núcleo de abertura, comum à portaria, ao delivery e ao pedido do portão. Devolve os tokens FCM
+   * dos aparelhos em que o card foi tentado (com `soCards`, os outros não receberam nada).
+   */
+  private async abrirNucleo(o: OpcoesAbertura): Promise<Set<string>> {
     const [aparelhos, usuarios] = await Promise.all([
       this.prisma.users_Devices.findMany({
         where: { id_user: { in: o.idsUsuarios } },
@@ -324,12 +408,28 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
     }
 
     // Em paralelo: um aparelho lento não atrasa os outros moradores.
-    await Promise.all(alvos.map((a) => this.abrirNoAparelho(o, a, agora, foto).catch((e) =>
-      this.logger.warn(`Card ao vivo (aparelho do usuário ${a.id_user}): ${e?.message ?? e}`),
-    )));
+    const comCard = new Set<string>();
+    await Promise.all(alvos.map(async (a) => {
+      try {
+        if (await this.abrirNoAparelho(o, a, agora, foto)) comCard.add(a.fcm_token);
+      } catch (e: any) {
+        // O card foi tentado (a falha é depois de decidir): o aviso de reserva cobre.
+        if (this.desenhaCard(o, a)) comCard.add(a.fcm_token);
+        this.logger.warn(`Card ao vivo (aparelho do usuário ${a.id_user}): ${e?.message ?? e}`);
+      }
+    }));
+    return comCard;
   }
 
-  private async abrirNoAparelho(o: OpcoesAbertura, a: Aparelho, agora: Date, foto: string | null) {
+  /** O aparelho desenha este card (iPhone com token de início ou Android com o card, app novo o bastante)? */
+  private desenhaCard(o: Pick<OpcoesAbertura, 'versaoMinima'>, a: Aparelho): boolean {
+    const plataforma = (a.plataforma ?? '').toLowerCase();
+    if ((a.card_versao ?? 1) < o.versaoMinima) return false;
+    return (plataforma === 'ios' && !!a.card_token_inicio) || (plataforma === 'android' && a.card_android === 1);
+  }
+
+  /** true = o card foi tentado neste aparelho (a falha manda o aviso de reserva dali mesmo). */
+  private async abrirNoAparelho(o: OpcoesAbertura, a: Aparelho, agora: Date, foto: string | null): Promise<boolean> {
     const plataforma = (a.plataforma ?? '').toLowerCase();
     // App que não sabe desenhar este tipo de card (ex.: delivery no 1.2.45).
     const sabeDesenhar = (a.card_versao ?? 1) >= o.versaoMinima;
@@ -355,6 +455,7 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
       }
       const r = await this.apns.enviar(a.card_token_inicio, corpo, 10);
       if (r.status !== 200) await this.falhouAbrir(linha, r, push);
+      return true;
     } else if (plataforma === 'android' && a.card_android === 1 && sabeDesenhar) {
       const linha = await this.criarLinha(o.origem, o.id, a.id_user, 'android', a.fcm_token, null, agora, o.conteudo);
       const r = await this.notifications.enviarDados(a.fcm_token, this.dadosAndroid(linha, o.conteudo, foto));
@@ -362,10 +463,12 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
         await this.marcar(linha.id, { encerrado_em: agora, reserva_enviada_em: agora });
         if (r !== 'morto' && push) await this.notifications.enviarParaAparelho(a.fcm_token, push.titulo, push.corpo, push.dados);
       }
-    } else {
-      // App antigo (não monta o card) ou iPhone sem token: o push de hoje.
-      if (push) await this.notifications.enviarParaAparelho(a.fcm_token, push.titulo, push.corpo, push.dados);
+      return true;
     }
+    // App antigo (não monta o card) ou iPhone sem token: o push de hoje — ou nada, com `soCards`
+    // (quem chama manda o aviso dele).
+    if (push && !o.soCards) await this.notifications.enviarParaAparelho(a.fcm_token, push.titulo, push.corpo, push.dados);
+    return false;
   }
 
   private async falhouAbrir(linha: Linha, r: RespostaApns, push: PushComum | null) {
@@ -459,6 +562,12 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
         await this.notifications.enviarParaAparelho(l.fcm_token, push.titulo, push.corpo, push.dados);
         continue;
       }
+      if (l.origem === 'portao') {
+        if (!(await marcar()).count) continue;
+        const push = this.reservaPortao(l.id_pedido, lerConteudo(l)?.nome ?? '');
+        await this.notifications.enviarParaAparelho(l.fcm_token, push.titulo, push.corpo, push.dados);
+        continue;
+      }
       const chave = `${l.origem}:${l.id_pedido}`;
       if (!bases.has(chave)) bases.set(chave, await this.carregarBase(l.origem as OrigemPedido, l.id_pedido));
       const base = bases.get(chave);
@@ -482,12 +591,20 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
       nome = primeiroNome(u?.name);
     }
     const hora = epochSeg(new Date(this.agora()));
+    // Pedido do portão: o portão abre uma vez, não há entrada a acompanhar — "Portão aberto" e some.
     await this.aplicarFase(origem, id, linhas, fase, (l) => ({
       voceRespondeu: !quem.pelaPortaria && l.id_user === quem.idUser,
       respondidoPor: quem.pelaPortaria ? null : nome,
       pelaPortaria: quem.pelaPortaria,
       horaResposta: hora,
-    }), fase === 'negado' ? DISMISSAL_FINAL_SEG : null, ['aguardando']);
+    }), fase === 'negado' || origem === 'portao' ? DISMISSAL_FINAL_SEG : null, ['aguardando']);
+  }
+
+  /** O pedido venceu sem resposta (pedido do portão: quem vence é o interfone). */
+  async expirou(origem: OrigemPedido, id: number): Promise<void> {
+    const linhas = await this.linhasAbertas(origem, id, ['aguardando']);
+    if (!linhas.length) return;
+    await this.aplicarFase(origem, id, linhas, 'expirado', () => ({}), DISMISSAL_FINAL_SEG, ['aguardando']);
   }
 
   /** Visitante passou (facial ou check-in da portaria). */
@@ -550,15 +667,16 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
     const agora = this.agora();
     await this.verificarReserva();
 
-    // Só a portaria tem prazo de resposta; o delivery em AGUARDANDO espera o morador.
-    const vencidos = (await this.prisma.cards_Ao_Vivo.findMany({
+    // Só a portaria tem prazo de resposta; o delivery em AGUARDANDO espera o morador. O pedido do
+    // portão vence pelo interfone (`expirou`); aqui só o teto, se o aviso dele se perder.
+    const vencidos = ((await this.prisma.cards_Ao_Vivo.findMany({
       where: {
         encerrado_em: null,
         origem: { not: 'delivery' },
         fase: 'aguardando',
         fase_em: { lte: new Date(agora - JANELA_RESPOSTA_SEG * 1000) },
       },
-    })) as Linha[];
+    })) as Linha[]).filter((l) => l.origem !== 'portao' || new Date(l.fase_em).getTime() <= agora - PORTAO_TETO_SEG * 1000);
     for (const [chave, linhas] of agrupar(vencidos)) {
       const [origem, id] = chave.split(':');
       await this.aplicarFase(origem as OrigemPedido, Number(id), linhas, 'expirado', () => ({}), DISMISSAL_FINAL_SEG, ['aguardando']);
@@ -884,6 +1002,30 @@ export class CardAoVivoService implements OnModuleInit, OnModuleDestroy {
   /** Nome, tipo, unidade e hora do pedido, lidos do banco (o card é atualizado por várias instâncias). */
   async carregarBase(origem: OrigemPedido, id: number): Promise<BaseCard | null> {
     try {
+      if (origem === 'portao') {
+        const p = await (this.prisma as any).interfone_Pedidos.findUnique({
+          where: { id: Number(id) },
+          select: {
+            nome_falado: true,
+            tipo: true,
+            created_at: true,
+            id_condominio: true,
+            apartamento: { select: { bloco: true, apto: true } },
+          },
+        });
+        if (!p) return null;
+        const tipoTexto = tipoDoPedidoPortao(p.tipo);
+        return {
+          nome: p.nome_falado ?? '',
+          isPrestador: tipoTexto === 'Prestador',
+          tipoTexto,
+          bloco: p.apartamento?.bloco ?? null,
+          apto: p.apartamento?.apto ?? null,
+          solicitadoEm: p.created_at ?? new Date(this.agora()),
+          idCondominio: p.id_condominio ?? null,
+          janelaSeg: PORTAO_JANELA_SEG,
+        };
+      }
       if (origem === 'visita') {
         const v = await this.prisma.visitas.findUnique({
           where: { id: Number(id) },
@@ -969,4 +1111,16 @@ function agrupar(linhas: Linha[]): Map<string, Linha[]> {
 function primeiroNome(nome?: string | null): string | null {
   const n = (nome ?? '').trim();
   return n ? n.split(/\s+/)[0] : null;
+}
+
+/** Tipo do pedido do portão (`Interfone_Pedidos.tipo`) no texto do card. */
+export function tipoDoPedidoPortao(tipo: string | null | undefined): string {
+  switch (tipo) {
+    case 'entrega':
+      return 'Entrega';
+    case 'servico':
+      return 'Prestador';
+    default:
+      return 'Visitante';
+  }
 }

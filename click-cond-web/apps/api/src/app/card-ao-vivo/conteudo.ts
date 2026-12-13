@@ -45,6 +45,10 @@ export interface BaseCard {
   solicitadoEm: Date;
   /** Condomínio do pedido: vai no push comum (o toque abre os pendentes dele). */
   idCondominio?: number | null;
+  /** Texto do tipo quando não é Visitante/Prestador (pedido do portão: "Entrega"). */
+  tipoTexto?: string;
+  /** Prazo de resposta próprio (pedido do portão: 5 min); ausente = JANELA_RESPOSTA_SEG. */
+  janelaSeg?: number;
 }
 
 export interface ConteudoCard {
@@ -124,10 +128,10 @@ export function montarConteudo(
   return {
     fase,
     nome: base.nome,
-    tipo: base.isPrestador ? 'Prestador' : 'Visitante',
+    tipo: base.tipoTexto ?? (base.isPrestador ? 'Prestador' : 'Visitante'),
     unidade: rotuloUnidade(base.bloco, base.apto),
     chegouEm,
-    expiraEm: chegouEm + JANELA_RESPOSTA_SEG,
+    expiraEm: chegouEm + (base.janelaSeg ?? JANELA_RESPOSTA_SEG),
     respondidoPor: null,
     voceRespondeu: false,
     pelaPortaria: false,

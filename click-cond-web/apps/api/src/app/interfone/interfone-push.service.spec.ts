@@ -448,6 +448,38 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
     expect(r.ids).toEqual([1, 2]);
   });
 
+  it('card ao vivo: o aparelho que ficou com o card não recebe o aviso; os outros seguem como antes e o alcance conta os dois', async () => {
+    const { svc, notifications } = montar(usuarios, aparelhos);
+    const abrirPortao = jest.fn(async () => new Set(['f-ios']));
+    (svc as any).cardAoVivo = { abrirPortao };
+    const card = { bloco: 'A', apto: '106', idCondominio: 1, solicitadoEm: new Date(1_800_000_000_000), fotoOrigem: 'interfone/fotos/1.jpg' };
+    const r = await svc.pedido(77, [1, 2, 3, 4, 5, 6], { ...PEDIDO, card });
+
+    // Só quem recebe o interfone (o 4 desligou) vai ao card, com o aviso de hoje como reserva.
+    expect(abrirPortao).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 77, nome: 'Rodrigo', tipoTexto: 'Entrega', bloco: 'A', apto: '106', idCondominio: 1, fotoOrigem: 'interfone/fotos/1.jpg' }),
+      [1, 2, 3, 5, 6],
+      { titulo: 'Entrega no portão', corpo: 'Rodrigo pede para entrar. Toque para responder.', dados: CONTEUDO },
+    );
+    const tokens = (notifications.enviarParaAparelho.mock.calls as any[]).map((c) => c[0]);
+    expect(tokens).not.toContain('f-ios');
+    expect(tokens).toContain('f-and2');
+    // O bloco `card` nunca vai ao celular.
+    for (const c of notifications.enviarParaAparelho.mock.calls as any[]) expect(c[3]?.card).toBeUndefined();
+    expect(r.ids).toEqual([1, 2]);
+    expect(r.alcance.apps).toBe(2);
+  });
+
+  it('card ao vivo falhou ao abrir: todos recebem o aviso, como antes', async () => {
+    const { svc, notifications } = montar(usuarios, aparelhos);
+    (svc as any).cardAoVivo = { abrirPortao: jest.fn(async () => { throw new Error('APNs fora'); }) };
+    const card = { bloco: 'A', apto: '106', idCondominio: 1, solicitadoEm: new Date(1_800_000_000_000), fotoOrigem: null };
+    const r = await svc.pedido(77, [1, 2], { ...PEDIDO, card });
+    const tokens = (notifications.enviarParaAparelho.mock.calls as any[]).map((c) => c[0]);
+    expect(tokens).toEqual(expect.arrayContaining(['f-ios', 'f-and2']));
+    expect(r.ids).toEqual([1, 2]);
+  });
+
   it('app sem a tela do pedido (v1, e o sem interfone): alerta comum "Atualize o app", sem tipo especial; alcance conta os dois grupos', async () => {
     const { svc, notifications } = montar(usuarios, aparelhos);
     const r = await svc.pedido(77, [1, 2, 3, 4, 5, 6], PEDIDO);

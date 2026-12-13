@@ -31,6 +31,12 @@ private func urlDoCard(_ a: CardPortariaAttributes, _ e: CardPortariaAttributes.
   if a.ehDelivery { return urlDelivery }
   var c = URLComponents()
   c.scheme = "clickprestare"
+  // Pedido do portão: a tela do pedido em qualquer fase (pendente responde; respondido mostra o resultado).
+  if a.ehPortao {
+    c.host = "portao"
+    c.queryItems = [URLQueryItem(name: "id", value: a.idPedido)]
+    return c.url ?? URL(string: "clickprestare://portao")
+  }
   if e.fase == "aguardando" {
     c.host = "solicitacoes"
     c.queryItems = [URLQueryItem(name: "id", value: a.idPedido)]
@@ -51,6 +57,8 @@ private let deliveryMaxSeg: TimeInterval = 7200
 
 extension CardPortariaAttributes {
   var ehDelivery: Bool { origem == "delivery" }
+  /// Pedido do portão (portaria virtual com IA / central): autorizado abre o portão uma vez.
+  var ehPortao: Bool { origem == "portao" }
 }
 
 struct CardPortariaLiveActivity: Widget {
@@ -72,7 +80,7 @@ struct CardPortariaLiveActivity: Widget {
             .environment(\.paleta, .ilha)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          NumeroDireita(estado: estado, delivery: delivery, tamanho: 24, comRotulo: false)
+          NumeroDireita(estado: estado, delivery: delivery, portao: context.attributes.ehPortao, tamanho: 24, comRotulo: false)
             .padding(.trailing, 4)
             .environment(\.paleta, .ilha)
         }
@@ -138,6 +146,7 @@ struct TempoNaPortaria: View {
 struct NumeroDireita: View {
   let estado: CardPortariaAttributes.ContentState
   var delivery = false
+  var portao = false
   var tamanho: CGFloat = 36
   var comRotulo = true
   @Environment(\.paleta) private var p
@@ -164,7 +173,7 @@ struct NumeroDireita: View {
     }
     switch estado.fase {
     case "aguardando": return "Para responder"
-    case "liberado": return "Autorizado"
+    case "liberado": return portao ? "Portão aberto" : "Autorizado"
     case "entrou": return "Entrou"
     case "negado": return "Negado"
     case "expirado": return "Sem resposta"
@@ -328,7 +337,7 @@ struct TelaBloqueio: View {
       VStack(alignment: .leading, spacing: 10) {
         HStack(spacing: 8) {
           LogoPrestare(tamanho: 18)
-          Rotulo(texto: delivery ? "Delivery" : "Portaria remota", tamanho: 11)
+          Rotulo(texto: delivery ? "Delivery" : (attributes.ehPortao ? "Portaria virtual" : "Portaria remota"), tamanho: 11)
           Spacer(minLength: 8)
           TagFase(fase: estado.fase)
         }
@@ -337,7 +346,7 @@ struct TelaBloqueio: View {
         HStack(alignment: .center, spacing: 8) {
           NomeEUnidade(estado: estado)
           Spacer(minLength: 0)
-          NumeroDireita(estado: estado, delivery: delivery, tamanho: 30)
+          NumeroDireita(estado: estado, delivery: delivery, portao: attributes.ehPortao, tamanho: 30)
         }
         .frame(minHeight: 42)
       }
@@ -355,10 +364,10 @@ struct TelaBloqueio: View {
       }
 
       VStack(alignment: .leading, spacing: 0) {
-        if let etapas = etapasDoCard(fase: estado.fase, delivery: delivery) {
+        if let etapas = etapasDoCard(fase: estado.fase, delivery: delivery, portao: attributes.ehPortao) {
           Rectangle().fill(p.divisor).frame(height: 1).padding(.horizontal, -16).padding(.bottom, 8)
           Etapas(nomes: etapas.nomes, feitas: etapas.feitas)
-          LinhaStatus(estado: estado, delivery: delivery).padding(.top, 6)
+          LinhaStatus(estado: estado, delivery: delivery, portao: attributes.ehPortao).padding(.top, 6)
         } else if estado.fase == "aguardando" {
           // A barra encosta na base do topo, como o filete das linhas do console.
           if !delivery {
@@ -367,7 +376,7 @@ struct TelaBloqueio: View {
           Botoes(attributes: attributes, estado: estado).padding(.top, 10)
         } else {
           Rectangle().fill(p.divisor).frame(height: 1).padding(.horizontal, -16).padding(.bottom, 8)
-          LinhaStatus(estado: estado, delivery: delivery)
+          LinhaStatus(estado: estado, delivery: delivery, portao: attributes.ehPortao)
         }
       }
       .padding(.horizontal, 16)
@@ -404,7 +413,7 @@ struct IlhaExpandida: View {
           Ponto(cor: InfoFase(estado.fase, p).cor)
           Rotulo(texto: InfoFase(estado.fase, p).rotulo, tamanho: 10)
         }
-        LinhaStatus(estado: estado, delivery: attributes.ehDelivery)
+        LinhaStatus(estado: estado, delivery: attributes.ehDelivery, portao: attributes.ehPortao)
       }
     }
     .padding(.horizontal, 4)

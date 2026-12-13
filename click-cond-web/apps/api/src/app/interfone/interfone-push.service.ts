@@ -3,6 +3,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { StorageService } from '../common/storage/storage.service';
 import { APNS_TOPICO_VOIP, ApnsClient, tokenMorto } from '../card-ao-vivo/apns.client';
+import { CardAoVivoService, tipoDoPedidoPortao } from '../card-ao-vivo/card-ao-vivo.service';
 import { carregarChaveApns } from '../card-ao-vivo/apns-chave';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
 import { SELO_CONVITE_HOJE, motivoComSelo } from './selo-convite';
@@ -70,6 +71,18 @@ export interface DadosPedidoPush {
    * texto no motivo. O texto do aviso o leva só por este campo.
    */
   esperado_hoje?: boolean;
+  /**
+   * Só no servidor (não vai ao celular): o que o card ao vivo precisa para abrir no lugar do aviso.
+   * Ausente = só o aviso, como antes.
+   */
+  card?: {
+    bloco: string | null;
+    apto: string | null;
+    idCondominio: number | null;
+    solicitadoEm: Date;
+    /** Foto da chamada como está guardada (chave do bucket ou URL). */
+    fotoOrigem: string | null;
+  };
 }
 
 const TITULO_PEDIDO: Record<string, string> = {
@@ -119,6 +132,7 @@ export class InterfonePushService {
     private readonly prisma: PrismaService,
     private readonly notifications: NotificationsService,
     @Optional() private readonly storage?: StorageService,
+    @Optional() private readonly cardAoVivo?: CardAoVivoService,
   ) {
     this.apns = new ApnsClient(() => carregarChaveApns(this.storage));
   }
@@ -345,8 +359,17 @@ export class InterfonePushService {
       const selo = dados.esperado_hoje === true ? `${SELO_CONVITE_HOJE}: ` : '';
       const texto = `${selo}${dados.nome} pede para entrar${motivo ? ` (${motivo})` : ''}. Toque para responder.`;
       const antigo = `Visitante no portão: ${dados.nome}. Atualize o app Prestare para responder.`;
+      // Card ao vivo (12/12): app que desenha o card do portão (card_versao >= 3) recebe o card com
+      // AUTORIZAR/NEGAR no lugar do aviso; o aviso de hoje é a reserva dele (sem confirmação em 10 s
+      // ou abertura que falha). Os outros aparelhos seguem abaixo, como antes.
+      const comCard = await this.abrirCardDoPedido(idPedido, alvos, dados, { titulo, corpo: texto, dados: conteudo });
+      for (const a of alvos) {
+        if (!comCard.has(a.fcm_token)) continue;
+        saiu.add(a.id_user);
+        alcance.apps++;
+      }
       await Promise.all(
-        alvos.map(async (a) => {
+        alvos.filter((a) => !comCard.has(a.fcm_token)).map(async (a) => {
           try {
             const plataforma = (a.plataforma ?? '').toLowerCase();
             const comTela = (a.interfone_versao ?? 0) >= INTERFONE_VERSAO_PEDIDO;
@@ -371,6 +394,35 @@ export class InterfonePushService {
       this.logger.warn(`Interfone: push do pedido ${idPedido} falhou: ${e?.message ?? e}`);
     }
     return { ids: [...saiu].sort((x, y) => x - y), alcance };
+  }
+
+  /** Abre o card ao vivo do pedido; devolve os tokens que ficaram com ele. Nunca lança. */
+  private async abrirCardDoPedido(
+    idPedido: number,
+    alvos: Aparelho[],
+    dados: DadosPedidoPush,
+    reserva: { titulo: string; corpo: string; dados: Record<string, string> },
+  ): Promise<Set<string>> {
+    if (!this.cardAoVivo || !dados.card || !alvos.length) return new Set();
+    try {
+      return await this.cardAoVivo.abrirPortao(
+        {
+          id: idPedido,
+          nome: dados.nome ?? '',
+          tipoTexto: tipoDoPedidoPortao(dados.tipo),
+          bloco: dados.card.bloco,
+          apto: dados.card.apto,
+          solicitadoEm: dados.card.solicitadoEm,
+          idCondominio: dados.card.idCondominio,
+          fotoOrigem: dados.card.fotoOrigem,
+        },
+        [...new Set(alvos.map((a) => a.id_user))],
+        reserva,
+      );
+    } catch (e: any) {
+      this.logger.warn(`Interfone: card do pedido ${idPedido} não abriu (vai o aviso): ${e?.message ?? e}`);
+      return new Set();
+    }
   }
 
   /**

@@ -217,7 +217,8 @@ class CardAndroid {
           }
         : switch (fase) {
             'aguardando' => (expiraMs - agoraMs).clamp(5000, 600000).toInt() + 30000, // teto = prazo da API (10 min)
-            'liberado' => 10 * 60 * 1000,
+            // Pedido do portão: o portão abriu, não há entrada a esperar.
+            'liberado' => origem == 'portao' ? 2 * 60 * 1000 : 10 * 60 * 1000,
             'entrou' => 5 * 60 * 1000,
             _ => 2 * 60 * 1000,
           };
@@ -449,6 +450,29 @@ Future<({bool aceito, bool fecharCard, bool sessaoVencida})> negarPortariaDoCard
   );
 }
 
+/// NEGAR do pedido do portão (portaria virtual) tocado no card: mesma regra do
+/// [negarPortariaDoCard] — 400/409 (já respondido ou vencido) fecham o card;
+/// 401 não desloga em segundo plano.
+Future<({bool aceito, bool fecharCard, bool sessaoVencida})> negarPedidoPortaoDoCard(int idPedido) async {
+  int? status;
+  try {
+    final r = await ApiClient.post(
+      ApiConfig.buildUri('/interfone/pedidos/$idPedido/responder'),
+      body: jsonEncode({'decisao': 'negar'}),
+      skip401Handling: true,
+    );
+    status = r.statusCode;
+  } catch (e) {
+    logDebug('Card ao vivo: negar do pedido do portão sem resposta: ${e.runtimeType}');
+  }
+  if (status != null && status >= 200 && status < 300) return (aceito: true, fecharCard: false, sessaoVencida: false);
+  return (
+    aceito: false,
+    fecharCard: respostaRecusadaFechaCard(status),
+    sessaoVencida: sessaoVencidaNoCard(status),
+  );
+}
+
 /// Fase mostrada na hora, depois que a API aceitou o botão (o push do
 /// servidor confirma em seguida).
 String faseDepoisDoBotao(String acao) => acao == CardAndroid.acaoVouBuscar ? 'retirar' : 'recusado';
@@ -488,7 +512,7 @@ Future<void> respostaCardSegundoPlano(NotificationResponse r) async {
     }
     // "Vou buscar" só existe no delivery: nunca vira NEGAR de visitante.
     if (acao != CardAndroid.acaoNegar) return;
-    final res = await negarPortariaDoCard(p.idPedido);
+    final res = p.origem == 'portao' ? await negarPedidoPortaoDoCard(p.idPedido) : await negarPortariaDoCard(p.idPedido);
     if (res.aceito) {
       // Mostra o resultado na hora; o push do servidor confirma em seguida.
       await CardAndroid.mostrar(

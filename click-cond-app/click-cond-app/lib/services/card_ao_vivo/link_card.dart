@@ -3,7 +3,9 @@
 ///   já saiu de lá, a tela abre o visitante);
 /// - entrou: o evento da entrada no Histórico de acessos (foto do facial);
 /// - liberado, negado, expirado: o detalhe do visitante em Visitantes;
-/// - delivery: a tela do delivery (mostra a entrega em qualquer fase).
+/// - delivery: a tela do delivery (mostra a entrega em qualquer fase);
+/// - pedido do portão (portaria virtual): a tela do pedido em qualquer fase
+///   (pendente, responde; respondido, mostra o resultado).
 ///
 /// Tipo e dados no formato que `FirebaseService.abrirTela` entende
 /// (ver `destinoDoPush`).
@@ -23,12 +25,17 @@ ToqueCard _portaria({required String? id, required String? origem, required Stri
 /// Card do Android: decide pelo payload da notificação.
 ToqueCard toqueNoCard({required String origem, required int? idPedido, required String? fase}) {
   if (origem == 'delivery') return (tipo: 'delivery', dados: const {});
+  if (origem == 'portao') return _pedidoPortao(idPedido?.toString());
   return _portaria(id: idPedido?.toString(), origem: origem, fase: fase);
 }
 
+ToqueCard _pedidoPortao(String? id) =>
+    (tipo: 'interfone_pedido', dados: {if (id != null && id.isNotEmpty) 'id': id});
+
 /// Card do iPhone: o widget abre o app por `clickprestare://solicitacoes?id=`
 /// (aguardando), `clickprestare://visitante?id=&origem=&fase=` (depois da
-/// resposta) ou `clickprestare://delivery`. null se o link não é do card.
+/// resposta), `clickprestare://portao?id=` (pedido do portão) ou
+/// `clickprestare://delivery`. null se o link não é do card.
 ToqueCard? toqueDoLinkCard(Uri uri) {
   if (uri.scheme != 'clickprestare') return null;
   final q = uri.queryParameters;
@@ -40,6 +47,8 @@ ToqueCard? toqueDoLinkCard(Uri uri) {
       return _portaria(id: q['id'], origem: q['origem'], fase: q['fase'] ?? 'liberado');
     case 'delivery':
       return (tipo: 'delivery', dados: const {});
+    case 'portao':
+      return _pedidoPortao(q['id']);
     default:
       return null;
   }
