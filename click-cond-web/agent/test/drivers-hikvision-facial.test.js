@@ -417,6 +417,7 @@ test('usuário novo + cartão recusado: o usuário é apagado (nada fica com sen
       credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha', nova: true },
     });
     assert.equal(r.ok, false);
+    assert.ok(!('faceId' in r));
     assert.deepEqual(corpoDe(f.reqs, USER_DEL)[0].UserInfoDelCond.EmployeeNoList, [{ employeeNo: '482913' }]);
   } finally { await f.fechar(); }
 });
@@ -429,6 +430,7 @@ test('usuário novo + rosto recusado: o usuário é apagado (inclusive o rosto n
       credencial: { senha: '482913', modo: 'so_pin', nova: true },
     });
     assert.equal(r.ok, false);
+    assert.ok(!('faceId' in r));
     assert.equal(f.reqs.filter((x) => x.chave === USER_DEL).length, 1);
     assert.equal(f.reqs.filter((x) => x.chave === 'PUT /ISAPI/Intelligent/FDLib/FDSetUp').length, 1);
   } finally { await f.fechar(); }

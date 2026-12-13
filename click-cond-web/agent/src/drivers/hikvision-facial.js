@@ -292,6 +292,9 @@ async function hikvisionEnroll(device, cmd) {
   }
   if (!r.ok && criadoAgora) {
     await removerUsuario(device, { faceId: employeeNo }).catch(() => undefined);
+    // O usuário saiu do aparelho: o chamador não pode guardar vínculo com ele.
+    const { faceId: _apagado, ...semVinculo } = r;
+    return semVinculo;
   }
   return r;
 }
