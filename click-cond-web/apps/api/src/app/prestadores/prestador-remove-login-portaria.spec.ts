@@ -65,9 +65,13 @@ describe('Prestador × login de portaria — cadastro e remoção', () => {
       expect(service.create).not.toHaveBeenCalled();
     });
 
-    it('PERMITE operador da portaria-web', async () => {
-      await ctrl.create(1, { nome: 'X' } as any, porteiroConsole);
-      expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ id_condominio: 1 }), porteiroConsole);
+    // 12/12 (dono): cadastro de funcionário pelo console é só do síndico (prestadores-console-sindico.spec.ts).
+    it('NEGA o porteiro da portaria-web; PERMITE o síndico', async () => {
+      expect(() => ctrl.create(1, { nome: 'X' } as any, porteiroConsole)).toThrow(ForbiddenException);
+      expect(service.create).not.toHaveBeenCalled();
+      const sindicoConsole = { sub: 7, nome: 'Síndico', id_condominio: 1, typeAccess: 'Sindico' } as any;
+      await ctrl.create(1, { nome: 'X' } as any, sindicoConsole);
+      expect(service.create).toHaveBeenCalledWith(expect.objectContaining({ id_condominio: 1 }), sindicoConsole);
     });
   });
 

@@ -81,7 +81,7 @@ describe('LigarUnidadeComponent', () => {
       jest.advanceTimersByTime(300);
       fixture.detectChanges();
       expect(el.querySelector('[role="alert"]')?.textContent).toContain('Não foi possível buscar as unidades.');
-      expect(el.textContent).not.toContain('Nenhuma unidade encontrada.');
+      expect(el.textContent).not.toContain('Nenhuma unidade ou morador encontrado.');
 
       digitar('101');
       jest.advanceTimersByTime(300);
@@ -173,6 +173,44 @@ describe('LigarUnidadeComponent: unidade vaga', () => {
       expect(botoes[1].disabled).toBe(false);
       botoes[0].click();
       expect(store.ligar).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+});
+
+describe('LigarUnidadeComponent: busca pelo nome do morador', () => {
+  afterEach(() => TestBed.resetTestingModule());
+
+  it('mostra o morador achado embaixo da unidade e LIGAR liga para a unidade dele', () => {
+    jest.useFakeTimers();
+    try {
+      const store = storeFalso();
+      const aptos = {
+        list: jest.fn(() => of([{ id: 10, bloco: 'A', apto: '101', qtdMoradores: 2, moradoresEncontrados: ['Vinícius Rufini'] }])),
+      };
+      TestBed.configureTestingModule({
+        imports: [LigarUnidadeComponent],
+        providers: [
+          { provide: InterfoneStore, useValue: store },
+          { provide: ApartamentosApi, useValue: aptos },
+        ],
+      });
+      const fixture = TestBed.createComponent(LigarUnidadeComponent);
+      fixture.detectChanges();
+      const el = fixture.nativeElement as HTMLElement;
+      expect((el.querySelector('input') as HTMLInputElement).placeholder).toBe('Bloco, apartamento ou morador');
+      const input = el.querySelector('input') as HTMLInputElement;
+      input.value = 'vinicius';
+      input.dispatchEvent(new Event('input'));
+      jest.advanceTimersByTime(300);
+      fixture.detectChanges();
+      expect(aptos.list).toHaveBeenCalledWith('vinicius');
+      expect(el.querySelector('[data-teste="moradores-encontrados"]')?.textContent).toContain('Vinícius Rufini');
+      const ligar = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Ligar')!;
+      expect(ligar.getAttribute('aria-label')).toBe('Ligar para Bloco A · Apto 101 (Vinícius Rufini)');
+      ligar.click();
+      expect(store.ligar).toHaveBeenCalledWith(10, 'Bloco A · Apto 101');
     } finally {
       jest.useRealTimers();
     }

@@ -44,7 +44,7 @@ class CardAndroid {
   static void Function(int idPedido, String origem, int? rodada)? aoAutorizarPelaNotificacao;
 
   /// Chamado pela UI quando o morador toca no corpo da notificação.
-  static void Function(String origem)? aoTocarNoCard;
+  static void Function(String origem, int idPedido, String? fase)? aoTocarNoCard;
 
   static bool get _suportado => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
@@ -119,7 +119,7 @@ class CardAndroid {
     } else if (r.actionId == acaoAutorizar) {
       aoAutorizarPelaNotificacao?.call(dados.idPedido, dados.origem, rodadaDoPedido(dados.conteudo['chegouEm']));
     } else {
-      aoTocarNoCard?.call(dados.origem);
+      aoTocarNoCard?.call(dados.origem, dados.idPedido, dados.conteudo['fase']?.toString());
     }
   }
 

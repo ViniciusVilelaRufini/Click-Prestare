@@ -124,13 +124,13 @@ export function fotoDaChamada(...candidatas: Array<string | null | undefined>): 
 /**
  * A foto do card do evento. 30/11: a Pessoa nova sem consentimento de rosto não tem foto — a da chamada
  * preenche. 01/12 (bancada): o snapshot automático do começo da chamada sai sem critério (quadro vazio) e
- * cobria a foto boa do cadastro. Ordem: o recorte APROVADO do rosto da chamada; senão a foto da Pessoa;
- * só sem nenhuma das duas, o snapshot da chamada.
+ * cobria a foto boa do cadastro. 12/12 (dono): o recorte aprovado do rosto também sai pior que a foto do
+ * cadastro e a cobria. Ordem: a foto da Pessoa; sem ela, a da chamada (o recorte aprovado, que
+ * `fotoDaChamada` já escolhe, ou o snapshot).
  */
 export function fotoDoEvento(fotoChamada: string | null | undefined, fotoPessoa: string | null | undefined): string | undefined {
   const chamada = typeof fotoChamada === 'string' ? fotoChamada.trim() : '';
   const pessoa = typeof fotoPessoa === 'string' ? fotoPessoa.trim() : '';
-  if (chamada && ehFotoDeRosto(chamada)) return chamada;
   return pessoa || chamada || undefined;
 }
 

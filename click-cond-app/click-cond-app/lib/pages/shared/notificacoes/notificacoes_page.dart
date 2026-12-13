@@ -206,7 +206,7 @@ class _NotificacoesPageState extends State<NotificacoesPage> {
         break;
       case 'solicitacao':
       case 'autorizacao_visitante':
-        destino = const PendentesVisitantePage();
+        destino = PendentesVisitantePage(idPedido: id);
         break;
       case 'acesso':
         destino = HistoricoAcessosPage(destacarId: id);
