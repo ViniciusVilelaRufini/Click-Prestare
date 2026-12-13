@@ -639,3 +639,29 @@ test('modo_verificacao: modo é por usuário nesta marca — responde porUsuario
     assert.deepEqual(r, { ok: true, porUsuario: true, aceitaSenhaCartao: true });
   }
 });
+
+// ---------- evento: user_id interno -> matrícula (PIN / pessoa_N) ----------
+
+test('buscarDesde: registration PIN vira o UserID do evento (senha); pessoa_N idem; falha de leitura mantém o id interno', async () => {
+  const logs = [
+    { id: 31, user_id: 7, event: 7, time: 100, pin_value: '483920' },
+    { id: 32, user_id: 8, event: 7, time: 101, pin_value: '', qrcode_value: '', card_value: 0 },
+    { id: 33, user_id: 9, event: 7, time: 102, pin_value: '', qrcode_value: '', card_value: 0 },
+    { id: 34, user_id: 150000, event: 7, time: 103, pin_value: '', qrcode_value: '', card_value: 0 },
+  ];
+  const regs = { 7: '483920', 8: 'pessoa_12', 150000: 'instalador' };
+  const ap = await aparelho({
+    '/load_objects.fcgi': (c) => {
+      if (c.object === 'access_logs') return { status: 200, json: { access_logs: logs } };
+      const id = c.where.users.id;
+      if (id === 9) return { status: 500, json: {} }; // leitura falha
+      return { status: 200, json: { users: [{ id, registration: regs[id] }] } };
+    },
+  });
+  try {
+    const r = await controlid.buscarDesde(ap.device, 30);
+    assert.deepEqual(r.eventos.map((e) => [e.UserID, e.metodo]), [['483920', 'senha'], ['pessoa_12', 'face'], ['9', 'face'], ['150000', 'face']]);
+  } finally {
+    await ap.fechar();
+  }
+});

@@ -585,6 +585,42 @@ function metodoDoLog(l) {
   return 'face';
 }
 
+// Cache por aparelho: user_id interno -> registration (matrícula). A nuvem
+// resolve senha/QR pelo ID gravado (o PIN = a matrícula), nunca pelo id
+// interno (que a partir de 100000 seria confundido com um PIN).
+const matriculasPorAparelho = new Map();
+const MATRICULA_PIN = /^[1-9]\d{5}$/;
+
+/** registration do usuário interno `userId`; `null` se a leitura falhar (nunca lança, nunca loga valores). */
+async function matriculaDoUsuario(device, userId) {
+  let cache = matriculasPorAparelho.get(device.id);
+  if (!cache) matriculasPorAparelho.set(device.id, (cache = new Map()));
+  const chave = String(userId);
+  if (cache.has(chave)) return cache.get(chave);
+  try {
+    const session = await controlIdLogin(device);
+    const res = await lanRequest(device, 'POST', `/load_objects.fcgi?session=${session}`, {
+      json: { object: 'users', where: { users: { id: Number(userId) } } },
+    });
+    if (!(res.status >= 200 && res.status < 300)) return null;
+    const achado = ((res.data && res.data.users) || []).find((u) => String(u && u.id) === chave);
+    if (!achado) return null;
+    const reg = achado.registration == null ? '' : String(achado.registration);
+    cache.set(chave, reg);
+    return reg;
+  } catch {
+    return null;
+  }
+}
+
+/** Evento do log com UserID = matrícula nossa (pessoa_N, PIN...); senão o id interno (fluxo do rosto). */
+async function eventoResolvido(device, l) {
+  const ev = eventoDoLog(l);
+  const reg = await matriculaDoUsuario(device, l.user_id);
+  if (reg && (NOSSO_EXTERNAL_ID.test(reg) || MATRICULA_PIN.test(reg))) ev.UserID = reg;
+  return ev;
+}
+
 function eventoDoLog(l) {
   return {
     UserID: String(l.user_id),
@@ -621,7 +657,7 @@ function escutar(device, aoEvento, opcoes = {}) {
           if (aoConectar) aoConectar();
         }
         for (const log of logs) {
-          const ok = await aoEvento(eventoDoLog(log));
+          const ok = await aoEvento(await eventoResolvido(device, log));
           // Só avança a marca d'água no que a nuvem confirmou — mesmo
           // critério do replay offline; senão um acesso recusado sumiria
           // para sempre.
@@ -671,10 +707,9 @@ async function buscarDesde(device, marca) {
   if (marca === undefined || maxId <= marca) {
     return { eventos: [], novaMarca: maxId };
   }
-  const eventos = logs
-    .filter((l) => l.id > marca && acessoLiberado(l))
-    .sort((a, b) => a.id - b.id)
-    .map((l) => ({ ...eventoDoLog(l), _marca: l.id }));
+  const novos = logs.filter((l) => l.id > marca && acessoLiberado(l)).sort((a, b) => a.id - b.id);
+  const eventos = [];
+  for (const l of novos) eventos.push({ ...(await eventoResolvido(device, l)), _marca: l.id });
   return { eventos, novaMarca: maxId };
 }
 

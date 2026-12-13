@@ -568,7 +568,8 @@ async function main() {
       event: 7,
     });
     await sleep(4000);
-    const evCid = eventos.slice(antesCid).find((e) => e.external_id === idInterno);
+    // O driver traduz o user_id interno do log para a matrícula (morador_77).
+    const evCid = eventos.slice(antesCid).find((e) => e.external_id === 'morador_77');
     checar('cid: poller ao vivo enviou o acesso', !!evCid, JSON.stringify(eventos.slice(antesCid)));
     checar('cid: evento ao vivo NÃO é backlog', evCid && !evCid.backlog);
 
@@ -577,9 +578,9 @@ async function main() {
     // (3s): com a marca d'água travada (C1 da revisão final — o Supervisor
     // engolia o `ok` do envio), o reenvio só aparece DEPOIS do debounce, e
     // uma espera de 3s nunca o via.
-    const qtdAntes = eventos.filter((e) => e.external_id === idInterno).length;
+    const qtdAntes = eventos.filter((e) => e.external_id === 'morador_77').length;
     await sleep(11500);
-    const qtdDepois = eventos.filter((e) => e.external_id === idInterno).length;
+    const qtdDepois = eventos.filter((e) => e.external_id === 'morador_77').length;
     checar('cid: não reenvia o mesmo acesso', qtdDepois === qtdAntes, `${qtdAntes} → ${qtdDepois}`);
 
     // O poller precisa pedir DESC — com asc o aparelho devolve os mais antigos
@@ -1099,8 +1100,8 @@ async function main() {
     registrarAcessoPorSenhaControlId(9101, idCredCid, PIN_CID);
     // O poller do Control iD é por polling (3 s): o evento traz o id INTERNO
     // (user_id do log) que a nuvem resolve pela Facial_Credenciais/faceId.
-    const evSenhaCid = await esperarEvento((e) => e.external_id === idCredCid && e.metodo === 'senha', 15000);
-    checar('credencial cid: abertura por senha (pin_value) chega com metodo=senha', !!evSenhaCid, JSON.stringify(eventos.slice(-3)));
+    const evSenhaCid = await esperarEvento((e) => e.external_id === PIN_CID && e.metodo === 'senha', 15000);
+    checar('credencial cid: abertura por senha (pin_value) chega com metodo=senha e external_id=PIN (matrícula, não o id interno)', !!evSenhaCid, JSON.stringify(eventos.slice(-3)));
     const rModoCid = await esperarResultado(enfileirar(20, { type: 'modo_verificacao', acao: 'ler' }));
     checar('credencial cid: modo_verificacao é por usuário', rModoCid?.ok === true && rModoCid?.porUsuario === true && rModoCid?.aceitaSenhaCartao === true, JSON.stringify(rModoCid));
 
