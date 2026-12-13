@@ -7,7 +7,13 @@
 import { mascararArgs, resumirResultado } from './mascara.js';
 
 const MAX_TEXTO = 200;
-const MAX_DOCUMENTO = 50; // Interfone_Pedidos.documento
+/**
+ * Integração dos desencontros (12/12): o documento como a IA anotou o que ouviu, antes da API normalizar. O CPF
+ * por extenso em grupos ("trezentos e vinte e um, …") tem de 58 a 97 caracteres e era barrado aqui (50, o
+ * tamanho de Interfone_Pedidos.documento) antes de a API, que lê e normaliza, ver. A API confere o tamanho
+ * do documento normalizado.
+ */
+const MAX_DOCUMENTO = 120;
 const MAX_EMPRESA = 120; // Interfone_Pedidos.empresa
 const TIPOS_PEDIDO = ['visita', 'entrega', 'servico', 'outro'];
 /** Tipos em que autorizar cadastra o visitante (a API decide igual): só neles a IA pergunta do rosto. */
@@ -28,7 +34,9 @@ const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', PEDIDO_PENDENTE, '
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 // nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato', 'nao_permitido']);
-const MOTIVOS_RESPONSAVEL = new Set(['motivo_invalido', 'sem_responsavel', 'nao_permitido']);
+const MOTIVOS_RESPONSAVEL = new Set(['motivo_invalido', 'sem_responsavel', 'nao_permitido', 'ja_autorizado']);
+/** Integração (12/12, sim-nao#11): o "Pode" à oferta do plantão depois de o morador autorizar. */
+const ORIENTACAO_JA_AUTORIZADO = 'O morador já autorizou a entrada: não chame o responsável; diga só que a entrada foi autorizada.';
 // Por que a IA chama o responsável (a API valida de novo).
 const MOTIVOS_PEDIDO_RESPONSAVEL = new Set(['emergencia', 'condominio', 'sem_resposta', 'pedido_do_visitante']);
 const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido']);
@@ -38,8 +46,12 @@ const ESPERADOS = new Set(['convite', 'convite_fora_do_horario', 'entrega', 'nao
 /** tirar_foto: o que corrigir (a API confere o rosto) ou por que não deu; o resto vira falhou. */
 const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou']);
 /** Depois desta resposta documento_invalido na mesma chamada, a IA desiste do documento (A, sintético 39). */
+// Integração (12/12): o mesmo teto da API (DOCUMENTO_INVALIDO_TETO = 2, esperados_hoje e avisar_morador
+// somados). A API é quem decide: na 2ª ela já responde sem o documento (seguir_sem_documento) e o executor
+// repassa. O executor só faz o mesmo quando a API ainda devolve documento_invalido na 2ª (API antiga ou sem
+// o estado): manda de novo sem o documento — no esperados_hoje, o convite é conferido pelo nome.
 const DOCUMENTO_INVALIDO_DESISTE_NA = 2;
-const INSTRUCAO_SEM_DOCUMENTO = 'Não peça o documento de novo; siga sem documento e avise o morador.';
+const INSTRUCAO_SEM_DOCUMENTO = 'O documento ficou de fora (não conferiu duas vezes): não peça de novo. Siga o esperado que veio, conferido pelo nome.';
 const INSTRUCAO_AVISO_SEM_DOCUMENTO = 'O documento não foi aceito e o aviso saiu sem documento. Não peça o documento de novo; diga que avisou o morador e que aguarda a resposta.';
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
 
@@ -174,6 +186,38 @@ export const FERRAMENTAS = Object.freeze([
 
 const INVALIDO = Object.freeze({ erro: 'argumentos_invalidos' });
 const invalidoCampo = (campo) => ({ erro: 'argumentos_invalidos', campo });
+/**
+ * Integração dos desencontros (12/12, prompt-x-codigo 6): a IA podia repetir a mesma chamada inválida sem fim.
+ * A 1ª volta só com o campo; da 2ª em diante da mesma ferramenta, a orientação dá a saída (nunca trava o
+ * atendimento: o aviso mínimo continua válido).
+ */
+const INVALIDOS_ATE_A_SAIDA = 2;
+const SAIDA_INVALIDO = {
+  avisar_morador: 'Chame avisar_morador de novo só com nome, motivo e tipo (sem documento nem empresa) e, em visita ou servico, consentimento_rosto falso.',
+  esperados_hoje: 'Siga sem esperados_hoje: chame avisar_morador com o que já tem.',
+};
+const saidaInvalido = (nome) => SAIDA_INVALIDO[nome] ?? 'Não chame esta ferramenta de novo: siga o atendimento sem ela.';
+/** Integração (12/12): o enum com acento ou maiúscula ("serviço", "Visita", "CPF") vale como o do contrato. */
+const CAMPOS_ENUM = { tipo: TIPOS_PEDIDO, documento_tipo: TIPOS_DOCUMENTO, classificacao: CLASSIFICACOES };
+const formaDoEnum = (v) => String(v).normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase().replace(/[\s-]+/g, '_');
+function normalizarEnums(nome, a) {
+  const campos = nome === 'chamar_responsavel' ? { ...CAMPOS_ENUM, motivo: [...MOTIVOS_PEDIDO_RESPONSAVEL] } : CAMPOS_ENUM;
+  let saida = a;
+  for (const [campo, valores] of Object.entries(campos)) {
+    if (typeof a[campo] !== 'string' || valores.includes(a[campo])) continue;
+    const f = formaDoEnum(a[campo]);
+    if (valores.includes(f)) saida = { ...saida, [campo]: f };
+  }
+  return saida;
+}
+/** Integração (12/12): a orientação da API cortada no fim de uma palavra, nunca no meio ("do apa"). */
+function cortarNaPalavra(v, max) {
+  const t = typeof v === 'string' ? v.trim() : '';
+  if (t.length <= max) return t;
+  const corte = t.slice(0, max - 1);
+  const espaco = corte.lastIndexOf(' ');
+  return `${(espaco > max / 2 ? corte.slice(0, espaco) : corte).replace(/[\s,;:]+$/, '')}…`;
+}
 
 /**
  * 12/12 (desencontros d, unidade 11): o limite do identificar_unidade chegava a um fluxo legítimo (ASR
@@ -246,6 +290,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
   const usos = {};
   let documentosInvalidos = 0; // respostas documento_invalido do esperados_hoje nesta chamada
   const falasDitas = new Set(); // N4: o `diga` do identificar_unidade já repassado nesta chamada
+  const invalidos = {}; // argumentos_invalidos por ferramenta nesta chamada
 
   function dentroDoLimite(nome) {
     const max = limites?.[nome];
@@ -280,7 +325,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         saida.blocos = r.blocos.filter((b) => typeof b === 'string').slice(0, 20).map((b) => cortar(b, 40));
       }
       // 12/12 (desencontros, prompt-x-codigo 11): 120 cortava a orientação da API no meio ("do apa").
-      if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortar(r.orientacao, 240);
+      if (typeof r?.orientacao === 'string' && r.orientacao.trim()) saida.orientacao = cortarNaPalavra(r.orientacao, 240);
       return { ...saida, ...diga };
     },
 
@@ -290,7 +335,9 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const empresa = textoValido(a.empresa, { opcional: true, max: MAX_EMPRESA });
       const documentoTipo = tipoDocumentoValido(a.documento_tipo);
-      if (nome == null || motivo == null || documento == null || empresa == null || documentoTipo == null || !TIPOS_PEDIDO.includes(a.tipo)) return INVALIDO;
+      const ruim = nome == null ? 'nome' : motivo == null ? 'motivo' : documento == null ? 'documento' : empresa == null ? 'empresa'
+        : documentoTipo == null ? 'documento_tipo' : !TIPOS_PEDIDO.includes(a.tipo) ? 'tipo' : null;
+      if (ruim) return invalidoCampo(ruim);
       // LGPD (revisão final, I4): o rosto só vai ao facial com o sim do próprio visitante, maior de idade.
       const cadastra = TIPOS_QUE_CADASTRAM.includes(a.tipo);
       if (cadastra && typeof a.consentimento_rosto !== 'boolean') return invalidoCampo('consentimento_rosto');
@@ -315,7 +362,8 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       // 12/12 (desencontros d, documento 0): o documento_invalido do aviso não tinha teto — cada recusa
       // gastava um dos usos e o aviso podia acabar em "limite" sem nunca sair. A recusa não cria pedido
       // (não gasta o uso) e conta no mesmo teto do esperados_hoje: na 2ª, o aviso sai sem o documento.
-      let semDocumento = false;
+      let semDocumento = r?.ok === true && r?.seguir_sem_documento === true; // a API já seguiu sem ele
+      if (semDocumento) documentosInvalidos += 1;
       if (r?.motivo === DOCUMENTO_INVALIDO && pedido.documento) {
         usos.avisar_morador -= 1;
         documentosInvalidos += 1;
@@ -374,24 +422,30 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       const documento = textoValido(a.documento, { opcional: true, max: MAX_DOCUMENTO });
       const documentoTipo = tipoDocumentoValido(a.documento_tipo);
       const tipo = a.tipo == null || a.tipo === '' ? '' : TIPOS_PEDIDO.includes(a.tipo) ? a.tipo : null;
-      if (nome == null || documento == null || documentoTipo == null || tipo == null) return INVALIDO;
+      const ruim = nome == null ? 'nome_visitante' : documento == null ? 'documento' : documentoTipo == null ? 'documento_tipo' : tipo == null ? 'tipo' : null;
+      if (ruim) return invalidoCampo(ruim);
       if (!dentroDoLimite('esperados_hoje')) return { erro: 'limite' };
       // Sem documento nem tipo, a chamada de sempre (só o nome).
       const extra = {
         ...(documento ? { documento, ...(documentoTipo ? { documento_tipo: documentoTipo } : {}) } : {}),
         ...(tipo ? { tipo } : {}),
       };
-      const r = Object.keys(extra).length ? await api.iaEsperado(idChamada, nome, extra) : await api.iaEsperado(idChamada, nome);
+      let r = Object.keys(extra).length ? await api.iaEsperado(idChamada, nome, extra) : await api.iaEsperado(idChamada, nome);
       // sem_unidade: a API não consultou nada; a IA identifica a unidade e consulta de novo.
       if (r?.esperado === SEM_UNIDADE && usos.esperados_hoje > 0) usos.esperados_hoje -= 1;
-      const esperado = ESPERADOS.has(r?.esperado) ? r.esperado : 'nao';
-      if (esperado === DOCUMENTO_INVALIDO) {
+      let semDocumento = r?.seguir_sem_documento === true;
+      if (semDocumento) documentosInvalidos += 1; // a API contou o documento_invalido desta vez
+      if (r?.esperado === DOCUMENTO_INVALIDO && documento) {
         documentosInvalidos += 1;
         if (documentosInvalidos >= DOCUMENTO_INVALIDO_DESISTE_NA) {
-          return { esperado, seguir_sem_documento: true, instrucao: INSTRUCAO_SEM_DOCUMENTO };
+          // A API não seguiu sem o documento: a conferência vai de novo só pelo nome (o convite fica).
+          log.info(`${tag} esperados_hoje: documento recusado de novo; confere só pelo nome`);
+          r = tipo ? await api.iaEsperado(idChamada, nome, { tipo }) : await api.iaEsperado(idChamada, nome);
+          semDocumento = true;
         }
       }
-      return { esperado };
+      const esperado = ESPERADOS.has(r?.esperado) ? r.esperado : 'nao';
+      return semDocumento ? { esperado, seguir_sem_documento: true, instrucao: INSTRUCAO_SEM_DOCUMENTO } : { esperado };
     },
 
     async tirar_foto() {
@@ -435,6 +489,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         try { aoChamarMorador?.(toque, 'responsavel', Array.isArray(r.ids) ? r.ids : null); } catch (e) { log.warn(`${tag} aviso de responsável chamado falhou: ${e.message}`); }
         return { ok: true, toque_s: toque };
       }
+      if (r?.motivo === 'ja_autorizado') return { ok: false, motivo: r.motivo, orientacao: ORIENTACAO_JA_AUTORIZADO };
       return MOTIVOS_RESPONSAVEL.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
@@ -468,7 +523,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       log.warn(`${tag} ferramenta desconhecida: ${String(nome).slice(0, 60)}`);
       return { erro: 'ferramenta_desconhecida' };
     }
-    const a = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+    const a = normalizarEnums(nome, args && typeof args === 'object' && !Array.isArray(args) ? args : {});
     // Leva 2, F (auditoria O1): os argumentos vão ao log MASCARADOS (nome: primeiro nome + inicial;
     // documento: 3 + 2 caracteres; texto livre sem 9+ dígitos) e o resultado resumido.
     const argsLog = (() => {
@@ -478,8 +533,13 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         return '{}';
       }
     })();
+    const comTeto = (r) => {
+      if (r?.erro !== 'argumentos_invalidos') return r;
+      invalidos[nome] = (invalidos[nome] ?? 0) + 1;
+      return invalidos[nome] >= INVALIDOS_ATE_A_SAIDA ? { ...r, orientacao: saidaInvalido(nome) } : r;
+    };
     try {
-      const r = comSaida(nome, await fn(a));
+      const r = comTeto(comSaida(nome, await fn(a)));
       log.info(`${tag} ferramenta ${nome} args=${argsLog} → ${resumirResultado(r)}`);
       return r;
     } catch (e) {

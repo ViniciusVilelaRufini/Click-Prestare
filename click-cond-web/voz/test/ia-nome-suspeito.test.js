@@ -41,6 +41,8 @@ test('orientação: começo cortado pede de novo com "meu nome é"; nome raro pe
   assert.doesNotMatch(cortado, /Nícius|Vinícius/, 'não repete a palavra errada nem sugere nomes');
   const raro = orientacaoSoletrar('Vinícius Vilela Ruffini', palavrasSuspeitas('Vinícius Vilela Ruffini'));
   assert.match(raro, /soletrar a palavra "Ruffini"/);
+  // Integração (12/12, nome#6): a palavra dita antes das letras absorve o corte do meio-duplex.
+  assert.match(raro, /dizer e depois soletrar a palavra "Ruffini"/);
 });
 
 test('orientação cita o trecho do nome como a IA escreveu, mesmo com hífen, apóstrofo e parênteses (revisão 10/12)', () => {

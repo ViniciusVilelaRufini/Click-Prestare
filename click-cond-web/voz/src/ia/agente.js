@@ -54,6 +54,12 @@ function dadoPedido(t) {
 const SILENCIO_DESPEDIDA = 'A pessoa ficou em silêncio. Despeça-se e encerre.';
 const SILENCIO_PEDIU_TEMPO = 'A pessoa pediu um momento e ainda não voltou. Diga exatamente: "Estou aguardando, pode falar quando estiver pronto." e espere, sem se despedir.';
 const SILENCIO_AGUARDANDO_PEDIDO = 'O morador ainda não respondeu e a pessoa segue aguardando. Diga numa frase curta que você continua aguardando a resposta do morador; não se despeça nem chame encerrar.';
+/**
+ * Integração dos desencontros (12/12): perto do corte, a API manda "não diga para esperar, a chamada está
+ * acabando" (menos de 45 s de IA) e o silêncio mandava dizer "continuo aguardando". A fala nunca promete
+ * esperar além do fim real da chamada; e, enquanto ela pode continuar, ninguém que aguarda é despedido.
+ */
+const SILENCIO_AGUARDANDO_FIM = 'O morador ainda não respondeu e a chamada está perto do fim. Diga numa frase curta que o morador ainda pode autorizar pelo aplicativo; não diga que vai continuar aguardando.';
 const VOLTOU_A_FALAR = 'A pessoa voltou a falar: não se despeça nem chame encerrar; continue o atendimento.';
 const silencioPerguntaDeNovo = (dado) => {
   const frase = { rosto: PERGUNTA_ROSTO, idade: PERGUNTA_IDADE }[dado];
@@ -264,6 +270,8 @@ const LIMITE_EMERGENCIA_MS = 180_000; // 3 min: dá tempo de o responsável aten
 // a vaga de emergência só abre depois da volta do ia_lotada, por isso a margem maior.
 const AVISO_TEMPO_MS = 30_000;
 const AVISO_TEMPO = 'Falta meio minuto. Conclua e encerre.';
+// Integração (12/12): com o pedido pendente, o fim não desmente o aviso — o morador ainda pode autorizar pelo app.
+const AVISO_TEMPO_PEDIDO = 'Falta meio minuto. O morador ainda não respondeu: diga que ele ainda pode autorizar pelo aplicativo, despeça-se e encerre.';
 export const TETO_CORTE_MS = LIMITE_MS; // modo normal: o corte já está no teto (não adia)
 export const TETO_CORTE_EMERGENCIA_MS = 285_000;
 // A máquina avisa 5 s depois do toque (FOLGA_TOQUE_MORADOR_IA_S); mais 10 s para o aviso chegar.
@@ -931,7 +939,7 @@ export function criarAgente({
     }
     if (!s.tempo.avisado && agora >= s.tempo.corteEm - AVISO_TEMPO_MS) {
       s.tempo.avisado = true;
-      enviarSistema(AVISO_TEMPO);
+      enviarSistema(s.pedidoPendente ? AVISO_TEMPO_PEDIDO : AVISO_TEMPO);
     }
     const proximo = s.tempo.avisado ? s.tempo.corteEm : s.tempo.corteEm - AVISO_TEMPO_MS;
     s.tempo.h = agendar(conferirTempo, proximo - agora);
@@ -1010,6 +1018,9 @@ export function criarAgente({
       // Revisão 12/12: o pedido que saiu depois do "siga sem o dado", sem a pessoa falar mais nada.
       if (sil.semDadoEm != null && (sil.janelasCalado += 1) >= MAX_JANELAS_PEDIDO_CALADO) {
         return despedirPeloSilencio(SILENCIO_DESPEDIDA_AVISADO, segundosCalado);
+      }
+      if (s.tempo.corteEm != null && s.tempo.corteEm - agora < SILENCIO_ESPERANDO_MS) {
+        return degrau(SILENCIO_AGUARDANDO_FIM, 'pedido pendente perto do fim, a IA não promete esperar');
       }
       return degrau(SILENCIO_AGUARDANDO_PEDIDO, 'pedido pendente, a IA diz que segue aguardando');
     }

@@ -10,7 +10,7 @@
  * prompt.js) — vai na prova e é gravada como a versão da declaração, no lugar da versão da política
  * do app. Mudou o texto? Suba esta versão (o teste fixa o hash das perguntas e avisa).
  */
-export const VERSAO_PERGUNTAS_CONSENTIMENTO = 'voz-2026-12-12';
+export const VERSAO_PERGUNTAS_CONSENTIMENTO = 'voz-2026-12-12b';
 
 /** Sem acento, minúsculas, só letras, números e espaço. */
 function simples(v) {
@@ -368,7 +368,9 @@ function respostaA(transcricao, pergunta, sobre, irma) {
 
 /**
  * Quantas vezes a IA fez a pergunta. A repetição pedida pelo visitante ("Como?" → a mesma pergunta) não
- * conta (desencontros 12/12): ela gastava a única nova pergunta do agente.
+ * conta (desencontros 12/12): ela gastava a única nova pergunta do agente. Integração (12/12): a repetição
+ * sem nenhuma fala do visitante desde a anterior (a do silêncio, agente.js) também não conta — ela gastava a
+ * chance da resposta ambígua, e a dúvida seguinte já tirava o rosto.
  */
 function contarPerguntas(lista, pergunta) {
   let n = 0;
@@ -377,7 +379,7 @@ function contarPerguntas(lista, pergunta) {
   for (const f of lista) {
     if (f?.papel === 'visitante' && String(f.texto ?? '').trim()) ultima = f.texto;
     else if (f?.papel === 'ia' && pergunta.test(simples(f.texto))) {
-      if (!(antes && ultima != null && perguntaDeVolta(ultima))) n += 1;
+      if (!(antes && (ultima == null || perguntaDeVolta(ultima)))) n += 1;
       antes = true;
       ultima = null;
     }

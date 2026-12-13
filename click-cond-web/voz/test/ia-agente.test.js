@@ -8,6 +8,9 @@ import { VERSAO_PERGUNTAS_CONSENTIMENTO } from '../src/ia/consentimento.js';
 import { criarMotorFalso } from './apoio/motor-falso.js';
 import { tirarFoto } from './apoio/agente-teste.js';
 
+// Integração (12/12): da 2ª argumentos_invalidos da mesma ferramenta vem a orientação da saída; aqui só o erro e o campo.
+const semSaida = ({ orientacao: _saida, ...r }) => r;
+
 const silencio = { info() {}, warn() {}, error() {} };
 const tick = () => new Promise((r) => setImmediate(r));
 const assentar = async (n = 8) => { for (let i = 0; i < n; i += 1) await tick(); };
@@ -359,9 +362,9 @@ test('avisar_morador manda nome, documento e empresa (opcionais) e o tipo; sem e
     ['iaPedido', 1, { nome: 'Ana Lima', motivo: 'visita', tipo: 'visita', consentimento_rosto: false }],
   ]);
   const invalido = { erro: 'argumentos_invalidos' };
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 'x'.repeat(51), consentimento_rosto: false }), invalido);
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', empresa: 'x'.repeat(121), consentimento_rosto: false }), invalido);
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 123, consentimento_rosto: false }), invalido);
+  assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 'x'.repeat(121), consentimento_rosto: false })), { ...invalido, campo: 'documento' });
+  assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', empresa: 'x'.repeat(121), consentimento_rosto: false })), { ...invalido, campo: 'empresa' });
+  assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: 123, consentimento_rosto: false })), { ...invalido, campo: 'documento' });
   assert.equal(api.de('iaPedido').length, 2);
   const avisar = FERRAMENTAS.find((f) => f.name === 'avisar_morador');
   assert.deepEqual(Object.keys(avisar.inputSchema.properties).sort(), ['consentimento_rosto', 'documento', 'documento_tipo', 'empresa', 'maior_idade', 'motivo', 'nome', 'tipo']);
@@ -377,11 +380,11 @@ test('avisar_morador (I4): visita/serviço exigem consentimento_rosto do visitan
   assert.match(avisar.inputSchema.properties.consentimento_rosto.description, /sim claro/);
   // Sem a resposta do visitante sobre o rosto: inválido, sem ir à API (a IA precisa perguntar).
   for (const tipo of ['visita', 'servico']) {
-    assert.deepEqual(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo }), { erro: 'argumentos_invalidos', campo: 'consentimento_rosto' });
-    assert.deepEqual(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo, consentimento_rosto: 'sim' }), { erro: 'argumentos_invalidos', campo: 'consentimento_rosto' });
+    assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo })), { erro: 'argumentos_invalidos', campo: 'consentimento_rosto' });
+    assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo, consentimento_rosto: 'sim' })), { erro: 'argumentos_invalidos', campo: 'consentimento_rosto' });
   }
   // Disse sim ao rosto, mas falta a maioridade: inválido.
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: true }), { erro: 'argumentos_invalidos', campo: 'maior_idade' });
+  assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: true })), { erro: 'argumentos_invalidos', campo: 'maior_idade' });
   assert.equal(api.de('iaPedido').length, 0);
   await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: true, maior_idade: false });
   await ex('avisar_morador', { nome: 'Ana Lima', motivo: 'x', tipo: 'visita', consentimento_rosto: false, maior_idade: true });
@@ -498,13 +501,13 @@ test('argumentos inválidos (texto > 200, enum fora, tipo errado) não vão à A
   const api = apiFalsa();
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   const invalido = { erro: 'argumentos_invalidos' };
-  assert.deepEqual(await ex('identificar_unidade', { texto: 'x'.repeat(201) }), invalido);
-  assert.deepEqual(await ex('identificar_unidade', { texto: '   ' }), invalido);
-  assert.deepEqual(await ex('identificar_unidade', {}), invalido);
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'abrir_portao' }), invalido);
-  assert.deepEqual(await ex('alertar_sindico', { motivo: 'fogo', urgente: 'sim' }), invalido);
-  assert.deepEqual(await ex('encerrar', { resumo: 'ok', classificacao: 'perigosa' }), invalido);
-  assert.deepEqual(await ex('perguntar_condominio', { pergunta: 42 }), invalido);
+  assert.deepEqual(semSaida(await ex('identificar_unidade', { texto: 'x'.repeat(201) })), invalido);
+  assert.deepEqual(semSaida(await ex('identificar_unidade', { texto: '   ' })), invalido);
+  assert.deepEqual(semSaida(await ex('identificar_unidade', {})), invalido);
+  assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'abrir_portao' })), { ...invalido, campo: 'tipo' });
+  assert.deepEqual(semSaida(await ex('alertar_sindico', { motivo: 'fogo', urgente: 'sim' })), invalido);
+  assert.deepEqual(semSaida(await ex('encerrar', { resumo: 'ok', classificacao: 'perigosa' })), invalido);
+  assert.deepEqual(semSaida(await ex('perguntar_condominio', { pergunta: 42 })), invalido);
   assert.deepEqual(await ex('abrir_portao', {}), { erro: 'ferramenta_desconhecida' });
   assert.equal(api.chamadas.length, 0);
   // inválidos não gastam o limite
@@ -530,8 +533,8 @@ test('identificar_unidade pelo nome do morador (bancada 29/11): vai à API com n
   // Sem texto nem nome, ou nome longo demais: inválido, sem ir à API.
   const api3 = apiFalsa();
   const ex3 = criarExecutor({ api: api3, idChamada: 1, log: silencio });
-  assert.deepEqual(await ex3('identificar_unidade', { nome_morador: 'x'.repeat(201) }), { erro: 'argumentos_invalidos' });
-  assert.deepEqual(await ex3('identificar_unidade', { nome_morador: '  ' }), { erro: 'argumentos_invalidos' });
+  assert.deepEqual(semSaida(await ex3('identificar_unidade', { nome_morador: 'x'.repeat(201) })), { erro: 'argumentos_invalidos' });
+  assert.deepEqual(semSaida(await ex3('identificar_unidade', { nome_morador: '  ' })), { erro: 'argumentos_invalidos' });
   assert.equal(api3.chamadas.length, 0);
 });
 
@@ -587,7 +590,7 @@ test('chamar_responsavel: sem_responsavel repassado, nada de nome; motivo invál
   assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', { motivo: 'emergencia' }), { ok: false, motivo: 'sem_responsavel' });
   assert.deepEqual(t.chamadasMorador, []);
   for (const a of [{}, { motivo: 'qualquer' }]) { // F31: resumo longo ou inválido não invalida mais
-    assert.deepEqual(await t.motor.chamarFerramenta('chamar_responsavel', a), { erro: 'argumentos_invalidos' });
+    assert.deepEqual(semSaida(await t.motor.chamarFerramenta('chamar_responsavel', a)), { erro: 'argumentos_invalidos' });
   }
   assert.equal(idas, 1);
 });
@@ -618,8 +621,8 @@ test('chamar_morador depois do bloqueio: nao_permitido chega à IA e não avisa 
 test('C01: chamar_morador exige o nome e o manda à API com o documento (opcional); sem nome não vai à API', async () => {
   const api = apiFalsa();
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
-  assert.deepEqual(await ex('chamar_morador', {}), { erro: 'argumentos_invalidos', campo: 'nome' });
-  assert.deepEqual(await ex('chamar_morador', { nome: '   ' }), { erro: 'argumentos_invalidos', campo: 'nome' });
+  assert.deepEqual(semSaida(await ex('chamar_morador', {})), { erro: 'argumentos_invalidos', campo: 'nome' });
+  assert.deepEqual(semSaida(await ex('chamar_morador', { nome: '   ' })), { erro: 'argumentos_invalidos', campo: 'nome' });
   assert.equal(api.de('iaChamar').length, 0);
   assert.deepEqual(await ex('chamar_morador', { nome: ' Carlos Souza ' }), { ok: true, toque_s: 30 });
   assert.deepEqual(await ex('chamar_morador', { nome: 'Ana Lima', documento: 'MG 1234567', documento_tipo: 'rg' }), { ok: true, toque_s: 30 });
@@ -635,14 +638,14 @@ test('C01: chamar_responsavel exige o nome só no sem_resposta; em condominio/pe
   const api = apiFalsa();
   // Sem o teto de 3 por chamada: aqui só a validação do nome.
   const ex = criarExecutor({ api, idChamada: 1, limites: {}, log: silencio });
-  assert.deepEqual(await ex('chamar_responsavel', { motivo: 'sem_resposta' }), { erro: 'argumentos_invalidos', campo: 'nome' });
-  assert.deepEqual(await ex('chamar_responsavel', { motivo: 'condominio', nome: 'x'.repeat(300) }), { erro: 'argumentos_invalidos' });
+  assert.deepEqual(semSaida(await ex('chamar_responsavel', { motivo: 'sem_resposta' })), { erro: 'argumentos_invalidos', campo: 'nome' });
+  assert.deepEqual(semSaida(await ex('chamar_responsavel', { motivo: 'condominio', nome: 'x'.repeat(300) })), { erro: 'argumentos_invalidos' });
   assert.equal(api.de('iaResponsavel').length, 0);
   await ex('chamar_responsavel', { motivo: 'condominio', resumo: 'elevador', nome: 'Paulo Reis', documento: '529.982.247-25', documento_tipo: 'cpf' });
   await ex('chamar_responsavel', { motivo: 'pedido_do_visitante' });
   await ex('chamar_responsavel', { motivo: 'condominio', nome: '  ' });
   await ex('chamar_responsavel', { motivo: 'emergencia' });
-  await ex('chamar_responsavel', { motivo: 'emergencia', nome: 'Paulo Reis', documento: 'x'.repeat(80) });
+  await ex('chamar_responsavel', { motivo: 'emergencia', nome: 'Paulo Reis', documento: 'x'.repeat(121) });
   assert.deepEqual(api.de('iaResponsavel').map((c) => c[2]), [
     { motivo: 'condominio', resumo: 'elevador', nome: 'Paulo Reis', documento: '529.982.247-25', documento_tipo: 'cpf' },
     { motivo: 'pedido_do_visitante', resumo: '' },
@@ -1195,7 +1198,7 @@ test('avisar_morador repassa documento_tipo à API; documento_tipo fora do enum 
   assert.deepEqual(api.de('iaPedido'), [
     ['iaPedido', 1, { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', documento: '453.466.488-52', documento_tipo: 'cpf', consentimento_rosto: false }],
   ]);
-  assert.deepEqual(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: '1', documento_tipo: 'cnh', consentimento_rosto: false }), { erro: 'argumentos_invalidos' });
+  assert.deepEqual(semSaida(await ex('avisar_morador', { nome: 'Ana', motivo: 'x', tipo: 'visita', documento: '1', documento_tipo: 'cnh', consentimento_rosto: false })), { erro: 'argumentos_invalidos', campo: 'documento_tipo' });
   assert.equal(api.de('iaPedido').length, 1);
 });
 
@@ -1222,22 +1225,24 @@ test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalid
   respostas.push({ esperado: 'documento_invalido' }, { esperado: 'documento_invalido' });
   const dito = { nome_visitante: 'Vinicius Rufini', documento: ' 534 664 885 2 ', documento_tipo: 'cpf' };
   assert.deepEqual(await ex('esperados_hoje', dito), { esperado: 'documento_invalido' });
-  // 2ª resposta documento_invalido na chamada: a IA desiste do documento (determinístico).
+  // 2ª resposta documento_invalido na chamada (API sem o teto): o executor confere de novo só pelo nome e o
+  // convite do nome certo fica (integração 12/12: um teto só, o da API, com o mesmo resultado).
   assert.deepEqual(await ex('esperados_hoje', dito), {
-    esperado: 'documento_invalido',
+    esperado: 'convite',
     seguir_sem_documento: true,
-    instrucao: 'Não peça o documento de novo; siga sem documento e avise o morador.',
+    instrucao: 'O documento ficou de fora (não conferiu duas vezes): não peça de novo. Siga o esperado que veio, conferido pelo nome.',
   });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Rufini' }), { erro: 'limite' });
   assert.deepEqual(api.de('iaEsperado'), [
     ['iaEsperado', 1, 'Vinicius Rufini', undefined],
     ['iaEsperado', 1, 'Vinicius Rufini', { documento: '534 664 885 2', documento_tipo: 'cpf' }],
     ['iaEsperado', 1, 'Vinicius Rufini', { documento: '534 664 885 2', documento_tipo: 'cpf' }],
+    ['iaEsperado', 1, 'Vinicius Rufini', undefined],
   ]);
   const invalido = { erro: 'argumentos_invalidos' };
-  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 'x'.repeat(51) }), invalido);
-  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: '1', documento_tipo: 'cnh' }), invalido);
-  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 12 }), invalido);
+  assert.deepEqual(semSaida(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 'x'.repeat(121) })), { ...invalido, campo: 'documento' });
+  assert.deepEqual(semSaida(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: '1', documento_tipo: 'cnh' })), { ...invalido, campo: 'documento_tipo' });
+  assert.deepEqual(semSaida(await ex('esperados_hoje', { nome_visitante: 'Ana', documento: 12 })), { ...invalido, campo: 'documento' });
 });
 
 test('esperados_hoje repassa convite_fora_do_horario à IA (bancada 29/11, chamada 52); a descrição explica', async () => {
@@ -1559,7 +1564,7 @@ test('revisão N3: tirar_foto sem a pergunta do rosto não chama iaFoto (pergunt
   t.motor.falarUsuario('Tenho.');
   const r1 = await t.motor.chamarFerramenta('tirar_foto', {});
   assert.equal(r1.motivo, 'consentimento_nao_claro');
-  assert.match(r1.orientacao, /Você autoriza cadastrar o seu rosto/);
+  assert.match(r1.orientacao, /você autoriza cadastrar o seu rosto/i);
   const r2 = await t.motor.chamarFerramenta('tirar_foto', {});
   assert.equal(r2.motivo, 'sem_consentimento');
   assert.match(r2.orientacao, /consentimento_rosto falso/);
@@ -1727,7 +1732,7 @@ test('esperados_hoje: tipo vai à API; sem_unidade chega à IA e não gasta a co
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé' }), { esperado: 'nao' });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé', documento: '529.982.247-25', documento_tipo: 'cpf', tipo: 'visita' }), { esperado: 'nao' });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé' }), { erro: 'limite' });
-  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Zé', tipo: 'pizza' }), { erro: 'argumentos_invalidos' });
+  assert.deepEqual(semSaida(await ex('esperados_hoje', { nome_visitante: 'Zé', tipo: 'pizza' })), { erro: 'argumentos_invalidos', campo: 'tipo' });
   assert.deepEqual(api.de('iaEsperado').slice(3), [
     ['iaEsperado', 1, 'Zé', { tipo: 'entrega' }],
     ['iaEsperado', 1, 'Zé', undefined],

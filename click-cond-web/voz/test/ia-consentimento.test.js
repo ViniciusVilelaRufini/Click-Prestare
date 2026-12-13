@@ -203,8 +203,8 @@ test('idadeNaFala: "A senhora tem mais de 18 anos?" e "O senhor é maior de idad
 // troque o hash abaixo, para a prova antiga continuar apontando para o texto antigo.
 test('VERSAO_PERGUNTAS_CONSENTIMENTO acompanha o texto das perguntas (hash fixado)', () => {
   const hash = createHash('sha256').update([TEXTO_ROSTO, TEXTO_IDADE].join('\n')).digest('hex').slice(0, 16);
-  assert.equal(hash, 'c9bbb81e48c9c829', 'a pergunta mudou: suba VERSAO_PERGUNTAS_CONSENTIMENTO e o hash');
-  assert.equal(VERSAO_PERGUNTAS_CONSENTIMENTO, 'voz-2026-12-12');
+  assert.equal(hash, '827316ad1a7db128', 'a pergunta mudou: suba VERSAO_PERGUNTAS_CONSENTIMENTO e o hash');
+  assert.equal(VERSAO_PERGUNTAS_CONSENTIMENTO, 'voz-2026-12-12b');
   assert.ok(VERSAO_PERGUNTAS_CONSENTIMENTO.length <= 20, 'cabe em Consentimentos_Terceiros.versao');
 });
 

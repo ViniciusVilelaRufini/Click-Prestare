@@ -311,7 +311,8 @@ test('auditoria 30/11: a mensagem do morador ([mensagem do morador]) é dado, nu
 test('prompt (I4): em visita/serviço pede o consentimento do rosto com a frase curta; sem sim claro, falso; sim pede a maioridade', () => {
   const p = montarPrompt(ctx());
   // Leva 2, D: perguntas separadas, só de sim ou não, nunca duas opções na mesma pergunta.
-  assert.ok(p.includes('"Você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio? Responda sim ou não."'));
+  // Integração (12/12, sim-nao#7): a instrução antes e a fala termina no "?" (o sim dito no "?" não cai na cauda).
+  assert.ok(p.includes('"Responda sim ou não: você autoriza cadastrar o seu rosto no reconhecimento facial do condomínio?"'));
   assert.ok(p.includes('"Você tem 18 anos ou mais?"'));
   assert.doesNotMatch(p, /Se preferir, cadastro sem foto/);
   assert.match(p, /Nunca ofereça duas opções na mesma pergunta/);
@@ -364,9 +365,14 @@ test('prompt: documento só com algarismos (e X no fim do RG) — leva 2, D1', (
 test('prompt: documento_invalido → pede para repetir devagar', () => {
   const p = montarPrompt(ctx());
   assert.match(p, /documento_invalido/);
-  assert.match(p, /repetir .*devagar/i);
+  // Desencontros (documento#8): o CPF repetido um número de cada vez (o ditado em grupos por extenso cortava).
+  assert.match(p, /repetir o documento, um número de cada vez/i);
   // Sintético 39: na 2ª resposta a ferramenta manda seguir_sem_documento e a IA segue sem documento.
-  assert.match(p, /seguir_sem_documento[^.]*sem documento/i);
+  assert.match(p, /seguir_sem_documento[^.]*ficou de fora[^.]*: não peça de novo e siga o resultado que veio, sem documento/i);
+  // Integração (12/12): o convite conferido pelo nome não vira visita comum.
+  assert.doesNotMatch(p, /não mencione convite/);
+  // Passaporte e RNM com as letras (a API aceita com documento_tipo outro).
+  assert.match(p, /passaporte, RNM e outro documento estrangeiro vão com as letras e os números, com documento_tipo outro/);
 });
 
 test('prompt: pede nome e documento ANTES de esperados_hoje e passa os dois', () => {
@@ -589,7 +595,10 @@ test('bancada 29/11 noite (chamada 55) + N5 (10/12): nome negado ou corrigido �
     const l = linhaNome(montarPrompt(c));
     assert.match(l, /disser que não ou corrigir/);
     // N5: só a palavra corrigida ou estranha (primeiro nome ou sobrenome), uma por pedido.
-    assert.match(l, /soletrar só a palavra/);
+    assert.match(l, /dizer e depois soletrar só a palavra/);
+    // Desencontros (nome#6): a soletração pedida logo depois da IA perde a 1ª letra no meio-duplex.
+    assert.match(l, /Diga o sobrenome e depois soletre/);
+    assert.match(l, /complete com a primeira letra da palavra dita/);
     assert.match(l, /o primeiro nome ou um sobrenome/);
     assert.match(l, /uma palavra por pedido/);
     assert.doesNotMatch(l, /soletrar o primeiro nome/);
@@ -632,7 +641,9 @@ test('N5 (10/12): esquemas do nome do visitante pedem a grafia soletrada; nome_m
 
 test('bancada 29/11 noite (chamada 55): quem já disse duas ou mais palavras de nome não ouve pedido de sobrenome', () => {
   const p = montarPrompt(ctx({ tipo: 'facial_portaria', unidade: null }));
-  assert.match(p, /se ela disser uma palavra só de nome, peça o nome completo começando com "meu nome é"; se já disse duas ou mais palavras de nome, não peça sobrenome/);
+  assert.match(p, /se ela disser uma palavra só de nome, peça o nome completo começando com "meu nome é"; se já disse nome e sobrenome, não peça de novo/);
+  // Desencontros (nome#8): prenome composto ainda é só o primeiro nome.
+  assert.match(p, /prenome composto, como Maria Eduarda ou João Pedro, ainda é só o primeiro nome/);
   assert.doesNotMatch(p, /se ela disser só o primeiro nome, peça o sobrenome\)/);
 });
 
@@ -718,7 +729,9 @@ test('revisão N5 (10/12): a confirmação depois da soletração cede à orient
 test('pergunta de escolha (blocos possíveis) não termina em "certo?" (sintético 10/12)', () => {
   const p = montarPrompt(ctx());
   assert.match(p, /Pergunta de escolha[^\n]*sem "certo\?" no fim/);
-  assert.match(p, /Qual bloco: A ou B\?/);
+  // Desencontros (unidade#9): a letra solta cai no meio-duplex; a pergunta puxa "no A"/"do B".
+  assert.match(p, /É no bloco A ou no bloco B\?/);
+  assert.doesNotMatch(p, /Qual bloco: A ou B\?/);
 });
 
 test('com a conferência ligada, "o nome está errado" continua levando a soletrar, não a repetir (sintético 10/12)', () => {

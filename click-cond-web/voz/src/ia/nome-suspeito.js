@@ -120,7 +120,9 @@ export const ORIENTACAO_REPETIR_NOME =
  * Texto da orientação à IA (sem sugerir grafia: quem sabe é a pessoa; e sem dizer à pessoa a palavra
  * que entendeu). Começo cortado → repetir o nome completo começando por "meu nome é" (a expressão na
  * frente cai na janela de corte no lugar do nome; no soletrar a 1ª letra também se perderia).
- * Palavra só fora do dicionário (nome raro) → soletrar só ela.
+ * Palavra só fora do dicionário (nome raro) → soletrar só ela. Integração dos desencontros (12/12, nome#6): a
+ * soletração pedida logo depois da fala da IA perde a 1ª letra no meio-duplex ("Ilela"); a palavra dita antes
+ * absorve o corte e as letras chegam inteiras.
  */
 export function orientacaoSoletrar(nome, suspeitas) {
   if (suspeitas.some((s) => DE_CORTE.has(s.motivo))) return ORIENTACAO_REPETIR_NOME;
@@ -129,7 +131,7 @@ export function orientacaoSoletrar(nome, suspeitas) {
   const estrangeiras = dedup(suspeitas.filter((s) => s.motivo === 'estrangeira' && s.sugestao), (s) => s.sugestao.canonica);
   const abertas = [...new Set(suspeitas.filter((s) => !(s.motivo === 'estrangeira' && s.sugestao)).map(trecho))].map((p) => `"${p}"`);
   const soletrar = abertas.length
-    ? `peça para a pessoa soletrar ${abertas.length === 1 ? `a palavra ${abertas[0]} do nome` : `as palavras ${abertas.join(' e ')} do nome, uma de cada vez`}, letra por letra`
+    ? `peça para a pessoa dizer e depois soletrar ${abertas.length === 1 ? `a palavra ${abertas[0]} do nome` : `as palavras ${abertas.join(' e ')} do nome, uma de cada vez`}, letra por letra`
     : '';
   if (!estrangeiras.length) {
     return `Para o cadastro sair certo, ${soletrar}. Use a grafia soletrada e chame a mesma ferramenta de novo, sem confirmar outra vez. Se ela disser que está certo como você entendeu, use assim. Não sugira nomes.`;
