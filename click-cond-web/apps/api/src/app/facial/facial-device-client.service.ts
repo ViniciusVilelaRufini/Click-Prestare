@@ -21,6 +21,34 @@ export interface CredencialFacial {
   senha: string;
   cartao?: string;
   modo: 'id_e_senha' | 'so_pin';
+  /**
+   * ID ainda não confirmado como nosso neste aparelho (ruling 6/7): o agente confere se ele já existe
+   * e, existindo, devolve conflito sem gravar por cima. `false` só depois de um 'gravada'.
+   */
+  nova?: boolean;
+  /** Cartões (QR) de visitas anteriores com o mesmo PIN neste aparelho, a apagar antes (ruling 9). */
+  cartoesAntigos?: string[];
+}
+
+/** O que o agente disse do cartão (QR): 'nao_gravado' = a credencial vale, o QR naquele portão não. */
+export type ResultadoCartao = 'gravado' | 'nao_gravado';
+
+/** O agente achou no aparelho um usuário com o ID do PIN que não é nosso: nada foi gravado. */
+export class ConflitoIdNoAparelhoError extends Error {
+  readonly conflito = true;
+  constructor() {
+    super('ID já existe no aparelho e não é da Prestare');
+    this.name = 'ConflitoIdNoAparelhoError';
+  }
+}
+
+/** Conflito de ID (por marca, não por `instanceof`: sobrevive a registros de módulo distintos). */
+export function ehConflitoIdNoAparelho(err: unknown): boolean {
+  return err instanceof ConflitoIdNoAparelhoError || (!!err && (err as any).conflito === true);
+}
+
+function cartaoDoResultado(r: { cartao?: unknown }): { cartao?: ResultadoCartao } {
+  return r?.cartao === 'gravado' || r?.cartao === 'nao_gravado' ? { cartao: r.cartao } : {};
 }
 
 export interface EnrollPayload {
@@ -37,6 +65,12 @@ export interface EnrollPayload {
 
 export interface EnrollResult {
   faceId: string;
+  /** Só quando o comando levou credencial e o agente informou o cartão. */
+  cartao?: ResultadoCartao;
+}
+
+export interface UpdateResult {
+  cartao?: ResultadoCartao;
 }
 
 /** Por que o "Testar conexão" falhou (null = não falhou). */
@@ -561,9 +595,11 @@ export class FacialDeviceClientService {
         validTo: payload.validTo,
         userTimes: payload.userTimes,
       });
-      if (!r.ok)
+      if (!r.ok) {
+        if (r.conflito === true) throw new ConflitoIdNoAparelhoError();
         throw new Error(r.error ?? 'Falha ao cadastrar pessoa via agente');
-      return { faceId: r.faceId ?? payload.externalId };
+      }
+      return { faceId: r.faceId ?? payload.externalId, ...cartaoDoResultado(r) };
     }
 
     // PIN/cartão só pelo agente: o HTTP direto descartaria a credencial e gravaria o usuário com o
@@ -611,7 +647,7 @@ export class FacialDeviceClientService {
     device: FacialDeviceConfig,
     faceId: string,
     payload: Partial<EnrollPayload>,
-  ): Promise<void> {
+  ): Promise<UpdateResult | void> {
     if (this.agent.isOnline(device.id)) {
       const r = await this.agent.enqueue(device.id, {
         type: 'update',
@@ -629,9 +665,11 @@ export class FacialDeviceClientService {
         validTo: payload.validTo,
         userTimes: payload.userTimes,
       });
-      if (!r.ok)
+      if (!r.ok) {
+        if (r.conflito === true) throw new ConflitoIdNoAparelhoError();
         throw new Error(r.error ?? 'Falha ao atualizar pessoa via agente');
-      return;
+      }
+      return cartaoDoResultado(r);
     }
 
     // Mesma trava do enrollPerson: sem o agente não há como gravar PIN/cartão.

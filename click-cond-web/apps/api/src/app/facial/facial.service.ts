@@ -28,14 +28,21 @@ import type { Prisma } from '../prisma/generated';
 import { NotificationsService } from '../notifications/notifications.service';
 import {
   CredencialFacial,
+  ehConflitoIdNoAparelho,
   FacialDeviceClientService,
   FacialDeviceConfig,
   MotivoDiagnostico,
 } from './facial-device-client.service';
 import { capacidadeCredencial, ehIdDeCredencial, numeroQrFacial } from './credencial-facial.util';
-import { CredenciaisFacialRepo, idsAlheiosDoDevice, type CredencialAtiva } from './credenciais-facial.repo';
+import {
+  CredenciaisFacialRepo,
+  MARCA_QR_NAO_GRAVADO,
+  idsAlheiosDoDevice,
+  type CredencialAtiva,
+} from './credenciais-facial.repo';
 import {
   FABRICANTES_SUPORTADOS,
+  familiaDoFabricante,
   normalizarFabricante as normalizarFabricanteDoRegistro,
   valoresGravadosCom,
 } from './fabricantes';
@@ -1900,21 +1907,25 @@ export class FacialService {
       // Marca que lista o que tem gravado: apaga tudo o que está NO APARELHO
       // (inclusive fantasma que o banco já esqueceu) — mesmo par da varredura.
       if (FABRICANTES_COM_LISTAGEM.includes(config.fabricante)) {
-        const ids = await this.client.listUserIds(config);
+        // ID numérico de credencial só sai se for nosso (houve 'gravada'): o do instalador, o
+        // 'conflito' e a tentativa nunca confirmada ficam (global constraints; ruling 7).
+        const estado = await this.credenciaisFacial.estadoPorIdNoDevice(device.id);
+        const ids = (await this.client.listUserIds(config)).filter(
+          (id) => !ehIdDeCredencial(String(id)) || !!estado.get(String(id))?.nossa,
+        );
         await this.client.removeUsers(config, ids);
         // Usuários de PIN/QR (ID = PIN): a listagem do Hikvision e do Control iD só traz as
-        // matrículas `pessoa_N`/`morador_N`…, então os IDs de Facial_Credenciais deste aparelho que
-        // não vieram nela saem um a um. Só depois de saírem viram 'removida'.
+        // matrículas `pessoa_N`/`morador_N`…, então os IDs nossos de Facial_Credenciais deste
+        // aparelho que não vieram nela saem um a um. Só depois de saírem as linhas viram 'removida'.
         const credenciais = await this.credenciaisFacial.idsNoDevice(device.id);
         const listados = new Set(ids.map(String));
         let extras = 0;
         for (const id of credenciais) {
-          if (!listados.has(id)) {
-            await this.client.removePerson(config, id, id);
-            extras++;
-          }
-          await this.credenciaisFacial.marcarRemovida(device.id, id);
+          if (listados.has(id)) continue;
+          await this.client.removePerson(config, id, id);
+          extras++;
         }
+        await this.credenciaisFacial.marcarTodasRemovidasDoDevice(device.id);
         return { rostos_removidos: ids.length + extras };
       }
       // Sem listagem: remove, uma a uma, todas as pessoas com rosto no
@@ -4561,7 +4572,7 @@ export class FacialService {
         }
         for (const c of credenciais.filter((x) => x.idDevice === device.id)) {
           try {
-            await this.removerCredencialDoDevice(device, c.idNoAparelho);
+            await this.descartarCredencial(device, c, idPessoa);
           } catch (err: any) {
             allOk = false;
             this.logger.warn(
@@ -4588,12 +4599,26 @@ export class FacialService {
    * confirmação do agente faria a credencial sumir da nuvem e continuar abrindo. Sem agente: falha
    * (quem chamou fica pendente) e a linha fica como está.
    */
-  private async removerCredencialDoDevice(device: any, idNoAparelho: string): Promise<void> {
+  private async removerCredencialDoDevice(device: any, idNoAparelho: string, idPessoa: number): Promise<void> {
     if (!this.agent?.isOnline?.(device.id)) {
       throw new Error('Agente Local não está conectado — a credencial do facial só sai pelo agente.');
     }
     await this.client.removePerson(this.toConfig(device), idNoAparelho, idNoAparelho);
-    await this.credenciaisFacial.marcarRemovida(device.id, idNoAparelho);
+    await this.credenciaisFacial.marcarRemovida(device.id, idNoAparelho, idPessoa);
+  }
+
+  /**
+   * A credencial desta pessoa neste aparelho deixa de valer. Ruling 7: só sai DO APARELHO o ID que
+   * provadamente é nosso (houve 'gravada'); a tentativa nunca confirmada ('erro' sem `gravada_em`)
+   * pode ter esbarrado no usuário do instalador — é só encerrada no banco, o aparelho não é tocado.
+   */
+  private async descartarCredencial(
+    device: any,
+    c: { idNoAparelho: string; nossa: boolean },
+    idPessoa: number,
+  ): Promise<void> {
+    if (c.nossa) return this.removerCredencialDoDevice(device, c.idNoAparelho, idPessoa);
+    await this.credenciaisFacial.marcarRemovida(device.id, c.idNoAparelho, idPessoa);
   }
 
   /**
@@ -5004,8 +5029,10 @@ export class FacialService {
     // O que já gravamos (fonte da troca de ID e da remoção). Sem conseguir ler, nada é enviado:
     // gravar sem saber o que está lá poderia deixar um PIN antigo valendo.
     let credenciais: CredencialAtiva[];
+    let conflitos: Set<string>;
     try {
       credenciais = await this.credenciaisFacial.ativasDaPessoa(pessoa.id);
+      conflitos = pin ? await this.credenciaisFacial.conflitosDaPessoa(pessoa.id) : new Set();
     } catch (err: any) {
       const erro = `Credenciais do facial não lidas: ${err?.message ?? err}`;
       await this.prisma.pessoas.update({
@@ -5033,7 +5060,7 @@ export class FacialService {
       // Tudo desta pessoa sai do aparelho: o rosto (pessoa_N) e os IDs de credencial nossos.
       const removerTudo = async () => {
         await this.client.removePerson(cfg, faceId ?? externalId, externalId);
-        for (const c of credenciaisDoDevice) await this.removerCredencialDoDevice(device, c.idNoAparelho);
+        for (const c of credenciaisDoDevice) await this.descartarCredencial(device, c, pessoa.id);
       };
       try {
         // Mesma whitelist de categoria de `syncVisitante`/`syncMorador`
@@ -5093,16 +5120,13 @@ export class FacialService {
         let credencial: CredencialFacial | undefined;
         // PIN/cartão só pelo agente (o HTTP direto descartaria a credencial e gravaria o PIN como ID).
         const viaAgente = !!this.agent?.isOnline?.(device.id);
+        // Ruling 6/7: o PIN só é "nosso" aqui depois de um 'gravada' (desde a última remoção).
+        const pinJaGravado = !!pin && credenciaisDoDevice.some((c) => c.idNoAparelho === pin && c.nossa);
         if (pin && cap.senha) {
-          if (!viaAgente && !idsAlheiosDoDevice(device).has(pin)) {
-            // Sem o agente nada de credencial é gravado nem removido. Já há usuário de PIN nosso
-            // neste aparelho (talvez com o rosto): fica como está até o agente voltar — gravar
-            // pessoa_N ao lado dobraria o contador de usos. Só a credencial: idem. Com rosto e
-            // nenhum PIN nosso aqui: segue como pessoa_N (abaixo), nada em Facial_Credenciais.
-            if (!enviaRosto || credenciaisDoDevice.length > 0) {
-              throw new Error('Agente Local não está conectado — PIN no facial exige o agente.');
-            }
-          } else if (idsAlheiosDoDevice(device).has(pin)) {
+          // Ruling 4: ID alheio (inventário ou conflito já devolvido pelo agente) — nada mais vai com
+          // ele para este aparelho; o visitante segue só com o rosto (pessoa_N), se tiver.
+          const conflitoAqui = idsAlheiosDoDevice(device).has(pin) || conflitos.has(`${device.id}|${pin}`);
+          if (conflitoAqui) {
             await this.credenciaisFacial.registrar({
               idCondominio: pessoa.id_condominio,
               idDevice: device.id,
@@ -5112,8 +5136,35 @@ export class FacialService {
               status: 'conflito',
               erro: 'ID já existe no aparelho e não é da Prestare',
             });
+          } else if (!viaAgente) {
+            // Sem o agente nada de credencial é gravado nem removido. Já há usuário de PIN nosso
+            // neste aparelho (talvez com o rosto): fica como está até o agente voltar — gravar
+            // pessoa_N ao lado dobraria o contador de usos. Só a credencial: idem. Com rosto e
+            // nenhum PIN nosso aqui: segue como pessoa_N (abaixo), nada em Facial_Credenciais.
+            if (!enviaRosto || credenciaisDoDevice.length > 0) {
+              throw new Error('Agente Local não está conectado — PIN no facial exige o agente.');
+            }
           } else {
-            credencial = { senha: pin, ...(cap.qr && cartaoQr ? { cartao: cartaoQr } : {}), modo: cap.senha };
+            // Ruling 9: QR de visitas anteriores com este PIN que podem ter ficado neste aparelho.
+            const cartoesAntigos: string[] = [];
+            for (const idVisitaAnterior of await this.credenciaisFacial.visitasAnterioresDoIdNoDevice(
+              device.id,
+              pin,
+              Number(visitaAtiva.id),
+            )) {
+              try {
+                cartoesAntigos.push(numeroQrFacial(idVisitaAnterior, pin));
+              } catch {
+                // Sem segredo não houve QR do facial: nada a apagar.
+              }
+            }
+            credencial = {
+              senha: pin,
+              ...(cap.qr && cartaoQr ? { cartao: cartaoQr } : {}),
+              modo: cap.senha,
+              nova: !pinJaGravado,
+              ...(cartoesAntigos.length ? { cartoesAntigos } : {}),
+            };
           }
         }
         if (!enviaRosto && !credencial) {
@@ -5125,9 +5176,8 @@ export class FacialService {
         const idAlvo = credencial ? pin! : externalId;
         // Troca de ID (PIN antigo → novo, PIN → pessoa_N): o anterior sai ANTES de gravar o novo.
         for (const c of credenciaisDoDevice) {
-          if (c.idNoAparelho !== idAlvo) await this.removerCredencialDoDevice(device, c.idNoAparelho);
+          if (c.idNoAparelho !== idAlvo) await this.descartarCredencial(device, c, pessoa.id);
         }
-        const pinJaGravado = !!credencial && credenciaisDoDevice.some((c) => c.idNoAparelho === pin && c.status === 'gravada');
 
         if (!(await aindaPode(enviaRosto, !!credencial))) {
           revogadoNoMeio = true;
@@ -5159,10 +5209,40 @@ export class FacialService {
             validTo: validToDispositivo,
             userTimes,
           };
+          let resultado: { cartao?: 'gravado' | 'nao_gravado' } | void;
           try {
-            if (pinJaGravado) await this.client.updatePerson(cfg, pin!, payload);
-            else await this.client.enrollPerson(cfg, payload);
+            if (pinJaGravado) resultado = await this.client.updatePerson(cfg, pin!, payload);
+            else resultado = await this.client.enrollPerson(cfg, payload);
           } catch (err: any) {
+            if (!pinJaGravado && ehConflitoIdNoAparelho(err)) {
+              // Ruling 4: o ID existe no aparelho e não é nosso — nada foi gravado. A linha vira
+              // 'conflito', o ID entra no inventário de alheios e o visitante fica só com o rosto.
+              await this.credenciaisFacial.registrar({
+                idCondominio: pessoa.id_condominio,
+                idDevice: device.id,
+                idPessoa: pessoa.id,
+                idVisita: Number(visitaAtiva.id),
+                idNoAparelho: pin!,
+                status: 'conflito',
+                erro: 'ID já existe no aparelho e não é da Prestare',
+              });
+              await this.registrarIdsAlheios(device, [pin!]);
+              this.logger.warn(`PIN no facial da pessoa ${pessoa.id}: ID já existe no device ${device.id} e não é nosso — só o rosto vai a ele`);
+              if (enviaRosto) {
+                const r = await this.client.enrollPerson(cfg, {
+                  externalId,
+                  nome: pessoa.nome,
+                  fotoBase64,
+                  validFrom,
+                  validTo: validToDispositivo,
+                  userTimes,
+                });
+                faceId = faceId ?? r.faceId;
+                enviouAlgum = true;
+                enviouRosto = true;
+              }
+              continue;
+            }
             if (!pinJaGravado) {
               await this.credenciaisFacial
                 .registrar({
@@ -5178,6 +5258,9 @@ export class FacialService {
             }
             throw err;
           }
+          // Ruling 5: 'nao_gravado' = a credencial vale, mas o QR não está neste portão — fica marcado
+          // (a instrução não cita o QR daqui) e a pessoa pendente, para o próximo sync retentar o cartão.
+          const qrNaoGravado = !!resultado && resultado.cartao === 'nao_gravado';
           await this.credenciaisFacial.registrar({
             idCondominio: pessoa.id_condominio,
             idDevice: device.id,
@@ -5185,7 +5268,12 @@ export class FacialService {
             idVisita: Number(visitaAtiva.id),
             idNoAparelho: pin!,
             status: 'gravada',
+            erro: qrNaoGravado ? MARCA_QR_NAO_GRAVADO : null,
           });
+          if (qrNaoGravado) {
+            allOk = false;
+            ultimoErro = 'QR do facial não gravado no aparelho';
+          }
           enviouCredencial = true;
           if (enviaRosto) rostoNoUsuarioDoPin = true;
         } else if (faceId) {
@@ -6598,7 +6686,7 @@ export class FacialService {
    */
   private async revogarCredenciaisIndevidas(
     device: any,
-    ativas: { id: string; idPessoa: number; idVisita: number }[],
+    ativas: { id: string; idPessoa: number; idVisita: number; nossa: boolean }[],
   ): Promise<void> {
     for (const c of ativas) {
       try {
@@ -6607,7 +6695,8 @@ export class FacialService {
           await this.syncPessoa(c.idPessoa, { deviceIds: [device.id] });
         } catch (e: any) {
           if (!(e instanceof NotFoundException)) throw e;
-          await this.removerCredencialDoDevice(device, c.id);
+          // Pessoa apagada: sai do aparelho só o que provadamente é nosso (ruling 7).
+          await this.descartarCredencial(device, { idNoAparelho: c.id, nossa: c.nossa }, c.idPessoa);
         }
         this.logger.log(`tickFantasmas device ${device.id}: credencial da pessoa ${c.idPessoa} sem direito — revogação disparada`);
       } catch (e: any) {
@@ -6619,14 +6708,17 @@ export class FacialService {
   }
 
   /**
-   * IDs numéricos do aparelho que não são nossos → `Facial_Devices.ids_alheios`. Só acrescenta (a
-   * listagem do Hikvision/Control iD não traz numéricos; a reconciliação completa é da Task 9): um
-   * ID a mais aqui só faz o PIN não ir àquele aparelho, nunca apaga nada.
+   * IDs numéricos do aparelho que não são nossos → `Facial_Devices.ids_alheios`. Um ID a mais aqui só
+   * faz o PIN não ir àquele aparelho (e a geração de PIN evitá-lo), nunca apaga nada.
+   *
+   * `reconciliar` (listagem completa — Dahua/Intelbras lista todos os IDs): a lista passa a ser
+   * exatamente `ids`, e o que sumiu do aparelho sai dela. Sem isso (Hikvision/Control iD só listam as
+   * nossas matrículas; conflito devolvido pelo agente) só acrescenta.
    */
-  private async registrarIdsAlheios(device: any, ids: string[]): Promise<void> {
+  private async registrarIdsAlheios(device: any, ids: string[], reconciliar = false): Promise<void> {
     const atuais = idsAlheiosDoDevice(device);
-    const novos = [...new Set([...atuais, ...ids])].sort();
-    if (novos.length === atuais.size) return;
+    const novos = [...new Set(reconciliar ? ids : [...atuais, ...ids])].sort();
+    if (novos.length === atuais.size && novos.every((id) => atuais.has(id))) return;
     try {
       await this.prisma.facial_Devices.update({
         where: { id: device.id },
@@ -6705,6 +6797,10 @@ export class FacialService {
         try {
           const config = this.toConfig(device);
           const idsNoAparelho = await this.client.listUserIds(config);
+          // A6 das credenciais (ID = PIN) pelo banco: a listagem do Hikvision/Control iD não traz os
+          // numéricos, então as linhas ativas deste aparelho cuja visita não as permite mais saem
+          // pelo sync da pessoa, estejam ou não na listagem (minor T4).
+          await this.revogarCredenciaisIndevidas(device, await this.credenciaisFacial.ativasDoDevice(device.id));
           if (idsNoAparelho.length === 0) {
             // Lista vazia: nada a remover, o aparelho respondeu — conta como varrido.
             res.terminaisVarridos++;
@@ -6759,10 +6855,11 @@ export class FacialService {
             ...(pessoasNoBanco ?? []).map((pes) => pes.face_id!),
           ]);
 
-          // PIN/QR no facial: usuário com ID numérico de credencial. Nosso e ativo em
-          // Facial_Credenciais ('gravada'/'erro') não é fantasma (o A6 abaixo decide se ainda vale);
-          // nosso e já removido é fantasma; fora da tabela (ou só como 'conflito') é de outra
-          // pessoa, cadastrado à mão — NUNCA sai daqui, e vai para `ids_alheios` do aparelho.
+          // PIN/QR no facial: usuário com ID numérico de credencial. Com linha ativa em
+          // Facial_Credenciais ('gravada'/'erro') não é fantasma (o A6 acima decide se ainda vale);
+          // removido depois de ter sido gravado (nosso) é fantasma; fora da tabela, só como
+          // 'conflito' ou removido sem nunca ter sido gravado (ruling 7: pode ser do instalador) é
+          // alheio — NUNCA sai daqui, e vai para `ids_alheios` do aparelho.
           const credenciaisNoDevice = await this.credenciaisFacial.estadoPorIdNoDevice(device.id);
           const credencialAtiva = (id: string) => {
             const e = credenciaisNoDevice.get(id);
@@ -6771,13 +6868,10 @@ export class FacialService {
           const alheio = (id: string) => {
             if (!ehIdDeCredencial(id) || idsNoBanco.has(id)) return false;
             const e = credenciaisNoDevice.get(id);
-            return !e || e.status === 'conflito';
+            return !e || e.status === 'conflito' || (e.status === 'removida' && !e.nossa);
           };
-          await this.registrarIdsAlheios(device, idsNoAparelho.filter(alheio));
-          await this.revogarCredenciaisIndevidas(
-            device,
-            idsNoAparelho.filter(credencialAtiva).map((id) => ({ id, ...credenciaisNoDevice.get(id)! })),
-          );
+          // Dahua/Intelbras listam todos os IDs: o inventário é reconciliado (sai o que sumiu).
+          await this.registrarIdsAlheios(device, idsNoAparelho.filter(alheio), familiaDoFabricante(device.fabricante) === 'dahua');
 
           // A6: quem ainda existe no banco mas não pode mais ter rosto
           // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.
@@ -6794,11 +6888,9 @@ export class FacialService {
             continue;
           }
 
+          // Credencial nossa que já constava como removida e ainda estava no aparelho sai agora (a
+          // linha já está 'removida': nada a marcar).
           await this.client.removeUsers(config, fantasmas);
-          // Credencial nossa que já constava como removida e ainda estava no aparelho: saiu agora.
-          for (const id of fantasmas) {
-            if (credenciaisNoDevice.has(id)) await this.credenciaisFacial.marcarRemovida(device.id, id).catch(() => undefined);
-          }
           varrido = true;
           res.terminaisVarridos++;
           this.logger.log(

@@ -1740,6 +1740,8 @@ model Facial_Credenciais {
   /// 'gravada' | 'removida' | 'conflito' | 'erro'
   status         String    @db.VarChar(12)
   erro           String?   @db.VarChar(255)
+  /// 1ª vez que o aparelho confirmou a gravação: só com ela o ID é "nosso" para a remoção.
+  gravada_em     DateTime?
   criado_em      DateTime  @default(now())
   atualizado_em  DateTime  @updatedAt
   removido_em    DateTime?

@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS Facial_Credenciais (
   id_no_aparelho VARCHAR(20) NOT NULL,
   status VARCHAR(12) NOT NULL, -- 'gravada' | 'removida' | 'conflito' | 'erro'
   erro VARCHAR(255) NULL,
+  gravada_em DATETIME(3) NULL,
   criado_em DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   atualizado_em DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   removido_em DATETIME(3) NULL,
@@ -53,3 +54,19 @@ CREATE TABLE IF NOT EXISTS Facial_Credenciais (
   KEY idx_faccred_visita (id_visita),
   KEY idx_faccred_pessoa (id_pessoa)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Facial_Credenciais.gravada_em: 1ª confirmação de gravação no aparelho. Linha
+-- sem ela (tentativa nunca confirmada) não autoriza remover o ID do aparelho.
+SET @pqf_sql = IF(
+  EXISTS (
+    SELECT 1 FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = @pqf_schema
+      AND TABLE_NAME = 'Facial_Credenciais'
+      AND COLUMN_NAME = 'gravada_em'
+  ),
+  'SELECT 1',
+  'ALTER TABLE Facial_Credenciais ADD COLUMN gravada_em DATETIME(3) NULL AFTER erro'
+);
+PREPARE pqf_stmt FROM @pqf_sql;
+EXECUTE pqf_stmt;
+DEALLOCATE PREPARE pqf_stmt;

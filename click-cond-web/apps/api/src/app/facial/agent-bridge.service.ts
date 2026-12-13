@@ -835,7 +835,15 @@ export interface AgentCommandInput {
   nome?: string;
   fotoBase64?: string;
   /** PIN/cartão do visitante (enroll/update). Contrato lido pelos drivers do agente; nunca logar. */
-  credencial?: { senha: string; cartao?: string; modo: 'id_e_senha' | 'so_pin' };
+  credencial?: {
+    senha: string;
+    cartao?: string;
+    modo: 'id_e_senha' | 'so_pin';
+    /** ID ainda não confirmado como nosso: o agente confere conflito antes de gravar. */
+    nova?: boolean;
+    /** Cartões (QR) de visitas anteriores com o mesmo PIN, a apagar antes de gravar. */
+    cartoesAntigos?: string[];
+  };
   faceId?: string;
   faceIds?: string[];
   /** Validade no aparelho (Dahua "YYYY-MM-DD HH:MM:SS"). Default = permanente. */
@@ -878,6 +886,10 @@ export interface AgentResult {
    */
   motivo?: string;
   faceId?: string;
+  /** enroll/update com credencial: o ID já existia no aparelho e não é nosso — nada gravado (ok:false). */
+  conflito?: boolean;
+  /** enroll/update com credencial (ok:true): o cartão (QR) entrou no aparelho? */
+  cartao?: 'gravado' | 'nao_gravado';
   /** JPEG em base64 (resposta do comando 'snapshot'). */
   imageBase64?: string;
   /** `interfone_config`: a conta SIP foi regravada? (campos sem a senha) */

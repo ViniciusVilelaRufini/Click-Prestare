@@ -2,11 +2,16 @@
  * Acesso a `Facial_Credenciais`: cada usuário de credencial (ID no aparelho = PIN da visita) que a
  * nuvem gravou, tentou gravar ou recusou por conflito num terminal facial.
  *
- * - 'gravada'  : o aparelho aceitou o usuário com esse ID (é nosso);
- * - 'erro'     : a gravação falhou depois de o ID passar pela checagem de conflito — pode ter chegado
- *                ao aparelho (prazo estourado), então conta como nosso para a REMOÇÃO;
+ * - 'gravada'  : o aparelho aceitou o usuário com esse ID (é nosso); `gravada_em` marca a 1ª vez;
+ * - 'erro'     : a gravação ainda não foi confirmada. Sem `gravada_em`, NÃO prova que o ID no aparelho é
+ *                nosso (pode ser o usuário que o instalador cadastrou à mão): nunca é removido do aparelho
+ *                por esta linha (ruling 7) — só encerrada no banco;
  * - 'conflito' : o ID já existe no aparelho e não é nosso (`ids_alheios`): nunca gravado, nunca removido;
- * - 'removida' : saiu do aparelho.
+ * - 'removida' : saiu do aparelho (ou, sem `gravada_em`, a tentativa foi encerrada sem nunca ter gravado).
+ *
+ * "Nosso" (pode ser removido do aparelho) = a linha passou por 'gravada' depois da última 'removida' —
+ * cada linha nasce depois da remoção da anterior, então é `status === 'gravada' || gravada_em != null`
+ * numa linha ainda não removida.
  *
  * O PIN nunca vai para log: só `id_no_aparelho` aqui, nada é registrado por este repositório.
  */
@@ -15,11 +20,28 @@ export type StatusCredencialFacial = 'gravada' | 'removida' | 'conflito' | 'erro
 /** O que pode estar no aparelho como nosso (e precisa sair quando a visita deixa de valer). */
 const STATUS_NO_APARELHO: StatusCredencialFacial[] = ['gravada', 'erro'];
 
+/** Marca em `erro` de uma linha 'gravada' cujo cartão (QR) não entrou no aparelho: retenta no próximo sync. */
+export const MARCA_QR_NAO_GRAVADO = 'qr_nao_gravado';
+
+/** A linha prova que o ID no aparelho é nosso (houve 'gravada')? */
+export function linhaNossa(l: { status?: string | null; gravada_em?: Date | string | null }): boolean {
+  return l?.status === 'gravada' || l?.gravada_em != null;
+}
+
 export interface CredencialAtiva {
   idDevice: number;
   idNoAparelho: string;
   idVisita: number;
   status: StatusCredencialFacial;
+  /** Houve 'gravada' (é nosso no aparelho): só então pode ser removido de lá. */
+  nossa: boolean;
+}
+
+export interface EstadoIdNoDevice {
+  status: StatusCredencialFacial;
+  idPessoa: number;
+  idVisita: number;
+  nossa: boolean;
 }
 
 export class CredenciaisFacialRepo {
@@ -48,12 +70,13 @@ export class CredenciaisFacialRepo {
         status: { not: 'removida' },
       },
       orderBy: { id: 'desc' },
-      select: { id: true, status: true },
+      select: { id: true, status: true, gravada_em: true },
     });
+    const gravadaEm = d.status === 'gravada' && !viva?.gravada_em ? { gravada_em: new Date() } : {};
     if (viva) {
       await this.prisma.facial_Credenciais.update({
         where: { id: viva.id },
-        data: { status: d.status, erro, ...(d.status === 'removida' ? { removido_em: new Date() } : {}) },
+        data: { status: d.status, erro, ...gravadaEm, ...(d.status === 'removida' ? { removido_em: new Date() } : {}) },
       });
       return;
     }
@@ -66,32 +89,70 @@ export class CredenciaisFacialRepo {
         id_no_aparelho: d.idNoAparelho,
         status: d.status,
         erro,
+        ...gravadaEm,
         ...(d.status === 'removida' ? { removido_em: new Date() } : {}),
       },
     });
   }
 
-  /** Credenciais da pessoa que podem estar no aparelho ('gravada' ou 'erro'), em todos os terminais. */
+  /**
+   * Credenciais da pessoa que podem estar no aparelho ('gravada' ou 'erro'), em todos os terminais —
+   * uma por (terminal, ID). `nossa`: alguma linha DESTA pessoa para o par passou por 'gravada' (só
+   * então o ID sai do aparelho por ela; a de outra pessoa com o mesmo ID não autoriza).
+   */
   async ativasDaPessoa(idPessoa: number): Promise<CredencialAtiva[]> {
     const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
       where: { id_pessoa: idPessoa, status: { in: STATUS_NO_APARELHO } },
-      select: { id_device: true, id_no_aparelho: true, id_visita: true, status: true },
+      select: { id_device: true, id_no_aparelho: true, id_visita: true, status: true, gravada_em: true },
       orderBy: { id: 'asc' },
     });
-    const vistos = new Set<string>();
-    const out: CredencialAtiva[] = [];
+    const porChave = new Map<string, CredencialAtiva>();
     for (const l of linhas ?? []) {
       const chave = `${l.id_device}|${l.id_no_aparelho}`;
-      if (vistos.has(chave)) continue;
-      vistos.add(chave);
-      out.push({
+      const atual = porChave.get(chave);
+      if (atual) {
+        if (linhaNossa(l)) atual.nossa = true;
+        if (l.status === 'gravada') atual.status = 'gravada';
+        continue;
+      }
+      porChave.set(chave, {
         idDevice: Number(l.id_device),
         idNoAparelho: String(l.id_no_aparelho),
         idVisita: Number(l.id_visita),
         status: l.status,
+        nossa: linhaNossa(l),
       });
     }
-    return out;
+    return [...porChave.values()];
+  }
+
+  /** (terminal|ID) em que a pessoa teve o ID recusado por conflito: nada mais vai com esse ID para lá. */
+  async conflitosDaPessoa(idPessoa: number): Promise<Set<string>> {
+    const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
+      where: { id_pessoa: idPessoa, status: 'conflito' },
+      select: { id_device: true, id_no_aparelho: true },
+    });
+    return new Set((linhas ?? []).map((l) => `${l.id_device}|${l.id_no_aparelho}`));
+  }
+
+  /**
+   * Visitas ANTERIORES que tiveram linha (qualquer status menos conflito) com este ID neste terminal —
+   * os cartões (QR) delas podem ter ficado no aparelho (ruling 9). Fica de fora a visita que ainda tem
+   * credencial 'gravada' com este ID aqui: o QR dela vale e não pode ser derrubado.
+   */
+  async visitasAnterioresDoIdNoDevice(idDevice: number, idNoAparelho: string, idVisitaAtual: number): Promise<number[]> {
+    const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
+      where: { id_device: idDevice, id_no_aparelho: idNoAparelho },
+      select: { id_visita: true, status: true },
+    });
+    const ativas = new Set<number>();
+    const anteriores = new Set<number>();
+    for (const l of linhas ?? []) {
+      const v = Number(l.id_visita);
+      if (l.status === 'gravada') ativas.add(v);
+      if (l.status !== 'conflito' && v !== Number(idVisitaAtual)) anteriores.add(v);
+    }
+    return [...anteriores].filter((v) => !ativas.has(v)).sort((a, b) => a - b);
   }
 
   /** Pessoas com alguma credencial que pode estar no aparelho (varreduras de remoção em lote). */
@@ -107,42 +168,59 @@ export class CredenciaisFacialRepo {
     return [...new Set((linhas ?? []).map((l) => Number(l.id_pessoa)))];
   }
 
-  /** IDs que podem estar num terminal (limpeza do terminal inteiro). */
+  /** IDs NOSSOS que podem estar num terminal (limpeza do terminal inteiro). 'erro' nunca gravada fica de fora. */
   async idsNoDevice(idDevice: number): Promise<string[]> {
     const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
       where: { id_device: idDevice, status: { in: STATUS_NO_APARELHO } },
-      select: { id_no_aparelho: true },
+      select: { id_no_aparelho: true, status: true, gravada_em: true },
     });
-    return [...new Set((linhas ?? []).map((l) => String(l.id_no_aparelho)))];
+    return [...new Set((linhas ?? []).filter(linhaNossa).map((l) => String(l.id_no_aparelho)))];
   }
 
   /**
    * Estado de cada ID que já registramos neste aparelho — a varredura de fantasmas decide por ele:
-   * nosso e ativo ('gravada'/'erro') fica, nosso e removido sai, conflito/ausente é alheio. Havendo
-   * linha ativa para o ID, ela vale (o mesmo PIN pode ter linhas de visitas diferentes).
+   * ativo ('gravada'/'erro') fica, removido e `nossa` sai, removido sem nunca ter gravado / conflito /
+   * ausente é alheio. Havendo linha ativa para o ID, ela vale (o mesmo PIN pode ter linhas de visitas
+   * diferentes); entre as ativas, a gravada (nossa) prevalece sobre a 'erro' nunca confirmada.
    */
-  async estadoPorIdNoDevice(
-    idDevice: number,
-  ): Promise<Map<string, { status: StatusCredencialFacial; idPessoa: number; idVisita: number }>> {
+  async estadoPorIdNoDevice(idDevice: number): Promise<Map<string, EstadoIdNoDevice>> {
     const linhas: any[] = await this.prisma.facial_Credenciais.findMany({
       where: { id_device: idDevice },
-      select: { id: true, id_no_aparelho: true, status: true, id_pessoa: true, id_visita: true },
+      select: { id: true, id_no_aparelho: true, status: true, id_pessoa: true, id_visita: true, gravada_em: true },
       orderBy: { id: 'asc' },
     });
-    const m = new Map<string, { status: StatusCredencialFacial; idPessoa: number; idVisita: number }>();
+    const m = new Map<string, EstadoIdNoDevice>();
     for (const l of linhas ?? []) {
       const chave = String(l.id_no_aparelho);
       const atual = m.get(chave);
-      if (atual && STATUS_NO_APARELHO.includes(atual.status) && !STATUS_NO_APARELHO.includes(l.status)) continue;
-      m.set(chave, { status: l.status, idPessoa: Number(l.id_pessoa), idVisita: Number(l.id_visita) });
+      const ativaAtual = !!atual && STATUS_NO_APARELHO.includes(atual.status);
+      if (ativaAtual && !STATUS_NO_APARELHO.includes(l.status)) continue;
+      if (ativaAtual && atual!.nossa && !linhaNossa(l)) continue;
+      m.set(chave, { status: l.status, idPessoa: Number(l.id_pessoa), idVisita: Number(l.id_visita), nossa: linhaNossa(l) });
     }
     return m;
   }
 
-  /** O ID saiu do aparelho: toda linha nossa ('gravada'/'erro') desse par vira 'removida'. */
-  async marcarRemovida(idDevice: number, idNoAparelho: string): Promise<void> {
+  /** Linhas ativas ('gravada'/'erro') do terminal — o A6 das marcas cuja listagem não traz os numéricos. */
+  async ativasDoDevice(idDevice: number): Promise<{ id: string; idPessoa: number; idVisita: number; nossa: boolean }[]> {
+    const m = await this.estadoPorIdNoDevice(idDevice);
+    return [...m.entries()]
+      .filter(([, e]) => STATUS_NO_APARELHO.includes(e.status))
+      .map(([id, e]) => ({ id, idPessoa: e.idPessoa, idVisita: e.idVisita, nossa: e.nossa }));
+  }
+
+  /**
+   * As linhas ativas DESTA pessoa para o par viram 'removida' (o ID saiu do aparelho, ou a tentativa
+   * nunca gravada foi encerrada). A linha de outra pessoa que reusou o PIN não é tocada.
+   */
+  async marcarRemovida(idDevice: number, idNoAparelho: string, idPessoa: number): Promise<void> {
     await this.prisma.facial_Credenciais.updateMany({
-      where: { id_device: idDevice, id_no_aparelho: idNoAparelho, status: { in: STATUS_NO_APARELHO } },
+      where: {
+        id_device: idDevice,
+        id_no_aparelho: idNoAparelho,
+        id_pessoa: Number(idPessoa),
+        status: { in: STATUS_NO_APARELHO },
+      },
       data: { status: 'removida', removido_em: new Date() },
     });
   }
