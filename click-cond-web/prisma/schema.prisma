@@ -1747,6 +1747,8 @@ model Facial_Credenciais {
   removido_em    DateTime?
 
   @@index([id_device, id_no_aparelho], map: "idx_faccred_device_id")
+  /// gerarPinUnicoVisita: "este PIN tem credencial ainda no aparelho?" (id_no_aparelho + status).
+  @@index([id_no_aparelho, status], map: "idx_faccred_id_status")
   @@index([id_visita], map: "idx_faccred_visita")
   @@index([id_pessoa], map: "idx_faccred_pessoa")
 }

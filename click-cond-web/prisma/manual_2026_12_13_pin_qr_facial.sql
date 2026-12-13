@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS Facial_Credenciais (
   removido_em DATETIME(3) NULL,
   PRIMARY KEY (id),
   KEY idx_faccred_device_id (id_device, id_no_aparelho),
+  KEY idx_faccred_id_status (id_no_aparelho, status),
   KEY idx_faccred_visita (id_visita),
   KEY idx_faccred_pessoa (id_pessoa)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -66,6 +67,22 @@ SET @pqf_sql = IF(
   ),
   'SELECT 1',
   'ALTER TABLE Facial_Credenciais ADD COLUMN gravada_em DATETIME(3) NULL AFTER erro'
+);
+PREPARE pqf_stmt FROM @pqf_sql;
+EXECUTE pqf_stmt;
+DEALLOCATE PREPARE pqf_stmt;
+
+-- Índice para a geração do PIN (gerarPinUnicoVisita): credencial ainda no
+-- aparelho com este ID ('gravada'/'erro').
+SET @pqf_sql = IF(
+  EXISTS (
+    SELECT 1 FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = @pqf_schema
+      AND TABLE_NAME = 'Facial_Credenciais'
+      AND INDEX_NAME = 'idx_faccred_id_status'
+  ),
+  'SELECT 1',
+  'CREATE INDEX idx_faccred_id_status ON Facial_Credenciais (id_no_aparelho, status)'
 );
 PREPARE pqf_stmt FROM @pqf_sql;
 EXECUTE pqf_stmt;

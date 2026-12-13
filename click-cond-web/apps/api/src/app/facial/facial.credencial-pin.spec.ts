@@ -753,4 +753,132 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
       expect(linhas.every((l) => l.status === 'removida')).toBe(true);
     });
   });
+  describe('T9 fix round 1', () => {
+    const controlId = { ...dahua, id: 903, fabricante: 'control_id' };
+    const linha = (extra: any) => {
+      const l = { id: ++seq, id_condominio: 1, id_device: 900, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'gravada', erro: null, gravada_em: null, removido_em: null, criado_em: new Date(Date.now() - 60_000), ...extra };
+      linhas.push(l);
+      return l;
+    };
+    const removeuId = (id: string) => client.removePerson.mock.calls.some((c: any) => c[1] === id);
+    // Fake timers congelam setImmediate: escoa as promessas do segundo plano.
+    const escoar = async () => {
+      for (let i = 0; i < 50; i++) await Promise.resolve();
+    };
+
+    describe('Ruling 12: Control iD lista ids internos (não PIN)', () => {
+      it('terminal que sai: ids internos numéricos saem; o PIN nosso sai um a um mesmo com id interno igual listado', async () => {
+        linha({ id_device: 903, id_no_aparelho: '123456', gravada_em: new Date() });
+        client.listUserIds.mockResolvedValue(['123456', '777777']);
+        const r = await (service as any).limparRostosDoTerminalQueSai({ ...controlId, nome: 'CID', api_user: 'a', api_password: 'b' });
+        expect(client.removeUsers).toHaveBeenCalledWith(expect.objectContaining({ id: 903 }), ['123456', '777777']);
+        expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 903 }), '123456', '123456');
+        expect(linhas[0].status).toBe('removida');
+        expect(r).toEqual({ rostos_removidos: 3 });
+      });
+
+      it('varredura: id interno numérico fora do banco é fantasma (como antes do T4) e não vai para ids_alheios', async () => {
+        mockPrisma.facial_Devices.findMany.mockResolvedValue([controlId]);
+        linha({ id_device: 903, id_no_aparelho: '345678', status: 'conflito' });
+        client.listUserIds.mockResolvedValue(['234567', '345678']);
+        await (service as any).tickFantasmas();
+        expect(client.removeUsers).toHaveBeenCalledWith(expect.objectContaining({ id: 903 }), ['234567', '345678']);
+        expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalled();
+      });
+    });
+
+    describe('Ruling 13: resultado do agente que chega depois do prazo', () => {
+      const atrasado = (extra: any = {}) => ({
+        deviceId: 900,
+        enfileiradoEm: new Date(),
+        result: { ok: true },
+        command: { id: 'c1', type: 'enroll', externalId: '123456', nome: 'V', credencial: { senha: '123456', modo: 'id_e_senha', nova: true } },
+        ...extra,
+      });
+
+      it('linha erro sem gravada_em vira gravada (nossa) e a pessoa é re-sincronizada naquele aparelho', async () => {
+        const l = linha({ status: 'erro' });
+        const sync = jest.spyOn(service as any, 'syncPessoaComLock').mockResolvedValue({ ok: true });
+        await (service as any).gravacaoAtrasada(atrasado());
+        expect(l).toMatchObject({ status: 'gravada', gravada_em: expect.any(Date) });
+        await escoar();
+        expect(sync).toHaveBeenCalledWith(30, { deviceIds: [900] });
+      });
+
+      it('linha encerrada no banco sem nunca ter gravado volta a ser nossa (para a remoção a alcançar)', async () => {
+        const l = linha({ status: 'removida', removido_em: new Date() });
+        jest.spyOn(service as any, 'syncPessoaComLock').mockResolvedValue({ ok: true });
+        await (service as any).gravacaoAtrasada(atrasado());
+        expect(l).toMatchObject({ status: 'gravada', gravada_em: expect.any(Date), removido_em: null });
+      });
+
+      it('falso conflito: linha volta a gravada, ID sai de ids_alheios e o pessoa_N duplicado sai', async () => {
+        const l = linha({ status: 'conflito' });
+        mockPrisma.facial_Devices.findUnique = jest.fn().mockResolvedValue({ ...dahua, ids_alheios: JSON.stringify(['123456', '555555']) });
+        jest.spyOn(service as any, 'syncPessoaComLock').mockResolvedValue({ ok: true });
+        await (service as any).gravacaoAtrasada(atrasado());
+        expect(l.status).toBe('gravada');
+        expect(mockPrisma.facial_Devices.update).toHaveBeenCalledWith({ where: { id: 900 }, data: { ids_alheios: JSON.stringify(['555555']) } });
+        await escoar();
+        expect(client.removePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), 'pessoa_30', 'pessoa_30');
+        delete mockPrisma.facial_Devices.findUnique;
+      });
+
+      it('linha mais nova que o comando (PIN de outra visita depois) não é tocada', async () => {
+        const l = linha({ status: 'erro', id_pessoa: 31, criado_em: new Date(Date.now() + 60_000) });
+        await (service as any).gravacaoAtrasada(atrasado());
+        expect(l.status).toBe('erro');
+        expect(l.gravada_em).toBeNull();
+      });
+
+      it('resultado com falha, sem credencial ou de outro tipo: nada muda', async () => {
+        const l = linha({ status: 'erro' });
+        await (service as any).gravacaoAtrasada(atrasado({ result: { ok: false } }));
+        await (service as any).gravacaoAtrasada(atrasado({ command: { id: 'c2', type: 'enroll', externalId: '123456' } }));
+        await (service as any).gravacaoAtrasada(atrasado({ command: { id: 'c3', type: 'remove', faceId: '123456', credencial: { senha: '123456' } } }));
+        expect(l.status).toBe('erro');
+      });
+
+      it('o serviço se inscreve nos resultados atrasados do agente', () => {
+        const aoResultadoAtrasado = jest.fn();
+        new FacialService(mockPrisma, client, {} as any, {} as any, { registrar: jest.fn() } as any, {} as any,
+          { isOnline: () => true, aoResultadoAtrasado } as any, {} as any, {} as any, {} as any);
+        expect(aoResultadoAtrasado).toHaveBeenCalledWith(expect.any(Function));
+      });
+    });
+
+    describe('Ruling 14: QR não gravado repetido no mesmo aparelho', () => {
+      it('no 3º nao_gravado seguido o aparelho vira qr_no_facial nao_le e a pessoa não fica pendente por isso', async () => {
+        client.enrollPerson.mockResolvedValue({ faceId: '123456', cartao: 'nao_gravado' } as any);
+        client.updatePerson.mockResolvedValue({ cartao: 'nao_gravado' } as any);
+        usar(pessoa());
+        const r1 = await service.syncPessoa(30);
+        const r2 = await service.syncPessoa(30);
+        expect(r1.ok).toBe(false);
+        expect(r2.ok).toBe(false);
+        expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { qr_no_facial: 'nao_le' } }));
+        const r3 = await service.syncPessoa(30);
+        expect(mockPrisma.facial_Devices.update).toHaveBeenCalledWith({ where: { id: 900 }, data: { qr_no_facial: 'nao_le' } });
+        expect(r3.ok).toBe(true);
+      });
+
+      it('gravado no meio zera a contagem', async () => {
+        client.enrollPerson.mockResolvedValue({ faceId: '123456', cartao: 'nao_gravado' } as any);
+        client.updatePerson
+          .mockResolvedValueOnce({ cartao: 'nao_gravado' } as any)
+          .mockResolvedValueOnce({ cartao: 'gravado' } as any)
+          .mockResolvedValue({ cartao: 'nao_gravado' } as any);
+        usar(pessoa());
+        for (let i = 0; i < 4; i++) await service.syncPessoa(30);
+        expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalledWith(expect.objectContaining({ data: { qr_no_facial: 'nao_le' } }));
+      });
+    });
+
+    it('Ruling 15 (mantido): removida com gravada_em ainda no aparelho Dahua sai na varredura', async () => {
+      linha({ id_no_aparelho: '222222', status: 'removida', gravada_em: new Date() });
+      client.listUserIds.mockResolvedValue(['222222']);
+      await (service as any).tickFantasmas();
+      expect(client.removeUsers).toHaveBeenCalledWith(expect.objectContaining({ id: 900 }), ['222222']);
+    });
+  });
 });

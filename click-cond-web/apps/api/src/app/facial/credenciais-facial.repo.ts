@@ -17,6 +17,9 @@
  */
 export type StatusCredencialFacial = 'gravada' | 'removida' | 'conflito' | 'erro';
 
+/** Folga entre o relógio do banco (criado_em) e o da API (hora do enfileiramento). */
+const FOLGA_RELOGIO_MS = 5_000;
+
 /** O que pode estar no aparelho como nosso (e precisa sair quando a visita deixa de valer). */
 const STATUS_NO_APARELHO: StatusCredencialFacial[] = ['gravada', 'erro'];
 
@@ -223,6 +226,42 @@ export class CredenciaisFacialRepo {
       },
       data: { status: 'removida', removido_em: new Date() },
     });
+  }
+
+  /**
+   * Ruling 13: o agente confirmou a gravação deste (aparelho, PIN) depois do prazo. A linha mais
+   * recente do par vira nossa ('gravada' + `gravada_em`) — quer tenha ficado 'erro', tenha sido
+   * encerrada no banco ('removida' sem nunca gravar) ou tenha virado um falso 'conflito' no reenvio.
+   * Linha criada DEPOIS do comando (o PIN foi para outra visita) não é dele: nada muda (falha fechado).
+   */
+  async confirmarGravacaoAtrasada(
+    idDevice: number,
+    idNoAparelho: string,
+    enfileiradoEm: Date,
+    cartao?: 'gravado' | 'nao_gravado',
+  ): Promise<{ idPessoa: number; idVisita: number; eraConflito: boolean } | null> {
+    const l: any = await this.prisma.facial_Credenciais.findFirst({
+      where: { id_device: idDevice, id_no_aparelho: idNoAparelho },
+      orderBy: { id: 'desc' },
+      select: { id: true, status: true, gravada_em: true, criado_em: true, id_pessoa: true, id_visita: true },
+    });
+    if (!l || linhaNossa(l)) return null;
+    if (!['erro', 'removida', 'conflito'].includes(l.status)) return null;
+    const criado = l.criado_em ? new Date(l.criado_em).getTime() : NaN;
+    const comando = enfileiradoEm instanceof Date ? enfileiradoEm.getTime() : NaN;
+    // Folga para o relógio do banco (a linha 'erro' é gravada logo antes de enfileirar).
+    if (!Number.isFinite(criado) || !Number.isFinite(comando) || criado > comando + FOLGA_RELOGIO_MS) return null;
+    const antes = { idPessoa: Number(l.id_pessoa), idVisita: Number(l.id_visita), eraConflito: l.status === 'conflito' };
+    await this.prisma.facial_Credenciais.update({
+      where: { id: l.id },
+      data: {
+        status: 'gravada',
+        gravada_em: new Date(),
+        removido_em: null,
+        erro: cartao === 'nao_gravado' ? MARCA_QR_NAO_GRAVADO : null,
+      },
+    });
+    return antes;
   }
 
   /** O terminal foi limpo inteiro (saiu de operação): tudo o que era nosso nele saiu. */

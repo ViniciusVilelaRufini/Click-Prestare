@@ -53,7 +53,7 @@ import { ConsentimentosService, REVOGADO_PELO_OPERADOR } from '../consentimentos
 import { ConsentimentosTerceirosService } from '../consentimentos/consentimentos-terceiros.service';
 import { AuditoriaService } from '../auditoria/auditoria.service';
 import { AccessStateService } from './access-state.service';
-import { AgentBridgeService } from './agent-bridge.service';
+import { AgentBridgeService, type ResultadoAtrasado } from './agent-bridge.service';
 import {
   bloqueadoPorRegrasAcesso,
   CategoriaPessoa,
@@ -467,6 +467,9 @@ function validarPalavraGuarita(palavra: unknown): string | null {
 
 /** Esta versão da integração trabalha com UM Módulo Guarita por condomínio. */
 const MSG_UM_GUARITA = 'Esta versão aceita um Módulo Guarita por condomínio.';
+
+/** Ruling 14: quantos 'nao_gravado' seguidos no mesmo aparelho até marcá-lo "não lê QR". */
+const QR_NAO_GRAVADO_LIMITE = 3;
 
 /** Intervalo mínimo entre avisos de "payload sem credencial" do mesmo dispositivo. */
 const AVISO_SEM_CREDENCIAL_MS = 10 * 60 * 1000;
@@ -923,6 +926,8 @@ export class FacialService {
     @Optional() private readonly alertaPlantao?: AlertaPlantaoService,
     @Optional() private readonly realtimeGw?: RealtimeGateway,
   ) {
+    // Ruling 13: enroll/update com credencial confirmado depois do prazo — a linha vira nossa.
+    this.agent?.aoResultadoAtrasado?.((r) => this.gravacaoAtrasada(r));
     // Re-sincroniza quem tem restrição de dia da semana ao virar o dia (0h BRT).
     // Delay de 5 min no boot para aguardar banco conectar após deploy.
     setTimeout(this.noCluster('facial:tickDiasSemanaSync', () => this.tickDiasSemanaSync(), { cicloDeNegocio: cicloViradaDoDia }), 5 * 60 * 1000).unref?.();
@@ -1907,18 +1912,22 @@ export class FacialService {
       // Marca que lista o que tem gravado: apaga tudo o que está NO APARELHO
       // (inclusive fantasma que o banco já esqueceu) — mesmo par da varredura.
       if (FABRICANTES_COM_LISTAGEM.includes(config.fabricante)) {
-        // ID numérico de credencial só sai se for nosso (houve 'gravada'): o do instalador, o
-        // 'conflito' e a tentativa nunca confirmada ficam (global constraints; ruling 7).
-        const estado = await this.credenciaisFacial.estadoPorIdNoDevice(device.id);
+        // Só a Dahua/Intelbras lista o UserID de verdade (o PIN aparece como está). Nela, ID
+        // numérico de credencial só sai se for nosso (houve 'gravada'): o do instalador, o
+        // 'conflito' e a tentativa nunca confirmada ficam (global constraints; ruling 7). O
+        // Hikvision/Control iD listam só as nossas matrículas — no Control iD pelo id INTERNO, que
+        // pode ter 6 dígitos (Ruling 12): ali a listagem sai inteira, como antes do PIN no facial.
+        const listaTemPin = this.listagemTrazPin(device);
+        const estado = listaTemPin ? await this.credenciaisFacial.estadoPorIdNoDevice(device.id) : null;
         const ids = (await this.client.listUserIds(config)).filter(
-          (id) => !ehIdDeCredencial(String(id)) || !!estado.get(String(id))?.nossa,
+          (id) => !estado || !ehIdDeCredencial(String(id)) || !!estado.get(String(id))?.nossa,
         );
         await this.client.removeUsers(config, ids);
-        // Usuários de PIN/QR (ID = PIN): a listagem do Hikvision e do Control iD só traz as
-        // matrículas `pessoa_N`/`morador_N`…, então os IDs nossos de Facial_Credenciais deste
-        // aparelho que não vieram nela saem um a um. Só depois de saírem as linhas viram 'removida'.
+        // Usuários de PIN/QR (ID = PIN) que a listagem não trouxe (Hikvision/Control iD nunca
+        // trazem) saem um a um pelo que Facial_Credenciais diz que é nosso. Só depois de saírem as
+        // linhas viram 'removida'.
         const credenciais = await this.credenciaisFacial.idsNoDevice(device.id);
-        const listados = new Set(ids.map(String));
+        const listados = new Set(listaTemPin ? ids.map(String) : []);
         let extras = 0;
         for (const id of credenciais) {
           if (listados.has(id)) continue;
@@ -4658,6 +4667,24 @@ export class FacialService {
     }, !!opts.aposExclusao);
   }
 
+  /** Ruling 14: 'nao_gravado' seguidos por aparelho (memória desta instância). */
+  private readonly qrNaoGravadoSeguidos = new Map<number, number>();
+
+  /** O aparelho não aceita o QR: `qr_no_facial = 'nao_le'`. true = gravado. */
+  private async marcarQrNaoLe(device: any): Promise<boolean> {
+    try {
+      await this.prisma.facial_Devices.update({ where: { id: device.id }, data: { qr_no_facial: 'nao_le' } });
+      this.qrNaoGravadoSeguidos.delete(device.id);
+      this.logger.warn(
+        `Device ${device.id}: ${QR_NAO_GRAVADO_LIMITE} gravações seguidas sem o QR — marcado como "não lê QR" no facial`,
+      );
+      return true;
+    } catch (e: any) {
+      this.logger.warn(`Device ${device.id}: "não lê QR" não gravado: ${e?.message ?? e}`);
+      return false;
+    }
+  }
+
   /** Repositório de `Facial_Credenciais` (criado sob demanda: specs montam o serviço sem DI). */
   private _credenciaisFacial?: CredenciaisFacialRepo;
   private get credenciaisFacial(): CredenciaisFacialRepo {
@@ -5348,8 +5375,16 @@ export class FacialService {
             erro: qrNaoGravado ? MARCA_QR_NAO_GRAVADO : null,
           });
           if (qrNaoGravado) {
-            allOk = false;
-            ultimoErro = 'QR do facial não gravado no aparelho';
+            // Ruling 14: 3 'nao_gravado' seguidos no mesmo aparelho = ele não aceita o QR. Vira
+            // "não lê" (o console mostra) e a pessoa deixa de ficar pendente por isso.
+            const seguidos = (this.qrNaoGravadoSeguidos.get(device.id) ?? 0) + 1;
+            this.qrNaoGravadoSeguidos.set(device.id, seguidos);
+            if (seguidos < QR_NAO_GRAVADO_LIMITE || !(await this.marcarQrNaoLe(device))) {
+              allOk = false;
+              ultimoErro = 'QR do facial não gravado no aparelho';
+            }
+          } else if (resultado && resultado.cartao === 'gravado') {
+            this.qrNaoGravadoSeguidos.delete(device.id);
           }
           enviouCredencial = true;
           if (enviaRosto) rostoNoUsuarioDoPin = true;
@@ -6756,6 +6791,70 @@ export class FacialService {
     }
   }
 
+  /** A listagem do aparelho traz o UserID como gravado (o PIN aparece)? Só a família Dahua/Intelbras. */
+  private listagemTrazPin(device: { fabricante?: string | null }): boolean {
+    return familiaDoFabricante(device.fabricante) === 'dahua';
+  }
+
+  /**
+   * Ruling 13: o agente confirmou DEPOIS do prazo um enroll/update com credencial. A gravação
+   * aconteceu: a linha de Facial_Credenciais daquele (aparelho, PIN) vira nossa ('gravada' com
+   * `gravada_em`) — sem isso ela ficava 'erro' para sempre (nunca removível pelo ruling 7) e o
+   * reenvio com `nova:true` virava um falso conflito. Depois, a pessoa é re-sincronizada naquele
+   * aparelho (remove se não vale mais; se era falso conflito, o pessoa_N duplicado sai antes).
+   * Nunca registra o PIN.
+   */
+  private async gravacaoAtrasada(r: ResultadoAtrasado): Promise<void> {
+    const cmd: any = r?.command;
+    if (!r?.result?.ok || !cmd?.credencial || (cmd.type !== 'enroll' && cmd.type !== 'update')) return;
+    const pin = String((cmd.type === 'enroll' ? cmd.externalId : (cmd.externalId ?? cmd.faceId)) ?? '');
+    if (!ehIdDeCredencial(pin) || pin !== String(cmd.credencial.senha ?? '')) return;
+    const linha = await this.credenciaisFacial.confirmarGravacaoAtrasada(
+      Number(r.deviceId),
+      pin,
+      r.enfileiradoEm,
+      r.result.cartao,
+    );
+    if (!linha) return;
+    this.logger.warn(
+      `Credencial do facial da pessoa ${linha.idPessoa} confirmada com atraso no device ${r.deviceId}${linha.eraConflito ? ' (era falso conflito)' : ''}`,
+    );
+    let device: any = null;
+    try {
+      device = await this.prisma.facial_Devices.findUnique({ where: { id: Number(r.deviceId) } });
+    } catch {
+      // Sem o aparelho: a linha já é nossa; o A6 da varredura completa o resto.
+    }
+    if (linha.eraConflito && device) {
+      // O ID é nosso: sai do inventário de alheios (só ele; os demais ficam).
+      const atuais = idsAlheiosDoDevice(device);
+      if (atuais.delete(pin)) {
+        try {
+          await this.prisma.facial_Devices.update({
+            where: { id: device.id },
+            data: { ids_alheios: JSON.stringify([...atuais].sort()) },
+          });
+        } catch (e: any) {
+          this.logger.warn(`ids_alheios do device ${device.id} não corrigido: ${e?.message ?? e}`);
+        }
+      }
+    }
+    // Em segundo plano: a resposta ao agente não espera o sync.
+    void (async () => {
+      const idPessoa = linha.idPessoa;
+      const res = await this.comLockDaPessoa('pessoa', idPessoa, async () => {
+        if (linha.eraConflito && device) {
+          const externo = `pessoa_${idPessoa}`;
+          await this.client.removePerson(this.toConfig(device), externo, externo);
+        }
+        return this.syncPessoaComLock(idPessoa, { deviceIds: [Number(r.deviceId)] });
+      });
+      if (!res.obtido) await this.syncAdiadoPeloLock('pessoas', idPessoa, {});
+    })().catch((e: any) =>
+      this.logger.warn(`Re-sync da pessoa ${linha.idPessoa} após confirmação atrasada falhou: ${mascararCredencial(e?.message ?? e)}`),
+    );
+  }
+
   /**
    * A6 para usuários de PIN/QR (ID = PIN): a credencial ativa no aparelho cuja visita não a permite
    * mais (PIN trocado/zerado, visita vencida, bloqueio) sai pelo sync da pessoa; pessoa apagada sai
@@ -6937,18 +7036,25 @@ export class FacialService {
           // removido depois de ter sido gravado (nosso) é fantasma; fora da tabela, só como
           // 'conflito' ou removido sem nunca ter sido gravado (ruling 7: pode ser do instalador) é
           // alheio — NUNCA sai daqui, e vai para `ids_alheios` do aparelho.
-          const credenciaisNoDevice = await this.credenciaisFacial.estadoPorIdNoDevice(device.id);
+          // Ruling 12: só a listagem da Dahua/Intelbras traz o UserID (o PIN) — Hikvision/Control iD
+          // listam só as nossas matrículas, e o Control iD pelo id INTERNO (que pode ter 6 dígitos e
+          // não é PIN). Nelas a listagem é tratada como antes do PIN no facial: nada de credencial
+          // nem de alheio por ela (o A6 das credenciais acima já vem do banco).
+          const listaTemPin = this.listagemTrazPin(device);
+          const credenciaisNoDevice = listaTemPin
+            ? await this.credenciaisFacial.estadoPorIdNoDevice(device.id)
+            : new Map<string, { status: string; nossa: boolean }>();
           const credencialAtiva = (id: string) => {
             const e = credenciaisNoDevice.get(id);
             return !!e && (e.status === 'gravada' || e.status === 'erro');
           };
           const alheio = (id: string) => {
-            if (!ehIdDeCredencial(id) || idsNoBanco.has(id)) return false;
+            if (!listaTemPin || !ehIdDeCredencial(id) || idsNoBanco.has(id)) return false;
             const e = credenciaisNoDevice.get(id);
             return !e || e.status === 'conflito' || (e.status === 'removida' && !e.nossa);
           };
           // Dahua/Intelbras listam todos os IDs: o inventário é reconciliado (sai o que sumiu).
-          await this.registrarIdsAlheios(device, idsNoAparelho.filter(alheio), familiaDoFabricante(device.fabricante) === 'dahua');
+          if (listaTemPin) await this.registrarIdsAlheios(device, idsNoAparelho.filter(alheio), true);
 
           // A6: quem ainda existe no banco mas não pode mais ter rosto
           // (revogado, vencido, bloqueado) também sai — pelo sync da pessoa.

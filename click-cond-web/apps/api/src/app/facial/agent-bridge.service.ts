@@ -123,6 +123,9 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
   private readonly deviceTicketOpened = new Map<number, boolean>();
   /** commandId → comando aguardando resposta (enfileirado POR ESTA instância). */
   private readonly pending = new Map<string, PendingCommand>();
+  /** Comandos que expiraram nesta instância: o resultado atrasado ainda é aproveitado (Ruling 13). */
+  private readonly expirados = new Map<string, { command: AgentCommand; deviceId: number; enfileiradoEm: number; ate: number }>();
+  private readonly ouvintesAtrasados: Array<(r: ResultadoAtrasado) => void | Promise<void>> = [];
   /** deviceId → fila de commandIds ainda não entregues no poll (modo memória). */
   private readonly queue = new Map<number, string[]>();
   /** idCondominio → última telemetria recebida do Agente Local (tarefa 7). */
@@ -419,8 +422,10 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
     const db = this.db;
     const timeoutMs = this.timeoutDoComando(command.type);
     return new Promise<AgentResult>((resolve) => {
+      const enfileiradoEm = Date.now();
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        this.lembrarExpirado(id, { ...command, id }, deviceId, enfileiradoEm);
         this.logger.warn(
           `Comando ${id} (${command.type}) device ${deviceId} expirou sem resposta do agente`,
         );
@@ -581,9 +586,51 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
       await this.db?.agente_Comandos.deleteMany({ where: { id: commandId } }).catch(() => undefined);
       return;
     }
+    // Expirou NESTA instância: o resultado chegou tarde, mas o aparelho fez o trabalho (Ruling 13).
+    const expirado = this.expirados.get(commandId);
+    if (expirado && expirado.ate > Date.now()) {
+      if (devicesDoToken && !devicesDoToken.includes(expirado.deviceId)) return;
+      this.expirados.delete(commandId);
+      await this.db?.agente_Comandos.deleteMany({ where: { id: commandId } }).catch(() => undefined);
+      await this.avisarAtrasado(expirado, result);
+      return;
+    }
     const db = this.db;
     if (!db) return; // já expirou ou desconhecido — ignora
     if (devicesDoToken && devicesDoToken.length === 0) return;
+    // Expirou em OUTRA instância (prazo do banco vencido, ainda entregue): esta trata o atraso.
+    try {
+      const [linha]: any[] = await db.agente_Comandos.findMany({
+        where: {
+          id: commandId,
+          status: 'entregue',
+          ...(devicesDoToken ? { id_device: { in: [...devicesDoToken] } } : {}),
+        },
+        select: { id: true, id_device: true, comando: true, expira_em: true },
+      });
+      const expiraEm = linha ? new Date(linha.expira_em).getTime() : NaN;
+      if (linha && Number.isFinite(expiraEm) && expiraEm <= Date.now()) {
+        const r = await db.agente_Comandos.deleteMany({ where: { id: commandId, status: 'entregue' } });
+        if (Number(r?.count ?? 0) === 1) {
+          let command: AgentCommand | null = null;
+          try {
+            command = JSON.parse(linha.comando) as AgentCommand;
+          } catch {
+            /* comando ilegível: nada a aproveitar */
+          }
+          if (command) {
+            const timeout = this.timeoutDoComando(command.type);
+            await this.avisarAtrasado(
+              { command, deviceId: Number(linha.id_device), enfileiradoEm: expiraEm - timeout },
+              result,
+            );
+          }
+        }
+        return;
+      }
+    } catch (err: any) {
+      if (!this.tabelaAusente(err)) throw err;
+    }
     try {
       await db.agente_Comandos.updateMany({
         where: {
@@ -598,6 +645,37 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Inscreve quem precisa saber de um resultado que chegou depois do prazo (Ruling 13). O ouvinte
+   * deve ser rápido (a resposta ao agente espera por ele) e nunca registrar segredos do comando.
+   */
+  aoResultadoAtrasado(fn: (r: ResultadoAtrasado) => void | Promise<void>): void {
+    this.ouvintesAtrasados.push(fn);
+  }
+
+  private lembrarExpirado(id: string, command: AgentCommand, deviceId: number, enfileiradoEm: number) {
+    const agora = Date.now();
+    for (const [k, v] of this.expirados) if (v.ate <= agora) this.expirados.delete(k);
+    // Sem a foto: só o que o ouvinte precisa para achar a linha (tipo, IDs, credencial).
+    const { fotoBase64: _foto, ...semFoto } = command;
+    this.expirados.set(id, { command: semFoto as AgentCommand, deviceId, enfileiradoEm, ate: agora + EXPIRADO_LEMBRADO_MS });
+  }
+
+  private async avisarAtrasado(
+    e: { command: AgentCommand; deviceId: number; enfileiradoEm: number },
+    result: AgentResult,
+  ): Promise<void> {
+    const { fotoBase64: _foto, ...command } = e.command;
+    this.logger.warn(`Comando ${command.id} (${command.type}) device ${e.deviceId}: resultado chegou depois do prazo`);
+    for (const fn of this.ouvintesAtrasados) {
+      try {
+        await fn({ command: command as AgentCommand, deviceId: e.deviceId, result, enfileiradoEm: new Date(e.enfileiradoEm) });
+      } catch (err: any) {
+        this.logger.warn(`Resultado atrasado do comando ${command.id} não aproveitado: ${err?.message ?? err}`);
+      }
+    }
+  }
+
   private finalizar(id: string, result: AgentResult) {
     const p = this.pending.get(id);
     if (!p) return;
@@ -609,10 +687,12 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
   /** Busca no banco os resultados dos comandos que ESTA instância espera. */
   private async conferirResultados() {
     const db = this.db;
-    if (!db || this.pending.size === 0 || this.conferindoResultados) return;
+    const agora = Date.now();
+    const expirados = [...this.expirados.entries()].filter(([, v]) => v.ate > agora).map(([k]) => k);
+    if (!db || (this.pending.size === 0 && expirados.length === 0) || this.conferindoResultados) return;
     this.conferindoResultados = true;
     try {
-      const ids = [...this.pending.keys()];
+      const ids = [...this.pending.keys(), ...expirados];
       const prontos: Array<{ id: string; resultado: string | null }> = await db.agente_Comandos.findMany({
         where: { id: { in: ids }, status: 'concluido' },
         select: { id: true, resultado: true },
@@ -624,7 +704,12 @@ export class AgentBridgeService implements OnModuleInit, OnModuleDestroy {
         } catch {
           /* mantém o erro */
         }
-        this.finalizar(l.id, r);
+        const expirado = this.expirados.get(l.id);
+        if (expirado) {
+          // Concluído no banco, mas esta instância já tinha desistido: resultado atrasado.
+          this.expirados.delete(l.id);
+          await this.avisarAtrasado(expirado, r);
+        } else this.finalizar(l.id, r);
       }
       if (prontos.length) {
         await db.agente_Comandos.deleteMany({ where: { id: { in: prontos.map((l) => l.id) } } });
@@ -918,6 +1003,22 @@ export interface AgentResult {
   /** `modo_verificacao` (Dahua): o modo do terminal aceita senha/cartão? */
   aceitaSenhaCartao?: boolean;
 }
+
+/**
+ * Resultado que chegou DEPOIS de a nuvem desistir do comando (prazo estourado). O aparelho pode ter
+ * feito o trabalho (ex.: gravou a credencial do visitante): quem se inscreve em
+ * {@link AgentBridgeService.aoResultadoAtrasado} corrige o próprio estado. `command` vai sem a foto.
+ */
+export interface ResultadoAtrasado {
+  command: AgentCommand;
+  deviceId: number;
+  result: AgentResult;
+  /** Quando o comando foi enfileirado (o resultado é dele, não de algo gravado depois). */
+  enfileiradoEm: Date;
+}
+
+/** Quanto tempo esta instância lembra um comando que expirou, à espera de um resultado atrasado. */
+const EXPIRADO_LEMBRADO_MS = 15 * 60 * 1000;
 
 interface PendingCommand {
   command: AgentCommand;
