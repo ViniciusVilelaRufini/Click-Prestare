@@ -140,4 +140,30 @@ describe('VisitantesService.findAllMobile — PIN por vínculo residencial', () 
     const vencida = await service.findAllMobile(1, 10, '', 0, 7, 'Morador');
     expect(vencida[0]).toMatchObject({ codigo_acesso: null, temPinAtivo: false });
   });
+
+  it('instrucao_pin (T9): por visita — o portão em conflito sai, uma leitura de credenciais para a lista', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    prisma.facial_Devices = {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 5, nome: 'Portão', tipo: 'facial', fabricante: 'intelbras', qr_no_facial: null },
+        { id: 6, nome: 'Garagem', tipo: 'facial', fabricante: 'control_id', qr_no_facial: null },
+      ]),
+    };
+    prisma.facial_Credenciais = {
+      findMany: jest.fn().mockResolvedValue([
+        { id: 1, id_visita: 70, id_device: 5, id_no_aparelho: '123456', status: 'conflito', erro: null },
+      ]),
+    };
+    try {
+      const result = await service.findAllMobile(1, 10, '', 0, 7, 'Morador');
+      expect(result[0].instrucao_pin).toBe(
+        'No facial do Garagem, toque no teclado e digite 123456. Ou mostre o QR do passe para a câmera do facial.',
+      );
+      expect(prisma.facial_Credenciais.findMany).toHaveBeenCalledTimes(1);
+      expect(prisma.facial_Credenciais.findMany.mock.calls[0][0].where).toEqual({ id_visita: { in: [70] } });
+    } finally {
+      delete prisma.facial_Devices;
+      delete prisma.facial_Credenciais;
+    }
+  });
 });

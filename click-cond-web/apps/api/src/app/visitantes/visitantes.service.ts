@@ -1,5 +1,5 @@
 import { diaSemanaBrasilia, formatarDataHoraBrasilia } from '../common/hora-brasilia.util';
-import { DeviceInstrucao, devicesParaInstrucao, instrucaoPin } from '../facial/instrucao-pin.util';
+import { DeviceInstrucao, devicesParaInstrucao, estadoCredencialDasVisitas, instrucaoPin } from '../facial/instrucao-pin.util';
 import { rotuloAptoBloco } from './rotulo-apto-bloco.util';
 import { wherePessoaDoEvento } from '../common/evento-acesso.util';
 import {
@@ -5198,8 +5198,15 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     for (const idCond of new Set(list.map((v: any) => Number(v.id_condominio)).filter(Boolean))) {
       devicesPorCondominio.set(idCond, await devicesParaInstrucao(this.prisma as any, idCond));
     }
+    const pinVisivelDa = (v: any) =>
+      aptosPermitidos.includes(Number(v.id_apartamento)) && (!v.data_saida || pinSobreviveASaida(v));
+    // Estado da credencial de cada visita por portão (conflito / QR não gravado): uma leitura para a lista.
+    const estadoPorVisita = await estadoCredencialDasVisitas(
+      this.prisma as any,
+      list.filter((v: any) => pinVisivelDa(v) && v.codigo_acesso).map((v: any) => ({ id: Number(v.id), pin: String(v.codigo_acesso) })),
+    );
     return list.map((v: any) => {
-      const pinVisivel = aptosPermitidos.includes(Number(v.id_apartamento)) && (!v.data_saida || pinSobreviveASaida(v));
+      const pinVisivel = pinVisivelDa(v);
       return {
       ...this.mapVisitaParaRespostaLegada(v, {
         recortar,
@@ -5207,7 +5214,12 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       }),
       instrucao_pin:
         pinVisivel && v.codigo_acesso
-          ? instrucaoPin(devicesPorCondominio.get(Number(v.id_condominio)) ?? [], String(v.codigo_acesso), true)
+          ? instrucaoPin(
+              devicesPorCondominio.get(Number(v.id_condominio)) ?? [],
+              String(v.codigo_acesso),
+              true,
+              estadoPorVisita.get(Number(v.id)),
+            )
           : null,
       // O PIN é uma credencial física: somente uma conta vinculada ao
       // apartamento exato da visita ativa pode recebê-lo no app. A que já saiu

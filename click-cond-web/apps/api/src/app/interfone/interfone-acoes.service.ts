@@ -565,10 +565,11 @@ export class InterfoneAcoesService {
 
   /**
    * Como o visitante usa o PIN nos terminais do condomínio (uma consulta por resposta).
-   * Sem passe no texto do app: o "Enviar PIN" manda só o código.
+   * Sem passe no texto do app: o "Enviar PIN" manda só o código. Pela visita: o portão onde o PIN
+   * dela está em conflito volta ao texto padrão.
    */
-  private instrucaoDoPin(idCondominio: number, pin: string | null): Promise<string | null> {
-    return instrucaoPinDoCondominio(this.prisma as any, idCondominio, pin, false);
+  private instrucaoDoPin(idCondominio: number, pin: string | null, idVisita?: number | null): Promise<string | null> {
+    return instrucaoPinDoCondominio(this.prisma as any, idCondominio, pin, false, idVisita);
   }
 
   /**
@@ -1127,7 +1128,7 @@ export class InterfoneAcoesService {
       );
       this.nucleo.emSegundoPlano(`parar a escuta da chamada ${c.id}`, () => this.voz.pararEscuta(c.id));
       const validadeAte = r.validadeAte ? r.validadeAte.toISOString() : null;
-      const instrucao_pin = await this.instrucaoDoPin(c.id_condominio, r.pin);
+      const instrucao_pin = await this.instrucaoDoPin(c.id_condominio, r.pin, r.idVisita);
       if (!ab.ok) {
         return { ok: true, aberto: false, motivo_abrir: ab.motivo ?? 'falha_ao_abrir', id_visita: r.idVisita, pin: r.pin, instrucao_pin, validade_ate: validadeAte, ...doCadastro };
       }

@@ -253,6 +253,22 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
     const pin = m.tabelas['visitas'][0].codigo_acesso;
     expect(r.instrucao_pin).toBe(`No facial do Portão social, toque em Senha, digite ${pin} no ID e de novo ${pin} na senha.`);
   });
+  it('instrucao_pin (T9): portão onde a credencial da visita está em conflito volta ao texto padrão', async () => {
+    const sorteio = jest.spyOn(require('crypto'), 'randomInt').mockReturnValue(654321 as any);
+    try {
+      const m = montar();
+      m.tabelas['facial_Devices'][0].tipo = 'facial';
+      m.tabelas['facial_Credenciais'].push({
+        id: 1, id_condominio: 1, id_device: 12, id_pessoa: 1, id_visita: 1, id_no_aparelho: '654321', status: 'conflito', erro: null,
+      });
+      await ouviu(m);
+      const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+      expect(m.tabelas['visitas'][0]).toMatchObject({ id: 1, codigo_acesso: '654321' });
+      expect(r.instrucao_pin).toBe('Digite no leitor do portão.');
+    } finally {
+      sorteio.mockRestore();
+    }
+  });
   it('usar_cpf_ouvido false: cadastra sem documento; nome editado pelo morador não conta como sugerido', async () => {
     const m = montar();
     await ouviu(m);

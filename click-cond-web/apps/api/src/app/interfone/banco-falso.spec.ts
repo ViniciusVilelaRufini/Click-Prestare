@@ -130,6 +130,8 @@ const MODELOS = [
   'users',
   'users_Devices',
   'facial_Devices',
+  // PIN/QR no facial: estado da credencial da visita por portão (instrução do PIN).
+  'facial_Credenciais',
   'funcionarios_Portaria',
   'interfone_Monitores',
   'interfone_Chamadas',
