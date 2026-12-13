@@ -1078,7 +1078,7 @@ export class DashboardService {
             metodoLabel: dispMetodoLabel,
             // Subtítulo do card: "Reconhecido pelo terminal facial" / "Lido pelo leitor de tag RFID" /
             // "Liberado pela portaria virtual · o morador autorizou" etc.
-            reconhecimentoLabel: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, pedido, porteiro ?? moradorDaChamada),
+            reconhecimentoLabel: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, pedido, porteiro ?? moradorDaChamada, a.origem),
             tipoDispositivo: a.tipo_dispositivo || 'facial',
             confianca: a.confianca ?? undefined,
             terminalNome,

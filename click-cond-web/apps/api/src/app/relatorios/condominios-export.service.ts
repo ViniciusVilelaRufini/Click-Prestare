@@ -4,7 +4,7 @@ import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { linhaCsv } from '../common/csv.util';
 import type { AuditoriaAutorTipo } from '../auditoria/auditoria.service';
 import { formatarDataHoraSegundosBrasilia } from '../common/hora-brasilia.util';
-import { origemEfetiva } from '../common/evento-acesso.util';
+import { origemEfetiva, rotuloDaCredencialFacial } from '../common/evento-acesso.util';
 
 /** Teto de linhas de acessos no pacote; acima disso o arquivo avisa que foi cortado. */
 export const EXPORT_ACESSOS_MAX = 10_000;
@@ -44,6 +44,8 @@ function origemDoRegistro(a: {
     case 'credencial': return 'QR Code / PIN';
     case 'delivery': return 'Passe de entrega';
   }
+  const credencialFacial = rotuloDaCredencialFacial(a.origem);
+  if (credencialFacial) return credencialFacial;
   if (a.evento === 'acionado_manual') return 'Manual';
   if (a.evento === 'acionado_auto' || a.evento === 'falha_acionamento') return 'Abertura pelo sistema';
   return 'Reconhecimento';

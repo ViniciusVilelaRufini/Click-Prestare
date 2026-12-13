@@ -158,15 +158,18 @@ export class CredenciaisFacialRepo {
   /**
    * De quem é o ID no aparelho (evento de senha/cartão, inclusive em replay depois do PIN zerado):
    * a linha mais recente, inclusive removida. 'conflito' nunca resolve — o ID é de outra pessoa,
-   * cadastrada à mão no aparelho.
+   * cadastrada à mão no aparelho — e, sendo a linha mais recente, também esconde as mais antigas:
+   * desde o conflito o usuário com esse ID no aparelho é o alheio, e atribuir o evento dele à visita
+   * antiga de mesmo PIN seria errado (falha fechado: não é nosso).
    */
   async resolver(idDevice: number, idNoAparelho: string): Promise<{ idPessoa: number; idVisita: number } | null> {
     const l = await this.prisma.facial_Credenciais.findFirst({
-      where: { id_device: idDevice, id_no_aparelho: idNoAparelho, status: { not: 'conflito' } },
+      where: { id_device: idDevice, id_no_aparelho: idNoAparelho },
       orderBy: { id: 'desc' },
-      select: { id_pessoa: true, id_visita: true },
+      select: { id_pessoa: true, id_visita: true, status: true },
     });
-    return l ? { idPessoa: Number(l.id_pessoa), idVisita: Number(l.id_visita) } : null;
+    if (!l || l.status === 'conflito') return null;
+    return { idPessoa: Number(l.id_pessoa), idVisita: Number(l.id_visita) };
   }
 }
 

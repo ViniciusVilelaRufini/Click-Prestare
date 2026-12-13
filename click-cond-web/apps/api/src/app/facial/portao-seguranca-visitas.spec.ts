@@ -156,8 +156,10 @@ describe('FacialService — portão (segurança 11/12)', () => {
 
   const lerQr = (svc: any) =>
     svc.processWebhook('tok-qr', { event: 'entrada', external_id: '654321', timestamp: new Date().toISOString() });
+  // O rosto chega com o ID do usuário no aparelho (o face_id da Pessoa). PIN/QR no facial (2026-12-13):
+  // 6 dígitos num facial só resolvem por Facial_Credenciais — nunca pelo face_id.
   const sairFacial = (svc: any) =>
-    svc.processWebhook('tok-saida', { event: 'saida', external_id: '654321', timestamp: new Date().toISOString() });
+    svc.processWebhook('tok-saida', { event: 'saida', external_id: 'face_seg', timestamp: new Date().toISOString() });
   const negados = (prisma: any) =>
     prisma.acessos_Facial.create.mock.calls.filter((c: any[]) => c[0]?.data?.evento === 'negado');
   const entradaGravada = (prisma: any, id: number) =>

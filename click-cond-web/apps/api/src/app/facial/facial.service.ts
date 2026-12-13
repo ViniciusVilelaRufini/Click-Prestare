@@ -109,6 +109,7 @@ import {
   wherePessoaDoEvento,
   COLUNA_DO_ESPACO,
   type EspacoPessoa,
+  type OrigemEvento,
   type RefsEvento,
 } from '../common/evento-acesso.util';
 
@@ -579,6 +580,43 @@ export interface WebhookEventDto {
    * automática nem aplica debounce — a pessoa já passou fisicamente.
    */
   backlog?: boolean;
+  /**
+   * Como o terminal facial identificou (Agente Local, PIN/QR no facial): 'face' (rosto), 'senha'
+   * (PIN digitado), 'cartao' ou 'qr' (QR do passe lido como cartão). Valor fora da lista é ignorado
+   * (vale como rosto). Só muda a origem gravada: quem a pessoa é sai de `external_id`.
+   */
+  metodo?: MetodoEventoFacial | string;
+}
+
+export type MetodoEventoFacial = 'face' | 'senha' | 'cartao' | 'qr';
+const METODOS_EVENTO_FACIAL: readonly MetodoEventoFacial[] = ['face', 'senha', 'cartao', 'qr'];
+
+/** `metodo` do evento do facial; ausente ou desconhecido = rosto ('face'). */
+export function metodoDoEventoFacial(m: unknown): MetodoEventoFacial {
+  return typeof m === 'string' && (METODOS_EVENTO_FACIAL as readonly string[]).includes(m)
+    ? (m as MetodoEventoFacial)
+    : 'face';
+}
+
+/** Origem gravada do evento do facial resolvido pela credencial: senha → PIN; cartão/QR → QR; rosto → facial. */
+function origemDoMetodoFacial(m: MetodoEventoFacial): OrigemEvento {
+  if (m === 'senha') return 'pin_facial';
+  if (m === 'cartao' || m === 'qr') return 'qr_facial';
+  return 'facial';
+}
+
+/**
+ * Evento do facial que resolveu por `Facial_Credenciais` (ID no aparelho = PIN): o que `runWebhook`
+ * precisa para reagir à recusa da nuvem depois que o aparelho já abriu.
+ */
+interface CredencialFacialDoEvento {
+  idNoAparelho: string;
+  idPessoa: number;
+  idVisita: number;
+  metodo: MetodoEventoFacial;
+  /** O aparelho informou sucesso (abriu); negação do próprio aparelho não abriu nada. */
+  aparelhoAbriu: boolean;
+  faceIdPessoa: string | null;
 }
 
 // O enrollment liga AUTOMATICAMENTE quando há terminal facial cadastrado — a
@@ -7412,12 +7450,99 @@ export class FacialService {
     return true;
   }
 
+  /**
+   * PIN/QR no facial (spec 2026-12-13, §5.4): o aparelho decide sozinho e já abriu quando o evento de
+   * senha/cartão/QR chega. Se a nuvem recusa (bloqueio, validade, liberação, regra…), o evento negado
+   * já foi gravado com o motivo; aqui a credencial sai daquele aparelho e a portaria é avisada.
+   * O rosto segue como hoje (sem remoção imediata).
+   */
   private async runWebhook(
     device: NonNullable<
       Awaited<ReturnType<PrismaService['facial_Devices']['findFirst']>>
     >,
     payload: WebhookEventDto,
   ) {
+    const ctx: { credencialFacial?: CredencialFacialDoEvento } = {};
+    try {
+      return await this.runWebhookInterno(device, payload, ctx);
+    } catch (err) {
+      const c = ctx.credencialFacial;
+      if (
+        c &&
+        c.aparelhoAbriu &&
+        c.metodo !== 'face' &&
+        (err instanceof BadRequestException || err instanceof NotFoundException)
+      ) {
+        await this.reagirRecusaDaCredencialFacial(device, c, err.message);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * O aparelho abriu pela senha/cartão/QR e a nuvem recusou: tira a credencial (e o rosto) da pessoa
+   * daquele aparelho — pela remoção que usa o ID de `Facial_Credenciais` — e avisa a portaria pelo canal
+   * de alerta da negação (tempo real + plantão). Nunca lança; o PIN não vai para o aviso nem para log.
+   */
+  private async reagirRecusaDaCredencialFacial(
+    device: { id: number; id_condominio: number; nome: string },
+    c: CredencialFacialDoEvento,
+    motivo: string,
+  ): Promise<void> {
+    try {
+      const ok = await this.unsyncPessoa(c.idPessoa, c.faceIdPessoa, device.id_condominio, { deviceIds: [device.id] });
+      if (!ok) {
+        this.logger.warn(
+          `PIN/QR no facial: remoção da credencial da pessoa ${c.idPessoa} do device ${device.id} ficou pendente`,
+        );
+      }
+    } catch (e: any) {
+      this.logger.warn(
+        `PIN/QR no facial: remoção da credencial da pessoa ${c.idPessoa} do device ${device.id} falhou: ${mascararCredencial(e?.message ?? e)}`,
+      );
+    }
+    const nome = (device.nome ?? '').trim() || `terminal ${device.id}`;
+    const como = c.metodo === 'senha' ? 'PIN' : 'QR';
+    const corpo =
+      `${nome}: o terminal abriu pelo ${como} do visitante (visita #${c.idVisita}), mas a regra recusou ` +
+      `(${mascararCredencial(String(motivo ?? '').replace(/^Acesso negado:\s*/, ''))}). A credencial está saindo do aparelho. Confira quem passou.`;
+    try {
+      this.realtimeGw?.emitirPortaria(device.id_condominio, 'alerta:novo', {
+        // Negativo (não é linha de Alertas), por visita: não colide com o da trava (-id do leitor).
+        id: -c.idVisita,
+        id_condominio: device.id_condominio,
+        tipo: 'credencial_facial_fora_da_regra',
+        descricao: `Abriu fora da regra — ${corpo}`,
+        created_at: new Date(),
+      });
+    } catch (e: any) {
+      this.logger.warn(`PIN/QR no facial: aviso em tempo real falhou (${e?.message ?? e})`);
+    }
+    const plantao = this.alertaPlantao;
+    if (plantao) {
+      void Promise.resolve()
+        .then(() =>
+          plantao.avisar({
+            idCondominio: device.id_condominio,
+            chave: `credencial_facial_fora_da_regra:device:${device.id}:visita:${c.idVisita}`,
+            titulo: 'Portão abriu fora da regra (PIN/QR no facial)',
+            corpo,
+            dados: { tipo: 'credencial_facial_fora_da_regra', id_device: String(device.id), id_visita: String(c.idVisita) },
+          }),
+        )
+        .catch((e: any) => this.logger.warn(`PIN/QR no facial: aviso ao plantão falhou (${e?.message ?? e})`));
+    }
+  }
+
+  private async runWebhookInterno(
+    device: NonNullable<
+      Awaited<ReturnType<PrismaService['facial_Devices']['findFirst']>>
+    >,
+    payload: WebhookEventDto,
+    ctx: { credencialFacial?: CredencialFacialDoEvento },
+  ) {
+    // Antes da normalização do push nativo (que não conhece o campo): só o Agente Local o manda.
+    const metodoFacial = device.tipo === 'facial' ? metodoDoEventoFacial(payload.metodo) : 'face';
     // Aceita o push NATIVO dos aparelhos (Control iD, ANPR da Hikvision, ITS
     // Dahua/Intelbras, AccessControllerEvent) além do nosso formato limpo.
     // Sem isto, uma câmera LPR apontada direto para a nossa URL tinha a leitura
@@ -7458,6 +7583,9 @@ export class FacialService {
     // ativo): nega com o motivo no registro, sem tentar conversão.
     let tagNegadaMotivo: string | null = null;
     let eventoParaResolucaoCredencial: string | null = null;
+    // PIN/QR no facial: origem do evento que resolveu por `Facial_Credenciais` ('pin_facial', 'qr_facial'
+    // ou 'facial' para o rosto do mesmo usuário).
+    let origemCredencialFacial: OrigemEvento | null = null;
     const confianca = payload.confidence ?? null;
     // Data ilegível no payload vira a hora de chegada (mesmo critério do
     // `isoValido` dos conversores nativos) — `Invalid Date` quebrava a gravação
@@ -7558,7 +7686,9 @@ export class FacialService {
       this.accessState.shouldDebounce(device.id, credencial, evento)
     ) {
       this.logger.debug(
-        `Webhook ignorado por cooldown: device ${device.id}, credencial ${rotuloDeCredencial(credencial)}`,
+        `Webhook ignorado por cooldown: device ${device.id}, credencial ${
+          device.tipo === 'facial' ? mascararCredencial(credencial) : rotuloDeCredencial(credencial)
+        }`,
       );
       return { ok: true, debounced: true };
     }
@@ -7728,6 +7858,60 @@ export class FacialService {
         espacoPessoa = resolvido.espaco;
         idVisitaDaLeitura = resolvido.idVisita ?? null;
       }
+    } else if (device.tipo === 'facial' && ehIdDeCredencial(externalId)) {
+      // PIN/QR no facial (spec 2026-12-13, §5.4): o visitante com PIN está no aparelho com ID = PIN
+      // (rosto, senha e cartão no mesmo usuário). O ID só é nosso se `Facial_Credenciais` DESTE
+      // terminal o registrou — inclusive já removido (replay do backlog depois do PIN zerado na
+      // saída: nunca por `Visitas.codigo_acesso`). Sem linha (ou com o ID em conflito, cadastrado à
+      // mão no aparelho) o evento não é nosso: ignorado, nunca procurado por `face_id`.
+      // Credenciais só existem com a migração de Pessoas ligada; sem ela, nada é nosso.
+      const dono = pessoasMigrationEnabled(this.prisma)
+        ? await this.credenciaisFacial.resolver(device.id, externalId)
+        : null;
+      if (!dono) {
+        this.logger.debug(
+          `Evento do facial ${device.id} com ID numérico que não é nosso (${mascararCredencial(externalId)}) — ignorado`,
+        );
+        return { ok: true, ignored: 'credencial_alheia' };
+      }
+      origemCredencialFacial = origemDoMetodoFacial(metodoFacial);
+      // O PIN (ID no aparelho) nunca vai para o histórico: a marca leva a visita.
+      faceIdSalvo = `${origemCredencialFacial}:v${dono.idVisita}`;
+      // Presa à visita do registro (mesmo caminho do PIN): janela, dias, bloqueio, liberado,
+      // autorização remota, baixa e saída são os da visita; nenhuma outra visita de mesmo PIN entra.
+      const whereCredencialFacial = { id: dono.idVisita, id_condominio: device.id_condominio };
+      const resolvido = await this.resolverVisitantePorCredencial(whereCredencialFacial, evento);
+      const visitaDoDono = resolvido?.visita && resolvido.idPessoa === dono.idPessoa ? resolvido : null;
+      ctx.credencialFacial = {
+        idNoAparelho: externalId,
+        idPessoa: dono.idPessoa,
+        idVisita: dono.idVisita,
+        metodo: metodoFacial,
+        aparelhoAbriu: evento !== 'negado',
+        faceIdPessoa: visitaDoDono?.visita?.pessoa?.face_id ?? null,
+      };
+      if (!visitaDoDono) {
+        // A credencial é nossa mas a visita sumiu (ou é de outra pessoa/condomínio): o aparelho
+        // abriu para quem a nuvem não reconhece mais.
+        await this.registrarEvento(device, {
+          face_id: faceIdSalvo,
+          tipo_pessoa: 'visitante',
+          id_pessoa: dono.idPessoa,
+          nome_pessoa: 'Credencial do facial sem visita válida',
+          evento: 'negado',
+          confianca,
+          timestamp,
+          refs: { origem: origemCredencialFacial, ...refsDaPessoa('pessoa', dono.idPessoa) },
+        });
+        throw new BadRequestException('Acesso negado: a credencial do facial não tem visita válida.');
+      }
+      tipoPessoa = visitaDoDono.isPrestador ? 'prestador' : 'visitante';
+      idPessoa = visitaDoDono.idPessoa;
+      nomePessoa = visitaDoDono.nome;
+      espacoPessoa = visitaDoDono.espaco;
+      visitaResolvidaPorCredencial = visitaDoDono.visita;
+      credencialWhereParaVisita = whereCredencialFacial;
+      eventoParaResolucaoCredencial = evento;
     } else if (externalId && !leitorDeCredencial) {
       const parsed = this.parseExternalId(externalId);
       // findFirst + id_condominio do dispositivo em vez de findUnique só por id:
@@ -7843,6 +8027,7 @@ export class FacialService {
     // do legado em todo evento deste webhook). `refsDaLeitura` lê o estado
     // ATUAL: a reresolução da credencial mais abaixo pode trocar a pessoa.
     const origemLeitura = origemDaLeitura({
+      credencialFacial: origemCredencialFacial,
       dinamica: leituraDinamica,
       qr: qrCodeLido,
       viaPin,

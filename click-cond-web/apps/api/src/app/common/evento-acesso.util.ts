@@ -11,6 +11,8 @@ import { origemDoAcesso, type OrigemAcesso } from './origem-acesso.util';
 export const ORIGENS_EVENTO = [
   'facial', 'qrcode', 'qrcode_dinamico', 'pin', 'tag', 'placa', 'guarita', 'manual',
   'portaria_virtual', 'portaria_interfone', 'morador_interfone', 'interfone_direto', 'delivery_portao',
+  // PIN/QR no terminal facial (spec 2026-12-13): senha digitada no facial / QR do passe lido pelo facial.
+  'pin_facial', 'qr_facial',
 ] as const;
 export type OrigemEvento = (typeof ORIGENS_EVENTO)[number];
 
@@ -87,15 +89,27 @@ export function refsDoMarcadorLegado(faceId: string | null | undefined): RefsEve
   return {};
 }
 
-/** Como a leitura chegou: dinâmica > qr (PIN da visita → pin) > tag > placa > id do rosto (facial) > desconhecida. */
+/**
+ * Como a leitura chegou: credencial do facial (já decidida pelo `metodo` do evento) > dinâmica > qr (PIN
+ * da visita → pin) > tag > placa > id do rosto (facial) > desconhecida.
+ */
 export function origemDaLeitura(l: {
+  credencialFacial?: OrigemEvento | null;
   dinamica?: boolean; qr?: string | null; viaPin?: boolean; tag?: string | null; placa?: string | null; externalId?: string | null;
 }): OrigemEvento | null {
+  if (l.credencialFacial) return l.credencialFacial;
   if (l.dinamica) return 'qrcode_dinamico';
   if (l.qr) return l.viaPin ? 'pin' : 'qrcode';
   if (l.tag) return 'tag';
   if (l.placa) return 'placa';
   if (l.externalId) return 'facial';
+  return null;
+}
+
+/** Rótulo do evento de PIN/QR no terminal facial (histórico e console); null para as demais origens. */
+export function rotuloDaCredencialFacial(origem: string | null | undefined): 'PIN no facial' | 'QR no facial' | null {
+  if (origem === 'pin_facial') return 'PIN no facial';
+  if (origem === 'qr_facial') return 'QR no facial';
   return null;
 }
 

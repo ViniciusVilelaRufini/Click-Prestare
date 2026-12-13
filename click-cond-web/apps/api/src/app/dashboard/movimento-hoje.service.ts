@@ -363,7 +363,7 @@ export async function consultarMovimentoHoje(prisma: any, idCondominio: number, 
       ...(terminal ? { terminal } : {}),
       ...(a.confianca != null ? { confianca: a.confianca } : {}),
       status: statusDoEvento(a.evento, labelDispositivo(a.tipo_dispositivo), origem, a.tipo_pessoa),
-      subtitulo: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, null, null),
+      subtitulo: reconhecimentoDoEvento(a.evento, a.tipo_dispositivo, origem, null, null, a.origem),
     });
   }
 

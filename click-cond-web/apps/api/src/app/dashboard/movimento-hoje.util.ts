@@ -45,6 +45,8 @@ const POR_ORIGEM: Record<string, { metodo: MetodoMovimento; label: string }> = {
   pin: { metodo: 'pin', label: 'PIN' },
   qrcode: { metodo: 'qr', label: 'QR Code' },
   qrcode_dinamico: { metodo: 'qr', label: 'QR Code dinâmico' },
+  pin_facial: { metodo: 'pin', label: 'PIN no facial' },
+  qr_facial: { metodo: 'qr', label: 'QR no facial' },
   tag: { metodo: 'tag', label: 'Tag RFID' },
   placa: { metodo: 'placa', label: 'Placa (LPR)' },
   guarita: { metodo: 'tag', label: 'Guarita (controle/tag)' },

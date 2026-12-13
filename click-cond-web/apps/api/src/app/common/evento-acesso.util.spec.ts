@@ -4,6 +4,7 @@ import {
   limparRefs,
   ORIGENS_EVENTO,
   origemDaLeitura,
+  rotuloDaCredencialFacial,
   origemEfetiva,
   refsDaPessoa,
   refsDaVisita,
@@ -14,10 +15,11 @@ import {
 } from './evento-acesso.util';
 
 describe('evento-acesso.util (origem e pessoa tipadas em Acessos_Facial)', () => {
-  it('ORIGENS_EVENTO tem os 13 valores do design e nenhum passa de 30 caracteres', () => {
+  it('ORIGENS_EVENTO tem os 13 valores do design + PIN/QR no facial e nenhum passa de 30 caracteres', () => {
     expect([...ORIGENS_EVENTO]).toEqual([
       'facial', 'qrcode', 'qrcode_dinamico', 'pin', 'tag', 'placa', 'guarita', 'manual',
       'portaria_virtual', 'portaria_interfone', 'morador_interfone', 'interfone_direto', 'delivery_portao',
+      'pin_facial', 'qr_facial',
     ]);
     expect(ORIGENS_EVENTO.every((o) => o.length <= 30)).toBe(true);
   });
@@ -74,6 +76,18 @@ describe('evento-acesso.util (origem e pessoa tipadas em Acessos_Facial)', () =>
     expect(origemDaLeitura({ placa: 'ABC1D23', externalId: 'morador_1' })).toBe('placa');
     expect(origemDaLeitura({ externalId: 'morador_1' })).toBe('facial');
     expect(origemDaLeitura({})).toBeNull();
+  });
+
+  it('PIN/QR no facial: origem da credencial do facial vale sobre o externalId; limparRefs mantém as novas', () => {
+    expect(origemDaLeitura({ credencialFacial: 'pin_facial', externalId: '123456' })).toBe('pin_facial');
+    expect(origemDaLeitura({ credencialFacial: 'qr_facial', externalId: '123456' })).toBe('qr_facial');
+    expect(origemDaLeitura({ credencialFacial: null, externalId: '123456' })).toBe('facial');
+    expect(limparRefs({ origem: 'pin_facial' })).toEqual({ origem: 'pin_facial' });
+    expect(limparRefs({ origem: 'qr_facial' })).toEqual({ origem: 'qr_facial' });
+    expect(rotuloDaCredencialFacial('pin_facial')).toBe('PIN no facial');
+    expect(rotuloDaCredencialFacial('qr_facial')).toBe('QR no facial');
+    expect(rotuloDaCredencialFacial('pin')).toBeNull();
+    expect(origemEfetiva({ origem: 'pin_facial', face_id: 'pin_facial:v9' })).toBeNull();
   });
 
   it('limparRefs descarta origem fora da lista e id <= 0', () => {

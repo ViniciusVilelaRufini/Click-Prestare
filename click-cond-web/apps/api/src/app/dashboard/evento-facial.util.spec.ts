@@ -49,6 +49,13 @@ describe('statusDoEvento', () => {
 });
 
 describe('reconhecimentoDoEvento', () => {
+  it('PIN/QR no facial: "PIN no facial" / "QR no facial" em vez de "Reconhecido pelo terminal facial"', () => {
+    expect(reconhecimentoDoEvento('entrada', 'facial', null, null, null, 'pin_facial')).toBe('PIN no facial');
+    expect(reconhecimentoDoEvento('saida', 'facial', null, null, null, 'qr_facial')).toBe('QR no facial');
+    expect(reconhecimentoDoEvento('negado', 'facial', null, null, null, 'pin_facial')).toBe('PIN no facial · recusado');
+    expect(reconhecimentoDoEvento('entrada', 'facial', null, null, null, 'facial')).toBe('Reconhecido pelo terminal facial');
+  });
+
   it('abertura pelo pedido: portaria virtual (ou central) com o morador autorizando', () => {
     const o = { tipo: 'pedido_interfone' as const, idPedido: 5 };
     expect(reconhecimentoDoEvento('acionado_auto', 'facial', o, { origem: 'ia' })).toBe('Liberado pela portaria virtual · o morador autorizou');

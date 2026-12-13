@@ -1,5 +1,6 @@
 import type { OrigemAcesso } from '../common/origem-acesso.util';
 import { ehFotoDeRosto } from '../interfone/foto-rosto';
+import { rotuloDaCredencialFacial } from '../common/evento-acesso.util';
 
 /**
  * Textos do card "Acesso Facial" do dashboard conforme o evento e a origem (bancada 29/11: a
@@ -75,8 +76,12 @@ export function reconhecimentoDoEvento(
   pedido: { origem?: string | null } | null,
   /** Abertura pelo cadastro do porteiro ou do morador: quem atendeu a chamada. */
   porteiro?: string | null,
+  /** Coluna `Acessos_Facial.origem`: PIN/QR digitado ou lido no terminal facial não foi rosto. */
+  origemColuna?: string | null,
 ): string {
   const falhou = naoAbriu(evento);
+  const credencialFacial = rotuloDaCredencialFacial(origemColuna);
+  if (credencialFacial) return falhou ? `${credencialFacial} · recusado` : credencialFacial;
   switch (origem?.tipo) {
     case 'morador_interfone': {
       if (falhou) return 'Falha ao abrir pelo morador';

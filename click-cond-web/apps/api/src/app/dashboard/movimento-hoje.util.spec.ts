@@ -44,6 +44,8 @@ describe('movimento-hoje.util', () => {
       expect(metodoDoEvento(ev({ origem: 'pin' })).metodo).toBe('pin');
       expect(metodoDoEvento(ev({ origem: 'qrcode' })).metodo).toBe('qr');
       expect(metodoDoEvento(ev({ origem: 'qrcode_dinamico' })).metodo).toBe('qr');
+      expect(metodoDoEvento(ev({ origem: 'pin_facial' }))).toEqual({ metodo: 'pin', label: 'PIN no facial' });
+      expect(metodoDoEvento(ev({ origem: 'qr_facial' }))).toEqual({ metodo: 'qr', label: 'QR no facial' });
       expect(metodoDoEvento(ev({ origem: 'portaria_virtual' }))).toEqual({ metodo: 'interfone', label: 'Portaria virtual' });
       expect(metodoDoEvento(ev({ origem: 'portaria_interfone' })).metodo).toBe('interfone');
       expect(metodoDoEvento(ev({ origem: 'morador_interfone' })).metodo).toBe('interfone');
