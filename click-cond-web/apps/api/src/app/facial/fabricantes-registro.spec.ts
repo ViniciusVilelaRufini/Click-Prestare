@@ -142,6 +142,8 @@ describe('registro de fabricantes', () => {
           usoUnico: false,
           eventosViaAgente: true,
           descoberta: true,
+          senha: 'so_pin',
+          qr: true,
         },
       });
     });

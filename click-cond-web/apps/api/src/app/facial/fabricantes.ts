@@ -28,9 +28,20 @@ export interface CapacidadesFabricante {
   eventosViaAgente: boolean;
   /** O Agente Local sabe achar aparelhos desta marca na LAN (etapa 3). */
   descoberta: boolean;
+  /**
+   * Senha/PIN digitada no teclado do terminal: 'id_e_senha' = o visitante digita
+   * o ID e a senha (Dahua/Intelbras); 'so_pin' = só o PIN, sem ID separado;
+   * null = o driver não cadastra senha.
+   */
+  senha: 'id_e_senha' | 'so_pin' | null;
+  /** A câmera do terminal lê QR code (o número do passe vai como cartão). */
+  qr: boolean;
 }
 
-export type CapacidadeFabricante = keyof CapacidadesFabricante;
+/** Capacidades booleanas (as que temCapacidade/valoresGravadosCom aceitam). */
+export type CapacidadeFabricante = {
+  [K in keyof CapacidadesFabricante]: CapacidadesFabricante[K] extends boolean ? K : never;
+}[keyof CapacidadesFabricante];
 
 export interface InfoFabricante {
   /** Nome de vitrine. */
@@ -63,6 +74,8 @@ const NENHUMA: CapacidadesFabricante = {
   usoUnico: false,
   eventosViaAgente: false,
   descoberta: false,
+  senha: null,
+  qr: false,
 };
 
 export const FABRICANTES_SUPORTADOS = {
@@ -81,6 +94,8 @@ export const FABRICANTES_SUPORTADOS = {
       usoUnico: true, // UseTime (UserType=2)
       eventosViaAgente: true,
       descoberta: true, // DHIP
+      senha: 'id_e_senha',
+      qr: true,
     },
     aliases: ['dahua'],
     valoresGravados: ['intelbras', 'dahua'],
@@ -97,6 +112,8 @@ export const FABRICANTES_SUPORTADOS = {
       usoUnico: false, // o driver não envia userTimes
       eventosViaAgente: true,
       descoberta: true, // SADP
+      senha: 'so_pin',
+      qr: false,
     },
     aliases: ['hik'],
     valoresGravados: ['hikvision'],
@@ -113,6 +130,8 @@ export const FABRICANTES_SUPORTADOS = {
       usoUnico: false,
       eventosViaAgente: true, // polling em access_logs
       descoberta: true, // varredura da porta 80
+      senha: 'so_pin',
+      qr: true,
     },
     aliases: ['controlid', 'control id', 'control-id'],
     valoresGravados: ['control_id'],
@@ -225,7 +244,7 @@ export function familiaDoFabricante(bruto: unknown): FamiliaFabricante | null {
 /** A marca (em qualquer grafia aceita) tem a capacidade? Desconhecida = false. */
 export function temCapacidade(fabricante: unknown, cap: CapacidadeFabricante): boolean {
   const chave = normalizarFabricante(fabricante);
-  return chave !== null && info(chave).capacidades[cap];
+  return chave !== null && info(chave).capacidades[cap] === true;
 }
 
 /**
@@ -277,4 +296,14 @@ export function listarFabricantes(): FabricanteListado[] {
       capacidades: { ...f.capacidades },
     };
   });
+}
+
+const SEM_CREDENCIAL = { senha: null, qr: false } as const;
+
+/** Capacidades de credencial (senha/QR) da marca, em qualquer grafia; desconhecida = nenhuma. */
+export function capacidadesDoFabricante(fabricante: unknown): Pick<CapacidadesFabricante, 'senha' | 'qr'> {
+  const chave = normalizarFabricante(fabricante);
+  if (chave === null) return { ...SEM_CREDENCIAL };
+  const { senha, qr } = info(chave).capacidades;
+  return { senha, qr };
 }
