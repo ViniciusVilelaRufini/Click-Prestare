@@ -17,8 +17,13 @@
  */
 const crypto = require('crypto');
 
-/** Impressão do que seria gravado: usuário (sem o UseTime ajustado) + foto. */
-function impressaoDoCadastro(usuario, fotoBase64) {
+/**
+ * Impressão do que seria gravado: usuário (sem o UseTime ajustado) + foto, e
+ * a credencial do PIN/QR no facial (senha = `Password`, `cartao` = número do
+ * QR). Sem credencial os dois ficam `undefined` e somem do JSON — a impressão
+ * de quem não tem PIN/QR é a mesma de antes.
+ */
+function impressaoDoCadastro(usuario, fotoBase64, cartao) {
   const campos = {
     UserID: usuario.UserID,
     UserName: usuario.UserName,
@@ -28,6 +33,8 @@ function impressaoDoCadastro(usuario, fotoBase64) {
     UseTime: usuario.UseTime,
     Doors: usuario.Doors,
     TimeSections: usuario.TimeSections,
+    Password: usuario.Password,
+    Cartao: cartao || undefined,
   };
   return crypto
     .createHash('sha256')

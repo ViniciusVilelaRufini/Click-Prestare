@@ -98,7 +98,22 @@ function replayEmTodaReconexao(device) {
   return !!driver && typeof driver.buscarDesde === 'function' && typeof driver.advanceBaselineWhileOnline === 'function';
 }
 
+/**
+ * PIN/QR no facial: o que o driver do device sabe gravar além do rosto —
+ * `senha`: 'id_e_senha' (o visitante digita o ID e a senha) | 'so_pin' | null;
+ * `qr`: o aparelho lê o QR do passe como cartão. Cada driver declara em
+ * `driver.capacidades`; sem declaração (ou sem driver) é "só rosto". A
+ * matriz que vale para a nuvem continua em apps/api/.../fabricantes.ts.
+ */
+function capacidadesDoDevice(device) {
+  const driver = resolverDriver(device);
+  const c = driver && driver.capacidades;
+  if (!c || typeof c !== 'object') return { senha: null, qr: false };
+  return { senha: c.senha || null, qr: c.qr === true };
+}
+
 module.exports = {
+  capacidadesDoDevice,
   resolverDriver,
   resolverDriverDeEventos,
   resolverOuvinte,

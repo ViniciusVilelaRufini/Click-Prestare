@@ -53,6 +53,7 @@ const { deviceBaselines, setBaseline, lerJson, gravarJsonAtomico } = require('..
 const { agoraDaNuvem } = require('../core/nuvem');
 const { criarAvisoDeQueda } = require('./comum/queda');
 const { idDoCadastro } = require('./comum/cadastro');
+const { ID_DE_CREDENCIAL, mascararId, mascararTexto } = require('../lib/mascara-credencial');
 const interfone = require('./dahua-interfone');
 const { prazoParaAbrir, restanteDoPrazo } = require('../core/despacho');
 const {
@@ -203,12 +204,45 @@ async function abrirPorta(device, cmd) {
   return okFrom(res);
 }
 
+/**
+ * PIN/QR no facial: `cmd.credencial = { senha, cartao?, modo, nova?,
+ * cartoesAntigos? }`. `cartoesAntigos`: números de QR de visitas anteriores
+ * com este mesmo UserID (a nuvem sabe quais foram) — saem por número antes do
+ * cartão novo. Devolve `null` sem credencial; `{ invalida: true }` quando veio
+ * uma credencial sem senha (não grava nada — melhor falhar do que gravar meio
+ * visitante).
+ */
+function credencialDoComando(cmd) {
+  const c = cmd && cmd.credencial;
+  if (c === undefined || c === null) return null;
+  const senha = typeof c.senha === 'string' ? c.senha.trim() : '';
+  if (!senha) return { invalida: true };
+  const cartao = c.cartao === undefined || c.cartao === null ? '' : String(c.cartao).trim();
+  const cartoesAntigos = Array.isArray(c.cartoesAntigos)
+    ? [...new Set(c.cartoesAntigos.map((n) => (n === undefined || n === null ? '' : String(n).trim())).filter(Boolean))]
+    : [];
+  return { senha, cartao: cartao || null, nova: c.nova === true, cartoesAntigos };
+}
+
+/** Erro curto do aparelho para o resultado do comando, sem PIN nem número do QR. */
+function erroDoAparelho(prefixo, res) {
+  return `${prefixo}: ${mascararTexto(String((res && res.raw) || '').slice(0, 120))}`;
+}
+
+const ok2xx = (r) => r.status >= 200 && r.status < 300 && !/error/i.test(String(r.raw || ''));
+
 async function dahuaEnroll(device, cmd) {
   // Sem identificador, `String(undefined)` cadastrava no aparelho um usuário
   // chamado "undefined" (e o próximo comando torto o sobrescrevia).
   const userId = idDoCadastro(cmd);
   if (!userId) {
     return { ok: false, error: 'cadastro sem externalId/faceId — comando recusado, nada foi enviado ao aparelho' };
+  }
+  // ID para log: com credencial, o UserID É o PIN — nunca sai inteiro no log.
+  const idLog = mascararId(userId);
+  const credencial = credencialDoComando(cmd);
+  if (credencial && credencial.invalida) {
+    return { ok: false, error: 'credencial sem senha — comando recusado, nada foi enviado ao aparelho' };
   }
   const userBody = {
     UserList: [
@@ -231,18 +265,41 @@ async function dahuaEnroll(device, cmd) {
       },
     ],
   };
+  // PIN no facial (Dahua/Intelbras "ID + senha"): o visitante digita o ID (=
+  // PIN) e a senha (= PIN). Mesmo usuário do rosto: mesma janela e mesmos usos.
+  if (credencial) userBody.UserList[0].Password = credencial.senha;
   // A10/N5 (lib/dahua-usos.js): não devolver usos já gastos. Nada mudou → não
   // recria; mesma janela → grava o menor entre o pedido e o que resta no aparelho.
   // Blindagem: sem leitura confiável do aparelho (ou qualquer exceção aqui),
   // cai EXATAMENTE no comportamento antigo — recria com o limite pedido.
   const novo = userBody.UserList[0];
   let impressao = null;
+  let leitura = { lido: false };
   try {
-    impressao = impressaoDoCadastro(novo, cmd.fotoBase64);
-    const leitura = await lerUsuarioDahua(lanRequest, device, userId);
-    if (!leitura.lido) {
-      console.log(`[agente] ${device.nome}: não deu para ler o usuário ${userId} no aparelho — recria com o limite pedido (comportamento antigo)`);
-    } else {
+    impressao = impressaoDoCadastro(novo, cmd.fotoBase64, credencial ? credencial.cartao : null);
+    leitura = await lerUsuarioDahua(lanRequest, device, userId);
+  } catch (e) {
+    leitura = { lido: false };
+    console.log(`[agente] ${device.nome}: falha ao ler o usuário ${idLog} no aparelho (${mascararTexto((e && e.message) || e)})`);
+  }
+
+  // Regra 4 (PIN/QR): credencial NOVA cujo ID já existe no aparelho é usuário
+  // de outra pessoa (o instalador cadastrou à mão com esse número) — o replace
+  // abaixo o APAGARIA. Não remove nem grava nada: a nuvem marca `conflito`.
+  // Exceção: este processo gravou esse usuário (memória A10, inclusive a marca
+  // PARCIAL de um desfazer que falhou) — é o nosso, reenviado porque o
+  // resultado anterior não chegou à nuvem: segue o replace normal.
+  const credencialNova = !!(credencial && credencial.nova);
+  const nossoPelaMemoria = memoriaCadastros.obter(device.id, userId) !== undefined;
+  if (credencialNova && leitura.lido && leitura.usuario && !nossoPelaMemoria) {
+    console.log(`[agente] ${device.nome}: ${idLog} já existe no aparelho e não é nosso — credencial não gravada (conflito)`);
+    return { ok: false, conflito: true, error: 'id ja existe no aparelho' };
+  }
+
+  if (!leitura.lido) {
+    console.log(`[agente] ${device.nome}: não deu para ler o usuário ${idLog} no aparelho — recria com o limite pedido (comportamento antigo)`);
+  } else {
+    try {
       if (leitura.usuario && memoriaCadastros.obter(device.id, userId) === impressao) {
         return { ok: true, faceId: userId, semMudanca: true };
       }
@@ -251,23 +308,28 @@ async function dahuaEnroll(device, cmd) {
         const ajustado = useTimeAGravar(novo, leitura.usuario);
         if (typeof ajustado === 'number') novo.UseTime = ajustado;
         if (typeof pedido === 'number' && pedido >= 0 && !Number.isInteger(Number(leitura.usuario.UseTime))) {
-          console.log(`[agente] ${device.nome}: UseTime restante de ${userId} em formato inesperado (${JSON.stringify(leitura.usuario.UseTime)}) — grava o pedido`);
+          console.log(`[agente] ${device.nome}: UseTime restante de ${idLog} em formato inesperado (${JSON.stringify(leitura.usuario.UseTime)}) — grava o pedido`);
         }
       }
+    } catch (e) {
+      novo.UseTime = typeof cmd.userTimes === 'number' ? cmd.userTimes : -1;
+      console.log(`[agente] ${device.nome}: falha ao conferir usos de ${idLog} (${mascararTexto((e && e.message) || e)}) — recria com o limite pedido`);
     }
-  } catch (e) {
-    novo.UseTime = typeof cmd.userTimes === 'number' ? cmd.userTimes : -1;
-    console.log(`[agente] ${device.nome}: falha ao conferir usos de ${userId} (${(e && e.message) || e}) — recria com o limite pedido`);
   }
 
   // REPLACE LIMPO: remove antes (idempotente). Sem isso, re-sincronizar um rosto
   // que já existe dá "Bad Request" no insertMulti (duplicado) e o cadastro trava
   // em "pendente" para sempre (0 enviados). Remover o usuário leva o rosto junto.
-  await lanRequest(
-    device,
-    'GET',
-    `/cgi-bin/AccessUser.cgi?action=removeMulti&UserIDList[0]=${encodeURIComponent(userId)}`,
-  ).catch(() => {});
+  // Credencial NOVA não remove (salvo se a memória diz que é nosso): ou o ID não
+  // existe (nada a remover) ou não deu para ler — aí só o insertMulti, que o
+  // aparelho recusa se o ID já existir.
+  if (!credencialNova || nossoPelaMemoria) {
+    await lanRequest(
+      device,
+      'GET',
+      `/cgi-bin/AccessUser.cgi?action=removeMulti&UserIDList[0]=${encodeURIComponent(userId)}`,
+    ).catch(() => {});
+  }
 
   // Cria o usuário do zero.
   const u = await lanRequest(
@@ -276,48 +338,233 @@ async function dahuaEnroll(device, cmd) {
     '/cgi-bin/AccessUser.cgi?action=insertMulti',
     { json: userBody },
   );
-  if (!(u.status >= 200 && u.status < 300) || /error/i.test(String(u.raw || ''))) {
+  if (!ok2xx(u)) {
     return {
       ok: false,
       statusCode: u.status,
-      error: `usuário: ${String(u.raw || '').slice(0, 120)}`,
+      error: erroDoAparelho('usuário', u),
     };
   }
 
-  // Sobe o rosto (insert do zero; fallback updateMulti por segurança). O aparelho
-  // extrai a biometria e recusa imagem sem rosto nítido — aí sim é foto ruim.
-  if (cmd.fotoBase64) {
-    const faceBody = { FaceList: [{ UserID: userId, PhotoData: [cmd.fotoBase64] }] };
-    let f = await lanRequest(
-      device,
-      'POST',
-      '/cgi-bin/AccessFace.cgi?action=insertMulti',
-      { json: faceBody },
-    );
-    if (!(f.status >= 200 && f.status < 300) || /error/i.test(String(f.raw || ''))) {
-      f = await lanRequest(
+  // Com credencial, o usuário recém-inserido JÁ abre a porta pelo PIN. Qualquer
+  // falha daqui em diante desfaz o usuário (o insert deu certo, então o ID
+  // estava livre ou era nosso) — senão sobra uma credencial meio gravada que
+  // abre a porta e que, no reenvio com nova=true, viraria "conflito" com o
+  // próprio usuário.
+  const falhar = async (resultado) => {
+    if (credencial) await desfazerUsuario(device, userId);
+    return resultado;
+  };
+
+  try {
+    // Sobe o rosto (insert do zero; fallback updateMulti por segurança). O aparelho
+    // extrai a biometria e recusa imagem sem rosto nítido — aí sim é foto ruim.
+    // Visitante só com credencial (sem foto/consentimento): usuário sem rosto.
+    if (cmd.fotoBase64) {
+      const faceBody = { FaceList: [{ UserID: userId, PhotoData: [cmd.fotoBase64] }] };
+      let f = await lanRequest(
         device,
         'POST',
-        '/cgi-bin/AccessFace.cgi?action=updateMulti',
+        '/cgi-bin/AccessFace.cgi?action=insertMulti',
         { json: faceBody },
       );
+      if (!ok2xx(f)) {
+        f = await lanRequest(
+          device,
+          'POST',
+          '/cgi-bin/AccessFace.cgi?action=updateMulti',
+          { json: faceBody },
+        );
+      }
+      if (!ok2xx(f)) {
+        return falhar({
+          ok: false,
+          statusCode: f.status,
+          error: erroDoAparelho('rosto recusado', f),
+          faceId: userId,
+        });
+      }
     }
-    if (!(f.status >= 200 && f.status < 300) || /error/i.test(String(f.raw || ''))) {
-      return {
-        ok: false,
-        statusCode: f.status,
-        error: `rosto recusado: ${String(f.raw || '').slice(0, 120)}`,
-        faceId: userId,
-      };
+
+    let cartao; // 'gravado' | 'nao_gravado' | undefined (sem cartão pedido)
+    if (credencial) {
+      // O usuário agora é nosso (recriado ou inserido do zero): cartão que tenha
+      // sobrado com este UserID (PIN reaproveitado de uma visita antiga, firmware
+      // que não apaga o cartão junto com o usuário) sai antes — senão o QR velho
+      // abriria a porta como o visitante novo.
+      // 1) Os que a nuvem conhece (`cartoesAntigos`) saem por número — funciona
+      //    mesmo em firmware sem a consulta da tabela de cartões.
+      await removerCartoesPorNumero(device, credencial.cartoesAntigos);
+      // 2) Conferência pela tabela de cartões (recordFinder AccessControlCard):
+      //    - cartão antigo CONFIRMADO no usuário mesmo depois de remover → um QR
+      //      velho abriria a porta: desfaz o usuário (fail-closed);
+      //    - conferência que não roda (firmware sem a consulta, resposta cheia
+      //      ou ilegível) → fica o PIN (e o rosto), o cartão novo NÃO é gravado
+      //      (`cartao: 'nao_gravado'`). O PIN é o principal; o QR fica de fora.
+      const limpeza = await removerCartoesDoUsuario(device, userId);
+      if (!limpeza.ok && limpeza.restante) {
+        console.log(`[agente] ${device.nome}: cartão antigo de ${idLog} continua no aparelho — credencial desfeita`);
+        return falhar({
+          ok: false,
+          error: 'cartão antigo do usuário continua no aparelho depois de remover',
+          faceId: userId,
+        });
+      }
+      if (!limpeza.ok && credencial.cartao) {
+        console.log(`[agente] ${device.nome}: cartões de ${idLog} não conferidos (${limpeza.motivo}) — grava só o PIN, sem o QR`);
+        cartao = 'nao_gravado';
+      } else if (credencial.cartao) {
+        // QR do facial: o número do QR vira um cartão do mesmo usuário.
+        const c = await lanRequest(
+          device,
+          'POST',
+          '/cgi-bin/AccessCard.cgi?action=insertMulti',
+          { json: { CardList: [{ CardNo: credencial.cartao, UserID: userId, CardType: 0, CardStatus: 0 }] } },
+        );
+        if (!ok2xx(c)) {
+          console.log(`[agente] ${device.nome}: cartão (QR) de ${idLog} recusado pelo aparelho (HTTP ${c.status}) — credencial desfeita`);
+          return falhar({
+            ok: false,
+            statusCode: c.status,
+            error: erroDoAparelho('cartão (QR) recusado', c),
+            faceId: userId,
+          });
+        }
+        cartao = 'gravado';
+      }
+    }
+    // Cartão não gravado: o usuário fica e é NOSSO — marca CADASTRO_PARCIAL (um
+    // reenvio com nova=true substitui em vez de dar conflito) e nunca vira
+    // "semMudanca" (o próximo sync tenta o QR de novo).
+    if (cartao === 'nao_gravado') memoriaCadastros.gravar(device.id, userId, CADASTRO_PARCIAL);
+    else if (impressao) memoriaCadastros.gravar(device.id, userId, impressao);
+    return cartao ? { ok: true, faceId: userId, cartao } : { ok: true, faceId: userId };
+  } catch (e) {
+    // lanRequest REJEITA em timeout/ECONNRESET (a subida do rosto, com a
+    // extração da biometria, é a candidata mais provável): sem isto o usuário
+    // recém-inserido ficava com o PIN funcionando, sem desfazer.
+    if (!credencial) throw e;
+    console.log(`[agente] ${device.nome}: falha depois de gravar ${idLog} (${mascararTexto((e && e.message) || e)}) — credencial desfeita`);
+    return falhar({
+      ok: false,
+      error: `falha depois de gravar o usuário: ${mascararTexto((e && e.message) || e).slice(0, 120)}`,
+      faceId: userId,
+    });
+  }
+}
+
+/** Remove cartões pelo número, um por vez (melhor esforço; os números nunca vão para o log). */
+async function removerCartoesPorNumero(device, numeros) {
+  let falhas = 0;
+  for (const n of numeros || []) {
+    try {
+      await lanRequest(device, 'GET', `/cgi-bin/AccessCard.cgi?action=removeMulti&CardNoList[0]=${encodeURIComponent(n)}`);
+    } catch {
+      falhas++;
     }
   }
-  if (impressao) memoriaCadastros.gravar(device.id, userId, impressao);
-  return { ok: true, faceId: userId };
+  if (falhas) console.log(`[agente] ${device.nome}: ${falhas} cartão(ões) antigo(s) sem resposta ao remover`);
+}
+
+// Marca na memória A10 de um usuário nosso que ficou no aparelho porque o
+// desfazer falhou: o próximo cadastro com nova=true o substitui (não é
+// conflito). Nunca é igual a uma impressão (hash), então não vira "semMudanca".
+const CADASTRO_PARCIAL = 'parcial';
+
+/**
+ * Desfaz o usuário recém-inserido (credencial meio gravada). Se a remoção não
+ * for confirmada, o usuário fica marcado como NOSSO na memória (ver
+ * CADASTRO_PARCIAL) e o próximo cadastro o substitui.
+ */
+async function desfazerUsuario(device, userId) {
+  memoriaCadastros.esquecer(device.id, userId);
+  try {
+    const r = await lanRequest(
+      device,
+      'GET',
+      `/cgi-bin/AccessUser.cgi?action=removeMulti&UserIDList[0]=${encodeURIComponent(userId)}`,
+    );
+    if (okFromCgi(r).ok) return true;
+  } catch {
+    /* cai no aviso abaixo */
+  }
+  memoriaCadastros.gravar(device.id, userId, CADASTRO_PARCIAL);
+  console.log(`[agente] ${device.nome}: não deu para desfazer o usuário ${mascararId(userId)} — fica marcado como nosso para o próximo cadastro substituir`);
+  return false;
+}
+
+// Teto do recordFinder (ver CORTE_DO_APARELHO): resposta com esse tanto de
+// cartões pode estar cortada — não dá para afirmar que não sobrou nenhum.
+const LIMITE_CARTOES = 1024;
+
+/**
+ * Cartões do aparelho com este UserID (tabela AccessControlCard). O filtro
+ * `condition.UserID` pode ser ignorado pelo firmware, então a lista é filtrada
+ * aqui pelo UserID exato. `{ lido:false, motivo }` quando a resposta não é
+ * HTTP 2xx, não traz `found=` ou veio cheia (inconclusiva).
+ */
+async function lerCartoesDoUsuario(device, userId) {
+  const res = await lanRequest(
+    device,
+    'GET',
+    `/cgi-bin/recordFinder.cgi?action=find&name=AccessControlCard&condition.UserID=${encodeURIComponent(userId)}&count=${LIMITE_CARTOES}`,
+  );
+  if (!(res.status >= 200 && res.status < 300)) return { lido: false, motivo: `HTTP ${res.status} ao listar cartões` };
+  const raw = String(res.raw || '');
+  const found = raw.match(/^\s*found=(\d+)\s*$/m);
+  if (!found) return { lido: false, motivo: 'lista de cartões não interpretável' };
+  const registros = parseDahuaINI(raw);
+  if (Number(found[1]) >= LIMITE_CARTOES || registros.length >= LIMITE_CARTOES) {
+    return { lido: false, motivo: 'lista de cartões cheia (pode estar cortada)' };
+  }
+  const cartoes = registros
+    .filter((r) => String(r.UserID || '').trim() === userId && String(r.CardNo || '').trim())
+    .map((r) => String(r.CardNo).trim());
+  return { lido: true, cartoes };
+}
+
+/**
+ * Remove os cartões que sobraram com `userId` (PIN reaproveitado; firmware que
+ * não apaga o cartão junto com o usuário) e CONFERE relendo a lista. Devolve
+ * `{ ok:true }` só quando a leitura (e a releitura, se removeu algo) confirma
+ * que não sobrou nenhum; senão `{ ok:false, motivo }` — com `restante: true`
+ * quando a releitura CONFIRMA cartão que não saiu (sem `restante`, a conferência
+ * só não rodou). Quem chama decide o que é bloqueante.
+ */
+async function removerCartoesDoUsuario(device, userId) {
+  const idLog = mascararId(userId);
+  let achou = false;
+  try {
+    const antes = await lerCartoesDoUsuario(device, userId);
+    if (!antes.lido) return { ok: false, motivo: antes.motivo };
+    if (antes.cartoes.length === 0) return { ok: true };
+    // Daqui em diante há cartão antigo CONFIRMADO no usuário: qualquer coisa
+    // que não confirme a saída dele (exceção, releitura ilegível) é
+    // `restante` — fail-closed, nunca "a conferência não rodou".
+    achou = true;
+    const lista = antes.cartoes.map((c, i) => `CardNoList[${i}]=${encodeURIComponent(c)}`).join('&');
+    await lanRequest(device, 'GET', `/cgi-bin/AccessCard.cgi?action=removeMulti&${lista}`);
+    const depois = await lerCartoesDoUsuario(device, userId);
+    if (!depois.lido) return { ok: false, restante: true, motivo: `conferência depois de remover: ${depois.motivo}` };
+    if (depois.cartoes.length > 0) return { ok: false, restante: true, motivo: 'cartão antigo continua no aparelho depois de remover' };
+    console.log(`[agente] ${device.nome}: ${antes.cartoes.length} cartão(ões) antigo(s) de ${idLog} removido(s)`);
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, ...(achou ? { restante: true } : {}), motivo: mascararTexto((e && e.message) || e) };
+  }
+}
+
+/** Remoção (comando ou varredura): cartões de um ID de credencial saem junto — melhor esforço, com log. */
+async function removerCartoesNaRemocao(device, userId) {
+  if (!ID_DE_CREDENCIAL.test(String(userId))) return;
+  const r = await removerCartoesDoUsuario(device, String(userId));
+  if (!r.ok) console.log(`[agente] ${device.nome}: cartões de ${mascararId(userId)} não conferidos na remoção (${r.motivo})`);
 }
 
 /** VALIDADO ao vivo: array vai como query-param (?UserIDList[0]=id), não JSON. */
 async function removerUsuario(device, cmd) {
   memoriaCadastros.esquecer(device.id, String(cmd.faceId));
+  const idLog = mascararId(cmd.faceId);
   const res = await lanRequest(
     device,
     'GET',
@@ -326,18 +573,23 @@ async function removerUsuario(device, cmd) {
   // 200 com "Error" no corpo é recusa: não pode contar como removido, senão
   // a nuvem dá o acesso por encerrado com o rosto ainda no aparelho.
   const r = okFromCgi(res);
-  if (r.ok) return r;
+  // PIN/QR: a credencial sai inteira — cartão (QR) que tenha sobrado com o ID.
+  if (r.ok) {
+    await removerCartoesNaRemocao(device, cmd.faceId);
+    return r;
+  }
   // A8 (blindagem): remover quem NÃO existe no aparelho responde erro em alguns
   // firmwares. Confere: se o usuário não está lá, conta como removido (senão
   // vira falha eterna na fila). Leitura não confiável → mantém o erro.
   try {
     const leitura = await lerUsuarioDahua(lanRequest, device, String(cmd.faceId));
     if (leitura.lido && !leitura.usuario) {
-      console.log(`[agente] ${device.nome}: remoção de ${cmd.faceId} respondeu erro, mas o usuário não está no aparelho — conta como removido`);
+      console.log(`[agente] ${device.nome}: remoção de ${idLog} respondeu erro, mas o usuário não está no aparelho — conta como removido`);
+      await removerCartoesNaRemocao(device, cmd.faceId);
       return { ok: true, jaAusente: true };
     }
   } catch (e) {
-    console.log(`[agente] ${device.nome}: falha ao conferir remoção de ${cmd.faceId} (${(e && e.message) || e})`);
+    console.log(`[agente] ${device.nome}: falha ao conferir remoção de ${idLog} (${mascararTexto((e && e.message) || e)})`);
   }
   return r;
 }
@@ -481,6 +733,8 @@ async function removerUsuarios(device, cmd) {
       error: `Resposta não interpretável do aparelho ao remover usuários (UserInfo.removeMulti): ${trecho(res)}`,
     };
   }
+  // PIN/QR (varredura de fantasmas): credencial órfã sai com o cartão (QR).
+  for (const id of userIds) await removerCartoesNaRemocao(device, id);
   return { ok: true };
 }
 
@@ -603,9 +857,10 @@ function configurarInterfone(device, entrada, cmd) {
 // Aparelhos Dahua/Intelbras não fazem push HTTP para uma URL: eles MANTÊM um
 // stream (multipart) em /cgi-bin/eventManager.cgi?action=attach. Assinamos
 // esse stream e, a cada rosto reconhecido (evento _DoorFace_ com UserID !=
-// FFFFFF), repassamos o evento cru para `aoEvento`. Quem chama (hoje
-// index.js, na Supervisor da tarefa 6) decide o que fazer com o evento —
-// aqui só falamos o protocolo do aparelho.
+// FFFFFF), repassamos o evento cru para `aoEvento`; a cada abertura por
+// senha/cartão/QR (evento AccessControl), `{ UserID, metodo }` (ver
+// `consumeDahuaEvents`). Quem chama (hoje index.js, na Supervisor da tarefa 6)
+// decide o que fazer com o evento — aqui só falamos o protocolo do aparelho.
 
 /**
  * Abre o stream e mantém reconectando enquanto ninguém chamar `parar()`. O
@@ -766,17 +1021,72 @@ function dahuaAttachOnce(device, aoEvento, aoConectar, controle = {}) {
   });
 }
 
+// PIN/QR no facial: `Method` do evento AccessControl / do registro do log
+// (AccessControlCardRec) → como a pessoa passou. 15 = rosto (o ao vivo já vem
+// pelo _DoorFace_). Método fora da tabela → null (4 é abertura remota na
+// tabela da Dahua, não cartão).
+const METODO_POR_METHOD = {
+  0: 'senha',
+  21: 'senha',
+  26: 'senha',
+  1: 'cartao',
+  14: 'qr',
+  43: 'qr',
+  15: 'face',
+};
+
+function metodoDoMethod(method) {
+  const s = method === undefined || method === null ? '' : String(method).trim();
+  if (!/^\d+$/.test(s)) return null;
+  return Object.prototype.hasOwnProperty.call(METODO_POR_METHOD, Number(s)) ? METODO_POR_METHOD[Number(s)] : null;
+}
+
+/**
+ * Abertura por senha/cartão/QR no evento ao vivo `AccessControl`: só a de
+ * SUCESSO (Status 1, ErrorCode 0 — ausente conta como 0, mesmo critério do
+ * replay e de `forwardAccessEvent`) e com UserID. Rosto (Method 15) é
+ * ignorado: o mesmo acesso já chegou como `_DoorFace_` — contar os dois
+ * duplicaria a passagem. Devolve só `{ UserID, metodo }`: o número do
+ * cartão/QR e a senha nunca saem daqui.
+ */
+function acessoPorCredencial(dados) {
+  if (!dados || typeof dados !== 'object') return null;
+  if (Number(dados.Status) !== 1) return null;
+  if (dados.ErrorCode != null && String(dados.ErrorCode).trim() !== '0') return null;
+  const userId = dados.UserID === undefined || dados.UserID === null ? '' : String(dados.UserID).trim();
+  if (!userId) return null;
+  const metodo = metodoDoMethod(dados.Method);
+  if (!metodo || metodo === 'face') return null;
+  return { UserID: userId, metodo };
+}
+
+// Códigos do stream que viram acesso. `AccessControl;` com o `;` para não
+// pegar outro código que só comece igual.
+const CODIGO_ROSTO = 'Code=_DoorFace_';
+const CODIGO_CREDENCIAL = 'Code=AccessControl;';
+
+function proximoCodigo(buf) {
+  const iRosto = buf.indexOf(CODIGO_ROSTO);
+  const iCred = buf.indexOf(CODIGO_CREDENCIAL);
+  if (iRosto < 0 && iCred < 0) return null;
+  if (iCred < 0 || (iRosto >= 0 && iRosto < iCred)) return { i: iRosto, codigo: CODIGO_ROSTO };
+  return { i: iCred, codigo: CODIGO_CREDENCIAL };
+}
+
 /**
  * Consome eventos completos do buffer (separados por --myboundary) e devolve o
- * trecho final ainda incompleto. Só processa o evento de acesso (_DoorFace_).
+ * trecho final ainda incompleto. Processa o reconhecimento facial (_DoorFace_,
+ * repassado cru como sempre) e a abertura por senha/cartão/QR (AccessControl,
+ * repassada como `{ UserID, metodo }` — ver `acessoPorCredencial`), na ordem
+ * em que chegaram.
  */
 function consumeDahuaEvents(buf, onData) {
   let restante = buf;
   // eslint-disable-next-line no-constant-condition
   while (true) {
-    const iCode = restante.indexOf('Code=_DoorFace_');
-    if (iCode < 0) break;
-    const iData = restante.indexOf('data=', iCode);
+    const prox = proximoCodigo(restante);
+    if (!prox) break;
+    const iData = restante.indexOf('data=', prox.i);
     if (iData < 0) break; // cabeçalho chegou, corpo ainda não
     const iChave = restante.indexOf('{', iData);
     if (iChave < 0) break;
@@ -785,14 +1095,20 @@ function consumeDahuaEvents(buf, onData) {
     const bruto = restante.slice(iChave, fim);
     restante = restante.slice(fim);
     try {
-      onData(JSON.parse(bruto));
+      const dados = JSON.parse(bruto);
+      if (prox.codigo === CODIGO_ROSTO) {
+        onData(dados);
+      } else {
+        const acesso = acessoPorCredencial(dados);
+        if (acesso) onData(acesso);
+      }
     } catch {
       /* JSON inválido — ignora */
     }
   }
   // Sem acesso pendente à vista, guarda só o trecho depois do último boundary:
   // o resto é heartbeat/evento de outro tipo e faria o buffer crescer à toa.
-  if (restante.indexOf('Code=_DoorFace_') < 0) {
+  if (!proximoCodigo(restante)) {
     const ultimo = restante.lastIndexOf('--myboundary');
     if (ultimo > 0) restante = restante.slice(ultimo);
   }
@@ -948,35 +1264,59 @@ async function buscarDesde(device, marca) {
   if (janela.length === 0) return { eventos: [], novaMarca: marca };
   const maxRecNo = janela.reduce((m, r) => Math.max(m, recNo(r)), marca);
 
-  // O log interno guarda TAMBÉM as tentativas NEGADAS pelo aparelho
-  // (ErrorCode != 0, ex.: 16 = sem saldo/na regra). Reenviar negada como
-  // acesso corrompe a auditoria (vira "entrada" falsa na nuvem). Só
-  // passagens de sucesso (ErrorCode 0/ausente) com UserID viram evento.
+  return { eventos: eventosDoReplay(device, janela), novaMarca: maxRecNo };
+}
+
+/**
+ * Registro do log para a linha de diagnóstico: sem senha, sem número do
+ * cartão/QR e com o UserID mascarado se for um PIN (PIN/QR no facial — uma
+ * tentativa de senha errada também cai aqui, com o que foi digitado).
+ */
+function registroParaLog(r) {
+  const c = { ...r };
+  delete c.Password;
+  if (c.CardNo) c.CardNo = '***';
+  if (c.UserID) c.UserID = mascararId(String(c.UserID).trim());
+  return JSON.stringify(c).slice(0, 300);
+}
+
+/**
+ * Registros do log (AccessControlCardRec) → eventos para a nuvem.
+ *
+ * O log interno guarda TAMBÉM as tentativas NEGADAS pelo aparelho
+ * (ErrorCode != 0, ex.: 16 = sem saldo/na regra). Reenviar negada como
+ * acesso corrompe a auditoria (vira "entrada" falsa na nuvem). Só
+ * passagens de sucesso (ErrorCode 0/ausente) com UserID viram evento.
+ *
+ * PIN/QR no facial: cada evento leva `metodo` pelo `Method` do registro
+ * (senha/cartão/QR); sem `Method` ou fora da tabela, 'face' (como sempre foi).
+ * O número do cartão/QR não segue no evento.
+ */
+function eventosDoReplay(device, janela) {
   const negadoNoAparelho = (r) =>
     r.ErrorCode != null && String(r.ErrorCode).trim() !== '0';
-  // Diagnóstico: loga cru o que foi pulado, em vez de sumir calado.
+  // Diagnóstico: loga o que foi pulado, em vez de sumir calado.
   for (const r of janela) {
     if (!r.UserID || r.UserID.trim() === '') {
       console.log(
-        `[agente] ${device.nome}: registro offline IGNORADO (sem UserID): ${JSON.stringify(r).slice(0, 300)}`,
+        `[agente] ${device.nome}: registro offline IGNORADO (sem UserID): ${registroParaLog(r)}`,
       );
     } else if (negadoNoAparelho(r)) {
       console.log(
-        `[agente] ${device.nome}: registro offline IGNORADO (negado no aparelho, ErrorCode ${r.ErrorCode}): ${JSON.stringify(r).slice(0, 300)}`,
+        `[agente] ${device.nome}: registro offline IGNORADO (negado no aparelho, ErrorCode ${r.ErrorCode}): ${registroParaLog(r)}`,
       );
     }
   }
-  const eventos = janela
+  return janela
     .filter((r) => r.UserID && r.UserID.trim() !== '' && !negadoNoAparelho(r))
     .sort((a, b) => parseInt(a.RecNo, 10) - parseInt(b.RecNo, 10))
     .map((r) => ({
       UserID: r.UserID,
-      CardNo: r.CardNo,
       Similarity: 100,
       timestamp: dahuaEpochToISO(r.CreateTime),
       _marca: parseInt(r.RecNo, 10),
+      metodo: metodoDoMethod(r.Method) || 'face',
     }));
-  return { eventos, novaMarca: maxRecNo };
 }
 
 // ---------- Extra: avança a marca d'água enquanto online (não é do contrato) ----------
@@ -1083,8 +1423,13 @@ async function acertarRelogio(device, force = false) {
   }
 }
 
+// PIN/QR no facial: Dahua/Intelbras grava ID + senha (o visitante digita o
+// ID e a senha) e lê o QR do passe como cartão. Ver registro.js.
+const capacidades = Object.freeze({ senha: 'id_e_senha', qr: true });
+
 module.exports = {
   id: 'dahua-facial',
+  capacidades,
   configurar,
   testar,
   executar,
@@ -1100,4 +1445,7 @@ module.exports = {
   configurarInterfone,
   // Exposto para teste (decisão de pausa do laço de `escutar`).
   pausaAntesDeReabrir,
+  // Expostos para teste: parser do stream e eventos do replay (PIN/QR).
+  consumeDahuaEvents,
+  eventosDoReplay,
 };
