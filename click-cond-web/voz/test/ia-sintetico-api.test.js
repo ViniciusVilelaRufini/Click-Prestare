@@ -121,12 +121,17 @@ test('unidade pelo nome do morador (bancada 29/11): como a API — rótulo que n
   assert.deepEqual(await api7.iaUnidade(1, undefined, 'mariana albuquerque'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
   assert.equal(api7.estado.id_apartamento, 5);
   assert.deepEqual(api7.chamadas[0].args, { nome_morador: 'mariana albuquerque' });
-  // Revisão C1: depois de achada pelo nome, qualquer consulta devolve a mesma resposta.
+  // Revisão C1: depois de achada pelo nome, o nome de novo e o texto que não acha devolvem a mesma resposta.
+  // Integração (12/12, unidade#6), como a API: antes do pedido, a unidade dita depois troca a do nome.
   const { api: api6 } = montar({ cadastro });
   await api6.iaUnidade(1, undefined, 'Mariana Albuquerque');
-  assert.deepEqual(await api6.iaUnidade(1, 'bloco A 106'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
-  assert.deepEqual(await api6.iaUnidade(1, 'bloco C 410'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+  assert.deepEqual(await api6.iaUnidade(1, undefined, 'Paulo Reis'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
+  assert.deepEqual(await api6.iaUnidade(1, 'não sei'), { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME });
   assert.equal(api6.estado.id_apartamento, 5);
+  const dita = await api6.iaUnidade(1, 'bloco A 106');
+  assert.equal(dita.encontrada, true);
+  assert.notEqual(dita.rotulo, ROTULO_PELO_NOME);
+  assert.notEqual(api6.estado.id_apartamento, 5);
   // facial_unidade: nunca consulta — a mesma neutra para quem mora na discada (M1) e para quem não mora.
   const { api: api2 } = montar({ cadastro, chamada: { tipo: 'facial_unidade', unidade: 'A 106' } });
   assert.deepEqual(await api2.iaUnidade(1, undefined, 'Mariana Albuquerque'), neutra);

@@ -109,7 +109,7 @@ const MOTIVOS_CHAMADA_RESPONSAVEL: ReadonlySet<string> = new Set(['emergencia', 
  *  (M2: saber quem atendeu); a voz não o repassa ao modelo. */
 export type RespostaResponsavel =
   | { ok: true; destino: 'responsavel'; chamando: number; toque_s: number; ids: number[] }
-  | { ok: false; motivo: 'motivo_invalido' | 'sem_responsavel' | 'nao_permitido' };
+  | { ok: false; motivo: 'motivo_invalido' | 'sem_responsavel' | 'nao_permitido' | 'ja_autorizado' };
 
 export interface PedidoIaEntrada {
   nome?: unknown;
@@ -799,7 +799,12 @@ export class InterfoneIaService {
     await this.contar(c.id, 'unidade');
     // Revisão C1: depois de a unidade vir pelo nome, toda consulta devolve a mesma resposta (nem o
     // texto pode comparar com a unidade escondida).
-    if (await this.estadoComp.obter(`interfone:ia:pelo_nome:${c.id}`)) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+    const peloNome = { encontrada: true as const, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+    const achadaPeloNome = !!(await this.estadoComp.obter(`interfone:ia:pelo_nome:${c.id}`));
+    // Integração dos desencontros (12/12, unidade#6): a unidade achada pelo nome travava a chamada ("é o Roberto"
+    // dito pelo visitante, homônimo). Antes do pedido, a unidade que a pessoa diz depois troca a do nome — sempre
+    // que ela existe, igual ou não à escondida (a resposta não compara as duas); com pedido, nada muda.
+    if (achadaPeloNome && (!t || (await this.prisma.interfone_Pedidos.count({ where: { id_chamada: c.id } })) > 0)) return peloNome;
     const facial = c.id_facial
       ? await this.prisma.facial_Devices.findFirst({ where: { id: c.id_facial }, select: { interfone_blocos: true } })
       : null;
@@ -818,11 +823,15 @@ export class InterfoneIaService {
       await this.guardarNumero(c.id, numeroDaUnidade(texto, aptos));
       if (r.tipo === 'achou') {
         const a = r.apto;
-        if (await this.fixarUnidade(c, a.id)) return { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) };
+        if (await this.fixarUnidade(c, a.id)) {
+          if (achadaPeloNome) await this.estadoComp.definir(`interfone:ia:pelo_nome:${c.id}`, false, USOS_VALIDADE_MS);
+          return { encontrada: true, rotulo: rotuloAptoBloco(a.apto, a.bloco) };
+        }
         // Desencontros 12/12 (unidade#12): "digitei errado, é o 107" na chamada discada — a outra unidade existe,
         // mas a chamada é da discada: a IA orienta chamar de novo (antes dizia que não achou).
         return c.tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
       }
+      if (achadaPeloNome) return peloNome; // a unidade dita não achou: fica a do nome
       if (!nome) {
         if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
         return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
@@ -1364,6 +1373,9 @@ export class InterfoneIaService {
     if (!emergencia && (await this.moradorNegou(c.id))) return { ok: false, motivo: 'nao_permitido' };
     // Revisão final F6/F19/F35: "morador não atende" só depois de tentar o morador nesta chamada
     // (chamar_morador ou um aviso pelo app). Antes de contar: a IA pode tentar de novo depois.
+    // Integração dos desencontros (12/12, sim-nao#11): a oferta do plantão e o "O morador autorizou" chegavam
+    // juntos e o "Pode" da pessoa tocava o plantão para quem já estava autorizado. Antes de contar.
+    if (m === 'sem_resposta' && (await this.moradorAutorizou(c.id))) return { ok: false, motivo: 'ja_autorizado' };
     if (m === 'sem_resposta' && !(await this.tentouMorador(c))) return { ok: false, motivo: 'nao_permitido' };
     await this.contar(c.id, 'responsavel');
     // Pessoa bloqueada não vira toque; emergência passa (é a vida de alguém, não a visita), mas com a
@@ -1469,6 +1481,11 @@ export class InterfoneIaService {
   }
 
   /** Algum pedido desta chamada foi negado pelo morador (Ruling 11/12, I1). */
+  private async moradorAutorizou(idChamada: number): Promise<boolean> {
+    const autorizado = await this.prisma.interfone_Pedidos.findFirst({ where: { id_chamada: idChamada, estado: 'autorizado' }, select: { id: true } });
+    return !!autorizado;
+  }
+
   private async moradorNegou(idChamada: number): Promise<boolean> {
     const negado = await this.prisma.interfone_Pedidos.findFirst({ where: { id_chamada: idChamada, estado: 'negado' }, select: { id: true } });
     return !!negado;

@@ -681,13 +681,30 @@ describe('portaria virtual — identificar_unidade pelo nome do morador (bancada
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Carla Vieira' })).resolves.toEqual(constante);
     await expect(m.ctrl.unidade(TOKEN, id, { nome_morador: 'Bruno Lima' })).resolves.toEqual(constante);
     expect(chamadaRow(m, id).id_apartamento).toBe(100);
-    // Sem pedido também (troca pelo texto não acontece).
+    // Integração dos desencontros (12/12, unidade#6): sem pedido, a unidade que a pessoa diz depois troca a do
+    // nome (homônimo, "é o Roberto" dito pelo visitante) — igual ou não à escondida, a resposta é a da unidade
+    // dita; o que não acha uma unidade, e o nome de novo, seguem a resposta constante.
     const m2 = montar();
     comMaisMoradores(m2);
+    m2.ia.limites = { ...m2.ia.limites, unidade: 10 };
     const id2 = await portaria(m2);
     await m2.ctrl.unidade(TOKEN, id2, { nome_morador: 'Carla Vieira' });
-    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco A 106' })).resolves.toEqual(constante);
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: 'não sei' })).resolves.toEqual(constante);
+    await expect(m2.ctrl.unidade(TOKEN, id2, { nome_morador: 'Joaquim Pereira' })).resolves.toEqual(constante);
     expect(chamadaRow(m2, id2).id_apartamento).toBe(200);
+    const dita = await m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco A 106' });
+    expect(dita).toMatchObject({ encontrada: true });
+    expect(dita.encontrada && dita.rotulo).not.toBe(ROTULO_PELO_NOME);
+    expect(chamadaRow(m2, id2).id_apartamento).toBe(100);
+    // Trocada pela dita, a marca do nome sai: a consulta seguinte compara pelo texto como sempre.
+    await expect(m2.ctrl.unidade(TOKEN, id2, { texto: 'bloco A 106' })).resolves.toEqual(dita);
+    // A própria unidade escondida dita também responde pelo rótulo dela (a resposta não compara as duas).
+    const m3 = montar();
+    comMaisMoradores(m3);
+    const id3 = await portaria(m3);
+    await m3.ctrl.unidade(TOKEN, id3, { nome_morador: 'Carla Vieira' });
+    await expect(m3.ctrl.unidade(TOKEN, id3, { texto: 'bloco A 201' })).resolves.toMatchObject({ encontrada: true });
+    expect(chamadaRow(m3, id3).id_apartamento).toBe(200);
   });
 
   it('revisão M1: teto de vínculos lidos → a neutra (falha fechado)', async () => {
@@ -2054,6 +2071,20 @@ describe('portaria virtual — chamar_responsavel', () => {
     m.tabelas['interfone_Pedidos'].push({ id: 900, id_chamada: id2, id_condominio: 1, estado: 'expirado', origem: 'ia', created_at: new Date(AGORA) });
     m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
     await expect(m.ctrl.responsavel(TOKEN, id2, { motivo: 'sem_resposta' })).resolves.toMatchObject({ ok: true, chamando: 1 });
+  });
+
+  // Integração dos desencontros (12/12, sim-nao#11): a oferta do plantão e o "O morador autorizou" juntas — o
+  // "Pode" da pessoa não toca o plantão para quem já foi autorizado (nem gasta o uso).
+  it('sem_resposta com o pedido da chamada já autorizado → ja_autorizado, sem tocar; a emergência passa', async () => {
+    const m = montar({ plantao: true });
+    const id = await chamada(m);
+    m.tabelas['interfone_Pedidos'].push({ id: 901, id_chamada: id, id_condominio: 1, estado: 'autorizado', origem: 'ia', created_at: new Date(AGORA) });
+    for (let i = 0; i < 4; i++) {
+      await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'sem_resposta' })).resolves.toEqual({ ok: false, motivo: 'ja_autorizado' });
+    }
+    expect(m.push.tocar).not.toHaveBeenCalled();
+    m.push.tocar.mockResolvedValueOnce({ tocou: 1, semApp: 0, ids: [9] });
+    await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'emergencia' })).resolves.toMatchObject({ ok: true });
   });
 
   describe('sem_resposta só depois de o morador ter sido tentado de verdade (Ruling 40 refinado, 11/12)', () => {

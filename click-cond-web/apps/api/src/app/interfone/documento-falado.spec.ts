@@ -95,6 +95,13 @@ describe('documentoFalado — outros documentos, órgão emissor e CPF em grupos
     expect(ok('quatrocentos e cinquenta e três')).toBe('invalido');
     expect(ok('quatrocentos e cinquenta e três', 'rg')).toBe('invalido');
   });
+
+  // Integração (12/12): o serviço de voz manda até 120 caracteres (o CPF por extenso); o lido vai a um VARCHAR(50).
+  it('o documento lido com mais de 50 caracteres é inválido (a IA pergunta de novo)', () => {
+    expect(ok('1'.repeat(51))).toBe('invalido');
+    expect(ok('um '.repeat(51).trim(), 'rg')).toBe('invalido');
+    expect(documentoFalado('1'.repeat(50)).invalido).toBe(false);
+  });
 });
 
 describe('tipoDoDocumentoDito — o RG mandado como cpf (desencontros 12/12, documento#7)', () => {

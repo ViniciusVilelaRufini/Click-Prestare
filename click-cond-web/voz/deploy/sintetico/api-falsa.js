@@ -334,8 +334,10 @@ export function criarApiFalsa({
       // Desencontros 12/12: sem o tratamento ("Dona Mariana"), como a API.
       const nome = temNome ? semTratamento(textoObrigatorio(nomeMorador, 'nome_morador')) : null;
       contar('unidade');
-      // Revisão C1: achada pelo nome, toda consulta seguinte devolve a mesma resposta.
-      if (estado.unidade_pelo_nome) return { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+      // Revisão C1: achada pelo nome, toda consulta seguinte devolve a mesma resposta. Integração (12/12,
+      // unidade#6), como a API: antes do pedido, a unidade dita depois troca a do nome.
+      const peloNome = { encontrada: true, rotulo: ROTULO_PELO_NOME, diga: FALA_PELO_NOME };
+      if (estado.unidade_pelo_nome && (!t || estado.pedidos.length > 0)) return peloNome;
       if (t) {
         // Desencontros 12/12 (como a API): a escolha do bloco sem o número ("B", "o bê", "do A") junta o número da
         // consulta anterior; na discada, outra unidade dita vem com a orientação de chamar de novo.
@@ -344,9 +346,13 @@ export function criarApiFalsa({
         estado.numero_unidade = numeroDaUnidade(texto, unidades) ?? estado.numero_unidade;
         if (r.tipo === 'achou') {
           const a = r.apto;
-          if (fixarUnidade(a.id)) return { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) };
+          if (fixarUnidade(a.id)) {
+            estado.unidade_pelo_nome = false;
+            return { encontrada: true, rotulo: formatarApto(a.apto, a.bloco) };
+          }
           return tipo === 'facial_unidade' ? { encontrada: false, orientacao: ORIENTACAO_OUTRA_UNIDADE } : { encontrada: false };
         }
+        if (estado.unidade_pelo_nome) return peloNome;
         if (!nome) {
           if (r.tipo === 'ambiguo') return { encontrada: false, blocos: r.blocos };
           return r.tipo === 'outro_portao' ? { encontrada: false, orientacao: ORIENTACAO_OUTRO_PORTAO } : { encontrada: false };
@@ -479,6 +485,8 @@ export function criarApiFalsa({
     // C01 (revisão 12/12): o nome dito vai junto (registrado; o cadastro de exemplo não tem bloqueio pelo nome).
     iaResponsavel: (id, { motivo, resumo, nome } = {}) => registrar('responsavel', { motivo, resumo, ...(nome ? { nome } : {}) }, async () => {
       if (!MOTIVOS_RESPONSAVEL.includes(motivo)) return { ok: false, motivo: 'motivo_invalido' };
+      // Integração (12/12, sim-nao#11), como a API: o pedido já autorizado não toca o plantão no sem_resposta.
+      if (motivo === 'sem_resposta' && estado.pedidos.some((p) => p.estado === 'autorizado')) return { ok: false, motivo: 'ja_autorizado' };
       contar('responsavel');
       const r = cadastro.responsaveis ?? {};
       // Pedido negado por bloqueio não vira toque, menos na emergência (interfone-ia.service.ts).

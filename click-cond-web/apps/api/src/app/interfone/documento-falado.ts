@@ -161,6 +161,17 @@ function cpfEmGrupos(bruto: string): string | null {
  * quando forma um CPF de dígito certo (cpfEmGrupos).
  */
 export function documentoFalado(v: unknown, tipo?: unknown): { texto: string | null; invalido: boolean } {
+  const r = documentoFaladoLido(v, tipo);
+  // Integração dos desencontros (12/12): o serviço de voz passou a mandar o documento como a IA anotou (até 120
+  // caracteres, o CPF por extenso); o que sai daqui vai a Interfone_Pedidos.documento (50). Mais que isso não é
+  // um documento: a IA pergunta de novo.
+  return r.texto && r.texto.length > DOCUMENTO_LIDO_MAX ? { texto: null, invalido: true } : r;
+}
+
+/** Interfone_Pedidos.documento (VARCHAR 50). */
+export const DOCUMENTO_LIDO_MAX = 50;
+
+function documentoFaladoLido(v: unknown, tipo?: unknown): { texto: string | null; invalido: boolean } {
   const bruto = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '';
   if (!bruto) return { texto: null, invalido: false };
   const ja = JA_EM_ALGARISMOS.exec(bruto);
