@@ -167,6 +167,50 @@ describe('PassePageComponent — passe público do visitante', () => {
     expect(sessionStorage.getItem('prestare_passe_token')).toBeNull();
   });
 
+  describe('QR do facial', () => {
+    const NUMERO = '482913705518';
+    const caminhoNumerico = (n: string) => {
+      const qr = qrcode(0, 'M');
+      qr.addData(n, 'Numeric');
+      qr.make();
+      const lado = qr.getModuleCount();
+      let d = '';
+      for (let r = 0; r < lado; r++) for (let c = 0; c < lado; c++) if (qr.isDark(r, c)) d += `M${c + 4},${r + 4}h1v1h-1z`;
+      return d;
+    };
+    const facial = (el: HTMLElement) => el.querySelector('svg[data-qr-facial] path')?.getAttribute('d') ?? null;
+
+    it('com P1 e QR do facial mostra os dois, cada um com o seu desenho e o texto do facial', () => {
+      const el = montar();
+      responder({ ...resposta(CODIGO_1, 25), qr_facial: NUMERO });
+      expect(desenhado(el)).toBe(caminhoEsperado(CODIGO_1));
+      expect(facial(el)).toBe(caminhoNumerico(NUMERO));
+      expect(el.textContent).toContain('Mostre este QR para a câmera do facial');
+      // o número não aparece em texto
+      expect(el.textContent).not.toContain(NUMERO);
+    });
+
+    it('só com QR do facial (sem codigo) mostra apenas o QR do facial, sem contagem nem busca periódica de código', () => {
+      const el = montar();
+      const { codigo, ...sem } = resposta(CODIGO_1, 25) as any;
+      responder({ ...sem, qr_facial: NUMERO });
+      expect(desenhado(el)).toBeNull();
+      expect(el.querySelector('[data-qr-passe]')).toBeNull();
+      expect(facial(el)).toBe(caminhoNumerico(NUMERO));
+      expect(el.textContent).toContain('Mostre este QR para a câmera do facial');
+      expect(el.textContent).not.toContain('Novo código em');
+      expect(el.textContent).not.toContain('Mostre este QR no leitor da portaria');
+      expect(el.textContent).toContain('Joana');
+    });
+
+    it('sem qr_facial a página é a de sempre', () => {
+      const el = montar();
+      responder(resposta(CODIGO_1, 25));
+      expect(el.querySelector('[data-qr-facial]')).toBeNull();
+      expect(el.textContent).not.toContain('câmera do facial');
+    });
+  });
+
   it('desenha o QR com o código recebido e mostra nome, condomínio e unidade', () => {
     const el = montar();
     responder(resposta(CODIGO_1, 25));

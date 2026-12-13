@@ -15,6 +15,7 @@ import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { idUsuarioApp } from '../auth/usuario-app.guard';
 import { assertSindicoEstrito } from '../auth/tenant.util';
 import { decryptSecret, encryptSecret } from '../facial/device-secret.util';
+import { capacidadeCredencial, numeroQrFacial } from '../facial/credencial-facial.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { rotuloBloco } from '../common/rotulo-bloco.util';
 import { comLock } from '../common/lock-distribuido';
@@ -45,7 +46,10 @@ export interface PassePublico {
   unidade: string;
   valido_de: string | null;
   valido_ate: string | null;
-  codigo: string;
+  /** Código dinâmico P1; ausente quando só o QR do facial vale (QR no app desligado). */
+  codigo?: string;
+  /** Número de 12 dígitos que o QR do facial lê como cartão. */
+  qr_facial?: string;
   troca_em_s: number;
 }
 
@@ -147,7 +151,9 @@ export class CredenciaisService {
     const p = this.prisma as any;
     const ref = await this.visitantes.referenciaParaCredencial(exigirIdPositivo(id, 'Visita inválida.'), user);
     await this.assertPodeGerirLink(ref, user);
-    if (!(await this.opcaoLigada(ref.id_condominio))) throw new ForbiddenException(OPCAO_DESLIGADA_LINK);
+    if (!(await this.opcaoLigada(ref.id_condominio)) && !(await this.facialLeQr(ref.id_condominio))) {
+      throw new ForbiddenException(OPCAO_DESLIGADA_LINK);
+    }
     if (!ref.codigo_acesso) throw new BadRequestException('Esta visita já foi encerrada.');
     this.chaveDoLink(true);
 
@@ -223,7 +229,9 @@ export class CredenciaisService {
       where: { id: cred.id_condominio },
       select: { nome: true, qr_app_habilitado: true },
     });
-    if (!cond?.qr_app_habilitado) throw indisponivel();
+    const comP1 = !!cond?.qr_app_habilitado;
+    const comQrFacial = await this.facialLeQr(cred.id_condominio);
+    if (!cond || (!comP1 && !comQrFacial)) throw indisponivel();
 
     // Mesmo espaço de id da validação no leitor: Visitas com a migração
     // ligada, Visitantes desligada.
@@ -245,6 +253,17 @@ export class CredenciaisService {
       throw indisponivel();
     }
 
+    let qrFacial: string | undefined;
+    if (comQrFacial) {
+      try {
+        qrFacial = numeroQrFacial(ref.id, ref.codigo_acesso);
+      } catch (err: any) {
+        // Sem segredo não há QR do facial; o número nunca vai ao log.
+        this.logger.warn(`Passe ${id}: QR do facial não gerado: ${err?.message ?? err}`);
+      }
+    }
+    if (!comP1 && !qrFacial) throw indisponivel();
+
     const resto = t % INTERVALO_MS;
     return {
       nome: (ref.nome ?? '').trim().split(/\s+/)[0] ?? '',
@@ -256,7 +275,8 @@ export class CredenciaisService {
         : rotuloBloco(ref.bloco),
       valido_de: ref.data_hora_inicio ? new Date(ref.data_hora_inicio).toISOString() : null,
       valido_ate: ref.data_hora_termino ? new Date(ref.data_hora_termino).toISOString() : null,
-      codigo: gerarCodigo('P1', cred.id, contadorDe(agora), Buffer.from(segredo, 'hex')),
+      ...(comP1 ? { codigo: gerarCodigo('P1', cred.id, contadorDe(agora), Buffer.from(segredo, 'hex')) } : {}),
+      ...(qrFacial ? { qr_facial: qrFacial } : {}),
       troca_em_s: Math.ceil((INTERVALO_MS - resto) / 1000),
     };
   }
@@ -411,6 +431,15 @@ export class CredenciaisService {
       select: { qr_app_habilitado: true, wallet_habilitado: true },
     });
     return { qr_app_habilitado: !!cond?.qr_app_habilitado, wallet_habilitado: !!cond?.wallet_habilitado };
+  }
+
+  /** Algum terminal facial ativo do condomínio lê QR como cartão? */
+  private async facialLeQr(idCondominio: number): Promise<boolean> {
+    const devices = await (this.prisma as any).facial_Devices.findMany({
+      where: { id_condominio: idCondominio, ativo: 1, tipo: 'facial' },
+      select: { fabricante: true, tipo: true, qr_no_facial: true },
+    });
+    return (devices ?? []).some((d: any) => capacidadeCredencial(d).qr);
   }
 
   private async opcaoLigada(idCondominio: number): Promise<boolean> {

@@ -14,7 +14,10 @@ export interface PassePublico {
   unidade: string;
   valido_de: string | null;
   valido_ate: string | null;
-  codigo: string;
+  /** Ausente quando só o QR do facial vale (QR no app desligado). */
+  codigo?: string;
+  /** Número de 12 dígitos que o facial lê como cartão. */
+  qr_facial?: string;
   troca_em_s: number;
 }
 
@@ -137,9 +140,10 @@ export function foraDaJanela(d: Pick<PassePublico, 'valido_de' | 'valido_ate'>, 
 
           <div class="ps-panel passe-painel p-5 sm:p-6 space-y-5 text-center">
             <p class="text-sm text-slate-300">
-              Olá, <strong class="passe-nome font-semibold">{{ d.nome }}</strong>. Mostre este QR no leitor da portaria.
+              Olá, <strong class="passe-nome font-semibold">{{ d.nome }}</strong>.@if (d.codigo) { Mostre este QR no leitor da portaria.}
             </p>
 
+            @if (d.codigo) {
             <!-- QR e a barra da contagem logo abaixo, na mesma largura -->
             <div>
               <div
@@ -185,6 +189,28 @@ export function foraDaJanela(d: Pick<PassePublico, 'valido_de' | 'valido_ate'>, 
             } @else {
               <p class="text-xs text-slate-400">Atualizando o código…</p>
             }
+            }
+
+            @if (qrFacial(); as qf) {
+              <div class="space-y-3">
+                <p class="text-sm text-slate-300">Mostre este QR para a câmera do facial</p>
+                <div
+                  data-qr-facial-moldura
+                  class="passe-qr mx-auto flex items-center justify-center"
+                  style="background: #fff; width: 280px; max-width: 100%; min-width: 240px; aspect-ratio: 1 / 1;">
+                  <svg
+                    data-qr-facial
+                    [attr.viewBox]="'0 0 ' + qf.lado + ' ' + qf.lado"
+                    class="block w-full h-full"
+                    shape-rendering="crispEdges"
+                    role="img"
+                    aria-label="QR do passe para o facial">
+                    <rect width="100%" height="100%" fill="#fff" />
+                    <path [attr.d]="qf.d" fill="#000" />
+                  </svg>
+                </div>
+              </div>
+            }
 
             @if (d.valido_de || d.valido_ate) {
               <dl class="pt-4 border-t space-y-2 text-sm text-left" style="border-color: var(--line-200)">
@@ -204,9 +230,11 @@ export function foraDaJanela(d: Pick<PassePublico, 'valido_de' | 'valido_ate'>, 
             }
           </div>
 
-          <p class="text-center text-[11px] text-slate-500">
-            O QR muda sozinho. Um print não abre o portão: mantenha esta página aberta.
-          </p>
+          @if (d.codigo) {
+            <p class="text-center text-[11px] text-slate-500">
+              O QR muda sozinho. Um print não abre o portão: mantenha esta página aberta.
+            </p>
+          }
         } @else if (semConexao()) {
           <div class="ps-panel p-8 text-center space-y-3">
             <h1 class="ps-h1">Passe de acesso</h1>
@@ -319,6 +347,12 @@ export class PassePageComponent implements OnInit, OnDestroy {
   readonly qr = computed(() => {
     const codigo = this.codigoNaTela();
     return codigo ? desenharQr(codigo) : null;
+  });
+
+  /** QR do facial: fixo (vale na janela da visita), sem prazo de tela como o código dinâmico. */
+  readonly qrFacial = computed(() => {
+    const n = this.dados()?.qr_facial;
+    return n ? desenharQr(n) : null;
   });
 
   readonly restante = computed(() => {
@@ -539,7 +573,7 @@ export class PassePageComponent implements OnInit, OnDestroy {
  */
 function desenharQr(codigo: string): { lado: number; d: string } {
   const qr = qrcode(0, 'M');
-  qr.addData(codigo, /^[0-9A-Z $%*+\-./:]*$/.test(codigo) ? 'Alphanumeric' : 'Byte');
+  qr.addData(codigo, /^\d+$/.test(codigo) ? 'Numeric' : /^[0-9A-Z $%*+\-./:]*$/.test(codigo) ? 'Alphanumeric' : 'Byte');
   qr.make();
   const n = qr.getModuleCount();
   let d = '';
