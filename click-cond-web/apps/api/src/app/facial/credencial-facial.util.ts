@@ -30,7 +30,7 @@ export function capacidadeCredencial(device: {
  * Nunca registrar em log.
  */
 export function numeroQrFacial(idVisita: number, pin: string, segredo?: string): string {
-  const chave = segredo ?? process.env.FACIAL_QR_SEGREDO ?? process.env.FACIAL_CRED_KEY ?? process.env.JWT_SECRET;
+  const chave = segredo || process.env.FACIAL_QR_SEGREDO || process.env.FACIAL_CRED_KEY || process.env.JWT_SECRET;
   if (!chave) throw new Error('Segredo do QR do facial não configurado (FACIAL_QR_SEGREDO/FACIAL_CRED_KEY/JWT_SECRET).');
   const digest = createHmac('sha256', chave).update(`qrf|${idVisita}|${pin}`).digest();
   const n = digest.readBigUInt64BE(0) % 900000000000n + 100000000000n;

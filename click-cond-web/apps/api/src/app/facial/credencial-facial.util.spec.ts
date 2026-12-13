@@ -44,20 +44,25 @@ describe('numeroQrFacial', () => {
     expect(numeroQrFacial(43, '123456', 's')).not.toBe(n);
     expect(numeroQrFacial(42, '123456', 'outro')).not.toBe(n);
   });
-  it('sem segredo informado usa o ambiente; sem nenhum, lança', () => {
-    const antes = { ...process.env };
-    delete process.env.FACIAL_QR_SEGREDO;
-    delete process.env.FACIAL_CRED_KEY;
-    delete process.env.JWT_SECRET;
+  it('sem segredo informado usa o ambiente; sem nenhum (ou vazio), lança', () => {
+    const chaves = ['FACIAL_QR_SEGREDO', 'FACIAL_CRED_KEY', 'JWT_SECRET'] as const;
+    const antes = Object.fromEntries(chaves.map((k) => [k, process.env[k]]));
+    chaves.forEach((k) => delete process.env[k]);
     try {
       expect(() => numeroQrFacial(1, '123456')).toThrow();
+      expect(() => numeroQrFacial(1, '123456', '')).toThrow();
+      chaves.forEach((k) => (process.env[k] = ''));
+      expect(() => numeroQrFacial(1, '123456', '')).toThrow();
+      expect(() => numeroQrFacial(1, '123456')).toThrow();
       process.env.JWT_SECRET = 'jwt';
-      const viaJwt = numeroQrFacial(1, '123456');
-      expect(viaJwt).toBe(numeroQrFacial(1, '123456', 'jwt'));
+      expect(numeroQrFacial(1, '123456')).toBe(numeroQrFacial(1, '123456', 'jwt'));
       process.env.FACIAL_QR_SEGREDO = 'qr';
       expect(numeroQrFacial(1, '123456')).toBe(numeroQrFacial(1, '123456', 'qr'));
     } finally {
-      process.env = antes;
+      for (const k of chaves) {
+        if (antes[k] === undefined) delete process.env[k];
+        else process.env[k] = antes[k];
+      }
     }
   });
 });
