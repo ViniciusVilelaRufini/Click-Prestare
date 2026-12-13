@@ -117,6 +117,10 @@ const CARD_REC = 'POST /ISAPI/AccessControl/CardInfo/Record';
 const CARD_MOD = 'PUT /ISAPI/AccessControl/CardInfo/Modify';
 const CARD_DEL = 'PUT /ISAPI/AccessControl/CardInfo/Delete';
 const FACE = 'POST /ISAPI/Intelligent/FDLib/FaceDataRecord';
+const CARD_SEARCH = 'POST /ISAPI/AccessControl/CardInfo/Search';
+const comCartoes = (n) => ({ CardInfoSearch: { responseStatusStrg: n ? 'OK' : 'NO MATCH', numOfMatches: n, totalMatches: n, ...(n ? { CardInfo: [{ employeeNo: '482913', cardNo: 'velho' }] } : {}) } });
+/** Search que devolve as contagens em sequência (a última se repete). */
+const buscasEm = (...ns) => { let i = 0; return () => comCartoes(ns[Math.min(i++, ns.length - 1)]); };
 
 test('capacidades: senha so_pin, qr false', () => {
   assert.deepEqual(hikvision.capacidades, { senha: 'so_pin', qr: false });
@@ -163,25 +167,36 @@ test('enroll sem credencial: usuário sem password/userVerifyMode (comportamento
   } finally { await f.fechar(); }
 });
 
-test('enroll com cartão: CardInfo/Record com employeeNo, cardNo e cardType normalCard; apaga cartão antigo antes', async () => {
-  const f = await aparelhoFalso();
+test('enroll com cartão: Search 0 cartões -> sem Delete, grava com employeeNo, cardNo e cardType normalCard', async () => {
+  const f = await aparelhoFalso({ [CARD_SEARCH]: comCartoes(0) });
   try {
     const r = await hikvision.executar(f.device, {
       type: 'enroll', externalId: '482913', nome: 'V',
       credencial: { senha: '482913', cartao: '0012345678', modo: 'id_e_senha' },
     });
     assert.equal(r.ok, true);
-    const c = corpoDe(f.reqs, CARD_REC)[0].CardInfo;
-    assert.deepEqual(c, { employeeNo: '482913', cardNo: '0012345678', cardType: 'normalCard' });
-    const iDel = f.reqs.findIndex((x) => x.chave === CARD_DEL);
-    const iRec = f.reqs.findIndex((x) => x.chave === CARD_REC);
-    assert.ok(iDel >= 0 && iDel < iRec, 'cartão antigo do mesmo employeeNo some antes de gravar o novo');
+    assert.deepEqual(corpoDe(f.reqs, CARD_REC)[0].CardInfo, { employeeNo: '482913', cardNo: '0012345678', cardType: 'normalCard' });
+    assert.equal(f.reqs.filter((x) => x.chave === CARD_DEL).length, 0);
+    assert.deepEqual(corpoDe(f.reqs, CARD_SEARCH)[0].CardInfoSearchCond.EmployeeNoList, [{ employeeNo: '482913' }]);
+  } finally { await f.fechar(); }
+});
+
+test('enroll com cartão: Search 1 -> Delete -> Search 0 -> grava (nesta ordem)', async () => {
+  const f = await aparelhoFalso({ [CARD_SEARCH]: buscasEm(1, 0) });
+  try {
+    const r = await hikvision.executar(f.device, {
+      type: 'enroll', externalId: '482913', nome: 'V',
+      credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, true);
+    const ordem = f.reqs.map((x) => x.chave).filter((k) => [CARD_SEARCH, CARD_DEL, CARD_REC].includes(k));
+    assert.deepEqual(ordem, [CARD_SEARCH, CARD_DEL, CARD_SEARCH, CARD_REC]);
     assert.deepEqual(corpoDe(f.reqs, CARD_DEL)[0].CardInfoDelCond.EmployeeNoList, [{ employeeNo: '482913' }]);
   } finally { await f.fechar(); }
 });
 
 test('enroll com cartão: Record recusado cai para CardInfo/Modify', async () => {
-  const f = await aparelhoFalso({ [CARD_REC]: { statusCode: 4, statusString: 'Invalid Operation', subStatusCode: 'error' } });
+  const f = await aparelhoFalso({ [CARD_SEARCH]: comCartoes(0), [CARD_REC]: { statusCode: 4, statusString: 'Invalid Operation', subStatusCode: 'error' } });
   try {
     const r = await hikvision.executar(f.device, {
       type: 'enroll', externalId: '482913', nome: 'V',
@@ -192,13 +207,14 @@ test('enroll com cartão: Record recusado cai para CardInfo/Modify', async () =>
   } finally { await f.fechar(); }
 });
 
-test('enroll com credencial sem cartão: apaga cartão velho do mesmo PIN e não grava outro', async () => {
-  const f = await aparelhoFalso();
+test('enroll com credencial sem cartão: apaga cartão velho do mesmo PIN (Search 1 -> Delete -> Search 0) e não grava outro', async () => {
+  const f = await aparelhoFalso({ [CARD_SEARCH]: buscasEm(1, 0) });
   try {
-    await hikvision.executar(f.device, {
+    const r = await hikvision.executar(f.device, {
       type: 'enroll', externalId: '482913', nome: 'V',
       credencial: { senha: '482913', modo: 'so_pin' },
     });
+    assert.equal(r.ok, true);
     assert.equal(f.reqs.filter((x) => x.chave === CARD_DEL).length, 1);
     assert.equal(f.reqs.filter((x) => x.chave === CARD_REC).length, 0);
   } finally { await f.fechar(); }
@@ -326,8 +342,8 @@ test('buscarDesde (replay): metodo vem de currentVerifyMode do AcsEvent', async 
   } finally { await f.fechar(); }
 });
 
-test('cartão: Delete com erro -> não grava o novo cartão, ok:false, sem PIN no erro', async () => {
-  const f = await aparelhoFalso({ [CARD_DEL]: { statusCode: 4, statusString: 'Invalid Operation 482913', subStatusCode: 'error' } });
+test('cartão: Delete não surtiu efeito (2ª Search ainda 1) -> ok:false, sem Record, sem PIN no erro', async () => {
+  const f = await aparelhoFalso({ [CARD_SEARCH]: buscasEm(1, 1) });
   try {
     const r = await hikvision.executar(f.device, {
       type: 'enroll', externalId: '482913', nome: 'V',
@@ -339,16 +355,21 @@ test('cartão: Delete com erro -> não grava o novo cartão, ok:false, sem PIN n
   } finally { await f.fechar(); }
 });
 
-test('cartão: Delete "não encontrado" segue e grava o novo', async () => {
-  const f = await aparelhoFalso({ [CARD_DEL]: { statusCode: 6, statusString: 'Card Not Found', subStatusCode: 'cardNotFound' } });
+test('cartão: Search com erro HTTP -> ok:false, nada de cartão gravado (fail-closed)', async () => {
+  const server = http.createServer((req, res) => {
+    res.writeHead(req.url.includes('CardInfo/Search') ? 500 : 200, { 'Content-Type': 'application/json' });
+    res.end('{"statusCode":1}');
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
-    const r = await hikvision.executar(f.device, {
+    const device = { id: 9703, nome: 'F', fabricante: 'hikvision', ip: '127.0.0.1', porta: server.address().port };
+    const r = await hikvision.executar(device, {
       type: 'enroll', externalId: '482913', nome: 'V',
       credencial: { senha: '482913', cartao: '999', modo: 'id_e_senha' },
     });
-    assert.equal(r.ok, true);
-    assert.equal(f.reqs.filter((x) => x.chave === CARD_REC).length, 1);
-  } finally { await f.fechar(); }
+    assert.equal(r.ok, false);
+    assert.ok(!JSON.stringify(r).includes('482913'));
+  } finally { await new Promise((r) => server.close(r)); }
 });
 
 test('remove: apaga o cartão por employeeNo explicitamente', async () => {

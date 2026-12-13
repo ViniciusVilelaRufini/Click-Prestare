@@ -160,24 +160,49 @@ async function usuarioExiste(device, employeeNo) {
 
 const CONFLITO = { ok: false, conflito: true, error: 'id ja existe no aparelho' };
 
-/** Resposta do Delete que significa "não havia cartão": nada a apagar. */
-const SEM_CARTAO = /not ?found|no ?such|not ?exist|no ?match|noCard|cardNow*NotExist/i;
+/** Quantos cartões o employeeNo tem no aparelho; `null` se a busca não respondeu. */
+async function contarCartoes(device, employeeNo) {
+  const res = await lanRequest(device, 'POST', '/ISAPI/AccessControl/CardInfo/Search?format=json', {
+    json: {
+      CardInfoSearchCond: {
+        searchID: 'click-cartao',
+        searchResultPosition: 0,
+        maxResults: 10,
+        EmployeeNoList: [{ employeeNo }],
+      },
+    },
+  });
+  if (!(res.status >= 200 && res.status < 300)) return null;
+  const j = jsonDe(res);
+  if (!j) return null;
+  const busca = j.CardInfoSearch || {};
+  const lista = Array.isArray(busca.CardInfo) ? busca.CardInfo : [];
+  return Math.max(Number(busca.numOfMatches) || 0, lista.length);
+}
 
-/** Garante que o employeeNo só tenha o cartão pedido (ou nenhum): apaga o
- *  anterior (PIN reaproveitado não herda cartão velho) e grava o novo. */
+/** Garante que o employeeNo só tenha o cartão pedido (ou nenhum). Fail-closed:
+ *  confere por Search se há cartão antigo, apaga e confere de novo; se ele não
+ *  saiu NÃO grava o novo (o cartão do visitante anterior abriria com a
+ *  validade do novo). Sem depender do texto de erro do firmware. */
 async function gravarCartao(device, employeeNo, cartao) {
-  // Fail-closed: se o cartão antigo não saiu, NÃO grava o novo (o cartão do
-  // visitante anterior abriria com a validade do novo).
-  let d;
+  const falha = (msg) => ({ ok: false, error: mascararPin(msg) });
+  let antes;
   try {
-    d = await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Delete?format=json', {
-      json: { CardInfoDelCond: { EmployeeNoList: [{ employeeNo }] } },
-    });
+    antes = await contarCartoes(device, employeeNo);
   } catch (err) {
-    return { ok: false, error: mascararPin(`cartão antigo não removido: ${(err && err.message) || err}`) };
+    return falha(`não foi possível conferir cartões no aparelho: ${(err && err.message) || err}`);
   }
-  if (gravacaoFalhou(d) && !SEM_CARTAO.test(String(d.raw || ''))) {
-    return { ok: false, statusCode: d.status, error: mascararPin(`cartão antigo não removido: ${String(d.raw || '').slice(0, 120)}`) };
+  if (antes === null) return falha('não foi possível conferir cartões no aparelho — nada foi gravado');
+  if (antes > 0) {
+    try {
+      await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Delete?format=json', {
+        json: { CardInfoDelCond: { EmployeeNoList: [{ employeeNo }] } },
+      });
+      antes = await contarCartoes(device, employeeNo);
+    } catch (err) {
+      return falha(`cartão antigo não removido: ${(err && err.message) || err}`);
+    }
+    if (antes !== 0) return falha('cartão antigo não removido do aparelho');
   }
   if (!cartao) return { ok: true };
   const body = { CardInfo: { employeeNo, cardNo: String(cartao), cardType: 'normalCard' } };
