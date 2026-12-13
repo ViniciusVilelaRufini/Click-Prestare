@@ -118,6 +118,66 @@ async function capturarSnapshot(device) {
   return { ok: true, imageBase64: res.buffer.toString('base64') };
 }
 
+/** PIN de visitante (6 dígitos) nunca vai para log/erro por inteiro: sobram os 2 últimos. */
+function mascararPin(texto) {
+  return String(texto == null ? '' : texto).replace(/(?<!\d)[1-9]\d{5}(?!\d)/g, (m) => `****${m.slice(-2)}`);
+}
+
+function jsonDe(res) {
+  if (res && res.data && typeof res.data === 'object') return res.data;
+  try {
+    return JSON.parse((res && res.raw) || '');
+  } catch {
+    return null;
+  }
+}
+
+/** Resposta de gravação do ISAPI: HTTP ruim, texto de erro ou statusCode != 1. */
+function gravacaoFalhou(res) {
+  if (!(res.status >= 200 && res.status < 300)) return true;
+  if (/error|fail/i.test(String(res.raw || ''))) return true;
+  const j = jsonDe(res);
+  return !!(j && typeof j.statusCode === 'number' && j.statusCode !== 1);
+}
+
+/** O employeeNo já existe no aparelho? `null` quando a busca não respondeu. */
+async function usuarioExiste(device, employeeNo) {
+  const res = await lanRequest(device, 'POST', '/ISAPI/AccessControl/UserInfo/Search?format=json', {
+    json: {
+      UserInfoSearchCond: {
+        searchID: 'click-conflito',
+        searchResultPosition: 0,
+        maxResults: 1,
+        EmployeeNoList: [{ employeeNo }],
+      },
+    },
+  });
+  if (!(res.status >= 200 && res.status < 300)) return null;
+  const busca = (jsonDe(res) || {}).UserInfoSearch || {};
+  const lista = Array.isArray(busca.UserInfo) ? busca.UserInfo : [];
+  return lista.some((u) => String(u.employeeNo) === employeeNo);
+}
+
+const CONFLITO = { ok: false, conflito: true, error: 'id ja existe no aparelho' };
+
+/** Garante que o employeeNo só tenha o cartão pedido (ou nenhum): apaga o
+ *  anterior (PIN reaproveitado não herda cartão velho) e grava o novo. */
+async function gravarCartao(device, employeeNo, cartao) {
+  await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Delete?format=json', {
+    json: { CardInfoDelCond: { EmployeeNoList: [{ employeeNo }] } },
+  }).catch(() => undefined);
+  if (!cartao) return { ok: true };
+  const body = { CardInfo: { employeeNo, cardNo: String(cartao), cardType: 'normalCard' } };
+  let c = await lanRequest(device, 'POST', '/ISAPI/AccessControl/CardInfo/Record?format=json', { json: body });
+  if (gravacaoFalhou(c)) {
+    c = await lanRequest(device, 'PUT', '/ISAPI/AccessControl/CardInfo/Modify?format=json', { json: body });
+  }
+  if (gravacaoFalhou(c)) {
+    return { ok: false, statusCode: c.status, error: 'cartão recusado pelo aparelho', faceId: employeeNo };
+  }
+  return { ok: true };
+}
+
 /** ISAPI: cria/atualiza o usuário e sobe o rosto. employeeNo = externalId. */
 async function hikvisionEnroll(device, cmd) {
   // Sem identificador, `String(undefined)` cadastrava o employeeNo "undefined".
@@ -125,32 +185,50 @@ async function hikvisionEnroll(device, cmd) {
   if (!employeeNo) {
     return { ok: false, error: 'cadastro sem externalId/faceId — comando recusado, nada foi enviado ao aparelho' };
   }
+  const cred = cmd.credencial && typeof cmd.credencial === 'object' ? cmd.credencial : null;
+  // ID novo (PIN): nunca sobrescreve um usuário que já esteja no aparelho.
+  if (cred && cred.nova === true) {
+    const existe = await usuarioExiste(device, employeeNo);
+    if (existe === true) return { ...CONFLITO };
+    if (existe === null) return { ok: false, error: 'não foi possível conferir o ID no aparelho — nada foi gravado' };
+  }
   const nome = cmd.nome || employeeNo;
   // Hikvision quer ISO 8601 local; default permanente. Converte "YYYY-MM-DD HH:MM:SS" -> "YYYY-MM-DDTHH:MM:SS".
   const toIso = (s, fb) => (s ? s.replace(' ', 'T') : fb);
   const beginTime = toIso(cmd.validFrom, '2000-01-01T00:00:00');
   const endTime = toIso(cmd.validTo, '2037-12-31T23:59:59');
 
-  const userBody = {
-    UserInfo: [
-      {
-        employeeNo,
-        name: nome,
-        userType: 'normal',
-        Valid: { enable: true, beginTime, endTime, timeType: 'local' },
-        doorRight: '1',
-        RightPlan: [{ doorNo: 1, planTemplateNo: '1' }],
-      },
-    ],
+  const usuario = {
+    employeeNo,
+    name: nome,
+    userType: 'normal',
+    Valid: { enable: true, beginTime, endTime, timeType: 'local' },
+    doorRight: '1',
+    RightPlan: [{ doorNo: 1, planTemplateNo: '1' }],
   };
-  // Cria; se já existir, o aparelho devolve erro → cai para Modify.
+  if (cred && cred.senha) {
+    usuario.password = String(cred.senha);
+    usuario.userVerifyMode = 'cardOrfaceOrPw';
+    // 0 = sem limite de aberturas; o mesmo userTimes do rosto vale para a senha.
+    if (typeof cmd.userTimes === 'number' && cmd.userTimes >= 0) {
+      usuario.maxOpenDoorTime = cmd.userTimes;
+    }
+  }
+  const userBody = { UserInfo: [usuario] };
+  // Cria; se já existir, o aparelho devolve erro → cai para Modify
+  // (exceto cadastro novo: aí o erro é conflito, nunca sobrescreve).
   let u = await lanRequest(
     device,
     'POST',
     '/ISAPI/AccessControl/UserInfo/Record?format=json',
     { json: userBody },
   );
-  if (!(u.status >= 200 && u.status < 300) || /error|fail/i.test(String(u.raw || ''))) {
+  const recusou = gravacaoFalhou(u);
+  if (recusou && cred && cred.nova === true) {
+    if (/exist|already|duplicate/i.test(String(u.raw || ''))) return { ...CONFLITO };
+    return { ok: false, statusCode: u.status, error: `usuário: ${mascararPin(String(u.raw || '').slice(0, 120))}` };
+  }
+  if (recusou) {
     u = await lanRequest(
       device,
       'PUT',
@@ -159,7 +237,12 @@ async function hikvisionEnroll(device, cmd) {
     );
   }
   if (!(u.status >= 200 && u.status < 300)) {
-    return { ok: false, statusCode: u.status, error: `usuário: ${String(u.raw || '').slice(0, 120)}` };
+    return { ok: false, statusCode: u.status, error: `usuário: ${mascararPin(String(u.raw || '').slice(0, 120))}` };
+  }
+
+  if (cred) {
+    const c = await gravarCartao(device, employeeNo, cred.cartao);
+    if (!c.ok) return c;
   }
 
   if (cmd.fotoBase64) {
@@ -175,7 +258,7 @@ async function hikvisionEnroll(device, cmd) {
       { binary: mp.body, headers: { 'Content-Type': mp.contentType } },
     );
     if (!(f.status >= 200 && f.status < 300) || /error|fail/i.test(String(f.raw || ''))) {
-      return { ok: false, statusCode: f.status, error: `rosto recusado: ${String(f.raw || '').slice(0, 120)}`, faceId: employeeNo };
+      return { ok: false, statusCode: f.status, error: `rosto recusado: ${mascararPin(String(f.raw || '').slice(0, 120))}`, faceId: employeeNo };
     }
   }
   return { ok: true, faceId: employeeNo };
@@ -408,7 +491,18 @@ function fimDoObjetoJson(buf, inicio) {
   return -1;
 }
 
-/** Bloco cru da stream → { UserID, Similarity }, ou null se não der acesso. */
+/** currentVerifyMode do ISAPI → 'face' | 'senha' | 'cartao' | 'qr'. Modos que
+ *  aceitam rosto (ex.: cardOrfaceOrPw) valem como 'face'. */
+function metodoDoModo(modo) {
+  const m = String(modo || '').toLowerCase();
+  if (m.includes('qr')) return 'qr';
+  if (m.includes('face')) return 'face';
+  if (m.includes('pw')) return 'senha';
+  if (m.includes('card')) return 'cartao';
+  return 'face';
+}
+
+/** Bloco cru da stream → { UserID, Similarity, metodo }, ou null se não der acesso. */
 function parseEventoHikvision(bloco) {
   if (!bloco.includes('AccessControllerEvent')) return null;
   const iJson = bloco.indexOf('{');
@@ -417,7 +511,7 @@ function parseEventoHikvision(bloco) {
       const ev = JSON.parse(bloco.slice(iJson)).AccessControllerEvent || {};
       const emp = ev.employeeNoString ?? ev.employeeNo;
       if (!emp) return null;
-      return { UserID: String(emp), Similarity: ev.similarity ?? 90 };
+      return { UserID: String(emp), Similarity: ev.similarity ?? 90, metodo: metodoDoModo(ev.currentVerifyMode) };
     } catch {
       return null; // parcial/inválido
     }
@@ -432,6 +526,7 @@ function parseEventoHikvision(bloco) {
   return {
     UserID: emp,
     Similarity: Number.isFinite(similaridade) && similaridade > 0 ? similaridade : 90,
+    metodo: metodoDoModo(tag('currentVerifyMode')),
   };
 }
 
@@ -494,14 +589,20 @@ async function buscarDesde(device, marca) {
     .map((l) => ({
       UserID: l.employeeNoString,
       Similarity: 100,
+      metodo: metodoDoModo(l.currentVerifyMode),
       timestamp: l.time,
       _marca: l.serialNo || 0,
     }));
   return { eventos, novaMarca: maxSerial };
 }
 
+/** Terminal Hikvision: só PIN (sem par ID+senha) e não lê QR. */
+const capacidades = { senha: 'so_pin', qr: false };
+
 module.exports = {
   id: 'hikvision-facial',
+  capacidades,
+  consumeHikvisionEvents,
   configurar,
   testar,
   executar,
