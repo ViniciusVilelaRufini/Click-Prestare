@@ -558,6 +558,7 @@ function aparelhoCadastro({
     if (/AccessFace\.cgi/.test(req.url) && rostoRecusado) return { status: 400, texto: ERRO };
     if (/recordFinder\.cgi\?action=find&name=AccessControlCard&/.test(req.url)) {
       if (listaCartoes === 'http500') return { status: 500, texto: '' };
+      if (listaCartoes === 'http404') return { status: 404, texto: 'Error\r\nNot Found!\r\n' };
       if (listaCartoes === 'lixo') return { texto: '<html>login</html>' };
       if (listaCartoes === 'cheia') return { texto: 'found=1024\r\n' };
       return {
@@ -1020,28 +1021,103 @@ test('rev1 regra 4: nova=true e a memória A10 diz que o usuário é nosso → r
 });
 
 for (const [rotulo, opcoes] of [
+  ['consulta de cartões HTTP 404 (firmware sem a consulta)', { listaCartoes: 'http404' }],
   ['consulta de cartões HTTP 500', { listaCartoes: 'http500' }],
   ['consulta de cartões não interpretável', { listaCartoes: 'lixo' }],
   ['consulta de cartões cheia (1024, inconclusiva)', { listaCartoes: 'cheia' }],
-  ['cartão antigo não sai (releitura ainda mostra)', { cartoes: [{ CardNo: '111111111111', UserID: PIN }], cartaoNaoSai: true }],
 ]) {
-  test(`rev1 fail-closed com cartão: ${rotulo} → cartão novo NÃO é gravado, usuário desfeito, erro mascarado`, async () => {
+  test(`rev2 conferência que não roda: ${rotulo} → fica o PIN (Password) e o rosto, sem cartão novo, cartao:'nao_gravado'`, async () => {
     const ap = await aparelhoCadastro(opcoes);
     try {
       const r = await dahua.executar(ap.device, {
-        type: 'enroll', nome: 'V', externalId: PIN,
+        type: 'enroll', nome: 'V', externalId: PIN, fotoBase64: 'Zm90bw==',
         credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
       });
-      assert.equal(r.ok, false);
-      assert.match(r.error, /cart/);
-      assert.ok(!r.error.includes(PIN) && !r.error.includes(QR), r.error);
+      assert.deepEqual(r, { ok: true, faceId: PIN, cartao: 'nao_gravado' });
+      const u = ap.estado.usuarios.find((x) => x.UserID === PIN);
+      assert.ok(u, 'usuário mantido');
+      assert.equal(u.Password, PIN);
+      assert.ok(ap.chamadas.some((c) => /AccessFace\.cgi\?action=insertMulti/.test(c.url)), 'rosto gravado');
       assert.ok(!ap.chamadas.some((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url)), 'cartão novo não gravado');
-      assert.equal(usuarioNoAparelho(ap, PIN), false, 'usuário desfeito');
     } finally {
       await ap.fechar();
     }
   });
 }
+
+test('rev2 fail-closed: cartão antigo CONFIRMADO no usuário depois de remover → usuário desfeito, ok:false, erro sem números', async () => {
+  const ap = await aparelhoCadastro({ cartoes: [{ CardNo: '111111111111', UserID: PIN }], cartaoNaoSai: true });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN,
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha', cartoesAntigos: ['111111111111'] },
+    });
+    assert.equal(r.ok, false);
+    assert.match(r.error, /cart/);
+    assert.ok(!/\d{6}/.test(r.error), r.error);
+    assert.ok(!ap.chamadas.some((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url)));
+    assert.equal(usuarioNoAparelho(ap, PIN), false, 'usuário desfeito');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev2 fail-closed também SEM cartão novo: cartão antigo confirmado que não sai → usuário desfeito', async () => {
+  const ap = await aparelhoCadastro({ cartoes: [{ CardNo: '111111111111', UserID: PIN }], cartaoNaoSai: true });
+  try {
+    const r = await dahua.executar(ap.device, { type: 'enroll', nome: 'V', externalId: PIN, credencial: { senha: PIN, modo: 'id_e_senha' } });
+    assert.equal(r.ok, false);
+    assert.equal(usuarioNoAparelho(ap, PIN), false);
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev2 cartoesAntigos: saem por número (um por chamada) ANTES do cartão novo; cartão gravado → cartao:"gravado"; números fora do log', async () => {
+  const ap = await aparelhoCadastro({ cartoes: [{ CardNo: '222222222222', UserID: 'outro' }] });
+  const logs = capturarLogs();
+  let r;
+  try {
+    r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN,
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha', cartoesAntigos: ['444444444444', '555555555555', ''] },
+    });
+  } finally {
+    logs.restaurar();
+    await ap.fechar();
+  }
+  assert.deepEqual(r, { ok: true, faceId: PIN, cartao: 'gravado' });
+  const rem = ap.chamadas.filter((c) => /AccessCard\.cgi\?action=removeMulti/.test(c.url));
+  assert.deepEqual(rem.map((c) => c.url.split('CardNoList[0]=')[1]), ['444444444444', '555555555555']);
+  const iIns = ap.chamadas.findIndex((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url));
+  assert.ok(ap.chamadas.indexOf(rem[1]) < iIns);
+  assert.ok(!logs.linhas.some((l) => /444444444444|555555555555|987654321098|123456/.test(l)), logs.linhas.join('\n'));
+});
+
+test('rev2 cartoesAntigos: removidos mesmo quando o firmware não tem a consulta de cartões (404)', async () => {
+  const ap = await aparelhoCadastro({ listaCartoes: 'http404', cartoes: [{ CardNo: '666666666666', UserID: PIN }] });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN,
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha', cartoesAntigos: ['666666666666'] },
+    });
+    assert.equal(r.ok, true);
+    assert.equal(r.cartao, 'nao_gravado');
+    assert.deepEqual(ap.estado.cartoes, [], 'o cartão antigo saiu pelo número');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev2: sem cartão pedido, o resultado não traz o campo cartao', async () => {
+  const ap = await aparelhoCadastro();
+  try {
+    const r = await dahua.executar(ap.device, { type: 'enroll', nome: 'V', externalId: PIN, credencial: { senha: PIN, modo: 'id_e_senha' } });
+    assert.deepEqual(r, { ok: true, faceId: PIN });
+  } finally {
+    await ap.fechar();
+  }
+});
 
 test('rev1: SEM cartão novo, consulta de cartões falhar não bloqueia (melhor esforço)', async () => {
   const ap = await aparelhoCadastro({ listaCartoes: 'http500' });
