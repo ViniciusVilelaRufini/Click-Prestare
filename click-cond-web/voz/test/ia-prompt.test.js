@@ -318,7 +318,7 @@ test('prompt (I4): em visita/serviço pede o consentimento do rosto com a frase 
   assert.match(p, /Nunca ofereça duas opções na mesma pergunta/);
   assert.match(p, /Só depois de um não/);
   assert.match(p, /consentimento_rosto/);
-  assert.match(p, /Sem um "sim" claro, consentimento_rosto é falso/);
+  assert.match(p, /Sem um sim claro, consentimento_rosto é falso/);
   assert.match(p, /maior_idade/);
   assert.match(p, /18 anos ou mais/);
   assert.match(p, /nunca insista/i);
@@ -829,4 +829,13 @@ test('a regra da idade aceita a idade dita e proíbe pedir sim ou não a quem di
   const fonte = readFileSync(new URL('../src/ia/prompt.js', import.meta.url), 'utf8');
   assert.match(fonte, /maior_idade: verdadeiro com um sim claro ou com a idade dita de 18 anos ou mais/);
   assert.match(fonte, /nunca peça "sim ou não" a quem disse a idade/);
+});
+
+// 12/12 (sintético d03/d04): "Sem problema." ao rosto — o código aceitava, mas o modelo mandava
+// consentimento_rosto falso porque a regra do prompt só dizia "sim claro", sem exemplo do sim natural.
+test('a regra do rosto lista o sim natural e trata a pergunta de volta como pedido de repetição', async () => {
+  const { readFileSync } = await import('node:fs');
+  const fonte = readFileSync(new URL('../src/ia/prompt.js', import.meta.url), 'utf8');
+  assert.match(fonte, /inclusive o sim natural \("pode", "claro", "sem problema", "com certeza"/);
+  assert.match(fonte, /pergunta de volta \("pode repetir\?", "o quê\?"\) não é resposta: repita a pergunta/);
 });
