@@ -2283,7 +2283,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
       operador: payload,
     });
 
-    if (pessoa.foto_pessoa) {
+    // Com ou sem foto: o PIN novo vira credencial no facial (PIN e QR no terminal, 13/12) — o
+    // syncPessoa decide rosto x só credencial pelo consentimento.
+    if (pessoa.foto_pessoa || pin) {
       this.fireFacialSyncPessoa(visita.id_pessoa);
     }
 
@@ -3150,8 +3152,9 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
     }, operador);
 
     // Sync facial por PESSOA (não mais por visita avulsa) — mesma condição de
-    // `sem_facial` do caminho legado.
-    if (fotoPes && dto.sem_facial !== true && !pedirAutorizacao) {
+    // `sem_facial` do caminho legado. Sem foto, o PIN sozinho também vai: vira credencial no facial
+    // (PIN e QR no terminal, 13/12). Com foto e `sem_facial`, segue de fora como antes.
+    if (!pedirAutorizacao && (fotoPes ? dto.sem_facial !== true : !!pin)) {
       this.fireFacialSyncPessoa(visita.id_pessoa);
     }
 

@@ -91,6 +91,26 @@ describe('create (Pessoas/Visitas) — Cadastrar e pedir autorização', () => {
     expect(s.solicitarAutorizacaoViaPessoasVisitas).not.toHaveBeenCalled();
   });
 
+  // Bancada 13/12: visitante liberado sem foto ficava fora do facial — o QR do passe dava
+  // "cartão inválido" e o PIN não abria no teclado. O PIN sozinho vira credencial.
+  it('sem foto: o PIN sozinho dispara o sync do facial (credencial no terminal)', async () => {
+    const { svc, s } = montar();
+    await svc.create({ ...dto, foto_pessoa: undefined } as any, porteiro);
+    expect(s.fireFacialSyncPessoa).toHaveBeenCalledWith(2000300);
+  });
+
+  it('sem foto e pedindo autorização: nada vai ao facial (sem PIN)', async () => {
+    const { svc, s } = montar();
+    await svc.create({ ...dto, foto_pessoa: undefined, pedir_autorizacao: true } as any, porteiro);
+    expect(s.fireFacialSyncPessoa).not.toHaveBeenCalled();
+  });
+
+  it('com foto e sem_facial (convite sem biometria): segue fora do facial como antes', async () => {
+    const { svc, s } = montar();
+    await svc.create({ ...dto, sem_facial: true } as any, porteiro);
+    expect(s.fireFacialSyncPessoa).not.toHaveBeenCalled();
+  });
+
   it('morador não usa o fluxo (o pedido é ação da portaria)', async () => {
     const { svc, s, visitasService } = montar();
     const morador = { sub: 50, nome: 'Morador', typeAccess: 'Morador' } as any;
