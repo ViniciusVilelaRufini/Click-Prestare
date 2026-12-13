@@ -397,3 +397,19 @@ test('modo medir (padrão da produção): conta o que resgataria, mas não envia
   assert.equal(padrao.estatisticasEco().resgate, 'medir');
   await padrao.fechar();
 });
+
+test('sintético 12/12: o eco só é medido nas caudas em que o visitante esperou (fala rápida não infla o eco)', async () => {
+  const { midia, passo, quadro } = await midiaNaMao();
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { quadro(t < 150 || t >= 350); passo(20); } // eco curto + fala a 350 ms que segue
+  quadro(true);
+  assert.equal(midia.estatisticasEco().eco_fim_max_ms, 0, 'cauda com fala no fim não mede eco');
+  assert.equal(midia.estatisticasEco().eco_alem_guarda, 0);
+  midia.tocar(Buffer.alloc(640, 1));
+  passo();
+  for (let t = 0; t < 700; t += 20) { quadro(t < 160); passo(20); } // só o eco, o visitante esperou
+  quadro(false);
+  assert.equal(midia.estatisticasEco().eco_fim_max_ms, 160);
+  await midia.fechar();
+});

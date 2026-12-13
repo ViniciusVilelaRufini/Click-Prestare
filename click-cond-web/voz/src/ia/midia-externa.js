@@ -146,8 +146,13 @@ export async function abrirMidiaExterna({
     return [];
   }
 
-  /** Fim da cauda: até onde foi a energia que começou antes da guarda, juntando as pausas curtas (o eco). */
-  function anotarEcoDaCauda(qs) {
+  /**
+   * Fim da cauda: até onde foi a energia que começou antes da guarda, juntando as pausas curtas (o eco). Só nas
+   * caudas em que o visitante esperou (termina em silêncio, sem fala resgatável): a fala de quem responde
+   * rápido emendava no eco e o "eco" medido ia a 700 ms (sintético 12/12) — a calibração nunca fecharia.
+   */
+  function anotarEcoDaCauda(qs, atualComEnergia) {
+    if (atualComEnergia || qs.some((q) => q.energia && q.t >= silencioAposFalaMs - PAUSA_ENTRE_PALAVRAS_MS)) return;
     let k = qs.findIndex((q) => q.energia);
     if (k < 0 || qs[k].t >= guarda) return;
     let ultimo = k;
@@ -234,9 +239,9 @@ export async function abrirMidiaExterna({
         guardarNaCauda(p, pcm, agora, rms >= LIMIAR_FALA_RMS);
       } else if (cauda.length) {
         const qs = quadrosNoTempo();
-        anotarEcoDaCauda(qs);
         if (caudaInvalida) eco.caudas_invalidas += 1;
         const achados = caudaSemResgate || caudaInvalida ? [] : escolherResgate(qs, rms >= LIMIAR_FALA_RMS);
+        if (!achados.length) anotarEcoDaCauda(qs, rms >= LIMIAR_FALA_RMS);
         if (achados.length) {
           eco.resgates += 1;
           eco.resgatado_ms += achados.length * QUADRO_MS;
