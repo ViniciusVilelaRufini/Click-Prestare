@@ -31,13 +31,14 @@ function rms(pcm) {
  * A IA fala 1,5 s (+ tsil de silêncio); o visitante começa R ms depois do FIM AUDÍVEL no facial (com a
  * fila da mídia vazia) e fala 800 ms. `iaDeNovo` = a IA volta a falar N ms depois de o visitante começar.
  */
-async function simular({ W, R, tsil = 0, dDesce = 150, dSobe = 50, ecoDb = null, ecoCaudaMs = 120, iaDeNovo = null, falaMs = 800, freq = 300 }) {
+// resgate: o resgate da fala na cauda (12/12). Os testes do mecanismo do meio-duplex rodam sem ele (padrão false aqui).
+async function simular({ W, R, tsil = 0, dDesce = 150, dSobe = 50, ecoDb = null, ecoCaudaMs = 120, iaDeNovo = null, falaMs = 800, freq = 300, resgate = false }) {
   let agora = 1_000_000;
   const relogio = () => agora;
   const pendentes = [];
   const agendar = (fn) => { pendentes.push(fn); };
   const facial = criarFacialSimulado({ relogio, sorteio: () => 0.5, atrasoDescidaMs: dDesce, jitterMs: 0, atrasoSubidaMs: dSobe, ecoDb, ecoCaudaMs });
-  const midia = await abrirMidiaPeloFacial({ facial, silencioAposFalaMs: W, relogio, agendar, log: SILENCIOSO });
+  const midia = await abrirMidiaPeloFacial({ facial, silencioAposFalaMs: W, resgateEco: resgate, relogio, agendar, log: SILENCIOSO });
   const motor = [];
   midia.aoAudio((pcm) => motor.push({ pcm, etiqueta: facial.etiquetaAtual() }));
   midia.tocar(Buffer.concat([tom(1500), Buffer.alloc(tsil * 32)]));
@@ -139,6 +140,11 @@ test('paridade: a janela padrão do simulador é a da produção (VOZ_IA_ECO_MS 
   const cfg = lerConfig({ VOZ_INTERNAL_TOKEN: 'x', VOZ_TOKEN_SECRET: 'x', VOZ_ARI_SENHA: 'x' });
   assert.equal(PADROES_CAMINHO.meio_duplex_ms, cfg.ia.ecoMs);
   assert.equal(normalizarCaminho({ tipo: 'facial' }).meio_duplex_ms, cfg.ia.ecoMs);
+  // 12/12: o resgate da fala na cauda e a guarda também são os da produção
+  assert.equal(PADROES_CAMINHO.eco_resgate, cfg.ia.ecoResgate);
+  assert.equal(PADROES_CAMINHO.eco_guarda_ms, cfg.ia.ecoGuardaMs);
+  assert.equal(normalizarCaminho({ tipo: 'facial', eco_resgate: false }).eco_resgate, false);
+  assert.throws(() => normalizarCaminho({ tipo: 'facial', eco_resgate: 'sim' }), /eco_resgate/);
 });
 
 test('a etiqueta acompanha cada quadro: corte_inicio_ms conta só a voz apagada no começo', async () => {
@@ -236,4 +242,21 @@ test('pareceEco: a transcrição do visitante repete a fala da IA', () => {
   assert.equal(pareceEco('para qual unidade', 'Boa noite. Para qual unidade?', ''), true);
   assert.equal(pareceEco('bloco cento seis', 'É para o bloco A cento e seis, certo?', 'Bloco A, cento e seis.'), false, 'o visitante disse isso');
   assert.equal(pareceEco('vanessa vilaça bertolini', 'Qual o seu nome completo?', 'Vanessa Vilaça Bertolini.'), false);
+});
+
+// 12/12 (rumo à nota 9): com o resgate da fala na cauda (padrão da produção), a resposta rápida perde só o
+// que caiu antes da guarda (400 ms): corte ≈ 400 − descida − R − subida = 400 − 150 − 150 − 50 = 50 ms.
+test('resgate: reação de 150 ms perde só ~50 ms (antes ~350); 250 ms não perde nada; o eco não vaza', async () => {
+  const sem = await simular({ W: 700, R: 150 });
+  const r150 = await simular({ W: 700, R: 150, resgate: true });
+  assert.ok(r150.corte_inicio_ms <= 80, `corte com resgate ${r150.corte_inicio_ms}`);
+  assert.ok(sem.corte_inicio_ms - r150.corte_inicio_ms >= 250, `${sem.corte_inicio_ms} → ${r150.corte_inicio_ms}`);
+  assert.equal(r150.eco.resgates, 1);
+  const r250 = await simular({ W: 700, R: 250, resgate: true });
+  assert.equal(r250.corte_inicio_ms, 0);
+  // eco pessimista (-20 dB, cauda 120 ms) sem o visitante falar: nada do eco chega ao motor pelo resgate
+  const soEco = await simular({ W: 700, R: 5000, ecoDb: -20, resgate: true });
+  assert.equal(soEco.ecoNoMotor.resgatado_ms, 0, JSON.stringify(soEco.ecoNoMotor));
+  assert.equal(soEco.eco.resgates, 0);
+  assert.ok(soEco.eco.eco_fim_max_ms < 400, `eco até ${soEco.eco.eco_fim_max_ms} ms`);
 });

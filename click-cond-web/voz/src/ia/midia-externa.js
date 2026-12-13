@@ -13,6 +13,12 @@ const BYTES_POR_MS = QUADRO_BYTES / QUADRO_MS; // 32
 const MAX_RECUPERAR = 3; // quadros enviados de uma vez quando o temporizador atrasa
 const FILA_MAX_QUADROS = 3000; // 60 s de áudio; acima disso descarta o mais antigo
 const LIMIAR_FALA_RMS = 600; // ~ -35 dBFS: acima disso conta como fala (VAD simples)
+// Guarda do resgate: o eco do facial volta ~200 ms depois do último quadro enviado e a cauda dele dura
+// ~120 ms (caminho do sintético); antes de 400 ms, energia na cauda é tratada como eco.
+export const GUARDA_ECO_MS = 400;
+// Fala mínima para resgatar quando ela acaba dentro da cauda (um "sim" curto tem ~250 ms): menos que isso
+// é estalo ou ruído. Fala que atravessa o fim da cauda é resgatada com qualquer duração.
+const FALA_MINIMA_RESGATE_MS = 160;
 
 function rmsLe(pcm) {
   const n = Math.floor(pcm.length / 2);
@@ -37,6 +43,11 @@ export async function abrirMidiaExterna({
   // do microfone do facial (bancada 28/11: a IA ouvia a própria voz, se interrompia e respondia ao eco).
   // 0 desliga.
   silencioAposFalaMs = 0,
+  // Resgate da fala na cauda (12/12): a cauda segue zerada em tempo real, mas o áudio dela fica guardado;
+  // quando o microfone volta, a fala que começou depois de `guardaEcoMs` (o eco já acabou) vai ao motor
+  // antes do quadro ao vivo. 22 de 75 caudas reais cortavam o começo da resposta ("dois anos", "nícius").
+  resgateEco = true,
+  guardaEcoMs = GUARDA_ECO_MS,
 } = {}) {
   const ulaw = formato === 'ulaw';
   const conversor = ulaw ? criarConversorUlaw() : null;
@@ -78,7 +89,36 @@ export async function abrirMidiaExterna({
   // fala. Se, no quadro em que o microfone volta, a energia vem contínua desde dentro da cauda, é
   // fala do visitante cortada (o eco do facial acaba bem antes): conta um corte e quanto foi zerado.
   // Ruído alto e constante no portão (acima do limiar) também conta como corte: é uma estimativa.
-  const eco = { caudas: 0, cortes: 0, cortado_ms: 0, energia_cauda_ms: 0, max_corte_ms: 0 };
+  // resgates/resgatado_ms: quantas falas da cauda foram ao motor e quanto áudio. eco_fim_max_ms: nas caudas
+  // sem resgate, até onde (ms depois do último quadro da IA) foi a energia — o eco real, para calibrar a guarda.
+  const eco = { caudas: 0, cortes: 0, cortado_ms: 0, energia_cauda_ms: 0, max_corte_ms: 0, resgates: 0, resgatado_ms: 0, eco_fim_max_ms: 0 };
+  const cauda = []; // { pcm, agora, energia, quadro } — o áudio real da cauda atual (só com o resgate ligado)
+  let entrada = 0; // número do quadro do microfone (vai ao aoAudio: o sintético liga o resgatado ao original)
+  let caudaDesde = null; // relógio do último quadro da IA quando a cauda atual começou
+  const maxQuadrosCauda = Math.ceil(silencioAposFalaMs / QUADRO_MS) + 2;
+  const guarda = Math.max(0, Math.min(guardaEcoMs, silencioAposFalaMs));
+
+  /** Quadros da cauda a resgatar (a fala que começou depois da guarda) ou []. */
+  function escolherResgate(atualComEnergia) {
+    for (let k = 0; k < cauda.length; k += 1) {
+      if (!cauda[k].energia || cauda[k].agora - caudaDesde < guarda) continue;
+      let n = 0;
+      while (k + n < cauda.length && cauda[k + n].energia) n += 1;
+      const atravessa = k + n === cauda.length && atualComEnergia;
+      if (atravessa || n * QUADRO_MS >= FALA_MINIMA_RESGATE_MS) return cauda.slice(k);
+      k += n;
+    }
+    return [];
+  }
+
+  /** Fim da cauda sem resgate: anota até onde foi a energia (eco). */
+  function anotarEcoDaCauda() {
+    for (let k = cauda.length - 1; k >= 0; k -= 1) {
+      if (!cauda[k].energia) continue;
+      eco.eco_fim_max_ms = Math.max(eco.eco_fim_max_ms, cauda[k].agora - caudaDesde + QUADRO_MS);
+      return;
+    }
+  }
   let emCauda = false;
   let energiaDesde = null; // início da sequência atual de quadros com energia, dentro da cauda
   function medirCauda(comFila, naCauda, comEnergia, agora) {
@@ -125,12 +165,32 @@ export async function abrirMidiaExterna({
     const naCauda = !comFila && ultimoEnvio != null && agora - ultimoEnvio < silencioAposFalaMs;
     const iaFalando = silencioAposFalaMs > 0 && (comFila || naCauda);
     const rms = rmsLe(pcm);
+    entrada += 1;
     if (silencioAposFalaMs > 0) medirCauda(comFila, naCauda, rms >= LIMIAR_FALA_RMS, agora);
+    let resgatados = [];
+    if (resgateEco && silencioAposFalaMs > 0) {
+      if (comFila) cauda.length = 0; // a IA voltou a falar: o que estava na cauda não é resposta
+      else if (naCauda) {
+        if (!cauda.length) caudaDesde = ultimoEnvio;
+        cauda.push({ pcm: Buffer.from(pcm), agora, energia: rms >= LIMIAR_FALA_RMS, quadro: entrada });
+        if (cauda.length > maxQuadrosCauda) cauda.shift();
+      } else if (cauda.length) {
+        resgatados = escolherResgate(rms >= LIMIAR_FALA_RMS);
+        if (resgatados.length) {
+          eco.resgates += 1;
+          eco.resgatado_ms += resgatados.length * QUADRO_MS;
+          ultimaFala = agora;
+        } else anotarEcoDaCauda();
+        cauda.length = 0;
+      }
+    }
     if (iaFalando) pcm = Buffer.alloc(pcm.length);
     else if (rms >= LIMIAR_FALA_RMS) ultimaFala = agora;
     if (aoAudioFn) {
       try {
-        aoAudioFn(pcm);
+        // 2º argumento: { quadro, resgate? } — o motor ignora; o sintético usa para medir o corte.
+        for (const q of resgatados) aoAudioFn(q.pcm, { quadro: q.quadro, resgate: true });
+        aoAudioFn(pcm, { quadro: entrada });
       } catch (e) {
         log.warn(`[ia-midia] aoAudio falhou: ${e.message}`);
       }
@@ -215,7 +275,7 @@ export async function abrirMidiaExterna({
     ultimaFalaEm: () => ultimaFala,
     quadrosEnviados: () => enviados,
     /** Telemetria do meio-duplex (só números): caudas, cortes, ms zerados de fala, energia na cauda. */
-    estatisticasEco: () => ({ ...eco, cauda_ms: silencioAposFalaMs }),
+    estatisticasEco: () => ({ ...eco, cauda_ms: silencioAposFalaMs, guarda_ms: resgateEco ? guarda : null }),
 
     async fechar() {
       if (fechado) return;

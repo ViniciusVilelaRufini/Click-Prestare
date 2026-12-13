@@ -35,6 +35,9 @@ export const PADROES_CAMINHO = Object.freeze({
   reacao_ms: Object.freeze([150, 400]),
   reacao_quando: 'nome',
   meio_duplex_ms: 700,
+  // = cfg.ia.ecoResgate / cfg.ia.ecoGuardaMs (src/config.js): o resgate da fala na cauda.
+  eco_resgate: true,
+  eco_guarda_ms: 400,
   atraso_descida_ms: 150,
   jitter_ms: 20,
   atraso_subida_ms: 50,
@@ -52,6 +55,7 @@ const LIMITES = {
   jitter_ms: [0, 1000],
   atraso_subida_ms: [0, 3000],
   eco_cauda_ms: [0, 3000],
+  eco_guarda_ms: [0, 2000],
 };
 
 /** "150-400" | "1000" | [150, 400] | 1000 → [min, max]; null quando inválido. */
@@ -94,6 +98,10 @@ export function normalizarCaminho(c) {
   if (c.eco_db !== undefined) {
     if (c.eco_db !== null && (!Number.isFinite(c.eco_db) || c.eco_db > 0 || c.eco_db < -120)) throw new Error('caminho.eco_db precisa ser um número entre -120 e 0 (ou null: sem eco)');
     out.eco_db = c.eco_db;
+  }
+  if (c.eco_resgate != null) {
+    if (typeof c.eco_resgate !== 'boolean') throw new Error('caminho.eco_resgate precisa ser true ou false');
+    out.eco_resgate = c.eco_resgate;
   }
   return out;
 }
@@ -323,17 +331,21 @@ export function criarFacialSimulado({
 export async function abrirMidiaPeloFacial({
   facial,
   silencioAposFalaMs = PADROES_CAMINHO.meio_duplex_ms,
+  resgateEco = PADROES_CAMINHO.eco_resgate,
+  guardaEcoMs = PADROES_CAMINHO.eco_guarda_ms,
   relogio = Date.now,
   agendar,
   log = console,
   abrir = abrirMidiaExterna,
 }) {
   const ponte = criarDgramPonte();
-  const midia = await abrir({ dgram: ponte, relogio, ...(agendar ? { agendar } : {}), formato: 'ulaw', silencioAposFalaMs, log });
+  const midia = await abrir({ dgram: ponte, relogio, ...(agendar ? { agendar } : {}), formato: 'ulaw', silencioAposFalaMs, resgateEco, guardaEcoMs, log });
   facial.conectar(ponte.sockets[0]);
   facial.aprender();
   const cortes = new Map(); // fala → { quadros_voz, cortados, corte_inicio_ms, inicioAberto }
-  const quadros = { eco_passou: 0, eco_zerado: 0, eco_max_rms: 0 };
+  const quadros = { eco_passou: 0, eco_zerado: 0, eco_max_rms: 0, eco_resgatado: 0 };
+  // quadro da mídia → { etq, zerado, noInicio }: o resgate (midia-externa.js) reentrega um quadro zerado
+  const porQuadro = new Map();
   let interrupcoes = 0;
   let ultimoTocarEm = null;
   let ligado = false;
@@ -343,29 +355,60 @@ export async function abrirMidiaPeloFacial({
   let fimEnergiaMs = 0; // posição do fim do último pedaço de 20 ms com energia
   const QUADRO_PCM = 640;
 
-  function registrar(etq, pcm) {
+  /** Quadro zerado na cauda que o resgate entregou depois: deixa de contar como cortado (e o eco, como zerado). */
+  function resgatar(info, pcm) {
+    const r = porQuadro.get(info.quadro);
+    if (!r || !r.zerado || zerado(pcm)) return;
+    r.zerado = false;
+    const { etq } = r;
+    if (etq.eco && !etq.voz) {
+      quadros.eco_zerado -= 1;
+      quadros.eco_passou += 1;
+      quadros.eco_resgatado += 1;
+      quadros.eco_max_rms = Math.max(quadros.eco_max_rms, Math.round(etq.eco_rms));
+    }
+    if (etq.fala == null || !etq.voz) return;
+    const c = cortes.get(etq.fala);
+    if (!c) return;
+    c.cortados -= 1;
+    if (r.noInicio) c.corte_inicio_ms -= QUADRO_MS;
+  }
+
+  function registrar(etq, pcm, info) {
+    if (info?.resgate) return resgatar(info, pcm);
     if (!etq) return;
     const z = zerado(pcm);
+    let noInicio = false;
     if (etq.eco && !etq.voz) {
       quadros[z ? 'eco_zerado' : 'eco_passou'] += 1;
       if (!z) quadros.eco_max_rms = Math.max(quadros.eco_max_rms, Math.round(etq.eco_rms));
     }
-    if (etq.fala == null || !etq.voz) return;
+    if (etq.fala == null || !etq.voz) { guardar(); return; }
     let c = cortes.get(etq.fala);
     if (!c) cortes.set(etq.fala, (c = { quadros_voz: 0, cortados: 0, corte_inicio_ms: 0, inicioAberto: true }));
     c.quadros_voz += 1;
     if (z) {
       c.cortados += 1;
-      if (c.inicioAberto) c.corte_inicio_ms += QUADRO_MS;
+      if (c.inicioAberto) {
+        c.corte_inicio_ms += QUADRO_MS;
+        noInicio = true;
+      }
     } else c.inicioAberto = false;
+    guardar();
+
+    function guardar() {
+      if (info?.quadro == null) return;
+      porQuadro.set(info.quadro, { etq, zerado: z, noInicio });
+      if (porQuadro.size > 200) porQuadro.delete(porQuadro.keys().next().value);
+    }
   }
 
   return {
     ...midia,
     aoAudio(fn) {
       ligado = true;
-      midia.aoAudio((pcm) => {
-        registrar(facial.etiquetaAtual(), pcm);
+      midia.aoAudio((pcm, info) => {
+        registrar(info?.resgate ? null : facial.etiquetaAtual(), pcm, info);
         fn(pcm);
       });
     },
@@ -400,7 +443,7 @@ export async function abrirMidiaPeloFacial({
      * Quadros só de eco (sem voz, eco com RMS ≥ LIMIAR_ECO_RMS) que chegaram ao motor sem zerar /
      * zerados pelo meio-duplex, e o maior RMS de eco que passou.
      */
-    ecoNoMotor: () => ({ passou_ms: quadros.eco_passou * QUADRO_MS, zerado_ms: quadros.eco_zerado * QUADRO_MS, max_rms: quadros.eco_max_rms }),
+    ecoNoMotor: () => ({ passou_ms: quadros.eco_passou * QUADRO_MS, zerado_ms: quadros.eco_zerado * QUADRO_MS, max_rms: quadros.eco_max_rms, resgatado_ms: quadros.eco_resgatado * QUADRO_MS }),
   };
 }
 

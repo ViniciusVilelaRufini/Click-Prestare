@@ -73,7 +73,8 @@ function motorPorEnergia({ tsilMs = 0 } = {}) {
 const CENARIO = {
   nome: 'caminho do facial (falso)',
   cadastro: { unidades: [{ bloco: 'A', apto: '106', moradores: [{ nome: 'M', app: true }] }] },
-  caminho: { tipo: 'facial', reacao_ms: [150, 250], reacao_quando: 'nome', jitter_ms: 0, eco_db: null },
+  // eco_resgate false: estes testes documentam o corte do meio-duplex puro (o resgate tem o seu teste abaixo)
+  caminho: { tipo: 'facial', reacao_ms: [150, 250], reacao_quando: 'nome', jitter_ms: 0, eco_db: null, eco_resgate: false },
   reacoes: [
     { se: 'unidade', diga: 'Bloco A.' },
     { se: 'nome', diga: 'Ana Lima.' },
@@ -303,4 +304,14 @@ test('--soletracao chega ao config do agente (ligado: a palavra soletrada entra 
   assert.equal(await rodar('ligado'), 'Kaique Ferreira');
   assert.equal(await rodar('log'), 'Caique Ferreira');
   assert.equal(await rodar(undefined), 'Caique Ferreira', 'sem a opção: o padrão do agente (desligado)');
+});
+
+test('resgate (padrão da produção): a resposta rápida ao nome chega quase inteira ao motor', async () => {
+  const { r, motor } = await rodar({}, { cenario: { ...CENARIO, caminho: { ...CENARIO.caminho, eco_resgate: true } } });
+  assert.equal(r.erro, null);
+  const nome = r.falas[1];
+  assert.equal(nome.rapida, true);
+  assert.ok(nome.corte_inicio_ms <= 80, `corte ${nome.corte_inicio_ms}`);
+  assert.ok(r.eco.resgates >= 1, JSON.stringify(r.eco));
+  assert.ok(motor.quadrosPorFala[1] >= motor.quadrosPorFala[0] - 4, JSON.stringify(motor.quadrosPorFala));
 });

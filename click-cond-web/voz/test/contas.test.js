@@ -194,6 +194,12 @@ test('portaria virtual: VOZ_IA_ECO_MS padrão 700; aceita 50–2000', () => {
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: '300' }).ia.ecoMs, 300);
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: '10' }).ia.ecoMs, 700);
   assert.equal(lerConfig({ ...base, VOZ_IA_ECO_MS: 'x' }).ia.ecoMs, 700);
+  // 12/12: resgate da fala na cauda (padrão ligado) e a guarda (100–2000, senão 400)
+  assert.equal(lerConfig(base).ia.ecoResgate, true);
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_RESGATE: 'desligado' }).ia.ecoResgate, false);
+  assert.equal(lerConfig(base).ia.ecoGuardaMs, 400);
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_GUARDA_MS: '300' }).ia.ecoGuardaMs, 300);
+  assert.equal(lerConfig({ ...base, VOZ_IA_ECO_GUARDA_MS: '50' }).ia.ecoGuardaMs, 400);
 });
 
 test('portaria virtual (C09): VOZ_IA_AVISO_SOM liga o aviso de gravação tocado como som; padrão desligado', () => {

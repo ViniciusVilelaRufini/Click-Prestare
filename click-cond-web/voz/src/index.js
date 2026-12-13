@@ -63,7 +63,7 @@ const ari = adaptarAri(client);
 // abre a própria conexão HTTP/2 por sessão: isso o handler do SDK não deixa reaproveitar.)
 const clienteBedrock = criarClienteBedrock(cfg.ia.regiao);
 const motorPara = (modelo) => criarMotorNovaSonic({ regiao: cfg.ia.regiao, modelo, cliente: clienteBedrock, log });
-const abrirMidia = () => abrirMidiaExterna({ log, formato: 'ulaw', silencioAposFalaMs: cfg.ia.ecoMs });
+const abrirMidia = () => abrirMidiaExterna({ log, formato: 'ulaw', silencioAposFalaMs: cfg.ia.ecoMs, resgateEco: cfg.ia.ecoResgate, guardaEcoMs: cfg.ia.ecoGuardaMs });
 const precos = lerPrecos(cfg.ia.precos, log);
 
 // Prova da portaria virtual: só com VOZ_IA_PROVA_NUMEROS e VOZ_IA_PROVA_CONTAS.

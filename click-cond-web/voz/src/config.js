@@ -52,6 +52,14 @@ export function lerConfig(env) {
         const v = inteiroPositivo(env.VOZ_IA_ECO_MS);
         return v != null && v >= 50 && v <= 2000 ? v : 700;
       })(),
+      // Resgate da fala na cauda do meio-duplex (ia/midia-externa.js, 12/12): 'ligado' (padrão) ou
+      // 'desligado' (volta ao zerado puro). A guarda (ms depois do último quadro da IA em que energia ainda é
+      // eco) é ajustável sem deploy: 100–2000; fora disso fica 400.
+      ecoResgate: texto(env.VOZ_IA_ECO_RESGATE).toLowerCase() !== 'desligado',
+      ecoGuardaMs: (() => {
+        const v = inteiroPositivo(env.VOZ_IA_ECO_GUARDA_MS);
+        return v != null && v >= 100 && v <= 2000 ? v : 400;
+      })(),
       // Conferência do nome pelo dicionário IBGE+TSE (ia/nome-suspeito.js): 'log' (padrão: só registra
       // quando dispararia), 'ligado' (a IA pede para repetir/soletrar uma vez), 'primeiro' (N1, 12/12:
       // como o 'ligado', mas só pela suspeita no primeiro nome; sobrenome raro só vai ao log) ou 'desligado'.
