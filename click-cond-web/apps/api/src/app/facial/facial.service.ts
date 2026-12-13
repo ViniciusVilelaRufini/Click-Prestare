@@ -616,7 +616,6 @@ interface CredencialFacialDoEvento {
   metodo: MetodoEventoFacial;
   /** O aparelho informou sucesso (abriu); negação do próprio aparelho não abriu nada. */
   aparelhoAbriu: boolean;
-  faceIdPessoa: string | null;
 }
 
 // O enrollment liga AUTOMATICAMENTE quando há terminal facial cadastrado — a
@@ -7480,32 +7479,28 @@ export class FacialService {
   }
 
   /**
-   * O aparelho abriu pela senha/cartão/QR e a nuvem recusou: tira a credencial (e o rosto) da pessoa
-   * daquele aparelho — pela remoção que usa o ID de `Facial_Credenciais` — e avisa a portaria pelo canal
-   * de alerta da negação (tempo real + plantão). Nunca lança; o PIN não vai para o aviso nem para log.
+   * O aparelho abriu pela senha/cartão/QR e a nuvem recusou: re-sincroniza a pessoa naquele aparelho
+   * (a credencial sai se a visita não a permite mais) e avisa a portaria pelo canal de alerta da
+   * negação (tempo real + plantão). Nunca lança; o PIN não vai para o aviso nem para log.
    */
   private async reagirRecusaDaCredencialFacial(
     device: { id: number; id_condominio: number; nome: string },
     c: CredencialFacialDoEvento,
     motivo: string,
   ): Promise<void> {
-    try {
-      const ok = await this.unsyncPessoa(c.idPessoa, c.faceIdPessoa, device.id_condominio, { deviceIds: [device.id] });
-      if (!ok) {
-        this.logger.warn(
-          `PIN/QR no facial: remoção da credencial da pessoa ${c.idPessoa} do device ${device.id} ficou pendente`,
-        );
-      }
-    } catch (e: any) {
+    // Re-sync da pessoa SÓ neste aparelho (decisão 10 do controle): a credencial sai se não deve mais
+    // existir (visita bloqueada, vencida, encerrada…); visita ainda válida — recusada por horário,
+    // saída sem entrada etc. — fica com ela. Em segundo plano, como os demais re-syncs do webhook.
+    void this.syncPessoa(c.idPessoa, { deviceIds: [device.id] }).catch((e: any) =>
       this.logger.warn(
-        `PIN/QR no facial: remoção da credencial da pessoa ${c.idPessoa} do device ${device.id} falhou: ${mascararCredencial(e?.message ?? e)}`,
-      );
-    }
+        `PIN/QR no facial: re-sync da pessoa ${c.idPessoa} no device ${device.id} falhou: ${mascararCredencial(e?.message ?? e)}`,
+      ),
+    );
     const nome = (device.nome ?? '').trim() || `terminal ${device.id}`;
     const como = c.metodo === 'senha' ? 'PIN' : 'QR';
     const corpo =
       `${nome}: o terminal abriu pelo ${como} do visitante (visita #${c.idVisita}), mas a regra recusou ` +
-      `(${mascararCredencial(String(motivo ?? '').replace(/^Acesso negado:\s*/, ''))}). A credencial está saindo do aparelho. Confira quem passou.`;
+      `(${mascararCredencial(String(motivo ?? '').replace(/^Acesso negado:\s*/, ''))}). Confira quem passou.`;
     try {
       this.realtimeGw?.emitirPortaria(device.id_condominio, 'alerta:novo', {
         // Negativo (não é linha de Alertas), por visita: não colide com o da trava (-id do leitor).
@@ -7862,11 +7857,12 @@ export class FacialService {
       // PIN/QR no facial (spec 2026-12-13, §5.4): o visitante com PIN está no aparelho com ID = PIN
       // (rosto, senha e cartão no mesmo usuário). O ID só é nosso se `Facial_Credenciais` DESTE
       // terminal o registrou — inclusive já removido (replay do backlog depois do PIN zerado na
-      // saída: nunca por `Visitas.codigo_acesso`). Sem linha (ou com o ID em conflito, cadastrado à
+      // saída: nunca por `Visitas.codigo_acesso`; o replay usa a linha vigente na hora do evento, para o
+      // mesmo PIN reaproveitado depois por outra visita não roubar o evento antigo). Sem linha (ou com o ID em conflito, cadastrado à
       // mão no aparelho) o evento não é nosso: ignorado, nunca procurado por `face_id`.
       // Credenciais só existem com a migração de Pessoas ligada; sem ela, nada é nosso.
       const dono = pessoasMigrationEnabled(this.prisma)
-        ? await this.credenciaisFacial.resolver(device.id, externalId)
+        ? await this.credenciaisFacial.resolver(device.id, externalId, isBacklog ? timestamp : undefined)
         : null;
       if (!dono) {
         this.logger.debug(
@@ -7888,7 +7884,6 @@ export class FacialService {
         idVisita: dono.idVisita,
         metodo: metodoFacial,
         aparelhoAbriu: evento !== 'negado',
-        faceIdPessoa: visitaDoDono?.visita?.pessoa?.face_id ?? null,
       };
       if (!visitaDoDono) {
         // A credencial é nossa mas a visita sumiu (ou é de outra pessoa/condomínio): o aparelho
