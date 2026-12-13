@@ -356,86 +356,101 @@ async function dahuaEnroll(device, cmd) {
     return resultado;
   };
 
-  // Sobe o rosto (insert do zero; fallback updateMulti por segurança). O aparelho
-  // extrai a biometria e recusa imagem sem rosto nítido — aí sim é foto ruim.
-  // Visitante só com credencial (sem foto/consentimento): usuário sem rosto.
-  if (cmd.fotoBase64) {
-    const faceBody = { FaceList: [{ UserID: userId, PhotoData: [cmd.fotoBase64] }] };
-    let f = await lanRequest(
-      device,
-      'POST',
-      '/cgi-bin/AccessFace.cgi?action=insertMulti',
-      { json: faceBody },
-    );
-    if (!ok2xx(f)) {
-      f = await lanRequest(
+  try {
+    // Sobe o rosto (insert do zero; fallback updateMulti por segurança). O aparelho
+    // extrai a biometria e recusa imagem sem rosto nítido — aí sim é foto ruim.
+    // Visitante só com credencial (sem foto/consentimento): usuário sem rosto.
+    if (cmd.fotoBase64) {
+      const faceBody = { FaceList: [{ UserID: userId, PhotoData: [cmd.fotoBase64] }] };
+      let f = await lanRequest(
         device,
         'POST',
-        '/cgi-bin/AccessFace.cgi?action=updateMulti',
+        '/cgi-bin/AccessFace.cgi?action=insertMulti',
         { json: faceBody },
       );
-    }
-    if (!ok2xx(f)) {
-      return falhar({
-        ok: false,
-        statusCode: f.status,
-        error: erroDoAparelho('rosto recusado', f),
-        faceId: userId,
-      });
-    }
-  }
-
-  let cartao; // 'gravado' | 'nao_gravado' | undefined (sem cartão pedido)
-  if (credencial) {
-    // O usuário agora é nosso (recriado ou inserido do zero): cartão que tenha
-    // sobrado com este UserID (PIN reaproveitado de uma visita antiga, firmware
-    // que não apaga o cartão junto com o usuário) sai antes — senão o QR velho
-    // abriria a porta como o visitante novo.
-    // 1) Os que a nuvem conhece (`cartoesAntigos`) saem por número — funciona
-    //    mesmo em firmware sem a consulta da tabela de cartões.
-    await removerCartoesPorNumero(device, credencial.cartoesAntigos);
-    // 2) Conferência pela tabela de cartões (recordFinder AccessControlCard):
-    //    - cartão antigo CONFIRMADO no usuário mesmo depois de remover → um QR
-    //      velho abriria a porta: desfaz o usuário (fail-closed);
-    //    - conferência que não roda (firmware sem a consulta, resposta cheia
-    //      ou ilegível) → fica o PIN (e o rosto), o cartão novo NÃO é gravado
-    //      (`cartao: 'nao_gravado'`). O PIN é o principal; o QR fica de fora.
-    const limpeza = await removerCartoesDoUsuario(device, userId);
-    if (!limpeza.ok && limpeza.restante) {
-      console.log(`[agente] ${device.nome}: cartão antigo de ${idLog} continua no aparelho — credencial desfeita`);
-      return falhar({
-        ok: false,
-        error: 'cartão antigo do usuário continua no aparelho depois de remover',
-        faceId: userId,
-      });
-    }
-    if (!limpeza.ok && credencial.cartao) {
-      console.log(`[agente] ${device.nome}: cartões de ${idLog} não conferidos (${limpeza.motivo}) — grava só o PIN, sem o QR`);
-      cartao = 'nao_gravado';
-    } else if (credencial.cartao) {
-      // QR do facial: o número do QR vira um cartão do mesmo usuário.
-      const c = await lanRequest(
-        device,
-        'POST',
-        '/cgi-bin/AccessCard.cgi?action=insertMulti',
-        { json: { CardList: [{ CardNo: credencial.cartao, UserID: userId, CardType: 0, CardStatus: 0 }] } },
-      );
-      if (!ok2xx(c)) {
-        console.log(`[agente] ${device.nome}: cartão (QR) de ${idLog} recusado pelo aparelho (HTTP ${c.status}) — credencial desfeita`);
+      if (!ok2xx(f)) {
+        f = await lanRequest(
+          device,
+          'POST',
+          '/cgi-bin/AccessFace.cgi?action=updateMulti',
+          { json: faceBody },
+        );
+      }
+      if (!ok2xx(f)) {
         return falhar({
           ok: false,
-          statusCode: c.status,
-          error: erroDoAparelho('cartão (QR) recusado', c),
+          statusCode: f.status,
+          error: erroDoAparelho('rosto recusado', f),
           faceId: userId,
         });
       }
-      cartao = 'gravado';
     }
+
+    let cartao; // 'gravado' | 'nao_gravado' | undefined (sem cartão pedido)
+    if (credencial) {
+      // O usuário agora é nosso (recriado ou inserido do zero): cartão que tenha
+      // sobrado com este UserID (PIN reaproveitado de uma visita antiga, firmware
+      // que não apaga o cartão junto com o usuário) sai antes — senão o QR velho
+      // abriria a porta como o visitante novo.
+      // 1) Os que a nuvem conhece (`cartoesAntigos`) saem por número — funciona
+      //    mesmo em firmware sem a consulta da tabela de cartões.
+      await removerCartoesPorNumero(device, credencial.cartoesAntigos);
+      // 2) Conferência pela tabela de cartões (recordFinder AccessControlCard):
+      //    - cartão antigo CONFIRMADO no usuário mesmo depois de remover → um QR
+      //      velho abriria a porta: desfaz o usuário (fail-closed);
+      //    - conferência que não roda (firmware sem a consulta, resposta cheia
+      //      ou ilegível) → fica o PIN (e o rosto), o cartão novo NÃO é gravado
+      //      (`cartao: 'nao_gravado'`). O PIN é o principal; o QR fica de fora.
+      const limpeza = await removerCartoesDoUsuario(device, userId);
+      if (!limpeza.ok && limpeza.restante) {
+        console.log(`[agente] ${device.nome}: cartão antigo de ${idLog} continua no aparelho — credencial desfeita`);
+        return falhar({
+          ok: false,
+          error: 'cartão antigo do usuário continua no aparelho depois de remover',
+          faceId: userId,
+        });
+      }
+      if (!limpeza.ok && credencial.cartao) {
+        console.log(`[agente] ${device.nome}: cartões de ${idLog} não conferidos (${limpeza.motivo}) — grava só o PIN, sem o QR`);
+        cartao = 'nao_gravado';
+      } else if (credencial.cartao) {
+        // QR do facial: o número do QR vira um cartão do mesmo usuário.
+        const c = await lanRequest(
+          device,
+          'POST',
+          '/cgi-bin/AccessCard.cgi?action=insertMulti',
+          { json: { CardList: [{ CardNo: credencial.cartao, UserID: userId, CardType: 0, CardStatus: 0 }] } },
+        );
+        if (!ok2xx(c)) {
+          console.log(`[agente] ${device.nome}: cartão (QR) de ${idLog} recusado pelo aparelho (HTTP ${c.status}) — credencial desfeita`);
+          return falhar({
+            ok: false,
+            statusCode: c.status,
+            error: erroDoAparelho('cartão (QR) recusado', c),
+            faceId: userId,
+          });
+        }
+        cartao = 'gravado';
+      }
+    }
+    // Cartão não gravado: o usuário fica e é NOSSO — marca CADASTRO_PARCIAL (um
+    // reenvio com nova=true substitui em vez de dar conflito) e nunca vira
+    // "semMudanca" (o próximo sync tenta o QR de novo).
+    if (cartao === 'nao_gravado') memoriaCadastros.gravar(device.id, userId, CADASTRO_PARCIAL);
+    else if (impressao) memoriaCadastros.gravar(device.id, userId, impressao);
+    return cartao ? { ok: true, faceId: userId, cartao } : { ok: true, faceId: userId };
+  } catch (e) {
+    // lanRequest REJEITA em timeout/ECONNRESET (a subida do rosto, com a
+    // extração da biometria, é a candidata mais provável): sem isto o usuário
+    // recém-inserido ficava com o PIN funcionando, sem desfazer.
+    if (!credencial) throw e;
+    console.log(`[agente] ${device.nome}: falha depois de gravar ${idLog} (${mascararTexto((e && e.message) || e)}) — credencial desfeita`);
+    return falhar({
+      ok: false,
+      error: `falha depois de gravar o usuário: ${mascararTexto((e && e.message) || e).slice(0, 120)}`,
+      faceId: userId,
+    });
   }
-  // Cartão não gravado: sem memória A10 — o próximo sync tenta o QR de novo
-  // (a conferência pode ter falhado só desta vez).
-  if (impressao && cartao !== 'nao_gravado') memoriaCadastros.gravar(device.id, userId, impressao);
-  return cartao ? { ok: true, faceId: userId, cartao } : { ok: true, faceId: userId };
 }
 
 /** Remove cartões pelo número, um por vez (melhor esforço; os números nunca vão para o log). */
@@ -518,19 +533,24 @@ async function lerCartoesDoUsuario(device, userId) {
  */
 async function removerCartoesDoUsuario(device, userId) {
   const idLog = mascararId(userId);
+  let achou = false;
   try {
     const antes = await lerCartoesDoUsuario(device, userId);
     if (!antes.lido) return { ok: false, motivo: antes.motivo };
     if (antes.cartoes.length === 0) return { ok: true };
+    // Daqui em diante há cartão antigo CONFIRMADO no usuário: qualquer coisa
+    // que não confirme a saída dele (exceção, releitura ilegível) é
+    // `restante` — fail-closed, nunca "a conferência não rodou".
+    achou = true;
     const lista = antes.cartoes.map((c, i) => `CardNoList[${i}]=${encodeURIComponent(c)}`).join('&');
     await lanRequest(device, 'GET', `/cgi-bin/AccessCard.cgi?action=removeMulti&${lista}`);
     const depois = await lerCartoesDoUsuario(device, userId);
-    if (!depois.lido) return { ok: false, motivo: `conferência depois de remover: ${depois.motivo}` };
+    if (!depois.lido) return { ok: false, restante: true, motivo: `conferência depois de remover: ${depois.motivo}` };
     if (depois.cartoes.length > 0) return { ok: false, restante: true, motivo: 'cartão antigo continua no aparelho depois de remover' };
     console.log(`[agente] ${device.nome}: ${antes.cartoes.length} cartão(ões) antigo(s) de ${idLog} removido(s)`);
     return { ok: true };
   } catch (e) {
-    return { ok: false, motivo: mascararTexto((e && e.message) || e) };
+    return { ok: false, ...(achou ? { restante: true } : {}), motivo: mascararTexto((e && e.message) || e) };
   }
 }
 

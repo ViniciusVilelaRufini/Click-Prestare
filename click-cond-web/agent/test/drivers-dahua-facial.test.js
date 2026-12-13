@@ -54,6 +54,10 @@ async function aparelhoRpc2(responder) {
     }
     chamadas.push({ url: req.url, method: req.method, corpo });
     const r = responder(corpo, req) || {};
+    if (r.derrubar) {
+      req.socket.destroy(); // conexão cai sem resposta (ECONNRESET/socket hang up)
+      return;
+    }
     res.statusCode = r.status || 200;
     res.end(r.texto ?? ''); // sem setHeader: nenhum Content-Type
   });
@@ -527,8 +531,14 @@ function aparelhoCadastro({
   listaCartoes = null,
   cartaoNaoSai = false,
   desfazerFalha = false,
+  // Derrubam a conexão (lanRequest REJEITA, como em timeout/ECONNRESET).
+  derrubarRosto = false,
+  derrubarCartao = false,
+  derrubarRemocaoCartao = false,
+  // A releitura de cartões (2ª consulta em diante) volta ilegível.
+  releituraLixo = false,
 } = {}) {
-  const estado = { usuarios: [...usuarios], cartoes: cartoes ? [...cartoes] : [], inseriu: false };
+  const estado = { usuarios: [...usuarios], cartoes: cartoes ? [...cartoes] : [], inseriu: false, consultasCartao: 0 };
   const params = (url, nome) =>
     [...new URL(url, 'http://x').searchParams.entries()].filter(([k]) => k.startsWith(`${nome}[`)).map(([, v]) => v);
   const ERRO = 'Error\r\nBad Request!\r\n';
@@ -555,8 +565,13 @@ function aparelhoCadastro({
       estado.inseriu = true;
       return { texto: OK };
     }
+    if (/AccessFace\.cgi/.test(req.url) && derrubarRosto) return { derrubar: true };
     if (/AccessFace\.cgi/.test(req.url) && rostoRecusado) return { status: 400, texto: ERRO };
+    if (/AccessCard\.cgi\?action=insertMulti/.test(req.url) && derrubarCartao) return { derrubar: true };
+    if (/AccessCard\.cgi\?action=removeMulti/.test(req.url) && derrubarRemocaoCartao) return { derrubar: true };
     if (/recordFinder\.cgi\?action=find&name=AccessControlCard&/.test(req.url)) {
+      estado.consultasCartao++;
+      if (releituraLixo && estado.consultasCartao > 1) return { texto: '<html>login</html>' };
       if (listaCartoes === 'http500') return { status: 500, texto: '' };
       if (listaCartoes === 'http404') return { status: 404, texto: 'Error\r\nNot Found!\r\n' };
       if (listaCartoes === 'lixo') return { texto: '<html>login</html>' };
@@ -1141,6 +1156,87 @@ test('rev1 remove_users (varredura): ID de credencial sai com o cartão; ID não
     assert.deepEqual(ap.estado.cartoes.map((c) => c.CardNo), ['44']);
     const consultas = ap.chamadas.filter((c) => /name=AccessControlCard&/.test(c.url));
     assert.ok(consultas.length > 0 && consultas.every((c) => /condition\.UserID=123456&/.test(c.url)));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+// ---------- revisão 3: exceção depois do insert, restante fail-closed, nao_gravado marca ----------
+
+test('rev3: conexão cai na subida do ROSTO (lanRequest rejeita) → usuário desfeito, ok:false (não lança)', async () => {
+  const ap = await aparelhoCadastro({ derrubarRosto: true });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN, fotoBase64: 'Zm90bw==',
+      credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha', nova: true },
+    });
+    assert.equal(r.ok, false);
+    assert.ok(!r.error.includes(PIN) && !r.error.includes(QR), r.error);
+    assert.equal(usuarioNoAparelho(ap, PIN), false, 'usuário desfeito');
+    // Reenvio nova=true sem foto: sem conflito.
+    const r2 = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN, credencial: { senha: PIN, modo: 'id_e_senha', nova: true },
+    });
+    assert.equal(r2.ok, true, JSON.stringify(r2));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev3: conexão cai na gravação do CARTÃO → usuário desfeito, ok:false', async () => {
+  const ap = await aparelhoCadastro({ derrubarCartao: true });
+  try {
+    const r = await dahua.executar(ap.device, {
+      type: 'enroll', nome: 'V', externalId: PIN, credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
+    });
+    assert.equal(r.ok, false);
+    assert.equal(usuarioNoAparelho(ap, PIN), false, 'usuário desfeito');
+  } finally {
+    await ap.fechar();
+  }
+});
+
+test('rev3: morador (sem credencial) com conexão caindo no rosto continua lançando como antes', async () => {
+  const ap = await aparelhoCadastro({ derrubarRosto: true });
+  try {
+    await assert.rejects(dahua.executar(ap.device, { type: 'enroll', nome: 'M', externalId: 'morador_9', fotoBase64: 'Zm90bw==' }));
+  } finally {
+    await ap.fechar();
+  }
+});
+
+for (const [rotulo, opcoes] of [
+  ['a remoção do cartão antigo derruba a conexão', { derrubarRemocaoCartao: true }],
+  ['a releitura depois de remover vem ilegível', { releituraLixo: true }],
+]) {
+  test(`rev3 fail-closed: cartão antigo CONFIRMADO e ${rotulo} → restante, usuário desfeito, ok:false`, async () => {
+    const ap = await aparelhoCadastro({ cartoes: [{ CardNo: '111111111111', UserID: PIN }], ...opcoes });
+    try {
+      const r = await dahua.executar(ap.device, {
+        type: 'enroll', nome: 'V', externalId: PIN, credencial: { senha: PIN, cartao: QR, modo: 'id_e_senha' },
+      });
+      assert.equal(r.ok, false, JSON.stringify(r));
+      assert.ok(!ap.chamadas.some((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url)), 'cartão novo não gravado');
+      assert.equal(usuarioNoAparelho(ap, PIN), false, 'usuário desfeito');
+    } finally {
+      await ap.fechar();
+    }
+  });
+}
+
+test('rev3 nao_gravado marca o usuário como nosso: reenvio nova=true não é conflito e nunca vira semMudanca (QR tentado de novo)', async () => {
+  const ap = await aparelhoCadastro({ listaCartoes: 'http404' });
+  try {
+    const cmd = { type: 'enroll', nome: 'V', externalId: '112233', credencial: { senha: '112233', cartao: QR, modo: 'id_e_senha', nova: true } };
+    const r1 = await dahua.executar(ap.device, cmd);
+    assert.deepEqual(r1, { ok: true, faceId: '112233', cartao: 'nao_gravado' });
+    // O ok:true se perdeu: a nuvem reenvia com nova=true.
+    const antes = ap.chamadas.length;
+    const r2 = await dahua.executar(ap.device, cmd);
+    assert.notEqual(r2.conflito, true, JSON.stringify(r2));
+    assert.notEqual(r2.semMudanca, true, 'nao_gravado nunca vira semMudanca');
+    assert.equal(r2.ok, true);
+    assert.ok(ap.chamadas.slice(antes).some((c) => /AccessUser\.cgi\?action=insertMulti/.test(c.url)), 'regravou (tentou o QR de novo)');
   } finally {
     await ap.fechar();
   }
