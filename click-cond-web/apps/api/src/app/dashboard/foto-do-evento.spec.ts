@@ -6,8 +6,12 @@ describe('fotoDoEvento', () => {
   const snapshot = 'https://b.s3.amazonaws.com/interfone/chamadas/1.jpg';
   const cadastro = 'https://b.s3.amazonaws.com/visitantes/p.jpg';
 
-  it('recorte aprovado do rosto da chamada vence a foto do cadastro', () => {
-    expect(fotoDoEvento(recorte, cadastro)).toBe(recorte);
+  // 12/12 (dono): o recorte da chamada saía pior que a foto boa do cadastro e a cobria no evento.
+  it('a foto do cadastro vence até o recorte aprovado do rosto da chamada', () => {
+    expect(fotoDoEvento(recorte, cadastro)).toBe(cadastro);
+  });
+  it('sem foto no cadastro, o recorte aprovado aparece', () => {
+    expect(fotoDoEvento(recorte, null)).toBe(recorte);
   });
   it('snapshot sem conferência NÃO cobre a foto do cadastro', () => {
     expect(fotoDoEvento(snapshot, cadastro)).toBe(cadastro);

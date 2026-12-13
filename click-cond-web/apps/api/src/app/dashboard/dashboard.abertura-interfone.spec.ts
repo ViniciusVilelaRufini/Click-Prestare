@@ -265,12 +265,13 @@ describe('DashboardService — abertura do portão pelo interfone', () => {
       expect(card.detalhes.fotoPessoa).toBe(SNAPSHOT);
     });
 
-    it('com a foto da Pessoa: a da chamada vence (o que a câmera captou naquela entrada)', async () => {
+    // 12/12 (dono): o recorte da chamada saía pior e cobria a foto boa do cadastro.
+    it('com a foto da Pessoa: a do cadastro vence até o recorte aprovado da chamada', async () => {
       const { svc } = build([evento({ face_id: 'interfone:portaria:64', nome_pessoa: 'Vinicius', id_pessoa: 2000002 })], {
         chamadas: [{ id: 64, id_condominio: 1, atendida_por_nome: 'João', porta_aberta_por_nome: 'João', foto: RECORTE }],
         pessoas: [{ id: 2000002, foto_pessoa: 'https://b/pessoa.jpg', doc_identificacao: null, tipo_pessoa: 'visitante' }],
       });
-      expect((await cardDe(svc)).detalhes.fotoPessoa).toBe(RECORTE);
+      expect((await cardDe(svc)).detalhes.fotoPessoa).toBe('https://b/pessoa.jpg');
     });
 
     it('chamada sem foto (apagada em 90 dias) ou de outro condomínio: a foto da Pessoa', async () => {
