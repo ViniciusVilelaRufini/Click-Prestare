@@ -1098,8 +1098,8 @@ async function main() {
       rConfCid?.ok === false && rConfCid?.conflito === true
         && [...estado.cid.usuarios.values()].filter((u) => u.registration === PIN_CID).length === 1, JSON.stringify(rConfCid));
     registrarAcessoPorSenhaControlId(9101, idCredCid, PIN_CID);
-    // O poller do Control iD é por polling (3 s): o evento traz o id INTERNO
-    // (user_id do log) que a nuvem resolve pela Facial_Credenciais/faceId.
+    // O poller do Control iD é por polling (3 s): o driver traduz o user_id
+    // interno do log para a matrícula (= PIN), que a nuvem resolve pela Facial_Credenciais.
     const evSenhaCid = await esperarEvento((e) => e.external_id === PIN_CID && e.metodo === 'senha', 15000);
     checar('credencial cid: abertura por senha (pin_value) chega com metodo=senha e external_id=PIN (matrícula, não o id interno)', !!evSenhaCid, JSON.stringify(eventos.slice(-3)));
     const rModoCid = await esperarResultado(enfileirar(20, { type: 'modo_verificacao', acao: 'ler' }));

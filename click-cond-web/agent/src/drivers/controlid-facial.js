@@ -77,6 +77,19 @@ async function testar(device) {
 // ---------- Contrato: executar ----------
 
 async function executar(device, cmd) {
+  // Escrita nossa no aparelho: o mapa id interno -> matrícula pode ter mudado.
+  if (['enroll', 'update', 'remove', 'remove_users'].includes(cmd.type)) {
+    limparMatriculas(device);
+    try {
+      return await executarComando(device, cmd);
+    } finally {
+      limparMatriculas(device);
+    }
+  }
+  return executarComando(device, cmd);
+}
+
+async function executarComando(device, cmd) {
   switch (cmd.type) {
     case 'ping':
       return testar(device);
@@ -588,36 +601,60 @@ function metodoDoLog(l) {
 // Cache por aparelho: user_id interno -> registration (matrícula). A nuvem
 // resolve senha/QR pelo ID gravado (o PIN = a matrícula), nunca pelo id
 // interno (que a partir de 100000 seria confundido com um PIN).
+// O id interno pode ser REUSADO (usuário apagado, reset de fábrica): por isso
+// cada entrada vale 5 min, só matrícula não vazia é guardada, o mapa é limitado
+// e qualquer escrita nossa no aparelho (enroll/update/remove) limpa o cache dele.
 const matriculasPorAparelho = new Map();
 const MATRICULA_PIN = /^[1-9]\d{5}$/;
+const MATRICULA_TTL_MS = 5 * 60 * 1000;
+const MATRICULA_MAX_POR_APARELHO = 5000;
 
-/** registration do usuário interno `userId`; `null` se a leitura falhar (nunca lança, nunca loga valores). */
+function limparMatriculas(device) {
+  if (device) matriculasPorAparelho.delete(device.id);
+}
+
+/**
+ * `{ reg }` (string, pode ser '' = sem matrícula/usuário não achado: resolvido,
+ * vale o id interno) ou `{ falhou: true }` (HTTP/rede/sessão: transitório, quem
+ * chama NÃO deve emitir o evento nem avançar a marca d'água). Nunca lança nem
+ * loga valores.
+ */
 async function matriculaDoUsuario(device, userId) {
+  const chave = String(userId);
   let cache = matriculasPorAparelho.get(device.id);
   if (!cache) matriculasPorAparelho.set(device.id, (cache = new Map()));
-  const chave = String(userId);
-  if (cache.has(chave)) return cache.get(chave);
+  const hit = cache.get(chave);
+  if (hit && Date.now() - hit.t < MATRICULA_TTL_MS) return { reg: hit.reg };
+  if (hit) cache.delete(chave);
   try {
     const session = await controlIdLogin(device);
     const res = await lanRequest(device, 'POST', `/load_objects.fcgi?session=${session}`, {
       json: { object: 'users', where: { users: { id: Number(userId) } } },
     });
-    if (!(res.status >= 200 && res.status < 300)) return null;
+    if (!(res.status >= 200 && res.status < 300)) return { falhou: true };
     const achado = ((res.data && res.data.users) || []).find((u) => String(u && u.id) === chave);
-    if (!achado) return null;
-    const reg = achado.registration == null ? '' : String(achado.registration);
-    cache.set(chave, reg);
-    return reg;
+    const reg = achado && achado.registration != null ? String(achado.registration) : '';
+    if (reg) {
+      if (cache.size >= MATRICULA_MAX_POR_APARELHO) cache.delete(cache.keys().next().value);
+      cache.set(chave, { reg, t: Date.now() });
+    }
+    return { reg };
   } catch {
-    return null;
+    return { falhou: true };
   }
 }
 
-/** Evento do log com UserID = matrícula nossa (pessoa_N, PIN...); senão o id interno (fluxo do rosto). */
+/**
+ * Evento do log com UserID = matrícula nossa (pessoa_N, PIN...); senão o id
+ * interno (fluxo do rosto). `null` quando a leitura da matrícula falhou: o
+ * evento não pode sair com o id errado nem ser dado por entregue (retenta).
+ */
 async function eventoResolvido(device, l) {
   const ev = eventoDoLog(l);
-  const reg = await matriculaDoUsuario(device, l.user_id);
-  if (reg && (NOSSO_EXTERNAL_ID.test(reg) || MATRICULA_PIN.test(reg))) ev.UserID = reg;
+  if (!Number(l.user_id)) return ev;
+  const r = await matriculaDoUsuario(device, l.user_id);
+  if (r.falhou) return null;
+  if (r.reg && (NOSSO_EXTERNAL_ID.test(r.reg) || MATRICULA_PIN.test(r.reg))) ev.UserID = r.reg;
   return ev;
 }
 
@@ -657,7 +694,9 @@ function escutar(device, aoEvento, opcoes = {}) {
           if (aoConectar) aoConectar();
         }
         for (const log of logs) {
-          const ok = await aoEvento(await eventoResolvido(device, log));
+          const ev = await eventoResolvido(device, log);
+          if (!ev) break; // matrícula não lida: tenta de novo no próximo poll, sem avançar a marca
+          const ok = await aoEvento(ev);
           // Só avança a marca d'água no que a nuvem confirmou — mesmo
           // critério do replay offline; senão um acesso recusado sumiria
           // para sempre.
@@ -709,7 +748,14 @@ async function buscarDesde(device, marca) {
   }
   const novos = logs.filter((l) => l.id > marca && acessoLiberado(l)).sort((a, b) => a.id - b.id);
   const eventos = [];
-  for (const l of novos) eventos.push({ ...(await eventoResolvido(device, l)), _marca: l.id });
+  for (const l of novos) {
+    const ev = await eventoResolvido(device, l);
+    if (!ev) {
+      // Matrícula não lida: a marca para ANTES deste evento (retenta no próximo ciclo).
+      return { eventos, novaMarca: eventos.length ? eventos[eventos.length - 1]._marca : marca };
+    }
+    eventos.push({ ...ev, _marca: l.id });
+  }
   return { eventos, novaMarca: maxId };
 }
 
