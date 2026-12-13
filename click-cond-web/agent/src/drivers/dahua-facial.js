@@ -440,13 +440,25 @@ async function dahuaEnroll(device, cmd) {
         console.log(`[agente] ${device.nome}: cartões de ${idLog} não conferidos (${limpeza.motivo}) — grava só o PIN, sem o QR`);
         cartao = 'nao_gravado';
       } else if (credencial.cartao) {
-        // QR do facial: o número do QR vira um cartão do mesmo usuário.
-        const c = await lanRequest(
+        // QR do facial: o número do QR vira cartão(ões) do mesmo usuário — em
+        // hexadecimal (o que o SS 3530 lê) e como está (ver formasDoCartao).
+        const formas = formasDoCartao(credencial.cartao);
+        const cartaoDe = (n) => ({ CardNo: n, UserID: userId, CardType: 0, CardStatus: 0 });
+        let c = await lanRequest(
           device,
           'POST',
           '/cgi-bin/AccessCard.cgi?action=insertMulti',
-          { json: { CardList: [{ CardNo: credencial.cartao, UserID: userId, CardType: 0, CardStatus: 0 }] } },
+          { json: { CardList: formas.map(cartaoDe) } },
         );
+        // Firmware que recusa a lista com as duas formas: a hexadecimal sozinha.
+        if (!ok2xx(c) && formas.length > 1) {
+          c = await lanRequest(
+            device,
+            'POST',
+            '/cgi-bin/AccessCard.cgi?action=insertMulti',
+            { json: { CardList: [cartaoDe(formas[0])] } },
+          );
+        }
         if (!ok2xx(c)) {
           // C2: a limpeza dos cartões antigos já foi confirmada; só o cartão NOVO foi
           // recusado. Usuário, senha e rosto ficam — o QR deste portão fica de fora.
@@ -478,9 +490,25 @@ async function dahuaEnroll(device, cmd) {
 }
 
 /** Remove cartões pelo número, um por vez (melhor esforço; os números nunca vão para o log). */
-async function removerCartoesPorNumero(device, numeros) {
+/**
+ * Bancada 13/12 (SS 3530 MF FACE W): o terminal converte o conteúdo DECIMAL do
+ * QR em hexadecimal maiúsculo antes de procurar o cartão (log de acesso:
+ * Method 14, ErrorCode 16, CardNo de 10 caracteres para um QR de 12 dígitos).
+ * O cartão do QR vai nas duas formas: hexadecimal (o que este firmware lê) e o
+ * número como está (firmware que lê o conteúdo cru). Não numérico: só ele.
+ */
+function formasDoCartao(numero) {
+  const s = numero === undefined || numero === null ? '' : String(numero).trim();
+  if (!s) return [];
+  if (!/^\d+$/.test(s)) return [s];
+  const hex = BigInt(s).toString(16).toUpperCase();
+  return hex === s ? [s] : [hex, s];
+}
+
+async function removerCartoesPorNumero(device, numerosDecimais) {
   let falhas = 0;
-  for (const n of numeros || []) {
+  const numeros = [...new Set((numerosDecimais || []).flatMap(formasDoCartao))];
+  for (const n of numeros) {
     try {
       await lanRequest(device, 'GET', `/cgi-bin/AccessCard.cgi?action=removeMulti&CardNoList[0]=${encodeURIComponent(n)}`);
     } catch {
@@ -631,7 +659,25 @@ async function diagCredencial(device, cmd) {
     const r = await lanRequest(device, 'GET', `/cgi-bin/recordFinder.cgi?action=find&name=AccessControlCard&count=${LIMITE_CARTOES}`);
     const regs = parseDahuaINI(String(r.raw || ''));
     const found = String(r.raw || '').match(/^\s*found=(\d+)\s*$/m);
-    out.cartoes = { status: r.status, found: found ? Number(found[1]) : null, total: regs.length, nossos: regs.filter(ehNosso).map(doUsuario) };
+    out.cartoes = {
+      status: r.status,
+      found: found ? Number(found[1]) : null,
+      total: regs.length,
+      nossos: regs.filter(ehNosso).map(doUsuario),
+      // Todos, resumidos (para comparar com quem funciona): nada identificável.
+      resumo: regs.slice(0, 60).map((x) => ({
+        nosso: ehNosso(x),
+        IsValid: x.IsValid,
+        CardType: x.CardType,
+        UserType: x.UserType,
+        CardStatus: x.CardStatus,
+        UseTime: x.UseTime,
+        senha: String(x.Password || '').trim() ? `len${String(x.Password).trim().length}` : '',
+        cartao: String(x.CardNo || '').trim() ? `len${String(x.CardNo).trim().length}` : '',
+        idLen: String(x.UserID || '').trim().length,
+        ValidDateEnd: x.ValidDateEnd,
+      })),
+    };
   } catch (e) {
     out.cartoes = { erro: erro(e) };
   }
@@ -681,6 +727,19 @@ async function diagCredencial(device, cmd) {
       }));
   } catch (e) {
     out.log = { erro: erro(e) };
+  }
+  // Últimos 7 dias por método/erro: senha (0/21/26) já abriu alguma vez neste aparelho?
+  try {
+    const agora = Math.floor(Date.now() / 1000);
+    const regs = await buscarNaJanela(device, agora - 7 * 86400, agora + 600);
+    const contagem = {};
+    for (const r of regs) {
+      const k = `m${r.Method}/e${r.ErrorCode}/s${r.Status}`;
+      contagem[k] = (contagem[k] || 0) + 1;
+    }
+    out.log7d = { total: regs.length, contagem };
+  } catch (e) {
+    out.log7d = { erro: erro(e) };
   }
   return out;
 }

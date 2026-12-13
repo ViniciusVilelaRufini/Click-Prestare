@@ -628,8 +628,12 @@ test('PIN enroll: credencial manda Password no usuário e grava o cartão (QR) D
     assert.ok(iUser >= 0 && iCard > iUser, 'cartão depois do usuário');
     assert.equal(ap.chamadas[iUser].corpo.UserList[0].Password, PIN);
     assert.equal(ap.chamadas[iUser].corpo.UserList[0].UserID, PIN);
+    // Bancada 13/12: o SS 3530 lê o QR decimal como hexadecimal — vão as duas formas.
     assert.deepEqual(ap.chamadas[iCard].corpo, {
-      CardList: [{ CardNo: QR, UserID: PIN, CardType: 0, CardStatus: 0 }],
+      CardList: [
+        { CardNo: 'E5F4C8F3CA', UserID: PIN, CardType: 0, CardStatus: 0 },
+        { CardNo: QR, UserID: PIN, CardType: 0, CardStatus: 0 },
+      ],
     });
     assert.ok(!ap.chamadas.some((c) => /AccessFace/.test(c.url)), 'sem foto não sobe rosto');
   } finally {
@@ -1111,10 +1115,11 @@ test('rev2 cartoesAntigos: saem por número (um por chamada) ANTES do cartão no
   }
   assert.deepEqual(r, { ok: true, faceId: PIN, cartao: 'gravado' });
   const rem = ap.chamadas.filter((c) => /AccessCard\.cgi\?action=removeMulti/.test(c.url));
-  assert.deepEqual(rem.map((c) => c.url.split('CardNoList[0]=')[1]), ['444444444444', '555555555555']);
+  // Cada número antigo sai nas duas formas (hexadecimal do SS 3530 e decimal).
+  assert.deepEqual(rem.map((c) => c.url.split('CardNoList[0]=')[1]), ['677AF4071C', '444444444444', '8159B108E3', '555555555555']);
   const iIns = ap.chamadas.findIndex((c) => /AccessCard\.cgi\?action=insertMulti/.test(c.url));
-  assert.ok(ap.chamadas.indexOf(rem[1]) < iIns);
-  assert.ok(!logs.linhas.some((l) => /444444444444|555555555555|987654321098|123456/.test(l)), logs.linhas.join('\n'));
+  assert.ok(ap.chamadas.indexOf(rem[3]) < iIns);
+  assert.ok(!logs.linhas.some((l) => /444444444444|555555555555|987654321098|677AF4071C|8159B108E3|E5F4C8F3CA|123456/.test(l)), logs.linhas.join('\n'));
 });
 
 test('rev2 cartoesAntigos: removidos mesmo quando o firmware não tem a consulta de cartões (404)', async () => {
