@@ -146,13 +146,18 @@ describe('VisitantesService.findAllMobile — PIN por vínculo residencial', () 
     prisma.facial_Devices = {
       findMany: jest.fn().mockResolvedValue([
         { id: 5, nome: 'Portão', tipo: 'facial', fabricante: 'intelbras', qr_no_facial: null },
-        { id: 6, nome: 'Garagem', tipo: 'facial', fabricante: 'control_id', qr_no_facial: null },
+        { id: 6, nome: 'Garagem', tipo: 'facial', fabricante: 'control_id', qr_no_facial: 'le' },
       ]),
     };
     prisma.facial_Credenciais = {
       findMany: jest.fn().mockResolvedValue([
         { id: 1, id_visita: 70, id_device: 5, id_no_aparelho: '123456', status: 'conflito', erro: null },
+        { id: 2, id_visita: 70, id_device: 6, id_no_aparelho: '123456', status: 'gravada', erro: null },
       ]),
+    };
+    // C1: o Agente Local do condomínio declarou `credencial_facial`.
+    prisma.estado_Compartilhado = {
+      findUnique: jest.fn(async ({ where }: any) => ({ chave: where.chave, valor: 'true', expira_em: new Date(Date.now() + 60_000), consumido_em: null })),
     };
     try {
       const result = await service.findAllMobile(1, 10, '', 0, 7, 'Morador');
@@ -164,6 +169,34 @@ describe('VisitantesService.findAllMobile — PIN por vínculo residencial', () 
     } finally {
       delete prisma.facial_Devices;
       delete prisma.facial_Credenciais;
+      delete prisma.estado_Compartilhado;
+    }
+  });
+
+  it('instrucao_pin (I3/C1): portão com linha erro não é citado; agente sem credencial_facial não cita facial nenhum', async () => {
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    prisma.facial_Devices = {
+      findMany: jest.fn().mockResolvedValue([{ id: 6, nome: 'Garagem', tipo: 'facial', fabricante: 'control_id', qr_no_facial: 'le' }]),
+    };
+    let declara = 'true';
+    prisma.estado_Compartilhado = {
+      findUnique: jest.fn(async ({ where }: any) => ({ chave: where.chave, valor: declara, expira_em: new Date(Date.now() + 60_000), consumido_em: null })),
+    };
+    prisma.facial_Credenciais = {
+      findMany: jest.fn().mockResolvedValue([{ id: 2, id_visita: 70, id_device: 6, id_no_aparelho: '123456', status: 'erro', erro: 'x' }]),
+    };
+    try {
+      expect((await service.findAllMobile(1, 10, '', 0, 7, 'Morador'))[0].instrucao_pin).toBe('Digite no leitor do portão.');
+      prisma.facial_Credenciais.findMany.mockResolvedValue([]);
+      expect((await service.findAllMobile(1, 10, '', 0, 7, 'Morador'))[0].instrucao_pin).toBe(
+        'No facial do Garagem, toque no teclado e digite 123456. Ou mostre o QR do passe para a câmera do facial.',
+      );
+      declara = 'false';
+      expect((await service.findAllMobile(1, 10, '', 0, 7, 'Morador'))[0].instrucao_pin).toBe('Digite no leitor do portão.');
+    } finally {
+      delete prisma.facial_Devices;
+      delete prisma.facial_Credenciais;
+      delete prisma.estado_Compartilhado;
     }
   });
 });

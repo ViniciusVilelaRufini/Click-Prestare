@@ -11,7 +11,10 @@ describe('capacidadeCredencial', () => {
     expect(capacidadeCredencial(dev('intelbras'))).toEqual({ senha: 'id_e_senha', qr: true });
     expect(capacidadeCredencial(dev('dahua'))).toEqual({ senha: 'id_e_senha', qr: true });
     expect(capacidadeCredencial(dev('hikvision'))).toEqual({ senha: 'so_pin', qr: false });
-    expect(capacidadeCredencial(dev('control_id'))).toEqual({ senha: 'so_pin', qr: true });
+    // M2: o QR em `cards` só funciona no modo legado numérico do Control iD, e o driver não lê/ajusta o
+    // modo — por padrão "não lê"; o síndico liga pelo console ('le') se o aparelho estiver nesse modo.
+    expect(capacidadeCredencial(dev('control_id'))).toEqual({ senha: 'so_pin', qr: false });
+    expect(capacidadeCredencial(dev('control_id', { qr_no_facial: 'le' }))).toEqual({ senha: 'so_pin', qr: true });
     expect(capacidadeCredencial(dev('zkteco'))).toEqual({ senha: null, qr: false });
     expect(capacidadeCredencial(dev('genérico'))).toEqual({ senha: null, qr: false });
     expect(capacidadeCredencial(dev(null))).toEqual({ senha: null, qr: false });

@@ -5219,6 +5219,7 @@ export class VisitantesService implements OnModuleInit, OnModuleDestroy {
               String(v.codigo_acesso),
               true,
               estadoPorVisita.get(Number(v.id)),
+              v.is_prestador === 1 ? 'prestador' : 'visitante',
             )
           : null,
       // O PIN é uma credencial física: somente uma conta vinculada ao

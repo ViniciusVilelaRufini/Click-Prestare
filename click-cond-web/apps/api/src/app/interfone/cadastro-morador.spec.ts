@@ -1,3 +1,9 @@
+// C1: o que o Agente Local declarou (`credencial_facial`) vem do estado compartilhado; aqui, controlado.
+const mockAgenteDeclara = jest.fn(async (..._a: any[]): Promise<boolean | null> => null);
+jest.mock('../facial/credencial-facial.util', () => ({
+  ...jest.requireActual('../facial/credencial-facial.util'),
+  agenteDeclaraCredencial: (...a: any[]) => mockAgenteDeclara(...a),
+}));
 import { InterfoneService } from './interfone.service';
 import { InterfoneAcoesService, mascararCpf } from './interfone-acoes.service';
 import { InterfoneCadastroService } from './interfone-cadastro.service';
@@ -126,6 +132,14 @@ function montar(o: { pessoas?: any[]; visitas?: any[]; chamada?: Record<string, 
 }
 
 const MORADOR = { papel: 'morador' as const, uid: 7, nome: 'Joaquim Pereira' };
+
+/**
+ * C1 (PIN/QR no facial): o que o Agente Local do condomínio declarou (`credencial_facial`), lido do
+ * estado compartilhado pela instrução do PIN.
+ */
+function comAgenteDeclarando(_prisma: any, declara: boolean) {
+  mockAgenteDeclara.mockResolvedValue(declara);
+}
 const CORPO = { nome: 'Érica Vilela', usar_cpf_ouvido: true, consentimento_rosto: true };
 
 async function ouviu(m: ReturnType<typeof montar>, texto = 'meu nome é érica vilela, cpf 529.982.247-25') {
@@ -248,10 +262,19 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
   it('instrucao_pin vem do facial do condomínio (Intelbras: ID e senha)', async () => {
     const m = montar();
     m.tabelas['facial_Devices'][0].tipo = 'facial';
+    comAgenteDeclarando(m.prisma, true);
     await ouviu(m);
     const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
     const pin = m.tabelas['visitas'][0].codigo_acesso;
     expect(r.instrucao_pin).toBe(`No facial do Portão social, toque em Senha, digite ${pin} no ID e de novo ${pin} na senha.`);
+  });
+  it('instrucao_pin (C1): Agente Local sem credencial_facial — o facial não é citado', async () => {
+    const m = montar();
+    m.tabelas['facial_Devices'][0].tipo = 'facial';
+    comAgenteDeclarando(m.prisma, false);
+    await ouviu(m);
+    const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
+    expect(r.instrucao_pin).toBe('Digite no leitor do portão.');
   });
   it('instrucao_pin (T9): portão onde a credencial da visita está em conflito volta ao texto padrão', async () => {
     const sorteio = jest.spyOn(require('crypto'), 'randomInt').mockReturnValue(654321 as any);
@@ -261,6 +284,7 @@ describe('cadastrarEAbrirPeloMorador (POST interfone/app/chamadas/:id/cadastrar-
       m.tabelas['facial_Credenciais'].push({
         id: 1, id_condominio: 1, id_device: 12, id_pessoa: 1, id_visita: 1, id_no_aparelho: '654321', status: 'conflito', erro: null,
       });
+      comAgenteDeclarando(m.prisma, true);
       await ouviu(m);
       const r: any = await m.acoes.cadastrarEAbrirPeloMorador(70, MORADOR, CORPO);
       expect(m.tabelas['visitas'][0]).toMatchObject({ id: 1, codigo_acesso: '654321' });

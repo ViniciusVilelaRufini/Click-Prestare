@@ -94,6 +94,8 @@ describe('Credenciais', () => {
       senhaAlteradaEm?: Record<number, Date>;
       /** Facial_Devices do condomínio 1 (ativos). */
       facialDevices?: any[];
+      /** C1: o que o Agente Local do condomínio declarou (`credencial_facial`); padrão true. */
+      agenteCredencial?: boolean | null;
     } = {},
   ) {
     const creds: any[] = [];
@@ -185,6 +187,13 @@ describe('Credenciais', () => {
       credenciais_Leituras: {
         create: jest.fn(async ({ data }: any) => ({ id: 1, ...data })),
         deleteMany: jest.fn(async () => ({ count: 0 })),
+      },
+      estado_Compartilhado: {
+        findUnique: jest.fn(async ({ where }: any) => {
+          const declara = opts.agenteCredencial === undefined ? true : opts.agenteCredencial;
+          if (declara === null || !String(where.chave).startsWith('facial:agente-credencial:')) return null;
+          return { chave: where.chave, valor: JSON.stringify(declara), expira_em: new Date(Date.now() + 600_000), consumido_em: null };
+        }),
       },
     };
     const tenant: any = {
@@ -568,6 +577,18 @@ describe('Credenciais', () => {
         mudarVisita(campos);
         await expect(svc.lerPassePublico(token, AGORA)).rejects.toThrow(new NotFoundException('Passe indisponível.'));
       }
+    });
+
+    it('C1: facial que lê QR mas o Agente Local não declarou credencial_facial — o QR do facial não aparece no passe', async () => {
+      for (const agenteCredencial of [false, null]) {
+        const { svc } = build({ opcao: true, facialDevices: [DAHUA], agenteCredencial });
+        const token = tokenDe((await svc.linkVisita(300, MORADOR)).url);
+        const r: any = await svc.lerPassePublico(token, AGORA);
+        expect(r.codigo).toBeDefined();
+        expect(r).not.toHaveProperty('qr_facial');
+      }
+      const off = build({ opcao: false, facialDevices: [DAHUA], agenteCredencial: false });
+      await expect(off.svc.linkVisita(300, MORADOR)).rejects.toThrow(ForbiddenException);
     });
 
     it('linkVisita sem PIN continua 400 com a flag desligada e facial com QR', async () => {

@@ -143,7 +143,7 @@ describe('registro de fabricantes', () => {
           eventosViaAgente: true,
           descoberta: true,
           senha: 'so_pin',
-          qr: true,
+          qr: false, // M2: só no modo legado numérico; padrão "não lê"
         },
       });
     });

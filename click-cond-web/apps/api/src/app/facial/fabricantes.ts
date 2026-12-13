@@ -131,7 +131,10 @@ export const FABRICANTES_SUPORTADOS = {
       eventosViaAgente: true, // polling em access_logs
       descoberta: true, // varredura da porta 80
       senha: 'so_pin',
-      qr: true,
+      // M2: o número do QR vai em `cards`, que o Control iD só lê no modo legado numérico; o driver
+      // não lê nem ajusta esse modo. Padrão "não lê" — o síndico liga ('le') pelo console do terminal
+      // se o aparelho estiver nesse modo.
+      qr: false,
     },
     aliases: ['controlid', 'control id', 'control-id'],
     valoresGravados: ['control_id'],

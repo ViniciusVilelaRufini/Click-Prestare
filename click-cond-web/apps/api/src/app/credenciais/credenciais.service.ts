@@ -15,7 +15,7 @@ import type { JwtPayload } from '../auth/jwt-payload.interface';
 import { idUsuarioApp } from '../auth/usuario-app.guard';
 import { assertSindicoEstrito } from '../auth/tenant.util';
 import { decryptSecret, encryptSecret } from '../facial/device-secret.util';
-import { capacidadeCredencial, numeroQrFacial } from '../facial/credencial-facial.util';
+import { agenteDeclaraCredencial, capacidadeCredencial, numeroQrFacial } from '../facial/credencial-facial.util';
 import { pessoasMigrationEnabled } from '../common/pessoas-migration.util';
 import { rotuloBloco } from '../common/rotulo-bloco.util';
 import { comLock } from '../common/lock-distribuido';
@@ -439,7 +439,10 @@ export class CredenciaisService {
       where: { id_condominio: idCondominio, ativo: 1, tipo: 'facial' },
       select: { fabricante: true, tipo: true, qr_no_facial: true },
     });
-    return (devices ?? []).some((d: any) => capacidadeCredencial(d).qr);
+    if (!(devices ?? []).some((d: any) => capacidadeCredencial(d).qr)) return false;
+    // C1: só com o Agente Local que declarou `credencial_facial` o QR vai ao aparelho (o antigo
+    // gravaria o usuário com ID = PIN e sem cartão) — sem ele, o passe não mostra o QR do facial.
+    return (await agenteDeclaraCredencial(this.prisma as any, idCondominio)) === true;
   }
 
   private async opcaoLigada(idCondominio: number): Promise<boolean> {
