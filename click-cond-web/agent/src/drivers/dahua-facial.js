@@ -836,6 +836,34 @@ async function diagCredencial(device, cmd) {
   } catch (e) {
     out.qr = { erro: erro(e) };
   }
+  // Bancada do QR (pedido explícito `cru`): pares para deduzir como o aparelho
+  // transforma o texto do QR. Leituras RECUSADAS inteiras (não são credencial
+  // válida), os cartões de QR dos nossos IDs de teste e os eventos crus.
+  if (cmd && cmd.cru === true) {
+    try {
+      const agora = Math.floor(Date.now() / 1000);
+      const horas = Number(cmd.horas) > 0 ? Math.min(Number(cmd.horas), 72) : 30;
+      const regs = await buscarNaJanela(device, agora - horas * 3600, agora + 600);
+      const rc = await lanRequest(device, 'GET', `/cgi-bin/recordFinder.cgi?action=find&name=AccessControlCard&count=${LIMITE_CARTOES}`);
+      out.cru = {
+        recusadas: regs
+          .filter((r) => String(r.Method) === '14' && String(r.ErrorCode || '0').trim() !== '0')
+          .sort((a, b) => recNo(b) - recNo(a))
+          .slice(0, 40)
+          .map((r) => {
+            const o = { ...r };
+            delete o.Password;
+            return o;
+          }),
+        cartoes: parseDahuaINI(String(rc.raw || ''))
+          .filter(ehNosso)
+          .map((x) => ({ fim: String(x.UserID || '').trim().slice(-2), CardNo: String(x.CardNo || '').trim() })),
+        eventos: eventosCrus.get(device.id) || [],
+      };
+    } catch (e) {
+      out.cru = { erro: erro(e) };
+    }
+  }
   // Últimos 7 dias por método/erro: senha (0/21/26) já abriu alguma vez neste aparelho?
   try {
     const agora = Math.floor(Date.now() / 1000);
@@ -1334,6 +1362,7 @@ function dahuaAttachOnce(device, aoEvento, aoConectar, controle = {}) {
                 recebeuDados = true;
                 if (aoConectar) aoConectar();
               }
+              guardarEventoCru(device, chunk);
               buf += chunk;
               buf = consumeDahuaEvents(buf, aoEvento);
               // Trava de segurança contra evento gigante/parcial sem fim.
@@ -1361,6 +1390,25 @@ function dahuaAttachOnce(device, aoEvento, aoConectar, controle = {}) {
     );
     challenge.end();
   });
+}
+
+// Bancada do QR: últimos blocos crus do stream (fora batimento), só em memória
+// e só devolvidos pelo diagnóstico `diag_credencial` com `cru`. Senha sempre
+// mascarada; cartão só aparece em leitura RECUSADA (não é credencial válida).
+const eventosCrus = new Map();
+function guardarEventoCru(device, chunk) {
+  try {
+    const txt = String(chunk || '');
+    if (!/Code=/.test(txt) || /Code=(Heartbeat|NTPAdjustTime|TimeChange|VideoMotion)/i.test(txt)) return;
+    let limpo = txt.replace(/("(?:Password|Pwd|SuperPassword)"\s*:\s*")[^"]*(")/gi, '$1***$2');
+    if (!/"ErrorCode"\s*:\s*[1-9]/.test(limpo)) limpo = limpo.replace(/("CardNo"\s*:\s*")[^"]*(")/gi, '$1***$2');
+    const lista = eventosCrus.get(device.id) || [];
+    lista.push({ t: new Date().toISOString(), bloco: limpo.replace(/\s+/g, ' ').slice(0, 900) });
+    while (lista.length > 40) lista.shift();
+    eventosCrus.set(device.id, lista);
+  } catch {
+    /* diagnóstico nunca derruba o stream */
+  }
 }
 
 // PIN/QR no facial: `Method` do evento AccessControl / do registro do log
