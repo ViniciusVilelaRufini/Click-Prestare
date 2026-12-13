@@ -834,6 +834,8 @@ export interface AgentCommandInput {
   externalId?: string;
   nome?: string;
   fotoBase64?: string;
+  /** PIN/cartão do visitante (enroll/update). Contrato lido pelos drivers do agente; nunca logar. */
+  credencial?: { senha: string; cartao?: string; modo: 'id_e_senha' | 'so_pin' };
   faceId?: string;
   faceIds?: string[];
   /** Validade no aparelho (Dahua "YYYY-MM-DD HH:MM:SS"). Default = permanente. */

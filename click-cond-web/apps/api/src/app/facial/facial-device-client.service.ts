@@ -16,10 +16,19 @@ export interface FacialDeviceConfig {
   fabricante: string;
 }
 
+/** Credencial do visitante no terminal (PIN/cartão). Nunca vai para log. */
+export interface CredencialFacial {
+  senha: string;
+  cartao?: string;
+  modo: 'id_e_senha' | 'so_pin';
+}
+
 export interface EnrollPayload {
   externalId: string;
   nome: string;
-  fotoBase64: string;
+  /** Opcional só quando há `credencial` (visitante com PIN e sem rosto). */
+  fotoBase64?: string;
+  credencial?: CredencialFacial;
   /** Validade no aparelho (Dahua "YYYY-MM-DD HH:MM:SS"). Default = permanente. */
   validFrom?: string;
   validTo?: string;
@@ -538,12 +547,16 @@ export class FacialDeviceClientService {
     device: FacialDeviceConfig,
     payload: EnrollPayload,
   ): Promise<EnrollResult> {
+    if (!payload.fotoBase64 && !payload.credencial) {
+      throw new Error('Cadastro no aparelho exige foto (ou credencial de PIN/cartão).');
+    }
     if (this.agent.isOnline(device.id)) {
       const r = await this.agent.enqueue(device.id, {
         type: 'enroll',
         externalId: payload.externalId,
         nome: payload.nome,
         fotoBase64: payload.fotoBase64,
+        ...(payload.credencial ? { credencial: payload.credencial } : {}),
         validFrom: payload.validFrom,
         validTo: payload.validTo,
         userTimes: payload.userTimes,
@@ -553,6 +566,11 @@ export class FacialDeviceClientService {
       return { faceId: r.faceId ?? payload.externalId };
     }
 
+    if (!payload.fotoBase64) {
+      throw new Error(
+        'Agente Local não está conectado — cadastro só com PIN/cartão (sem foto) exige o agente.',
+      );
+    }
     if (protocoloSemHttp(device.fabricante)) {
       throw new Error(
         `${device.fabricante} usa ${protocoloSemHttp(device.fabricante)} — cadastro de rosto não é possível via HTTP direto. Use o Agente Local com bridge SDK.`,
@@ -606,6 +624,7 @@ export class FacialDeviceClientService {
         ...(payload.externalId && ehControlId(device) ? { externalId: payload.externalId } : {}),
         nome: payload.nome,
         fotoBase64: payload.fotoBase64,
+        ...(payload.credencial ? { credencial: payload.credencial } : {}),
         validFrom: payload.validFrom,
         validTo: payload.validTo,
         userTimes: payload.userTimes,
