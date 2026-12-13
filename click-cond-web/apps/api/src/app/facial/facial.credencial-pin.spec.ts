@@ -334,6 +334,62 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
       expect(linhas).toEqual([]);
     });
 
+    const controlId = { ...dahua, id: 903, fabricante: 'control_id' };
+    const gravadaNoControlId = () =>
+      linhas.push({ id: ++seq, id_condominio: 1, id_device: 903, id_pessoa: 30, id_visita: 77, id_no_aparelho: '123456', status: 'gravada' });
+
+    it('Control iD sem agente, PIN zerado e rosto valendo: a credencial gravada não é tocada e a pessoa fica pendente', async () => {
+      agente.isOnline.mockReturnValue(false);
+      mockPrisma.facial_Devices.findMany.mockResolvedValue([controlId]);
+      gravadaNoControlId();
+      usar(pessoa({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/30.jpg', visitas: [visita({ codigo_acesso: null })] }));
+      const r = await service.syncPessoa(30);
+
+      expect(client.removePerson.mock.calls.some((c: any) => c[1] === '123456')).toBe(false);
+      expect(linhas[0].status).toBe('gravada');
+      expect(r.ok).toBe(false);
+      expect(mockPrisma.pessoas.update).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ face_sync_status: 'pending' }) }),
+      );
+    });
+
+    it('Control iD sem agente, PIN valendo com usuário do PIN já gravado: nada é escrito (nem pessoa_N ao lado)', async () => {
+      agente.isOnline.mockReturnValue(false);
+      mockPrisma.facial_Devices.findMany.mockResolvedValue([controlId]);
+      gravadaNoControlId();
+      usar(pessoa({ foto_pessoa: 'https://bucket.s3.amazonaws.com/visitantes/30.jpg', face_id: 'pessoa_30' }));
+      const r = await service.syncPessoa(30);
+
+      expect(client.enrollPerson).not.toHaveBeenCalled();
+      expect(client.updatePerson).not.toHaveBeenCalled();
+      expect(client.removePerson).not.toHaveBeenCalled();
+      expect(linhas[0].status).toBe('gravada');
+      expect(r.ok).toBe(false);
+    });
+
+    it('unsyncPessoa sem agente: a credencial fica gravada, nenhuma remoção dela por HTTP, e devolve falha', async () => {
+      agente.isOnline.mockReturnValue(false);
+      mockPrisma.facial_Devices.findMany.mockResolvedValue([controlId]);
+      gravadaNoControlId();
+      const ok = await service.unsyncPessoa(30, null, 1);
+
+      expect(ok).toBe(false);
+      expect(client.removePerson.mock.calls.some((c: any) => c[1] === '123456')).toBe(false);
+      expect(linhas[0].status).toBe('gravada');
+    });
+
+    it('revogação sem agente (visita encerrada): pendente, credencial segue gravada', async () => {
+      agente.isOnline.mockReturnValue(false);
+      mockPrisma.facial_Devices.findMany.mockResolvedValue([controlId]);
+      gravadaNoControlId();
+      usar(pessoa({ visitas: [visita({ codigo_acesso: null, liberado: 0, data_saida: new Date(Date.now() - 60_000) })] }));
+      const r = await service.syncPessoa(30);
+
+      expect(r).toEqual(expect.objectContaining({ ok: false, reason: 'remocao_pendente' }));
+      expect(client.removePerson.mock.calls.some((c: any) => c[1] === '123456')).toBe(false);
+      expect(linhas[0].status).toBe('gravada');
+    });
+
     it('só PIN (sem rosto): nada é gravado nem removido e o sync fica pendente', async () => {
       agente.isOnline.mockReturnValue(false);
       usar(pessoa());

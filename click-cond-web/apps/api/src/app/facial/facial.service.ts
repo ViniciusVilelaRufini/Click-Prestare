@@ -4544,8 +4544,17 @@ export class FacialService {
     return this._credenciaisFacial;
   }
 
-  /** Tira do aparelho um ID de credencial NOSSO (vindo de `Facial_Credenciais`) e marca removido. */
+  /**
+   * Tira do aparelho um ID de credencial NOSSO (vindo de `Facial_Credenciais`) e marca removido.
+   * Só pelo Agente Local: o HTTP direto não remove o usuário do PIN com certeza (no Control iD apaga
+   * pelo id interno, não pela matrícula, e "dá certo" sem tirar nada) — marcar 'removida' sem a
+   * confirmação do agente faria a credencial sumir da nuvem e continuar abrindo. Sem agente: falha
+   * (quem chamou fica pendente) e a linha fica como está.
+   */
   private async removerCredencialDoDevice(device: any, idNoAparelho: string): Promise<void> {
+    if (!this.agent?.isOnline?.(device.id)) {
+      throw new Error('Agente Local não está conectado — a credencial do facial só sai pelo agente.');
+    }
     await this.client.removePerson(this.toConfig(device), idNoAparelho, idNoAparelho);
     await this.credenciaisFacial.marcarRemovida(device.id, idNoAparelho);
   }
@@ -5049,9 +5058,13 @@ export class FacialService {
         const viaAgente = !!this.agent?.isOnline?.(device.id);
         if (pin && cap.senha) {
           if (!viaAgente && !idsAlheiosDoDevice(device).has(pin)) {
-            // Com rosto: segue como pessoa_N (abaixo), nada em Facial_Credenciais. Só a credencial:
-            // não há o que gravar sem o agente — o aparelho fica como está e o sync fica pendente.
-            if (!enviaRosto) throw new Error('Agente Local não está conectado — PIN no facial exige o agente.');
+            // Sem o agente nada de credencial é gravado nem removido. Já há usuário de PIN nosso
+            // neste aparelho (talvez com o rosto): fica como está até o agente voltar — gravar
+            // pessoa_N ao lado dobraria o contador de usos. Só a credencial: idem. Com rosto e
+            // nenhum PIN nosso aqui: segue como pessoa_N (abaixo), nada em Facial_Credenciais.
+            if (!enviaRosto || credenciaisDoDevice.length > 0) {
+              throw new Error('Agente Local não está conectado — PIN no facial exige o agente.');
+            }
           } else if (idsAlheiosDoDevice(device).has(pin)) {
             await this.credenciaisFacial.registrar({
               idCondominio: pessoa.id_condominio,
