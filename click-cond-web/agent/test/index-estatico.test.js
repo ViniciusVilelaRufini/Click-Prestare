@@ -93,7 +93,7 @@ test('index.js (I3): evento ao vivo só entra na memória de eco DEPOIS do desfe
     /enqueueOfflineEvent\(body, device\.nome\);\s*if \(!opts\.backlog\) \{\s*ecoReplay\.registrarAposEnvio\(device\.id, userId, recebidoEm, \{ aceito: false, enfileirado: true \}\);/,
   );
   // O registro vem ANTES do avanço da marca (que limpa a memória até o fim da busca).
-  assert.ok(depois.indexOf('ecoReplay.registrarAposEnvio(') < depois.indexOf('avancarMarcaOnline(device, true)'));
+  assert.ok(depois.indexOf('ecoReplay.registrarAposEnvio(') < depois.indexOf('manterMarcaOnline(token, device, true)'));
 });
 
 test('index.js (I2): o replay decide os ecos sobre a LISTA inteira (separarEcos) antes de reenviar', () => {
@@ -119,7 +119,12 @@ test('index.js: instante do eco é o relógio corrigido pela nuvem (o mesmo que 
 test("index.js (I1): marca d'água que avança limpa a memória de eco até o FIM da busca (todo avanço online passa por avancarMarcaOnline)", () => {
   // Fora do helper, ninguém chama advanceBaselineWhileOnline direto.
   assert.equal((fonte.match(/advanceBaselineWhileOnline\??\.?\(device/g) || []).length, 1);
-  assert.equal((fonte.match(/avancarMarcaOnline\(device(, true)?\);/g) || []).length, 2);
+  // Bancada 13/12: os dois pontos passam por manterMarcaOnline (varre as aberturas por
+  // credencial no log ANTES de avançar), o único chamador de avancarMarcaOnline.
+  assert.equal((fonte.match(/manterMarcaOnline\(token, device(, true)?\);/g) || []).length, 2);
+  // A definição + a única chamada (dentro de manterMarcaOnline).
+  assert.equal((fonte.match(/avancarMarcaOnline\(device/g) || []).length, 2);
+  assert.match(fonte, /void repassarCredenciaisOnline\(token, device, force\)[\s\S]{0,80}\.finally\(\(\) => avancarMarcaOnline\(device, force\)\)/);
   const helper = fonte.slice(fonte.indexOf('function avancarMarcaOnline'), fonte.indexOf('// Devices do último poll'));
   // A lógica (testada em core-eco-replay) recebe o RELÓGIO, não um instante já lido.
   assert.match(helper, /avancarMarcaCobrindoEco\(\{/);

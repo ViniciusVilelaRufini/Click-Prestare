@@ -280,6 +280,69 @@ function avancarMarcaOnline(device, force) {
   });
 }
 
+/**
+ * Bancada 13/12 (SS 3530): a abertura por SENHA/cartão/QR fica no log do
+ * aparelho (Method 21, Status 1), mas o evento ao vivo `AccessControl` não
+ * chega pelo stream — e com o aparelho online a marca d'água só ANDA (nunca
+ * reenvia), então a passagem sumia. Antes de avançar a marca, lê o log acima
+ * dela e envia as aberturas por credencial (nunca rosto: esse vem pelo
+ * `_DoorFace_` ao vivo) que não foram eco do stream nem já enviadas por aqui.
+ * Só driver com `buscarDesde` + `advanceBaselineWhileOnline` (Dahua/Intelbras).
+ * Nunca rejeita.
+ */
+const CREDENCIAL_ONLINE_INTERVALO_MS = 30 * 1000;
+const ultimaVarreduraCredencial = new Map(); // deviceId → ms
+const credenciaisJaEnviadas = new Map(); // deviceId → Set de marcas (RecNo)
+
+async function repassarCredenciaisOnline(token, device, force = false) {
+  const driver = resolverDriverDeEventos(device);
+  if (!driver || typeof driver.buscarDesde !== 'function' || typeof driver.advanceBaselineWhileOnline !== 'function') return;
+  const agora = Date.now();
+  if (!force && agora - (ultimaVarreduraCredencial.get(device.id) || 0) < CREDENCIAL_ONLINE_INTERVALO_MS) return;
+  if (offlineSyncBusy.has(device.id) || replayOffline.ocupado(device.id)) return;
+  const baseline = deviceBaselines.get(device.id);
+  if (baseline === undefined) return;
+  ultimaVarreduraCredencial.set(device.id, agora);
+  offlineSyncBusy.add(device.id);
+  try {
+    const { eventos } = await driver.buscarDesde(device, baseline);
+    const enviadas = credenciaisJaEnviadas.get(device.id) || new Set();
+    credenciaisJaEnviadas.set(device.id, enviadas);
+    const novas = (eventos || []).filter(
+      (ev) => ev && ev.metodo && ev.metodo !== 'face' && !enviadas.has(ev._marca),
+    );
+    if (novas.length === 0) return;
+    const separados = ecoReplay.separarEcos(
+      device.id,
+      novas.map((ev) => ({ pessoa: ev.UserID, instanteMs: Date.parse(ev.timestamp), marca: ev._marca, ev })),
+      instanteDoEco(),
+    );
+    const ecos = new Set(separados.ecos.map((r) => r.ev));
+    for (const ev of novas) {
+      enviadas.add(ev._marca);
+      if (ecos.has(ev)) continue;
+      console.log(
+        `[agente] ${device.nome}: abertura por ${ev.metodo} no log (marca ${ev._marca}, ${mascararId(ev.UserID)}) — enviando`,
+      );
+      await forwardAccessEvent(token, device, ev, { backlog: true });
+    }
+    if (enviadas.size > 2000) {
+      credenciaisJaEnviadas.set(device.id, new Set([...enviadas].slice(-1000)));
+    }
+  } catch (err) {
+    console.error(`[agente] ${device.nome}: falha ao conferir aberturas por credencial no log: ${(err && err.message) || err}`);
+  } finally {
+    offlineSyncBusy.delete(device.id);
+  }
+}
+
+/** Online: confere as aberturas por credencial no log e só DEPOIS avança a marca. */
+function manterMarcaOnline(token, device, force) {
+  void repassarCredenciaisOnline(token, device, force)
+    .catch(() => {})
+    .finally(() => avancarMarcaOnline(device, force));
+}
+
 // Devices do último poll (p/ o servidor de live view achar IP/credencial).
 let lastDevices = [];
 // Porta local do preview ao vivo (só localhost; o navegador da portaria acessa).
@@ -476,7 +539,7 @@ async function runCondoLoop(token) {
           // Fora da janela de recovery em curso (evita corrida com ela).
           const driverDoDevice = resolverDriverDeEventos(device);
           if (!offlineSyncBusy.has(device.id) && !replayOffline.ocupado(device.id)) {
-            avancarMarcaOnline(device);
+            manterMarcaOnline(token, device);
           }
           driverDoDevice?.acertarRelogio?.(device)?.catch(() => {});
         }
@@ -1107,7 +1170,7 @@ async function forwardAccessEvent(token, device, data, opts = {}) {
     // duas vezes: ele não entrou na nuvem e a marca d'água passava por cima
     // dele, então o replay do próximo reconnect também não o veria.
     if (!opts.backlog && ok && !offlineSyncBusy.has(device.id) && !replayOffline.ocupado(device.id)) {
-      avancarMarcaOnline(device, true);
+      manterMarcaOnline(token, device, true);
     }
     return ok;
   } catch (err) {

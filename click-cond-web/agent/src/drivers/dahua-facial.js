@@ -728,6 +728,56 @@ async function diagCredencial(device, cmd) {
   } catch (e) {
     out.log = { erro: erro(e) };
   }
+  // QR: qual transformação do número do cartão gravado bate com o que o aparelho
+  // LEU nas tentativas recusadas (Method 14)? Só nomes e contagens saem daqui.
+  try {
+    const rc = await lanRequest(device, 'GET', `/cgi-bin/recordFinder.cgi?action=find&name=AccessControlCard&count=${LIMITE_CARTOES}`);
+    const nossos = parseDahuaINI(String(rc.raw || '')).filter(ehNosso);
+    const agora = Math.floor(Date.now() / 1000);
+    const lidos = (await buscarNaJanela(device, agora - 6 * 3600, agora + 600))
+      .filter((r) => String(r.Method) === '14' && String(r.CardNo || '').trim())
+      .map((r) => String(r.CardNo).trim());
+    const forma = (s) => `len${s.length}:${/^\d+$/.test(s) ? 'dec' : /^[0-9A-F]+$/.test(s) ? 'HEX' : /^[0-9a-f]+$/.test(s) ? 'hex' : 'outro'}`;
+    const revBytes = (h) => {
+      const p = h.length % 2 ? `0${h}` : h;
+      return (p.match(/../g) || []).reverse().join('');
+    };
+    const candidatos = (n) => {
+      const hex = n.toString(16).toUpperCase();
+      const dec = n.toString();
+      const c = {
+        hex,
+        hexRev: revBytes(hex),
+        hex32: (n & 0xffffffffn).toString(16).toUpperCase(),
+        hex32Rev: revBytes((n & 0xffffffffn).toString(16).toUpperCase().padStart(8, '0')),
+        hexDiv10: (n / 10n).toString(16).toUpperCase(),
+        hexDiv100: (n / 100n).toString(16).toUpperCase(),
+        hexPrim10: BigInt(dec.slice(0, 10)).toString(16).toUpperCase(),
+        hexUlt10: BigInt(dec.slice(-10)).toString(16).toUpperCase(),
+        dec,
+        decPrim10: dec.slice(0, 10),
+        decUlt10: dec.slice(-10),
+      };
+      for (const k of Object.keys(c)) c[`${k}_min`] = c[k].toLowerCase();
+      return c;
+    };
+    out.qr = {
+      lidos: [...new Set(lidos)].map(forma),
+      nossos: nossos.map((x) => {
+        const card = String(x.CardNo || '').trim();
+        const id = String(x.UserID || '').trim();
+        let n = null;
+        if (/^[0-9A-Fa-f]+$/.test(card) && !/^\d{12}$/.test(card)) n = BigInt(`0x${card}`);
+        else if (/^\d+$/.test(card)) n = BigInt(card);
+        const cand = n === null ? {} : candidatos(n);
+        const bate = Object.entries(cand).filter(([, v]) => lidos.includes(v)).map(([k]) => k);
+        // Lido igual ao cartão como está gravado (sem transformação)?
+        return { fim: id.slice(-2), cartao: card ? forma(card) : '', lidoIgualAoGravado: lidos.includes(card), bate };
+      }),
+    };
+  } catch (e) {
+    out.qr = { erro: erro(e) };
+  }
   // Últimos 7 dias por método/erro: senha (0/21/26) já abriu alguma vez neste aparelho?
   try {
     const agora = Math.floor(Date.now() / 1000);
