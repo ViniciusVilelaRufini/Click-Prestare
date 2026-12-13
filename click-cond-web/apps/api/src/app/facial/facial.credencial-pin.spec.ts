@@ -636,6 +636,17 @@ describe('FacialService: credencial (PIN/QR) no terminal facial', () => {
         expect(removeuId('123456')).toBe(false);
       });
 
+      it('conflito com um ID que é nosso (credencial gravada de outra pessoa): não vira alheio, a outra fica', async () => {
+        conflitoNoPin();
+        const outra = linha({ id_pessoa: 31, id_visita: 78, status: 'gravada', gravada_em: new Date() });
+        usar(pessoa());
+        await service.syncPessoa(30);
+        expect(mockPrisma.facial_Devices.update).not.toHaveBeenCalled();
+        expect(linhas.find((l) => l.id_pessoa === 30).status).toBe('conflito');
+        expect(outra.status).toBe('gravada');
+        expect(removeuId('123456')).toBe(false);
+      });
+
       it('depois do conflito, nada mais vai com aquele ID para aquele aparelho (mesmo sem ids_alheios gravado)', async () => {
         linha({ status: 'conflito' });
         usar(pessoa({ foto_pessoa: FOTO }));

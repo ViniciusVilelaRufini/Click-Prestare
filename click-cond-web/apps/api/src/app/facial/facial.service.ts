@@ -5226,7 +5226,11 @@ export class FacialService {
                 status: 'conflito',
                 erro: 'ID já existe no aparelho e não é da Prestare',
               });
-              await this.registrarIdsAlheios(device, [pin!]);
+              // O ID pode ser nosso (credencial gravada de outra pessoa com o mesmo PIN): então não é
+              // alheio — o inventário só recebe o que não está provadamente em Facial_Credenciais.
+              const doId = (await this.credenciaisFacial.estadoPorIdNoDevice(device.id)).get(pin!);
+              const nossoDeOutro = !!doId && doId.nossa && (doId.status === 'gravada' || doId.status === 'erro');
+              if (!nossoDeOutro) await this.registrarIdsAlheios(device, [pin!]);
               this.logger.warn(`PIN no facial da pessoa ${pessoa.id}: ID já existe no device ${device.id} e não é nosso — só o rosto vai a ele`);
               if (enviaRosto) {
                 const r = await this.client.enrollPerson(cfg, {
