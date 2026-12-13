@@ -3,7 +3,7 @@ import axios, { AxiosInstance, Method } from 'axios';
 import * as http from 'http';
 import * as https from 'https';
 import * as crypto from 'crypto';
-import { AgentBridgeService } from './agent-bridge.service';
+import { AgentBridgeService, type AgentResult } from './agent-bridge.service';
 import { agentesSemRedeInterna, lookupSeguro, urlExternaSegura } from '../common/url-segura.util';
 import { FABRICANTE_GENERICO, normalizarFabricante, protocoloSemHttp } from './fabricantes';
 
@@ -541,6 +541,17 @@ export class FacialDeviceClientService {
       throw new Error(r.error ?? 'Falha ao capturar foto no aparelho.');
     }
     return r.imageBase64;
+  }
+
+  /**
+   * Lê ('ler') ou ajusta ('ajustar') o modo de verificação do terminal — só pelo Agente Local (a LAN).
+   * Resposta: `porUsuario` (Hikvision/Control iD: nada a ajustar) ou `aceitaSenhaCartao` (Dahua).
+   */
+  async modoVerificacao(device: FacialDeviceConfig, acao: 'ler' | 'ajustar'): Promise<AgentResult> {
+    if (!this.agent.isOnline(device.id)) {
+      throw new Error('Agente Local não está conectado — o modo do terminal só é lido pela rede do condomínio.');
+    }
+    return this.agent.enqueue(device.id, { type: 'modo_verificacao', acao });
   }
 
   async enrollPerson(

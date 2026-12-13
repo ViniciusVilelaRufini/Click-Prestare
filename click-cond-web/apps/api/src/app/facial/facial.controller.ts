@@ -7,6 +7,7 @@ import {
   Get,
   Headers,
   Param,
+  Patch,
   ParseIntPipe,
   Post,
   Put,
@@ -189,6 +190,46 @@ export class FacialController {
     assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
     assertSindicoEstrito(user, 'remover terminal');
     return this.service.removeDevice(id, user);
+  }
+
+  /** QR no facial: 'le' | 'nao_le' sobrescreve o padrão da família; null volta ao padrão. */
+  @SkipAudit()
+  @Patch('devices/:id/qr-no-facial')
+  async definirQrNoFacial(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { qr_no_facial: 'le' | 'nao_le' | null },
+    @ReqUser() user: JwtPayload,
+  ) {
+    const device = await this.service.getDevice(id);
+    assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
+    assertSindicoEstrito(user, 'configurar o QR no facial');
+    return this.service.definirQrNoFacial(id, body?.qr_no_facial ?? null, user);
+  }
+
+  /** PIN/QR no facial do terminal: capacidade + conflitos (IDs mascarados). */
+  @Get('devices/:id/credencial')
+  async credencialDoTerminal(
+    @Param('id', ParseIntPipe) id: number,
+    @ReqUser() user: JwtPayload,
+  ) {
+    const device = await this.service.getDevice(id);
+    assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
+    assertSindicoEstrito(user, 'ver a credencial do terminal');
+    return this.service.credencialDoTerminal(id);
+  }
+
+  /** Lê ('ler') ou ajusta ('ajustar') o modo de verificação do terminal, pelo Agente Local. */
+  @SkipAudit()
+  @Post('devices/:id/modo-verificacao')
+  async modoVerificacao(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() body: { acao: 'ler' | 'ajustar' },
+    @ReqUser() user: JwtPayload,
+  ) {
+    const device = await this.service.getDevice(id);
+    assertTenantStrict(device.id_condominio, user, `dispositivo #${id}`);
+    assertSindicoEstrito(user, 'ler ou ajustar o modo do terminal');
+    return this.service.modoVerificacaoDoTerminal(id, body?.acao, user);
   }
 
   /**
