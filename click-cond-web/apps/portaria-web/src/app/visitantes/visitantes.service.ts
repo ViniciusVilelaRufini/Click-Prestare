@@ -16,7 +16,8 @@ export const AUTORIZACAO_SEM_RESPOSTA_MS = 3 * 60 * 1000;
 export interface VisitanteTimelineEntry {
   evento: 'entrada' | 'saida' | 'negado';
   timestamp: string;
-  metodo: 'facial' | 'pin';
+  /** 'facial' | 'pin' e, no caminho Pessoas/Visitas, os do interfone e a credencial (common/entrada-interfone.util.ts da API). */
+  metodo: 'facial' | 'pin' | 'credencial' | 'delivery' | 'portaria_virtual' | 'portaria_interfone' | 'morador_interfone';
   metodoLabel: string;
   confianca?: number;
   terminalNome?: string;

@@ -56,15 +56,36 @@ export function parearPermanencias(t: VisitanteTimelineEntry[]): ParPermanencia[
   return pares.reverse();
 }
 
+/** Categoria do card "Método (entradas e saídas)". */
+export type CategoriaMetodo = 'facial' | 'pin' | 'interfone';
+
+/**
+ * 14/12: o método do evento (o `metodo` da API, common/entrada-interfone.util.ts) na categoria do card.
+ * Antes só 'facial' e 'pin' contavam — as liberações pela portaria virtual, pelo porteiro ou pelo
+ * morador no interfone ficavam fora ("0 facial · 2 PIN" com 4 entradas). QR Code/PIN do convite
+ * ('credencial') é PIN. O passe de entrega ('delivery') não entra em nenhuma.
+ */
+export function categoriaDoMetodo(metodo: string | null | undefined): CategoriaMetodo | null {
+  switch (metodo) {
+    case 'facial': return 'facial';
+    case 'pin':
+    case 'credencial':
+      return 'pin';
+    case 'portaria_virtual':
+    case 'portaria_interfone':
+    case 'morador_interfone':
+      return 'interfone';
+    default: return null;
+  }
+}
+
 /** Entradas e saídas separadas por método (negados ficam de fora). */
-export function resumoMetodo(t: VisitanteTimelineEntry[]): {
-  facial: VisitanteTimelineEntry[];
-  pin: VisitanteTimelineEntry[];
-} {
+export function resumoMetodo(t: VisitanteTimelineEntry[]): Record<CategoriaMetodo, VisitanteTimelineEntry[]> {
   const passagens = maisRecentePrimeiro(t.filter((e) => e.evento !== 'negado'));
   return {
-    facial: passagens.filter((e) => e.metodo === 'facial'),
-    pin: passagens.filter((e) => e.metodo === 'pin'),
+    facial: passagens.filter((e) => categoriaDoMetodo(e.metodo) === 'facial'),
+    pin: passagens.filter((e) => categoriaDoMetodo(e.metodo) === 'pin'),
+    interfone: passagens.filter((e) => categoriaDoMetodo(e.metodo) === 'interfone'),
   };
 }
 

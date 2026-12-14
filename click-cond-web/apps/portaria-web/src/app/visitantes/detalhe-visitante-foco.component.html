@@ -73,7 +73,8 @@
     }
 
     @case ('metodo') {
-      <div class="grid grid-cols-2 gap-3">
+      <!-- 14/12: interfone = portaria virtual e liberação remota pelo porteiro ou pelo morador. -->
+      <div class="grid grid-cols-3 gap-3">
         <div class="ps-pessoa-kpi" style="--tom: var(--signal-ok)">
           <div class="ps-label mb-2">Facial</div>
           <div class="ps-pessoa-num">{{ metodos().facial.length }}</div>
@@ -82,10 +83,15 @@
           <div class="ps-label mb-2">PIN</div>
           <div class="ps-pessoa-num">{{ metodos().pin.length }}</div>
         </div>
+        <div class="ps-pessoa-kpi" style="--tom: var(--ink-subtle)" data-kpi-interfone>
+          <div class="ps-label mb-2">Interfone</div>
+          <div class="ps-pessoa-num">{{ metodos().interfone.length }}</div>
+        </div>
       </div>
-      <div class="grid gap-3 md:grid-cols-2">
+      <div class="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Entradas e saídas pelo facial', itens: metodos().facial }" />
         <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Entradas e saídas pelo PIN', itens: metodos().pin }" />
+        <ng-container *ngTemplateOutlet="painelEventos; context: { titulo: 'Entradas pelo interfone', itens: metodos().interfone }" />
       </div>
     }
 

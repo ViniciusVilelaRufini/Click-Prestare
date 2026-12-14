@@ -82,7 +82,7 @@ export class DetalheVisitanteFocoComponent {
       case 'permanencia':
         return plural(this.pares().length, 'visita', 'visitas');
       case 'metodo':
-        return plural(this.metodos().facial.length + this.metodos().pin.length, 'registro', 'registros');
+        return plural(this.metodos().facial.length + this.metodos().pin.length + this.metodos().interfone.length, 'registro', 'registros');
       default:
         return null;
     }

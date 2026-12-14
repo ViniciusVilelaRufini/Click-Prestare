@@ -65,6 +65,23 @@ describe('DetalheVisitanteFocoComponent', () => {
     expect(txt(f)).not.toContain('482913');
   });
 
+  // 14/12: a terceira categoria (interfone) no KPI e no painel de lista.
+  it('metodo conta e lista as entradas pelo interfone', () => {
+    const comInterfone = {
+      ...D,
+      timeline: [
+        ...(D.timeline as any[]),
+        { evento: 'entrada', timestamp: '2026-12-04T10:00:00.000Z', metodo: 'portaria_virtual', metodoLabel: 'Portaria virtual', idVisitanteRegistro: 3 },
+        { evento: 'entrada', timestamp: '2026-12-05T10:00:00.000Z', metodo: 'morador_interfone', metodoLabel: 'Morador', idVisitanteRegistro: 4 },
+      ],
+    } as unknown as VisitanteDetalhes;
+    const f = build({ tipo: 'metodo' }, comInterfone);
+    expect(f.nativeElement.querySelector('[data-kpi-interfone]').textContent).toContain('2');
+    expect(txt(f)).toContain('Entradas pelo interfone (2)');
+    expect(txt(f)).toContain('Portaria virtual');
+    expect(txt(f)).toContain('5 registros');
+  });
+
   it('Voltar emite voltar', () => {
     const f = build({ tipo: 'entradas' });
     const spy = jest.fn();

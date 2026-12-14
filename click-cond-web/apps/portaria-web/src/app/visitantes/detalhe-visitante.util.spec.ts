@@ -6,6 +6,7 @@ import {
   parearPermanencias,
   resumoMetodo,
   tituloFoco,
+  categoriaDoMetodo,
 } from './detalhe-visitante.util';
 
 let seq = 0;
@@ -91,6 +92,30 @@ describe('detalhe-visitante.util', () => {
       const r = resumoMetodo(t);
       expect(r.facial).toHaveLength(1);
       expect(r.pin).toHaveLength(2);
+      expect(r.interfone).toHaveLength(0);
+    });
+
+    // 14/12: "0 facial · 2 PIN" com 4 entradas — as do interfone não entravam em nenhum método.
+    it('portaria virtual, porteiro e morador pelo interfone viram "interfone"; QR/PIN do convite é PIN', () => {
+      const t = [
+        ev('entrada', '08:00', { metodo: 'portaria_virtual' }),
+        ev('entrada', '09:00', { metodo: 'portaria_interfone' }),
+        ev('entrada', '10:00', { metodo: 'morador_interfone' }),
+        ev('entrada', '11:00', { metodo: 'credencial' }),
+        ev('saida', '12:00', { metodo: 'pin' }),
+        ev('entrada', '13:00', { metodo: 'facial' }),
+        ev('negado', '14:00', { metodo: 'portaria_virtual' }),
+      ];
+      const r = resumoMetodo(t);
+      expect(r.interfone.map((e) => e.metodo)).toEqual(['morador_interfone', 'portaria_interfone', 'portaria_virtual']);
+      expect(r.pin).toHaveLength(2);
+      expect(r.facial).toHaveLength(1);
+    });
+
+    it('categoriaDoMetodo: passe de entrega e desconhecido ficam fora', () => {
+      expect(categoriaDoMetodo('delivery')).toBeNull();
+      expect(categoriaDoMetodo(undefined)).toBeNull();
+      expect(categoriaDoMetodo('portaria_virtual')).toBe('interfone');
     });
   });
 
