@@ -861,7 +861,7 @@ test('IA completa o cadastro (14/12): falta foto → diz que falta a foto e faz 
     assert.match(regra, /tirar_foto/);
     assert.match(regra, /sem insistir/);
     // Antes da regra da pergunta do rosto (é ela que pede o consentimento).
-    assert.ok(p.indexOf('- Cadastro incompleto:') < p.indexOf('- Em visita ou serviço, antes de avisar, pergunte uma vez'));
+    assert.ok(p.indexOf('- Cadastro incompleto:') < p.indexOf('- Chame esperados_hoje antes de perguntar do rosto. Em visita ou serviço, antes de avisar, pergunte uma vez'));
   }
   assert.match(FALA_CADASTRO_SEM_FOTO, /falta a sua foto/);
   assert.doesNotMatch(FALA_CADASTRO_SEM_FOTO + FALA_CADASTRO_SEM_CPF, /\?/);
@@ -889,4 +889,33 @@ test('bancada 14/12: bloco não entendido → pede a letra com uma palavra (A de
     assert.match(p, /"bloco a de amor 106"/);
     assert.match(p, /no máximo 2 vezes; se ainda não disser ou disser que não sabe, não pergunte de novo/);
   }
+});
+
+// Ciclos 14/12 (itens 3, 4, 5, 7, 8, 9, 14 e orientacao): textos novos do prompt.
+test('ciclos 14/12: prompt traz os textos novos da auditoria', () => {
+  for (const c of [ctx(), ctx({ unidade: null, tipo: 'facial_unidade' }), ctx({ tipo: 'portao' })]) {
+    const p = montarPrompt(c);
+    const i3 = p.indexOf('Se a pessoa disser que não sabe o bloco, não peça a letra com palavra: vá direto para a saída abaixo.');
+    assert.ok(i3 > 0, 'item 3');
+    assert.ok(i3 < p.indexOf('Pergunte assim no máximo 2 vezes'), 'item 3 antes do teto');
+    assert.ok(p.includes('se as opções forem números (Bloco 1, Bloco 2), peça só o número ("Não entendi o bloco. Diga só o número do bloco: um ou dois?"); se forem nomes, diga as opções pelo nome de novo, devagar.'), 'item 14');
+    assert.ok(p.includes('peça a letra junto de uma palavra que começa com ela, usando as opções ("Não entendi o bloco. Diga a letra com uma palavra, como A de amor ou B de bola.");'), 'item 14 letras');
+    assert.ok(p.includes('se já disse nome e sobrenome, não peça de novo; se ela já disse o próprio nome antes, mesmo na frase em que disse ' + (c.tipo === 'facial_unidade' ? 'o motivo' : 'a unidade ou o nome do morador') + ' (ex.: "sou a Carla Souza e vim ver a Maria"), esse é o nome dela: não pergunte de novo, só confirme'), 'item 5');
+    assert.ok(p.includes('a unidade (identificar_unidade), o nome completo'), 'ordem');
+    assert.ok(p.includes('a empresa ou o motivo (se a pessoa não quiser dizer o motivo'), 'item 8 ordem');
+    assert.ok(/e, só em visita ou serviço, o documento/.test(p), 'item 8 documento');
+    assert.ok(p.includes('Pergunte o documento só em visita ou serviço, depois do motivo; em entrega e em outro, não pergunte.'), 'item 8 regra');
+    assert.ok(p.includes('Chame esperados_hoje antes de perguntar do rosto. '), 'item 7 rosto');
+    assert.ok(p.includes(`com o sim já dado, diga só "${FALA_CADASTRO_SEM_FOTO}" e siga para a idade e a foto; com o não já dado, não fale da foto.`), 'item 7 incompleto');
+    assert.ok(p.includes('Se cadastro vier com ja_informado verdadeiro, você já falou do cadastro: não diga de novo "Encontrei o seu cadastro" nem pergunte de novo o que já foi respondido.'), 'item 6');
+    assert.ok(p.includes('- Se avisar_morador responder ja_autorizado, o morador já autorizou: não avise de novo; faça o que a orientacao pede.'), 'item 4');
+    assert.ok(p.includes('- Se identificar_unidade devolver orientacao, siga a orientacao (ela vale mais que repetir a pergunta da unidade).'), 'item 2/13');
+  }
+});
+
+test('ciclos 14/12: item 9, "não" solto na confirmação do nome com a unidade', () => {
+  const p = montarPrompt(ctx({ unidade: null }));
+  const t = 'Na confirmação do nome junto com a unidade, se a resposta for só "não", pergunte "O que está errado: o nome ou a unidade?" antes de qualquer soletração; se for a unidade, peça a unidade de novo (identificar_unidade) e não peça o nome.';
+  assert.ok(p.includes(t));
+  assert.ok(p.indexOf(t) < p.indexOf('Se ela disser que não ou corrigir'));
 });
