@@ -1216,10 +1216,14 @@ test('avisar_morador: documento_invalido da API chega à IA (leva 2, A5); a 2ª 
 });
 
 test('esperados_hoje repassa o cadastro (14/12) só bem formado: achado verdadeiro e falta ⊆ foto/cpf, sem repetição', async () => {
+  // Ciclos 14/12 (item 6): o 1º cadastro válido fica fixo na chamada; cada caso aqui é uma chamada nova.
   const respostas = [];
   const api = apiFalsa({ async iaEsperado() { return respostas.shift(); } });
-  const ex = criarExecutor({ api, idChamada: 1, log: silencio, limites: { esperados_hoje: 50 } });
-  const consulta = () => ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', tipo: 'visita' });
+  let ex;
+  const consulta = () => {
+    ex = criarExecutor({ api, idChamada: 1, log: silencio, limites: { esperados_hoje: 50 } });
+    return ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', tipo: 'visita' });
+  };
   for (const falta of [['foto'], ['cpf'], ['foto', 'cpf'], ['cpf', 'foto'], []]) {
     respostas.push({ esperado: 'nao', cadastro: { achado: true, falta } });
     assert.deepEqual(await consulta(), { esperado: 'nao', cadastro: { achado: true, falta } });
@@ -1248,11 +1252,94 @@ test('esperados_hoje repassa o cadastro (14/12) só bem formado: achado verdadei
   respostas.push({ esperado: 'entrega', cadastro: { achado: true, falta: ['foto'] } });
   assert.deepEqual(await consulta(), { esperado: 'entrega' });
   respostas.push({ esperado: 'documento_invalido', cadastro: { achado: true, falta: ['foto'] } });
+  ex = criarExecutor({ api, idChamada: 1, log: silencio, limites: { esperados_hoje: 50 } });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', documento: '123', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
   // Com seguir_sem_documento da API: o cadastro vem junto.
   respostas.push({ esperado: 'nao', seguir_sem_documento: true, cadastro: { achado: true, falta: ['foto'] } });
   const r = await consulta();
   assert.deepEqual([r.esperado, r.seguir_sem_documento, r.cadastro], ['nao', true, { achado: true, falta: ['foto'] }]);
+});
+
+// Ciclos 14/12 (item 6): a 2ª consulta voltava outro cadastro (falta: [] depois de a foto ser tirada,
+// ou nada) e a IA reabria a oferta. O 1º cadastro válido fica fixo e volta marcado ja_informado.
+test('esperados_hoje: o 1º cadastro válido fica fixo na chamada e volta com ja_informado nas consultas seguintes', async () => {
+  const respostas = [
+    { esperado: 'convite', cadastro: { achado: true, falta: ['foto'] } },
+    { esperado: 'convite', cadastro: { achado: true, falta: [] } },
+    { esperado: 'nao' },
+    { esperado: 'entrega', cadastro: { achado: true, falta: ['cpf'] } },
+    { esperado: 'sem_unidade' },
+  ];
+  const api = apiFalsa({ async iaEsperado() { return respostas.shift(); } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio, limites: { esperados_hoje: 50 } });
+  const consulta = () => ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', tipo: 'visita' });
+  assert.deepEqual(await consulta(), { esperado: 'convite', cadastro: { achado: true, falta: ['foto'] } });
+  assert.deepEqual(await consulta(), { esperado: 'convite', cadastro: { achado: true, falta: ['foto'], ja_informado: true } });
+  assert.deepEqual(await consulta(), { esperado: 'nao', cadastro: { achado: true, falta: ['foto'], ja_informado: true } });
+  assert.deepEqual(await consulta(), { esperado: 'entrega' });
+  assert.deepEqual(await consulta(), { esperado: 'sem_unidade' });
+});
+
+test('esperados_hoje: sem cadastro válido antes, o primeiro que chega é o que fica', async () => {
+  const respostas = [
+    { esperado: 'nao' },
+    { esperado: 'nao', cadastro: { achado: true, falta: ['cpf'] } },
+    { esperado: 'nao', cadastro: { achado: true, falta: ['foto', 'cpf'] } },
+  ];
+  const api = apiFalsa({ async iaEsperado() { return respostas.shift(); } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio, limites: { esperados_hoje: 50 } });
+  const consulta = () => ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela' });
+  assert.deepEqual(await consulta(), { esperado: 'nao' });
+  assert.deepEqual(await consulta(), { esperado: 'nao', cadastro: { achado: true, falta: ['cpf'] } });
+  assert.deepEqual(await consulta(), { esperado: 'nao', cadastro: { achado: true, falta: ['cpf'], ja_informado: true } });
+});
+
+// Ciclos 14/12 (item 4): o morador já autorizou nesta chamada; o aviso repetido não sai de novo.
+test('avisar_morador: ja_autorizado da API volta com a orientação', async () => {
+  const api = apiFalsa({ async iaPedido() { return { ok: false, motivo: 'ja_autorizado' }; } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio });
+  assert.deepEqual(await ex('avisar_morador', { nome: 'Vinicius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false }), {
+    ok: false,
+    motivo: 'ja_autorizado',
+    orientacao: 'O morador já autorizou a entrada: não avise de novo. Diga que a entrada foi autorizada e, se o portão não abriu, peça para tentar o leitor ou aguardar o morador.',
+  });
+});
+
+// Ciclos 14/12 (item 11): o prazo do aviso estourava com o pedido já criado e o morador avisado; a IA
+// dizia "não consegui" e avisava de novo. Sem status HTTP (prazo/rede), a situação decide.
+test('avisar_morador: prazo estourado com o pedido pendente na API volta ok pendente; senão indisponivel', async () => {
+  const prazo = () => Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+  const aviso = { nome: 'Vinicius Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false };
+  const pendente = apiFalsa({ async iaPedido() { throw prazo(); }, async iaSituacao() { return { estado: 'pendente' }; } });
+  assert.deepEqual(await criarExecutor({ api: pendente, idChamada: 1, log: silencio })('avisar_morador', aviso), { ok: true, estado: 'pendente' });
+  const nenhum = apiFalsa({ async iaPedido() { throw prazo(); }, async iaSituacao() { return { estado: 'nenhum' }; } });
+  assert.deepEqual(await criarExecutor({ api: nenhum, idChamada: 1, log: silencio })('avisar_morador', aviso), { erro: 'indisponivel' });
+  const caiu = apiFalsa({ async iaPedido() { throw prazo(); }, async iaSituacao() { throw prazo(); } });
+  assert.deepEqual(await criarExecutor({ api: caiu, idChamada: 1, log: silencio })('avisar_morador', aviso), { erro: 'indisponivel' });
+  // Erro HTTP conhecido segue o caminho de hoje (sem consultar a situação).
+  for (const [status, erro] of [[409, 'fora_da_ia'], [429, 'limite']]) {
+    let situacoes = 0;
+    const api = apiFalsa({
+      async iaPedido() { throw Object.assign(new Error(`API ${status}`), { status }); },
+      async iaSituacao() { situacoes += 1; return { estado: 'pendente' }; },
+    });
+    assert.deepEqual(await criarExecutor({ api, idChamada: 1, log: silencio })('avisar_morador', aviso), { erro });
+    assert.equal(situacoes, 0, `status ${status}`);
+  }
+});
+
+// Ciclos 14/12 (item 11): o prazo da foto virava "indisponivel" e a IA tentava de novo sem limite próprio.
+test('tirar_foto: erro sem status vira falhou (conta no limite); pedido_em_andamento passa igual; 409 segue', async () => {
+  const prazo = () => Object.assign(new Error('timeout'), { name: 'TimeoutError' });
+  const caiu = apiFalsa({ async iaFoto() { throw prazo(); } });
+  const ex = criarExecutor({ api: caiu, idChamada: 1, log: silencio, limites: { tirar_foto: 2 } });
+  assert.deepEqual(await ex('tirar_foto', {}), { ok: false, motivo: 'falhou' });
+  assert.deepEqual(await ex('tirar_foto', {}), { ok: false, motivo: 'falhou' });
+  assert.deepEqual(await ex('tirar_foto', {}), { erro: 'limite' });
+  const andamento = apiFalsa({ async iaFoto() { return { ok: false, motivo: 'pedido_em_andamento' }; } });
+  assert.deepEqual(await criarExecutor({ api: andamento, idChamada: 1, log: silencio })('tirar_foto', {}), { ok: false, motivo: 'pedido_em_andamento' });
+  const fora = apiFalsa({ async iaFoto() { throw Object.assign(new Error('API 409'), { status: 409 }); } });
+  assert.deepEqual(await criarExecutor({ api: fora, idChamada: 1, log: silencio })('tirar_foto', {}), { erro: 'fora_da_ia' });
 });
 
 test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalido chega à IA e gasta o limite (leva 2, A5)', async () => {

@@ -6,6 +6,9 @@
 // deles — o erro tem de sair do fetch, não do teto do motor (que cortava a foto aos 8 s).
 export const PRAZO_PERGUNTA_MS = 8000; // perguntar_condominio passa pelo RAG
 export const PRAZO_FOTO_MS = 12000; // tirar_foto: snapshot pelo agente local (poll de 2 s) + Rekognition + upload
+// Ciclos 14/12 (item 11): o aviso cria o pedido e notifica o morador (push + card ao vivo); com 5 s o prazo
+// estourava com o aviso já entregue e a IA dizia que não conseguiu.
+export const PRAZO_AVISO_MS = 8000;
 
 export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutMs = 5000 }) {
   const base = String(apiBase).replace(/\/+$/, '');
@@ -86,7 +89,7 @@ export function criarApi({ apiBase, vozToken, fetch = globalThis.fetch, timeoutM
         ...(typeof consentimento_rosto === 'boolean' ? { consentimento_rosto } : {}),
         ...(typeof maior_idade === 'boolean' ? { maior_idade } : {}),
         ...(prova_consentimento && typeof prova_consentimento === 'object' ? { prova_consentimento } : {}),
-      }),
+      }, PRAZO_AVISO_MS),
     iaSituacao: (id) => ia(id, 'GET', 'pedido'),
     // C01 (revisão 12/12): o nome confirmado (e o documento, se disse) para a API conferir o bloqueio.
     iaChamar: (id, { nome, documento, documento_tipo } = {}) => ia(id, 'POST', 'chamar', dito({ nome, documento, documento_tipo })),

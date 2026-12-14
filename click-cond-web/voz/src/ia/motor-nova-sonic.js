@@ -27,7 +27,9 @@ const TETO_FERRAMENTA_MS = 8000; // ferramenta que não responde vira { erro: 't
  * 12/12 (desencontros, tempo-turnos 6): o tirar_foto espera até 6 s o pedido de olhar para a câmera tocar
  * (ESPERA_FALA_ANTES_DA_FOTO_MS no agente) antes do snapshot: 14 s + 6 s.
  */
-export const TETO_POR_FERRAMENTA_MS = Object.freeze({ tirar_foto: 20_000, perguntar_condominio: 9_500 });
+// Ciclos 14/12 (item 11): avisar_morador = prazo do pedido (PRAZO_AVISO_MS, 8 s) + a consulta da situação
+// (5 s) quando o prazo estoura: 14 s.
+export const TETO_POR_FERRAMENTA_MS = Object.freeze({ tirar_foto: 20_000, perguntar_condominio: 9_500, avisar_morador: 14_000 });
 const INTERROMPIDO = /"interrupted"\s*:\s*true/;
 
 /** Cliente Bedrock (HTTP/2) para todas as sessões do processo. */

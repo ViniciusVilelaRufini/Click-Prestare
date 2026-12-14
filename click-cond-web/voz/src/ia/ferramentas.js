@@ -31,6 +31,10 @@ function motivoEstrangeiro(motivo) {
 const PEDIDO_PENDENTE = 'pedido_pendente';
 const ORIENTACAO_PEDIDO_PENDENTE = 'O morador já foi avisado e ainda não respondeu. Diga que ele já recebeu o aviso e que você segue aguardando a resposta; nunca diga que não conseguiu falar com ele.';
 const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', PEDIDO_PENDENTE, 'limite_pedidos', DOCUMENTO_INVALIDO]);
+// Ciclos 14/12 (item 4): o morador já autorizou um pedido nesta chamada (a API recusa o aviso repetido);
+// sem a orientação a IA caía no "não deu certo" e avisava de novo.
+const JA_AUTORIZADO = 'ja_autorizado';
+const ORIENTACAO_JA_AUTORIZADO_AVISO = 'O morador já autorizou a entrada: não avise de novo. Diga que a entrada foi autorizada e, se o portão não abriu, peça para tentar o leitor ou aguardar o morador.';
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 // nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato', 'nao_permitido']);
@@ -48,7 +52,8 @@ const MOTIVOS_ALERTA = new Set(['limite', 'sem_destino', 'falha', 'tipo_invalido
 const SEM_UNIDADE = 'sem_unidade';
 const ESPERADOS = new Set(['convite', 'convite_fora_do_horario', 'entrega', 'nao', DOCUMENTO_INVALIDO, SEM_UNIDADE]);
 /** tirar_foto: o que corrigir (a API confere o rosto) ou por que não deu; o resto vira falhou. */
-const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou']);
+// Ciclos 14/12 (item 11): pedido_em_andamento (a API ainda processa a foto anterior) passa igual.
+const MOTIVOS_FOTO = new Set(['sem_rosto', 'mais_de_um', 'rosto_pequeno', 'fora_do_centro', 'de_lado', 'escuro', 'borrado', 'sem_camera', 'falhou', 'pedido_em_andamento']);
 /** Depois desta resposta documento_invalido na mesma chamada, a IA desiste do documento (A, sintético 39). */
 // Integração (12/12): o mesmo teto da API (DOCUMENTO_INVALIDO_TETO = 2, esperados_hoje e avisar_morador
 // somados). A API é quem decide: na 2ª ela já responde sem o documento (seguir_sem_documento) e o executor
@@ -307,6 +312,28 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
   let documentosInvalidos = 0; // respostas documento_invalido do esperados_hoje nesta chamada
   const falasDitas = new Set(); // N4: o `diga` do identificar_unidade já repassado nesta chamada
   const invalidos = {}; // argumentos_invalidos por ferramenta nesta chamada
+  // Ciclos 14/12 (item 6): o 1º cadastro válido do esperados_hoje nesta chamada. A 2ª consulta voltava
+  // outro (falta: [] depois da foto, ou nenhum) e a IA reabria a oferta; agora volta o mesmo, já informado.
+  let cadastroInformado = null;
+
+  // Ciclos 14/12 (item 11): o prazo do aviso estourava com o pedido já criado e o morador avisado. Erro sem
+  // status HTTP (prazo/rede): a situação decide — pendente é o aviso que saiu; o resto relança (indisponivel).
+  async function pedirAviso(pedido) {
+    try {
+      return await api.iaPedido(idChamada, pedido);
+    } catch (e) {
+      if (erroDaApi(e) || e?.status != null) throw e;
+      let situacao = null;
+      try {
+        situacao = await api.iaSituacao(idChamada);
+      } catch {
+        throw e;
+      }
+      if (situacao?.estado !== 'pendente') throw e;
+      log.info(`${tag} avisar_morador: prazo estourado, mas o pedido está pendente na API`);
+      return { ok: true, estado: 'pendente' };
+    }
+  }
 
   function dentroDoLimite(nome) {
     const max = limites?.[nome];
@@ -374,7 +401,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         const prova = provaValida(a.prova_consentimento);
         if (consentimentoRosto === true && a.maior_idade === true && prova) pedido.prova_consentimento = prova;
       }
-      let r = await api.iaPedido(idChamada, pedido);
+      let r = await pedirAviso(pedido);
       // 12/12 (desencontros d, documento 0): o documento_invalido do aviso não tinha teto — cada recusa
       // gastava um dos usos e o aviso podia acabar em "limite" sem nunca sair. A recusa não cria pedido
       // (não gasta o uso) e conta no mesmo teto do esperados_hoje: na 2ª, o aviso sai sem o documento.
@@ -388,7 +415,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
           delete pedido.documento_tipo;
           semDocumento = true;
           log.info(`${tag} avisar_morador: documento recusado de novo; o aviso sai sem documento`);
-          r = await api.iaPedido(idChamada, pedido);
+          r = await pedirAviso(pedido);
         }
       }
       if (r?.ok === true) {
@@ -398,6 +425,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       // 12/12 (tempo-turnos 4): o aviso repetido com o pedido no ar caía no "não deu certo" do prompt e a
       // IA desmentia o aviso que o morador já tinha recebido.
       if (r?.motivo === PEDIDO_PENDENTE) return { ok: false, motivo: PEDIDO_PENDENTE, orientacao: ORIENTACAO_PEDIDO_PENDENTE };
+      if (r?.motivo === JA_AUTORIZADO) return { ok: false, motivo: JA_AUTORIZADO, orientacao: ORIENTACAO_JA_AUTORIZADO_AVISO };
       return MOTIVOS_PEDIDO.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
@@ -463,7 +491,15 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
       }
       const esperado = ESPERADOS.has(r?.esperado) ? r.esperado : 'nao';
       // IA completa o cadastro (14/12): só o bem formado passa; nunca na entrega nem com documento_invalido.
-      const cadastro = esperado !== 'entrega' && esperado !== DOCUMENTO_INVALIDO && esperado !== SEM_UNIDADE ? cadastroValido(r?.cadastro) : null;
+      const comCadastro = esperado !== 'entrega' && esperado !== DOCUMENTO_INVALIDO && esperado !== SEM_UNIDADE;
+      let cadastro = null;
+      if (comCadastro && cadastroInformado) {
+        // Ciclos 14/12 (item 6): o mesmo da 1ª vez, marcado, mesmo que a API mande outro ou nenhum.
+        cadastro = { ...cadastroInformado, falta: [...cadastroInformado.falta], ja_informado: true };
+      } else if (comCadastro) {
+        cadastro = cadastroValido(r?.cadastro);
+        if (cadastro) cadastroInformado = { achado: true, falta: [...cadastro.falta] };
+      }
       const base = semDocumento ? { esperado, seguir_sem_documento: true, instrucao: INSTRUCAO_SEM_DOCUMENTO } : { esperado };
       return cadastro ? { ...base, cadastro } : base;
     },
@@ -471,7 +507,16 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
     async tirar_foto() {
       if (!dentroDoLimite('tirar_foto')) return { erro: 'limite' };
       // Nunca repassa imagem, caixa ou erro técnico: só ok ou o motivo.
-      const r = await api.iaFoto(idChamada);
+      let r;
+      try {
+        r = await api.iaFoto(idChamada);
+      } catch (e) {
+        // Ciclos 14/12 (item 11): prazo/rede virava "indisponivel" e a IA repetia sem fim; agora é uma
+        // tentativa que falhou (conta no limite). Erro HTTP conhecido (409/429) segue o caminho de hoje.
+        if (erroDaApi(e) || e?.status != null) throw e;
+        log.warn(`${tag} tirar_foto: ${e.message}`);
+        return { ok: false, motivo: 'falhou' };
+      }
       if (r?.ok === true) return { ok: true };
       return { ok: false, motivo: MOTIVOS_FOTO.has(r?.motivo) ? r.motivo : 'falhou' };
     },

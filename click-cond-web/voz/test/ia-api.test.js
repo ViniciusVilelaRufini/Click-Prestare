@@ -67,8 +67,22 @@ test('rotas ia/* com x-voz-token, método, caminho e corpo do contrato', async (
     ['POST', `${base}/fim`, { resumo: 'r', classificacao: 'normal' }],
   ]);
   for (const p of fetch.pedidos) assert.equal(p.op.headers['x-voz-token'], 'tok');
-  // prazo de 5 s em todas, 8 s na pergunta (RAG)
-  assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
+  // prazo de 5 s em todas, 8 s na pergunta (RAG) e no aviso ao morador (ciclos 14/12, item 11)
+  assert.deepEqual(prazos, [5000, 5000, 5000, 5000, 5000, 8000, 8000, 8000, 8000, 5000, 5000, 5000, 5000, 5000, 8000, 5000, 5000]);
+});
+
+// Ciclos 14/12 (item 11): o aviso cria o pedido e notifica o morador (push + card ao vivo); 5 s caía em
+// "indisponivel" com o aviso já entregue. O prazo do aviso é exportado para o motor manter o teto acima.
+test('iaPedido usa PRAZO_AVISO_MS (8 s)', async () => {
+  const { PRAZO_AVISO_MS } = await import('../src/api.js');
+  assert.equal(PRAZO_AVISO_MS, 8000);
+  const { api, prazos, restaurar } = montar({ ok: true, estado: 'pendente' });
+  try {
+    await api.iaPedido(7, { nome: 'Carlos', motivo: 'visita', tipo: 'visita' });
+  } finally {
+    restaurar();
+  }
+  assert.deepEqual(prazos, [PRAZO_AVISO_MS]);
 });
 
 test('ia/unidade com o nome do morador (bancada 29/11): manda nome_morador e, sem texto, só ele', async () => {

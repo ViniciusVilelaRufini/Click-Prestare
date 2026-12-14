@@ -432,6 +432,10 @@ test('teto por ferramenta: tirar_foto e perguntar_condominio acima do prazo HTTP
   const { TETO_POR_FERRAMENTA_MS } = await import('../src/ia/motor-nova-sonic.js');
   assert.ok(TETO_POR_FERRAMENTA_MS.tirar_foto > PRAZO_FOTO_MS, 'tirar_foto: teto do motor > prazo da API');
   assert.ok(TETO_POR_FERRAMENTA_MS.perguntar_condominio > PRAZO_PERGUNTA_MS, 'perguntar_condominio: teto > prazo');
+  // Ciclos 14/12 (item 11): o aviso pode consultar a situação (prazo padrão de 5 s) depois do prazo do pedido.
+  const { PRAZO_AVISO_MS } = await import('../src/api.js');
+  assert.equal(TETO_POR_FERRAMENTA_MS.avisar_morador, 14_000);
+  assert.ok(TETO_POR_FERRAMENTA_MS.avisar_morador > PRAZO_AVISO_MS + 5000, 'avisar_morador: teto > prazo do pedido + situação');
   const atrasos = {};
   const real = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...r) => { (atrasos.ultimo ??= []).push(ms); return real(fn, 0, ...r); };
