@@ -3653,3 +3653,92 @@ describe('portaria virtual — ciclos 14/12 (itens 2, 4, 10, 13)', () => {
     expect(chamadaRow(m, id).ia_chamando_em).toBeNull();
   });
 });
+
+// 14/12 (spec 2026-12-14-ia-convite-pin): o convidado de hoje que diz o PIN do convite entra sem o morador responder.
+describe('avisar_morador com o PIN do convite', () => {
+  const CARLOS = { nome: 'Carlos Eduardo Souza', motivo: 'Visita', tipo: 'visita', documento: 'MG1234567', documento_tipo: 'rg', consentimento_rosto: true, maior_idade: true };
+  function comPins(m: M) {
+    const v = m.tabelas['visitas'];
+    v.find((x: any) => x.id === 1).codigo_acesso = '451233';
+    // Outro convite de hoje na mesma unidade, de outra pessoa.
+    m.tabelas['pessoas'].push({ id: 3, id_condominio: 1, nome: 'Paula Outra', doc_identificacao: 'SP1112223' });
+    v.push({ id: 3, id_pessoa: 3, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: HOJE_UTC(16), data_hora_termino: HOJE_UTC(22), codigo_acesso: '999000' });
+    (m.push as any).entrouPeloConvite = jest.fn(async () => undefined);
+  }
+
+  it('PIN certo: o pedido nasce autorizado pelo convite, o portão abre e o morador só recebe o aviso', async () => {
+    const m = montar();
+    comPins(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '451 233' } as any)).resolves.toEqual({ ok: true, estado: 'autorizado', pelo_convite: true });
+    await m.esperar();
+    expect(pedidosDa(m, id)).toHaveLength(1);
+    expect(pedidosDa(m, id)[0]).toMatchObject({ estado: 'autorizado', respondido_por_nome: 'Convite (PIN)' });
+    expect(pedidosDa(m, id)[0].respondido_por_id ?? null).toBeNull();
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+    expect(m.push.pedido).not.toHaveBeenCalled();
+    expect((m.push as any).entrouPeloConvite).toHaveBeenCalledWith(expect.arrayContaining([7, 8]), 'Carlos Eduardo Souza', expect.any(Number));
+    // A IA já sabe pela resposta; nada de "o morador autorizou".
+    expect(m.voz.avisoIa).not.toHaveBeenCalled();
+    const abrir = m.auditoria.registrar.mock.calls.map((c: any) => c[0]).find((r: any) => r.acao === 'INTERFONE_ABRIR');
+    expect(abrir.descricao).toMatch(/PIN do convite/);
+    expect(JSON.stringify(m.auditoria.registrar.mock.calls)).not.toContain('451233');
+  });
+
+  it('o PIN de outro convite da unidade não vale (e não cria pedido)', async () => {
+    const m = montar();
+    comPins(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '999000' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_incorreto' });
+    expect(pedidosDa(m, id)).toHaveLength(0);
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('convite fora do horário com o PIN certo: pin_incorreto', async () => {
+    const m = montar();
+    comPins(m);
+    const v = m.tabelas['visitas'].find((x: any) => x.id === 1);
+    v.data_hora_inicio = HOJE_UTC(21);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_incorreto' });
+  });
+
+  it('2º PIN errado na chamada: pin_bloqueado — e depois nem o certo abre', async () => {
+    const m = montar();
+    comPins(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '111111' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_incorreto' });
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '222222' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_bloqueado' });
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_bloqueado' });
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+  });
+
+  it('6 PINs errados no condomínio em 1 hora: a próxima chamada tem o PIN desligado e o síndico é alertado uma vez', async () => {
+    const m = montar();
+    comPins(m);
+    for (let i = 0; i < 3; i++) {
+      const id = await chamada(m);
+      await m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: `10000${i}` } as any);
+      await m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: `20000${i}` } as any);
+    }
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_bloqueado' });
+    await m.esperar();
+    const alertasPin = m.alertas.alertar.mock.calls.filter((c: any) => c[1]?.tipo === 'ia_suspeita' && /PIN/.test(c[1]?.motivo));
+    expect(alertasPin).toHaveLength(1);
+    // Passada a hora, volta.
+    m.relogio.t += 3_600_001;
+    const depois = await chamada(m, { ia_iniciada_em: new Date(m.relogio.t - 30_000), created_at: new Date(m.relogio.t - 60_000) });
+    await expect(m.ctrl.pedido(TOKEN, depois, { ...CARLOS, pin_convite: '451233' } as any)).resolves.toMatchObject({ ok: true, pelo_convite: true });
+  });
+
+  it('PIN com tamanho errado é pin_incorreto (conta como erro); sem pin_convite segue o aviso de sempre', async () => {
+    const m = montar();
+    comPins(m);
+    const id = await chamada(m);
+    await expect(m.ctrl.pedido(TOKEN, id, { ...CARLOS, pin_convite: '4512' } as any)).resolves.toEqual({ ok: false, motivo: 'pin_incorreto' });
+    await expect(m.ctrl.pedido(TOKEN, id, CARLOS as any)).resolves.toEqual({ ok: true, estado: 'pendente' });
+    await m.esperar();
+    expect(m.push.pedido).toHaveBeenCalledTimes(1);
+  });
+});

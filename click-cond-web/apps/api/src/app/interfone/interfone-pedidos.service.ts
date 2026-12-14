@@ -88,6 +88,8 @@ const MOTIVO_BLOQUEIO_NO_TOQUE =
 
 /** Espera antes de repetir o aviso à IA que o serviço de voz recusou (agente ainda abrindo). */
 const AVISO_IA_NOVA_TENTATIVA_MS = 1500;
+/** 14/12 (spec 2026-12-14-ia-convite-pin): quem autorizou o pedido do convidado que disse o PIN certo. */
+export const ROTULO_CONVITE_PIN = 'Convite (PIN)';
 
 import { textoAvisoIa } from './aviso-ia';
 import type { DadosEntrada } from './token-voz';
@@ -180,6 +182,11 @@ export interface EntradaPedido {
   nomeOuvido?: string | null;
   /** Portaria virtual (C16, 12/12): o selo "esperado hoje" (convite de hoje conferido pelo documento). */
   esperadoHoje?: boolean;
+  /**
+   * 14/12 (spec 2026-12-14-ia-convite-pin): o convidado disse o PIN certo do convite — o pedido vai ser autorizado
+   * pelo convite (`autorizarPeloConvite`), então NÃO sai o push do pedido aos moradores (só da portaria virtual).
+   */
+  semAviso?: boolean;
 }
 
 const INCLUDE_PEDIDO = {
@@ -265,6 +272,7 @@ function normalizarEntrada(e: EntradaPedido) {
       TIPOS_QUE_CADASTRAM.includes(tipo as TipoPedido) && e.consentimentoRosto === true ? provaQueCabe(e.consentimentoProva) : null,
     // C16: o selo só existe no pedido da portaria virtual (quem confere o convite é a IA service).
     esperadoHoje: e.esperadoHoje === true && e.origem === 'ia',
+    semAviso: e.semAviso === true && e.origem === 'ia',
   };
 }
 
@@ -469,6 +477,8 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     this.emitir(p, central, resumo, c.porteiros_ids);
 
     const unidade = rotuloAptoBloco(apto.apto, apto.bloco);
+    // PIN do convite (14/12): quem autoriza é o convite; os moradores recebem só o aviso da entrada.
+    if (e.semAviso) return resumo;
     this.nucleo.emSegundoPlano(`push do pedido ${p.id}`, async () => {
       const moradores = await this.nucleo.moradoresDaUnidade(apto.id);
       const foto = await this.fotoAtual(c.id, p.id, p.foto ?? null);
@@ -662,6 +672,58 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       }
     }
     return this.depoisDaResposta(p.id, idUser, central);
+  }
+
+  /**
+   * 14/12 (spec 2026-12-14-ia-convite-pin): o convidado disse o PIN certo do convite (conferido pela portaria virtual)
+   * — o pedido é autorizado pelo "Convite (PIN)", sem morador, pelo mesmo caminho do Autorizar: bloqueio de pessoa
+   * (nunca abre), abrir o portão, cadastro (a foto da chamada com as regras de sempre) e o fim do pedido. Os
+   * moradores recebem só o aviso de que a pessoa entrou. A IA já sabe pela resposta do avisar_morador (sem aviso
+   * [sistema]). true = autorizado (o portão pode ainda falhar ao abrir); false = pessoa bloqueada ou já respondido.
+   */
+  async autorizarPeloConvite(idPedido: number): Promise<boolean> {
+    const p = await this.carregar(idPedido);
+    if (!p || p.estado !== 'pendente' || p.origem !== 'ia') return false;
+    const central = p.condominio?.central_contratada === 1;
+    const bloqueio = this.cadastro ? await this.cadastro.bloqueioDoPedido(p.id) : null;
+    const troca = await this.prisma.interfone_Pedidos.updateMany({
+      where: { id: p.id, estado: 'pendente' },
+      data: {
+        estado: bloqueio ? 'negado' : 'autorizado',
+        respondido_por_id: null,
+        respondido_por_nome: ROTULO_CONVITE_PIN,
+        respondido_em: segundoCheio(this.agora()),
+      },
+    });
+    if (troca.count !== 1) return false;
+    if (bloqueio && this.cadastro) {
+      await this.cadastro.registrarBloqueio(p.id, bloqueio);
+      this.alertarBloqueio(p.id_chamada);
+      await this.depoisDaResposta(p.id, 0, central, { bloqueio: true, semAvisoIa: true });
+      return false;
+    }
+    await this.acoes.unidadeNaChamadaDaPortaria(p.id_chamada, p.id_apartamento);
+    try {
+      const r = await this.acoes.abrirPorPedido(p.id_chamada, { uid: 0, nome: ROTULO_CONVITE_PIN }, {
+        idPedido: p.id,
+        unidade: p.apartamento ? rotuloAptoBloco(p.apartamento.apto, p.apartamento.bloco) : undefined,
+        porConvite: true,
+      });
+      if (!r.ok) this.logger.warn(`Interfone: pedido ${p.id} autorizado pelo PIN do convite, portão não abriu (${r.motivo ?? 'sem motivo'}).`);
+    } catch (e: any) {
+      this.logger.warn(`Interfone: pedido ${p.id} autorizado pelo PIN do convite, abrir falhou: ${e?.message ?? e}`);
+    }
+    const cadastro = this.cadastro;
+    if (p.cadastrar === 1 && cadastro) {
+      const recusa = await cadastro.recusaDoPedido(p.id);
+      if (!recusa) this.nucleo.emSegundoPlano(`cadastro da visita do pedido ${p.id}`, () => cadastro.cadastrarDoPedido(p.id));
+    }
+    await this.depoisDaResposta(p.id, 0, central, { semAvisoIa: true });
+    this.nucleo.emSegundoPlano(`aviso da entrada pelo convite ${p.id}`, async () => {
+      const moradores = await this.nucleo.moradoresDaUnidade(p.id_apartamento);
+      if (moradores.length) await this.push.entrouPeloConvite(moradores, p.nome_falado, p.id);
+    });
+    return true;
   }
 
   /**
@@ -862,7 +924,7 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     idPedido: number,
     idUser: number,
     central: boolean,
-    extra: { ja_entrou?: boolean; bloqueio?: boolean } = {},
+    extra: { ja_entrou?: boolean; bloqueio?: boolean; semAvisoIa?: boolean } = {},
   ): Promise<PedidoResumo> {
     const p = await this.carregar(idPedido);
     if (!p) throw new NotFoundException('Pedido não encontrado.');
@@ -874,7 +936,8 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       if (outros.length) await this.push.pedidoFim(p.id, outros);
     });
     const voz = this.voz;
-    const texto = textoAvisoIa(resumo);
+    // PIN do convite (14/12): a IA já sabe pela resposta do avisar_morador.
+    const texto = extra.semAvisoIa ? null : textoAvisoIa(resumo);
     if (voz && texto && p.chamada?.estado === 'ia') {
       this.nucleo.emSegundoPlano(`aviso à IA do pedido ${p.id}`, async () => {
         if (await voz.avisoIa(p.id_chamada, texto)) return;

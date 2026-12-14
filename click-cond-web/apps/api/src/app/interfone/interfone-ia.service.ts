@@ -114,7 +114,21 @@ export type RespostaEsperado = {
 const CADASTRO_TETO_MS = 1500;
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente'; seguir_sem_documento?: true }
-  | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' | 'ja_autorizado' };
+  // 14/12 (spec 2026-12-14-ia-convite-pin): o PIN certo do convite — autorizado pelo convite, sem o morador.
+  | { ok: true; estado: 'autorizado'; pelo_convite: true }
+  | {
+      ok: false;
+      motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' | 'ja_autorizado' | 'pin_incorreto' | 'pin_bloqueado' | 'nao_permitido';
+    };
+/**
+ * 14/12 (spec 2026-12-14-ia-convite-pin): PINs errados do convite. Por chamada, o 2º errado bloqueia a conferência
+ * naquela chamada; no condomínio, o 6º errado na mesma hora (janela fixa da hora cheia) a desliga por 1 hora e
+ * alerta o síndico uma vez. O PIN em si nunca é guardado.
+ */
+export const PIN_ERRADOS_POR_CHAMADA = 2;
+export const PIN_ERRADOS_CONDOMINIO = 6;
+export const PIN_JANELA_CONDOMINIO_MS = 3_600_000;
+export const MOTIVO_ALERTA_PIN = 'Muitos PINs de convite errados na portaria virtual (possível tentativa de adivinhar um PIN).';
 /**
  * Desencontros 12/12 (caçador documento#0 e #6): no 2º documento_invalido da chamada (esperados_hoje e
  * avisar_morador somados), a API segue sem o documento — o mesmo corte do meio-duplex se repete e o
@@ -141,6 +155,8 @@ export interface PedidoIaEntrada {
   tipo?: unknown;
   /** Documento dito pelo visitante (opcional; a IA confirmou em voz). Só fica no pedido. */
   documento?: unknown;
+  /** 14/12 (spec 2026-12-14-ia-convite-pin): o PIN do convite que o convidado disse (6 dígitos). Nunca é gravado. */
+  pin_convite?: unknown;
   /**
    * O que o visitante disse que o documento é: `cpf` | `rg` | `outro` (opcional; o serviço de voz
    * antigo não manda). `cpf` com documento que não é CPF válido de 11 dígitos → `documento_invalido`.
@@ -1224,6 +1240,14 @@ export class InterfoneIaService {
       semDocumento = true;
     }
     if (!c.id_apartamento) return { ok: false, motivo: 'sem_unidade' };
+    // 14/12 (spec 2026-12-14-ia-convite-pin): com o PIN do convite, o servidor confere antes de tudo; errado não
+    // cria pedido. Certo: o pedido sai sem aviso aos moradores e é autorizado pelo convite.
+    const comPin = b?.pin_convite !== undefined && b?.pin_convite !== null && b?.pin_convite !== '';
+    if (comPin) {
+      const conferido = await this.conferirPinDoConvite(c, nomeOuvido, documento, documentoTipo, b?.pin_convite);
+      if (conferido !== 'certo') return { ok: false, motivo: conferido };
+      return this.pedidoPeloConvite(c, b, nomeOuvido, documento, documentoTipo, tipo as TipoPedido);
+    }
     const moradores = await this.nucleo.moradoresDaUnidade(c.id_apartamento);
     if (!(await this.push.podemReceberPedido(moradores)).length) {
       await this.marcarMorador(c.id, 'sem_contato');
@@ -1272,6 +1296,105 @@ export class InterfoneIaService {
     const idChamada = c.id;
     this.agendar(() => this.avisarPedidoSemResposta(idChamada), PRAZO_PEDIDO_SEM_RESPOSTA_MS);
     return semDocumento ? { ok: true, estado: 'pendente', seguir_sem_documento: true } : { ok: true, estado: 'pendente' };
+  }
+
+  /**
+   * 14/12 (spec 2026-12-14-ia-convite-pin): o PIN dito é o `codigo_acesso` de um convite de hoje, no horário, da pessoa
+   * que falou (o casamento de nome/documento do esperados_hoje)? O PIN de outro convite da unidade não vale. Errado
+   * conta nos limites (PIN_ERRADOS_*); com o limite batido, `pin_bloqueado` (nem o certo vale).
+   */
+  private async conferirPinDoConvite(
+    c: { id: number; id_condominio: number; id_apartamento: number | null },
+    nome: string,
+    documento: string | null,
+    documentoTipo: unknown,
+    dito: unknown,
+  ): Promise<'certo' | 'pin_incorreto' | 'pin_bloqueado'> {
+    const agora = this.agora();
+    const chaveChamada = `interfone:ia:pin_errado:${c.id}`;
+    const hora = Math.floor(agora / PIN_JANELA_CONDOMINIO_MS);
+    const chaveCond = `interfone:ia:pin_errado_cond:${c.id_condominio}:${hora}`;
+    const chaveTrava = `interfone:ia:pin_travado:${c.id_condominio}`;
+    try {
+      const trava = await this.estadoComp.obter<{ ate: number }>(chaveTrava);
+      if (trava && Number(trava.valor?.ate) > agora) return 'pin_bloqueado';
+      const naChamada = await this.estadoComp.obter<number>(chaveChamada);
+      if (Number(naChamada?.valor ?? 0) >= PIN_ERRADOS_POR_CHAMADA) return 'pin_bloqueado';
+    } catch (e) {
+      // Sem o estado não há como contar: falha fechado (a IA avisa o morador, como antes).
+      this.logger.warn(`[ia] chamada ${c.id}: conferência do PIN sem estado (${(e as Error)?.message ?? e}).`);
+      return 'pin_bloqueado';
+    }
+    const pin = typeof dito === 'string' || typeof dito === 'number' ? String(dito).replace(/\D/g, '') : '';
+    let certo = false;
+    if (pin.length === 6 && c.id_apartamento) {
+      const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, agora);
+      certo = convitesQueBatem(lista, nome, documento, documentoTipo).some((e) => e.no_horario && e.pin === pin);
+    }
+    if (certo) return 'certo';
+    const naChamada = await this.estadoComp.somar(chaveChamada, 1, USOS_VALIDADE_MS);
+    const noCond = await this.estadoComp.somar(chaveCond, 1, PIN_JANELA_CONDOMINIO_MS * 2);
+    this.logger.warn(`[ia] chamada ${c.id}: PIN do convite errado (${naChamada} na chamada, ${noCond} no condomínio nesta hora).`);
+    if (noCond >= PIN_ERRADOS_CONDOMINIO) {
+      await this.estadoComp.definir(chaveTrava, { ate: agora + PIN_JANELA_CONDOMINIO_MS }, PIN_JANELA_CONDOMINIO_MS * 2);
+      this.alertarPinsErrados(c.id, c.id_condominio, agora);
+      return 'pin_bloqueado';
+    }
+    return naChamada >= PIN_ERRADOS_POR_CHAMADA ? 'pin_bloqueado' : 'pin_incorreto';
+  }
+
+  /** Alerta de suspeita ao síndico, uma vez por hora no condomínio (em segundo plano; nunca lança). */
+  private alertarPinsErrados(idChamada: number, idCondominio: number, agora: number): void {
+    const alertas = this.alertas;
+    if (!alertas) return;
+    this.nucleo.emSegundoPlano(`alerta de PINs errados da chamada ${idChamada}`, async () => {
+      if (!(await adquirirJanela(this.estadoComp, `interfone:ia:alerta-pin:${idCondominio}`, agora, PIN_JANELA_CONDOMINIO_MS))) return;
+      const ch = await this.nucleo.carregar(idChamada);
+      if (ch) await alertas.alertar(ch, { motivo: MOTIVO_ALERTA_PIN, tipo: 'ia_suspeita' });
+    });
+  }
+
+  /**
+   * PIN certo: o pedido nasce sem aviso aos moradores (com a foto e o consentimento de sempre) e é autorizado pelo
+   * convite (InterfonePedidosService.autorizarPeloConvite: bloqueio, abrir, cadastro). Pessoa bloqueada:
+   * `nao_permitido` (sem dizer por quê).
+   */
+  private async pedidoPeloConvite(
+    c: { id: number; id_condominio: number; id_apartamento: number | null },
+    b: PedidoIaEntrada | null | undefined,
+    nome: string,
+    documento: string | null,
+    documentoTipo: unknown,
+    tipo: TipoPedido,
+  ): Promise<RespostaPedidoIa> {
+    const nomeDoPedido = await this.grafiaDoCadastro(c.id, c.id_condominio, nome, documento, documentoTipo);
+    let r: { id: number };
+    try {
+      r = await this.pedidos.criar({
+        idChamada: c.id,
+        idApartamento: c.id_apartamento as number,
+        nome: nomeDoPedido,
+        nomeOuvido: nomeDoPedido !== nome ? nome : null,
+        motivo: mascararDocumentosNoTexto(motivoSemSelo(textoOpcional(b?.motivo))),
+        tipo,
+        origem: 'ia',
+        documento,
+        empresa: textoOpcional(b?.empresa),
+        // O cadastro (a foto desta chamada na pessoa do convite) vale sem app nenhum: quem autoriza é o convite.
+        cadastrar: true,
+        consentimentoRosto: b?.consentimento_rosto === true && b?.maior_idade === true,
+        consentimentoProva: b?.consentimento_rosto === true && b?.maior_idade === true ? provaDoConsentimento(b?.prova_consentimento) : null,
+        esperadoHoje: true,
+        semAviso: true,
+      });
+    } catch (e: any) {
+      const m = e?.response?.motivo;
+      if (m === 'pedido_pendente' || m === 'limite_pedidos') return { ok: false, motivo: m };
+      throw e;
+    }
+    if (!(await this.pedidos.autorizarPeloConvite(r.id))) return { ok: false, motivo: 'nao_permitido' };
+    this.logger.log(`[ia] chamada ${c.id}: pedido ${r.id} autorizado pelo PIN do convite.`);
+    return { ok: true, estado: 'autorizado', pelo_convite: true };
   }
 
   /**

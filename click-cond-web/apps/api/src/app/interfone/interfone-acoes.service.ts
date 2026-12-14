@@ -1405,7 +1405,7 @@ export class InterfoneAcoesService {
   async abrirPorPedido(
     idChamada: number,
     morador: { uid: number; nome: string },
-    extra: { idPedido?: number; unidade?: string } = {},
+    extra: { idPedido?: number; unidade?: string; porConvite?: boolean } = {},
   ): Promise<{ ok: boolean; motivo?: string }> {
     const c = await this.nucleo.carregar(idChamada);
     if (!c) return { ok: false, motivo: 'chamada_nao_encontrada' };
@@ -1436,8 +1436,11 @@ export class InterfoneAcoesService {
       unidade,
       { papel: 'morador', uid: morador.uid, nome },
       {
-        descricao: `Portão "${c.facial.nome}" aberto por autorização do morador ${nome} (pedido do interfone) — ${unidade || 'sem unidade'}`,
-        detalhes: { pedido: true, ...(extra.idPedido ? { id_pedido: extra.idPedido } : {}) },
+        // 14/12 (spec 2026-12-14-ia-convite-pin): o convidado disse o PIN certo do convite à portaria virtual.
+        descricao: extra.porConvite
+          ? `Portão "${c.facial.nome}" aberto pelo PIN do convite (portaria virtual) — ${unidade || 'sem unidade'}`
+          : `Portão "${c.facial.nome}" aberto por autorização do morador ${nome} (pedido do interfone) — ${unidade || 'sem unidade'}`,
+        detalhes: { pedido: true, ...(extra.idPedido ? { id_pedido: extra.idPedido } : {}), ...(extra.porConvite ? { por_convite: true } : {}) },
       },
       doPedido?.ctx,
     );

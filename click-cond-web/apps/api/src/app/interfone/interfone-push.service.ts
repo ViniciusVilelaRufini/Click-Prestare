@@ -448,6 +448,23 @@ export class InterfonePushService {
     }
   }
 
+  /**
+   * 14/12 (spec 2026-12-14-ia-convite-pin): o convidado entrou pelo PIN do convite (a portaria virtual conferiu) — os
+   * moradores só ficam sabendo; não há o que responder. Aviso simples, sem `type`: com o app aberto, o tipo do pedido
+   * abriria a tela do pedido sozinho para algo já resolvido.
+   */
+  async entrouPeloConvite(idsUsuarios: number[], nome: string, idPedido: number): Promise<void> {
+    try {
+      const alvos = await this.aparelhos(idsUsuarios, true);
+      const quem = (nome || '').trim() || 'O convidado';
+      await Promise.all(
+        alvos.map((a) => this.notifications.enviarParaAparelho(a.fcm_token, 'Entrada pelo convite', `${quem} entrou pelo PIN do convite.`).catch(() => undefined)),
+      );
+    } catch (e: any) {
+      this.logger.warn(`Interfone: aviso da entrada pelo convite (pedido ${idPedido}) falhou: ${e?.message ?? e}`);
+    }
+  }
+
   /** Push comum "Chamada perdida do portão às HH:MM". */
   async perdida(idChamada: number, idsUsuarios: number[], hora: string): Promise<void> {
     try {

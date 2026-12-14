@@ -1424,3 +1424,46 @@ describe('pedido do portão — observar e assumir', () => {
     expect(await m.nucleo.observadoresDaChamada(idChamada)).toEqual([]);
   });
 });
+
+// 14/12 (spec 2026-12-14-ia-convite-pin): o pedido autorizado pelo PIN do convite.
+describe('pedido do portão — autorizado pelo PIN do convite', () => {
+  async function pedidoDoConvite(m: M) {
+    const idChamada = await chamada(m, { estado: 'ia' });
+    (m.push as any).entrouPeloConvite = jest.fn(async () => undefined);
+    const r = await m.pedidos.criar(entrada(idChamada, { origem: 'ia', tipo: 'visita', nome: 'Carlos Eduardo Souza', cadastrar: true, semAviso: true }));
+    return { idChamada, id: r.id };
+  }
+
+  it('criar com semAviso não manda o push do pedido', async () => {
+    const m = montar();
+    await pedidoDoConvite(m);
+    await m.esperar();
+    expect(m.push.pedido).not.toHaveBeenCalled();
+  });
+
+  it('autorizarPeloConvite: autorizado pelo "Convite (PIN)", abre, cadastra e avisa os moradores', async () => {
+    const m = montar();
+    const { id } = await pedidoDoConvite(m);
+    const r = await m.pedidos.autorizarPeloConvite(id);
+    await m.esperar();
+    expect(r).toBe(true);
+    expect(pedidoRow(m, id)).toMatchObject({ estado: 'autorizado', respondido_por_nome: 'Convite (PIN)' });
+    expect(pedidoRow(m, id).respondido_por_id ?? null).toBeNull();
+    expect(m.facial.abrirDispositivoInterno).toHaveBeenCalledTimes(1);
+    expect((m as any).cadastro.cadastrarDoPedido).toHaveBeenCalledWith(id);
+    expect((m.push as any).entrouPeloConvite).toHaveBeenCalledWith(expect.arrayContaining([7]), 'Carlos Eduardo Souza', id);
+  });
+
+  it('pessoa bloqueada com o PIN certo: não abre, o pedido fica negado e o bloqueio é registrado', async () => {
+    const m = montar();
+    const { id } = await pedidoDoConvite(m);
+    (m as any).cadastro.bloqueioDoPedido.mockResolvedValueOnce({ id_pessoa: 9 });
+    const r = await m.pedidos.autorizarPeloConvite(id);
+    await m.esperar();
+    expect(r).toBe(false);
+    expect(pedidoRow(m, id).estado).toBe('negado');
+    expect(m.facial.abrirDispositivoInterno).not.toHaveBeenCalled();
+    expect((m as any).cadastro.registrarBloqueio).toHaveBeenCalled();
+    expect((m.push as any).entrouPeloConvite).not.toHaveBeenCalled();
+  });
+});
