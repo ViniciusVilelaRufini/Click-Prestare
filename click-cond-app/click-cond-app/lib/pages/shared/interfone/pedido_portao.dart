@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:click/pages/shared/interfone/pedido_ao_vivo.dart';
 import 'package:click/services/interfone/interfone_api.dart';
+import 'package:click/services/interfone/sip_voz.dart';
 import 'package:click/theme/app_colors.dart';
 import 'package:click/theme/app_spacing.dart';
 import 'package:click/theme/app_typography.dart';
@@ -12,6 +14,7 @@ import 'package:click/widgets/app/app_input.dart';
 import 'package:click/widgets/app/app_tag.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 /// Respostas rápidas que vão ao visitante junto da decisão.
@@ -65,11 +68,24 @@ class PedidoPortaoPage extends StatefulWidget {
   /// Quanto a tela espera com o resultado antes de fechar sozinha.
   final Duration esperaAoFechar;
 
+  /// 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): entrada de observador na ligação da portaria
+  /// virtual; com ela a foto dá lugar ao vídeo ao vivo e ao "Falar com o visitante".
+  final DadosEntrada? aoVivo;
+
+  // Dependências do ao vivo trocadas no teste.
+  final ConectorVoz conectar;
+  final Future<bool> Function() pedirMicrofone;
+  final Future<RTCVideoRenderer?> Function() criarVideo;
+
   const PedidoPortaoPage({
     super.key,
     required this.id,
     this.inicial,
     this.esperaAoFechar = const Duration(seconds: 3),
+    this.aoVivo,
+    this.conectar = conectarAoVivo,
+    this.pedirMicrofone = pedirMicrofoneAoVivo,
+    this.criarVideo = criarVideoAoVivo,
   });
 
   /// Telas abertas por id (o `interfone_pedido_fim` fecha a certa).
@@ -80,7 +96,7 @@ class PedidoPortaoPage extends StatefulWidget {
 
   /// Push `interfone_pedido`: abre a tela por cima do que estiver aberto.
   /// Nunca lança; sem navegador pronto (isolate de segundo plano) não faz nada.
-  static Future<void> abrir(Map<String, dynamic> data) async {
+  static Future<void> abrir(Map<String, dynamic> data, {bool aoVivo = false}) async {
     final id = int.tryParse('${data['id'] ?? ''}');
     if (id == null || id <= 0) return;
     if (_abertas.containsKey(id) || _abrindo.contains(id)) return;
@@ -88,8 +104,11 @@ class PedidoPortaoPage extends StatefulWidget {
     if (nav == null) return;
     _abrindo.add(id);
     try {
+      // Só o toque do morador (aviso ou card) entra ao vivo; a abertura automática com o app aberto não
+      // liga a câmera sozinha (LGPD: o morador escolhe acompanhar).
+      final entrada = aoVivo ? await _entradaAoVivo(id) : null;
       await nav.push(MaterialPageRoute<void>(
-        builder: (_) => PedidoPortaoPage(id: id, inicial: PedidoPortao.doPush(data)),
+        builder: (_) => PedidoPortaoPage(id: id, inicial: PedidoPortao.doPush(data), aoVivo: entrada),
       ));
     } catch (e) {
       logDebug('[Pedido] abrir: ${e.runtimeType}');
@@ -98,12 +117,24 @@ class PedidoPortaoPage extends StatefulWidget {
     }
   }
 
-  /// Toque no aviso: o app pode estar abrindo, então espera o navegador.
+  /// Toque no aviso ou no card: o app pode estar abrindo, então espera o navegador. Com a IA na linha,
+  /// a tela abre ao vivo.
   static Future<void> abrirPeloAviso(Map<String, dynamic> data) async {
     for (var i = 0; i < 25 && NavigationService.navigatorKey.currentState == null; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    await abrir(data);
+    await abrir(data, aoVivo: true);
+  }
+
+  /// Entrada de observador (null = sem IA na linha, sem rede ou recusado: a tela abre sem vídeo).
+  static Future<DadosEntrada?> _entradaAoVivo(int id) async {
+    try {
+      final o = await InterfoneApi.observarPedido(id).timeout(const Duration(seconds: 4));
+      return o.aoVivo ? o.entrada : null;
+    } catch (e) {
+      logDebug('[Pedido] ao vivo indisponível: ${e.runtimeType}');
+      return null;
+    }
   }
 
   /// Push `interfone_pedido_fim`: fecha a tela do pedido, se aberta.
@@ -127,6 +158,9 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
   bool _indisponivel = false;
   bool _semAtualizar = false;
   bool _fechando = false;
+
+  /// O morador assumiu a conversa da portaria virtual: a tela não fecha sozinha enquanto ele fala.
+  bool _emConversa = false;
 
   @override
   void initState() {
@@ -176,7 +210,7 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
   }
 
   void _agendarFechamentoSeFinal() {
-    if (_pedido.pendente || _fechando) return;
+    if (_pedido.pendente || _fechando || _emConversa) return;
     // Com o aviso de cadastro recusado, a tela fica mais tempo para dar tempo de ler.
     final espera = avisoDoCadastroRecusado(_pedido) != null ? widget.esperaAoFechar * 3 : widget.esperaAoFechar;
     Future<void>.delayed(espera, () {
@@ -275,7 +309,22 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
             children: [
               Text('PEDIDO NO PORTÃO', style: AppTypography.label(context)),
               AppSpacing.gapMd,
-              _foto(context, p.fotoUrl),
+              if (widget.aoVivo != null)
+                PainelAoVivo(
+                  idPedido: widget.id,
+                  entrada: widget.aoVivo!,
+                  semVideo: _imagem(context, p.fotoUrl),
+                  conectar: widget.conectar,
+                  pedirMicrofone: widget.pedirMicrofone,
+                  criarVideo: widget.criarVideo,
+                  aoMudarConversa: (conversando) {
+                    setState(() => _emConversa = conversando);
+                    // A conversa acabou com o pedido já respondido: agora a tela pode fechar.
+                    if (!conversando) _agendarFechamentoSeFinal();
+                  },
+                )
+              else
+                _foto(context, p.fotoUrl),
               AppSpacing.gapXl,
               Text(
                 'Na portaria: ${p.nome ?? 'visitante'}'.toUpperCase(),
@@ -418,13 +467,13 @@ class _PedidoPortaoPageState extends State<PedidoPortaoPage> {
         color: AppColors.surface(context),
         border: Border.all(color: AppColors.border(context)),
       ),
-      child: ClipRect(
-        child: url == null
-            ? _semFoto(context)
-            : Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => _semFoto(context)),
-      ),
+      child: ClipRect(child: _imagem(context, url)),
     );
   }
+
+  Widget _imagem(BuildContext context, String? url) => url == null
+      ? _semFoto(context)
+      : Image.network(url, fit: BoxFit.contain, errorBuilder: (_, __, ___) => _semFoto(context));
 
   Widget _semFoto(BuildContext context) =>
       Center(child: Icon(PhosphorIcons.user, size: 48, color: AppColors.textTertiary(context)));

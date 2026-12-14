@@ -634,6 +634,27 @@ class PedidoPortao {
 
 /// Recusa da API ao responder o pedido: `motivo` é `pedido_respondido`,
 /// `pedido_expirado` ou null (403, sem rede, erro).
+/// Resposta do `observar`: com [aoVivo] e [entrada], a tela entra mudo na ligação da IA.
+class ObservacaoPedido {
+  final bool aoVivo;
+  final DadosEntrada? entrada;
+  final PedidoPortao pedido;
+
+  const ObservacaoPedido({required this.aoVivo, required this.entrada, required this.pedido});
+
+  factory ObservacaoPedido.fromJson(Map<String, dynamic> j) {
+    final e = j['entrada'];
+    final entrada = e is Map ? DadosEntrada.fromJson(Map<String, dynamic>.from(e)) : null;
+    // Sem token ou sem servidor, não há como entrar: abre sem vídeo.
+    final valida = entrada != null && entrada.token.isNotEmpty && entrada.wss.isNotEmpty;
+    return ObservacaoPedido(
+      aoVivo: j['ao_vivo'] == true && valida,
+      entrada: valida ? entrada : null,
+      pedido: PedidoPortao.fromJson(Map<String, dynamic>.from(j['pedido'] as Map)),
+    );
+  }
+}
+
 class PedidoPortaoErro implements Exception {
   final int? status;
   final String? motivo;
@@ -702,6 +723,42 @@ class InterfoneApi {
       rethrow;
     } catch (e) {
       logDebug('[Interfone] pedido: ${e.runtimeType}');
+      throw const PedidoPortaoErro();
+    }
+  }
+
+  /// 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): abre a tela ao vivo do pedido. Com a IA na linha
+  /// vem a entrada de observador (o app entra mudo); sem ela, só o pedido. Lança [PedidoPortaoErro].
+  static Future<ObservacaoPedido> observarPedido(int id) async {
+    try {
+      final r = await ApiClient.post(ApiConfig.buildUri('/interfone/pedidos/$id/observar'));
+      final j = _decodificar(r.body);
+      if (r.statusCode >= 200 && r.statusCode < 300 && j is Map && j['pedido'] is Map) {
+        return ObservacaoPedido.fromJson(Map<String, dynamic>.from(j));
+      }
+      throw PedidoPortaoErro(status: r.statusCode, motivo: _motivo(j));
+    } on PedidoPortaoErro {
+      rethrow;
+    } catch (e) {
+      logDebug('[Interfone] observar pedido: ${e.runtimeType}');
+      throw const PedidoPortaoErro();
+    }
+  }
+
+  /// 14/12: o morador que assiste toma a conversa (a IA sai). 409 `pedido_assumido`, `ia_saiu` ou
+  /// `nao_observando`.
+  static Future<PedidoPortao> assumirPedido(int id) async {
+    try {
+      final r = await ApiClient.post(ApiConfig.buildUri('/interfone/pedidos/$id/assumir'));
+      final j = _decodificar(r.body);
+      if (r.statusCode >= 200 && r.statusCode < 300 && j is Map) {
+        return PedidoPortao.fromJson(Map<String, dynamic>.from(j));
+      }
+      throw PedidoPortaoErro(status: r.statusCode, motivo: _motivo(j));
+    } on PedidoPortaoErro {
+      rethrow;
+    } catch (e) {
+      logDebug('[Interfone] assumir pedido: ${e.runtimeType}');
       throw const PedidoPortaoErro();
     }
   }
