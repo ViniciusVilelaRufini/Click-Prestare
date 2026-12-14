@@ -39,6 +39,12 @@ export const AVISO_TOQUE_RESPONSAVEL_IA = 'O responsável não atendeu.';
 // Morador chamado pela IA: a janela fica aberta 5 s além do toque. Quem toca em Atender no fim do toque
 // chega 1 a 3 s depois (ICE do WebRTC); o aviso à IA e o ia_toque_esgotado saem só no fim da folga.
 const FOLGA_TOQUE_MORADOR_IA_S = 5;
+/**
+ * Observador da portaria virtual (14/12, spec 2026-12-14-assumir-pedido-ia-ao-vivo): o morador entra MUDO na
+ * ponte da IA (depois do som de LGPD, que o serviço toca uma vez por chamada) e pode assumir a conversa.
+ */
+export const MAX_OBSERVADORES = 2;
+export const SOM_ASSUMIU = 'vou-passar-para-o-morador';
 
 export function criarChamada({
   id,
@@ -73,6 +79,19 @@ export function criarChamada({
   let aguardandoLotada = false;
   let semIaNaPortaria = false;
   let atendida = null; // { papel, uid, canal, em }
+  const observadores = new Map(); // uid -> canal (mudos na ponte da IA)
+  let avisoObservadorTocou = false; // o som de LGPD toca uma vez por chamada
+
+  /** Tira os observadores (todos, ou os de `canais`) e devolve a ação para o serviço desligá-los. */
+  function sairObservadores(motivo, manter = null) {
+    const canais = [];
+    for (const [uid, canal] of [...observadores]) {
+      if (canal === manter) continue;
+      observadores.delete(uid);
+      canais.push(canal);
+    }
+    return canais.length ? [{ acao: 'desligar_observadores', canais, motivo }] : [];
+  }
 
   const duracao = () => {
     const em = atendida?.em ?? iaDesde;
@@ -86,7 +105,8 @@ export function criarChamada({
     aguardandoResposta = false;
     aguardandoPortaria = false;
     moradorChamado = false;
-    const acoes = [];
+    // Observadores saem antes de tudo: o facial nunca fica numa ponte com canal só de áudio sobrando.
+    const acoes = sairObservadores('fim');
     if (mensagem) acoes.push({ acao: 'tocar_mensagem', som: mensagem === true ? 'ninguem-atendeu' : mensagem });
     acoes.push({ acao: 'desligar_tudo' });
     acoes.push({ acao: 'evento', evento: 'encerrada', resultado, duracao_s: d });
@@ -133,7 +153,8 @@ export function criarChamada({
     atendida = { papel, uid, canal, em: relogio() };
     estado = 'atendida';
     moradorChamado = false;
-    const acoes = [];
+    // Quem estava assistindo sai antes de a conversa passar ao morador/responsável chamado.
+    const acoes = sairObservadores('responsavel');
     // Canal do monitor foi originado por nós e já chega atendido.
     if (papel !== 'monitor') acoes.push({ acao: 'atender_canal', canal });
     acoes.push(
@@ -179,8 +200,32 @@ export function criarChamada({
     return acoes;
   }
 
-  function entrou({ papel, uid, canal }) {
+  /** Morador assistindo a portaria virtual: atendido, mudo, e na ponte só depois do aviso (serviço). */
+  function observadorEntrou({ papel, uid, canal }) {
+    if (estado !== 'ia' || papel !== 'morador') return [{ acao: 'recusar_canal', canal }];
+    const acoes = [];
+    const anterior = observadores.get(uid);
+    if (anterior !== undefined) {
+      observadores.delete(uid);
+      acoes.push({ acao: 'desligar_observadores', canais: [anterior], motivo: 'reentrou' });
+    } else if (observadores.size >= MAX_OBSERVADORES) {
+      return [{ acao: 'recusar_canal', canal }];
+    }
+    observadores.set(uid, canal);
+    const aviso = !avisoObservadorTocou;
+    avisoObservadorTocou = true;
+    acoes.push(
+      { acao: 'atender_canal', canal },
+      { acao: 'mutar_canal', canal },
+      { acao: 'observador_entrar', canal, uid, aviso },
+      { acao: 'evento', evento: 'observando', uid },
+    );
+    return acoes;
+  }
+
+  function entrou({ papel, uid, canal, modo }) {
     if (estado === 'encerrada' || estado === 'atendida') return [{ acao: 'recusar_canal', canal }];
+    if (modo === 'observar') return observadorEntrou({ papel, uid, canal });
     // Ligação para o facial: só o facial chamado entra (facialAtendeu); token de app/console não.
     if (ligaParaFacial) return [{ acao: 'recusar_canal', canal }];
     if (estado === 'ia') return entrouNaIa({ papel, uid, canal });
@@ -219,6 +264,8 @@ export function criarChamada({
     get estado() { return estado; },
     get canalAtendido() { return atendida?.canal ?? null; },
     get papelAtendido() { return atendida?.papel ?? null; },
+    /** Observadores mudos na ponte da IA (uid -> canal). */
+    get observadores() { return observadores; },
     /** Canal do facial na chamada (vídeo e DTMF): a origem nos tipos do facial; o atendido na portaria_facial. */
     get canalFacial() {
       if (facialNoTerminal) return canalOrigem;
@@ -349,6 +396,41 @@ export function criarChamada({
       avisoToqueIa = aviso;
       const toque = Number.isFinite(Number(s)) && Number(s) > 0 ? Number(s) : toqueS;
       return [{ acao: 'agendar', nome: 'toque_morador_ia', s: toque + FOLGA_TOQUE_MORADOR_IA_S }];
+    },
+
+    /**
+     * O observador `uid` toma a conversa (controle `assumir`, vindo da API): os outros saem, toca o aviso
+     * ao visitante, o microfone abre e a IA se despede como quando atende o morador que ela chamou.
+     */
+    assumir(uid) {
+      const canal = observadores.get(uid);
+      if (estado !== 'ia' || canal === undefined) return [];
+      const acoes = sairObservadores('assumiu', canal);
+      observadores.delete(uid);
+      atendida = { papel: 'morador', uid, canal, em: relogio() };
+      estado = 'atendida';
+      moradorChamado = false;
+      acoes.push(
+        { acao: 'cancelar_toques' },
+        { acao: 'tocar_ponte', som: SOM_ASSUMIU },
+        { acao: 'desmutar_canal', canal },
+        { acao: 'ia_morador_atendeu', uid },
+        { acao: 'evento', evento: 'atendida', papel: 'morador', uid },
+        { acao: 'iniciar_escuta' },
+        { acao: 'agendar', nome: 'aviso', s: maxConversaS - avisoAntesS },
+        { acao: 'agendar', nome: 'fim', s: maxConversaS },
+      );
+      return acoes;
+    },
+
+    /** O canal de um observador caiu (app fechado, rede). */
+    observadorSaiu(canal) {
+      for (const [uid, c] of observadores) {
+        if (c !== canal) continue;
+        observadores.delete(uid);
+        return [{ acao: 'evento', evento: 'observador_saiu', uid }];
+      }
+      return [];
     },
 
     origemDesligou() {
