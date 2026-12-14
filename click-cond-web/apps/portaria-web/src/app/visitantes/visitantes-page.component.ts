@@ -23,7 +23,8 @@ import { InputMaskDirective } from '../shared/input-mask.directive';
 import { FacialCaptureComponent } from '../shared/facial-capture.component';
 import { fecharComEsc } from '../shared/fechar-com-esc';
 import { DetalheVisitanteFocoComponent } from './detalhe-visitante-foco.component';
-import type { DetalheFoco } from './detalhe-visitante.util';
+import { type DetalheFoco, resumoMetodo } from './detalhe-visitante.util';
+import { facialSincronizado } from './facial-sincronizado.util';
 import { casaUnidade, normalizarBusca } from '../shared/busca-unidade';
 import { SeletorApartamentoComponent } from '../shared/seletor-apartamento.component';
 import { compressImage } from '../shared/image-compress.util';
@@ -258,6 +259,10 @@ export class VisitantesPageComponent implements OnInit, OnDestroy {
 
   // Modal de detalhes do visitante (timeline, stats, apartamentos)
   readonly detalhesData = signal<VisitanteDetalhes | null>(null);
+  /** 14/12: o card "Método" pela linha do tempo — facial, PIN e interfone (portaria virtual, porteiro, morador). */
+  readonly metodosDoDetalhe = computed(() => resumoMetodo(this.detalhesData()?.timeline ?? []));
+  /** 14/12: selo "Facial sincronizado" só com foto de rosto E status synced (o synced fica após remover o rosto). */
+  protected readonly facialSincronizado = facialSincronizado;
   readonly detalhesLoading = signal(false);
   readonly detalhesError = signal<string | null>(null);
 

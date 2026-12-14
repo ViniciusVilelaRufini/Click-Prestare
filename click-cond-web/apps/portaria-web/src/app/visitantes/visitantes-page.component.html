@@ -389,7 +389,7 @@
                 <div class="flex-1 min-w-0">
                   <div class="flex items-center gap-2">
                     <span class="ps-label !text-[var(--ink)]">Pessoa já cadastrada</span>
-                    @if (p.face_sync_status === 'synced') {
+                    @if (facialSincronizado(p)) {
                       <span class="ps-tag">
                         <svg class="w-2.5 h-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>
                         Facial sincronizado
@@ -1313,7 +1313,7 @@
                             PIN
                           </span>
                         }
-                        @if (v.face_sync_status === 'synced') {
+                        @if (facialSincronizado(v)) {
                           <span
                             class="inline-flex items-center gap-1 text-slate-300 font-medium"
                             title="Reconhecimento facial sincronizado"
@@ -1338,7 +1338,7 @@
                         }
                         @if (v.categorias || diasRecorrentes(v)) {
                           <!-- "·" só separa: sem nada antes na sub-linha, saía "· Seg, Ter, Qua". -->
-                          @if (v.temPinAtivo || v.codigo_acesso || v.face_sync_status === 'synced' || v.face_sync_status === 'pending' || v.tag_rfid || $any(v).visitasAnteriores > 0) {
+                          @if (v.temPinAtivo || v.codigo_acesso || facialSincronizado(v) || v.face_sync_status === 'pending' || v.tag_rfid || $any(v).visitasAnteriores > 0) {
                             <span class="text-slate-300 dark:text-slate-650 select-none">·</span>
                           }
                           @if (v.categorias) {
@@ -2860,7 +2860,7 @@
                     >Visitante</span
                   >
                 }
-                @if (d.visitante.face_sync_status === 'synced') {
+                @if (facialSincronizado(d.visitante)) {
                   <span
                     class="text-[10px] font-bold px-2 py-0.5 rounded bg-green-500/15 border border-green-500/30 text-green-600 dark:text-green-400 uppercase"
                     >Facial sincr.</span
@@ -3101,10 +3101,14 @@
                 <div
                   class="flex items-center gap-1.5 text-[11px] font-bold text-slate-800 dark:text-white"
                 >
-                  <span class="text-accent">{{ d.stats.acessosFaciais }}</span>
+                  <!-- 14/12: contado pela linha do tempo (resumoMetodo), com a portaria virtual/interfone. -->
+                  @let met = metodosDoDetalhe();
+                  <span class="text-accent">{{ met.facial.length }}</span>
                   facial
                   <span class="text-slate-400 dark:text-slate-400">·</span>
-                  <span>{{ d.stats.acessosPin }}</span> PIN
+                  <span>{{ met.pin.length }}</span> PIN
+                  <span class="text-slate-400 dark:text-slate-400">·</span>
+                  <span data-metodo-interfone>{{ met.interfone.length }}</span> interfone
                 </div>
               </div>
             </div>
