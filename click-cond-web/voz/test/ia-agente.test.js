@@ -1215,6 +1215,46 @@ test('avisar_morador: documento_invalido da API chega à IA (leva 2, A5); a 2ª 
   assert.deepEqual(api.de('iaPedido')[2][2], { nome: 'Vinicius Rufini', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
 });
 
+test('esperados_hoje repassa o cadastro (14/12) só bem formado: achado verdadeiro e falta ⊆ foto/cpf, sem repetição', async () => {
+  const respostas = [];
+  const api = apiFalsa({ async iaEsperado() { return respostas.shift(); } });
+  const ex = criarExecutor({ api, idChamada: 1, log: silencio, limites: { esperados_hoje: 50 } });
+  const consulta = () => ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', tipo: 'visita' });
+  for (const falta of [['foto'], ['cpf'], ['foto', 'cpf'], ['cpf', 'foto'], []]) {
+    respostas.push({ esperado: 'nao', cadastro: { achado: true, falta } });
+    assert.deepEqual(await consulta(), { esperado: 'nao', cadastro: { achado: true, falta } });
+  }
+  respostas.push({ esperado: 'convite', cadastro: { achado: true, falta: ['foto'] } });
+  assert.deepEqual(await consulta(), { esperado: 'convite', cadastro: { achado: true, falta: ['foto'] } });
+  // Campo a mais (nome, id) não passa: só achado e falta.
+  respostas.push({ esperado: 'nao', cadastro: { achado: true, falta: ['cpf'], nome: 'Vinicius Vilela', id: 29 } });
+  assert.deepEqual(await consulta(), { esperado: 'nao', cadastro: { achado: true, falta: ['cpf'] } });
+  for (const ruim of [
+    { achado: false, falta: [] },
+    { achado: 'true', falta: ['foto'] },
+    { achado: true },
+    { achado: true, falta: 'foto' },
+    { achado: true, falta: ['foto', 'foto'] },
+    { achado: true, falta: ['foto', 'telefone'] },
+    { achado: true, falta: ['foto', 'cpf', 'foto'] },
+    [{ achado: true, falta: [] }],
+    'achado',
+    null,
+  ]) {
+    respostas.push({ esperado: 'nao', cadastro: ruim });
+    assert.deepEqual(await consulta(), { esperado: 'nao' }, JSON.stringify(ruim));
+  }
+  // Entrega e documento_invalido: nunca com cadastro.
+  respostas.push({ esperado: 'entrega', cadastro: { achado: true, falta: ['foto'] } });
+  assert.deepEqual(await consulta(), { esperado: 'entrega' });
+  respostas.push({ esperado: 'documento_invalido', cadastro: { achado: true, falta: ['foto'] } });
+  assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', documento: '123', documento_tipo: 'cpf' }), { esperado: 'documento_invalido' });
+  // Com seguir_sem_documento da API: o cadastro vem junto.
+  respostas.push({ esperado: 'nao', seguir_sem_documento: true, cadastro: { achado: true, falta: ['foto'] } });
+  const r = await consulta();
+  assert.deepEqual([r.esperado, r.seguir_sem_documento, r.cadastro], ['nao', true, { achado: true, falta: ['foto'] }]);
+});
+
 test('esperados_hoje repassa nome, documento e documento_tipo; documento_invalido chega à IA e gasta o limite (leva 2, A5)', async () => {
   const respostas = [];
   const api = apiFalsa({

@@ -54,6 +54,18 @@ const DOCUMENTO_INVALIDO_DESISTE_NA = 2;
 const INSTRUCAO_SEM_DOCUMENTO = 'O documento ficou de fora (não conferiu duas vezes): não peça de novo. Siga o esperado que veio, conferido pelo nome.';
 const INSTRUCAO_AVISO_SEM_DOCUMENTO = 'O documento não foi aceito e o aviso saiu sem documento. Não peça o documento de novo; diga que avisou o morador e que aguarda a resposta.';
 const SEM_RESPOSTA = 'Não encontrei essa informação nos documentos do condomínio.';
+/** IA completa o cadastro (14/12): o que o servidor completa no cadastro do visitante ao ser autorizado. */
+const FALTAS_CADASTRO = new Set(['foto', 'cpf']);
+/**
+ * O `cadastro` do esperados_hoje só passa bem formado: { achado: true, falta: subconjunto sem repetição de
+ * foto/cpf }. Qualquer outra coisa (campo a mais, falta desconhecida, nome, id) é descartada — a IA segue o
+ * fluxo de sempre.
+ */
+function cadastroValido(c) {
+  if (!c || typeof c !== 'object' || Array.isArray(c) || c.achado !== true || !Array.isArray(c.falta)) return null;
+  if (c.falta.length > FALTAS_CADASTRO.size || !c.falta.every((f) => FALTAS_CADASTRO.has(f)) || new Set(c.falta).size !== c.falta.length) return null;
+  return { achado: true, falta: [...c.falta] };
+}
 
 /** Limites por chamada (o que passar disso volta { erro: 'limite' } sem ir à API). */
 export const LIMITES_PADRAO = Object.freeze({
@@ -148,7 +160,7 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'esperados_hoje',
-    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário (o QR Code e o PIN ainda não abrem). documento_invalido: o CPF anotado não é um CPF; peça para repetir uma vez; se vier seguir_sem_documento, siga sem documento. sem_unidade: identifique a unidade primeiro.',
+    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário (o QR Code e o PIN ainda não abrem). cadastro (só em visita ou serviço, quando a pessoa já tem cadastro): achado verdadeiro e falta com o que falta completar (foto, cpf; vazia = cadastro completo); sem cadastro, siga o fluxo de sempre. documento_invalido: o CPF anotado não é um CPF; peça para repetir uma vez; se vier seguir_sem_documento, siga sem documento. sem_unidade: identifique a unidade primeiro.',
     inputSchema: objeto({
       nome_visitante: texto(DESCRICAO_NOME_VISITANTE),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),
@@ -445,7 +457,10 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         }
       }
       const esperado = ESPERADOS.has(r?.esperado) ? r.esperado : 'nao';
-      return semDocumento ? { esperado, seguir_sem_documento: true, instrucao: INSTRUCAO_SEM_DOCUMENTO } : { esperado };
+      // IA completa o cadastro (14/12): só o bem formado passa; nunca na entrega nem com documento_invalido.
+      const cadastro = esperado !== 'entrega' && esperado !== DOCUMENTO_INVALIDO && esperado !== SEM_UNIDADE ? cadastroValido(r?.cadastro) : null;
+      const base = semDocumento ? { esperado, seguir_sem_documento: true, instrucao: INSTRUCAO_SEM_DOCUMENTO } : { esperado };
+      return cadastro ? { ...base, cadastro } : base;
     },
 
     async tirar_foto() {

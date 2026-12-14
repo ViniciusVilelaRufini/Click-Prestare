@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia, FALA_SEM_ROSTO } from '../src/ia/prompt.js';
+import { montarPrompt, abertura, saudacao, AVISO_GRAVACAO, montarPromptEmergencia, aberturaEmergencia, FALA_SEM_ROSTO, PERGUNTA_ROSTO, FALA_CADASTRO_SEM_FOTO, FALA_CADASTRO_SEM_CPF } from '../src/ia/prompt.js';
 import { horaSaoPaulo } from '../src/ia/hora.js';
 import { FERRAMENTAS } from '../src/ia/ferramentas.js';
 
@@ -428,8 +428,8 @@ test('prompt (C08): recusa do rosto e foto reprovada nunca dizem "sem foto"; diz
   assert.match(FALA_SEM_ROSTO, /sem o reconhecimento facial/);
   assert.match(FALA_SEM_ROSTO, /PIN/);
   assert.ok(FALA_SEM_ROSTO.split(/[.;]/).filter((x) => x.trim()).length <= 2, 'curta');
-  // A recusa e a foto que não deu certo usam a mesma frase.
-  assert.equal(p.split(FALA_SEM_ROSTO).length - 1, 2);
+  // A recusa, a foto que não deu certo e (14/12) o "não" do cadastro sem foto usam a mesma frase.
+  assert.equal(p.split(FALA_SEM_ROSTO).length - 1, 3);
 });
 
 // N3 (12/12): o agente segura a foto quando a resposta da idade não é clara e manda uma orientacao.
@@ -845,4 +845,36 @@ test('prompt: idade abaixo de 12 é corte — pergunta de novo com "eu tenho", n
   const p = montarPrompt({ unidade: null });
   assert.match(p, /Idade abaixo de 12 \(ex\.: "dois anos", "três"\) é o começo cortado pelo áudio/);
   assert.match(p, /não trate como menor; pergunte de novo, uma vez: "Desculpe, não ouvi o começo\. Pode repetir a sua idade começando com eu tenho\?"/);
+});
+
+test('IA completa o cadastro (14/12): falta foto → diz que falta a foto e faz a pergunta do rosto de sempre; não → FALA_SEM_ROSTO sem insistir', () => {
+  for (const tipo of ['facial_unidade', 'facial_portaria']) {
+    const p = montarPrompt(ctx(tipo === 'facial_portaria' ? { tipo, unidade: null, motivo: 'portaria' } : {}));
+    const regra = p.split('\n').find((l) => l.startsWith('- Cadastro incompleto:'));
+    assert.ok(regra, tipo);
+    assert.match(regra, /esperados_hoje devolver cadastro com achado verdadeiro/);
+    assert.ok(regra.includes(`"${FALA_CADASTRO_SEM_FOTO}"`));
+    assert.ok(regra.includes(PERGUNTA_ROSTO));
+    assert.ok(regra.includes(`"${FALA_SEM_ROSTO}"`));
+    assert.match(regra, /tirar_foto/);
+    assert.match(regra, /sem insistir/);
+    // Antes da regra da pergunta do rosto (é ela que pede o consentimento).
+    assert.ok(p.indexOf('- Cadastro incompleto:') < p.indexOf('- Em visita ou serviço, antes de avisar, pergunte uma vez'));
+  }
+  assert.match(FALA_CADASTRO_SEM_FOTO, /falta a sua foto/);
+  assert.doesNotMatch(FALA_CADASTRO_SEM_FOTO + FALA_CADASTRO_SEM_CPF, /\?/);
+});
+
+test('IA completa o cadastro (14/12): falta cpf → convida a dizer o CPF, confirma e manda no avisar_morador; nunca lê dado do cadastro; sem cadastro, o de sempre', () => {
+  const regra = montarPrompt(ctx()).split('\n').find((l) => l.startsWith('- Cadastro incompleto:'));
+  assert.ok(regra.includes(`"${FALA_CADASTRO_SEM_CPF}"`));
+  assert.match(FALA_CADASTRO_SEM_CPF, /Se quiser, diga o número do seu CPF/);
+  assert.match(regra, /avisar_morador \(documento, com documento_tipo cpf\)/);
+  assert.match(regra, /siga sem pedir de novo/);
+  assert.match(regra, /Nunca leia, repita nem confirme dado do cadastro/);
+  assert.match(regra, /Sem cadastro, ou com falta vazia, siga o atendimento de sempre/);
+  assert.match(regra, /primeiro o CPF e depois a foto/);
+  // A ferramenta explica o campo.
+  const esp = FERRAMENTAS.find((f) => f.name === 'esperados_hoje');
+  assert.match(esp.description, /cadastro .*achado verdadeiro e falta .*foto, cpf/);
 });
