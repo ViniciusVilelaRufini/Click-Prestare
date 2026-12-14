@@ -51,6 +51,8 @@ import type { RespostaFotoRosto } from './interfone-foto.service';
 import { mascararDocumentosNoTexto } from './documento-no-texto';
 import { tokensDeNomes } from './nomes-conhecidos';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
+import { InterfoneCadastroService } from './interfone-cadastro.service';
+import type { SituacaoDoCadastro } from './cadastro-incompleto';
 
 type ChamadaCarregada = NonNullable<Awaited<ReturnType<InterfoneService['carregar']>>>;
 
@@ -90,7 +92,15 @@ const NOMES_CACHE_MAX = 500;
 export type RespostaEsperado = {
   esperado: 'convite' | 'convite_fora_do_horario' | 'entrega' | 'nao' | 'documento_invalido' | 'sem_unidade';
   seguir_sem_documento?: true;
+  /**
+   * IA completa o cadastro (14/12): o visitante já tem cadastro na unidade e o que falta (foto, cpf) que o
+   * servidor completa quando o morador autorizar. Ausente: não achou, várias, só pela tolerância, bloqueado
+   * ou erro. Nunca leva nome, documento, foto, unidade nem id.
+   */
+  cadastro?: SituacaoDoCadastro;
 };
+/** Teto da consulta do cadastro no esperados_hoje (14/12): passou, a resposta sai sem `cadastro`. */
+const CADASTRO_TETO_MS = 1500;
 export type RespostaPedidoIa =
   | { ok: true; estado: 'pendente'; seguir_sem_documento?: true }
   | { ok: false; motivo: 'sem_unidade' | 'sem_contato' | 'pedido_pendente' | 'limite_pedidos' | 'documento_invalido' };
@@ -687,6 +697,10 @@ export class InterfoneIaService {
   };
   /** Teto por hora do plantão fora da emergência (C03). Público para os testes. */
   limitePlantaoPorHora: { facial: number; condominio: number } = limitePlantaoDoEnv();
+  /** O que falta no cadastro do visitante (14/12). Sem ele, o esperados_hoje sai sem `cadastro`. Público para os testes. */
+  cadastros: Pick<InterfoneCadastroService, 'situacaoDoCadastro'> | null;
+  /** Teto da consulta do cadastro (14/12). Público para os testes. */
+  cadastroTetoMs = CADASTRO_TETO_MS;
 
   constructor(
     private readonly prisma: PrismaService,
@@ -698,7 +712,9 @@ export class InterfoneIaService {
     @Optional() chatIa?: ChatIaService,
     @Optional() fotos?: InterfoneFotoService,
     @Optional() responsaveis?: ResponsaveisService,
+    @Optional() cadastros?: InterfoneCadastroService,
   ) {
+    this.cadastros = cadastros ?? null;
     this.alertas = alertas ?? null;
     this.perguntas = chatIa ?? null;
     this.fotos = fotos ?? null;
@@ -1058,7 +1074,16 @@ export class InterfoneIaService {
       docTipo = undefined;
       semDocumento = true;
     }
-    const resposta = (esperado: RespostaEsperado['esperado']): RespostaEsperado => (semDocumento ? { esperado, seguir_sem_documento: true } : { esperado });
+    // IA completa o cadastro (14/12): visita ou serviço (o tipo não é entrega nem outro) leva o que falta
+    // no cadastro do visitante; a entrega esperada nunca.
+    const comCadastro = tipo !== 'entrega' && tipo !== 'outro';
+    const idApartamento = c.id_apartamento;
+    const resposta = async (esperado: RespostaEsperado['esperado']): Promise<RespostaEsperado> => {
+      const r: RespostaEsperado = semDocumento ? { esperado, seguir_sem_documento: true } : { esperado };
+      if (!comCadastro || esperado === 'entrega') return r;
+      const cadastro = await this.situacaoDoCadastro(c.id, c.id_condominio, idApartamento, n, doc, semDocumento);
+      return cadastro ? { ...r, cadastro } : r;
+    };
     const lista = await esperadosHojeParaConferir(this.prisma, c.id_apartamento, this.agora());
     // Entregador (leva 2, E2): com tipo entrega, a entrega esperada hoje na unidade basta.
     if (tipo === 'entrega' && lista.some((e) => e.tipo === 'entrega')) return resposta('entrega');
@@ -1079,6 +1104,39 @@ export class InterfoneIaService {
       if (ultimo?.tipo === 'entrega') return resposta('entrega');
     }
     return resposta('nao');
+  }
+
+  /**
+   * IA completa o cadastro (14/12): o que falta no cadastro do visitante (InterfoneCadastroService, a régua
+   * do cadastro). Nunca lança e nunca segura a resposta além de `cadastroTetoMs`: sem o serviço, com erro,
+   * fora do formato ou no teto, null (a resposta sai sem `cadastro`, o fluxo de sempre). O documento que
+   * ficou de fora (seguir_sem_documento) não vira convite para dizer o CPF: a IA não pede de novo.
+   */
+  private async situacaoDoCadastro(
+    idChamada: number,
+    idCondominio: number,
+    idApartamento: number,
+    nome: string,
+    documento: string | null,
+    semDocumento: boolean,
+  ): Promise<SituacaoDoCadastro | null> {
+    if (!this.cadastros) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const teto = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), this.cadastroTetoMs);
+        (timer as any)?.unref?.();
+      });
+      const s = await Promise.race([this.cadastros.situacaoDoCadastro(idCondominio, idApartamento, nomeSemSelo(nome) ?? nome, documento), teto]);
+      if (!s || s.achado !== true || !Array.isArray(s.falta)) return null;
+      const falta = s.falta.filter((f) => f === 'foto' || (f === 'cpf' && !semDocumento));
+      return { achado: true, falta };
+    } catch (e) {
+      this.logger.warn(`[ia] chamada ${idChamada}: cadastro do visitante não conferido (${(e as Error)?.message ?? e}).`);
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**

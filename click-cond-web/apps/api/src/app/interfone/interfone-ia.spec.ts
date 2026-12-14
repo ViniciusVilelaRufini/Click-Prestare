@@ -7,6 +7,7 @@ import { InterfoneIaInternoController } from './interfone-ia-interno.controller'
 import { ORIENTACAO_OUTRA_UNIDADE, ORIENTACAO_OUTRO_PORTAO, acharUnidade, trocarNumerosPorExtenso } from './unidade-falada';
 import { criarBancoFalso } from './banco-falso.spec';
 import { ResponsaveisService } from '../plantao/responsaveis.service';
+import { InterfoneCadastroService } from './interfone-cadastro.service';
 
 /**
  * Ferramentas da portaria virtual (rotas internas `interno/interfone/chamadas/:id/ia/*`, chamadas
@@ -1157,6 +1158,115 @@ describe('portaria virtual — esperados_hoje', () => {
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'isso vilela' })).resolves.toEqual({ esperado: 'nao' });
     // O estrito continua achando cada um.
     await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Erika Vilela' })).resolves.toEqual({ esperado: 'convite' });
+  });
+});
+
+describe('portaria virtual — esperados_hoje leva o que falta no cadastro (14/12)', () => {
+  /** O InterfoneCadastroService falso: a régua em si é testada em interfone-cadastro.spec.ts. */
+  function comCadastros(m: M, resposta: any = { achado: true, falta: ['foto'] }) {
+    const situacaoDoCadastro = jest.fn(async (..._a: any[]): Promise<any> => resposta);
+    m.ia.cadastros = { situacaoDoCadastro };
+    m.ia.limites = { ...m.ia.limites, esperado: 20 };
+    return situacaoDoCadastro;
+  }
+
+  it('visita ou serviço (ou sem tipo): repassa achado e falta (foto, cpf, os dois, vazia) com o nome e o documento ditos', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    for (const falta of [['foto'], ['cpf'], ['foto', 'cpf'], []]) {
+      const s = comCadastros(m, { achado: true, falta });
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao', cadastro: { achado: true, falta } });
+      expect(s).toHaveBeenCalledWith(1, 100, 'Zé da Silva', null);
+    }
+    const s = comCadastros(m, { achado: true, falta: ['foto'] });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Seu Zé da Silva', tipo: 'servico', documento: 'MG-12.345.678', documento_tipo: 'rg' })).resolves.toEqual({
+      esperado: 'nao',
+      cadastro: { achado: true, falta: ['foto'] },
+    });
+    expect(s).toHaveBeenCalledWith(1, 100, 'Zé da Silva', expect.stringMatching(/12\.?345\.?678/));
+    // Convite (no horário e fora dele) também: o aviso ao morador vem depois, com o rosto.
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Carlos Souza' })).resolves.toEqual({ esperado: 'convite', cadastro: { achado: true, falta: ['foto'] } });
+  });
+
+  it('não achado (null): sem o campo cadastro', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    comCadastros(m, null);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao' });
+  });
+
+  it('entrega e outro: nem consulta; a entrega esperada (sem tipo) também sai sem cadastro', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const s = comCadastros(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'entrega' })).resolves.toEqual({ esperado: 'entrega' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'outro' })).resolves.toEqual({ esperado: 'nao' });
+    expect(s).not.toHaveBeenCalled();
+    await m.ctrl.pedido(TOKEN, id, { nome: 'Zé da Silva', motivo: 'iFood', tipo: 'entrega' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva' })).resolves.toEqual({ esperado: 'entrega' });
+  });
+
+  it('sem unidade ou documento inválido: sem cadastro (não consulta)', async () => {
+    const m = montar();
+    const s = comCadastros(m);
+    const semUnidade = await portaria(m);
+    await expect(m.ctrl.esperado(TOKEN, semUnidade, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'sem_unidade' });
+    const id = await chamada(m);
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    expect(s).not.toHaveBeenCalled();
+  });
+
+  it('documento que ficou de fora (seguir_sem_documento): o cpf sai da falta (a IA não pede de novo)', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    comCadastros(m, { achado: true, falta: ['foto', 'cpf'] });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({ esperado: 'documento_invalido' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita', documento: '5346648852', documento_tipo: 'cpf' })).resolves.toEqual({
+      esperado: 'nao',
+      seguir_sem_documento: true,
+      cadastro: { achado: true, falta: ['foto'] },
+    });
+  });
+
+  it('erro, resposta fora do formato ou demora além do teto: sem cadastro, sem lançar', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const s = comCadastros(m);
+    s.mockRejectedValueOnce(new Error('banco fora'));
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao' });
+    for (const ruim of [{ achado: false, falta: [] }, { achado: true }, { achado: true, falta: 'foto' }, 'sim']) {
+      s.mockResolvedValueOnce(ruim);
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao' });
+    }
+    // Falta com valor desconhecido: só o que é foto/cpf passa.
+    s.mockResolvedValueOnce({ achado: true, falta: ['foto', 'telefone'], nome: 'Zé da Silva' });
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao', cadastro: { achado: true, falta: ['foto'] } });
+    m.ia.cadastroTetoMs = 20;
+    s.mockImplementationOnce(() => new Promise(() => undefined));
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao' });
+    // Sem o serviço (módulo sem o cadastro): o de sempre.
+    m.ia.cadastros = null;
+    await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Zé da Silva', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao' });
+  });
+
+  it('com o InterfoneCadastroService real: a Pessoa sem documento da unidade volta como falta foto e cpf, sem nenhum dado dela', async () => {
+    const antes = process.env['PESSOAS_MIGRATION_ENABLED'];
+    process.env['PESSOAS_MIGRATION_ENABLED'] = 'true';
+    try {
+      const m = montar();
+      m.tabelas['pessoas'].push({ id: 22, id_condominio: 1, nome: 'Erika Vilela', doc_identificacao: null, foto_pessoa: null, bloqueado: 0 });
+      m.tabelas['visitas'].push({ id: 89, id_pessoa: 22, id_condominio: 1, id_apartamento: 100, bloqueado: 0, liberado: 1, data_saida: null, data_hora_inicio: ONTEM_UTC(10), data_hora_termino: ONTEM_UTC(12) });
+      m.ia.cadastros = new InterfoneCadastroService(m.prisma, {} as any);
+      const id = await chamada(m);
+      const r = await m.ctrl.esperado(TOKEN, id, { nome: 'Erika Vilela', tipo: 'visita' });
+      expect(r).toEqual({ esperado: 'nao', cadastro: { achado: true, falta: ['foto', 'cpf'] } });
+      expect(JSON.stringify(r)).not.toMatch(/Erika|Vilela|22|106/);
+      // Nome parecido (tolerância): sem cadastro.
+      await expect(m.ctrl.esperado(TOKEN, id, { nome: 'Érica Vilela', tipo: 'visita' })).resolves.toEqual({ esperado: 'nao' });
+    } finally {
+      if (antes === undefined) delete process.env['PESSOAS_MIGRATION_ENABLED'];
+      else process.env['PESSOAS_MIGRATION_ENABLED'] = antes;
+    }
   });
 });
 
