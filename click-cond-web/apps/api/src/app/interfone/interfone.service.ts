@@ -1631,19 +1631,19 @@ export class InterfoneService implements OnModuleInit, OnModuleDestroy {
 
   /**
    * Ciclos 14/12 (item 10): o toque da IA (morador ou responsável) não saiu em nenhum aparelho — zera
-   * `ia_chamando_em` (condicional ao lido, como em avaliarRecusasIa) e a IA ouve que ninguém atendeu, em vez de
-   * esperar o toque inteiro. Fora de `ia`, sem toque em curso ou com outro toque entre a leitura e a escrita: nada.
+   * `ia_chamando_em` e a IA ouve que ninguém atendeu, em vez de esperar o toque inteiro.
+   * Revisão: condicional ao `chamandoEm` que ESTE toque gravou (não ao lido agora: o push pode demorar e a IA
+   * já ter aberto outra rodada) e ao tipo da rodada (o horário é truncado no segundo): morador = sem
+   * `ia_responsavel_motivo`, responsável = com ele. Fora de `ia` ou outra rodada no lugar: nada, sem aviso.
    */
-  async semAparelhoNoToque(id: number, quem: 'morador' | 'responsavel'): Promise<void> {
-    const c = await this.carregar(id);
-    if (!c || c.estado !== 'ia' || !c.ia_chamando_em) return;
+  async semAparelhoNoToque(id: number, quem: 'morador' | 'responsavel', chamandoEm: Date): Promise<void> {
     const r = await this.prisma.interfone_Chamadas.updateMany({
-      where: { id: c.id, estado: 'ia', ia_chamando_em: c.ia_chamando_em },
+      where: { id, estado: 'ia', ia_chamando_em: chamandoEm, ia_responsavel_motivo: quem === 'responsavel' ? { not: null } : null },
       data: { ia_chamando_em: null },
     });
     if (r.count !== 1) return;
-    if (!(await this.voz.avisoIa(c.id, quem === 'responsavel' ? AVISO_RECUSA_RESPONSAVEL : AVISO_RECUSA_IA))) {
-      this.logger.warn(`Interfone: aviso de toque sem aparelho não chegou à IA da chamada ${c.id}.`);
+    if (!(await this.voz.avisoIa(id, quem === 'responsavel' ? AVISO_RECUSA_RESPONSAVEL : AVISO_RECUSA_IA))) {
+      this.logger.warn(`Interfone: aviso de toque sem aparelho não chegou à IA da chamada ${id}.`);
     }
   }
 

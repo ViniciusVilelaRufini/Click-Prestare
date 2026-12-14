@@ -1667,32 +1667,41 @@ describe('InterfoneService — portaria virtual (IA no portão)', () => {
     });
 
     // Ciclos 14/12 (item 10): o toque não saiu em nenhum aparelho — a IA ouve que ninguém atendeu, em vez de esperar o toque inteiro.
-    it('semAparelhoNoToque: zera ia_chamando_em e avisa a IA (morador e responsável); repetir não avisa de novo', async () => {
+    it('semAparelhoNoToque: zera o ia_chamando_em da própria rodada e avisa a IA (morador e responsável); repetir não avisa de novo', async () => {
       const { svc, voz, chamadas } = await naIa();
-      chamadas[0].ia_chamando_em = new Date(AGORA);
-      await svc.semAparelhoNoToque(1, 'morador');
+      const T = new Date(AGORA);
+      Object.assign(chamadas[0], { ia_chamando_em: T, ia_responsavel_motivo: null });
+      await svc.semAparelhoNoToque(1, 'morador', T);
       expect(chamadas[0]).toMatchObject({ estado: 'ia', ia_chamando_em: null });
       expect(voz.avisoIa).toHaveBeenCalledWith(1, 'O morador não atendeu.');
-      await svc.semAparelhoNoToque(1, 'morador');
+      await svc.semAparelhoNoToque(1, 'morador', T);
       expect(voz.avisoIa).toHaveBeenCalledTimes(1);
-      chamadas[0].ia_chamando_em = new Date(AGORA);
-      await svc.semAparelhoNoToque(1, 'responsavel');
+      Object.assign(chamadas[0], { ia_chamando_em: T, ia_responsavel_motivo: 'condominio' });
+      await svc.semAparelhoNoToque(1, 'responsavel', T);
       expect(voz.avisoIa).toHaveBeenLastCalledWith(1, 'O responsável não atendeu.');
       expect(chamadas[0].ia_chamando_em).toBeNull();
     });
 
-    it('semAparelhoNoToque: com o ia_chamando_em trocado entre a leitura e a escrita (count 0) ou fora de ia, não avisa', async () => {
+    it('semAparelhoNoToque: outra rodada no lugar (outro horário, ou o mesmo segundo com o tipo trocado) ou fora de ia não zera nem avisa', async () => {
       const m = await naIa();
-      m.chamadas[0].ia_chamando_em = new Date(AGORA);
-      const espiao = jest.spyOn(m.prisma.interfone_Chamadas, 'updateMany').mockImplementationOnce(async () => ({ count: 0 }) as any);
-      await m.svc.semAparelhoNoToque(1, 'morador');
-      expect(espiao).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 1, estado: 'ia', ia_chamando_em: new Date(AGORA) } }));
-      expect(m.voz.avisoIa).not.toHaveBeenCalled();
-      espiao.mockRestore();
+      const T1 = new Date(AGORA);
+      const T2 = new Date(AGORA + 3000);
+      // Rodada mais nova do responsável gravou T2: o toque velho do morador (T1) não a apaga.
+      Object.assign(m.chamadas[0], { ia_chamando_em: T2, ia_responsavel_motivo: 'emergencia' });
+      await m.svc.semAparelhoNoToque(1, 'morador', T1);
+      expect(m.chamadas[0].ia_chamando_em).toEqual(T2);
+      // Mesmo segundo (horário truncado), mas a rodada agora é do responsável: o toque do morador não a apaga.
+      m.chamadas[0].ia_chamando_em = T1;
+      await m.svc.semAparelhoNoToque(1, 'morador', T1);
+      expect(m.chamadas[0].ia_chamando_em).toEqual(T1);
+      // E o contrário: rodada do morador no lugar, toque velho do responsável.
+      m.chamadas[0].ia_responsavel_motivo = null;
+      await m.svc.semAparelhoNoToque(1, 'responsavel', T1);
+      expect(m.chamadas[0].ia_chamando_em).toEqual(T1);
       m.chamadas[0].estado = 'atendida';
-      await m.svc.semAparelhoNoToque(1, 'morador');
+      await m.svc.semAparelhoNoToque(1, 'morador', T1);
+      expect(m.chamadas[0].ia_chamando_em).toEqual(T1);
       expect(m.voz.avisoIa).not.toHaveBeenCalled();
-      expect(m.chamadas[0].ia_chamando_em).toEqual(new Date(AGORA));
     });
   });
 

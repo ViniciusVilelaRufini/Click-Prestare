@@ -3541,6 +3541,21 @@ describe('portaria virtual — ciclos 14/12 (itens 2, 4, 10, 13)', () => {
     await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA });
   });
 
+  it('item 2 (R-enum): duas unidades não achadas e depois a busca pelo nome — a resposta neutra de sempre, sem o texto de saída', async () => {
+    const m = montar();
+    m.ia.limites = { ...m.ia.limites, unidade: 10 };
+    // A 1ª consulta pelo nome de cada chamada (a 2ª já sai com ORIENTACAO_PEDIR_UNIDADE, como hoje).
+    const neutra = { encontrada: false, orientacao: ORIENTACAO_PEDIR_NOME_COMPLETO, diga: FALA_PELO_NOME };
+    for (const corpo of [{ nome_morador: 'Zacarias' }, { texto: '1006', nome_morador: 'Zacarias' }]) {
+      const id = await portaria(m);
+      await m.ctrl.unidade(TOKEN, id, { texto: '1006' });
+      await expect(m.ctrl.unidade(TOKEN, id, { texto: '1006' })).resolves.toEqual({ encontrada: false, orientacao: ORIENTACAO_UNIDADE_NAO_ACHADA_SAIDA });
+      const r = await m.ctrl.unidade(TOKEN, id, corpo);
+      expect(r).toEqual(neutra);
+      expect(JSON.stringify(r)).not.toMatch(/Não encontrei essa unidade|chamar_responsavel/);
+    }
+  });
+
   it('item 13: facial_portaria com pedido feito — outra unidade que existe → aviso já enviado (a discada segue com ORIENTACAO_OUTRA_UNIDADE)', async () => {
     const m = montar();
     m.ia.limites = { ...m.ia.limites, unidade: 10 };
@@ -3578,9 +3593,24 @@ describe('portaria virtual — ciclos 14/12 (itens 2, 4, 10, 13)', () => {
     m.push.tocar.mockResolvedValueOnce({ tocou: 0, semApp: 2, ids: [] });
     await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
     await m.esperar();
-    expect(sem).toHaveBeenCalledWith(id, 'morador');
+    expect(sem).toHaveBeenCalledWith(id, 'morador', new Date(AGORA));
     expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O morador não atendeu.');
     expect(chamadaRow(m, id)).toMatchObject({ estado: 'ia', ia_chamando_em: null });
+  });
+
+  it('item 10 (revisão): rodada nova gravada enquanto o push do morador demorava — o toque velho sem aparelho não a apaga nem avisa', async () => {
+    const m = montar();
+    const id = await chamada(m);
+    const T2 = new Date(AGORA + 3000);
+    m.push.tocar.mockImplementationOnce(async () => {
+      // Enquanto o push demora, a IA abre a rodada do responsável (emergência) e grava o próprio ia_chamando_em.
+      await m.prisma.interfone_Chamadas.updateMany({ where: { id }, data: { ia_chamando_em: T2, ia_responsavel_motivo: 'emergencia' } });
+      return { tocou: 0, semApp: 2, ids: [] };
+    });
+    await expect(m.ctrl.chamar(TOKEN, id)).resolves.toMatchObject({ ok: true });
+    await m.esperar();
+    expect(chamadaRow(m, id)).toMatchObject({ estado: 'ia', ia_chamando_em: T2, ia_responsavel_motivo: 'emergencia' });
+    expect(m.voz.avisoIa).not.toHaveBeenCalledWith(id, 'O morador não atendeu.');
   });
 
   it('item 10: toque que saiu não chama semAparelhoNoToque', async () => {
@@ -3599,7 +3629,7 @@ describe('portaria virtual — ciclos 14/12 (itens 2, 4, 10, 13)', () => {
     m.push.tocar.mockResolvedValueOnce({ tocou: 0, semApp: 1, ids: [] });
     await expect(m.ctrl.responsavel(TOKEN, id, { motivo: 'condominio', resumo: 'Técnico do elevador.' })).resolves.toMatchObject({ ok: true });
     await m.esperar();
-    expect(sem).toHaveBeenCalledWith(id, 'responsavel');
+    expect(sem).toHaveBeenCalledWith(id, 'responsavel', new Date(AGORA));
     expect(m.voz.avisoIa).toHaveBeenCalledWith(id, 'O responsável não atendeu.');
     expect(chamadaRow(m, id).ia_chamando_em).toBeNull();
   });

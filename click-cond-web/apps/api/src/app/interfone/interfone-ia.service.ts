@@ -1381,10 +1381,12 @@ export class InterfoneIaService {
     // C26 (12/12): o anti-trote do ramal vale aqui também. Para a IA, "não dá para ligar agora" (sem dizer
     // por quê) — e sem a marca de sem contato: o trote não ganha o plantão do sem_resposta.
     if (!(await this.toqueNaUnidadeDentroDoLimite(c.id, c.id_apartamento))) return { ok: false, motivo: 'sem_contato' };
+    // Ciclos 14/12 (item 10, revisão): o toque guarda o ia_chamando_em que gravou — o sem aparelho só zera ESTA rodada.
+    const chamandoEm = new Date(Math.floor(this.agora() / 1000) * 1000);
     const w = await this.prisma.interfone_Chamadas.updateMany({
       where: { id: c.id, estado: 'ia' },
       // Sem o motivo, quem tocou como responsável numa rodada anterior deixa de atender esta chamada.
-      data: { ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000), recusas: null, tocou_ids: '[]', ia_responsavel_motivo: null },
+      data: { ia_chamando_em: chamandoEm, recusas: null, tocou_ids: '[]', ia_responsavel_motivo: null },
     });
     if (w.count !== 1) throw foraDaIa();
     // Revisão final F9/F17: a rodada de responsáveis acabou (o motivo foi zerado) — o celular deles
@@ -1404,7 +1406,7 @@ export class InterfoneIaService {
       if (r.tocou === 0) {
         this.logger.warn(`Interfone: o toque da IA na chamada ${c.id} não saiu em nenhum aparelho.`);
         // Ciclos 14/12 (item 10): sem aparelho, a IA esperava o toque inteiro calada — avisa já que o morador não atendeu.
-        await this.nucleo.semAparelhoNoToque(c.id, 'morador');
+        await this.nucleo.semAparelhoNoToque(c.id, 'morador', chamandoEm);
       }
     });
     return { ok: true, toque_s: toqueAptoDaChamada(c) };
@@ -1499,6 +1501,8 @@ export class InterfoneIaService {
     const opcoes = { ignorarPreferencia: semPreferencia };
     let rodada: number[] = [];
     let acumulados: number[] = [];
+    // Ciclos 14/12 (item 10, revisão): o ia_chamando_em desta rodada, para o sem aparelho não zerar uma rodada mais nova.
+    let chamandoEm = new Date(Math.floor(this.agora() / 1000) * 1000);
     // Revisão final F18: grava só se `ia_responsaveis_tocados` ainda é o que foi lido; outra rodada
     // gravou antes (duas chamadas juntas, duas réplicas) → relê e escolhe de novo, uma vez.
     for (let tentativa = 0; ; tentativa++) {
@@ -1511,10 +1515,11 @@ export class InterfoneIaService {
       rodada = semPreferencia ? lista : emergencia ? alcancaveis : proximo !== undefined ? [proximo] : [];
       if (!alcancaveis.length || !rodada.length) return { ok: false, motivo: 'sem_responsavel' };
       acumulados = [...new Set([...ja, ...rodada])];
+      chamandoEm = new Date(Math.floor(this.agora() / 1000) * 1000);
       const w = await this.prisma.interfone_Chamadas.updateMany({
         where: { id: c.id, estado: 'ia', ia_responsaveis_tocados: c.ia_responsaveis_tocados ?? null },
         data: {
-          ia_chamando_em: new Date(Math.floor(this.agora() / 1000) * 1000),
+          ia_chamando_em: chamandoEm,
           recusas: null,
           tocou_ids: '[]',
           ia_responsavel_motivo: m,
@@ -1550,7 +1555,7 @@ export class InterfoneIaService {
       if (r.tocou === 0) {
         this.logger.warn(`Interfone: o toque do responsável na chamada ${chamada.id} não saiu em nenhum aparelho.`);
         // Ciclos 14/12 (item 10): o mesmo no toque do responsável — a IA não espera o toque de quem não tem aparelho.
-        await this.nucleo.semAparelhoNoToque(chamada.id, 'responsavel');
+        await this.nucleo.semAparelhoNoToque(chamada.id, 'responsavel', chamandoEm);
       }
     });
     return { ok: true, destino: 'responsavel', chamando: rodada.length, toque_s: toqueAptoDaChamada(c), ids: acumulados };
