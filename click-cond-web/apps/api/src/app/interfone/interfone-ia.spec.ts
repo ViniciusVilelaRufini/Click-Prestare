@@ -2947,6 +2947,16 @@ describe('portaria virtual — fim', () => {
     }
   });
 
+  // 14/12 (spec 2026-12-14-ia-convite-pin, espelho do voz): o PIN do convite ditado não fica na transcrição.
+  it('14/12: a pergunta do PIN do convite abre a janela; o PIN ditado sai', async () => {
+    const t = await gravarFalas([
+      ['ia', 'Você tem o PIN do convite? Se tiver, diga os seis números.'],
+      ['visitante', 'tenho, é 451'],
+      ['visitante', '233'],
+    ]);
+    expect(t.join(' ')).not.toMatch(/451|233/);
+  });
+
   it('11/12 (chamada 34): o convite "Pode dizer" não fecha a janela; o CPF em 8 + 2 dígitos sai inteiro', async () => {
     expect(
       await gravarFalas([

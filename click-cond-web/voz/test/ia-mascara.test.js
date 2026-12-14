@@ -244,3 +244,17 @@ test('mascararTranscricao: telefone/celular/whatsapp/zap abrem a janela — o n�
     assert.deepEqual([saida[2], saida[4]], ['[removido]', '[removido]'], palavra);
   }
 });
+
+// PIN do convite (14/12, spec 2026-12-14-ia-convite-pin): nunca em claro no log nem na transcrição guardada.
+test('pin_convite nos argumentos sai todo mascarado', () => {
+  assert.deepEqual(mascararArgs({ pin_convite: '451233', nome: 'Vinicius Vilela' }), { pin_convite: '******', nome: 'Vinicius V.' });
+});
+
+test('a pergunta do PIN abre a janela: os números ditos saem da transcrição', () => {
+  const falas = mascararTranscricao([
+    { papel: 'ia', texto: 'Você tem o PIN do convite? Se tiver, diga os seis números.' },
+    { papel: 'visitante', texto: 'tenho, é 451' },
+    { papel: 'visitante', texto: '233' },
+  ]);
+  assert.ok(!/451|233/.test(falas.map((f) => f.texto).join(' ')), JSON.stringify(falas));
+});

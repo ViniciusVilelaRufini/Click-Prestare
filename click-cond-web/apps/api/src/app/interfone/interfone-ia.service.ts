@@ -483,7 +483,8 @@ const DIGITOS_NA_JANELA = 3;
  * A fala (da IA ou do visitante) pede, repete ou anuncia o documento — ou o telefone (lente segurança-LGPD,
  * 12/12, espelho do voz: o telefone ditado em pausas com uma fala curta da IA no meio ficava inteiro).
  */
-const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap)\b/i;
+// 14/12 (spec 2026-12-14-ia-convite-pin, espelho do voz): a pergunta do PIN do convite também abre a janela.
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap|pin)\b/i;
 /**
  * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
  * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).

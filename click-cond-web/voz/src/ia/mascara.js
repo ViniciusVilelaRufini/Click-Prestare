@@ -40,7 +40,8 @@ export const DIGITOS_NA_JANELA = 3;
  * integração): telefone/celular/whatsapp/zap também abrem a janela — o número ditado em pausas com uma
  * fala curta da IA no meio escapava da soma entre falas. Espelhado no limparTranscricao da API.
  */
-const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap)\b/i;
+// 14/12 (spec 2026-12-14-ia-convite-pin): a pergunta do PIN do convite também abre a janela.
+const PEDE_DOCUMENTO = /\b(cpf|rg|cnh|documento|identidade|telefone|celular|whatsapp|zap|pin)\b/i;
 /**
  * Palavras de uma fala da IA que só convida a falar ("Pode dizer, por favor.", "Estou ouvindo.",
  * "Sim, pode continuar."): a fala feita só delas não fecha a janela (chamada 34, 11/12).
@@ -202,6 +203,8 @@ export function mascararArgs(args) {
   for (const [k, v] of Object.entries(args)) {
     if (CAMPOS_NOME.has(k)) out[k] = mascararNome(v);
     else if (k === 'documento') out[k] = mascararDocumento(v);
+    // PIN do convite (14/12): nada dele no log.
+    else if (k === 'pin_convite') out[k] = '******';
     else if (typeof v === 'string') out[k] = mascararTexto(v).slice(0, TEXTO_MAX_LOG);
     else if (typeof v === 'boolean' || typeof v === 'number' || v == null) out[k] = v;
     else out[k] = '[objeto]';
