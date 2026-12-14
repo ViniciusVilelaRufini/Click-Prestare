@@ -3372,3 +3372,24 @@ test('sintético 57: sem_unidade do aviso/consulta volta com a orientação de i
   assert.match(e.orientacao, /identificar_unidade/);
   assert.equal(api.de('iaUnidade').length, 0, 'o agente não identifica a unidade sozinho');
 });
+
+// 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): o morador acompanha pela câmera do app.
+test('observador presente: um [sistema] só, avisando que o morador acompanha e pode assumir', async () => {
+  const t = await conversando();
+  const antes = t.motor.textos.length;
+  t.agente.observadorPresente();
+  t.agente.observadorPresente();
+  const novos = t.motor.textos.slice(antes);
+  assert.deepEqual(novos, ['[sistema] O morador está acompanhando pela câmera e pode assumir a conversa. Continue normalmente.']);
+});
+
+test('chamar_morador com o morador assistindo: morador_acompanhando com orientação, sem avisar o serviço', async () => {
+  const api = apiFalsa({ async iaChamar() { return { ok: false, motivo: 'morador_acompanhando' }; } });
+  const t = await conversando({ api });
+  assert.deepEqual(await t.motor.chamarFerramenta('chamar_morador', { nome: 'Ana Lima' }), {
+    ok: false,
+    motivo: 'morador_acompanhando',
+    orientacao: 'O morador já está acompanhando pela câmera e pode falar com a pessoa a qualquer momento. Diga isso e continue o atendimento normalmente; não ligue de novo.',
+  });
+  assert.deepEqual(t.chamadasMorador, []);
+});

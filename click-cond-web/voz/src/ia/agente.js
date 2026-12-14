@@ -1752,6 +1752,17 @@ export function criarAgente({
     s.ponteIa?.moradorEntrou();
   }
 
+  /**
+   * 14/12 (spec 2026-12-14-assumir-pedido-ia-ao-vivo): um morador passou a acompanhar pela câmera do app (o
+   * visitante já ouviu o aviso gravado). Um [sistema] por conversa, para a IA não estranhar o som e saber
+   * que ele pode assumir.
+   */
+  function observadorPresente() {
+    if (s.avisouObservador) return;
+    s.avisouObservador = true;
+    enviarSistema('O morador está acompanhando pela câmera e pode assumir a conversa. Continue normalmente.');
+  }
+
   /** O serviço juntou o morador à ponte: a IA e o canal mudo já podem sair sem deixar o facial numa ponte de 2. */
   function moradorNaPonte() {
     s.ponteIa?.moradorNaPonte();
@@ -1762,6 +1773,7 @@ export function criarAgente({
     aviso,
     moradorEntrando,
     moradorNaPonte,
+    observadorPresente,
     moradorAtendeu,
     /** Idempotente: a segunda chamada devolve o mesmo relatório (o primeiro motivo vale). */
     encerrar: (motivo) => encerrarInterno(motivo),

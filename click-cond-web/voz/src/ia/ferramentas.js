@@ -34,6 +34,10 @@ const MOTIVOS_PEDIDO = new Set(['sem_unidade', 'sem_contato', PEDIDO_PENDENTE, '
 const ESTADOS_PEDIDO = new Set(['nenhum', 'pendente', 'autorizado', 'negado', 'expirado']);
 // nao_permitido: o último pedido foi negado por bloqueio (revisão final I2a) — a IA não insiste.
 const MOTIVOS_CHAMAR = new Set(['sem_unidade', 'sem_contato', 'nao_permitido']);
+/** 14/12: o morador da unidade já assiste pela câmera do app (tela ao vivo do pedido) e pode assumir. */
+const MORADOR_ACOMPANHANDO = 'morador_acompanhando';
+const ORIENTACAO_MORADOR_ACOMPANHANDO =
+  'O morador já está acompanhando pela câmera e pode falar com a pessoa a qualquer momento. Diga isso e continue o atendimento normalmente; não ligue de novo.';
 const MOTIVOS_RESPONSAVEL = new Set(['motivo_invalido', 'sem_responsavel', 'nao_permitido', 'ja_autorizado']);
 /** Integração (12/12, sim-nao#11): o "Pode" à oferta do plantão depois de o morador autorizar. */
 const ORIENTACAO_JA_AUTORIZADO = 'O morador já autorizou a entrada: não chame o responsável; diga só que a entrada foi autorizada.';
@@ -426,6 +430,7 @@ export function criarExecutor({ api, idChamada, limites = LIMITES_PADRAO, aoEnce
         }
         return { ok: true, toque_s: toque };
       }
+      if (r?.motivo === MORADOR_ACOMPANHANDO) return { ok: false, motivo: MORADOR_ACOMPANHANDO, orientacao: ORIENTACAO_MORADOR_ACOMPANHANDO };
       return MOTIVOS_CHAMAR.has(r?.motivo) ? { ok: false, motivo: r.motivo } : { ok: false };
     },
 
