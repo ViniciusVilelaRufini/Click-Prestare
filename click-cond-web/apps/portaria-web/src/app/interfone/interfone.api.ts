@@ -2,6 +2,7 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import { API_BASE } from '../shared/api.config';
+import { AuthService } from '../auth/auth.service';
 
 /**
  * Interfone pelo app — rotas do console (portaria e síndico). Contrato em
@@ -372,6 +373,7 @@ export interface PessoaParaCadastro {
 @Injectable({ providedIn: 'root' })
 export class InterfoneApi {
   private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
   private readonly base = `${API_BASE}/interfone`;
 
   // ===== Portaria (login de porteiro) =====
@@ -400,6 +402,26 @@ export class InterfoneApi {
 
   encerrar(id: number): Observable<{ ok: boolean }> {
     return this.http.post<{ ok: boolean }>(`${this.base}/portaria/chamadas/${id}/encerrar`, {});
+  }
+
+  /**
+   * O mesmo encerrar, disparado no `pagehide` (F5, fechar a aba): o HttpClient não sobrevive ao
+   * descarregamento da página; o `fetch` com `keepalive` sim. Vai pela mesma origem (`/api` do site, que o
+   * CloudFront/Amplify repassa à API; no dev, o proxy do ng serve), não pelo API_BASE absoluto: cross-origin
+   * com Authorization pediria preflight, que o keepalive não garante. Nunca lança.
+   */
+  encerrarAoSair(id: number): void {
+    const token = this.auth.token;
+    try {
+      void fetch(`/api/interfone/portaria/chamadas/${id}/encerrar`, {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: '{}',
+      }).catch(() => undefined);
+    } catch {
+      /* sem fetch: o serviço de voz encerra pelo tempo */
+    }
   }
 
   /** "Cadastrar" / "Cadastrar e abrir portão": só o porteiro que atendeu; sem abrir, até 5 min depois do fim. */

@@ -73,6 +73,7 @@ export class InterfoneApiStub {
   faciaisParaLigar = jest.fn(() => of([...FACIAIS_LIGAR]));
   abrir = jest.fn(() => of({ ok: true }));
   encerrar = jest.fn(() => of({ ok: true }));
+  encerrarAoSair = jest.fn();
   cadastrar = jest.fn((_id: number, _corpo: CorpoCadastro) => of({ ok: true, id_visita: 1, pin: null, aberto: null } as RespostaCadastro));
   foto = jest.fn((_id: number) => of({ ok: true, foto_url: 'https://s3/foto-nova.jpg' } as RespostaFoto));
   pararEscuta = jest.fn((_id: number) => of({ ok: true }));

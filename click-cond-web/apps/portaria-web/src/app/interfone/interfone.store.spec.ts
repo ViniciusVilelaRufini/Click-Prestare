@@ -464,6 +464,27 @@ describe('InterfoneStore', () => {
       expect(store.emChamada()).toBeNull();
     });
 
+    // 14/12 (dono): F5 no meio da ligação deixava o facial preso na chamada; só desligava no próprio facial.
+    it('F5/fechar a aba no meio da ligação desliga a sessão e encerra a chamada na API', async () => {
+      await store.atender(41);
+      const sessao = sip.ultima!;
+      window.dispatchEvent(new Event('pagehide'));
+      expect(sessao.encerrar).toHaveBeenCalled();
+      expect(api.encerrarAoSair).toHaveBeenCalledWith(41);
+    });
+
+    it('sair da página sem ligação em andamento não encerra nada', () => {
+      window.dispatchEvent(new Event('pagehide'));
+      expect(api.encerrarAoSair).not.toHaveBeenCalled();
+    });
+
+    it('depois de parar o painel, sair da página não chama a API', async () => {
+      await store.atender(41);
+      store.parar();
+      window.dispatchEvent(new Event('pagehide'));
+      expect(api.encerrarAoSair).not.toHaveBeenCalled();
+    });
+
     it('mudo liga e desliga o microfone da sessão', async () => {
       await store.atender(41);
       store.alternarMudo();

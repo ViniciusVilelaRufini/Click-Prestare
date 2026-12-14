@@ -376,6 +376,7 @@ export class InterfoneStore {
   iniciar(): void {
     if (this.iniciado || !this.souPortaria()) return;
     this.iniciado = true;
+    this.ouvirSaidaDaPagina();
     const dia = dataBrasilia(this.relogio.agora());
     // Geração: parar() e iniciar() de novo com este GET no ar (sair e entrar rápido) não ativa duas vezes.
     const geracao = ++this.geracao;
@@ -397,7 +398,32 @@ export class InterfoneStore {
     });
   }
 
+  /**
+   * F5, fechar a aba ou sair do site no meio da ligação (14/12, dono): a página morria sem mandar o BYE e
+   * sem avisar a API, e o facial ficava preso na chamada até alguém desligar nele. No `pagehide` a sessão
+   * desliga e a API encerra a chamada inteira (o serviço de voz derruba o facial/celular do outro lado).
+   * Um ouvinte só, mesmo com o iniciar() de novo do agendarReconferir.
+   */
+  private aoSairDaPagina: (() => void) | null = null;
+
+  private ouvirSaidaDaPagina(): void {
+    if (this.aoSairDaPagina || typeof window === 'undefined') return;
+    this.aoSairDaPagina = () => this.encerrarAoSairDaPagina();
+    window.addEventListener('pagehide', this.aoSairDaPagina);
+  }
+
+  private encerrarAoSairDaPagina(): void {
+    const c = this.emChamada();
+    if (!c) return;
+    const sessao = this.sessao;
+    this.sessao = null;
+    try { sessao?.encerrar(); } catch { /* a página está indo embora */ }
+    this.api.encerrarAoSair(c.id);
+  }
+
   parar(): void {
+    if (this.aoSairDaPagina && typeof window !== 'undefined') window.removeEventListener('pagehide', this.aoSairDaPagina);
+    this.aoSairDaPagina = null;
     const sessao = this.sessao;
     this.sessao = null;
     sessao?.encerrar();
