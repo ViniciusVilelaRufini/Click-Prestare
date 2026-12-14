@@ -49,10 +49,33 @@ export class VozControleClient {
   }
 
   /** O porteiro desliga a escuta da IA na chamada (o serviço manda o fim com motivo `porteiro`). */
-  /** 14/12: o morador `uid` que assiste à portaria virtual toma a conversa (false = a voz não deixou). */
-  assumir(id: number, uid: number): Promise<boolean> {
-    if (!Number.isInteger(uid) || uid <= 0) return Promise.resolve(false);
-    return this.post(id, 'assumir', { uid });
+  /**
+   * 14/12: o morador `uid` que assiste à portaria virtual toma a conversa. `recusado`: a voz respondeu que não
+   * (409/404: não estava na ponte, outro assumiu, chamada acabou); `falha`: sem resposta (rede, timeout,
+   * 5xx, sem token) — a voz pode ter assumido.
+   */
+  async assumir(id: number, uid: number): Promise<'ok' | 'recusado' | 'falha'> {
+    if (!Number.isInteger(uid) || uid <= 0) return 'recusado';
+    const token = process.env['VOZ_INTERNAL_TOKEN'];
+    if (!token || !Number.isInteger(id) || id <= 0) return 'falha';
+    try {
+      const r = await this.fetch(`${this.base()}/controle/chamadas/${id}/assumir`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-voz-token': token },
+        body: JSON.stringify({ uid }),
+        signal: AbortSignal.timeout(VOZ_CONTROLE_TIMEOUT_MS),
+      });
+      if (r.status === 409 || r.status === 404) return 'recusado';
+      if (!r.ok) {
+        this.logger.warn(`Interfone: controle assumir da chamada ${id} respondeu ${r.status}`);
+        return 'falha';
+      }
+      const j: any = await r.json().catch(() => null);
+      return j?.ok === true ? 'ok' : 'falha';
+    } catch (e: any) {
+      this.logger.warn(`Interfone: controle assumir da chamada ${id} falhou: ${e?.name ?? ''} ${e?.message ?? e}`.trim());
+      return 'falha';
+    }
   }
 
   pararEscuta(id: number): Promise<boolean> {

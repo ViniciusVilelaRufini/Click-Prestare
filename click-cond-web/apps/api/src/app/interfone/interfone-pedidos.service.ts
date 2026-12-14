@@ -587,7 +587,8 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     const bloqueio = decisao === 'autorizar' && p.origem === 'ia' && this.cadastro ? await this.cadastro.bloqueioDoPedido(p.id) : null;
     const autorizado = decisao === 'autorizar' && !bloqueio;
     const troca = await this.prisma.interfone_Pedidos.updateMany({
-      where: { id: p.id, estado: 'pendente' },
+      // Revisão final (14/12): o assumir de outro morador entre a leitura e a troca vale (só o dono responde).
+      where: { id: p.id, estado: 'pendente', OR: [{ assumido_por_id: null }, { assumido_por_id: idUser }] },
       data: {
         estado: autorizado ? 'autorizado' : 'negado',
         mensagem: bloqueio ? null : msg,
@@ -599,7 +600,8 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
     });
     if (troca.count !== 1) {
       // Outro morador (ou outro toque) respondeu entre a leitura e a troca: só um vale.
-      const atual = await this.prisma.interfone_Pedidos.findUnique({ where: { id: p.id }, select: { estado: true } });
+      const atual = await this.prisma.interfone_Pedidos.findUnique({ where: { id: p.id }, select: { estado: true, assumido_por_id: true } });
+      if (atual?.estado === 'pendente' && atual.assumido_por_id && atual.assumido_por_id !== idUser) throw assumidoPorOutro();
       throw this.jaRespondido(atual?.estado ?? 'autorizado');
     }
     // Auditoria 12/12 (C13): chamada da portaria sem unidade (pedido da central) passa a ser da
@@ -712,11 +714,13 @@ export class InterfonePedidosService implements OnModuleInit, OnModuleDestroy {
       const atual = await this.prisma.interfone_Pedidos.findUnique({ where: { id: p.id }, select: { assumido_por_id: true } });
       if (atual?.assumido_por_id !== idUser) throw assumidoPorOutro();
     }
-    const ok = this.voz ? await this.voz.assumir(p.id_chamada, idUser) : false;
-    if (!ok) {
+    const r2 = this.voz ? await this.voz.assumir(p.id_chamada, idUser) : 'recusado';
+    if (r2 === 'recusado') {
       await this.prisma.interfone_Pedidos.updateMany({ where: { id: p.id, assumido_por_id: idUser }, data: { assumido_por_id: null, assumido_em: null } });
       throw conflito('nao_observando', 'Abra a câmera do portão antes de falar com o visitante.');
     }
+    // `falha` (sem resposta da voz): ela pode ter assumido — o dono fica (revisão final 14/12).
+    if (r2 === 'falha') this.logger.warn(`Interfone: assumir do pedido ${p.id} sem resposta da voz; o morador ${idUser} segue dono.`);
     const nome = (await this.nomeDoMorador(idUser)) ?? '';
     await this.acoes.auditarAssumir({ id: p.id_chamada, id_condominio: p.id_condominio }, idUser, nome, p.id);
     const card = this.cardAoVivo;

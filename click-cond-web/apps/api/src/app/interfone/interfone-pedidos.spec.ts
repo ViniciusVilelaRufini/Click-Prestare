@@ -74,7 +74,7 @@ function montar(opts: { dtmf?: string | null; central?: number } = {}) {
     dtmf: jest.fn(async () => true),
     encerrar: jest.fn(async () => true),
     avisoIa: jest.fn(async () => true),
-    assumir: jest.fn(async () => true),
+    assumir: jest.fn(async () => 'ok' as 'ok' | 'recusado' | 'falha'),
   };
   const realtime = {
     porteirosOnline: jest.fn(async () => false),
@@ -1356,9 +1356,33 @@ describe('pedido do portão — observar e assumir', () => {
   it('a voz não deixou assumir (não estava assistindo): 409 nao_observando e o pedido volta a não ter dono', async () => {
     const m = montar();
     const { id } = await pedidoNaIa(m);
-    m.voz.assumir.mockResolvedValueOnce(false);
+    m.voz.assumir.mockResolvedValueOnce('recusado');
     await expect(m.pedidos.assumir(id, 7)).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ motivo: 'nao_observando' }) });
     expect(pedidoRow(m, id).assumido_por_id).toBeNull();
+  });
+
+  // Revisão final (14/12): sem resposta da voz (timeout/rede) ela pode ter assumido — o dono fica.
+  it('a voz não respondeu (timeout): o morador segue dono do pedido', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m);
+    m.voz.assumir.mockResolvedValueOnce('falha');
+    await expect(m.pedidos.assumir(id, 7)).resolves.toMatchObject({ id, estado: 'pendente' });
+    expect(pedidoRow(m, id).assumido_por_id).toBe(7);
+  });
+
+  // Revisão final (14/12): o Responder de outro morador que leu o pedido antes de alguém assumir não passa.
+  it('responder de outro morador em corrida com o assumir: 409 pedido_assumido e o pedido segue pendente', async () => {
+    const m = montar();
+    const { id } = await pedidoNaIa(m);
+    const p: any = m.pedidos;
+    const nomeOriginal = p.nomeDoMorador.bind(p);
+    p.nomeDoMorador = async (u: number) => {
+      // Entre a leitura e a troca do Responder de B (8), A (7) assume.
+      pedidoRow(m, id).assumido_por_id = 7;
+      return nomeOriginal(u);
+    };
+    await expect(m.pedidos.responder(id, 8, 'autorizar')).rejects.toMatchObject({ status: 409, response: expect.objectContaining({ motivo: 'pedido_assumido' }) });
+    expect(pedidoRow(m, id).estado).toBe('pendente');
   });
 
   it('assumir com a IA fora da linha → 409 ia_saiu, sem chamar a voz', async () => {
