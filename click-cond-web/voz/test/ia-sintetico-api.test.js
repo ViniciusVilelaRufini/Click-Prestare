@@ -603,3 +603,27 @@ test('IA completa o cadastro (14/12): esperados_hoje leva o cadastro de cadastro
   const ex = criarExecutor({ api, idChamada: 1, log: silencio });
   assert.deepEqual(await ex('esperados_hoje', { nome_visitante: 'Vinicius Vilela', tipo: 'servico' }), { esperado: 'nao', cadastro: { achado: true, falta: ['foto', 'cpf'] } });
 });
+
+// 14/12 (spec 2026-12-14-ia-convite-pin): a API falsa confere o PIN do convite como a API.
+test('pin_convite: certo libera sem o morador; outro convite ou errado → pin_incorreto; 2º errado → pin_bloqueado', async () => {
+  const convites = [
+    { unidade: 'A 106', nome: 'Vinicius Ruffini', documento: '11144477735', pin: '451233' },
+    { unidade: 'A 106', nome: 'Paula Outra', documento: '22233344455', pin: '999000' },
+  ];
+  const base = { nome: 'Vinícius Rufini', motivo: 'Visita', tipo: 'visita', documento: '111.444.777-35', documento_tipo: 'cpf', consentimento_rosto: true, maior_idade: true };
+  const { api } = montar({ cadastro: { ...CADASTRO, convites } });
+  await api.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await api.iaPedido(1, { ...base, pin_convite: '999000' }), { ok: false, motivo: 'pin_incorreto' });
+  assert.equal(api.estado.pedidos.length, 0);
+  assert.deepEqual(await api.iaPedido(1, { ...base, pin_convite: '451233' }), { ok: true, estado: 'autorizado', pelo_convite: true });
+  assert.equal(api.estado.pedidos.at(-1).estado, 'autorizado');
+  assert.equal(api.estado.pedidos.at(-1).portao_aberto, true);
+  // O PIN não fica no registro da chamada.
+  assert.doesNotMatch(JSON.stringify(api.chamadas), /451233/);
+
+  const { api: b } = montar({ cadastro: { ...CADASTRO, convites } });
+  await b.iaUnidade(1, 'bloco A 106');
+  assert.deepEqual(await b.iaPedido(1, { ...base, pin_convite: '111111' }), { ok: false, motivo: 'pin_incorreto' });
+  assert.deepEqual(await b.iaPedido(1, { ...base, pin_convite: '222222' }), { ok: false, motivo: 'pin_bloqueado' });
+  assert.deepEqual(await b.iaPedido(1, { ...base, pin_convite: '451233' }), { ok: false, motivo: 'pin_bloqueado' });
+});

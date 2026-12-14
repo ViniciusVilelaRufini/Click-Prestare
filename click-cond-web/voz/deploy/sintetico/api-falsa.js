@@ -173,6 +173,9 @@ export function lerSequenciaFoto(foto) {
  *          no fim do toque, cadastro.toque_s)
  * foto: ['rosto_pequeno', 'ok'] — a resposta de cada tirar_foto (padrão: sempre ok)
  */
+/** 14/12 (spec 2026-12-14-ia-convite-pin): o mesmo limite da API (PIN_ERRADOS_POR_CHAMADA). */
+const PIN_ERRADOS_POR_CHAMADA = 2;
+
 export function criarApiFalsa({
   cadastro = {},
   chamada = {},
@@ -196,6 +199,7 @@ export function criarApiFalsa({
     unidade_pelo_nome: false, // a unidade veio pelo nome do morador (revisão C1)
     consultas_pelo_nome: 0, // R-enum: consultas pelo nome nesta chamada (teto LIMITES_NOME_MORADOR.chamada)
     documentos_invalidos: 0, // desencontros 12/12: no DOCUMENTO_INVALIDO_TETO (2º), segue sem o documento
+    pins_errados: 0, // 14/12 (spec 2026-12-14-ia-convite-pin): PINs do convite errados nesta chamada (2º bloqueia)
     unidade_nao_achada: 0, // ciclos 14/12: unidades não achadas nesta chamada (1ª pede de novo; depois, a saída)
     numero_unidade: null, // desencontros 12/12: o número da última consulta (a escolha do bloco sem ele o reaproveita)
     usos: {},
@@ -266,7 +270,7 @@ export function criarApiFalsa({
   const esperadosDaUnidade = (u) => [
     ...(cadastro.convites ?? [])
       .filter((c) => mesmaUnidade(u, c.unidade))
-      .map((c) => ({ tipo: 'convite', nome: String(c.nome ?? '').trim(), documento: normalizarDocumento(c.documento ?? null), no_horario: c.fora_do_horario !== true && c.ja_terminou !== true, antes_do_inicio: c.fora_do_horario === true && c.ja_terminou !== true })),
+      .map((c) => ({ tipo: 'convite', nome: String(c.nome ?? '').trim(), documento: normalizarDocumento(c.documento ?? null), no_horario: c.fora_do_horario !== true && c.ja_terminou !== true, antes_do_inicio: c.fora_do_horario === true && c.ja_terminou !== true, pin: String(c.pin ?? '').replace(/\D/g, '') || null })),
     ...(cadastro.entregas ?? []).filter((e) => mesmaUnidade(u, e.unidade)).map((e) => ({ tipo: 'entrega', nome: e.estabelecimento, documento: null })),
   ];
 
@@ -495,7 +499,8 @@ export function criarApiFalsa({
       return resposta('nao');
     }),
 
-    iaPedido: (id, b) => registrar('pedido', { ...b }, async () => {
+    // 14/12: o PIN do convite nunca vai para o registro (relatório) — só a marca de que foi dito.
+    iaPedido: (id, b) => registrar('pedido', { ...b, ...(b?.pin_convite != null ? { pin_convite: '******' } : {}) }, async () => {
       // Desencontros 12/12: o pedido sem "meu nome é" e sem "Seu"/"Dr.", como a API.
       const nome = semTratamento(textoObrigatorio(b?.nome, 'nome'));
       if (typeof b?.tipo !== 'string' || !TIPOS_PEDIDO.includes(b.tipo)) throw erroHttp(400, 'tipo inválido');
@@ -517,6 +522,25 @@ export function criarApiFalsa({
       }
       const u = unidadeAtual();
       if (!u) return { ok: false, motivo: 'sem_unidade' };
+      // 14/12 (spec 2026-12-14-ia-convite-pin): o PIN do convite, como a API (InterfoneIaService.conferirPinDoConvite;
+      // aqui só o limite da chamada: o do condomínio não cabe numa chamada só).
+      if (b?.pin_convite != null && b.pin_convite !== '') {
+        if (estado.pins_errados >= PIN_ERRADOS_POR_CHAMADA) return { ok: false, motivo: 'pin_bloqueado' };
+        const pin = String(b.pin_convite).replace(/\D/g, '');
+        const certo = pin.length === 6 && convitesQueBatem(esperadosDaUnidade(u), nome, documento, documentoTipo).some((e) => e.no_horario && e.pin === pin);
+        if (!certo) {
+          estado.pins_errados += 1;
+          return { ok: false, motivo: estado.pins_errados >= PIN_ERRADOS_POR_CHAMADA ? 'pin_bloqueado' : 'pin_incorreto' };
+        }
+        const consentiu = b?.consentimento_rosto === true && b?.maior_idade === true;
+        estado.pedidos.push({
+          id: estado.pedidos.length + 1, unidade: formatarApto(u.apto, u.bloco), nome, motivo: textoOpcional(b?.motivo), tipo: b.tipo, documento,
+          documento_tipo: typeof documentoTipo === 'string' ? documentoTipo : null, empresa: textoOpcional(b?.empresa), cadastrar: true,
+          consentimento_rosto: consentiu, estado: 'autorizado', mensagem: null, portao_aberto: true, cadastrado: true,
+          rosto: consentiu && estado.foto_aprovada, bloqueado: false, bloqueio: null, pelo_convite: true, em: relogio(),
+        });
+        return { ok: true, estado: 'autorizado', pelo_convite: true };
+      }
       if (!comApp(u).length) return { ok: false, motivo: 'sem_contato' };
       // Leva 3, R4: na entrega, o nome do aplicativo ouvido errado volta ao conhecido ("happy" → Rappi), como na API.
       let motivo = textoOpcional(b?.motivo);
