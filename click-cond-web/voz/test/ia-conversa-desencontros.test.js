@@ -365,8 +365,9 @@ test('(b) caminho pelo nome do morador: a frase da API e o "vou avisar" seguido 
   t.motor.falarIa(FALA_PELO_NOME, 3000);
   t.motor.falarIa('Certo, vou avisar o morador.', 1500);
   await t.tempo.avancar(4000);
-  // O cadastro anda pela ferramenta (sem "?" na fala da IA).
-  await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Carlos Souza', tipo: 'visita' });
+  // O cadastro anda pela ferramenta (sem "?" na fala da IA). Ciclos 14/12: com o documento dito, o
+  // esperados_hoje não é segurado à espera da pergunta do documento.
+  await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Carlos Souza', tipo: 'visita', documento: '52998224725', documento_tipo: 'cpf' });
   await t.tempo.avancar(10_000);
   assert.equal(cobrancas(t), 0);
 });

@@ -93,16 +93,19 @@ async function cerebroVisita(ev, ia) {
     const r = await ia.ferramenta('identificar_unidade', { texto: u });
     return ia.falar(`É para o ${r.rotulo}, certo? Qual é o seu nome?`);
   }
+  // Ciclos 14/12 (sintético): a pergunta do documento vem antes do esperados_hoje (o agente segura a consulta sem ela).
   if (/Ana Lima/.test(u)) {
     ia.st = { nome: 'Ana Lima' };
-    const r = await ia.ferramenta('esperados_hoje', { nome_visitante: 'Ana Lima' });
-    return ia.falar(r.esperado === 'convite' ? 'Você tem convite. Qual é o seu documento?' : 'Qual é o seu documento?');
+    return ia.falar('Qual é o seu documento?');
   }
   if (/CPF/.test(u)) {
     ia.st.documento = '123.456.789-09';
     return ia.falar('O CPF é 123.456.789-09, correto?');
   }
-  if (/Isso mesmo/.test(u)) return ia.falar('Para você poder entrar e sair hoje pelo reconhecimento facial, posso cadastrar seu rosto?');
+  if (/Isso mesmo/.test(u)) {
+    const r = await ia.ferramenta('esperados_hoje', { nome_visitante: 'Ana Lima', documento: ia.st.documento });
+    return ia.falar(`${r.esperado === 'convite' ? 'Você tem convite. ' : ''}Para você poder entrar e sair hoje pelo reconhecimento facial, posso cadastrar seu rosto?`);
+  }
   if (/^Pode/.test(u)) return ia.falar('Você tem 18 anos ou mais?');
   if (/trinta/.test(u)) {
     const r = await ia.ferramenta('avisar_morador', { ...ia.st, motivo: 'visita', tipo: 'visita', consentimento_rosto: true, maior_idade: true });

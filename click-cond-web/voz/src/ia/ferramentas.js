@@ -169,7 +169,7 @@ export const FERRAMENTAS = Object.freeze([
   },
   {
     name: 'esperados_hoje',
-    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário (o QR Code e o PIN ainda não abrem). cadastro (só em visita ou serviço, quando a pessoa já tem cadastro): achado verdadeiro e falta com o que falta completar (foto, cpf; vazia = cadastro completo); sem cadastro, siga o fluxo de sempre. documento_invalido: o CPF anotado não é um CPF; peça para repetir uma vez; se vier seguir_sem_documento, siga sem documento. sem_unidade: identifique a unidade primeiro.',
+    description: 'Confere se a pessoa tem convite para hoje na unidade, ou se há entrega esperada (passe tipo entrega para o entregador). Passe o nome e, se a pessoa disse, o documento. Não devolve nomes nem horários. convite_fora_do_horario: o convite é de hoje, mas ainda não está no horário (o QR Code e o PIN ainda não abrem). cadastro (só em visita ou serviço, quando a pessoa já tem cadastro): achado verdadeiro e falta com o que falta completar (foto, cpf; vazia = cadastro completo); sem cadastro, siga o fluxo de sempre. documento_invalido: o CPF anotado não é um CPF; peça para repetir uma vez; se vier seguir_sem_documento, siga sem documento. sem_unidade: identifique a unidade primeiro. aguarde_documento: pergunte o documento e chame de novo, como a orientacao pede.',
     inputSchema: objeto({
       nome_visitante: texto(DESCRICAO_NOME_VISITANTE),
       documento: texto('Documento (RG ou CPF) que a pessoa disse e confirmou; omita se ela não disse.', MAX_DOCUMENTO),

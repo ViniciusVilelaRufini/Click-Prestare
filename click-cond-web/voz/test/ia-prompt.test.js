@@ -923,7 +923,7 @@ test('ciclos 14/12 (sintético): ordem documento → esperados_hoje e unidade co
     const p = montarPrompt(c);
     const visita = p.split('\n').find((l) => l.startsWith('- Visita ou serviço:'));
     assert.match(visita, /depois da pergunta do documento e antes de avisar_morador/);
-    assert.match(visita, /nunca o chame antes de perguntar o documento/);
+    assert.match(visita, /nunca o chame antes de perguntar o documento; se esperados_hoje responder aguarde_documento, faça o que a orientacao pede\./);
     assert.match(visita, /A ordem é: unidade, nome, motivo, pergunta do documento, esperados_hoje, rosto e idade, foto e avisar_morador\./);
     assert.ok(p.includes('Faça essa pergunta antes de chamar esperados_hoje'), 'documento');
     assert.ok(p.includes('o documento (opcional; se ela não quiser dizer, siga sem) e só então esperados_hoje'), 'cadastro');
@@ -935,6 +935,7 @@ test('ciclos 14/12 (sintético): ordem documento → esperados_hoje e unidade co
     assert.ok(unidade, 'regra da unidade dita');
     assert.match(unidade, /chame identificar_unidade com o que ela disse antes de perguntar o bloco/);
     assert.match(unidade, /Nunca pergunte "E o bloco\?" antes dessa consulta/);
+    assert.match(unidade, /aí vale a pergunta de escolha acima/);
     assert.match(unidade, /só vale para a pergunta de escolha, depois que identificar_unidade devolveu blocos/);
     assert.ok(p.indexOf(unidade) < p.indexOf('- Se a pessoa responder só parte do que foi perguntado'));
     assert.ok(p.includes('Se a parte dita for o número da unidade, siga a regra Unidade dita'), 'só parte');

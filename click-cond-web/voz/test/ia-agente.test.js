@@ -1691,6 +1691,48 @@ test('revisão N3: tirar_foto sem a pergunta da idade não chama iaFoto; na 2ª 
   assert.equal(api.de('iaFoto').length, 0);
 });
 
+// Ciclos 14/12 (sintético, rodadas 1 e 2): o Nova Sonic chamava esperados_hoje logo depois do motivo, antes da
+// pergunta do documento, e o cadastro de quem já veio (achado pelo CPF) nunca aparecia. Trava no agente.
+test('ciclos 14/12: esperados_hoje de visita sem a pergunta do documento é segurado uma vez (sem API nem uso); depois passa', async () => {
+  const api = apiFalsa();
+  const t = await conversando({ api });
+  const consulta = { nome_visitante: 'Ana Lima', tipo: 'visita' };
+  const r1 = await t.motor.chamarFerramenta('esperados_hoje', consulta);
+  assert.equal(r1.esperado, 'aguarde_documento');
+  assert.match(r1.orientacao, /"Se quiser, diga o número do seu CPF ou RG\." Depois chame esperados_hoje de novo/);
+  assert.equal(api.de('iaEsperado').length, 0, 'segurado: não vai à API');
+  // Depois da trava, sempre passa (mesmo sem a pergunta na fala) e o limite de 3 continua inteiro.
+  for (let i = 0; i < 3; i += 1) assert.equal((await t.motor.chamarFerramenta('esperados_hoje', consulta)).esperado, 'convite');
+  assert.equal(api.de('iaEsperado').length, 3);
+  assert.deepEqual(await t.motor.chamarFerramenta('esperados_hoje', consulta), { erro: 'limite' });
+});
+
+test('ciclos 14/12: esperados_hoje passa direto com documento, em entrega/outro, e quando a IA já perguntou o CPF/RG (ou sem tipo, segura)', async () => {
+  const casos = [
+    ['com documento', { nome_visitante: 'Ana Lima', tipo: 'visita', documento: '52998224725', documento_tipo: 'cpf' }, null],
+    ['entrega', { nome_visitante: 'Carlos', tipo: 'entrega' }, null],
+    ['outro', { nome_visitante: 'Carlos', tipo: 'outro' }, null],
+    ['pergunta do CPF/RG feita (a pessoa não quis)', { nome_visitante: 'Ana Lima', tipo: 'servico' }, 'Se quiser, diga o número do seu CPF ou RG.'],
+    ['pergunta do documento com outra frase', { nome_visitante: 'Ana Lima', tipo: 'visita' }, 'Qual é o seu documento?'],
+  ];
+  for (const [caso, args, pergunta] of casos) {
+    const api = apiFalsa();
+    const t = await conversando({ api });
+    if (pergunta) {
+      t.motor.falarIa(pergunta);
+      t.motor.falarUsuario('Prefiro não dizer.');
+    }
+    const r = await t.motor.chamarFerramenta('esperados_hoje', args);
+    assert.notEqual(r.esperado, 'aguarde_documento', caso);
+    assert.equal(api.de('iaEsperado').length, 1, caso);
+  }
+  // Sem tipo (o padrão é visita) e serviço sem a pergunta: segura.
+  for (const args of [{ nome_visitante: 'Ana Lima' }, { nome_visitante: 'Ana Lima', tipo: 'servico' }]) {
+    const t = await conversando({ api: apiFalsa() });
+    assert.equal((await t.motor.chamarFerramenta('esperados_hoje', args)).esperado, 'aguarde_documento', JSON.stringify(args));
+  }
+});
+
 test('revisão N3: pergunta da idade com outra frase ("A senhora tem mais de 18 anos?") conta', async () => {
   const api = apiFalsa();
   const t = await conversando({ api });
@@ -2150,6 +2192,7 @@ test('bancada 29/11 (noite 2): "não atendeu" sem chamar_morador é descartado; 
 test('bancada 29/11 (chamada 52): convite reconhecido (no horário ou fora) não dispensa o aviso — encerrar sem avisar_morador é barrado', async () => {
   for (const esperado of ['convite', 'convite_fora_do_horario']) {
     const t = await conversando({ api: apiFalsa({ async iaEsperado() { return { esperado }; } }) });
+    t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.'); // ciclos 14/12: a pergunta do documento já feita (esperados_hoje não é segurado)
     await comCadastro(t);
     assert.deepEqual(await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Ana Lima' }), { esperado }, esperado);
     assert.deepEqual(await t.motor.chamarFerramenta('encerrar', { resumo: 'x', classificacao: 'normal' }), { ok: false, motivo: 'avise_o_morador_antes' }, esperado);
@@ -2652,6 +2695,7 @@ const LIGADO = { conferirNome: 'ligado' };
 test('conferência do nome: começo cortado volta uma vez para a IA pedir de novo; na 2ª vez segue', async () => {
   const api = apiFalsa();
   const t = await conversando({ api, config: LIGADO });
+  t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.'); // ciclos 14/12: a pergunta do documento já feita (esperados_hoje não é segurado)
   const r1 = await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Nícius Vilela', tipo: 'visita' });
   assert.equal(r1.ok, false);
   assert.equal(r1.motivo, 'confirmar_nome');
@@ -2692,6 +2736,7 @@ test('conferência do nome: sobrenome estrangeiro ouvido à brasileira → a IA 
 test('conferência do nome: nome comum passa e não gasta a conferência', async () => {
   const api = apiFalsa();
   const t = await conversando({ api, config: LIGADO });
+  t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.'); // ciclos 14/12: a pergunta do documento já feita (esperados_hoje não é segurado)
   assert.equal((await t.motor.chamarFerramenta('esperados_hoje', { nome_visitante: 'Érica Vilela', tipo: 'visita' })).esperado, 'convite');
   const r = await t.motor.chamarFerramenta('avisar_morador', { nome: 'Mica Vilela', motivo: 'visita', tipo: 'visita', consentimento_rosto: false });
   assert.equal(r.motivo, 'confirmar_nome', 'o nome trocado depois ainda é conferido');
@@ -2959,6 +3004,7 @@ test('soletração (desencontros): a pergunta de volta à confirmação não é 
 test('soletração do nome do MORADOR nunca troca o nome do visitante', async () => {
   const api = apiFalsa();
   const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.'); // ciclos 14/12: a pergunta do documento já feita (esperados_hoje não é segurado)
   t.motor.falarIa('Pode soletrar o nome do morador?');
   t.motor.falarUsuario('M, A, R, I, A, N, E.');
   t.motor.falarIa('Mariane, certo?');
@@ -3033,6 +3079,7 @@ test('soletração + conferência do nome (ligadas): troca só a palavra que a c
 test('soletração: PEDE_SOLETRAR mais largo ("letra a letra") também abre a janela e alonga o silêncio', async () => {
   const api = apiFalsa();
   const t = await conversando({ api, config: SOL_LIGADO });
+  t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.'); // ciclos 14/12: a pergunta do documento já feita (esperados_hoje não é segurado)
   t.motor.falarIa('Pode dizer o seu nome letra a letra?', 1000);
   await t.tempo.avancar(1000 + 20_000);
   assert.equal(t.motor.textos.length, 1, 'sem aviso de silêncio aos 20 s');
@@ -3463,6 +3510,7 @@ test('sintético 57: sem_unidade do aviso/consulta volta com a orientação de i
     async iaEsperado() { return { esperado: 'sem_unidade' }; },
   });
   const t = await conversando({ api });
+  t.motor.falarIa('Se quiser, diga o número do seu CPF ou RG.'); // ciclos 14/12: a pergunta do documento já feita (esperados_hoje não é segurado)
   t.motor.falarUsuario('vim visitar o bloco a apartamento cento e seis');
   t.motor.falarIa('Vanessa Vilaça Bertolini, para o bloco A cento e seis, certo?');
   t.motor.falarUsuario('isso mesmo');

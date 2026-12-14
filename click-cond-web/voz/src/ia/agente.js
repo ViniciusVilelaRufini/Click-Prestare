@@ -166,6 +166,10 @@ const COBRANCA_ENCERRAR = 'Antes de encerrar, avise o morador com avisar_morador
 const MOTIVO_IDENTIDADE = 'O visitante disse que o nome que deu não é o dele, com o pedido ao morador em andamento.';
 const NOTA_IDENTIDADE = 'Visitante disse que o nome dado não é o dele.';
 const MAX_RESUMO = 200; // o mesmo teto do resumo do encerrar (ferramentas.js)
+// Ciclos 14/12 (sintético): o esperados_hoje de visita ou serviço espera a pergunta do documento (esperadosAntesDoDocumento).
+const TIPOS_ESPERA_DOCUMENTO = new Set(['visita', 'servico']);
+const PERGUNTA_DOCUMENTO_DITA = /\b(?:cpf|rg)\b|\bdocumento\b/i;
+export const ORIENTACAO_AGUARDE_DOCUMENTO = 'Antes de consultar, pergunte o documento numa frase: "Se quiser, diga o número do seu CPF ou RG." Depois chame esperados_hoje de novo, com o documento se a pessoa disser (sem ele, se ela não quiser).';
 // N3 (12/12): o rosto e a idade conferidos na fala antes da foto (conferirConsentimentoAntesDaFoto).
 const ORIENTACAO_IDADE_DE_NOVO = `A resposta à idade não ficou clara. Pergunte de novo, uma vez, numa pergunta sozinha: "Desculpe, não entendi. Qual a sua idade?" Com a idade de 18 ou mais (ou um sim claro), chame tirar_foto de novo. Nunca peça sim ou não a quem disse a idade.`;
 // Desencontros (12/12): a idade cortada ("dois anos" era "vinte e dois") volta com "eu tenho" na frente,
@@ -392,6 +396,7 @@ export function criarAgente({
     despedida: 0, // geração da despedida em curso (a desfeita não encerra)
     pedidoAvisado: false, // avisar_morador já deu ok: tirar_foto não troca mais a foto (auditoria M2)
     fotoSegurada: { rosto: false, idade: false, idadeSimNao: false }, // revisão N3: a foto já voltou uma vez para a IA perguntar
+    esperadosSegurado: false, // ciclos 14/12 (sintético): o esperados_hoje sem a pergunta do documento já voltou uma vez
     tipoPedido: null, // tipo do avisar_morador com ok (revisão N2: na entrega não há contradição de identidade)
     corteSilencio: null,
     aguardandoMorador: false,
@@ -1147,6 +1152,24 @@ export function criarAgente({
    * foto ia à API (snapshot + DetectFaces) sem conferência nenhuma; agora conta como resposta ambígua.
    * Devolve a resposta da ferramenta (sem executar) ou null para seguir.
    */
+  /**
+   * Ciclos 14/12 (sintético, rodadas 1 e 2): mesmo com o prompt, o modelo chamava esperados_hoje logo depois do
+   * motivo e só então perguntava o documento; sem o CPF, o cadastro de quem já veio não era achado. Uma vez por
+   * chamada, o esperados_hoje de visita ou serviço sem documento e sem a pergunta do documento na fala da IA
+   * volta para a IA perguntar (sem ir à API nem gastar o uso). Entrega e outro, com documento, ou com a pergunta
+   * já feita (a pessoa não quis dizer): segue. Devolve a resposta da ferramenta (sem executar) ou null.
+   */
+  function esperadosAntesDoDocumento(args) {
+    if (s.esperadosSegurado) return null;
+    const a = args && typeof args === 'object' ? args : {};
+    if (a.tipo != null && a.tipo !== '' && !TIPOS_ESPERA_DOCUMENTO.has(a.tipo)) return null;
+    if (typeof a.documento === 'string' && a.documento.trim()) return null;
+    if (s.transcricao.some((f) => f.papel === 'ia' && PERGUNTA_DOCUMENTO_DITA.test(f.texto))) return null;
+    s.esperadosSegurado = true;
+    log.info(`${tag} esperados_hoje segurado: a pergunta do documento ainda não foi feita (a IA pergunta)`);
+    return { esperado: 'aguarde_documento', orientacao: ORIENTACAO_AGUARDE_DOCUMENTO };
+  }
+
   function conferirConsentimentoAntesDaFoto() {
     const rosto = rostoNaFala(s.transcricao);
     if (rosto.avaliacao !== 'sim') {
@@ -1340,6 +1363,10 @@ export function criarAgente({
       args = soletrada.args;
       const conferida = conferirNomeDito(nome, args, soletrada.soletradas);
       if (conferida) return conferida;
+      if (nome === 'esperados_hoje') {
+        const espera = esperadosAntesDoDocumento(args);
+        if (espera) return espera;
+      }
       if (nome === 'encerrar' && s.estrangeiro) await avisoEstrangeiroForcado();
       if (nome === 'encerrar' && faltaAvisoAoEncerrar()) {
         // Leva 3, R2 (cenário 19): sem resposta ao consentimento a IA encerrava sem avisar o morador.
