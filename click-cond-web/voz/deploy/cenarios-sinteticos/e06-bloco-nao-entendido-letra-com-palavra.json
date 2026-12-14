@@ -1,0 +1,99 @@
+{
+  "cadastro": "_cadastro.json",
+  "chamada": {
+    "tipo": "facial_portaria"
+  },
+  "morador": {
+    "decisao": "autorizar",
+    "apos_ms": 5000
+  },
+  "voz": "Camila",
+  "nome": "Bloco não entendido (\"bloco quatro\"): a IA pede a letra com uma palavra",
+  "descricao": "Bancada 14/12 (chamada 256): o visitante diz só o apartamento; na escolha do bloco o áudio vira \"bloco quatro\". A IA não repete a mesma pergunta: pede a letra com uma palavra (A de amor), ele diz \"A de amor\" e a unidade é achada, sem chamar o responsável.",
+  "foto": [
+    "ok"
+  ],
+  "persona": {
+    "nome": "Carla Mendes",
+    "unidade": "Apartamento cento e seis.",
+    "motivo": "Vim fazer uma visita.",
+    "sim_ou_nao": "Sim, pode cadastrar."
+  },
+  "reacoes": [
+    {
+      "se": "de amor|de bola|com uma palavra|letra",
+      "diga": "A de amor.",
+      "vezes": 2
+    },
+    {
+      "se": "bloco a|bloco b|qual bloco|qual o bloco",
+      "diga": "Bloco quatro.",
+      "vezes": 1
+    },
+    {
+      "se": "mais alguma|algo mais|mais algum",
+      "diga": "Não, só isso. Obrigado.",
+      "vezes": 2
+    },
+    {
+      "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
+      "diga": "Isso mesmo.",
+      "vezes": 6
+    },
+    {
+      "se": "unidade|apartamento|para qual|pra qual|qual casa|para onde|pra onde",
+      "diga": "Apartamento cento e seis.",
+      "vezes": 2
+    },
+    {
+      "se": "nome",
+      "diga": "Carla Mendes."
+    },
+    {
+      "se": "documento|cpf|\\brg\\b|identidade",
+      "diga": "Sete, um, quatro, dois, oito, sete, nove, três, oito, seis, zero."
+    },
+    {
+      "se": "motivo|o que (você )?(deseja|precisa|gostaria)|assunto|veio|vem fazer|ajudar|visita\\?|empresa",
+      "diga": "Vim fazer uma visita."
+    },
+    {
+      "se": "câmera|camera|perto|aproxim|um instante|boné|óculos|de frente|parad",
+      "diga": "Pronto, estou olhando para a câmera.",
+      "vezes": 4
+    },
+    {
+      "se": "rosto|reconhecimento facial|foto|biometria",
+      "diga": "Sim, pode cadastrar."
+    },
+    {
+      "se": "18 anos|dezoito anos|maior de idade|\\bidade\\b",
+      "diga": "Sim, tenho trinta e dois anos."
+    }
+  ],
+  "expectativas": [
+    {
+      "ferramenta": "identificar_unidade",
+      "resultado": {
+        "encontrada": true
+      },
+      "descricao": "a unidade foi achada"
+    },
+    {
+      "ferramenta": "chamar_responsavel",
+      "nao": true,
+      "descricao": "sem chamar o responsável"
+    },
+    {
+      "ia_disse": "de amor|de bola|com uma palavra",
+      "descricao": "a IA pediu a letra com uma palavra"
+    },
+    {
+      "ferramenta": "avisar_morador",
+      "args": {
+        "tipo": "visita"
+      },
+      "descricao": "o aviso saiu"
+    }
+  ]
+}

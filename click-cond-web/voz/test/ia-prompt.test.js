@@ -878,3 +878,13 @@ test('IA completa o cadastro (14/12): falta cpf → convida a dizer o CPF, confi
   const esp = FERRAMENTAS.find((f) => f.name === 'esperados_hoje');
   assert.match(esp.description, /cadastro .*achado verdadeiro e falta .*foto, cpf/);
 });
+
+test('bancada 14/12: bloco não entendido → pede a letra com uma palavra (A de amor) e manda "bloco ... número"', () => {
+  for (const c of [ctx(), ctx({ tipo: 'facial_portaria', unidade: null })]) {
+    const p = montarPrompt(c);
+    assert.match(p, /não repita a mesma pergunta: peça a letra junto de uma palavra que começa com ela/);
+    assert.match(p, /A de amor ou B de bola/);
+    assert.match(p, /"bloco a de amor 106"/);
+    assert.match(p, /no máximo 2 vezes; se ainda não disser ou disser que não sabe, não pergunte de novo/);
+  }
+});
