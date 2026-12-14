@@ -221,6 +221,11 @@ export function camposGuaritaParaApp(tag: any): Record<string, string | boolean 
  * vínculo em muitos prédios não vira uma rajada de INSERTs por login).
  */
 const MAX_CONDOMINIOS_AUDITORIA_APP = 10;
+/**
+ * 14/12: teto de aparelhos por usuário (celular, tablet, iPhone e Android,
+ * emulador). Acima disso sai o que não abre o app há mais tempo.
+ */
+const MAX_APARELHOS_POR_USUARIO = 5;
 
 export { mascararLogin };
 
@@ -3049,12 +3054,22 @@ export class MobileAuthService {
         .catch(() => undefined);
     }
 
-    // Remove tokens antigos/desconectados deste usuário
-    if (this.prisma.users_Devices?.deleteMany) {
-      await this.prisma.users_Devices.deleteMany({
-        where: { id_user: idUser, fcm_token: { not: token } },
-      }).catch(() => {});
+    // 14/12: mesma regra para o token de abertura do card: é do iPhone, não do
+    // token FCM. Se o FCM do aparelho trocou, a linha antiga com o mesmo card
+    // abriria o card duas vezes no mesmo iPhone (ou na conta antiga).
+    if (card && this.prisma.users_Devices?.updateMany) {
+      await this.prisma.users_Devices
+        .updateMany({ where: { card_token_inicio: card, fcm_token: { not: token } }, data: { card_token_inicio: null } })
+        .catch(() => undefined);
     }
+
+    // 14/12: NÃO apaga mais os outros aparelhos do usuário. O deleteMany de
+    // 13/08 (e3f1af53) silenciava o celular de verdade quando o morador abria o
+    // app no tablet ou no emulador: sem interfone, card e alarme até ele reabrir
+    // o app. O token que troca de conta já migra no upsert (fcm_token é único);
+    // linha velha de token morto sai no envio (esquecerToken / tokenMorto) e o
+    // logout apaga a linha do aparelho que saiu. Só um teto contra acúmulo.
+    await this.limitarAparelhosDoUsuario(idUser);
 
     // `Users.fcm_token` continua recebendo o token mais recente porque é o que
     // os pontos de envio leem; o alcance aos demais aparelhos vem do fan-out
@@ -3068,6 +3083,29 @@ export class MobileAuthService {
       data: { fcm_token: token },
     });
     return { success: true };
+  }
+
+  /**
+   * 14/12: guarda só os MAX_APARELHOS_POR_USUARIO aparelhos mais recentes do
+   * usuário (o recém-registrado é o mais recente). Token de aparelho que o FCM
+   * ainda não recusou (app reinstalado várias vezes, emuladores) não acumula
+   * para sempre. Nunca lança: falha aqui não impede o registro.
+   */
+  private async limitarAparelhosDoUsuario(idUser: number): Promise<void> {
+    const devices = this.prisma.users_Devices;
+    if (typeof devices?.findMany !== 'function' || typeof devices?.deleteMany !== 'function') return;
+    try {
+      const excedentes: { id: number }[] = await devices.findMany({
+        where: { id_user: idUser },
+        orderBy: [{ updated_at: 'desc' }, { id: 'desc' }],
+        skip: MAX_APARELHOS_POR_USUARIO,
+        select: { id: true },
+      });
+      if (!excedentes?.length) return;
+      await devices.deleteMany({ where: { id: { in: excedentes.map((d) => d.id) } } });
+    } catch (e: any) {
+      this.logger.warn(`Teto de aparelhos do usuário ${idUser} não aplicado: ${e?.message ?? e}`);
+    }
   }
 
   /**

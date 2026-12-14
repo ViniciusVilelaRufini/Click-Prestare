@@ -91,10 +91,12 @@ describe('MobileAuthService — registro do aparelho para o interfone', () => {
     }
   });
 
-  it('continua apagando os outros aparelhos do usuário (comportamento de hoje)', async () => {
+  // 14/12: o inverso do de antes. Apagar os outros aparelhos silenciava o
+  // interfone do celular de verdade quando o morador abria o app no tablet.
+  it('não apaga os outros aparelhos do usuário (celular e tablet tocam os dois)', async () => {
     const { svc, prisma } = build();
     await reg(svc, VOIP, 1);
-    expect(prisma.users_Devices.deleteMany).toHaveBeenCalledWith({
+    expect(prisma.users_Devices.deleteMany).not.toHaveBeenCalledWith({
       where: { id_user: 1, fcm_token: { not: 'fcm-x' } },
     });
   });
