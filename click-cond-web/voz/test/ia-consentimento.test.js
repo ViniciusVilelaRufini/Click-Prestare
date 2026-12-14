@@ -535,3 +535,17 @@ test('integração: a hesitação ao rosto é dúvida como na idade; "num pode" 
   for (const f of ['Acho que não.', 'Num quero.', 'Esquece.']) assert.equal(rostoNaFala(so(PERGUNTA_ROSTO, f)).avaliacao, 'nao', f);
   for (const f of ['Sim.', 'Pode.', 'Pode sim.', 'Pode ser.', 'Claro.']) assert.equal(respostaSim(f), true, f);
 });
+
+// Ciclos 14/12 (item 12): a mesma idade abaixo do corte dita duas vezes (a 2ª depois do "começando com eu tenho")
+// é a idade de verdade — uma criança —, não corte do ASR; sem 3ª pergunta.
+const REPETE_IDADE = { papel: 'ia', texto: 'Desculpe, não ouvi o começo. Pode repetir a sua idade começando com eu tenho?' };
+test('ciclos 14/12 item 12: mesma idade < 12 dita duas vezes vale como menor', () => {
+  const t = (segunda) => [...so(PERGUNTA_IDADE, 'oito anos'), REPETE_IDADE, { papel: 'visitante', texto: segunda }];
+  assert.equal(idadeNaFala(t('eu tenho oito anos')).avaliacao, 'menor');
+  assert.equal(idadeNaFala(t('eu tenho oito anos')).corte, undefined);
+  assert.equal(idadeNaFala(t('eu tenho vinte e oito')).avaliacao, 'maior');
+  const dois = idadeNaFala([...so(PERGUNTA_IDADE, 'dois anos'), REPETE_IDADE, { papel: 'visitante', texto: 'dois' }]);
+  assert.equal(dois.avaliacao, 'ambigua');
+  assert.equal(dois.corte, true);
+  assert.equal(idadeNaFala(t('eu tenho cinco anos')).avaliacao, 'ambigua'); // idades diferentes: segue corte
+});

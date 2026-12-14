@@ -491,7 +491,24 @@ export function idadeNaFala(transcricao) {
   const resposta = respostaDaIdade(lista);
   const avaliacao = avaliarRespostaDaIdade(lista, resposta);
   const corte = avaliacao === 'ambigua' && resposta != null && (idadeDita(resposta) ?? IDADE_MINIMA_PLAUSIVEL) < IDADE_MINIMA_PLAUSIVEL;
+  // Ciclos 14/12 (item 12): a mesma idade abaixo do corte dita de novo depois do pedido "começando com eu tenho"
+  // não é corte do reconhecimento, é criança de verdade — menor, sem a 3ª pergunta.
+  if (corte && repetiuIdadeDeCrianca(lista, resposta)) return { perguntas, resposta, avaliacao: 'menor' };
   return { perguntas, resposta, avaliacao, ...(corte ? { corte } : {}) };
+}
+
+// Ciclos 14/12 (item 12): a 2ª resposta precisa ter "tenho" ou "ano(s)" — um "dois" solto continua sendo corte.
+const IDADE_AFIRMADA = /\b(tenho|anos?)\b/;
+function repetiuIdadeDeCrianca(lista, resposta) {
+  const respostas = []; // as falas do visitante depois de cada pergunta da idade
+  for (const f of lista) {
+    if (f?.papel === 'ia' && PERGUNTA_IDADE.test(simples(f.texto))) respostas.push([]);
+    else if (f?.papel === 'visitante' && respostas.length) respostas[respostas.length - 1].push(String(f.texto ?? ''));
+  }
+  if (respostas.length < 2) return false;
+  const [anterior, ultima] = [respostas[respostas.length - 2].join(' '), respostas[respostas.length - 1].join(' ')];
+  const idade = idadeDita(resposta);
+  return idade != null && idadeDita(anterior) === idade && IDADE_AFIRMADA.test(simples(ultima));
 }
 
 /**
