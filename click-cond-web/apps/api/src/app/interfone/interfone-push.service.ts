@@ -79,6 +79,18 @@ const TITULO_PEDIDO: Record<string, string> = {
   outro: 'Pedido no portão',
 };
 
+/**
+ * 14/12: o VoIP push certamente não chegou ao iPhone? HTTP de erro (inclui token
+ * morto) ou status 0 de quem nem enviou ('sem-chave', 'rede' nas duas
+ * tentativas). Status 0 'timeout'/'fechado' é desconhecido: o APNs pode ter
+ * aceitado — não conta como "não saiu".
+ */
+export function voipNaoSaiu(r: { status: number; motivo?: string }): boolean {
+  if (r.status === 200) return false;
+  if (r.status !== 0) return true;
+  return r.motivo === 'sem-chave' || r.motivo === 'rede';
+}
+
 interface Aparelho {
   id_user: number;
   fcm_token: string;
@@ -115,23 +127,36 @@ export class InterfonePushService {
    * Toca nos aparelhos dos usuários (exceto quem desligou o interfone).
    * iPhone com app novo sem token VoIP recebe alerta "Toque para atender";
    * "Atualize o app" fica só para quem tem o app sem interfone (versão 0).
-   * `tocou` = aparelhos em que o toque saiu (VoIP 200 / dados 'ok');
-   * `semApp` = aparelhos com app sem interfone, que receberam o push comum.
+   * `tocou` = aparelhos em que o toque saiu (VoIP 200 / dados 'ok' / alerta do
+   * iPhone sem token VoIP, como antes);
+   * `semApp` = aparelhos com app sem interfone, que receberam o push comum;
+   * `alerta` (14/12) = iPhones que receberam só o alerta "Toque para atender"
+   * (sem token VoIP, ou VoIP que não saiu). O de reserva NÃO entra em
+   * `tocou`/`ids`: a chamada segue para a portaria como antes da reserva.
    */
   async tocar(
     idChamada: number,
     idsUsuarios: number[],
     dados: DadosToque,
     opcoes?: OpcoesToque,
-  ): Promise<{ tocou: number; semApp: number; ids: number[] }> {
+  ): Promise<{ tocou: number; semApp: number; ids: number[]; alerta: number }> {
     let tocou = 0;
     let semApp = 0;
+    let alerta = 0;
     const tocaram = new Set<number>();
     try {
       const alvos = await this.aparelhos(idsUsuarios, !opcoes?.ignorarPreferencia);
       const id = String(idChamada);
       const conteudo = { type: 'interfone_chamada', id, ...dados };
       const expiracao = Math.floor(this.agora() / 1000) + VOIP_EXPIRACAO_S;
+      // Alerta comum com os dados da chamada: tocar abre o app na chamada.
+      const alertaDaChamada = (fcmToken: string) =>
+        this.notifications.enviarParaAparelho(
+          fcmToken,
+          dados.tipo === 'portaria_unidade' ? 'A portaria está chamando' : 'Visitante chamando no portão',
+          'Toque para atender.',
+          conteudo,
+        );
       await Promise.all(
         alvos.map(async (a) => {
           try {
@@ -147,24 +172,31 @@ export class InterfonePushService {
               if (r.status === 200) {
                 tocou++;
                 tocaram.add(a.id_user);
-              } else if (tokenMorto(r)) {
-                await this.prisma.users_Devices
-                  .updateMany({ where: { voip_token: a.voip_token }, data: { voip_token: null } })
-                  .catch(() => undefined);
-              } else if (r.status !== 0) {
-                this.logger.warn(`APNs recusou o VoIP da chamada ${idChamada}: ${r.status} ${r.motivo ?? ''}`);
+              } else {
+                if (tokenMorto(r)) {
+                  await this.prisma.users_Devices
+                    .updateMany({ where: { voip_token: a.voip_token }, data: { voip_token: null } })
+                    .catch(() => undefined);
+                } else if (r.status !== 0) {
+                  this.logger.warn(`APNs recusou o VoIP da chamada ${idChamada}: ${r.status} ${r.motivo ?? ''}`);
+                }
+                // 14/12: antes o iPhone ficava sem NADA nesta chamada. VoIP que
+                // certamente não saiu (HTTP de erro, token morto, sem chave, rede
+                // nas duas tentativas) → alerta comum no lugar. Timeout/fechado
+                // sem resposta: o APNs pode ter aceitado, fica sem reserva.
+                if (voipNaoSaiu(r)) {
+                  if (await alertaDaChamada(a.fcm_token)) alerta++;
+                  this.logger.warn(
+                    `Interfone: VoIP da chamada ${idChamada} não saiu no aparelho do usuário ${a.id_user} (${r.status} ${r.motivo ?? ''}); alerta comum no lugar.`,
+                  );
+                }
               }
             } else if (plataforma === 'ios' && versao >= INTERFONE_VERSAO_APP) {
               // App novo sem token VoIP (PushKit ainda não registrou): alerta
               // comum com os dados da chamada; tocar abre o app na chamada.
-              const r = await this.notifications.enviarParaAparelho(
-                a.fcm_token,
-                dados.tipo === 'portaria_unidade' ? 'A portaria está chamando' : 'Visitante chamando no portão',
-                'Toque para atender.',
-                conteudo,
-              );
-              if (r) {
+              if (await alertaDaChamada(a.fcm_token)) {
                 tocou++;
+                alerta++;
                 tocaram.add(a.id_user);
               }
             } else if (plataforma === 'android' && versao >= INTERFONE_VERSAO_APP) {
@@ -189,7 +221,7 @@ export class InterfonePushService {
     } catch (e: any) {
       this.logger.warn(`Interfone: toque da chamada ${idChamada} falhou: ${e?.message ?? e}`);
     }
-    return { tocou, semApp, ids: [...tocaram].sort((x, y) => x - y) };
+    return { tocou, semApp, ids: [...tocaram].sort((x, y) => x - y), alerta };
   }
 
   /**

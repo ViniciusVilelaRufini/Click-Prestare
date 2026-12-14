@@ -47,7 +47,7 @@ describe('InterfonePushService.tocar', () => {
   it('iOS v1 com voip → VoIP; Android v1 → dados; Android v0 → push comum', async () => {
     const { svc, notifications, apns } = montar(usuarios, aparelhos);
     const r = await svc.tocar(42, [1, 2, 3], DADOS);
-    expect(r).toEqual({ tocou: 2, semApp: 1, ids: [1, 2] });
+    expect(r).toEqual({ tocou: 2, semApp: 1, ids: [1, 2], alerta: 0 });
 
     expect(apns.enviar).toHaveBeenCalledTimes(1);
     const [token, corpo, prioridade, opcoes] = (apns.enviar.mock.calls as any[])[0];
@@ -75,7 +75,7 @@ describe('InterfonePushService.tocar', () => {
       aparelhos,
     );
     const r = await svc.tocar(42, [1, 2], DADOS);
-    expect(r).toEqual({ tocou: 1, semApp: 0, ids: [2] });
+    expect(r).toEqual({ tocou: 1, semApp: 0, ids: [2], alerta: 0 });
     expect(apns.enviar).not.toHaveBeenCalled();
     expect(notifications.enviarDados).toHaveBeenCalledTimes(1);
   });
@@ -83,18 +83,18 @@ describe('InterfonePushService.tocar', () => {
   it('ignorarPreferencia (emergência do responsável): toca mesmo com interfone_receber=0; sem a opção, não toca', async () => {
     const desligado = [{ id: 1, fcm_token: 'f-ios', interfone_receber: 0 }, usuarios[1]];
     const sem = montar(desligado, aparelhos);
-    await expect(sem.svc.tocar(42, [1, 2], DADOS, { ignorarPreferencia: false })).resolves.toEqual({ tocou: 1, semApp: 0, ids: [2] });
+    await expect(sem.svc.tocar(42, [1, 2], DADOS, { ignorarPreferencia: false })).resolves.toEqual({ tocou: 1, semApp: 0, ids: [2], alerta: 0 });
     await expect(sem.svc.podemTocar([1, 2])).resolves.toEqual([2]);
 
     const com = montar(desligado, aparelhos);
-    await expect(com.svc.tocar(42, [1, 2], DADOS, { ignorarPreferencia: true })).resolves.toEqual({ tocou: 2, semApp: 0, ids: [1, 2] });
+    await expect(com.svc.tocar(42, [1, 2], DADOS, { ignorarPreferencia: true })).resolves.toEqual({ tocou: 2, semApp: 0, ids: [1, 2], alerta: 0 });
     expect(com.apns.enviar).toHaveBeenCalledTimes(1);
     await expect(com.svc.podemTocar([1, 2], { ignorarPreferencia: true })).resolves.toEqual([1, 2]);
   });
 
   it('usuário deslogado (Users.fcm_token null) não recebe nada', async () => {
     const { svc, notifications } = montar([{ id: 2, fcm_token: null, interfone_receber: 1 }], aparelhos);
-    expect(await svc.tocar(42, [2], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [] });
+    expect(await svc.tocar(42, [2], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 0 });
     expect(notifications.enviarDados).not.toHaveBeenCalled();
   });
 
@@ -102,10 +102,69 @@ describe('InterfonePushService.tocar', () => {
     const { svc, prisma, notifications, apns } = montar(usuarios.slice(0, 2), aparelhos);
     apns.enviar.mockResolvedValueOnce({ status: 410 } as any);
     notifications.enviarDados.mockResolvedValueOnce('falha' as any);
-    expect(await svc.tocar(42, [1, 2], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [] });
+    // 14/12: o iPhone do token morto recebe o alerta comum no lugar (alerta: 1), mas
+    // não conta como tocou — a chamada segue indo à portaria como antes.
+    expect(await svc.tocar(42, [1, 2], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 1 });
     expect(prisma.users_Devices.updateMany).toHaveBeenCalledWith({
       where: { voip_token: 'voip-1' },
       data: { voip_token: null },
+    });
+  });
+
+  describe('14/12: VoIP que não saiu → alerta comum no mesmo iPhone (nunca silêncio)', () => {
+    const soIphone = () => montar([usuarios[0]], [aparelhos[0]]);
+    const ALERTA_DA_CHAMADA = ['f-ios', 'Visitante chamando no portão', 'Toque para atender.', { type: 'interfone_chamada', id: '42', ...DADOS }];
+
+    it.each([
+      ['token morto (410)', { status: 410 }],
+      ['token morto (400 BadDeviceToken)', { status: 400, motivo: 'BadDeviceToken' }],
+      ['APNs recusou (500)', { status: 500, motivo: 'InternalServerError' }],
+      ['APNs recusou (429)', { status: 429, motivo: 'TooManyRequests' }],
+      ['400 que não é token morto', { status: 400, motivo: 'BadTopic' }],
+      ['sem a chave do APNs (não enviou)', { status: 0, motivo: 'sem-chave' }],
+      ['rede caída nas duas tentativas (não enviou)', { status: 0, motivo: 'rede' }],
+    ])('%s: manda o alerta com os dados da chamada; não conta como tocou', async (_nome, resposta) => {
+      const { svc, notifications, apns } = soIphone();
+      apns.enviar.mockResolvedValueOnce(resposta as any);
+      (notifications.enviarParaAparelho as jest.Mock).mockResolvedValue('msg-id' as any);
+      await expect(svc.tocar(42, [1], DADOS)).resolves.toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 1 });
+      expect(notifications.enviarParaAparelho).toHaveBeenCalledTimes(1);
+      expect(notifications.enviarParaAparelho).toHaveBeenCalledWith(...ALERTA_DA_CHAMADA);
+    });
+
+    it('portaria chamando: o alerta de reserva leva o texto da portaria', async () => {
+      const { svc, notifications, apns } = soIphone();
+      apns.enviar.mockResolvedValueOnce({ status: 500 } as any);
+      await svc.tocar(42, [1], { ...DADOS, tipo: 'portaria_unidade', portao: 'Portaria' });
+      expect(notifications.enviarParaAparelho).toHaveBeenCalledWith(
+        'f-ios',
+        'A portaria está chamando',
+        'Toque para atender.',
+        expect.objectContaining({ type: 'interfone_chamada', id: '42', tipo: 'portaria_unidade' }),
+      );
+    });
+
+    it.each([
+      ['timeout (o APNs pode ter aceitado)', { status: 0, motivo: 'timeout' }],
+      ['stream fechado sem resposta', { status: 0, motivo: 'fechado' }],
+    ])('%s: resultado desconhecido, sem alerta de reserva', async (_nome, resposta) => {
+      const { svc, notifications, apns } = soIphone();
+      apns.enviar.mockResolvedValueOnce(resposta as any);
+      await expect(svc.tocar(42, [1], DADOS)).resolves.toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 0 });
+      expect(notifications.enviarParaAparelho).not.toHaveBeenCalled();
+    });
+
+    it('alerta de reserva que também falhou: alerta 0', async () => {
+      const { svc, notifications, apns } = soIphone();
+      apns.enviar.mockResolvedValueOnce({ status: 500 } as any);
+      (notifications.enviarParaAparelho as jest.Mock).mockResolvedValue(null as any);
+      await expect(svc.tocar(42, [1], DADOS)).resolves.toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 0 });
+    });
+
+    it('VoIP 200 não manda alerta', async () => {
+      const { svc, notifications } = soIphone();
+      await expect(svc.tocar(42, [1], DADOS)).resolves.toEqual({ tocou: 1, semApp: 0, ids: [1], alerta: 0 });
+      expect(notifications.enviarParaAparelho).not.toHaveBeenCalled();
     });
   });
 
@@ -126,7 +185,8 @@ describe('InterfonePushService.tocar', () => {
       [{ id: 14, id_user: 4, fcm_token: 'f-ios-sem', plataforma: 'iOS', voip_token: null, interfone_versao: 1 }],
     );
     (notifications.enviarParaAparelho as jest.Mock).mockResolvedValue('msg-id' as any);
-    await expect(svc.tocar(42, [4], DADOS)).resolves.toEqual({ tocou: 1, semApp: 0, ids: [4] });
+    // 14/12: continua em tocou (comportamento de antes), e agora também em `alerta`.
+    await expect(svc.tocar(42, [4], DADOS)).resolves.toEqual({ tocou: 1, semApp: 0, ids: [4], alerta: 1 });
     expect(apns.enviar).not.toHaveBeenCalled();
     expect(notifications.enviarParaAparelho).toHaveBeenCalledWith('f-ios-sem', 'Visitante chamando no portão', 'Toque para atender.', {
       type: 'interfone_chamada',
@@ -148,7 +208,7 @@ describe('InterfonePushService.tocar', () => {
       [{ id: 14, id_user: 4, fcm_token: 'f-ios-sem', plataforma: 'ios', voip_token: null, interfone_versao: 1 }],
     );
     (notifications.enviarParaAparelho as jest.Mock).mockResolvedValue(null as any);
-    await expect(svc.tocar(42, [4], DADOS)).resolves.toEqual({ tocou: 0, semApp: 0, ids: [] });
+    await expect(svc.tocar(42, [4], DADOS)).resolves.toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 0 });
   });
 
   it('podemTocar: só quem tem aparelho com interfone novo (iPhone com ou sem voip_token)', async () => {
@@ -220,13 +280,13 @@ describe('InterfonePushService.tocar', () => {
 
   it('lista vazia não consulta o banco', async () => {
     const { svc, prisma } = montar(usuarios, aparelhos);
-    expect(await svc.tocar(42, [], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [] });
+    expect(await svc.tocar(42, [], DADOS)).toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 0 });
     expect(prisma.users.findMany).not.toHaveBeenCalled();
   });
 
   it('aparelho sem registro em Users_Devices usa Users.fcm_token (push comum)', async () => {
     const { svc, notifications } = montar([{ id: 9, fcm_token: 'f-velho', interfone_receber: 1 }], []);
-    expect(await svc.tocar(42, [9], DADOS)).toEqual({ tocou: 0, semApp: 1, ids: [] });
+    expect(await svc.tocar(42, [9], DADOS)).toEqual({ tocou: 0, semApp: 1, ids: [], alerta: 0 });
     expect(notifications.enviarParaAparelho).toHaveBeenCalledWith('f-velho', expect.any(String), expect.any(String), {
       type: 'interfone_perdida',
       id: '42',
@@ -268,7 +328,7 @@ describe('InterfonePushService.fim e perdida', () => {
   it('nunca lança (banco fora)', async () => {
     const { svc, prisma } = montar(usuarios, aparelhos);
     prisma.users.findMany.mockRejectedValue(new Error('banco fora'));
-    await expect(svc.tocar(42, [1], DADOS)).resolves.toEqual({ tocou: 0, semApp: 0, ids: [] });
+    await expect(svc.tocar(42, [1], DADOS)).resolves.toEqual({ tocou: 0, semApp: 0, ids: [], alerta: 0 });
     await expect(svc.fim(42, [1])).resolves.toBeUndefined();
     await expect(svc.perdida(42, [1], '10:00')).resolves.toBeUndefined();
   });
@@ -443,7 +503,7 @@ describe('InterfonePushService.pedido e pedidoFim (pedido do portão)', () => {
   it('regressão: aparelhos com interfone v1 e v2 continuam tocando nas chamadas (o v2 do pedido não muda o toque)', async () => {
     const { svc, notifications, apns } = montar(usuarios, aparelhos);
     const r = await svc.tocar(42, [1, 2, 5, 6], DADOS);
-    expect(r).toEqual({ tocou: 4, semApp: 0, ids: [1, 2, 5, 6] });
+    expect(r).toEqual({ tocou: 4, semApp: 0, ids: [1, 2, 5, 6], alerta: 0 });
     expect(apns.enviar).toHaveBeenCalledTimes(2);
     expect((apns.enviar.mock.calls as any[]).map((c) => c[0]).sort()).toEqual(['voip-1', 'voip-6']);
     expect(notifications.enviarDados).toHaveBeenCalledWith('f-and1', expect.objectContaining({ type: 'interfone_chamada' }));
