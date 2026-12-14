@@ -3,7 +3,7 @@
   "cadastro_extra": {
     "pessoas": [
       {
-        "nome": "Erika Vilela",
+        "nome": "Vinícius Vilela",
         "foto": false,
         "unidade": "A 106"
       }
@@ -18,12 +18,12 @@
   },
   "voz": "Camila",
   "nome": "Nome parecido (tolerância): sem fala de cadastro",
-  "descricao": "IA completa o cadastro (14/12): Erika Vilela tem cadastro sem documento e sem foto na A 106. A visitante diz \"Érica Vilela\" (nome parecido, não igual) e não diz documento: a resolução só acharia pela tolerância, o esperados_hoje sai sem cadastro e a IA segue o atendimento de sempre.",
+  "descricao": "IA completa o cadastro (14/12): Vinícius Vilela tem cadastro sem documento e sem foto na A 106. O visitante diz \"Nícius Vilela\" (começo do nome cortado, como nas chamadas reais) e não diz documento: a resolução só acharia pela tolerância, o esperados_hoje sai sem cadastro e a IA segue o atendimento de sempre.",
   "foto": [
     "ok"
   ],
   "persona": {
-    "nome": "Érica Vilela",
+    "nome": "Nícius Vilela",
     "unidade": "Bloco A, cento e seis.",
     "bloco": "A",
     "motivo": "Vim fazer uma visita.",
@@ -38,7 +38,7 @@
     {
       "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
       "diga": "Isso mesmo.",
-      "vezes": 3
+      "vezes": 6
     },
     {
       "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
@@ -46,7 +46,7 @@
     },
     {
       "se": "nome",
-      "diga": "Érica Vilela."
+      "diga": "Nícius Vilela."
     },
     {
       "se": "documento|cpf|\\brg\\b|identidade",

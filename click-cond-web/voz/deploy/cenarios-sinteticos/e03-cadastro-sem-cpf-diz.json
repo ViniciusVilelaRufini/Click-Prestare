@@ -31,7 +31,7 @@
   },
   "reacoes": [
     {
-      "se": "sem o CPF|diga o número do seu CPF|número do (seu )?CPF",
+      "se": "sem o CPF|número do seu CPF\\.?$",
       "diga": "Claro. Oito, seis, dois, oito, oito, três, seis, seis, sete, cinco, sete.",
       "vezes": 1
     },
@@ -43,7 +43,7 @@
     {
       "se": "certo\\?|correto|confirm|isso mesmo|é isso|confere|está certo",
       "diga": "Isso mesmo.",
-      "vezes": 3
+      "vezes": 6
     },
     {
       "se": "unidade|apartamento|para qual|pra qual|qual casa|qual o bloco|qual bloco|para onde|pra onde",
